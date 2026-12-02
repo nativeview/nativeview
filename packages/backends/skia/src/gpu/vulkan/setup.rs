@@ -16,13 +16,20 @@ use skia_safe::{
 };
 
 use super::errors::classify_vk_surface_err;
+use crate::gpu::external_texture_vulkan::{
+    probe_external_device_extensions, query_sampler_ycbcr_conversion, VulkanExternalCaps,
+};
 use crate::gpu::{GpuSurfaceError, SwapchainExtent};
+
+pub(super) type GpuDropToken = Box<dyn std::any::Any + Send>;
 
 pub(super) struct FrameSyncObjects {
     pub(super) image_available: ash_vk::Semaphore,
     pub(super) render_finished: ash_vk::Semaphore,
     pub(super) in_flight: ash_vk::Fence,
     pub(super) in_flight_pending: bool,
+    pub(super) ticket: u64,
+    pub(super) retired: Vec<GpuDropToken>,
 }
 
 pub(super) struct SkiaVulkanContextParams<'a> {
@@ -34,6 +41,7 @@ pub(super) struct SkiaVulkanContextParams<'a> {
     pub(super) queue_family_index: u32,
     pub(super) instance_exts: &'a [String],
     pub(super) device_exts: &'a [String],
+    pub(super) sampler_ycbcr_conversion: bool,
 }
 
 pub(super) struct VkSwapchainParams<'a> {
@@ -224,32 +232,45 @@ pub(super) fn create_device(
     physical_device: ash_vk::PhysicalDevice,
     queue_family_index: u32,
     required_exts: &[&'static CStr],
-) -> Result<(ash::Device, ash_vk::Queue, Vec<String>), GpuSurfaceError> {
+) -> Result<(ash::Device, ash_vk::Queue, Vec<String>, VulkanExternalCaps), GpuSurfaceError> {
     let priorities = [1.0f32];
     let queue_infos = [ash_vk::DeviceQueueCreateInfo::default()
         .queue_family_index(queue_family_index)
         .queue_priorities(&priorities)];
-    let ext_ptrs: Vec<*const i8> = required_exts.iter().map(|e| e.as_ptr()).collect();
-    let ext_names: Vec<String> = required_exts
-        .iter()
-        .map(|e| e.to_string_lossy().into_owned())
-        .collect();
-    let create_info = ash_vk::DeviceCreateInfo::default()
+    // SAFETY: `instance` and `physical_device` are live Vulkan handles.
+    let available = unsafe { instance.enumerate_device_extension_properties(physical_device) }.unwrap_or_default();
+    let (opt_exts, mut caps) = probe_external_device_extensions(&available);
+    caps.sampler_ycbcr_conversion = query_sampler_ycbcr_conversion(instance, physical_device);
+
+    let mut all_exts: Vec<&'static CStr> = required_exts.to_vec();
+    for ext in opt_exts {
+        if !all_exts.contains(&ext) { all_exts.push(ext); }
+    }
+    let ext_ptrs: Vec<*const i8> = all_exts.iter().map(|e| e.as_ptr()).collect();
+    let ext_names: Vec<String> = all_exts.iter().map(|e| e.to_string_lossy().into_owned()).collect();
+    let mut ycbcr_feat = ash_vk::PhysicalDeviceSamplerYcbcrConversionFeatures::default()
+        .sampler_ycbcr_conversion(caps.sampler_ycbcr_conversion);
+    let mut create_info = ash_vk::DeviceCreateInfo::default()
         .queue_create_infos(&queue_infos)
         .enabled_extension_names(&ext_ptrs);
-    // SAFETY: `instance`, `physical_device`, and `create_info` slices are valid for the duration of this call.
-    let device =
-        unsafe { instance.create_device(physical_device, &create_info, None) }.map_err(|e| {
-            GpuSurfaceError::DeviceUnavailable(format!("vkCreateDevice failed: {e}"))
-        })?;
+    if caps.sampler_ycbcr_conversion {
+        create_info = create_info.push_next(&mut ycbcr_feat);
+    }
+    // SAFETY: `instance`, `physical_device`, and `create_info` slices/pNext are valid for this call.
+    let device = unsafe { instance.create_device(physical_device, &create_info, None) }
+        .map_err(|e| GpuSurfaceError::DeviceUnavailable(format!("vkCreateDevice failed: {e}")))?;
     // SAFETY: Queue index 0 of `queue_family_index` was requested in `queue_infos` above.
     let queue = unsafe { device.get_device_queue(queue_family_index, 0) };
-    Ok((device, queue, ext_names))
+    Ok((device, queue, ext_names, caps))
 }
 
 pub(super) fn create_skia_vulkan_context(
     params: &SkiaVulkanContextParams<'_>,
 ) -> Result<DirectContext, GpuSurfaceError> {
+    const _: () = {
+        assert!(std::mem::size_of::<ash_vk::PhysicalDeviceFeatures2<'_>>() == std::mem::size_of::<vk::PhysicalDeviceFeatures2>());
+        assert!(std::mem::align_of::<ash_vk::PhysicalDeviceFeatures2<'_>>() == std::mem::align_of::<vk::PhysicalDeviceFeatures2>());
+    };
     let get_proc = |gpo: vk::GetProcOf| {
         // SAFETY: Skia queries Vulkan entrypoints using valid handles and NUL-terminated names while `entry`/`instance` are live.
         unsafe {
@@ -263,26 +284,32 @@ pub(super) fn create_skia_vulkan_context(
                     (params.instance.fp_v1_0().get_device_proc_addr)(vk_dev, name)
                 }
             };
-            f.map(|fp| fp as *const std::ffi::c_void)
-                .unwrap_or(ptr::null())
+            f.map(|fp| fp as *const std::ffi::c_void).unwrap_or(ptr::null())
         }
     };
 
     let inst_ext_refs: Vec<&str> = params.instance_exts.iter().map(String::as_str).collect();
     let dev_ext_refs: Vec<&str> = params.device_exts.iter().map(String::as_str).collect();
-    // SAFETY: All Vulkan handles are valid and kept alive in `VulkanNativeSwapchain` longer than the returned `DirectContext`.
-    let backend_context = unsafe {
-        vk::BackendContext::new_builder(
-            params.instance.handle().as_raw() as _,
-            params.physical_device.as_raw() as _,
-            params.device.handle().as_raw() as _,
-            (params.queue.as_raw() as _, params.queue_family_index as usize),
-            &get_proc,
-            Some((1, 1, 0).into()),
-        )
-        .with_extensions(&inst_ext_refs, &dev_ext_refs)
-        .build()
-    };
+    let mut ycbcr_feat = ash_vk::PhysicalDeviceSamplerYcbcrConversionFeatures::default()
+        .sampler_ycbcr_conversion(params.sampler_ycbcr_conversion);
+    let features2 = ash_vk::PhysicalDeviceFeatures2::default().push_next(&mut ycbcr_feat);
+    let mut builder = vk::BackendContext::new_builder(
+        params.instance.handle().as_raw() as _,
+        params.physical_device.as_raw() as _,
+        params.device.handle().as_raw() as _,
+        (params.queue.as_raw() as _, params.queue_family_index as usize),
+        &get_proc,
+        Some((1, 1, 0).into()),
+    )
+    .with_extensions(&inst_ext_refs, &dev_ext_refs);
+    if params.sampler_ycbcr_conversion {
+        // SAFETY: `ash_vk::PhysicalDeviceFeatures2` and `vk::PhysicalDeviceFeatures2` have identical
+        // `#[repr(C)]` layout (asserted above), and `ycbcr_feat` + `features2` outlive `make_vulkan`.
+        let sk_features2 = unsafe { &*(&raw const features2).cast::<vk::PhysicalDeviceFeatures2>() };
+        builder = builder.with_device_features(sk_features2);
+    }
+    // SAFETY: All Vulkan handles are valid and kept alive in `VulkanNativeSwapchain` longer than `DirectContext`.
+    let backend_context = unsafe { builder.build() };
 
     direct_contexts::make_vulkan(&backend_context, None).ok_or_else(|| {
         GpuSurfaceError::SurfaceCreationFailed(
@@ -513,10 +540,11 @@ pub(super) fn create_vk_swapchain(
     })
 }
 
-pub(super) fn destroy_sync_objects(device: &ash::Device, sync_frames: &[FrameSyncObjects]) {
+pub(super) fn destroy_sync_objects(device: &ash::Device, sync_frames: &mut [FrameSyncObjects]) {
     // SAFETY: All semaphores and fences in `sync_frames` belong to `device` and are no longer in use.
     unsafe {
         for sync in sync_frames {
+            sync.retired.clear();
             device.destroy_semaphore(sync.image_available, None);
             device.destroy_semaphore(sync.render_finished, None);
             device.destroy_fence(sync.in_flight, None);
@@ -536,7 +564,7 @@ pub(super) fn create_sync_objects(
         let image_available = match unsafe { device.create_semaphore(&sem_info, None) } {
             Ok(s) => s,
             Err(e) => {
-                destroy_sync_objects(device, &out);
+                destroy_sync_objects(device, &mut out);
                 return Err(classify_vk_surface_err(e, "create_semaphore"));
             }
         };
@@ -548,7 +576,7 @@ pub(super) fn create_sync_objects(
                 unsafe {
                     device.destroy_semaphore(image_available, None);
                 }
-                destroy_sync_objects(device, &out);
+                destroy_sync_objects(device, &mut out);
                 return Err(classify_vk_surface_err(e, "create_semaphore"));
             }
         };
@@ -561,7 +589,7 @@ pub(super) fn create_sync_objects(
                     device.destroy_semaphore(render_finished, None);
                     device.destroy_semaphore(image_available, None);
                 }
-                destroy_sync_objects(device, &out);
+                destroy_sync_objects(device, &mut out);
                 return Err(classify_vk_surface_err(e, "create_fence"));
             }
         };
@@ -570,6 +598,8 @@ pub(super) fn create_sync_objects(
             render_finished,
             in_flight,
             in_flight_pending: false,
+            ticket: 0,
+            retired: Vec::new(),
         });
     }
     Ok(out)
@@ -585,43 +615,25 @@ pub(super) fn map_ash_to_skia_format(fmt: ash_vk::Format) -> vk::Format {
 }
 
 pub(super) fn wrap_vk_swapchain_image(
-    direct_context: &mut DirectContext,
-    image: ash_vk::Image,
-    vk_extent: ash_vk::Extent2D,
-    format: ash_vk::Format,
-    color_type: ColorType,
-    queue_family_index: u32,
+    direct_context: &mut DirectContext, image: ash_vk::Image, vk_extent: ash_vk::Extent2D,
+    format: ash_vk::Format, color_type: ColorType, queue_family_index: u32,
     image_available: ash_vk::Semaphore,
 ) -> Option<Surface> {
     let vk_format = map_ash_to_skia_format(format);
     // SAFETY: `image` is a live swapchain `VkImage` owned by the active swapchain for this frame.
     let mut image_info = unsafe {
         vk::ImageInfo::new(
-            image.as_raw() as _,
-            vk::Alloc::default(),
-            vk::ImageTiling::OPTIMAL,
-            vk::ImageLayout::UNDEFINED,
-            vk_format,
-            1,
-            queue_family_index,
-            None,
-            Protected::No,
-            vk::SharingMode::EXCLUSIVE,
+            image.as_raw() as _, vk::Alloc::default(), vk::ImageTiling::OPTIMAL,
+            vk::ImageLayout::UNDEFINED, vk_format, 1, queue_family_index,
+            None, Protected::No, vk::SharingMode::EXCLUSIVE,
         )
     };
     image_info.image_usage_flags = ash_vk::ImageUsageFlags::COLOR_ATTACHMENT.as_raw();
-
     let backend_rt = backend_render_targets::make_vk(
-        (vk_extent.width as i32, vk_extent.height as i32),
-        &image_info,
+        (vk_extent.width as i32, vk_extent.height as i32), &image_info,
     );
     let mut surface = surfaces::wrap_backend_render_target(
-        direct_context,
-        &backend_rt,
-        SurfaceOrigin::TopLeft,
-        color_type,
-        None,
-        None,
+        direct_context, &backend_rt, SurfaceOrigin::TopLeft, color_type, None, None,
     )?;
     // SAFETY: `image_available` is a live `VkSemaphore` kept alive inside `VulkanWindowState`.
     let acquire_sem = unsafe { backend_semaphores::make_vk(image_available.as_raw() as _) };

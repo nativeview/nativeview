@@ -19,12 +19,18 @@ use skia_safe::{
     ImageInfo, MipmapMode, Paint, Rect, SamplingOptions,
 };
 
+#[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+use super::external_texture_d3d12::{
+    import_d3d12_frame, D3d12DeviceHandle, D3d12ExternalTextureCache, D3d12TextureHandles,
+};
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 use super::external_texture_metal::{
     import_metal_frame, MetalDeviceHandle, MetalTextureCacheOwner, MetalTextureHandles,
 };
-#[cfg(not(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios"))))]
-type MetalTextureHandles = ();
+#[cfg(feature = "skia-vulkan")]
+use super::external_texture_vulkan::{
+    import_vulkan_frame, VulkanExternalContext, VulkanTextureHandles,
+};
 use super::renderer_cache::SkiaRendererCaches;
 use super::skia_primitives::{apply_clip, rect_is_valid};
 use super::SkiaPluginContext;
@@ -32,6 +38,25 @@ use crate::table_system::ExternalTextureBinding;
 
 const MAX_EXTERNAL_TEXTURES: usize = 32;
 const STALE_EXTERNAL_TEXTURE_FRAMES: u64 = 2;
+
+/// Platform-agnostic owned native GPU handles retained strictly after `skia_safe::Image` drops
+/// and strictly before `ExternalFrameLease` drops (`[INV:gpu-context-loss-drop-order]`).
+pub(crate) enum GpuTextureHandles {
+    None,
+    #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+    Metal { _handles: MetalTextureHandles },
+    #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+    D3d12 { _handles: D3d12TextureHandles },
+    #[cfg(feature = "skia-vulkan")]
+    Vulkan { _handles: VulkanTextureHandles },
+}
+
+impl GpuTextureHandles {
+    #[inline]
+    fn is_some(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FrameStamp {
@@ -68,30 +93,31 @@ struct CachedExternalTexture {
     last_gpu_ticket: u64,
     // Drop order [INV:gpu-context-loss-drop-order]: Skia Image -> native handles -> ExternalFrameLease.
     image: Image,
-    _metal_handles: Option<MetalTextureHandles>,
+    _gpu_handles: GpuTextureHandles,
     _lease: Option<ExternalFrameLease>,
 }
 
 pub(crate) struct RetiredExternalTexture {
-    #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     retire_after_ticket: u64,
     // Drop order: native handles strictly BEFORE ExternalFrameLease.
-    _metal_handles: Option<MetalTextureHandles>,
+    _gpu_handles: GpuTextureHandles,
     _lease: Option<ExternalFrameLease>,
 }
 
 const _: () = {
     fn assert_send<T: Send>() {}
+    let _ = assert_send::<GpuTextureHandles>;
     let _ = assert_send::<RetiredExternalTexture>;
 };
 
 /// Per-presenter cache of live external-texture `skia_safe::Image` imports, async GPU retirement
 /// ring, and held frame leases.
 pub(crate) struct ExternalTextureCache {
-    // Drop order: active & retired entries strictly BEFORE `metal_cache` and `metal_device`.
+    // Drop order: active & retired entries strictly BEFORE native caches and device handles.
     entries: Vec<CachedExternalTexture>,
     retired: Vec<RetiredExternalTexture>,
-    nv12_scratch: Vec<u8>,
+    decode_scratch: Vec<u8>,
     frame_counter: u64,
     use_seq: u64,
     active_gpu_ticket: u64,
@@ -102,12 +128,18 @@ pub(crate) struct ExternalTextureCache {
     metal_cache: Option<MetalTextureCacheOwner>,
     #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     metal_device: Option<MetalDeviceHandle>,
+    #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+    d3d12_cache: Option<D3d12ExternalTextureCache>,
+    #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+    d3d12_device: Option<D3d12DeviceHandle>,
+    #[cfg(feature = "skia-vulkan")]
+    vulkan_ctx: Option<VulkanExternalContext>,
 }
 
 impl ExternalTextureCache {
     pub(crate) fn new() -> Self {
         Self {
-            entries: Vec::new(), retired: Vec::new(), nv12_scratch: Vec::new(),
+            entries: Vec::new(), retired: Vec::new(), decode_scratch: Vec::new(),
             frame_counter: 0, use_seq: 0, active_gpu_ticket: 0, completed_gpu_ticket: 0,
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
             metal_cache_dirty: false,
@@ -115,6 +147,12 @@ impl ExternalTextureCache {
             metal_cache: None,
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
             metal_device: None,
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            d3d12_cache: None,
+            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+            d3d12_device: None,
+            #[cfg(feature = "skia-vulkan")]
+            vulkan_ctx: None,
         }
     }
 
@@ -129,19 +167,43 @@ impl ExternalTextureCache {
         }
     }
 
+    #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+    pub(crate) fn set_d3d12_device(&mut self, device: D3d12DeviceHandle) {
+        let same = self
+            .d3d12_device
+            .as_ref()
+            .is_some_and(|cur| cur.raw_device_ptr() == device.raw_device_ptr());
+        if !same {
+            self.evict_gpu();
+            self.d3d12_device = Some(device);
+        }
+    }
+
+    #[cfg(feature = "skia-vulkan")]
+    pub(crate) fn set_vulkan_context(&mut self, ctx: VulkanExternalContext) {
+        let same = self
+            .vulkan_ctx
+            .as_ref()
+            .is_some_and(|cur| cur.device.handle() == ctx.device.handle());
+        if !same {
+            self.evict_gpu();
+            self.vulkan_ctx = Some(ctx);
+        }
+    }
+
     #[inline]
     pub(crate) fn begin_frame(&mut self) {
         self.frame_counter = self.frame_counter.saturating_add(1);
     }
 
-    #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     #[inline]
     pub(crate) fn sync_gpu_frame(&mut self, active_ticket: u64, completed_ticket: u64) {
         self.active_gpu_ticket = active_ticket;
         self.retire_completed(completed_ticket);
     }
 
-    #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     #[inline]
     pub(crate) fn retire_completed(&mut self, completed_ticket: u64) {
         self.completed_gpu_ticket = self.completed_gpu_ticket.max(completed_ticket);
@@ -151,7 +213,7 @@ impl ExternalTextureCache {
         }
     }
 
-    #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     pub(crate) fn drain_retired_for_commit(&mut self) -> Vec<RetiredExternalTexture> {
         if self.retired.is_empty() { return Vec::new(); }
         #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -159,12 +221,12 @@ impl ExternalTextureCache {
         std::mem::take(&mut self.retired)
     }
 
-    #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     pub(crate) fn requeue_retired(&mut self, batch: Vec<RetiredExternalTexture>) {
         if self.retired.is_empty() { self.retired = batch; } else { self.retired.extend(batch); }
     }
 
-    #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     pub(crate) fn finish_gpu_frame(&mut self, completed_ticket: u64) {
         let had_retired = !self.retired.is_empty();
         self.retire_completed(completed_ticket);
@@ -203,13 +265,13 @@ impl ExternalTextureCache {
     }
 
     fn retire_entry(&mut self, entry: CachedExternalTexture) {
-        let CachedExternalTexture { gpu_backed, last_gpu_ticket, image, _metal_handles, _lease, .. } = entry;
+        let CachedExternalTexture { gpu_backed, last_gpu_ticket, image, _gpu_handles, _lease, .. } = entry;
         drop(image);
-        if gpu_backed && last_gpu_ticket > self.completed_gpu_ticket && (_metal_handles.is_some() || _lease.is_some()) {
+        if gpu_backed && last_gpu_ticket > self.completed_gpu_ticket && (_gpu_handles.is_some() || _lease.is_some()) {
             self.retired.push(RetiredExternalTexture {
-                #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+                #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
                 retire_after_ticket: last_gpu_ticket,
-                _metal_handles,
+                _gpu_handles,
                 _lease,
             });
         }
@@ -220,21 +282,81 @@ impl ExternalTextureCache {
         self.retired.clear();
         #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
         { self.metal_cache = None; self.metal_cache_dirty = false; }
+        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+        if let Some(cache) = self.d3d12_cache.as_mut() {
+            cache.evict_all();
+        }
+        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+        { self.d3d12_cache = None; }
     }
 
-    pub(crate) fn release_scratch(&mut self) { self.nv12_scratch = Vec::new(); }
+    pub(crate) fn release_scratch(&mut self) { self.decode_scratch = Vec::new(); }
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.retired.clear();
-        self.nv12_scratch = Vec::new();
+        self.decode_scratch = Vec::new();
         #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
         { self.metal_cache = None; self.metal_cache_dirty = false; }
+        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+        if let Some(cache) = self.d3d12_cache.as_mut() {
+            cache.evict_all();
+        }
+        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+        { self.d3d12_cache = None; }
     }
 
-    #[cfg(test)] pub(crate) fn retired_len(&self) -> usize { self.retired.len() }
+    #[cfg(all(test, feature = "skia-metal", target_os = "macos"))]
+    pub(crate) fn retired_len(&self) -> usize { self.retired.len() }
     #[cfg(test)] pub(crate) fn entries_len(&self) -> usize { self.entries.len() }
     #[cfg(test)] pub(crate) fn has_texture(&self, id: ExternalTextureId) -> bool { self.entries.iter().any(|e| e.texture_id == id) }
+
+    #[cfg(any(
+        all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
+        all(feature = "skia-d3d", target_os = "windows"),
+        feature = "skia-vulkan"
+    ))]
+    fn try_import_gpu(
+        &mut self,
+        context_tag: u32,
+        dc: &mut DirectContext,
+        lease: &ExternalFrameLease,
+    ) -> Option<(Image, GpuTextureHandles)> {
+        if context_tag == 0 || dc.abandoned() {
+            return None;
+        }
+        #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+        if let Some(device) = self.metal_device.clone() {
+            if self.metal_cache.as_ref().is_none_or(|c| !c.matches(context_tag, &device)) {
+                if self.metal_cache.is_some() { self.evict_gpu(); }
+                self.metal_cache = MetalTextureCacheOwner::new(context_tag, device);
+            }
+            if let Some(cache_owner) = self.metal_cache.as_mut()
+                && let Some((image, _handles)) = import_metal_frame(cache_owner, dc, lease)
+            {
+                return Some((image, GpuTextureHandles::Metal { _handles }));
+            }
+        }
+        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+        if let Some(device) = self.d3d12_device.clone() {
+            if self.d3d12_cache.as_ref().is_none_or(|c| !c.matches(context_tag, &device)) {
+                if self.d3d12_cache.is_some() { self.evict_gpu(); }
+                self.d3d12_cache = D3d12ExternalTextureCache::new(context_tag, device);
+            }
+            if let Some(cache_owner) = self.d3d12_cache.as_mut()
+                && let Some((image, _handles)) = import_d3d12_frame(cache_owner, dc, lease)
+            {
+                return Some((image, GpuTextureHandles::D3d12 { _handles }));
+            }
+        }
+        #[cfg(feature = "skia-vulkan")]
+        if let Some(vk_ctx) = self.vulkan_ctx.as_ref()
+            && let Some((image, _handles)) = import_vulkan_frame(vk_ctx, dc, lease)
+        {
+            return Some((image, GpuTextureHandles::Vulkan { _handles }));
+        }
+        None
+    }
 
     pub(super) fn resolve_image(
         &mut self,
@@ -255,34 +377,29 @@ impl ExternalTextureCache {
         }
         self.evict_texture(texture_id);
 
-        #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-        if context_tag != 0
-            && let Some(dc) = direct_context.as_deref_mut()
-            && !dc.abandoned()
-            && let Some(device) = self.metal_device.clone()
+        #[cfg(any(
+            all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
+            all(feature = "skia-d3d", target_os = "windows"),
+            feature = "skia-vulkan"
+        ))]
+        if let Some(dc) = direct_context.as_deref_mut()
+            && let Some((image, handles)) = self.try_import_gpu(context_tag, dc, &lease)
         {
-            if self.metal_cache.as_ref().is_none_or(|c| !c.matches(context_tag, &device)) {
-                if self.metal_cache.is_some() { self.evict_gpu(); }
-                self.metal_cache = MetalTextureCacheOwner::new(context_tag, device);
-            }
-            if let Some(cache_owner) = self.metal_cache.as_mut()
-                && let Some((image, handles)) = import_metal_frame(cache_owner, dc, &lease)
-            {
-                let out = image.clone();
-                self.push_entry(CachedExternalTexture {
-                    texture_id, stamp, gpu_backed: true, last_seen_frame: frame_now,
-                    last_used_seq: use_seq, last_gpu_ticket: gpu_ticket, image,
-                    _metal_handles: Some(handles), _lease: Some(lease),
-                });
-                return Some(out);
-            }
+            let out = image.clone();
+            self.push_entry(CachedExternalTexture {
+                texture_id, stamp, gpu_backed: true, last_seen_frame: frame_now,
+                last_used_seq: use_seq, last_gpu_ticket: gpu_ticket, image,
+                _gpu_handles: handles, _lease: Some(lease),
+            });
+            return Some(out);
         }
 
-        let raster = with_decoded_cpu_frame(&lease, &mut self.nv12_scratch, |px| {
+        let raster = with_decoded_cpu_frame(&lease, &mut self.decode_scratch, |px| {
             let (ct, at) = match px.layout {
                 CpuPixelLayout::Bgra8Premul => (ColorType::BGRA8888, AlphaType::Premul),
                 CpuPixelLayout::Rgba8Premul => (ColorType::RGBA8888, AlphaType::Premul),
                 CpuPixelLayout::Bgra8Opaque => (ColorType::BGRA8888, AlphaType::Opaque),
+                CpuPixelLayout::Rgba8Opaque => (ColorType::RGBA8888, AlphaType::Opaque),
             };
             let dims = (i32::try_from(px.width).ok()?, i32::try_from(px.height).ok()?);
             images::raster_from_data(&ImageInfo::new(dims, ct, at, None), Data::new_copy(px.bytes), px.stride)
@@ -301,16 +418,16 @@ impl ExternalTextureCache {
         self.push_entry(CachedExternalTexture {
             texture_id, stamp, gpu_backed, last_seen_frame: frame_now,
             last_used_seq: use_seq, last_gpu_ticket: gpu_ticket, image,
-            _metal_handles: None, _lease: None,
+            _gpu_handles: GpuTextureHandles::None, _lease: None,
         });
         Some(out)
     }
 
     fn push_entry(&mut self, entry: CachedExternalTexture) {
         if self.entries.len() >= MAX_EXTERNAL_TEXTURES
-            && let Some((lru_idx, _)) = self.entries.iter().enumerate().min_by_key(|(_, e)| e.last_used_seq)
+            && let Some((oldest_idx, _)) = self.entries.iter().enumerate().min_by_key(|(_, e)| e.last_used_seq)
         {
-            let evicted = self.entries.swap_remove(lru_idx);
+            let evicted = self.entries.swap_remove(oldest_idx);
             self.retire_entry(evicted);
         }
         self.entries.push(entry);

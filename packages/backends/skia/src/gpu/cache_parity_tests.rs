@@ -526,7 +526,7 @@ fn vulkan_vs_cpu_skia_whole_frame_parity_gpu_cache_and_clean_drop() {
             return;
         }
     };
-    let (vk_sw, _buf, mut fx) = verify_hardware_gpu_parity_and_warm_cache(
+    let (vk_sw, _buf, fx) = verify_hardware_gpu_parity_and_warm_cache(
         "Vulkan",
         GpuBackendKind::Vulkan,
         "nve-test://4b-vulkan-parity-img",

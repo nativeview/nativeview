@@ -104,6 +104,20 @@ pub trait NativeSwapchain {
         None
     }
 
+    /// Optional D3D12 device + command queue handles for zero-copy shared-handle import.
+    #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+    fn d3d12_device(&self) -> Option<super::external_texture_d3d12::D3d12DeviceHandle> {
+        None
+    }
+
+    /// Optional Vulkan device/instance context for zero-copy DMA-BUF / AHardwareBuffer import.
+    #[cfg(feature = "skia-vulkan")]
+    fn vulkan_external_context(
+        &self,
+    ) -> Option<super::external_texture_vulkan::VulkanExternalContext> {
+        None
+    }
+
     /// Monotonic GPU submit ticket for the frame currently being recorded (`0` = synchronous/CPU).
     fn current_gpu_ticket(&self) -> u64 {
         0
@@ -190,6 +204,14 @@ impl<S: NativeSwapchain> GaneshPresenter<S> {
         #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
         if let Some(device) = inner.metal_device() {
             renderer.caches.borrow_mut().external_textures.set_metal_device(device);
+        }
+        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
+        if let Some(device) = inner.d3d12_device() {
+            renderer.caches.borrow_mut().external_textures.set_d3d12_device(device);
+        }
+        #[cfg(feature = "skia-vulkan")]
+        if let Some(ctx) = inner.vulkan_external_context() {
+            renderer.caches.borrow_mut().external_textures.set_vulkan_context(ctx);
         }
         Self {
             renderer,

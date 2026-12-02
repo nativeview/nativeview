@@ -1,5 +1,5 @@
 //! Zero-copy Apple Metal external-texture import (`IOSurface` & `CVPixelBuffer`) via
-//! `CVMetalTextureCache` for single-plane BGRA8/RGBA8 and bi-planar NV12 YUVA textures.
+//! `CVMetalTextureCache` for single-plane BGRA8/RGBA8 and bi-planar NV12 / 10-bit P010 YUVA.
 //!
 //! Lifetime & drop order (`[INV:gpu-context-loss-drop-order]`):
 //! 1. `skia_safe::Image` drops first (releasing Skia's `GrBackendTexture` / `GrMtlTextureInfo`).
@@ -27,17 +27,23 @@ use skia_safe::{
 pub(crate) type MetalDeviceHandle = Retained<ProtocolObject<dyn MTLDevice>>;
 
 const MTL_FMT_R8_UNORM: usize = 10;
+const MTL_FMT_R16_UNORM: usize = 20;
 const MTL_FMT_RG8_UNORM: usize = 30;
+const MTL_FMT_RG16_UNORM: usize = 60;
 const MTL_FMT_RGBA8_UNORM: usize = 70;
 const MTL_FMT_BGRA8_UNORM: usize = 80;
 const CV_FMT_32_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
 const CV_FMT_32_RGBA: u32 = u32::from_be_bytes(*b"RGBA");
 const CV_FMT_420V: u32 = u32::from_be_bytes(*b"420v");
 const CV_FMT_420F: u32 = u32::from_be_bytes(*b"420f");
+const CV_FMT_X420: u32 = u32::from_be_bytes(*b"x420");
+const CV_FMT_XF20: u32 = u32::from_be_bytes(*b"xf20");
 
 const _: () = {
     assert!(MTLPixelFormat::R8Unorm.0 == MTL_FMT_R8_UNORM);
+    assert!(MTLPixelFormat::R16Unorm.0 == MTL_FMT_R16_UNORM);
     assert!(MTLPixelFormat::RG8Unorm.0 == MTL_FMT_RG8_UNORM);
+    assert!(MTLPixelFormat::RG16Unorm.0 == MTL_FMT_RG16_UNORM);
     assert!(MTLPixelFormat::RGBA8Unorm.0 == MTL_FMT_RGBA8_UNORM);
     assert!(MTLPixelFormat::BGRA8Unorm.0 == MTL_FMT_BGRA8_UNORM);
     assert!(FrameColorSpace::Unspecified as usize == 0 && FrameColorSpace::Srgb as usize == 1);
@@ -157,8 +163,13 @@ const YUV_CS_FULL: [YUVColorSpace; 6] = [
 
 #[inline]
 pub(crate) fn select_yuv_color_space(frame: &ExternalFrame) -> YUVColorSpace {
-    let idx = frame.color_space_enum().unwrap_or(FrameColorSpace::Rec601) as usize;
-    if matches!(frame.color_range_enum(), Some(FrameColorRange::Full)) { YUV_CS_FULL[idx] } else { YUV_CS_LIMITED[idx] }
+    let cs = frame.color_space_enum().unwrap_or(FrameColorSpace::Rec601);
+    let full = matches!(frame.color_range_enum(), Some(FrameColorRange::Full));
+    if frame.pixel_format_enum() == Some(FramePixelFormat::P010) && cs == FrameColorSpace::Bt2020 {
+        return if full { YUVColorSpace::BT2020_10bit_Full } else { YUVColorSpace::BT2020_10bit_Limited };
+    }
+    let idx = cs as usize;
+    if full { YUV_CS_FULL[idx] } else { YUV_CS_LIMITED[idx] }
 }
 
 fn create_plane_texture(
@@ -187,8 +198,35 @@ fn create_plane_texture(
     Some((cv_tex, unsafe { gpu::backend_textures::make_mtl((w_i32, h_i32), gpu::Mipmapped::No, &tex_info, label) }))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn import_biplanar_metal(
+    cache: *mut c_void, dc: &mut DirectContext, cv_pb: *mut c_void, frame: &ExternalFrame,
+    w: usize, h: usize, plane_count: usize, cv_fmt: u32,
+    valid_fmts: [u32; 2], y_mtl: usize, uv_mtl: usize, labels: [&str; 2],
+    handles: &mut MetalTextureHandles,
+) -> Option<Image> {
+    let (uv_w, uv_h) = (w.div_ceil(2), h.div_ceil(2));
+    if plane_count != 2 || (cv_fmt != valid_fmts[0] && cv_fmt != valid_fmts[1]) {
+        return None;
+    }
+    // SAFETY: `cv_pb` is a live bi-planar `CVPixelBufferRef` with `plane_count == 2`.
+    let (p0_w, p0_h, p1_w, p1_h) = unsafe {
+        (CVPixelBufferGetWidthOfPlane(cv_pb, 0), CVPixelBufferGetHeightOfPlane(cv_pb, 0),
+         CVPixelBufferGetWidthOfPlane(cv_pb, 1), CVPixelBufferGetHeightOfPlane(cv_pb, 1))
+    };
+    if p0_w != w || p0_h != h || p1_w != uv_w || p1_h != uv_h { return None; }
+    let (w_i32, h_i32) = (i32::try_from(w).ok()?, i32::try_from(h).ok()?);
+    let (cv_y, tex_y) = create_plane_texture(cache, cv_pb, y_mtl, w, h, 0, labels[0])?;
+    handles.cv_textures[0] = cv_y;
+    let (cv_uv, tex_uv) = create_plane_texture(cache, cv_pb, uv_mtl, uv_w, uv_h, 1, labels[1])?;
+    handles.cv_textures[1] = cv_uv;
+    let yuva_info = YUVAInfo::new((w_i32, h_i32), PlaneConfig::Y_UV, Subsampling::S420, select_yuv_color_space(frame), None, None)?;
+    let yuva_textures = YUVABackendTextures::new(&yuva_info, &[tex_y, tex_uv], SurfaceOrigin::TopLeft)?;
+    gpu::images::texture_from_yuva_textures(dc, &yuva_textures, None)
+}
+
 /// Imports an `IOSurface` or `CVPixelBuffer`-backed [`ExternalFrameLease`] zero-copy into Skia
-/// Ganesh Metal as a BGRA8/RGBA8 borrowed texture or bi-planar NV12 YUVA texture.
+/// Ganesh Metal as a BGRA8/RGBA8 borrowed texture or bi-planar NV12 / 10-bit P010 YUVA texture.
 pub(crate) fn import_metal_frame(
     cache_owner: &mut MetalTextureCacheOwner,
     dc: &mut DirectContext,
@@ -233,23 +271,21 @@ pub(crate) fn import_metal_frame(
             Some((img, handles))
         }
         FramePixelFormat::Nv12 => {
-            let (uv_w, uv_h) = (w.div_ceil(2), h.div_ceil(2));
-            if plane_count != 2 || !matches!(cv_fmt, CV_FMT_420V | CV_FMT_420F) { return None; }
-            // SAFETY: `cv_pb` is a live bi-planar `CVPixelBufferRef` with `plane_count == 2`.
-            let (p0_w, p0_h, p1_w, p1_h) = unsafe {
-                (CVPixelBufferGetWidthOfPlane(cv_pb, 0), CVPixelBufferGetHeightOfPlane(cv_pb, 0),
-                 CVPixelBufferGetWidthOfPlane(cv_pb, 1), CVPixelBufferGetHeightOfPlane(cv_pb, 1))
-            };
-            if p0_w != w || p0_h != h || p1_w != uv_w || p1_h != uv_h { return None; }
-            let (w_i32, h_i32) = (i32::try_from(w).ok()?, i32::try_from(h).ok()?);
-            let (cv_y, tex_y) = create_plane_texture(cache_owner.cache, cv_pb, MTL_FMT_R8_UNORM, w, h, 0, "nve_ext_nv12_y")?;
-            handles.cv_textures[0] = cv_y;
-            let (cv_uv, tex_uv) = create_plane_texture(cache_owner.cache, cv_pb, MTL_FMT_RG8_UNORM, uv_w, uv_h, 1, "nve_ext_nv12_uv")?;
-            handles.cv_textures[1] = cv_uv;
-            let yuva_info = YUVAInfo::new((w_i32, h_i32), PlaneConfig::Y_UV, Subsampling::S420, select_yuv_color_space(frame), None, None)?;
-            let yuva_textures = YUVABackendTextures::new(&yuva_info, &[tex_y, tex_uv], SurfaceOrigin::TopLeft)?;
-            Some((gpu::images::texture_from_yuva_textures(dc, &yuva_textures, None)?, handles))
+            let img = import_biplanar_metal(
+                cache_owner.cache, dc, cv_pb, frame, w, h, plane_count, cv_fmt,
+                [CV_FMT_420V, CV_FMT_420F], MTL_FMT_R8_UNORM, MTL_FMT_RG8_UNORM,
+                ["nve_ext_nv12_y", "nve_ext_nv12_uv"], &mut handles,
+            )?;
+            Some((img, handles))
         }
-        FramePixelFormat::P010 | FramePixelFormat::Yuv420_888 => None,
+        FramePixelFormat::P010 => {
+            let img = import_biplanar_metal(
+                cache_owner.cache, dc, cv_pb, frame, w, h, plane_count, cv_fmt,
+                [CV_FMT_X420, CV_FMT_XF20], MTL_FMT_R16_UNORM, MTL_FMT_RG16_UNORM,
+                ["nve_ext_p010_y", "nve_ext_p010_uv"], &mut handles,
+            )?;
+            Some((img, handles))
+        }
+        FramePixelFormat::Yuv420_888 => None,
     }
 }

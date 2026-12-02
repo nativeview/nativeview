@@ -27,7 +27,7 @@ impl VulkanSwapchain {
         let instance_guard = InstanceGuard::new(instance);
         let (physical_device, queue_family_index) =
             pick_physical_device(instance_guard.get(), None, &[])?;
-        let (device, queue, device_exts) =
+        let (device, queue, device_exts, external_caps) =
             create_device(instance_guard.get(), physical_device, queue_family_index, &[])?;
         let device_guard = DeviceGuard::new(device);
         let mut direct_context = create_skia_vulkan_context(&SkiaVulkanContextParams {
@@ -39,6 +39,7 @@ impl VulkanSwapchain {
             queue_family_index,
             instance_exts: &instance_exts,
             device_exts: &device_exts,
+            sampler_ycbcr_conversion: external_caps.sampler_ycbcr_conversion,
         })?;
         let surface = match create_ganesh_offscreen_surface(
             &mut direct_context,
@@ -60,6 +61,7 @@ impl VulkanSwapchain {
                 queue,
                 queue_family_index,
                 physical_device,
+                external_caps,
                 VulkanDeviceOwner {
                     device: device_guard.disarm(),
                     instance: instance_guard.disarm(),
@@ -107,7 +109,7 @@ impl VulkanSwapchain {
             Some((&surface_loader, surface_guard.get())),
             &[swapchain_ext],
         )?;
-        let (device, queue, device_exts) = create_device(
+        let (device, queue, device_exts, external_caps) = create_device(
             instance_guard.get(),
             physical_device,
             queue_family_index,
@@ -140,6 +142,7 @@ impl VulkanSwapchain {
             queue_family_index,
             instance_exts: &instance_exts,
             device_exts: &device_exts,
+            sampler_ycbcr_conversion: external_caps.sampler_ycbcr_conversion,
         })?;
 
         let sync_frames = sync_guard.disarm();
@@ -173,6 +176,7 @@ impl VulkanSwapchain {
                 queue,
                 queue_family_index,
                 physical_device,
+                external_caps,
                 VulkanDeviceOwner {
                     device,
                     instance,

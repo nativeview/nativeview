@@ -96,6 +96,12 @@ impl<'a> CpuPlanesGuard<'a> {
     pub fn plane_stride(&self, index: usize) -> Option<u32> {
         (index < self.plane_count).then(|| self.planes[index].stride_bytes)
     }
+
+    #[must_use]
+    #[inline]
+    pub fn plane_pixel_stride(&self, index: usize) -> Option<u16> {
+        (index < self.plane_count).then(|| self.planes[index].pixel_stride)
+    }
 }
 
 impl Drop for CpuPlanesGuard<'_> {

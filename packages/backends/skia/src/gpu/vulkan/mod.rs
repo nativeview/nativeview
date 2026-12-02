@@ -59,8 +59,9 @@ mod imp {
     use super::guards::{SwapchainGuard, VulkanDeviceOwner, VulkanWindowState};
     use super::setup::{
         create_sync_objects, create_vk_swapchain, destroy_sync_objects, wrap_vk_swapchain_image,
-        VkSwapchainParams,
+        GpuDropToken, VkSwapchainParams,
     };
+    use crate::gpu::external_texture_vulkan::{VulkanExternalCaps, VulkanExternalContext};
     use crate::gpu::ganesh::{
         create_ganesh_offscreen_surface, GaneshPresenter, NativeSwapchain,
     };
@@ -74,15 +75,20 @@ mod imp {
     pub struct VulkanNativeSwapchain {
         // Strict Rust field drop order [INV:gpu-context-loss-drop-order] (top to bottom):
         //   1. `surface` (Skia `Surface`)
-        //   2. `direct_context` (Skia `GrDirectContext`)
-        //   3. `window` (`sync_frames` -> `VkSwapchainKHR` -> `VkSurfaceKHR`)
-        //   4. `owner` (`VkDevice` -> `VkInstance` -> `ash::Entry`)
+        //   2. `staged_retired` (deferred GPU handles/leases)
+        //   3. `direct_context` (Skia `GrDirectContext`)
+        //   4. `window` (`sync_frames` -> `VkSwapchainKHR` -> `VkSurfaceKHR`)
+        //   5. `owner` (`VkDevice` -> `VkInstance` -> `ash::Entry`)
         surface: Option<Surface>,
+        staged_retired: Vec<GpuDropToken>,
         direct_context: DirectContext,
         window: Option<Box<VulkanWindowState>>,
         queue: ash_vk::Queue,
         queue_family_index: u32,
         physical_device: ash_vk::PhysicalDevice,
+        external_caps: VulkanExternalCaps,
+        next_gpu_ticket: u64,
+        completed_gpu_ticket: u64,
         owner: VulkanDeviceOwner,
         context_lost: bool,
         loss_reason: Option<GpuContextLossReason>,
@@ -94,41 +100,54 @@ mod imp {
     pub type VulkanSwapchain = GaneshPresenter<VulkanNativeSwapchain>;
 
     impl VulkanNativeSwapchain {
+        #[allow(clippy::too_many_arguments)]
         pub(super) fn new_raw(
-            surface: Option<Surface>,
-            direct_context: DirectContext,
-            window: Option<Box<VulkanWindowState>>,
-            queue: ash_vk::Queue,
-            queue_family_index: u32,
-            physical_device: ash_vk::PhysicalDevice,
-            owner: VulkanDeviceOwner,
+            surface: Option<Surface>, direct_context: DirectContext,
+            window: Option<Box<VulkanWindowState>>, queue: ash_vk::Queue,
+            queue_family_index: u32, physical_device: ash_vk::PhysicalDevice,
+            external_caps: VulkanExternalCaps, owner: VulkanDeviceOwner,
         ) -> Self {
             Self {
-                surface,
-                direct_context,
-                window,
-                queue,
-                queue_family_index,
-                physical_device,
-                owner,
-                context_lost: false,
-                loss_reason: None,
-                loss_code: 0,
-                loss_detail: None,
+                surface, staged_retired: Vec::new(), direct_context, window, queue,
+                queue_family_index, physical_device, external_caps, next_gpu_ticket: 1,
+                completed_gpu_ticket: 0, owner, context_lost: false, loss_reason: None,
+                loss_code: 0, loss_detail: None,
             }
         }
 
+        fn refresh_completed_ticket(&mut self) {
+            let min_pending = self
+                .window
+                .as_ref()
+                .and_then(|win| win.sync_frames.iter().filter(|s| s.in_flight_pending).map(|s| s.ticket).min());
+            let done = min_pending.map_or(self.next_gpu_ticket.saturating_sub(1), |t| t.saturating_sub(1));
+            self.completed_gpu_ticket = self.completed_gpu_ticket.max(done);
+        }
+
+        fn poll_completed_fences(&mut self) {
+            if let Some(win) = self.window.as_mut() {
+                for sync in &mut win.sync_frames {
+                    if sync.in_flight_pending
+                        // SAFETY: `sync.in_flight` is a live fence owned by `self.owner.device`.
+                        && unsafe { self.owner.device.get_fence_status(sync.in_flight) }.unwrap_or(false)
+                    {
+                        sync.in_flight_pending = false;
+                        sync.retired.clear();
+                    }
+                }
+            }
+            self.refresh_completed_ticket();
+        }
+
         fn record_context_loss(
-            &mut self,
-            reason: GpuContextLossReason,
-            code: i32,
-            detail: impl Into<String>,
+            &mut self, reason: GpuContextLossReason, code: i32, detail: impl Into<String>,
         ) {
             self.context_lost = true;
             if let Some(win) = self.window.as_mut() {
                 win.context_lost = true;
                 win.active_image_index = None;
                 win.swapchain_dirty = true;
+                for sync in &mut win.sync_frames { sync.retired.clear(); }
             }
             self.owner.context_lost = true;
             if self.loss_reason.is_none() {
@@ -137,6 +156,7 @@ mod imp {
                 self.loss_detail = Some(detail.into());
             }
             self.surface.take();
+            self.staged_retired.clear();
             self.direct_context.abandon();
         }
 
@@ -152,16 +172,9 @@ mod imp {
             err
         }
 
-        fn recreate_window_swapchain(
-            &mut self,
-            next: SwapchainExtent,
-        ) -> Result<(), GpuSurfaceError> {
-            if self.is_context_lost() {
-                return Err(self.context_lost_error());
-            }
-            let Some(win) = self.window.as_mut() else {
-                return Ok(());
-            };
+        fn recreate_window_swapchain(&mut self, next: SwapchainExtent) -> Result<(), GpuSurfaceError> {
+            if self.is_context_lost() { return Err(self.context_lost_error()); }
+            let Some(win) = self.window.as_mut() else { return Ok(()); };
             let frame_count = win.sync_frames.len().max(win.min_image_count as usize);
             let _ = self.direct_context.flush_submit_and_sync_cpu();
             // SAFETY: `self.owner.device` is live; waiting for idle drains GPU work before replacing swapchain & sync objects.
@@ -174,28 +187,23 @@ mod imp {
             win.swapchain_dirty = true;
             // Destroy and recreate binary semaphores & fences across swapchain recreation so no
             // signaled/unconsumed semaphore from an aborted or failed frame leaks (VUID 01286).
-            destroy_sync_objects(&self.owner.device, &win.sync_frames);
+            destroy_sync_objects(&self.owner.device, &mut win.sync_frames);
             win.sync_frames.clear();
             win.current_sync = 0;
+            self.staged_retired.clear();
+            self.completed_gpu_ticket = self.completed_gpu_ticket.max(self.next_gpu_ticket.saturating_sub(1));
 
             let old = win.swapchain_khr.take();
             let created_res = create_vk_swapchain(&VkSwapchainParams {
-                surface_loader: &win.surface_loader,
-                swapchain_loader: &win.swapchain_loader,
-                physical_device: self.physical_device,
-                surface: win.surface_khr,
-                extent: next,
-                vsync: win.vsync,
-                requested_images: win.min_image_count,
+                surface_loader: &win.surface_loader, swapchain_loader: &win.swapchain_loader,
+                physical_device: self.physical_device, surface: win.surface_khr, extent: next,
+                vsync: win.vsync, requested_images: win.min_image_count,
                 old_swapchain: old.unwrap_or_else(ash_vk::SwapchainKHR::null),
             });
-            // Destroy `old` immediately whether creation succeeded or failed: once passed as
-            // `oldSwapchain` it is retired and must never be passed again (VUID 01933).
+            // Destroy `old` immediately whether creation succeeded or failed (VUID 01933).
             if let Some(old_sc) = old {
                 // SAFETY: Device is idle and all Skia surfaces referencing `old_sc` were dropped above.
-                unsafe {
-                    win.swapchain_loader.destroy_swapchain(old_sc, None);
-                }
+                unsafe { win.swapchain_loader.destroy_swapchain(old_sc, None); }
             }
             let created = match created_res {
                 Ok(c) => c,
@@ -242,6 +250,10 @@ mod imp {
             // Drop any active Skia Surface before abandoning DirectContext; Rust then drops fields
             // in declaration order: `surface` -> `direct_context` -> `window` -> `owner`.
             self.surface.take();
+            self.staged_retired.clear();
+            if let Some(win) = self.window.as_mut() {
+                for sync in &mut win.sync_frames { sync.retired.clear(); }
+            }
             if lost {
                 self.direct_context.abandon();
             } else {
@@ -317,6 +329,39 @@ mod imp {
             trim_direct_context_memory(&mut self.direct_context, level);
         }
 
+        fn vulkan_external_context(&self) -> Option<VulkanExternalContext> {
+            Some(VulkanExternalContext {
+                instance: std::sync::Arc::new(self.owner.instance.clone()),
+                physical_device: self.physical_device,
+                device: std::sync::Arc::new(self.owner.device.clone()),
+                caps: self.external_caps,
+            })
+        }
+
+        fn current_gpu_ticket(&self) -> u64 { self.next_gpu_ticket }
+        fn completed_gpu_ticket(&self) -> u64 { self.completed_gpu_ticket }
+
+        fn attach_gpu_retirement(&mut self, token: GpuDropToken) -> Option<GpuDropToken> {
+            if self.window.is_some() { self.staged_retired.push(token); None } else { Some(token) }
+        }
+
+        fn sync_gpu_before_evict(&mut self) {
+            if !self.context_lost && !self.direct_context.abandoned() && !self.direct_context.is_device_lost() {
+                let _ = self.direct_context.flush_submit_and_sync_cpu();
+                // SAFETY: `self.owner.device` is live and healthy.
+                unsafe { let _ = self.owner.device.device_wait_idle(); }
+            }
+            self.staged_retired.clear();
+            if let Some(win) = self.window.as_mut() {
+                for sync in &mut win.sync_frames { sync.retired.clear(); }
+            }
+        }
+
+        fn mark_offscreen_synced(&mut self) {
+            self.completed_gpu_ticket = self.next_gpu_ticket;
+            self.next_gpu_ticket = self.next_gpu_ticket.saturating_add(1);
+        }
+
         fn resize_native(
             &mut self,
             prev: SwapchainExtent,
@@ -359,6 +404,7 @@ mod imp {
             if self.is_context_lost() {
                 return Err(self.context_lost_error());
             }
+            self.poll_completed_fences();
             let needs_recreate = self.window.as_ref().is_some_and(|win| {
                 win.swapchain_dirty || win.swapchain_khr.is_none() || win.sync_frames.is_empty()
             });
@@ -382,6 +428,7 @@ mod imp {
                         return Err(self.classify_and_record_err(err));
                     }
                     sync.in_flight_pending = false;
+                    sync.retired.clear();
                 }
                 // SAFETY: `swapchain_khr` and `sync.image_available` are live handles on `self.owner.device`.
                 let acquired = unsafe {
@@ -426,6 +473,7 @@ mod imp {
                 };
                 win.active_image_index = Some(image_index);
                 self.surface = Some(surface);
+                self.refresh_completed_ticket();
             }
             Ok(())
         }
@@ -493,6 +541,7 @@ mod imp {
                 if let Err(e) = self.direct_context.flush_and_submit_surface(surface, SyncCpu::Yes) {
                     return Err(self.classify_and_record_err(GpuSurfaceError::FlushFailed(e.to_string())));
                 }
+                self.mark_offscreen_synced();
             }
             Ok(())
         }
@@ -565,6 +614,10 @@ mod imp {
                     }
                     return Err(err);
                 }
+                let ticket = self.next_gpu_ticket;
+                self.next_gpu_ticket = ticket.saturating_add(1);
+                sync.ticket = ticket;
+                sync.retired.append(&mut self.staged_retired);
                 sync.in_flight_pending = true;
                 win.current_sync = (win.current_sync + 1) % win.sync_frames.len();
             }

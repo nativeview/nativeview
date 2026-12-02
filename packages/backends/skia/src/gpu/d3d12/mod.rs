@@ -70,18 +70,12 @@ mod imp {
     };
     use windows::{
         core::HRESULT,
-        Win32::{
-            Foundation::DXGI_STATUS_OCCLUDED,
-            Graphics::Dxgi::{
-                Common::DXGI_FORMAT_R8G8B8A8_UNORM, IDXGISwapChain3, DXGI_PRESENT,
-                DXGI_PRESENT_TEST,
-            },
-        },
+        Win32::Graphics::Dxgi::{Common::DXGI_FORMAT_R8G8B8A8_UNORM, IDXGISwapChain3},
     };
 
     use super::setup::{
         classify_d3d12_hr, create_d3d12_context, create_d3d12_window_resources,
-        wrap_dxgi_backbuffers,
+        present_dxgi_swapchain, wrap_dxgi_backbuffers, D3D12FenceTracker, GpuDropToken,
     };
     use super::D3D12SwapchainConfig;
     use crate::gpu::ganesh::{
@@ -113,8 +107,9 @@ mod imp {
     /// Platform-specific Direct3D 12 swapchain resources managed by [`GaneshPresenter`].
     pub struct D3D12NativeSwapchain {
         // Drop order invariant [INV:gpu-context-loss-drop-order]: surfaces & DirectContext
-        // must drop strictly before device/queue/adapter.
+        // must drop strictly before fence/device/queue/adapter.
         target: D3D12Target,
+        fence_tracker: D3D12FenceTracker,
         direct_context: DirectContext,
         _backend_context: d3d::BackendContext,
         context_lost: bool,
@@ -124,6 +119,18 @@ mod imp {
     }
 
     impl D3D12NativeSwapchain {
+        fn new_inner(
+            target: D3D12Target,
+            fence_tracker: D3D12FenceTracker,
+            direct_context: DirectContext,
+            backend_context: d3d::BackendContext,
+        ) -> Self {
+            Self {
+                target, fence_tracker, direct_context, _backend_context: backend_context,
+                context_lost: false, loss_reason: None, loss_code: 0, loss_detail: None,
+            }
+        }
+
         fn record_context_loss(
             &mut self,
             reason: GpuContextLossReason,
@@ -145,6 +152,7 @@ mod imp {
                     surface.take();
                 }
             }
+            self.fence_tracker.clear();
             self.direct_context.abandon();
         }
 
@@ -225,6 +233,7 @@ mod imp {
                     surface.take();
                 }
             }
+            self.fence_tracker.clear();
             if lost {
                 self.direct_context.abandon();
             } else {
@@ -284,6 +293,41 @@ mod imp {
             trim_direct_context_memory(&mut self.direct_context, level);
         }
 
+        fn d3d12_device(&self) -> Option<crate::gpu::external_texture_d3d12::D3d12DeviceHandle> {
+            Some(crate::gpu::external_texture_d3d12::D3d12DeviceHandle {
+                device: self._backend_context.device.clone(),
+                queue: self._backend_context.queue.clone(),
+            })
+        }
+
+        fn current_gpu_ticket(&self) -> u64 {
+            self.fence_tracker.current_ticket()
+        }
+
+        fn completed_gpu_ticket(&self) -> u64 {
+            self.fence_tracker.completed_ticket()
+        }
+
+        fn attach_gpu_retirement(&mut self, token: GpuDropToken) -> Option<GpuDropToken> {
+            if matches!(self.target, D3D12Target::Window(_)) {
+                self.fence_tracker.stage_retired(token);
+                None
+            } else {
+                Some(token)
+            }
+        }
+
+        fn sync_gpu_before_evict(&mut self) {
+            if !self.context_lost && !self.direct_context.abandoned() {
+                let _ = self.direct_context.flush_submit_and_sync_cpu();
+            }
+            self.fence_tracker.clear();
+        }
+
+        fn mark_offscreen_synced(&mut self) {
+            self.fence_tracker.mark_sync_completed();
+        }
+
         fn offscreen_surface_and_context_mut(
             &mut self,
         ) -> Option<(&mut Surface, &mut DirectContext)> {
@@ -295,19 +339,11 @@ mod imp {
             }
         }
 
-        fn resize_native(
-            &mut self,
-            prev: SwapchainExtent,
-            next: SwapchainExtent,
-        ) -> Result<bool, GpuSurfaceError> {
-            if self.is_context_lost() {
-                return Err(self.context_lost_error());
-            }
+        fn resize_native(&mut self, prev: SwapchainExtent, next: SwapchainExtent) -> Result<bool, GpuSurfaceError> {
+            if self.is_context_lost() { return Err(self.context_lost_error()); }
             match &mut self.target {
                 D3D12Target::Window(win) => {
-                    if next.width == win.buffer_extent.width
-                        && next.height == win.buffer_extent.height
-                    {
+                    if next.width == win.buffer_extent.width && next.height == win.buffer_extent.height {
                         win.buffer_extent.scale_factor = next.scale_factor;
                         return Ok(false);
                     }
@@ -317,61 +353,36 @@ mod imp {
                     // SAFETY: All Skia surfaces and COM backbuffer references were flushed and dropped above.
                     let resize_res = unsafe {
                         win.swap_chain.ResizeBuffers(
-                            win.buffer_count,
-                            next.width,
-                            next.height,
-                            DXGI_FORMAT_R8G8B8A8_UNORM,
-                            Default::default(),
+                            win.buffer_count, next.width, next.height, DXGI_FORMAT_R8G8B8A8_UNORM, Default::default(),
                         )
                     };
                     if let Err(err) = resize_res {
-                        let hr = err.code();
-                        if let Some(lost_err) = classify_d3d12_hr(
-                            hr,
-                            &self._backend_context.device,
-                            "IDXGISwapChain::ResizeBuffers",
-                        ) {
-                            if let GpuSurfaceError::ContextLost { reason, code, ref detail, .. } =
-                                lost_err
-                            {
+                        if let Some(lost_err) = classify_d3d12_hr(err.code(), &self._backend_context.device, "IDXGISwapChain::ResizeBuffers") {
+                            if let GpuSurfaceError::ContextLost { reason, code, ref detail, .. } = lost_err {
                                 self.record_context_loss(reason, code, detail.clone());
                             }
                             return Err(lost_err);
                         }
                         if let Ok(restored) = wrap_dxgi_backbuffers(
-                            &win.swap_chain,
-                            &self._backend_context.device,
-                            &mut self.direct_context,
-                            win.buffer_extent,
-                            win.buffer_count,
+                            &win.swap_chain, &self._backend_context.device, &mut self.direct_context, win.buffer_extent, win.buffer_count,
                         ) {
                             win.buffers = restored;
                         }
-                        let fallback = GpuSurfaceError::SurfaceCreationFailed(format!(
-                            "IDXGISwapChain::ResizeBuffers failed: {err}"
-                        ));
+                        let fallback = GpuSurfaceError::SurfaceCreationFailed(format!("IDXGISwapChain::ResizeBuffers failed: {err}"));
                         return Err(self.check_device_removed_or_abandoned(fallback));
                     }
                     win.buffer_extent = next;
                     match wrap_dxgi_backbuffers(
-                        &win.swap_chain,
-                        &self._backend_context.device,
-                        &mut self.direct_context,
-                        win.buffer_extent,
-                        win.buffer_count,
+                        &win.swap_chain, &self._backend_context.device, &mut self.direct_context, win.buffer_extent, win.buffer_count,
                     ) {
                         Ok(wrapped) => win.buffers = wrapped,
                         Err(err) => {
-                            if let GpuSurfaceError::ContextLost { reason, code, ref detail, .. } =
-                                err
-                            {
+                            if let GpuSurfaceError::ContextLost { reason, code, ref detail, .. } = err {
                                 self.record_context_loss(reason, code, detail.clone());
                                 return Err(err);
                             }
                             let checked = self.check_device_removed_or_abandoned(err);
-                            if checked.is_context_lost() {
-                                return Err(checked);
-                            }
+                            if checked.is_context_lost() { return Err(checked); }
                         }
                     }
                     Ok(true)
@@ -403,6 +414,7 @@ mod imp {
             if self.is_context_lost() {
                 return Err(self.context_lost_error());
             }
+            let _ = self.fence_tracker.poll();
             if let D3D12Target::Window(win) = &mut self.target {
                 debug_assert_eq!(win.buffer_extent, extent);
                 if win.buffers.is_empty() {
@@ -491,6 +503,7 @@ mod imp {
                             GpuSurfaceError::FlushFailed(e.to_string()),
                         ));
                     }
+                    self.mark_offscreen_synced();
                     Ok(())
                 }
             }
@@ -502,38 +515,7 @@ mod imp {
             }
             let hr = if let D3D12Target::Window(win) = &mut self.target {
                 win.active_index = None;
-                let sync_interval = u32::from(win.vsync);
-                if win.occluded {
-                    // SAFETY: `win.swap_chain` is live; probe occlusion with `DXGI_PRESENT_TEST`.
-                    let test_hr = unsafe { win.swap_chain.Present(0, DXGI_PRESENT_TEST) };
-                    if test_hr == DXGI_STATUS_OCCLUDED {
-                        return Ok(());
-                    }
-                    if test_hr.is_err() {
-                        Some(test_hr)
-                    } else {
-                        win.occluded = false;
-                        // SAFETY: Window is visible again; present the flushed backbuffer.
-                        let live_hr = unsafe {
-                            win.swap_chain.Present(sync_interval, DXGI_PRESENT::default())
-                        };
-                        if live_hr == DXGI_STATUS_OCCLUDED {
-                            win.occluded = true;
-                            return Ok(());
-                        }
-                        live_hr.is_err().then_some(live_hr)
-                    }
-                } else {
-                    // SAFETY: `win.swap_chain` is live and active backbuffer was flushed in `submit_native_frame`.
-                    let live_hr = unsafe {
-                        win.swap_chain.Present(sync_interval, DXGI_PRESENT::default())
-                    };
-                    if live_hr == DXGI_STATUS_OCCLUDED {
-                        win.occluded = true;
-                        return Ok(());
-                    }
-                    live_hr.is_err().then_some(live_hr)
-                }
+                present_dxgi_swapchain(&win.swap_chain, win.vsync, &mut win.occluded)
             } else {
                 None
             };
@@ -544,6 +526,15 @@ mod imp {
                         err_hr.0
                     ))
                 }));
+            }
+            if matches!(self.target, D3D12Target::Window(_))
+                && let Err(err) = self.fence_tracker.signal_frame(&self._backend_context.queue)
+            {
+                return Err(self.classify_and_record_hr(
+                    err.code(),
+                    "ID3D12CommandQueue::Signal",
+                    || GpuSurfaceError::PresentFailed(format!("ID3D12CommandQueue::Signal failed: {err}")),
+                ));
             }
             Ok(())
         }
@@ -571,52 +562,52 @@ mod imp {
                     return Err(err);
                 }
             };
+            let fence_tracker = match D3D12FenceTracker::new(&backend_context.device) {
+                Ok(ft) => ft,
+                Err(err) => {
+                    drop(surface);
+                    direct_context.release_resources_and_abandon();
+                    return Err(err);
+                }
+            };
             Ok(Self::new(
-                D3D12NativeSwapchain {
-                    target: D3D12Target::Offscreen {
-                        surface: Some(surface),
-                    },
-                    direct_context,
-                    _backend_context: backend_context,
-                    context_lost: false,
-                    loss_reason: None,
-                    loss_code: 0,
-                    loss_detail: None,
-                },
+                D3D12NativeSwapchain::new_inner(
+                    D3D12Target::Offscreen { surface: Some(surface) },
+                    fence_tracker, direct_context, backend_context,
+                ),
                 d3d_cfg.extent,
             ))
         }
 
         /// Attaches a DXGI `IDXGISwapChain3` directly to a Win32 `HWND` window handle.
         pub fn from_window<W: HasWindowHandle>(
-            window: &W,
-            config: GpuSurfaceConfig,
+            window: &W, config: GpuSurfaceConfig,
         ) -> Result<Self, GpuSurfaceError> {
             let d3d_cfg = D3D12SwapchainConfig::from_surface_config(config)?;
             let raw = window
                 .window_handle()
                 .map_err(|e| GpuSurfaceError::WindowHandleError(e.to_string()))?
                 .as_raw();
-            let (backend_context, direct_context, swap_chain, buffers) =
+            let (backend_context, mut direct_context, swap_chain, mut buffers) =
                 create_d3d12_window_resources(raw, d3d_cfg)?;
+            let fence_tracker = match D3D12FenceTracker::new(&backend_context.device) {
+                Ok(ft) => ft,
+                Err(err) => {
+                    buffers.clear();
+                    direct_context.release_resources_and_abandon();
+                    drop(direct_context);
+                    drop(swap_chain);
+                    return Err(err);
+                }
+            };
             Ok(Self::new(
-                D3D12NativeSwapchain {
-                    target: D3D12Target::Window(D3D12WindowState {
-                        swap_chain,
-                        buffers,
-                        buffer_extent: d3d_cfg.extent,
-                        active_index: None,
-                        vsync: d3d_cfg.vsync,
-                        buffer_count: d3d_cfg.buffer_count,
-                        occluded: false,
+                D3D12NativeSwapchain::new_inner(
+                    D3D12Target::Window(D3D12WindowState {
+                        swap_chain, buffers, buffer_extent: d3d_cfg.extent, active_index: None,
+                        vsync: d3d_cfg.vsync, buffer_count: d3d_cfg.buffer_count, occluded: false,
                     }),
-                    direct_context,
-                    _backend_context: backend_context,
-                    context_lost: false,
-                    loss_reason: None,
-                    loss_code: 0,
-                    loss_detail: None,
-                },
+                    fence_tracker, direct_context, backend_context,
+                ),
                 d3d_cfg.extent,
             ))
         }

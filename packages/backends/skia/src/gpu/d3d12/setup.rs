@@ -14,11 +14,12 @@ use skia_safe::{
 use windows::{
     core::{Interface, HRESULT},
     Win32::{
-        Foundation::HWND,
+        Foundation::{DXGI_STATUS_OCCLUDED, HWND},
         Graphics::{
             Direct3D::D3D_FEATURE_LEVEL_11_0,
             Direct3D12::{
-                D3D12CreateDevice, ID3D12CommandQueue, ID3D12Device, D3D12_RESOURCE_STATE_COMMON,
+                D3D12CreateDevice, ID3D12CommandQueue, ID3D12Device, ID3D12Fence,
+                D3D12_FENCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON,
             },
             Dxgi::{
                 Common::{
@@ -27,7 +28,8 @@ use windows::{
                 },
                 CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory4, IDXGISwapChain3,
                 DXGI_ADAPTER_FLAG, DXGI_ADAPTER_FLAG_NONE, DXGI_ADAPTER_FLAG_SOFTWARE,
-                DXGI_ERROR_DEVICE_REMOVED, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD,
+                DXGI_ERROR_DEVICE_REMOVED, DXGI_PRESENT, DXGI_PRESENT_TEST,
+                DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 DXGI_USAGE_RENDER_TARGET_OUTPUT,
             },
         },
@@ -36,6 +38,110 @@ use windows::{
 
 use super::{classify_d3d12_hresult_code, D3D12SwapchainConfig};
 use crate::gpu::{GpuBackendKind, GpuSurfaceError, SwapchainExtent};
+
+pub(super) type GpuDropToken = Box<dyn std::any::Any + Send>;
+
+/// Monotonic `ID3D12Fence` ticket tracker + deferred retirement queue for external textures.
+pub(super) struct D3D12FenceTracker {
+    // Drop order: retired payloads drop strictly BEFORE `fence`.
+    retired: Vec<(u64, GpuDropToken)>,
+    staged: Vec<GpuDropToken>,
+    fence: ID3D12Fence,
+    next_ticket: u64,
+    completed_ticket: u64,
+}
+
+impl D3D12FenceTracker {
+    pub(super) fn new(device: &ID3D12Device) -> Result<Self, GpuSurfaceError> {
+        // SAFETY: `device` is a live COM `ID3D12Device`.
+        let fence: ID3D12Fence =
+            unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(|e| {
+                GpuSurfaceError::SurfaceCreationFailed(format!("ID3D12Device::CreateFence failed: {e}"))
+            })?;
+        Ok(Self {
+            retired: Vec::new(),
+            staged: Vec::new(),
+            fence,
+            next_ticket: 1,
+            completed_ticket: 0,
+        })
+    }
+
+    #[inline]
+    pub(super) fn current_ticket(&self) -> u64 {
+        self.next_ticket
+    }
+
+    #[inline]
+    pub(super) fn completed_ticket(&self) -> u64 {
+        self.completed_ticket
+    }
+
+    pub(super) fn stage_retired(&mut self, token: GpuDropToken) {
+        self.staged.push(token);
+    }
+
+    pub(super) fn poll(&mut self) -> u64 {
+        // SAFETY: `self.fence` is a live COM `ID3D12Fence`.
+        let val = unsafe { self.fence.GetCompletedValue() };
+        if val != u64::MAX {
+            self.completed_ticket = self.completed_ticket.max(val);
+            let done = self.completed_ticket;
+            self.retired.retain(|(ticket, _)| *ticket > done);
+        }
+        self.completed_ticket
+    }
+
+    pub(super) fn signal_frame(&mut self, queue: &ID3D12CommandQueue) -> windows::core::Result<()> {
+        let ticket = self.next_ticket;
+        self.next_ticket = ticket.saturating_add(1);
+        // SAFETY: `queue` and `self.fence` belong to the same live `ID3D12Device`.
+        unsafe { queue.Signal(&self.fence, ticket) }?;
+        for tok in self.staged.drain(..) {
+            self.retired.push((ticket, tok));
+        }
+        let _ = self.poll();
+        Ok(())
+    }
+
+    pub(super) fn mark_sync_completed(&mut self) {
+        self.completed_ticket = self.next_ticket;
+        self.next_ticket = self.next_ticket.saturating_add(1);
+        self.staged.clear();
+        self.retired.clear();
+    }
+
+    pub(super) fn clear(&mut self) {
+        self.staged.clear();
+        self.retired.clear();
+    }
+}
+
+pub(super) fn present_dxgi_swapchain(
+    swap_chain: &IDXGISwapChain3,
+    vsync: bool,
+    occluded: &mut bool,
+) -> Option<HRESULT> {
+    let sync_interval = u32::from(vsync);
+    if *occluded {
+        // SAFETY: `swap_chain` is live; probe occlusion with `DXGI_PRESENT_TEST`.
+        let test_hr = unsafe { swap_chain.Present(0, DXGI_PRESENT_TEST) };
+        if test_hr == DXGI_STATUS_OCCLUDED {
+            return None;
+        }
+        if test_hr.is_err() {
+            return Some(test_hr);
+        }
+        *occluded = false;
+    }
+    // SAFETY: `swap_chain` is live and active backbuffer was flushed in `submit_native_frame`.
+    let live_hr = unsafe { swap_chain.Present(sync_interval, DXGI_PRESENT::default()) };
+    if live_hr == DXGI_STATUS_OCCLUDED {
+        *occluded = true;
+        return None;
+    }
+    live_hr.is_err().then_some(live_hr)
+}
 
 pub(super) type D3D12WindowResources = (
     d3d::BackendContext,

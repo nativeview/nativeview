@@ -701,6 +701,8 @@ mod metal_iosurface_tests {
     const PIX_FMT_32_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
     const PIX_FMT_420F: u32 = u32::from_be_bytes(*b"420f");
     const PIX_FMT_420V: u32 = u32::from_be_bytes(*b"420v");
+    const PIX_FMT_X420: u32 = u32::from_be_bytes(*b"x420");
+    const PIX_FMT_XF20: u32 = u32::from_be_bytes(*b"xf20");
     const IOSURFACE_LOCK_READ_ONLY: u32 = 1;
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -716,6 +718,7 @@ mod metal_iosurface_tests {
             key_callbacks: *const c_void,
             value_callbacks: *const c_void,
         ) -> *mut c_void;
+        fn CFGetRetainCount(cf: *const c_void) -> isize;
         fn CFRetain(cf: *const c_void) -> *const c_void;
         fn CFRelease(cf: *const c_void);
     }
@@ -1816,5 +1819,280 @@ mod metal_iosurface_tests {
         drop(sw);
         assert_eq!(live_refs.load(Ordering::Acquire), 0);
         assert_eq!(gate.in_flight(), 0);
+    }
+
+    fn rgb_to_p010_samples(
+        r: u8,
+        g: u8,
+        b: u8,
+        cs: FrameColorSpace,
+        range: FrameColorRange,
+    ) -> (u16, u16, u16) {
+        let (rf, gf, bf) = (f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0);
+        let (kr, kb) = match cs {
+            FrameColorSpace::Rec709 => (0.2126, 0.0722),
+            FrameColorSpace::Bt2020 => (0.2627, 0.0593),
+            _ => (0.299, 0.114),
+        };
+        let kg = 1.0 - kr - kb;
+        let y = kr * rf + kg * gf + kb * bf;
+        let cb = (bf - y) / (2.0 * (1.0 - kb));
+        let cr = (rf - y) / (2.0 * (1.0 - kr));
+        let (y10, cb10, cr10) = if range == FrameColorRange::Full {
+            (
+                (y * 1023.0).round().clamp(0.0, 1023.0) as u16,
+                (512.0 + cb * 1023.0).round().clamp(0.0, 1023.0) as u16,
+                (512.0 + cr * 1023.0).round().clamp(0.0, 1023.0) as u16,
+            )
+        } else {
+            (
+                (64.0 + y * 876.0).round().clamp(64.0, 940.0) as u16,
+                (512.0 + cb * 896.0).round().clamp(64.0, 960.0) as u16,
+                (512.0 + cr * 896.0).round().clamp(64.0, 960.0) as u16,
+            )
+        };
+        (y10 << 6, cb10 << 6, cr10 << 6)
+    }
+
+    #[test]
+    fn external_texture_metal_p010_zero_copy_parity_and_exact_cf_retain_teardown() {
+        let live_refs = Arc::new(AtomicIsize::new(0));
+        let clear = ColorRgba::rgb(12, 16, 24);
+        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(99, 2, 0, 0, 20.0);
+        let tex_id = ExternalTextureId::new(99);
+        let (scene, reg) = backend.scene_paint_parts();
+
+        for (seq, cs, range, cv_fmt, label) in [
+            (1u64, FrameColorSpace::Bt2020, FrameColorRange::Video, PIX_FMT_X420, "P010 BT2020 Video"),
+            (2u64, FrameColorSpace::Bt2020, FrameColorRange::Full, PIX_FMT_XF20, "P010 BT2020 Full"),
+            (3u64, FrameColorSpace::Rec709, FrameColorRange::Video, PIX_FMT_X420, "P010 Rec709 Video"),
+        ] {
+            let (w, h) = (160u32, 160u32);
+            // SAFETY: allocate real Metal-compatible 10-bit P010 CVPixelBuffer ('x420'/'xf20').
+            let (pb, iosurface) = unsafe {
+                let empty_dict = CFDictionaryCreate(
+                    ptr::null(),
+                    ptr::null(),
+                    ptr::null(),
+                    0,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                );
+                let keys = [
+                    kCVPixelBufferIOSurfacePropertiesKey,
+                    kCVPixelBufferMetalCompatibilityKey,
+                ];
+                let vals = [empty_dict.cast_const(), kCFBooleanTrue];
+                let attrs = CFDictionaryCreate(
+                    ptr::null(),
+                    keys.as_ptr(),
+                    vals.as_ptr(),
+                    2,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                );
+                let mut pb = ptr::null_mut();
+                let status = CVPixelBufferCreate(
+                    ptr::null(),
+                    w as usize,
+                    h as usize,
+                    cv_fmt,
+                    attrs.cast_const(),
+                    &mut pb,
+                );
+                CFRelease(attrs.cast());
+                CFRelease(empty_dict.cast());
+                assert_eq!(status, 0, "{label}: CVPixelBufferCreate failed ({status})");
+                assert!(!pb.is_null());
+                let surface = CVPixelBufferGetIOSurface(pb);
+                assert!(!surface.is_null(), "{label}: CVPixelBuffer must be IOSurface-backed");
+                // Extra observer retain so we can inspect exact `CFGetRetainCount(pb)` after drop.
+                CFRetain(pb.cast());
+                (pb, surface)
+            };
+
+            let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+            // SAFETY: lock IOSurface backing to write 10-bit MSB-aligned P010 quadrant samples.
+            unsafe {
+                assert_eq!(IOSurfaceLock(iosurface, 0, ptr::null_mut()), 0);
+                let y_base = IOSurfaceGetBaseAddressOfPlane(iosurface, 0);
+                let y_stride = IOSurfaceGetBytesPerRowOfPlane(iosurface, 0);
+                let uv_base = IOSurfaceGetBaseAddressOfPlane(iosurface, 1);
+                let uv_stride = IOSurfaceGetBytesPerRowOfPlane(iosurface, 1);
+                for y in 0..h as usize {
+                    let row = std::slice::from_raw_parts_mut(y_base.add(y * y_stride), y_stride);
+                    for x in 0..w as usize {
+                        let (r, g, b) = quadrant_rgb(x as u32, y as u32, w, h);
+                        let (y16, _, _) = rgb_to_p010_samples(r, g, b, cs, range);
+                        row[x * 2..x * 2 + 2].copy_from_slice(&y16.to_le_bytes());
+                    }
+                }
+                for cy in 0..(h as usize).div_ceil(2) {
+                    let row = std::slice::from_raw_parts_mut(uv_base.add(cy * uv_stride), uv_stride);
+                    for cx in 0..(w as usize).div_ceil(2) {
+                        let (r, g, b) = quadrant_rgb((cx * 2) as u32, (cy * 2) as u32, w, h);
+                        let (_, cb16, cr16) = rgb_to_p010_samples(r, g, b, cs, range);
+                        row[cx * 4..cx * 4 + 2].copy_from_slice(&cb16.to_le_bytes());
+                        row[cx * 4 + 2..cx * 4 + 4].copy_from_slice(&cr16.to_le_bytes());
+                    }
+                }
+                assert_eq!(IOSurfaceUnlock(iosurface, 0, ptr::null_mut()), 0);
+                planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 2, _pad: 0 };
+                planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 4, _pad: 0 };
+            }
+
+            struct P010Ctx {
+                pb: *mut c_void,
+                surface: *mut c_void,
+                refs: AtomicUsize,
+                live: Arc<AtomicIsize>,
+            }
+            unsafe extern "C" fn p010_retain(ctx: *mut c_void) {
+                // SAFETY: `ctx` is a live `P010Ctx`.
+                let st = unsafe { &*(ctx as *const P010Ctx) };
+                st.refs.fetch_add(1, Ordering::Relaxed);
+                st.live.fetch_add(1, Ordering::Relaxed);
+                // SAFETY: `st.pb` is a live `CVPixelBufferRef`.
+                unsafe { CFRetain(st.pb.cast()) };
+            }
+            unsafe extern "C" fn p010_release(ctx: *mut c_void) {
+                // SAFETY: `ctx` is a live `P010Ctx`.
+                let st = unsafe { &*(ctx as *const P010Ctx) };
+                st.live.fetch_sub(1, Ordering::AcqRel);
+                // SAFETY: paired with initial creation or `p010_retain`.
+                unsafe { CFRelease(st.pb.cast()) };
+                if st.refs.fetch_sub(1, Ordering::Release) == 1 {
+                    fence(Ordering::Acquire);
+                    // SAFETY: last reference dropped.
+                    drop(unsafe { Box::from_raw(ctx as *mut P010Ctx) });
+                }
+            }
+            unsafe extern "C" fn p010_map(
+                ctx: *mut c_void,
+                out_planes: *mut NveMappedPlane,
+                max_planes: u32,
+                out_count: *mut u32,
+            ) -> bool {
+                // SAFETY: `ctx` is a live `P010Ctx`.
+                let st = unsafe { &*(ctx as *const P010Ctx) };
+                // SAFETY: `st.surface` is kept alive by `st.pb`.
+                if unsafe { IOSurfaceLock(st.surface, IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) } != 0 {
+                    return false;
+                }
+                let count = 2u32.min(max_planes);
+                for i in 0..count as usize {
+                    // SAFETY: `st.surface` is locked read-only above.
+                    let (base, stride, height) = unsafe {
+                        (
+                            IOSurfaceGetBaseAddressOfPlane(st.surface, i),
+                            IOSurfaceGetBytesPerRowOfPlane(st.surface, i),
+                            IOSurfaceGetHeightOfPlane(st.surface, i),
+                        )
+                    };
+                    // SAFETY: `out_planes` has capacity `>= count`.
+                    unsafe {
+                        *out_planes.add(i) = NveMappedPlane {
+                            data: base.cast_const(),
+                            len: stride * height,
+                            stride_bytes: stride as u32,
+                            pixel_stride: if i == 0 { 2 } else { 4 },
+                            _pad: 0,
+                        };
+                    }
+                }
+                // SAFETY: `out_count` is valid.
+                unsafe { *out_count = count };
+                true
+            }
+            unsafe extern "C" fn p010_unmap(ctx: *mut c_void) {
+                // SAFETY: `ctx` is a live `P010Ctx`.
+                let st = unsafe { &*(ctx as *const P010Ctx) };
+                // SAFETY: paired 1-to-1 with `p010_map`.
+                unsafe { IOSurfaceUnlock(st.surface, IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) };
+            }
+
+            live_refs.fetch_add(1, Ordering::Relaxed);
+            let ctx = Box::into_raw(Box::new(P010Ctx {
+                pb,
+                surface: iosurface,
+                refs: AtomicUsize::new(1),
+                live: Arc::clone(&live_refs),
+            })) as *mut c_void;
+            let frame = ExternalFrame {
+                version: NVE_VIDEO_FRAME_VERSION,
+                plane_count: 2,
+                pixel_format: FramePixelFormat::P010 as u8,
+                color_space: cs as u8,
+                transfer: FrameTransfer::Srgb as u8,
+                color_range: range as u8,
+                flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_CPU_MAPPABLE,
+                _pad0: 0,
+                width: w,
+                height: h,
+                rotation_deg: 0,
+                _pad1: 0,
+                source_id: 1,
+                timestamp_ns: seq * 16_666_667,
+                frame_seq: seq,
+                planes,
+                backing_kind: FrameBackingKind::CvPixelBuffer as u8,
+                _pad2: [0; 3],
+                raw_handle: pb as usize as u64,
+                aux_handle: 0,
+                lease_ctx: ctx,
+                retain_fn: Some(p010_retain),
+                release_fn: Some(p010_release),
+                map_cpu_fn: Some(p010_map),
+                unmap_cpu_fn: Some(p010_unmap),
+                _reserved_ptr: ptr::null_mut(),
+            };
+            // SAFETY: transfers 1 retain count on `pb` into `ExternalFrameLease`.
+            let lease = unsafe { ExternalFrameLease::from_raw_owned(frame) }.expect("valid P010 lease");
+            hub.publish(tex_id, lease);
+
+            let mut gpu = metal_gpu_surface();
+            let mut cpu = CpuSkiaSurface::new(160, 160).expect("cpu");
+            gpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg)))
+                .expect("Metal P010 render");
+            cpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg)))
+                .expect("CPU P010 render");
+
+            assert_eq!(
+                live_refs.load(Ordering::Acquire),
+                2,
+                "{label}: zero-copy Metal P010 must retain lease in GPU cache (not CPU fallback)"
+            );
+
+            let mut gpu_buf = PixelBuffer::new(160, 160);
+            let mut cpu_buf = PixelBuffer::new(160, 160);
+            gpu.copy_to_pixel_buffer(&mut gpu_buf).expect("Metal readback");
+            cpu.copy_to_pixel_buffer(&mut cpu_buf).expect("CPU readback");
+
+            assert_rgb_close(gpu_buf.get_rgb(40, 40).expect("TL"), QUAD_TL, 6, &format!("{label} TL"));
+            assert_rgb_close(gpu_buf.get_rgb(120, 40).expect("TR"), QUAD_TR, 6, &format!("{label} TR"));
+            assert_rgb_close(gpu_buf.get_rgb(40, 120).expect("BL"), QUAD_BL, 6, &format!("{label} BL"));
+            assert_rgb_close(gpu_buf.get_rgb(150, 150).expect("BR"), QUAD_BR, 6, &format!("{label} BR"));
+            for (x, y) in [(2, 2), (40, 40), (120, 40), (40, 120), (120, 120), (150, 150)] {
+                assert_rgb_close(
+                    gpu_buf.get_rgb(x, y).expect("gpu px"),
+                    cpu_buf.get_rgb(x, y).expect("cpu px"),
+                    6,
+                    &format!("{label} CPU<->Metal P010 parity at ({x},{y})"),
+                );
+            }
+
+            drop(gpu);
+            hub.clear();
+            assert_eq!(live_refs.load(Ordering::Acquire), 0, "{label}: zero leaked leases");
+            // SAFETY: observer still holds its 1 retain on `pb`; engine/Metal/cache retains must be 0.
+            let remaining_cf_refs = unsafe { CFGetRetainCount(pb.cast()) };
+            assert_eq!(
+                remaining_cf_refs - 1,
+                0,
+                "{label}: Metal/Skia CFGetRetainCount delta must return to exact 0 after teardown"
+            );
+            // SAFETY: release observer's final retain on `pb`.
+            unsafe { CFRelease(pb.cast()) };
+        }
     }
 }

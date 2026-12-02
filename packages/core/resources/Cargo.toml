@@ -23,5 +23,9 @@ nve-test-support = { workspace = true }
 name = "image_cache_ffi_bench"
 harness = false
 
+[[bench]]
+name = "external_frame_decode_bench"
+harness = false
+
 [lints]
 workspace = true

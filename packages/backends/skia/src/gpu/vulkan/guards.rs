@@ -41,7 +41,7 @@ impl Drop for VulkanWindowState {
             if !self.context_lost {
                 let _ = self.device.device_wait_idle();
             }
-            destroy_sync_objects(&self.device, &self.sync_frames);
+            destroy_sync_objects(&self.device, &mut self.sync_frames);
             self.sync_frames.clear();
             if let Some(sc) = self.swapchain_khr.take() {
                 self.swapchain_loader.destroy_swapchain(sc, None);
@@ -252,7 +252,7 @@ impl SyncObjectsGuard<'_> {
 impl Drop for SyncObjectsGuard<'_> {
     fn drop(&mut self) {
         if !self.1.is_empty() {
-            destroy_sync_objects(self.0, &self.1);
+            destroy_sync_objects(self.0, &mut self.1);
             self.1.clear();
         }
     }
