@@ -438,16 +438,18 @@ pub fn wire_to_direct_call_async(
     }
 }
 
-/// Validates one `T: NveDecode` value from `r` and returns its exact borrowed wire slice from `req`
+/// Validates one `T: NveDecode` value from `r` and returns its exact borrowed wire slice
 /// without re-encoding into a temporary buffer.
 #[inline]
 pub fn read_validated_wire_slice<'a, T: NveDecode>(
-    req: &'a [u8],
+    _req: &'a [u8],
     r: &mut ByteReader<'a>,
 ) -> Result<&'a [u8], CodecError> {
+    let remaining = r.remaining_slice();
     let start = r.pos();
     let _ = T::decode(r)?;
-    Ok(&req[start..r.pos()])
+    let consumed = r.pos().checked_sub(start).ok_or(CodecError::BadMagic)?;
+    remaining.get(..consumed).ok_or(CodecError::BadMagic)
 }
 
 /// Validates an entire wire request slice as `T: NveDecode` (asserting zero trailing bytes) and

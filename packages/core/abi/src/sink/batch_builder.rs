@@ -258,7 +258,10 @@ impl<'a, Op, const SCHEMA_HASH: u64> DirectBatchIter<'a, Op, SCHEMA_HASH> {
                     return Err(BatchError::protocol_at(idx, NveModStatus::Codec));
                 }
             };
-            f(idx, op)?;
+            if let Err(err) = f(idx, op) {
+                set_current_batch_op(NVE_DIRECT_BATCH_NO_OP_INDEX);
+                return Err(err);
+            }
         }
         set_current_batch_op(NVE_DIRECT_BATCH_NO_OP_INDEX);
         self.finish().map_err(BatchError::protocol)

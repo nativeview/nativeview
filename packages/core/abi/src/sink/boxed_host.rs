@@ -193,11 +193,13 @@ where
             drop(id_guard);
             send_result(&mut sender, res);
         });
-        holder
-            .active_ids
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .insert(request_id, AsyncSlotState::Pending);
+        {
+            let mut map = holder.active_ids.lock().unwrap_or_else(|e| e.into_inner());
+            if map.contains_key(&request_id) {
+                return NveModStatus::InvalidArg.as_i32();
+            }
+            map.insert(request_id, AsyncSlotState::Pending);
+        }
         let call = catch_unwind(AssertUnwindSafe(|| {
             let bid_opt = start(holder.backend.as_ref(), args, cb);
             let cancel_now: Option<u64> = {
@@ -224,19 +226,28 @@ where
                     }
                 }
             };
-            if let Some(bid) = cancel_now {
-                cancel_backend(holder.backend.as_ref(), bid);
-            }
-            NveModStatus::Ok.as_i32()
+            cancel_now
         }));
-        if call.is_err() {
-            holder
-                .active_ids
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&request_id);
+        match call {
+            Ok(cancel_now) => {
+                if let Some(bid) = cancel_now {
+                    // Isolate cancel panics after `start` has succeeded so `scope.finish(Ok(0))`
+                    // still upholds `rc < 0 => on_done never fires`.
+                    let _ = catch_unwind(AssertUnwindSafe(|| {
+                        cancel_backend(holder.backend.as_ref(), bid);
+                    }));
+                }
+                scope.finish(Ok(NveModStatus::Ok.as_i32()))
+            }
+            Err(payload) => {
+                holder
+                    .active_ids
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .remove(&request_id);
+                scope.finish(Err(payload))
+            }
         }
-        scope.finish(call)
     }))
     .unwrap_or(NveModStatus::InternalError.as_i32())
 }

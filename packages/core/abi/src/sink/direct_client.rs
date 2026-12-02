@@ -103,14 +103,17 @@ unsafe impl<Ops: DirectHostOps, Route: AsyncRouteSlot + Sync> Sync
 
 impl<Ops: DirectHostOps, Route: AsyncRouteSlot> DirectClientCore<Ops, Route> {
     /// Validates alignment and the 24-byte [`DirectOpsHeader`] prefix of `ops`.
+    ///
+    /// # Safety
+    /// When `ops` is non-null and aligned to `Ops`, it must point to at least 24 readable bytes of
+    /// a [`DirectOpsHeader`] prefix.
     #[must_use]
     #[inline]
-    pub fn validate_ops(ops: *const Ops) -> bool {
+    pub unsafe fn validate_ops(ops: *const Ops) -> bool {
         if ops.is_null() || !ops.is_aligned() {
             return false;
         }
-        // SAFETY: `ops` is non-null and aligned to `Ops` (>= `DirectOpsHeader`); caller contract
-        // of `from_static_ops` / registry ensures at least 24 header bytes are readable.
+        // SAFETY: Caller guarantees non-null aligned `ops` points to a readable `DirectOpsHeader`.
         unsafe {
             DirectOpsHeader::validate_prefix(
                 ops.cast(),
@@ -129,7 +132,8 @@ impl<Ops: DirectHostOps, Route: AsyncRouteSlot> DirectClientCore<Ops, Route> {
     #[must_use]
     #[inline]
     pub unsafe fn from_static_ops(ops: *const Ops, surface: SurfaceToken) -> Option<Self> {
-        if !Self::validate_ops(ops) {
+        // SAFETY: Caller guarantees `ops` points to a readable `DirectOpsHeader` when aligned.
+        if !unsafe { Self::validate_ops(ops) } {
             return None;
         }
         Some(Self {
@@ -145,7 +149,8 @@ impl<Ops: DirectHostOps, Route: AsyncRouteSlot> DirectClientCore<Ops, Route> {
     #[inline]
     pub fn from_owned_ops(owned: &OwnedHostOps<Ops>, surface: SurfaceToken) -> Option<Self> {
         let (ptr, ka) = owned.lease().into_parts();
-        if !Self::validate_ops(ptr) {
+        // SAFETY: `OwnedHostOps::lease` yields a valid aligned pointer kept alive by `ka`.
+        if !unsafe { Self::validate_ops(ptr) } {
             return None;
         }
         Some(Self {
@@ -163,7 +168,8 @@ impl<Ops: DirectHostOps, Route: AsyncRouteSlot> DirectClientCore<Ops, Route> {
         let (ptr, ka) = DirectHostRegistry::global()
             .acquire::<Ops>(InterfaceId(Ops::SERVICE_ID.0), Ops::SCHEMA_HASH)?
             .into_parts();
-        if !Self::validate_ops(ptr) {
+        // SAFETY: `DirectHostRegistry::acquire` yields a valid aligned pointer kept alive by `ka`.
+        if !unsafe { Self::validate_ops(ptr) } {
             return None;
         }
         Some(Self {
@@ -186,7 +192,8 @@ impl<Ops: DirectHostOps, Route: AsyncRouteSlot> DirectClientCore<Ops, Route> {
         local_async: Arc<LocalAsyncTable>,
     ) -> Option<Self> {
         let ops = env.resolve_ops::<Ops>(InterfaceId(Ops::SERVICE_ID.0), Ops::SCHEMA_HASH)?;
-        if !Self::validate_ops(ops) {
+        // SAFETY: `env.resolve_ops` returns a live ops pointer valid for `env`'s host lifetime.
+        if !unsafe { Self::validate_ops(ops) } {
             return None;
         }
         Some(Self {
@@ -358,6 +365,9 @@ pub fn decode_async_string_err_payload<T>(
     payload: Result<&[u8], BytesSinkError>,
     decode: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Result<T, String> {
+    if payload.is_err() {
+        return Err(String::from(NveModStatus::Codec.label()));
+    }
     if status < 0 {
         return Err(extract_async_string_err(status, payload));
     }
@@ -377,6 +387,9 @@ pub fn decode_async_opt_string_err_payload<T>(
     payload: Result<&[u8], BytesSinkError>,
     decode: impl FnOnce(&[u8]) -> Result<T, String>,
 ) -> Result<Option<T>, String> {
+    if payload.is_err() {
+        return Err(String::from(NveModStatus::Codec.label()));
+    }
     if status < 0 {
         return Err(extract_async_string_err(status, payload));
     }

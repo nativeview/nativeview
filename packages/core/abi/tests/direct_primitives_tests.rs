@@ -421,3 +421,120 @@ fn wire_client_core_sync_and_async_roundtrip() {
     // SAFETY: `NveDirectHostEnv::EMPTY` is a valid empty env descriptor.
     assert!(unsafe { DirectClientCore::<SyncOps, DirectAsyncRoute>::from_env(NveDirectHostEnv::EMPTY, local) }.is_none());
 }
+
+#[test]
+fn decode_async_string_err_surfaces_corrupt_slice_even_when_status_negative() {
+    let res: Result<u32, String> = nve_abi::decode_async_string_err_payload(
+        NveModStatus::NotFound.as_i32(),
+        Err(nve_abi::BytesSinkError::CorruptSlice { len: 4 }),
+        |_| Ok(1),
+    );
+    assert_eq!(res.unwrap_err(), NveModStatus::Codec.label());
+
+    let opt_res: Result<Option<u32>, String> = nve_abi::decode_async_opt_string_err_payload(
+        NveModStatus::PermissionDenied.as_i32(),
+        Err(nve_abi::BytesSinkError::CorruptSlice { len: 4 }),
+        |_| Ok(1),
+    );
+    assert_eq!(opt_res.unwrap_err(), NveModStatus::Codec.label());
+}
+
+#[test]
+fn boxed_async_host_handles_pending_cancel_race_panic_and_duplicate_request_id() {
+    use std::sync::atomic::AtomicUsize;
+
+    struct RaceBackend {
+        cancel_calls: AtomicUsize,
+        panic_on_cancel: AtomicBool,
+    }
+
+    let ctx = nve_abi::into_boxed_async_ctx(Arc::new(RaceBackend {
+        cancel_calls: AtomicUsize::new(0),
+        panic_on_cancel: AtomicBool::new(true),
+    }));
+
+    unsafe extern "C" fn noop_done(
+        _ctx: *mut c_void,
+        _req_id: u64,
+        _status: i32,
+        _ptr: *const u8,
+        _len: usize,
+    ) {
+    }
+
+    // 1. Racing cancel while Pending + panicking cancel_backend must still return Ok (0)
+    // so `rc < 0 => on_done never fires` is never violated.
+    // SAFETY: `ctx` was returned by `into_boxed_async_ctx::<RaceBackend>`.
+    let rc = unsafe {
+        nve_abi::run_boxed_async_op::<RaceBackend, (), ()>(
+            ctx,
+            101,
+            Some(noop_done),
+            std::ptr::null_mut(),
+            || Ok(()),
+            |_b, (), _cb| {
+                // Simulate concurrent cancel arriving while slot is still `Pending`.
+                nve_abi::run_boxed_cancel::<RaceBackend>(ctx, 101, |_, _| {});
+                Some(555)
+            },
+            |_sender, ()| {},
+            |b, bid| {
+                assert_eq!(bid, 555);
+                b.cancel_calls.fetch_add(1, Ordering::SeqCst);
+                if b.panic_on_cancel.load(Ordering::SeqCst) {
+                    panic!("simulated cancel panic");
+                }
+            },
+        )
+    };
+    assert_eq!(rc, NveModStatus::Ok.as_i32());
+
+    // 2. Duplicate in-flight request_id is rejected with InvalidArg.
+    type UnitCb = Box<dyn FnOnce(()) + Send>;
+    let saved_cb: std::sync::Mutex<Option<UnitCb>> = std::sync::Mutex::new(None);
+    // SAFETY: `ctx` is live.
+    let rc1 = unsafe {
+        nve_abi::run_boxed_async_op::<RaceBackend, (), ()>(
+            ctx,
+            202,
+            Some(noop_done),
+            std::ptr::null_mut(),
+            || Ok(()),
+            |_b, (), cb| {
+                *saved_cb.lock().unwrap() = Some(cb);
+                Some(777)
+            },
+            |_sender, ()| {},
+            |_, _| {},
+        )
+    };
+    assert_eq!(rc1, NveModStatus::Ok.as_i32());
+
+    // SAFETY: `ctx` is live.
+    let rc_dup = unsafe {
+        nve_abi::run_boxed_async_op::<RaceBackend, (), ()>(
+            ctx,
+            202,
+            Some(noop_done),
+            std::ptr::null_mut(),
+            || Ok(()),
+            |_b, (), _cb| panic!("duplicate request_id must not invoke start"),
+            |_sender, ()| {},
+            |_, _| {},
+        )
+    };
+    assert_eq!(rc_dup, NveModStatus::InvalidArg.as_i32());
+
+    drop(saved_cb.lock().unwrap().take());
+    // SAFETY: `ctx` is dropped exactly once after all callbacks have finished.
+    unsafe { nve_abi::drop_boxed_async_ctx::<RaceBackend>(ctx) };
+}
+
+#[test]
+fn read_validated_wire_slice_ignores_mismatched_req_and_never_panics() {
+    let encoded = "hello".to_owned().encode_to_vec().unwrap();
+    let mut r = ByteReader::new(&encoded);
+    // Passing an empty mismatched `_req` slice must still slice cleanly from `r`.
+    let slice = nve_abi::read_validated_wire_slice::<String>(&[], &mut r).unwrap();
+    assert_eq!(slice, encoded.as_slice());
+}
