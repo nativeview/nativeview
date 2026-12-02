@@ -90,6 +90,7 @@ if(WIN32 AND NOT TARGET nve_camera_win_core)
     mfuuid
     d3d11
     dxgi
+    dxguid
     ole32
     oleaut32
     uuid

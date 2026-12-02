@@ -242,6 +242,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "mfuuid",
             "d3d11",
             "dxgi",
+            "dxguid",
             "ole32",
             "oleaut32",
             "uuid",

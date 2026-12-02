@@ -726,13 +726,15 @@ fn nve_toml_matches_real_platform_manifests_and_mv3_csp() {
 
     // macOS build script emits LSUIElement=true and NSSupportsAutomaticTermination=false for adaptive.
     let macos_script = std::fs::read_to_string(example_dir.join("macos/build-macos.sh"))
-        .expect("macos/build-macos.sh must exist");
+        .expect("macos/build-macos.sh must exist")
+        .replace("\r\n", "\n");
     assert!(macos_script.contains("<key>LSUIElement</key>\n  <true/>"));
     assert!(macos_script.contains("<key>NSSupportsAutomaticTermination</key>\n  <false/>"));
 
     // iOS Info.plist enables multi-scene matching supports_multi_scene = true.
     let ios_plist = std::fs::read_to_string(example_dir.join("ios/Info.plist"))
-        .expect("ios/Info.plist must exist");
+        .expect("ios/Info.plist must exist")
+        .replace("\r\n", "\n");
     assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n    <true/>"));
     assert!(ios_plist.contains("<key>UISceneConfigurations</key>"));
 
