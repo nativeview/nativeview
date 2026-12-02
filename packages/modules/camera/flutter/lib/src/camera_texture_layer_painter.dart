@@ -60,26 +60,7 @@ final class CameraTextureLayerPainter implements NveTableLayerPainter {
       return;
     }
 
-    // Rotate and/or horizontally mirror around the destination rect center.
-    final cx = dstRect.center.dx;
-    final cy = dstRect.center.dy;
-    final rad = rotDeg * math.pi / 180.0;
-    final c = math.cos(rad);
-    final s = math.sin(rad);
-    final sx = mirror ? -1.0 : 1.0;
-    // translate(cx, cy) * rotate(rad) * scale(sx, 1) * translate(-cx, -cy)
-    final a = c * sx;
-    final b = s * sx;
-    final cc = -s;
-    final d = c;
-    final tx = cx - a * cx - cc * cy;
-    final ty = cy - b * cx - d * cy;
-    final matrix = Matrix4.fromFloat64List(Float64List.fromList(<double>[
-      a, b, 0, 0, //
-      cc, d, 0, 0, //
-      0, 0, 1, 0, //
-      tx, ty, 0, 1,
-    ]));
+    final matrix = buildTransformMatrix(dstRect, rotDeg, mirror);
     final layerRect = quarterTurn
         ? Rect.fromCenter(center: dstRect.center, width: dstRect.height, height: dstRect.width)
         : dstRect;
@@ -90,6 +71,29 @@ final class CameraTextureLayerPainter implements NveTableLayerPainter {
         filterQuality: filterQuality,
       ));
     });
+  }
+
+  /// Builds `translate(cx, cy) * scale(sx, 1) * rotate(rad) * translate(-cx, -cy)` so horizontal
+  /// mirroring always flips along screen-X after sensor rotation (e.g. front portrait `90°`).
+  static Matrix4 buildTransformMatrix(Rect dstRect, int rotDeg, bool mirror) {
+    final cx = dstRect.center.dx;
+    final cy = dstRect.center.dy;
+    final rad = rotDeg * math.pi / 180.0;
+    final c = math.cos(rad);
+    final s = math.sin(rad);
+    final sx = mirror ? -1.0 : 1.0;
+    final a = sx * c;
+    final b = s;
+    final cc = -sx * s;
+    final d = c;
+    final tx = cx - a * cx - cc * cy;
+    final ty = cy - b * cx - d * cy;
+    return Matrix4.fromFloat64List(Float64List.fromList(<double>[
+      a, b, 0, 0, //
+      cc, d, 0, 0, //
+      0, 0, 1, 0, //
+      tx, ty, 0, 1,
+    ]));
   }
 
   /// Resolves effective clockwise rotation in degrees `{0, 90, 180, 270}` honoring [orientationLock].

@@ -9,8 +9,13 @@
 #include <nve/camera/CameraHybridWire.generated.h>
 #include <nve_camera_apple_core.h>
 
+namespace {
+struct NveFlutterCallbackBox;
+}
+
 @interface NveCameraFlutterPlugin () {
     NveCameraAppleCore* _core;
+    NveFlutterCallbackBox* _cbBox;
     os_unfair_lock _texLock;
     std::atomic<uint64_t> _nextReqId;
 }
@@ -38,15 +43,35 @@ struct AsyncFlutterCtx {
     AsyncReplyKind kind;
 };
 
+struct NveFlutterCallbackBox {
+    os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    bool detached = false;
+    __weak NveCameraFlutterPlugin* plugin = nil;
+};
+
 struct BytesCollector {
     std::vector<uint8_t> bytes;
 };
+
+static NveCameraFlutterPlugin* _Nullable lockCallbackPlugin(void* ctx) {
+    auto* box = static_cast<NveFlutterCallbackBox*>(ctx);
+    if (!box) return nil;
+    os_unfair_lock_lock(&box->lock);
+    NveCameraFlutterPlugin* strong = box->detached ? nil : box->plugin;
+    os_unfair_lock_unlock(&box->lock);
+    return strong;
+}
 
 static NveSurfaceToken surfaceTokenFromArgs(NSDictionary* args) {
     NveSurfaceToken tok{};
     tok.surface_id = [args[@"surfaceId"] unsignedIntValue];
     tok.reload_gen = [args[@"reloadGen"] unsignedIntValue];
     return tok;
+}
+
+static uint64_t resolveRequestId(NSDictionary* args, std::atomic<uint64_t>& fallback) {
+    uint64_t req = [args[@"requestId"] unsignedLongLongValue];
+    return req != 0 ? req : fallback.fetch_add(1, std::memory_order_relaxed);
 }
 
 static FlutterError* errorForStatus(int32_t status) {
@@ -104,7 +129,11 @@ static void onAsyncDone(void* ctx, uint64_t /*request_id*/, int32_t status, cons
                 if (payload && nve_c11_reader_init(&r, static_cast<const uint8_t*>(payload.bytes), payload.length) &&
                     nve_c11_reader_read_u32(&r, &sid) && nve_c11_reader_finish(&r) && sid > 0) {
                     int64_t tid = plugin ? [plugin acquireTextureForSession:sid] : -1;
-                    result(@{@"status": @(NVE_MOD_OK), @"sessionId": @(sid), @"textureId": @(tid)});
+                    if (tid >= 0) {
+                        result(@{@"status": @(NVE_MOD_OK), @"sessionId": @(sid), @"textureId": @(tid)});
+                    } else {
+                        result(@{@"status": @(NVE_MOD_OK), @"sessionId": @(sid)});
+                    }
                 } else {
                     result(errorForStatus(NVE_MOD_CODEC));
                 }
@@ -119,7 +148,7 @@ static void onAsyncDone(void* ctx, uint64_t /*request_id*/, int32_t status, cons
 
 static void onAppleFrame(void* ctx, uint32_t session_id, const NveVideoFrame* frame) {
     if (!frame) return;
-    NveCameraFlutterPlugin* plugin = (__bridge NveCameraFlutterPlugin*)ctx;
+    NveCameraFlutterPlugin* plugin = lockCallbackPlugin(ctx);
     if (plugin && frame->backing_kind == NVE_FRAME_BACKING_CV_PIXEL_BUFFER && frame->raw_handle != 0) {
         CVPixelBufferRef pb = (CVPixelBufferRef)(uintptr_t)frame->raw_handle;
         BOOL mirrored = (frame->flags & NVE_FRAME_FLAG_MIRRORED) != 0;
@@ -136,7 +165,7 @@ static void onAppleFrame(void* ctx, uint32_t session_id, const NveVideoFrame* fr
 }
 
 static void onAppleSessionClosed(void* ctx, uint32_t session_id) {
-    NveCameraFlutterPlugin* plugin = (__bridge NveCameraFlutterPlugin*)ctx;
+    NveCameraFlutterPlugin* plugin = lockCallbackPlugin(ctx);
     [plugin releaseTextureForSession:session_id];
 }
 
@@ -149,7 +178,7 @@ static int32_t onAppleEventEmit(
     const uint8_t* ptr,
     size_t len) {
     if (service_id != NVE_MOD_CAMERA_SERVICE_ID) return NVE_MOD_OK;
-    NveCameraFlutterPlugin* plugin = (__bridge NveCameraFlutterPlugin*)sink_ctx;
+    NveCameraFlutterPlugin* plugin = lockCallbackPlugin(sink_ctx);
     if (!plugin) return NVE_MOD_OK;
     [plugin forwardEventId:event_id target:target bytes:ptr len:len];
     return NVE_MOD_OK;
@@ -187,13 +216,15 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
         _textureRegistry = registry;
         _channel = channel;
         _textures = [NSMutableDictionary dictionary];
+        _cbBox = new NveFlutterCallbackBox();
+        _cbBox->plugin = self;
         _core = nve_camera_apple_core_create();
         NveDirectEventSink sink{};
         sink.emit_fn = &onAppleEventEmit;
-        sink.sink_ctx = (__bridge void*)self;
+        sink.sink_ctx = _cbBox;
         nve_camera_apple_core_set_event_sink(_core, sink);
-        nve_camera_apple_core_set_frame_callback(_core, &onAppleFrame, (__bridge void*)self);
-        nve_camera_apple_core_set_session_closed_callback(_core, &onAppleSessionClosed, (__bridge void*)self);
+        nve_camera_apple_core_set_frame_callback(_core, &onAppleFrame, _cbBox);
+        nve_camera_apple_core_set_session_closed_callback(_core, &onAppleSessionClosed, _cbBox);
     }
     return self;
 }
@@ -319,16 +350,9 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
             NveHybridCameraSessionState st = NVE_HYBRID_CAMERA_SESSION_STATE_IDLE;
             if (hasReader && nve_c11_reader_read_u32(&r, &sid) &&
                 nve_hybrid_camera_decode_camera_session_state(&r, &st)) {
-                if (st == NVE_HYBRID_CAMERA_SESSION_STATE_CLOSED) {
-                    [self releaseTextureForSession:sid];
-                }
+                if (st == NVE_HYBRID_CAMERA_SESSION_STATE_CLOSED) [self releaseTextureForSession:sid];
                 method = @"onSessionStateChanged";
-                args = @{
-                    @"surfaceId": @(target.surface_id),
-                    @"reloadGen": @(target.reload_gen),
-                    @"sessionId": @(sid),
-                    @"state": @(st),
-                };
+                args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen), @"sessionId": @(sid), @"state": @(st)};
             }
             break;
         }
@@ -338,12 +362,7 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
             if (hasReader && nve_c11_reader_read_u32(&r, &sid) &&
                 nve_hybrid_camera_decode_camera_interruption_reason(&r, &reason)) {
                 method = @"onInterrupted";
-                args = @{
-                    @"surfaceId": @(target.surface_id),
-                    @"reloadGen": @(target.reload_gen),
-                    @"sessionId": @(sid),
-                    @"reason": @(reason),
-                };
+                args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen), @"sessionId": @(sid), @"reason": @(reason)};
             }
             break;
         }
@@ -357,38 +376,25 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
         }
         case NVE_MOD_CAMERA_EVENT_RECORDING_PROGRESS: {
             uint32_t sid = 0;
-            uint64_t durationMs = 0;
-            uint64_t bytesWritten = 0;
+            uint64_t durationMs = 0, bytesWritten = 0;
             if (hasReader && nve_c11_reader_read_u32(&r, &sid) &&
                 nve_c11_reader_read_u64(&r, &durationMs) && nve_c11_reader_read_u64(&r, &bytesWritten)) {
                 method = @"onRecordingProgress";
-                args = @{
-                    @"surfaceId": @(target.surface_id),
-                    @"reloadGen": @(target.reload_gen),
-                    @"sessionId": @(sid),
-                    @"durationMs": @(durationMs),
-                    @"bytesWritten": @(bytesWritten),
-                };
+                args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen),
+                         @"sessionId": @(sid), @"durationMs": @(durationMs), @"bytesWritten": @(bytesWritten)};
             }
             break;
         }
         case NVE_MOD_CAMERA_EVENT_ERROR: {
-            uint32_t sid = 0;
-            uint32_t code = 0;
+            uint32_t sid = 0, code = 0;
             NveC11StrView msg{};
             if (hasReader && nve_c11_reader_read_u32(&r, &sid) &&
                 nve_c11_reader_read_u32(&r, &code) && nve_c11_reader_read_str(&r, &msg)) {
                 NSString* text = (msg.ptr && msg.len > 0)
-                                     ? [[NSString alloc] initWithBytes:msg.ptr length:msg.len encoding:NSUTF8StringEncoding]
-                                     : @"";
+                    ? [[NSString alloc] initWithBytes:msg.ptr length:msg.len encoding:NSUTF8StringEncoding] : @"";
                 method = @"onError";
-                args = @{
-                    @"surfaceId": @(target.surface_id),
-                    @"reloadGen": @(target.reload_gen),
-                    @"sessionId": @(sid),
-                    @"code": @(code),
-                    @"message": text ?: @"",
-                };
+                args = @{@"surfaceId": @(target.surface_id), @"reloadGen": @(target.reload_gen),
+                         @"sessionId": @(sid), @"code": @(code), @"message": text ?: @""};
             }
             break;
         }
@@ -412,15 +418,10 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
         result(errorForStatus(capRc));
         return;
     }
-    NveHybridCameraCapabilitiesView capView{};
-    capView.has_camera = caps.has_camera;
-    capView.supports_photo = caps.supports_photo;
-    capView.supports_video_recording = caps.supports_video_recording;
-    capView.supports_torch = caps.supports_torch;
-    capView.supports_multi_cam = caps.supports_multi_cam;
-    capView.supports_hdr = caps.supports_hdr;
-    capView.supports_raw = caps.supports_raw;
-    capView.max_concurrent_sessions = caps.max_concurrent_sessions;
+    NveHybridCameraCapabilitiesView capView{
+        caps.has_camera, caps.supports_photo, caps.supports_video_recording, caps.supports_torch,
+        caps.supports_multi_cam, caps.supports_hdr, caps.supports_raw, caps.max_concurrent_sessions,
+    };
 
     NveC11WireWriter capWriter{};
     nve_c11_writer_init(&capWriter);
@@ -493,21 +494,21 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
         [self releaseTextureForSession:[args[@"sessionId"] unsignedIntValue]];
         result(nil);
     } else if ([m isEqualToString:@"requestPermission"]) {
-        uint64_t reqId = _nextReqId.fetch_add(1, std::memory_order_relaxed);
+        uint64_t reqId = resolveRequestId(args, _nextReqId);
         auto* ctx = new AsyncFlutterCtx{result, self, AsyncReplyKind::Permission};
         int32_t rc = ops->request_permission(
             ops->host_ctx, tok, reqId, [args[@"includeAudio"] boolValue] ? 1 : 0, &onAsyncDone, ctx);
         if (rc < 0) { delete ctx; result(errorForStatus(rc)); }
     } else if ([m isEqualToString:@"openSession"]) {
         NSData* cfg = typedDataBytes(args[@"configWire"]);
-        uint64_t reqId = _nextReqId.fetch_add(1, std::memory_order_relaxed);
+        uint64_t reqId = resolveRequestId(args, _nextReqId);
         auto* ctx = new AsyncFlutterCtx{result, self, AsyncReplyKind::OpenSession};
         int32_t rc = ops->open_session(
             ops->host_ctx, tok, reqId, static_cast<const uint8_t*>(cfg.bytes), cfg.length, &onAsyncDone, ctx);
         if (rc < 0) { delete ctx; result(errorForStatus(rc)); }
     } else if ([m isEqualToString:@"configureSession"]) {
         NSData* cfg = typedDataBytes(args[@"configWire"]);
-        uint64_t reqId = _nextReqId.fetch_add(1, std::memory_order_relaxed);
+        uint64_t reqId = resolveRequestId(args, _nextReqId);
         auto* ctx = new AsyncFlutterCtx{result, self, AsyncReplyKind::Void};
         int32_t rc = ops->configure_session(
             ops->host_ctx, tok, reqId, [args[@"sessionId"] unsignedIntValue],
@@ -515,7 +516,7 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
         if (rc < 0) { delete ctx; result(errorForStatus(rc)); }
     } else if ([m isEqualToString:@"takePhoto"]) {
         NSData* opts = typedDataBytes(args[@"optsWire"]);
-        uint64_t reqId = _nextReqId.fetch_add(1, std::memory_order_relaxed);
+        uint64_t reqId = resolveRequestId(args, _nextReqId);
         auto* ctx = new AsyncFlutterCtx{result, self, AsyncReplyKind::RawBytes};
         int32_t rc = ops->take_photo(
             ops->host_ctx, tok, reqId, [args[@"sessionId"] unsignedIntValue],
@@ -523,14 +524,14 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
         if (rc < 0) { delete ctx; result(errorForStatus(rc)); }
     } else if ([m isEqualToString:@"startRecording"]) {
         NSData* opts = typedDataBytes(args[@"optsWire"]);
-        uint64_t reqId = _nextReqId.fetch_add(1, std::memory_order_relaxed);
+        uint64_t reqId = resolveRequestId(args, _nextReqId);
         auto* ctx = new AsyncFlutterCtx{result, self, AsyncReplyKind::Void};
         int32_t rc = ops->start_recording(
             ops->host_ctx, tok, reqId, [args[@"sessionId"] unsignedIntValue],
             static_cast<const uint8_t*>(opts.bytes), opts.length, &onAsyncDone, ctx);
         if (rc < 0) { delete ctx; result(errorForStatus(rc)); }
     } else if ([m isEqualToString:@"stopRecording"]) {
-        uint64_t reqId = _nextReqId.fetch_add(1, std::memory_order_relaxed);
+        uint64_t reqId = resolveRequestId(args, _nextReqId);
         auto* ctx = new AsyncFlutterCtx{result, self, AsyncReplyKind::RawBytes};
         int32_t rc = ops->stop_recording(
             ops->host_ctx, tok, reqId, [args[@"sessionId"] unsignedIntValue], &onAsyncDone, ctx);
@@ -579,20 +580,31 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
     }
 }
 
-- (void)dealloc {
+- (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar>*)registrar {
+    (void)registrar;
+    [self teardownCore];
+}
+
+- (void)teardownCore {
+    if (!_core && !_cbBox) return;
+    if (_cbBox) {
+        os_unfair_lock_lock(&_cbBox->lock);
+        _cbBox->detached = true;
+        _cbBox->plugin = nil;
+        os_unfair_lock_unlock(&_cbBox->lock);
+    }
     if (_core) {
         NveDirectEventSink emptySink{};
         nve_camera_apple_core_set_event_sink(_core, emptySink);
         nve_camera_apple_core_set_frame_callback(_core, NULL, NULL);
         nve_camera_apple_core_set_session_closed_callback(_core, NULL, NULL);
     }
-    // Unregister every live FlutterTexture and release its CVPixelBufferRef BEFORE destroying `_core`.
     os_unfair_lock_lock(&_texLock);
-    NSArray<NveCameraFlutterTexture*>* liveTextures = [self.textures allValues];
+    NSArray<NveCameraFlutterTexture*>* liveTextures = [_textures allValues];
     for (NveCameraFlutterTexture* tex in liveTextures) {
         tex.unregistered = YES;
     }
-    [self.textures removeAllObjects];
+    [_textures removeAllObjects];
     os_unfair_lock_unlock(&_texLock);
 
     id<FlutterTextureRegistry> reg = _textureRegistry;
@@ -600,20 +612,22 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
         [tex clearBuffer];
         int64_t tid = tex.textureId;
         if (reg && tid >= 0) {
-            if ([NSThread isMainThread]) {
-                [reg unregisterTexture:tid];
-            } else {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [reg unregisterTexture:tid];
-                });
-            }
+            if ([NSThread isMainThread]) [reg unregisterTexture:tid];
+            else dispatch_async(dispatch_get_main_queue(), ^{ [reg unregisterTexture:tid]; });
         }
     }
-
     if (_core) {
         nve_camera_apple_core_destroy(_core);
         _core = NULL;
     }
+    if (_cbBox) {
+        delete _cbBox;
+        _cbBox = nullptr;
+    }
+}
+
+- (void)dealloc {
+    [self teardownCore];
 }
 
 @end

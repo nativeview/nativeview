@@ -88,7 +88,8 @@ object StatFsDiskSpaceProvider : CameraDiskSpaceProvider {
     }
 
     internal fun resolveExistingDir(dir: File): File? {
-        var cur: File? = if (dir.isDirectory) dir else (dir.parentFile ?: File("."))
+        val abs = dir.absoluteFile
+        var cur: File? = if (abs.isDirectory) abs else abs.parentFile
         while (cur != null && !cur.exists()) {
             cur = cur.parentFile
         }

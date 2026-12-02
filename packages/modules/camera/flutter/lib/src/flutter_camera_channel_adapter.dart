@@ -235,11 +235,15 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   }) async {
     final raw = await _invoke<int>(
       'requestPermission',
-      _surfaceArgs(surface, <String, Object?>{'includeAudio': includeAudio}),
+      _surfaceArgs(surface, <String, Object?>{'includeAudio': includeAudio, 'requestId': requestId}),
     );
     final state = CameraPermissionState.fromRaw(raw ?? CameraPermissionState.denied.rawValue);
-    _cachedCameraPerm = state;
-    if (includeAudio) _cachedAudioPerm = state;
+    if (!includeAudio) {
+      _cachedCameraPerm = state;
+    } else {
+      _cachedAudioPerm = state;
+      if (state == CameraPermissionState.granted) _cachedCameraPerm = state;
+    }
     return state;
   }
 
@@ -257,7 +261,10 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   Future<int> openSession(NveSurfaceToken surface, CameraSessionConfig config, {int requestId = 0}) async {
     final w = WireWriter();
     config.encodeWire(w);
-    final resp = await _invokeMap('openSession', _surfaceArgs(surface, <String, Object?>{'configWire': w.toBytes()}));
+    final resp = await _invokeMap(
+      'openSession',
+      _surfaceArgs(surface, <String, Object?>{'configWire': w.toBytes(), 'requestId': requestId}),
+    );
     final sessionId = resp?['sessionId'];
     if (sessionId is! int || sessionId <= 0) {
       throw DirectException((resp?['status'] as int?) ?? ModStatus.ioError.code, 'openSession failed');
@@ -292,7 +299,11 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     config.encodeWire(w);
     await _invoke<void>(
       'configureSession',
-      _surfaceArgs(surface, <String, Object?>{'sessionId': sessionId, 'configWire': w.toBytes()}),
+      _surfaceArgs(surface, <String, Object?>{
+        'sessionId': sessionId,
+        'configWire': w.toBytes(),
+        'requestId': requestId,
+      }),
     );
     meta.deviceId = _resolveDeviceId(config);
   }
@@ -420,7 +431,11 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     opts.encodeWire(w);
     final bytes = await _invoke<Uint8List>(
       'takePhoto',
-      _surfaceArgs(surface, <String, Object?>{'sessionId': sessionId, 'optsWire': w.toBytes()}),
+      _surfaceArgs(surface, <String, Object?>{
+        'sessionId': sessionId,
+        'optsWire': w.toBytes(),
+        'requestId': requestId,
+      }),
     );
     if (bytes == null) throw DirectException(ModStatus.ioError.code, 'takePhoto returned null');
     final r = WireReader(bytes);
@@ -441,7 +456,11 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     opts.encodeWire(w);
     await _invoke<void>(
       'startRecording',
-      _surfaceArgs(surface, <String, Object?>{'sessionId': sessionId, 'optsWire': w.toBytes()}),
+      _surfaceArgs(surface, <String, Object?>{
+        'sessionId': sessionId,
+        'optsWire': w.toBytes(),
+        'requestId': requestId,
+      }),
     );
     meta.recordingActive = true;
   }
@@ -463,11 +482,15 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   @override
   Future<RecordedVideo> stopRecording(NveSurfaceToken surface, int sessionId, {int requestId = 0}) async {
     final meta = _requireSession(surface, sessionId);
-    final bytes = await _invoke<Uint8List>(
-      'stopRecording',
-      _surfaceArgs(surface, <String, Object?>{'sessionId': sessionId}),
-    );
-    meta.recordingActive = false;
+    final Uint8List? bytes;
+    try {
+      bytes = await _invoke<Uint8List>(
+        'stopRecording',
+        _surfaceArgs(surface, <String, Object?>{'sessionId': sessionId, 'requestId': requestId}),
+      );
+    } finally {
+      meta.recordingActive = false;
+    }
     if (bytes == null) throw DirectException(ModStatus.ioError.code, 'stopRecording returned null');
     final r = WireReader(bytes);
     final video = RecordedVideo.decodeWire(r);

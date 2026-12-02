@@ -543,8 +543,11 @@ class AndroidCameraRobolectricTest {
 
     @Test
     fun crossSurfaceIsolationStatFsBareFileEventSinkRampToctouAndSchedulerOwnership() {
-        // 1. StatFsDiskSpaceProvider handles bare relative filenames AND existing dirs.
+        // 1. StatFsDiskSpaceProvider handles bare & nested non-existent relative filenames AND existing dirs.
         assertNotNull(StatFsDiskSpaceProvider.resolveExistingDir(File("clip.mp4")))
+        val nestedResolved = StatFsDiskSpaceProvider.resolveExistingDir(File("nonexistent_a/nonexistent_b/clip.mp4"))
+        assertNotNull(nestedResolved)
+        assertTrue(nestedResolved!!.exists() && nestedResolved.isDirectory)
         val dirBytes = StatFsDiskSpaceProvider.availableBytes(RuntimeEnvironment.getApplication().cacheDir)
         assertNotNull(dirBytes)
         assertTrue(dirBytes!! >= 0L)

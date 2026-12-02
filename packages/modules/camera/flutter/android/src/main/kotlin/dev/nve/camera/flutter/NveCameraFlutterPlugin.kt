@@ -223,6 +223,16 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
         return (gen shl 32) or sid
     }
 
+    private fun resolveRequestId(call: MethodCall): Long {
+        val caller = call.argument<Number>("requestId")?.toLong() ?: 0L
+        return if (caller != 0L) caller else nextRequestId.getAndIncrement()
+    }
+
+    private fun effectiveOrientationDeg(sessionId: Int, producer: TextureRegistry.SurfaceProducer?): Int {
+        val autoRotated = producer != null && runCatching { producer.handlesCropAndRotation() }.getOrDefault(false)
+        return if (autoRotated) 0 else (host?.deviceOf(sessionId)?.sensorOrientationDeg ?: 0)
+    }
+
     private fun surfaceArgs(token: Long): Map<String, Any> = mapOf(
         "surfaceId" to (token and 0xFFFF_FFFFL).toInt(),
         "reloadGen" to ((token ushr 32) and 0xFFFF_FFFFL).toInt(),
@@ -248,7 +258,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
             producer.setSize(res.width, res.height)
             val dev = h.deviceOf(sessionId)
             val isFront = dev?.position == CameraPosition.Front
-            val orientationDeg = dev?.sensorOrientationDeg ?: 0
+            val orientationDeg = effectiveOrientationDeg(sessionId, producer)
             invokeCallback(
                 "onTextureGeometryChanged",
                 mapOf(
@@ -307,6 +317,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                     val ht = call.argument<Int>("height") ?: 0
                     val texId = acquireProducer(sid, w, ht)
                     val dev = h.deviceOf(sid)
+                    val prod = synchronized(producers) { producers[sid]?.producer }
                     replySuccess(
                         result,
                         if (texId != null) {
@@ -314,7 +325,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                                 "textureId" to texId,
                                 "width" to w,
                                 "height" to ht,
-                                "orientationDeg" to (dev?.sensorOrientationDeg ?: 0),
+                                "orientationDeg" to effectiveOrientationDeg(sid, prod),
                                 "isMirrored" to (dev?.position == CameraPosition.Front),
                             )
                         } else {
@@ -328,7 +339,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                 }
                 "requestPermission" -> {
                     val audio = call.argument<Boolean>("includeAudio") ?: false
-                    h.requestPermission(tok, nextRequestId.getAndIncrement(), audio) { st, state ->
+                    h.requestPermission(tok, resolveRequestId(call), audio) { st, state ->
                         if (st < 0 || state == null) replyError(result, st, "requestPermission failed")
                         else replySuccess(result, state.rawValue)
                     }
@@ -336,19 +347,20 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                 "openSession" -> {
                     val cfgBytes = call.argument<ByteArray>("configWire") ?: ByteArray(0)
                     val cfg = CameraSessionConfig.decodeWire(WireCodec.Reader(cfgBytes))
-                    h.openSession(tok, nextRequestId.getAndIncrement(), cfg) { st, sid ->
+                    h.openSession(tok, resolveRequestId(call), cfg) { st, sid ->
                         if (st < 0 || sid == null) {
                             replyError(result, st, "openSession failed")
                         } else {
                             mainExecutor.execute {
                                 val texId = acquireProducer(sid, 0, 0)
                                 val dev = h.deviceOf(sid)
+                                val prod = synchronized(producers) { producers[sid]?.producer }
                                 result.success(
                                     mapOf(
                                         "status" to st,
                                         "sessionId" to sid,
                                         "textureId" to texId,
-                                        "orientationDeg" to (dev?.sensorOrientationDeg ?: 0),
+                                        "orientationDeg" to effectiveOrientationDeg(sid, prod),
                                         "isMirrored" to (dev?.position == CameraPosition.Front),
                                     ),
                                 )
@@ -360,7 +372,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                     val sid = call.argument<Int>("sessionId") ?: 0
                     val cfgBytes = call.argument<ByteArray>("configWire") ?: ByteArray(0)
                     val cfg = CameraSessionConfig.decodeWire(WireCodec.Reader(cfgBytes))
-                    h.configureSession(tok, nextRequestId.getAndIncrement(), sid, cfg) { st ->
+                    h.configureSession(tok, resolveRequestId(call), sid, cfg) { st ->
                         if (st < 0) replyError(result, st, "configureSession failed") else replySuccess(result, null)
                     }
                 }
@@ -440,7 +452,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                 "takePhoto" -> {
                     val sid = call.argument<Int>("sessionId") ?: 0
                     val opts = PhotoCaptureOptions.decodeWire(WireCodec.Reader(call.argument<ByteArray>("optsWire") ?: ByteArray(0)))
-                    h.takePhoto(tok, nextRequestId.getAndIncrement(), sid, opts) { st, photo ->
+                    h.takePhoto(tok, resolveRequestId(call), sid, opts) { st, photo ->
                         if (st < 0 || photo == null) {
                             replyError(result, st, "takePhoto failed")
                         } else {
@@ -453,7 +465,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                 "startRecording" -> {
                     val sid = call.argument<Int>("sessionId") ?: 0
                     val opts = RecordingOptions.decodeWire(WireCodec.Reader(call.argument<ByteArray>("optsWire") ?: ByteArray(0)))
-                    h.startRecording(tok, nextRequestId.getAndIncrement(), sid, opts) { st ->
+                    h.startRecording(tok, resolveRequestId(call), sid, opts) { st ->
                         if (st < 0) replyError(result, st, "startRecording failed") else replySuccess(result, null)
                     }
                 }
@@ -467,7 +479,7 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                 }
                 "stopRecording" -> {
                     val sid = call.argument<Int>("sessionId") ?: 0
-                    h.stopRecording(tok, nextRequestId.getAndIncrement(), sid) { st, video ->
+                    h.stopRecording(tok, resolveRequestId(call), sid) { st, video ->
                         if (st < 0 || video == null) {
                             replyError(result, st, "stopRecording failed")
                         } else {

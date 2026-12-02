@@ -32,5 +32,7 @@ flutter:
         pluginClass: NveCameraFlutterPlugin
       ios:
         pluginClass: NveCameraFlutterPlugin
+        sharedDarwinSource: true
       macos:
         pluginClass: NveCameraFlutterPlugin
+        sharedDarwinSource: true

@@ -130,6 +130,17 @@ void main() {
     expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.landscapeLeft), 90);
     expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.landscapeRight), 270);
     expect(CameraTextureLayerPainter.resolveRotationDeg(0, NveCameraOrientationLock.portraitUpsideDown), 180);
+
+    // Mirrored portrait (90 deg CW + horizontal mirror): scale(-1, 1) * rotate(90 deg) around center (100, 100).
+    // (100 + 10, 100) -> rotated (100, 110) -> mirrored X stays (100, 110);
+    // (100, 100 + 10) -> rotated (90, 100) -> mirrored X becomes (110, 100).
+    final m90 = CameraTextureLayerPainter.buildTransformMatrix(bounds, 90, true);
+    final pRight = MatrixUtils.transformPoint(m90, const Offset(110, 100));
+    final pDown = MatrixUtils.transformPoint(m90, const Offset(100, 110));
+    expect(pRight.dx, closeTo(100.0, 1e-6));
+    expect(pRight.dy, closeTo(110.0, 1e-6));
+    expect(pDown.dx, closeTo(110.0, 1e-6));
+    expect(pDown.dy, closeTo(100.0, 1e-6));
   });
 
   test('CameraTextureLayerPainter paints TextureLayer in exact Z-order inside NveScenePainter', () {
@@ -292,6 +303,100 @@ void main() {
       () => host.setZoom(surf, 5, -1.0),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
     );
+    adapter.dispose();
+  });
+
+  test('FlutterCameraChannelAdapter propagates requestId into cancel, preserves camera perm, and clears recordingActive on error', () async {
+    const channel = MethodChannel('dev.nve.camera/flutter_reqid_test');
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        calls.add(call);
+        switch (call.method) {
+          case 'requestPermission':
+            final args = call.arguments as Map<Object?, Object?>;
+            final includeAudio = args['includeAudio'] as bool? ?? false;
+            return includeAudio ? CameraPermissionState.denied.rawValue : CameraPermissionState.granted.rawValue;
+          case 'openSession':
+            return <String, Object?>{'status': 0, 'sessionId': 9, 'textureId': 77};
+          case 'startRecording':
+            return null;
+          case 'stopRecording':
+            throw PlatformException(code: 'NVE_${ModStatus.ioError.code}', message: 'disk error');
+          default:
+            return null;
+        }
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final registry = FlutterCameraTextureRegistry(channel: channel);
+    final adapter = FlutterCameraChannelAdapter(textureRegistry: registry, channel: channel);
+    final surf = nveSurfaceToken(surfaceId: 12, reloadGen: 3);
+
+    // Camera-only granted, then combined audio+camera denied -> camera-only permission MUST remain granted.
+    expect(await adapter.requestPermission(surf, false, requestId: 4001), CameraPermissionState.granted);
+    expect(await adapter.requestPermission(surf, true, requestId: 4002), CameraPermissionState.denied);
+    expect(adapter.checkPermission(surf, false), CameraPermissionState.granted);
+    expect(adapter.checkPermission(surf, true), CameraPermissionState.denied);
+
+    final sid = await adapter.openSession(
+      surf,
+      const CameraSessionConfig(
+        deviceId: '0',
+        position: CameraPosition.back,
+        lensKind: CameraLensKind.wide,
+        formatId: null,
+        constraints: <CameraConstraint>[],
+        enablePhoto: true,
+        enableVideo: true,
+        enableAudio: false,
+        enableFrameProcessor: false,
+        targetFps: 30,
+        zoom: 1,
+        torch: CameraTorchMode.off,
+        stabilization: CameraStabilizationMode.off,
+        active: true,
+        enableHdr: false,
+        enableMultiCam: false,
+      ),
+      requestId: 4003,
+    );
+    await adapter.startRecording(
+      surf,
+      sid,
+      const RecordingOptions(
+        outputPath: '/tmp/clip.mp4',
+        enableAudio: false,
+        maxDurationMs: 0,
+        maxFileSizeBytes: 0,
+        videoBitrateBps: 0,
+      ),
+      requestId: 4004,
+    );
+    adapter.cancel(4004);
+    await expectLater(
+      adapter.stopRecording(surf, sid, requestId: 4005),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.ioError.code)),
+    );
+    // recordingActive MUST be cleared in finally so pauseRecording rejects as no active recording.
+    expect(
+      () => adapter.pauseRecording(surf, sid),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+
+    await Future<void>.delayed(Duration.zero);
+    Map<Object?, Object?> argsOf(String method, [int index = 0]) =>
+        calls.where((c) => c.method == method).elementAt(index).arguments as Map<Object?, Object?>;
+    expect(argsOf('requestPermission', 0)['requestId'], 4001);
+    expect(argsOf('requestPermission', 1)['requestId'], 4002);
+    expect(argsOf('openSession')['requestId'], 4003);
+    expect(argsOf('startRecording')['requestId'], 4004);
+    expect(argsOf('cancel')['requestId'], 4004);
+    expect(argsOf('stopRecording')['requestId'], 4005);
     adapter.dispose();
   });
 }

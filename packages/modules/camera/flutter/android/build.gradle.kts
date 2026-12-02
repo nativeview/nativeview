@@ -9,6 +9,7 @@ android {
 
     defaultConfig {
         minSdk = 24
+        consumerProguardFiles("../../android/consumer-rules.pro")
     }
 
     compileOptions {
@@ -22,14 +23,25 @@ android {
 
     sourceSets {
         getByName("main") {
-            kotlin.srcDir("src/main/kotlin")
+            java.srcDirs(
+                "src/main/kotlin",
+                "../../android/src/main/kotlin",
+                "../../../../core/host-java/src/main/java",
+            )
+            // Flutter renders live camera preview via TextureRegistry.SurfaceProducer, not Compose.
+            java.exclude("**/AndroidCameraPreviewBinders.kt")
         }
     }
 }
 
 dependencies {
+    val cameraXVersion = "1.5.3"
+    implementation("androidx.activity:activity-ktx:1.10.0")
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
-    implementation("androidx.camera:camera-core:1.5.3")
-    implementation(project(":nve-camera-android"))
+    implementation("androidx.camera:camera-core:$cameraXVersion")
+    implementation("androidx.camera:camera-camera2:$cameraXVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
+    implementation("androidx.camera:camera-video:$cameraXVersion")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
 }
