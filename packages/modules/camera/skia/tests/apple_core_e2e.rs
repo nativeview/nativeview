@@ -7,17 +7,21 @@
 use std::ffi::c_void;
 use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use nve_abi::{ColorRgba, NveModStatus, SurfaceId, SurfaceToken};
+use nve_abi::{
+    ColorRgba, DirectHostRegistry, HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId,
+    SurfaceToken, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+};
 use nve_backend_skia::{
     CpuSkiaSurface, GpuBackendKind, GpuContextLossReason, GpuSurface, GpuSurfaceBackend,
     GpuSurfaceConfig, PixelBuffer, SkiaBackend,
 };
-use nve_camera::generated::CameraBackend as _;
 use nve_camera::{
-    AppleCameraRecorder, CameraMirrorMode, CameraOrientationLock, CameraPreviewTable,
-    CameraResizeMode, CameraTorchMode, DirectCameraClient, NativeCamera,
+    decode_camera_session_state_changed, AppleCameraRecorder, CameraMirrorMode,
+    CameraOrientationLock, CameraPreviewTable, CameraResizeMode, CameraSessionState,
+    CameraTorchMode, DirectCameraClient, NativeCamera, EVENT_SESSION_STATE_CHANGED,
+    NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_camera_skia::{register_camera_skia, CameraFrameHub};
 use nve_engine::{StoreBackend, Viewport};
@@ -454,4 +458,135 @@ fn apple_core_avassetwriter_pause_resume_pts_offset_and_cancel_cleanup() {
     // SAFETY: Paired with `CVPixelBufferCreate`.
     unsafe { CFRelease(pb.cast()) };
     let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct CapturedCameraEvent {
+    target: SurfaceToken,
+    service_id: HostServiceId,
+    event_id: u32,
+    payload: Vec<u8>,
+}
+
+unsafe extern "C" fn capture_direct_event(
+    ctx: *mut c_void,
+    target: SurfaceToken,
+    service_id: HostServiceId,
+    event_id: u32,
+    _flags: u32,
+    ptr: *const u8,
+    len: usize,
+) -> i32 {
+    if ctx.is_null() {
+        return NveModStatus::InvalidArg.as_i32();
+    }
+    // SAFETY: `ctx` is a pinned `Mutex<Vec<CapturedCameraEvent>>` live for the test.
+    let log = unsafe { &*(ctx as *const Mutex<Vec<CapturedCameraEvent>>) };
+    let payload = if len > 0 && !ptr.is_null() {
+        // SAFETY: Valid read-only byte slice from `NveCameraAppleCore`.
+        unsafe { std::slice::from_raw_parts(ptr, len) }.to_vec()
+    } else {
+        Vec::new()
+    };
+    log.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(CapturedCameraEvent {
+            target,
+            service_id,
+            event_id,
+            payload,
+        });
+    NveModStatus::Ok.as_i32()
+}
+
+#[test]
+fn apple_core_surface_scoped_teardown_and_per_surface_event_routing() {
+    let events = Box::new(Mutex::new(Vec::<CapturedCameraEvent>::new()));
+    let sink = NveDirectEventSink {
+        sink_ctx: (&*events as *const Mutex<Vec<CapturedCameraEvent>>)
+            .cast_mut()
+            .cast(),
+        emit_fn: Some(capture_direct_event),
+    };
+
+    let camera = NativeCamera::with_event_sink(sink);
+    let owned_ops = camera.to_owned_host_ops();
+    assert_eq!(owned_ops.ops().reserved, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED);
+    assert!(
+        owned_ops.ops().on_surface_teardown.is_some(),
+        "NveCameraAppleCore must wire on_surface_teardown"
+    );
+
+    let surf_a = SurfaceToken::new(SurfaceId::new(101, 0), 1);
+    let surf_b = SurfaceToken::new(SurfaceId::new(202, 0), 2);
+    let client_a = DirectCameraClient::from_owned_ops(&owned_ops, surf_a).expect("client_a");
+    let client_b = DirectCameraClient::from_owned_ops(&owned_ops, surf_b).expect("client_b");
+
+    let sid_a = camera.apple_core().insert_headless_session(surf_a);
+    let sid_b = camera.apple_core().insert_headless_session(surf_b);
+    assert_ne!(sid_a, 0);
+    assert_ne!(sid_b, 0);
+    assert_ne!(sid_a, sid_b);
+
+    // Cross-surface isolation: surface B cannot mutate or close surface A's session.
+    assert_eq!(client_b.set_active(sid_a, true), Err(NveModStatus::NotFound));
+    assert_eq!(client_b.close_session(sid_a), Err(NveModStatus::NotFound));
+    assert_eq!(client_a.set_active(sid_b, true), Err(NveModStatus::NotFound));
+
+    // Null surface teardown must be a no-op and leave both sessions alive.
+    owned_ops.notify_surface_teardown(SurfaceToken::NULL);
+    assert_eq!(client_a.set_active(sid_a, true), Ok(()));
+    assert_eq!(client_b.set_active(sid_b, true), Ok(()));
+
+    // Tearing down `surf_a` closes ONLY `sid_a` and leaves `sid_b` untouched.
+    owned_ops.notify_surface_teardown(surf_a);
+    assert_eq!(client_a.set_active(sid_a, false), Err(NveModStatus::NotFound));
+    assert_eq!(client_a.close_session(sid_a), Err(NveModStatus::NotFound));
+    assert_eq!(client_b.set_active(sid_b, false), Ok(()));
+
+    // Verify global `DirectHostRegistry::notify_surface_teardown(surf_b)` tears down `sid_b`.
+    let reg_status = owned_ops.register_global();
+    assert_eq!(reg_status, NveModStatus::Ok);
+    DirectHostRegistry::global().notify_surface_teardown(surf_b);
+    owned_ops.unregister_global();
+    assert_eq!(client_b.close_session(sid_b), Err(NveModStatus::NotFound));
+
+    // Clear sink before dropping `events` so core teardown never touches freed test state.
+    camera.set_event_sink(None);
+
+    let captured = events.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let state_events: Vec<(SurfaceToken, u32, CameraSessionState)> = captured
+        .iter()
+        .filter(|e| {
+            e.service_id == NVE_MOD_CAMERA_SERVICE_ID && e.event_id == EVENT_SESSION_STATE_CHANGED
+        })
+        .map(|e| {
+            let ev = decode_camera_session_state_changed(&e.payload).expect("decode state");
+            (e.target, ev.session_id, ev.state)
+        })
+        .collect();
+
+    assert!(
+        state_events
+            .iter()
+            .all(|(target, sid, _)| (*sid == sid_a && *target == surf_a)
+                || (*sid == sid_b && *target == surf_b)),
+        "every per-session event must target its exact owning SurfaceToken (never NULL): {state_events:?}"
+    );
+    assert!(
+        state_events.contains(&(surf_a, sid_a, CameraSessionState::Ready)),
+        "expected Ready event routed to surf_a: {state_events:?}"
+    );
+    assert!(
+        state_events.contains(&(surf_a, sid_a, CameraSessionState::Closed)),
+        "expected Closed event routed to surf_a on teardown: {state_events:?}"
+    );
+    assert!(
+        state_events.contains(&(surf_b, sid_b, CameraSessionState::Ready)),
+        "expected Ready event routed to surf_b: {state_events:?}"
+    );
+    assert!(
+        state_events.contains(&(surf_b, sid_b, CameraSessionState::Closed)),
+        "expected Closed event routed to surf_b on teardown: {state_events:?}"
+    );
 }

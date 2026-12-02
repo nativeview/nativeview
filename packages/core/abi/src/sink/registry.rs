@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use super::direct::{
     DirectOpsHeader, NveDirectSurfaceTeardownFn, NveModStatus, NVE_DIRECT_ABI_VERSION,
 };
-use super::owned_ops::{OwnedHostOps, OwnedOpsPin};
+use super::owned_ops::{extract_ops_host_ctx, OwnedHostOps, OwnedOpsPin};
 use super::SurfaceToken;
 use crate::id::InterfaceId;
 
@@ -325,19 +325,9 @@ impl DirectHostRegistry {
             Ok(f) => f,
             Err(status) => return status,
         };
-        let host_ctx = if ops_size >= size_of::<DirectOpsHeader>() + size_of::<*const c_void>() {
-            // SAFETY: Every `NveMod<Name>HostOps` places `host_ctx: *mut c_void` immediately at
-            // offset 24 (aligned to pointer size because 24 is a multiple of 8).
-            let ctx_ptr = unsafe { ops.cast::<u8>().add(size_of::<DirectOpsHeader>()) };
-            if ctx_ptr.cast::<*const c_void>().is_aligned() {
-                // SAFETY: Checked bounds and pointer alignment above.
-                unsafe { *ctx_ptr.cast::<*const c_void>() }
-            } else {
-                core::ptr::null()
-            }
-        } else {
-            core::ptr::null()
-        };
+        // SAFETY: `ops` is non-null, aligned, and readable for `ops_size` bytes.
+        let host_ctx = unsafe { extract_ops_host_ctx(ops, ops_size) }
+            .map_or(core::ptr::null(), |p| p.cast_const());
         self.insert_entry(
             interface_id,
             schema_hash,

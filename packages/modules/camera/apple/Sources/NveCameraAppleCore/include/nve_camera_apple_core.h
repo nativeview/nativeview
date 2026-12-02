@@ -39,6 +39,7 @@ extern "C" {
 #define nve_camera_apple_core_detach_preview nve_camera_apple_rs_core_detach_preview
 #define nve_camera_apple_core_update_preview_layout nve_camera_apple_rs_core_update_preview_layout
 #define nve_camera_apple_core_emit_pixel_buffer nve_camera_apple_rs_core_emit_pixel_buffer
+#define nve_camera_apple_core_insert_headless_session nve_camera_apple_rs_core_insert_headless_session
 #define nve_camera_apple_recorder_start nve_camera_apple_rs_recorder_start
 #define nve_camera_apple_recorder_append_video_pb nve_camera_apple_rs_recorder_append_video_pb
 #define nve_camera_apple_recorder_pause nve_camera_apple_rs_recorder_pause
@@ -101,6 +102,12 @@ int32_t nve_camera_apple_core_emit_pixel_buffer(
     uint64_t timestamp_ns,
     uint16_t rotation_deg,
     bool mirrored);
+
+/* Registers a lightweight headless session bound to `surface` without opening capture hardware,
+ * allowing deterministic `on_surface_teardown` and per-surface event routing tests on headless Macs. */
+uint32_t nve_camera_apple_core_insert_headless_session(
+    NveCameraAppleCore* core,
+    NveSurfaceToken surface);
 
 /* Production `AVAssetWriter` pause-offset PTS recorder entry points (shared by live sessions and
  * deterministic synthetic `CVPixelBuffer` pause/resume MP4 tests). */

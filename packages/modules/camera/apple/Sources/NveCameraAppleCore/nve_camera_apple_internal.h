@@ -57,10 +57,14 @@
 #define nve_cam_apple_next_frame_seq nve_cam_apple_rs_next_frame_seq
 #define nve_cam_apple_cancel_is_recorded nve_cam_apple_rs_cancel_is_recorded
 #define nve_cam_apple_cancel_record nve_cam_apple_rs_cancel_record
+#define nve_cam_apple_core_track_pending_open nve_cam_apple_rs_core_track_pending_open
+#define nve_cam_apple_core_finish_pending_open nve_cam_apple_rs_core_finish_pending_open
 #define nve_cam_apple_core_register_session nve_cam_apple_rs_core_register_session
 #define nve_cam_apple_core_remove_session nve_cam_apple_rs_core_remove_session
+#define nve_cam_apple_core_remove_session_for_surface nve_cam_apple_rs_core_remove_session_for_surface
 #define nve_cam_apple_core_all_sessions nve_cam_apple_rs_core_all_sessions
 #define nve_cam_apple_session_lookup nve_cam_apple_rs_session_lookup
+#define nve_cam_apple_session_lookup_for_surface nve_cam_apple_rs_session_lookup_for_surface
 #define nve_cam_apple_capabilities_impl nve_cam_apple_rs_capabilities_impl
 #define nve_cam_apple_check_permission_impl nve_cam_apple_rs_check_permission_impl
 #define nve_cam_apple_request_permission_impl nve_cam_apple_rs_request_permission_impl
@@ -150,7 +154,6 @@ struct NveCameraAppleRecorder {
 - (instancetype)initWithCore:(NveCameraAppleCore*)core surface:(NveSurfaceToken)surface;
 - (void)emitSessionState:(NveHybridCameraSessionState)state;
 - (void)installSessionObservers;
-- (void)removeSessionObservers;
 @end
 
 /* Discovery & core helpers. */
@@ -167,9 +170,50 @@ uint64_t nve_cam_apple_next_frame_seq(NveCameraAppleCore* core);
 bool nve_cam_apple_cancel_is_recorded(NveCameraAppleCore* core, uint64_t request_id);
 void nve_cam_apple_cancel_record(NveCameraAppleCore* core, uint64_t request_id);
 
+static inline void nve_cam_apple_remove_observers(NSMutableArray<id<NSObject>>* observers) {
+  if (observers == nil || observers.count == 0u) return;
+  NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
+  for (id<NSObject> tok in observers) {
+    [nc removeObserver:tok];
+  }
+  [observers removeAllObjects];
+}
+
+static inline NveSurfaceToken nve_cam_canonicalize_surface(NveSurfaceToken surface) {
+  if (surface.surface_id == 0u) {
+    surface.reload_gen = 0u;
+  }
+  return surface;
+}
+
+static inline bool nve_cam_surface_is_null(NveSurfaceToken surface) {
+  return surface.surface_id == 0u;
+}
+
+static inline bool nve_cam_surface_eq(NveSurfaceToken a, NveSurfaceToken b) {
+  a = nve_cam_canonicalize_surface(a);
+  b = nve_cam_canonicalize_surface(b);
+  return a.surface_id == b.surface_id && a.reload_gen == b.reload_gen;
+}
+
+static inline bool nve_cam_surface_allows_session(NveSurfaceToken caller, NveSurfaceToken owner) {
+  caller = nve_cam_canonicalize_surface(caller);
+  owner = nve_cam_canonicalize_surface(owner);
+  if (caller.surface_id == 0u || owner.surface_id == 0u) {
+    return true;
+  }
+  return caller.surface_id == owner.surface_id && caller.reload_gen == owner.reload_gen;
+}
+
+bool nve_cam_apple_core_track_pending_open(NveCameraAppleCore* core, NveCameraAppleSessionObj* session);
+void nve_cam_apple_core_finish_pending_open(NveCameraAppleCore* core, NveCameraAppleSessionObj* session);
 uint32_t nve_cam_apple_core_register_session(NveCameraAppleCore* core, NveCameraAppleSessionObj* session);
 NveCameraAppleSessionObj* nve_cam_apple_session_lookup(NveCameraAppleCore* core, uint32_t session_id);
+NveCameraAppleSessionObj* nve_cam_apple_session_lookup_for_surface(
+    NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id);
 NveCameraAppleSessionObj* nve_cam_apple_core_remove_session(NveCameraAppleCore* core, uint32_t session_id);
+NveCameraAppleSessionObj* nve_cam_apple_core_remove_session_for_surface(
+    NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id);
 NSArray<NveCameraAppleSessionObj*>* nve_cam_apple_core_all_sessions(NveCameraAppleCore* core);
 
 int32_t nve_cam_apple_emit_pb_internal(

@@ -18,6 +18,25 @@ pub(super) struct OwnedOpsPin {
     pub(super) drop_all: unsafe fn(*const c_void, *mut c_void),
 }
 
+/// Extracts `ops.host_ctx` at offset `size_of::<DirectOpsHeader>()` (24 bytes) when `ops_size`
+/// covers the pointer field and the address is pointer-aligned.
+///
+/// # Safety
+/// `ops` must be non-null and readable for `ops_size` bytes.
+#[inline]
+pub(super) unsafe fn extract_ops_host_ctx(ops: *const c_void, ops_size: usize) -> Option<*mut c_void> {
+    if ops_size < size_of::<DirectOpsHeader>() + size_of::<*mut c_void>() {
+        return None;
+    }
+    // SAFETY: Caller guarantees `ops` is readable for `ops_size` bytes.
+    let ctx_ptr = unsafe { ops.cast::<u8>().add(size_of::<DirectOpsHeader>()) }.cast::<*mut c_void>();
+    if !ctx_ptr.is_aligned() {
+        return None;
+    }
+    // SAFETY: Bounds and alignment verified above.
+    Some(unsafe { *ctx_ptr })
+}
+
 // SAFETY: `OwnedHostOps::new` guarantees `ops` is an immutable `Send + Sync` C fn-pointer table
 // and `host_ctx` is a `Send + Sync` erased context released once by `drop_all`.
 unsafe impl Send for OwnedOpsPin {}
@@ -71,12 +90,12 @@ impl<T> OwnedHostOps<T> {
             assert!(size_of::<T>() >= size_of::<DirectOpsHeader>());
             assert!(align_of::<T>() >= align_of::<DirectOpsHeader>());
         }
-        // Store the boxed `ops` alongside `(host_ctx, drop_ctx)` inside one `#[repr(C)]`
+        // Store the boxed `ops` alongside `(drop_arg, drop_ctx)` inside one `#[repr(C)]`
         // allocation so `ops` is at offset 0 and freed once when the final `Arc<OwnedOpsPin>` drops.
         #[repr(C)]
         struct ReprCOpsAndCtx<T> {
             ops: T,
-            host_ctx: *mut c_void,
+            drop_arg: *mut c_void,
             drop_ctx: unsafe fn(*mut c_void),
         }
         unsafe fn drop_repr_c<T>(ops_ptr: *const c_void, _ctx: *mut c_void) {
@@ -84,25 +103,31 @@ impl<T> OwnedHostOps<T> {
             // exact allocation base returned by `Box::into_raw`.
             let container =
                 unsafe { Box::from_raw(ops_ptr.cast_mut().cast::<ReprCOpsAndCtx<T>>()) };
-            let ctx = container.host_ctx;
+            let drop_arg = container.drop_arg;
             let drop_ctx = container.drop_ctx;
             drop(container);
-            if !ctx.is_null() {
+            if !drop_arg.is_null() {
                 // SAFETY: Caller contract of `OwnedHostOps::new`.
-                unsafe { drop_ctx(ctx) };
+                unsafe { drop_ctx(drop_arg) };
             }
         }
         let raw_box = Box::into_raw(Box::new(ReprCOpsAndCtx {
             ops,
-            host_ctx,
+            drop_arg: host_ctx,
             drop_ctx,
         }));
         let ops_ptr = raw_box.cast::<T>();
+        // SAFETY: `ops_ptr` is valid for `size_of::<T>()` bytes; read `ops.host_ctx` at offset 24
+        // so wrappers that pin a foreign C core (`ops.host_ctx != drop_arg`) still dispatch
+        // `on_surface_teardown` and `acquire_keep_alive_for_host_ctx` with the true C `host_ctx`.
+        let ops_host_ctx =
+            unsafe { extract_ops_host_ctx(ops_ptr.cast::<c_void>(), size_of::<T>()) }
+                .unwrap_or(host_ctx);
         // SAFETY: `Box::into_raw` is always non-null.
         let ops = unsafe { NonNull::new_unchecked(ops_ptr) };
         let pin = Arc::new(OwnedOpsPin {
             ops: ops_ptr.cast::<c_void>(),
-            host_ctx,
+            host_ctx: ops_host_ctx,
             drop_all: drop_repr_c::<T>,
         });
         Self {

@@ -5,9 +5,10 @@ use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
-use nve_abi::id::InterfaceId;
+use nve_abi::id::{InterfaceId, SurfaceId};
 use nve_abi::sink::{
-    DirectHostRegistry, DirectOpsHeader, NveModStatus, OwnedHostOps, NVE_DIRECT_ABI_VERSION,
+    DirectHostRegistry, DirectOpsHeader, NveDirectSurfaceTeardownFn, NveModStatus, OwnedHostOps,
+    SurfaceToken, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
 };
 
 #[repr(C)]
@@ -290,4 +291,88 @@ fn replacing_owned_ops_drops_previous_backend_outside_registry_write_lock() {
         saw_new.load(Ordering::Acquire),
         "replaced entry drop must run outside write lock and observe the replacement"
     );
+}
+
+#[test]
+fn owned_host_ops_dispatches_surface_teardown_with_ops_host_ctx_when_distinct_from_drop_arg() {
+    #[repr(C)]
+    struct ScopedForeignOps {
+        header: DirectOpsHeader,
+        host_ctx: *mut c_void,
+        on_surface_teardown: Option<NveDirectSurfaceTeardownFn>,
+    }
+    // SAFETY: Test ops table with atomic state pointers.
+    unsafe impl Send for ScopedForeignOps {}
+    // SAFETY: Test ops table with atomic state pointers.
+    unsafe impl Sync for ScopedForeignOps {}
+
+    struct ForeignCoreState {
+        teardown_calls: AtomicUsize,
+        last_surface_id: AtomicUsize,
+    }
+
+    unsafe extern "C" fn on_teardown(ctx: *mut c_void, surface: SurfaceToken) {
+        // SAFETY: `OwnedHostOps` must pass `ops.host_ctx` (`ForeignCoreState`), never `drop_arg`.
+        let core = unsafe { &*(ctx.cast::<ForeignCoreState>()) };
+        core.teardown_calls.fetch_add(1, Ordering::AcqRel);
+        core.last_surface_id
+            .store(surface.surface_id.raw() as usize, Ordering::Release);
+    }
+
+    unsafe fn drop_keep_alive(arg: *mut c_void) {
+        // SAFETY: `arg` came from `Box::into_raw` below.
+        let flag = unsafe { Box::from_raw(arg.cast::<Arc<AtomicBool>>()) };
+        flag.store(true, Ordering::Release);
+    }
+
+    let core_state = Box::new(ForeignCoreState {
+        teardown_calls: AtomicUsize::new(0),
+        last_surface_id: AtomicUsize::new(0),
+    });
+    let core_ptr = (&*core_state as *const ForeignCoreState).cast_mut().cast::<c_void>();
+    let dropped = Arc::new(AtomicBool::new(false));
+    let drop_arg = Box::into_raw(Box::new(Arc::clone(&dropped))).cast::<c_void>();
+    let iid = InterfaceId(0x20AA_0006);
+    let hash = 0xDEAD_BEEF_CAFE_0006;
+
+    let ops = ScopedForeignOps {
+        header: DirectOpsHeader {
+            abi_version: NVE_DIRECT_ABI_VERSION,
+            struct_size: size_of::<ScopedForeignOps>() as u32,
+            interface_id: iid,
+            reserved: NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED,
+            schema_hash: hash,
+        },
+        host_ctx: core_ptr,
+        on_surface_teardown: Some(on_teardown),
+    };
+    // SAFETY: `ScopedForeignOps` begins with `DirectOpsHeader`, `core_state` outlives `owned`,
+    // and `drop_keep_alive` releases `drop_arg` once.
+    let owned = unsafe { OwnedHostOps::new(ops, iid, hash, drop_arg, drop_keep_alive) };
+
+    let surf_a = SurfaceToken::new(SurfaceId::new(17, 0), 1);
+    owned.notify_surface_teardown(surf_a);
+    assert_eq!(core_state.teardown_calls.load(Ordering::Acquire), 1);
+    assert_eq!(
+        core_state.last_surface_id.load(Ordering::Acquire),
+        surf_a.surface_id.raw() as usize
+    );
+
+    let reg = DirectHostRegistry::new();
+    assert_eq!(reg.register_owned(&owned), NveModStatus::Ok);
+    assert!(
+        reg.acquire_keep_alive_for_host_ctx(core_ptr).is_some(),
+        "keep-alive lookup must match ops.host_ctx"
+    );
+    let surf_b = SurfaceToken::new(SurfaceId::new(29, 0), 2);
+    reg.notify_surface_teardown(surf_b);
+    assert_eq!(core_state.teardown_calls.load(Ordering::Acquire), 2);
+    assert_eq!(
+        core_state.last_surface_id.load(Ordering::Acquire),
+        surf_b.surface_id.raw() as usize
+    );
+
+    assert!(reg.unregister(iid, hash, owned.as_ptr().cast()));
+    drop(owned);
+    assert!(dropped.load(Ordering::Acquire));
 }

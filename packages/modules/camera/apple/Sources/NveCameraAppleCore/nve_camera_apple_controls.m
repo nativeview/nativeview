@@ -6,9 +6,9 @@
 
 int32_t nve_cam_apple_set_zoom_impl(
     NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id, float zoom) {
-  (void)surface;
   if (!isfinite(zoom) || zoom <= 0.0f) return NVE_MOD_INVALID_ARG;
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) return NVE_MOD_NOT_FOUND;
 #if TARGET_OS_IOS
   AVCaptureDevice* dev = session.videoDevice;
@@ -29,9 +29,9 @@ int32_t nve_cam_apple_set_zoom_impl(
 int32_t nve_cam_apple_set_torch_impl(
     NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id,
     NveHybridCameraTorchMode mode) {
-  (void)surface;
   if (!nve_hybrid_camera_is_valid_camera_torch_mode(mode)) return NVE_MOD_INVALID_ARG;
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) return NVE_MOD_NOT_FOUND;
   AVCaptureDevice* dev = session.videoDevice;
   if (dev == nil) return NVE_MOD_NOT_FOUND;
@@ -48,11 +48,11 @@ int32_t nve_cam_apple_set_torch_impl(
 
 int32_t nve_cam_apple_focus_point_impl(
     NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id, float x, float y) {
-  (void)surface;
   if (!isfinite(x) || !isfinite(y) || x < 0.0f || x > 1.0f || y < 0.0f || y > 1.0f) {
     return NVE_MOD_INVALID_ARG;
   }
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) return NVE_MOD_NOT_FOUND;
   AVCaptureDevice* dev = session.videoDevice;
   if (dev == nil) return NVE_MOD_NOT_FOUND;
@@ -83,9 +83,9 @@ int32_t nve_cam_apple_focus_point_impl(
 
 int32_t nve_cam_apple_set_exposure_bias_impl(
     NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id, float ev) {
-  (void)surface;
   if (!isfinite(ev)) return NVE_MOD_INVALID_ARG;
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) return NVE_MOD_NOT_FOUND;
 #if TARGET_OS_IOS
   AVCaptureDevice* dev = session.videoDevice;
@@ -132,13 +132,13 @@ void nve_cam_apple_session_cancel_photo_req(NveCameraAppleSessionObj* session, u
 int32_t nve_cam_apple_take_photo_impl(
     NveCameraAppleCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
-  (void)surface;
   if (core == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
   NveHybridPhotoCaptureOptionsView opts;
   if (!nve_hybrid_camera_decode_photo_capture_options_exact(opts_ptr, opts_len, &opts)) {
     return NVE_MOD_CODEC;
   }
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) {
     nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
     return NVE_MOD_OK;
@@ -189,7 +189,8 @@ int32_t nve_cam_apple_start_recording_impl(
   if (!nve_hybrid_camera_decode_recording_options_exact(opts_ptr, opts_len, &opts)) {
     return NVE_MOD_CODEC;
   }
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) {
     nve_mod_camera_start_recording_complete_err(on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
     return NVE_MOD_OK;
@@ -225,7 +226,7 @@ int32_t nve_cam_apple_start_recording_impl(
         return;
       }
       nve_cam_apple_recorder_set_limits(rec, localOpts.max_duration_ms, localOpts.max_file_size_bytes);
-      nve_cam_apple_recorder_set_progress_sink(rec, core, surface, session_id);
+      nve_cam_apple_recorder_set_progress_sink(rec, core, session.surface, session_id);
       nve_cam_apple_recorder_set_request_id(rec, request_id);
       os_unfair_lock_lock(&session->_stateLock);
       session->_recorder = rec;
@@ -238,8 +239,8 @@ int32_t nve_cam_apple_start_recording_impl(
 
 int32_t nve_cam_apple_pause_recording_impl(
     NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id) {
-  (void)surface;
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) return NVE_MOD_NOT_FOUND;
   os_unfair_lock_lock(&session->_stateLock);
   NveCameraAppleRecorder* rec = session->_recorder;
@@ -249,8 +250,8 @@ int32_t nve_cam_apple_pause_recording_impl(
 
 int32_t nve_cam_apple_resume_recording_impl(
     NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id) {
-  (void)surface;
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) return NVE_MOD_NOT_FOUND;
   os_unfair_lock_lock(&session->_stateLock);
   NveCameraAppleRecorder* rec = session->_recorder;
@@ -261,9 +262,9 @@ int32_t nve_cam_apple_resume_recording_impl(
 int32_t nve_cam_apple_stop_recording_impl(
     NveCameraAppleCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     NveAsyncBytesDone on_done, void* done_ctx) {
-  (void)surface;
   if (core == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
-  NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(core, session_id);
+  NveCameraAppleSessionObj* session =
+      nve_cam_apple_session_lookup_for_surface(core, surface, session_id);
   if (session == nil) {
     nve_mod_camera_stop_recording_complete_err(on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
     return NVE_MOD_OK;

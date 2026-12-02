@@ -9,7 +9,7 @@ use std::fmt;
 use std::ptr::{self, NonNull};
 use std::sync::{Arc, RwLock};
 
-use nve_abi::{NveDirectEventSink, NveModStatus, OwnedHostOps};
+use nve_abi::{NveDirectEventSink, NveModStatus, OwnedHostOps, SurfaceToken};
 use nve_resources::external_frame::{ExternalFrameLease, NveVideoFrame};
 
 use crate::{
@@ -67,6 +67,10 @@ unsafe extern "C" {
         rotation_deg: u16,
         mirrored: bool,
     ) -> i32;
+    fn nve_camera_apple_rs_core_insert_headless_session(
+        core: *mut RawCore,
+        surface: SurfaceToken,
+    ) -> u32;
 
     fn nve_camera_apple_rs_recorder_start(
         output_path_utf8: *const c_char,
@@ -355,6 +359,14 @@ impl AppleCameraCore {
             )
         };
         NveModStatus::from_i32(rc)
+    }
+
+    /// Registers a lightweight headless session bound to `surface` without opening hardware, for
+    /// deterministic `on_surface_teardown` and per-surface event routing tests.
+    #[doc(hidden)]
+    pub fn insert_headless_session(&self, surface: SurfaceToken) -> u32 {
+        // SAFETY: `self.inner.raw` is live for `&self`.
+        unsafe { nve_camera_apple_rs_core_insert_headless_session(self.inner.raw.as_ptr(), surface) }
     }
 }
 

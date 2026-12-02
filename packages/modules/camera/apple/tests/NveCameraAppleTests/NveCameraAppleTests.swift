@@ -47,6 +47,41 @@ private final class FrameBox: @unchecked Sendable {
     var frames: [(UInt32, NveVideoFrame)] = []
 }
 
+private final class EventBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [(NveSurfaceToken, UInt32, UInt32, [UInt8])] = []
+
+    func append(target: NveSurfaceToken, serviceId: UInt32, eventId: UInt32, payload: [UInt8]) {
+        lock.lock()
+        items.append((target, serviceId, eventId, payload))
+        lock.unlock()
+    }
+
+    func snapshot() -> [(NveSurfaceToken, UInt32, UInt32, [UInt8])] {
+        lock.lock()
+        let copy = items
+        lock.unlock()
+        return copy
+    }
+}
+
+private func captureEvent(
+    ctx: UnsafeMutableRawPointer?,
+    target: NveSurfaceToken,
+    serviceId: UInt32,
+    eventId: UInt32,
+    flags: UInt32,
+    ptr: UnsafePointer<UInt8>?,
+    len: Int
+) -> Int32 {
+    _ = flags
+    guard let ctx else { return ModStatus.invalidArg.rawValue }
+    let box = Unmanaged<EventBox>.fromOpaque(ctx).takeUnretainedValue()
+    let bytes = (ptr != nil && len > 0) ? Array(UnsafeBufferPointer(start: ptr!, count: len)) : []
+    box.append(target: target, serviceId: serviceId, eventId: eventId, payload: bytes)
+    return ModStatus.ok.rawValue
+}
+
 private func captureFrame(
     ctx: UnsafeMutableRawPointer?,
     sessionId: UInt32,
@@ -104,7 +139,9 @@ final class NveCameraAppleTests: XCTestCase {
         let ops = host.opsPointer.pointee
         XCTAssertEqual(ops.abi_version, UInt32(NVE_DIRECT_ABI_VERSION))
         XCTAssertEqual(ops.interface_id, CameraDirectConstants.serviceId)
+        XCTAssertEqual(ops.reserved, UInt32(NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED))
         XCTAssertEqual(ops.schema_hash, CameraDirectConstants.schemaHash)
+        XCTAssertNotNil(ops.on_surface_teardown)
 
         // Capabilities POD (0-alloc).
         var caps = NveHybridCameraCapabilities()
@@ -327,5 +364,66 @@ final class NveCameraAppleTests: XCTestCase {
             FileManager.default.fileExists(atPath: cancelUrl.path),
             "cancel_recording must delete partial output file"
         )
+    }
+
+    func testSurfaceScopedTeardownAndPerSurfaceEventRouting() throws {
+        let host = AppleCameraHost()
+        let eventBox = EventBox()
+        host.setEventSink(NveDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(eventBox).toOpaque(),
+            emit_fn: captureEvent
+        ))
+        defer { host.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil)) }
+
+        let ops = host.opsPointer.pointee
+        let teardown = try XCTUnwrap(ops.on_surface_teardown)
+        let surfA = NveSurfaceToken(surface_id: 101, reload_gen: 1)
+        let surfB = NveSurfaceToken(surface_id: 202, reload_gen: 3)
+
+        let sidA = nve_camera_apple_core_insert_headless_session(host.rawCore, surfA)
+        let sidB = nve_camera_apple_core_insert_headless_session(host.rawCore, surfB)
+        XCTAssertNotEqual(sidA, 0)
+        XCTAssertNotEqual(sidB, 0)
+        XCTAssertNotEqual(sidA, sidB)
+
+        // Surface B cannot mutate or close Surface A's session.
+        XCTAssertEqual(ops.set_active(ops.host_ctx, surfB, sidA, 1), ModStatus.notFound.rawValue)
+        XCTAssertEqual(ops.close_session(ops.host_ctx, surfB, sidA), ModStatus.notFound.rawValue)
+
+        // Null surface teardown (even with non-zero reload_gen) must be ignored.
+        teardown(ops.host_ctx, NveSurfaceToken(surface_id: 0, reload_gen: 99))
+        XCTAssertEqual(ops.set_active(ops.host_ctx, surfA, sidA, 1), ModStatus.ok.rawValue)
+        XCTAssertEqual(ops.set_active(ops.host_ctx, surfB, sidB, 1), ModStatus.ok.rawValue)
+
+        // Teardown of surfA closes ONLY sidA; sidB stays alive and usable.
+        teardown(ops.host_ctx, surfA)
+        XCTAssertEqual(ops.set_active(ops.host_ctx, surfA, sidA, 0), ModStatus.notFound.rawValue)
+        XCTAssertEqual(ops.close_session(ops.host_ctx, surfA, sidA), ModStatus.notFound.rawValue)
+        XCTAssertEqual(ops.set_active(ops.host_ctx, surfB, sidB, 0), ModStatus.ok.rawValue)
+
+        // Teardown of surfB then closes sidB.
+        teardown(ops.host_ctx, surfB)
+        XCTAssertEqual(ops.close_session(ops.host_ctx, surfB, sidB), ModStatus.notFound.rawValue)
+
+        let stateEvents = eventBox.snapshot().compactMap { target, svc, evId, bytes -> (UInt32, UInt32, UInt32, UInt8)? in
+            guard svc == CameraDirectConstants.serviceId,
+                  evId == CameraDirectConstants.event_sessionStateChanged,
+                  bytes.count == 5
+            else { return nil }
+            let sid = UInt32(bytes[0])
+                | (UInt32(bytes[1]) << 8)
+                | (UInt32(bytes[2]) << 16)
+                | (UInt32(bytes[3]) << 24)
+            return (target.surface_id, target.reload_gen, sid, bytes[4])
+        }
+
+        XCTAssertTrue(stateEvents.allSatisfy { sidSurf, gen, sid, _ in
+            (sid == sidA && sidSurf == surfA.surface_id && gen == surfA.reload_gen)
+                || (sid == sidB && sidSurf == surfB.surface_id && gen == surfB.reload_gen)
+        }, "every per-session event must target its exact owning surface: \(stateEvents)")
+        XCTAssertTrue(stateEvents.contains { $0 == (surfA.surface_id, surfA.reload_gen, sidA, CameraSessionState.ready.rawValue) })
+        XCTAssertTrue(stateEvents.contains { $0 == (surfA.surface_id, surfA.reload_gen, sidA, CameraSessionState.closed.rawValue) })
+        XCTAssertTrue(stateEvents.contains { $0 == (surfB.surface_id, surfB.reload_gen, sidB, CameraSessionState.ready.rawValue) })
+        XCTAssertTrue(stateEvents.contains { $0 == (surfB.surface_id, surfB.reload_gen, sidB, CameraSessionState.closed.rawValue) })
     }
 }

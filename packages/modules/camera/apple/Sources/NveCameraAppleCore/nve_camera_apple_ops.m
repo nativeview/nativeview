@@ -22,8 +22,10 @@ enum { kNveCamMaxCancelTombstones = 256u };
   uint64_t _cancelRing[kNveCamMaxCancelTombstones];
   uint32_t _cancelHead;
   uint32_t _cancelCount;
+  bool _destroyed;
 }
 @property(nonatomic, strong) NSMutableDictionary<NSNumber*, NveCameraAppleSessionObj*>* sessions;
+@property(nonatomic, strong) NSMutableArray<NveCameraAppleSessionObj*>* pendingOpens;
 @property(nonatomic, strong) NSMutableArray<id<NSObject>>* observers;
 @property(nonatomic, assign) NveCameraAppleCore* rawCore;
 @end
@@ -42,7 +44,9 @@ enum { kNveCamMaxCancelTombstones = 256u };
     _nextSessionId = 1u;
     _cancelHead = 0u;
     _cancelCount = 0u;
+    _destroyed = false;
     _sessions = [NSMutableDictionary dictionary];
+    _pendingOpens = [NSMutableArray array];
     _observers = [NSMutableArray array];
     _rawCore = rawCore;
   }
@@ -98,14 +102,6 @@ enum { kNveCamMaxCancelTombstones = 256u };
                                             object:nil
                                              queue:nil
                                         usingBlock:emitThermal]];
-}
-
-- (void)removeGlobalObservers {
-  NSNotificationCenter* nc = [NSNotificationCenter defaultCenter];
-  for (id<NSObject> tok in self.observers) {
-    [nc removeObserver:tok];
-  }
-  [self.observers removeAllObjects];
 }
 
 @end
@@ -178,13 +174,42 @@ bool nve_cam_apple_cancel_is_recorded(NveCameraAppleCore* core, uint64_t request
   return found;
 }
 
+bool nve_cam_apple_core_track_pending_open(
+    NveCameraAppleCore* core, NveCameraAppleSessionObj* session) {
+  NveCameraAppleCoreObj* obj = nve_core_obj(core);
+  if (obj == nil || session == nil) return false;
+  os_unfair_lock_lock(&obj->_lock);
+  if (obj->_destroyed) {
+    os_unfair_lock_unlock(&obj->_lock);
+    return false;
+  }
+  [obj.pendingOpens addObject:session];
+  os_unfair_lock_unlock(&obj->_lock);
+  return true;
+}
+
+void nve_cam_apple_core_finish_pending_open(
+    NveCameraAppleCore* core, NveCameraAppleSessionObj* session) {
+  NveCameraAppleCoreObj* obj = nve_core_obj(core);
+  if (obj == nil || session == nil) return;
+  os_unfair_lock_lock(&obj->_lock);
+  [obj.pendingOpens removeObjectIdenticalTo:session];
+  os_unfair_lock_unlock(&obj->_lock);
+}
+
 uint32_t nve_cam_apple_core_register_session(
     NveCameraAppleCore* core, NveCameraAppleSessionObj* session) {
   NveCameraAppleCoreObj* obj = nve_core_obj(core);
   if (obj == nil || session == nil) return 0u;
   os_unfair_lock_lock(&obj->_lock);
+  [obj.pendingOpens removeObjectIdenticalTo:session];
+  if (obj->_destroyed || session.closed) {
+    os_unfair_lock_unlock(&obj->_lock);
+    return 0u;
+  }
   uint32_t sid = obj->_nextSessionId++;
   if (sid == 0u) sid = obj->_nextSessionId++;
+  session.sessionId = sid;
   obj.sessions[@(sid)] = session;
   os_unfair_lock_unlock(&obj->_lock);
   return sid;
@@ -200,6 +225,19 @@ NveCameraAppleSessionObj* nve_cam_apple_session_lookup(
   return session;
 }
 
+NveCameraAppleSessionObj* nve_cam_apple_session_lookup_for_surface(
+    NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id) {
+  NveCameraAppleCoreObj* obj = nve_core_obj(core);
+  if (obj == nil || session_id == 0u) return nil;
+  os_unfair_lock_lock(&obj->_lock);
+  NveCameraAppleSessionObj* session = obj.sessions[@(session_id)];
+  if (session != nil && !nve_cam_surface_allows_session(surface, session.surface)) {
+    session = nil;
+  }
+  os_unfair_lock_unlock(&obj->_lock);
+  return session;
+}
+
 NveCameraAppleSessionObj* nve_cam_apple_core_remove_session(
     NveCameraAppleCore* core, uint32_t session_id) {
   NveCameraAppleCoreObj* obj = nve_core_obj(core);
@@ -211,6 +249,23 @@ NveCameraAppleSessionObj* nve_cam_apple_core_remove_session(
   return session;
 }
 
+NveCameraAppleSessionObj* nve_cam_apple_core_remove_session_for_surface(
+    NveCameraAppleCore* core, NveSurfaceToken surface, uint32_t session_id) {
+  NveCameraAppleCoreObj* obj = nve_core_obj(core);
+  if (obj == nil || session_id == 0u) return nil;
+  os_unfair_lock_lock(&obj->_lock);
+  NveCameraAppleSessionObj* session = obj.sessions[@(session_id)];
+  if (session != nil) {
+    if (!nve_cam_surface_allows_session(surface, session.surface)) {
+      session = nil;
+    } else {
+      [obj.sessions removeObjectForKey:@(session_id)];
+    }
+  }
+  os_unfair_lock_unlock(&obj->_lock);
+  return session;
+}
+
 NSArray<NveCameraAppleSessionObj*>* nve_cam_apple_core_all_sessions(NveCameraAppleCore* core) {
   NveCameraAppleCoreObj* obj = nve_core_obj(core);
   if (obj == nil) return @[];
@@ -218,6 +273,48 @@ NSArray<NveCameraAppleSessionObj*>* nve_cam_apple_core_all_sessions(NveCameraApp
   NSArray<NveCameraAppleSessionObj*>* list = [obj.sessions.allValues copy];
   os_unfair_lock_unlock(&obj->_lock);
   return list ?: @[];
+}
+
+static void op_on_surface_teardown(void* host_ctx, NveSurfaceToken surface) {
+  surface = nve_cam_canonicalize_surface(surface);
+  if (host_ctx == NULL || nve_cam_surface_is_null(surface)) return;
+  @autoreleasepool {
+    NveCameraAppleCore* core = (NveCameraAppleCore*)host_ctx;
+    NveCameraAppleCoreObj* obj = nve_core_obj(core);
+    if (obj == nil) return;
+
+    NSMutableArray<NSNumber*>* keysToRemove = [NSMutableArray array];
+    NSMutableArray<NveCameraAppleSessionObj*>* sessionsToClose = [NSMutableArray array];
+    NSMutableArray<NveCameraAppleSessionObj*>* pendingToDrain = [NSMutableArray array];
+
+    os_unfair_lock_lock(&obj->_lock);
+    for (NSNumber* key in obj.sessions) {
+      NveCameraAppleSessionObj* session = obj.sessions[key];
+      if (nve_cam_surface_eq(session.surface, surface)) {
+        [keysToRemove addObject:key];
+        [sessionsToClose addObject:session];
+      }
+    }
+    for (NSNumber* key in keysToRemove) {
+      [obj.sessions removeObjectForKey:key];
+    }
+    for (NSInteger i = (NSInteger)obj.pendingOpens.count - 1; i >= 0; --i) {
+      NveCameraAppleSessionObj* pending = obj.pendingOpens[(NSUInteger)i];
+      if (nve_cam_surface_eq(pending.surface, surface)) {
+        pending.closed = true;
+        [pendingToDrain addObject:pending];
+        [obj.pendingOpens removeObjectAtIndex:(NSUInteger)i];
+      }
+    }
+    os_unfair_lock_unlock(&obj->_lock);
+
+    for (NveCameraAppleSessionObj* session in sessionsToClose) {
+      nve_cam_apple_session_close_sync(session, core);
+    }
+    for (NveCameraAppleSessionObj* pending in pendingToDrain) {
+      dispatch_sync(pending.sessionQueue, ^{});
+    }
+  }
 }
 
 static int32_t op_open_session(
@@ -315,6 +412,7 @@ NveCameraAppleCore* nve_camera_apple_core_create(void) {
     core->retained_obj = (__bridge_retained void*)obj;
 
     nve_mod_camera_init_host_ops(&core->ops, core);
+    core->ops.on_surface_teardown = &op_on_surface_teardown;
     core->ops.capabilities = &nve_cam_apple_capabilities_impl;
     core->ops.check_permission = &nve_cam_apple_check_permission_impl;
     core->ops.request_permission = &nve_cam_apple_request_permission_impl;
@@ -344,15 +442,24 @@ void nve_camera_apple_core_destroy(NveCameraAppleCore* core) {
     NveCameraAppleCoreObj* obj = nve_core_obj(core);
     if (obj != nil) {
       os_unfair_lock_lock(&obj->_lock);
+      obj->_destroyed = true;
       obj->_sink.sink_ctx = NULL;
       obj->_sink.emit_fn = NULL;
       obj->_frameCb = NULL;
       obj->_frameCtx = NULL;
       NSArray<NveCameraAppleSessionObj*>* activeSessions = [obj.sessions.allValues copy];
       [obj.sessions removeAllObjects];
+      NSArray<NveCameraAppleSessionObj*>* pendingOpens = [obj.pendingOpens copy];
+      [obj.pendingOpens removeAllObjects];
+      for (NveCameraAppleSessionObj* pending in pendingOpens) {
+        pending.closed = true;
+      }
       os_unfair_lock_unlock(&obj->_lock);
 
-      [obj removeGlobalObservers];
+      nve_cam_apple_remove_observers(obj.observers);
+      for (NveCameraAppleSessionObj* pending in pendingOpens) {
+        dispatch_sync(pending.sessionQueue, ^{});
+      }
       for (NveCameraAppleSessionObj* session in activeSessions) {
         nve_cam_apple_session_close_sync(session, core);
       }
@@ -386,4 +493,18 @@ void nve_camera_apple_core_set_frame_callback(
   obj->_frameCb = cb;
   obj->_frameCtx = cb != NULL ? ctx : NULL;
   os_unfair_lock_unlock(&obj->_lock);
+}
+
+uint32_t nve_camera_apple_core_insert_headless_session(
+    NveCameraAppleCore* core, NveSurfaceToken surface) {
+  if (core == NULL) return 0u;
+  @autoreleasepool {
+    NveCameraAppleSessionObj* session =
+        [[NveCameraAppleSessionObj alloc] initWithCore:core surface:surface];
+    const uint32_t sid = nve_cam_apple_core_register_session(core, session);
+    if (sid != 0u) {
+      [session emitSessionState:NVE_HYBRID_CAMERA_SESSION_STATE_READY];
+    }
+    return sid;
+  }
 }
