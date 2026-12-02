@@ -202,7 +202,7 @@ void nve_test_qt_desktop_menu() {
     const uint8_t src = r.read_u8();
     NVE_CHECK(src == static_cast<uint8_t>(caps.has_app_menu_bar ? MenuEventSource::AppMenuBar
                                                                 : MenuEventSource::WindowMenuBar));
-    (void)r.read_u64();
+    (void)r.read_u32();
     NVE_CHECK(r.read_u32() == 10u);
     NVE_CHECK(r.require_end());
   }
@@ -210,7 +210,7 @@ void nve_test_qt_desktop_menu() {
   // 5. Non-blocking QMenu::popup with root-level separator returns immediately and emits context_menu_closed on hide.
   ContextMenuRequest ctx{};
   ctx.requestId = 99u;
-  ctx.windowId = 51u;
+  ctx.surfaceId = 51u;
   ctx.x = 32.0f;
   ctx.y = 24.0f;
   ctx.items = {
@@ -227,6 +227,7 @@ void nve_test_qt_desktop_menu() {
     TrayIconSpec tray{};
     tray.trayId = 1u;
     tray.tooltip = "Offscreen";
+    tray.visible = true;
     const auto tray_wire = enc_tray(tray);
     NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_UNSUPPORTED);
   }

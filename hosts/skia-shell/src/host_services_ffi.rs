@@ -14,8 +14,7 @@ use nve_abi::{
 use nve_interop::{WindowCommand, WindowHandleId};
 use nve_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, NveModClipboardHostOps};
 use nve_desktop_menu::{
-    box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuBackend,
-    DesktopMenuCapabilities, MenuItemPatch, MenuItemSpec, NveModDesktopMenuHostOps, TrayIconSpec,
+    box_desktop_menu_backend_host_ops, DesktopMenuBackend, NveModDesktopMenuHostOps,
 };
 use nve_filesystem::{
     box_filesystem_backend_host_ops, FilePickerOptions, FilesystemBackend, NveModFilesystemHostOps,
@@ -186,35 +185,6 @@ impl HapticsBackend for DynHaptics {
     }
 }
 
-struct DynDesktopMenu(Arc<dyn DesktopMenuBackend>);
-impl DesktopMenuBackend for DynDesktopMenu {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
-        self.0.capabilities()
-    }
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
-        self.0.set_app_menu(items)
-    }
-    fn set_window_menu(
-        &self,
-        window_id: u64,
-        items: Vec<MenuItemSpec>,
-    ) -> Result<(), ServiceError> {
-        self.0.set_window_menu(window_id, items)
-    }
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
-        self.0.update_item(patch)
-    }
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
-        self.0.show_context_menu(req)
-    }
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
-        self.0.set_tray_icon(spec)
-    }
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
-        self.0.remove_tray_icon(tray_id)
-    }
-}
-
 fn register_owned<T>(ops: OwnedHostOps<T>) -> OwnedHostOps<T> {
     let _ = ops.register_global();
     ops
@@ -265,9 +235,9 @@ impl DirectOpsRegistrations {
         let haptics = slots
             .get_arc::<dyn HapticsBackend>()
             .map(|b| register_owned(box_haptics_backend_host_ops(Arc::new(DynHaptics(b)))));
-        let desktop_menu = slots.get_arc::<dyn DesktopMenuBackend>().map(|b| {
-            register_owned(box_desktop_menu_backend_host_ops(Arc::new(DynDesktopMenu(b))))
-        });
+        let desktop_menu = slots
+            .get_arc::<dyn DesktopMenuBackend>()
+            .map(|b| register_owned(box_desktop_menu_backend_host_ops(b)));
         Self {
             clipboard,
             filesystem,

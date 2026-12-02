@@ -206,6 +206,10 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
             has_window_menu_bar: true,
             has_native_context_menu: true,
             has_system_tray: true,
+            has_tray_title: true,
+            has_tray_anchor_rect: true,
+            has_tray_split_clicks: true,
+            reserved: 0,
         }
     );
     let menu = MenuBuilder::new()

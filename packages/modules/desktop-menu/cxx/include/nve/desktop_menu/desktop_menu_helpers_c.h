@@ -16,8 +16,10 @@ extern "C" {
 #define NVE_DM_MAX_MENU_ITEMS 2048u
 #define NVE_DM_MAX_MENU_DEPTH 16u
 #define NVE_DM_MAX_TRAY_ICON_DIM 256u
+#define NVE_DM_MAX_TRAY_ICON_FRAMES 4u
 
 /* Status codes matching `NveModStatus` (`NVE_MOD_*` in nve_abi.generated.h). */
+#define NVE_DM_OK_NONE 1
 #define NVE_DM_OK 0
 #define NVE_DM_UNSUPPORTED -2
 #define NVE_DM_INVALID_ARG -4
@@ -61,6 +63,58 @@ extern "C" {
 #define NVE_DM_TRAY_LEFT_CLICK 1u
 #define NVE_DM_TRAY_DOUBLE_CLICK 2u
 #define NVE_DM_TRAY_RIGHT_CLICK 3u
+#define NVE_DM_TRAY_MIDDLE_CLICK 4u
+
+/* BarEdge (`spec/desktop_menu.nve.rs`). */
+#define NVE_DM_BAR_EDGE_UNKNOWN 0u
+#define NVE_DM_BAR_EDGE_TOP 1u
+#define NVE_DM_BAR_EDGE_BOTTOM 2u
+#define NVE_DM_BAR_EDGE_LEFT 3u
+#define NVE_DM_BAR_EDGE_RIGHT 4u
+
+typedef struct NveDmCCapabilities {
+  uint8_t has_app_menu_bar;
+  uint8_t has_window_menu_bar;
+  uint8_t has_native_context_menu;
+  uint8_t has_system_tray;
+  uint8_t has_tray_title;
+  uint8_t has_tray_anchor_rect;
+  uint8_t has_tray_split_clicks;
+  uint8_t reserved;
+} NveDmCCapabilities;
+
+typedef struct NveDmCTrayAnchorRect {
+  float x;
+  float y;
+  float width;
+  float height;
+  float scale_factor;
+  uint32_t display_id;
+  uint8_t bar_edge;
+  uint8_t is_exact;
+  uint8_t reserved0;
+  uint8_t reserved1;
+} NveDmCTrayAnchorRect;
+
+typedef struct NveDmCTrayFrameView {
+  uint32_t width;
+  uint32_t height;
+  uint16_t scale_x100;
+  const uint8_t* rgba;
+  size_t rgba_len;
+} NveDmCTrayFrameView;
+
+typedef struct NveDmCTrayPatchView {
+  uint32_t tray_id;
+  uint8_t has_title;
+  uint8_t has_tooltip;
+  uint8_t has_visible;
+  uint8_t visible;
+  const uint8_t* title;
+  size_t title_len;
+  const uint8_t* tooltip;
+  size_t tooltip_len;
+} NveDmCTrayPatchView;
 
 typedef struct NveDmCItemView {
   uint32_t id;
@@ -111,6 +165,22 @@ static inline uint8_t nve_dm_c_contains_nul(const uint8_t* ptr, size_t len) {
   if (len == 0u) return 0u;
   if (ptr == NULL) return 1u;
   return memchr(ptr, 0, len) != NULL ? 1u : 0u;
+}
+
+/* Linear scan over a dense array of structs keyed by a `uint32_t` field at `key_offset`. */
+static inline void* nve_dm_c_find_u32_entry(
+    const void* base,
+    size_t count,
+    size_t stride,
+    size_t key_offset,
+    uint32_t key) {
+  const uint8_t* bytes = (const uint8_t*)base;
+  for (size_t i = 0u; i < count; ++i) {
+    uint32_t cur = 0u;
+    memcpy(&cur, bytes + i * stride + key_offset, sizeof(cur));
+    if (cur == key) return (void*)(bytes + i * stride);
+  }
+  return NULL;
 }
 
 static inline uint8_t nve_dm_c_ascii_upper(uint8_t c) {
@@ -245,26 +315,44 @@ static inline int32_t nve_dm_c_validate_context_menu(
 
 static inline int32_t nve_dm_c_validate_tray_spec(
     uint32_t tray_id,
+    const uint8_t* title,
+    size_t title_len,
     const uint8_t* tooltip,
     size_t tooltip_len,
-    uint32_t icon_width,
-    uint32_t icon_height,
-    const uint8_t* icon_rgba,
-    size_t icon_rgba_len,
+    const uint8_t* accessible_label,
+    size_t accessible_label_len,
+    const NveDmCTrayFrameView* frames,
+    size_t frame_count,
     const NveDmCItemView* menu_items,
     size_t menu_item_count) {
-  if (tray_id == 0u || nve_dm_c_contains_nul(tooltip, tooltip_len)) return NVE_DM_INVALID_ARG;
-  if (icon_rgba_len == 0u) {
-    if (icon_width != 0u || icon_height != 0u) return NVE_DM_INVALID_ARG;
-  } else {
-    if (icon_rgba == NULL || icon_width == 0u || icon_height == 0u ||
-        icon_width > NVE_DM_MAX_TRAY_ICON_DIM || icon_height > NVE_DM_MAX_TRAY_ICON_DIM) {
+  if (tray_id == 0u || nve_dm_c_contains_nul(title, title_len) ||
+      nve_dm_c_contains_nul(tooltip, tooltip_len) ||
+      nve_dm_c_contains_nul(accessible_label, accessible_label_len)) {
+    return NVE_DM_INVALID_ARG;
+  }
+  if (frame_count > NVE_DM_MAX_TRAY_ICON_FRAMES) return NVE_DM_INVALID_ARG;
+  if (frame_count > 0u && frames == NULL) return NVE_DM_INVALID_ARG;
+  for (size_t i = 0u; i < frame_count; ++i) {
+    const NveDmCTrayFrameView* f = &frames[i];
+    if (f->rgba == NULL || f->width == 0u || f->height == 0u ||
+        f->width > NVE_DM_MAX_TRAY_ICON_DIM || f->height > NVE_DM_MAX_TRAY_ICON_DIM) {
       return NVE_DM_INVALID_ARG;
     }
-    uint64_t expected = (uint64_t)icon_width * (uint64_t)icon_height * 4ull;
-    if ((uint64_t)icon_rgba_len != expected) return NVE_DM_INVALID_ARG;
+    uint64_t expected = (uint64_t)f->width * (uint64_t)f->height * 4ull;
+    if ((uint64_t)f->rgba_len != expected) return NVE_DM_INVALID_ARG;
   }
   return nve_dm_c_validate_items(menu_items, menu_item_count);
+}
+
+static inline int32_t nve_dm_c_validate_tray_patch(const NveDmCTrayPatchView* patch) {
+  if (patch == NULL || patch->tray_id == 0u) return NVE_DM_INVALID_ARG;
+  if (patch->has_title != 0u && nve_dm_c_contains_nul(patch->title, patch->title_len)) {
+    return NVE_DM_INVALID_ARG;
+  }
+  if (patch->has_tooltip != 0u && nve_dm_c_contains_nul(patch->tooltip, patch->tooltip_len)) {
+    return NVE_DM_INVALID_ARG;
+  }
+  return NVE_DM_OK;
 }
 
 static inline uint8_t nve_dm_c_parse_key_token(

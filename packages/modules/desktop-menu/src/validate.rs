@@ -7,14 +7,17 @@
 //!   dangling references, forward-only references, self-loops, and multi-node cycles in a single
 //!   linear pass)
 //! - Nesting depth `<= MAX_MENU_DEPTH` (`16`)
-//! - `TrayIconSpec::icon_rgba` matches `icon_width * icon_height * 4` with checked arithmetic
-//!   and `<= MAX_TRAY_ICON_DIM` (`256x256`)
+//! - `TrayIconSpec::icon_frames.len() <= MAX_TRAY_ICON_FRAMES` (`4`)
+//! - Every `TrayIconFrame::rgba` matches `width * height * 4` with checked arithmetic
+//!   and `1..=MAX_TRAY_ICON_DIM` (`256x256`)
 
 use std::collections::HashMap;
 
 use nve_abi::NveModStatus;
 
-use crate::{ContextMenuRequest, MenuItemKind, MenuItemPatch, MenuItemSpec, TrayIconSpec};
+use crate::{
+    ContextMenuRequest, MenuItemKind, MenuItemPatch, MenuItemSpec, TrayIconPatch, TrayIconSpec,
+};
 
 /// Hard cap on items in a single menu tree.
 pub const MAX_MENU_ITEMS: usize = 2048;
@@ -24,6 +27,9 @@ pub const MAX_MENU_DEPTH: usize = 16;
 
 /// Hard cap on system tray icon width and height in pixels (`256x256` RGBA8 = 256 KiB).
 pub const MAX_TRAY_ICON_DIM: u32 = 256;
+
+/// Hard cap on multi-DPI icon frames per status item.
+pub const MAX_TRAY_ICON_FRAMES: usize = 4;
 
 /// Validates a flat parent-indexed menu item slice in O(N) time before touching any OS API.
 pub fn validate_menu_items(items: &[MenuItemSpec]) -> Result<(), NveModStatus> {
@@ -92,37 +98,58 @@ pub fn validate_context_menu_request(req: &ContextMenuRequest) -> Result<(), Nve
     validate_menu_items(&req.items)
 }
 
-/// Validates a [`TrayIconSpec`] (non-zero tray id, checked RGBA dimensions <= 256x256, valid menu DAG).
+/// Validates a [`TrayIconSpec`] (non-zero tray id, NUL-free strings, `<= 4` checked RGBA frames
+/// with dimensions `1..=256`, and valid menu DAG).
 pub fn validate_tray_icon_spec(spec: &TrayIconSpec) -> Result<(), NveModStatus> {
-    if spec.tray_id == 0 || spec.tooltip.as_bytes().contains(&0) {
+    if spec.tray_id == 0
+        || spec.title.as_bytes().contains(&0)
+        || spec.tooltip.as_bytes().contains(&0)
+        || spec.accessible_label.as_bytes().contains(&0)
+        || spec.icon_frames.len() > MAX_TRAY_ICON_FRAMES
+    {
         return Err(NveModStatus::InvalidArg);
     }
-    if spec.icon_rgba.is_empty() {
-        if spec.icon_width != 0 || spec.icon_height != 0 {
-            return Err(NveModStatus::InvalidArg);
-        }
-    } else {
-        if spec.icon_width == 0
-            || spec.icon_height == 0
-            || spec.icon_width > MAX_TRAY_ICON_DIM
-            || spec.icon_height > MAX_TRAY_ICON_DIM
+    for frame in &spec.icon_frames {
+        if frame.width == 0
+            || frame.height == 0
+            || frame.width > MAX_TRAY_ICON_DIM
+            || frame.height > MAX_TRAY_ICON_DIM
         {
             return Err(NveModStatus::InvalidArg);
         }
-        let expected_u32 = spec
-            .icon_width
-            .checked_mul(spec.icon_height)
+        let expected_u32 = frame
+            .width
+            .checked_mul(frame.height)
             .and_then(|px| px.checked_mul(4))
             .ok_or(NveModStatus::InvalidArg)?;
         let expected = usize::try_from(expected_u32).map_err(|_| NveModStatus::InvalidArg)?;
-        if spec.icon_rgba.len() != expected {
+        if frame.rgba.len() != expected {
             return Err(NveModStatus::InvalidArg);
         }
     }
     validate_menu_items(&spec.menu_items)
 }
 
-/// Validates a `remove_tray_icon` identifier.
+/// Validates an incremental [`TrayIconPatch`].
+#[inline]
+pub fn validate_tray_icon_patch(patch: &TrayIconPatch) -> Result<(), NveModStatus> {
+    if patch.tray_id == 0 {
+        return Err(NveModStatus::InvalidArg);
+    }
+    if let Some(ref title) = patch.title
+        && title.as_bytes().contains(&0)
+    {
+        return Err(NveModStatus::InvalidArg);
+    }
+    if let Some(ref tooltip) = patch.tooltip
+        && tooltip.as_bytes().contains(&0)
+    {
+        return Err(NveModStatus::InvalidArg);
+    }
+    Ok(())
+}
+
+/// Validates a tray identifier (`remove_tray_icon` / `get_tray_anchor_rect`).
 #[inline]
 pub const fn validate_tray_id(tray_id: u32) -> Result<(), NveModStatus> {
     if tray_id == 0 {

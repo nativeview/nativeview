@@ -1,4 +1,4 @@
-// End-to-end macOS Direct-FFI desktop-menu test against real `libnve_runtime` (`RuntimeSession`)
+// End-to-end macOS Direct-FFI desktop-menu v2 test against real `libnve_runtime` (`RuntimeSession`)
 // and real AppKit `NSMenu` / `NSStatusItem` (`AppleDesktopMenuHost`) under ASan/UBSan.
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
@@ -137,6 +137,13 @@ std::vector<uint8_t> encode_tray(const nve::hybrid::TrayIconSpec& spec) {
   return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
 }
 
+std::vector<uint8_t> encode_tray_patch(const nve::hybrid::TrayIconPatch& patch) {
+  nve::host::WireWriter w;
+  patch.encode_wire(w);
+  CHECK(w.ok());
+  return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+}
+
 std::vector<uint8_t> encode_ctx(const nve::hybrid::ContextMenuRequest& req) {
   nve::host::WireWriter w;
   req.encode_wire(w);
@@ -172,13 +179,27 @@ void test_end_to_end_apple_desktop_menu() {
   CHECK(surface.surface_id != 0u);
   host.set_target_surface(surface);
 
-  // 1. Capabilities via Direct C-ABI (4-byte POD).
+  // 0. Verify retained tray_availability_changed(true) arrived on initial tick.
+  CHECK(app->events.size() == 1u);
+  CHECK(app->events[0].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_AVAILABILITY_CHANGED);
+  CHECK((app->events[0].flags & NVE_DIRECT_EVENT_FLAG_RETAINED) != 0u);
+  {
+    nve::host::WireReader r(app->events[0].payload);
+    CHECK(r.read_bool() == true);
+    CHECK(r.require_end());
+  }
+  app->events.clear();
+
+  // 1. Capabilities via Direct C-ABI (8-byte POD).
   NveHybridDesktopMenuCapabilities raw_caps{};
   CHECK(ops->capabilities(ops->host_ctx, surface, &raw_caps) == NVE_MOD_OK);
   CHECK(raw_caps.has_app_menu_bar);
   CHECK(!raw_caps.has_window_menu_bar);
   CHECK(raw_caps.has_native_context_menu);
   CHECK(raw_caps.has_system_tray);
+  CHECK(raw_caps.has_tray_title);
+  CHECK(raw_caps.has_tray_anchor_rect);
+  CHECK(raw_caps.has_tray_split_clicks);
 
   // 2. Install real AppKit NSMenu with submenu, action, checkbox, radio group, separator, predefined,
   //    plus modifierless shortcuts (`F5` / `Escape`) verifying AppKit's default Command mask is cleared.
@@ -243,14 +264,14 @@ void test_end_to_end_apple_desktop_menu() {
   {
     nve::host::WireReader r(app->events[0].payload);
     CHECK(r.read_u8() == static_cast<uint8_t>(MenuEventSource::AppMenuBar));
-    CHECK(r.read_u64() == 0u);
+    CHECK(r.read_u32() == 0u);
     CHECK(r.read_u32() == 10u);
     CHECK(r.require_end());
   }
   {
     nve::host::WireReader r(app->events[2].payload);
     CHECK(r.read_u8() == static_cast<uint8_t>(MenuEventSource::AppMenuBar));
-    CHECK(r.read_u64() == 0u);
+    CHECK(r.read_u32() == 0u);
     CHECK(r.read_u32() == 13u);
     CHECK(r.require_end());
   }
@@ -258,19 +279,59 @@ void test_end_to_end_apple_desktop_menu() {
   // 5. setWindowMenu is honestly Unsupported on macOS.
   CHECK(ops->set_window_menu(ops->host_ctx, surface, 1u, items_wire.data(), items_wire.size()) == NVE_MOD_UNSUPPORTED);
 
-  // 6. Real AppKit NSStatusItem (tray icon + tray click -> tray_activated + removeTrayIcon).
+  // 6. Real AppKit NSStatusItem v2:
+  //    - Split clicks: menu_on_left_click == false with non-empty menu_items MUST keep `si.menu == nil`
+  //      and wire `si.button.target`/`action` so left-click emits `TrayActivated` with real `TrayAnchorRect`!
+  //    - Multi-frame 1x + 2x `icon_frames` builds a 2-rep 18x18 pt `NSImage`.
+  //    - `title` sets `si.button.title` with `NSImageLeading`; `update_tray_icon` mutates in place.
   TrayIconSpec tray{};
   tray.trayId = 7u;
+  tray.title = "42%";
   tray.tooltip = "NVE macOS Tray";
-  tray.iconWidth = 16u;
-  tray.iconHeight = 16u;
-  tray.iconRgba.assign(16u * 16u * 4u, 0xFFu);
+  tray.accessibleLabel = "NVE Status";
+  tray.iconFrames = {
+      TrayIconFrame{18u, 18u, 100u, std::vector<uint8_t>(18u * 18u * 4u, 0xFFu)},
+      TrayIconFrame{36u, 36u, 200u, std::vector<uint8_t>(36u * 36u * 4u, 0xEEu)},
+  };
   tray.isTemplate = true;
+  tray.visible = true;
+  tray.menuOnLeftClick = false;
+  tray.menuItems = {
+      MenuItemSpec{501u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Preferences", "", true, false, 0u},
+  };
   const auto tray_wire = encode_tray(tray);
   CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_OK);
   CHECK(host.tray_item_handle(7u) != nullptr);
+  {
+    NSStatusItem* si = (__bridge NSStatusItem*)host.tray_item_handle(7u);
+    CHECK(si != nil && si.button != nil);
+    // Split-click invariant: statusItem.menu MUST be nil when menu_on_left_click == false!
+    CHECK(si.menu == nil);
+    CHECK(si.button.target != nil && si.button.action != NULL);
+    CHECK(si.visible == YES);
+    CHECK([si.button.title isEqualToString:@"42%"]);
+    CHECK(si.button.imagePosition == NSImageLeading);
+    CHECK(si.button.image != nil);
+    CHECK(si.button.image.representations.count == 2u);
+    CHECK(std::fabs(si.button.image.size.width - 18.0) < 0.05);
+    CHECK(std::fabs(si.button.image.size.height - 18.0) < 0.05);
+  }
 
-  CHECK(host.perform_tray_click(7u, TrayTrigger::LeftClick, 12.5f, 4.0f));
+  // get_tray_anchor_rect returns a live top-left logical screen rect when visible.
+  NveHybridTrayAnchorRect live_anchor{};
+  const int32_t anchor_rc = ops->get_tray_anchor_rect(ops->host_ctx, surface, 7u, &live_anchor);
+  if (anchor_rc == NVE_MOD_OK) {
+    CHECK(live_anchor.width > 0.0f && live_anchor.height > 0.0f);
+    CHECK(live_anchor.scale_factor > 0.0f);
+    CHECK(live_anchor.bar_edge == static_cast<uint8_t>(BarEdge::Top));
+    CHECK(live_anchor.is_exact == 1u);
+  } else {
+    // Headless WindowServer without a menu bar returns OkNone cleanly.
+    CHECK(anchor_rc == NVE_MOD_OK_NONE);
+  }
+
+  // Simulated left click emits TrayActivated with TrayAnchorRect payload.
+  CHECK(host.perform_tray_click(7u, TrayTrigger::LeftClick));
   CHECK(session.tick(0.0f, &changed) == NVE_RUNTIME_OK);
   CHECK(app->events.size() == 4u);
   CHECK(app->events[3].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
@@ -278,34 +339,62 @@ void test_end_to_end_apple_desktop_menu() {
     nve::host::WireReader r(app->events[3].payload);
     CHECK(r.read_u32() == 7u);
     CHECK(r.read_u8() == static_cast<uint8_t>(TrayTrigger::LeftClick));
-    CHECK(std::fabs(r.read_f32() - 12.5f) < 1e-4f);
-    CHECK(std::fabs(r.read_f32() - 4.0f) < 1e-4f);
-    CHECK(r.require_end());
+    const auto ev_anchor = TrayAnchorRect::decode_wire(r);
+    CHECK(r.ok() && r.require_end());
+    CHECK(ev_anchor.scaleFactor > 0.0f);
+    CHECK(ev_anchor.barEdge == BarEdge::Top);
   }
 
+  // O(1) update_tray_icon mutates title, tooltip, and visible without rebuilding the tray.
+  TrayIconPatch tp{};
+  tp.trayId = 7u;
+  tp.title = "99%";
+  tp.tooltip = "Updated Tooltip";
+  tp.visible = false;
+  const auto tp_wire = encode_tray_patch(tp);
+  CHECK(ops->update_tray_icon(ops->host_ctx, surface, tp_wire.data(), tp_wire.size()) == NVE_MOD_OK);
+  {
+    NSStatusItem* si = (__bridge NSStatusItem*)host.tray_item_handle(7u);
+    CHECK(si != nil && si.button != nil);
+    CHECK([si.button.title isEqualToString:@"99%"]);
+    CHECK([si.button.toolTip isEqualToString:@"Updated Tooltip"]);
+    CHECK(si.visible == NO);
+  }
+  // Hidden tray MUST return NVE_MOD_OK_NONE from get_tray_anchor_rect.
+  CHECK(ops->get_tray_anchor_rect(ops->host_ctx, surface, 7u, &live_anchor) == NVE_MOD_OK_NONE);
+
+  // Unknown tray returns NVE_MOD_NOT_FOUND.
+  CHECK(ops->get_tray_anchor_rect(ops->host_ctx, surface, 999u, &live_anchor) == NVE_MOD_NOT_FOUND);
   CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 7u) == NVE_MOD_OK);
   CHECK(host.tray_item_handle(7u) == nullptr);
   CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 7u) == NVE_MOD_NOT_FOUND);
 
-  // 6b. 36x36 Retina tray icon clamps proportionally to 18x18 pt with non-premultiplied alpha.
-  TrayIconSpec retina_tray{};
-  retina_tray.trayId = 9u;
-  retina_tray.tooltip = "Retina Tray";
-  retina_tray.iconWidth = 36u;
-  retina_tray.iconHeight = 36u;
-  retina_tray.iconRgba.assign(36u * 36u * 4u, 0xFFu);
-  retina_tray.isTemplate = true;
-  const auto retina_wire = encode_tray(retina_tray);
-  CHECK(ops->set_tray_icon(ops->host_ctx, surface, retina_wire.data(), retina_wire.size()) == NVE_MOD_OK);
+  // 6b. menu_on_left_click == true attaches si.menu directly and clears button.target/action.
+  TrayIconSpec menu_tray{};
+  menu_tray.trayId = 9u;
+  menu_tray.tooltip = "Menu-On-Left Tray";
+  menu_tray.iconFrames = {
+      TrayIconFrame{36u, 36u, 200u, std::vector<uint8_t>(36u * 36u * 4u, 0xFFu)},
+  };
+  menu_tray.isTemplate = true;
+  menu_tray.visible = true;
+  menu_tray.menuOnLeftClick = true;
+  menu_tray.menuItems = {
+      MenuItemSpec{601u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Quit", "", true, false, 0u},
+  };
+  const auto menu_tray_wire = encode_tray(menu_tray);
+  CHECK(ops->set_tray_icon(ops->host_ctx, surface, menu_tray_wire.data(), menu_tray_wire.size()) == NVE_MOD_OK);
   {
     NSStatusItem* si = (__bridge NSStatusItem*)host.tray_item_handle(9u);
     CHECK(si != nil && si.button != nil && si.button.image != nil);
+    CHECK(si.menu != nil);
+    CHECK(si.button.target == nil && si.button.action == NULL);
     CHECK(std::fabs(si.button.image.size.width - 18.0) < 0.05);
     CHECK(std::fabs(si.button.image.size.height - 18.0) < 0.05);
   }
   CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 9u) == NVE_MOD_OK);
 
-  // 7. Adversarial inputs (zero id, orphan parent, embedded NUL, RGBA mismatch, NaN) fail closed.
+  // 7. Adversarial inputs (zero id, orphan parent, embedded NUL, RGBA mismatch, >4 frames, NaN) fail closed.
   const auto bad_zero_wire = encode_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Zero", "", true, false, 0u}});
   CHECK(ops->set_app_menu(ops->host_ctx, surface, bad_zero_wire.data(), bad_zero_wire.size()) == NVE_MOD_INVALID_ARG);
   const auto bad_orphan_wire = encode_items({MenuItemSpec{1u, 99u, MenuItemKind::Action, PredefinedMenuRole::None, "Orphan", "", true, false, 0u}});
@@ -315,14 +404,14 @@ void test_end_to_end_apple_desktop_menu() {
 
   TrayIconSpec bad_tray{};
   bad_tray.trayId = 8u;
-  bad_tray.iconWidth = 4u;
-  bad_tray.iconHeight = 4u;
-  bad_tray.iconRgba = {1u, 2u, 3u};  // mismatch vs 4*4*4
+  bad_tray.visible = true;
+  bad_tray.iconFrames = {TrayIconFrame{4u, 4u, 100u, {1u, 2u, 3u}}};  // mismatch vs 4*4*4
   const auto bad_tray_wire = encode_tray(bad_tray);
   CHECK(ops->set_tray_icon(ops->host_ctx, surface, bad_tray_wire.data(), bad_tray_wire.size()) == NVE_MOD_INVALID_ARG);
 
   ContextMenuRequest bad_ctx{};
   bad_ctx.requestId = 1u;
+  bad_ctx.surfaceId = 42u;
   bad_ctx.x = std::numeric_limits<float>::quiet_NaN();
   bad_ctx.y = 10.0f;
   const auto bad_ctx_wire = encode_ctx(bad_ctx);
@@ -337,7 +426,7 @@ void test_end_to_end_apple_desktop_menu() {
   }
   ContextMenuRequest queued_ctx{};
   queued_ctx.requestId = 900u;
-  queued_ctx.windowId = 42u;
+  queued_ctx.surfaceId = 42u;
   queued_ctx.x = 16.0f;
   queued_ctx.y = 16.0f;
   queued_ctx.items = {MenuItemSpec{1u, 0u, MenuItemKind::Predefined, PredefinedMenuRole::Copy, "", "", true, false, 0u}};
@@ -359,9 +448,10 @@ void test_end_to_end_apple_desktop_menu() {
     TrayIconSpec t{};
     t.trayId = 77u;
     t.tooltip = "Off-Main Teardown Tray";
-    t.iconWidth = 16u;
-    t.iconHeight = 16u;
-    t.iconRgba.assign(16u * 16u * 4u, 0xEEu);
+    t.visible = true;
+    t.iconFrames = {
+        TrayIconFrame{16u, 16u, 100u, std::vector<uint8_t>(16u * 16u * 4u, 0xEEu)},
+    };
     t.isTemplate = true;
     off_main_host.setTrayIcon(NveSurfaceToken{0u, 0u}, t);
     CHECK(off_main_host.tray_item_handle(77u) != nullptr);

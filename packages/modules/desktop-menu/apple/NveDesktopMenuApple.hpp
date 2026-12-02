@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp>
@@ -21,18 +22,23 @@ class AppleDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
 
   void set_event_sink(NveDirectEventSink sink) noexcept;
   void set_target_surface(NveSurfaceToken token) noexcept;
+  void bind_window(uint32_t surface_id, void* ns_window) noexcept;
+  void unbind_window(uint32_t surface_id) noexcept;
   /// Invalidates the event sink and tears down owned AppKit menus, trays, and open popups safely.
   void shutdown() noexcept;
 
   // `HybridDesktopMenuHost` overrides.
   nve::hybrid::DesktopMenuCapabilities capabilities(NveSurfaceToken surface) override;
   void setAppMenu(NveSurfaceToken surface, const std::vector<nve::hybrid::MenuItemSpec>& items) override;
-  void setWindowMenu(NveSurfaceToken surface, uint64_t windowId,
+  void setWindowMenu(NveSurfaceToken surface, uint32_t surfaceId,
                      const std::vector<nve::hybrid::MenuItemSpec>& items) override;
   void updateItem(NveSurfaceToken surface, const nve::hybrid::MenuItemPatch& patch) override;
   void showContextMenu(NveSurfaceToken surface, const nve::hybrid::ContextMenuRequest& req) override;
   void setTrayIcon(NveSurfaceToken surface, const nve::hybrid::TrayIconSpec& spec) override;
+  void updateTrayIcon(NveSurfaceToken surface, const nve::hybrid::TrayIconPatch& patch) override;
   void removeTrayIcon(NveSurfaceToken surface, uint32_t trayId) override;
+  std::optional<nve::hybrid::TrayAnchorRect> getTrayAnchorRect(NveSurfaceToken surface,
+                                                               uint32_t trayId) override;
 
   // Inspection / native test helpers (exercising real AppKit `NSMenu` & `NSStatusItem` handles).
   [[nodiscard]] void* app_menu_handle() const noexcept;
@@ -46,7 +52,7 @@ class AppleDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   /// Triggers the real AppKit `NSMenuItem` target-action selector for `item_id` (for native CTest).
   [[nodiscard]] bool perform_item_action(uint32_t item_id);
   /// Triggers the real `NSStatusBarButton` action for `tray_id` (for native CTest).
-  [[nodiscard]] bool perform_tray_click(uint32_t tray_id, nve::hybrid::TrayTrigger trigger, float x, float y);
+  [[nodiscard]] bool perform_tray_click(uint32_t tray_id, nve::hybrid::TrayTrigger trigger);
 
  private:
   struct Impl;

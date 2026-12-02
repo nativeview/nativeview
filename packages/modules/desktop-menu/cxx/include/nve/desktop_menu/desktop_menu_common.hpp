@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "DesktopMenuHybridSpec.generated.hpp"
+#include "desktop_menu_helpers_c.h"
 
 #include <nve/host/ascii.hpp>
 
@@ -24,6 +25,52 @@ namespace nve::desktop_menu {
 inline constexpr size_t kMaxMenuItems = 2048u;
 inline constexpr uint8_t kMaxMenuDepth = 16u;
 inline constexpr uint32_t kMaxTrayIconDim = 256u;
+inline constexpr size_t kMaxTrayIconFrames = 4u;
+
+inline nve::hybrid::TrayAnchorRect tray_anchor_from_c(const NveDmCTrayAnchorRect& raw) noexcept {
+  nve::hybrid::TrayAnchorRect out{};
+  out.x = raw.x;
+  out.y = raw.y;
+  out.width = raw.width;
+  out.height = raw.height;
+  out.scaleFactor = raw.scale_factor;
+  out.displayId = raw.display_id;
+  out.barEdge = nve::hybrid::is_valid_BarEdge(raw.bar_edge)
+                    ? static_cast<nve::hybrid::BarEdge>(raw.bar_edge)
+                    : nve::hybrid::BarEdge::Unknown;
+  out.isExact = raw.is_exact != 0u;
+  out.reserved0 = 0u;
+  out.reserved1 = 0u;
+  return out;
+}
+
+inline NveDmCTrayAnchorRect tray_anchor_to_c(const nve::hybrid::TrayAnchorRect& src) noexcept {
+  NveDmCTrayAnchorRect raw{};
+  raw.x = src.x;
+  raw.y = src.y;
+  raw.width = src.width;
+  raw.height = src.height;
+  raw.scale_factor = src.scaleFactor;
+  raw.display_id = src.displayId;
+  raw.bar_edge = static_cast<uint8_t>(src.barEdge);
+  raw.is_exact = src.isExact ? 1u : 0u;
+  raw.reserved0 = 0u;
+  raw.reserved1 = 0u;
+  return raw;
+}
+
+inline nve::hybrid::DesktopMenuCapabilities caps_from_c(const NveDmCCapabilities& raw) noexcept {
+  return nve::hybrid::DesktopMenuCapabilities{
+      .hasAppMenuBar = raw.has_app_menu_bar != 0u,
+      .hasWindowMenuBar = raw.has_window_menu_bar != 0u,
+      .hasNativeContextMenu = raw.has_native_context_menu != 0u,
+      .hasSystemTray = raw.has_system_tray != 0u,
+      .hasTrayTitle = raw.has_tray_title != 0u,
+      .hasTrayAnchorRect = raw.has_tray_anchor_rect != 0u,
+      .hasTraySplitClicks = raw.has_tray_split_clicks != 0u,
+      .reserved = 0u,
+  };
+}
 
 /// Thread-safe event-sink lifetime guard shared across async popups, signal callbacks, and teardown.
 /// Calling `invalidate()` on teardown atomically prevents any queued/late callback from reading a
@@ -71,12 +118,12 @@ struct SinkGuard final {
     return alive;
   }
 
-  bool emit_menu_action(nve::hybrid::MenuEventSource source, uint64_t window_id, uint32_t item_id,
+  bool emit_menu_action(nve::hybrid::MenuEventSource source, uint32_t surface_id, uint32_t item_id,
                         NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) noexcept {
     NveDirectEventSink s{};
     NveSurfaceToken surf{};
     if (!snapshot(s, surf, surface_override)) return false;
-    return nve::hybrid::DesktopMenuHostRegistration::pushMenuAction(s, surf, source, window_id, item_id) >= 0;
+    return nve::hybrid::DesktopMenuHostRegistration::pushMenuAction(s, surf, source, surface_id, item_id) >= 0;
   }
 
   bool emit_context_menu_closed(uint64_t request_id,
@@ -87,21 +134,30 @@ struct SinkGuard final {
     return nve::hybrid::DesktopMenuHostRegistration::pushContextMenuClosed(s, surf, request_id) >= 0;
   }
 
-  bool emit_tray_activated(uint32_t tray_id, nve::hybrid::TrayTrigger trigger, float x, float y,
+  bool emit_tray_activated(uint32_t tray_id, nve::hybrid::TrayTrigger trigger,
+                           const nve::hybrid::TrayAnchorRect& anchor,
                            NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) noexcept {
     NveDirectEventSink s{};
     NveSurfaceToken surf{};
     if (!snapshot(s, surf, surface_override)) return false;
-    return nve::hybrid::DesktopMenuHostRegistration::pushTrayActivated(s, surf, tray_id, trigger, x, y) >= 0;
+    return nve::hybrid::DesktopMenuHostRegistration::pushTrayActivated(s, surf, tray_id, trigger, anchor) >= 0;
+  }
+
+  bool emit_tray_availability_changed(bool available,
+                                      NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) noexcept {
+    NveDirectEventSink s{};
+    NveSurfaceToken surf{};
+    if (!snapshot(s, surf, surface_override)) return false;
+    return nve::hybrid::DesktopMenuHostRegistration::pushTrayAvailabilityChanged(s, surf, available) >= 0;
   }
 };
 
 /// Shared C-ABI callback trampolines forwarding core menu/tray events to a `SinkGuard*`.
 inline void on_core_menu_action(void* ctx, uint32_t surface_id, uint32_t reload_gen, uint8_t source,
-                                uint64_t window_id, uint32_t item_id) noexcept {
+                                uint32_t target_surface_id, uint32_t item_id) noexcept {
   auto* guard = static_cast<SinkGuard*>(ctx);
   if (guard == nullptr) return;
-  (void)guard->emit_menu_action(static_cast<nve::hybrid::MenuEventSource>(source), window_id,
+  (void)guard->emit_menu_action(static_cast<nve::hybrid::MenuEventSource>(source), target_surface_id,
                                 item_id, NveSurfaceToken{surface_id, reload_gen});
 }
 
@@ -113,11 +169,20 @@ inline void on_core_context_menu_closed(void* ctx, uint32_t surface_id, uint32_t
 }
 
 inline void on_core_tray_activated(void* ctx, uint32_t surface_id, uint32_t reload_gen,
-                                   uint32_t tray_id, uint8_t trigger, float x, float y) noexcept {
+                                   uint32_t tray_id, uint8_t trigger,
+                                   const NveDmCTrayAnchorRect* anchor) noexcept {
   auto* guard = static_cast<SinkGuard*>(ctx);
   if (guard == nullptr) return;
-  (void)guard->emit_tray_activated(tray_id, static_cast<nve::hybrid::TrayTrigger>(trigger), x, y,
+  const nve::hybrid::TrayAnchorRect rect =
+      anchor != nullptr ? tray_anchor_from_c(*anchor) : nve::hybrid::TrayAnchorRect{};
+  (void)guard->emit_tray_activated(tray_id, static_cast<nve::hybrid::TrayTrigger>(trigger), rect,
                                    NveSurfaceToken{surface_id, reload_gen});
+}
+
+inline void on_core_tray_availability_changed(void* ctx, uint8_t available) noexcept {
+  auto* guard = static_cast<SinkGuard*>(ctx);
+  if (guard == nullptr) return;
+  (void)guard->emit_tray_availability_changed(available != 0u);
 }
 
 inline bool contains_nul(std::string_view sv) noexcept {
@@ -204,25 +269,36 @@ inline void validate_tray_icon_spec(const nve::hybrid::TrayIconSpec& spec) {
   if (spec.trayId == 0u) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray_id must be non-zero");
   }
-  if (contains_nul(spec.tooltip)) {
-    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray tooltip must not contain embedded NUL");
+  if (contains_nul(spec.title) || contains_nul(spec.tooltip) || contains_nul(spec.accessibleLabel)) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray strings must not contain embedded NUL");
   }
-  if (spec.iconRgba.empty()) {
-    if (spec.iconWidth != 0u || spec.iconHeight != 0u) {
-      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "empty icon_rgba with non-zero dimensions");
-    }
-  } else {
-    if (spec.iconWidth == 0u || spec.iconHeight == 0u || spec.iconWidth > kMaxTrayIconDim ||
-        spec.iconHeight > kMaxTrayIconDim) {
-      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray icon dimensions out of range (1..=256)");
+  if (spec.iconFrames.size() > kMaxTrayIconFrames) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray icon_frames exceeds 4");
+  }
+  for (const auto& frame : spec.iconFrames) {
+    if (frame.width == 0u || frame.height == 0u || frame.width > kMaxTrayIconDim ||
+        frame.height > kMaxTrayIconDim) {
+      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray icon frame dimensions out of range (1..=256)");
     }
     const uint64_t expected =
-        static_cast<uint64_t>(spec.iconWidth) * static_cast<uint64_t>(spec.iconHeight) * 4ull;
-    if (spec.iconRgba.size() != expected) {
-      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray icon_rgba byte length mismatch");
+        static_cast<uint64_t>(frame.width) * static_cast<uint64_t>(frame.height) * 4ull;
+    if (frame.rgba.size() != expected) {
+      throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray icon frame rgba byte length mismatch");
     }
   }
   validate_menu_items(spec.menuItems);
+}
+
+inline void validate_tray_icon_patch(const nve::hybrid::TrayIconPatch& patch) {
+  if (patch.trayId == 0u) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray_id must be non-zero");
+  }
+  if (patch.title.has_value() && contains_nul(*patch.title)) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray patch title must not contain embedded NUL");
+  }
+  if (patch.tooltip.has_value() && contains_nul(*patch.tooltip)) {
+    throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray patch tooltip must not contain embedded NUL");
+  }
 }
 
 inline void validate_tray_id(uint32_t tray_id) {

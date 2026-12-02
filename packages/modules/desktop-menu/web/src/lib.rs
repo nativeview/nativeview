@@ -9,9 +9,10 @@
 
 pub use nve_desktop_menu::{
     validate_context_menu_request, validate_menu_item_patch, validate_menu_items,
-    validate_tray_icon_spec, validate_tray_id, Accelerator, AcceleratorKey, AcceleratorPlatform,
-    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, MenuBuilder, MenuItemPatch,
-    MenuItemSpec, MenuTree, Modifiers, TrayIconSpec,
+    validate_tray_icon_patch, validate_tray_icon_spec, validate_tray_id, Accelerator,
+    AcceleratorKey, AcceleratorPlatform, BarEdge, ContextMenuRequest, DesktopMenuBackend,
+    DesktopMenuCapabilities, MenuBuilder, MenuItemPatch, MenuItemSpec, MenuTree, Modifiers,
+    TrayAnchorRect, TrayIconFrame, TrayIconPatch, TrayIconSpec,
 };
 use nve_host_services::ServiceError;
 
@@ -65,6 +66,10 @@ impl DesktopMenuBackend for WebDesktopMenu {
             has_window_menu_bar: false,
             has_native_context_menu: false,
             has_system_tray: false,
+            has_tray_title: false,
+            has_tray_anchor_rect: false,
+            has_tray_split_clicks: false,
+            reserved: 0,
         })
     }
 
@@ -73,7 +78,11 @@ impl DesktopMenuBackend for WebDesktopMenu {
         Err(ServiceError::Unsupported)
     }
 
-    fn set_window_menu(&self, _window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+    fn set_window_menu(
+        &self,
+        _surface_id: u32,
+        items: Vec<MenuItemSpec>,
+    ) -> Result<(), ServiceError> {
         validate_menu_items(&items).map_err(ServiceError::from)?;
         Err(ServiceError::Unsupported)
     }
@@ -93,7 +102,17 @@ impl DesktopMenuBackend for WebDesktopMenu {
         Err(ServiceError::Unsupported)
     }
 
+    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError> {
+        validate_tray_icon_patch(&patch).map_err(ServiceError::from)?;
+        Err(ServiceError::Unsupported)
+    }
+
     fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
+        validate_tray_id(tray_id).map_err(ServiceError::from)?;
+        Err(ServiceError::Unsupported)
+    }
+
+    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
         validate_tray_id(tray_id).map_err(ServiceError::from)?;
         Err(ServiceError::Unsupported)
     }

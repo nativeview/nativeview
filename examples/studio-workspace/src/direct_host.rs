@@ -139,7 +139,7 @@ pub fn desktop_menu_capabilities(
 pub fn install_desktop_menu(
     host: Option<&DirectHostHandle>,
     slots: Option<&ServiceSlots>,
-    window_id: u64,
+    surface_id: u32,
     items: Vec<MenuItemSpec>,
 ) -> bool {
     let caps = desktop_menu_capabilities(host, slots);
@@ -150,7 +150,7 @@ pub fn install_desktop_menu(
         if caps.has_app_menu_bar {
             b.set_app_menu(items)
         } else {
-            b.set_window_menu(window_id, items)
+            b.set_window_menu(surface_id, items)
         }
     })
     .is_ok()

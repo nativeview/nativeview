@@ -19,6 +19,12 @@ private final class CapturedEvents: @unchecked Sendable {
         items.append(entry)
     }
 
+    func clear() {
+        lock.lock()
+        defer { lock.unlock() }
+        items.removeAll()
+    }
+
     func snapshot() -> [(serviceId: UInt32, eventId: UInt32, payload: [UInt8])] {
         lock.lock()
         defer { lock.unlock() }
@@ -48,7 +54,15 @@ final class NveDesktopMenuAppleTests: XCTestCase {
             itemId: 1, label: "Patch\0Bad", enabled: nil, checked: nil
         )))
         XCTAssertThrowsError(try host.setTrayIcon(surface: zero, spec: TrayIconSpec(
-            trayId: 1, tooltip: "Tip\0Bad", iconWidth: 0, iconHeight: 0, iconRgba: [], isTemplate: false, menuItems: []
+            trayId: 1, title: "Title\0Bad", tooltip: "Ok", accessibleLabel: "Ok",
+            iconFrames: [], isTemplate: false, visible: true, menuOnLeftClick: false, menuItems: []
+        )))
+        XCTAssertThrowsError(try host.setTrayIcon(surface: zero, spec: TrayIconSpec(
+            trayId: 1, title: "", tooltip: "Tip\0Bad", accessibleLabel: "Ok",
+            iconFrames: [], isTemplate: false, visible: true, menuOnLeftClick: false, menuItems: []
+        )))
+        XCTAssertThrowsError(try host.updateTrayIcon(surface: zero, patch: TrayIconPatch(
+            trayId: 1, title: "Bad\0Title", tooltip: nil, visible: nil
         )))
     }
 
@@ -58,6 +72,12 @@ final class NveDesktopMenuAppleTests: XCTestCase {
         let sink = NveDirectEventSink(sink_ctx: Unmanaged.passUnretained(captured).toOpaque(), emit_fn: testEmitFn)
         let host = NveDesktopMenuAppleHost(eventSink: sink, applyToNSApp: false)
         let zero = NveSurfaceToken(surface_id: 0, reload_gen: 0)
+
+        // Initial retained tray_availability_changed(true) emitted upon host init.
+        let initialEvents = captured.snapshot()
+        XCTAssertEqual(initialEvents.count, 1)
+        XCTAssertEqual(initialEvents[0].eventId, DesktopMenuDirectConstants.event_trayAvailabilityChanged)
+        captured.clear()
 
         // Modifierless F5 / Escape / Home / End / PageUp / PageDown / Insert must have modifierMask == 0 (not Command).
         let items: [MenuItemSpec] = [
@@ -133,25 +153,46 @@ final class NveDesktopMenuAppleTests: XCTestCase {
             XCTAssertEqual(badEq?.modifierMask, 0, "invalid accelerator item \(badId) must have empty modifier mask")
         }
 
-        // 36x36 Retina tray icon clamps proportionally to 18x18 pt.
+        // Multi-frame 1x + 2x Retina tray icon + split clicks + O(1) updateTrayIcon + getTrayAnchorRect.
+        let rgba18 = [UInt8](repeating: 0xEE, count: 18 * 18 * 4)
         let rgba36 = [UInt8](repeating: 0xFF, count: 36 * 36 * 4)
         try host.setTrayIcon(surface: zero, spec: TrayIconSpec(
             trayId: 9,
+            title: "3m",
             tooltip: "Retina Tray",
-            iconWidth: 36,
-            iconHeight: 36,
-            iconRgba: rgba36,
+            accessibleLabel: "Retina Tray",
+            iconFrames: [
+                TrayIconFrame(width: 18, height: 18, scaleX100: 100, rgba: rgba18),
+                TrayIconFrame(width: 36, height: 36, scaleX100: 200, rgba: rgba36),
+            ],
             isTemplate: true,
-            menuItems: []
+            visible: true,
+            menuOnLeftClick: false,
+            menuItems: [MenuItemSpec(id: 200, parentId: 0, kind: .action, label: "Open", enabled: true)]
         ))
         let sz = host.inspectTrayImageSizeForTesting(trayId: 9)
         XCTAssertNotNil(sz)
         XCTAssertEqual(sz?.width ?? 0, 18.0, accuracy: 0.01)
         XCTAssertEqual(sz?.height ?? 0, 18.0, accuracy: 0.01)
 
+        let inspected = host.inspectTrayForTesting(trayId: 9)
+        XCTAssertEqual(inspected?.visible, true)
+        XCTAssertEqual(inspected?.hasStatusItemMenu, false, "menu_on_left_click=false must keep statusItem.menu == nil")
+        XCTAssertEqual(inspected?.repCount, 2)
+        XCTAssertEqual(inspected?.title, "3m")
+
+        // O(1) updateTrayIcon mutates title + visible in place; hidden tray returns nil anchor rect.
+        try host.updateTrayIcon(surface: zero, patch: TrayIconPatch(
+            trayId: 9, title: "5m", tooltip: "New Tip", visible: false
+        ))
+        let updated = host.inspectTrayForTesting(trayId: 9)
+        XCTAssertEqual(updated?.visible, false)
+        XCTAssertEqual(updated?.title, "5m")
+        XCTAssertNil(try host.getTrayAnchorRect(surface: zero, trayId: 9))
+
         // Shutdown invalidates sink before queued context menu runs (zero UAF / zero stale emit).
         try host.showContextMenu(surface: zero, req: ContextMenuRequest(
-            requestId: 55, windowId: 1, x: 10, y: 10,
+            requestId: 55, surfaceId: 1, x: 10, y: 10,
             items: [MenuItemSpec(id: 1, parentId: 0, kind: .action, label: "Copy", enabled: true)]
         ))
         host.shutdown()

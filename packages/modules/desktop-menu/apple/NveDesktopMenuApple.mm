@@ -11,9 +11,11 @@ namespace {
 
 using nve::hybrid::ContextMenuRequest;
 using nve::hybrid::DesktopMenuCapabilities;
-using nve::hybrid::MenuEventSource;
 using nve::hybrid::MenuItemPatch;
 using nve::hybrid::MenuItemSpec;
+using nve::hybrid::TrayAnchorRect;
+using nve::hybrid::TrayIconFrame;
+using nve::hybrid::TrayIconPatch;
 using nve::hybrid::TrayIconSpec;
 using nve::hybrid::TrayTrigger;
 
@@ -38,10 +40,41 @@ std::vector<NveDmAppleItem> pack_items(const std::vector<MenuItemSpec>& items) {
   return out;
 }
 
+std::vector<NveDmAppleTrayFrame> pack_frames(const std::vector<TrayIconFrame>& frames) {
+  std::vector<NveDmAppleTrayFrame> out;
+  out.reserve(frames.size());
+  for (const auto& f : frames) {
+    out.push_back(NveDmAppleTrayFrame{
+        .width = f.width,
+        .height = f.height,
+        .scale_x100 = f.scaleX100,
+        .rgba = f.rgba.data(),
+        .rgba_len = f.rgba.size(),
+    });
+  }
+  return out;
+}
+
 void throw_if_err(int32_t rc, const char* msg) {
   if (rc != NVE_DM_APPLE_OK) {
     throw nve::host::DirectError(rc, msg);
   }
+}
+
+void on_apple_tray_activated(void* ctx, uint32_t surface_id, uint32_t reload_gen, uint32_t tray_id,
+                             uint8_t trigger, const NveDmAppleTrayAnchorRect* anchor) noexcept {
+  on_core_tray_activated(ctx, surface_id, reload_gen, tray_id, trigger,
+                         reinterpret_cast<const NveDmCTrayAnchorRect*>(anchor));
+}
+
+NveDmAppleCallbacks make_apple_callbacks(SinkGuard* guard) noexcept {
+  return NveDmAppleCallbacks{
+      .ctx = guard,
+      .on_menu_action = &on_core_menu_action,
+      .on_context_menu_closed = &on_core_context_menu_closed,
+      .on_tray_activated = &on_apple_tray_activated,
+      .on_tray_availability_changed = &on_core_tray_availability_changed,
+  };
 }
 
 std::string inspect_item_string(NveDmAppleHost* core, uint32_t item_id, bool key_equiv) {
@@ -70,13 +103,8 @@ struct AppleDesktopMenuHost::Impl {
 
   Impl(NveDirectEventSink sink, bool apply_to_nsapp)
       : sink_guard(std::make_unique<SinkGuard>(sink)) {
-    const NveDmAppleCallbacks cbs{
-        .ctx = sink_guard.get(),
-        .on_menu_action = &on_core_menu_action,
-        .on_context_menu_closed = &on_core_context_menu_closed,
-        .on_tray_activated = &on_core_tray_activated,
-    };
-    core = nve_dm_apple_host_create(apply_to_nsapp ? 1u : 0u, cbs);
+    core = nve_dm_apple_host_create(apply_to_nsapp ? 1u : 0u,
+                                    make_apple_callbacks(sink_guard.get()));
   }
 
   ~Impl() {
@@ -102,22 +130,33 @@ void AppleDesktopMenuHost::shutdown() noexcept {
 }
 
 void AppleDesktopMenuHost::set_event_sink(NveDirectEventSink sink) noexcept {
-  if (impl_) impl_->sink_guard->set_sink(sink);
+  if (!impl_) return;
+  impl_->sink_guard->set_sink(sink);
+  if (sink.emit_fn != nullptr && impl_->core != nullptr) {
+    nve_dm_apple_host_set_callbacks(impl_->core, make_apple_callbacks(impl_->sink_guard.get()));
+  }
 }
 
 void AppleDesktopMenuHost::set_target_surface(NveSurfaceToken token) noexcept {
   if (impl_) impl_->sink_guard->set_target_surface(token);
 }
 
+void AppleDesktopMenuHost::bind_window(uint32_t surface_id, void* ns_window) noexcept {
+  if (impl_ && impl_->core != nullptr) {
+    nve_dm_apple_bind_window(impl_->core, surface_id, ns_window);
+  }
+}
+
+void AppleDesktopMenuHost::unbind_window(uint32_t surface_id) noexcept {
+  if (impl_ && impl_->core != nullptr) {
+    nve_dm_apple_unbind_window(impl_->core, surface_id);
+  }
+}
+
 DesktopMenuCapabilities AppleDesktopMenuHost::capabilities(NveSurfaceToken) {
-  uint8_t app = 0u, win = 0u, ctx = 0u, tray = 0u;
-  nve_dm_apple_capabilities(&app, &win, &ctx, &tray);
-  return DesktopMenuCapabilities{
-      .hasAppMenuBar = app != 0u,
-      .hasWindowMenuBar = win != 0u,
-      .hasNativeContextMenu = ctx != 0u,
-      .hasSystemTray = tray != 0u,
-  };
+  NveDmAppleCapabilities raw{};
+  nve_dm_apple_capabilities(&raw);
+  return caps_from_c(*reinterpret_cast<const NveDmCCapabilities*>(&raw));
 }
 
 void AppleDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuItemSpec>& items) {
@@ -126,10 +165,10 @@ void AppleDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuIte
                "setAppMenu failed");
 }
 
-void AppleDesktopMenuHost::setWindowMenu(NveSurfaceToken, uint64_t windowId,
+void AppleDesktopMenuHost::setWindowMenu(NveSurfaceToken, uint32_t surfaceId,
                                          const std::vector<MenuItemSpec>& items) {
   const auto packed = pack_items(items);
-  throw_if_err(nve_dm_apple_set_window_menu(impl_->core, windowId, packed.data(), packed.size()),
+  throw_if_err(nve_dm_apple_set_window_menu(impl_->core, surfaceId, packed.data(), packed.size()),
                "setWindowMenu unsupported on Apple");
 }
 
@@ -152,7 +191,7 @@ void AppleDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const Contex
   const auto packed = pack_items(req.items);
   const NveDmAppleContextMenuReq raw{
       .request_id = req.requestId,
-      .window_id = req.windowId,
+      .target_surface_id = req.surfaceId,
       .surface_id = surface.surface_id,
       .reload_gen = surface.reload_gen,
       .x = req.x,
@@ -164,24 +203,56 @@ void AppleDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const Contex
 }
 
 void AppleDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
-  const auto packed = pack_items(spec.menuItems);
+  const auto packed_items = pack_items(spec.menuItems);
+  const auto packed_frames = pack_frames(spec.iconFrames);
   const NveDmAppleTraySpec raw{
       .tray_id = spec.trayId,
+      .title = reinterpret_cast<const uint8_t*>(spec.title.data()),
+      .title_len = spec.title.size(),
       .tooltip = reinterpret_cast<const uint8_t*>(spec.tooltip.data()),
       .tooltip_len = spec.tooltip.size(),
-      .icon_width = spec.iconWidth,
-      .icon_height = spec.iconHeight,
-      .icon_rgba = spec.iconRgba.data(),
-      .icon_rgba_len = spec.iconRgba.size(),
+      .accessible_label = reinterpret_cast<const uint8_t*>(spec.accessibleLabel.data()),
+      .accessible_label_len = spec.accessibleLabel.size(),
+      .frames = packed_frames.data(),
+      .frame_count = packed_frames.size(),
       .is_template = static_cast<uint8_t>(spec.isTemplate ? 1u : 0u),
-      .menu_items = packed.data(),
-      .menu_item_count = packed.size(),
+      .visible = static_cast<uint8_t>(spec.visible ? 1u : 0u),
+      .menu_on_left_click = static_cast<uint8_t>(spec.menuOnLeftClick ? 1u : 0u),
+      .menu_items = packed_items.data(),
+      .menu_item_count = packed_items.size(),
   };
   throw_if_err(nve_dm_apple_set_tray_icon(impl_->core, &raw), "setTrayIcon failed");
 }
 
+void AppleDesktopMenuHost::updateTrayIcon(NveSurfaceToken, const TrayIconPatch& patch) {
+  const NveDmAppleTrayPatch raw{
+      .tray_id = patch.trayId,
+      .has_title = static_cast<uint8_t>(patch.title.has_value() ? 1u : 0u),
+      .has_tooltip = static_cast<uint8_t>(patch.tooltip.has_value() ? 1u : 0u),
+      .has_visible = static_cast<uint8_t>(patch.visible.has_value() ? 1u : 0u),
+      .visible = static_cast<uint8_t>((patch.visible.has_value() && *patch.visible) ? 1u : 0u),
+      .title = patch.title.has_value() ? reinterpret_cast<const uint8_t*>(patch.title->data())
+                                       : nullptr,
+      .title_len = patch.title.has_value() ? patch.title->size() : 0u,
+      .tooltip = patch.tooltip.has_value()
+                     ? reinterpret_cast<const uint8_t*>(patch.tooltip->data())
+                     : nullptr,
+      .tooltip_len = patch.tooltip.has_value() ? patch.tooltip->size() : 0u,
+  };
+  throw_if_err(nve_dm_apple_update_tray_icon(impl_->core, &raw), "updateTrayIcon failed");
+}
+
 void AppleDesktopMenuHost::removeTrayIcon(NveSurfaceToken, uint32_t trayId) {
   throw_if_err(nve_dm_apple_remove_tray_icon(impl_->core, trayId), "removeTrayIcon failed");
+}
+
+std::optional<TrayAnchorRect> AppleDesktopMenuHost::getTrayAnchorRect(NveSurfaceToken,
+                                                                      uint32_t trayId) {
+  NveDmAppleTrayAnchorRect raw{};
+  const int32_t rc = nve_dm_apple_get_tray_anchor_rect(impl_->core, trayId, &raw);
+  if (rc == NVE_DM_APPLE_OK_NONE) return std::nullopt;
+  throw_if_err(rc, "getTrayAnchorRect failed");
+  return tray_anchor_from_c(*reinterpret_cast<const NveDmCTrayAnchorRect*>(&raw));
 }
 
 void* AppleDesktopMenuHost::app_menu_handle() const noexcept {
@@ -233,11 +304,9 @@ bool AppleDesktopMenuHost::perform_item_action(uint32_t item_id) {
   return impl_ && nve_dm_apple_perform_item_action(impl_->core, item_id) != 0u;
 }
 
-bool AppleDesktopMenuHost::perform_tray_click(uint32_t tray_id, TrayTrigger trigger, float x,
-                                              float y) {
+bool AppleDesktopMenuHost::perform_tray_click(uint32_t tray_id, TrayTrigger trigger) {
   return impl_ &&
-         nve_dm_apple_perform_tray_click(impl_->core, tray_id, static_cast<uint8_t>(trigger), x,
-                                         y) != 0u;
+         nve_dm_apple_perform_tray_click(impl_->core, tray_id, static_cast<uint8_t>(trigger)) != 0u;
 }
 
 }  // namespace nve::desktop_menu

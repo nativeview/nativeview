@@ -355,6 +355,10 @@ impl NveApp for KitchenSinkModule {
                         st.desktop_menu_last_event =
                             format!("TrayActivated(#{tray_id}, {trigger:?})");
                     }
+                    DesktopMenuEvent::TrayAvailabilityChanged { available } => {
+                        st.desktop_menu_caps.has_system_tray = available;
+                        st.desktop_menu_last_event = format!("TrayAvailability({available})");
+                    }
                 }
                 true
             });

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <gtk/gtk.h>
@@ -27,25 +28,28 @@ class GtkDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   void set_event_sink(NveDirectEventSink sink) noexcept;
   void set_target_surface(NveSurfaceToken token) noexcept;
   void set_application(GtkApplication* app) noexcept;
-  void attach_window(uint64_t window_id, GtkWidget* window, GtkWidget* popover_parent = nullptr,
+  void attach_window(uint32_t surface_id, GtkWidget* window, GtkWidget* popover_parent = nullptr,
                      GtkWidget* menu_bar_box = nullptr);
-  void detach_window(uint64_t window_id);
+  void detach_window(uint32_t surface_id);
   /// Invalidates the event sink and tears down popups, menu bars, accels, and SNI objects on GTK main.
   void shutdown() noexcept;
 
   // `HybridDesktopMenuHost` overrides.
   nve::hybrid::DesktopMenuCapabilities capabilities(NveSurfaceToken surface) override;
   void setAppMenu(NveSurfaceToken surface, const std::vector<nve::hybrid::MenuItemSpec>& items) override;
-  void setWindowMenu(NveSurfaceToken surface, uint64_t windowId,
+  void setWindowMenu(NveSurfaceToken surface, uint32_t surfaceId,
                      const std::vector<nve::hybrid::MenuItemSpec>& items) override;
   void updateItem(NveSurfaceToken surface, const nve::hybrid::MenuItemPatch& patch) override;
   void showContextMenu(NveSurfaceToken surface, const nve::hybrid::ContextMenuRequest& req) override;
   void setTrayIcon(NveSurfaceToken surface, const nve::hybrid::TrayIconSpec& spec) override;
+  void updateTrayIcon(NveSurfaceToken surface, const nve::hybrid::TrayIconPatch& patch) override;
   void removeTrayIcon(NveSurfaceToken surface, uint32_t trayId) override;
+  std::optional<nve::hybrid::TrayAnchorRect> getTrayAnchorRect(NveSurfaceToken surface,
+                                                               uint32_t trayId) override;
 
   // Inspection & real `GMenu`/`GSimpleAction` activation test helpers.
   [[nodiscard]] GMenuModel* app_menu_model() const noexcept;
-  [[nodiscard]] GMenuModel* window_menu_model(uint64_t window_id) const noexcept;
+  [[nodiscard]] GMenuModel* window_menu_model(uint32_t surface_id) const noexcept;
   [[nodiscard]] GSimpleAction* action_for_item(uint32_t item_id) const noexcept;
   /// Activates the real `GSimpleAction` for `item_id` via `g_action_activate(...)`.
   [[nodiscard]] bool activate_item_action(uint32_t item_id);

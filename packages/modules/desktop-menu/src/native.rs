@@ -3,132 +3,59 @@
 //! All three desktop OS targets delegate directly to their single canonical C-ABI cores compiled
 //! by `build.rs` (zero duplicate Rust `objc_msgSend` or raw Win32 FFI):
 //! - **macOS**: canonical ARC Objective-C `NveDesktopMenuAppleCore` (`NSMenu`, `NSStatusItem`).
-//! - **Windows**: canonical C11 `nve_desktop_menu_win_core` (`HWND_MESSAGE`, `HMENU`, `HACCEL`,
-//!   `TrackPopupMenuEx`, `Shell_NotifyIconW`, dynamic `comctl32` subclassing).
+//! - **Windows**: canonical C11 `nve_desktop_menu_win_core` (`HMENU`, `HACCEL`, `TrackPopupMenuEx`,
+//!   `Shell_NotifyIconW` v4 + `TaskbarCreated` + `Shell_NotifyIconGetRect`, dynamic `comctl32` subclassing).
 //! - **Linux**: canonical pure-GIO `nve_desktop_menu_linux_sni_core` (`org.kde.StatusNotifierItem`
-//!   D-Bus tray on a dedicated GLib `GMainLoop` when `gio-2.0` is available); menu bars & context
-//!   menus return honest `Unsupported` so `nve-ui` renders portable in-window menus.
+//!   and `com.canonical.dbusmenu` on a dedicated GLib `GMainLoop` when `gio-2.0` is available);
+//!   menu bars & context menus return honest `Unsupported` so `nve-ui` renders portable menus.
 
-use nve_abi::NveDirectEventSink;
+use nve_abi::{NveDirectEventSink, SurfaceId, SurfaceToken};
 use nve_host_services::ServiceError;
 
 use crate::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, MenuItemPatch, MenuItemSpec,
-    TrayIconSpec,
+    TrayAnchorRect, TrayIconPatch, TrayIconSpec,
 };
 
 #[cfg(any(target_os = "macos", target_os = "windows", all(target_os = "linux", nve_linux_gio)))]
-mod c_common {
-    use std::ffi::c_void;
-    use std::sync::Mutex;
-
-    use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-    use nve_host_services::ServiceError;
-
-    use crate::{emit_desktop_menu_tray_activated, TrayTrigger};
-
-    pub type SinkBox = Mutex<Option<NveDirectEventSink>>;
-
-    pub fn new_sink_box(sink: NveDirectEventSink) -> Box<SinkBox> {
-        Box::new(Mutex::new(sink.emit_fn.map(|_| sink)))
-    }
-
-    pub fn update_sink_box(slot: &SinkBox, sink: NveDirectEventSink) {
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = sink.emit_fn.map(|_| sink);
-    }
-
-    pub fn clear_sink_box(slot: &SinkBox) {
-        *slot.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    }
-
-    pub fn snapshot_sink(ctx: *mut c_void) -> Option<NveDirectEventSink> {
-        if ctx.is_null() {
-            return None;
-        }
-        // SAFETY: `ctx` points to heap-pinned `Box<SinkBox>` alive until after C core destroy.
-        let slot = unsafe { &*ctx.cast::<SinkBox>() };
-        *slot.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    pub fn status_to_result(rc: i32) -> Result<(), ServiceError> {
-        if rc == 0 {
-            return Ok(());
-        }
-        Err(match NveModStatus::from_i32(rc) {
-            NveModStatus::Unsupported => ServiceError::Unsupported,
-            NveModStatus::NotFound => ServiceError::NotFound,
-            NveModStatus::Cancelled => ServiceError::Cancelled,
-            NveModStatus::InvalidArg => ServiceError::InvalidArg(String::new()),
-            NveModStatus::PermissionDenied => ServiceError::PermissionDenied,
-            _ => ServiceError::InternalError(format!("desktop-menu core error {rc}")),
-        })
-    }
-
-    pub fn emit_tray(
-        ctx: *mut c_void,
-        target: SurfaceToken,
-        tray_id: u32,
-        trigger_raw: u8,
-        x: f32,
-        y: f32,
-    ) {
-        let Some(trigger) = TrayTrigger::from_u8(trigger_raw) else {
-            return;
-        };
-        if let Some(sink) = snapshot_sink(ctx) {
-            let _ = emit_desktop_menu_tray_activated(sink, target, tray_id, trigger, x, y);
-        }
-    }
-}
+#[path = "native_c_common.rs"]
+pub(crate) mod c_common;
 
 #[cfg(any(target_os = "macos", target_os = "windows"))]
 mod platform {
     use std::ffi::c_void;
 
-    use nve_abi::{NveDirectEventSink, SurfaceId, SurfaceToken};
+    use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken};
     use nve_host_services::ServiceError;
 
     use crate::{
-        emit_desktop_menu_context_menu_closed, emit_desktop_menu_menu_action, ContextMenuRequest,
-        DesktopMenuCapabilities, MenuEventSource, MenuItemPatch, MenuItemSpec, TrayIconSpec,
+        emit_desktop_menu_context_menu_closed, ContextMenuRequest, DesktopMenuCapabilities,
+        MenuItemPatch, MenuItemSpec, TrayAnchorRect, TrayIconPatch, TrayIconSpec,
     };
 
     use super::c_common::{
-        clear_sink_box, emit_tray, new_sink_box, snapshot_sink, status_to_result, update_sink_box,
-        SinkBox,
+        clear_sink_box, emit_availability, emit_menu, emit_tray, new_sink_box, pack_frames,
+        pack_items, pack_patch, pack_tray_patch, snapshot_sink, status_to_result, update_sink_box,
+        RawItem, RawPatch, RawTrayAnchorRect, RawTrayFrame, RawTrayPatch, SinkBox,
     };
 
     #[repr(C)]
-    struct RawItem {
-        id: u32,
-        parent_id: u32,
-        kind: u8,
-        role: u8,
-        enabled: u8,
-        checked: u8,
-        radio_group: u16,
-        label: *const u8,
-        label_len: usize,
-        accelerator: *const u8,
-        accelerator_len: usize,
-    }
-
-    #[repr(C)]
-    struct RawPatch {
-        item_id: u32,
-        has_label: u8,
-        has_enabled: u8,
-        has_checked: u8,
-        enabled: u8,
-        checked: u8,
-        label: *const u8,
-        label_len: usize,
+    #[derive(Default)]
+    struct RawCapabilities {
+        has_app_menu_bar: u8,
+        has_window_menu_bar: u8,
+        has_native_context_menu: u8,
+        has_system_tray: u8,
+        has_tray_title: u8,
+        has_tray_anchor_rect: u8,
+        has_tray_split_clicks: u8,
+        reserved: u8,
     }
 
     #[repr(C)]
     struct RawContextMenuReq {
         request_id: u64,
-        window_id: u64,
+        target_surface_id: u32,
         surface_id: u32,
         reload_gen: u32,
         x: f32,
@@ -140,13 +67,17 @@ mod platform {
     #[repr(C)]
     struct RawTraySpec {
         tray_id: u32,
+        title: *const u8,
+        title_len: usize,
         tooltip: *const u8,
         tooltip_len: usize,
-        icon_width: u32,
-        icon_height: u32,
-        icon_rgba: *const u8,
-        icon_rgba_len: usize,
+        accessible_label: *const u8,
+        accessible_label_len: usize,
+        frames: *const RawTrayFrame,
+        frame_count: usize,
         is_template: u8,
+        visible: u8,
+        menu_on_left_click: u8,
         menu_items: *const RawItem,
         menu_item_count: usize,
     }
@@ -154,15 +85,21 @@ mod platform {
     #[repr(C)]
     struct RawCallbacks {
         ctx: *mut c_void,
-        on_menu_action: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u8, u64, u32)>,
+        on_menu_action: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u8, u32, u32)>,
         on_context_menu_closed: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u64)>,
-        on_tray_activated: Option<unsafe extern "C" fn(*mut c_void, u32, u32, u32, u8, f32, f32)>,
+        on_tray_activated:
+            Option<unsafe extern "C" fn(*mut c_void, u32, u32, u32, u8, *const RawTrayAnchorRect)>,
+        on_tray_availability_changed: Option<unsafe extern "C" fn(*mut c_void, u8)>,
     }
 
     unsafe extern "C" {
         #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_host_create")]
         #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_host_create")]
         fn c_host_create(flag: u8, callbacks: RawCallbacks) -> *mut c_void;
+
+        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_host_set_callbacks")]
+        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_host_set_callbacks")]
+        fn c_host_set_callbacks(host: *mut c_void, callbacks: RawCallbacks);
 
         #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_host_destroy")]
         #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_host_destroy")]
@@ -176,7 +113,7 @@ mod platform {
         #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_set_window_menu")]
         fn c_set_window_menu(
             host: *mut c_void,
-            window_id: u64,
+            surface_id: u32,
             items: *const RawItem,
             count: usize,
         ) -> i32;
@@ -193,25 +130,31 @@ mod platform {
         #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_set_tray_icon")]
         fn c_set_tray_icon(host: *mut c_void, spec: *const RawTraySpec) -> i32;
 
+        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_update_tray_icon")]
+        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_update_tray_icon")]
+        fn c_update_tray_icon(host: *mut c_void, patch: *const RawTrayPatch) -> i32;
+
         #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_remove_tray_icon")]
         #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_remove_tray_icon")]
         fn c_remove_tray_icon(host: *mut c_void, tray_id: u32) -> i32;
 
+        #[cfg_attr(target_os = "macos", link_name = "nve_dm_apple_rs_get_tray_anchor_rect")]
+        #[cfg_attr(target_os = "windows", link_name = "nve_dm_win_rs_get_tray_anchor_rect")]
+        fn c_get_tray_anchor_rect(
+            host: *const c_void,
+            tray_id: u32,
+            out_rect: *mut RawTrayAnchorRect,
+        ) -> i32;
+
         #[cfg(target_os = "macos")]
-        fn nve_dm_apple_rs_capabilities(app: *mut u8, win: *mut u8, ctx: *mut u8, tray: *mut u8);
+        fn nve_dm_apple_rs_capabilities(out: *mut RawCapabilities);
 
         #[cfg(target_os = "windows")]
-        fn nve_dm_win_rs_capabilities(
-            host: *const c_void,
-            app: *mut u8,
-            win: *mut u8,
-            ctx: *mut u8,
-            tray: *mut u8,
-        );
+        fn nve_dm_win_rs_capabilities(host: *const c_void, out: *mut RawCapabilities);
         #[cfg(target_os = "windows")]
-        fn nve_dm_win_rs_bind_window_hwnd(host: *mut c_void, window_id: u64, hwnd: *mut c_void);
+        fn nve_dm_win_rs_bind_window_hwnd(host: *mut c_void, surface_id: u32, hwnd: *mut c_void);
         #[cfg(target_os = "windows")]
-        fn nve_dm_win_rs_unbind_window_hwnd(host: *mut c_void, window_id: u64);
+        fn nve_dm_win_rs_unbind_window_hwnd(host: *mut c_void, surface_id: u32);
     }
 
     unsafe extern "C" fn on_menu_action(
@@ -219,19 +162,14 @@ mod platform {
         surface_id: u32,
         reload_gen: u32,
         source_raw: u8,
-        window_id: u64,
+        target_surface_id: u32,
         item_id: u32,
     ) {
-        let Some(source) = MenuEventSource::from_u8(source_raw) else {
-            return;
+        let target = SurfaceToken {
+            surface_id: SurfaceId::from_raw_or_null(surface_id),
+            reload_gen,
         };
-        if let Some(sink) = snapshot_sink(ctx) {
-            let target = SurfaceToken {
-                surface_id: SurfaceId::from_raw_or_null(surface_id),
-                reload_gen,
-            };
-            let _ = emit_desktop_menu_menu_action(sink, target, source, window_id, item_id);
-        }
+        emit_menu(ctx, target, source_raw, target_surface_id, item_id);
     }
 
     unsafe extern "C" fn on_context_menu_closed(
@@ -255,33 +193,27 @@ mod platform {
         reload_gen: u32,
         tray_id: u32,
         trigger_raw: u8,
-        x: f32,
-        y: f32,
+        anchor: *const RawTrayAnchorRect,
     ) {
         let target = SurfaceToken {
             surface_id: SurfaceId::from_raw_or_null(surface_id),
             reload_gen,
         };
-        emit_tray(ctx, target, tray_id, trigger_raw, x, y);
+        emit_tray(ctx, target, tray_id, trigger_raw, anchor);
     }
 
-    fn pack_items(items: &[MenuItemSpec]) -> Vec<RawItem> {
-        items
-            .iter()
-            .map(|s| RawItem {
-                id: s.id,
-                parent_id: s.parent_id,
-                kind: s.kind as u8,
-                role: s.role as u8,
-                enabled: u8::from(s.enabled),
-                checked: u8::from(s.checked),
-                radio_group: s.radio_group,
-                label: s.label.as_ptr(),
-                label_len: s.label.len(),
-                accelerator: s.accelerator.as_ptr(),
-                accelerator_len: s.accelerator.len(),
-            })
-            .collect()
+    unsafe extern "C" fn on_tray_availability_changed(ctx: *mut c_void, available: u8) {
+        emit_availability(ctx, available);
+    }
+
+    fn make_callbacks(ctx: *mut c_void) -> RawCallbacks {
+        RawCallbacks {
+            ctx,
+            on_menu_action: Some(on_menu_action),
+            on_context_menu_closed: Some(on_context_menu_closed),
+            on_tray_activated: Some(on_tray_activated),
+            on_tray_availability_changed: Some(on_tray_availability_changed),
+        }
     }
 
     pub struct PlatformDesktopMenu {
@@ -315,50 +247,55 @@ mod platform {
         pub fn new(event_sink: NveDirectEventSink) -> Self {
             let sink_box = new_sink_box(event_sink);
             let ctx = (&*sink_box as *const SinkBox).cast::<c_void>().cast_mut();
-            let cbs = RawCallbacks {
-                ctx,
-                on_menu_action: Some(on_menu_action),
-                on_context_menu_closed: Some(on_context_menu_closed),
-                on_tray_activated: Some(on_tray_activated),
-            };
             // SAFETY: `ctx` points to heap-allocated `sink_box` kept alive until after `destroy`.
-            let core = unsafe { c_host_create(1, cbs) };
+            let core = unsafe { c_host_create(1, make_callbacks(ctx)) };
             Self { core, sink_box }
         }
 
         pub fn set_event_sink(&self, event_sink: NveDirectEventSink) {
             update_sink_box(&self.sink_box, event_sink);
+            if event_sink.emit_fn.is_some() && !self.core.is_null() {
+                let ctx = (&*self.sink_box as *const SinkBox)
+                    .cast::<c_void>()
+                    .cast_mut();
+                // SAFETY: Re-applies callbacks so the C core emits retained tray availability.
+                unsafe { c_host_set_callbacks(self.core, make_callbacks(ctx)) };
+            }
         }
 
         #[cfg(target_os = "windows")]
-        pub fn bind_window_hwnd(&self, window_id: u64, hwnd: *mut c_void) {
+        pub fn bind_window_hwnd(&self, surface_id: u32, hwnd: *mut c_void) {
             // SAFETY: `self.core` is live; C core validates same-thread ownership before subclassing.
-            unsafe { nve_dm_win_rs_bind_window_hwnd(self.core, window_id, hwnd) };
+            unsafe { nve_dm_win_rs_bind_window_hwnd(self.core, surface_id, hwnd) };
         }
 
         #[cfg(target_os = "windows")]
-        pub fn unbind_window_hwnd(&self, window_id: u64) {
+        pub fn unbind_window_hwnd(&self, surface_id: u32) {
             // SAFETY: `self.core` is live.
-            unsafe { nve_dm_win_rs_unbind_window_hwnd(self.core, window_id) };
+            unsafe { nve_dm_win_rs_unbind_window_hwnd(self.core, surface_id) };
         }
 
         pub fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
-            let (mut app, mut win, mut ctx, mut tray) = (0u8, 0u8, 0u8, 0u8);
+            let mut raw = RawCapabilities::default();
             #[cfg(target_os = "macos")]
-            // SAFETY: Out-pointers are valid stack bytes.
+            // SAFETY: Out-pointer is valid stack memory.
             unsafe {
-                nve_dm_apple_rs_capabilities(&mut app, &mut win, &mut ctx, &mut tray);
+                nve_dm_apple_rs_capabilities(&mut raw);
             }
             #[cfg(target_os = "windows")]
-            // SAFETY: `self.core` is live and out-pointers are valid stack bytes.
+            // SAFETY: `self.core` is live and out-pointer is valid stack memory.
             unsafe {
-                nve_dm_win_rs_capabilities(self.core, &mut app, &mut win, &mut ctx, &mut tray);
+                nve_dm_win_rs_capabilities(self.core, &mut raw);
             }
             Ok(DesktopMenuCapabilities {
-                has_app_menu_bar: app != 0,
-                has_window_menu_bar: win != 0,
-                has_native_context_menu: ctx != 0,
-                has_system_tray: tray != 0,
+                has_app_menu_bar: raw.has_app_menu_bar != 0,
+                has_window_menu_bar: raw.has_window_menu_bar != 0,
+                has_native_context_menu: raw.has_native_context_menu != 0,
+                has_system_tray: raw.has_system_tray != 0,
+                has_tray_title: raw.has_tray_title != 0,
+                has_tray_anchor_rect: raw.has_tray_anchor_rect != 0,
+                has_tray_split_clicks: raw.has_tray_split_clicks != 0,
+                reserved: 0,
             })
         }
 
@@ -370,42 +307,34 @@ mod platform {
 
         pub fn set_window_menu(
             &self,
-            window_id: u64,
+            surface_id: u32,
             items: Vec<MenuItemSpec>,
         ) -> Result<(), ServiceError> {
             let packed = pack_items(&items);
             // SAFETY: `packed` borrows `items` for the duration of the call.
             status_to_result(unsafe {
-                c_set_window_menu(self.core, window_id, packed.as_ptr(), packed.len())
+                c_set_window_menu(self.core, surface_id, packed.as_ptr(), packed.len())
             })
         }
 
         pub fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
-            let (has_label, label, label_len) = match patch.label.as_deref() {
-                Some(s) => (1u8, s.as_ptr(), s.len()),
-                None => (0u8, core::ptr::null(), 0usize),
-            };
-            let raw = RawPatch {
-                item_id: patch.item_id,
-                has_label,
-                has_enabled: u8::from(patch.enabled.is_some()),
-                has_checked: u8::from(patch.checked.is_some()),
-                enabled: u8::from(patch.enabled.unwrap_or(false)),
-                checked: u8::from(patch.checked.unwrap_or(false)),
-                label,
-                label_len,
-            };
+            let raw = pack_patch(&patch);
             // SAFETY: `raw` borrows `patch` for the duration of the call.
             status_to_result(unsafe { c_update_item(self.core, &raw) })
         }
 
-        pub fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
+        pub fn show_context_menu(
+            &self,
+            surface: SurfaceToken,
+            req: ContextMenuRequest,
+        ) -> Result<(), ServiceError> {
             let packed = pack_items(&req.items);
+            let canon = surface.canonicalize();
             let raw = RawContextMenuReq {
                 request_id: req.request_id,
-                window_id: req.window_id,
-                surface_id: 0,
-                reload_gen: 0,
+                target_surface_id: req.surface_id,
+                surface_id: canon.surface_id.raw(),
+                reload_gen: canon.reload_gen,
                 x: req.x,
                 y: req.y,
                 items: packed.as_ptr(),
@@ -416,26 +345,51 @@ mod platform {
         }
 
         pub fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
-            let packed = pack_items(&spec.menu_items);
+            let packed_items = pack_items(&spec.menu_items);
+            let packed_frames = pack_frames(&spec.icon_frames);
             let raw = RawTraySpec {
                 tray_id: spec.tray_id,
+                title: spec.title.as_ptr(),
+                title_len: spec.title.len(),
                 tooltip: spec.tooltip.as_ptr(),
                 tooltip_len: spec.tooltip.len(),
-                icon_width: spec.icon_width,
-                icon_height: spec.icon_height,
-                icon_rgba: spec.icon_rgba.as_ptr(),
-                icon_rgba_len: spec.icon_rgba.len(),
+                accessible_label: spec.accessible_label.as_ptr(),
+                accessible_label_len: spec.accessible_label.len(),
+                frames: packed_frames.as_ptr(),
+                frame_count: packed_frames.len(),
                 is_template: u8::from(spec.is_template),
-                menu_items: packed.as_ptr(),
-                menu_item_count: packed.len(),
+                visible: u8::from(spec.visible),
+                menu_on_left_click: u8::from(spec.menu_on_left_click),
+                menu_items: packed_items.as_ptr(),
+                menu_item_count: packed_items.len(),
             };
-            // SAFETY: `raw` borrows `spec` and `packed` for the duration of the call.
+            // SAFETY: `raw` borrows `spec`, `packed_frames`, and `packed_items` for the call.
             status_to_result(unsafe { c_set_tray_icon(self.core, &raw) })
+        }
+
+        pub fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError> {
+            let raw = pack_tray_patch(&patch);
+            // SAFETY: `raw` borrows `patch` for the duration of the call.
+            status_to_result(unsafe { c_update_tray_icon(self.core, &raw) })
         }
 
         pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
             // SAFETY: `self.core` is live.
             status_to_result(unsafe { c_remove_tray_icon(self.core, tray_id) })
+        }
+
+        pub fn get_tray_anchor_rect(
+            &self,
+            tray_id: u32,
+        ) -> Result<Option<TrayAnchorRect>, ServiceError> {
+            let mut raw = RawTrayAnchorRect::default();
+            // SAFETY: `self.core` is live and `raw` is stack-allocated.
+            let rc = unsafe { c_get_tray_anchor_rect(self.core, tray_id, &mut raw) };
+            if rc == NveModStatus::OkNone.as_i32() {
+                return Ok(None);
+            }
+            status_to_result(rc)?;
+            Ok(Some(raw.into_public()))
         }
     }
 }
@@ -473,21 +427,21 @@ impl NativeDesktopMenu {
     }
 
     /// Replaces the [`NveDirectEventSink`] receiving `menu_action`, `context_menu_closed`,
-    /// and `tray_activated` push events.
+    /// `tray_activated`, and retained `tray_availability_changed` push events.
     pub fn set_event_sink(&self, event_sink: NveDirectEventSink) {
         self.inner.set_event_sink(event_sink);
     }
 
-    /// Binds a Win32 `HWND` to `window_id` so `set_window_menu` attaches its `HMENU` to that window.
+    /// Binds a Win32 `HWND` to `surface_id` so `set_window_menu` attaches its `HMENU` to that window.
     #[cfg(target_os = "windows")]
-    pub fn bind_window_hwnd(&self, window_id: u64, hwnd: *mut core::ffi::c_void) {
-        self.inner.bind_window_hwnd(window_id, hwnd);
+    pub fn bind_window_hwnd(&self, surface_id: u32, hwnd: *mut core::ffi::c_void) {
+        self.inner.bind_window_hwnd(surface_id, hwnd);
     }
 
-    /// Detaches any bound Win32 `HWND` for `window_id`, removing any attached `HMENU` first.
+    /// Detaches any bound Win32 `HWND` for `surface_id`, removing any attached `HMENU` first.
     #[cfg(target_os = "windows")]
-    pub fn unbind_window_hwnd(&self, window_id: u64) {
-        self.inner.unbind_window_hwnd(window_id);
+    pub fn unbind_window_hwnd(&self, surface_id: u32) {
+        self.inner.unbind_window_hwnd(surface_id);
     }
 }
 
@@ -500,8 +454,12 @@ impl DesktopMenuBackend for NativeDesktopMenu {
         self.inner.set_app_menu(items)
     }
 
-    fn set_window_menu(&self, window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
-        self.inner.set_window_menu(window_id, items)
+    fn set_window_menu(
+        &self,
+        surface_id: u32,
+        items: Vec<MenuItemSpec>,
+    ) -> Result<(), ServiceError> {
+        self.inner.set_window_menu(surface_id, items)
     }
 
     fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
@@ -509,14 +467,36 @@ impl DesktopMenuBackend for NativeDesktopMenu {
     }
 
     fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
-        self.inner.show_context_menu(req)
+        let token = SurfaceToken::new(SurfaceId::from_raw_or_null(req.surface_id), 0);
+        self.inner.show_context_menu(token, req)
+    }
+
+    fn show_context_menu_for_surface(
+        &self,
+        surface: SurfaceToken,
+        req: ContextMenuRequest,
+    ) -> Result<(), ServiceError> {
+        let effective = if surface.is_null() && req.surface_id != 0 {
+            SurfaceToken::new(SurfaceId::from_raw_or_null(req.surface_id), 0)
+        } else {
+            surface
+        };
+        self.inner.show_context_menu(effective, req)
     }
 
     fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
         self.inner.set_tray_icon(spec)
     }
 
+    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), ServiceError> {
+        self.inner.update_tray_icon(patch)
+    }
+
     fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
         self.inner.remove_tray_icon(tray_id)
+    }
+
+    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
+        self.inner.get_tray_anchor_rect(tray_id)
     }
 }

@@ -117,6 +117,13 @@ std::vector<uint8_t> enc_tray(const TrayIconSpec& spec) {
   return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
 }
 
+std::vector<uint8_t> enc_tray_patch(const TrayIconPatch& patch) {
+  nve::host::WireWriter w;
+  patch.encode_wire(w);
+  NVE_CHECK(w.ok());
+  return std::vector<uint8_t>(w.bytes().begin(), w.bytes().end());
+}
+
 }  // namespace
 
 void nve_test_win_desktop_menu() {
@@ -137,13 +144,27 @@ void nve_test_win_desktop_menu() {
   const NveSurfaceToken surface = app->env.surface;
   menu_host.set_target_surface(surface);
 
-  // 1. Capabilities: Win32 exposes per-window menu bar, context menu, and system tray (no global app bar).
+  // 1. Capabilities: Win32 exposes per-window menu bar, context menu, system tray, anchor rect & split clicks.
   NveHybridDesktopMenuCapabilities caps{};
   NVE_CHECK(ops->capabilities(ops->host_ctx, surface, &caps) == NVE_MOD_OK);
   NVE_CHECK(!caps.has_app_menu_bar);
   NVE_CHECK(caps.has_window_menu_bar);
   NVE_CHECK(caps.has_native_context_menu);
   NVE_CHECK(caps.has_system_tray);
+  NVE_CHECK(!caps.has_tray_title);
+  NVE_CHECK(caps.has_tray_anchor_rect);
+  NVE_CHECK(caps.has_tray_split_clicks);
+
+  // Drain initial retained tray_availability_changed(true) emitted on host creation.
+  (void)win_host.pump();
+  NVE_CHECK(app->events.size() == 1u);
+  NVE_CHECK(app->events[0].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_AVAILABILITY_CHANGED);
+  {
+    nve::host::WireReader r(app->events[0].payload);
+    NVE_CHECK(r.read_bool() == true);
+    NVE_CHECK(r.require_end());
+  }
+  app->events.clear();
 
   // 2. setAppMenu honestly returns Unsupported; setWindowMenu builds model + Win32 ACCEL table
   //    (including 32-bit item_id > 0xFFFF mapped to dense 16-bit Win32 command IDs!).
@@ -223,7 +244,7 @@ void nve_test_win_desktop_menu() {
   //    and on _WIN32 verifies unbound HWND guard -> bound hidden overlapped HWND lifecycle (R2-P1-2, R2-P0-2).
   ContextMenuRequest ctx{};
   ctx.requestId = 77u;
-  ctx.windowId = 31u;
+  ctx.surfaceId = 31u;
   ctx.x = 120.0f;
   ctx.y = 80.0f;
   ctx.items = {MenuItemSpec{50u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Inspect", "", true, false, 0u}};
@@ -231,10 +252,15 @@ void nve_test_win_desktop_menu() {
 
   TrayIconSpec tray{};
   tray.trayId = 5u;
+  tray.title = "";
   tray.tooltip = "NVE Win32 Tray";
-  tray.iconWidth = 16u;
-  tray.iconHeight = 16u;
-  tray.iconRgba.assign(16u * 16u * 4u, 0xCCu);
+  tray.accessibleLabel = "NVE Win32 Tray";
+  tray.iconFrames = {
+      TrayIconFrame{16u, 16u, 100u, std::vector<uint8_t>(16u * 16u * 4u, 0xCCu)},
+      TrayIconFrame{32u, 32u, 200u, std::vector<uint8_t>(32u * 32u * 4u, 0xEEu)},
+  };
+  tray.visible = true;
+  tray.menuOnLeftClick = false;
   tray.menuItems = {
       MenuItemSpec{11u, 0u, MenuItemKind::Checkbox, PredefinedMenuRole::None, "Tray Toggle", "", true, false, 0u},
   };
@@ -282,16 +308,25 @@ void nve_test_win_desktop_menu() {
 
   // 6. Tray icon lifecycle + colliding item_id isolation (window command must NOT toggle tray checkbox!).
   const int32_t tray_rc = ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size());
+  TrayAnchorRect sample_anchor{40.0f, 12.0f, 24.0f, 24.0f, 1.5f, 1u, BarEdge::Bottom, true, 0u, 0u};
+  TrayIconPatch tray_patch{5u, std::nullopt, std::string("Updated Tip"), false};
+  const auto tray_patch_wire = enc_tray_patch(tray_patch);
 #ifdef _WIN32
   // In interactive desktop sessions Shell_NotifyIconW succeeds; in headless Session 0 it returns Unsupported.
   if (tray_rc == NVE_MOD_OK) {
     NVE_CHECK(menu_host.tray_count() == 1u);
+    NVE_CHECK(menu_host.tray_visible(5u));
+    NVE_CHECK(ops->update_tray_icon(ops->host_ctx, surface, tray_patch_wire.data(), tray_patch_wire.size()) == NVE_MOD_OK);
+    NVE_CHECK(!menu_host.tray_visible(5u));
+    NVE_CHECK(menu_host.tray_tooltip(5u) == "Updated Tip");
+    NveHybridTrayAnchorRect hidden_rect{};
+    NVE_CHECK(ops->get_tray_anchor_rect(ops->host_ctx, surface, 5u, &hidden_rect) == NVE_MOD_OK_NONE);
     const bool before11 = menu_host.find_window_item(31u, 11u)->checked;
     NVE_CHECK(menu_host.dispatch_command(31u, 11u, MenuEventSource::WindowMenuBar));
     NVE_CHECK(menu_host.find_window_item(31u, 11u)->checked == !before11);
     NVE_CHECK(!menu_host.find_tray_item(5u, 11u)->checked);
     NVE_CHECK(!menu_host.dispatch_command(31u, 99999u, MenuEventSource::WindowMenuBar));
-    NVE_CHECK(menu_host.dispatch_tray_event(5u, TrayTrigger::DoubleClick, 40.0f, 12.0f));
+    NVE_CHECK(menu_host.dispatch_tray_event(5u, TrayTrigger::DoubleClick, sample_anchor));
     (void)win_host.pump();
     NVE_CHECK(app->events.back().event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
     NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_OK);
@@ -302,13 +337,19 @@ void nve_test_win_desktop_menu() {
 #else
   NVE_CHECK(tray_rc == NVE_MOD_OK);
   NVE_CHECK(menu_host.tray_count() == 1u);
+  NVE_CHECK(menu_host.tray_visible(5u));
+  NVE_CHECK(ops->update_tray_icon(ops->host_ctx, surface, tray_patch_wire.data(), tray_patch_wire.size()) == NVE_MOD_OK);
+  NVE_CHECK(!menu_host.tray_visible(5u));
+  NVE_CHECK(menu_host.tray_tooltip(5u) == "Updated Tip");
+  NveHybridTrayAnchorRect portable_rect{};
+  NVE_CHECK(ops->get_tray_anchor_rect(ops->host_ctx, surface, 5u, &portable_rect) == NVE_MOD_OK_NONE);
   // Window command for colliding item 11 toggles window 31 (true -> false) WITHOUT toggling tray 5 (stays false).
   NVE_CHECK(menu_host.dispatch_command(31u, 11u, MenuEventSource::WindowMenuBar));
   NVE_CHECK(!menu_host.find_window_item(31u, 11u)->checked);
   NVE_CHECK(!menu_host.find_tray_item(5u, 11u)->checked);
   // Unknown window command returns false without emitting.
   NVE_CHECK(!menu_host.dispatch_command(31u, 99999u, MenuEventSource::WindowMenuBar));
-  NVE_CHECK(menu_host.dispatch_tray_event(5u, TrayTrigger::DoubleClick, 40.0f, 12.0f));
+  NVE_CHECK(menu_host.dispatch_tray_event(5u, TrayTrigger::DoubleClick, sample_anchor));
   (void)win_host.pump();
   NVE_CHECK(app->events.size() == 6u && app->events[5].event_id == NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED);
   NVE_CHECK(ops->remove_tray_icon(ops->host_ctx, surface, 5u) == NVE_MOD_OK);

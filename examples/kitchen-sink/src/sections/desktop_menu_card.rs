@@ -6,7 +6,8 @@
 use nve_abi::{FlexAlign, FlexJustify};
 use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
 use nve_desktop_menu::{
-    ContextMenuRequest, DirectDesktopMenuClient, MenuBuilder, PredefinedMenuRole, TrayIconSpec,
+    ContextMenuRequest, DirectDesktopMenuClient, MenuBuilder, PredefinedMenuRole, TrayIconFrame,
+    TrayIconSpec,
 };
 use nve_dioxus::prelude::*;
 use nve_ui::{
@@ -220,7 +221,7 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                                 && client
                                     .show_context_menu(ContextMenuRequest {
                                         request_id: req_id,
-                                        window_id: 1,
+                                        surface_id: 1,
                                         x: 160.0,
                                         y: 120.0,
                                         items: MenuBuilder::new()
@@ -272,11 +273,18 @@ pub fn DesktopMenuDemoCard(handle: AppHandle) -> Element {
                                 } else if client
                                     .set_tray_icon(TrayIconSpec {
                                         tray_id: KS_TRAY_ID,
+                                        title: String::new(),
                                         tooltip: "NVE Kitchen Sink".to_owned(),
-                                        icon_width: 16,
-                                        icon_height: 16,
-                                        icon_rgba: build_demo_tray_rgba(),
+                                        accessible_label: "NVE Kitchen Sink".to_owned(),
+                                        icon_frames: vec![TrayIconFrame {
+                                            width: 16,
+                                            height: 16,
+                                            scale_x100: 100,
+                                            rgba: build_demo_tray_rgba(),
+                                        }],
                                         is_template: false,
+                                        visible: true,
+                                        menu_on_left_click: false,
                                         menu_items: MenuBuilder::new()
                                             .action(KS_MENU_INCREMENT, "Increment Counter", "")
                                             .action(KS_MENU_RESET, "Reset Counter", "")

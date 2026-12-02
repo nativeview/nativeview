@@ -3,19 +3,23 @@
 #include <algorithm>
 #include <cmath>
 #include <mutex>
+#include <optional>
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include <QActionGroup>
+#include <QCoreApplication>
 #include <QCursor>
+#include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
 #include <QKeySequence>
 #include <QMenu>
 #include <QPixmap>
 #include <QPointer>
+#include <QScreen>
 #include <QSystemTrayIcon>
 
 #include <nve/desktop_menu/desktop_menu_common.hpp>
@@ -24,6 +28,7 @@
 namespace nve::desktop_menu {
 namespace {
 
+using nve::hybrid::BarEdge;
 using nve::hybrid::ContextMenuRequest;
 using nve::hybrid::DesktopMenuCapabilities;
 using nve::hybrid::MenuEventSource;
@@ -31,6 +36,9 @@ using nve::hybrid::MenuItemKind;
 using nve::hybrid::MenuItemPatch;
 using nve::hybrid::MenuItemSpec;
 using nve::hybrid::PredefinedMenuRole;
+using nve::hybrid::TrayAnchorRect;
+using nve::hybrid::TrayIconFrame;
+using nve::hybrid::TrayIconPatch;
 using nve::hybrid::TrayIconSpec;
 using nve::hybrid::TrayTrigger;
 
@@ -52,11 +60,49 @@ QAction::MenuRole qt_menu_role(PredefinedMenuRole role) {
   }
 }
 
-QIcon qt_icon_from_rgba(uint32_t w, uint32_t h, const std::vector<uint8_t>& rgba) {
-  if (rgba.empty() || w == 0u || h == 0u) return QIcon();
-  QImage img(rgba.data(), static_cast<int>(w), static_cast<int>(h), static_cast<qsizetype>(w * 4u),
-             QImage::Format_RGBA8888);
-  return QIcon(QPixmap::fromImage(img.copy()));
+QIcon qt_icon_from_frames(const std::vector<TrayIconFrame>& frames, bool is_template) {
+  QIcon icon;
+  for (const auto& f : frames) {
+    if (f.rgba.empty() || f.width == 0u || f.height == 0u) continue;
+    QImage img(f.rgba.data(), static_cast<int>(f.width), static_cast<int>(f.height),
+               static_cast<qsizetype>(f.width * 4u), QImage::Format_RGBA8888);
+    QPixmap pm = QPixmap::fromImage(img.copy());
+    if (f.scaleX100 > 0u) {
+      pm.setDevicePixelRatio(static_cast<qreal>(f.scaleX100) / 100.0);
+    }
+    icon.addPixmap(pm);
+  }
+  icon.setIsMask(is_template);
+  return icon;
+}
+
+TrayAnchorRect qt_tray_anchor(const QSystemTrayIcon* tray, bool allow_cursor_fallback) {
+  TrayAnchorRect out{};
+  out.scaleFactor = 1.0f;
+  out.barEdge = BarEdge::Top;
+  const QRect g = tray ? tray->geometry() : QRect();
+  QPoint sample = g.isEmpty() ? QCursor::pos() : g.center();
+  QScreen* screen = QGuiApplication::screenAt(sample);
+  if (screen == nullptr) screen = QGuiApplication::primaryScreen();
+  if (screen != nullptr) {
+    out.scaleFactor = static_cast<float>(screen->devicePixelRatio());
+    const QRect sg = screen->geometry();
+    if (sample.y() > sg.y() + sg.height() / 2) out.barEdge = BarEdge::Bottom;
+  }
+  if (!g.isEmpty()) {
+    out.x = static_cast<float>(g.x());
+    out.y = static_cast<float>(g.y());
+    out.width = static_cast<float>(g.width());
+    out.height = static_cast<float>(g.height());
+    out.isExact = true;
+  } else if (allow_cursor_fallback) {
+    out.x = static_cast<float>(sample.x());
+    out.y = static_cast<float>(sample.y());
+    out.width = 1.0f;
+    out.height = 1.0f;
+    out.isExact = false;
+  }
+  return out;
 }
 
 }  // namespace
@@ -78,11 +124,15 @@ struct QtDesktopMenuHost::Impl {
     std::unordered_map<uint32_t, QPointer<QAction>> actions;
     std::vector<QPointer<QActionGroup>> radio_groups;
   };
-  std::unordered_map<uint64_t, WindowMenuEntry> windows;
+  std::unordered_map<uint32_t, WindowMenuEntry> windows;
 
   struct TrayEntry {
     QPointer<QSystemTrayIcon> tray;
     QPointer<QMenu> menu;
+    bool visible = true;
+    bool menu_on_left_click = false;
+    std::string title;
+    std::string tooltip;
     std::unordered_map<uint32_t, QPointer<QAction>> actions;
     std::vector<QPointer<QActionGroup>> radio_groups;
   };
@@ -105,7 +155,7 @@ struct QtDesktopMenuHost::Impl {
 
   template <typename RootContainer>
   void populate_menu_on_main(RootContainer* root, const std::vector<MenuItemSpec>& items,
-                             MenuEventSource source, uint64_t window_id,
+                             MenuEventSource source, uint32_t surface_id,
                              std::unordered_map<uint32_t, QPointer<QAction>>& out_actions,
                              std::vector<QPointer<QActionGroup>>& out_radio_groups,
                              NveSurfaceToken surface_override = NveSurfaceToken{0u, 0u}) {
@@ -180,8 +230,8 @@ struct QtDesktopMenuHost::Impl {
       const uint32_t id = spec.id;
       // Captures only shared `SinkGuard` — never raw `Impl*` or raw `NveDirectEventSink`.
       QObject::connect(act, &QAction::triggered, act,
-                       [guard, source, window_id, id, surface_override](bool) {
-                         (void)guard->emit_menu_action(source, window_id, id, surface_override);
+                       [guard, source, surface_id, id, surface_override](bool) {
+                         (void)guard->emit_menu_action(source, surface_id, id, surface_override);
                        });
       out_actions.emplace(spec.id, QPointer<QAction>(act));
     }
@@ -308,23 +358,28 @@ void QtDesktopMenuHost::shutdown() noexcept {
 }
 
 void QtDesktopMenuHost::set_event_sink(NveDirectEventSink sink) noexcept {
-  if (impl_) impl_->sink_guard->set_sink(sink);
+  if (!impl_) return;
+  impl_->sink_guard->set_sink(sink);
+  if (sink.emit_fn != nullptr && QCoreApplication::instance() != nullptr &&
+      nve::os_modules::is_on_qt_main_thread(*impl_->dispatch_gate)) {
+    (void)impl_->sink_guard->emit_tray_availability_changed(QSystemTrayIcon::isSystemTrayAvailable());
+  }
 }
 
 void QtDesktopMenuHost::set_target_surface(NveSurfaceToken token) noexcept {
   if (impl_) impl_->sink_guard->set_target_surface(token);
 }
 
-void QtDesktopMenuHost::attach_window(uint64_t window_id, QWidget* window, QMenuBar* menu_bar) {
+void QtDesktopMenuHost::attach_window(uint32_t surface_id, QWidget* window, QMenuBar* menu_bar) {
   nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [&] {
     std::lock_guard<std::mutex> lock(impl_->mu);
-    auto& entry = impl_->windows[window_id];
+    auto& entry = impl_->windows[surface_id];
     entry.widget = window;
     entry.external_bar = menu_bar;
   });
 }
 
-void QtDesktopMenuHost::detach_window(uint64_t window_id) {
+void QtDesktopMenuHost::detach_window(uint32_t surface_id) {
   try {
     nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [&] {
       QPointer<QMenuBar> ext_bar;
@@ -332,7 +387,7 @@ void QtDesktopMenuHost::detach_window(uint64_t window_id) {
       std::vector<QPointer<QActionGroup>> groups;
       {
         std::lock_guard<std::mutex> lock(impl_->mu);
-        auto it = impl_->windows.find(window_id);
+        auto it = impl_->windows.find(surface_id);
         if (it == impl_->windows.end()) return;
         ext_bar = it->second.external_bar;
         own_bar = it->second.owned_bar;
@@ -349,6 +404,7 @@ void QtDesktopMenuHost::detach_window(uint64_t window_id) {
 
 DesktopMenuCapabilities QtDesktopMenuHost::capabilities(NveSurfaceToken) {
   return nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [] {
+    const bool has_tray = QSystemTrayIcon::isSystemTrayAvailable();
     return DesktopMenuCapabilities{
 #ifdef Q_OS_MACOS
         .hasAppMenuBar = true,
@@ -357,7 +413,11 @@ DesktopMenuCapabilities QtDesktopMenuHost::capabilities(NveSurfaceToken) {
 #endif
         .hasWindowMenuBar = true,
         .hasNativeContextMenu = true,
-        .hasSystemTray = QSystemTrayIcon::isSystemTrayAvailable(),
+        .hasSystemTray = has_tray,
+        .hasTrayTitle = false,
+        .hasTrayAnchorRect = has_tray,
+        .hasTraySplitClicks = has_tray,
+        .reserved = 0u,
     };
   });
 }
@@ -379,12 +439,12 @@ void QtDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuItemSp
 #endif
 }
 
-void QtDesktopMenuHost::setWindowMenu(NveSurfaceToken, uint64_t windowId,
+void QtDesktopMenuHost::setWindowMenu(NveSurfaceToken, uint32_t surfaceId,
                                       const std::vector<MenuItemSpec>& items) {
   validate_menu_items(items);
   nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [&] {
     std::lock_guard<std::mutex> lock(impl_->mu);
-    auto& entry = impl_->windows[windowId];
+    auto& entry = impl_->windows[surfaceId];
     QMenuBar* bar = entry.external_bar.data();
     if (bar == nullptr) {
       if (entry.owned_bar.isNull()) {
@@ -392,8 +452,8 @@ void QtDesktopMenuHost::setWindowMenu(NveSurfaceToken, uint64_t windowId,
       }
       bar = entry.owned_bar.data();
     }
-    impl_->populate_menu_on_main(bar, items, MenuEventSource::WindowMenuBar, windowId, entry.actions,
-                                 entry.radio_groups);
+    impl_->populate_menu_on_main(bar, items, MenuEventSource::WindowMenuBar, surfaceId,
+                                 entry.actions, entry.radio_groups);
   });
 }
 
@@ -421,7 +481,7 @@ void QtDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextMe
     QWidget* parent = nullptr;
     {
       std::lock_guard<std::mutex> lock(impl_->mu);
-      if (auto it = impl_->windows.find(req.windowId); it != impl_->windows.end()) {
+      if (auto it = impl_->windows.find(req.surfaceId); it != impl_->windows.end()) {
         parent = it->second.widget.data();
       }
     }
@@ -430,7 +490,7 @@ void QtDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextMe
     menu->setAttribute(Qt::WA_DeleteOnClose, true);
     std::unordered_map<uint32_t, QPointer<QAction>> unused_actions;
     std::vector<QPointer<QActionGroup>> unused_groups;
-    impl_->populate_menu_on_main(menu, req.items, MenuEventSource::ContextMenu, req.windowId,
+    impl_->populate_menu_on_main(menu, req.items, MenuEventSource::ContextMenu, req.surfaceId,
                                  unused_actions, unused_groups, surface);
 
     auto guard = impl_->sink_guard;
@@ -461,30 +521,50 @@ void QtDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
     }
     std::lock_guard<std::mutex> lock(impl_->mu);
     auto& entry = impl_->trays[spec.trayId];
-    if (entry.tray.isNull()) {
+    const bool created = entry.tray.isNull();
+    if (created) {
       entry.tray = new QSystemTrayIcon();
       auto guard = impl_->sink_guard;
       const uint32_t tid = spec.trayId;
+      QPointer<QSystemTrayIcon> weak_tray = entry.tray;
       QObject::connect(
           entry.tray.data(),
           &QSystemTrayIcon::activated,
           entry.tray.data(),
-          [guard, tid](QSystemTrayIcon::ActivationReason reason) {
+          [this, guard, tid, weak_tray](QSystemTrayIcon::ActivationReason reason) {
+            QPointer<QMenu> popup_menu;
+            bool menu_on_left = false;
+            {
+              std::lock_guard<std::mutex> lk(impl_->mu);
+              if (auto it = impl_->trays.find(tid); it != impl_->trays.end()) {
+                popup_menu = it->second.menu;
+                menu_on_left = it->second.menu_on_left_click;
+              }
+            }
+            if (!menu_on_left && reason == QSystemTrayIcon::Context && !popup_menu.isNull() &&
+                !popup_menu->isEmpty()) {
+              popup_menu->popup(QCursor::pos());
+              return;
+            }
             TrayTrigger trigger = TrayTrigger::LeftClick;
             if (reason == QSystemTrayIcon::DoubleClick) trigger = TrayTrigger::DoubleClick;
             else if (reason == QSystemTrayIcon::Context) trigger = TrayTrigger::RightClick;
-            const QPoint pos = QCursor::pos();
-            (void)guard->emit_tray_activated(tid, trigger, static_cast<float>(pos.x()),
-                                             static_cast<float>(pos.y()));
+            else if (reason == QSystemTrayIcon::MiddleClick) trigger = TrayTrigger::MiddleClick;
+            const TrayAnchorRect anchor = qt_tray_anchor(weak_tray.data(), /*allow_cursor_fallback=*/true);
+            (void)guard->emit_tray_activated(tid, trigger, anchor);
           });
     }
-    entry.tray->setToolTip(qstr(spec.tooltip));
-    entry.tray->setIcon(qt_icon_from_rgba(spec.iconWidth, spec.iconHeight, spec.iconRgba));
+    entry.title = spec.title;
+    entry.tooltip = spec.tooltip;
+    entry.visible = spec.visible;
+    entry.menu_on_left_click = spec.menuOnLeftClick;
+    entry.tray->setToolTip(qstr(spec.tooltip.empty() ? spec.accessibleLabel : spec.tooltip));
+    entry.tray->setIcon(qt_icon_from_frames(spec.iconFrames, spec.isTemplate));
     if (!spec.menuItems.empty()) {
       if (entry.menu.isNull()) entry.menu = new QMenu();
       impl_->populate_menu_on_main(entry.menu.data(), spec.menuItems, MenuEventSource::TrayMenu, 0u,
                                    entry.actions, entry.radio_groups);
-      entry.tray->setContextMenu(entry.menu.data());
+      entry.tray->setContextMenu(spec.menuOnLeftClick ? entry.menu.data() : nullptr);
     } else {
       Impl::clear_radio_groups_on_main(entry.radio_groups);
       entry.tray->setContextMenu(nullptr);
@@ -494,7 +574,28 @@ void QtDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
       }
       entry.actions.clear();
     }
-    entry.tray->show();
+    entry.tray->setVisible(spec.visible);
+  });
+}
+
+void QtDesktopMenuHost::updateTrayIcon(NveSurfaceToken, const TrayIconPatch& patch) {
+  validate_tray_icon_patch(patch);
+  nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [&] {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    const auto it = impl_->trays.find(patch.trayId);
+    if (it == impl_->trays.end()) {
+      throw nve::host::DirectError(NVE_MOD_NOT_FOUND, "tray_id not found");
+    }
+    auto& entry = it->second;
+    if (patch.title.has_value()) entry.title = *patch.title;
+    if (patch.tooltip.has_value()) {
+      entry.tooltip = *patch.tooltip;
+      if (!entry.tray.isNull()) entry.tray->setToolTip(qstr(*patch.tooltip));
+    }
+    if (patch.visible.has_value()) {
+      entry.visible = *patch.visible;
+      if (!entry.tray.isNull()) entry.tray->setVisible(entry.visible);
+    }
   });
 }
 
@@ -527,14 +628,30 @@ void QtDesktopMenuHost::removeTrayIcon(NveSurfaceToken, uint32_t trayId) {
   });
 }
 
+std::optional<TrayAnchorRect> QtDesktopMenuHost::getTrayAnchorRect(NveSurfaceToken,
+                                                                   uint32_t trayId) {
+  validate_tray_id(trayId);
+  return nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [&]() -> std::optional<TrayAnchorRect> {
+    std::lock_guard<std::mutex> lock(impl_->mu);
+    const auto it = impl_->trays.find(trayId);
+    if (it == impl_->trays.end()) {
+      throw nve::host::DirectError(NVE_MOD_NOT_FOUND, "tray_id not found");
+    }
+    if (!it->second.visible || it->second.tray.isNull()) return std::nullopt;
+    const QRect g = it->second.tray->geometry();
+    if (g.isEmpty()) return std::nullopt;
+    return qt_tray_anchor(it->second.tray.data(), /*allow_cursor_fallback=*/false);
+  });
+}
+
 QMenuBar* QtDesktopMenuHost::app_menu_bar() const noexcept {
   std::lock_guard<std::mutex> lock(impl_->mu);
   return impl_->owned_app_bar.data();
 }
 
-QMenuBar* QtDesktopMenuHost::window_menu_bar(uint64_t window_id) const noexcept {
+QMenuBar* QtDesktopMenuHost::window_menu_bar(uint32_t surface_id) const noexcept {
   std::lock_guard<std::mutex> lock(impl_->mu);
-  const auto it = impl_->windows.find(window_id);
+  const auto it = impl_->windows.find(surface_id);
   if (it == impl_->windows.end()) return nullptr;
   return !it->second.external_bar.isNull() ? it->second.external_bar.data() : it->second.owned_bar.data();
 }

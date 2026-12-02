@@ -20,7 +20,7 @@ struct ActionRecord {
   NveSurfaceToken surface_override{0u, 0u};
   BuiltGtkMenu* owner_menu = nullptr;
   nve::hybrid::MenuEventSource source = nve::hybrid::MenuEventSource::AppMenuBar;
-  uint64_t window_id = 0u;
+  uint32_t surface_id = 0u;
   uint32_t item_id = 0u;
   uint32_t parent_id = 0u;
   nve::hybrid::MenuItemKind kind = nve::hybrid::MenuItemKind::Action;

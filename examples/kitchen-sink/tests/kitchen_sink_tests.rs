@@ -608,6 +608,10 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
             has_window_menu_bar: true,
             has_native_context_menu: true,
             has_system_tray: true,
+            has_tray_title: true,
+            has_tray_anchor_rect: true,
+            has_tray_split_clicks: true,
+            reserved: 0,
         }
     );
 
@@ -616,9 +620,9 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     assert!(!mem.app_menu().is_empty(), "Kitchen Sink install button must push menu over Direct-FFI");
 
     // Emit MenuAction(KS_MENU_INCREMENT) -> increments counter and updates last-event badge.
-    let mut payload = Vec::with_capacity(13);
+    let mut payload = Vec::with_capacity(9);
     payload.push(MenuEventSource::AppMenuBar as u8);
-    payload.extend_from_slice(&0u64.to_le_bytes());
+    payload.extend_from_slice(&0u32.to_le_bytes());
     payload.extend_from_slice(&KS_MENU_INCREMENT.to_le_bytes());
     assert!(module.dispatch_direct_event(
         NVE_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -635,7 +639,7 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
     // Emit MenuAction(KS_MENU_RESET) -> resets counter to 0.
     payload.clear();
     payload.push(MenuEventSource::ContextMenu as u8);
-    payload.extend_from_slice(&1u64.to_le_bytes());
+    payload.extend_from_slice(&1u32.to_le_bytes());
     payload.extend_from_slice(&KS_MENU_RESET.to_le_bytes());
     assert!(module.dispatch_direct_event(
         NVE_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -657,11 +661,17 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
         "ContextMenuClosed(#42)"
     );
 
-    let mut tray_payload = Vec::with_capacity(13);
+    let mut tray_payload = Vec::with_capacity(33);
     tray_payload.extend_from_slice(&1u32.to_le_bytes());
     tray_payload.push(TrayTrigger::LeftClick as u8);
+    // 28-byte TrayAnchorRect POD (x=100, y=20, w=22, h=22, scale=2, display=1, bar_edge=Top(0), is_exact=1, pad=0,0).
     tray_payload.extend_from_slice(&100.0f32.to_le_bytes());
     tray_payload.extend_from_slice(&20.0f32.to_le_bytes());
+    tray_payload.extend_from_slice(&22.0f32.to_le_bytes());
+    tray_payload.extend_from_slice(&22.0f32.to_le_bytes());
+    tray_payload.extend_from_slice(&2.0f32.to_le_bytes());
+    tray_payload.extend_from_slice(&1u32.to_le_bytes());
+    tray_payload.extend_from_slice(&[0u8, 1u8, 0u8, 0u8]);
     assert!(module.dispatch_direct_event(
         NVE_MOD_DESKTOP_MENU_SERVICE_ID,
         EVENT_TRAY_ACTIVATED,

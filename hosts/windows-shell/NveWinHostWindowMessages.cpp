@@ -197,7 +197,15 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       if (quit) ::PostQuitMessage(0);
       return 0;
     }
-    default: break;
+    default:
+      if (desktop_menu_host_ != nullptr) {
+        const uint32_t tb_msg = nve::desktop_menu::WinDesktopMenuHost::taskbar_created_message();
+        if (tb_msg != 0u && msg == tb_msg) {
+          (void)desktop_menu_host_->handle_window_message(options_.surface_id, hwnd, msg, wparam,
+                                                          lparam);
+        }
+      }
+      break;
   }
   return ::DefWindowProcW(hwnd, msg, wparam, lparam);
 }

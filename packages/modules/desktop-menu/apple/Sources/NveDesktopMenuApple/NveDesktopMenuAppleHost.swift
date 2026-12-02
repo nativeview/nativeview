@@ -44,7 +44,22 @@ private let swiftCollectStr: nve_dm_apple_str_cb = { ctx, ptr, len in
     box.value = String(decoding: bytes, as: UTF8.self)
 }
 
-private let swiftOnMenuAction: nve_dm_apple_menu_action_cb = { ctx, sid, rgen, sourceRaw, wid, iid in
+private func anchorFromC(_ raw: NveDmAppleTrayAnchorRect) -> TrayAnchorRect {
+    TrayAnchorRect(
+        x: raw.x,
+        y: raw.y,
+        width: raw.width,
+        height: raw.height,
+        scaleFactor: raw.scale_factor,
+        displayId: raw.display_id,
+        barEdge: BarEdge(rawValue: raw.bar_edge) ?? .unknown,
+        isExact: raw.is_exact != 0,
+        reserved0: 0,
+        reserved1: 0
+    )
+}
+
+private let swiftOnMenuAction: nve_dm_apple_menu_action_cb = { ctx, sid, rgen, sourceRaw, targetSid, iid in
     guard let ctx else { return }
     let box = Unmanaged<SwiftSinkBox>.fromOpaque(ctx).takeUnretainedValue()
     guard let sink = box.snapshot(), let source = MenuEventSource(rawValue: sourceRaw) else { return }
@@ -52,7 +67,7 @@ private let swiftOnMenuAction: nve_dm_apple_menu_action_cb = { ctx, sid, rgen, s
         sink: sink,
         target: NveSurfaceToken(surface_id: sid, reload_gen: rgen),
         source: source,
-        windowId: wid,
+        surfaceId: targetSid,
         itemId: iid
     )
 }
@@ -68,17 +83,38 @@ private let swiftOnContextClosed: nve_dm_apple_ctx_closed_cb = { ctx, sid, rgen,
     )
 }
 
-private let swiftOnTrayActivated: nve_dm_apple_tray_activated_cb = { ctx, sid, rgen, tid, trigRaw, x, y in
+private let swiftOnTrayActivated: nve_dm_apple_tray_activated_cb = { ctx, sid, rgen, tid, trigRaw, anchorPtr in
     guard let ctx else { return }
     let box = Unmanaged<SwiftSinkBox>.fromOpaque(ctx).takeUnretainedValue()
     guard let sink = box.snapshot(), let trig = TrayTrigger(rawValue: trigRaw) else { return }
+    let anchor = anchorPtr.map { anchorFromC($0.pointee) } ?? TrayAnchorRect()
     _ = DesktopMenuHostRegistration.emitTrayActivated(
         sink: sink,
         target: NveSurfaceToken(surface_id: sid, reload_gen: rgen),
         trayId: tid,
         trigger: trig,
-        x: x,
-        y: y
+        anchor: anchor
+    )
+}
+
+private let swiftOnTrayAvailabilityChanged: nve_dm_apple_tray_availability_cb = { ctx, available in
+    guard let ctx else { return }
+    let box = Unmanaged<SwiftSinkBox>.fromOpaque(ctx).takeUnretainedValue()
+    guard let sink = box.snapshot() else { return }
+    _ = DesktopMenuHostRegistration.emitTrayAvailabilityChanged(
+        sink: sink,
+        target: NveSurfaceToken(surface_id: 0, reload_gen: 0),
+        available: available != 0
+    )
+}
+
+private func makeSwiftAppleCallbacks(_ box: SwiftSinkBox) -> NveDmAppleCallbacks {
+    NveDmAppleCallbacks(
+        ctx: Unmanaged.passUnretained(box).toOpaque(),
+        on_menu_action: swiftOnMenuAction,
+        on_context_menu_closed: swiftOnContextClosed,
+        on_tray_activated: swiftOnTrayActivated,
+        on_tray_availability_changed: swiftOnTrayAvailabilityChanged
     )
 }
 
@@ -101,7 +137,6 @@ private func withPackedAppleItems<R>(
         let accLen = bytes.count - accOff
         ranges.append((lblOff, lblLen, accOff, accLen))
     }
-    // Guarantee non-empty storage so `baseAddress` is always non-nil.
     if bytes.isEmpty { bytes.append(0) }
     return try bytes.withUnsafeBufferPointer { buf in
         let base = buf.baseAddress!
@@ -129,6 +164,42 @@ private func withPackedAppleItems<R>(
     }
 }
 
+private func withPackedAppleFrames<R>(
+    _ frames: [TrayIconFrame],
+    _ body: (UnsafePointer<NveDmAppleTrayFrame>?, Int) throws -> R
+) rethrows -> R {
+    if frames.isEmpty {
+        return try body(nil, 0)
+    }
+    var bytes: [UInt8] = []
+    var ranges: [(off: Int, len: Int)] = []
+    ranges.reserveCapacity(frames.count)
+    for f in frames {
+        let off = bytes.count
+        bytes.append(contentsOf: f.rgba)
+        ranges.append((off, bytes.count - off))
+    }
+    if bytes.isEmpty { bytes.append(0) }
+    return try bytes.withUnsafeBufferPointer { buf in
+        let base = buf.baseAddress!
+        var packed: [NveDmAppleTrayFrame] = []
+        packed.reserveCapacity(frames.count)
+        for (i, f) in frames.enumerated() {
+            let r = ranges[i]
+            packed.append(NveDmAppleTrayFrame(
+                width: f.width,
+                height: f.height,
+                scale_x100: f.scaleX100,
+                rgba: r.len > 0 ? base.advanced(by: r.off) : nil,
+                rgba_len: r.len
+            ))
+        }
+        return try packed.withUnsafeBufferPointer { pbuf in
+            try body(pbuf.baseAddress, pbuf.count)
+        }
+    }
+}
+
 private func checkCoreStatus(_ rc: Int32) throws {
     if rc != NVE_DM_APPLE_OK {
         throw DirectError.status(rc)
@@ -146,13 +217,7 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
     ) {
         let box = SwiftSinkBox(eventSink)
         self.sinkBox = box
-        let cbs = NveDmAppleCallbacks(
-            ctx: Unmanaged.passUnretained(box).toOpaque(),
-            on_menu_action: swiftOnMenuAction,
-            on_context_menu_closed: swiftOnContextClosed,
-            on_tray_activated: swiftOnTrayActivated
-        )
-        self.core = nve_dm_apple_host_create(applyToNSApp ? 1 : 0, cbs)
+        self.core = nve_dm_apple_host_create(applyToNSApp ? 1 : 0, makeSwiftAppleCallbacks(box))
     }
 
     /// Invalidates the event sink immediately and detaches owned AppKit menus/trays/popups on main.
@@ -168,20 +233,24 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
 
     public func setEventSink(_ sink: NveDirectEventSink) {
         sinkBox.set(sink)
+        if sink.emit_fn != nil {
+            nve_dm_apple_host_set_callbacks(core, makeSwiftAppleCallbacks(sinkBox))
+        }
     }
 
     public func capabilities(surface: NveSurfaceToken) throws -> DesktopMenuCapabilities {
         _ = surface
-        var app: UInt8 = 0
-        var win: UInt8 = 0
-        var ctx: UInt8 = 0
-        var tray: UInt8 = 0
-        nve_dm_apple_capabilities(&app, &win, &ctx, &tray)
+        var raw = NveDmAppleCapabilities()
+        nve_dm_apple_capabilities(&raw)
         return DesktopMenuCapabilities(
-            hasAppMenuBar: app != 0,
-            hasWindowMenuBar: win != 0,
-            hasNativeContextMenu: ctx != 0,
-            hasSystemTray: tray != 0
+            hasAppMenuBar: raw.has_app_menu_bar != 0,
+            hasWindowMenuBar: raw.has_window_menu_bar != 0,
+            hasNativeContextMenu: raw.has_native_context_menu != 0,
+            hasSystemTray: raw.has_system_tray != 0,
+            hasTrayTitle: raw.has_tray_title != 0,
+            hasTrayAnchorRect: raw.has_tray_anchor_rect != 0,
+            hasTraySplitClicks: raw.has_tray_split_clicks != 0,
+            reserved: 0
         )
     }
 
@@ -192,10 +261,10 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
         }
     }
 
-    public func setWindowMenu(surface: NveSurfaceToken, windowId: UInt64, items: [MenuItemSpec]) throws {
+    public func setWindowMenu(surface: NveSurfaceToken, surfaceId: UInt32, items: [MenuItemSpec]) throws {
         _ = surface
         try withPackedAppleItems(items) { ptr, count in
-            try checkCoreStatus(nve_dm_apple_set_window_menu(core, windowId, ptr, count))
+            try checkCoreStatus(nve_dm_apple_set_window_menu(core, surfaceId, ptr, count))
         }
     }
 
@@ -222,7 +291,7 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
         try withPackedAppleItems(req.items) { ptr, count in
             var raw = NveDmAppleContextMenuReq(
                 request_id: req.requestId,
-                window_id: req.windowId,
+                target_surface_id: req.surfaceId,
                 surface_id: surface.surface_id,
                 reload_gen: surface.reload_gen,
                 x: req.x,
@@ -236,24 +305,57 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
 
     public func setTrayIcon(surface: NveSurfaceToken, spec: TrayIconSpec) throws {
         _ = surface
+        let titleBytes = Array(spec.title.utf8)
         let tipBytes = Array(spec.tooltip.utf8)
+        let a11yBytes = Array(spec.accessibleLabel.utf8)
         let rc: Int32 = withPackedAppleItems(spec.menuItems) { itemsPtr, itemsCount in
-            tipBytes.withUnsafeBufferPointer { tipBuf in
-                spec.iconRgba.withUnsafeBufferPointer { rgbaBuf in
-                    var raw = NveDmAppleTraySpec(
-                        tray_id: spec.trayId,
-                        tooltip: tipBuf.baseAddress,
-                        tooltip_len: tipBuf.count,
-                        icon_width: spec.iconWidth,
-                        icon_height: spec.iconHeight,
-                        icon_rgba: rgbaBuf.baseAddress,
-                        icon_rgba_len: rgbaBuf.count,
-                        is_template: spec.isTemplate ? 1 : 0,
-                        menu_items: itemsPtr,
-                        menu_item_count: itemsCount
-                    )
-                    return nve_dm_apple_set_tray_icon(core, &raw)
+            withPackedAppleFrames(spec.iconFrames) { framesPtr, framesCount in
+                titleBytes.withUnsafeBufferPointer { titleBuf in
+                    tipBytes.withUnsafeBufferPointer { tipBuf in
+                        a11yBytes.withUnsafeBufferPointer { a11yBuf in
+                            var raw = NveDmAppleTraySpec(
+                                tray_id: spec.trayId,
+                                title: titleBuf.baseAddress,
+                                title_len: titleBuf.count,
+                                tooltip: tipBuf.baseAddress,
+                                tooltip_len: tipBuf.count,
+                                accessible_label: a11yBuf.baseAddress,
+                                accessible_label_len: a11yBuf.count,
+                                frames: framesPtr,
+                                frame_count: framesCount,
+                                is_template: spec.isTemplate ? 1 : 0,
+                                visible: spec.visible ? 1 : 0,
+                                menu_on_left_click: spec.menuOnLeftClick ? 1 : 0,
+                                menu_items: itemsPtr,
+                                menu_item_count: itemsCount
+                            )
+                            return nve_dm_apple_set_tray_icon(core, &raw)
+                        }
+                    }
                 }
+            }
+        }
+        try checkCoreStatus(rc)
+    }
+
+    public func updateTrayIcon(surface: NveSurfaceToken, patch: TrayIconPatch) throws {
+        _ = surface
+        let titleBytes: [UInt8] = patch.title.map { Array($0.utf8) } ?? []
+        let tipBytes: [UInt8] = patch.tooltip.map { Array($0.utf8) } ?? []
+        let rc: Int32 = titleBytes.withUnsafeBufferPointer { titleBuf in
+            tipBytes.withUnsafeBufferPointer { tipBuf in
+                var raw = NveDmAppleTrayPatch(
+                    tray_id: patch.trayId,
+                    has_title: patch.title != nil ? 1 : 0,
+                    has_tooltip: patch.tooltip != nil ? 1 : 0,
+                    has_visible: patch.visible != nil ? 1 : 0,
+                    visible: (patch.visible ?? false) ? 1 : 0,
+                    title: titleBuf.baseAddress,
+                    title_len: titleBuf.count,
+                    tooltip: tipBuf.baseAddress,
+                    tooltip_len: tipBuf.count
+                )
+                return nve_dm_apple_update_tray_icon(core, &raw)
             }
         }
         try checkCoreStatus(rc)
@@ -264,11 +366,28 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
         try checkCoreStatus(nve_dm_apple_remove_tray_icon(core, trayId))
     }
 
+    public func getTrayAnchorRect(surface: NveSurfaceToken, trayId: UInt32) throws -> TrayAnchorRect? {
+        _ = surface
+        var raw = NveDmAppleTrayAnchorRect()
+        let rc = nve_dm_apple_get_tray_anchor_rect(core, trayId, &raw)
+        if rc == NVE_DM_APPLE_OK_NONE {
+            return nil
+        }
+        try checkCoreStatus(rc)
+        return anchorFromC(raw)
+    }
+
     #if os(macOS)
     /// Test helper: triggers the real AppKit `NSMenuItem` target-action for `itemId`.
     @discardableResult
     public func performItemActionForTesting(itemId: UInt32) -> Bool {
         nve_dm_apple_perform_item_action(core, itemId) != 0
+    }
+
+    /// Test helper: triggers the real `NSStatusBarButton` click path for `trayId`.
+    @discardableResult
+    public func performTrayClickForTesting(trayId: UInt32, trigger: TrayTrigger) -> Bool {
+        nve_dm_apple_perform_tray_click(core, trayId, trigger.rawValue) != 0
     }
 
     /// Test helper: inspects a live `NSMenuItem`'s `(title, enabled, checked)`.
@@ -308,6 +427,37 @@ public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Se
         )
         guard found != 0 else { return nil }
         return (keyBox.value, UInt(modMask))
+    }
+
+    /// Test helper: inspects live tray title, tooltip, visibility, menu_on_left_click, and rep count.
+    public func inspectTrayForTesting(trayId: UInt32) -> (
+        title: String,
+        tooltip: String,
+        visible: Bool,
+        menuOnLeftClick: Bool,
+        hasStatusItemMenu: Bool,
+        repCount: Int
+    )? {
+        var visible: UInt8 = 0
+        var menuOnLeft: UInt8 = 0
+        var hasSiMenu: UInt8 = 0
+        var repCount: Int = 0
+        let titleBox = StringCollector()
+        let tipBox = StringCollector()
+        let found = nve_dm_apple_inspect_tray(
+            core,
+            trayId,
+            &visible,
+            &menuOnLeft,
+            &hasSiMenu,
+            &repCount,
+            swiftCollectStr,
+            Unmanaged.passUnretained(titleBox).toOpaque(),
+            swiftCollectStr,
+            Unmanaged.passUnretained(tipBox).toOpaque()
+        )
+        guard found != 0 else { return nil }
+        return (titleBox.value, tipBox.value, visible != 0, menuOnLeft != 0, hasSiMenu != 0, repCount)
     }
 
     /// Test helper: inspects a live tray `NSImage` point size.

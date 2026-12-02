@@ -33,7 +33,14 @@ final class NveDesktopMenuTests: XCTestCase {
         let ops = reg.opsPointer.pointee
         let zeroSurface = NveSurfaceToken(surface_id: 0, reload_gen: 0)
 
-        // 1. Capabilities through real C-ABI ops table.
+        // 0. Retained tray_availability_changed emitted on macOS host init.
+        #if os(macOS)
+        XCTAssertEqual(captured.records.count, 1)
+        XCTAssertEqual(captured.records[0].eventId, DesktopMenuDirectConstants.event_trayAvailabilityChanged)
+        captured.records.removeAll()
+        #endif
+
+        // 1. Capabilities through real C-ABI ops table (8-byte POD).
         var rawCaps = NveHybridDesktopMenuCapabilities()
         let capRc = ops.capabilities(ops.host_ctx, zeroSurface, &rawCaps)
         XCTAssertEqual(capRc, ModStatus.ok.rawValue)
@@ -43,11 +50,17 @@ final class NveDesktopMenuTests: XCTestCase {
         XCTAssertFalse(caps.hasWindowMenuBar)
         XCTAssertTrue(caps.hasNativeContextMenu)
         XCTAssertTrue(caps.hasSystemTray)
+        XCTAssertTrue(caps.hasTrayTitle)
+        XCTAssertTrue(caps.hasTrayAnchorRect)
+        XCTAssertTrue(caps.hasTraySplitClicks)
         #else
         XCTAssertFalse(caps.hasAppMenuBar)
         XCTAssertFalse(caps.hasWindowMenuBar)
         XCTAssertFalse(caps.hasNativeContextMenu)
         XCTAssertFalse(caps.hasSystemTray)
+        XCTAssertFalse(caps.hasTrayTitle)
+        XCTAssertFalse(caps.hasTrayAnchorRect)
+        XCTAssertFalse(caps.hasTraySplitClicks)
         #endif
 
         // 2. Adversarial DAG / patch / tray validation rejects malformed payloads cleanly.
@@ -62,7 +75,9 @@ final class NveDesktopMenuTests: XCTestCase {
             MenuItemSpec(id: 1, parentId: 0, kind: .action, label: "Dup", enabled: true),
         ]))
         XCTAssertThrowsError(try host.setTrayIcon(surface: zeroSurface, spec: TrayIconSpec(
-            trayId: 1, tooltip: "Bad", iconWidth: 1, iconHeight: 1, iconRgba: [1, 2, 3], isTemplate: false, menuItems: []
+            trayId: 1, title: "", tooltip: "Bad", accessibleLabel: "",
+            iconFrames: [TrayIconFrame(width: 1, height: 1, scaleX100: 100, rgba: [1, 2, 3])],
+            isTemplate: false, visible: true, menuOnLeftClick: false, menuItems: []
         )))
 
         #if os(macOS)
@@ -106,12 +121,12 @@ final class NveDesktopMenuTests: XCTestCase {
 
         var r0 = WireReader(captured.records[0].payload)
         XCTAssertEqual(try r0.readU8(), MenuEventSource.appMenuBar.rawValue)
-        XCTAssertEqual(try r0.readU64(), 0)
+        XCTAssertEqual(try r0.readU32(), 0)
         XCTAssertEqual(try r0.readU32(), 10)
         try r0.requireEnd()
 
         // 4. setWindowMenu is honestly Unsupported on macOS.
-        XCTAssertThrowsError(try host.setWindowMenu(surface: zeroSurface, windowId: 1, items: items)) { err in
+        XCTAssertThrowsError(try host.setWindowMenu(surface: zeroSurface, surfaceId: 1, items: items)) { err in
             guard case let DirectError.status(code) = err else {
                 XCTFail("expected DirectError.status, got \(err)")
                 return
@@ -119,18 +134,29 @@ final class NveDesktopMenuTests: XCTestCase {
             XCTAssertEqual(code, ModStatus.unsupported.rawValue)
         }
 
-        // 5. Real AppKit NSStatusItem setTrayIcon + removeTrayIcon.
+        // 5. Real AppKit NSStatusItem setTrayIcon + split-click + updateTrayIcon + removeTrayIcon.
         let rgba = [UInt8](repeating: 0xFF, count: 16 * 16 * 4)
         try host.setTrayIcon(surface: zeroSurface, spec: TrayIconSpec(
             trayId: 7,
+            title: "OK",
             tooltip: "NVE SwiftUI Tray",
-            iconWidth: 16,
-            iconHeight: 16,
-            iconRgba: rgba,
+            accessibleLabel: "NVE SwiftUI Tray",
+            iconFrames: [TrayIconFrame(width: 16, height: 16, scaleX100: 100, rgba: rgba)],
             isTemplate: true,
+            visible: true,
+            menuOnLeftClick: false,
             menuItems: [MenuItemSpec(id: 200, parentId: 0, kind: .action, label: "Open", enabled: true)]
         ))
         XCTAssertTrue(host.hasTrayIconForTesting(trayId: 7))
+        XCTAssertTrue(host.performTrayClickForTesting(trayId: 7, trigger: .leftClick))
+        XCTAssertEqual(captured.records.count, 4)
+        XCTAssertEqual(captured.records[3].eventId, DesktopMenuDirectConstants.event_trayActivated)
+
+        try host.updateTrayIcon(surface: zeroSurface, patch: TrayIconPatch(
+            trayId: 7, title: "99", tooltip: nil, visible: false
+        ))
+        XCTAssertNil(try host.getTrayAnchorRect(surface: zeroSurface, trayId: 7))
+
         try host.removeTrayIcon(surface: zeroSurface, trayId: 7)
         XCTAssertFalse(host.hasTrayIconForTesting(trayId: 7))
         #endif

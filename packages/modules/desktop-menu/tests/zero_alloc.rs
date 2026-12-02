@@ -1,7 +1,8 @@
-//! Per-thread `CountingAlloc` zero-allocation guards for `nve-desktop-menu`:
-//! - `capabilities()` (4-byte POD across `ServiceSlots`, Direct C-ABI, and Zero-Waste Wire)
-//! - `remove_tray_icon()` (scalar `u32` across `ServiceSlots` and Direct C-ABI)
-//! - `menu_action` event emit (`with_stack_writer`) + decode (`<= 64 B` inline payload)
+//! Per-thread `CountingAlloc` zero-allocation guards for `nve-desktop-menu` v2:
+//! - `capabilities()` (8-byte POD across `ServiceSlots`, Direct C-ABI, and Zero-Waste Wire)
+//! - `remove_tray_icon()` and `get_tray_anchor_rect()` (`Ok(Some(28B POD))` / `Ok(None)`)
+//! - `menu_action`, `tray_activated` (28B `TrayAnchorRect`), and `tray_availability_changed`
+//!   event emit (`with_stack_writer`) + decode (`<= 64 B` inline payload)
 //! - `Accelerator::parse` + `Accelerator::matches_str` shortcut matching
 //!
 //! Includes a mandatory positive control probe proving `CountingAlloc` detects real allocations.
@@ -16,9 +17,13 @@ use nve_desktop_menu::generated::wire::{dispatch_desktop_menu_wire, WireDesktopM
 use nve_desktop_menu::generated::DesktopMenuBackend as GeneratedDesktopMenuBackend;
 use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, decode_desktop_menu_menu_action,
-    emit_desktop_menu_menu_action, Accelerator, AcceleratorPlatform, ContextMenuRequest,
-    DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MenuEventSource,
-    MenuItemPatch, MenuItemSpec, TrayIconSpec, EVENT_MENU_ACTION, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    decode_desktop_menu_tray_activated, decode_desktop_menu_tray_availability_changed,
+    emit_desktop_menu_menu_action, emit_desktop_menu_tray_activated,
+    emit_desktop_menu_tray_availability_changed, Accelerator, AcceleratorPlatform, BarEdge,
+    ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient,
+    MenuEventSource, MenuItemPatch, MenuItemSpec, TrayAnchorRect, TrayIconPatch, TrayIconSpec,
+    TrayTrigger, EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, EVENT_TRAY_AVAILABILITY_CHANGED,
+    NVE_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 use nve_host_services::{ServiceError, ServiceSlotsBuilder};
 
@@ -27,6 +32,7 @@ nve_test_support::install_counting_allocator!();
 
 struct NoAllocDesktopMenu {
     caps: DesktopMenuCapabilities,
+    anchor: TrayAnchorRect,
 }
 
 impl DesktopMenuBackend for NoAllocDesktopMenu {
@@ -36,7 +42,7 @@ impl DesktopMenuBackend for NoAllocDesktopMenu {
     fn set_app_menu(&self, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
         Ok(())
     }
-    fn set_window_menu(&self, _window_id: u64, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+    fn set_window_menu(&self, _surface_id: u32, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
         Ok(())
     }
     fn update_item(&self, _patch: MenuItemPatch) -> Result<(), ServiceError> {
@@ -48,11 +54,23 @@ impl DesktopMenuBackend for NoAllocDesktopMenu {
     fn set_tray_icon(&self, _spec: TrayIconSpec) -> Result<(), ServiceError> {
         Ok(())
     }
+    fn update_tray_icon(&self, _patch: TrayIconPatch) -> Result<(), ServiceError> {
+        Ok(())
+    }
     fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
         if tray_id == 0 {
             Err(ServiceError::InvalidArg(String::new()))
         } else {
             Ok(())
+        }
+    }
+    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, ServiceError> {
+        if tray_id == 0 {
+            Err(ServiceError::InvalidArg(String::new()))
+        } else if tray_id == 7 {
+            Ok(Some(self.anchor))
+        } else {
+            Ok(None)
         }
     }
 }
@@ -66,9 +84,9 @@ impl GeneratedDesktopMenuBackend for GenAdapter {
     fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
         self.0.set_app_menu(items).map_err(NveModStatus::from)
     }
-    fn set_window_menu(&self, window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
+    fn set_window_menu(&self, surface_id: u32, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
         self.0
-            .set_window_menu(window_id, items)
+            .set_window_menu(surface_id, items)
             .map_err(NveModStatus::from)
     }
     fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
@@ -80,8 +98,16 @@ impl GeneratedDesktopMenuBackend for GenAdapter {
     fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
         self.0.set_tray_icon(spec).map_err(NveModStatus::from)
     }
+    fn update_tray_icon(&self, patch: TrayIconPatch) -> Result<(), NveModStatus> {
+        self.0.update_tray_icon(patch).map_err(NveModStatus::from)
+    }
     fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
         self.0.remove_tray_icon(tray_id).map_err(NveModStatus::from)
+    }
+    fn get_tray_anchor_rect(&self, tray_id: u32) -> Result<Option<TrayAnchorRect>, NveModStatus> {
+        self.0
+            .get_tray_anchor_rect(tray_id)
+            .map_err(NveModStatus::from)
     }
 }
 
@@ -110,8 +136,7 @@ impl ByteTransport for InlineWireTransport {
 }
 
 #[test]
-fn desktop_menu_hot_paths_capabilities_remove_tray_event_and_accelerator_are_zero_alloc() {
-    // Positive control probe: CountingAlloc MUST observe a real allocation.
+fn desktop_menu_hot_paths_capabilities_anchor_rect_events_and_accelerator_are_zero_alloc() {
     let (_, probe) = count_allocs(|| black_box(Box::new(1u8)));
     assert!(
         probe >= 1,
@@ -123,9 +148,26 @@ fn desktop_menu_hot_paths_capabilities_remove_tray_event_and_accelerator_are_zer
         has_window_menu_bar: false,
         has_native_context_menu: true,
         has_system_tray: true,
+        has_tray_title: true,
+        has_tray_anchor_rect: true,
+        has_tray_split_clicks: true,
+        reserved: 0,
+    };
+    let expected_anchor = TrayAnchorRect {
+        x: 1120.0,
+        y: 0.0,
+        width: 24.0,
+        height: 24.0,
+        scale_factor: 2.0,
+        display_id: 1,
+        bar_edge: BarEdge::Top,
+        is_exact: true,
+        reserved0: 0,
+        reserved1: 0,
     };
     let backend = Arc::new(NoAllocDesktopMenu {
         caps: expected_caps,
+        anchor: expected_anchor,
     });
     let slots = ServiceSlotsBuilder::new()
         .set::<dyn DesktopMenuBackend>(backend.clone())
@@ -135,29 +177,53 @@ fn desktop_menu_hot_paths_capabilities_remove_tray_event_and_accelerator_are_zer
         .expect("valid host ops");
     let wire = WireDesktopMenuClient::new(InlineWireTransport(GenAdapter(backend)));
 
-    // 1. capabilities() + remove_tray_icon() across ServiceSlots, Direct C-ABI, and Wire.
+    // 1. capabilities(), remove_tray_icon(), and get_tray_anchor_rect() across all 3 transports.
     let (_, call_allocs) = count_allocs(|| {
         for _ in 0..64 {
             let svc = slots.get::<dyn DesktopMenuBackend>().expect("slot");
             assert_eq!(black_box(svc.capabilities().expect("slot caps")), expected_caps);
             svc.remove_tray_icon(black_box(7)).expect("slot remove_tray");
+            assert_eq!(
+                black_box(svc.get_tray_anchor_rect(black_box(7)).expect("slot anchor")),
+                Some(expected_anchor)
+            );
+            assert_eq!(
+                black_box(svc.get_tray_anchor_rect(black_box(8)).expect("slot anchor none")),
+                None
+            );
 
             assert_eq!(black_box(direct.capabilities().expect("direct caps")), expected_caps);
             direct
                 .remove_tray_icon(black_box(7))
                 .expect("direct remove_tray");
+            assert_eq!(
+                black_box(direct.get_tray_anchor_rect(black_box(7)).expect("direct anchor")),
+                Some(expected_anchor)
+            );
+            assert_eq!(
+                black_box(direct.get_tray_anchor_rect(black_box(8)).expect("direct anchor none")),
+                None
+            );
 
             assert_eq!(black_box(wire.capabilities().expect("wire caps")), expected_caps);
             wire.remove_tray_icon(black_box(7))
                 .expect("wire remove_tray");
+            assert_eq!(
+                black_box(wire.get_tray_anchor_rect(black_box(7)).expect("wire anchor")),
+                Some(expected_anchor)
+            );
+            assert_eq!(
+                black_box(wire.get_tray_anchor_rect(black_box(8)).expect("wire anchor none")),
+                None
+            );
         }
     });
     assert_eq!(
         call_allocs, 0,
-        "capabilities() and remove_tray_icon() must perform 0 heap allocations (got {call_allocs})"
+        "capabilities(), remove_tray_icon(), and get_tray_anchor_rect() must perform 0 heap allocations (got {call_allocs})"
     );
 
-    // 2. menu_action emit + decode (<= 64 B inline SmallBytes payload) = 0 heap allocations.
+    // 2. menu_action, tray_activated, and tray_availability_changed emit + decode = 0 heap allocations.
     struct StackSinkState {
         last_item_id: u32,
         last_len: usize,
@@ -172,18 +238,34 @@ fn desktop_menu_hot_paths_capabilities_remove_tray_event_and_accelerator_are_zer
         ptr: *const u8,
         len: usize,
     ) -> i32 {
-        if service_id != NVE_MOD_DESKTOP_MENU_SERVICE_ID || event_id != EVENT_MENU_ACTION || len > 64
-        {
+        if service_id != NVE_MOD_DESKTOP_MENU_SERVICE_ID || len > 64 {
             return NveModStatus::InvalidArg.as_i32();
         }
         // SAFETY: `ctx` points to stack-local `StackSinkState` for the duration of `emit`.
         let st = unsafe { &mut *(ctx as *mut StackSinkState) };
         // SAFETY: `(ptr, len)` is valid for reads during this callback.
         let bytes = unsafe { core::slice::from_raw_parts(ptr, len) };
-        let Ok(ev) = decode_desktop_menu_menu_action(bytes) else {
-            return NveModStatus::Codec.as_i32();
-        };
-        st.last_item_id = ev.item_id;
+        match event_id {
+            EVENT_MENU_ACTION => {
+                let Ok(ev) = decode_desktop_menu_menu_action(bytes) else {
+                    return NveModStatus::Codec.as_i32();
+                };
+                st.last_item_id = ev.item_id;
+            }
+            EVENT_TRAY_ACTIVATED => {
+                let Ok(ev) = decode_desktop_menu_tray_activated(bytes) else {
+                    return NveModStatus::Codec.as_i32();
+                };
+                st.last_item_id = ev.tray_id;
+            }
+            EVENT_TRAY_AVAILABILITY_CHANGED => {
+                let Ok(ev) = decode_desktop_menu_tray_availability_changed(bytes) else {
+                    return NveModStatus::Codec.as_i32();
+                };
+                st.last_item_id = u32::from(ev.available);
+            }
+            _ => return NveModStatus::InvalidArg.as_i32(),
+        }
         st.last_len = len;
         st.count += 1;
         NveModStatus::Ok.as_i32()
@@ -199,26 +281,41 @@ fn desktop_menu_hot_paths_capabilities_remove_tray_event_and_accelerator_are_zer
     };
     let (_, event_allocs) = count_allocs(|| {
         for i in 1..=64u32 {
-            let st = emit_desktop_menu_menu_action(
-                sink,
-                SurfaceToken::NULL,
-                MenuEventSource::AppMenuBar,
-                42,
-                black_box(i),
+            assert_eq!(
+                emit_desktop_menu_menu_action(
+                    sink,
+                    SurfaceToken::NULL,
+                    MenuEventSource::AppMenuBar,
+                    42,
+                    black_box(i),
+                ),
+                NveModStatus::Ok
             );
-            assert_eq!(st, NveModStatus::Ok);
+            assert_eq!(
+                emit_desktop_menu_tray_activated(
+                    sink,
+                    SurfaceToken::NULL,
+                    black_box(i),
+                    TrayTrigger::LeftClick,
+                    expected_anchor,
+                ),
+                NveModStatus::Ok
+            );
+            assert_eq!(
+                emit_desktop_menu_tray_availability_changed(sink, SurfaceToken::NULL, true),
+                NveModStatus::Ok
+            );
         }
     });
-    assert_eq!(sink_state.count, 64);
-    assert_eq!(sink_state.last_item_id, 64);
+    assert_eq!(sink_state.count, 192);
     assert!(
         sink_state.last_len <= 64,
-        "menu_action payload ({} B) must fit inside 64 B SmallBytes inline buffer",
+        "event payload ({} B) must fit inside 64 B SmallBytes inline buffer",
         sink_state.last_len
     );
     assert_eq!(
         event_allocs, 0,
-        "menu_action emit + decode must perform 0 heap allocations (got {event_allocs})"
+        "desktop-menu event emit + decode must perform 0 heap allocations (got {event_allocs})"
     );
 
     // 3. Accelerator parsing & matching = 0 heap allocations.

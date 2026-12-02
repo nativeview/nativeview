@@ -337,7 +337,7 @@ impl StudioWorkspaceModule {
         });
         let caps = direct_host::desktop_menu_capabilities(Some(&direct), slots);
         let items = build_studio_menu(active_view, panel_open, caps.has_app_menu_bar);
-        if direct_host::install_desktop_menu(Some(&direct), slots, u64::from(self.surface_id.raw()), items) {
+        if direct_host::install_desktop_menu(Some(&direct), slots, self.surface_id.raw(), items) {
             self.last_synced_menu_state = Some((active_view, panel_open));
         }
         if state_changed {

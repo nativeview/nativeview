@@ -206,7 +206,7 @@ void nve_test_gtk_desktop_menu() {
   {
     nve::host::WireReader r(app->events[0].payload);
     NVE_CHECK(r.read_u8() == static_cast<uint8_t>(MenuEventSource::WindowMenuBar));
-    NVE_CHECK(r.read_u64() == 41u);
+    NVE_CHECK(r.read_u32() == 41u);
     NVE_CHECK(r.read_u32() == 10u);
     NVE_CHECK(r.require_end());
   }
@@ -214,7 +214,7 @@ void nve_test_gtk_desktop_menu() {
   // 5. Non-blocking GtkPopoverMenu returns immediately without stalling the tick.
   ContextMenuRequest ctx{};
   ctx.requestId = 88u;
-  ctx.windowId = 41u;
+  ctx.surfaceId = 41u;
   ctx.x = 64.0f;
   ctx.y = 48.0f;
   ctx.items = {MenuItemSpec{90u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Copy", "", true, false, 0u}};
@@ -227,6 +227,7 @@ void nve_test_gtk_desktop_menu() {
     TrayIconSpec tray{};
     tray.trayId = 1u;
     tray.tooltip = "Headless";
+    tray.visible = true;
     const auto tray_wire = enc_tray(tray);
     NVE_CHECK(ops->set_tray_icon(ops->host_ctx, surface, tray_wire.data(), tray_wire.size()) == NVE_MOD_UNSUPPORTED);
   }
@@ -244,7 +245,7 @@ void nve_test_gtk_desktop_menu() {
   // 7b. Context menu on unbound window immediately emits `context_menu_closed`; repeated replacements are leak-free.
   ContextMenuRequest unbound_ctx = ctx;
   unbound_ctx.requestId = 89u;
-  unbound_ctx.windowId = 9999u;
+  unbound_ctx.surfaceId = 9999u;
   const auto unbound_wire = enc_ctx(unbound_ctx);
   NVE_CHECK(ops->show_context_menu(ops->host_ctx, surface, unbound_wire.data(), unbound_wire.size()) == NVE_MOD_OK);
   (void)gtk_host.pump();
@@ -308,7 +309,7 @@ void nve_test_gtk_desktop_menu() {
     host2.setWindowMenu(NveSurfaceToken{0u, 0u}, 91u, items);
     ContextMenuRequest pop_req = ctx;
     pop_req.requestId = 901u;
-    pop_req.windowId = 91u;
+    pop_req.surfaceId = 91u;
     host2.showContextMenu(NveSurfaceToken{0u, 0u}, pop_req);
     spin();
 

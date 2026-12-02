@@ -17,8 +17,9 @@ mod native {
     use nve_desktop_menu::generated::DesktopMenuBackend as _;
     use nve_desktop_menu::{
         box_desktop_menu_backend_host_ops, validate_menu_items, Accelerator, AcceleratorPlatform,
-        DesktopMenuBackend, DirectDesktopMenuClient, MemoryDesktopMenu, MenuItemKind,
-        MenuItemPatch, MenuItemSpec, PredefinedMenuRole,
+        BarEdge, DesktopMenuBackend, DirectDesktopMenuClient, MemoryDesktopMenu, MenuItemKind,
+        MenuItemPatch, MenuItemSpec, PredefinedMenuRole, TrayAnchorRect, TrayIconPatch,
+        TrayIconSpec,
     };
     use nve_host_services::ServiceSlotsBuilder;
 
@@ -83,11 +84,11 @@ mod native {
             .set::<dyn DesktopMenuBackend>(mem.clone())
             .build();
         let cached = slots.get::<dyn DesktopMenuBackend>().expect("slot");
-        let owned_ops = box_desktop_menu_backend_host_ops(mem);
+        let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
         let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
 
-        let mut g_caps = c.benchmark_group("desktop_menu_capabilities_4b_pod");
+        let mut g_caps = c.benchmark_group("desktop_menu_capabilities_8b_pod");
         g_caps.bench_function("service_slots_cached", |b| {
             b.iter(|| black_box(cached.capabilities().expect("caps")));
         });
@@ -95,6 +96,54 @@ mod native {
             b.iter(|| black_box(direct.capabilities().expect("caps")));
         });
         g_caps.finish();
+
+        direct
+            .set_tray_icon(TrayIconSpec {
+                tray_id: 1,
+                title: "0%".to_owned(),
+                tooltip: "Bench".to_owned(),
+                accessible_label: "Bench".to_owned(),
+                icon_frames: Vec::new(),
+                is_template: true,
+                visible: true,
+                menu_on_left_click: false,
+                menu_items: Vec::new(),
+            })
+            .expect("seed tray");
+        mem.set_tray_anchor_rect(
+            1,
+            TrayAnchorRect {
+                x: 1200.0,
+                y: 0.0,
+                width: 24.0,
+                height: 24.0,
+                scale_factor: 2.0,
+                display_id: 1,
+                bar_edge: BarEdge::Top,
+                is_exact: true,
+                reserved0: 0,
+                reserved1: 0,
+            },
+        );
+        let mut g_tray = c.benchmark_group("desktop_menu_tray_v2");
+        g_tray.bench_function("get_tray_anchor_rect_direct_28b_pod", |b| {
+            b.iter(|| black_box(direct.get_tray_anchor_rect(black_box(1)).expect("anchor")));
+        });
+        g_tray.bench_function("update_tray_icon_direct_o1", |b| {
+            let mut vis = true;
+            b.iter(|| {
+                vis = !vis;
+                direct
+                    .update_tray_icon(TrayIconPatch {
+                        tray_id: 1,
+                        title: None,
+                        tooltip: None,
+                        visible: Some(vis),
+                    })
+                    .expect("update tray")
+            });
+        });
+        g_tray.finish();
 
         let mut g_set = c.benchmark_group("desktop_menu_set_app_menu");
         g_set.bench_function("direct_c_abi_50_items", |b| {

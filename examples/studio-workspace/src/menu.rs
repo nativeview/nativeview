@@ -348,9 +348,9 @@ mod tests {
         assert_eq!(app_items[0].label, "Aether Studio");
 
         // Emit a real binary wire `menu_action` for New Task.
-        let mut payload = Vec::with_capacity(13);
+        let mut payload = Vec::with_capacity(9);
         payload.push(MenuEventSource::AppMenuBar as u8);
-        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(&0u32.to_le_bytes());
         payload.extend_from_slice(&MENU_FILE_NEW_TASK.to_le_bytes());
         assert!(module.dispatch_direct_event(
             NVE_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -363,7 +363,7 @@ mod tests {
         // Toggle Studio panel via menu action and verify O(1) `update_item` synced the checkbox!
         payload.clear();
         payload.push(MenuEventSource::AppMenuBar as u8);
-        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(&0u32.to_le_bytes());
         payload.extend_from_slice(&MENU_VIEW_TOGGLE_STUDIO.to_le_bytes());
         assert!(module.dispatch_direct_event(
             NVE_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -383,7 +383,7 @@ mod tests {
         // Switch view to Docs via menu action and verify radio items sync in native menu bar.
         payload.clear();
         payload.push(MenuEventSource::AppMenuBar as u8);
-        payload.extend_from_slice(&0u64.to_le_bytes());
+        payload.extend_from_slice(&0u32.to_le_bytes());
         payload.extend_from_slice(&MENU_VIEW_DOCS.to_le_bytes());
         assert!(module.dispatch_direct_event(
             NVE_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -432,6 +432,10 @@ mod tests {
             has_window_menu_bar: false,
             has_native_context_menu: false,
             has_system_tray: false,
+            has_tray_title: false,
+            has_tray_anchor_rect: false,
+            has_tray_split_clicks: false,
+            reserved: 0,
         };
         let mem = Arc::new(MemoryDesktopMenu::with_capabilities(web_caps));
         let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
@@ -449,7 +453,7 @@ mod tests {
         );
         assert!(!module.show_desktop_context_menu(ContextMenuRequest {
             request_id: 1,
-            window_id: 1,
+            surface_id: 1,
             x: 10.0,
             y: 20.0,
             items: build_studio_context_menu(true),

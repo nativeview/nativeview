@@ -4,7 +4,8 @@ use nve_abi::{NveModStatus, SurfaceToken};
 use nve_desktop_menu::generated::DesktopMenuBackend as _;
 use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuBackend,
-    DesktopMenuCapabilities, DirectDesktopMenuClient, MenuBuilder, MenuItemPatch, TrayIconSpec,
+    DesktopMenuCapabilities, DirectDesktopMenuClient, MenuBuilder, MenuItemPatch, TrayIconPatch,
+    TrayIconSpec,
 };
 use nve_desktop_menu_web::{AcceleratorPlatform, WebDesktopMenu};
 use nve_host_services::ServiceError;
@@ -17,6 +18,10 @@ fn web_desktop_menu_honestly_reports_all_false_and_validates_ingress() {
         has_window_menu_bar: false,
         has_native_context_menu: false,
         has_system_tray: false,
+        has_tray_title: false,
+        has_tray_anchor_rect: false,
+        has_tray_split_clicks: false,
+        reserved: 0,
     };
     assert_eq!(web.capabilities().expect("web caps"), expected);
 
@@ -30,7 +35,10 @@ fn web_desktop_menu_honestly_reports_all_false_and_validates_ingress() {
         .action(1, "Copy", "CmdOrCtrl+C")
         .build_items()
         .expect("valid");
-    assert_eq!(direct.set_app_menu(valid_items.clone()), Err(NveModStatus::Unsupported));
+    assert_eq!(
+        direct.set_app_menu(valid_items.clone()),
+        Err(NveModStatus::Unsupported)
+    );
     assert_eq!(
         direct.set_window_menu(1, valid_items.clone()),
         Err(NveModStatus::Unsupported)
@@ -47,7 +55,7 @@ fn web_desktop_menu_honestly_reports_all_false_and_validates_ingress() {
     assert_eq!(
         direct.show_context_menu(ContextMenuRequest {
             request_id: 1,
-            window_id: 1,
+            surface_id: 1,
             x: 10.0,
             y: 20.0,
             items: valid_items,
@@ -57,20 +65,48 @@ fn web_desktop_menu_honestly_reports_all_false_and_validates_ingress() {
     assert_eq!(
         direct.set_tray_icon(TrayIconSpec {
             tray_id: 1,
+            title: String::new(),
             tooltip: "Web".to_owned(),
-            icon_width: 0,
-            icon_height: 0,
-            icon_rgba: Vec::new(),
+            accessible_label: "Web".to_owned(),
+            icon_frames: Vec::new(),
             is_template: false,
+            visible: true,
+            menu_on_left_click: false,
             menu_items: Vec::new(),
         }),
         Err(NveModStatus::Unsupported)
     );
+    assert_eq!(
+        direct.update_tray_icon(TrayIconPatch {
+            tray_id: 1,
+            title: Some("T".to_owned()),
+            tooltip: None,
+            visible: Some(false),
+        }),
+        Err(NveModStatus::Unsupported)
+    );
     assert_eq!(direct.remove_tray_icon(1), Err(NveModStatus::Unsupported));
+    assert_eq!(
+        direct.get_tray_anchor_rect(1),
+        Err(NveModStatus::Unsupported)
+    );
 
     // Malformed ingress still returns InvalidArg rather than Unsupported.
     assert!(matches!(
         web.remove_tray_icon(0),
+        Err(ServiceError::InvalidArg(_))
+    ));
+    assert!(matches!(
+        web.get_tray_anchor_rect(0),
+        Err(ServiceError::InvalidArg(_))
+    ));
+    assert!(matches!(
+        web.update_tray_icon(TrayIconPatch {
+            tray_id: 0,
+            title: None,
+            tooltip: None,
+            visible: None,
+        }),
         Err(ServiceError::InvalidArg(_))
     ));
     assert!(matches!(
