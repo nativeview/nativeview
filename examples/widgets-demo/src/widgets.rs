@@ -88,22 +88,11 @@ pub fn TodosWidget() -> Element {
                 nve_table: widget_style().privacy_sensitive(),
                 nve_style: TypedStyle::new().flex_col().gap(4.0),
                 for item in domain.todos.iter().take(max_items) {
-                    view {
+                    Switch {
                         key: "{item.id}",
-                        nve_style: TypedStyle::new()
-                            .flex_row()
-                            .align_items(FlexAlign::Center)
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .gap(6.0),
-                        text {
-                            nve_style: TypedStyle::new().font_size(12.0),
-                            "{item.title}"
-                        }
-                        Switch {
-                            checked: item.done,
-                            label: Some(item.title.clone()),
-                            action: Some(toggle_action_for_domain::<DemoDomain>(toggle_todo(item.id))),
-                        }
+                        checked: item.done,
+                        label: Some(item.title.clone()),
+                        action: Some(toggle_action_for_domain::<DemoDomain>(toggle_todo(item.id))),
                     }
                 }
             }
@@ -125,7 +114,7 @@ pub fn FocusWidget() -> Element {
     let entry = use_widget_entry();
     let snap = entry.read();
     let domain: DemoDomain = snap.decode_state().unwrap_or_default();
-    let accent = ColorRgba::rgba(37, 99, 235, 255);
+    let accent = ColorRgba::rgba(59, 130, 246, 255);
     let remaining_m = ((domain.focus_end_s - snap.effective_epoch_s).max(0) + 59) / 60;
 
     rsx! {

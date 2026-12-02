@@ -108,7 +108,8 @@ using TableAdapterFn = AdapterResult (*)(JsonWriter& writer, const TableEmitCont
 ///      data: { actionId, schemaHash, payloadB64, hasToggleValue, toggleValue } }`
 [[nodiscard]] inline bool write_widget_action_execute(JsonWriter& writer, const TableEmitContext& ctx,
                                                       uint32_t node_index, std::string_view title,
-                                                      bool has_toggle_value, bool toggle_value) {
+                                                      bool has_toggle_value, bool toggle_value,
+                                                      std::string_view action_style = {}) {
   if (!ctx.widget_action.has(node_index)) return false;
   const host::RowRef row = ctx.widget_action.at(node_index);
   const uint64_t action_id = row.u64(NVE_TABLE_WIDGET_ACTION_ACTION_ID);
@@ -140,7 +141,7 @@ using TableAdapterFn = AdapterResult (*)(JsonWriter& writer, const TableEmitCont
     dw.key("toggleValue");
     dw.boolean(has_toggle_value ? toggle_value : false);
     dw.end_object();
-  });
+  }, action_style);
   return writer.ok();
 }
 
@@ -323,7 +324,10 @@ inline AdapterResult default_toggle_adapter(JsonWriter& writer, const TableEmitC
     data.disabled = true;
   }
   toggle::windows::ToggleEmitOptions opts{};
-  if (node_is_accentable(ctx, node_index)) opts.checked_style = "accent";
+  // Windows 11 Widgets Board dark-mode HostConfig inherits a pale light-theme background for
+  // `Container.style: "accent"`, making checked toggles harsh white boxes in dark mode.
+  // Use `"emphasis"` (translucent theme-native tint) paired with a `"good"` green checkmark.
+  opts.checked_style = "emphasis";
 
   const bool has_action = !data.disabled && ctx.widget_action.has(node_index);
   return emit_with_optional_spacing(writer, spacing, [&](JsonWriter& w) {

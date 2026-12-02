@@ -46,7 +46,7 @@ if (-not (Test-Path $Exe)) {
 
 if (-not $SkipPreview) {
     Write-Host "==> [4/4] Running Adaptive Cards 1.5 live preview..."
-    & $Exe --preview
+    & $Exe --preview | Out-Host
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

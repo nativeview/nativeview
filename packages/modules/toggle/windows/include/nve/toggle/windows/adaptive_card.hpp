@@ -73,6 +73,8 @@ struct ToggleEmitOptions {
   std::string_view checked_indicator = "\xE2\x9C\x93";
   /// UTF-8 indicator glyph for the unchecked state (`○`).
   std::string_view unchecked_indicator = "\xE2\x97\x8B";
+  /// Optional AC 1.5 `TextBlock.color` for the checked indicator (`"good"` = green in dark & light).
+  std::string_view checked_indicator_color = "good";
 };
 
 /// Helper for `selectAction` callbacks: emits a canonical AC 1.5 `Action.Execute` object with
@@ -80,13 +82,17 @@ struct ToggleEmitOptions {
 /// gathering form inputs) and invokes `write_data(sink)` for `"data"` when supplied.
 template <JsonSink Sink, class DataFn>
 inline void write_execute_select_action(Sink& sink, std::string_view verb, std::string_view title,
-                                        DataFn&& write_data) {
+                                        DataFn&& write_data, std::string_view style = {}) {
   sink.begin_object();
   sink.key("type");
   sink.str("Action.Execute");
   if (!title.empty()) {
     sink.key("title");
     sink.str(title);
+  }
+  if (!style.empty()) {
+    sink.key("style");
+    sink.str(style);
   }
   if (!verb.empty()) {
     sink.key("verb");
@@ -190,6 +196,12 @@ inline void write_adaptive_card_toggle(Sink& sink, const ToggleData& data, const
   sink.key("weight");
   sink.str("bolder");
   if (data.disabled) {
+    sink.key("isSubtle");
+    sink.boolean(true);
+  } else if (data.checked && !opts.checked_indicator_color.empty()) {
+    sink.key("color");
+    sink.str(opts.checked_indicator_color);
+  } else if (!data.checked) {
     sink.key("isSubtle");
     sink.boolean(true);
   }
