@@ -27,6 +27,9 @@ use skia_safe::Image;
 #[cfg(any(unix, target_os = "android"))]
 use skia_safe::{AlphaType, ColorType};
 
+#[cfg(any(unix, target_os = "android"))]
+use super::external_texture::select_frame_color_space;
+
 /// Optional external-memory & YCbCr device capabilities discovered during Vulkan device creation.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -116,14 +119,16 @@ impl Drop for VulkanTextureHandles {
 }
 
 /// Probes optional external-memory & YCbCr device extensions advertised by the physical device,
-/// enforcing Vulkan extension dependencies (`VK_EXT_external_memory_dma_buf` requires
-/// `VK_KHR_external_memory_fd`, `VK_EXT_image_drm_format_modifier` requires
-/// `VK_KHR_image_format_list`, `VK_ANDROID_external_memory_android_hardware_buffer` requires
-/// `VK_EXT_queue_family_foreign`).
+/// enforcing Vulkan 1.1+ API version and Vulkan extension dependencies
+/// (`VK_EXT_external_memory_dma_buf` requires `VK_KHR_external_memory_fd`,
+/// `VK_EXT_image_drm_format_modifier` requires `VK_KHR_image_format_list`,
+/// `VK_ANDROID_external_memory_android_hardware_buffer` requires `VK_EXT_queue_family_foreign`).
 pub(crate) fn probe_external_device_extensions(
+    api_version: u32,
     available: &[ash_vk::ExtensionProperties],
 ) -> (Vec<&'static CStr>, VulkanExternalCaps) {
     probe_external_device_extensions_for_target(
+        api_version,
         available,
         cfg!(target_os = "linux"),
         cfg!(target_os = "android"),
@@ -131,10 +136,14 @@ pub(crate) fn probe_external_device_extensions(
 }
 
 pub(crate) fn probe_external_device_extensions_for_target(
+    api_version: u32,
     available: &[ash_vk::ExtensionProperties],
     enable_linux: bool,
     enable_android: bool,
 ) -> (Vec<&'static CStr>, VulkanExternalCaps) {
+    if api_version < ash_vk::API_VERSION_1_1 {
+        return (Vec::new(), VulkanExternalCaps::default());
+    }
     let has = |target: &CStr| -> bool {
         available.iter().any(|p| {
             // SAFETY: Vulkan guarantees `extension_name` is a NUL-terminated C string.
@@ -182,15 +191,14 @@ pub(crate) fn probe_external_device_extensions_for_target(
 pub(crate) fn query_sampler_ycbcr_conversion(
     instance: &ash::Instance,
     physical_device: ash_vk::PhysicalDevice,
+    api_version: u32,
 ) -> bool {
-    // SAFETY: `instance` and `physical_device` are live Vulkan handles (1.0 core query).
-    let props = unsafe { instance.get_physical_device_properties(physical_device) };
-    if props.api_version < ash_vk::API_VERSION_1_1 {
+    if api_version < ash_vk::API_VERSION_1_1 {
         return false;
     }
     let mut ycbcr = ash_vk::PhysicalDeviceSamplerYcbcrConversionFeatures::default();
     let mut features2 = ash_vk::PhysicalDeviceFeatures2::default().push_next(&mut ycbcr);
-    // SAFETY: `props.api_version >= VK_API_VERSION_1_1`; `ycbcr` outlives the call.
+    // SAFETY: `api_version >= VK_API_VERSION_1_1`; `ycbcr` outlives the call.
     unsafe { instance.get_physical_device_features2(physical_device, &mut features2) };
     ycbcr.sampler_ycbcr_conversion == ash_vk::TRUE
 }
@@ -236,12 +244,8 @@ pub(crate) fn select_memory_type_index(
 
 #[cfg(any(unix, target_os = "android"))]
 pub(super) fn identity_components() -> vk::ComponentMapping {
-    vk::ComponentMapping {
-        r: vk::ComponentSwizzle::VK_COMPONENT_SWIZZLE_IDENTITY,
-        g: vk::ComponentSwizzle::VK_COMPONENT_SWIZZLE_IDENTITY,
-        b: vk::ComponentSwizzle::VK_COMPONENT_SWIZZLE_IDENTITY,
-        a: vk::ComponentSwizzle::VK_COMPONENT_SWIZZLE_IDENTITY,
-    }
+    let id = vk::ComponentSwizzle::VK_COMPONENT_SWIZZLE_IDENTITY;
+    vk::ComponentMapping { r: id, g: id, b: id, a: id }
 }
 
 /// Shared Skia Ganesh `VkImage` borrow helper for DMA-BUF and AHardwareBuffer importers.
@@ -251,41 +255,22 @@ pub(super) fn identity_components() -> vk::ComponentMapping {
 #[cfg(any(unix, target_os = "android"))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn borrow_vk_image_texture(
-    ctx: &VulkanExternalContext,
-    dc: &mut DirectContext,
-    vk_image: ash_vk::Image,
-    dims: (i32, i32),
-    sk_tiling: vk::ImageTiling,
-    sk_fmt: vk::Format,
-    color_type: ColorType,
-    alpha_type: AlphaType,
-    ycbcr: Option<vk::YcbcrConversionInfo>,
-    label: &str,
+    ctx: &VulkanExternalContext, dc: &mut DirectContext, frame: &ExternalFrame,
+    vk_image: ash_vk::Image, dims: (i32, i32), sk_tiling: vk::ImageTiling, sk_fmt: vk::Format,
+    color_type: ColorType, alpha_type: AlphaType, ycbcr: Option<vk::YcbcrConversionInfo>, label: &str,
 ) -> Option<Image> {
-    let queue_family = if ctx.caps.queue_family_foreign {
-        ash_vk::QUEUE_FAMILY_FOREIGN_EXT
-    } else {
-        ash_vk::QUEUE_FAMILY_EXTERNAL
-    };
+    let qf = if ctx.caps.queue_family_foreign { ash_vk::QUEUE_FAMILY_FOREIGN_EXT } else { ash_vk::QUEUE_FAMILY_EXTERNAL };
     // SAFETY: `vk_image` stays alive in `VulkanTextureHandles` strictly longer than Skia's `Image`.
     let mut sk_img_info = unsafe {
         vk::ImageInfo::new(
-            vk_image.as_raw() as _,
-            vk::Alloc::default(),
-            sk_tiling,
-            vk::ImageLayout::GENERAL,
-            sk_fmt,
-            1,
-            queue_family,
-            ycbcr,
-            Protected::No,
-            vk::SharingMode::EXCLUSIVE,
+            vk_image.as_raw() as _, vk::Alloc::default(), sk_tiling, vk::ImageLayout::GENERAL,
+            sk_fmt, 1, qf, ycbcr, Protected::No, vk::SharingMode::EXCLUSIVE,
         )
     };
     sk_img_info.image_usage_flags = ash_vk::ImageUsageFlags::SAMPLED.as_raw();
     // SAFETY: `sk_img_info` describes the valid bound `vk_image`.
     let backend_tex = unsafe { gpu::backend_textures::make_vk(dims, &sk_img_info, label) };
-    gpu::images::borrow_texture_from(dc, &backend_tex, SurfaceOrigin::TopLeft, color_type, alpha_type, None)
+    gpu::images::borrow_texture_from(dc, &backend_tex, SurfaceOrigin::TopLeft, color_type, alpha_type, select_frame_color_space(frame))
 }
 
 /// Imports a `DmaBuf` or `AndroidHardwareBuffer`-backed [`ExternalFrameLease`] zero-copy into
@@ -360,8 +345,8 @@ mod tests {
         assert_eq!(select_memory_type_index(&props, 0b111), Some(1));
         assert_eq!(select_memory_type_index(&props, 0b101), Some(0));
 
-        // 1. Empty extensions -> all disabled.
-        let (exts, caps) = probe_external_device_extensions_for_target(&[], true, true);
+        // 1. Empty extensions or Vulkan 1.0 ICD -> all disabled.
+        let (exts, caps) = probe_external_device_extensions_for_target(ash_vk::API_VERSION_1_1, &[], true, true);
         assert!(exts.is_empty());
         assert_eq!(caps, VulkanExternalCaps::default());
 
@@ -371,11 +356,12 @@ mod tests {
             make_ext_prop(ash::ext::external_memory_dma_buf::NAME),
             make_ext_prop(ash::ext::image_drm_format_modifier::NAME),
         ];
-        let (exts, caps) = probe_external_device_extensions_for_target(&missing_deps, true, false);
+        let (exts, caps) = probe_external_device_extensions_for_target(ash_vk::API_VERSION_1_1, &missing_deps, true, false);
         assert!(exts.is_empty());
         assert!(!caps.external_memory_dma_buf && !caps.image_drm_format_modifier);
 
-        // 3. Linux with all dependencies present enables all Linux external-memory extensions.
+        // 3. Linux with all dependencies present enables all Linux external-memory extensions on 1.1+,
+        //    and stays completely disabled on Vulkan 1.0 ICDs.
         let all_linux = [
             make_ext_prop(ash::khr::external_memory_fd::NAME),
             make_ext_prop(ash::ext::external_memory_dma_buf::NAME),
@@ -383,21 +369,23 @@ mod tests {
             make_ext_prop(ash::ext::image_drm_format_modifier::NAME),
             make_ext_prop(ash::ext::queue_family_foreign::NAME),
         ];
-        let (exts, caps) = probe_external_device_extensions_for_target(&all_linux, true, false);
+        let (v10_exts, v10_caps) = probe_external_device_extensions_for_target(ash_vk::API_VERSION_1_0, &all_linux, true, true);
+        assert!(v10_exts.is_empty() && v10_caps == VulkanExternalCaps::default());
+        let (exts, caps) = probe_external_device_extensions_for_target(ash_vk::API_VERSION_1_1, &all_linux, true, false);
         assert_eq!(exts.len(), 5);
         assert!(caps.external_memory_fd && caps.external_memory_dma_buf);
         assert!(caps.image_format_list && caps.image_drm_format_modifier && caps.queue_family_foreign);
 
         // 4. Android dependency gate: AHB requires `VK_EXT_queue_family_foreign`.
         let ahb_only = [make_ext_prop(ash::android::external_memory_android_hardware_buffer::NAME)];
-        let (exts, caps) = probe_external_device_extensions_for_target(&ahb_only, false, true);
+        let (exts, caps) = probe_external_device_extensions_for_target(ash_vk::API_VERSION_1_1, &ahb_only, false, true);
         assert!(exts.is_empty() && !caps.android_hardware_buffer);
 
         let ahb_with_foreign = [
             make_ext_prop(ash::ext::queue_family_foreign::NAME),
             make_ext_prop(ash::android::external_memory_android_hardware_buffer::NAME),
         ];
-        let (exts, caps) = probe_external_device_extensions_for_target(&ahb_with_foreign, false, true);
+        let (exts, caps) = probe_external_device_extensions_for_target(ash_vk::API_VERSION_1_1, &ahb_with_foreign, false, true);
         assert_eq!(exts.len(), 2);
         assert!(caps.queue_family_foreign && caps.android_hardware_buffer);
     }

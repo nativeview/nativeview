@@ -74,51 +74,58 @@ impl VulkanRetirementPool {
         self.worker.as_ref().map_or(0, AsyncRetirementWorker::completed_ticket)
     }
 
+    #[inline]
+    pub(super) fn is_device_lost(&self) -> bool {
+        self.worker.as_ref().is_some_and(AsyncRetirementWorker::is_device_lost)
+    }
+
+    /// Submits a dedicated retirement fence on `queue` and hands `(ticket, fence, batch)` to the
+    /// background worker. On any error, returns `batch` back to the caller so the caller can wait
+    /// for GPU idle BEFORE dropping `VulkanTextureHandles` (preventing GPU UAF and `VkFence` leaks).
     pub(super) fn submit_and_enqueue(
         &mut self,
         device: &ash::Device,
         queue: ash_vk::Queue,
         ticket: u64,
         batch: Vec<GpuDropToken>,
-    ) -> Result<(), GpuSurfaceError> {
-        let fence = {
-            let mut pool = self.free_fences.lock().unwrap_or_else(|e| e.into_inner());
-            pool.pop()
-        };
-        let fence = match fence {
+    ) -> Result<(), (GpuSurfaceError, Vec<GpuDropToken>)> {
+        if self.is_device_lost() {
+            return Err((classify_vk_present_err(ash_vk::Result::ERROR_DEVICE_LOST, "vkRetirementWorker"), batch));
+        }
+        let pooled = self.free_fences.lock().unwrap_or_else(|e| e.into_inner()).pop();
+        let fence = match pooled {
             Some(f) => f,
-            None => {
-                // SAFETY: `device` is a live Vulkan logical device.
-                unsafe { device.create_fence(&ash_vk::FenceCreateInfo::default(), None) }
-                    .map_err(|e| classify_vk_present_err(e, "vkCreateFence(retire)"))?
-            }
+            // SAFETY: `device` is a live Vulkan logical device.
+            None => match unsafe { device.create_fence(&ash_vk::FenceCreateInfo::default(), None) } {
+                Ok(f) => f,
+                Err(e) => return Err((classify_vk_present_err(e, "vkCreateFence(retire)"), batch)),
+            },
         };
-        // SAFETY: `queue` and `fence` belong to `device`; empty submit completes strictly after
-        // all earlier draws on `queue` that sampled external textures in `batch`.
+        // SAFETY: `queue` and `fence` belong to `device`; empty submit completes after prior draws.
         if let Err(e) = unsafe { device.queue_submit(queue, &[], fence) } {
             // SAFETY: `fence` was not submitted; destroy immediately while `device` is live.
             unsafe { device.destroy_fence(fence, None) };
-            return Err(classify_vk_present_err(e, "vkQueueSubmit(retire)"));
+            return Err((classify_vk_present_err(e, "vkQueueSubmit(retire)"), batch));
         }
         if self.worker.is_none() {
             self.worker = AsyncRetirementWorker::spawn(
                 "nve-vk-retire",
-                VkRetirementDriver {
-                    device: device.clone(),
-                    free_fences: Arc::clone(&self.free_fences),
-                },
+                VkRetirementDriver { device: device.clone(), free_fences: Arc::clone(&self.free_fences) },
                 None,
             );
         }
         if let Some(worker) = self.worker.as_ref() {
-            worker.enqueue(ticket, fence, batch);
-        } else {
-            // Synchronous fallback if OS refuses thread creation.
-            // SAFETY: `fence` was just submitted on `device`.
-            unsafe {
-                let _ = device.wait_for_fences(&[fence], true, u64::MAX);
-                device.destroy_fence(fence, None);
+            if let Err((rejected_fence, rejected_batch)) = worker.enqueue(ticket, fence, batch) {
+                // SAFETY: `rejected_fence` was submitted on `device`; sync unless device lost, then destroy.
+                unsafe {
+                    if !self.is_device_lost() { let _ = device.wait_for_fences(&[rejected_fence], true, u64::MAX); }
+                    device.destroy_fence(rejected_fence, None);
+                }
+                return Err((classify_vk_present_err(ash_vk::Result::ERROR_DEVICE_LOST, "vkRetirementEnqueue"), rejected_batch));
             }
+        } else {
+            // SAFETY: synchronous fallback if OS refuses thread creation; wait then destroy `fence`.
+            unsafe { let _ = device.wait_for_fences(&[fence], true, u64::MAX); device.destroy_fence(fence, None); }
             drop(batch);
         }
         Ok(())

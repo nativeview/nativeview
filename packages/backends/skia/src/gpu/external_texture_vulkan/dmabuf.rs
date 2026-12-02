@@ -170,75 +170,38 @@ pub(super) fn import_dmabuf_frame(
     let raw_fd = i32::try_from(frame.raw_handle).ok()?;
     let (w_i32, h_i32) = (i32::try_from(frame.width).ok()?, i32::try_from(frame.height).ok()?);
     let (ash_fmt, sk_fmt, ct, at, is_yuv) = match frame.pixel_format_enum()? {
-        FramePixelFormat::Bgra8 => (
-            ash_vk::Format::B8G8R8A8_UNORM,
-            vk::Format::B8G8R8A8_UNORM,
-            ColorType::BGRA8888,
-            AlphaType::Premul,
-            false,
-        ),
-        FramePixelFormat::Rgba8 => (
-            ash_vk::Format::R8G8B8A8_UNORM,
-            vk::Format::R8G8B8A8_UNORM,
-            ColorType::RGBA8888,
-            AlphaType::Premul,
-            false,
-        ),
-        FramePixelFormat::Nv12 => (
-            ash_vk::Format::G8_B8R8_2PLANE_420_UNORM,
-            vk::Format::G8_B8R8_2PLANE_420_UNORM,
-            ColorType::RGBA8888,
-            AlphaType::Opaque,
-            true,
-        ),
-        FramePixelFormat::P010 => (
-            ash_vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
-            vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16,
-            ColorType::RGBA8888,
-            AlphaType::Opaque,
-            true,
-        ),
+        FramePixelFormat::Bgra8 => (ash_vk::Format::B8G8R8A8_UNORM, vk::Format::B8G8R8A8_UNORM, ColorType::BGRA8888, AlphaType::Premul, false),
+        FramePixelFormat::Rgba8 => (ash_vk::Format::R8G8B8A8_UNORM, vk::Format::R8G8B8A8_UNORM, ColorType::RGBA8888, AlphaType::Premul, false),
+        FramePixelFormat::Nv12 => (ash_vk::Format::G8_B8R8_2PLANE_420_UNORM, vk::Format::G8_B8R8_2PLANE_420_UNORM, ColorType::RGBA8888, AlphaType::Opaque, true),
+        FramePixelFormat::P010 => (ash_vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16, vk::Format::G10X6_B10X6R10X6_2PLANE_420_UNORM_3PACK16, ColorType::RGBA8888, AlphaType::Opaque, true),
         FramePixelFormat::Yuv420_888 => return None,
     };
     if is_yuv && !ctx.caps.sampler_ycbcr_conversion {
         return None;
     }
 
-    let plane_count = usize::from(frame.plane_count).clamp(1, 2);
+    let plane_count = usize::from(frame.plane_count);
+    if plane_count == 0 || plane_count > 2 {
+        return None;
+    }
     let mut plane_layouts = [ash_vk::SubresourceLayout::default(); 2];
     for (i, layout) in plane_layouts.iter_mut().enumerate().take(plane_count) {
         layout.offset = u64::from(frame.planes[i].offset);
         layout.row_pitch = u64::from(frame.planes[i].stride_bytes);
     }
 
-    let use_drm_mod =
-        ctx.caps.image_drm_format_modifier && frame.aux_handle != DRM_FORMAT_MOD_INVALID;
+    let use_drm_mod = ctx.caps.image_drm_format_modifier && frame.aux_handle != DRM_FORMAT_MOD_INVALID;
     let (ash_tiling, sk_tiling, format_features) = if use_drm_mod {
+        if plane_layouts[..plane_count].iter().any(|l| l.row_pitch == 0) { return None; }
         let feats = query_drm_modifier_features(ctx, ash_fmt, frame.aux_handle, plane_count as u32)?;
-        (
-            ash_vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
-            vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT,
-            feats,
-        )
+        (ash_vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT, vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT, feats)
     } else if !is_yuv && frame.planes[0].offset == 0 {
-        // Without DRM format modifier explicit plane layouts, only tightly-packed strides can be
-        // safely imported; fall back cleanly to CPU if the producer supplied a padded row stride.
-        let min_row = frame.width.checked_mul(4)?;
+        // Without DRM format modifier explicit plane layouts, only tightly-packed strides are valid.
         let stride = frame.planes[0].stride_bytes;
-        if stride != 0 && stride != min_row {
-            return None;
-        }
+        if stride != 0 && stride != frame.width.checked_mul(4)? { return None; }
         // SAFETY: `ctx.instance` and `ctx.physical_device` are live Vulkan handles.
-        let props = unsafe {
-            ctx.instance
-                .get_physical_device_format_properties(ctx.physical_device, ash_fmt)
-        };
-        if !props
-            .optimal_tiling_features
-            .contains(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE)
-        {
-            return None;
-        }
+        let props = unsafe { ctx.instance.get_physical_device_format_properties(ctx.physical_device, ash_fmt) };
+        if !props.optimal_tiling_features.contains(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE) { return None; }
         (ash_vk::ImageTiling::OPTIMAL, vk::ImageTiling::OPTIMAL, props.optimal_tiling_features)
     } else {
         return None;
@@ -318,7 +281,7 @@ pub(super) fn import_dmabuf_frame(
     unsafe { ctx.device.bind_image_memory(vk_image, vk_mem, 0) }.ok()?;
 
     let img = borrow_vk_image_texture(
-        ctx, dc, vk_image, (w_i32, h_i32), sk_tiling, sk_fmt, ct, at, ycbcr, "nve_ext_vk_dmabuf",
+        ctx, dc, frame, vk_image, (w_i32, h_i32), sk_tiling, sk_fmt, ct, at, ycbcr, "nve_ext_vk_dmabuf",
     )?;
     Some((img, handles))
 }

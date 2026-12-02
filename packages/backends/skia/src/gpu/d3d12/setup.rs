@@ -118,10 +118,12 @@ impl FenceWaitDriver for D3D12FenceDriver {
 
 /// Monotonic `ID3D12Fence` ticket tracker + push-based async retirement worker for external textures.
 pub(super) struct D3D12FenceTracker {
-    // Drop order: `staged` & `worker` (joins thread, drops retired payloads) strictly BEFORE `fence`.
+    // Drop order: `staged` & `worker` (joins thread, drops retired payloads) strictly BEFORE `fence`,
+    // and `fence` strictly BEFORE `_event` (`CloseHandle` never runs while `ID3D12Fence` is alive).
     staged: Vec<GpuDropToken>,
     worker: Option<AsyncRetirementWorker<()>>,
     fence: ID3D12Fence,
+    _event: Option<Arc<Win32Event>>,
     next_ticket: u64,
     completed_ticket: u64,
 }
@@ -137,6 +139,7 @@ impl D3D12FenceTracker {
             staged: Vec::new(),
             worker: None,
             fence,
+            _event: None,
             next_ticket: 1,
             completed_ticket: 0,
         })
@@ -144,7 +147,14 @@ impl D3D12FenceTracker {
 
     fn ensure_worker(&mut self) -> Option<&AsyncRetirementWorker<()>> {
         if self.worker.is_none() {
-            let event = Arc::new(Win32Event::new().ok()?);
+            let event = match self._event.as_ref() {
+                Some(ev) => Arc::clone(ev),
+                None => {
+                    let ev = Arc::new(Win32Event::new().ok()?);
+                    self._event = Some(Arc::clone(&ev));
+                    ev
+                }
+            };
             let wake_evt = Arc::clone(&event);
             self.worker = AsyncRetirementWorker::spawn(
                 "nve-d3d12-retire",
@@ -200,7 +210,9 @@ impl D3D12FenceTracker {
         let batch = std::mem::take(&mut self.staged);
         if !batch.is_empty() {
             if let Some(worker) = self.ensure_worker() {
-                worker.enqueue(ticket, (), batch);
+                if let Err((_, rejected)) = worker.enqueue(ticket, (), batch) {
+                    drop(rejected);
+                }
             } else if let Ok(ev) = Win32Event::new() {
                 // SAFETY: `self.fence` and `ev.0` are live; synchronous fallback if thread spawn fails.
                 if unsafe { self.fence.SetEventOnCompletion(ticket, ev.0) }.is_ok() {

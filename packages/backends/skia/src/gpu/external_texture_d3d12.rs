@@ -30,6 +30,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, DXGI_STANDARD_MULTISAMPLE_QUALITY_PATTERN,
 };
 
+use super::external_texture::select_frame_color_space;
+
 /// Cloned COM `ID3D12Device` + `ID3D12CommandQueue` handles shared between `D3D12NativeSwapchain`
 /// and [`super::external_texture::ExternalTextureCache`].
 #[doc(hidden)]
@@ -132,6 +134,28 @@ pub(crate) fn import_d3d12_frame(
         return None;
     }
 
+    let tex_info = d3d::TextureResourceInfo {
+        resource: resource.clone(),
+        alloc: None,
+        resource_state: D3D12_RESOURCE_STATE_COMMON,
+        format: dxgi_fmt,
+        sample_count: 1,
+        level_count: u32::from(desc.MipLevels),
+        sample_quality_pattern: DXGI_STANDARD_MULTISAMPLE_QUALITY_PATTERN,
+        protected: Protected::No,
+    };
+    let backend_tex = gpu::backend_textures::make_d3d((w_i32, h_i32), &tex_info, "nve_ext_d3d12");
+    let img = gpu::images::borrow_texture_from(
+        dc,
+        &backend_tex,
+        SurfaceOrigin::TopLeft,
+        color_type,
+        AlphaType::Premul,
+        select_frame_color_space(frame),
+    )?;
+
+    // Open and enqueue the producer fence wait strictly AFTER `borrow_texture_from` succeeds so a
+    // failed Skia wrap never stalls the command queue on an unused fence.
     let shared_fence = if frame.aux_handle != 0 {
         let mut opened_fence: Option<ID3D12Fence> = None;
         // SAFETY: `frame.aux_handle` is a live shared NT fence handle retained by `lease`.
@@ -150,25 +174,6 @@ pub(crate) fn import_d3d12_frame(
         None
     };
 
-    let tex_info = d3d::TextureResourceInfo {
-        resource: resource.clone(),
-        alloc: None,
-        resource_state: D3D12_RESOURCE_STATE_COMMON,
-        format: dxgi_fmt,
-        sample_count: 1,
-        level_count: u32::from(desc.MipLevels),
-        sample_quality_pattern: DXGI_STANDARD_MULTISAMPLE_QUALITY_PATTERN,
-        protected: Protected::No,
-    };
-    let backend_tex = gpu::backend_textures::make_d3d((w_i32, h_i32), &tex_info, "nve_ext_d3d12");
-    let img = gpu::images::borrow_texture_from(
-        dc,
-        &backend_tex,
-        SurfaceOrigin::TopLeft,
-        color_type,
-        AlphaType::Premul,
-        None,
-    )?;
     Some((
         img,
         D3d12TextureHandles {

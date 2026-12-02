@@ -13,16 +13,17 @@ use std::ptr;
 
 use nve_resources::external_frame::{
     ExternalFrame, ExternalFrameLease, FrameBackingKind, FrameColorRange, FrameColorSpace,
-    FramePixelFormat, FrameTransfer,
+    FramePixelFormat,
 };
 use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_metal::{MTLDevice, MTLPixelFormat};
 use skia_safe::gpu::{self, mtl, DirectContext, SurfaceOrigin, YUVABackendTextures};
 use skia_safe::{
-    named_primaries, named_transfer_fn,
     yuva_info::{PlaneConfig, Subsampling},
-    AlphaType, ColorSpace, ColorType, Image, YUVAInfo, YUVColorSpace,
+    AlphaType, ColorType, Image, YUVAInfo, YUVColorSpace,
 };
+
+use super::external_texture::select_frame_color_space;
 
 /// Retained `id<MTLDevice>` handle shared between a Metal swapchain and its external-texture cache.
 pub(crate) type MetalDeviceHandle = Retained<ProtocolObject<dyn MTLDevice>>;
@@ -173,32 +174,6 @@ pub(crate) fn select_yuv_color_space(frame: &ExternalFrame) -> YUVColorSpace {
     if full { YUV_CS_FULL[idx] } else { YUV_CS_LIMITED[idx] }
 }
 
-/// Maps `frame`'s color primaries and transfer characteristics to a Skia CICP [`ColorSpace`] so
-/// HDR10 (`Pq`), `Hlg`, `Linear`, and wide-gamut (`Bt2020` / `DisplayP3`) textures are color-managed
-/// instead of sampled as raw untagged code values.
-#[inline]
-pub(crate) fn select_frame_color_space(frame: &ExternalFrame) -> Option<ColorSpace> {
-    let primaries = match frame.color_space_enum().unwrap_or(FrameColorSpace::Rec709) {
-        FrameColorSpace::Bt2020 => named_primaries::CicpId::Rec2020,
-        FrameColorSpace::DisplayP3 => named_primaries::CicpId::SMPTE_EG_432_1,
-        FrameColorSpace::Rec601 => named_primaries::CicpId::Rec601,
-        FrameColorSpace::Rec709 | FrameColorSpace::Srgb | FrameColorSpace::Unspecified => {
-            named_primaries::CicpId::Rec709
-        }
-    };
-    let transfer = match frame.transfer_enum().unwrap_or(FrameTransfer::Unspecified) {
-        FrameTransfer::Pq => named_transfer_fn::CicpId::PQ,
-        FrameTransfer::Hlg => named_transfer_fn::CicpId::HLG,
-        FrameTransfer::Linear => named_transfer_fn::CicpId::Linear,
-        FrameTransfer::Srgb => named_transfer_fn::CicpId::SRGB,
-        FrameTransfer::Unspecified => match frame.color_space_enum() {
-            Some(FrameColorSpace::Bt2020) => named_transfer_fn::CicpId::Rec2020_10bit,
-            Some(FrameColorSpace::DisplayP3) => named_transfer_fn::CicpId::SRGB,
-            _ => return None,
-        },
-    };
-    ColorSpace::new_cicp(primaries, transfer)
-}
 
 fn create_plane_texture(
     cache: *mut c_void, cv_pb: *mut c_void, pixel_format: usize,
@@ -295,7 +270,10 @@ pub(crate) fn import_metal_frame(
             if plane_count > 1 || cv_fmt != exp_cv { return None; }
             let (cv_tex, backend_tex) = create_plane_texture(cache_owner.cache, cv_pb, mtl_fmt, w, h, 0, "nve_ext_rgba")?;
             handles.cv_textures[0] = cv_tex;
-            let img = gpu::images::borrow_texture_from(dc, &backend_tex, SurfaceOrigin::TopLeft, ct, AlphaType::Premul, None)?;
+            let img = gpu::images::borrow_texture_from(
+                dc, &backend_tex, SurfaceOrigin::TopLeft, ct, AlphaType::Premul,
+                select_frame_color_space(frame),
+            )?;
             Some((img, handles))
         }
         FramePixelFormat::Nv12 => {

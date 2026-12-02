@@ -12,7 +12,7 @@ use nve_layout::image_place::compute_image_placement_scaled;
     all(feature = "skia-d3d", target_os = "windows"),
     feature = "skia-vulkan"
 ))]
-use nve_resources::external_frame::FrameTransfer;
+use nve_resources::external_frame::{FrameColorSpace, FrameTransfer};
 use nve_resources::external_frame::{
     with_decoded_cpu_frame, CpuPixelLayout, ExternalFrame, ExternalFrameLease,
     ExternalFrameRegistry, ExternalTextureId,
@@ -25,7 +25,7 @@ use skia_safe::gpu::{self, DirectContext};
     all(feature = "skia-d3d", target_os = "windows"),
     feature = "skia-vulkan"
 ))]
-use skia_safe::ColorSpace;
+use skia_safe::{named_primaries, named_transfer_fn, ColorSpace};
 use skia_safe::{
     canvas::SrcRectConstraint, images, AlphaType, Canvas, ColorType, Data, FilterMode, Image,
     ImageInfo, MipmapMode, Paint, Rect, SamplingOptions,
@@ -546,6 +546,38 @@ fn draw_oriented_external_image(
         canvas.draw_image_rect_with_sampling_options(sk_img, None, local_dst, sampling, image_paint);
     }
     canvas.restore();
+}
+
+/// Maps `frame`'s color primaries and transfer characteristics to a Skia CICP [`ColorSpace`] so
+/// HDR10 (`Pq`), `Hlg`, `Linear`, and wide-gamut (`Bt2020` / `DisplayP3`) textures are color-managed
+/// across Metal, Vulkan, and Direct3D 12 instead of sampled as raw untagged code values.
+#[cfg(any(
+    all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
+    all(feature = "skia-d3d", target_os = "windows"),
+    feature = "skia-vulkan"
+))]
+#[inline]
+pub(crate) fn select_frame_color_space(frame: &ExternalFrame) -> Option<ColorSpace> {
+    let primaries = match frame.color_space_enum().unwrap_or(FrameColorSpace::Rec709) {
+        FrameColorSpace::Bt2020 => named_primaries::CicpId::Rec2020,
+        FrameColorSpace::DisplayP3 => named_primaries::CicpId::SMPTE_EG_432_1,
+        FrameColorSpace::Rec601 => named_primaries::CicpId::Rec601,
+        FrameColorSpace::Rec709 | FrameColorSpace::Srgb | FrameColorSpace::Unspecified => {
+            named_primaries::CicpId::Rec709
+        }
+    };
+    let transfer = match frame.transfer_enum().unwrap_or(FrameTransfer::Unspecified) {
+        FrameTransfer::Pq => named_transfer_fn::CicpId::PQ,
+        FrameTransfer::Hlg => named_transfer_fn::CicpId::HLG,
+        FrameTransfer::Linear => named_transfer_fn::CicpId::Linear,
+        FrameTransfer::Srgb => named_transfer_fn::CicpId::SRGB,
+        FrameTransfer::Unspecified => match frame.color_space_enum() {
+            Some(FrameColorSpace::Bt2020) => named_transfer_fn::CicpId::Rec2020_10bit,
+            Some(FrameColorSpace::DisplayP3) => named_transfer_fn::CicpId::SRGB,
+            _ => return None,
+        },
+    };
+    ColorSpace::new_cicp(primaries, transfer)
 }
 
 #[cfg(any(

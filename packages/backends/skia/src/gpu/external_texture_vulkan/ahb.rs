@@ -111,24 +111,13 @@ pub(super) fn import_ahb_frame(
         } else {
             vk::SamplerYcbcrRange::ITU_NARROW
         };
-        let filter = if fmt_props
-            .format_features
-            .contains(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER)
-        {
-            vk::Filter::LINEAR
-        } else {
-            vk::Filter::NEAREST
-        };
+        let linear = fmt_props.format_features.contains(ash_vk::FormatFeatureFlags::SAMPLED_IMAGE_YCBCR_CONVERSION_LINEAR_FILTER);
         let info = vk::YcbcrConversionInfo::new_with_external_format(
-            fmt_props.external_format,
-            map_ash_ycbcr_model(fmt_props.suggested_ycbcr_model),
-            range,
+            fmt_props.external_format, map_ash_ycbcr_model(fmt_props.suggested_ycbcr_model), range,
             map_ash_chroma_loc(fmt_props.suggested_x_chroma_offset),
             map_ash_chroma_loc(fmt_props.suggested_y_chroma_offset),
-            filter,
-            0,
-            identity_components(),
-            fmt_props.format_features.as_raw(),
+            if linear { vk::Filter::LINEAR } else { vk::Filter::NEAREST },
+            0, identity_components(), fmt_props.format_features.as_raw(),
         );
         (vk::Format::UNDEFINED, ColorType::RGBA8888, AlphaType::Opaque, Some(info))
     } else if fmt_props.format == ash_vk::Format::B8G8R8A8_UNORM {
@@ -140,7 +129,7 @@ pub(super) fn import_ahb_frame(
     };
 
     let img = borrow_vk_image_texture(
-        ctx, dc, vk_image, (w_i32, h_i32), vk::ImageTiling::OPTIMAL, sk_fmt, ct, at, ycbcr,
+        ctx, dc, frame, vk_image, (w_i32, h_i32), vk::ImageTiling::OPTIMAL, sk_fmt, ct, at, ycbcr,
         "nve_ext_vk_ahb",
     )?;
     Some((img, handles))

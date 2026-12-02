@@ -210,6 +210,17 @@ mod imp {
             err
         }
 
+        fn sync_cpu_and_clear_retired(&mut self) {
+            let flush_ok = self.direct_context.flush_submit_and_sync_cpu().is_ok();
+            // SAFETY: `device` is a live COM `ID3D12Device`.
+            let dev_ok = unsafe { self._backend_context.device.GetDeviceRemovedReason() }.is_ok();
+            if flush_ok && dev_ok && !self.direct_context.abandoned() {
+                self.fence_tracker.clear_after_idle();
+            } else {
+                self.fence_tracker.mark_device_lost_and_clear();
+            }
+        }
+
         #[cfg(test)]
         pub(crate) fn direct_context_mut(&mut self) -> &mut DirectContext {
             &mut self.direct_context
@@ -323,8 +334,7 @@ mod imp {
 
         fn sync_gpu_before_evict(&mut self) {
             if !self.context_lost && !self.direct_context.abandoned() {
-                let _ = self.direct_context.flush_submit_and_sync_cpu();
-                self.fence_tracker.clear_after_idle();
+                self.sync_cpu_and_clear_retired();
             } else {
                 self.fence_tracker.mark_device_lost_and_clear();
             }
@@ -535,8 +545,7 @@ mod imp {
                     ))
                 });
                 if !err.is_context_lost() {
-                    let _ = self.direct_context.flush_submit_and_sync_cpu();
-                    self.fence_tracker.clear_after_idle();
+                    self.sync_cpu_and_clear_retired();
                 }
                 return Err(err);
             }
@@ -549,8 +558,7 @@ mod imp {
                     || GpuSurfaceError::PresentFailed(format!("ID3D12CommandQueue::Signal failed: {err}")),
                 );
                 if !mapped.is_context_lost() {
-                    let _ = self.direct_context.flush_submit_and_sync_cpu();
-                    self.fence_tracker.clear_after_idle();
+                    self.sync_cpu_and_clear_retired();
                 }
                 return Err(mapped);
             }

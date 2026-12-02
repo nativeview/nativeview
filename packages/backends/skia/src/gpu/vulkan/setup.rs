@@ -234,10 +234,12 @@ pub(super) fn create_device(
     let queue_infos = [ash_vk::DeviceQueueCreateInfo::default()
         .queue_family_index(queue_family_index)
         .queue_priorities(&priorities)];
-    // SAFETY: `instance` and `physical_device` are live Vulkan handles.
+    // SAFETY: `instance` and `physical_device` are live Vulkan handles (1.0 core query).
+    let api_version = unsafe { instance.get_physical_device_properties(physical_device).api_version };
+    // SAFETY: `instance` and `physical_device` are live Vulkan handles (1.0 core query).
     let available = unsafe { instance.enumerate_device_extension_properties(physical_device) }.unwrap_or_default();
-    let (opt_exts, mut caps) = probe_external_device_extensions(&available);
-    caps.sampler_ycbcr_conversion = query_sampler_ycbcr_conversion(instance, physical_device);
+    let (opt_exts, mut caps) = probe_external_device_extensions(api_version, &available);
+    caps.sampler_ycbcr_conversion = query_sampler_ycbcr_conversion(instance, physical_device, api_version);
 
     let mut all_exts: Vec<&'static CStr> = required_exts.to_vec();
     for ext in opt_exts {

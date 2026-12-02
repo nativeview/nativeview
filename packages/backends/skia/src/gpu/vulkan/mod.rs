@@ -175,14 +175,25 @@ mod imp {
             err
         }
 
-        fn handle_present_or_retire_err(&mut self, err: GpuSurfaceError) -> GpuSurfaceError {
+        fn handle_present_or_retire_err(
+            &mut self,
+            err: GpuSurfaceError,
+            extra_batch: Vec<GpuDropToken>,
+        ) -> GpuSurfaceError {
             if err.is_context_lost() {
+                drop(extra_batch);
                 return self.classify_and_record_err(err);
             }
-            // SAFETY: `self.owner.device` is live and not lost.
-            unsafe { let _ = self.owner.device.device_wait_idle(); }
-            self.staged_retired.clear();
-            self.retirement.wait_drained();
+            // SAFETY: `self.owner.device` is live; wait idle strictly BEFORE dropping retired handles.
+            if unsafe { self.owner.device.device_wait_idle() }.is_ok() {
+                drop(extra_batch);
+                self.staged_retired.clear();
+                self.retirement.wait_drained();
+            } else {
+                self.retirement.mark_device_lost();
+                drop(extra_batch);
+                self.staged_retired.clear();
+            }
             err
         }
 
@@ -315,14 +326,20 @@ mod imp {
         }
 
         fn is_context_lost(&mut self) -> bool {
-            if !self.context_lost
-                && (self.direct_context.abandoned() || self.direct_context.is_device_lost())
-            {
-                self.context_lost = true;
-                if let Some(win) = self.window.as_mut() {
-                    win.context_lost = true;
+            if !self.context_lost {
+                if self.retirement.is_device_lost() {
+                    self.record_context_loss(
+                        GpuContextLossReason::DeviceLost,
+                        ash_vk::Result::ERROR_DEVICE_LOST.as_raw(),
+                        "Vulkan async retirement worker observed device loss",
+                    );
+                } else if self.direct_context.abandoned() || self.direct_context.is_device_lost() {
+                    self.context_lost = true;
+                    if let Some(win) = self.window.as_mut() {
+                        win.context_lost = true;
+                    }
+                    self.owner.context_lost = true;
                 }
-                self.owner.context_lost = true;
             }
             self.context_lost
         }
@@ -364,14 +381,24 @@ mod imp {
         }
 
         fn sync_gpu_before_evict(&mut self) {
-            self.staged_retired.clear();
-            if !self.context_lost && !self.direct_context.abandoned() && !self.direct_context.is_device_lost() {
-                let _ = self.direct_context.flush_submit_and_sync_cpu();
-                // SAFETY: `self.owner.device` is live and healthy.
-                unsafe { let _ = self.owner.device.device_wait_idle(); }
-                self.retirement.wait_drained();
+            if !self.context_lost
+                && !self.direct_context.abandoned()
+                && !self.direct_context.is_device_lost()
+                && !self.retirement.is_device_lost()
+            {
+                let flush_ok = self.direct_context.flush_submit_and_sync_cpu().is_ok();
+                // SAFETY: `self.owner.device` is live and healthy; sync BEFORE dropping retired handles.
+                let idle_ok = unsafe { self.owner.device.device_wait_idle() }.is_ok();
+                if flush_ok && idle_ok {
+                    self.staged_retired.clear();
+                    self.retirement.wait_drained();
+                } else {
+                    self.retirement.mark_device_lost();
+                    self.staged_retired.clear();
+                }
             } else {
                 self.retirement.mark_device_lost();
+                self.staged_retired.clear();
             }
         }
 
@@ -548,7 +575,7 @@ mod imp {
                 };
                 if let Some(err) = present_err {
                     sync.in_flight_pending = false;
-                    return Err(self.handle_present_or_retire_err(err));
+                    return Err(self.handle_present_or_retire_err(err, Vec::new()));
                 }
                 // SAFETY: `self.owner.device`, `self.queue`, and `sync.in_flight` are valid live handles.
                 let fence_res = unsafe {
@@ -566,7 +593,7 @@ mod imp {
                 if let Err(err) = fence_res {
                     win.swapchain_dirty = true;
                     sync.in_flight_pending = false;
-                    return Err(self.handle_present_or_retire_err(err));
+                    return Err(self.handle_present_or_retire_err(err, Vec::new()));
                 }
                 let ticket = self.next_gpu_ticket;
                 self.next_gpu_ticket = ticket.saturating_add(1);
@@ -575,10 +602,10 @@ mod imp {
                 win.current_sync = (win.current_sync + 1) % win.sync_frames.len();
                 let batch = std::mem::take(&mut self.staged_retired);
                 if !batch.is_empty()
-                    && let Err(err) =
+                    && let Err((err, rejected_batch)) =
                         self.retirement.submit_and_enqueue(&self.owner.device, self.queue, ticket, batch)
                 {
-                    return Err(self.handle_present_or_retire_err(err));
+                    return Err(self.handle_present_or_retire_err(err, rejected_batch));
                 }
             }
             Ok(())

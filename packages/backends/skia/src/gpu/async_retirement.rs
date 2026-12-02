@@ -99,16 +99,23 @@ impl<F: Send + 'static> AsyncRetirementWorker<F> {
         })
     }
 
-    pub(crate) fn enqueue(&self, ticket: u64, fence: F, batch: Vec<GpuDropToken>) {
+    /// Enqueues `(ticket, fence, batch)` for async retirement. Returns `Err((fence, batch))` if
+    /// the worker is shutting down or already observed device loss, so callers can destroy `fence`
+    /// and synchronize before dropping `batch` (preventing `VkFence` leaks and GPU UAF).
+    pub(crate) fn enqueue(
+        &self,
+        ticket: u64,
+        fence: F,
+        batch: Vec<GpuDropToken>,
+    ) -> Result<(), (F, Vec<GpuDropToken>)> {
         let mut st = self.shared.lock_state();
         if st.shutdown || self.shared.device_lost.load(Ordering::Acquire) {
             drop(st);
-            drop(batch);
-            drop(fence);
-            return;
+            return Err((fence, batch));
         }
         st.pending.push_back((ticket, fence, batch));
         self.shared.cvar.notify_one();
+        Ok(())
     }
 
     #[inline]
@@ -122,7 +129,7 @@ impl<F: Send + 'static> AsyncRetirementWorker<F> {
         self.shared.completed_ticket.fetch_max(ticket, Ordering::Release);
     }
 
-    #[cfg(any(all(feature = "skia-d3d", target_os = "windows"), test))]
+    #[cfg(any(feature = "skia-vulkan", all(feature = "skia-d3d", target_os = "windows"), test))]
     #[inline]
     pub(crate) fn is_device_lost(&self) -> bool {
         self.shared.device_lost.load(Ordering::Acquire)
@@ -204,45 +211,33 @@ fn run_worker_loop<F, D: FenceWaitDriver<Fence = F>>(shared: Arc<Shared<F>>, mut
             continue;
         };
 
-        let mut fence_opt = Some(fence);
-        let mut batch_opt = Some(batch);
+        let (mut fence_opt, mut batch_opt) = (Some(fence), Some(batch));
+        let discard_cur = |drv: &mut D, fo: &mut Option<F>, bo: &mut Option<Vec<GpuDropToken>>| {
+            if let Some(f) = fo.take() { drv.discard_fence(f); }
+            drop(bo.take());
+        };
         loop {
             if shared.lock_state().shutdown {
-                if let Some(f) = fence_opt.take() {
-                    driver.discard_fence(f);
-                }
-                drop(batch_opt.take());
+                discard_cur(&mut driver, &mut fence_opt, &mut batch_opt);
                 break;
             }
             if shared.device_lost.load(Ordering::Acquire) {
-                if let Some(f) = fence_opt.take() {
-                    driver.discard_fence(f);
-                }
-                drop(batch_opt.take());
+                discard_cur(&mut driver, &mut fence_opt, &mut batch_opt);
                 drain_all_discard(&shared, &mut driver);
                 break;
             }
-            let Some(f_ref) = fence_opt.as_ref() else {
-                break;
-            };
+            let Some(f_ref) = fence_opt.as_ref() else { break; };
             match driver.wait_fence(ticket, f_ref) {
                 FenceWaitOutcome::Completed(done_ticket) => {
-                    shared
-                        .completed_ticket
-                        .fetch_max(done_ticket.max(ticket), Ordering::Release);
+                    shared.completed_ticket.fetch_max(done_ticket.max(ticket), Ordering::Release);
                     drop(batch_opt.take());
-                    if let Some(f) = fence_opt.take() {
-                        driver.recycle_fence(f);
-                    }
+                    if let Some(f) = fence_opt.take() { driver.recycle_fence(f); }
                     break;
                 }
                 FenceWaitOutcome::Pending => continue,
                 FenceWaitOutcome::DeviceLost => {
                     shared.device_lost.store(true, Ordering::Release);
-                    if let Some(f) = fence_opt.take() {
-                        driver.discard_fence(f);
-                    }
-                    drop(batch_opt.take());
+                    discard_cur(&mut driver, &mut fence_opt, &mut batch_opt);
                     drain_all_discard(&shared, &mut driver);
                     break;
                 }
@@ -334,8 +329,8 @@ mod tests {
         let p2 = gate.try_acquire_owned().expect("permit 2");
         assert!(gate.try_acquire_owned().is_none(), "gate saturated at 2");
 
-        worker.enqueue(1, 101, vec![Box::new(p1)]);
-        worker.enqueue(2, 102, vec![Box::new(p2)]);
+        assert!(worker.enqueue(1, 101, vec![Box::new(p1)]).is_ok());
+        assert!(worker.enqueue(2, 102, vec![Box::new(p2)]).is_ok());
         assert_eq!(gate.in_flight(), 2, "permits remain held until GPU signals fence");
 
         // Signal fence asynchronously without calling ANY poll/begin_frame method on the worker.
@@ -383,8 +378,8 @@ mod tests {
         .expect("spawn retirement worker");
 
         let gate = Arc::new(FrameBackpressureGate::new(2));
-        worker.enqueue(10, 201, vec![Box::new(gate.try_acquire_owned().unwrap())]);
-        worker.enqueue(11, 202, vec![Box::new(gate.try_acquire_owned().unwrap())]);
+        assert!(worker.enqueue(10, 201, vec![Box::new(gate.try_acquire_owned().unwrap())]).is_ok());
+        assert!(worker.enqueue(11, 202, vec![Box::new(gate.try_acquire_owned().unwrap())]).is_ok());
         worker.mark_device_lost();
         fail_lost.store(true, Ordering::Release);
 
@@ -392,6 +387,11 @@ mod tests {
         assert!(worker.is_device_lost());
         assert_eq!(gate.in_flight(), 0, "device loss must drop all queued payloads");
         assert_eq!(discarded.load(Ordering::Acquire), 2);
+        // Enqueueing after device loss must return the fence + batch back to the caller (no leak).
+        let rejected = worker.enqueue(12, 203, vec![Box::new(gate.try_acquire_owned().unwrap())]);
+        assert!(matches!(rejected, Err((203, _))));
+        drop(rejected);
+        assert_eq!(gate.in_flight(), 0);
 
         worker.shutdown();
         assert!(woke.load(Ordering::Acquire) >= 1);
