@@ -141,6 +141,13 @@ const VIDEO_TABLES: &[&nve_store::TableDesc] = &[&<nve_video::VideoPlayer as nve
 const WEBVIEW_TABLES: &[&nve_store::TableDesc] = &[&<nve_webview::WebView as nve_store::NveTable>::DESC];
 const CAMERA_TABLES: &[&nve_store::TableDesc] =
     &[&<nve_camera::CameraPreviewTable as nve_store::NveTable>::DESC];
+const GAUGE_TABLES: &[&nve_store::TableDesc] = &[&<nve_gauge::Gauge as nve_store::NveTable>::DESC];
+const PROGRESS_TABLES: &[&nve_store::TableDesc] =
+    &[&<nve_progress::Progress as nve_store::NveTable>::DESC];
+const DATE_TEXT_TABLES: &[&nve_store::TableDesc] =
+    &[&<nve_date_text::DateText as nve_store::NveTable>::DESC];
+const TOGGLE_TABLES: &[&nve_store::TableDesc] =
+    &[&<nve_toggle::Toggle as nve_store::NveTable>::DESC];
 const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
     &<nve_canvas::Canvas as nve_store::NveTable>::DESC,
     &<nve_svg::Svg as nve_store::NveTable>::DESC,
@@ -148,6 +155,10 @@ const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
     &<nve_video::VideoPlayer as nve_store::NveTable>::DESC,
     &<nve_webview::WebView as nve_store::NveTable>::DESC,
     &<nve_camera::CameraPreviewTable as nve_store::NveTable>::DESC,
+    &<nve_gauge::Gauge as nve_store::NveTable>::DESC,
+    &<nve_progress::Progress as nve_store::NveTable>::DESC,
+    &<nve_date_text::DateText as nve_store::NveTable>::DESC,
+    &<nve_toggle::Toggle as nve_store::NveTable>::DESC,
 ];
 
 /// Capability-module table mirrors for C/C++ and Swift hosts. They are generated here (tools may
@@ -183,6 +194,26 @@ fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen
             "camera",
             CAMERA_TABLES,
             "packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "gauge",
+            GAUGE_TABLES,
+            "packages/modules/gauge/cxx/include/nve/gauge/nve_gauge_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "progress",
+            PROGRESS_TABLES,
+            "packages/modules/progress/cxx/include/nve/progress/nve_progress_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "date_text",
+            DATE_TEXT_TABLES,
+            "packages/modules/date-text/cxx/include/nve/date_text/nve_date_text_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "toggle",
+            TOGGLE_TABLES,
+            "packages/modules/toggle/cxx/include/nve/toggle/nve_toggle_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES)?,
     ])

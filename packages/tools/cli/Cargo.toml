@@ -34,6 +34,10 @@ nve-blur = { workspace = true }
 nve-video = { workspace = true }
 nve-webview = { workspace = true }
 nve-camera = { workspace = true }
+nve-gauge = { workspace = true }
+nve-progress = { workspace = true }
+nve-date-text = { workspace = true }
+nve-toggle = { workspace = true }
 nve-clipboard = { workspace = true }
 nve-filesystem = { workspace = true }
 nve-secure-store = { workspace = true }

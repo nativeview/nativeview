@@ -3162,13 +3162,16 @@ dependencies = [
  "nve-canvas",
  "nve-clipboard",
  "nve-codegen",
+ "nve-date-text",
  "nve-dioxus",
  "nve-engine",
  "nve-filesystem",
+ "nve-gauge",
  "nve-haptics",
  "nve-layout",
  "nve-linking",
  "nve-mdx",
+ "nve-progress",
  "nve-runtime",
  "nve-scaffold",
  "nve-secure-store",
@@ -3177,6 +3180,7 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-toggle",
  "nve-video",
  "nve-webview",
  "nve-wire",
@@ -3239,6 +3243,41 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "toml",
+]
+
+[[package]]
+name = "nve-date-text"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-date-text-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-date-text",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-date-text-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nve-backend-web",
+ "nve-date-text",
+ "nve-engine",
+ "nve-store",
 ]
 
 [[package]]
@@ -3488,6 +3527,37 @@ dependencies = [
  "nve-codegen",
  "nve-host-services",
  "nve-test-support",
+]
+
+[[package]]
+name = "nve-gauge"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-gauge-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-skia",
+ "nve-gauge",
+ "nve-store",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-gauge-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-gauge",
+ "nve-store",
 ]
 
 [[package]]
@@ -3811,6 +3881,38 @@ dependencies = [
  "nve-backend-web",
  "nve-engine",
  "nve-motion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-progress"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-progress-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-skia",
+ "nve-progress",
+ "nve-store",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-progress-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-progress",
  "nve-store",
 ]
 
@@ -4306,6 +4408,38 @@ dependencies = [
  "js-sys",
  "nve-test-support",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "nve-toggle"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-toggle-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-skia",
+ "nve-store",
+ "nve-test-support",
+ "nve-toggle",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-toggle-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-toggle",
 ]
 
 [[package]]

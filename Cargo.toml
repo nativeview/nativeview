@@ -61,9 +61,15 @@ members = [
     "packages/modules/canvas/web",
     "packages/modules/clipboard",
     "packages/modules/clipboard/web",
+    "packages/modules/date-text",
+    "packages/modules/date-text/skia",
+    "packages/modules/date-text/web",
     "packages/modules/desktop-menu",
     "packages/modules/desktop-menu/web",
     "packages/modules/filesystem",
+    "packages/modules/gauge",
+    "packages/modules/gauge/skia",
+    "packages/modules/gauge/web",
     "packages/modules/haptics",
     "packages/modules/haptics/web",
     "packages/modules/inspector",
@@ -77,6 +83,9 @@ members = [
     "packages/modules/motion",
     "packages/modules/motion/skia",
     "packages/modules/motion/web",
+    "packages/modules/progress",
+    "packages/modules/progress/skia",
+    "packages/modules/progress/web",
     "packages/modules/secure-store",
     "packages/modules/storage",
     "packages/modules/svg",
@@ -85,6 +94,9 @@ members = [
     "packages/modules/svg/web",
     "packages/modules/system-env",
     "packages/modules/system-env/web",
+    "packages/modules/toggle",
+    "packages/modules/toggle/skia",
+    "packages/modules/toggle/web",
     "packages/modules/tv",
     "packages/modules/tv/web",
     "packages/modules/video",
@@ -181,9 +193,15 @@ nve-canvas-skia = { version = "0.1.0", path = "packages/modules/canvas/skia" }
 nve-canvas-web = { version = "0.1.0", path = "packages/modules/canvas/web" }
 nve-clipboard = { version = "0.1.0", path = "packages/modules/clipboard" }
 nve-clipboard-web = { version = "0.1.0", path = "packages/modules/clipboard/web" }
+nve-date-text = { version = "0.1.0", path = "packages/modules/date-text" }
+nve-date-text-skia = { version = "0.1.0", path = "packages/modules/date-text/skia" }
+nve-date-text-web = { version = "0.1.0", path = "packages/modules/date-text/web" }
 nve-desktop-menu = { version = "0.1.0", path = "packages/modules/desktop-menu" }
 nve-desktop-menu-web = { version = "0.1.0", path = "packages/modules/desktop-menu/web" }
 nve-filesystem = { version = "0.1.0", path = "packages/modules/filesystem" }
+nve-gauge = { version = "0.1.0", path = "packages/modules/gauge" }
+nve-gauge-skia = { version = "0.1.0", path = "packages/modules/gauge/skia" }
+nve-gauge-web = { version = "0.1.0", path = "packages/modules/gauge/web" }
 nve-haptics = { version = "0.1.0", path = "packages/modules/haptics" }
 nve-haptics-web = { version = "0.1.0", path = "packages/modules/haptics/web" }
 nve-inspector = { version = "0.1.0", path = "packages/modules/inspector" }
@@ -197,6 +215,9 @@ nve-linking-web = { version = "0.1.0", path = "packages/modules/linking/web" }
 nve-motion = { version = "0.1.0", path = "packages/modules/motion" }
 nve-motion-skia = { version = "0.1.0", path = "packages/modules/motion/skia" }
 nve-motion-web = { version = "0.1.0", path = "packages/modules/motion/web" }
+nve-progress = { version = "0.1.0", path = "packages/modules/progress" }
+nve-progress-skia = { version = "0.1.0", path = "packages/modules/progress/skia" }
+nve-progress-web = { version = "0.1.0", path = "packages/modules/progress/web" }
 nve-secure-store = { version = "0.1.0", path = "packages/modules/secure-store" }
 nve-svg = { version = "0.1.0", path = "packages/modules/svg" }
 nve-svg-macros = { version = "0.1.0", path = "packages/modules/svg/macros" }
@@ -204,6 +225,9 @@ nve-svg-skia = { version = "0.1.0", path = "packages/modules/svg/skia" }
 nve-svg-web = { version = "0.1.0", path = "packages/modules/svg/web" }
 nve-system-env = { version = "0.1.0", path = "packages/modules/system-env" }
 nve-system-env-web = { version = "0.1.0", path = "packages/modules/system-env/web" }
+nve-toggle = { version = "0.1.0", path = "packages/modules/toggle" }
+nve-toggle-skia = { version = "0.1.0", path = "packages/modules/toggle/skia" }
+nve-toggle-web = { version = "0.1.0", path = "packages/modules/toggle/web" }
 nve-tv = { version = "0.1.0", path = "packages/modules/tv" }
 nve-tv-web = { version = "0.1.0", path = "packages/modules/tv/web" }
 nve-video = { version = "0.1.0", path = "packages/modules/video" }
