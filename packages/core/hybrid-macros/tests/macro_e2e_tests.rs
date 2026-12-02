@@ -487,6 +487,37 @@ fn dual_format_parser_produces_identical_ir_and_hashes() {
 
     // Also verify the real codegen fixtures (`direct_services.rs` and `batch_services.rs`) parse
     // identically through both `parse_hybrid_rust_spec` and `parse_hybrid_mod`.
+    let parse_via_mod = |src: &str| -> nve_hybrid_spec::HybridFileSpec {
+        let ast = syn::parse_file(src).expect("fixture syn::parse_file");
+        let mut item_mod = ast
+            .items
+            .into_iter()
+            .find_map(|item| match item {
+                syn::Item::Mod(m)
+                    if m.attrs
+                        .iter()
+                        .any(|a| a.path().segments.last().is_some_and(|s| s.ident == "nve_hybrid_spec")) =>
+                {
+                    Some(m)
+                }
+                _ => None,
+            })
+            .expect("fixture has #[nve_hybrid_spec] mod");
+        let spec_pos = item_mod
+            .attrs
+            .iter()
+            .position(|a| a.path().segments.last().is_some_and(|s| s.ident == "nve_hybrid_spec"))
+            .expect("spec attr position");
+        let spec_attr = item_mod.attrs.remove(spec_pos);
+        let attr_tokens = match spec_attr.meta {
+            syn::Meta::Path(_) => proc_macro2::TokenStream::new(),
+            syn::Meta::List(list) => list.tokens,
+            syn::Meta::NameValue(_) => panic!("unexpected name-value spec attr"),
+        };
+        nve_hybrid_spec::parse_hybrid_mod(attr_tokens, &item_mod).expect("parse_hybrid_mod")
+    };
+
+    assert_eq!(short, parse_via_mod(&short_attr_src));
     for (ns, fixture) in [
         (
             "direct_services",
@@ -499,6 +530,8 @@ fn dual_format_parser_produces_identical_ir_and_hashes() {
     ] {
         let parsed_file =
             nve_hybrid_spec::parse_hybrid_rust_spec(fixture).expect("fixture file parses");
+        let parsed_mod = parse_via_mod(fixture);
+        assert_eq!(parsed_file, parsed_mod, "parse_hybrid_rust_spec vs parse_hybrid_mod parity for {ns}");
         assert_eq!(parsed_file.stem_snake(), ns);
         assert!(!parsed_file.modules.is_empty());
     }

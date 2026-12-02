@@ -3,9 +3,10 @@ name = "nve-module-build"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Zero-dependency build.rs helpers (pkg-config probing) for NVE native OS capability modules."
+description = "Shared build.rs helpers (cc compilation and pkg-config probing) for NVE native OS capability modules."
 
 [dependencies]
+cc = { workspace = true }
 
 [dev-dependencies]
 nve-test-support = { workspace = true }

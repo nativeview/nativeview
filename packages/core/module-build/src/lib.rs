@@ -1,8 +1,71 @@
-//! Zero-dependency `build.rs` helpers for NVE native OS capability modules.
+//! Shared `build.rs` helpers (`cc`-only) for NVE native OS capability modules.
+//!
+//! Consolidates Apple Objective-C, Win32 C, and Linux C / `pkg-config` native core compilation
+//! across `packages/modules/*` and `nve new module` templates without pulling in `nve-codegen`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+use std::env;
+use std::path::Path;
 use std::process::Command;
+
+/// Configuration for compiling an Apple Objective-C core (`.m`) on `macos` / `ios`.
+#[derive(Debug, Clone, Copy)]
+pub struct AppleCoreConfig<'a> {
+    pub source: &'a str,
+    pub header: &'a str,
+    pub include_dir: &'a str,
+    pub extra_files: &'a [&'a str],
+    pub extra_includes: &'a [&'a Path],
+    pub defines: &'a [(&'a str, &'a str)],
+    pub lib_name: &'a str,
+    pub frameworks: &'a [&'a str],
+    pub macos_frameworks: &'a [&'a str],
+    pub ios_frameworks: &'a [&'a str],
+}
+
+/// Configuration for compiling a Windows C core (`.c`) on `windows`.
+#[derive(Debug, Clone, Copy)]
+pub struct WinCoreConfig<'a> {
+    pub source: &'a str,
+    pub header: &'a str,
+    pub include_dir: &'a str,
+    pub extra_includes: &'a [&'a Path],
+    pub defines: &'a [(&'a str, &'a str)],
+    pub lib_name: &'a str,
+    pub link_libs: &'a [&'a str],
+}
+
+/// Configuration for compiling a plain Linux C core (`.c`, no `pkg-config`) on `linux`.
+#[derive(Debug, Clone, Copy)]
+pub struct LinuxCoreConfig<'a> {
+    pub source: &'a str,
+    pub header: &'a str,
+    pub include_dir: &'a str,
+    pub extra_includes: &'a [&'a Path],
+    pub defines: &'a [(&'a str, &'a str)],
+    pub lib_name: &'a str,
+}
+
+/// Configuration for compiling a `pkg-config`-probed Linux C core (`.c`) on native `linux` builds.
+#[derive(Debug, Clone, Copy)]
+pub struct LinuxPkgCoreConfig<'a> {
+    pub pkg: &'a str,
+    pub rustc_cfg: &'a str,
+    pub source: &'a str,
+    pub header: &'a str,
+    pub include_dir: &'a str,
+    pub extra_includes: &'a [&'a Path],
+    pub defines: &'a [(&'a str, &'a str)],
+    pub lib_name: &'a str,
+}
+
+/// Emits `cargo:rerun-if-changed=<path>` for every path in `paths`.
+pub fn rerun_if_changed(paths: &[&str]) {
+    for &path in paths {
+        println!("cargo:rerun-if-changed={path}");
+    }
+}
 
 /// Splits whitespace-delimited `pkg-config` stdout text into individual flag tokens.
 #[must_use]
@@ -22,4 +85,158 @@ pub fn probe_pkg_config(pkg: &str) -> Option<(Vec<String>, Vec<String>)> {
             .and_then(|b| String::from_utf8(b).ok().map(|s| split_pkg_config_flags(&s)))
     };
     Some((run("--cflags")?, run("--libs")?))
+}
+
+fn target_os() -> String {
+    env::var("CARGO_CFG_TARGET_OS").unwrap_or_default()
+}
+
+/// Compiles an Apple Objective-C core (`.m`) when `CARGO_CFG_TARGET_OS` is `"macos"` or `"ios"`.
+///
+/// Emits `cargo:rerun-if-changed`, compiles with `-fobjc-arc -Wall -Wextra -Werror`, and emits
+/// `cargo:rustc-link-lib=framework=...` directives for shared and OS-specific frameworks.
+pub fn compile_apple_core(cfg: &AppleCoreConfig<'_>) -> bool {
+    let os = target_os();
+    if os != "macos" && os != "ios" {
+        return false;
+    }
+    rerun_if_changed(&[cfg.source, cfg.header]);
+    let mut build = cc::Build::new();
+    build
+        .file(cfg.source)
+        .include(cfg.include_dir)
+        .flag("-fobjc-arc")
+        .flag("-Wall")
+        .flag("-Wextra")
+        .flag("-Werror");
+    for &file in cfg.extra_files {
+        println!("cargo:rerun-if-changed={file}");
+        build.file(file);
+    }
+    for &dir in cfg.extra_includes {
+        build.include(dir);
+    }
+    for &(k, v) in cfg.defines {
+        build.define(k, v);
+    }
+    build.compile(cfg.lib_name);
+    for &fw in cfg.frameworks {
+        println!("cargo:rustc-link-lib=framework={fw}");
+    }
+    let os_fws = if os == "macos" {
+        cfg.macos_frameworks
+    } else {
+        cfg.ios_frameworks
+    };
+    for &fw in os_fws {
+        println!("cargo:rustc-link-lib=framework={fw}");
+    }
+    true
+}
+
+/// Compiles a Windows C core (`.c`) when `CARGO_CFG_TARGET_OS` is `"windows"`.
+///
+/// Emits `cargo:rerun-if-changed`, applies `/W4 /WX /utf-8` on MSVC or `-Wall -Wextra -Werror` on
+/// GNU targets, compiles `cfg.lib_name`, and emits `cargo:rustc-link-lib` directives.
+pub fn compile_win_core(cfg: &WinCoreConfig<'_>) -> bool {
+    if target_os() != "windows" {
+        return false;
+    }
+    rerun_if_changed(&[cfg.source, cfg.header]);
+    let mut build = cc::Build::new();
+    build.file(cfg.source).include(cfg.include_dir);
+    for &dir in cfg.extra_includes {
+        build.include(dir);
+    }
+    for &(k, v) in cfg.defines {
+        build.define(k, v);
+    }
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        build.flag("/W4").flag("/WX").flag("/utf-8");
+    } else {
+        build.flag("-Wall").flag("-Wextra").flag("-Werror");
+    }
+    build.compile(cfg.lib_name);
+    for &lib in cfg.link_libs {
+        println!("cargo:rustc-link-lib={lib}");
+    }
+    true
+}
+
+/// Compiles a plain Linux C core (`.c`, no `pkg-config`) when `CARGO_CFG_TARGET_OS` is `"linux"`.
+pub fn compile_linux_core(cfg: &LinuxCoreConfig<'_>) -> bool {
+    if target_os() != "linux" {
+        return false;
+    }
+    rerun_if_changed(&[cfg.source, cfg.header]);
+    let mut build = cc::Build::new();
+    build
+        .file(cfg.source)
+        .include(cfg.include_dir)
+        .flag("-Wall")
+        .flag("-Wextra")
+        .flag("-Werror");
+    for &dir in cfg.extra_includes {
+        build.include(dir);
+    }
+    for &(k, v) in cfg.defines {
+        build.define(k, v);
+    }
+    build.compile(cfg.lib_name);
+    true
+}
+
+/// Compiles a `pkg-config`-probed Linux C core (`.c`) on native (`HOST == TARGET`) `"linux"` builds.
+///
+/// Unconditionally emits `cargo:rustc-check-cfg=cfg(<rustc_cfg>)` on every target OS so
+/// `#[cfg(<rustc_cfg>)]` compiles cleanly everywhere, then probes `cfg.pkg` on native Linux builds,
+/// applies `-I`/`-D` cflags, emits `-l`/`-L` linker directives, and enables `cfg.rustc_cfg`.
+pub fn compile_linux_pkg_core(cfg: &LinuxPkgCoreConfig<'_>) -> bool {
+    println!("cargo:rustc-check-cfg=cfg({})", cfg.rustc_cfg);
+    if target_os() != "linux" {
+        return false;
+    }
+    let host = env::var("HOST").unwrap_or_default();
+    let target = env::var("TARGET").unwrap_or_default();
+    if host != target {
+        return false;
+    }
+    let Some((cflags, libs)) = probe_pkg_config(cfg.pkg) else {
+        return false;
+    };
+    rerun_if_changed(&[cfg.source, cfg.header]);
+    let mut build = cc::Build::new();
+    build
+        .file(cfg.source)
+        .include(cfg.include_dir)
+        .flag("-Wall")
+        .flag("-Wextra")
+        .flag("-Werror");
+    for &dir in cfg.extra_includes {
+        build.include(dir);
+    }
+    for &(k, v) in cfg.defines {
+        build.define(k, v);
+    }
+    for token in cflags {
+        if let Some(dir) = token.strip_prefix("-I") {
+            build.include(dir);
+        } else if let Some(def) = token.strip_prefix("-D") {
+            if let Some((k, v)) = def.split_once('=') {
+                build.define(k, v);
+            } else {
+                build.define(def, None);
+            }
+        }
+    }
+    build.compile(cfg.lib_name);
+    for token in libs {
+        if let Some(lib) = token.strip_prefix("-l") {
+            println!("cargo:rustc-link-lib={lib}");
+        } else if let Some(dir) = token.strip_prefix("-L") {
+            println!("cargo:rustc-link-search=native={dir}");
+        }
+    }
+    println!("cargo:rustc-cfg={}", cfg.rustc_cfg);
+    true
 }

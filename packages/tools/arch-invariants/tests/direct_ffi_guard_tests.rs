@@ -3,10 +3,14 @@
 //! `[INV:direct-ffi-specs-discovered]`).
 
 use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
 
 use nve_arch_invariants::direct_ffi_guard::{
-    check_discovered_direct_specs, detect_legacy_os_service_id, detect_oversized_retry_symbol,
+    check_direct_ffi_specs_discovered, check_discovered_direct_specs,
+    detect_legacy_os_service_id, detect_oversized_retry_symbol,
 };
+use nve_arch_invariants::repo_index;
 use nve_codegen::{CodegenError, DirectSpec};
 
 #[test]
@@ -88,4 +92,109 @@ fn discovered_direct_specs_must_match_disk() {
     let missing = CodegenError::validation("packages/modules/x/src/spec.rs: no `swift_target`");
     let v = check_discovered_direct_specs(&disk, Err(missing));
     assert!(v.len() == 1 && v[0].reason.contains("swift_target"), "{v:?}");
+}
+
+fn scratch_dir(name: &str) -> PathBuf {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
+        .join("direct-ffi-guard")
+        .join(name);
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create scratch dir");
+    dir
+}
+
+/// [INV:direct-ffi-specs-discovered] negative/mutation test: stray `*.nve.rs` files and stray
+/// `#[nve_hybrid_spec]` (direct, aliased, and `#[cfg_attr]`) outside `src/spec.rs` are rejected.
+#[test]
+fn guard_rejects_stray_nve_rs_and_stray_hybrid_spec_attributes() {
+    let stray_nve = "packages/modules/clipboard/spec/legacy.nve.rs";
+    let stray_direct = "packages/modules/clipboard/src/stray_direct.rs";
+    let stray_alias = "packages/modules/clipboard/src/stray_alias.rs";
+    let stray_cfg_attr = "packages/modules/clipboard/src/stray_cfg_attr.rs";
+
+    let idx = repo_index().overlaid(
+        [
+            (stray_nve.to_owned(), "// legacy spec\n".to_owned()),
+            (
+                stray_direct.to_owned(),
+                "#[nve_hybrid_macros::nve_hybrid_spec(namespace = \"stray\")]\npub mod ffi {}\n"
+                    .to_owned(),
+            ),
+            (
+                stray_alias.to_owned(),
+                "use nve_hybrid_macros::nve_hybrid_spec as my_spec;\n#[my_spec(namespace = \"stray\")]\npub mod ffi {}\n"
+                    .to_owned(),
+            ),
+            (
+                stray_cfg_attr.to_owned(),
+                "#[cfg_attr(all(), nve_hybrid_spec(namespace = \"stray\"))]\npub mod ffi {}\n"
+                    .to_owned(),
+            ),
+        ],
+        &scratch_dir("stray-specs"),
+    );
+
+    let violations = check_direct_ffi_specs_discovered(&idx);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.path == stray_nve && v.reason.contains(".nve.rs")),
+        "expected stray .nve.rs violation: {violations:#?}"
+    );
+    for stray in [stray_direct, stray_alias, stray_cfg_attr] {
+        assert!(
+            violations
+                .iter()
+                .any(|v| v.path == stray && v.reason.contains("never discovers")),
+            "expected stray spec violation for {stray}: {violations:#?}"
+        );
+    }
+}
+
+/// [INV:direct-ffi-specs-discovered] negative/mutation test: both direct and transitive
+/// `nve-codegen` dependencies under `packages/modules/` are rejected.
+#[test]
+fn guard_rejects_direct_and_transitive_nve_codegen_module_deps() {
+    let base = repo_index();
+    let clip_manifest_rel = "packages/modules/clipboard/Cargo.toml";
+    let hap_manifest_rel = "packages/modules/haptics/Cargo.toml";
+
+    let clip_toml = base
+        .read_text(clip_manifest_rel)
+        .expect("clipboard Cargo.toml")
+        .replacen(
+            "[dependencies]\n",
+            "[dependencies]\nnve-codegen = { workspace = true }\n",
+            1,
+        );
+    let hap_toml = base
+        .read_text(hap_manifest_rel)
+        .expect("haptics Cargo.toml")
+        .replacen(
+            "[dependencies]\n",
+            "[dependencies]\nnve-clipboard = { workspace = true }\n",
+            1,
+        );
+
+    let idx = base.overlaid(
+        [
+            (clip_manifest_rel.to_owned(), clip_toml),
+            (hap_manifest_rel.to_owned(), hap_toml),
+        ],
+        &scratch_dir("codegen-dep"),
+    );
+
+    let violations = check_direct_ffi_specs_discovered(&idx);
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.path == clip_manifest_rel && v.reason.contains("must not depend on `nve-codegen`")),
+        "expected direct nve-codegen violation for clipboard: {violations:#?}"
+    );
+    assert!(
+        violations
+            .iter()
+            .any(|v| v.path == hap_manifest_rel && v.reason.contains("transitively depend on `nve-codegen`")),
+        "expected transitive nve-codegen violation for haptics: {violations:#?}"
+    );
 }

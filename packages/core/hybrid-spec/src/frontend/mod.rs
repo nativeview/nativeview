@@ -9,6 +9,7 @@
 //!   `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }` format.
 
 mod attrs;
+mod detect;
 mod items;
 mod stack;
 mod types;
@@ -23,6 +24,7 @@ use crate::error::SpecError;
 use crate::schema::{HybridAliasSpec, HybridConstSpec, HybridFileSpec};
 pub use attrs::SAFE_MODULE_ATTRS;
 use attrs::{Args, keys};
+pub use detect::source_has_hybrid_spec_attr;
 use items::{TraitSpec, parse_enum, parse_record, parse_trait, reject_generics};
 use types::{convert_type, error_at, ident, is_hex, syn_error, unsigned};
 
@@ -153,39 +155,6 @@ fn check_module_attrs(attrs: &[Attribute], allow_spec_attr: bool) -> Result<(), 
     Ok(())
 }
 
-fn attrs_have_hybrid_spec(attrs: &[syn::Attribute]) -> bool {
-    attrs
-        .iter()
-        .any(|attr| attr.path().segments.last().is_some_and(|seg| seg.ident == SPEC_ATTR))
-}
-
-fn items_have_hybrid_spec(items: &[Item]) -> bool {
-    items.iter().any(|item| match item {
-        Item::Mod(m) => {
-            attrs_have_hybrid_spec(&m.attrs)
-                || m.content.as_ref().is_some_and(|(_, inner)| items_have_hybrid_spec(inner))
-        }
-        Item::Struct(i) => attrs_have_hybrid_spec(&i.attrs),
-        Item::Enum(i) => attrs_have_hybrid_spec(&i.attrs),
-        Item::Trait(i) => attrs_have_hybrid_spec(&i.attrs),
-        Item::Fn(i) => attrs_have_hybrid_spec(&i.attrs),
-        Item::ForeignMod(i) => attrs_have_hybrid_spec(&i.attrs),
-        _ => false,
-    })
-}
-
-/// True if `source` parses as Rust carrying a `#[...nve_hybrid_spec...]` attribute, or mentions
-/// `nve_hybrid_spec` and fails to parse (so syntax errors in a spec file surface loudly).
-pub fn source_has_hybrid_spec_attr(source: &str) -> bool {
-    if !source.contains(SPEC_ATTR) {
-        return false;
-    }
-    match syn::parse_file(source) {
-        Ok(file) => attrs_have_hybrid_spec(&file.attrs) || items_have_hybrid_spec(&file.items),
-        Err(_) => true,
-    }
-}
-
 /// Parses and lowers the lexed `body` (on the [`stack::parse_on_stack`] thread: `syn` recurses).
 fn parse_tokens(tokens: TokenStream, body: &str) -> Result<HybridFileSpec, SpecError> {
     let ast: syn::File = syn::parse2(tokens).map_err(|e| syn_error(&e, body))?;
@@ -260,7 +229,7 @@ fn extract_spec_attr_tokens(item_mod: &ItemMod) -> Result<TokenStream, SpecError
 }
 
 /// Outer/inner attributes of any `syn::Item` (used to reject `#[cfg]` / bogus markers everywhere).
-fn all_item_attrs(item: &Item) -> &[Attribute] {
+pub(super) fn all_item_attrs(item: &Item) -> &[Attribute] {
     match item {
         Item::Const(i) => &i.attrs,
         Item::Enum(i) => &i.attrs,

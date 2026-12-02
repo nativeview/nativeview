@@ -87,7 +87,7 @@ fn file_sets_follow_the_leaves_and_spec() {
     let manifest = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/Cargo.toml").expect("manifest").content;
     assert!(manifest.contains("[package.metadata.nve]\nswift_target = \"NveProbeCapApple\""));
     assert!(manifest.contains("nve-hybrid-macros = { workspace = true }"));
-    assert!(manifest.contains("cc = { workspace = true }"));
+    assert!(manifest.contains("nve-module-build = { workspace = true }"));
     assert!(!manifest.contains("nve-codegen"));
 
     let spec_only = plan("probe-cap", &[], true).expect("plan");

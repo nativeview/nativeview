@@ -17,7 +17,7 @@ wayland-client = "0.31"
 x11rb = { version = "0.13", default-features = false }
 
 [build-dependencies]
-cc = { workspace = true }
+nve-module-build = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

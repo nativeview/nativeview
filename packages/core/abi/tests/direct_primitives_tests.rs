@@ -540,10 +540,21 @@ fn read_validated_wire_slice_slices_exact_encoded_bytes() {
 
 #[test]
 fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
-    let sync_ctx = nve_abi::into_boxed_sync_ctx(Arc::new(41u32));
+    struct DropTrack {
+        value: u32,
+        dropped: Arc<AtomicBool>,
+    }
+
+    impl Drop for DropTrack {
+        fn drop(&mut self) {
+            self.dropped.store(true, Ordering::SeqCst);
+        }
+    }
+
+    // (a) Null-handle rejection for both sync and async boxed batch ops.
     let mut failed_op = 0u32;
     // SAFETY: Null pointer is explicitly guarded by `run_boxed_sync_batch_op`.
-    let null_rc = unsafe {
+    let sync_null_rc = unsafe {
         nve_abi::run_boxed_sync_batch_op::<u32>(
             core::ptr::null_mut(),
             core::ptr::null(),
@@ -551,14 +562,38 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
             &mut failed_op,
             false,
             None,
-            |_, _| panic!("null ctx must not run"),
+            |_, _| panic!("null sync ctx must not run"),
         )
     };
-    assert_eq!(null_rc, NveModStatus::NullHandle.as_i32());
+    assert_eq!(sync_null_rc, NveModStatus::NullHandle.as_i32());
+    assert_eq!(failed_op, nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX);
 
-    // SAFETY: `sync_ctx` came from `into_boxed_sync_ctx::<u32>`.
+    failed_op = 0;
+    // SAFETY: Null pointer is explicitly guarded by `run_boxed_async_batch_op`.
+    let async_null_rc = unsafe {
+        nve_abi::run_boxed_async_batch_op::<u32>(
+            core::ptr::null_mut(),
+            core::ptr::null(),
+            0,
+            &mut failed_op,
+            false,
+            None,
+            |_, _| panic!("null async ctx must not run"),
+        )
+    };
+    assert_eq!(async_null_rc, NveModStatus::NullHandle.as_i32());
+    assert_eq!(failed_op, nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX);
+
+    // (b) Dropping the outer `sync_ctx` / `async_ctx` *inside* the closure `f` must remain sound
+    // because `run_boxed_*_batch_op` clones the `Arc` before entering `f`.
+    let sync_dropped = Arc::new(AtomicBool::new(false));
+    let sync_ctx = nve_abi::into_boxed_sync_ctx(Arc::new(DropTrack {
+        value: 41,
+        dropped: Arc::clone(&sync_dropped),
+    }));
+    // SAFETY: `sync_ctx` came from `into_boxed_sync_ctx::<DropTrack>` and is dropped once inside `f`.
     let ok_rc = unsafe {
-        nve_abi::run_boxed_sync_batch_op::<u32>(
+        nve_abi::run_boxed_sync_batch_op::<DropTrack>(
             sync_ctx,
             b"abc".as_ptr(),
             3,
@@ -566,20 +601,33 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
             false,
             None,
             |b, cmds| {
-                assert_eq!(*b, 41);
                 assert_eq!(cmds, b"abc");
+                assert!(!sync_dropped.load(Ordering::SeqCst));
+                // Free the outer `Box<Arc<DropTrack>>` while `b` is still borrowed.
+                nve_abi::drop_boxed_arc::<DropTrack>(sync_ctx);
+                assert!(
+                    !sync_dropped.load(Ordering::SeqCst),
+                    "cloned Arc must keep sync backend alive across closure execution"
+                );
+                assert_eq!(b.value, 41);
                 NveModStatus::Ok.as_i32()
             },
         )
     };
     assert_eq!(ok_rc, NveModStatus::Ok.as_i32());
-    // SAFETY: `sync_ctx` came from `into_boxed_sync_ctx::<u32>` and is not used after drop.
-    unsafe { nve_abi::drop_boxed_arc::<u32>(sync_ctx) };
+    assert!(
+        sync_dropped.load(Ordering::SeqCst),
+        "sync backend must drop once `run_boxed_sync_batch_op` exits"
+    );
 
-    let async_ctx = nve_abi::into_boxed_async_ctx(Arc::new(99u32));
-    // SAFETY: `async_ctx` came from `into_boxed_async_ctx::<u32>`.
+    let async_dropped = Arc::new(AtomicBool::new(false));
+    let async_ctx = nve_abi::into_boxed_async_ctx(Arc::new(DropTrack {
+        value: 99,
+        dropped: Arc::clone(&async_dropped),
+    }));
+    // SAFETY: `async_ctx` came from `into_boxed_async_ctx::<DropTrack>` and is dropped once inside `f`.
     let async_rc = unsafe {
-        nve_abi::run_boxed_async_batch_op::<u32>(
+        nve_abi::run_boxed_async_batch_op::<DropTrack>(
             async_ctx,
             b"xy".as_ptr(),
             2,
@@ -587,13 +635,67 @@ fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
             false,
             None,
             |b, cmds| {
-                assert_eq!(*b, 99);
                 assert_eq!(cmds, b"xy");
+                assert!(!async_dropped.load(Ordering::SeqCst));
+                // Free the outer `Box<Arc<BoxedAsyncHost<DropTrack>>>` while `b` is still borrowed.
+                nve_abi::drop_boxed_async_ctx::<DropTrack>(async_ctx);
+                assert!(
+                    !async_dropped.load(Ordering::SeqCst),
+                    "cloned Arc must keep async backend alive across closure execution"
+                );
+                assert_eq!(b.value, 99);
                 NveModStatus::Ok.as_i32()
             },
         )
     };
     assert_eq!(async_rc, NveModStatus::Ok.as_i32());
-    // SAFETY: `async_ctx` came from `into_boxed_async_ctx::<u32>` and is not used after drop.
-    unsafe { nve_abi::drop_boxed_async_ctx::<u32>(async_ctx) };
+    assert!(
+        async_dropped.load(Ordering::SeqCst),
+        "async backend must drop once `run_boxed_async_batch_op` exits"
+    );
+
+    // (c) `catch_unwind` isolation on panicking sync & async batch closures, preserving op index.
+    let sync_panic_ctx = nve_abi::into_boxed_sync_ctx(Arc::new(7u32));
+    failed_op = 0;
+    // SAFETY: `sync_panic_ctx` came from `into_boxed_sync_ctx::<u32>`.
+    let sync_panic_rc = unsafe {
+        nve_abi::run_boxed_sync_batch_op::<u32>(
+            sync_panic_ctx,
+            b"p".as_ptr(),
+            1,
+            &mut failed_op,
+            false,
+            None,
+            |_, _| {
+                nve_abi::set_current_batch_op(3);
+                panic!("sync batch boom");
+            },
+        )
+    };
+    assert_eq!(sync_panic_rc, NveModStatus::InternalError.as_i32());
+    assert_eq!(failed_op, 3);
+    // SAFETY: `sync_panic_ctx` is dropped once after the call.
+    unsafe { nve_abi::drop_boxed_arc::<u32>(sync_panic_ctx) };
+
+    let async_panic_ctx = nve_abi::into_boxed_async_ctx(Arc::new(8u32));
+    failed_op = 0;
+    // SAFETY: `async_panic_ctx` came from `into_boxed_async_ctx::<u32>`.
+    let async_panic_rc = unsafe {
+        nve_abi::run_boxed_async_batch_op::<u32>(
+            async_panic_ctx,
+            b"q".as_ptr(),
+            1,
+            &mut failed_op,
+            false,
+            None,
+            |_, _| {
+                nve_abi::set_current_batch_op(5);
+                panic!("async batch boom");
+            },
+        )
+    };
+    assert_eq!(async_panic_rc, NveModStatus::InternalError.as_i32());
+    assert_eq!(failed_op, 5);
+    // SAFETY: `async_panic_ctx` is dropped once after the call.
+    unsafe { nve_abi::drop_boxed_async_ctx::<u32>(async_panic_ctx) };
 }

@@ -442,6 +442,17 @@ fn extract_rust_build_macros(build_rs: &str) -> BTreeSet<String> {
     macros
 }
 
+fn push_rust_build_lit(stream: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
+    if let Some(TokenTree::Literal(lit)) = stream.into_iter().next()
+        && let Ok(parsed) = syn::parse_str::<syn::LitStr>(&lit.to_string())
+    {
+        let name = parsed.value();
+        if name.ends_with("_RUST_BUILD") {
+            out.insert(name);
+        }
+    }
+}
+
 fn collect_rust_build_macros_from_tokens(
     stream: proc_macro2::TokenStream,
     out: &mut BTreeSet<String>,
@@ -450,13 +461,19 @@ fn collect_rust_build_macros_from_tokens(
     for (idx, tt) in trees.iter().enumerate() {
         match tt {
             TokenTree::Ident(id) if id == "define" => {
-                if let Some(TokenTree::Group(g)) = trees.get(idx + 1)
-                    && let Some(TokenTree::Literal(lit)) = g.stream().into_iter().next()
-                    && let Ok(parsed) = syn::parse_str::<syn::LitStr>(&lit.to_string())
+                if let Some(TokenTree::Group(g)) = trees.get(idx + 1) {
+                    push_rust_build_lit(g.stream(), out);
+                }
+            }
+            TokenTree::Ident(id) if id == "defines" => {
+                if let Some(TokenTree::Group(arr)) = trees[idx + 1..trees.len().min(idx + 4)]
+                    .iter()
+                    .find(|t| matches!(t, TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Bracket))
                 {
-                    let name = parsed.value();
-                    if name.ends_with("_RUST_BUILD") {
-                        out.insert(name);
+                    for item in arr.stream() {
+                        if let TokenTree::Group(tuple) = item {
+                            push_rust_build_lit(tuple.stream(), out);
+                        }
                     }
                 }
             }

@@ -240,22 +240,34 @@ fn storage_batch_large_coalesced_put_and_delete_run_uses_o1_pending_index() {
 }
 
 #[test]
-fn export_storage_direct_macro_resolves_and_exports_schema_hash() {
+fn export_storage_direct_macro_resolves_and_executes_c_abi_batch_end_to_end() {
     mod exported {
-        use nve_storage::StorageHybrid;
+        use nve_storage::{DirectStorageEngine, StorageHybrid};
 
-        #[derive(Default)]
-        pub struct ExportedStorage;
+        pub struct ExportedStorage(DirectStorageEngine);
+
+        impl Default for ExportedStorage {
+            fn default() -> Self {
+                Self(DirectStorageEngine::in_memory())
+            }
+        }
 
         impl StorageHybrid for ExportedStorage {
-            fn get(&mut self, _ns: &str, _key: &[u8]) -> Result<Option<Vec<u8>>, nve_abi::NveModStatus> {
-                Ok(None)
+            fn get(&mut self, ns: &str, key: &[u8]) -> Result<Option<Vec<u8>>, nve_abi::NveModStatus> {
+                self.0.get(ns, key)
             }
-            fn put(&mut self, _ns: &str, _key: &[u8], _val: &[u8]) -> Result<(), nve_abi::NveModStatus> {
-                Ok(())
+            fn put(&mut self, ns: &str, key: &[u8], val: &[u8]) -> Result<(), nve_abi::NveModStatus> {
+                self.0.put(ns, key, val)
             }
-            fn delete(&mut self, _ns: &str, _key: &[u8]) -> Result<bool, nve_abi::NveModStatus> {
-                Ok(false)
+            fn delete(&mut self, ns: &str, key: &[u8]) -> Result<bool, nve_abi::NveModStatus> {
+                self.0.delete(ns, key)
+            }
+            fn execute_batch(
+                &mut self,
+                cmds: &[u8],
+                on_replies: &mut dyn FnMut(&[u8]),
+            ) -> Result<(), nve_abi::BatchError<nve_abi::NveModStatus>> {
+                self.0.execute_batch(cmds, on_replies)
             }
         }
 
@@ -264,4 +276,91 @@ fn export_storage_direct_macro_resolves_and_exports_schema_hash() {
 
     assert_eq!(exported::nve_mod_storage_abi_version(), nve_abi::NVE_DIRECT_ABI_VERSION);
     assert_eq!(exported::nve_mod_storage_schema_hash(), nve_storage::NVE_MOD_STORAGE_SCHEMA_HASH);
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        unsafe extern "C" fn capture_replies(
+            ctx: *mut core::ffi::c_void,
+            ptr: *const u8,
+            len: usize,
+        ) {
+            // SAFETY: Test passes live `&mut Vec<u8>` as `ctx`.
+            let out = unsafe { &mut *ctx.cast::<Vec<u8>>() };
+            // SAFETY: Direct batch reply callback provides a valid `(ptr, len)` byte slice.
+            let slice = unsafe { nve_abi::sink_bytes(ptr, len) }.unwrap_or(&[]);
+            out.extend_from_slice(slice);
+        }
+
+        // SAFETY: C-ABI constructor exported by `export_storage_direct!`.
+        let handle = unsafe { exported::nve_mod_storage_create() };
+        assert!(!handle.is_null(), "nve_mod_storage_create must return non-null handle");
+
+        let mut batch = StorageBatch::new();
+        batch.put("main", b"k1", b"val1");
+        let t_get1 = batch.get("main", b"k1");
+        let t_del1 = batch.delete("main", b"k1");
+        let t_get2 = batch.get("main", b"k1");
+        let cmds = batch.batch_bytes().expect("batch bytes");
+
+        let mut failed_op = 0u32;
+        let mut replies = Vec::<u8>::new();
+        // SAFETY: `handle` came from `nve_mod_storage_create` and pointers live for the call.
+        let rc = unsafe {
+            exported::nve_mod_storage_submit_batch(
+                handle,
+                cmds.as_ptr(),
+                cmds.len(),
+                &mut failed_op,
+                Some(capture_replies),
+                (&mut replies as *mut Vec<u8>).cast(),
+            )
+        };
+        assert_eq!(rc, NveModStatus::Ok.as_i32());
+        assert_eq!(failed_op, nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX);
+
+        let tbl = BatchReplyTable::parse(&replies, batch.batch_gen(), batch.expected_replies())
+            .expect("parse C-ABI batch replies");
+        assert_eq!(tbl.read(t_get1), Ok(Some(b"val1".to_vec())));
+        assert_eq!(tbl.read(t_del1), Ok(true));
+        assert_eq!(tbl.read(t_get2), Ok(None));
+
+        // Mid-batch validation error reports exact op index 1 and `InvalidArg`.
+        let mut bad_batch = StorageBatch::new();
+        bad_batch.put("main", b"ok", b"v");
+        bad_batch.put("main", b"", b"empty_key");
+        let bad_cmds = bad_batch.batch_bytes().expect("bad batch bytes");
+        let mut bad_failed_op = 0u32;
+        // SAFETY: `handle` is live and `bad_cmds` is valid.
+        let bad_rc = unsafe {
+            exported::nve_mod_storage_submit_batch(
+                handle,
+                bad_cmds.as_ptr(),
+                bad_cmds.len(),
+                &mut bad_failed_op,
+                Some(capture_replies),
+                (&mut replies as *mut Vec<u8>).cast(),
+            )
+        };
+        assert_eq!(bad_rc, NveModStatus::InvalidArg.as_i32());
+        assert_eq!(bad_failed_op, 1);
+
+        // Null handle is rejected cleanly with `NullHandle`.
+        let mut null_failed_op = 0u32;
+        // SAFETY: Null handle is explicitly guarded by `run_direct_batch_ffi`.
+        let null_rc = unsafe {
+            exported::nve_mod_storage_submit_batch(
+                core::ptr::null_mut(),
+                cmds.as_ptr(),
+                cmds.len(),
+                &mut null_failed_op,
+                Some(capture_replies),
+                (&mut replies as *mut Vec<u8>).cast(),
+            )
+        };
+        assert_eq!(null_rc, NveModStatus::NullHandle.as_i32());
+        assert_eq!(null_failed_op, nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX);
+
+        // SAFETY: `handle` came from `nve_mod_storage_create` and is destroyed once.
+        unsafe { exported::nve_mod_storage_destroy(handle) };
+    }
 }

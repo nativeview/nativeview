@@ -1,88 +1,41 @@
-use std::env;
-use std::path::PathBuf;
+use nve_module_build::{
+    AppleCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
+    compile_linux_pkg_core, compile_win_core,
+};
 
 fn main() {
-    println!("cargo:rustc-check-cfg=cfg(nve_linux_gio)");
-
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if target_os == "macos" || target_os == "ios" {
-        let core_m = PathBuf::from(
-            "apple/Sources/NveSecureStoreAppleCore/nve_secure_store_apple_core.m",
-        );
-        let core_h = PathBuf::from(
-            "apple/Sources/NveSecureStoreAppleCore/include/nve_secure_store_apple_core.h",
-        );
-        println!("cargo:rerun-if-changed={}", core_m.display());
-        println!("cargo:rerun-if-changed={}", core_h.display());
-        cc::Build::new()
-            .file(&core_m)
-            .include("apple/Sources/NveSecureStoreAppleCore/include")
-            .define("NVE_SECURE_STORE_APPLE_RUST_BUILD", "1")
-            .flag("-fobjc-arc")
-            .flag("-Wall")
-            .flag("-Wextra")
-            .flag("-Werror")
-            .compile("nve_secure_store_apple_core");
-        println!("cargo:rustc-link-lib=framework=Foundation");
-        println!("cargo:rustc-link-lib=framework=CoreFoundation");
-        println!("cargo:rustc-link-lib=framework=Security");
-    } else if target_os == "windows" {
-        let core_c = PathBuf::from("windows/nve_secure_store_win_core.c");
-        let core_h = PathBuf::from("windows/nve_secure_store_win_core.h");
-        println!("cargo:rerun-if-changed={}", core_c.display());
-        println!("cargo:rerun-if-changed={}", core_h.display());
-        let mut build = cc::Build::new();
-        build
-            .file(&core_c)
-            .include("windows")
-            .define("NVE_SECURE_STORE_WIN_RUST_BUILD", "1");
-        if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-            build.flag("/W4").flag("/WX").flag("/utf-8");
-        } else {
-            build.flag("-Wall").flag("-Wextra").flag("-Werror");
-        }
-        build.compile("nve_secure_store_win_core");
-        println!("cargo:rustc-link-lib=advapi32");
-        println!("cargo:rustc-link-lib=kernel32");
-    } else if target_os == "linux" {
-        let host = env::var("HOST").unwrap_or_default();
-        let target = env::var("TARGET").unwrap_or_default();
-        if host == target
-            && let Some((cflags, libs)) = nve_module_build::probe_pkg_config("gio-2.0")
-        {
-            let core_c = PathBuf::from("linux/nve_secure_store_linux_core.c");
-            let core_h = PathBuf::from("linux/nve_secure_store_linux_core.h");
-            println!("cargo:rerun-if-changed={}", core_c.display());
-            println!("cargo:rerun-if-changed={}", core_h.display());
-            let mut build = cc::Build::new();
-            build
-                .file(&core_c)
-                .include("linux")
-                .define("NVE_SECURE_STORE_LINUX_HAS_GIO", "1")
-                .define("NVE_SECURE_STORE_LINUX_RUST_BUILD", "1")
-                .flag("-Wall")
-                .flag("-Wextra")
-                .flag("-Werror");
-            for token in cflags {
-                if let Some(dir) = token.strip_prefix("-I") {
-                    build.include(dir);
-                } else if let Some(def) = token.strip_prefix("-D") {
-                    if let Some((k, v)) = def.split_once('=') {
-                        build.define(k, v);
-                    } else {
-                        build.define(def, None);
-                    }
-                }
-            }
-            build.compile("nve_secure_store_linux_core");
-            for token in libs {
-                if let Some(lib) = token.strip_prefix("-l") {
-                    println!("cargo:rustc-link-lib={lib}");
-                } else if let Some(dir) = token.strip_prefix("-L") {
-                    println!("cargo:rustc-link-search=native={dir}");
-                }
-            }
-            println!("cargo:rustc-cfg=nve_linux_gio");
-        }
-    }
+    compile_apple_core(&AppleCoreConfig {
+        source: "apple/Sources/NveSecureStoreAppleCore/nve_secure_store_apple_core.m",
+        header: "apple/Sources/NveSecureStoreAppleCore/include/nve_secure_store_apple_core.h",
+        include_dir: "apple/Sources/NveSecureStoreAppleCore/include",
+        extra_files: &[],
+        extra_includes: &[],
+        defines: &[("NVE_SECURE_STORE_APPLE_RUST_BUILD", "1")],
+        lib_name: "nve_secure_store_apple_core",
+        frameworks: &["Foundation", "CoreFoundation", "Security"],
+        macos_frameworks: &[],
+        ios_frameworks: &[],
+    });
+    compile_win_core(&WinCoreConfig {
+        source: "windows/nve_secure_store_win_core.c",
+        header: "windows/nve_secure_store_win_core.h",
+        include_dir: "windows",
+        extra_includes: &[],
+        defines: &[("NVE_SECURE_STORE_WIN_RUST_BUILD", "1")],
+        lib_name: "nve_secure_store_win_core",
+        link_libs: &["advapi32", "kernel32"],
+    });
+    compile_linux_pkg_core(&LinuxPkgCoreConfig {
+        pkg: "gio-2.0",
+        rustc_cfg: "nve_linux_gio",
+        source: "linux/nve_secure_store_linux_core.c",
+        header: "linux/nve_secure_store_linux_core.h",
+        include_dir: "linux",
+        extra_includes: &[],
+        defines: &[
+            ("NVE_SECURE_STORE_LINUX_HAS_GIO", "1"),
+            ("NVE_SECURE_STORE_LINUX_RUST_BUILD", "1"),
+        ],
+        lib_name: "nve_secure_store_linux_core",
+    });
 }

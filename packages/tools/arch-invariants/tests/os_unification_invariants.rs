@@ -194,3 +194,70 @@ fn main() {
     assert!(v.iter().any(|x| x.reason.contains("NveBadLeakyClass")));
     assert!(v.iter().all(|x| !x.path.contains("good-mod") && !x.path.contains("blur")));
 }
+
+#[test]
+fn unit_apple_core_declarative_module_build_defines_recognized() {
+    let files = vec![
+        (
+            "packages/modules/decl-good/build.rs".into(),
+            r#"
+fn main() {
+    nve_module_build::compile_apple_core(&nve_module_build::AppleCoreConfig {
+        source: "apple/Sources/NveDeclGoodAppleCore/nve_decl_good_apple_core.m",
+        header: "apple/Sources/NveDeclGoodAppleCore/include/nve_decl_good_apple_core.h",
+        include_dir: "apple/Sources/NveDeclGoodAppleCore/include",
+        extra_files: &[],
+        extra_includes: &[],
+        defines: &[("NVE_DECL_GOOD_APPLE_RUST_BUILD", "1")],
+        lib_name: "nve_decl_good_apple_core",
+        frameworks: &["Foundation"],
+        macos_frameworks: &[],
+        ios_frameworks: &[],
+    });
+}
+"#
+            .into(),
+        ),
+        (
+            "packages/modules/decl-good/apple/Sources/NveDeclGoodAppleCore/nve_decl_good_apple_core.m"
+                .into(),
+            r#"
+#ifdef NVE_DECL_GOOD_APPLE_RUST_BUILD
+#define NveDeclHelper NveDeclRustHelper
+#endif
+@interface NveDeclHelper : NSObject
+@end
+"#
+            .into(),
+        ),
+        (
+            "packages/modules/decl-missing/build.rs".into(),
+            r#"
+fn main() {
+    nve_module_build::compile_apple_core(&nve_module_build::AppleCoreConfig {
+        source: "apple/Sources/NveDeclMissingAppleCore/nve_decl_missing_apple_core.m",
+        header: "apple/Sources/NveDeclMissingAppleCore/include/nve_decl_missing_apple_core.h",
+        include_dir: "apple/Sources/NveDeclMissingAppleCore/include",
+        extra_files: &[],
+        extra_includes: &[],
+        defines: &[],
+        lib_name: "nve_decl_missing_apple_core",
+        frameworks: &["Foundation"],
+        macos_frameworks: &[],
+        ios_frameworks: &[],
+    });
+}
+"#
+            .into(),
+        ),
+        (
+            "packages/modules/decl-missing/apple/Sources/NveDeclMissingAppleCore/nve_decl_missing_apple_core.m"
+                .into(),
+            "@interface NveDeclMissing : NSObject\n@end\n".into(),
+        ),
+    ];
+
+    let v = check_os_module_single_source_files(&files);
+    assert_eq!(v.len(), 1, "expected only decl-missing violation: {v:#?}");
+    assert!(v[0].path.contains("decl-missing/build.rs"));
+}
