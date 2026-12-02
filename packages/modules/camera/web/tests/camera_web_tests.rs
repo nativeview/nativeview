@@ -1,21 +1,69 @@
 //! Unit & integration tests for `nve-camera-web`: `CameraWebSystem` SSR/mirror/fit emission,
-//! error mapping, device/format parsing, Direct-FFI ops boxing, and frame-pipeline counters.
+//! dirty-word zero-alloc commits, error mapping, device/format parsing, Direct-FFI ops boxing,
+//! frame-pipeline observer delivery, and multi-instance isolation.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use nve_abi::{NveModStatus, SurfaceToken};
-use nve_backend_web::WebBackend;
-use nve_camera::generated::CameraBackend as GeneratedCameraBackend;
+use nve_abi::{EventSet, NveModStatus, SurfaceToken};
+use nve_backend_web::{WebBackend, WebStoreRenderer};
+use nve_camera::generated::{
+    CameraAsyncBackend as GeneratedCameraAsyncBackend, CameraBackend as GeneratedCameraBackend,
+};
 use nve_camera::{
-    box_camera_host_ops, CameraMirrorMode, CameraOrientationLock, CameraPosition,
-    CameraPreviewTable, CameraResizeMode, DirectCameraClient,
+    box_camera_host_ops, CameraFlashMode, CameraLensKind, CameraMirrorMode,
+    CameraOrientationLock, CameraPosition, CameraPreviewEvent, CameraPreviewTable,
+    CameraResizeMode, CameraSessionConfig, CameraSessionState, CameraStabilizationMode,
+    CameraTorchMode, DirectCameraClient, PhotoCaptureOptions, RecordingOptions,
 };
 use nve_camera_web::{
     default_browser_formats, map_web_camera_error_name, parse_enumerated_devices, CameraWebSystem,
     WebCamera, WebSessionMeta,
 };
+use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore};
+use nve_test_support::{assert_counts_only_this_thread, count_allocs};
+
+nve_test_support::install_counting_allocator!();
+
+fn sample_meta(session_id: u32) -> WebSessionMeta {
+    WebSessionMeta {
+        session_id,
+        device_id: "dev-1".into(),
+        position: CameraPosition::Front,
+        width: 1280,
+        height: 720,
+        fps: 60.0,
+        is_front: true,
+        has_torch: false,
+        min_zoom: 1.0,
+        max_zoom: 2.0,
+        min_ev: -2.0,
+        max_ev: 2.0,
+        active: true,
+        state: CameraSessionState::Active,
+        enable_frame_processor: true,
+    }
+}
+
+fn sample_config() -> CameraSessionConfig {
+    CameraSessionConfig {
+        device_id: String::new(),
+        position: CameraPosition::Front,
+        lens_kind: CameraLensKind::Wide,
+        format_id: None,
+        constraints: Vec::new(),
+        enable_photo: true,
+        enable_video: true,
+        enable_audio: false,
+        enable_frame_processor: true,
+        target_fps: 30.0,
+        zoom: 1.0,
+        torch: CameraTorchMode::Off,
+        stabilization: CameraStabilizationMode::Off,
+        active: true,
+    }
+}
 
 #[test]
 fn camera_web_system_renders_slim_presentation_attrs_and_inline_css() {
@@ -40,11 +88,93 @@ fn camera_web_system_renders_slim_presentation_attrs_and_inline_css() {
     assert!(html.contains("data-nve-camera-fit=\"contain\""), "{html}");
     assert!(html.contains("data-nve-camera-mirror=\"always\""), "{html}");
     assert!(html.contains("object-fit:contain;"), "{html}");
-    assert!(html.contains("transform:scaleX(-1);"), "{html}");
+    assert!(html.contains("scale:-1 1;"), "{html}");
 }
 
 #[test]
-fn error_mapping_device_parsing_and_direct_ops_roundtrip() {
+fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
+    assert_counts_only_this_thread();
+    let (len, positive_allocs) = count_allocs(|| {
+        let v = std::hint::black_box(vec![0xA5u8; 64]);
+        v.len()
+    });
+    assert_eq!(len, 64);
+    assert!(
+        positive_allocs > 0,
+        "positive control must observe heap allocation"
+    );
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let n = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<CameraPreviewTable>(n)
+            .session_id(100)
+            .fit(CameraResizeMode::Cover)
+            .mirror(CameraMirrorMode::Always)
+            .orientation_lock(CameraOrientationLock::Auto);
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+
+    let mut renderer = WebStoreRenderer::new().with_table_system(CameraWebSystem::new());
+    renderer.commit(&store, &changes).unwrap();
+    assert_eq!(
+        renderer.plugin_inline_css(n),
+        Some("object-fit:cover;scale:-1 1;")
+    );
+
+    // 1. Events-only word change (Word 0) must skip attr/CSS writes with 0 allocations.
+    {
+        let mut tx = store.tx();
+        tx.set(
+            n,
+            CameraPreviewTable::LISTENERS,
+            EventSet::EMPTY.with(CameraPreviewEvent::Ready),
+        );
+        tx.commit_into(&mut changes);
+    }
+    let (res, event_only_allocs) = count_allocs(|| renderer.commit(&store, &changes));
+    res.unwrap();
+    assert_eq!(
+        event_only_allocs, 0,
+        "events-only CameraPreviewTable commit must allocate 0 bytes"
+    );
+
+    // 2. Session-only word change (Word 1) with non-Auto mirror must skip inline CSS + static
+    //    attrs and update `data-nve-camera-session` in place with 0 allocations.
+    {
+        let mut tx = store.tx();
+        tx.edit::<CameraPreviewTable>(n).session_id(101);
+        tx.commit_into(&mut changes);
+    }
+    let (res, session_only_allocs) = count_allocs(|| renderer.commit(&store, &changes));
+    res.unwrap();
+    assert_eq!(
+        session_only_allocs, 0,
+        "steady-state session_id-only commit must allocate 0 bytes"
+    );
+    assert!(renderer
+        .plugin_attrs(n)
+        .iter()
+        .any(|(k, v)| k == "data-nve-camera-session" && v == "101"));
+
+    // 3. Style word change (Word 2) updates fit/mirror attrs and static inline CSS lookup.
+    {
+        let mut tx = store.tx();
+        tx.edit::<CameraPreviewTable>(n)
+            .fit(CameraResizeMode::Contain)
+            .mirror(CameraMirrorMode::Never);
+        tx.commit_into(&mut changes);
+    }
+    renderer.commit(&store, &changes).unwrap();
+    assert_eq!(renderer.plugin_inline_css(n), Some("object-fit:contain;"));
+}
+
+#[test]
+fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
     assert_eq!(
         map_web_camera_error_name("NotAllowedError"),
         NveModStatus::PermissionDenied
@@ -82,29 +212,13 @@ fn error_mapping_device_parsing_and_direct_ops_roundtrip() {
     assert_eq!(parsed[1].position, CameraPosition::Back);
     assert_eq!(parsed[2].position, CameraPosition::External);
 
-    let meta = WebSessionMeta {
-        session_id: 1,
-        device_id: "dev-1".into(),
-        position: CameraPosition::Front,
-        width: 1280,
-        height: 720,
-        fps: 60.0,
-        is_front: true,
-        has_torch: false,
-        min_zoom: 1.0,
-        max_zoom: 2.0,
-        min_ev: -2.0,
-        max_ev: 2.0,
-        active: true,
-        state: nve_camera::CameraSessionState::Active,
-        enable_frame_processor: true,
-    };
+    let meta = sample_meta(1);
     let fmts = default_browser_formats(Some(&meta));
     assert_eq!(fmts.len(), 3);
     assert_eq!(fmts[0].video_width, 1280);
     assert_eq!(fmts[0].max_fps, 60.0);
 
-    // Direct-FFI boxing + validation checks via DirectCameraClient.
+    // Direct-FFI boxing + validation checks + frame observer delivery.
     let cam = Arc::new(WebCamera::headless());
     let observed = Arc::new(AtomicU64::new(0));
     let observed_c = Arc::clone(&observed);
@@ -114,6 +228,14 @@ fn error_mapping_device_parsing_and_direct_ops_roundtrip() {
             observed_c.store(st.frame_seq, Ordering::Relaxed);
         })),
     );
+    cam.record_frame_tick(1, 640, 480, 1_000_000);
+    cam.record_frame_tick(1, 640, 480, 2_000_000);
+    assert_eq!(observed.load(Ordering::Relaxed), 2);
+    let stats = cam.frame_stats(1);
+    assert_eq!(stats.frame_seq, 2);
+    assert_eq!((stats.width, stats.height), (640, 480));
+    assert_eq!(stats.last_timestamp_ns, 2_000_000);
+
     let owned_ops = box_camera_host_ops(Arc::clone(&cam));
     let client =
         DirectCameraClient::from_owned_ops(&owned_ops, SurfaceToken::default()).expect("client");
@@ -128,5 +250,119 @@ fn error_mapping_device_parsing_and_direct_ops_roundtrip() {
         Err(NveModStatus::InvalidArg)
     );
     assert_eq!(client.close_session(999), Err(NveModStatus::NotFound));
-    assert_eq!(WebCamera::debug_slab_counts().js_sessions, 0);
+    let slabs = WebCamera::debug_slab_counts();
+    assert_eq!(slabs.js_sessions, 0);
+    assert_eq!(slabs.recording_progress, 0);
+}
+
+#[test]
+fn multi_instance_isolation_rejects_foreign_session_mutations() {
+    let surface_a = Arc::new(WebCamera::headless());
+    let surface_b = Arc::new(WebCamera::headless());
+    assert_ne!(surface_a.instance_id(), surface_b.instance_id());
+
+    let sid = 42u32;
+    surface_a.insert_headless_session(sample_meta(sid));
+
+    // Surface B MUST be rejected with NotFound for every sync & async session operation on sid.
+    assert_eq!(
+        GeneratedCameraBackend::set_active(surface_b.as_ref(), sid, false),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::close_session(surface_b.as_ref(), sid),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::set_zoom(surface_b.as_ref(), sid, 2.0),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::set_torch(surface_b.as_ref(), sid, CameraTorchMode::On),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::focus_point(surface_b.as_ref(), sid, 0.5, 0.5),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::set_exposure_bias(surface_b.as_ref(), sid, 0.5),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::pause_recording(surface_b.as_ref(), sid),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::resume_recording(surface_b.as_ref(), sid),
+        Err(NveModStatus::NotFound)
+    );
+    assert!(surface_b.read_latest_frame_rgba(sid).is_none());
+
+    let async_status = Arc::new(Mutex::new(Vec::<NveModStatus>::new()));
+    let push_unit = |out: Arc<Mutex<Vec<NveModStatus>>>| {
+        Box::new(move |r: Result<(), NveModStatus>| {
+            out.lock().unwrap().push(r.unwrap_err());
+        })
+    };
+    GeneratedCameraAsyncBackend::configure_session(
+        surface_b.as_ref(),
+        sid,
+        sample_config(),
+        push_unit(Arc::clone(&async_status)),
+    );
+    GeneratedCameraAsyncBackend::start_recording(
+        surface_b.as_ref(),
+        sid,
+        RecordingOptions {
+            output_path: "clip.webm".into(),
+            enable_audio: false,
+            max_duration_ms: 10_000,
+            max_file_size_bytes: 0,
+            video_bitrate_bps: 1_000_000,
+        },
+        push_unit(Arc::clone(&async_status)),
+    );
+    let out_photo = Arc::clone(&async_status);
+    GeneratedCameraAsyncBackend::take_photo(
+        surface_b.as_ref(),
+        sid,
+        PhotoCaptureOptions {
+            flash: CameraFlashMode::Off,
+            quality: 90,
+            enable_hdr: false,
+            enable_shutter_sound: false,
+            output_path: None,
+        },
+        Box::new(move |r| out_photo.lock().unwrap().push(r.unwrap_err())),
+    );
+    let out_stop = Arc::clone(&async_status);
+    GeneratedCameraAsyncBackend::stop_recording(
+        surface_b.as_ref(),
+        sid,
+        Box::new(move |r| out_stop.lock().unwrap().push(r.unwrap_err())),
+    );
+    assert_eq!(
+        *async_status.lock().unwrap(),
+        vec![
+            NveModStatus::NotFound,
+            NveModStatus::NotFound,
+            NveModStatus::NotFound,
+            NveModStatus::NotFound,
+        ]
+    );
+
+    // Surface A still owns and can mutate & close its own session.
+    assert_eq!(
+        GeneratedCameraBackend::set_active(surface_a.as_ref(), sid, false),
+        Ok(())
+    );
+    assert_eq!(
+        GeneratedCameraBackend::close_session(surface_a.as_ref(), sid),
+        Ok(())
+    );
+    assert_eq!(
+        GeneratedCameraBackend::close_session(surface_a.as_ref(), sid),
+        Err(NveModStatus::NotFound)
+    );
 }

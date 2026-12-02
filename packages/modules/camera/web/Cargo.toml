@@ -20,6 +20,7 @@ web-sys = { workspace = true, features = ["Element"] }
 criterion = { workspace = true }
 
 [dev-dependencies]
+nve-engine = { workspace = true }
 nve-test-support = { workspace = true }
 
 [[bench]]

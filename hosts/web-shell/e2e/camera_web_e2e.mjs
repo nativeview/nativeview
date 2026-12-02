@@ -9,18 +9,48 @@
  *     `readyState >= 2`, non-uniform & advancing frame pixels via 2D canvas readback).
  *  2. Translucent NVE overlay badge (`ks-camera-overlay-badge`) renders strictly above `<video>`
  *     (`getBoundingClientRect` overlap + `document.elementFromPoint` hits the badge).
- *  3. Declarative `fit` (`cover`/`contain`) and `mirror` (`always` -> `scaleX(-1)`, `never` -> `none`)
- *     live DOM & computed CSS updates.
- *  4. Real `take_photo` capture returning a valid `blob:` URL fetched via `fetch()` (> 100 bytes).
- *  5. Real `MediaRecorder` `start_recording` / `stop_recording` returning `duration_ms > 0`,
- *     `bytes_written > 0`, and a valid `blob:` URL fetched via `fetch()` (> 100 bytes).
+ *  3. Declarative `fit` (`cover`/`contain`) and `mirror` (`always` -> `scale: -1 1`, `never` -> `none`)
+ *     live DOM & computed CSS updates without clobbering `transform`.
+ *  4. Real `take_photo` capture returning a valid `blob:` URL decoded via `createImageBitmap`
+ *     (`640x480`, > 100 bytes).
+ *  5. Real `MediaRecorder` `start_recording` / `stop_recording` delivering live
+ *     `EVENT_RECORDING_PROGRESS` UI updates, returning `duration_ms > 0`, `bytes_written > 0`,
+ *     and a valid `blob:` URL whose `fetchedBytes === reportedBytes`.
  *  6. Clean Stop Camera teardown: `video.srcObject === null`, `data-nve-camera-session === "0"`,
- *     and every previously acquired `MediaStreamTrack` has `readyState === "ended"`.
+ *     every acquired `MediaStreamTrack` has `readyState === "ended"`, and Rust+JS slab counts are 0.
+ *  7. Unmount-while-active (switching section away from Motion while camera is live):
+ *     all tracks end (`readyState === "ended"`) and ALL Rust+JS camera slabs + previews + blob URLs are 0.
  */
 
 import { capturePng } from "./kitchen_sink_behavioral.mjs";
 
 const findByTestId = (tid) => `document.querySelector('#app [data-testid="${tid}"]')`;
+
+async function readCameraSlabCounts(cdp, evalJs, requireProbe) {
+  const counts = await evalJs(
+    cdp,
+    `(() => {
+      const fn = window.__nveWasmMod?.nve_camera_debug_slab_counts;
+      if (typeof fn !== 'function') return null;
+      const a = Array.from(fn());
+      return {
+        pendingOps: a[0],
+        sessionListeners: a[1],
+        recordingProgress: a[2],
+        watchers: a[3],
+        jsPendingOps: a[4],
+        jsSessions: a[5],
+        jsPreviews: a[6],
+        jsWatchers: a[7],
+        jsBlobUrls: a[8],
+      };
+    })()`
+  );
+  if (!counts && requireProbe) {
+    throw new Error("Expected dev probe window.__nveWasmMod.nve_camera_debug_slab_counts() to be exported");
+  }
+  return counts;
+}
 
 export async function runCameraWebSuite({
   cdp,
@@ -29,6 +59,8 @@ export async function runCameraWebSuite({
   clickElement,
   qaDir = process.env.NVE_KS_QA_DIR || "",
 }) {
+  const requireSlabProbe = process.argv.includes("--dev");
+
   // Navigate to Motion section where the Camera showcase card lives.
   const hasCard = await evalJs(
     cdp,
@@ -195,26 +227,24 @@ export async function runCameraWebSuite({
   await clickElement(cdp, findByTestId("ks-camera-mirror"), "Toggle Camera Mirror to always");
   await waitForCondition(
     cdp,
-    "Camera mirror=always applied scaleX(-1) computed transform",
+    "Camera mirror=always applied scale:-1 1 without clobbering transform",
     () => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
-      return (
-        v?.getAttribute("data-nve-camera-mirror") === "always" &&
-        getComputedStyle(v).transform === "matrix(-1, 0, 0, 1, 0, 0)"
-      );
+      const cs = v ? getComputedStyle(v) : null;
+      return v?.getAttribute("data-nve-camera-mirror") === "always" && cs?.scale === "-1 1";
     }
   );
   await clickElement(cdp, findByTestId("ks-camera-mirror"), "Toggle Camera Mirror to never");
   await waitForCondition(
     cdp,
-    "Camera mirror=never cleared computed transform",
+    "Camera mirror=never cleared computed scale",
     () => {
       const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
-      return v?.getAttribute("data-nve-camera-mirror") === "never" && getComputedStyle(v).transform === "none";
+      return v?.getAttribute("data-nve-camera-mirror") === "never" && getComputedStyle(v).scale === "none";
     }
   );
 
-  // 5. Take Photo -> verify real dimensions, non-zero timestamp, and valid blob: URL (> 100 bytes).
+  // 5. Take Photo -> decode blob via createImageBitmap verifying 640x480 and > 100 bytes.
   await clickElement(cdp, findByTestId("ks-camera-photo"), "Take Photo");
   await waitForCondition(
     cdp,
@@ -229,37 +259,46 @@ export async function runCameraWebSuite({
       const m = txt.match(/Photo:\\s*(\\d+)x(\\d+)\\s+ts=(\\d+)\\s+url=(blob:\\S+)/);
       if (!m) return { ok: false, txt };
       const resp = await fetch(m[4]);
-      const buf = await resp.arrayBuffer();
+      const blob = await resp.blob();
+      let bmpW = 0, bmpH = 0;
+      const bmp = await createImageBitmap(blob);
+      try { bmpW = bmp.width; bmpH = bmp.height; } finally { bmp.close(); }
       return {
         ok: resp.ok,
         width: Number(m[1]),
         height: Number(m[2]),
+        bmpWidth: bmpW,
+        bmpHeight: bmpH,
         ts: Number(m[3]),
         url: m[4],
-        bytes: buf.byteLength,
-        contentType: resp.headers.get('content-type') || '',
+        bytes: blob.size,
+        contentType: blob.type || resp.headers.get('content-type') || '',
       };
     })()`
   );
   if (
     !photoVerify.ok ||
-    !(photoVerify.width > 0) ||
-    !(photoVerify.height > 0) ||
+    photoVerify.bmpWidth !== 640 ||
+    photoVerify.bmpHeight !== 480 ||
     !(photoVerify.ts > 0) ||
     !(photoVerify.bytes > 100)
   ) {
     throw new Error(`Camera photo capture verification failed: ${JSON.stringify(photoVerify)}`);
   }
 
-  // 6. Start Recording -> wait ~650ms -> Stop Recording -> verify real video blob (> 100 bytes).
+  // 6. Start Recording -> verify live EVENT_RECORDING_PROGRESS UI update -> Stop Recording -> verify exact bytes.
   await clickElement(cdp, findByTestId("ks-camera-record"), "Start Video Recording");
   await waitForCondition(
     cdp,
-    "Video recording active",
-    () => (document.querySelector('#app [data-testid="ks-camera-record"]')?.textContent || "").includes("Stop Recording"),
+    "Video recording active and EVENT_RECORDING_PROGRESS updated UI",
+    () => {
+      const btn = document.querySelector('#app [data-testid="ks-camera-record"]')?.textContent || "";
+      const st = document.querySelector('#app [data-testid="ks-camera-record-status"]')?.textContent || "";
+      return btn.includes("Stop Recording") && /Recording live · session=\d+ · \d+ms · \d+ B/.test(st);
+    },
     10000
   );
-  await new Promise((r) => setTimeout(r, 650));
+  await new Promise((r) => setTimeout(r, 300));
   await clickElement(cdp, findByTestId("ks-camera-record"), "Stop Video Recording");
   await waitForCondition(
     cdp,
@@ -293,12 +332,12 @@ export async function runCameraWebSuite({
     !videoVerify.ok ||
     !(videoVerify.durationMs > 0) ||
     !(videoVerify.bytesWritten > 100) ||
-    !(videoVerify.fetchedBytes > 100)
+    videoVerify.fetchedBytes !== videoVerify.bytesWritten
   ) {
     throw new Error(`Camera video recording verification failed: ${JSON.stringify(videoVerify)}`);
   }
 
-  // 7. Stop Camera -> verify srcObject === null, session="0", and ALL tracks ended!
+  // 7. Stop Camera -> verify srcObject === null, session="0", ALL tracks ended, and 0 leaked session/op/recording slabs!
   await clickElement(cdp, findByTestId("ks-camera-stop"), "Stop Camera");
   await waitForCondition(
     cdp,
@@ -326,12 +365,80 @@ export async function runCameraWebSuite({
   if (!teardownCheck.allEnded) {
     throw new Error(`Expected all MediaStreamTracks ended on Stop Camera: ${JSON.stringify(teardownCheck)}`);
   }
+  const postStopSlabs = await readCameraSlabCounts(cdp, evalJs, requireSlabProbe);
+  if (
+    postStopSlabs &&
+    (postStopSlabs.pendingOps !== 0 ||
+      postStopSlabs.sessionListeners !== 0 ||
+      postStopSlabs.recordingProgress !== 0 ||
+      postStopSlabs.jsPendingOps !== 0 ||
+      postStopSlabs.jsSessions !== 0)
+  ) {
+    throw new Error(`Leaked camera slabs after Stop Camera: ${JSON.stringify(postStopSlabs)}`);
+  }
+
+  // 8. Unmount-while-active -> start live stream, switch away from Motion -> tracks MUST end & ALL slabs/previews/blobs == 0!
+  await clickElement(cdp, findByTestId("ks-camera-start"), "Start Camera for unmount-while-active test");
+  await waitForCondition(
+    cdp,
+    "Camera restarted with live MediaStream before unmount",
+    () => {
+      const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
+      return Boolean(v && v.srcObject instanceof MediaStream && v.videoWidth > 0 && v.readyState >= 2);
+    },
+    15000
+  );
+  await evalJs(
+    cdp,
+    `(() => {
+      const v = document.querySelector('#app [data-testid="ks-camera-preview"]');
+      window.__nveCameraUnmountTracks = v && v.srcObject ? v.srcObject.getTracks() : [];
+    })()`
+  );
+  await clickElement(cdp, findByTestId("ks-nav-overview"), "Navigate away from Motion while camera is live");
+  await waitForCondition(
+    cdp,
+    "Camera card unmounted after navigating to Overview",
+    () => !document.querySelector('#app [data-testid="ks-camera-card"]'),
+    10000
+  );
+  const unmountCheck = await evalJs(
+    cdp,
+    `(() => {
+      const tracks = window.__nveCameraUnmountTracks || [];
+      const states = tracks.map((t) => ({ kind: t.kind, readyState: t.readyState }));
+      delete window.__nveCameraUnmountTracks;
+      return {
+        count: states.length,
+        allEnded: states.length > 0 && states.every((t) => t.readyState === 'ended'),
+        states,
+      };
+    })()`
+  );
+  if (!unmountCheck.allEnded) {
+    throw new Error(`Expected all MediaStreamTracks ended on unmount-while-active: ${JSON.stringify(unmountCheck)}`);
+  }
+  const postUnmountSlabs = await readCameraSlabCounts(cdp, evalJs, requireSlabProbe);
+  if (
+    postUnmountSlabs &&
+    (postUnmountSlabs.pendingOps !== 0 ||
+      postUnmountSlabs.sessionListeners !== 0 ||
+      postUnmountSlabs.recordingProgress !== 0 ||
+      postUnmountSlabs.jsPendingOps !== 0 ||
+      postUnmountSlabs.jsSessions !== 0 ||
+      postUnmountSlabs.jsPreviews !== 0 ||
+      postUnmountSlabs.jsBlobUrls !== 0)
+  ) {
+    throw new Error(`Leaked camera slabs/previews/blobs after unmount-while-active: ${JSON.stringify(postUnmountSlabs)}`);
+  }
 
   console.log(
     `==> Camera Web E2E verified: ${liveTrackInfo.videoWidth}x${liveTrackInfo.videoHeight}, ` +
       `lumaSpan=${frameCheck.lumaSpan.toFixed(1)}, diffPixels=${frameCheck.diffPixels}, ` +
-      `photo=${photoVerify.width}x${photoVerify.height} (${photoVerify.bytes} B), ` +
-      `video=${videoVerify.durationMs}ms (${videoVerify.fetchedBytes} B), ` +
-      `tracksEnded=${teardownCheck.count}/${teardownCheck.count}`
+      `photo=${photoVerify.bmpWidth}x${photoVerify.bmpHeight} (${photoVerify.bytes} B), ` +
+      `video=${videoVerify.durationMs}ms (${videoVerify.fetchedBytes}/${videoVerify.bytesWritten} B), ` +
+      `tracksEnded=${teardownCheck.count}/${teardownCheck.count}, ` +
+      `unmountTracksEnded=${unmountCheck.count}/${unmountCheck.count}, ` +
+      `slabs=${postUnmountSlabs ? "all-zero" : "release-no-probe"}`
   );
 }

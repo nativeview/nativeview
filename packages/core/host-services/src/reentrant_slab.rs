@@ -71,6 +71,16 @@ impl<K: Copy + Eq, V> ReentrantSlotSlab<K, V> {
         self.active_stack.iter().any(|&(k, _)| k == key)
     }
 
+    /// Returns a mutable reference to the latest live (non-retired) entry for `key`, if any.
+    #[inline]
+    pub fn get_mut(&mut self, key: K) -> Option<&mut V> {
+        self.slots
+            .iter_mut()
+            .rev()
+            .find(|e| e.key == key && !e.retired)
+            .map(|e| &mut e.value)
+    }
+
     /// Marks the active entry for `key` as executing on the call stack (supports nested re-entrancy).
     #[inline]
     pub fn enter(&mut self, key: K) {

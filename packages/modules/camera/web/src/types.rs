@@ -4,12 +4,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{NveDirectEventSink, NveModStatus};
-#[cfg(target_arch = "wasm32")]
-use nve_camera::FrameBackpressureGate;
 use nve_camera::{
     CameraDeviceInfo, CameraFormatInfo, CameraLensKind, CameraPermissionState,
     CameraPixelFormatKind, CameraPosition, CameraSessionState, CameraStabilizationMode,
-    CapturedPhoto, RecordedVideo,
+    CapturedPhoto, FrameBackpressureGate, RecordedVideo,
 };
 
 pub(crate) type AsyncPermDone = Box<dyn FnOnce(Result<CameraPermissionState, NveModStatus>) + Send>;
@@ -45,11 +43,13 @@ impl PendingCameraCallback {
 pub struct CameraSlabCounts {
     pub pending_ops: usize,
     pub session_listeners: usize,
+    pub recording_progress: usize,
     pub watchers: usize,
     pub js_pending_ops: usize,
     pub js_sessions: usize,
     pub js_previews: usize,
     pub js_watchers: usize,
+    pub js_blob_urls: usize,
 }
 
 /// Observable frame-pipeline telemetry for a live browser camera session.
@@ -87,7 +87,6 @@ pub type FrameStatsObserver = Arc<dyn Fn(CameraFrameStats) + Send + Sync>;
 
 #[derive(Default)]
 struct SessionFramePipeline {
-    #[cfg(target_arch = "wasm32")]
     gate: FrameBackpressureGate,
     stats: CameraFrameStats,
     observer: Option<FrameStatsObserver>,
@@ -114,12 +113,19 @@ impl WebCameraShared {
         *self.sink.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    #[inline]
+    pub(crate) fn owns_session(&self, session_id: u32) -> bool {
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&session_id)
+    }
+
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn update_devices(&self, devices: Vec<CameraDeviceInfo>) {
         *self.devices.lock().unwrap_or_else(|e| e.into_inner()) = devices;
     }
 
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn upsert_session(&self, meta: WebSessionMeta) {
         let sid = meta.session_id;
         self.sessions
@@ -178,7 +184,6 @@ impl WebCameraShared {
             .map_or_default(|p| p.stats)
     }
 
-    #[cfg(target_arch = "wasm32")]
     pub(crate) fn on_live_frame_tick(&self, session_id: u32, w: u32, h: u32, timestamp_ns: u64) {
         let notify = {
             let mut guard = self.frames.lock().unwrap_or_else(|e| e.into_inner());

@@ -1,5 +1,6 @@
-//! Thin `hosts/web-shell` composition wiring `nve-clipboard-web`, `nve-system-env-web`,
-//! `nve-linking-web`, and `nve-haptics-web` through Direct-First Hybrid FFI
+//! Thin `hosts/web-shell` composition wiring `nve-camera-web`, `nve-clipboard-web`,
+//! `nve-system-env-web`, `nve-linking-web`, `nve-haptics-web`, and `nve-desktop-menu-web` through
+//! Direct-First Hybrid FFI
 //! (`NVE_IFACE_DIRECT_HOST = 6` + [`ServiceSlots`]), while keeping lean [`HostCallbackBridge`]
 //! (`NVE_IFACE_HOST = 5`) strictly for `SERVICE_WINDOW` (`METHOD_WINDOW_SET_INSPECTOR`) and
 //! `NveChannelBus`, with microtask-deferred draining backed by `nve_backend_web::microtask`.

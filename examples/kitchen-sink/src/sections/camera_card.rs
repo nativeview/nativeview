@@ -3,7 +3,8 @@
 //! Dogfoods the split Camera architecture (`DirectCameraClient` over `NVE_IFACE_DIRECT_HOST = 6`
 //! for control plane + `CameraPreviewTable` `"nve.camera.preview"` for presentation).
 
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
@@ -44,6 +45,23 @@ fn next_mirror(mode: CameraMirrorMode) -> CameraMirrorMode {
     }
 }
 
+fn revoke_blob_url(url: &str) {
+    #[cfg(feature = "web")]
+    nve_camera_web::revoke_object_url(url);
+    #[cfg(not(feature = "web"))]
+    let _ = url;
+}
+
+fn replace_tracked_url(slot: &Mutex<Option<String>>, next: Option<String>) {
+    let prev = {
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        core::mem::replace(&mut *guard, next)
+    };
+    if let Some(old) = prev {
+        revoke_blob_url(&old);
+    }
+}
+
 fn with_camera_client<R>(
     host: &DirectHostHandle,
     f: impl FnOnce(&DirectCameraClient) -> R,
@@ -60,6 +78,13 @@ pub fn CameraShowcaseCard() -> Element {
     let direct_host = use_direct_host();
 
     let session_id = use_sync_signal(|| 0u32);
+    let pending_open_req = use_sync_signal(|| None::<u64>);
+    let is_stopping = use_sync_signal(|| false);
+    let mounted = dioxus_core::use_hook(|| Arc::new(AtomicBool::new(true)));
+    let open_epoch = dioxus_core::use_hook(|| Arc::new(AtomicU64::new(0)));
+    let last_photo_url = dioxus_core::use_hook(|| Arc::new(Mutex::new(None::<String>)));
+    let last_video_url = dioxus_core::use_hook(|| Arc::new(Mutex::new(None::<String>)));
+
     let mut fit_mode = use_signal(|| CameraResizeMode::Cover);
     let mut mirror_mode = use_signal(|| CameraMirrorMode::Auto);
     let is_recording = use_sync_signal(|| false);
@@ -84,15 +109,26 @@ pub fn CameraShowcaseCard() -> Element {
         },
     );
 
-    // Ensure any open camera stream is stopped cleanly when navigating away or unmounting.
+    // Ensure any pending open, open camera stream, and retained blob: URLs are released on unmount.
     let drop_host = direct_host.clone();
+    let drop_mounted = Arc::clone(&mounted);
+    let drop_epoch = Arc::clone(&open_epoch);
+    let drop_photo_url = Arc::clone(&last_photo_url);
+    let drop_video_url = Arc::clone(&last_video_url);
     dioxus_core::use_drop(move || {
+        drop_mounted.store(false, Ordering::Release);
+        drop_epoch.fetch_add(1, Ordering::AcqRel);
+        if let Some(req_id) = pending_open_req.try_read().ok().and_then(|g| *g) {
+            let _ = with_camera_client(&drop_host, |c| c.cancel(req_id));
+        }
         let sid = session_id.try_read().map_or(0, |g| *g);
         if sid != 0 {
             let _ = with_camera_client(&drop_host, |c| {
                 let _ = c.close_session(sid);
             });
         }
+        replace_tracked_url(&drop_photo_url, None);
+        replace_tracked_url(&drop_video_url, None);
     });
 
     let cur_sid = *session_id.read();
@@ -125,6 +161,14 @@ pub fn CameraShowcaseCard() -> Element {
     let stop_host = direct_host.clone();
     let photo_host = direct_host.clone();
     let rec_host = direct_host;
+
+    let start_mounted = Arc::clone(&mounted);
+    let start_epoch = Arc::clone(&open_epoch);
+    let stop_epoch = Arc::clone(&open_epoch);
+    let photo_mounted = Arc::clone(&mounted);
+    let photo_url_slot = Arc::clone(&last_photo_url);
+    let rec_mounted = Arc::clone(&mounted);
+    let video_url_slot = Arc::clone(&last_video_url);
 
     let text_primary = theme.text.primary;
     let text_muted = theme.text.tertiary;
@@ -207,14 +251,21 @@ pub fn CameraShowcaseCard() -> Element {
                     variant: ButtonVariant::Primary,
                     size: ButtonSize::Sm,
                     on_press: move |_| {
-                        let existing = *session_id.read();
-                        if existing != 0 {
+                        if *session_id.read() != 0 || pending_open_req.read().is_some() {
                             return;
                         }
+                        let my_epoch = start_epoch.fetch_add(1, Ordering::AcqRel) + 1;
                         let mut st_sig = status_text;
                         let mut sid_sig = session_id;
+                        let mut pend_sig = pending_open_req;
+                        let cb_mounted = Arc::clone(&start_mounted);
+                        let cb_epoch = Arc::clone(&start_epoch);
                         let _ = st_sig.try_write().map(|mut w| *w = "Opening camera session...".to_owned());
-                        let started = with_camera_client(&start_host, |client| {
+                        let started = start_host.peek_env().and_then(|env| {
+                            let local_async = Arc::clone(start_host.local_async());
+                            let cb_async = Arc::clone(&local_async);
+                            // SAFETY: `env` stays alive while bound by the active host runtime.
+                            let client = unsafe { DirectCameraClient::from_env(env, local_async) }?;
                             let cfg = CameraSessionConfig {
                                 device_id: String::new(),
                                 position: CameraPosition::Front,
@@ -231,27 +282,55 @@ pub fn CameraShowcaseCard() -> Element {
                                 stabilization: CameraStabilizationMode::Off,
                                 active: true,
                             };
-                            let _ = client.open_session(
+                            Some(client.open_session(
                                 cfg,
-                                Box::new(move |res| match res {
-                                    Ok(id) => {
-                                        let _ = sid_sig.try_write().map(|mut w| *w = id);
-                                        let _ = st_sig.try_write().map(|mut w| {
-                                            *w = format!("Active · session={id}");
-                                        });
-                                    }
-                                    Err(err) => {
-                                        let _ = st_sig.try_write().map(|mut w| {
-                                            *w = format!("Open failed: {err:?}");
-                                        });
+                                Box::new(move |res| {
+                                    let _ = pend_sig.try_write().map(|mut w| *w = None);
+                                    let still_active = cb_mounted.load(Ordering::Acquire)
+                                        && cb_epoch.load(Ordering::Acquire) == my_epoch;
+                                    match res {
+                                        Ok(id) => {
+                                            if !still_active
+                                                || sid_sig.try_write().map(|mut w| *w = id).is_err()
+                                            {
+                                                // SAFETY: `env` resolves through generation-safe target lookup;
+                                                // returns `None` if host already dropped.
+                                                if let Some(c) = unsafe {
+                                                    DirectCameraClient::from_env(env, cb_async)
+                                                } {
+                                                    let _ = c.close_session(id);
+                                                }
+                                                return;
+                                            }
+                                            let _ = st_sig.try_write().map(|mut w| {
+                                                *w = format!("Active · session={id}");
+                                            });
+                                        }
+                                        Err(err) => {
+                                            if still_active {
+                                                let _ = st_sig.try_write().map(|mut w| {
+                                                    *w = format!("Open failed: {err:?}");
+                                                });
+                                            }
+                                        }
                                     }
                                 }),
-                            );
+                            ))
                         });
-                        if started.is_none() {
-                            let _ = st_sig.try_write().map(|mut w| {
-                                *w = "Direct camera host unavailable".to_owned();
-                            });
+                        match started {
+                            Some(Some(req_id)) => {
+                                if start_epoch.load(Ordering::Acquire) == my_epoch
+                                    && *session_id.read() == 0
+                                {
+                                    let _ = pend_sig.try_write().map(|mut w| *w = Some(req_id));
+                                }
+                            }
+                            Some(None) => {}
+                            None => {
+                                let _ = st_sig.try_write().map(|mut w| {
+                                    *w = "Direct camera host unavailable".to_owned();
+                                });
+                            }
                         }
                     },
                     text { "Start Camera" }
@@ -261,15 +340,22 @@ pub fn CameraShowcaseCard() -> Element {
                     variant: ButtonVariant::Destructive,
                     size: ButtonSize::Sm,
                     on_press: move |_| {
+                        stop_epoch.fetch_add(1, Ordering::AcqRel);
+                        let mut pend_sig = pending_open_req;
+                        if let Some(req_id) = pend_sig.try_write().ok().and_then(|mut w| w.take()) {
+                            let _ = with_camera_client(&stop_host, |c| c.cancel(req_id));
+                        }
                         let sid = *session_id.read();
                         let mut st_sig = status_text;
                         let mut sid_sig = session_id;
                         let mut rec_sig = is_recording;
+                        let mut stopping_sig = is_stopping;
                         if sid != 0 {
                             let _ = with_camera_client(&stop_host, |c| c.close_session(sid));
                         }
                         let _ = sid_sig.try_write().map(|mut w| *w = 0);
                         let _ = rec_sig.try_write().map(|mut w| *w = false);
+                        let _ = stopping_sig.try_write().map(|mut w| *w = false);
                         let _ = st_sig.try_write().map(|mut w| *w = "Stopped · stream released".to_owned());
                     },
                     text { "Stop Camera" }
@@ -299,6 +385,8 @@ pub fn CameraShowcaseCard() -> Element {
                             let _ = p_sig.try_write().map(|mut w| *w = "Photo: start camera first".to_owned());
                             return;
                         }
+                        let cb_mounted = Arc::clone(&photo_mounted);
+                        let cb_url_slot = Arc::clone(&photo_url_slot);
                         let _ = p_sig.try_write().map(|mut w| *w = "Photo: capturing...".to_owned());
                         let _ = with_camera_client(&photo_host, |client| {
                             let opts = PhotoCaptureOptions {
@@ -313,12 +401,20 @@ pub fn CameraShowcaseCard() -> Element {
                                 opts,
                                 Box::new(move |res| match res {
                                     Ok(photo) => {
-                                        let _ = p_sig.try_write().map(|mut w| {
-                                            *w = format!(
-                                                "Photo: {}x{} ts={} url={}",
-                                                photo.width, photo.height, photo.timestamp_ns, photo.file_path
-                                            );
-                                        });
+                                        let url = photo.file_path;
+                                        if !cb_mounted.load(Ordering::Acquire) {
+                                            revoke_blob_url(&url);
+                                            return;
+                                        }
+                                        let label = format!(
+                                            "Photo: {}x{} ts={} url={}",
+                                            photo.width, photo.height, photo.timestamp_ns, url
+                                        );
+                                        if p_sig.try_write().map(|mut w| *w = label).is_err() {
+                                            revoke_blob_url(&url);
+                                            return;
+                                        }
+                                        replace_tracked_url(&cb_url_slot, Some(url));
                                     }
                                     Err(err) => {
                                         let _ = p_sig.try_write().map(|mut w| {
@@ -339,29 +435,45 @@ pub fn CameraShowcaseCard() -> Element {
                         let sid = *session_id.read();
                         let mut r_sig = record_status;
                         let mut rec_flag = is_recording;
+                        let mut stopping_sig = is_stopping;
                         if sid == 0 {
                             let _ = r_sig.try_write().map(|mut w| *w = "Recording: start camera first".to_owned());
                             return;
                         }
                         if *rec_flag.read() {
+                            if *stopping_sig.read() {
+                                return;
+                            }
+                            let _ = stopping_sig.try_write().map(|mut w| *w = true);
                             let _ = r_sig.try_write().map(|mut w| *w = "Recording: stopping...".to_owned());
-                            let _ = with_camera_client(&rec_host, |client| {
+                            let cb_mounted = Arc::clone(&rec_mounted);
+                            let cb_url_slot = Arc::clone(&video_url_slot);
+                            let started = with_camera_client(&rec_host, |client| {
                                 let _ = client.stop_recording(
                                     sid,
                                     Box::new(move |res| {
+                                        let _ = stopping_sig.try_write().map(|mut w| *w = false);
                                         let _ = rec_flag.try_write().map(|mut w| *w = false);
                                         match res {
                                             Ok(vid) => {
-                                                let _ = r_sig.try_write().map(|mut w| {
-                                                    *w = format!(
-                                                        "Recorded: {}ms {}B {}x{} url={}",
-                                                        vid.duration_ms,
-                                                        vid.bytes_written,
-                                                        vid.width,
-                                                        vid.height,
-                                                        vid.file_path
-                                                    );
-                                                });
+                                                let url = vid.file_path;
+                                                if !cb_mounted.load(Ordering::Acquire) {
+                                                    revoke_blob_url(&url);
+                                                    return;
+                                                }
+                                                let label = format!(
+                                                    "Recorded: {}ms {}B {}x{} url={}",
+                                                    vid.duration_ms,
+                                                    vid.bytes_written,
+                                                    vid.width,
+                                                    vid.height,
+                                                    url
+                                                );
+                                                if r_sig.try_write().map(|mut w| *w = label).is_err() {
+                                                    revoke_blob_url(&url);
+                                                    return;
+                                                }
+                                                replace_tracked_url(&cb_url_slot, Some(url));
                                             }
                                             Err(err) => {
                                                 let _ = r_sig.try_write().map(|mut w| {
@@ -372,6 +484,9 @@ pub fn CameraShowcaseCard() -> Element {
                                     }),
                                 );
                             });
+                            if started.is_none() {
+                                let _ = stopping_sig.try_write().map(|mut w| *w = false);
+                            }
                         } else {
                             let _ = with_camera_client(&rec_host, |client| {
                                 let opts = RecordingOptions {

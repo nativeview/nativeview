@@ -3077,6 +3077,7 @@ dependencies = [
  "nve-abi",
  "nve-backend-web",
  "nve-camera",
+ "nve-engine",
  "nve-host-services",
  "nve-store",
  "nve-test-support",

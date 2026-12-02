@@ -4,10 +4,19 @@ use core::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
-use nve_camera::{CameraMirrorMode, CameraPreviewTable};
+use nve_camera::{CameraMirrorMode, CameraPreviewTable, CameraResizeMode};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
+
+const SESSION_WORD_MASK: u32 = 1u32 << CameraPreviewTable::SESSION_ID.word();
+const STYLE_WORD_MASK: u32 = 1u32 << CameraPreviewTable::FIT.word();
+const ALL_WORDS_MASK: u32 = (1u32 << CameraPreviewTable::DESC.words()) - 1;
+
+const _: () = {
+    assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::MIRROR.word());
+    assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::ORIENTATION_LOCK.word());
+};
 
 /// Stack-formats a decimal `u32` without heap allocation.
 #[inline]
@@ -25,12 +34,24 @@ fn format_u32_ascii(mut v: u32, buf: &mut [u8; 10]) -> &str {
     core::str::from_utf8(&buf[pos..]).unwrap_or("0")
 }
 
+/// Zero-allocation static CSS lookup for `object-fit` + independent `scale:-1 1;` mirroring
+/// (avoids clobbering `el.style.transform` owned by NVE `Transform` tables).
+#[inline]
+const fn preview_inline_css(fit: CameraResizeMode, mirrored: bool) -> &'static str {
+    const TABLE: [[&str; 2]; 3] = [
+        ["object-fit:cover;", "object-fit:cover;scale:-1 1;"],
+        ["object-fit:contain;", "object-fit:contain;scale:-1 1;"],
+        ["object-fit:fill;", "object-fit:fill;scale:-1 1;"],
+    ];
+    TABLE[fit as usize][mirrored as usize]
+}
+
 /// `WebTableSystem` plugin for [`CameraPreviewTable`] (`nve.camera.preview`).
 ///
 /// Renders `<video autoplay playsinline muted>` with declarative `object-fit` and horizontal
-/// mirror `transform: scaleX(-1)` styling, binding `HTMLVideoElement.srcObject` in Step 6
-/// (`sync_connected`) and detaching cleanly on `remove_node` / `reset`.
-#[derive(Debug, Clone)]
+/// mirror `scale:-1 1` styling, binding `HTMLVideoElement.srcObject` in Step 6
+/// (`sync_connected`) and detaching cleanly on `remove_node` / `reset` / `Drop`.
+#[derive(Debug)]
 pub struct CameraWebSystem {
     system_id: u64,
 }
@@ -69,6 +90,18 @@ impl CameraWebSystem {
             row.fit().as_str(),
             row.mirror() as u8,
         );
+    }
+}
+
+impl Drop for CameraWebSystem {
+    fn drop(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let prefix = format!("{}:", self.system_id);
+            crate::wasm_impl::detach_previews_for_prefix(&prefix);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = self.system_id;
     }
 }
 
@@ -121,10 +154,8 @@ impl WebTableSystem for CameraWebSystem {
         let Some(row) = store.try_row::<CameraPreviewTable>(node) else {
             return;
         };
-        let _ = write!(out, "object-fit:{};", row.fit().as_str());
-        if should_mirror_preview(row.mirror(), row.session_id()) {
-            out.push_str("transform:scaleX(-1);");
-        }
+        let mirrored = should_mirror_preview(row.mirror(), row.session_id());
+        out.push_str(preview_inline_css(row.fit(), mirrored));
     }
 
     fn commit_node(
@@ -132,30 +163,40 @@ impl WebTableSystem for CameraWebSystem {
         ctx: &mut WebSystemCommitCtx<'_>,
         store: &NodeStore,
         node: NodeId,
-        _dirty_words: u32,
+        dirty_words: u32,
     ) {
+        let session_dirty = (dirty_words & SESSION_WORD_MASK) != 0;
+        let style_dirty = (dirty_words & STYLE_WORD_MASK) != 0;
+        if !session_dirty && !style_dirty {
+            return;
+        }
         let Some(row) = store.try_row::<CameraPreviewTable>(node) else {
             return;
         };
-        let mut session_buf = [0u8; 10];
-        let session_str = format_u32_ascii(row.session_id(), &mut session_buf);
-        ctx.set_attr(node, "autoplay", "");
-        ctx.set_attr(node, "playsinline", "");
-        ctx.set_attr(node, "muted", "");
-        ctx.set_attr(node, "data-nve-camera", "1");
-        ctx.set_attr(node, "data-nve-camera-session", session_str);
-        ctx.set_attr(node, "data-nve-camera-fit", row.fit().as_str());
-        ctx.set_attr(node, "data-nve-camera-mirror", row.mirror().as_str());
-        ctx.set_attr(
-            node,
-            "data-nve-camera-orientation",
-            row.orientation_lock().as_str(),
-        );
-        let mut css = format!("object-fit:{};", row.fit().as_str());
-        if should_mirror_preview(row.mirror(), row.session_id()) {
-            css.push_str("transform:scaleX(-1);");
+        if (dirty_words & ALL_WORDS_MASK) == ALL_WORDS_MASK {
+            ctx.set_attr(node, "autoplay", "");
+            ctx.set_attr(node, "playsinline", "");
+            ctx.set_attr(node, "muted", "");
+            ctx.set_attr(node, "data-nve-camera", "1");
         }
-        ctx.set_inline_css(node, css);
+        if session_dirty {
+            let mut session_buf = [0u8; 10];
+            let session_str = format_u32_ascii(row.session_id(), &mut session_buf);
+            ctx.set_attr(node, "data-nve-camera-session", session_str);
+        }
+        if style_dirty {
+            ctx.set_attr(node, "data-nve-camera-fit", row.fit().as_str());
+            ctx.set_attr(node, "data-nve-camera-mirror", row.mirror().as_str());
+            ctx.set_attr(
+                node,
+                "data-nve-camera-orientation",
+                row.orientation_lock().as_str(),
+            );
+        }
+        if style_dirty || (session_dirty && row.mirror() == CameraMirrorMode::Auto) {
+            let mirrored = should_mirror_preview(row.mirror(), row.session_id());
+            ctx.set_inline_css(node, preview_inline_css(row.fit(), mirrored).to_owned());
+        }
         ctx.request_connected_sync(node);
     }
 
