@@ -141,16 +141,19 @@ public struct NveSvgModel: Hashable, Sendable {
         tint: Rgba? = nil,
         mirrorDirectional: Bool = false
     ) -> NveSvgModel? {
-        guard NveSvgPicture.validate(raw) == nil else { return nil }
-        var collector = ShapeCollector()
-        NveSvgPicture.streamValidated(raw, into: &collector)
-        guard !collector.failed, collector.pendingCommands.isEmpty else { return nil }
-        let expectedHash = UInt64(collector.hashLo) | (UInt64(collector.hashHi) << 32)
-        // `content_hash` is XXH64 over all body words after `[op_count, hash_lo, hash_hi]` (byte 12..).
+        guard NveSvgPicture.validate(raw) == nil, raw.count >= NveSvgPicture.headerSize else { return nil }
+        let hashLo = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
+        let hashHi = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self))
+        let expectedHash = UInt64(hashLo) | (UInt64(hashHi) << 32)
+        // Verify `content_hash` (XXH64 over bytes 12..) BEFORE allocating shapes/commands.
         let bodySlice = UnsafeRawBufferPointer(rebasing: raw[12..<raw.count])
         var hasher = Xxh64Hasher(seed: 0)
         hasher.update(bodySlice)
         guard hasher.digest() == expectedHash else { return nil }
+
+        var collector = ShapeCollector()
+        NveSvgPicture.streamValidated(raw, into: &collector)
+        guard !collector.failed, collector.pendingCommands.isEmpty else { return nil }
         return NveSvgModel(
             contentHash: expectedHash,
             viewBox: collector.viewBox,
@@ -176,6 +179,51 @@ public struct NveSvgModel: Hashable, Sendable {
         pictureData.withUnsafeBytes { decode(pictureBytes: $0, tint: tint, mirrorDirectional: mirrorDirectional) }
     }
 
+    /// Decodes the `nve.svg` table row attached to `node` in `reader`, borrowing its
+    /// `nve.res.svg_picture` payload bytes without copying via `resourcePayload`.
+    public static func decode<View: SceneViewABI>(
+        reader: SceneReader<View>,
+        node: Int,
+        resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> NveSvgModel?) -> NveSvgModel?
+    ) -> NveSvgModel? {
+        guard let table = reader.table(key: NveModuleTables.Svg.key) else { return nil }
+        return decode(reader: reader, table: table, node: node, resourcePayload: resourcePayload)
+    }
+
+    /// Decodes the `nve.svg` row of `node` using an already-resolved `TableReader`,
+    /// borrowing its `nve.res.svg_picture` payload bytes without copying via `resourcePayload`.
+    public static func decode<View: SceneViewABI>(
+        reader: SceneReader<View>,
+        table: TableReader,
+        node: Int,
+        resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> NveSvgModel?) -> NveSvgModel?
+    ) -> NveSvgModel? {
+        guard table.key == NveModuleTables.Svg.key,
+              table.words >= NveModuleTables.Svg.words,
+              let row = reader.tableRow(table, forNode: node)
+        else { return nil }
+        return decode(table: table, row: row, resourcePayload: resourcePayload)
+    }
+
+    /// Decodes row `row` from a validated `nve.svg` `TableReader`, borrowing its
+    /// `nve.res.svg_picture` payload bytes without copying via `resourcePayload`.
+    public static func decode(
+        table: TableReader,
+        row: Int,
+        resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> NveSvgModel?) -> NveSvgModel?
+    ) -> NveSvgModel? {
+        guard table.key == NveModuleTables.Svg.key,
+              table.words >= NveModuleTables.Svg.words,
+              let pictureId = table.resource(row, NveModuleTables.Svg.picture),
+              pictureId != 0,
+              let mirror = table.bool(row, NveModuleTables.Svg.mirrorDirectional)
+        else { return nil }
+        let tint = table.color(row, NveModuleTables.Svg.tint)
+        return resourcePayload(pictureId) { raw in
+            decode(pictureBytes: raw, tint: tint, mirrorDirectional: mirror)
+        }
+    }
+
     /// Decodes the `nve.svg` table row attached to `node` in `reader`, fetching its `nve.res.svg_picture`
     /// bytes via `resourcePayload`.
     public static func decode<View: SceneViewABI>(
@@ -183,8 +231,10 @@ public struct NveSvgModel: Hashable, Sendable {
         node: Int,
         resourcePayload: (UInt32) -> Data?
     ) -> NveSvgModel? {
-        guard let table = reader.table(key: NveModuleTables.Svg.key) else { return nil }
-        return decode(reader: reader, table: table, node: node, resourcePayload: resourcePayload)
+        decode(reader: reader, node: node) { rid, consume in
+            guard let payload = resourcePayload(rid) else { return nil }
+            return payload.withUnsafeBytes(consume)
+        }
     }
 
     /// Decodes the `nve.svg` row of `node` using an already-resolved `TableReader`.
@@ -194,21 +244,26 @@ public struct NveSvgModel: Hashable, Sendable {
         node: Int,
         resourcePayload: (UInt32) -> Data?
     ) -> NveSvgModel? {
-        guard table.key == NveModuleTables.Svg.key,
-              let row = reader.tableRow(table, forNode: node),
-              let pictureId = table.resource(row, NveModuleTables.Svg.picture),
-              pictureId != 0,
-              let payload = resourcePayload(pictureId)
-        else { return nil }
-        let tint = table.color(row, NveModuleTables.Svg.tint)
-        let mirror = table.bool(row, NveModuleTables.Svg.mirrorDirectional) ?? false
-        return decode(pictureData: payload, tint: tint, mirrorDirectional: mirror)
+        decode(reader: reader, table: table, node: node) { rid, consume in
+            guard let payload = resourcePayload(rid) else { return nil }
+            return payload.withUnsafeBytes(consume)
+        }
+    }
+
+    /// Decodes row `row` from a validated `nve.svg` `TableReader`.
+    public static func decode(
+        table: TableReader,
+        row: Int,
+        resourcePayload: (UInt32) -> Data?
+    ) -> NveSvgModel? {
+        decode(table: table, row: row) { rid, consume in
+            guard let payload = resourcePayload(rid) else { return nil }
+            return payload.withUnsafeBytes(consume)
+        }
     }
 }
 
 private struct ShapeCollector: NveSvgPictureSink {
-    var hashLo: UInt32 = 0
-    var hashHi: UInt32 = 0
     var viewBox = NveSvgViewBox(x: 0, y: 0, width: 0, height: 0)
     var shapes: [NveSvgShape] = []
     var pendingCommands: [NveSvgPathCommand] = []
@@ -222,8 +277,6 @@ private struct ShapeCollector: NveSvgPictureSink {
         viewBoxWidth: Float,
         viewBoxHeight: Float
     ) {
-        hashLo = contentHashLo
-        hashHi = contentHashHi
         viewBox = NveSvgViewBox(x: viewBoxX, y: viewBoxY, width: viewBoxWidth, height: viewBoxHeight)
     }
 

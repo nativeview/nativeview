@@ -86,20 +86,52 @@ final class NveDateTextAppleTests: XCTestCase {
             NveDateTextModel(startEpochS: 0, targetEpochS: t1, mode: .boundedCountdown, fallback: "Done").resolvedPresentation,
             .timerInterval(range: Date(timeIntervalSince1970: 0)...d1, countsDown: true)
         )
-        // BoundedCountdown: inverted interval or zero anchors -> staticFallback
+        // BoundedCountdown: inverted or zero-width valid intervals -> "0:00" (not fallback)
         XCTAssertEqual(
             NveDateTextModel(startEpochS: t1, targetEpochS: t0, mode: .boundedCountdown, fallback: "Expired").resolvedPresentation,
-            .staticFallback("Expired")
+            .staticFallback("0:00")
+        )
+        XCTAssertEqual(
+            NveDateTextModel(startEpochS: t0, targetEpochS: t0, mode: .boundedCountdown, fallback: "Expired").resolvedPresentation,
+            .staticFallback("0:00")
+        )
+        // BoundedCountdown: pre-1970 intervals stay valid
+        XCTAssertEqual(
+            NveDateTextModel(startEpochS: 0, targetEpochS: -1000, mode: .boundedCountdown, fallback: "Old").resolvedPresentation,
+            .timerInterval(
+                range: Date(timeIntervalSince1970: Double(NveDateTextModel.minRepresentableEpochS))...Date(timeIntervalSince1970: -1000),
+                countsDown: true
+            )
+        )
+        XCTAssertEqual(
+            NveDateTextModel(startEpochS: -2000, targetEpochS: -1000, mode: .boundedCountdown, fallback: "Old").resolvedPresentation,
+            .timerInterval(
+                range: Date(timeIntervalSince1970: -2000)...Date(timeIntervalSince1970: -1000),
+                countsDown: true
+            )
+        )
+        XCTAssertEqual(
+            NveDateTextModel(startEpochS: 0, targetEpochS: NveDateTextModel.minRepresentableEpochS, mode: .boundedCountdown, fallback: "Old").resolvedPresentation,
+            .staticFallback("0:00")
+        )
+        // BoundedCountdown: (0, 0) uses fallback (or "0:00" when fallback is empty)
+        XCTAssertEqual(
+            NveDateTextModel(startEpochS: 0, targetEpochS: 0, mode: .boundedCountdown, fallback: "Done").resolvedPresentation,
+            .staticFallback("Done")
         )
         XCTAssertEqual(
             NveDateTextModel(startEpochS: 0, targetEpochS: 0, mode: .boundedCountdown, fallback: "").resolvedPresentation,
             .staticFallback("0:00")
         )
 
-        // Timer: bounded [start, target] counts up; single anchor uses .timer style
+        // Timer: matches Rust/Web/Skia precedence (targetEpochS when non-zero, else startEpochS)
         XCTAssertEqual(
             NveDateTextModel(startEpochS: t0, targetEpochS: t1, mode: .timer, fallback: "--").resolvedPresentation,
-            .timerInterval(range: d0...d1, countsDown: false)
+            .styledDate(date: d1, style: .timer)
+        )
+        XCTAssertEqual(
+            NveDateTextModel(startEpochS: t1, targetEpochS: t0, mode: .timer, fallback: "--").resolvedPresentation,
+            .styledDate(date: d0, style: .timer)
         )
         XCTAssertEqual(
             NveDateTextModel(startEpochS: 0, targetEpochS: t1, mode: .timer, fallback: "--").resolvedPresentation,
@@ -268,4 +300,63 @@ final class NveDateTextAppleTests: XCTestCase {
             }
         }
     }
+
+    func testOutOfRangeModeDiscriminantsAndTruncatedTableWords() throws {
+        // Out-of-range 3-bit DateTextMode discriminants (6, 7) normalize cleanly to `.timer`.
+        for rawMode: UInt32 in [6, 7] {
+            let rowWords: [UInt32] = [0, 0, 100, 0, rawMode, 0, 0]
+            try rowWords.withUnsafeBufferPointer { rwp in
+                let table = try XCTUnwrap(TableReader(
+                    key: NveModuleTables.DateText.key,
+                    slot: 5,
+                    words: NveModuleTables.DateText.words,
+                    rowCount: 1,
+                    rows: rwp
+                ))
+                let model = try XCTUnwrap(NveDateTextModel.decode(table: table, row: 0) { _ in "" })
+                XCTAssertEqual(model.mode, .timer, "raw mode \(rawMode) must fall back to .timer")
+                XCTAssertEqual(model.targetEpochS, 100)
+            }
+        }
+
+        // Truncated TableReader.words (< NveModuleTables.DateText.words) must be rejected.
+        let shortWords = [UInt32](repeating: 0, count: NveModuleTables.DateText.words - 1)
+        shortWords.withUnsafeBufferPointer { swp in
+            guard let shortTable = TableReader(
+                key: NveModuleTables.DateText.key,
+                slot: 5,
+                words: NveModuleTables.DateText.words - 1,
+                rowCount: 1,
+                rows: swp
+            ) else {
+                XCTFail("failed to construct truncated TableReader")
+                return
+            }
+            XCTAssertNil(NveDateTextModel.decode(table: shortTable, row: 0) { _ in "" })
+        }
+    }
+
+    #if canImport(SwiftUI)
+    @MainActor
+    func testImageRendererRendersAllDateTextModesAndFallbacks() throws {
+        let now = Int64(Date().timeIntervalSince1970)
+        let models: [NveDateTextModel] = [
+            NveDateTextModel(startEpochS: now - 30, targetEpochS: now + 90, mode: .timer, fallback: "--"),
+            NveDateTextModel(startEpochS: now - 30, targetEpochS: now + 90, mode: .boundedCountdown, fallback: "--"),
+            NveDateTextModel(startEpochS: now, targetEpochS: now, mode: .boundedCountdown, fallback: "Done"),
+            NveDateTextModel(targetEpochS: now + 120, mode: .relative),
+            NveDateTextModel(targetEpochS: now + 120, mode: .offset),
+            NveDateTextModel(targetEpochS: now, mode: .time),
+            NveDateTextModel(targetEpochS: now, mode: .date),
+            NveDateTextModel(startEpochS: .min, targetEpochS: .max, mode: .boundedCountdown, fallback: "OOB"),
+        ]
+        for model in models {
+            let renderer = ImageRenderer(content: NveDateTextView(model: model))
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage, "failed to render DateText mode \(model.mode)")
+            XCTAssertGreaterThan(image.width, 0)
+            XCTAssertGreaterThan(image.height, 0)
+        }
+    }
+    #endif
 }

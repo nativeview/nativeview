@@ -39,6 +39,7 @@ public struct NveToggleModel: Hashable, Sendable {
         node: Int
     ) -> NveToggleModel? {
         guard table.key == NveModuleTables.Toggle.key,
+              table.words >= NveModuleTables.Toggle.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row) { reader.text($0) }
@@ -51,6 +52,7 @@ public struct NveToggleModel: Hashable, Sendable {
         resolveText: (StrSpan) -> String?
     ) -> NveToggleModel? {
         guard table.key == NveModuleTables.Toggle.key,
+              table.words >= NveModuleTables.Toggle.words,
               let checked = table.bool(row, NveModuleTables.Toggle.checked),
               let disabled = table.bool(row, NveModuleTables.Toggle.disabled)
         else { return nil }

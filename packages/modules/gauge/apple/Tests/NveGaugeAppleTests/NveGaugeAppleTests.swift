@@ -204,17 +204,6 @@ final class NveGaugeAppleTests: XCTestCase {
                                         XCTAssertEqual(lc.normalizedFraction, 1.0)
 
                                         XCTAssertNil(NveGaugeModel.decode(reader: reader, node: 6))
-
-                                        #if canImport(SwiftUI)
-                                        for model in [def, c, cc, lin, lc] {
-                                            let sendable: any Sendable = model
-                                            XCTAssertNotNil(sendable)
-                                            let v1 = NveGaugeView(model: model, density: .accessory)
-                                            let v2 = NveGaugeView(model: model, density: .standard, tintOverride: .green)
-                                            XCTAssertEqual(v1.model.style, model.style)
-                                            XCTAssertEqual(v2.density, .standard)
-                                        }
-                                        #endif
                                     }
                                 }
                             }
@@ -224,4 +213,44 @@ final class NveGaugeAppleTests: XCTestCase {
             }
         }
     }
+
+    func testRejectsTruncatedTableWords() {
+        let shortWords = [UInt32](repeating: 0, count: NveModuleTables.Gauge.words - 1)
+        shortWords.withUnsafeBufferPointer { swp in
+            guard let shortTable = TableReader(
+                key: NveModuleTables.Gauge.key,
+                slot: 2,
+                words: NveModuleTables.Gauge.words - 1,
+                rowCount: 1,
+                rows: swp
+            ) else {
+                XCTFail("failed to construct truncated TableReader")
+                return
+            }
+            XCTAssertNil(NveGaugeModel.decode(table: shortTable, row: 0) { _ in "" })
+        }
+    }
+
+    #if canImport(SwiftUI)
+    @MainActor
+    func testImageRendererRendersAllGaugeStylesAndDensities() throws {
+        let tint = Rgba(r: 52, g: 199, b: 89, a: 255)
+        let models: [(NveGaugeModel, NveGaugeDensity, Color?)] = [
+            (NveGaugeModel(value: 0.25, min: 0, max: 1, style: .circular, label: "CPU", valueText: "25%"), .accessory, nil),
+            (NveGaugeModel(value: 72, min: 0, max: 100, style: .circularCapacity, label: "Battery", valueText: "72%", tint: tint), .accessory, nil),
+            (NveGaugeModel(value: 0.6, min: 0, max: 1, style: .linear, label: "", valueText: ""), .accessory, .blue),
+            (NveGaugeModel(value: 0.8, min: 0, max: 1, style: .linearCapacity, label: "Disk", valueText: "80%", tint: tint), .accessory, nil),
+            (NveGaugeModel(value: .nan, min: 10, max: 5, style: .linearCapacity, label: "Degenerate", valueText: "0%"), .standard, nil),
+        ]
+        for (model, density, overrideTint) in models {
+            let view = NveGaugeView(model: model, density: density, tintOverride: overrideTint)
+                .frame(width: 120, height: 60)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 1
+            let image = try XCTUnwrap(renderer.cgImage, "failed to render gauge style \(model.style)")
+            XCTAssertGreaterThan(image.width, 0)
+            XCTAssertGreaterThan(image.height, 0)
+        }
+    }
+    #endif
 }

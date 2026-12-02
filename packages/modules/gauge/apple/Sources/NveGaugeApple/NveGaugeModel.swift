@@ -61,6 +61,7 @@ public struct NveGaugeModel: Hashable, Sendable {
         node: Int
     ) -> NveGaugeModel? {
         guard table.key == NveModuleTables.Gauge.key,
+              table.words >= NveModuleTables.Gauge.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row) { reader.text($0) }
@@ -73,6 +74,7 @@ public struct NveGaugeModel: Hashable, Sendable {
         resolveText: (StrSpan) -> String?
     ) -> NveGaugeModel? {
         guard table.key == NveModuleTables.Gauge.key,
+              table.words >= NveModuleTables.Gauge.words,
               let value = table.f32(row, NveModuleTables.Gauge.value),
               let min = table.f32(row, NveModuleTables.Gauge.min),
               let max = table.f32(row, NveModuleTables.Gauge.max),

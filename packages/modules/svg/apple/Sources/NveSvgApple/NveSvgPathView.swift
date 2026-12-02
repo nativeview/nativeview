@@ -25,37 +25,51 @@ public struct NveSvgPathView: View {
                 shapeLayer(model.shapes[index])
             }
         }
+        // Pin inner `Shape` layers to `.leftToRight` so SwiftUI's automatic RTL `Shape` mirroring
+        // never flips non-directional graphics or cancels out our explicit `mirrorDirectional` flip.
+        .environment(\.layoutDirection, .leftToRight)
         .scaleEffect(x: (model.mirrorDirectional && layoutDirection == .rightToLeft) ? -1 : 1, y: 1)
+        .clipped()
     }
 
     @ViewBuilder
     private func shapeLayer(_ shape: NveSvgShape) -> some View {
-        if let fill = shape.fill {
-            NveSvgSubpathShape(commands: shape.commands, viewBox: model.viewBox)
-                .fill(
-                    resolvedColor(for: fill),
-                    style: FillStyle(eoFill: shape.fillRule == .evenOdd)
+        if !shape.commands.isEmpty {
+            if let fill = shape.fill, let fillColor = resolvedColor(for: fill) {
+                NveSvgSubpathShape(commands: shape.commands, viewBox: model.viewBox)
+                    .fill(
+                        fillColor,
+                        style: FillStyle(eoFill: shape.fillRule == .evenOdd)
+                    )
+            }
+            if let stroke = shape.stroke,
+               shape.strokeWidth.isFinite,
+               shape.strokeWidth > 0,
+               let strokeColor = resolvedColor(for: stroke)
+            {
+                NveSvgStrokedSubpathShape(
+                    commands: shape.commands,
+                    viewBox: model.viewBox,
+                    strokeWidth: shape.strokeWidth
                 )
-        }
-        if let stroke = shape.stroke, shape.strokeWidth.isFinite, shape.strokeWidth > 0 {
-            NveSvgStrokedSubpathShape(
-                commands: shape.commands,
-                viewBox: model.viewBox,
-                strokeWidth: shape.strokeWidth
-            )
-            .fill(resolvedColor(for: stroke))
+                .fill(strokeColor)
+            }
         }
     }
 
-    private func resolvedColor(for paint: NveSvgPaint) -> Color {
+    private func resolvedColor(for paint: NveSvgPaint) -> Color? {
         switch paint {
         case .color(let fixed):
+            guard fixed.a != 0 else { return nil }
             return Self.srgbColor(fixed)
         case .currentColor(let alpha):
+            guard alpha != 0 else { return nil }
             if let tintOverride {
                 return tintOverride.opacity(Double(alpha) / 255.0)
             }
-            return Self.srgbColor(paint.resolve(tint: model.tint))
+            let resolved = paint.resolve(tint: model.tint)
+            guard resolved.a != 0 else { return nil }
+            return Self.srgbColor(resolved)
         }
     }
 
@@ -83,6 +97,15 @@ public struct NveSvgPathView: View {
                   dstHeight: Float(rect.height)
               )
         else { return Path() }
+        return buildPath(commands: commands, transform: xform)
+    }
+
+    /// Builds a SwiftUI `Path` for `commands` using a precomputed `(scale, offsetX, offsetY)` transform.
+    internal nonisolated static func buildPath(
+        commands: [NveSvgPathCommand],
+        transform xform: (scale: Float, offsetX: Float, offsetY: Float)
+    ) -> Path {
+        guard !commands.isEmpty else { return Path() }
 
         let scale = CGFloat(xform.scale)
         let ox = CGFloat(xform.offsetX)
@@ -94,18 +117,52 @@ public struct NveSvgPathView: View {
         }
 
         var path = Path()
+        var open = false
+        var startX: Float = 0
+        var startY: Float = 0
+        var curX: Float = 0
+        var curY: Float = 0
+
+        @inline(__always)
+        func ensureOpen() {
+            if !open {
+                path.move(to: pt(curX, curY))
+                startX = curX
+                startY = curY
+                open = true
+            }
+        }
+
         for cmd in commands {
             switch cmd {
             case let .moveTo(x, y):
                 path.move(to: pt(x, y))
+                startX = x
+                startY = y
+                curX = x
+                curY = y
+                open = true
             case let .lineTo(x, y):
+                ensureOpen()
                 path.addLine(to: pt(x, y))
+                curX = x
+                curY = y
             case let .quadTo(cx, cy, x, y):
+                ensureOpen()
                 path.addQuadCurve(to: pt(x, y), control: pt(cx, cy))
+                curX = x
+                curY = y
             case let .cubicTo(c1x, c1y, c2x, c2y, x, y):
+                ensureOpen()
                 path.addCurve(to: pt(x, y), control1: pt(c1x, c1y), control2: pt(c2x, c2y))
+                curX = x
+                curY = y
             case .close:
+                guard open else { continue }
                 path.closeSubpath()
+                curX = startX
+                curY = startY
+                open = false
             }
         }
         return path
@@ -127,7 +184,8 @@ private struct NveSvgStrokedSubpathShape: Shape {
     let strokeWidth: Float
 
     func path(in rect: CGRect) -> Path {
-        guard strokeWidth.isFinite, strokeWidth > 0,
+        guard !commands.isEmpty,
+              strokeWidth.isFinite, strokeWidth > 0,
               let xform = viewBox.aspectFitTransform(
                   dstX: Float(rect.minX),
                   dstY: Float(rect.minY),
@@ -135,7 +193,7 @@ private struct NveSvgStrokedSubpathShape: Shape {
                   dstHeight: Float(rect.height)
               )
         else { return Path() }
-        let base = NveSvgPathView.buildPath(commands: commands, viewBox: viewBox, in: rect)
+        let base = NveSvgPathView.buildPath(commands: commands, transform: xform)
         guard !base.isEmpty else { return base }
         let scaledWidth = CGFloat(strokeWidth * xform.scale)
         guard scaledWidth.isFinite, scaledWidth > 0 else { return Path() }

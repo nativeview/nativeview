@@ -62,8 +62,11 @@ public struct NveDateTextModel: Hashable, Sendable {
             }
             let effectiveStart: Int64
             if startEpochS != 0 {
-                guard Self.isRepresentableEpoch(startEpochS), startEpochS < targetEpochS else {
+                guard Self.isRepresentableEpoch(startEpochS) else {
                     return .staticFallback(timerFallback)
+                }
+                if startEpochS >= targetEpochS {
+                    return .staticFallback("0:00")
                 }
                 effectiveStart = startEpochS
             } else {
@@ -74,30 +77,19 @@ public struct NveDateTextModel: Hashable, Sendable {
                 } else if targetEpochS > Self.minRepresentableEpochS {
                     effectiveStart = Self.minRepresentableEpochS
                 } else {
-                    return .staticFallback(timerFallback)
+                    return .staticFallback("0:00")
                 }
             }
             let start = Date(timeIntervalSince1970: Double(effectiveStart))
             let end = Date(timeIntervalSince1970: Double(targetEpochS))
-            guard start < end else { return .staticFallback(timerFallback) }
+            guard start < end else { return .staticFallback("0:00") }
             return .timerInterval(range: start...end, countsDown: true)
 
         case .timer:
             if startEpochS == 0 && targetEpochS == 0 {
                 return .staticFallback(timerFallback)
             }
-            if startEpochS != 0 && targetEpochS != 0 {
-                guard Self.isRepresentableEpoch(startEpochS),
-                      Self.isRepresentableEpoch(targetEpochS),
-                      startEpochS < targetEpochS
-                else {
-                    return .staticFallback(timerFallback)
-                }
-                let start = Date(timeIntervalSince1970: Double(startEpochS))
-                let end = Date(timeIntervalSince1970: Double(targetEpochS))
-                guard start < end else { return .staticFallback(timerFallback) }
-                return .timerInterval(range: start...end, countsDown: false)
-            }
+            // Match Rust/Web/Skia precedence: `targetEpochS` when non-zero, else `startEpochS`.
             let anchor = targetEpochS != 0 ? targetEpochS : startEpochS
             guard Self.isRepresentableEpoch(anchor) else {
                 return .staticFallback(timerFallback)
@@ -141,6 +133,7 @@ public struct NveDateTextModel: Hashable, Sendable {
         node: Int
     ) -> NveDateTextModel? {
         guard table.key == NveModuleTables.DateText.key,
+              table.words >= NveModuleTables.DateText.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row) { reader.text($0) }
@@ -153,6 +146,7 @@ public struct NveDateTextModel: Hashable, Sendable {
         resolveText: (StrSpan) -> String?
     ) -> NveDateTextModel? {
         guard table.key == NveModuleTables.DateText.key,
+              table.words >= NveModuleTables.DateText.words,
               let startEpochS = table.i64(row, NveModuleTables.DateText.startEpochS),
               let targetEpochS = table.i64(row, NveModuleTables.DateText.targetEpochS),
               let rawMode = table.enumValue(row, NveModuleTables.DateText.mode)

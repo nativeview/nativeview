@@ -3,6 +3,11 @@ import NveHost
 
 /// Decoded `nve.progress` table row (`Sendable` value model for SwiftUI & WidgetKit hosts).
 public struct NveProgressModel: Hashable, Sendable {
+    /// Earliest Unix epoch second safely representable in ICU/Foundation `Date` (`0001-01-01T00:00:00Z`).
+    public static let minRepresentableEpochS: Int64 = -62_135_596_800
+    /// Latest Unix epoch second safely representable in ICU/Foundation `Date` (`9999-12-31T23:59:59Z`).
+    public static let maxRepresentableEpochS: Int64 = 253_402_300_799
+
     public let value: Float
     public let total: Float
     public let indeterminate: Bool
@@ -29,15 +34,23 @@ public struct NveProgressModel: Hashable, Sendable {
         self.tint = tint
     }
 
+    /// `true` when `epochS` lies within the safe Foundation/ICU calendar range (`0001`..`9999`).
+    public static func isRepresentableEpoch(_ epochS: Int64) -> Bool {
+        epochS >= minRepresentableEpochS && epochS <= maxRepresentableEpochS
+    }
+
     /// `true` when driven by an active `[timerStartEpochS, timerEndEpochS]` interval and not indeterminate.
     public var hasTimerInterval: Bool {
         !indeterminate && timerEndEpochS > timerStartEpochS
     }
 
-    /// Validated `ClosedRange<Date>` when `hasTimerInterval` is `true` and the two endpoints remain
-    /// strictly ordered in `Date` precision (`start < end`).
+    /// Validated `ClosedRange<Date>` when `hasTimerInterval` is `true`, both endpoints lie within
+    /// the safe ICU/Foundation representable range (`0001`..`9999`), and `start < end` in `Date` precision.
     public var timerInterval: ClosedRange<Date>? {
-        guard hasTimerInterval else { return nil }
+        guard hasTimerInterval,
+              Self.isRepresentableEpoch(timerStartEpochS),
+              Self.isRepresentableEpoch(timerEndEpochS)
+        else { return nil }
         let start = Date(timeIntervalSince1970: Double(timerStartEpochS))
         let end = Date(timeIntervalSince1970: Double(timerEndEpochS))
         guard start < end else { return nil }
@@ -104,6 +117,7 @@ public struct NveProgressModel: Hashable, Sendable {
         node: Int
     ) -> NveProgressModel? {
         guard table.key == NveModuleTables.Progress.key,
+              table.words >= NveModuleTables.Progress.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row)
@@ -112,6 +126,7 @@ public struct NveProgressModel: Hashable, Sendable {
     /// Decodes row `row` from a validated `nve.progress` `TableReader`.
     public static func decode(table: TableReader, row: Int) -> NveProgressModel? {
         guard table.key == NveModuleTables.Progress.key,
+              table.words >= NveModuleTables.Progress.words,
               let value = table.f32(row, NveModuleTables.Progress.value),
               let total = table.f32(row, NveModuleTables.Progress.total),
               let indeterminate = table.bool(row, NveModuleTables.Progress.indeterminate),

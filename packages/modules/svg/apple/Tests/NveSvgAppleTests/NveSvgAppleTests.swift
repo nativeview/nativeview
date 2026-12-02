@@ -243,31 +243,130 @@ final class NveSvgAppleTests: XCTestCase {
             ]
         )
         XCTAssertNil(NveSvgModel.decode(pictureBytes: wordsToBytes(badFlag)))
+
+        // Non-zero absent-paint words and dangling currentColor bits rejected.
+        let nonZeroAbsentFill = encodeSvgPictureWords(
+            opCount: 1,
+            viewBox: (0, 0, 24, 24),
+            opWords: [NveSvgPictureOpcode.paintPath.rawValue, 0, 0xFF00_00FF, 0, 0]
+        )
+        XCTAssertNil(NveSvgModel.decode(pictureBytes: wordsToBytes(nonZeroAbsentFill)))
+
+        let nonZeroAbsentStroke = encodeSvgPictureWords(
+            opCount: 1,
+            viewBox: (0, 0, 24, 24),
+            opWords: [NveSvgPictureOpcode.paintPath.rawValue, 0, 0, 0xFF00_00FF, 0]
+        )
+        XCTAssertNil(NveSvgModel.decode(pictureBytes: wordsToBytes(nonZeroAbsentStroke)))
+
+        let absentFillCurrentColor = encodeSvgPictureWords(
+            opCount: 1,
+            viewBox: (0, 0, 24, 24),
+            opWords: [NveSvgPictureOpcode.paintPath.rawValue, NveSvgModel.paintFillCurrentColorFlag, 0, 0, 0]
+        )
+        XCTAssertNil(NveSvgModel.decode(pictureBytes: wordsToBytes(absentFillCurrentColor)))
+
+        let absentStrokeCurrentColor = encodeSvgPictureWords(
+            opCount: 1,
+            viewBox: (0, 0, 24, 24),
+            opWords: [NveSvgPictureOpcode.paintPath.rawValue, NveSvgModel.paintStrokeCurrentColorFlag, 0, 0, 0]
+        )
+        XCTAssertNil(NveSvgModel.decode(pictureBytes: wordsToBytes(absentStrokeCurrentColor)))
+
+        // Negative, NaN, and infinite strokeWidth rejected.
+        for badWidth in [Float(-1.0), Float.nan, Float.infinity, -Float.infinity] {
+            let badStroke = encodeSvgPictureWords(
+                opCount: 1,
+                viewBox: (0, 0, 24, 24),
+                opWords: [
+                    NveSvgPictureOpcode.paintPath.rawValue,
+                    NveSvgModel.paintStrokeFlag,
+                    0,
+                    0xFF00_00FF,
+                    badWidth.bitPattern,
+                ]
+            )
+            XCTAssertNil(NveSvgModel.decode(pictureBytes: wordsToBytes(badStroke)))
+        }
     }
 
-    func testSceneReaderDecodeFromSparseSvgTable() throws {
+    func testShapeAndCommandCaps() throws {
+        // Exact maxShapes (4096) succeeds; maxShapes + 1 (4097) is rejected.
+        var maxShapesOps: [UInt32] = []
+        maxShapesOps.reserveCapacity(NveSvgModel.maxShapes * 5)
+        for _ in 0..<NveSvgModel.maxShapes {
+            maxShapesOps.append(contentsOf: [NveSvgPictureOpcode.paintPath.rawValue, 0, 0, 0, 0])
+        }
+        let okShapes = encodeSvgPictureWords(
+            opCount: UInt32(NveSvgModel.maxShapes),
+            viewBox: (0, 0, 10, 10),
+            opWords: maxShapesOps
+        )
+        let decodedMaxShapes = try XCTUnwrap(NveSvgModel.decode(pictureBytes: wordsToBytes(okShapes)))
+        XCTAssertEqual(decodedMaxShapes.shapes.count, NveSvgModel.maxShapes)
+
+        maxShapesOps.append(contentsOf: [NveSvgPictureOpcode.paintPath.rawValue, 0, 0, 0, 0])
+        let tooManyShapes = encodeSvgPictureWords(
+            opCount: UInt32(NveSvgModel.maxShapes + 1),
+            viewBox: (0, 0, 10, 10),
+            opWords: maxShapesOps
+        )
+        XCTAssertNil(NveSvgModel.decode(pictureBytes: wordsToBytes(tooManyShapes)))
+
+        // Exact maxCommandsPerShape (65536) succeeds; maxCommandsPerShape + 1 (65537) is rejected.
+        var cmdOps = [UInt32](repeating: NveSvgPictureOpcode.close.rawValue, count: NveSvgModel.maxCommandsPerShape)
+        cmdOps.append(contentsOf: [NveSvgPictureOpcode.paintPath.rawValue, 0, 0, 0, 0])
+        let okCmds = encodeSvgPictureWords(
+            opCount: UInt32(NveSvgModel.maxCommandsPerShape + 1),
+            viewBox: (0, 0, 10, 10),
+            opWords: cmdOps
+        )
+        let decodedMaxCmds = try XCTUnwrap(NveSvgModel.decode(pictureBytes: wordsToBytes(okCmds)))
+        XCTAssertEqual(decodedMaxCmds.shapes[0].commands.count, NveSvgModel.maxCommandsPerShape)
+
+        var tooManyCmdOps = [UInt32](repeating: NveSvgPictureOpcode.close.rawValue, count: NveSvgModel.maxCommandsPerShape + 1)
+        tooManyCmdOps.append(contentsOf: [NveSvgPictureOpcode.paintPath.rawValue, 0, 0, 0, 0])
+        let tooManyCmds = encodeSvgPictureWords(
+            opCount: UInt32(NveSvgModel.maxCommandsPerShape + 2),
+            viewBox: (0, 0, 10, 10),
+            opWords: tooManyCmdOps
+        )
+        XCTAssertNil(NveSvgModel.decode(pictureBytes: wordsToBytes(tooManyCmds)))
+    }
+
+    func testSceneReaderDecodeZeroCopyPictureIdZeroAndTruncatedTableWords() throws {
         let schema = Key64(0x5647_0001)
-        let pictureData = Data(wordsToBytes(makeRichPictureWords()))
+        let pictureBytes = wordsToBytes(makeRichPictureWords())
+        let pictureData = Data(pictureBytes)
         let tint = Rgba(r: 255, g: 128, b: 64, a: 255)
         let slot: UInt32 = 3
         let nodeIndex = 1
+        let zeroPicNodeIndex = 2
+        let unattachedNodeIndex = 3
         let nodeId = NodeId(index: UInt32(nodeIndex), generation: 0)
+        let zeroPicNodeId = NodeId(index: UInt32(zeroPicNodeIndex), generation: 0)
 
-        var nodeRows = [SvgTestNodeRow(), SvgTestNodeRow(), SvgTestNodeRow()]
+        var nodeRows = [SvgTestNodeRow(), SvgTestNodeRow(), SvgTestNodeRow(), SvgTestNodeRow()]
         nodeRows[nodeIndex].flags = nodeRowFlagLive
         nodeRows[nodeIndex].table_set.0 = UInt32(1) << slot
-        nodeRows[2].flags = nodeRowFlagLive // node 2 has no nve.svg attached
+        nodeRows[zeroPicNodeIndex].flags = nodeRowFlagLive
+        nodeRows[zeroPicNodeIndex].table_set.0 = UInt32(1) << slot
+        nodeRows[unattachedNodeIndex].flags = nodeRowFlagLive
 
         let rects = [SvgTestLayoutRect](repeating: SvgTestLayoutRect(), count: nodeRows.count)
         let tableWords: [UInt32] = [
-            42,          // word 0: picture resource id
-            0b11,        // word 1: tint present (bit 0) | mirrorDirectional (bit 1)
-            tint.packed, // word 2: tint RGBA
+            42,          // row 0 word 0: picture resource id
+            0b11,        // row 0 word 1: tint present (bit 0) | mirrorDirectional (bit 1)
+            tint.packed, // row 0 word 2: tint RGBA
+            0,           // row 1 word 0: pictureId == 0 (must be rejected)
+            0b00,        // row 1 word 1
+            0,           // row 1 word 2
         ]
-        let owners: [UInt32] = [nodeId.raw]
+        let owners: [UInt32] = [nodeId.raw, zeroPicNodeId.raw]
         let dir: [UInt32] = [0]
         var pages = [UInt32](repeating: 0, count: Int(nveRowIndexPageLen))
         pages[nodeIndex] = 1
+        pages[zeroPicNodeIndex] = 2
         let facts = SceneFactsTable<SvgTestSceneFact>(nodeCapacity: nodeRows.count) {
             SvgTestSceneFact(fact_id: $0, stride: $1, count: $2, data: $3)
         }
@@ -283,7 +382,7 @@ final class NveSvgAppleTests: XCTestCase {
                                     key_hi: NveModuleTables.Svg.key.hi,
                                     slot: slot,
                                     words: UInt32(NveModuleTables.Svg.words),
-                                    row_count: 1,
+                                    row_count: 2,
                                     row_index_dir_len: UInt32(dir.count),
                                     row_index_page_count: 1,
                                     rows: twp.baseAddress,
@@ -309,7 +408,35 @@ final class NveSvgAppleTests: XCTestCase {
                                     XCTAssertEqual(decoded.tint, tint)
                                     XCTAssertTrue(decoded.mirrorDirectional)
                                     XCTAssertEqual(decoded.shapes.count, 2)
-                                    XCTAssertNil(NveSvgModel.decode(reader: reader, node: 2) { _ in pictureData })
+
+                                    // Zero-copy borrowed UnsafeRawBufferPointer overloads match Data overload.
+                                    let zeroCopy = try XCTUnwrap(NveSvgModel.decode(reader: reader, node: nodeIndex) { rid, consume in
+                                        guard rid == 42 else { return nil }
+                                        return pictureBytes.withUnsafeBytes(consume)
+                                    })
+                                    XCTAssertEqual(zeroCopy, decoded)
+
+                                    // Direct TableReader(table:row:) overloads (zero-copy and Data).
+                                    let table = try XCTUnwrap(reader.table(key: NveModuleTables.Svg.key))
+                                    let byRowZeroCopy = try XCTUnwrap(NveSvgModel.decode(table: table, row: 0) { rid, consume in
+                                        guard rid == 42 else { return nil }
+                                        return pictureBytes.withUnsafeBytes(consume)
+                                    })
+                                    XCTAssertEqual(byRowZeroCopy, decoded)
+                                    let byRowData = try XCTUnwrap(NveSvgModel.decode(table: table, row: 0) { rid in
+                                        rid == 42 ? pictureData : nil
+                                    })
+                                    XCTAssertEqual(byRowData, decoded)
+
+                                    // pictureId == 0 is rejected without calling resourcePayload.
+                                    var calledForZero = false
+                                    XCTAssertNil(NveSvgModel.decode(reader: reader, node: zeroPicNodeIndex) { _, consume in
+                                        calledForZero = true
+                                        return pictureBytes.withUnsafeBytes(consume)
+                                    })
+                                    XCTAssertFalse(calledForZero)
+
+                                    XCTAssertNil(NveSvgModel.decode(reader: reader, node: unattachedNodeIndex) { _ in pictureData })
                                     XCTAssertNil(NveSvgModel.decode(reader: reader, node: nodeIndex) { _ in nil })
                                 }
                             }
@@ -317,6 +444,25 @@ final class NveSvgAppleTests: XCTestCase {
                     }
                 }
             }
+        }
+
+        // Truncated TableReader.words (< NveModuleTables.Svg.words) must be rejected.
+        let shortWords: [UInt32] = [42, 0b10]
+        shortWords.withUnsafeBufferPointer { swp in
+            guard let shortTable = TableReader(
+                key: NveModuleTables.Svg.key,
+                slot: slot,
+                words: NveModuleTables.Svg.words - 1,
+                rowCount: 1,
+                rows: swp
+            ) else {
+                XCTFail("failed to construct truncated TableReader")
+                return
+            }
+            XCTAssertNil(NveSvgModel.decode(table: shortTable, row: 0) { rid, consume in
+                rid == 42 ? pictureBytes.withUnsafeBytes(consume) : nil
+            })
+            XCTAssertNil(NveSvgModel.decode(table: shortTable, row: 0) { _ in pictureData })
         }
     }
 

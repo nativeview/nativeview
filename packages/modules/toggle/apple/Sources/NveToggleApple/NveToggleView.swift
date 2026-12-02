@@ -2,6 +2,29 @@
 import NveHost
 import SwiftUI
 
+private func resolvedToggleTint(model: NveToggleModel, tintOverride: Color?) -> Color? {
+    if let tintOverride { return tintOverride }
+    guard let t = model.tint else { return nil }
+    return Color(
+        .sRGB,
+        red: Double(t.r) / 255.0,
+        green: Double(t.g) / 255.0,
+        blue: Double(t.b) / 255.0,
+        opacity: Double(t.a) / 255.0
+    )
+}
+
+private extension View {
+    @ViewBuilder
+    func hideLabelsIf(_ hidden: Bool) -> some View {
+        if hidden {
+            self.labelsHidden()
+        } else {
+            self
+        }
+    }
+}
+
 #if canImport(AppIntents)
 import AppIntents
 
@@ -25,20 +48,9 @@ public struct NveToggleWidgetView<Intent: AppIntent>: View {
         Toggle(isOn: model.checked, intent: intent) {
             Text(model.label)
         }
+        .hideLabelsIf(model.label.isEmpty)
         .disabled(model.disabled)
-        .tint(resolvedTint)
-    }
-
-    private var resolvedTint: Color? {
-        if let tintOverride { return tintOverride }
-        guard let t = model.tint else { return nil }
-        return Color(
-            .sRGB,
-            red: Double(t.r) / 255.0,
-            green: Double(t.g) / 255.0,
-            blue: Double(t.b) / 255.0,
-            opacity: Double(t.a) / 255.0
-        )
+        .tint(resolvedToggleTint(model: model, tintOverride: tintOverride))
     }
 }
 #endif
@@ -68,20 +80,9 @@ public struct NveToggleDisplayView: View {
         ) {
             Text(model.label)
         }
+        .hideLabelsIf(model.label.isEmpty)
         .disabled(model.disabled)
-        .tint(resolvedTint)
-    }
-
-    private var resolvedTint: Color? {
-        if let tintOverride { return tintOverride }
-        guard let t = model.tint else { return nil }
-        return Color(
-            .sRGB,
-            red: Double(t.r) / 255.0,
-            green: Double(t.g) / 255.0,
-            blue: Double(t.b) / 255.0,
-            opacity: Double(t.a) / 255.0
-        )
+        .tint(resolvedToggleTint(model: model, tintOverride: tintOverride))
     }
 }
 #endif

@@ -28,7 +28,14 @@ public struct NveProgressView: View {
         if model.indeterminate {
             ProgressView()
         } else if let interval = model.timerInterval {
-            ProgressView(timerInterval: interval, countsDown: model.countsDown)
+            ProgressView(timerInterval: interval, countsDown: model.countsDown) {
+                EmptyView()
+            } currentValueLabel: {
+                EmptyView()
+            }
+        } else if model.hasTimerInterval {
+            let nowEpochS = Int64(Date().timeIntervalSince1970)
+            ProgressView(value: model.fraction(at: nowEpochS) ?? 0.0, total: 1.0)
         } else {
             let pair = model.safeDeterminateValues
             ProgressView(value: pair.value, total: pair.total)

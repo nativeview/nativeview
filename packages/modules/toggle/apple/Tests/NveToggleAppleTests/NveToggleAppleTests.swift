@@ -213,4 +213,71 @@ final class NveToggleAppleTests: XCTestCase {
             }
         }
     }
+
+    func testRejectsTruncatedTableWords() {
+        let shortWords = [UInt32](repeating: 0, count: NveModuleTables.Toggle.words - 1)
+        shortWords.withUnsafeBufferPointer { swp in
+            guard let shortTable = TableReader(
+                key: NveModuleTables.Toggle.key,
+                slot: 6,
+                words: NveModuleTables.Toggle.words - 1,
+                rowCount: 1,
+                rows: swp
+            ) else {
+                XCTFail("failed to construct truncated TableReader")
+                return
+            }
+            XCTAssertNil(NveToggleModel.decode(table: shortTable, row: 0) { _ in "" })
+        }
+    }
+
+    #if canImport(SwiftUI)
+    @MainActor
+    func testImageRendererRendersLabeledAndEmptyLabelToggles() throws {
+        let tint = Rgba(r: 52, g: 199, b: 89, a: 255)
+        let labeled = NveToggleModel(checked: true, disabled: false, label: "Airplane Mode", tint: tint)
+        let emptyLabel = NveToggleModel(checked: false, disabled: false, label: "", tint: tint)
+        let disabled = NveToggleModel(checked: true, disabled: true, label: "Locked", tint: nil)
+
+        let labeledRenderer = ImageRenderer(content: NveToggleDisplayView(model: labeled))
+        labeledRenderer.scale = 1
+        let labeledImg = try XCTUnwrap(labeledRenderer.cgImage)
+
+        let emptyRenderer = ImageRenderer(content: NveToggleDisplayView(model: emptyLabel))
+        emptyRenderer.scale = 1
+        let emptyImg = try XCTUnwrap(emptyRenderer.cgImage)
+
+        let explicitHiddenRenderer = ImageRenderer(content: Toggle(isOn: .constant(false)) { Text("") }.labelsHidden())
+        explicitHiddenRenderer.scale = 1
+        let explicitHiddenImg = try XCTUnwrap(explicitHiddenRenderer.cgImage)
+
+        XCTAssertGreaterThan(labeledImg.width, emptyImg.width, "empty-label toggle must hide label chrome")
+        XCTAssertEqual(emptyImg.width, explicitHiddenImg.width, "empty label must match .labelsHidden() width")
+        XCTAssertGreaterThan(emptyImg.height, 0)
+
+        let disabledRenderer = ImageRenderer(content: NveToggleDisplayView(model: disabled, tintOverride: .orange))
+        disabledRenderer.scale = 1
+        let disabledImg = try XCTUnwrap(disabledRenderer.cgImage)
+        XCTAssertGreaterThan(disabledImg.width, 0)
+
+        #if canImport(AppIntents)
+        if #available(iOS 17.0, macOS 14.0, watchOS 10.0, tvOS 17.0, visionOS 1.0, *) {
+            let widgetLabeled = ImageRenderer(
+                content: NveToggleWidgetView(model: labeled, intent: MockToggleIntent(targetValue: false))
+            )
+            widgetLabeled.scale = 1
+            let widgetLabeledImg = try XCTUnwrap(widgetLabeled.cgImage)
+
+            let widgetEmpty = ImageRenderer(
+                content: NveToggleWidgetView(model: emptyLabel, intent: MockToggleIntent(targetValue: true))
+            )
+            widgetEmpty.scale = 1
+            let widgetEmptyImg = try XCTUnwrap(widgetEmpty.cgImage)
+
+            XCTAssertGreaterThan(widgetLabeledImg.width, widgetEmptyImg.width, "empty-label widget toggle must hide label")
+            XCTAssertGreaterThan(widgetEmptyImg.height, 0)
+        }
+        #endif
+    }
+    #endif
 }

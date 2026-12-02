@@ -116,15 +116,50 @@ final class NveProgressAppleTests: XCTestCase {
         let extreme = try XCTUnwrap(NveProgressModel(timerStartEpochS: .min, timerEndEpochS: .max).fraction(at: 0))
         XCTAssertEqual(extreme, 0.5, accuracy: 1e-6)
 
-        // Degenerate timer intervals return nil timerInterval.
+        // Degenerate and out-of-ICU-range timer intervals return nil timerInterval.
         XCTAssertNil(NveProgressModel(timerStartEpochS: 1000, timerEndEpochS: 1000).timerInterval)
         XCTAssertNil(NveProgressModel(timerStartEpochS: 1100, timerEndEpochS: 1000).timerInterval)
         XCTAssertNil(NveProgressModel(timerStartEpochS: Int64.max - 1, timerEndEpochS: .max).timerInterval)
+        XCTAssertNil(NveProgressModel(timerStartEpochS: .min, timerEndEpochS: .max).timerInterval)
+        XCTAssertNil(NveProgressModel(timerStartEpochS: NveProgressModel.minRepresentableEpochS - 1, timerEndEpochS: 100).timerInterval)
+        XCTAssertNil(NveProgressModel(timerStartEpochS: 100, timerEndEpochS: NveProgressModel.maxRepresentableEpochS + 1).timerInterval)
+        XCTAssertNotNil(NveProgressModel(
+            timerStartEpochS: NveProgressModel.minRepresentableEpochS,
+            timerEndEpochS: NveProgressModel.maxRepresentableEpochS
+        ).timerInterval)
 
-        // Safe determinate values always satisfy total > 0 and 0 <= value <= total.
+        // Safe determinate values always satisfy total > 0, 0 <= value <= total, and no -0.0.
         let degPair = NveProgressModel(value: .nan, total: -10).safeDeterminateValues
         XCTAssertEqual(degPair.value, 0.0)
+        XCTAssertEqual(degPair.value.sign, .plus)
         XCTAssertEqual(degPair.total, 1.0)
+
+        let negValue = NveProgressModel(value: -15, total: 100).safeDeterminateValues
+        XCTAssertEqual(negValue.value, 0.0)
+        XCTAssertEqual(negValue.value.sign, .plus)
+        XCTAssertEqual(negValue.total, 100.0)
+
+        let overTotal = NveProgressModel(value: 250, total: 100).safeDeterminateValues
+        XCTAssertEqual(overTotal.value, 100.0)
+        XCTAssertEqual(overTotal.total, 100.0)
+
+        let negZeroDet = NveProgressModel(value: -0.0, total: 100).safeDeterminateValues
+        XCTAssertEqual(negZeroDet.value, 0.0)
+        XCTAssertEqual(negZeroDet.value.sign, .plus)
+        XCTAssertEqual(negZeroDet.total, 100.0)
+
+        let cdMid = NveProgressModel(value: 25, total: 100, countsDown: true).safeDeterminateValues
+        XCTAssertEqual(cdMid.value, 0.75, accuracy: 1e-9)
+        XCTAssertEqual(cdMid.total, 1.0)
+
+        let cdNeg = NveProgressModel(value: -10, total: 100, countsDown: true).safeDeterminateValues
+        XCTAssertEqual(cdNeg.value, 1.0)
+        XCTAssertEqual(cdNeg.total, 1.0)
+
+        let cdOver = NveProgressModel(value: 150, total: 100, countsDown: true).safeDeterminateValues
+        XCTAssertEqual(cdOver.value, 0.0)
+        XCTAssertEqual(cdOver.value.sign, .plus)
+        XCTAssertEqual(cdOver.total, 1.0)
     }
 
     func testDecodeFromSparseProgressTableInSceneReader() throws {
@@ -220,15 +255,6 @@ final class NveProgressAppleTests: XCTestCase {
                                     XCTAssertEqual(deg.fraction(at: 0), 0.0)
 
                                     XCTAssertNil(NveProgressModel.decode(reader: reader, node: 5))
-
-                                    #if canImport(SwiftUI)
-                                    for m in [def, timer, ind, deg] {
-                                        let sendable: any Sendable = m
-                                        XCTAssertNotNil(sendable)
-                                        let v = NveProgressView(model: m, tintOverride: .blue)
-                                        XCTAssertEqual(v.model, m)
-                                    }
-                                    #endif
                                 }
                             }
                         }
@@ -237,4 +263,90 @@ final class NveProgressAppleTests: XCTestCase {
             }
         }
     }
+
+    func testRejectsTruncatedTableWords() {
+        let shortWords = [UInt32](repeating: 0, count: NveModuleTables.Progress.words - 1)
+        shortWords.withUnsafeBufferPointer { swp in
+            guard let shortTable = TableReader(
+                key: NveModuleTables.Progress.key,
+                slot: 4,
+                words: NveModuleTables.Progress.words - 1,
+                rowCount: 1,
+                rows: swp
+            ) else {
+                XCTFail("failed to construct truncated TableReader")
+                return
+            }
+            XCTAssertNil(NveProgressModel.decode(table: shortTable, row: 0))
+        }
+    }
+
+    #if canImport(SwiftUI)
+    @MainActor
+    func testImageRendererExtremeTimerBoundsNoCrashAndTimerBarHeightMatchesDeterminate() throws {
+        // Extreme Int64 timer bounds must never trap inside SwiftUICore.
+        let extremeModel = NveProgressModel(
+            value: 0,
+            total: 1,
+            indeterminate: false,
+            countsDown: false,
+            timerStartEpochS: .min,
+            timerEndEpochS: .max,
+            tint: Rgba(r: 0, g: 122, b: 255, a: 255)
+        )
+        XCTAssertTrue(extremeModel.hasTimerInterval)
+        XCTAssertNil(extremeModel.timerInterval)
+        let extremeRenderer = ImageRenderer(content: NveProgressView(model: extremeModel).frame(width: 120))
+        extremeRenderer.scale = 1
+        let extremeImg = try XCTUnwrap(extremeRenderer.cgImage)
+        XCTAssertGreaterThan(extremeImg.width, 0)
+        XCTAssertGreaterThan(extremeImg.height, 0)
+
+        let extremeDownRenderer = ImageRenderer(
+            content: NveProgressView(
+                model: NveProgressModel(countsDown: true, timerStartEpochS: .min, timerEndEpochS: .max),
+                tintOverride: .green
+            ).frame(width: 120)
+        )
+        extremeDownRenderer.scale = 1
+        XCTAssertNotNil(extremeDownRenderer.cgImage)
+
+        // Live timer-interval ProgressView must suppress DefaultDateProgressLabel so its bar height
+        // matches determinate ProgressView(value:total:).
+        let now = Int64(Date().timeIntervalSince1970)
+        let determinateModel = NveProgressModel(value: 0.5, total: 1.0)
+        let timerUpModel = NveProgressModel(countsDown: false, timerStartEpochS: now - 60, timerEndEpochS: now + 60)
+        let timerDownModel = NveProgressModel(countsDown: true, timerStartEpochS: now - 60, timerEndEpochS: now + 60)
+
+        let detRenderer = ImageRenderer(content: NveProgressView(model: determinateModel).frame(width: 120))
+        detRenderer.scale = 1
+        let detImg = try XCTUnwrap(detRenderer.cgImage)
+
+        let timerUpRenderer = ImageRenderer(content: NveProgressView(model: timerUpModel).frame(width: 120))
+        timerUpRenderer.scale = 1
+        let timerUpImg = try XCTUnwrap(timerUpRenderer.cgImage)
+
+        let timerDownRenderer = ImageRenderer(content: NveProgressView(model: timerDownModel).frame(width: 120))
+        timerDownRenderer.scale = 1
+        let timerDownImg = try XCTUnwrap(timerDownRenderer.cgImage)
+
+        XCTAssertEqual(
+            timerUpImg.height,
+            detImg.height,
+            "timer-interval progress bar must not inflate height with DefaultDateProgressLabel"
+        )
+        XCTAssertEqual(
+            timerDownImg.height,
+            detImg.height,
+            "countdown timer-interval progress bar must match determinate bar height"
+        )
+
+        // Indeterminate progress renders cleanly too.
+        let indRenderer = ImageRenderer(content: NveProgressView(model: NveProgressModel(indeterminate: true)).frame(width: 120))
+        indRenderer.scale = 1
+        let indImg = try XCTUnwrap(indRenderer.cgImage)
+        XCTAssertGreaterThan(indImg.width, 0)
+        XCTAssertGreaterThan(indImg.height, 0)
+    }
+    #endif
 }
