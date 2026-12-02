@@ -1,0 +1,26 @@
+[package]
+name = "nve-app-scene-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "WASM browser leaf for nve-app-scene supporting Extension popups (800x600 intrinsic sizing + action badge), Document PiP, Web/PWA DOM popovers + window.open, and zero-panic SSR fallback"
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-app-scene = { workspace = true }
+nve-host-services = { workspace = true }
+nve-interop = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nve-test-support = { workspace = true }
+
+[[bench]]
+name = "app_scene_web_bench"
+harness = false
+
+[lints]
+workspace = true

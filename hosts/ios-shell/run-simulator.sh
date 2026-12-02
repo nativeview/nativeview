@@ -181,7 +181,7 @@ EXTRA_FRAMEWORKS=()
 if [[ "$ENABLE_OS_MODULES" -eq 1 ]]; then
   COMMON_FLAGS+=(-DNVE_ENABLE_OS_MODULES=1)
   shopt -s nullglob
-  for _mod in clipboard filesystem secure-store linking system-env haptics; do
+  for _mod in app-scene clipboard filesystem secure-store linking system-env haptics; do
     COMMON_FLAGS+=(
       -I"$REPO_ROOT/packages/modules/$_mod/cxx/include"
       -I"$REPO_ROOT/packages/modules/$_mod/apple"
@@ -206,6 +206,7 @@ if [[ "$ENABLE_OS_MODULES" -eq 1 ]]; then
   EXTRA_FRAMEWORKS+=(
     -framework Security
     -framework UniformTypeIdentifiers
+    -framework UserNotifications
   )
 fi
 

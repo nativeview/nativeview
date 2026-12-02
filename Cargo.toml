@@ -50,6 +50,7 @@ members = [
     "packages/modules/accessibility",
     "packages/modules/accessibility/windows",
     "packages/modules/app-scene",
+    "packages/modules/app-scene/web",
     "packages/modules/blur",
     "packages/modules/blur/web",
     "packages/modules/camera",
@@ -169,6 +170,7 @@ nve-backend-web = { version = "0.1.0", path = "packages/backends/web" }
 nve-accessibility = { version = "0.1.0", path = "packages/modules/accessibility" }
 nve-accessibility-windows = { version = "0.1.0", path = "packages/modules/accessibility/windows" }
 nve-app-scene = { version = "0.1.0", path = "packages/modules/app-scene" }
+nve-app-scene-web = { version = "0.1.0", path = "packages/modules/app-scene/web" }
 nve-blur = { version = "0.1.0", path = "packages/modules/blur" }
 nve-blur-web = { version = "0.1.0", path = "packages/modules/blur/web" }
 nve-camera = { version = "0.1.0", path = "packages/modules/camera" }

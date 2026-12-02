@@ -48,7 +48,7 @@ const _: () = {
     assert!(SurfaceMaterial::WindowBackdrop as u8 == InteropMaterial::WindowBackdrop as u8);
 };
 
-pub(crate) fn map_wm_error(err: WindowError) -> ServiceError {
+pub fn map_wm_error(err: WindowError) -> ServiceError {
     match err {
         WindowError::WindowNotFound(sid) => {
             ServiceError::InvalidArg(format!("surface {} not found", sid.raw()))
@@ -78,12 +78,12 @@ pub(crate) fn map_wm_error(err: WindowError) -> ServiceError {
 }
 
 #[inline]
-pub(crate) fn rect_to_interop(r: ScreenRect) -> WindowRect {
+pub fn rect_to_interop(r: ScreenRect) -> WindowRect {
     WindowRect::new(r.x, r.y, r.width, r.height)
 }
 
 #[inline]
-pub(crate) fn presence_to_interop(p: AppPresence) -> InteropPresence {
+pub fn presence_to_interop(p: AppPresence) -> InteropPresence {
     match p {
         AppPresence::Standard => InteropPresence::Standard,
         AppPresence::Accessory => InteropPresence::Accessory,
@@ -92,7 +92,7 @@ pub(crate) fn presence_to_interop(p: AppPresence) -> InteropPresence {
 }
 
 #[inline]
-pub(crate) fn presence_from_interop(p: InteropPresence) -> AppPresence {
+pub fn presence_from_interop(p: InteropPresence) -> AppPresence {
     match p {
         InteropPresence::Standard => AppPresence::Standard,
         InteropPresence::Accessory => AppPresence::Accessory,
@@ -101,7 +101,7 @@ pub(crate) fn presence_from_interop(p: InteropPresence) -> AppPresence {
 }
 
 #[inline]
-pub(crate) fn scene_state_to_interop(s: SceneState) -> InteropSceneState {
+pub fn scene_state_to_interop(s: SceneState) -> InteropSceneState {
     match s {
         SceneState::Normal => InteropSceneState::Normal,
         SceneState::Minimized => InteropSceneState::Minimized,
@@ -112,7 +112,7 @@ pub(crate) fn scene_state_to_interop(s: SceneState) -> InteropSceneState {
 }
 
 #[inline]
-pub(crate) fn edge_to_interop(e: FlyoutEdge) -> InteropEdge {
+pub fn edge_to_interop(e: FlyoutEdge) -> InteropEdge {
     match e {
         FlyoutEdge::Auto => InteropEdge::Auto,
         FlyoutEdge::Top => InteropEdge::Top,
@@ -122,7 +122,7 @@ pub(crate) fn edge_to_interop(e: FlyoutEdge) -> InteropEdge {
     }
 }
 
-pub(crate) fn reanchor_to_interop(
+pub fn reanchor_to_interop(
     spec: &FlyoutReanchorSpec,
 ) -> Result<(FlyoutAnchor, InteropEdge), ServiceError> {
     let anchor = match spec.anchor_kind {
@@ -157,7 +157,7 @@ pub(crate) fn reanchor_to_interop(
     Ok((anchor, edge_to_interop(spec.preferred_edge)))
 }
 
-pub(crate) fn spec_to_presentation(
+pub fn spec_to_presentation(
     spec: &SurfaceOpenSpec,
 ) -> Result<SurfacePresentation, ServiceError> {
     let descriptor = WindowDescriptor {

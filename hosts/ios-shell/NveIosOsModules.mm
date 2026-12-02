@@ -2,6 +2,7 @@
 
 #if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
 
+#include "NveAppSceneUiKit.h"
 #include "NveClipboardApple.h"
 #include "NveFilesystemApple.h"
 #include "NveHapticsApple.h"
@@ -27,12 +28,15 @@ namespace nve::ios {
 namespace {
 
 struct IosDirectOsBundle {
+  nve::app_scene::apple::UiKitAppSceneHost app_scene;
   nve::clipboard::apple::AppleClipboardHost clipboard;
   nve::filesystem::apple::AppleFilesystemHost filesystem;
   nve::secure_store::apple::AppleSecureStoreHost secure_store;
   nve::linking::apple::AppleLinkingHost linking;
   nve::system_env::apple::AppleSystemEnvHost system_env;
   nve::haptics::apple::AppleHapticsHost haptics;
+
+  nve::hybrid::AppSceneHostRegistration app_scene_reg{app_scene};
   nve::hybrid::ClipboardHostRegistration clipboard_reg{clipboard};
   nve::hybrid::FilesystemHostRegistration filesystem_reg{filesystem};
   nve::hybrid::SecureStoreHostRegistration secure_store_reg{secure_store};
@@ -70,8 +74,9 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
         return ((r.register_with(api->register_host_ops, api->unregister_host_ops,
                                  &nve_runtime_register_wire_bridge) >= 0) && ...);
       };
-      bool ok = reg_all(b->clipboard_reg, b->filesystem_reg, b->secure_store_reg,
-                        b->linking_reg, b->system_env_reg, b->haptics_reg);
+      bool ok = reg_all(b->app_scene_reg, b->clipboard_reg, b->filesystem_reg,
+                        b->secure_store_reg, b->linking_reg, b->system_env_reg,
+                        b->haptics_reg);
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
       ok = ok && reg_all(b->webview_reg);
 #endif
@@ -83,6 +88,7 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
       active_bundle() = b;
     }
     const NveDirectEventSink sink{nullptr, api->direct_event_emit};
+    b->app_scene.setEventSink(sink);
     b->linking.setEventSink(sink);
     b->system_env.startObserving(sink);
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
@@ -93,6 +99,7 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
 #endif
     if (b->torn_down.load(std::memory_order_acquire)) {
       constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
+      b->app_scene.setEventSink(kNullSink);
       b->linking.setEventSink(kNullSink);
       b->system_env.stopObserving();
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
@@ -117,6 +124,7 @@ void unregister_os_modules() noexcept {
       old->webview.setEventSink(kNullSink);
       old->webview_reg.unregister();
 #endif
+      old->app_scene.setEventSink(kNullSink);
       old->linking.setEventSink(kNullSink);
       old->system_env.stopObserving();
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
@@ -124,7 +132,8 @@ void unregister_os_modules() noexcept {
 #endif
       auto unreg_all = [](auto &...r) { (r.unregister(), ...); };
       unreg_all(old->haptics_reg, old->system_env_reg, old->linking_reg,
-                old->secure_store_reg, old->filesystem_reg, old->clipboard_reg);
+                old->secure_store_reg, old->filesystem_reg, old->clipboard_reg,
+                old->app_scene_reg);
     }
   } catch (...) {}
 }

@@ -17,7 +17,7 @@ pub mod generated {
     include!(concat!(env!("OUT_DIR"), "/app_scene_hybrid.generated.rs"));
 }
 
-mod convert;
+pub mod convert;
 mod memory;
 pub mod policy;
 pub mod validate;

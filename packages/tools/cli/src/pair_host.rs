@@ -1,4 +1,4 @@
-//! Dev-machine [`ByteTransport`] (`PairByteTransport`) and RAII 6-module [`DirectHostRegistry`]
+//! Dev-machine [`ByteTransport`] (`PairByteTransport`) and RAII 8-module [`DirectHostRegistry`]
 //! bridge (`PairHostRegistration`) forwarding host capability calls from `nve pair` apps to the
 //! connected remote device over lossless `NveWireKind::Rpc` / `Push` frames.
 
@@ -10,8 +10,12 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{HostServiceId, NveModStatus, OwnedHostOps, SurfaceToken};
+use nve_app_scene::generated::wire::WireAppSceneClient;
+use nve_app_scene::{box_app_scene_host_ops, NveModAppSceneHostOps};
 use nve_clipboard::generated::wire::WireClipboardClient;
 use nve_clipboard::{box_clipboard_host_ops, NveModClipboardHostOps};
+use nve_desktop_menu::generated::wire::WireDesktopMenuClient;
+use nve_desktop_menu::{box_desktop_menu_host_ops, NveModDesktopMenuHostOps};
 use nve_filesystem::generated::wire::WireFilesystemClient;
 use nve_filesystem::{box_filesystem_host_ops, NveModFilesystemHostOps};
 use nve_haptics::generated::wire::WireHapticsClient;
@@ -542,14 +546,17 @@ impl ByteTransport for PairByteTransport {
     }
 }
 
-/// RAII owner of all 6 OS capability `OwnedHostOps` tables backed by a [`PairByteTransport`].
+/// RAII owner of all 8 OS capability `OwnedHostOps` tables backed by a [`PairByteTransport`]
+/// (single-surface v1 tunneling including `desktop-menu` `0x0017` and `app-scene` `0x001A`).
 ///
 /// Calling [`Self::register_global`] installs them into [`nve_abi::DirectHostRegistry::global`]
 /// for the lifetime of the pairing session; dropping [`PairHostRegistration`] shuts down the
-/// transport and unregisters all 6 ops tables cleanly.
+/// transport and unregisters all 8 ops tables cleanly.
 pub struct PairHostRegistration {
     transport: PairByteTransport,
+    app_scene: OwnedHostOps<NveModAppSceneHostOps>,
     clipboard: OwnedHostOps<NveModClipboardHostOps>,
+    desktop_menu: OwnedHostOps<NveModDesktopMenuHostOps>,
     filesystem: OwnedHostOps<NveModFilesystemHostOps>,
     secure_store: OwnedHostOps<NveModSecureStoreHostOps>,
     linking: OwnedHostOps<NveModLinkingHostOps>,
@@ -558,11 +565,15 @@ pub struct PairHostRegistration {
 }
 
 impl PairHostRegistration {
-    /// Boxes all 6 generated `Wire<Mod>Client<PairByteTransport>` tables without modifying
+    /// Boxes all 8 generated `Wire<Mod>Client<PairByteTransport>` tables without modifying
     /// `DirectHostRegistry::global` (call [`Self::register_global`] for production `nve pair`).
     pub fn new(transport: PairByteTransport) -> Self {
         Self {
+            app_scene: box_app_scene_host_ops(Arc::new(WireAppSceneClient::new(transport.clone()))),
             clipboard: box_clipboard_host_ops(Arc::new(WireClipboardClient::new(
+                transport.clone(),
+            ))),
+            desktop_menu: box_desktop_menu_host_ops(Arc::new(WireDesktopMenuClient::new(
                 transport.clone(),
             ))),
             filesystem: box_filesystem_host_ops(Arc::new(WireFilesystemClient::new(
@@ -580,9 +591,11 @@ impl PairHostRegistration {
         }
     }
 
-    /// Registers all 6 wire-backed host ops tables into [`nve_abi::DirectHostRegistry::global`].
+    /// Registers all 8 wire-backed host ops tables into [`nve_abi::DirectHostRegistry::global`].
     pub fn register_global(&self) {
+        let _ = self.app_scene.register_global();
         let _ = self.clipboard.register_global();
+        let _ = self.desktop_menu.register_global();
         let _ = self.filesystem.register_global();
         let _ = self.secure_store.register_global();
         let _ = self.linking.register_global();
@@ -594,8 +607,16 @@ impl PairHostRegistration {
         &self.transport
     }
 
+    pub fn app_scene_ops(&self) -> &OwnedHostOps<NveModAppSceneHostOps> {
+        &self.app_scene
+    }
+
     pub fn clipboard_ops(&self) -> &OwnedHostOps<NveModClipboardHostOps> {
         &self.clipboard
+    }
+
+    pub fn desktop_menu_ops(&self) -> &OwnedHostOps<NveModDesktopMenuHostOps> {
+        &self.desktop_menu
     }
 
     pub fn filesystem_ops(&self) -> &OwnedHostOps<NveModFilesystemHostOps> {

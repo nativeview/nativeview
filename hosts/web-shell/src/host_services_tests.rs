@@ -764,4 +764,31 @@ mod suite {
         assert_eq!(cam_client.set_active(1, false), Err(NveModStatus::NotFound));
         assert_eq!(cam_client.set_active(2, false), Ok(()));
     }
+
+    #[test]
+    fn web_host_services_wires_app_scene_slot_and_direct_ops() {
+        use nve_app_scene::generated::AppSceneBackend as GeneratedAppSceneBackend;
+        use nve_app_scene::{AppPresence, AppSceneBackend, DirectAppSceneClient};
+
+        let services = WebHostServices::new();
+        let slot_backend = services
+            .service_slots()
+            .get::<dyn AppSceneBackend>()
+            .expect("SLOT_APP_SCENE registered on WebHostServices");
+        let slot_caps = slot_backend.capabilities().expect("slot capabilities");
+        assert!(!slot_caps.supports_accessory_mode);
+        assert!(!slot_caps.supports_status_item_anchor);
+
+        // SAFETY: `services` stays alive for the lifetime of `scene_client`.
+        let scene_client = unsafe {
+            DirectAppSceneClient::from_env(services.direct_env(), Arc::new(LocalAsyncTable::new()))
+                .expect("resolve DirectAppSceneClient from WebHostServices")
+        };
+        let direct_caps = scene_client.capabilities().expect("direct capabilities");
+        assert_eq!(direct_caps, slot_caps);
+        assert_eq!(
+            scene_client.set_app_presence(AppPresence::Accessory),
+            Err(NveModStatus::Unsupported)
+        );
+    }
 }

@@ -3,21 +3,18 @@ package dev.nve.compose
 import android.content.Context
 import android.content.res.Configuration
 import androidx.activity.ComponentActivity
+import dev.nve.appscene.AndroidAppSceneHost
 import dev.nve.clipboard.AndroidClipboardHost
 import dev.nve.filesystem.ActivityDocumentPickerDelegate
 import dev.nve.filesystem.AndroidFilesystemHost
 import dev.nve.haptics.AndroidHapticsHost
 import dev.nve.host.NativeRuntime
+import dev.nve.hybrid.AppSceneHostBridge
 import dev.nve.hybrid.ClipboardHostBridge
-import dev.nve.hybrid.ClipboardHostRegistration
 import dev.nve.hybrid.FilesystemHostBridge
-import dev.nve.hybrid.FilesystemHostRegistration
 import dev.nve.hybrid.HapticsHostBridge
-import dev.nve.hybrid.HapticsHostRegistration
 import dev.nve.hybrid.SecureStoreHostBridge
-import dev.nve.hybrid.SecureStoreHostRegistration
 import dev.nve.hybrid.SystemEnvHostBridge
-import dev.nve.hybrid.SystemEnvHostRegistration
 import dev.nve.securestore.AndroidSecureStoreHost
 import dev.nve.systemenv.AndroidSystemEnvHost
 
@@ -30,6 +27,7 @@ class NveAndroidDirectHosts(
     private val context: Context,
     activity: ComponentActivity? = context as? ComponentActivity,
 ) : AutoCloseable {
+    val appScene = AndroidAppSceneHost(context, activity)
     val clipboard = AndroidClipboardHost(context)
     val filesystem = AndroidFilesystemHost(
         context = context,
@@ -39,13 +37,9 @@ class NveAndroidDirectHosts(
     val systemEnv = AndroidSystemEnvHost(context)
     val haptics = AndroidHapticsHost(context)
 
-    private var clipReg: ClipboardHostRegistration? = null
-    private var fsReg: FilesystemHostRegistration? = null
-    private var secReg: SecureStoreHostRegistration? = null
-    private var sysReg: SystemEnvHostRegistration? = null
-    private var hapReg: HapticsHostRegistration? = null
+    private val regs = ArrayList<AutoCloseable>(6)
 
-    /** Registers all 6 leaves (and `wire_to_direct` bridges for `nve pair`) against `NveRuntimeApi` v8. */
+    /** Registers all Direct-FFI OS leaves (and `wire_to_direct` bridges for `nve pair`) against `NveRuntimeApi` v8. */
     fun register(
         regFnPtr: Long = NativeRuntime.registerHostOpsPtr(),
         unregFnPtr: Long = NativeRuntime.unregisterHostOpsPtr(),
@@ -54,12 +48,14 @@ class NveAndroidDirectHosts(
     ) {
         if (regFnPtr == 0L) return
         try {
-            clipReg = ClipboardHostBridge.register(regFnPtr, clipboard, unregFnPtr, wireRegFnPtr)
-            fsReg = FilesystemHostBridge.register(regFnPtr, filesystem, unregFnPtr, wireRegFnPtr)
-            secReg = SecureStoreHostBridge.register(regFnPtr, secureStore, unregFnPtr, wireRegFnPtr)
-            sysReg = SystemEnvHostBridge.register(regFnPtr, systemEnv, unregFnPtr, wireRegFnPtr)
-            hapReg = HapticsHostBridge.register(regFnPtr, haptics, unregFnPtr, wireRegFnPtr)
+            regs.add(AppSceneHostBridge.register(regFnPtr, appScene, unregFnPtr, wireRegFnPtr))
+            regs.add(ClipboardHostBridge.register(regFnPtr, clipboard, unregFnPtr, wireRegFnPtr))
+            regs.add(FilesystemHostBridge.register(regFnPtr, filesystem, unregFnPtr, wireRegFnPtr))
+            regs.add(SecureStoreHostBridge.register(regFnPtr, secureStore, unregFnPtr, wireRegFnPtr))
+            regs.add(SystemEnvHostBridge.register(regFnPtr, systemEnv, unregFnPtr, wireRegFnPtr))
+            regs.add(HapticsHostBridge.register(regFnPtr, haptics, unregFnPtr, wireRegFnPtr))
             if (eventSinkFnPtr != 0L) {
+                appScene.attachEventSink(eventSinkFnPtr)
                 systemEnv.attachEventSink(eventSinkFnPtr)
                 systemEnv.emitCurrentSnapshots()
             }
@@ -74,13 +70,12 @@ class NveAndroidDirectHosts(
     }
 
     override fun close() {
+        appScene.detachEventSink()
+        appScene.attachActivity(null)
         systemEnv.detachEventSink()
         filesystem.attachPicker(null)
-        hapReg?.close(); hapReg = null
-        sysReg?.close(); sysReg = null
-        secReg?.close(); secReg = null
-        fsReg?.close(); fsReg = null
-        clipReg?.close(); clipReg = null
+        for (i in regs.lastIndex downTo 0) regs[i].close()
+        regs.clear()
     }
 
     /**
@@ -135,6 +130,7 @@ class NveAndroidDirectHosts(
                 activeActivities.add(activity)
                 activityPickers[activity] = picker
                 hosts.filesystem.attachPicker(picker)
+                hosts.appScene.attachActivity(activity)
             }
             if (newlyCreated) {
                 try {
@@ -158,6 +154,7 @@ class NveAndroidDirectHosts(
                 val fallback = activeActivities.lastOrNull()
                 if (fallback != null) {
                     current.filesystem.attachPicker(activityPickers[fallback])
+                    current.appScene.attachActivity(fallback)
                     hostsToClose = null
                 } else {
                     sharedHosts = null

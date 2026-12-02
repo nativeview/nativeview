@@ -17,7 +17,9 @@ bytes = { workspace = true }
 clap = { workspace = true }
 crossbeam-channel = { workspace = true }
 notify = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+toml = { workspace = true }
 tokio = { workspace = true }
 tungstenite = { workspace = true }
 nve-abi = { workspace = true }
@@ -36,6 +38,7 @@ nve-webview = { workspace = true }
 nve-camera = { workspace = true }
 nve-app-scene = { workspace = true }
 nve-clipboard = { workspace = true }
+nve-desktop-menu = { workspace = true }
 nve-filesystem = { workspace = true }
 nve-secure-store = { workspace = true }
 nve-linking = { workspace = true }

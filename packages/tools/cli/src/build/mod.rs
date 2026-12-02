@@ -5,6 +5,12 @@ pub(crate) mod probe;
 #[cfg(test)]
 mod tests;
 
+use nve_cli::app_scene_manifest::{
+    emit_android_manifest_activity_attrs, emit_ipados_visionos_info_plist_fragment,
+    emit_macos_info_plist_fragment, emit_web_extension_manifest_json, load_app_scene_config,
+    AppSceneManifestConfig,
+};
+
 use std::collections::HashSet;
 use std::env;
 use std::ffi::OsStr;
@@ -182,9 +188,20 @@ pub(crate) fn run_build_with_probe(
         probe,
     );
     let plan = plan_tier3_build(&req, probe).map_err(|e| e.to_string())?;
+    let nve_toml = repo_root.join("nve.toml");
+    let manifest_section = if nve_toml.is_file() {
+        let cfg = load_app_scene_config(&nve_toml).map_err(|e| e.to_string())?;
+        Some(format_app_scene_manifests(&cfg, &plan.package).map_err(|e| e.to_string())?)
+    } else {
+        None
+    };
 
     if opts.dry_run {
-        return Ok(format_build_plan(&plan, &issues));
+        let mut rendered = format_build_plan(&plan, &issues);
+        if let Some(section) = manifest_section {
+            rendered.push_str(&section);
+        }
+        return Ok(rendered);
     }
 
     if !issues.is_empty() {
@@ -240,6 +257,30 @@ pub(crate) fn run_build_with_probe(
     }
 
     Ok(format_build_plan(&plan, &[]))
+}
+
+fn format_app_scene_manifests(
+    cfg: &AppSceneManifestConfig,
+    app_name: &str,
+) -> Result<String, nve_cli::app_scene_manifest::AppSceneManifestError> {
+    let mut out = String::from("\n[app_scene manifests]\n");
+    out.push_str("  macos Info.plist:\n");
+    for line in emit_macos_info_plist_fragment(cfg).lines() {
+        out.push_str(&format!("    {line}\n"));
+    }
+    out.push_str("  ipados/visionos Info.plist:\n");
+    for line in emit_ipados_visionos_info_plist_fragment(cfg).lines() {
+        out.push_str(&format!("    {line}\n"));
+    }
+    out.push_str("  android AndroidManifest.xml:\n");
+    for line in emit_android_manifest_activity_attrs(cfg).lines() {
+        out.push_str(&format!("    {line}\n"));
+    }
+    out.push_str("  web extension manifest.json:\n");
+    for line in emit_web_extension_manifest_json(cfg, app_name)?.lines() {
+        out.push_str(&format!("    {line}\n"));
+    }
+    Ok(out)
 }
 
 pub(crate) fn cmd_build(opts: BuildOptions) {

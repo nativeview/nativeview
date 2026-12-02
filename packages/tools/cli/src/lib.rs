@@ -3,5 +3,7 @@
 //! families `nve codegen abi` renders (shared with `nve-arch-invariants`).
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+#[path = "build/app_scene_manifest.rs"]
+pub mod app_scene_manifest;
 pub mod pair_host;
 pub mod policy_registry;

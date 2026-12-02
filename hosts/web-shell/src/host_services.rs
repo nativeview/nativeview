@@ -1,6 +1,6 @@
-//! Thin `hosts/web-shell` composition wiring `nve-camera-web`, `nve-clipboard-web`,
-//! `nve-system-env-web`, `nve-linking-web`, `nve-haptics-web`, and `nve-desktop-menu-web` through
-//! Direct-First Hybrid FFI
+//! Thin `hosts/web-shell` composition wiring `nve-app-scene-web`, `nve-camera-web`,
+//! `nve-clipboard-web`, `nve-system-env-web`, `nve-linking-web`, `nve-haptics-web`, and
+//! `nve-desktop-menu-web` through Direct-First Hybrid FFI
 //! (`NVE_IFACE_DIRECT_HOST = 6` + [`ServiceSlots`]), while keeping lean [`HostCallbackBridge`]
 //! (`NVE_IFACE_HOST = 5`) strictly for `SERVICE_WINDOW` (`METHOD_WINDOW_SET_INSPECTOR`) and
 //! `NveChannelBus`, with microtask-deferred draining backed by `nve_backend_web::microtask`.
@@ -12,6 +12,8 @@ use nve_abi::{
     METHOD_WINDOW_SET_INSPECTOR, NveDirectEventSink, NveDirectHostEnv, SERVICE_WINDOW, SurfaceId,
     SurfaceToken,
 };
+use nve_app_scene::{AppSceneBackend, box_app_scene_backend_host_ops};
+use nve_app_scene_web::WebAppScene;
 use nve_camera::{CameraBackend, box_camera_host_ops};
 use nve_camera_web::WebCamera;
 use nve_clipboard::{ClipboardBackend, box_clipboard_host_ops};
@@ -44,6 +46,7 @@ pub struct WebHostServices {
     registry: HostServiceRegistry,
     direct: Arc<WebDirectState>,
     slots: ServiceSlots,
+    app_scene: Arc<WebAppScene>,
     camera: Arc<WebCamera>,
     clipboard: Arc<WebClipboard>,
     system_env: Arc<WebSystemEnv>,
@@ -60,6 +63,7 @@ impl WebHostServices {
     pub fn new_for_surface(surface: SurfaceToken) -> Arc<Self> {
         Self::with_components(
             surface,
+            Arc::new(WebAppScene::new()),
             Arc::new(WebCamera::new()),
             Arc::new(WebClipboard::new()),
             Arc::new(WebSystemEnv::new()),
@@ -81,6 +85,7 @@ impl WebHostServices {
     ) -> Arc<Self> {
         Self::with_components(
             surface,
+            Arc::new(WebAppScene::headless()),
             Arc::new(WebCamera::headless()),
             clipboard,
             system_env,
@@ -89,6 +94,7 @@ impl WebHostServices {
 
     fn with_components(
         surface: SurfaceToken,
+        app_scene: Arc<WebAppScene>,
         camera: Arc<WebCamera>,
         clipboard: Arc<WebClipboard>,
         system_env: Arc<WebSystemEnv>,
@@ -100,6 +106,7 @@ impl WebHostServices {
             Arc::new(WebWebView::new()),
         );
         let ops: Vec<Box<dyn DirectOpsEntry>> = vec![
+            Box::new(box_app_scene_backend_host_ops(Arc::clone(&app_scene))),
             Box::new(box_camera_host_ops(Arc::clone(&camera))),
             Box::new(box_clipboard_host_ops(Arc::clone(&clipboard))),
             Box::new(box_system_env_backend_host_ops(Arc::clone(&system_env))),
@@ -109,9 +116,11 @@ impl WebHostServices {
             Box::new(box_web_view_host_ops(Arc::clone(&webview))),
         ];
         let direct = WebDirectState::new(surface, ops);
+        app_scene.set_event_sink(Some(direct.event_sink()));
         camera.set_event_sink(Some(direct.event_sink()));
         webview.set_event_sink(Some(direct.event_sink()));
         let slots = ServiceSlots::builder()
+            .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as Arc<dyn AppSceneBackend>)
             .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
             .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as Arc<dyn ClipboardBackend>)
             .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as Arc<dyn SystemEnvBackend>)
@@ -124,6 +133,7 @@ impl WebHostServices {
             registry: HostServiceRegistry::new(),
             direct,
             slots,
+            app_scene,
             camera,
             clipboard,
             system_env,
@@ -167,6 +177,10 @@ impl WebHostServices {
         WebCamera::reap_settled_closures();
         WebClipboard::reap_settled_closures();
         self.direct.drain_into(completions_out, events_out)
+    }
+
+    pub fn app_scene(&self) -> &Arc<WebAppScene> {
+        &self.app_scene
     }
 
     pub fn camera(&self) -> &Arc<WebCamera> {
@@ -627,6 +641,7 @@ pub(crate) mod wasm_drain {
                 list.borrow_mut().retain(|(k, _)| *k != owner_key);
             });
             cancel_owner_microtasks(owner_key);
+            self.services.app_scene().set_event_sink(None);
             let _ = self.services.cancel_pending();
             self.services.notify_surface_teardown();
         }
@@ -643,6 +658,9 @@ pub(crate) mod wasm_drain {
 
 impl Drop for WebHostServices {
     fn drop(&mut self) {
+        self.app_scene.set_event_sink(None);
+        self.camera.set_event_sink(None);
+        self.camera.cancel_pending();
         self.direct.notify_surface_teardown();
     }
 }

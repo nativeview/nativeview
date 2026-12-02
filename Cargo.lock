@@ -2935,6 +2935,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-app-scene-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-app-scene",
+ "nve-host-services",
+ "nve-interop",
+ "nve-test-support",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "nve-arch-invariants"
 version = "0.1.0"
 dependencies = [
@@ -3187,6 +3200,7 @@ dependencies = [
  "nve-canvas",
  "nve-clipboard",
  "nve-codegen",
+ "nve-desktop-menu",
  "nve-dioxus",
  "nve-engine",
  "nve-filesystem",
@@ -3205,8 +3219,10 @@ dependencies = [
  "nve-video",
  "nve-webview",
  "nve-wire",
+ "serde",
  "serde_json",
  "tokio",
+ "toml",
  "tungstenite",
 ]
 
@@ -4464,6 +4480,8 @@ dependencies = [
  "dioxus-core-macro",
  "js-sys",
  "nve-abi",
+ "nve-app-scene",
+ "nve-app-scene-web",
  "nve-backend-web",
  "nve-camera",
  "nve-camera-web",

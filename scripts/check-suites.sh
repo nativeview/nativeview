@@ -454,6 +454,10 @@ suite_ios_simulator_sdk() {
   # 2. Full Direct-FFI OS modules + opt-in native views & camera build.
   xcrun --sdk iphonesimulator clang \
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
+    packages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/nve_app_scene_uikit_core.m &&
+  xcrun --sdk iphonesimulator clang \
+    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/clipboard/apple/Sources/NveClipboardAppleCore/include \
     packages/modules/clipboard/apple/Sources/NveClipboardAppleCore/nve_clipboard_apple_core.m &&
   xcrun --sdk iphonesimulator clang \
@@ -506,6 +510,9 @@ suite_ios_simulator_sdk() {
     -Ipackages/core/host-cxx/include \
     -Ipackages/modules/canvas/cxx/include \
     -Ipackages/modules/svg/cxx/include \
+    -Ipackages/modules/app-scene/cxx/include \
+    -Ipackages/modules/app-scene/apple \
+    -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
     -Ipackages/modules/clipboard/cxx/include \
     -Ipackages/modules/clipboard/apple \
     -Ipackages/modules/clipboard/apple/Sources/NveClipboardAppleCore/include \
@@ -544,6 +551,7 @@ suite_ios_simulator_sdk() {
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
     hosts/ios-shell/*.mm \
+    packages/modules/app-scene/apple/NveAppSceneUiKit.mm \
     packages/modules/clipboard/apple/*.mm \
     packages/modules/filesystem/apple/*.mm \
     packages/modules/secure-store/apple/*.mm \
