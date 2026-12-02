@@ -9,6 +9,7 @@
 #include "NveSecureStoreApple.h"
 #include "NveSystemEnvApple.h"
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+#include "NveVideoApple.h"
 #include "NveWebViewApple.h"
 #endif
 
@@ -33,6 +34,7 @@ struct IosDirectOsBundle {
   nve::linking::apple::AppleLinkingHost linking;
   nve::system_env::apple::AppleSystemEnvHost system_env;
   nve::haptics::apple::AppleHapticsHost haptics;
+
   nve::hybrid::ClipboardHostRegistration clipboard_reg{clipboard};
   nve::hybrid::FilesystemHostRegistration filesystem_reg{filesystem};
   nve::hybrid::SecureStoreHostRegistration secure_store_reg{secure_store};
@@ -42,6 +44,8 @@ struct IosDirectOsBundle {
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
   nve::webview::apple::AppleWebViewHost webview;
   nve::hybrid::WebViewHostRegistration webview_reg{webview};
+  nve::video::apple::AppleVideoHost video;
+  nve::hybrid::VideoHostRegistration video_reg{video};
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
   nve::camera::apple::AppleCameraRegistration camera_reg;
@@ -51,10 +55,7 @@ struct IosDirectOsBundle {
 
 std::mutex &bundle_mu() { static std::mutex mu; return mu; }
 std::shared_ptr<IosDirectOsBundle> &active_bundle() { static std::shared_ptr<IosDirectOsBundle> p; return p; }
-std::shared_ptr<IosDirectOsBundle> copy_active_bundle() {
-  std::lock_guard<std::mutex> lock(bundle_mu());
-  return active_bundle();
-}
+std::shared_ptr<IosDirectOsBundle> copy_active_bundle() { std::lock_guard<std::mutex> l(bundle_mu()); return active_bundle(); }
 
 }  // namespace
 
@@ -73,7 +74,7 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
       bool ok = reg_all(b->clipboard_reg, b->filesystem_reg, b->secure_store_reg,
                         b->linking_reg, b->system_env_reg, b->haptics_reg);
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
-      ok = ok && reg_all(b->webview_reg);
+      ok = ok && reg_all(b->webview_reg, b->video_reg);
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
       ok = ok && b->camera_reg.registerWith(api->register_host_ops, api->unregister_host_ops,
@@ -87,6 +88,7 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
     b->system_env.startObserving(sink);
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
     b->webview.setEventSink(sink);
+    b->video.setEventSink(sink);
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
     b->camera_reg.setEventSink(sink);
@@ -97,6 +99,7 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
       b->system_env.stopObserving();
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
       b->webview.setEventSink(kNullSink);
+      b->video.setEventSink(kNullSink);
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
       b->camera_reg.setEventSink(kNullSink);
@@ -114,6 +117,8 @@ void unregister_os_modules() noexcept {
       constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
       old->torn_down.store(true, std::memory_order_release);
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+      old->video.setEventSink(kNullSink);
+      old->video_reg.unregister();
       old->webview.setEventSink(kNullSink);
       old->webview_reg.unregister();
 #endif
@@ -136,14 +141,7 @@ void notify_incoming_url(NSString *url, NveSurfaceToken target) noexcept {
 }
 
 void discard_surface_urls(uint32_t surface_id) noexcept {
-  try {
-    if (auto b = copy_active_bundle()) b->linking.discardSurface(surface_id);
-  } catch (...) {
-  }
-}
-
-void notify_theme_changed() noexcept {
-  try { if (auto b = copy_active_bundle()) (void)b->system_env.notifyThemeChanged(); } catch (...) {}
+  try { if (auto b = copy_active_bundle()) b->linking.discardSurface(surface_id); } catch (...) {}
 }
 
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
@@ -154,4 +152,14 @@ NveCameraAppleCore *active_camera_core() noexcept {
 #endif
 
 }  // namespace nve::ios
+
+#else  // !NVE_ENABLE_OS_MODULES
+
+namespace nve::ios {
+bool register_os_modules(const NveRuntimeApi *) noexcept { return true; }
+void unregister_os_modules() noexcept {}
+void notify_incoming_url(NSString *, NveSurfaceToken) noexcept {}
+void discard_surface_urls(uint32_t) noexcept {}
+}  // namespace nve::ios
+
 #endif

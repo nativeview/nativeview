@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 nve-backend-skia = { workspace = true }
-nve-hash = { workspace = true }
 nve-resources = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }

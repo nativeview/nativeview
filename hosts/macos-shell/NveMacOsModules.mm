@@ -24,7 +24,7 @@ bool DirectOsModules::registerAll(const NveRuntimeApi *api) noexcept {
     bool ok = reg_all(clipboard_reg_, filesystem_reg_, secure_store_reg_, linking_reg_,
                       system_env_reg_, haptics_reg_, desktop_menu_reg_);
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
-    ok = ok && reg_all(webview_reg_);
+    ok = ok && reg_all(webview_reg_, video_reg_);
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
     camera_reg_.setEventSink(sink);
@@ -36,6 +36,7 @@ bool DirectOsModules::registerAll(const NveRuntimeApi *api) noexcept {
     system_env_.startObserving(sink);
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
     webview_.setEventSink(sink);
+    video_.setEventSink(sink);
 #endif
     return true;
   } catch (...) { unregisterAll(); return false; }
@@ -45,6 +46,8 @@ void DirectOsModules::unregisterAll() noexcept {
   try {
     constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+    video_.setEventSink(kNullSink);
+    video_reg_.unregister();
     webview_.setEventSink(kNullSink);
     webview_reg_.unregister();
 #endif

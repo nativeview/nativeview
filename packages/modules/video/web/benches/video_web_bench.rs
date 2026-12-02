@@ -10,7 +10,7 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nve_backend_web::WebBackend;
     use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_video::VideoPlayer;
+    use nve_video::{VideoPlayer, VideoResizeMode};
     use nve_video_web::VideoWebSystem;
 
     fn bench_video_web_ssr(c: &mut Criterion) {
@@ -20,10 +20,11 @@ mod native {
         for _ in 0..16 {
             let n = tx.create();
             tx.edit::<VideoPlayer>(n)
-                .source_uri("https://cdn.nve.dev/demo.mp4")
-                .autoplay(true)
-                .muted(true)
-                .looping(true);
+                .session_id(0)
+                .fit(VideoResizeMode::Contain)
+                .controls(true)
+                .poster_uri("https://cdn.nve.dev/poster.jpg")
+                .initial_src("https://cdn.nve.dev/demo.mp4");
             children.push(n);
         }
         tx.set_children(NodeId::ROOT, &children);
@@ -31,7 +32,7 @@ mod native {
         tx.commit_into(&mut changes);
 
         let mut web = WebBackend::new();
-        web.table_registry_mut().register(VideoWebSystem);
+        web.table_registry_mut().register(VideoWebSystem::default());
 
         c.bench_function("video_web_ssr_render_16_players", |b| {
             b.iter(|| {

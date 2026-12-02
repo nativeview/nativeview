@@ -1,0 +1,183 @@
+//! `WebTableSystem` DOM & zero-reload SSR presentation adapter for [`VideoPlayer`] (`nve.video_player`).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use nve_backend_web::html::write_attr;
+use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nve_video::{validate_media_uri, MediaUriSchemePolicy, VideoPlayer, VideoResizeMode};
+
+use crate::shared::WebVideoShared;
+
+static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
+
+const FIT_INLINE_CSS: [&str; 3] = [
+    "object-fit:contain;",
+    "object-fit:cover;",
+    "object-fit:fill;",
+];
+
+const _: () = {
+    assert!(VideoResizeMode::Contain as usize == 0);
+    assert!(VideoResizeMode::Cover as usize == 1);
+    assert!(VideoResizeMode::Fill as usize == 2);
+};
+
+#[inline]
+const fn video_fit_inline_css(fit: VideoResizeMode) -> &'static str {
+    FIT_INLINE_CSS[fit as usize]
+}
+
+/// `WebTableSystem` plugin for [`VideoPlayer`] (`nve.video_player`, 0 commands, 0 table events).
+///
+/// Shares a per-surface [`WebVideoShared`] registry with [`crate::WebVideo`]:
+/// - `write_ssr_attrs` emits `playsinline`, `controls`, validated `poster`, and validated `src`
+///   from `initial_src` strictly when `session_id == 0`.
+/// - `commit_node` updates `controls`, validated `poster`, and `object-fit` inline CSS, and NEVER
+///   writes `src` (preserving zero-reload SSR hydration).
+/// - `sync_connected` binds the `<video>` element to `session_id`, adopting matching SSR `src`
+///   without reloading and synthesizing `ready` if `readyState >= 1`.
+#[derive(Clone)]
+pub struct VideoWebSystem {
+    system_id: u64,
+    shared: Arc<WebVideoShared>,
+}
+
+impl Default for VideoWebSystem {
+    fn default() -> Self {
+        Self::new(Arc::new(WebVideoShared::new()))
+    }
+}
+
+impl VideoWebSystem {
+    /// Creates a [`VideoWebSystem`] wired to the per-surface [`WebVideoShared`] registry.
+    #[must_use]
+    pub fn new(shared: Arc<WebVideoShared>) -> Self {
+        let system_id = loop {
+            let id = NEXT_SYSTEM_ID.fetch_add(1, Ordering::Relaxed);
+            if id != 0 {
+                break id;
+            }
+        };
+        Self { system_id, shared }
+    }
+
+    #[must_use]
+    #[inline]
+    pub fn shared(&self) -> &Arc<WebVideoShared> {
+        &self.shared
+    }
+}
+
+impl Drop for VideoWebSystem {
+    fn drop(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wasm_impl::detach_system(self.system_id, &self.shared);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (self.system_id, &self.shared);
+    }
+}
+
+impl WebTableSystem for VideoWebSystem {
+    fn slot(&self) -> TableSlot {
+        VideoPlayer::slot()
+    }
+
+    fn priority(&self) -> u8 {
+        110
+    }
+
+    fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
+        Some("video")
+    }
+
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+        let Some(row) = store.try_row::<VideoPlayer>(node) else {
+            return;
+        };
+        out.push_str(" playsinline");
+        if row.controls() {
+            out.push_str(" controls");
+        }
+        if let Ok(poster) = validate_media_uri(row.poster_uri(), MediaUriSchemePolicy::Web) {
+            write_attr("poster", poster, out);
+        }
+        if row.session_id() == 0
+            && let Ok(src) = validate_media_uri(row.initial_src(), MediaUriSchemePolicy::Web)
+        {
+            write_attr("src", src, out);
+        }
+    }
+
+    fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+        let Some(row) = store.try_row::<VideoPlayer>(node) else {
+            return;
+        };
+        out.push_str(video_fit_inline_css(row.fit()));
+    }
+
+    fn commit_node(
+        &self,
+        ctx: &mut WebSystemCommitCtx<'_>,
+        store: &NodeStore,
+        node: NodeId,
+        _dirty_words: u32,
+    ) {
+        let Some(row) = store.try_row::<VideoPlayer>(node) else {
+            return;
+        };
+        // NEVER write `src` in `commit_node` so SSR-hydrated `<video src="...">` never reloads!
+        ctx.set_attr(node, "playsinline", "");
+        if row.controls() {
+            ctx.set_attr(node, "controls", "");
+        } else {
+            ctx.remove_attr(node, "controls");
+        }
+        if let Ok(poster) = validate_media_uri(row.poster_uri(), MediaUriSchemePolicy::Web) {
+            ctx.set_attr(node, "poster", poster);
+        } else {
+            ctx.remove_attr(node, "poster");
+        }
+        ctx.set_inline_css(node, video_fit_inline_css(row.fit()).to_owned());
+        ctx.request_connected_sync(node);
+    }
+
+    fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, node: NodeId) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wasm_impl::detach_node(self.system_id, node.raw(), &self.shared);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = (self.system_id, node);
+    }
+
+    fn reset(&self) {
+        #[cfg(target_arch = "wasm32")]
+        crate::wasm_impl::detach_system(self.system_id, &self.shared);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_retagged_element(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        if let Some(row) = store.try_row::<VideoPlayer>(node) {
+            crate::wasm_impl::sync_connected_element(
+                self.system_id,
+                node.raw(),
+                el,
+                row.session_id(),
+                &self.shared,
+            );
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn sync_connected(&self, store: &NodeStore, node: NodeId, el: &web_sys::Element) {
+        if let Some(row) = store.try_row::<VideoPlayer>(node) {
+            crate::wasm_impl::sync_connected_element(
+                self.system_id,
+                node.raw(),
+                el,
+                row.session_id(),
+                &self.shared,
+            );
+        }
+    }
+}

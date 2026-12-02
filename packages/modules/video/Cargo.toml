@@ -3,11 +3,18 @@ name = "nve-video"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Standalone opt-in NVE cross-platform video player module: Direct-FFI control plane (0x001C), slim SSR-bootstrap VideoPlayer table, URI validation policy, and MemoryVideo backend"
 
 [dependencies]
 nve-abi = { workspace = true }
-nve-codec = { workspace = true }
+nve-host-services = { workspace = true }
 nve-store = { workspace = true }
+
+[build-dependencies]
+nve-codegen = { workspace = true }
+
+[dev-dependencies]
+nve-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -18,3 +25,7 @@ harness = false
 
 [lints]
 workspace = true
+
+# `nve codegen abi` writes the Swift bindings of `spec/*.nve.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nve]
+swift_target = "NveVideoApple"

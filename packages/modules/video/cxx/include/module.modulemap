@@ -1,0 +1,5 @@
+module VideoHybridAbi [system] {
+  header "nve/video/VideoHybridAbi.generated.h"
+  header "nve/video/VideoHybridWire.generated.h"
+  export *
+}

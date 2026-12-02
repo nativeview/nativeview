@@ -80,6 +80,10 @@ class ConsumersOfTest(unittest.TestCase):
                          ["macos-shell", "ios-sim", "swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_core.m"),
                          ["macos-shell", "ios-sim", "swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/video/apple/NveVideoApple.mm"),
+                         ["macos-shell", "ios-sim"])
+        self.assertEqual(self.consumers("packages/modules/video/apple/Sources/NveVideoApple/AppleVideoHost.swift"),
+                         ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/blur/Package.swift"), ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/webview/Package.swift"), ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/video/Package.swift"), ["swiftui-kit"])

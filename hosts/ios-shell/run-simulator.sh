@@ -227,6 +227,7 @@ if [[ "$ENABLE_NATIVE_VIEWS" -eq 1 ]]; then
     "$REPO_ROOT"/packages/modules/blur/apple/*.h
     "$REPO_ROOT"/packages/modules/blur/apple/Sources/NveBlurAppleCore/include/*.h
     "$REPO_ROOT"/packages/modules/video/cxx/include/nve/video/*.h
+    "$REPO_ROOT"/packages/modules/video/cxx/include/nve/video/*.hpp
     "$REPO_ROOT"/packages/modules/video/apple/*.h
     "$REPO_ROOT"/packages/modules/video/apple/Sources/NveVideoAppleCore/include/*.h
     "$REPO_ROOT"/packages/modules/webview/cxx/include/nve/webview/*.h
@@ -239,6 +240,8 @@ if [[ "$ENABLE_NATIVE_VIEWS" -eq 1 ]]; then
     "$REPO_ROOT/packages/modules/blur/apple/Sources/NveBlurAppleCore/nve_blur_apple_core.m"
     "$REPO_ROOT/packages/modules/blur/apple/NveAppleBlurSurfaceView.mm"
     "$REPO_ROOT/packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_core.m"
+    "$REPO_ROOT/packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_session.m"
+    "$REPO_ROOT/packages/modules/video/apple/NveVideoApple.mm"
     "$REPO_ROOT/packages/modules/video/apple/NveAppleVideoPlayerView.mm"
     "$REPO_ROOT/packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_core.m"
     "$REPO_ROOT/packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_ops.m"

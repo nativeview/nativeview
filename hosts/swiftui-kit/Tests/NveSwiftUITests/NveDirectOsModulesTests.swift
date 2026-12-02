@@ -14,10 +14,12 @@ import NveHost
 import NveLinkingApple
 import NveSecureStoreApple
 import NveSystemEnvApple
+import NveVideoApple
 import NveWebViewApple
 @testable import NveSwiftUI
 import SecureStoreHybridAbi
 import SystemEnvHybridAbi
+import VideoHybridAbi
 import WebviewHybridAbi
 import XCTest
 
@@ -235,6 +237,31 @@ final class NveDirectOsModulesTests: XCTestCase {
         #else
         XCTAssertFalse(wvCaps.supported)
         #endif
+
+        // 8. Video (real AVFoundation Direct-FFI session registry, surface-scoped)
+        let video = AppleVideoHost(isolated: true)
+        let videoSurface = NveSurfaceToken(surface_id: 9, reload_gen: 1)
+        let videoCaps = try video.capabilities(surface: videoSurface)
+        #if !os(watchOS)
+        XCTAssertTrue(videoCaps.supported)
+        let vidSid = try video.createSession(
+            surface: videoSurface,
+            config: VideoPlayerConfig(
+                sourceUri: "https://example.com/swift.mp4",
+                autoplay: false,
+                muted: true,
+                looping: false,
+                allowBackgroundAudio: false,
+                volume: 0.8,
+                playbackRate: 1.0,
+                progressIntervalMs: 0
+            )
+        )
+        try video.seekMs(surface: videoSurface, sessionId: vidSid, positionMs: 3_000)
+        XCTAssertEqual(try video.playbackState(surface: videoSurface, sessionId: vidSid).positionMs, 3_000)
+        video.onSurfaceTeardown(surface: videoSurface)
+        XCTAssertThrowsError(try video.playbackState(surface: videoSurface, sessionId: vidSid))
+        #endif
     }
 
     /// `NveDirectOsModules.handleIncomingUrl` (SwiftUI `.onOpenURL`) feeds the one Linking queue;
@@ -364,6 +391,11 @@ final class NveDirectOsModulesTests: XCTestCase {
         XCTAssertEqual(camCaps.supports_photo, camCaps.has_camera)
         XCTAssertEqual(camCaps.supports_video_recording, camCaps.has_camera)
         XCTAssertEqual(camCaps.max_concurrent_sessions >= 1, camCaps.has_camera)
+        XCTAssertNotNil(session.getHostOps(
+            interfaceId: VideoDirectConstants.serviceId,
+            schemaHash: VideoDirectConstants.schemaHash,
+            expectedSize: MemoryLayout<NveModVideoHostOps>.stride
+        ))
 
         // Emit retained theme & deep-link push events directly into `libnve_runtime` v8 DirectEventHub.
         XCTAssertGreaterThanOrEqual(modules.notifyThemeChanged(), 0)

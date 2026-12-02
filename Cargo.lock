@@ -4378,8 +4378,10 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi",
- "nve-codec",
+ "nve-codegen",
+ "nve-host-services",
  "nve-store",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -4390,7 +4392,6 @@ dependencies = [
  "nve-abi",
  "nve-backend-skia",
  "nve-engine",
- "nve-hash",
  "nve-resources",
  "nve-store",
  "nve-tables",
@@ -4403,9 +4404,16 @@ name = "nve-video-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "js-sys",
+ "nve-abi",
  "nve-backend-web",
+ "nve-engine",
+ "nve-host-services",
  "nve-store",
+ "nve-test-support",
  "nve-video",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -4501,6 +4509,8 @@ dependencies = [
  "nve-tv",
  "nve-tv-web",
  "nve-ui",
+ "nve-video",
+ "nve-video-web",
  "nve-web-html",
  "nve-web-html-web",
  "nve-webview",
