@@ -1,6 +1,6 @@
 # Project-Wide OS Unification Plan (`native-view-engine`)
 
-> **Status:** Approved (2026-12-01) — Scope: **entire project** (all 7 Direct-FFI OS modules + `dart:ffi` native OS-ops binding in `hosts/flutter-plugin` + `hosts/apple-common` ↔ `hosts/swiftui-kit` core deduplication + CMake/scaffold/arch-invariant guards).
+> **Status:** **Complete (Phases 0–6 landed, 2026-12-02)** — Scope: **entire project** (all 7 Direct-FFI OS modules + `dart:ffi` native OS-ops binding in `hosts/flutter-plugin` + `hosts/apple-common` ↔ `hosts/swiftui-kit` core deduplication + OS-first CMake routing, `nve new module` scaffold, and `[INV:os-module-single-source]` mechanical guard).
 
 ---
 
@@ -63,31 +63,25 @@ Every OS-level capability has **one canonical implementation per OS**, exposed t
 
 Each phase lands directly onto `main` after full verification before starting the next:
 
-1. **Phase 0 — Layout + `clipboard` Pilot**:
+1. **Phase 0 — Layout + `clipboard` Pilot** (`499f6d2e0`, **Landed**):
    - Canonical Apple `.m` core + Windows `.c` core shared across Cargo, CMake, and SwiftPM; OS-first GTK/Qt routing; Linux Wayland/X11 for `skia-shell`; Android `hasText()` privacy fix; `write_text_async` + Web `cut` listener.
-2. **Phase 1 — Pure OS Quick Wins (`haptics` + `secure-store`) + Flutter `dart:ffi` Native OS Bundle Foundation**:
-   - Collapse 4× Apple Keychain, 2× Win32 CredMan, 4× Apple Haptics; promote `gtk/NveSecureStoreGtk.cpp` → `linux/` (giving `skia-shell` Linux real Secret Service); delete `gtk/` & `qt/` leaves for `haptics` and `secure-store`.
-   - Introduce the optional `libnve_os_modules` C-ABI target (built from `packages/modules/*/CMakeLists.txt`, strictly outside `packages/core/*`) and wire `hosts/flutter-plugin`'s `NveDirectOsModules` via `dart:ffi` for `clipboard`, `haptics`, and `secure-store` (with automatic pure-Dart fallback when unloaded).
-3. **Phase 2 — `linking` + `system-env` + `dart:ffi` wiring**:
-   - Collapse 4× Apple / 2–3× Win32 / 3× Linux outgoing linking; unify Swift onto shared `IncomingUrls`; add macOS inbound URL hook for `skia-shell`.
-   - Collapse 3× Apple / 2× Win32 `system-env`; move Linux `org.freedesktop.portal.Settings` out of `gtk/` → `linux/`.
-   - Expose both through `libnve_os_modules` for Flutter `dart:ffi`.
-4. **Phase 3 — `filesystem` + `dart:ffi` wiring**:
-   - Collapse Apple & Win32 `filesystem` cores → **`skia-shell` gets real native macOS & Windows file pickers**.
-   - Add `linux/` XDG paths + `org.freedesktop.portal.FileChooser`; expose through `libnve_os_modules` for Flutter `dart:ffi`.
-5. **Phase 4 — `desktop-menu` + Delete `host-services/{apple_objc.rs, win32_str.rs}`**:
-   - Collapse 3× Apple AppKit (`2,933 → ~800 LOC`) and 2× Win32 (`2,756 → ~900 LOC`); promote pure-GIO SNI tray to `linux/` (giving `skia-shell` Linux SNI tray).
-   - Delete `packages/core/host-services/src/apple_objc.rs` and `win32_str.rs` completely (zero raw `objc_msgSend` transmutes left in workspace).
-6. **Phase 5 — `hosts/apple-common` ↔ `hosts/swiftui-kit` Core Deduplication**:
-   - Extract shared `extern "C"` Apple package (compiled by both SwiftPM and CMake):
-     - **5A**: `NveAppleImageCore` (ImageCache + ImageDecoder + LRU).
-     - **5B**: `NveAppleTextCore` + `NveAppleTextInputHintsCore`.
-     - **5C**: `NveAppleCgDrawCore` (`DrawList` + `SvgPicture` over `CGContextRef`) + SwiftUI wrappers over `packages/modules/{blur,webview,video,camera}/apple/`.
-7. **Phase 6 — OS-First CMake Routing, Scaffolding & Mechanical Invariants**:
-   - Refactor `cxx/cmake/NveOsModules.cmake` + `NveModuleCxx.cmake` to route by **OS first** (`APPLE`/`WIN32`/`LINUX`), reserving `gtk`/`qt` targets strictly for Linux display-coupled leaves.
-   - Update `packages/tools/scaffold` (`nve new module --spec direct`) templates to generate OS-first cores.
-   - Add `[INV:os-module-single-source]` in `packages/tools/arch-invariants` banning:
-     - `gtk/` or `qt/` leaves in Pure-OS modules (`secure-store`, `haptics`),
-     - `#if defined(__APPLE__)` / `#if defined(_WIN32)` OS-API implementations inside `gtk/` or `qt/` leaves,
-     - raw `objc_msgSend` or duplicate Win32 `#[link(name = "user32" | "advapi32" | "shell32")]` in `packages/modules/*/src/`.
-   - Full verification matrix: macOS, Linux CI, Windows MSVC (`samuel-pc`), iOS Sim, Android/Compose, Flutter, Web.
+2. **Phase 1 — Pure OS Quick Wins (`haptics` + `secure-store`) + Flutter `dart:ffi` Native OS Bundle Foundation** (`feb4c1ec7`, **Landed**):
+   - Collapsed 4× Apple Keychain, 2× Win32 CredMan, 4× Apple Haptics; promoted `gtk/NveSecureStoreGtk.cpp` → `linux/` (giving `skia-shell` Linux real Secret Service); deleted `gtk/` & `qt/` leaves for `haptics` and `secure-store`.
+   - Introduced optional `libnve_os_modules` C-ABI target (built from `packages/modules/*/CMakeLists.txt`, strictly outside `packages/core/*`) and wired `hosts/flutter-plugin`'s `NveDirectOsModules` via `dart:ffi` for `clipboard`, `haptics`, and `secure-store` (with automatic pure-Dart fallback when unloaded).
+3. **Phase 2 — `linking` + `system-env` + `dart:ffi` wiring** (`6303c655d`, **Landed**):
+   - Collapsed 4× Apple / 2–3× Win32 / 3× Linux outgoing linking; unified Swift onto shared `IncomingUrls`; added macOS inbound URL hook for `skia-shell`.
+   - Collapsed 3× Apple / 2× Win32 `system-env`; moved Linux `org.freedesktop.portal.Settings` out of `gtk/` → `linux/`.
+   - Exposed both through `libnve_os_modules` for Flutter `dart:ffi`.
+4. **Phase 3 — `filesystem` + `dart:ffi` wiring** (`d327626cd`, **Landed**):
+   - Collapsed Apple & Win32 `filesystem` cores → **`skia-shell` gets real native macOS & Windows file pickers**.
+   - Added `linux/` XDG paths + `org.freedesktop.portal.FileChooser`; exposed through `libnve_os_modules` for Flutter `dart:ffi`.
+5. **Phase 4 — `desktop-menu` + Delete `host-services/{apple_objc.rs, win32_str.rs}`** (`cf8073a2f`, **Landed**):
+   - Collapsed 3× Apple AppKit and 2× Win32; promoted pure-GIO SNI tray to `linux/` (giving `skia-shell` Linux SNI tray).
+   - Deleted `packages/core/host-services/src/apple_objc.rs` and `win32_str.rs` completely (zero raw `objc_msgSend` transmutes left in workspace) and namespaced Apple core ObjC `@interface` classes under `*_RUST_BUILD`.
+6. **Phase 5 — `hosts/apple-common` ↔ `hosts/swiftui-kit` Core Deduplication** (**Landed**):
+   - **5A** (`b70076c77`): Extracted `NveAppleCore` (`hosts/apple-common/Package.swift`) with `NveAppleImageCore`, `NveAppleTextCore`, and `NveAppleTextInputHintsCore`.
+   - **5B** (`72a10c84f`): Added `NveAppleCgDrawCore` (`DrawList` + `SvgPicture` over `CGContextRef`) and canonical pure-ObjC `Nve{Blur,WebView,Video}AppleCore` native views shared by `apple-common` and `swiftui-kit`.
+7. **Phase 6 — OS-First CMake Routing, Scaffolding & Mechanical Invariants** (**Landed**):
+   - Refactored `cxx/cmake/NveOsModules.cmake` (`nve_resolve_os_module_leaf_suffix`) to route declaratively by **OS first** (`APPLE`/`WIN32`/`LINUX`), removed all 5 dead Qt platform-duplication args (`QT_MAC_SOURCES`, `QT_MAC_FRAMEWORKS`, `QT_WIN_LIBS`, `QT_LINUX_GIO_DEFINE`, `QT_LINUX_GIO_SOURCES`) from `cxx/cmake/NveModuleCxx.cmake`, and wired `cxx/os-modules` (`libnve_os_modules` + `nve_os_modules_c_api_test`) as a first-class `os-modules` suite in `scripts/check-suites.sh`, `scripts/check-all.sh`, `scripts/land-check.sh`, and `scripts/tests/test_land_check.py`.
+   - Updated `packages/tools/scaffold` (`nve new module <cap> --spec direct`) to emit OS-first module roots (`CMakeLists.txt` calling `nve_define_os_module`, ARC ObjC `apple/Sources/Nve<Pascal>AppleCore/` with `NVE_<UPPER>_APPLE_RUST_BUILD` namespacing, C11 `windows/` + `linux/` cores compiled by CMake + Cargo `build.rs`, zero `gtk/`/`qt/` boilerplate).
+   - Added permanent mechanical guard [INV:os-module-single-source] in `packages/tools/arch-invariants/src/os_unification_guard.rs` (registered in `REPO_GUARDS` and verified by `os_unification_invariants`, `module_scaffold_roundtrip`, and `spec_registry_tests`).

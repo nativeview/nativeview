@@ -55,18 +55,38 @@ fn file_sets_follow_the_leaves_and_spec() {
     let direct = plan("probe-cap", &Leaf::ALL, true).expect("plan");
     let files = rels(&direct);
     for f in [
+        "packages/modules/probe-cap/CMakeLists.txt",
         "packages/modules/probe-cap/spec/probe_cap.nve.rs",
         "packages/modules/probe-cap/build.rs",
         "packages/modules/probe-cap/Package.swift",
         "packages/modules/probe-cap/cxx/include/module.modulemap",
+        "packages/modules/probe-cap/apple/Sources/NveProbeCapAppleCore/include/nve_probe_cap_apple_core.h",
+        "packages/modules/probe-cap/apple/Sources/NveProbeCapAppleCore/nve_probe_cap_apple_core.m",
+        "packages/modules/probe-cap/apple/NveProbeCapApple.h",
+        "packages/modules/probe-cap/apple/NveProbeCapApple.mm",
+        "packages/modules/probe-cap/windows/nve_probe_cap_win_core.h",
+        "packages/modules/probe-cap/windows/nve_probe_cap_win_core.c",
+        "packages/modules/probe-cap/windows/NveProbeCapWin.hpp",
+        "packages/modules/probe-cap/windows/NveProbeCapWin.cpp",
+        "packages/modules/probe-cap/linux/nve_probe_cap_linux_core.h",
+        "packages/modules/probe-cap/linux/nve_probe_cap_linux_core.c",
+        "packages/modules/probe-cap/linux/NveProbeCapLinux.hpp",
+        "packages/modules/probe-cap/linux/NveProbeCapLinux.cpp",
         "packages/modules/probe-cap/android/src/main/kotlin/dev/nve/probecap/AndroidProbeCapHost.kt",
         "packages/modules/probe-cap/dart/lib/src/dart_probe_cap_host.dart",
     ] {
         assert!(files.contains(&f), "missing {f}");
     }
+    assert!(!files.iter().any(|f| f.ends_with("/cxx/CMakeLists.txt") || f.contains("/gtk/") || f.contains("/qt/")),
+        "OS-first scaffold must emit root CMakeLists.txt and zero gtk/qt boilerplate: {files:?}");
     assert_eq!(files.iter().filter(|f| f.ends_with("module.modulemap")).count(), 2, "one shared cxx module map + the apple extern map");
+    let cmake = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/CMakeLists.txt").expect("cmake").content;
+    assert!(cmake.contains("nve_define_os_module(") && cmake.contains("APPLE_PRIVATE_INCLUDES apple/Sources/NveProbeCapAppleCore/include"));
+    let pkg = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/Package.swift").expect("pkg").content;
+    assert!(pkg.contains("NveProbeCapAppleCore") && !pkg.contains("unsafeFlags"));
     let manifest = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/Cargo.toml").expect("manifest").content;
     assert!(manifest.contains("[package.metadata.nve]\nswift_target = \"NveProbeCapApple\""));
+    assert!(manifest.contains("cc = { workspace = true }"));
 
     let spec_only = plan("probe-cap", &[], true).expect("plan");
     assert_eq!(spec_only.crate_names(), ["nve-probe-cap"]);

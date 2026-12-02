@@ -1,0 +1,23 @@
+/* Canonical Linux C11 core for `{{cap}}` (zero GTK or Qt UI toolkit dependency).
+ * Compiled identically by CMake (`nve_{{snake}}_linux`) and Cargo (`nve-{{cap}}` `build.rs`). */
+#ifndef NVE_{{upper}}_LINUX_CORE_H
+#define NVE_{{upper}}_LINUX_CORE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifdef NVE_{{upper}}_LINUX_RUST_BUILD
+#define nve_{{snake}}_linux_is_supported nve_{{snake}}_linux_rs_is_supported
+#endif
+
+/* Returns 1 when `{{cap}}` is supported on this Linux host, else 0. */
+uint8_t nve_{{snake}}_linux_is_supported(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* NVE_{{upper}}_LINUX_CORE_H */

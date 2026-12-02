@@ -380,6 +380,17 @@ suite_native_modules() {
   done
 }
 
+# Shared OS-module C-ABI bundle (`libnve_os_modules` + `nve_os_modules_c_api_test`) used by
+# Flutter `dart:ffi` and non-C++ hosts.
+build_os_modules() {
+  cmake_build_host cxx/os-modules os-modules -DCMAKE_BUILD_TYPE=Debug -DNVE_HOST_CXX_BUILD_TESTS=OFF
+}
+
+suite_os_modules() {
+  build_os_modules
+  ctest --test-dir "$BUILD_ROOT/os-modules" --output-on-failure
+}
+
 # Configures and builds the CMake project `$REPO_ROOT/$1` in `$BUILD_ROOT/$2`; further args go to the
 # configure step. Shared by the test suites here and the build-only consumer checks of
 # `scripts/land-check.sh`. Steps chain with `&&`: errexit is off when a caller is a condition.

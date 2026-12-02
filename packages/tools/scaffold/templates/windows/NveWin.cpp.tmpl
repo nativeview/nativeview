@@ -1,0 +1,11 @@
+#include "Nve{{pascal}}Win.hpp"
+
+#include "nve_{{snake}}_win_core.h"
+
+namespace nve::{{snake}}_win {
+
+bool Win{{pascal}}Host::isSupported(NveSurfaceToken /*surface*/) {
+  return nve_{{snake}}_win_is_supported() != 0u;
+}
+
+}  // namespace nve::{{snake}}_win

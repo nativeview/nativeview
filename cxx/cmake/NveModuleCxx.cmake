@@ -68,8 +68,8 @@ function(nve_define_os_module)
   cmake_parse_arguments(
     ARG
     ""
-    "NAME;LINUX_GIO_DEFINE;QT_LINUX_GIO_DEFINE"
-    "WIN_SOURCES;WIN_LIBS;LINUX_SOURCES;GTK_SOURCES;QT_SOURCES;QT_MAC_SOURCES;QT_MAC_FRAMEWORKS;QT_WIN_LIBS;QT_LINUX_GIO_SOURCES;APPLE_SOURCES;APPLE_PRIVATE_INCLUDES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS"
+    "NAME;LINUX_GIO_DEFINE"
+    "WIN_SOURCES;WIN_LIBS;LINUX_SOURCES;GTK_SOURCES;QT_SOURCES;APPLE_SOURCES;APPLE_PRIVATE_INCLUDES;APPLE_FRAMEWORKS;APPLE_FRAMEWORKS_IOS;APPLE_FRAMEWORKS_MACOS"
     ${ARGN}
   )
   if(ARG_UNPARSED_ARGUMENTS)
@@ -152,7 +152,7 @@ function(nve_define_os_module)
     target_link_libraries(${_t} PUBLIC ${_abi} PkgConfig::GTK4)
   endif()
 
-  # Qt 6 Widgets leaf (`qt/`).
+  # Qt 6 Widgets leaf (`qt/`, Linux display-server / window-attached exceptions only).
   if(ARG_QT_SOURCES AND TARGET Qt6::Widgets AND NOT TARGET nve_${ARG_NAME}_qt)
     set(_t "nve_${ARG_NAME}_qt")
     add_library(${_t} STATIC EXCLUDE_FROM_ALL ${ARG_QT_SOURCES})
@@ -165,39 +165,6 @@ function(nve_define_os_module)
     target_compile_definitions(${_t} PRIVATE QT_NO_KEYWORDS)
     target_compile_options(${_t} PRIVATE ${_warnings})
     target_link_libraries(${_t} PUBLIC ${_abi} Qt6::Widgets)
-    if(APPLE)
-      if(ARG_QT_MAC_SOURCES)
-        get_property(_qt_enabled_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
-        if(NOT "OBJCXX" IN_LIST _qt_enabled_langs)
-          message(FATAL_ERROR "nve_define_os_module(${ARG_NAME}): QT_MAC_SOURCES requires enable_language(OBJCXX) on Apple")
-        endif()
-        set_target_properties(${_t} PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
-        target_sources(${_t} PRIVATE ${ARG_QT_MAC_SOURCES})
-        set_source_files_properties(${ARG_QT_MAC_SOURCES} PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-        _nve_link_frameworks(${_t} PRIVATE AppKit)
-      endif()
-      if(ARG_QT_MAC_FRAMEWORKS)
-        _nve_link_frameworks(${_t} PRIVATE ${ARG_QT_MAC_FRAMEWORKS})
-      endif()
-    elseif(WIN32)
-      if(ARG_QT_WIN_LIBS)
-        target_compile_definitions(${_t} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-        target_link_libraries(${_t} PRIVATE ${ARG_QT_WIN_LIBS})
-      endif()
-    elseif(ARG_QT_LINUX_GIO_DEFINE)
-      find_package(PkgConfig QUIET)
-      if(PkgConfig_FOUND)
-        set(_gio_prefix "_NVE_QT_${ARG_NAME}_GIO")
-        pkg_check_modules(${_gio_prefix} QUIET IMPORTED_TARGET gio-2.0)
-        if(TARGET PkgConfig::${_gio_prefix})
-          if(ARG_QT_LINUX_GIO_SOURCES)
-            target_sources(${_t} PRIVATE ${ARG_QT_LINUX_GIO_SOURCES})
-          endif()
-          target_compile_definitions(${_t} PRIVATE ${ARG_QT_LINUX_GIO_DEFINE}=1)
-          target_link_libraries(${_t} PRIVATE PkgConfig::${_gio_prefix})
-        endif()
-      endif()
-    endif()
   endif()
 
   # Apple ObjC/ObjC++ leaf (`apple/`).

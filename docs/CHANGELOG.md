@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## OS Unification Phase 6 (Final): Declarative OS-First CMake Routing, OS-First Module Scaffold & `[INV:os-module-single-source]` Guard
+
+- **Declarative OS-First CMake Routing & `os-modules` Suite (`cxx/cmake/NveOsModules.cmake`, `cxx/cmake/NveModuleCxx.cmake`, `scripts/`)**:
+  - Refactored `cxx/cmake/NveOsModules.cmake` around `nve_resolve_os_module_leaf_suffix(...)`, explicitly separating Pure-OS modules (`secure_store`, `linking` → `apple`/`win`/`linux`), Apple-native + header-only fallback (`haptics` → `apple`/`cxx`), Linux display-server exceptions (`clipboard`, `filesystem`, `system_env` → OS-first on Apple/Windows, `gtk`/`qt` on Linux), and window-attached menu bars (`desktop_menu`).
+  - Removed all 5 unused Qt platform-duplication arguments (`QT_MAC_SOURCES`, `QT_MAC_FRAMEWORKS`, `QT_WIN_LIBS`, `QT_LINUX_GIO_DEFINE`, `QT_LINUX_GIO_SOURCES`) and their dead platform branches from `cxx/cmake/NveModuleCxx.cmake`.
+  - Replaced raw `#ifdef __APPLE__` / `#ifndef __APPLE__` in `packages/modules/desktop-menu/qt/NveDesktopMenuQt.cpp` with Qt's own `Q_OS_MACOS` macro.
+  - Wired `cxx/os-modules` (`libnve_os_modules` + `nve_os_modules_c_api_test`) as a dedicated `os-modules` suite in `scripts/check-suites.sh`, `scripts/check-all.sh`, `scripts/land-check.sh` (`consumers-of` for `cxx/os-modules/*` and the 6 bundled OS modules), and `scripts/tests/test_land_check.py`.
+- **OS-First Direct-FFI Module Scaffold (`packages/tools/scaffold`)**:
+  - Updated `nve new module <cap> --spec direct` templates to emit root `CMakeLists.txt` (`nve_define_os_module`, deleting legacy `cxx/CMakeLists.txt.tmpl`), canonical ARC Objective-C `apple/Sources/Nve<Pascal>AppleCore/{include/nve_<snake>_apple_core.h,nve_<snake>_apple_core.m}` with `NVE_<UPPER>_APPLE_RUST_BUILD` namespacing (wired into SwiftPM `Package.swift` with zero `.unsafeFlags`, `apple/Nve<Pascal>Apple.{h,mm}`, and Cargo `build.rs` via `cc`), plus canonical C11 `windows/nve_<snake>_win_core.{h,c}` + `windows/Nve<Pascal>Win.{hpp,cpp}` and `linux/nve_<snake>_linux_core.{h,c}` + `linux/Nve<Pascal>Linux.{hpp,cpp}` with zero `gtk/`/`qt/` boilerplate.
+  - Verified `[INV:module-scaffold-roundtrip]` passes every repository guard including the new `[INV:os-module-single-source]` guard and end-to-end probe `clippy`/`test`/`codegen abi --check`.
+- **Permanent Mechanical Invariant `[INV:os-module-single-source]` (`packages/tools/arch-invariants`)**:
+  - Added `packages/tools/arch-invariants/src/os_unification_guard.rs` (registered in `REPO_GUARDS` and tagged in `AGENTS.md` + `docs/design/os-unification.md`) with integration and synthetic positive/negative unit tests (`tests/os_unification_invariants.rs`) enforcing:
+    1. Zero `gtk/` or `qt/` leaves in Pure-OS modules (`secure-store`, `haptics`).
+    2. Zero `#if defined(__APPLE__)` / `#if defined(_WIN32)` branches or Apple/Win32 OS-API re-implementations inside `packages/modules/*/{gtk,qt}/`.
+    3. Zero raw `objc_msgSend` or duplicate Win32 `#[link(name = "user32" | "advapi32" | "shell32" | "ole32" | "dwmapi" | "shlwapi")]` FFI inside `packages/modules/*/src/`.
+    4. `*_RUST_BUILD`-guarded ObjC `@interface` class namespacing in every Cargo-compiled `packages/modules/*/apple/Sources/*Core/*.m`.
+- **Plan Completion**: Marked `docs/design/os-unification.md` **Complete (Phases 0–6 landed)** with commit SHAs `499f6d2e0` through Phase 6.
+
 ## OS Unification Phase 5B: Shared `NveAppleCgDrawCore` & Canonical Apple Native Views (`blur`, `webview`, `video`)
 
 - **Unified CoreGraphics `DrawList` & `SvgPicture` Rendering (`hosts/apple-common/Sources/NveAppleCore/nve_apple_cg_draw_core.{h,m}`)**:

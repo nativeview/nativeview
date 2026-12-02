@@ -2,19 +2,20 @@
 # (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`, `desktop-menu`)
 # for native hosts (`macos-shell`, `gtk-shell`, `qt-shell`, `windows-shell`).
 #
-# Boundary invariant ([INV:module-and-host-boundaries]):
+# Boundary & single-source invariants ([INV:module-and-host-boundaries], [INV:os-module-single-source]):
 #   - Included ONLY by host shells (`hosts/*`), NEVER by `packages/core/*`.
-#   - Every OS capability implementation lives in `packages/modules/<cap>/{apple,gtk,qt,windows}/`,
-#     declared via `packages/modules/<cap>/CMakeLists.txt` (`cxx/cmake/NveModuleCxx.cmake`).
-#   - Targets are named `nve::<snake>_{cxx,apple,gtk,qt,win}`.
+#   - Routing is OS-first (`APPLE -> _apple`, `WIN32 -> _win`, `LINUX -> _linux` for Pure-OS modules;
+#     header-only `_cxx` for `haptics` on non-Apple; toolkit `_{gtk,qt}` strictly for explicitly
+#     documented Linux display-server-coupled exceptions and GTK/Qt window-attached menu bars).
+#   - Targets are named `nve::<snake>_{cxx,apple,win,linux,gtk,qt}`.
 #
 # Usage (after `NveHostStack.cmake` and toolkit `find_package` / `pkg_check_modules`):
 #   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 #   nve_add_apple_os_modules()                     # defines nve::*_apple and NVE_APPLE_OS_MODULE_TARGETS
-#   nve_link_apple_os_modules(my_apple_host_lib)   # links nve::*_apple + applies nve_host_sanitize
-#   nve_link_gtk_os_modules(my_gtk_host_lib)       # links nve::*_gtk (Apple clipboard on macOS) + sanitize
-#   nve_link_qt_os_modules(my_qt_host_lib)         # links nve::*_qt (Apple/Win32 clipboard on macOS/Win) + sanitize
-#   nve_link_windows_os_modules(my_win_host_lib)   # links nve::*_win   + applies nve_host_sanitize
+#   nve_link_apple_os_modules(my_apple_host_lib)   # links OS-first Apple leaves + nve_host_sanitize
+#   nve_link_gtk_os_modules(my_gtk_host_lib)       # links OS-first leaves (Linux GTK4 exceptions) + sanitize
+#   nve_link_qt_os_modules(my_qt_host_lib)         # links OS-first leaves (Linux Qt6 exceptions) + sanitize
+#   nve_link_windows_os_modules(my_win_host_lib)   # links OS-first Win32 leaves + nve_host_sanitize
 
 include_guard(GLOBAL)
 
@@ -65,51 +66,64 @@ function(nve_add_apple_os_modules)
   )
 endfunction()
 
+# Declarative OS-first leaf resolver for a single OS capability module.
+#
+# Categories:
+#   1. Pure-OS (`secure_store`, `linking`): always `_apple` / `_win` / `_linux`.
+#   2. Apple-only native + header-only fallback (`haptics`): `_apple` on Apple, `_cxx` elsewhere.
+#   3. Linux display-server-coupled exceptions (`clipboard`, `filesystem`, `system_env`):
+#      `_apple` on Apple, `_win` on Windows, toolkit (`_gtk` / `_qt`) on Linux.
+#   4. Window-attached menu-bar toolkit exception (`desktop_menu`):
+#      `_gtk` / `_qt` when hosted inside GTK4 / Qt6 windows, else `_apple` / `_win` / `_linux`.
+function(nve_resolve_os_module_leaf_suffix out_var snake host_suffix)
+  # Effective target OS: explicit `win` hosts (including portable macOS/Linux builds of
+  # `hosts/windows-shell`) always target Windows leaves; otherwise route by host OS.
+  if(host_suffix STREQUAL "win" OR WIN32)
+    set(_target_os "win")
+  elseif(APPLE)
+    set(_target_os "apple")
+  else()
+    set(_target_os "linux")
+  endif()
+
+  set(_pure_os_modules secure_store linking)
+  set(_header_fallback_non_apple_modules haptics)
+  set(_linux_toolkit_exceptions clipboard filesystem system_env)
+  set(_window_toolkit_exceptions desktop_menu)
+
+  if(snake IN_LIST _pure_os_modules)
+    set(_resolved "${_target_os}")
+  elseif(snake IN_LIST _header_fallback_non_apple_modules)
+    if(_target_os STREQUAL "apple")
+      set(_resolved "apple")
+    else()
+      set(_resolved "cxx")
+    endif()
+  elseif(snake IN_LIST _linux_toolkit_exceptions)
+    if(_target_os STREQUAL "linux" AND (host_suffix STREQUAL "gtk" OR host_suffix STREQUAL "qt"))
+      set(_resolved "${host_suffix}")
+    else()
+      set(_resolved "${_target_os}")
+    endif()
+  elseif(snake IN_LIST _window_toolkit_exceptions)
+    if(host_suffix STREQUAL "gtk" OR host_suffix STREQUAL "qt")
+      set(_resolved "${host_suffix}")
+    else()
+      set(_resolved "${_target_os}")
+    endif()
+  else()
+    set(_resolved "${_target_os}")
+  endif()
+
+  set(${out_var} "${_resolved}" PARENT_SCOPE)
+endfunction()
+
 function(_nve_link_os_module_leaves target suffix)
   nve_add_os_module_specs()
   set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu)
   set(_leaf_targets)
   foreach(_snake IN LISTS _snakes)
-    set(_leaf_suffix "${suffix}")
-    # Prefer canonical per-OS leaves over toolkit wrappers:
-    # - clipboard: `apple` on macOS, `win` on Windows (Qt), toolkit leaf on Linux.
-    # - filesystem: `apple` on macOS/iOS, `win` on Windows / windows-shell, toolkit leaf on Linux.
-    # - haptics: `apple` on macOS/iOS, header-only `cxx` (`UnsupportedHapticsHost`) elsewhere.
-    # - secure_store & linking: `apple` on macOS/iOS, `win` on Windows / windows-shell, `linux` on Linux.
-    # - system_env: `apple` on macOS/iOS, `win` on Windows / windows-shell, toolkit+portal leaf on Linux.
-    if(_snake STREQUAL "clipboard")
-      if(APPLE AND (suffix STREQUAL "gtk" OR suffix STREQUAL "qt"))
-        set(_leaf_suffix "apple")
-      elseif(WIN32 AND suffix STREQUAL "qt")
-        set(_leaf_suffix "win")
-      endif()
-    elseif(_snake STREQUAL "filesystem")
-      if(suffix STREQUAL "win" OR (WIN32 AND suffix STREQUAL "qt"))
-        set(_leaf_suffix "win")
-      elseif(APPLE)
-        set(_leaf_suffix "apple")
-      endif()
-    elseif(_snake STREQUAL "haptics")
-      if(APPLE AND NOT suffix STREQUAL "win")
-        set(_leaf_suffix "apple")
-      else()
-        set(_leaf_suffix "cxx")
-      endif()
-    elseif(_snake STREQUAL "secure_store" OR _snake STREQUAL "linking")
-      if(suffix STREQUAL "win" OR (WIN32 AND suffix STREQUAL "qt"))
-        set(_leaf_suffix "win")
-      elseif(APPLE)
-        set(_leaf_suffix "apple")
-      else()
-        set(_leaf_suffix "linux")
-      endif()
-    elseif(_snake STREQUAL "system_env")
-      if(suffix STREQUAL "win" OR (WIN32 AND suffix STREQUAL "qt"))
-        set(_leaf_suffix "win")
-      elseif(APPLE)
-        set(_leaf_suffix "apple")
-      endif()
-    endif()
+    nve_resolve_os_module_leaf_suffix(_leaf_suffix "${_snake}" "${suffix}")
     set(_raw "nve_${_snake}_${_leaf_suffix}")
     set(_alias "nve::${_snake}_${_leaf_suffix}")
     if(NOT TARGET ${_alias})

@@ -15,5 +15,60 @@ fn main() -> Result<(), Box<dyn Error>> {
         return Err(format!("expected 1 generated Rust file, got {}", files.len()).into());
     };
     fs::write(PathBuf::from(env::var("OUT_DIR")?).join("{{snake}}_hybrid.generated.rs"), &file.content)?;
+{{#os_native}}
+
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    match target_os.as_str() {
+{{#apple}}
+        "macos" | "ios" => {
+            let core_m = PathBuf::from("apple/Sources/Nve{{pascal}}AppleCore/nve_{{snake}}_apple_core.m");
+            let core_h = PathBuf::from("apple/Sources/Nve{{pascal}}AppleCore/include/nve_{{snake}}_apple_core.h");
+            println!("cargo:rerun-if-changed={}", core_m.display());
+            println!("cargo:rerun-if-changed={}", core_h.display());
+            cc::Build::new()
+                .file(&core_m)
+                .include("apple/Sources/Nve{{pascal}}AppleCore/include")
+                .define("NVE_{{upper}}_APPLE_RUST_BUILD", "1")
+                .flag("-fobjc-arc")
+                .flag("-Wall")
+                .flag("-Wextra")
+                .flag("-Werror")
+                .compile("nve_{{snake}}_apple_core");
+            println!("cargo:rustc-link-lib=framework=Foundation");
+        }
+{{/apple}}
+{{#cxx}}
+        "windows" => {
+            let core_c = PathBuf::from("windows/nve_{{snake}}_win_core.c");
+            let core_h = PathBuf::from("windows/nve_{{snake}}_win_core.h");
+            println!("cargo:rerun-if-changed={}", core_c.display());
+            println!("cargo:rerun-if-changed={}", core_h.display());
+            let mut build = cc::Build::new();
+            build.file(&core_c).include("windows").define("NVE_{{upper}}_WIN_RUST_BUILD", "1");
+            if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+                build.flag("/W4").flag("/WX").flag("/utf-8");
+            } else {
+                build.flag("-Wall").flag("-Wextra").flag("-Werror");
+            }
+            build.compile("nve_{{snake}}_win_core");
+        }
+        "linux" => {
+            let core_c = PathBuf::from("linux/nve_{{snake}}_linux_core.c");
+            let core_h = PathBuf::from("linux/nve_{{snake}}_linux_core.h");
+            println!("cargo:rerun-if-changed={}", core_c.display());
+            println!("cargo:rerun-if-changed={}", core_h.display());
+            cc::Build::new()
+                .file(&core_c)
+                .include("linux")
+                .define("NVE_{{upper}}_LINUX_RUST_BUILD", "1")
+                .flag("-Wall")
+                .flag("-Wextra")
+                .flag("-Werror")
+                .compile("nve_{{snake}}_linux_core");
+        }
+{{/cxx}}
+        _ => {}
+    }
+{{/os_native}}
     Ok(())
 }

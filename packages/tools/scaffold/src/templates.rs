@@ -13,8 +13,9 @@ enum Part {
     DirectSpec,
     /// Once per Rust leaf (`web`, `skia`), rendered with that leaf's variables.
     RustLeaf,
-    /// The C module map of the generated C ABI header, shared by the `apple` and `cxx` leaves.
-    AbiModuleMap,
+    /// The C module map of the generated C ABI header and root `CMakeLists.txt`, shared by the
+    /// `apple` and `cxx` OS leaves.
+    OsNative,
     /// One host-language leaf.
     Host(Leaf),
 }
@@ -46,19 +47,31 @@ const TEMPLATES: &[Template] = templates! {
     Part::RustLeaf => "{{module}}/{{leaf}}/src/lib.rs": "rust-leaf/lib.rs.tmpl",
     Part::RustLeaf => "{{module}}/{{leaf}}/tests/{{snake}}_{{leaf}}_tests.rs": "rust-leaf/tests.rs.tmpl",
     Part::RustLeaf => "{{module}}/{{leaf}}/benches/{{snake}}_{{leaf}}_bench.rs": "rust-leaf/bench.rs.tmpl",
-    Part::AbiModuleMap => "{{module}}/cxx/include/module.modulemap": "cxx/module.modulemap.tmpl",
+    Part::OsNative => "{{module}}/CMakeLists.txt": "root/CMakeLists.txt.tmpl",
+    Part::OsNative => "{{module}}/cxx/include/module.modulemap": "cxx/module.modulemap.tmpl",
     Part::Host(Leaf::Apple) => "{{module}}/Package.swift": "apple/Package.swift.tmpl",
     Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/{{pascal}}HybridAbi/abi.c": "apple/abi.c.tmpl",
     Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/{{pascal}}HybridAbi/include/module.modulemap": "apple/module.modulemap.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/Nve{{pascal}}AppleCore/include/nve_{{snake}}_apple_core.h": "apple/apple_core.h.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/Nve{{pascal}}AppleCore/nve_{{snake}}_apple_core.m": "apple/apple_core.m.tmpl",
     Part::Host(Leaf::Apple) => "{{module}}/apple/Sources/Nve{{pascal}}Apple/Apple{{pascal}}Host.swift": "apple/Host.swift.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Nve{{pascal}}Apple.h": "apple/NveApple.h.tmpl",
+    Part::Host(Leaf::Apple) => "{{module}}/apple/Nve{{pascal}}Apple.mm": "apple/NveApple.mm.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/build.gradle.kts": "android/build.gradle.kts.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/settings.gradle.kts": "android/settings.gradle.kts.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/gradle.properties": "android/gradle.properties.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/consumer-rules.pro": "android/consumer-rules.pro.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/.gitignore": "android/gitignore.tmpl",
     Part::Host(Leaf::Android) => "{{module}}/android/src/main/kotlin/dev/nve/{{flat}}/Android{{pascal}}Host.kt": "android/Host.kt.tmpl",
-    Part::Host(Leaf::Cxx) => "{{module}}/cxx/CMakeLists.txt": "cxx/CMakeLists.txt.tmpl",
     Part::Host(Leaf::Cxx) => "{{module}}/cxx/include/nve/{{snake}}/unsupported_{{snake}}.hpp": "cxx/unsupported.hpp.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/windows/nve_{{snake}}_win_core.h": "windows/win_core.h.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/windows/nve_{{snake}}_win_core.c": "windows/win_core.c.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/windows/Nve{{pascal}}Win.hpp": "windows/NveWin.hpp.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/windows/Nve{{pascal}}Win.cpp": "windows/NveWin.cpp.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/linux/nve_{{snake}}_linux_core.h": "linux/linux_core.h.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/linux/nve_{{snake}}_linux_core.c": "linux/linux_core.c.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/linux/Nve{{pascal}}Linux.hpp": "linux/NveLinux.hpp.tmpl",
+    Part::Host(Leaf::Cxx) => "{{module}}/linux/Nve{{pascal}}Linux.cpp": "linux/NveLinux.cpp.tmpl",
     Part::Host(Leaf::Dart) => "{{module}}/dart/pubspec.yaml": "dart/pubspec.yaml.tmpl",
     Part::Host(Leaf::Dart) => "{{module}}/dart/analysis_options.yaml": "dart/analysis_options.yaml.tmpl",
     Part::Host(Leaf::Dart) => "{{module}}/dart/lib/nve_{{snake}}_dart.dart": "dart/library.dart.tmpl",
@@ -95,7 +108,16 @@ pub fn render_module(name: &CapName, req: &ModuleRequest, interface_id: Option<u
         ("iid", iid.as_str()),
         ("leaf_list", leaf_list.as_str()),
     ];
-    let base_flags = [("table", req.has_table()), ("direct", req.direct_spec), ("web", has(Leaf::Web)), ("skia", has(Leaf::Skia))];
+    let os_native = has(Leaf::Apple) || has(Leaf::Cxx);
+    let base_flags = [
+        ("table", req.has_table()),
+        ("direct", req.direct_spec),
+        ("web", has(Leaf::Web)),
+        ("skia", has(Leaf::Skia)),
+        ("apple", has(Leaf::Apple)),
+        ("cxx", has(Leaf::Cxx)),
+        ("os_native", os_native),
+    ];
 
     let mut files = Vec::new();
     for t in TEMPLATES {
@@ -103,7 +125,7 @@ pub fn render_module(name: &CapName, req: &ModuleRequest, interface_id: Option<u
             Part::Root => vec![None],
             Part::DirectSpec => if req.direct_spec { vec![None] } else { vec![] },
             Part::RustLeaf => req.leaves.iter().copied().filter(|l| l.is_rust()).map(Some).collect(),
-            Part::AbiModuleMap => if has(Leaf::Apple) || has(Leaf::Cxx) { vec![None] } else { vec![] },
+            Part::OsNative => if os_native { vec![None] } else { vec![] },
             Part::Host(leaf) => if has(leaf) { vec![None] } else { vec![] },
         };
         for leaf in instances {

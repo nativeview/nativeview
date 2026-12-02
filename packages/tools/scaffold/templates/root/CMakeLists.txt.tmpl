@@ -1,0 +1,16 @@
+cmake_minimum_required(VERSION 3.24)
+project(nve_{{snake}} LANGUAGES C CXX)
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveModuleCxx.cmake")
+
+nve_define_os_module(
+  NAME {{snake}}
+{{#cxx}}
+  WIN_SOURCES            windows/nve_{{snake}}_win_core.c windows/Nve{{pascal}}Win.cpp
+  LINUX_SOURCES          linux/nve_{{snake}}_linux_core.c linux/Nve{{pascal}}Linux.cpp
+{{/cxx}}
+{{#apple}}
+  APPLE_SOURCES          apple/Sources/Nve{{pascal}}AppleCore/nve_{{snake}}_apple_core.m apple/Nve{{pascal}}Apple.mm
+  APPLE_PRIVATE_INCLUDES apple/Sources/Nve{{pascal}}AppleCore/include
+{{/apple}}
+)

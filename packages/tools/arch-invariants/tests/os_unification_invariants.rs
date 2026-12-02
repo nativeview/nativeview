@@ -1,0 +1,196 @@
+//! Enforces `[INV:os-module-single-source]` across the live repository plus synthetic
+//! positive and negative unit tests covering every rule.
+
+use nve_arch_invariants::os_unification_guard::{
+    check_os_module_single_source, check_os_module_single_source_files,
+};
+use nve_arch_invariants::{assert_no_violations, repo_index};
+
+/// Enforces [INV:os-module-single-source]: Pure-OS modules (`secure-store`, `haptics`) have zero
+/// `gtk/` or `qt/` leaves; toolkit leaves (`gtk/`, `qt/`) have zero `#if __APPLE__` / `_WIN32`
+/// or Apple/Win32 OS-API re-implementations; `packages/modules/*/src/` has zero raw `objc_msgSend`
+/// or duplicate Win32 `#[link(name = ...)]` FFI; and every Cargo-compiled Apple `*Core/*.m` file
+/// guards every ObjC `@interface` class it defines under its `*_RUST_BUILD` macro.
+#[test]
+fn os_modules_enforce_single_source_unification() {
+    let violations = check_os_module_single_source(repo_index());
+    assert_no_violations("[INV:os-module-single-source]", &violations);
+}
+
+#[test]
+fn unit_pure_os_modules_reject_gtk_and_qt_leaves() {
+    let bad = vec![
+        (
+            "packages/modules/secure-store/gtk/NveSecureStoreGtk.cpp".into(),
+            "int x = 0;\n".into(),
+        ),
+        (
+            "packages/modules/haptics/qt/NveHapticsQt.cpp".into(),
+            "int y = 0;\n".into(),
+        ),
+        (
+            "packages/modules/clipboard/gtk/NveClipboardGtk.cpp".into(),
+            "// Linux display-server exception is permitted.\nint ok = 1;\n".into(),
+        ),
+    ];
+    let v = check_os_module_single_source_files(&bad);
+    assert_eq!(v.len(), 2, "expected exactly 2 pure-OS violations: {v:#?}");
+    assert!(v.iter().any(|x| x.path.contains("secure-store/gtk/")));
+    assert!(v.iter().any(|x| x.path.contains("haptics/qt/")));
+}
+
+#[test]
+fn unit_toolkit_leaves_reject_apple_and_win32_os_api_reimpls() {
+    let files = vec![
+        // Clean Qt file using Q_OS_MACOS and comments mentioning NSPasteboard must pass.
+        (
+            "packages/modules/desktop-menu/qt/NveDesktopMenuQt.cpp".into(),
+            r#"
+// Never uses NSPasteboard or #include <windows.h>
+/* SecItemCopyMatching is Apple-only */
+#ifdef Q_OS_MACOS
+static const bool kHasAppMenu = true;
+#endif
+"#
+            .into(),
+        ),
+        // Dirty GTK file with #if defined(__APPLE__), #import <AppKit/AppKit.h>, NSPasteboard.
+        (
+            "packages/modules/clipboard/gtk/NveClipboardGtk.cpp".into(),
+            r#"
+#if defined(__APPLE__)
+#import <AppKit/AppKit.h>
+void bad() { (void)NSPasteboard; }
+#endif
+"#
+            .into(),
+        ),
+        // Dirty Qt file with _WIN32 + <windows.h> + CredReadW.
+        (
+            "packages/modules/filesystem/qt/NveFilesystemQt.cpp".into(),
+            r#"
+#ifdef _WIN32
+#include <windows.h>
+void bad_win() { CredReadW(); }
+#endif
+"#
+            .into(),
+        ),
+    ];
+    let v = check_os_module_single_source_files(&files);
+    assert!(v.iter().all(|x| !x.path.contains("desktop-menu/qt/")), "clean Qt file must pass: {v:#?}");
+    assert!(v.iter().any(|x| x.path.contains("clipboard/gtk/") && x.reason.contains("__APPLE__")));
+    assert!(v.iter().any(|x| x.path.contains("clipboard/gtk/") && x.reason.contains("<AppKit/")));
+    assert!(v.iter().any(|x| x.path.contains("clipboard/gtk/") && x.reason.contains("NSPasteboard")));
+    assert!(v.iter().any(|x| x.path.contains("filesystem/qt/") && x.reason.contains("_WIN32")));
+    assert!(v.iter().any(|x| x.path.contains("filesystem/qt/") && x.reason.contains("<windows.h>")));
+    assert!(v.iter().any(|x| x.path.contains("filesystem/qt/") && x.reason.contains("CredReadW")));
+}
+
+#[test]
+fn unit_module_rust_src_rejects_raw_objc_and_win32_links() {
+    let files = vec![
+        // Clean file mentioning objc_msgSend only in comments and linking non-Win32 core lib.
+        (
+            "packages/modules/linking/src/native.rs".into(),
+            r#"
+//! Zero raw objc_msgSend here; calls nve_linking_apple_core.
+unsafe extern "C" {
+    fn nve_linking_apple_rs_open_url() -> i32;
+}
+"#
+            .into(),
+        ),
+        // Bad raw objc_msgSend + Win32 link.
+        (
+            "packages/modules/clipboard/src/native.rs".into(),
+            r#"
+#[link(name = "user32")]
+unsafe extern "C" {
+    fn OpenClipboard();
+}
+unsafe extern "C" {
+    fn objc_msgSend();
+}
+"#
+            .into(),
+        ),
+    ];
+    let v = check_os_module_single_source_files(&files);
+    assert_eq!(v.len(), 2, "expected user32 + objc_msgSend violations: {v:#?}");
+    assert!(v.iter().any(|x| x.reason.contains("user32")));
+    assert!(v.iter().any(|x| x.reason.contains("objc_msgSend")));
+}
+
+#[test]
+fn unit_apple_core_objc_interface_namespacing_positive_and_negative() {
+    let files = vec![
+        // Good: build.rs defines NVE_GOOD_APPLE_RUST_BUILD and .m renames @interface before decl.
+        (
+            "packages/modules/good-mod/build.rs".into(),
+            r#"
+fn main() {
+    cc::Build::new()
+        .file("apple/Sources/NveGoodAppleCore/nve_good_apple_core.m")
+        .define("NVE_GOOD_APPLE_RUST_BUILD", "1")
+        .compile("nve_good_apple_core");
+}
+"#
+            .into(),
+        ),
+        (
+            "packages/modules/good-mod/apple/Sources/NveGoodAppleCore/nve_good_apple_core.m".into(),
+            r#"
+#ifdef NVE_GOOD_APPLE_RUST_BUILD
+#define NveGoodHelper NveGoodRustHelper
+#endif
+@interface NveGoodHelper : NSObject
+@end
+@interface NveGoodHelper ()
+@end
+"#
+            .into(),
+        ),
+        // Bad: missing #define for NveBadLeakyClass + #define inside #else branch must not count.
+        (
+            "packages/modules/bad-mod/build.rs".into(),
+            r#"
+fn main() {
+    cc::Build::new()
+        .file("apple/Sources/NveBadAppleCore/nve_bad_apple_core.m")
+        .define("NVE_BAD_APPLE_RUST_BUILD", "1")
+        .compile("nve_bad_apple_core");
+}
+"#
+            .into(),
+        ),
+        (
+            "packages/modules/bad-mod/apple/Sources/NveBadAppleCore/nve_bad_apple_core.m".into(),
+            r#"
+#ifdef NVE_BAD_APPLE_RUST_BUILD
+#define NveBadOkClass NveBadRustOkClass
+#else
+#define NveBadElseClass NveBadRustElseClass
+#endif
+@interface NveBadOkClass : NSObject
+@end
+@interface NveBadElseClass : NSObject
+@end
+@interface NveBadLeakyClass : NSObject
+@end
+"#
+            .into(),
+        ),
+        // Unrelated non-Cargo native-view AppleCore (no build.rs) must not be flagged.
+        (
+            "packages/modules/blur/apple/Sources/NveBlurAppleCore/nve_blur_apple_core.m".into(),
+            "@interface NveAppleBlurTintOverlayView : NSView\n@end\n".into(),
+        ),
+    ];
+
+    let v = check_os_module_single_source_files(&files);
+    assert_eq!(v.len(), 2, "expected NveBadElseClass + NveBadLeakyClass violations: {v:#?}");
+    assert!(v.iter().any(|x| x.reason.contains("NveBadElseClass")));
+    assert!(v.iter().any(|x| x.reason.contains("NveBadLeakyClass")));
+    assert!(v.iter().all(|x| !x.path.contains("good-mod") && !x.path.contains("blur")));
+}

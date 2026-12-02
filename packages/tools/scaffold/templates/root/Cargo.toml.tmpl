@@ -19,6 +19,9 @@ nve-store = { workspace = true }
 {{#direct}}
 
 [build-dependencies]
+{{#os_native}}
+cc = { workspace = true }
+{{/os_native}}
 nve-codegen = { workspace = true }
 {{/direct}}
 

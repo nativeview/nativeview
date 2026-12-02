@@ -1,12 +1,14 @@
 import CNveAbi
+import Nve{{pascal}}AppleCore
 import NveHost
 import NveHostAbi
 
-/// Apple Direct-FFI `{{cap}}` leaf: the generated `Hybrid{{pascal}}Host` (`nve codegen abi`).
+/// Apple Direct-FFI `{{cap}}` leaf: the generated `Hybrid{{pascal}}Host` (`nve codegen abi`),
+/// delegating to the canonical `Nve{{pascal}}AppleCore` C-ABI target.
 public final class Apple{{pascal}}Host: Hybrid{{pascal}}Host {
     public init() {}
 
     public func isSupported(surface _: NveSurfaceToken) throws -> Bool {
-        false
+        nve_{{snake}}_apple_is_supported() != 0
     }
 }

@@ -37,6 +37,7 @@ pub mod source_files;
 pub mod source_lexer;
 pub mod svg_native_guard;
 pub mod native_build;
+pub mod os_unification_guard;
 pub mod purity;
 pub mod repo_index;
 pub mod rpc_dag;

@@ -11,7 +11,7 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parent.parent / "land-check.sh"
 BASH = "/bin/bash"
 ZERO = "0" * 40
-CXX = "host-cxx native-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell"
+CXX = "host-cxx native-modules os-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell"
 SWIFT = "host-swift swiftui-kit"
 
 
@@ -53,6 +53,8 @@ class ConsumersOfTest(unittest.TestCase):
                          ["macos-shell", "ios-sim", "swiftui-kit"])
         self.assertEqual(self.consumers("packages/core/host-swift/Sources/NveHost/Scene.swift"), SWIFT.split())
         self.assertEqual(self.consumers("cxx/cmake/NveRuntime.cmake"), CXX.split())
+        self.assertEqual(self.consumers("cxx/os-modules/nve_os_modules_c_api.cpp"), ["os-modules"])
+        self.assertEqual(self.consumers("cxx/os-modules/CMakeLists.txt"), ["os-modules"])
 
     def test_generated_abi_sources_reach_every_cxx_and_swift_host(self) -> None:
         for path in ("packages/core/abi/src/lib.rs", "packages/core/codegen/src/main.rs",
@@ -65,7 +67,9 @@ class ConsumersOfTest(unittest.TestCase):
         self.assertEqual(self.consumers("packages/modules/blur/apple/CMakeLists.txt"),
                          ["macos-shell", "ios-sim"])
         self.assertEqual(self.consumers("packages/modules/clipboard/apple/NveClipboardApple.mm"),
-                         ["macos-shell", "ios-sim"])
+                         ["os-modules", "macos-shell", "ios-sim"])
+        self.assertEqual(self.consumers("packages/modules/clipboard/apple/Sources/NveClipboardAppleCore/nve_clipboard_apple_core.m"),
+                         ["os-modules", "macos-shell", "ios-sim", "swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/clipboard/apple/Sources/NveClipboardApple/Host.swift"),
                          ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m"),
@@ -86,24 +90,24 @@ class ConsumersOfTest(unittest.TestCase):
         self.assertEqual(self.consumers("packages/modules/clipboard/Package.swift"), ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/clipboard/gtk/NveClipboardGtk.cpp"), ["gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/secure-store/linux/NveSecureStoreLinux.cpp"),
-                         ["qt-shell", "gtk-shell"])
+                         ["os-modules", "qt-shell", "gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/clipboard/qt/NveClipboardQt.cpp"), ["qt-shell"])
         self.assertEqual(self.consumers("packages/modules/clipboard/windows/NveClipboardWin.cpp"),
-                         ["windows-shell", "windows-mingw"])
+                         ["os-modules", "windows-shell", "windows-mingw", "qt-shell"])
         self.assertEqual(self.consumers("packages/modules/secure-store/windows/NveSecureStoreWin.cpp"),
-                         ["windows-shell", "windows-mingw", "qt-shell"])
+                         ["os-modules", "windows-shell", "windows-mingw", "qt-shell"])
         self.assertEqual(self.consumers("packages/modules/filesystem/windows/NveFilesystemWin.cpp"),
-                         ["windows-shell", "windows-mingw", "qt-shell"])
+                         ["os-modules", "windows-shell", "windows-mingw", "qt-shell"])
         self.assertEqual(self.consumers("packages/modules/filesystem/linux/NveFilesystemLinux.cpp"),
-                         ["qt-shell", "gtk-shell"])
+                         ["os-modules", "qt-shell", "gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/system-env/windows/NveSystemEnvWin.cpp"),
-                         ["windows-shell", "windows-mingw", "qt-shell"])
+                         ["os-modules", "windows-shell", "windows-mingw", "qt-shell"])
         self.assertEqual(self.consumers("packages/modules/linking/android/jni/NveLinkingAndroid.cpp"),
                          ["android-shell"])
         self.assertEqual(self.consumers("packages/modules/nitro-bridge/android/jni/CMakeLists.txt"),
                          ["android-shell"])
         self.assertEqual(self.consumers("packages/modules/clipboard/CMakeLists.txt"),
-                         ["native-modules", "macos-shell", "windows-shell", "windows-mingw", "qt-shell", "gtk-shell"])
+                         ["native-modules", "os-modules", "macos-shell", "windows-shell", "windows-mingw", "qt-shell", "gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/canvas/cxx/include/x.hpp"), CXX.split())
         self.assertEqual(self.consumers("packages/modules/canvas/src/lib.rs"), [])
 
@@ -208,7 +212,7 @@ class HookTest(GitRepoTest):
                 f'land_plan {self.c1} {self.c2}; printf "run=[%s]\\nskip=[%s]" "$LAND_RUN" "$LAND_SKIP"')
         self.assertEqual(_bash(body, cwd=self.repo).stdout, "run=[ macos-shell swiftui-kit]\nskip=[ios-sim: no sdk\n]")
         body = body.replace(f"land_plan {self.c1}", "land_plan ''")
-        self.assertIn("run=[ host-cxx native-modules macos-shell windows-shell", _bash(body, cwd=self.repo).stdout)
+        self.assertIn("run=[ host-cxx native-modules os-modules macos-shell windows-shell", _bash(body, cwd=self.repo).stdout)
 
 
 class PrePushHookTest(GitRepoTest):

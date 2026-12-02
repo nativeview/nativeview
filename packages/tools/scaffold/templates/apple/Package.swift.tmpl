@@ -19,9 +19,17 @@ let package = Package(
             path: "apple/Sources/{{pascal}}HybridAbi"
         ),
         .target(
+            name: "Nve{{pascal}}AppleCore",
+            path: "apple/Sources/Nve{{pascal}}AppleCore",
+            linkerSettings: [
+                .linkedFramework("Foundation"),
+            ]
+        ),
+        .target(
             name: "Nve{{pascal}}Apple",
             dependencies: [
                 "{{pascal}}HybridAbi",
+                "Nve{{pascal}}AppleCore",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),

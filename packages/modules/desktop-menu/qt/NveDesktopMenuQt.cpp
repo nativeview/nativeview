@@ -350,7 +350,7 @@ void QtDesktopMenuHost::detach_window(uint64_t window_id) {
 DesktopMenuCapabilities QtDesktopMenuHost::capabilities(NveSurfaceToken) {
   return nve::os_modules::run_sync_on_qt_main(impl_->dispatch_gate, [] {
     return DesktopMenuCapabilities{
-#ifdef __APPLE__
+#ifdef Q_OS_MACOS
         .hasAppMenuBar = true,
 #else
         .hasAppMenuBar = false,
@@ -364,7 +364,7 @@ DesktopMenuCapabilities QtDesktopMenuHost::capabilities(NveSurfaceToken) {
 
 void QtDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuItemSpec>& items) {
   validate_menu_items(items);
-#ifndef __APPLE__
+#ifndef Q_OS_MACOS
   throw nve::host::DirectError(
       NVE_MOD_UNSUPPORTED, "Qt global app menu bar is macOS-only; use set_window_menu");
 #else

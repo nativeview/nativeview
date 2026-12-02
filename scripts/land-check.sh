@@ -28,8 +28,8 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
 LAND_ZERO_SHA="0000000000000000000000000000000000000000"
 
 # Every consumer suite, in run order (cheapest and most widely shared first).
-LAND_SUITES="host-cxx native-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell host-swift swiftui-kit"
-LAND_CXX_SUITES="host-cxx native-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell"
+LAND_SUITES="host-cxx native-modules os-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell host-swift swiftui-kit"
+LAND_CXX_SUITES="host-cxx native-modules os-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell"
 LAND_SWIFT_SUITES="host-swift swiftui-kit"
 
 # Consumer suites of one repo-relative path (space-separated; empty when it has none).
@@ -38,24 +38,32 @@ land_consumers_of_path() {
     # The ABI crates, codegen and Direct-FFI specs generate the headers / sources every host compiles.
     packages/core/abi/* | packages/core/abi-macros/* | packages/core/codegen/* | packages/modules/*/spec/*)
       echo "$LAND_CXX_SUITES $LAND_SWIFT_SUITES" ;;
+    cxx/os-modules/*)
+      echo "os-modules" ;;
     packages/core/host-cxx/* | cxx/* | packages/modules/*/cxx/*)
       echo "$LAND_CXX_SUITES" ;;
+    packages/modules/clipboard/apple/Sources/*Core/* | packages/modules/filesystem/apple/Sources/*Core/* | packages/modules/haptics/apple/Sources/*Core/* | packages/modules/secure-store/apple/Sources/*Core/* | packages/modules/linking/apple/Sources/*Core/* | packages/modules/system-env/apple/Sources/*Core/*)
+      echo "os-modules macos-shell ios-sim swiftui-kit" ;;
     packages/modules/*/apple/Sources/*Core/*)
       echo "macos-shell ios-sim swiftui-kit" ;;
     packages/modules/*/apple/Sources/* | packages/modules/*/apple/Tests/* | packages/modules/*/Package.swift)
       echo "swiftui-kit" ;;
     packages/modules/camera/apple/*) echo "native-modules macos-shell ios-sim" ;;
+    packages/modules/clipboard/apple/* | packages/modules/filesystem/apple/* | packages/modules/haptics/apple/* | packages/modules/secure-store/apple/* | packages/modules/linking/apple/* | packages/modules/system-env/apple/*)
+      echo "os-modules macos-shell ios-sim" ;;
     packages/modules/*/apple/*) echo "macos-shell ios-sim" ;;
+    packages/modules/filesystem/linux/* | packages/modules/secure-store/linux/* | packages/modules/linking/linux/* | packages/modules/system-env/linux/*)
+      echo "os-modules gtk-shell qt-shell" ;;
     packages/modules/*/linux/*) echo "gtk-shell qt-shell" ;;
     packages/modules/*/gtk/*) echo "gtk-shell" ;;
     packages/modules/*/qt/*) echo "qt-shell" ;;
-    packages/modules/filesystem/windows/* | packages/modules/secure-store/windows/* | packages/modules/linking/windows/* | packages/modules/system-env/windows/*)
-      echo "windows-shell windows-mingw qt-shell" ;;
+    packages/modules/clipboard/windows/* | packages/modules/filesystem/windows/* | packages/modules/secure-store/windows/* | packages/modules/linking/windows/* | packages/modules/system-env/windows/*)
+      echo "os-modules windows-shell windows-mingw qt-shell" ;;
     packages/modules/*/windows/*) echo "windows-shell windows-mingw" ;;
     packages/modules/*/android/*) echo "android-shell" ;;
     # Root module CMakeLists.txt (after platform leaves, since `*` crosses `/`).
     packages/modules/*/CMakeLists.txt)
-      echo "native-modules macos-shell windows-shell windows-mingw qt-shell gtk-shell" ;;
+      echo "native-modules os-modules macos-shell windows-shell windows-mingw qt-shell gtk-shell" ;;
     packages/core/host-swift/*) echo "$LAND_SWIFT_SUITES" ;;
     hosts/apple-common/*) echo "macos-shell ios-sim swiftui-kit" ;;
     hosts/macos-shell/*) echo "macos-shell" ;;
@@ -85,7 +93,7 @@ land_suite_missing() {
   case "$1" in
     host-cxx)
       tool="$(host_runtime_missing_tool cxx)" && { printf '%s not found' "$tool"; return 0; } ;;
-    native-modules | windows-shell)
+    native-modules | os-modules | windows-shell)
       has_cmake || { printf 'cmake not found'; return 0; } ;;
     macos-shell)
       [ "$OS_NAME" = "Darwin" ] || { printf 'requires macOS'; return 0; }
@@ -118,6 +126,7 @@ land_run_suite() {
   case "$1" in
     host-cxx) cmake_build_host packages/core/host-cxx host-cxx -DCMAKE_BUILD_TYPE=Debug -DNVE_HOST_CXX_WITH_RUNTIME=ON ;;
     native-modules) build_native_modules ;;
+    os-modules) build_os_modules ;;
     macos-shell) cmake_build_host hosts/macos-shell macos-shell ;;
     ios-sim) suite_ios_simulator_sdk ;;
     windows-shell | qt-shell | gtk-shell) cmake_build_host "hosts/$1" "$1" ;;
