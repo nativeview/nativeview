@@ -48,7 +48,9 @@ class ConsumersOfTest(unittest.TestCase):
     def test_shared_host_paths(self) -> None:
         # 18b16bf53: a host-cxx type change must build apple-common's consumer (macos-shell).
         self.assertEqual(self.consumers("packages/core/host-cxx/include/nve/host/top_layer_scene.hpp"), CXX.split())
-        self.assertEqual(self.consumers("hosts/apple-common/NveAppleTopLayer.mm"), ["macos-shell", "ios-sim"])
+        self.assertEqual(self.consumers("hosts/apple-common/NveAppleTopLayer.mm"), ["macos-shell", "ios-sim", "swiftui-kit"])
+        self.assertEqual(self.consumers("hosts/apple-common/Sources/NveAppleCore/nve_apple_image_core.m"),
+                         ["macos-shell", "ios-sim", "swiftui-kit"])
         self.assertEqual(self.consumers("packages/core/host-swift/Sources/NveHost/Scene.swift"), SWIFT.split())
         self.assertEqual(self.consumers("cxx/cmake/NveRuntime.cmake"), CXX.split())
 
@@ -195,7 +197,7 @@ class HookTest(GitRepoTest):
         body = (f'REPO_ROOT="{SCRIPT.parent.parent}"; land_source_suites; OS_NAME=Darwin\n'
                 f'land_suite_missing() {{ [ "$1" = ios-sim ] && printf "no sdk"; }}\n'
                 f'land_plan {self.c1} {self.c2}; printf "run=[%s]\\nskip=[%s]" "$LAND_RUN" "$LAND_SKIP"')
-        self.assertEqual(_bash(body, cwd=self.repo).stdout, "run=[ macos-shell]\nskip=[ios-sim: no sdk\n]")
+        self.assertEqual(_bash(body, cwd=self.repo).stdout, "run=[ macos-shell swiftui-kit]\nskip=[ios-sim: no sdk\n]")
         body = body.replace(f"land_plan {self.c1}", "land_plan ''")
         self.assertIn("run=[ host-cxx native-modules macos-shell windows-shell", _bash(body, cwd=self.repo).stdout)
 

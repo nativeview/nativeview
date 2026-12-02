@@ -2,370 +2,82 @@
 #import "NveAppleTextLayout.h"
 
 #import <CoreText/CoreText.h>
+#import <nve_apple_text_core.h>
 
-#include <nve/host/ascii.hpp>
-#include <nve/host/font_family.hpp>
 #include <nve/host/runtime_session.hpp>
 #include <nve/host/scene_nodes.hpp>
 
 #include <algorithm>
-#include <bit>
 #include <cmath>
-#include <mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace nve::apple {
 
 namespace {
 
-struct FontCacheKey {
-  std::string family;
-  uint32_t size_bits = 0u;
-  uint16_t weight = 400u;
-  bool italic = false;
-
-  bool operator==(const FontCacheKey &o) const noexcept = default;
-};
-
-struct FontCacheKeyHash {
-  size_t operator()(const FontCacheKey &k) const noexcept {
-    size_t h = std::hash<std::string>{}(k.family);
-    h ^= static_cast<size_t>(k.size_bits) + 0x9e3779b9u + (h << 6u) + (h >> 2u);
-    h ^= ((static_cast<size_t>(k.weight) << 1u) | static_cast<size_t>(k.italic)) + 0x9e3779b9u + (h << 6u) +
-         (h >> 2u);
-    return h;
-  }
-};
-
-constexpr size_t kMaxFontCacheEntries = 256u;
-
-CGFloat weight_trait_for(uint16_t weight) noexcept {
-  if (weight < 150u) return -0.8;
-  if (weight < 250u) return -0.6;
-  if (weight < 350u) return -0.4;
-  if (weight < 450u) return 0.0;
-  if (weight < 550u) return 0.23;
-  if (weight < 650u) return 0.3;
-  if (weight < 750u) return 0.4;
-  if (weight < 850u) return 0.56;
-  return 0.62;
-}
-
-NvePlatformFont *apply_italic(NvePlatformFont *font, CGFloat pt, bool italic) {
-  if (!italic || font == nil) return font;
-#if TARGET_OS_OSX
-  (void)pt;
-  return [[NSFontManager sharedFontManager] convertFont:font toHaveTrait:NSItalicFontMask] ?: font;
-#else
-  const UIFontDescriptorSymbolicTraits existing = font.fontDescriptor.symbolicTraits;
-  UIFontDescriptor *d =
-      [font.fontDescriptor fontDescriptorWithSymbolicTraits:(existing | UIFontDescriptorTraitItalic)];
-  return d != nil ? [UIFont fontWithDescriptor:d size:pt] : font;
-#endif
-}
-
-NvePlatformFont *system_font_with_weight(CGFloat pt, CGFloat w, bool italic) {
-#if TARGET_OS_OSX
-  return apply_italic([NSFont systemFontOfSize:pt weight:w], pt, italic);
-#else
-  return apply_italic([UIFont systemFontOfSize:pt weight:w], pt, italic);
-#endif
-}
-
-NvePlatformFont *named_family_font(std::string_view name, CGFloat pt, uint16_t weight, CGFloat w, bool italic) {
-  NSString *nsName = nsstring_from_utf8_or_empty(name);
-  if (nsName.length == 0u) return nil;
-  NSMutableDictionary *traits =
-      [NSMutableDictionary dictionaryWithObject:@(w) forKey:(__bridge NSString *)kCTFontWeightTrait];
-  CTFontSymbolicTraits symbolic = 0;
-  if (weight >= 600u) symbolic |= kCTFontTraitBold;
-  if (italic) symbolic |= kCTFontTraitItalic;
-  if (symbolic != 0) traits[(__bridge NSString *)kCTFontSymbolicTrait] = @(symbolic);
-
-  NSDictionary *attrs = @{
-    (__bridge NSString *)kCTFontFamilyNameAttribute : nsName,
-    (__bridge NSString *)kCTFontTraitsAttribute : traits,
+NveAppleTextSpec to_core_spec(const TextSpec &s) noexcept {
+  return NveAppleTextSpec{
+      s.font_family.data(), s.font_family.size(), s.font_size, s.letter_spacing,
+      s.font_weight, s.italic, s.line_height_unit, NVE_BASE_DIR_AUTO, s.white_space,
+      s.word_break, s.overflow_wrap, s.line_height, s.max_lines, s.text_align, s.text_decoration,
   };
-  CTFontDescriptorRef baseDesc = CTFontDescriptorCreateWithAttributes((__bridge CFDictionaryRef)attrs);
-  if (baseDesc == nullptr) return nil;
-  NSSet *mandatory = [NSSet setWithObject:(__bridge NSString *)kCTFontFamilyNameAttribute];
-  CTFontDescriptorRef matched = CTFontDescriptorCreateMatchingFontDescriptor(baseDesc, (__bridge CFSetRef)mandatory);
-  CFRelease(baseDesc);
-  if (matched == nullptr) return nil;
-
-  CTFontRef ctFont = CTFontCreateWithFontDescriptor(matched, pt, nullptr);
-  CFRelease(matched);
-  if (ctFont == nullptr) return nil;
-  if (weight >= 600u && (CTFontGetSymbolicTraits(ctFont) & kCTFontTraitBold) == 0) {
-    CTFontRef bold = CTFontCreateCopyWithSymbolicTraits(ctFont, pt, nullptr, kCTFontTraitBold, kCTFontTraitBold);
-    if (bold != nullptr) {
-      CFRelease(ctFont);
-      ctFont = bold;
-    }
-  }
-  NvePlatformFont *out = (__bridge_transfer NvePlatformFont *)ctFont;
-  return apply_italic(out, pt, italic);
 }
 
-NvePlatformFont *generic_family_font(
-    host::GenericFamily generic, CGFloat pt, uint16_t weight, CGFloat w, bool italic) {
-  switch (generic) {
-    case host::GenericFamily::SystemUi:
-    case host::GenericFamily::SansSerif:
-      return system_font_with_weight(pt, w, italic);
-    case host::GenericFamily::Monospace: {
-#if TARGET_OS_OSX
-      NSFont *mono = [NSFont monospacedSystemFontOfSize:pt weight:w];
-#else
-      UIFont *mono = [UIFont monospacedSystemFontOfSize:pt weight:w];
-#endif
-      return apply_italic(mono, pt, italic);
-    }
-    case host::GenericFamily::Serif: {
-#if TARGET_OS_OSX
-      NSFontDescriptor *desc =
-          [[NSFont systemFontOfSize:pt weight:w].fontDescriptor fontDescriptorWithDesign:NSFontDescriptorSystemDesignSerif];
-      NSFont *serif = desc != nil ? [NSFont fontWithDescriptor:desc size:pt] : nil;
-#else
-      UIFontDescriptor *desc =
-          [[UIFont systemFontOfSize:pt weight:w].fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignSerif];
-      UIFont *serif = desc != nil ? [UIFont fontWithDescriptor:desc size:pt] : nil;
-#endif
-      if (serif != nil) return apply_italic(serif, pt, italic);
-      return named_family_font("Georgia", pt, weight, w, italic)
-                 ?: named_family_font("Times New Roman", pt, weight, w, italic);
-    }
-    case host::GenericFamily::Cursive:
-      return named_family_font("Snell Roundhand", pt, weight, w, italic)
-                 ?: named_family_font("Bradley Hand", pt, weight, w, italic)
-                        ?: named_family_font("Apple Chancery", pt, weight, w, italic);
-    case host::GenericFamily::Fantasy:
-      return named_family_font("Papyrus", pt, weight, w, italic);
-    case host::GenericFamily::None:
-      return nil;
-  }
-  return nil;
-}
-
-NSTextAlignment text_alignment_for(uint32_t align, uint8_t base_direction = NVE_BASE_DIR_AUTO) noexcept {
-  switch (align) {
-    case NVE_TEXT_ALIGN_CENTER: return NSTextAlignmentCenter;
-    case NVE_TEXT_ALIGN_RIGHT: return NSTextAlignmentRight;
-    case NVE_TEXT_ALIGN_LEFT: return NSTextAlignmentLeft;
-    case NVE_TEXT_ALIGN_END:
-      return base_direction == NVE_BASE_DIR_RTL ? NSTextAlignmentLeft : NSTextAlignmentRight;
-    case NVE_TEXT_ALIGN_JUSTIFY: return NSTextAlignmentJustified;
-    default: return NSTextAlignmentNatural;
-  }
+const NveAppleTextParagraph *as_core_para(const NveTextParagraphView &p) noexcept {
+  static_assert(sizeof(NveAppleTextParagraph) == sizeof(NveTextParagraphView));
+  return reinterpret_cast<const NveAppleTextParagraph *>(&p);
 }
 
 }  // namespace
 
+CGFloat backing_scale(NvePlatformView *_Nullable view) {
+#if TARGET_OS_OSX
+  const CGFloat window = view.window != nil ? view.window.backingScaleFactor : 0.0;
+  const CGFloat screen = NSScreen.mainScreen != nil ? NSScreen.mainScreen.backingScaleFactor : 0.0;
+  return window > 0.0 ? window : (screen > 0.0 ? screen : 2.0);
+#else
+  const CGFloat scale = view != nil ? view.traitCollection.displayScale : 0.0;
+  return scale > 0.0 ? scale : 2.0;
+#endif
+}
+
 CGSize attributed_text_size(NSAttributedString *text, CGFloat limit, uint32_t max_lines) {
-  // The very layout labels draw: `NSStringDrawing` (`boundingRect`, about half the cost for long
-  // text) breaks justified lines differently at a width equal to their own, so a box measured
-  // with it can wrap a word when drawn.
   return [[NveAppleTextLayout alloc] initWithText:text width:limit maxLines:max_lines].size;
 }
 
 NvePlatformFont *platform_font(float size, uint16_t weight, bool italic, std::string_view font_family) {
   const float clean_size = (size > 0.0f && std::isfinite(size)) ? size : 16.0f;
-  const FontCacheKey key{std::string(font_family), std::bit_cast<uint32_t>(clean_size), weight, italic};
-  static std::mutex cache_mu;
-  static std::unordered_map<FontCacheKey, NvePlatformFont *, FontCacheKeyHash> font_cache;
-  {
-    std::lock_guard<std::mutex> lock(cache_mu);
-    if (const auto hit = font_cache.find(key); hit != font_cache.end()) return hit->second;
-  }
-
-  const CGFloat pt = static_cast<CGFloat>(clean_size);
-  const CGFloat w = weight_trait_for(weight);
-  NvePlatformFont *resolved = nil;
-  if (!font_family.empty()) {
-    host::for_each_font_family(font_family, [&](std::string_view entry, bool quoted) {
-      if (!quoted) {
-        const host::GenericFamily generic = host::generic_font_family(entry);
-        if (generic != host::GenericFamily::None) {
-          resolved = generic_family_font(generic, pt, weight, w, italic);
-          return resolved == nil;
-        }
-      }
-      resolved = named_family_font(entry, pt, weight, w, italic);
-      return resolved == nil;
-    });
-  }
-  NvePlatformFont *result = resolved != nil ? resolved : system_font_with_weight(pt, w, italic);
-  if (result != nil) {
-    std::lock_guard<std::mutex> lock(cache_mu);
-    if (font_cache.size() >= kMaxFontCacheEntries) font_cache.clear();
-    font_cache.emplace(key, result);
-  }
-  return result;
+  CTFontRef ct = nve_apple_text_copy_font(clean_size, weight, italic, font_family.data(), font_family.size());
+  if (ct != nullptr) return (__bridge_transfer NvePlatformFont *)ct;
+#if TARGET_OS_OSX
+  return [NSFont systemFontOfSize:clean_size];
+#else
+  return [UIFont systemFontOfSize:clean_size];
+#endif
 }
 
-TextSpec text_spec_from_style(const NodeStyle &style) noexcept {
-  return TextSpec{
-      .font_family = style.font_family,
-      .font_size = style.font_size,
-      .font_weight = style.font_weight,
-      .italic = style.italic,
-      .letter_spacing = style.letter_spacing,
-      .line_height_unit = style.line_height_unit,
-      .line_height = style.line_height,
-      .max_lines = style.max_lines,
-      .text_align = style.text_align,
-      .text_decoration = style.text_decoration,
-      .white_space = style.white_space,
-      .word_break = style.word_break,
-      .overflow_wrap = style.overflow_wrap,
-      .text_rgba = style.text_rgba,
-  };
+TextSpec text_spec_from_style(const NodeStyle &s) noexcept {
+  return TextSpec{s.font_family, s.font_size, s.font_weight, s.italic, s.letter_spacing, s.line_height_unit,
+                  s.line_height, s.max_lines, s.text_align, s.text_decoration, s.white_space, s.word_break,
+                  s.overflow_wrap, s.text_rgba};
 }
 
 NSLineBreakMode line_break_mode_for(const TextSpec &spec, bool for_min_content) noexcept {
-  const host::TextWrap wrap = host::text_wrap(spec.white_space, spec.word_break, spec.overflow_wrap);
-  const host::TextWrap probe = for_min_content ? host::min_content_wrap(wrap) : wrap;
-  if (probe == host::TextWrap::None) return NSLineBreakByClipping;
-  if (probe == host::TextWrap::BreakAll || (for_min_content && probe == host::TextWrap::Anywhere)) {
-    return NSLineBreakByCharWrapping;
-  }
-  return NSLineBreakByWordWrapping;
+  return nve_apple_text_ns_line_break_mode(spec.white_space, spec.word_break, spec.overflow_wrap, for_min_content);
 }
 
 NSDictionary<NSAttributedStringKey, id> *text_attributes(const TextSpec &spec, bool include_color, bool for_min_content) {
-  NSMutableParagraphStyle *para = [[NSMutableParagraphStyle alloc] init];
-  para.lineBreakMode = line_break_mode_for(spec, for_min_content);
-  para.alignment = text_alignment_for(spec.text_align);
-  const double lh = host::line_height_points(spec.line_height_unit, spec.line_height, spec.font_size);
-  if (lh > 0.0) {
-    para.minimumLineHeight = static_cast<CGFloat>(lh);
-    para.maximumLineHeight = static_cast<CGFloat>(lh);
-  }
-  NSMutableDictionary<NSAttributedStringKey, id> *attrs = [NSMutableDictionary dictionaryWithCapacity:6u];
-  attrs[NSFontAttributeName] = platform_font(spec.font_size, spec.font_weight, spec.italic, spec.font_family);
-  attrs[NSParagraphStyleAttributeName] = para;
-  if (std::isfinite(spec.letter_spacing) && spec.letter_spacing != 0.0f) {
-    attrs[NSKernAttributeName] = @(spec.letter_spacing);
-  }
-  if ((spec.text_decoration & NVE_TEXT_DECORATION_UNDERLINE) != 0u) {
-    attrs[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
-  }
-  if ((spec.text_decoration & NVE_TEXT_DECORATION_LINE_THROUGH) != 0u) {
-    attrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
-  }
-  if (include_color) {
-    attrs[NSForegroundColorAttributeName] = color_from_rgba(spec.text_rgba);
-  }
-  return attrs;
+  const NveAppleTextSpec core = to_core_spec(spec);
+  return nve_apple_text_ns_attributes(&core, spec.text_rgba, include_color, for_min_content);
 }
 
 NSAttributedString *attributed_text(std::string_view text, const TextSpec &spec) {
-  NSString *str = nsstring_from_utf8_or_empty(text);
-  return [[NSAttributedString alloc] initWithString:str attributes:text_attributes(spec, true, false)];
-}
-
-struct RunUtf16Range {
-  NSUInteger start;
-  NSUInteger end;
-  uint32_t node_id;
-  bool hidden;
-};
-
-static NSMutableAttributedString *build_paragraph_attributed_string(
-    const NveTextParagraphView &para, host::TextWrap probe, float max_width, BOOL include_paint_attrs,
-    std::vector<RunUtf16Range> *out_ranges) {
-  NSMutableParagraphStyle *base_pstyle = [[NSMutableParagraphStyle alloc] init];
-  if (probe == host::TextWrap::None) {
-    base_pstyle.lineBreakMode = NSLineBreakByClipping;
-  } else if (probe == host::TextWrap::BreakAll || (max_width == 0.0f && probe == host::TextWrap::Anywhere)) {
-    base_pstyle.lineBreakMode = NSLineBreakByCharWrapping;
-  } else {
-    base_pstyle.lineBreakMode = NSLineBreakByWordWrapping;
-  }
-  base_pstyle.alignment = text_alignment_for(para.text_align, para.base_direction);
-  switch (para.base_direction) {
-    case NVE_BASE_DIR_LTR:
-      base_pstyle.baseWritingDirection = NSWritingDirectionLeftToRight;
-      break;
-    case NVE_BASE_DIR_RTL:
-      base_pstyle.baseWritingDirection = NSWritingDirectionRightToLeft;
-      break;
-    default:
-      base_pstyle.baseWritingDirection = NSWritingDirectionNatural;
-      break;
-  }
-
-  NSMutableAttributedString *attrStr = [[NSMutableAttributedString alloc] init];
-  if (para.run_count > 0u && para.runs != nullptr) {
-    if (out_ranges != nullptr) out_ranges->reserve(para.run_count);
-    for (uint32_t i = 0u; i < para.run_count; ++i) {
-      const NveTextRun &run = para.runs[i];
-      const size_t start = static_cast<size_t>(run.text_off);
-      const size_t end = start + static_cast<size_t>(run.text_len);
-      if (end > para.text.len || run.text_len == 0u) continue;
-      NSString *piece = host::apple::nsstring_try_from_utf8(
-          std::string_view(reinterpret_cast<const char *>(para.text.ptr) + start, run.text_len));
-      if (piece == nil || piece.length == 0u) continue;
-      std::string_view family;
-      if (para.font_families_slab.ptr != nullptr && run.font_family_len > 0u) {
-        const size_t fstart = static_cast<size_t>(run.font_family_off);
-        const size_t fend = fstart + static_cast<size_t>(run.font_family_len);
-        if (fend <= para.font_families_slab.len) {
-          family = std::string_view(reinterpret_cast<const char *>(para.font_families_slab.ptr + fstart),
-                                    run.font_family_len);
-        }
-      }
-      const float fs = run.font_size > 0.0f && std::isfinite(run.font_size) ? run.font_size : 16.0f;
-      NSMutableParagraphStyle *pstyle = base_pstyle;
-      const double lh = host::line_height_points(run.line_height_unit, run.line_height, fs);
-      if (lh > 0.0) {
-        pstyle = [base_pstyle mutableCopy];
-        pstyle.minimumLineHeight = static_cast<CGFloat>(lh);
-        pstyle.maximumLineHeight = static_cast<CGFloat>(lh);
-      }
-      NSMutableDictionary<NSAttributedStringKey, id> *attrs = [NSMutableDictionary dictionaryWithObjectsAndKeys:
-          platform_font(fs, run.font_weight, run.font_style != NVE_FONT_STYLE_NORMAL, family), NSFontAttributeName,
-          pstyle, NSParagraphStyleAttributeName, nil];
-      if (run.letter_spacing != 0.0f && std::isfinite(run.letter_spacing)) {
-        attrs[NSKernAttributeName] = @(run.letter_spacing);
-      }
-      const bool hidden = (run.run_flags & NVE_TEXT_RUN_FLAG_HIDDEN) != 0u;
-      if (include_paint_attrs) {
-        attrs[NSForegroundColorAttributeName] = color_from_rgba(hidden ? 0u : run.color);
-        if (!hidden && (run.background >> 24u) != 0u) {
-          attrs[NSBackgroundColorAttributeName] = color_from_rgba(run.background);
-        }
-        if ((run.text_decoration & NVE_TEXT_DECORATION_UNDERLINE) != 0u) {
-          attrs[NSUnderlineStyleAttributeName] = @(NSUnderlineStyleSingle);
-        }
-        if ((run.text_decoration & NVE_TEXT_DECORATION_LINE_THROUGH) != 0u) {
-          attrs[NSStrikethroughStyleAttributeName] = @(NSUnderlineStyleSingle);
-        }
-      }
-      const NSUInteger u16_start = attrStr.length;
-      [attrStr appendAttributedString:[[NSAttributedString alloc] initWithString:piece attributes:attrs]];
-      if (out_ranges != nullptr) {
-        out_ranges->push_back(RunUtf16Range{u16_start, attrStr.length, run.node_id, hidden});
-      }
-    }
-  } else {
-    NSString *str = host::apple::nsstring_try_from_utf8(
-        std::string_view(reinterpret_cast<const char *>(para.text.ptr), para.text.len));
-    if (str == nil) return attrStr;
-    NSDictionary *attrs = @{
-      NSFontAttributeName : platform_font(16.0f, 400u, false),
-      NSParagraphStyleAttributeName : base_pstyle,
-    };
-    [attrStr appendAttributedString:[[NSAttributedString alloc] initWithString:str attributes:attrs]];
-  }
-  return attrStr;
+  return [[NSAttributedString alloc] initWithString:nsstring_from_utf8_or_empty(text) attributes:text_attributes(spec, true, false)];
 }
 
 NSAttributedString *attributed_string_for_paragraph(const NveTextParagraphView &para) {
   if (para.text.ptr == nullptr || para.text.len == 0u) return nil;
-  const host::TextWrap wrap = host::text_wrap(para.white_space, para.word_break, para.overflow_wrap);
-  NSMutableAttributedString *out = build_paragraph_attributed_string(para, wrap, INFINITY, YES, nullptr);
+  NSMutableAttributedString *out = nve_apple_text_ns_paragraph(as_core_para(para), false, true, nullptr, nullptr);
   return out.length > 0u ? out : nil;
 }
 
@@ -376,63 +88,22 @@ void native_paragraph_measure(void *ctx, const NveTextParagraphView *para, float
   *out_height = 0.0f;
   if (para == nullptr || para->text.ptr == nullptr || para->text.len == 0u) return;
   @autoreleasepool {
-    const host::TextWrap wrap = host::text_wrap(para->white_space, para->word_break, para->overflow_wrap);
-    const bool is_min_content = max_width == 0.0f;
-    const host::TextWrap probe = is_min_content ? host::min_content_wrap(wrap) : wrap;
-    NSMutableAttributedString *attrStr = build_paragraph_attributed_string(*para, probe, max_width, NO, nullptr);
-    NSString *str = attrStr.string;
-    if (str.length == 0u) return;
+    const NveAppleTextWrap wrap = nve_apple_text_wrap_resolve(para->white_space, para->word_break, para->overflow_wrap);
+    const bool is_min = max_width == 0.0f;
+    const NveAppleTextWrap probe = is_min ? nve_apple_text_wrap_min_content(wrap) : wrap;
+    NSMutableAttributedString *attr = nve_apple_text_ns_paragraph(as_core_para(*para), is_min, false, nullptr, nullptr);
+    if (attr.length == 0u) return;
     CGFloat limit = CGFLOAT_MAX;
-    if (probe != host::TextWrap::None) {
-      if (is_min_content) {
-        // Min-content probe (CSS Text 3 §5.5): `Word`/`BreakWord` use the widest word;
-        // `Anywhere`/`BreakAll` use the widest non-whitespace composed character sequence.
-        __block CGFloat widest = 0.0;
-        const BOOL singleRun = para->run_count <= 1u;
-        NSMutableSet<NSString *> *seen = singleRun ? [NSMutableSet set] : nil;
-        if (probe == host::TextWrap::Anywhere || probe == host::TextWrap::BreakAll) {
-          static NSCharacterSet *const kNonWhitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet.invertedSet;
-          [str enumerateSubstringsInRange:NSMakeRange(0u, str.length)
-                                  options:NSStringEnumerationByComposedCharacterSequences
-                               usingBlock:^(NSString *cluster, NSRange range, NSRange, BOOL *) {
-                                 if (cluster.length == 0u ||
-                                     [cluster rangeOfCharacterFromSet:kNonWhitespace].location == NSNotFound ||
-                                     (seen != nil && [seen containsObject:cluster])) {
-                                   return;
-                                 }
-                                 if (seen != nil) [seen addObject:cluster];
-                                 widest = std::max(
-                                     widest,
-                                     std::ceil(attributed_text_size([attrStr attributedSubstringFromRange:range],
-                                                                    CGFLOAT_MAX, 0u)
-                                                   .width));
-                               }];
-        } else {
-          static NSCharacterSet *const kWhitespace = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-          NSUInteger pos = 0u;
-          const NSUInteger total = str.length;
-          while (pos < total) {
-            const NSRange ws = [str rangeOfCharacterFromSet:kWhitespace options:0 range:NSMakeRange(pos, total - pos)];
-            const NSUInteger end = ws.location == NSNotFound ? total : ws.location;
-            if (end > pos) {
-              const NSRange range = NSMakeRange(pos, end - pos);
-              NSString *word = [str substringWithRange:range];
-              if (seen == nil || ![seen containsObject:word]) {
-                if (seen != nil) [seen addObject:word];
-                widest = std::max(
-                    widest,
-                    std::ceil(attributed_text_size([attrStr attributedSubstringFromRange:range], CGFLOAT_MAX, 0u).width));
-              }
-            }
-            pos = ws.location == NSNotFound ? total : NSMaxRange(ws);
-          }
-        }
-        limit = widest > 0.0 ? widest : CGFLOAT_MAX;
+    if (probe != NVE_APPLE_TEXT_WRAP_NONE) {
+      if (is_min) {
+        limit = nve_apple_text_min_content_width(attr, probe, para->run_count <= 1u, ^CGFloat(NSAttributedString *sub) {
+          return std::ceil(attributed_text_size(sub, CGFLOAT_MAX, 0u).width);
+        });
       } else if (max_width > 0.0f && std::isfinite(max_width)) {
         limit = static_cast<CGFloat>(max_width);
       }
     }
-    const CGSize bounds = attributed_text_size(attrStr, limit, para->max_lines);
+    const CGSize bounds = attributed_text_size(attr, limit, para->max_lines);
     *out_width = static_cast<float>(std::ceil(bounds.width));
     *out_height = static_cast<float>(std::ceil(bounds.height));
   }
@@ -441,32 +112,26 @@ void native_paragraph_measure(void *ctx, const NveTextParagraphView *para, float
 uint32_t native_paragraph_hit_test(void *ctx, const NveTextParagraphView *para, float box_width, float x, float y) {
   (void)ctx;
   if (para == nullptr || para->text.ptr == nullptr || para->text.len == 0u || para->runs == nullptr ||
-      para->run_count == 0u || !std::isfinite(x) || !std::isfinite(y) || x < 0.0f || y < 0.0f) {
-    return 0u;
-  }
+      para->run_count == 0u || !std::isfinite(x) || !std::isfinite(y) || x < 0.0f || y < 0.0f) return 0u;
   @autoreleasepool {
-    const host::TextWrap wrap = host::text_wrap(para->white_space, para->word_break, para->overflow_wrap);
-    std::vector<RunUtf16Range> ranges;
-    NSMutableAttributedString *attrStr = build_paragraph_attributed_string(*para, wrap, box_width, NO, &ranges);
-    if (attrStr.length == 0u || ranges.empty()) return 0u;
-
-    // The drawn layout: the label's box width (alignment included, whatever the wrap mode), or the
-    // text's own width when the caller has none.
+    std::vector<NveAppleRunUtf16Range> ranges(para->run_count);
+    size_t count = ranges.size();
+    NSMutableAttributedString *attr = nve_apple_text_ns_paragraph(as_core_para(*para), false, false, ranges.data(), &count);
+    if (attr.length == 0u || count == 0u) return 0u;
     const CGFloat width = std::isfinite(box_width) && box_width > 0.0f
                               ? static_cast<CGFloat>(box_width)
-                              : std::ceil(attributed_text_size(attrStr, CGFLOAT_MAX, para->max_lines).width);
-    NveAppleTextLayout *layout = [[NveAppleTextLayout alloc] initWithText:attrStr width:width maxLines:para->max_lines];
+                              : std::ceil(attributed_text_size(attr, CGFLOAT_MAX, para->max_lines).width);
+    NveAppleTextLayout *layout = [[NveAppleTextLayout alloc] initWithText:attr width:width maxLines:para->max_lines];
     const NSUInteger u16 = [layout characterIndexAtPoint:CGPointMake(x, y)];
     if (u16 == NSNotFound) return 0u;
-    for (const RunUtf16Range &r : ranges) {
-      if (u16 >= r.start && u16 < r.end) return r.hidden ? 0u : r.node_id;
+    for (size_t i = 0u; i < count; ++i) {
+      if (u16 >= ranges[i].start && u16 < ranges[i].end) return ranges[i].hidden ? 0u : ranges[i].node_id;
     }
     return 0u;
   }
 }
 
 void apply_corner_radius(CALayer *layer, float border_radius, CGSize box) {
-  // `std::fmax` drops a NaN radius to 0; the comparison then skips redundant layer writes.
   const CGFloat radius = std::fmax(0.0, std::fmin(static_cast<CGFloat>(border_radius), std::fmin(box.width, box.height) * 0.5));
   if (layer != nil && layer.cornerRadius != radius) layer.cornerRadius = radius;
 }
@@ -479,8 +144,6 @@ void apply_common_layer_style(CALayer *layer, const NodeStyle &style, CGSize box
   layer.borderColor = (style.border_rgba >> 24u) != 0u ? color_from_rgba(style.border_rgba).CGColor : nil;
   layer.opacity = style.visible ? style.opacity : 0.0f;
   layer.zPosition = static_cast<CGFloat>(style.z_index);
-  // CSS: only `overflow` clips children (a radius alone rounds the background and border, which
-  // `cornerRadius` does without masking); hit-testing follows the same clip (`clips_overflow`).
   layer.masksToBounds = style.clips_children;
 }
 
@@ -494,13 +157,10 @@ static NSAccessibilityRole appkit_role_for(A11yRole role, bool multiline) {
     case A11yRole::ScrollArea: return NSAccessibilityScrollAreaRole;
     case A11yRole::Image: return NSAccessibilityImageRole;
     case A11yRole::List: return NSAccessibilityListRole;
-    case A11yRole::ListItem: return NSAccessibilityGroupRole;
     case A11yRole::CheckBox: return NSAccessibilityCheckBoxRole;
     case A11yRole::Link: return NSAccessibilityLinkRole;
-    case A11yRole::None:
-    case A11yRole::Group: return NSAccessibilityGroupRole;
+    default: return NSAccessibilityGroupRole;
   }
-  return NSAccessibilityGroupRole;
 }
 #endif
 
@@ -517,25 +177,17 @@ void apply_node_accessibility(NvePlatformView *view, NodeKind kind, const NodeSe
   view.accessibilityLabel = labelStr;
   view.accessibilityHelp = hintStr;
   view.accessibilityEnabled = !sem.disabled;
-  if (sem.has_explicit_value) {
-    view.accessibilityValue = valueStr ?: @"";
-  } else if (![view isKindOfClass:[NSTextField class]]) {
-    view.accessibilityValue = nil;
-  }
-  if (kind == NodeKind::TextInput && [view isKindOfClass:[NSControl class]]) {
-    ((NSControl *)view).enabled = !sem.disabled;
-  }
+  if (sem.has_explicit_value) view.accessibilityValue = valueStr ?: @"";
+  else if (![view isKindOfClass:[NSTextField class]]) view.accessibilityValue = nil;
+  if (kind == NodeKind::TextInput && [view isKindOfClass:[NSControl class]]) ((NSControl *)view).enabled = !sem.disabled;
 #else
   (void)kind;
   view.isAccessibilityElement = isElement;
   view.accessibilityElementsHidden = sem.hidden;
   view.accessibilityLabel = labelStr;
   view.accessibilityHint = hintStr;
-  if (sem.has_explicit_value) {
-    view.accessibilityValue = valueStr ?: @"";
-  } else if (![view isKindOfClass:[UITextField class]]) {
-    view.accessibilityValue = nil;
-  }
+  if (sem.has_explicit_value) view.accessibilityValue = valueStr ?: @"";
+  else if (![view isKindOfClass:[UITextField class]]) view.accessibilityValue = nil;
   UIAccessibilityTraits traits = UIAccessibilityTraitNone;
   switch (sem.role) {
     case A11yRole::Button:
@@ -556,11 +208,8 @@ BOOL is_text_input_composing_ime(NvePlatformView *view) {
   if (view == nil) return NO;
 #if TARGET_OS_OSX
   if ([view isKindOfClass:[NSTextField class]]) {
-    NSText *editor = ((NSTextField *)view).currentEditor;
-    if ([editor isKindOfClass:[NSTextView class]]) {
-      NSTextView *tv = (NSTextView *)editor;
-      return tv.hasMarkedText || tv.markedRange.length > 0;
-    }
+    NSText *ed = ((NSTextField *)view).currentEditor;
+    if ([ed isKindOfClass:[NSTextView class]]) return ((NSTextView *)ed).hasMarkedText || ((NSTextView *)ed).markedRange.length > 0;
   }
   return NO;
 #else
@@ -576,13 +225,12 @@ void write_text_input_preserving_selection(NvePlatformView *view, NSString *text
 #if TARGET_OS_OSX
   if ([view isKindOfClass:[NSTextField class]]) {
     NSTextField *field = (NSTextField *)view;
-    NSTextView *editor = [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
-    const NSRange prev = editor != nil ? editor.selectedRange : NSMakeRange(0u, 0u);
+    NSTextView *ed = [field.currentEditor isKindOfClass:[NSTextView class]] ? (NSTextView *)field.currentEditor : nil;
+    const NSRange prev = ed != nil ? ed.selectedRange : NSMakeRange(0u, 0u);
     field.stringValue = safe;
-    if (editor != nil) {
-      const NSUInteger len = safe.length;
-      const NSUInteger loc = std::min(prev.location, len);
-      editor.selectedRange = NSMakeRange(loc, std::min(prev.length, len - loc));
+    if (ed != nil) {
+      const NSUInteger len = safe.length, loc = std::min(prev.location, len);
+      ed.selectedRange = NSMakeRange(loc, std::min(prev.length, len - loc));
     }
   }
 #else
@@ -602,8 +250,7 @@ void write_text_input_preserving_selection(NvePlatformView *view, NSString *text
     UITextView *tv = (UITextView *)view;
     const NSRange prev = tv.selectedRange;
     tv.text = safe;
-    const NSUInteger len = safe.length;
-    const NSUInteger loc = std::min(prev.location, len);
+    const NSUInteger len = safe.length, loc = std::min(prev.location, len);
     tv.selectedRange = NSMakeRange(loc, std::min(prev.length, len - loc));
   }
 #endif
@@ -622,10 +269,7 @@ void apply_text_input_props(NvePlatformView *view, std::string_view text, const 
   field.selectable = !sem.disabled;
   field.usesSingleLineMode = sem.multiline ? NO : YES;
   field.lineBreakMode = sem.multiline ? NSLineBreakByWordWrapping : NSLineBreakByClipping;
-  if (field.cell != nil) {
-    field.cell.wraps = sem.multiline ? YES : NO;
-    field.cell.scrollable = sem.multiline ? NO : YES;
-  }
+  if (field.cell != nil) { field.cell.wraps = sem.multiline ? YES : NO; field.cell.scrollable = sem.multiline ? NO : YES; }
   apply_text_input_hints(field, sem);
   if (apply_text && !is_text_input_composing_ime(field) && ![field.stringValue isEqualToString:nextText]) {
     write_text_input_preserving_selection(field, nextText);

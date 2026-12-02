@@ -1,7 +1,7 @@
 #import "NveAppleSceneReconciler.h"
 #import "NveAppleCanvasView.h"
 #import "NveAppleSvgView.h"
-#import "NveAppleImageDecoder.h"
+#import "NveAppleImageCache.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleSceneNodes.h"
 #import "NveAppleTablePluginRegistry.h"

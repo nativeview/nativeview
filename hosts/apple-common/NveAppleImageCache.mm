@@ -1,537 +1,175 @@
 #import "NveAppleImageCache.h"
-#import "NveAppleImageDecoder.h"
+#include <nve_apple_image_core.h>
 
+#import <QuartzCore/QuartzCore.h>
 #import <dispatch/dispatch.h>
 
-#include <nve/generated/nve_image_cache_policy.generated.h>
-#include <nve/host/clock.hpp>
-#include <nve/host/image_cache_abi.h>
+#include <nve/host/xxh64.hpp>
 
 #include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <deque>
-#include <functional>
-#include <mutex>
-#include <string>
-#include <unordered_map>
+#include <cinttypes>
+#include <cstdio>
 #include <utility>
-#include <vector>
 
 namespace nve::apple {
 
 namespace {
 
-constexpr size_t kMaxPendingDecodeJobs = NVE_MAX_PENDING_DECODE_JOBS;
-constexpr size_t kMaxConcurrentDecoders = 4u;
-constexpr size_t kMaxDimensionEntries = 1024u;
-/// Bound on callbacks waiting for queue space (stale ones belong to long-removed views).
-constexpr size_t kMaxDeferred = 1024u;
-constexpr uint16_t kUnknownDimensionsBucket = 0xFFFFu;
+NveAppleImageFit to_core_fit(ImageResizeMode m) noexcept { return static_cast<NveAppleImageFit>(static_cast<uint8_t>(m)); }
 
-
-std::string make_inflight_key(std::string_view src_key, uint16_t bucket) {
-  if (bucket == 0u) return std::string(src_key);
-  std::string out(src_key);
-  out.append("#b");
-  out.append(std::to_string(bucket));
-  return out;
+NvePlatformImage * _Nullable wrap_cgimage(CGImageRef _Nullable cg, CGSize nat) {
+  if (!cg) return nil;
+  const size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+  const CGFloat nw = nat.width > 0.0 ? nat.width : static_cast<CGFloat>(w);
+  const CGFloat nh = nat.height > 0.0 ? nat.height : static_cast<CGFloat>(h);
+#if TARGET_OS_OSX
+  return [[NSImage alloc] initWithCGImage:cg size:NSMakeSize(nw, nh)];
+#else
+  (void)nh;
+  return [UIImage imageWithCGImage:cg scale:nw > 0.0 ? std::max<CGFloat>(0.01, static_cast<CGFloat>(w) / nw) : 1.0 orientation:UIImageOrientationUp];
+#endif
 }
+
+NvePlatformImage * _Nullable take_decoded(const NveAppleDecodedImage &d) {
+  if (!d.image) return nil;
+  NvePlatformImage *img = wrap_cgimage(d.image, d.natural_size);
+  CGImageRelease(d.image);
+  return img;
+}
+
+struct ReadyBox { void (^block)(NvePlatformImage * _Nullable); };
+void ready_cb(void *ctx, NveAppleImageReadyStatus st, const NveAppleDecodedImage *img) {
+  auto *b = static_cast<ReadyBox *>(ctx);
+  if (!b || !b->block || st == NVE_APPLE_IMAGE_READY_FAILED) return;
+  NvePlatformImage *w = (st == NVE_APPLE_IMAGE_READY_OK && img) ? wrap_cgimage(img->image, img->natural_size) : nil;
+  void (^cb)(NvePlatformImage * _Nullable) = b->block;
+  dispatch_async(dispatch_get_main_queue(), ^{ cb(w); });
+}
+void del_ready(void *ctx) { delete static_cast<ReadyBox *>(ctx); }
+void gate_cb(void *ctx) { if (auto *fn = static_cast<std::function<void()> *>(ctx); fn && *fn) (*fn)(); }
+void del_gate(void *ctx) { delete static_cast<std::function<void()> *>(ctx); }
 
 }  // namespace
 
-struct AppleImageCache::Impl : std::enable_shared_from_this<AppleImageCache::Impl> {
-  using Callback = void (^)(NvePlatformImage * _Nullable);
-  using DecodeFn = std::function<DecodedAppleImage(std::optional<uint16_t>)>;
-
-  struct StoredImage {
-    NvePlatformImage *image = nil;
-    size_t bytes = 0u;
-  };
-
-  struct Waiters {
-    uint64_t gen = 0u;
-    std::vector<Callback> callbacks;
-  };
-
-  struct Job {
-    std::string src_key;
-    std::string inflight_key;
-    uint16_t bucket = 0u;
-    uint32_t cache_gen = 1u;
-    uint64_t gen = 0u;
-    std::optional<uint16_t> explicit_bucket;
-    DecodeFn decode;
-    std::shared_ptr<Waiters> waiters;
-  };
-
-  static void evict_stored(uintptr_t handle, void * /*ctx*/) noexcept {
-    delete reinterpret_cast<StoredImage *>(handle);
+AppleImageCache::AppleImageCache(size_t max_entries, size_t max_bytes, std::function<void()> decode_gate) {
+  NveAppleImageCacheConfig cfg{};
+  cfg.max_entries = max_entries; cfg.max_bytes = max_bytes; cfg.register_global = true;
+  if (decode_gate) {
+    cfg.decode_gate = &gate_cb;
+    cfg.gate_ctx = new std::function<void()>(std::move(decode_gate));
+    cfg.gate_destroy = &del_gate;
   }
-
-  static void retain_stored(uintptr_t handle, void *ctx) noexcept {
-    auto *stored = reinterpret_cast<StoredImage *>(handle);
-    auto *out = static_cast<CFTypeRef *>(ctx);
-    if (stored != nullptr && stored->image != nil && out != nullptr) {
-      *out = (__bridge_retained CFTypeRef)stored->image;
-    }
-  }
-
-  Impl(size_t max_entries, size_t max_bytes_budget, std::function<void()> gate)
-      : decode_gate(std::move(gate)),
-        capacity(std::max<size_t>(1u, max_entries)),
-        max_bytes(std::max<size_t>(1u, max_bytes_budget)),
-        drain_group(dispatch_group_create()) {
-    cache = nve_image_cache_create(static_cast<uint32_t>(capacity), max_bytes, &Impl::evict_stored, nullptr);
-  }
-
-  ~Impl() {
-    if (cache != nullptr) {
-      nve_image_cache_destroy(cache);
-      cache = nullptr;
-    }
-  }
-
-  std::function<void()> decode_gate;
-  mutable std::mutex mu;
-  NveImageCache *cache = nullptr;
-  size_t capacity;
-  size_t max_bytes;
-  uint64_t generation = 1u;
-  bool destroyed = false;
-  /// Bounded FIFO natural-size metadata so lookups compute the exact bucket the decoder inserts.
-  std::unordered_map<std::string, CGSize> dimensions;
-  std::deque<std::string> dimension_order;
-  /// Most recently delivered bucket per source for placeholder fallback on bucket upgrade/downgrade.
-  std::unordered_map<std::string, uint16_t> placeholder_bucket;
-  std::unordered_map<std::string, std::shared_ptr<Waiters>> in_flight;
-  std::deque<Job> jobs;
-  std::deque<Callback> deferred;
-  size_t active_pumps = 0u;
-  dispatch_group_t drain_group;
-
-  void record_dimensions_locked(const std::string &src_key, CGSize natural) {
-    const bool readable = natural.width > 0.0 && natural.height > 0.0;
-    if (!readable && dimensions.count(src_key) != 0u) return;
-    if (dimensions.insert_or_assign(src_key, readable ? natural : CGSizeZero).second) {
-      dimension_order.push_back(src_key);
-      if (dimension_order.size() > kMaxDimensionEntries) {
-        dimensions.erase(dimension_order.front());
-        dimension_order.pop_front();
-      }
-    }
-  }
-
-  bool deliver_to_cache(const std::string &src_key, uint16_t bucket, uint32_t cache_gen,
-                        const DecodedAppleImage &decoded, uint64_t now_ms) {
-    if (decoded.image == nil || cache == nullptr) return false;
-    {
-      std::lock_guard<std::mutex> lock(mu);
-      record_dimensions_locked(src_key, decoded.natural);
-    }
-    const uint16_t eff_bucket = decoded.is_natural ? 0u : decoded.bucket;
-    if (eff_bucket != bucket) {
-      nve_image_cache_cancel(cache, reinterpret_cast<const uint8_t *>(src_key.data()), src_key.size(),
-                             bucket, cache_gen);
-    }
-    const size_t bytes = std::max<size_t>(1u, decoded.bytes);
-    auto *stored = new StoredImage{decoded.image, bytes};
-    const uint32_t w = static_cast<uint32_t>(std::max(1.0, decoded.natural.width));
-    const uint32_t h = static_cast<uint32_t>(std::max(1.0, decoded.natural.height));
-    const uint8_t ok = nve_image_cache_deliver(
-        cache,
-        reinterpret_cast<const uint8_t *>(src_key.data()),
-        src_key.size(),
-        eff_bucket,
-        cache_gen,
-        w,
-        h,
-        bytes,
-        reinterpret_cast<uintptr_t>(stored),
-        now_ms);
-    if (ok != 0u) {
-      std::lock_guard<std::mutex> lock(mu);
-      if (placeholder_bucket.size() >= kMaxDimensionEntries) placeholder_bucket.clear();
-      placeholder_bucket[src_key] = eff_bucket;
-      return true;
-    }
-    delete stored;
-    return false;
-  }
-
-  NvePlatformImage * _Nullable lookup_placeholder(const std::string &src_key, uint16_t ph_bucket) {
-    if (cache == nullptr) return nil;
-    NveImageLookupResult ph_res{};
-    CFTypeRef retained = nullptr;
-    const float edge = static_cast<float>(ph_bucket);
-    const uint8_t st = nve_image_cache_peek_retained(
-        cache,
-        reinterpret_cast<const uint8_t *>(src_key.data()),
-        src_key.size(),
-        edge,
-        edge,
-        &Impl::retain_stored,
-        &retained,
-        &ph_res);
-    if (st == NVE_IMAGE_LOOKUP_HIT && retained != nullptr) {
-      return (__bridge_transfer NvePlatformImage *)retained;
-    }
-    if (retained != nullptr) CFRelease(retained);
-    return nil;
-  }
-
-  /// Shared lookup → sync decode or deduplicated bounded async enqueue for every source kind.
-  NvePlatformImage * _Nullable lookup_or_load(
-      const std::string &src_key, CGSize target_px, ImageResizeMode mode, bool async_allowed,
-      Callback _Nullable on_ready, DecodeFn decode) {
-    if (cache == nullptr) return nil;
-    const uint64_t now_ms = nve::host::steady_now_ms();
-    std::optional<uint16_t> explicit_bucket;
-    std::optional<uint16_t> ph_bucket;
-    uint64_t local_gen = 1u;
-    {
-      std::lock_guard<std::mutex> lock(mu);
-      local_gen = generation;
-      if (auto dims = dimensions.find(src_key); dims != dimensions.end() && dims->second.width > 0.0) {
-        explicit_bucket = compute_target_bucket(dims->second, target_px, mode);
-      }
-      if (auto pit = placeholder_bucket.find(src_key); pit != placeholder_bucket.end()) {
-        ph_bucket = pit->second;
-      }
-    }
-    const float tw = explicit_bucket
-        ? static_cast<float>(*explicit_bucket)
-        : ((mode == ImageResizeMode::Center) ? 0.0f : static_cast<float>(std::max(0.0, target_px.width)));
-    const float th = explicit_bucket
-        ? static_cast<float>(*explicit_bucket)
-        : ((mode == ImageResizeMode::Center) ? 0.0f : static_cast<float>(std::max(0.0, target_px.height)));
-    NveImageLookupResult res{};
-    CFTypeRef retained = nullptr;
-    const uint8_t status = nve_image_cache_lookup_retained(
-        cache,
-        reinterpret_cast<const uint8_t *>(src_key.data()),
-        src_key.size(),
-        tw,
-        th,
-        now_ms,
-        &Impl::retain_stored,
-        &retained,
-        &res);
-    if (status == NVE_IMAGE_LOOKUP_HIT && retained != nullptr) {
-      return (__bridge_transfer NvePlatformImage *)retained;
-    }
-    if (retained != nullptr) CFRelease(retained);
-    NvePlatformImage *placeholder = (ph_bucket && *ph_bucket != res.bucket)
-        ? lookup_placeholder(src_key, *ph_bucket)
-        : nil;
-    if (status == NVE_IMAGE_LOOKUP_INVALID || status == NVE_IMAGE_LOOKUP_FAILED_BACKOFF) {
-      return placeholder;
-    }
-    if (!async_allowed || on_ready == nil) {
-      DecodedAppleImage decoded = decode(explicit_bucket);
-      if (decoded.image == nil) {
-        nve_image_cache_fail(cache, reinterpret_cast<const uint8_t *>(src_key.data()), src_key.size(),
-                             res.bucket, res.generation, now_ms);
-        return placeholder;
-      }
-      deliver_to_cache(src_key, res.bucket, res.generation, decoded, now_ms);
-      return decoded.image;
-    }
-    std::lock_guard<std::mutex> lock(mu);
-    if (destroyed) {
-      if (status == NVE_IMAGE_LOOKUP_MISS) {
-        nve_image_cache_cancel(cache, reinterpret_cast<const uint8_t *>(src_key.data()), src_key.size(),
-                               res.bucket, res.generation);
-      }
-      return placeholder;
-    }
-    if (generation != local_gen) {
-      if (status == NVE_IMAGE_LOOKUP_MISS) {
-        nve_image_cache_cancel(cache, reinterpret_cast<const uint8_t *>(src_key.data()), src_key.size(),
-                               res.bucket, res.generation);
-      }
-      deliver_async({[on_ready copy]}, nil);
-      return placeholder;
-    }
-    const std::string inflight_key = make_inflight_key(
-        src_key, explicit_bucket ? res.bucket : kUnknownDimensionsBucket);
-    std::shared_ptr<Waiters> &slot = in_flight[inflight_key];
-    if (slot && slot->gen >= local_gen) {
-      if (status == NVE_IMAGE_LOOKUP_MISS) {
-        nve_image_cache_cancel(cache, reinterpret_cast<const uint8_t *>(src_key.data()), src_key.size(),
-                               res.bucket, res.generation);
-      }
-      slot->callbacks.push_back([on_ready copy]);
-      return placeholder;
-    }
-    if (jobs.size() >= kMaxPendingDecodeJobs) {
-      in_flight.erase(inflight_key);
-      if (status == NVE_IMAGE_LOOKUP_MISS) {
-        nve_image_cache_cancel(cache, reinterpret_cast<const uint8_t *>(src_key.data()), src_key.size(),
-                               res.bucket, res.generation);
-      }
-      if (deferred.size() >= kMaxDeferred) deferred.pop_front();
-      deferred.push_back([on_ready copy]);
-      return placeholder;
-    }
-    slot = std::make_shared<Waiters>(Waiters{local_gen, {[on_ready copy]}});
-    jobs.push_back(Job{src_key, inflight_key, res.bucket, res.generation, local_gen, explicit_bucket,
-                       std::move(decode), slot});
-    if (active_pumps < kMaxConcurrentDecoders) {
-      active_pumps += 1u;
-      std::shared_ptr<Impl> self = shared_from_this();
-      dispatch_group_t group = drain_group;
-      dispatch_group_enter(group);
-      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        self->pump();
-        dispatch_group_leave(group);
-      });
-    }
-    return placeholder;
-  }
-
-  static void deliver_async(std::vector<Callback> callbacks, NvePlatformImage * _Nullable image) {
-    if (callbacks.empty()) return;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      for (Callback cb : callbacks) {
-        if (cb != nil) cb(image);
-      }
-    });
-  }
-
-  std::vector<Callback> take_waiters_locked(const Job &job) {
-    if (auto it = in_flight.find(job.inflight_key); it != in_flight.end() && it->second == job.waiters) {
-      in_flight.erase(it);
-    }
-    return std::move(job.waiters->callbacks);
-  }
-
-  void pump() {
-    for (;;) {
-      Job job;
-      {
-        std::lock_guard<std::mutex> lock(mu);
-        if (jobs.empty() || destroyed) {
-          active_pumps -= 1u;
-          return;
-        }
-        job = std::move(jobs.back());
-        jobs.pop_back();
-      }
-      if (decode_gate) decode_gate();
-      const bool fenced = [&] {
-        std::lock_guard<std::mutex> lock(mu);
-        return generation != job.gen;
-      }();
-      DecodedAppleImage decoded = fenced ? DecodedAppleImage{} : job.decode(job.explicit_bucket);
-      const uint64_t now_ms = nve::host::steady_now_ms();
-      if (!fenced && decoded.image != nil) {
-        deliver_to_cache(job.src_key, job.bucket, job.cache_gen, decoded, now_ms);
-      } else if (!fenced && cache != nullptr) {
-        nve_image_cache_fail(cache, reinterpret_cast<const uint8_t *>(job.src_key.data()),
-                             job.src_key.size(), job.bucket, job.cache_gen, now_ms);
-      }
-      std::vector<Callback> callbacks;
-      std::vector<Callback> retry;
-      bool current = false;
-      {
-        std::lock_guard<std::mutex> lock(mu);
-        callbacks = take_waiters_locked(job);
-        current = !destroyed && generation == job.gen;
-        const size_t wake = jobs.empty() ? deferred.size()
-                                         : std::min(deferred.size(), kMaxPendingDecodeJobs - jobs.size());
-        for (size_t i = 0; i < wake; ++i) {
-          retry.push_back(deferred.back());
-          deferred.pop_back();
-        }
-      }
-      if (!current) {
-        deliver_async(std::move(callbacks), nil);
-      } else if (decoded.image != nil) {
-        deliver_async(std::move(callbacks), decoded.image);
-      }
-      deliver_async(std::move(retry), nil);
-    }
-  }
-
-  void trim(MemoryPressureLevel level) noexcept {
-    if (cache != nullptr) {
-      nve_image_cache_trim(cache, static_cast<uint8_t>(level));
-    }
-    if (level == MemoryPressureLevel::Critical) {
-      std::lock_guard<std::mutex> lock(mu);
-      generation += 1u;
-      placeholder_bucket.clear();
-    }
-  }
-
-  void purge_locked() {
-    generation += 1u;
-    placeholder_bucket.clear();
-    if (cache != nullptr) {
-      nve_image_cache_trim(cache, NVE_MEMORY_PRESSURE_CRITICAL);
-    }
-  }
-};
-
-namespace {
-
-/// Every live cache, so OS memory pressure reaches per-reconciler caches too (not just the shared one).
-std::mutex &registry_mutex() {
-  static std::mutex mu;
-  return mu;
+  core_ = nve_apple_image_cache_create(&cfg);
 }
 
-std::vector<std::weak_ptr<AppleImageCache::Impl>> &registry() {
-  static auto *caches = new std::vector<std::weak_ptr<AppleImageCache::Impl>>();
-  return *caches;
-}
-
-}  // namespace
-
-AppleImageCache::AppleImageCache(size_t max_entries, size_t max_bytes, std::function<void()> decode_gate)
-    : impl_(std::make_shared<Impl>(max_entries, max_bytes, std::move(decode_gate))) {
-  std::lock_guard<std::mutex> lock(registry_mutex());
-  auto &caches = registry();
-  std::erase_if(caches, [](const auto &weak) { return weak.expired(); });
-  caches.push_back(impl_);
-}
-
-AppleImageCache::~AppleImageCache() {
-  // Never blocks: running pumps hold their own `shared_ptr<Impl>` and exit after their current job.
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  impl_->destroyed = true;
-  impl_->jobs.clear();
-  impl_->in_flight.clear();
-  impl_->deferred.clear();
-}
-
-void trim_all_image_caches(MemoryPressureLevel level) noexcept {
-  std::vector<std::shared_ptr<AppleImageCache::Impl>> live;
-  {
-    std::lock_guard<std::mutex> lock(registry_mutex());
-    for (const auto &weak : registry()) {
-      if (auto cache = weak.lock()) live.push_back(std::move(cache));
-    }
-  }
-  for (const auto &impl : live) impl->trim(level);
-}
-
-size_t live_image_cache_count() noexcept {
-  std::lock_guard<std::mutex> lock(registry_mutex());
-  return static_cast<size_t>(std::count_if(registry().begin(), registry().end(),
-                                            [](const auto &weak) { return !weak.expired(); }));
-}
+AppleImageCache::~AppleImageCache() { nve_apple_image_cache_destroy(core_); core_ = nullptr; }
 
 NvePlatformImage * _Nullable AppleImageCache::image_for_source(std::string_view src) {
   return lookup_or_load_source(src, CGSizeZero, ImageResizeMode::Center, false, nil);
 }
 
 NvePlatformImage * _Nullable AppleImageCache::lookup_or_load_source(
-    std::string_view src,
-    CGSize target_size_px,
-    ImageResizeMode mode,
-    bool async_allowed,
-    void (^ _Nullable on_ready)(NvePlatformImage * _Nullable image)) {
-  if (src.empty()) return nil;
-  std::string src_key(src);
-  return impl_->lookup_or_load(
-      src_key, target_size_px, mode, async_allowed && !is_tiny_inline_source(src), on_ready,
-      [src_key, target_size_px, mode](std::optional<uint16_t> bucket) {
-        return decode_apple_source(src_key, target_size_px, mode, bucket);
-      });
+    std::string_view src, CGSize target_px, ImageResizeMode mode, bool async_allowed,
+    void (^ _Nullable on_ready)(NvePlatformImage * _Nullable)) {
+  if (!core_ || src.empty()) return nil;
+  ReadyBox *b = (async_allowed && on_ready) ? new ReadyBox{[on_ready copy]} : nullptr;
+  NveAppleDecodedImage out{};
+  const bool hit = nve_apple_image_cache_lookup_or_load_source(
+      core_, src.data(), src.size(), target_px, to_core_fit(mode), async_allowed && b,
+      b ? &ready_cb : nullptr, b, b ? &del_ready : nullptr, &out);
+  return hit ? take_decoded(out) : nil;
 }
 
 NvePlatformImage * _Nullable AppleImageCache::lookup_or_load_encoded(
-    std::string_view key,
-    NSData * _Nullable data,
-    CGSize target_size_px,
-    ImageResizeMode mode,
-    bool async_allowed,
-    void (^ _Nullable on_ready)(NvePlatformImage * _Nullable image)) {
-  if (key.empty() || data == nil || data.length == 0u) return nil;
-  NSData *data_copy = [data copy];
-  std::string src_key(key);
-  // In-memory bytes reveal their natural size from the header for free, so even the first request
-  // uses the exact aspect-aware bucket the decoder inserts.
-  const bool dims_known = [&] {
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    return impl_->dimensions.count(src_key) != 0u;
-  }();
-  if (!dims_known) {
-    const CGSize natural = encoded_natural_size(data_copy);
-    std::lock_guard<std::mutex> lock(impl_->mu);
-    impl_->record_dimensions_locked(src_key, natural);
+    std::string_view key, NSData * _Nullable data, CGSize target_px, ImageResizeMode mode, bool async_allowed,
+    void (^ _Nullable on_ready)(NvePlatformImage * _Nullable)) {
+  if (!core_ || key.empty() || !data || data.length == 0u) return nil;
+  ReadyBox *b = (async_allowed && on_ready) ? new ReadyBox{[on_ready copy]} : nullptr;
+  NveAppleDecodedImage out{};
+  const bool hit = nve_apple_image_cache_lookup_or_load_encoded(
+      core_, key.data(), key.size(), static_cast<const uint8_t *>(data.bytes), data.length,
+      target_px, to_core_fit(mode), async_allowed && b, b ? &ready_cb : nullptr, b, b ? &del_ready : nullptr, &out);
+  return hit ? take_decoded(out) : nil;
+}
+
+void AppleImageCache::trim_memory(MemoryPressureLevel lvl) noexcept {
+  if (core_) nve_apple_image_cache_trim(core_, static_cast<NveAppleMemoryPressureLevel>(static_cast<uint8_t>(lvl)));
+}
+void AppleImageCache::clear() noexcept { if (core_) nve_apple_image_cache_clear(core_); }
+void AppleImageCache::drain() noexcept { if (core_) (void)nve_apple_image_cache_drain(core_); }
+size_t AppleImageCache::size() const noexcept { return core_ ? nve_apple_image_cache_stats(core_).count : 0u; }
+size_t AppleImageCache::total_bytes() const noexcept { return core_ ? nve_apple_image_cache_stats(core_).total_bytes : 0u; }
+size_t AppleImageCache::capacity() const noexcept { return core_ ? nve_apple_image_cache_stats(core_).max_entries : 0u; }
+size_t AppleImageCache::max_bytes() const noexcept { return core_ ? nve_apple_image_cache_stats(core_).max_bytes : 0u; }
+uint64_t AppleImageCache::generation() const noexcept { return core_ ? nve_apple_image_cache_stats(core_).generation : 0u; }
+
+void trim_all_image_caches(MemoryPressureLevel lvl) noexcept {
+  nve_apple_image_cache_trim_all(static_cast<NveAppleMemoryPressureLevel>(static_cast<uint8_t>(lvl)));
+}
+size_t live_image_cache_count() noexcept { return nve_apple_image_cache_live_count(); }
+uint16_t quantize_image_bucket(uint32_t px) noexcept { return nve_apple_image_quantize_bucket(px); }
+ImageResizeMode parse_image_resize_mode(std::string_view raw) noexcept {
+  return static_cast<ImageResizeMode>(static_cast<uint8_t>(nve_apple_image_parse_fit(raw.data(), raw.size())));
+}
+bool is_tiny_encoded(NSData * _Nullable d) {
+  return d && d.length > 0u && nve_apple_image_is_tiny_encoded(static_cast<const uint8_t *>(d.bytes), d.length);
+}
+std::string encoded_bytes_cache_key(std::span<const uint8_t> bytes) {
+  char key[48];
+  std::snprintf(key, sizeof key, "nve-res://enc/%016" PRIx64 "-%zu", nve::host::xxh64(bytes), bytes.size());
+  return key;
+}
+NvePlatformImage * _Nullable decode_image_data(NSData * _Nullable data) {
+  return decode_image_data_scaled(data, CGSizeZero, ImageResizeMode::Center, nullptr, nullptr, nullptr);
+}
+NvePlatformImage * _Nullable decode_image_data_scaled(
+    NSData * _Nullable data, CGSize target_px, ImageResizeMode mode,
+    size_t * _Nullable out_bytes, uint16_t * _Nullable out_bucket, bool * _Nullable out_is_natural) {
+  NveAppleDecodedImage res{};
+  if (data && data.length > 0u) {
+    (void)nve_apple_image_decode_data(static_cast<const uint8_t *>(data.bytes), data.length, target_px, to_core_fit(mode), -1, &res);
   }
-  return impl_->lookup_or_load(
-      src_key, target_size_px, mode, async_allowed && !is_tiny_encoded(data_copy), on_ready,
-      [data_copy, target_size_px, mode](std::optional<uint16_t> bucket) {
-        return decode_apple_data(data_copy, target_size_px, mode, bucket);
-      });
+  if (out_bytes) *out_bytes = res.byte_count;
+  if (out_bucket) *out_bucket = res.bucket_px;
+  if (out_is_natural) *out_is_natural = res.is_natural_size;
+  return take_decoded(res);
 }
 
-void AppleImageCache::trim_memory(MemoryPressureLevel level) noexcept {
-  impl_->trim(level);
-}
-
-void AppleImageCache::clear() noexcept {
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  impl_->purge_locked();
-  impl_->dimensions.clear();
-  impl_->dimension_order.clear();
-}
-
-void AppleImageCache::drain() noexcept {
-  dispatch_group_wait(impl_->drain_group, DISPATCH_TIME_FOREVER);
-}
-
-size_t AppleImageCache::size() const noexcept {
-  size_t entries = 0u;
-  if (impl_->cache != nullptr) {
-    nve_image_cache_stats(impl_->cache, &entries, nullptr);
+void apply_image_resize_mode(NvePlatformImageView * _Nullable v, ImageResizeMode mode, float border_radius) {
+  if (!v) return;
+  const BOOL hasR = border_radius > 0.0f;
+#if TARGET_OS_OSX
+  v.wantsLayer = YES; v.imageAlignment = NSImageAlignCenter;
+  if (mode == ImageResizeMode::Cover) { v.imageScaling = NSImageScaleProportionallyUpOrDown; v.layer.contentsGravity = kCAGravityResizeAspectFill; v.layer.masksToBounds = YES; }
+  else if (mode == ImageResizeMode::Contain) { v.imageScaling = NSImageScaleProportionallyUpOrDown; v.layer.contentsGravity = kCAGravityResizeAspect; v.layer.masksToBounds = hasR; }
+  else if (mode == ImageResizeMode::Stretch) { v.imageScaling = NSImageScaleAxesIndependently; v.layer.contentsGravity = kCAGravityResize; v.layer.masksToBounds = hasR; }
+  else if (mode == ImageResizeMode::ScaleDown) { v.imageScaling = NSImageScaleProportionallyDown; v.layer.contentsGravity = kCAGravityCenter; v.layer.masksToBounds = YES; }
+  else { v.imageScaling = NSImageScaleNone; v.layer.contentsGravity = kCAGravityCenter; v.layer.masksToBounds = YES; }
+#else
+  if (mode == ImageResizeMode::Cover) { v.contentMode = UIViewContentModeScaleAspectFill; v.clipsToBounds = YES; }
+  else if (mode == ImageResizeMode::Contain) { v.contentMode = UIViewContentModeScaleAspectFit; v.clipsToBounds = hasR; }
+  else if (mode == ImageResizeMode::Stretch) { v.contentMode = UIViewContentModeScaleToFill; v.clipsToBounds = hasR; }
+  else if (mode == ImageResizeMode::Center) { v.contentMode = UIViewContentModeCenter; v.clipsToBounds = YES; }
+  else {
+    const CGSize img = v.image.size, box = v.bounds.size;
+    v.contentMode = (img.width > box.width || img.height > box.height) ? UIViewContentModeScaleAspectFit : UIViewContentModeCenter;
+    v.clipsToBounds = YES;
   }
-  return entries;
+#endif
 }
 
-size_t AppleImageCache::total_bytes() const noexcept {
-  size_t bytes = 0u;
-  if (impl_->cache != nullptr) {
-    nve_image_cache_stats(impl_->cache, nullptr, &bytes);
-  }
-  return bytes;
-}
-
-size_t AppleImageCache::capacity() const noexcept {
-  return impl_->capacity;
-}
-
-size_t AppleImageCache::max_bytes() const noexcept {
-  return impl_->max_bytes;
-}
-
-uint64_t AppleImageCache::generation() const noexcept {
-  std::lock_guard<std::mutex> lock(impl_->mu);
-  return impl_->generation;
-}
-
-NvePlatformImage * _Nullable issue_image_request(std::shared_ptr<const ImageRequest> request, ImageSink _Nonnull sink) {
+NvePlatformImage * _Nullable issue_image_request(std::shared_ptr<const ImageRequest> req, ImageSink _Nonnull sink) {
   ImageSink retained = [sink copy];
   void (^on_ready)(NvePlatformImage * _Nullable) = ^(NvePlatformImage * _Nullable image) {
-    if (image != nil) {
-      retained(image);
-      return;
-    }
-    if (!retained(nil)) return;  // "request again", but the view moved on
-    NvePlatformImage *immediate = issue_image_request(request, retained);
-    if (immediate != nil) retained(immediate);
+    if (image) { retained(image); return; }
+    if (!retained(nil)) return;
+    if (NvePlatformImage *imm = issue_image_request(req, retained)) retained(imm);
   };
-  if (request->encoded != nil) {
-    const std::shared_ptr<AppleImageCache> cache = request->encoded_cache.lock();
-    if (!cache) return nil;  // the owning reconciler is gone
-    return cache->lookup_or_load_encoded(
-        request->encoded_key, request->encoded, request->target_px, request->fit, true, on_ready);
+  if (req->encoded) {
+    const auto cache = req->encoded_cache.lock();
+    return cache ? cache->lookup_or_load_encoded(req->encoded_key, req->encoded, req->target_px, req->fit, true, on_ready) : nil;
   }
-  return shared_image_cache().lookup_or_load_source(request->url, request->target_px, request->fit, true, on_ready);
+  return shared_image_cache().lookup_or_load_source(req->url, req->target_px, req->fit, true, on_ready);
 }
 
 AppleImageCache &shared_image_cache() {
@@ -539,4 +177,4 @@ AppleImageCache &shared_image_cache() {
   return *kShared;
 }
 
-} // namespace nve::apple
+}  // namespace nve::apple

@@ -4,6 +4,18 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## OS Unification Phase 5A: Shared `NveAppleCore` (Apple Image Cache/Decoder, CoreText Typography & TextInput Hints)
+
+- **Added shared `NveAppleCore` SwiftPM + CMake package under `hosts/apple-common/`**:
+  - Created `hosts/apple-common/Package.swift` (SwiftPM 5.9, `.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)`, zero `.unsafeFlags`, zero viral Swift C++ interop) exposing the pure C / ARC Objective-C library target `NveAppleCore` (`hosts/apple-common/Sources/NveAppleCore/{include/*.h,*.m}`).
+  - Wired `hosts/swiftui-kit/Package.swift` to depend on `NveAppleCore`, wired `hosts/macos-shell/CMakeLists.txt`, `hosts/ios-shell/run-simulator.sh`, and `scripts/check-suites.sh` (`suite_ios_simulator_sdk`) to compile those exact `.m` sources with `-fobjc-arc -Wall -Wextra -Werror`, and updated `scripts/land-check.sh` + `scripts/tests/test_land_check.py` so `hosts/apple-common/*` routes to `macos-shell ios-sim swiftui-kit`.
+- **Unified Apple Image Cache + Decoder (`nve_apple_image_core.{h,m}`, `nve_apple_image_decoder.m`)**:
+  - Consolidated `hosts/apple-common/NveAppleImageCache.{h,mm}` + `NveAppleImageDecoder.{h,mm}` and `hosts/swiftui-kit/Sources/NveSwiftUI/{NveImageCache.swift,NveImageDecoder.swift,NveImageLru.swift,NveImageCacheClock.swift}` into one canonical ARC Objective-C core returning `CGImageRef` + natural size with O(1) bucketed LRU + hysteresis, generation tokens, in-flight coalescing/parking, OS memory-pressure purge, C completion callbacks (`OK` / `RETRY` / `FAILED`), injectable test clocks/decode gates, and generated `nve_image_cache_policy.generated.h` constants (`NVE_FAILED_DECODE_RETRY_MS`, `NVE_MAX_PENDING_DECODE_JOBS`, `NVE_IMAGE_DECODE_BUCKETS`, `NVE_SMALL_ICON_NATURAL_THRESHOLD_PX`, `NVE_SYNC_INLINE_DECODE_MAX_BYTES`).
+  - Deleted `NveAppleImageDecoder.{h,mm}` and `NveImageDecoder.swift`, `NveImageLru.swift`, `NveImageCacheClock.swift`, retired the `hosts/apple-common/` `FAILED_DECODE_RETRY_MS` row from `packages/tools/arch-invariants/src/placement/policy_reads.rs`, and closed the Slice 1B follow-up in `docs/BACKLOG.md`.
+- **Unified Apple CoreText Typography/Measurement & `TextInput` Hints (`nve_apple_text_core.{h,m}`, `nve_apple_text_hints_core.{h,m}`)**:
+  - Consolidated CSS `font-family` parsing, `CTFont` resolution/caching, wrap/line-height/alignment resolution, `NSAttributedString`/`CFAttributedString` paragraph construction, min-content measurement, CoreText sizing, and `InputMode`/`InputKind`/`AutofillHint`/`max_length` grapheme clamping + AppKit/UIKit trait application across `hosts/apple-common` and `hosts/swiftui-kit`.
+  - Lowered `HOST_PROD_LOC` for `hosts/swiftui-kit` (`8_635 → 7_476`, **−1,159 LOC**) while keeping `hosts/apple-common` within its `6_395` ceiling (zero `Placement-Growth`).
+
 ## Tier 0+1 Layout & Incremental Resync Optimization (`3518d4bc2`, `1a0077cbd`, `c3564343a`, `ed32d773d`)
 
 - **Slice 1 — `TaffyStoreLayout` Adapter Slimming, `changed_rects`, Relayout Boundaries & Subtree Inheritance (`packages/core/layout`, `packages/modules/layout-yoga`)**:

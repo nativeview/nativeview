@@ -162,6 +162,9 @@ struct NodeView {
 
 using host::apple::color_from_rgba;
 
+/// Physical pixels per point of `view` (its window / screen, else the main screen, else 2).
+CGFloat backing_scale(NvePlatformView *_Nullable view);
+
 /// Resolves a CSS `font-family` list (`nve/host/font_family.hpp`) at `size` / CSS `weight` / italic.
 NvePlatformFont *_Nonnull platform_font(
     float size,

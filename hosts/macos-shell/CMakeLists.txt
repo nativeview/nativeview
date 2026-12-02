@@ -19,6 +19,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 nve_add_apple_os_modules()
 
 set(NVE_APPLE_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../apple-common")
+set(NVE_APPLE_CORE_DIR "${NVE_APPLE_COMMON_DIR}/Sources/NveAppleCore")
 set(NVE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules")
 
 # Optional Apple module adapters (always configured as static targets for testing, but NEVER linked
@@ -37,8 +38,11 @@ if(NOT TARGET nve::camera_apple)
 endif()
 
 add_library(nve_macos_shell_lib STATIC
+  "${NVE_APPLE_CORE_DIR}/nve_apple_image_decoder.m"
+  "${NVE_APPLE_CORE_DIR}/nve_apple_image_core.m"
+  "${NVE_APPLE_CORE_DIR}/nve_apple_text_core.m"
+  "${NVE_APPLE_CORE_DIR}/nve_apple_text_hints_core.m"
   "${NVE_APPLE_COMMON_DIR}/NveAppleImageCache.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleImageDecoder.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleValueBridge.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleSupport.mm"
   "${NVE_APPLE_COMMON_DIR}/NveAppleTextLayout.mm"
@@ -59,7 +63,7 @@ add_library(nve_macos_shell_lib STATIC
   NveMacWindowManager.mm
   RCTNveMacComponentView.mm
 )
-target_include_directories(nve_macos_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${NVE_APPLE_COMMON_DIR})
+target_include_directories(nve_macos_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${NVE_APPLE_COMMON_DIR} "${NVE_APPLE_CORE_DIR}/include")
 target_compile_options(nve_macos_shell_lib PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_shell_lib PUBLIC
   nve::runtime

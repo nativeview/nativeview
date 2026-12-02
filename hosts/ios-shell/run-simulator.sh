@@ -151,6 +151,7 @@ COMMON_FLAGS=(
   -I"$REPO_ROOT/packages/modules/canvas/cxx/include"
   -I"$REPO_ROOT/packages/modules/svg/cxx/include"
   -I"$REPO_ROOT/hosts/apple-common"
+  -I"$REPO_ROOT/hosts/apple-common/Sources/NveAppleCore/include"
   -I"$REPO_ROOT/hosts/ios-shell"
 )
 
@@ -164,10 +165,12 @@ HEADER_DEPS=(
   "$REPO_ROOT"/packages/modules/svg/cxx/include/nve/svg/*.hpp
   "$REPO_ROOT"/hosts/apple-common/*.h
   "$REPO_ROOT"/hosts/apple-common/*.hpp
+  "$REPO_ROOT"/hosts/apple-common/Sources/NveAppleCore/include/*.h
   "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.h"
 )
 
 SRC_FILES=(
+  "$REPO_ROOT"/hosts/apple-common/Sources/NveAppleCore/*.m
   "$REPO_ROOT"/hosts/apple-common/*.mm
   "$REPO_ROOT/hosts/ios-shell/NveIosOsModules.mm"
   "$REPO_ROOT/hosts/ios-shell/RCTNveComponentView.mm"
@@ -279,7 +282,7 @@ for src in "${SRC_FILES[@]}"; do
   OBJ_FILES+=("$obj")
   if needs_rebuild "$obj" "$src"; then
     if [[ "$src" == *.m ]]; then
-      "${CLANG[@]}" -std=c11 "${COMMON_FLAGS[@]}" -fobjc-arc -c "$src" -o "$obj"
+      "${CLANG[@]}" -std=c11 "${COMMON_FLAGS[@]}" -Werror -fobjc-arc -c "$src" -o "$obj"
     else
       "${CLANGXX[@]}" -std=c++20 "${COMMON_FLAGS[@]}" -fobjc-arc -c "$src" -o "$obj"
     fi

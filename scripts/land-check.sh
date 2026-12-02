@@ -57,7 +57,7 @@ land_consumers_of_path() {
     packages/modules/*/CMakeLists.txt)
       echo "native-modules macos-shell windows-shell windows-mingw qt-shell gtk-shell" ;;
     packages/core/host-swift/*) echo "$LAND_SWIFT_SUITES" ;;
-    hosts/apple-common/*) echo "macos-shell ios-sim" ;;
+    hosts/apple-common/*) echo "macos-shell ios-sim swiftui-kit" ;;
     hosts/macos-shell/*) echo "macos-shell" ;;
     hosts/ios-shell/*) echo "ios-sim" ;;
     hosts/windows-shell/*) echo "windows-shell windows-mingw" ;;

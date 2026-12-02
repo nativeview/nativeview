@@ -427,12 +427,17 @@ ios_sim_clang_each() {
 suite_ios_simulator_sdk() {
   cd "$REPO_ROOT" || return 1
   # 1. Default build (zero optional module includes / defines — proves zero coupling in apple-common).
+  xcrun --sdk iphonesimulator clang \
+    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -Ihosts/apple-common/Sources/NveAppleCore/include \
+    hosts/apple-common/Sources/NveAppleCore/*.m &&
   ios_sim_clang_each \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/core/host-cxx/include \
     -Ipackages/modules/canvas/cxx/include \
     -Ipackages/modules/svg/cxx/include \
     -Ihosts/apple-common \
+    -Ihosts/apple-common/Sources/NveAppleCore/include \
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
     hosts/ios-shell/*.mm &&
@@ -501,6 +506,7 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/camera/cxx/include \
     -Ipackages/modules/camera/apple \
     -Ihosts/apple-common \
+    -Ihosts/apple-common/Sources/NveAppleCore/include \
     -Ihosts/ios-shell \
     hosts/apple-common/*.mm \
     hosts/ios-shell/*.mm \

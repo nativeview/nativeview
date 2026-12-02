@@ -19,6 +19,8 @@ let package = Package(
     dependencies: [
         // Static host runtime + the generated C ABI (`nve codegen abi`), shared by every Apple host.
         .package(path: "../../packages/core/host-swift"),
+        // Shared Apple ARC Objective-C cores (image cache/decoder, CoreText typography, text input hints).
+        .package(path: "../apple-common"),
         .package(path: "../../packages/modules/clipboard"),
         .package(path: "../../packages/modules/filesystem"),
         .package(path: "../../packages/modules/secure-store"),
@@ -32,6 +34,7 @@ let package = Package(
         .target(
             name: "NveSwiftUI",
             dependencies: [
+                .product(name: "NveAppleCore", package: "apple-common"),
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),
