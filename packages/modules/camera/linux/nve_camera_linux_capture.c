@@ -361,9 +361,12 @@ int32_t nve_cam_linux_recorder_append_frame(
   } else if (rec->pts.paused || rec->limit_reached) {
     rc = NVE_MOD_OK;
   } else {
+    /* Preview PTS on a local copy and check limits BEFORE committing `rec->pts` so auto-stop
+     * never over-counts an unwritten frame. */
+    NveCamLinuxPtsTracker next_pts = rec->pts;
     int64_t adj_ns = 0;
-    if (nve_cam_linux_pts_ingest(&rec->pts, pts_ns, &adj_ns)) {
-      const uint64_t dur_ms = nve_cam_linux_pts_duration_ms(&rec->pts);
+    if (nve_cam_linux_pts_ingest(&next_pts, pts_ns, &adj_ns)) {
+      const uint64_t dur_ms = nve_cam_linux_pts_duration_ms(&next_pts);
       const bool check_disk = (rec->check_counter % kNveLinuxDiskCheckCadence) == 0u;
       rec->check_counter += 1u;
       bool q_ok = false;
@@ -424,6 +427,7 @@ int32_t nve_cam_linux_recorder_append_frame(
               (void)avi_finalize_file_locked(rec);
               rc = NVE_MOD_IO_ERROR;
             } else {
+              rec->pts = next_pts;
               rec->idx[rec->idx_len].offset = (uint32_t)(pos - rec->movi_list_pos);
               rec->idx[rec->idx_len].size = (uint32_t)chunk_len;
               rec->idx_len += 1u;

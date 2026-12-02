@@ -169,23 +169,34 @@ static void v4l2_stream_retain(V4l2StreamHandle* h) {
   if (h != NULL) atomic_fetch_add_explicit(&h->refs, 1u, memory_order_relaxed);
 }
 
+static void v4l2_release_device_resources(V4l2StreamHandle* h) {
+  for (uint32_t i = 0u; i < h->buf_count; ++i) {
+    if (h->bufs[i].dmabuf_fd >= 0) { close(h->bufs[i].dmabuf_fd); h->bufs[i].dmabuf_fd = -1; }
+    if (h->bufs[i].mmap_ptr != NULL && h->bufs[i].mmap_ptr != MAP_FAILED) {
+      munmap(h->bufs[i].mmap_ptr, h->bufs[i].mmap_len);
+      h->bufs[i].mmap_ptr = NULL;
+      h->bufs[i].mmap_len = 0u;
+    }
+  }
+  if (h->wake_fd >= 0) { close(h->wake_fd); h->wake_fd = -1; }
+  if (h->fd >= 0) { close(h->fd); h->fd = -1; }
+  free(h->rgba_scratch);
+  h->rgba_scratch = NULL;
+  h->rgba_scratch_cap = 0u;
+}
+
 static void v4l2_stream_release(V4l2StreamHandle* h) {
   if (h == NULL) return;
   if (atomic_fetch_sub_explicit(&h->refs, 1u, memory_order_acq_rel) == 1u) {
-    for (uint32_t i = 0u; i < h->buf_count; ++i) {
-      if (h->bufs[i].dmabuf_fd >= 0) close(h->bufs[i].dmabuf_fd);
-      if (h->bufs[i].mmap_ptr != NULL && h->bufs[i].mmap_ptr != MAP_FAILED) {
-        munmap(h->bufs[i].mmap_ptr, h->bufs[i].mmap_len);
-      }
-    }
-    if (h->wake_fd >= 0) close(h->wake_fd);
-    if (h->fd >= 0) close(h->fd);
+    v4l2_release_device_resources(h);
     if (h->session != NULL) nve_cam_linux_session_release(h->session);
     pthread_mutex_destroy(&h->q_lock);
-    free(h->rgba_scratch);
     free(h);
   }
 }
+
+static void v4l2_backend_retain_stream(void* handle) { v4l2_stream_retain((V4l2StreamHandle*)handle); }
+static void v4l2_backend_release_stream(void* handle) { v4l2_stream_release((V4l2StreamHandle*)handle); }
 
 static void v4l2_requeue_index_locked(V4l2StreamHandle* h, uint32_t index) {
   struct v4l2_buffer vb;
@@ -265,7 +276,7 @@ static bool v4l2_emit_slot(
       close(dup_fd);
     }
   }
-  if (!can_lease || ptr == NULL || used == 0u || h->fmt_info.is_mjpeg) return false;
+  if (ptr == NULL || used == 0u || h->fmt_info.is_mjpeg) return false;
 
   const uint8_t* emit_ptr = ptr;
   size_t emit_len = used;
@@ -364,6 +375,8 @@ static void v4l2_backend_close_stream(void* handle) {
     (void)v4l2_xioctl(h->fd, VIDIOC_STREAMOFF, &type);
   }
   h->streaming = false;
+  /* Immediately unmap/close `/dev/videoN` under `q_lock` so reconfigure never hits `-EBUSY`. */
+  v4l2_release_device_resources(h);
   pthread_mutex_unlock(&h->q_lock);
   v4l2_stream_release(h);
 }
@@ -468,7 +481,8 @@ static int32_t v4l2_wrap_3a(void* h, bool af, bool ae, bool awb) { return h ? nv
 static const NveCamLinuxBackendVtable kV4l2Backend = {
     .name = "v4l2", .is_available = &v4l2_backend_is_available,
     .list_devices = &v4l2_backend_list_devices, .list_formats = &v4l2_backend_list_formats,
-    .open_stream = &v4l2_backend_open_stream, .set_active = &v4l2_backend_set_active,
+    .open_stream = &v4l2_backend_open_stream, .retain_stream = &v4l2_backend_retain_stream,
+    .release_stream = &v4l2_backend_release_stream, .set_active = &v4l2_backend_set_active,
     .close_stream = &v4l2_backend_close_stream, .set_zoom = &v4l2_wrap_zoom,
     .set_torch = &v4l2_wrap_torch, .focus_point = &v4l2_wrap_focus,
     .set_exposure_bias = &v4l2_wrap_ev, .set_manual_exposure = &v4l2_wrap_man_exp,

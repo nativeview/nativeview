@@ -24,6 +24,8 @@
 #define nve_cam_linux_pw_is_available nve_cam_linux_rs_pw_is_available
 #define nve_cam_linux_pw_list_devices nve_cam_linux_rs_pw_list_devices
 #define nve_cam_linux_pw_list_formats nve_cam_linux_rs_pw_list_formats
+#define nve_cam_linux_pw_spa_format_to_portable nve_cam_linux_rs_pw_spa_format_to_portable
+#define nve_cam_linux_pw_build_format_pod nve_cam_linux_rs_pw_build_format_pod
 #define nve_cam_linux_v4l2_backend nve_cam_linux_rs_v4l2_backend
 #define nve_cam_linux_v4l2_xioctl nve_cam_linux_rs_v4l2_xioctl
 #define nve_cam_linux_v4l2_set_zoom nve_cam_linux_rs_v4l2_set_zoom
@@ -164,6 +166,8 @@ typedef struct NveCamLinuxBackendVtable {
       float target_fps,
       bool start_active,
       void** out_handle);
+  void (*retain_stream)(void* handle);
+  void (*release_stream)(void* handle);
   int32_t (*set_active)(void* handle, bool active);
   void (*close_stream)(void* handle);
   int32_t (*set_zoom)(void* handle, float zoom);
@@ -213,6 +217,7 @@ struct NveCamLinuxSession {
   bool ramp_thread_started;
   bool ramp_active;
   bool ramp_stop_thread;
+  uint64_t ramp_gen;
   double ramp_target_zoom;
   double ramp_rate;
 };
@@ -272,6 +277,10 @@ bool nve_cam_linux_pw_is_available(bool use_portal);
 int32_t nve_cam_linux_pw_list_devices(bool use_portal, NveCamLinuxDeviceList* out_list);
 int32_t nve_cam_linux_pw_list_formats(
     bool use_portal, const NveCamLinuxDeviceInfo* device, NveCamLinuxFormatList* out_list);
+uint32_t nve_cam_linux_pw_spa_format_to_portable(uint32_t spa_video_format);
+const void* nve_cam_linux_pw_build_format_pod(
+    void* spa_pod_builder_ptr, const NveCamLinuxFormatCandidate* format, float target_fps,
+    bool with_modifier);
 
 /* V4L2 ioctl & control helpers (`nve_camera_linux_v4l2_controls.c`). */
 #if defined(__linux__) && defined(__GLIBC__)

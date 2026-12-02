@@ -63,9 +63,12 @@ typedef struct PwStreamHandle {
   size_t yuyv_scratch_cap;
 
   pthread_mutex_t ret_lock;
+  pthread_cond_t invoker_cond;
   struct pw_buffer* ret_queue[NVE_PW_RET_QUEUE_CAP];
   size_t ret_count;
   uint32_t in_flight_leases;
+  uint32_t active_invokers;
+  uint64_t buf_gen;
   bool stream_alive;
 } PwStreamHandle;
 
@@ -78,10 +81,14 @@ static void pw_stream_release(PwStreamHandle* h) {
   if (atomic_fetch_sub_explicit(&h->refs, 1u, memory_order_acq_rel) == 1u) {
     if (h->session != NULL) nve_cam_linux_session_release(h->session);
     free(h->yuyv_scratch);
+    pthread_cond_destroy(&h->invoker_cond);
     pthread_mutex_destroy(&h->ret_lock);
     free(h);
   }
 }
+
+static void pw_backend_retain_stream(void* handle) { pw_stream_retain((PwStreamHandle*)handle); }
+static void pw_backend_release_stream(void* handle) { pw_stream_release((PwStreamHandle*)handle); }
 
 static void pw_drain_return_queue_on_loop(PwStreamHandle* h) {
   struct pw_buffer* batch[NVE_PW_RET_QUEUE_CAP];
@@ -113,6 +120,7 @@ typedef struct PwDmabufLease {
   pthread_mutex_t map_lock;
   PwStreamHandle* stream;
   struct pw_buffer* pw_buf;
+  uint64_t buf_gen;
   int fd;
   size_t map_size;
   void* mapped_ptr;
@@ -146,14 +154,37 @@ static void dmabuf_lease_release(void* ctx) {
 
     PwStreamHandle* h = l->stream;
     if (h != NULL) {
+      bool on_loop = false;
+      bool invoke_needed = false;
+      struct pw_buffer* ret_buf = NULL;
       pthread_mutex_lock(&h->ret_lock);
       if (h->in_flight_leases > 0u) h->in_flight_leases -= 1u;
-      if (h->stream_alive && l->pw_buf != NULL && h->ret_count < NVE_PW_RET_QUEUE_CAP) {
-        h->ret_queue[h->ret_count++] = l->pw_buf;
+      if (h->stream_alive && l->pw_buf != NULL && l->buf_gen == h->buf_gen) {
+        on_loop = (h->loop != NULL) && pw_thread_loop_in_thread(h->loop);
+        if (on_loop) {
+          h->active_invokers += 1u;
+          ret_buf = l->pw_buf;
+        } else if (h->ret_count < NVE_PW_RET_QUEUE_CAP) {
+          h->active_invokers += 1u;
+          h->ret_queue[h->ret_count++] = l->pw_buf;
+          invoke_needed = true;
+        }
+      }
+      pthread_mutex_unlock(&h->ret_lock);
+
+      /* Re-queue / invoke strictly OUTSIDE `h->ret_lock` to avoid loop-thread self-deadlock. */
+      if (ret_buf != NULL) {
+        pw_stream_queue_buffer(h->stream, ret_buf);
+      } else if (invoke_needed) {
         (void)pw_loop_invoke(
             pw_thread_loop_get_loop(h->loop), &on_pw_return_buffers, 0u, NULL, 0u, false, h);
       }
-      pthread_mutex_unlock(&h->ret_lock);
+      if (ret_buf != NULL || invoke_needed) {
+        pthread_mutex_lock(&h->ret_lock);
+        if (h->active_invokers > 0u) h->active_invokers -= 1u;
+        if (h->active_invokers == 0u) pthread_cond_broadcast(&h->invoker_cond);
+        pthread_mutex_unlock(&h->ret_lock);
+      }
       pw_stream_release(h);
     }
     free(l);
@@ -220,38 +251,6 @@ static void dmabuf_lease_unmap_cpu(void* ctx) {
 
 /* ---------------- PipeWire `pw_stream` Capture ---------------- */
 
-static uint32_t pw_spa_format_to_portable(enum spa_video_format fmt) {
-  switch (fmt) {
-    case SPA_VIDEO_FORMAT_NV12: return NVE_CAM_SPA_VIDEO_FORMAT_NV12;
-    case SPA_VIDEO_FORMAT_P010_10LE: return NVE_CAM_SPA_VIDEO_FORMAT_P010_10LE;
-    case SPA_VIDEO_FORMAT_BGRA: return NVE_CAM_SPA_VIDEO_FORMAT_BGRA;
-    case SPA_VIDEO_FORMAT_RGBA: return NVE_CAM_SPA_VIDEO_FORMAT_RGBA;
-    case SPA_VIDEO_FORMAT_BGRx: return NVE_CAM_SPA_VIDEO_FORMAT_BGRx;
-    case SPA_VIDEO_FORMAT_RGBx: return NVE_CAM_SPA_VIDEO_FORMAT_RGBx;
-    case SPA_VIDEO_FORMAT_YUY2: return NVE_CAM_SPA_VIDEO_FORMAT_YUY2;
-    case SPA_VIDEO_FORMAT_I420: return NVE_CAM_SPA_VIDEO_FORMAT_I420;
-    default: return 0u;
-  }
-}
-
-static enum spa_video_format pw_preferred_spa_format(uint32_t native_code) {
-  switch (native_code) {
-    case NVE_CAM_SPA_VIDEO_FORMAT_P010_10LE:
-    case NVE_CAM_FOURCC_P010: return SPA_VIDEO_FORMAT_P010_10LE;
-    case NVE_CAM_SPA_VIDEO_FORMAT_BGRA:
-    case NVE_CAM_FOURCC_BA24:
-    case NVE_CAM_FOURCC_XR24: return SPA_VIDEO_FORMAT_BGRA;
-    case NVE_CAM_SPA_VIDEO_FORMAT_RGBA:
-    case NVE_CAM_FOURCC_AB24:
-    case NVE_CAM_FOURCC_XB24: return SPA_VIDEO_FORMAT_RGBA;
-    case NVE_CAM_SPA_VIDEO_FORMAT_YUY2:
-    case NVE_CAM_FOURCC_YUYV: return SPA_VIDEO_FORMAT_YUY2;
-    case NVE_CAM_SPA_VIDEO_FORMAT_I420:
-    case NVE_CAM_FOURCC_YU12: return SPA_VIDEO_FORMAT_I420;
-    default: return SPA_VIDEO_FORMAT_NV12;
-  }
-}
-
 static void on_pw_param_changed(void* userdata, uint32_t id, const struct spa_pod* param) {
   PwStreamHandle* h = (PwStreamHandle*)userdata;
   if (h == NULL || param == NULL || id != SPA_PARAM_Format) return;
@@ -260,7 +259,10 @@ static void on_pw_param_changed(void* userdata, uint32_t id, const struct spa_po
   if (spa_format_video_raw_parse(param, &info) < 0) return;
 
   NveCamLinuxFourccInfo fi;
-  if (!nve_cam_linux_spa_format_info(pw_spa_format_to_portable(info.format), &fi)) return;
+  if (!nve_cam_linux_spa_format_info(
+          nve_cam_linux_pw_spa_format_to_portable((uint32_t)info.format), &fi)) {
+    return;
+  }
   h->video_info = info;
   h->fmt_info = fi;
   h->drm_modifier = (info.flags & SPA_VIDEO_FLAG_MODIFIER) != 0u
@@ -328,9 +330,11 @@ static void on_pw_process(void* userdata) {
 
     if (d0->type == SPA_DATA_DmaBuf && d0->fd >= 0 && h->fmt_info.supports_dmabuf && single_fd_ok) {
       bool can_lease = false;
+      uint64_t lease_gen = 0u;
       pthread_mutex_lock(&h->ret_lock);
       if (h->in_flight_leases < NVE_PW_MAX_INFLIGHT_LEASES) {
         h->in_flight_leases += 1u;
+        lease_gen = h->buf_gen;
         can_lease = true;
       }
       pthread_mutex_unlock(&h->ret_lock);
@@ -373,6 +377,7 @@ static void on_pw_process(void* userdata) {
             pw_stream_retain(h);
             lease->stream = h;
             lease->pw_buf = b;
+            lease->buf_gen = lease_gen;
             lease->fd = owned_fd;
             lease->map_size = d0->maxsize;
             lease->width = w; lease->height = hgt;
@@ -443,8 +448,24 @@ static void on_pw_process(void* userdata) {
   if (!leased) pw_stream_queue_buffer(h->stream, b);
 }
 
+static void on_pw_remove_buffer(void* userdata, struct pw_buffer* b) {
+  PwStreamHandle* h = (PwStreamHandle*)userdata;
+  if (h == NULL) return;
+  pthread_mutex_lock(&h->ret_lock);
+  h->buf_gen += 1u;
+  size_t dst = 0u;
+  for (size_t i = 0u; i < h->ret_count; ++i) {
+    if (h->ret_queue[i] != b) h->ret_queue[dst++] = h->ret_queue[i];
+  }
+  h->ret_count = dst;
+  pthread_mutex_unlock(&h->ret_lock);
+}
+
 static const struct pw_stream_events kPwStreamEvents = {
-    PW_VERSION_STREAM_EVENTS, .param_changed = &on_pw_param_changed, .process = &on_pw_process,
+    PW_VERSION_STREAM_EVENTS,
+    .param_changed = &on_pw_param_changed,
+    .remove_buffer = &on_pw_remove_buffer,
+    .process = &on_pw_process,
 };
 
 static int32_t pw_backend_open_stream(
@@ -459,6 +480,7 @@ static int32_t pw_backend_open_stream(
   if (h == NULL) return NVE_MOD_INTERNAL_ERROR;
   atomic_init(&h->refs, 1u);
   pthread_mutex_init(&h->ret_lock, NULL);
+  pthread_cond_init(&h->invoker_cond, NULL);
   h->core = core;
   nve_cam_linux_session_retain(session);
   h->session = session;
@@ -507,43 +529,18 @@ static int32_t pw_backend_open_stream(
   }
   pw_stream_add_listener(h->stream, &h->stream_hook, &kPwStreamEvents, h);
 
-  uint8_t pod_buf[1024];
-  struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
-  struct spa_rectangle def_rect = SPA_RECTANGLE(format->width, format->height);
-  struct spa_rectangle min_rect = SPA_RECTANGLE(160u, 120u);
-  struct spa_rectangle max_rect = SPA_RECTANGLE(7680u, 4320u);
-  const float cfps = target_fps < 1.0f ? 30.0f : (target_fps > 240.0f ? 240.0f : target_fps);
-  struct spa_fraction def_fps = SPA_FRACTION((uint32_t)cfps, 1u);
-  struct spa_fraction min_fps = SPA_FRACTION(1u, 1u);
-  struct spa_fraction max_fps = SPA_FRACTION(240u, 1u);
-  const enum spa_video_format pref = pw_preferred_spa_format(format->native_code);
-
-  struct spa_pod_frame obj_f, mod_f;
-  spa_pod_builder_push_object(&b, &obj_f, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
-  spa_pod_builder_add(
-      &b,
-      SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
-      SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-      SPA_FORMAT_VIDEO_format,
-      SPA_POD_CHOICE_ENUM_Id(7, pref, SPA_VIDEO_FORMAT_NV12, SPA_VIDEO_FORMAT_P010_10LE,
-                             SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBA,
-                             SPA_VIDEO_FORMAT_YUY2, SPA_VIDEO_FORMAT_I420),
-      SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&def_rect, &min_rect, &max_rect),
-      SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps),
-      0);
-  spa_pod_builder_prop(&b, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
-  spa_pod_builder_push_choice(&b, &mod_f, SPA_CHOICE_Enum, 0);
-  spa_pod_builder_long(&b, (int64_t)NVE_CAM_LINUX_DRM_MOD_LINEAR);
-  spa_pod_builder_long(&b, (int64_t)NVE_CAM_LINUX_DRM_MOD_LINEAR);
-  spa_pod_builder_long(&b, (int64_t)NVE_CAM_LINUX_DRM_MOD_INVALID);
-  spa_pod_builder_pop(&b, &mod_f);
-  const struct spa_pod* params[1];
-  params[0] = (const struct spa_pod*)spa_pod_builder_pop(&b, &obj_f);
+  uint8_t pod0_buf[1024], pod1_buf[1024];
+  struct spa_pod_builder b0 = SPA_POD_BUILDER_INIT(pod0_buf, sizeof(pod0_buf));
+  struct spa_pod_builder b1 = SPA_POD_BUILDER_INIT(pod1_buf, sizeof(pod1_buf));
+  const struct spa_pod* params[2] = {
+      (const struct spa_pod*)nve_cam_linux_pw_build_format_pod(&b0, format, target_fps, true),
+      (const struct spa_pod*)nve_cam_linux_pw_build_format_pod(&b1, format, target_fps, false),
+  };
 
   unsigned flags = (unsigned)PW_STREAM_FLAG_AUTOCONNECT | (unsigned)PW_STREAM_FLAG_MAP_BUFFERS;
   if (!start_active) flags |= (unsigned)PW_STREAM_FLAG_INACTIVE;
   const int rc = pw_stream_connect(
-      h->stream, PW_DIRECTION_INPUT, PW_ID_ANY, (enum pw_stream_flags)flags, params, 1u);
+      h->stream, PW_DIRECTION_INPUT, PW_ID_ANY, (enum pw_stream_flags)flags, params, 2u);
   pw_thread_loop_unlock(h->loop);
   if (rc < 0) {
     pw_thread_loop_stop(h->loop);
@@ -561,10 +558,23 @@ static int32_t pw_backend_open_stream(
 
 static int32_t pw_backend_set_active(void* handle, bool active) {
   PwStreamHandle* h = (PwStreamHandle*)handle;
-  if (h == NULL || h->stream == NULL) return NVE_MOD_INVALID_ARG;
+  if (h == NULL) return NVE_MOD_INVALID_ARG;
+  pthread_mutex_lock(&h->ret_lock);
+  if (!h->stream_alive || h->stream == NULL || h->loop == NULL) {
+    pthread_mutex_unlock(&h->ret_lock);
+    return NVE_MOD_NOT_FOUND;
+  }
+  h->active_invokers += 1u;
+  pthread_mutex_unlock(&h->ret_lock);
+
   pw_thread_loop_lock(h->loop);
   const int rc = pw_stream_set_active(h->stream, active);
   pw_thread_loop_unlock(h->loop);
+
+  pthread_mutex_lock(&h->ret_lock);
+  if (h->active_invokers > 0u) h->active_invokers -= 1u;
+  if (h->active_invokers == 0u) pthread_cond_broadcast(&h->invoker_cond);
+  pthread_mutex_unlock(&h->ret_lock);
   return rc == 0 ? NVE_MOD_OK : NVE_MOD_IO_ERROR;
 }
 
@@ -573,7 +583,9 @@ static void pw_backend_close_stream(void* handle) {
   if (h == NULL) return;
   pthread_mutex_lock(&h->ret_lock);
   h->stream_alive = false;
+  h->buf_gen += 1u;
   h->ret_count = 0u;
+  while (h->active_invokers > 0u) pthread_cond_wait(&h->invoker_cond, &h->ret_lock);
   pthread_mutex_unlock(&h->ret_lock);
 
   pw_thread_loop_stop(h->loop);
@@ -591,7 +603,8 @@ static void pw_backend_close_stream(void* handle) {
 static const NveCamLinuxBackendVtable kPipeWireBackend = {
     .name = "pipewire", .is_available = &nve_cam_linux_pw_is_available,
     .list_devices = &nve_cam_linux_pw_list_devices, .list_formats = &nve_cam_linux_pw_list_formats,
-    .open_stream = &pw_backend_open_stream, .set_active = &pw_backend_set_active,
+    .open_stream = &pw_backend_open_stream, .retain_stream = &pw_backend_retain_stream,
+    .release_stream = &pw_backend_release_stream, .set_active = &pw_backend_set_active,
     .close_stream = &pw_backend_close_stream,
 };
 

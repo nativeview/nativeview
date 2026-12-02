@@ -23,6 +23,7 @@ static void* zoom_ramp_worker(void* arg) {
     if (s->ramp_stop_thread) break;
     const double target = s->ramp_target_zoom;
     const double rate = s->ramp_rate;
+    const uint64_t my_gen = s->ramp_gen;
     pthread_mutex_unlock(&s->ramp_lock);
 
     const uint64_t now_ns = nve_cam_linux_monotonic_ns();
@@ -54,7 +55,7 @@ static void* zoom_ramp_worker(void* arg) {
     pthread_mutex_unlock(&s->state_lock);
 
     pthread_mutex_lock(&s->ramp_lock);
-    if (!ok || done) {
+    if ((!ok || done) && s->ramp_gen == my_gen) {
       s->ramp_active = false;
       continue;
     }
@@ -125,6 +126,7 @@ int32_t nve_cam_linux_op_ramp_zoom(
   } else {
     s->ramp_target_zoom = (double)cz;
     s->ramp_rate = (double)cr;
+    s->ramp_gen += 1u;
     s->ramp_active = true;
     if (!s->ramp_thread_started) {
       if (pthread_create(&s->ramp_thread, NULL, &zoom_ramp_worker, s) == 0) {
@@ -303,8 +305,10 @@ int32_t nve_cam_linux_op_take_photo(
   uint64_t ts_ns = 0u;
   const int32_t rc = nve_cam_linux_session_take_photo(
       core, s, &opts, path, sizeof(path), &w, &h, &ts_ns);
+  pthread_mutex_lock(&s->state_lock);
   const uint16_t orient = s->device.sensor_orientation_deg;
   const bool mirrored = (s->device.position == NVE_HYBRID_CAMERA_POSITION_FRONT);
+  pthread_mutex_unlock(&s->state_lock);
   nve_cam_linux_session_release(s);
   if (rc != NVE_MOD_OK) {
     nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, rc);

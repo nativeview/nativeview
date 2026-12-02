@@ -19,6 +19,8 @@
 #pragma GCC diagnostic ignored "-Wshadow"
 #endif
 #include <pipewire/pipewire.h>
+#include <spa/param/video/format-utils.h>
+#include <spa/pod/builder.h>
 #if defined(__GNUC__) || defined(__clang__)
 #pragma GCC diagnostic pop
 #endif
@@ -175,6 +177,73 @@ int32_t nve_cam_linux_pw_list_formats(
   return NVE_MOD_OK;
 }
 
+uint32_t nve_cam_linux_pw_spa_format_to_portable(uint32_t spa_video_format) {
+  switch ((enum spa_video_format)spa_video_format) {
+    case SPA_VIDEO_FORMAT_NV12: return NVE_CAM_SPA_VIDEO_FORMAT_NV12;
+    case SPA_VIDEO_FORMAT_P010_10LE: return NVE_CAM_SPA_VIDEO_FORMAT_P010_10LE;
+    case SPA_VIDEO_FORMAT_BGRA: return NVE_CAM_SPA_VIDEO_FORMAT_BGRA;
+    case SPA_VIDEO_FORMAT_RGBA: return NVE_CAM_SPA_VIDEO_FORMAT_RGBA;
+    case SPA_VIDEO_FORMAT_BGRx: return NVE_CAM_SPA_VIDEO_FORMAT_BGRx;
+    case SPA_VIDEO_FORMAT_RGBx: return NVE_CAM_SPA_VIDEO_FORMAT_RGBx;
+    case SPA_VIDEO_FORMAT_YUY2: return NVE_CAM_SPA_VIDEO_FORMAT_YUY2;
+    case SPA_VIDEO_FORMAT_I420: return NVE_CAM_SPA_VIDEO_FORMAT_I420;
+    default: return 0u;
+  }
+}
+
+static enum spa_video_format pw_preferred_spa_format(uint32_t native_code) {
+  switch (native_code) {
+    case NVE_CAM_SPA_VIDEO_FORMAT_P010_10LE:
+    case NVE_CAM_FOURCC_P010: return SPA_VIDEO_FORMAT_P010_10LE;
+    case NVE_CAM_SPA_VIDEO_FORMAT_BGRA:
+    case NVE_CAM_FOURCC_BA24:
+    case NVE_CAM_FOURCC_XR24: return SPA_VIDEO_FORMAT_BGRA;
+    case NVE_CAM_SPA_VIDEO_FORMAT_RGBA:
+    case NVE_CAM_FOURCC_AB24:
+    case NVE_CAM_FOURCC_XB24: return SPA_VIDEO_FORMAT_RGBA;
+    case NVE_CAM_SPA_VIDEO_FORMAT_YUY2:
+    case NVE_CAM_FOURCC_YUYV: return SPA_VIDEO_FORMAT_YUY2;
+    case NVE_CAM_SPA_VIDEO_FORMAT_I420:
+    case NVE_CAM_FOURCC_YU12: return SPA_VIDEO_FORMAT_I420;
+    default: return SPA_VIDEO_FORMAT_NV12;
+  }
+}
+
+const void* nve_cam_linux_pw_build_format_pod(
+    void* spa_pod_builder_ptr, const NveCamLinuxFormatCandidate* format, float target_fps,
+    bool with_modifier) {
+  struct spa_pod_builder* b = (struct spa_pod_builder*)spa_pod_builder_ptr;
+  struct spa_rectangle def_rect = SPA_RECTANGLE(format->width, format->height);
+  struct spa_rectangle min_rect = SPA_RECTANGLE(160u, 120u);
+  struct spa_rectangle max_rect = SPA_RECTANGLE(7680u, 4320u);
+  const float cfps = target_fps < 1.0f ? 30.0f : (target_fps > 240.0f ? 240.0f : target_fps);
+  struct spa_fraction def_fps = SPA_FRACTION((uint32_t)cfps, 1u);
+  struct spa_fraction min_fps = SPA_FRACTION(1u, 1u);
+  struct spa_fraction max_fps = SPA_FRACTION(240u, 1u);
+  const enum spa_video_format pref = pw_preferred_spa_format(format->native_code);
+
+  struct spa_pod_frame obj_f, mod_f;
+  spa_pod_builder_push_object(b, &obj_f, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+  spa_pod_builder_add(
+      b, SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+      SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+      SPA_FORMAT_VIDEO_format,
+      SPA_POD_CHOICE_ENUM_Id(7, pref, SPA_VIDEO_FORMAT_NV12, SPA_VIDEO_FORMAT_P010_10LE,
+                             SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_RGBA,
+                             SPA_VIDEO_FORMAT_YUY2, SPA_VIDEO_FORMAT_I420),
+      SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&def_rect, &min_rect, &max_rect),
+      SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps), 0);
+  if (with_modifier) {
+    spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY);
+    spa_pod_builder_push_choice(b, &mod_f, SPA_CHOICE_Enum, 0);
+    spa_pod_builder_long(b, (int64_t)NVE_CAM_LINUX_DRM_MOD_LINEAR);
+    spa_pod_builder_long(b, (int64_t)NVE_CAM_LINUX_DRM_MOD_LINEAR);
+    spa_pod_builder_long(b, (int64_t)NVE_CAM_LINUX_DRM_MOD_INVALID);
+    spa_pod_builder_pop(b, &mod_f);
+  }
+  return spa_pod_builder_pop(b, &obj_f);
+}
+
 #else
 
 void nve_cam_linux_pw_init_once(void) {}
@@ -188,6 +257,11 @@ int32_t nve_cam_linux_pw_list_devices(bool use_portal, NveCamLinuxDeviceList* ou
 int32_t nve_cam_linux_pw_list_formats(
     bool use_portal, const NveCamLinuxDeviceInfo* device, NveCamLinuxFormatList* out_list) {
   (void)use_portal; (void)device; (void)out_list; return NVE_MOD_UNSUPPORTED;
+}
+uint32_t nve_cam_linux_pw_spa_format_to_portable(uint32_t f) { (void)f; return 0u; }
+const void* nve_cam_linux_pw_build_format_pod(
+    void* b, const NveCamLinuxFormatCandidate* fmt, float fps, bool mod) {
+  (void)b; (void)fmt; (void)fps; (void)mod; return NULL;
 }
 
 #endif /* __linux__ && NVE_CAMERA_LINUX_HAS_PIPEWIRE */

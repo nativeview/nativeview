@@ -13,8 +13,19 @@
 struct NveCamLinuxPortalGate {
   atomic_uint_fast32_t refs;
   pthread_mutex_t lock;
+  pthread_cond_t done_cond;
+  uint32_t active_callbacks;
   NveCameraLinuxCore* core;
 };
+
+static void portal_gate_release(NveCamLinuxPortalGate* g) {
+  if (g == NULL) return;
+  if (atomic_fetch_sub_explicit(&g->refs, 1u, memory_order_acq_rel) == 1u) {
+    pthread_cond_destroy(&g->done_cond);
+    pthread_mutex_destroy(&g->lock);
+    free(g);
+  }
+}
 
 #if defined(__linux__) && defined(NVE_CAMERA_LINUX_HAS_GIO)
 static NveCamLinuxPortalGate* portal_gate_get_or_create(NveCameraLinuxCore* core) {
@@ -29,6 +40,7 @@ static NveCamLinuxPortalGate* portal_gate_get_or_create(NveCameraLinuxCore* core
     if (g != NULL) {
       atomic_init(&g->refs, 1u);
       pthread_mutex_init(&g->lock, NULL);
+      pthread_cond_init(&g->done_cond, NULL);
       g->core = core;
       core->portal_gate = g;
     }
@@ -37,14 +49,6 @@ static NveCamLinuxPortalGate* portal_gate_get_or_create(NveCameraLinuxCore* core
   if (out != NULL) atomic_fetch_add_explicit(&out->refs, 1u, memory_order_relaxed);
   pthread_mutex_unlock(&core->lock);
   return out;
-}
-
-static void portal_gate_release(NveCamLinuxPortalGate* g) {
-  if (g == NULL) return;
-  if (atomic_fetch_sub_explicit(&g->refs, 1u, memory_order_acq_rel) == 1u) {
-    pthread_mutex_destroy(&g->lock);
-    free(g);
-  }
 }
 
 static bool portal_gate_is_cancelled(NveCamLinuxPortalGate* g, uint64_t request_id) {
@@ -61,11 +65,9 @@ void nve_cam_linux_portal_gate_destroy(NveCamLinuxPortalGate* gate) {
   if (gate == NULL) return;
   pthread_mutex_lock(&gate->lock);
   gate->core = NULL;
+  while (gate->active_callbacks > 0u) pthread_cond_wait(&gate->done_cond, &gate->lock);
   pthread_mutex_unlock(&gate->lock);
-  if (atomic_fetch_sub_explicit(&gate->refs, 1u, memory_order_acq_rel) == 1u) {
-    pthread_mutex_destroy(&gate->lock);
-    free(gate);
-  }
+  portal_gate_release(gate);
 }
 
 bool nve_cam_linux_portal_is_sandboxed(void) {
@@ -289,10 +291,9 @@ static void* portal_request_worker(void* arg) {
     }
   }
 
-  bool core_alive = false;
+  bool run_cb = false;
   pthread_mutex_lock(&req->gate->lock);
   if (req->gate->core != NULL) {
-    core_alive = true;
     if (!cancelled) {
       NveCameraLinuxCore* core = req->gate->core;
       pthread_mutex_lock(&core->lock);
@@ -303,16 +304,26 @@ static void* portal_request_worker(void* arg) {
           &core->portal_granted, st == NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED,
           memory_order_release);
     }
+    if (req->on_done != NULL) {
+      req->gate->active_callbacks += 1u;
+      run_cb = true;
+    }
   }
   pthread_mutex_unlock(&req->gate->lock);
 
-  if (core_alive && req->on_done != NULL) {
+  /* Invoke `on_done` outside `gate->lock` while counted in `active_callbacks`, so
+   * `portal_gate_destroy` drains in-flight callbacks without blocking on D-Bus dialogs. */
+  if (run_cb) {
     if (cancelled) {
       nve_mod_camera_request_permission_complete_err(
           req->on_done, req->done_ctx, req->request_id, NVE_MOD_CANCELLED);
     } else {
       nve_mod_camera_request_permission_complete_ok(req->on_done, req->done_ctx, req->request_id, st);
     }
+    pthread_mutex_lock(&req->gate->lock);
+    if (req->gate->active_callbacks > 0u) req->gate->active_callbacks -= 1u;
+    if (req->gate->active_callbacks == 0u) pthread_cond_broadcast(&req->gate->done_cond);
+    pthread_mutex_unlock(&req->gate->lock);
   }
   portal_gate_release(req->gate);
   free(req);

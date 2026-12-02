@@ -84,10 +84,11 @@ void nve_cam_linux_v4l2_probe_device_controls(int fd, NveCamLinuxDeviceInfo* d) 
   }
   if (v4l2_query_ctrl(fd, V4L2_CID_AUTO_EXPOSURE_BIAS, &qc) && qc.maximum >= qc.minimum) {
     int64_t lo = qc.minimum, hi = qc.maximum;
-    if (qc.type == V4L2_CTRL_TYPE_INTEGER_MENU) {
-      (void)v4l2_query_integer_menu_range(fd, V4L2_CID_AUTO_EXPOSURE_BIAS, &qc, &lo, &hi);
-    }
-    if (hi > lo) {
+    const bool ev_ok = (qc.type == V4L2_CTRL_TYPE_INTEGER_MENU)
+                           ? v4l2_query_integer_menu_range(
+                                 fd, V4L2_CID_AUTO_EXPOSURE_BIAS, &qc, &lo, &hi)
+                           : (qc.type == V4L2_CTRL_TYPE_INTEGER);
+    if (ev_ok && hi > lo) {
       d->min_exposure_bias = (float)lo / 1000.0f;
       d->max_exposure_bias = (float)hi / 1000.0f;
     }
@@ -101,14 +102,15 @@ void nve_cam_linux_v4l2_probe_device_controls(int fd, NveCamLinuxDeviceInfo* d) 
     struct v4l2_queryctrl iso_qc;
     if (v4l2_query_ctrl(fd, V4L2_CID_ISO_SENSITIVITY, &iso_qc) && iso_qc.maximum >= iso_qc.minimum) {
       int64_t lo = iso_qc.minimum, hi = iso_qc.maximum;
+      /* Per Linux V4L2 spec (`ext-ctrls-camera.rst`), ISO menu entries are scaled by 1000. */
       if (iso_qc.type == V4L2_CTRL_TYPE_INTEGER_MENU &&
           v4l2_query_integer_menu_range(fd, V4L2_CID_ISO_SENSITIVITY, &iso_qc, &lo, &hi) &&
           hi > lo && lo > 0) {
-        d->min_iso = (float)lo;
-        d->max_iso = (float)hi;
+        d->min_iso = (float)lo / 1000.0f;
+        d->max_iso = (float)hi / 1000.0f;
       } else if (iso_qc.type == V4L2_CTRL_TYPE_INTEGER && hi > lo && lo > 0) {
-        d->min_iso = (float)lo;
-        d->max_iso = (float)hi;
+        d->min_iso = (float)lo / 1000.0f;
+        d->max_iso = (float)hi / 1000.0f;
       }
     }
   }
@@ -181,14 +183,15 @@ int32_t nve_cam_linux_v4l2_set_manual_exposure(int fd, float iso, uint64_t durat
   struct v4l2_queryctrl iso_qc;
   if (v4l2_query_ctrl(fd, V4L2_CID_ISO_SENSITIVITY, &iso_qc)) {
     const double c_iso = (double)iso < 1.0 ? 1.0 : ((double)iso > 1000000.0 ? 1000000.0 : (double)iso);
-    const int64_t target_iso = (int64_t)llround(c_iso);
+    const int64_t target_iso_x1000 = (int64_t)llround(c_iso * 1000.0);
     if (iso_qc.type == V4L2_CTRL_TYPE_INTEGER_MENU) {
       int32_t idx = iso_qc.minimum;
-      if (v4l2_find_integer_menu_index(fd, V4L2_CID_ISO_SENSITIVITY, &iso_qc, target_iso, &idx)) {
+      if (v4l2_find_integer_menu_index(
+              fd, V4L2_CID_ISO_SENSITIVITY, &iso_qc, target_iso_x1000, &idx)) {
         (void)v4l2_set_ctrl(fd, V4L2_CID_ISO_SENSITIVITY, idx);
       }
     } else {
-      int64_t val = target_iso;
+      int64_t val = target_iso_x1000;
       if (val < iso_qc.minimum) val = iso_qc.minimum;
       if (val > iso_qc.maximum) val = iso_qc.maximum;
       (void)v4l2_set_ctrl(fd, V4L2_CID_ISO_SENSITIVITY, (int32_t)val);

@@ -441,16 +441,14 @@ static int32_t op_configure_session(
     nve_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
     return NVE_MOD_OK;
   }
-  s->device = dev;
-  s->width = fmt.width;
-  s->height = fmt.height;
-  s->target_fps = fps;
-  s->hdr_enabled = cfg.enable_hdr && fmt.supports_hdr;
-  s->backend_handle = new_handle;
-  s->active = cfg.active;
+  void* superseded = s->backend_handle;
+  s->device = dev; s->width = fmt.width; s->height = fmt.height;
+  s->target_fps = fps; s->hdr_enabled = cfg.enable_hdr && fmt.supports_hdr;
+  s->backend_handle = new_handle; s->active = cfg.active;
   apply_initial_controls_locked(s, &cfg);
   const NveSurfaceToken tok = s->surface;
   pthread_mutex_unlock(&s->state_lock);
+  if (superseded != NULL && s->backend->close_stream != NULL) s->backend->close_stream(superseded);
   nve_cam_linux_session_release(s);
 
   nve_cam_linux_core_emit_session_state(
@@ -467,6 +465,8 @@ static int32_t op_set_active(
   NveCamLinuxSession* s = nve_cam_linux_core_find_session(core, surface, session_id);
   if (s == NULL) return NVE_MOD_NOT_FOUND;
   int32_t rc = NVE_MOD_OK;
+  const NveCamLinuxBackendVtable* backend = NULL;
+  void* handle = NULL;
   pthread_mutex_lock(&s->state_lock);
   if (atomic_load_explicit(&s->closed, memory_order_acquire)) {
     rc = NVE_MOD_NOT_FOUND;
@@ -474,11 +474,16 @@ static int32_t op_set_active(
     s->active = (active != 0u);
     if (!s->headless && s->backend != NULL && s->backend->set_active != NULL &&
         s->backend_handle != NULL) {
-      rc = s->backend->set_active(s->backend_handle, active != 0u);
+      backend = s->backend; handle = s->backend_handle;
+      if (backend->retain_stream != NULL) backend->retain_stream(handle);
     }
   }
   const NveSurfaceToken tok = s->surface;
   pthread_mutex_unlock(&s->state_lock);
+  if (handle != NULL) {
+    rc = backend->set_active(handle, active != 0u);
+    if (backend->release_stream != NULL) backend->release_stream(handle);
+  }
   nve_cam_linux_session_release(s);
   if (rc == NVE_MOD_OK) {
     nve_cam_linux_core_emit_session_state(
