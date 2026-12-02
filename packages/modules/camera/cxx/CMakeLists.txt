@@ -9,6 +9,10 @@ set(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
 include("${NVE_REPO_ROOT}/cxx/cmake/NveCodegen.cmake")
 nve_ensure_abi_codegen()
 
+if(NOT TARGET nve::host_cxx)
+  add_subdirectory("${NVE_REPO_ROOT}/packages/core/host-cxx" "${CMAKE_CURRENT_BINARY_DIR}/nve_host_cxx")
+endif()
+
 add_library(nve_camera_cxx INTERFACE)
 target_include_directories(nve_camera_cxx
   INTERFACE

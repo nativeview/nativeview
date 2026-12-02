@@ -8,6 +8,7 @@
 #include "nve/host/linking_queue_abi.h"
 #include "nve/host/table_word.h"
 #include "nve/host/utf8.h"
+#include "nve/host/video_frame.h"
 #include "nve/host/xxh64.h"
 #include "vectors.h"
 

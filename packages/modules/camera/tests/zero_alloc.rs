@@ -21,9 +21,20 @@ use nve_camera::{
     FramePixelFormat, FrameTransfer, LatestFrameSlot, MemoryCameraBackend, NormalizedRect,
     NveFramePlane,
 };
-use nve_test_support::count_allocs;
+use nve_test_support::{assert_counts_only_this_thread, count_allocs};
 
 nve_test_support::install_counting_allocator!();
+
+#[test]
+fn counting_allocator_positive_control_and_thread_isolation() {
+    assert_counts_only_this_thread();
+    let (len, allocs) = count_allocs(|| {
+        let v = std::hint::black_box(vec![0x5Au8; 128]);
+        v.len()
+    });
+    assert_eq!(len, 128);
+    assert!(allocs > 0, "positive control must observe heap allocation");
+}
 
 #[test]
 fn frame_lease_slot_and_backpressure_allocate_zero_bytes() {

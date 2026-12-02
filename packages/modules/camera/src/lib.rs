@@ -21,7 +21,6 @@ pub mod memory;
 pub mod negotiate;
 pub mod orientation;
 pub mod table;
-pub mod types;
 
 use std::mem::{offset_of, size_of};
 use std::sync::Arc;
@@ -69,10 +68,6 @@ pub use table::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewEvent, CameraPreviewTable,
     CameraResizeMode,
 };
-pub use types::CameraFacing;
-
-pub const CAMERA_PREVIEW_KIND: &str = "nve.camera.preview";
-pub const MAX_CAMERA_FPS: u16 = 240;
 
 pub const EVENT_DEVICE_LIST_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED;
 pub const EVENT_SESSION_STATE_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_SESSION_STATE_CHANGED;
@@ -80,6 +75,28 @@ pub const EVENT_INTERRUPTED: u32 = generated::NVE_MOD_CAMERA_EVENT_INTERRUPTED;
 pub const EVENT_THERMAL_STATE_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_THERMAL_STATE_CHANGED;
 pub const EVENT_RECORDING_PROGRESS: u32 = generated::NVE_MOD_CAMERA_EVENT_RECORDING_PROGRESS;
 pub const EVENT_ERROR: u32 = generated::NVE_MOD_CAMERA_EVENT_ERROR;
+
+const _: () = {
+    assert!(CameraPixelFormatKind::Bgra8 as u8 == FramePixelFormat::Bgra8 as u8);
+    assert!(CameraPixelFormatKind::Rgba8 as u8 == FramePixelFormat::Rgba8 as u8);
+    assert!(CameraPixelFormatKind::Nv12 as u8 == FramePixelFormat::Nv12 as u8);
+    assert!(CameraPixelFormatKind::P010 as u8 == FramePixelFormat::P010 as u8);
+    assert!(CameraPixelFormatKind::Yuv420_888 as u8 == FramePixelFormat::Yuv420_888 as u8);
+};
+
+impl From<CameraPixelFormatKind> for FramePixelFormat {
+    #[inline]
+    fn from(kind: CameraPixelFormatKind) -> Self {
+        const MAP: [FramePixelFormat; 5] = [
+            FramePixelFormat::Bgra8,
+            FramePixelFormat::Rgba8,
+            FramePixelFormat::Nv12,
+            FramePixelFormat::P010,
+            FramePixelFormat::Yuv420_888,
+        ];
+        MAP[kind as usize]
+    }
+}
 
 /// Exact C-ABI POD size in bytes of [`CameraCapabilities`].
 pub const CAMERA_CAPABILITIES_REPR_C_LEN: usize = 8;

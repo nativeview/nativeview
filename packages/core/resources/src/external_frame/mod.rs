@@ -81,6 +81,9 @@ impl FramePixelFormat {
     /// Indexed by discriminant (`Bgra8=0, Rgba8=1, Nv12=2, P010=3, Yuv420_888=4`).
     const PLANE_COUNTS: [u8; 5] = [1, 1, 2, 2, 3];
     const PLANE0_BPP: [u32; 5] = [4, 4, 1, 2, 1];
+    /// Fixed bytes per chroma sample pair (`width.div_ceil(2)`) for planes >= 1;
+    /// `0` signals variable `pixel_stride` (`Yuv420_888` U/V planes).
+    const CHROMA_FIXED_BPP: [u32; 5] = [0, 0, 2, 4, 0];
 
     /// Expected number of planes for this pixel format (branchless const table lookup).
     #[must_use]
@@ -89,11 +92,45 @@ impl FramePixelFormat {
         Self::PLANE_COUNTS[self as usize]
     }
 
-    /// Minimum byte stride of plane 0 for `width` pixels (`None` on `u32` overflow).
+    /// Minimum byte stride of `plane_idx` for `width` pixels (`None` if `width == 0`,
+    /// `plane_idx >= self.plane_count()`, or arithmetic overflows `u32`).
+    #[must_use]
+    #[inline]
+    pub const fn min_plane_stride(
+        self,
+        plane_idx: u8,
+        width: u32,
+        pixel_stride: u16,
+    ) -> Option<u32> {
+        let idx = self as usize;
+        if width == 0 || plane_idx >= Self::PLANE_COUNTS[idx] {
+            return None;
+        }
+        if plane_idx == 0 {
+            return width.checked_mul(Self::PLANE0_BPP[idx]);
+        }
+        let chroma_w = width.div_ceil(2);
+        let fixed_bpp = Self::CHROMA_FIXED_BPP[idx];
+        if fixed_bpp != 0 {
+            chroma_w.checked_mul(fixed_bpp)
+        } else {
+            let ps = if pixel_stride > 1 {
+                pixel_stride as u32
+            } else {
+                1
+            };
+            match (chroma_w - 1).checked_mul(ps) {
+                Some(span) => span.checked_add(1),
+                None => None,
+            }
+        }
+    }
+
+    /// Minimum byte stride of plane 0 for `width` pixels (`None` on `width == 0` or `u32` overflow).
     #[must_use]
     #[inline]
     pub const fn min_plane0_stride(self, width: u32) -> Option<u32> {
-        width.checked_mul(Self::PLANE0_BPP[self as usize])
+        self.min_plane_stride(0, width, 0)
     }
 }
 
@@ -242,9 +279,10 @@ pub struct NveVideoFrame {
     pub release_fn: Option<NveFrameReleaseFn>,
     pub map_cpu_fn: Option<NveFrameMapCpuFn>,
     pub unmap_cpu_fn: Option<NveFrameUnmapCpuFn>,
+    pub _reserved_ptr: *mut c_void,
 }
 
-const VIDEO_FRAME_RAW_END: usize = 96 + 5 * PTR_SIZE;
+const VIDEO_FRAME_RAW_END: usize = 96 + 6 * PTR_SIZE;
 const VIDEO_FRAME_ALIGN: usize = align_of::<NveVideoFrame>();
 pub const NVE_VIDEO_FRAME_SIZE: usize =
     (VIDEO_FRAME_RAW_END + VIDEO_FRAME_ALIGN - 1) & !(VIDEO_FRAME_ALIGN - 1);
@@ -276,6 +314,8 @@ const _: () = {
     assert!(offset_of!(NveVideoFrame, release_fn) == 96 + 2 * PTR_SIZE);
     assert!(offset_of!(NveVideoFrame, map_cpu_fn) == 96 + 3 * PTR_SIZE);
     assert!(offset_of!(NveVideoFrame, unmap_cpu_fn) == 96 + 4 * PTR_SIZE);
+    assert!(offset_of!(NveVideoFrame, _reserved_ptr) == 96 + 5 * PTR_SIZE);
+    assert!(VIDEO_FRAME_RAW_END == NVE_VIDEO_FRAME_SIZE);
     assert!(size_of::<NveVideoFrame>() == NVE_VIDEO_FRAME_SIZE);
 };
 
@@ -293,6 +333,8 @@ pub enum ExternalFrameError {
     InvalidRotation(u16),
     InvalidStride { plane: u8, stride: u32 },
     AsymmetricLeaseCallbacks,
+    MissingLeaseCallbacks,
+    MissingCpuMapCallback,
     BufferTooSmall { expected: usize, actual: usize },
 }
 
@@ -332,25 +374,22 @@ impl NveVideoFrame {
         {
             return Err(ExternalFrameError::InvalidPlaneCount(self.plane_count));
         }
-        let min_p0 = fmt
-            .min_plane0_stride(self.width)
-            .ok_or(ExternalFrameError::InvalidDimensions)?;
-        if self.planes[0].stride_bytes < min_p0 {
-            return Err(ExternalFrameError::InvalidStride {
-                plane: 0,
-                stride: self.planes[0].stride_bytes,
-            });
-        }
-        for i in 1..usize::from(self.plane_count) {
-            if self.planes[i].stride_bytes == 0 {
+        for i in 0..usize::from(self.plane_count) {
+            let min_stride = fmt
+                .min_plane_stride(i as u8, self.width, self.planes[i].pixel_stride)
+                .ok_or(ExternalFrameError::InvalidDimensions)?;
+            if self.planes[i].stride_bytes < min_stride {
                 return Err(ExternalFrameError::InvalidStride {
                     plane: i as u8,
-                    stride: 0,
+                    stride: self.planes[i].stride_bytes,
                 });
             }
         }
         if self.retain_fn.is_some() != self.release_fn.is_some() {
             return Err(ExternalFrameError::AsymmetricLeaseCallbacks);
+        }
+        if self.is_cpu_mappable() && self.map_cpu_fn.is_none() {
+            return Err(ExternalFrameError::MissingCpuMapCallback);
         }
         Ok(())
     }

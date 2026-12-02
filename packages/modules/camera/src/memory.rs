@@ -3,20 +3,16 @@
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 use nve_host_services::ServiceError;
 
 use crate::generated::{
-    emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,
-    emit_camera_recording_progress, emit_camera_session_state_changed,
-    emit_camera_thermal_state_changed, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo,
-    CameraInterruptionReason, CameraLensKind, CameraPermissionState, CameraPixelFormatKind,
-    CameraPosition, CameraSessionConfig, CameraSessionState, CameraStabilizationMode,
-    CameraThermalState, CameraTorchMode, CapturedPhoto, PhotoCaptureOptions, RecordedVideo,
+    CameraCapabilities, CameraDeviceInfo, CameraFormatInfo, CameraLensKind, CameraPermissionState,
+    CameraPixelFormatKind, CameraPosition, CameraSessionConfig, CameraSessionState,
+    CameraStabilizationMode, CameraTorchMode, CapturedPhoto, PhotoCaptureOptions, RecordedVideo,
     RecordingOptions,
 };
 use crate::negotiate::{
-    clamp_controls_for_device, clamp_exposure_bias, clamp_zoom, negotiate_format, select_device,
+    clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format, select_device,
 };
 use crate::CameraBackend;
 
@@ -214,69 +210,11 @@ impl MemoryCameraBackend {
             .len()
     }
 
-    pub fn simulate_device_list_changed(
-        &self,
-        sink: NveDirectEventSink,
-        target: SurfaceToken,
-    ) -> NveModStatus {
-        emit_camera_device_list_changed(sink, target)
-    }
-
-    pub fn simulate_session_state_changed(
-        &self,
-        sink: NveDirectEventSink,
-        target: SurfaceToken,
-        session_id: u32,
-        state: CameraSessionState,
-    ) -> NveModStatus {
-        emit_camera_session_state_changed(sink, target, session_id, state)
-    }
-
-    pub fn simulate_interrupted(
-        &self,
-        sink: NveDirectEventSink,
-        target: SurfaceToken,
-        session_id: u32,
-        reason: CameraInterruptionReason,
-    ) -> NveModStatus {
-        emit_camera_interrupted(sink, target, session_id, reason)
-    }
-
-    pub fn simulate_thermal_state_changed(
-        &self,
-        sink: NveDirectEventSink,
-        target: SurfaceToken,
-        state: CameraThermalState,
-    ) -> NveModStatus {
-        emit_camera_thermal_state_changed(sink, target, state)
-    }
-
-    pub fn simulate_recording_progress(
-        &self,
-        sink: NveDirectEventSink,
-        target: SurfaceToken,
-        session_id: u32,
-        duration_ms: u64,
-        bytes_written: u64,
-    ) -> NveModStatus {
-        emit_camera_recording_progress(sink, target, session_id, duration_ms, bytes_written)
-    }
-
-    pub fn simulate_error(
-        &self,
-        sink: NveDirectEventSink,
-        target: SurfaceToken,
-        session_id: u32,
-        code: u32,
-        message: &str,
-    ) -> NveModStatus {
-        emit_camera_error(sink, target, session_id, code, message)
-    }
-
     fn resolve_session_snapshot(
         st: &MemoryCameraState,
         session_id: u32,
         config: &CameraSessionConfig,
+        preserved_exposure_bias: f32,
     ) -> Result<MemorySessionSnapshot, ServiceError> {
         let dev_idx = select_device(&st.devices, &config.device_id, config.position, config.lens_kind)
             .ok_or(ServiceError::NotFound)?;
@@ -286,20 +224,30 @@ impl MemoryCameraBackend {
             .get(&dev.id)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
-        let chosen_fmt = if let Some(fid) = config.format_id {
-            fmts.iter().find(|f| f.format_id == fid)
+        let (chosen_fmt, negotiated_fps) = if let Some(fid) = config.format_id {
+            let f = fmts
+                .iter()
+                .find(|f| f.format_id == fid)
+                .ok_or(ServiceError::NotFound)?;
+            (Some(f), None)
         } else {
-            let mut neg = negotiate_format(fmts, &config.constraints);
-            clamp_controls_for_device(&mut neg, dev, config.zoom, 0.0);
-            neg.format_index.and_then(|i| fmts.get(i))
+            let neg = negotiate_format(fmts, &config.constraints);
+            (
+                neg.format_index.and_then(|i| fmts.get(i)),
+                Some(neg.effective_fps),
+            )
         };
         let (format_id, width, height, effective_fps) = match chosen_fmt {
-            Some(f) => (
-                f.format_id,
-                f.video_width,
-                f.video_height,
-                crate::negotiate::clamp_fps(config.target_fps, f),
-            ),
+            Some(f) => {
+                let fps = if config.target_fps.is_finite() && config.target_fps > 0.0 {
+                    clamp_fps(config.target_fps, f)
+                } else if let Some(neg_fps) = negotiated_fps {
+                    neg_fps
+                } else {
+                    clamp_fps(config.target_fps, f)
+                };
+                (f.format_id, f.video_width, f.video_height, fps)
+            }
             None => (0, 1280, 720, 30.0),
         };
         let torch = if dev.has_torch {
@@ -319,7 +267,7 @@ impl MemoryCameraBackend {
             active: config.active,
             zoom: clamp_zoom(config.zoom, dev),
             torch,
-            exposure_bias: 0.0,
+            exposure_bias: clamp_exposure_bias(preserved_exposure_bias, dev),
             last_focus_point: None,
             recording_path: None,
             recording_paused: false,
@@ -391,8 +339,8 @@ impl CameraBackend for MemoryCameraBackend {
             return Err(ServiceError::InvalidArg("max concurrent sessions reached".into()));
         }
         let id = st.next_session_id;
+        let snap = Self::resolve_session_snapshot(&st, id, &config, 0.0)?;
         st.next_session_id = st.next_session_id.wrapping_add(1).max(1);
-        let snap = Self::resolve_session_snapshot(&st, id, &config)?;
         st.sessions.insert(id, snap);
         Ok(id)
     }
@@ -403,10 +351,14 @@ impl CameraBackend for MemoryCameraBackend {
         config: CameraSessionConfig,
     ) -> Result<(), ServiceError> {
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        if !st.sessions.contains_key(&session_id) {
-            return Err(ServiceError::NotFound);
+        let prev = st.sessions.get(&session_id).ok_or(ServiceError::NotFound)?;
+        if prev.recording_path.is_some() {
+            return Err(ServiceError::InvalidArg(
+                "cannot reconfigure session while recording is active".into(),
+            ));
         }
-        let snap = Self::resolve_session_snapshot(&st, session_id, &config)?;
+        let preserved_ev = prev.exposure_bias;
+        let snap = Self::resolve_session_snapshot(&st, session_id, &config, preserved_ev)?;
         st.sessions.insert(session_id, snap);
         Ok(())
     }

@@ -2,6 +2,20 @@
 
 #include <nve/camera/nve_camera_tables.generated.h>
 
+static_assert(static_cast<uint32_t>(nve::apple::CameraResizeMode::Cover) == NVE_CAMERA_RESIZE_MODE_COVER);
+static_assert(static_cast<uint32_t>(nve::apple::CameraResizeMode::Contain) == NVE_CAMERA_RESIZE_MODE_CONTAIN);
+static_assert(static_cast<uint32_t>(nve::apple::CameraResizeMode::Fill) == NVE_CAMERA_RESIZE_MODE_FILL);
+
+static_assert(static_cast<uint32_t>(nve::apple::CameraMirrorMode::Auto) == NVE_CAMERA_MIRROR_MODE_AUTO);
+static_assert(static_cast<uint32_t>(nve::apple::CameraMirrorMode::Never) == NVE_CAMERA_MIRROR_MODE_NEVER);
+static_assert(static_cast<uint32_t>(nve::apple::CameraMirrorMode::Always) == NVE_CAMERA_MIRROR_MODE_ALWAYS);
+
+static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::Auto) == NVE_CAMERA_ORIENTATION_LOCK_AUTO);
+static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::Portrait) == NVE_CAMERA_ORIENTATION_LOCK_PORTRAIT);
+static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::LandscapeLeft) == NVE_CAMERA_ORIENTATION_LOCK_LANDSCAPE_LEFT);
+static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::LandscapeRight) == NVE_CAMERA_ORIENTATION_LOCK_LANDSCAPE_RIGHT);
+static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitUpsideDown) == NVE_CAMERA_ORIENTATION_LOCK_PORTRAIT_UPSIDE_DOWN);
+
 @implementation NveAppleCameraPreviewView
 
 - (instancetype)initWithFrame:(CGRect)frame {

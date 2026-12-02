@@ -49,19 +49,32 @@ pub struct NegotiatedSummary {
     pub low_light_boost: bool,
 }
 
+/// Validates and returns `(min_fps, max_fps)` iff both bounds are finite, strictly positive, and
+/// non-inverted (`min_fps <= max_fps`).
+#[inline]
+fn sanitize_fps_range(format: &CameraFormatInfo) -> Option<(f32, f32)> {
+    if !format.min_fps.is_finite()
+        || !format.max_fps.is_finite()
+        || format.min_fps <= 0.0
+        || format.max_fps <= 0.0
+        || format.min_fps > format.max_fps
+    {
+        return None;
+    }
+    Some((format.min_fps, format.max_fps))
+}
+
+#[inline]
+fn sanitized_max_fps(format: &CameraFormatInfo) -> f32 {
+    sanitize_fps_range(format).map_or(0.0, |(_, max_fps)| max_fps)
+}
+
 /// Clamps `requested_fps` into `[format.min_fps, format.max_fps]` safely (handles NaN/inf/zero).
 #[must_use]
 #[inline]
 pub fn clamp_fps(requested_fps: f32, format: &CameraFormatInfo) -> f32 {
-    let min_fps = if format.min_fps.is_finite() && format.min_fps > 0.0 {
-        format.min_fps
-    } else {
-        1.0
-    };
-    let max_fps = if format.max_fps.is_finite() && format.max_fps >= min_fps {
-        format.max_fps
-    } else {
-        min_fps
+    let Some((min_fps, max_fps)) = sanitize_fps_range(format) else {
+        return 30.0;
     };
     if !requested_fps.is_finite() || requested_fps <= 0.0 {
         return 30.0f32.clamp(min_fps, max_fps);
@@ -163,33 +176,40 @@ pub fn select_device(
 }
 
 #[inline]
-fn resolution_key(w: u32, h: u32, tw: u32, th: u32) -> (bool, u64, u64) {
-    if tw == 0 || th == 0 {
-        return (false, u64::MAX, u64::MAX);
-    }
+fn resolution_key(w: u32, h: u32, tw: u32, th: u32) -> (bool, bool, u64, u64, u64) {
     if w == 0 || h == 0 {
-        return (false, u64::MAX, u64::MAX);
+        return (false, false, u64::MAX, 1, 1);
     }
     let exact = w == tw && h == th;
-    // Aspect-ratio mismatch scaled to integer space: |w * th - h * tw| normalized via cross-product.
     let lhs = u64::from(w) * u64::from(th);
     let rhs = u64::from(h) * u64::from(tw);
-    let aspect_diff = lhs.abs_diff(rhs);
+    // Symmetric scale-invariant aspect ratio distortion factor `hi / lo >= 1.0`.
+    let aspect_hi = lhs.max(rhs);
+    let aspect_lo = lhs.min(rhs);
     let target_area = u64::from(tw) * u64::from(th);
     let actual_area = u64::from(w) * u64::from(h);
     let area_diff = actual_area.abs_diff(target_area);
     let dim_diff = u64::from(w.abs_diff(tw)) + u64::from(h.abs_diff(th));
-    (exact, aspect_diff, area_diff.saturating_add(dim_diff))
+    (true, exact, area_diff.saturating_add(dim_diff), aspect_hi, aspect_lo)
 }
 
 #[inline]
 fn compare_res(aw: u32, ah: u32, bw: u32, bh: u32, tw: u32, th: u32) -> Ordering {
-    let (a_exact, a_aspect, a_dist) = resolution_key(aw, ah, tw, th);
-    let (b_exact, b_aspect, b_dist) = resolution_key(bw, bh, tw, th);
-    a_exact
-        .cmp(&b_exact)
+    if tw == 0 || th == 0 {
+        return Ordering::Equal;
+    }
+    let (a_valid, a_exact, a_dist, a_hi, a_lo) = resolution_key(aw, ah, tw, th);
+    let (b_valid, b_exact, b_dist, b_hi, b_lo) = resolution_key(bw, bh, tw, th);
+    a_valid
+        .cmp(&b_valid)
+        .then_with(|| a_exact.cmp(&b_exact))
         .then_with(|| b_dist.cmp(&a_dist))
-        .then_with(|| b_aspect.cmp(&a_aspect))
+        .then_with(|| {
+            // Exact `u128` cross-multiplication: `a_hi / a_lo < b_hi / b_lo` <=> `a` has closer aspect.
+            let b_scaled = u128::from(b_hi) * u128::from(a_lo);
+            let a_scaled = u128::from(a_hi) * u128::from(b_lo);
+            b_scaled.cmp(&a_scaled)
+        })
 }
 
 #[inline]
@@ -238,19 +258,9 @@ fn fps_distance(fmt: &CameraFormatInfo, target: f32) -> (bool, f32) {
     if !target.is_finite() || target <= 0.0 {
         return (false, f32::INFINITY);
     }
-    let min_f = if fmt.min_fps.is_finite() && fmt.min_fps > 0.0 {
-        fmt.min_fps
-    } else {
-        0.0
-    };
-    let max_f = if fmt.max_fps.is_finite() && fmt.max_fps > 0.0 {
-        fmt.max_fps
-    } else {
-        0.0
-    };
-    if max_f == 0.0 {
+    let Some((min_f, max_f)) = sanitize_fps_range(fmt) else {
         return (false, f32::INFINITY);
-    }
+    };
     if target >= min_f && target <= max_f {
         (true, 0.0)
     } else if target > max_f {
@@ -288,7 +298,7 @@ fn compare_for_constraint(
             let (b_ok, b_dist) = fps_distance(best, c.target_fps);
             c_ok.cmp(&b_ok)
                 .then_with(|| b_dist.total_cmp(&c_dist))
-                .then_with(|| cand.max_fps.total_cmp(&best.max_fps))
+                .then_with(|| sanitized_max_fps(cand).total_cmp(&sanitized_max_fps(best)))
         }
         CameraConstraintKind::VideoHdr => {
             let c_ok = !c.target_bool || cand.supports_video_hdr;
@@ -339,7 +349,7 @@ fn compare_formats(
     let best_area = u64::from(best.video_width) * u64::from(best.video_height);
     cand_area
         .cmp(&best_area)
-        .then_with(|| cand.max_fps.total_cmp(&best.max_fps))
+        .then_with(|| sanitized_max_fps(cand).total_cmp(&sanitized_max_fps(best)))
 }
 
 fn check_constraint_warning(
@@ -429,25 +439,33 @@ pub fn negotiate_format_with_sink(
 
     let chosen = &formats[best_idx];
     let mut requested_fps: Option<f32> = None;
-    let mut requested_stab = CameraStabilizationMode::Off;
-    let mut want_video_hdr = false;
-    let mut want_photo_hdr = false;
-    let mut want_low_light = false;
+    let mut requested_stab: Option<CameraStabilizationMode> = None;
+    let mut want_video_hdr: Option<bool> = None;
+    let mut want_photo_hdr: Option<bool> = None;
+    let mut want_low_light: Option<bool> = None;
 
     for (idx, c) in constraints.iter().enumerate() {
         if let Some(w) = check_constraint_warning(chosen, idx, c) {
             on_warning(w);
         }
         match c.kind {
-            CameraConstraintKind::Fps if requested_fps.is_none() => {
+            CameraConstraintKind::Fps
+                if requested_fps.is_none() && c.target_fps.is_finite() && c.target_fps > 0.0 =>
+            {
                 requested_fps = Some(c.target_fps);
             }
-            CameraConstraintKind::Stabilization => {
-                requested_stab = c.stabilization;
+            CameraConstraintKind::Stabilization if requested_stab.is_none() => {
+                requested_stab = Some(c.stabilization);
             }
-            CameraConstraintKind::VideoHdr => want_video_hdr = c.target_bool,
-            CameraConstraintKind::PhotoHdr => want_photo_hdr = c.target_bool,
-            CameraConstraintKind::LowLightBoost => want_low_light = c.target_bool,
+            CameraConstraintKind::VideoHdr if want_video_hdr.is_none() => {
+                want_video_hdr = Some(c.target_bool);
+            }
+            CameraConstraintKind::PhotoHdr if want_photo_hdr.is_none() => {
+                want_photo_hdr = Some(c.target_bool);
+            }
+            CameraConstraintKind::LowLightBoost if want_low_light.is_none() => {
+                want_low_light = Some(c.target_bool);
+            }
             _ => {}
         }
     }
@@ -457,10 +475,13 @@ pub fn negotiate_format_with_sink(
         format_index: Some(best_idx),
         format_id: Some(chosen.format_id),
         effective_fps,
-        effective_stabilization: resolve_stabilization(chosen, requested_stab),
-        video_hdr: want_video_hdr && chosen.supports_video_hdr,
-        photo_hdr: want_photo_hdr && chosen.supports_photo_hdr,
-        low_light_boost: want_low_light && chosen.supports_low_light_boost,
+        effective_stabilization: resolve_stabilization(
+            chosen,
+            requested_stab.unwrap_or(CameraStabilizationMode::Off),
+        ),
+        video_hdr: want_video_hdr.unwrap_or(false) && chosen.supports_video_hdr,
+        photo_hdr: want_photo_hdr.unwrap_or(false) && chosen.supports_photo_hdr,
+        low_light_boost: want_low_light.unwrap_or(false) && chosen.supports_low_light_boost,
     }
 }
 

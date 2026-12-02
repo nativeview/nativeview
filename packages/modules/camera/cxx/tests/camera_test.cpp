@@ -1,7 +1,7 @@
 #include <nve/camera/CameraHybridAbi.generated.h>
 #include <nve/camera/CameraHybridSpec.generated.hpp>
 #include <nve/camera/nve_camera_tables.generated.h>
-#include <nve/camera/video_frame.h>
+#include <nve/host/video_frame.h>
 
 #include <atomic>
 #include <cstdint>

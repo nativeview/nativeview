@@ -42,6 +42,9 @@ android {
     }
 }
 
+val nveRepoRoot = rootProject.projectDir.resolve("../../../..").canonicalFile
+android.sourceSets.getByName("main").java.srcDir(nveRepoRoot.resolve("packages/core/host-java/src/main/java"))
+
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
     implementation(composeBom)

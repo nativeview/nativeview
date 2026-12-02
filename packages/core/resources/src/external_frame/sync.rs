@@ -1,11 +1,8 @@
 //! Non-blocking [`FrameBackpressureGate`] and zero-alloc [`LatestFrameSlot`].
 
-use std::cell::UnsafeCell;
 use std::fmt;
-use std::hint::spin_loop;
-use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use super::ExternalFrameLease;
 
@@ -68,8 +65,8 @@ impl FrameBackpressureGate {
 
     /// Attempts to reserve an in-flight slot; increments `dropped_frames` on saturation.
     #[inline]
-    pub fn try_acquire_raw(&self) -> bool {
-        let mut cur = self.in_flight.load(Ordering::Acquire);
+    fn try_acquire_raw(&self) -> bool {
+        let mut cur = self.in_flight.load(Ordering::Relaxed);
         loop {
             if cur >= self.max_in_flight {
                 self.dropped_frames.fetch_add(1, Ordering::Relaxed);
@@ -78,8 +75,8 @@ impl FrameBackpressureGate {
             match self.in_flight.compare_exchange_weak(
                 cur,
                 cur + 1,
-                Ordering::AcqRel,
                 Ordering::Acquire,
+                Ordering::Relaxed,
             ) {
                 Ok(_) => return true,
                 Err(actual) => cur = actual,
@@ -87,11 +84,24 @@ impl FrameBackpressureGate {
         }
     }
 
-    /// Releases one previously acquired raw slot.
+    /// Releases one previously acquired slot without ever underflowing.
     #[inline]
-    pub fn release_raw(&self) {
-        let prev = self.in_flight.fetch_sub(1, Ordering::AcqRel);
-        debug_assert!(prev > 0, "FrameBackpressureGate::release_raw underflow");
+    fn release_raw(&self) -> bool {
+        let mut cur = self.in_flight.load(Ordering::Relaxed);
+        loop {
+            if cur == 0 {
+                return false;
+            }
+            match self.in_flight.compare_exchange_weak(
+                cur,
+                cur - 1,
+                Ordering::Release,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => return true,
+                Err(actual) => cur = actual,
+            }
+        }
     }
 
     /// Acquires a borrowed zero-alloc RAII [`FramePermit`].
@@ -120,7 +130,8 @@ pub struct FramePermit<'a> {
 impl Drop for FramePermit<'_> {
     #[inline]
     fn drop(&mut self) {
-        self.gate.release_raw();
+        let released = self.gate.release_raw();
+        debug_assert!(released, "FrameBackpressureGate::release_raw underflow");
     }
 }
 
@@ -133,7 +144,8 @@ pub struct OwnedFramePermit {
 impl Drop for OwnedFramePermit {
     #[inline]
     fn drop(&mut self) {
-        self.gate.release_raw();
+        let released = self.gate.release_raw();
+        debug_assert!(released, "FrameBackpressureGate::release_raw underflow");
     }
 }
 
@@ -145,53 +157,18 @@ struct LatestSlotState {
     waker: Option<FrameWakeFn>,
 }
 
-struct SlotGuard<'a> {
-    slot: &'a LatestFrameSlot,
-}
-
-impl Deref for SlotGuard<'_> {
-    type Target = LatestSlotState;
-
-    #[inline]
-    fn deref(&self) -> &Self::Target {
-        // SAFETY: `SlotGuard` holds exclusive acquisition of `self.slot.locked`.
-        unsafe { &*self.slot.state.get() }
-    }
-}
-
-impl DerefMut for SlotGuard<'_> {
-    #[inline]
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        // SAFETY: `SlotGuard` holds exclusive acquisition of `self.slot.locked`.
-        unsafe { &mut *self.slot.state.get() }
-    }
-}
-
-impl Drop for SlotGuard<'_> {
-    #[inline]
-    fn drop(&mut self) {
-        self.slot.locked.store(false, Ordering::Release);
-    }
-}
-
-/// Latest-frame handoff slot with lock-free empty fast path and zero-alloc `publish`/`take`/`peek`
-/// from the very first call (zero lazy OS mutex heap allocation on macOS/iOS).
+/// Latest-frame handoff slot with lock-free empty fast path, OS priority-inheriting [`Mutex`]
+/// (zero user-space spinlocks), and zero-alloc `publish`/`take_latest`/`peek_latest`/`clear`
+/// from the very first call.
 ///
-/// Overwritten unconsumed frames are dropped strictly outside the critical section, and the
-/// optional wake callback is likewise invoked outside any lock to eliminate deadlock hazards.
+/// Overwritten unconsumed frames are dropped strictly outside the mutex, and the optional wake
+/// callback is likewise invoked outside any lock to eliminate deadlock hazards.
 pub struct LatestFrameSlot {
-    locked: AtomicBool,
     has_frame: AtomicBool,
     published_count: AtomicU64,
     overwritten_count: AtomicU64,
-    state: UnsafeCell<LatestSlotState>,
+    state: Mutex<LatestSlotState>,
 }
-
-// SAFETY: `LatestFrameSlot` owns `Send` values (`ExternalFrameLease`, `FrameWakeFn`) and
-// serializes all accesses to `state` via acquire/release `locked` flag.
-unsafe impl Send for LatestFrameSlot {}
-// SAFETY: concurrent shared references synchronize all reads/writes to `state` via `locked`.
-unsafe impl Sync for LatestFrameSlot {}
 
 impl Default for LatestFrameSlot {
     #[inline]
@@ -211,68 +188,54 @@ impl fmt::Debug for LatestFrameSlot {
 }
 
 impl LatestFrameSlot {
-    #[must_use]
-    pub const fn new() -> Self {
-        Self {
-            locked: AtomicBool::new(false),
+    fn from_state(state: LatestSlotState) -> Self {
+        let slot = Self {
             has_frame: AtomicBool::new(false),
             published_count: AtomicU64::new(0),
             overwritten_count: AtomicU64::new(0),
-            state: UnsafeCell::new(LatestSlotState {
-                latest: None,
-                waker: None,
-            }),
-        }
+            state: Mutex::new(state),
+        };
+        // Pre-warm the OS mutex at construction so targets with lazy mutex initialization never
+        // allocate on the first `publish` / `take_latest` / `peek_latest` hot-path call.
+        drop(slot.lock_state());
+        slot
+    }
+
+    #[must_use]
+    pub fn new() -> Self {
+        Self::from_state(LatestSlotState {
+            latest: None,
+            waker: None,
+        })
     }
 
     #[must_use]
     pub fn with_waker(waker: FrameWakeFn) -> Self {
-        Self {
-            locked: AtomicBool::new(false),
-            has_frame: AtomicBool::new(false),
-            published_count: AtomicU64::new(0),
-            overwritten_count: AtomicU64::new(0),
-            state: UnsafeCell::new(LatestSlotState {
-                latest: None,
-                waker: Some(waker),
-            }),
-        }
+        Self::from_state(LatestSlotState {
+            latest: None,
+            waker: Some(waker),
+        })
     }
 
     #[inline]
-    fn acquire(&self) -> SlotGuard<'_> {
-        let mut spins = 0u32;
-        while self
-            .locked
-            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
-            .is_err()
-        {
-            while self.locked.load(Ordering::Relaxed) {
-                if spins < 16 {
-                    spin_loop();
-                    spins += 1;
-                } else {
-                    std::thread::yield_now();
-                }
-            }
-        }
-        SlotGuard { slot: self }
+    fn lock_state(&self) -> std::sync::MutexGuard<'_, LatestSlotState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     /// Replaces or clears the optional wake callback.
     pub fn set_waker(&self, waker: Option<FrameWakeFn>) {
         let prev = {
-            let mut st = self.acquire();
+            let mut st = self.lock_state();
             std::mem::replace(&mut st.waker, waker)
         };
         drop(prev);
     }
 
-    /// Publishes `lease`, immediately dropping any unconsumed previous frame outside the critical
-    /// section, and triggers the wake callback (if installed) outside. Zero heap allocations.
+    /// Publishes `lease`, immediately dropping any unconsumed previous frame outside the lock,
+    /// and triggers the wake callback (if installed) outside. Zero heap allocations.
     pub fn publish(&self, lease: ExternalFrameLease) {
         let (evicted, waker) = {
-            let mut st = self.acquire();
+            let mut st = self.lock_state();
             let prev = st.latest.replace(lease);
             self.has_frame.store(true, Ordering::Release);
             (prev, st.waker.clone())
@@ -293,7 +256,7 @@ impl LatestFrameSlot {
         if !self.has_frame.load(Ordering::Acquire) {
             return None;
         }
-        let mut st = self.acquire();
+        let mut st = self.lock_state();
         let out = st.latest.take();
         self.has_frame.store(false, Ordering::Release);
         out
@@ -305,17 +268,17 @@ impl LatestFrameSlot {
         if !self.has_frame.load(Ordering::Acquire) {
             return None;
         }
-        let st = self.acquire();
+        let st = self.lock_state();
         st.latest.as_ref().cloned()
     }
 
-    /// Clears any buffered frame, dropping it outside the critical section.
+    /// Clears any buffered frame, dropping it outside the lock.
     pub fn clear(&self) {
         if !self.has_frame.load(Ordering::Acquire) {
             return;
         }
         let evicted = {
-            let mut st = self.acquire();
+            let mut st = self.lock_state();
             self.has_frame.store(false, Ordering::Release);
             st.latest.take()
         };

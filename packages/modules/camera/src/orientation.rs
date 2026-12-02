@@ -88,14 +88,21 @@ fn fit_scales(
     }
     let rot = normalize_right_angle(rotation_deg);
     let (ow, oh) = if rot == 90 || rot == 270 {
-        (bh as f32, bw as f32)
+        (f64::from(bh), f64::from(bw))
     } else {
-        (bw as f32, bh as f32)
+        (f64::from(bw), f64::from(bh))
     };
-    let view_aspect = vw / vh;
+    let view_aspect = f64::from(vw) / f64::from(vh);
     let img_aspect = ow / oh;
+    if !view_aspect.is_finite()
+        || view_aspect <= 0.0
+        || !img_aspect.is_finite()
+        || img_aspect <= 0.0
+    {
+        return None;
+    }
     let (sx, sy) = match fit {
-        CameraResizeMode::Fill => (1.0, 1.0),
+        CameraResizeMode::Fill => (1.0f64, 1.0f64),
         CameraResizeMode::Cover => {
             if img_aspect >= view_aspect {
                 (img_aspect / view_aspect, 1.0)
@@ -111,7 +118,11 @@ fn fit_scales(
             }
         }
     };
-    Some((sx, sy))
+    let (sx32, sy32) = (sx as f32, sy as f32);
+    if !sx32.is_finite() || !sy32.is_finite() || sx32 <= 0.0 || sy32 <= 0.0 {
+        return None;
+    }
+    Some((sx32, sy32))
 }
 
 #[inline]
@@ -153,6 +164,9 @@ pub fn map_sensor_point_to_view(
     let mx = if transform.mirror_x { 1.0 - ux } else { ux };
     let vx = (mx - 0.5) * scale_x + 0.5;
     let vy = (uy - 0.5) * scale_y + 0.5;
+    if !vx.is_finite() || !vy.is_finite() {
+        return None;
+    }
     Some((vx, vy))
 }
 

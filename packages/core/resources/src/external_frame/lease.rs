@@ -126,7 +126,9 @@ struct CpuPlaneSpan {
 unsafe extern "C" fn cpu_backing_retain(ctx: *mut c_void) {
     // SAFETY: `ctx` is a live `Box::into_raw` pointer to `CpuFrameBacking`.
     let backing = unsafe { &*(ctx as *const CpuFrameBacking) };
-    backing.refs.fetch_add(1, Ordering::Relaxed);
+    if backing.refs.fetch_add(1, Ordering::Relaxed) > isize::MAX as usize {
+        std::process::abort();
+    }
 }
 
 unsafe extern "C" fn cpu_backing_release(ctx: *mut c_void) {
@@ -192,8 +194,9 @@ pub struct CpuFrameDesc {
 impl ExternalFrameLease {
     /// Wraps an already-retained `NveVideoFrame` from C/ObjC/JNI FFI.
     ///
-    /// If validation fails, invokes `frame.release_fn` (if present) before returning `Err` so
-    /// invalid ingress descriptors cannot leak native buffers.
+    /// If validation fails, invokes `frame.release_fn` only when `version` matches and both
+    /// `retain_fn` and `release_fn` are present, so invalid ingress descriptors cannot leak
+    /// native buffers while untrusted pointers on version/callback mismatch are never invoked.
     ///
     /// # Safety
     /// The caller must transfer ownership of exactly one retain count of `frame` (matching
@@ -201,8 +204,11 @@ impl ExternalFrameLease {
     /// `unmap_cpu_fn`) must be thread-safe and valid for `frame.lease_ctx`.
     pub unsafe fn from_raw_owned(frame: NveVideoFrame) -> Result<Self, ExternalFrameError> {
         if let Err(err) = frame.validate() {
-            if let Some(release) = frame.release_fn {
-                // SAFETY: caller transferred ownership of one retain count.
+            if frame.version == NVE_VIDEO_FRAME_VERSION
+                && frame.retain_fn.is_some()
+                && let Some(release) = frame.release_fn
+            {
+                // SAFETY: version matched and lease callbacks are symmetric; caller transferred one retain count.
                 unsafe { release(frame.lease_ctx) };
             }
             return Err(err);
@@ -212,15 +218,19 @@ impl ExternalFrameLease {
 
     /// Validates and retains a borrowed `NveVideoFrame` from FFI.
     ///
+    /// Rejects descriptors without `retain_fn` / `release_fn` ([`ExternalFrameError::MissingLeaseCallbacks`])
+    /// so a `'static` lease can never outlive an unretained backing buffer.
+    ///
     /// # Safety
     /// `frame` must remain live for the duration of this call, and all non-null callbacks must be
     /// thread-safe and valid for `frame.lease_ctx`.
     pub unsafe fn from_raw_borrowed(frame: NveVideoFrame) -> Result<Self, ExternalFrameError> {
         frame.validate()?;
-        if let Some(retain) = frame.retain_fn {
-            // SAFETY: `frame` is live and `retain_fn` is thread-safe.
-            unsafe { retain(frame.lease_ctx) };
-        }
+        let (Some(retain), Some(_)) = (frame.retain_fn, frame.release_fn) else {
+            return Err(ExternalFrameError::MissingLeaseCallbacks);
+        };
+        // SAFETY: `frame` is live and `retain_fn` is thread-safe.
+        unsafe { retain(frame.lease_ctx) };
         Ok(Self { frame })
     }
 
@@ -260,6 +270,7 @@ impl ExternalFrameLease {
             release_fn: Some(cpu_backing_release),
             map_cpu_fn: Some(cpu_backing_map),
             unmap_cpu_fn: Some(cpu_backing_unmap),
+            _reserved_ptr: std::ptr::null_mut(),
         };
         frame.validate()?;
 
@@ -327,7 +338,12 @@ impl ExternalFrameLease {
         if !ok {
             return None;
         }
-        if count == 0 || (count as usize) > NVE_VIDEO_FRAME_MAX_PLANES {
+        let expected = u32::from(self.frame.plane_count);
+        let valid = count == expected
+            && planes[..count as usize]
+                .iter()
+                .all(|p| p.len == 0 || (!p.data.is_null() && p.len <= isize::MAX as usize));
+        if !valid {
             if let Some(unmap) = self.frame.unmap_cpu_fn {
                 // SAFETY: `map_cpu_fn` returned `true` so pair with `unmap_cpu_fn` before failing.
                 unsafe { unmap(self.frame.lease_ctx) };

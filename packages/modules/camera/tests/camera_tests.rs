@@ -2,19 +2,23 @@
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::{HostServiceId, NveDirectEventSink, SurfaceToken};
-use nve_camera::generated::CameraBackend as _;
+use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken};
+use nve_camera::generated::{CameraAsyncBackend as _, CameraBackend as _};
 use nve_camera::{
     box_camera_backend_host_ops, clamp_controls_for_device, clamp_exposure_bias, clamp_fps,
-    clamp_zoom, map_sensor_point_to_view, map_sensor_rect_to_view, map_view_point_to_sensor,
-    negotiate_format, resolve_preview_transform, select_device, CameraBackend, CameraCapabilities,
-    CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraEvent, CameraFlashMode,
-    CameraFormatInfo, CameraInterruptionReason, CameraLensKind, CameraMirrorMode,
-    CameraPermissionState, CameraPixelFormatKind, CameraPosition, CameraResizeMode,
-    CameraSessionConfig, CameraSessionState, CameraStabilizationMode, CameraThermalState,
-    CameraTorchMode, DirectCameraClient, MemoryCameraBackend, NormalizedRect, PhotoCaptureOptions,
-    RecordingOptions, NVE_MOD_CAMERA_SERVICE_ID,
+    clamp_zoom, emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,
+    emit_camera_recording_progress, emit_camera_session_state_changed,
+    emit_camera_thermal_state_changed, map_sensor_point_to_view, map_sensor_rect_to_view,
+    map_view_point_to_sensor, negotiate_format, resolve_preview_transform, select_device,
+    CameraBackend, CameraCapabilities, CameraConstraint, CameraConstraintKind, CameraDeviceInfo,
+    CameraEvent, CameraFlashMode, CameraFormatInfo, CameraInterruptionReason, CameraLensKind,
+    CameraMirrorMode, CameraPermissionState, CameraPixelFormatKind, CameraPosition,
+    CameraResizeMode, CameraSessionConfig, CameraSessionState, CameraStabilizationMode,
+    CameraThermalState, CameraTorchMode, DirectCameraClient, FramePixelFormat, MemoryCameraBackend,
+    NormalizedRect, PhotoCaptureOptions, RecordingOptions, ResolvedPreviewTransform,
+    NVE_MOD_CAMERA_SERVICE_ID,
 };
+use nve_host_services::ServiceError;
 
 fn fmt(
     id: u32,
@@ -510,12 +514,12 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
         emit_fn: Some(capture_event),
     };
     let tok = SurfaceToken::default();
-    mem.simulate_device_list_changed(sink, tok);
-    mem.simulate_session_state_changed(sink, tok, 1, CameraSessionState::Active);
-    mem.simulate_interrupted(sink, tok, 1, CameraInterruptionReason::Backgrounded);
-    mem.simulate_thermal_state_changed(sink, tok, CameraThermalState::Serious);
-    mem.simulate_recording_progress(sink, tok, 1, 2500, 128_000);
-    mem.simulate_error(sink, tok, 1, 500, "device lost");
+    emit_camera_device_list_changed(sink, tok);
+    emit_camera_session_state_changed(sink, tok, 1, CameraSessionState::Active);
+    emit_camera_interrupted(sink, tok, 1, CameraInterruptionReason::Backgrounded);
+    emit_camera_thermal_state_changed(sink, tok, CameraThermalState::Serious);
+    emit_camera_recording_progress(sink, tok, 1, 2500, 128_000);
+    emit_camera_error(sink, tok, 1, 500, "device lost");
 
     let events = received.lock().unwrap().clone();
     assert_eq!(
@@ -545,4 +549,329 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
             },
         ]
     );
+}
+
+fn call_async<T: Send + 'static>(
+    invoke: impl FnOnce(Box<dyn FnOnce(Result<T, NveModStatus>) + Send>) -> Option<u64>,
+) -> Result<T, NveModStatus> {
+    let slot: Arc<Mutex<Option<Result<T, NveModStatus>>>> = Arc::new(Mutex::new(None));
+    let slot_c = Arc::clone(&slot);
+    let _ = invoke(Box::new(move |res| {
+        *slot_c.lock().expect("async callback mutex") = Some(res);
+    }));
+    slot.lock()
+        .expect("async result mutex")
+        .take()
+        .expect("inline DirectCameraClient async callback must complete")
+}
+
+#[test]
+fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
+    let mem = Arc::new(MemoryCameraBackend::new());
+    mem.set_permission(
+        CameraPermissionState::NotDetermined,
+        CameraPermissionState::NotDetermined,
+    );
+    let owned_ops = box_camera_backend_host_ops(Arc::clone(&mem));
+    let client = DirectCameraClient::from_owned_ops(&owned_ops, SurfaceToken::default())
+        .expect("direct camera client");
+
+    // 1. request_permission
+    let perm = call_async(|cb| client.request_permission(true, cb)).unwrap();
+    assert_eq!(perm, CameraPermissionState::Granted);
+
+    // 2. open_session
+    let base_cfg = CameraSessionConfig {
+        device_id: "mem-back-wide".into(),
+        position: CameraPosition::Back,
+        lens_kind: CameraLensKind::Wide,
+        format_id: None,
+        constraints: vec![c_video(3840, 2160), c_fps(60.0)],
+        enable_photo: true,
+        enable_video: true,
+        enable_audio: true,
+        enable_frame_processor: false,
+        target_fps: 0.0,
+        zoom: 2.0,
+        torch: CameraTorchMode::Off,
+        stabilization: CameraStabilizationMode::Standard,
+        active: true,
+    };
+    let sid = call_async(|cb| client.open_session(base_cfg.clone(), cb)).unwrap();
+    assert_eq!(sid, 1);
+    assert_eq!(mem.session(sid).unwrap().effective_fps, 60.0);
+
+    client.set_exposure_bias(sid, -1.25).unwrap();
+
+    // 3. configure_session preserves exposure_bias
+    let reconf_cfg = CameraSessionConfig {
+        format_id: Some(1),
+        target_fps: 30.0,
+        ..base_cfg.clone()
+    };
+    call_async(|cb| client.configure_session(sid, reconf_cfg, cb)).unwrap();
+    let snap = mem.session(sid).unwrap();
+    assert_eq!(snap.format_id, 1);
+    assert_eq!(snap.width, 1920);
+    assert_eq!(snap.exposure_bias, -1.25);
+
+    // 4. take_photo
+    let photo = call_async(|cb| {
+        client.take_photo(
+            sid,
+            PhotoCaptureOptions {
+                flash: CameraFlashMode::On,
+                quality: 85,
+                enable_hdr: true,
+                enable_shutter_sound: true,
+                output_path: Some("/tmp/direct_async_photo.jpg".into()),
+            },
+            cb,
+        )
+    })
+    .unwrap();
+    assert_eq!(photo.file_path, "/tmp/direct_async_photo.jpg");
+    assert_eq!(photo.width, 1920);
+    assert_eq!(photo.height, 1080);
+
+    // 5. start_recording (and verify configure_session rejects while recording is active)
+    call_async(|cb| {
+        client.start_recording(
+            sid,
+            RecordingOptions {
+                output_path: "/tmp/direct_async_vid.mp4".into(),
+                enable_audio: true,
+                max_duration_ms: 10_000,
+                max_file_size_bytes: 0,
+                video_bitrate_bps: 4_000_000,
+            },
+            cb,
+        )
+    })
+    .unwrap();
+    let busy = call_async(|cb| client.configure_session(sid, base_cfg, cb));
+    assert_eq!(busy, Err(NveModStatus::InvalidArg));
+
+    // 6. stop_recording
+    let video = call_async(|cb| client.stop_recording(sid, cb)).unwrap();
+    assert_eq!(video.file_path, "/tmp/direct_async_vid.mp4");
+    assert!(video.has_audio);
+    assert_eq!(video.width, 1920);
+    assert_eq!(video.height, 1080);
+
+    client.close_session(sid).unwrap();
+}
+
+#[test]
+fn memory_backend_session_semantics_and_pixel_format_parity() {
+    assert_eq!(
+        FramePixelFormat::from(CameraPixelFormatKind::Bgra8),
+        FramePixelFormat::Bgra8
+    );
+    assert_eq!(
+        FramePixelFormat::from(CameraPixelFormatKind::Rgba8),
+        FramePixelFormat::Rgba8
+    );
+    assert_eq!(
+        FramePixelFormat::from(CameraPixelFormatKind::Nv12),
+        FramePixelFormat::Nv12
+    );
+    assert_eq!(
+        FramePixelFormat::from(CameraPixelFormatKind::P010),
+        FramePixelFormat::P010
+    );
+    assert_eq!(
+        FramePixelFormat::from(CameraPixelFormatKind::Yuv420_888),
+        FramePixelFormat::Yuv420_888
+    );
+
+    let mem = MemoryCameraBackend::new();
+    let missing_fmt_cfg = CameraSessionConfig {
+        device_id: "mem-back-wide".into(),
+        position: CameraPosition::Back,
+        lens_kind: CameraLensKind::Wide,
+        format_id: Some(999),
+        constraints: Vec::new(),
+        enable_photo: true,
+        enable_video: true,
+        enable_audio: false,
+        enable_frame_processor: false,
+        target_fps: 30.0,
+        zoom: 1.0,
+        torch: CameraTorchMode::Off,
+        stabilization: CameraStabilizationMode::Off,
+        active: true,
+    };
+    assert_eq!(mem.open_session(missing_fmt_cfg), Err(ServiceError::NotFound));
+    assert_eq!(mem.session_count(), 0);
+
+    // target_fps <= 0.0 honors negotiated FPS constraint instead of falling back to 30.
+    let sid = mem
+        .open_session(CameraSessionConfig {
+            device_id: "mem-back-wide".into(),
+            position: CameraPosition::Back,
+            lens_kind: CameraLensKind::Wide,
+            format_id: None,
+            constraints: vec![c_fps(50.0)],
+            enable_photo: true,
+            enable_video: true,
+            enable_audio: false,
+            enable_frame_processor: false,
+            target_fps: 0.0,
+            zoom: 1.0,
+            torch: CameraTorchMode::Off,
+            stabilization: CameraStabilizationMode::Off,
+            active: true,
+        })
+        .unwrap();
+    assert_eq!(mem.session(sid).unwrap().effective_fps, 50.0);
+}
+
+#[test]
+fn negotiate_nan_inf_duplicate_priority_and_normalized_aspect_tests() {
+    // NaN / Inf / inverted fps formats must never beat finite 60fps.
+    let weird = vec![
+        fmt(1, (1920, 1080), (1920, 1080), (15.0, f32::NAN), CameraPixelFormatKind::Nv12),
+        fmt(2, (1920, 1080), (1920, 1080), (15.0, f32::INFINITY), CameraPixelFormatKind::Nv12),
+        fmt(3, (1920, 1080), (1920, 1080), (60.0, 30.0), CameraPixelFormatKind::Nv12),
+        fmt(4, (1920, 1080), (1920, 1080), (15.0, 60.0), CameraPixelFormatKind::Nv12),
+    ];
+    assert_eq!(negotiate_format(&weird, &[]).format_id, Some(4));
+    assert_eq!(negotiate_format(&weird, &[c_fps(60.0)]).format_id, Some(4));
+
+    // Duplicate constraints: highest-priority (first) valid constraint wins for every kind.
+    let full = vec![CameraFormatInfo {
+        supports_video_hdr: true,
+        supports_photo_hdr: true,
+        supports_low_light_boost: true,
+        supported_stabilization: vec![
+            CameraStabilizationMode::Off,
+            CameraStabilizationMode::Cinematic,
+        ],
+        ..fmt(10, (1920, 1080), (1920, 1080), (15.0, 60.0), CameraPixelFormatKind::Nv12)
+    }];
+    let res = negotiate_format(
+        &full,
+        &[
+            c_fps(f32::NAN),
+            c_fps(-10.0),
+            c_fps(50.0),
+            c_fps(24.0),
+            c_bool(CameraConstraintKind::VideoHdr, true),
+            c_bool(CameraConstraintKind::VideoHdr, false),
+            c_bool(CameraConstraintKind::PhotoHdr, true),
+            c_bool(CameraConstraintKind::PhotoHdr, false),
+            c_bool(CameraConstraintKind::LowLightBoost, true),
+            c_bool(CameraConstraintKind::LowLightBoost, false),
+            c_stab(CameraStabilizationMode::Cinematic),
+            c_stab(CameraStabilizationMode::Off),
+        ],
+    );
+    assert_eq!(res.effective_fps, 50.0);
+    assert!(res.video_hdr);
+    assert!(res.photo_hdr);
+    assert!(res.low_light_boost);
+    assert_eq!(
+        res.effective_stabilization,
+        CameraStabilizationMode::Cinematic
+    );
+
+    // Normalized aspect ratio: target (100, 100). Both (60, 100) and (140, 100) have identical
+    // area_diff (4000) and dim_diff (40), but (140, 100) has distortion 1.4 vs 1.667.
+    let aspect_candidates = vec![
+        fmt(1, (60, 100), (60, 100), (15.0, 30.0), CameraPixelFormatKind::Nv12),
+        fmt(2, (140, 100), (140, 100), (15.0, 30.0), CameraPixelFormatKind::Nv12),
+    ];
+    assert_eq!(
+        negotiate_format(&aspect_candidates, &[c_video(100, 100)]).format_id,
+        Some(2)
+    );
+}
+
+#[test]
+fn orientation_ground_truth_directions_and_extreme_aspect_overflow() {
+    let approx = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() < 1e-5 && (a.1 - b.1).abs() < 1e-5;
+    let sq_view = (100.0f32, 100.0f32);
+    let sq_buf = (100u32, 100u32);
+
+    // 90° CW: (0,0) -> (1,0), (1,0) -> (1,1)
+    let r90 = ResolvedPreviewTransform { rotation_deg: 90, mirror_x: false };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r90).unwrap(),
+        (1.0, 0.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r90).unwrap(),
+        (1.0, 1.0)
+    ));
+
+    // 180° CW: (0,0) -> (1,1), (1,0) -> (0,1)
+    let r180 = ResolvedPreviewTransform { rotation_deg: 180, mirror_x: false };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r180).unwrap(),
+        (1.0, 1.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r180).unwrap(),
+        (0.0, 1.0)
+    ));
+
+    // 270° CW: (0,0) -> (0,1), (1,0) -> (0,0)
+    let r270 = ResolvedPreviewTransform { rotation_deg: 270, mirror_x: false };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r270).unwrap(),
+        (0.0, 1.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r270).unwrap(),
+        (0.0, 0.0)
+    ));
+
+    // mirror_x = true at 90° CW: (0,0) -> (0,0), (1,0) -> (0,1)
+    let r90_mir = ResolvedPreviewTransform { rotation_deg: 90, mirror_x: true };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r90_mir)
+            .unwrap(),
+        (0.0, 0.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), sq_view, sq_buf, CameraResizeMode::Fill, r90_mir)
+            .unwrap(),
+        (0.0, 1.0)
+    ));
+
+    // Cover cropping: 2:1 buffer in 1:1 view crops 25% off left and right edges.
+    let id = ResolvedPreviewTransform { rotation_deg: 0, mirror_x: false };
+    assert!(approx(
+        map_sensor_point_to_view((0.0, 0.0), (100.0, 100.0), (200, 100), CameraResizeMode::Cover, id)
+            .unwrap(),
+        (-0.5, 0.0)
+    ));
+    assert!(approx(
+        map_sensor_point_to_view((1.0, 0.0), (100.0, 100.0), (200, 100), CameraResizeMode::Cover, id)
+            .unwrap(),
+        (1.5, 0.0)
+    ));
+    assert!(approx(
+        map_view_point_to_sensor((0.0, 0.0), (100.0, 100.0), (200, 100), CameraResizeMode::Cover, id)
+            .unwrap(),
+        (0.25, 0.0)
+    ));
+    assert!(approx(
+        map_view_point_to_sensor((1.0, 0.0), (100.0, 100.0), (200, 100), CameraResizeMode::Cover, id)
+            .unwrap(),
+        (0.75, 0.0)
+    ));
+
+    // Extreme finite aspect ratios must return None instead of producing NaN or Inf.
+    for &fit in &[CameraResizeMode::Cover, CameraResizeMode::Contain] {
+        assert_eq!(
+            map_sensor_point_to_view((0.5, 0.5), (f32::MAX, 1e-30), (1920, 1080), fit, id),
+            None
+        );
+        assert_eq!(
+            map_view_point_to_sensor((0.5, 0.5), (1e-30, f32::MAX), (1920, 1080), fit, id),
+            None
+        );
+    }
 }

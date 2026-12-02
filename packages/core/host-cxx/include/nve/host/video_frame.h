@@ -1,12 +1,8 @@
 /* C11/C++20 ABI mirror of `nve_resources::external_frame::NveVideoFrame`
- * (`packages/core/resources/src/external_frame.rs`).
+ * (`packages/core/resources/src/external_frame/mod.rs`).
  * Locked with compile-time `offsetof` / `sizeof` static assertions (`[INV:abi-repr-c-locks]`). */
-#ifndef NVE_CAMERA_VIDEO_FRAME_H
-#define NVE_CAMERA_VIDEO_FRAME_H
-
-#include <stdbool.h>
-#include <stddef.h>
-#include <stdint.h>
+#ifndef NVE_HOST_VIDEO_FRAME_H
+#define NVE_HOST_VIDEO_FRAME_H
 
 #include <nve/host/api.h>
 
@@ -110,6 +106,7 @@ typedef struct NveVideoFrame {
   NveFrameReleaseFn release_fn;
   NveFrameMapCpuFn map_cpu_fn;
   NveFrameUnmapCpuFn unmap_cpu_fn;
+  void* reserved_ptr;
 } NveVideoFrame;
 
 NVE_EXTERN_C_END
@@ -153,15 +150,11 @@ NVE_STATIC_ASSERT(offsetof(NveVideoFrame, retain_fn) == 96 + sizeof(void*), "Nve
 NVE_STATIC_ASSERT(offsetof(NveVideoFrame, release_fn) == 96 + 2 * sizeof(void*), "NveVideoFrame::release_fn");
 NVE_STATIC_ASSERT(offsetof(NveVideoFrame, map_cpu_fn) == 96 + 3 * sizeof(void*), "NveVideoFrame::map_cpu_fn");
 NVE_STATIC_ASSERT(offsetof(NveVideoFrame, unmap_cpu_fn) == 96 + 4 * sizeof(void*), "NveVideoFrame::unmap_cpu_fn");
-#if defined(__cplusplus)
-#define NVE_VIDEO_FRAME_ALIGNOF alignof(NveVideoFrame)
-#else
-#define NVE_VIDEO_FRAME_ALIGNOF _Alignof(NveVideoFrame)
-#endif
+NVE_STATIC_ASSERT(offsetof(NveVideoFrame, reserved_ptr) == 96 + 5 * sizeof(void*), "NveVideoFrame::reserved_ptr");
 NVE_STATIC_ASSERT(
     sizeof(NveVideoFrame) ==
-        ((96 + 5 * sizeof(void*) + NVE_VIDEO_FRAME_ALIGNOF - 1) & ~(NVE_VIDEO_FRAME_ALIGNOF - 1)),
+        ((96 + 6 * sizeof(void*) + NVE_ALIGNOF(NveVideoFrame) - 1) & ~(NVE_ALIGNOF(NveVideoFrame) - 1)),
     "NveVideoFrame size");
-#undef NVE_VIDEO_FRAME_ALIGNOF
+NVE_STATIC_ASSERT(sizeof(NveVideoFrame) == 96 + 6 * sizeof(void*), "NveVideoFrame zero tail padding");
 
-#endif /* NVE_CAMERA_VIDEO_FRAME_H */
+#endif /* NVE_HOST_VIDEO_FRAME_H */

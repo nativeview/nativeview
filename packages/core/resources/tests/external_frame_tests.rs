@@ -9,10 +9,10 @@ use std::thread;
 use nve_resources::external_frame::{
     CpuFrameDesc, ExternalFrameError, ExternalFrameLease, ExternalTextureId, FrameBackingKind,
     FrameBackpressureGate, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
-    LatestFrameSlot, NveFramePlane, NveVideoFrame, NVE_FRAME_FLAG_CPU_MAPPABLE,
+    LatestFrameSlot, NveFramePlane, NveMappedPlane, NveVideoFrame, NVE_FRAME_FLAG_CPU_MAPPABLE,
     NVE_FRAME_FLAG_GPU_BACKED, NVE_FRAME_FLAG_MIRRORED, NVE_VIDEO_FRAME_VERSION,
 };
-use nve_test_support::count_allocs;
+use nve_test_support::{assert_counts_only_this_thread, count_allocs};
 
 nve_test_support::install_counting_allocator!();
 
@@ -78,7 +78,19 @@ fn make_raw_frame(counters: &RefCounters, seq: u64) -> NveVideoFrame {
         release_fn: Some(test_release),
         map_cpu_fn: None,
         unmap_cpu_fn: None,
+        _reserved_ptr: std::ptr::null_mut(),
     }
+}
+
+#[test]
+fn counting_allocator_positive_control_and_thread_isolation() {
+    assert_counts_only_this_thread();
+    let (len, allocs) = count_allocs(|| {
+        let v = std::hint::black_box(vec![1u8; 64]);
+        v.len()
+    });
+    assert_eq!(len, 64);
+    assert!(allocs > 0, "positive control must observe heap allocation");
 }
 
 #[test]
@@ -297,4 +309,395 @@ fn multithreaded_refcount_and_backpressure_stress_zero_leaks() {
         counters.retains.load(Ordering::Acquire),
         counters.releases.load(Ordering::Acquire)
     );
+}
+
+#[test]
+fn raw_borrowed_and_owned_safety_and_cpu_mappable_flag_guards() {
+    let counters = RefCounters {
+        retains: AtomicUsize::new(0),
+        releases: AtomicUsize::new(0),
+        live: AtomicUsize::new(1),
+    };
+
+    // from_raw_borrowed rejects missing lease callbacks (`retain_fn: None, release_fn: None`).
+    let mut no_cb = make_raw_frame(&counters, 10);
+    no_cb.retain_fn = None;
+    no_cb.release_fn = None;
+    // SAFETY: descriptor has no callbacks; `from_raw_borrowed` rejects before invoking anything.
+    let err = unsafe { ExternalFrameLease::from_raw_borrowed(no_cb) }.unwrap_err();
+    assert_eq!(err, ExternalFrameError::MissingLeaseCallbacks);
+
+    // from_raw_borrowed with valid callbacks retains and drops cleanly.
+    {
+        let raw = make_raw_frame(&counters, 11);
+        // SAFETY: `counters` outlives `lease`.
+        let lease = unsafe { ExternalFrameLease::from_raw_borrowed(raw) }.unwrap();
+        assert_eq!(counters.retains.load(Ordering::Acquire), 1);
+        assert_eq!(counters.live.load(Ordering::Acquire), 2);
+        drop(lease);
+    }
+    assert_eq!(counters.releases.load(Ordering::Acquire), 1);
+    assert_eq!(counters.live.load(Ordering::Acquire), 1);
+
+    // from_raw_owned must NOT invoke `release_fn` on UnsupportedVersion or AsymmetricLeaseCallbacks.
+    let mut bad_ver = make_raw_frame(&counters, 12);
+    bad_ver.version = 99;
+    // SAFETY: version mismatch must prevent `release_fn` invocation.
+    let bad_ver_err = unsafe { ExternalFrameLease::from_raw_owned(bad_ver) }.unwrap_err();
+    assert_eq!(bad_ver_err, ExternalFrameError::UnsupportedVersion(99));
+    assert_eq!(counters.releases.load(Ordering::Acquire), 1);
+
+    let mut bad_asym = make_raw_frame(&counters, 13);
+    bad_asym.retain_fn = None;
+    // SAFETY: asymmetric callbacks must prevent `release_fn` invocation.
+    let bad_asym_err = unsafe { ExternalFrameLease::from_raw_owned(bad_asym) }.unwrap_err();
+    assert_eq!(bad_asym_err, ExternalFrameError::AsymmetricLeaseCallbacks);
+    assert_eq!(counters.releases.load(Ordering::Acquire), 1);
+
+    // CPU_MAPPABLE flag without `map_cpu_fn` is rejected at validate().
+    let mut bad_cpu = make_raw_frame(&counters, 14);
+    bad_cpu.flags |= NVE_FRAME_FLAG_CPU_MAPPABLE;
+    bad_cpu.map_cpu_fn = None;
+    assert_eq!(
+        bad_cpu.validate(),
+        Err(ExternalFrameError::MissingCpuMapCallback)
+    );
+}
+
+#[test]
+fn odd_dimensions_and_per_plane_chroma_stride_validation() {
+    assert_eq!(FramePixelFormat::Nv12.min_plane_stride(0, 0, 1), None);
+    assert_eq!(FramePixelFormat::Nv12.min_plane_stride(1, 3, 2), Some(4));
+    assert_eq!(FramePixelFormat::P010.min_plane_stride(1, 3, 4), Some(8));
+    assert_eq!(
+        FramePixelFormat::Yuv420_888.min_plane_stride(1, 3, 1),
+        Some(2)
+    );
+    assert_eq!(
+        FramePixelFormat::Yuv420_888.min_plane_stride(2, 3, 2),
+        Some(3)
+    );
+    assert_eq!(FramePixelFormat::Bgra8.min_plane_stride(1, 4, 4), None);
+
+    // 1x1 and 3x3 NV12, P010, and YUV420_888 succeed via from_cpu_buffer + map_cpu.
+    for &(w, h) in &[(1u32, 1u32), (3u32, 3u32)] {
+        let ch_rows = h.div_ceil(2);
+        // NV12: Y stride = w, UV stride = ceil(w/2) * 2
+        let uv_stride = w.div_ceil(2) * 2;
+        let y_bytes = (w * h) as usize;
+        let uv_bytes = (uv_stride * ch_rows) as usize;
+        let nv12 = ExternalFrameLease::from_cpu_buffer(
+            CpuFrameDesc {
+                width: w,
+                height: h,
+                pixel_format: FramePixelFormat::Nv12,
+                color_space: FrameColorSpace::Rec709,
+                transfer: FrameTransfer::Srgb,
+                color_range: FrameColorRange::Video,
+                rotation_deg: 0,
+                mirrored: false,
+                source_id: 1,
+                timestamp_ns: 1,
+                frame_seq: 1,
+                planes: [
+                    NveFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 },
+                    NveFramePlane {
+                        offset: y_bytes as u32,
+                        stride_bytes: uv_stride,
+                        pixel_stride: 2,
+                        _pad: 0,
+                    },
+                    NveFramePlane::default(),
+                ],
+            },
+            vec![0xABu8; y_bytes + uv_bytes].into_boxed_slice(),
+        )
+        .unwrap();
+        let guard = nv12.map_cpu().unwrap();
+        assert_eq!(guard.plane_count(), 2);
+        assert_eq!(guard.plane(0).unwrap().len(), y_bytes);
+        assert_eq!(guard.plane(1).unwrap().len(), uv_bytes);
+
+        // YUV420_888 (pixel_stride = 2): chroma min stride = (ceil(w/2) - 1) * 2 + 1
+        let yuv_c_stride = (w.div_ceil(2) - 1) * 2 + 1;
+        let c_bytes = (yuv_c_stride * ch_rows) as usize;
+        let yuv = ExternalFrameLease::from_cpu_buffer(
+            CpuFrameDesc {
+                width: w,
+                height: h,
+                pixel_format: FramePixelFormat::Yuv420_888,
+                color_space: FrameColorSpace::Rec601,
+                transfer: FrameTransfer::Srgb,
+                color_range: FrameColorRange::Video,
+                rotation_deg: 0,
+                mirrored: false,
+                source_id: 2,
+                timestamp_ns: 2,
+                frame_seq: 2,
+                planes: [
+                    NveFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 },
+                    NveFramePlane {
+                        offset: y_bytes as u32,
+                        stride_bytes: yuv_c_stride,
+                        pixel_stride: 2,
+                        _pad: 0,
+                    },
+                    NveFramePlane {
+                        offset: (y_bytes + c_bytes) as u32,
+                        stride_bytes: yuv_c_stride,
+                        pixel_stride: 2,
+                        _pad: 0,
+                    },
+                ],
+            },
+            vec![0xCDu8; y_bytes + 2 * c_bytes].into_boxed_slice(),
+        )
+        .unwrap();
+        assert_eq!(yuv.map_cpu().unwrap().plane_count(), 3);
+    }
+
+    // Undersized chroma stride rejection across NV12, P010, and YUV420_888.
+    let counters = RefCounters {
+        retains: AtomicUsize::new(0),
+        releases: AtomicUsize::new(0),
+        live: AtomicUsize::new(0),
+    };
+    let mut nv12_bad = make_raw_frame(&counters, 1);
+    nv12_bad.width = 3;
+    nv12_bad.height = 3;
+    nv12_bad.planes[0].stride_bytes = 3;
+    nv12_bad.planes[1].stride_bytes = 3; // min is ceil(3/2)*2 = 4
+    assert_eq!(
+        nv12_bad.validate(),
+        Err(ExternalFrameError::InvalidStride { plane: 1, stride: 3 })
+    );
+
+    let mut p010_bad = make_raw_frame(&counters, 2);
+    p010_bad.pixel_format = FramePixelFormat::P010 as u8;
+    p010_bad.width = 3;
+    p010_bad.height = 3;
+    p010_bad.planes[0].stride_bytes = 6;
+    p010_bad.planes[1].stride_bytes = 6; // min is ceil(3/2)*4 = 8
+    assert_eq!(
+        p010_bad.validate(),
+        Err(ExternalFrameError::InvalidStride { plane: 1, stride: 6 })
+    );
+
+    let mut yuv_bad = make_raw_frame(&counters, 3);
+    yuv_bad.pixel_format = FramePixelFormat::Yuv420_888 as u8;
+    yuv_bad.plane_count = 3;
+    yuv_bad.width = 3;
+    yuv_bad.height = 3;
+    yuv_bad.planes[0] = NveFramePlane { offset: 0, stride_bytes: 3, pixel_stride: 1, _pad: 0 };
+    yuv_bad.planes[1] = NveFramePlane { offset: 9, stride_bytes: 3, pixel_stride: 2, _pad: 0 };
+    yuv_bad.planes[2] = NveFramePlane { offset: 15, stride_bytes: 2, pixel_stride: 2, _pad: 0 }; // min is 3
+    assert_eq!(
+        yuv_bad.validate(),
+        Err(ExternalFrameError::InvalidStride { plane: 2, stride: 2 })
+    );
+}
+
+#[test]
+fn map_cpu_rejects_bad_count_null_data_and_oversized_len_and_unmaps() {
+    struct MapHarness {
+        mode: u8,
+        unmaps: AtomicUsize,
+        buf: [u8; 8],
+    }
+
+    unsafe extern "C" fn h_retain(_: *mut c_void) {}
+    unsafe extern "C" fn h_release(_: *mut c_void) {}
+    unsafe extern "C" fn h_unmap(ctx: *mut c_void) {
+        // SAFETY: `ctx` points to live `MapHarness`.
+        let h = unsafe { &*(ctx as *const MapHarness) };
+        h.unmaps.fetch_add(1, Ordering::AcqRel);
+    }
+    unsafe extern "C" fn h_map(
+        ctx: *mut c_void,
+        out_planes: *mut NveMappedPlane,
+        _max_planes: u32,
+        out_count: *mut u32,
+    ) -> bool {
+        // SAFETY: `ctx` points to live `MapHarness`.
+        let h = unsafe { &*(ctx as *const MapHarness) };
+        // SAFETY: `out_planes` has capacity 3 and `out_count` is a valid out pointer.
+        unsafe {
+            match h.mode {
+                0 => {
+                    // Wrong plane count (1 != frame.plane_count == 2)
+                    *out_planes = NveMappedPlane {
+                        data: h.buf.as_ptr(),
+                        len: 4,
+                        stride_bytes: 4,
+                        pixel_stride: 1,
+                        _pad: 0,
+                    };
+                    *out_count = 1;
+                }
+                1 => {
+                    // Null data pointer with non-zero length
+                    *out_planes = NveMappedPlane {
+                        data: std::ptr::null(),
+                        len: 4,
+                        stride_bytes: 4,
+                        pixel_stride: 1,
+                        _pad: 0,
+                    };
+                    *out_planes.add(1) = NveMappedPlane {
+                        data: h.buf.as_ptr(),
+                        len: 4,
+                        stride_bytes: 4,
+                        pixel_stride: 2,
+                        _pad: 0,
+                    };
+                    *out_count = 2;
+                }
+                2 => {
+                    // Oversized len (> isize::MAX)
+                    *out_planes = NveMappedPlane {
+                        data: h.buf.as_ptr(),
+                        len: (isize::MAX as usize) + 1,
+                        stride_bytes: 4,
+                        pixel_stride: 1,
+                        _pad: 0,
+                    };
+                    *out_planes.add(1) = NveMappedPlane {
+                        data: h.buf.as_ptr(),
+                        len: 4,
+                        stride_bytes: 4,
+                        pixel_stride: 2,
+                        _pad: 0,
+                    };
+                    *out_count = 2;
+                }
+                _ => {
+                    // Valid: plane 0 empty (null allowed when len == 0), plane 1 normal
+                    *out_planes = NveMappedPlane {
+                        data: std::ptr::null(),
+                        len: 0,
+                        stride_bytes: 4,
+                        pixel_stride: 1,
+                        _pad: 0,
+                    };
+                    *out_planes.add(1) = NveMappedPlane {
+                        data: h.buf.as_ptr(),
+                        len: 4,
+                        stride_bytes: 4,
+                        pixel_stride: 2,
+                        _pad: 0,
+                    };
+                    *out_count = 2;
+                }
+            }
+        }
+        true
+    }
+
+    for mode in 0u8..=3 {
+        let harness = MapHarness {
+            mode,
+            unmaps: AtomicUsize::new(0),
+            buf: [7u8; 8],
+        };
+        let raw = NveVideoFrame {
+            version: NVE_VIDEO_FRAME_VERSION,
+            plane_count: 2,
+            pixel_format: FramePixelFormat::Nv12 as u8,
+            color_space: FrameColorSpace::Rec709 as u8,
+            transfer: FrameTransfer::Srgb as u8,
+            color_range: FrameColorRange::Video as u8,
+            flags: NVE_FRAME_FLAG_CPU_MAPPABLE,
+            _pad0: 0,
+            width: 4,
+            height: 2,
+            rotation_deg: 0,
+            _pad1: 0,
+            source_id: 1,
+            timestamp_ns: 0,
+            frame_seq: u64::from(mode),
+            planes: [
+                NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 },
+                NveFramePlane { offset: 8, stride_bytes: 4, pixel_stride: 2, _pad: 0 },
+                NveFramePlane::default(),
+            ],
+            backing_kind: FrameBackingKind::CpuBuffer as u8,
+            _pad2: [0; 3],
+            raw_handle: 0,
+            aux_handle: 0,
+            lease_ctx: (&harness as *const MapHarness).cast_mut().cast(),
+            retain_fn: Some(h_retain),
+            release_fn: Some(h_release),
+            map_cpu_fn: Some(h_map),
+            unmap_cpu_fn: Some(h_unmap),
+            _reserved_ptr: std::ptr::null_mut(),
+        };
+        // SAFETY: `harness` outlives `lease`.
+        let lease = unsafe { ExternalFrameLease::from_raw_owned(raw) }.unwrap();
+        let mapped = lease.map_cpu();
+        if mode < 3 {
+            assert!(mapped.is_none(), "mode {mode} must be rejected");
+            assert_eq!(
+                harness.unmaps.load(Ordering::Acquire),
+                1,
+                "mode {mode} must invoke unmap_cpu_fn on rejection"
+            );
+        } else {
+            let guard = mapped.expect("mode 3 valid");
+            assert_eq!(guard.plane(0), Some(&[][..]));
+            assert_eq!(guard.plane(1), Some(&[7, 7, 7, 7][..]));
+            drop(guard);
+            assert_eq!(harness.unmaps.load(Ordering::Acquire), 1);
+        }
+    }
+}
+
+#[test]
+fn multithreaded_cpu_frame_backing_clone_map_and_drop_stress() {
+    let base = ExternalFrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: 16,
+            height: 16,
+            pixel_format: FramePixelFormat::Bgra8,
+            color_space: FrameColorSpace::Srgb,
+            transfer: FrameTransfer::Srgb,
+            color_range: FrameColorRange::Full,
+            rotation_deg: 0,
+            mirrored: false,
+            source_id: 9,
+            timestamp_ns: 42,
+            frame_seq: 77,
+            planes: [
+                NveFramePlane { offset: 0, stride_bytes: 64, pixel_stride: 4, _pad: 0 },
+                NveFramePlane::default(),
+                NveFramePlane::default(),
+            ],
+        },
+        vec![0x5Au8; 16 * 64].into_boxed_slice(),
+    )
+    .unwrap();
+    let slot = Arc::new(LatestFrameSlot::new());
+    let mut threads = Vec::new();
+    for _ in 0..8 {
+        let seed = base.clone();
+        let slot = Arc::clone(&slot);
+        threads.push(thread::spawn(move || {
+            for _ in 0..2_000 {
+                let c = seed.clone();
+                {
+                    let g = c.map_cpu().unwrap();
+                    assert_eq!(g.plane(0).unwrap()[0], 0x5A);
+                }
+                slot.publish(c);
+                if let Some(p) = slot.peek_latest() {
+                    assert_eq!(p.frame().frame_seq, 77);
+                }
+                let _ = slot.take_latest();
+            }
+        }));
+    }
+    drop(base);
+    for t in threads {
+        t.join().unwrap();
+    }
+    slot.clear();
 }
