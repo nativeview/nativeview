@@ -5,3 +5,4 @@
 /android/build-native/
 /android/.gradle/
 /android/local.properties
+/windows/build/

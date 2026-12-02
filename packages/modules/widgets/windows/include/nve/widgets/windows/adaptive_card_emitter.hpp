@@ -503,9 +503,11 @@ class AdaptiveCardEmitter {
         return detail::emit_separator_leaf(writer, spacing);
       }
       if (text_.has(idx) && !widget_action_.has(idx) && !link_.has(idx)) {
+        std::string_view txt = text_.at(idx).str(NVE_TABLE_TEXT_TEXT, scene_);
+        std::string inline_text;
+        if (txt.empty() && collect_pure_inline_text(idx, inline_text)) txt = inline_text;
         emitted_out = true;
-        return detail::emit_text_block(writer, ctx_, text_.at(idx).str(NVE_TABLE_TEXT_TEXT, scene_), eff_style,
-                                       spacing);
+        return detail::emit_text_block(writer, ctx_, txt, eff_style, spacing);
       }
       if (image_.has(idx) && !widget_action_.has(idx) && !link_.has(idx)) {
         emitted_out = true;
@@ -625,7 +627,6 @@ class AdaptiveCardEmitter {
       emitted_out = true;
       return writer.ok() ? EmitError::None : EmitError::PayloadTooLarge;
     }
-
     const host::SceneReader& scene_;
     const ResourceLookupFn& lookup_;
     const EmitOptions& opts_;
@@ -643,8 +644,6 @@ class AdaptiveCardEmitter {
     TableEmitContext ctx_;
     std::vector<BoundAdapter> bound_adapters_;
   };
-
   TableAdapterMap adapters_;
 };
-
 }  // namespace nve::widgets_windows

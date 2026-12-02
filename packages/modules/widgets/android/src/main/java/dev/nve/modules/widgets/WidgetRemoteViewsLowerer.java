@@ -344,7 +344,12 @@ public final class WidgetRemoteViewsLowerer {
 
         private LoweredNode lowerText(int node, boolean isRoot) {
             final int textRow = reader.rowOf(textTable, node);
-            final String rawText = reader.text(textTable, textRow, NveTables.Text.TEXT);
+            String rawText = reader.text(textTable, textRow, NveTables.Text.TEXT);
+            if (rawText.isEmpty()) {
+                final StringBuilder sb = new StringBuilder();
+                collectNestedText(node, sb, 0);
+                rawText = sb.toString();
+            }
             final int styleFlags = widgetStyleFlags(node);
             final String content = (isDeviceLocked && (styleFlags & WidgetTypes.WIDGET_STYLE_PRIVACY_SENSITIVE) != 0)
                     ? WidgetPrimitiveLowering.REDACTED_PLACEHOLDER
@@ -599,6 +604,18 @@ public final class WidgetRemoteViewsLowerer {
                 final PendingIntent pi = WidgetPrimitiveLowering.buildLinkPendingIntent(
                         context, appWidgetId, family, node, reader.text(linkTable, linkRow, NveTables.Link.HREF));
                 if (pi != null) rv.setOnClickPendingIntent(viewId, pi);
+            }
+        }
+
+        private void collectNestedText(int node, StringBuilder out, int depth) {
+            if (depth >= 8) return;
+            for (int child : collectVisibleChildren(node)) {
+                final int r = reader.rowOf(textTable, child);
+                if (r >= 0) {
+                    final String s = reader.text(textTable, r, NveTables.Text.TEXT);
+                    if (!s.isEmpty()) out.append(s);
+                }
+                collectNestedText(child, out, depth + 1);
             }
         }
 

@@ -221,13 +221,17 @@ public struct NveWidgetSceneLowerer: Sendable {
 
         style.action = action
 
-        // 2. Core `nve.text` leaf.
+        // 2. Core `nve.text` leaf (flattening Dioxus `<text>` elements whose literal lives in child `#text` nodes).
         if let textTable = tables.text,
            let row = reader.tableRow(textTable, forNode: node),
            let span = textTable.str(row, NveTables.Text.text),
-           let content = reader.text(span)
+           let own = reader.text(span)
         {
-            return .text(content, textStyle: textStyle, style: style)
+            var resolved = own
+            if resolved.isEmpty {
+                collectNestedText(reader: reader, node: node, textTable: textTable, layoutTable: tables.layout, out: &resolved)
+            }
+            return .text(resolved, textStyle: textStyle, style: style)
         }
 
         // 3. Core `nve.image` leaf (family-bounded thumbnail pre-decoded during lowering).
@@ -524,5 +528,36 @@ public struct NveWidgetSceneLowerer: Sendable {
         }
         walk(root)
         return NveWidgetInlineContent(icon: icon, iconTint: iconTint, text: text, dateText: dateText)
+    }
+
+    private func collectNestedText<View: SceneViewABI>(
+        reader: SceneReader<View>,
+        node: Int,
+        textTable: TableReader,
+        layoutTable: TableReader?,
+        out: inout String,
+        depth: Int = 0
+    ) {
+        guard depth < 8, let kids = reader.children(of: node) else { return }
+        for rawId in kids {
+            let child = Int(rawId)
+            guard reader.isLive(child), !isDisplayNone(reader: reader, node: child, layoutTable: layoutTable) else {
+                continue
+            }
+            if let row = reader.tableRow(textTable, forNode: child),
+               let span = textTable.str(row, NveTables.Text.text),
+               let s = reader.text(span), !s.isEmpty
+            {
+                out.append(s)
+            }
+            collectNestedText(
+                reader: reader,
+                node: child,
+                textTable: textTable,
+                layoutTable: layoutTable,
+                out: &out,
+                depth: depth + 1
+            )
+        }
     }
 }

@@ -20,4 +20,7 @@ cargo clippy --manifest-path examples/widgets-demo/Cargo.toml --no-deps --all-ta
 
 # Android Emulator zero-AndroidX APK (arm64-v8a NDK JNI + RemoteViews AppWidgetProviders)
 ./examples/widgets-demo/android/build-apk.sh
+
+# Windows 11 Adaptive Cards 1.5 + COM/MSIX IWidgetProvider (PowerShell on Windows 11)
+pwsh -File examples/widgets-demo/windows/build-windows.ps1
 ```
