@@ -8,64 +8,48 @@ namespace nve::macos {
 DirectOsModules::DirectOsModules(std::optional<std::string> clipboard_pasteboard,
                                  bool apply_menu_to_nsapp)
     : clipboard_(std::move(clipboard_pasteboard)),
-      desktop_menu_(NveDirectEventSink{nullptr, nullptr}, apply_menu_to_nsapp),
-      clipboard_reg_(clipboard_),
-      filesystem_reg_(filesystem_),
-      secure_store_reg_(secure_store_),
-      linking_reg_(linking_),
-      system_env_reg_(system_env_),
-      haptics_reg_(haptics_),
-      desktop_menu_reg_(desktop_menu_) {}
+      desktop_menu_(NveDirectEventSink{nullptr, nullptr}, apply_menu_to_nsapp) {}
 
-DirectOsModules::~DirectOsModules() {
-  unregisterAll();
-}
+DirectOsModules::~DirectOsModules() { unregisterAll(); }
 
 bool DirectOsModules::registerAll(const NveRuntimeApi *api) noexcept {
   try {
-    if (api == nullptr || api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
-      return false;
-    }
-    const auto reg = api->register_host_ops;
-    const auto unreg = api->unregister_host_ops;
-    const auto wire = &nve_runtime_register_wire_bridge;
+    if (!api || !api->register_host_ops || !api->unregister_host_ops) return false;
     const NveDirectEventSink sink{nullptr, api->direct_event_emit};
     desktop_menu_.set_event_sink(sink);
-    const bool ok =
-        clipboard_reg_.register_with(reg, unreg, wire) >= 0 &&
-        filesystem_reg_.register_with(reg, unreg, wire) >= 0 &&
-        secure_store_reg_.register_with(reg, unreg, wire) >= 0 &&
-        linking_reg_.register_with(reg, unreg, wire) >= 0 &&
-        system_env_reg_.register_with(reg, unreg, wire) >= 0 &&
-        haptics_reg_.register_with(reg, unreg, wire) >= 0 &&
-        desktop_menu_reg_.register_with(reg, unreg, wire) >= 0;
-    if (!ok) {
-      unregisterAll();
-      return false;
-    }
+    auto reg_all = [&](auto &...r) {
+      return ((r.register_with(api->register_host_ops, api->unregister_host_ops,
+                               &nve_runtime_register_wire_bridge) >= 0) && ...);
+    };
+    bool ok = reg_all(clipboard_reg_, filesystem_reg_, secure_store_reg_, linking_reg_,
+                      system_env_reg_, haptics_reg_, desktop_menu_reg_);
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+    ok = ok && reg_all(webview_reg_);
+#endif
+    if (!ok) { unregisterAll(); return false; }
     linking_.setEventSink(sink);
     system_env_.startObserving(sink);
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+    webview_.setEventSink(sink);
+#endif
     return true;
-  } catch (...) {
-    unregisterAll();
-    return false;
-  }
+  } catch (...) { unregisterAll(); return false; }
 }
 
 void DirectOsModules::unregisterAll() noexcept {
   try {
-    linking_.setEventSink(NveDirectEventSink{nullptr, nullptr});
+    constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+    webview_.setEventSink(kNullSink);
+    webview_reg_.unregister();
+#endif
+    linking_.setEventSink(kNullSink);
     system_env_.stopObserving();
-    desktop_menu_.set_event_sink(NveDirectEventSink{nullptr, nullptr});
-    desktop_menu_reg_.unregister();
-    haptics_reg_.unregister();
-    system_env_reg_.unregister();
-    linking_reg_.unregister();
-    secure_store_reg_.unregister();
-    filesystem_reg_.unregister();
-    clipboard_reg_.unregister();
-  } catch (...) {
-  }
+    desktop_menu_.set_event_sink(kNullSink);
+    auto unreg_all = [](auto &...r) { (r.unregister(), ...); };
+    unreg_all(desktop_menu_reg_, haptics_reg_, system_env_reg_, linking_reg_,
+              secure_store_reg_, filesystem_reg_, clipboard_reg_);
+  } catch (...) {}
 }
 
 }  // namespace nve::macos

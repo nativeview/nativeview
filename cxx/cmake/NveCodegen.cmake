@@ -64,6 +64,10 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridAbi.generated.h"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridSpec.generated.hpp"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridWire.generated.h"
+    "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/WebviewHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/WebviewHybridSpec.generated.hpp"
+    "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/WebviewHybridWire.generated.h"
+    "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/nve_webview_policy.generated.h"
   )
   # `codegen abi` leaves unchanged files untouched, so freshness is judged against this stamp,
   # written after every successful run, never against the outputs' timestamps.

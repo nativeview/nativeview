@@ -19,7 +19,7 @@ mod native {
         let mut children = Vec::with_capacity(16);
         for _ in 0..16 {
             let n = tx.create();
-            tx.edit::<WebView>(n).url("https://nve.dev/docs");
+            tx.edit::<WebView>(n).initial_url("https://nve.dev/docs");
             children.push(n);
         }
         tx.set_children(NodeId::ROOT, &children);
@@ -27,7 +27,7 @@ mod native {
         tx.commit_into(&mut changes);
 
         let mut web = WebBackend::new();
-        web.table_registry_mut().register(WebViewWebSystem);
+        web.table_registry_mut().register(WebViewWebSystem::default());
 
         c.bench_function("webview_web_ssr_render_16_iframes", |b| {
             b.iter(|| {

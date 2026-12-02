@@ -1,84 +1,336 @@
-//! Web DOM & SSR adapter for `nve-webview` (`WebTableSystem`).
+//! Browser `wasm32` Direct-FFI provider ([`WebWebView`]) and zero-reload SSR/DOM adapter
+//! ([`WebViewWebSystem`]) for `nve-webview` (`NVE_MOD_WEB_VIEW_SERVICE_ID = 0x001B`).
+//!
+//! Lives as a thin leaf crate in `packages/modules/webview/web/` so `nve-backend-web` has ZERO
+//! dependency on `nve-webview`. Each surface creates its own [`WebWebView`] and shares its
+//! [`WebWebViewRegistry`] with [`WebViewWebSystem`] (`[INV:web-multi-surface-isolation]`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_abi::{EventFlags, TimestampUs};
-use nve_backend_web::html::write_attr;
-use nve_backend_web::{is_safe_web_url, WebSystemCommitCtx, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, SurfaceId, TableSlot};
-use nve_webview::{WebView, WebViewCommand, WebViewEvent};
+mod registry;
+mod system;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm as wasm_impl;
 
-/// Default iframe sandbox policy — intentionally omits `allow-same-origin` so sandboxed content
-/// cannot escape the sandbox on same-origin URLs.
-pub const WEBVIEW_SANDBOX_ATTR: &str = "allow-scripts allow-forms";
+pub use registry::{should_apply_iframe_src, WebWebViewRegistry};
+pub use system::{WebViewWebSystem, WEBVIEW_SANDBOX_ATTR};
 
-/// `WebTableSystem` plugin for [`WebView`] (`nve.web_view`).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct WebViewWebSystem;
+use std::sync::Arc;
 
-impl WebTableSystem for WebViewWebSystem {
-    fn slot(&self) -> TableSlot {
-        WebView::slot()
+use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
+use nve_webview::{
+    emit_web_view_load_start, validate_message_body, validate_webview_url, WebViewAsyncBackend,
+    WebViewBackend, WebViewCapabilities, WebViewConfig, WebViewNavigationState,
+};
+
+/// Browser Direct-FFI WebView provider (`Send + Sync`, zero `unsafe impl`), sharing a per-surface
+/// [`WebWebViewRegistry`] with [`WebViewWebSystem`].
+#[derive(Debug)]
+pub struct WebWebView {
+    registry: Arc<WebWebViewRegistry>,
+}
+
+impl Default for WebWebView {
+    fn default() -> Self {
+        Self::new()
     }
+}
 
-    fn priority(&self) -> u8 {
-        110
-    }
-
-    fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
-        Some("iframe")
-    }
-
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
-        write_attr("sandbox", WEBVIEW_SANDBOX_ATTR, out);
-        write_attr("referrerpolicy", "no-referrer", out);
-        if let Some(row) = store.try_row::<WebView>(node) {
-            let url = row.url();
-            if is_safe_web_url(url) {
-                write_attr("src", url, out);
-            }
+impl WebWebView {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            registry: Arc::new(WebWebViewRegistry::new()),
         }
     }
 
-    fn commit_node(
-        &self,
-        ctx: &mut WebSystemCommitCtx<'_>,
-        store: &NodeStore,
-        node: NodeId,
-        _dirty_words: u32,
-    ) {
-        ctx.set_attr(node, "sandbox", WEBVIEW_SANDBOX_ATTR);
-        ctx.set_attr(node, "referrerpolicy", "no-referrer");
-        if let Some(row) = store.try_row::<WebView>(node) {
-            let url = row.url();
-            if is_safe_web_url(url) {
-                ctx.set_attr(node, "src", url);
-            }
-        }
+    #[must_use]
+    pub fn with_registry(registry: Arc<WebWebViewRegistry>) -> Self {
+        Self { registry }
     }
 
-    fn handle_command(
-        &self,
-        ctx: &mut WebSystemCommitCtx<'_>,
-        _store: &NodeStore,
-        node: NodeId,
-        op: u32,
-        payload: &[u8],
-    ) {
-        if let Some(WebViewCommand::Navigate(url)) = WebViewCommand::decode(op, payload)
-            && is_safe_web_url(&url)
+    #[must_use]
+    pub fn registry(&self) -> &Arc<WebWebViewRegistry> {
+        &self.registry
+    }
+
+    /// Creates a [`WebViewWebSystem`] sharing this surface's [`WebWebViewRegistry`].
+    #[must_use]
+    pub fn table_system(&self) -> WebViewWebSystem {
+        WebViewWebSystem::new(Arc::clone(&self.registry))
+    }
+
+    /// Binds or clears the Direct-FFI push-event sink (`load_start`, `load_end`, `error`, `message`).
+    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+        self.registry.set_event_sink(sink);
+    }
+
+    #[must_use]
+    pub fn session_count(&self) -> usize {
+        self.registry.session_count()
+    }
+
+    /// Number of active lazy `window` `"message"` listeners across registries (`0` when idle).
+    #[must_use]
+    pub fn debug_active_message_listeners() -> usize {
+        #[cfg(target_arch = "wasm32")]
         {
-            ctx.set_attr(node, "src", &url);
-            ctx.events.push_event_text(
-                WebView::KEY,
-                SurfaceId::NULL,
-                node,
-                TimestampUs::ZERO,
-                WebViewEvent::LoadStart,
-                EventFlags::EMPTY,
-                [0; 6],
-                &url,
-            );
+            wasm_impl::active_message_listener_count()
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            0
+        }
+    }
+
+    fn navigate_history(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+        self.registry.with_session(surface, session_id, |sess| {
+            if sess.mounted_node.is_none() {
+                return Err(NveModStatus::NotFound);
+            }
+            // Sandboxed iframes without `allow-same-origin` prohibit parent history traversal.
+            Err(NveModStatus::PermissionDenied)
+        })
+    }
+}
+
+impl Drop for WebWebView {
+    fn drop(&mut self) {
+        self.registry.set_event_sink(None);
+        let _ = self.registry.close_all_sessions();
+        #[cfg(target_arch = "wasm32")]
+        wasm_impl::teardown_registry(self.registry.registry_id());
+    }
+}
+
+impl WebViewBackend for WebWebView {
+    fn capabilities(&self, _surface: SurfaceToken) -> Result<WebViewCapabilities, NveModStatus> {
+        Ok(WebViewCapabilities {
+            supported: true,
+            // Default iframe sandbox (`allow-scripts allow-forms`, no `allow-same-origin`) blocks
+            // parent script evaluation and history inspection while allowing cross-origin `postMessage`.
+            supports_evaluate_script: false,
+            supports_post_message: true,
+            supports_history_query: false,
+            supports_load_html: true,
+            reserved0: 0,
+            reserved1: 0,
+            reserved2: 0,
+        })
+    }
+
+    fn create_session(
+        &self,
+        surface: SurfaceToken,
+        config: WebViewConfig,
+    ) -> Result<u32, NveModStatus> {
+        let (sid, rec) = self.registry.create_session(surface, config)?;
+        #[cfg(target_arch = "wasm32")]
+        wasm_impl::on_sessions_changed(&self.registry);
+        if !rec.desired_url.is_empty()
+            && let Some(sink) = self.registry.event_sink()
+        {
+            let _ = emit_web_view_load_start(sink, rec.owner_surface, sid, &rec.desired_url);
+        }
+        Ok(sid)
+    }
+
+    fn close_session(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+        let _ = self.registry.close_session(surface, session_id)?;
+        #[cfg(target_arch = "wasm32")]
+        {
+            wasm_impl::detach_session_iframe(self.registry.registry_id(), session_id);
+            wasm_impl::on_sessions_changed(&self.registry);
+        }
+        Ok(())
+    }
+
+    fn navigate(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        url: &str,
+    ) -> Result<(), NveModStatus> {
+        let valid = validate_webview_url(url).ok_or(NveModStatus::InvalidArg)?;
+        let owner = self.registry.with_session_mut(surface, session_id, |sess| {
+            sess.desired_url.clear();
+            sess.desired_url.push_str(valid);
+            sess.desired_srcdoc = None;
+            sess.is_loading = true;
+            sess.progress_bps = 0;
+            Ok(sess.owner_surface)
+        })?;
+        #[cfg(target_arch = "wasm32")]
+        wasm_impl::navigate_mounted(self.registry.registry_id(), session_id, valid);
+        if let Some(sink) = self.registry.event_sink() {
+            let _ = emit_web_view_load_start(sink, owner, session_id, valid);
+        }
+        Ok(())
+    }
+
+    fn load_html(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        html: &str,
+        base_url: Option<String>,
+    ) -> Result<(), NveModStatus> {
+        let effective_url = match base_url {
+            Some(ref b) if !b.is_empty() => {
+                validate_webview_url(b)
+                    .ok_or(NveModStatus::InvalidArg)?
+                    .to_owned()
+            }
+            _ => "about:blank".to_owned(),
+        };
+        let owner = self.registry.with_session_mut(surface, session_id, |sess| {
+            sess.desired_url = effective_url.clone();
+            sess.desired_srcdoc = Some(html.to_owned());
+            sess.is_loading = true;
+            sess.progress_bps = 0;
+            Ok(sess.owner_surface)
+        })?;
+        #[cfg(target_arch = "wasm32")]
+        wasm_impl::load_html_mounted(self.registry.registry_id(), session_id, html);
+        if let Some(sink) = self.registry.event_sink() {
+            let _ = emit_web_view_load_start(sink, owner, session_id, &effective_url);
+        }
+        Ok(())
+    }
+
+    fn reload(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+        let (owner, url, srcdoc) = self.registry.with_session_mut(surface, session_id, |sess| {
+            sess.is_loading = true;
+            sess.progress_bps = 0;
+            Ok((
+                sess.owner_surface,
+                sess.desired_url.clone(),
+                sess.desired_srcdoc.clone(),
+            ))
+        })?;
+        #[cfg(target_arch = "wasm32")]
+        wasm_impl::reload_mounted(
+            self.registry.registry_id(),
+            session_id,
+            &url,
+            srcdoc.as_deref(),
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = srcdoc;
+        if !url.is_empty()
+            && let Some(sink) = self.registry.event_sink()
+        {
+            let _ = emit_web_view_load_start(sink, owner, session_id, &url);
+        }
+        Ok(())
+    }
+
+    fn stop_loading(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+        self.registry.with_session_mut(surface, session_id, |sess| {
+            sess.is_loading = false;
+            Ok(())
+        })
+    }
+
+    fn go_back(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+        self.navigate_history(surface, session_id)
+    }
+
+    fn go_forward(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+        self.navigate_history(surface, session_id)
+    }
+
+    fn set_allows_back_forward(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        enabled: bool,
+    ) -> Result<(), NveModStatus> {
+        self.registry.with_session_mut(surface, session_id, |sess| {
+            sess.allows_back_forward = enabled;
+            Ok(())
+        })
+    }
+
+    fn navigation_state(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<WebViewNavigationState, NveModStatus> {
+        self.registry
+            .with_session(surface, session_id, |sess| Ok(sess.nav_state()))
+    }
+
+    fn current_url(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<String, NveModStatus> {
+        self.registry
+            .with_session(surface, session_id, |sess| Ok(sess.desired_url.clone()))
+    }
+
+    fn post_message(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        message: &str,
+    ) -> Result<(), NveModStatus> {
+        let msg = validate_message_body(message)?;
+        let attached = self
+            .registry
+            .with_session(surface, session_id, |sess| Ok(sess.mounted_node.is_some()))?;
+        if !attached {
+            return Err(NveModStatus::NotFound);
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            wasm_impl::post_message_mounted(self.registry.registry_id(), session_id, msg)
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = msg;
+            Ok(())
+        }
+    }
+
+    fn on_surface_teardown(&self, surface: SurfaceToken) {
+        let closed = self.registry.close_sessions_for_surface(surface);
+        #[cfg(target_arch = "wasm32")]
+        {
+            for sid in closed {
+                wasm_impl::detach_session_iframe(self.registry.registry_id(), sid);
+            }
+            wasm_impl::on_sessions_changed(&self.registry);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = closed;
+    }
+}
+
+impl WebViewAsyncBackend for WebWebView {
+    fn evaluate_script(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        _script: &str,
+        on_done: Box<dyn FnOnce(Result<String, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        let status = match self.registry.with_session(surface, session_id, |sess| {
+            if sess.mounted_node.is_none() {
+                Err(NveModStatus::NotFound)
+            } else {
+                // Sandboxed iframes (`allow-scripts allow-forms`, no `allow-same-origin`) block
+                // cross-origin parent JavaScript evaluation.
+                Err(NveModStatus::PermissionDenied)
+            }
+        }) {
+            Ok(()) => Err(NveModStatus::PermissionDenied),
+            Err(st) => Err(st),
+        };
+        on_done(status);
+        None
     }
 }

@@ -1,0 +1,271 @@
+//! Unit & integration tests for `nve-webview`: URL policy, SSR-bootstrap `WebView` table,
+//! `MemoryWebView` lifecycle, `surface_scoped` teardown, Direct-FFI events, and `ServiceSlots`.
+
+use core::ffi::c_void;
+use std::sync::{Arc, Mutex};
+
+use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken};
+use nve_host_services::ServiceSlots;
+use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+use nve_webview::{
+    box_web_view_host_ops, clamp_message_body, is_safe_webview_url, validate_message_body,
+    validate_webview_url, DirectWebViewClient, MemoryWebView, WebView, WebViewAsyncBackend,
+    WebViewBackend, WebViewConfig, WebViewDirectEvent, MAX_MESSAGE_BYTES, MAX_URL_BYTES,
+    NVE_MOD_WEB_VIEW_SERVICE_ID,
+};
+
+#[derive(Default)]
+struct RecordedEvents {
+    items: Mutex<Vec<(SurfaceToken, WebViewDirectEvent)>>,
+}
+
+unsafe extern "C" fn record_event_cb(
+    sink_ctx: *mut c_void,
+    target: SurfaceToken,
+    service_id: HostServiceId,
+    event_id: u32,
+    _flags: u32,
+    ptr: *const u8,
+    len: usize,
+) -> i32 {
+    if service_id != NVE_MOD_WEB_VIEW_SERVICE_ID || sink_ctx.is_null() {
+        return NveModStatus::InvalidArg.as_i32();
+    }
+    let slice = if len == 0 {
+        &[]
+    } else {
+        // SAFETY: Direct-FFI emit passes a valid slice for the call duration.
+        unsafe { core::slice::from_raw_parts(ptr, len) }
+    };
+    if let Some(ev) = WebViewDirectEvent::read_direct(event_id, slice) {
+        // SAFETY: `sink_ctx` points to a pinned `RecordedEvents` for the duration of the test.
+        let rec = unsafe { &*(sink_ctx as *const RecordedEvents) };
+        rec.items
+            .lock()
+            .expect("lock")
+            .push((target.canonicalize(), ev));
+    }
+    NveModStatus::Ok.as_i32()
+}
+
+#[test]
+fn url_policy_allows_only_safe_schemes_and_bounds() {
+    assert_eq!(validate_webview_url("https://example.com"), Some("https://example.com"));
+    assert_eq!(
+        validate_webview_url("HTTPS://Example.COM/path?q=1"),
+        Some("HTTPS://Example.COM/path?q=1")
+    );
+    assert_eq!(
+        validate_webview_url("  HtTp://example.com/a"),
+        Some("HtTp://example.com/a")
+    );
+    assert_eq!(validate_webview_url("about:blank"), Some("about:blank"));
+    assert_eq!(validate_webview_url("ABOUT:BLANK"), Some("ABOUT:BLANK"));
+    assert_eq!(validate_webview_url("  about:blank"), Some("about:blank"));
+
+    let max_valid = format!("https://{}", "a".repeat(MAX_URL_BYTES - 8));
+    assert_eq!(max_valid.len(), MAX_URL_BYTES);
+    assert!(is_safe_webview_url(&max_valid));
+
+    let too_long = format!("https://{}", "a".repeat(MAX_URL_BYTES - 7));
+    assert_eq!(too_long.len(), MAX_URL_BYTES + 1);
+    assert!(!is_safe_webview_url(&too_long));
+
+    for bad in [
+        "",
+        "   ",
+        "https://",
+        "http://",
+        "ht tps://x",
+        "https ://x",
+        "about:blank\t",
+        "about:blank ",
+        "about:srcdoc",
+        "\thttps://example.com",
+        "\nhttps://example.com",
+        "https://example.com/\r\nX:1",
+        "https://example.com/\x01",
+        "https://example.com/\x1f",
+        "https://example.com/\x7f",
+        "https://a\0b",
+        "javascript:alert(1)",
+        "JAVASCRIPT:alert(1)",
+        "data:text/html,hi",
+        "file:///etc/passwd",
+        "vbscript:msgbox(1)",
+        "//evil.example/path",
+    ] {
+        assert!(!is_safe_webview_url(bad), "expected URL to be rejected: {bad:?}");
+    }
+}
+
+#[test]
+fn message_policy_bounds_and_utf8_clamping() {
+    assert!(validate_message_body("hello").is_ok());
+    let over = "x".repeat(MAX_MESSAGE_BYTES + 1);
+    assert_eq!(validate_message_body(&over), Err(NveModStatus::InvalidArg));
+
+    let emoji_over = "🚀".repeat(MAX_MESSAGE_BYTES / 4 + 2);
+    let clamped = clamp_message_body(&emoji_over);
+    assert!(clamped.len() <= MAX_MESSAGE_BYTES);
+    assert_eq!(clamped.len() % 4, 0);
+}
+
+#[test]
+fn slim_webview_table_has_zero_events_and_expected_defaults() {
+    assert_eq!(WebView::DESC.events_word, 0xFF);
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    tx.edit::<WebView>(n).initial_url("https://nve.dev");
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let row = store.try_row::<WebView>(n).expect("webview row");
+    assert_eq!(row.session_id(), 0);
+    assert!(row.scrollable());
+    assert_eq!(row.initial_url(), "https://nve.dev");
+    assert!(changes.commands.is_empty());
+}
+
+#[test]
+fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
+    let rec = Box::new(RecordedEvents::default());
+    let sink = NveDirectEventSink {
+        sink_ctx: (&*rec as *const RecordedEvents) as *mut c_void,
+        emit_fn: Some(record_event_cb),
+    };
+    let mem = Arc::new(MemoryWebView::new());
+    mem.set_event_sink(Some(sink));
+    mem.set_script_evaluator(Some(Arc::new(|sid, js| Ok(format!("s{sid}:{js}")))));
+
+    let s1 = SurfaceToken::new(SurfaceId::from_raw_or_null(1), 1);
+    let s2 = SurfaceToken::new(SurfaceId::from_raw_or_null(2), 1);
+
+    let slots = ServiceSlots::builder()
+        .set::<dyn WebViewBackend>(Arc::clone(&mem) as Arc<dyn WebViewBackend>)
+        .build();
+    let via_slot = slots.get::<dyn WebViewBackend>().expect("SLOT_WEBVIEW registered");
+    assert!(via_slot.capabilities(s1).expect("caps").supported);
+
+    assert_eq!(
+        mem.create_session(
+            s1,
+            WebViewConfig {
+                initial_url: "javascript:alert(1)".into(),
+                allows_back_forward: true,
+                javascript_enabled: true,
+                user_agent: None,
+            },
+        ),
+        Err(NveModStatus::InvalidArg)
+    );
+
+    let sid1 = mem
+        .create_session(
+            s1,
+            WebViewConfig {
+                initial_url: "https://example.com/start".into(),
+                allows_back_forward: true,
+                javascript_enabled: true,
+                user_agent: Some("NveTest/1".into()),
+            },
+        )
+        .expect("create sid1");
+    let sid2 = mem
+        .create_session(
+            s2,
+            WebViewConfig {
+                initial_url: "https://example.com/other".into(),
+                allows_back_forward: true,
+                javascript_enabled: false,
+                user_agent: None,
+            },
+        )
+        .expect("create sid2");
+
+    assert_eq!(
+        mem.navigate(s2, sid1, "https://example.com/hijack"),
+        Err(NveModStatus::NotFound)
+    );
+
+    mem.navigate(s1, sid1, "https://example.com/page2").expect("navigate");
+    assert_eq!(mem.current_url(s1, sid1).expect("url"), "https://example.com/page2");
+    let nav = mem.navigation_state(s1, sid1).expect("nav state");
+    assert!(nav.can_go_back && !nav.can_go_forward && nav.progress_bps == 10_000);
+
+    mem.go_back(s1, sid1).expect("go_back");
+    assert_eq!(mem.current_url(s1, sid1).expect("url"), "https://example.com/start");
+    assert!(mem.navigation_state(s1, sid1).expect("nav").can_go_forward);
+
+    mem.go_forward(s1, sid1).expect("go_forward");
+    assert_eq!(mem.current_url(s1, sid1).expect("url"), "https://example.com/page2");
+
+    mem.set_allows_back_forward(s1, sid1, false).expect("disable bf");
+    assert_eq!(mem.go_back(s1, sid1), Err(NveModStatus::PermissionDenied));
+
+    assert_eq!(
+        mem.load_html(s1, sid1, "<h1>Hi</h1>", Some("file:///etc/passwd".into())),
+        Err(NveModStatus::InvalidArg)
+    );
+    mem.load_html(s1, sid1, "<h1>Hi</h1>", Some("https://example.com/base".into()))
+        .expect("load_html");
+    assert_eq!(mem.current_url(s1, sid1).expect("url"), "https://example.com/base");
+
+    mem.post_message(s1, sid1, r#"{"ping":1}"#).expect("post_message");
+    mem.emit_page_message(sid1, "pong").expect("emit_page_message");
+    mem.emit_navigation_error(sid1, -1009, "offline").expect("emit_error");
+
+    let eval_out = Arc::new(Mutex::new(None));
+    let eval_out_cb = Arc::clone(&eval_out);
+    assert!(mem
+        .evaluate_script(
+            s1,
+            sid1,
+            "1 + 1",
+            Box::new(move |res| *eval_out_cb.lock().expect("lock") = Some(res)),
+        )
+        .is_none());
+    assert_eq!(
+        eval_out.lock().expect("lock").take(),
+        Some(Ok(format!("s{sid1}:1 + 1")))
+    );
+
+    let denied_out = Arc::new(Mutex::new(None));
+    let denied_cb = Arc::clone(&denied_out);
+    assert!(mem
+        .evaluate_script(
+            s2,
+            sid2,
+            "1 + 1",
+            Box::new(move |res| *denied_cb.lock().expect("lock") = Some(res)),
+        )
+        .is_none());
+    assert_eq!(
+        denied_out.lock().expect("lock").take(),
+        Some(Err(NveModStatus::PermissionDenied))
+    );
+
+    let ops = box_web_view_host_ops(Arc::clone(&mem));
+    let client_s1 = DirectWebViewClient::from_owned_ops(&ops, s1).expect("client");
+    assert_eq!(
+        client_s1.current_url(sid1).expect("current_url"),
+        "https://example.com/base"
+    );
+    client_s1.on_surface_teardown(s1);
+    assert_eq!(mem.session_count(), 1);
+    assert_eq!(mem.current_url(s1, sid1), Err(NveModStatus::NotFound));
+    assert_eq!(
+        mem.current_url(s2, sid2).expect("s2 url"),
+        "https://example.com/other"
+    );
+
+    let events = rec.items.lock().expect("lock");
+    assert!(events.iter().any(|(t, ev)| *t == s1
+        && matches!(ev, WebViewDirectEvent::Message { session_id, body } if *session_id == sid1 && body == "pong")));
+    assert!(events.iter().any(|(t, ev)| *t == s1
+        && matches!(ev, WebViewDirectEvent::Error { session_id, code: -1009, .. } if *session_id == sid1)));
+    assert!(events.iter().any(|(t, ev)| *t == s2
+        && matches!(ev, WebViewDirectEvent::LoadEnd { session_id, .. } if *session_id == sid2)));
+}

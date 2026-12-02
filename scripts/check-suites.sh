@@ -491,7 +491,8 @@ suite_ios_simulator_sdk() {
   xcrun --sdk iphonesimulator clang \
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \
-    packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_core.m &&
+    packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_core.m \
+    packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_ops.m &&
   ios_sim_clang_each \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \

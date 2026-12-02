@@ -26,6 +26,8 @@ web-host-services = [
     "dep:nve-linking",
     "dep:nve-linking-web",
     "dep:nve-system-env-web",
+    "dep:nve-webview",
+    "dep:nve-webview-web",
 ]
 app-studio = ["dep:nve-studio-workspace", "nve-studio-workspace/web", "web-host-services"]
 app-kitchen-sink = [
@@ -86,6 +88,8 @@ nve-island = { workspace = true }
 nve-linking = { workspace = true, optional = true }
 nve-linking-web = { workspace = true, optional = true }
 nve-system-env-web = { workspace = true, optional = true }
+nve-webview = { workspace = true, optional = true }
+nve-webview-web = { workspace = true, optional = true }
 nve-wire-core = { workspace = true }
 nve-example-kitchen-sink = { workspace = true, optional = true }
 nve-studio-workspace = { workspace = true, optional = true }

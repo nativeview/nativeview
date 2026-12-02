@@ -11,4 +11,5 @@ pub const POLICIES: &[&Policy] = &[
     &nve_abi::image::IMAGE_CACHE_POLICY,
     &nve_linking::contract::DEEP_LINK_POLICY,
     &nve_app_scene::policy::APP_SCENE_POLICY,
+    &nve_webview::policy::WEBVIEW_POLICY,
 ];

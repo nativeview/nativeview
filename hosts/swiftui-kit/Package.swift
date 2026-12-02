@@ -29,6 +29,8 @@ let package = Package(
         .package(path: "../../packages/modules/haptics"),
         // Native Apple desktop-menu Direct-FFI leaf (`NSMenu` / `NSStatusItem` on macOS, honest all-false elsewhere).
         .package(path: "../../packages/modules/desktop-menu"),
+        // Native Apple WebView Direct-FFI leaf (`WKWebView` on macOS/iOS/visionOS, honest all-false on tvOS/watchOS).
+        .package(path: "../../packages/modules/webview"),
     ],
     targets: [
         .target(
@@ -46,6 +48,8 @@ let package = Package(
                 .product(name: "NveHapticsApple", package: "haptics"),
                 .product(name: "DesktopMenuHybridAbi", package: "desktop-menu"),
                 .product(name: "NveDesktopMenuApple", package: "desktop-menu"),
+                .product(name: "WebviewHybridAbi", package: "webview"),
+                .product(name: "NveWebViewApple", package: "webview"),
             ],
             path: "Sources/NveSwiftUI"
         ),
@@ -64,6 +68,8 @@ let package = Package(
                 .product(name: "NveHapticsApple", package: "haptics"),
                 .product(name: "DesktopMenuHybridAbi", package: "desktop-menu"),
                 .product(name: "NveDesktopMenuApple", package: "desktop-menu"),
+                .product(name: "WebviewHybridAbi", package: "webview"),
+                .product(name: "NveWebViewApple", package: "webview"),
             ],
             path: "Tests/NveSwiftUITests"
         ),

@@ -223,6 +223,7 @@ impl WebAppSession {
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn replace_backend_with_viewport(&mut self, mut backend: WebBackend, viewport: Viewport) {
         self.app.register_web_systems(&mut backend);
+        if let Some(bridge) = &self.host_bridge { bridge.register_web_systems(&mut backend); }
         backend.set_viewport(self.surface_id, viewport);
         self.backend = backend;
     }

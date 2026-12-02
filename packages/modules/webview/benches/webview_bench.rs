@@ -1,4 +1,5 @@
-//! Criterion micro-benchmarks for `nve-webview`: `WebView` table + command dispatch/decode.
+//! Criterion micro-benchmarks for `nve-webview`: Direct-FFI POD control plane, URL validation,
+//! and SSR-bootstrap `WebView` table reads.
 
 #[cfg(target_arch = "wasm32")]
 fn main() {}
@@ -6,42 +7,84 @@ fn main() {}
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::hint::black_box;
+    use std::sync::Arc;
 
     use criterion::{criterion_group, Criterion};
+    use nve_abi::SurfaceToken;
     use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_webview::{WebView, WebViewCommand};
+    use nve_webview::{
+        box_web_view_host_ops, validate_webview_url, DirectWebViewClient, MemoryWebView, WebView,
+        WebViewBackend, WebViewConfig,
+    };
 
-    fn bench_webview_commands(c: &mut Criterion) {
+    fn bench_webview_direct_ffi_and_policy(c: &mut Criterion) {
+        let mem = Arc::new(MemoryWebView::new());
+        let sid = mem
+            .create_session(
+                SurfaceToken::NULL,
+                WebViewConfig {
+                    initial_url: "https://nve.dev/docs".into(),
+                    allows_back_forward: true,
+                    javascript_enabled: true,
+                    user_agent: None,
+                },
+            )
+            .expect("create_session");
+        let ops = box_web_view_host_ops(Arc::clone(&mem));
+        let client = DirectWebViewClient::from_owned_ops(&ops, SurfaceToken::NULL)
+            .expect("DirectWebViewClient");
+
+        c.bench_function("webview_direct_ffi_pod_controls", |b| {
+            b.iter(|| {
+                let caps = client.capabilities().expect("capabilities");
+                client
+                    .set_allows_back_forward(sid, black_box(true))
+                    .expect("set_allows_back_forward");
+                let nav = client.navigation_state(sid).expect("navigation_state");
+                black_box((caps, nav))
+            });
+        });
+
+        c.bench_function("webview_validate_url_mixed", |b| {
+            let samples = [
+                "https://nve.dev/docs/getting-started?tab=rust",
+                "  HTTP://example.com/path",
+                "about:blank",
+                "javascript:alert(1)",
+                "file:///etc/passwd",
+                "//evil.example/x",
+            ];
+            b.iter(|| {
+                let mut ok = 0usize;
+                for s in samples {
+                    if validate_webview_url(black_box(s)).is_some() {
+                        ok += 1;
+                    }
+                }
+                black_box(ok)
+            });
+        });
+
         let mut store = NodeStore::new();
         let mut tx = store.tx();
         let target = tx.create();
         tx.set_children(NodeId::ROOT, &[target]);
-        tx.edit::<WebView>(target).url("https://nve.dev");
+        tx.edit::<WebView>(target)
+            .session_id(sid)
+            .scrollable(true)
+            .initial_url("https://nve.dev/docs");
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
 
-        let nav = WebViewCommand::Navigate("https://nve.dev/docs/getting-started".into());
-        let eval = WebViewCommand::EvaluateScript("window.__nvePing && window.__nvePing()".into());
-
-        c.bench_function("webview_dispatch_and_decode_commands", |b| {
+        c.bench_function("webview_table_read_row", |b| {
             b.iter(|| {
-                let mut tx = store.tx();
-                nav.dispatch(&mut tx, target);
-                WebViewCommand::Reload.dispatch(&mut tx, target);
-                eval.dispatch(&mut tx, target);
-                tx.commit_into(&mut changes);
-                let mut decoded = 0usize;
-                for cmd in &changes.commands {
-                    if WebViewCommand::decode(cmd.op, changes.command_payload(cmd)).is_some() {
-                        decoded += 1;
-                    }
-                }
-                black_box(decoded)
+                let row = store.try_row::<WebView>(black_box(target)).expect("row");
+                black_box((row.session_id(), row.scrollable(), row.initial_url().len()))
             });
         });
     }
 
-    criterion_group!(benches, bench_webview_commands);
+    criterion_group!(benches, bench_webview_direct_ffi_and_policy);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

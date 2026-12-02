@@ -12,9 +12,11 @@ import NveHost
 import NveLinkingApple
 import NveSecureStoreApple
 import NveSystemEnvApple
+import NveWebViewApple
 @testable import NveSwiftUI
 import SecureStoreHybridAbi
 import SystemEnvHybridAbi
+import WebviewHybridAbi
 import XCTest
 
 private final class BytesCollector: @unchecked Sendable {
@@ -169,6 +171,67 @@ final class NveDirectOsModulesTests: XCTestCase {
         try haptics.impact(surface: emptySurface, style: .light)
         try haptics.notification(surface: emptySurface, kind: .success)
         try haptics.selection(surface: emptySurface)
+        #endif
+
+        // 7. WebView (real WKWebView session lifecycle, URL allowlist, cancel, and surface teardown)
+        let webView = AppleWebViewHost(isolated: true)
+        let wvCaps = try webView.capabilities(surface: emptySurface)
+        #if os(macOS) || os(iOS) || os(visionOS)
+        XCTAssertTrue(wvCaps.supported)
+        XCTAssertTrue(wvCaps.supportsEvaluateScript)
+        XCTAssertTrue(wvCaps.supportsPostMessage)
+        let s1 = NveSurfaceToken(surface_id: 21, reload_gen: 1)
+        let s2 = NveSurfaceToken(surface_id: 22, reload_gen: 1)
+        XCTAssertThrowsError(try webView.createSession(
+            surface: s1,
+            config: WebViewConfig(
+                initialUrl: "javascript:alert(1)",
+                allowsBackForward: true,
+                javascriptEnabled: true,
+                userAgent: nil
+            )
+        ))
+        let sid1 = try webView.createSession(
+            surface: s1,
+            config: WebViewConfig(
+                initialUrl: "https://example.com/swift",
+                allowsBackForward: true,
+                javascriptEnabled: true,
+                userAgent: nil
+            )
+        )
+        let sid2 = try webView.createSession(
+            surface: s2,
+            config: WebViewConfig(
+                initialUrl: "https://example.com/other",
+                allowsBackForward: true,
+                javascriptEnabled: true,
+                userAgent: nil
+            )
+        )
+        XCTAssertEqual(try webView.currentUrl(surface: s1, sessionId: sid1), "https://example.com/swift")
+        XCTAssertThrowsError(try webView.navigate(surface: s1, sessionId: sid1, url: "file:///etc/passwd"))
+        try webView.navigate(surface: s1, sessionId: sid1, url: "https://example.com/next")
+        XCTAssertEqual(try webView.currentUrl(surface: s1, sessionId: sid1), "https://example.com/next")
+        try webView.setAllowsBackForward(surface: s1, sessionId: sid1, enabled: false)
+        XCTAssertThrowsError(try webView.goBack(surface: s1, sessionId: sid1))
+        let evalCancel = expectation(description: "webview evaluateScript cancel")
+        webView.cancel(surface: s1, requestId: 404)
+        webView.evaluateScript(surface: s1, requestId: 404, sessionId: sid1, script: "1+1") { res in
+            if case .failure(.status(let code)) = res {
+                XCTAssertEqual(code, ModStatus.cancelled.rawValue)
+            } else {
+                XCTFail("Expected cancelled error")
+            }
+            evalCancel.fulfill()
+        }
+        wait(for: [evalCancel], timeout: 2.0)
+        webView.onSurfaceTeardown(surface: s1)
+        XCTAssertThrowsError(try webView.currentUrl(surface: s1, sessionId: sid1))
+        XCTAssertEqual(try webView.currentUrl(surface: s2, sessionId: sid2), "https://example.com/other")
+        try webView.closeSession(surface: s2, sessionId: sid2)
+        #else
+        XCTAssertFalse(wvCaps.supported)
         #endif
     }
 

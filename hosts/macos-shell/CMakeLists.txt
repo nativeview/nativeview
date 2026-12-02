@@ -30,8 +30,8 @@ endif()
 if(NOT TARGET nve::video_apple)
   add_subdirectory("${NVE_MODULES_DIR}/video/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/video_apple")
 endif()
-if(NOT TARGET nve::webview_apple)
-  add_subdirectory("${NVE_MODULES_DIR}/webview/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/webview_apple")
+if(NOT TARGET nve::webview_view_apple)
+  add_subdirectory("${NVE_MODULES_DIR}/webview/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/webview_view_apple")
 endif()
 if(NOT TARGET nve::camera_apple)
   add_subdirectory("${NVE_MODULES_DIR}/camera/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/camera_apple")
@@ -83,7 +83,7 @@ target_compile_options(nve_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
 if(NVE_ENABLE_NATIVE_VIEWS)
   target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_NATIVE_VIEWS=1)
-  target_link_libraries(nve_macos_shell PRIVATE nve::blur_apple nve::video_apple nve::webview_apple)
+  target_link_libraries(nve_macos_shell PRIVATE nve::blur_apple nve::video_apple nve::webview_view_apple)
 endif()
 if(NVE_ENABLE_CAMERA)
   target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_CAMERA=1)
@@ -135,7 +135,7 @@ target_link_libraries(nve_macos_native_views_test PRIVATE
   nve_macos_shell_lib
   nve::blur_apple
   nve::video_apple
-  nve::webview_apple
+  nve::webview_view_apple
   nve::camera_apple
 )
 add_test(NAME macos_native_views_test COMMAND nve_macos_native_views_test)
@@ -193,6 +193,7 @@ nve_host_sanitize(
   nve_blur_apple
   nve_video_apple
   nve_webview_apple
+  nve_webview_view_apple
   nve_camera_apple
   nve_desktop_menu_apple
   nve_macos_shell

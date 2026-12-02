@@ -7,52 +7,35 @@
 
 #include <cstdint>
 #include <memory>
-#include <optional>
-#include <span>
 #include <string_view>
 
 namespace nve::webview::apple {
 
-struct WebViewProps {
-  std::string_view url;
-  bool allows_back_forward{true};
-};
-
-enum class WebViewCommandKind : uint32_t {
-  Navigate = NVE_APPLE_WEBVIEW_CMD_NAVIGATE,
-  Reload = NVE_APPLE_WEBVIEW_CMD_RELOAD,
-  GoBack = NVE_APPLE_WEBVIEW_CMD_GO_BACK,
-  GoForward = NVE_APPLE_WEBVIEW_CMD_GO_FORWARD,
-  EvaluateScript = NVE_APPLE_WEBVIEW_CMD_EVALUATE_SCRIPT,
-};
-
-struct WebViewCommand {
-  WebViewCommandKind kind{WebViewCommandKind::Reload};
-  std::string_view text;
-};
-
-/// Returns `true` if `url` uses a safe scheme (`https://`, `http://`, or `about:blank`).
-/// Rejects `javascript:`, `file:`, `data:`, and all other schemes.
+/// Returns `true` if `url` uses a safe scheme (`https://<host>`, `http://<host>`, or exact
+/// `about:blank`). Rejects `javascript:`, `file:`, `data:`, `vbscript:`, `//`, and control bytes.
 bool is_safe_apple_webview_url(std::string_view url) noexcept;
 
-/// Decodes a compact `NveTableCommand` payload matching `nve_webview::WebViewCommand`.
-std::optional<WebViewCommand> decode_webview_command(uint32_t op,
-                                                     std::span<const uint8_t> payload) noexcept;
-
-/// Returns a `TablePlugin` binding `nve.web_view` (`NVE_TABLE_WEB_VIEW_DESC`) to
-/// `NveAppleWebView` via `nve::host::BoundTable`.
-std::shared_ptr<nve::apple::TablePlugin> make_webview_table_plugin();
+/// Returns a slim `TablePlugin` binding `nve.web_view` (`NVE_TABLE_WEB_VIEW_DESC`, 0 commands,
+/// 0 table events) to `NveAppleWebViewContainer`, attaching the Direct-FFI session's `WKWebView`
+/// by `session_id` with a strict 1-to-1 mount lock.
+///
+/// When `registry` is `nullptr`, uses `nve_webview_apple_registry_shared()`.
+std::shared_ptr<nve::apple::TablePlugin> make_webview_table_plugin(
+    NveWebViewAppleRegistry* _Nullable registry = nullptr);
 
 }  // namespace nve::webview::apple
 
 NS_ASSUME_NONNULL_BEGIN
 
-@interface NveAppleWebView (NveCxxBridge)
-- (void)configureEventHost:(nullable NveAppleComponentHost *)host
-                    nodeId:(uint32_t)nodeId
-                 eventMask:(uint32_t)eventMask;
-- (void)applyWebViewProps:(const nve::webview::apple::WebViewProps &)props;
-- (BOOL)dispatchWebViewCommand:(const nve::webview::apple::WebViewCommand &)cmd;
+/// Thin container `NSView`/`UIView` hosting a Direct-FFI `NveWebViewAppleSession`'s `WKWebView`.
+@interface NveAppleWebViewContainer : NvePlatformView
+@property (nonatomic, readonly) uint32_t nveSessionId;
+@property (nonatomic, readonly) BOOL nveScrollEnabled;
+@property (nonatomic, readonly) BOOL nveAttached;
+
+- (instancetype)initWithFrame:(CGRect)frame registry:(NveWebViewAppleRegistry*)registry;
+- (void)applySessionId:(uint32_t)sessionId scrollEnabled:(BOOL)scrollEnabled;
+- (void)detachSession;
 @end
 
 NS_ASSUME_NONNULL_END

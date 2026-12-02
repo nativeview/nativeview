@@ -309,6 +309,7 @@ jobs:
             -Ipackages/modules/video/apple \
             -Ipackages/modules/webview/cxx/include \
             -Ipackages/modules/webview/apple \
+            -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \
             -Ipackages/modules/camera/cxx/include \
             -Ipackages/modules/camera/apple \
             -Ihosts/apple-common \

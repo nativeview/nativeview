@@ -32,11 +32,11 @@ macro(_nve_enable_apple_objc_langs)
   endif()
 endmacro()
 
-# Adds all 7 OS module subdirectories (idempotent).
+# Adds all OS module subdirectories (7 core + opt-in `webview`, idempotent).
 function(nve_add_os_module_specs)
   get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
-  set(_caps clipboard filesystem secure-store linking system-env haptics desktop-menu)
-  set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu)
+  set(_caps clipboard filesystem secure-store linking system-env haptics desktop-menu webview)
+  set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu webview)
   list(LENGTH _caps _count)
   math(EXPR _last "${_count} - 1")
   foreach(_i RANGE 0 ${_last})
@@ -87,7 +87,7 @@ function(nve_resolve_os_module_leaf_suffix out_var snake host_suffix)
   endif()
 
   set(_pure_os_modules secure_store linking)
-  set(_header_fallback_non_apple_modules haptics)
+  set(_header_fallback_non_apple_modules haptics webview)
   set(_linux_toolkit_exceptions clipboard filesystem system_env)
   set(_window_toolkit_exceptions desktop_menu)
 

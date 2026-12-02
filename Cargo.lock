@@ -4500,6 +4500,8 @@ dependencies = [
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
+ "nve-webview",
+ "nve-webview-web",
  "nve-wire",
  "nve-wire-core",
  "talc",
@@ -4514,7 +4516,11 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi",
+ "nve-codec",
+ "nve-codegen",
+ "nve-host-services",
  "nve-store",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -4522,10 +4528,16 @@ name = "nve-webview-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "js-sys",
  "nve-abi",
  "nve-backend-web",
+ "nve-engine",
+ "nve-host-services",
  "nve-store",
+ "nve-test-support",
  "nve-webview",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

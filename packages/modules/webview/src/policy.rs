@@ -1,0 +1,95 @@
+//! Single-source WebView URL safety and script-message payload policy (`nve-webview`).
+
+use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+use nve_abi::NveModStatus;
+
+nve_abi::nve_policy! {
+    /// WebView URL and bridge-message size caps (`nve_webview::policy`).
+    pub policy WEBVIEW_POLICY = "webview" in PolicyHome::Module("webview"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/webview/apple/Sources/NveWebViewAppleCore/",
+        },
+    ];
+    /// Maximum accepted WebView URL byte length (after trimming optional leading ASCII spaces).
+    pub const WEBVIEW_MAX_URL_BYTES: usize = 8 * 1024;
+    /// Maximum accepted UTF-8 byte length for inbound/outbound WebView script messages (256 KiB).
+    pub const WEBVIEW_MAX_MESSAGE_BYTES: usize = 256 * 1024;
+}
+
+/// Alias for [`WEBVIEW_MAX_URL_BYTES`] for ergonomic Rust callers.
+pub const MAX_URL_BYTES: usize = WEBVIEW_MAX_URL_BYTES;
+
+/// Alias for [`WEBVIEW_MAX_MESSAGE_BYTES`] for ergonomic Rust callers.
+pub const MAX_MESSAGE_BYTES: usize = WEBVIEW_MAX_MESSAGE_BYTES;
+
+#[inline]
+fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .as_bytes()
+        .get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+}
+
+/// Validates `url` against the NVE WebView navigation allowlist and returns the trimmed URL slice.
+///
+/// Rules:
+/// - Trims optional leading ASCII spaces (`' '`, `0x20`) only (never tabs, newlines, or trailing spaces).
+/// - Rejects empty/whitespace-only strings and URLs exceeding [`MAX_URL_BYTES`].
+/// - Rejects every ASCII control byte (`< 0x20` or `0x7F`, including embedded NUL, CR, LF, TAB).
+/// - Allows only case-insensitive `https://<non-empty>`, `http://<non-empty>`, or exact `about:blank`.
+/// - Rejects `javascript:`, `data:`, `file:`, `vbscript:`, protocol-relative `//`, and all other schemes.
+#[must_use]
+#[inline]
+pub fn validate_webview_url(url: &str) -> Option<&str> {
+    let trimmed = url.trim_start_matches(' ');
+    if trimmed.is_empty() || trimmed.len() > MAX_URL_BYTES {
+        return None;
+    }
+    if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
+        return None;
+    }
+    if trimmed.starts_with("//") {
+        return None;
+    }
+    if starts_with_ignore_ascii_case(trimmed, "https://") {
+        return (trimmed.len() > "https://".len()).then_some(trimmed);
+    }
+    if starts_with_ignore_ascii_case(trimmed, "http://") {
+        return (trimmed.len() > "http://".len()).then_some(trimmed);
+    }
+    if trimmed.eq_ignore_ascii_case("about:blank") {
+        return Some(trimmed);
+    }
+    None
+}
+
+/// Convenience boolean predicate over [`validate_webview_url`].
+#[must_use]
+#[inline]
+pub fn is_safe_webview_url(url: &str) -> bool {
+    validate_webview_url(url).is_some()
+}
+
+/// Validates an outbound or inbound WebView script message against [`MAX_MESSAGE_BYTES`].
+#[inline]
+pub fn validate_message_body(body: &str) -> Result<&str, NveModStatus> {
+    if body.len() > MAX_MESSAGE_BYTES {
+        return Err(NveModStatus::InvalidArg);
+    }
+    Ok(body)
+}
+
+/// Bounds an inbound page script message to at most [`MAX_MESSAGE_BYTES`] on a valid UTF-8 boundary.
+#[must_use]
+#[inline]
+pub fn clamp_message_body(body: &str) -> &str {
+    if body.len() <= MAX_MESSAGE_BYTES {
+        return body;
+    }
+    let mut end = MAX_MESSAGE_BYTES;
+    while end > 0 && !body.is_char_boundary(end) {
+        end -= 1;
+    }
+    &body[..end]
+}

@@ -1,0 +1,5 @@
+module WebviewHybridAbi [system] {
+  header "nve/webview/WebviewHybridAbi.generated.h"
+  header "nve/webview/WebviewHybridWire.generated.h"
+  export *
+}

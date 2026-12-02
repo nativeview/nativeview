@@ -29,6 +29,8 @@ use nve_linking::{LinkingBackend, box_linking_backend_host_ops};
 use nve_linking_web::WebLinking;
 use nve_system_env::{SystemEnvBackend, box_system_env_backend_host_ops};
 use nve_system_env_web::{WebSystemEnv, WebThemeWatcher};
+use nve_webview::{WebViewBackend, box_web_view_host_ops};
+use nve_webview_web::WebWebView;
 
 use crate::host_direct::{
     DirectOpsEntry, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned,
@@ -45,6 +47,7 @@ pub struct WebHostServices {
     camera: Arc<WebCamera>,
     clipboard: Arc<WebClipboard>,
     system_env: Arc<WebSystemEnv>,
+    webview: Arc<WebWebView>,
     pending_inspector: Mutex<Option<Option<u8>>>,
     inspector_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
@@ -90,10 +93,11 @@ impl WebHostServices {
         clipboard: Arc<WebClipboard>,
         system_env: Arc<WebSystemEnv>,
     ) -> Arc<Self> {
-        let (linking, haptics, desktop_menu) = (
+        let (linking, haptics, desktop_menu, webview) = (
             Arc::new(WebLinking::new()),
             Arc::new(WebHaptics::new()),
             Arc::new(WebDesktopMenu::new()),
+            Arc::new(WebWebView::new()),
         );
         let ops: Vec<Box<dyn DirectOpsEntry>> = vec![
             Box::new(box_camera_host_ops(Arc::clone(&camera))),
@@ -102,9 +106,11 @@ impl WebHostServices {
             Box::new(box_linking_backend_host_ops(Arc::clone(&linking))),
             Box::new(box_haptics_backend_host_ops(Arc::clone(&haptics))),
             Box::new(box_desktop_menu_backend_host_ops(Arc::clone(&desktop_menu))),
+            Box::new(box_web_view_host_ops(Arc::clone(&webview))),
         ];
         let direct = WebDirectState::new(surface, ops);
         camera.set_event_sink(Some(direct.event_sink()));
+        webview.set_event_sink(Some(direct.event_sink()));
         let slots = ServiceSlots::builder()
             .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
             .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as Arc<dyn ClipboardBackend>)
@@ -112,6 +118,7 @@ impl WebHostServices {
             .set::<dyn LinkingBackend>(linking as Arc<dyn LinkingBackend>)
             .set::<dyn HapticsBackend>(haptics as Arc<dyn HapticsBackend>)
             .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)
+            .set::<dyn WebViewBackend>(Arc::clone(&webview) as Arc<dyn WebViewBackend>)
             .build();
         Arc::new(Self {
             registry: HostServiceRegistry::new(),
@@ -120,6 +127,7 @@ impl WebHostServices {
             camera,
             clipboard,
             system_env,
+            webview,
             pending_inspector: Mutex::new(None),
             inspector_wake: Mutex::new(None),
         })
@@ -169,9 +177,9 @@ impl WebHostServices {
         &self.clipboard
     }
 
-    pub fn system_env(&self) -> &Arc<WebSystemEnv> {
-        &self.system_env
-    }
+    pub fn system_env(&self) -> &Arc<WebSystemEnv> { &self.system_env }
+
+    pub fn webview(&self) -> &Arc<WebWebView> { &self.webview }
 
     pub fn channel_bus(&self) -> Arc<Mutex<NveChannelBus>> {
         self.registry.channel_bus()

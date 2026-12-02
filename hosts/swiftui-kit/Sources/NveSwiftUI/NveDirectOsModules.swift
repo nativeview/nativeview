@@ -8,20 +8,18 @@ import NveHost
 import NveLinkingApple
 import NveSecureStoreApple
 import NveSystemEnvApple
+import NveWebViewApple
 
-/// Thin SwiftUI host lifecycle container for the 7 Apple Direct-FFI OS module leaves.
-///
-/// All OS capability logic lives in `packages/modules/<cap>/apple/Sources/Nve<Pascal>Apple`.
-/// This wrapper only instantiates the 7 leaves, registers them with `NveRuntimeApi` v8, forwards
-/// OS push events into `directEventSink`, and unregisters cleanly on teardown.
+/// Thin SwiftUI host lifecycle container for the Apple Direct-FFI OS module leaves.
 public final class NveDirectOsModules: @unchecked Sendable {
     public let clipboard: AppleClipboardHost
-    public let filesystem: AppleFilesystemHost
-    public let secureStore: AppleSecureStoreHost
-    public let linking: AppleLinkingHost
-    public let systemEnv: AppleSystemEnvHost
-    public let haptics: AppleHapticsHost
+    public let filesystem = AppleFilesystemHost()
+    public let secureStore = AppleSecureStoreHost()
+    public let linking = AppleLinkingHost()
+    public let systemEnv = AppleSystemEnvHost()
+    public let haptics = AppleHapticsHost()
     public let desktopMenu: NveDesktopMenuAppleHost
+    public let webView = AppleWebViewHost()
 
     private let clipboardReg: ClipboardHostRegistration
     private let filesystemReg: FilesystemHostRegistration
@@ -30,14 +28,10 @@ public final class NveDirectOsModules: @unchecked Sendable {
     private let systemEnvReg: SystemEnvHostRegistration
     private let hapticsReg: HapticsHostRegistration
     private let desktopMenuReg: DesktopMenuHostRegistration
+    private let webViewReg: WebViewHostRegistration
 
     public init(pasteboardName: String? = nil, applyMenuToNSApp: Bool = true) {
         self.clipboard = AppleClipboardHost(pasteboardName: pasteboardName)
-        self.filesystem = AppleFilesystemHost()
-        self.secureStore = AppleSecureStoreHost()
-        self.linking = AppleLinkingHost()
-        self.systemEnv = AppleSystemEnvHost()
-        self.haptics = AppleHapticsHost()
         self.desktopMenu = NveDesktopMenuAppleHost(applyToNSApp: applyMenuToNSApp)
         self.clipboardReg = ClipboardHostRegistration(clipboard)
         self.filesystemReg = FilesystemHostRegistration(filesystem)
@@ -46,6 +40,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
         self.systemEnvReg = SystemEnvHostRegistration(systemEnv)
         self.hapticsReg = HapticsHostRegistration(haptics)
         self.desktopMenuReg = DesktopMenuHostRegistration(desktopMenu)
+        self.webViewReg = WebViewHostRegistration(webView)
     }
 
     deinit {
@@ -53,12 +48,8 @@ public final class NveDirectOsModules: @unchecked Sendable {
         unregisterAll()
     }
 
-    /// Registers all 7 leaves (and `wireToDirect` bridges for `nve pair`) against `session`.
     @discardableResult
-    public func registerAll(
-        on session: NveRuntimeSession,
-        wireRegisterFn: NveDirectRegisterWireBridgeFn? = nil
-    ) -> Int32 {
+    public func registerAll(on session: NveRuntimeSession, wireRegisterFn: NveDirectRegisterWireBridgeFn? = nil) -> Int32 {
         registerAll(
             registerFn: session.directRegisterOpsFn,
             unregisterFn: session.directUnregisterOpsFn,
@@ -67,7 +58,6 @@ public final class NveDirectOsModules: @unchecked Sendable {
         )
     }
 
-    /// Registers all 7 leaves against explicit `NveRuntimeApi` v8 callbacks.
     @discardableResult
     public func registerAll(
         registerFn: NveDirectRegisterOpsFn,
@@ -84,42 +74,25 @@ public final class NveDirectOsModules: @unchecked Sendable {
             systemEnvReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             hapticsReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             desktopMenuReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            webViewReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
         ]
-        if let err = codes.first(where: { $0 < 0 }) {
-            unregisterAll()
-            return err
-        }
-        linking.setEventSink(eventSink)
-        systemEnv.startObserving(sink: eventSink)
+        if let err = codes.first(where: { $0 < 0 }) { unregisterAll(); return err }
+        linking.setEventSink(eventSink); webView.setEventSink(eventSink); systemEnv.startObserving(sink: eventSink)
         return ModStatus.ok.rawValue
     }
 
-    /// Stops OS push observers and unregisters all 7 leaves cleanly.
     public func unregisterAll() {
-        systemEnv.stopObserving()
-        linking.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
-        desktopMenu.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
-        desktopMenuReg.unregister()
-        hapticsReg.unregister()
-        systemEnvReg.unregister()
-        linkingReg.unregister()
-        secureStoreReg.unregister()
-        filesystemReg.unregister()
-        clipboardReg.unregister()
+        let nullSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
+        systemEnv.stopObserving(); linking.setEventSink(nullSink); webView.setEventSink(nullSink); desktopMenu.setEventSink(nullSink)
+        webViewReg.unregister(); desktopMenuReg.unregister(); hapticsReg.unregister(); systemEnvReg.unregister()
+        linkingReg.unregister(); secureStoreReg.unregister(); filesystemReg.unregister(); clipboardReg.unregister()
     }
 
-    /// Forwards an incoming SwiftUI `.onOpenURL` / `AppDelegate` deep-link URL into the runtime.
     @discardableResult
-    public func handleIncomingUrl(
-        _ url: URL,
-        target: NveSurfaceToken = NveSurfaceToken(surface_id: 0, reload_gen: 0)
-    ) -> Int32 {
+    public func handleIncomingUrl(_ url: URL, target: NveSurfaceToken = NveSurfaceToken(surface_id: 0, reload_gen: 0)) -> Int32 {
         linking.handleIncomingUrl(url.absoluteString, target: target)
     }
 
-    /// Re-snapshots and pushes the current appearance/accessibility theme into `DirectEventHub`.
     @discardableResult
-    public func notifyThemeChanged() -> Int32 {
-        systemEnv.notifyThemeChanged()
-    }
+    public func notifyThemeChanged() -> Int32 { systemEnv.notifyThemeChanged() }
 }

@@ -7,6 +7,7 @@
 #import "NveAppleComponentHost.h"
 #import "NveAppleVideoPlayerView.h"
 #import "NveAppleWebView.h"
+#import "NveWebViewApple.h"
 #import "RCTNveMacComponentView.h"
 
 #include <nve/blur/nve_blur_tables.generated.h>
@@ -55,10 +56,6 @@ std::vector<uint8_t> le_f32(float v) {
   return out;
 }
 
-std::span<const uint8_t> sv_bytes(std::string_view sv) {
-  return std::span<const uint8_t>(reinterpret_cast<const uint8_t *>(sv.data()), sv.size());
-}
-
 void set_box_size(nve::host::Nve2Writer &w, uint32_t node, float width, float height) {
   CHECK(w.set(node, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, nve::host::length_points(width)));
   CHECK(w.set(node, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, nve::host::length_points(height)));
@@ -74,10 +71,25 @@ void test_end_to_end_plugins_and_commands() {
 
   __weak NveAppleBlurSurfaceView *weakBlur = nil;
   __weak NveAppleVideoPlayerView *weakVideo = nil;
-  __weak NveAppleWebView *weakWeb = nil;
+  __weak NveAppleWebViewContainer *weakWeb = nil;
+  __weak WKWebView *weakWk = nil;
   __weak NveAppleCameraPreviewView *weakCam = nil;
 
   @autoreleasepool {
+    nve::webview::apple::AppleWebViewHost webViewHost(/*isolated=*/true);
+    const NveSurfaceToken webSurface{11u, 1u};
+    const NveSurfaceToken otherSurface{12u, 1u};
+    nve::hybrid::WebViewConfig wvCfg{};
+    wvCfg.initialUrl = "https://example.com/start";
+    wvCfg.allowsBackForward = true;
+    wvCfg.javascriptEnabled = true;
+    const uint32_t webSid = webViewHost.createSession(webSurface, wvCfg);
+    CHECK(webSid != 0u);
+    const uint32_t otherSid = webViewHost.createSession(otherSurface, wvCfg);
+    CHECK(otherSid != 0u && otherSid != webSid);
+    weakWk = nve_webview_apple_session_webview(webViewHost.registry(), webSid);
+    CHECK(weakWk != nil);
+
     RCTNveMacComponentView *rootView = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 800, 600)];
     NveAppleComponentHost *host = rootView.nveHost;
     CHECK(host != nil);
@@ -118,11 +130,9 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(w.set_bool(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_LOOPING, true));
     CHECK(w.set_bool(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_CONTROLS, false));
 
-    // WebView: safe URL + LoadEnd & Message event mask.
-    CHECK(w.set_events(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_EVENTS_WORD,
-                       NVE_WEB_VIEW_EVENT_SET_LOAD_END | NVE_WEB_VIEW_EVENT_SET_MESSAGE));
-    CHECK(w.set_str(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_URL, "https://example.com/start"));
-    CHECK(w.set_bool(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_ALLOWS_BACK_FORWARD, true));
+    // Slim presentation-only WebView table (0 commands, 0 table events): bind Direct-FFI session_id.
+    CHECK(w.set(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_SESSION_ID, webSid));
+    CHECK(w.set_bool(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_SCROLLABLE, true));
 
     // Slim presentation-only CameraPreviewTable: session 11, Contain, Always mirror, Portrait, Ready + Error.
     CHECK(w.set_events(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_EVENTS_WORD,
@@ -136,13 +146,13 @@ void test_end_to_end_plugins_and_commands() {
     CHECK([host submitNve2Frame:data_from_span(w.finish(1u))]);
     CHECK(![[host nativeViewForNodeId:kBlur] isKindOfClass:[NveAppleBlurSurfaceView class]]);
     CHECK(![[host nativeViewForNodeId:kVideo] isKindOfClass:[NveAppleVideoPlayerView class]]);
-    CHECK(![[host nativeViewForNodeId:kWeb] isKindOfClass:[NveAppleWebView class]]);
+    CHECK(![[host nativeViewForNodeId:kWeb] isKindOfClass:[NveAppleWebViewContainer class]]);
     CHECK(![[host nativeViewForNodeId:kCam] isKindOfClass:[NveAppleCameraPreviewView class]]);
 
     // Register all 4 opt-in plugins -> automatic resync recreates module views cleanly.
     [rootView registerTablePlugin:nve::blur::apple::make_blur_table_plugin()];
     [rootView registerTablePlugin:nve::video::apple::make_video_table_plugin()];
-    [rootView registerTablePlugin:nve::webview::apple::make_webview_table_plugin()];
+    [rootView registerTablePlugin:nve::webview::apple::make_webview_table_plugin(webViewHost.registry())];
     [rootView registerTablePlugin:nve::apple::make_camera_table_plugin()];
 
     // Verify BlurSurface view, LE RGBA tint, opacity composition, click-through overlay, and child.
@@ -178,15 +188,24 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(vidView.nveMuted && vidView.nveLooping && !vidView.nveControls && !vidView.nveAutoplay);
     CHECK(!vidView.nveHasProgressObserver);
 
-    // Verify WebView view & safe URL + event mask.
+    // Verify WebView container attaches Direct-FFI session's WKWebView + 1-to-1 mount lock.
     NSView *webRaw = [host nativeViewForNodeId:kWeb];
-    CHECK([webRaw isKindOfClass:[NveAppleWebView class]]);
-    NveAppleWebView *webView = (NveAppleWebView *)webRaw;
+    CHECK([webRaw isKindOfClass:[NveAppleWebViewContainer class]]);
+    NveAppleWebViewContainer *webView = (NveAppleWebViewContainer *)webRaw;
     weakWeb = webView;
-    CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/start"]);
-    CHECK(webView.nveAllowsBackForward);
-    CHECK(webView.nveEventMask == (NVE_WEB_VIEW_EVENT_SET_LOAD_END | NVE_WEB_VIEW_EVENT_SET_MESSAGE));
-    CHECK(webView.navigationDelegate != nil);
+    CHECK(webView.nveSessionId == webSid && webView.nveAttached && webView.nveScrollEnabled);
+    CHECK(weakWk.superview == webView);
+    CHECK(webViewHost.navigationState(webSurface, webSid).attached);
+    CHECK(webViewHost.currentUrl(webSurface, webSid) == "https://example.com/start");
+    // 1-to-1 mount lock: a second container cannot steal the mounted WKWebView.
+    NveAppleWebViewContainer *rival =
+        [[NveAppleWebViewContainer alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)
+                                               registry:webViewHost.registry()];
+    [rival applySessionId:webSid scrollEnabled:YES];
+    CHECK(!rival.nveAttached);
+    CHECK(weakWk.superview == webView);
+    [rival detachSession];
+    CHECK(weakWk.superview == webView);
 
     // Verify slim CameraPreviewView bound to session_id and presentation fields.
     NSView *camRaw = [host nativeViewForNodeId:kCam];
@@ -213,14 +232,28 @@ void test_end_to_end_plugins_and_commands() {
     w.command(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, 4u, le_f32(2.5f));
     w.command(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, 2u, {});
 
-    // WebView commands: unsafe javascript:/file: (rejected), safe https:, Reload, GoBack, GoForward, EvaluateScript.
-    w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 1u, sv_bytes("javascript:alert(1)"));
-    w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 1u, sv_bytes("file:///etc/passwd"));
-    w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 1u, sv_bytes("https://example.com/next"));
-    w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 2u, {});
-    w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 3u, {});
-    w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 4u, {});
-    w.command(kWeb, NVE_TABLE_WEB_VIEW_DESC, 5u, sv_bytes("window.postMessage('ok')"));
+    // Direct-FFI WebView control plane: unsafe URLs rejected, safe navigate/reload/back/forward/
+    // loadHtml/postMessage/evaluateScript+cancel work cleanly.
+    auto expect_direct_err = [](auto&& fn, int32_t expected) {
+      try {
+        fn();
+        CHECK(false);
+      } catch (const nve::host::DirectError& e) {
+        CHECK(e.code() == expected);
+      }
+    };
+    expect_direct_err([&] { webViewHost.navigate(webSurface, webSid, "javascript:alert(1)"); },
+                      NVE_MOD_INVALID_ARG);
+    expect_direct_err([&] { webViewHost.navigate(webSurface, webSid, "file:///etc/passwd"); },
+                      NVE_MOD_INVALID_ARG);
+    expect_direct_err([&] { webViewHost.navigate(otherSurface, webSid, "https://example.com/hijack"); },
+                      NVE_MOD_NOT_FOUND);
+    webViewHost.navigate(webSurface, webSid, "https://example.com/next");
+    CHECK(webViewHost.currentUrl(webSurface, webSid) == "https://example.com/next");
+    webViewHost.reload(webSurface, webSid);
+    webViewHost.goBack(webSurface, webSid);
+    webViewHost.goForward(webSurface, webSid);
+    webViewHost.postMessage(webSurface, webSid, "{\"ping\":1}");
 
     // Camera presentation update (0-command table): rebind session_id=22 and Fit=Fill.
     CHECK(w.set(kCam, NVE_TABLE_CAMERA_PREVIEW_DESC, NVE_TABLE_CAMERA_PREVIEW_SESSION_ID, 22u));
@@ -240,49 +273,42 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(vidView.nveSeekCount == 1u && vidView.nvePositionMs == 12500u);
     CHECK(vidView.nveVolumeChangeCount == 2u && std::fabs(vidView.nveVolume - 1.0f) < 1e-4f);
 
-    // WebView commands & unsafe URLs rejected.
-    CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/next"]);
-    CHECK(webView.nveNavigationCount == 2u);  // initial + /next only (javascript: and file: rejected)
-    CHECK(webView.nveReloadCount == 1u);
-    CHECK(webView.nveGoBackCount == 1u);
-    CHECK(webView.nveGoForwardCount == 1u);
-    CHECK([webView.nveLastEvaluatedScript isEqualToString:@"window.postMessage('ok')"]);
-
     // Camera presentation update applied cleanly.
     CHECK(camView.nveSessionId == 22u);
     CHECK(camView.nveFit == nve::apple::CameraResizeMode::Fill);
 
     // Exact-once delivery: duplicate sync + forceResync on the SAME frame MUST NOT re-dispatch
-    // commands OR clobber imperative WebView navigation back to the unchanged declarative prop URL!
+    // video commands or detach the mounted WebView session!
     [host syncNativeViewsFromHost];
     [host forceResync];
     CHECK(vidView.nvePlayCount == 1u);
-    CHECK(webView.nveReloadCount == 1u);
-    CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/next"]);
-    CHECK(webView.nveNavigationCount == 2u);
+    CHECK(webView.nveAttached && weakWk.superview == webView);
+    CHECK(webViewHost.currentUrl(webSurface, webSid) == "https://example.com/next");
 
-    // Frame 3: unsubscribe VideoPlayer progress observer, edit an unrelated WebView prop
-    // (`allows_back_forward = false` with unchanged declarative `props.url`), and remove Camera.
+    // Frame 3: unsubscribe VideoPlayer progress observer, disable WebView back/forward via Direct-FFI,
+    // toggle scrollable on the table, and remove Camera.
     CHECK(w.set_events(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_EVENTS_WORD, 0u));
-    CHECK(w.set_bool(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_ALLOWS_BACK_FORWARD, false));
+    CHECK(w.set_bool(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_SCROLLABLE, false));
+    webViewHost.setAllowsBackForward(webSurface, webSid, false);
+    expect_direct_err([&] { webViewHost.goBack(webSurface, webSid); }, NVE_MOD_PERMISSION_DENIED);
     const std::array<uint32_t, 3> remainingKids{kBlur, kVideo, kWeb};
     w.set_children(kRoot, remainingKids);
     w.remove(kCam);
     CHECK([host submitNve2Frame:data_from_span(w.finish(3u))]);
 
     CHECK(!vidView.nveHasProgressObserver);
-    CHECK(!webView.nveAllowsBackForward);
-    CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/next"]);
-    CHECK(webView.nveNavigationCount == 2u);
+    CHECK(!webView.nveScrollEnabled && webView.nveAttached);
     CHECK([host nativeViewForNodeId:kCam] == nil);
     CHECK(camView.nveSessionId == 0u);
 
-    // Frame 4: changing declarative `props.url` DOES navigate again.
-    CHECK(w.set_str(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_URL,
-                    "https://example.com/prop-changed"));
-    CHECK([host submitNve2Frame:data_from_span(w.finish(4u))]);
-    CHECK([webView.nveLastRequestedUrl isEqualToString:@"https://example.com/prop-changed"]);
-    CHECK(webView.nveNavigationCount == 3u);
+    // Direct-FFI loadHtml + evaluateScript cancel tombstone + surface-scoped teardown.
+    webViewHost.loadHtml(webSurface, webSid, "<html><body>ok</body></html>", std::nullopt);
+    int32_t cancelStatus = 0;
+    webViewHost.cancel(webSurface, 9001u);
+    webViewHost.evaluateScript(webSurface, 9001u, webSid, "1 + 1", [&](int32_t st, std::string) {
+      cancelStatus = st;
+    });
+    CHECK(cancelStatus == NVE_MOD_CANCELLED);
 
     // Replacing blur plugin recreates blur view while keeping video/web views intact.
     NSView *prevBlur = [host nativeViewForNodeId:kBlur];
@@ -293,14 +319,23 @@ void test_end_to_end_plugins_and_commands() {
     CHECK([host nativeViewForNodeId:kWeb] == webView);
     weakBlur = (NveAppleBlurSurfaceView *)nextBlur;
 
+    // `onSurfaceTeardown(webSurface)` closes webSid (detaching WKWebView) while keeping otherSid alive.
+    webViewHost.onSurfaceTeardown(webSurface);
+    CHECK(nve_webview_apple_session_count(webViewHost.registry()) == 1u);
+    CHECK(weakWk.superview == nil);
+    CHECK(webViewHost.currentUrl(otherSurface, otherSid) == "https://example.com/start");
+    webViewHost.closeSession(otherSurface, otherSid);
+    CHECK(nve_webview_apple_session_count(webViewHost.registry()) == 0u);
+
     // Leave scope so `rootView` and `host` deallocate -> `NveAppleComponentHost -dealloc` must
     // tear down every plugin view (breaking WKWebView proxy/handler & AVPlayer KVO/observers).
   }
 
-  // Verify zero retain cycles across all mounted native views after host dealloc!
+  // Verify zero retain cycles across all mounted native views & WKWebView after host dealloc!
   CHECK(weakBlur == nil);
   CHECK(weakVideo == nil);
   CHECK(weakWeb == nil);
+  CHECK(weakWk == nil);
   CHECK(weakCam == nil);
 }
 
@@ -385,6 +420,8 @@ void test_adversarial_urls_clamped_ms_and_webview_dealloc() {
   CHECK(!is_safe_apple_webview_url("JAVASCRIPT:alert(1)"));
   CHECK(!is_safe_apple_webview_url("data:text/html,hi"));
   CHECK(!is_safe_apple_webview_url("file:///etc/passwd"));
+  CHECK(!is_safe_apple_webview_url("vbscript:msgbox(1)"));
+  CHECK(!is_safe_apple_webview_url("//evil.example/path"));
 
   // Video allowed & rejected schemes.
   CHECK(is_safe_apple_media_uri("https://example.com/v.mp4"));
@@ -416,19 +453,25 @@ void test_adversarial_urls_clamped_ms_and_webview_dealloc() {
         std::numeric_limits<uint64_t>::max());
   CHECK(seconds_to_clamped_ms(std::numeric_limits<double>::infinity()) == 0u);
 
-  // Standalone WKWebView deallocation both without and with explicit `stopAndCleanup`.
-  __weak NveAppleWebView *weakNoStop = nil;
-  __weak NveAppleWebView *weakDoubleStop = nil;
+  // Isolated Direct-FFI WebView registry deallocation without and with explicit `closeSession`.
+  __weak WKWebView *weakNoClose = nil;
+  __weak WKWebView *weakClosed = nil;
   @autoreleasepool {
-    NveAppleWebView *v1 = [NveAppleWebView makeDefaultWithFrame:NSMakeRect(0, 0, 100, 100)];
-    weakNoStop = v1;
-    NveAppleWebView *v2 = [NveAppleWebView makeDefaultWithFrame:NSMakeRect(0, 0, 100, 100)];
-    weakDoubleStop = v2;
-    [v2 stopAndCleanup];
-    [v2 stopAndCleanup];
+    nve::webview::apple::AppleWebViewHost isolated(/*isolated=*/true);
+    nve::hybrid::WebViewConfig cfg{};
+    cfg.initialUrl = "about:blank";
+    cfg.allowsBackForward = true;
+    cfg.javascriptEnabled = true;
+    const NveSurfaceToken surf{50u, 1u};
+    const uint32_t s1 = isolated.createSession(surf, cfg);
+    const uint32_t s2 = isolated.createSession(surf, cfg);
+    weakNoClose = nve_webview_apple_session_webview(isolated.registry(), s1);
+    weakClosed = nve_webview_apple_session_webview(isolated.registry(), s2);
+    CHECK(weakNoClose != nil && weakClosed != nil);
+    isolated.closeSession(surf, s2);
   }
-  CHECK(weakNoStop == nil);
-  CHECK(weakDoubleStop == nil);
+  CHECK(weakNoClose == nil);
+  CHECK(weakClosed == nil);
 }
 
 void test_video_background_end_notification_and_autoplay_latch() {

@@ -8,6 +8,9 @@
 #include "NveLinkingApple.h"
 #include "NveSecureStoreApple.h"
 #include "NveSystemEnvApple.h"
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+#include "NveWebViewApple.h"
+#endif
 
 #include <atomic>
 #include <memory>
@@ -17,7 +20,6 @@ extern "C" int32_t nve_runtime_register_wire_bridge(
     NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
 
 namespace nve::ios {
-
 namespace {
 
 struct IosDirectOsBundle {
@@ -27,26 +29,21 @@ struct IosDirectOsBundle {
   nve::linking::apple::AppleLinkingHost linking;
   nve::system_env::apple::AppleSystemEnvHost system_env;
   nve::haptics::apple::AppleHapticsHost haptics;
-
   nve::hybrid::ClipboardHostRegistration clipboard_reg{clipboard};
   nve::hybrid::FilesystemHostRegistration filesystem_reg{filesystem};
   nve::hybrid::SecureStoreHostRegistration secure_store_reg{secure_store};
   nve::hybrid::LinkingHostRegistration linking_reg{linking};
   nve::hybrid::SystemEnvHostRegistration system_env_reg{system_env};
   nve::hybrid::HapticsHostRegistration haptics_reg{haptics};
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+  nve::webview::apple::AppleWebViewHost webview;
+  nve::hybrid::WebViewHostRegistration webview_reg{webview};
+#endif
   std::atomic<bool> torn_down{false};
 };
 
-std::mutex &bundle_mu() {
-  static std::mutex mu;
-  return mu;
-}
-
-std::shared_ptr<IosDirectOsBundle> &active_bundle() {
-  static std::shared_ptr<IosDirectOsBundle> ptr;
-  return ptr;
-}
-
+std::mutex &bundle_mu() { static std::mutex mu; return mu; }
+std::shared_ptr<IosDirectOsBundle> &active_bundle() { static std::shared_ptr<IosDirectOsBundle> p; return p; }
 std::shared_ptr<IosDirectOsBundle> copy_active_bundle() {
   std::lock_guard<std::mutex> lock(bundle_mu());
   return active_bundle();
@@ -56,71 +53,66 @@ std::shared_ptr<IosDirectOsBundle> copy_active_bundle() {
 
 bool register_os_modules(const NveRuntimeApi *api) noexcept {
   try {
-    if (api == nullptr || api->register_host_ops == nullptr || api->unregister_host_ops == nullptr) {
-      return false;
-    }
+    if (!api || !api->register_host_ops || !api->unregister_host_ops) return false;
     std::shared_ptr<IosDirectOsBundle> b;
     {
       std::lock_guard<std::mutex> lock(bundle_mu());
       if (active_bundle() != nullptr) return true;
       b = std::make_shared<IosDirectOsBundle>();
-      const auto reg = api->register_host_ops;
-      const auto unreg = api->unregister_host_ops;
-      const auto wire = &nve_runtime_register_wire_bridge;
-      const bool ok =
-          b->clipboard_reg.register_with(reg, unreg, wire) >= 0 &&
-          b->filesystem_reg.register_with(reg, unreg, wire) >= 0 &&
-          b->secure_store_reg.register_with(reg, unreg, wire) >= 0 &&
-          b->linking_reg.register_with(reg, unreg, wire) >= 0 &&
-          b->system_env_reg.register_with(reg, unreg, wire) >= 0 &&
-          b->haptics_reg.register_with(reg, unreg, wire) >= 0;
+      auto reg_all = [&](auto &...r) {
+        return ((r.register_with(api->register_host_ops, api->unregister_host_ops,
+                                 &nve_runtime_register_wire_bridge) >= 0) && ...);
+      };
+      bool ok = reg_all(b->clipboard_reg, b->filesystem_reg, b->secure_store_reg,
+                        b->linking_reg, b->system_env_reg, b->haptics_reg);
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+      ok = ok && reg_all(b->webview_reg);
+#endif
       if (!ok) return false;
       active_bundle() = b;
     }
-    // Start observers & push initial retained snapshots strictly outside `bundle_mu()` to prevent
-    // lock-order inversion with runtime/UI callbacks.
     const NveDirectEventSink sink{nullptr, api->direct_event_emit};
     b->linking.setEventSink(sink);
     b->system_env.startObserving(sink);
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+    b->webview.setEventSink(sink);
+#endif
     if (b->torn_down.load(std::memory_order_acquire)) {
-      b->linking.setEventSink(NveDirectEventSink{nullptr, nullptr});
+      constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
+      b->linking.setEventSink(kNullSink);
       b->system_env.stopObserving();
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+      b->webview.setEventSink(kNullSink);
+#endif
     }
     return true;
-  } catch (...) {
-    return false;
-  }
+  } catch (...) { return false; }
 }
 
 void unregister_os_modules() noexcept {
   try {
     std::shared_ptr<IosDirectOsBundle> old;
-    {
-      std::lock_guard<std::mutex> lock(bundle_mu());
-      old = std::move(active_bundle());
-    }
+    { std::lock_guard<std::mutex> lock(bundle_mu()); old = std::move(active_bundle()); }
     if (old) {
+      constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
       old->torn_down.store(true, std::memory_order_release);
-      old->linking.setEventSink(NveDirectEventSink{nullptr, nullptr});
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+      old->webview.setEventSink(kNullSink);
+      old->webview_reg.unregister();
+#endif
+      old->linking.setEventSink(kNullSink);
       old->system_env.stopObserving();
-      old->haptics_reg.unregister();
-      old->system_env_reg.unregister();
-      old->linking_reg.unregister();
-      old->secure_store_reg.unregister();
-      old->filesystem_reg.unregister();
-      old->clipboard_reg.unregister();
+      auto unreg_all = [](auto &...r) { (r.unregister(), ...); };
+      unreg_all(old->haptics_reg, old->system_env_reg, old->linking_reg,
+                old->secure_store_reg, old->filesystem_reg, old->clipboard_reg);
     }
-  } catch (...) {
-  }
+  } catch (...) {}
 }
 
 void notify_incoming_url(NSString *url, NveSurfaceToken target) noexcept {
   const char *utf8 = url.UTF8String;
   if (utf8 == nullptr) return;
-  try {
-    if (auto b = copy_active_bundle()) (void)b->linking.handleIncomingUrl(utf8, target);
-  } catch (...) {
-  }
+  try { if (auto b = copy_active_bundle()) (void)b->linking.handleIncomingUrl(utf8, target); } catch (...) {}
 }
 
 void discard_surface_urls(uint32_t surface_id) noexcept {
@@ -131,14 +123,8 @@ void discard_surface_urls(uint32_t surface_id) noexcept {
 }
 
 void notify_theme_changed() noexcept {
-  try {
-    if (auto b = copy_active_bundle()) {
-      (void)b->system_env.notifyThemeChanged();
-    }
-  } catch (...) {
-  }
+  try { if (auto b = copy_active_bundle()) (void)b->system_env.notifyThemeChanged(); } catch (...) {}
 }
 
 }  // namespace nve::ios
-
 #endif

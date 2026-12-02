@@ -51,6 +51,8 @@ pub(crate) fn defer_session_unbind_host(
 /// before releasing the underlying `HostCallbackBridge<P>` allocation.
 pub(crate) trait OwnedHostBridge {
     fn cancel_before_drop(&mut self) {}
+    #[cfg(target_arch = "wasm32")]
+    fn register_web_systems(&self, _backend: &mut nve_backend_web::WebBackend) {}
 }
 
 struct GenericBridgeOwner<P: HostServiceProvider> {
@@ -70,6 +72,10 @@ impl OwnedHostBridge for WebHostBridgeOwner {
     fn cancel_before_drop(&mut self) {
         let _ = self.services.cancel_pending();
         self.services.notify_surface_teardown();
+    }
+    #[cfg(target_arch = "wasm32")]
+    fn register_web_systems(&self, backend: &mut nve_backend_web::WebBackend) {
+        backend.table_registry_mut().register(self.services.webview().table_system());
     }
 }
 
@@ -115,6 +121,7 @@ impl WebAppSession {
     /// `SERVICE_CHANNEL`) AND Direct-First `NVE_IFACE_DIRECT_HOST = 6` (OS capabilities).
     #[cfg(feature = "web-host-services")]
     pub fn bind_web_host_services(&mut self, services: Arc<WebHostServices>) -> bool {
+        self.backend.table_registry_mut().register(services.webview().table_system());
         let bridge = services.into_bridge();
         let callbacks = bridge.callbacks();
         let direct_env = services.direct_env();
