@@ -86,30 +86,51 @@ impl OpId {
         )
     }
 
-    /// Computes the next strictly greater HLC `OpId` given a `high_water` mark and `wall_ns`.
-    ///
-    /// Survives arbitrary NTP/DST backward clock jumps and PID resets without colliding or
-    /// regressing order.
+    /// Checked variant of [`Self::advance`]: returns `None` when both `hlc_ns == u64::MAX` and
+    /// `logical_seq == u32::MAX` (preventing sequence reset/regression).
     #[inline]
-    pub const fn advance(high_water: Self, wall_ns: u64, writer_nonce: u32) -> Self {
+    pub const fn try_advance(high_water: Self, wall_ns: u64, writer_nonce: u32) -> Option<Self> {
         if wall_ns > high_water.hlc_ns {
-            Self {
+            Some(Self {
                 hlc_ns: wall_ns,
                 logical_seq: 0,
                 writer_nonce,
-            }
+            })
         } else if high_water.logical_seq < u32::MAX {
-            Self {
+            Some(Self {
                 hlc_ns: high_water.hlc_ns,
                 logical_seq: high_water.logical_seq + 1,
                 writer_nonce,
-            }
-        } else {
-            Self {
-                hlc_ns: high_water.hlc_ns.saturating_add(1),
+            })
+        } else if let Some(next_ns) = high_water.hlc_ns.checked_add(1) {
+            Some(Self {
+                hlc_ns: next_ns,
                 logical_seq: 0,
                 writer_nonce,
-            }
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Computes the next strictly greater HLC `OpId` given a `high_water` mark and `wall_ns`.
+    ///
+    /// Survives arbitrary NTP/DST backward clock jumps and PID resets without colliding or
+    /// regressing order. At the absolute `(u64::MAX, u32::MAX)` boundary it saturates cleanly
+    /// without resetting `logical_seq` to `0`.
+    #[inline]
+    pub const fn advance(high_water: Self, wall_ns: u64, writer_nonce: u32) -> Self {
+        match Self::try_advance(high_water, wall_ns, writer_nonce) {
+            Some(next) => next,
+            None => Self {
+                hlc_ns: u64::MAX,
+                logical_seq: u32::MAX,
+                writer_nonce: if writer_nonce > high_water.writer_nonce {
+                    writer_nonce
+                } else {
+                    u32::MAX
+                },
+            },
         }
     }
 }
@@ -142,6 +163,10 @@ pub struct OutboxOpEnvelope {
 pub struct WidgetStateSnapshot<D: WidgetDomain> {
     pub snapshot_version: u64,
     pub high_water_hlc: OpId,
+    /// Maximum `OpId` ever evicted from `applied_op_ids` when trimming to [`MAX_APPLIED_OP_IDS`].
+    /// Any op with `op_id <= applied_floor_hlc` is treated as already applied and can never
+    /// double-apply after window eviction.
+    pub applied_floor_hlc: Option<OpId>,
     pub applied_op_ids: Vec<OpId>,
     pub domain: D,
 }
@@ -150,6 +175,7 @@ impl<D: WidgetDomain> NveEncode for WidgetStateSnapshot<D> {
     fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
         self.snapshot_version.encode(w)?;
         self.high_water_hlc.encode(w)?;
+        self.applied_floor_hlc.encode(w)?;
         self.applied_op_ids.encode(w)?;
         self.domain.encode(w)?;
         Ok(())
@@ -157,16 +183,19 @@ impl<D: WidgetDomain> NveEncode for WidgetStateSnapshot<D> {
 }
 
 impl<D: WidgetDomain> NveDecode for WidgetStateSnapshot<D> {
-    const MIN_ENCODED_BYTES: usize = 8 + OpId::MIN_ENCODED_BYTES + 4 + D::MIN_ENCODED_BYTES;
+    const MIN_ENCODED_BYTES: usize =
+        8 + OpId::MIN_ENCODED_BYTES + Option::<OpId>::MIN_ENCODED_BYTES + 4 + D::MIN_ENCODED_BYTES;
 
     fn decode(r: &mut ByteReader<'_>) -> Result<Self, CodecError> {
         let snapshot_version = u64::decode(r)?;
         let high_water_hlc = OpId::decode(r)?;
+        let applied_floor_hlc = Option::<OpId>::decode(r)?;
         let applied_op_ids = Vec::<OpId>::decode(r)?;
         let domain = D::decode(r)?;
         Ok(Self {
             snapshot_version,
             high_water_hlc,
+            applied_floor_hlc,
             applied_op_ids,
             domain,
         })
@@ -174,17 +203,36 @@ impl<D: WidgetDomain> NveDecode for WidgetStateSnapshot<D> {
 }
 
 impl<D: WidgetDomain> WidgetStateSnapshot<D> {
-    /// Records `id` in `applied_op_ids` (deduplicated, bounded to `<= MAX_APPLIED_OP_IDS` newest)
-    /// and advances `high_water_hlc`.
+    /// Returns `true` if `id` is already recorded in `applied_op_ids` or was previously evicted
+    /// at or below `applied_floor_hlc`.
+    #[inline]
+    pub fn is_applied(&self, id: OpId) -> bool {
+        if self.applied_floor_hlc.is_some_and(|floor| id <= floor) {
+            return true;
+        }
+        self.applied_op_ids.contains(&id)
+    }
+
+    /// Records `id` in `applied_op_ids` (deduplicated, bounded to `<= MAX_APPLIED_OP_IDS` newest),
+    /// advances `applied_floor_hlc` on eviction, and advances `high_water_hlc`.
     pub fn record_applied(&mut self, id: OpId) {
         if id > self.high_water_hlc {
             self.high_water_hlc = id;
+        }
+        if self.applied_floor_hlc.is_some_and(|floor| id <= floor) {
+            return;
         }
         if !self.applied_op_ids.contains(&id) {
             self.applied_op_ids.push(id);
             self.applied_op_ids.sort_unstable();
             if self.applied_op_ids.len() > MAX_APPLIED_OP_IDS {
                 let excess = self.applied_op_ids.len() - MAX_APPLIED_OP_IDS;
+                if let Some(&max_evicted) = self.applied_op_ids.get(excess - 1) {
+                    self.applied_floor_hlc = Some(match self.applied_floor_hlc {
+                        Some(prev) if prev > max_evicted => prev,
+                        _ => max_evicted,
+                    });
+                }
                 self.applied_op_ids.drain(..excess);
             }
         }
@@ -215,6 +263,7 @@ pub enum OutboxError {
     Io(io::Error),
     QueueFull { current: usize, max: usize },
     PayloadTooLarge { actual: usize, max: usize },
+    ClockOverflow,
     Corrupt(&'static str),
     Codec(String),
     Persistence(String),
@@ -229,6 +278,9 @@ impl fmt::Display for OutboxError {
             }
             Self::PayloadTooLarge { actual, max } => {
                 write!(f, "outbox op too large ({actual} B > {max} B)")
+            }
+            Self::ClockOverflow => {
+                write!(f, "HLC OpId exhausted at (u64::MAX, u32::MAX)")
             }
             Self::Corrupt(msg) => write!(f, "corrupt outbox/state file: {msg}"),
             Self::Codec(msg) => write!(f, "outbox codec error: {msg}"),
@@ -400,6 +452,15 @@ impl WidgetOutboxStore {
         OpId::decode(&mut r).unwrap_or(OpId::ZERO)
     }
 
+    /// Returns `true` if `outbox/` currently contains an active [`OutboxOpKind::PendingApply`]
+    /// with `id == target_op_id`.
+    pub fn has_pending_op(&self, target_op_id: OpId) -> Result<bool, OutboxError> {
+        Ok(self.scan_outbox()?.iter().any(|item| {
+            item.envelope.id == target_op_id
+                && matches!(item.envelope.kind, OutboxOpKind::PendingApply { .. })
+        }))
+    }
+
     /// Computes the next strictly monotonic [`OpId`] above `max(snapshot.high_water_hlc, max_outbox_hlc)`.
     pub fn next_op_id(&self, wall_ns: u64) -> Result<OpId, OutboxError> {
         let mut high = self.read_snapshot_high_water();
@@ -408,7 +469,7 @@ impl WidgetOutboxStore {
                 high = op.envelope.id;
             }
         }
-        Ok(OpId::advance(high, wall_ns, next_writer_nonce()))
+        OpId::try_advance(high, wall_ns, next_writer_nonce()).ok_or(OutboxError::ClockOverflow)
     }
 
     /// Appends a new operation to `outbox/<op_id>.nve-op` atomically with `NVEOP001` checksum and
@@ -435,7 +496,8 @@ impl WidgetOutboxStore {
                 high = op.envelope.id;
             }
         }
-        let id = OpId::advance(high, wall_ns, next_writer_nonce());
+        let id = OpId::try_advance(high, wall_ns, next_writer_nonce())
+            .ok_or(OutboxError::ClockOverflow)?;
         let env = OutboxOpEnvelope { id, kind };
         let payload = env
             .encode_to_vec()
@@ -510,7 +572,7 @@ impl WidgetOutboxStore {
 
         for item in &ops {
             let id = item.envelope.id;
-            if applied.contains(&id) {
+            if snap.applied_floor_hlc.is_some_and(|floor| id <= floor) || applied.contains(&id) {
                 continue;
             }
             match &item.envelope.kind {

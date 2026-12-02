@@ -10,18 +10,17 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use nve_abi::{NveBufferSlice, NveSceneView};
-use nve_store::{ChangeSet, FlatResource, NodeId, NodeStore};
+use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_tables::tables::{register_core_tables, Display, Layout, TextContent};
 use nve_widgets::{
     nve_widget_batch_resource_payload, register_widget_tables, ImageAccentMode, NveWidgetBatch,
-    WidgetAction, WidgetActionPayload, WidgetActionRow, WidgetBatchSession, WidgetEntryInput,
-    WidgetError, WidgetFamily, WidgetProducer, WidgetStyleRow, WidgetTimelineMeta,
-    WIDGET_ACTION_CODEC_NVE_CODEC, WIDGET_STYLE_ACCENTABLE,
+    WidgetActionCodec, WidgetActionRow, WidgetBatchSession, WidgetEntryInput, WidgetError,
+    WidgetFamily, WidgetProducer, WidgetStyleRow, WidgetTimelineMeta, WIDGET_ACTION_OPENS_APP,
+    WIDGET_ACTION_TAKES_TOGGLE_BOOL,
 };
 
 struct CxxTestSession {
     store: NodeStore,
-    action_node: NodeId,
     rendered: bool,
 }
 
@@ -50,8 +49,8 @@ impl CxxTestSession {
             &WidgetActionRow {
                 action_id: 0x1122_3344_5566_7788,
                 schema_hash: 0x8877_6655_4433_2211,
-                flags: 0,
-                codec: WIDGET_ACTION_CODEC_NVE_CODEC,
+                flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL | WIDGET_ACTION_OPENS_APP,
+                codec: WidgetActionCodec::NveCodec,
                 route: "/items/42".to_owned(),
                 payload: vec![0xAA, 0xBB, 0xCC, 0xDD, 0xEE],
             }
@@ -59,14 +58,13 @@ impl CxxTestSession {
         tx.commit_into(&mut ChangeSet::default());
         Self {
             store,
-            action_node,
             rendered: false,
         }
     }
 }
 
 impl WidgetBatchSession for CxxTestSession {
-    fn render_entry(&mut self, _input: &WidgetEntryInput) -> Result<&NodeStore, WidgetError> {
+    fn render_entry(&mut self, _input: &WidgetEntryInput<'_>) -> Result<&NodeStore, WidgetError> {
         self.rendered = true;
         Ok(&self.store)
     }
@@ -117,7 +115,6 @@ type VerifyFn = unsafe extern "C" fn(
     *const NveSceneView,
     *const NveWidgetBatch,
     u32,
-    u64,
     ResPayloadFn,
 ) -> c_int;
 
@@ -134,7 +131,6 @@ fn cxx_scene_reader_opens_widget_scene_and_reads_tables_and_resource_payload() {
     let widgets_inc = manifest_dir.join("include");
     let widgets_gen_inc = manifest_dir.join("cxx/include");
 
-    // Generated headers must exist (run `cargo run --locked -p nve-cli -- codegen abi` first).
     let gen_runtime_h = host_cxx_inc.join("nve/generated/nve_runtime_abi.generated.h");
     let gen_widgets_tables_h = widgets_gen_inc.join("nve/widgets/nve_widgets_tables.generated.h");
     assert!(
@@ -186,7 +182,9 @@ fn cxx_scene_reader_opens_widget_scene_and_reads_tables_and_resource_payload() {
     let cpp_code = r#"
 #include <cstdint>
 #include <cstring>
+#include <string_view>
 #include "nve_widgets_scene.h"
+#include "nve/generated/nve_tables.generated.h"
 #include "nve/host/scene_reader.hpp"
 #include "nve/widgets/nve_widgets_tables.generated.h"
 
@@ -195,8 +193,7 @@ using ResPayloadFn = int32_t (*)(const NveWidgetBatch*, uint32_t, uint64_t*, Nve
 extern "C" int verify_widget_scene_cpp(
     const NveSceneView* view,
     const NveWidgetBatch* batch,
-    uint32_t expected_res_id,
-    uint64_t expected_res_kind,
+    uint32_t root_index,
     ResPayloadFn res_fn) {
   nve::host::SceneError err = nve::host::SceneError::None;
   auto reader_opt = nve::host::SceneReader::open(view, nve::host::Key64{NVE_RUNTIME_SCHEMA_HASH}, &err);
@@ -208,43 +205,121 @@ extern "C" int verify_widget_scene_cpp(
     return 10;
   }
 
-  // Verify WidgetStyle table via generated table descriptor.
-  auto style_opt = reader.find_table(nve::host::Key64{NVE_TABLE_WIDGET_STYLE_KEY});
-  if (!style_opt.has_value() || style_opt->row_count() != 1u || style_opt->words() != 1u) {
+  // Verify root's two children `[action_node, hidden_node]` and their `box_kind(...)`.
+  auto root_kids = reader.node_children(root_index);
+  if (!root_kids.has_value() || root_kids->size() != 2u) {
     return 11;
   }
-
-  // Verify WidgetAction table via generated table descriptor.
-  auto action_opt = reader.find_table(nve::host::Key64{NVE_TABLE_WIDGET_ACTION_KEY});
-  if (!action_opt.has_value() || action_opt->row_count() != 1u || action_opt->words() != 8u) {
+  const uint32_t action_node_id = (*root_kids)[0];
+  const uint32_t hidden_node_id = (*root_kids)[1];
+  const uint32_t action_idx = nve::host::node_index(action_node_id);
+  const uint32_t hidden_idx = nve::host::node_index(hidden_node_id);
+  if (reader.box_kind(action_idx) != NVE_BOX_KIND_BOX) {
     return 12;
   }
-
-  // Verify borrowed `nve_widget_batch_resource_payload` round-trip.
-  uint64_t kind = 0u;
-  NveBufferSlice payload{nullptr, 0u};
-  int32_t rc = res_fn(batch, expected_res_id, &kind, &payload);
-  if (rc != 0) {
-    return 20 + static_cast<int>(rc);
+  if (reader.box_kind(hidden_idx) != NVE_BOX_KIND_NONE) {
+    return 13;
   }
-  if (kind != expected_res_kind) {
+
+  // Verify `nve.text` text content via `reader.text(...)`.
+  auto text_tbl = reader.find_table(nve::host::Key64{NVE_TABLE_TEXT_KEY});
+  if (!text_tbl.has_value()) {
+    return 14;
+  }
+  auto text_row = text_tbl->row_of(action_node_id);
+  if (!text_row.has_value()) {
+    return 15;
+  }
+  auto text_span = text_tbl->str(*text_row, NVE_TABLE_TEXT_TEXT);
+  if (!text_span.has_value()) {
+    return 16;
+  }
+  auto text_sv = reader.text(text_span->offset, text_span->len);
+  if (!text_sv.has_value() || *text_sv != std::string_view("Widget C++")) {
+    return 17;
+  }
+
+  // Verify WidgetStyle table & actual field values via generated `NVE_TABLE_WIDGET_STYLE_*`.
+  auto style_opt = reader.find_table(nve::host::Key64{NVE_TABLE_WIDGET_STYLE_KEY});
+  if (!style_opt.has_value() || style_opt->row_count() != 1u || style_opt->words() != 1u) {
+    return 20;
+  }
+  auto style_row = style_opt->row_of(action_node_id);
+  if (!style_row.has_value()) {
+    return 21;
+  }
+  auto style_flags = style_opt->u32(*style_row, NVE_TABLE_WIDGET_STYLE_STYLE_FLAGS);
+  auto accent_mode = style_opt->enum_value(*style_row, NVE_TABLE_WIDGET_STYLE_IMAGE_ACCENT_MODE);
+  if (!style_flags.has_value() || *style_flags != 1u) {
+    return 22;
+  }
+  if (!accent_mode.has_value() || *accent_mode != NVE_IMAGE_ACCENT_MODE_ACCENTED) {
+    return 23;
+  }
+
+  // Verify WidgetAction table & every field value via generated `NVE_TABLE_WIDGET_ACTION_*`.
+  auto action_opt = reader.find_table(nve::host::Key64{NVE_TABLE_WIDGET_ACTION_KEY});
+  if (!action_opt.has_value() || action_opt->row_count() != 1u || action_opt->words() != 8u) {
     return 30;
   }
-  if (payload.ptr == nullptr || payload.len != 12u) {
+  auto action_row = action_opt->row_of(action_node_id);
+  if (!action_row.has_value()) {
     return 31;
+  }
+  auto act_id = action_opt->u64(*action_row, NVE_TABLE_WIDGET_ACTION_ACTION_ID);
+  auto act_hash = action_opt->u64(*action_row, NVE_TABLE_WIDGET_ACTION_ACTION_SCHEMA_HASH);
+  auto act_flags = action_opt->u32(*action_row, NVE_TABLE_WIDGET_ACTION_ACTION_FLAGS);
+  auto act_codec = action_opt->enum_value(*action_row, NVE_TABLE_WIDGET_ACTION_CODEC);
+  auto act_route = action_opt->str(*action_row, NVE_TABLE_WIDGET_ACTION_ROUTE);
+  auto act_payload_res = action_opt->resource(*action_row, NVE_TABLE_WIDGET_ACTION_PAYLOAD);
+
+  if (!act_id.has_value() || *act_id != 0x1122334455667788ULL) {
+    return 32;
+  }
+  if (!act_hash.has_value() || *act_hash != 0x8877665544332211ULL) {
+    return 33;
+  }
+  if (!act_flags.has_value() || *act_flags != 3u) {
+    return 34;
+  }
+  if (!act_codec.has_value() || *act_codec != NVE_WIDGET_ACTION_CODEC_NVE_CODEC) {
+    return 35;
+  }
+  if (!act_route.has_value()) {
+    return 36;
+  }
+  auto route_sv = reader.text(act_route->offset, act_route->len);
+  if (!route_sv.has_value() || *route_sv != std::string_view("/items/42")) {
+    return 37;
+  }
+  if (!act_payload_res.has_value() || *act_payload_res == 0u) {
+    return 38;
+  }
+
+  // Fetch payload using the resource ID read directly from `NVE_TABLE_WIDGET_ACTION_PAYLOAD`.
+  uint64_t kind = 0u;
+  NveBufferSlice payload{nullptr, 0u};
+  int32_t rc = res_fn(batch, *act_payload_res, &kind, &payload);
+  if (rc != 0) {
+    return 40 + static_cast<int>(rc);
+  }
+  if (kind != NVE_TABLE_WIDGET_ACTION_PAYLOAD_RESOURCE_KIND) {
+    return 50;
+  }
+  if (payload.ptr == nullptr || payload.len != 12u) {
+    return 51;
   }
   uint32_t byte_len = 0u;
   std::memcpy(&byte_len, payload.ptr, sizeof(uint32_t));
   if (byte_len != 5u) {
-    return 32;
+    return 52;
   }
   const uint8_t expected[5] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE};
   if (std::memcmp(payload.ptr + 4u, expected, 5u) != 0) {
-    return 33;
+    return 53;
   }
-  // Trailing 3 padding bytes in the last 32-bit word must be strictly 0.
   if (payload.ptr[9] != 0u || payload.ptr[10] != 0u || payload.ptr[11] != 0u) {
-    return 34;
+    return 54;
   }
   return 0;
 }
@@ -270,7 +345,6 @@ extern "C" int verify_widget_scene_cpp(
         String::from_utf8_lossy(&cxx_out.stderr)
     );
 
-    // 3. Produce a live `NveSceneView` from `NveWidgetBatch` and pass it into C++ `SceneReader::open()`.
     let producer = CxxTestProducer;
     let mut batch = NveWidgetBatch::begin_with(&producer, "cxx", WidgetFamily::SystemMedium, &[])
         .expect("begin_with");
@@ -278,19 +352,10 @@ extern "C" int verify_widget_scene_cpp(
         .render_entry_view(1_700_000_000, &[])
         .expect("render_entry_view");
 
-    let expected_res_id = {
-        let s = CxxTestSession::new();
-        s.store
-            .try_row::<WidgetAction>(s.action_node)
-            .expect("action row")
-            .payload()
-            .raw()
-    };
-
     let c_path = CString::new(dylib_path.to_str().unwrap()).unwrap();
     let c_sym = CString::new("verify_widget_scene_cpp").unwrap();
 
-    // SAFETY: `dylib_path` was just compiled with `extern "C" verify_widget_scene_cpp` matching `VerifyFn`.
+    // SAFETY: `dylib_path` was compiled with `extern "C" verify_widget_scene_cpp` matching `VerifyFn`.
     let rc = unsafe {
         let handle = dlopen(c_path.as_ptr(), RTLD_NOW);
         assert!(!handle.is_null(), "dlopen failed");
@@ -300,8 +365,7 @@ extern "C" int verify_widget_scene_cpp(
         let code = verify(
             view_ptr,
             &*batch as *const NveWidgetBatch,
-            expected_res_id,
-            WidgetActionPayload::KIND.0,
+            NodeId::ROOT.node_index().raw(),
             nve_widget_batch_resource_payload,
         );
         let _ = dlclose(handle);
@@ -312,6 +376,5 @@ extern "C" int verify_widget_scene_cpp(
         "C++ nve::host::SceneReader::open() verification failed with code {rc}"
     );
 
-    let _ = WIDGET_STYLE_ACCENTABLE;
     let _ = fs::remove_dir_all(&tmp_dir);
 }

@@ -1,73 +1,115 @@
-//! Code generation for `#[widget_action]` and `#[widget_rpc]`.
+//! Spanned, hygienic `quote!` code generation for `#[widget_action]` and `#[widget_rpc]`.
 
-use std::fmt::Write as _;
-
-use proc_macro2::{Span, TokenStream};
+use proc_macro2::TokenStream;
+use quote::{format_ident, quote};
+use syn::{Attribute, Ident};
 
 use crate::parse::{
-    build_args_signature, compute_action_schema_hash, parse_fn, quote_tokens, ActionAttrs,
-    ParsedParam, RpcAttrs,
+    build_args_signature, compute_action_schema_hash, parse_fn, ActionAttrs, ParsedFn, ParsedParam,
+    RpcAttrs,
 };
 
-fn render_params_list(params: &[ParsedParam], include_toggle: bool) -> String {
-    params
+fn is_fn_only_attr(attr: &Attribute) -> bool {
+    let path = attr.path();
+    path.is_ident("inline")
+        || path.is_ident("must_use")
+        || path.is_ident("cold")
+        || path.is_ident("track_caller")
+        || path.is_ident("no_mangle")
+        || path.is_ident("export_name")
+        || path.is_ident("link_name")
+}
+
+fn split_attrs(attrs: &[Attribute]) -> (Vec<&Attribute>, Vec<&Attribute>, bool) {
+    let mod_attrs: Vec<&Attribute> = attrs.iter().filter(|a| !is_fn_only_attr(a)).collect();
+    let fn_attrs: Vec<&Attribute> = attrs.iter().collect();
+    let has_inline = attrs.iter().any(|a| a.path().is_ident("inline"));
+    (mod_attrs, fn_attrs, has_inline)
+}
+
+fn synthetic_arg_ident(index: usize, param: &ParsedParam) -> Ident {
+    format_ident!("__nve_arg_{index}", span = param.pat_ident.ident.span())
+}
+
+fn build_shared_bodies(
+    parsed: &ParsedFn,
+) -> (
+    Vec<TokenStream>,
+    Vec<TokenStream>,
+    Vec<TokenStream>,
+    Vec<Ident>,
+    TokenStream,
+    TokenStream,
+) {
+    let all_invoke_params: Vec<TokenStream> = parsed
+        .params
         .iter()
-        .filter(|p| include_toggle || !p.is_toggle)
-        .map(|p| format!("{}: {}", p.ident, p.ty_tokens))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
+        .map(|p| {
+            let pat = &p.pat_ident;
+            let ty = &p.ty;
+            quote! { #pat: #ty }
+        })
+        .collect();
 
-fn render_call_args(params: &[ParsedParam], include_toggle: bool) -> String {
-    params
-        .iter()
-        .filter(|p| include_toggle || !p.is_toggle)
-        .map(|p| p.ident.as_str())
-        .collect::<Vec<_>>()
-        .join(", ")
-}
+    let mut wrapper_params = Vec::new();
+    let mut wrapper_call_idents = Vec::new();
+    let mut encode_params = Vec::new();
+    let mut encode_stmts = Vec::new();
+    let mut decode_stmts = Vec::new();
+    let mut all_decode_idents = Vec::new();
 
-fn render_encode_body(params: &[ParsedParam]) -> String {
-    let mut out = String::from("let mut __w = ::nve_widgets::codec::ByteWriter::new();\n");
-    for p in params.iter().filter(|p| !p.is_toggle) {
-        let _ = writeln!(
-            out,
-            "::nve_widgets::codec::NveEncode::encode(&{}, &mut __w)?;",
-            p.ident
-        );
-    }
-    out.push_str("::core::result::Result::Ok(__w.into_bytes())");
-    out
-}
+    for (idx, p) in parsed.params.iter().enumerate() {
+        let syn_ident = synthetic_arg_ident(idx, p);
+        let ty = &p.ty;
+        all_decode_idents.push(syn_ident.clone());
 
-fn render_decode_body(params: &[ParsedParam]) -> String {
-    let mut out = String::from("let mut __r = ::nve_widgets::codec::ByteReader::new(payload);\n");
-    for p in params {
         if p.is_toggle {
-            let _ = writeln!(
-                out,
-                "let {}: bool = toggle_value.ok_or(::nve_widgets::DispatchError::MissingToggleValue)?;",
-                p.ident
-            );
+            decode_stmts.push(quote! {
+                let #syn_ident: bool = __nve_toggle_value
+                    .ok_or(::nve_widgets::DispatchError::MissingToggleValue)?;
+            });
         } else {
-            let _ = writeln!(
-                out,
-                "let {}: {} = <{} as ::nve_widgets::codec::NveDecode>::decode(&mut __r)\
-                 .map_err(|e| ::nve_widgets::DispatchError::Codec(e.to_string()))?;",
-                p.ident, p.ty_tokens, p.ty_tokens
-            );
+            let clean_ident = &p.pat_ident.ident;
+            wrapper_params.push(quote! { #clean_ident: #ty });
+            wrapper_call_idents.push(clean_ident.clone());
+            encode_params.push(quote! { #syn_ident: #ty });
+            encode_stmts.push(quote! {
+                ::nve_widgets::codec::NveEncode::encode(&#syn_ident, &mut __nve_writer)?;
+            });
+            decode_stmts.push(quote! {
+                let #syn_ident: #ty = <#ty as ::nve_widgets::codec::NveDecode>::decode(&mut __nve_reader)
+                    .map_err(|__nve_err| ::nve_widgets::DispatchError::Codec(
+                        ::std::string::ToString::to_string(&__nve_err),
+                    ))?;
+            });
         }
     }
-    out.push_str(
-        "if __r.remaining() != 0 {\n\
-            return ::core::result::Result::Err(::nve_widgets::DispatchError::Codec(\
-                ::std::string::String::from(\"trailing bytes in widget action payload\")\
-            ));\n\
-         }\n",
-    );
-    let call_args = render_call_args(params, true);
-    let _ = writeln!(out, "::core::result::Result::Ok(invoke({call_args}))");
-    out
+
+    let encode_body = quote! {
+        let mut __nve_writer = ::nve_widgets::codec::ByteWriter::new();
+        #(#encode_stmts)*
+        ::core::result::Result::Ok(__nve_writer.into_bytes())
+    };
+
+    let decode_body = quote! {
+        let mut __nve_reader = ::nve_widgets::codec::ByteReader::new(__nve_payload);
+        #(#decode_stmts)*
+        if __nve_reader.remaining() != 0 {
+            return ::core::result::Result::Err(::nve_widgets::DispatchError::Codec(
+                ::std::string::String::from("trailing bytes in widget action payload"),
+            ));
+        }
+        ::core::result::Result::Ok(self::invoke(#(#all_decode_idents),*))
+    };
+
+    (
+        all_invoke_params,
+        wrapper_params,
+        encode_params,
+        wrapper_call_idents,
+        encode_body,
+        decode_body,
+    )
 }
 
 pub(crate) fn expand_widget_action(
@@ -82,110 +124,115 @@ pub(crate) fn expand_widget_action(
     let args_sig = build_args_signature(&parsed.params, &parsed.canonical_ret);
     let schema_hash = compute_action_schema_hash(&attrs.name, &args_sig);
 
-    let mut flags_expr = String::from("0u8");
-    if has_toggle {
-        flags_expr.push_str(" | ::nve_widgets::WIDGET_ACTION_TAKES_TOGGLE_BOOL");
-    }
-    if attrs.opens_app {
-        flags_expr.push_str(" | ::nve_widgets::WIDGET_ACTION_OPENS_APP");
-    }
-
-    let call_ret_ty = if has_toggle {
-        format!("::nve_widgets::WidgetToggleActionCall<{}>", parsed.ret_ty)
+    let toggle_flag = if has_toggle {
+        quote! { ::nve_widgets::WIDGET_ACTION_TAKES_TOGGLE_BOOL }
     } else {
-        format!("::nve_widgets::WidgetActionCall<{}>", parsed.ret_ty)
+        quote! { 0u8 }
     };
-    let call_ctor = if has_toggle {
-        "::nve_widgets::WidgetToggleActionCall::new"
+    let opens_app_flag = if attrs.opens_app {
+        quote! { ::nve_widgets::WIDGET_ACTION_OPENS_APP }
     } else {
-        "::nve_widgets::WidgetActionCall::new"
+        quote! { 0u8 }
+    };
+    let flags_expr = quote! { (#toggle_flag) | (#opens_app_flag) };
+
+    let ret_ty = &parsed.ret_ty;
+    let (call_ret_ty, call_ctor) = if has_toggle {
+        (
+            quote! { ::nve_widgets::WidgetToggleActionCall<#ret_ty> },
+            quote! { ::nve_widgets::WidgetToggleActionCall::new },
+        )
+    } else {
+        (
+            quote! { ::nve_widgets::WidgetActionCall<#ret_ty> },
+            quote! { ::nve_widgets::WidgetActionCall::new },
+        )
     };
 
-    let docs = parsed.docs.join("\n");
-    let static_params = render_params_list(&parsed.params, false);
-    let all_params = render_params_list(&parsed.params, true);
-    let static_call_args = render_call_args(&parsed.params, false);
-    let encode_body = render_encode_body(&parsed.params);
-    let decode_body = render_decode_body(&parsed.params);
+    let (mod_attrs, fn_attrs, has_inline) = split_attrs(&parsed.attrs);
+    let inline_attr = (!has_inline).then(|| quote! { #[inline] });
+    let (
+        all_invoke_params,
+        wrapper_params,
+        encode_params,
+        wrapper_call_idents,
+        encode_body,
+        decode_body,
+    ) = build_shared_bodies(&parsed);
 
-    let code = format!(
-        r#"
-{docs}
-#[allow(non_snake_case)]
-{vis} mod {ident} {{
-    #[allow(unused_imports)]
-    use super::*;
+    let vis = &parsed.vis;
+    let ident = &parsed.ident;
+    let body = &parsed.body;
+    let name_lit = &attrs.name;
+    let reload_lit = &attrs.reload;
+    let route_lit = &attrs.route;
 
-    pub const NAME: &str = {name:?};
-    pub const RELOAD_KIND: &str = {reload:?};
-    pub const ACTION_ID: u64 = {action_id}u64;
-    pub const SCHEMA_HASH: u64 = {schema_hash}u64;
-    pub const FLAGS: u8 = {flags_expr};
-    pub const CODEC: u8 = ::nve_widgets::WIDGET_ACTION_CODEC_NVE_CODEC;
-    pub const ROUTE: &str = {route:?};
+    Ok(quote! {
+        #(#mod_attrs)*
+        #[allow(non_snake_case)]
+        #vis mod #ident {
+            #[allow(unused_imports)]
+            use super::*;
 
-    pub const SPEC: ::nve_widgets::WidgetActionSpec = ::nve_widgets::WidgetActionSpec {{
-        name: NAME,
-        action_id: ACTION_ID,
-        schema_hash: SCHEMA_HASH,
-        reload_kind: RELOAD_KIND,
-        flags: FLAGS,
-        codec: CODEC,
-        route: ROUTE,
-    }};
+            pub const NAME: &str = #name_lit;
+            pub const RELOAD_KIND: &str = #reload_lit;
+            pub const ACTION_ID: u64 = #action_id;
+            pub const SCHEMA_HASH: u64 = #schema_hash;
+            pub const FLAGS: u8 = #flags_expr;
+            pub const CODEC: ::nve_widgets::WidgetActionCodec =
+                ::nve_widgets::WidgetActionCodec::NveCodec;
+            pub const ROUTE: &str = #route_lit;
 
-    #[inline]
-    pub fn invoke({all_params}) -> {ret_ty} {body}
+            pub const SPEC: ::nve_widgets::WidgetActionSpec = ::nve_widgets::WidgetActionSpec {
+                name: NAME,
+                action_id: ACTION_ID,
+                schema_hash: SCHEMA_HASH,
+                reload_kind: RELOAD_KIND,
+                flags: FLAGS,
+                codec: CODEC,
+                route: ROUTE,
+            };
 
-    #[inline]
-    pub fn encode_args({static_params}) -> ::core::result::Result<::std::vec::Vec<u8>, ::nve_widgets::codec::CodecError> {{
-        {encode_body}
-    }}
+            #[inline]
+            pub fn invoke(#(#all_invoke_params),*) -> #ret_ty #body
 
-    #[inline]
-    pub fn decode_and_invoke(
-        payload: &[u8],
-        toggle_value: ::core::option::Option<bool>,
-    ) -> ::core::result::Result<{ret_ty}, ::nve_widgets::DispatchError> {{
-        {decode_body}
-    }}
+            #[inline]
+            #[allow(unused_mut)]
+            pub fn encode_args(
+                #(#encode_params),*
+            ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nve_widgets::codec::CodecError> {
+                #encode_body
+            }
 
-    #[inline]
-    pub const fn descriptor() -> ::nve_widgets::WidgetActionDescriptor<{ret_ty}> {{
-        ::nve_widgets::WidgetActionDescriptor::new(SPEC, decode_and_invoke)
-    }}
-}}
+            #[inline]
+            #[allow(unused_mut, unused_variables)]
+            pub fn decode_and_invoke(
+                __nve_payload: &[u8],
+                __nve_toggle_value: ::core::option::Option<bool>,
+            ) -> ::core::result::Result<#ret_ty, ::nve_widgets::DispatchError> {
+                #decode_body
+            }
 
-{docs}
-#[inline]
-{vis} fn {ident}({static_params}) -> {call_ret_ty} {{
-    let __payload = {ident}::encode_args({static_call_args})
-        .expect("widget action arguments failed to encode");
-    {call_ctor}({ident}::SPEC, __payload, {ident}::decode_and_invoke)
-}}
-"#,
-        docs = docs,
-        vis = parsed.vis,
-        ident = parsed.ident,
-        name = attrs.name,
-        reload = attrs.reload,
-        action_id = action_id,
-        schema_hash = schema_hash,
-        flags_expr = flags_expr,
-        route = attrs.route,
-        all_params = all_params,
-        static_params = static_params,
-        static_call_args = static_call_args,
-        ret_ty = parsed.ret_ty,
-        body = parsed.body,
-        encode_body = encode_body,
-        decode_body = decode_body,
-        call_ret_ty = call_ret_ty,
-        call_ctor = call_ctor,
-    );
+            #[inline]
+            pub const fn descriptor() -> ::nve_widgets::WidgetActionDescriptor<#ret_ty> {
+                ::nve_widgets::WidgetActionDescriptor::new(SPEC, self::decode_and_invoke)
+            }
+        }
 
-    code.parse::<TokenStream>()
-        .map_err(|e| syn::Error::new(Span::call_site(), format!("macro expansion failed: {e}")))
+        #(#fn_attrs)*
+        #inline_attr
+        #vis fn #ident(#(#wrapper_params),*) -> #call_ret_ty {
+            #[allow(deprecated)]
+            {
+                #call_ctor(
+                    self::#ident::SPEC,
+                    self::#ident::encode_args(#(#wrapper_call_idents),*)
+                        .expect("widget action arguments failed to encode"),
+                    self::#ident::decode_and_invoke,
+                )
+            }
+        }
+    })
 }
 
 pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Result<TokenStream> {
@@ -193,161 +240,158 @@ pub(crate) fn expand_widget_rpc(attr: TokenStream, item: TokenStream) -> syn::Re
     let parsed = parse_fn(item, "#[widget_rpc]")?;
 
     let has_toggle = parsed.params.iter().any(|p| p.is_toggle);
-    let proc_ty = quote_tokens(&attrs.procedure);
+    let proc_ty = &attrs.procedure;
     let args_sig = build_args_signature(&parsed.params, &parsed.canonical_ret);
 
     let flags_expr = if has_toggle {
-        "::nve_widgets::WIDGET_ACTION_TAKES_TOGGLE_BOOL"
+        quote! { ::nve_widgets::WIDGET_ACTION_TAKES_TOGGLE_BOOL }
     } else {
-        "0u8"
+        quote! { 0u8 }
     };
 
-    let call_ret_ty = if has_toggle {
-        format!("::nve_widgets::WidgetToggleRpcCall<{}>", parsed.ret_ty)
+    let ret_ty = &parsed.ret_ty;
+    let (call_ret_ty, call_ctor) = if has_toggle {
+        (
+            quote! { ::nve_widgets::WidgetToggleRpcCall<#ret_ty> },
+            quote! { ::nve_widgets::WidgetToggleRpcCall::new },
+        )
     } else {
-        format!("::nve_widgets::WidgetRpcCall<{}>", parsed.ret_ty)
-    };
-    let call_ctor = if has_toggle {
-        "::nve_widgets::WidgetToggleRpcCall::new"
-    } else {
-        "::nve_widgets::WidgetRpcCall::new"
+        (
+            quote! { ::nve_widgets::WidgetRpcCall<#ret_ty> },
+            quote! { ::nve_widgets::WidgetRpcCall::new },
+        )
     };
 
-    let docs = parsed.docs.join("\n");
-    let static_params = render_params_list(&parsed.params, false);
-    let all_params = render_params_list(&parsed.params, true);
-    let static_call_args = render_call_args(&parsed.params, false);
-    let encode_body = render_encode_body(&parsed.params);
-    let decode_body = render_decode_body(&parsed.params);
+    let (mod_attrs, fn_attrs, has_inline) = split_attrs(&parsed.attrs);
+    let inline_attr = (!has_inline).then(|| quote! { #[inline] });
+    let (
+        all_invoke_params,
+        wrapper_params,
+        encode_params,
+        wrapper_call_idents,
+        encode_body,
+        decode_body,
+    ) = build_shared_bodies(&parsed);
 
-    let code = format!(
-        r#"
-{docs}
-#[allow(non_snake_case)]
-{vis} mod {ident} {{
-    #[allow(unused_imports)]
-    use super::*;
+    let vis = &parsed.vis;
+    let ident = &parsed.ident;
+    let body = &parsed.body;
+    let reload_lit = &attrs.reload;
+    let prefix_lit = &attrs.prefix;
 
-    pub const NAME: &str = <{proc_ty} as ::nve_widgets::rpc::Procedure>::NAME;
-    pub const RELOAD_KIND: &str = {reload:?};
-    pub const HTTP_PREFIX: &str = {prefix:?};
-    pub const ACTION_ID: u64 = ::nve_widgets::action_id(NAME);
-    pub const SCHEMA_HASH: u64 = ::nve_widgets::rpc_schema_hash(NAME, {args_sig:?});
-    pub const FLAGS: u8 = {flags_expr};
-    pub const CODEC: u8 = ::nve_widgets::WIDGET_ACTION_CODEC_RPC_CBOR;
-    pub const ROUTE: &str = NAME;
+    Ok(quote! {
+        #(#mod_attrs)*
+        #[allow(non_snake_case)]
+        #vis mod #ident {
+            #[allow(unused_imports)]
+            use super::*;
 
-    pub const SPEC: ::nve_widgets::WidgetActionSpec = ::nve_widgets::WidgetActionSpec {{
-        name: NAME,
-        action_id: ACTION_ID,
-        schema_hash: SCHEMA_HASH,
-        reload_kind: RELOAD_KIND,
-        flags: FLAGS,
-        codec: CODEC,
-        route: ROUTE,
-    }};
+            // Compile-time check: return type's `IntoRpcIntent::Proc` MUST match `procedure = ...`.
+            const _: () = {
+                const fn __nve_assert_rpc_intent<__NveI>()
+                where
+                    __NveI: ::nve_widgets::IntoRpcIntent<Proc = #proc_ty>,
+                {
+                }
+                __nve_assert_rpc_intent::<#ret_ty>();
+            };
 
-    #[inline]
-    pub fn invoke({all_params}) -> {ret_ty} {body}
+            pub const NAME: &str = <#proc_ty as ::nve_widgets::rpc::Procedure>::NAME;
+            pub const RELOAD_KIND: &str = #reload_lit;
+            pub const HTTP_PREFIX: &str = #prefix_lit;
+            pub const ACTION_ID: u64 = ::nve_widgets::action_id(NAME);
+            pub const SCHEMA_HASH: u64 = ::nve_widgets::rpc_schema_hash(NAME, #args_sig);
+            pub const FLAGS: u8 = #flags_expr;
+            /// Scene payload carries `NveCodec`-encoded constructor arguments; `WidgetActionRouter`
+            /// decodes them and encodes `<Proc as Procedure>::Args` as CBOR for `PerformHttp::body`.
+            pub const CODEC: ::nve_widgets::WidgetActionCodec =
+                ::nve_widgets::WidgetActionCodec::NveCodec;
+            pub const ROUTE: &str = NAME;
 
-    #[inline]
-    pub fn encode_args({static_params}) -> ::core::result::Result<::std::vec::Vec<u8>, ::nve_widgets::codec::CodecError> {{
-        {encode_body}
-    }}
+            pub const SPEC: ::nve_widgets::WidgetActionSpec = ::nve_widgets::WidgetActionSpec {
+                name: NAME,
+                action_id: ACTION_ID,
+                schema_hash: SCHEMA_HASH,
+                reload_kind: RELOAD_KIND,
+                flags: FLAGS,
+                codec: CODEC,
+                route: ROUTE,
+            };
 
-    #[inline]
-    pub fn decode_and_invoke(
-        payload: &[u8],
-        toggle_value: ::core::option::Option<bool>,
-    ) -> ::core::result::Result<{ret_ty}, ::nve_widgets::DispatchError> {{
-        {decode_body}
-    }}
+            #[inline]
+            pub fn invoke(#(#all_invoke_params),*) -> #ret_ty #body
 
-    #[inline]
-    pub const fn descriptor() -> ::nve_widgets::WidgetRpcDescriptor<{ret_ty}> {{
-        ::nve_widgets::WidgetRpcDescriptor::new(SPEC, HTTP_PREFIX, decode_and_invoke)
-    }}
-}}
+            #[inline]
+            #[allow(unused_mut)]
+            pub fn encode_args(
+                #(#encode_params),*
+            ) -> ::core::result::Result<::std::vec::Vec<u8>, ::nve_widgets::codec::CodecError> {
+                #encode_body
+            }
 
-{docs}
-#[inline]
-{vis} fn {ident}({static_params}) -> {call_ret_ty} {{
-    let __payload = {ident}::encode_args({static_call_args})
-        .expect("widget rpc arguments failed to encode");
-    {call_ctor}({ident}::SPEC, {ident}::HTTP_PREFIX, __payload, {ident}::decode_and_invoke)
-}}
-"#,
-        docs = docs,
-        vis = parsed.vis,
-        ident = parsed.ident,
-        proc_ty = proc_ty,
-        reload = attrs.reload,
-        prefix = attrs.prefix,
-        args_sig = args_sig,
-        flags_expr = flags_expr,
-        all_params = all_params,
-        static_params = static_params,
-        static_call_args = static_call_args,
-        ret_ty = parsed.ret_ty,
-        body = parsed.body,
-        encode_body = encode_body,
-        decode_body = decode_body,
-        call_ret_ty = call_ret_ty,
-        call_ctor = call_ctor,
-    );
+            #[inline]
+            #[allow(unused_mut, unused_variables)]
+            pub fn decode_and_invoke(
+                __nve_payload: &[u8],
+                __nve_toggle_value: ::core::option::Option<bool>,
+            ) -> ::core::result::Result<#ret_ty, ::nve_widgets::DispatchError> {
+                #decode_body
+            }
 
-    code.parse::<TokenStream>()
-        .map_err(|e| syn::Error::new(Span::call_site(), format!("macro expansion failed: {e}")))
+            #[inline]
+            pub const fn descriptor() -> ::nve_widgets::WidgetRpcDescriptor<#ret_ty> {
+                ::nve_widgets::WidgetRpcDescriptor::new(SPEC, HTTP_PREFIX, self::decode_and_invoke)
+            }
+        }
+
+        #(#fn_attrs)*
+        #inline_attr
+        #vis fn #ident(#(#wrapper_params),*) -> #call_ret_ty {
+            #[allow(deprecated)]
+            {
+                #call_ctor(
+                    self::#ident::SPEC,
+                    self::#ident::HTTP_PREFIX,
+                    self::#ident::encode_args(#(#wrapper_call_idents),*)
+                        .expect("widget rpc arguments failed to encode"),
+                    self::#ident::decode_and_invoke,
+                )
+            }
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::parse::{build_args_signature, compute_action_schema_hash, ParsedParam};
+    use quote::quote;
+
+    use crate::expand::{expand_widget_action, expand_widget_rpc};
+    use crate::parse::{
+        build_args_signature, compute_action_schema_hash, ActionAttrs, ParsedParam, RpcAttrs,
+    };
+
+    fn make_param(name: &str, ty_src: &str, is_toggle: bool) -> ParsedParam {
+        let pat_ident = syn::PatIdent {
+            attrs: Vec::new(),
+            by_ref: None,
+            mutability: None,
+            ident: syn::Ident::new(name, proc_macro2::Span::call_site()),
+            subpat: None,
+        };
+        let ty: syn::Type = syn::parse_str(ty_src).expect("type");
+        ParsedParam {
+            pat_ident,
+            ty,
+            canonical_ty: ty_src.replace(' ', ""),
+            is_toggle,
+        }
+    }
 
     #[test]
     fn schema_hash_changes_on_arg_type_or_order() {
-        let p1 = vec![
-            ParsedParam {
-                ident: "a".into(),
-                ty_tokens: "u64".into(),
-                canonical_ty: "u64".into(),
-                is_toggle: false,
-            },
-            ParsedParam {
-                ident: "b".into(),
-                ty_tokens: "String".into(),
-                canonical_ty: "String".into(),
-                is_toggle: false,
-            },
-        ];
-        let p_swapped = vec![
-            ParsedParam {
-                ident: "a".into(),
-                ty_tokens: "String".into(),
-                canonical_ty: "String".into(),
-                is_toggle: false,
-            },
-            ParsedParam {
-                ident: "b".into(),
-                ty_tokens: "u64".into(),
-                canonical_ty: "u64".into(),
-                is_toggle: false,
-            },
-        ];
-        let p_changed = vec![
-            ParsedParam {
-                ident: "a".into(),
-                ty_tokens: "u32".into(),
-                canonical_ty: "u32".into(),
-                is_toggle: false,
-            },
-            ParsedParam {
-                ident: "b".into(),
-                ty_tokens: "String".into(),
-                canonical_ty: "String".into(),
-                is_toggle: false,
-            },
-        ];
+        let p1 = vec![make_param("a", "u64", false), make_param("b", "String", false)];
+        let p_swapped = vec![make_param("a", "String", false), make_param("b", "u64", false)];
+        let p_changed = vec![make_param("a", "u32", false), make_param("b", "String", false)];
         let h1 = compute_action_schema_hash("todos.v1.edit", &build_args_signature(&p1, "TodoOp"));
         let h2 = compute_action_schema_hash(
             "todos.v1.edit",
@@ -360,5 +404,52 @@ mod tests {
         assert_ne!(h1, h2);
         assert_ne!(h1, h3);
         assert_ne!(h2, h3);
+    }
+
+    #[test]
+    fn validates_duplicate_keys_commas_opens_app_route_and_toggle_meta() {
+        assert!(syn::parse2::<ActionAttrs>(quote! {
+            name = "a", name = "b", reload = "w"
+        })
+        .is_err());
+        assert!(syn::parse2::<ActionAttrs>(quote! {
+            name = "a", reload = "w", opens_app = true
+        })
+        .is_err());
+        assert!(syn::parse2::<ActionAttrs>(quote! {
+            name = "a", reload = "w", opens_app = true, route = "   "
+        })
+        .is_err());
+        assert!(syn::parse2::<ActionAttrs>(quote! {
+            name = "a", reload = "w", opens_app = true, route = "/home"
+        })
+        .is_ok());
+
+        // RpcAttrs requires commas and rejects duplicate keys.
+        assert!(syn::parse2::<RpcAttrs>(quote! {
+            procedure = MyProc reload = "w"
+        })
+        .is_err());
+        assert!(syn::parse2::<RpcAttrs>(quote! {
+            procedure = MyProc, procedure = OtherProc, reload = "w"
+        })
+        .is_err());
+        assert!(syn::parse2::<RpcAttrs>(quote! {
+            procedure = MyProc, reload = "w", prefix = "/api",
+        })
+        .is_ok());
+
+        // `#[toggle_value]` rejects non-path forms like `#[toggle_value = 1]` or `#[toggle_value(x)]`.
+        let bad_toggle_nv = expand_widget_action(
+            quote! { name = "a", reload = "w" },
+            quote! { fn f(#[toggle_value = 1] on: bool) -> MyOp { MyOp } },
+        );
+        assert!(bad_toggle_nv.is_err());
+
+        let bad_toggle_list = expand_widget_rpc(
+            quote! { procedure = MyProc, reload = "w" },
+            quote! { fn f(#[toggle_value(foo)] on: bool) -> RpcWidgetIntent<MyProc, MyOp> { RpcWidgetIntent::new(()) } },
+        );
+        assert!(bad_toggle_list.is_err());
     }
 }

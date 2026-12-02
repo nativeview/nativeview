@@ -46,31 +46,32 @@ impl WidgetOutboxStore {
         now_ns: u64,
     ) -> Result<(WidgetStateSnapshot<D>, Vec<String>), OutboxError> {
         let ops = self.scan_outbox()?;
+        if ops.is_empty() {
+            return Ok((canonical.clone(), Vec::new()));
+        }
         let (committed, rolled_back, _) =
             collect_outbox_control_sets(&ops, canonical.high_water_hlc);
 
-        let mut next = WidgetStateSnapshot {
-            snapshot_version: canonical.snapshot_version,
-            high_water_hlc: canonical.high_water_hlc,
-            applied_op_ids: canonical.applied_op_ids.clone(),
-            domain: decode_exact::<D>(
-                &canonical
-                    .domain
-                    .encode_to_vec()
-                    .map_err(|e| OutboxError::Codec(e.to_string()))?,
-            )?,
-        };
+        let mut next = canonical.clone();
         let mut applied_set: BTreeSet<OpId> = next.applied_op_ids.iter().copied().collect();
+        let mut unsettled_pending: BTreeSet<OpId> = BTreeSet::new();
         let mut drained_files = Vec::new();
         let mut changed = false;
 
+        let is_already_applied = |floor: Option<OpId>, applied: &BTreeSet<OpId>, id: OpId| {
+            floor.is_some_and(|f| id <= f) || applied.contains(&id)
+        };
+
+        // Pass 1: fold and settle `Apply` and `PendingApply` ops, recording any still-active
+        // unsettled `PendingApply` ops so Pass 2 drains both settled and orphaned control ops.
         for item in &ops {
             let id = item.envelope.id;
             match &item.envelope.kind {
                 OutboxOpKind::Apply { op_bytes } => {
-                    if !applied_set.contains(&id) {
-                        let op = decode_exact::<D::Op>(op_bytes)?;
-                        next.domain.apply(&op);
+                    if !is_already_applied(next.applied_floor_hlc, &applied_set, id) {
+                        if let Ok(op) = decode_exact::<D::Op>(op_bytes) {
+                            next.domain.apply(&op);
+                        }
                         next.record_applied(id);
                         applied_set.insert(id);
                         changed = true;
@@ -81,7 +82,9 @@ impl WidgetOutboxStore {
                     expires_at_ns,
                     op_bytes,
                 } => {
-                    if rolled_back.contains(&id)
+                    if is_already_applied(next.applied_floor_hlc, &applied_set, id) {
+                        drained_files.push(item.filename.clone());
+                    } else if rolled_back.contains(&id)
                         || (!committed.contains(&id) && now_ns > *expires_at_ns)
                     {
                         next.record_applied(id);
@@ -89,24 +92,34 @@ impl WidgetOutboxStore {
                         drained_files.push(item.filename.clone());
                         changed = true;
                     } else if committed.contains(&id) {
-                        if !applied_set.contains(&id) {
-                            let op = decode_exact::<D::Op>(op_bytes)?;
+                        if let Ok(op) = decode_exact::<D::Op>(op_bytes) {
                             next.domain.apply(&op);
-                            next.record_applied(id);
-                            applied_set.insert(id);
-                            changed = true;
                         }
+                        next.record_applied(id);
+                        applied_set.insert(id);
                         drained_files.push(item.filename.clone());
+                        changed = true;
+                    } else {
+                        unsettled_pending.insert(id);
                     }
                 }
-                OutboxOpKind::CommitPending { target_op_id }
-                | OutboxOpKind::RollbackOp { target_op_id } => {
-                    if id > next.high_water_hlc {
-                        next.high_water_hlc = id;
-                    }
-                    if applied_set.contains(target_op_id) {
-                        drained_files.push(item.filename.clone());
-                    }
+                OutboxOpKind::CommitPending { .. } | OutboxOpKind::RollbackOp { .. } => {}
+            }
+        }
+
+        // Pass 2: drain every `CommitPending`/`RollbackOp` whose target is NOT an unsettled,
+        // non-expired `PendingApply` still present in `ops` (covers settled pending ops,
+        // non-optimistic RPC completions, and targets already evicted from the 256-entry window).
+        for item in &ops {
+            if let OutboxOpKind::CommitPending { target_op_id }
+                | OutboxOpKind::RollbackOp { target_op_id } = &item.envelope.kind
+            {
+                let id = item.envelope.id;
+                if id > next.high_water_hlc {
+                    next.high_water_hlc = id;
+                }
+                if !unsettled_pending.contains(target_op_id) {
+                    drained_files.push(item.filename.clone());
                 }
             }
         }
@@ -120,6 +133,9 @@ impl WidgetOutboxStore {
     /// Step 4 of the crash-safe drain: unlinks ONLY the specific drained filenames AFTER
     /// `publish_snapshot` has synced & renamed `widget-state.nve`.
     pub fn unlink_drained_files(&self, filenames: &[String]) -> Result<(), OutboxError> {
+        if filenames.is_empty() {
+            return Ok(());
+        }
         let dir = self.outbox_dir();
         for name in filenames {
             let path = dir.join(name);
@@ -134,14 +150,28 @@ impl WidgetOutboxStore {
     }
 
     /// Executes the full 4-step crash-safe drain: scan -> apply -> publish -> unlink specific files.
+    ///
+    /// Short-circuits with zero snapshot rewrite or `fsync` when the outbox has nothing to drain
+    /// and nothing in the snapshot changed.
     pub fn drain_into_snapshot<D: WidgetDomain>(
         &self,
         canonical: &mut WidgetStateSnapshot<D>,
         now_ns: u64,
     ) -> Result<usize, OutboxError> {
         let (next, drained_files) = self.prepare_drain(canonical, now_ns)?;
-        self.publish_snapshot(&next)?;
-        self.unlink_drained_files(&drained_files)?;
+        let snapshot_changed = next.snapshot_version != canonical.snapshot_version
+            || next.high_water_hlc != canonical.high_water_hlc
+            || next.applied_floor_hlc != canonical.applied_floor_hlc
+            || next.applied_op_ids != canonical.applied_op_ids;
+        if !snapshot_changed && drained_files.is_empty() {
+            return Ok(0);
+        }
+        if snapshot_changed || !self.state_path().exists() {
+            self.publish_snapshot(&next)?;
+        }
+        if !drained_files.is_empty() {
+            self.unlink_drained_files(&drained_files)?;
+        }
         *canonical = next;
         Ok(drained_files.len())
     }
@@ -152,9 +182,8 @@ pub(crate) fn ensure_dir_protected(dir: &Path) -> Result<(), OutboxError> {
     #[cfg(target_os = "ios")]
     {
         use std::os::fd::AsRawFd as _;
-        if let Ok(d) = File::open(dir) {
-            set_ios_protection_class_c(d.as_raw_fd())?;
-        }
+        let d = File::open(dir)?;
+        set_ios_protection_class_c(d.as_raw_fd())?;
     }
     Ok(())
 }
@@ -225,10 +254,17 @@ pub(crate) fn write_file_atomic_protected(path: &Path, bytes: &[u8]) -> Result<(
 fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     {
-        if let Ok(d) = File::open(dir) {
-            let _ = d.sync_all();
+        // Universal POSIX errno codes for filesystems that disallow directory `fsync`.
+        const EPERM: i32 = 1;
+        const EBADF: i32 = 9;
+        const EINVAL: i32 = 22;
+
+        let d = File::open(dir)?;
+        match d.sync_all() {
+            Ok(()) => Ok(()),
+            Err(e) if matches!(e.raw_os_error(), Some(EPERM | EBADF | EINVAL)) => Ok(()),
+            Err(e) => Err(e),
         }
-        Ok(())
     }
     #[cfg(not(unix))]
     {

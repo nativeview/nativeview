@@ -3,15 +3,16 @@
 
 use nve_codec::{NveDecode, NveEncode};
 use nve_rpc::Procedure;
+use nve_store::{NodeId, Transaction};
 
 use crate::router::DispatchError;
-use crate::tables::WidgetActionRow;
+use crate::tables::{WidgetActionCodec, WidgetActionRow};
 
 /// Pure domain state folded from `(widget-state.nve + outbox/*.nve-op)`.
 ///
 /// Implemented once by the application and shared verbatim between the main app and widget
 /// extensions.
-pub trait WidgetDomain: NveEncode + NveDecode + Default + 'static {
+pub trait WidgetDomain: Clone + NveEncode + NveDecode + Default + 'static {
     type Op: NveEncode + NveDecode + 'static;
 
     /// Applies one deterministic domain operation in-place.
@@ -96,7 +97,7 @@ pub struct WidgetActionSpec {
     pub schema_hash: u64,
     pub reload_kind: &'static str,
     pub flags: u8,
-    pub codec: u8,
+    pub codec: WidgetActionCodec,
     pub route: &'static str,
 }
 
@@ -147,6 +148,23 @@ impl<I> WidgetRpcDescriptor<I> {
 pub trait WidgetActionBinding {
     fn spec(&self) -> WidgetActionSpec;
     fn payload_bytes(&self) -> &[u8];
+
+    /// Writes this action binding directly onto `node` inside `tx`, avoiding the redundant
+    /// intermediate `route` and `payload` clones of `to_action_row()` + `WidgetActionRow::write`.
+    #[inline]
+    fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) -> bool {
+        let s = self.spec();
+        WidgetActionRow::write_parts(
+            tx,
+            node,
+            s.action_id,
+            s.schema_hash,
+            s.flags,
+            s.codec,
+            s.route,
+            self.payload_bytes(),
+        )
+    }
 
     /// Builds a [`WidgetActionRow`] ready to attach onto a `NodeStore` node.
     #[inline]

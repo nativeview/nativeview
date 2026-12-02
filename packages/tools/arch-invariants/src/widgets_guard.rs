@@ -1,14 +1,8 @@
 //! Architectural guards for `packages/modules/widgets/**`.
-//!
-//! Enforces:
-//! - `widgets-no-static-init-registry`: bans `inventory`, `linkme`, `ctor`, and
-//!   `#[used]` / `#[link_section(...)]` link-section registration anywhere inside
-//!   `packages/modules/widgets/**`.
-//! - `widgets-appex-lean-dag`: proves `nve-widgets` and `nve-widgets-dioxus` (default features)
-//!   have zero direct or transitive normal dependencies on `skia-safe`, `taffy`, `subsecond`,
-//!   `memmap2`, `libloading`, `tokio`, `hyper`, or `serde_json`, and that `gauge`, `progress`,
-//!   `date-text`, and `toggle` (plus their `-web` and `-skia` leaves) have zero dependency on
-//!   `nve-widgets`, `nve-widgets-dioxus`, or `nve-widgets-web`.
+//! Enforces `widgets-no-static-init-registry` (banning `inventory`/`linkme`/`ctor` and `#[used]` /
+//! `#[link_section]` / Rust 2024 `#[unsafe(link_section)]` / nested `#[cfg_attr]`) and
+//! `widgets-appex-lean-dag` (zero heavy normal deps in `.appex` targets, zero widget deps in
+//! primitive modules).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -16,15 +10,19 @@ use guppy::graph::cargo::{CargoOptions, CargoSet, InitialsPlatform};
 use guppy::graph::feature::StandardFeatures;
 use guppy::graph::{DependencyDirection, PackageGraph};
 use guppy::PackageId;
+use proc_macro2::{Delimiter, Group, TokenStream, TokenTree};
+use syn::ext::IdentExt as _;
+use syn::parse::{ParseStream, Parser as _};
 use syn::spanned::Spanned as _;
 use syn::visit::{self, Visit};
-use syn::{Attribute, Macro, UseTree};
+use syn::{Attribute, Ident, ItemExternCrate, ItemUse, Token, UseTree};
 
 use crate::dag::{platform_spec, rel_manifest, workspace_rel_dir};
 use crate::examples_dag::target_agnostic_chains;
 use crate::{RepoIndex, Violation};
 
 const BANNED_CRATES: &[&str] = &["inventory", "linkme", "ctor"];
+const DEP_TABLES: &[&str] = &["dependencies", "dev-dependencies", "build-dependencies"];
 
 /// Heavy crates forbidden from widget extension targets (`widgets-appex-lean-dag`, iOS 30 MB Jetsam).
 pub const APPEX_BANNED_NORMAL_DEPS: &[&str] = &[
@@ -104,27 +102,82 @@ pub fn check_widgets_no_static_init_registry(idx: &RepoIndex) -> Vec<Violation> 
 }
 
 fn check_manifest(rel: &str, src: &str, violations: &mut Vec<Violation>) {
-    for (idx, line) in src.lines().enumerate() {
-        let trimmed = line.split('#').next().unwrap_or("").trim();
-        for &banned in BANNED_CRATES {
-            let prefix_eq = format!("{banned} ");
-            let prefix_tight = format!("{banned}=");
-            if trimmed.starts_with(&prefix_eq)
-                || trimmed.starts_with(&prefix_tight)
-                || trimmed.contains(&format!("package = \"{banned}\""))
-            {
-                violations.push(Violation::new(
-                    rel,
-                    idx + 1,
-                    trimmed,
-                    format!(
-                        "forbidden static-init registry dependency `{banned}` in widgets crate \
-                         (use explicit WidgetActionRouter / WidgetRuntime::install)"
-                    ),
-                ));
+    let doc: toml::Value = match toml::from_str(src) {
+        Ok(v) => v,
+        Err(err) => {
+            violations.push(Violation::new(
+                rel,
+                1,
+                "<toml parse error>",
+                format!("failed to parse Cargo.toml under packages/modules/widgets/: {err}"),
+            ));
+            return;
+        }
+    };
+    let Some(root) = doc.as_table() else {
+        return;
+    };
+
+    for &section in DEP_TABLES {
+        if let Some(table) = root.get(section).and_then(toml::Value::as_table) {
+            check_dep_table(rel, src, section, table, violations);
+        }
+    }
+    if let Some(targets) = root.get("target").and_then(toml::Value::as_table) {
+        for (target_cfg, target_val) in targets {
+            let Some(target_tbl) = target_val.as_table() else {
+                continue;
+            };
+            for &section in DEP_TABLES {
+                if let Some(table) = target_tbl.get(section).and_then(toml::Value::as_table) {
+                    let label = format!("target.{target_cfg}.{section}");
+                    check_dep_table(rel, src, &label, table, violations);
+                }
             }
         }
     }
+}
+
+fn check_dep_table(
+    rel: &str,
+    src: &str,
+    section: &str,
+    table: &toml::map::Map<String, toml::Value>,
+    violations: &mut Vec<Violation>,
+) {
+    for (dep_key, dep_val) in table {
+        let renamed_pkg = dep_val
+            .as_table()
+            .and_then(|t| t.get("package"))
+            .and_then(toml::Value::as_str);
+        let matched = if BANNED_CRATES.contains(&dep_key.as_str()) {
+            Some(dep_key.as_str())
+        } else {
+            renamed_pkg.filter(|pkg| BANNED_CRATES.contains(pkg))
+        };
+        if let Some(banned) = matched {
+            let line = find_manifest_line(src, dep_key, banned);
+            violations.push(Violation::new(
+                rel,
+                line,
+                format!("[{section}] {dep_key}"),
+                format!(
+                    "forbidden static-init registry dependency `{banned}` in widgets crate \
+                     (use explicit WidgetActionRouter / WidgetRuntime::install)"
+                ),
+            ));
+        }
+    }
+}
+
+fn find_manifest_line(src: &str, dep_key: &str, banned: &str) -> usize {
+    for (idx, line) in src.lines().enumerate() {
+        let code = line.split('#').next().unwrap_or("");
+        if code.contains(banned) || code.contains(dep_key) {
+            return idx + 1;
+        }
+    }
+    1
 }
 
 fn check_rust_source(rel: &str, src: &str, violations: &mut Vec<Violation>) {
@@ -147,9 +200,11 @@ struct StaticInitVisitor<'a> {
 }
 
 impl StaticInitVisitor<'_> {
-    fn check_path(&mut self, path: &syn::Path) {
+    fn check_banned_crate_path(&mut self, path: &syn::Path) {
         let segs: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
-        if let Some(first) = segs.first()
+        let qualifies = segs.len() >= 2 || path.leading_colon.is_some();
+        if qualifies
+            && let Some(first) = segs.first()
             && BANNED_CRATES.contains(&first.as_str())
         {
             let joined = segs.join("::");
@@ -157,21 +212,19 @@ impl StaticInitVisitor<'_> {
                 self.rel,
                 path.span().start().line,
                 &joined,
-                format!("forbidden static-init registry path `{joined}` in packages/modules/widgets/"),
+                format!(
+                    "forbidden static-init registry path `{joined}` in packages/modules/widgets/"
+                ),
             ));
         }
     }
-}
 
-impl<'ast> Visit<'ast> for StaticInitVisitor<'_> {
-    fn visit_attribute(&mut self, attr: &'ast Attribute) {
-        let segs: Vec<String> = attr
-            .path()
-            .segments
-            .iter()
-            .map(|s| s.ident.to_string())
-            .collect();
-        let line = attr.span().start().line;
+    fn inspect_attr_path_and_group(
+        &mut self,
+        segs: &[String],
+        line: usize,
+        nested_group: Option<TokenStream>,
+    ) {
         if segs.len() == 1 && (segs[0] == "used" || segs[0] == "link_section") {
             let tag = format!("#[{}]", segs[0]);
             self.violations.push(Violation::new(
@@ -180,7 +233,21 @@ impl<'ast> Visit<'ast> for StaticInitVisitor<'_> {
                 &tag,
                 format!("forbidden `{tag}` link-section registration in packages/modules/widgets/"),
             ));
-        } else if segs.first().is_some_and(|s| BANNED_CRATES.contains(&s.as_str()))
+            return;
+        }
+        if segs.len() == 1 && segs[0] == "unsafe" {
+            if let Some(tokens) = nested_group {
+                self.inspect_nested_meta_list(tokens, false);
+            }
+            return;
+        }
+        if segs.len() == 1 && segs[0] == "cfg_attr" {
+            if let Some(tokens) = nested_group {
+                self.inspect_nested_meta_list(tokens, true);
+            }
+            return;
+        }
+        if segs.first().is_some_and(|s| BANNED_CRATES.contains(&s.as_str()))
             || segs.last().is_some_and(|s| s == "distributed_slice")
         {
             let joined = segs.join("::");
@@ -192,15 +259,37 @@ impl<'ast> Visit<'ast> for StaticInitVisitor<'_> {
                 format!("forbidden static-init attribute `{tag}` in packages/modules/widgets/"),
             ));
         }
-        visit::visit_attribute(self, attr);
     }
 
-    fn visit_macro(&mut self, mac: &'ast Macro) {
-        self.check_path(&mac.path);
-        visit::visit_macro(self, mac);
+    /// Recursively parses comma-separated attribute metas inside `#[unsafe(...)]` or
+    /// `#[cfg_attr(pred, ...)]`, supporting Rust 2024 `unsafe(...)` keyword wrappers.
+    fn inspect_nested_meta_list(&mut self, tokens: TokenStream, skip_first: bool) {
+        let parser = |input: ParseStream<'_>| -> syn::Result<()> {
+            let mut item_index = 0usize;
+            while !input.is_empty() {
+                let (segs, line, group) = parse_one_attr_meta(input)?;
+                if !skip_first || item_index > 0 {
+                    self.inspect_attr_path_and_group(&segs, line, group);
+                }
+                item_index += 1;
+                if input.peek(Token![,]) {
+                    let _: Token![,] = input.parse()?;
+                } else if !input.is_empty() {
+                    // Consume any unexpected trailing tokens up to next comma so we keep scanning.
+                    while !input.is_empty() && !input.peek(Token![,]) {
+                        let _: TokenTree = input.parse()?;
+                    }
+                    if input.peek(Token![,]) {
+                        let _: Token![,] = input.parse()?;
+                    }
+                }
+            }
+            Ok(())
+        };
+        let _ = parser.parse2(tokens);
     }
 
-    fn visit_use_tree(&mut self, tree: &'ast UseTree) {
+    fn check_root_use_tree(&mut self, tree: &UseTree) {
         match tree {
             UseTree::Path(p) => {
                 let ident = p.ident.to_string();
@@ -228,9 +317,95 @@ impl<'ast> Visit<'ast> for StaticInitVisitor<'_> {
                     ));
                 }
             }
-            _ => {}
+            UseTree::Rename(r) => {
+                let ident = r.ident.to_string();
+                if BANNED_CRATES.contains(&ident.as_str()) {
+                    self.violations.push(Violation::new(
+                        self.rel,
+                        r.ident.span().start().line,
+                        &ident,
+                        format!(
+                            "forbidden static-init registry import `{ident}` in packages/modules/widgets/"
+                        ),
+                    ));
+                }
+            }
+            UseTree::Group(g) => {
+                for item in &g.items {
+                    self.check_root_use_tree(item);
+                }
+            }
+            UseTree::Glob(_) => {}
         }
-        visit::visit_use_tree(self, tree);
+    }
+}
+
+/// Parses one attribute meta item (`path`, `path = expr`, or `path(...)`) using `Ident::parse_any`
+/// so Rust 2024 `unsafe(...)` wrappers parse cleanly inside `#[cfg_attr(...)]`.
+fn parse_one_attr_meta(input: ParseStream<'_>) -> syn::Result<(Vec<String>, usize, Option<TokenStream>)> {
+    let _ = input.parse::<Option<Token![::]>>()?;
+    let first = Ident::parse_any(input)?;
+    let line = first.span().start().line;
+    let mut segs = vec![first.to_string()];
+    while input.peek(Token![::]) {
+        let _: Token![::] = input.parse()?;
+        let seg = Ident::parse_any(input)?;
+        segs.push(seg.to_string());
+    }
+    let mut nested_group = None;
+    if input.peek(Token![=]) {
+        let _: Token![=] = input.parse()?;
+        while !input.is_empty() && !input.peek(Token![,]) {
+            let _: TokenTree = input.parse()?;
+        }
+    } else if input.peek(syn::token::Paren) {
+        let group: Group = input.parse()?;
+        if group.delimiter() == Delimiter::Parenthesis {
+            nested_group = Some(group.stream());
+        }
+    }
+    Ok((segs, line, nested_group))
+}
+
+impl<'ast> Visit<'ast> for StaticInitVisitor<'_> {
+    fn visit_attribute(&mut self, attr: &'ast Attribute) {
+        let segs: Vec<String> = attr
+            .path()
+            .segments
+            .iter()
+            .map(|s| s.ident.to_string())
+            .collect();
+        let line = attr.span().start().line;
+        let nested_group = match &attr.meta {
+            syn::Meta::List(list) => Some(list.tokens.clone()),
+            _ => None,
+        };
+        self.inspect_attr_path_and_group(&segs, line, nested_group);
+    }
+
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        self.check_banned_crate_path(path);
+        visit::visit_path(self, path);
+    }
+
+    fn visit_item_use(&mut self, item: &'ast ItemUse) {
+        self.check_root_use_tree(&item.tree);
+        visit::visit_item_use(self, item);
+    }
+
+    fn visit_item_extern_crate(&mut self, item: &'ast ItemExternCrate) {
+        let ident = item.ident.to_string();
+        if BANNED_CRATES.contains(&ident.as_str()) {
+            self.violations.push(Violation::new(
+                self.rel,
+                item.ident.span().start().line,
+                &ident,
+                format!(
+                    "forbidden static-init registry `extern crate {ident}` in packages/modules/widgets/"
+                ),
+            ));
+        }
+        visit::visit_item_extern_crate(self, item);
     }
 }
 
@@ -402,26 +577,63 @@ mod tests {
     use super::{check_manifest, check_rust_source};
 
     #[test]
-    fn catches_banned_deps_and_attributes_but_ignores_comments() {
-        let mut v = Vec::new();
-        check_manifest(
-            "packages/modules/widgets/Cargo.toml",
-            "[dependencies]\ninventory = \"0.3\"\n# linkme = \"0.3\"\n",
-            &mut v,
-        );
-        assert_eq!(v.len(), 1);
+    fn catches_all_manifest_dependency_forms_and_ignores_comments() {
+        let manifest = r#"
+[package]
+name = "widgets-bad"
+version = "0.1.0"
 
-        let mut v2 = Vec::new();
-        check_rust_source(
-            "packages/modules/widgets/src/bad.rs",
-            "/// Mentions inventory, linkme, ctor, and #[used] only in docs.\n\
-             #[used]\n\
-             #[link_section = \".init_array\"]\n\
-             static REG: usize = 0;\n\
-             use linkme::distributed_slice;\n\
-             fn x() { inventory::submit!(1); }\n",
-            &mut v2,
-        );
-        assert_eq!(v2.len(), 4, "got: {v2:?}");
+[dependencies]
+# linkme = "0.3"
+inventory.workspace = true
+aliased_dq = { package = "linkme", version = "0.3" }
+aliased_sq = { package = 'ctor', version = '0.2' }
+
+[dependencies.ctor]
+version = "0.2"
+
+[target.'cfg(unix)'.dev-dependencies]
+inv_alias = { package = "inventory", version = "0.3" }
+"#;
+        let mut v = Vec::new();
+        check_manifest("packages/modules/widgets/Cargo.toml", manifest, &mut v);
+        assert_eq!(v.len(), 5, "expected 5 manifest violations, got: {v:?}");
+    }
+
+    #[test]
+    fn catches_rust2024_unsafe_cfg_attr_renames_paths_and_extern_crate() {
+        let src = r#"
+/// Mentions inventory, linkme, ctor, and #[used] only in docs.
+#[used]
+#[link_section = ".init_array"]
+static REG_A: usize = 0;
+
+#[unsafe(link_section = ".init_array")]
+static REG_B: usize = 0;
+
+#[cfg_attr(unix, used)]
+static REG_C: usize = 0;
+
+#[cfg_attr(unix, unsafe(link_section = ".init_array"))]
+static REG_D: usize = 0;
+
+#[cfg_attr(unix, cfg_attr(target_os = "macos", ctor::ctor))]
+fn init_fn() {}
+
+use inventory as inv;
+use linkme::distributed_slice;
+extern crate ctor as c;
+
+fn call_paths() {
+    inventory::submit!(1);
+    let _ = ::inventory::iter::<u32>();
+    // Local variable named `ctor` must NOT false-positive.
+    let ctor = 42u32;
+    let _ = ctor;
+}
+"#;
+        let mut v = Vec::new();
+        check_rust_source("packages/modules/widgets/src/bad.rs", src, &mut v);
+        assert_eq!(v.len(), 11, "expected 11 source violations, got: {v:?}");
     }
 }

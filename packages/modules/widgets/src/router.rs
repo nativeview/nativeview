@@ -353,21 +353,25 @@ impl WidgetActionRouter {
             now_ns
         };
         let store = WidgetOutboxStore::new(container_dir);
-        let ok = completion.err_kind == HttpCompletionErrorKind::None
-            && (200..300).contains(&completion.http_status);
-
-        let kind = if ok {
-            OutboxOpKind::CommitPending {
-                target_op_id: completion.op_id,
-            }
-        } else {
-            OutboxOpKind::RollbackOp {
-                target_op_id: completion.op_id,
-            }
-        };
-        store
-            .append_op(kind, wall_ns)
+        let has_pending = store
+            .has_pending_op(completion.op_id)
             .map_err(|e| DispatchError::Outbox(e.to_string()))?;
+        if has_pending {
+            let ok = completion.err_kind == HttpCompletionErrorKind::None
+                && (200..300).contains(&completion.http_status);
+            let kind = if ok {
+                OutboxOpKind::CommitPending {
+                    target_op_id: completion.op_id,
+                }
+            } else {
+                OutboxOpKind::RollbackOp {
+                    target_op_id: completion.op_id,
+                }
+            };
+            store
+                .append_op(kind, wall_ns)
+                .map_err(|e| DispatchError::Outbox(e.to_string()))?;
+        }
 
         let reload_kind = if completion.reload_kind.is_empty() {
             None

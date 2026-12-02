@@ -1,7 +1,6 @@
 //! Widget-specific `NveTable` definitions (`WidgetStyle`, `WidgetAction`) and canonical
 //! `WidgetActionPayload` `FlatResource`.
 
-use nve_abi::ReprEnum;
 use nve_codec::NveCodec;
 use nve_hash::Key64;
 use nve_store::{FlatResource, NodeId, NveTable, Res, Str, Transaction, ValidatedWords, WordEnum};
@@ -40,7 +39,7 @@ pub enum ImageAccentMode {
 
 /// Wire payload codec identifier carried in [`WidgetAction::codec`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, ReprEnum, NveCodec)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum, NveCodec)]
 pub enum WidgetActionCodec {
     #[default]
     NveCodec = 0,
@@ -178,9 +177,9 @@ pub struct WidgetAction {
     /// Bitmask of `WIDGET_ACTION_*` flags (`TAKES_TOGGLE_BOOL | OPENS_APP`).
     #[effect(events)]
     pub action_flags: u8,
-    /// Payload codec (`WIDGET_ACTION_CODEC_NVE_CODEC` or `WIDGET_ACTION_CODEC_RPC_CBOR`).
+    /// Payload codec (`WidgetActionCodec::NveCodec` or `WidgetActionCodec::RpcCbor`).
     #[effect(events)]
-    pub codec: u8,
+    pub codec: WidgetActionCodec,
     /// Optional deep-link or RPC route string.
     #[effect(events)]
     pub route: Str,
@@ -256,29 +255,55 @@ pub struct WidgetActionRow {
     pub action_id: u64,
     pub schema_hash: u64,
     pub flags: u8,
-    pub codec: u8,
+    pub codec: WidgetActionCodec,
     pub route: String,
     pub payload: Vec<u8>,
 }
 
 impl WidgetActionRow {
-    /// Writes this action row and its deduplicated [`WidgetActionPayload`] resource onto `node`.
-    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) -> bool {
-        if row.payload.len() > MAX_ACTION_PAYLOAD_BYTES {
+    /// Writes action fields and a borrowed payload slice directly onto `node` without allocating
+    /// an intermediate [`WidgetActionRow`].
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_parts(
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+        action_id: u64,
+        schema_hash: u64,
+        flags: u8,
+        codec: WidgetActionCodec,
+        route: &str,
+        payload: &[u8],
+    ) -> bool {
+        if payload.len() > MAX_ACTION_PAYLOAD_BYTES {
             return false;
         }
         tx.edit::<WidgetAction>(node)
-            .action_id(row.action_id)
-            .action_schema_hash(row.schema_hash)
-            .action_flags(row.flags)
-            .codec(row.codec)
-            .route(&row.route);
+            .action_id(action_id)
+            .action_schema_hash(schema_hash)
+            .action_flags(flags)
+            .codec(codec)
+            .route(route);
         tx.set_resource(
             node,
             WidgetAction::PAYLOAD,
-            Some(WidgetActionPayload::new(row.payload.clone())),
+            Some(WidgetActionPayload::new(payload.to_vec())),
         );
         true
+    }
+
+    /// Writes this action row and its deduplicated [`WidgetActionPayload`] resource onto `node`.
+    #[inline]
+    pub fn write(tx: &mut Transaction<'_>, node: NodeId, row: &Self) -> bool {
+        Self::write_parts(
+            tx,
+            node,
+            row.action_id,
+            row.schema_hash,
+            row.flags,
+            row.codec,
+            &row.route,
+            &row.payload,
+        )
     }
 }
 
@@ -293,6 +318,6 @@ pub fn register_widget_tables() {
 const _: () = {
     assert!(<WidgetStyle as NveTable>::DESC.words() == 1);
     assert!(<WidgetAction as NveTable>::DESC.words() == 8);
-    assert!(WidgetActionCodec::NveCodec.as_u8() == WIDGET_ACTION_CODEC_NVE_CODEC);
-    assert!(WidgetActionCodec::RpcCbor.as_u8() == WIDGET_ACTION_CODEC_RPC_CBOR);
+    assert!(WidgetActionCodec::NveCodec as u8 == WIDGET_ACTION_CODEC_NVE_CODEC);
+    assert!(WidgetActionCodec::RpcCbor as u8 == WIDGET_ACTION_CODEC_RPC_CBOR);
 };

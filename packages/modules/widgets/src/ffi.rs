@@ -58,6 +58,20 @@ impl WidgetRuntime {
     pub fn router(&self) -> &WidgetActionRouter {
         self.router.as_ref()
     }
+
+    /// Returns the configured shared container directory for `widget-state.nve` and `outbox/`.
+    pub fn container_dir() -> Option<PathBuf> {
+        CONTAINER_DIR
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Configures the shared container directory for `widget-state.nve` and `outbox/`.
+    pub fn set_container_dir(dir: PathBuf) {
+        let mut guard = CONTAINER_DIR.write().unwrap_or_else(|e| e.into_inner());
+        *guard = Some(dir);
+    }
 }
 
 /// Opaque thread-confined render batch exposed as `NveWidgetBatch*` in `include/nve_widgets_scene.h`.
@@ -100,11 +114,11 @@ impl NveWidgetBatch {
             return Err(WidgetError::WrongThread);
         }
         let input = WidgetEntryInput {
-            kind: self.kind.clone(),
+            kind: &self.kind,
             family: self.family,
-            config: self.config.clone(),
+            config: &self.config,
             effective_epoch_s,
-            state_bytes: state_bytes.to_vec(),
+            state_bytes,
         };
         let store = self.session.render_entry(&input)?;
         self.publisher.publish(store)
@@ -152,14 +166,15 @@ unsafe fn read_c_str<'a>(ptr: *const c_char) -> Option<&'a str> {
 }
 
 unsafe fn read_bytes<'a>(ptr: *const u8, len: u32) -> Option<&'a [u8]> {
-    if len == 0 {
-        return Some(&[]);
+    // SAFETY: caller guarantees `ptr` is valid for `len` bytes when `len > 0`;
+    // `NveBufferSlice::try_as_slice` checks null, zero length, and `len <= isize::MAX as usize`.
+    unsafe {
+        NveBufferSlice {
+            ptr,
+            len: len as usize,
+        }
+        .try_as_slice()
     }
-    if ptr.is_null() {
-        return None;
-    }
-    // SAFETY: caller guarantees `ptr` is valid for `len` bytes.
-    Some(unsafe { core::slice::from_raw_parts(ptr, len as usize) })
 }
 
 #[inline]
@@ -171,8 +186,7 @@ unsafe fn write_status(out_status: *mut i32, status: NveRuntimeStatus) {
 }
 
 fn current_container_dir() -> Result<PathBuf, NveRuntimeStatus> {
-    let guard = CONTAINER_DIR.read().unwrap_or_else(|e| e.into_inner());
-    guard.clone().ok_or(NveRuntimeStatus::Error)
+    WidgetRuntime::container_dir().ok_or(NveRuntimeStatus::Error)
 }
 
 /// 1. Configures the shared container directory for `widget-state.nve` and `outbox/`.
@@ -189,8 +203,7 @@ pub unsafe extern "C" fn nve_widget_configure_container(container_dir: *const c_
         if dir.is_empty() {
             return NveRuntimeStatus::InvalidArg as i32;
         }
-        let mut guard = CONTAINER_DIR.write().unwrap_or_else(|e| e.into_inner());
-        *guard = Some(PathBuf::from(dir));
+        WidgetRuntime::set_container_dir(PathBuf::from(dir));
         NveRuntimeStatus::Ok as i32
     }))
     .unwrap_or(NveRuntimeStatus::Panic as i32)
@@ -506,13 +519,21 @@ pub unsafe extern "C" fn nve_widget_batch_render(
             unsafe { write_status(out_status, NveRuntimeStatus::InvalidArg) };
             return core::ptr::null();
         }
-        // SAFETY: `read_bytes` validates null when `state_len > 0`.
+        // SAFETY: `batch` is a valid non-null handle created by `nve_widget_batch_begin`; read
+        // immutable `owner_thread` via raw pointer BEFORE forming any `&mut NveWidgetBatch`.
+        let owner = unsafe { core::ptr::addr_of!((*batch).owner_thread).read() };
+        if owner != std::thread::current().id() {
+            // SAFETY: null-checked inside `write_status`.
+            unsafe { write_status(out_status, NveRuntimeStatus::Busy) };
+            return core::ptr::null();
+        }
+        // SAFETY: `read_bytes` validates null and `isize::MAX` when `state_len > 0`.
         let Some(state_slice) = (unsafe { read_bytes(state_ptr, state_len) }) else {
             // SAFETY: null-checked inside `write_status`.
             unsafe { write_status(out_status, NveRuntimeStatus::InvalidArg) };
             return core::ptr::null();
         };
-        // SAFETY: `batch` is a valid non-null handle created by `nve_widget_batch_begin`.
+        // SAFETY: non-null `batch` verified to be on its owning thread above.
         let batch_ref = unsafe { &mut *batch };
         match batch_ref.render_entry_view(effective_epoch_s, state_slice) {
             Ok(view) => {
@@ -558,7 +579,13 @@ pub unsafe extern "C" fn nve_widget_batch_resource_payload(
             *out_kind = 0;
             *out_payload = NveBufferSlice::EMPTY;
         }
-        // SAFETY: `batch` is a valid non-null handle created by `nve_widget_batch_begin`.
+        // SAFETY: `batch` is a valid non-null handle created by `nve_widget_batch_begin`; read
+        // immutable `owner_thread` via raw pointer BEFORE forming any `&NveWidgetBatch`.
+        let owner = unsafe { core::ptr::addr_of!((*batch).owner_thread).read() };
+        if owner != std::thread::current().id() {
+            return NveRuntimeStatus::Busy as i32;
+        }
+        // SAFETY: non-null `batch` verified to be on its owning thread above.
         let batch_ref = unsafe { &*batch };
         match batch_ref.resource_payload(resource_id) {
             Ok((kind, bytes)) => {
@@ -586,8 +613,9 @@ pub unsafe extern "C" fn nve_widget_batch_end(batch: *mut NveWidgetBatch) {
         if batch.is_null() {
             return;
         }
-        // SAFETY: `batch` was allocated by `nve_widget_batch_begin` via `Box::into_raw`.
-        let owner = unsafe { (*batch).owner_thread };
+        // SAFETY: `batch` was allocated by `nve_widget_batch_begin` via `Box::into_raw`; read
+        // immutable `owner_thread` via raw pointer before forming any reference or freeing.
+        let owner = unsafe { core::ptr::addr_of!((*batch).owner_thread).read() };
         assert_eq!(
             std::thread::current().id(),
             owner,

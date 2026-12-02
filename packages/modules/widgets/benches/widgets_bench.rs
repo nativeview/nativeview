@@ -73,6 +73,7 @@ mod native {
 
     struct ReusableBenchSession {
         store: NodeStore,
+        changes: ChangeSet,
         title_node: NodeId,
         body_node: NodeId,
         rendered: bool,
@@ -99,11 +100,12 @@ mod native {
             tx.edit::<Typography>(title_node).font_size(14.0);
             tx.edit::<TextContent>(title_node).text("Hourly");
             tx.edit::<TextContent>(body_node).text("00:00");
-            let act_row = act_0(1).to_action_row();
-            nve_widgets::WidgetActionRow::write(&mut tx, body_node, &act_row);
-            tx.commit_into(&mut ChangeSet::default());
+            act_0(1).write_to(&mut tx, body_node);
+            let mut changes = ChangeSet::default();
+            tx.commit_into(&mut changes);
             Self {
                 store,
+                changes,
                 title_node,
                 body_node,
                 rendered: false,
@@ -112,7 +114,7 @@ mod native {
     }
 
     impl WidgetBatchSession for ReusableBenchSession {
-        fn render_entry(&mut self, input: &WidgetEntryInput) -> Result<&NodeStore, WidgetError> {
+        fn render_entry(&mut self, input: &WidgetEntryInput<'_>) -> Result<&NodeStore, WidgetError> {
             let mut tx = self.store.tx();
             let label = match input.effective_epoch_s % 4 {
                 0 => "00:00",
@@ -122,7 +124,7 @@ mod native {
             };
             tx.edit::<TextContent>(self.title_node).text("Hourly");
             tx.edit::<TextContent>(self.body_node).text(label);
-            tx.commit_into(&mut ChangeSet::default());
+            tx.commit_into(&mut self.changes);
             self.rendered = true;
             Ok(&self.store)
         }

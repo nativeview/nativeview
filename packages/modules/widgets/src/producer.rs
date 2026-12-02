@@ -25,14 +25,14 @@ pub enum WidgetFamily {
 }
 
 
-/// Input supplied to [`WidgetBatchSession::render_entry`] for one timeline entry.
-#[derive(Debug, Clone, PartialEq, Eq, NveCodec)]
-pub struct WidgetEntryInput {
-    pub kind: String,
+/// Borrowed input supplied to [`WidgetBatchSession::render_entry`] for one timeline entry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WidgetEntryInput<'a> {
+    pub kind: &'a str,
     pub family: WidgetFamily,
-    pub config: Vec<u8>,
+    pub config: &'a [u8],
     pub effective_epoch_s: i64,
-    pub state_bytes: Vec<u8>,
+    pub state_bytes: &'a [u8],
 }
 
 /// Schedule hint telling the OS host when to request the next timeline refresh.
@@ -153,7 +153,7 @@ impl std::error::Error for WidgetError {}
 pub trait WidgetBatchSession {
     /// Renders `input` into the session's internal `NodeStore` and returns a borrow valid until
     /// the next `render_entry` call or drop.
-    fn render_entry(&mut self, input: &WidgetEntryInput) -> Result<&NodeStore, WidgetError>;
+    fn render_entry(&mut self, input: &WidgetEntryInput<'_>) -> Result<&NodeStore, WidgetError>;
 
     /// Returns the most recently rendered `NodeStore`, if any.
     ///

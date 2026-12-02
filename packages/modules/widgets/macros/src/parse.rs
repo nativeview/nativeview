@@ -1,14 +1,13 @@
 //! Attribute and signature parsing plus deterministic schema hashing for `nve-widgets-macros`.
 
-use std::fmt::Write as _;
-
 use proc_macro2::{Span, TokenStream};
+use quote::ToTokens;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::spanned::Spanned as _;
 use syn::{
-    Expr, ExprLit, FnArg, Ident, ItemFn, Lit, MetaNameValue, Pat, ReturnType, Token, Type,
-    TypePath,
+    Attribute, Block, Expr, ExprLit, FnArg, Ident, ItemFn, Lit, Meta, MetaNameValue, Pat, PatIdent,
+    ReturnType, Token, Type, TypePath, Visibility,
 };
 
 pub(crate) struct ActionAttrs {
@@ -25,20 +24,20 @@ pub(crate) struct RpcAttrs {
 }
 
 pub(crate) struct ParsedParam {
-    pub(crate) ident: String,
-    pub(crate) ty_tokens: String,
+    pub(crate) pat_ident: PatIdent,
+    pub(crate) ty: Type,
     pub(crate) canonical_ty: String,
     pub(crate) is_toggle: bool,
 }
 
 pub(crate) struct ParsedFn {
-    pub(crate) vis: String,
-    pub(crate) docs: Vec<String>,
-    pub(crate) ident: String,
+    pub(crate) vis: Visibility,
+    pub(crate) attrs: Vec<Attribute>,
+    pub(crate) ident: Ident,
     pub(crate) params: Vec<ParsedParam>,
-    pub(crate) ret_ty: String,
+    pub(crate) ret_ty: Type,
     pub(crate) canonical_ret: String,
-    pub(crate) body: String,
+    pub(crate) body: Box<Block>,
 }
 
 impl Parse for ActionAttrs {
@@ -46,20 +45,52 @@ impl Parse for ActionAttrs {
         let pairs = Punctuated::<MetaNameValue, Token![,]>::parse_terminated(input)?;
         let mut name: Option<String> = None;
         let mut reload: Option<String> = None;
-        let mut opens_app = false;
-        let mut route = String::new();
+        let mut opens_app: Option<(bool, Span)> = None;
+        let mut route: Option<String> = None;
 
         for nv in pairs {
-            let key = nv
+            let key_ident = nv
                 .path
                 .get_ident()
-                .ok_or_else(|| syn::Error::new(nv.path.span(), "expected identifier key"))?
-                .to_string();
+                .ok_or_else(|| syn::Error::new(nv.path.span(), "expected identifier key"))?;
+            let key = key_ident.to_string();
             match key.as_str() {
-                "name" => name = Some(expect_string_lit(&nv.value, "name")?),
-                "reload" => reload = Some(expect_string_lit(&nv.value, "reload")?),
-                "opens_app" => opens_app = expect_bool_lit(&nv.value, "opens_app")?,
-                "route" => route = expect_string_lit(&nv.value, "route")?,
+                "name" => {
+                    if name.is_some() {
+                        return Err(syn::Error::new(
+                            key_ident.span(),
+                            "duplicate #[widget_action] key `name`",
+                        ));
+                    }
+                    name = Some(expect_string_lit(&nv.value, "name")?);
+                }
+                "reload" => {
+                    if reload.is_some() {
+                        return Err(syn::Error::new(
+                            key_ident.span(),
+                            "duplicate #[widget_action] key `reload`",
+                        ));
+                    }
+                    reload = Some(expect_string_lit(&nv.value, "reload")?);
+                }
+                "opens_app" => {
+                    if opens_app.is_some() {
+                        return Err(syn::Error::new(
+                            key_ident.span(),
+                            "duplicate #[widget_action] key `opens_app`",
+                        ));
+                    }
+                    opens_app = Some((expect_bool_lit(&nv.value, "opens_app")?, nv.value.span()));
+                }
+                "route" => {
+                    if route.is_some() {
+                        return Err(syn::Error::new(
+                            key_ident.span(),
+                            "duplicate #[widget_action] key `route`",
+                        ));
+                    }
+                    route = Some(expect_string_lit(&nv.value, "route")?);
+                }
                 other => {
                     return Err(syn::Error::new(
                         nv.path.span(),
@@ -90,10 +121,19 @@ impl Parse for ActionAttrs {
                 "#[widget_action] `reload` must not be empty",
             ));
         }
+        let (opens_app_val, opens_app_span) = opens_app.unwrap_or((false, Span::call_site()));
+        let route = route.unwrap_or_default();
+        if opens_app_val && route.trim().is_empty() {
+            return Err(syn::Error::new(
+                opens_app_span,
+                "#[widget_action] with `opens_app = true` requires a non-empty `route = \"...\"`",
+            ));
+        }
+
         Ok(Self {
             name,
             reload,
-            opens_app,
+            opens_app: opens_app_val,
             route,
         })
     }
@@ -103,22 +143,40 @@ impl Parse for RpcAttrs {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
         let mut procedure: Option<TypePath> = None;
         let mut reload: Option<String> = None;
-        let mut prefix = "/rpc".to_owned();
+        let mut prefix: Option<String> = None;
 
         while !input.is_empty() {
             let key: Ident = input.parse()?;
             let _eq: Token![=] = input.parse()?;
             match key.to_string().as_str() {
                 "procedure" => {
+                    if procedure.is_some() {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate #[widget_rpc] key `procedure`",
+                        ));
+                    }
                     procedure = Some(input.parse::<TypePath>()?);
                 }
                 "reload" => {
+                    if reload.is_some() {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate #[widget_rpc] key `reload`",
+                        ));
+                    }
                     let expr: Expr = input.parse()?;
                     reload = Some(expect_string_lit(&expr, "reload")?);
                 }
                 "prefix" => {
+                    if prefix.is_some() {
+                        return Err(syn::Error::new(
+                            key.span(),
+                            "duplicate #[widget_rpc] key `prefix`",
+                        ));
+                    }
                     let expr: Expr = input.parse()?;
-                    prefix = expect_string_lit(&expr, "prefix")?;
+                    prefix = Some(expect_string_lit(&expr, "prefix")?);
                 }
                 other => {
                     return Err(syn::Error::new(
@@ -127,7 +185,7 @@ impl Parse for RpcAttrs {
                     ));
                 }
             }
-            if input.peek(Token![,]) {
+            if !input.is_empty() {
                 let _comma: Token![,] = input.parse()?;
             }
         }
@@ -150,7 +208,7 @@ impl Parse for RpcAttrs {
         Ok(Self {
             procedure,
             reload,
-            prefix,
+            prefix: prefix.unwrap_or_else(|| "/rpc".to_owned()),
         })
     }
 }
@@ -183,8 +241,12 @@ fn expect_bool_lit(expr: &Expr, key: &str) -> syn::Result<bool> {
     }
 }
 
-fn canonicalize_tokens(stream: impl std::fmt::Display) -> String {
-    stream.to_string().chars().filter(|c| !c.is_whitespace()).collect()
+fn canonicalize_tokens(node: &impl ToTokens) -> String {
+    node.to_token_stream()
+        .to_string()
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .collect()
 }
 
 fn is_bool_type(ty: &Type) -> bool {
@@ -193,8 +255,12 @@ fn is_bool_type(ty: &Type) -> bool {
         Type::Path(TypePath { qself: None, path })
             if path.is_ident("bool")
                 || (path.segments.len() == 2
-                    && path.segments[0].ident == "core"
+                    && (path.segments[0].ident == "core" || path.segments[0].ident == "std")
                     && path.segments[1].ident == "bool")
+                || (path.segments.len() == 3
+                    && (path.segments[0].ident == "core" || path.segments[0].ident == "std")
+                    && path.segments[1].ident == "primitive"
+                    && path.segments[2].ident == "bool")
     )
 }
 
@@ -231,6 +297,12 @@ pub(crate) fn parse_fn(item: TokenStream, macro_name: &str) -> syn::Result<Parse
         let mut is_toggle = false;
         for attr in &pat_ty.attrs {
             if attr.path().is_ident("toggle_value") {
+                if !matches!(attr.meta, Meta::Path(_)) {
+                    return Err(syn::Error::new(
+                        attr.span(),
+                        "#[toggle_value] does not accept arguments",
+                    ));
+                }
                 is_toggle = true;
                 toggle_count += 1;
             } else {
@@ -252,11 +324,17 @@ pub(crate) fn parse_fn(item: TokenStream, macro_name: &str) -> syn::Result<Parse
                 format!("{macro_name} parameters must be simple identifiers"),
             ));
         };
-        let ty_tokens = quote_tokens(pat_ty.ty.as_ref());
-        let canonical_ty = canonicalize_tokens(&ty_tokens);
+        if pat_ident.subpat.is_some() {
+            return Err(syn::Error::new(
+                pat_ident.span(),
+                format!("{macro_name} parameters cannot use `@` subpatterns"),
+            ));
+        }
+        let ty = (*pat_ty.ty).clone();
+        let canonical_ty = canonicalize_tokens(&ty);
         params.push(ParsedParam {
-            ident: pat_ident.ident.to_string(),
-            ty_tokens,
+            pat_ident: pat_ident.clone(),
+            ty,
             canonical_ty,
             is_toggle,
         });
@@ -275,90 +353,19 @@ pub(crate) fn parse_fn(item: TokenStream, macro_name: &str) -> syn::Result<Parse
                 format!("{macro_name} function must return an explicit op or RpcWidgetIntent type"),
             ));
         }
-        ReturnType::Type(_, ty) => quote_tokens(ty.as_ref()),
+        ReturnType::Type(_, ty) => (**ty).clone(),
     };
     let canonical_ret = canonicalize_tokens(&ret_ty);
 
-    let mut docs = Vec::new();
-    for attr in &func.attrs {
-        if attr.path().is_ident("doc") {
-            docs.push(quote_tokens(attr));
-        }
-    }
-
     Ok(ParsedFn {
-        vis: quote_tokens(&func.vis),
-        docs,
-        ident: func.sig.ident.to_string(),
+        vis: func.vis,
+        attrs: func.attrs,
+        ident: func.sig.ident,
         params,
         ret_ty,
         canonical_ret,
-        body: quote_tokens(func.block.as_ref()),
+        body: func.block,
     })
-}
-
-pub(crate) fn quote_tokens<T: syn::spanned::Spanned + ToTokensShim>(node: &T) -> String {
-    node.to_token_string()
-}
-
-pub(crate) trait ToTokensShim {
-    fn to_token_string(&self) -> String;
-}
-
-impl ToTokensShim for syn::Visibility {
-    fn to_token_string(&self) -> String {
-        match self {
-            Self::Public(_) => "pub".to_owned(),
-            Self::Restricted(r) => {
-                let mut s = String::from("pub(");
-                if r.in_token.is_some() {
-                    s.push_str("in ");
-                }
-                s.push_str(&syn_to_string(&r.path));
-                s.push(')');
-                s
-            }
-            Self::Inherited => String::new(),
-        }
-    }
-}
-
-impl ToTokensShim for syn::Attribute {
-    fn to_token_string(&self) -> String {
-        let mut s = String::new();
-        if let syn::Meta::NameValue(nv) = &self.meta
-            && let Expr::Lit(ExprLit {
-                lit: Lit::Str(lit), ..
-            }) = &nv.value
-        {
-            let _ = write!(s, "#[doc = {:?}]", lit.value());
-        }
-        s
-    }
-}
-
-impl ToTokensShim for Type {
-    fn to_token_string(&self) -> String {
-        syn_to_string(self)
-    }
-}
-
-impl ToTokensShim for TypePath {
-    fn to_token_string(&self) -> String {
-        syn_to_string(self)
-    }
-}
-
-impl ToTokensShim for syn::Block {
-    fn to_token_string(&self) -> String {
-        syn_to_string(self)
-    }
-}
-
-fn syn_to_string<T: syn::__private::ToTokens>(value: &T) -> String {
-    let mut ts = TokenStream::new();
-    value.to_tokens(&mut ts);
-    ts.to_string()
 }
 
 /// Deterministic signature string hashed into `SCHEMA_HASH` for both `#[widget_action]` and
