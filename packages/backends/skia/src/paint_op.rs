@@ -75,6 +75,7 @@ pub enum PaintOp {
     Plugin {
         node_id: NodeId,
         rect: LayoutRect,
+        radius: f32,
         inherited_text_color: Rgba,
         plugin_epoch: u64,
     },

@@ -398,6 +398,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             arenas.ops.push(LocalPaintOp::Plugin {
                 node_id: id,
                 local_rect,
+                radius,
                 inherited_text_color: Rgba::from(resolved_text.text_color),
                 plugin_epoch,
             });

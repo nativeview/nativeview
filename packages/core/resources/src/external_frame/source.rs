@@ -217,19 +217,24 @@ impl ExternalFrameHub {
 
     /// Installs or clears the wake callback invoked when any stream publishes a new frame.
     ///
-    /// Propagates to all existing slots and automatically applies to future slots created on
-    /// [`Self::publish`]. All previous wakers are dropped strictly outside hub and slot locks.
+    /// Propagates to all existing slots atomically under the hub write lock (eliminating
+    /// concurrent `bind_waker` reordering races) and automatically applies to future slots created
+    /// on [`Self::publish`]. All previous wakers are dropped strictly outside hub and slot locks.
     pub fn bind_waker(&self, waker: Option<FrameWakeFn>) {
-        let (prev_waker, existing_slots): (Option<FrameWakeFn>, Vec<Arc<LatestFrameSlot>>) = {
+        let mut prev_wakers = Vec::new();
+        {
             let mut st = self.write_state();
-            let prev = std::mem::replace(&mut st.waker, waker.clone());
-            let slots = st.slots.iter().map(|(_, s)| Arc::clone(s)).collect();
-            (prev, slots)
-        };
-        drop(prev_waker);
-        for slot in existing_slots {
-            slot.set_waker(waker.clone());
+            if let Some(prev) = std::mem::replace(&mut st.waker, waker.clone()) {
+                prev_wakers.push(prev);
+            }
+            prev_wakers.reserve(st.slots.len());
+            for (_, slot) in &st.slots {
+                if let Some(prev) = slot.swap_waker(waker.clone()) {
+                    prev_wakers.push(prev);
+                }
+            }
         }
+        drop(prev_wakers);
     }
 
     /// Returns the [`LatestFrameSlot`] for `id`, creating one if absent (`None` for invalid `0`).

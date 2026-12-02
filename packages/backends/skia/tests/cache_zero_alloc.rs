@@ -200,6 +200,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
             PaintOp::Plugin {
                 node_id: plugin_node,
                 rect: LayoutRect { x: 180.0, y: 8.0, width: 24.0, height: 24.0 },
+                radius: 0.0,
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch: 1,
             },
@@ -238,5 +239,141 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     assert_eq!(
         frame_allocs, 0,
         "warm CpuSkiaSurface frame (outer+inset shadows, gradient, image, text, plugin) must perform 0 Rust heap allocations"
+    );
+}
+
+#[test]
+fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
+    use nve_abi::ColorRgba;
+    use nve_backend_skia::{
+        CpuSkiaSurface, DisplayList, ExternalMirrorMode, ExternalTextureBinding, PaintOp,
+        PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+    };
+    use nve_engine::LayoutRect;
+    use nve_resources::external_frame::{
+        CpuFrameDesc, ExternalFrameHub, ExternalFrameLease, ExternalFrameSource,
+        ExternalTextureId, FrameColorRange, FrameColorSpace, FramePixelFormat, FrameTransfer,
+        NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
+    };
+    use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
+    use nve_tables::tables::ImageFit;
+
+    #[allow(dead_code)]
+    #[derive(NveTable)]
+    #[nve_table(name = "nve.test.zero_alloc_ext", storage = "sparse", flags = "publish")]
+    struct ZeroAllocExtTable {
+        #[effect(realize, paint)]
+        #[default(0u32)]
+        stream_id: u32,
+    }
+
+    struct ZeroAllocExtSystem;
+
+    impl SkiaTableSystem for ZeroAllocExtSystem {
+        fn slot(&self) -> TableSlot {
+            ZeroAllocExtTable::slot()
+        }
+
+        fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool {
+            false
+        }
+
+        fn is_external_texture_system(&self) -> bool {
+            true
+        }
+
+        fn external_texture(
+            &self,
+            store: &NodeStore,
+            node: NodeId,
+        ) -> Option<ExternalTextureBinding> {
+            let row = store.try_row::<ZeroAllocExtTable>(node)?;
+            let id = u64::from(row.stream_id());
+            (id != 0).then_some(ExternalTextureBinding {
+                texture_id: ExternalTextureId::new(id),
+                fit: ImageFit::Cover,
+                mirror: ExternalMirrorMode::Auto,
+                quarter_turns: None,
+            })
+        }
+    }
+
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let (ctrl_len, ctrl_allocs) = count_allocs(|| black_box(vec![3u8; 32]).len());
+    assert_eq!(ctrl_len, 32);
+    assert!(ctrl_allocs > 0, "positive control must record heap allocation");
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let ext_node = tx.create();
+    tx.set_children(NodeId::ROOT, &[ext_node]);
+    tx.edit::<ZeroAllocExtTable>(ext_node).stream_id(17);
+    let mut cs = ChangeSet::default();
+    tx.commit_into(&mut cs);
+
+    let hub = std::sync::Arc::new(ExternalFrameHub::new());
+    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NveFramePlane {
+        offset: 0,
+        stride_bytes: 32,
+        pixel_stride: 4,
+        _pad: 0,
+    };
+    let lease = ExternalFrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: 8,
+            height: 8,
+            pixel_format: FramePixelFormat::Bgra8,
+            color_space: FrameColorSpace::Srgb,
+            transfer: FrameTransfer::Srgb,
+            color_range: FrameColorRange::Full,
+            rotation_deg: 0,
+            mirrored: false,
+            source_id: 1,
+            timestamp_ns: 1,
+            frame_seq: 1,
+            planes,
+        },
+        vec![200u8; 256].into_boxed_slice(),
+    )
+    .expect("valid CPU BGRA8 lease");
+    hub.publish(ExternalTextureId::new(17), lease);
+
+    let mut registry = SkiaTableRegistry::new();
+    registry.register(ZeroAllocExtSystem);
+    let _src = registry.register_external_frame_source(hub as std::sync::Arc<dyn ExternalFrameSource>);
+
+    let dl = DisplayList {
+        ops: vec![PaintOp::Plugin {
+            node_id: ext_node,
+            rect: LayoutRect {
+                x: 0.0,
+                y: 0.0,
+                width: 64.0,
+                height: 64.0,
+            },
+            radius: 8.0,
+            inherited_text_color: Rgba::WHITE,
+            plugin_epoch: 1,
+        }],
+    };
+
+    let mut surface = CpuSkiaSurface::new(64, 64).expect("cpu skia surface");
+    surface
+        .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, Some((&store, &registry)))
+        .expect("cold external texture frame");
+    surface.reset_cache_stats();
+
+    let (_, warm_allocs) = count_allocs(|| {
+        for _ in 0..20 {
+            surface
+                .render_cached_with_plugins(&dl, 1.0, ColorRgba::BLACK, Some((&store, &registry)))
+                .expect("warm external texture frame");
+        }
+    });
+    assert_eq!(surface.cache_stats().plugin_recordings, 0);
+    assert_eq!(
+        warm_allocs, 0,
+        "warm repeat-render through draw_plugin_op for an external texture must perform 0 Rust heap allocations"
     );
 }

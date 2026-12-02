@@ -81,13 +81,6 @@ impl SkiaCanvasRenderer {
         self.caches.borrow_mut().evict_gpu_entries();
     }
 
-    #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-    pub(crate) fn set_metal_device_ptr(&self, device_ptr: usize) {
-        self.caches
-            .borrow_mut()
-            .external_textures
-            .set_metal_device_ptr(device_ptr);
-    }
 
     /// Trims renderer caches (GPU textures, image/plugin caches, text blobs) according to `level`,
     /// preserving zero-copy mmap base typefaces.
@@ -199,6 +192,7 @@ impl SkiaCanvasRenderer {
         if let Some((_, registry)) = plugins {
             caches.plugins.forget_removed_nodes(registry.removed_nodes());
         }
+        caches.external_textures.begin_frame();
 
         let mut paints = FramePaints::new();
         let mut save_depth = 0usize;
@@ -388,6 +382,7 @@ impl SkiaCanvasRenderer {
                 PaintOp::Plugin {
                     node_id,
                     rect,
+                    radius,
                     inherited_text_color,
                     plugin_epoch,
                 } => {
@@ -399,6 +394,7 @@ impl SkiaCanvasRenderer {
                             *node_id,
                             *plugin_epoch,
                             *rect,
+                            *radius,
                             *inherited_text_color,
                             scale,
                             context_tag,
@@ -415,6 +411,7 @@ impl SkiaCanvasRenderer {
             }
         }
 
+        caches.external_textures.sweep_unseen();
         canvas.restore_to_count(saved);
     }
 

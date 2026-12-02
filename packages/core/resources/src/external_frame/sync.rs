@@ -222,13 +222,17 @@ impl LatestFrameSlot {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Swaps the optional wake callback and returns the previous one so callers holding an outer
+    /// lock can drop it after releasing all locks.
+    #[inline]
+    pub(crate) fn swap_waker(&self, waker: Option<FrameWakeFn>) -> Option<FrameWakeFn> {
+        let mut st = self.lock_state();
+        std::mem::replace(&mut st.waker, waker)
+    }
+
     /// Replaces or clears the optional wake callback.
     pub fn set_waker(&self, waker: Option<FrameWakeFn>) {
-        let prev = {
-            let mut st = self.lock_state();
-            std::mem::replace(&mut st.waker, waker)
-        };
-        drop(prev);
+        drop(self.swap_waker(waker));
     }
 
     /// Publishes `lease`, immediately dropping any unconsumed previous frame outside the lock,

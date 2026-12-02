@@ -113,8 +113,8 @@ pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStackingStyleSource};
 pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{
-    retained_picture_bytes, ExternalTextureBinding, FramePaintLayers, PaintLayer, PluginCanvas,
-    SkiaTableRegistry, SkiaTableSystem,
+    retained_picture_bytes, ExternalMirrorMode, ExternalTextureBinding, FramePaintLayers,
+    PaintLayer, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
 };
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use nve_engine::editing::{

@@ -386,6 +386,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
             LocalPaintOp::Plugin {
                 node_id,
                 local_rect,
+                radius,
                 inherited_text_color,
                 plugin_epoch,
             } => {
@@ -397,6 +398,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         node_id,
                         plugin_epoch,
                         translate_rect(local_rect, wx, wy),
+                        radius,
                         inherited_text_color,
                         self.scale,
                         self.context_tag,
@@ -448,6 +450,7 @@ pub(crate) fn paint_scene_onto_skia_canvas(
     if let Some((_, registry)) = plugins {
         caches.plugins.forget_removed_nodes(registry.removed_nodes());
     }
+    caches.external_textures.begin_frame();
 
     let mut sink = SkiaReplaySink {
         canvas,
@@ -464,5 +467,6 @@ pub(crate) fn paint_scene_onto_skia_canvas(
         direct_context,
     };
     replay_scene_into(scene, &mut sink);
+    sink.caches.external_textures.sweep_unseen();
     canvas.restore_to_count(saved);
 }

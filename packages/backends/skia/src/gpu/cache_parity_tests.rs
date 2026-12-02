@@ -213,6 +213,7 @@ pub(super) fn build_rich_corpus(img_key: &str, plugin_node: NodeId, plugin_epoch
             PaintOp::Plugin {
                 node_id: plugin_node,
                 rect: r(306.0, 96.0, 32.0, 32.0),
+                radius: 0.0,
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch,
             },

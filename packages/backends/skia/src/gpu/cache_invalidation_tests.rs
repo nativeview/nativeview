@@ -410,6 +410,7 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
             PaintOp::Plugin {
                 node_id: plugin_node,
                 rect: LayoutRect { x: 32.0, y: 0.0, width: 32.0, height: 32.0 },
+                radius: 0.0,
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch: 1,
             },

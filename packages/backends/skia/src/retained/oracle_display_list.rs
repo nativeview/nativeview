@@ -632,6 +632,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                 self.ops.push(PaintOp::Plugin {
                     node_id: id,
                     rect,
+                    radius,
                     inherited_text_color: Rgba::from(rt.text_color),
                     plugin_epoch,
                 });

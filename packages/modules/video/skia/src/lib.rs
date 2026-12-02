@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use nve_backend_skia::{
-    ExternalTextureBinding, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
+    ExternalMirrorMode, ExternalTextureBinding, PluginCanvas, SkiaTableRegistry, SkiaTableSystem,
 };
 use nve_hash::xxh64;
 use nve_resources::external_frame::{
@@ -195,6 +195,11 @@ impl SkiaTableSystem for VideoSkiaSystem {
     }
 
     #[inline]
+    fn is_external_texture_system(&self) -> bool {
+        true
+    }
+
+    #[inline]
     fn external_texture(&self, store: &NodeStore, node: NodeId) -> Option<ExternalTextureBinding> {
         let texture_id = self.hub.texture_id_for_node(node).or_else(|| {
             let row = store.try_row::<VideoPlayer>(node)?;
@@ -207,8 +212,8 @@ impl SkiaTableSystem for VideoSkiaSystem {
         Some(ExternalTextureBinding {
             texture_id,
             fit: ImageFit::Contain,
-            mirror_x: false,
-            quarter_turns: 0,
+            mirror: ExternalMirrorMode::Auto,
+            quarter_turns: None,
         })
     }
 
@@ -256,13 +261,14 @@ mod tests {
         hub.bind_node(by_bind, custom_id);
         let sys = VideoSkiaSystem::new(Arc::clone(&hub));
 
+        assert!(sys.is_external_texture_system());
         assert_eq!(
             sys.external_texture(&store, by_uri),
             Some(ExternalTextureBinding {
                 texture_id: video_uri_texture_id("https://cdn.nve.dev/clip.mp4"),
                 fit: ImageFit::Contain,
-                mirror_x: false,
-                quarter_turns: 0,
+                mirror: ExternalMirrorMode::Auto,
+                quarter_turns: None,
             })
         );
         assert_eq!(
@@ -270,8 +276,8 @@ mod tests {
             Some(ExternalTextureBinding {
                 texture_id: custom_id,
                 fit: ImageFit::Contain,
-                mirror_x: false,
-                quarter_turns: 0,
+                mirror: ExternalMirrorMode::Auto,
+                quarter_turns: None,
             })
         );
         assert_eq!(sys.external_texture(&store, empty), None);

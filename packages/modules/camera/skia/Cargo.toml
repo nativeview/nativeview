@@ -26,5 +26,9 @@ nve-backend-skia = { workspace = true, features = ["skia-metal"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 
+[[bench]]
+name = "external_texture"
+harness = false
+
 [lints]
 workspace = true

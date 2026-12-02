@@ -365,6 +365,7 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
             ops.push(PaintOp::Plugin {
                 node_id: plugin_nodes[i as usize],
                 rect: LayoutRect { x: 24.0, y: 4.0, width: 16.0, height: 16.0 },
+                radius: 0.0,
                 inherited_text_color: Rgba::WHITE,
                 plugin_epoch: u64::from(i) + 1,
             });

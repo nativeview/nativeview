@@ -7,7 +7,10 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_core_foundation::CGSize;
-use objc2_metal::{MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLPixelFormat};
+use objc2_metal::{
+    MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandQueue, MTLCreateSystemDefaultDevice,
+    MTLDevice, MTLPixelFormat,
+};
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use raw_window_handle::RawWindowHandle;
 use skia_safe::{
@@ -207,4 +210,71 @@ pub(super) unsafe fn render_mtk_view_with_overlays(
         return Err(GpuSurfaceError::FlushFailed(e.to_string()));
     }
     Ok(false)
+}
+
+type MtlCmdBuf = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
+type PendingCmdSlot = Option<(u64, MtlCmdBuf)>;
+
+/// 3-slot in-flight `MTLCommandBuffer` ring tracking monotonic submit/completion tickets.
+pub(super) struct PendingCmdRing {
+    slots: [PendingCmdSlot; 3],
+    next_ticket: u64,
+    completed_ticket: u64,
+}
+
+impl PendingCmdRing {
+    pub(super) fn new() -> Self {
+        Self { slots: [None, None, None], next_ticket: 1, completed_ticket: 0 }
+    }
+
+    pub(super) fn clear(&mut self) { self.slots = [None, None, None]; }
+    #[inline] pub(super) fn current_ticket(&self) -> u64 { self.next_ticket }
+    #[inline] pub(super) fn completed_ticket(&self) -> u64 { self.completed_ticket }
+
+    pub(super) fn mark_sync_completed(&mut self) {
+        self.completed_ticket = self.next_ticket;
+        self.next_ticket = self.next_ticket.saturating_add(1);
+    }
+
+    fn refresh_completed(&mut self) {
+        let done = self.slots.iter().flatten().map(|(t, _)| *t).min()
+            .map_or(self.next_ticket.saturating_sub(1), |t| t.saturating_sub(1));
+        self.completed_ticket = self.completed_ticket.max(done);
+    }
+
+    pub(super) fn poll(&mut self) -> Option<MtlCmdBuf> {
+        for slot in &mut self.slots {
+            match slot.as_ref().map(|(_, cb)| cb.status()) {
+                Some(MTLCommandBufferStatus::Completed) => *slot = None,
+                Some(MTLCommandBufferStatus::Error) => return slot.take().map(|(_, c)| c),
+                _ => {}
+            }
+        }
+        self.refresh_completed();
+        None
+    }
+
+    pub(super) fn push(&mut self, cmd_buf: MtlCmdBuf) -> Option<MtlCmdBuf> {
+        let ticket = self.next_ticket;
+        self.next_ticket = ticket.saturating_add(1);
+        for slot in &mut self.slots {
+            if slot.is_none() {
+                *slot = Some((ticket, cmd_buf));
+                self.refresh_completed();
+                return None;
+            }
+        }
+        if let Some((_, evicted)) = self.slots[0].take() {
+            if !matches!(evicted.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error) {
+                evicted.waitUntilCompleted();
+            }
+            if evicted.status() == MTLCommandBufferStatus::Error {
+                return Some(evicted);
+            }
+        }
+        self.slots.rotate_left(1);
+        self.slots[2] = Some((ticket, cmd_buf));
+        self.refresh_completed();
+        None
+    }
 }

@@ -59,8 +59,7 @@ mod imp {
     };
     use objc2_core_foundation::CGSize;
     use objc2_metal::{
-        MTLCommandBuffer, MTLCommandBufferError, MTLCommandBufferStatus, MTLCommandQueue,
-        MTLDevice, MTLDrawable,
+        MTLCommandBuffer, MTLCommandBufferError, MTLCommandQueue, MTLDevice, MTLDrawable,
     };
     use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
     use raw_window_handle::HasWindowHandle;
@@ -74,7 +73,7 @@ mod imp {
 
     use super::setup::{
         acquire_metal_drawable_surface, create_and_attach_metal_layer, create_metal_context,
-        render_mtk_view_with_overlays,
+        render_mtk_view_with_overlays, PendingCmdRing,
     };
     use super::{
         classify_metal_cmd_error_code, MetalSwapchainConfig, MTL_CMD_BUF_ERR_DEVICE_REMOVED,
@@ -118,7 +117,7 @@ mod imp {
         // Drop order invariant [INV:gpu-context-loss-drop-order]: Skia surfaces & DirectContext
         // must drop strictly BEFORE command queue & MTLDevice.
         target: MetalTarget,
-        pending_cmd_bufs: [Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>; 3],
+        pending_cmd_bufs: PendingCmdRing,
         direct_context: DirectContext,
         command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         _device: Retained<ProtocolObject<dyn MTLDevice>>,
@@ -130,6 +129,26 @@ mod imp {
     }
 
     impl MetalNativeSwapchain {
+        fn new_inner(
+            target: MetalTarget,
+            direct_context: DirectContext,
+            command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+            device: Retained<ProtocolObject<dyn MTLDevice>>,
+        ) -> Self {
+            Self {
+                target,
+                pending_cmd_bufs: PendingCmdRing::new(),
+                direct_context,
+                command_queue,
+                _device: device,
+                consecutive_drawable_misses: 0,
+                context_lost: false,
+                loss_reason: None,
+                loss_code: 0,
+                loss_detail: None,
+            }
+        }
+
         fn record_context_loss(
             &mut self,
             reason: GpuContextLossReason,
@@ -155,7 +174,7 @@ mod imp {
                     surface.take();
                 }
             }
-            self.pending_cmd_bufs = [None, None, None];
+            self.pending_cmd_bufs.clear();
             self.direct_context.abandon();
         }
 
@@ -178,17 +197,8 @@ mod imp {
         }
 
         fn poll_pending_command_buffers(&mut self) -> Result<(), GpuSurfaceError> {
-            for idx in 0..self.pending_cmd_bufs.len() {
-                let status = self.pending_cmd_bufs[idx].as_ref().map(|cb| cb.status());
-                match status {
-                    Some(MTLCommandBufferStatus::Completed) => self.pending_cmd_bufs[idx] = None,
-                    Some(MTLCommandBufferStatus::Error) => {
-                        if let Some(cb) = self.pending_cmd_bufs[idx].take() {
-                            return Err(self.record_cmd_buf_error(&cb));
-                        }
-                    }
-                    _ => {}
-                }
+            if let Some(cb) = self.pending_cmd_bufs.poll() {
+                return Err(self.record_cmd_buf_error(&cb));
             }
             Ok(())
         }
@@ -197,20 +207,9 @@ mod imp {
             &mut self,
             cmd_buf: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
         ) -> Result<(), GpuSurfaceError> {
-            for slot in &mut self.pending_cmd_bufs {
-                if slot.is_none() {
-                    *slot = Some(cmd_buf);
-                    return Ok(());
-                }
+            if let Some(err_cb) = self.pending_cmd_bufs.push(cmd_buf) {
+                return Err(self.record_cmd_buf_error(&err_cb));
             }
-            if let Some(evicted) = self.pending_cmd_bufs[0].take()
-                && evicted.status() == MTLCommandBufferStatus::Error
-            {
-                return Err(self.record_cmd_buf_error(&evicted));
-            }
-            self.pending_cmd_bufs[0] = self.pending_cmd_bufs[1].take();
-            self.pending_cmd_bufs[1] = self.pending_cmd_bufs[2].take();
-            self.pending_cmd_bufs[2] = Some(cmd_buf);
             Ok(())
         }
 
@@ -257,7 +256,7 @@ mod imp {
                     surface.take();
                 }
             }
-            self.pending_cmd_bufs = [None, None, None];
+            self.pending_cmd_bufs.clear();
             if lost {
                 self.direct_context.abandon();
             } else {
@@ -304,8 +303,27 @@ mod imp {
             trim_direct_context_memory(&mut self.direct_context, level);
         }
 
-        fn metal_device_ptr(&self) -> Option<usize> {
-            Some(Retained::as_ptr(&self._device) as usize)
+        fn metal_device(&self) -> Option<crate::gpu::external_texture_metal::MetalDeviceHandle> {
+            Some(self._device.clone())
+        }
+
+        fn current_gpu_ticket(&self) -> u64 {
+            self.pending_cmd_bufs.current_ticket()
+        }
+
+        fn completed_gpu_ticket(&mut self) -> u64 {
+            let _ = self.poll_pending_command_buffers();
+            self.pending_cmd_bufs.completed_ticket()
+        }
+
+        fn sync_gpu_before_evict(&mut self) {
+            if !self.context_lost && !self.direct_context.abandoned() {
+                let _ = self.direct_context.flush_submit_and_sync_cpu();
+            }
+        }
+
+        fn mark_offscreen_synced(&mut self) {
+            self.pending_cmd_bufs.mark_sync_completed();
         }
 
         fn offscreen_surface_and_context_mut(
@@ -446,7 +464,11 @@ mod imp {
                 }
                 MetalTarget::Offscreen { surface } => {
                     let s = surface.as_mut().ok_or(GpuSurfaceError::DrawableUnavailable)?;
-                    self.direct_context.flush_and_submit_surface(s, SyncCpu::Yes)
+                    let res = self.direct_context.flush_and_submit_surface(s, SyncCpu::Yes);
+                    if res.is_ok() {
+                        self.mark_offscreen_synced();
+                    }
+                    res
                 }
             };
             if let Err(e) = flush_res {
@@ -487,6 +509,7 @@ mod imp {
                     Ok::<_, GpuSurfaceError>(cmd_buf)
                 })?;
                 self.push_pending_command_buffer(committed)?;
+                self.poll_pending_command_buffers()?;
             }
             Ok(())
         }
@@ -512,20 +535,12 @@ mod imp {
             let surface =
                 create_ganesh_offscreen_surface(&mut direct_context, mtl_cfg.extent, "Metal")?;
             Ok(Self::new(
-                MetalNativeSwapchain {
-                    target: MetalTarget::Offscreen {
-                        surface: Some(surface),
-                    },
-                    pending_cmd_bufs: [None, None, None],
+                MetalNativeSwapchain::new_inner(
+                    MetalTarget::Offscreen { surface: Some(surface) },
                     direct_context,
                     command_queue,
-                    _device: device,
-                    consecutive_drawable_misses: 0,
-                    context_lost: false,
-                    loss_reason: None,
-                    loss_code: 0,
-                    loss_detail: None,
-                },
+                    device,
+                ),
                 mtl_cfg.extent,
             ))
         }
@@ -547,24 +562,18 @@ mod imp {
             #[cfg(target_os = "ios")]
             let layer = create_and_attach_metal_layer(&device, handle.as_raw(), mtl_cfg)?;
             Ok(Self::new(
-                MetalNativeSwapchain {
-                    target: MetalTarget::WindowLayer {
+                MetalNativeSwapchain::new_inner(
+                    MetalTarget::WindowLayer {
                         layer,
                         active_drawable: None,
                         active_surface: None,
                         #[cfg(target_os = "macos")]
                         ns_view,
                     },
-                    pending_cmd_bufs: [None, None, None],
                     direct_context,
                     command_queue,
-                    _device: device,
-                    consecutive_drawable_misses: 0,
-                    context_lost: false,
-                    loss_reason: None,
-                    loss_code: 0,
-                    loss_detail: None,
-                },
+                    device,
+                ),
                 mtl_cfg.extent,
             ))
         }

@@ -121,6 +121,7 @@ pub enum LocalPaintOp {
     Plugin {
         node_id: NodeId,
         local_rect: LayoutRect,
+        radius: f32,
         inherited_text_color: Rgba,
         plugin_epoch: u64,
     },

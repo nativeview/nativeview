@@ -12,6 +12,7 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use nve_abi::EventBatchBuf;
+pub use nve_resources::external_frame::ExternalMirrorMode;
 use nve_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle, ExternalTextureId,
 };
@@ -24,8 +25,9 @@ use skia_safe::{Canvas, Paint, Path, Picture};
 pub struct ExternalTextureBinding {
     pub texture_id: ExternalTextureId,
     pub fit: ImageFit,
-    pub mirror_x: bool,
-    pub quarter_turns: u8,
+    pub mirror: ExternalMirrorMode,
+    /// Explicit clockwise quarter-turn override (`0..=3`), or `None` to follow `frame.rotation_deg`.
+    pub quarter_turns: Option<u8>,
 }
 
 /// Recording target handed to [`SkiaTableSystem::paint`]: a native Skia canvas in node-local
@@ -135,8 +137,16 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// contexts).
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool;
 
+    /// Returns `true` when this plugin supplies live external textures via
+    /// [`Self::external_texture`]. Static Skia plugins leave the default `false` so
+    /// [`SkiaTableRegistry`] takes a single predicted branch straight to `PluginPictureCache`.
+    fn is_external_texture_system(&self) -> bool {
+        false
+    }
+
     /// Returns a live external-texture binding for `node` (bypassing `PluginPictureCache`).
     ///
+    /// Systems overriding this MUST also return `true` from [`Self::is_external_texture_system`].
     /// Static Skia plugins leave the default `None`.
     fn external_texture(&self, _store: &NodeStore, _node: NodeId) -> Option<ExternalTextureBinding> {
         None
@@ -236,6 +246,7 @@ impl RemovedNodeLog {
 pub struct SkiaTableRegistry {
     systems: Vec<Arc<dyn SkiaTableSystem>>,
     external_frames: Arc<ExternalFrameRegistry>,
+    has_external_texture_systems: bool,
     generation: u64,
     removed: RemovedNodeLog,
 }
@@ -251,6 +262,7 @@ impl SkiaTableRegistry {
         Self {
             systems: Vec::new(),
             external_frames: Arc::new(ExternalFrameRegistry::new()),
+            has_external_texture_systems: false,
             generation: crate::next_plugin_epoch(),
             removed: RemovedNodeLog::new(),
         }
@@ -280,8 +292,18 @@ impl SkiaTableRegistry {
         let slot = system.slot();
         self.systems.retain(|s| s.slot() != slot);
         self.systems.push(Arc::new(system));
+        self.has_external_texture_systems = self
+            .systems
+            .iter()
+            .any(|s| s.is_external_texture_system());
         self.generation = crate::next_plugin_epoch();
         self
+    }
+
+    /// Returns `true` when at least one registered plugin supplies live external textures.
+    #[inline]
+    pub fn has_external_texture_systems(&self) -> bool {
+        self.has_external_texture_systems
     }
 
     /// Process-wide monotonic generation bumped on registry construction and every

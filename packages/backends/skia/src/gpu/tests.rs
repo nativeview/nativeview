@@ -448,6 +448,7 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
         ops: vec![PaintOp::Plugin {
             node_id: n,
             rect: LayoutRect { x: 10.0, y: 10.0, width: 20.0, height: 20.0 },
+            radius: 0.0,
             inherited_text_color: Rgba::WHITE,
             plugin_epoch: 0,
         }],

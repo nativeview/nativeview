@@ -202,11 +202,13 @@ impl ReplaySink for DisplayListSink<'_> {
             LocalPaintOp::Plugin {
                 node_id,
                 local_rect,
+                radius,
                 inherited_text_color,
                 plugin_epoch,
             } => self.ops.push(PaintOp::Plugin {
                 node_id,
                 rect: translate_rect(local_rect, wx, wy),
+                radius,
                 inherited_text_color,
                 plugin_epoch,
             }),

@@ -78,4 +78,9 @@ fn camera_external_texture_and_acquire_latest_are_zero_alloc_with_positive_contr
     });
     assert_eq!(seq, Some(11));
     assert_eq!(acq_allocs, 0, "ExternalFrameRegistry::acquire_latest must be 0-alloc");
+
+    // Verify `SkiaTableRegistry::reset()` invokes `CameraSkiaSystem::reset()` and clears the hub.
+    assert!(!hub.inner().is_empty());
+    registry.reset();
+    assert!(hub.inner().is_empty(), "CameraSkiaSystem::reset must clear CameraFrameHub");
 }

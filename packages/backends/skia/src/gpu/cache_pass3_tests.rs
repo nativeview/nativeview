@@ -530,6 +530,7 @@ fn huge_plugin_node_records_one_uncapped_picture() {
         ops: vec![PaintOp::Plugin {
             node_id: node,
             rect: LayoutRect { x: -4000.0, y: -4000.0, width: 12_000.0, height: 12_000.0 },
+            radius: 0.0,
             inherited_text_color: Rgba::WHITE,
             plugin_epoch: 1,
         }],

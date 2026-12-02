@@ -14,8 +14,12 @@ use nve_resources::external_frame::{
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_tables::tables::{ImageFit, Layout, Position, Visual};
 
+use super::external_texture::ExternalTextureCache;
 use super::{CpuSkiaSurface, GpuSurfaceBackend};
-use crate::{ExternalTextureBinding, PixelBuffer, PluginCanvas, SkiaBackend, SkiaTableSystem};
+use crate::{
+    ExternalMirrorMode, ExternalTextureBinding, PixelBuffer, PluginCanvas, SkiaBackend,
+    SkiaTableSystem,
+};
 
 #[allow(dead_code)]
 #[derive(NveTable)]
@@ -27,12 +31,14 @@ struct TestExtSurface {
     #[effect(paint)]
     #[default(0u8)]
     fit_code: u8,
-    #[effect(paint)]
-    #[default(false)]
-    mirror_x: bool,
+    /// `0` = Auto, `1` = Never, `2` = Always.
     #[effect(paint)]
     #[default(0u8)]
-    quarter_turns: u8,
+    mirror_mode: u8,
+    /// `0` = Auto (`None`), `1..=4` = `Some(code - 1)`.
+    #[effect(paint)]
+    #[default(0u8)]
+    quarter_turns_mode: u8,
 }
 
 struct TestExtSystem;
@@ -46,6 +52,10 @@ impl SkiaTableSystem for TestExtSystem {
         false
     }
 
+    fn is_external_texture_system(&self) -> bool {
+        true
+    }
+
     fn external_texture(&self, store: &NodeStore, node: NodeId) -> Option<ExternalTextureBinding> {
         let row = store.try_row::<TestExtSurface>(node)?;
         let id = u64::from(row.stream_id());
@@ -57,11 +67,20 @@ impl SkiaTableSystem for TestExtSystem {
             2 => ImageFit::Fill,
             _ => ImageFit::Cover,
         };
+        let mirror = match row.mirror_mode() {
+            1 => ExternalMirrorMode::Never,
+            2 => ExternalMirrorMode::Always,
+            _ => ExternalMirrorMode::Auto,
+        };
+        let quarter_turns = match row.quarter_turns_mode() {
+            1..=4 => Some(row.quarter_turns_mode() - 1),
+            _ => None,
+        };
         Some(ExternalTextureBinding {
             texture_id: ExternalTextureId::new(id),
             fit,
-            mirror_x: row.mirror_x(),
-            quarter_turns: row.quarter_turns(),
+            mirror,
+            quarter_turns,
         })
     }
 }
@@ -160,11 +179,68 @@ fn make_cpu_nv12_quadrant_frame(w: u32, h: u32, seq: u64) -> ExternalFrameLease 
     .expect("valid CPU NV12 lease")
 }
 
+fn rgb_to_rec709_limited_yuv(r: u8, g: u8, b: u8) -> (u8, u8, u8) {
+    let (rf, gf, bf) = (f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0);
+    let y_n = 0.2126 * rf + 0.7152 * gf + 0.0722 * bf;
+    let cb_n = (bf - y_n) / 1.8556;
+    let cr_n = (rf - y_n) / 1.5748;
+    let y = (16.0 + 219.0 * y_n).round().clamp(16.0, 235.0) as u8;
+    let cb = (128.0 + 224.0 * cb_n).round().clamp(16.0, 240.0) as u8;
+    let cr = (128.0 + 224.0 * cr_n).round().clamp(16.0, 240.0) as u8;
+    (y, cb, cr)
+}
+
+fn make_cpu_bgra_quadrant_frame(
+    w: u32,
+    h: u32,
+    seq: u64,
+    rotation_deg: u16,
+    mirrored: bool,
+) -> ExternalFrameLease {
+    let stride = w * 4;
+    let mut data = vec![0u8; (stride * h) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let (r, g, b) = quadrant_rgb(x, y, w, h);
+            let px = (y * stride + x * 4) as usize;
+            data[px] = b;
+            data[px + 1] = g;
+            data[px + 2] = r;
+            data[px + 3] = 255;
+        }
+    }
+    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NveFramePlane {
+        offset: 0,
+        stride_bytes: stride,
+        pixel_stride: 4,
+        _pad: 0,
+    };
+    ExternalFrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: w,
+            height: h,
+            pixel_format: FramePixelFormat::Bgra8,
+            color_space: FrameColorSpace::Srgb,
+            transfer: FrameTransfer::Srgb,
+            color_range: FrameColorRange::Full,
+            rotation_deg,
+            mirrored,
+            source_id: 1,
+            timestamp_ns: seq * 16_666_667,
+            frame_seq: seq,
+            planes,
+        },
+        data.into_boxed_slice(),
+    )
+    .expect("valid CPU BGRA8 lease")
+}
+
 fn build_scene_with_ext_node_and_overlay(
     stream_id: u32,
     fit_code: u8,
-    mirror_x: bool,
-    quarter_turns: u8,
+    mirror_mode: u8,
+    quarter_turns_mode: u8,
     border_radius: f32,
 ) -> (NodeStore, SkiaBackend, Arc<ExternalFrameHub>) {
     let mut store = NodeStore::new();
@@ -190,8 +266,8 @@ fn build_scene_with_ext_node_and_overlay(
     tx.edit::<TestExtSurface>(preview)
         .stream_id(stream_id)
         .fit_code(fit_code)
-        .mirror_x(mirror_x)
-        .quarter_turns(quarter_turns);
+        .mirror_mode(mirror_mode)
+        .quarter_turns_mode(quarter_turns_mode);
 
     // Translucent dark-cyan badge composited above the bottom-right quadrant (white background).
     tx.edit::<Layout>(overlay)
@@ -218,7 +294,7 @@ fn build_scene_with_ext_node_and_overlay(
 
 #[test]
 fn external_texture_cpu_nv12_rotation_mirror_clip_overlay_and_bypasses_picture_cache() {
-    let (store, backend, hub) = build_scene_with_ext_node_and_overlay(7, 2, false, 0, 24.0);
+    let (store, backend, hub) = build_scene_with_ext_node_and_overlay(7, 2, 0, 0, 24.0);
     hub.publish(
         ExternalTextureId::new(7),
         make_cpu_nv12_quadrant_frame(160, 160, 1),
@@ -255,8 +331,8 @@ fn external_texture_cpu_nv12_rotation_mirror_clip_overlay_and_bypasses_picture_c
     let ov = buf.get_rgb(120, 120).expect("overlay pixel");
     assert_rgb_close(ov, (120, 180, 220), 6, "translucent overlay over NV12");
 
-    // Verify horizontal mirror flips TL <-> TR.
-    let (store_m, backend_m, hub_m) = build_scene_with_ext_node_and_overlay(8, 2, true, 0, 0.0);
+    // Verify horizontal mirror (Always = 2) flips TL <-> TR.
+    let (store_m, backend_m, hub_m) = build_scene_with_ext_node_and_overlay(8, 2, 2, 0, 0.0);
     hub_m.publish(
         ExternalTextureId::new(8),
         make_cpu_nv12_quadrant_frame(160, 160, 1),
@@ -271,8 +347,8 @@ fn external_texture_cpu_nv12_rotation_mirror_clip_overlay_and_bypasses_picture_c
     assert_rgb_close(buf_m.get_rgb(40, 40).expect("mirrored TL"), QUAD_TR, 4, "mirrored TL=TR");
     assert_rgb_close(buf_m.get_rgb(120, 40).expect("mirrored TR"), QUAD_TL, 4, "mirrored TR=TL");
 
-    // Verify 90° CW quarter turn rotates TL(Red) -> TR and BL(Blue) -> TL.
-    let (store_r, backend_r, hub_r) = build_scene_with_ext_node_and_overlay(9, 2, false, 1, 0.0);
+    // Verify 90° CW quarter turn (mode 2 = Some(1)) rotates TL(Red) -> TR and BL(Blue) -> TL.
+    let (store_r, backend_r, hub_r) = build_scene_with_ext_node_and_overlay(9, 2, 0, 2, 0.0);
     hub_r.publish(
         ExternalTextureId::new(9),
         make_cpu_nv12_quadrant_frame(160, 160, 1),
@@ -289,6 +365,234 @@ fn external_texture_cpu_nv12_rotation_mirror_clip_overlay_and_bypasses_picture_c
 
     // Avoid unused warning on LayoutRect import when metal feature is off.
     let _ = LayoutRect::default();
+}
+
+#[test]
+fn external_texture_non_square_rotation_90_and_270_with_cover_and_contain() {
+    let clear = ColorRgba::rgb(10, 20, 30);
+    // 160x80 landscape frame rotated 90° CW becomes 80x160 portrait -> Contain leaves 40px sidebars.
+    let (store_c90, backend_c90, hub_c90) = build_scene_with_ext_node_and_overlay(20, 1, 0, 2, 0.0);
+    hub_c90.publish(
+        ExternalTextureId::new(20),
+        make_cpu_bgra_quadrant_frame(160, 80, 1, 0, false),
+    );
+    let mut cpu = CpuSkiaSurface::new(160, 160).expect("cpu");
+    let (scene, reg) = backend_c90.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store_c90, reg)))
+        .expect("render");
+    let mut buf = PixelBuffer::new(160, 160);
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    // Left/right letterbox margins must be untouched clear color.
+    assert_eq!(buf.get_rgb(10, 80), Some((10, 20, 30)), "90° Contain left margin");
+    assert_eq!(buf.get_rgb(150, 80), Some((10, 20, 30)), "90° Contain right margin");
+    // Inside x=[40..120], 90° CW puts BL(Blue) at top-left (60, 40) and TL(Red) at top-right (100, 40).
+    assert_rgb_close(buf.get_rgb(60, 40).expect("90° TL"), QUAD_BL, 4, "90° Contain BL->TL");
+    assert_rgb_close(buf.get_rgb(100, 40).expect("90° TR"), QUAD_TL, 4, "90° Contain TL->TR");
+
+    // 160x80 rotated 270° CW (mode 4 = Some(3)) with Cover (fit_code = 0) fills full 160x160.
+    let (store_v270, backend_v270, hub_v270) =
+        build_scene_with_ext_node_and_overlay(21, 0, 0, 4, 0.0);
+    hub_v270.publish(
+        ExternalTextureId::new(21),
+        make_cpu_bgra_quadrant_frame(160, 80, 1, 0, false),
+    );
+    let (scene, reg) = backend_v270.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store_v270, reg)))
+        .expect("render");
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    // 270° CW puts TR(Green) on left and BR(White) on right near center band, filling x=10 and x=150.
+    assert_rgb_close(buf.get_rgb(10, 40).expect("270° Cover left"), QUAD_TR, 4, "270° Cover left");
+    assert_rgb_close(buf.get_rgb(150, 40).expect("270° Cover right"), QUAD_BR, 4, "270° Cover right");
+}
+
+#[test]
+fn external_texture_mirror_modes_and_orientation_override() {
+    let mut cpu = CpuSkiaSurface::new(160, 160).expect("cpu");
+    let mut buf = PixelBuffer::new(160, 160);
+    // `frame.is_mirrored() == true` across Auto (0), Never (1), Always (2).
+    for (mode, exp_tl, exp_tr, label) in [
+        (0u8, QUAD_TR, QUAD_TL, "Auto+mirrored"),
+        (1u8, QUAD_TL, QUAD_TR, "Never+mirrored"),
+        (2u8, QUAD_TR, QUAD_TL, "Always+mirrored (no XOR cancel)"),
+    ] {
+        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(30 + u32::from(mode), 2, mode, 0, 0.0);
+        hub.publish(
+            ExternalTextureId::new(30 + u64::from(mode)),
+            make_cpu_bgra_quadrant_frame(64, 64, 1, 0, true),
+        );
+        let (scene, reg) = backend.scene_paint_parts();
+        cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+            .expect("render");
+        cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+        assert_rgb_close(buf.get_rgb(40, 40).expect("TL"), exp_tl, 4, &format!("{label} TL"));
+        assert_rgb_close(buf.get_rgb(120, 40).expect("TR"), exp_tr, 4, &format!("{label} TR"));
+    }
+
+    // Explicit Portrait lock (`Some(0)`, mode 1) overrides `frame.rotation_deg == 90`, while Auto (mode 0) follows it.
+    let (store_auto, backend_auto, hub_auto) = build_scene_with_ext_node_and_overlay(35, 2, 0, 0, 0.0);
+    hub_auto.publish(ExternalTextureId::new(35), make_cpu_bgra_quadrant_frame(64, 64, 1, 90, false));
+    let (scene, reg) = backend_auto.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store_auto, reg)))
+        .expect("render auto rot");
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert_rgb_close(buf.get_rgb(40, 40).expect("auto rot90 TL"), QUAD_BL, 4, "Auto follows frame rotation 90°");
+
+    let (store_lock, backend_lock, hub_lock) = build_scene_with_ext_node_and_overlay(36, 2, 0, 1, 0.0);
+    hub_lock.publish(ExternalTextureId::new(36), make_cpu_bgra_quadrant_frame(64, 64, 1, 90, false));
+    let (scene, reg) = backend_lock.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store_lock, reg)))
+        .expect("render portrait lock");
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert_rgb_close(buf.get_rgb(40, 40).expect("lock0 TL"), QUAD_TL, 4, "Explicit Portrait lock overrides rotation");
+}
+
+#[test]
+fn external_texture_visual_opacity_odd_nv12_3x3_and_rec709_limited() {
+    // 1. Visual::opacity(0.5) blends external texture over solid clear background.
+    let (mut store, mut backend, hub) = build_scene_with_ext_node_and_overlay(40, 2, 0, 0, 0.0);
+    let preview = store.children(NodeId::ROOT)[0];
+    let mut tx = store.tx();
+    tx.edit::<Visual>(preview).opacity(0.5);
+    let mut cs = ChangeSet::default();
+    tx.commit_into(&mut cs);
+    backend.commit(&store, &cs).expect("commit opacity");
+    hub.publish(ExternalTextureId::new(40), make_cpu_bgra_quadrant_frame(64, 64, 1, 0, false));
+
+    let mut cpu = CpuSkiaSurface::new(160, 160).expect("cpu");
+    let (scene, reg) = backend.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::rgb(20, 40, 60), Some((&store, reg)))
+        .expect("render opacity");
+    let mut buf = PixelBuffer::new(160, 160);
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    // 0.5 * QUAD_TL(230,35,35) + 0.5 * (20,40,60) = (125, 38, 48).
+    assert_rgb_close(buf.get_rgb(40, 40).expect("opacity TL"), (125, 38, 48), 5, "Visual::opacity(0.5)");
+
+    // 2. Odd 3x3 NV12 dimensions decode cleanly without OOB.
+    let (store_odd, backend_odd, hub_odd) = build_scene_with_ext_node_and_overlay(41, 2, 0, 0, 0.0);
+    hub_odd.publish(ExternalTextureId::new(41), make_cpu_nv12_quadrant_frame(3, 3, 1));
+    let (scene, reg) = backend_odd.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store_odd, reg)))
+        .expect("render 3x3 NV12");
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert_rgb_close(buf.get_rgb(10, 10).expect("3x3 TL"), QUAD_TL, 8, "3x3 odd NV12 TL");
+    assert_rgb_close(buf.get_rgb(150, 150).expect("3x3 BR"), QUAD_BR, 8, "3x3 odd NV12 BR");
+
+    // 3. Rec.709 limited-range (video range) NV12 CPU decoding.
+    let (w, h) = (64u32, 64u32);
+    let y_len = (w * h) as usize;
+    let uv_stride = w;
+    let mut data = vec![0u8; y_len + (uv_stride * (h / 2)) as usize];
+    for y in 0..h {
+        for x in 0..w {
+            let (r, g, b) = quadrant_rgb(x, y, w, h);
+            let (luma, _, _) = rgb_to_rec709_limited_yuv(r, g, b);
+            data[(y * w + x) as usize] = luma;
+        }
+    }
+    for cy in 0..(h / 2) {
+        for cx in 0..(w / 2) {
+            let (r, g, b) = quadrant_rgb(cx * 2, cy * 2, w, h);
+            let (_, cb, cr) = rgb_to_rec709_limited_yuv(r, g, b);
+            let idx = y_len + (cy * uv_stride + cx * 2) as usize;
+            data[idx] = cb;
+            data[idx + 1] = cr;
+        }
+    }
+    let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+    planes[0] = NveFramePlane { offset: 0, stride_bytes: w, pixel_stride: 1, _pad: 0 };
+    planes[1] = NveFramePlane { offset: y_len as u32, stride_bytes: uv_stride, pixel_stride: 2, _pad: 0 };
+    let rec709 = ExternalFrameLease::from_cpu_buffer(
+        CpuFrameDesc {
+            width: w,
+            height: h,
+            pixel_format: FramePixelFormat::Nv12,
+            color_space: FrameColorSpace::Rec709,
+            transfer: FrameTransfer::Srgb,
+            color_range: FrameColorRange::Video,
+            rotation_deg: 0,
+            mirrored: false,
+            source_id: 1,
+            timestamp_ns: 1,
+            frame_seq: 1,
+            planes,
+        },
+        data.into_boxed_slice(),
+    )
+    .expect("valid Rec.709 video-range NV12 lease");
+    let (store_709, backend_709, hub_709) = build_scene_with_ext_node_and_overlay(42, 2, 0, 0, 0.0);
+    hub_709.publish(ExternalTextureId::new(42), rec709);
+    let (scene, reg) = backend_709.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store_709, reg)))
+        .expect("render Rec.709 limited");
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert_rgb_close(buf.get_rgb(40, 40).expect("709 TL"), QUAD_TL, 5, "Rec.709 limited TL");
+    assert_rgb_close(buf.get_rgb(120, 40).expect("709 TR"), QUAD_TR, 5, "Rec.709 limited TR");
+    assert_rgb_close(buf.get_rgb(40, 120).expect("709 BL"), QUAD_BL, 5, "Rec.709 limited BL");
+}
+
+#[test]
+fn external_texture_coexists_with_paint_plugin_and_evicts_on_remove_or_unseen_sweep() {
+    #[allow(dead_code)]
+    #[derive(NveTable)]
+    #[nve_table(name = "nve.test.ext_badge_paint", storage = "sparse", flags = "publish")]
+    struct BadgePaintTable {
+        #[effect(realize, paint)]
+        #[default(false)]
+        enabled: bool,
+    }
+
+    struct BadgePaintSystem;
+    impl SkiaTableSystem for BadgePaintSystem {
+        fn slot(&self) -> TableSlot {
+            BadgePaintTable::slot()
+        }
+        fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
+            if !store.try_row::<BadgePaintTable>(node).is_some_and(|r| r.enabled()) {
+                return false;
+            }
+            crate::table_system::fill_test_rect(
+                target,
+                (0.0, 0.0, 24.0, 24.0),
+                ColorRgba::rgb(250, 220, 10),
+            );
+            true
+        }
+    }
+
+    let (mut store, mut backend, hub) = build_scene_with_ext_node_and_overlay(50, 2, 0, 0, 0.0);
+    backend.register_table_system(BadgePaintSystem);
+    let preview = store.children(NodeId::ROOT)[0];
+    let mut tx = store.tx();
+    tx.edit::<BadgePaintTable>(preview).enabled(true);
+    let mut cs = ChangeSet::default();
+    tx.commit_into(&mut cs);
+    backend.commit(&store, &cs).expect("commit dual plugin");
+    hub.publish(ExternalTextureId::new(50), make_cpu_bgra_quadrant_frame(64, 64, 1, 0, false));
+
+    let mut cpu = CpuSkiaSurface::new(160, 160).expect("cpu");
+    let (scene, reg) = backend.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+        .expect("render dual plugin");
+    let mut buf = PixelBuffer::new(160, 160);
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    // Top-left (10,10) painted by BadgePaintSystem; (120,40) painted by TestExtSystem!
+    assert_eq!(buf.get_rgb(10, 10), Some((250, 220, 10)), "paint() plugin must not be skipped");
+    assert_rgb_close(buf.get_rgb(120, 40).expect("ext TR"), QUAD_TR, 4, "external texture painted");
+
+    // Verify `ExternalTextureCache::evict_texture` + `sweep_unseen` + async retirement ring!
+    let mut cache = ExternalTextureCache::new();
+    cache.begin_frame();
+    cache.sync_gpu_frame(1, 0);
+    let tex = ExternalTextureId::new(50);
+    assert_eq!(cache.entries_len(), 0);
+    assert_eq!(cache.retired_len(), 0);
+    // Remove from hub -> next render sees `acquire_latest == None` and leaves background clear.
+    assert!(hub.remove(tex));
+    let (scene, reg) = backend.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::rgb(5, 6, 7), Some((&store, reg)))
+        .expect("render after remove");
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert_eq!(buf.get_rgb(120, 40), Some((5, 6, 7)), "removed stream must not draw stale frame");
 }
 
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
@@ -319,6 +623,7 @@ mod metal_iosurface_tests {
 
     const PIX_FMT_32_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
     const PIX_FMT_420F: u32 = u32::from_be_bytes(*b"420f");
+    const PIX_FMT_420V: u32 = u32::from_be_bytes(*b"420v");
     const IOSURFACE_LOCK_READ_ONLY: u32 = 1;
 
     #[link(name = "CoreFoundation", kind = "framework")]
@@ -651,7 +956,7 @@ mod metal_iosurface_tests {
     fn external_texture_metal_bgra8_and_nv12_iosurface_quadrants_clip_overlay_and_cpu_parity() {
         let live_refs = Arc::new(AtomicIsize::new(0));
         let clear = ColorRgba::rgb(12, 16, 24);
-        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(42, 2, false, 0, 24.0);
+        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(42, 2, 0, 0, 24.0);
         let tex_id = ExternalTextureId::new(42);
 
         for (seq, fmt, label) in [
@@ -723,7 +1028,7 @@ mod metal_iosurface_tests {
             allow_cpu_fallback: false,
             ..Default::default()
         };
-        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(77, 2, false, 0, 24.0);
+        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(77, 2, 0, 0, 24.0);
         let tex_id = ExternalTextureId::new(77);
 
         let lease = create_iosurface_quadrant_lease(
@@ -786,5 +1091,438 @@ mod metal_iosurface_tests {
             0,
             "all ExternalFrameLease refs must balance to exact 0 after 3 recovery rounds"
         );
+    }
+
+    fn create_cv_pixel_buffer_quadrant_lease(
+        w: u32,
+        h: u32,
+        pixel_format: FramePixelFormat,
+        color_space: FrameColorSpace,
+        color_range: FrameColorRange,
+        seq: u64,
+        live_counter: Arc<AtomicIsize>,
+    ) -> ExternalFrameLease {
+        let cv_fmt = match (pixel_format, color_range) {
+            (FramePixelFormat::Bgra8, _) => PIX_FMT_32_BGRA,
+            (FramePixelFormat::Nv12, FrameColorRange::Video) => PIX_FMT_420V,
+            (FramePixelFormat::Nv12, _) => PIX_FMT_420F,
+            _ => unreachable!("BGRA8 or NV12"),
+        };
+        // SAFETY: CoreFoundation + CoreVideo allocate a real Metal-compatible CVPixelBuffer.
+        let (pb, iosurface) = unsafe {
+            let empty_dict = CFDictionaryCreate(
+                ptr::null(),
+                ptr::null(),
+                ptr::null(),
+                0,
+                &raw const kCFTypeDictionaryKeyCallBacks,
+                &raw const kCFTypeDictionaryValueCallBacks,
+            );
+            let keys = [
+                kCVPixelBufferIOSurfacePropertiesKey,
+                kCVPixelBufferMetalCompatibilityKey,
+            ];
+            let vals = [empty_dict.cast_const(), kCFBooleanTrue];
+            let attrs = CFDictionaryCreate(
+                ptr::null(),
+                keys.as_ptr(),
+                vals.as_ptr(),
+                2,
+                &raw const kCFTypeDictionaryKeyCallBacks,
+                &raw const kCFTypeDictionaryValueCallBacks,
+            );
+            let mut pb = ptr::null_mut();
+            let status = CVPixelBufferCreate(
+                ptr::null(),
+                w as usize,
+                h as usize,
+                cv_fmt,
+                attrs.cast_const(),
+                &mut pb,
+            );
+            CFRelease(attrs.cast());
+            CFRelease(empty_dict.cast());
+            assert_eq!(status, 0);
+            let surface = CVPixelBufferGetIOSurface(pb);
+            assert!(!surface.is_null());
+            (pb, surface)
+        };
+
+        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        // SAFETY: populate pixels via IOSurface backing of `pb`.
+        unsafe {
+            assert_eq!(IOSurfaceLock(iosurface, 0, ptr::null_mut()), 0);
+            match pixel_format {
+                FramePixelFormat::Bgra8 => {
+                    let base = IOSurfaceGetBaseAddress(iosurface);
+                    let stride = IOSurfaceGetBytesPerRow(iosurface);
+                    for y in 0..h as usize {
+                        let row = std::slice::from_raw_parts_mut(base.add(y * stride), stride);
+                        for x in 0..w as usize {
+                            let (r, g, b) = quadrant_rgb(x as u32, y as u32, w, h);
+                            let px = x * 4;
+                            row[px] = b;
+                            row[px + 1] = g;
+                            row[px + 2] = r;
+                            row[px + 3] = 255;
+                        }
+                    }
+                    planes[0] = NveFramePlane { offset: 0, stride_bytes: stride as u32, pixel_stride: 4, _pad: 0 };
+                }
+                FramePixelFormat::Nv12 => {
+                    let y_base = IOSurfaceGetBaseAddressOfPlane(iosurface, 0);
+                    let y_stride = IOSurfaceGetBytesPerRowOfPlane(iosurface, 0);
+                    let uv_base = IOSurfaceGetBaseAddressOfPlane(iosurface, 1);
+                    let uv_stride = IOSurfaceGetBytesPerRowOfPlane(iosurface, 1);
+                    let conv = if color_space == FrameColorSpace::Rec709
+                        && color_range == FrameColorRange::Video
+                    {
+                        super::rgb_to_rec709_limited_yuv
+                    } else {
+                        rgb_to_rec601_full_yuv
+                    };
+                    for y in 0..h as usize {
+                        let row = std::slice::from_raw_parts_mut(y_base.add(y * y_stride), y_stride);
+                        for (x, slot) in row.iter_mut().enumerate().take(w as usize) {
+                            let (r, g, b) = quadrant_rgb(x as u32, y as u32, w, h);
+                            *slot = conv(r, g, b).0;
+                        }
+                    }
+                    for cy in 0..(h as usize).div_ceil(2) {
+                        let row = std::slice::from_raw_parts_mut(uv_base.add(cy * uv_stride), uv_stride);
+                        for cx in 0..(w as usize).div_ceil(2) {
+                            let (r, g, b) = quadrant_rgb((cx * 2) as u32, (cy * 2) as u32, w, h);
+                            let (_, cb, cr) = conv(r, g, b);
+                            row[cx * 2] = cb;
+                            row[cx * 2 + 1] = cr;
+                        }
+                    }
+                    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 1, _pad: 0 };
+                    planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 2, _pad: 0 };
+                }
+                _ => {}
+            }
+            assert_eq!(IOSurfaceUnlock(iosurface, 0, ptr::null_mut()), 0);
+        }
+
+        // Reuse TrackedIosurfaceCtx by retaining `pb` via CFRetain/CFRelease on `surface` slot
+        // and mapping CPU via `iosurface` (`pb` stays alive via `CFRetain` until release!).
+        struct TrackedCvPbCtx {
+            pb: *mut c_void,
+            surface: *mut c_void,
+            plane_count: u32,
+            refs: AtomicUsize,
+            live_counter: Arc<AtomicIsize>,
+        }
+        unsafe extern "C" fn cvpb_retain(ctx: *mut c_void) {
+            // SAFETY: `ctx` is a live `Box::into_raw` pointer to `TrackedCvPbCtx`.
+            let st = unsafe { &*(ctx as *const TrackedCvPbCtx) };
+            st.refs.fetch_add(1, Ordering::Relaxed);
+            st.live_counter.fetch_add(1, Ordering::Relaxed);
+            // SAFETY: `st.pb` is a live `CVPixelBufferRef`.
+            unsafe { CFRetain(st.pb.cast()) };
+        }
+        unsafe extern "C" fn cvpb_release(ctx: *mut c_void) {
+            // SAFETY: `ctx` is a live `Box::into_raw` pointer to `TrackedCvPbCtx`.
+            let st = unsafe { &*(ctx as *const TrackedCvPbCtx) };
+            st.live_counter.fetch_sub(1, Ordering::AcqRel);
+            // SAFETY: paired with initial creation or `cvpb_retain`.
+            unsafe { CFRelease(st.pb.cast()) };
+            if st.refs.fetch_sub(1, Ordering::Release) == 1 {
+                fence(Ordering::Acquire);
+                // SAFETY: last reference dropped; reclaim `TrackedCvPbCtx`.
+                drop(unsafe { Box::from_raw(ctx as *mut TrackedCvPbCtx) });
+            }
+        }
+        unsafe extern "C" fn cvpb_map_cpu(
+            ctx: *mut c_void,
+            out_planes: *mut NveMappedPlane,
+            max_planes: u32,
+            out_plane_count: *mut u32,
+        ) -> bool {
+            // SAFETY: `ctx` is a live `TrackedCvPbCtx`.
+            let st = unsafe { &*(ctx as *const TrackedCvPbCtx) };
+            // SAFETY: `st.surface` is the backing `IOSurfaceRef` kept alive by `st.pb`.
+            if unsafe { IOSurfaceLock(st.surface, IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) } != 0 {
+                return false;
+            }
+            let count = st.plane_count.min(max_planes);
+            for i in 0..count as usize {
+                // SAFETY: `st.surface` is locked read-only above.
+                let (base, stride, height) = unsafe {
+                    if st.plane_count == 1 {
+                        (
+                            IOSurfaceGetBaseAddress(st.surface),
+                            IOSurfaceGetBytesPerRow(st.surface),
+                            IOSurfaceGetHeight(st.surface),
+                        )
+                    } else {
+                        (
+                            IOSurfaceGetBaseAddressOfPlane(st.surface, i),
+                            IOSurfaceGetBytesPerRowOfPlane(st.surface, i),
+                            IOSurfaceGetHeightOfPlane(st.surface, i),
+                        )
+                    }
+                };
+                // SAFETY: caller provides `out_planes` with capacity `max_planes >= count`.
+                unsafe {
+                    *out_planes.add(i) = NveMappedPlane {
+                        data: base.cast_const(),
+                        len: stride * height,
+                        stride_bytes: stride as u32,
+                        pixel_stride: if st.plane_count == 1 { 4 } else if i == 0 { 1 } else { 2 },
+                        _pad: 0,
+                    };
+                }
+            }
+            // SAFETY: caller provides valid writable `out_plane_count`.
+            unsafe { *out_plane_count = count };
+            true
+        }
+        unsafe extern "C" fn cvpb_unmap_cpu(ctx: *mut c_void) {
+            // SAFETY: `ctx` is a live `TrackedCvPbCtx`.
+            let st = unsafe { &*(ctx as *const TrackedCvPbCtx) };
+            // SAFETY: paired 1-to-1 with `cvpb_map_cpu`.
+            unsafe { IOSurfaceUnlock(st.surface, IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) };
+        }
+
+        let plane_count = pixel_format.plane_count();
+        live_counter.fetch_add(1, Ordering::Relaxed);
+        let ctx = Box::into_raw(Box::new(TrackedCvPbCtx {
+            pb,
+            surface: iosurface,
+            plane_count: u32::from(plane_count),
+            refs: AtomicUsize::new(1),
+            live_counter,
+        })) as *mut c_void;
+
+        let frame = ExternalFrame {
+            version: NVE_VIDEO_FRAME_VERSION,
+            plane_count,
+            pixel_format: pixel_format as u8,
+            color_space: color_space as u8,
+            transfer: FrameTransfer::Srgb as u8,
+            color_range: color_range as u8,
+            flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_CPU_MAPPABLE,
+            _pad0: 0,
+            width: w,
+            height: h,
+            rotation_deg: 0,
+            _pad1: 0,
+            source_id: 1,
+            timestamp_ns: seq * 16_666_667,
+            frame_seq: seq,
+            planes,
+            backing_kind: FrameBackingKind::CvPixelBuffer as u8,
+            _pad2: [0; 3],
+            raw_handle: pb as usize as u64,
+            aux_handle: 0,
+            lease_ctx: ctx,
+            retain_fn: Some(cvpb_retain),
+            release_fn: Some(cvpb_release),
+            map_cpu_fn: Some(cvpb_map_cpu),
+            unmap_cpu_fn: Some(cvpb_unmap_cpu),
+            _reserved_ptr: ptr::null_mut(),
+        };
+        // SAFETY: `frame` transfers one live retain on `TrackedCvPbCtx` + `CVPixelBufferRef`.
+        unsafe { ExternalFrameLease::from_raw_owned(frame) }.expect("valid CVPixelBuffer lease")
+    }
+
+    #[test]
+    fn external_texture_metal_cvpixelbuffer_rec709_limited_and_stale_lease_eviction() {
+        let live_refs = Arc::new(AtomicIsize::new(0));
+        let clear = ColorRgba::rgb(12, 16, 24);
+        let (mut store, mut backend, hub) = build_scene_with_ext_node_and_overlay(88, 2, 0, 0, 20.0);
+        let tex_id = ExternalTextureId::new(88);
+
+        // 1. Direct `FrameBackingKind::CvPixelBuffer` + Rec.709 video-range NV12 Metal <-> CPU parity.
+        let lease = create_cv_pixel_buffer_quadrant_lease(
+            160,
+            160,
+            FramePixelFormat::Nv12,
+            FrameColorSpace::Rec709,
+            FrameColorRange::Video,
+            1,
+            Arc::clone(&live_refs),
+        );
+        hub.publish(tex_id, lease);
+        assert_eq!(live_refs.load(Ordering::Acquire), 1);
+
+        let mut gpu = metal_gpu_surface();
+        let mut cpu = CpuSkiaSurface::new(160, 160).expect("cpu");
+        let (scene, reg) = backend.scene_paint_parts();
+        gpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg)))
+            .expect("Metal CVPixelBuffer render");
+        cpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg)))
+            .expect("CPU CVPixelBuffer render");
+
+        assert_eq!(
+            live_refs.load(Ordering::Acquire),
+            2,
+            "Metal GPU cache must retain CVPixelBuffer lease"
+        );
+
+        let mut gpu_buf = PixelBuffer::new(160, 160);
+        let mut cpu_buf = PixelBuffer::new(160, 160);
+        gpu.copy_to_pixel_buffer(&mut gpu_buf).expect("Metal readback");
+        cpu.copy_to_pixel_buffer(&mut cpu_buf).expect("CPU readback");
+        assert_rgb_close(gpu_buf.get_rgb(40, 40).expect("TL"), QUAD_TL, 5, "CVPB Rec.709 TL");
+        assert_rgb_close(gpu_buf.get_rgb(120, 40).expect("TR"), QUAD_TR, 5, "CVPB Rec.709 TR");
+        assert_rgb_close(gpu_buf.get_rgb(40, 120).expect("BL"), QUAD_BL, 5, "CVPB Rec.709 BL");
+        for (x, y) in [(40, 40), (120, 40), (40, 120), (150, 150)] {
+            assert_rgb_close(
+                gpu_buf.get_rgb(x, y).expect("gpu"),
+                cpu_buf.get_rgb(x, y).expect("cpu"),
+                5,
+                &format!("CVPB Rec.709 CPU<->Metal parity ({x},{y})"),
+            );
+        }
+
+        // 2. Removing the stream from the hub MUST evict the GPU-held lease immediately on next frame.
+        assert!(hub.remove(tex_id));
+        assert_eq!(live_refs.load(Ordering::Acquire), 1, "only GPU cache holds lease before frame");
+        gpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg)))
+            .expect("Metal render after hub.remove");
+        assert_eq!(
+            live_refs.load(Ordering::Acquire),
+            0,
+            "stale Metal lease must be evicted to exact 0 refs when acquire_latest returns None"
+        );
+
+        // 3. Re-publish, render, then unmount the preview node -> 2-frame unseen sweep evicts lease to 0!
+        let lease2 = create_cv_pixel_buffer_quadrant_lease(
+            160,
+            160,
+            FramePixelFormat::Bgra8,
+            FrameColorSpace::Srgb,
+            FrameColorRange::Full,
+            2,
+            Arc::clone(&live_refs),
+        );
+        hub.publish(tex_id, lease2);
+        gpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg)))
+            .expect("Metal BGRA8 CVPB render");
+        assert_eq!(live_refs.load(Ordering::Acquire), 2);
+        assert!(hub.remove(tex_id));
+        assert_eq!(live_refs.load(Ordering::Acquire), 1);
+
+        // Unmount preview node so draw_plugin_op is no longer called for it at all.
+        let mut tx = store.tx();
+        tx.set_children(nve_store::NodeId::ROOT, &[]);
+        let mut cs = nve_store::ChangeSet::default();
+        tx.commit_into(&mut cs);
+        use nve_engine::StoreBackend;
+        backend.commit(&store, &cs).expect("commit unmount");
+        let (scene2, reg2) = backend.scene_paint_parts();
+        // Frame +1 (1 unseen frame): tolerated.
+        gpu.render_scene_cached_with_plugins(scene2, 1.0, clear, Some((&store, reg2)))
+            .expect("unseen frame 1");
+        assert_eq!(live_refs.load(Ordering::Acquire), 1);
+        // Frame +2 (2 unseen frames): swept immediately!
+        gpu.render_scene_cached_with_plugins(scene2, 1.0, clear, Some((&store, reg2)))
+            .expect("unseen frame 2");
+        assert_eq!(
+            live_refs.load(Ordering::Acquire),
+            0,
+            "unmounted node lease must be swept after 2 unseen frames (exact 0 leaked refs)"
+        );
+        drop(gpu);
+    }
+
+    #[test]
+    fn external_texture_metal_async_retirement_ring_retains_until_ticket_completes() {
+        let live_refs = Arc::new(AtomicIsize::new(0));
+        let cfg = GpuSurfaceConfig {
+            width: 160,
+            height: 160,
+            scale_factor: 1.0,
+            preferred_backend: GpuBackendKind::Metal,
+            allow_cpu_fallback: false,
+            ..Default::default()
+        };
+        let mut sw = MetalSwapchain::new_offscreen(cfg).expect("MetalSwapchain");
+        let tex_id = ExternalTextureId::new(91);
+        let l1 = create_iosurface_quadrant_lease(160, 160, FramePixelFormat::Nv12, 1, Arc::clone(&live_refs));
+        let l2 = create_iosurface_quadrant_lease(160, 160, FramePixelFormat::Nv12, 2, Arc::clone(&live_refs));
+        assert_eq!(live_refs.load(Ordering::Acquire), 2);
+
+        // Simulate async WindowLayer ticket 1 in flight (completed_ticket = 0).
+        {
+            let mut caches = sw.renderer.caches.borrow_mut();
+            caches.external_textures.sync_gpu_frame(1, 0);
+            caches.external_textures.begin_frame();
+            let dc = sw.inner.direct_context_mut();
+            let tag = caches.sync_gpu_context(Some(dc));
+            assert!(caches.external_textures.resolve_image(tex_id, l1, tag, Some(dc)).is_some());
+            assert_eq!(caches.external_textures.retired_len(), 0);
+        }
+        // Frame 2 replaces `l1` with `l2` while ticket 1 is STILL in flight (`completed = 0`).
+        {
+            let mut caches = sw.renderer.caches.borrow_mut();
+            caches.external_textures.sync_gpu_frame(2, 0);
+            caches.external_textures.begin_frame();
+            let dc = sw.inner.direct_context_mut();
+            let tag = caches.sync_gpu_context(Some(dc));
+            assert!(caches.external_textures.resolve_image(tex_id, l2, tag, Some(dc)).is_some());
+            assert_eq!(
+                caches.external_textures.retired_len(),
+                1,
+                "replaced frame from in-flight ticket 1 must remain in retirement ring"
+            );
+        }
+        // Both l1 (in retired) and l2 (active) must still be alive!
+        assert_eq!(live_refs.load(Ordering::Acquire), 2);
+
+        // Once GPU completes ticket 1, `finish_gpu_frame(1)` releases l1.
+        sw.renderer.caches.borrow_mut().external_textures.finish_gpu_frame(1);
+        assert_eq!(sw.renderer.caches.borrow().external_textures.retired_len(), 0);
+        assert_eq!(live_refs.load(Ordering::Acquire), 1, "ticket 1 lease must be released");
+
+        drop(sw);
+        assert_eq!(live_refs.load(Ordering::Acquire), 0, "all leases released on drop");
+    }
+
+    #[test]
+    fn external_texture_metal_cvpixelbuffer_dimension_mismatch_falls_back_to_cpu() {
+        let live_refs = Arc::new(AtomicIsize::new(0));
+        // Real 64x64 BGRA8 CVPixelBuffer, but declare `width=32, height=32` on ExternalFrame so
+        // `import_metal_frame` rejects the dimension mismatch and falls back cleanly to CPU.
+        let base_lease = create_cv_pixel_buffer_quadrant_lease(
+            64,
+            64,
+            FramePixelFormat::Bgra8,
+            FrameColorSpace::Srgb,
+            FrameColorRange::Full,
+            1,
+            Arc::clone(&live_refs),
+        );
+        let mut bad_frame = *base_lease.frame();
+        bad_frame.width = 32;
+        bad_frame.height = 32;
+        // Retain via the base lease's retain_fn so ownership is balanced cleanly.
+        if let Some(retain) = bad_frame.retain_fn {
+            // SAFETY: `bad_frame.lease_ctx` is live while `base_lease` is alive.
+            unsafe { retain(bad_frame.lease_ctx) };
+        }
+        // SAFETY: paired retain above transfers one owned lease reference.
+        let mismatched = unsafe { ExternalFrameLease::from_raw_owned(bad_frame) }
+            .expect("structurally valid mismatched lease");
+        drop(base_lease);
+
+        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(95, 2, 0, 0, 0.0);
+        hub.publish(ExternalTextureId::new(95), mismatched);
+
+        let mut gpu = metal_gpu_surface();
+        let (scene, reg) = backend.scene_paint_parts();
+        gpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+            .expect("Metal render falls back cleanly to CPU on CVPixelBuffer dimension mismatch");
+        let mut buf = PixelBuffer::new(160, 160);
+        gpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+        // Top-left 32x32 of the 64x64 quadrant image is entirely QUAD_TL (Red).
+        assert_rgb_close(buf.get_rgb(40, 40).expect("fallback px"), QUAD_TL, 4, "CPU fallback pixel");
+
+        drop(gpu);
+        hub.clear();
+        assert_eq!(live_refs.load(Ordering::Acquire), 0, "zero leaked refs after mismatch fallback");
     }
 }

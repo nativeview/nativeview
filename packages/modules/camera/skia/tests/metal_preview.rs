@@ -169,6 +169,66 @@ fn camera_preview_cpu_fallback_renders_nv12_with_rounded_corners_and_overlay() {
     assert_rgb_close(buf.get_rgb(120, 120).expect("overlay"), (120, 180, 220), 6, "CPU Camera overlay");
 }
 
+#[test]
+fn camera_preview_mirror_modes_resolve_without_xor_bug() {
+    for (mode, expected_tl, expected_tr, label) in [
+        (CameraMirrorMode::Auto, QUAD_TR, QUAD_TL, "Auto follows frame.is_mirrored()"),
+        (CameraMirrorMode::Never, QUAD_TL, QUAD_TR, "Never disables mirroring"),
+        (CameraMirrorMode::Always, QUAD_TR, QUAD_TL, "Always forces mirroring without XOR cancel"),
+    ] {
+        let (mut store, mut backend, hub) = build_camera_preview_scene(11);
+        let preview = store.children(NodeId::ROOT)[0];
+        let mut tx = store.tx();
+        tx.edit::<CameraPreviewTable>(preview).mirror(mode);
+        let mut cs = ChangeSet::default();
+        tx.commit_into(&mut cs);
+        backend.commit(&store, &cs).expect("commit");
+
+        let (w, h) = (64u32, 64u32);
+        let mut data = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h {
+            for x in 0..w {
+                let (r, g, b) = quadrant_rgb(x, y, w, h);
+                let px = ((y * w + x) * 4) as usize;
+                data[px] = b;
+                data[px + 1] = g;
+                data[px + 2] = r;
+                data[px + 3] = 255;
+            }
+        }
+        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        planes[0] = NveFramePlane { offset: 0, stride_bytes: w * 4, pixel_stride: 4, _pad: 0 };
+        let lease = ExternalFrameLease::from_cpu_buffer(
+            CpuFrameDesc {
+                width: w,
+                height: h,
+                pixel_format: FramePixelFormat::Bgra8,
+                color_space: FrameColorSpace::Srgb,
+                transfer: FrameTransfer::Srgb,
+                color_range: FrameColorRange::Full,
+                rotation_deg: 0,
+                mirrored: true,
+                source_id: 1,
+                timestamp_ns: 1,
+                frame_seq: 1,
+                planes,
+            },
+            data.into_boxed_slice(),
+        )
+        .expect("mirrored BGRA8 lease");
+        assert!(hub.publish_session(11, lease));
+
+        let mut cpu = CpuSkiaSurface::new(160, 160).expect("cpu surface");
+        let (scene, registry) = backend.scene_paint_parts();
+        cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, registry)))
+            .expect("render");
+        let mut buf = PixelBuffer::new(160, 160);
+        cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+        assert_rgb_close(buf.get_rgb(40, 40).expect("TL"), expected_tl, 4, &format!("{label} TL"));
+        assert_rgb_close(buf.get_rgb(120, 40).expect("TR"), expected_tr, 4, &format!("{label} TR"));
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos_metal_e2e {
     use std::ffi::c_void;
