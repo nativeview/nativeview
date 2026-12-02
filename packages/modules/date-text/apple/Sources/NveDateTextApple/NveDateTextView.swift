@@ -14,21 +14,17 @@ public struct NveDateTextView: View {
         case let .timerInterval(range, countsDown):
             Text(timerInterval: range, countsDown: countsDown)
                 .monospacedDigit()
-                .contentTransition(.identity)
         case let .styledDate(date, style):
             switch style {
             case .timer:
                 Text(date, style: .timer)
                     .monospacedDigit()
-                    .contentTransition(.identity)
             case .relative:
                 Text(date, style: .relative)
                     .monospacedDigit()
-                    .contentTransition(.identity)
             case .offset:
                 Text(date, style: .offset)
                     .monospacedDigit()
-                    .contentTransition(.identity)
             case .date:
                 Text(date, style: .date)
             case .time:

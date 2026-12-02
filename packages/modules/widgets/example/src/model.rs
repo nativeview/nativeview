@@ -87,9 +87,12 @@ impl WidgetDomain for DemoDomain {
             }
             DemoWidgetOp::ExtendFocus { extra_s } => {
                 let now_s = current_epoch_s();
-                let base_end = self.focus_end_s.max(now_s);
-                self.focus_start_s = self.focus_start_s.min(now_s);
-                self.focus_end_s = base_end.saturating_add(*extra_s);
+                if self.focus_end_s <= now_s {
+                    self.focus_start_s = now_s;
+                    self.focus_end_s = now_s.saturating_add(*extra_s);
+                } else {
+                    self.focus_end_s = self.focus_end_s.saturating_add(*extra_s);
+                }
             }
             DemoWidgetOp::RefreshMetrics => {
                 self.sample_tick = self.sample_tick.wrapping_add(1);
@@ -130,25 +133,39 @@ pub fn current_epoch_s() -> i64 {
         .unwrap_or(1_700_000_000)
 }
 
-/// Folds the current domain state from the configured shared container (or defaults when unset).
+/// Folds and drains the current domain state from the configured shared container.
 ///
-/// Seeds `widget-state.nve` once on first access so the initial focus countdown window stays
-/// pinned across subsequent outbox folds and timeline reloads instead of resetting to `now`.
+/// Seeds `widget-state.nve` once on first access and drains committed `outbox/*.nve-op` files
+/// into `widget-state.nve` so `ExtendFocus` evaluates wall time once without drifting on later
+/// reads and `outbox/` never fills past `MAX_PENDING_OPS`.
 pub fn load_current_domain() -> DemoDomain {
     let Some(dir) = WidgetRuntime::container_dir() else {
         return DemoDomain::default();
     };
     let store = WidgetOutboxStore::new(dir);
-    if matches!(store.read_snapshot::<DemoDomain>(), Ok(None)) {
-        let seed = WidgetStateSnapshot {
+    let now_ns = current_wall_ns();
+    let mut snapshot = match store.read_snapshot::<DemoDomain>() {
+        Ok(Some(snap)) => snap,
+        Ok(None) => {
+            let seed = WidgetStateSnapshot {
+                snapshot_version: 1,
+                domain: DemoDomain::default(),
+                ..Default::default()
+            };
+            let _ = store.publish_snapshot(&seed);
+            seed
+        }
+        Err(_) => WidgetStateSnapshot {
             snapshot_version: 1,
             domain: DemoDomain::default(),
             ..Default::default()
-        };
-        let _ = store.publish_snapshot(&seed);
+        },
+    };
+    if store.drain_into_snapshot(&mut snapshot, now_ns).is_ok() {
+        return snapshot.domain;
     }
     store
-        .fold_state::<DemoDomain>(current_wall_ns())
+        .fold_state::<DemoDomain>(now_ns)
         .map(|folded| folded.domain)
-        .unwrap_or_default()
+        .unwrap_or(snapshot.domain)
 }

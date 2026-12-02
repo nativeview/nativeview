@@ -121,19 +121,6 @@ fi
 
 # Emit supplementary Swift const-values alongside object compilation so `appintentsmetadataprocessor`
 # discovers `AppIntentsPackage.includedPackages` and merges `NveWidgetsProviderApple` intents.
-cat > "$META_TMP/app/output-file-map.json" <<JSON
-{
-  "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift": {
-    "object": "$META_TMP/app/DemoBridgeBootstrap.o",
-    "const-values": "$META_TMP/app/DemoBridgeBootstrap.swiftconstvalues"
-  },
-  "$SCRIPT_DIR/Sources/NveWidgetsDemoApp.swift": {
-    "object": "$META_TMP/app/NveWidgetsDemoApp.o",
-    "const-values": "$META_TMP/app/NveWidgetsDemoApp.swiftconstvalues"
-  }
-}
-JSON
-
 cat > "$META_TMP/appex/output-file-map.json" <<JSON
 {
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift": {
@@ -151,17 +138,8 @@ xcrun --sdk iphonesimulator swiftc \
   "${COMMON_SWIFTC_FLAGS[@]}" \
   -module-name NveWidgetsDemo \
   -parse-as-library \
-  -c \
-  -emit-const-values \
-  -const-gather-protocols-list "$PROTO_LIST" \
-  -output-file-map "$META_TMP/app/output-file-map.json" \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/NveWidgetsDemoApp.swift"
-
-xcrun --sdk iphonesimulator swiftc \
-  "${COMMON_SWIFTC_FLAGS[@]}" \
-  "$META_TMP/app/DemoBridgeBootstrap.o" \
-  "$META_TMP/app/NveWidgetsDemoApp.o" \
+  "$SCRIPT_DIR/Sources/NveWidgetsDemoApp.swift" \
   "${SWIFT_OBJ_LIBS[@]}" \
   "$RUST_STATICLIB" \
   -framework SwiftUI \
@@ -201,7 +179,7 @@ xcrun --sdk iphonesimulator swiftc \
   -framework ImageIO \
   -o "$APPEX_BUNDLE/NveWidgetsDemoExtension"
 
-echo "==> [5/6] Extracting AppIntents Metadata.appintents for .app and .appex..."
+echo "==> [5/6] Extracting AppIntents Metadata.appintents strictly for .appex..."
 PROVIDER_METADATA="$PRODUCTS_DIR/NveWidgetsProviderApple.appintents/Metadata.appintents/extract.actionsdata"
 if [[ ! -f "$PROVIDER_METADATA" ]]; then
   echo "error: missing NveWidgetsProviderApple AppIntents metadata at $PROVIDER_METADATA" >&2
@@ -238,13 +216,8 @@ extract_appintents_metadata() {
     --force
 }
 
-extract_appintents_metadata \
-  "NveWidgetsDemo" \
-  "$APP_BUNDLE" \
-  "$META_TMP/app" \
-  "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
-  "$SCRIPT_DIR/Sources/NveWidgetsDemoApp.swift"
-
+# Keep `NveWidgetActionIntent` strictly in `.appex` so iOS runs interactive widget taps
+# in-process inside the extension instead of waking the main `.app` process.
 extract_appintents_metadata \
   "NveWidgetsDemoExtension" \
   "$APPEX_BUNDLE" \
@@ -252,14 +225,24 @@ extract_appintents_metadata \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \
   "$SCRIPT_DIR/Sources/NveWidgetsDemoExtension.swift"
 
-for actionsdata in \
-  "$APP_BUNDLE/Metadata.appintents/extract.actionsdata" \
-  "$APPEX_BUNDLE/Metadata.appintents/extract.actionsdata"; do
-  if [[ ! -f "$actionsdata" ]] || ! grep -q "NveWidgetActionIntent" "$actionsdata"; then
-    echo "error: AppIntents metadata missing NveWidgetActionIntent in $actionsdata" >&2
-    exit 1
-  fi
-done
+APPEX_ACTIONSDATA="$APPEX_BUNDLE/Metadata.appintents/extract.actionsdata"
+if [[ ! -f "$APPEX_ACTIONSDATA" ]] || ! grep -q "NveWidgetActionIntent" "$APPEX_ACTIONSDATA"; then
+  echo "error: AppIntents metadata missing NveWidgetActionIntent in $APPEX_ACTIONSDATA" >&2
+  exit 1
+fi
+if python3 - "$APPEX_ACTIONSDATA" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+act = d.get("actions", {}).get("NveWidgetActionIntent", {})
+protos = act.get("systemProtocols", [])
+if any("SessionStarting" in str(p) or "LiveActivity" in str(p) for p in protos):
+    sys.exit(0)
+sys.exit(1)
+PY
+then
+  echo "error: NveWidgetActionIntent must not carry SessionStartingAction/LiveActivityIntent (forces main-app wake)" >&2
+  exit 1
+fi
 if ! nm -gU "$APPEX_BUNDLE/NveWidgetsDemoExtension" | grep -q "nve_widget_provider_bootstrap"; then
   echo "error: NveWidgetsDemoExtension binary missing exported nve_widget_provider_bootstrap symbol" >&2
   exit 1

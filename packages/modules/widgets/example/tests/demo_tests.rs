@@ -161,6 +161,13 @@ fn demo_runtime_renders_all_three_widgets_and_persists_actions() {
     let after_extend = load_current_domain();
     assert_eq!(after_extend.focus_start_s, initial_focus_start);
     assert_eq!(after_extend.focus_end_s, initial_focus_end + 5 * 60);
+    let remaining_ops = std::fs::read_dir(dir.join("outbox"))
+        .map(|rd| rd.flatten().count())
+        .unwrap_or(0);
+    assert_eq!(
+        remaining_ops, 0,
+        "load_current_domain must drain committed outbox ops into widget-state.nve"
+    );
 
     // 3. Config options lookup.
     let c_todos = CString::new(KIND_TODOS).expect("cstr");

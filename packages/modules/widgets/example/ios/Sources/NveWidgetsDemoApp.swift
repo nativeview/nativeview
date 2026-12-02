@@ -1,16 +1,9 @@
-import AppIntents
 import Foundation
 import NveWidgetsProviderApple
 import SwiftUI
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
-
-struct NveWidgetsDemoAppIntentsPackage: AppIntentsPackage {
-    static var includedPackages: [any AppIntentsPackage.Type] {
-        [NveWidgetsAppIntentsPackage.self]
-    }
-}
 
 @main
 struct NveWidgetsDemoApp: App {

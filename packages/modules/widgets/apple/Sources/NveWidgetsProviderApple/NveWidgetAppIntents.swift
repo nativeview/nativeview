@@ -282,7 +282,8 @@ public struct NveWidgetActionRunner: Sendable {
         actionIdString: String,
         schemaHashString: String,
         payloadB64: String,
-        toggleValue: Bool?
+        toggleValue: Bool?,
+        reloadOnComplete: Bool = true
     ) async throws(NveWidgetActionExecutionError) -> NveWidgetActionResult {
         guard let actionId = UInt64(actionIdString) else {
             throw .invalidActionId(actionIdString)
@@ -319,11 +320,15 @@ public struct NveWidgetActionRunner: Sendable {
 
         switch firstResult {
         case .completed(let reloadKind):
-            runtime.reloadTimeline(kind: reloadKind)
+            if reloadOnComplete {
+                runtime.reloadTimeline(kind: reloadKind)
+            }
             return firstResult
 
         case .schemaMismatch(let reloadKind):
-            runtime.reloadTimeline(kind: reloadKind)
+            if reloadOnComplete {
+                runtime.reloadTimeline(kind: reloadKind)
+            }
             return firstResult
 
         case .openApp(let route):
@@ -357,7 +362,9 @@ public struct NveWidgetActionRunner: Sendable {
             }
             switch finalResult {
             case .completed(let finalKind), .schemaMismatch(let finalKind):
-                runtime.reloadTimeline(kind: finalKind ?? (reloadKind.isEmpty ? nil : reloadKind))
+                if reloadOnComplete {
+                    runtime.reloadTimeline(kind: finalKind ?? (reloadKind.isEmpty ? nil : reloadKind))
+                }
             case .openApp(let route):
                 runtime.openApp(route: route)
             case .performHttp:
@@ -412,11 +419,14 @@ public extension NveWidgetActionIntentProtocol {
     func perform() async throws -> some IntentResult {
         let runner = NveWidgetActionRunner(runtime: .shared)
         do {
+            // WidgetKit pauses external reloads during `perform()` and triggers an immediate
+            // interaction reload automatically upon return; skip redundant mid-perform reloads.
             _ = try await runner.execute(
                 actionIdString: actionId,
                 schemaHashString: schemaHash,
                 payloadB64: payloadB64,
-                toggleValue: hasToggleValue ? toggleValue : nil
+                toggleValue: hasToggleValue ? toggleValue : nil,
+                reloadOnComplete: false
             )
         } catch {
             #if canImport(os)
@@ -429,10 +439,15 @@ public extension NveWidgetActionIntentProtocol {
     }
 }
 
-/// Interactive widget & Live Activity `AppIntent` carrying strictly primitive `@Parameter`s (never raw `Data`).
+/// Interactive widget `AppIntent` carrying strictly primitive `@Parameter`s (never raw `Data`).
+///
+/// Intentionally does NOT conform to `LiveActivityIntent` (`SessionStartingAction`), which would
+/// force iOS to wake the host `.app` process on every widget tap instead of running in `.appex`.
+/// Use `NveLiveActivityActionIntent` for ActivityKit Live Activity controls.
 public struct NveWidgetActionIntent: NveWidgetActionIntentProtocol {
     public static let title: LocalizedStringResource = "Run Widget Action"
     public static let openAppWhenRun: Bool = false
+    public static let isDiscoverable: Bool = false
 
     @Parameter(title: "Action ID")
     public var actionId: String
@@ -458,15 +473,12 @@ public struct NveWidgetActionIntent: NveWidgetActionIntentProtocol {
     }
 }
 
-#if canImport(ActivityKit) && os(iOS)
-extension NveWidgetActionIntent: LiveActivityIntent {}
-#endif
-
 /// Foreground widget & Live Activity `AppIntent` with `openAppWhenRun = true` for actions carrying
 /// `WIDGET_ACTION_OPENS_APP`, ensuring WidgetKit launches the host app before running `perform()`.
 public struct NveWidgetOpenAppActionIntent: NveWidgetActionIntentProtocol {
     public static let title: LocalizedStringResource = "Open App For Widget Action"
     public static let openAppWhenRun: Bool = true
+    public static let isDiscoverable: Bool = false
 
     @Parameter(title: "Action ID")
     public var actionId: String
