@@ -1,8 +1,9 @@
 //! Action and display components: [`Button`], [`IconButton`], and [`Badge`].
 
-use dioxus_core::EventHandler;
+use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
 use nve_abi::{FlexAlign, FlexJustify};
+use nve_dioxus::dioxus_elements::events as nve_events;
 use nve_dioxus::prelude::*;
 
 use crate::components::interactive::with_pressable_states;
@@ -147,16 +148,16 @@ pub fn Button(
 
     let tab_index = if blocked { -1 } else { 0 };
     let html_attr = super::html_tables::html_invoker_table(
-        button_type.clone(),
-        name.clone(),
-        value.clone(),
+        button_type,
+        name,
+        value,
         command,
         commandfor,
         popovertarget,
         popovertargetaction,
     );
     let action_table = action.as_ref().map(|a| a.table_attr.clone());
-    let merged_table = TableAttr::chain_opt(TableAttr::chain_opt(html_attr, action_table), nve_table);
+    let merged_table = TableAttr::chain_all([html_attr, action_table, nve_table]);
 
     rsx! {
         ButtonPressable {
@@ -232,127 +233,49 @@ pub(crate) fn ButtonPressable(
     let tip_ctx = use_tooltip_trigger();
     let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
     let styled = apply_tooltip_disabled_pointer_events(nve_style, blocked, tip_ctx);
-    let active_tip = tip_ctx.filter(|_| !blocked);
     let has_handler = on_press.is_some() || action.as_ref().is_some_and(|a| a.invoke.is_some());
 
-    if !has_handler {
-        if let Some(tip) = active_tip {
-            return rsx! {
-                pressable {
-                    id: id, test_id: test_id, nve_table: nve_table,
-                    accessibility_role: "button",
-                    accessibility_label: accessibility_label,
-                    accessibility_hint: accessibility_hint,
-                    aria_expanded: aria_expanded, aria_controls: aria_controls,
-                    aria_describedby: merged_desc,
-                    disabled: blocked, tab_index: tab_index, nve_style: styled,
-                    onfocus: move |_| tip.on_focus.call(()),
-                    onblur: move |_| tip.on_blur.call(()),
-                    {children}
-                }
-            };
-        }
-        return rsx! {
-            pressable {
-                id: id, test_id: test_id, nve_table: nve_table,
-                accessibility_role: "button",
-                accessibility_label: accessibility_label,
-                accessibility_hint: accessibility_hint,
-                aria_expanded: aria_expanded, aria_controls: aria_controls,
-                aria_describedby: merged_desc,
-                disabled: blocked, tab_index: tab_index, nve_style: styled,
-                {children}
-            }
-        };
-    }
-
-    let action_click = action.clone();
-
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let action_key = action;
-        if let Some(tip) = active_tip {
-            return rsx! {
-                pressable {
-                    id: id, test_id: test_id, nve_table: nve_table,
-                    accessibility_role: "button",
-                    accessibility_label: accessibility_label,
-                    accessibility_hint: accessibility_hint,
-                    aria_expanded: aria_expanded, aria_controls: aria_controls,
-                    aria_describedby: merged_desc,
-                    disabled: blocked, tab_index: tab_index, nve_style: styled,
-                    onfocus: move |_| tip.on_focus.call(()),
-                    onblur: move |_| tip.on_blur.call(()),
-                    onpress: move |_| fire_press(on_press, &action_click),
-                    onkeydown: move |ev: KeyEvent| {
-                        if is_button_activation_key(&ev) {
-                            ev.stop_propagation();
-                            fire_press(on_press, &action_key);
-                        }
-                    },
-                    {children}
-                }
-            };
-        }
-        rsx! {
-            pressable {
-                id: id, test_id: test_id, nve_table: nve_table,
-                accessibility_role: "button",
-                accessibility_label: accessibility_label,
-                accessibility_hint: accessibility_hint,
-                aria_expanded: aria_expanded, aria_controls: aria_controls,
-                aria_describedby: merged_desc,
-                disabled: blocked, tab_index: tab_index, nve_style: styled,
-                onpress: move |_| {
-                    if !blocked {
-                        fire_press(on_press, &action_click);
-                    }
-                },
-                onkeydown: move |ev: KeyEvent| {
-                    if !blocked && is_button_activation_key(&ev) {
-                        ev.stop_propagation();
-                        fire_press(on_press, &action_key);
-                    }
-                },
-                {children}
-            }
+    let mut listeners: Vec<Attribute> = Vec::new();
+    if let Some(tip) = tip_ctx {
+        // Push `onblur` first so `[onblur]`, `[onblur, onfocus]`, and `[onblur, onfocus, onpress,
+        // onkeydown]` form strict prefixes — Dioxus diffs `..listeners` positionally, so keeping
+        // `onblur` at index 0 prevents a trailing remove from clobbering it when `blocked` toggles.
+        listeners.push(nve_events::onblur(move |_| tip.on_blur.call(())));
+        if !blocked {
+            listeners.push(nve_events::onfocus(move |_| tip.on_focus.call(())));
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(tip) = active_tip {
-            return rsx! {
-                pressable {
-                    id: id, test_id: test_id, nve_table: nve_table,
-                    accessibility_role: "button",
-                    accessibility_label: accessibility_label,
-                    accessibility_hint: accessibility_hint,
-                    aria_expanded: aria_expanded, aria_controls: aria_controls,
-                    aria_describedby: merged_desc,
-                    disabled: blocked, tab_index: tab_index, nve_style: styled,
-                    onfocus: move |_| tip.on_focus.call(()),
-                    onblur: move |_| tip.on_blur.call(()),
-                    onpress: move |_| fire_press(on_press, &action_click),
-                    {children}
+    if has_handler && !blocked {
+        let action_click = action.clone();
+        listeners.push(nve_events::onpress(move |_| fire_press(on_press, &action_click)));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let action_key = action;
+            listeners.push(nve_events::onkeydown(move |ev: KeyEvent| {
+                if is_button_activation_key(&ev) {
+                    ev.stop_propagation();
+                    fire_press(on_press, &action_key);
                 }
-            };
+            }));
         }
-        rsx! {
-            pressable {
-                id: id, test_id: test_id, nve_table: nve_table,
-                accessibility_role: "button",
-                accessibility_label: accessibility_label,
-                accessibility_hint: accessibility_hint,
-                aria_expanded: aria_expanded, aria_controls: aria_controls,
-                aria_describedby: merged_desc,
-                disabled: blocked, tab_index: tab_index, nve_style: styled,
-                onpress: move |_| {
-                    if !blocked {
-                        fire_press(on_press, &action_click);
-                    }
-                },
-                {children}
-            }
+    }
+
+    rsx! {
+        pressable {
+            id: id,
+            test_id: test_id,
+            nve_table: nve_table,
+            accessibility_role: "button",
+            accessibility_label: accessibility_label,
+            accessibility_hint: accessibility_hint,
+            aria_expanded: aria_expanded,
+            aria_controls: aria_controls,
+            aria_describedby: merged_desc,
+            disabled: blocked,
+            tab_index: tab_index,
+            nve_style: styled,
+            ..listeners,
+            {children}
         }
     }
 }
@@ -438,16 +361,16 @@ pub fn IconButton(
 
     let tab_index = if blocked { -1 } else { 0 };
     let html_attr = super::html_tables::html_invoker_table(
-        button_type.clone(),
-        name.clone(),
-        value.clone(),
+        button_type,
+        name,
+        value,
         command,
         commandfor,
         popovertarget,
         popovertargetaction,
     );
     let action_table = action.as_ref().map(|a| a.table_attr.clone());
-    let merged_table = TableAttr::chain_opt(TableAttr::chain_opt(html_attr, action_table), nve_table);
+    let merged_table = TableAttr::chain_all([html_attr, action_table, nve_table]);
 
     rsx! {
         ButtonPressable {

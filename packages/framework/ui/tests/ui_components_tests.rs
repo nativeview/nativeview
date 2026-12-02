@@ -116,16 +116,18 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
     );
     assert_eq!(h.backend.layout_of(icon).unwrap().height, 36.0);
 
-    // Primary button starts disabled: blocked press/Enter/Space, opacity=0.5, tabIndex=-1.
+    // Primary button starts disabled: no press/keydown listeners attached, opacity=0.5, tabIndex=-1.
     let btn = h.find("primary-btn");
     assert_eq!(h.raw_str(btn, "accessibilityRole"), Some("button"));
     assert_eq!(h.raw_bool(btn, "disabled"), Some(true));
     assert_eq!(h.raw_str(btn, "tabIndex"), Some("-1"));
     assert!((h.opacity(btn) - 0.5).abs() < 1e-3);
 
-    h.press("primary-btn");
-    h.keydown("primary-btn", "Enter", false);
-    h.keydown("primary-btn", " ", false);
+    let mut blocked_batch = nve_abi::EventBatchBuf::new();
+    h.push_press(&mut blocked_batch, "primary-btn");
+    h.push_keydown(&mut blocked_batch, "primary-btn", "Enter", false);
+    h.push_keydown(&mut blocked_batch, "primary-btn", " ", false);
+    assert!(!h.dispatch_events(blocked_batch.as_validated()));
     assert_eq!(h.text_of("press-count"), "0");
 
     // Re-enable button -> explicit style reset restores opacity=1.0 and tabIndex=0.
@@ -152,7 +154,9 @@ fn layout_actions_theme_switching_and_explicit_style_resets() {
 
     // Loading blocks activation and sets opacity=0.5; clearing resets opacity=1.0.
     h.press("toggle-loading");
-    h.press("primary-btn");
+    let mut loading_batch = nve_abi::EventBatchBuf::new();
+    h.push_press(&mut loading_batch, "primary-btn");
+    assert!(!h.dispatch_events(loading_batch.as_validated()));
     assert_eq!(h.text_of("press-count"), "13");
     assert!((h.opacity(btn) - 0.5).abs() < 1e-3);
     h.press("toggle-loading");
@@ -269,7 +273,9 @@ fn form_controls_aria_events_and_style_resets() {
 
     h.press("toggle-sw-dis");
     assert!((h.opacity(sw) - 0.5).abs() < 1e-3);
-    h.press("alerts-sw");
+    let mut sw_batch = nve_abi::EventBatchBuf::new();
+    h.push_press(&mut sw_batch, "alerts-sw");
+    assert!(!h.dispatch_events(sw_batch.as_validated()));
     assert_eq!(h.raw_str(sw, "ariaChecked"), Some("false"));
     h.press("toggle-sw-dis");
     assert!((h.opacity(sw) - 1.0).abs() < 1e-3);

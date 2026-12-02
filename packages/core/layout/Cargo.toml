@@ -8,7 +8,7 @@ description = "Shared NodeStore layout layer: StoreLayoutEngine / TextMeasurer t
 [dependencies]
 nve-abi = { workspace = true }
 nve-tables = { workspace = true }
-nve-engine = { workspace = true }
+nve-engine = { version = "0.1.0", path = "../engine", default-features = false }
 nve-store = { workspace = true }
 taffy = { workspace = true }
 

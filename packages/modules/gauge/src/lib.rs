@@ -112,8 +112,9 @@ impl GaugeRef<'_> {
     }
 }
 
-/// Authored values of one [`Gauge`] row, compared by value for zero-churn table writes.
-#[derive(Debug, Clone, PartialEq)]
+/// Authored values of one [`Gauge`] row, compared by value (with bitwise `f32` equality so `NaN`
+/// values still short-circuit `TableAttr` diffing) for zero-churn table writes.
+#[derive(Debug, Clone)]
 pub struct GaugeRow {
     pub value: f32,
     pub min: f32,
@@ -123,6 +124,21 @@ pub struct GaugeRow {
     pub value_text: String,
     pub tint: Option<Rgba>,
 }
+
+impl PartialEq for GaugeRow {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.value.to_bits() == other.value.to_bits()
+            && self.min.to_bits() == other.min.to_bits()
+            && self.max.to_bits() == other.max.to_bits()
+            && self.style == other.style
+            && self.label == other.label
+            && self.value_text == other.value_text
+            && self.tint == other.tint
+    }
+}
+
+impl Eq for GaugeRow {}
 
 impl Default for GaugeRow {
     fn default() -> Self {
@@ -247,5 +263,19 @@ mod tests {
         assert_eq!(row.tint(), Some(Rgba::rgb(52, 199, 89)));
         assert!((row.normalized_fraction() - 0.72).abs() < 1e-6);
         assert_eq!(authored.normalized_fraction(), row.normalized_fraction());
+    }
+
+    #[test]
+    fn gauge_row_partial_eq_compares_floats_bitwise_including_nan() {
+        let nan_a = GaugeRow {
+            value: f32::NAN,
+            min: f32::NAN,
+            max: f32::NAN,
+            ..GaugeRow::default()
+        };
+        let nan_b = nan_a.clone();
+        assert_eq!(nan_a, nan_b, "identical NaN GaugeRows must compare equal for TableAttr caching");
+        let finite = GaugeRow { value: 0.5, ..GaugeRow::default() };
+        assert_ne!(nan_a, finite);
     }
 }

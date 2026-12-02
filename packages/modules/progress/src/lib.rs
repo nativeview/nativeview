@@ -104,8 +104,9 @@ impl ProgressRef<'_> {
     }
 }
 
-/// Authored values of one [`Progress`] row, compared by value for zero-churn table writes.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// Authored values of one [`Progress`] row, compared by value (with bitwise `f32` equality so
+/// `NaN` values still short-circuit `TableAttr` diffing) for zero-churn table writes.
+#[derive(Debug, Clone, Copy)]
 pub struct ProgressRow {
     pub value: f32,
     pub total: f32,
@@ -115,6 +116,21 @@ pub struct ProgressRow {
     pub timer_end_s: i64,
     pub tint: Option<Rgba>,
 }
+
+impl PartialEq for ProgressRow {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.value.to_bits() == other.value.to_bits()
+            && self.total.to_bits() == other.total.to_bits()
+            && self.indeterminate == other.indeterminate
+            && self.counts_down == other.counts_down
+            && self.timer_start_s == other.timer_start_s
+            && self.timer_end_s == other.timer_end_s
+            && self.tint == other.tint
+    }
+}
+
+impl Eq for ProgressRow {}
 
 impl Default for ProgressRow {
     fn default() -> Self {
@@ -245,5 +261,18 @@ mod tests {
         let quarter = row.fraction_at(1_700_000_150).expect("timer countdown");
         assert!((quarter - 0.75).abs() < 1e-6);
         assert_eq!(authored.fraction_at(1_700_000_150), Some(quarter));
+    }
+
+    #[test]
+    fn progress_row_partial_eq_compares_floats_bitwise_including_nan() {
+        let nan_a = ProgressRow {
+            value: f32::NAN,
+            total: f32::NAN,
+            ..ProgressRow::default()
+        };
+        let nan_b = nan_a;
+        assert_eq!(nan_a, nan_b, "identical NaN ProgressRows must compare equal for TableAttr caching");
+        let finite = ProgressRow { value: 0.25, ..ProgressRow::default() };
+        assert_ne!(nan_a, finite);
     }
 }

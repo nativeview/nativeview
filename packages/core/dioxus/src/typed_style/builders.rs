@@ -303,7 +303,16 @@ impl TypedStyle {
     /// Sets the node's shadows (`[]` / `None` explicitly clears any previous shadows).
     #[inline]
     pub fn box_shadows(mut self, shadows: impl IntoIterator<Item = BoxShadow>) -> Self {
-        self.box_shadows = Some(shadows.into_iter().collect::<Arc<[BoxShadow]>>());
+        let mut iter = shadows.into_iter();
+        let Some(first) = iter.next() else {
+            // Reuse one shared empty `Arc<[BoxShadow]>` so `.box_shadows(None)` / `.surface(...)`
+            // with `box_shadow: None` allocates zero heap memory in steady state.
+            static EMPTY: std::sync::LazyLock<Arc<[BoxShadow]>> =
+                std::sync::LazyLock::new(|| Arc::from([]));
+            self.box_shadows = Some(Arc::clone(&EMPTY));
+            return self;
+        };
+        self.box_shadows = Some(core::iter::once(first).chain(iter).collect::<Arc<[BoxShadow]>>());
         self
     }
 

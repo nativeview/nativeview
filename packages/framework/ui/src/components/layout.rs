@@ -254,7 +254,8 @@ pub fn Spacer(
 ) -> Element {
     let mut sb = TypedStyle::new().flex_grow(1.0);
     if let Some(len) = min_len_px {
-        sb = sb.flex_basis_px(len);
+        let clamped = if len.is_finite() && len > 0.0 { len } else { 0.0 };
+        sb = sb.flex_basis_px(clamped).flex_shrink(0.0);
     }
 
     rsx! {

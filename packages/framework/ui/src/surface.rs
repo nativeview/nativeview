@@ -55,9 +55,17 @@ impl TypedSurfaceStyle<ColorRgba> {
     }
 }
 
+impl Default for TypedSurfaceStyle<AdaptiveColor> {
+    #[inline]
+    fn default() -> Self {
+        Self::adaptive()
+    }
+}
+
 impl TypedSurfaceStyle<AdaptiveColor> {
     /// Creates a transparent [`AdaptiveColor`] surface specification ready for fluent channel
-    /// overrides ([`Self::background`], [`Self::border`], [`Self::border_radius`], etc.).
+    /// overrides ([`Self::background`], [`Self::border`], [`Self::border_width`],
+    /// [`Self::border_color`], [`Self::border_radius`], etc.).
     #[inline]
     pub const fn adaptive() -> Self {
         Self {
@@ -79,6 +87,18 @@ impl TypedSurfaceStyle<AdaptiveColor> {
     #[inline]
     pub fn border(mut self, width: f32, color: impl Into<AdaptiveColor>) -> Self {
         self.border_width = width;
+        self.border_color = color.into();
+        self
+    }
+
+    #[inline]
+    pub const fn border_width(mut self, width: f32) -> Self {
+        self.border_width = width;
+        self
+    }
+
+    #[inline]
+    pub fn border_color(mut self, color: impl Into<AdaptiveColor>) -> Self {
         self.border_color = color.into();
         self
     }
@@ -144,6 +164,12 @@ impl TypedTextStyle<AdaptiveColor> {
     #[inline]
     pub fn color(mut self, color: impl Into<AdaptiveColor>) -> Self {
         self.color = color.into();
+        self
+    }
+
+    #[inline]
+    pub const fn font_size(mut self, size: f32) -> Self {
+        self.font_size = size;
         self
     }
 

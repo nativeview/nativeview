@@ -18,6 +18,7 @@ use nve_tables::tables::{
 use nve_dioxus::elements::backend::{StoreBackend, Viewport};
 use nve_dioxus::prelude::Element;
 use nve_dioxus::DioxusSurface;
+#[cfg(feature = "web-html")]
 use nve_web_html::{DataAttrList, HtmlDataAttrs, HtmlSemantics};
 
 pub struct UiHarness {
@@ -191,6 +192,7 @@ impl UiHarness {
     pub fn raw_str(&self, id: NodeId, key: &str) -> Option<&str> {
         let store = self.surface.store();
         let nid = id;
+        #[cfg(feature = "web-html")]
         if let Some(data_key) = key.strip_prefix("data-") {
             let res = store.try_row::<HtmlDataAttrs>(nid)?.entries();
             if res.is_none() {
@@ -302,6 +304,7 @@ impl UiHarness {
             "readOnly" => store.try_row::<TextInput>(nid).map(|ti| ti.read_only()),
             "multiline" => store.try_row::<TextInput>(nid).map(|ti| ti.multiline()),
             "required" => store.try_row::<TextInput>(nid).map(|ti| ti.required()),
+            #[cfg(feature = "web-html")]
             "open" => store.try_row::<HtmlSemantics>(nid).map(|s| s.open()),
             _ => None,
         }

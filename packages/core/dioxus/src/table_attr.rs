@@ -76,12 +76,7 @@ impl TableAttr {
     /// `NveTable`s so leaf-by-leaf diffing can retain unchanged leaves without overwriting or
     /// detaching a sibling leaf's table.
     pub fn chain(a: Self, b: Self) -> Self {
-        let mut leaves = Vec::with_capacity(a.leaves().len() + b.leaves().len());
-        a.push_leaves_into(&mut leaves);
-        b.push_leaves_into(&mut leaves);
-        Self {
-            inner: TableAttrRepr::Many(Rc::from(leaves)),
-        }
+        Self::chain_non_empty(a, b, core::iter::empty())
     }
 
     /// Composes two optional [`TableAttr`] values, returning `None` when both are `None`, the
@@ -96,11 +91,86 @@ impl TableAttr {
         }
     }
 
-    #[inline]
-    fn push_leaves_into(self, out: &mut Vec<TableLeaf>) {
-        match self.inner {
-            TableAttrRepr::Single(leaf) => out.push(leaf),
-            TableAttrRepr::Many(leaves) => out.extend(leaves.iter().cloned()),
+    /// Composes zero or more optional [`TableAttr`] values into one flat [`TableAttr`] (flattening
+    /// nested `Many`s).
+    ///
+    /// Returns `None` when all items are `None` and returns the sole present item unchanged with
+    /// zero allocations when only one item is `Some`. When two or more items are `Some` (with up
+    /// to 8 total leaves), builds a single `Rc<[TableLeaf]>` directly with one heap allocation.
+    pub fn chain_all(attrs: impl IntoIterator<Item = Option<Self>>) -> Option<Self> {
+        let mut iter = attrs.into_iter().flatten();
+        let first = iter.next()?;
+        let Some(second) = iter.next() else {
+            return Some(first);
+        };
+        Some(Self::chain_non_empty(first, second, iter))
+    }
+
+    fn chain_non_empty(
+        first: Self,
+        second: Self,
+        rest: impl Iterator<Item = Self>,
+    ) -> Self {
+        const STACK_CAP: usize = 8;
+        let mut stack: [Option<TableLeaf>; STACK_CAP] = [const { None }; STACK_CAP];
+        let mut stack_len = 0usize;
+        let mut spill: Vec<TableLeaf> = Vec::new();
+
+        let mut push_attr = |attr: Self| match attr.inner {
+            TableAttrRepr::Single(leaf) => {
+                if spill.is_empty() && stack_len < STACK_CAP {
+                    stack[stack_len] = Some(leaf);
+                    stack_len += 1;
+                } else {
+                    if spill.is_empty() {
+                        spill.reserve(STACK_CAP + 2);
+                        for slot in &mut stack[..stack_len] {
+                            if let Some(prev) = slot.take() {
+                                spill.push(prev);
+                            }
+                        }
+                    }
+                    spill.push(leaf);
+                }
+            }
+            TableAttrRepr::Many(leaves) => {
+                if spill.is_empty() && stack_len + leaves.len() <= STACK_CAP {
+                    for leaf in leaves.iter() {
+                        stack[stack_len] = Some(leaf.clone());
+                        stack_len += 1;
+                    }
+                } else {
+                    if spill.is_empty() {
+                        spill.reserve(stack_len + leaves.len() + 2);
+                        for slot in &mut stack[..stack_len] {
+                            if let Some(prev) = slot.take() {
+                                spill.push(prev);
+                            }
+                        }
+                    }
+                    spill.extend(leaves.iter().cloned());
+                }
+            }
+        };
+
+        push_attr(first);
+        push_attr(second);
+        for attr in rest {
+            push_attr(attr);
+        }
+
+        let rc_leaves: Rc<[TableLeaf]> = if spill.is_empty() {
+            Rc::from_iter(
+                stack
+                    .into_iter()
+                    .take(stack_len)
+                    .map(|slot| slot.unwrap_or_else(|| unreachable!())),
+            )
+        } else {
+            Rc::from(spill)
+        };
+        Self {
+            inner: TableAttrRepr::Many(rc_leaves),
         }
     }
 
@@ -288,4 +358,45 @@ where
     C: Fn(&mut Transaction<'_>, NodeId) + 'static,
 {
     TableAttr::new(FnClearTableWriter { write, clear })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[test]
+    fn chain_all_handles_empty_single_nested_and_spill_above_stack_cap() {
+        assert!(TableAttr::chain_all([None, None]).is_none());
+
+        let single = TableAttr::chain_all([None, Some(table_attr_fn(|_, _| {})), None])
+            .expect("sole Some");
+        assert_eq!(single.leaves().len(), 1);
+
+        let a = table_attr_fn(|_, _| {});
+        let b = table_attr_fn(|_, _| {});
+        let c = table_attr_fn(|_, _| {});
+        let flat = TableAttr::chain_all([Some(a), None, Some(b), Some(c)]).expect("3 leaves");
+        assert_eq!(flat.leaves().len(), 3);
+
+        // Nested Many + spill beyond 8 leaves preserves exact order and fires every leaf.
+        let calls = Rc::new(Cell::new(0usize));
+        let make = |c: &Rc<Cell<usize>>| {
+            let c = Rc::clone(c);
+            table_attr_fn(move |_, _| c.set(c.get() + 1))
+        };
+        let nested = TableAttr::chain(make(&calls), make(&calls));
+        let many: Vec<Option<TableAttr>> = core::iter::once(Some(nested))
+            .chain((0..9).map(|_| Some(make(&calls))))
+            .collect();
+        let spilled = TableAttr::chain_all(many).expect("11 leaves");
+        assert_eq!(spilled.leaves().len(), 11);
+
+        let mut store = nve_store::NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        spilled.write_to(&mut tx, n);
+        assert_eq!(calls.get(), 11);
+    }
 }

@@ -10,18 +10,22 @@ use std::cell::RefCell;
 use common::UiHarness;
 use dioxus_core::Element;
 use dioxus_core_macro::component;
-use nve_abi::{ColorRgba, InteractionEvent};
+use nve_abi::{ColorRgba, EventBatchBuf, InteractionEvent};
 use nve_date_text::DateText as DateTextTable;
 use nve_dioxus::prelude::*;
 use nve_gauge::Gauge as GaugeTable;
 use nve_progress::Progress as ProgressTable;
 use nve_store::{Length, NodeId, Rgba, Transaction};
-use nve_tables::tables::{AdaptivePaint, Interaction, Layout, Link, Position, Typography, Visual};
+use nve_tables::tables::{
+    Accessibility, AdaptivePaint, AriaRole, Interaction, Layout, Link, Position, Typography, Visual,
+};
 use nve_toggle::Toggle as ToggleTable;
+#[cfg(feature = "overlays")]
+use nve_ui::Tooltip;
 use nve_ui::{
     Badge, Button, Card, Col, DateText, DateTextMode, Gauge, GaugeStyle, IconButton, Progress, Row,
-    Separator, Spacer, Stack, SurfaceStyleExt, Switch, Theme, ThemeProvider, Tooltip,
-    TypedSurfaceStyle, TypedTextStyle, ZStack,
+    Separator, Spacer, Stack, SurfaceStyleExt, Switch, Theme, ThemeProvider, TypedSurfaceStyle,
+    TypedTextStyle, ZStack,
 };
 
 fn link_table(href: &'static str) -> TableAttr {
@@ -137,6 +141,7 @@ fn zstack_spacer_and_layout_nve_table_passthrough_work_without_wrapper_views() {
     assert_eq!(h.children_of(spacer_id).len(), 0, "Spacer must be an empty view");
     let spacer_layout = store.try_row::<Layout>(spacer_id).expect("Spacer Layout");
     assert_eq!(spacer_layout.flex_grow(), 1.0);
+    assert_eq!(spacer_layout.flex_shrink(), 0.0, "Spacer with min_len_px must not shrink");
     assert_eq!(spacer_layout.flex_basis(), Length::points(12.0));
 }
 
@@ -197,6 +202,11 @@ fn gauge_progress_and_date_text_attach_tables_and_compose_nve_table() {
     assert_eq!(g.label(), "Battery");
     assert_eq!(g.value_text(), "72%");
     assert_eq!(g.tint(), expected_tint);
+    assert_eq!(
+        store.try_row::<Accessibility>(gauge_id).and_then(|a| a.role()),
+        Some(AriaRole::ProgressBar),
+        "Gauge must expose a canonical accessibility_role"
+    );
     assert_eq!(store.try_row::<Link>(gauge_id).expect("chained Link").href(), "nve://gauge");
 
     let prog_id = h.find("progress-det");
@@ -312,10 +322,26 @@ fn button_guards_inert_event_click_and_composes_press_action_with_nve_table() {
         Some(9)
     );
 
+    // Disabled interactive Button MUST NOT register EVENT_CLICK or KeyDown.
+    let disabled_id = h.find("btn-disabled");
+    assert!(
+        !has_click_listener(&h, disabled_id),
+        "disabled Button must not register InteractionEvent::Press"
+    );
+    assert!(
+        !has_keydown_listener(&h, disabled_id),
+        "disabled Button must not register InteractionEvent::KeyDown"
+    );
+
     h.press("btn-both");
     h.keydown("btn-both", "Enter", false);
     h.keydown("btn-both", " ", false);
-    h.press("btn-disabled");
+    let mut disabled_batch = EventBatchBuf::new();
+    h.push_press(&mut disabled_batch, "btn-disabled");
+    assert!(
+        !h.dispatch_events(disabled_batch.as_validated()),
+        "press on disabled Button must not dispatch to any listener"
+    );
     h.press("icon-btn");
 
     let recorded = LOG.with(|l| l.borrow().clone());
@@ -360,26 +386,46 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
         });
         let table_only_action = ToggleAction::table_only(link_table("nve://toggle-only"));
 
+        #[cfg(feature = "overlays")]
+        let dual_switch = rsx! {
+            Tooltip {
+                content: "Toggle airplane mode".to_owned(),
+                open: Some(true),
+                test_id: Some("sw-tip".to_owned()),
+                Switch {
+                    test_id: Some("sw-dual".to_owned()),
+                    checked: checked(),
+                    label: Some("Airplane Mode".to_owned()),
+                    tint: Some(toggle_tint),
+                    on_change: move |next| {
+                        TOGGLES.with(|t| t.borrow_mut().push(("on_change", next)));
+                        checked.set(next);
+                    },
+                    action: Some(dual_action),
+                    nve_table: Some(z_index_table(11)),
+                }
+            }
+        };
+        #[cfg(not(feature = "overlays"))]
+        let dual_switch = rsx! {
+            Switch {
+                test_id: Some("sw-dual".to_owned()),
+                checked: checked(),
+                label: Some("Airplane Mode".to_owned()),
+                tint: Some(toggle_tint),
+                on_change: move |next| {
+                    TOGGLES.with(|t| t.borrow_mut().push(("on_change", next)));
+                    checked.set(next);
+                },
+                action: Some(dual_action),
+                nve_table: Some(z_index_table(11)),
+            }
+        };
+
         rsx! {
             ThemeProvider {
                 theme: Theme::default(),
-                Tooltip {
-                    content: "Toggle airplane mode".to_owned(),
-                    open: Some(true),
-                    test_id: Some("sw-tip".to_owned()),
-                    Switch {
-                        test_id: Some("sw-dual".to_owned()),
-                        checked: checked(),
-                        label: Some("Airplane Mode".to_owned()),
-                        tint: Some(toggle_tint),
-                        on_change: move |next| {
-                            TOGGLES.with(|t| t.borrow_mut().push(("on_change", next)));
-                            checked.set(next);
-                        },
-                        action: Some(dual_action),
-                        nve_table: Some(z_index_table(11)),
-                    }
-                }
+                {dual_switch}
                 Switch {
                     test_id: Some("sw-inert".to_owned()),
                     checked: true,
@@ -390,6 +436,9 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
                     checked: true,
                     disabled: true,
                     label: Some("Widget toggle".to_owned()),
+                    on_change: move |next| {
+                        TOGGLES.with(|t| t.borrow_mut().push(("disabled-switch", next)));
+                    },
                     action: Some(table_only_action),
                     nve_table: Some(z_index_table(4)),
                 }
@@ -408,7 +457,14 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
     assert_eq!(inert_row.label(), "Read only");
 
     let table_only_id = h.find("sw-table-only");
-    assert!(!has_click_listener(&h, table_only_id), "table-only Switch must have EVENT_CLICK == false");
+    assert!(
+        !has_click_listener(&h, table_only_id),
+        "disabled Switch must have EVENT_CLICK == false even with on_change"
+    );
+    assert!(
+        !has_keydown_listener(&h, table_only_id),
+        "disabled Switch must not register InteractionEvent::KeyDown"
+    );
     let to_row = h.surface.store().try_row::<ToggleTable>(table_only_id).expect("nve.toggle");
     assert!(to_row.checked());
     assert!(to_row.disabled());
@@ -425,10 +481,19 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
     // Interactive switch: nve.toggle + action.table_attr + nve_table + fallback children + tooltip aria-describedby.
     let sw_id = h.find("sw-dual");
     assert!(has_click_listener(&h, sw_id));
+    assert!(has_keydown_listener(&h, sw_id));
+    let sw_children = h.children_of(sw_id);
     assert!(
-        h.children_of(sw_id).len() >= 2,
+        sw_children.len() >= 2,
         "Switch must preserve track/thumb + label fallback children"
     );
+    let track_id = sw_children[0];
+    assert_ne!(
+        h.surface.store().try_row::<Visual>(track_id).expect("track Visual").background(),
+        Rgba::rgb(52, 199, 89),
+        "unchecked Switch track must use theme off background, not tint"
+    );
+    #[cfg(feature = "overlays")]
     assert_eq!(h.raw_str(sw_id, "ariaDescribedBy"), Some("sw-tip-bubble"));
 
     let sw_row = h.surface.store().try_row::<ToggleTable>(sw_id).expect("nve.toggle on sw-dual");
@@ -444,11 +509,16 @@ fn switch_attaches_toggle_table_preserves_fallback_and_composes_toggle_action() 
         Some(11)
     );
 
-    // Press toggles false -> true and invokes both on_change and action.invoke.
+    // Press toggles false -> true and invokes both on_change and action.invoke; checked fallback track uses tint.
     h.press("sw-dual");
     assert!(
         h.surface.store().try_row::<ToggleTable>(sw_id).expect("updated nve.toggle").checked(),
         "nve.toggle checked updates reactively"
+    );
+    assert_eq!(
+        h.surface.store().try_row::<Visual>(track_id).expect("checked track Visual").background(),
+        Rgba::rgb(52, 199, 89),
+        "checked Switch fallback track must apply tint background"
     );
 
     // Space key toggles true -> false.

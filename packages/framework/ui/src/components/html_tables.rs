@@ -1,6 +1,8 @@
 //! Reusable `nve-web-html` [`TableAttr`] builders for HTML5 semantic components
 //! (`<dialog>`, `<details>`, `<summary>`, `<form>`, `[popover]`, invoker commands, `data-*`).
 
+#[cfg(feature = "web-html")]
+use nve_dioxus::table_attr;
 #[cfg(any(feature = "overlays", feature = "web-html"))]
 use nve_dioxus::table_attr_fn;
 use nve_dioxus::TableAttr;
@@ -165,6 +167,55 @@ impl OverlaySpec {
 }
 
 #[cfg(feature = "web-html")]
+#[derive(PartialEq, Eq)]
+struct HtmlInvokerValue {
+    command: String,
+    command_for: String,
+    popover_target: String,
+}
+
+#[cfg(feature = "web-html")]
+fn write_html_invoker(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    val: &HtmlInvokerValue,
+) {
+    tx.edit::<HtmlInvoker>(node)
+        .command(&val.command)
+        .command_for(&val.command_for)
+        .popover_target(&val.popover_target);
+}
+
+#[cfg(feature = "web-html")]
+fn write_popover_action(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    action: &PopoverAction,
+) {
+    tx.edit::<HtmlSemantics>(node).popover_action(Some(*action));
+}
+
+#[cfg(feature = "web-html")]
+#[derive(PartialEq, Eq)]
+struct HtmlFormControlValue {
+    button_type: Option<ButtonType>,
+    name: String,
+    value: String,
+}
+
+#[cfg(feature = "web-html")]
+fn write_html_form_control(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    val: &HtmlFormControlValue,
+) {
+    tx.edit::<HtmlFormControl>(node)
+        .button_type(val.button_type)
+        .name(&val.name)
+        .value(&val.value);
+}
+
+#[cfg(feature = "web-html")]
 pub(crate) fn html_invoker_table(
     button_type: Option<String>,
     name: Option<String>,
@@ -174,58 +225,43 @@ pub(crate) fn html_invoker_table(
     popovertarget: Option<String>,
     popovertargetaction: Option<String>,
 ) -> Option<TableAttr> {
-    if button_type.is_none()
-        && name.is_none()
-        && value.is_none()
-        && command.is_none()
-        && commandfor.is_none()
-        && popovertarget.is_none()
-        && popovertargetaction.is_none()
-    {
-        return None;
-    }
-    Some(table_attr_fn(move |tx, node| {
-        if command.is_some() || commandfor.is_some() || popovertarget.is_some() {
-            let mut inv = tx.edit::<HtmlInvoker>(node);
-            if let Some(ref c) = command {
-                inv = inv.command(c);
-            }
-            if let Some(ref cf) = commandfor {
-                inv = inv.command_for(cf);
-            }
-            if let Some(ref pt) = popovertarget {
-                inv = inv.popover_target(pt);
-            }
-            let _ = inv;
-        }
-        if let Some(ref action) = popovertargetaction {
-            let pa = match action.trim() {
-                "show" => PopoverAction::Show,
-                "hide" => PopoverAction::Hide,
-                _ => PopoverAction::Toggle,
-            };
-            tx.edit::<HtmlSemantics>(node).popover_action(Some(pa));
-        }
-        if button_type.is_some() || name.is_some() || value.is_some() {
-            let mut fc = tx.edit::<HtmlFormControl>(node);
-            if let Some(ref bt) = button_type {
-                let parsed = match bt.trim() {
-                    "button" => Some(ButtonType::Button),
-                    "submit" => Some(ButtonType::Submit),
-                    "reset" => Some(ButtonType::Reset),
-                    _ => None,
-                };
-                fc = fc.button_type(parsed);
-            }
-            if let Some(ref n) = name {
-                fc = fc.name(n);
-            }
-            if let Some(ref v) = value {
-                fc = fc.value(v);
-            }
-            let _ = fc;
-        }
-    }))
+    let invoker = (command.is_some() || commandfor.is_some() || popovertarget.is_some()).then(
+        || {
+            table_attr::<HtmlInvoker, _>(
+                HtmlInvokerValue {
+                    command: command.unwrap_or_default(),
+                    command_for: commandfor.unwrap_or_default(),
+                    popover_target: popovertarget.unwrap_or_default(),
+                },
+                write_html_invoker,
+            )
+        },
+    );
+    let popover_action = popovertargetaction.map(|action| {
+        let pa = match action.trim() {
+            "show" => PopoverAction::Show,
+            "hide" => PopoverAction::Hide,
+            _ => PopoverAction::Toggle,
+        };
+        table_attr::<HtmlSemantics, _>(pa, write_popover_action)
+    });
+    let form_control = (button_type.is_some() || name.is_some() || value.is_some()).then(|| {
+        let parsed = button_type.as_deref().and_then(|bt| match bt.trim() {
+            "button" => Some(ButtonType::Button),
+            "submit" => Some(ButtonType::Submit),
+            "reset" => Some(ButtonType::Reset),
+            _ => None,
+        });
+        table_attr::<HtmlFormControl, _>(
+            HtmlFormControlValue {
+                button_type: parsed,
+                name: name.unwrap_or_default(),
+                value: value.unwrap_or_default(),
+            },
+            write_html_form_control,
+        )
+    });
+    TableAttr::chain_all([invoker, popover_action, form_control])
 }
 
 #[cfg(not(feature = "web-html"))]
@@ -357,11 +393,25 @@ pub(crate) fn html_form_table(
 }
 
 #[cfg(feature = "web-html")]
+#[derive(PartialEq, Eq)]
+struct HtmlFormControlName(String);
+
+#[cfg(feature = "web-html")]
+fn write_form_control_name(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    name: &HtmlFormControlName,
+) {
+    tx.edit::<HtmlFormControl>(node).name(&name.0);
+}
+
+#[cfg(feature = "web-html")]
 pub(crate) fn html_form_control_name(name: Option<String>) -> Option<TableAttr> {
     let name = name?;
-    Some(table_attr_fn(move |tx, node| {
-        tx.edit::<HtmlFormControl>(node).name(&name);
-    }))
+    Some(table_attr::<HtmlFormControl, _>(
+        HtmlFormControlName(name),
+        write_form_control_name,
+    ))
 }
 
 #[cfg(not(feature = "web-html"))]
@@ -371,14 +421,23 @@ pub(crate) fn html_form_control_name(_name: Option<String>) -> Option<TableAttr>
 }
 
 #[cfg(feature = "web-html")]
+fn write_html_data_attrs(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    list: &DataAttrList,
+) {
+    tx.edit::<HtmlDataAttrs>(node).entries(Some(list.clone()));
+}
+
+#[cfg(feature = "web-html")]
 pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> Option<TableAttr> {
     if pairs.is_empty() {
         return None;
     }
-    Some(table_attr_fn(move |tx, node| {
-        tx.edit::<HtmlDataAttrs>(node)
-            .entries(Some(DataAttrList::from_pairs(pairs.clone())));
-    }))
+    Some(table_attr::<HtmlDataAttrs, _>(
+        DataAttrList::from_pairs(pairs),
+        write_html_data_attrs,
+    ))
 }
 
 #[cfg(not(feature = "web-html"))]
