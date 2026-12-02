@@ -391,8 +391,9 @@ public final class SvgModel {
         final int opBytes = length - NveSvgPicture.HEADER_SIZE;
         if (opBytes > maxOpBytes) return null;
 
-        final int hashLo = readLeInt(buf, offset + 4);
-        final int hashHi = readLeInt(buf, offset + 8);
+        final ByteBuffer leView = buf.duplicate().order(ByteOrder.LITTLE_ENDIAN);
+        final int hashLo = leView.getInt(offset + 4);
+        final int hashHi = leView.getInt(offset + 8);
         final long expectedHash = (hashLo & 0xFFFF_FFFFL) | ((long) hashHi << 32);
         final long actualHash = hashPictureBody(buf, offset + 12, length - 12);
         if (actualHash != expectedHash) return null;
@@ -465,11 +466,6 @@ public final class SvgModel {
         final int tintRgba = hasTint ? table.color(row, NveModuleTables.Svg.TINT) : 0;
         final boolean mirror = table.bool(row, NveModuleTables.Svg.MIRROR_DIRECTIONAL);
         return decode(payload, payload.position(), payload.remaining(), hasTint, tintRgba, mirror, maxOpBytes);
-    }
-
-    private static int readLeInt(ByteBuffer buf, int pos) {
-        final int v = buf.getInt(pos);
-        return buf.order() == ByteOrder.LITTLE_ENDIAN ? v : Integer.reverseBytes(v);
     }
 
     private static long hashPictureBody(ByteBuffer buf, int offset, int length) {

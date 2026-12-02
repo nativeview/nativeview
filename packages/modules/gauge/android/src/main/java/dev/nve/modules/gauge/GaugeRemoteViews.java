@@ -44,8 +44,7 @@ public final class GaugeRemoteViews {
             new LruCache<RingCacheKey, Bitmap>(DEFAULT_CACHE_MAX_BYTES) {
                 @Override
                 protected int sizeOf(RingCacheKey key, Bitmap value) {
-                    final int bytes = value.getAllocationByteCount();
-                    return bytes > 0 ? bytes : Math.max(1, value.getWidth() * value.getHeight() * 4);
+                    return Math.max(1, value.getByteCount());
                 }
             };
 

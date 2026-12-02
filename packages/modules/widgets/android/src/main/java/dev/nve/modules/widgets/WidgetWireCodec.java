@@ -24,13 +24,22 @@ public final class WidgetWireCodec {
 
     /**
      * Deterministic {@code PendingIntent} request code {@code hash(widgetId, nodeIdx, actionId)}
-     * preventing Android from colliding distinct buttons/widgets into one cached intent.
+     * (single-family overload).
      */
     public static int requestCodeFor(int widgetId, int nodeIdx, long actionId) {
-        final byte[] buf = new byte[16];
+        return requestCodeFor(widgetId, -1, nodeIdx, actionId);
+    }
+
+    /**
+     * Deterministic {@code PendingIntent} request code {@code hash(widgetId, family, nodeIdx, actionId)}
+     * preventing Android from colliding distinct buttons, widgets, or responsive {@code SizeF} variants.
+     */
+    public static int requestCodeFor(int widgetId, int family, int nodeIdx, long actionId) {
+        final byte[] buf = new byte[20];
         putLe32(buf, 0, widgetId);
-        putLe32(buf, 4, nodeIdx);
-        putLe64(buf, 8, actionId);
+        putLe32(buf, 4, family);
+        putLe32(buf, 8, nodeIdx);
+        putLe64(buf, 12, actionId);
         final long h = Xxh64.hash(buf, 0, buf.length, 0x9E37_79B9_7F4A_7C15L);
         return (int) (h ^ (h >>> 32));
     }
@@ -38,6 +47,12 @@ public final class WidgetWireCodec {
     /** Unique action data URI {@code nve-widget://action/<widgetId>/<unsignedActionId>/<nodeIdx>}. */
     public static String actionDataUri(int widgetId, long actionId, int nodeIdx) {
         return "nve-widget://action/" + widgetId + "/" + Long.toUnsignedString(actionId) + "/" + nodeIdx;
+    }
+
+    /** Family-scoped unique action data URI preventing {@code FLAG_UPDATE_CURRENT} collisions across {@code SizeF} trees. */
+    public static String actionDataUri(int widgetId, int family, long actionId, int nodeIdx) {
+        if (family < 0) return actionDataUri(widgetId, actionId, nodeIdx);
+        return "nve-widget://action/" + widgetId + "/" + family + "/" + Long.toUnsignedString(actionId) + "/" + nodeIdx;
     }
 
     /**
@@ -80,6 +95,10 @@ public final class WidgetWireCodec {
     }
 
     public static byte[] encodeTimelineMeta(WidgetTypes.WidgetTimelineMeta meta) {
+        if (meta.entries.size() > WireCodec.DEFAULT_MAX_ITEMS) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "timeline entries exceed cap: " + meta.entries.size());
+        }
         final WireCodec.Writer w = new WireCodec.Writer();
         w.putU32(meta.entries.size());
         for (WidgetTypes.WidgetTimelineEntry e : meta.entries) {
@@ -104,8 +123,8 @@ public final class WidgetWireCodec {
 
     public static WidgetTypes.WidgetTimelineMeta decodeTimelineMeta(byte[] bytes) {
         final WireCodec.Reader r = new WireCodec.Reader(bytes);
-        final int count = readBoundedCount(r);
-        final List<WidgetTypes.WidgetTimelineEntry> entries = new ArrayList<>(count);
+        final int count = readBoundedCount(r, 16);
+        final List<WidgetTypes.WidgetTimelineEntry> entries = new ArrayList<>(Math.min(count, 64));
         for (int i = 0; i < count; i++) {
             final long epochS = r.readI64();
             final float relevance = r.readF32();
@@ -132,6 +151,10 @@ public final class WidgetWireCodec {
     }
 
     public static byte[] encodeConfigOptions(List<WidgetTypes.WidgetConfigOption> options) {
+        if (options.size() > WireCodec.DEFAULT_MAX_ITEMS) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "config options exceed cap: " + options.size());
+        }
         final WireCodec.Writer w = new WireCodec.Writer();
         w.putU32(options.size());
         for (WidgetTypes.WidgetConfigOption o : options) {
@@ -149,8 +172,8 @@ public final class WidgetWireCodec {
 
     public static List<WidgetTypes.WidgetConfigOption> decodeConfigOptions(byte[] bytes) {
         final WireCodec.Reader r = new WireCodec.Reader(bytes);
-        final int count = readBoundedCount(r);
-        final List<WidgetTypes.WidgetConfigOption> out = new ArrayList<>(count);
+        final int count = readBoundedCount(r, 9);
+        final List<WidgetTypes.WidgetConfigOption> out = new ArrayList<>(Math.min(count, 64));
         for (int i = 0; i < count; i++) {
             final String id = r.readStr();
             final String title = r.readStr();
@@ -250,6 +273,11 @@ public final class WidgetWireCodec {
     }
 
     public static byte[] encodeHttpActionCompletion(WidgetTypes.HttpActionCompletion c) {
+        if (c.errKind < WidgetTypes.HttpCompletionErrorKind.NONE
+                || c.errKind > WidgetTypes.HttpCompletionErrorKind.OTHER) {
+            throw new WireCodec.DirectException(
+                    WireCodec.ModStatus.CODEC.code, "invalid HttpCompletionErrorKind " + c.errKind);
+        }
         final WireCodec.Writer w = new WireCodec.Writer();
         putOpId(w, c.opId);
         w.putStr(c.reloadKind);
@@ -271,13 +299,6 @@ public final class WidgetWireCodec {
         final byte[] body = r.readBytes();
         r.requireEnd();
         return new WidgetTypes.HttpActionCompletion(opId, reloadKind, httpStatus, errKind, body);
-    }
-
-    public static void encodeActiveWidgetInfo(WireCodec.Writer w, WidgetTypes.ActiveWidgetInfo info) {
-        w.putStr(info.kind);
-        w.putU8(info.family);
-        w.putStr(info.instanceId);
-        putOptStr(w, info.configId);
     }
 
     private static void putOpId(WireCodec.Writer w, WidgetTypes.OpId opId) {
@@ -306,9 +327,10 @@ public final class WidgetWireCodec {
         return r.readBool() ? r.readStr() : null;
     }
 
-    private static int readBoundedCount(WireCodec.Reader r) {
+    private static int readBoundedCount(WireCodec.Reader r, int minElemBytes) {
         final int count = r.readU32();
-        if (count < 0 || count > WireCodec.DEFAULT_MAX_ITEMS) {
+        if (count < 0 || count > WireCodec.DEFAULT_MAX_ITEMS
+                || (minElemBytes > 0 && count > r.remaining() / minElemBytes)) {
             throw new WireCodec.DirectException(WireCodec.ModStatus.CODEC.code, "count exceeds cap: " + count);
         }
         return count;

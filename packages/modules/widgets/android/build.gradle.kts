@@ -11,6 +11,7 @@ android {
 
     defaultConfig {
         minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
     }
 
     compileOptions {
@@ -52,4 +53,13 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
     testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    val args = mutableListOf("-Xlint:all", "-Xlint:-options", "-Werror")
+    if (name.contains("UnitTest")) {
+        // Robolectric JARs reference Android's hidden android.annotation.RequiresApi.
+        args.add("-Xlint:-classfile")
+    }
+    options.compilerArgs.addAll(args)
 }

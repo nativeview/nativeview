@@ -63,13 +63,23 @@ public class NveWidgetConfigureActivity extends Activity {
         return options;
     }
 
-    /** Selects {@code option}, persists {@code appWidgetId -> option.id}, triggers update, and finishes with {@code RESULT_OK}. */
+    /** Selects {@code option}, persists {@code appWidgetId -> option.id}, triggers explicit update, and finishes with {@code RESULT_OK}. */
     public void selectOption(WidgetTypes.WidgetConfigOption option) {
         if (option == null || appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) return;
         NveWidgetConfigStore.saveWidgetKind(this, appWidgetId, widgetKind);
         NveWidgetConfigStore.saveConfigId(this, appWidgetId, option.id);
 
-        new NveWidgetsHost(this).reloadTimelines(0L, widgetKind);
+        final NveWidgetsHost host = new NveWidgetsHost(this);
+        final AppWidgetManager mgr = AppWidgetManager.getInstance(this);
+        final android.appwidget.AppWidgetProviderInfo info =
+                mgr != null ? mgr.getAppWidgetInfo(appWidgetId) : null;
+        if (info != null && info.provider != null) {
+            NveWidgetConfigStore.registerProvider(this, info.provider, widgetKind);
+            host.reloadWidgetId(appWidgetId);
+        } else {
+            host.reloadTimelines(0L, widgetKind);
+        }
+        NveWidgetsHost.notifyWidgetsChanged();
 
         final Intent result = new Intent();
         result.putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId);

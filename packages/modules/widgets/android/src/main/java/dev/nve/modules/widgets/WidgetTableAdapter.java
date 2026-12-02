@@ -4,7 +4,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.os.Build;
 import android.widget.RemoteViews;
-import dev.nve.host.Length;
+import dev.nve.host.FieldSpec;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveModuleTables;
@@ -22,6 +22,7 @@ import dev.nve.modules.toggle.ToggleRemoteViews;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * Zero-lock module-owned leaf adapter interface and default adapter factory wiring the 5 standalone
@@ -31,8 +32,23 @@ import java.util.Map;
 @FunctionalInterface
 public interface WidgetTableAdapter {
 
-    /** Lowers {@code nodeIndex} using its matched module table into a standalone {@link RemoteViews}, or {@code null}. */
-    RemoteViews lower(LowerContext ctx, SceneReader reader, TableReader table, int nodeIndex);
+    /** Lowered adapted leaf together with its root view id, internal ViewGroup depth, and action ownership. */
+    final class AdaptedView {
+        public final RemoteViews remoteViews;
+        public final int rootViewId;
+        public final int internalDepth;
+        public final boolean handlesOwnAction;
+
+        public AdaptedView(RemoteViews remoteViews, int rootViewId, int internalDepth, boolean handlesOwnAction) {
+            this.remoteViews = Objects.requireNonNull(remoteViews, "remoteViews");
+            this.rootViewId = rootViewId;
+            this.internalDepth = Math.max(0, internalDepth);
+            this.handlesOwnAction = handlesOwnAction;
+        }
+    }
+
+    /** Lowers {@code nodeIndex} using its matched module table into an {@link AdaptedView}, or {@code null}. */
+    AdaptedView lower(LowerContext ctx, SceneReader reader, TableReader table, int nodeIndex);
 
     /** Read-only lowering context passed to registered {@link WidgetTableAdapter}s. */
     interface LowerContext {
@@ -56,6 +72,10 @@ public interface WidgetTableAdapter {
 
         WidgetAdaptiveColors.ResolvedColor resolveTextColor(int nodeIndex);
 
+        int layoutDimPx(int nodeIndex, FieldSpec field, float defaultDp);
+
+        String accessibilityLabel(int nodeIndex);
+
         PendingIntent buildActionPendingIntent(int nodeIndex, boolean isCompoundButton, Boolean toggleTargetValue);
     }
 
@@ -70,33 +90,51 @@ public interface WidgetTableAdapter {
             final SvgModel model = SvgModel.decode(
                     reader, table, node, ctx.resources()::fetch, SvgModel.MAX_SVG_OP_BYTES);
             if (model == null) return null;
-            final int wPx = resolveLayoutDimPx(reader, node, NveTables.Layout.WIDTH, 24f, ctx.density());
-            final int hPx = resolveLayoutDimPx(reader, node, NveTables.Layout.HEIGHT, 24f, ctx.density());
-            final String desc = resolveAccessibilityLabel(reader, node);
-            return SvgRemoteViews.build(ctx.context(), model, wPx, hPx, ctx.isRtl(), desc);
+            final int wPx = ctx.layoutDimPx(node, NveTables.Layout.WIDTH, 24f);
+            final int hPx = ctx.layoutDimPx(node, NveTables.Layout.HEIGHT, 24f);
+            final RemoteViews rv = SvgRemoteViews.build(
+                    ctx.context(), model, wPx, hPx, ctx.isRtl(), ctx.accessibilityLabel(node));
+            return rv == null ? null : new AdaptedView(rv, dev.nve.modules.svg.R.id.nve_w_svg_image, 0, false);
         });
 
         map.put(NveModuleTables.Gauge.KEY.value(), (ctx, reader, table, node) -> {
             final GaugeModel model = GaugeModel.decode(reader, table, node);
             if (model == null) return null;
-            final int sizePx = resolveLayoutDimPx(reader, node, NveTables.Layout.WIDTH, 48f, ctx.density());
-            return GaugeRemoteViews.build(ctx.context(), model, sizePx);
+            final int sizePx = ctx.layoutDimPx(node, NveTables.Layout.WIDTH, 48f);
+            final RemoteViews rv = GaugeRemoteViews.build(ctx.context(), model, sizePx);
+            if (rv == null) return null;
+            final WidgetAdaptiveColors.ResolvedColor fg = ctx.resolveTextColor(node);
+            if (fg.hasColor()) {
+                WidgetAdaptiveColors.applyTextColor(ctx.context(), rv, dev.nve.modules.gauge.R.id.nve_w_gauge_label, fg);
+                WidgetAdaptiveColors.applyTextColor(ctx.context(), rv, dev.nve.modules.gauge.R.id.nve_w_gauge_value, fg);
+            }
+            final int rootId = rv.getLayoutId() == dev.nve.modules.gauge.R.layout.nve_w_gauge_circular
+                    ? dev.nve.modules.gauge.R.id.nve_w_gauge_circular_root
+                    : dev.nve.modules.gauge.R.id.nve_w_gauge_linear_root;
+            return new AdaptedView(rv, rootId, 2, false);
         });
 
         map.put(NveModuleTables.Progress.KEY.value(), (ctx, reader, table, node) -> {
             final ProgressModel model = ProgressModel.decode(reader, table, node);
             if (model == null) return null;
-            return ProgressRemoteViews.build(ctx.context(), model, ctx.effectiveEpochS());
+            final RemoteViews rv = ProgressRemoteViews.build(ctx.context(), model, ctx.effectiveEpochS());
+            return rv == null ? null : new AdaptedView(rv, dev.nve.modules.progress.R.id.nve_w_progress_bar, 0, false);
         });
 
         map.put(NveModuleTables.DateText.KEY.value(), (ctx, reader, table, node) -> {
             final DateTextModel model = DateTextModel.decode(reader, table, node);
             if (model == null) return null;
+            final RemoteViews rv = DateTextRemoteViews.build(
+                    ctx.context(), model, ctx.nowWallMs(), ctx.nowElapsedMs(), false, 0);
+            if (rv == null) return null;
+            final int rootId = rv.getLayoutId() == dev.nve.modules.datetext.R.layout.nve_w_date_chronometer
+                    ? dev.nve.modules.datetext.R.id.nve_w_date_chronometer
+                    : dev.nve.modules.datetext.R.id.nve_w_date_text;
             final WidgetAdaptiveColors.ResolvedColor fg = ctx.resolveTextColor(node);
-            final boolean hasColor = fg.hasColor();
-            final int argb = hasColor ? fg.argbFor(WidgetAdaptiveColors.isNightMode(ctx.context())) : 0;
-            return DateTextRemoteViews.build(
-                    ctx.context(), model, ctx.nowWallMs(), ctx.nowElapsedMs(), hasColor, argb);
+            if (fg.hasColor()) {
+                WidgetAdaptiveColors.applyTextColor(ctx.context(), rv, rootId, fg);
+            }
+            return new AdaptedView(rv, rootId, 0, false);
         });
 
         map.put(NveModuleTables.Toggle.KEY.value(), (ctx, reader, table, node) -> {
@@ -106,37 +144,25 @@ public interface WidgetTableAdapter {
             final PendingIntent pi = model.disabled()
                     ? null
                     : ctx.buildActionPendingIntent(node, isCompoundButton, model.toggledTargetValue());
-            return ToggleRemoteViews.build(ctx.context(), model, pi);
+            final RemoteViews rv = ToggleRemoteViews.build(ctx.context(), model, pi);
+            if (rv == null) return null;
+            final WidgetAdaptiveColors.ResolvedColor fg = ctx.resolveTextColor(node);
+            if (isCompoundButton) {
+                if (fg.hasColor()) {
+                    WidgetAdaptiveColors.applyTextColor(
+                            ctx.context(), rv, dev.nve.modules.toggle.R.id.nve_w_toggle_switch, fg);
+                }
+                return new AdaptedView(rv, dev.nve.modules.toggle.R.id.nve_w_toggle_switch, 0, true);
+            }
+            if (fg.hasColor()) {
+                WidgetAdaptiveColors.applyTextColor(
+                        ctx.context(), rv, dev.nve.modules.toggle.R.id.nve_w_toggle_label, fg);
+                WidgetAdaptiveColors.applyTextColor(
+                        ctx.context(), rv, dev.nve.modules.toggle.R.id.nve_w_toggle_state, fg);
+            }
+            return new AdaptedView(rv, dev.nve.modules.toggle.R.id.nve_w_toggle_compat_root, 1, true);
         });
 
         return Collections.unmodifiableMap(map);
-    }
-
-    static int resolveLayoutDimPx(
-            SceneReader reader, int node, dev.nve.host.FieldSpec field, float defaultDp, float density) {
-        final TableReader layout = reader.findTable(NveTables.Layout.KEY);
-        float dp = defaultDp;
-        if (layout != null) {
-            final int row = reader.rowOf(layout, node);
-            if (row >= 0) {
-                final int word = layout.u32(row, field);
-                if (Length.unit(word) == Length.POINTS) {
-                    final float v = Length.value(word);
-                    if (Float.isFinite(v) && v > 0f) {
-                        dp = v;
-                    }
-                }
-            }
-        }
-        return Math.max(1, Math.round(dp * Math.max(density, 0.5f)));
-    }
-
-    static String resolveAccessibilityLabel(SceneReader reader, int node) {
-        final TableReader a11y = reader.findTable(NveTables.Accessibility.KEY);
-        if (a11y == null) return null;
-        final int row = reader.rowOf(a11y, node);
-        if (row < 0) return null;
-        final String label = reader.text(a11y, row, NveTables.Accessibility.LABEL);
-        return label.isEmpty() ? null : label;
     }
 }

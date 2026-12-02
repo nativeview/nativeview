@@ -32,10 +32,14 @@ public final class NveWidgetScheduler {
     static final String EXTRA_PROVIDER_CLASS = "dev.nve.widgets.SCHED_PROVIDER_CLASS";
     static final String ACTION_ALARM_STEP = "dev.nve.modules.widgets.ACTION_TIMELINE_STEP";
 
-    /** Minimum scheduling delay (1 second) preventing tight spin-loops on past timestamps. */
+    /** Minimum scheduling delay (1 second) preventing tight spin-loops on near-term steps. */
     static final long MIN_DELAY_MS = 1_000L;
+    /** Minimum backoff (60 seconds) when {@code AFTER_EPOCH_S} arrives in the past to prevent 1 Hz spin loops. */
+    static final long MIN_PAST_AFTER_BACKOFF_S = 60L;
     /** Default fallback refresh window (15 minutes) for {@code WidgetReloadPolicy.AT_END}. */
     static final long DEFAULT_AT_END_DELAY_MS = 15L * 60L * 1_000L;
+    /** Maximum clamp (30 days in ms) preventing signed {@code long} overflow on huge future epochs. */
+    static final long MAX_DELAY_MS = 30L * 24L * 60L * 60L * 1_000L;
     /** Execution flexibility window added to {@code overrideDeadline} for battery-friendly batching. */
     static final long FLEX_WINDOW_MS = 60_000L;
 
@@ -59,21 +63,20 @@ public final class NveWidgetScheduler {
                 nextEntryEpoch = entry.effectiveEpochS;
             }
         }
+        final WidgetTypes.WidgetReloadPolicy policy = meta.reloadPolicy;
+        if (policy != null && policy.kind == WidgetTypes.WidgetReloadPolicy.Kind.AFTER_EPOCH_S) {
+            final long afterTarget = policy.afterEpochS > nowEpochS
+                    ? policy.afterEpochS
+                    : saturatingAdd(nowEpochS, MIN_PAST_AFTER_BACKOFF_S);
+            return Math.min(nextEntryEpoch, afterTarget);
+        }
         if (nextEntryEpoch != Long.MAX_VALUE) {
             return nextEntryEpoch;
         }
-        if (meta.reloadPolicy == null) {
-            return nowEpochS + (DEFAULT_AT_END_DELAY_MS / 1_000L);
+        if (policy != null && policy.kind == WidgetTypes.WidgetReloadPolicy.Kind.NEVER) {
+            return -1L;
         }
-        switch (meta.reloadPolicy.kind) {
-            case NEVER:
-                return -1L;
-            case AFTER_EPOCH_S:
-                return Math.max(nowEpochS + 1L, meta.reloadPolicy.afterEpochS);
-            case AT_END:
-            default:
-                return nowEpochS + (DEFAULT_AT_END_DELAY_MS / 1_000L);
-        }
+        return saturatingAdd(nowEpochS, DEFAULT_AT_END_DELAY_MS / 1_000L);
     }
 
     /**
@@ -89,13 +92,42 @@ public final class NveWidgetScheduler {
             ComponentName providerComponent,
             WidgetTypes.WidgetTimelineMeta meta,
             long nowEpochS) {
-        final long nextEpochS = computeNextStepEpochS(meta, nowEpochS);
+        return scheduleForEpochS(
+                context, appWidgetId, kind, providerComponent, computeNextStepEpochS(meta, nowEpochS), nowEpochS);
+    }
+
+    /** Schedules (or cancels when {@code nextEpochS < 0}) the next timeline step at {@code nextEpochS}. */
+    public static boolean scheduleForEpochS(
+            Context context,
+            int appWidgetId,
+            String kind,
+            ComponentName providerComponent,
+            long nextEpochS,
+            long nowEpochS) {
         if (nextEpochS < 0L) {
             cancel(context, appWidgetId);
             return false;
         }
-        final long delayMs = Math.max(MIN_DELAY_MS, (nextEpochS - nowEpochS) * 1_000L);
-        return scheduleStep(context, appWidgetId, kind, providerComponent, delayMs, nowEpochS * 1_000L);
+        final long delayMs = saturatingDelayMs(nextEpochS, nowEpochS);
+        final long nowWallMs = saturatingMul(nowEpochS, 1_000L);
+        return scheduleStep(context, appWidgetId, kind, providerComponent, delayMs, nowWallMs);
+    }
+
+    static long saturatingDelayMs(long nextEpochS, long nowEpochS) {
+        if (nextEpochS <= nowEpochS) return MIN_DELAY_MS;
+        final long deltaS = nextEpochS - nowEpochS;
+        if (deltaS >= MAX_DELAY_MS / 1_000L) return MAX_DELAY_MS;
+        return Math.max(MIN_DELAY_MS, deltaS * 1_000L);
+    }
+
+    private static long saturatingAdd(long a, long b) {
+        final long r = a + b;
+        return ((a ^ r) & (b ^ r)) < 0L ? Long.MAX_VALUE : r;
+    }
+
+    private static long saturatingMul(long a, long b) {
+        if (a <= 0L) return 0L;
+        return a >= Long.MAX_VALUE / b ? Long.MAX_VALUE : a * b;
     }
 
     /** Schedules a timeline step {@code delayMs} from {@code nowWallMs} via {@link JobScheduler} (or {@link AlarmManager}). */

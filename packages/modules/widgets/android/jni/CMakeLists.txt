@@ -24,9 +24,21 @@ if(NOT MSVC)
   target_compile_options(nve_widgets_jni PRIVATE -Wall -Wextra -Werror)
 endif()
 
+# Direct-FFI host registration (`WidgetsHost` 0x001A) linked into Android apps alongside `libnve_runtime`.
+add_library(nve_widgets_host_jni OBJECT NveWidgetsHostJni.cpp)
+target_include_directories(nve_widgets_host_jni PUBLIC
+  "${NVE_HOST_CXX_INC}"
+  "${NVE_WIDGETS_INC}"
+  "${NVE_WIDGETS_GEN_INC}"
+)
+if(NOT MSVC)
+  target_compile_options(nve_widgets_host_jni PRIVATE -Wall -Wextra -Werror)
+endif()
+
 if(NOT ANDROID)
   find_package(JNI REQUIRED)
   target_include_directories(nve_widgets_jni PRIVATE ${JNI_INCLUDE_DIRS})
+  target_include_directories(nve_widgets_host_jni PRIVATE ${JNI_INCLUDE_DIRS})
 
   include(CTest)
   if(BUILD_TESTING)

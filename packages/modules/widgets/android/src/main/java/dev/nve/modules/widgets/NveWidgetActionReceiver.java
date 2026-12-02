@@ -41,8 +41,9 @@ public final class NveWidgetActionReceiver extends BroadcastReceiver {
     public static final String EXTRA_PAYLOAD = "dev.nve.widgets.PAYLOAD";
     public static final String EXTRA_TARGET_VALUE = "dev.nve.widgets.TARGET_VALUE";
 
-    private static final int CONNECT_TIMEOUT_MS = 10_000;
-    private static final int READ_TIMEOUT_MS = 15_000;
+    // Keep connect + read strictly inside Android's 10s BroadcastReceiver.goAsync() ANR window.
+    private static final int CONNECT_TIMEOUT_MS = 3_000;
+    private static final int READ_TIMEOUT_MS = 4_500;
     private static final int MAX_HTTP_RESPONSE_BYTES = 64 * 1024;
 
     /** Pluggable HTTP transport for {@code PerformHttp} actions (defaults to {@link HttpURLConnection}). */
@@ -66,7 +67,7 @@ public final class NveWidgetActionReceiver extends BroadcastReceiver {
 
     private static volatile String configuredBaseUrl = "";
     private static volatile HttpTransport httpTransport = NveWidgetActionReceiver::executeUrlConnection;
-    private static volatile Executor backgroundExecutor = Executors.newSingleThreadExecutor(r -> {
+    private static volatile Executor backgroundExecutor = Executors.newFixedThreadPool(4, r -> {
         final Thread t = new Thread(r, "nve-widget-http");
         t.setDaemon(true);
         return t;
@@ -136,12 +137,21 @@ public final class NveWidgetActionReceiver extends BroadcastReceiver {
         final NveWidgetsHost host = new NveWidgetsHost(context);
         switch (result.kind) {
             case COMPLETED:
+                if (result.reloadKind != null && !result.reloadKind.isEmpty()) {
+                    host.reloadTimelines(0L, result.reloadKind);
+                }
+                break;
             case SCHEMA_MISMATCH:
                 host.reloadTimelines(0L, result.reloadKind);
                 break;
-            case OPEN_APP:
+            case OPEN_APP: {
+                final int widgetId = intent.getIntExtra(EXTRA_WIDGET_ID, android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID);
+                if (widgetId != android.appwidget.AppWidgetManager.INVALID_APPWIDGET_ID) {
+                    host.reloadWidgetId(widgetId);
+                }
                 openAppRoute(context, result.route);
                 break;
+            }
             case PERFORM_HTTP:
                 handlePerformHttp(context, host, backend, result);
                 break;
@@ -161,33 +171,40 @@ public final class NveWidgetActionReceiver extends BroadcastReceiver {
         final HttpTransport transport = httpTransport;
         final String baseUrl = configuredBaseUrl;
 
-        backgroundExecutor.execute(() -> {
-            try {
-                final HttpResponse resp = transport.execute(
-                        baseUrl, action.method, action.path, action.contentType, action.body());
-                final WidgetTypes.HttpActionCompletion completion = new WidgetTypes.HttpActionCompletion(
-                        action.opId,
-                        action.reloadKind,
-                        resp != null ? resp.statusCode : 0,
-                        resp != null ? resp.errorKind : WidgetTypes.HttpCompletionErrorKind.OTHER,
-                        resp != null ? resp.body : new byte[0]);
-                final int[] doneStatus = new int[1];
-                final byte[] doneBytes = backend.completeHttpAction(
-                        WidgetWireCodec.encodeHttpActionCompletion(completion), doneStatus);
-                String reloadKind = action.reloadKind;
-                if (doneStatus[0] == NveRuntimeAbi.STATUS_OK && doneBytes != null) {
-                    final WidgetTypes.WidgetActionResult settled = WidgetWireCodec.decodeActionResult(doneBytes);
-                    if (settled.reloadKind != null) {
-                        reloadKind = settled.reloadKind;
+        try {
+            backgroundExecutor.execute(() -> {
+                try {
+                    final HttpResponse resp = transport.execute(
+                            baseUrl, action.method, action.path, action.contentType, action.body());
+                    final WidgetTypes.HttpActionCompletion completion = new WidgetTypes.HttpActionCompletion(
+                            action.opId,
+                            action.reloadKind,
+                            resp != null ? resp.statusCode : 0,
+                            resp != null ? resp.errorKind : WidgetTypes.HttpCompletionErrorKind.OTHER,
+                            resp != null ? resp.body : new byte[0]);
+                    final int[] doneStatus = new int[1];
+                    final byte[] doneBytes = backend.completeHttpAction(
+                            WidgetWireCodec.encodeHttpActionCompletion(completion), doneStatus);
+                    String reloadKind = action.reloadKind;
+                    if (doneStatus[0] == NveRuntimeAbi.STATUS_OK && doneBytes != null) {
+                        final WidgetTypes.WidgetActionResult settled = WidgetWireCodec.decodeActionResult(doneBytes);
+                        if (settled.reloadKind != null) {
+                            reloadKind = settled.reloadKind;
+                        }
+                    }
+                    new NveWidgetsHost(appContext).reloadTimelines(0L, reloadKind);
+                } finally {
+                    if (pendingResult != null) {
+                        pendingResult.finish();
                     }
                 }
-                new NveWidgetsHost(appContext).reloadTimelines(0L, reloadKind);
-            } finally {
-                if (pendingResult != null) {
-                    pendingResult.finish();
-                }
+            });
+        } catch (RuntimeException e) {
+            if (pendingResult != null) {
+                pendingResult.finish();
             }
-        });
+            throw e;
+        }
     }
 
     private static void openAppRoute(Context context, String route) {

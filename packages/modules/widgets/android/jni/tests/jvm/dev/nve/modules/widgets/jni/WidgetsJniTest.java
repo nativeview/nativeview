@@ -132,7 +132,44 @@ public final class WidgetsJniTest {
             NveWidgetsNativeBridge.nativeBatchEnd(batch);
         }
 
-        // 6. Verify zero leaked owned native buffers (and no double-frees/borrowed-frees occurred).
+        // 6. Wrong-thread batch access, invalid handles, embedded-NUL strings, and packer recovery under -Xcheck:jni.
+        checkEq(NveRuntimeAbi.STATUS_INVALID_ARG, NveWidgetsNativeBridge.nativeConfigureContainer("bad\0dir"),
+                "configureContainer embedded NUL");
+        final long batch2 = NveWidgetsNativeBridge.nativeBatchBegin(
+                "todos", WidgetTypes.WidgetFamily.SYSTEM_SMALL, new byte[0], status);
+        checkEq(NveRuntimeAbi.STATUS_OK, status[0], "batch2 begin");
+        try {
+            // Non-owner thread must be rejected cleanly without corrupting batch2.
+            final int[] wrongThreadRc = new int[1];
+            final Thread other = new Thread(() -> {
+                wrongThreadRc[0] = NveWidgetsNativeBridge.nativeBatchRender(
+                        batch2, 1700000000L, new byte[0], new long[NveJniFrame.HEADER_LEN], new ByteBuffer[NveJniFrame.SLABS_LEN]);
+                NveWidgetsNativeBridge.nativeBatchEnd(batch2); // must NOT destroy owner's batch
+            });
+            other.start();
+            try {
+                other.join();
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            checkEq(NveRuntimeAbi.STATUS_INVALID_ARG, wrongThreadRc[0], "wrong-thread batchRender rejected");
+
+            // Short slabs array triggers failure; subsequent valid render on owner thread recovers cleanly!
+            checkEq(NveRuntimeAbi.STATUS_INVALID_ARG,
+                    NveWidgetsNativeBridge.nativeBatchRender(batch2, 1700000000L, new byte[0], header, new ByteBuffer[1]),
+                    "short slabs rejected");
+            checkEq(NveRuntimeAbi.STATUS_OK,
+                    NveWidgetsNativeBridge.nativeBatchRender(batch2, 1700000000L, new byte[0], header, slabs),
+                    "owner thread recovers after failure");
+        } finally {
+            NveWidgetsNativeBridge.nativeBatchEnd(batch2);
+        }
+        // Closed handle rejected cleanly.
+        checkEq(NveRuntimeAbi.STATUS_INVALID_ARG,
+                NveWidgetsNativeBridge.nativeBatchRender(batch2, 1700000000L, new byte[0], header, slabs),
+                "closed batch handle rejected");
+
+        // 7. Verify zero leaked owned native buffers (and no double-frees/borrowed-frees occurred).
         checkEq(0, nativeLiveOwnedBufferCount(), "zero leaked owned buffers");
         System.out.println("WidgetsJniTest: ALL -Xcheck:jni CHECKS PASSED");
     }

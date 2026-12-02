@@ -79,7 +79,7 @@ public final class WidgetAdaptiveColors {
         final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveTables.AdaptivePaint.BG_SYSTEM) : 0;
         final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveTables.AdaptivePaint.DARK_BG);
         final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveTables.AdaptivePaint.DARK_BG) : 0;
-        return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba);
+        return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba, false);
     }
 
     /** Resolves text/foreground color for {@code nodeIndex} under the strict 3-tier precedence. */
@@ -96,7 +96,7 @@ public final class WidgetAdaptiveColors {
         final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveTables.AdaptivePaint.FG_SYSTEM) : 0;
         final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveTables.AdaptivePaint.DARK_FG);
         final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveTables.AdaptivePaint.DARK_FG) : 0;
-        return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba);
+        return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba, true);
     }
 
     /** Resolves border color for {@code nodeIndex} under the strict 3-tier precedence. */
@@ -112,21 +112,34 @@ public final class WidgetAdaptiveColors {
         final int sysRole = aRow >= 0 ? adaptiveTable.u32(aRow, NveTables.AdaptivePaint.BORDER_SYSTEM) : 0;
         final boolean hasDark = aRow >= 0 && adaptiveTable.isPresent(aRow, NveTables.AdaptivePaint.DARK_BORDER);
         final int darkRgba = hasDark ? adaptiveTable.color(aRow, NveTables.AdaptivePaint.DARK_BORDER) : 0;
-        return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba);
+        return resolveSlot(context, sysRole, hasDark, darkRgba, fixedRgba, false);
     }
 
-    /** Core 3-tier color resolver: {@code SystemColor} -> {@code dark_*} pair -> fixed RGBA. */
+    /** Core 3-tier color resolver (foreground-default overload): {@code SystemColor} -> {@code dark_*} pair -> fixed RGBA. */
     public static ResolvedColor resolveSlot(
             Context context, int systemRole, boolean hasDark, int darkRgba, int fixedRgba) {
+        return resolveSlot(context, systemRole, hasDark, darkRgba, fixedRgba, true);
+    }
+
+    /**
+     * Core 3-tier color resolver: {@code SystemColor} -> {@code dark_*} pair -> fixed RGBA.
+     * For background/border slots ({@code isForeground == false}), unset Light color defaults to
+     * transparent ({@code 0x00000000}) and fully transparent fixed RGBA ({@code alpha == 0}) without
+     * a dark override resolves to {@link ResolvedColor#NONE}.
+     */
+    public static ResolvedColor resolveSlot(
+            Context context, int systemRole, boolean hasDark, int darkRgba, int fixedRgba, boolean isForeground) {
         if (systemRole != NveTables.Values.SystemColor.NONE) {
             return resolveSystemRole(context, systemRole);
         }
         if (hasDark) {
-            final int lightArgb = fixedRgba != 0 ? Rgba.toArgb(fixedRgba) : 0xFF000000;
+            final int lightArgb = fixedRgba != 0
+                    ? Rgba.toArgb(fixedRgba)
+                    : (isForeground ? 0xFF000000 : 0x00000000);
             final int darkArgb = Rgba.toArgb(darkRgba);
             return new ResolvedColor(Mode.DYNAMIC_PAIR, NveTables.Values.SystemColor.NONE, lightArgb, darkArgb);
         }
-        if (fixedRgba != 0) {
+        if (fixedRgba != 0 && (isForeground || Rgba.a(fixedRgba) != 0)) {
             final int argb = Rgba.toArgb(fixedRgba);
             return new ResolvedColor(Mode.FIXED, NveTables.Values.SystemColor.NONE, argb, argb);
         }

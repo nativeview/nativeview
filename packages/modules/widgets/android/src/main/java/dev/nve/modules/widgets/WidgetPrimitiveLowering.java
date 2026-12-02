@@ -13,6 +13,7 @@ import android.text.Spanned;
 import android.text.style.StrikethroughSpan;
 import android.text.style.StyleSpan;
 import android.text.style.UnderlineSpan;
+import android.util.LruCache;
 import android.util.TypedValue;
 import android.widget.RemoteViews;
 import dev.nve.host.ImageSource;
@@ -22,18 +23,32 @@ import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveTables;
 import java.io.File;
+import java.io.IOException;
 import java.nio.ByteBuffer;
 
 /**
  * Package-private primitive lowering helpers for {@link WidgetRemoteViewsLowerer}:
- * {@code TextView} spans, bounded {@code ImageView} decoding, {@code PendingIntent} builders,
- * and static {@code @RemoteView} template selection.
+ * {@code TextView} spans, bounded {@code ImageView} decoding with {@link LruCache} deduplication,
+ * {@code PendingIntent} builders, and static {@code @RemoteView} template selection.
  */
 final class WidgetPrimitiveLowering {
     static final int MAX_IMAGE_DIM_PX = 256;
     static final String REDACTED_PLACEHOLDER = "\u2022\u2022\u2022\u2022";
+    private static final int IMAGE_CACHE_MAX_KIB = 2 * 1024;
+
+    private static final LruCache<String, Bitmap> FILE_IMAGE_CACHE =
+            new LruCache<String, Bitmap>(IMAGE_CACHE_MAX_KIB) {
+                @Override
+                protected int sizeOf(String key, Bitmap value) {
+                    return Math.max(1, value.getByteCount() / 1024);
+                }
+            };
 
     private WidgetPrimitiveLowering() {}
+
+    static void clearImageCache() {
+        FILE_IMAGE_CACHE.evictAll();
+    }
 
     static PendingIntent buildActionPendingIntent(
             Context context,
@@ -41,6 +56,7 @@ final class WidgetPrimitiveLowering {
             TableReader actionTable,
             WidgetTypes.WidgetResourceLookup resources,
             int appWidgetId,
+            int family,
             int nodeIndex,
             boolean isCompoundButton,
             Boolean toggleTargetValue) {
@@ -62,7 +78,7 @@ final class WidgetPrimitiveLowering {
         }
         final Intent intent = new Intent(context, NveWidgetActionReceiver.class);
         intent.setAction(NveWidgetActionReceiver.ACTION_WIDGET_DISPATCH);
-        intent.setData(Uri.parse(WidgetWireCodec.actionDataUri(appWidgetId, actionId, nodeIndex)));
+        intent.setData(Uri.parse(WidgetWireCodec.actionDataUri(appWidgetId, family, actionId, nodeIndex)));
         intent.putExtra(NveWidgetActionReceiver.EXTRA_WIDGET_ID, appWidgetId);
         intent.putExtra(NveWidgetActionReceiver.EXTRA_ACTION_ID, actionId);
         intent.putExtra(NveWidgetActionReceiver.EXTRA_SCHEMA_HASH, schemaHash);
@@ -73,7 +89,7 @@ final class WidgetPrimitiveLowering {
         if (toggleTargetValue != null) {
             intent.putExtra(NveWidgetActionReceiver.EXTRA_TARGET_VALUE, toggleTargetValue.booleanValue());
         }
-        final int reqCode = WidgetWireCodec.requestCodeFor(appWidgetId, nodeIndex, actionId);
+        final int reqCode = WidgetWireCodec.requestCodeFor(appWidgetId, family, nodeIndex, actionId);
         final int flags = PendingIntent.FLAG_UPDATE_CURRENT
                 | ((isCompoundButton && Build.VERSION.SDK_INT >= 31)
                         ? PendingIntent.FLAG_MUTABLE
@@ -81,11 +97,12 @@ final class WidgetPrimitiveLowering {
         return PendingIntent.getBroadcast(context, reqCode, intent, flags);
     }
 
-    static PendingIntent buildLinkPendingIntent(Context context, int appWidgetId, int nodeIndex, String href) {
+    static PendingIntent buildLinkPendingIntent(
+            Context context, int appWidgetId, int family, int nodeIndex, String href) {
         if (href == null || href.isEmpty()) return null;
         final Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(href));
         viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        final int reqCode = WidgetWireCodec.requestCodeFor(appWidgetId, nodeIndex, href.hashCode());
+        final int reqCode = WidgetWireCodec.requestCodeFor(appWidgetId, family, nodeIndex, href.hashCode());
         return PendingIntent.getActivity(
                 context, reqCode, viewIntent, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
@@ -171,9 +188,21 @@ final class WidgetPrimitiveLowering {
 
     static Bitmap decodeBoundedBitmap(File file) {
         if (!file.isFile()) return null;
+        String canonicalPath;
+        try {
+            canonicalPath = file.getCanonicalPath();
+        } catch (IOException e) {
+            canonicalPath = file.getAbsolutePath();
+        }
+        final String cacheKey =
+                canonicalPath + '|' + file.lastModified() + '|' + file.length() + '|' + MAX_IMAGE_DIM_PX;
+        final Bitmap cached = FILE_IMAGE_CACHE.get(cacheKey);
+        if (cached != null && !cached.isRecycled()) {
+            return cached;
+        }
         final BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
-        BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
+        BitmapFactory.decodeFile(canonicalPath, bounds);
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null;
         int sample = 1;
         while ((bounds.outWidth / sample) > MAX_IMAGE_DIM_PX || (bounds.outHeight / sample) > MAX_IMAGE_DIM_PX) {
@@ -181,7 +210,11 @@ final class WidgetPrimitiveLowering {
         }
         final BitmapFactory.Options opts = new BitmapFactory.Options();
         opts.inSampleSize = sample;
-        return BitmapFactory.decodeFile(file.getAbsolutePath(), opts);
+        final Bitmap decoded = BitmapFactory.decodeFile(canonicalPath, opts);
+        if (decoded != null) {
+            FILE_IMAGE_CACHE.put(cacheKey, decoded);
+        }
+        return decoded;
     }
 
     static int chooseBadgeCornerLayout(TableReader layoutTable, int lRow) {
@@ -279,5 +312,123 @@ final class WidgetPrimitiveLowering {
         if (layoutTable == null || lRow < 0) return false;
         final int wWord = layoutTable.u32(lRow, NveTables.Layout.WIDTH);
         return Length.unit(wWord) == Length.POINTS && Length.value(wWord) > 0f;
+    }
+
+    static boolean isDisplayNone(SceneReader reader, TableReader layoutTable, int node) {
+        if (reader.facts().boxKindsAt(node) == dev.nve.host.generated.NveRuntimeAbi.BOX_KIND_NONE) return true;
+        final int lRow = reader.rowOf(layoutTable, node);
+        return lRow >= 0 && layoutTable.u32(lRow, NveTables.Layout.DISPLAY) == NveTables.Values.Display.NONE;
+    }
+
+    static boolean isDisplayContents(SceneReader reader, TableReader layoutTable, int node) {
+        if (reader.facts().boxKindsAt(node) == dev.nve.host.generated.NveRuntimeAbi.BOX_KIND_CONTENTS) return true;
+        final int lRow = reader.rowOf(layoutTable, node);
+        return lRow >= 0 && layoutTable.u32(lRow, NveTables.Layout.DISPLAY) == NveTables.Values.Display.CONTENTS;
+    }
+
+    static boolean isAbsolutePositioned(SceneReader reader, TableReader layoutTable, int node) {
+        final int lRow = reader.rowOf(layoutTable, node);
+        return lRow >= 0 && layoutTable.u32(lRow, NveTables.Layout.POSITION) == NveTables.Values.Position.ABSOLUTE;
+    }
+
+    static boolean isSeparator(SceneReader reader, TableReader a11yTable, int node) {
+        if (a11yTable == null) return false;
+        final int row = reader.rowOf(a11yTable, node);
+        return row >= 0
+                && a11yTable.isPresent(row, NveTables.Accessibility.ROLE)
+                && a11yTable.u32(row, NveTables.Accessibility.ROLE) == NveTables.Values.AriaRole.SEPARATOR;
+    }
+
+    static boolean isSpacer(
+            Context context,
+            SceneReader reader,
+            TableReader layoutTable,
+            TableReader visualTable,
+            TableReader adaptiveTable,
+            int node) {
+        final int lRow = reader.rowOf(layoutTable, node);
+        if (lRow < 0) return false;
+        final float grow = layoutTable.f32(lRow, NveTables.Layout.FLEX_GROW);
+        if (!Float.isFinite(grow) || grow <= 0f) return false;
+        return !WidgetAdaptiveColors.resolveBackground(context, reader, visualTable, adaptiveTable, node).hasColor();
+    }
+
+    static java.util.List<Integer> collectVisibleChildren(SceneReader reader, TableReader layoutTable, int node) {
+        final int count = reader.childCount(node);
+        if (count == 0) return java.util.Collections.emptyList();
+        final java.util.List<Integer> out = new java.util.ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            final int idx = reader.resolve(reader.childId(node, i));
+            if (idx <= 0 || isDisplayNone(reader, layoutTable, idx)) continue;
+            if (isDisplayContents(reader, layoutTable, idx)) out.addAll(collectVisibleChildren(reader, layoutTable, idx));
+            else out.add(idx);
+        }
+        return out;
+    }
+
+    static RemoteViews buildResponsive(java.util.Map<android.util.SizeF, RemoteViews> sizeMap) {
+        if (sizeMap == null || sizeMap.isEmpty()) {
+            throw new IllegalArgumentException("sizeMap must not be empty");
+        }
+        if (sizeMap.size() == 1) {
+            return sizeMap.values().iterator().next();
+        }
+        if (Build.VERSION.SDK_INT >= 31) {
+            return new RemoteViews(sizeMap);
+        }
+        RemoteViews best = null;
+        float bestArea = -1f;
+        for (java.util.Map.Entry<android.util.SizeF, RemoteViews> entry : sizeMap.entrySet()) {
+            final android.util.SizeF size = entry.getKey();
+            final float area = size != null ? size.getWidth() * size.getHeight() : 0f;
+            if (best == null || area > bestArea) {
+                best = entry.getValue();
+                bestArea = area;
+            }
+        }
+        return best;
+    }
+
+    static boolean isTransparentWrapper(
+            Context context,
+            SceneReader reader,
+            TableReader layoutTable,
+            TableReader visualTable,
+            TableReader textTable,
+            TableReader imageTable,
+            TableReader actionTable,
+            TableReader linkTable,
+            TableReader adaptiveTable,
+            int styleFlags,
+            float density,
+            int node) {
+        if ((textTable != null && reader.rowOf(textTable, node) >= 0)
+                || (imageTable != null && reader.rowOf(imageTable, node) >= 0)) {
+            return false;
+        }
+        if (reader.rowOf(actionTable, node) >= 0 || reader.rowOf(linkTable, node) >= 0) return false;
+        if (styleFlags != 0) return false;
+        if (WidgetAdaptiveColors.resolveBackground(context, reader, visualTable, adaptiveTable, node).hasColor()) {
+            return false;
+        }
+        final int vRow = reader.rowOf(visualTable, node);
+        if (vRow >= 0) {
+            if (visualTable.u32(vRow, NveTables.Visual.VISIBILITY) == NveTables.Values.Visibility.HIDDEN) {
+                return false;
+            }
+            if (visualTable.f32(vRow, NveTables.Visual.BORDER_WIDTH) > 0f) return false;
+        }
+        final int lRow = reader.rowOf(layoutTable, node);
+        if (lRow >= 0) {
+            final float grow = layoutTable.f32(lRow, NveTables.Layout.FLEX_GROW);
+            if (Float.isFinite(grow) && grow > 0f) return false;
+            if (dpToPx(layoutTable.u32(lRow, NveTables.Layout.PADDING_LEFT), density) > 0
+                    || dpToPx(layoutTable.u32(lRow, NveTables.Layout.PADDING_TOP), density) > 0
+                    || dpToPx(layoutTable.u32(lRow, NveTables.Layout.PADDING_RIGHT), density) > 0
+                    || dpToPx(layoutTable.u32(lRow, NveTables.Layout.PADDING_BOTTOM), density) > 0) {
+                return false;
+            }
+        }
+        return true;
     }
 }

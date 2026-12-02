@@ -1,7 +1,6 @@
 package dev.nve.modules.widgets;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
@@ -321,6 +320,9 @@ public final class WidgetTypes {
         private final byte[] body;
 
         public HttpActionCompletion(OpId opId, String reloadKind, int httpStatus, int errKind, byte[] body) {
+            if (errKind < HttpCompletionErrorKind.NONE || errKind > HttpCompletionErrorKind.OTHER) {
+                throw new IllegalArgumentException("invalid HttpCompletionErrorKind: " + errKind);
+            }
             this.opId = Objects.requireNonNull(opId, "opId");
             this.reloadKind = reloadKind == null ? "" : reloadKind;
             this.httpStatus = httpStatus & 0xFFFF;
@@ -368,10 +370,5 @@ public final class WidgetTypes {
             return "ActiveWidgetInfo{kind=" + kind + ", family=" + family
                     + ", instanceId=" + instanceId + ", configId=" + configId + '}';
         }
-    }
-
-    /** Constant-time byte array copy helper returning an empty array for null. */
-    static byte[] copyOrEmpty(byte[] bytes) {
-        return bytes == null ? new byte[0] : Arrays.copyOf(bytes, bytes.length);
     }
 }

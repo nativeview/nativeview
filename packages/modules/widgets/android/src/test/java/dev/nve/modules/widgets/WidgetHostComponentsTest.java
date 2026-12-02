@@ -204,27 +204,92 @@ public final class WidgetHostComponentsTest {
 
     @Test
     @Config(sdk = 24)
-    public void widgetsHostProvidesContainerDirAndReportsUnsupportedLiveActivities() {
+    public void widgetsHostProvidesContainerDirColdProcessDiscoveryAndUnsupportedLiveActivities() {
         final Context ctx = RuntimeEnvironment.getApplication();
-        final NveWidgetsHost host = new NveWidgetsHost(ctx);
+        final ComponentName comp = new ComponentName(ctx, TestTodosWidgetProvider.class);
+        NveWidgetConfigStore.registerProvider(ctx, comp, "todos");
+        // Simulate process death: clear in-memory map and confirm discovery still finds persisted provider.
+        NveWidgetConfigStore.clearRegisteredProviders();
+        assertEquals("todos", NveWidgetConfigStore.discoverProviders(ctx).get(comp));
 
+        final NveWidgetsHost host = new NveWidgetsHost(ctx);
         final String dir = host.sharedContainerDir(0L);
         assertTrue(dir.endsWith(File.separator + "nve-widgets"));
         assertTrue(new File(dir).isDirectory());
 
-        // Wire dispatch for sharedContainerDir returns OK + UTF-8 path.
-        final byte[] dirWire = host._nveDispatchSharedContainerDir(0L);
-        final WireCodec.Reader r = new WireCodec.Reader(dirWire);
-        assertEquals(WireCodec.ModStatus.OK.code, r.readI32());
+        // Live Activities honestly throw DirectException(UNSUPPORTED).
+        for (Runnable call : Arrays.<Runnable>asList(
+                () -> host.startLiveActivity(0L, new byte[0]),
+                () -> host.updateLiveActivity(0L, new byte[0]),
+                () -> host.endLiveActivity(0L, new byte[0]))) {
+            try {
+                call.run();
+                fail("expected DirectException(UNSUPPORTED)");
+            } catch (WireCodec.DirectException e) {
+                assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, e.statusCode());
+            }
+        }
+    }
 
-        // Live Activities honestly report UNSUPPORTED.
-        for (byte[] wire : Arrays.asList(
-                host._nveDispatchStartLiveActivity(0L, new byte[0]),
-                host._nveDispatchUpdateLiveActivity(0L, new byte[0]),
-                host._nveDispatchEndLiveActivity(0L, new byte[0]))) {
-            final WireCodec.Reader er = new WireCodec.Reader(wire);
-            assertEquals(WireCodec.ModStatus.UNSUPPORTED.code, er.readI32());
-            er.requireEnd();
+    @Test
+    @Config(sdk = 34)
+    public void schedulerPreventsSpinLoopAndOverflowAndHttpExecutesOverLoopback() throws Exception {
+        // Past AFTER_EPOCH_S enforces >= 60s backoff (no 1 Hz spin loop).
+        final WidgetTypes.WidgetTimelineMeta pastAfter = new WidgetTypes.WidgetTimelineMeta(
+                Collections.emptyList(), WidgetTypes.WidgetReloadPolicy.afterEpochS(1699999000L));
+        assertEquals(1700000060L, NveWidgetScheduler.computeNextStepEpochS(pastAfter, 1700000000L));
+        // Earlier AFTER_EPOCH_S beats later timeline entry.
+        final WidgetTypes.WidgetTimelineMeta earlyAfter = new WidgetTypes.WidgetTimelineMeta(
+                Collections.singletonList(new WidgetTypes.WidgetTimelineEntry(1700000900L, 1f, new byte[0])),
+                WidgetTypes.WidgetReloadPolicy.afterEpochS(1700000300L));
+        assertEquals(1700000300L, NveWidgetScheduler.computeNextStepEpochS(earlyAfter, 1700000000L));
+        // Saturating delay avoids long overflow.
+        assertEquals(NveWidgetScheduler.MAX_DELAY_MS,
+                NveWidgetScheduler.saturatingDelayMs(Long.MAX_VALUE, 1700000000L));
+
+        // Real HttpURLConnection loopback test (200 OK & 401 -> AUTH) over pure java.net.ServerSocket.
+        try (java.net.ServerSocket server = new java.net.ServerSocket(0, 8, java.net.InetAddress.getByName("127.0.0.1"))) {
+            final Thread loopThread = new Thread(() -> {
+                while (!server.isClosed()) {
+                    try (java.net.Socket sock = server.accept()) {
+                        final java.io.BufferedReader br = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(sock.getInputStream(), java.nio.charset.StandardCharsets.US_ASCII));
+                        final String reqLine = br.readLine();
+                        String hdr;
+                        int contentLen = 0;
+                        while ((hdr = br.readLine()) != null && !hdr.isEmpty()) {
+                            if (hdr.toLowerCase(java.util.Locale.ROOT).startsWith("content-length:")) {
+                                contentLen = Integer.parseInt(hdr.substring(15).trim());
+                            }
+                        }
+                        for (int i = 0; i < contentLen; i++) br.read();
+                        final java.io.OutputStream os = sock.getOutputStream();
+                        if (reqLine != null && reqLine.contains(" /ok ")) {
+                            os.write(("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
+                                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                        } else {
+                            os.write(("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                                    .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                        }
+                        os.flush();
+                    } catch (java.io.IOException ignored) {
+                        break;
+                    }
+                }
+            }, "nve-loopback-http-test");
+            loopThread.setDaemon(true);
+            loopThread.start();
+            final String base = "http://127.0.0.1:" + server.getLocalPort();
+            final NveWidgetActionReceiver.HttpResponse ok = NveWidgetActionReceiver.executeUrlConnection(
+                    base, "POST", "/ok", "application/cbor", new byte[] {1, 2});
+            assertEquals(200, ok.statusCode);
+            assertEquals(WidgetTypes.HttpCompletionErrorKind.NONE, ok.errorKind);
+            assertArrayEquals("hello".getBytes(java.nio.charset.StandardCharsets.UTF_8), ok.body);
+
+            final NveWidgetActionReceiver.HttpResponse auth = NveWidgetActionReceiver.executeUrlConnection(
+                    base, "POST", "/auth", "application/cbor", new byte[0]);
+            assertEquals(401, auth.statusCode);
+            assertEquals(WidgetTypes.HttpCompletionErrorKind.AUTH, auth.errorKind);
         }
     }
 

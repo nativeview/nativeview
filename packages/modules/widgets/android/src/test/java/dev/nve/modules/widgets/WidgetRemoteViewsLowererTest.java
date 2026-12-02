@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Parcel;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.text.style.StyleSpan;
@@ -61,8 +62,6 @@ public final class WidgetRemoteViewsLowererTest {
         R.layout.nve_w_row_weight_start,
         R.layout.nve_w_row_weight_center,
         R.layout.nve_w_row_weight_end,
-        R.layout.nve_w_frame_match,
-        R.layout.nve_w_frame_wrap,
         R.layout.nve_w_frame_match_w,
         R.layout.nve_w_overlay_col,
         R.layout.nve_w_overlay_row,
@@ -136,12 +135,23 @@ public final class WidgetRemoteViewsLowererTest {
         assertAllTemplatesInflate();
     }
 
+    private static RemoteViews parcelRoundTrip(RemoteViews rv) {
+        final Parcel parcel = Parcel.obtain();
+        try {
+            rv.writeToParcel(parcel, 0);
+            parcel.setDataPosition(0);
+            return RemoteViews.CREATOR.createFromParcel(parcel);
+        } finally {
+            parcel.recycle();
+        }
+    }
+
     private void assertAllTemplatesInflate() {
         final Context ctx = RuntimeEnvironment.getApplication();
         final FrameLayout parent = new FrameLayout(ctx);
-        assertEquals(53, ALL_TEMPLATES.length);
+        assertEquals(51, ALL_TEMPLATES.length);
         for (int layoutRes : ALL_TEMPLATES) {
-            final RemoteViews rv = new RemoteViews(ctx.getPackageName(), layoutRes);
+            final RemoteViews rv = parcelRoundTrip(new RemoteViews(ctx.getPackageName(), layoutRes));
             final View inflated = rv.apply(ctx, parent);
             assertNotNull("Failed to inflate layout " + layoutRes, inflated);
         }
@@ -180,7 +190,7 @@ public final class WidgetRemoteViewsLowererTest {
         assertTrue("Expected depth cap to trigger on 12-level chain", res.depthCapped);
         assertTrue("Emitted depth must be <= 8, got " + res.maxDepthEmitted,
                 res.maxDepthEmitted <= WidgetTypes.MAX_WIDGET_DEPTH);
-        final View root = res.remoteViews.apply(ctx, new FrameLayout(ctx));
+        final View root = parcelRoundTrip(res.remoteViews).apply(ctx, new FrameLayout(ctx));
         assertNotNull(root);
         assertTrue("Inflated ViewGroup depth must stay <= 9", measureViewGroupDepth(root) <= 9);
     }
@@ -486,6 +496,58 @@ public final class WidgetRemoteViewsLowererTest {
         assertTrue(all.contains("Top"));
         assertTrue(all.contains("Bottom"));
         assertTrue(all.contains("NEW"));
+    }
+
+    @Test
+    @Config(sdk = 34)
+    public void transparentSlotFixReverseDirectionAndFamilyScopedIntents() {
+        final Context ctx = RuntimeEnvironment.getApplication();
+        // Background/border with dark override but unset light defaults to transparent (0), NOT black!
+        final WidgetAdaptiveColors.ResolvedColor bg = WidgetAdaptiveColors.resolveSlot(
+                ctx, NveTables.Values.SystemColor.NONE, true, rgba(20, 20, 20, 255), 0, false);
+        assertEquals(0x00000000, bg.lightArgb);
+        assertEquals(Color.rgb(20, 20, 20), bg.darkArgb);
+        // Transparent fixed border (alpha == 0) with no dark override resolves to NONE.
+        final WidgetAdaptiveColors.ResolvedColor transBorder = WidgetAdaptiveColors.resolveSlot(
+                ctx, NveTables.Values.SystemColor.NONE, false, 0, rgba(255, 255, 255, 0), false);
+        assertFalse(transBorder.hasColor());
+
+        // ROW_REVERSE reverses flow children and DateText + Gauge lower cleanly with Parcel round-trip.
+        final PackedSceneBuilder b = new PackedSceneBuilder(7, 1L, 1);
+        b.node(2, 1, 0f, 0f, 60f, 20f);
+        b.node(3, 1, 60f, 0f, 60f, 20f);
+        b.node(4, 1, 0f, 20f, 60f, 20f);
+        b.node(5, 1, 60f, 20f, 60f, 48f);
+
+        final PackedTable layout = b.table(NveTables.Layout.KEY, 0, NveTables.Layout.WORDS, true);
+        layout.set(1, NveTables.Layout.FLEX_DIRECTION, NveTables.Values.FlexDirection.ROW_REVERSE);
+        final PackedTable text = b.table(NveTables.Text.KEY, 1, NveTables.Text.WORDS, false);
+        text.set(2, NveTables.Text.TEXT, "First");
+        text.set(3, NveTables.Text.TEXT, "Second");
+        final PackedTable dt = b.table(NveModuleTables.DateText.KEY, 2, NveModuleTables.DateText.WORDS, false);
+        dt.set(4, NveModuleTables.DateText.TARGET_EPOCH_S, 1700000300L);
+        dt.set(4, NveModuleTables.DateText.MODE, NveModuleTables.Values.DateTextMode.TIMER);
+        final PackedTable gauge = b.table(NveModuleTables.Gauge.KEY, 3, NveModuleTables.Gauge.WORDS, false);
+        gauge.set(5, NveModuleTables.Gauge.VALUE, 0.5f);
+        gauge.set(5, NveModuleTables.Gauge.MIN, 0f);
+        gauge.set(5, NveModuleTables.Gauge.MAX, 1f);
+        gauge.set(5, NveModuleTables.Gauge.LABEL, "CPU");
+
+        final SceneReader reader = new SceneReader().attach(b.header(), b.slabs());
+        final RemoteViews rvSmall = parcelRoundTrip(new WidgetRemoteViewsLowerer()
+                .lower(ctx, reader, 88, WidgetTypes.WidgetFamily.SYSTEM_SMALL, 1700000000L, null));
+        final View root = rvSmall.apply(ctx, new FrameLayout(ctx));
+        final String dumped = dumpAllText(root);
+        assertTrue(dumped.indexOf("Second") < dumped.indexOf("First"));
+        assertTrue(dumped.contains("CPU"));
+
+        // Family-scoped PendingIntents are distinct across SYSTEM_SMALL vs SYSTEM_MEDIUM.
+        assertNotEquals(
+                WidgetWireCodec.requestCodeFor(88, WidgetTypes.WidgetFamily.SYSTEM_SMALL, 2, 99L),
+                WidgetWireCodec.requestCodeFor(88, WidgetTypes.WidgetFamily.SYSTEM_MEDIUM, 2, 99L));
+        assertNotEquals(
+                WidgetWireCodec.actionDataUri(88, WidgetTypes.WidgetFamily.SYSTEM_SMALL, 99L, 2),
+                WidgetWireCodec.actionDataUri(88, WidgetTypes.WidgetFamily.SYSTEM_MEDIUM, 99L, 2));
     }
 
     private static ProgressBar findProgressBar(View v) {

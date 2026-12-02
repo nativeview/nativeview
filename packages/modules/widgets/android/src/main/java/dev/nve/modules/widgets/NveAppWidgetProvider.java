@@ -52,10 +52,11 @@ public class NveAppWidgetProvider extends AppWidgetProvider {
         final ComponentName self = new ComponentName(context, getClass());
         for (int appWidgetId : appWidgetIds) {
             final String kind = widgetKind(context, appWidgetId);
-            NveWidgetConfigStore.registerProvider(self, kind);
+            NveWidgetConfigStore.registerProvider(context, self, kind);
             NveWidgetConfigStore.saveWidgetKind(context, appWidgetId, kind);
             renderAndPushWidget(context, appWidgetManager, appWidgetId, kind, self);
         }
+        NveWidgetsHost.notifyWidgetsChanged();
     }
 
     @Override
@@ -64,7 +65,19 @@ public class NveAppWidgetProvider extends AppWidgetProvider {
         if (context == null || appWidgetManager == null) return;
         final ComponentName self = new ComponentName(context, getClass());
         final String kind = widgetKind(context, appWidgetId);
+        NveWidgetConfigStore.registerProvider(context, self, kind);
         renderAndPushWidget(context, appWidgetManager, appWidgetId, kind, self);
+    }
+
+    @Override
+    public void onRestored(Context context, int[] oldWidgetIds, int[] newWidgetIds) {
+        if (context == null || oldWidgetIds == null || newWidgetIds == null) return;
+        final int count = Math.min(oldWidgetIds.length, newWidgetIds.length);
+        for (int i = 0; i < count; i++) {
+            NveWidgetScheduler.cancel(context, oldWidgetIds[i]);
+            NveWidgetConfigStore.migrateWidgetId(context, oldWidgetIds[i], newWidgetIds[i]);
+        }
+        NveWidgetsHost.notifyWidgetsChanged();
     }
 
     @Override
@@ -74,6 +87,7 @@ public class NveAppWidgetProvider extends AppWidgetProvider {
         for (int id : appWidgetIds) {
             NveWidgetConfigStore.removeWidget(context, id);
         }
+        NveWidgetsHost.notifyWidgetsChanged();
     }
 
     @Override
@@ -102,17 +116,37 @@ public class NveAppWidgetProvider extends AppWidgetProvider {
         final long nowEpochS = currentEpochS();
 
         final List<SizeF> sizes = extractTargetSizes(options);
-        WidgetTypes.WidgetTimelineMeta scheduleMeta = null;
+        long earliestNextEpochS = -1L;
+        boolean sawTimeline = false;
         final RemoteViews resultViews;
 
         if (Build.VERSION.SDK_INT >= 31 && sizes.size() > 1) {
             final Map<SizeF, RemoteViews> sizeMap = new LinkedHashMap<>(sizes.size());
+            // Memoize per WidgetFamily (0..3) so responsive SizeF grids sharing a family render once.
+            final RenderedWidget[] familyCache = new RenderedWidget[4];
+            final boolean[] familyAttempted = new boolean[4];
             for (SizeF size : sizes) {
                 final int family = WidgetTypes.WidgetFamily.fromSizeDp(size.getWidth(), size.getHeight());
-                final RenderedWidget rw = renderSingleFamily(context, backend, appWidgetId, kind, family, configBytes, nowEpochS);
+                final RenderedWidget rw;
+                if (family >= 0 && family < familyCache.length) {
+                    if (!familyAttempted[family]) {
+                        familyAttempted[family] = true;
+                        familyCache[family] = renderSingleFamily(
+                                context, backend, appWidgetId, kind, family, configBytes, nowEpochS);
+                    }
+                    rw = familyCache[family];
+                } else {
+                    rw = renderSingleFamily(context, backend, appWidgetId, kind, family, configBytes, nowEpochS);
+                }
                 if (rw != null) {
                     sizeMap.put(size, rw.views);
-                    if (scheduleMeta == null) scheduleMeta = rw.timeline;
+                    if (rw.timeline != null) {
+                        sawTimeline = true;
+                        final long step = NveWidgetScheduler.computeNextStepEpochS(rw.timeline, nowEpochS);
+                        if (step >= 0L && (earliestNextEpochS < 0L || step < earliestNextEpochS)) {
+                            earliestNextEpochS = step;
+                        }
+                    }
                 }
             }
             resultViews = sizeMap.isEmpty() ? null : WidgetRemoteViewsLowerer.buildResponsive(sizeMap);
@@ -120,16 +154,19 @@ public class NveAppWidgetProvider extends AppWidgetProvider {
             final int family = inferSingleFamily(options);
             final RenderedWidget rw = renderSingleFamily(context, backend, appWidgetId, kind, family, configBytes, nowEpochS);
             resultViews = rw != null ? rw.views : null;
-            scheduleMeta = rw != null ? rw.timeline : null;
+            if (rw != null && rw.timeline != null) {
+                sawTimeline = true;
+                earliestNextEpochS = NveWidgetScheduler.computeNextStepEpochS(rw.timeline, nowEpochS);
+            }
         }
 
         if (resultViews == null) {
             return false;
         }
         appWidgetManager.updateAppWidget(appWidgetId, resultViews);
-        if (scheduleMeta != null) {
-            NveWidgetScheduler.scheduleForTimeline(
-                    context, appWidgetId, kind, providerComponent, scheduleMeta, nowEpochS);
+        if (sawTimeline) {
+            NveWidgetScheduler.scheduleForEpochS(
+                    context, appWidgetId, kind, providerComponent, earliestNextEpochS, nowEpochS);
         }
         return true;
     }
@@ -187,7 +224,7 @@ public class NveAppWidgetProvider extends AppWidgetProvider {
                 final byte[] payload = backend.batchResourcePayload(batchHandle, resourceId, outKind, resStatus);
                 return resStatus[0] == NveRuntimeAbi.STATUS_OK ? payload : null;
             };
-            final RemoteViews rv = lowerer.lower(context, reader, appWidgetId, entryEpoch, resources);
+            final RemoteViews rv = lowerer.lower(context, reader, appWidgetId, family, entryEpoch, resources);
             return new RenderedWidget(rv, timeline);
         } finally {
             reader.detach();
@@ -197,13 +234,18 @@ public class NveAppWidgetProvider extends AppWidgetProvider {
 
     static WidgetTypes.WidgetTimelineEntry selectActiveEntry(WidgetTypes.WidgetTimelineMeta meta, long nowEpochS) {
         if (meta == null || meta.entries.isEmpty()) return null;
-        WidgetTypes.WidgetTimelineEntry chosen = meta.entries.get(0);
+        WidgetTypes.WidgetTimelineEntry bestPast = null;
+        WidgetTypes.WidgetTimelineEntry earliestFuture = null;
         for (WidgetTypes.WidgetTimelineEntry entry : meta.entries) {
-            if (entry.effectiveEpochS <= nowEpochS && entry.effectiveEpochS >= chosen.effectiveEpochS) {
-                chosen = entry;
+            if (entry.effectiveEpochS <= nowEpochS) {
+                if (bestPast == null || entry.effectiveEpochS >= bestPast.effectiveEpochS) {
+                    bestPast = entry;
+                }
+            } else if (earliestFuture == null || entry.effectiveEpochS < earliestFuture.effectiveEpochS) {
+                earliestFuture = entry;
             }
         }
-        return chosen;
+        return bestPast != null ? bestPast : earliestFuture;
     }
 
     static int inferSingleFamily(Bundle options) {

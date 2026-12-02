@@ -120,4 +120,14 @@ public final class WidgetWireCodecTest {
         assertEquals(WidgetTypes.WidgetFamily.SYSTEM_EXTRA_LARGE, WidgetTypes.WidgetFamily.fromSizeDp(340f, 280f));
         assertEquals(WidgetTypes.WidgetFamily.SYSTEM_MEDIUM, WidgetTypes.WidgetFamily.fromSizeDp(Float.NaN, 120f));
     }
+
+    @Test
+    public void truncatedHugeCountsAndInvalidErrorKindsAreRejected() {
+        // 5-byte truncated buffer claiming 65,000 entries must be rejected BEFORE allocating 65k slots.
+        final byte[] truncated = new byte[] {(byte) 0xE8, (byte) 0xFD, 0x00, 0x00, 0x00};
+        assertThrows(dev.nve.host.WireCodec.DirectException.class, () -> WidgetWireCodec.decodeTimelineMeta(truncated));
+        assertThrows(dev.nve.host.WireCodec.DirectException.class, () -> WidgetWireCodec.decodeConfigOptions(truncated));
+        assertThrows(IllegalArgumentException.class, () -> new WidgetTypes.HttpActionCompletion(
+                WidgetTypes.OpId.ZERO, "todos", 200, 99, new byte[0]));
+    }
 }

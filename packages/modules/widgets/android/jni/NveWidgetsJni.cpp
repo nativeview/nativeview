@@ -10,6 +10,7 @@
 #include <mutex>
 #include <span>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -30,6 +31,8 @@ using nve::host::jni::utf8_of;
 struct JniWidgetBatch {
   NveWidgetBatch* raw = nullptr;
   JniFramePacker packer{};
+  std::thread::id owner_thread{};
+  bool in_use = false;
 };
 
 std::mutex& batch_mutex() {
@@ -47,9 +50,46 @@ jlong next_batch_id() {
   return seq++;
 }
 
+/// Exclusive owner-thread lease over a registered `JniWidgetBatch`, preventing concurrent
+/// `nativeBatchRender`/`nativeBatchEnd` UAF and GlobalRef races.
+class BatchLoan {
+ public:
+  explicit BatchLoan(jlong handle) noexcept : handle_(handle) {
+    if (handle_ == 0) return;
+    std::lock_guard<std::mutex> lk(batch_mutex());
+    const auto it = batch_registry().find(handle_);
+    if (it == batch_registry().end() || !it->second) return;
+    JniWidgetBatch* b = it->second.get();
+    if (b->in_use || b->owner_thread != std::this_thread::get_id() || b->raw == nullptr) return;
+    b->in_use = true;
+    batch_ = b;
+  }
+
+  ~BatchLoan() {
+    if (batch_ != nullptr) {
+      std::lock_guard<std::mutex> lk(batch_mutex());
+      batch_->in_use = false;
+    }
+  }
+
+  BatchLoan(const BatchLoan&) = delete;
+  BatchLoan& operator=(const BatchLoan&) = delete;
+
+  [[nodiscard]] JniWidgetBatch* get() const noexcept { return batch_; }
+
+ private:
+  jlong handle_ = 0;
+  JniWidgetBatch* batch_ = nullptr;
+};
+
 void write_status(JNIEnv* env, jintArray out_status, int32_t status) noexcept {
-  if (env == nullptr || out_status == nullptr) return;
-  if (env->GetArrayLength(out_status) < 1) return;
+  if (env == nullptr) return;
+  (void)clear_exception(env);
+  if (out_status == nullptr) return;
+  if (env->GetArrayLength(out_status) < 1) {
+    (void)clear_exception(env);
+    return;
+  }
   const jint val = static_cast<jint>(status);
   env->SetIntArrayRegion(out_status, 0, 1, &val);
   (void)clear_exception(env);
@@ -61,7 +101,12 @@ bool read_bytes(JNIEnv* env, jbyteArray arr, std::vector<uint8_t>& out) noexcept
   const jsize len = env->GetArrayLength(arr);
   if (clear_exception(env) || len < 0) return false;
   if (len == 0) return true;
-  out.resize(static_cast<size_t>(len));
+  try {
+    out.resize(static_cast<size_t>(len));
+  } catch (...) {
+    out.clear();
+    return false;
+  }
   env->GetByteArrayRegion(arr, 0, len, reinterpret_cast<jbyte*>(out.data()));
   return !clear_exception(env);
 }
@@ -96,7 +141,8 @@ jbyteArray copy_owned_slice_and_free(JNIEnv* env, NveBufferSlice slice, int32_t 
     const std::span<const uint8_t> view =
         slice.len > 0u ? std::span<const uint8_t>(slice.ptr, slice.len) : std::span<const uint8_t>{};
     jbyteArray arr = to_jbyte_array(env, view);
-    if (arr == nullptr || clear_exception(env)) {
+    const bool had_exc = clear_exception(env);
+    if (arr == nullptr || had_exc) {
       write_status(env, out_status, NVE_RUNTIME_ERROR);
       return nullptr;
     }
@@ -107,13 +153,6 @@ jbyteArray copy_owned_slice_and_free(JNIEnv* env, NveBufferSlice slice, int32_t 
     write_status(env, out_status, NVE_RUNTIME_ERROR);
     return nullptr;
   }
-}
-
-JniWidgetBatch* find_batch(jlong handle) {
-  if (handle == 0) return nullptr;
-  std::lock_guard<std::mutex> lk(batch_mutex());
-  auto it = batch_registry().find(handle);
-  return it == batch_registry().end() ? nullptr : it->second.get();
 }
 
 }  // namespace
@@ -222,13 +261,18 @@ JNIEXPORT jlong JNICALL Java_dev_nve_modules_widgets_NveWidgetsNativeBridge_nati
     write_status(env, out_status, status != NVE_RUNTIME_OK ? status : NVE_RUNTIME_ERROR);
     return 0;
   }
-  auto holder = std::make_unique<JniWidgetBatch>();
-  holder->raw = raw;
   jlong handle = 0;
-  {
+  try {
+    auto holder = std::make_unique<JniWidgetBatch>();
+    holder->raw = raw;
+    holder->owner_thread = std::this_thread::get_id();
     std::lock_guard<std::mutex> lk(batch_mutex());
     handle = next_batch_id();
     batch_registry().emplace(handle, std::move(holder));
+  } catch (...) {
+    nve_widget_batch_end(raw);
+    write_status(env, out_status, NVE_RUNTIME_ERROR);
+    return 0;
   }
   write_status(env, out_status, NVE_RUNTIME_OK);
   return handle;
@@ -242,8 +286,9 @@ JNIEXPORT jint JNICALL Java_dev_nve_modules_widgets_NveWidgetsNativeBridge_nativ
     jbyteArray state_bytes,
     jlongArray header,
     jobjectArray slabs) {
-  JniWidgetBatch* batch = find_batch(batch_handle);
-  if (batch == nullptr || batch->raw == nullptr || header == nullptr || slabs == nullptr) {
+  BatchLoan loan(batch_handle);
+  JniWidgetBatch* batch = loan.get();
+  if (batch == nullptr || header == nullptr || slabs == nullptr) {
     return NVE_RUNTIME_INVALID_ARG;
   }
   if (static_cast<size_t>(env->GetArrayLength(header)) < frame::HEADER_LEN ||
@@ -279,8 +324,9 @@ JNIEXPORT jint JNICALL Java_dev_nve_modules_widgets_NveWidgetsNativeBridge_nativ
 
 JNIEXPORT jbyteArray JNICALL Java_dev_nve_modules_widgets_NveWidgetsNativeBridge_nativeBatchResourcePayload(
     JNIEnv* env, jclass, jlong batch_handle, jint resource_id, jlongArray out_kind, jintArray out_status) {
-  JniWidgetBatch* batch = find_batch(batch_handle);
-  if (batch == nullptr || batch->raw == nullptr || resource_id == 0) {
+  BatchLoan loan(batch_handle);
+  JniWidgetBatch* batch = loan.get();
+  if (batch == nullptr || resource_id == 0) {
     write_status(env, out_status, NVE_RUNTIME_INVALID_ARG);
     return nullptr;
   }
@@ -309,7 +355,8 @@ JNIEXPORT jbyteArray JNICALL Java_dev_nve_modules_widgets_NveWidgetsNativeBridge
     const std::span<const uint8_t> view =
         borrowed.len > 0u ? std::span<const uint8_t>(borrowed.ptr, borrowed.len) : std::span<const uint8_t>{};
     jbyteArray copy = to_jbyte_array(env, view);
-    if (copy == nullptr || clear_exception(env)) {
+    const bool had_exc = clear_exception(env);
+    if (copy == nullptr || had_exc) {
       write_status(env, out_status, NVE_RUNTIME_ERROR);
       return nullptr;
     }
@@ -328,8 +375,9 @@ JNIEXPORT void JNICALL Java_dev_nve_modules_widgets_NveWidgetsNativeBridge_nativ
   std::unique_ptr<JniWidgetBatch> batch;
   {
     std::lock_guard<std::mutex> lk(batch_mutex());
-    auto it = batch_registry().find(batch_handle);
-    if (it != batch_registry().end()) {
+    const auto it = batch_registry().find(batch_handle);
+    if (it != batch_registry().end() && it->second && !it->second->in_use &&
+        it->second->owner_thread == std::this_thread::get_id()) {
       batch = std::move(it->second);
       batch_registry().erase(it);
     }

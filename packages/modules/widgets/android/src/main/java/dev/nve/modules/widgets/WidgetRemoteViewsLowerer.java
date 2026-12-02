@@ -9,11 +9,9 @@ import android.util.SizeF;
 import android.util.TypedValue;
 import android.view.View;
 import android.widget.RemoteViews;
-import dev.nve.host.Length;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveModuleTables;
-import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -73,10 +71,22 @@ public final class WidgetRemoteViewsLowerer {
             int appWidgetId,
             long effectiveEpochS,
             WidgetTypes.WidgetResourceLookup resources) {
+        return lower(context, reader, appWidgetId, -1, effectiveEpochS, resources);
+    }
+
+    /** Family-scoped lowering entry point preventing {@code PendingIntent} collisions across responsive {@code SizeF} variants. */
+    public RemoteViews lower(
+            Context context,
+            SceneReader reader,
+            int appWidgetId,
+            int family,
+            long effectiveEpochS,
+            WidgetTypes.WidgetResourceLookup resources) {
         return lowerWithStats(
                 context,
                 reader,
                 appWidgetId,
+                family,
                 effectiveEpochS,
                 System.currentTimeMillis(),
                 SystemClock.elapsedRealtime(),
@@ -94,11 +104,26 @@ public final class WidgetRemoteViewsLowerer {
             long nowElapsedMs,
             boolean isDeviceLocked,
             WidgetTypes.WidgetResourceLookup resources) {
+        return lowerWithStats(
+                context, reader, appWidgetId, -1, effectiveEpochS, nowWallMs, nowElapsedMs, isDeviceLocked, resources);
+    }
+
+    /** Family-scoped deterministic lowering entry point returning {@link LowerResult} stats. */
+    public LowerResult lowerWithStats(
+            Context context,
+            SceneReader reader,
+            int appWidgetId,
+            int family,
+            long effectiveEpochS,
+            long nowWallMs,
+            long nowElapsedMs,
+            boolean isDeviceLocked,
+            WidgetTypes.WidgetResourceLookup resources) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(reader, "reader");
         final WidgetTypes.WidgetResourceLookup lookup = resources != null ? resources : (id -> null);
         final Session session = new Session(
-                context, reader, appWidgetId, effectiveEpochS, nowWallMs, nowElapsedMs, isDeviceLocked, lookup);
+                context, reader, appWidgetId, family, effectiveEpochS, nowWallMs, nowElapsedMs, isDeviceLocked, lookup);
         final LoweredNode root = session.lowerRoot();
         return new LowerResult(root.rv, session.maxDepthEmitted, session.nodesLowered, session.depthCapped);
     }
@@ -108,26 +133,7 @@ public final class WidgetRemoteViewsLowerer {
      * falling back cleanly to the largest-area single {@link RemoteViews} on API 24–30.
      */
     public static RemoteViews buildResponsive(Map<SizeF, RemoteViews> sizeMap) {
-        if (sizeMap == null || sizeMap.isEmpty()) {
-            throw new IllegalArgumentException("sizeMap must not be empty");
-        }
-        if (sizeMap.size() == 1) {
-            return sizeMap.values().iterator().next();
-        }
-        if (Build.VERSION.SDK_INT >= 31) {
-            return new RemoteViews(sizeMap);
-        }
-        RemoteViews best = null;
-        float bestArea = -1f;
-        for (Map.Entry<SizeF, RemoteViews> entry : sizeMap.entrySet()) {
-            final SizeF size = entry.getKey();
-            final float area = size != null ? size.getWidth() * size.getHeight() : 0f;
-            if (best == null || area > bestArea) {
-                best = entry.getValue();
-                bestArea = area;
-            }
-        }
-        return best;
+        return WidgetPrimitiveLowering.buildResponsive(sizeMap);
     }
 
     static boolean isKeyguardLocked(Context context) {
@@ -151,6 +157,7 @@ public final class WidgetRemoteViewsLowerer {
         final String pkg;
         final SceneReader reader;
         final int appWidgetId;
+        final int family;
         final long effectiveEpochS;
         final long nowWallMs;
         final long nowElapsedMs;
@@ -179,6 +186,7 @@ public final class WidgetRemoteViewsLowerer {
                 Context context,
                 SceneReader reader,
                 int appWidgetId,
+                int family,
                 long effectiveEpochS,
                 long nowWallMs,
                 long nowElapsedMs,
@@ -188,6 +196,7 @@ public final class WidgetRemoteViewsLowerer {
             this.pkg = context.getPackageName();
             this.reader = reader;
             this.appWidgetId = appWidgetId;
+            this.family = family;
             this.effectiveEpochS = effectiveEpochS;
             this.nowWallMs = nowWallMs;
             this.nowElapsedMs = nowElapsedMs;
@@ -229,10 +238,25 @@ public final class WidgetRemoteViewsLowerer {
         }
 
         @Override
+        public int layoutDimPx(int nodeIndex, dev.nve.host.FieldSpec field, float defaultDp) {
+            final int row = reader.rowOf(layoutTable, nodeIndex);
+            final int px = row >= 0 ? dpToPx(layoutTable.u32(row, field)) : 0;
+            return px > 0 ? px : Math.max(1, Math.round(defaultDp * density));
+        }
+
+        @Override
+        public String accessibilityLabel(int nodeIndex) {
+            final int row = reader.rowOf(a11yTable, nodeIndex);
+            if (row < 0) return null;
+            final String label = reader.text(a11yTable, row, NveTables.Accessibility.LABEL);
+            return label.isEmpty() ? null : label;
+        }
+
+        @Override
         public PendingIntent buildActionPendingIntent(
                 int nodeIndex, boolean isCompoundButton, Boolean toggleTargetValue) {
             return WidgetPrimitiveLowering.buildActionPendingIntent(
-                    context, reader, actionTable, resources, appWidgetId, nodeIndex, isCompoundButton, toggleTargetValue);
+                    context, reader, actionTable, resources, appWidgetId, family, nodeIndex, isCompoundButton, toggleTargetValue);
         }
 
         LoweredNode lowerRoot() {
@@ -251,10 +275,8 @@ public final class WidgetRemoteViewsLowerer {
             }
             if (nodesLowered >= WidgetTypes.MAX_WIDGET_NODES) return null;
 
-            final LoweredNode adapted = tryLowerAdapter(node);
+            final LoweredNode adapted = tryLowerAdapter(node, depth);
             if (adapted != null) {
-                nodesLowered++;
-                maxDepthEmitted = Math.max(maxDepthEmitted, depth);
                 return adapted;
             }
 
@@ -279,26 +301,45 @@ public final class WidgetRemoteViewsLowerer {
             return lowerContainer(node, visibleChildren, depth, isRoot, parentIsRow);
         }
 
-        private LoweredNode tryLowerAdapter(int node) {
+        private LoweredNode tryLowerAdapter(int node, int depth) {
             if (adapters.isEmpty()) return null;
+            WidgetTableAdapter.AdaptedView adapted = null;
             // Prioritize nve.toggle so its fallback children are unconditionally skipped.
             if (toggleTable != null && reader.rowOf(toggleTable, node) >= 0) {
                 final WidgetTableAdapter toggleAdapter = adapters.get(NveModuleTables.Toggle.KEY.value());
                 if (toggleAdapter != null) {
-                    final RemoteViews rv = toggleAdapter.lower(this, reader, toggleTable, node);
-                    if (rv != null) return new LoweredNode(rv, 0);
+                    adapted = toggleAdapter.lower(this, reader, toggleTable, node);
                 }
             }
-            final int tableCount = reader.tableCount();
-            for (int i = 0; i < tableCount; i++) {
-                final TableReader t = reader.table(i);
-                final WidgetTableAdapter adapter = adapters.get(t.key().value());
-                if (adapter != null && reader.rowOf(t, node) >= 0) {
-                    final RemoteViews rv = adapter.lower(this, reader, t, node);
-                    if (rv != null) return new LoweredNode(rv, 0);
+            if (adapted == null) {
+                final int tableCount = reader.tableCount();
+                for (int i = 0; i < tableCount; i++) {
+                    final TableReader t = reader.table(i);
+                    final WidgetTableAdapter adapter = adapters.get(t.key().value());
+                    if (adapter != null && reader.rowOf(t, node) >= 0) {
+                        adapted = adapter.lower(this, reader, t, node);
+                        if (adapted != null) break;
+                    }
                 }
             }
-            return null;
+            if (adapted == null) return null;
+            if (depth + adapted.internalDepth > WidgetTypes.MAX_WIDGET_DEPTH) {
+                depthCapped = true;
+                return null;
+            }
+            nodesLowered++;
+            maxDepthEmitted = Math.max(maxDepthEmitted, depth + adapted.internalDepth);
+            if (adapted.rootViewId != 0) {
+                final int styleFlags = widgetStyleFlags(node);
+                if (isDeviceLocked && (styleFlags & WidgetTypes.WIDGET_STYLE_PRIVACY_SENSITIVE) != 0) {
+                    adapted.remoteViews.setViewVisibility(adapted.rootViewId, View.INVISIBLE);
+                } else if (adapted.handlesOwnAction) {
+                    applyVisibilityOnly(node, adapted.remoteViews, adapted.rootViewId);
+                } else {
+                    applyVisibilityAndClick(node, adapted.remoteViews, adapted.rootViewId);
+                }
+            }
+            return new LoweredNode(adapted.remoteViews, adapted.rootViewId);
         }
 
         private LoweredNode lowerText(int node, boolean isRoot) {
@@ -334,6 +375,11 @@ public final class WidgetRemoteViewsLowerer {
             final int fit = imageTable.u32(iRow, NveTables.Image.FIT);
             final RemoteViews rv = new RemoteViews(
                     pkg, fit == NveTables.Values.ImageFit.COVER ? R.layout.nve_w_image_crop : R.layout.nve_w_image_fit);
+            final int styleFlags = widgetStyleFlags(node);
+            if (isDeviceLocked && (styleFlags & WidgetTypes.WIDGET_STYLE_PRIVACY_SENSITIVE) != 0) {
+                rv.setViewVisibility(R.id.nve_w_image, View.INVISIBLE);
+                return new LoweredNode(rv, R.id.nve_w_image);
+            }
             final String alt = reader.text(imageTable, iRow, NveTables.Image.ALT);
             if (!alt.isEmpty()) rv.setContentDescription(R.id.nve_w_image, alt);
             WidgetPrimitiveLowering.bindImageResource(rv, imageTable.u32(iRow, NveTables.Image.SRC), resources);
@@ -360,6 +406,8 @@ public final class WidgetRemoteViewsLowerer {
             final int flexDir = lRow >= 0 ? layoutTable.u32(lRow, NveTables.Layout.FLEX_DIRECTION) : 0;
             final boolean isRow = flexDir == NveTables.Values.FlexDirection.ROW
                     || flexDir == NveTables.Values.FlexDirection.ROW_REVERSE;
+            final boolean isReverse = flexDir == NveTables.Values.FlexDirection.ROW_REVERSE
+                    || flexDir == NveTables.Values.FlexDirection.COLUMN_REVERSE;
             final int justify = lRow >= 0 ? layoutTable.u32(lRow, NveTables.Layout.JUSTIFY_CONTENT) : 0;
             final int alignItems = lRow >= 0 ? layoutTable.u32(lRow, NveTables.Layout.ALIGN_ITEMS) : 0;
             final float flexGrow = lRow >= 0 ? layoutTable.f32(lRow, NveTables.Layout.FLEX_GROW) : 0f;
@@ -370,6 +418,9 @@ public final class WidgetRemoteViewsLowerer {
                 final int c = children.get(i);
                 if (i > 0 && isAbsolutePositioned(c)) absChildren.add(c);
                 else flowChildren.add(c);
+            }
+            if (isReverse && flowChildren.size() > 1) {
+                Collections.reverse(flowChildren);
             }
             final boolean pureZStack = !absChildren.isEmpty() && flowChildren.size() == 1;
             final boolean mixedOverlay = !absChildren.isEmpty() && flowChildren.size() > 1;
@@ -392,9 +443,9 @@ public final class WidgetRemoteViewsLowerer {
                 outerId = R.id.nve_w_overlay_root;
                 extraDepth = 2;
             } else if (hasBorder) {
-                layoutRes = isRoot ? R.layout.nve_w_root_card
-                        : (pureZStack ? R.layout.nve_w_card_bordered_frame
-                                : (isRow ? R.layout.nve_w_card_bordered_row : R.layout.nve_w_card_bordered_col));
+                layoutRes = pureZStack ? R.layout.nve_w_card_bordered_frame
+                        : (isRow ? R.layout.nve_w_card_bordered_row
+                                : (isRoot ? R.layout.nve_w_root_card : R.layout.nve_w_card_bordered_col));
                 outerId = R.id.nve_w_card_outer;
                 extraDepth = 2;
             } else if (isRoot) {
@@ -416,6 +467,12 @@ public final class WidgetRemoteViewsLowerer {
                 outerId = containerId;
                 extraDepth = 1;
             }
+
+            if (depth + extraDepth - 1 > WidgetTypes.MAX_WIDGET_DEPTH) {
+                depthCapped = true;
+                return null;
+            }
+            maxDepthEmitted = Math.max(maxDepthEmitted, depth + extraDepth - 1);
 
             final RemoteViews rv = new RemoteViews(pkg, layoutRes);
             if (hasBorder) {
@@ -491,7 +548,7 @@ public final class WidgetRemoteViewsLowerer {
         private void applyChildGap(
                 RemoteViews parentRv, int containerId, LoweredNode child, boolean isRow, float gapDp) {
             if (Build.VERSION.SDK_INT >= 31 && child.rootViewId != 0) {
-                final int marginType = isRow ? RemoteViews.MARGIN_LEFT : RemoteViews.MARGIN_TOP;
+                final int marginType = isRow ? RemoteViews.MARGIN_START : RemoteViews.MARGIN_TOP;
                 child.rv.setViewLayoutMargin(child.rootViewId, marginType, gapDp, TypedValue.COMPLEX_UNIT_DIP);
             } else {
                 parentRv.addView(containerId, new RemoteViews(
@@ -523,11 +580,15 @@ public final class WidgetRemoteViewsLowerer {
             WidgetPrimitiveLowering.applyOutlineRadius(reader, visualTable, node, rv, viewId, isRoot, styleFlags);
         }
 
-        private void applyVisibilityAndClick(int node, RemoteViews rv, int viewId) {
+        private void applyVisibilityOnly(int node, RemoteViews rv, int viewId) {
             final int vRow = reader.rowOf(visualTable, node);
             if (vRow >= 0 && visualTable.u32(vRow, NveTables.Visual.VISIBILITY) == NveTables.Values.Visibility.HIDDEN) {
                 rv.setViewVisibility(viewId, View.INVISIBLE);
             }
+        }
+
+        private void applyVisibilityAndClick(int node, RemoteViews rv, int viewId) {
+            applyVisibilityOnly(node, rv, viewId);
             if (reader.rowOf(actionTable, node) >= 0) {
                 final PendingIntent pi = buildActionPendingIntent(node, false, null);
                 if (pi != null) rv.setOnClickPendingIntent(viewId, pi);
@@ -536,84 +597,26 @@ public final class WidgetRemoteViewsLowerer {
             final int linkRow = reader.rowOf(linkTable, node);
             if (linkRow >= 0) {
                 final PendingIntent pi = WidgetPrimitiveLowering.buildLinkPendingIntent(
-                        context, appWidgetId, node, reader.text(linkTable, linkRow, NveTables.Link.HREF));
+                        context, appWidgetId, family, node, reader.text(linkTable, linkRow, NveTables.Link.HREF));
                 if (pi != null) rv.setOnClickPendingIntent(viewId, pi);
             }
         }
 
         private List<Integer> collectVisibleChildren(int node) {
-            final int count = reader.childCount(node);
-            if (count == 0) return Collections.emptyList();
-            final List<Integer> out = new ArrayList<>(count);
-            for (int i = 0; i < count; i++) {
-                final int idx = reader.resolve(reader.childId(node, i));
-                if (idx <= 0 || isDisplayNone(idx)) continue;
-                if (isDisplayContents(idx)) out.addAll(collectVisibleChildren(idx));
-                else out.add(idx);
-            }
-            return out;
+            return WidgetPrimitiveLowering.collectVisibleChildren(reader, layoutTable, node);
         }
 
-        private boolean isDisplayNone(int node) {
-            if (reader.facts().boxKindsAt(node) == NveRuntimeAbi.BOX_KIND_NONE) return true;
-            final int lRow = reader.rowOf(layoutTable, node);
-            return lRow >= 0 && layoutTable.u32(lRow, NveTables.Layout.DISPLAY) == NveTables.Values.Display.NONE;
-        }
-
-        private boolean isDisplayContents(int node) {
-            if (reader.facts().boxKindsAt(node) == NveRuntimeAbi.BOX_KIND_CONTENTS) return true;
-            final int lRow = reader.rowOf(layoutTable, node);
-            return lRow >= 0 && layoutTable.u32(lRow, NveTables.Layout.DISPLAY) == NveTables.Values.Display.CONTENTS;
-        }
-
-        private boolean isAbsolutePositioned(int node) {
-            final int lRow = reader.rowOf(layoutTable, node);
-            return lRow >= 0 && layoutTable.u32(lRow, NveTables.Layout.POSITION) == NveTables.Values.Position.ABSOLUTE;
-        }
-
-        private boolean hasTextContent(int node) {
-            return textTable != null && reader.rowOf(textTable, node) >= 0;
-        }
-
-        private boolean hasImage(int node) {
-            return imageTable != null && reader.rowOf(imageTable, node) >= 0;
-        }
-
-        private boolean isSeparator(int node) {
-            if (a11yTable == null) return false;
-            final int row = reader.rowOf(a11yTable, node);
-            return row >= 0
-                    && a11yTable.isPresent(row, NveTables.Accessibility.ROLE)
-                    && a11yTable.u32(row, NveTables.Accessibility.ROLE) == NveTables.Values.AriaRole.SEPARATOR;
-        }
-
-        private boolean isSpacer(int node) {
-            final int lRow = reader.rowOf(layoutTable, node);
-            if (lRow < 0) return false;
-            final float grow = layoutTable.f32(lRow, NveTables.Layout.FLEX_GROW);
-            if (!Float.isFinite(grow) || grow <= 0f) return false;
-            return !WidgetAdaptiveColors.resolveBackground(context, reader, visualTable, adaptiveTable, node).hasColor();
-        }
+        private boolean isDisplayNone(int node) { return WidgetPrimitiveLowering.isDisplayNone(reader, layoutTable, node); }
+        private boolean isAbsolutePositioned(int node) { return WidgetPrimitiveLowering.isAbsolutePositioned(reader, layoutTable, node); }
+        private boolean hasTextContent(int node) { return textTable != null && reader.rowOf(textTable, node) >= 0; }
+        private boolean hasImage(int node) { return imageTable != null && reader.rowOf(imageTable, node) >= 0; }
+        private boolean isSeparator(int node) { return WidgetPrimitiveLowering.isSeparator(reader, a11yTable, node); }
+        private boolean isSpacer(int node) { return WidgetPrimitiveLowering.isSpacer(context, reader, layoutTable, visualTable, adaptiveTable, node); }
 
         private boolean isTransparentWrapper(int node) {
-            if (hasTextContent(node) || hasImage(node)) return false;
-            if (reader.rowOf(actionTable, node) >= 0 || reader.rowOf(linkTable, node) >= 0) return false;
-            if (widgetStyleFlags(node) != 0) return false;
-            if (WidgetAdaptiveColors.resolveBackground(context, reader, visualTable, adaptiveTable, node).hasColor()) {
-                return false;
-            }
-            final int vRow = reader.rowOf(visualTable, node);
-            if (vRow >= 0 && visualTable.f32(vRow, NveTables.Visual.BORDER_WIDTH) > 0f) return false;
-            final int lRow = reader.rowOf(layoutTable, node);
-            if (lRow >= 0) {
-                if (dpToPx(layoutTable.u32(lRow, NveTables.Layout.PADDING_LEFT)) > 0
-                        || dpToPx(layoutTable.u32(lRow, NveTables.Layout.PADDING_TOP)) > 0
-                        || dpToPx(layoutTable.u32(lRow, NveTables.Layout.PADDING_RIGHT)) > 0
-                        || dpToPx(layoutTable.u32(lRow, NveTables.Layout.PADDING_BOTTOM)) > 0) {
-                    return false;
-                }
-            }
-            return true;
+            return WidgetPrimitiveLowering.isTransparentWrapper(
+                    context, reader, layoutTable, visualTable, textTable, imageTable,
+                    actionTable, linkTable, adaptiveTable, widgetStyleFlags(node), density, node);
         }
 
         private int widgetStyleFlags(int node) {
