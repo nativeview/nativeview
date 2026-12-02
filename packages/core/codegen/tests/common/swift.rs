@@ -50,11 +50,7 @@ pub fn build_host_swift(dir: &Path, extra: &[&str]) -> SwiftHost {
             .relative_path
             .strip_prefix("packages/core/host-swift/Sources/")
         {
-            let out = sources.join(rel);
-            if let Some(parent) = out.parent() {
-                std::fs::create_dir_all(parent).expect("create generated Swift parent dir");
-            }
-            std::fs::write(out, &file.content).expect("write generated Swift");
+            std::fs::write(sources.join(rel), &file.content).expect("write generated Swift");
         }
     }
 

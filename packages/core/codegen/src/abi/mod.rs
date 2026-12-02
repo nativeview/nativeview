@@ -45,8 +45,6 @@ const C_RUNTIME_ABI_HEADER: &str =
     "packages/core/host-cxx/include/nve/generated/nve_runtime_abi.generated.h"; // under `CXX`
 const C_WIRE_C11_CXX_HEADER: &str =
     "packages/core/host-cxx/include/nve/generated/nve_wire_c11.generated.h";
-const C_WIRE_C11_SWIFT_HEADER: &str =
-    "packages/core/host-swift/Sources/CNveAbi/include/nve_wire_c11.generated.h";
 
 /// `nve_wire_c11.generated.h`: shared pure-C11 stack-first positional wire codec.
 #[derive(Template)]
@@ -176,7 +174,6 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
         render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 64 * 1024)?,
         render(&CRuntimeAbi { m: &runtime }, C_RUNTIME_ABI_HEADER.to_owned())?,
         render(&CWireC11, C_WIRE_C11_CXX_HEADER.to_owned())?,
-        render(&CWireC11, C_WIRE_C11_SWIFT_HEADER.to_owned())?,
         render(
             &SwiftAbiConsts { m: &m, rt: &runtime },
             format!("{SWIFT}/Sources/NveHost/NveAbiConsts.generated.swift"),

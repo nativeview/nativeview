@@ -1,4 +1,5 @@
 module ClipboardHybridAbi [system] {
   header "nve/clipboard/ClipboardHybridAbi.generated.h"
+  header "nve/clipboard/ClipboardHybridWire.generated.h"
   export *
 }

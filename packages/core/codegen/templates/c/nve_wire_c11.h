@@ -15,7 +15,11 @@
 extern "C" {
 #endif
 
-#define NVE_C11_WIRE_MAX_BYTES ((size_t)(16u * 1024u * 1024u))
+/* Per-field upper bound on String / Bytes lengths (matches Rust `DEFAULT_MAX_BYTES` & C++20). */
+#define NVE_C11_WIRE_MAX_FIELD_BYTES ((size_t)(16u * 1024u * 1024u))
+#define NVE_C11_WIRE_MAX_BYTES NVE_C11_WIRE_MAX_FIELD_BYTES
+/* Whole-buffer overflow/DoS ceiling (allows multi-field messages exceeding 16 MiB). */
+#define NVE_C11_WIRE_MAX_BUFFER_BYTES ((size_t)(256u * 1024u * 1024u))
 #define NVE_C11_WIRE_MAX_ITEMS UINT32_C(65536)
 #define NVE_C11_WIRE_MAX_DEPTH UINT32_C(64)
 #define NVE_C11_WIRE_INLINE_CAP ((size_t)512u)
@@ -64,7 +68,7 @@ static inline NveC11StrView nve_c11_str_view(const char* cstr) {
     return v;
   }
   v.len = strlen(cstr);
-  v.ptr = v.len > 0u ? (const uint8_t*)cstr : NULL;
+  v.ptr = (v.len > 0u) ? (const uint8_t*)cstr : NULL;
   return v;
 }
 
@@ -82,8 +86,14 @@ static inline NveC11BytesView nve_c11_bytes_view(const uint8_t* ptr, size_t len)
   return v;
 }
 
-/* Allocation-free strict RFC 3629 UTF-8 validation (identical to Rust `core::str::from_utf8`). */
-static inline bool nve_c11_utf8_valid(const uint8_t* p, size_t len) {
+#if defined(__cplusplus) && (__cplusplus >= 201402L || (defined(_MSVC_LANG) && _MSVC_LANG >= 201402L))
+#define NVE_C11_CONSTEXPR_INLINE static constexpr inline
+#else
+#define NVE_C11_CONSTEXPR_INLINE static inline
+#endif
+
+/* Single-source allocation-free strict RFC 3629 UTF-8 validation (identical to Rust `core::str::from_utf8`). */
+NVE_C11_CONSTEXPR_INLINE bool nve_c11_utf8_valid(const uint8_t* p, size_t len) {
   if (!p) return len == 0u;
   size_t i = 0u;
   while (i < len) {
@@ -158,7 +168,7 @@ static inline uint64_t nve_c11_canonical_f64_bits(double v) {
 
 static inline bool nve_c11_reader_init(NveC11WireReader* r, const uint8_t* data, size_t len) {
   if (!r) return false;
-  if ((len > 0u && !data) || len > NVE_C11_WIRE_MAX_BYTES) {
+  if ((len > 0u && !data) || len > (size_t)PTRDIFF_MAX) {
     r->data = NULL;
     r->len = 0u;
     r->pos = 0u;
@@ -233,7 +243,7 @@ static inline bool nve_c11_reader_read_bool(NveC11WireReader* r, bool* out) {
 static inline bool nve_c11_reader_read_u16(NveC11WireReader* r, uint16_t* out) {
   const uint8_t* p = NULL;
   if (!out || !nve_c11_reader_read_exact(r, 2u, &p)) return false;
-  *out = (uint16_t)((uint16_t)p[0] | (uint16_t)((uint16_t)p[1] << 8u));
+  *out = (uint16_t)((uint32_t)p[0] | ((uint32_t)p[1] << 8u));
   return true;
 }
 
@@ -319,7 +329,7 @@ static inline bool nve_c11_reader_read_bytes(NveC11WireReader* r, NveC11BytesVie
   uint32_t n = 0u;
   const uint8_t* p = NULL;
   if (!out || !nve_c11_reader_read_u32(r, &n)) return false;
-  if ((size_t)n > NVE_C11_WIRE_MAX_BYTES) return false;
+  if ((size_t)n > NVE_C11_WIRE_MAX_FIELD_BYTES) return false;
   if (!nve_c11_reader_read_exact(r, (size_t)n, &p)) return false;
   out->ptr = p;
   out->len = (size_t)n;
@@ -340,7 +350,7 @@ static inline bool nve_c11_reader_finish(const NveC11WireReader* r) {
 }
 
 /* ========================================================================= */
-/* NveC11WireWriter (stack-first <= 512 B, heap spill up to 16 MiB)          */
+/* NveC11WireWriter (stack-first <= 512 B, heap spill up to 256 MiB)         */
 /* ========================================================================= */
 
 static inline void nve_c11_writer_init(NveC11WireWriter* w) {
@@ -371,11 +381,11 @@ static inline void nve_c11_writer_free(NveC11WireWriter* w) {
 }
 
 static inline const uint8_t* nve_c11_writer_data(const NveC11WireWriter* w) {
-  return (w && w->len > 0u) ? w->buf : NULL;
+  return (w && !w->failed && w->len > 0u) ? w->buf : NULL;
 }
 
 static inline size_t nve_c11_writer_len(const NveC11WireWriter* w) {
-  return w ? w->len : 0u;
+  return (w && !w->failed) ? w->len : 0u;
 }
 
 static inline bool nve_c11_writer_ok(const NveC11WireWriter* w) {
@@ -384,16 +394,16 @@ static inline bool nve_c11_writer_ok(const NveC11WireWriter* w) {
 
 static inline bool nve_c11_writer_reserve(NveC11WireWriter* w, size_t extra) {
   if (!w || w->failed) return false;
-  if (extra > NVE_C11_WIRE_MAX_BYTES || w->len > NVE_C11_WIRE_MAX_BYTES - extra) {
+  if (extra > NVE_C11_WIRE_MAX_BUFFER_BYTES || w->len > NVE_C11_WIRE_MAX_BUFFER_BYTES - extra) {
     w->failed = true;
     return false;
   }
   const size_t needed = w->len + extra;
   if (needed <= w->cap) return true;
-  size_t next_cap = w->cap > 0u ? w->cap : NVE_C11_WIRE_INLINE_CAP;
+  size_t next_cap = (w->cap > 0u) ? w->cap : NVE_C11_WIRE_INLINE_CAP;
   while (next_cap < needed) {
-    if (next_cap >= NVE_C11_WIRE_MAX_BYTES / 2u) {
-      next_cap = NVE_C11_WIRE_MAX_BYTES;
+    if (next_cap >= NVE_C11_WIRE_MAX_BUFFER_BYTES / 2u) {
+      next_cap = NVE_C11_WIRE_MAX_BUFFER_BYTES;
       break;
     }
     next_cap *= 2u;
@@ -545,7 +555,7 @@ static inline bool nve_c11_writer_write_len_max(NveC11WireWriter* w, size_t n, s
 
 static inline bool nve_c11_writer_write_bytes(NveC11WireWriter* w, NveC11BytesView bytes) {
   if (!w || w->failed) return false;
-  if (bytes.len > NVE_C11_WIRE_MAX_BYTES || (bytes.len > 0u && !bytes.ptr)) {
+  if (bytes.len > NVE_C11_WIRE_MAX_FIELD_BYTES || (bytes.len > 0u && !bytes.ptr)) {
     w->failed = true;
     return false;
   }
@@ -555,7 +565,7 @@ static inline bool nve_c11_writer_write_bytes(NveC11WireWriter* w, NveC11BytesVi
 
 static inline bool nve_c11_writer_write_str(NveC11WireWriter* w, NveC11StrView str) {
   if (!w || w->failed) return false;
-  if (str.len > NVE_C11_WIRE_MAX_BYTES || !nve_c11_utf8_valid(str.ptr, str.len)) {
+  if (str.len > NVE_C11_WIRE_MAX_FIELD_BYTES || !nve_c11_utf8_valid(str.ptr, str.len)) {
     w->failed = true;
     return false;
   }

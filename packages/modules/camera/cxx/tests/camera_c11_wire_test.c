@@ -267,7 +267,239 @@ static void test_host_helpers_and_events(void) {
   CHECK(nve_mod_camera_push_error(sink, tok, 7u, 404u, nve_c11_str_view("sensor lost")) == NVE_MOD_OK);
   CHECK(cap.len == 4u + 4u + 4u + 11u);
 
+  /* Streaming writer reply & async completion + init_host_ops */
+  NveC11WireWriter sw;
+  nve_c11_writer_init(&sw);
+  CHECK(nve_c11_writer_write_len_max(&sw, 2u, NVE_C11_WIRE_MAX_ITEMS));
+  CHECK(nve_hybrid_camera_encode_camera_format_info(&sw, &fmts[0]));
+  CHECK(nve_hybrid_camera_encode_camera_format_info(&sw, &fmts[0]));
+  CHECK(nve_mod_camera_list_formats_reply_writer(&sink_capture, &cap, &sw) == NVE_MOD_OK);
+  CHECK(nve_c11_reader_init(&r, cap.data, cap.len));
+  CHECK(nve_c11_reader_read_len(&r, NVE_C11_WIRE_MAX_ITEMS, 1u, &cnt) && cnt == 2u);
+  CHECK(nve_hybrid_camera_decode_camera_format_info(&r, &f0));
+  CHECK(nve_hybrid_camera_decode_camera_format_info(&r, &f0));
+  CHECK(nve_c11_reader_finish(&r));
+  sw.failed = true;
+  CHECK(nve_c11_writer_data(&sw) == NULL && nve_c11_writer_len(&sw) == 0u);
+  CHECK(nve_mod_camera_list_formats_reply_writer(&sink_capture, &cap, &sw) == NVE_MOD_CODEC);
+  nve_c11_writer_reset(&sw);
+  CHECK(nve_hybrid_camera_encode_captured_photo(&sw, &photo));
+  nve_mod_camera_take_photo_complete_ok_writer(&async_capture, &cap, 104ull, &sw);
+  CHECK(cap.status == NVE_MOD_OK && cap.req_id == 104ull);
+  CHECK(nve_hybrid_camera_decode_captured_photo_exact(cap.data, cap.len, &photo_out));
+  CHECK(str_eq(photo_out.file_path, "/tmp/a.jpg"));
+  sw.failed = true;
+  nve_mod_camera_take_photo_complete_ok_writer(&async_capture, &cap, 105ull, &sw);
+  CHECK(cap.status == NVE_MOD_CODEC && cap.req_id == 105ull && cap.len == 0u);
+  nve_c11_writer_free(&sw);
+
+  NveModCameraHostOps ops;
+  memset(&ops, 0xA5, sizeof(ops));
+  nve_mod_camera_init_host_ops(&ops, &cap);
+  CHECK(ops.abi_version == NVE_DIRECT_ABI_VERSION);
+  CHECK(ops.struct_size == (uint32_t)sizeof(ops));
+  CHECK(ops.interface_id == NVE_MOD_CAMERA_SERVICE_ID);
+  CHECK(ops.reserved == 0u);
+  CHECK(ops.schema_hash == NVE_MOD_CAMERA_SCHEMA_HASH);
+  CHECK(ops.host_ctx == &cap);
+  CHECK(ops.list_devices == NULL && ops.open_session == NULL);
+
   reset_buf(&cap);
+}
+
+static void test_utf8_float_mod_status_and_16mib_boundaries(void) {
+  /* Full RFC 3629 UTF-8 boundary cases */
+  static const uint8_t ok_ascii[] = {0x00u, 0x7Fu};
+  static const uint8_t ok_2b_lo[] = {0xC2u, 0x80u};
+  static const uint8_t ok_2b_hi[] = {0xDFu, 0xBFu};
+  static const uint8_t ok_3b_lo[] = {0xE0u, 0xA0u, 0x80u};
+  static const uint8_t ok_3b_pre_sur[] = {0xEDu, 0x9Fu, 0xBFu};
+  static const uint8_t ok_3b_post_sur[] = {0xEEu, 0x80u, 0x80u};
+  static const uint8_t ok_3b_hi[] = {0xEFu, 0xBFu, 0xBFu};
+  static const uint8_t ok_4b_lo[] = {0xF0u, 0x90u, 0x80u, 0x80u};
+  static const uint8_t ok_4b_hi[] = {0xF4u, 0x8Fu, 0xBFu, 0xBFu};
+  CHECK(nve_c11_utf8_valid(NULL, 0u));
+  CHECK(!nve_c11_utf8_valid(NULL, 1u));
+  CHECK(nve_c11_utf8_valid(ok_ascii, sizeof(ok_ascii)));
+  CHECK(nve_c11_utf8_valid(ok_2b_lo, sizeof(ok_2b_lo)));
+  CHECK(nve_c11_utf8_valid(ok_2b_hi, sizeof(ok_2b_hi)));
+  CHECK(nve_c11_utf8_valid(ok_3b_lo, sizeof(ok_3b_lo)));
+  CHECK(nve_c11_utf8_valid(ok_3b_pre_sur, sizeof(ok_3b_pre_sur)));
+  CHECK(nve_c11_utf8_valid(ok_3b_post_sur, sizeof(ok_3b_post_sur)));
+  CHECK(nve_c11_utf8_valid(ok_3b_hi, sizeof(ok_3b_hi)));
+  CHECK(nve_c11_utf8_valid(ok_4b_lo, sizeof(ok_4b_lo)));
+  CHECK(nve_c11_utf8_valid(ok_4b_hi, sizeof(ok_4b_hi)));
+
+  static const uint8_t bad_overlong_2[] = {0xC0u, 0xAFu};
+  static const uint8_t bad_overlong_2b[] = {0xC1u, 0xBFu};
+  static const uint8_t bad_overlong_3[] = {0xE0u, 0x80u, 0xAFu};
+  static const uint8_t bad_overlong_3b[] = {0xE0u, 0x9Fu, 0xBFu};
+  static const uint8_t bad_overlong_4[] = {0xF0u, 0x80u, 0x80u, 0xAFu};
+  static const uint8_t bad_overlong_4b[] = {0xF0u, 0x8Fu, 0xBFu, 0xBFu};
+  static const uint8_t bad_sur_lo[] = {0xEDu, 0xA0u, 0x80u};
+  static const uint8_t bad_sur_hi[] = {0xEDu, 0xBFu, 0xBFu};
+  static const uint8_t bad_above_max[] = {0xF4u, 0x90u, 0x80u, 0x80u};
+  static const uint8_t bad_f5[] = {0xF5u, 0x80u, 0x80u, 0x80u};
+  static const uint8_t bad_trunc_2[] = {0xC2u};
+  static const uint8_t bad_trunc_3[] = {0xE2u, 0x82u};
+  static const uint8_t bad_trunc_4[] = {0xF0u, 0x9Fu, 0x93u};
+  static const uint8_t bad_cont_only[] = {0x80u};
+  static const uint8_t bad_cont_bf[] = {0xBFu};
+  static const uint8_t bad_mid_cont[] = {0xE2u, 0x82u, 0x28u};
+  CHECK(!nve_c11_utf8_valid(bad_overlong_2, sizeof(bad_overlong_2)));
+  CHECK(!nve_c11_utf8_valid(bad_overlong_2b, sizeof(bad_overlong_2b)));
+  CHECK(!nve_c11_utf8_valid(bad_overlong_3, sizeof(bad_overlong_3)));
+  CHECK(!nve_c11_utf8_valid(bad_overlong_3b, sizeof(bad_overlong_3b)));
+  CHECK(!nve_c11_utf8_valid(bad_overlong_4, sizeof(bad_overlong_4)));
+  CHECK(!nve_c11_utf8_valid(bad_overlong_4b, sizeof(bad_overlong_4b)));
+  CHECK(!nve_c11_utf8_valid(bad_sur_lo, sizeof(bad_sur_lo)));
+  CHECK(!nve_c11_utf8_valid(bad_sur_hi, sizeof(bad_sur_hi)));
+  CHECK(!nve_c11_utf8_valid(bad_above_max, sizeof(bad_above_max)));
+  CHECK(!nve_c11_utf8_valid(bad_f5, sizeof(bad_f5)));
+  CHECK(!nve_c11_utf8_valid(bad_trunc_2, sizeof(bad_trunc_2)));
+  CHECK(!nve_c11_utf8_valid(bad_trunc_3, sizeof(bad_trunc_3)));
+  CHECK(!nve_c11_utf8_valid(bad_trunc_4, sizeof(bad_trunc_4)));
+  CHECK(!nve_c11_utf8_valid(bad_cont_only, sizeof(bad_cont_only)));
+  CHECK(!nve_c11_utf8_valid(bad_cont_bf, sizeof(bad_cont_bf)));
+  CHECK(!nve_c11_utf8_valid(bad_mid_cont, sizeof(bad_mid_cont)));
+
+  /* Embedded NUL round-trip in UTF-8 string */
+  NveC11WireWriter w;
+  nve_c11_writer_init(&w);
+  const char nul_str[5] = {'a', '\0', 'b', '\0', 'c'};
+  CHECK(nve_c11_writer_write_str(&w, nve_c11_str_view_len(nul_str, sizeof(nul_str))));
+  NveC11WireReader r;
+  NveC11StrView s_out;
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  CHECK(nve_c11_reader_read_str(&r, &s_out) && nve_c11_reader_finish(&r));
+  CHECK(s_out.len == sizeof(nul_str) && memcmp(s_out.ptr, nul_str, sizeof(nul_str)) == 0);
+
+  /* f32 decode normalization & f64 encode + decode normalization (-0.0, NaN, +-Inf) */
+  nve_c11_writer_reset(&w);
+  CHECK(nve_c11_writer_write_u32(&w, UINT32_C(0x80000000))); /* -0.0f raw */
+  CHECK(nve_c11_writer_write_u32(&w, UINT32_C(0xFFC12345))); /* signaling/negative NaN raw */
+  CHECK(nve_c11_writer_write_u32(&w, UINT32_C(0x7F800000))); /* +Inf raw */
+  CHECK(nve_c11_writer_write_u32(&w, UINT32_C(0xFF800000))); /* -Inf raw */
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  float f0 = 1.0f, f1 = 0.0f, f2 = 0.0f, f3 = 0.0f;
+  CHECK(nve_c11_reader_read_f32(&r, &f0) && nve_c11_reader_read_f32(&r, &f1));
+  CHECK(nve_c11_reader_read_f32(&r, &f2) && nve_c11_reader_read_f32(&r, &f3));
+  CHECK(nve_c11_reader_finish(&r));
+  uint32_t fb0 = 0u, fb1 = 0u, fb2 = 0u, fb3 = 0u;
+  memcpy(&fb0, &f0, 4u); memcpy(&fb1, &f1, 4u); memcpy(&fb2, &f2, 4u); memcpy(&fb3, &f3, 4u);
+  CHECK(fb0 == UINT32_C(0x00000000));
+  CHECK(fb1 == NVE_C11_CANONICAL_F32_NAN_BITS);
+  CHECK(fb2 == UINT32_C(0x7F800000) && fb3 == UINT32_C(0xFF800000));
+
+  nve_c11_writer_reset(&w);
+  double neg_zero_d = -0.0;
+  uint64_t custom_nan_d_bits = UINT64_C(0xFFF123456789ABCD);
+  double custom_nan_d = 0.0;
+  memcpy(&custom_nan_d, &custom_nan_d_bits, sizeof(custom_nan_d));
+  double pos_inf_d = INFINITY;
+  double neg_inf_d = -INFINITY;
+  CHECK(nve_c11_writer_write_f64(&w, neg_zero_d));
+  CHECK(nve_c11_writer_write_f64(&w, custom_nan_d));
+  CHECK(nve_c11_writer_write_f64(&w, pos_inf_d));
+  CHECK(nve_c11_writer_write_f64(&w, neg_inf_d));
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  uint64_t raw_d0 = 0u, raw_d1 = 0u, raw_d2 = 0u, raw_d3 = 0u;
+  CHECK(nve_c11_reader_read_u64(&r, &raw_d0) && nve_c11_reader_read_u64(&r, &raw_d1));
+  CHECK(nve_c11_reader_read_u64(&r, &raw_d2) && nve_c11_reader_read_u64(&r, &raw_d3));
+  CHECK(raw_d0 == UINT64_C(0));
+  CHECK(raw_d1 == NVE_C11_CANONICAL_F64_NAN_BITS);
+  CHECK(raw_d2 == UINT64_C(0x7FF0000000000000) && raw_d3 == UINT64_C(0xFFF0000000000000));
+  /* Also verify f64 decode normalization from raw non-canonical wire bits */
+  nve_c11_writer_reset(&w);
+  CHECK(nve_c11_writer_write_u64(&w, UINT64_C(0x8000000000000000)));
+  CHECK(nve_c11_writer_write_u64(&w, custom_nan_d_bits));
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  double d0 = 1.0, d1 = 0.0;
+  CHECK(nve_c11_reader_read_f64(&r, &d0) && nve_c11_reader_read_f64(&r, &d1));
+  memcpy(&raw_d0, &d0, 8u); memcpy(&raw_d1, &d1, 8u);
+  CHECK(raw_d0 == UINT64_C(0) && raw_d1 == NVE_C11_CANONICAL_F64_NAN_BITS);
+
+  /* ModStatus encode & decode range validation */
+  nve_c11_writer_reset(&w);
+  CHECK(nve_c11_encode_mod_status(&w, NVE_MOD_CODEC));
+  CHECK(nve_c11_encode_mod_status(&w, NVE_MOD_OK));
+  CHECK(nve_c11_encode_mod_status(&w, NVE_MOD_OK_NONE));
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  int32_t ms0 = 0, ms1 = 0, ms2 = 0;
+  CHECK(nve_c11_decode_mod_status(&r, &ms0) && ms0 == NVE_MOD_CODEC);
+  CHECK(nve_c11_decode_mod_status(&r, &ms1) && ms1 == NVE_MOD_OK);
+  CHECK(nve_c11_decode_mod_status(&r, &ms2) && ms2 == NVE_MOD_OK_NONE);
+  CHECK(nve_c11_reader_finish(&r));
+  nve_c11_writer_reset(&w);
+  CHECK(!nve_c11_encode_mod_status(&w, 999) && w.failed);
+  nve_c11_writer_reset(&w);
+  CHECK(!nve_c11_encode_mod_status(&w, -999) && w.failed);
+  nve_c11_writer_reset(&w);
+  CHECK(nve_c11_writer_write_i32(&w, 999));
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  CHECK(!nve_c11_decode_mod_status(&r, &ms0));
+
+  /* Balanced r->depth on Option and Vec decode failures */
+  const uint8_t bad_opt_utf8[9] = {0u, 80u, 0u, 0u, 1u, 1u, 0u, 0u, 0u}; /* truncated 1-byte str */
+  NveHybridPhotoCaptureOptionsView opt_err_out;
+  CHECK(nve_c11_reader_init(&r, bad_opt_utf8, sizeof(bad_opt_utf8)));
+  CHECK(!nve_hybrid_camera_decode_photo_capture_options(&r, &opt_err_out));
+  CHECK(r.depth == 0u);
+
+  nve_c11_writer_reset(&w);
+  const NveHybridCameraStabilizationMode one_stab[1] = {NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD};
+  const NveHybridCameraFormatInfoEncodeView ok_fmt = {
+      1u, 640u, 480u, 640u, 480u, 30.0f, 30.0f, false, false, false,
+      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, one_stab, 1u};
+  CHECK(nve_hybrid_camera_encode_camera_format_info(&w, &ok_fmt));
+  uint8_t* bad_vec_buf = (uint8_t*)malloc(nve_c11_writer_len(&w));
+  CHECK(bad_vec_buf != NULL);
+  memcpy(bad_vec_buf, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
+  bad_vec_buf[nve_c11_writer_len(&w) - 1u] = 99u; /* invalid stabilization enum inside Vec */
+  NveHybridCameraFormatInfoDecodeView fmt_err_out;
+  CHECK(nve_c11_reader_init(&r, bad_vec_buf, nve_c11_writer_len(&w)));
+  CHECK(!nve_hybrid_camera_decode_camera_format_info(&r, &fmt_err_out));
+  CHECK(r.depth == 0u);
+  free(bad_vec_buf);
+
+  /* Exact 16 MiB single field round-trip (16 MiB + 4 bytes), 16 MiB + 1 rejected, and > 16 MiB multi-field */
+  const size_t max_field = NVE_C11_WIRE_MAX_FIELD_BYTES;
+  uint8_t* big_field = (uint8_t*)malloc(max_field + 1u);
+  CHECK(big_field != NULL);
+  memset(big_field, 0x42, max_field + 1u);
+
+  nve_c11_writer_reset(&w);
+  CHECK(nve_c11_writer_write_bytes(&w, nve_c11_bytes_view(big_field, max_field)));
+  CHECK(nve_c11_writer_len(&w) == max_field + 4u);
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  NveC11BytesView bv_out;
+  CHECK(nve_c11_reader_read_bytes(&r, &bv_out) && nve_c11_reader_finish(&r));
+  CHECK(bv_out.len == max_field && bv_out.ptr[0] == 0x42u && bv_out.ptr[max_field - 1u] == 0x42u);
+
+  /* 16 MiB + 1 rejected on encode and decode */
+  nve_c11_writer_reset(&w);
+  CHECK(!nve_c11_writer_write_bytes(&w, nve_c11_bytes_view(big_field, max_field + 1u)));
+  CHECK(w.failed && nve_c11_writer_data(&w) == NULL && nve_c11_writer_len(&w) == 0u);
+  nve_c11_writer_reset(&w);
+  CHECK(nve_c11_writer_write_u32(&w, (uint32_t)(max_field + 1u)));
+  CHECK(nve_c11_writer_write_raw(&w, big_field, max_field + 1u));
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  CHECK(!nve_c11_reader_read_bytes(&r, &bv_out));
+
+  /* Multi-field message > 16 MiB (two 10 MiB fields = 20 MiB + 8) succeeds */
+  const size_t ten_mib = 10u * 1024u * 1024u;
+  nve_c11_writer_reset(&w);
+  CHECK(nve_c11_writer_write_bytes(&w, nve_c11_bytes_view(big_field, ten_mib)));
+  CHECK(nve_c11_writer_write_bytes(&w, nve_c11_bytes_view(big_field, ten_mib)));
+  CHECK(nve_c11_writer_len(&w) == 2u * (ten_mib + 4u));
+  CHECK(nve_c11_reader_init(&r, nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  NveC11BytesView bv0, bv1;
+  CHECK(nve_c11_reader_read_bytes(&r, &bv0) && bv0.len == ten_mib);
+  CHECK(nve_c11_reader_read_bytes(&r, &bv1) && bv1.len == ten_mib);
+  CHECK(nve_c11_reader_finish(&r));
+
+  free(big_field);
+  nve_c11_writer_free(&w);
 }
 
 static void test_adversarial_and_heap_spill(void) {
@@ -395,6 +627,7 @@ static void test_adversarial_and_heap_spill(void) {
 int main(void) {
   test_structs_roundtrip();
   test_host_helpers_and_events();
+  test_utf8_float_mod_status_and_16mib_boundaries();
   test_adversarial_and_heap_spill();
   puts("nve_camera_c11_wire_test: ALL PASSED");
   return 0;

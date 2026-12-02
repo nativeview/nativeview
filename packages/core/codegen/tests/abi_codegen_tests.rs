@@ -24,7 +24,7 @@ fn generation_is_deterministic_lf_only_and_lands_in_the_host_packages() {
         first, second,
         "ABI codegen must be byte-for-byte deterministic"
     );
-    assert_eq!(first.len(), 28);
+    assert_eq!(first.len(), 27);
     for f in &first {
         assert!(
             !f.content.contains('\r'),

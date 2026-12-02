@@ -59,6 +59,7 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
                 "-Wextra",
                 "-Werror",
                 "-pedantic",
+                "-Wstrict-prototypes",
                 "-Wconversion",
                 "-Wsign-conversion",
                 "-Wshadow",
@@ -99,7 +100,16 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
             )
             .expect("write ObjC TU");
             let m_out = Command::new("clang")
-                .args(["-x", "objective-c", "-fobjc-arc", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
+                .args([
+                    "-x",
+                    "objective-c",
+                    "-fobjc-arc",
+                    "-Wstrict-prototypes",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fsyntax-only",
+                ])
                 .arg(format!("-I{}", inc.display()))
                 .arg(format!("-I{}", mod_inc.display()))
                 .arg(&m_tu)
@@ -110,6 +120,78 @@ fn all_discovered_module_wire_headers_compile_c11_objc_and_cpp20() {
                 "Objective-C ARC compile failed for {rel_wire}:\n{}",
                 String::from_utf8_lossy(&m_out.stderr)
             );
+        }
+    }
+
+    if cfg!(target_os = "macos") {
+        // Also compile-check all real `packages/modules/*/cxx/include/module.modulemap` files with `-fmodules`.
+        let ws = common::workspace_root();
+        let host_cxx_inc = ws.join("packages/core/host-cxx/include");
+        let host_swift_inc = ws.join("packages/core/host-swift/Sources/CNveAbi/include");
+        let mod_cache = dir.join("clang_mod_cache");
+        std::fs::create_dir_all(&mod_cache).expect("mkdir clang_mod_cache");
+
+        for ds in &specs {
+            let cap_root = ws.join("packages/modules").join(&ds.cap_dir);
+            let mod_cxx_inc = cap_root.join("cxx/include");
+            if !mod_cxx_inc.join("module.modulemap").is_file() {
+                continue;
+            }
+            let parsed = parse_hybrid_rust_spec_file(&ds.path).expect("parse module spec");
+            let mod_name = format!("{}HybridAbi", parsed.stem_pascal());
+            let tu = dir.join(format!("{}_fmodules.m", ds.stem));
+            std::fs::write(&tu, format!("@import CNveAbi;\n@import {mod_name};\n"))
+                .expect("write fmodules TU");
+            let out = Command::new("clang")
+                .args([
+                    "-x",
+                    "objective-c",
+                    "-fobjc-arc",
+                    "-fmodules",
+                    "-Wstrict-prototypes",
+                    "-Wall",
+                    "-Wextra",
+                    "-Werror",
+                    "-fsyntax-only",
+                ])
+                .arg(format!("-fmodules-cache-path={}", mod_cache.display()))
+                .arg(format!("-I{}", host_cxx_inc.display()))
+                .arg(format!("-I{}", mod_cxx_inc.display()))
+                .arg(&tu)
+                .output()
+                .expect("run clang -fmodules cxx/include");
+            assert!(
+                out.status.success(),
+                "Clang -fmodules failed for {mod_name} via cxx/include:\n{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+
+            let apple_inc = cap_root.join(format!("apple/Sources/{mod_name}/include"));
+            if apple_inc.join("module.modulemap").is_file() {
+                let apple_out = Command::new("clang")
+                    .args([
+                        "-x",
+                        "objective-c",
+                        "-fobjc-arc",
+                        "-fmodules",
+                        "-Wstrict-prototypes",
+                        "-Wall",
+                        "-Wextra",
+                        "-Werror",
+                        "-fsyntax-only",
+                    ])
+                    .arg(format!("-fmodules-cache-path={}", mod_cache.display()))
+                    .arg(format!("-I{}", host_swift_inc.display()))
+                    .arg(format!("-I{}", apple_inc.display()))
+                    .arg(&tu)
+                    .output()
+                    .expect("run clang -fmodules apple extern");
+                assert!(
+                    apple_out.status.success(),
+                    "Clang -fmodules failed for {mod_name} via apple extern modulemap:\n{}",
+                    String::from_utf8_lossy(&apple_out.stderr)
+                );
+            }
         }
     }
 

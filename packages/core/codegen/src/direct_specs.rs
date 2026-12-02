@@ -44,7 +44,6 @@ pub struct DirectSpec {
 pub enum ModuleLeaf {
     CxxInclude,
     AppleSources,
-    AppleHybridAbiInclude,
     KotlinSources,
     Jni,
     WebTs,
@@ -58,12 +57,6 @@ impl DirectSpec {
         match leaf {
             ModuleLeaf::CxxInclude => format!("{root}/cxx/include/nve/{}", self.stem),
             ModuleLeaf::AppleSources => format!("{root}/apple/Sources/{}", self.swift_target),
-            ModuleLeaf::AppleHybridAbiInclude => {
-                format!(
-                    "{root}/apple/Sources/{}HybridAbi/include",
-                    crate::naming::to_pascal_case(&self.stem)
-                )
-            }
             ModuleLeaf::KotlinSources => format!("{root}/android/src/main/kotlin/dev/nve/hybrid"),
             ModuleLeaf::Jni => format!("{root}/android/jni"),
             ModuleLeaf::WebTs => format!("{root}/web/ts"),
@@ -169,7 +162,7 @@ pub fn discover_direct_specs_in(roots: &[&Path]) -> Result<Vec<DirectSpec>, Code
 /// The C/C++, Swift, Kotlin + JNI, TypeScript and Dart bindings of every spec in `specs`, at
 /// their module-leaf paths.
 pub fn generate_direct_spec_host_files(specs: &[DirectSpec]) -> Result<Vec<GeneratedFile>, CodegenError> {
-    let mut out = Vec::with_capacity(specs.len() * 9);
+    let mut out = Vec::with_capacity(specs.len() * 8);
     for spec in specs {
         let in_spec = |e: CodegenError| CodegenError::validation(format!("{}: {e}", spec.spec_rel));
         let parsed = crate::parse_hybrid_rust_spec_file(&spec.path).map_err(in_spec)?;
@@ -184,19 +177,6 @@ pub fn generate_direct_spec_host_files(specs: &[DirectSpec]) -> Result<Vec<Gener
                     HybridTarget::Dart => ModuleLeaf::DartLib,
                     HybridTarget::Rust => continue,
                 };
-                if bundle.target == HybridTarget::Cpp
-                    && file.relative_path.ends_with("HybridWire.generated.h")
-                    && !spec.swift_target.is_empty()
-                {
-                    out.push(GeneratedFile {
-                        relative_path: format!(
-                            "{}/{}",
-                            spec.leaf_dir(ModuleLeaf::AppleHybridAbiInclude),
-                            file.relative_path
-                        ),
-                        content: file.content.clone(),
-                    });
-                }
                 out.push(GeneratedFile {
                     relative_path: format!("{}/{}", spec.leaf_dir(leaf), file.relative_path),
                     content: file.content,
