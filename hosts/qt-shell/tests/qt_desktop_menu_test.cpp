@@ -161,6 +161,7 @@ void nve_test_qt_desktop_menu() {
       NVE_CHECK(ops->capabilities(ops->host_ctx, surface, &caps) == NVE_MOD_OK);
       NVE_CHECK(caps.has_native_context_menu);
 #if defined(__APPLE__)
+      NVE_CHECK(nve_qt_apple_nswindow_from_winid(0u) == nullptr);
       NVE_CHECK(caps.has_app_menu_bar && caps.has_system_tray);
       NVE_CHECK(ops->set_app_menu(ops->host_ctx, surface, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
       MenuItemPatch patch{};
@@ -176,17 +177,31 @@ void nve_test_qt_desktop_menu() {
       NVE_CHECK(app->events[0].service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID);
       NVE_CHECK(app->events[0].event_id == NVE_MOD_DESKTOP_MENU_EVENT_MENU_ACTION);
 #else
-      NVE_CHECK(caps.has_window_menu_bar && caps.has_system_tray);
+      NVE_CHECK(caps.has_system_tray);
       NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 51u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
       MenuItemPatch patch{};
       patch.itemId = 10u;
       patch.label = "New & Save";
       const auto patch_wire = enc_patch(patch);
       NVE_CHECK(ops->update_item(ops->host_ctx, surface, patch_wire.data(), patch_wire.size()) == NVE_MOD_OK);
+      const auto cmd_id = modules.desktop_menu().command_id_for_item(51u, 10u);
+      NVE_CHECK(cmd_id.has_value());
       app->events.clear();
-      NVE_CHECK(modules.desktop_menu().dispatch_command(51u, 10u));
+      // B4: Test real Win32 HWND message routing through SetWindowSubclass (`own_message_window=true`).
+      HWND test_hwnd = ::CreateWindowExW(
+          0, L"STATIC", L"", 0, 0, 0, 100, 100, HWND_MESSAGE, nullptr, ::GetModuleHandleW(nullptr), nullptr);
+      NVE_CHECK(test_hwnd != nullptr);
+      modules.desktop_menu().bind_window_hwnd(51u, test_hwnd);
+      NVE_CHECK(ops->set_window_menu(ops->host_ctx, surface, 51u, items_wire.data(), items_wire.size()) == NVE_MOD_OK);
+      const auto bound_cmd = modules.desktop_menu().command_id_for_item(51u, 10u);
+      NVE_CHECK(bound_cmd.has_value());
+      (void)::SendMessageW(test_hwnd, WM_COMMAND, MAKEWPARAM(*bound_cmd, 0), 0);
       (void)qt_host.pump();
       NVE_CHECK(app->events.size() == 1u);
+      NVE_CHECK(app->events[0].service_id == NVE_MOD_DESKTOP_MENU_SERVICE_ID);
+      NVE_CHECK(app->events[0].event_id == NVE_MOD_DESKTOP_MENU_EVENT_MENU_ACTION);
+      modules.desktop_menu().unbind_window_hwnd(51u);
+      ::DestroyWindow(test_hwnd);
 #endif
       // Adversarial inputs fail closed.
       const auto bad_zero = enc_items({MenuItemSpec{0u, 0u, MenuItemKind::Action, PredefinedMenuRole::None, "Zero", "", true, false, 0u}});

@@ -7,6 +7,7 @@
 #include <nve/host/urls.hpp>
 #include <nve/host/utf16.hpp>
 #include <windows/NveAppSceneWin.hpp>
+#include <windows/nve_app_scene_win_core.h>
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -378,8 +379,24 @@ void NveWinHostWindow::set_title(std::string_view title) {
 
 void NveWinHostWindow::set_bounds(int x, int y, int width, int height) {
   if (hwnd_ == nullptr || width <= 0 || height <= 0) return;
-  const RECT outer = outer_rect(width, height);  // client DIPs -> outer device pixels, as in `create`
-  ::SetWindowPos(hwnd_, nullptr, x, y, outer.right - outer.left, outer.bottom - outer.top, SWP_NOZORDER | SWP_NOACTIVATE);
+  int32_t phys_x = x;
+  int32_t phys_y = y;
+  int32_t phys_w = width;
+  int32_t phys_h = height;
+  uint32_t target_dpi = ::GetDpiForWindow(hwnd_);
+  nve_as_win_logical_rect_to_physical(
+      static_cast<float>(x), static_cast<float>(y),
+      static_cast<float>(width), static_cast<float>(height),
+      &phys_x, &phys_y, &phys_w, &phys_h, &target_dpi);
+  if (target_dpi == 0u) target_dpi = 96u;
+  RECT outer{0, 0, phys_w, phys_h};
+  const DWORD style = options_.borderless_flyout ? (WS_POPUP | WS_CLIPCHILDREN) : kWindowStyle;
+  DWORD ex_style = 0u;
+  if (options_.borderless_flyout || options_.tool_window) ex_style |= WS_EX_TOOLWINDOW;
+  if (options_.always_on_top || options_.borderless_flyout) ex_style |= WS_EX_TOPMOST;
+  ::AdjustWindowRectExForDpi(&outer, style, FALSE, ex_style, static_cast<UINT>(target_dpi));
+  ::SetWindowPos(hwnd_, nullptr, phys_x, phys_y, outer.right - outer.left, outer.bottom - outer.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
 void NveWinHostWindow::focus() {

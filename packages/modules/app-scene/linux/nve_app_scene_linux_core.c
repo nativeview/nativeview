@@ -5,7 +5,6 @@
 #include <string.h>
 
 #if defined(__linux__)
-#include <dlfcn.h>
 #include <unistd.h>
 #endif
 
@@ -14,6 +13,7 @@
 #endif
 
 #define NVE_AS_LINUX_MAX_BADGE_BYTES 64u
+#define NVE_AS_LINUX_MAX_BADGE_COUNT 999999
 
 static uint8_t nve_as_linux_validate_badge(const uint8_t* ptr, size_t len) {
   size_t i;
@@ -67,19 +67,34 @@ uint8_t nve_as_linux_has_session_bus(void) {
   return 0u;
 }
 
-uint8_t nve_as_linux_has_layer_shell_runtime(void) {
-#if defined(__linux__)
-  void* lib;
-  if (nve_as_linux_is_wayland() == 0u) {
-    return 0u;
-  }
-  lib = dlopen("libgtk4-layer-shell.so.0", RTLD_LAZY | RTLD_LOCAL);
-  if (lib != NULL) {
-    dlclose(lib);
-    return 1u;
-  }
-#endif
+uint8_t nve_as_linux_supports_app_badge(void) {
+#if defined(NVE_APP_SCENE_LINUX_HAS_GIO) && NVE_APP_SCENE_LINUX_HAS_GIO
+  return nve_as_linux_has_session_bus();
+#else
   return 0u;
+#endif
+}
+
+uint8_t nve_as_linux_parse_badge_count(const uint8_t* ptr, size_t len, int64_t* out_count) {
+  int64_t acc = 0;
+  size_t i;
+  if (out_count != NULL) *out_count = 0;
+  if (ptr == NULL || len == 0u) return 0u;
+  for (i = 0u; i < len; ++i) {
+    if (ptr[i] < (uint8_t)'0' || ptr[i] > (uint8_t)'9') {
+      return 0u;
+    }
+    if (acc >= NVE_AS_LINUX_MAX_BADGE_COUNT) {
+      acc = NVE_AS_LINUX_MAX_BADGE_COUNT;
+    } else {
+      acc = acc * 10 + (int64_t)(ptr[i] - (uint8_t)'0');
+      if (acc > NVE_AS_LINUX_MAX_BADGE_COUNT) {
+        acc = NVE_AS_LINUX_MAX_BADGE_COUNT;
+      }
+    }
+  }
+  if (out_count != NULL) *out_count = acc;
+  return 1u;
 }
 
 int32_t nve_as_linux_set_app_badge(
@@ -99,7 +114,6 @@ int32_t nve_as_linux_set_app_badge(
     const char* uri = (app_uri != NULL && app_uri[0] != '\0') ? app_uri : "application://dev.nve.App.desktop";
     int64_t parsed_count = 0;
     uint8_t is_numeric = 0u;
-    size_t i;
 
     if (nve_as_linux_has_session_bus() == 0u) {
       return NVE_AS_LINUX_UNSUPPORTED;
@@ -113,16 +127,7 @@ int32_t nve_as_linux_set_app_badge(
     }
 
     if (has_label != 0u && label_len > 0u) {
-      is_numeric = 1u;
-      for (i = 0u; i < label_len; ++i) {
-        if (utf8_label[i] < (uint8_t)'0' || utf8_label[i] > (uint8_t)'9') {
-          is_numeric = 0u;
-          break;
-        }
-        if (parsed_count <= 999999) {
-          parsed_count = parsed_count * 10 + (int64_t)(utf8_label[i] - (uint8_t)'0');
-        }
-      }
+      is_numeric = nve_as_linux_parse_badge_count(utf8_label, label_len, &parsed_count);
     }
 
     g_variant_builder_init(&props, G_VARIANT_TYPE("a{sv}"));

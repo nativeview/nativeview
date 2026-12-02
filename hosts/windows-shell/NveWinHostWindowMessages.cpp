@@ -172,12 +172,24 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       break;
     case WM_ACTIVATE:
       if (LOWORD(wparam) == WA_INACTIVE && on_deactivate_) {
-        on_deactivate_(options_.surface_id);
+        const auto alive = alive_;
+        const auto cb = on_deactivate_;
+        const uint32_t sid = options_.surface_id;
+        cb(sid);
+        if (!alive->load(std::memory_order_acquire)) return 0;
       }
       break;
-    case WM_CLOSE:
-      if (!on_close_request_ || on_close_request_(options_.surface_id)) ::DestroyWindow(hwnd_);
+    case WM_CLOSE: {
+      const auto alive = alive_;
+      const auto cb = on_close_request_;
+      const uint32_t sid = options_.surface_id;
+      const bool allow = !cb || cb(sid);
+      if (!alive->load(std::memory_order_acquire)) return 0;
+      if (allow && hwnd_ != nullptr && ::IsWindow(hwnd_)) {
+        ::DestroyWindow(hwnd_);
+      }
       return 0;
+    }
     case WM_DESTROY: {
       alive_->store(false, std::memory_order_release);
       wake_hwnd_.store(nullptr, std::memory_order_release);  // later wakes are dropped

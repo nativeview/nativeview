@@ -2,15 +2,37 @@
 
 #include "nve_app_scene_win_core.h"
 
+#include <algorithm>
+#include <exception>
 #include <vector>
 
 namespace nve::app_scene {
+
+namespace {
+
+struct InvokeThunkCtx {
+  std::function<void()> fn;
+  std::exception_ptr err;
+};
+
+void invoke_thunk(void* raw) noexcept {
+  auto* ctx = static_cast<InvokeThunkCtx*>(raw);
+  if (ctx == nullptr || !ctx->fn) return;
+  try {
+    ctx->fn();
+  } catch (...) {
+    ctx->err = std::current_exception();
+  }
+}
+
+}  // namespace
 
 WinAppSceneHost::WinAppSceneHost(NveDirectEventSink event_sink)
     : AppSceneHostBase(event_sink), core_(nve_as_win_core_create()) {}
 
 WinAppSceneHost::~WinAppSceneHost() {
   shutdown();
+  set_headless_wake_callback({});
   if (core_ != nullptr) {
     nve_as_win_core_destroy(core_);
     core_ = nullptr;
@@ -27,6 +49,40 @@ void* WinAppSceneHost::owner_hwnd() const noexcept {
 
 void* WinAppSceneHost::residency_hwnd() const noexcept {
   return nve_as_win_residency_hwnd(core_);
+}
+
+void WinAppSceneHost::wake_thunk(void* ctx) noexcept {
+  auto* self = static_cast<WinAppSceneHost*>(ctx);
+  if (self == nullptr) return;
+  std::function<void()> cb;
+  {
+    std::lock_guard<std::mutex> lock(self->wake_mu_);
+    cb = self->wake_cb_;
+  }
+  if (cb) {
+    try {
+      cb();
+    } catch (...) {
+    }
+  }
+}
+
+void WinAppSceneHost::set_headless_wake_callback(std::function<void()> cb) {
+  {
+    std::lock_guard<std::mutex> lock(wake_mu_);
+    wake_cb_ = std::move(cb);
+  }
+  if (core_ != nullptr) {
+    const bool has_cb = [this]() {
+      std::lock_guard<std::mutex> lock(wake_mu_);
+      return static_cast<bool>(wake_cb_);
+    }();
+    nve_as_win_set_wake_callback(core_, has_cb ? &wake_thunk : nullptr, has_cb ? this : nullptr);
+  }
+}
+
+bool WinAppSceneHost::post_headless_wake() noexcept {
+  return core_ != nullptr && nve_as_win_post_wake(core_) != 0u;
 }
 
 int32_t WinAppSceneHost::apply_flyout_style(void* hwnd, nve::hybrid::SurfaceMaterial material,
@@ -82,7 +138,8 @@ std::vector<nve::hybrid::DisplayInfo> WinAppSceneHost::listDisplays(NveSurfaceTo
   const size_t total = nve_as_win_list_displays(core_, nullptr, 0u);
   std::vector<NveAsWinDisplayInfo> raw(total);
   if (total > 0u) {
-    (void)nve_as_win_list_displays(core_, raw.data(), raw.size());
+    const size_t written = nve_as_win_list_displays(core_, raw.data(), raw.size());
+    raw.resize(std::min(written, raw.size()));
   }
   std::vector<nve::hybrid::DisplayInfo> out;
   out.reserve(raw.size());
@@ -109,6 +166,16 @@ std::vector<nve::hybrid::DisplayInfo> WinAppSceneHost::listDisplays(NveSurfaceTo
 
 int32_t WinAppSceneHost::apply_os_presence(nve::hybrid::AppPresence presence) noexcept {
   return nve_as_win_set_presence(core_, static_cast<uint8_t>(presence));
+}
+
+void WinAppSceneHost::dispatch_ui_sync(std::function<void()> fn) {
+  if (!fn) return;
+  InvokeThunkCtx ctx{std::move(fn), nullptr};
+  const int32_t rc = nve_as_win_invoke_on_ui(core_, &invoke_thunk, &ctx);
+  if (rc != NVE_AS_WIN_OK && rc != NVE_AS_WIN_CANCELLED) {
+    throw nve::host::DirectError(rc, "Win32 UI dispatch failed");
+  }
+  if (ctx.err) std::rethrow_exception(ctx.err);
 }
 
 }  // namespace nve::app_scene

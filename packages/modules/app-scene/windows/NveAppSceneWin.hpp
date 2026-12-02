@@ -3,7 +3,9 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,7 +28,11 @@ class WinAppSceneHost final : public AppSceneHostBase {
   [[nodiscard]] void* owner_hwnd() const noexcept;
   [[nodiscard]] void* residency_hwnd() const noexcept;
 
-  /// Applies Win32 borderless `WS_POPUP | WS_EX_TOOLWINDOW` + DWM rounded corners + Acrylic/Mica.
+  /// Registers and posts a coalesced wake callback on the UI thread (headless Surface 1).
+  void set_headless_wake_callback(std::function<void()> cb);
+  bool post_headless_wake() noexcept;
+
+  /// Applies Win32 borderless `WS_POPUP | WS_EX_TOOLWINDOW` + DWM rounded corners.
   static int32_t apply_flyout_style(void* hwnd, nve::hybrid::SurfaceMaterial material,
                                     bool always_on_top, bool rounded = true) noexcept;
   /// Applies `WS_EX_TOOLWINDOW` (omitting `WS_EX_APPWINDOW`) for floating panels / PiP.
@@ -41,9 +47,14 @@ class WinAppSceneHost final : public AppSceneHostBase {
 
  protected:
   int32_t apply_os_presence(nve::hybrid::AppPresence presence) noexcept override;
+  void dispatch_ui_sync(std::function<void()> fn) override;
 
  private:
+  static void wake_thunk(void* ctx) noexcept;
+
   NveAsWinCore* core_ = nullptr;
+  mutable std::mutex wake_mu_;
+  std::function<void()> wake_cb_;
 };
 
 }  // namespace nve::app_scene

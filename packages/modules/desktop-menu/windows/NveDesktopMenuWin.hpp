@@ -46,7 +46,8 @@ struct PendingContextMenu {
 
 class WinDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
  public:
-  explicit WinDesktopMenuHost(NveDirectEventSink event_sink = {nullptr, nullptr});
+  explicit WinDesktopMenuHost(NveDirectEventSink event_sink = {nullptr, nullptr},
+                              bool own_message_window = false);
   ~WinDesktopMenuHost() override;
 
   WinDesktopMenuHost(const WinDesktopMenuHost&) = delete;

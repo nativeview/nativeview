@@ -3,9 +3,10 @@
 #include "NveGtkDirectModules.hpp"
 #include "NveGtkWindowManager.hpp"
 
-#include <nve/app_scene/app_scene_shell_bridge.hpp>
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
+#include <nve/host/shell_session.hpp>
+#include <nve/os_modules/managed_window_ops.hpp>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <glib-unix.h>
@@ -39,7 +40,8 @@ void persist_state(LaunchState* s, const char* trigger) {
   NveGtkHost* host = s->wm.host_for_surface(1u);
   if (s->no_state || host == nullptr || host->is_paired()) return;
   if (host->save_state(s->state_path, s->schema_version)) {
-    std::cerr << "[nve-gtk-shell] saved app state to " << s->state_path << " (" << trigger << ")\n";
+    std::cerr << "[nve-gtk-shell] saved app state to " << s->state_path
+              << " (" << trigger << ")\n";
   }
 }
 
@@ -67,38 +69,49 @@ void on_activate(GtkApplication* app, gpointer data) {
   s->activated = true;
   const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
   if (!s->direct_modules_registered) {
-    s->direct_modules_registered = s->direct_modules.register_all(api, &nve_runtime_register_wire_bridge);
+    s->direct_modules_registered =
+        s->direct_modules.register_all(api, &nve_runtime_register_wire_bridge);
   }
   s->direct_modules.set_application(app);
   s->wm.set_application(app);
-  s->wm.set_presence(s->presence);
-  s->direct_modules.app_scene().setAppPresence(
-      NveSurfaceToken{0u, 0u}, static_cast<nve::hybrid::AppPresence>(s->presence));
-  s->shared_module = nve::app_scene::load_launch_module(api, *s, "nve-gtk-shell");
+  s->shared_module = nve::host::load_launch_module(api, *s, "nve-gtk-shell");
 
-  nve::app_scene::wire_snake_wm_app_scene(
-      s->direct_modules.app_scene(), s->direct_modules.desktop_menu(), s->wm, "NVE GTK4 Host Shell",
-      [s, app](const nve::app_scene::SurfaceShellParams& p, const nve::hybrid::SurfaceOpenSpec& spec, NveWmRect work) {
-        auto gs = nve::app_scene::convert_shell_params<nve::gtk::GtkWindowSpec>(p, [](const std::string& t) { return t; });
+  auto& app_scene = s->direct_modules.app_scene();
+  nve::os_modules::wire_snake_wm_to_app_scene(
+      app_scene, s->direct_modules.desktop_menu(), s->wm,
+      [s, app]() {
+        persist_state(s, "quit");
+        s->wm.close_all();
+        g_application_quit(G_APPLICATION(app));
+      },
+      [s, app, &app_scene](uint32_t sid, const nve::hybrid::SurfaceOpenSpec& spec,
+                           const nve::hybrid::ScreenRect& bounds) {
+        const auto p = nve::app_scene::to_shell_params(sid, spec, bounds, "NVE GTK4 Host Shell");
+        auto gs = nve::app_scene::convert_shell_params<nve::gtk::GtkWindowSpec>(
+            p, [](const std::string& t) { return t; });
         gs.preferred_edge = p.preferred_edge;
-        if (NveGtkHost* host = s->wm.open_window(gs, app, false); host != nullptr) {
-          GtkWindow* win = s->wm.window_for_surface(p.surface_id);
+        if (NveGtkHost* host = s->wm.open_window(gs, app, false, false); host != nullptr) {
+          GtkWindow* win = s->wm.window_for_surface(sid);
           s->direct_modules.desktop_menu().attach_window(
-              p.surface_id, GTK_WIDGET(win), host->host_widget(), s->wm.root_box_for_surface(p.surface_id));
-          (void)nve::app_scene::attach_launch_app(*host, *s, s->shared_module, "nve-gtk-shell", spec.surfaceKey, spec.initialProps);
-          if (gs.intrinsic_sizing) (void)s->wm.measure_and_resize_flyout(p.surface_id, work);
+              sid, GTK_WIDGET(win), host->host_widget(), s->wm.root_box_for_surface(sid));
+          (void)nve::host::attach_launch_app(
+              *host, *s, s->shared_module, "nve-gtk-shell", spec.surfaceKey, spec.initialProps);
+          if (gs.intrinsic_sizing) (void)s->wm.measure_and_resize_flyout(sid, NveWmRect{}, &app_scene);
           gtk_window_present(win);
         }
       },
-      [s, app]() { persist_state(s, "quit"); s->wm.close_all(); g_application_quit(G_APPLICATION(app)); },
-      [s](uint32_t sid) { s->direct_modules.desktop_menu().detach_window(sid); }, false);
+      [s](uint32_t sid) { s->direct_modules.desktop_menu().detach_window(sid); });
+
+  app_scene.setAppPresence(
+      NveSurfaceToken{0u, 0u}, static_cast<nve::hybrid::AppPresence>(s->presence));
 
   NveGtkHost* root_host = nullptr;
   if (s->presence == 2u || s->presence == 3u) {
     root_host = s->wm.open_headless_controller(1u);
   } else {
     root_host = s->wm.open_window(
-        {.surface_id = 1u, .title = "NVE GTK4 Host Shell", .width = s->width, .height = s->height}, app, false);
+        {.surface_id = 1u, .title = "NVE GTK4 Host Shell", .width = s->width, .height = s->height},
+        app, false);
     GtkWindow* window = s->wm.window_for_surface(1u);
     s->direct_modules.set_parent_window(window);
     s->direct_modules.system_env().set_scale_factor(
@@ -108,8 +121,7 @@ void on_activate(GtkApplication* app, gpointer data) {
     s->direct_modules.desktop_menu().attach_window(
         1u, GTK_WIDGET(window), root_host->host_widget(), s->wm.root_box_for_surface(1u));
   }
-  nve::app_scene::register_root_surface(
-      s->direct_modules.app_scene(), s->presence, s->width, s->height, "NVE GTK4 Host Shell");
+  app_scene.register_root_surface(s->presence, s->width, s->height, "NVE GTK4 Host Shell", false);
 
   s->wm.set_should_close_callback([s](uint32_t sid) {
     if (sid == 1u) persist_state(s, "window-close");
@@ -117,13 +129,18 @@ void on_activate(GtkApplication* app, gpointer data) {
   });
 
   if (root_host != nullptr) {
-    const bool loaded = nve::app_scene::attach_launch_app(
-        *root_host, *s, s->shared_module, "nve-gtk-shell", s->presence == 1u ? "main" : "controller");
+    const bool loaded = nve::host::attach_launch_app(
+        *root_host, *s, s->shared_module, "nve-gtk-shell",
+        s->presence == 1u ? "main" : "controller");
     if (!loaded) (void)root_host->attach_interface(&nve::host::demo::CounterApp::get_interface);
-    if (root_host->is_paired()) (void)s->wm.set_title(1u, "NVE GTK4 Host Shell (paired: " + s->pair_uri + ")");
-    nve::app_scene::apply_launch_state(*root_host, *s, loaded, "nve-gtk-shell");
+    if (root_host->is_paired()) {
+      (void)s->wm.set_title(1u, "NVE GTK4 Host Shell (paired: " + s->pair_uri + ")");
+    }
+    nve::host::apply_launch_state(*root_host, *s, loaded, "nve-gtk-shell");
   }
-  if (GtkWindow* window = s->wm.window_for_surface(1u); window != nullptr) gtk_window_present(window);
+  if (GtkWindow* window = s->wm.window_for_surface(1u); window != nullptr) {
+    gtk_window_present(window);
+  }
 }
 
 void on_open(GtkApplication* app, GFile** files, gint n_files, const gchar*, gpointer data) {
@@ -133,7 +150,8 @@ void on_open(GtkApplication* app, GFile** files, gint n_files, const gchar*, gpo
 }
 
 void print_usage(const char* argv0) {
-  std::cout << "Usage: " << argv0 << " " << nve::host::kLaunchUsage << "\n" << nve::host::kLaunchEnvUsage << "\n";
+  std::cout << "Usage: " << argv0 << " " << nve::host::kLaunchUsage << "\n"
+            << nve::host::kLaunchEnvUsage << "\n";
 }
 
 }  // namespace
@@ -142,12 +160,15 @@ int main(int argc, char* argv[]) {
   LaunchState s;
   std::string error;
   switch (nve::host::parse_launch_args(argc, argv, s, &error)) {
-    case nve::host::LaunchParse::Help: print_usage(argv[0]); return 0;
+    case nve::host::LaunchParse::Help:
+      print_usage(argv[0]);
+      return 0;
     case nve::host::LaunchParse::Error:
       std::cerr << "[nve-gtk-shell] " << error << "\n";
       print_usage(argv[0]);
       return 2;
-    case nve::host::LaunchParse::Run: break;
+    case nve::host::LaunchParse::Run:
+      break;
   }
   nve::host::resolve_launch_state(s, "nve-gtk-shell-builtin");
 
@@ -184,6 +205,7 @@ int main(int argc, char* argv[]) {
   persist_state(&s, "shutdown");
   s.direct_modules.app_scene().set_callbacks({});
   s.wm.close_all();
+  s.direct_modules.app_scene().bind_window_manager(nullptr, nullptr);
   s.wm.set_application(nullptr);
   s.shared_module.reset();
   s.direct_modules.set_parent_window(nullptr);

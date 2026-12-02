@@ -39,7 +39,7 @@ nve::hybrid::AppSceneCapabilities QtAppSceneHost::capabilities(NveSurfaceToken) 
       .supportsSheet = true,
       .supportsPip = true,
       .supportsBackdropMaterial = false,
-      .supportsAppBadge = nve_as_linux_has_session_bus() != 0u,
+      .supportsAppBadge = nve_as_linux_supports_app_badge() != 0u,
       .reserved0 = 0u,
       .reserved1 = 0u,
       .reserved2 = 0u,
@@ -99,6 +99,14 @@ int32_t QtAppSceneHost::apply_os_presence(nve::hybrid::AppPresence presence) noe
   } catch (...) {
     return NVE_MOD_INTERNAL_ERROR;
   }
+}
+
+void QtAppSceneHost::dispatch_ui_sync(std::function<void()> fn) {
+  if (!fn) return;
+  (void)nve::os_modules::run_sync_on_qt_main(gate_, [fn = std::move(fn)]() -> int {
+    fn();
+    return 0;
+  });
 }
 
 }  // namespace nve::app_scene

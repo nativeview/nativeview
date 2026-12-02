@@ -1,9 +1,10 @@
 /* Canonical Win32 + portable C11 app-scene OS core:
- * - Hidden `HWND_MESSAGE` residency window (keeps message loop alive at 0 visible windows)
- * - `ITaskbarList3::SetOverlayIcon` app badge (graceful Unsupported when unavailable)
- * - `EnumDisplayMonitors` + `GetMonitorInfoW` + `GetDpiForMonitor` physical -> logical DIPs
- * - Borderless `WS_POPUP` + `WS_EX_TOOLWINDOW | WS_EX_TOPMOST` flyout + DWM rounded corners &
- *   Windows 11 Acrylic (`DWMSBT_TRANSIENTWINDOW`) / Mica (`DWMSBT_MAINWINDOW`) backdrop.
+ * - UI-thread-owned hidden `HWND_MESSAGE` window for synchronous UI marshaling (`SendMessageW`),
+ *   coalesced headless wake posting (`PostMessageW`), and 0-window residency
+ * - UI-thread-marshaled `ITaskbarList3::SetOverlayIcon` app badge with COM thread affinity
+ * - `EnumDisplayMonitors` + `INIT_ONCE`-cached `GetDpiForMonitor` -> non-overlapping stitched
+ *   logical DIP displays and bijective logical <-> physical coordinate conversion
+ * - Borderless `WS_POPUP` + `WS_EX_TOOLWINDOW | WS_EX_TOPMOST` flyout + DWM rounded corners.
  *
  * Strictly C11 (`/std:c11` MSVC `/W4 /WX` and MinGW `-std=gnu11 -Wall -Wextra -Werror` clean:
  * zero compound literals, zero non-constant aggregate initializers). */
@@ -37,8 +38,9 @@ extern "C" {
 #define NVE_AS_WIN_MATERIAL_POPOVER_VIBRANCY 2u
 #define NVE_AS_WIN_MATERIAL_WINDOW_BACKDROP 3u
 
-/* Custom Win32 message (`WM_APP + 0x4F1`) used to marshal async OS realization onto UI thread. */
-#define NVE_AS_WIN_WM_REALIZE 0x84F1u
+/* Custom Win32 messages on the UI-thread message window (`WM_APP + 0x4F1` / `0x4F2`). */
+#define NVE_AS_WIN_WM_INVOKE 0x84F1u
+#define NVE_AS_WIN_WM_WAKE 0x84F2u
 
 /* Cargo builds rename symbols so static Rust + C++ host linkage can never collide. */
 #ifdef NVE_APP_SCENE_WIN_RUST_BUILD
@@ -50,12 +52,14 @@ extern "C" {
 #define nve_as_win_set_presence nve_as_win_rs_set_presence
 #define nve_as_win_presence nve_as_win_rs_presence
 #define nve_as_win_residency_hwnd nve_as_win_rs_residency_hwnd
-#define nve_as_win_set_realize_callback nve_as_win_rs_set_realize_callback
-#define nve_as_win_post_realize nve_as_win_rs_post_realize
+#define nve_as_win_invoke_on_ui nve_as_win_rs_invoke_on_ui
+#define nve_as_win_set_wake_callback nve_as_win_rs_set_wake_callback
+#define nve_as_win_post_wake nve_as_win_rs_post_wake
 #define nve_as_win_set_app_badge nve_as_win_rs_set_app_badge
 #define nve_as_win_badge_copy nve_as_win_rs_badge_copy
 #define nve_as_win_convert_monitor_rect nve_as_win_rs_convert_monitor_rect
 #define nve_as_win_list_displays nve_as_win_rs_list_displays
+#define nve_as_win_logical_rect_to_physical nve_as_win_rs_logical_rect_to_physical
 #define nve_as_win_apply_flyout_style nve_as_win_rs_apply_flyout_style
 #define nve_as_win_apply_tool_window_style nve_as_win_rs_apply_tool_window_style
 #endif
@@ -92,7 +96,8 @@ typedef struct NveAsWinDisplayInfo {
   uint8_t reserved2;
 } NveAsWinDisplayInfo;
 
-typedef void (*nve_as_win_realize_cb)(void* ctx);
+typedef void (*nve_as_win_invoke_cb)(void* ctx);
+typedef void (*nve_as_win_wake_cb)(void* ctx);
 
 typedef struct NveAsWinCore NveAsWinCore;
 
@@ -108,8 +113,13 @@ int32_t nve_as_win_set_presence(NveAsWinCore* core, uint8_t presence);
 uint8_t nve_as_win_presence(const NveAsWinCore* core);
 void* nve_as_win_residency_hwnd(const NveAsWinCore* core);
 
-void nve_as_win_set_realize_callback(NveAsWinCore* core, nve_as_win_realize_cb cb, void* ctx);
-uint8_t nve_as_win_post_realize(NveAsWinCore* core);
+/* Synchronously invokes `cb(ctx)` on the UI thread that created `core` (runs inline if already
+ * on that thread). Safe to call from any thread. */
+int32_t nve_as_win_invoke_on_ui(NveAsWinCore* core, nve_as_win_invoke_cb cb, void* ctx);
+
+/* Registers and posts a coalesced async wake callback onto the UI thread (headless Surface 1). */
+void nve_as_win_set_wake_callback(NveAsWinCore* core, nve_as_win_wake_cb cb, void* ctx);
+uint8_t nve_as_win_post_wake(NveAsWinCore* core);
 
 int32_t nve_as_win_set_app_badge(
     NveAsWinCore* core,
@@ -119,7 +129,7 @@ int32_t nve_as_win_set_app_badge(
 
 size_t nve_as_win_badge_copy(const NveAsWinCore* core, uint8_t* out_buf, size_t cap);
 
-/* Pure physical-pixel -> logical-DIP conversion helper (exercised by portable + Win32 tests). */
+/* Pure single-monitor physical -> logical DIP helper (portable + Win32 tests). */
 void nve_as_win_convert_monitor_rect(
     int32_t mon_left,
     int32_t mon_top,
@@ -134,15 +144,27 @@ void nve_as_win_convert_monitor_rect(
     uint32_t display_id,
     NveAsWinDisplayInfo* out);
 
-/* Enumerates active displays; returns total display count (fills up to `cap` entries). */
+/* Enumerates active displays in coherent non-overlapping stitched logical DIP coordinates. */
 size_t nve_as_win_list_displays(
     const NveAsWinCore* core,
     NveAsWinDisplayInfo* out,
     size_t cap);
 
+/* Converts a stitched logical DIP rectangle back to physical virtual-screen pixels + target DPI
+ * for `AdjustWindowRectExForDpi` + `SetWindowPos`. */
+void nve_as_win_logical_rect_to_physical(
+    float lx,
+    float ly,
+    float lw,
+    float lh,
+    int32_t* out_x,
+    int32_t* out_y,
+    int32_t* out_w,
+    int32_t* out_h,
+    uint32_t* out_dpi);
+
 /* Configures `hwnd` as a borderless `WS_POPUP` + `WS_EX_TOOLWINDOW` (omitting `WS_EX_APPWINDOW`)
- * flyout with optional `WS_EX_TOPMOST`, Win11 rounded corners (`DWMWCP_ROUND`), and
- * Acrylic (`DWMSBT_TRANSIENTWINDOW`) / Mica (`DWMSBT_MAINWINDOW`) system backdrop. */
+ * flyout with optional `WS_EX_TOPMOST` and Win11 rounded corners (`DWMWCP_ROUND`). */
 int32_t nve_as_win_apply_flyout_style(
     void* hwnd,
     uint8_t material,

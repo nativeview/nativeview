@@ -136,8 +136,10 @@ struct WinDesktopMenuHost::Impl {
   std::unique_ptr<SinkGuard> sink_guard;
   NveDmWinHost* core = nullptr;
 
-  explicit Impl(NveDirectEventSink sink) : sink_guard(std::make_unique<SinkGuard>(sink)) {
-    core = nve_dm_win_host_create(/*own_message_window=*/0u, make_win_callbacks(sink_guard.get()));
+  explicit Impl(NveDirectEventSink sink, bool own_message_window)
+      : sink_guard(std::make_unique<SinkGuard>(sink)) {
+    core = nve_dm_win_host_create(
+        own_message_window ? 1u : 0u, make_win_callbacks(sink_guard.get()));
   }
 
   ~Impl() {
@@ -149,8 +151,8 @@ struct WinDesktopMenuHost::Impl {
   }
 };
 
-WinDesktopMenuHost::WinDesktopMenuHost(NveDirectEventSink event_sink)
-    : impl_(std::make_unique<Impl>(event_sink)) {}
+WinDesktopMenuHost::WinDesktopMenuHost(NveDirectEventSink event_sink, bool own_message_window)
+    : impl_(std::make_unique<Impl>(event_sink, own_message_window)) {}
 
 WinDesktopMenuHost::~WinDesktopMenuHost() = default;
 

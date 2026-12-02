@@ -6,7 +6,10 @@
 
 #include "NveWinDirectModules.hpp"
 #include "NveWinWindowManager.hpp"
+#include <nve/os_modules/win_display_layout.h>
 #include <windows/nve_app_scene_win_core.h>
+
+#include <cmath>
 
 #include <nve/canvas/draw_list_encoder.hpp>
 #if defined(NVE_RUNTIME_TEST_HAS_WIRE)
@@ -312,15 +315,63 @@ void test_window_manager() {
   NVE_CHECK(resident.show_window(2u) && resident.visible_window_count() == 1u);
   NVE_CHECK(resident.close_window(2u) && !resident.quit_posted());
 
-  // Win32 PMv2 DPI physical -> logical DIP monitor conversion (negative-origin 150% DPI secondary).
-  NveAsWinDisplayInfo disp{};
-  nve_as_win_convert_monitor_rect(-2880, 0, 0, 1620, -2880, 0, 0, 1560, 144u, 0u, 2u, &disp);
-  NVE_CHECK(disp.display_id == 2u && disp.is_primary == 0u);
-  NVE_CHECK(std::abs(disp.scale_factor - 1.5f) < 0.01f);
-  NVE_CHECK(std::abs(disp.bounds_x - (-1920.0f)) < 0.5f && std::abs(disp.bounds_width - 1920.0f) < 0.5f);
-  NVE_CHECK(std::abs(disp.work_height - 1040.0f) < 0.5f);
+  // B6: Win32 PMv2 stitched multi-monitor logical <-> physical coordinate roundtrip:
+  // (1) Single-monitor 200% HiDPI, (2) Mixed-DPI 100% + 200% dual-monitor (zero overlap!),
+  // (3) Negative-origin 150% secondary monitor on left.
+  {
+    NveWinRawMonitor single200[1]{};
+    single200[0] = {0, 0, 3840, 2160, 0, 0, 3840, 2080, 192u, 1u, 1u};
+    NveWinLogicalMonitor log200[1]{};
+    nve_win_layout_monitors(single200, 1u, log200);
+    NVE_CHECK(std::abs(log200[0].bounds_width - 1920.0f) < 0.5f);
+    NVE_CHECK(std::abs(log200[0].work_height - 1040.0f) < 0.5f);
+    float tx = 0, ty = 0, tw = 0, th = 0, ts = 0;
+    uint32_t tdid = 0;
+    nve_win_phys_rect_to_logical(log200, 1u, 3600, 2088, 3648, 2160, &tx, &ty, &tw, &th, &ts, &tdid);
+    NVE_CHECK(std::abs(tx - 1800.0f) < 0.5f && std::abs(ty - 1044.0f) < 0.5f &&
+              std::abs(tw - 24.0f) < 0.5f && std::abs(th - 36.0f) < 0.5f && std::abs(ts - 2.0f) < 0.01f);
+    const auto placed = nve::host::compute_flyout_rect(
+        NveWmRect{tx, ty, tw, th}, 300.0f, 400.0f,
+        NveWmRect{log200[0].work_x, log200[0].work_y, log200[0].work_width, log200[0].work_height},
+        0u, 2u /* Bottom taskbar */, 6.0f, 8.0f);
+    int32_t px = 0, py = 0, pw = 0, ph = 0;
+    uint32_t pdpi = 0;
+    nve_win_logical_rect_to_phys(log200, 1u, placed.rect.x, placed.rect.y,
+                                 placed.rect.width, placed.rect.height, &px, &py, &pw, &ph, &pdpi);
+    NVE_CHECK(pdpi == 192u && pw == 600 && ph == 800);
+    NVE_CHECK(py + ph == 2076);  // 2088 - 12px (6 DIPs * 2.0x)
 
-  // WinAppSceneHost Direct-FFI ops: presence, badge validation, singleton toggle + ToggleDebounce.
+    // Mixed-DPI dual-monitor: Primary 100% [0..1920] + Secondary 200% [1920..5760].
+    NveWinRawMonitor dual[2]{};
+    dual[0] = {0, 0, 1920, 1080, 0, 0, 1920, 1040, 96u, 1u, 1u};
+    dual[1] = {1920, 0, 5760, 2160, 1920, 0, 5760, 2080, 192u, 2u, 0u};
+    NveWinLogicalMonitor log_dual[2]{};
+    nve_win_layout_monitors(dual, 2u, log_dual);
+    NVE_CHECK(std::abs(log_dual[0].bounds_x - 0.0f) < 0.5f &&
+              std::abs(log_dual[0].bounds_width - 1920.0f) < 0.5f);
+    NVE_CHECK(std::abs(log_dual[1].bounds_x - 1920.0f) < 0.5f &&
+              std::abs(log_dual[1].bounds_width - 1920.0f) < 0.5f);  // ZERO overlap!
+    nve_win_phys_rect_to_logical(log_dual, 2u, 5500, 2088, 5548, 2160, &tx, &ty, &tw, &th, &ts, &tdid);
+    NVE_CHECK(tdid == 2u && std::abs(ts - 2.0f) < 0.01f && tx > 1920.0f);
+    const auto p2 = nve::host::compute_flyout_rect(
+        NveWmRect{tx, ty, tw, th}, 300.0f, 400.0f,
+        NveWmRect{log_dual[1].work_x, log_dual[1].work_y, log_dual[1].work_width, log_dual[1].work_height},
+        0u, 2u, 6.0f, 8.0f);
+    nve_win_logical_rect_to_phys(log_dual, 2u, p2.rect.x, p2.rect.y, p2.rect.width, p2.rect.height,
+                                 &px, &py, &pw, &ph, &pdpi);
+    NVE_CHECK(pdpi == 192u && px >= 1920 && px + pw <= 5760 && pw == 600 && ph == 800);
+    NVE_CHECK(py + ph == 2076);
+
+    // Negative-origin 150% secondary on left [-2880..0].
+    NveAsWinDisplayInfo disp{};
+    nve_as_win_convert_monitor_rect(-2880, 0, 0, 1620, -2880, 0, 0, 1560, 144u, 0u, 2u, &disp);
+    NVE_CHECK(disp.display_id == 2u && disp.is_primary == 0u);
+    NVE_CHECK(std::abs(disp.scale_factor - 1.5f) < 0.01f);
+    NVE_CHECK(std::abs(disp.bounds_x - (-1920.0f)) < 0.5f && std::abs(disp.bounds_width - 1920.0f) < 0.5f);
+    NVE_CHECK(std::abs(disp.work_height - 1040.0f) < 0.5f);
+  }
+
+  // M1, M2, M5, M6, M8: Unified WinAppSceneHost + NveWinWindowManager end-to-end checks.
   const NveRuntimeApi* api = nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION);
   NveWinDirectModules mods;
   NVE_CHECK(mods.register_all(api));
@@ -329,7 +380,72 @@ void test_window_manager() {
   const NveSurfaceToken tok{1u, 1u};
   const auto caps = mods.app_scene().capabilities(tok);
   NVE_CHECK(caps.supportsMultiSurface && caps.supportsAccessoryMode && caps.supportsAnchoredFlyout &&
-            caps.supportsBackdropMaterial);
+            !caps.supportsBackdropMaterial);  // M5: honest capability
+
+  // M5: setAppBadge rejects control characters and oversized (>64B) strings.
+  bool rejected_ctrl = false;
+  try {
+    mods.app_scene().setAppBadge(tok, std::string("bad\nlabel"));
+  } catch (const nve::host::DirectError& e) {
+    rejected_ctrl = (e.code() == NVE_MOD_INVALID_ARG);
+  }
+  NVE_CHECK(rejected_ctrl);
+  bool rejected_long = false;
+  try {
+    mods.app_scene().setAppBadge(tok, std::string(65u, '9'));
+  } catch (const nve::host::DirectError& e) {
+    rejected_long = (e.code() == NVE_MOD_INVALID_ARG);
+  }
+  NVE_CHECK(rejected_long);
+
+  // Bind single shared WindowManagerHost + ToggleDebounce.
+  NveWinWindowManager bound_wm;
+  std::vector<std::pair<uint32_t, uint8_t>> lifecycle_log;
+  auto event_cb = [](void* ctx, NveSurfaceToken, NveHostServiceId sid, uint32_t eid, uint32_t,
+                     const uint8_t* ptr, size_t len) noexcept -> int32_t {
+    if (ctx == nullptr || sid != NVE_MOD_APP_SCENE_SERVICE_ID ||
+        eid != NVE_MOD_APP_SCENE_EVENT_SURFACE_LIFECYCLE || ptr == nullptr || len < 5u) {
+      return NVE_MOD_OK;
+    }
+    nve::host::WireReader r(std::span<const uint8_t>(ptr, len));
+    const uint32_t surf = r.read_u32();
+    const uint8_t kind = r.read_u8();
+    if (r.ok()) {
+      static_cast<std::vector<std::pair<uint32_t, uint8_t>>*>(ctx)->emplace_back(surf, kind);
+    }
+    return NVE_MOD_OK;
+  };
+  mods.app_scene().set_event_sink(NveDirectEventSink{&lifecycle_log, event_cb});
+  mods.app_scene().set_target_surface(tok);
+  mods.app_scene().bind_window_manager(&bound_wm.wm(), &bound_wm.toggle_debounce());
+
+  int set_bounds_calls = 0;
+  nve::app_scene::SceneHostCallbacks cbs{};
+  cbs.on_realize_surface = [&](uint32_t sid, const nve::hybrid::SurfaceOpenSpec& spec,
+                               const nve::hybrid::ScreenRect& b) {
+    const auto p = nve::app_scene::to_shell_params(sid, spec, b, "Win");
+    auto ws = nve::app_scene::convert_shell_params<WinManagedWindowSpec>(
+        p, [](const std::string& t) { return t; });
+    ws.preferred_edge = p.preferred_edge;
+    (void)bound_wm.open_headless_window(ws, /*sync_wm=*/false);
+  };
+  cbs.on_show_surface = [&](uint32_t sid, const nve::hybrid::ScreenRect& b) {
+    (void)bound_wm.show_window(sid, NveWmRect{b.x, b.y, b.width, b.height}, /*sync_wm=*/false);
+  };
+  cbs.on_hibernate_surface = [&](uint32_t sid) { (void)bound_wm.hibernate_window(sid, false); };
+  cbs.on_close_surface = [&](uint32_t sid) { bound_wm.teardown_managed_surface(sid); };
+  cbs.on_set_bounds = [&](uint32_t sid, const nve::hybrid::ScreenRect& b) {
+    ++set_bounds_calls;
+    (void)bound_wm.set_bounds(sid, static_cast<int>(std::lround(b.x)),
+                              static_cast<int>(std::lround(b.y)),
+                              std::max(1, static_cast<int>(std::lround(b.width))),
+                              std::max(1, static_cast<int>(std::lround(b.height))), false);
+  };
+  mods.app_scene().set_callbacks(std::move(cbs));
+  bound_wm.set_os_close_handler([&](uint32_t sid) {
+    return mods.app_scene().handle_os_close_request(sid);
+  });
+
   mods.app_scene().setAppPresence(tok, nve::hybrid::AppPresence::Adaptive);
   NVE_CHECK(!mods.app_scene().should_exit_on_last_window_closed());
   NVE_CHECK(!mods.app_scene().listDisplays(tok).empty());
@@ -342,21 +458,58 @@ void test_window_manager() {
   fspec.anchorKind = nve::hybrid::FlyoutAnchorKind::StatusItem;
   fspec.anchorId = 1u;
   fspec.anchorRect = nve::hybrid::ScreenRect{1800.0f, 1044.0f, 24.0f, 36.0f};
+  fspec.preferredEdge = nve::hybrid::FlyoutEdge::Top;
   fspec.chrome = nve::hybrid::FlyoutChrome::FloatingPanel;
   fspec.sizing = nve::hybrid::FlyoutSizing::Intrinsic;
   fspec.dismiss = nve::hybrid::DismissPolicy::Transient;
   fspec.material = nve::hybrid::SurfaceMaterial::PopoverVibrancy;
   fspec.hibernateOnDismiss = true;
   const auto opened = mods.app_scene().toggleSurface(tok, fspec);
-  NVE_CHECK(opened.has_value() && *opened >= 2u);
+  NVE_CHECK(opened.has_value() && *opened >= 2u && bound_wm.window_count() == 1u);
+  NVE_CHECK(mods.app_scene().pending_wm_event_count() == 0u);  // M2
+
+  // M6: Intrinsic resize of bottom-anchored flyout grows UPWARD flush with anchor gap (no gap!).
+  const auto grown = mods.app_scene().reposition_intrinsic_flyout(*opened, 320.0f, 500.0f);
+  NVE_CHECK(grown.has_value() && std::abs(grown->height - 500.0f) < 0.5f);
+  NVE_CHECK(std::abs((grown->y + grown->height) - (1044.0f - 6.0f)) <= 10.0f);
+
+  // M1: Re-opening already-visible singleton flyout with new anchor invokes `on_set_bounds`.
+  fspec.anchorRect = nve::hybrid::ScreenRect{1600.0f, 1044.0f, 24.0f, 36.0f};
+  NVE_CHECK(mods.app_scene().openSurface(tok, fspec) == *opened && set_bounds_calls >= 1);
+
   // Dismissing records ToggleDebounce: clicking tray 50 ms later is suppressed, 250 ms later reopens!
+  lifecycle_log.clear();
   mods.app_scene().notify_flyout_dismissed(*opened, nve::hybrid::SurfaceLifecycleKind::DismissedOutside,
-                                           fspec.anchorRect, 1'000'000'000ull);
+                                           std::nullopt, 1'000'000'000ull);
+  NVE_CHECK(!lifecycle_log.empty() &&
+            lifecycle_log[0].second ==
+                static_cast<uint8_t>(nve::hybrid::SurfaceLifecycleKind::DismissedOutside));
   mods.app_scene().set_clock_override_ns(1'050'000'000ull);
   NVE_CHECK(!mods.app_scene().toggleSurface(tok, fspec).has_value());
   mods.app_scene().set_clock_override_ns(1'250'000'000ull);
   const auto reopened = mods.app_scene().toggleSurface(tok, fspec);
   NVE_CHECK(reopened.has_value() && *reopened == *opened);
+
+  // M1: OS close-veto (`CloseRequested` -> `respondCloseRequest`) on secondary window.
+  nve::hybrid::SurfaceOpenSpec sec{};
+  sec.surfaceKey = "prefs";
+  sec.role = nve::hybrid::SurfaceRole::Secondary;
+  sec.title = "Preferences";
+  sec.initialBounds = nve::hybrid::ScreenRect{100.0f, 100.0f, 400.0f, 300.0f};
+  const uint32_t sec_sid = mods.app_scene().openSurface(tok, sec);
+  lifecycle_log.clear();
+  NVE_CHECK(!bound_wm.request_close(sec_sid));  // vetoed pending respondCloseRequest
+  NVE_CHECK(bound_wm.host_for_surface(sec_sid) != nullptr);
+  NVE_CHECK(!lifecycle_log.empty() &&
+            lifecycle_log.back().second ==
+                static_cast<uint8_t>(nve::hybrid::SurfaceLifecycleKind::CloseRequested));
+  mods.app_scene().respondCloseRequest(tok, sec_sid, true);
+  NVE_CHECK(bound_wm.host_for_surface(sec_sid) == nullptr);
+  NVE_CHECK(mods.app_scene().pending_wm_event_count() == 0u);
+
+  mods.app_scene().set_callbacks({});
+  bound_wm.close_all();
+  mods.app_scene().bind_window_manager(nullptr, nullptr);
   mods.unregister_all();
 }
 

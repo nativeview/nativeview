@@ -1,7 +1,8 @@
-// Shared ingress validation, `NveWmOpenDesc` mapping, and event-sink guard for
-// `packages/modules/app-scene` native leaves (`windows/`, `gtk/`, `qt/`).
+// Shared ingress validation, `NveWmOpenDesc` mapping, `SurfaceShellParams`, and event-sink guard
+// for `packages/modules/app-scene` native leaves (`windows/`, `gtk/`, `qt/`).
 #pragma once
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <functional>
@@ -10,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "AppSceneHybridSpec.generated.hpp"
 #include "app_scene_policy.h"
@@ -28,7 +30,34 @@ struct ResolvedAnchor {
   bool is_exact = false;
 };
 
-/// Host-shell realization hooks invoked when `AppSceneHostBase` opens/shows/hibernates/closes/updates surfaces.
+/// Normalized host-window parameters extracted from `SurfaceOpenSpec` once for every native shell.
+struct SurfaceShellParams {
+  uint32_t surface_id = 0u;
+  std::string title;
+  int x = 0;
+  int y = 0;
+  int width = 1;
+  int height = 1;
+  uint32_t parent_surface_id = 0u;
+  bool modal = false;
+  bool always_on_top = false;
+  bool cascade_close = false;
+  bool borderless_flyout = false;
+  bool tool_window = false;
+  bool transient_dismiss = false;
+  bool hibernate_on_dismiss = false;
+  bool intrinsic_sizing = false;
+  uint8_t material = 0u;
+  uint8_t preferred_edge = 0u;
+  float min_width = 0.0f;
+  float min_height = 0.0f;
+  float max_width = 0.0f;
+  float max_height = 0.0f;
+  std::optional<NveWmRect> anchor_rect{};
+};
+
+/// Host-shell realization hooks invoked (on the UI thread) when `AppSceneHostBase` opens, shows,
+/// hibernates, closes, or updates surfaces.
 struct SceneHostCallbacks {
   std::function<void(nve::hybrid::AppPresence)> on_presence_changed;
   std::function<void()> on_quit_requested;
@@ -44,6 +73,73 @@ struct SceneHostCallbacks {
   std::function<void(uint32_t surface_id, const nve::hybrid::ScreenRect& bounds)> on_set_bounds;
   std::function<void(uint32_t surface_id, nve::hybrid::SceneState state)> on_set_state;
 };
+
+/// Converts a `SurfaceOpenSpec` + resolved `ScreenRect` into normalized `SurfaceShellParams`.
+[[nodiscard]] inline SurfaceShellParams to_shell_params(
+    uint32_t sid,
+    const nve::hybrid::SurfaceOpenSpec& spec,
+    const nve::hybrid::ScreenRect& bounds,
+    std::string_view default_title) {
+  SurfaceShellParams p{};
+  p.surface_id = sid;
+  p.title = spec.title.empty() ? std::string(default_title) : spec.title;
+  p.x = static_cast<int>(std::lround(bounds.x));
+  p.y = static_cast<int>(std::lround(bounds.y));
+  p.width = std::max(1, static_cast<int>(std::lround(bounds.width)));
+  p.height = std::max(1, static_cast<int>(std::lround(bounds.height)));
+  p.parent_surface_id = spec.parentSurfaceId;
+  p.modal = (spec.flags & (1u << 4u)) != 0u || spec.role == nve::hybrid::SurfaceRole::Sheet;
+  p.always_on_top = (spec.flags & (1u << 3u)) != 0u ||
+                    spec.role == nve::hybrid::SurfaceRole::AnchoredFlyout ||
+                    spec.role == nve::hybrid::SurfaceRole::PictureInPicture;
+  p.cascade_close = p.modal || spec.role == nve::hybrid::SurfaceRole::FloatingPanel;
+  p.borderless_flyout = spec.role == nve::hybrid::SurfaceRole::AnchoredFlyout;
+  p.tool_window = p.borderless_flyout || spec.role == nve::hybrid::SurfaceRole::FloatingPanel ||
+                  spec.role == nve::hybrid::SurfaceRole::PictureInPicture;
+  p.transient_dismiss = spec.dismiss == nve::hybrid::DismissPolicy::Transient;
+  p.hibernate_on_dismiss = spec.hibernateOnDismiss;
+  p.intrinsic_sizing = spec.sizing == nve::hybrid::FlyoutSizing::Intrinsic;
+  p.material = static_cast<uint8_t>(spec.material);
+  p.preferred_edge = static_cast<uint8_t>(spec.preferredEdge);
+  if (spec.minSize.has_value()) {
+    p.min_width = spec.minSize->width;
+    p.min_height = spec.minSize->height;
+  }
+  if (spec.maxSize.has_value()) {
+    p.max_width = spec.maxSize->width;
+    p.max_height = spec.maxSize->height;
+  }
+  if (spec.anchorRect.has_value()) {
+    p.anchor_rect = NveWmRect{spec.anchorRect->x, spec.anchorRect->y,
+                              spec.anchorRect->width, spec.anchorRect->height};
+  }
+  return p;
+}
+
+/// Copies normalized `SurfaceShellParams` into any shell window spec struct.
+template <class HostSpec, class TitleConv>
+[[nodiscard]] inline HostSpec convert_shell_params(const SurfaceShellParams& p, TitleConv&& conv_title) {
+  HostSpec s{};
+  s.surface_id = p.surface_id;
+  s.title = conv_title(p.title);
+  s.x = p.x;
+  s.y = p.y;
+  s.width = p.width;
+  s.height = p.height;
+  s.parent_surface_id = p.parent_surface_id;
+  s.modal = p.modal;
+  s.cascade_close = p.cascade_close;
+  s.borderless_flyout = p.borderless_flyout;
+  s.transient_dismiss = p.transient_dismiss;
+  s.hibernate_on_dismiss = p.hibernate_on_dismiss;
+  s.intrinsic_sizing = p.intrinsic_sizing;
+  s.min_width = p.min_width;
+  s.min_height = p.min_height;
+  s.max_width = p.max_width;
+  s.max_height = p.max_height;
+  s.anchor_rect = p.anchor_rect;
+  return s;
+}
 
 namespace detail {
 
@@ -175,6 +271,12 @@ inline void validate_reanchor_spec(const nve::hybrid::FlyoutReanchorSpec& spec) 
   return nve::hybrid::ScreenRect{r.x, r.y, r.width, r.height};
 }
 
+[[nodiscard]] inline bool rects_equal(const nve::hybrid::ScreenRect& a,
+                                      const nve::hybrid::ScreenRect& b) noexcept {
+  return std::abs(a.x - b.x) < 0.01f && std::abs(a.y - b.y) < 0.01f &&
+         std::abs(a.width - b.width) < 0.01f && std::abs(a.height - b.height) < 0.01f;
+}
+
 [[nodiscard]] inline int32_t map_wm_status(int32_t rc) noexcept {
   switch (rc) {
     case NVE_WM_OK: return NVE_MOD_OK;
@@ -254,6 +356,11 @@ struct AppSceneSinkGuard final {
     std::lock_guard<std::mutex> lock(mu);
     alive = false;
     sink = NveDirectEventSink{nullptr, nullptr};
+  }
+
+  [[nodiscard]] bool has_sink() noexcept {
+    std::lock_guard<std::mutex> lock(mu);
+    return alive && sink.emit_fn != nullptr;
   }
 
   [[nodiscard]] bool snapshot(NveDirectEventSink& out_sink, NveSurfaceToken& out_surf,

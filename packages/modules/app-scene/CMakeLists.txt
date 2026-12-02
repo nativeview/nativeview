@@ -6,7 +6,7 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveModuleCxx.cmake")
 nve_define_os_module(
   NAME app_scene
   WIN_SOURCES       windows/nve_app_scene_win_core.c windows/NveAppSceneWin.cpp
-  WIN_LIBS          user32 gdi32 ole32 dwmapi
+  WIN_LIBS          user32 gdi32 ole32 uuid dwmapi
   LINUX_SOURCES     linux/nve_app_scene_linux_core.c
   LINUX_GIO_DEFINE  NVE_APP_SCENE_LINUX_HAS_GIO
   GTK_SOURCES       gtk/NveAppSceneGtk.cpp

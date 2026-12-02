@@ -227,6 +227,15 @@ class WindowManagerHost {
     return nve_wm_drain_events(handle_, buf.data(), buf.size(), &out_count);
   }
 
+  /// Drains and discards all queued `WindowManager` lifecycle events with zero heap allocation
+  /// so long-running hosts that emit Direct-FFI events directly never leak `WindowManager::events`.
+  void drain_discard() noexcept {
+    NveWmEvent buf[32]{};
+    size_t count = 0u;
+    while (nve_wm_drain_events(handle_, buf, 32u, &count) == NVE_WM_OK && count == 32u) {
+    }
+  }
+
   /// Runs single-source `request_close` + host veto predicate + `respond_close_request`.
   /// Returns `true` when the close was allowed (filling `closed_ids` bottom-up).
   template <class VetoFn>

@@ -1,5 +1,6 @@
 #include "nve_desktop_menu_win_core.h"
 #include "../cxx/include/nve/desktop_menu/desktop_menu_helpers_c.h"
+#include <nve/os_modules/win_display_layout.h>
 
 #include <math.h>
 #include <stdlib.h>
@@ -1064,6 +1065,41 @@ static uint8_t dm_taskbar_edge(void) {
   return NVE_DM_BAR_EDGE_BOTTOM;
 }
 
+typedef struct DmRawMonitorEnumCtx {
+  NveWinRawMonitor* out;
+  size_t cap;
+  size_t count;
+} DmRawMonitorEnumCtx;
+
+static BOOL CALLBACK dm_enum_raw_monitor_proc(
+    HMONITOR hmon, HDC hdc, LPRECT lprc, LPARAM data) {
+  DmRawMonitorEnumCtx* ctx = (DmRawMonitorEnumCtx*)data;
+  MONITORINFO mi;
+  (void)hdc;
+  (void)lprc;
+  if (ctx == NULL) return FALSE;
+  memset(&mi, 0, sizeof(mi));
+  mi.cbSize = (DWORD)sizeof(mi);
+  if (!GetMonitorInfoW(hmon, &mi)) return TRUE;
+  if (ctx->out != NULL && ctx->count < ctx->cap) {
+    NveWinRawMonitor* dst = &ctx->out[ctx->count];
+    memset(dst, 0, sizeof(*dst));
+    dst->mon_left = (int32_t)mi.rcMonitor.left;
+    dst->mon_top = (int32_t)mi.rcMonitor.top;
+    dst->mon_right = (int32_t)mi.rcMonitor.right;
+    dst->mon_bottom = (int32_t)mi.rcMonitor.bottom;
+    dst->work_left = (int32_t)mi.rcWork.left;
+    dst->work_top = (int32_t)mi.rcWork.top;
+    dst->work_right = (int32_t)mi.rcWork.right;
+    dst->work_bottom = (int32_t)mi.rcWork.bottom;
+    dst->dpi = (uint32_t)dm_get_monitor_dpi(hmon);
+    dst->display_id = (uint32_t)(ctx->count + 1u);
+    dst->is_primary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0 ? 1u : 0u;
+  }
+  ctx->count += 1u;
+  return TRUE;
+}
+
 static uint8_t dm_compute_tray_anchor(
     HWND hwnd,
     uint16_t os_uid,
@@ -1091,19 +1127,40 @@ static uint8_t dm_compute_tray_anchor(
     /* Non-click `get_tray_anchor_rect`: never fabricate a rect from the current cursor. */
     return 0u;
   }
-  POINT center;
-  center.x = (rc.left + rc.right) / 2;
-  center.y = (rc.top + rc.bottom) / 2;
-  HMONITOR mon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = dm_get_monitor_dpi(mon);
-  float scale = dpi > 0u ? ((float)dpi / 96.0f) : 1.0f;
-  uint64_t mon_bits = (uint64_t)(uintptr_t)mon;
-  out->x = (float)rc.left / scale;
-  out->y = (float)rc.top / scale;
-  out->width = (float)(rc.right - rc.left) / scale;
-  out->height = (float)(rc.bottom - rc.top) / scale;
-  out->scale_factor = scale;
-  out->display_id = (uint32_t)((mon_bits ^ (mon_bits >> 32)) & 0xFFFFFFFFu);
+  {
+    NveWinRawMonitor raw[NVE_WIN_LAYOUT_MAX_MONITORS];
+    NveWinLogicalMonitor logical[NVE_WIN_LAYOUT_MAX_MONITORS];
+    DmRawMonitorEnumCtx ctx;
+    size_t n;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.out = raw;
+    ctx.cap = NVE_WIN_LAYOUT_MAX_MONITORS;
+    (void)EnumDisplayMonitors(NULL, NULL, dm_enum_raw_monitor_proc, (LPARAM)&ctx);
+    n = ctx.count < ctx.cap ? ctx.count : ctx.cap;
+    if (n > 0u) {
+      nve_win_layout_monitors(raw, n, logical);
+      nve_win_phys_rect_to_logical(
+          logical, n,
+          (int32_t)rc.left, (int32_t)rc.top, (int32_t)rc.right, (int32_t)rc.bottom,
+          &out->x, &out->y, &out->width, &out->height, &out->scale_factor, &out->display_id);
+    } else {
+      POINT center;
+      HMONITOR mon;
+      UINT dpi;
+      float scale;
+      center.x = (rc.left + rc.right) / 2;
+      center.y = (rc.top + rc.bottom) / 2;
+      mon = MonitorFromPoint(center, MONITOR_DEFAULTTONEAREST);
+      dpi = dm_get_monitor_dpi(mon);
+      scale = dpi > 0u ? ((float)dpi / 96.0f) : 1.0f;
+      out->x = (float)rc.left / scale;
+      out->y = (float)rc.top / scale;
+      out->width = (float)(rc.right - rc.left) / scale;
+      out->height = (float)(rc.bottom - rc.top) / scale;
+      out->scale_factor = scale;
+      out->display_id = 1u;
+    }
+  }
   out->bar_edge = dm_taskbar_edge();
   out->is_exact = is_exact;
   return 1u;

@@ -31,6 +31,7 @@ class QtAppSceneHost final : public AppSceneHostBase {
 
  protected:
   int32_t apply_os_presence(nve::hybrid::AppPresence presence) noexcept override;
+  void dispatch_ui_sync(std::function<void()> fn) override;
 
  private:
   std::shared_ptr<nve::os_modules::UiDispatchGate> gate_;
