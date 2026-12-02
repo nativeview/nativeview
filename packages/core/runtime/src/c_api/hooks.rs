@@ -237,7 +237,7 @@ pub(super) unsafe extern "C" fn rt_resource_payload(
     with_runtime("nve_runtime::resource_payload", handle, |rt| {
         let out = required(out_payload, "null out_payload")?;
         rt.check_not_poisoned()?;
-        let _reader = rt.lock.scene_bound_read_guard().ok_or(RuntimeError::InvalidArg(
+        let _reader = rt.core.lock.scene_bound_read_guard().ok_or(RuntimeError::InvalidArg(
             "resource_payload requires an active scene_acquire",
         ))?;
         // SAFETY: `_reader` (and the host's own `scene_acquire`, which the returned borrow is

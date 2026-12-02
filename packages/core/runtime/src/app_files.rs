@@ -131,8 +131,8 @@ impl SurfaceRuntime {
         )
         .map_err(frame0_miss_error)?;
         self.with_write(|inner| inner.boot_validated_frame0(payload, footer.node_count as usize))?;
-        self.intrinsic_size.notify();
-        self.wake.trigger();
+        self.core.intrinsic_size.notify();
+        self.core.wake.trigger();
         Ok(())
     }
 
@@ -207,9 +207,9 @@ impl SurfaceRuntime {
         // `SceneBusy` before staging, `dlopen` and `create`: a held scene would refuse the
         // attach only after the module's initializers and app constructor already ran.
         self.with_write(|_| Ok(()))?;
-        let label = format!("surface{}", self.surface_id);
+        let label = format!("surface{}", self.core.surface_id);
         let module = StagedDylib::load(path, MODULE_STAGING_DIR, &label).map_err(|e| loader_error(e, path))?;
-        let mut app = CAbiAppAdapter::from_staged_dylib(module, self.surface_id)?;
+        let mut app = CAbiAppAdapter::from_staged_dylib(module, self.core.surface_id)?;
         if carry_state
             && let Some(state) = self.app_state_copy()?
             && !state.is_empty()
@@ -401,8 +401,8 @@ impl SurfaceRuntime {
             }
             return Err(err);
         }
-        self.intrinsic_size.notify();
-        self.wake.trigger();
+        self.core.intrinsic_size.notify();
+        self.core.wake.trigger();
         Ok(())
     }
 }

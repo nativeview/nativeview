@@ -17,11 +17,11 @@ pub mod generated {
     include!(concat!(env!("OUT_DIR"), "/app_scene_hybrid.generated.rs"));
 }
 
-pub mod memory;
+mod convert;
+mod memory;
 pub mod policy;
 pub mod validate;
 
-use std::mem::{offset_of, size_of};
 use std::sync::Arc;
 
 pub use generated::{
@@ -79,31 +79,6 @@ pub const EVENT_PRESENCE_CHANGED: u32 = generated::NVE_MOD_APP_SCENE_EVENT_PRESE
 const _: () = {
     assert!(NVE_MOD_APP_SCENE_SERVICE_ID.raw() == 0x001A);
     assert!(SLOT_APP_SCENE.raw() == 9);
-
-    assert!(size_of::<AppSceneCapabilities>() == 12);
-    assert!(offset_of!(AppSceneCapabilities, supports_multi_surface) == 0);
-    assert!(offset_of!(AppSceneCapabilities, supports_app_badge) == 8);
-    assert!(offset_of!(AppSceneCapabilities, reserved2) == 11);
-
-    assert!(size_of::<ScreenRect>() == 16);
-    assert!(offset_of!(ScreenRect, x) == 0);
-    assert!(offset_of!(ScreenRect, y) == 4);
-    assert!(offset_of!(ScreenRect, width) == 8);
-    assert!(offset_of!(ScreenRect, height) == 12);
-
-    assert!(size_of::<Size2f>() == 8);
-    assert!(offset_of!(Size2f, width) == 0);
-    assert!(offset_of!(Size2f, height) == 4);
-
-    assert!(size_of::<DisplayInfo>() == 44);
-    assert!(offset_of!(DisplayInfo, display_id) == 0);
-    assert!(offset_of!(DisplayInfo, work_x) == 20);
-    assert!(offset_of!(DisplayInfo, scale_factor) == 36);
-    assert!(offset_of!(DisplayInfo, is_primary) == 40);
-
-    assert!(size_of::<SurfaceBoundsUpdate>() == 24);
-    assert!(offset_of!(SurfaceBoundsUpdate, surface_id) == 0);
-    assert!(offset_of!(SurfaceBoundsUpdate, scale_factor) == 20);
 };
 
 /// Typed discriminant for `NVE_MOD_APP_SCENE_SERVICE_ID` push events.

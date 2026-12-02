@@ -7,6 +7,7 @@ mod paragraph;
 mod scene_facts;
 mod scene_view;
 mod vtable;
+mod wm;
 
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
@@ -34,9 +35,18 @@ pub use paragraph::{
     TextRunFlags,
 };
 pub use vtable::{NveRuntimeApi, NveRuntimeGetInterfaceFn};
+pub use wm::{
+    NveWmEvent, NveWmOpenDesc, NveWmRect, NveWmStatus, NveWmToggleDebounce,
+    NVE_WM_ANCHOR_NONE, NVE_WM_ANCHOR_SCREEN_RECT, NVE_WM_ANCHOR_STATUS_ITEM,
+    NVE_WM_ANCHOR_SURFACE_RECT, NVE_WM_EVENT_CLOSED, NVE_WM_EVENT_CLOSE_REQUESTED,
+    NVE_WM_EVENT_FOCUSED, NVE_WM_EVENT_MOVED, NVE_WM_EVENT_OPENED, NVE_WM_EVENT_RESIZED,
+    NVE_WM_EVENT_SCENE_STATE_CHANGED, NVE_WM_EVENT_STATE_CHANGED, NVE_WM_PRES_ANCHORED_FLYOUT,
+    NVE_WM_PRES_FLOATING_PANEL, NVE_WM_PRES_HEADLESS, NVE_WM_PRES_PIP, NVE_WM_PRES_PRIMARY,
+    NVE_WM_PRES_SECONDARY, NVE_WM_PRES_SHEET,
+};
 
 nve_abi_macros::abi_consts! {
-    const RUNTIME_CONSTS;
+    const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
     pub const NVE_RUNTIME_ABI_VERSION: u32 = 13;
@@ -462,12 +472,20 @@ const _: () = {
     assert!(align_of::<NveRuntimeMetrics>() == align_of::<u64>());
 };
 
+concat_abi_slices!(RUNTIME_CONSTS: [crate::schema::AbiConstDescriptor] = [
+    RUNTIME_BASE_CONSTS,
+    wm::WM_CONSTS,
+]);
+
 concat_abi_slices!(RUNTIME_CALLBACKS: [AbiCallbackDescriptor] = [
     RUNTIME_HOOK_CALLBACKS,
     vtable::RUNTIME_ENTRY_CALLBACKS,
 ]);
 
-const RUNTIME_ENUMS: &[AbiEnumDescriptor] = &[<NveRuntimeStatus as NveEnumSchema>::SCHEMA];
+const RUNTIME_ENUMS: &[AbiEnumDescriptor] = &[
+    <NveRuntimeStatus as NveEnumSchema>::SCHEMA,
+    <NveWmStatus as NveEnumSchema>::SCHEMA,
+];
 
 const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NveLayoutRect as NveStructSchema>::SCHEMA),
@@ -483,6 +501,10 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NveRuntimeConfig as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveRuntimeMetrics as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveSceneView as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveWmRect as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveWmOpenDesc as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveWmEvent as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveWmToggleDebounce as NveStructSchema>::SCHEMA),
 ];
 
 const RUNTIME_VTABLES: &[AbiVtableDescriptor] = &[<NveRuntimeApi as NveVtableSchema>::SCHEMA];

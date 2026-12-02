@@ -185,21 +185,28 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NveRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 42);
+    assert_eq!(rt.consts.len(), 62);
     let alias_names: Vec<_> = rt.aliases.iter().map(|a| a.name).collect();
-    assert_eq!(alias_names, ["NveRuntimeHandle", "NveOverlayFlags", "NveOverlayLayer"]);
+    assert_eq!(
+        alias_names,
+        ["NveRuntimeHandle", "NveModuleHandle", "NveOverlayFlags", "NveOverlayLayer"]
+    );
     assert_eq!(rt.callbacks.len(), 5);
-    assert_eq!(rt.enums.len(), 1);
-    assert_eq!(rt.records.len(), 13);
+    assert_eq!(rt.enums.len(), 2);
+    assert_eq!(rt.records.len(), 17);
     assert!(rt.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NveOverlayItem" && s.size == 32
+    )));
+    assert!(rt.records.iter().any(|r| matches!(
+        r,
+        AbiRecordDescriptor::Struct(s) if s.name == "NveWmOpenDesc" && s.size == 76
     )));
     assert_eq!(rt.vtables.len(), 1);
     assert_eq!(rt.vtables[0].name, "NveRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 44);
+    assert_eq!(rt.vtables[0].methods.len(), 49);
 
     assert_eq!(
         <NodeId as NveSchema>::ITEM,

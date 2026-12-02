@@ -1,24 +1,21 @@
 //! Core [`SurfaceRuntime`] facade: owner-thread affinity, panic/unwind invalidation,
 //! reader/writer [`SceneLock`] guards, and safe Rust / shared FFI operations.
 
-use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use nve_abi::{Key64, NveRuntimeMetrics, NveSceneView, SurfaceId, ValidatedEvents};
-use nve_tables::tables::{Overflow, Scroll, Visual};
 use nve_engine::Viewport;
 use nve_layout::DynLayoutEngine;
 use nve_store::{ChangeSet, NodeId, ResourceId};
+use nve_tables::tables::{Overflow, Scroll, Visual};
 
 use crate::app::{FrameTickHook, RuntimeApp};
 use crate::builder::{RuntimeBuilder, RuntimeError};
 use crate::direct::unbind_and_drop_app_with_direct;
-use crate::hooks::IntrinsicSizeNotifier;
-use crate::host_router::RuntimeHostRouter;
-use crate::lock::SceneLock;
 use crate::pair::{PairSession, WIRE_PAIRING_SUPPORTED};
 use crate::state::RuntimeInner;
+use crate::surface_core::SurfaceRuntimeCore;
 use crate::wake::{WakeBridge, WakeCallback};
 
 /// RAII read guard returned by [`SurfaceRuntime::acquire_scene`].
@@ -59,7 +56,7 @@ impl<'a> SceneReadGuard<'a> {
 
 impl Drop for SceneReadGuard<'_> {
     fn drop(&mut self) {
-        let _ = self.runtime.lock.release_read();
+        let _ = self.runtime.core.lock.release_read();
     }
 }
 
@@ -77,36 +74,18 @@ impl Drop for SceneReadGuard<'_> {
 ///   `layout_engine_name`, `pair_is_connected`, `set_wake_callback`, `clear_wake_callback`, and
 ///   [`WakeBridge::trigger`].
 pub struct SurfaceRuntime {
-    pub(crate) surface_id: SurfaceId,
-    pub(crate) lock: SceneLock,
-    pub(crate) wake: Arc<WakeBridge>,
-    pub(crate) intrinsic_size: IntrinsicSizeNotifier,
-    pub(crate) host_router: RuntimeHostRouter,
-    pub(crate) pair_connected: Arc<AtomicBool>,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) owner_thread: std::thread::ThreadId,
-    pub(crate) poisoned: AtomicBool,
-    pub(crate) inner: UnsafeCell<RuntimeInner>,
+    pub(crate) core: Arc<SurfaceRuntimeCore>,
 }
 
 impl Drop for SurfaceRuntime {
     fn drop(&mut self) {
-        // Synchronously drain and clear all host callbacks BEFORE destroying any app or pairing
-        // worker so background threads can never invoke freed host contexts.
-        self.wake.clear_sink();
-        self.intrinsic_size.clear();
-        self.host_router.shutdown();
-        self.pair_connected.store(false, Ordering::Release);
-        let inner = self.inner.get_mut();
-        // Unregister from any `RuntimeModule` BEFORE tearing down the app so no concurrent/subsequent
-        // module reload can ever observe a dying `SurfaceRuntime`.
-        drop(inner.module_attachment.take());
-        unbind_and_drop_app_with_direct(
-            inner.app.take(),
-            inner.host_binding.take(),
-            inner.direct_binding.take(),
-            &self.host_router,
-        );
+        // Mark closing and clear host callbacks immediately even if a concurrent
+        // `RuntimeModule::reload` transiently holds an upgraded `Arc<SurfaceRuntimeCore>`.
+        self.core.destroyed.store(true, Ordering::Release);
+        self.core.wake.clear_sink();
+        self.core.intrinsic_size.clear();
+        self.core.host_router.shutdown();
+        self.core.pair_connected.store(false, Ordering::Release);
     }
 }
 
@@ -120,21 +99,12 @@ impl SurfaceRuntime {
 
     #[inline]
     pub(crate) fn check_owner_thread(&self) -> Result<(), RuntimeError> {
-        #[cfg(not(target_arch = "wasm32"))]
-        if std::thread::current().id() != self.owner_thread {
-            return Err(RuntimeError::InvalidArg(
-                "mutating runtime operation called from non-owner thread",
-            ));
-        }
-        Ok(())
+        self.core.check_owner_thread()
     }
 
     #[inline]
     pub(crate) fn check_not_poisoned(&self) -> Result<(), RuntimeError> {
-        if self.poisoned.load(Ordering::Acquire) {
-            return Err(RuntimeError::Poisoned);
-        }
-        Ok(())
+        self.core.check_not_poisoned()
     }
 
     /// Acquires the exclusive write lock, verifies owner-thread affinity and poison state, defers
@@ -144,61 +114,20 @@ impl SurfaceRuntime {
         &self,
         f: impl FnOnce(&mut RuntimeInner) -> Result<T, RuntimeError>,
     ) -> Result<T, RuntimeError> {
-        self.check_not_poisoned()?;
-        self.check_owner_thread()?;
-        let wake_defer;
-        let res = {
-            let _guard = self.lock.write_guard().ok_or(RuntimeError::SceneBusy)?;
-            wake_defer = self.wake.defer_guard();
-            // SAFETY: `_guard` grants exclusive access across all threads/FFI callers and releases on unwind.
-            let inner = unsafe { &mut *self.inner.get() };
-
-            struct WriteTxnGuard<'a> {
-                inner: &'a mut RuntimeInner,
-                poisoned: &'a AtomicBool,
-                completed: bool,
-            }
-            impl Drop for WriteTxnGuard<'_> {
-                fn drop(&mut self) {
-                    if !self.completed {
-                        self.inner.state.invalidate_published_view();
-                        self.poisoned.store(true, Ordering::Release);
-                    }
-                }
-            }
-
-            let mut txn = WriteTxnGuard {
-                inner,
-                poisoned: &self.poisoned,
-                completed: false,
-            };
-            let res = f(txn.inner);
-            // Validate every borrowed slab AND every `NveTableView` column pointer/row_count against
-            // the active store unconditionally. Non-mutating errors (e.g. `scroll_by(non_scroll)` or
-            // `submit_nve2` while app attached) keep the live view intact; any pointer/row drift
-            // invalidates `published_view` and schedules republishing so `acquire_scene` never UAFs.
-            if !txn.inner.published_view_is_current() {
-                txn.inner.state.invalidate_published_view();
-                txn.inner.state.needs_publish = true;
-            }
-            txn.completed = true;
-            res
-        };
-        drop(wake_defer);
-        res
+        self.core.with_write(f)
     }
 
     #[inline]
     pub fn wake_bridge(&self) -> &Arc<WakeBridge> {
-        &self.wake
+        &self.core.wake
     }
 
     pub fn set_wake_callback(&self, cb: WakeCallback) {
-        self.wake.set_sink(cb);
+        self.core.wake.set_sink(cb);
     }
 
     pub fn clear_wake_callback(&self) {
-        self.wake.clear_sink();
+        self.core.wake.clear_sink();
     }
 
     pub fn attach_app(&mut self, app: Box<dyn RuntimeApp>) -> Result<(), RuntimeError> {
@@ -207,11 +136,6 @@ impl SurfaceRuntime {
 
     /// Connects this surface as a thin client to a live `nve pair` / `nve-wire` server,
     /// replacing any local app or previous pairing.
-    ///
-    /// A local app is swapped for the pairing in one write (replica reset, app dropped, session
-    /// installed); a failed connect leaves it running. Fails with [`RuntimeError::InvalidArg`]
-    /// when the URI/token/cert pin is invalid, or [`RuntimeError::Unsupported`] when built
-    /// without `feature = "wire"` / on wasm32.
     pub fn pair_connect(&mut self, uri: &str, token: &str) -> Result<(), RuntimeError> {
         self.pair_connect_shared(uri, token)
     }
@@ -241,13 +165,13 @@ impl SurfaceRuntime {
             let Some(parsed) = validated.take() else {
                 return Err(RuntimeError::InvalidArg("invalid pairing URI"));
             };
-            self.pair_connected.store(false, Ordering::Release);
-            let _ = self.wake.take_pending();
+            self.core.pair_connected.store(false, Ordering::Release);
+            let _ = self.core.wake.take_pending();
             let session = PairSession::spawn_parsed(
                 parsed,
-                self.surface_id,
-                Arc::clone(&self.wake),
-                Arc::clone(&self.pair_connected),
+                self.core.surface_id,
+                Arc::clone(&self.core.wake),
+                Arc::clone(&self.core.pair_connected),
             )?;
             let old_app = inner.app.take();
             let old_binding = inner.host_binding.take();
@@ -261,38 +185,37 @@ impl SurfaceRuntime {
             inner.pair = Some(session);
             Ok((was_non_empty, None, old_app, old_binding, old_direct))
         })?;
-        unbind_and_drop_app_with_direct(old_app, old_binding, old_direct, &self.host_router);
+        unbind_and_drop_app_with_direct(
+            old_app,
+            old_binding,
+            old_direct,
+            &self.core.host_router,
+        );
         if let Some(mut old) = old_pair {
-            // Join the old worker completely OUTSIDE the write lock before reusing `pair_connected`
-            // and clearing the wake latch so it can never clobber the replacement session.
             old.shutdown();
-            self.pair_connected.store(false, Ordering::Release);
-            let _ = self.wake.take_pending();
+            self.core.pair_connected.store(false, Ordering::Release);
+            let _ = self.core.wake.take_pending();
             let Some(parsed) = validated.take() else {
                 return Err(RuntimeError::InvalidArg("invalid pairing URI"));
             };
-            // The owner thread is the only mutator, so no app can have been attached meanwhile.
             self.with_write(|inner| {
                 let session = PairSession::spawn_parsed(
                     parsed,
-                    self.surface_id,
-                    Arc::clone(&self.wake),
-                    Arc::clone(&self.pair_connected),
+                    self.core.surface_id,
+                    Arc::clone(&self.core.wake),
+                    Arc::clone(&self.core.pair_connected),
                 )?;
                 inner.pair = Some(session);
                 Ok(())
             })?;
         }
         if was_non_empty {
-            self.intrinsic_size.notify();
+            self.core.intrinsic_size.notify();
         }
         Ok(())
     }
 
     /// Disconnects any active embedded `nve-wire` pairing session and invalidates its scene view.
-    ///
-    /// Idempotent when already disconnected; returns [`RuntimeError::Unsupported`] when built
-    /// without `feature = "wire"` or on `wasm32`.
     pub fn pair_disconnect(&mut self) -> Result<(), RuntimeError> {
         self.pair_disconnect_shared()
     }
@@ -322,13 +245,11 @@ impl SurfaceRuntime {
         })?;
         if let Some(mut pair) = old_pair {
             pair.shutdown();
-            self.pair_connected.store(false, Ordering::Release);
-            // Clear any stale pending wake left by the stopped session so a future `pair_connect`
-            // does not have its initial frame wake suppressed by the coalesced wake latch.
-            let _ = self.wake.take_pending();
+            self.core.pair_connected.store(false, Ordering::Release);
+            let _ = self.core.wake.take_pending();
         }
         if was_non_empty {
-            self.intrinsic_size.notify();
+            self.core.intrinsic_size.notify();
         }
         Ok(())
     }
@@ -336,10 +257,10 @@ impl SurfaceRuntime {
     /// Returns whether an embedded pairing session is currently connected (cross-thread safe).
     #[inline]
     pub fn pair_is_connected(&self) -> bool {
-        if self.poisoned.load(Ordering::Acquire) {
+        if self.core.poisoned.load(Ordering::Acquire) || self.core.is_destroyed() {
             return false;
         }
-        self.pair_connected.load(Ordering::Acquire)
+        self.core.pair_connected.load(Ordering::Acquire)
     }
 
     pub fn detach_app(&mut self) -> Result<(), RuntimeError> {
@@ -363,9 +284,14 @@ impl SurfaceRuntime {
                 Ok((was_non_empty, old_app, old_binding, old_direct, old_attachment))
             })?;
         drop(old_attachment);
-        unbind_and_drop_app_with_direct(old_app, old_binding, old_direct, &self.host_router);
+        unbind_and_drop_app_with_direct(
+            old_app,
+            old_binding,
+            old_direct,
+            &self.core.host_router,
+        );
         if was_non_empty {
-            self.intrinsic_size.notify();
+            self.core.intrinsic_size.notify();
         }
         Ok(())
     }
@@ -376,7 +302,7 @@ impl SurfaceRuntime {
             Ok(active)
         })?;
         if active {
-            self.wake.trigger();
+            self.core.wake.trigger();
         }
         Ok(())
     }
@@ -429,16 +355,16 @@ impl SurfaceRuntime {
             state.publish_scene(store, resources, &full, laid_out);
             Ok(())
         })?;
-        self.intrinsic_size.notify();
+        self.core.intrinsic_size.notify();
         Ok(())
     }
 
     pub fn layout_engine_name(&self) -> Result<&'static str, RuntimeError> {
         self.check_not_poisoned()?;
-        let _guard = self.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
+        let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: Reader lock held for `_guard`'s lifetime; reads cached `&'static str` only
         // without touching `!Sync` `StoreLayoutEngine`.
-        Ok(unsafe { &*self.inner.get() }.state.layout_engine_name)
+        Ok(unsafe { &*self.core.inner.get() }.state.layout_engine_name)
     }
 
     pub fn submit_nve2(&mut self, bytes: &[u8]) -> Result<(), RuntimeError> {
@@ -448,7 +374,7 @@ impl SurfaceRuntime {
     pub(crate) fn submit_nve2_shared(&self, bytes: &[u8]) -> Result<(), RuntimeError> {
         let layout_invalidated = self.with_write(|inner| inner.submit_nve2(bytes))?;
         if layout_invalidated {
-            self.intrinsic_size.notify();
+            self.core.intrinsic_size.notify();
         }
         Ok(())
     }
@@ -469,7 +395,7 @@ impl SurfaceRuntime {
             Ok(changed)
         })?;
         if changed {
-            self.wake.trigger();
+            self.core.wake.trigger();
         }
         Ok(changed)
     }
@@ -478,14 +404,14 @@ impl SurfaceRuntime {
         let dt = nve_engine::ext::frame::clamp_dt_s(dt_s);
         let (changed, follow_up, layout_invalidated) = self.with_write(|inner| {
             // Clear pending wake ONLY after acquiring the write lock so `SceneBusy` never drops wakes.
-            let _ = self.wake.take_pending();
-            inner.tick(dt, &self.host_router)
+            let _ = self.core.wake.take_pending();
+            inner.tick(dt, &self.core.host_router)
         })?;
         if layout_invalidated {
-            self.intrinsic_size.notify();
+            self.core.intrinsic_size.notify();
         }
         if follow_up {
-            self.wake.trigger();
+            self.core.wake.trigger();
         }
         Ok(changed)
     }
@@ -504,7 +430,6 @@ impl SurfaceRuntime {
             }
             if let Some(pair) = inner.pair.as_ref() {
                 let _ = pair.send_events(events);
-                // Local scene has not changed yet; the remote server will push a frame update.
                 return Ok(false);
             }
             Ok(false)
@@ -514,10 +439,10 @@ impl SurfaceRuntime {
     pub fn hit_test(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
-        let _guard = self.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
+        let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: Owner-thread affinity protects `!Send`/`!Sync` `RuntimeApp::direct_store` and
         // `StoreLayoutEngine`, and `_guard` serializes `stacking_cache` against concurrent writers.
-        let inner = unsafe { &*self.inner.get() };
+        let inner = unsafe { &*self.core.inner.get() };
         Ok(inner
             .state
             .scene
@@ -529,9 +454,9 @@ impl SurfaceRuntime {
     pub fn hit_test_painted(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
-        let _guard = self.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
+        let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: as `hit_test`: owner-thread affinity and `_guard` serialize `stacking_cache`.
-        let inner = unsafe { &*self.inner.get() };
+        let inner = unsafe { &*self.core.inner.get() };
         Ok(inner
             .state
             .scene
@@ -542,10 +467,10 @@ impl SurfaceRuntime {
     pub fn hit_test_interaction(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
-        let _guard = self.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
+        let _guard = self.core.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: Owner-thread affinity protects `!Send`/`!Sync` `RuntimeApp` & layout engine;
         // `_guard` serializes `stacking_cache` and releases on unwind.
-        let inner = unsafe { &*self.inner.get() };
+        let inner = unsafe { &*self.core.inner.get() };
         Ok(inner
             .state
             .scene
@@ -574,7 +499,9 @@ impl SurfaceRuntime {
         self.with_write(|inner| {
             let (store, _, state) = inner.split_store_and_state();
             let Some(scene) = state.scene.as_mut() else {
-                return Err(RuntimeError::NotFound("headless surface has no scroll containers"));
+                return Err(RuntimeError::NotFound(
+                    "headless surface has no scroll containers",
+                ));
             };
             let id = node_id;
             if !store.is_live(id) {
@@ -592,14 +519,12 @@ impl SurfaceRuntime {
                 ));
             }
             let (x, y, changed) = scene.apply_scroll_delta(store, id, dx, dy);
-            // The published `scroll_offsets` and anchored `overlays` refresh once, on the next
-            // tick's `commit_frame` (the scene records that offsets moved).
             state.needs_publish |= changed;
             Ok((x, y, changed))
         })
         .map(|(x, y, changed)| {
             if changed {
-                self.wake.trigger();
+                self.core.wake.trigger();
             }
             (x, y)
         })
@@ -608,12 +533,16 @@ impl SurfaceRuntime {
     /// Acquires a zero-copy [`NveSceneView`] guarded by the surface's reader lock.
     pub fn acquire_scene(&self) -> Result<SceneReadGuard<'_>, RuntimeError> {
         self.check_not_poisoned()?;
-        if !self.lock.try_acquire_read() {
+        if !self.core.lock.try_acquire_read() {
             return Err(RuntimeError::SceneBusy);
         }
         // SAFETY: Reader lock held until `SceneReadGuard` drops.
-        let view = unsafe { &*self.inner.get() }.state.published_view;
-        Ok(SceneReadGuard { runtime: self, view, facts: std::cell::OnceCell::new() })
+        let view = unsafe { &*self.core.inner.get() }.state.published_view;
+        Ok(SceneReadGuard {
+            runtime: self,
+            view,
+            facts: std::cell::OnceCell::new(),
+        })
     }
 
     /// Kind and canonical payload of `id` in the store `published_view` borrows.
@@ -623,16 +552,16 @@ impl SurfaceRuntime {
     pub(crate) unsafe fn published_resource(&self, id: ResourceId) -> Option<(Key64, &[u8])> {
         // SAFETY: The caller's reader lock excludes writers, so `inner` and the published
         // `ResourceStore` (set and cleared only under the write lock) are immutable.
-        let resources = unsafe { &*self.inner.get() }.published_resources()?;
+        let resources = unsafe { &*self.core.inner.get() }.published_resources()?;
         Some((resources.kind(id)?, resources.payload_bytes(id)?))
     }
 
     pub fn metrics(&self) -> Result<NveRuntimeMetrics, RuntimeError> {
         self.check_not_poisoned()?;
-        let _guard = self.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
-        // SAFETY: `read_guard()` prevents concurrent writes to `inner` (so `inner.pair` and
-        // `last_rx`/`last_tx` stay immutable) while `overlay_live_metrics` reads `&self` atomics.
-        let inner = unsafe { &*self.inner.get() };
+        let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
+        // SAFETY: `read_guard()` prevents concurrent writes to `inner` while `overlay_live_metrics`
+        // reads `&self` atomics.
+        let inner = unsafe { &*self.core.inner.get() };
         let mut m = inner.state.metrics;
         if let Some(pair) = inner.pair.as_ref() {
             pair.overlay_live_metrics(&mut m);

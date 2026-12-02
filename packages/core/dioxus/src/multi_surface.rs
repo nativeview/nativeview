@@ -8,8 +8,8 @@ use std::marker::PhantomData;
 use dioxus_core::{Element, ScopeId};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::{
-    FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveIntrinsicSize, NvePropsRef,
-    NveSizeConstraints, SurfaceId, ValidatedEvents,
+    FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveHostCallbacks,
+    NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nve_engine::{HotPatchMsg, NveApp};
 
@@ -268,6 +268,10 @@ impl<A: DioxusMultiSurfaceApp> NveApp for DioxusMultiSurfaceNveApp<A> {
         if !state.is_empty() {
             let _ = self.surface.hydrate_signals(state);
         }
+    }
+
+    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+        self.surface.bind_host(callbacks);
     }
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {

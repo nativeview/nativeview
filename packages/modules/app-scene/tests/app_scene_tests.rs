@@ -167,6 +167,108 @@ fn ingress_validation_rejects_malformed_requests() {
         preferred_edge: FlyoutEdge::Auto,
     };
     assert!(validate_flyout_reanchor_spec(&bad_reanchor).is_err());
+
+    // Unknown window flags bits must be rejected.
+    let mut bad_flags = SurfaceOpenSpec::primary("main", "App", 800.0, 600.0);
+    bad_flags.flags = 1u32 << 31;
+    assert!(validate_surface_open_spec(&bad_flags).is_err());
+
+    // Sub-epsilon initial_bounds must be rejected (matches `WindowRect::validate(false)`).
+    let bad_tiny = SurfaceOpenSpec::primary("main", "App", f32::EPSILON * 0.5, 400.0);
+    assert!(validate_surface_open_spec(&bad_tiny).is_err());
+
+    // `SurfaceRect` reanchor requires a non-zero `anchor_id` (target surface_id).
+    let bad_surface_reanchor = FlyoutReanchorSpec {
+        surface_id: 2,
+        anchor_kind: FlyoutAnchorKind::SurfaceRect,
+        anchor_id: 0,
+        anchor_rect: Some(ScreenRect::new(10.0, 10.0, 40.0, 20.0)),
+        preferred_edge: FlyoutEdge::Bottom,
+    };
+    assert!(validate_flyout_reanchor_spec(&bad_surface_reanchor).is_err());
+}
+
+#[test]
+fn memory_app_scene_reanchor_close_request_clamped_bounds_and_debounce_points() {
+    let backend = MemoryAppScene::new();
+
+    // Non-hibernating window: `close_surface(sid, false)` routes through `request_close`, not force-close!
+    let mut settings = SurfaceOpenSpec::secondary_singleton("settings", "Settings", 400.0, 300.0);
+    settings.min_size = Some(Size2f::new(300.0, 200.0));
+    settings.max_size = Some(Size2f::new(800.0, 600.0));
+    let sid = backend.open_surface(settings).expect("open settings");
+    let _ = backend.take_events();
+
+    // `set_surface_bounds` clamps against `min_size` and emits clamped bounds.
+    backend
+        .set_surface_bounds(sid, ScreenRect::new(50.0, 60.0, 100.0, 80.0))
+        .expect("set bounds");
+    let bounds_events = backend.take_events();
+    assert!(bounds_events.iter().any(|ev| matches!(
+        ev,
+        AppSceneEvent::SurfaceBoundsChanged { update }
+            if update.surface_id == sid.raw() && update.width == 300.0 && update.height == 200.0
+    )));
+
+    backend.close_surface(sid, false).expect("request close");
+    assert_eq!(backend.open_surface_count(), 1, "soft close must await respond_close_request");
+    assert!(backend.take_events().iter().any(|ev| matches!(
+        ev,
+        AppSceneEvent::SurfaceLifecycle { surface_id, kind: SurfaceLifecycleKind::CloseRequested }
+            if *surface_id == sid
+    )));
+    backend
+        .respond_close_request(sid, true)
+        .expect("confirm close");
+    assert_eq!(backend.open_surface_count(), 0);
+
+    // Real `reanchor_flyout` updates stored bounds & emits `SurfaceBoundsChanged`.
+    let flyout_spec = SurfaceOpenSpec::status_flyout(
+        "pop",
+        1,
+        Some(ScreenRect::new(1380.0, 0.0, 28.0, 25.0)),
+        Size2f::new(300.0, 200.0),
+    );
+    let fid = backend.open_surface(flyout_spec.clone()).expect("open flyout");
+    let _ = backend.take_events();
+
+    backend
+        .reanchor_flyout(FlyoutReanchorSpec {
+            surface_id: fid.raw(),
+            anchor_kind: FlyoutAnchorKind::ScreenRect,
+            anchor_id: 0,
+            anchor_rect: Some(ScreenRect::new(200.0, 100.0, 40.0, 20.0)),
+            preferred_edge: FlyoutEdge::Bottom,
+        })
+        .expect("reanchor flyout");
+    let new_bounds = backend.surface_bounds(fid).expect("flyout bounds");
+    assert!((new_bounds.y - 126.0).abs() < 1e-2, "expected y=126, got {new_bounds:?}");
+    assert!(backend.take_events().iter().any(|ev| matches!(
+        ev,
+        AppSceneEvent::SurfaceBoundsChanged { update } if update.surface_id == fid.raw()
+    )));
+
+    // Duplicate hibernate suppresses duplicate events.
+    backend.close_surface(fid, false).expect("hibernate 1");
+    let hib1 = backend.take_events();
+    assert_eq!(hib1.len(), 2);
+    backend.close_surface(fid, false).expect("hibernate 2");
+    assert!(backend.take_events().is_empty(), "duplicate hibernate must emit zero events");
+
+    // Multi-status-item debounce: dismissing item A at x=1380 must NOT suppress toggling item B at x=500!
+    backend.set_clock_ns(2_000_000_000);
+    backend.record_flyout_dismissal(Some(ScreenRect::new(1380.0, 0.0, 28.0, 25.0)));
+    backend.set_clock_ns(2_050_000_000);
+    let item_b = SurfaceOpenSpec::status_flyout(
+        "pop_b",
+        2,
+        Some(ScreenRect::new(500.0, 0.0, 28.0, 25.0)),
+        Size2f::new(260.0, 180.0),
+    );
+    assert!(
+        backend.toggle_surface(item_b).expect("toggle B").is_some(),
+        "different status item outside recorded anchor rect must open immediately"
+    );
 }
 
 #[test]

@@ -330,6 +330,14 @@ impl RuntimeInner {
     ) -> Result<(bool, bool, bool), RuntimeError> {
         let mut has_changes = false;
 
+        if self
+            .host_binding
+            .as_ref()
+            .is_some_and(crate::host_router::OwnerBindingHandle::take_frame_requested)
+        {
+            self.state.needs_render = true;
+        }
+
         let host_follow_up = if let Some(ref mut app) = self.app {
             let (dirtied, more) = host_router.drain_into_app(
                 self.state.active_host_owner_tag,

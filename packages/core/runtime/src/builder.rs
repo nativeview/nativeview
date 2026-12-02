@@ -246,16 +246,18 @@ impl RuntimeBuilder {
         let (facts, fact_count) = published_facts.publish(None, true, 0);
 
         SurfaceRuntime {
-            surface_id: self.surface_id,
-            lock: SceneLock::new(),
-            wake,
-            intrinsic_size: IntrinsicSizeNotifier::new(),
-            host_router,
-            pair_connected: Arc::new(AtomicBool::new(false)),
-            #[cfg(not(target_arch = "wasm32"))]
-            owner_thread: std::thread::current().id(),
-            poisoned: AtomicBool::new(false),
-            inner: UnsafeCell::new(RuntimeInner {
+            core: Arc::new(crate::surface_core::SurfaceRuntimeCore {
+                surface_id: self.surface_id,
+                lock: SceneLock::new(),
+                wake,
+                intrinsic_size: IntrinsicSizeNotifier::new(),
+                host_router,
+                pair_connected: Arc::new(AtomicBool::new(false)),
+                #[cfg(not(target_arch = "wasm32"))]
+                owner_thread: std::thread::current().id(),
+                poisoned: AtomicBool::new(false),
+                destroyed: AtomicBool::new(false),
+                inner: UnsafeCell::new(RuntimeInner {
                 app,
                 host_binding,
                 direct_binding,
@@ -304,6 +306,7 @@ impl RuntimeBuilder {
                     needs_render: true,
                     needs_publish: true,
                 },
+            }),
             }),
         }
     }

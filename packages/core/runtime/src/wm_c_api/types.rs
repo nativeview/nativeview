@@ -1,7 +1,15 @@
-//! POD C-ABI types, discriminants, layout locks, and conversion helpers for `nve_wm_*`.
+//! Conversion helpers bridging single-source `nve-abi` `NveWm*` POD types (`packages/core/abi/src/runtime/wm.rs`)
+//! and `nve-interop` domain types.
 
-use core::mem::{align_of, offset_of, size_of};
-
+pub use nve_abi::{
+    NveWmEvent, NveWmOpenDesc, NveWmRect, NveWmStatus, NveWmToggleDebounce, NVE_WM_ANCHOR_NONE,
+    NVE_WM_ANCHOR_SCREEN_RECT, NVE_WM_ANCHOR_STATUS_ITEM, NVE_WM_ANCHOR_SURFACE_RECT,
+    NVE_WM_EVENT_CLOSED, NVE_WM_EVENT_CLOSE_REQUESTED, NVE_WM_EVENT_FOCUSED, NVE_WM_EVENT_MOVED,
+    NVE_WM_EVENT_OPENED, NVE_WM_EVENT_RESIZED, NVE_WM_EVENT_SCENE_STATE_CHANGED,
+    NVE_WM_EVENT_STATE_CHANGED, NVE_WM_PRES_ANCHORED_FLYOUT, NVE_WM_PRES_FLOATING_PANEL,
+    NVE_WM_PRES_HEADLESS, NVE_WM_PRES_PIP, NVE_WM_PRES_PRIMARY, NVE_WM_PRES_SECONDARY,
+    NVE_WM_PRES_SHEET,
+};
 use nve_abi::SurfaceId;
 use nve_interop::{
     DismissPolicy, FlyoutAnchor, FlyoutChrome, FlyoutEdge, FlyoutSizing, SurfaceMaterial,
@@ -9,165 +17,33 @@ use nve_interop::{
     WindowRect, WindowState,
 };
 
-/// Status codes returned by `nve_wm_*` entry points.
-#[repr(i32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum NveWmStatus {
-    Ok = 0,
-    NotFound = 1,
-    AlreadyExists = 2,
-    ParentNotFound = 3,
-    InvalidArg = 4,
-    BlockedByModal = 5,
-    NotClosePending = 6,
-    AlreadyClosed = 7,
-    Panic = 8,
-}
-
-impl NveWmStatus {
-    #[inline]
-    pub(crate) const fn as_i32(self) -> i32 {
-        self as i32
-    }
-
-    pub(crate) fn from_error(err: &WindowError) -> Self {
-        match err {
-            WindowError::WindowNotFound(_) => Self::NotFound,
-            WindowError::SurfaceAlreadyHasWindow(_) => Self::AlreadyExists,
-            WindowError::ParentSurfaceNotWindow(_) => Self::ParentNotFound,
-            WindowError::InvalidDescriptor(_) => Self::InvalidArg,
-            WindowError::BlockedByModalChild { .. } => Self::BlockedByModal,
-            WindowError::NotClosePending(_) => Self::NotClosePending,
-            WindowError::WindowAlreadyClosed(_) => Self::AlreadyClosed,
-        }
+#[inline]
+pub(crate) fn status_from_error(err: &WindowError) -> NveWmStatus {
+    match err {
+        WindowError::WindowNotFound(_) => NveWmStatus::NotFound,
+        WindowError::SurfaceAlreadyHasWindow(_) => NveWmStatus::AlreadyExists,
+        WindowError::ParentSurfaceNotWindow(_) => NveWmStatus::ParentNotFound,
+        WindowError::InvalidDescriptor(_) => NveWmStatus::InvalidArg,
+        WindowError::BlockedByModalChild { .. } => NveWmStatus::BlockedByModal,
+        WindowError::NotClosePending(_) => NveWmStatus::NotClosePending,
+        WindowError::WindowAlreadyClosed(_) => NveWmStatus::AlreadyClosed,
     }
 }
 
-/// 16-byte POD logical rectangle matching `NveWmRect` in `window_manager_abi.h`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct NveWmRect {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
+#[inline]
+pub(crate) fn wm_rect_to_interop(r: NveWmRect) -> WindowRect {
+    WindowRect::new(r.x, r.y, r.width, r.height)
 }
 
-impl From<NveWmRect> for WindowRect {
-    #[inline]
-    fn from(r: NveWmRect) -> Self {
-        Self::new(r.x, r.y, r.width, r.height)
+#[inline]
+pub(crate) fn interop_rect_to_wm(r: WindowRect) -> NveWmRect {
+    NveWmRect {
+        x: r.x,
+        y: r.y,
+        width: r.width,
+        height: r.height,
     }
 }
-
-impl From<WindowRect> for NveWmRect {
-    #[inline]
-    fn from(r: WindowRect) -> Self {
-        Self {
-            x: r.x,
-            y: r.y,
-            width: r.width,
-            height: r.height,
-        }
-    }
-}
-
-/// `NveWmOpenDesc::presentation_kind` discriminants.
-pub const NVE_WM_PRES_HEADLESS: u8 = 1;
-pub const NVE_WM_PRES_PRIMARY: u8 = 2;
-pub const NVE_WM_PRES_SECONDARY: u8 = 3;
-pub const NVE_WM_PRES_FLOATING_PANEL: u8 = 4;
-pub const NVE_WM_PRES_PIP: u8 = 5;
-pub const NVE_WM_PRES_SHEET: u8 = 6;
-pub const NVE_WM_PRES_ANCHORED_FLYOUT: u8 = 7;
-
-/// `NveWmOpenDesc::anchor_kind` discriminants (match `app_scene.nve.rs::FlyoutAnchorKind`).
-pub const NVE_WM_ANCHOR_NONE: u8 = 0;
-pub const NVE_WM_ANCHOR_STATUS_ITEM: u8 = 1;
-pub const NVE_WM_ANCHOR_SURFACE_RECT: u8 = 2;
-pub const NVE_WM_ANCHOR_SCREEN_RECT: u8 = 3;
-
-/// `NveWmEvent::kind` discriminants.
-pub const NVE_WM_EVENT_OPENED: u8 = 1;
-pub const NVE_WM_EVENT_CLOSE_REQUESTED: u8 = 2;
-pub const NVE_WM_EVENT_CLOSED: u8 = 3;
-pub const NVE_WM_EVENT_FOCUSED: u8 = 4;
-pub const NVE_WM_EVENT_MOVED: u8 = 5;
-pub const NVE_WM_EVENT_RESIZED: u8 = 6;
-pub const NVE_WM_EVENT_STATE_CHANGED: u8 = 7;
-pub const NVE_WM_EVENT_SCENE_STATE_CHANGED: u8 = 8;
-
-/// 60-byte fixed-layout POD descriptor passed to [`super::nve_wm_open_window`].
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub struct NveWmOpenDesc {
-    pub presentation_kind: u8,
-    pub modal: u8,
-    pub always_on_top: u8,
-    pub follow_active_space: u8,
-    pub parent_surface_id: u32,
-    pub flags: u32,
-    pub state: u8,
-    pub anchor_kind: u8,
-    pub preferred_edge: u8,
-    pub chrome: u8,
-    pub sizing: u8,
-    pub dismiss: u8,
-    pub material: u8,
-    pub has_anchor_rect: u8,
-    pub anchor_id: u32,
-    pub bounds: NveWmRect,
-    pub anchor_rect: NveWmRect,
-    pub _reserved: u32,
-}
-
-/// 28-byte fixed-layout POD lifecycle event drained by [`super::nve_wm_drain_events`].
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct NveWmEvent {
-    pub kind: u8,
-    pub state: u8,
-    pub _reserved: [u8; 2],
-    pub surface_id: u32,
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-    pub scale_factor: f32,
-}
-
-/// 40-byte fixed-layout POD debounce state matching `NveWmToggleDebounce` in `window_manager_abi.h`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct NveWmToggleDebounce {
-    pub last_dismissed_ns: u64,
-    pub window_ns: u64,
-    pub anchor_rect: NveWmRect,
-    pub has_dismissal: u8,
-    pub has_anchor_rect: u8,
-    pub _reserved: [u8; 6],
-}
-
-const _: () = {
-    assert!(size_of::<NveWmRect>() == 16);
-    assert!(align_of::<NveWmRect>() == 4);
-    assert!(size_of::<NveWmOpenDesc>() == 60);
-    assert!(align_of::<NveWmOpenDesc>() == 4);
-    assert!(offset_of!(NveWmOpenDesc, parent_surface_id) == 4);
-    assert!(offset_of!(NveWmOpenDesc, flags) == 8);
-    assert!(offset_of!(NveWmOpenDesc, bounds) == 24);
-    assert!(offset_of!(NveWmOpenDesc, anchor_rect) == 40);
-    assert!(size_of::<NveWmEvent>() == 28);
-    assert!(align_of::<NveWmEvent>() == 4);
-    assert!(offset_of!(NveWmEvent, surface_id) == 4);
-    assert!(offset_of!(NveWmEvent, x) == 8);
-    assert!(offset_of!(NveWmEvent, scale_factor) == 24);
-    assert!(size_of::<NveWmToggleDebounce>() == 40);
-    assert!(align_of::<NveWmToggleDebounce>() == align_of::<u64>());
-    assert!(offset_of!(NveWmToggleDebounce, window_ns) == 8);
-    assert!(offset_of!(NveWmToggleDebounce, anchor_rect) == 16);
-    assert!(offset_of!(NveWmToggleDebounce, has_dismissal) == 32);
-};
 
 pub(crate) fn event_to_abi(ev: WindowLifecycleEvent) -> NveWmEvent {
     match ev {
@@ -262,9 +138,9 @@ pub(crate) fn build_presentation(
     let state = WindowState::try_from_u8(desc.state).ok_or(NveWmStatus::InvalidArg)?;
     let win_desc = WindowDescriptor {
         title: title.to_owned(),
-        bounds: WindowRect::from(desc.bounds),
-        min_size: None,
-        max_size: None,
+        bounds: wm_rect_to_interop(desc.bounds),
+        min_size: (desc.has_min_size != 0).then_some((desc.min_width, desc.min_height)),
+        max_size: (desc.has_max_size != 0).then_some((desc.max_width, desc.max_height)),
         state,
         flags: WindowFlags::from_bits_truncate(desc.flags),
     };
@@ -291,17 +167,17 @@ pub(crate) fn build_presentation(
                 NVE_WM_ANCHOR_STATUS_ITEM => FlyoutAnchor::StatusItem {
                     item_id: desc.anchor_id,
                     fallback_rect: (desc.has_anchor_rect != 0)
-                        .then(|| WindowRect::from(desc.anchor_rect)),
+                        .then(|| wm_rect_to_interop(desc.anchor_rect)),
                 },
                 NVE_WM_ANCHOR_SURFACE_RECT => {
                     let parent_id = parent.ok_or(NveWmStatus::InvalidArg)?;
                     FlyoutAnchor::SurfaceRect {
                         surface_id: parent_id,
-                        rect: WindowRect::from(desc.anchor_rect),
+                        rect: wm_rect_to_interop(desc.anchor_rect),
                     }
                 }
                 NVE_WM_ANCHOR_SCREEN_RECT => {
-                    FlyoutAnchor::ScreenRect(WindowRect::from(desc.anchor_rect))
+                    FlyoutAnchor::ScreenRect(wm_rect_to_interop(desc.anchor_rect))
                 }
                 _ => return Err(NveWmStatus::InvalidArg),
             };

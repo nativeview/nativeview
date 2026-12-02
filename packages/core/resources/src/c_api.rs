@@ -485,6 +485,19 @@ pub unsafe extern "C" fn nve_image_cache_create(
     .unwrap_or(std::ptr::null_mut())
 }
 
+/// Drops a `Box`-allocated opaque C handle inside `catch_unwind`, ignoring null pointers.
+///
+/// # Safety
+/// `ptr` must be null or a pointer created by `Box::into_raw` not yet destroyed.
+pub unsafe fn destroy_boxed_handle<T>(ptr: *mut T) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if !ptr.is_null() {
+            // SAFETY: caller transfers ownership of a live `Box::into_raw` allocation.
+            drop(unsafe { Box::from_raw(ptr) });
+        }
+    }));
+}
+
 /// Destroys a cache created by [`nve_image_cache_create`], invoking `evict_cb` for every stored
 /// entry. Must not be called re-entrantly from inside `evict_cb`.
 ///
@@ -492,12 +505,8 @@ pub unsafe extern "C" fn nve_image_cache_create(
 /// `cache` must be null or a pointer returned by [`nve_image_cache_create`] not yet destroyed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nve_image_cache_destroy(cache: *mut NveImageCache) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !cache.is_null() {
-            // SAFETY: owned by the caller since `nve_image_cache_create`.
-            drop(unsafe { Box::from_raw(cache) });
-        }
-    }));
+    // SAFETY: forwarded to `destroy_boxed_handle` with identical ownership preconditions.
+    unsafe { destroy_boxed_handle(cache) };
 }
 
 /// Looks up `(url, target_w, target_h)` in `cache`, writing the result into `out`.

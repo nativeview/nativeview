@@ -232,6 +232,7 @@ struct SceneBuilder {
 final class MockRuntime: @unchecked Sendable {
     static let shared = MockRuntime()
     static let handle = UnsafeMutableRawPointer(bitPattern: 0x1000)!
+    static let moduleHandle = UnsafeMutableRawPointer(bitPattern: 0x2000)!
 
     var scene = SceneBuilder()
     var frameId: UInt64 = 1
@@ -612,6 +613,26 @@ final class MockRuntime: @unchecked Sendable {
         a.hit_test_painted = { _, _, _, out in
             out?.pointee = MockRuntime.shared.hitResult
             return MockRuntime.shared.paintedHitStatus
+        }
+        a.module_load = { path in
+            guard path.ptr != nil, path.len > 0 else { return nil }
+            return MockRuntime.moduleHandle
+        }
+        a.module_from_interface = { fn in
+            guard fn != nil else { return nil }
+            return MockRuntime.moduleHandle
+        }
+        a.module_destroy = { _ in }
+        a.attach_module = { _, module, _, _ in
+            guard module != nil else { return Int32(NVE_RUNTIME_INVALID_ARG.rawValue) }
+            MockRuntime.shared.attaches += 1
+            return MockRuntime.shared.status()
+        }
+        a.module_reload = { module, path, _ in
+            guard module != nil, path.ptr != nil, path.len > 0 else {
+                return Int32(NVE_RUNTIME_INVALID_ARG.rawValue)
+            }
+            return MockRuntime.shared.status()
         }
         let p = UnsafeMutablePointer<NveRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)

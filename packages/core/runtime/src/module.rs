@@ -7,15 +7,15 @@
 
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use nve_abi::{NveGetInterfaceFn, NveMapEntry, NvePropsRef, NveStrSlice, NveValue, SurfaceId};
 use nve_engine::NveAppModule;
 
 use crate::app::{CAbiAppAdapter, RuntimeApp};
 use crate::builder::RuntimeError;
-use crate::direct::unbind_and_drop_app_with_direct;
 use crate::surface::SurfaceRuntime;
+use crate::surface_core::SurfaceRuntimeCore;
 
 /// Canonical host-prop key carrying the logical surface key (`"controller"`, `"popover"`, …)
 /// passed to `attach_module`.
@@ -28,18 +28,13 @@ static NEXT_ATTACH_REG_ID: AtomicU64 = AtomicU64::new(1);
 
 struct AttachedSurface {
     reg_id: u64,
-    /// Valid strictly while the corresponding [`ModuleAttachmentGuard`] lives inside that
-    /// `SurfaceRuntime` (removed on detach, re-attach, or `SurfaceRuntime::drop`).
-    runtime: *const SurfaceRuntime,
+    /// Weak handle to the surface's control block: never dangles across safe-Rust moves,
+    /// cross-thread drops, or re-entrant detaches during [`RuntimeModule::reload`].
+    core: Weak<SurfaceRuntimeCore>,
     surface_id: SurfaceId,
     surface_key: String,
     initial_props: Vec<u8>,
 }
-
-// SAFETY: `AttachedSurface` is only dereferenced on the surface's owner thread (checked via
-// `SurfaceRuntime::check_owner_thread()` before any access) while `ModuleAttachmentGuard` guarantees
-// the `SurfaceRuntime` is still alive.
-unsafe impl Send for AttachedSurface {}
 
 struct RuntimeModuleState {
     current: NveAppModule,
@@ -48,6 +43,10 @@ struct RuntimeModuleState {
 }
 
 pub(crate) struct RuntimeModuleInner {
+    /// Serializes `reload*()` and `attach_surface()` so concurrent reloads cannot race and no
+    /// surface can attach to Gen `N` mid-reload. Lock order: `reload_lock` -> `state` (never
+    /// reverse; `detach_reg` takes only `state`).
+    reload_lock: Mutex<()>,
     state: Mutex<RuntimeModuleState>,
 }
 
@@ -59,8 +58,7 @@ impl RuntimeModuleInner {
 }
 
 /// RAII registration stored inside [`crate::state::RuntimeInner`] while a surface is attached to
-/// a [`RuntimeModule`]. Dropping it unregisters the surface before the `SurfaceRuntime` can be
-/// destroyed or replaced, eliminating dangling pointers during [`RuntimeModule::reload`].
+/// a [`RuntimeModule`]. Dropping it unregisters the surface cleanly.
 pub(crate) struct ModuleAttachmentGuard {
     module: Arc<RuntimeModuleInner>,
     reg_id: u64,
@@ -104,6 +102,7 @@ impl RuntimeModule {
         let initial_loads = module.staged_loads();
         Self {
             inner: Arc::new(RuntimeModuleInner {
+                reload_lock: Mutex::new(()),
                 state: Mutex::new(RuntimeModuleState {
                     current: module,
                     total_staged_loads: initial_loads,
@@ -156,12 +155,10 @@ impl RuntimeModule {
 
     /// Number of currently live attached surfaces tracked for atomic multi-surface reload.
     pub fn attached_count(&self) -> usize {
-        self.inner
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .attached
-            .len()
+        let mut st = self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
+        st.attached
+            .retain(|e| e.core.upgrade().is_some_and(|c| !c.is_destroyed()));
+        st.attached.len()
     }
 
     /// Attaches `runtime` to this shared module without staging or `dlopen`ing the library again,
@@ -172,13 +169,18 @@ impl RuntimeModule {
         surface_key: &str,
         props_bytes: &[u8],
     ) -> Result<(), RuntimeError> {
+        let _reload_guard = self
+            .inner
+            .reload_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         runtime.check_not_poisoned()?;
         runtime.check_owner_thread()?;
         // Verify the scene is not held (`SceneBusy`) before instantiating a new app handle.
         runtime.with_write(|_| Ok(()))?;
 
         let module = self.current_module();
-        let mut adapter = CAbiAppAdapter::from_app_module(module, runtime.surface_id)?;
+        let mut adapter = CAbiAppAdapter::from_app_module(module, runtime.core.surface_id)?;
         apply_initial_surface_props(&mut adapter, surface_key, props_bytes);
 
         let reg_id = NEXT_ATTACH_REG_ID.fetch_add(1, Ordering::Relaxed);
@@ -190,8 +192,8 @@ impl RuntimeModule {
             let mut st = self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
             st.attached.push(AttachedSurface {
                 reg_id,
-                runtime: std::ptr::from_ref(runtime),
-                surface_id: runtime.surface_id,
+                core: Arc::downgrade(&runtime.core),
+                surface_id: runtime.core.surface_id,
                 surface_key: surface_key.to_owned(),
                 initial_props: props_bytes.to_vec(),
             });
@@ -204,19 +206,24 @@ impl RuntimeModule {
 
     /// Transactionally reloads this module from `new_path` across every live attached surface:
     ///
-    /// 1. Validates every attached surface (`check_not_poisoned`, `check_owner_thread`, not
+    /// 1. Acquires `reload_lock` (serializing concurrent reloads and `attach_surface`).
+    /// 2. Validates every live attached surface (`check_not_poisoned`, `check_owner_thread`, not
     ///    `SceneBusy`) and snapshots each surface's state (`NVE_IFACE_DEV`) when `carry_state`.
-    /// 2. Stages and `dlopen`s Gen `N+1` **once**.
-    /// 3. Instantiates Gen `N+1` `CAbiAppAdapter`s for every attached surface (re-applying
+    /// 3. Stages and `dlopen`s Gen `N+1` **once**.
+    /// 4. Instantiates Gen `N+1` `CAbiAppAdapter`s for every attached surface (re-applying
     ///    `surface_key` / `initial_props` and restoring snapshots).
-    /// 4. Atomically swaps every surface to Gen `N+1` with incremented `reload_gen` `SurfaceToken`s
-    ///    (auto-replaying retained `DirectEventHub` events).
-    /// 5. Unbinds and destroys all Gen `N` handles outside locks, then drops the Gen `N`
-    ///    `NveAppModule` (`dlclose` + staged-copy cleanup once refcount reaches 0).
-    ///
-    /// Any failure in steps 1–3 leaves every Gen `N` surface completely untouched.
+    /// 5. Two-phase lock: acquires every target surface's exclusive write lock + `WakeDeferGuard`
+    ///    before mutating any surface. If any surface is `SceneBusy` or invalid, every lock drops
+    ///    and **zero** Gen `N` surfaces are mutated.
+    /// 6. Atomically commits Gen `N+1` across all locked surfaces, drops write locks, destroys all
+    ///    Gen `N` handles outside locks, flushes wakes, and finally drops Gen `N`'s `NveAppModule`.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn reload(&self, new_path: &Path, carry_state: bool) -> Result<u64, RuntimeError> {
+        let _reload_guard = self
+            .inner
+            .reload_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let next_gen = self.generation() + 1;
         let targets = self.snapshot_attached_targets(carry_state)?;
         let new_module =
@@ -237,6 +244,11 @@ impl RuntimeModule {
         get_iface: NveGetInterfaceFn,
         carry_state: bool,
     ) -> Result<u64, RuntimeError> {
+        let _reload_guard = self
+            .inner
+            .reload_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let next_gen = self.generation() + 1;
         let targets = self.snapshot_attached_targets(carry_state)?;
         let new_module = NveAppModule::from_get_interface_generation(get_iface, next_gen);
@@ -247,30 +259,33 @@ impl RuntimeModule {
         &self,
         carry_state: bool,
     ) -> Result<Vec<ReloadTarget>, RuntimeError> {
-        let entries: Vec<(*const SurfaceRuntime, SurfaceId, String, Vec<u8>)> = {
-            let st = self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
-            st.attached
-                .iter()
-                .map(|e| {
-                    (
-                        e.runtime,
-                        e.surface_id,
-                        e.surface_key.clone(),
-                        e.initial_props.clone(),
-                    )
-                })
-                .collect()
+        let entries: Vec<(Arc<SurfaceRuntimeCore>, SurfaceId, String, Vec<u8>)> = {
+            let mut st = self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut live = Vec::with_capacity(st.attached.len());
+            st.attached.retain(|e| {
+                let Some(core) = e.core.upgrade() else {
+                    return false;
+                };
+                if core.is_destroyed() {
+                    return false;
+                }
+                live.push((
+                    core,
+                    e.surface_id,
+                    e.surface_key.clone(),
+                    e.initial_props.clone(),
+                ));
+                true
+            });
+            live
         };
 
         let mut targets = Vec::with_capacity(entries.len());
-        for (rt_ptr, surface_id, surface_key, initial_props) in entries {
-            // SAFETY: Every pointer in `attached` belongs to a live `SurfaceRuntime` on the
-            // owner thread (guaranteed by `ModuleAttachmentGuard`).
-            let rt = unsafe { &*rt_ptr };
-            rt.check_not_poisoned()?;
-            rt.check_owner_thread()?;
+        for (core, surface_id, surface_key, initial_props) in entries {
+            core.check_not_poisoned()?;
+            core.check_owner_thread()?;
             // Validate lock availability and capture optional snapshot before staging Gen N+1.
-            let saved_state = rt.with_write(|inner| {
+            let saved_state = core.with_write(|inner| {
                 if !carry_state {
                     return Ok(None);
                 }
@@ -282,7 +297,7 @@ impl RuntimeModule {
                     .map(<[u8]>::to_vec))
             })?;
             targets.push(ReloadTarget {
-                runtime: rt_ptr,
+                core,
                 surface_id,
                 surface_key,
                 initial_props,
@@ -298,77 +313,75 @@ impl RuntimeModule {
         targets: Vec<ReloadTarget>,
     ) -> Result<u64, RuntimeError> {
         let next_gen = new_module.generation();
-        // Phase 3: construct every Gen N+1 adapter BEFORE mutating any Gen N surface.
-        let mut prepared: Vec<(*const SurfaceRuntime, Box<dyn RuntimeApp>)> =
-            Vec::with_capacity(targets.len());
+        // Phase 3: construct every Gen N+1 adapter BEFORE acquiring commit locks or mutating Gen N.
+        let mut cores: Vec<Arc<SurfaceRuntimeCore>> = Vec::with_capacity(targets.len());
+        let mut apps: Vec<Option<Box<dyn RuntimeApp>>> = Vec::with_capacity(targets.len());
         for target in targets {
-            let mut adapter = CAbiAppAdapter::from_app_module(new_module.clone(), target.surface_id)?;
+            if target.core.is_destroyed() {
+                continue;
+            }
+            let mut adapter =
+                CAbiAppAdapter::from_app_module(new_module.clone(), target.surface_id)?;
             apply_initial_surface_props(&mut adapter, &target.surface_key, &target.initial_props);
             if let Some(state) = target.saved_state.as_deref() {
                 let _ = adapter.restore_state(state);
             }
-            prepared.push((target.runtime, Box::new(adapter)));
+            cores.push(target.core);
+            apps.push(Some(Box::new(adapter)));
         }
 
-        // Phase 4: update active module handle (keeping `old_module` alive until every Gen N
-        // surface handle has been destroyed).
+        // Phase 4 (2PL) & Phase 5 (infallible commit): acquire every target surface's non-blocking
+        // exclusive write guard + `WakeDeferGuard` BEFORE committing `st.current` or mutating any
+        // surface. If any surface is `SceneBusy` or poisoned, every guard drops and zero Gen N
+        // surfaces are mutated.
+        let mut pending_teardown = Vec::with_capacity(cores.len());
         let old_module = {
-            let mut st = self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
-            st.total_staged_loads += new_module.staged_loads();
-            std::mem::replace(&mut st.current, new_module)
+            let mut locked_indices = Vec::with_capacity(cores.len());
+            let mut write_guards = Vec::with_capacity(cores.len());
+            let mut wake_defers = Vec::with_capacity(cores.len());
+            for (idx, core) in cores.iter().enumerate() {
+                if core.is_destroyed() {
+                    continue;
+                }
+                core.check_not_poisoned()?;
+                core.check_owner_thread()?;
+                write_guards.push(core.lock.write_guard().ok_or(RuntimeError::SceneBusy)?);
+                wake_defers.push(core.wake.defer_guard());
+                locked_indices.push(idx);
+            }
+
+            let old_module = {
+                let mut st = self.inner.state.lock().unwrap_or_else(PoisonError::into_inner);
+                st.total_staged_loads += new_module.staged_loads();
+                std::mem::replace(&mut st.current, new_module)
+            };
+
+            for (idx, wake_defer) in locked_indices.into_iter().zip(wake_defers) {
+                let Some(new_app) = apps[idx].take() else {
+                    continue;
+                };
+                // SAFETY: `write_guards` holds exclusive write access on `core.owner_thread`.
+                let (swapped, _none) =
+                    unsafe { cores[idx].swap_app_under_write_lock(new_app, None) }?;
+                pending_teardown.push((Arc::clone(&cores[idx]), swapped, wake_defer));
+            }
+            drop(write_guards);
+            old_module
         };
 
-        // Phase 5: swap every attached surface to Gen N+1 (retaining `module_attachment`),
-        // collecting all Gen N handles + bindings for post-swap teardown.
-        let mut old_handles = Vec::with_capacity(prepared.len());
-        let mut first_err: Option<RuntimeError> = None;
-        for (rt_ptr, new_app) in prepared {
-            // SAFETY: `rt_ptr` is live on the owner thread and pinned by `ModuleAttachmentGuard`.
-            let rt = unsafe { &*rt_ptr };
-            match rt.swap_app_for_module_reload(new_app) {
-                Ok(swapped) => old_handles.push((rt_ptr, swapped)),
-                Err(err) => {
-                    if first_err.is_none() {
-                        first_err = Some(err);
-                    }
-                }
-            }
-        }
-
-        // Phase 6: deactivate Gen N direct bindings & destroy all Gen N app handles strictly
-        // BEFORE dropping `old_module` (so `dlclose` runs only after every Gen N handle is gone).
-        for (rt_ptr, swapped) in old_handles {
-            // SAFETY: `rt_ptr` is live on the owner thread.
-            let rt = unsafe { &*rt_ptr };
-            unbind_and_drop_app_with_direct(
-                swapped.old_app,
-                swapped.old_binding,
-                swapped.old_direct,
-                &rt.host_router,
-            );
-            if let Some(mut pair) = swapped.old_pair {
-                pair.shutdown();
-                rt.pair_connected.store(false, Ordering::Release);
-                let _ = rt.wake.take_pending();
-            }
-            if swapped.should_wake {
-                rt.wake.trigger();
-            }
-            if swapped.was_non_empty {
-                rt.intrinsic_size.notify();
-            }
+        // Phase 6: tear down every Gen N app handle & direct binding strictly outside write locks
+        // and strictly BEFORE dropping `old_module` (`dlclose`).
+        for (core, swapped, wake_defer) in pending_teardown {
+            core.finish_swapped_app_teardown(swapped, wake_defer);
         }
         drop(old_module);
 
-        if let Some(err) = first_err {
-            return Err(err);
-        }
         Ok(next_gen)
     }
 }
 
 struct ReloadTarget {
-    runtime: *const SurfaceRuntime,
+    core: Arc<SurfaceRuntimeCore>,
     surface_id: SurfaceId,
     surface_key: String,
     initial_props: Vec<u8>,
@@ -414,19 +427,19 @@ fn apply_initial_surface_props(app: &mut dyn RuntimeApp, surface_key: &str, prop
 impl SurfaceRuntime {
     #[inline]
     pub fn surface_id(&self) -> SurfaceId {
-        self.surface_id
+        self.core.surface_id
     }
 
     /// Returns `true` if this surface was created with `SurfacePresentation::Headless`
     /// (`NVE_RUNTIME_FLAG_HEADLESS`), allocating zero layout engine / scene resources.
     pub fn is_headless(&self) -> bool {
-        if self.poisoned.load(Ordering::Acquire) {
+        if self.core.poisoned.load(Ordering::Acquire) || self.core.is_destroyed() {
             return false;
         }
-        let Some(_guard) = self.lock.read_guard() else {
+        let Some(_guard) = self.core.lock.read_guard() else {
             return false;
         };
         // SAFETY: Reader lock held for `_guard`'s lifetime; `headless` is immutable after creation.
-        unsafe { &*self.inner.get() }.state.headless
+        unsafe { &*self.core.inner.get() }.state.headless
     }
 }

@@ -26,11 +26,13 @@ mod scene_fact_reader;
 mod scene_facts;
 mod state;
 pub mod surface;
+mod surface_core;
 pub mod wm_c_api;
 pub use nve_engine::wake;
 
 pub use app::{AppFrame, CAbiAppAdapter, FrameTickHook, NveAppAdapter, RuntimeApp};
 pub use nve_resources::c_api as image_cache_c_api;
+pub use nve_resources::c_api::destroy_boxed_handle;
 #[cfg(not(target_arch = "wasm32"))]
 pub use app_files::MODULE_STAGING_DIR;
 pub use builder::{RuntimeBuilder, RuntimeError};

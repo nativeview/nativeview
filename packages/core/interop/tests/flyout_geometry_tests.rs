@@ -297,3 +297,118 @@ fn toggle_debounce_unit_and_property_fuzz() {
         assert_eq!(d.should_suppress_reopen(t1, None), delta < win_ns);
     }
 }
+
+#[test]
+fn extreme_floats_nan_subpixel_and_fractional_scale_snap_never_panic_or_bleed() {
+    // Extreme finite values (`3e38 + 3e38` would overflow `f32` to `inf`) must never panic or yield NaN.
+    let extreme_cases = [
+        (
+            WindowRect::new(3e38, 3e38, 3e38, 3e38),
+            WindowRect::new(3e38, 3e38, 3e38, 3e38),
+            3e38_f32,
+            3e38_f32,
+            3e38_f32,
+            3e38_f32,
+        ),
+        (
+            WindowRect::new(-3e38, -3e38, 3e38, 3e38),
+            WindowRect::new(-3e38, -3e38, 3e38, 3e38),
+            3e38_f32,
+            3e38_f32,
+            10.0,
+            10.0,
+        ),
+        (
+            WindowRect::new(f32::NAN, f32::NEG_INFINITY, f32::INFINITY, -1.0),
+            WindowRect::new(f32::INFINITY, f32::NAN, -5.0, 0.0),
+            f32::NAN,
+            -10.0,
+            f32::INFINITY,
+            f32::NAN,
+        ),
+    ];
+    for (anchor, work, cw, ch, gap, margin) in extreme_cases {
+        let placed = compute_flyout_placement(
+            anchor,
+            cw,
+            ch,
+            work,
+            FlyoutEdge::Auto,
+            BarEdge::Unknown,
+            gap,
+            margin,
+        );
+        let r = placed.rect;
+        assert!(r.x.is_finite() && r.y.is_finite() && r.width.is_finite() && r.height.is_finite());
+        let snapped = snap_rect_to_scale(r, work, 1.3);
+        assert!(
+            snapped.x.is_finite()
+                && snapped.y.is_finite()
+                && snapped.width.is_finite()
+                && snapped.height.is_finite()
+        );
+    }
+
+    // Sub-pixel work area (< 1 physical pixel): must stay strictly inside work area (never expand to 1.0).
+    let tiny_work = WindowRect::new(10.2, 20.3, 0.25, 0.35);
+    let snapped_tiny = snap_rect_to_scale(WindowRect::new(10.0, 20.0, 5.0, 5.0), tiny_work, 1.0);
+    assert!(snapped_tiny.x >= tiny_work.x);
+    assert!(snapped_tiny.y >= tiny_work.y);
+    assert!(snapped_tiny.x + snapped_tiny.width <= tiny_work.x + tiny_work.width);
+    assert!(snapped_tiny.y + snapped_tiny.height <= tiny_work.y + tiny_work.height);
+
+    // Fuzz `snap_rect_to_scale` across 5,000 fractional work areas & fractional scales (zero 1-ULP bleed!).
+    let mut rng = XorShift64::new(0x5A1E_F00D_9999_1337);
+    let frac_scales = [1.0f32, 1.25, 1.3, 1.5, 1.75, 2.0, 2.333_333_3, 3.0];
+    for i in 0..5_000usize {
+        let wx = rng.range_f32(-2500.0, 2500.0);
+        let wy = rng.range_f32(-1500.0, 1500.0);
+        let ww = if i % 20 == 0 {
+            rng.range_f32(0.05, 0.95)
+        } else {
+            rng.range_f32(1.5, 2400.0)
+        };
+        let wh = if i % 20 == 1 {
+            rng.range_f32(0.05, 0.95)
+        } else {
+            rng.range_f32(1.5, 1600.0)
+        };
+        let work = WindowRect::new(wx, wy, ww, wh);
+        let rect = WindowRect::new(
+            rng.range_f32(wx - 200.0, wx + ww + 200.0),
+            rng.range_f32(wy - 200.0, wy + wh + 200.0),
+            rng.range_f32(0.1, ww + 200.0),
+            rng.range_f32(0.1, wh + 200.0),
+        );
+        let scale = frac_scales[i % frac_scales.len()];
+        let s = snap_rect_to_scale(rect, work, scale);
+        assert!(
+            s.x.is_finite() && s.y.is_finite() && s.width.is_finite() && s.height.is_finite(),
+            "case {i}: non-finite snap {s:?}"
+        );
+        assert!(
+            s.x >= work.x,
+            "case {i}: left bleed s.x={} < work.x={} (scale={scale})",
+            s.x,
+            work.x
+        );
+        assert!(
+            s.y >= work.y,
+            "case {i}: top bleed s.y={} < work.y={} (scale={scale})",
+            s.y,
+            work.y
+        );
+        assert!(
+            s.x + s.width <= work.x + work.width,
+            "case {i}: right bleed {} > {} (scale={scale}, s={s:?}, work={work:?})",
+            s.x + s.width,
+            work.x + work.width
+        );
+        assert!(
+            s.y + s.height <= work.y + work.height,
+            "case {i}: bottom bleed {} > {} (scale={scale}, s={s:?}, work={work:?})",
+            s.y + s.height,
+            work.y + work.height
+        );
+    }
+}

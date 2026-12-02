@@ -270,9 +270,9 @@ pub struct NveRuntimeApi {
     /// handle (`NULL` on error; inspect `last_error`).
     pub module_load: unsafe extern "C" fn(utf8_path: NveStrSlice) -> NveModuleHandle,
     /// Any thread; wraps a statically linked `nve_get_interface` entry point as a shared module
-    /// handle (`NULL` on error).
+    /// handle (`NULL` on error or when `get_iface` is `NULL`).
     pub module_from_interface:
-        unsafe extern "C" fn(get_iface: NveGetInterfaceFn) -> NveModuleHandle,
+        unsafe extern "C" fn(get_iface: Option<NveGetInterfaceFn>) -> NveModuleHandle,
     /// Releases a module handle created by `module_load` or `module_from_interface` (attached
     /// surfaces retain their own `Arc<StagedDylib>` until detached or destroyed).
     pub module_destroy: unsafe extern "C" fn(module: NveModuleHandle),

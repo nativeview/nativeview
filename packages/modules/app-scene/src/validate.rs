@@ -2,6 +2,7 @@
 
 use nve_abi::SurfaceId;
 use nve_host_services::ServiceError;
+use nve_interop::WindowFlags;
 
 use crate::generated::{
     FlyoutAnchorKind, FlyoutReanchorSpec, ScreenRect, Size2f, SurfaceOpenSpec, SurfaceRole,
@@ -97,8 +98,10 @@ pub fn validate_screen_rect(
         return Err(invalid(format!("{label} must have finite coordinates")));
     }
     if require_positive_size {
-        if rect.width <= 0.0 || rect.height <= 0.0 {
-            return Err(invalid(format!("{label} width and height must be > 0")));
+        if rect.width < f32::EPSILON || rect.height < f32::EPSILON {
+            return Err(invalid(format!(
+                "{label} width and height must be >= f32::EPSILON"
+            )));
         }
     } else if rect.width < 0.0 || rect.height < 0.0 {
         return Err(invalid(format!("{label} width and height must be >= 0")));
@@ -110,6 +113,9 @@ pub fn validate_screen_rect(
 pub fn validate_surface_open_spec(spec: &SurfaceOpenSpec) -> Result<(), ServiceError> {
     validate_surface_key(&spec.surface_key)?;
     validate_title(&spec.title)?;
+    if WindowFlags::from_bits_truncate(spec.flags).bits() != spec.flags {
+        return Err(invalid(format!("unknown window flags bits: 0x{:08x}", spec.flags)));
+    }
     if spec.initial_props.len() > MAX_INITIAL_PROPS_BYTES {
         return Err(invalid(format!(
             "initial_props length {} exceeds {MAX_INITIAL_PROPS_BYTES} bytes",
@@ -201,7 +207,18 @@ pub fn validate_flyout_reanchor_spec(spec: &FlyoutReanchorSpec) -> Result<Surfac
                 validate_screen_rect(rect, false, "anchor_rect")?;
             }
         }
-        FlyoutAnchorKind::SurfaceRect | FlyoutAnchorKind::ScreenRect => {
+        FlyoutAnchorKind::SurfaceRect => {
+            if spec.anchor_id == 0 {
+                return Err(invalid(
+                    "SurfaceRect reanchor requires a non-zero anchor_id (target surface_id)",
+                ));
+            }
+            let rect = spec
+                .anchor_rect
+                .ok_or_else(|| invalid("SurfaceRect reanchor requires anchor_rect"))?;
+            validate_screen_rect(rect, false, "anchor_rect")?;
+        }
+        FlyoutAnchorKind::ScreenRect => {
             let rect = spec
                 .anchor_rect
                 .ok_or_else(|| invalid("reanchor_flyout requires anchor_rect"))?;

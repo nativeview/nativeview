@@ -49,6 +49,17 @@ struct FlyoutPlacementResult {
   return out;
 }
 
+[[nodiscard]] inline NveWmRect snap_rect_to_scale(
+    NveWmRect rect,
+    NveWmRect work_area,
+    float scale_factor) noexcept {
+  NveWmRect out{};
+  if (nve_wm_snap_rect_to_scale(rect, work_area, scale_factor, &out) == 0) {
+    return rect;
+  }
+  return out;
+}
+
 class ToggleDebounce {
  public:
   /// `window_ms == 0` uses the runtime default (`DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS`).
@@ -142,7 +153,7 @@ class WindowManagerHost {
   }
 
   int32_t close_window(uint32_t surface_id, std::vector<uint32_t>& closed_ids) {
-    closed_ids.resize(16);
+    closed_ids.resize(open_count() + 16);
     size_t count = 0;
     const int32_t rc =
         nve_wm_close_window(handle_, surface_id, closed_ids.data(), closed_ids.size(), &count);
@@ -161,7 +172,7 @@ class WindowManagerHost {
       uint32_t surface_id,
       bool allow,
       std::vector<uint32_t>& closed_ids) {
-    closed_ids.resize(16);
+    closed_ids.resize(open_count() + 16);
     size_t count = 0;
     const int32_t rc = nve_wm_respond_close_request(
         handle_,
@@ -202,6 +213,12 @@ class WindowManagerHost {
   [[nodiscard]] uint32_t primary_window() const noexcept { return nve_wm_primary_window(handle_); }
   [[nodiscard]] size_t open_count() const noexcept { return nve_wm_open_count(handle_); }
   [[nodiscard]] size_t visible_count() const noexcept { return nve_wm_visible_count(handle_); }
+
+  [[nodiscard]] size_t pending_event_count() const noexcept {
+    size_t count = 0;
+    nve_wm_drain_events(handle_, nullptr, 0, &count);
+    return count;
+  }
 
   int32_t drain_events(std::span<NveWmEvent> buf, size_t& out_count) noexcept {
     return nve_wm_drain_events(handle_, buf.data(), buf.size(), &out_count);

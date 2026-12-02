@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use dioxus_core::{ComponentFunction, Element, ScopeId, VirtualDom};
-use nve_abi::{FrameId, HostServiceId, NveDirectHostEnv, SurfaceId};
+use nve_abi::{FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, SurfaceId};
 use nve_engine::{BackendApplyStats, BackendError, HotPatchMsg, StoreBackend};
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, NodeId, NodeStore};
@@ -217,6 +217,12 @@ impl DioxusSurface {
         &self.direct_events
     }
 
+    /// Binds or clears `NVE_IFACE_HOST = 5` callbacks so cross-surface [`crate::SharedAtom`]
+    /// wakes route through `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME` in `cdylib` deployments.
+    pub fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+        self.shared_atoms.set_host_callbacks(callbacks);
+    }
+
     /// Binds or unbinds `NVE_IFACE_DIRECT_HOST = 6` (`NveDirectHostEnv`) inside `ScopeId::ROOT`.
     ///
     /// On unbind (`None`) or rebind to a different host generation, clears `env`, cancels the
@@ -414,6 +420,7 @@ impl DioxusSurface {
     /// [`Self::last_changes`]. Returns reconcile time in microseconds.
     pub fn reconcile(&mut self, _frame_id: FrameId) -> u64 {
         let t_rec = FrameTimer::start();
+        let _ = self.sync_shared_atoms();
         let vdom = &mut self.vdom;
         let initialized = &mut self.initialized;
         let patches = &mut self.pending_hot_patches;

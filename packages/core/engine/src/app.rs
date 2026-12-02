@@ -85,6 +85,25 @@ where
     }
 }
 
+/// Default intrinsic size calculation shared by [`NveApp::measure`] and framework adapters.
+#[inline]
+pub fn default_measure_constraints(constraints: NveSizeConstraints) -> NveIntrinsicSize {
+    let w = if constraints.max_w.is_finite() {
+        constraints.max_w.max(constraints.min_w)
+    } else {
+        constraints.min_w
+    };
+    let h = if constraints.max_h.is_finite() {
+        constraints.max_h.max(constraints.min_h)
+    } else {
+        constraints.min_h
+    };
+    NveIntrinsicSize {
+        width: w,
+        height: h,
+    }
+}
+
 pub trait NveApp: Sized + 'static {
     fn create(surface_id: SurfaceId) -> Self;
 
@@ -109,20 +128,7 @@ pub trait NveApp: Sized + 'static {
 
     /// Intrinsic size measurement for embedded hosts (RN Yoga, Flutter RenderBox, SwiftUI, Compose).
     fn measure(&mut self, constraints: NveSizeConstraints) -> NveIntrinsicSize {
-        let w = if constraints.max_w.is_finite() {
-            constraints.max_w.max(constraints.min_w)
-        } else {
-            constraints.min_w
-        };
-        let h = if constraints.max_h.is_finite() {
-            constraints.max_h.max(constraints.min_h)
-        } else {
-            constraints.min_h
-        };
-        NveIntrinsicSize {
-            width: w,
-            height: h,
-        }
+        default_measure_constraints(constraints)
     }
 
     /// Synchronous hit-test / gesture disposition query across framework boundaries.

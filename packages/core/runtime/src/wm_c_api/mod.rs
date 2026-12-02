@@ -14,11 +14,12 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, PoisonError};
 
 use nve_abi::SurfaceId;
-use nve_interop::{AppPresence, SceneState, WindowError, WindowManager, WindowRect};
+use nve_interop::{AppPresence, SceneState, WindowError, WindowManager};
 
 pub use flyout::{
-    nve_wm_compute_flyout_rect, nve_wm_toggle_debounce_clear, nve_wm_toggle_debounce_init,
-    nve_wm_toggle_debounce_record, nve_wm_toggle_debounce_should_suppress,
+    nve_wm_compute_flyout_rect, nve_wm_snap_rect_to_scale, nve_wm_toggle_debounce_clear,
+    nve_wm_toggle_debounce_init, nve_wm_toggle_debounce_record,
+    nve_wm_toggle_debounce_should_suppress,
 };
 pub use types::{
     NveWmEvent, NveWmOpenDesc, NveWmRect, NveWmStatus, NveWmToggleDebounce, NVE_WM_ANCHOR_NONE,
@@ -30,7 +31,10 @@ pub use types::{
     NVE_WM_PRES_SHEET,
 };
 
-use types::{build_presentation, event_to_abi, str_from_raw, write_closed_ids};
+use types::{
+    build_presentation, event_to_abi, status_from_error, str_from_raw, wm_rect_to_interop,
+    write_closed_ids,
+};
 
 // `SurfaceId` (`#[repr(transparent)]` over `u32`, `SurfaceId::NULL == 0`) has exact `u32` C ABI.
 const _: () = {
@@ -69,12 +73,8 @@ pub extern "C" fn nve_wm_create() -> *mut NveWindowManager {
 /// `wm` must be null or a pointer returned by [`nve_wm_create`] not yet destroyed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nve_wm_destroy(wm: *mut NveWindowManager) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !wm.is_null() {
-            // SAFETY: Owned by caller since `nve_wm_create`.
-            drop(unsafe { Box::from_raw(wm) });
-        }
-    }));
+    // SAFETY: Owned by caller since `nve_wm_create`.
+    unsafe { crate::destroy_boxed_handle(wm) };
 }
 
 /// # Safety
@@ -173,7 +173,7 @@ pub unsafe extern "C" fn nve_wm_open_window(
             .unwrap_or_else(PoisonError::into_inner);
         match guard.open_window(sid, pres) {
             Ok(_) => NveWmStatus::Ok.as_i32(),
-            Err(err) => NveWmStatus::from_error(&err).as_i32(),
+            Err(err) => status_from_error(&err).as_i32(),
         }
     }))
     .unwrap_or_else(|_| NveWmStatus::Panic.as_i32())
@@ -208,7 +208,7 @@ pub unsafe extern "C" fn nve_wm_close_window(
                 write_closed_ids(&closed, out_closed_ids, cap, out_count);
                 NveWmStatus::Ok.as_i32()
             }
-            Err(err) => NveWmStatus::from_error(&err).as_i32(),
+            Err(err) => status_from_error(&err).as_i32(),
         }
     }))
     .unwrap_or_else(|_| NveWmStatus::Panic.as_i32())
@@ -247,7 +247,7 @@ pub unsafe extern "C" fn nve_wm_request_close(
                 }
                 NveWmStatus::Ok.as_i32()
             }
-            Err(err) => NveWmStatus::from_error(&err).as_i32(),
+            Err(err) => status_from_error(&err).as_i32(),
         }
     }))
     .unwrap_or_else(|_| NveWmStatus::Panic.as_i32())
@@ -283,7 +283,7 @@ pub unsafe extern "C" fn nve_wm_respond_close_request(
                 write_closed_ids(&closed, out_closed_ids, cap, out_count);
                 NveWmStatus::Ok.as_i32()
             }
-            Err(err) => NveWmStatus::from_error(&err).as_i32(),
+            Err(err) => status_from_error(&err).as_i32(),
         }
     }))
     .unwrap_or_else(|_| NveWmStatus::Panic.as_i32())
@@ -323,7 +323,7 @@ pub unsafe extern "C" fn nve_wm_focus_window(
                 }
                 NveWmStatus::BlockedByModal.as_i32()
             }
-            Err(err) => NveWmStatus::from_error(&err).as_i32(),
+            Err(err) => status_from_error(&err).as_i32(),
         }
     }))
     .unwrap_or_else(|_| NveWmStatus::Panic.as_i32())
@@ -377,9 +377,9 @@ pub unsafe extern "C" fn nve_wm_set_bounds(
             .inner
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        match guard.set_bounds_with_scale(sid, WindowRect::from(rect), scale) {
+        match guard.set_bounds_with_scale(sid, wm_rect_to_interop(rect), scale) {
             Ok(()) => NveWmStatus::Ok.as_i32(),
-            Err(err) => NveWmStatus::from_error(&err).as_i32(),
+            Err(err) => status_from_error(&err).as_i32(),
         }
     }))
     .unwrap_or_else(|_| NveWmStatus::Panic.as_i32())
@@ -413,7 +413,7 @@ pub unsafe extern "C" fn nve_wm_set_title(
             .unwrap_or_else(PoisonError::into_inner);
         match guard.set_title(sid, title.to_owned()) {
             Ok(()) => NveWmStatus::Ok.as_i32(),
-            Err(err) => NveWmStatus::from_error(&err).as_i32(),
+            Err(err) => status_from_error(&err).as_i32(),
         }
     }))
     .unwrap_or_else(|_| NveWmStatus::Panic.as_i32())
@@ -445,7 +445,7 @@ pub unsafe extern "C" fn nve_wm_set_scene_state(
             .unwrap_or_else(PoisonError::into_inner);
         match guard.set_scene_state(sid, scene_state) {
             Ok(()) => NveWmStatus::Ok.as_i32(),
-            Err(err) => NveWmStatus::from_error(&err).as_i32(),
+            Err(err) => status_from_error(&err).as_i32(),
         }
     }))
     .unwrap_or_else(|_| NveWmStatus::Panic.as_i32())
@@ -525,6 +525,10 @@ pub unsafe extern "C" fn nve_wm_visible_count(wm: *const NveWindowManager) -> us
     .unwrap_or(0)
 }
 
+/// Drains at most `cap` queued lifecycle events into `out_events`, leaving any excess events
+/// queued for subsequent calls. Passing `(NULL, 0)` queries the pending event count without
+/// draining.
+///
 /// # Safety
 /// `wm` must be valid; non-null `out_events` must hold `cap` elements; non-null `out_count` must be writable.
 #[unsafe(no_mangle)]
@@ -543,21 +547,26 @@ pub unsafe extern "C" fn nve_wm_drain_events(
             return NveWmStatus::InvalidArg.as_i32();
         }
         // SAFETY: `wm` checked non-null above.
-        let events = unsafe { &*wm }
+        let mut mgr = unsafe { &*wm }
             .inner
             .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .drain_events();
+            .unwrap_or_else(PoisonError::into_inner);
+        if out_events.is_null() || cap == 0 {
+            if !out_count.is_null() {
+                // SAFETY: Caller guarantees writable.
+                unsafe { *out_count = mgr.pending_event_count() };
+            }
+            return NveWmStatus::Ok.as_i32();
+        }
+        let events = mgr.drain_events_up_to(cap);
+        let written = events.len();
         if !out_count.is_null() {
             // SAFETY: Caller guarantees writable.
-            unsafe { *out_count = events.len() };
+            unsafe { *out_count = written };
         }
-        if !out_events.is_null() && cap > 0 {
-            let n = events.len().min(cap);
-            for (i, ev) in events.into_iter().take(n).enumerate() {
-                // SAFETY: `i < cap` and caller guarantees `out_events` has `cap` slots.
-                unsafe { out_events.add(i).write(event_to_abi(ev)) };
-            }
+        for (i, ev) in events.into_iter().enumerate() {
+            // SAFETY: `i < written <= cap` and caller guarantees `out_events` has `cap` slots.
+            unsafe { out_events.add(i).write(event_to_abi(ev)) };
         }
         NveWmStatus::Ok.as_i32()
     }))

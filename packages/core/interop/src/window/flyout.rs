@@ -41,38 +41,58 @@ pub struct FlyoutPlacement {
     pub flipped: bool,
 }
 
+/// Safe coordinate ceiling (`1e18`) keeping `f64` intermediates and `f32` outputs strictly finite
+/// without overflow when callers pass extreme finite floats (e.g. `3e38`).
+const MAX_SAFE_COORD_F64: f64 = 1.0e18;
+
 #[inline]
-fn sanitize_non_neg(v: f32) -> f32 {
+fn sanitize_non_neg_f64(v: f32) -> f64 {
     if v.is_finite() && v >= 0.0 {
-        v
+        (v as f64).min(MAX_SAFE_COORD_F64)
     } else {
         0.0
     }
 }
 
 #[inline]
-fn sanitize_pos(v: f32, fallback: f32) -> f32 {
+fn sanitize_pos_f64(v: f32, fallback: f64) -> f64 {
     if v.is_finite() && v > 0.0 {
-        v
+        (v as f64).min(MAX_SAFE_COORD_F64)
     } else {
         fallback
     }
 }
 
 #[inline]
-fn sanitize_coord(v: f32, fallback: f32) -> f32 {
-    if v.is_finite() { v } else { fallback }
+fn sanitize_coord_f64(v: f32, fallback: f64) -> f64 {
+    if v.is_finite() {
+        (v as f64).clamp(-MAX_SAFE_COORD_F64, MAX_SAFE_COORD_F64)
+    } else {
+        fallback
+    }
+}
+
+#[inline]
+fn safe_clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    let hi = hi.max(lo);
+    if !v.is_finite() {
+        return lo;
+    }
+    v.clamp(lo, hi)
 }
 
 /// Resolves the initial candidate edge before work-area overflow flipping.
 #[inline]
+#[allow(clippy::too_many_arguments)]
 fn initial_edge(
     preferred: FlyoutEdge,
     bar_edge: BarEdge,
-    anchor: WindowRect,
-    work: WindowRect,
-    flyout_h: f32,
-    gap: f32,
+    anchor_y: f64,
+    anchor_h: f64,
+    work_y: f64,
+    work_h: f64,
+    flyout_h: f64,
+    gap: f64,
 ) -> FlyoutEdge {
     match preferred {
         FlyoutEdge::Top | FlyoutEdge::Bottom | FlyoutEdge::Left | FlyoutEdge::Right => preferred,
@@ -82,9 +102,9 @@ fn initial_edge(
             BarEdge::Left => FlyoutEdge::Right,
             BarEdge::Right => FlyoutEdge::Left,
             BarEdge::Unknown => {
-                let work_bottom = work.y + work.height;
-                let room_below = work_bottom - (anchor.y + anchor.height + gap);
-                let room_above = (anchor.y - gap) - work.y;
+                let work_bottom = work_y + work_h;
+                let room_below = work_bottom - (anchor_y + anchor_h + gap);
+                let room_above = (anchor_y - gap) - work_y;
                 if room_below >= flyout_h || room_below >= room_above {
                     FlyoutEdge::Bottom
                 } else {
@@ -98,8 +118,8 @@ fn initial_edge(
 /// Zero-allocation flyout placement with edge-flip and strict display work-area clamping across
 /// multi-monitor, negative-origin, and mixed-DPI configurations (`[INV:popover-dismiss-deterministic]`).
 ///
-/// All rectangles are in top-left logical coordinates. Returns [`FlyoutPlacement`] containing the
-/// clamped logical rectangle, the resolved edge, and whether the edge flipped to avoid clipping.
+/// All rectangles are in top-left logical coordinates. Internal math executes in `f64` with
+/// non-finite/extreme-float sanitization so clamping can never panic or produce `NaN`/`inf`.
 #[inline]
 #[allow(clippy::too_many_arguments)]
 pub fn compute_flyout_placement(
@@ -112,20 +132,18 @@ pub fn compute_flyout_placement(
     anchor_gap: f32,
     clamp_margin: f32,
 ) -> FlyoutPlacement {
-    let work_x = sanitize_coord(display_work_area.x, 0.0);
-    let work_y = sanitize_coord(display_work_area.y, 0.0);
-    let work_w = sanitize_pos(display_work_area.width, 1.0);
-    let work_h = sanitize_pos(display_work_area.height, 1.0);
-    let work = WindowRect::new(work_x, work_y, work_w, work_h);
+    let work_x = sanitize_coord_f64(display_work_area.x, 0.0);
+    let work_y = sanitize_coord_f64(display_work_area.y, 0.0);
+    let work_w = sanitize_pos_f64(display_work_area.width, 1.0);
+    let work_h = sanitize_pos_f64(display_work_area.height, 1.0);
 
-    let anchor_w = sanitize_non_neg(anchor_rect.width);
-    let anchor_h = sanitize_non_neg(anchor_rect.height);
-    let anchor_x = sanitize_coord(anchor_rect.x, work_x + work_w * 0.5);
-    let anchor_y = sanitize_coord(anchor_rect.y, work_y + work_h * 0.5);
-    let anchor = WindowRect::new(anchor_x, anchor_y, anchor_w, anchor_h);
+    let anchor_w = sanitize_non_neg_f64(anchor_rect.width);
+    let anchor_h = sanitize_non_neg_f64(anchor_rect.height);
+    let anchor_x = sanitize_coord_f64(anchor_rect.x, work_x + work_w * 0.5);
+    let anchor_y = sanitize_coord_f64(anchor_rect.y, work_y + work_h * 0.5);
 
-    let gap = sanitize_non_neg(anchor_gap);
-    let raw_margin = sanitize_non_neg(clamp_margin);
+    let gap = sanitize_non_neg_f64(anchor_gap);
+    let raw_margin = sanitize_non_neg_f64(clamp_margin);
     // Shrink margins cleanly if the display work area is narrower than `2 * margin`.
     let margin_x = if work_w > raw_margin * 2.0 {
         raw_margin
@@ -138,10 +156,10 @@ pub fn compute_flyout_placement(
         0.0
     };
 
-    let avail_w = (work_w - margin_x * 2.0).max(f32::EPSILON);
-    let avail_h = (work_h - margin_y * 2.0).max(f32::EPSILON);
-    let w = sanitize_pos(content_width, 1.0).min(avail_w);
-    let h = sanitize_pos(content_height, 1.0).min(avail_h);
+    let avail_w = (work_w - margin_x * 2.0).max(f32::EPSILON as f64);
+    let avail_h = (work_h - margin_y * 2.0).max(f32::EPSILON as f64);
+    let w = sanitize_pos_f64(content_width, 1.0).min(avail_w);
+    let h = sanitize_pos_f64(content_height, 1.0).min(avail_h);
 
     let min_x = work_x + margin_x;
     let max_x = (work_x + work_w - margin_x - w).max(min_x);
@@ -153,12 +171,21 @@ pub fn compute_flyout_placement(
     let work_left = min_x;
     let work_top = min_y;
 
-    let candidate = initial_edge(preferred_edge, bar_edge, anchor, work, h, gap);
+    let candidate = initial_edge(
+        preferred_edge,
+        bar_edge,
+        anchor_y,
+        anchor_h,
+        work_y,
+        work_h,
+        h,
+        gap,
+    );
 
     let (resolved_edge, flipped) = match candidate {
         FlyoutEdge::Bottom => {
-            let room_below = work_bottom - (anchor.y + anchor.height + gap);
-            let room_above = (anchor.y - gap) - work_top;
+            let room_below = work_bottom - (anchor_y + anchor_h + gap);
+            let room_above = (anchor_y - gap) - work_top;
             if room_below < h && room_above > room_below {
                 (FlyoutEdge::Top, true)
             } else {
@@ -166,8 +193,8 @@ pub fn compute_flyout_placement(
             }
         }
         FlyoutEdge::Top => {
-            let room_above = (anchor.y - gap) - work_top;
-            let room_below = work_bottom - (anchor.y + anchor.height + gap);
+            let room_above = (anchor_y - gap) - work_top;
+            let room_below = work_bottom - (anchor_y + anchor_h + gap);
             if room_above < h && room_below > room_above {
                 (FlyoutEdge::Bottom, true)
             } else {
@@ -175,8 +202,8 @@ pub fn compute_flyout_placement(
             }
         }
         FlyoutEdge::Right => {
-            let room_right = work_right - (anchor.x + anchor.width + gap);
-            let room_left = (anchor.x - gap) - work_left;
+            let room_right = work_right - (anchor_x + anchor_w + gap);
+            let room_left = (anchor_x - gap) - work_left;
             if room_right < w && room_left > room_right {
                 (FlyoutEdge::Left, true)
             } else {
@@ -184,8 +211,8 @@ pub fn compute_flyout_placement(
             }
         }
         FlyoutEdge::Left => {
-            let room_left = (anchor.x - gap) - work_left;
-            let room_right = work_right - (anchor.x + anchor.width + gap);
+            let room_left = (anchor_x - gap) - work_left;
+            let room_right = work_right - (anchor_x + anchor_w + gap);
             if room_left < w && room_right > room_left {
                 (FlyoutEdge::Right, true)
             } else {
@@ -197,64 +224,76 @@ pub fn compute_flyout_placement(
 
     let (raw_x, raw_y) = match resolved_edge {
         FlyoutEdge::Bottom | FlyoutEdge::Auto => (
-            anchor.x + (anchor.width - w) * 0.5,
-            anchor.y + anchor.height + gap,
+            anchor_x + (anchor_w - w) * 0.5,
+            anchor_y + anchor_h + gap,
         ),
-        FlyoutEdge::Top => (
-            anchor.x + (anchor.width - w) * 0.5,
-            anchor.y - gap - h,
-        ),
-        FlyoutEdge::Right => (
-            anchor.x + anchor.width + gap,
-            anchor.y + (anchor.height - h) * 0.5,
-        ),
-        FlyoutEdge::Left => (
-            anchor.x - gap - w,
-            anchor.y + (anchor.height - h) * 0.5,
-        ),
+        FlyoutEdge::Top => (anchor_x + (anchor_w - w) * 0.5, anchor_y - gap - h),
+        FlyoutEdge::Right => (anchor_x + anchor_w + gap, anchor_y + (anchor_h - h) * 0.5),
+        FlyoutEdge::Left => (anchor_x - gap - w, anchor_y + (anchor_h - h) * 0.5),
     };
 
     // When an anchor sits inside an adjacent OS bar (e.g. macOS menu bar at `anchor.bottom <= work_y`
     // or Windows taskbar at `anchor.y >= work_y + work_h`), allow `anchor_gap` on the bar-facing edge
     // instead of forcing the larger `clamp_margin`, while preserving `clamp_margin` on all other edges.
-    let bar_eps = 0.5f32;
+    let bar_eps = 0.5_f64;
     let clamp_min_x = if resolved_edge == FlyoutEdge::Right
-        && anchor.x + anchor.width <= work_x + bar_eps
+        && anchor_x + anchor_w <= work_x + bar_eps
     {
         work_x
     } else {
         min_x
     };
     let clamp_max_x = if resolved_edge == FlyoutEdge::Left
-        && anchor.x >= work_x + work_w - bar_eps
+        && anchor_x >= work_x + work_w - bar_eps
     {
         (work_x + work_w - w).max(clamp_min_x)
     } else {
         max_x.max(clamp_min_x)
     };
     let clamp_min_y = if matches!(resolved_edge, FlyoutEdge::Bottom | FlyoutEdge::Auto)
-        && anchor.y + anchor.height <= work_y + bar_eps
+        && anchor_y + anchor_h <= work_y + bar_eps
     {
         work_y
     } else {
         min_y
     };
     let clamp_max_y = if resolved_edge == FlyoutEdge::Top
-        && anchor.y >= work_y + work_h - bar_eps
+        && anchor_y >= work_y + work_h - bar_eps
     {
         (work_y + work_h - h).max(clamp_min_y)
     } else {
         max_y.max(clamp_min_y)
     };
 
-    let x = raw_x.clamp(clamp_min_x, clamp_max_x);
-    let y = raw_y.clamp(clamp_min_y, clamp_max_y);
+    let x = safe_clamp_f64(raw_x, clamp_min_x, clamp_max_x);
+    let y = safe_clamp_f64(raw_y, clamp_min_y, clamp_max_y);
+
+    let (fx, fw) = clamp_axis_f32(x, w, work_x, work_x + work_w);
+    let (fy, fh) = clamp_axis_f32(y, h, work_y, work_y + work_h);
 
     FlyoutPlacement {
-        rect: WindowRect::new(x, y, w, h),
+        rect: WindowRect::new(fx, fy, fw, fh),
         resolved_edge,
         flipped,
     }
+}
+
+/// Converts a single axis `(pos, size)` back to `f32` while guaranteeing `pos >= work_lo` and
+/// `pos + size <= work_hi` in `f32` arithmetic (preventing 1-ULP rounding bleed).
+#[inline]
+fn clamp_axis_f32(pos: f64, size: f64, work_lo: f64, work_hi: f64) -> (f32, f32) {
+    let lo_f = work_lo as f32;
+    let hi_f = work_hi as f32;
+    let mut p = (pos as f32).clamp(lo_f, hi_f);
+    let max_span = (hi_f - p).max(0.0);
+    let mut s = (size as f32).clamp(0.0, max_span);
+    if p + s > hi_f {
+        s = s.next_down().max(0.0);
+    }
+    if p < lo_f {
+        p = lo_f;
+    }
+    (p, s)
 }
 
 /// Zero-allocation convenience wrapper returning only the placed, clamped logical [`WindowRect`].
@@ -283,38 +322,97 @@ pub fn compute_flyout_rect(
     .rect
 }
 
+#[inline]
+fn snap_axis(pos: f64, size: f64, work_lo: f64, work_hi: f64, sf: f64) -> (f32, f32) {
+    let lo_f = work_lo as f32;
+    let hi_f = work_hi as f32;
+    let min_px = (work_lo * sf).ceil();
+    let max_px = (work_hi * sf).floor();
+
+    // Sub-pixel work area (< 1 physical pixel): keep strictly clamped within `[work_lo, work_hi]`.
+    if !min_px.is_finite() || !max_px.is_finite() || max_px - min_px < 1.0 {
+        let clamped_s = size.clamp(0.0, (work_hi - work_lo).max(0.0));
+        let clamped_p = safe_clamp_f64(pos, work_lo, (work_hi - clamped_s).max(work_lo));
+        return clamp_axis_f32(clamped_p, clamped_s, work_lo, work_hi);
+    }
+
+    let avail_px = max_px - min_px;
+    let mut w_px = (size * sf).round().clamp(1.0, avail_px);
+    let mut x_px = (pos * sf)
+        .round()
+        .clamp(min_px, (max_px - w_px).max(min_px));
+
+    // Guard against 1-ULP `f32` division overshoot on fractional scales (e.g. 1.3, 1.25, 1.5, 1.75).
+    let mut fx = (x_px / sf) as f32;
+    if fx < lo_f && x_px + 1.0 <= max_px {
+        x_px += 1.0;
+        fx = (x_px / sf) as f32;
+    }
+    if fx < lo_f {
+        fx = lo_f;
+    }
+
+    let mut fw = (w_px / sf) as f32;
+    while fx + fw > hi_f && x_px > min_px {
+        x_px -= 1.0;
+        let cand = (x_px / sf) as f32;
+        if cand < lo_f {
+            break;
+        }
+        fx = cand;
+    }
+    while fx + fw > hi_f && w_px > 1.0 {
+        w_px -= 1.0;
+        fw = (w_px / sf) as f32;
+    }
+    if fx + fw > hi_f {
+        fw = (hi_f - fx).max(0.0);
+        if fx + fw > hi_f {
+            fw = fw.next_down().max(0.0);
+        }
+    }
+    (fx, fw)
+}
+
 /// Snaps a logical [`WindowRect`] to physical pixel boundaries for a display with `scale_factor`
-/// while preserving clamping inside `display_work_area` (zero heap allocations).
+/// while strictly guaranteeing the output stays finite and inside `display_work_area` even at
+/// fractional scales (`1.25`, `1.3`, `1.5`, `1.75`) and sub-pixel work areas (zero allocations).
 #[inline]
 pub fn snap_rect_to_scale(
     rect: WindowRect,
     display_work_area: WindowRect,
     scale_factor: f32,
 ) -> WindowRect {
-    if !scale_factor.is_finite() || scale_factor <= 0.0 {
-        return rect;
-    }
-    let min_x_px = (display_work_area.x * scale_factor).ceil();
-    let max_right_px = ((display_work_area.x + display_work_area.width) * scale_factor).floor();
-    let min_y_px = (display_work_area.y * scale_factor).ceil();
-    let max_bottom_px = ((display_work_area.y + display_work_area.height) * scale_factor).floor();
-    let avail_w_px = (max_right_px - min_x_px).max(1.0);
-    let avail_h_px = (max_bottom_px - min_y_px).max(1.0);
+    let work_x = sanitize_coord_f64(display_work_area.x, 0.0);
+    let work_y = sanitize_coord_f64(display_work_area.y, 0.0);
+    let work_w = sanitize_pos_f64(display_work_area.width, 1.0);
+    let work_h = sanitize_pos_f64(display_work_area.height, 1.0);
 
-    let w_px = (rect.width * scale_factor).round().clamp(1.0, avail_w_px);
-    let h_px = (rect.height * scale_factor).round().clamp(1.0, avail_h_px);
-    let x_px = (rect.x * scale_factor)
-        .round()
-        .clamp(min_x_px, (max_right_px - w_px).max(min_x_px));
-    let y_px = (rect.y * scale_factor)
-        .round()
-        .clamp(min_y_px, (max_bottom_px - h_px).max(min_y_px));
-    WindowRect::new(
-        x_px / scale_factor,
-        y_px / scale_factor,
-        w_px / scale_factor,
-        h_px / scale_factor,
-    )
+    let rx = sanitize_coord_f64(rect.x, work_x);
+    let ry = sanitize_coord_f64(rect.y, work_y);
+    let rw = sanitize_non_neg_f64(rect.width).min(work_w);
+    let rh = sanitize_non_neg_f64(rect.height).min(work_h);
+
+    if !scale_factor.is_finite() || scale_factor <= 0.0 {
+        let (fx, fw) = clamp_axis_f32(
+            safe_clamp_f64(rx, work_x, (work_x + work_w - rw).max(work_x)),
+            rw,
+            work_x,
+            work_x + work_w,
+        );
+        let (fy, fh) = clamp_axis_f32(
+            safe_clamp_f64(ry, work_y, (work_y + work_h - rh).max(work_y)),
+            rh,
+            work_y,
+            work_y + work_h,
+        );
+        return WindowRect::new(fx, fy, fw, fh);
+    }
+
+    let sf = (scale_factor as f64).min(1.0e6);
+    let (fx, fw) = snap_axis(rx, rw, work_x, work_x + work_w, sf);
+    let (fy, fh) = snap_axis(ry, rh, work_y, work_y + work_h, sf);
+    WindowRect::new(fx, fy, fw, fh)
 }
 
 #[inline]
@@ -335,10 +433,6 @@ fn rect_contains_point(rect: WindowRect, px: f32, py: f32) -> bool {
 
 /// Zero-allocation monotonic toggle-close debounce state machine
 /// (`[INV:popover-dismiss-deterministic]`).
-///
-/// Suppresses the cross-platform status-item toggle race where clicking the status item to dismiss
-/// an open flyout first triggers `WM_ACTIVATE(WA_INACTIVE)` (Win32) or a global click monitor
-/// (macOS) and milliseconds later delivers the status-item click event.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToggleDebounce {
@@ -360,9 +454,16 @@ impl ToggleDebounce {
     /// Creates a debounce state machine with an explicit suppression window in milliseconds.
     #[inline]
     pub const fn new(window_ms: u64) -> Self {
+        Self::from_raw_ns(window_ms.saturating_mul(1_000_000))
+    }
+
+    /// Creates a debounce state machine with an exact suppression window in nanoseconds
+    /// (preserving sub-millisecond windows across C ABI boundaries without truncation).
+    #[inline]
+    pub const fn from_raw_ns(window_ns: u64) -> Self {
         Self {
             last_dismissed_ns: 0,
-            window_ns: window_ms.saturating_mul(1_000_000),
+            window_ns,
             anchor_rect: WindowRect::new(0.0, 0.0, 0.0, 0.0),
             has_dismissal: false,
             has_anchor_rect: false,
@@ -409,11 +510,6 @@ impl ToggleDebounce {
 
     /// Pure read-only check returning `true` when a toggle click at monotonic timestamp `now_ns`
     /// (and optional logical screen click `point`) should be suppressed as a dismiss-reopen bounce.
-    ///
-    /// - Returns `false` if no dismissal is latched, if `now_ns < last_dismissed_ns` (non-monotonic
-    ///   clock / stale event), or if `now_ns - last_dismissed_ns > window_ns`.
-    /// - When both an `anchor_rect` was recorded AND `point` is provided, only suppresses clicks
-    ///   landing inside `anchor_rect` (so clicking a different status item opens immediately).
     #[inline]
     pub fn should_suppress_reopen(&self, now_ns: u64, point: Option<(f32, f32)>) -> bool {
         if !self.has_dismissal {
@@ -433,8 +529,8 @@ impl ToggleDebounce {
         true
     }
 
-    /// Checks [`Self::should_suppress_reopen`] and consumes (clears) the latched dismissal when
-    /// suppressed so a subsequent intentional tap is not blocked.
+    /// Consuming check: returns `true` and clears the latched dismissal if suppressed, so only one
+    /// status-item bounce click is eaten per dismissal.
     #[inline]
     pub fn should_suppress_and_consume(&mut self, now_ns: u64, point: Option<(f32, f32)>) -> bool {
         if self.should_suppress_reopen(now_ns, point) {

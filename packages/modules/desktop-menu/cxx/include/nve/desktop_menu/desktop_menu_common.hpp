@@ -28,8 +28,8 @@ inline constexpr size_t kMaxMenuItems = 2048u;
 inline constexpr uint8_t kMaxMenuDepth = 16u;
 inline constexpr uint32_t kMaxTrayIconDim = NVE_MAX_TRAY_ICON_DIM_PX;
 inline constexpr size_t kMaxTrayIconFrames = NVE_MAX_TRAY_ICON_FRAMES;
-inline constexpr uint16_t kMinTrayIconScaleX100 = 50u;
-inline constexpr uint16_t kMaxTrayIconScaleX100 = 1000u;
+inline constexpr uint16_t kMinTrayIconScaleX100 = NVE_DM_MIN_TRAY_ICON_SCALE_X100;
+inline constexpr uint16_t kMaxTrayIconScaleX100 = NVE_DM_MAX_TRAY_ICON_SCALE_X100;
 
 inline nve::hybrid::TrayAnchorRect tray_anchor_from_c(const NveDmCTrayAnchorRect& raw) noexcept {
   nve::hybrid::TrayAnchorRect out{};

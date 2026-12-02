@@ -171,10 +171,13 @@ unsafe extern "C" fn rt_destroy(handle: NveRuntimeHandle) {
             return;
         }
         // Drain and clear all host callbacks first so workers stop before reader drain.
-        rt.wake.clear_sink();
-        rt.intrinsic_size.clear();
-        rt.host_router.clear_callbacks();
-        if !rt.lock.try_acquire_write_timeout(DESTROY_WAIT_TIMEOUT) {
+        rt.core
+            .destroyed
+            .store(true, std::sync::atomic::Ordering::Release);
+        rt.core.wake.clear_sink();
+        rt.core.intrinsic_size.clear();
+        rt.core.host_router.clear_callbacks();
+        if !rt.core.lock.try_acquire_write_timeout(DESTROY_WAIT_TIMEOUT) {
             set_last_error(
                 "destroy timed out waiting for active scene_acquire reader; leaking runtime to avoid UAF",
             );
@@ -235,7 +238,7 @@ unsafe extern "C" fn rt_attach_app_interface(
         // Construct the adapter BEFORE resetting or replacing live surface state so a failing
         // `nve_get_interface` leaves any existing app and published view intact.
         // SAFETY: Host guarantees `f` is a valid NVE `nve_get_interface` symbol.
-        let adapter = unsafe { CAbiAppAdapter::from_get_interface(f, rt.surface_id) }?;
+        let adapter = unsafe { CAbiAppAdapter::from_get_interface(f, rt.core.surface_id) }?;
         rt.attach_app_shared(Box::new(adapter))
     })
 }
@@ -347,7 +350,7 @@ unsafe extern "C" fn rt_scene_acquire(
 
 unsafe extern "C" fn rt_scene_release(handle: NveRuntimeHandle) -> i32 {
     with_runtime("nve_runtime::scene_release", handle, |rt| {
-        if rt.lock.release_read() {
+        if rt.core.lock.release_read() {
             Ok(())
         } else {
             Err(RuntimeError::InvalidArg(

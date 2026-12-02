@@ -7,8 +7,8 @@
 use std::marker::PhantomData;
 
 use nve_abi::{
-    FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveIntrinsicSize,
-    NveSizeConstraints, SurfaceId, ValidatedEvents,
+    FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveHostCallbacks,
+    NveIntrinsicSize, NveSizeConstraints, SurfaceId, ValidatedEvents,
 };
 use nve_engine::{HotPatchMsg, NveApp};
 
@@ -20,20 +20,7 @@ pub(crate) fn default_measure_surface(
     _surface: &mut DioxusSurface,
     constraints: NveSizeConstraints,
 ) -> NveIntrinsicSize {
-    let w = if constraints.max_w.is_finite() {
-        constraints.max_w.max(constraints.min_w)
-    } else {
-        constraints.min_w
-    };
-    let h = if constraints.max_h.is_finite() {
-        constraints.max_h.max(constraints.min_h)
-    } else {
-        constraints.min_h
-    };
-    NveIntrinsicSize {
-        width: w,
-        height: h,
-    }
+    nve_engine::default_measure_constraints(constraints)
 }
 
 /// Shared `NVE_SIG1` signal snapshot helper used by [`DioxusSurfaceApp`] and [`crate::DioxusMultiSurfaceNveApp`].
@@ -140,6 +127,10 @@ impl<S: DioxusAppSpec> NveApp for DioxusSurfaceApp<S> {
         if !state.is_empty() {
             let _ = self.surface.hydrate_signals(state);
         }
+    }
+
+    fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) {
+        self.surface.bind_host(callbacks);
     }
 
     fn dispatch_host_events(&mut self, batch: &[u8]) -> bool {

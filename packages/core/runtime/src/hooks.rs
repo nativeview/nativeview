@@ -106,8 +106,8 @@ impl SurfaceRuntime {
             }
             Ok(())
         })?;
-        self.intrinsic_size.notify();
-        self.wake.trigger();
+        self.core.intrinsic_size.notify();
+        self.core.wake.trigger();
         Ok(())
     }
 
@@ -173,14 +173,14 @@ impl SurfaceRuntime {
     ) -> Result<(), RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
-        self.intrinsic_size.set(cb);
+        self.core.intrinsic_size.set(cb);
         Ok(())
     }
 
     /// Borrows this surface's runtime-owned [`RuntimeHostRouter`].
     #[inline]
     pub fn host_router(&self) -> &RuntimeHostRouter {
-        &self.host_router
+        &self.core.host_router
     }
 
     /// Installs or clears the host's C-ABI [`NveHostCallbacks`] (`NVE_IFACE_HOST = 5`).
@@ -194,7 +194,7 @@ impl SurfaceRuntime {
     ) -> Result<(), RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
-        self.host_router.set_callbacks(callbacks);
+        self.core.host_router.set_callbacks(callbacks);
         Ok(())
     }
 
@@ -205,7 +205,7 @@ impl SurfaceRuntime {
     ) -> Result<(), RuntimeError> {
         self.check_not_poisoned()?;
         self.check_owner_thread()?;
-        self.host_router.set_provider(provider);
+        self.core.host_router.set_provider(provider);
         Ok(())
     }
 
@@ -218,7 +218,7 @@ impl SurfaceRuntime {
         payload: &[u8],
     ) -> Result<bool, RuntimeError> {
         self.check_not_poisoned()?;
-        Ok(self.host_router.complete_request(request_id, status, payload))
+        Ok(self.core.host_router.complete_request(request_id, status, payload))
     }
 
     /// Enqueues an unsolicited host push event from ANY thread and triggers `WakeBridge`.
@@ -229,7 +229,7 @@ impl SurfaceRuntime {
         payload: &[u8],
     ) -> Result<(), RuntimeError> {
         self.check_not_poisoned()?;
-        self.host_router.push_event(service_id, event_id, payload);
+        self.core.host_router.push_event(service_id, event_id, payload);
         Ok(())
     }
 
@@ -241,7 +241,7 @@ impl SurfaceRuntime {
         payload: &[u8],
     ) -> Result<(), RuntimeError> {
         self.check_not_poisoned()?;
-        self.host_router.publish_channel(channel_id, flags, payload);
+        self.core.host_router.publish_channel(channel_id, flags, payload);
         Ok(())
     }
 

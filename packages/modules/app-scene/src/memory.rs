@@ -7,17 +7,18 @@ use std::sync::{Mutex, PoisonError};
 use nve_abi::SurfaceId;
 use nve_host_services::ServiceError;
 use nve_interop::{
-    AppPresence as InteropPresence, DismissPolicy as InteropDismiss, FlyoutAnchor,
-    FlyoutChrome as InteropChrome, FlyoutEdge as InteropEdge, FlyoutSizing as InteropSizing,
-    SceneState as InteropSceneState, SurfaceMaterial as InteropMaterial, SurfacePresentation,
-    ToggleDebounce, WindowDescriptor, WindowError, WindowFlags, WindowManager, WindowRect,
-    WindowState,
+    compute_flyout_rect, BarEdge, FlyoutAnchor, SceneState as InteropSceneState, ToggleDebounce,
+    WindowManager, WindowRect, DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
 };
 
+use crate::convert::{
+    map_wm_error, presence_from_interop, presence_to_interop, reanchor_to_interop, rect_to_interop,
+    scene_state_to_interop, spec_to_presentation,
+};
 use crate::generated::{
-    AppPresence, AppSceneCapabilities, DismissPolicy, DisplayInfo, FlyoutAnchorKind, FlyoutChrome,
-    FlyoutEdge, FlyoutReanchorSpec, FlyoutSizing, SceneState, ScreenRect, SurfaceBoundsUpdate,
-    SurfaceLifecycleKind, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,
+    AppPresence, AppSceneCapabilities, DisplayInfo, FlyoutAnchorKind, FlyoutReanchorSpec,
+    SceneState, ScreenRect, SurfaceBoundsUpdate, SurfaceLifecycleKind, SurfaceOpenSpec,
+    SurfaceRole,
 };
 use crate::policy::TRAY_TOGGLE_DEBOUNCE_MS;
 use crate::validate::{
@@ -162,175 +163,21 @@ impl MemoryAppScene {
         self.lock().wm.visible_window_count()
     }
 
+    #[must_use]
+    pub fn surface_bounds(&self, sid: SurfaceId) -> Option<ScreenRect> {
+        let st = self.lock();
+        st.wm.get(sid).map(|w| {
+            let b = w.descriptor.bounds;
+            ScreenRect::new(b.x, b.y, b.width, b.height)
+        })
+    }
+
     pub fn take_events(&self) -> Vec<AppSceneEvent> {
         std::mem::take(&mut self.lock().events)
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, MemoryState> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-fn map_wm_error(err: WindowError) -> ServiceError {
-    match err {
-        WindowError::WindowNotFound(sid) => {
-            ServiceError::InvalidArg(format!("surface {} not found", sid.raw()))
-        }
-        WindowError::SurfaceAlreadyHasWindow(sid) => {
-            ServiceError::InvalidArg(format!("surface {} already open", sid.raw()))
-        }
-        WindowError::ParentSurfaceNotWindow(sid) => {
-            ServiceError::InvalidArg(format!("parent surface {} not found", sid.raw()))
-        }
-        WindowError::InvalidDescriptor(msg) => ServiceError::InvalidArg(msg),
-        WindowError::BlockedByModalChild {
-            target,
-            modal_child,
-        } => ServiceError::InternalError(format!(
-            "surface {} blocked by modal child {}",
-            target.raw(),
-            modal_child.raw()
-        )),
-        WindowError::NotClosePending(sid) => {
-            ServiceError::InvalidArg(format!("surface {} is not close-pending", sid.raw()))
-        }
-        WindowError::WindowAlreadyClosed(sid) => {
-            ServiceError::InvalidArg(format!("surface {} already closed", sid.raw()))
-        }
-    }
-}
-
-fn rect_to_interop(r: ScreenRect) -> WindowRect {
-    WindowRect::new(r.x, r.y, r.width, r.height)
-}
-
-fn presence_to_interop(p: AppPresence) -> InteropPresence {
-    match p {
-        AppPresence::Standard => InteropPresence::Standard,
-        AppPresence::Accessory => InteropPresence::Accessory,
-        AppPresence::Adaptive => InteropPresence::Adaptive,
-    }
-}
-
-fn presence_from_interop(p: InteropPresence) -> AppPresence {
-    match p {
-        InteropPresence::Standard => AppPresence::Standard,
-        InteropPresence::Accessory => AppPresence::Accessory,
-        InteropPresence::Adaptive => AppPresence::Adaptive,
-    }
-}
-
-fn scene_state_to_interop(s: SceneState) -> InteropSceneState {
-    match s {
-        SceneState::Normal => InteropSceneState::Normal,
-        SceneState::Minimized => InteropSceneState::Minimized,
-        SceneState::Maximized => InteropSceneState::Maximized,
-        SceneState::Fullscreen => InteropSceneState::Fullscreen,
-        SceneState::Hibernated => InteropSceneState::Hibernated,
-    }
-}
-
-fn spec_to_presentation(spec: &SurfaceOpenSpec) -> Result<SurfacePresentation, ServiceError> {
-    let descriptor = WindowDescriptor {
-        title: spec.title.clone(),
-        bounds: rect_to_interop(spec.initial_bounds),
-        min_size: spec.min_size.map(|s| (s.width, s.height)),
-        max_size: spec.max_size.map(|s| (s.width, s.height)),
-        state: WindowState::Normal,
-        flags: WindowFlags::from_bits_truncate(spec.flags),
-    };
-    let parent = SurfaceId::from_raw(spec.parent_surface_id);
-    match spec.role {
-        SurfaceRole::Primary => Ok(SurfacePresentation::PrimaryWindow(descriptor)),
-        SurfaceRole::Secondary => Ok(SurfacePresentation::SecondaryWindow {
-            parent,
-            modal: descriptor.flags.contains(WindowFlags::MODAL),
-            descriptor,
-        }),
-        SurfaceRole::FloatingPanel => Ok(SurfacePresentation::FloatingPanel {
-            parent,
-            always_on_top: descriptor.flags.contains(WindowFlags::ALWAYS_ON_TOP),
-            follow_active_space: spec.follow_active_space,
-            descriptor,
-        }),
-        SurfaceRole::PictureInPicture => Ok(SurfacePresentation::PictureInPicture {
-            parent,
-            descriptor,
-        }),
-        SurfaceRole::Sheet => {
-            let parent_id = parent.ok_or_else(|| {
-                ServiceError::InvalidArg("Sheet role requires parent_surface_id".to_owned())
-            })?;
-            Ok(SurfacePresentation::Sheet {
-                parent: parent_id,
-                descriptor,
-            })
-        }
-        SurfaceRole::AnchoredFlyout => {
-            let anchor = match spec.anchor_kind {
-                FlyoutAnchorKind::StatusItem => FlyoutAnchor::StatusItem {
-                    item_id: spec.anchor_id,
-                    fallback_rect: spec.anchor_rect.map(rect_to_interop),
-                },
-                FlyoutAnchorKind::SurfaceRect => {
-                    let parent_id = parent.ok_or_else(|| {
-                        ServiceError::InvalidArg("SurfaceRect requires parent_surface_id".to_owned())
-                    })?;
-                    let rect = spec.anchor_rect.ok_or_else(|| {
-                        ServiceError::InvalidArg("SurfaceRect requires anchor_rect".to_owned())
-                    })?;
-                    FlyoutAnchor::SurfaceRect {
-                        surface_id: parent_id,
-                        rect: rect_to_interop(rect),
-                    }
-                }
-                FlyoutAnchorKind::ScreenRect => {
-                    let rect = spec.anchor_rect.ok_or_else(|| {
-                        ServiceError::InvalidArg("ScreenRect requires anchor_rect".to_owned())
-                    })?;
-                    FlyoutAnchor::ScreenRect(rect_to_interop(rect))
-                }
-                FlyoutAnchorKind::None => {
-                    return Err(ServiceError::InvalidArg(
-                        "AnchoredFlyout requires a non-None anchor_kind".to_owned(),
-                    ));
-                }
-            };
-            let preferred_edge = match spec.preferred_edge {
-                FlyoutEdge::Auto => InteropEdge::Auto,
-                FlyoutEdge::Top => InteropEdge::Top,
-                FlyoutEdge::Bottom => InteropEdge::Bottom,
-                FlyoutEdge::Left => InteropEdge::Left,
-                FlyoutEdge::Right => InteropEdge::Right,
-            };
-            let chrome = match spec.chrome {
-                FlyoutChrome::FloatingPanel => InteropChrome::FloatingPanel,
-                FlyoutChrome::AttachedPopover => InteropChrome::AttachedPopover,
-            };
-            let sizing = match spec.sizing {
-                FlyoutSizing::Fixed => InteropSizing::Fixed,
-                FlyoutSizing::Intrinsic => InteropSizing::Intrinsic,
-            };
-            let dismiss = match spec.dismiss {
-                DismissPolicy::Manual => InteropDismiss::Manual,
-                DismissPolicy::Transient => InteropDismiss::Transient,
-            };
-            let material = match spec.material {
-                SurfaceMaterial::Opaque => InteropMaterial::Opaque,
-                SurfaceMaterial::Transparent => InteropMaterial::Transparent,
-                SurfaceMaterial::PopoverVibrancy => InteropMaterial::PopoverVibrancy,
-                SurfaceMaterial::WindowBackdrop => InteropMaterial::WindowBackdrop,
-            };
-            Ok(SurfacePresentation::AnchoredFlyout {
-                anchor,
-                sizing,
-                preferred_edge,
-                chrome,
-                dismiss,
-                material,
-                descriptor,
-            })
-        }
     }
 }
 
@@ -411,6 +258,13 @@ impl MemoryState {
             )));
         };
         if !force && entry.hibernate_on_dismiss {
+            let already_hibernated = self
+                .wm
+                .get(sid)
+                .is_some_and(|w| w.scene_state == InteropSceneState::Hibernated);
+            if already_hibernated {
+                return Ok(());
+            }
             self.wm
                 .set_scene_state(sid, InteropSceneState::Hibernated)
                 .map_err(map_wm_error)?;
@@ -422,6 +276,16 @@ impl MemoryState {
                 surface_id: sid,
                 kind: SurfaceLifecycleKind::Hibernated,
             });
+            return Ok(());
+        }
+        if !force {
+            let emitted = self.wm.request_close(sid).map_err(map_wm_error)?;
+            if emitted {
+                self.events.push(AppSceneEvent::SurfaceLifecycle {
+                    surface_id: sid,
+                    kind: SurfaceLifecycleKind::CloseRequested,
+                });
+            }
             return Ok(());
         }
         let closed = self.wm.close_window(sid).map_err(map_wm_error)?;
@@ -470,9 +334,12 @@ impl AppSceneBackend for MemoryAppScene {
     fn toggle_surface(&self, spec: SurfaceOpenSpec) -> Result<Option<SurfaceId>, ServiceError> {
         validate_surface_open_spec(&spec)?;
         let mut st = self.lock();
+        let anchor_point = spec
+            .anchor_rect
+            .map(|r| (r.x + r.width * 0.5, r.y + r.height * 0.5));
         if spec.role == SurfaceRole::AnchoredFlyout
             && spec.anchor_kind == FlyoutAnchorKind::StatusItem
-            && st.debounce.should_suppress_reopen(st.clock_ns, None)
+            && st.debounce.should_suppress_reopen(st.clock_ns, anchor_point)
         {
             st.debounce.clear();
             return Ok(None);
@@ -481,7 +348,11 @@ impl AppSceneBackend for MemoryAppScene {
             && let Some(win) = st.wm.get(existing)
             && win.scene_state != InteropSceneState::Hibernated
         {
-            st.close_or_hibernate(existing, false)?;
+            let force_close = st
+                .surfaces
+                .get(&existing)
+                .is_none_or(|e| !e.hibernate_on_dismiss);
+            st.close_or_hibernate(existing, force_close)?;
             return Ok(None);
         }
         let mut singleton_spec = spec;
@@ -521,13 +392,18 @@ impl AppSceneBackend for MemoryAppScene {
         st.wm
             .set_bounds(surface_id, rect_to_interop(bounds))
             .map_err(map_wm_error)?;
+        let actual = st
+            .wm
+            .get(surface_id)
+            .map(|w| w.descriptor.bounds)
+            .unwrap_or_else(|| rect_to_interop(bounds));
         st.events.push(AppSceneEvent::SurfaceBoundsChanged {
             update: SurfaceBoundsUpdate {
                 surface_id: surface_id.raw(),
-                x: bounds.x,
-                y: bounds.y,
-                width: bounds.width,
-                height: bounds.height,
+                x: actual.x,
+                y: actual.y,
+                width: actual.width,
+                height: actual.height,
                 scale_factor: 1.0,
             },
         });
@@ -540,17 +416,24 @@ impl AppSceneBackend for MemoryAppScene {
         state: SceneState,
     ) -> Result<(), ServiceError> {
         let mut st = self.lock();
+        let target = scene_state_to_interop(state);
+        let unchanged = st
+            .wm
+            .get(surface_id)
+            .is_some_and(|w| w.scene_state == target && w.descriptor.state == target);
         st.wm
-            .set_scene_state(surface_id, scene_state_to_interop(state))
+            .set_scene_state(surface_id, target)
             .map_err(map_wm_error)?;
-        st.events
-            .push(AppSceneEvent::SurfaceStateChanged { surface_id, state });
+        if !unchanged {
+            st.events
+                .push(AppSceneEvent::SurfaceStateChanged { surface_id, state });
+        }
         Ok(())
     }
 
     fn reanchor_flyout(&self, spec: FlyoutReanchorSpec) -> Result<(), ServiceError> {
         let sid = validate_flyout_reanchor_spec(&spec)?;
-        let st = self.lock();
+        let mut st = self.lock();
         let Some(entry) = st.surfaces.get(&sid) else {
             return Err(ServiceError::InvalidArg(format!(
                 "surface {} not found",
@@ -563,6 +446,68 @@ impl AppSceneBackend for MemoryAppScene {
                 sid.raw()
             )));
         }
+        let (anchor, edge) = reanchor_to_interop(&spec)?;
+        st.wm
+            .reanchor_flyout(sid, anchor, edge)
+            .map_err(map_wm_error)?;
+
+        let current_bounds = st
+            .wm
+            .get(sid)
+            .map(|w| w.descriptor.bounds)
+            .unwrap_or_default();
+        let anchor_screen_rect = match anchor {
+            FlyoutAnchor::StatusItem { fallback_rect, .. } => fallback_rect,
+            FlyoutAnchor::ScreenRect(r) => Some(r),
+            FlyoutAnchor::SurfaceRect {
+                surface_id: pid,
+                rect,
+            } => st.wm.get(pid).map(|p| {
+                WindowRect::new(
+                    p.descriptor.bounds.x + rect.x,
+                    p.descriptor.bounds.y + rect.y,
+                    rect.width,
+                    rect.height,
+                )
+            }),
+        };
+        let next_bounds = if let Some(anchor_rect) = anchor_screen_rect {
+            let work = st
+                .displays
+                .iter()
+                .find(|d| d.is_primary)
+                .or_else(|| st.displays.first())
+                .map(|d| WindowRect::new(d.work_x, d.work_y, d.work_width, d.work_height))
+                .unwrap_or(WindowRect::new(0.0, 0.0, 1440.0, 900.0));
+            compute_flyout_rect(
+                anchor_rect,
+                current_bounds.width,
+                current_bounds.height,
+                work,
+                edge,
+                BarEdge::Unknown,
+                DEFAULT_FLYOUT_ANCHOR_GAP_PX,
+                DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
+            )
+        } else {
+            current_bounds
+        };
+        st.wm.set_bounds(sid, next_bounds).map_err(map_wm_error)?;
+        let actual = st
+            .wm
+            .get(sid)
+            .map(|w| w.descriptor.bounds)
+            .unwrap_or(next_bounds);
+        st.events.push(AppSceneEvent::SurfaceBoundsChanged {
+            update: SurfaceBoundsUpdate {
+                surface_id: sid.raw(),
+                x: actual.x,
+                y: actual.y,
+                width: actual.width,
+                height: actual.height,
+                scale_factor: 1.0,
+            },
+        });
         Ok(())
     }
 

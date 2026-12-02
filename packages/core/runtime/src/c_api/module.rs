@@ -42,12 +42,16 @@ pub(super) unsafe extern "C" fn rt_module_load(utf8_path: NveStrSlice) -> NveMod
 }
 
 pub(super) unsafe extern "C" fn rt_module_from_interface(
-    get_iface: NveGetInterfaceFn,
+    get_iface: Option<NveGetInterfaceFn>,
 ) -> NveModuleHandle {
     runtime_catch_unwind(
         "nve_runtime::module_from_interface",
         std::ptr::null_mut(),
         || {
+            let Some(get_iface) = get_iface else {
+                set_last_error("null NveGetInterfaceFn");
+                return std::ptr::null_mut();
+            };
             let module = RuntimeModule::from_get_interface(get_iface);
             Box::into_raw(Box::new(module)).cast::<c_void>()
         },

@@ -419,9 +419,9 @@ impl SurfaceRuntime {
     /// when no app is attached.
     pub fn direct_surface_token(&self) -> Result<SurfaceToken, RuntimeError> {
         self.check_not_poisoned()?;
-        let _guard = self.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
+        let _guard = self.core.lock.read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: Reader lock held for `_guard`'s lifetime.
-        let inner = unsafe { &*self.inner.get() };
+        let inner = unsafe { &*self.core.inner.get() };
         Ok(inner
             .direct_binding
             .as_ref()

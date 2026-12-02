@@ -6,9 +6,9 @@ use std::collections::BTreeMap;
 use nve_abi::SurfaceId;
 
 use super::{
-    validate_constraints, AppPresence, ManagedWindow, SceneState, SurfacePresentation,
-    WindowDescriptor, WindowError, WindowFlags, WindowLifecycleEvent, WindowLifecycleState,
-    WindowRect, WindowState, MAX_WINDOW_TITLE_BYTES,
+    validate_constraints, AppPresence, FlyoutAnchor, FlyoutEdge, ManagedWindow, SceneState,
+    SurfacePresentation, WindowDescriptor, WindowError, WindowFlags, WindowLifecycleEvent,
+    WindowLifecycleState, WindowRect, WindowState, MAX_WINDOW_TITLE_BYTES,
 };
 
 #[derive(Debug, Default)]
@@ -174,7 +174,7 @@ impl WindowManager {
                 cascade_close,
             },
         );
-        if is_primary || self.primary_window.is_none() {
+        if is_primary {
             self.primary_window = Some(surface_id);
         }
         self.events.push(WindowLifecycleEvent::Opened {
@@ -182,7 +182,9 @@ impl WindowManager {
             bounds,
             state,
         });
-        self.set_focus_internal(Some(surface_id));
+        if state != WindowState::Hibernated {
+            self.set_focus_internal(Some(surface_id));
+        }
         Ok(surface_id)
     }
 
@@ -214,6 +216,11 @@ impl WindowManager {
         if !win.presentation.is_window() {
             return Err(WindowError::InvalidDescriptor(
                 "headless surface cannot receive window focus".into(),
+            ));
+        }
+        if win.scene_state == SceneState::Hibernated {
+            return Err(WindowError::InvalidDescriptor(
+                "hibernated surface cannot receive window focus".into(),
             ));
         }
         if let Some(modal_child) = self.active_modal_blocker(surface_id) {
@@ -311,22 +318,7 @@ impl WindowManager {
         surface_id: SurfaceId,
         state: WindowState,
     ) -> Result<(), WindowError> {
-        let win = self
-            .windows
-            .get_mut(&surface_id)
-            .ok_or(WindowError::WindowNotFound(surface_id))?;
-        let next_scene = SceneState::from(state);
-        if win.descriptor.state != state || win.scene_state != next_scene {
-            win.descriptor.state = state;
-            win.scene_state = next_scene;
-            self.events
-                .push(WindowLifecycleEvent::StateChanged { surface_id, state });
-            self.events.push(WindowLifecycleEvent::SceneStateChanged {
-                surface_id,
-                state: next_scene,
-            });
-        }
-        Ok(())
+        self.set_scene_state(surface_id, state)
     }
 
     pub fn set_scene_state(
@@ -334,36 +326,65 @@ impl WindowManager {
         surface_id: SurfaceId,
         state: SceneState,
     ) -> Result<(), WindowError> {
-        let (changed, win_state_changed, release_focus) = {
+        let release_focus = {
             let win = self
                 .windows
                 .get_mut(&surface_id)
                 .ok_or(WindowError::WindowNotFound(surface_id))?;
-            if win.scene_state == state {
+            if win.scene_state == state && win.descriptor.state == state {
                 return Ok(());
             }
             win.scene_state = state;
-            let ws_changed = if state != SceneState::Hibernated && win.descriptor.state != state {
-                win.descriptor.state = state;
-                Some(state)
-            } else {
-                None
-            };
-            (true, ws_changed, state == SceneState::Hibernated)
+            win.descriptor.state = state;
+            state == SceneState::Hibernated
         };
-        if changed {
-            if let Some(ws) = win_state_changed {
-                self.events
-                    .push(WindowLifecycleEvent::StateChanged { surface_id, state: ws });
-            }
-            self.events
-                .push(WindowLifecycleEvent::SceneStateChanged { surface_id, state });
-            if release_focus && self.focused_window == Some(surface_id) {
-                let next = self.next_focusable_window(Some(surface_id));
-                self.set_focus_internal(next);
-            }
+        self.events
+            .push(WindowLifecycleEvent::StateChanged { surface_id, state });
+        self.events
+            .push(WindowLifecycleEvent::SceneStateChanged { surface_id, state });
+        if release_focus && self.focused_window == Some(surface_id) {
+            let next = self.next_focusable_window(Some(surface_id));
+            self.set_focus_internal(next);
         }
         Ok(())
+    }
+
+    /// Updates the stored anchor and preferred edge on an existing `AnchoredFlyout` surface.
+    pub fn reanchor_flyout(
+        &mut self,
+        surface_id: SurfaceId,
+        anchor: FlyoutAnchor,
+        preferred_edge: FlyoutEdge,
+    ) -> Result<(), WindowError> {
+        anchor.validate()?;
+        if let FlyoutAnchor::SurfaceRect {
+            surface_id: parent_id,
+            ..
+        } = anchor
+            && self.windows.get(&parent_id).is_none_or(|w| {
+                w.lifecycle == WindowLifecycleState::Closed || !w.presentation.is_window()
+            })
+        {
+            return Err(WindowError::ParentSurfaceNotWindow(parent_id));
+        }
+        let win = self
+            .windows
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?;
+        match &mut win.presentation {
+            SurfacePresentation::AnchoredFlyout {
+                anchor: cur_anchor,
+                preferred_edge: cur_edge,
+                ..
+            } => {
+                *cur_anchor = anchor;
+                *cur_edge = preferred_edge;
+                Ok(())
+            }
+            _ => Err(WindowError::InvalidDescriptor(
+                "surface is not an AnchoredFlyout".into(),
+            )),
+        }
     }
 
     pub fn set_decorations(
@@ -572,7 +593,18 @@ impl WindowManager {
         &self.windows
     }
 
+    #[inline]
+    pub fn pending_event_count(&self) -> usize {
+        self.events.len()
+    }
+
     pub fn drain_events(&mut self) -> Vec<WindowLifecycleEvent> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Drains at most `max` queued lifecycle events in FIFO order without discarding excess events.
+    pub fn drain_events_up_to(&mut self, max: usize) -> Vec<WindowLifecycleEvent> {
+        let n = self.events.len().min(max);
+        self.events.drain(..n).collect()
     }
 }

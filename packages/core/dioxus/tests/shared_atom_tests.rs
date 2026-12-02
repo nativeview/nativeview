@@ -200,5 +200,203 @@ fn multi_surface_app_routes_surface_keys_and_initial_props() {
     // SAFETY: `props` outlives `props_ref`.
     let props_ref = unsafe { nve_abi::NvePropsRef::from_slice(&props) };
     assert!(nve_app.set_props(props_ref));
-    assert!(!nve_app.render(nve_abi::FrameId(1)).is_empty());
+    let nve2_bytes = nve_app.render(nve_abi::FrameId(1));
+    assert!(!nve2_bytes.is_empty());
+    let mut rt_check = make_runtime(SurfaceId::new(3, 0));
+    rt_check.submit_nve2(nve2_bytes).expect("submit nve2");
+    rt_check.tick(0.016).expect("tick check");
+    assert_eq!(read_text_slab(&rt_check), "settings:2");
+}
+
+static CABI_SHARED_VALUE: SharedAtom<u32> = SharedAtom::new(|| 1);
+
+struct CAbiSharedMultiApp;
+
+impl DioxusMultiSurfaceApp for CAbiSharedMultiApp {
+    fn mount_surface(ctx: SurfaceMountCtx) -> Element {
+        let key = ctx.surface_key().to_owned();
+        let props_len = ctx.initial_props().len();
+        let shared = use_shared_atom(&CABI_SHARED_VALUE);
+        let val = shared.get();
+        rsx! {
+            text { "{key}:{props_len}|v={val}" }
+        }
+    }
+}
+
+type ExportedCAbiSharedMultiApp = DioxusMultiSurfaceNveApp<CAbiSharedMultiApp>;
+nve_engine::export_nve_app!(
+    ExportedCAbiSharedMultiApp,
+    symbol = test_cabi_shared_multi_get_interface
+);
+
+unsafe extern "C" {
+    fn test_cabi_shared_multi_get_interface(
+        interface_id: nve_abi::InterfaceId,
+    ) -> *const std::ffi::c_void;
+}
+
+#[test]
+fn shared_atom_live_across_cabi_app_adapter_multi_surface_module() {
+    CABI_SHARED_VALUE.set(1);
+    let module = nve_runtime::RuntimeModule::from_get_interface(test_cabi_shared_multi_get_interface);
+
+    let wakes_s2 = Arc::new(AtomicUsize::new(0));
+    let mut rt1 = make_runtime(SurfaceId::new(301, 0));
+    let mut rt2 = make_runtime(SurfaceId::new(302, 0));
+    {
+        let wakes = wakes_s2.clone();
+        rt2.wake_bridge().set_sink(Arc::new(move || {
+            wakes.fetch_add(1, Ordering::AcqRel);
+        }));
+    }
+
+    module
+        .attach_surface(&rt1, "popover", &[1])
+        .expect("attach surface 1");
+    module
+        .attach_surface(&rt2, "settings", &[9, 8])
+        .expect("attach surface 2");
+
+    rt1.tick(0.016).expect("tick 1 initial");
+    rt2.tick(0.016).expect("tick 2 initial");
+    assert_eq!(read_text_slab(&rt1), "popover:1|v=1");
+    assert_eq!(read_text_slab(&rt2), "settings:2|v=1");
+
+    let wakes_before = wakes_s2.load(Ordering::Acquire);
+    CABI_SHARED_VALUE.set(77);
+    assert!(
+        wakes_s2.load(Ordering::Acquire) > wakes_before,
+        "CAbiAppAdapter surface must wake via NveHostCallbacks::METHOD_WINDOW_REQUEST_FRAME"
+    );
+
+    assert!(rt1.tick(0.016).expect("tick 1 updated"));
+    assert!(rt2.tick(0.016).expect("tick 2 updated"));
+    assert_eq!(read_text_slab(&rt1), "popover:1|v=77");
+    assert_eq!(read_text_slab(&rt2), "settings:2|v=77");
+}
+
+static SIBLING_ATOM: SharedAtom<u32> = SharedAtom::new(|| 5);
+static SIBLING_TRIGGER: SharedAtom<u32> = SharedAtom::new(|| 0);
+
+#[component]
+fn SiblingWriter(target_val: u32) -> Element {
+    let atom = use_shared_atom(&SIBLING_ATOM);
+    let current = atom.get();
+    if target_val != 0 && current != target_val {
+        atom.set(target_val);
+    }
+    let after = atom.get();
+    rsx! { text { "A={after}" } }
+}
+
+#[component]
+fn SiblingReader() -> Element {
+    let atom = use_shared_atom(&SIBLING_ATOM);
+    let current = atom.get();
+    rsx! { text { "B={current}" } }
+}
+
+fn sibling_sync_root() -> Element {
+    let trigger = use_shared_atom(&SIBLING_TRIGGER);
+    let target = trigger.get();
+    rsx! {
+        SiblingWriter { target_val: target }
+        SiblingReader {}
+    }
+}
+
+#[test]
+fn shared_atom_deduplicates_signal_and_keeps_siblings_in_sync() {
+    SIBLING_ATOM.set(5);
+    SIBLING_TRIGGER.set(0);
+    let sid = SurfaceId::new(401, 0);
+    let mut rt = make_runtime(sid);
+    let surface = DioxusSurface::new(sid, sibling_sync_root);
+    let bridge = surface.shared_atoms().clone();
+    rt.attach_app(Box::new(DioxusRuntimeApp::new(surface)))
+        .expect("attach sibling surface");
+
+    rt.tick(0.016).expect("initial tick");
+    assert_eq!(read_text_slab(&rt).replace('\0', ""), "A=5B=5");
+    // Two sibling components on the same surface share ONE deduplicated BridgeSlot for SIBLING_ATOM.
+    assert_eq!(bridge.active_slot_count(), 2); // SIBLING_TRIGGER + SIBLING_ATOM (deduplicated)
+    assert_eq!(SIBLING_ATOM.subscriber_count(), 1);
+
+    // Trigger SiblingWriter to call `handle.set(88)` -> SiblingReader on the same surface MUST sync!
+    SIBLING_TRIGGER.set(88);
+    rt.tick(0.016).expect("update tick");
+    rt.tick(0.016).expect("settle tick");
+    assert_eq!(read_text_slab(&rt).replace('\0', ""), "A=88B=88");
+}
+
+static LEAK_CHECK_ATOM: SharedAtom<u32> = SharedAtom::new(|| 1);
+static SHOW_CHILD: SharedAtom<bool> = SharedAtom::new(|| true);
+
+#[component]
+fn EphemeralSubscriber() -> Element {
+    let atom = use_shared_atom(&LEAK_CHECK_ATOM);
+    let v = atom.get();
+    rsx! { text { "{v}" } }
+}
+
+fn mount_unmount_root() -> Element {
+    let show = use_shared_atom(&SHOW_CHILD).get();
+    if show {
+        rsx! { EphemeralSubscriber {} }
+    } else {
+        rsx! { text { "off" } }
+    }
+}
+
+#[test]
+fn repeated_mount_unmount_frees_root_scope_signal_slots_without_leak() {
+    LEAK_CHECK_ATOM.set(1);
+    SHOW_CHILD.set(false);
+    let sid = SurfaceId::new(402, 0);
+    let mut rt = make_runtime(sid);
+    let surface = DioxusSurface::new(sid, mount_unmount_root);
+    let bridge = surface.shared_atoms().clone();
+    rt.attach_app(Box::new(DioxusRuntimeApp::new(surface)))
+        .expect("attach mount/unmount surface");
+
+    rt.tick(0.016).expect("tick 0");
+    assert_eq!(read_text_slab(&rt), "off");
+    assert_eq!(LEAK_CHECK_ATOM.subscriber_count(), 0);
+    assert_eq!(bridge.active_slot_count(), 1); // Only SHOW_CHILD
+
+    for i in 1..=200u32 {
+        LEAK_CHECK_ATOM.set(i);
+        SHOW_CHILD.set(true);
+        rt.tick(0.016).expect("mount tick");
+        assert_eq!(LEAK_CHECK_ATOM.subscriber_count(), 1);
+        assert_eq!(bridge.active_slot_count(), 2);
+
+        SHOW_CHILD.set(false);
+        rt.tick(0.016).expect("unmount tick");
+        assert_eq!(LEAK_CHECK_ATOM.subscriber_count(), 0);
+        assert_eq!(bridge.active_slot_count(), 1);
+    }
+    assert_eq!(read_text_slab(&rt), "off");
+}
+
+struct ReentrantDropGuard(u32);
+
+static REENTRANT_DROP_ATOM: SharedAtom<ReentrantDropGuard> =
+    SharedAtom::new(|| ReentrantDropGuard(0));
+
+impl Drop for ReentrantDropGuard {
+    fn drop(&mut self) {
+        if self.0 == 1 {
+            // Re-entering `read()` inside `T::drop` would deadlock if `set()` held the write guard!
+            assert_eq!(REENTRANT_DROP_ATOM.read().0, 2);
+        }
+    }
+}
+
+#[test]
+fn shared_atom_set_drops_old_value_outside_write_lock() {
+    REENTRANT_DROP_ATOM.set(ReentrantDropGuard(1));
+    REENTRANT_DROP_ATOM.set(ReentrantDropGuard(2));
+    assert_eq!(REENTRANT_DROP_ATOM.read().0, 2);
 }

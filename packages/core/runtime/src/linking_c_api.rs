@@ -143,12 +143,8 @@ pub extern "C" fn nve_linking_queue_create() -> *mut NveLinkingQueue {
 /// `queue` must be null or a pointer returned by [`nve_linking_queue_create`] not yet destroyed.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nve_linking_queue_destroy(queue: *mut NveLinkingQueue) {
-    let _ = catch_unwind(AssertUnwindSafe(|| {
-        if !queue.is_null() {
-            // SAFETY: owned by caller since `nve_linking_queue_create`.
-            drop(unsafe { Box::from_raw(queue) });
-        }
-    }));
+    // SAFETY: owned by caller since `nve_linking_queue_create`.
+    unsafe { crate::destroy_boxed_handle(queue) };
 }
 
 /// # Safety

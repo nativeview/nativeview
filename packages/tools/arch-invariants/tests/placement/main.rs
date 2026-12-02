@@ -307,6 +307,15 @@ fn host_policy_rejects_copies() {
     assert!(hits("// maxUrlBytes = 8192\nlet s = \"maxUrlBytes = 8192\"\n").is_empty());
     assert!(hits("let kClipboardRetryDelayMs = 5\nlet pendingJobs = 0\nlet maxShadow = 4096\n").is_empty());
     assert!(hits("cache(64, 32 * 1024 * 1024)\n").is_empty(), "common values are no bucket table");
+    assert!(
+        hits("const int _wColor = 6, _wAnchor = 7;\n").is_empty(),
+        "unrelated sibling declarators must not cross-contaminate scalar matches"
+    );
+    assert_eq!(
+        hits("const int _a = 1, flyoutAnchorGap = 9;\n"),
+        [("FLYOUT_ANCHOR_GAP_PX", 1)],
+        "later declarators on a comma-separated line are still checked"
+    );
 
     let copied = stripped("hosts/flutter-plugin/lib/src/a.dart", "const int maxLinkingUrlBytes = 8 * 1024;\n");
     let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);

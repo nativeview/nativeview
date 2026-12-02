@@ -1,30 +1,67 @@
 //! Cross-surface reactive state ([`SharedAtom<T>`] and [`use_shared_atom`]) bridging independent
 //! [`crate::DioxusSurface`] `VirtualDom`s inside one shared [`nve_engine::NveAppModule`] with
-//! O(subscribers) [`WakeBridge`] notification, zero polling timers, zero cross-VDOM lock hazards,
-//! and zero heap allocations on steady-state wake dispatch (`[INV:cross-surface-reactive-wake]`).
+//! O(subscribers) [`WakeBridge`] / `NveHostCallbacks` notification, zero polling timers, zero
+//! cross-VDOM lock hazards, and zero heap allocations on steady-state wake dispatch
+//! (`[INV:cross-surface-reactive-wake]`).
 
 use std::ops::Deref;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, RwLockReadGuard, Weak};
 
-use dioxus_core::{ScopeId, use_drop, use_hook};
+use dioxus_core::{use_drop, use_hook, ScopeId};
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_abi::SurfaceId;
+use nve_abi::{
+    NveBufferSlice, NveHostCallbacks, SurfaceId, METHOD_WINDOW_REQUEST_FRAME, SERVICE_WINDOW,
+};
 use nve_engine::WakeBridge;
 
-/// Stack capacity for wake-bridge fan-out before spilling to heap: up to 32 surfaces can subscribe
+/// Stack capacity for wake fan-out before spilling to heap: up to 32 surfaces can subscribe
 /// to a single [`SharedAtom`] with **0 heap allocations** on `set` / `with_mut`.
 const INLINE_WAKE_CAP: usize = 32;
 
 static NEXT_SUBSCRIBER_ID: AtomicU64 = AtomicU64::new(1);
 
+enum PendingWake {
+    Bridge(Arc<WakeBridge>),
+    Host(NveHostCallbacks),
+}
+
+impl PendingWake {
+    #[inline]
+    fn fire(self) {
+        match self {
+            Self::Bridge(wake) => wake.trigger(),
+            Self::Host(cb) => {
+                if let Some(invoke) = cb.invoke {
+                    let mut out_len = 0usize;
+                    // SAFETY: `NveHostCallbacks` is cleared on `bind_host(None)` and surface drop;
+                    // `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME` takes an empty buffer and wakes
+                    // the target surface's `WakeBridge` thread-safely with zero allocations.
+                    unsafe {
+                        let _ = invoke(
+                            cb.host_ctx,
+                            SERVICE_WINDOW,
+                            METHOD_WINDOW_REQUEST_FRAME,
+                            0,
+                            NveBufferSlice::EMPTY,
+                            std::ptr::null_mut(),
+                            0,
+                            &mut out_len,
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct AtomSubscriber {
     id: u64,
-    /// Weak reference to the subscribed surface's [`WakeBridge`] (installed lazily when
-    /// `DioxusRuntimeApp::install_wake_bridge` runs or directly on `SharedAtomBridge`).
+    /// Weak reference to the subscribed surface's bridge.
     bridge: Weak<SharedAtomBridgeInner>,
-    /// Per-subscription atomic generation mirror updated on mutation so the target surface's
-    /// owner thread can bump its local `Signal<u64>` cleanly without touching foreign VDOM state.
+    /// Per-subscription monotonic atomic generation mirror updated on mutation so the target
+    /// surface's owner thread can bump its local `Signal<u64>` cleanly without touching foreign
+    /// VDOM state.
     pending_gen: Arc<AtomicU64>,
 }
 
@@ -44,8 +81,8 @@ enum AtomInit<T> {
 ///
 /// Mutating a [`SharedAtom`] from `SurfaceId(A)` (or any background thread) updates the stored
 /// value, increments its monotonic generation, and triggers each subscribed surface's
-/// [`WakeBridge`] in O(subscribers) time with zero polling timers and zero cross-VDOM lock hazards
-/// (`[INV:cross-surface-reactive-wake]`).
+/// [`WakeBridge`] (or `NveHostCallbacks` frame request across `cdylib` FFI) in O(subscribers) time
+/// with zero polling timers and zero cross-VDOM lock hazards (`[INV:cross-surface-reactive-wake]`).
 pub struct SharedAtom<T: Send + Sync + 'static> {
     init: AtomInit<T>,
     inner: OnceLock<AtomInner<T>>,
@@ -139,19 +176,23 @@ impl<T: Send + Sync + 'static> SharedAtom<T> {
             .len()
     }
 
-    /// Replaces the stored value and wakes every subscribed surface via its [`WakeBridge`].
+    /// Replaces the stored value and wakes every subscribed surface.
+    ///
+    /// Uses `mem::replace` so the previous `T` is dropped strictly outside the `RwLock` write
+    /// guard (preventing re-entrant `T::drop` deadlocks).
     pub fn set(&self, next: T) -> u64 {
         let inner = self.inner();
-        {
+        let old = {
             let mut val = inner.value.write().unwrap_or_else(PoisonError::into_inner);
-            *val = next;
-        }
+            std::mem::replace(&mut *val, next)
+        };
+        drop(old);
         let next_gen = inner.generation.fetch_add(1, Ordering::AcqRel) + 1;
         Self::notify_subscribers(inner, next_gen);
         next_gen
     }
 
-    /// Mutates the stored value in place and wakes every subscribed surface via its [`WakeBridge`].
+    /// Mutates the stored value in place and wakes every subscribed surface.
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let inner = self.inner();
         let out = {
@@ -178,28 +219,45 @@ impl<T: Send + Sync + 'static> SharedAtom<T> {
     }
 
     /// Registers a surface bridge subscriber directly (returns subscription ID for unsubscribe).
+    ///
+    /// Re-checks the atom's generation after registration so concurrent writes between the
+    /// initial read and subscription insertion are never lost.
     pub fn subscribe_bridge(
         &self,
         bridge: &SharedAtomBridge,
         pending_gen: Arc<AtomicU64>,
     ) -> u64 {
         let inner = self.inner();
-        let cur_gen = inner.generation.load(Ordering::Acquire);
-        pending_gen.store(cur_gen, Ordering::Release);
+        let before_gen = inner.generation.load(Ordering::Acquire);
+        pending_gen.fetch_max(before_gen, Ordering::AcqRel);
         let id = NEXT_SUBSCRIBER_ID.fetch_add(1, Ordering::Relaxed);
-        let mut subs = inner
-            .subscribers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        subs.push(AtomSubscriber {
-            id,
-            bridge: Arc::downgrade(&bridge.inner),
-            pending_gen,
-        });
+        let pending_clone = Arc::clone(&pending_gen);
+        {
+            let mut subs = inner
+                .subscribers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            subs.push(AtomSubscriber {
+                id,
+                bridge: Arc::downgrade(&bridge.inner),
+                pending_gen: pending_clone,
+            });
+        }
+        // Close the subscribe race window: if a writer incremented `generation` between
+        // `before_gen` and pushing into `subs`, advance `pending_gen` and mark the bridge dirty.
+        let after_gen = inner.generation.load(Ordering::Acquire);
+        if after_gen > before_gen {
+            pending_gen.fetch_max(after_gen, Ordering::AcqRel);
+            bridge.inner.dirty.store(true, Ordering::Release);
+            if let Some(wake) = bridge.inner.pending_wake() {
+                wake.fire();
+            }
+        }
         id
     }
 
-    /// Removes subscriber `sub_id` (O(subscribers), called on component unmount).
+    /// Removes subscriber `sub_id` (O(subscribers), called when the last component on a surface
+    /// unsubscribes or the surface drops).
     pub fn unsubscribe(&self, sub_id: u64) {
         let Some(inner) = self.inner.get() else {
             return;
@@ -211,13 +269,21 @@ impl<T: Send + Sync + 'static> SharedAtom<T> {
         subs.retain(|s| s.id != sub_id);
     }
 
-    /// Zero-allocation (up to `INLINE_WAKE_CAP` subscribers) fan-out that marks each subscribed
-    /// surface's bridge dirty and triggers its [`WakeBridge`] strictly OUTSIDE the subscriber lock.
+    /// Type-erased unsubscribe trampoline for `SharedAtomBridge::clear_for_drop`.
+    fn unsubscribe_erased(atom_key: usize, sub_id: u64) {
+        // SAFETY: `atom_key` came from `std::ptr::from_ref(atom) as usize` on a `&'static SharedAtom<T>`.
+        let atom = unsafe { &*(atom_key as *const Self) };
+        atom.unsubscribe(sub_id);
+    }
+
+    /// Zero-allocation (up to `INLINE_WAKE_CAP` subscribers) fan-out that advances each
+    /// subscribed surface's `pending_gen` monotonically (`fetch_max`), marks its bridge dirty,
+    /// and triggers its wake target strictly OUTSIDE the subscriber lock.
     fn notify_subscribers(inner: &AtomInner<T>, next_gen: u64) {
-        let mut stack_wakes: [Option<Arc<WakeBridge>>; INLINE_WAKE_CAP] =
+        let mut stack_wakes: [Option<PendingWake>; INLINE_WAKE_CAP] =
             [const { None }; INLINE_WAKE_CAP];
         let mut stack_len = 0usize;
-        let mut overflow_wakes: Option<Vec<Arc<WakeBridge>>> = None;
+        let mut overflow_wakes: Option<Vec<PendingWake>> = None;
 
         {
             let mut subs = inner
@@ -230,9 +296,9 @@ impl<T: Send + Sync + 'static> SharedAtom<T> {
                     subs.swap_remove(i);
                     continue;
                 };
-                subs[i].pending_gen.store(next_gen, Ordering::Release);
+                subs[i].pending_gen.fetch_max(next_gen, Ordering::AcqRel);
                 bridge.dirty.store(true, Ordering::Release);
-                if let Some(wake) = bridge.wake_clone() {
+                if let Some(wake) = bridge.pending_wake() {
                     if stack_len < INLINE_WAKE_CAP {
                         stack_wakes[stack_len] = Some(wake);
                         stack_len += 1;
@@ -246,19 +312,22 @@ impl<T: Send + Sync + 'static> SharedAtom<T> {
 
         for slot in &mut stack_wakes[..stack_len] {
             if let Some(wake) = slot.take() {
-                wake.trigger();
+                wake.fire();
             }
         }
         if let Some(extra) = overflow_wakes {
             for wake in extra {
-                wake.trigger();
+                wake.fire();
             }
         }
     }
 }
 
 struct BridgeSlot {
-    entry_id: u64,
+    atom_key: usize,
+    refcount: usize,
+    sub_id: u64,
+    unsub_fn: fn(usize, u64),
     pending_gen: Arc<AtomicU64>,
     signal: Signal<u64>,
 }
@@ -267,32 +336,43 @@ struct SharedAtomBridgeInner {
     surface_id: SurfaceId,
     dirty: AtomicBool,
     wake: RwLock<Option<Arc<WakeBridge>>>,
-    /// Local `Signal<u64>` slots owned by this surface's `VirtualDom` (only mutated on the
-    /// surface's owner thread inside `ScopeId::ROOT`).
+    host_callbacks: RwLock<Option<NveHostCallbacks>>,
+    /// Deduplicated per-`(surface, atom_ptr)` `Signal<u64>` slots owned by this surface's
+    /// `VirtualDom` (only mutated on the surface's owner thread inside `ScopeId::ROOT`).
     slots: Mutex<Vec<BridgeSlot>>,
 }
 
-// SAFETY: `Signal<u64>` is a copyable `generational_box` handle that is ONLY read/written on the
-// surface's owner thread inside `sync_dirty_signals` / `clear_all`. Background threads only touch
-// `dirty: AtomicBool` and `wake: RwLock<Option<Arc<WakeBridge>>>`.
+// SAFETY: `Signal<u64>` is a copyable `generational_box` handle that is ONLY read/written/dropped
+// on the surface's owner thread. Background threads only touch `dirty: AtomicBool`,
+// `wake: RwLock<Option<Arc<WakeBridge>>>`, and `host_callbacks: RwLock<Option<NveHostCallbacks>>`.
 unsafe impl Send for SharedAtomBridgeInner {}
 // SAFETY: As above.
 unsafe impl Sync for SharedAtomBridgeInner {}
 
 impl SharedAtomBridgeInner {
     #[inline]
-    fn wake_clone(&self) -> Option<Arc<WakeBridge>> {
-        self.wake
+    fn pending_wake(&self) -> Option<PendingWake> {
+        if let Some(wake) = self
+            .wake
             .read()
             .unwrap_or_else(PoisonError::into_inner)
             .as_ref()
             .map(Arc::clone)
+        {
+            return Some(PendingWake::Bridge(wake));
+        }
+        self.host_callbacks
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .copied()
+            .map(PendingWake::Host)
     }
 }
 
 /// Per-surface bridge provided in `ScopeId::ROOT` by [`crate::DioxusSurface`] that connects
-/// module-level [`SharedAtom<T>`] mutations to this surface's [`WakeBridge`] and local
-/// `Signal<u64>` invalidation slots with zero cross-VDOM locking.
+/// module-level [`SharedAtom<T>`] mutations to this surface's [`WakeBridge`] / `NveHostCallbacks`
+/// and deduplicated local `Signal<u64>` invalidation slots with zero cross-VDOM locking.
 #[derive(Clone)]
 pub struct SharedAtomBridge {
     inner: Arc<SharedAtomBridgeInner>,
@@ -305,6 +385,7 @@ impl SharedAtomBridge {
                 surface_id,
                 dirty: AtomicBool::new(false),
                 wake: RwLock::new(None),
+                host_callbacks: RwLock::new(None),
                 slots: Mutex::new(Vec::new()),
             }),
         }
@@ -315,7 +396,7 @@ impl SharedAtomBridge {
         self.inner.surface_id
     }
 
-    /// Installs or replaces this surface's [`WakeBridge`].
+    /// Installs or replaces this surface's in-process [`WakeBridge`].
     pub fn set_wake_bridge(&self, wake: Option<Arc<WakeBridge>>) {
         let mut guard = self
             .inner
@@ -325,34 +406,99 @@ impl SharedAtomBridge {
         *guard = wake;
     }
 
+    /// Installs or clears host C-ABI callbacks (`NVE_IFACE_HOST = 5`) so `cdylib`
+    /// (`CAbiAppAdapter`) surfaces wake their host via `SERVICE_WINDOW::METHOD_WINDOW_REQUEST_FRAME`.
+    pub fn set_host_callbacks(&self, callbacks: Option<NveHostCallbacks>) {
+        let mut guard = self
+            .inner
+            .host_callbacks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        *guard = callbacks;
+    }
+
     /// Returns `true` when any subscribed [`SharedAtom`] mutated since the last sync.
     #[inline]
     pub fn has_dirty(&self) -> bool {
         self.inner.dirty.load(Ordering::Acquire)
     }
 
-    fn register_signal(&self, pending_gen: Arc<AtomicU64>, signal: Signal<u64>) -> u64 {
-        let entry_id = NEXT_SUBSCRIBER_ID.fetch_add(1, Ordering::Relaxed);
+    /// Number of distinct deduplicated atom slots currently held by this surface.
+    pub fn active_slot_count(&self) -> usize {
+        self.inner
+            .slots
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    /// Acquires or creates the deduplicated `Signal<u64>` for `atom` on this surface (owner
+    /// thread only, inside Dioxus runtime).
+    fn acquire_slot<T: Send + Sync + 'static>(&self, atom: &'static SharedAtom<T>) -> Signal<u64> {
+        let atom_key = std::ptr::from_ref(atom) as usize;
+        {
+            let mut slots = self
+                .inner
+                .slots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(slot) = slots.iter_mut().find(|s| s.atom_key == atom_key) {
+                slot.refcount += 1;
+                return slot.signal;
+            }
+        }
+
+        let initial_gen = atom.generation();
+        let signal = Signal::new_in_scope(initial_gen, ScopeId::ROOT);
+        let pending_gen = Arc::new(AtomicU64::new(initial_gen));
+        let sub_id = atom.subscribe_bridge(self, Arc::clone(&pending_gen));
+        // If a write raced before/during subscribe_bridge, mirror it onto the new signal right away.
+        let latest = pending_gen.load(Ordering::Acquire);
+        if latest != initial_gen {
+            let mut sig = signal;
+            sig.set(latest);
+        }
+
         let mut slots = self
             .inner
             .slots
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         slots.push(BridgeSlot {
-            entry_id,
+            atom_key,
+            refcount: 1,
+            sub_id,
+            unsub_fn: SharedAtom::<T>::unsubscribe_erased,
             pending_gen,
             signal,
         });
-        entry_id
+        signal
     }
 
-    fn unregister_signal(&self, entry_id: u64) {
-        let mut slots = self
-            .inner
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        slots.retain(|s| s.entry_id != entry_id);
+    /// Releases one component's reference to `atom_key`, unsubscribing from the atom and freeing
+    /// the `ScopeId::ROOT` `generational_box` slot via `manually_drop()` when `refcount` hits 0.
+    fn release_slot(&self, atom_key: usize) {
+        let removed = {
+            let mut slots = self
+                .inner
+                .slots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(pos) = slots.iter().position(|s| s.atom_key == atom_key) {
+                slots[pos].refcount -= 1;
+                if slots[pos].refcount == 0 {
+                    Some(slots.swap_remove(pos))
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(slot) = removed {
+            (slot.unsub_fn)(slot.atom_key, slot.sub_id);
+            slot.signal.manually_drop();
+        }
     }
 
     /// Owner-thread only (called inside `ScopeId::ROOT`): flushes any dirty atom generations into
@@ -380,15 +526,23 @@ impl SharedAtomBridge {
         any_changed
     }
 
-    /// Clears all local signal handles and detaches the wake bridge strictly before `VirtualDom` drops.
+    /// Clears all wake targets, unsubscribes every remaining atom slot, and drops local
+    /// `ScopeId::ROOT` signal handles strictly before `VirtualDom` drops.
     pub fn clear_for_drop(&self) {
         self.set_wake_bridge(None);
-        let mut slots = self
-            .inner
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        slots.clear();
+        self.set_host_callbacks(None);
+        let drained: Vec<BridgeSlot> = {
+            let mut slots = self
+                .inner
+                .slots
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            std::mem::take(&mut *slots)
+        };
+        for slot in drained {
+            (slot.unsub_fn)(slot.atom_key, slot.sub_id);
+            slot.signal.manually_drop();
+        }
     }
 }
 
@@ -425,7 +579,8 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
         self.atom.get()
     }
 
-    /// Replaces the atom's value, updating this surface and waking every other subscribed surface.
+    /// Replaces the atom's value, updating this surface (including all sibling components bound to
+    /// the same atom) and waking every other subscribed surface.
     #[inline]
     pub fn set(&self, value: T) -> u64 {
         let next_gen = self.atom.set(value);
@@ -434,7 +589,8 @@ impl<T: Send + Sync + 'static> SharedAtomHandle<T> {
         next_gen
     }
 
-    /// Mutates the atom's value in place, updating this surface and waking every other subscribed surface.
+    /// Mutates the atom's value in place, updating this surface and waking every other subscribed
+    /// surface.
     #[inline]
     pub fn with_mut<R>(&self, f: impl FnOnce(&mut T) -> R) -> R {
         let out = self.atom.with_mut(f);
@@ -458,31 +614,27 @@ pub(crate) fn provide_root_shared_atom_bridge(bridge: SharedAtomBridge) {
 
 /// Subscribes the calling component to a module-shared [`SharedAtom<T>`].
 ///
-/// Registers once on mount against the current surface's [`SharedAtomBridge`] + a local
-/// `Signal<u64>`, and automatically unsubscribes on component unmount.
+/// Shares one deduplicated `Signal<u64>` per `(surface, atom)` inside [`SharedAtomBridge`] with
+/// reference counting, automatically unsubscribing and releasing the `ScopeId::ROOT` signal box
+/// when the last subscribed component on the surface unmounts.
 pub fn use_shared_atom<T: Send + Sync + 'static>(
     atom: &'static SharedAtom<T>,
 ) -> SharedAtomHandle<T> {
-    let (rev, bridge_opt, sub_id, slot_id) = use_hook(|| {
-        let initial_gen = atom.generation();
-        let rev = Signal::new_in_scope(initial_gen, ScopeId::ROOT);
-        let bridge_opt = dioxus_core::try_consume_context::<SharedAtomBridge>();
-        if let Some(ref bridge) = bridge_opt {
-            let pending_gen = Arc::new(AtomicU64::new(initial_gen));
-            let sub_id = atom.subscribe_bridge(bridge, Arc::clone(&pending_gen));
-            let slot_id = bridge.register_signal(pending_gen, rev);
-            (rev, Some(bridge.clone()), Some(sub_id), Some(slot_id))
+    let atom_key = std::ptr::from_ref(atom) as usize;
+    let (rev, bridge_opt) = use_hook(|| {
+        if let Some(bridge) = dioxus_core::try_consume_context::<SharedAtomBridge>() {
+            let rev = bridge.acquire_slot(atom);
+            (rev, Some(bridge))
         } else {
-            (rev, None, None, None)
+            // Standalone fallback without a `SharedAtomBridge`: component-scoped so it drops with
+            // this component and never leaks in `ScopeId::ROOT`.
+            (Signal::new(atom.generation()), None)
         }
     });
 
     use_drop(move || {
-        if let Some(id) = sub_id {
-            atom.unsubscribe(id);
-        }
-        if let (Some(bridge), Some(id)) = (bridge_opt, slot_id) {
-            bridge.unregister_signal(id);
+        if let Some(bridge) = bridge_opt {
+            bridge.release_slot(atom_key);
         }
     });
 

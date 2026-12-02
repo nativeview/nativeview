@@ -76,13 +76,6 @@ pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
         retired_by: None,
         why: "256 KiB cap on image source URLs (data URIs), unrelated to the deep-link cap",
     },
-    PolicyConstantException {
-        path: "packages/core/host-dart/lib/src/overlay_slab.dart",
-        name: "FLYOUT_ANCHOR_GAP_PX",
-        count: 1,
-        retired_by: None,
-        why: "NveOverlayItem word-offset list places _wColor = 6 beside _wAnchor = 7, unrelated to flyout anchor gap",
-    },
 ];
 
 fn stem(word: &str) -> String {
@@ -159,6 +152,44 @@ fn name_match(ident_stems: &BTreeSet<String>, all: &BTreeSet<String>, dist: &BTr
     if shared >= 2 && shared_dist >= dist.len().min(2) { shared } else { 0 }
 }
 
+/// Split a comma-separated multi-declarator line (e.g. `const int a = 6, b = 7;`) into its
+/// individual `name = value` clauses so unrelated sibling declarators do not cross-contaminate
+/// scalar value matches and later declarators are still checked as definitions. Returns `[line]`
+/// for single declarations, expressions, and tables.
+fn multi_decl_clauses(line: &str) -> Vec<&str> {
+    let b = line.as_bytes();
+    let mut depth = 0usize;
+    let mut start = 0usize;
+    let mut parts = Vec::new();
+    for (i, &c) in b.iter().enumerate() {
+        match c {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            b',' if depth == 0 => {
+                parts.push(&line[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if parts.is_empty() {
+        return vec![line];
+    }
+    parts.push(&line[start..]);
+    let decl_count = parts.iter().filter(|p| definition(p).is_some()).count();
+    if decl_count >= 2 && decl_count == parts.len() {
+        parts
+    } else {
+        vec![line]
+    }
+}
+
+struct DeclClause {
+    stems: BTreeSet<String>,
+    ints: Vec<u64>,
+    decl: Option<(BTreeSet<String>, BTreeSet<String>)>,
+}
+
 /// `(manifest name, line)` of every suspected copy in one stripped file, best match per line.
 pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str, usize)> {
     let named: Vec<(&PolicyConstant, BTreeSet<String>, BTreeSet<String>)> = policies
@@ -172,30 +203,69 @@ pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str,
         .collect();
     let mut hits = Vec::new();
     for (n, line) in stripped.lines().enumerate() {
-        let (idents, ints) = lex_line(line);
-        if ints.is_empty() {
+        let (_line_idents, line_ints) = lex_line(line);
+        if line_ints.is_empty() {
             continue;
         }
-        let line_stems: BTreeSet<String> = idents.iter().flat_map(|id| stems(id)).collect();
-        let decl = definition(line).and_then(|(name, rhs)| {
-            let (rhs_idents, rhs_ints) = lex_line(rhs);
-            let has_policy_literal = rhs_ints.iter().any(|&v| v > 1);
-            let rhs_stems: BTreeSet<String> = rhs_idents.iter().flat_map(|id| stems(id)).collect();
-            has_policy_literal.then(|| (stems(name), rhs_stems))
-        });
+        let clauses: Vec<DeclClause> = multi_decl_clauses(line)
+            .into_iter()
+            .map(|seg| {
+                let (idents, ints) = lex_line(seg);
+                let seg_stems: BTreeSet<String> = idents.iter().flat_map(|id| stems(id)).collect();
+                let decl = definition(seg).and_then(|(name, rhs)| {
+                    let (rhs_idents, rhs_ints) = lex_line(rhs);
+                    let has_policy_literal = rhs_ints.iter().any(|&v| v > 1);
+                    let rhs_stems: BTreeSet<String> =
+                        rhs_idents.iter().flat_map(|id| stems(id)).collect();
+                    has_policy_literal.then(|| (stems(name), rhs_stems))
+                });
+                DeclClause { stems: seg_stems, ints, decl }
+            })
+            .collect();
         let mut best: Option<(&'static str, usize)> = None;
         for (c, all, dist) in &named {
-            let value_score = match c.value {
-                PolicyValue::Int { value: v, .. } => usize::from(!COMMON_VALUES.contains(&v) && ints.contains(&v) && !line_stems.is_disjoint(dist)),
+            let score = match c.value {
+                PolicyValue::Int { value: v, .. } => clauses
+                    .iter()
+                    .map(|cl| {
+                        let value_score = usize::from(
+                            !COMMON_VALUES.contains(&v)
+                                && cl.ints.contains(&v)
+                                && !cl.stems.is_disjoint(dist),
+                        );
+                        let definition_score =
+                            cl.decl.as_ref().map_or(0, |(name_stems, rhs_stems)| {
+                                if rhs_stems.is_disjoint(dist) {
+                                    name_match(name_stems, all, dist)
+                                } else {
+                                    0
+                                }
+                            });
+                        value_score.max(definition_score)
+                    })
+                    .max()
+                    .unwrap_or(0),
                 PolicyValue::Table { values: t, .. } => {
-                    let distinct: BTreeSet<_> = ints.iter().filter(|v| t.contains(v) && !COMMON_VALUES.contains(v)).collect();
-                    usize::from(distinct.len() >= 3)
+                    let distinct: BTreeSet<_> = line_ints
+                        .iter()
+                        .filter(|v| t.contains(v) && !COMMON_VALUES.contains(v))
+                        .collect();
+                    let value_score = usize::from(distinct.len() >= 3);
+                    let definition_score = clauses
+                        .iter()
+                        .filter_map(|cl| cl.decl.as_ref())
+                        .map(|(name_stems, rhs_stems)| {
+                            if rhs_stems.is_disjoint(dist) {
+                                name_match(name_stems, all, dist)
+                            } else {
+                                0
+                            }
+                        })
+                        .max()
+                        .unwrap_or(0);
+                    value_score.max(definition_score)
                 }
             };
-            let definition_score = decl.as_ref().map_or(0, |(name_stems, rhs_stems)| {
-                if rhs_stems.is_disjoint(dist) { name_match(name_stems, all, dist) } else { 0 }
-            });
-            let score = value_score.max(definition_score);
             if score > 0 && best.is_none_or(|(_, s)| score > s) {
                 best = Some((c.name, score));
             }
