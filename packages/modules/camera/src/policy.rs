@@ -12,6 +12,10 @@ nve_abi::nve_policy! {
             lang: PolicyLang::C,
             path: "packages/modules/camera/apple/Sources/NveCameraAppleCore/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/camera/windows/",
+        },
     ];
     /// Default minimum free bytes required to begin a new video recording (100 MiB).
     pub const CAMERA_MIN_START_DISK_BYTES: u64 = 100 * 1024 * 1024;

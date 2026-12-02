@@ -1,18 +1,19 @@
 //! Cross-platform native OS camera handle (`NativeCamera`) with integrated drop-newest
 //! [`FrameBackpressureGate`] and zero-copy [`CameraFrameProcessor`] pipeline.
 //!
-//! On Apple (`macOS` / `iOS`), delegates directly to the canonical [`crate::apple::AppleCameraCore`]
-//! (exposing its codegen'd [`NveModCameraHostOps`] directly with zero duplicate Rust marshalling).
+//! On Apple (`macOS` / `iOS`), delegates directly to the canonical [`crate::apple::AppleCameraCore`];
+//! on Windows (`windows`), delegates directly to the canonical [`crate::windows::WinCameraCore`]
+//! (exposing their codegen'd [`NveModCameraHostOps`] directly with zero duplicate Rust marshalling).
 //! On other platforms (pending their dedicated native slices), returns `Unsupported`.
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
 use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
 
 use nve_abi::{NveDirectEventSink, OwnedHostOps};
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
 use nve_host_services::ServiceError;
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 use nve_resources::external_frame::ExternalFrameLease;
@@ -21,7 +22,7 @@ use crate::frame::{
     CameraFrameProcessor, FrameBackpressureGate, FrameLease, DEFAULT_MAX_IN_FLIGHT_FRAMES,
 };
 use crate::NveModCameraHostOps;
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
 use crate::{
     box_camera_backend_host_ops, CameraBackend, CameraCapabilities, CameraDeviceInfo,
     CameraFormatInfo, CameraPermissionState, CameraSessionConfig, CameraTorchMode,
@@ -49,7 +50,7 @@ struct FrameConsumers {
 struct NativeFramePipeline {
     gate: Arc<FrameBackpressureGate>,
     consumers: RwLock<FrameConsumers>,
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
     bridge_sync: Mutex<()>,
     processed_frames: AtomicU64,
 }
@@ -59,7 +60,7 @@ impl NativeFramePipeline {
         Self {
             gate: Arc::new(FrameBackpressureGate::new(max_in_flight)),
             consumers: RwLock::new(FrameConsumers::default()),
-            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
             bridge_sync: Mutex::new(()),
             processed_frames: AtomicU64::new(0),
         }
@@ -103,6 +104,8 @@ impl NativeFramePipeline {
 pub struct NativeCamera {
     #[cfg(any(target_os = "macos", target_os = "ios"))]
     inner: crate::apple::AppleCameraCore,
+    #[cfg(target_os = "windows")]
+    inner: crate::windows::WinCameraCore,
     pipeline: Arc<NativeFramePipeline>,
 }
 
@@ -135,6 +138,8 @@ impl NativeCamera {
         Self {
             #[cfg(any(target_os = "macos", target_os = "ios"))]
             inner: crate::apple::AppleCameraCore::new(),
+            #[cfg(target_os = "windows")]
+            inner: crate::windows::WinCameraCore::new(),
             pipeline: Arc::new(NativeFramePipeline::new(max_in_flight)),
         }
     }
@@ -147,14 +152,14 @@ impl NativeCamera {
     }
 
     pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
         self.inner.set_event_sink(sink);
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
         let _ = sink;
     }
 
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    fn sync_apple_frame_bridge_locked(&self, has_any_consumer: bool) {
+    #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+    fn sync_native_frame_bridge_locked(&self, has_any_consumer: bool) {
         if has_any_consumer {
             let pipe = Arc::clone(&self.pipeline);
             self.inner
@@ -167,7 +172,7 @@ impl NativeCamera {
     }
 
     fn update_consumers(&self, f: impl FnOnce(&mut FrameConsumers)) {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
         let _sync_guard = self
             .pipeline
             .bridge_sync
@@ -182,9 +187,9 @@ impl NativeCamera {
             f(&mut guard);
             guard.handler.is_some() || guard.processor.is_some()
         };
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        self.sync_apple_frame_bridge_locked(has_any);
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
+        self.sync_native_frame_bridge_locked(has_any);
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
         let _ = has_any;
     }
 
@@ -235,9 +240,9 @@ impl NativeCamera {
     }
 
     pub fn set_session_closed_handler(&self, handler: Option<CameraSessionClosedHandler>) {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
         self.inner.set_session_closed_handler(handler);
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
         let _ = handler;
     }
 
@@ -245,11 +250,11 @@ impl NativeCamera {
     /// `DirectHostRegistry::global()` registration.
     #[must_use]
     pub fn to_owned_host_ops(&self) -> OwnedHostOps<NveModCameraHostOps> {
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
         {
             self.inner.to_owned_host_ops()
         }
-        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
         {
             box_camera_backend_host_ops(Arc::new(UnsupportedCameraBackend))
         }
@@ -260,12 +265,18 @@ impl NativeCamera {
     pub fn apple_core(&self) -> &crate::apple::AppleCameraCore {
         &self.inner
     }
+
+    #[cfg(target_os = "windows")]
+    #[inline]
+    pub fn windows_core(&self) -> &crate::windows::WinCameraCore {
+        &self.inner
+    }
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
 struct UnsupportedCameraBackend;
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows")))]
 impl CameraBackend for UnsupportedCameraBackend {
     fn capabilities(&self) -> Result<CameraCapabilities, ServiceError> {
         Ok(CameraCapabilities::default())

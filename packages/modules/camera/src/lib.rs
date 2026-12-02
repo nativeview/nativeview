@@ -18,6 +18,8 @@ pub mod generated {
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub mod apple;
+#[cfg(target_os = "windows")]
+pub mod windows;
 pub mod frame;
 pub mod lifecycle;
 pub mod memory;
@@ -62,6 +64,8 @@ pub use generated::{
 };
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
+#[cfg(target_os = "windows")]
+pub use windows::WinCameraCore;
 pub use lifecycle::{
     validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
     validate_and_clamp_zoom_ramp, ClampedManualExposure, ClampedWhiteBalance, ClampedZoomRamp,

@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+option(NVE_ENABLE_CAMERA "Enable opt-in Windows Media Foundation camera core" OFF)
 option(NVE_WITH_RNW_FABRIC "Build the react-native-windows 0.83+ Composition Fabric component (nve_rnw_component)" OFF)
 set(RNW_GENERATED_DIR "" CACHE PATH "react-native-windows C++/WinRT generated headers (winrt/Microsoft.ReactNative.Composition.h)")
 set(NVE_RNW_EXTRA_INCLUDE_DIRS "" CACHE STRING "Extra include directories for react-native-windows / Windows App SDK")
@@ -143,6 +144,13 @@ target_compile_options(nve_windows_shell_lib PRIVATE ${_nve_win_warnings})
 target_link_libraries(nve_windows_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx)
 nve_link_windows_os_modules(nve_windows_shell_lib)
 nve_link_app_scene_module(nve_windows_shell_lib win)
+if(NVE_ENABLE_CAMERA AND WIN32)
+  if(NOT TARGET nve_camera_win_core)
+    add_subdirectory("${_nve_win_repo_root}/packages/modules/camera" "${CMAKE_BINARY_DIR}/nve_os_modules/camera")
+  endif()
+  target_compile_definitions(nve_windows_shell_lib PUBLIC NVE_ENABLE_CAMERA=1)
+  target_link_libraries(nve_windows_shell_lib PUBLIC nve::camera_win_core)
+endif()
 
 # react-native-windows Fabric component: an optional layer ON TOP of the host (the host never
 # depends on it).

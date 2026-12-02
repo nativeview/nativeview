@@ -611,7 +611,8 @@ suite_windows_host() {
 # require ninja, so `CMAKE_GEN_ARGS` selects it).
 suite_windows_mingw_cross() {
   cmake_build_host hosts/windows-shell windows-shell-mingw \
-    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
+    -DNVE_ENABLE_CAMERA=ON
 }
 
 suite_qt6_host() {

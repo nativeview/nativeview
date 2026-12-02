@@ -55,4 +55,22 @@ if(PROJECT_IS_TOP_LEVEL)
   endif()
   target_link_libraries(nve_camera_c11_wire_test PRIVATE nve_camera_cxx)
   add_test(NAME camera_c11_wire_test COMMAND nve_camera_c11_wire_test)
+
+  add_executable(nve_camera_win_logic_test
+    ../windows/nve_camera_win_logic.c
+    ../windows/tests/camera_win_logic_test.c
+  )
+  set_target_properties(nve_camera_win_logic_test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  target_include_directories(nve_camera_win_logic_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../windows/include")
+  if(MSVC)
+    target_compile_options(nve_camera_win_logic_test PRIVATE /utf-8 /W4 /WX)
+  else()
+    target_compile_options(nve_camera_win_logic_test PRIVATE -Wall -Wextra -Werror -pedantic -Wstrict-prototypes ${_nve_cam_sanitize})
+    target_link_options(nve_camera_win_logic_test PRIVATE ${_nve_cam_sanitize})
+  endif()
+  target_link_libraries(nve_camera_win_logic_test PRIVATE nve_camera_cxx)
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(nve_camera_win_logic_test PRIVATE m)
+  endif()
+  add_test(NAME camera_win_logic_test COMMAND nve_camera_win_logic_test)
 endif()
