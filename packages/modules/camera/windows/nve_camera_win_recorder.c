@@ -81,16 +81,21 @@ static IMFSample* nve_win_clone_sample_with_pts(IMFSample* src, int64_t adj_pts_
 static void nve_win_recorder_stop_audio_thread(NveWinRecorder* rec) {
   if (rec == NULL) return;
   InterlockedExchange(&rec->audio_stop, 1);
+  /* Shut down the audio source and flush the reader FIRST so `ReadSample` unblocks immediately,
+   * then join with INFINITE before releasing COM objects or freeing `rec`. */
+  if (rec->audio_source != NULL) {
+    (void)IMFMediaSource_Shutdown(rec->audio_source);
+  }
+  if (rec->audio_reader != NULL) {
+    (void)IMFSourceReader_Flush(rec->audio_reader, (DWORD)MF_SOURCE_READER_ALL_STREAMS);
+  }
   if (rec->audio_thread != NULL) {
-    (void)WaitForSingleObject(rec->audio_thread, 2000u);
+    (void)WaitForSingleObject(rec->audio_thread, INFINITE);
     CloseHandle(rec->audio_thread);
     rec->audio_thread = NULL;
   }
   NVE_COM_SAFE_RELEASE(rec->audio_reader);
-  if (rec->audio_source != NULL) {
-    (void)IMFMediaSource_Shutdown(rec->audio_source);
-    NVE_COM_SAFE_RELEASE(rec->audio_source);
-  }
+  NVE_COM_SAFE_RELEASE(rec->audio_source);
 }
 
 static void nve_win_recorder_finalize_locked(NveWinRecorder* rec) {
@@ -143,7 +148,8 @@ static DWORD WINAPI nve_win_recorder_audio_thread(LPVOID param) {
   return 0u;
 }
 
-static bool nve_win_recorder_open_audio(NveWinRecorder* rec) {
+static bool nve_win_recorder_open_audio(NveWinRecorder* rec, bool* out_writer_dirty) {
+  if (out_writer_dirty != NULL) *out_writer_dirty = false;
   IMFAttributes* attrs = NULL;
   if (FAILED(MFCreateAttributes(&attrs, 1u)) || attrs == NULL) return false;
   HRESULT hr = IMFAttributes_SetGUID(
@@ -191,12 +197,16 @@ static bool nve_win_recorder_open_audio(NveWinRecorder* rec) {
       (void)IMFMediaType_SetUINT32(aac_mt, &MF_MT_AUDIO_SAMPLES_PER_SECOND, 48000u);
       (void)IMFMediaType_SetUINT32(aac_mt, &MF_MT_AUDIO_BITS_PER_SAMPLE, 16u);
       (void)IMFMediaType_SetUINT32(aac_mt, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000u);
-      if (SUCCEEDED(IMFSinkWriter_AddStream(rec->writer, aac_mt, &rec->audio_stream_idx)) &&
-          SUCCEEDED(IMFSinkWriter_SetInputMediaType(rec->writer, rec->audio_stream_idx, pcm_mt, NULL))) {
-        rec->audio_source = asrc;
-        rec->audio_reader = reader;
-        rec->has_audio = true;
-        ok = true;
+      if (SUCCEEDED(IMFSinkWriter_AddStream(rec->writer, aac_mt, &rec->audio_stream_idx))) {
+        if (SUCCEEDED(IMFSinkWriter_SetInputMediaType(rec->writer, rec->audio_stream_idx, pcm_mt, NULL))) {
+          rec->audio_source = asrc;
+          rec->audio_reader = reader;
+          rec->has_audio = true;
+          ok = true;
+        } else if (out_writer_dirty != NULL) {
+          /* Stream was added to IMFSinkWriter without a valid input media type; caller must rebuild. */
+          *out_writer_dirty = true;
+        }
       }
       IUnknown_Release((IUnknown*)aac_mt);
     }
@@ -269,19 +279,28 @@ static bool nve_win_recorder_configure_writer(
   (void)IMFMediaType_SetUINT64(in_mt, &MF_MT_FRAME_RATE, ((UINT64)fn << 32u) | (UINT64)fd);
   (void)IMFMediaType_SetUINT64(in_mt, &MF_MT_PIXEL_ASPECT_RATIO, ((UINT64)1u << 32u) | 1u);
 
+  /* Require an exact input media type match (only allow RGB32 <-> ARGB32 interchange) so we
+   * never feed mismatched raw P010/MJPG/YUY2 samples into an NV12/RGB32 sink writer. */
+  const GUID req_sub = in_subtype != NULL ? *in_subtype : MFVideoFormat_NV12;
   hr = IMFSinkWriter_SetInputMediaType(rec->writer, rec->video_stream_idx, in_mt, NULL);
-  if (FAILED(hr)) {
-    (void)IMFMediaType_SetGUID(in_mt, &MF_MT_SUBTYPE, &MFVideoFormat_NV12);
-    hr = IMFSinkWriter_SetInputMediaType(rec->writer, rec->video_stream_idx, in_mt, NULL);
-  }
-  if (FAILED(hr)) {
+  if (FAILED(hr) && IsEqualGUID(&req_sub, &MFVideoFormat_ARGB32)) {
     (void)IMFMediaType_SetGUID(in_mt, &MF_MT_SUBTYPE, &MFVideoFormat_RGB32);
+    hr = IMFSinkWriter_SetInputMediaType(rec->writer, rec->video_stream_idx, in_mt, NULL);
+  } else if (FAILED(hr) && IsEqualGUID(&req_sub, &MFVideoFormat_RGB32)) {
+    (void)IMFMediaType_SetGUID(in_mt, &MF_MT_SUBTYPE, &MFVideoFormat_ARGB32);
     hr = IMFSinkWriter_SetInputMediaType(rec->writer, rec->video_stream_idx, in_mt, NULL);
   }
   IUnknown_Release((IUnknown*)in_mt);
   if (FAILED(hr)) return false;
 
-  if (want_audio) (void)nve_win_recorder_open_audio(rec);
+  if (want_audio) {
+    bool writer_dirty = false;
+    if (!nve_win_recorder_open_audio(rec, &writer_dirty) && writer_dirty) {
+      NVE_COM_SAFE_RELEASE(rec->writer);
+      return nve_win_recorder_configure_writer(
+          rec, w, h, fps_num, fps_den, in_subtype, dxgi_mgr, bitrate_bps, enable_hdr, false);
+    }
+  }
   return SUCCEEDED(IMFSinkWriter_BeginWriting(rec->writer));
 }
 
@@ -528,8 +547,8 @@ emit_unlocked:
   }
 }
 
-int32_t nve_win_cam_pause_recording_impl(
-    NveCameraWinCore* core, NveSurfaceToken surface, uint32_t session_id) {
+static int32_t nve_win_cam_set_recording_paused(
+    NveCameraWinCore* core, NveSurfaceToken surface, uint32_t session_id, bool pause) {
   NveWinCameraSession* s = nve_win_cam_session_lookup_for_surface(core, surface, session_id);
   if (s == NULL) return NVE_MOD_NOT_FOUND;
   AcquireSRWLockShared(&s->state_lock);
@@ -538,7 +557,8 @@ int32_t nve_win_cam_pause_recording_impl(
   if (rec != NULL) {
     EnterCriticalSection(&rec->lock);
     if (rec->active && !rec->finalized && !rec->cancelled) {
-      nve_camera_win_pts_pause(&rec->pts);
+      if (pause) nve_camera_win_pts_pause(&rec->pts);
+      else nve_camera_win_pts_resume(&rec->pts);
       rc = NVE_MOD_OK;
     } else {
       rc = NVE_MOD_INVALID_ARG;
@@ -550,26 +570,14 @@ int32_t nve_win_cam_pause_recording_impl(
   return rc;
 }
 
+int32_t nve_win_cam_pause_recording_impl(
+    NveCameraWinCore* core, NveSurfaceToken surface, uint32_t session_id) {
+  return nve_win_cam_set_recording_paused(core, surface, session_id, true);
+}
+
 int32_t nve_win_cam_resume_recording_impl(
     NveCameraWinCore* core, NveSurfaceToken surface, uint32_t session_id) {
-  NveWinCameraSession* s = nve_win_cam_session_lookup_for_surface(core, surface, session_id);
-  if (s == NULL) return NVE_MOD_NOT_FOUND;
-  AcquireSRWLockShared(&s->state_lock);
-  NveWinRecorder* rec = s->recorder;
-  int32_t rc = NVE_MOD_NOT_FOUND;
-  if (rec != NULL) {
-    EnterCriticalSection(&rec->lock);
-    if (rec->active && !rec->finalized && !rec->cancelled) {
-      nve_camera_win_pts_resume(&rec->pts);
-      rc = NVE_MOD_OK;
-    } else {
-      rc = NVE_MOD_INVALID_ARG;
-    }
-    LeaveCriticalSection(&rec->lock);
-  }
-  ReleaseSRWLockShared(&s->state_lock);
-  nve_win_cam_session_release(s);
-  return rc;
+  return nve_win_cam_set_recording_paused(core, surface, session_id, false);
 }
 
 int32_t nve_win_cam_stop_recording_impl(

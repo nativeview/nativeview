@@ -56,8 +56,7 @@ static int32_t nve_win_apply_zoom_hw(NveWinCameraSession* s, float zoom) {
   return NVE_MOD_OK;
 }
 
-void nve_win_cam_stop_zoom_ramp_sync(NveWinCameraSession* s) {
-  if (s == NULL) return;
+static void nve_win_cam_stop_zoom_ramp_op_locked(NveWinCameraSession* s) {
   HANDLE thread = NULL;
   AcquireSRWLockExclusive(&s->state_lock);
   if (s->zoom_ramp.cancel_event != NULL) SetEvent(s->zoom_ramp.cancel_event);
@@ -70,6 +69,13 @@ void nve_win_cam_stop_zoom_ramp_sync(NveWinCameraSession* s) {
     CloseHandle(thread);
   }
   InterlockedExchange(&s->zoom_ramp.running, 0);
+}
+
+void nve_win_cam_stop_zoom_ramp_sync(NveWinCameraSession* s) {
+  if (s == NULL) return;
+  AcquireSRWLockExclusive(&s->zoom_ramp.op_lock);
+  nve_win_cam_stop_zoom_ramp_op_locked(s);
+  ReleaseSRWLockExclusive(&s->zoom_ramp.op_lock);
 }
 
 static DWORD WINAPI nve_win_zoom_ramp_thread(LPVOID param) {
@@ -133,10 +139,12 @@ int32_t nve_win_cam_ramp_zoom_impl(
     return NVE_MOD_UNSUPPORTED;
   }
 
-  nve_win_cam_stop_zoom_ramp_sync(s);
+  AcquireSRWLockExclusive(&s->zoom_ramp.op_lock);
+  nve_win_cam_stop_zoom_ramp_op_locked(s);
   AcquireSRWLockExclusive(&s->state_lock);
   if (InterlockedCompareExchange(&s->closed, 0, 0) != 0) {
     ReleaseSRWLockExclusive(&s->state_lock);
+    ReleaseSRWLockExclusive(&s->zoom_ramp.op_lock);
     nve_win_cam_session_release(s);
     return NVE_MOD_NOT_FOUND;
   }
@@ -144,6 +152,7 @@ int32_t nve_win_cam_ramp_zoom_impl(
     s->zoom_ramp.cancel_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (s->zoom_ramp.cancel_event == NULL) {
       ReleaseSRWLockExclusive(&s->state_lock);
+      ReleaseSRWLockExclusive(&s->zoom_ramp.op_lock);
       nve_win_cam_session_release(s);
       return NVE_MOD_IO_ERROR;
     }
@@ -158,12 +167,14 @@ int32_t nve_win_cam_ramp_zoom_impl(
   if (th == NULL) {
     InterlockedExchange(&s->zoom_ramp.running, 0);
     ReleaseSRWLockExclusive(&s->state_lock);
+    ReleaseSRWLockExclusive(&s->zoom_ramp.op_lock);
     nve_win_cam_session_release(s);
     nve_win_cam_session_release(s);
     return NVE_MOD_INTERNAL_ERROR;
   }
   s->zoom_ramp.thread = th;
   ReleaseSRWLockExclusive(&s->state_lock);
+  ReleaseSRWLockExclusive(&s->zoom_ramp.op_lock);
   nve_win_cam_session_release(s);
   return NVE_MOD_OK;
 }
@@ -301,11 +312,14 @@ int32_t nve_win_cam_set_exposure_bias_impl(
       step_flag = KSCAMERA_EXTENDEDPROP_EVCOMP_HALFSTEP;
       mult = 2.0;
     }
-    LONG val = (LONG)lround((double)ev * mult);
-    if (val < payload.ev.Min) val = payload.ev.Min;
-    if (val > payload.ev.Max) val = payload.ev.Max;
+    /* Per WDK, Min/Max are whole EV stops while Value is in step units (`clamped_ev * mult`). */
+    double clamped_ev = (double)ev;
+    if (payload.ev.Max > payload.ev.Min) {
+      if (clamped_ev < (double)payload.ev.Min) clamped_ev = (double)payload.ev.Min;
+      if (clamped_ev > (double)payload.ev.Max) clamped_ev = (double)payload.ev.Max;
+    }
     payload.hdr.Flags = step_flag;
-    payload.ev.Value = val;
+    payload.ev.Value = (LONG)lround(clamped_ev * mult);
     if (SUCCEEDED(nve_win_ks_prop_call(
             src, KSPROPERTY_CAMERACONTROL_EXTENDED_EVCOMPENSATION, KSPROPERTY_TYPE_SET,
             &payload, (ULONG)sizeof(payload)))) {

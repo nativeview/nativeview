@@ -192,32 +192,40 @@ void nve_camera_win_core_destroy(NveCameraWinCore* core) {
   NveWinCameraSession* active[NVE_WIN_CAM_MAX_SESSIONS];
   uint32_t count = 0u;
 
+  /* Publish destroyed under BOTH `cb_lock` and `lock` so neither callbacks nor
+   * `session_register` can race teardown. */
   AcquireSRWLockExclusive(&core->cb_lock);
-  core->destroyed = true;
+  InterlockedExchange(&core->destroyed, 1);
   core->sink.sink_ctx = NULL;
   core->sink.emit_fn = NULL;
   core->frame_cb = NULL;
   core->frame_ctx = NULL;
   core->session_closed_cb = NULL;
   core->session_closed_ctx = NULL;
-  while (core->inflight_sink_cb > 0u || core->inflight_frame_cb > 0u ||
-         core->inflight_closed_cb > 0u) {
+  while (nve_win_cam_cb_other_inflight(core, 0u) > 0u) {
     SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
   }
   ReleaseSRWLockExclusive(&core->cb_lock);
 
   AcquireSRWLockExclusive(&core->lock);
+  InterlockedExchange(&core->destroyed, 1);
   for (uint32_t i = 0u; i < NVE_WIN_CAM_MAX_SESSIONS; ++i) {
     if (core->sessions[i] != NULL) {
       active[count++] = core->sessions[i];
       core->sessions[i] = NULL;
     }
   }
+  const bool need_mf_shutdown = core->mf_started;
+  core->mf_started = false;
   ReleaseSRWLockExclusive(&core->lock);
 
   for (uint32_t i = 0u; i < count; ++i) {
     nve_win_cam_session_close_sync(active[i]);
     nve_win_cam_session_release(active[i]);
+  }
+  /* Balance `MFStartup` on the caller thread after all sessions/engines/writers are closed. */
+  if (need_mf_shutdown) {
+    (void)MFShutdown();
   }
   nve_win_cam_core_release(core);
 }
@@ -229,12 +237,10 @@ const NveModCameraHostOps* nve_camera_win_core_get_ops(const NveCameraWinCore* c
 void nve_camera_win_core_set_event_sink(NveCameraWinCore* core, NveDirectEventSink sink) {
   if (core == NULL) return;
   AcquireSRWLockExclusive(&core->cb_lock);
-  if (!core->destroyed) {
+  if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0) {
     core->sink = sink;
-    if (sink.emit_fn == NULL) {
-      while (core->inflight_sink_cb > 0u) {
-        SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
-      }
+    while (nve_win_cam_cb_other_inflight(core, NVE_WIN_CAM_CB_KIND_SINK) > 0u) {
+      SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
     }
   }
   ReleaseSRWLockExclusive(&core->cb_lock);
@@ -244,13 +250,11 @@ void nve_camera_win_core_set_frame_callback(
     NveCameraWinCore* core, NveCameraWinFrameFn cb, void* ctx) {
   if (core == NULL) return;
   AcquireSRWLockExclusive(&core->cb_lock);
-  if (!core->destroyed) {
+  if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0) {
     core->frame_cb = cb;
     core->frame_ctx = cb != NULL ? ctx : NULL;
-    if (cb == NULL) {
-      while (core->inflight_frame_cb > 0u) {
-        SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
-      }
+    while (nve_win_cam_cb_other_inflight(core, NVE_WIN_CAM_CB_KIND_FRAME) > 0u) {
+      SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
     }
   }
   ReleaseSRWLockExclusive(&core->cb_lock);
@@ -260,13 +264,11 @@ void nve_camera_win_core_set_session_closed_callback(
     NveCameraWinCore* core, NveCameraWinSessionClosedFn cb, void* ctx) {
   if (core == NULL) return;
   AcquireSRWLockExclusive(&core->cb_lock);
-  if (!core->destroyed) {
+  if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0) {
     core->session_closed_cb = cb;
     core->session_closed_ctx = cb != NULL ? ctx : NULL;
-    if (cb == NULL) {
-      while (core->inflight_closed_cb > 0u) {
-        SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
-      }
+    while (nve_win_cam_cb_other_inflight(core, NVE_WIN_CAM_CB_KIND_CLOSED) > 0u) {
+      SleepConditionVariableSRW(&core->cb_cv, &core->cb_lock, INFINITE, 0u);
     }
   }
   ReleaseSRWLockExclusive(&core->cb_lock);
@@ -290,7 +292,7 @@ void nve_camera_win_core_detach_preview(NveCameraWinCore* core, void* hwnd) {
   NveWinCameraSession* snapshot[NVE_WIN_CAM_MAX_SESSIONS];
   uint32_t count = 0u;
   AcquireSRWLockShared(&core->lock);
-  if (!core->destroyed) {
+  if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0) {
     for (uint32_t i = 0u; i < NVE_WIN_CAM_MAX_SESSIONS; ++i) {
       if (core->sessions[i] != NULL) {
         nve_win_cam_session_acquire(core->sessions[i]);
@@ -312,7 +314,7 @@ void nve_camera_win_core_update_preview_layout(
   NveWinCameraSession* snapshot[NVE_WIN_CAM_MAX_SESSIONS];
   uint32_t count = 0u;
   AcquireSRWLockShared(&core->lock);
-  if (!core->destroyed) {
+  if (InterlockedCompareExchange(&core->destroyed, 0, 0) == 0) {
     for (uint32_t i = 0u; i < NVE_WIN_CAM_MAX_SESSIONS; ++i) {
       if (core->sessions[i] != NULL) {
         nve_win_cam_session_acquire(core->sessions[i]);
@@ -349,6 +351,7 @@ uint32_t nve_camera_win_core_insert_headless_session(
   s->ranges.min_zoom = 1.0f;
   s->ranges.max_zoom = 1.0f;
   InitializeSRWLock(&s->state_lock);
+  InitializeSRWLock(&s->zoom_ramp.op_lock);
 
   const uint32_t sid = nve_win_cam_session_register(core, s);
   nve_win_cam_session_release(s);

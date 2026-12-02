@@ -290,8 +290,8 @@ static int32_t nve_win_init_engine_for_session(
       (void)IMFAttributes_SetUnknown(
           init_attrs, &MF_CAPTURE_ENGINE_D3D_MANAGER, (IUnknown*)s->ring.dxgi_mgr);
     }
-    (void)IMFAttributes_SetUINT32(
-        init_attrs, &MF_CAPTURE_ENGINE_USE_VIDEO_DEVICE_ONLY, cfg->enable_audio ? 0u : 1u);
+    /* Always video-only on IMFCaptureEngine; audio recording opens its own AUDCAP IMFSourceReader. */
+    (void)IMFAttributes_SetUINT32(init_attrs, &MF_CAPTURE_ENGINE_USE_VIDEO_DEVICE_ONLY, 1u);
   }
 
   hr = IMFCaptureEngine_Initialize(
@@ -308,6 +308,9 @@ static int32_t nve_win_init_engine_for_session(
   if (SUCCEEDED(IMFCaptureEngine_GetSource(s->engine, &cap_src)) && cap_src != NULL) {
     chosen_mt = nve_win_negotiate_preview_media_type(s, cap_src, cfg);
     IUnknown_Release((IUnknown*)cap_src);
+    if (s->width > 0u && s->height > 0u) {
+      (void)nve_win_cam_d3d_ring_resize(&s->ring, s->width, s->height);
+    }
   }
 
   IMFCaptureSink* sink = NULL;
@@ -379,6 +382,7 @@ int32_t nve_win_cam_open_session_impl(
   s->surface = canon;
   s->current_zoom = 1.0f;
   InitializeSRWLock(&s->state_lock);
+  InitializeSRWLock(&s->zoom_ramp.op_lock);
 
   const int32_t rc = nve_win_init_engine_for_session(s, &cfg);
   if (rc != NVE_MOD_OK) {

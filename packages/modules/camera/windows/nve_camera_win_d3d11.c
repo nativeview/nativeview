@@ -8,18 +8,33 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const GUID NVE_IID_ID3D11VideoContext1 = {
-    0xa7f026dau, 0xa5f8u, 0x4487u, {0xa5u, 0x64u, 0x15u, 0xe3u, 0x43u, 0x57u, 0x65u, 0x1eu}};
-static const GUID NVE_IID_IDXGIFactory2 = {
+/* Single canonical definitions for all D3D11 / DXGI / KS GUIDs (zero `dxguid`/`ksguid` deps). */
+const GUID NVE_IID_IKsControl = {
+    0x28F54685u, 0x06FDu, 0x11D2u, {0xB2u, 0x7Au, 0x00u, 0xA0u, 0xC9u, 0x22u, 0x31u, 0x96u}};
+const GUID NVE_KSPROPERTYSETID_EXTENDED_CAMERA_CONTROL = {
+    0x1cb79112u, 0xc0d2u, 0x4213u, {0x9cu, 0xa6u, 0xcdu, 0x4fu, 0xdbu, 0x92u, 0x79u, 0x72u}};
+const GUID NVE_IID_IDXGIResource1 = {
+    0x30961379u, 0x4609u, 0x4a41u, {0x99u, 0x8eu, 0x54u, 0xfeu, 0x56u, 0x7eu, 0xe0u, 0xc1u}};
+const GUID NVE_IID_IDXGIDevice = {
+    0x54ec77fau, 0x1377u, 0x44e6u, {0x8cu, 0x32u, 0x88u, 0xfdu, 0x5fu, 0x44u, 0xc8u, 0x4cu}};
+const GUID NVE_IID_IDXGIFactory2 = {
     0x50c83a1cu, 0xe072u, 0x4c48u, {0x87u, 0xb0u, 0x36u, 0x30u, 0xfau, 0x36u, 0xa6u, 0xd0u}};
-#if NVE_WIN_CAM_HAS_D3D11_FENCE
-static const GUID NVE_IID_ID3D11Device5 = {
+const GUID NVE_IID_ID3D11Texture2D = {
+    0x6f15aaf2u, 0xd208u, 0x4e89u, {0x9au, 0xb4u, 0x48u, 0x95u, 0x35u, 0xd3u, 0x4fu, 0x9cu}};
+const GUID NVE_IID_ID3D10Multithread = {
+    0x9b7e4e00u, 0x342cu, 0x4106u, {0xa1u, 0x9fu, 0x4fu, 0x27u, 0x04u, 0xf6u, 0x89u, 0xf0u}};
+const GUID NVE_IID_ID3D11VideoDevice = {
+    0x10ec4d5bu, 0x975au, 0x4689u, {0xb9u, 0xe4u, 0xd0u, 0xaau, 0xc3u, 0x0fu, 0xe3u, 0x33u}};
+const GUID NVE_IID_ID3D11VideoContext = {
+    0x61f21c45u, 0x3c0eu, 0x4a74u, {0x9cu, 0xeau, 0x67u, 0x10u, 0x0du, 0x9au, 0xd5u, 0xe4u}};
+const GUID NVE_IID_ID3D11VideoContext1 = {
+    0xa7f026dau, 0xa5f8u, 0x4487u, {0xa5u, 0x64u, 0x15u, 0xe3u, 0x43u, 0x57u, 0x65u, 0x1eu}};
+const GUID NVE_IID_ID3D11Device5 = {
     0x8ffde202u, 0xa0e7u, 0x45dfu, {0x9eu, 0x01u, 0xe8u, 0x37u, 0x80u, 0x1bu, 0x5eu, 0xa0u}};
-static const GUID NVE_IID_ID3D11Fence = {
+const GUID NVE_IID_ID3D11Fence = {
     0xaffde9d1u, 0x1df7u, 0x4bb7u, {0x8au, 0x34u, 0x0fu, 0x46u, 0x25u, 0x1du, 0xabu, 0x80u}};
-static const GUID NVE_IID_ID3D11DeviceContext4 = {
+const GUID NVE_IID_ID3D11DeviceContext4 = {
     0x917600dau, 0xf58cu, 0x4c33u, {0x98u, 0xd8u, 0x3eu, 0x15u, 0xb3u, 0x90u, 0xfau, 0x24u}};
-#endif
 
 void nve_win_d3d_gen_acquire(NveWinD3dRingGen* gen) {
   if (gen != NULL) InterlockedIncrement(&gen->ref_count);
@@ -149,7 +164,7 @@ static NveWinD3dRingGen* nve_win_d3d_gen_create(
     }
     IDXGIResource1* dxgi_res = NULL;
     HANDLE shared = NULL;
-    if (SUCCEEDED(ID3D11Texture2D_QueryInterface(tex, &IID_IDXGIResource1, (void**)&dxgi_res)) &&
+    if (SUCCEEDED(ID3D11Texture2D_QueryInterface(tex, &NVE_IID_IDXGIResource1, (void**)&dxgi_res)) &&
         dxgi_res != NULL) {
       /* GENERIC_ALL is required for D3D12 `OpenSharedHandle` cross-API interop. */
       (void)IDXGIResource1_CreateSharedHandle(dxgi_res, NULL, GENERIC_ALL, NULL, &shared);
@@ -265,12 +280,24 @@ bool nve_win_d3d_ring_ensure_vp_locked(
 void nve_win_d3d_present_to_hwnd_locked(
     NveWinD3d11Ring* ring, ID3D11Texture2D* src_tex, uint32_t w, uint32_t h) {
   if (ring->swap_hwnd == NULL || !IsWindow(ring->swap_hwnd) || src_tex == NULL) return;
-  if (ring->swap_chain == NULL || ring->swap_w != w || ring->swap_h != h) {
-    NVE_COM_SAFE_RELEASE(ring->swap_chain);
+  if (ring->swap_chain != NULL && (ring->swap_w != w || ring->swap_h != h)) {
+    ID3D11DeviceContext_ClearState(ring->context);
+    ID3D11DeviceContext_Flush(ring->context);
+    if (SUCCEEDED(IDXGISwapChain1_ResizeBuffers(
+            ring->swap_chain, 2u, w, h, DXGI_FORMAT_B8G8R8A8_UNORM, 0u))) {
+      ring->swap_w = w;
+      ring->swap_h = h;
+    } else {
+      NVE_COM_SAFE_RELEASE(ring->swap_chain);
+      ring->swap_w = 0u;
+      ring->swap_h = 0u;
+    }
+  }
+  if (ring->swap_chain == NULL) {
     IDXGIDevice* dxgi_dev = NULL;
     IDXGIAdapter* adapter = NULL;
     IDXGIFactory2* factory = NULL;
-    if (SUCCEEDED(ID3D11Device_QueryInterface(ring->device, &IID_IDXGIDevice, (void**)&dxgi_dev)) &&
+    if (SUCCEEDED(ID3D11Device_QueryInterface(ring->device, &NVE_IID_IDXGIDevice, (void**)&dxgi_dev)) &&
         dxgi_dev != NULL &&
         SUCCEEDED(IDXGIDevice_GetAdapter(dxgi_dev, &adapter)) && adapter != NULL &&
         SUCCEEDED(IDXGIAdapter_GetParent(adapter, &NVE_IID_IDXGIFactory2, (void**)&factory)) &&
@@ -287,6 +314,8 @@ void nve_win_d3d_present_to_hwnd_locked(
       if (SUCCEEDED(IDXGIFactory2_CreateSwapChainForHwnd(
               factory, (IUnknown*)ring->device, ring->swap_hwnd, &scd, NULL, NULL,
               &ring->swap_chain))) {
+        (void)IDXGIFactory2_MakeWindowAssociation(
+            factory, ring->swap_hwnd, DXGI_MWA_NO_WINDOW_CHANGES);
         ring->swap_w = w;
         ring->swap_h = h;
       }
@@ -298,7 +327,7 @@ void nve_win_d3d_present_to_hwnd_locked(
   if (ring->swap_chain != NULL) {
     ID3D11Texture2D* back_buf = NULL;
     if (SUCCEEDED(IDXGISwapChain1_GetBuffer(
-            ring->swap_chain, 0u, &IID_ID3D11Texture2D, (void**)&back_buf)) &&
+            ring->swap_chain, 0u, &NVE_IID_ID3D11Texture2D, (void**)&back_buf)) &&
         back_buf != NULL) {
       ID3D11DeviceContext_CopyResource(
           ring->context, (ID3D11Resource*)back_buf, (ID3D11Resource*)src_tex);
@@ -365,15 +394,16 @@ bool nve_win_cam_d3d_ring_init(NveWinD3d11Ring* ring, uint32_t w, uint32_t h) {
   }
 
   ID3D10Multithread* mt = NULL;
-  if (SUCCEEDED(ID3D11Device_QueryInterface(ring->device, &IID_ID3D10Multithread, (void**)&mt)) &&
+  if (SUCCEEDED(ID3D11Device_QueryInterface(ring->device, &NVE_IID_ID3D10Multithread, (void**)&mt)) &&
       mt != NULL) {
     (void)ID3D10Multithread_SetMultithreadProtected(mt, TRUE);
     IUnknown_Release((IUnknown*)mt);
   }
 
-  (void)ID3D11Device_QueryInterface(ring->device, &IID_ID3D11VideoDevice, (void**)&ring->video_device);
+  (void)ID3D11Device_QueryInterface(
+      ring->device, &NVE_IID_ID3D11VideoDevice, (void**)&ring->video_device);
   (void)ID3D11DeviceContext_QueryInterface(
-      ring->context, &IID_ID3D11VideoContext, (void**)&ring->video_context);
+      ring->context, &NVE_IID_ID3D11VideoContext, (void**)&ring->video_context);
 #if NVE_WIN_CAM_HAS_D3D11_FENCE
   (void)ID3D11DeviceContext_QueryInterface(
       ring->context, &NVE_IID_ID3D11DeviceContext4, (void**)&ring->context4);
@@ -390,6 +420,14 @@ bool nve_win_cam_d3d_ring_init(NveWinD3d11Ring* ring, uint32_t w, uint32_t h) {
   ring->active = ok;
   LeaveCriticalSection(&ring->lock);
   if (!ok) nve_win_cam_d3d_ring_destroy(ring);
+  return ok;
+}
+
+bool nve_win_cam_d3d_ring_resize(NveWinD3d11Ring* ring, uint32_t w, uint32_t h) {
+  if (ring == NULL || !ring->lock_init || w == 0u || h == 0u) return false;
+  EnterCriticalSection(&ring->lock);
+  const bool ok = ring->active && nve_win_d3d_ring_ensure_gen_locked(ring, w, h);
+  LeaveCriticalSection(&ring->lock);
   return ok;
 }
 

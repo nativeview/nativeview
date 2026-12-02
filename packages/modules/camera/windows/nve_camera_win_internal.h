@@ -19,6 +19,7 @@
 #include <mfreadwrite.h>
 #include <mfcaptureengine.h>
 #include <mferror.h>
+#include <d3d10.h>
 #include <d3d11.h>
 #include <d3d11_1.h>
 #ifdef __has_include
@@ -101,7 +102,22 @@
 #define nve_win_cam_session_update_preview nve_win_cam_rs_session_update_preview
 #define nve_win_cam_d3d_ring_init nve_win_cam_rs_d3d_ring_init
 #define nve_win_cam_d3d_ring_destroy nve_win_cam_rs_d3d_ring_destroy
+#define NVE_IID_IKsControl nve_win_rs_iid_iks_control
+#define NVE_KSPROPERTYSETID_EXTENDED_CAMERA_CONTROL nve_win_rs_kspropset_ext_cam
+#define NVE_IID_IDXGIResource1 nve_win_rs_iid_idxgi_resource1
+#define NVE_IID_IDXGIDevice nve_win_rs_iid_idxgi_device
+#define NVE_IID_IDXGIFactory2 nve_win_rs_iid_idxgi_factory2
+#define NVE_IID_ID3D11Texture2D nve_win_rs_iid_id3d11_texture2d
+#define NVE_IID_ID3D10Multithread nve_win_rs_iid_id3d10_multithread
+#define NVE_IID_ID3D11VideoDevice nve_win_rs_iid_id3d11_video_device
+#define NVE_IID_ID3D11VideoContext nve_win_rs_iid_id3d11_video_context
+#define NVE_IID_ID3D11VideoContext1 nve_win_rs_iid_id3d11_video_context1
+#define NVE_IID_ID3D11Device5 nve_win_rs_iid_id3d11_device5
+#define NVE_IID_ID3D11Fence nve_win_rs_iid_id3d11_fence
+#define NVE_IID_ID3D11DeviceContext4 nve_win_rs_iid_id3d11_device_context4
+#define nve_win_cam_d3d_ring_resize nve_win_cam_rs_d3d_ring_resize
 #define nve_win_cam_d3d_ring_set_preview_hwnd nve_win_cam_rs_d3d_ring_set_preview_hwnd
+#define nve_win_cam_cb_other_inflight nve_win_cam_rs_cb_other_inflight
 #define nve_win_d3d_gen_acquire nve_win_rs_d3d_gen_acquire
 #define nve_win_d3d_gen_release nve_win_rs_d3d_gen_release
 #define nve_win_d3d_copy_tex_to_buf nve_win_rs_d3d_copy_tex_to_buf
@@ -132,14 +148,22 @@
 
 #ifdef _WIN32
 
-/* Explicit GUIDs verified against Windows SDK / win32metadata so linking works identically across
- * MSVC and MinGW without extra `ksguid` / `dxguid` import requirements. */
-static const GUID NVE_IID_IKsControl = {
-    0x28F54685u, 0x06FDu, 0x11D2u, {0xB2u, 0x7Au, 0x00u, 0xA0u, 0xC9u, 0x22u, 0x31u, 0x96u}
-};
-static const GUID NVE_KSPROPERTYSETID_EXTENDED_CAMERA_CONTROL = {
-    0x1cb79112u, 0xc0d2u, 0x4213u, {0x9cu, 0xa6u, 0xcdu, 0x4fu, 0xdbu, 0x92u, 0x79u, 0x72u}
-};
+/* Explicit GUIDs defined once in `nve_camera_win_d3d11.c` (verified against Windows SDK / MinGW)
+ * so linking works identically across MSVC and MinGW without `dxguid`/`ksguid` or unused-const
+ * warnings. */
+extern const GUID NVE_IID_IKsControl;
+extern const GUID NVE_KSPROPERTYSETID_EXTENDED_CAMERA_CONTROL;
+extern const GUID NVE_IID_IDXGIResource1;
+extern const GUID NVE_IID_IDXGIDevice;
+extern const GUID NVE_IID_IDXGIFactory2;
+extern const GUID NVE_IID_ID3D11Texture2D;
+extern const GUID NVE_IID_ID3D10Multithread;
+extern const GUID NVE_IID_ID3D11VideoDevice;
+extern const GUID NVE_IID_ID3D11VideoContext;
+extern const GUID NVE_IID_ID3D11VideoContext1;
+extern const GUID NVE_IID_ID3D11Device5;
+extern const GUID NVE_IID_ID3D11Fence;
+extern const GUID NVE_IID_ID3D11DeviceContext4;
 
 #ifndef KSCAMERA_EXTENDEDPROP_FILTERSCOPE
 #define KSCAMERA_EXTENDEDPROP_FILTERSCOPE 0xFFFFFFFFu
@@ -264,6 +288,10 @@ enum {
   NVE_WIN_CAM_MAX_SESSIONS = 16u,
   NVE_WIN_CAM_RING_SLOTS = 3u,
   NVE_WIN_CAM_MAX_CANCEL_TOMBSTONES = 256u,
+  NVE_WIN_CAM_MAX_INFLIGHT_TIDS = 32u,
+  NVE_WIN_CAM_CB_KIND_SINK = 1u,
+  NVE_WIN_CAM_CB_KIND_FRAME = 2u,
+  NVE_WIN_CAM_CB_KIND_CLOSED = 3u,
 };
 
 #define NVE_COM_SAFE_RELEASE(p)                                \
@@ -364,6 +392,7 @@ typedef struct NveWinDeviceRanges {
 } NveWinDeviceRanges;
 
 typedef struct NveWinZoomRamp {
+  SRWLOCK op_lock;
   HANDLE thread;
   HANDLE cancel_event;
   float target_zoom;
@@ -414,8 +443,14 @@ struct NveWinCameraSession {
   uint8_t preview_orientation_lock;
 };
 
+typedef struct NveWinCbThreadSlot {
+  DWORD tid;
+  uint8_t kind;
+} NveWinCbThreadSlot;
+
 struct NveCameraWinCore {
   volatile LONG ref_count;
+  volatile LONG destroyed;
   NveModCameraHostOps ops;
   SRWLOCK lock;
   SRWLOCK cb_lock;
@@ -423,6 +458,7 @@ struct NveCameraWinCore {
   uint32_t inflight_sink_cb;
   uint32_t inflight_frame_cb;
   uint32_t inflight_closed_cb;
+  NveWinCbThreadSlot inflight_tids[NVE_WIN_CAM_MAX_INFLIGHT_TIDS];
   NveDirectEventSink sink;
   NveCameraWinFrameFn frame_cb;
   void* frame_ctx;
@@ -436,7 +472,6 @@ struct NveCameraWinCore {
   uint32_t cancel_head;
   uint32_t cancel_count;
   bool mf_started;
-  bool destroyed;
 };
 
 /* Shared Win32 UTF-8/UTF-16, bounded wide-string, and COM/MF lifetime helpers. */
@@ -452,7 +487,8 @@ bool nve_win_cam_core_ensure_mf(NveCameraWinCore* core);
 void nve_win_cam_core_acquire(NveCameraWinCore* core);
 void nve_win_cam_core_release(NveCameraWinCore* core);
 
-/* Core callback-draining & session table helpers (`nve_camera_win_ops.c`). */
+/* Core callback-draining & session table helpers (`nve_camera_win_core_state.c`). */
+uint32_t nve_win_cam_cb_other_inflight(NveCameraWinCore* core, uint8_t kind);
 bool nve_win_cam_begin_sink_cb(NveCameraWinCore* core, NveDirectEventSink* out_sink);
 void nve_win_cam_end_sink_cb(NveCameraWinCore* core);
 bool nve_win_cam_begin_frame_cb(
@@ -523,6 +559,7 @@ void nve_win_cam_session_update_preview(
 
 /* D3D11 shared-texture ring (`nve_camera_win_d3d11.c`) & frame emission (`nve_camera_win_frame.c`). */
 bool nve_win_cam_d3d_ring_init(NveWinD3d11Ring* ring, uint32_t w, uint32_t h);
+bool nve_win_cam_d3d_ring_resize(NveWinD3d11Ring* ring, uint32_t w, uint32_t h);
 void nve_win_cam_d3d_ring_destroy(NveWinD3d11Ring* ring);
 void nve_win_cam_d3d_ring_set_preview_hwnd(NveWinD3d11Ring* ring, HWND hwnd);
 void nve_win_d3d_gen_acquire(NveWinD3dRingGen* gen);

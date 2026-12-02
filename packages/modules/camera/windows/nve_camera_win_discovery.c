@@ -124,14 +124,10 @@ static void nve_win_probe_ks_controls(IMFMediaSource* source, NveWinDeviceRanges
   if (SUCCEEDED(ks->lpVtbl->KsProperty(
           ks, &prop, (ULONG)sizeof(prop), &ev_p, (ULONG)sizeof(ev_p), &ret_bytes)) &&
       ev_p.ev.Max > ev_p.ev.Min) {
-    const double div = (ev_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_EVCOMP_SIXTHSTEP) ? 6.0
-                       : (ev_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_EVCOMP_QUARTERSTEP) ? 4.0
-                       : (ev_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_EVCOMP_THIRDSTEP) ? 3.0
-                       : (ev_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_EVCOMP_HALFSTEP) ? 2.0
-                       : 1.0;
+    /* Per Windows WDK, KSCAMERA_EXTENDEDPROP_EVCOMPENSATION Min/Max are in whole EV stops. */
     out->has_ev_comp = true;
-    out->min_ev = (float)((double)ev_p.ev.Min / div);
-    out->max_ev = (float)((double)ev_p.ev.Max / div);
+    out->min_ev = (float)ev_p.ev.Min;
+    out->max_ev = (float)ev_p.ev.Max;
   }
   IUnknown_Release((IUnknown*)ks);
 }

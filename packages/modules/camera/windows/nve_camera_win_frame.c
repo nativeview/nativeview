@@ -44,7 +44,8 @@ static bool nve_win_lease_map_cpu(
   if (ctx == NULL || out_planes == NULL || out_plane_count == NULL || max_planes < 1u) return false;
   NveWinFrameLeaseBox* box = (NveWinFrameLeaseBox*)ctx;
   if (box->gen == NULL || box->slot_index >= NVE_WIN_CAM_RING_SLOTS) return false;
-  if (InterlockedCompareExchange(&box->map_state, 1, 0) != 0) return false;
+  /* 3-state atomic map_state: 0 = unmapped, 1 = mapped, 2 = transitioning. */
+  if (InterlockedCompareExchange(&box->map_state, 2, 0) != 0) return false;
 
   NveWinD3dRingGen* gen = box->gen;
   NveWinD3d11Slot* slot = &gen->slots[box->slot_index];
@@ -62,6 +63,7 @@ static bool nve_win_lease_map_cpu(
   box->cpu_buf = copy;
   box->cpu_stride = stride;
   box->cpu_height = slot->height;
+  InterlockedExchange(&box->map_state, 1);
   out_planes[0].data = copy;
   out_planes[0].len = (size_t)stride * (size_t)slot->height;
   out_planes[0].stride_bytes = stride;
@@ -74,11 +76,13 @@ static bool nve_win_lease_map_cpu(
 static void nve_win_lease_unmap_cpu(void* ctx) {
   if (ctx == NULL) return;
   NveWinFrameLeaseBox* box = (NveWinFrameLeaseBox*)ctx;
-  if (InterlockedCompareExchange(&box->map_state, 0, 1) == 1) {
-    free(box->cpu_buf);
+  if (InterlockedCompareExchange(&box->map_state, 2, 1) == 1) {
+    uint8_t* buf = box->cpu_buf;
     box->cpu_buf = NULL;
     box->cpu_stride = 0u;
     box->cpu_height = 0u;
+    InterlockedExchange(&box->map_state, 0);
+    free(buf);
   }
 }
 
@@ -147,20 +151,12 @@ void nve_win_cam_session_emit_sample(NveWinCameraSession* s, IMFSample* sample) 
 
   nve_win_cam_recorder_on_video_sample(s, sample);
 
-  NveCameraWinFrameFn cb = NULL;
-  void* cb_ctx = NULL;
-  const bool have_cb = nve_win_cam_begin_frame_cb(s->core, &cb, &cb_ctx);
-
   IMFMediaBuffer* buf = NULL;
-  if (FAILED(IMFSample_GetBufferByIndex(sample, 0u, &buf)) || buf == NULL) {
-    if (have_cb) nve_win_cam_end_frame_cb(s->core);
-    return;
-  }
+  if (FAILED(IMFSample_GetBufferByIndex(sample, 0u, &buf)) || buf == NULL) return;
 
   NveWinD3d11Ring* ring = &s->ring;
   if (!ring->lock_init) {
     IUnknown_Release((IUnknown*)buf);
-    if (have_cb) nve_win_cam_end_frame_cb(s->core);
     return;
   }
 
@@ -168,7 +164,6 @@ void nve_win_cam_session_emit_sample(NveWinCameraSession* s, IMFSample* sample) 
   if (!ring->active || ring->device == NULL || ring->context == NULL || ring->gen == NULL) {
     LeaveCriticalSection(&ring->lock);
     IUnknown_Release((IUnknown*)buf);
-    if (have_cb) nve_win_cam_end_frame_cb(s->core);
     return;
   }
 
@@ -179,7 +174,7 @@ void nve_win_cam_session_emit_sample(NveWinCameraSession* s, IMFSample* sample) 
   memset(&sd, 0, sizeof(sd));
   if (SUCCEEDED(IMFMediaBuffer_QueryInterface(buf, &IID_IMFDXGIBuffer, (void**)&dxgi_buf)) &&
       dxgi_buf != NULL) {
-    if (SUCCEEDED(IMFDXGIBuffer_GetResource(dxgi_buf, &IID_ID3D11Texture2D, (void**)&src_tex)) &&
+    if (SUCCEEDED(IMFDXGIBuffer_GetResource(dxgi_buf, &NVE_IID_ID3D11Texture2D, (void**)&src_tex)) &&
         src_tex != NULL) {
       (void)IMFDXGIBuffer_GetSubresourceIndex(dxgi_buf, &subres);
       ID3D11Texture2D_GetDesc(src_tex, &sd);
@@ -188,6 +183,8 @@ void nve_win_cam_session_emit_sample(NveWinCameraSession* s, IMFSample* sample) 
       }
     }
     IUnknown_Release((IUnknown*)dxgi_buf);
+  } else if (s->width > 0u && s->height > 0u) {
+    (void)nve_win_d3d_ring_ensure_gen_locked(ring, s->width, s->height);
   }
 
   NveWinD3dRingGen* gen = ring->gen;
@@ -204,7 +201,6 @@ void nve_win_cam_session_emit_sample(NveWinCameraSession* s, IMFSample* sample) 
     NVE_COM_SAFE_RELEASE(src_tex);
     LeaveCriticalSection(&ring->lock);
     IUnknown_Release((IUnknown*)buf);
-    if (have_cb) nve_win_cam_end_frame_cb(s->core);
     return;
   }
 
@@ -245,7 +241,6 @@ void nve_win_cam_session_emit_sample(NveWinCameraSession* s, IMFSample* sample) 
     LeaveCriticalSection(&gen->gpu_lock);
     InterlockedExchange(&gen->slots[slot_idx].in_use, 0);
     LeaveCriticalSection(&ring->lock);
-    if (have_cb) nve_win_cam_end_frame_cb(s->core);
     return;
   }
 
@@ -265,17 +260,21 @@ void nve_win_cam_session_emit_sample(NveWinCameraSession* s, IMFSample* sample) 
   ring->latest_slot = slot_idx;
   ring->has_latest = true;
 
-  if (!have_cb) {
-    InterlockedExchange(&gen->slots[slot_idx].in_use, 0);
-    LeaveCriticalSection(&ring->lock);
-    return;
-  }
-
   nve_win_d3d_gen_acquire(gen);
   const uint32_t out_w = gen->slots[slot_idx].width;
   const uint32_t out_h = gen->slots[slot_idx].height;
   const HANDLE tex_handle = gen->slots[slot_idx].shared_handle;
   LeaveCriticalSection(&ring->lock);
+
+  /* Acquire frame callback strictly AFTER D3D11/DXGI work & swapchain presentation so
+   * `set_frame_callback` / `core_destroy` never deadlock against HWND message pumps. */
+  NveCameraWinFrameFn cb = NULL;
+  void* cb_ctx = NULL;
+  if (!nve_win_cam_begin_frame_cb(s->core, &cb, &cb_ctx)) {
+    InterlockedExchange(&gen->slots[slot_idx].in_use, 0);
+    nve_win_d3d_gen_release(gen);
+    return;
+  }
 
   NveWinFrameLeaseBox* box = (NveWinFrameLeaseBox*)calloc(1u, sizeof(NveWinFrameLeaseBox));
   if (box == NULL) {
