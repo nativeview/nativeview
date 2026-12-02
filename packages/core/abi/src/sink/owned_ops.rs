@@ -18,17 +18,17 @@ pub(super) struct OwnedOpsPin {
     pub(super) drop_all: unsafe fn(*const c_void, *mut c_void),
 }
 
-/// Extracts `ops.host_ctx` at offset `size_of::<DirectOpsHeader>()` (24 bytes) when `ops_size`
-/// covers the pointer field and the address is pointer-aligned.
+/// Extracts `ops.host_ctx` at offset `size_of::<DirectOpsHeader>()` (24 bytes) when `ops` is
+/// non-null, `ops_size` covers the pointer field, and the address is pointer-aligned.
 ///
 /// # Safety
-/// `ops` must be non-null and readable for `ops_size` bytes.
+/// If `ops` is non-null, it must be readable for `ops_size` bytes.
 #[inline]
 pub(super) unsafe fn extract_ops_host_ctx(ops: *const c_void, ops_size: usize) -> Option<*mut c_void> {
-    if ops_size < size_of::<DirectOpsHeader>() + size_of::<*mut c_void>() {
+    if ops.is_null() || ops_size < size_of::<DirectOpsHeader>() + size_of::<*mut c_void>() {
         return None;
     }
-    // SAFETY: Caller guarantees `ops` is readable for `ops_size` bytes.
+    // SAFETY: Caller guarantees non-null `ops` is readable for `ops_size` bytes.
     let ctx_ptr = unsafe { ops.cast::<u8>().add(size_of::<DirectOpsHeader>()) }.cast::<*mut c_void>();
     if !ctx_ptr.is_aligned() {
         return None;
@@ -72,13 +72,19 @@ unsafe impl<T: Send> Send for OwnedHostOps<T> {}
 unsafe impl<T: Sync> Sync for OwnedHostOps<T> {}
 
 impl<T> OwnedHostOps<T> {
-    /// Wraps a freshly constructed `ops` table and its owned erased `host_ctx` (freed by
-    /// `drop_ctx` once the final [`OwnedHostOps`] / [`HostOpsKeepAlive`] drops).
+    /// Wraps a freshly constructed `ops` table and its owned erased keep-alive handle `host_ctx`
+    /// (freed by `drop_ctx` once the final [`OwnedHostOps`] / [`HostOpsKeepAlive`] drops).
     ///
     /// # Safety
     /// - `T` must start with a valid [`DirectOpsHeader`] at offset 0 (`size_of::<T>() >= 24`,
     ///   `align_of::<T>() >= align_of::<DirectOpsHeader>()`).
-    /// - `drop_ctx(host_ctx)` must safely release `host_ctx` exactly once when invoked.
+    /// - When `size_of::<T>() >= size_of::<DirectOpsHeader>() + size_of::<*mut c_void>()`, the
+    ///   pointer-sized field at offset `size_of::<DirectOpsHeader>()` (24) MUST be `ops.host_ctx`
+    ///   (the context pointer passed to `on_surface_teardown` and matched by
+    ///   `acquire_keep_alive_for_host_ctx`) and remain valid until `drop_ctx(host_ctx)` runs.
+    /// - `drop_ctx(host_ctx)` must safely release the `host_ctx` argument passed to `new` (which
+    ///   may differ from `ops.host_ctx`, e.g., an `Arc` keep-alive keeping a foreign C core alive)
+    ///   exactly once when invoked.
     pub unsafe fn new(
         ops: T,
         interface_id: InterfaceId,

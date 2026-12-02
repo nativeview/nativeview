@@ -222,8 +222,9 @@ int32_t nve_cam_apple_request_permission_impl(
     NveAsyncBytesDone on_done, void* done_ctx) {
   (void)surface;
   if (host_ctx == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
-  NveCameraAppleCore* core = (NveCameraAppleCore*)host_ctx;
-  if (nve_cam_apple_cancel_is_recorded(core, request_id)) {
+  NveCameraAppleCoreObj* coreObj = nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx);
+  if (coreObj == nil || nve_cam_apple_core_is_destroyed(coreObj) ||
+      nve_cam_apple_cancel_is_recorded(coreObj, request_id)) {
     nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
     return NVE_MOD_OK;
   }
@@ -243,9 +244,12 @@ int32_t nve_cam_apple_request_permission_impl(
       return NVE_MOD_OK;
     }
 
+    __weak NveCameraAppleCoreObj* weakCore = coreObj;
     [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
                              completionHandler:^(BOOL videoGranted) {
-      if (nve_cam_apple_cancel_is_recorded(core, request_id)) {
+      NveCameraAppleCoreObj* strongCore = weakCore;
+      if (strongCore == nil || nve_cam_apple_core_is_destroyed(strongCore) ||
+          nve_cam_apple_cancel_is_recorded(strongCore, request_id)) {
         nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
         return;
       }
@@ -259,7 +263,9 @@ int32_t nve_cam_apple_request_permission_impl(
       }
       [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
                                completionHandler:^(BOOL audioGranted) {
-        if (nve_cam_apple_cancel_is_recorded(core, request_id)) {
+        NveCameraAppleCoreObj* strongCore2 = weakCore;
+        if (strongCore2 == nil || nve_cam_apple_core_is_destroyed(strongCore2) ||
+            nve_cam_apple_cancel_is_recorded(strongCore2, request_id)) {
           nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
           return;
         }

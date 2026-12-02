@@ -60,8 +60,9 @@ int main() {
       if (cam_ops != nullptr) {
         NveHybridCameraCapabilities caps{};
         CHECK(cam_ops->capabilities(cam_ops->host_ctx, root_tok, &caps) == NVE_MOD_OK);
-        CHECK(caps.supports_photo);
-        CHECK(caps.supports_video_recording);
+        CHECK(caps.supports_photo == caps.has_camera);
+        CHECK(caps.supports_video_recording == caps.has_camera);
+        CHECK((caps.max_concurrent_sessions >= 1u) == caps.has_camera);
       }
 #endif
       modules.clipboard().clear(root_tok);

@@ -124,12 +124,7 @@
       }
     }
 
-    uint64_t ts_ns = 0u;
-    const CMTime t = photo.timestamp;
-    if (CMTIME_IS_NUMERIC(t) && t.timescale != 0) {
-      const double sec = CMTimeGetSeconds(t);
-      if (sec > 0.0) ts_ns = (uint64_t)(sec * 1e9);
-    }
+    uint64_t ts_ns = nve_cam_cmtime_to_ns_u64(photo.timestamp);
     if (ts_ns == 0u) {
       ts_ns = (uint64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     }
@@ -175,6 +170,7 @@ NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
     uint16_t orientation_deg,
     NveAsyncBytesDone on_done,
     void* done_ctx,
+    bool (^register_op)(NveCameraApplePhotoOp* op),
     void (^on_release)(NveCameraApplePhotoOp* op)) {
   if (photoOutput == nil || opts == NULL || on_done == NULL) {
     nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
@@ -224,6 +220,11 @@ NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
   op.isMirrored = is_mirrored;
   op.orientationDeg = orientation_deg;
   op.onRelease = on_release;
+
+  if (register_op != nil && !register_op(op)) {
+    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
+    return nil;
+  }
 
   [photoOutput capturePhotoWithSettings:settings delegate:op];
   return op;

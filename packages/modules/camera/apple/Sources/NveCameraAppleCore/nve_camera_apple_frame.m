@@ -189,18 +189,18 @@ static uint8_t nve_detect_transfer(CVPixelBufferRef pb) {
 }
 
 int32_t nve_cam_apple_emit_pb_internal(
-    NveCameraAppleCore* core,
+    NveCameraAppleCoreObj* coreObj,
     uint32_t session_id,
     CVPixelBufferRef pb,
     uint64_t timestamp_ns,
     uint16_t rotation_deg,
     bool mirrored) {
-  if (core == NULL || pb == NULL || session_id == 0u) {
+  if (coreObj == nil || pb == NULL || session_id == 0u) {
     return NVE_MOD_INVALID_ARG;
   }
   NveCameraAppleFrameFn cb = NULL;
   void* cb_ctx = NULL;
-  nve_cam_apple_get_frame_cb(core, &cb, &cb_ctx);
+  nve_cam_apple_get_frame_cb(coreObj, &cb, &cb_ctx);
   if (cb == NULL) {
     return NVE_MOD_OK;
   }
@@ -243,7 +243,7 @@ int32_t nve_cam_apple_emit_pb_internal(
   frame.rotation_deg = norm_rot;
   frame.source_id = session_id;
   frame.timestamp_ns = timestamp_ns;
-  frame.frame_seq = nve_cam_apple_next_frame_seq(core);
+  frame.frame_seq = nve_cam_apple_next_frame_seq(coreObj);
 
   if (CVPixelBufferIsPlanar(pb)) {
     const size_t actual_planes = CVPixelBufferGetPlaneCount(pb);
@@ -297,7 +297,7 @@ int32_t nve_camera_apple_core_emit_pixel_buffer(
     uint16_t rotation_deg,
     bool mirrored) {
   return nve_cam_apple_emit_pb_internal(
-      core,
+      nve_cam_apple_core_obj(core),
       session_id,
       (CVPixelBufferRef)cv_pixel_buffer,
       timestamp_ns,

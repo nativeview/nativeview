@@ -60,7 +60,7 @@ pub use generated::{
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
-pub use native::{CameraFrameHandler, NativeCamera};
+pub use native::{CameraFrameHandler, CameraSessionClosedHandler, NativeCamera};
 pub use negotiate::{
     clamp_controls_for_device, clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format,
     negotiate_format_with_sink, select_device, NegotiatedFormat, NegotiatedSummary,

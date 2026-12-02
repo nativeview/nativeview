@@ -426,4 +426,157 @@ final class NveCameraAppleTests: XCTestCase {
         XCTAssertTrue(stateEvents.contains { $0 == (surfB.surface_id, surfB.reload_gen, sidB, CameraSessionState.ready.rawValue) })
         XCTAssertTrue(stateEvents.contains { $0 == (surfB.surface_id, surfB.reload_gen, sidB, CameraSessionState.closed.rawValue) })
     }
+
+    func testStopRecordingBeforeFirstFrameAndEdgeStates() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nve-cam-edge-swift-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        // 1. Standalone recorder: stop before first frame completes cleanly with 0 bytes & no deadlock.
+        let zeroUrl = tmpDir.appendingPathComponent("zero_frame.mp4")
+        var st: Int32 = -1
+        let zeroRec = try XCTUnwrap(
+            zeroUrl.path.withCString { cPath in
+                nve_camera_apple_recorder_start(cPath, 320, 240, 1_000_000, false, &st)
+            }
+        )
+        XCTAssertEqual(st, ModStatus.ok.rawValue)
+        var durMs: UInt64 = 99
+        var bytesWritten: UInt64 = 99
+        var w: UInt32 = 0
+        var h: UInt32 = 0
+        XCTAssertEqual(nve_camera_apple_recorder_stop(zeroRec, &durMs, &bytesWritten, &w, &h), ModStatus.ok.rawValue)
+        nve_camera_apple_recorder_destroy(zeroRec)
+        XCTAssertEqual(durMs, 0)
+        XCTAssertEqual(bytesWritten, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: zeroUrl.path))
+
+        // 2. Headless session via NveModCameraHostOps: start_recording -> stop_recording before first frame.
+        let host = AppleCameraHost()
+        let ops = host.opsPointer.pointee
+        let surf = NveSurfaceToken(surface_id: 501, reload_gen: 1)
+        let sid = nve_camera_apple_core_insert_headless_session(host.rawCore, surf)
+        XCTAssertNotEqual(sid, 0)
+
+        let opsUrl = tmpDir.appendingPathComponent("ops_zero_frame.mp4")
+        let opts = RecordingOptions(
+            outputPath: opsUrl.path,
+            enableAudio: false,
+            maxDurationMs: 0,
+            maxFileSizeBytes: 0,
+            videoBitrateBps: 1_000_000
+        )
+        var enc = WireWriter()
+        try opts.encodeWire(into: &enc)
+        let optsBytes = enc.bytes
+
+        final class SyncReply: @unchecked Sendable {
+            let sem = DispatchSemaphore(value: 0)
+            var status: Int32 = -999
+        }
+        let startReply = SyncReply()
+        let startDone: NveAsyncBytesDone = { ctx, _, s, _, _ in
+            guard let ctx else { return }
+            let box = Unmanaged<SyncReply>.fromOpaque(ctx).takeUnretainedValue()
+            box.status = s
+            box.sem.signal()
+        }
+        let startRc = optsBytes.withUnsafeBufferPointer { buf in
+            ops.start_recording(
+                ops.host_ctx, surf, 1, sid, buf.baseAddress, buf.count, startDone,
+                Unmanaged.passUnretained(startReply).toOpaque()
+            )
+        }
+        XCTAssertEqual(startRc, ModStatus.ok.rawValue)
+        XCTAssertEqual(startReply.sem.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(startReply.status, ModStatus.ok.rawValue)
+
+        let stopReply = SyncReply()
+        let stopRc = ops.stop_recording(
+            ops.host_ctx, surf, 2, sid, startDone, Unmanaged.passUnretained(stopReply).toOpaque()
+        )
+        XCTAssertEqual(stopRc, ModStatus.ok.rawValue)
+        XCTAssertEqual(stopReply.sem.wait(timeout: .now() + 5), .success)
+        XCTAssertEqual(stopReply.status, ModStatus.ok.rawValue)
+        XCTAssertEqual(ops.close_session(ops.host_ctx, surf, sid), ModStatus.ok.rawValue)
+
+        // 3. Pause before first frame, idempotent double pause/resume, cancel while paused,
+        //    and post-cancel pause/resume rejection.
+        let edgeUrl = tmpDir.appendingPathComponent("edge_pause.mp4")
+        let pb = try makeNv12PixelBuffer(width: 320, height: 240, luma: 120, cb: 128, cr: 128)
+        let edgeRec = try XCTUnwrap(
+            edgeUrl.path.withCString { cPath in
+                nve_camera_apple_recorder_start(cPath, 320, 240, 1_000_000, false, &st)
+            }
+        )
+        XCTAssertEqual(nve_camera_apple_recorder_pause(edgeRec), ModStatus.ok.rawValue)
+        XCTAssertEqual(nve_camera_apple_recorder_pause(edgeRec), ModStatus.ok.rawValue)
+        XCTAssertEqual(
+            nve_camera_apple_recorder_append_video_pb(edgeRec, Unmanaged.passUnretained(pb).toOpaque(), 0),
+            ModStatus.ok.rawValue
+        )
+        XCTAssertEqual(nve_camera_apple_recorder_resume(edgeRec), ModStatus.ok.rawValue)
+        XCTAssertEqual(nve_camera_apple_recorder_resume(edgeRec), ModStatus.ok.rawValue)
+        XCTAssertEqual(
+            nve_camera_apple_recorder_append_video_pb(edgeRec, Unmanaged.passUnretained(pb).toOpaque(), 100_000_000),
+            ModStatus.ok.rawValue
+        )
+        XCTAssertEqual(nve_camera_apple_recorder_pause(edgeRec), ModStatus.ok.rawValue)
+        XCTAssertEqual(nve_camera_apple_recorder_cancel(edgeRec), ModStatus.ok.rawValue)
+        XCTAssertEqual(nve_camera_apple_recorder_pause(edgeRec), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(nve_camera_apple_recorder_resume(edgeRec), ModStatus.invalidArg.rawValue)
+        nve_camera_apple_recorder_destroy(edgeRec)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: edgeUrl.path))
+    }
+
+    func testConcurrentAppendVsStopAndCancelStress() throws {
+        struct SendableStressBox: @unchecked Sendable {
+            let rec: OpaquePointer
+            let pb: UnsafeMutableRawPointer
+        }
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nve-cam-stress-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let pb = try makeNv12PixelBuffer(width: 160, height: 120, luma: 128, cb: 128, cr: 128)
+        let rawPb = Unmanaged.passUnretained(pb).toOpaque()
+        let q = DispatchQueue(label: "nve.test.camera.stress", attributes: .concurrent)
+
+        for iter in 0..<12 {
+            let outUrl = tmpDir.appendingPathComponent("stress_\(iter).mp4")
+            var st: Int32 = -1
+            let rec = try XCTUnwrap(
+                outUrl.path.withCString { cPath in
+                    nve_camera_apple_recorder_start(cPath, 160, 120, 800_000, false, &st)
+                }
+            )
+            XCTAssertEqual(st, ModStatus.ok.rawValue)
+            let box = SendableStressBox(rec: rec, pb: rawPb)
+
+            let group = DispatchGroup()
+            group.enter()
+            q.async {
+                for f in 0..<20 {
+                    _ = nve_camera_apple_recorder_append_video_pb(box.rec, box.pb, Int64(f) * 33_333_333)
+                    if f == 4 { _ = nve_camera_apple_recorder_pause(box.rec) }
+                    if f == 8 { _ = nve_camera_apple_recorder_resume(box.rec) }
+                }
+                group.leave()
+            }
+            group.enter()
+            q.async {
+                if iter % 2 == 0 {
+                    var d: UInt64 = 0, b: UInt64 = 0, w: UInt32 = 0, h: UInt32 = 0
+                    _ = nve_camera_apple_recorder_stop(box.rec, &d, &b, &w, &h)
+                } else {
+                    _ = nve_camera_apple_recorder_cancel(box.rec)
+                }
+                group.leave()
+            }
+            XCTAssertEqual(group.wait(timeout: .now() + 10), .success)
+            nve_camera_apple_recorder_destroy(rec)
+        }
+    }
 }

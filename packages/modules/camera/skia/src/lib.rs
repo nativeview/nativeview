@@ -185,9 +185,10 @@ impl SkiaTableSystem for CameraSkiaSystem {
     }
 
     fn reset(&self) {
-        if let Some(hub) = &self.hub {
-            hub.clear();
-        }
+        // Intentionally do NOT clear `self.hub` here: `CameraFrameHub` is shared across windows /
+        // surfaces, so resetting one window's Skia backend must never wipe sibling windows' live
+        // preview frames. Individual sessions are evicted on session close / surface teardown.
+        let _ = &self.hub;
     }
 }
 

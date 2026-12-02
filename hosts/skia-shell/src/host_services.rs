@@ -98,6 +98,7 @@ pub struct SkiaHostServices {
     native_linking: Option<Arc<NativeLinking>>,
     native_camera: Option<NativeCamera>,
     camera_frame_hub: Arc<CameraFrameHub>,
+    pending_external_frame_wake: Arc<AtomicBool>,
     wake_sink: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pending_app_wake: AtomicBool,
     inspector_sink: Mutex<Option<InspectorSink>>,
@@ -108,6 +109,7 @@ impl Drop for SkiaHostServices {
     fn drop(&mut self) {
         if let Some(cam) = &self.native_camera {
             cam.set_frame_handler(None);
+            cam.set_session_closed_handler(None);
             cam.set_event_sink(None);
         }
         self.camera_frame_hub.bind_waker(None);
@@ -140,6 +142,10 @@ impl SkiaHostServices {
         let cam_hub = Arc::clone(&camera_frame_hub);
         native_camera.set_frame_handler(Some(Arc::new(move |session_id, lease| {
             let _ = cam_hub.publish_session(session_id, lease);
+        })));
+        let cam_hub_close = Arc::clone(&camera_frame_hub);
+        native_camera.set_session_closed_handler(Some(Arc::new(move |sid| {
+            let _ = cam_hub_close.remove_session(sid);
         })));
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)
@@ -201,6 +207,7 @@ impl SkiaHostServices {
             native_linking,
             native_camera,
             camera_frame_hub,
+            pending_external_frame_wake: Arc::new(AtomicBool::new(false)),
             wake_sink: Mutex::new(None),
             pending_app_wake: AtomicBool::new(false),
             inspector_sink: Mutex::new(None),
@@ -219,6 +226,12 @@ impl SkiaHostServices {
     /// Returns the shared zero-copy [`CameraFrameHub`] wired to `NativeCamera`.
     #[inline]
     pub fn camera_frame_hub(&self) -> Arc<CameraFrameHub> { Arc::clone(&self.camera_frame_hub) }
+
+    /// Clears the coalesced external-frame wake latch so the next published frame schedules a redraw.
+    #[inline]
+    pub fn clear_external_frame_wake(&self) {
+        self.pending_external_frame_wake.store(false, Ordering::Release);
+    }
 
     /// Lock-free single-binary [`ServiceSlots`] snapshot for in-process typed capability access.
     #[cfg(test)]
@@ -248,8 +261,11 @@ impl SkiaHostServices {
             let _ = wake_proxy.send_event(HostWakeEvent::AppWake);
         }));
         let frame_proxy = proxy.clone();
+        let pending_ext = Arc::clone(&self.pending_external_frame_wake);
         self.camera_frame_hub.bind_waker(Some(Arc::new(move || {
-            let _ = frame_proxy.send_event(HostWakeEvent::ExternalFrame);
+            if !pending_ext.swap(true, Ordering::AcqRel) {
+                let _ = frame_proxy.send_event(HostWakeEvent::ExternalFrame);
+            }
         })));
         let insp_proxy = proxy.clone();
         self.attach_inspector_sink(Arc::new(move |owner_tag, flags| {

@@ -347,17 +347,18 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     /// (0 layout work, 0 paint-op re-emission).
     pub(crate) fn handle_image_decoded(&mut self) {
         nve_backend_skia::ImageCache::shared().clear_wake_pending();
-        self.request_redraw_visible_windows();
-    }
-
-    /// Requests surgical redraws for live external-texture frames (e.g. camera preview).
-    pub(crate) fn handle_external_frame(&mut self) {
-        self.request_redraw_visible_windows();
-    }
-
-    fn request_redraw_visible_windows(&mut self) {
         for sw in self.windows.values_mut() {
             if !sw.occluded {
+                sw.request_redraw();
+            }
+        }
+    }
+
+    /// Consumes a coalesced external-texture frame wake and redraws only windows displaying one.
+    pub(crate) fn handle_external_frame(&mut self) {
+        self.host_services.clear_external_frame_wake();
+        for sw in self.windows.values_mut() {
+            if !sw.occluded && sw.session.has_external_texture_ops() {
                 sw.request_redraw();
             }
         }

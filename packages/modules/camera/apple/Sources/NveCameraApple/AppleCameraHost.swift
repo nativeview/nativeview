@@ -72,6 +72,7 @@ public final class AppleCameraHost: @unchecked Sendable {
     }
 
     public func unregister() {
+        nve_camera_apple_core_set_event_sink(core, NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
         lock.lock()
         let active = isRegistered
         let fn = unregFn

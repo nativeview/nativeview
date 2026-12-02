@@ -21,11 +21,16 @@ use crate::{
 /// emitted by a live Apple camera session (or deterministic test emitter).
 pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>;
 
+/// Callback invoked whenever a camera session closes (explicit `close_session`, surface teardown,
+/// or core teardown) so consumers such as `CameraFrameHub` can evict stale retained frames.
+pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
+
 type RawCore = c_void;
 type RawRecorder = c_void;
 
 type RawFrameCallback =
     unsafe extern "C" fn(ctx: *mut c_void, session_id: u32, frame: *const NveVideoFrame);
+type RawSessionClosedCallback = unsafe extern "C" fn(ctx: *mut c_void, session_id: u32);
 
 unsafe extern "C" {
     fn nve_camera_apple_rs_core_create() -> *mut RawCore;
@@ -35,6 +40,11 @@ unsafe extern "C" {
     fn nve_camera_apple_rs_core_set_frame_callback(
         core: *mut RawCore,
         cb: Option<RawFrameCallback>,
+        ctx: *mut c_void,
+    );
+    fn nve_camera_apple_rs_core_set_session_closed_callback(
+        core: *mut RawCore,
+        cb: Option<RawSessionClosedCallback>,
         ctx: *mut c_void,
     );
     fn nve_camera_apple_rs_core_attach_preview(
@@ -100,6 +110,7 @@ unsafe extern "C" {
 
 struct FrameBridge {
     handler: RwLock<Option<CameraFrameHandler>>,
+    session_closed_handler: RwLock<Option<CameraSessionClosedHandler>>,
 }
 
 unsafe extern "C" fn on_apple_video_frame(
@@ -130,6 +141,22 @@ unsafe extern "C" fn on_apple_video_frame(
     }
 }
 
+unsafe extern "C" fn on_apple_session_closed(ctx: *mut c_void, session_id: u32) {
+    if ctx.is_null() || session_id == 0 {
+        return;
+    }
+    // SAFETY: `ctx` is a heap-pinned `FrameBridge` freed strictly after `core_destroy`.
+    let bridge = unsafe { &*(ctx as *const FrameBridge) };
+    let handler = bridge
+        .session_closed_handler
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
+    if let Some(cb) = handler {
+        cb(session_id);
+    }
+}
+
 struct AppleCameraInner {
     raw: NonNull<RawCore>,
     frame_bridge: *mut FrameBridge,
@@ -143,10 +170,15 @@ unsafe impl Sync for AppleCameraInner {}
 
 impl Drop for AppleCameraInner {
     fn drop(&mut self) {
-        // SAFETY: Unregister the callback, synchronously tear down every AVCaptureSession and
+        // SAFETY: Unregister callbacks, synchronously tear down every AVCaptureSession and
         // drain capture queues in `core_destroy`, and only then reclaim `frame_bridge`.
         unsafe {
             nve_camera_apple_rs_core_set_frame_callback(self.raw.as_ptr(), None, ptr::null_mut());
+            nve_camera_apple_rs_core_set_session_closed_callback(
+                self.raw.as_ptr(),
+                None,
+                ptr::null_mut(),
+            );
             nve_camera_apple_rs_core_set_event_sink(self.raw.as_ptr(), NveDirectEventSink::EMPTY);
             nve_camera_apple_rs_core_destroy(self.raw.as_ptr());
             if !self.frame_bridge.is_null() {
@@ -191,6 +223,7 @@ impl AppleCameraCore {
         let raw = NonNull::new(raw).expect("nve_camera_apple_rs_core_create returned null");
         let frame_bridge = Box::into_raw(Box::new(FrameBridge {
             handler: RwLock::new(None),
+            session_closed_handler: RwLock::new(None),
         }));
         Self {
             inner: Arc::new(AppleCameraInner { raw, frame_bridge }),
@@ -231,6 +264,37 @@ impl AppleCameraCore {
             // SAFETY: Clearing the C callback stops further `CVPixelBufferRetain` emissions.
             unsafe {
                 nve_camera_apple_rs_core_set_frame_callback(
+                    self.inner.raw.as_ptr(),
+                    None,
+                    ptr::null_mut(),
+                );
+            }
+        }
+    }
+
+    /// Installs or clears the callback invoked whenever a camera session closes so consumers can
+    /// evict retained frames for that session without disturbing sibling sessions.
+    pub fn set_session_closed_handler(&self, handler: Option<CameraSessionClosedHandler>) {
+        let has_handler = handler.is_some();
+        // SAFETY: `frame_bridge` stays pinned until `AppleCameraInner::drop` after `core_destroy`.
+        let bridge = unsafe { &*self.inner.frame_bridge };
+        *bridge
+            .session_closed_handler
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = handler;
+        if has_handler {
+            // SAFETY: `frame_bridge` outlives any callback invocation.
+            unsafe {
+                nve_camera_apple_rs_core_set_session_closed_callback(
+                    self.inner.raw.as_ptr(),
+                    Some(on_apple_session_closed),
+                    self.inner.frame_bridge.cast(),
+                );
+            }
+        } else {
+            // SAFETY: Clearing the C callback stops further notifications.
+            unsafe {
+                nve_camera_apple_rs_core_set_session_closed_callback(
                     self.inner.raw.as_ptr(),
                     None,
                     ptr::null_mut(),

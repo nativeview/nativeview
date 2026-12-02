@@ -23,12 +23,16 @@ use crate::{
 };
 
 #[cfg(any(target_os = "macos", target_os = "ios"))]
-pub use crate::apple::CameraFrameHandler;
+pub use crate::apple::{CameraFrameHandler, CameraSessionClosedHandler};
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 /// Callback receiving ownership of every zero-copy [`ExternalFrameLease`] emitted by a live
 /// native camera session.
 pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>;
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+/// Callback invoked whenever a camera session closes so consumers can evict cached frames.
+pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
 
 /// Cross-platform native camera service registered into `DirectHostRegistry::global()`.
 #[derive(Clone)]
@@ -75,6 +79,13 @@ impl NativeCamera {
     pub fn set_frame_handler(&self, handler: Option<CameraFrameHandler>) {
         #[cfg(any(target_os = "macos", target_os = "ios"))]
         self.inner.set_frame_handler(handler);
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let _ = handler;
+    }
+
+    pub fn set_session_closed_handler(&self, handler: Option<CameraSessionClosedHandler>) {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        self.inner.set_session_closed_handler(handler);
         #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         let _ = handler;
     }

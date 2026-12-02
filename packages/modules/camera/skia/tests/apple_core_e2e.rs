@@ -365,9 +365,9 @@ fn apple_core_direct_host_ops_round_trip_without_wrappers() {
         .expect("DirectCameraClient from AppleCameraCore ops");
 
     let caps = client.capabilities().expect("capabilities");
-    assert!(caps.supports_photo);
-    assert!(caps.supports_video_recording);
-    assert!(caps.max_concurrent_sessions >= 1);
+    assert_eq!(caps.supports_photo, caps.has_camera);
+    assert_eq!(caps.supports_video_recording, caps.has_camera);
+    assert_eq!(caps.max_concurrent_sessions >= 1, caps.has_camera);
 
     let _perm = client.check_permission(false).expect("check_permission");
 

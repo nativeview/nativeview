@@ -17,14 +17,14 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::Landscape
 static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitUpsideDown) == NVE_CAMERA_ORIENTATION_LOCK_PORTRAIT_UPSIDE_DOWN);
 
 @implementation NveAppleCameraPreviewView {
-  NveCameraAppleCore *_core;
+  __weak id _coreObj;
   uint32_t _attachedSessionId;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
   self = [super initWithFrame:frame];
   if (self != nil) {
-    _core = nullptr;
+    _coreObj = nil;
     _attachedSessionId = 0u;
     _nveSessionId = 0u;
     _nveFit = nve::apple::CameraResizeMode::Cover;
@@ -36,12 +36,18 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
   return self;
 }
 
-- (void)bindCameraCore:(NveCameraAppleCore *)core {
-  if (_core != core && _core != nullptr && _attachedSessionId != 0u) {
-    nve_camera_apple_core_detach_preview(_core, (__bridge void *)self, false);
+- (void)bindCameraCoreObj:(id _Nullable)nextObj {
+  id prevObj = _coreObj;
+  if (prevObj != nextObj && prevObj != nil && _attachedSessionId != 0u) {
+    nve_camera_apple_core_objc_detach_preview((__bridge void *)prevObj, (__bridge void *)self, false);
     _attachedSessionId = 0u;
   }
-  _core = core;
+  _coreObj = nextObj;
+}
+
+- (void)bindCameraCore:(NveCameraAppleCore *)core {
+  id nextObj = core != nullptr ? (__bridge id)nve_camera_apple_core_objc_handle(core) : nil;
+  [self bindCameraCoreObj:nextObj];
 }
 
 - (void)applyCameraPreviewProps:(const nve::apple::CameraPreviewProps &)props {
@@ -52,56 +58,104 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
   _nveEventMask = props.event_mask;
   ++_nveUpdateCount;
 
-  if (_core != nullptr) {
+  id coreObj = _coreObj;
+  if (coreObj != nil) {
     const uint8_t fit = static_cast<uint8_t>(props.fit);
     const uint8_t mirror = static_cast<uint8_t>(props.mirror);
     const uint8_t orient = static_cast<uint8_t>(props.orientation_lock);
     if (props.session_id == 0u) {
       if (_attachedSessionId != 0u) {
-        nve_camera_apple_core_detach_preview(_core, (__bridge void *)self, false);
+        nve_camera_apple_core_objc_detach_preview((__bridge void *)coreObj, (__bridge void *)self, false);
         _attachedSessionId = 0u;
       }
     } else if (_attachedSessionId != props.session_id) {
-      if (nve_camera_apple_core_attach_preview(
-              _core, props.session_id, (__bridge void *)self, false, fit, mirror, orient) == NVE_MOD_OK) {
+      if (nve_camera_apple_core_objc_attach_preview(
+              (__bridge void *)coreObj, props.session_id, (__bridge void *)self, false, fit, mirror, orient) == NVE_MOD_OK) {
         _attachedSessionId = props.session_id;
       }
     } else {
-      nve_camera_apple_core_update_preview_layout(
-          _core, (__bridge void *)self, false, fit, mirror, orient);
+      nve_camera_apple_core_objc_update_preview_layout(
+          (__bridge void *)coreObj, (__bridge void *)self, false, fit, mirror, orient);
     }
   }
 }
 
 #if TARGET_OS_OSX
+- (void)viewWillMoveToWindow:(NSWindow *)newWindow {
+  [super viewWillMoveToWindow:newWindow];
+  id coreObj = _coreObj;
+  if (coreObj == nil) return;
+  if (newWindow == nil) {
+    if (_attachedSessionId != 0u) {
+      nve_camera_apple_core_objc_detach_preview((__bridge void *)coreObj, (__bridge void *)self, false);
+      _attachedSessionId = 0u;
+    }
+  } else if (_nveSessionId != 0u && _attachedSessionId == 0u) {
+    if (nve_camera_apple_core_objc_attach_preview((__bridge void *)coreObj,
+                                                  _nveSessionId,
+                                                  (__bridge void *)self,
+                                                  false,
+                                                  static_cast<uint8_t>(_nveFit),
+                                                  static_cast<uint8_t>(_nveMirror),
+                                                  static_cast<uint8_t>(_nveOrientationLock)) == NVE_MOD_OK) {
+      _attachedSessionId = _nveSessionId;
+    }
+  }
+}
+
 - (void)layout {
   [super layout];
-  if (_core != nullptr && _attachedSessionId != 0u) {
-    nve_camera_apple_core_update_preview_layout(_core,
-                                                (__bridge void *)self,
-                                                false,
-                                                static_cast<uint8_t>(_nveFit),
-                                                static_cast<uint8_t>(_nveMirror),
-                                                static_cast<uint8_t>(_nveOrientationLock));
+  id coreObj = _coreObj;
+  if (coreObj != nil && _attachedSessionId != 0u) {
+    nve_camera_apple_core_objc_update_preview_layout((__bridge void *)coreObj,
+                                                     (__bridge void *)self,
+                                                     false,
+                                                     static_cast<uint8_t>(_nveFit),
+                                                     static_cast<uint8_t>(_nveMirror),
+                                                     static_cast<uint8_t>(_nveOrientationLock));
   }
 }
 #else
+- (void)willMoveToWindow:(UIWindow *)newWindow {
+  [super willMoveToWindow:newWindow];
+  id coreObj = _coreObj;
+  if (coreObj == nil) return;
+  if (newWindow == nil) {
+    if (_attachedSessionId != 0u) {
+      nve_camera_apple_core_objc_detach_preview((__bridge void *)coreObj, (__bridge void *)self, false);
+      _attachedSessionId = 0u;
+    }
+  } else if (_nveSessionId != 0u && _attachedSessionId == 0u) {
+    if (nve_camera_apple_core_objc_attach_preview((__bridge void *)coreObj,
+                                                  _nveSessionId,
+                                                  (__bridge void *)self,
+                                                  false,
+                                                  static_cast<uint8_t>(_nveFit),
+                                                  static_cast<uint8_t>(_nveMirror),
+                                                  static_cast<uint8_t>(_nveOrientationLock)) == NVE_MOD_OK) {
+      _attachedSessionId = _nveSessionId;
+    }
+  }
+}
+
 - (void)layoutSubviews {
   [super layoutSubviews];
-  if (_core != nullptr && _attachedSessionId != 0u) {
-    nve_camera_apple_core_update_preview_layout(_core,
-                                                (__bridge void *)self,
-                                                false,
-                                                static_cast<uint8_t>(_nveFit),
-                                                static_cast<uint8_t>(_nveMirror),
-                                                static_cast<uint8_t>(_nveOrientationLock));
+  id coreObj = _coreObj;
+  if (coreObj != nil && _attachedSessionId != 0u) {
+    nve_camera_apple_core_objc_update_preview_layout((__bridge void *)coreObj,
+                                                     (__bridge void *)self,
+                                                     false,
+                                                     static_cast<uint8_t>(_nveFit),
+                                                     static_cast<uint8_t>(_nveMirror),
+                                                     static_cast<uint8_t>(_nveOrientationLock));
   }
 }
 #endif
 
 - (void)stopAndCleanup {
-  if (_core != nullptr && _attachedSessionId != 0u) {
-    nve_camera_apple_core_detach_preview(_core, (__bridge void *)self, false);
+  id coreObj = _coreObj;
+  if (coreObj != nil && _attachedSessionId != 0u) {
+    nve_camera_apple_core_objc_detach_preview((__bridge void *)coreObj, (__bridge void *)self, false);
   }
   _attachedSessionId = 0u;
   _nveSessionId = 0u;
@@ -109,8 +163,9 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
 }
 
 - (void)dealloc {
-  if (_core != nullptr && _attachedSessionId != 0u) {
-    nve_camera_apple_core_detach_preview(_core, (__bridge void *)self, false);
+  id coreObj = _coreObj;
+  if (coreObj != nil && _attachedSessionId != 0u) {
+    nve_camera_apple_core_objc_detach_preview((__bridge void *)coreObj, (__bridge void *)self, false);
   }
 }
 
@@ -145,7 +200,8 @@ namespace {
 
 class CameraApplePlugin final : public TablePlugin {
  public:
-  explicit CameraApplePlugin(NveCameraAppleCore *core) : core_(core) {}
+  explicit CameraApplePlugin(NveCameraAppleCore *core)
+      : core_obj_(core != nullptr ? (__bridge id)nve_camera_apple_core_objc_handle(core) : nil) {}
 
   uint64_t table_key() const noexcept override { return NVE_TABLE_CAMERA_PREVIEW_KEY; }
 
@@ -158,8 +214,9 @@ class CameraApplePlugin final : public TablePlugin {
   NvePlatformView *_Nullable create_view(const TablePluginContext &ctx) override {
     (void)ctx;
     NveAppleCameraPreviewView *view = [[NveAppleCameraPreviewView alloc] initWithFrame:CGRectZero];
-    if (core_ != nullptr) {
-      [view bindCameraCore:core_];
+    id coreObj = core_obj_;
+    if (coreObj != nil) {
+      [view bindCameraCoreObj:coreObj];
     }
     return view;
   }
@@ -181,7 +238,7 @@ class CameraApplePlugin final : public TablePlugin {
   }
 
  private:
-  NveCameraAppleCore *core_{nullptr};
+  __weak id core_obj_{nil};
   nve::host::BoundTable table_;
 };
 

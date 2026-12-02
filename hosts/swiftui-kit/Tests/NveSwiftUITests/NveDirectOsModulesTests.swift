@@ -361,8 +361,9 @@ final class NveDirectOsModulesTests: XCTestCase {
         let camOps = rawCam.assumingMemoryBound(to: NveModCameraHostOps.self).pointee
         var camCaps = NveHybridCameraCapabilities()
         XCTAssertEqual(camOps.capabilities(camOps.host_ctx, emptySurface, &camCaps), ModStatus.ok.rawValue)
-        XCTAssertTrue(camCaps.supports_photo)
-        XCTAssertTrue(camCaps.supports_video_recording)
+        XCTAssertEqual(camCaps.supports_photo, camCaps.has_camera)
+        XCTAssertEqual(camCaps.supports_video_recording, camCaps.has_camera)
+        XCTAssertEqual(camCaps.max_concurrent_sessions >= 1, camCaps.has_camera)
 
         // Emit retained theme & deep-link push events directly into `libnve_runtime` v8 DirectEventHub.
         XCTAssertGreaterThanOrEqual(modules.notifyThemeChanged(), 0)
@@ -379,6 +380,11 @@ final class NveDirectOsModulesTests: XCTestCase {
             interfaceId: HapticsDirectConstants.serviceId,
             schemaHash: HapticsDirectConstants.schemaHash,
             expectedSize: MemoryLayout<NveModHapticsHostOps>.stride
+        ))
+        XCTAssertNil(session.getHostOps(
+            interfaceId: CameraDirectConstants.serviceId,
+            schemaHash: CameraDirectConstants.schemaHash,
+            expectedSize: MemoryLayout<NveModCameraHostOps>.stride
         ))
     }
 }

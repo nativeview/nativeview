@@ -33,11 +33,16 @@ extern "C" {
 #define nve_camera_apple_core_create nve_camera_apple_rs_core_create
 #define nve_camera_apple_core_destroy nve_camera_apple_rs_core_destroy
 #define nve_camera_apple_core_host_ops nve_camera_apple_rs_core_host_ops
+#define nve_camera_apple_core_objc_handle nve_camera_apple_rs_core_objc_handle
 #define nve_camera_apple_core_set_event_sink nve_camera_apple_rs_core_set_event_sink
 #define nve_camera_apple_core_set_frame_callback nve_camera_apple_rs_core_set_frame_callback
+#define nve_camera_apple_core_set_session_closed_callback nve_camera_apple_rs_core_set_session_closed_callback
 #define nve_camera_apple_core_attach_preview nve_camera_apple_rs_core_attach_preview
 #define nve_camera_apple_core_detach_preview nve_camera_apple_rs_core_detach_preview
 #define nve_camera_apple_core_update_preview_layout nve_camera_apple_rs_core_update_preview_layout
+#define nve_camera_apple_core_objc_attach_preview nve_camera_apple_rs_core_objc_attach_preview
+#define nve_camera_apple_core_objc_detach_preview nve_camera_apple_rs_core_objc_detach_preview
+#define nve_camera_apple_core_objc_update_preview_layout nve_camera_apple_rs_core_objc_update_preview_layout
 #define nve_camera_apple_core_emit_pixel_buffer nve_camera_apple_rs_core_emit_pixel_buffer
 #define nve_camera_apple_core_insert_headless_session nve_camera_apple_rs_core_insert_headless_session
 #define nve_camera_apple_recorder_start nve_camera_apple_rs_recorder_start
@@ -60,14 +65,26 @@ typedef void (*NveCameraAppleFrameFn)(
     uint32_t session_id,
     const NveVideoFrame* frame);
 
+/* Lifecycle callback invoked whenever a camera session finishes closing (explicit `close_session`,
+ * `on_surface_teardown`, or core teardown) so frame hubs can evict its buffered lease. */
+typedef void (*NveCameraAppleSessionClosedFn)(
+    void* ctx,
+    uint32_t session_id);
+
 /* Lifecycle and codegen'd Direct-FFI ops table getter. */
 NveCameraAppleCore* nve_camera_apple_core_create(void);
 void nve_camera_apple_core_destroy(NveCameraAppleCore* core);
 const NveModCameraHostOps* nve_camera_apple_core_host_ops(const NveCameraAppleCore* core);
+/* Returns an unretained ObjC handle (`id`) for weak-holding by native preview views. */
+void* nve_camera_apple_core_objc_handle(const NveCameraAppleCore* core);
 void nve_camera_apple_core_set_event_sink(NveCameraAppleCore* core, NveDirectEventSink sink);
 void nve_camera_apple_core_set_frame_callback(
     NveCameraAppleCore* core,
     NveCameraAppleFrameFn cb,
+    void* ctx);
+void nve_camera_apple_core_set_session_closed_callback(
+    NveCameraAppleCore* core,
+    NveCameraAppleSessionClosedFn cb,
     void* ctx);
 
 /* Native-only `AVCaptureVideoPreviewLayer` attachment onto an `NSView`/`UIView` (`is_layer = false`)
@@ -87,6 +104,27 @@ void nve_camera_apple_core_detach_preview(
     bool is_layer);
 void nve_camera_apple_core_update_preview_layout(
     NveCameraAppleCore* core,
+    void* target_view_or_layer,
+    bool is_layer,
+    uint8_t resize_mode,
+    uint8_t mirror_mode,
+    uint8_t orientation_lock);
+
+/* Weak-safe ObjC-handle variants accepting a promoted `id` from `nve_camera_apple_core_objc_handle`. */
+int32_t nve_camera_apple_core_objc_attach_preview(
+    void* core_objc_handle,
+    uint32_t session_id,
+    void* target_view_or_layer,
+    bool is_layer,
+    uint8_t resize_mode,
+    uint8_t mirror_mode,
+    uint8_t orientation_lock);
+void nve_camera_apple_core_objc_detach_preview(
+    void* core_objc_handle,
+    void* target_view_or_layer,
+    bool is_layer);
+void nve_camera_apple_core_objc_update_preview_layout(
+    void* core_objc_handle,
     void* target_view_or_layer,
     bool is_layer,
     uint8_t resize_mode,
