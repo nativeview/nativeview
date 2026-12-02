@@ -40,6 +40,7 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/modules/progress/cxx/include/nve/progress/nve_progress_tables.generated.h"
     "${_nve_repo_root}/packages/modules/date-text/cxx/include/nve/date_text/nve_date_text_tables.generated.h"
     "${_nve_repo_root}/packages/modules/toggle/cxx/include/nve/toggle/nve_toggle_tables.generated.h"
+    "${_nve_repo_root}/packages/modules/widgets/cxx/include/nve/widgets/nve_widgets_tables.generated.h"
     "${_nve_repo_root}/packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridAbi.generated.h"
     "${_nve_repo_root}/packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridSpec.generated.hpp"
     "${_nve_repo_root}/packages/modules/filesystem/cxx/include/nve/filesystem/FilesystemHybridAbi.generated.h"
@@ -56,6 +57,8 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridAbi.generated.h"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridSpec.generated.hpp"
+    "${_nve_repo_root}/packages/modules/widgets/cxx/include/nve/widgets/WidgetsHybridAbi.generated.h"
+    "${_nve_repo_root}/packages/modules/widgets/cxx/include/nve/widgets/WidgetsHybridSpec.generated.hpp"
   )
   # `codegen abi` leaves unchanged files untouched, so freshness is judged against this stamp,
   # written after every successful run, never against the outputs' timestamps.
@@ -94,6 +97,7 @@ function(nve_ensure_abi_codegen)
       "${_nve_repo_root}/packages/modules/progress/src/*.rs"
       "${_nve_repo_root}/packages/modules/date-text/src/*.rs"
       "${_nve_repo_root}/packages/modules/toggle/src/*.rs"
+      "${_nve_repo_root}/packages/modules/widgets/src/*.rs"
       "${_nve_repo_root}/packages/modules/*/src/spec.rs"
       "${_nve_repo_root}/packages/core/hybrid-spec/src/*.rs"
       "${_nve_repo_root}/packages/core/codegen/src/*.rs"
