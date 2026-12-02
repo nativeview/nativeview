@@ -24,32 +24,28 @@ final class NveWidgetLoweringTests: XCTestCase {
             TestWidgetSceneBuilder.setStr(&row, NveTables.Text.text, span: textSpan)
         }
 
-        // systemSmall & all accessory families hoist first Link to root `.widgetURL` and strip inner `.link`.
+        // systemSmall & all accessory families hoist first Link to root `.widgetURL` and strip inner `linkURL`.
         for family in [NveWidgetFamily.systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline] {
             let scene = try b.withSceneReader { reader, resources in
                 lowerer.lower(reader: reader, family: family, resources: resources)
             }
             XCTAssertEqual(scene.widgetURL?.absoluteString, "nve://todos/42", "family \(family)")
-            if case .link = scene.root {
-                XCTFail("inner .link must be stripped on \(family)")
+            if case let .text(_, _, style) = scene.root {
+                XCTAssertNil(style.linkURL, "inner linkURL must be stripped on \(family)")
             }
         }
 
-        // systemMedium preserves inner `.link` and does not hoist to `.widgetURL`.
+        // systemMedium preserves inner `style.linkURL` directly on the node and does not hoist to `.widgetURL`.
         let medium = try b.withSceneReader { reader, resources in
             lowerer.lower(reader: reader, family: .systemMedium, resources: resources)
         }
         XCTAssertNil(medium.widgetURL)
-        guard case let .link(url, child, _) = medium.root else {
-            XCTFail("expected .link on systemMedium, got \(medium.root)")
+        guard case let .text(s, _, style) = medium.root else {
+            XCTFail("expected .text with linkURL on systemMedium, got \(medium.root)")
             return
         }
-        XCTAssertEqual(url.absoluteString, "nve://todos/42")
-        if case let .text(s, _, _) = child {
-            XCTAssertEqual(s, "Open Todo")
-        } else {
-            XCTFail("expected .text child inside .link")
-        }
+        XCTAssertEqual(s, "Open Todo")
+        XCTAssertEqual(style.linkURL?.absoluteString, "nve://todos/42")
     }
 
     func testAccessoryInlineExtractsFirstIconAndText() throws {
@@ -98,6 +94,7 @@ final class NveWidgetLoweringTests: XCTestCase {
                 TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionId, value: 0x1234_5678)
                 TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionSchemaHash, value: 0x9ABC_DEF0)
                 TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetAction.actionFlags, raw: NveWidgetActionFlags.takesToggleBool)
+                TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetAction.codec, raw: NveWidgetActionCodec.rpcCbor.rawValue)
                 TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetAction.payload, raw: payloadRes)
             }
 
@@ -112,57 +109,51 @@ final class NveWidgetLoweringTests: XCTestCase {
             let scene = try b.withSceneReader { reader, resources in
                 lowerer.lower(reader: reader, family: .systemMedium, resources: resources)
             }
-            guard case let .leaf(.toggle(model, action, _), _) = scene.root else {
+            guard case let .leaf(.toggle(model, action, _), style) = scene.root else {
                 XCTFail("expected .leaf(.toggle), got \(scene.root)")
                 return
             }
+            XCTAssertNil(style.action, "toggle leaf owns its intent directly")
             XCTAssertEqual(model.checked, initialChecked)
             XCTAssertEqual(model.label, "Ship Slice 3B")
             let act = try XCTUnwrap(action)
             XCTAssertEqual(act.actionId, 0x1234_5678)
             XCTAssertEqual(act.schemaHash, 0x9ABC_DEF0)
+            XCTAssertEqual(act.codec, .rpcCbor)
             XCTAssertEqual(act.toggleTargetValue, !initialChecked)
             XCTAssertEqual(Data(base64Encoded: act.payloadB64), Data([0xAA, 0xBB, 0xCC]))
         }
     }
 
-    func testPureZStackVsMixedCornerBadgeOverlay() throws {
-        // Case A: Pure ZStack (child 0 = flow base, children 1..N = Position::Absolute).
+    func testPureZStackVsSingleFlowPlusBadgeOverlayAndInsets() throws {
+        // Case A: Pure ZStack ONLY when all children are `Position::Absolute`.
         let zBuilder = TestWidgetSceneBuilder()
-        let baseNode = zBuilder.addChild(to: zBuilder.rootNode)
-        let baseSpan = zBuilder.internText("Background")
-        zBuilder.setRow(node: baseNode, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
-            TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: baseSpan)
+        for label in ["Back", "Front"] {
+            let layer = zBuilder.addChild(to: zBuilder.rootNode)
+            let span = zBuilder.internText(label)
+            zBuilder.setRow(node: layer, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
+                TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: span)
+            }
+            zBuilder.setRow(node: layer, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
+                TestWidgetSceneBuilder.setField(&r, NveTables.Layout.position, raw: NvePosition.absolute.rawValue)
+            }
         }
-        let absLayer = zBuilder.addChild(to: zBuilder.rootNode)
-        let absSpan = zBuilder.internText("Foreground")
-        zBuilder.setRow(node: absLayer, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
-            TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: absSpan)
-        }
-        zBuilder.setRow(node: absLayer, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.position, raw: NvePosition.absolute.rawValue)
-        }
-
         let zScene = try zBuilder.withSceneReader { reader, resources in
             lowerer.lower(reader: reader, family: .systemMedium, resources: resources)
         }
-        guard case let .zStack(_, children, _) = zScene.root else {
-            XCTFail("expected pure .zStack, got \(zScene.root)")
+        guard case let .zStack(_, children, overlays, _) = zScene.root else {
+            XCTFail("expected pure .zStack when all children are absolute, got \(zScene.root)")
             return
         }
         XCTAssertEqual(children.count, 2)
+        XCTAssertTrue(overlays.isEmpty)
 
-        // Case B: Mixed flow (2+ flow children) + Position::Absolute corner badges -> `.overlay(alignment:)`.
+        // Case B: [1 flow child + 1 corner badge] MUST route to stack + `.overlay(alignment:)` with insets!
         let mixBuilder = TestWidgetSceneBuilder()
         let flow1 = mixBuilder.addChild(to: mixBuilder.rootNode)
-        let f1Span = mixBuilder.internText("Title")
+        let f1Span = mixBuilder.internText("Card Body")
         mixBuilder.setRow(node: flow1, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
             TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: f1Span)
-        }
-        let flow2 = mixBuilder.addChild(to: mixBuilder.rootNode)
-        let f2Span = mixBuilder.internText("Subtitle")
-        mixBuilder.setRow(node: flow2, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
-            TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: f2Span)
         }
         let badge = mixBuilder.addChild(to: mixBuilder.rootNode)
         let badgeSpan = mixBuilder.internText("NEW")
@@ -171,41 +162,45 @@ final class NveWidgetLoweringTests: XCTestCase {
         }
         mixBuilder.setRow(node: badge, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.Layout.position, raw: NvePosition.absolute.rawValue)
-            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.insetTop, raw: TestWidgetSceneBuilder.encodePoints(4))
-            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.insetRight, raw: TestWidgetSceneBuilder.encodePoints(4))
+            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.insetTop, raw: TestWidgetSceneBuilder.encodePoints(6))
+            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.insetRight, raw: TestWidgetSceneBuilder.encodePoints(8))
         }
 
         let mixScene = try mixBuilder.withSceneReader { reader, resources in
             lowerer.lower(reader: reader, family: .systemMedium, resources: resources)
         }
-        guard case let .overlay(base, overlays, _) = mixScene.root else {
-            XCTFail("expected .overlay for mixed flow + corner badge, got \(mixScene.root)")
+        guard case let .vStack(_, _, flowKids, overlays, _) = mixScene.root else {
+            XCTFail("expected .vStack with overlays for [1 flow + 1 badge], got \(mixScene.root)")
             return
         }
-        if case let .vStack(_, _, flowKids, _) = base {
-            XCTAssertEqual(flowKids.count, 2)
-        } else {
-            XCTFail("expected .vStack base inside .overlay, got \(base)")
-        }
+        XCTAssertEqual(flowKids.count, 1)
         XCTAssertEqual(overlays.count, 1)
         XCTAssertEqual(overlays[0].alignment, .topTrailing)
+        XCTAssertEqual(overlays[0].insets, NveWidgetEdgeInsets(top: 6, leading: 0, bottom: 0, trailing: 8))
     }
 
-    func testRootCardHoistingWrapperElisionAndWidgetStyleFlags() throws {
+    func testRootCardHoistingWithLinkBorderAndWidgetStyleFlags() throws {
         let b = TestWidgetSceneBuilder()
-        // Root Card with adaptive background + padding + corner radius.
+        // Root Card with adaptive background + border + padding + corner radius + Link.
         b.setRow(node: b.rootNode, key: NveTables.Visual.key, words: NveTables.Visual.words, defaults: NveTables.Visual.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.Visual.background, raw: Rgba(r: 250, g: 250, b: 252, a: 255).packed)
+            TestWidgetSceneBuilder.setField(&r, NveTables.Visual.borderColor, raw: Rgba(r: 0xE2, g: 0xE8, b: 0xF0, a: 0xFF).packed)
+            TestWidgetSceneBuilder.setField(&r, NveTables.Visual.borderWidth, raw: Float(1.5).bitPattern)
             TestWidgetSceneBuilder.setField(&r, NveTables.Visual.borderRadius, raw: Float(16).bitPattern)
         }
         b.setRow(node: b.rootNode, key: NveTables.AdaptivePaint.key, words: NveTables.AdaptivePaint.words, defaults: NveTables.AdaptivePaint.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.AdaptivePaint.bgSystem, raw: NveSystemColor.surfaceElevated.rawValue)
+            TestWidgetSceneBuilder.setField(&r, NveTables.AdaptivePaint.borderSystem, raw: NveSystemColor.borderSubtle.rawValue)
         }
         b.setRow(node: b.rootNode, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.Layout.paddingTop, raw: TestWidgetSceneBuilder.encodePoints(12))
             TestWidgetSceneBuilder.setField(&r, NveTables.Layout.paddingLeft, raw: TestWidgetSceneBuilder.encodePoints(12))
             TestWidgetSceneBuilder.setField(&r, NveTables.Layout.paddingBottom, raw: TestWidgetSceneBuilder.encodePoints(12))
             TestWidgetSceneBuilder.setField(&r, NveTables.Layout.paddingRight, raw: TestWidgetSceneBuilder.encodePoints(12))
+        }
+        let rootHref = b.internText("nve://card")
+        b.setRow(node: b.rootNode, key: NveTables.Link.key, words: NveTables.Link.words, defaults: NveTables.Link.defaults) { r in
+            TestWidgetSceneBuilder.setStr(&r, NveTables.Link.href, span: rootHref)
         }
 
         // Redundant single-child transparent wrapper -> MUST be elided!
@@ -227,23 +222,24 @@ final class NveWidgetLoweringTests: XCTestCase {
         let scene = try b.withSceneReader { reader, resources in
             lowerer.lower(reader: reader, family: .systemMedium, resources: resources)
         }
-        // Root Card hoisted to `scene.rootBackground`.
+        // Root Card hoisted to `scene.rootBackground` EVEN WITH `Link` on root.
         let rootBg = try XCTUnwrap(scene.rootBackground)
         XCTAssertEqual(rootBg.background, .system(.surfaceElevated))
+        XCTAssertEqual(rootBg.borderColor, .system(.borderSubtle))
+        XCTAssertEqual(rootBg.borderWidth, 1.5, accuracy: 1e-4)
         XCTAssertEqual(rootBg.padding, NveWidgetEdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
         XCTAssertEqual(rootBg.cornerRadius, 16)
 
-        // Inner root node has background & padding stripped, and redundant wrapper was elided directly to `styledBox`.
-        guard case let .vStack(_, _, rootKids, rootStyle) = scene.root else {
+        guard case let .vStack(_, _, rootKids, _, rootStyle) = scene.root else {
             XCTFail("expected .vStack root, got \(scene.root)")
             return
         }
         XCTAssertNil(rootStyle.background)
         XCTAssertTrue(rootStyle.padding.isZero)
+        XCTAssertEqual(rootStyle.linkURL?.absoluteString, "nve://card")
         XCTAssertEqual(rootKids.count, 1)
 
-        // `styledBox` was NOT elided because it carries `nve.widget.style` flags.
-        guard case let .vStack(_, _, innerKids, innerStyle) = rootKids[0] else {
+        guard case let .vStack(_, _, innerKids, _, innerStyle) = rootKids[0] else {
             XCTFail("expected preserved styled wrapper, got \(rootKids[0])")
             return
         }
@@ -254,7 +250,122 @@ final class NveWidgetLoweringTests: XCTestCase {
         XCTAssertEqual(innerKids.count, 1)
     }
 
-    func testAllFivePrimitiveLeavesAndInlineRasterRejection() throws {
+    func testAncestorAdaptivePaintInheritanceAndCoreLoweringParity() throws {
+        let b = TestWidgetSceneBuilder()
+        // Row root so inferred vertical separator works.
+        b.setRow(node: b.rootNode, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.flexDirection, raw: NveFlexDirection.row.rawValue)
+        }
+
+        // 1. Ancestor Primary Button setting `fgSystem = .onAccent` + `Typography.color = #FFFFFF`.
+        let btn = b.addChild(to: b.rootNode)
+        b.setRow(node: btn, key: NveTables.Typography.key, words: NveTables.Typography.words, defaults: NveTables.Typography.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Typography.color, raw: Rgba(r: 255, g: 255, b: 255, a: 255).packed)
+        }
+        b.setRow(node: btn, key: NveTables.AdaptivePaint.key, words: NveTables.AdaptivePaint.words, defaults: NveTables.AdaptivePaint.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.AdaptivePaint.fgSystem, raw: NveSystemColor.onAccent.rawValue)
+        }
+        let btnLabel = b.addChild(to: btn)
+        let btnSpan = b.internText("Primary")
+        b.setRow(node: btnLabel, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
+            TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: btnSpan)
+        }
+
+        // 2. Unannotated white foreground text MUST stay `.fixed(white)`, NEVER `.system(.surfaceBase)`.
+        let rawWhite = b.addChild(to: b.rootNode)
+        b.setRow(node: rawWhite, key: NveTables.Typography.key, words: NveTables.Typography.words, defaults: NveTables.Typography.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Typography.color, raw: Rgba(r: 255, g: 255, b: 255, a: 255).packed)
+        }
+        let rwSpan = b.internText("White")
+        b.setRow(node: rawWhite, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
+            TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: rwSpan)
+        }
+
+        // 3. `Display::Contents` fragment splicing its child directly into parent row.
+        let frag = b.addChild(to: b.rootNode)
+        b.setRow(node: frag, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.display, raw: NveDisplay.contents.rawValue)
+        }
+        let spliced = b.addChild(to: frag)
+        let splicedSpan = b.internText("Spliced")
+        b.setRow(node: spliced, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
+            TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: splicedSpan)
+        }
+
+        // 4. `Spacer(flex_grow: 1, flex_basis: 12)` preserves `minLength = 12`.
+        let spacer = b.addChild(to: b.rootNode)
+        b.setRow(node: spacer, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.flexGrow, raw: Float(1).bitPattern)
+            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.flexBasis, raw: TestWidgetSceneBuilder.encodePoints(12))
+        }
+
+        // 5. Vertical `Separator` (`width = 1`, no explicit `Accessibility.orientation`; `role` is `.plusOne`).
+        let sep = b.addChild(to: b.rootNode)
+        b.setRow(node: sep, key: NveTables.Accessibility.key, words: NveTables.Accessibility.words, defaults: NveTables.Accessibility.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Accessibility.role, raw: NveAriaRole.separator.rawValue + 1)
+        }
+        b.setRow(node: sep, key: NveTables.Layout.key, words: NveTables.Layout.words, defaults: NveTables.Layout.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Layout.width, raw: TestWidgetSceneBuilder.encodePoints(1))
+        }
+
+        // 6. `Visibility::Hidden` sets `opacity = 0`.
+        let hidden = b.addChild(to: b.rootNode)
+        b.setRow(node: hidden, key: NveTables.Visual.key, words: NveTables.Visual.words, defaults: NveTables.Visual.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Visual.visibility, raw: NveVisibility.hidden.rawValue)
+        }
+        let hidSpan = b.internText("Hidden")
+        b.setRow(node: hidden, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
+            TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: hidSpan)
+        }
+
+        // 7. Typed `WidgetActionCodec` round-trip (`.nveCodec` vs `.rpcCbor`, rejecting unknown raw values).
+        XCTAssertNil(NveWidgetActionCodec(rawValue: 99))
+        let actionNode = b.addChild(to: b.rootNode)
+        let actSpan = b.internText("TypedCodec")
+        b.setRow(node: actionNode, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
+            TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: actSpan)
+        }
+        b.setRow(node: actionNode, key: NveModuleTables.WidgetAction.key, words: NveModuleTables.WidgetAction.words, defaults: NveModuleTables.WidgetAction.defaults) { r in
+            TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionId, value: 1)
+            TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionSchemaHash, value: 2)
+            TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetAction.codec, raw: NveWidgetActionCodec.rpcCbor.rawValue)
+        }
+
+        let scene = try b.withSceneReader { reader, resources in
+            lowerer.lower(reader: reader, family: .systemMedium, resources: resources)
+        }
+        guard case let .hStack(_, _, kids, _, _) = scene.root else {
+            XCTFail("expected .hStack, got \(scene.root)")
+            return
+        }
+        XCTAssertEqual(kids.count, 7)
+        if case let .text(s, ts, _) = kids[0] {
+            XCTAssertEqual(s, "Primary")
+            XCTAssertEqual(ts.color, .system(.onAccent))
+        } else { XCTFail("expected Primary text at 0, got \(kids[0])") }
+        if case let .text(s, ts, _) = kids[1] {
+            XCTAssertEqual(s, "White")
+            XCTAssertEqual(ts.color, .fixed(Rgba(r: 255, g: 255, b: 255, a: 255)))
+        } else { XCTFail("expected White text at 1, got \(kids[1])") }
+        if case let .text(s, _, _) = kids[2] {
+            XCTAssertEqual(s, "Spliced")
+        } else { XCTFail("expected Spliced text at 2, got \(kids[2])") }
+        if case let .spacer(minLen) = kids[3] {
+            XCTAssertEqual(minLen, 12)
+        } else { XCTFail("expected Spacer(12) at 3, got \(kids[3])") }
+        if case let .separator(_, thickness, vertical, _) = kids[4] {
+            XCTAssertTrue(vertical)
+            XCTAssertEqual(thickness, 1, accuracy: 1e-4)
+        } else { XCTFail("expected vertical separator at 4, got \(kids[4])") }
+        if case let .text(_, _, style) = kids[5] {
+            XCTAssertEqual(style.opacity, 0, accuracy: 1e-5)
+        } else { XCTFail("expected hidden text at 5, got \(kids[5])") }
+        if case let .text(_, _, style) = kids[6] {
+            XCTAssertEqual(style.action?.codec, .rpcCbor)
+        } else { XCTFail("expected text with typed rpcCbor action at 6, got \(kids[6])") }
+    }
+
+    func testAllFivePrimitiveLeavesAndInlineRasterAndDataUriRejection() throws {
         let b = TestWidgetSceneBuilder()
         // 1. SVG
         let svgNode = b.addChild(to: b.rootNode)
@@ -286,7 +397,7 @@ final class NveWidgetLoweringTests: XCTestCase {
             TestWidgetSceneBuilder.setField(&r, NveModuleTables.DateText.mode, raw: NveDateTextMode.boundedCountdown.rawValue)
             TestWidgetSceneBuilder.setStr(&r, NveModuleTables.DateText.fallback, span: fbSpan)
         }
-        // 5. Image with URL (accepted) and Image with inline bytes (rejected).
+        // 5. Image with URL (accepted), inline bytes (rejected), and `data:` URI (rejected).
         let imgOk = b.addChild(to: b.rootNode)
         let urlRes = b.addImageUrlResource("/tmp/sample.png")
         b.setRow(node: imgOk, key: NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults) { r in
@@ -297,15 +408,19 @@ final class NveWidgetLoweringTests: XCTestCase {
         b.setRow(node: imgBad, key: NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.Image.src, raw: badRes)
         }
+        let imgDataUri = b.addChild(to: b.rootNode)
+        let dataRes = b.addImageUrlResource("DATA:image/png;base64,iVBORw0KGgo=")
+        b.setRow(node: imgDataUri, key: NveTables.Image.key, words: NveTables.Image.words, defaults: NveTables.Image.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveTables.Image.src, raw: dataRes)
+        }
 
         let scene = try b.withSceneReader { reader, resources in
             lowerer.lower(reader: reader, family: .systemLarge, resources: resources)
         }
-        guard case let .vStack(_, _, kids, _) = scene.root else {
+        guard case let .vStack(_, _, kids, _, _) = scene.root else {
             XCTFail("expected .vStack, got \(scene.root)")
             return
         }
-        // 5 valid children (svg, gauge, progress, dateText, url-image); inline-raster image rejected/dropped.
         XCTAssertEqual(kids.count, 5)
         if case .leaf(.svg, _) = kids[0] {} else { XCTFail("expected svg at 0") }
         if case .leaf(.gauge(let m, _), _) = kids[1] {

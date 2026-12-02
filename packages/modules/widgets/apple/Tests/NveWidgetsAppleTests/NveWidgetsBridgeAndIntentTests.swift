@@ -40,18 +40,10 @@ private final class MockCProviderState: @unchecked Sendable {
 
     func reset() {
         lock.lock()
-        configuredDir = nil
-        timelineMeta = NveWidgetTimelineMeta()
-        configOptions = []
-        dispatchHandler = nil
-        completeHttpHandler = nil
-        ownedAllocations.removeAll()
-        freedPointers.removeAll()
-        borrowedResourcePtr = 0
-        batchBeginCount = 0
-        batchRenderCount = 0
-        batchEndCount = 0
-        receivedCompletions.removeAll()
+        configuredDir = nil; timelineMeta = NveWidgetTimelineMeta(); configOptions = []
+        dispatchHandler = nil; completeHttpHandler = nil; ownedAllocations.removeAll()
+        freedPointers.removeAll(); borrowedResourcePtr = 0; batchBeginCount = 0
+        batchRenderCount = 0; batchEndCount = 0; receivedCompletions.removeAll()
         lock.unlock()
     }
 
@@ -120,19 +112,11 @@ private final class MockCProviderState: @unchecked Sendable {
 
         let tv = UnsafeMutablePointer<NveTableView>.allocate(capacity: 1)
         tv.initialize(to: NveTableView(
-            key_lo: NveTables.Text.key.lo,
-            key_hi: NveTables.Text.key.hi,
-            slot: 0,
-            words: UInt32(NveTables.Text.words),
-            row_count: 1,
-            dirty_count: 0,
-            row_index_dir_len: 1,
-            row_index_page_count: 1,
-            rows: UnsafePointer(words),
-            owners: UnsafePointer(owners),
-            dirty_rows: nil,
-            row_index_dir: UnsafePointer(dir),
-            row_index_pages: UnsafePointer(pages)
+            key_lo: NveTables.Text.key.lo, key_hi: NveTables.Text.key.hi, slot: 0,
+            words: UInt32(NveTables.Text.words), row_count: 1, dirty_count: 0,
+            row_index_dir_len: 1, row_index_page_count: 1, rows: UnsafePointer(words),
+            owners: UnsafePointer(owners), dirty_rows: nil,
+            row_index_dir: UnsafePointer(dir), row_index_pages: UnsafePointer(pages)
         ))
         sceneTableView = tv
 
@@ -198,13 +182,9 @@ private final class MockCProviderState: @unchecked Sendable {
 
     func snapshotCounts() -> (begin: Int, render: Int, end: Int, leaks: Int, freedBorrowed: Bool) {
         lock.lock()
-        let b = batchBeginCount
-        let r = batchRenderCount
-        let e = batchEndCount
-        let leaks = ownedAllocations.count
+        defer { lock.unlock() }
         let freedBorrowed = borrowedResourcePtr != 0 && freedPointers.contains(borrowedResourcePtr)
-        lock.unlock()
-        return (b, r, e, leaks, freedBorrowed)
+        return (batchBeginCount, batchRenderCount, batchEndCount, ownedAllocations.count, freedBorrowed)
     }
 
     func withLock<R>(_ body: (MockCProviderState) -> R) -> R {
@@ -234,6 +214,7 @@ private final class MockCProviderState: @unchecked Sendable {
                 let bytes = (reqLen > 0 && reqPtr != nil) ? Array(UnsafeBufferPointer(start: reqPtr!, count: Int(reqLen))) : []
                 var r = WireReader(bytes)
                 guard let req = try? NveWidgetActionRequest.decodeWire(from: &r),
+                      (try? r.requireEnd()) != nil,
                       let handler = MockCProviderState.shared.withLock({ $0.dispatchHandler })
                 else { return NveWidgetRuntimeStatus.invalidArg.rawValue }
                 let res = handler(req)
@@ -246,7 +227,9 @@ private final class MockCProviderState: @unchecked Sendable {
                 guard let outResult else { return NveWidgetRuntimeStatus.invalidArg.rawValue }
                 let bytes = (respLen > 0 && respPtr != nil) ? Array(UnsafeBufferPointer(start: respPtr!, count: Int(respLen))) : []
                 var r = WireReader(bytes)
-                guard let completion = try? NveHttpActionCompletion.decodeWire(from: &r) else {
+                guard let completion = try? NveHttpActionCompletion.decodeWire(from: &r),
+                      (try? r.requireEnd()) != nil
+                else {
                     return NveWidgetRuntimeStatus.invalidArg.rawValue
                 }
                 let handler = MockCProviderState.shared.withLock { s -> (@Sendable (NveHttpActionCompletion) -> NveWidgetActionResult)? in
@@ -259,10 +242,16 @@ private final class MockCProviderState: @unchecked Sendable {
                 outResult.pointee = MockCProviderState.shared.allocOwned(w.bytes)
                 return NveWidgetRuntimeStatus.ok.rawValue
             },
-            listConfigOptions: { _, queryPtr, outOptions in
+            listConfigOptions: { kindPtr, queryPtr, outOptions in
                 guard let outOptions else { return NveWidgetRuntimeStatus.invalidArg.rawValue }
+                let kind = kindPtr.map { String(cString: $0) } ?? ""
                 let q = queryPtr.map { String(cString: $0) } ?? ""
-                let all = MockCProviderState.shared.withLock { $0.configOptions }
+                let all = MockCProviderState.shared.withLock { s -> [NveWidgetConfigOption] in
+                    if kind == "calendar" {
+                        return [NveWidgetConfigOption(id: "cal-1", title: "Team Calendar", subtitle: nil)]
+                    }
+                    return s.configOptions
+                }
                 let filtered = q.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(q) }
                 var w = WireWriter()
                 do { try NveWidgetConfigOption.encodeListWire(filtered, into: &w) } catch { return NveWidgetRuntimeStatus.error.rawValue }
@@ -525,15 +514,20 @@ final class NveWidgetsBridgeAndIntentTests: XCTestCase {
     }
 
     #if canImport(AppIntents)
-    func testAppIntentsPrimitiveParametersAndEntityConfigQuery() async throws {
+    func testAppIntentsPrimitiveParametersOpenAppAndMultiKindConfigQuery() async throws {
         let intent = NveWidgetActionIntent(actionId: 123, schemaHash: 456, payloadB64: "AQID", toggleValue: true)
+        XCTAssertFalse(NveWidgetActionIntent.openAppWhenRun)
         XCTAssertEqual(intent.actionId, "123")
         XCTAssertEqual(intent.schemaHash, "456")
         XCTAssertEqual(intent.payloadB64, "AQID")
         XCTAssertTrue(intent.hasToggleValue)
         XCTAssertTrue(intent.toggleValue)
 
-        // Entity query backed by `listConfigOptions`.
+        let openAppIntent = NveWidgetOpenAppActionIntent(actionId: 9, schemaHash: 10, payloadB64: "AQ==")
+        XCTAssertTrue(NveWidgetOpenAppActionIntent.openAppWhenRun)
+        XCTAssertEqual(openAppIntent.actionId, "9")
+
+        // Multi-kind entity query backed by `listConfigOptions`.
         MockCProviderState.shared.withLock { s in
             s.configOptions = [
                 NveWidgetConfigOption(id: "inbox", title: "Inbox", subtitle: "4 items"),
@@ -552,10 +546,99 @@ final class NveWidgetsBridgeAndIntentTests: XCTestCase {
         let byIds = try await query.entities(for: ["work"])
         XCTAssertEqual(byIds.map(\.id), ["work"])
 
+        let calQuery = NveWidgetOptionQuery(widgetKind: "calendar")
+        let calSuggested = try await calQuery.suggestedEntities()
+        XCTAssertEqual(calSuggested.map(\.id), ["cal-1"])
+
         #if canImport(WidgetKit)
-        let cfg = NveWidgetEntityConfigIntent(option: byIds.first)
+        let cfg = NveWidgetEntityConfigIntent(widgetKind: "todos", option: byIds.first)
+        XCTAssertEqual(cfg.widgetKind, "todos")
         XCTAssertEqual(cfg.encodedConfigBytes, Array("work".utf8))
         #endif
     }
     #endif
+
+    func testBatchScopeLifecycleSafetyAndBridgeAndRunnerErrorPaths() async throws {
+        // 1. Zero-copy Base64 payload codec parity + dirty pad rejection.
+        let encoded = try XCTUnwrap(NveWidgetActionPayloadCodec.encodeCanonicalBytes([0xDE, 0xAD, 0xBE]))
+        let b64 = encoded.withUnsafeBytes { NveWidgetActionPayloadCodec.decodeCanonicalBase64($0) }
+        XCTAssertEqual(b64, Data([0xDE, 0xAD, 0xBE]).base64EncodedString())
+        var badPad = encoded
+        badPad[7] = 1
+        XCTAssertNil(badPad.withUnsafeBytes { NveWidgetActionPayloadCodec.decodeCanonicalBase64($0) })
+
+        // 2. Escaped `NveWidgetBatchScope`, escaped `NveWidgetResourceLookup`, and re-entrant `renderEntry`.
+        let bridge = NveWidgetCBridge(functions: MockCProviderState.makeFunctions())
+        var escapedScope: NveWidgetBatchScope?
+        var escapedLookup: NveWidgetResourceLookup?
+        try bridge.withBatch(kind: "todos", family: .systemMedium) { scope in
+            escapedScope = scope
+            try scope.renderEntry(effectiveEpochS: 1_700_000_000) { _, lookup in
+                escapedLookup = lookup
+                // Re-entrant renderEntry must fail with `.status(.busy)`.
+                XCTAssertThrowsError(try scope.renderEntry(effectiveEpochS: 1_700_000_000) { _, _ in }) { err in
+                    XCTAssertEqual(err as? NveWidgetBridgeError, .status(.busy))
+                }
+            }
+            // Lookup used after `renderEntry` returned must return nil.
+            let stale: [UInt8]? = escapedLookup?.withPayload(resourceId: 7) { _, raw in
+                NveWidgetActionPayloadCodec.decodeCanonicalBytes(raw)
+            }
+            XCTAssertNil(stale)
+        }
+        // Scope used after `withBatch` ended must fail with `.status(.invalidArg)`.
+        XCTAssertThrowsError(try escapedScope?.renderEntry(effectiveEpochS: 1_700_000_000) { _, _ in }) { err in
+            XCTAssertEqual(err as? NveWidgetBridgeError, .status(.invalidArg))
+        }
+
+        // 3. Schema mismatch throws `.scene`, and `batchBegin == nil` throws `.status(.error)`.
+        let wrongSchemaBridge = NveWidgetCBridge(
+            functions: MockCProviderState.makeFunctions(),
+            expectedSchema: Key64(0xDEAD_BEEF_CAFE_BABE)
+        )
+        XCTAssertThrowsError(try wrongSchemaBridge.withBatch(kind: "todos", family: .systemMedium) { scope in
+            try scope.renderEntry(effectiveEpochS: 1_700_000_000) { _, _ in }
+        }) { err in
+            guard case NveWidgetBridgeError.scene = err else {
+                XCTFail("expected .scene error, got \(err)")
+                return
+            }
+        }
+        let baseFns = MockCProviderState.makeFunctions()
+        let nilBeginFns = NveWidgetCFunctions(
+            configureContainer: baseFns.configureContainer, getTimeline: baseFns.getTimeline,
+            dispatchAction: baseFns.dispatchAction, completeHttpAction: baseFns.completeHttpAction,
+            listConfigOptions: baseFns.listConfigOptions, freeBuffer: baseFns.freeBuffer,
+            batchBegin: { _, _, _, _, s in s?.pointee = NveWidgetRuntimeStatus.ok.rawValue; return nil },
+            batchRender: baseFns.batchRender, batchResourcePayload: baseFns.batchResourcePayload,
+            batchEnd: baseFns.batchEnd
+        )
+        XCTAssertThrowsError(try NveWidgetCBridge(functions: nilBeginFns).withBatch(kind: "todos", family: .systemMedium) { _ in }) { err in
+            XCTAssertEqual(err as? NveWidgetBridgeError, .status(.error))
+        }
+
+        // 4. `NveWidgetActionRunner` negative error paths.
+        let unavailRunner = NveWidgetActionRunner(runtime: NveWidgetProviderRuntime(bridge: nil))
+        let badCases: [(String, String, String, NveWidgetActionExecutionError)] = [
+            ("not-a-u64", "1", "", .invalidActionId("not-a-u64")),
+            ("1", "bad", "", .invalidSchemaHash("bad")),
+            ("1", "2", "%%%invalid%%%", .invalidPayloadBase64),
+            ("1", "2", "", .bridge(.runtimeUnavailable)),
+        ]
+        for (aid, sh, b64, expected) in badCases {
+            do {
+                _ = try await unavailRunner.execute(actionIdString: aid, schemaHashString: sh, payloadB64: b64, toggleValue: nil)
+                XCTFail("expected \(expected)")
+            } catch let err {
+                XCTAssertEqual(err, expected)
+            }
+        }
+        let errRunner = NveWidgetActionRunner(runtime: NveWidgetProviderRuntime(bridge: bridge))
+        do {
+            _ = try await errRunner.execute(actionIdString: "1", schemaHashString: "2", payloadB64: "", toggleValue: nil)
+            XCTFail("expected bridge status invalidArg")
+        } catch let err {
+            XCTAssertEqual(err, .bridge(.status(.invalidArg)))
+        }
+    }
 }

@@ -5,6 +5,9 @@ import SwiftUI
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
+#if canImport(AppIntents)
+import AppIntents
+#endif
 
 internal func nveWidgetFontWeight(_ weight: UInt16) -> Font.Weight {
     switch weight {
@@ -65,191 +68,234 @@ internal extension NveWidgetVerticalAlignment {
     }
 }
 
-internal extension View {
-    @ViewBuilder
-    func applyRootPadding(_ insets: NveWidgetEdgeInsets) -> some View {
-        if insets.isZero {
-            self
+/// Concrete, flat `ViewModifier` applying node background, clip shape, and border with `O(1)`
+/// static SwiftUI generic metadata (avoiding nested `@ViewBuilder` `_ConditionalContent` fan-out).
+internal struct NveWidgetSurfaceModifier: ViewModifier {
+    let background: NveWidgetColor?
+    let borderColor: NveWidgetColor?
+    let borderWidth: Float
+    let cornerRadius: Float
+    let containerRelativeShape: Bool
+
+    private static let clearColor = NveWidgetColor.fixed(Rgba(r: 0, g: 0, b: 0, a: 0))
+
+    func body(content: Content) -> some View {
+        let fill = background ?? Self.clearColor
+        let hasBorder = borderWidth > 0 && borderColor != nil
+        let stroke = borderColor ?? Self.clearColor
+        let strokeWidth = hasBorder ? CGFloat(borderWidth) : 0
+
+        if containerRelativeShape {
+            content
+                .background(fill, in: ContainerRelativeShape())
+                .clipShape(ContainerRelativeShape())
+                .overlay(ContainerRelativeShape().stroke(stroke, lineWidth: strokeWidth))
         } else {
-            self.padding(EdgeInsets(
-                top: CGFloat(insets.top),
-                leading: CGFloat(insets.leading),
-                bottom: CGFloat(insets.bottom),
-                trailing: CGFloat(insets.trailing)
-            ))
+            let shape = RoundedRectangle(cornerRadius: CGFloat(cornerRadius), style: .continuous)
+            content
+                .background(fill, in: shape)
+                .clipShape(shape)
+                .overlay(shape.stroke(stroke, lineWidth: strokeWidth))
         }
+    }
+}
+
+/// Concrete root container background view honoring both fill and border (`CardVariant::Outlined`).
+internal struct NveWidgetRootBackgroundView: View {
+    let rootBg: NveWidgetRootBackground
+
+    private static let clearColor = NveWidgetColor.fixed(Rgba(r: 0, g: 0, b: 0, a: 0))
+
+    var body: some View {
+        let fill = rootBg.background ?? Self.clearColor
+        let hasBorder = rootBg.borderWidth > 0 && rootBg.borderColor != nil
+        let stroke = rootBg.borderColor ?? Self.clearColor
+        let strokeWidth = hasBorder ? CGFloat(rootBg.borderWidth) : 0
+        ZStack {
+            Rectangle().fill(fill)
+            if hasBorder {
+                if rootBg.containerRelativeShape || rootBg.cornerRadius <= 0 {
+                    ContainerRelativeShape().strokeBorder(stroke, lineWidth: strokeWidth)
+                } else {
+                    RoundedRectangle(cornerRadius: CGFloat(rootBg.cornerRadius), style: .continuous)
+                        .strokeBorder(stroke, lineWidth: strokeWidth)
+                }
+            }
+        }
+    }
+}
+
+/// Concrete `ViewModifier` applying node padding, sizing, surface, margin, opacity, privacy,
+/// accentability, and accessibility with minimal static generic branching per depth step.
+internal struct NveWidgetStyleModifier: ViewModifier {
+    let style: NveWidgetNodeStyle
+
+    func body(content: Content) -> some View {
+        let size = style.size
+        let fixedW = size.width.map { CGFloat($0) }
+        let fixedH = size.height.map { CGFloat($0) }
+        let minW = fixedW ?? size.minWidth.map { CGFloat($0) }
+        let maxW = fixedW ?? (size.fillWidth ? .infinity : size.maxWidth.map { CGFloat($0) })
+        let minH = fixedH ?? size.minHeight.map { CGFloat($0) }
+        let maxH = fixedH ?? (size.fillHeight ? .infinity : size.maxHeight.map { CGFloat($0) })
+
+        let base = content
+            .applyPadding(style.padding)
+            .frame(
+                minWidth: minW,
+                idealWidth: fixedW,
+                maxWidth: maxW,
+                minHeight: minH,
+                idealHeight: fixedH,
+                maxHeight: maxH
+            )
+            .applyOptionalAspectRatio(size.aspectRatio)
+            .modifier(NveWidgetSurfaceModifier(
+                background: style.background,
+                borderColor: style.borderColor,
+                borderWidth: style.borderWidth,
+                cornerRadius: style.cornerRadius,
+                containerRelativeShape: style.containerRelativeShape
+            ))
+            .applyPadding(style.margin)
+            .opacity(Double(style.opacity))
+            .privacySensitive(style.privacySensitive)
+            .applyWidgetAccentable(style.accentable)
+
+        if let label = style.accessibilityLabel, !label.isEmpty {
+            base.accessibilityLabel(label)
+        } else {
+            base
+        }
+    }
+}
+
+/// Concrete `ViewModifier` wrapping a node in `Button(intent:)` and/or `Link(destination:)` within
+/// the same `NveWidgetDepthStep` so interactive wrappers never consume extra recursion depth.
+internal struct NveWidgetInteractionModifier: ViewModifier {
+    let action: NveWidgetActionDescriptor?
+    let disabled: Bool
+    let linkURL: URL?
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        #if canImport(AppIntents)
+        if let action {
+            if action.opensApp {
+                Button(intent: NveWidgetOpenAppActionIntent(descriptor: action)) {
+                    content
+                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+            } else {
+                Button(intent: NveWidgetActionIntent(descriptor: action)) {
+                    content
+                }
+                .buttonStyle(.plain)
+                .disabled(disabled)
+            }
+        } else if let linkURL {
+            Link(destination: linkURL) {
+                content
+            }
+        } else {
+            content
+        }
+        #else
+        if let linkURL {
+            Link(destination: linkURL) {
+                content
+            }
+        } else {
+            content
+        }
+        #endif
+    }
+}
+
+internal extension View {
+    /// Unconditional `EdgeInsets` padding (zero `_ConditionalContent` generic fan-out).
+    func applyPadding(_ insets: NveWidgetEdgeInsets) -> some View {
+        self.padding(EdgeInsets(
+            top: CGFloat(insets.top),
+            leading: CGFloat(insets.leading),
+            bottom: CGFloat(insets.bottom),
+            trailing: CGFloat(insets.trailing)
+        ))
     }
 
     @ViewBuilder
     func applyRootBackground(_ rootBg: NveWidgetRootBackground?, inlineFallback: Bool) -> some View {
-        if let rootBg, let bg = rootBg.background {
+        if let rootBg, rootBg.background != nil || (rootBg.borderWidth > 0 && rootBg.borderColor != nil) {
+            let bgView = NveWidgetRootBackgroundView(rootBg: rootBg)
             if inlineFallback {
                 self
-                    .background(bg)
-                    .containerBackground(bg, for: .widget)
+                    .background(bgView)
+                    .containerBackground(for: .widget) { bgView }
             } else {
-                self.containerBackground(bg, for: .widget)
+                self.containerBackground(for: .widget) { bgView }
             }
         } else {
             self.containerBackground(.clear, for: .widget)
         }
     }
 
-    @ViewBuilder
     func applyWidgetStyle(_ style: NveWidgetNodeStyle) -> some View {
-        self
-            .applyPadding(style.padding)
-            .applySize(style.size)
-            .applyBackgroundAndBorder(style)
-            .applyPadding(style.margin)
-            .opacity(Double(style.opacity))
-            .privacySensitive(style.privacySensitive)
-            .applyWidgetAccentable(style.accentable)
-            .applyOptionalAccessibilityLabel(style.accessibilityLabel)
+        self.modifier(NveWidgetStyleModifier(style: style))
+    }
+
+    func applyWidgetInteractionAndLink(
+        _ style: NveWidgetNodeStyle,
+        skipAction: Bool = false
+    ) -> some View {
+        self.modifier(NveWidgetInteractionModifier(
+            action: skipAction ? nil : style.action,
+            disabled: style.disabled,
+            linkURL: style.linkURL
+        ))
     }
 
     @ViewBuilder
-    func applyPadding(_ insets: NveWidgetEdgeInsets) -> some View {
-        if insets.isZero {
-            self
-        } else {
-            self.padding(EdgeInsets(
-                top: CGFloat(insets.top),
-                leading: CGFloat(insets.leading),
-                bottom: CGFloat(insets.bottom),
-                trailing: CGFloat(insets.trailing)
-            ))
-        }
-    }
-
-    @ViewBuilder
-    func applySize(_ size: NveWidgetSizeConstraint) -> some View {
-        let fixed = self.applyFixedFrame(width: size.width, height: size.height)
-        let bounded = fixed.applyFlexBounds(size)
-        if let ratio = size.aspectRatio {
-            bounded.aspectRatio(CGFloat(ratio), contentMode: .fit)
-        } else {
-            bounded
-        }
-    }
-
-    @ViewBuilder
-    func applyFixedFrame(width: Float?, height: Float?) -> some View {
-        if width != nil || height != nil {
-            self.frame(
-                width: width.map { CGFloat($0) },
-                height: height.map { CGFloat($0) }
-            )
+    func applyOptionalAspectRatio(_ ratio: Float?) -> some View {
+        if let ratio {
+            self.aspectRatio(CGFloat(ratio), contentMode: .fit)
         } else {
             self
         }
     }
 
-    @ViewBuilder
-    func applyFlexBounds(_ size: NveWidgetSizeConstraint) -> some View {
-        let maxW: CGFloat? = size.fillWidth ? .infinity : size.maxWidth.map { CGFloat($0) }
-        let maxH: CGFloat? = size.fillHeight ? .infinity : size.maxHeight.map { CGFloat($0) }
-        if size.minWidth != nil || maxW != nil || size.minHeight != nil || maxH != nil {
-            self.frame(
-                minWidth: size.minWidth.map { CGFloat($0) },
-                maxWidth: maxW,
-                minHeight: size.minHeight.map { CGFloat($0) },
-                maxHeight: maxH
-            )
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
-    func applyBackgroundAndBorder(_ style: NveWidgetNodeStyle) -> some View {
-        let hasBorder = style.borderWidth > 0 && style.borderColor != nil
-        if style.containerRelativeShape {
-            let withBg = self.applyContainerRelativeBackground(style.background)
-            if hasBorder, let borderColor = style.borderColor {
-                withBg
-                    .clipShape(ContainerRelativeShape())
-                    .overlay(ContainerRelativeShape().stroke(borderColor, lineWidth: CGFloat(style.borderWidth)))
-            } else if style.background != nil {
-                withBg.clipShape(ContainerRelativeShape())
-            } else {
-                withBg
-            }
-        } else {
-            let shape = RoundedRectangle(cornerRadius: CGFloat(style.cornerRadius), style: .continuous)
-            let withBg = self.applyRoundedBackground(style.background, cornerRadius: style.cornerRadius)
-            if hasBorder, let borderColor = style.borderColor {
-                withBg
-                    .clipShape(shape)
-                    .overlay(shape.stroke(borderColor, lineWidth: CGFloat(style.borderWidth)))
-            } else if style.cornerRadius > 0 {
-                withBg.clipShape(shape)
-            } else {
-                withBg
-            }
-        }
-    }
-
-    @ViewBuilder
-    func applyContainerRelativeBackground(_ bg: NveWidgetColor?) -> some View {
-        if let bg {
-            self.background(bg, in: ContainerRelativeShape())
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
-    func applyRoundedBackground(_ bg: NveWidgetColor?, cornerRadius: Float) -> some View {
-        if let bg {
-            if cornerRadius > 0 {
-                self.background(bg, in: RoundedRectangle(cornerRadius: CGFloat(cornerRadius), style: .continuous))
-            } else {
-                self.background(bg)
-            }
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
     func applyWidgetAccentable(_ enabled: Bool) -> some View {
         #if canImport(WidgetKit)
-        if enabled {
-            self.widgetAccentable(true)
-        } else {
-            self
-        }
+        self.widgetAccentable(enabled)
         #else
         self
         #endif
     }
 
-    @ViewBuilder
-    func applyOptionalAccessibilityLabel(_ label: String?) -> some View {
-        if let label, !label.isEmpty {
-            self.accessibilityLabel(label)
-        } else {
-            self
-        }
-    }
-
-    @ViewBuilder
     func applyViewAccentMode(_ mode: NveImageAccentMode) -> some View {
         #if canImport(WidgetKit)
         switch mode {
         case .accented, .accentedDesaturated:
-            self.widgetAccentable(true)
+            return self.widgetAccentable(true)
         case .auto, .fullColor, .desaturated:
-            self
+            return self.widgetAccentable(false)
         }
         #else
-        self
+        return self
         #endif
     }
 }
 
 internal extension Image {
+    @ViewBuilder
+    func applyImageTint(_ tint: NveWidgetColor?) -> some View {
+        if let tint {
+            self.renderingMode(.template).foregroundStyle(tint)
+        } else {
+            self
+        }
+    }
+
     @ViewBuilder
     func applyImageAccentMode(_ mode: NveImageAccentMode) -> some View {
         #if canImport(WidgetKit)

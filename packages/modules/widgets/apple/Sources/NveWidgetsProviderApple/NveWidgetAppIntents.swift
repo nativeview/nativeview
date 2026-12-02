@@ -340,8 +340,55 @@ public struct NveWidgetActionRunner: Sendable {
 /// Consumer `.appex` targets MUST declare `static var includedPackages: [any AppIntentsPackage.Type] { [NveWidgetsAppIntentsPackage.self] }`.
 public struct NveWidgetsAppIntentsPackage: AppIntentsPackage {}
 
+/// Shared implementation for background (`NveWidgetActionIntent`) and foreground
+/// (`NveWidgetOpenAppActionIntent`) widget action intents.
+public protocol NveWidgetActionIntentProtocol: AppIntent {
+    var actionId: String { get set }
+    var schemaHash: String { get set }
+    var payloadB64: String { get set }
+    var hasToggleValue: Bool { get set }
+    var toggleValue: Bool { get set }
+    init()
+}
+
+public extension NveWidgetActionIntentProtocol {
+    init(
+        actionId: UInt64,
+        schemaHash: UInt64,
+        payloadB64: String = "",
+        toggleValue: Bool? = nil
+    ) {
+        self.init()
+        self.actionId = String(actionId)
+        self.schemaHash = String(schemaHash)
+        self.payloadB64 = payloadB64
+        self.hasToggleValue = toggleValue != nil
+        self.toggleValue = toggleValue ?? false
+    }
+
+    init(descriptor: NveWidgetActionDescriptor, toggleValue: Bool? = nil) {
+        self.init(
+            actionId: descriptor.actionId,
+            schemaHash: descriptor.schemaHash,
+            payloadB64: descriptor.payloadB64,
+            toggleValue: toggleValue ?? descriptor.toggleTargetValue
+        )
+    }
+
+    func perform() async throws -> some IntentResult {
+        let runner = NveWidgetActionRunner(runtime: .shared)
+        _ = try await runner.execute(
+            actionIdString: actionId,
+            schemaHashString: schemaHash,
+            payloadB64: payloadB64,
+            toggleValue: hasToggleValue ? toggleValue : nil
+        )
+        return .result()
+    }
+}
+
 /// Interactive widget & Live Activity `AppIntent` carrying strictly primitive `@Parameter`s (never raw `Data`).
-public struct NveWidgetActionIntent: AppIntent {
+public struct NveWidgetActionIntent: NveWidgetActionIntentProtocol {
     public static let title: LocalizedStringResource = "Run Widget Action"
     public static let openAppWhenRun: Bool = false
 
@@ -367,43 +414,44 @@ public struct NveWidgetActionIntent: AppIntent {
         self.hasToggleValue = false
         self.toggleValue = false
     }
-
-    public init(
-        actionId: UInt64,
-        schemaHash: UInt64,
-        payloadB64: String = "",
-        toggleValue: Bool? = nil
-    ) {
-        self.actionId = String(actionId)
-        self.schemaHash = String(schemaHash)
-        self.payloadB64 = payloadB64
-        self.hasToggleValue = toggleValue != nil
-        self.toggleValue = toggleValue ?? false
-    }
-
-    public init(descriptor: NveWidgetActionDescriptor, toggleValue: Bool? = nil) {
-        self.init(
-            actionId: descriptor.actionId,
-            schemaHash: descriptor.schemaHash,
-            payloadB64: descriptor.payloadB64,
-            toggleValue: toggleValue ?? descriptor.toggleTargetValue
-        )
-    }
-
-    public func perform() async throws -> some IntentResult {
-        let runner = NveWidgetActionRunner(runtime: .shared)
-        _ = try await runner.execute(
-            actionIdString: actionId,
-            schemaHashString: schemaHash,
-            payloadB64: payloadB64,
-            toggleValue: hasToggleValue ? toggleValue : nil
-        )
-        return .result()
-    }
 }
 
 #if canImport(ActivityKit) && os(iOS)
 extension NveWidgetActionIntent: LiveActivityIntent {}
+#endif
+
+/// Foreground widget & Live Activity `AppIntent` with `openAppWhenRun = true` for actions carrying
+/// `WIDGET_ACTION_OPENS_APP`, ensuring WidgetKit launches the host app before running `perform()`.
+public struct NveWidgetOpenAppActionIntent: NveWidgetActionIntentProtocol {
+    public static let title: LocalizedStringResource = "Open App For Widget Action"
+    public static let openAppWhenRun: Bool = true
+
+    @Parameter(title: "Action ID")
+    public var actionId: String
+
+    @Parameter(title: "Schema Hash")
+    public var schemaHash: String
+
+    @Parameter(title: "Payload")
+    public var payloadB64: String
+
+    @Parameter(title: "Has Toggle Value")
+    public var hasToggleValue: Bool
+
+    @Parameter(title: "Toggle Value")
+    public var toggleValue: Bool
+
+    public init() {
+        self.actionId = "0"
+        self.schemaHash = "0"
+        self.payloadB64 = ""
+        self.hasToggleValue = false
+        self.toggleValue = false
+    }
+}
+
+#if canImport(ActivityKit) && os(iOS)
+extension NveWidgetOpenAppActionIntent: LiveActivityIntent {}
 #endif
 
 /// Generic v1 entity picker item backed by `nve_widget_list_config_options`.
@@ -439,8 +487,24 @@ public struct NveWidgetOptionEntity: AppEntity, Hashable, Sendable {
 }
 
 /// Entity query backed by `NveWidgetCBridge.listConfigOptions(kind:query:)`.
+///
+/// Supports multi-kind `.appex` extensions via `kindOverride` or `NveWidgetEntityConfigIntent.widgetKind`
+/// (falling back to `NveWidgetProviderRuntime.shared.currentDefaultConfigKind()`).
 public struct NveWidgetOptionQuery: EntityStringQuery, Sendable {
-    public init() {}
+    #if canImport(WidgetKit)
+    @IntentParameterDependency<NveWidgetEntityConfigIntent>(\.$widgetKind)
+    private var configIntent
+    #endif
+
+    public let kindOverride: String?
+
+    public init() {
+        self.kindOverride = nil
+    }
+
+    public init(widgetKind: String?) {
+        self.kindOverride = widgetKind
+    }
 
     public func entities(for identifiers: [String]) async throws -> [NveWidgetOptionEntity] {
         let wanted = Set(identifiers)
@@ -456,30 +520,47 @@ public struct NveWidgetOptionQuery: EntityStringQuery, Sendable {
         try fetchOptions(query: string)
     }
 
+    private func resolvedKind() -> String {
+        if let kindOverride, !kindOverride.isEmpty {
+            return kindOverride
+        }
+        #if canImport(WidgetKit)
+        if let intentKind = configIntent?.widgetKind, !intentKind.isEmpty {
+            return intentKind
+        }
+        #endif
+        return NveWidgetProviderRuntime.shared.currentDefaultConfigKind()
+    }
+
     private func fetchOptions(query: String?) throws -> [NveWidgetOptionEntity] {
         guard let bridge = NveWidgetProviderRuntime.shared.currentBridge() else {
             return []
         }
-        let kind = NveWidgetProviderRuntime.shared.currentDefaultConfigKind()
+        let kind = resolvedKind()
         let options = try bridge.listConfigOptions(kind: kind, query: query)
         return options.map(NveWidgetOptionEntity.init(option:))
     }
 }
 
 #if canImport(WidgetKit)
-/// Generic v1 `WidgetConfigurationIntent` selecting a single `NveWidgetOptionEntity`.
+/// Generic v1 `WidgetConfigurationIntent` selecting a single `NveWidgetOptionEntity` for a widget kind.
 public struct NveWidgetEntityConfigIntent: WidgetConfigurationIntent {
     public static let title: LocalizedStringResource = "Configure Widget"
     public static let description = IntentDescription("Choose what this widget displays.")
+
+    @Parameter(title: "Widget Kind", default: "")
+    public var widgetKind: String
 
     @Parameter(title: "Item")
     public var option: NveWidgetOptionEntity?
 
     public init() {
+        self.widgetKind = ""
         self.option = nil
     }
 
-    public init(option: NveWidgetOptionEntity?) {
+    public init(widgetKind: String = "", option: NveWidgetOptionEntity?) {
+        self.widgetKind = widgetKind
         self.option = option
     }
 

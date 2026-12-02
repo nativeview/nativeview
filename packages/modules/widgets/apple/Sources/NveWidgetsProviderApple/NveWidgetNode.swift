@@ -5,6 +5,9 @@ import NveHost
 import NveProgressApple
 import NveSvgApple
 import NveToggleApple
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Four-edge layout insets in points (`Sendable`, detached from `SceneReader`).
 public struct NveWidgetEdgeInsets: Hashable, Sendable {
@@ -66,6 +69,7 @@ public struct NveWidgetSizeConstraint: Hashable, Sendable {
     public var fillWidth: Bool
     public var fillHeight: Bool
     public var flexGrow: Float
+    public var flexBasis: Float?
     public var aspectRatio: Float?
 
     public static let none = NveWidgetSizeConstraint()
@@ -80,6 +84,7 @@ public struct NveWidgetSizeConstraint: Hashable, Sendable {
         fillWidth: Bool = false,
         fillHeight: Bool = false,
         flexGrow: Float = 0,
+        flexBasis: Float? = nil,
         aspectRatio: Float? = nil
     ) {
         self.width = width
@@ -91,6 +96,7 @@ public struct NveWidgetSizeConstraint: Hashable, Sendable {
         self.fillWidth = fillWidth
         self.fillHeight = fillHeight
         self.flexGrow = flexGrow
+        self.flexBasis = flexBasis
         self.aspectRatio = aspectRatio
     }
 
@@ -99,7 +105,7 @@ public struct NveWidgetSizeConstraint: Hashable, Sendable {
             && minWidth == nil && minHeight == nil
             && maxWidth == nil && maxHeight == nil
             && !fillWidth && !fillHeight
-            && flexGrow == 0 && aspectRatio == nil
+            && flexGrow == 0 && flexBasis == nil && aspectRatio == nil
     }
 }
 
@@ -108,7 +114,7 @@ public struct NveWidgetActionDescriptor: Hashable, Sendable {
     public var actionId: UInt64
     public var schemaHash: UInt64
     public var flags: UInt32
-    public var codec: UInt8
+    public var codec: NveWidgetActionCodec
     public var route: String
     /// Canonical Base64 encoding of the unpadded `WidgetActionPayload` bytes.
     public var payloadB64: String
@@ -119,7 +125,7 @@ public struct NveWidgetActionDescriptor: Hashable, Sendable {
         actionId: UInt64,
         schemaHash: UInt64,
         flags: UInt32 = 0,
-        codec: UInt8 = 0,
+        codec: NveWidgetActionCodec = .nveCodec,
         route: String = "",
         payloadB64: String = "",
         toggleTargetValue: Bool? = nil
@@ -137,7 +143,7 @@ public struct NveWidgetActionDescriptor: Hashable, Sendable {
     public var opensApp: Bool { (flags & NveWidgetActionFlags.opensApp) != 0 }
 }
 
-/// Box, visual, and `nve.widget.style` properties attached to a lowered widget node.
+/// Box, visual, interaction, and `nve.widget.style` properties attached to a lowered widget node.
 public struct NveWidgetNodeStyle: Hashable, Sendable {
     public var background: NveWidgetColor?
     public var borderColor: NveWidgetColor?
@@ -152,6 +158,9 @@ public struct NveWidgetNodeStyle: Hashable, Sendable {
     public var containerRelativeShape: Bool
     public var imageAccentMode: NveImageAccentMode
     public var accessibilityLabel: String?
+    public var action: NveWidgetActionDescriptor?
+    public var disabled: Bool
+    public var linkURL: URL?
 
     public static let empty = NveWidgetNodeStyle()
 
@@ -168,7 +177,10 @@ public struct NveWidgetNodeStyle: Hashable, Sendable {
         privacySensitive: Bool = false,
         containerRelativeShape: Bool = false,
         imageAccentMode: NveImageAccentMode = .auto,
-        accessibilityLabel: String? = nil
+        accessibilityLabel: String? = nil,
+        action: NveWidgetActionDescriptor? = nil,
+        disabled: Bool = false,
+        linkURL: URL? = nil
     ) {
         self.background = background
         self.borderColor = borderColor
@@ -183,10 +195,13 @@ public struct NveWidgetNodeStyle: Hashable, Sendable {
         self.containerRelativeShape = containerRelativeShape
         self.imageAccentMode = imageAccentMode
         self.accessibilityLabel = accessibilityLabel
+        self.action = action
+        self.disabled = disabled
+        self.linkURL = linkURL
     }
 
-    /// `true` when this node contributes no visual, spacing, sizing, or widget-style decoration
-    /// and can be safely elided if it wraps a single child.
+    /// `true` when this node contributes no visual, spacing, sizing, interaction, or widget-style
+    /// decoration and can be safely elided if it wraps a single child.
     public var isTransparentWrapper: Bool {
         background == nil
             && (borderWidth <= 0 || borderColor == nil)
@@ -199,6 +214,9 @@ public struct NveWidgetNodeStyle: Hashable, Sendable {
             && !privacySensitive
             && !containerRelativeShape
             && accessibilityLabel == nil
+            && action == nil
+            && !disabled
+            && linkURL == nil
     }
 }
 
@@ -236,6 +254,41 @@ public struct NveWidgetTextStyle: Hashable, Sendable {
     }
 }
 
+/// Bounded thumbnail pre-decoded during timeline lowering so `View.body` performs zero disk I/O.
+public struct NveWidgetDecodedThumbnail: Hashable, Sendable {
+    #if canImport(CoreGraphics)
+    public let cgImage: CGImage
+    public let pixelWidth: Int
+    public let pixelHeight: Int
+    #endif
+    public let scale: Double
+    public let maxPixel: Int
+
+    #if canImport(CoreGraphics)
+    public init(cgImage: CGImage, scale: Double, maxPixel: Int) {
+        self.cgImage = cgImage
+        self.pixelWidth = cgImage.width
+        self.pixelHeight = cgImage.height
+        self.scale = scale
+        self.maxPixel = maxPixel
+    }
+
+    public static func == (lhs: NveWidgetDecodedThumbnail, rhs: NveWidgetDecodedThumbnail) -> Bool {
+        lhs.pixelWidth == rhs.pixelWidth
+            && lhs.pixelHeight == rhs.pixelHeight
+            && lhs.scale == rhs.scale
+            && lhs.maxPixel == rhs.maxPixel
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(pixelWidth)
+        hasher.combine(pixelHeight)
+        hasher.combine(scale)
+        hasher.combine(maxPixel)
+    }
+    #endif
+}
+
 /// Decoded `nve.image` model (file/App Group URL or asset reference; zero inline raster bitmaps).
 public struct NveWidgetImageModel: Hashable, Sendable {
     public var sourceUrl: String
@@ -244,6 +297,7 @@ public struct NveWidgetImageModel: Hashable, Sendable {
     public var tint: NveWidgetColor?
     public var intrinsicWidth: Int?
     public var intrinsicHeight: Int?
+    public var predecodedThumbnail: NveWidgetDecodedThumbnail?
 
     public init(
         sourceUrl: String,
@@ -251,7 +305,8 @@ public struct NveWidgetImageModel: Hashable, Sendable {
         fit: NveImageFit = .cover,
         tint: NveWidgetColor? = nil,
         intrinsicWidth: Int? = nil,
-        intrinsicHeight: Int? = nil
+        intrinsicHeight: Int? = nil,
+        predecodedThumbnail: NveWidgetDecodedThumbnail? = nil
     ) {
         self.sourceUrl = sourceUrl
         self.alt = alt
@@ -259,6 +314,7 @@ public struct NveWidgetImageModel: Hashable, Sendable {
         self.tint = tint
         self.intrinsicWidth = intrinsicWidth
         self.intrinsicHeight = intrinsicHeight
+        self.predecodedThumbnail = predecodedThumbnail
     }
 }
 
@@ -274,15 +330,25 @@ public enum NveWidgetLeaf: Hashable, Sendable {
 /// One `Position::Absolute` corner badge layered via `.overlay(alignment:)` on a mixed flow container.
 public struct NveWidgetOverlayItem: Equatable, Sendable {
     public var alignment: NveWidgetAlignment
+    public var insets: NveWidgetEdgeInsets
     public var node: NveWidgetNode
 
-    public init(alignment: NveWidgetAlignment, node: NveWidgetNode) {
+    public init(
+        alignment: NveWidgetAlignment,
+        insets: NveWidgetEdgeInsets = .zero,
+        node: NveWidgetNode
+    ) {
         self.alignment = alignment
+        self.insets = insets
         self.node = node
     }
 }
 
 /// Eagerly lowered, `Sendable` widget view tree completely detached from `SceneReader`.
+///
+/// Overlays, interactive `Button` actions, and `Link` destinations live directly on container/leaf
+/// payloads so 1 `NodeStore` depth level consumes at most 1 `NveWidgetDepthStep` (guaranteeing full
+/// `MAX_WIDGET_DEPTH = 8` rendering without `EmptyView()` truncation).
 public indirect enum NveWidgetNode: Equatable, Sendable {
     case empty
     case spacer(minLength: Float?)
@@ -290,34 +356,25 @@ public indirect enum NveWidgetNode: Equatable, Sendable {
         alignment: NveWidgetHorizontalAlignment,
         spacing: Float,
         children: [NveWidgetNode],
+        overlays: [NveWidgetOverlayItem],
         style: NveWidgetNodeStyle
     )
     case hStack(
         alignment: NveWidgetVerticalAlignment,
         spacing: Float,
         children: [NveWidgetNode],
+        overlays: [NveWidgetOverlayItem],
         style: NveWidgetNodeStyle
     )
     case zStack(
         alignment: NveWidgetAlignment,
         children: [NveWidgetNode],
-        style: NveWidgetNodeStyle
-    )
-    case overlay(
-        base: NveWidgetNode,
         overlays: [NveWidgetOverlayItem],
         style: NveWidgetNodeStyle
     )
     case text(String, textStyle: NveWidgetTextStyle, style: NveWidgetNodeStyle)
     case image(NveWidgetImageModel, style: NveWidgetNodeStyle)
     case separator(color: NveWidgetColor?, thickness: Float, vertical: Bool, style: NveWidgetNodeStyle)
-    case link(url: URL, child: NveWidgetNode, style: NveWidgetNodeStyle)
-    case button(
-        action: NveWidgetActionDescriptor,
-        disabled: Bool,
-        child: NveWidgetNode,
-        style: NveWidgetNodeStyle
-    )
     case leaf(NveWidgetLeaf, style: NveWidgetNodeStyle)
 }
 

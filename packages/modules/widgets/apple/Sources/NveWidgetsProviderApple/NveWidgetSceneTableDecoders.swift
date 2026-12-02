@@ -1,5 +1,8 @@
 import Foundation
 import NveHost
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 extension NveWidgetSceneLowerer {
     internal struct ResolvedTables {
@@ -63,6 +66,21 @@ extension NveWidgetSceneLowerer {
         return disp == .none_
     }
 
+    internal func isDisplayContents<View: SceneViewABI>(
+        reader: SceneReader<View>,
+        node: Int,
+        layoutTable: TableReader?
+    ) -> Bool {
+        if UInt32(reader.facts.boxKindsAt(UInt32(node))) == nveBoxKindContents {
+            return true
+        }
+        guard let layoutTable, let row = reader.tableRow(layoutTable, forNode: node),
+              let raw = layoutTable.enumValue(row, NveTables.Layout.display),
+              let disp = NveDisplay(rawValue: raw)
+        else { return false }
+        return disp == .contents
+    }
+
     internal func isAbsolutePositioned<View: SceneViewABI>(
         reader: SceneReader<View>,
         node: Int,
@@ -100,6 +118,22 @@ extension NveWidgetSceneLowerer {
         case (false, false, false, false): return .center
         default: return .topTrailing
         }
+    }
+
+    internal func readAbsoluteInsets<View: SceneViewABI>(
+        reader: SceneReader<View>,
+        node: Int,
+        layoutTable: TableReader?
+    ) -> NveWidgetEdgeInsets {
+        guard let layoutTable, let row = reader.tableRow(layoutTable, forNode: node) else {
+            return .zero
+        }
+        return NveWidgetEdgeInsets(
+            top: max(0, pointsValue(layoutTable.length(row, NveTables.Layout.insetTop)) ?? 0),
+            leading: max(0, pointsValue(layoutTable.length(row, NveTables.Layout.insetLeft)) ?? 0),
+            bottom: max(0, pointsValue(layoutTable.length(row, NveTables.Layout.insetBottom)) ?? 0),
+            trailing: max(0, pointsValue(layoutTable.length(row, NveTables.Layout.insetRight)) ?? 0)
+        )
     }
 
     internal func inferZStackAlignment<View: SceneViewABI>(
@@ -229,6 +263,11 @@ extension NveWidgetSceneLowerer {
             style.cornerRadius = max(0, visual.f32(row, NveTables.Visual.borderRadius) ?? 0)
             let rawOpacity = visual.f32(row, NveTables.Visual.opacity) ?? 1
             style.opacity = rawOpacity.isFinite ? min(max(rawOpacity, 0), 1) : 1
+            if let rawVis = visual.enumValue(row, NveTables.Visual.visibility),
+               NveVisibility(rawValue: rawVis) == .hidden
+            {
+                style.opacity = 0
+            }
         } else if hasAdaptiveRow {
             style.background = NveWidgetColor.resolve(system: bgSys, light: nil, dark: darkBg)
             style.borderColor = NveWidgetColor.resolve(system: borderSys, light: nil, dark: darkBorder)
@@ -259,6 +298,7 @@ extension NveWidgetSceneLowerer {
                 fillWidth: isFullPercent(wLen),
                 fillHeight: isFullPercent(hLen),
                 flexGrow: max(0, layout.f32(row, NveTables.Layout.flexGrow) ?? 0),
+                flexBasis: pointsValue(layout.length(row, NveTables.Layout.flexBasis)),
                 aspectRatio: layout.f32(row, NveTables.Layout.aspectRatio).flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
             )
         }
@@ -290,23 +330,42 @@ extension NveWidgetSceneLowerer {
         node: Int,
         tables: ResolvedTables
     ) -> NveWidgetColor? {
-        let adaptiveRow = tables.adaptivePaint.flatMap { reader.tableRow($0, forNode: node) }
-        let hasAdaptiveRow = adaptiveRow != nil
-        let fgSys = adaptiveRow.flatMap { tables.adaptivePaint?.enumValue($0, NveTables.AdaptivePaint.fgSystem) }
-            .flatMap(NveSystemColor.init(rawValue:))
-        let darkFg = adaptiveRow.flatMap { tables.adaptivePaint?.color($0, NveTables.AdaptivePaint.darkFg) }
-
         var lightColor: Rgba?
+        var colorOwnerNode: Int = node
         if let typo = tables.typography,
            let colorRow = reader.inheritedRow(typo, forNode: node, field: NveTables.Typography.color)
         {
             lightColor = typo.color(colorRow, NveTables.Typography.color)
+            if let rawOwner = typo.owner(colorRow), let ownerIdx = reader.index(of: NodeId(raw: rawOwner)) {
+                colorOwnerNode = ownerIdx
+            }
         }
+
+        // Check `AdaptivePaint` on `node` first; when absent or lacking foreground overrides,
+        // inspect the exact ancestor node owning the inherited `Typography.color` row so
+        // parent `SystemColor::OnAccent` and `AdaptiveColor::Dynamic` flow into child text.
+        let ownRow = tables.adaptivePaint.flatMap { reader.tableRow($0, forNode: node) }
+        var fgSys = ownRow.flatMap { tables.adaptivePaint?.enumValue($0, NveTables.AdaptivePaint.fgSystem) }
+            .flatMap(NveSystemColor.init(rawValue:))
+        var darkFg = ownRow.flatMap { tables.adaptivePaint?.color($0, NveTables.AdaptivePaint.darkFg) }
+        var hasAdaptiveFgRow = ownRow != nil
+
+        let ownHasExplicitFg = (fgSys != nil && fgSys != .none_) || darkFg != nil
+        if !ownHasExplicitFg && colorOwnerNode != node,
+           let ownerRow = tables.adaptivePaint.flatMap({ reader.tableRow($0, forNode: colorOwnerNode) })
+        {
+            fgSys = tables.adaptivePaint?.enumValue(ownerRow, NveTables.AdaptivePaint.fgSystem)
+                .flatMap(NveSystemColor.init(rawValue:))
+            darkFg = tables.adaptivePaint?.color(ownerRow, NveTables.AdaptivePaint.darkFg)
+            hasAdaptiveFgRow = true
+        }
+
         return NveWidgetColor.resolve(
             system: fgSys,
             light: lightColor,
             dark: darkFg,
-            allowStockLightFallback: !hasAdaptiveRow
+            allowStockLightFallback: !hasAdaptiveFgRow,
+            isForeground: true
         )
     }
 
@@ -367,24 +426,25 @@ extension NveWidgetSceneLowerer {
               let actionId = actionTable.u64(row, NveModuleTables.WidgetAction.actionId),
               let schemaHash = actionTable.u64(row, NveModuleTables.WidgetAction.actionSchemaHash)
         else { return nil }
+        guard let rawCodec = actionTable.enumValue(row, NveModuleTables.WidgetAction.codec),
+              let codec = NveWidgetActionCodec(rawValue: rawCodec)
+        else { return nil }
         let flags = actionTable.u32(row, NveModuleTables.WidgetAction.actionFlags) ?? 0
-        let codec = UInt8(truncatingIfNeeded: actionTable.u32(row, NveModuleTables.WidgetAction.codec) ?? 0)
         let route = actionTable.str(row, NveModuleTables.WidgetAction.route).flatMap { reader.text($0) } ?? ""
         let payloadId = actionTable.resource(row, NveModuleTables.WidgetAction.payload) ?? 0
-        let payloadBytes: [UInt8]
+        let payloadB64: String
         if payloadId != 0 {
-            guard let decoded = resources.withPayload(
+            guard let encoded = resources.withPayload(
                 resourceId: payloadId,
                 expectedKind: NveModuleTables.WidgetAction.payloadResourceKind,
-                { _, raw in NveWidgetActionPayloadCodec.decodeCanonicalBytes(raw) }
+                { _, raw in NveWidgetActionPayloadCodec.decodeCanonicalBase64(raw) }
             ) else {
                 return nil
             }
-            payloadBytes = decoded
+            payloadB64 = encoded
         } else {
-            payloadBytes = []
+            payloadB64 = ""
         }
-        let payloadB64 = payloadBytes.isEmpty ? "" : Data(payloadBytes).base64EncodedString()
         return NveWidgetActionDescriptor(
             actionId: actionId,
             schemaHash: schemaHash,
@@ -410,9 +470,12 @@ extension NveWidgetSceneLowerer {
     internal func readImageNode<View: SceneViewABI>(
         reader: SceneReader<View>,
         node: Int,
+        family: NveWidgetFamily,
         tables: ResolvedTables,
         resources: NveWidgetResourceLookup,
-        style: NveWidgetNodeStyle
+        style: NveWidgetNodeStyle,
+        displayScale: Double,
+        thumbnailCache: inout [String: NveWidgetDecodedThumbnail]
     ) -> NveWidgetNode? {
         guard let imgTable = tables.image, let row = reader.tableRow(imgTable, forNode: node),
               let srcId = imgTable.resource(row, NveTables.Image.src), srcId != 0
@@ -429,6 +492,37 @@ extension NveWidgetSceneLowerer {
         let tint = imgTable.color(row, NveTables.Image.tint).map { NveWidgetColor.fixed($0) }
         let iw = imgTable.u32(row, NveTables.Image.intrinsicWidth).map(Int.init)
         let ih = imgTable.u32(row, NveTables.Image.intrinsicHeight).map(Int.init)
+
+        var thumbnail: NveWidgetDecodedThumbnail?
+        #if canImport(SwiftUI) && canImport(ImageIO) && canImport(CoreGraphics)
+        if let fileURL = NveWidgetImageDownsampler.resolveLocalFileURL(url) {
+            let targetSize = NveWidgetImageDownsampler.resolveTargetSizePt(
+                size: style.size,
+                intrinsicWidth: iw,
+                intrinsicHeight: ih,
+                family: family
+            )
+            let scale = CGFloat(displayScale.isFinite && displayScale >= 1 ? min(displayScale, 4) : 1)
+            let maxPx = NveWidgetImageDownsampler.boundedMaxPixel(targetSizePt: targetSize, scale: scale)
+            let cacheKey = "\(fileURL.path)#\(maxPx)"
+            if let cached = thumbnailCache[cacheKey] {
+                thumbnail = cached
+            } else if let cgImage = NveWidgetImageDownsampler.downsample(
+                fileURL: fileURL,
+                targetSizePt: targetSize,
+                scale: scale
+            ) {
+                let decoded = NveWidgetDecodedThumbnail(
+                    cgImage: cgImage,
+                    scale: Double(scale),
+                    maxPixel: maxPx
+                )
+                thumbnailCache[cacheKey] = decoded
+                thumbnail = decoded
+            }
+        }
+        #endif
+
         return .image(
             NveWidgetImageModel(
                 sourceUrl: url,
@@ -436,7 +530,8 @@ extension NveWidgetSceneLowerer {
                 fit: fit,
                 tint: tint,
                 intrinsicWidth: iw,
-                intrinsicHeight: ih
+                intrinsicHeight: ih,
+                predecodedThumbnail: thumbnail
             ),
             style: style
         )
@@ -467,12 +562,23 @@ extension NveWidgetSceneLowerer {
     internal func isVerticalSeparator<View: SceneViewABI>(
         reader: SceneReader<View>,
         node: Int,
-        a11yTable: TableReader?
+        a11yTable: TableReader?,
+        style: NveWidgetNodeStyle,
+        parentIsRow: Bool
     ) -> Bool {
-        guard let a11yTable, let row = reader.tableRow(a11yTable, forNode: node),
-              let raw = a11yTable.enumValue(row, NveTables.Accessibility.orientation)
-        else { return false }
-        return NveAriaOrientation(rawValue: raw) == .vertical
+        if let a11yTable, let row = reader.tableRow(a11yTable, forNode: node),
+           let raw = a11yTable.enumValue(row, NveTables.Accessibility.orientation),
+           let orientation = NveAriaOrientation(rawValue: raw)
+        {
+            return orientation == .vertical
+        }
+        if let w = style.size.width, w <= 4, style.size.height == nil {
+            return true
+        }
+        if let h = style.size.height, h <= 4, style.size.width == nil {
+            return false
+        }
+        return parentIsRow
     }
 
     internal func isSpacerNode(

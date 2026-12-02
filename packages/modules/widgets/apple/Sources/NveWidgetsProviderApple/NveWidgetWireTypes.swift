@@ -1,5 +1,8 @@
 import Foundation
 import NveHost
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Cross-platform widget presentation family matching Rust `nve_widgets::WidgetFamily`.
 public enum NveWidgetFamily: UInt8, Hashable, Sendable, CaseIterable {
@@ -37,6 +40,25 @@ public enum NveWidgetFamily: UInt8, Hashable, Sendable, CaseIterable {
             return true
         default:
             return false
+        }
+    }
+
+    /// Reference bounding point size for WidgetKit family downsampling caps.
+    public var defaultSizePt: CGSize {
+        switch self {
+        case .systemSmall: return CGSize(width: 170, height: 170)
+        case .systemMedium: return CGSize(width: 364, height: 170)
+        case .systemLarge: return CGSize(width: 364, height: 382)
+        case .systemExtraLarge: return CGSize(width: 760, height: 382)
+        case .accessoryCircular: return CGSize(width: 76, height: 76)
+        case .accessoryRectangular: return CGSize(width: 172, height: 76)
+        case .accessoryInline: return CGSize(width: 240, height: 26)
+        case .liveActivityLockScreen, .liveActivityDynamicIslandExpanded:
+            return CGSize(width: 364, height: 160)
+        case .liveActivityDynamicIslandCompact:
+            return CGSize(width: 200, height: 40)
+        case .liveActivityDynamicIslandMinimal:
+            return CGSize(width: 40, height: 40)
         }
     }
 }
@@ -164,7 +186,7 @@ public struct NveWidgetTimelineMeta: Equatable, Sendable {
     }
 
     public func encodeWire(into w: inout WireWriter) throws(WireCodecError) {
-        guard UInt32(entries.count) <= wireDefaultMaxItems else { throw .lenOverflow }
+        guard entries.count <= Int(wireDefaultMaxItems) else { throw .lenOverflow }
         try w.putLen(entries.count)
         for entry in entries {
             try entry.encodeWire(into: &w)
@@ -220,7 +242,7 @@ public struct NveWidgetConfigOption: Hashable, Sendable {
     }
 
     public static func encodeListWire(_ options: [NveWidgetConfigOption], into w: inout WireWriter) throws(WireCodecError) {
-        guard UInt32(options.count) <= wireDefaultMaxItems else { throw .lenOverflow }
+        guard options.count <= Int(wireDefaultMaxItems) else { throw .lenOverflow }
         try w.putLen(options.count)
         for opt in options {
             try opt.encodeWire(into: &w)
@@ -445,7 +467,9 @@ public enum NveWidgetActionResult: Equatable, Sendable {
 public enum NveWidgetActionPayloadCodec {
     public static let maxPayloadBytes = 4_096
 
-    public static func decodeCanonicalBytes(_ raw: UnsafeRawBufferPointer) -> [UInt8]? {
+    /// Validates header, alignment, and trailing zero padding without copying, returning the
+    /// borrowed payload sub-slice.
+    public static func validateCanonicalSlice(_ raw: UnsafeRawBufferPointer) -> UnsafeRawBufferPointer? {
         guard raw.count >= 4, raw.count % 4 == 0 else { return nil }
         let byteLen = Int(UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 0, as: UInt32.self)))
         guard byteLen <= maxPayloadBytes else { return nil }
@@ -454,8 +478,26 @@ public enum NveWidgetActionPayloadCodec {
         for i in (4 + byteLen)..<raw.count {
             if raw[i] != 0 { return nil }
         }
-        if byteLen == 0 { return [] }
-        return Array(raw[4..<(4 + byteLen)])
+        return UnsafeRawBufferPointer(rebasing: raw[4..<(4 + byteLen)])
+    }
+
+    public static func decodeCanonicalBytes(_ raw: UnsafeRawBufferPointer) -> [UInt8]? {
+        guard let slice = validateCanonicalSlice(raw) else { return nil }
+        if slice.isEmpty { return [] }
+        return Array(slice)
+    }
+
+    /// Validates and Base64-encodes a borrowed canonical payload directly with zero intermediate
+    /// `[UInt8]` / `Data` heap copies.
+    public static func decodeCanonicalBase64(_ raw: UnsafeRawBufferPointer) -> String? {
+        guard let slice = validateCanonicalSlice(raw) else { return nil }
+        guard let base = slice.baseAddress, !slice.isEmpty else { return "" }
+        let view = Data(
+            bytesNoCopy: UnsafeMutableRawPointer(mutating: base),
+            count: slice.count,
+            deallocator: .none
+        )
+        return view.base64EncodedString()
     }
 
     public static func encodeCanonicalBytes(_ payload: [UInt8]) -> [UInt8]? {
@@ -476,7 +518,7 @@ public enum NveWidgetActionPayloadCodec {
 /// Decoder for core `nve.res.image_src` (`[tag: u32 LE, byte_len: u32 LE, utf8_padded_to_4...]`).
 ///
 /// Widgets strictly accept tag `0` (URL/file path/asset identifier) and reject tag `1`
-/// (inline raw encoded raster bytes).
+/// (inline raw encoded raster bytes) as well as inline `data:` URIs.
 public enum NveImageSrcDecoder {
     public static let maxStringBytes = 256 * 1024
 
@@ -493,6 +535,10 @@ public enum NveImageSrcDecoder {
         }
         let slice = UnsafeRawBufferPointer(rebasing: raw[8..<(8 + byteLen)])
         guard Utf8.isValid(slice) else { return nil }
-        return String(decoding: slice, as: UTF8.self)
+        let url = String(decoding: slice, as: UTF8.self)
+        if url.prefix(5).lowercased() == "data:" {
+            return nil
+        }
+        return url
     }
 }

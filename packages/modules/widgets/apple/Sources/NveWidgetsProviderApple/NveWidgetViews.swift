@@ -17,20 +17,77 @@ import WidgetKit
 
 /// Bounded image downsampler for App Group / local file images using `CGImageSourceCreateThumbnailAtIndex`.
 ///
-/// Never decodes full-resolution images into WidgetKit's 30 MB Jetsam memory budget.
+/// Caps maximum thumbnail pixel dimension to `1,430 px` (staying strictly inside WidgetKit's
+/// 30 MB `.appex` Jetsam cap and archived pixel-area limit) and never traps on non-finite or
+/// oversized dimensions.
 public enum NveWidgetImageDownsampler {
+    public static let minPixelCap: CGFloat = 32
+    public static let maxPixelCap: CGFloat = 1_430
+
+    /// Computes a finite, family-bounded target point size for an image node.
+    public static func resolveTargetSizePt(
+        size: NveWidgetSizeConstraint,
+        intrinsicWidth: Int?,
+        intrinsicHeight: Int?,
+        family: NveWidgetFamily
+    ) -> CGSize {
+        let bounds = family.defaultSizePt
+        let rawW: CGFloat
+        if let w = size.width, w.isFinite, w > 0 {
+            rawW = CGFloat(w)
+        } else if size.fillWidth {
+            rawW = bounds.width
+        } else if let iw = intrinsicWidth, iw > 0 {
+            rawW = min(CGFloat(iw), bounds.width)
+        } else {
+            rawW = min(64, bounds.width)
+        }
+
+        let rawH: CGFloat
+        if let h = size.height, h.isFinite, h > 0 {
+            rawH = CGFloat(h)
+        } else if size.fillHeight {
+            rawH = bounds.height
+        } else if let ih = intrinsicHeight, ih > 0 {
+            rawH = min(CGFloat(ih), bounds.height)
+        } else {
+            rawH = min(64, bounds.height)
+        }
+
+        return CGSize(
+            width: min(max(rawW, 1), bounds.width),
+            height: min(max(rawH, 1), bounds.height)
+        )
+    }
+
+    /// Computes the clamped thumbnail pixel cap in `32...1_430` without floating-point overflow traps.
+    public static func boundedMaxPixel(targetSizePt: CGSize, scale: CGFloat) -> Int {
+        let clampedScale = min(max(scale.isFinite ? scale : 1, 1), 4)
+        let w = (targetSizePt.width.isFinite && targetSizePt.width > 0) ? targetSizePt.width : 0
+        let h = (targetSizePt.height.isFinite && targetSizePt.height > 0) ? targetSizePt.height : 0
+        let maxPt = min(max(max(w, h), minPixelCap), maxPixelCap)
+        let rawPixels = ceil(maxPt * clampedScale)
+        let clampedPixels = min(max(rawPixels.isFinite ? rawPixels : minPixelCap, minPixelCap), maxPixelCap)
+        return Int(clampedPixels)
+    }
+
+    public static func resolveLocalFileURL(_ raw: String) -> URL? {
+        if raw.hasPrefix("file://") {
+            return URL(string: raw)
+        }
+        if raw.hasPrefix("/") {
+            return URL(fileURLWithPath: raw)
+        }
+        return nil
+    }
+
     #if canImport(ImageIO) && canImport(CoreGraphics)
     public static func downsample(
         fileURL: URL,
         targetSizePt: CGSize,
         scale: CGFloat
     ) -> CGImage? {
-        let clampedScale = max(scale.isFinite ? scale : 1, 1)
-        let maxPt = max(
-            targetSizePt.width.isFinite ? targetSizePt.width : 0,
-            targetSizePt.height.isFinite ? targetSizePt.height : 0
-        )
-        let maxPixel = Int(ceil(max(maxPt, 32) * clampedScale))
+        let maxPixel = boundedMaxPixel(targetSizePt: targetSizePt, scale: scale)
         guard let source = CGImageSourceCreateWithURL(fileURL as CFURL, nil) else {
             return nil
         }
@@ -76,7 +133,7 @@ public struct NveWidgetRootView: View {
             NveWidgetInlineView(content: inline)
         } else {
             NveWidgetNodeView(node: scene.root, family: scene.family)
-                .applyRootPadding(scene.rootBackground?.padding ?? .zero)
+                .applyPadding(scene.rootBackground?.padding ?? .zero)
         }
     }
 }
@@ -109,14 +166,14 @@ public struct NveWidgetInlineView: View {
 }
 
 /// Compile-time depth-indexed child renderer enabling a strictly concrete, zero-`AnyView`
-/// SwiftUI view hierarchy up to `MAX_WIDGET_DEPTH = 8` plus interactive/link wrappers.
+/// SwiftUI view hierarchy covering the full `MAX_WIDGET_DEPTH = 8` (9 levels, plus headroom).
 public protocol NveWidgetChildRenderer: Sendable {
     associatedtype ChildView: View
     @MainActor @ViewBuilder
     static func render(node: NveWidgetNode, family: NveWidgetFamily) -> ChildView
 }
 
-/// Base depth level rendering terminal leaf widget nodes.
+/// Base depth level rendering terminal leaf widget nodes (including depth-8 interactive/linked leaves).
 public enum NveWidgetDepthLeaf: NveWidgetChildRenderer {
     @MainActor @ViewBuilder
     public static func render(node: NveWidgetNode, family: NveWidgetFamily) -> some View {
@@ -132,7 +189,8 @@ public enum NveWidgetDepthStep<Next: NveWidgetChildRenderer>: NveWidgetChildRend
     }
 }
 
-/// 10 concrete container nesting levels (covers `MAX_WIDGET_DEPTH = 8` plus `Link`/`Button` wrappers).
+/// 9 concrete container nesting levels + `NveWidgetDepthLeaf` (10 node levels total: depths 0..=9),
+/// guaranteeing every valid `MAX_WIDGET_DEPTH = 8` scene renders completely without truncation.
 public typealias NveWidgetRootDepth =
     NveWidgetDepthStep<
         NveWidgetDepthStep<
@@ -142,9 +200,7 @@ public typealias NveWidgetRootDepth =
                         NveWidgetDepthStep<
                             NveWidgetDepthStep<
                                 NveWidgetDepthStep<
-                                    NveWidgetDepthStep<
-                                        NveWidgetDepthStep<NveWidgetDepthLeaf>
-                                    >
+                                    NveWidgetDepthStep<NveWidgetDepthLeaf>
                                 >
                             >
                         >
@@ -169,7 +225,7 @@ public struct NveWidgetNodeView: View {
     }
 }
 
-/// Concrete container + leaf view at one depth level, delegating children to `Child`.
+/// Concrete container + leaf view at one depth level, delegating children and overlays to `Child`.
 public struct NveWidgetContainerView<Child: NveWidgetChildRenderer>: View {
     public nonisolated let node: NveWidgetNode
     public nonisolated let family: NveWidgetFamily
@@ -183,69 +239,50 @@ public struct NveWidgetContainerView<Child: NveWidgetChildRenderer>: View {
         switch node {
         case .empty, .spacer, .text, .image, .separator, .leaf:
             NveWidgetLeafNodeView(node: node, family: family)
-        case let .vStack(alignment, spacing, children, style):
+        case let .vStack(alignment, spacing, children, overlays, style):
             VStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
                 ForEach(0..<children.count, id: \.self) { idx in
                     Child.render(node: children[idx], family: family)
                 }
             }
+            .overlay { overlayLayer(overlays) }
             .applyWidgetStyle(style)
-        case let .hStack(alignment, spacing, children, style):
+            .applyWidgetInteractionAndLink(style)
+        case let .hStack(alignment, spacing, children, overlays, style):
             HStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
                 ForEach(0..<children.count, id: \.self) { idx in
                     Child.render(node: children[idx], family: family)
                 }
             }
+            .overlay { overlayLayer(overlays) }
             .applyWidgetStyle(style)
-        case let .zStack(alignment, children, style):
+            .applyWidgetInteractionAndLink(style)
+        case let .zStack(alignment, children, overlays, style):
             ZStack(alignment: alignment.swiftUI) {
                 ForEach(0..<children.count, id: \.self) { idx in
                     Child.render(node: children[idx], family: family)
                 }
             }
+            .overlay { overlayLayer(overlays) }
             .applyWidgetStyle(style)
-        case let .overlay(base, overlays, style):
-            Child.render(node: base, family: family)
-                .overlay {
-                    ZStack {
-                        ForEach(0..<overlays.count, id: \.self) { idx in
-                            let item = overlays[idx]
-                            Child.render(node: item.node, family: family)
-                                .frame(
-                                    maxWidth: .infinity,
-                                    maxHeight: .infinity,
-                                    alignment: item.alignment.swiftUI
-                                )
-                        }
-                    }
-                }
-                .applyWidgetStyle(style)
-        case let .link(url, child, style):
-            Link(destination: url) {
-                Child.render(node: child, family: family)
-            }
-            .applyWidgetStyle(style)
-        case let .button(action, disabled, child, style):
-            buttonView(action: action, disabled: disabled, child: child)
-                .applyWidgetStyle(style)
+            .applyWidgetInteractionAndLink(style)
         }
     }
 
     @ViewBuilder
-    private func buttonView(
-        action: NveWidgetActionDescriptor,
-        disabled: Bool,
-        child: NveWidgetNode
-    ) -> some View {
-        #if canImport(AppIntents)
-        Button(intent: NveWidgetActionIntent(descriptor: action)) {
-            Child.render(node: child, family: family)
+    private func overlayLayer(_ overlays: [NveWidgetOverlayItem]) -> some View {
+        ZStack {
+            ForEach(0..<overlays.count, id: \.self) { idx in
+                let item = overlays[idx]
+                Child.render(node: item.node, family: family)
+                    .applyPadding(item.insets)
+                    .frame(
+                        maxWidth: .infinity,
+                        maxHeight: .infinity,
+                        alignment: item.alignment.swiftUI
+                    )
+            }
         }
-        .buttonStyle(.plain)
-        .disabled(disabled)
-        #else
-        Child.render(node: child, family: family)
-        #endif
     }
 }
 
@@ -271,18 +308,29 @@ public struct NveWidgetLeafNodeView: View {
         case let .text(content, textStyle, style):
             styledText(content, textStyle: textStyle)
                 .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
         case let .image(model, style):
             widgetImage(model: model, style: style)
                 .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
         case let .separator(color, thickness, vertical, style):
             separatorView(color: color, thickness: thickness, vertical: vertical)
                 .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
         case let .leaf(leaf, style):
             leafView(leaf, style: style)
                 .applyWidgetStyle(style)
-        case .vStack, .hStack, .zStack, .overlay, .link, .button:
+                .applyWidgetInteractionAndLink(style, skipAction: isToggleWithOwnAction(leaf))
+        case .vStack, .hStack, .zStack:
             EmptyView()
         }
+    }
+
+    private func isToggleWithOwnAction(_ leaf: NveWidgetLeaf) -> Bool {
+        if case .toggle(_, let action, _) = leaf {
+            return action != nil
+        }
+        return false
     }
 
     @ViewBuilder
@@ -345,14 +393,25 @@ public struct NveWidgetLeafNodeView: View {
             let resolvedTint = tintOverride?.swiftUIColor(for: colorScheme)
             #if canImport(AppIntents)
             if let action {
-                NveToggleWidgetView(
-                    model: model,
-                    intent: NveWidgetActionIntent(
-                        descriptor: action,
-                        toggleValue: action.toggleTargetValue ?? model.toggledTargetValue
-                    ),
-                    tintOverride: resolvedTint
-                )
+                if action.opensApp {
+                    NveToggleWidgetView(
+                        model: model,
+                        intent: NveWidgetOpenAppActionIntent(
+                            descriptor: action,
+                            toggleValue: action.toggleTargetValue ?? model.toggledTargetValue
+                        ),
+                        tintOverride: resolvedTint
+                    )
+                } else {
+                    NveToggleWidgetView(
+                        model: model,
+                        intent: NveWidgetActionIntent(
+                            descriptor: action,
+                            toggleValue: action.toggleTargetValue ?? model.toggledTargetValue
+                        ),
+                        tintOverride: resolvedTint
+                    )
+                }
             } else {
                 NveToggleDisplayView(model: model, tintOverride: resolvedTint)
             }
@@ -365,28 +424,36 @@ public struct NveWidgetLeafNodeView: View {
     @ViewBuilder
     private func widgetImage(model: NveWidgetImageModel, style: NveWidgetNodeStyle) -> some View {
         #if canImport(ImageIO) && canImport(CoreGraphics)
-        let targetW = CGFloat(style.size.width ?? Float(model.intrinsicWidth ?? 64))
-        let targetH = CGFloat(style.size.height ?? Float(model.intrinsicHeight ?? 64))
-        let fileURL = resolveLocalFileURL(model.sourceUrl)
-        if let fileURL,
-           let cgImage = NveWidgetImageDownsampler.downsample(
-               fileURL: fileURL,
-               targetSizePt: CGSize(width: targetW, height: targetH),
-               scale: displayScale
-           )
+        if let thumb = model.predecodedThumbnail {
+            let img = Image(decorative: thumb.cgImage, scale: CGFloat(thumb.scale))
+                .resizable()
+                .applyImageTint(model.tint)
+            applyImageFit(img, fit: model.fit)
+                .accessibilityLabel(model.alt)
+        } else if let fileURL = NveWidgetImageDownsampler.resolveLocalFileURL(model.sourceUrl),
+                  let cgImage = NveWidgetImageDownsampler.downsample(
+                      fileURL: fileURL,
+                      targetSizePt: NveWidgetImageDownsampler.resolveTargetSizePt(
+                          size: style.size,
+                          intrinsicWidth: model.intrinsicWidth,
+                          intrinsicHeight: model.intrinsicHeight,
+                          family: family
+                      ),
+                      scale: displayScale
+                  )
         {
             let img = Image(decorative: cgImage, scale: displayScale)
                 .resizable()
-                .applyImageAccentMode(style.imageAccentMode)
+                .applyImageTint(model.tint)
             applyImageFit(img, fit: model.fit)
                 .accessibilityLabel(model.alt)
         } else if !model.sourceUrl.isEmpty,
-                  !model.sourceUrl.contains("://"),
+                  !model.sourceUrl.contains(":"),
                   !model.sourceUrl.hasPrefix("/")
         {
             let img = Image(model.sourceUrl)
                 .resizable()
-                .applyImageAccentMode(style.imageAccentMode)
+                .applyImageTint(model.tint)
             applyImageFit(img, fit: model.fit)
                 .accessibilityLabel(model.alt)
         } else {
@@ -408,16 +475,6 @@ public struct NveWidgetLeafNodeView: View {
         case .fill, .none_:
             image
         }
-    }
-
-    private func resolveLocalFileURL(_ raw: String) -> URL? {
-        if raw.hasPrefix("file://") {
-            return URL(string: raw)
-        }
-        if raw.hasPrefix("/") {
-            return URL(fileURLWithPath: raw)
-        }
-        return nil
     }
 }
 #endif

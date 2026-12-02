@@ -187,13 +187,21 @@ public struct NveWidgetResourceLookup {
 /// Created and destroyed on the same thread by `NveWidgetCBridge.withBatch(...)`.
 public final class NveWidgetBatchScope {
     private let functions: NveWidgetCFunctions
-    private let handle: OpaquePointer
+    private var activeHandle: OpaquePointer?
     private let expectedSchema: Key64
+    private var isRendering: Bool = false
+    private var renderEpoch: UInt64 = 0
 
     internal init(functions: NveWidgetCFunctions, handle: OpaquePointer, expectedSchema: Key64) {
         self.functions = functions
-        self.handle = handle
+        self.activeHandle = handle
         self.expectedSchema = expectedSchema
+    }
+
+    internal func invalidate() {
+        activeHandle = nil
+        isRendering = false
+        renderEpoch &+= 1
     }
 
     /// Renders one timeline entry and invokes `consume` with a validated `SceneReader<NveSceneView>`
@@ -206,6 +214,23 @@ public final class NveWidgetBatchScope {
         stateBytes: [UInt8] = [],
         _ consume: (SceneReader<NveSceneView>, NveWidgetResourceLookup) throws -> R
     ) throws -> R {
+        guard let handle = activeHandle else {
+            throw NveWidgetBridgeError.status(.invalidArg)
+        }
+        guard !isRendering else {
+            throw NveWidgetBridgeError.status(.busy)
+        }
+        guard let stateLen = UInt32(exactly: stateBytes.count) else {
+            throw NveWidgetBridgeError.status(.invalidArg)
+        }
+        isRendering = true
+        renderEpoch &+= 1
+        let activeEpoch = renderEpoch
+        defer {
+            isRendering = false
+            renderEpoch &+= 1
+        }
+
         var rawStatus: Int32 = 0
         let viewPtr: UnsafePointer<NveSceneView>? = stateBytes.withUnsafeBufferPointer { buf in
             let ptr = buf.isEmpty ? nil : buf.baseAddress
@@ -213,7 +238,7 @@ public final class NveWidgetBatchScope {
                 handle,
                 effectiveEpochS,
                 ptr,
-                UInt32(buf.count),
+                stateLen,
                 &rawStatus
             )
         }
@@ -232,8 +257,14 @@ public final class NveWidgetBatchScope {
         }
 
         let fns = functions
-        let batchHandle = handle
-        let resourceLookup = NveWidgetResourceLookup { resourceId, expectedKind, visitor in
+        let resourceLookup = NveWidgetResourceLookup { [weak self] resourceId, expectedKind, visitor in
+            guard let self,
+                  let batchHandle = self.activeHandle,
+                  self.isRendering,
+                  self.renderEpoch == activeEpoch
+            else {
+                return false
+            }
             var rawKind: UInt64 = 0
             var slice = NveBufferSlice(ptr: nil, len: 0)
             let rc = fns.batchResourcePayload(batchHandle, resourceId, &rawKind, &slice)
@@ -295,6 +326,7 @@ public struct NveWidgetCBridge: Sendable {
         family: NveWidgetFamily,
         config: [UInt8] = []
     ) throws(NveWidgetBridgeError) -> NveWidgetTimelineMeta {
+        guard let cfgLen = UInt32(exactly: config.count) else { throw .status(.invalidArg) }
         var outSlice = NveBufferSlice(ptr: nil, len: 0)
         let rc: Int32 = kind.withCString { cKind in
             config.withUnsafeBufferPointer { cfgBuf in
@@ -302,7 +334,7 @@ public struct NveWidgetCBridge: Sendable {
                     cKind,
                     family.rawValue,
                     cfgBuf.isEmpty ? nil : cfgBuf.baseAddress,
-                    UInt32(cfgBuf.count),
+                    cfgLen,
                     &outSlice
                 )
             }
@@ -324,11 +356,12 @@ public struct NveWidgetCBridge: Sendable {
         } catch {
             throw .wireCodec(error)
         }
+        guard let reqLen = UInt32(exactly: writer.bytes.count) else { throw .status(.invalidArg) }
         var outSlice = NveBufferSlice(ptr: nil, len: 0)
         let rc: Int32 = writer.bytes.withUnsafeBufferPointer { reqBuf in
             functions.dispatchAction(
                 reqBuf.isEmpty ? nil : reqBuf.baseAddress,
-                UInt32(reqBuf.count),
+                reqLen,
                 &outSlice
             )
         }
@@ -349,11 +382,12 @@ public struct NveWidgetCBridge: Sendable {
         } catch {
             throw .wireCodec(error)
         }
+        guard let respLen = UInt32(exactly: writer.bytes.count) else { throw .status(.invalidArg) }
         var outSlice = NveBufferSlice(ptr: nil, len: 0)
         let rc: Int32 = writer.bytes.withUnsafeBufferPointer { respBuf in
             functions.completeHttpAction(
                 respBuf.isEmpty ? nil : respBuf.baseAddress,
-                UInt32(respBuf.count),
+                respLen,
                 &outSlice
             )
         }
@@ -394,6 +428,9 @@ public struct NveWidgetCBridge: Sendable {
         config: [UInt8] = [],
         _ body: (NveWidgetBatchScope) throws -> R
     ) throws -> R {
+        guard let cfgLen = UInt32(exactly: config.count) else {
+            throw NveWidgetBridgeError.status(.invalidArg)
+        }
         var rawStatus: Int32 = 0
         let batchPtr: OpaquePointer? = kind.withCString { cKind in
             config.withUnsafeBufferPointer { cfgBuf in
@@ -401,7 +438,7 @@ public struct NveWidgetCBridge: Sendable {
                     cKind,
                     family.rawValue,
                     cfgBuf.isEmpty ? nil : cfgBuf.baseAddress,
-                    UInt32(cfgBuf.count),
+                    cfgLen,
                     &rawStatus
                 )
             }
@@ -410,12 +447,15 @@ public struct NveWidgetCBridge: Sendable {
         guard status == .ok, let batchPtr else {
             throw NveWidgetBridgeError.status(status == .ok ? .error : status)
         }
-        defer { functions.batchEnd(batchPtr) }
         let scope = NveWidgetBatchScope(
             functions: functions,
             handle: batchPtr,
             expectedSchema: expectedSchema
         )
+        defer {
+            scope.invalidate()
+            functions.batchEnd(batchPtr)
+        }
         return try body(scope)
     }
 

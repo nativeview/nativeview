@@ -239,11 +239,13 @@ public final class ActivityKitLiveActivityBridge: NveLiveActivityBridge, @unchec
             relevanceScore: req.relevanceScore
         )
         let sem = DispatchSemaphore(value: 0)
-        Task {
+        Task.detached(priority: .userInitiated) {
             await activity.update(content)
             sem.signal()
         }
-        _ = sem.wait(timeout: .now() + .seconds(10))
+        if sem.wait(timeout: .now() + .seconds(10)) == .timedOut {
+            throw DirectError.status(ModStatus.internalError.rawValue)
+        }
     }
 
     public func end(req: LiveActivityEndRequest, finalStateB64: String) throws {
@@ -266,11 +268,13 @@ public final class ActivityKitLiveActivityBridge: NveLiveActivityBridge, @unchec
             }
         }
         let sem = DispatchSemaphore(value: 0)
-        Task {
+        Task.detached(priority: .userInitiated) {
             await activity.end(content, dismissalPolicy: policy)
             sem.signal()
         }
-        _ = sem.wait(timeout: .now() + .seconds(10))
+        if sem.wait(timeout: .now() + .seconds(10)) == .timedOut {
+            throw DirectError.status(ModStatus.internalError.rawValue)
+        }
 
         lock.lock()
         let task = tokenTasks.removeValue(forKey: req.activityId)

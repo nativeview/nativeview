@@ -1,5 +1,15 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+// Generated Direct-FFI bindings are gitignored: fail fast with the fix on a fresh clone.
+let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+for generated in [
+    "cxx/include/nve/widgets/WidgetsHybridAbi.generated.h",
+    "apple/Sources/NveWidgetsHostApple/WidgetsHybridSpec.generated.swift",
+] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
+    fatalError("\(generated) is missing: run `cargo run --locked -p nve-cli -- codegen abi` from the repository root")
+}
 
 // Two distinct Apple library products so Main Apps (`NveWidgetsHostApple`) and WidgetKit `.appex`
 // extensions (`NveWidgetsProviderApple`) never collide at link time and extensions never pull in
@@ -50,7 +60,6 @@ let package = Package(
                 "CNveWidgetsScene",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
-                .product(name: "NveHostAbi", package: "host-swift"),
                 .product(name: "NveSvgApple", package: "svg"),
                 .product(name: "NveGaugeApple", package: "gauge"),
                 .product(name: "NveProgressApple", package: "progress"),

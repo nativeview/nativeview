@@ -5,6 +5,9 @@ import NveHost
 import NveProgressApple
 import NveSvgApple
 import NveToggleApple
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 /// Synchronous, non-escaping context passed to a module leaf adapter during eager lowering.
 public struct NveWidgetAdapterContext {
@@ -118,11 +121,13 @@ public struct NveWidgetSceneLowerer: Sendable {
     }
 
     /// Eagerly lowers `reader` into a self-contained `Sendable` `NveWidgetScene` before the next
-    /// `batchRender` / `batchEnd`.
+    /// `batchRender` / `batchEnd`. Local file images are downsampled once during lowering with
+    /// family-bounded dimensions so `View.body` performs zero synchronous disk I/O.
     public func lower<View: SceneViewABI>(
         reader: SceneReader<View>,
         family: NveWidgetFamily,
-        resources: NveWidgetResourceLookup = .empty
+        resources: NveWidgetResourceLookup = .empty,
+        displayScale: Double = 3.0
     ) -> NveWidgetScene {
         let rootIdx = Int(NodeId.root.index)
         guard reader.isLive(rootIdx) else {
@@ -131,13 +136,17 @@ public struct NveWidgetSceneLowerer: Sendable {
 
         let tables = ResolvedTables(reader: reader, adapterKeys: orderedAdapterKeys)
         var hoistedLinkURL: URL?
+        var thumbnailCache: [String: NveWidgetDecodedThumbnail] = [:]
         let rawRoot = lowerNode(
             reader: reader,
             node: rootIdx,
             family: family,
+            parentIsRow: false,
             tables: tables,
             resources: resources,
-            hoistedLinkURL: &hoistedLinkURL
+            displayScale: displayScale,
+            hoistedLinkURL: &hoistedLinkURL,
+            thumbnailCache: &thumbnailCache
         ) ?? .empty
 
         let (rootBackground, unwrappedRoot) = hoistRootCardBackground(rawRoot)
@@ -158,15 +167,18 @@ public struct NveWidgetSceneLowerer: Sendable {
         reader: SceneReader<View>,
         node: Int,
         family: NveWidgetFamily,
+        parentIsRow: Bool,
         tables: ResolvedTables,
         resources: NveWidgetResourceLookup,
-        hoistedLinkURL: inout URL?
+        displayScale: Double,
+        hoistedLinkURL: inout URL?,
+        thumbnailCache: inout [String: NveWidgetDecodedThumbnail]
     ) -> NveWidgetNode? {
         guard reader.isLive(node), !isDisplayNone(reader: reader, node: node, layoutTable: tables.layout) else {
             return nil
         }
 
-        let style = readNodeStyle(reader: reader, node: node, tables: tables)
+        var style = readNodeStyle(reader: reader, node: node, tables: tables)
         let action = readAction(reader: reader, node: node, tables: tables, resources: resources)
         let linkUrl = readLinkUrl(reader: reader, node: node, linkTable: tables.link)
         if family.hoistsLinkToWidgetURL, hoistedLinkURL == nil, let linkUrl {
@@ -175,6 +187,11 @@ public struct NveWidgetSceneLowerer: Sendable {
         let disabled = readDisabled(reader: reader, node: node, interactionTable: tables.interaction)
         let fgColor = resolveForegroundColor(reader: reader, node: node, tables: tables)
         let textStyle = readTextStyle(reader: reader, node: node, tables: tables, fgColor: fgColor)
+
+        if !family.hoistsLinkToWidgetURL {
+            style.linkURL = linkUrl
+        }
+        style.disabled = disabled
 
         // 1. Module leaf adapters (`nve.toggle` prunes 100% of fallback descendants unconditionally).
         for key in orderedAdapterKeys {
@@ -192,10 +209,17 @@ public struct NveWidgetSceneLowerer: Sendable {
                 resources: resources
             )
             if let leaf = adapter(ctx) {
-                let leafNode = NveWidgetNode.leaf(leaf, style: style)
-                return wrapLinkIfAllowed(leafNode, url: linkUrl, family: family)
+                if case .toggle = leaf {
+                    // Toggle leaf owns its interactive intent directly.
+                    style.action = nil
+                } else {
+                    style.action = action
+                }
+                return .leaf(leaf, style: style)
             }
         }
+
+        style.action = action
 
         // 2. Core `nve.text` leaf.
         if let textTable = tables.text,
@@ -203,38 +227,34 @@ public struct NveWidgetSceneLowerer: Sendable {
            let span = textTable.str(row, NveTables.Text.text),
            let content = reader.text(span)
         {
-            let leafNode = NveWidgetNode.text(content, textStyle: textStyle, style: style)
-            return wrapActionAndLink(
-                leafNode,
-                action: action,
-                disabled: disabled,
-                url: linkUrl,
-                family: family
-            )
+            return .text(content, textStyle: textStyle, style: style)
         }
 
-        // 3. Core `nve.image` leaf (pre-downsampled URL/file path only).
+        // 3. Core `nve.image` leaf (family-bounded thumbnail pre-decoded during lowering).
         if let imageNode = readImageNode(
             reader: reader,
             node: node,
+            family: family,
             tables: tables,
             resources: resources,
-            style: style
+            style: style,
+            displayScale: displayScale,
+            thumbnailCache: &thumbnailCache
         ) {
-            return wrapActionAndLink(
-                imageNode,
-                action: action,
-                disabled: disabled,
-                url: linkUrl,
-                family: family
-            )
+            return imageNode
         }
 
-        // 4. Collect lowered flow vs `Position::Absolute` children.
+        // 4. Collect lowered flow vs `Position::Absolute` children (splicing `Display::Contents`).
         let childRawIds = reader.children(of: node)
         if (childRawIds?.count ?? 0) == 0 {
             if isSeparatorNode(reader: reader, node: node, a11yTable: tables.accessibility) {
-                let vertical = isVerticalSeparator(reader: reader, node: node, a11yTable: tables.accessibility)
+                let vertical = isVerticalSeparator(
+                    reader: reader,
+                    node: node,
+                    a11yTable: tables.accessibility,
+                    style: style,
+                    parentIsRow: parentIsRow
+                )
                 let thickness = vertical ? (style.size.width ?? 1) : (style.size.height ?? 1)
                 return .separator(
                     color: style.background ?? style.borderColor,
@@ -244,166 +264,192 @@ public struct NveWidgetSceneLowerer: Sendable {
                 )
             }
             if isSpacerNode(style: style, action: action, linkUrl: linkUrl) {
-                return .spacer(minLength: style.size.minWidth ?? style.size.minHeight)
+                return .spacer(minLength: style.size.flexBasis ?? style.size.minWidth ?? style.size.minHeight)
             }
-            if style.isTransparentWrapper && action == nil && linkUrl == nil {
+            if style.isTransparentWrapper {
                 return nil
             }
-            let box = NveWidgetNode.vStack(alignment: .center, spacing: 0, children: [], style: style)
-            return wrapActionAndLink(box, action: action, disabled: disabled, url: linkUrl, family: family)
+            return .vStack(alignment: .center, spacing: 0, children: [], overlays: [], style: style)
         }
 
+        let containerLayout = readLayoutContainerProps(reader: reader, node: node, layoutTable: tables.layout)
         var flowChildren: [NveWidgetNode] = []
         var absoluteOverlays: [NveWidgetOverlayItem] = []
         var firstChildIsAbsolute = false
-        var allAfterFirstAreAbsolute = true
         var liveIndex = 0
 
         if let childRawIds {
-            for rawId in childRawIds {
-                guard let childIdx = reader.index(of: NodeId(raw: rawId)) else { continue }
-                let isAbs = isAbsolutePositioned(reader: reader, node: childIdx, layoutTable: tables.layout)
-                guard let loweredChild = lowerNode(
-                    reader: reader,
-                    node: childIdx,
-                    family: family,
-                    tables: tables,
-                    resources: resources,
-                    hoistedLinkURL: &hoistedLinkURL
-                ) else { continue }
-
-                if liveIndex == 0 {
-                    firstChildIsAbsolute = isAbs
-                } else if !isAbs {
-                    allAfterFirstAreAbsolute = false
-                }
-                liveIndex += 1
-
-                if isAbs {
-                    let align = inferAbsoluteAlignment(reader: reader, node: childIdx, layoutTable: tables.layout)
-                    absoluteOverlays.append(NveWidgetOverlayItem(alignment: align, node: loweredChild))
-                } else {
-                    flowChildren.append(loweredChild)
-                }
-            }
+            collectChildren(
+                rawIds: childRawIds,
+                reader: reader,
+                family: family,
+                parentIsRow: containerLayout.isRow,
+                tables: tables,
+                resources: resources,
+                displayScale: displayScale,
+                hoistedLinkURL: &hoistedLinkURL,
+                thumbnailCache: &thumbnailCache,
+                flowChildren: &flowChildren,
+                absoluteOverlays: &absoluteOverlays,
+                firstChildIsAbsolute: &firstChildIsAbsolute,
+                liveIndex: &liveIndex
+            )
         }
 
-        let containerNode = buildContainer(
+        return buildContainer(
             reader: reader,
             node: node,
             layoutTable: tables.layout,
+            layout: containerLayout,
             flowChildren: flowChildren,
             absoluteOverlays: absoluteOverlays,
             firstChildIsAbsolute: firstChildIsAbsolute,
-            allAfterFirstAreAbsolute: allAfterFirstAreAbsolute,
-            style: style,
-            hasActionOrLink: action != nil || (!family.hoistsLinkToWidgetURL && linkUrl != nil)
+            style: style
         )
-        return wrapActionAndLink(
-            containerNode,
-            action: action,
-            disabled: disabled,
-            url: linkUrl,
-            family: family
-        )
+    }
+
+    private func collectChildren<View: SceneViewABI>(
+        rawIds: UnsafeBufferPointer<UInt32>,
+        reader: SceneReader<View>,
+        family: NveWidgetFamily,
+        parentIsRow: Bool,
+        tables: ResolvedTables,
+        resources: NveWidgetResourceLookup,
+        displayScale: Double,
+        hoistedLinkURL: inout URL?,
+        thumbnailCache: inout [String: NveWidgetDecodedThumbnail],
+        flowChildren: inout [NveWidgetNode],
+        absoluteOverlays: inout [NveWidgetOverlayItem],
+        firstChildIsAbsolute: inout Bool,
+        liveIndex: inout Int
+    ) {
+        for rawId in rawIds {
+            guard let childIdx = reader.index(of: NodeId(raw: rawId)),
+                  reader.isLive(childIdx),
+                  !isDisplayNone(reader: reader, node: childIdx, layoutTable: tables.layout)
+            else { continue }
+
+            // Splice `Display::Contents` fragments directly into the parent stack (matches Rust publisher).
+            if isDisplayContents(reader: reader, node: childIdx, layoutTable: tables.layout) {
+                if family.hoistsLinkToWidgetURL, hoistedLinkURL == nil,
+                   let linkUrl = readLinkUrl(reader: reader, node: childIdx, linkTable: tables.link)
+                {
+                    hoistedLinkURL = linkUrl
+                }
+                if let grandChildren = reader.children(of: childIdx) {
+                    collectChildren(
+                        rawIds: grandChildren,
+                        reader: reader,
+                        family: family,
+                        parentIsRow: parentIsRow,
+                        tables: tables,
+                        resources: resources,
+                        displayScale: displayScale,
+                        hoistedLinkURL: &hoistedLinkURL,
+                        thumbnailCache: &thumbnailCache,
+                        flowChildren: &flowChildren,
+                        absoluteOverlays: &absoluteOverlays,
+                        firstChildIsAbsolute: &firstChildIsAbsolute,
+                        liveIndex: &liveIndex
+                    )
+                }
+                continue
+            }
+
+            let isAbs = isAbsolutePositioned(reader: reader, node: childIdx, layoutTable: tables.layout)
+            guard let loweredChild = lowerNode(
+                reader: reader,
+                node: childIdx,
+                family: family,
+                parentIsRow: parentIsRow,
+                tables: tables,
+                resources: resources,
+                displayScale: displayScale,
+                hoistedLinkURL: &hoistedLinkURL,
+                thumbnailCache: &thumbnailCache
+            ) else { continue }
+
+            if liveIndex == 0 {
+                firstChildIsAbsolute = isAbs
+            }
+            liveIndex += 1
+
+            if isAbs {
+                let align = inferAbsoluteAlignment(reader: reader, node: childIdx, layoutTable: tables.layout)
+                let insets = readAbsoluteInsets(reader: reader, node: childIdx, layoutTable: tables.layout)
+                absoluteOverlays.append(NveWidgetOverlayItem(
+                    alignment: align,
+                    insets: insets,
+                    node: loweredChild
+                ))
+            } else {
+                flowChildren.append(loweredChild)
+            }
+        }
     }
 
     private func buildContainer<View: SceneViewABI>(
         reader: SceneReader<View>,
         node: Int,
         layoutTable: TableReader?,
+        layout: LayoutContainerProps,
         flowChildren: [NveWidgetNode],
         absoluteOverlays: [NveWidgetOverlayItem],
         firstChildIsAbsolute: Bool,
-        allAfterFirstAreAbsolute: Bool,
-        style: NveWidgetNodeStyle,
-        hasActionOrLink: Bool
+        style: NveWidgetNodeStyle
     ) -> NveWidgetNode {
         let totalChildren = flowChildren.count + absoluteOverlays.count
 
         // Elide redundant single-child layout wrappers (no overlays, no visual/layout/action/link props).
-        if totalChildren == 1 && absoluteOverlays.isEmpty && style.isTransparentWrapper && !hasActionOrLink {
+        if totalChildren == 1 && absoluteOverlays.isEmpty && style.isTransparentWrapper {
             return flowChildren[0]
         }
 
-        // Pure ZStack: `>= 2` children where all children after index 0 are `Position::Absolute`
-        // (or all children are `Position::Absolute`).
-        if !absoluteOverlays.isEmpty && (allAfterFirstAreAbsolute || (firstChildIsAbsolute && flowChildren.isEmpty)) {
-            let zChildren: [NveWidgetNode] = flowChildren + absoluteOverlays.map(\.node)
+        // Pure ZStack ONLY when all children are `Position::Absolute` (zero flow children).
+        // Containers with `>= 1` flow child + `Position::Absolute` corner badges use `.overlay`
+        // so per-badge alignment (`topTrailing`, etc.) and `inset*` offsets are preserved.
+        if firstChildIsAbsolute && flowChildren.isEmpty && !absoluteOverlays.isEmpty {
+            let zChildren: [NveWidgetNode] = absoluteOverlays.map(\.node)
             let zAlign = inferZStackAlignment(reader: reader, node: node, layoutTable: layoutTable)
-            return .zStack(alignment: zAlign, children: zChildren, style: style)
+            return .zStack(alignment: zAlign, children: zChildren, overlays: [], style: style)
         }
 
-        let layout = readLayoutContainerProps(reader: reader, node: node, layoutTable: layoutTable)
         let spacedFlow = applyJustifyContent(
             children: layout.reverse ? Array(flowChildren.reversed()) : flowChildren,
             justify: layout.justifyContent
         )
 
-        let primaryStyle = absoluteOverlays.isEmpty ? style : .empty
-        let baseStack: NveWidgetNode
         if layout.isRow {
-            baseStack = .hStack(
+            return .hStack(
                 alignment: layout.verticalAlignment,
                 spacing: layout.columnGap,
                 children: spacedFlow,
-                style: primaryStyle
-            )
-        } else {
-            baseStack = .vStack(
-                alignment: layout.horizontalAlignment,
-                spacing: layout.rowGap,
-                children: spacedFlow,
-                style: primaryStyle
+                overlays: absoluteOverlays,
+                style: style
             )
         }
-
-        // Mixed flow + `Position::Absolute` corner badges -> `.overlay(alignment:)` on primary stack.
-        if !absoluteOverlays.isEmpty {
-            return .overlay(base: baseStack, overlays: absoluteOverlays, style: style)
-        }
-        return baseStack
-    }
-
-    private func wrapActionAndLink(
-        _ node: NveWidgetNode,
-        action: NveWidgetActionDescriptor?,
-        disabled: Bool,
-        url: URL?,
-        family: NveWidgetFamily
-    ) -> NveWidgetNode {
-        var result = node
-        if let action {
-            result = .button(action: action, disabled: disabled, child: result, style: .empty)
-        }
-        return wrapLinkIfAllowed(result, url: url, family: family)
-    }
-
-    private func wrapLinkIfAllowed(
-        _ node: NveWidgetNode,
-        url: URL?,
-        family: NveWidgetFamily
-    ) -> NveWidgetNode {
-        guard !family.hoistsLinkToWidgetURL, let url else { return node }
-        return .link(url: url, child: node, style: .empty)
+        return .vStack(
+            alignment: layout.horizontalAlignment,
+            spacing: layout.rowGap,
+            children: spacedFlow,
+            overlays: absoluteOverlays,
+            style: style
+        )
     }
 
     // MARK: - Root Card Hoisting & AccessoryInline Extraction
 
     private func hoistRootCardBackground(_ root: NveWidgetNode) -> (NveWidgetRootBackground?, NveWidgetNode) {
         switch root {
-        case let .vStack(alignment, spacing, children, style) where shouldHoistRootStyle(style):
+        case let .vStack(alignment, spacing, children, overlays, style) where shouldHoistRootStyle(style):
             let (bg, stripped) = extractRootBackground(from: style)
-            return (bg, .vStack(alignment: alignment, spacing: spacing, children: children, style: stripped))
-        case let .hStack(alignment, spacing, children, style) where shouldHoistRootStyle(style):
+            return (bg, .vStack(alignment: alignment, spacing: spacing, children: children, overlays: overlays, style: stripped))
+        case let .hStack(alignment, spacing, children, overlays, style) where shouldHoistRootStyle(style):
             let (bg, stripped) = extractRootBackground(from: style)
-            return (bg, .hStack(alignment: alignment, spacing: spacing, children: children, style: stripped))
-        case let .zStack(alignment, children, style) where shouldHoistRootStyle(style):
+            return (bg, .hStack(alignment: alignment, spacing: spacing, children: children, overlays: overlays, style: stripped))
+        case let .zStack(alignment, children, overlays, style) where shouldHoistRootStyle(style):
             let (bg, stripped) = extractRootBackground(from: style)
-            return (bg, .zStack(alignment: alignment, children: children, style: stripped))
-        case let .overlay(base, overlays, style) where shouldHoistRootStyle(style):
-            let (bg, stripped) = extractRootBackground(from: style)
-            return (bg, .overlay(base: base, overlays: overlays, style: stripped))
+            return (bg, .zStack(alignment: alignment, children: children, overlays: overlays, style: stripped))
         default:
             return (nil, root)
         }
@@ -469,13 +515,11 @@ public struct NveWidgetSceneLowerer: Sendable {
                 case .progress:
                     break
                 }
-            case .vStack(_, _, let children, _), .hStack(_, _, let children, _), .zStack(_, let children, _):
+            case let .vStack(_, _, children, overlays, _),
+                 let .hStack(_, _, children, overlays, _),
+                 let .zStack(_, children, overlays, _):
                 for child in children { walk(child) }
-            case .overlay(let base, let overlays, _):
-                walk(base)
                 for ov in overlays { walk(ov.node) }
-            case .link(_, let child, _), .button(_, _, let child, _):
-                walk(child)
             }
         }
         walk(root)

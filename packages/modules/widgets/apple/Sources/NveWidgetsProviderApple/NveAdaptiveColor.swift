@@ -45,13 +45,7 @@ extension NveAdaptiveColor: ShapeStyle {
 
     /// Converts an `Rgba` byte quartet into a concrete SwiftUI `Color` in sRGB.
     public static func srgbColor(_ rgba: Rgba) -> Color {
-        Color(
-            .sRGB,
-            red: Double(rgba.r) / 255.0,
-            green: Double(rgba.g) / 255.0,
-            blue: Double(rgba.b) / 255.0,
-            opacity: Double(rgba.a) / 255.0
-        )
+        Color(resolvedSrgb(rgba))
     }
 }
 #endif
@@ -71,11 +65,14 @@ public enum NveWidgetColor: Hashable, Sendable {
     /// When `allowStockLightFallback` is `true` and neither `system` nor `dark` was specified,
     /// stock Light-theme RGBA tokens are mapped onto their semantic `NveSystemColor` role
     /// (matching Rust `nve_widgets::match_stock_light_theme_rgba`).
+    /// When `isForeground` is `true`, pure white (`0xFFFF_FFFF`) is never remapped to
+    /// `.surfaceBase`, preserving light-on-accent text in Dark Mode.
     public static func resolve(
         system: NveSystemColor?,
         light: Rgba?,
         dark: Rgba?,
-        allowStockLightFallback: Bool = false
+        allowStockLightFallback: Bool = false,
+        isForeground: Bool = false
     ) -> NveWidgetColor? {
         if let system, system != .none_ {
             return .system(system)
@@ -86,7 +83,7 @@ public enum NveWidgetColor: Hashable, Sendable {
         if let light {
             if allowStockLightFallback {
                 let fallback = matchStockLightThemeRgba(light)
-                if fallback != .none_ {
+                if fallback != .none_, !(isForeground && fallback == .surfaceBase) {
                     return .system(fallback)
                 }
             }
@@ -95,7 +92,7 @@ public enum NveWidgetColor: Hashable, Sendable {
         return nil
     }
 
-    /// Constant-time lookup mirroring Rust `nve_widgets::match_stock_light_theme_rgba`.
+    /// Constant-time lookup mirroring Rust `nve_widgets::match_stock_light_theme_rgba` 1-to-1.
     public static func matchStockLightThemeRgba(_ rgba: Rgba) -> NveSystemColor {
         let rrggbbaa =
             (UInt32(rgba.r) << 24)
@@ -104,14 +101,15 @@ public enum NveWidgetColor: Hashable, Sendable {
             | UInt32(rgba.a)
         switch rrggbbaa {
         case 0xFFFF_FFFF: return .surfaceBase
-        case 0xF8FA_FCFF, 0xF9FA_FBFF, 0xF5F7_FAFF, 0xF4F4_F5FF: return .surfaceSubtle
-        case 0xF1F5_F9FF, 0xF3F4_F6FF: return .surfaceCanvas
+        case 0xF8FA_FCFF, 0xF9FA_FBFF, 0xF5F7_FAFF: return .surfaceCanvas
+        case 0xF1F5_F9FF, 0xF3F4_F6FF, 0xF4F4_F5FF: return .surfaceSubtle
         case 0x0F17_2AFF, 0x1118_27FF, 0x1818_1BFF, 0x0000_00FF: return .labelPrimary
         case 0x4755_69FF, 0x4B55_63FF, 0x5252_5BFF: return .labelSecondary
         case 0x6474_8BFF, 0x6B72_80FF, 0x7171_7AFF: return .labelTertiary
         case 0xE2E8_F0FF, 0xE5E7_EBFF, 0xE4E4_E7FF: return .borderSubtle
-        case 0xCBD5_E1FF, 0xD1D5_DBFF, 0xD4D4_D8FF: return .borderStrong
+        case 0x94A3_B8FF, 0xCBD5_E1FF, 0xD1D5_DBFF, 0xD4D4_D8FF: return .borderStrong
         case 0x2563_EBFF, 0x007A_FFFF, 0x3B82_F6FF: return .accent
+        case 0xDBEA_FEFF: return .accentSubtle
         case 0x16A3_4AFF, 0x22C5_5EFF: return .success
         case 0xD977_06FF, 0xF59E_0BFF: return .warning
         case 0xDC26_26FF, 0xEF44_44FF: return .danger
