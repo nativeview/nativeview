@@ -21,15 +21,12 @@ use crate::gpu::external_texture_vulkan::{
 };
 use crate::gpu::{GpuSurfaceError, SwapchainExtent};
 
-pub(super) type GpuDropToken = Box<dyn std::any::Any + Send>;
-
 pub(super) struct FrameSyncObjects {
     pub(super) image_available: ash_vk::Semaphore,
     pub(super) render_finished: ash_vk::Semaphore,
     pub(super) in_flight: ash_vk::Fence,
     pub(super) in_flight_pending: bool,
     pub(super) ticket: u64,
-    pub(super) retired: Vec<GpuDropToken>,
 }
 
 pub(super) struct SkiaVulkanContextParams<'a> {
@@ -544,7 +541,6 @@ pub(super) fn destroy_sync_objects(device: &ash::Device, sync_frames: &mut [Fram
     // SAFETY: All semaphores and fences in `sync_frames` belong to `device` and are no longer in use.
     unsafe {
         for sync in sync_frames {
-            sync.retired.clear();
             device.destroy_semaphore(sync.image_available, None);
             device.destroy_semaphore(sync.render_finished, None);
             device.destroy_fence(sync.in_flight, None);
@@ -599,7 +595,6 @@ pub(super) fn create_sync_objects(
             in_flight,
             in_flight_pending: false,
             ticket: 0,
-            retired: Vec::new(),
         });
     }
     Ok(out)

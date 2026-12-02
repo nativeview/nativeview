@@ -2,6 +2,7 @@
 //! classification helpers (`--features skia-d3d` on Windows).
 
 use std::ffi::c_void;
+use std::sync::Arc;
 
 use raw_window_handle::RawWindowHandle;
 use skia_safe::{
@@ -12,9 +13,9 @@ use skia_safe::{
     ColorType, Surface,
 };
 use windows::{
-    core::{Interface, HRESULT},
+    core::{Interface, HRESULT, PCWSTR},
     Win32::{
-        Foundation::{DXGI_STATUS_OCCLUDED, HWND},
+        Foundation::{CloseHandle, DXGI_STATUS_OCCLUDED, HANDLE, HWND},
         Graphics::{
             Direct3D::D3D_FEATURE_LEVEL_11_0,
             Direct3D12::{
@@ -33,19 +34,93 @@ use windows::{
                 DXGI_USAGE_RENDER_TARGET_OUTPUT,
             },
         },
+        System::Threading::{CreateEventW, SetEvent, WaitForSingleObject, INFINITE},
     },
 };
 
 use super::{classify_d3d12_hresult_code, D3D12SwapchainConfig};
+use crate::gpu::async_retirement::{
+    AsyncRetirementWorker, FenceWaitDriver, FenceWaitOutcome, GpuDropToken,
+};
 use crate::gpu::{GpuBackendKind, GpuSurfaceError, SwapchainExtent};
 
-pub(super) type GpuDropToken = Box<dyn std::any::Any + Send>;
+/// RAII Win32 auto-reset event handle shared by the D3D12 retirement worker and its shutdown waker.
+struct Win32Event(HANDLE);
 
-/// Monotonic `ID3D12Fence` ticket tracker + deferred retirement queue for external textures.
+// SAFETY: Win32 `HANDLE` events are kernel objects safe to signal (`SetEvent`) and wait on
+// (`WaitForSingleObject`) across threads; `CloseHandle` runs only when the last `Arc` drops.
+unsafe impl Send for Win32Event {}
+unsafe impl Sync for Win32Event {}
+
+impl Win32Event {
+    fn new() -> windows::core::Result<Self> {
+        // SAFETY: creating an unnamed auto-reset event with no security descriptor is valid.
+        let handle = unsafe { CreateEventW(None, false, false, PCWSTR::null()) }?;
+        Ok(Self(handle))
+    }
+
+    fn signal(&self) {
+        // SAFETY: `self.0` is a live Win32 event handle owned by this `Arc`.
+        unsafe {
+            let _ = SetEvent(self.0);
+        }
+    }
+}
+
+impl Drop for Win32Event {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            // SAFETY: last `Arc<Win32Event>` reference dropped after worker join.
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+            self.0 = HANDLE::default();
+        }
+    }
+}
+
+struct D3D12FenceDriver {
+    fence: ID3D12Fence,
+    event: Arc<Win32Event>,
+}
+
+impl FenceWaitDriver for D3D12FenceDriver {
+    type Fence = ();
+
+    fn wait_fence(&mut self, ticket: u64, _fence: &()) -> FenceWaitOutcome {
+        // SAFETY: `self.fence` is a live COM `ID3D12Fence` retained by this driver.
+        let done = unsafe { self.fence.GetCompletedValue() };
+        if done == u64::MAX {
+            return FenceWaitOutcome::DeviceLost;
+        }
+        if done >= ticket {
+            return FenceWaitOutcome::Completed(done);
+        }
+        // SAFETY: `self.fence` and `self.event.0` are live; `SetEvent` wakes shutdown cleanly.
+        if unsafe { self.fence.SetEventOnCompletion(ticket, self.event.0) }.is_err() {
+            return FenceWaitOutcome::DeviceLost;
+        }
+        // SAFETY: `self.event.0` is a valid live Win32 event handle.
+        unsafe {
+            let _ = WaitForSingleObject(self.event.0, INFINITE);
+        }
+        // SAFETY: re-read completed value to distinguish GPU completion from shutdown wake.
+        let after = unsafe { self.fence.GetCompletedValue() };
+        if after == u64::MAX {
+            FenceWaitOutcome::DeviceLost
+        } else if after >= ticket {
+            FenceWaitOutcome::Completed(after)
+        } else {
+            FenceWaitOutcome::Pending
+        }
+    }
+}
+
+/// Monotonic `ID3D12Fence` ticket tracker + push-based async retirement worker for external textures.
 pub(super) struct D3D12FenceTracker {
-    // Drop order: retired payloads drop strictly BEFORE `fence`.
-    retired: Vec<(u64, GpuDropToken)>,
+    // Drop order: `staged` & `worker` (joins thread, drops retired payloads) strictly BEFORE `fence`.
     staged: Vec<GpuDropToken>,
+    worker: Option<AsyncRetirementWorker<()>>,
     fence: ID3D12Fence,
     next_ticket: u64,
     completed_ticket: u64,
@@ -59,12 +134,28 @@ impl D3D12FenceTracker {
                 GpuSurfaceError::SurfaceCreationFailed(format!("ID3D12Device::CreateFence failed: {e}"))
             })?;
         Ok(Self {
-            retired: Vec::new(),
             staged: Vec::new(),
+            worker: None,
             fence,
             next_ticket: 1,
             completed_ticket: 0,
         })
+    }
+
+    fn ensure_worker(&mut self) -> Option<&AsyncRetirementWorker<()>> {
+        if self.worker.is_none() {
+            let event = Arc::new(Win32Event::new().ok()?);
+            let wake_evt = Arc::clone(&event);
+            self.worker = AsyncRetirementWorker::spawn(
+                "nve-d3d12-retire",
+                D3D12FenceDriver {
+                    fence: self.fence.clone(),
+                    event,
+                },
+                Some(Box::new(move || wake_evt.signal())),
+            );
+        }
+        self.worker.as_ref()
     }
 
     #[inline]
@@ -74,31 +165,52 @@ impl D3D12FenceTracker {
 
     #[inline]
     pub(super) fn completed_ticket(&self) -> u64 {
-        self.completed_ticket
+        let async_done = self.worker.as_ref().map_or(0, AsyncRetirementWorker::completed_ticket);
+        self.completed_ticket.max(async_done)
     }
 
     pub(super) fn stage_retired(&mut self, token: GpuDropToken) {
         self.staged.push(token);
     }
 
-    pub(super) fn poll(&mut self) -> u64 {
+    /// Reads `ID3D12Fence::GetCompletedValue()`; returns `Err(DXGI_ERROR_DEVICE_REMOVED)` when
+    /// `u64::MAX` or worker device loss is observed so callers propagate context loss immediately.
+    pub(super) fn poll(&mut self) -> Result<u64, HRESULT> {
+        if self.worker.as_ref().is_some_and(AsyncRetirementWorker::is_device_lost) {
+            return Err(DXGI_ERROR_DEVICE_REMOVED);
+        }
         // SAFETY: `self.fence` is a live COM `ID3D12Fence`.
         let val = unsafe { self.fence.GetCompletedValue() };
-        if val != u64::MAX {
-            self.completed_ticket = self.completed_ticket.max(val);
-            let done = self.completed_ticket;
-            self.retired.retain(|(ticket, _)| *ticket > done);
+        if val == u64::MAX {
+            return Err(DXGI_ERROR_DEVICE_REMOVED);
         }
-        self.completed_ticket
+        self.completed_ticket = self.completed_ticket.max(val);
+        if let Some(w) = self.worker.as_ref() {
+            w.advance_completed_ticket(val);
+        }
+        Ok(self.completed_ticket())
     }
 
     pub(super) fn signal_frame(&mut self, queue: &ID3D12CommandQueue) -> windows::core::Result<()> {
         let ticket = self.next_ticket;
-        self.next_ticket = ticket.saturating_add(1);
         // SAFETY: `queue` and `self.fence` belong to the same live `ID3D12Device`.
+        // Increment `next_ticket` strictly AFTER `queue.Signal` succeeds so failures never desync.
         unsafe { queue.Signal(&self.fence, ticket) }?;
-        for tok in self.staged.drain(..) {
-            self.retired.push((ticket, tok));
+        self.next_ticket = ticket.saturating_add(1);
+        let batch = std::mem::take(&mut self.staged);
+        if !batch.is_empty() {
+            if let Some(worker) = self.ensure_worker() {
+                worker.enqueue(ticket, (), batch);
+            } else if let Ok(ev) = Win32Event::new() {
+                // SAFETY: `self.fence` and `ev.0` are live; synchronous fallback if thread spawn fails.
+                if unsafe { self.fence.SetEventOnCompletion(ticket, ev.0) }.is_ok() {
+                    // SAFETY: `ev.0` is a valid live Win32 event handle.
+                    unsafe {
+                        let _ = WaitForSingleObject(ev.0, INFINITE);
+                    }
+                }
+                drop(batch);
+            }
         }
         let _ = self.poll();
         Ok(())
@@ -108,12 +220,37 @@ impl D3D12FenceTracker {
         self.completed_ticket = self.next_ticket;
         self.next_ticket = self.next_ticket.saturating_add(1);
         self.staged.clear();
-        self.retired.clear();
+        if let Some(w) = self.worker.as_ref() {
+            w.advance_completed_ticket(self.completed_ticket);
+            w.wait_drained();
+        }
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(super) fn clear_after_idle(&mut self) {
         self.staged.clear();
-        self.retired.clear();
+        if let Some(w) = self.worker.as_ref() {
+            w.wait_drained();
+        }
+    }
+
+    pub(super) fn mark_device_lost_and_clear(&mut self) {
+        self.staged.clear();
+        if let Some(w) = self.worker.as_ref() {
+            w.mark_device_lost();
+        }
+    }
+
+    pub(super) fn shutdown(&mut self) {
+        self.staged.clear();
+        if let Some(mut w) = self.worker.take() {
+            w.shutdown();
+        }
+    }
+}
+
+impl Drop for D3D12FenceTracker {
+    fn drop(&mut self) {
+        self.shutdown();
     }
 }
 

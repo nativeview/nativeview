@@ -7,6 +7,12 @@
 
 use nve_engine::LayoutRect;
 use nve_layout::image_place::compute_image_placement_scaled;
+#[cfg(any(
+    all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
+    all(feature = "skia-d3d", target_os = "windows"),
+    feature = "skia-vulkan"
+))]
+use nve_resources::external_frame::FrameTransfer;
 use nve_resources::external_frame::{
     with_decoded_cpu_frame, CpuPixelLayout, ExternalFrame, ExternalFrameLease,
     ExternalFrameRegistry, ExternalTextureId,
@@ -14,15 +20,19 @@ use nve_resources::external_frame::{
 use nve_store::{NodeId, Rgba};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::{self, DirectContext};
+#[cfg(any(
+    all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
+    all(feature = "skia-d3d", target_os = "windows"),
+    feature = "skia-vulkan"
+))]
+use skia_safe::ColorSpace;
 use skia_safe::{
     canvas::SrcRectConstraint, images, AlphaType, Canvas, ColorType, Data, FilterMode, Image,
     ImageInfo, MipmapMode, Paint, Rect, SamplingOptions,
 };
 
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-use super::external_texture_d3d12::{
-    import_d3d12_frame, D3d12DeviceHandle, D3d12ExternalTextureCache, D3d12TextureHandles,
-};
+use super::external_texture_d3d12::{import_d3d12_frame, D3d12DeviceHandle, D3d12TextureHandles};
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 use super::external_texture_metal::{
     import_metal_frame, MetalDeviceHandle, MetalTextureCacheOwner, MetalTextureHandles,
@@ -62,24 +72,36 @@ impl GpuTextureHandles {
 struct FrameStamp {
     frame_seq: u64,
     raw_handle: u64,
+    aux_handle: u64,
     width: u32,
     height: u32,
     context_tag: u32,
     pixel_format: u8,
     color_space: u8,
     color_range: u8,
+    transfer: u8,
     backing_kind: u8,
+    dst_untagged: u8,
 }
 
-const _: () = assert!(std::mem::size_of::<FrameStamp>() == 32);
+const _: () = assert!(std::mem::size_of::<FrameStamp>() == 48);
 
 impl FrameStamp {
     #[inline]
-    fn from_frame(f: &ExternalFrame, context_tag: u32) -> Self {
+    fn from_frame(f: &ExternalFrame, context_tag: u32, dst_untagged: bool) -> Self {
         Self {
-            frame_seq: f.frame_seq, raw_handle: f.raw_handle, width: f.width, height: f.height,
-            context_tag, pixel_format: f.pixel_format, color_space: f.color_space,
-            color_range: f.color_range, backing_kind: f.backing_kind,
+            frame_seq: f.frame_seq,
+            raw_handle: f.raw_handle,
+            aux_handle: f.aux_handle,
+            width: f.width,
+            height: f.height,
+            context_tag,
+            pixel_format: f.pixel_format,
+            color_space: f.color_space,
+            color_range: f.color_range,
+            transfer: f.transfer,
+            backing_kind: f.backing_kind,
+            dst_untagged: u8::from(dst_untagged),
         }
     }
 }
@@ -129,8 +151,6 @@ pub(crate) struct ExternalTextureCache {
     #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     metal_device: Option<MetalDeviceHandle>,
     #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-    d3d12_cache: Option<D3d12ExternalTextureCache>,
-    #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
     d3d12_device: Option<D3d12DeviceHandle>,
     #[cfg(feature = "skia-vulkan")]
     vulkan_ctx: Option<VulkanExternalContext>,
@@ -147,8 +167,6 @@ impl ExternalTextureCache {
             metal_cache: None,
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
             metal_device: None,
-            #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-            d3d12_cache: None,
             #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
             d3d12_device: None,
             #[cfg(feature = "skia-vulkan")]
@@ -277,17 +295,18 @@ impl ExternalTextureCache {
         }
     }
 
+    fn clear_native_caches(&mut self) {
+        #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+        {
+            self.metal_cache = None;
+            self.metal_cache_dirty = false;
+        }
+    }
+
     pub(crate) fn evict_gpu(&mut self) {
         self.entries.retain(|e| !e.gpu_backed && e.stamp.context_tag == 0);
         self.retired.clear();
-        #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-        { self.metal_cache = None; self.metal_cache_dirty = false; }
-        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-        if let Some(cache) = self.d3d12_cache.as_mut() {
-            cache.evict_all();
-        }
-        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-        { self.d3d12_cache = None; }
+        self.clear_native_caches();
     }
 
     pub(crate) fn release_scratch(&mut self) { self.decode_scratch = Vec::new(); }
@@ -296,14 +315,7 @@ impl ExternalTextureCache {
         self.entries.clear();
         self.retired.clear();
         self.decode_scratch = Vec::new();
-        #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-        { self.metal_cache = None; self.metal_cache_dirty = false; }
-        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-        if let Some(cache) = self.d3d12_cache.as_mut() {
-            cache.evict_all();
-        }
-        #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-        { self.d3d12_cache = None; }
+        self.clear_native_caches();
     }
 
     #[cfg(all(test, feature = "skia-metal", target_os = "macos"))]
@@ -338,16 +350,10 @@ impl ExternalTextureCache {
             }
         }
         #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-        if let Some(device) = self.d3d12_device.clone() {
-            if self.d3d12_cache.as_ref().is_none_or(|c| !c.matches(context_tag, &device)) {
-                if self.d3d12_cache.is_some() { self.evict_gpu(); }
-                self.d3d12_cache = D3d12ExternalTextureCache::new(context_tag, device);
-            }
-            if let Some(cache_owner) = self.d3d12_cache.as_mut()
-                && let Some((image, _handles)) = import_d3d12_frame(cache_owner, dc, lease)
-            {
-                return Some((image, GpuTextureHandles::D3d12 { _handles }));
-            }
+        if let Some(device) = self.d3d12_device.as_ref()
+            && let Some((image, _handles)) = import_d3d12_frame(device, dc, lease)
+        {
+            return Some((image, GpuTextureHandles::D3d12 { _handles }));
         }
         #[cfg(feature = "skia-vulkan")]
         if let Some(vk_ctx) = self.vulkan_ctx.as_ref()
@@ -358,15 +364,17 @@ impl ExternalTextureCache {
         None
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn resolve_image(
         &mut self,
         texture_id: ExternalTextureId,
         lease: ExternalFrameLease,
         context_tag: u32,
+        dst_untagged: bool,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         mut direct_context: Option<&mut DirectContext>,
     ) -> Option<Image> {
-        let stamp = FrameStamp::from_frame(lease.frame(), context_tag);
+        let stamp = FrameStamp::from_frame(lease.frame(), context_tag, dst_untagged);
         self.use_seq = self.use_seq.saturating_add(1);
         let (use_seq, frame_now, gpu_ticket) = (self.use_seq, self.frame_counter, self.active_gpu_ticket);
         if let Some(hit) = self.entries.iter_mut().find(|e| e.texture_id == texture_id && e.stamp == stamp) {
@@ -383,8 +391,21 @@ impl ExternalTextureCache {
             feature = "skia-vulkan"
         ))]
         if let Some(dc) = direct_context.as_deref_mut()
-            && let Some((image, handles)) = self.try_import_gpu(context_tag, dc, &lease)
+            && let Some((mut image, handles)) = self.try_import_gpu(context_tag, dc, &lease)
         {
+            // Skia skips color-space conversion when drawing onto an untagged (`color_space == None`)
+            // surface; for HDR (`Pq`/`Hlg`) and `Linear` transfers, convert on-GPU into an sRGB-tagged
+            // render target so untagged surfaces never display raw washed-out HDR code values.
+            if dst_untagged
+                && matches!(
+                    lease.frame().transfer_enum(),
+                    Some(FrameTransfer::Pq | FrameTransfer::Hlg | FrameTransfer::Linear)
+                )
+                && image.color_space().is_some()
+                && let Some(converted) = convert_gpu_image_to_srgb(dc, &image)
+            {
+                image = converted;
+            }
             let out = image.clone();
             self.push_entry(CachedExternalTexture {
                 texture_id, stamp, gpu_backed: true, last_seen_frame: frame_now,
@@ -399,7 +420,6 @@ impl ExternalTextureCache {
                 CpuPixelLayout::Bgra8Premul => (ColorType::BGRA8888, AlphaType::Premul),
                 CpuPixelLayout::Rgba8Premul => (ColorType::RGBA8888, AlphaType::Premul),
                 CpuPixelLayout::Bgra8Opaque => (ColorType::BGRA8888, AlphaType::Opaque),
-                CpuPixelLayout::Rgba8Opaque => (ColorType::RGBA8888, AlphaType::Opaque),
             };
             let dims = (i32::try_from(px.width).ok()?, i32::try_from(px.height).ok()?);
             images::raster_from_data(&ImageInfo::new(dims, ct, at, None), Data::new_copy(px.bytes), px.stride)
@@ -483,8 +503,9 @@ fn draw_external_texture(
         return;
     };
     let frame = *lease.frame();
+    let dst_untagged = canvas.image_info().color_space().is_none();
     let Some(sk_img) = caches.external_textures.resolve_image(
-        binding.texture_id, lease, context_tag,
+        binding.texture_id, lease, context_tag, dst_untagged,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context,
     ) else { return };
@@ -525,4 +546,25 @@ fn draw_oriented_external_image(
         canvas.draw_image_rect_with_sampling_options(sk_img, None, local_dst, sampling, image_paint);
     }
     canvas.restore();
+}
+
+#[cfg(any(
+    all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
+    all(feature = "skia-d3d", target_os = "windows"),
+    feature = "skia-vulkan"
+))]
+fn convert_gpu_image_to_srgb(dc: &mut DirectContext, image: &Image) -> Option<Image> {
+    let info = ImageInfo::new_n32_premul((image.width(), image.height()), ColorSpace::new_srgb());
+    let mut surface = gpu::surfaces::render_target(
+        dc,
+        gpu::Budgeted::Yes,
+        &info,
+        None,
+        gpu::SurfaceOrigin::TopLeft,
+        None,
+        None,
+        None,
+    )?;
+    surface.canvas().draw_image(image, (0, 0), None);
+    Some(surface.image_snapshot())
 }

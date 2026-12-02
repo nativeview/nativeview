@@ -75,8 +75,9 @@ mod imp {
 
     use super::setup::{
         classify_d3d12_hr, create_d3d12_context, create_d3d12_window_resources,
-        present_dxgi_swapchain, wrap_dxgi_backbuffers, D3D12FenceTracker, GpuDropToken,
+        present_dxgi_swapchain, wrap_dxgi_backbuffers, D3D12FenceTracker,
     };
+    use crate::gpu::async_retirement::GpuDropToken;
     use super::D3D12SwapchainConfig;
     use crate::gpu::ganesh::{
         create_ganesh_offscreen_surface, GaneshPresenter, NativeSwapchain,
@@ -152,7 +153,7 @@ mod imp {
                     surface.take();
                 }
             }
-            self.fence_tracker.clear();
+            self.fence_tracker.mark_device_lost_and_clear();
             self.direct_context.abandon();
         }
 
@@ -233,7 +234,10 @@ mod imp {
                     surface.take();
                 }
             }
-            self.fence_tracker.clear();
+            if lost {
+                self.fence_tracker.mark_device_lost_and_clear();
+            }
+            self.fence_tracker.shutdown();
             if lost {
                 self.direct_context.abandon();
             } else {
@@ -320,8 +324,10 @@ mod imp {
         fn sync_gpu_before_evict(&mut self) {
             if !self.context_lost && !self.direct_context.abandoned() {
                 let _ = self.direct_context.flush_submit_and_sync_cpu();
+                self.fence_tracker.clear_after_idle();
+            } else {
+                self.fence_tracker.mark_device_lost_and_clear();
             }
-            self.fence_tracker.clear();
         }
 
         fn mark_offscreen_synced(&mut self) {
@@ -414,7 +420,9 @@ mod imp {
             if self.is_context_lost() {
                 return Err(self.context_lost_error());
             }
-            let _ = self.fence_tracker.poll();
+            if let Err(hr) = self.fence_tracker.poll() {
+                return Err(self.record_device_removed_hr(hr, "ID3D12Fence::GetCompletedValue"));
+            }
             if let D3D12Target::Window(win) = &mut self.target {
                 debug_assert_eq!(win.buffer_extent, extent);
                 if win.buffers.is_empty() {
@@ -520,21 +528,31 @@ mod imp {
                 None
             };
             if let Some(err_hr) = hr {
-                return Err(self.classify_and_record_hr(err_hr, "IDXGISwapChain::Present", || {
+                let err = self.classify_and_record_hr(err_hr, "IDXGISwapChain::Present", || {
                     GpuSurfaceError::PresentFailed(format!(
                         "IDXGISwapChain::Present failed: HRESULT {:#010x}",
                         err_hr.0
                     ))
-                }));
+                });
+                if !err.is_context_lost() {
+                    let _ = self.direct_context.flush_submit_and_sync_cpu();
+                    self.fence_tracker.clear_after_idle();
+                }
+                return Err(err);
             }
             if matches!(self.target, D3D12Target::Window(_))
                 && let Err(err) = self.fence_tracker.signal_frame(&self._backend_context.queue)
             {
-                return Err(self.classify_and_record_hr(
+                let mapped = self.classify_and_record_hr(
                     err.code(),
                     "ID3D12CommandQueue::Signal",
                     || GpuSurfaceError::PresentFailed(format!("ID3D12CommandQueue::Signal failed: {err}")),
-                ));
+                );
+                if !mapped.is_context_lost() {
+                    let _ = self.direct_context.flush_submit_and_sync_cpu();
+                    self.fence_tracker.clear_after_idle();
+                }
+                return Err(mapped);
             }
             Ok(())
         }

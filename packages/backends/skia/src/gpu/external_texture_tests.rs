@@ -592,9 +592,9 @@ fn external_texture_coexists_with_paint_plugin_and_evicts_on_remove_or_unseen_sw
     let mut cache = ExternalTextureCache::new();
     let resolve_cpu = |c: &mut ExternalTextureCache, id: ExternalTextureId, seq: u64| {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, None);
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true, None);
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0);
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true);
     };
     cache.begin_frame();
     assert!(resolve_cpu(&mut cache, tex, 1).is_some());
@@ -654,9 +654,9 @@ fn external_texture_combined_rotation_and_mirroring_and_lru_cap() {
     cache.begin_frame();
     let resolve_cpu = |c: &mut ExternalTextureCache, id: ExternalTextureId, seq: u64| {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, None);
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true, None);
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0);
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true);
     };
     for i in 1..=32u64 {
         assert!(resolve_cpu(&mut cache, ExternalTextureId::new(i), 1).is_some());
@@ -1533,7 +1533,7 @@ mod metal_iosurface_tests {
             caches.external_textures.begin_frame();
             let dc = sw.inner.direct_context_mut();
             let tag = caches.sync_gpu_context(Some(dc));
-            assert!(caches.external_textures.resolve_image(tex_id, l1, tag, Some(dc)).is_some());
+            assert!(caches.external_textures.resolve_image(tex_id, l1, tag, true, Some(dc)).is_some());
             assert_eq!(caches.external_textures.retired_len(), 0);
         }
         // Frame 2 replaces `l1` with `l2` while ticket 1 is STILL in flight (`completed = 0`).
@@ -1543,7 +1543,7 @@ mod metal_iosurface_tests {
             caches.external_textures.begin_frame();
             let dc = sw.inner.direct_context_mut();
             let tag = caches.sync_gpu_context(Some(dc));
-            assert!(caches.external_textures.resolve_image(tex_id, l2, tag, Some(dc)).is_some());
+            assert!(caches.external_textures.resolve_image(tex_id, l2, tag, true, Some(dc)).is_some());
             assert_eq!(
                 caches.external_textures.retired_len(),
                 1,
@@ -1778,7 +1778,7 @@ mod metal_iosurface_tests {
                 caches.external_textures.begin_frame();
                 let dc = sw.inner.direct_context_mut();
                 let tag = caches.sync_gpu_context(Some(dc));
-                assert!(caches.external_textures.resolve_image(tex_id, lease, tag, Some(dc)).is_some());
+                assert!(caches.external_textures.resolve_image(tex_id, lease, tag, true, Some(dc)).is_some());
                 caches.external_textures.drain_retired_for_commit()
             };
             // Push retired leases onto a real committed MTLCommandBuffer completion handler.
@@ -2094,5 +2094,207 @@ mod metal_iosurface_tests {
             // SAFETY: release observer's final retain on `pb`.
             unsafe { CFRelease(pb.cast()) };
         }
+    }
+
+    #[test]
+    fn external_texture_metal_p010_hdr_pq_hlg_iosurface_odd_and_fourcc_mismatch() {
+        let live_refs = Arc::new(AtomicIsize::new(0));
+        let clear = ColorRgba::rgb(12, 16, 24);
+        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(105, 2, 0, 0, 0.0);
+        let tex_id = ExternalTextureId::new(105);
+        let (scene, reg) = backend.scene_paint_parts();
+
+        // Helper creating a real Metal-compatible P010 CVPixelBuffer or IOSurface lease.
+        let make_p010_lease = |w: u32,
+                               h: u32,
+                               backing: FrameBackingKind,
+                               cv_fmt: u32,
+                               cs: FrameColorSpace,
+                               range: FrameColorRange,
+                               transfer: FrameTransfer,
+                               rgb: (u8, u8, u8),
+                               seq: u64,
+                               live: Arc<AtomicIsize>|
+         -> ExternalFrameLease {
+            // SAFETY: CoreFoundation + CoreVideo allocate a Metal-compatible pixel buffer.
+            let (pb, iosurface) = unsafe {
+                let empty_dict = CFDictionaryCreate(
+                    ptr::null(), ptr::null(), ptr::null(), 0,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                );
+                let keys = [kCVPixelBufferIOSurfacePropertiesKey, kCVPixelBufferMetalCompatibilityKey];
+                let vals = [empty_dict.cast_const(), kCFBooleanTrue];
+                let attrs = CFDictionaryCreate(
+                    ptr::null(), keys.as_ptr(), vals.as_ptr(), 2,
+                    &raw const kCFTypeDictionaryKeyCallBacks,
+                    &raw const kCFTypeDictionaryValueCallBacks,
+                );
+                let mut pb = ptr::null_mut();
+                assert_eq!(CVPixelBufferCreate(ptr::null(), w as usize, h as usize, cv_fmt, attrs.cast_const(), &mut pb), 0);
+                CFRelease(attrs.cast());
+                CFRelease(empty_dict.cast());
+                let surface = CVPixelBufferGetIOSurface(pb);
+                assert!(!surface.is_null());
+                (pb, surface)
+            };
+            let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+            // SAFETY: lock IOSurface and fill Y/UV planes.
+            unsafe {
+                assert_eq!(IOSurfaceLock(iosurface, 0, ptr::null_mut()), 0);
+                let y_base = IOSurfaceGetBaseAddressOfPlane(iosurface, 0);
+                let y_stride = IOSurfaceGetBytesPerRowOfPlane(iosurface, 0);
+                let uv_base = IOSurfaceGetBaseAddressOfPlane(iosurface, 1);
+                let uv_stride = IOSurfaceGetBytesPerRowOfPlane(iosurface, 1);
+                if cv_fmt == PIX_FMT_X420 || cv_fmt == PIX_FMT_XF20 {
+                    let (y16, cb16, cr16) = rgb_to_p010_samples(rgb.0, rgb.1, rgb.2, cs, range);
+                    for y in 0..h as usize {
+                        let row = std::slice::from_raw_parts_mut(y_base.add(y * y_stride), y_stride);
+                        for x in 0..w as usize {
+                            row[x * 2..x * 2 + 2].copy_from_slice(&y16.to_le_bytes());
+                        }
+                    }
+                    for cy in 0..(h as usize).div_ceil(2) {
+                        let row = std::slice::from_raw_parts_mut(uv_base.add(cy * uv_stride), uv_stride);
+                        for cx in 0..(w as usize).div_ceil(2) {
+                            row[cx * 4..cx * 4 + 2].copy_from_slice(&cb16.to_le_bytes());
+                            row[cx * 4 + 2..cx * 4 + 4].copy_from_slice(&cr16.to_le_bytes());
+                        }
+                    }
+                    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 2, _pad: 0 };
+                    planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 4, _pad: 0 };
+                } else {
+                    planes[0] = NveFramePlane { offset: 0, stride_bytes: y_stride as u32, pixel_stride: 1, _pad: 0 };
+                    planes[1] = NveFramePlane { offset: 0, stride_bytes: uv_stride as u32, pixel_stride: 2, _pad: 0 };
+                }
+                assert_eq!(IOSurfaceUnlock(iosurface, 0, ptr::null_mut()), 0);
+            }
+            struct HdrCtx { pb: *mut c_void, surface: *mut c_void, refs: AtomicUsize, live: Arc<AtomicIsize> }
+            unsafe extern "C" fn retain(ctx: *mut c_void) {
+                // SAFETY: `ctx` is a live `HdrCtx` owned by `ExternalFrameLease`.
+                let st = unsafe { &*(ctx as *const HdrCtx) };
+                st.refs.fetch_add(1, Ordering::Relaxed);
+                st.live.fetch_add(1, Ordering::Relaxed);
+                // SAFETY: `st.pb` is a live `CVPixelBufferRef`.
+                unsafe { CFRetain(st.pb.cast()) };
+            }
+            unsafe extern "C" fn release(ctx: *mut c_void) {
+                // SAFETY: `ctx` is a live `HdrCtx` owned by `ExternalFrameLease`.
+                let st = unsafe { &*(ctx as *const HdrCtx) };
+                st.live.fetch_sub(1, Ordering::AcqRel);
+                // SAFETY: paired with initial creation or `retain`.
+                unsafe { CFRelease(st.pb.cast()) };
+                if st.refs.fetch_sub(1, Ordering::Release) == 1 {
+                    fence(Ordering::Acquire);
+                    // SAFETY: last ref dropped; reclaim `HdrCtx`.
+                    drop(unsafe { Box::from_raw(ctx as *mut HdrCtx) });
+                }
+            }
+            unsafe extern "C" fn map_cpu(ctx: *mut c_void, out: *mut NveMappedPlane, max: u32, cnt: *mut u32) -> bool {
+                // SAFETY: `ctx` is a live `HdrCtx` and `st.surface` is kept alive by `st.pb`.
+                let st = unsafe { &*(ctx as *const HdrCtx) };
+                // SAFETY: lock backing `IOSurfaceRef` for read-only CPU access.
+                if unsafe { IOSurfaceLock(st.surface, IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) } != 0 { return false; }
+                let n = 2u32.min(max);
+                for i in 0..n as usize {
+                    // SAFETY: `st.surface` is locked read-only above.
+                    let (b, s, h) = unsafe {
+                        (IOSurfaceGetBaseAddressOfPlane(st.surface, i), IOSurfaceGetBytesPerRowOfPlane(st.surface, i), IOSurfaceGetHeightOfPlane(st.surface, i))
+                    };
+                    // SAFETY: caller provides `out` with capacity `>= n`.
+                    unsafe { *out.add(i) = NveMappedPlane { data: b.cast_const(), len: s * h, stride_bytes: s as u32, pixel_stride: if i == 0 { 2 } else { 4 }, _pad: 0 }; }
+                }
+                // SAFETY: `cnt` is a valid writable output pointer.
+                unsafe { *cnt = n };
+                true
+            }
+            unsafe extern "C" fn unmap_cpu(ctx: *mut c_void) {
+                // SAFETY: `ctx` is a live `HdrCtx`.
+                let st = unsafe { &*(ctx as *const HdrCtx) };
+                // SAFETY: paired 1-to-1 with `map_cpu`.
+                unsafe { IOSurfaceUnlock(st.surface, IOSURFACE_LOCK_READ_ONLY, ptr::null_mut()) };
+            }
+            live.fetch_add(1, Ordering::Relaxed);
+            let ctx = Box::into_raw(Box::new(HdrCtx { pb, surface: iosurface, refs: AtomicUsize::new(1), live })) as *mut c_void;
+            let raw_handle = if backing == FrameBackingKind::Iosurface { iosurface as usize as u64 } else { pb as usize as u64 };
+            let frame = ExternalFrame {
+                version: NVE_VIDEO_FRAME_VERSION, plane_count: 2, pixel_format: FramePixelFormat::P010 as u8,
+                color_space: cs as u8, transfer: transfer as u8, color_range: range as u8,
+                flags: NVE_FRAME_FLAG_GPU_BACKED | NVE_FRAME_FLAG_CPU_MAPPABLE, _pad0: 0, width: w, height: h,
+                rotation_deg: 0, _pad1: 0, source_id: 9, timestamp_ns: seq * 16_666_667, frame_seq: seq,
+                planes, backing_kind: backing as u8, _pad2: [0; 3], raw_handle, aux_handle: 0, lease_ctx: ctx,
+                retain_fn: Some(retain), release_fn: Some(release), map_cpu_fn: Some(map_cpu), unmap_cpu_fn: Some(unmap_cpu),
+                _reserved_ptr: ptr::null_mut(),
+            };
+            // SAFETY: transfers 1 retain on `pb` into `ExternalFrameLease`.
+            unsafe { ExternalFrameLease::from_raw_owned(frame) }.expect("valid P010 HDR lease")
+        };
+
+        // 1. HDR10 PQ & HLG P010: verify Skia CICP color management transforms PQ/HLG to sRGB
+        //    (distinct from raw untagged code values!) while staying zero-copy (`live_refs == 2`).
+        let mut gpu = metal_gpu_surface();
+        let mut buf = PixelBuffer::new(160, 160);
+        // PQ 0.50 code (~128 raw) = ~92 nits / 203 nits = 0.454 linear -> sRGB ~180 (not raw 128!).
+        let pq_lease = make_p010_lease(
+            160, 160, FrameBackingKind::CvPixelBuffer, PIX_FMT_X420,
+            FrameColorSpace::Bt2020, FrameColorRange::Video, FrameTransfer::Pq,
+            (128, 128, 128), 1, Arc::clone(&live_refs),
+        );
+        hub.publish(tex_id, pq_lease);
+        gpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg))).expect("PQ render");
+        assert_eq!(live_refs.load(Ordering::Acquire), 2, "PQ P010 must stay zero-copy GPU-backed");
+        gpu.copy_to_pixel_buffer(&mut buf).expect("PQ readback");
+        let pq_px = buf.get_rgb(40, 40).expect("PQ pixel");
+        assert!(
+            pq_px.0 >= 165 && pq_px.1 >= 165 && pq_px.2 >= 165,
+            "PQ 0.50 (~92 nits) must be color-managed to bright sRGB (~180), not washed-out raw ~128; got {pq_px:?}"
+        );
+
+        // HLG 0.75 code (~191 raw) = BT.2100 reference white -> color-managed near sRGB white (~245-255).
+        let hlg_lease = make_p010_lease(
+            160, 160, FrameBackingKind::CvPixelBuffer, PIX_FMT_X420,
+            FrameColorSpace::Bt2020, FrameColorRange::Video, FrameTransfer::Hlg,
+            (191, 191, 191), 2, Arc::clone(&live_refs),
+        );
+        hub.publish(tex_id, hlg_lease);
+        gpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg))).expect("HLG render");
+        assert_eq!(live_refs.load(Ordering::Acquire), 2, "HLG P010 must stay zero-copy GPU-backed");
+        gpu.copy_to_pixel_buffer(&mut buf).expect("HLG readback");
+        let hlg_px = buf.get_rgb(40, 40).expect("HLG pixel");
+        assert!(
+            hlg_px.0 >= 230 && hlg_px.1 >= 230 && hlg_px.2 >= 230,
+            "HLG 0.75 reference white must be color-managed near sRGB white (~255), not raw ~191; got {hlg_px:?}"
+        );
+
+        // 2. IOSurface-backed P010 + odd 3x3 dimensions: zero-copy import (`live_refs == 2`) + CPU parity.
+        let iosurf_odd = make_p010_lease(
+            3, 3, FrameBackingKind::Iosurface, PIX_FMT_X420,
+            FrameColorSpace::Rec709, FrameColorRange::Video, FrameTransfer::Srgb,
+            (210, 60, 90), 3, Arc::clone(&live_refs),
+        );
+        hub.publish(tex_id, iosurf_odd);
+        gpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg))).expect("IOSurface odd P010");
+        assert_eq!(live_refs.load(Ordering::Acquire), 2, "IOSurface odd 3x3 P010 must be zero-copy");
+        gpu.copy_to_pixel_buffer(&mut buf).expect("IOSurface odd P010 readback");
+        assert_rgb_close(buf.get_rgb(40, 40).expect("odd P010 px"), (210, 60, 90), 8, "IOSurface odd 3x3 P010");
+
+        // 3. FourCC mismatch (`'420v'` 8-bit buffer declared as `P010`): Metal zero-copy MUST reject
+        //    and NOT retain a GPU lease (`live_refs == 1`).
+        let bad_fourcc = make_p010_lease(
+            16, 16, FrameBackingKind::CvPixelBuffer, PIX_FMT_420V,
+            FrameColorSpace::Rec709, FrameColorRange::Video, FrameTransfer::Srgb,
+            (100, 150, 200), 4, Arc::clone(&live_refs),
+        );
+        hub.publish(tex_id, bad_fourcc);
+        gpu.render_scene_cached_with_plugins(scene, 1.0, clear, Some((&store, reg))).expect("mismatch fallback render");
+        assert_eq!(
+            live_refs.load(Ordering::Acquire),
+            1,
+            "FourCC mismatch ('420v' for P010) must reject zero-copy Metal import without retaining GPU lease"
+        );
+
+        drop(gpu);
+        hub.clear();
+        assert_eq!(live_refs.load(Ordering::Acquire), 0);
     }
 }

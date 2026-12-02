@@ -211,17 +211,18 @@ fn p010_decodes_rec601_rec709_bt2020_video_and_full_with_zero_alloc_reuse() {
                     FrameTransfer::Srgb,
                 );
                 let px = with_decoded_cpu_frame(&lease, &mut scratch, |f| {
-                    assert_eq!(f.layout, CpuPixelLayout::Rgba8Opaque);
+                    assert_eq!(f.layout, CpuPixelLayout::Bgra8Opaque);
                     assert_eq!(f.width, 8);
                     assert_eq!(f.height, 6);
                     assert_eq!(f.stride, 32);
-                    Some([f.bytes[0], f.bytes[1], f.bytes[2], f.bytes[3]])
+                    // BGRA8 byte order: [b, g, r, a]
+                    Some([f.bytes[2], f.bytes[1], f.bytes[0], f.bytes[3]])
                 })
                 .expect("decoded P010");
                 assert_eq!(px[3], 255);
                 assert!(
                     px[0].abs_diff(r) <= 2 && px[1].abs_diff(g) <= 2 && px[2].abs_diff(b) <= 2,
-                    "P010 {cs:?}/{range:?}: got {px:?} expected ({r},{g},{b})"
+                    "P010 {cs:?}/{range:?}: got RGB {px:?} expected ({r},{g},{b})"
                 );
             }
         }
@@ -248,8 +249,8 @@ fn p010_hlg_and_pq_soft_tonemap_is_monotonic_finite_and_hue_preserving() {
                 4, 4, 0, 0, (step, step, step), FrameColorSpace::Bt2020, FrameColorRange::Video, transfer,
             );
             let px = with_decoded_cpu_frame(&lease, &mut scratch, |f| {
-                assert_eq!(f.layout, CpuPixelLayout::Rgba8Opaque);
-                Some([f.bytes[0], f.bytes[1], f.bytes[2], f.bytes[3]])
+                assert_eq!(f.layout, CpuPixelLayout::Bgra8Opaque);
+                Some([f.bytes[2], f.bytes[1], f.bytes[0], f.bytes[3]])
             })
             .expect("decoded HDR P010");
             assert_eq!(px[3], 255);
@@ -271,7 +272,7 @@ fn p010_hlg_and_pq_soft_tonemap_is_monotonic_finite_and_hue_preserving() {
             4, 4, 0, 0, (0.75, 0.05, 0.05), FrameColorSpace::Bt2020, FrameColorRange::Video, transfer,
         );
         let px = with_decoded_cpu_frame(&red, &mut scratch, |f| {
-            Some([f.bytes[0], f.bytes[1], f.bytes[2], f.bytes[3]])
+            Some([f.bytes[2], f.bytes[1], f.bytes[0], f.bytes[3]])
         })
         .expect("decoded red HDR P010");
         assert!(px[0] > 140 && px[0] > px[1] + 80 && px[0] > px[2] + 80, "{transfer:?} red={px:?}");
@@ -286,11 +287,12 @@ fn p010_and_yuv420_888_odd_dimensions_1x1_3x3_and_independent_strides() {
             w, h, 2, 4, (0.85, 0.20, 0.30), FrameColorSpace::Rec709, FrameColorRange::Full, FrameTransfer::Srgb,
         );
         let p010_len = with_decoded_cpu_frame(&p010, &mut scratch, |f| {
-            assert_eq!(f.layout, CpuPixelLayout::Rgba8Opaque);
+            assert_eq!(f.layout, CpuPixelLayout::Bgra8Opaque);
             let last = ((h * w - 1) * 4) as usize;
-            assert!(f.bytes[last].abs_diff(217) <= 3);
+            // BGRA8 order: [b, g, r, 255]
+            assert!(f.bytes[last].abs_diff(77) <= 3);
             assert!(f.bytes[last + 1].abs_diff(51) <= 3);
-            assert!(f.bytes[last + 2].abs_diff(77) <= 3);
+            assert!(f.bytes[last + 2].abs_diff(217) <= 3);
             assert_eq!(f.bytes[last + 3], 255);
             Some(f.bytes.len())
         })
@@ -410,4 +412,154 @@ fn p010_and_yuv420_888_reject_truncated_mapped_planes_without_oob() {
         let decoded = with_decoded_cpu_frame(&lease, &mut scratch, |f| Some(f.bytes.len()));
         assert!(decoded.is_none(), "{fmt:?} with truncated mapped planes must return None cleanly");
     }
+}
+
+#[test]
+fn p010_linear_transfer_and_video_range_out_of_gamut_clamping() {
+    let mut scratch = Vec::new();
+    // Linear 0.214 encodes to ~0.50 sRGB (~127); 0.0 -> 0; 1.0 -> 255.
+    let mid = make_p010_solid_lease(
+        4, 4, 0, 0, (0.214, 0.0, 1.0), FrameColorSpace::Rec709, FrameColorRange::Full, FrameTransfer::Linear,
+    );
+    let rgb = with_decoded_cpu_frame(&mid, &mut scratch, |f| {
+        assert_eq!(f.layout, CpuPixelLayout::Bgra8Opaque);
+        Some([f.bytes[2], f.bytes[1], f.bytes[0], f.bytes[3]])
+    })
+    .expect("linear P010");
+    assert_eq!(rgb[3], 255);
+    assert!(rgb[0].abs_diff(127) <= 3, "linear 0.214 -> sRGB ~127, got {rgb:?}");
+    assert!(rgb[1] <= 2, "linear 0.0 -> 0, got {rgb:?}");
+    assert!(rgb[2] >= 253, "linear 1.0 -> 255, got {rgb:?}");
+
+    // Footroom (y10=0) and headroom (y10=1023, cb/cr=0 or 1023) in Video range must clamp cleanly.
+    for (y10, cb10, cr10, exp_r, exp_g, exp_b) in [
+        (0u16, 512u16, 512u16, 0u8, 0u8, 0u8),
+        (1023, 512, 512, 255, 255, 255),
+        (1023, 0, 1023, 255, 220, 5),
+        (0, 0, 1023, 196, 0, 0),
+    ] {
+        let mut buf = vec![0u8; 2 * 2 * 2 + 4];
+        for i in 0..4 {
+            buf[i * 2..i * 2 + 2].copy_from_slice(&(y10 << 6).to_le_bytes());
+        }
+        buf[8..10].copy_from_slice(&(cb10 << 6).to_le_bytes());
+        buf[10..12].copy_from_slice(&(cr10 << 6).to_le_bytes());
+        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        planes[0] = NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 2, _pad: 0 };
+        planes[1] = NveFramePlane { offset: 8, stride_bytes: 4, pixel_stride: 4, _pad: 0 };
+        let lease = ExternalFrameLease::from_cpu_buffer(
+            CpuFrameDesc {
+                width: 2, height: 2, pixel_format: FramePixelFormat::P010,
+                color_space: FrameColorSpace::Bt2020, transfer: FrameTransfer::Srgb,
+                color_range: FrameColorRange::Video, rotation_deg: 0, mirrored: false,
+                source_id: 3, timestamp_ns: 3, frame_seq: 3, planes,
+            },
+            buf.into_boxed_slice(),
+        )
+        .expect("footroom/headroom P010");
+        let px = with_decoded_cpu_frame(&lease, &mut scratch, |f| {
+            Some([f.bytes[2], f.bytes[1], f.bytes[0], f.bytes[3]])
+        })
+        .expect("clamped P010");
+        assert_eq!(px, [exp_r, exp_g, exp_b, 255]);
+    }
+}
+
+#[test]
+fn decode_rejects_short_strides_and_honors_mapped_pixel_stride_override() {
+    struct CustomMap {
+        planes: Vec<Vec<u8>>,
+        strides: Vec<u32>,
+        pixel_strides: Vec<u16>,
+    }
+    unsafe extern "C" fn noop(_: *mut c_void) {}
+    unsafe extern "C" fn custom_map(
+        ctx: *mut c_void,
+        out_planes: *mut NveMappedPlane,
+        max: u32,
+        out_count: *mut u32,
+    ) -> bool {
+        // SAFETY: `ctx` points to live `CustomMap`.
+        let m = unsafe { &*(ctx as *const CustomMap) };
+        let n = (m.planes.len() as u32).min(max);
+        for i in 0..n as usize {
+            // SAFETY: caller provides `out_planes` with capacity `>= n`.
+            unsafe {
+                *out_planes.add(i) = NveMappedPlane {
+                    data: m.planes[i].as_ptr(),
+                    len: m.planes[i].len(),
+                    stride_bytes: m.strides[i],
+                    pixel_stride: m.pixel_strides[i],
+                    _pad: 0,
+                };
+            }
+        }
+        // SAFETY: `out_count` is valid.
+        unsafe { *out_count = n };
+        true
+    }
+    let make_raw = |fmt: FramePixelFormat, w: u32, h: u32, ctx: &CustomMap, desc_planes: [NveFramePlane; NVE_VIDEO_FRAME_MAX_PLANES]| {
+        let raw = NveVideoFrame {
+            version: NVE_VIDEO_FRAME_VERSION, plane_count: fmt.plane_count(),
+            pixel_format: fmt as u8, color_space: FrameColorSpace::Rec601 as u8,
+            transfer: FrameTransfer::Srgb as u8, color_range: FrameColorRange::Full as u8,
+            flags: NVE_FRAME_FLAG_CPU_MAPPABLE, _pad0: 0, width: w, height: h,
+            rotation_deg: 0, _pad1: 0, source_id: 4, timestamp_ns: 0, frame_seq: 1,
+            planes: desc_planes, backing_kind: FrameBackingKind::CpuBuffer as u8,
+            _pad2: [0; 3], raw_handle: 0, aux_handle: 0,
+            lease_ctx: (ctx as *const CustomMap).cast_mut().cast(),
+            retain_fn: Some(noop), release_fn: Some(noop),
+            map_cpu_fn: Some(custom_map), unmap_cpu_fn: Some(noop),
+            _reserved_ptr: std::ptr::null_mut(),
+        };
+        // SAFETY: `ctx` outlives the returned lease in this test scope.
+        unsafe { ExternalFrameLease::from_raw_owned(raw) }.expect("valid descriptor")
+    };
+    let mut scratch = Vec::new();
+
+    // 1. P010 stride < min_row (`y_stride = 6` for `w = 4`, needs 8 bytes).
+    let short_p010 = CustomMap {
+        planes: vec![vec![0u8; 64], vec![0u8; 64]],
+        strides: vec![6, 8],
+        pixel_strides: vec![2, 4],
+    };
+    let mut p010_desc = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+    p010_desc[0] = NveFramePlane { offset: 0, stride_bytes: 8, pixel_stride: 2, _pad: 0 };
+    p010_desc[1] = NveFramePlane { offset: 0, stride_bytes: 8, pixel_stride: 4, _pad: 0 };
+    let lease_short_p010 = make_raw(FramePixelFormat::P010, 4, 4, &short_p010, p010_desc);
+    assert!(with_decoded_cpu_frame(&lease_short_p010, &mut scratch, |f| Some(f.bytes.len())).is_none());
+
+    // 2. YUV420_888 `u_row_min > u_stride`: `w=4` -> `chroma_w=2`, `u_pixel_stride=2` needs `u_row_min=3`,
+    //    but mapped `u_stride=2` -> must reject cleanly.
+    let short_u = CustomMap {
+        planes: vec![vec![128u8; 32], vec![128u8; 16], vec![128u8; 16]],
+        strides: vec![4, 2, 4],
+        pixel_strides: vec![1, 2, 1],
+    };
+    let mut yuv_desc = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+    yuv_desc[0] = NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
+    yuv_desc[1] = NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
+    yuv_desc[2] = NveFramePlane { offset: 0, stride_bytes: 4, pixel_stride: 1, _pad: 0 };
+    let lease_short_u = make_raw(FramePixelFormat::Yuv420_888, 4, 4, &short_u, yuv_desc);
+    assert!(with_decoded_cpu_frame(&lease_short_u, &mut scratch, |f| Some(f.bytes.len())).is_none());
+
+    // 3. Mapped `pixel_stride` override: descriptor says `pixel_stride = 1`, while `map_cpu` supplies
+    //    semi-planar interleaved `pixel_stride = 2` with sentinel bytes in the skipped odd lanes.
+    let override_map = CustomMap {
+        planes: vec![
+            vec![128u8; 4 * 2],                  // Y = 128 across 4x2
+            vec![128, 0, 128, 0, 128, 0, 128, 0], // U = 128 at even indices, 0 sentinel at odd
+            vec![200, 0, 200, 0, 200, 0, 200, 0], // V = 200 at even indices, 0 sentinel at odd
+        ],
+        strides: vec![4, 4, 4],
+        pixel_strides: vec![1, 2, 2],
+    };
+    let lease_override = make_raw(FramePixelFormat::Yuv420_888, 4, 2, &override_map, yuv_desc);
+    let (px0, px2) = with_decoded_cpu_frame(&lease_override, &mut scratch, |f| {
+        // Check col=0 and col=2 (second chroma sample cx=1 must read index 2, NOT sentinel index 1!).
+        Some(([f.bytes[2], f.bytes[1], f.bytes[0]], [f.bytes[10], f.bytes[9], f.bytes[8]]))
+    })
+    .expect("mapped pixel_stride override");
+    assert_eq!(px0, px2, "cx=1 must step by mapped pixel_stride=2, not descriptor pixel_stride=1");
+    assert!(px2[0] > 210, "high Cr=200 must produce reddish pixel, got {px2:?}");
 }

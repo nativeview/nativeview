@@ -14,7 +14,6 @@ pub enum CpuPixelLayout {
     Bgra8Premul = 0,
     Rgba8Premul = 1,
     Bgra8Opaque = 2,
-    Rgba8Opaque = 3,
 }
 
 /// Decoded CPU pixel view borrowing either a mapped frame plane or caller-owned scratch buffer.
@@ -99,6 +98,11 @@ fn pq_eotf_sdr_units(v: f32) -> f32 {
 }
 
 /// ARIB STD-B67 / BT.2100 HLG inverse OETF scaled to SDR diffuse white units (`1000 / 203`).
+///
+/// Intentional CPU SDR-fallback simplification: applies the scene-referred inverse OETF directly
+/// (omitting display-dependent system-gamma OOTF `Y^(gamma-1)`) before extended Reinhard soft
+/// shoulder compression and sRGB encoding. Hardware GPU paths use full Skia CICP HLG color
+/// management instead.
 #[inline]
 fn hlg_inv_oetf_sdr_units(v: f32) -> f32 {
     const A: f32 = 0.178_832_77;
@@ -113,9 +117,9 @@ fn hlg_inv_oetf_sdr_units(v: f32) -> f32 {
     e * (1000.0 / 203.0)
 }
 
-/// Hue-preserving max-RGB extended Reinhard soft shoulder tone-map + sRGB OETF to `RGBA8`.
+/// Hue-preserving max-RGB extended Reinhard soft shoulder tone-map + sRGB OETF to `BGRA8`.
 #[inline]
-fn tonemap_linear_hdr_to_srgb8(r: f32, g: f32, b: f32, peak_white: f32) -> [u8; 4] {
+fn tonemap_linear_hdr_to_srgb_bgra8(r: f32, g: f32, b: f32, peak_white: f32) -> [u8; 4] {
     let (r, g, b) = (r.max(0.0), g.max(0.0), b.max(0.0));
     let peak = r.max(g).max(b);
     if peak <= 0.0 {
@@ -125,98 +129,85 @@ fn tonemap_linear_hdr_to_srgb8(r: f32, g: f32, b: f32, peak_white: f32) -> [u8; 
     let mapped_peak = (peak * (1.0 + peak * inv_wp2)) / (1.0 + peak);
     let scale = mapped_peak / peak;
     [
-        clamp_u8(linear_to_srgb(r * scale) * 255.0),
-        clamp_u8(linear_to_srgb(g * scale) * 255.0),
         clamp_u8(linear_to_srgb(b * scale) * 255.0),
+        clamp_u8(linear_to_srgb(g * scale) * 255.0),
+        clamp_u8(linear_to_srgb(r * scale) * 255.0),
         255,
     ]
 }
 
-#[inline]
-fn decode_p010_pixel(r: f32, g: f32, b: f32, transfer: FrameTransfer) -> [u8; 4] {
-    match transfer {
-        FrameTransfer::Pq => tonemap_linear_hdr_to_srgb8(
-            pq_eotf_sdr_units(r),
-            pq_eotf_sdr_units(g),
-            pq_eotf_sdr_units(b),
-            10_000.0 / 203.0,
-        ),
-        FrameTransfer::Hlg => tonemap_linear_hdr_to_srgb8(
-            hlg_inv_oetf_sdr_units(r),
-            hlg_inv_oetf_sdr_units(g),
-            hlg_inv_oetf_sdr_units(b),
-            1000.0 / 203.0,
-        ),
-        FrameTransfer::Linear => [
-            clamp_u8(linear_to_srgb(r) * 255.0),
-            clamp_u8(linear_to_srgb(g) * 255.0),
-            clamp_u8(linear_to_srgb(b) * 255.0),
-            255,
-        ],
-        FrameTransfer::Srgb | FrameTransfer::Unspecified => [
-            clamp_u8(r * 255.0),
-            clamp_u8(g * 255.0),
-            clamp_u8(b * 255.0),
-            255,
-        ],
-    }
-}
-
-fn decode_p010(
-    frame: &ExternalFrame,
-    guard: &super::CpuPlanesGuard<'_>,
+struct P010Layout<'a> {
+    y_plane: &'a [u8],
+    uv_plane: &'a [u8],
+    y_stride: usize,
+    uv_stride: usize,
+    y_row_bytes: usize,
+    uv_row_bytes: usize,
     w: usize,
     h: usize,
-    scratch: &mut Vec<u8>,
-) -> Option<usize> {
-    let y_plane = guard.plane(0)?;
-    let uv_plane = guard.plane(1)?;
-    let y_stride = guard.plane_stride(0)? as usize;
-    let uv_stride = guard.plane_stride(1)? as usize;
-    let y_row_bytes = w.checked_mul(2)?;
-    let chroma_w = w.div_ceil(2);
-    let chroma_h = h.div_ceil(2);
-    let uv_row_bytes = chroma_w.checked_mul(4)?;
-    if y_stride < y_row_bytes || uv_stride < uv_row_bytes {
-        return None;
-    }
-    let y_needed = y_stride.checked_mul(h - 1)?.checked_add(y_row_bytes)?;
-    let uv_needed = uv_stride.checked_mul(chroma_h - 1)?.checked_add(uv_row_bytes)?;
-    if y_plane.len() < y_needed || uv_plane.len() < uv_needed {
-        return None;
-    }
-    let out_len = w.checked_mul(h)?.checked_mul(4)?;
-    scratch.resize(out_len, 255);
+    y_off: f32,
+    y_inv: f32,
+    uv_inv: f32,
+    mat: (f32, f32, f32, f32),
+}
 
-    let full = matches!(frame.color_range_enum(), Some(FrameColorRange::Full));
-    let (y_off, y_inv, uv_inv) = if full {
-        (0.0f32, 1.0f32 / 1023.0, 1.0f32 / 1023.0)
-    } else {
-        (64.0f32, 1.0f32 / 876.0, 1.0f32 / 896.0)
-    };
-    let (cr_r, cb_g, cr_g, cb_b) = yuv_matrix(frame);
-    let transfer = frame.transfer_enum().unwrap_or(FrameTransfer::Unspecified);
-
-    for row in 0..h {
-        let y_row = &y_plane[row * y_stride..row * y_stride + y_row_bytes];
-        let uv_base = (row >> 1) * uv_stride;
-        let uv_row = &uv_plane[uv_base..uv_base + uv_row_bytes];
-        let dst_row = &mut scratch[row * w * 4..(row + 1) * w * 4];
-        for col in 0..w {
+#[inline]
+fn decode_p010_rows(p: &P010Layout<'_>, scratch: &mut [u8], mut encode: impl FnMut(f32, f32, f32) -> [u8; 4]) {
+    let (cr_r, cb_g, cr_g, cb_b) = p.mat;
+    for row in 0..p.h {
+        let y_row = &p.y_plane[row * p.y_stride..row * p.y_stride + p.y_row_bytes];
+        let uv_base = (row >> 1) * p.uv_stride;
+        let uv_row = &p.uv_plane[uv_base..uv_base + p.uv_row_bytes];
+        let dst_row = &mut scratch[row * p.w * 4..(row + 1) * p.w * 4];
+        for col in 0..p.w {
             let yi = col * 2;
             let y10 = u16::from_le_bytes([y_row[yi], y_row[yi + 1]]) >> 6;
             let uvi = (col >> 1) * 4;
             let cb10 = u16::from_le_bytes([uv_row[uvi], uv_row[uvi + 1]]) >> 6;
             let cr10 = u16::from_le_bytes([uv_row[uvi + 2], uv_row[uvi + 3]]) >> 6;
-            let y = (f32::from(y10) - y_off) * y_inv;
-            let cb = (f32::from(cb10) - 512.0) * uv_inv;
-            let cr = (f32::from(cr10) - 512.0) * uv_inv;
-            let r = y + cr_r * cr;
-            let g = y - cb_g * cb - cr_g * cr;
-            let b = y + cb_b * cb;
+            let y = (f32::from(y10) - p.y_off) * p.y_inv;
+            let cb = (f32::from(cb10) - 512.0) * p.uv_inv;
+            let cr = (f32::from(cr10) - 512.0) * p.uv_inv;
             let px = col * 4;
-            dst_row[px..px + 4].copy_from_slice(&decode_p010_pixel(r, g, b, transfer));
+            dst_row[px..px + 4].copy_from_slice(&encode(y + cr_r * cr, y - cb_g * cb - cr_g * cr, y + cb_b * cb));
         }
+    }
+}
+
+fn decode_p010(frame: &ExternalFrame, guard: &super::CpuPlanesGuard<'_>, w: usize, h: usize, scratch: &mut Vec<u8>) -> Option<usize> {
+    let (y_plane, uv_plane) = (guard.plane(0)?, guard.plane(1)?);
+    let (y_stride, uv_stride) = (guard.plane_stride(0)? as usize, guard.plane_stride(1)? as usize);
+    let (y_row_bytes, uv_row_bytes) = (w.checked_mul(2)?, w.div_ceil(2).checked_mul(4)?);
+    if y_stride < y_row_bytes || uv_stride < uv_row_bytes { return None; }
+    let y_needed = y_stride.checked_mul(h - 1)?.checked_add(y_row_bytes)?;
+    let uv_needed = uv_stride.checked_mul(h.div_ceil(2) - 1)?.checked_add(uv_row_bytes)?;
+    if y_plane.len() < y_needed || uv_plane.len() < uv_needed { return None; }
+    let out_len = w.checked_mul(h)?.checked_mul(4)?;
+    scratch.resize(out_len, 255);
+
+    let (y_off, y_inv, uv_inv) = if matches!(frame.color_range_enum(), Some(FrameColorRange::Full)) {
+        (0.0f32, 1.0f32 / 1023.0, 1.0f32 / 1023.0)
+    } else {
+        (64.0f32, 1.0f32 / 876.0, 1.0f32 / 896.0)
+    };
+    let layout = P010Layout {
+        y_plane, uv_plane, y_stride, uv_stride, y_row_bytes, uv_row_bytes, w, h,
+        y_off, y_inv, uv_inv, mat: yuv_matrix(frame),
+    };
+    let dst = &mut scratch[..out_len];
+    match frame.transfer_enum().unwrap_or(FrameTransfer::Unspecified) {
+        FrameTransfer::Pq => decode_p010_rows(&layout, dst, |r, g, b| {
+            tonemap_linear_hdr_to_srgb_bgra8(pq_eotf_sdr_units(r), pq_eotf_sdr_units(g), pq_eotf_sdr_units(b), 10_000.0 / 203.0)
+        }),
+        FrameTransfer::Hlg => decode_p010_rows(&layout, dst, |r, g, b| {
+            tonemap_linear_hdr_to_srgb_bgra8(hlg_inv_oetf_sdr_units(r), hlg_inv_oetf_sdr_units(g), hlg_inv_oetf_sdr_units(b), 1000.0 / 203.0)
+        }),
+        FrameTransfer::Linear => decode_p010_rows(&layout, dst, |r, g, b| {
+            [clamp_u8(linear_to_srgb(b) * 255.0), clamp_u8(linear_to_srgb(g) * 255.0), clamp_u8(linear_to_srgb(r) * 255.0), 255]
+        }),
+        FrameTransfer::Srgb | FrameTransfer::Unspecified => decode_p010_rows(&layout, dst, |r, g, b| {
+            [clamp_u8(b * 255.0), clamp_u8(g * 255.0), clamp_u8(r * 255.0), 255]
+        }),
     }
     Some(out_len)
 }
@@ -373,7 +364,7 @@ pub fn with_decoded_cpu_frame<R>(
                 width: frame.width,
                 height: frame.height,
                 stride: w * 4,
-                layout: CpuPixelLayout::Rgba8Opaque,
+                layout: CpuPixelLayout::Bgra8Opaque,
                 bytes: &scratch[..out_len],
             })
         }

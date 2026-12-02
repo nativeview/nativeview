@@ -2,11 +2,156 @@
 //! early initialization errors (`--features skia-vulkan`).
 
 use std::mem::ManuallyDrop;
+use std::sync::{Arc, Mutex};
 
 use ash::vk as ash_vk;
 use skia_safe::ColorType;
 
+use super::errors::classify_vk_present_err;
 use super::setup::{destroy_sync_objects, FrameSyncObjects};
+use crate::gpu::async_retirement::{
+    AsyncRetirementWorker, FenceWaitDriver, FenceWaitOutcome, GpuDropToken,
+};
+use crate::gpu::GpuSurfaceError;
+
+const MAX_POOLED_RETIREMENT_FENCES: usize = 8;
+const VK_RETIRE_WAIT_SLICE_NS: u64 = 10_000_000;
+
+struct VkRetirementDriver {
+    device: ash::Device,
+    free_fences: Arc<Mutex<Vec<ash_vk::Fence>>>,
+}
+
+impl FenceWaitDriver for VkRetirementDriver {
+    type Fence = ash_vk::Fence;
+
+    fn wait_fence(&mut self, ticket: u64, fence: &ash_vk::Fence) -> FenceWaitOutcome {
+        // SAFETY: `fence` is exclusively owned by this retirement worker until recycled/destroyed;
+        // `self.device` stays alive until `VulkanRetirementPool::shutdown()` joins this thread.
+        match unsafe { self.device.wait_for_fences(&[*fence], true, VK_RETIRE_WAIT_SLICE_NS) } {
+            Ok(()) => FenceWaitOutcome::Completed(ticket),
+            Err(ash_vk::Result::TIMEOUT) => FenceWaitOutcome::Pending,
+            Err(_) => FenceWaitOutcome::DeviceLost,
+        }
+    }
+
+    fn recycle_fence(&mut self, fence: ash_vk::Fence) {
+        // SAFETY: `fence` just signaled and is uniquely owned here.
+        if unsafe { self.device.reset_fences(&[fence]) }.is_ok() {
+            let mut pool = self.free_fences.lock().unwrap_or_else(|e| e.into_inner());
+            if pool.len() < MAX_POOLED_RETIREMENT_FENCES {
+                pool.push(fence);
+                return;
+            }
+        }
+        // SAFETY: fence not pooled; destroy while `self.device` is live.
+        unsafe { self.device.destroy_fence(fence, None) };
+    }
+
+    fn discard_fence(&mut self, fence: ash_vk::Fence) {
+        // SAFETY: `fence` is uniquely owned by this worker and `self.device` is still live.
+        unsafe { self.device.destroy_fence(fence, None) };
+    }
+}
+
+/// Push-based asynchronous Vulkan retirement worker with its own isolated `VkFence` pool
+/// (never touches `FrameSyncObjects::in_flight`, eliminating `vkWaitForFences`/`vkResetFences` races).
+pub(super) struct VulkanRetirementPool {
+    worker: Option<AsyncRetirementWorker<ash_vk::Fence>>,
+    free_fences: Arc<Mutex<Vec<ash_vk::Fence>>>,
+}
+
+impl VulkanRetirementPool {
+    pub(super) fn new() -> Self {
+        Self {
+            worker: None,
+            free_fences: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    #[inline]
+    pub(super) fn completed_ticket(&self) -> u64 {
+        self.worker.as_ref().map_or(0, AsyncRetirementWorker::completed_ticket)
+    }
+
+    pub(super) fn submit_and_enqueue(
+        &mut self,
+        device: &ash::Device,
+        queue: ash_vk::Queue,
+        ticket: u64,
+        batch: Vec<GpuDropToken>,
+    ) -> Result<(), GpuSurfaceError> {
+        let fence = {
+            let mut pool = self.free_fences.lock().unwrap_or_else(|e| e.into_inner());
+            pool.pop()
+        };
+        let fence = match fence {
+            Some(f) => f,
+            None => {
+                // SAFETY: `device` is a live Vulkan logical device.
+                unsafe { device.create_fence(&ash_vk::FenceCreateInfo::default(), None) }
+                    .map_err(|e| classify_vk_present_err(e, "vkCreateFence(retire)"))?
+            }
+        };
+        // SAFETY: `queue` and `fence` belong to `device`; empty submit completes strictly after
+        // all earlier draws on `queue` that sampled external textures in `batch`.
+        if let Err(e) = unsafe { device.queue_submit(queue, &[], fence) } {
+            // SAFETY: `fence` was not submitted; destroy immediately while `device` is live.
+            unsafe { device.destroy_fence(fence, None) };
+            return Err(classify_vk_present_err(e, "vkQueueSubmit(retire)"));
+        }
+        if self.worker.is_none() {
+            self.worker = AsyncRetirementWorker::spawn(
+                "nve-vk-retire",
+                VkRetirementDriver {
+                    device: device.clone(),
+                    free_fences: Arc::clone(&self.free_fences),
+                },
+                None,
+            );
+        }
+        if let Some(worker) = self.worker.as_ref() {
+            worker.enqueue(ticket, fence, batch);
+        } else {
+            // Synchronous fallback if OS refuses thread creation.
+            // SAFETY: `fence` was just submitted on `device`.
+            unsafe {
+                let _ = device.wait_for_fences(&[fence], true, u64::MAX);
+                device.destroy_fence(fence, None);
+            }
+            drop(batch);
+        }
+        Ok(())
+    }
+
+    pub(super) fn wait_drained(&self) {
+        if let Some(w) = self.worker.as_ref() {
+            w.wait_drained();
+        }
+    }
+
+    pub(super) fn mark_device_lost(&self) {
+        if let Some(w) = self.worker.as_ref() {
+            w.mark_device_lost();
+        }
+    }
+
+    /// Joins the retirement worker, drops every queued payload, and destroys all pooled `VkFence`s
+    /// strictly BEFORE `VulkanDeviceOwner` destroys `VkDevice`.
+    pub(super) fn shutdown(&mut self, device: &ash::Device) {
+        if let Some(mut w) = self.worker.take() {
+            w.shutdown();
+        }
+        let leftover: Vec<ash_vk::Fence> = {
+            let mut pool = self.free_fences.lock().unwrap_or_else(|e| e.into_inner());
+            pool.drain(..).collect()
+        };
+        for f in leftover {
+            // SAFETY: worker is joined and `device` is still live.
+            unsafe { device.destroy_fence(f, None) };
+        }
+    }
+}
 
 /// Owns `VkSurfaceKHR`, `VkSwapchainKHR`, and per-frame sync primitives.
 ///

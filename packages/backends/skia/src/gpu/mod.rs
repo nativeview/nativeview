@@ -14,6 +14,8 @@
 //! - CPU (always): `CpuSkiaSurface` (`skia_safe::surfaces::raster_n32_premul`) +
 //!   `SkiaCanvasRenderer`; hosts without a GPU swapchain blit its pixels (e.g. `softbuffer`).
 
+#[cfg(any(feature = "skia-vulkan", all(feature = "skia-d3d", target_os = "windows"), test))]
+pub(crate) mod async_retirement;
 pub mod cpu_surface;
 pub mod d3d12;
 pub(crate) mod external_texture;
