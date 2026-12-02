@@ -11,7 +11,7 @@ use crate::targets::direct_model::{
 use crate::writer::CodeWriter;
 
 use super::type_map::{RESULT, raw_encode_expr};
-use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt};
+use super::wire_codec_gen::emit_wire_encode_stmt;
 use super::wire_emitter::emit_dispatch_req_decode_with_prefix;
 use super::GENERATED_ALLOW_ATTR;
 
@@ -163,7 +163,7 @@ fn emit_async_arm(
         "                let _nve_parsed = (|| -> {RESULT}<_, nve_abi::codec::TransportError> {{"
     );
     let decoded_args =
-        emit_dispatch_req_decode_with_prefix(out, "                    ", &method.params, &req_shape, spec, "");
+        emit_dispatch_req_decode_with_prefix(out, "                    ", &method.params, &req_shape, "");
     let ok_tuple = if decoded_args.len() == 1 {
         decoded_args[0].clone()
     } else {
@@ -232,7 +232,7 @@ fn emit_async_arm(
                 writeln!(out, "                let mut _nve_wb_{idx} = nve_abi::codec::StackWriter::new(&mut _nve_sb_{idx});");
                 writeln!(out, "                let _nve_enc_{idx} = (|| -> {RESULT}<(), nve_abi::codec::CodecError> {{");
                 writeln!(out, "                    let _nve_wr_{idx} = &mut _nve_wb_{idx};");
-                emit_wire_encode_stmt(out, "                    ", &format!("_nve_wr_{idx}"), pn, &p.ty, ValAccess::Owned);
+                emit_wire_encode_stmt(out, "                    ", &format!("_nve_wr_{idx}"), pn, &p.ty);
                 writeln!(out, "                    {RESULT}::Ok(())");
                 writeln!(out, "                }})();");
                 writeln!(out, "                if _nve_enc_{idx}.is_err() {{ return nve_abi::NveModStatus::Codec.as_i32(); }}");

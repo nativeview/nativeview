@@ -140,7 +140,7 @@ pub(super) fn raw_decode_expr_with_prefix(
         HybridType::Enum(e) => {
             let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
             format!(
-                "{prefix}{e}::from_{repr}({expr}).ok_or(nve_abi::DecodeError::InvalidEnum(\"{e}\", ({expr}) as u32))"
+                "{prefix}{e}::try_from_{repr}({expr}).ok_or(nve_abi::DecodeError::InvalidEnum(\"{e}\", ({expr}) as u32))"
             )
         }
         HybridType::FixedArray { elem, len } => {
@@ -173,7 +173,7 @@ pub(super) fn raw_encode_expr_with_prefix(
         HybridType::ModStatus => format!("{expr}.as_i32()"),
         HybridType::Enum(e) => {
             let repr = spec.find_enum(e).map_or("u32", |en| en.repr_str());
-            format!("{expr}.to_{repr}()")
+            format!("{expr}.as_{repr}()")
         }
         HybridType::FixedArray { elem, .. } => format!(
             "{expr}.map(|_nve_e| {})",

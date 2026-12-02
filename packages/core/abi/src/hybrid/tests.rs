@@ -6,24 +6,11 @@ use crate::value::{BinMapWriter, BinValueView, BinWriter, NveMapEntry, NveValue,
 use super::*;
 
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, crate::ReprEnum)]
 enum Mode {
     #[default]
     Idle = 0,
     Busy = 7,
-}
-
-impl Mode {
-    const fn to_u32(self) -> u32 {
-        self as u32
-    }
-    const fn from_u32(raw: u32) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Idle),
-            7 => Some(Self::Busy),
-            _ => None,
-        }
-    }
 }
 crate::hybrid_enum_codec!(Mode);
 
@@ -424,7 +411,7 @@ fn raw_carriers_validate_before_becoming_rust_values() {
     assert_eq!(decode_bool(1), Ok(true));
     assert_eq!(decode_bool(2), Err(DecodeError::OutOfRange("bool")));
 
-    let mode = |raw: u32| decode_enum(i64::from(raw), "Mode", Mode::from_u32);
+    let mode = |raw: u32| decode_enum(i64::from(raw), "Mode", Mode::try_from_u32);
     // A `None` may carry an undeclared discriminant (zeroed `std::nullopt`): never decoded.
     assert_eq!(decode_opt(0, 99u32, mode), Ok(None));
     assert_eq!(decode_opt(1, 7u32, mode), Ok(Some(Mode::Busy)));

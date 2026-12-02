@@ -222,7 +222,7 @@ fn theme_snapshot_const_to_repr_c_bytes_matches_generated_wire_codec() {
             };
             let raw = RawThemeSnapshot::from(snap);
             let wire_bytes = nve_abi::codec::try_write_fixed::<THEME_SNAPSHOT_REPR_C_LEN>(|w| {
-                raw.encode_wire(w)
+                nve_abi::codec::NveEncode::encode(&raw, w)
             })
             .unwrap();
             assert_eq!(snap.to_repr_c_bytes(), wire_bytes);

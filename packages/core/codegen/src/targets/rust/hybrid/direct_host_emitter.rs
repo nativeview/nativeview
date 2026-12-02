@@ -23,7 +23,7 @@ use super::direct_host_ops::{emit_host_ops_struct, emit_host_traits};
 use super::direct_wire_bridge::emit_wire_to_direct_bridge;
 use super::GENERATED_ALLOW_ATTR;
 use super::type_map::{RESULT, raw_c_type, raw_decode_expr, raw_encode_expr, rust_owned_type, rust_param_type};
-use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr};
+use super::wire_codec_gen::{emit_wire_encode_stmt, wire_decode_exact_expr};
 
 pub(super) fn emit_direct_host_module(
     out: &mut CodeWriter,
@@ -243,7 +243,7 @@ fn err_const_expr(err: &DirectErrKind, status_variant: &str) -> String {
     }
 }
 
-fn direct_ok_decode_expr(ok: &DirectOkKind, codec_e: &str, spec: &HybridFileSpec) -> String {
+fn direct_ok_decode_expr(ok: &DirectOkKind, codec_e: &str) -> String {
     match ok {
         DirectOkKind::Void => {
             format!("if _nve_b.is_empty() {{ {RESULT}::Ok(()) }} else {{ {RESULT}::Err({codec_e}) }}")
@@ -256,7 +256,7 @@ fn direct_ok_decode_expr(ok: &DirectOkKind, codec_e: &str, spec: &HybridFileSpec
         | DirectOkKind::WireEncoded(ty)
         | DirectOkKind::OptPod { inner: ty, .. }
         | DirectOkKind::OptWireEncoded(ty) => {
-            format!("{}.map_err(|_| {codec_e})", wire_decode_exact_expr("_nve_b", ty, spec))
+            format!("{}.map_err(|_| {codec_e})", wire_decode_exact_expr("_nve_b", ty))
         }
     }
 }
@@ -323,7 +323,7 @@ fn emit_direct_client_sync_method(
         writeln!(out, "        let mut _nve_wb_{idx} = nve_abi::codec::StackWriter::new(&mut _nve_sb_{idx});");
         writeln!(out, "        let _nve_enc_{idx} = (|| -> {RESULT}<(), nve_abi::codec::CodecError> {{");
         writeln!(out, "            let _nve_wr_{idx} = &mut _nve_wb_{idx};");
-        emit_wire_encode_stmt(out, "            ", &format!("_nve_wr_{idx}"), pn, ty, ValAccess::Param);
+        emit_wire_encode_stmt(out, "            ", &format!("_nve_wr_{idx}"), pn, ty);
         writeln!(out, "            {RESULT}::Ok(())");
         writeln!(out, "        }})();");
         writeln!(out, "        if _nve_enc_{idx}.is_err() {{ return {RESULT}::Err({}); }}", err_const_expr(&ret.err, "Codec"));
@@ -333,7 +333,7 @@ fn emit_direct_client_sync_method(
     let map_st = err_map_expr(&ret.err, "_nve_code");
     let codec_e = err_const_expr(&ret.err, "Codec");
     if ret.uses_sync_ok_sink() {
-        let decode_expr = direct_ok_decode_expr(&ret.ok, &codec_e, spec);
+        let decode_expr = direct_ok_decode_expr(&ret.ok, &codec_e);
         if ret.err == DirectErrKind::String {
             let helper = if ret.is_option_ok() {
                 "direct_call_opt_string_err_bytes_sink"
@@ -431,7 +431,7 @@ fn emit_direct_client_async_method(
 
     let codec_e = err_const_expr(&ret.err, "Codec");
     let map_st = err_map_expr(&ret.err, "_nve_st");
-    let decode_body = direct_ok_decode_expr(&ret.ok, &codec_e, spec);
+    let decode_body = direct_ok_decode_expr(&ret.ok, &codec_e);
     let helper = if ret.is_option_ok() {
         "decode_async_opt_payload"
     } else {
@@ -482,7 +482,7 @@ fn emit_direct_client_async_method(
                 writeln!(out, "        let mut _nve_wb_{idx} = nve_abi::codec::StackWriter::new(&mut _nve_sb_{idx});");
                 writeln!(out, "        let _nve_enc_{idx} = (|| -> {RESULT}<(), nve_abi::codec::CodecError> {{");
                 writeln!(out, "            let _nve_wr_{idx} = &mut _nve_wb_{idx};");
-                emit_wire_encode_stmt(out, "            ", &format!("_nve_wr_{idx}"), &pn, &p.ty, ValAccess::Param);
+                emit_wire_encode_stmt(out, "            ", &format!("_nve_wr_{idx}"), &pn, &p.ty);
                 writeln!(out, "            {RESULT}::Ok(())");
                 writeln!(out, "        }})();");
                 writeln!(out, "        if _nve_enc_{idx}.is_err() {{ on_done({RESULT}::Err({codec_e})); return ::core::option::Option::None; }}");

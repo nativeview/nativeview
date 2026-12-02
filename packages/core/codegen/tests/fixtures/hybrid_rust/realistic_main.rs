@@ -75,7 +75,7 @@ fn main() {
         assert_eq!(take((vt.blake3)(h, NveBufferSlice::from_slice(&[1, 2]))), vec![2, 1]);
 
         // `DigestHeader` holds an enum and a `bool`, so it returns as its raw carrier.
-        let raw_hdr = (vt.hash_with)(h, HashAlgorithm::Sha512.to_u32(), NveBufferSlice::from_slice(&[1, 2, 3, 4]));
+        let raw_hdr = (vt.hash_with)(h, HashAlgorithm::Sha512.as_u32(), NveBufferSlice::from_slice(&[1, 2, 3, 4]));
         assert_eq!((raw_hdr.algorithm, raw_hdr.verified), (2, 1));
         let hdr = raw_hdr.decode().unwrap();
         assert_eq!((hdr.algorithm, hdr.byte_len, hdr.verified, hdr.anchor.x), (HashAlgorithm::Sha512, 4, true, 3.5));
@@ -131,7 +131,7 @@ fn main() {
         let entries = [
             NveMapEntry::new("source_url", NveValue::from_str("https://nve.dev/v.mp4")),
             NveMapEntry::new("muted", NveValue::bool(true)),
-            NveMapEntry::new("quality", NveValue::i64(VideoQuality::Uhd4k.to_u32() as i64)),
+            NveMapEntry::new("quality", NveValue::i64(VideoQuality::Uhd4k.as_u32() as i64)),
             NveMapEntry::new("drm_key", NveValue::from_bytes(&[5, 6])),
             NveMapEntry::new("chapters", NveValue::from_bytes(&chapters)),
             NveMapEntry::new("metadata", NveValue::array(&meta_items)),

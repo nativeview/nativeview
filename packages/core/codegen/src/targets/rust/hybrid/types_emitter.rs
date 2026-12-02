@@ -5,12 +5,11 @@ use crate::naming::{escape_c_like_string, rust_ident};
 use crate::schema::hybrid::{HybridEnumSpec, HybridFileSpec, HybridStructSpec, HybridType, PodOptionScope};
 use crate::writer::CodeWriter;
 
-use super::{emit_doc_comments, GENERATED_ALLOW_ATTR};
+use super::emit_doc_comments;
 use super::type_map::{
     CodecSupport, DEFAULT, FROM, RESULT, default_expr, needs_manual_default, needs_raw, raw_c_type,
     raw_decode_expr, raw_encode_expr, rust_owned_type,
 };
-use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_expr};
 
 /// One field of an emitted Rust struct.
 pub(super) struct RecordField<'a> {
@@ -43,12 +42,19 @@ pub(super) fn emit_record_with_default(
 ) {
     let manual_default = emit_default && fields.iter().any(|f| needs_manual_default(f.hybrid));
     for attr in attrs {
-        writeln!(out, "{attr}");
+        if attr.starts_with("#[repr(") {
+            writeln!(out, "{attr}");
+        }
     }
     if !emit_default || manual_default {
         writeln!(out, "#[derive({derives})]");
     } else {
         writeln!(out, "#[derive({derives}, Default)]");
+    }
+    for attr in attrs {
+        if !attr.starts_with("#[repr(") {
+            writeln!(out, "{attr}");
+        }
     }
     writeln!(out, "pub struct {name} {{");
     for f in fields {
@@ -83,10 +89,18 @@ pub(super) fn emit_rust_enum(
     let is_err = e.is_signed_error_enum();
     emit_doc_comments(out, "", e.doc.as_deref());
     writeln!(out, "#[repr({repr})]");
-    writeln!(
-        out,
-        "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]"
-    );
+    if has_direct {
+        writeln!(
+            out,
+            "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum, nve_abi::NveCodec)]"
+        );
+        writeln!(out, "#[nve_codec(crate_path = \"nve_abi::codec\")]");
+    } else {
+        writeln!(
+            out,
+            "#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, nve_abi::ReprEnum)]"
+        );
+    }
     writeln!(out, "pub enum {name} {{");
     for (idx, v) in e.variants.iter().enumerate() {
         emit_doc_comments(out, "    ", v.doc.as_deref());
@@ -97,34 +111,6 @@ pub(super) fn emit_rust_enum(
     }
     writeln!(out, "}}");
     writeln!(out);
-    writeln!(out, "impl {name} {{");
-    writeln!(out, "    #[inline]");
-    writeln!(out, "    pub const fn to_{repr}(self) -> {repr} {{");
-    writeln!(out, "        self as {repr}");
-    writeln!(out, "    }}");
-    writeln!(out);
-    writeln!(out, "    #[inline]");
-    writeln!(
-        out,
-        "    pub const fn from_{repr}(raw: {repr}) -> ::core::option::Option<Self> {{"
-    );
-    writeln!(out, "        match raw {{");
-    for v in &e.variants {
-        writeln!(out, "            {} => ::core::option::Option::Some(Self::{}),", v.value, v.name);
-    }
-    writeln!(out, "            _ => ::core::option::Option::None,");
-    writeln!(out, "        }}");
-    writeln!(out, "    }}");
-    if uses_legacy && !is_err && repr != "u32" {
-        writeln!(out);
-        writeln!(out, "    #[inline]");
-        writeln!(out, "    pub const fn to_u32(self) -> u32 {{ self as u32 }}");
-        writeln!(out, "    #[inline]");
-        writeln!(out, "    pub const fn from_u32(raw: u32) -> ::core::option::Option<Self> {{");
-        writeln!(out, "        if raw > {repr}::MAX as u32 {{ return ::core::option::Option::None; }}");
-        writeln!(out, "        Self::from_{repr}(raw as {repr})");
-        writeln!(out, "    }}");
-    }
     if is_err {
         let fallback = e
             .variants
@@ -134,10 +120,10 @@ pub(super) fn emit_rust_enum(
             .map_or("Unsupported", |v| v.name.as_str());
         let cancelled = e.variants.iter().find(|v| v.name == "Cancelled").map(|v| v.name.as_str());
         let unsupported = e.variants.iter().find(|v| v.name == "Unsupported").map(|v| v.name.as_str());
-        writeln!(out);
+        writeln!(out, "impl {name} {{");
         writeln!(out, "    #[inline]");
         writeln!(out, "    pub const fn from_status_code(raw: i32) -> Self {{");
-        writeln!(out, "        if let ::core::option::Option::Some(v) = Self::from_i32(raw) {{ return v; }}");
+        writeln!(out, "        if let ::core::option::Option::Some(v) = Self::try_from_i32(raw) {{ return v; }}");
         if let Some(c) = cancelled {
             writeln!(out, "        if raw == nve_abi::NveModStatus::Cancelled.as_i32() {{ return Self::{c}; }}");
         }
@@ -146,29 +132,8 @@ pub(super) fn emit_rust_enum(
         }
         writeln!(out, "        Self::{fallback}");
         writeln!(out, "    }}");
-    }
-    if has_direct {
-        let (put_fn, read_fn) = match repr {
-            "u8" => ("put_u8", "read_u8"),
-            "u16" => ("put_u16", "read_u16"),
-            "i32" => ("put_i32", "read_i32"),
-            _ => ("put_u32", "read_u32"),
-        };
+        writeln!(out, "}}");
         writeln!(out);
-        writeln!(out, "    #[inline]");
-        writeln!(out, "    pub fn encode_wire(&self, w: &mut impl nve_abi::codec::ByteSink) -> {RESULT}<(), nve_abi::codec::CodecError> {{");
-        writeln!(out, "        nve_abi::codec::ByteSink::{put_fn}(w, self.to_{repr}())");
-        writeln!(out, "    }}");
-        writeln!(out);
-        writeln!(out, "    #[inline]");
-        writeln!(out, "    pub fn decode_wire(r: &mut nve_abi::codec::ByteReader<'_>) -> {RESULT}<Self, nve_abi::codec::CodecError> {{");
-        writeln!(out, "        let raw = r.{read_fn}()?;");
-        writeln!(out, "        Self::from_{repr}(raw).ok_or(nve_abi::codec::CodecError::BadEnum {{ ty: \"{name}\", raw: raw as i64 }})");
-        writeln!(out, "    }}");
-    }
-    writeln!(out, "}}");
-    writeln!(out);
-    if is_err {
         writeln!(out, "impl ::core::fmt::Display for {name} {{");
         writeln!(out, "    fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {{");
         writeln!(out, "        ::core::fmt::Debug::fmt(self, f)");
@@ -178,7 +143,14 @@ pub(super) fn emit_rust_enum(
         writeln!(out);
     }
     if uses_legacy && !is_err {
-        writeln!(out, "nve_abi::hybrid_enum_codec!({name});");
+        if repr == "u32" {
+            writeln!(out, "nve_abi::hybrid_enum_codec!({name});");
+        } else {
+            writeln!(
+                out,
+                "nve_abi::hybrid_enum_codec!({name}, {repr}, as_{repr}, try_from_{repr});"
+            );
+        }
         writeln!(out);
     }
 }
@@ -209,59 +181,26 @@ pub(super) fn emit_rust_struct(
         .collect();
     let is_pod = s.is_pod(spec);
     let eq_hash = s.supports_eq_and_hash(spec);
-    let derives = match (is_pod, eq_hash) {
-        (true, true) => "Debug, Clone, Copy, PartialEq, Eq, Hash",
-        (true, false) => "Debug, Clone, Copy, PartialEq",
-        (false, true) => "Debug, Clone, PartialEq, Eq, Hash",
-        (false, false) => "Debug, Clone, PartialEq",
+    let derives = match (is_pod, eq_hash, has_direct) {
+        (true, true, true) => "Debug, Clone, Copy, PartialEq, Eq, Hash, nve_abi::NveCodec",
+        (true, false, true) => "Debug, Clone, Copy, PartialEq, nve_abi::NveCodec",
+        (false, true, true) => "Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec",
+        (false, false, true) => "Debug, Clone, PartialEq, nve_abi::NveCodec",
+        (true, true, false) => "Debug, Clone, Copy, PartialEq, Eq, Hash",
+        (true, false, false) => "Debug, Clone, Copy, PartialEq",
+        (false, true, false) => "Debug, Clone, PartialEq, Eq, Hash",
+        (false, false, false) => "Debug, Clone, PartialEq",
     };
-    let attrs: &[&str] = if is_pod { &["#[repr(C)]"] } else { &[] };
+    let attrs: &[&str] = match (is_pod, has_direct) {
+        (true, true) => &["#[repr(C)]", "#[nve_codec(crate_path = \"nve_abi::codec\")]"],
+        (true, false) => &["#[repr(C)]"],
+        (false, true) => &["#[nve_codec(crate_path = \"nve_abi::codec\")]"],
+        (false, false) => &[],
+    };
     emit_record_with_default(out, attrs, derives, name, &fields, s.supports_default(spec));
     let struct_ty = HybridType::Struct(name.clone());
     if is_pod && needs_raw(&struct_ty, spec) {
         emit_raw_carrier(out, s, spec);
-    }
-
-    if has_direct {
-        let w_arg = if s.fields.is_empty() { "_nve_w" } else { "w" };
-        let r_arg = if s.fields.is_empty() { "_nve_r" } else { "r" };
-        writeln!(out, "{GENERATED_ALLOW_ATTR}");
-        writeln!(out, "impl {name} {{");
-        writeln!(
-            out,
-            "    pub fn encode_wire(&self, {w_arg}: &mut impl nve_abi::codec::ByteSink) -> {RESULT}<(), nve_abi::codec::CodecError> {{"
-        );
-        for f in &s.fields {
-            let ident = rust_ident(&f.name);
-            emit_wire_encode_stmt(
-                out,
-                "        ",
-                w_arg,
-                &format!("&self.{ident}"),
-                &f.ty,
-                ValAccess::Ref,
-            );
-        }
-        writeln!(out, "        {RESULT}::Ok(())");
-        writeln!(out, "    }}");
-        writeln!(out);
-        writeln!(
-            out,
-            "    pub fn decode_wire({r_arg}: &mut nve_abi::codec::ByteReader<'_>) -> {RESULT}<Self, nve_abi::codec::CodecError> {{"
-        );
-        writeln!(out, "        {RESULT}::Ok(Self {{");
-        for f in &s.fields {
-            let ident = rust_ident(&f.name);
-            writeln!(
-                out,
-                "            {ident}: {},",
-                wire_decode_expr(r_arg, &f.ty, spec, false)
-            );
-        }
-        writeln!(out, "        }})");
-        writeln!(out, "    }}");
-        writeln!(out, "}}");
-        writeln!(out);
     }
 
     if uses_legacy {

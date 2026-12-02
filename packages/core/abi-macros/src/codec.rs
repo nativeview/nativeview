@@ -418,11 +418,11 @@ fn parse(tokens: &[Tok]) -> Result<ParsedCodec, String> {
 
 fn repr_read_write(repr: &str) -> (&'static str, &'static str, usize) {
     match repr {
-        "u8" => ("read_u8", "write_u8", 1),
-        "u16" => ("read_u16", "write_u16", 2),
-        "u32" => ("read_u32", "write_u32", 4),
-        "i32" => ("read_i32", "write_i32", 4),
-        _ => ("read_u8", "write_u8", 1),
+        "u8" => ("read_u8", "put_u8", 1),
+        "u16" => ("read_u16", "put_u16", 2),
+        "u32" => ("read_u32", "put_u32", 4),
+        "i32" => ("read_i32", "put_i32", 4),
+        _ => ("read_u8", "put_u8", 1),
     }
 }
 
@@ -499,7 +499,7 @@ fn emit(p: &ParsedCodec) -> String {
                         #[inline] pub const fn from_repr(__nve_raw: {repr}) -> ::core::option::Option<Self> {{ match __nve_raw {{ {from_arms} _ => ::core::option::Option::None }} }} \
                     }}"
                 ));
-                let enc = format!("__nve_w.{write_fn}(self.to_repr()); ::core::result::Result::Ok(())");
+                let enc = format!("{c}::ByteSink::{write_fn}(__nve_w, self.to_repr())");
                 let dec = format!(
                     "let __nve_raw = __nve_r.{read_fn}()?; \
                      Self::from_repr(__nve_raw).ok_or({c}::CodecError::BadEnum {{ ty: {ty_str}, raw: ::core::primitive::i64::from(__nve_raw) }})"
@@ -513,13 +513,15 @@ fn emit(p: &ParsedCodec) -> String {
                     let t = v.tag;
                     match &v.fields {
                         VariantFields::Unit => {
-                            enc_arms.push_str(&format!("Self::{vn} => {{ __nve_w.write_u8({t}_u8); }}"));
+                            enc_arms.push_str(&format!(
+                                "Self::{vn} => {{ {c}::ByteSink::put_u8(__nve_w, {t}_u8)?; }}"
+                            ));
                             dec_arms.push_str(&format!("{t}_u8 => ::core::result::Result::Ok(Self::{vn}),"));
                         }
                         VariantFields::Tuple(tys) => {
                             let bindings: Vec<String> = (0..tys.len()).map(|i| format!("__f{i}")).collect();
                             let bind_list = bindings.join(", ");
-                            let mut body = format!("__nve_w.write_u8({t}_u8);");
+                            let mut body = format!("{c}::ByteSink::put_u8(__nve_w, {t}_u8)?;");
                             let mut dfields = String::new();
                             for (i, ty) in tys.iter().enumerate() {
                                 body.push_str(&format!("<{ty} as {c}::NveEncode>::encode(__f{i}, __nve_w)?;"));
@@ -530,7 +532,7 @@ fn emit(p: &ParsedCodec) -> String {
                         }
                         VariantFields::Named(fields) => {
                             let mut pats = Vec::with_capacity(fields.len());
-                            let mut body = format!("__nve_w.write_u8({t}_u8);");
+                            let mut body = format!("{c}::ByteSink::put_u8(__nve_w, {t}_u8)?;");
                             let mut dfields = String::new();
                             for (fname, ty) in fields {
                                 let bare = fname.strip_prefix("r#").unwrap_or(fname);
@@ -558,7 +560,7 @@ fn emit(p: &ParsedCodec) -> String {
         "{extra} \
          impl {c}::NveEncode for {id} {{ \
              #[inline] \
-             fn encode(&self, __nve_w: &mut {c}::ByteWriter) -> ::core::result::Result<(), {c}::CodecError> {{ {encode_body} }} \
+             fn encode<__NveW: {c}::ByteSink + ?Sized>(&self, __nve_w: &mut __NveW) -> ::core::result::Result<(), {c}::CodecError> {{ {encode_body} }} \
          }} \
          impl {c}::NveDecode for {id} {{ \
              const MIN_ENCODED_BYTES: usize = {min_bytes}; \

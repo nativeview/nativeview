@@ -159,7 +159,7 @@ impl DirectOsProbeApp {
             return;
         };
         let raw_kind = props.get("kind").and_then(|v| v.as_i64()).unwrap_or(3) as u8;
-        let kind = StandardPathKind::from_u8(raw_kind).unwrap_or(StandardPathKind::Temp);
+        let kind = StandardPathKind::try_from_u8(raw_kind).unwrap_or(StandardPathKind::Temp);
         let res = client.standard_path(kind);
         let mut w = BinWriter::with_capacity(128);
         w.map(|m| match &res {
@@ -458,8 +458,8 @@ impl DirectOsProbeApp {
             m.key("theme_status")
                 .i64(i64::from(status_code_val(&theme_res)));
             if let Ok(t) = theme_res {
-                m.key("color_scheme").i64(i64::from(t.color_scheme.to_u8()));
-                m.key("contrast").i64(i64::from(t.contrast.to_u8()));
+                m.key("color_scheme").i64(i64::from(t.color_scheme.as_u8()));
+                m.key("contrast").i64(i64::from(t.contrast.as_u8()));
                 m.key("reduced_motion").bool(t.reduced_motion);
                 m.key("reduced_transparency").bool(t.reduced_transparency);
                 m.key("accent_rgba").i64(i64::from(t.accent_rgba));

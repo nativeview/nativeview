@@ -21,9 +21,7 @@ use super::type_map::{
     RESULT, c_zero_value, raw_c_type_with_prefix, raw_decode_expr_with_prefix,
     raw_encode_expr_with_prefix, rust_owned_type_with_prefix,
 };
-use super::wire_codec_gen::{
-    ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr_with_prefix,
-};
+use super::wire_codec_gen::{emit_wire_encode_stmt, wire_decode_exact_expr_with_prefix};
 
 pub(super) fn emit_direct_rust_wasm_export_fn(
     out: &mut CodeWriter,
@@ -182,7 +180,6 @@ pub(super) fn emit_direct_rust_wasm_export_fn(
                 let dec = wire_decode_exact_expr_with_prefix(
                     &format!("_nve_raw{idx}"),
                     &p.ty,
-                    spec,
                     "$crate::",
                 );
                 writeln!(
@@ -308,7 +305,7 @@ fn emit_wasm_ok_delivery(
                     out,
                     "{indent}match nve_abi::codec::try_with_stack_writer::<512, _, _>(|_nve_w| {{"
                 );
-                emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", val, ty, ValAccess::Owned);
+                emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", val, ty);
                 writeln!(out, "{indent}    {RESULT}::Ok(())");
                 writeln!(
                     out,
@@ -333,7 +330,6 @@ fn emit_wasm_ok_delivery(
                     "_nve_w",
                     "_nve_v",
                     inner,
-                    ValAccess::Owned,
                 );
                 writeln!(out, "{indent}            {RESULT}::Ok(())");
                 writeln!(

@@ -8,7 +8,7 @@ use core::marker::PhantomData;
 use core::mem::{align_of, size_of};
 use core::num::NonZeroU32;
 
-use nve_codec::{ByteReader, ByteWriter, CodecError, NveCodec, NveDecode, NveEncode};
+use nve_codec::{ByteReader, ByteSink, CodecError, NveCodec, NveDecode, NveEncode};
 use nve_hash::{const_id, xxh64, Xxh64Hasher};
 use nve_interop::crdt::OpId;
 
@@ -225,9 +225,8 @@ impl fmt::Display for SessionId {
 
 impl NveEncode for SessionId {
     #[inline]
-    fn encode(&self, w: &mut ByteWriter) -> Result<(), CodecError> {
-        w.write_u32(self.0.get());
-        Ok(())
+    fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
+        w.put_u32(self.0.get())
     }
 }
 

@@ -377,7 +377,7 @@ impl WorkspaceState {
             scale_factor_x100: r.read_u16()?,
         };
         let locale = LocaleSnapshot {
-            text_direction: TextDirection::from_u8(r.read_u8()?)?,
+            text_direction: TextDirection::try_from_u8(r.read_u8()?)?,
             uses_24h_clock: r.read_bool()?,
             tag: r.read_str()?,
             language: r.read_str()?,

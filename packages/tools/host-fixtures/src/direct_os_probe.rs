@@ -152,8 +152,8 @@ impl NveApp for DirectOsProbeApp {
             let mut w = BinWriter::with_capacity(128);
             w.map(|m| {
                 m.key("flags").i64(i64::from(flags));
-                m.key("color_scheme").i64(i64::from(t.color_scheme.to_u8()));
-                m.key("contrast").i64(i64::from(t.contrast.to_u8()));
+                m.key("color_scheme").i64(i64::from(t.color_scheme.as_u8()));
+                m.key("contrast").i64(i64::from(t.contrast.as_u8()));
                 m.key("reduced_motion").bool(t.reduced_motion);
                 m.key("reduced_transparency").bool(t.reduced_transparency);
                 m.key("accent_rgba").i64(i64::from(t.accent_rgba));

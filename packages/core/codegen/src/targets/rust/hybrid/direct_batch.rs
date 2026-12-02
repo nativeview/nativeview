@@ -10,7 +10,7 @@ use crate::writer::CodeWriter;
 
 use super::direct_batch_exec::{emit_batch_op_ref_and_iter, emit_default_execute_batch};
 use super::type_map::{RESULT, rust_owned_type, rust_param_type};
-use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_expr};
+use super::wire_codec_gen::{emit_wire_encode_stmt, wire_decode_expr};
 use super::{emit_doc_comments, GENERATED_ALLOW_ATTR};
 
 /// Emits `<Pascal>Batch<'a>`, reply decoder fn pointers, `<Pascal>BatchOpRef`, `<Pascal>BatchIter<'a>`,
@@ -25,17 +25,16 @@ pub(super) fn emit_rust_batch_core(
     let snake = to_snake_case(&m.name);
     let hash_const = mod_schema_hash_const(&m.name);
 
-    emit_reply_decoders(out, batch, &snake, spec);
+    emit_reply_decoders(out, batch, &snake);
     emit_batch_builder(out, batch, &pascal, &snake, &hash_const, spec);
-    emit_batch_op_ref_and_iter(out, batch, &pascal, &hash_const, spec);
-    emit_default_execute_batch(out, batch, &pascal, &snake, &hash_const, spec);
+    emit_batch_op_ref_and_iter(out, batch, &pascal, &hash_const);
+    emit_default_execute_batch(out, batch, &pascal, &snake, &hash_const);
 }
 
 fn emit_reply_decoders(
     out: &mut CodeWriter,
     batch: &DirectBatchSpec<'_>,
     snake: &str,
-    spec: &HybridFileSpec,
 ) {
     if !batch.has_replies {
         return;
@@ -46,7 +45,7 @@ fn emit_reply_decoders(
         }
         let mn = rust_ident(&bm.method.name);
         let ok_ty = rust_owned_type(bm.ok_ty);
-        let dec = wire_decode_expr("_nve_r", bm.ok_ty, spec, false);
+        let dec = wire_decode_expr("_nve_r", bm.ok_ty, false);
         writeln!(out, "{GENERATED_ALLOW_ATTR}");
         writeln!(
             out,
@@ -91,7 +90,6 @@ fn emit_batch_op_encode(
                 "_nve_w",
                 &rust_ident(&p.name),
                 &p.ty,
-                ValAccess::Param,
             );
         }
         writeln!(out, "                    {RESULT}::Ok(())");
@@ -116,7 +114,6 @@ fn emit_batch_op_encode(
                 "_nve_w",
                 &rust_ident(&p.name),
                 &p.ty,
-                ValAccess::Param,
             );
         }
         writeln!(out, "                    {RESULT}::Ok(())");

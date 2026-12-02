@@ -18,7 +18,7 @@ fn rust_batch_map_op_err_closure(err: &DirectErrKind, prefix: &str) -> String {
             "|_nve_c| nve_abi::NveModStatus::try_from_i32(_nve_c).filter(|&_s| nve_abi::is_batch_op_status(_s))".to_owned()
         }
         DirectErrKind::CustomEnum(name) => format!(
-            "|_nve_c| if nve_abi::NveModStatus::try_from_i32(_nve_c).is_some_and(nve_abi::is_batch_protocol_status) {{ ::core::option::Option::None }} else {{ {prefix}{name}::from_i32(_nve_c) }}"
+            "|_nve_c| if nve_abi::NveModStatus::try_from_i32(_nve_c).is_some_and(nve_abi::is_batch_protocol_status) {{ ::core::option::Option::None }} else {{ {prefix}{name}::try_from_i32(_nve_c) }}"
         ),
         DirectErrKind::String => "|_| ::core::option::Option::None".to_owned(),
     }
@@ -44,7 +44,7 @@ fn rust_batch_err_to_status_stmt(
             writeln!(out, "{indent}    error.as_i32()");
         }
         DirectErrKind::CustomEnum(_) => {
-            writeln!(out, "{indent}    error.to_i32()");
+            writeln!(out, "{indent}    error.as_i32()");
         }
         DirectErrKind::String => {
             if uses_err_sink {

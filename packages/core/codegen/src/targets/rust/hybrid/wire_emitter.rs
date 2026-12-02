@@ -19,7 +19,7 @@ use super::direct_batch_wire_emitter::{
     emit_wire_dispatch_batch_arm,
 };
 use super::type_map::{RESULT, rust_owned_type_with_prefix};
-use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_expr_with_prefix};
+use super::wire_codec_gen::{emit_wire_encode_stmt, wire_decode_expr_with_prefix};
 use super::GENERATED_ALLOW_ATTR;
 
 /// Emits `pub mod wire { ... }` for every `binding = "direct"` module with `emit_wire == true`.
@@ -140,9 +140,6 @@ fn qualify_super_param_type(ty: &HybridType) -> String {
     }
 }
 
-fn wire_decode_super_expr(r: &str, ty: &HybridType, spec: &HybridFileSpec, borrow_leaf: bool) -> String {
-    wire_decode_expr_with_prefix(r, ty, spec, borrow_leaf, "super::")
-}
 
 fn map_transport_err_expr(err: &DirectErrKind, e: &str) -> String {
     match err {
@@ -181,7 +178,7 @@ fn emit_wire_client_sync_method(
     let mid = format!("super::{}", mod_method_id_const(&m.name, &method.name));
     let req_shape = classify_wire_params(&method.params, spec);
     let reply_shape = classify_wire_single(ok_ty, spec);
-    let reply_decode = build_wire_slice_decode("_nve_reply", ok_ty, &reply_shape, spec);
+    let reply_decode = build_wire_slice_decode("_nve_reply", ok_ty, &reply_shape);
 
     let call_expr = format!(
         "nve_abi::codec::call_sync_decode(&self.transport, {svc}, {mid}, _nve_req_buf, move |_nve_reply| {{ {reply_decode} }})"
@@ -224,7 +221,7 @@ fn emit_wire_client_async_method(
     let mid = format!("super::{}", mod_method_id_const(&m.name, &method.name));
     let req_shape = classify_wire_params(&method.params, spec);
     let reply_shape = classify_wire_single(ok_ty, spec);
-    let reply_decode = build_wire_slice_decode("_nve_reply", ok_ty, &reply_shape, spec);
+    let reply_decode = build_wire_slice_decode("_nve_reply", ok_ty, &reply_shape);
     let map_e = map_transport_err_expr(&ret.err, "_nve_te");
 
     writeln!(out, "            let mut _nve_on_done = ::core::option::Option::Some(on_done);");
@@ -281,7 +278,7 @@ fn emit_encode_params_into(
             let p = rust_ident(&params[0].name);
             let sz = fixed_wire_size(ty, spec).unwrap_or(8);
             writeln!(out, "{indent}let {result_var} = match nve_abi::codec::try_write_fixed::<{sz}>(|_nve_w| {{");
-            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", &p, ty, ValAccess::Param);
+            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", &p, ty);
             writeln!(out, "{indent}    {RESULT}::Ok(())");
             writeln!(out, "{indent}}}) {{");
             writeln!(out, "{indent}    {RESULT}::Ok(_nve_arr) => {{ let _nve_req_buf: &[u8] = &_nve_arr; {use_req_expr} }}");
@@ -290,7 +287,7 @@ fn emit_encode_params_into(
         }
         WirePayloadShape::FixedStruct { size, .. } => {
             let p = rust_ident(&params[0].name);
-            writeln!(out, "{indent}let {result_var} = match nve_abi::codec::try_write_fixed::<{size}>(|_nve_w| {p}.encode_wire(_nve_w)) {{");
+            writeln!(out, "{indent}let {result_var} = match nve_abi::codec::try_write_fixed::<{size}>(|_nve_w| nve_abi::codec::NveEncode::encode(&{p}, _nve_w)) {{");
             writeln!(out, "{indent}    {RESULT}::Ok(_nve_arr) => {{ let _nve_req_buf: &[u8] = &_nve_arr; {use_req_expr} }}");
             writeln!(out, "{indent}    {RESULT}::Err(_nve_ce) => {RESULT}::Err(nve_abi::codec::TransportError::Codec(_nve_ce)),");
             writeln!(out, "{indent}}};");
@@ -311,7 +308,7 @@ fn emit_encode_params_into(
             writeln!(out, "{indent}let {result_var} = nve_abi::codec::try_with_stack_writer::<512, _, nve_abi::codec::TransportError>(|_nve_w| {{");
             for p in params {
                 let pn = rust_ident(&p.name);
-                emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", &pn, &p.ty, ValAccess::Param);
+                emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", &pn, &p.ty);
             }
             writeln!(out, "{indent}    {RESULT}::Ok(())");
             writeln!(out, "{indent}}}, |_nve_req_buf| {use_req_expr});");
@@ -323,7 +320,6 @@ fn build_wire_slice_decode(
     slice: &str,
     ty: &HybridType,
     shape: &WirePayloadShape,
-    spec: &HybridFileSpec,
 ) -> String {
     match shape {
         WirePayloadShape::Empty => format!(
@@ -341,19 +337,17 @@ fn build_wire_slice_decode(
         ),
         WirePayloadShape::FixedScalar(_)
         | WirePayloadShape::FixedStruct { .. }
-        | WirePayloadShape::Positional => {
-            let dec = wire_decode_super_expr("_nve_r", ty, spec, false);
-            format!(
-                "let mut _nve_rb = nve_abi::codec::ByteReader::new({slice}); let _nve_r = &mut _nve_rb; let _nve_v = {dec}; _nve_rb.finish()?; {RESULT}::Ok(_nve_v)"
-            )
-        }
+        | WirePayloadShape::Positional => format!(
+            "<{} as nve_abi::codec::NveDecode>::decode_exact({slice}).map_err(nve_abi::codec::TransportError::Codec)",
+            qualify_super_type(ty)
+        ),
     }
 }
 
 fn map_backend_err_to_transport(err: &DirectErrKind) -> &'static str {
     match err {
         DirectErrKind::ModStatus => "<nve_abi::codec::TransportError as ::core::convert::From<nve_abi::NveModStatus>>::from(_nve_e)",
-        DirectErrKind::CustomEnum(_) => "nve_abi::codec::TransportError::Status(_nve_e.to_i32())",
+        DirectErrKind::CustomEnum(_) => "nve_abi::codec::TransportError::Status(_nve_e.as_i32())",
         DirectErrKind::String => "nve_abi::codec::TransportError::Internal(_nve_e)",
         DirectErrKind::None => "nve_abi::codec::TransportError::Internal(::std::string::String::new())",
     }
@@ -396,7 +390,7 @@ fn emit_wire_sync_dispatcher(
         let req_shape = classify_wire_params(&method.params, spec);
         let reply_shape = classify_wire_single(ok_ty, spec);
         writeln!(out, "            {mid} => {{");
-        let args = emit_dispatch_req_decode(out, "                ", &method.params, &req_shape, spec);
+        let args = emit_dispatch_req_decode(out, "                ", &method.params, &req_shape);
         let call = if is_host {
             if args.is_empty() {
                 format!("backend.{mn}()")
@@ -455,7 +449,7 @@ fn emit_wire_async_dispatcher(
         let reply_shape = classify_wire_single(ok_ty, spec);
         writeln!(out, "            {mid} => {{");
         writeln!(out, "                let _nve_parsed = (|| -> {RESULT}<_, nve_abi::codec::TransportError> {{");
-        let args = emit_dispatch_req_decode(out, "                    ", &method.params, &req_shape, spec);
+        let args = emit_dispatch_req_decode(out, "                    ", &method.params, &req_shape);
         let ok_tuple = if args.len() == 1 {
             args[0].clone()
         } else {
@@ -513,9 +507,8 @@ fn emit_dispatch_req_decode(
     indent: &str,
     params: &[HybridParamSpec],
     shape: &WirePayloadShape,
-    spec: &HybridFileSpec,
 ) -> Vec<String> {
-    emit_dispatch_req_decode_with_prefix(out, indent, params, shape, spec, "super::")
+    emit_dispatch_req_decode_with_prefix(out, indent, params, shape, "super::")
 }
 
 pub(super) fn emit_dispatch_req_decode_with_prefix(
@@ -523,7 +516,6 @@ pub(super) fn emit_dispatch_req_decode_with_prefix(
     indent: &str,
     params: &[HybridParamSpec],
     shape: &WirePayloadShape,
-    spec: &HybridFileSpec,
     type_prefix: &str,
 ) -> Vec<String> {
     match shape {
@@ -540,7 +532,7 @@ pub(super) fn emit_dispatch_req_decode_with_prefix(
             vec!["_nve_a0".to_owned()]
         }
         WirePayloadShape::OptRawStr | WirePayloadShape::OptRawBytes => {
-            let dec = build_wire_slice_decode("req", &params[0].ty, shape, spec);
+            let dec = build_wire_slice_decode("req", &params[0].ty, shape);
             writeln!(out, "{indent}let _nve_a0 = ({dec})?;");
             vec!["_nve_a0".to_owned()]
         }
@@ -551,7 +543,7 @@ pub(super) fn emit_dispatch_req_decode_with_prefix(
             for (idx, p) in params.iter().enumerate() {
                 let v = format!("_nve_a{idx}");
                 // Zero-copy borrowed `&str`/`&[u8]` straight into backend trait!
-                let dec = wire_decode_expr_with_prefix("_nve_r", &p.ty, spec, true, type_prefix);
+                let dec = wire_decode_expr_with_prefix("_nve_r", &p.ty, true, type_prefix);
                 writeln!(out, "{indent}let {v} = {dec};");
                 names.push(v);
             }
@@ -592,20 +584,20 @@ fn emit_dispatch_reply_encode(
         WirePayloadShape::FixedScalar(_) => {
             let sz = fixed_wire_size(ty, spec).unwrap_or(8);
             writeln!(out, "{indent}let _nve_buf = nve_abi::codec::try_write_fixed::<{sz}>(|_nve_w| {{");
-            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty, ValAccess::Owned);
+            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty);
             writeln!(out, "{indent}    {RESULT}::Ok(())");
             writeln!(out, "{indent}}})?;");
             writeln!(out, "{indent}on_reply(&_nve_buf);");
             writeln!(out, "{indent}{RESULT}::Ok(())");
         }
         WirePayloadShape::FixedStruct { size, .. } => {
-            writeln!(out, "{indent}let _nve_buf = nve_abi::codec::try_write_fixed::<{size}>(|_nve_w| {var}.encode_wire(_nve_w))?;");
+            writeln!(out, "{indent}let _nve_buf = nve_abi::codec::try_write_fixed::<{size}>(|_nve_w| nve_abi::codec::NveEncode::encode(&{var}, _nve_w))?;");
             writeln!(out, "{indent}on_reply(&_nve_buf);");
             writeln!(out, "{indent}{RESULT}::Ok(())");
         }
         WirePayloadShape::Positional => {
             writeln!(out, "{indent}nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{");
-            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty, ValAccess::Owned);
+            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty);
             writeln!(out, "{indent}    {RESULT}::Ok(())");
             writeln!(out, "{indent}}}, on_reply)?;");
             writeln!(out, "{indent}{RESULT}::Ok(())");
@@ -631,7 +623,7 @@ fn emit_dispatch_async_reply_encode(
         }
         _ => {
             writeln!(out, "{indent}nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{");
-            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty, ValAccess::Owned);
+            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty);
             writeln!(out, "{indent}    {RESULT}::Ok(())");
             writeln!(out, "{indent}}}, |_nve_b| {{ if let ::core::option::Option::Some(_nve_f) = _nve_done.take() {{ _nve_f({RESULT}::Ok(_nve_b)); }} }})?;");
             writeln!(out, "{indent}{RESULT}::Ok(())");

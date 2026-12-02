@@ -2,14 +2,14 @@
 //! and default executor (`default_execute_<snake>_batch`) shared by `impl = "host"` and `impl = "rust"`.
 
 use crate::naming::{rust_ident, to_pascal_case};
-use crate::schema::hybrid::{HybridFileSpec, HybridImpl, HybridType};
+use crate::schema::hybrid::{HybridImpl, HybridType};
 use crate::targets::batch_model::DirectBatchSpec;
 use crate::targets::direct_model::DirectErrKind;
 use crate::writer::CodeWriter;
 
 use super::direct_host_ops::rust_batch_err_type;
 use super::type_map::{RESULT, rust_owned_type};
-use super::wire_codec_gen::{ValAccess, emit_wire_encode_stmt, wire_decode_expr};
+use super::wire_codec_gen::{emit_wire_encode_stmt, wire_decode_expr};
 use super::GENERATED_ALLOW_ATTR;
 
 fn batch_op_field_type(ty: &HybridType) -> String {
@@ -25,7 +25,6 @@ pub(super) fn emit_batch_op_ref_and_iter(
     batch: &DirectBatchSpec<'_>,
     pascal: &str,
     hash_const: &str,
-    spec: &HybridFileSpec,
 ) {
     let has_lt = batch.any_borrowed_param();
     let op_ref_decl = if has_lt {
@@ -121,7 +120,7 @@ pub(super) fn emit_batch_op_ref_and_iter(
             writeln!(out, "            {}u16 => {{", bm.opcode);
             for p in &bm.method.params {
                 let pn = rust_ident(&p.name);
-                let dec = wire_decode_expr("_nve_r", &p.ty, spec, true);
+                let dec = wire_decode_expr("_nve_r", &p.ty, true);
                 writeln!(out, "                let {pn} = {dec};");
             }
             let fields: Vec<String> = bm.method.params.iter().map(|p| rust_ident(&p.name)).collect();
@@ -228,7 +227,6 @@ pub(super) fn emit_default_execute_batch(
     pascal: &str,
     snake: &str,
     hash_const: &str,
-    spec: &HybridFileSpec,
 ) {
     let m = batch.module;
     let err_ty = rust_batch_err_type(&batch.err_kind, "");
@@ -302,7 +300,7 @@ pub(super) fn emit_default_execute_batch(
         writeln!(out, "            {}u16 => {{", bm.opcode);
         for p in &bm.method.params {
             let pn = rust_ident(&p.name);
-            let dec = wire_decode_expr("_nve_r", &p.ty, spec, true);
+            let dec = wire_decode_expr("_nve_r", &p.ty, true);
             writeln!(
                 out,
                 "                let {pn} = match (|| -> {RESULT}<_, nve_abi::codec::CodecError> {{ {RESULT}::Ok({dec}) }})() {{ {RESULT}::Ok(_v) => _v, {RESULT}::Err(_) => {{ nve_abi::set_current_batch_op(nve_abi::NVE_DIRECT_BATCH_NO_OP_INDEX); return {RESULT}::Err(nve_abi::BatchError::protocol_at(_nve_idx, nve_abi::NveModStatus::Codec)); }} }};"
@@ -335,14 +333,7 @@ pub(super) fn emit_default_execute_batch(
                 "                if _nve_rw.write_reply({}u16, |_nve_w| {{",
                 bm.opcode
             );
-            emit_wire_encode_stmt(
-                out,
-                "                    ",
-                "_nve_w",
-                "_nve_ok",
-                bm.ok_ty,
-                ValAccess::Owned,
-            );
+            emit_wire_encode_stmt(out, "                    ", "_nve_w", "_nve_ok", bm.ok_ty);
             writeln!(out, "                    {RESULT}::Ok(())");
             writeln!(out, "                }}).is_err() {{");
             writeln!(

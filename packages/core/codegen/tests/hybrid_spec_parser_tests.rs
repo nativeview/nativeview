@@ -766,35 +766,35 @@ fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
     let files = nve_codegen::generate_hybrid_rust(&spec).expect("generate rust");
     let generated = &files[0].content;
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct LocaleCfg"),
-        "LocaleCfg must derive Eq+Hash and omit Default:\n{generated}"
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct LocaleCfg"),
+        "LocaleCfg must derive Eq+Hash+NveCodec and omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct LocaleEnvelope"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct LocaleEnvelope"),
         "Enclosing LocaleEnvelope holding default=false LocaleCfg must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct OptionalLocaleHolder"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct OptionalLocaleHolder"),
         "Option<LocaleCfg> and Vec<LocaleCfg> still implement Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct SampleLocaleChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleLocaleChangedEvent"),
         "Event payload holding default=false LocaleCfg must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct SampleEnvelopeChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleEnvelopeChangedEvent"),
         "Event payload holding transitively non-default LocaleEnvelope must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct SampleFilterChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleFilterChangedEvent"),
         "Event payload with default-supporting FilterCfg must retain Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct FilterCfg"),
-        "FilterCfg must derive Eq+Hash+Default:\n{generated}"
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct FilterCfg"),
+        "FilterCfg must derive Eq+Hash+NveCodec+Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, Copy, PartialEq, Default)]\npub struct ThemeMetrics"),
+        generated.contains("#[derive(Debug, Clone, Copy, PartialEq, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct ThemeMetrics"),
         "ThemeMetrics (contains f32) must omit Eq+Hash:\n{generated}"
     );
 }

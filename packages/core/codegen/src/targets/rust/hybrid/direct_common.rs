@@ -18,9 +18,7 @@ use super::type_map::{
     rust_owned_type, rust_param_type,
 };
 use super::types_emitter::{RecordField, emit_record_with_default};
-use super::wire_codec_gen::{
-    ValAccess, emit_wire_encode_stmt, wire_decode_exact_expr_with_prefix, wire_decode_expr,
-};
+use super::wire_codec_gen::{emit_wire_encode_stmt, wire_decode_exact_expr_with_prefix};
 
 pub(super) fn emit_direct_module_event(
     out: &mut CodeWriter,
@@ -46,51 +44,18 @@ pub(super) fn emit_direct_module_event(
     let eq_hash = ev.params.iter().all(|p| p.ty.supports_eq_and_hash(spec));
     let emit_default = ev.params.iter().all(|p| p.ty.supports_default(spec));
     let derives = if eq_hash {
-        "Debug, Clone, PartialEq, Eq, Hash"
+        "Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec"
     } else {
-        "Debug, Clone, PartialEq"
+        "Debug, Clone, PartialEq, nve_abi::NveCodec"
     };
-    emit_record_with_default(out, &[], derives, &ev_struct, &fields, emit_default);
-
-    writeln!(out, "{GENERATED_ALLOW_ATTR}");
-    writeln!(out, "impl {ev_struct} {{");
-    let w_arg = if ev.params.is_empty() { "_nve_w" } else { "w" };
-    writeln!(
+    emit_record_with_default(
         out,
-        "    pub fn encode_wire(&self, {w_arg}: &mut impl nve_abi::codec::ByteSink) -> {RESULT}<(), nve_abi::codec::CodecError> {{"
+        &["#[nve_codec(crate_path = \"nve_abi::codec\")]"],
+        derives,
+        &ev_struct,
+        &fields,
+        emit_default,
     );
-    for p in &ev.params {
-        let f = rust_ident(&p.name);
-        emit_wire_encode_stmt(
-            out,
-            "        ",
-            w_arg,
-            &format!("&self.{f}"),
-            &p.ty,
-            ValAccess::Ref,
-        );
-    }
-    writeln!(out, "        {RESULT}::Ok(())");
-    writeln!(out, "    }}");
-    writeln!(out);
-    let r_arg = if ev.params.is_empty() { "_nve_r" } else { "r" };
-    writeln!(
-        out,
-        "    pub fn decode_wire({r_arg}: &mut nve_abi::codec::ByteReader<'_>) -> {RESULT}<Self, nve_abi::codec::CodecError> {{"
-    );
-    writeln!(out, "        {RESULT}::Ok(Self {{");
-    for p in &ev.params {
-        let f = rust_ident(&p.name);
-        writeln!(
-            out,
-            "            {f}: {},",
-            wire_decode_expr(r_arg, &p.ty, spec, false)
-        );
-    }
-    writeln!(out, "        }})");
-    writeln!(out, "    }}");
-    writeln!(out, "}}");
-    writeln!(out);
 
     let svc_const = mod_service_id_const(&m.name);
     let ev_const = mod_event_id_const(&m.name, &ev.name);
@@ -157,7 +122,7 @@ fn emit_event_send_body(
                 out,
                 "    match nve_abi::codec::try_write_fixed::<{sz}>(|_nve_w| {{"
             );
-            emit_wire_encode_stmt(out, "        ", "_nve_w", &p, ty, ValAccess::Param);
+            emit_wire_encode_stmt(out, "        ", "_nve_w", &p, ty);
             writeln!(out, "        {RESULT}::Ok(())");
             writeln!(out, "    }}) {{");
             writeln!(
@@ -175,7 +140,7 @@ fn emit_event_send_body(
             let p = rust_ident(&params[0].name);
             writeln!(
                 out,
-                "    match nve_abi::codec::try_write_fixed::<{size}>(|_nve_w| {p}.encode_wire(_nve_w)) {{"
+                "    match nve_abi::codec::try_write_fixed::<{size}>(|_nve_w| nve_abi::codec::NveEncode::encode(&{p}, _nve_w)) {{"
             );
             writeln!(
                 out,
@@ -221,7 +186,7 @@ fn emit_event_send_body(
             );
             for p in params {
                 let pn = rust_ident(&p.name);
-                emit_wire_encode_stmt(out, "        ", "_nve_w", &pn, &p.ty, ValAccess::Param);
+                emit_wire_encode_stmt(out, "        ", "_nve_w", &pn, &p.ty);
             }
             writeln!(out, "        {RESULT}::Ok(())");
             writeln!(out, "    }}, |_nve_b| {}) {{", emit_call("_nve_b"));
@@ -328,11 +293,8 @@ fn emit_event_decode_body(
         | WirePayloadShape::Positional => {
             writeln!(
                 out,
-                "    let mut _nve_r = nve_abi::codec::ByteReader::new(_nve_bytes);"
+                "    <{ev_struct} as nve_abi::codec::NveDecode>::decode_exact(_nve_bytes)"
             );
-            writeln!(out, "    let _nve_ev = {ev_struct}::decode_wire(&mut _nve_r)?;");
-            writeln!(out, "    _nve_r.finish()?;");
-            writeln!(out, "    {RESULT}::Ok(_nve_ev)");
         }
     }
 }
@@ -420,7 +382,7 @@ pub(super) fn emit_rust_direct_param_decode(
         }
         DirectParamKind::WireEncoded => {
             writeln!(out, "{indent}let _nve_raw_{idx} = match unsafe {{ nve_abi::direct_bytes_arg({pn}_ptr, {pn}_len) }} {{ {RESULT}::Ok(_nve_b) => _nve_b, {RESULT}::Err(_) => {{ {bail_stmt} }} }};");
-            let dec = wire_decode_exact_expr_with_prefix(&format!("_nve_raw_{idx}"), ty, spec, crate_prefix);
+            let dec = wire_decode_exact_expr_with_prefix(&format!("_nve_raw_{idx}"), ty, crate_prefix);
             writeln!(out, "{indent}let {var} = match {dec} {{ {RESULT}::Ok(_nve_v) => _nve_v, {RESULT}::Err(_) => {{ {bail_stmt} }} }};");
             var
         }
@@ -476,7 +438,7 @@ pub(super) fn emit_sync_ok_delivery(
         }
         DirectOkKind::WireEncoded(ty) => {
             writeln!(out, "{indent}match nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{");
-            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty, ValAccess::Owned);
+            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty);
             writeln!(out, "{indent}    {RESULT}::Ok(())");
             writeln!(out, "{indent}}}, |_nve_b| unsafe {{ nve_abi::invoke_bytes_sink(_nve_on_ok, _nve_ok_ctx, _nve_b) }}) {{");
             writeln!(out, "{indent}    {RESULT}::Ok(true) => nve_abi::NveModStatus::Ok.as_i32(),");
@@ -488,7 +450,7 @@ pub(super) fn emit_sync_ok_delivery(
             writeln!(out, "{indent}match {var} {{");
             writeln!(out, "{indent}    ::core::option::Option::None => nve_abi::NveModStatus::OkNone.as_i32(),");
             writeln!(out, "{indent}    ::core::option::Option::Some(_nve_v) => match nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{");
-            emit_wire_encode_stmt(out, &format!("{indent}        "), "_nve_w", "_nve_v", inner, ValAccess::Owned);
+            emit_wire_encode_stmt(out, &format!("{indent}        "), "_nve_w", "_nve_v", inner);
             writeln!(out, "{indent}        {RESULT}::Ok(())");
             writeln!(out, "{indent}    }}, |_nve_b| unsafe {{ nve_abi::invoke_bytes_sink(_nve_on_ok, _nve_ok_ctx, _nve_b) }}) {{");
             writeln!(out, "{indent}        {RESULT}::Ok(true) => nve_abi::NveModStatus::Ok.as_i32(),");
@@ -511,7 +473,7 @@ pub(super) fn emit_sync_err_delivery(
         DirectErrKind::ModStatus => writeln!(out, "{indent}{var}.or_codec_err().as_i32()"),
         DirectErrKind::CustomEnum(_) => writeln!(
             out,
-            "{indent}{{ let _nve_ec = {var}.to_i32(); if _nve_ec < 0 {{ _nve_ec }} else {{ nve_abi::NveModStatus::Codec.as_i32() }} }}"
+            "{indent}{{ let _nve_ec = {var}.as_i32(); if _nve_ec < 0 {{ _nve_ec }} else {{ nve_abi::NveModStatus::Codec.as_i32() }} }}"
         ),
         DirectErrKind::String => {
             writeln!(out, "{indent}let _ = unsafe {{ nve_abi::invoke_bytes_sink(_nve_on_err, _nve_err_ctx, {var}.as_bytes()) }};");
@@ -540,7 +502,7 @@ pub(super) fn emit_async_send_result(
         DirectErrKind::ModStatus => writeln!(out, "{indent}        {sender}.send(_nve_err.or_codec_err().as_i32(), &[]);"),
         DirectErrKind::CustomEnum(_) => writeln!(
             out,
-            "{indent}        {{ let _nve_ec = _nve_err.to_i32(); {sender}.send(if _nve_ec < 0 {{ _nve_ec }} else {{ nve_abi::NveModStatus::Codec.as_i32() }}, &[]); }}"
+            "{indent}        {{ let _nve_ec = _nve_err.as_i32(); {sender}.send(if _nve_ec < 0 {{ _nve_ec }} else {{ nve_abi::NveModStatus::Codec.as_i32() }}, &[]); }}"
         ),
         DirectErrKind::String => writeln!(out, "{indent}        {sender}.send(nve_abi::NveModStatus::ErrMessage.as_i32(), _nve_err.as_bytes());"),
         DirectErrKind::None => writeln!(out, "{indent}        {sender}.send(nve_abi::NveModStatus::InternalError.as_i32(), &[]);"),
@@ -574,7 +536,7 @@ fn emit_async_ok_send(
         }
         DirectOkKind::Scalar(ty) | DirectOkKind::WireEncoded(ty) => {
             writeln!(out, "{indent}if nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{");
-            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty, ValAccess::Owned);
+            emit_wire_encode_stmt(out, &format!("{indent}    "), "_nve_w", var, ty);
             writeln!(out, "{indent}    {RESULT}::Ok(())");
             writeln!(out, "{indent}}}, |_nve_b| {sender}.send(nve_abi::NveModStatus::Ok.as_i32(), _nve_b)).is_err() {{ {sender}.send(nve_abi::NveModStatus::Codec.as_i32(), &[]); }}");
         }
@@ -582,7 +544,7 @@ fn emit_async_ok_send(
             writeln!(out, "{indent}match {var} {{");
             writeln!(out, "{indent}    ::core::option::Option::None => {sender}.send(nve_abi::NveModStatus::OkNone.as_i32(), &[]),");
             writeln!(out, "{indent}    ::core::option::Option::Some(_nve_v) => if nve_abi::codec::with_stack_writer::<512, _>(|_nve_w| {{");
-            emit_wire_encode_stmt(out, &format!("{indent}        "), "_nve_w", "_nve_v", inner, ValAccess::Owned);
+            emit_wire_encode_stmt(out, &format!("{indent}        "), "_nve_w", "_nve_v", inner);
             writeln!(out, "{indent}        {RESULT}::Ok(())");
             writeln!(out, "{indent}    }}, |_nve_b| {sender}.send(nve_abi::NveModStatus::Ok.as_i32(), _nve_b)).is_err() {{ {sender}.send(nve_abi::NveModStatus::Codec.as_i32(), &[]); }}");
             writeln!(out, "{indent}}}");

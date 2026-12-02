@@ -10,7 +10,7 @@ use core::mem::{align_of, size_of};
 use core::ops::{BitAnd, BitAndAssign, BitOr, BitOrAssign};
 
 use nve_abi_macros::NveAbi;
-use nve_codec::{ByteReader, ByteWriter, CodecError, NveCodec, NveDecode, NveEncode};
+use nve_codec::{ByteReader, ByteSink, CodecError, NveCodec, NveDecode, NveEncode};
 
 /// Dense slot index into `NodeStore`'s node table (`0` is reserved for null).
 ///
@@ -144,9 +144,8 @@ macro_rules! impl_generational_handle {
 
         impl NveEncode for $name {
             #[inline]
-            fn encode(&self, w: &mut ByteWriter) -> Result<(), CodecError> {
-                w.write_u32(self.0);
-                Ok(())
+            fn encode<W: ByteSink + ?Sized>(&self, w: &mut W) -> Result<(), CodecError> {
+                w.put_u32(self.0)
             }
         }
 

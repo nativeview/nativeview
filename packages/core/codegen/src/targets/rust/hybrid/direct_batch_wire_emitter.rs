@@ -17,7 +17,7 @@ fn map_wire_op_err_closure(err: &DirectErrKind) -> String {
             "|_nve_c, _| nve_abi::NveModStatus::try_from_i32(_nve_c).filter(|&_s| nve_abi::is_batch_op_status(_s))".to_owned()
         }
         DirectErrKind::CustomEnum(name) => format!(
-            "|_nve_c, _| if nve_abi::NveModStatus::try_from_i32(_nve_c).is_some_and(nve_abi::is_batch_protocol_status) {{ ::core::option::Option::None }} else {{ super::{name}::from_i32(_nve_c) }}"
+            "|_nve_c, _| if nve_abi::NveModStatus::try_from_i32(_nve_c).is_some_and(nve_abi::is_batch_protocol_status) {{ ::core::option::Option::None }} else {{ super::{name}::try_from_i32(_nve_c) }}"
         ),
         DirectErrKind::String => "|_, _nve_msg| _nve_msg".to_owned(),
     }
@@ -293,7 +293,7 @@ fn emit_wire_batch_err_match(
         DirectErrKind::CustomEnum(_) => {
             writeln!(
                 out,
-                "{indent}    nve_abi::BatchError::Op {{ index, error }} => nve_abi::write_wire_batch_err(index, error.to_i32(), ::core::option::Option::None, {on_reply}),"
+                "{indent}    nve_abi::BatchError::Op {{ index, error }} => nve_abi::write_wire_batch_err(index, error.as_i32(), ::core::option::Option::None, {on_reply}),"
             );
         }
         DirectErrKind::String => {

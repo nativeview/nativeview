@@ -174,7 +174,7 @@ impl ThemeSnapshot {
     }
 
     /// Encodes this 12-byte POD snapshot into its canonical little-endian byte layout
-    /// (byte-identical to [`RawThemeSnapshot::encode_wire`]) with zero heap allocation.
+    /// (byte-identical to `<RawThemeSnapshot as nve_abi::codec::NveEncode>::encode`) with zero heap allocation.
     #[inline]
     pub const fn to_repr_c_bytes(&self) -> [u8; THEME_SNAPSHOT_REPR_C_LEN] {
         let raw = RawThemeSnapshot::from_theme(*self);
@@ -182,8 +182,8 @@ impl ThemeSnapshot {
         let [f0, f1] = raw.font_scale_x1000.to_le_bytes();
         let [s0, s1] = raw.scale_factor_x100.to_le_bytes();
         [
-            raw.color_scheme.to_u8(),
-            raw.contrast.to_u8(),
+            raw.color_scheme.as_u8(),
+            raw.contrast.as_u8(),
             raw.reduced_motion as u8,
             raw.reduced_transparency as u8,
             a0,
@@ -225,8 +225,11 @@ impl Default for LocaleSnapshot {
 /// Encodes a [`LocaleSnapshot`] push-event payload via the generated wire codec (stack-first).
 #[inline]
 pub fn encode_locale_changed_event(locale: &LocaleSnapshot) -> Result<Vec<u8>, ServiceError> {
-    nve_abi::codec::with_stack_writer::<512, _>(|w| locale.encode_wire(w), |b| b.to_vec())
-        .map_err(ServiceError::from)
+    nve_abi::codec::with_stack_writer::<512, _>(
+        |w| nve_abi::codec::NveEncode::encode(locale, w),
+        |b| b.to_vec(),
+    )
+    .map_err(ServiceError::from)
 }
 
 /// Decodes a [`LocaleSnapshot`] push-event payload via [`decode_system_env_locale_changed`].

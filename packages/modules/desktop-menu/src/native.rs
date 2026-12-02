@@ -72,7 +72,7 @@ mod c_common {
         x: f32,
         y: f32,
     ) {
-        let Some(trigger) = TrayTrigger::from_u8(trigger_raw) else {
+        let Some(trigger) = TrayTrigger::try_from_u8(trigger_raw) else {
             return;
         };
         if let Some(sink) = snapshot_sink(ctx) {
@@ -222,7 +222,7 @@ mod platform {
         window_id: u64,
         item_id: u32,
     ) {
-        let Some(source) = MenuEventSource::from_u8(source_raw) else {
+        let Some(source) = MenuEventSource::try_from_u8(source_raw) else {
             return;
         };
         if let Some(sink) = snapshot_sink(ctx) {

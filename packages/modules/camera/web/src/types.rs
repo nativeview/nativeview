@@ -246,7 +246,7 @@ pub fn parse_enumerated_devices(encoded: &str) -> Vec<CameraDeviceInfo> {
         if id.is_empty() {
             continue;
         }
-        let position = CameraPosition::from_u8(hint).unwrap_or(CameraPosition::Unknown);
+        let position = CameraPosition::try_from_u8(hint).unwrap_or(CameraPosition::Unknown);
         out.push(CameraDeviceInfo {
             id: id.to_owned(),
             name: if name.is_empty() {

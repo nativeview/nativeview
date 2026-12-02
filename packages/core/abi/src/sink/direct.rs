@@ -6,7 +6,7 @@ use core::ffi::c_void;
 use core::fmt;
 use core::mem::{align_of, offset_of, size_of};
 
-use nve_abi_macros::{NveAbi, ReprEnum};
+use nve_abi_macros::{NveAbi, NveCodec, ReprEnum};
 use nve_codec::{CodecError, TransportError};
 
 use super::{BytesSinkError, SurfaceToken as NveSurfaceToken};
@@ -33,7 +33,7 @@ nve_abi_macros::abi_consts! {
 /// - `1` (`OkNone`): `Ok(None)` for `Result<Option<T>, E>` (zero extra parameters or framing bytes)
 /// - `< 0`: error (`-2..-8` locked identical to [`NveHostStatus`])
 #[repr(i32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveAbi, ReprEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, NveAbi, ReprEnum, NveCodec)]
 #[nve_abi(c_prefix = "NVE_MOD_")]
 #[repr_enum(fallback = InternalError)]
 pub enum NveModStatus {

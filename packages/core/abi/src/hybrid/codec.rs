@@ -463,29 +463,39 @@ macro_rules! hybrid_struct_codec {
     };
 }
 
-/// Implements [`HybridCodec`] and [`HybridElem`] for a generated `#[repr(u32)]` enum from its
-/// inherent `to_u32` / `from_u32`.
+/// Implements [`HybridCodec`] and [`HybridElem`] for a generated `#[derive(ReprEnum)]` enum.
 #[macro_export]
 macro_rules! hybrid_enum_codec {
     ($ty:ident) => {
+        $crate::hybrid_enum_codec!($ty, u32, as_u32, try_from_u32);
+    };
+    ($ty:ident, $repr:ty, $as_fn:ident, $try_from_fn:ident) => {
         impl $crate::hybrid::HybridCodec for $ty {
             #[inline]
             fn encode_bin(&self, w: &mut $crate::BinWriter) {
-                w.i64(<i64 as ::core::convert::From<u32>>::from(self.to_u32()))
+                w.i64(<i64 as ::core::convert::From<$repr>>::from(self.$as_fn()))
             }
             #[inline]
             fn decode_bin(
                 view: $crate::BinValueView<'_>,
             ) -> ::core::result::Result<Self, $crate::DecodeError> {
                 let raw = <i64 as $crate::hybrid::HybridCodec>::decode_bin(view)?;
-                $crate::hybrid::decode_enum(raw, ::core::stringify!($ty), $ty::from_u32)
+                $crate::hybrid::decode_enum(raw, ::core::stringify!($ty), |r| {
+                    <$repr as ::core::convert::TryFrom<u32>>::try_from(r)
+                        .ok()
+                        .and_then($ty::$try_from_fn)
+                })
             }
             #[inline]
             fn decode_value_ref(
                 value: $crate::NveValueRef<'_>,
             ) -> ::core::result::Result<Self, $crate::DecodeError> {
                 let raw = <i64 as $crate::hybrid::HybridCodec>::decode_value_ref(value)?;
-                $crate::hybrid::decode_enum(raw, ::core::stringify!($ty), $ty::from_u32)
+                $crate::hybrid::decode_enum(raw, ::core::stringify!($ty), |r| {
+                    <$repr as ::core::convert::TryFrom<u32>>::try_from(r)
+                        .ok()
+                        .and_then($ty::$try_from_fn)
+                })
             }
         }
         impl $crate::hybrid::HybridElem for $ty {}
