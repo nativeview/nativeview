@@ -86,19 +86,14 @@ pub fn TodosWidget() -> Element {
             }
             view {
                 nve_table: widget_style().privacy_sensitive(),
-                nve_style: TypedStyle::new().flex_col().gap(4.0),
+                nve_style: TypedStyle::new().flex_col().gap(4.0).width_pct(100.0),
                 for item in domain.todos.iter().take(max_items) {
                     view {
                         key: "{item.id}",
                         nve_style: TypedStyle::new()
                             .flex_row()
                             .align_items(FlexAlign::Center)
-                            .justify_content(FlexJustify::SpaceBetween)
-                            .gap(6.0),
-                        text {
-                            nve_style: TypedStyle::new().font_size(12.0),
-                            "{item.title}"
-                        }
+                            .width_pct(100.0),
                         Switch {
                             checked: item.done,
                             label: Some(item.title.clone()),
@@ -186,6 +181,11 @@ pub fn StatusWidget() -> Element {
     let entry = use_widget_entry();
     let snap = entry.read();
     let domain: DemoDomain = snap.decode_state().unwrap_or_default();
+    let compact = matches!(
+        snap.family,
+        WidgetFamily::SystemSmall | WidgetFamily::AccessoryRectangular
+    );
+    let title = if compact { "Status" } else { "NVE Status" };
     let accent = ColorRgba::rgba(16, 185, 129, 255);
     let cpu_frac = f32::from(domain.cpu_pct.min(100)) / 100.0;
     let bat_frac = f32::from(domain.battery_pct.min(100)) / 100.0;
@@ -206,25 +206,27 @@ pub fn StatusWidget() -> Element {
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(6.0),
                 view {
-                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(6.0),
+                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).gap(4.0),
                     view {
                         nve_table: TableAttr::chain(
                             svg_icon_attr(PULSE_ICON.clone(), accent),
                             widget_style().accentable().into(),
                         ),
-                        nve_style: TypedStyle::new().width_px(18.0).height_px(18.0),
+                        nve_style: TypedStyle::new().width_px(16.0).height_px(16.0),
                     }
                     text {
                         nve_table: widget_style().accentable(),
-                        nve_style: TypedStyle::new().font_size(14.0).font_weight(700),
-                        "NVE Status"
+                        nve_style: TypedStyle::new().font_size(13.0).font_weight(700),
+                        "{title}"
                     }
                 }
-                Button {
-                    variant: ButtonVariant::Secondary,
-                    size: ButtonSize::Sm,
-                    action: Some(press_action_for_domain::<DemoDomain>(refresh_metrics())),
-                    "Sample"
+                if !compact {
+                    Button {
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        action: Some(press_action_for_domain::<DemoDomain>(refresh_metrics())),
+                        "Sample"
+                    }
                 }
             }
             view {
@@ -232,7 +234,7 @@ pub fn StatusWidget() -> Element {
                     .flex_row()
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceAround)
-                    .gap(12.0),
+                    .gap(10.0),
                 Gauge {
                     value: cpu_frac,
                     min: 0.0,

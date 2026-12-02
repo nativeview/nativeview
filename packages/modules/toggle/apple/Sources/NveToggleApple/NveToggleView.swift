@@ -46,7 +46,15 @@ public struct NveToggleWidgetView<Intent: AppIntent>: View {
 
     public var body: some View {
         Toggle(isOn: model.checked, intent: intent) {
-            Text(model.label)
+            HStack(spacing: 6) {
+                Image(systemName: model.checked ? "checkmark.circle.fill" : "circle")
+                    .imageScale(.small)
+                Text(model.label)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            .font(.footnote.weight(.medium))
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .hideLabelsIf(model.label.isEmpty)
         .disabled(model.disabled)

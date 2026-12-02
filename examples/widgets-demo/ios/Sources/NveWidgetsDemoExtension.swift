@@ -27,6 +27,7 @@ private struct NveTodosDemoWidget: Widget {
         .configurationDisplayName("NVE Tasks")
         .description("Interactive task checklist powered by NVE Dioxus widgets.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular])
+        .contentMarginsDisabled()
     }
 }
 
@@ -48,6 +49,7 @@ private struct NveFocusDemoWidget: Widget {
             .accessoryRectangular,
             .accessoryInline,
         ])
+        .contentMarginsDisabled()
     }
 }
 
@@ -63,5 +65,6 @@ private struct NveStatusDemoWidget: Widget {
         .configurationDisplayName("NVE Status")
         .description("System status gauges powered by NVE Gauge and SVG primitives.")
         .supportedFamilies([.systemSmall, .systemMedium])
+        .contentMarginsDisabled()
     }
 }

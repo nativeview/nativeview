@@ -79,23 +79,33 @@ internal struct NveWidgetSurfaceModifier: ViewModifier {
 
     private static let clearColor = NveWidgetColor.fixed(Rgba(r: 0, g: 0, b: 0, a: 0))
 
+    @ViewBuilder
     func body(content: Content) -> some View {
-        let fill = background ?? Self.clearColor
         let hasBorder = borderWidth > 0 && borderColor != nil
-        let stroke = borderColor ?? Self.clearColor
-        let strokeWidth = hasBorder ? CGFloat(borderWidth) : 0
-
-        if containerRelativeShape {
+        let hasSurface = background != nil || hasBorder || cornerRadius > 0 || containerRelativeShape
+        if !hasSurface {
             content
-                .background(fill, in: ContainerRelativeShape())
-                .clipShape(ContainerRelativeShape())
-                .overlay(ContainerRelativeShape().stroke(stroke, lineWidth: strokeWidth))
         } else {
-            let shape = RoundedRectangle(cornerRadius: CGFloat(cornerRadius), style: .continuous)
-            content
-                .background(fill, in: shape)
-                .clipShape(shape)
-                .overlay(shape.stroke(stroke, lineWidth: strokeWidth))
+            let fill = background ?? Self.clearColor
+            let stroke = borderColor ?? Self.clearColor
+            let strokeWidth = hasBorder ? CGFloat(borderWidth) : 0
+
+            if containerRelativeShape {
+                content
+                    .background(fill, in: ContainerRelativeShape())
+                    .clipShape(ContainerRelativeShape())
+                    .overlay(ContainerRelativeShape().stroke(stroke, lineWidth: strokeWidth))
+            } else if cornerRadius > 0 {
+                let shape = RoundedRectangle(cornerRadius: CGFloat(cornerRadius), style: .continuous)
+                content
+                    .background(fill, in: shape)
+                    .clipShape(shape)
+                    .overlay(shape.stroke(stroke, lineWidth: strokeWidth))
+            } else {
+                content
+                    .background(fill)
+                    .overlay(Rectangle().stroke(stroke, lineWidth: strokeWidth))
+            }
         }
     }
 }
