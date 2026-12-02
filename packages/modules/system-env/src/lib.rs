@@ -1,5 +1,5 @@
 //! Live System Theme ([`ThemeSnapshot`]) and Locale ([`LocaleSnapshot`]) capability
-//! (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`) backed by `spec/system_env.nve.rs`.
+//! (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`) backed by `src/spec.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_SYSTEM_ENV`), wire-free Direct-First C-ABI ops ([`NveModSystemEnvHostOps`] /
@@ -8,15 +8,13 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/system_env_hybrid.generated.rs"));
-}
+pub mod spec;
 pub mod native;
 
 use std::mem::{offset_of, size_of};
 use std::sync::{Arc, Mutex};
 
-pub use generated::{
+pub use spec::{
     box_system_env_host_ops, decode_system_env_locale_changed, decode_system_env_theme_changed,
     emit_system_env_locale_changed, emit_system_env_theme_changed, DirectSystemEnvClient,
     LocaleSnapshot, NveModSystemEnvHostOps, RawColorScheme, RawContrastLevel, RawThemeSnapshot,
@@ -49,11 +47,11 @@ pub fn clamp_font_scale_x1000(factor: f64) -> u16 {
     (factor.clamp(0.5, 3.5) * 1000.0).round() as u16
 }
 
-pub const METHOD_GET_THEME: u32 = generated::NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME;
-pub const METHOD_GET_LOCALE: u32 = generated::NVE_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
+pub const METHOD_GET_THEME: u32 = spec::NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME;
+pub const METHOD_GET_LOCALE: u32 = spec::NVE_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
 
-pub const EVENT_THEME_CHANGED: u32 = generated::NVE_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED;
-pub const EVENT_LOCALE_CHANGED: u32 = generated::NVE_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED;
+pub const EVENT_THEME_CHANGED: u32 = spec::NVE_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED;
+pub const EVENT_LOCALE_CHANGED: u32 = spec::NVE_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED;
 
 /// Exact C-ABI POD size in bytes of [`ThemeSnapshot`] and [`RawThemeSnapshot`].
 pub const THEME_SNAPSHOT_REPR_C_LEN: usize = 12;
@@ -257,7 +255,7 @@ impl ServiceSlot for dyn SystemEnvBackend {
 
 struct OwnedBackendAdapter<B: SystemEnvBackend + ?Sized>(Arc<B>);
 
-impl<B: SystemEnvBackend + ?Sized> generated::SystemEnvBackend for OwnedBackendAdapter<B> {
+impl<B: SystemEnvBackend + ?Sized> spec::SystemEnvBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
         self.0

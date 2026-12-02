@@ -442,7 +442,6 @@ pub fn wire_to_direct_call_async(
 /// without re-encoding into a temporary buffer.
 #[inline]
 pub fn read_validated_wire_slice<'a, T: NveDecode>(
-    _req: &'a [u8],
     r: &mut ByteReader<'a>,
 ) -> Result<&'a [u8], CodecError> {
     let remaining = r.remaining_slice();

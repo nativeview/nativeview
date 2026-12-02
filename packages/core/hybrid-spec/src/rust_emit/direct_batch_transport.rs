@@ -194,14 +194,13 @@ pub(super) fn emit_box_host_ops_batch_fn(
     } else {
         ("::core::option::Option::None", "::core::ptr::null_mut()")
     };
-    let backend_ref = if has_async {
-        "nve_abi::boxed_async_backend_ref::<B>(_nve_host_ctx)"
+    let run_fn = if has_async {
+        "nve_abi::run_boxed_async_batch_op"
     } else {
-        "nve_abi::boxed_sync_backend_ref::<B>(_nve_host_ctx)"
+        "nve_abi::run_boxed_sync_batch_op"
     };
     let mapper = rust_batch_err_mapper(&batch.err_kind);
-    writeln!(out, "        let _nve_body = |_nve_cmds: &[u8]| -> i32 {{");
-    writeln!(out, "            let _nve_backend = unsafe {{ {backend_ref} }};");
+    writeln!(out, "        let _nve_body = |_nve_backend: &B, _nve_cmds: &[u8]| -> i32 {{");
     if batch.has_replies {
         writeln!(
             out,
@@ -216,7 +215,7 @@ pub(super) fn emit_box_host_ops_batch_fn(
     writeln!(out, "        }};");
     writeln!(
         out,
-        "        unsafe {{ nve_abi::run_direct_batch_ffi(!_nve_host_ctx.is_null(), _nve_cmds_ptr, _nve_cmds_len, _nve_out_failed_op, {}, {on_ok_arg}, _nve_body) }}",
+        "        unsafe {{ {run_fn}::<B>(_nve_host_ctx, _nve_cmds_ptr, _nve_cmds_len, _nve_out_failed_op, {}, {on_ok_arg}, _nve_body) }}",
         batch.has_replies
     );
     writeln!(out, "    }}");

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use nve_abi::SurfaceToken;
-use nve_camera::generated::CameraBackend as _;
+use nve_camera::spec::CameraBackend as _;
 use nve_camera::{
     box_camera_backend_host_ops, map_sensor_rect_to_view, map_view_point_to_sensor,
     negotiate_format, negotiate_format_with_sink, resolve_preview_transform, select_device,

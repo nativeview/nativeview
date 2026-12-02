@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_camera::generated::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
+use nve_camera::spec::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
 use nve_camera::{
     emit_camera_session_state_changed, CameraBackend, CameraCapabilities, CameraDeviceInfo,
     CameraFormatInfo, CameraPermissionState, CameraSessionConfig, CameraSessionState,

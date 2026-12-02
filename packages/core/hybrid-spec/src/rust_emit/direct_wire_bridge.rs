@@ -133,7 +133,7 @@ fn emit_wire_to_direct_req_decode(
         let v = format!("_nve_a{idx}");
         if matches!(classify_direct_param(&p.ty, spec), DirectParamKind::WireEncoded) {
             let owned_ty = rust_owned_type(&p.ty);
-            writeln!(out, "{indent}    let {v} = nve_abi::read_validated_wire_slice::<{owned_ty}>(_nve_req, &mut _nve_rb)?;");
+            writeln!(out, "{indent}    let {v} = nve_abi::read_validated_wire_slice::<{owned_ty}>(&mut _nve_rb)?;");
         } else {
             let dec = wire_decode_expr_with_prefix("&mut _nve_rb", &p.ty, true, "");
             writeln!(out, "{indent}    let {v} = {dec};");

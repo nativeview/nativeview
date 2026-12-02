@@ -6,7 +6,7 @@ use std::hint::black_box;
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::BatchReplyTable;
-use nve_storage::generated::wire::{dispatch_storage_wire, WireStorageClient};
+use nve_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
 use nve_storage::{DirectStorageEngine, StorageBatch, StorageHybrid};
 
 use nve_test_support::count_allocs;

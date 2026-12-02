@@ -15,19 +15,16 @@ pub(crate) fn read(repo_root: &Path, rel: &str) -> Result<String, ScaffoldError>
     fs::read_to_string(repo_root.join(rel)).map_err(|e| ScaffoldError(format!("read {rel}: {e}")))
 }
 
-/// One past the highest `interface_id = 0x…` declared by any `packages/modules/*/spec/*.nve.rs`.
+/// One past the highest `interface_id = 0x…` declared by any `packages/modules/*/src/spec.rs`.
 pub fn next_interface_id(repo_root: &Path) -> Result<u16, ScaffoldError> {
     let modules = repo_root.join(MODULES_PREFIX);
     let mut max = 0u16;
     for module in fs::read_dir(&modules).map_err(|e| ScaffoldError(format!("read {MODULES_PREFIX}: {e}")))?.flatten() {
-        let Ok(specs) = fs::read_dir(module.path().join("spec")) else { continue };
-        for spec in specs.flatten() {
-            let Ok(text) = fs::read_to_string(spec.path()) else { continue };
-            for (at, marker) in text.match_indices("interface_id = 0x") {
-                let hex: String = text[at + marker.len()..].chars().take_while(char::is_ascii_hexdigit).collect();
-                if let Ok(id) = u16::from_str_radix(&hex, 16) {
-                    max = max.max(id);
-                }
+        let Ok(text) = fs::read_to_string(module.path().join("src/spec.rs")) else { continue };
+        for (at, marker) in text.match_indices("interface_id = 0x") {
+            let hex: String = text[at + marker.len()..].chars().take_while(char::is_ascii_hexdigit).collect();
+            if let Ok(id) = u16::from_str_radix(&hex, 16) {
+                max = max.max(id);
             }
         }
     }
@@ -99,7 +96,7 @@ pub fn edit_quality_audit(repo_root: &Path, name: &CapName, req: &ModuleRequest)
     } else {
         format!(" (+ {})", req.leaves.iter().map(|l| format!("`{l}/`")).collect::<Vec<_>>().join(", "))
     };
-    let spec = if req.direct_spec { " and a Direct-FFI `spec/` host interface" } else { "" };
+    let spec = if req.direct_spec { " and a Direct-FFI `src/spec.rs` host interface" } else { "" };
     let row = format!(
         "| `{MODULES_PREFIX}{}`{leaves} | 0 | **L0** | {}. Scaffolded by `nve new module`: leaf registration stubs{spec}, no capability logic yet. | **Implement** |",
         name.kebab,

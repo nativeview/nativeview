@@ -5,9 +5,8 @@
 //!   `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }` (zero worker-thread spawn,
 //!   exact `proc_macro2::Span` diagnostics).
 //! - [`parse_hybrid_rust_spec`] / [`parse_hybrid_rust_spec_file`]: bounded-stack worker-thread
-//!   parsing for CLI / foreign-host codegen and fuzz inputs, accepting both the inline
-//!   `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }` format and (temporarily until
-//!   Milestone 4) the legacy `#![nve_hybrid_namespace(name = "...")]` top-level format.
+//!   parsing for CLI / foreign-host codegen and fuzz inputs, accepting the single canonical
+//!   `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }` format.
 
 mod attrs;
 mod items;
@@ -26,7 +25,6 @@ use attrs::{Args, keys};
 use items::{TraitSpec, parse_enum, parse_record, parse_trait, reject_generics};
 use types::{convert_type, error_at, ident, is_hex, syn_error, unsigned};
 
-const NAMESPACE: &str = "nve_hybrid_namespace";
 const SPEC_ATTR: &str = "nve_hybrid_spec";
 
 /// Parses an inline `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }` item directly
@@ -40,8 +38,7 @@ pub fn parse_hybrid_mod(
 }
 
 /// Parses a declarative Rust `.rs` hybrid specification source string into a validated
-/// [`HybridFileSpec`]. Accepts both `#[nve_hybrid_spec(namespace = "...")] pub mod <name> { ... }`
-/// and legacy `#![nve_hybrid_namespace(name = "...")]` files.
+/// [`HybridFileSpec`]. Requires a single `#[nve_hybrid_spec(...)] pub mod <name> { ... }` module.
 pub fn parse_hybrid_rust_spec(source: &str) -> Result<HybridFileSpec, SpecError> {
     let body = source.strip_prefix('\u{feff}').unwrap_or(source);
     stack::parse_on_stack(body, |tokens| parse_tokens(tokens, body))
@@ -87,13 +84,46 @@ fn parse_hybrid_mod_inner(
         ..Default::default()
     };
     for item in items {
-        parse_item(item, &mut file, false)?;
+        parse_item(item, &mut file)?;
     }
     file.resolve_named_types();
     let fallback_span = ns_span.unwrap_or_else(|| item_mod.ident.span());
     file.validate()
         .map_err(|e| e.with_fallback_span(fallback_span))?;
     Ok(file)
+}
+
+fn attrs_have_hybrid_spec(attrs: &[syn::Attribute]) -> bool {
+    attrs
+        .iter()
+        .any(|attr| attr.path().segments.last().is_some_and(|seg| seg.ident == SPEC_ATTR))
+}
+
+fn items_have_hybrid_spec(items: &[Item]) -> bool {
+    items.iter().any(|item| match item {
+        Item::Mod(m) => {
+            attrs_have_hybrid_spec(&m.attrs)
+                || m.content.as_ref().is_some_and(|(_, inner)| items_have_hybrid_spec(inner))
+        }
+        Item::Struct(i) => attrs_have_hybrid_spec(&i.attrs),
+        Item::Enum(i) => attrs_have_hybrid_spec(&i.attrs),
+        Item::Trait(i) => attrs_have_hybrid_spec(&i.attrs),
+        Item::Fn(i) => attrs_have_hybrid_spec(&i.attrs),
+        Item::ForeignMod(i) => attrs_have_hybrid_spec(&i.attrs),
+        _ => false,
+    })
+}
+
+/// True if `source` parses as Rust carrying a `#[...nve_hybrid_spec...]` attribute, or mentions
+/// `nve_hybrid_spec` and fails to parse (so syntax errors in a spec file surface loudly).
+pub fn source_has_hybrid_spec_attr(source: &str) -> bool {
+    if !source.contains(SPEC_ATTR) {
+        return false;
+    }
+    match syn::parse_file(source) {
+        Ok(file) => attrs_have_hybrid_spec(&file.attrs) || items_have_hybrid_spec(&file.items),
+        Err(_) => true,
+    }
 }
 
 /// Parses and lowers the lexed `body` (on the [`stack::parse_on_stack`] thread: `syn` recurses).
@@ -109,50 +139,50 @@ fn parse_tokens(tokens: TokenStream, body: &str) -> Result<HybridFileSpec, SpecE
         })
         .collect();
 
-    if let Some(&spec_mod) = spec_mods.first() {
-        if let Some(&second) = spec_mods.get(1) {
-            return Err(error_at(
-                second.ident.span(),
-                "only one `#[nve_hybrid_spec]` module is allowed per spec file",
-            ));
-        }
-        attrs::check_markers(
-            &ast.attrs,
-            &[],
-            "a file containing `#[nve_hybrid_spec]` (pass `namespace = \"...\"` to `#[nve_hybrid_spec]` instead)",
-        )?;
-        for item in &ast.items {
-            match item {
-                Item::Mod(m) if std::ptr::eq(m, spec_mod) => {}
-                Item::Use(u) => {
-                    attrs::check_markers(&u.attrs, &[], "a use item")?;
-                }
-                other => {
-                    attrs::reject_cfg_attrs(all_item_attrs(other))?;
-                    return Err(error_at(
-                        other.span(),
-                        "unexpected item outside `#[nve_hybrid_spec]` module (only `use` / `pub use` re-exports are allowed alongside it)",
-                    ));
-                }
-            }
-        }
-        let attr_tokens = extract_spec_attr_tokens(spec_mod)?;
-        return parse_hybrid_mod_inner(attr_tokens, spec_mod, true);
-    }
-
-    let mut file = HybridFileSpec::default();
     attrs::check_markers(
         &ast.attrs,
-        &[NAMESPACE],
-        "the file (only `#![nve_hybrid_namespace]`)",
+        &[],
+        "the file (pass `namespace = \"...\"` to `#[nve_hybrid_spec]` instead)",
     )?;
-    apply_namespace(&ast.attrs, &mut file)?;
-    for item in &ast.items {
-        parse_item(item, &mut file, true)?;
+
+    let Some(&spec_mod) = spec_mods.first() else {
+        for item in &ast.items {
+            let (allowed, what) = markers_for(item);
+            attrs::check_markers(all_item_attrs(item), allowed, what)?;
+        }
+        let span = ast
+            .items
+            .first()
+            .map_or_else(proc_macro2::Span::call_site, Spanned::span);
+        return Err(error_at(
+            span,
+            "expected a `#[nve_hybrid_spec]` module (e.g. `#[nve_hybrid_spec(namespace = \"...\")] pub mod ffi { ... }`)",
+        ));
+    };
+
+    if let Some(&second) = spec_mods.get(1) {
+        return Err(error_at(
+            second.ident.span(),
+            "only one `#[nve_hybrid_spec]` module is allowed per spec file",
+        ));
     }
-    file.resolve_named_types();
-    file.validate()?;
-    Ok(file)
+    for item in &ast.items {
+        match item {
+            Item::Mod(m) if std::ptr::eq(m, spec_mod) => {}
+            Item::Use(u) => {
+                attrs::check_markers(&u.attrs, &[], "a use item")?;
+            }
+            other => {
+                attrs::reject_cfg_attrs(all_item_attrs(other))?;
+                return Err(error_at(
+                    other.span(),
+                    "unexpected item outside `#[nve_hybrid_spec]` module (only `use` / `pub use` re-exports are allowed alongside it)",
+                ));
+            }
+        }
+    }
+    let attr_tokens = extract_spec_attr_tokens(spec_mod)?;
+    parse_hybrid_mod_inner(attr_tokens, spec_mod, true)
 }
 
 fn extract_spec_attr_tokens(item_mod: &ItemMod) -> Result<TokenStream, SpecError> {
@@ -167,31 +197,6 @@ fn extract_spec_attr_tokens(item_mod: &ItemMod) -> Result<TokenStream, SpecError
             "use `#[nve_hybrid_spec(namespace = \"...\")]`, not `#[nve_hybrid_spec = ...]`",
         )),
     }
-}
-
-/// `#[nve_hybrid_namespace(name = "...")]` (inner or outer) sets the file namespace; a second,
-/// different namespace anywhere in the file is an error.
-fn apply_namespace(attrs: &[Attribute], file: &mut HybridFileSpec) -> Result<(), SpecError> {
-    for attr in attrs.iter().filter(|a| attrs::is_named(a, NAMESPACE)) {
-        match Args::parse(attr, keys::NAMESPACE)?.string("name")? {
-            Some(name) => match &file.namespace {
-                Some(prev) if *prev != name => {
-                    return Err(error_at(
-                        attr.span(),
-                        format!("namespace `{name}` conflicts with `{prev}`"),
-                    ));
-                }
-                _ => file.namespace = Some(name),
-            },
-            None => {
-                return Err(error_at(
-                    attr.span(),
-                    "#[nve_hybrid_namespace] needs `name = \"...\"`",
-                ));
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Outer/inner attributes of any `syn::Item` (used to reject `#[cfg]` / bogus markers everywhere).
@@ -216,44 +221,26 @@ fn all_item_attrs(item: &Item) -> &[Attribute] {
     }
 }
 
-/// The markers valid on each item kind (when `allow_namespace` is true, legacy
-/// `#[nve_hybrid_namespace]` is also allowed on items).
-fn markers_for(item: &Item, allow_namespace: bool) -> (&'static [&'static str], &'static str) {
-    match (item, allow_namespace) {
-        (Item::Const(_), true) => (&[NAMESPACE, "nve_hybrid_const"], "a const"),
-        (Item::Const(_), false) => (&["nve_hybrid_const"], "a const"),
-        (Item::Type(_), true) => (&[NAMESPACE, "nve_hybrid_alias"], "a type alias"),
-        (Item::Type(_), false) => (&["nve_hybrid_alias"], "a type alias"),
-        (Item::Enum(_), true) => (&[NAMESPACE, "nve_hybrid_enum"], "an enum"),
-        (Item::Enum(_), false) => (&["nve_hybrid_enum"], "an enum"),
-        (Item::Struct(_), true) => (&[NAMESPACE, "nve_hybrid_struct"], "a struct"),
-        (Item::Struct(_), false) => (&["nve_hybrid_struct"], "a struct"),
-        (Item::Union(_), true) => (&[NAMESPACE, "nve_hybrid_union"], "a union"),
-        (Item::Union(_), false) => (&["nve_hybrid_union"], "a union"),
-        (Item::Trait(_), true) => (
-            &[NAMESPACE, "nve_hybrid_module", "nve_hybrid_view", "batchable"],
-            "a trait",
-        ),
-        (Item::Trait(_), false) => (
+/// The markers valid on each item kind inside a `#[nve_hybrid_spec]` module.
+fn markers_for(item: &Item) -> (&'static [&'static str], &'static str) {
+    match item {
+        Item::Const(_) => (&["nve_hybrid_const"], "a const"),
+        Item::Type(_) => (&["nve_hybrid_alias"], "a type alias"),
+        Item::Enum(_) => (&["nve_hybrid_enum"], "an enum"),
+        Item::Struct(_) => (&["nve_hybrid_struct"], "a struct"),
+        Item::Union(_) => (&["nve_hybrid_union"], "a union"),
+        Item::Trait(_) => (
             &["nve_hybrid_module", "nve_hybrid_view", "batchable"],
             "a trait",
         ),
-        (_, true) => (&[NAMESPACE], "this item"),
-        (_, false) => (&[], "this item"),
+        _ => (&[], "this item"),
     }
 }
 
-fn parse_item(
-    item: &Item,
-    file: &mut HybridFileSpec,
-    allow_namespace: bool,
-) -> Result<(), SpecError> {
+fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
     let item_attrs = all_item_attrs(item);
-    let (allowed, what) = markers_for(item, allow_namespace);
+    let (allowed, what) = markers_for(item);
     attrs::check_markers(item_attrs, allowed, what)?;
-    if allow_namespace {
-        apply_namespace(item_attrs, file)?;
-    }
     match item {
         Item::Use(_) => {}
         Item::Const(c) => {
@@ -326,7 +313,7 @@ fn parse_item(
                     "unsupported item (expected a body-less `extern \"C\" fn`)",
                 )
             })?;
-            foreign_fn(&f, f.sig.abi.as_ref(), file, allow_namespace)?;
+            foreign_fn(&f, f.sig.abi.as_ref(), file)?;
         }
         Item::ForeignMod(m) => {
             items::check_c_abi(&m.abi)?;
@@ -337,7 +324,7 @@ fn parse_item(
                         "`extern \"C\" { ... }` blocks may only declare functions",
                     ));
                 };
-                foreign_fn(f, Some(&m.abi), file, allow_namespace)?;
+                foreign_fn(f, Some(&m.abi), file)?;
             }
         }
         Item::Macro(m) => {
@@ -363,17 +350,8 @@ fn foreign_fn(
     f: &ForeignItemFn,
     abi: Option<&syn::Abi>,
     file: &mut HybridFileSpec,
-    allow_namespace: bool,
 ) -> Result<(), SpecError> {
-    let allowed: &[&str] = if allow_namespace {
-        &[NAMESPACE, "nve_hybrid_c_fn"]
-    } else {
-        &["nve_hybrid_c_fn"]
-    };
-    attrs::check_markers(&f.attrs, allowed, "a function")?;
-    if allow_namespace {
-        apply_namespace(&f.attrs, file)?;
-    }
+    attrs::check_markers(&f.attrs, &["nve_hybrid_c_fn"], "a function")?;
     let Some(marker) = attrs::find(&f.attrs, "nve_hybrid_c_fn") else {
         return Err(error_at(
             f.sig.ident.span(),

@@ -1,15 +1,13 @@
-//! Clipboard capability (`NVE_MOD_CLIPBOARD_SERVICE_ID`) backed by `spec/clipboard.nve.rs`.
+//! Clipboard capability (`NVE_MOD_CLIPBOARD_SERVICE_ID`) backed by `src/spec.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_CLIPBOARD`), wire-free Direct-First C-ABI ops ([`NveModClipboardHostOps`] /
-//! [`DirectClipboardClient`]), and generated `ByteTransport` remote forwarding (`generated::wire`).
+//! [`DirectClipboardClient`]), and generated `ByteTransport` remote forwarding (`spec::wire`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod contract;
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/clipboard_hybrid.generated.rs"));
-}
+pub mod spec;
 #[cfg(target_os = "linux")]
 mod linux;
 pub mod linux_proto;
@@ -22,7 +20,7 @@ pub mod native;
 use std::sync::{Arc, Mutex};
 
 pub use contract::{has_non_empty_text, validate_clipboard_text};
-pub use generated::{
+pub use spec::{
     box_clipboard_host_ops, ClipboardAsyncBackend, DirectClipboardClient, NveModClipboardHostOps,
     NVE_MOD_CLIPBOARD_SCHEMA_HASH, NVE_MOD_CLIPBOARD_SERVICE_ID,
 };
@@ -31,12 +29,12 @@ use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD
 
 pub use native::{NativeClipboard, NativeDisplayGuard, NativeDisplayHandle};
 
-pub const METHOD_READ_TEXT: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT;
-pub const METHOD_READ_TEXT_ASYNC: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC;
-pub const METHOD_WRITE_TEXT: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT;
-pub const METHOD_WRITE_TEXT_ASYNC: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT_ASYNC;
-pub const METHOD_HAS_TEXT: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_HAS_TEXT;
-pub const METHOD_CLEAR: u32 = generated::NVE_MOD_CLIPBOARD_METHOD_CLEAR;
+pub const METHOD_READ_TEXT: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT;
+pub const METHOD_READ_TEXT_ASYNC: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT_ASYNC;
+pub const METHOD_WRITE_TEXT: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT;
+pub const METHOD_WRITE_TEXT_ASYNC: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_WRITE_TEXT_ASYNC;
+pub const METHOD_HAS_TEXT: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_HAS_TEXT;
+pub const METHOD_CLEAR: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_CLEAR;
 
 /// Direct zero-serialization in-process backend trait for clipboard operations.
 pub trait ClipboardBackend: Send + Sync {
@@ -117,7 +115,7 @@ impl ServiceSlot for dyn ClipboardBackend {
 
 struct OwnedBackendAdapter<B: ClipboardBackend + ?Sized>(Arc<B>);
 
-impl<B: ClipboardBackend + ?Sized> generated::ClipboardBackend for OwnedBackendAdapter<B> {
+impl<B: ClipboardBackend + ?Sized> spec::ClipboardBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn read_text(&self) -> Result<Option<String>, NveModStatus> {
         self.0.read_text().map_err(NveModStatus::from)
@@ -139,7 +137,7 @@ impl<B: ClipboardBackend + ?Sized> generated::ClipboardBackend for OwnedBackendA
     }
 }
 
-impl<B: ClipboardBackend + ?Sized> generated::ClipboardAsyncBackend for OwnedBackendAdapter<B> {
+impl<B: ClipboardBackend + ?Sized> spec::ClipboardAsyncBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn read_text_async(
         &self,

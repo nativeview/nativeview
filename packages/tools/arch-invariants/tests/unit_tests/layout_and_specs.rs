@@ -1,4 +1,4 @@
-//! Sync layout locks, `.nve.rs` exclusion, retired acronyms and Direct-FFI batch parity.
+//! Sync layout locks, retired acronyms and Direct-FFI batch parity.
 
 use super::*;
 
@@ -119,58 +119,6 @@ fn unit_sync_layout_locks_ast_positive_and_negative() {
 }
 
 #[test]
-fn unit_nve_spec_rs_files_are_excluded_from_prod_walkers_while_regular_rs_are_checked() {
-    assert!(nve_arch_invariants::is_nve_spec_rs(
-        "packages/modules/clipboard/spec/clipboard.nve.rs"
-    ));
-    assert!(nve_arch_invariants::is_nve_spec_rs(
-        "packages/core/codegen/tests/fixtures/direct_services.nve.rs"
-    ));
-    assert!(!nve_arch_invariants::is_nve_spec_rs(
-        "packages/modules/clipboard/src/lib.rs"
-    ));
-    assert!(
-        !nve_arch_invariants::is_nve_spec_rs("packages/modules/clipboard/src/bypass.nve.rs"),
-        "src/*.nve.rs must NEVER be excluded from workspace scanners"
-    );
-    assert!(
-        !nve_arch_invariants::is_nve_spec_rs("packages/core/abi/src/sneaky.nve.rs"),
-        "core/src/*.nve.rs must NEVER be excluded from workspace scanners"
-    );
-    let idx = nve_arch_invariants::repo_index();
-    assert!(!ast_enums::is_workspace_prod_rs_path(idx, "packages/modules/system-env/spec/system_env.nve.rs"));
-    assert!(ast_enums::is_workspace_prod_rs_path(idx, "packages/modules/system-env/src/lib.rs"));
-    assert!(
-        ast_enums::is_workspace_prod_rs_path(idx, "packages/modules/system-env/src/bypass.nve.rs"),
-        "src/*.nve.rs must remain scanned as a production Rust file"
-    );
-    assert!(!hygiene::is_misplaced_nve_spec_rs(
-        "packages/modules/system-env/spec/system_env.nve.rs"
-    ));
-    assert!(!hygiene::is_misplaced_nve_spec_rs(
-        "packages/core/codegen/tests/fixtures/edge_hybrid.nve.rs"
-    ));
-    assert!(hygiene::is_misplaced_nve_spec_rs(
-        "packages/modules/system-env/src/bypass.nve.rs"
-    ));
-    assert!(hygiene::is_misplaced_nve_spec_rs(
-        "packages/core/abi/src/sneaky.nve.rs"
-    ));
-
-    let idx = nve_arch_invariants::repo_index();
-    let files = idx.rs_files_under("packages/modules/system-env");
-    assert!(
-        files.iter().any(|p| p == "packages/modules/system-env/src/lib.rs"),
-        "regular .rs sources must still be scanned: {files:?}"
-    );
-    assert!(
-        !files.iter().any(|p| p.ends_with(".nve.rs")),
-        "spec/*.nve.rs codegen specs must be skipped by rs_files_under: {files:?}"
-    );
-}
-
-
-#[test]
 fn unit_retired_acronyms_scanner_enforces_hard_zero_and_allows_self_documenting_names() {
     let mut violations = Vec::new();
     let sample = concat!(
@@ -217,28 +165,32 @@ fn unit_retired_acronyms_scanner_enforces_hard_zero_and_allows_self_documenting_
 fn unit_direct_batch_parity_guard_catches_missing_locks_and_non_batch_leaks() {
     let batch_spec = nve_codegen::parse_hybrid_rust_spec(
         r#"
-        #![nve_hybrid_namespace(name = "unit_batch")]
-        #[nve_hybrid_module(name = "Mini", binding = "direct", impl = "host", interface_id = 0x2201)]
-        #[batchable]
-        pub trait MiniSpec {
-            fn ping(&self, x: u32) -> Result<(), NveModStatus>;
+        #[nve_hybrid_spec(namespace = "unit_batch")]
+        pub mod ffi {
+            #[nve_hybrid_module(name = "Mini", binding = "direct", impl = "host", interface_id = 0x2201)]
+            #[batchable]
+            pub trait MiniSpec {
+                fn ping(&self, x: u32) -> Result<(), NveModStatus>;
+            }
         }
         "#,
     )
     .expect("parse batch spec");
     let non_batch_spec = nve_codegen::parse_hybrid_rust_spec(
         r#"
-        #![nve_hybrid_namespace(name = "unit_plain")]
-        #[nve_hybrid_module(name = "Plain", binding = "direct", impl = "host", interface_id = 0x2202)]
-        pub trait PlainSpec {
-            fn ping(&self, x: u32) -> Result<(), NveModStatus>;
+        #[nve_hybrid_spec(namespace = "unit_plain")]
+        pub mod ffi {
+            #[nve_hybrid_module(name = "Plain", binding = "direct", impl = "host", interface_id = 0x2202)]
+            pub trait PlainSpec {
+                fn ping(&self, x: u32) -> Result<(), NveModStatus>;
+            }
         }
         "#,
     )
     .expect("parse plain spec");
 
     let missing = nve_arch_invariants::direct_ffi_guard::verify_batch_spec_codegen_parity(
-        "mini.nve.rs",
+        "mini.rs",
         &batch_spec,
         "pub struct NveModMiniHostOps {}",
         "typedef struct NveModMiniHostOps {} NveModMiniHostOps;",
@@ -246,7 +198,7 @@ fn unit_direct_batch_parity_guard_catches_missing_locks_and_non_batch_leaks() {
     assert_eq!(missing.len(), 2, "expected missing Rust + C11 lock violations: {missing:?}");
 
     let leak = nve_arch_invariants::direct_ffi_guard::verify_batch_spec_codegen_parity(
-        "plain.nve.rs",
+        "plain.rs",
         &non_batch_spec,
         "pub submit_batch: Option<fn()>",
         "int32_t (*submit_batch)(void);",

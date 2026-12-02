@@ -1,5 +1,5 @@
 //! Real C11 (`-std=c11 -Werror`) and C++20 (`-std=c++20 -Werror -fsanitize=address,undefined`)
-//! bidirectional compile-and-run tests for Direct-First Hybrid FFI (`direct_services.nve.rs`):
+//! bidirectional compile-and-run tests for Direct-First Hybrid FFI (`direct_services.rs`):
 //! - C11 ABI header compiles clean under `-std=c11 -Wall -Wextra -Werror` AND with Qt keyword
 //!   macros (`-Demit= -Dslots= -Dsignals= -Dforeach=`)
 //! - C++20 -> Rust (`DirectMathDirectClient` stateless, `DirectCounterDirectClient` stateful)
@@ -15,7 +15,7 @@ use std::process::Command;
 use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
+const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

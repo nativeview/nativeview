@@ -13,8 +13,8 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nve_abi::{NveModStatus, SurfaceToken};
-    use nve_filesystem::generated::wire::{dispatch_filesystem_wire, WireFilesystemClient};
-    use nve_filesystem::generated::FilesystemBackend as GeneratedFilesystemBackend;
+    use nve_filesystem::spec::wire::{dispatch_filesystem_wire, WireFilesystemClient};
+    use nve_filesystem::spec::FilesystemBackend as GeneratedFilesystemBackend;
     use nve_filesystem::{
         box_filesystem_backend_host_ops, DirectFilesystemClient, FilePickerOptions,
         FilesystemBackend, SaveFileOptions, StandardPathKind,

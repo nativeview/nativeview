@@ -10,7 +10,7 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::SurfaceToken;
-    use nve_system_env::generated::SystemEnvBackend as GeneratedSystemEnvBackend;
+    use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
     use nve_system_env::{box_system_env_backend_host_ops, DirectSystemEnvClient};
     use nve_system_env_web::{theme_from_media_flags, WebSystemEnv};
 

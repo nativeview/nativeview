@@ -1,22 +1,8 @@
 use std::env;
-use std::error::Error;
-use std::fs;
 use std::path::PathBuf;
 
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() {
     println!("cargo:rustc-check-cfg=cfg(nve_linux_gio)");
-
-    let spec_path = PathBuf::from("spec/system_env.nve.rs");
-    println!("cargo:rerun-if-changed={}", spec_path.display());
-
-    let spec = nve_codegen::parse_hybrid_rust_spec_file(&spec_path)?;
-    let files = nve_codegen::generate_hybrid_rust(&spec)?;
-    let [file] = files.as_slice() else {
-        return Err(format!("expected 1 generated Rust file, got {}", files.len()).into());
-    };
-
-    let out_path = PathBuf::from(env::var("OUT_DIR")?).join("system_env_hybrid.generated.rs");
-    fs::write(&out_path, &file.content)?;
 
     let helpers_h = PathBuf::from("cxx/include/nve/system_env/theme_helpers_c.h");
     println!("cargo:rerun-if-changed={}", helpers_h.display());
@@ -69,7 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let host = env::var("HOST").unwrap_or_default();
         let target = env::var("TARGET").unwrap_or_default();
         if host == target
-            && let Some((cflags, libs)) = nve_codegen::probe_pkg_config("gio-2.0")
+            && let Some((cflags, libs)) = nve_module_build::probe_pkg_config("gio-2.0")
         {
             let core_c = PathBuf::from("linux/nve_system_env_linux_core.c");
             let core_h = PathBuf::from("linux/nve_system_env_linux_core.h");
@@ -106,6 +92,4 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("cargo:rustc-cfg=nve_linux_gio");
         }
     }
-
-    Ok(())
 }

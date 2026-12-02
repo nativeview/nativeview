@@ -35,7 +35,8 @@ const POSITIONS: [(&str, &str); 6] = [
 const ALIAS: &str = "#[nve_hybrid_alias]\npub type Cam = u64;\n";
 
 fn kotlin(source: &str) -> Result<String, CodegenError> {
-    let spec = parse_hybrid_rust_spec(source).expect("spec parses");
+    let wrapped = format!("#[nve_hybrid_spec]\npub mod ffi {{\n{source}\n}}\n");
+    let spec = parse_hybrid_rust_spec(&wrapped).expect("spec parses");
     spec.validate()
         .expect("the spec itself is valid: only the Kotlin target rejects it");
     generate_hybrid_kotlin(&spec).map(|files| files[0].content.clone())

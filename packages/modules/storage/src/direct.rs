@@ -12,7 +12,7 @@ use nve_abi::{
 };
 
 use crate::engine::KvStoreManager;
-use crate::generated::{
+use crate::spec::{
     StorageBatchIter, StorageBatchOpRef, StorageHybrid, NVE_MOD_STORAGE_METHOD_DELETE,
     NVE_MOD_STORAGE_METHOD_GET,
 };

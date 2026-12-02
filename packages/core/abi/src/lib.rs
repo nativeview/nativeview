@@ -108,7 +108,7 @@ pub use sink::{
     wasm_async_done_trampoline, wasm_bytes_sink_trampoline, wasm_direct_alloc, wasm_direct_free,
 };
 pub use sink::{
-    batch_err_to_ffi_status, boxed_async_backend_ref, boxed_sync_backend_ref,
+    batch_err_to_ffi_status,
     decode_async_opt_payload, decode_async_opt_string_err_payload, decode_async_payload,
     decode_async_string_err_payload, decode_event, decode_opt_raw_bytes_event,
     decode_opt_raw_bytes_ref, decode_opt_raw_str_ref, decode_raw_str_event,
@@ -127,8 +127,9 @@ pub use sink::{
     into_boxed_async_ctx, into_boxed_sync_ctx, invoke_async_bytes_done, invoke_bytes_sink,
     is_batch_op_status, is_batch_protocol_status, next_batch_gen, read_batch_header,
     read_validated_wire_slice, register_direct_host_ops,
-    register_direct_wire_bridge, register_wire_bridge_for, run_boxed_async_op,
-    run_boxed_async_sync_op, run_boxed_cancel, run_boxed_sync_op, run_direct_batch_ffi,
+    register_direct_wire_bridge, register_wire_bridge_for, run_boxed_async_batch_op,
+    run_boxed_async_op, run_boxed_async_sync_op, run_boxed_cancel, run_boxed_sync_batch_op,
+    run_boxed_sync_op, run_direct_batch_ffi,
     run_wire_to_direct, send_async_err_code, send_async_opt_bytes, send_async_opt_wire,
     send_async_result, send_async_wire, set_current_batch_op, sink_bytes, try_with_bytes_sink,
     try_with_bytes_sink_once, validate_wire_exact, wire_decode_empty, wire_decode_exact,

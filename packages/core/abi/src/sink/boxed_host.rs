@@ -83,28 +83,75 @@ pub unsafe fn drop_boxed_async_ctx<B>(ctx: *mut c_void) {
     unsafe { drop_boxed_arc::<BoxedAsyncHost<B>>(ctx) };
 }
 
-/// Borrows `&B` from a non-null sync `host_ctx` inside a panic-guarded trampoline.
+/// Runs a `submit_batch` op on a sync-only boxed host (`host_ctx = Box<Arc<B>>`), cloning the
+/// `Arc<B>` before invoking `f(&B, cmds)` inside [`super::run_direct_batch_ffi`].
 ///
 /// # Safety
-/// `host_ctx` must be non-null and created by [`into_boxed_sync_ctx::<B>`], remaining alive for `'a`.
-#[must_use]
+/// - When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_sync_ctx::<B>`].
+/// - `cmds_ptr`, `cmds_len`, `out_failed_op`, and `on_ok` must satisfy [`super::run_direct_batch_ffi`].
+#[allow(clippy::too_many_arguments)]
 #[inline]
-pub unsafe fn boxed_sync_backend_ref<'a, B>(host_ctx: *mut c_void) -> &'a B {
-    // SAFETY: Caller guarantees `host_ctx` is a live `Box<Arc<B>>`.
-    unsafe { &*host_ctx.cast::<Arc<B>>() }.as_ref()
+pub unsafe fn run_boxed_sync_batch_op<B>(
+    host_ctx: *mut c_void,
+    cmds_ptr: *const u8,
+    cmds_len: usize,
+    out_failed_op: *mut u32,
+    require_on_ok: bool,
+    on_ok: Option<NveBytesSink>,
+    f: impl FnOnce(&B, &[u8]) -> i32,
+) -> i32 {
+    // SAFETY: Forwarded caller contracts; `run_direct_batch_ffi` returns `NullHandle` before
+    // invoking the closure whenever `host_ctx` is null, and `Arc::clone` keeps `B` alive across `f`.
+    unsafe {
+        super::run_direct_batch_ffi(
+            !host_ctx.is_null(),
+            cmds_ptr,
+            cmds_len,
+            out_failed_op,
+            require_on_ok,
+            on_ok,
+            |cmds| {
+                let backend = Arc::clone(&*host_ctx.cast::<Arc<B>>());
+                f(backend.as_ref(), cmds)
+            },
+        )
+    }
 }
 
-/// Borrows `&B` from a non-null async `host_ctx` inside a panic-guarded trampoline.
+/// Runs a `submit_batch` op on an async-capable boxed host (`host_ctx = Box<Arc<BoxedAsyncHost<B>>>`),
+/// cloning the `Arc<BoxedAsyncHost<B>>` before invoking `f(&B, cmds)` inside
+/// [`super::run_direct_batch_ffi`].
 ///
 /// # Safety
-/// `host_ctx` must be non-null and created by [`into_boxed_async_ctx::<B>`], remaining alive for `'a`.
-#[must_use]
+/// - When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_async_ctx::<B>`].
+/// - `cmds_ptr`, `cmds_len`, `out_failed_op`, and `on_ok` must satisfy [`super::run_direct_batch_ffi`].
+#[allow(clippy::too_many_arguments)]
 #[inline]
-pub unsafe fn boxed_async_backend_ref<'a, B>(host_ctx: *mut c_void) -> &'a B {
-    // SAFETY: Caller guarantees `host_ctx` is a live `Box<Arc<BoxedAsyncHost<B>>>`.
-    unsafe { &*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>() }
-        .backend
-        .as_ref()
+pub unsafe fn run_boxed_async_batch_op<B>(
+    host_ctx: *mut c_void,
+    cmds_ptr: *const u8,
+    cmds_len: usize,
+    out_failed_op: *mut u32,
+    require_on_ok: bool,
+    on_ok: Option<NveBytesSink>,
+    f: impl FnOnce(&B, &[u8]) -> i32,
+) -> i32 {
+    // SAFETY: Forwarded caller contracts; `run_direct_batch_ffi` returns `NullHandle` before
+    // invoking the closure whenever `host_ctx` is null, and `Arc::clone` keeps `BoxedAsyncHost<B>` alive.
+    unsafe {
+        super::run_direct_batch_ffi(
+            !host_ctx.is_null(),
+            cmds_ptr,
+            cmds_len,
+            out_failed_op,
+            require_on_ok,
+            on_ok,
+            |cmds| {
+                let holder = Arc::clone(&*host_ctx.cast::<Arc<BoxedAsyncHost<B>>>());
+                f(holder.backend.as_ref(), cmds)
+            },
+        )
+    }
 }
 
 /// Runs a synchronous op on a sync-only boxed host (`host_ctx = Box<Arc<B>>`) with null-handle

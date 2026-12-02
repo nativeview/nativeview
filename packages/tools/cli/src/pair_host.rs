@@ -10,18 +10,18 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{HostServiceId, NveModStatus, OwnedHostOps, SurfaceToken};
-use nve_clipboard::generated::wire::WireClipboardClient;
+use nve_clipboard::spec::wire::WireClipboardClient;
 use nve_clipboard::{box_clipboard_host_ops, NveModClipboardHostOps};
-use nve_filesystem::generated::wire::WireFilesystemClient;
+use nve_filesystem::spec::wire::WireFilesystemClient;
 use nve_filesystem::{box_filesystem_host_ops, NveModFilesystemHostOps};
-use nve_haptics::generated::wire::WireHapticsClient;
+use nve_haptics::spec::wire::WireHapticsClient;
 use nve_haptics::{box_haptics_host_ops, NveModHapticsHostOps};
-use nve_linking::generated::wire::WireLinkingClient;
+use nve_linking::spec::wire::WireLinkingClient;
 use nve_linking::{box_linking_host_ops, NveModLinkingHostOps};
 use nve_runtime::DirectEventHub;
-use nve_secure_store::generated::wire::WireSecureStoreClient;
+use nve_secure_store::spec::wire::WireSecureStoreClient;
 use nve_secure_store::{box_secure_store_host_ops, NveModSecureStoreHostOps};
-use nve_system_env::generated::wire::WireSystemEnvClient;
+use nve_system_env::spec::wire::WireSystemEnvClient;
 use nve_system_env::{box_system_env_host_ops, NveModSystemEnvHostOps};
 use nve_wire::{
     decode_host_rpc_msg, encode_host_rpc_frame, HostRpcMsg, NveWireKind, NveWirePeerEvent,

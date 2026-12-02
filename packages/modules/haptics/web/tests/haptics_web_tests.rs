@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_haptics::generated::HapticsBackend as GeneratedHapticsBackend;
+use nve_haptics::spec::HapticsBackend as GeneratedHapticsBackend;
 use nve_haptics::{
     box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, ImpactStyle,
     NotificationHaptic,

@@ -8,6 +8,7 @@ description = "Standalone opt-in NVE clipboard capability module (NVE_MOD_CLIPBO
 [dependencies]
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
+nve-hybrid-macros = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = { workspace = true }
@@ -17,7 +18,6 @@ x11rb = { version = "0.13", default-features = false }
 
 [build-dependencies]
 cc = { workspace = true }
-nve-codegen = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -32,6 +32,6 @@ nve-test-support = { workspace = true }
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `spec/*.nve.rs` into `apple/Sources/<swift_target>`.
+# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nve]
 swift_target = "NveClipboardApple"

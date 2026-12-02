@@ -8,8 +8,8 @@ use std::sync::Arc;
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceToken};
 use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-use nve_system_env::generated::wire::{dispatch_system_env_wire, WireSystemEnvClient};
-use nve_system_env::generated::SystemEnvBackend as GeneratedSystemEnvBackend;
+use nve_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
+use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nve_system_env::{
     box_system_env_backend_host_ops, ColorScheme, ContrastLevel, DirectSystemEnvClient,
     LocaleSnapshot, RawThemeSnapshot, SystemEnvBackend, ThemeSnapshot,

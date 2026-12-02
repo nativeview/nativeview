@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_camera::generated::{CameraAsyncBackend as _, CameraBackend as _};
+use nve_camera::spec::{CameraAsyncBackend as _, CameraBackend as _};
 use nve_camera::{
     box_camera_backend_host_ops, clamp_controls_for_device, clamp_exposure_bias, clamp_fps,
     clamp_zoom, emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,

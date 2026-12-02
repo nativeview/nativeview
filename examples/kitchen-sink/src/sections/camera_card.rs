@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
-use nve_camera::generated::{
+use nve_camera::spec::{
     CameraAsyncBackend as DirectCameraAsyncOps, CameraBackend as DirectCameraOps,
 };
 use nve_camera::{

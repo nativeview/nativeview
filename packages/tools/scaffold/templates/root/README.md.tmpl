@@ -9,9 +9,10 @@ implement and depends on no backend or host.
 - `{{pascal}}`: the `nve.{{snake}}` node table the Rust leaves render.
 {{/table}}
 {{#direct}}
-- `spec/{{snake}}.nve.rs`: the Direct-FFI host interface (`interface_id = {{iid}}`); `build.rs`
-  generates `generated::{{pascal}}Backend`, `Direct{{pascal}}Client` and `box_{{snake}}_host_ops`,
-  and `nve codegen abi` generates the host bindings the language leaves implement.
+- `src/spec.rs`: the Direct-FFI host interface (`interface_id = {{iid}}`), expanded at compile
+  time by `#[nve_hybrid_macros::nve_hybrid_spec]` into `spec::{{pascal}}Backend`,
+  `Direct{{pascal}}Client` and `box_{{snake}}_host_ops`; `nve codegen abi` generates the host
+  bindings the language leaves implement.
 {{/direct}}
 
 ## Leaves

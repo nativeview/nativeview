@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceToken};
 use nve_host_services::{ServiceSlotsBuilder, TypedEventBus};
-use nve_system_env::generated::wire::{dispatch_system_env_wire, WireSystemEnvClient};
-use nve_system_env::generated::SystemEnvBackend as GeneratedSystemEnvBackend;
+use nve_system_env::spec::wire::{dispatch_system_env_wire, WireSystemEnvClient};
+use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nve_system_env::{
     box_system_env_backend_host_ops, clamp_font_scale_x1000, decode_locale_changed_event,
     encode_locale_changed_event, parse_linux_text_scale, parse_locale_tag, ColorScheme,

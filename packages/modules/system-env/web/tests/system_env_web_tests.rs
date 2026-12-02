@@ -8,7 +8,7 @@ use nve_abi::{
     ColorScheme, ContrastLevel, HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken,
     NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_system_env::generated::SystemEnvBackend as GeneratedSystemEnvBackend;
+use nve_system_env::spec::SystemEnvBackend as GeneratedSystemEnvBackend;
 use nve_system_env::{
     box_system_env_backend_host_ops, decode_locale_changed_event, DirectSystemEnvClient,
     SystemEnvBackend, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,

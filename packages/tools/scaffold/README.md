@@ -16,8 +16,9 @@ Renders a new capability module under `packages/modules/<cap>/` for `nve new mod
   `docs/quality-audit.md` (an L0 row). Nothing is written.
 - `ModulePlan::write(root)` writes the plan under any root (the repository, or a probe directory);
   new files are created exclusively and never overwrite existing ones.
-- `--spec direct` adds `spec/<cap>.nve.rs`, its `build.rs` and `[package.metadata.nve] swift_target`,
-  from which `nve codegen abi` discovers the spec without a registration list.
+- `--spec direct` adds `src/spec.rs` (`#[nve_hybrid_macros::nve_hybrid_spec]`) and
+  `[package.metadata.nve] swift_target`, from which `nve codegen abi` discovers the spec without a
+  registration list (native OS leaves add `build.rs` for `cc`).
 - Rust leaves (`web`, `skia`) register a table system against the backend's table registry; host
   leaves (`apple`, `android`, `cxx`, `dart`) implement the generated `Hybrid<Cap>Host` and so need
   `--spec direct`.

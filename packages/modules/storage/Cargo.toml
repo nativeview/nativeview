@@ -9,9 +9,7 @@ description = "Standalone pure-Rust crash-safe WAL binary KV store library"
 nve-abi = { path = "../../core/abi", default-features = false }
 nve-codec = { workspace = true }
 nve-hash = { workspace = true }
-
-[build-dependencies]
-nve-codegen = { workspace = true }
+nve-hybrid-macros = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
@@ -26,6 +24,6 @@ nve-test-support = { workspace = true }
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `spec/*.nve.rs` into `apple/Sources/<swift_target>`.
+# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nve]
 swift_target = "NveStorageApple"

@@ -240,7 +240,7 @@ fn wire_to_direct_validates_wire_slices_without_reencode_and_handles_cancel() {
     };
     let mut r = ByteReader::new(&encoded);
     assert_eq!(r.read_u32().unwrap(), 7);
-    let slice = read_validated_wire_slice::<NestedCfg>(&encoded, &mut r).unwrap();
+    let slice = read_validated_wire_slice::<NestedCfg>(&mut r).unwrap();
     r.finish().unwrap();
     assert_eq!(NestedCfg::decode_exact(slice).unwrap(), cfg);
     assert_eq!(validate_wire_exact::<NestedCfg>(slice).unwrap(), slice);
@@ -531,10 +531,69 @@ fn boxed_async_host_handles_pending_cancel_race_panic_and_duplicate_request_id()
 }
 
 #[test]
-fn read_validated_wire_slice_ignores_mismatched_req_and_never_panics() {
+fn read_validated_wire_slice_slices_exact_encoded_bytes() {
     let encoded = "hello".to_owned().encode_to_vec().unwrap();
     let mut r = ByteReader::new(&encoded);
-    // Passing an empty mismatched `_req` slice must still slice cleanly from `r`.
-    let slice = nve_abi::read_validated_wire_slice::<String>(&[], &mut r).unwrap();
+    let slice = nve_abi::read_validated_wire_slice::<String>(&mut r).unwrap();
     assert_eq!(slice, encoded.as_slice());
+}
+
+#[test]
+fn run_boxed_batch_ops_guard_null_and_clone_arc_across_execution() {
+    let sync_ctx = nve_abi::into_boxed_sync_ctx(Arc::new(41u32));
+    let mut failed_op = 0u32;
+    // SAFETY: Null pointer is explicitly guarded by `run_boxed_sync_batch_op`.
+    let null_rc = unsafe {
+        nve_abi::run_boxed_sync_batch_op::<u32>(
+            core::ptr::null_mut(),
+            core::ptr::null(),
+            0,
+            &mut failed_op,
+            false,
+            None,
+            |_, _| panic!("null ctx must not run"),
+        )
+    };
+    assert_eq!(null_rc, NveModStatus::NullHandle.as_i32());
+
+    // SAFETY: `sync_ctx` came from `into_boxed_sync_ctx::<u32>`.
+    let ok_rc = unsafe {
+        nve_abi::run_boxed_sync_batch_op::<u32>(
+            sync_ctx,
+            b"abc".as_ptr(),
+            3,
+            &mut failed_op,
+            false,
+            None,
+            |b, cmds| {
+                assert_eq!(*b, 41);
+                assert_eq!(cmds, b"abc");
+                NveModStatus::Ok.as_i32()
+            },
+        )
+    };
+    assert_eq!(ok_rc, NveModStatus::Ok.as_i32());
+    // SAFETY: `sync_ctx` came from `into_boxed_sync_ctx::<u32>` and is not used after drop.
+    unsafe { nve_abi::drop_boxed_arc::<u32>(sync_ctx) };
+
+    let async_ctx = nve_abi::into_boxed_async_ctx(Arc::new(99u32));
+    // SAFETY: `async_ctx` came from `into_boxed_async_ctx::<u32>`.
+    let async_rc = unsafe {
+        nve_abi::run_boxed_async_batch_op::<u32>(
+            async_ctx,
+            b"xy".as_ptr(),
+            2,
+            &mut failed_op,
+            false,
+            None,
+            |b, cmds| {
+                assert_eq!(*b, 99);
+                assert_eq!(cmds, b"xy");
+                NveModStatus::Ok.as_i32()
+            },
+        )
+    };
+    assert_eq!(async_rc, NveModStatus::Ok.as_i32());
+    // SAFETY: `async_ctx` came from `into_boxed_async_ctx::<u32>` and is not used after drop.
+    unsafe { nve_abi::drop_boxed_async_ctx::<u32>(async_ctx) };
 }

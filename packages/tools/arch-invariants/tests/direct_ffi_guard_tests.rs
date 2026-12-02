@@ -73,8 +73,8 @@ fn discovered_direct_specs_must_match_disk() {
         stem: "clipboard".into(),
         swift_target: "NveClipboardApple".into(),
     };
-    let ok = "packages/modules/clipboard/spec/clipboard.nve.rs";
-    let stray = "packages/modules/clipboard/apple/clipboard.nve.rs";
+    let ok = "packages/modules/clipboard/src/spec.rs";
+    let stray = "packages/modules/clipboard/src/other_spec.rs";
     let disk: BTreeSet<String> = [ok.to_owned()].into();
     assert!(check_discovered_direct_specs(&disk, Ok(vec![spec(ok)])).is_empty());
 
@@ -85,7 +85,7 @@ fn discovered_direct_specs_must_match_disk() {
     let v = check_discovered_direct_specs(&BTreeSet::new(), Ok(vec![spec(ok)]));
     assert!(v.len() == 1 && v[0].reason.contains("not a file"), "{v:?}");
 
-    let missing = CodegenError::validation("packages/modules/x/spec/x.nve.rs: no `swift_target`");
+    let missing = CodegenError::validation("packages/modules/x/src/spec.rs: no `swift_target`");
     let v = check_discovered_direct_specs(&disk, Err(missing));
     assert!(v.len() == 1 && v[0].reason.contains("swift_target"), "{v:?}");
 }

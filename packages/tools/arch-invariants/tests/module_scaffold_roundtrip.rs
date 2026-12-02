@@ -98,7 +98,6 @@ fn scaffold_violations(plan: &ModulePlan, idx: &RepoIndex) -> Vec<String> {
             v.push(format!("{}: unrendered template syntax", f.rel));
         }
         if f.rel.ends_with(".rs")
-            && !f.rel.ends_with(".nve.rs")
             && let Err(e) = syn::parse_file(&f.content)
         {
             v.push(format!("{}: does not parse: {e}", f.rel));
@@ -110,7 +109,7 @@ fn scaffold_violations(plan: &ModulePlan, idx: &RepoIndex) -> Vec<String> {
         }
     }
     let kinds = idx.rust_file_kinds();
-    for f in files.iter().filter(|f| f.rel.ends_with(".rs") && !f.rel.ends_with(".nve.rs")) {
+    for f in files.iter().filter(|f| f.rel.ends_with(".rs")) {
         if kinds.kind(&f.rel) == RustFileKind::Unreached {
             v.push(format!("{}: no crate root reaches it", f.rel));
         }

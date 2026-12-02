@@ -15,7 +15,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 use guppy::graph::PackageGraph;
 use guppy::MetadataCommand;
 
-use crate::{is_nve_spec_rs, rel_path, repo_root, rust_modules, source_files, walk_files_no_symlinks, ParsedRustFile};
+use crate::{rel_path, repo_root, rust_modules, source_files, walk_files_no_symlinks, ParsedRustFile};
 
 /// Repository-relative file access: the working tree, a fixture directory, or an overlay.
 pub trait SourceTree {
@@ -194,9 +194,9 @@ impl RepoIndex {
         seen
     }
 
-    /// Rust files under `dir`, without declarative `.nve.rs` specs.
+    /// Rust files under `dir`.
     pub fn rs_files_under(&self, dir: &str) -> Vec<String> {
-        self.files_under(dir).into_iter().filter(|rel| rel.ends_with(".rs") && !is_nve_spec_rs(rel)).collect()
+        self.files_under(dir).into_iter().filter(|rel| rel.ends_with(".rs")).collect()
     }
 
     pub fn parse_rust(&self, rel: &str) -> Option<ParsedRustFile> {

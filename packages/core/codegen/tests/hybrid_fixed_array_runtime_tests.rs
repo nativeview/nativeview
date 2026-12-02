@@ -13,13 +13,13 @@ use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const SPEC: &str = include_str!("fixtures/fixed_array/fixed_array_hybrid.nve.rs");
+const SPEC: &str = include_str!("fixtures/fixed_array/fixed_array_hybrid.rs");
 const PROVIDER_RS: &str = include_str!("fixtures/fixed_array/provider.rs");
 const CPP_DRIVER: &str = include_str!("fixtures/fixed_array/driver.cpp");
 const SWIFT_MAIN: &str = include_str!("fixtures/fixed_array/main.swift");
 const DART_MAIN: &str = include_str!("fixtures/fixed_array/main.dart");
 const TS_MAIN: &str = include_str!("fixtures/fixed_array/main.ts");
-const EDGE_SPEC: &str = include_str!("fixtures/hybrid_rust/edge_hybrid.nve.rs");
+const EDGE_SPEC: &str = include_str!("fixtures/hybrid_rust/edge_hybrid.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("nve_fixed_array_{tag}_{}", std::process::id()));
@@ -235,10 +235,12 @@ fn edge_spec_with_nested_pod_arrays_compiles_in_cpp20_swift_dart_and_ts() {
 /// passes C11 and C++20 `-Werror`, and the Dart and TypeScript bindings pass their strict checkers.
 #[test]
 fn opaque_pointers_to_fixed_arrays_keep_their_struct_out_of_the_c_abi() {
-    let src = "#[nve_hybrid_struct]\npub struct Holder { pub values: *const [u32; 4], pub n: u32 }\n\
+    let src = "#[nve_hybrid_spec]\npub mod ffi {\n\
+               #[nve_hybrid_struct]\npub struct Holder { pub values: *const [u32; 4], pub n: u32 }\n\
                #[nve_hybrid_c_fn]\npub extern \"C\" fn nve_holder_len(holder: *const Holder) -> u32;\n\
                #[nve_hybrid_c_fn]\npub extern \"C\" fn nve_holder_take(holder: *mut Holder) -> *mut Holder;\n\
-               #[nve_hybrid_c_fn]\npub extern \"C\" fn nve_holder_pick(index: Option<u32>) -> u32;\n";
+               #[nve_hybrid_c_fn]\npub extern \"C\" fn nve_holder_pick(index: Option<u32>) -> u32;\n\
+               }\n";
     let dir = temp_test_dir("array_ptr");
     let targets = [HybridTarget::Cpp, HybridTarget::Swift, HybridTarget::TypeScript, HybridTarget::Rust];
     generate(src, &targets, &dir);
@@ -415,7 +417,7 @@ fn fixed_arrays_hold_1_to_4096_elements() {
         ("[u8; 4294967296]", false),
     ] {
         let src = format!(
-            "#[nve_hybrid_module(name = \"Edge\")]\npub trait EdgeSpec {{\n    fn take(&mut self, a: {ty});\n}}\n"
+            "#[nve_hybrid_spec]\npub mod ffi {{\n#[nve_hybrid_module(name = \"Edge\")]\npub trait EdgeSpec {{\n    fn take(&mut self, a: {ty});\n}}\n}}\n"
         );
         let result = parse_hybrid_rust_spec(&src)
             .and_then(|spec| spec.validate().map_err(Into::into));

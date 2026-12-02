@@ -1,5 +1,5 @@
 //! Deep linking & external URL opening (`NVE_MOD_LINKING_SERVICE_ID`) backed by
-//! `spec/linking.nve.rs`.
+//! `src/spec.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_LINKING`), wire-free Direct-First C-ABI ops ([`NveModLinkingHostOps`] /
@@ -8,9 +8,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/linking_hybrid.generated.rs"));
-}
+pub mod spec;
 pub mod contract;
 pub mod native;
 
@@ -19,7 +17,7 @@ use std::sync::{Arc, Mutex};
 pub use contract::{
     validate_linking_url, PendingUrlQueue, BROADCAST_SURFACE, MAX_PENDING_URLS, MAX_URL_BYTES,
 };
-pub use generated::{
+pub use spec::{
     box_linking_host_ops, emit_linking_url_received, DirectLinkingClient, NveModLinkingHostOps,
     NVE_MOD_LINKING_SCHEMA_HASH, NVE_MOD_LINKING_SERVICE_ID,
 };
@@ -30,12 +28,12 @@ use nve_host_services::{
 
 pub use native::{MacOsGetUrlHookGuard, NativeLinking};
 
-pub const METHOD_OPEN_URL: u32 = generated::NVE_MOD_LINKING_METHOD_OPEN_URL;
-pub const METHOD_CAN_OPEN_URL: u32 = generated::NVE_MOD_LINKING_METHOD_CAN_OPEN_URL;
-pub const METHOD_TAKE_PENDING_URL: u32 = generated::NVE_MOD_LINKING_METHOD_TAKE_PENDING_URL;
+pub const METHOD_OPEN_URL: u32 = spec::NVE_MOD_LINKING_METHOD_OPEN_URL;
+pub const METHOD_CAN_OPEN_URL: u32 = spec::NVE_MOD_LINKING_METHOD_CAN_OPEN_URL;
+pub const METHOD_TAKE_PENDING_URL: u32 = spec::NVE_MOD_LINKING_METHOD_TAKE_PENDING_URL;
 
 /// Payload-free host push event: at least one deep link was queued; drain `take_pending_url()`.
-pub const EVENT_URL_RECEIVED: u32 = generated::NVE_MOD_LINKING_EVENT_URL_RECEIVED;
+pub const EVENT_URL_RECEIVED: u32 = spec::NVE_MOD_LINKING_EVENT_URL_RECEIVED;
 
 /// Push event emitted by the host when deep links were queued.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +75,7 @@ impl ServiceSlot for dyn LinkingBackend {
 
 struct OwnedBackendAdapter<B: LinkingBackend + ?Sized>(Arc<B>);
 
-impl<B: LinkingBackend + ?Sized> generated::LinkingBackend for OwnedBackendAdapter<B> {
+impl<B: LinkingBackend + ?Sized> spec::LinkingBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
         let url = validate_linking_url(url).map_err(NveModStatus::from)?;

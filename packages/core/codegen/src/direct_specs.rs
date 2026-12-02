@@ -1,9 +1,9 @@
 //! Discovery of the Direct-FFI capability specs `nve codegen abi` renders, and the module-leaf
 //! layout their host bindings (and module-homed `nve_policy!` constants) land in.
 //!
-//! Every `packages/modules/<cap>/spec/<stem>.nve.rs` is a spec: no registration list exists
-//! (`[INV:direct-ffi-specs-discovered]`). `<cap>` and `<stem>` come from the path; the Swift
-//! target directory comes from the module root crate's
+//! Every `packages/modules/<cap>/src/spec.rs` carrying a `#[nve_hybrid_spec]` module is a spec: no
+//! registration list exists (`[INV:direct-ffi-specs-discovered]`). `<cap>` comes from the path,
+//! `<stem>` from `parsed.stem_snake()`, and the Swift target directory from the module root crate's
 //! `packages/modules/<cap>/Cargo.toml`:
 //!
 //! ```toml
@@ -24,16 +24,16 @@ use crate::schema::hybrid::HybridTarget;
 /// Parent of every capability module.
 pub const MODULES_DIR: &str = "packages/modules";
 
-/// One discovered `.nve.rs` spec and the module it belongs to.
+/// One discovered `src/spec.rs` Direct-FFI spec and the module it belongs to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DirectSpec {
-    /// Repository-relative spec path (`packages/modules/<cap>/spec/<stem>.nve.rs`).
+    /// Repository-relative spec path (`packages/modules/<cap>/src/spec.rs`).
     pub spec_rel: String,
     /// The spec file as found on disk (`<repo root>/<spec_rel>`).
     pub path: PathBuf,
     /// Module directory name (`secure-store`).
     pub cap_dir: String,
-    /// Spec file stem (`secure_store`): the C/C++ include directory under `cxx/include/nve/`.
+    /// Spec namespace/stem (`secure_store`): the C/C++ include directory under `cxx/include/nve/`.
     pub stem: String,
     /// `[package.metadata.nve] swift_target`: the `apple/Sources/<target>` directory.
     pub swift_target: String,
@@ -109,20 +109,28 @@ fn swift_target(manifest: &Path, spec_rel: &str) -> Result<String, CodegenError>
     Ok(target.to_owned())
 }
 
-/// Every `packages/modules/*/spec/*.nve.rs` under `repo_root`, sorted by path.
+pub use nve_hybrid_spec::source_has_hybrid_spec_attr;
+
+/// Every `packages/modules/*/src/spec.rs` carrying `#[...nve_hybrid_spec...]` under `repo_root`,
+/// sorted by path.
 pub fn discover_direct_specs(repo_root: &Path) -> Result<Vec<DirectSpec>, CodegenError> {
     let mut out = Vec::new();
     for module in sorted_entries(&repo_root.join(MODULES_DIR))? {
         let Some(cap_dir) = module.file_name().and_then(|n| n.to_str()) else { continue };
-        for spec in sorted_entries(&module.join("spec"))? {
-            let Some(stem) = spec.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_suffix(".nve.rs")) else {
-                continue;
-            };
-            let spec_rel = format!("{MODULES_DIR}/{cap_dir}/spec/{stem}.nve.rs");
-            let swift_target = swift_target(&module.join("Cargo.toml"), &spec_rel)?;
-            let (cap_dir, stem) = (cap_dir.to_owned(), stem.to_owned());
-            out.push(DirectSpec { spec_rel, path: spec, cap_dir, stem, swift_target });
+        let spec = module.join("src/spec.rs");
+        if !spec.is_file() {
+            continue;
         }
+        let source = std::fs::read_to_string(&spec).map_err(|e| io(&spec, e))?;
+        if !source_has_hybrid_spec_attr(&source) {
+            continue;
+        }
+        let spec_rel = format!("{MODULES_DIR}/{cap_dir}/src/spec.rs");
+        let parsed = crate::parse_hybrid_rust_spec(&source)
+            .map_err(|e| CodegenError::validation(format!("{spec_rel}: {e}")))?;
+        let stem = parsed.stem_snake();
+        let swift_target = swift_target(&module.join("Cargo.toml"), &spec_rel)?;
+        out.push(DirectSpec { spec_rel, path: spec, cap_dir: cap_dir.to_owned(), stem, swift_target });
     }
     unique_stems(out)
 }
@@ -191,15 +199,28 @@ pub fn generate_direct_spec_host_files(specs: &[DirectSpec]) -> Result<Vec<Gener
 mod tests {
     use super::*;
 
-    fn fixture(name: &str, modules: &[(&str, &[&str], &str)]) -> std::path::PathBuf {
+    fn minimal_spec(ns: &str, pascal: &str, id: u16) -> String {
+        format!(
+            "#[nve_hybrid_macros::nve_hybrid_spec(namespace = \"{ns}\")]\n\
+             pub mod ffi {{\n\
+                 #[nve_hybrid_module(name = \"{pascal}\", binding = \"direct\", impl = \"host\", interface_id = 0x{id:04X})]\n\
+                 pub trait {pascal}Spec {{\n\
+                     fn ping(&self) -> Result<bool, NveModStatus>;\n\
+                 }}\n\
+             }}\n\
+             pub use ffi::*;\n"
+        )
+    }
+
+    fn fixture(name: &str, modules: &[(&str, Option<&str>, &str)]) -> std::path::PathBuf {
         let root = std::env::temp_dir().join(format!("nve_direct_specs_{name}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        for (cap, specs, manifest) in modules {
+        for (cap, spec_src, manifest) in modules {
             let dir = root.join(MODULES_DIR).join(cap);
-            std::fs::create_dir_all(dir.join("spec")).expect("mkdir");
+            std::fs::create_dir_all(dir.join("src")).expect("mkdir");
             std::fs::write(dir.join("Cargo.toml"), manifest).expect("manifest");
-            for spec in *specs {
-                std::fs::write(dir.join("spec").join(spec), "").expect("spec");
+            if let Some(src) = spec_src {
+                std::fs::write(dir.join("src/spec.rs"), src).expect("spec");
             }
         }
         root
@@ -209,20 +230,31 @@ mod tests {
 
     #[test]
     fn discovers_sorted_specs_with_their_swift_target() {
-        let root = fixture("ok", &[("secure-store", &["secure_store.nve.rs", "notes.md"], META), ("tv", &[], "[package]\n"), ("alpha", &["a.nve.rs", "b.nve.rs"], &META.replace("SecureStore", "Alpha"))]);
+        let ss = minimal_spec("secure_store", "SecureStore", 0x2001);
+        let alpha = minimal_spec("alpha", "Alpha", 0x2002);
+        let beta = minimal_spec("beta", "Beta", 0x2003);
+        let plain = "// plain spec.rs mentioning nve_hybrid_spec only in a comment\npub const X: u32 = 1;\n";
+        let root = fixture(
+            "ok",
+            &[
+                ("secure-store", Some(&ss), META),
+                ("tv", Some(plain), "[package]\nname = \"nve-tv\"\n"),
+                ("alpha", Some(&alpha), &META.replace("SecureStore", "Alpha")),
+            ],
+        );
         let specs = discover_direct_specs(&root).expect("discover");
         let rels: Vec<&str> = specs.iter().map(|s| s.spec_rel.as_str()).collect();
-        assert_eq!(rels, ["packages/modules/alpha/spec/a.nve.rs", "packages/modules/alpha/spec/b.nve.rs", "packages/modules/secure-store/spec/secure_store.nve.rs"]);
-        let s = &specs[2];
+        assert_eq!(rels, ["packages/modules/alpha/src/spec.rs", "packages/modules/secure-store/src/spec.rs"]);
+        let s = &specs[1];
         assert_eq!((s.cap_dir.as_str(), s.stem.as_str(), s.swift_target.as_str()), ("secure-store", "secure_store", "NveSecureStoreApple"));
         assert_eq!(s.leaf_dir(ModuleLeaf::CxxInclude), "packages/modules/secure-store/cxx/include/nve/secure_store");
         assert_eq!(s.leaf_dir(ModuleLeaf::AppleSources), "packages/modules/secure-store/apple/Sources/NveSecureStoreApple");
         assert_eq!(s.path, root.join(&s.spec_rel));
         assert!(discover_direct_specs(&root.join("absent")).expect("no modules dir").is_empty());
-        let overlay = fixture("overlay", &[("secure-store", &["secure_store.nve.rs"], META), ("beta", &["beta.nve.rs"], &META.replace("SecureStore", "Beta"))]);
+        let overlay = fixture("overlay", &[("secure-store", Some(&ss), META), ("beta", Some(&beta), &META.replace("SecureStore", "Beta"))]);
         let merged = discover_direct_specs_in(&[&overlay, &root]).expect("merge");
         let rels: Vec<&str> = merged.iter().map(|s| s.spec_rel.as_str()).collect();
-        assert_eq!(rels.len(), 4, "{rels:?}");
+        assert_eq!(rels.len(), 3, "{rels:?}");
         let store = merged.iter().find(|s| s.cap_dir == "secure-store").expect("store");
         assert!(store.path.starts_with(&overlay), "the first root wins a shared spec");
         let _ = std::fs::remove_dir_all(&overlay);
@@ -231,28 +263,36 @@ mod tests {
 
     #[test]
     fn a_spec_without_valid_metadata_fails_naming_it() {
+        let haptics = minimal_spec("haptics", "Haptics", 0x2004);
         let error = |name: &str, manifest: &str| {
-            let root = fixture(name, &[("haptics", &["haptics.nve.rs"], manifest)]);
+            let root = fixture(name, &[("haptics", Some(&haptics), manifest)]);
             let err = discover_direct_specs(&root).expect_err(name).to_string();
             let _ = std::fs::remove_dir_all(&root);
             err
         };
         let err = error("missing", "[package]\nname = \"nve-haptics\"\n");
-        assert!(err.contains("packages/modules/haptics/spec/haptics.nve.rs") && err.contains("swift_target"), "{err}");
+        assert!(err.contains("packages/modules/haptics/src/spec.rs") && err.contains("swift_target"), "{err}");
         assert!(error("invalid", &META.replace("NveSecureStoreApple", "nve-haptics")).contains("PascalCase"));
         assert!(!error("broken", "[package").is_empty(), "unparsable manifest");
     }
 
     #[test]
     fn duplicate_spec_stems_fail_naming_both() {
-        let root = fixture("dup", &[("alpha", &["shared.nve.rs"], &META.replace("SecureStore", "Alpha")), ("beta", &["shared.nve.rs"], &META.replace("SecureStore", "Beta"))]);
+        let shared = minimal_spec("shared", "Shared", 0x2005);
+        let root = fixture(
+            "dup",
+            &[
+                ("alpha", Some(&shared), &META.replace("SecureStore", "Alpha")),
+                ("beta", Some(&shared), &META.replace("SecureStore", "Beta")),
+            ],
+        );
         let err = discover_direct_specs(&root).expect_err("duplicate stem").to_string();
         assert!(
-            err.contains("packages/modules/alpha/spec/shared.nve.rs") && err.contains("packages/modules/beta/spec/shared.nve.rs") && err.contains("nve/shared/"),
+            err.contains("packages/modules/alpha/src/spec.rs") && err.contains("packages/modules/beta/src/spec.rs") && err.contains("nve/shared/"),
             "{err}"
         );
-        let other = fixture("dup-overlay", &[("gamma", &["shared.nve.rs"], &META.replace("SecureStore", "Gamma"))]);
-        let alone = fixture("dup-alone", &[("alpha", &["shared.nve.rs"], &META.replace("SecureStore", "Alpha"))]);
+        let other = fixture("dup-overlay", &[("gamma", Some(&shared), &META.replace("SecureStore", "Gamma"))]);
+        let alone = fixture("dup-alone", &[("alpha", Some(&shared), &META.replace("SecureStore", "Alpha"))]);
         let err = discover_direct_specs_in(&[&other, &alone]).expect_err("duplicate stem across roots").to_string();
         assert!(err.contains("share the spec stem `shared`"), "{err}");
         for dir in [root, other, alone] {

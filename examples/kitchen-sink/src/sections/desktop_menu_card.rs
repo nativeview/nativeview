@@ -4,7 +4,7 @@
 //! and degrades gracefully on Web / mobile hosts where `capabilities()` honestly reports all `false`.
 
 use nve_abi::{FlexAlign, FlexJustify};
-use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nve_desktop_menu::{
     ContextMenuRequest, DirectDesktopMenuClient, MenuBuilder, PredefinedMenuRole, TrayIconSpec,
 };

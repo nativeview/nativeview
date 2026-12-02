@@ -22,7 +22,7 @@ pub enum SpecError {
         span: Option<Span>,
         message: String,
     },
-    /// Filesystem I/O error reading a `.nve.rs` spec file.
+    /// Filesystem I/O error reading a hybrid spec `.rs` file.
     Io { path: String, message: String },
 }
 

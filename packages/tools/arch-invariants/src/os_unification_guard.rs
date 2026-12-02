@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use proc_macro2::TokenTree;
 use syn::visit::Visit;
 
-use crate::{is_nve_spec_rs, RepoIndex, Violation};
+use crate::{RepoIndex, Violation};
 
 const MODULES_PREFIX: &str = "packages/modules/";
 const PURE_OS_MODULES: &[&str] = &["secure-store", "haptics"];
@@ -173,7 +173,7 @@ fn is_module_rust_src(rel: &str) -> bool {
     let Some((_, rest)) = module_name_and_rest(rel) else {
         return false;
     };
-    rest.starts_with("src/") && rel.ends_with(".rs") && !is_nve_spec_rs(rel)
+    rest.starts_with("src/") && rel.ends_with(".rs")
 }
 
 fn is_apple_core_m(rel: &str) -> bool {

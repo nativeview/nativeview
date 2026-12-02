@@ -15,8 +15,8 @@ mod native {
     use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nve_abi::{NveModStatus, SurfaceToken};
     use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-    use nve_linking::generated::wire::{dispatch_linking_wire, WireLinkingClient};
-    use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
+    use nve_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
+    use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
     use nve_linking::{
         box_linking_backend_host_ops, validate_linking_url, DirectLinkingClient, LinkingBackend,
     };

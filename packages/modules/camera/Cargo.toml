@@ -13,12 +13,10 @@ serde = ["dep:serde"]
 [dependencies]
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
+nve-hybrid-macros = { workspace = true }
 nve-resources = { workspace = true }
 nve-store = { workspace = true }
 serde = { workspace = true, optional = true }
-
-[build-dependencies]
-nve-codegen = { workspace = true }
 
 [dev-dependencies]
 nve-test-support = { workspace = true }
@@ -33,6 +31,6 @@ harness = false
 [lints]
 workspace = true
 
-# `nve codegen abi` writes the Swift bindings of `spec/*.nve.rs` into `apple/Sources/<swift_target>`.
+# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nve]
 swift_target = "NveCameraApple"

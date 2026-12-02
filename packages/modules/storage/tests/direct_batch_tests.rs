@@ -9,7 +9,7 @@ use std::sync::Mutex;
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{BatchError, BatchReplyTable, NveModStatus};
-use nve_storage::generated::wire::{dispatch_storage_wire, WireStorageClient};
+use nve_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
 use nve_storage::{DirectStorageEngine, KvStore, StorageBatch, StorageHybrid, STORAGE_WAL_FILE_EXT};
 
 struct LocalStorageTransport(Mutex<DirectStorageEngine>);
@@ -237,4 +237,31 @@ fn storage_batch_large_coalesced_put_and_delete_run_uses_o1_pending_index() {
     assert_eq!(store.get_ref(b"k:0001").unwrap(), Some(b"v:0001".as_slice()));
     assert_eq!(store.get_ref(b"k:0000").unwrap(), None);
     assert_eq!(store.get_ref(b"pre:0250").unwrap(), None);
+}
+
+#[test]
+fn export_storage_direct_macro_resolves_and_exports_schema_hash() {
+    mod exported {
+        use nve_storage::StorageHybrid;
+
+        #[derive(Default)]
+        pub struct ExportedStorage;
+
+        impl StorageHybrid for ExportedStorage {
+            fn get(&mut self, _ns: &str, _key: &[u8]) -> Result<Option<Vec<u8>>, nve_abi::NveModStatus> {
+                Ok(None)
+            }
+            fn put(&mut self, _ns: &str, _key: &[u8], _val: &[u8]) -> Result<(), nve_abi::NveModStatus> {
+                Ok(())
+            }
+            fn delete(&mut self, _ns: &str, _key: &[u8]) -> Result<bool, nve_abi::NveModStatus> {
+                Ok(false)
+            }
+        }
+
+        nve_storage::export_storage_direct!(ExportedStorage);
+    }
+
+    assert_eq!(exported::nve_mod_storage_abi_version(), nve_abi::NVE_DIRECT_ABI_VERSION);
+    assert_eq!(exported::nve_mod_storage_schema_hash(), nve_storage::NVE_MOD_STORAGE_SCHEMA_HASH);
 }

@@ -3,8 +3,8 @@ use std::sync::Arc;
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceToken};
 use nve_host_services::{HostPushEvent, ServiceError, ServiceSlotsBuilder};
-use nve_linking::generated::wire::{dispatch_linking_wire, WireLinkingClient};
-use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
+use nve_linking::spec::wire::{dispatch_linking_wire, WireLinkingClient};
+use nve_linking::spec::LinkingBackend as GeneratedLinkingBackend;
 use nve_linking::{
     box_linking_backend_host_ops, decode_linking_event, validate_linking_url, DirectLinkingClient,
     LinkingBackend, LinkingEvent, MemoryLinking, NativeLinking, EVENT_URL_RECEIVED,

@@ -16,18 +16,18 @@ use nve_codegen::{
     GeneratedFile, HybridFileSpec, HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec,
 };
 
-const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.nve.rs");
+const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 const FAKE_JNI_H: &str = include_str!("fixtures/fake_jni.h");
 const JNI_TEST_SUPPORT_H: &str = include_str!("fixtures/jni_test_support.h");
 const JNI_OVERLAY_HARNESS_CPP: &str = include_str!("fixtures/jni_overlay_harness.cpp");
 const KOTLIN_MAIN_KT: &str = include_str!("fixtures/kotlin_hybrid_main.kt");
 /// `OverlayView`: a non-POD struct (Vec + Option + NveValue + enum) as props, arguments, results.
-const OVERLAY_SPEC: &str = include_str!("fixtures/overlay_hybrid.nve.rs");
+const OVERLAY_SPEC: &str = include_str!("fixtures/overlay_hybrid.rs");
 /// The live Rust `OverlayView` provider (staticlib exporting `nve_get_interface`).
 const OVERLAY_PROVIDER_RS: &str = include_str!("fixtures/overlay_provider.rs");
 /// Kotlin-only edge cases (compiled with `kotlinc -Werror`, natives checked against the glue): a
 /// parameter named `handle` and fields / parameters named after Kotlin hard keywords.
-const EDGE_SPEC: &str = include_str!("fixtures/edge_hybrid.nve.rs");
+const EDGE_SPEC: &str = include_str!("fixtures/edge_hybrid.rs");
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")

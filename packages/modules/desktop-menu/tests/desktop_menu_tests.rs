@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken};
-use nve_desktop_menu::generated::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
-use nve_desktop_menu::generated::DesktopMenuBackend as GeneratedDesktopMenuBackend;
+use nve_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
+use nve_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
 use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, Accelerator, AcceleratorKey,
     AcceleratorPlatform, ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities,

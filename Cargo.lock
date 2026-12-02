@@ -3060,8 +3060,8 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
  "nve-resources",
  "nve-store",
  "nve-test-support",
@@ -3197,8 +3197,8 @@ dependencies = [
  "criterion",
  "libc",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
  "nve-test-support",
  "wayland-backend",
  "wayland-client",
@@ -3287,8 +3287,9 @@ dependencies = [
  "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -3524,8 +3525,9 @@ dependencies = [
  "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -3576,8 +3578,8 @@ dependencies = [
  "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
  "nve-test-support",
 ]
 
@@ -3818,8 +3820,9 @@ dependencies = [
  "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -3843,6 +3846,14 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-island",
+ "nve-test-support",
+]
+
+[[package]]
+name = "nve-module-build"
+version = "0.1.0"
+dependencies = [
+ "criterion",
  "nve-test-support",
 ]
 
@@ -4051,8 +4062,9 @@ dependencies = [
  "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -4143,8 +4155,8 @@ dependencies = [
  "criterion",
  "nve-abi",
  "nve-codec",
- "nve-codegen",
  "nve-hash",
+ "nve-hybrid-macros",
  "nve-test-support",
 ]
 
@@ -4368,8 +4380,9 @@ dependencies = [
  "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 

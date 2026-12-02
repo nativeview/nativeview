@@ -4,6 +4,10 @@
 use nve_codegen::{CodegenError, parse_hybrid_rust_spec};
 
 /// `(line, col, message)` of the parse error `source` must raise, or the unexpected outcome.
+fn wrap_mod(source: &str) -> String {
+    format!("#[nve_hybrid_spec]\npub mod ffi {{\n{source}\n}}\n")
+}
+
 fn try_location(source: &str) -> Result<(usize, usize, String), String> {
     match parse_hybrid_rust_spec(source) {
         Err(CodegenError::Parse { line, col, message }) => Ok((line, col, message)),
@@ -89,8 +93,9 @@ fn deep_nesting_of_every_form_is_rejected_on_a_small_stack() {
 #[test]
 fn nesting_under_the_bound_and_long_flat_specs_still_parse() {
     let ok = |source: String| {
+        let wrapped = wrap_mod(&source);
         on_small_stack(move || {
-            parse_hybrid_rust_spec(&source)
+            parse_hybrid_rust_spec(&wrapped)
                 .map(|_| ())
                 .map_err(|e| e.to_string())
         })
@@ -158,9 +163,9 @@ fn nesting_under_the_bound_and_long_flat_specs_still_parse() {
 
 #[test]
 fn block_docs_and_prop_default_ranges() {
-    let spec = parse_hybrid_rust_spec(
+    let spec = parse_hybrid_rust_spec(&wrap_mod(
         "/**\n * First line.\n * Second line.\n */\n#[nve_hybrid_const]\npub const X: u32 = 1;",
-    )
+    ))
     .expect("block doc");
     assert_eq!(
         spec.consts[0].doc.as_deref(),
@@ -172,9 +177,9 @@ fn block_docs_and_prop_default_ranges() {
         ("f32", "1e300"),
         ("u32", "-1"),
     ] {
-        let source = format!(
+        let source = wrap_mod(&format!(
             "#[nve_hybrid_view]\npub trait V {{ #[prop(default = {default})] fn x(&self) -> {ty}; }}"
-        );
+        ));
         assert!(
             matches!(
                 parse_hybrid_rust_spec(&source),
@@ -184,9 +189,9 @@ fn block_docs_and_prop_default_ranges() {
         );
     }
     assert!(
-        parse_hybrid_rust_spec(
+        parse_hybrid_rust_spec(&wrap_mod(
             "#[nve_hybrid_view]\npub trait V { #[prop(default = 255)] fn x(&self) -> u8; }"
-        )
+        ))
         .is_ok()
     );
 }
@@ -396,7 +401,7 @@ fn long_flat_specs_parse() {
         })
         .collect();
     assert_eq!(
-        parse_hybrid_rust_spec(&blocks)
+        parse_hybrid_rust_spec(&wrap_mod(&blocks))
             .expect("300 extern blocks")
             .c_functions
             .len(),
@@ -408,7 +413,7 @@ fn long_flat_specs_parse() {
         })
         .collect();
     assert_eq!(
-        parse_hybrid_rust_spec(&consts)
+        parse_hybrid_rust_spec(&wrap_mod(&consts))
             .expect("3000 consts")
             .consts
             .len(),
@@ -417,26 +422,27 @@ fn long_flat_specs_parse() {
     let members: String = (0..3000)
         .map(|i| format!("    /// Doc.\n    fn m{i}(&self, a: u32) -> u32;\n"))
         .collect();
-    let spec = parse_hybrid_rust_spec(&format!(
+    let spec = parse_hybrid_rust_spec(&wrap_mod(&format!(
         "#[nve_hybrid_module]\npub trait T {{\n{members}}}"
-    ))
+    )))
     .expect("3000 members");
     assert_eq!(spec.modules[0].methods.len(), 3000);
     let fields: String = (0..1000)
         .map(|i| format!("    /// Doc.\n    pub f{i}: Option<Vec<u8>>,\n"))
         .collect();
-    let spec = parse_hybrid_rust_spec(&format!(
+    let spec = parse_hybrid_rust_spec(&wrap_mod(&format!(
         "#[nve_hybrid_struct]\npub struct S {{\n{fields}}}"
-    ))
+    )))
     .expect("1000 fields");
     assert_eq!(spec.structs[0].fields.len(), 1000);
     let variants: String = (0..1000).map(|i| format!("    V{i} = {i},\n")).collect();
-    let spec = parse_hybrid_rust_spec(&format!("#[nve_hybrid_enum]\npub enum E {{\n{variants}}}"))
-        .expect("1000 variants");
+    let spec =
+        parse_hybrid_rust_spec(&wrap_mod(&format!("#[nve_hybrid_enum]\npub enum E {{\n{variants}}}")))
+            .expect("1000 variants");
     assert_eq!(spec.enums[0].variants.len(), 1000);
     let header = "//! Header line.\n".repeat(2000);
     parse_hybrid_rust_spec(&format!(
-        "{header}#[nve_hybrid_const]\npub const X: u32 = 1;"
+        "{header}#[nve_hybrid_spec]\npub mod ffi {{\n#[nve_hybrid_const]\npub const X: u32 = 1;\n}}"
     ))
     .expect("2000 //! lines");
 }
@@ -444,10 +450,10 @@ fn long_flat_specs_parse() {
 /// `///` Markdown survives verbatim; only `/** */` line decoration is stripped.
 #[test]
 fn line_docs_keep_markdown_and_block_docs_keep_indentation() {
-    let spec = parse_hybrid_rust_spec(
+    let spec = parse_hybrid_rust_spec(&wrap_mod(
         "/// * bullet\n/// **bold** and *em*\n#[nve_hybrid_const]\npub const X: u32 = 1;\n\
          /**\n * Title.\n *\n *     code();\n * * nested bullet\n */\n#[nve_hybrid_const]\npub const Y: u32 = 2;",
-    )
+    ))
     .expect("docs");
     assert_eq!(
         spec.consts[0].doc.as_deref(),
@@ -458,9 +464,9 @@ fn line_docs_keep_markdown_and_block_docs_keep_indentation() {
         Some("Title.\n\n    code();\n* nested bullet")
     );
     // A block doc that starts with an indented code line keeps that indentation.
-    let spec = parse_hybrid_rust_spec(
+    let spec = parse_hybrid_rust_spec(&wrap_mod(
         "/**\n *     indented();\n */\n#[nve_hybrid_const]\npub const Z: u32 = 3;",
-    )
+    ))
     .expect("indented block doc");
     assert_eq!(spec.consts[0].doc.as_deref(), Some("    indented();"));
 }
@@ -469,9 +475,9 @@ fn line_docs_keep_markdown_and_block_docs_keep_indentation() {
 #[test]
 fn unsigned_and_usize_prop_defaults_are_range_checked() {
     let prop = |ty: &str, default: &str| {
-        parse_hybrid_rust_spec(&format!(
+        parse_hybrid_rust_spec(&wrap_mod(&format!(
             "#[nve_hybrid_view]\npub trait V {{ #[prop(default = {default})] fn x(&self) -> {ty}; }}"
-        ))
+        )))
     };
     for (ty, default) in [
         ("usize", "4294967295"),
@@ -503,7 +509,7 @@ fn ambiguous_nested_options_are_rejected() {
         "Option<NveValue>",
         "Vec<Option<Option<String>>>",
     ] {
-        let source = format!("#[nve_hybrid_module]\npub trait T {{ fn f(&self, a: {ty}); }}");
+        let source = wrap_mod(&format!("#[nve_hybrid_module]\npub trait T {{ fn f(&self, a: {ty}); }}"));
         match parse_hybrid_rust_spec(&source) {
             Err(CodegenError::Validation(message)) => {
                 assert!(message.contains("ambiguous on the wire"), "{ty}: {message}");
@@ -511,8 +517,8 @@ fn ambiguous_nested_options_are_rejected() {
             other => panic!("{ty}: expected a validation error, got {other:?}"),
         }
     }
-    parse_hybrid_rust_spec(
+    parse_hybrid_rust_spec(&wrap_mod(
         "#[nve_hybrid_module]\npub trait T { fn f(&self, a: Option<Vec<Option<u32>>>); }",
-    )
+    ))
     .expect("an option inside a sequence is unambiguous");
 }

@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_clipboard::generated::{ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend};
+use nve_clipboard::spec::{ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend};
 use nve_clipboard::{box_clipboard_host_ops, ClipboardBackend, DirectClipboardClient};
 use nve_clipboard_web::WebClipboard;
 

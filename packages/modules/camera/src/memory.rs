@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use nve_host_services::ServiceError;
 
-use crate::generated::{
+use crate::spec::{
     CameraCapabilities, CameraDeviceInfo, CameraFormatInfo, CameraLensKind, CameraPermissionState,
     CameraPixelFormatKind, CameraPosition, CameraSessionConfig, CameraSessionState,
     CameraStabilizationMode, CameraTorchMode, CapturedPhoto, PhotoCaptureOptions, RecordedVideo,

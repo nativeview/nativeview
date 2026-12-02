@@ -1,5 +1,5 @@
 //! File Picker & Standard Paths capability (`NVE_MOD_FILESYSTEM_SERVICE_ID`) backed by
-//! `spec/filesystem.nve.rs`.
+//! `src/spec.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_FILESYSTEM`), wire-free Direct-First C-ABI ops ([`NveModFilesystemHostOps`] /
@@ -7,15 +7,13 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/filesystem_hybrid.generated.rs"));
-}
+pub mod spec;
 pub mod native;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-pub use generated::{
+pub use spec::{
     box_filesystem_host_ops, DirectFilesystemClient, FileFilter, FilePickerOptions,
     FilesystemAsyncBackend, NveModFilesystemHostOps, SaveFileOptions, StandardPathKind,
     NVE_MOD_FILESYSTEM_SCHEMA_HASH, NVE_MOD_FILESYSTEM_SERVICE_ID,
@@ -25,9 +23,9 @@ use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_FILESYSTE
 
 pub use native::{native_standard_path, NativeFilesystem};
 
-pub const METHOD_STANDARD_PATH: u32 = generated::NVE_MOD_FILESYSTEM_METHOD_STANDARD_PATH;
-pub const METHOD_PICK_FILES: u32 = generated::NVE_MOD_FILESYSTEM_METHOD_PICK_FILES;
-pub const METHOD_SAVE_FILE: u32 = generated::NVE_MOD_FILESYSTEM_METHOD_SAVE_FILE;
+pub const METHOD_STANDARD_PATH: u32 = spec::NVE_MOD_FILESYSTEM_METHOD_STANDARD_PATH;
+pub const METHOD_PICK_FILES: u32 = spec::NVE_MOD_FILESYSTEM_METHOD_PICK_FILES;
+pub const METHOD_SAVE_FILE: u32 = spec::NVE_MOD_FILESYSTEM_METHOD_SAVE_FILE;
 
 impl FileFilter {
     pub fn new(
@@ -54,14 +52,14 @@ impl ServiceSlot for dyn FilesystemBackend {
 
 struct OwnedBackendAdapter<B: FilesystemBackend + ?Sized>(Arc<B>);
 
-impl<B: FilesystemBackend + ?Sized> generated::FilesystemBackend for OwnedBackendAdapter<B> {
+impl<B: FilesystemBackend + ?Sized> spec::FilesystemBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn standard_path(&self, kind: StandardPathKind) -> Result<String, NveModStatus> {
         self.0.standard_path(kind).map_err(NveModStatus::from)
     }
 }
 
-impl<B: FilesystemBackend + ?Sized> generated::FilesystemAsyncBackend for OwnedBackendAdapter<B> {
+impl<B: FilesystemBackend + ?Sized> spec::FilesystemAsyncBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn pick_files(
         &self,

@@ -11,8 +11,8 @@ use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.nve.rs");
-const EDGE_HYBRID_SPEC: &str = include_str!("fixtures/swift_edge_hybrid.nve.rs");
+const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
+const EDGE_HYBRID_SPEC: &str = include_str!("fixtures/swift_edge_hybrid.rs");
 const PROVIDER_RS: &str = include_str!("fixtures/swift_e2e_provider.rs");
 const MAIN_SWIFT: &str = include_str!("fixtures/swift_e2e_main.swift");
 

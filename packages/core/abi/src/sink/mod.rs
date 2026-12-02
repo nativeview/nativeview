@@ -62,11 +62,11 @@ pub use batch_call::{
     set_current_batch_op, write_wire_batch_err,
 };
 pub use boxed_host::{
-    boxed_async_backend_ref, boxed_sync_backend_ref, deliver_sync_bytes, deliver_sync_err_string,
-    deliver_sync_opt_bytes, deliver_sync_opt_pod, deliver_sync_opt_wire, deliver_sync_pod,
-    deliver_sync_result, deliver_sync_wire, direct_opt_bytes_arg, direct_opt_str_arg,
-    direct_wire_arg, drop_boxed_arc, drop_boxed_async_ctx, into_boxed_async_ctx,
-    into_boxed_sync_ctx, run_boxed_async_op, run_boxed_async_sync_op, run_boxed_cancel,
+    deliver_sync_bytes, deliver_sync_err_string, deliver_sync_opt_bytes, deliver_sync_opt_pod,
+    deliver_sync_opt_wire, deliver_sync_pod, deliver_sync_result, deliver_sync_wire,
+    direct_opt_bytes_arg, direct_opt_str_arg, direct_wire_arg, drop_boxed_arc,
+    drop_boxed_async_ctx, into_boxed_async_ctx, into_boxed_sync_ctx, run_boxed_async_batch_op,
+    run_boxed_async_op, run_boxed_async_sync_op, run_boxed_cancel, run_boxed_sync_batch_op,
     run_boxed_sync_op, send_async_err_code, send_async_opt_bytes, send_async_opt_wire,
     send_async_result, send_async_wire, BoxedAsyncHost,
 };

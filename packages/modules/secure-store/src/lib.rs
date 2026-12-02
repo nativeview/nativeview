@@ -1,5 +1,5 @@
 //! Secure credential store capability (`NVE_MOD_SECURE_STORE_SERVICE_ID`) backed by
-//! `spec/secure_store.nve.rs`.
+//! `src/spec.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_SECURE_STORE`), wire-free Direct-First C-ABI ops ([`NveModSecureStoreHostOps`] /
@@ -8,15 +8,13 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/secure_store_hybrid.generated.rs"));
-}
+pub mod spec;
 pub mod native;
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-pub use generated::{
+pub use spec::{
     box_secure_store_host_ops, DirectSecureStoreClient, NveModSecureStoreHostOps,
     NVE_MOD_SECURE_STORE_SCHEMA_HASH, NVE_MOD_SECURE_STORE_SERVICE_ID,
 };
@@ -25,9 +23,9 @@ use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_SECURE_ST
 
 pub use native::NativeSecureStore;
 
-pub const METHOD_GET: u32 = generated::NVE_MOD_SECURE_STORE_METHOD_GET;
-pub const METHOD_SET: u32 = generated::NVE_MOD_SECURE_STORE_METHOD_SET;
-pub const METHOD_DELETE: u32 = generated::NVE_MOD_SECURE_STORE_METHOD_DELETE;
+pub const METHOD_GET: u32 = spec::NVE_MOD_SECURE_STORE_METHOD_GET;
+pub const METHOD_SET: u32 = spec::NVE_MOD_SECURE_STORE_METHOD_SET;
+pub const METHOD_DELETE: u32 = spec::NVE_MOD_SECURE_STORE_METHOD_DELETE;
 
 /// Rejects empty `service` or `account` keys with [`ServiceError::InvalidArg`].
 pub fn validate_key(service: &str, account: &str) -> Result<(), ServiceError> {
@@ -75,7 +73,7 @@ fn normalize_delete_result(res: Result<bool, ServiceError>) -> Result<bool, Serv
 
 struct OwnedBackendAdapter<B: SecureStoreBackend + ?Sized>(Arc<B>);
 
-impl<B: SecureStoreBackend + ?Sized> generated::SecureStoreBackend for OwnedBackendAdapter<B> {
+impl<B: SecureStoreBackend + ?Sized> spec::SecureStoreBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn get(&self, service: &str, account: &str) -> Result<Option<Vec<u8>>, NveModStatus> {
         validate_key(service, account).map_err(NveModStatus::from)?;

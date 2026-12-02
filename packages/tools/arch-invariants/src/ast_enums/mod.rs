@@ -59,8 +59,7 @@ static WORKSPACE_PROD_INDEX: OnceLock<Vec<(String, Option<String>)>> = OnceLock:
 static WORKSPACE_MATCH_SITES: OnceLock<Vec<MatchSite>> = OnceLock::new();
 
 /// True if `rel` is a production Rust source file eligible for cross-file AST enum checks
-/// (excluding test tooling by the module tree, `arch-invariants`, generated files, and `.nve.rs`
-/// codegen specs, which no crate root reaches).
+/// (excluding test tooling by the module tree, `arch-invariants`, and generated files).
 pub fn is_workspace_prod_rs_path(idx: &RepoIndex, rel: &str) -> bool {
     rel.ends_with(".rs") && idx.is_production_source(rel) && !is_self_invariant_file(rel)
 }

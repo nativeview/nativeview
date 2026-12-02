@@ -14,18 +14,18 @@ mod suite {
         NveHostStatus, NveModStatus, NVE_DIRECT_EVENT_FLAG_RETAINED,
     };
     use nve_backend_web::WebBackend;
-    use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
+    use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
     use nve_clipboard::DirectClipboardClient;
     use nve_clipboard_web::WebClipboard;
     use nve_engine::{NveApp, Viewport};
     use nve_example_kitchen_sink::KitchenSinkModule;
-    use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
+    use nve_haptics::spec::HapticsBackend as DirectHapticsOps;
     use nve_haptics::DirectHapticsClient;
     use nve_host_services::{
         FfiHostServices, HostCallbackBridge, HostEvent, HostPushEvent, HostServiceProvider,
         InvokeResult, MemoryHostServices, ServiceError,
     };
-    use nve_linking::generated::LinkingBackend as DirectLinkingOps;
+    use nve_linking::spec::LinkingBackend as DirectLinkingOps;
     use nve_linking::DirectLinkingClient;
     use nve_studio_workspace::StudioWorkspaceModule;
     use nve_system_env::{
@@ -185,7 +185,7 @@ mod suite {
         assert_eq!(haptics.selection(), Err(NveModStatus::Unsupported));
 
         // Desktop menu resolves over Direct-FFI and honestly reports all-false Web capabilities.
-        use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+        use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
         use nve_desktop_menu::{DesktopMenuCapabilities, DirectDesktopMenuClient};
         // SAFETY: `web_host` stays alive for the duration of these client calls.
         let desktop_menu = unsafe {
@@ -659,7 +659,7 @@ mod suite {
     #[test]
     fn web_host_services_resolves_direct_camera_and_validates_window_inspector() {
         use nve_abi::{METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW};
-        use nve_camera::generated::CameraBackend as DirectCameraOps;
+        use nve_camera::spec::CameraBackend as DirectCameraOps;
         use nve_camera::DirectCameraClient;
 
         let services = WebHostServices::new();

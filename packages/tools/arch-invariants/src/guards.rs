@@ -116,7 +116,6 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hot_path::check_zero_per_node_downcast_ref,
     idx hygiene::check_backlog_open_only,
     idx hygiene::check_generated_files_and_artifacts,
-    idx hygiene::check_nve_spec_rs_locations,
     idx hygiene::check_zero_json_buzzword,
     idx hygiene::check_personal_endpoints_or_paths,
     idx hygiene::check_crate_readmes_and_doctest_hooks,

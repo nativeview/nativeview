@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{BatchError, NveModStatus, SurfaceToken};
-use nve_haptics::generated::wire::{dispatch_haptics_wire, WireHapticsClient};
-use nve_haptics::generated::HapticsBackend as GeneratedHapticsBackend;
+use nve_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
+use nve_haptics::spec::HapticsBackend as GeneratedHapticsBackend;
 use nve_haptics::{
     box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
     NotificationHaptic,

@@ -1,5 +1,5 @@
 //! Real Swift 6 (`-swift-version 6 -strict-concurrency=complete -O -sanitize=address`)
-//! bidirectional compile-and-run tests for Direct-First Hybrid FFI (`direct_services.nve.rs`):
+//! bidirectional compile-and-run tests for Direct-First Hybrid FFI (`direct_services.rs`):
 //! - Swift 6 -> Rust (`DirectMathDirectClient` stateless, `DirectCounterDirectClient` stateful)
 //! - Rust -> Swift 6 (`SystemThemeHostRegistration`, `ClipboardHostRegistration`,
 //!   `FileDialogHostRegistration` with `Unmanaged` lifetime, `DispatchQueue.global()` async,
@@ -14,7 +14,7 @@ use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
+const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -550,13 +550,14 @@ fn swift6_fallible_bool_and_opt_bool_reject_non_canonical_abi_bytes() {
         return;
     }
     const BOOL_SPEC: &str = r#"
-#![nve_hybrid_namespace(name = "bool_edge")]
-
-#[nve_hybrid_module(name = "BoolEdge", binding = "direct", impl = "rust", stateless = true)]
-pub trait BoolEdgeSpec {
-    fn raw_bool(v: bool) -> bool;
-    fn fallible_bool(v: bool) -> Result<bool, NveModStatus>;
-    fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus>;
+#[nve_hybrid_spec(namespace = "bool_edge")]
+pub mod ffi {
+    #[nve_hybrid_module(name = "BoolEdge", binding = "direct", impl = "rust", stateless = true)]
+    pub trait BoolEdgeSpec {
+        fn raw_bool(v: bool) -> bool;
+        fn fallible_bool(v: bool) -> Result<bool, NveModStatus>;
+        fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus>;
+    }
 }
 "#;
     let dir = temp_test_dir("bool_edge");

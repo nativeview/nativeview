@@ -1,5 +1,5 @@
 //! Real Dart (`dart analyze --fatal-infos` + live Dart VM <-> Rust `cdylib`) E2E verification
-//! against the FULL canonical `direct_services.nve.rs` fixture:
+//! against the FULL canonical `direct_services.rs` fixture:
 //! - `DirectMathDirectClient`: sync primitives, POD structs, `Option<String>` + `Result<_, String>`,
 //!   hoisted isolate-local `DirectBytesSink`, AND real background-thread (`std::thread::spawn`)
 //!   `async fn compute_async` + `computeAsyncCancel` via `DirectAsyncBridge` (zero UAF!)
@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
+const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
 const RUST_CDYLIB_SRC: &str = r#"
 use core::ffi::c_void;
@@ -479,19 +479,20 @@ fn dart_direct_opt_bool_and_host_cancel_surrogate_edge_cases() {
         return;
     }
     const EDGE_SPEC: &str = r#"
-#![nve_hybrid_namespace(name = "dart_edge")]
+#[nve_hybrid_spec(namespace = "dart_edge")]
+pub mod ffi {
+    #[nve_hybrid_module(name = "BoolClient", binding = "direct", impl = "rust", stateless = true)]
+    pub trait BoolClientSpec {
+        fn echo_opt_bool(v: Option<bool>) -> Option<bool>;
+        fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus>;
+    }
 
-#[nve_hybrid_module(name = "BoolClient", binding = "direct", impl = "rust", stateless = true)]
-pub trait BoolClientSpec {
-    fn echo_opt_bool(v: Option<bool>) -> Option<bool>;
-    fn fallible_opt_bool(v: Option<bool>) -> Result<Option<bool>, NveModStatus>;
-}
-
-#[nve_hybrid_module(name = "EdgeHost", binding = "direct", impl = "host")]
-pub trait EdgeHostSpec {
-    fn echo_opt_bool(v: Option<bool>) -> Result<Option<bool>, String>;
-    fn fail_sync_str() -> Result<String, String>;
-    async fn run_async_str(tag: String) -> Result<String, String>;
+    #[nve_hybrid_module(name = "EdgeHost", binding = "direct", impl = "host")]
+    pub trait EdgeHostSpec {
+        fn echo_opt_bool(v: Option<bool>) -> Result<Option<bool>, String>;
+        fn fail_sync_str() -> Result<String, String>;
+        async fn run_async_str(tag: String) -> Result<String, String>;
+    }
 }
 "#;
     const EDGE_RUST_SRC: &str = r#"

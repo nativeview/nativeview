@@ -16,6 +16,7 @@ members = [
     "packages/core/dioxus",
     "packages/core/hybrid-spec",
     "packages/core/hybrid-macros",
+    "packages/core/module-build",
     "packages/core/codegen",
     "packages/core/interop",
     "packages/core/host-services",
@@ -155,6 +156,7 @@ nve-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-macros" }
 nve-dioxus = { version = "0.1.0", path = "packages/core/dioxus" }
 nve-hybrid-spec = { version = "0.1.0", path = "packages/core/hybrid-spec" }
 nve-hybrid-macros = { version = "0.1.0", path = "packages/core/hybrid-macros" }
+nve-module-build = { version = "0.1.0", path = "packages/core/module-build" }
 nve-codegen = { version = "0.1.0", path = "packages/core/codegen" }
 nve-interop = { version = "0.1.0", path = "packages/core/interop" }
 nve-host-services = { version = "0.1.0", path = "packages/core/host-services" }

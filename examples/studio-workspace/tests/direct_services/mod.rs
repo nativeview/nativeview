@@ -22,14 +22,14 @@ pub use nve_clipboard::{
     box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard, NveModClipboardHostOps,
     NVE_MOD_CLIPBOARD_SCHEMA_HASH, NVE_MOD_CLIPBOARD_SERVICE_ID,
 };
-pub use nve_desktop_menu::generated::emit_desktop_menu_menu_action;
+pub use nve_desktop_menu::spec::emit_desktop_menu_menu_action;
 pub use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, MemoryDesktopMenu, MenuEventSource,
     NveModDesktopMenuHostOps, EVENT_MENU_ACTION, NVE_MOD_DESKTOP_MENU_SCHEMA_HASH,
     NVE_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 pub use nve_engine::{AppFrame, NveApp, StoreBackend, StoreWireReplica, Viewport};
-pub use nve_filesystem::generated::{
+pub use nve_filesystem::spec::{
     FilesystemAsyncBackend, FilesystemBackend as GeneratedFilesystemBackend,
 };
 pub use nve_filesystem::{

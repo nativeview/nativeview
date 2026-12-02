@@ -130,9 +130,8 @@ fn qualify_super_param_type(ty: &HybridType) -> String {
     }
 }
 
-fn map_transport_err_fn(err: &DirectErrKind, passthrough_none: bool) -> String {
+fn map_transport_err_fn(err: &DirectErrKind) -> String {
     match err {
-        DirectErrKind::None if passthrough_none => "|_e| _e".to_owned(),
         DirectErrKind::None => "|_e| _e".to_owned(),
         DirectErrKind::ModStatus => "nve_abi::NveModStatus::from".to_owned(),
         DirectErrKind::CustomEnum(name) => format!(
@@ -185,7 +184,7 @@ fn emit_wire_client_sync_method(
     let req_shape = classify_wire_params(&method.params, spec);
     let reply_shape = classify_wire_single(ok_ty, spec);
     let dec = reply_decode_fn(ok_ty, &reply_shape);
-    let map_e = map_transport_err_fn(&ret.err, for_rust_impl);
+    let map_e = map_transport_err_fn(&ret.err);
     emit_wire_core_call(out, "            ", "call_sync", &mid, &method.params, &req_shape, spec, None, &dec, &map_e);
     writeln!(out, "        }}");
 }
@@ -219,7 +218,7 @@ fn emit_wire_client_async_method(
     let req_shape = classify_wire_params(&method.params, spec);
     let reply_shape = classify_wire_single(ok_ty, spec);
     let dec = reply_decode_fn(ok_ty, &reply_shape);
-    let map_e = map_transport_err_fn(&ret.err, for_rust_impl);
+    let map_e = map_transport_err_fn(&ret.err);
     emit_wire_core_call(out, "            ", "call_async", &mid, &method.params, &req_shape, spec, Some("on_done"), &dec, &map_e);
     writeln!(out, "        }}");
 }

@@ -8,7 +8,7 @@
 //! ([`fingerprint`]) group the duplicates and [`baseline`] ratchets the pre-existing ones.
 //!
 //! Scope: [`RepoIndex::is_production_source`] files (no test tooling, `#[cfg(test)]` items,
-//! generated files, `.nve.rs` specs or codegen fixtures).
+//! generated files, or codegen fixtures).
 
 mod baseline;
 mod bindings;
@@ -24,7 +24,7 @@ pub use baseline::{evaluate, BaselineEntry, BASELINE};
 pub use fingerprint::{DuplicateGroup, Family, FnRecord, Member, Rule, R1_MIN_TOKENS, R2_MIN_TOKENS};
 
 use crate::source_lexer::Lang;
-use crate::{is_nve_spec_rs, RepoIndex, Violation, CODEGEN_FIXTURES_DIR};
+use crate::{RepoIndex, Violation, CODEGEN_FIXTURES_DIR};
 
 use tokenize::Tokens;
 
@@ -45,7 +45,7 @@ pub fn scanned_files(idx: &RepoIndex) -> Vec<(&str, Lang)> {
         .iter()
         .filter_map(|rel| {
             let lang = Lang::of_path(rel)?;
-            let scanned = idx.is_production_source(rel) && !is_nve_spec_rs(rel) && !rel.starts_with(CODEGEN_FIXTURES_DIR);
+            let scanned = idx.is_production_source(rel) && !rel.starts_with(CODEGEN_FIXTURES_DIR);
             scanned.then_some((rel.as_str(), lang))
         })
         .collect()

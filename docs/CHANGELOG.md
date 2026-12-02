@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Direct-FFI Spec Refactor Milestone 4 (Layer 2B): `src/spec.rs` + `#[nve_hybrid_spec]` Migration & Zero `nve-codegen` Module Build-Deps
+
+- **All 9 Direct-FFI Capability Modules Migrated to `src/spec.rs` (`camera`, `clipboard`, `desktop-menu`, `filesystem`, `haptics`, `linking`, `secure-store`, `storage`, `system-env`)**:
+  - Replaced every `packages/modules/<cap>/spec/<stem>.nve.rs` + `build.rs` `nve-codegen` step with `packages/modules/<cap>/src/spec.rs` annotated with `#[nve_hybrid_macros::nve_hybrid_spec(namespace = "<stem>")] pub mod ffi { ... } pub use ffi::*;`, deleting all 9 `spec/` directories and the pure-Rust `build.rs` scripts (`camera`, `storage`).
+  - Renamed `pub mod generated` to `pub mod spec` across all 9 modules and updated all workspace callers cleanly (zero backwards-compatibility shims; crate-root re-exports preserved).
+  - Extracted `probe_pkg_config` out of `nve-codegen` into a zero-dependency `packages/core/module-build` (`nve-module-build`) crate for the 5 Linux `gio-2.0` `build.rs` scripts (`desktop-menu`, `filesystem`, `linking`, `secure-store`, `system-env`), completely removing `nve-codegen` and `askama` from every capability module's dependency graph.
+- **Single Canonical Spec Format & Foreign-Host Byte Parity**:
+  - Deleted the legacy `#![nve_hybrid_namespace]` dual-format parser path from `packages/core/hybrid-spec` and migrated all 8 codegen test fixtures (`packages/core/codegen/tests/fixtures/*.rs`) and inline test specs to `#[nve_hybrid_spec] pub mod ... { ... }`.
+  - Updated `packages/core/codegen/src/direct_specs.rs`, `packages/tools/scaffold`, `packages/tools/cli`, `scripts/land-check.sh`, and `[INV:direct-ffi-specs-discovered]` (`packages/tools/arch-invariants`) to discover `packages/modules/<cap>/src/spec.rs`, ban any `.nve.rs` files, remove legacy `.nve.rs` scanner exemptions, and enforce zero `nve-codegen` dependencies across `packages/modules/*`. Foreign host outputs (`C11`, `C++20`, `Swift 6`, `Kotlin`, `JNI`, `TypeScript`, `Dart`) remain byte-for-byte identical (`nve codegen abi --check` exits 0).
+- **Milestone 2 Review Cleanups Folded In**:
+  - Removed the unused `_req` parameter from `nve_abi::read_validated_wire_slice` and the unused `passthrough_none` parameter from `map_transport_err_fn`.
+  - Replaced `boxed_sync_backend_ref` / `boxed_async_backend_ref` in `packages/core/abi/src/sink/boxed_host.rs` with `run_boxed_sync_batch_op` / `run_boxed_async_batch_op` (cloning the `Arc` before executing the batch closure) and updated `direct_batch_transport.rs`.
+
 ## OS Unification Phase 6 (Final): Declarative OS-First CMake Routing, OS-First Module Scaffold & `[INV:os-module-single-source]` Guard
 
 - **Declarative OS-First CMake Routing & `os-modules` Suite (`cxx/cmake/NveOsModules.cmake`, `cxx/cmake/NveModuleCxx.cmake`, `scripts/`)**:

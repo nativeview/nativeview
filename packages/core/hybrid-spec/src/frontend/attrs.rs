@@ -19,7 +19,6 @@ const MARKERS: &[&str] = &[
     "nve_hybrid_const",
     "nve_hybrid_alias",
     "nve_hybrid_c_fn",
-    "nve_hybrid_namespace",
 ];
 
 /// Value-taking keys accepted by each attribute (`key = value`).
@@ -37,7 +36,6 @@ pub(super) mod keys {
         "c_name",
     ];
     pub const VIEW: &[&str] = &["name", "binding", "interface_id"];
-    pub const NAMESPACE: &[&str] = &["name"];
     pub const PROP: &[&str] = &["default"];
     pub const NONE: &[&str] = &[];
 }
@@ -85,8 +83,7 @@ pub(super) fn reject_cfg_attrs(attrs: &[Attribute]) -> Result<(), SpecError> {
 }
 
 /// The `nve_hybrid_*` markers in `attrs` are known, valid on this item kind (`allowed`,
-/// described as `what`), outer (only the namespace may be inner), and each given at most once.
-/// `cfg` is rejected.
+/// described as `what`), outer, and each given at most once. `cfg` is rejected.
 pub(super) fn check_markers(
     attrs: &[Attribute],
     allowed: &[&str],
@@ -137,7 +134,7 @@ pub(super) fn check_markers(
                 format!("`#[{name}]` is not valid on {what}"),
             ));
         }
-        if matches!(a.style, AttrStyle::Inner(_)) && name != "nve_hybrid_namespace" {
+        if matches!(a.style, AttrStyle::Inner(_)) {
             return Err(error_at(
                 a.span(),
                 format!("`#![{name}]` must be an outer attribute: `#[{name}]`"),

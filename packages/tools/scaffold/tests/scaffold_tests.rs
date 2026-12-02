@@ -48,15 +48,15 @@ fn file_sets_follow_the_leaves_and_spec() {
     assert_eq!(table.crate_names(), ["nve-probe-cap", "nve-probe-cap-web", "nve-probe-cap-skia"]);
     let files = rels(&table);
     assert!(files.contains(&"packages/modules/probe-cap/web/src/lib.rs") && files.contains(&"packages/modules/probe-cap/skia/benches/probe_cap_skia_bench.rs"));
-    assert!(!files.iter().any(|f| f.contains("/spec/") || f.ends_with("build.rs") || f.contains("/cxx/")));
+    assert!(!files.iter().any(|f| f.ends_with("/src/spec.rs") || f.ends_with("build.rs") || f.contains("/cxx/")));
     let lib = &table.files.iter().find(|f| f.rel == "packages/modules/probe-cap/src/lib.rs").expect("lib").content;
-    assert!(lib.contains("pub struct ProbeCap") && !lib.contains("generated"));
+    assert!(lib.contains("pub struct ProbeCap") && !lib.contains("pub mod spec"));
 
     let direct = plan("probe-cap", &Leaf::ALL, true).expect("plan");
     let files = rels(&direct);
     for f in [
         "packages/modules/probe-cap/CMakeLists.txt",
-        "packages/modules/probe-cap/spec/probe_cap.nve.rs",
+        "packages/modules/probe-cap/src/spec.rs",
         "packages/modules/probe-cap/build.rs",
         "packages/modules/probe-cap/Package.swift",
         "packages/modules/probe-cap/cxx/include/module.modulemap",
@@ -86,25 +86,27 @@ fn file_sets_follow_the_leaves_and_spec() {
     assert!(pkg.contains("NveProbeCapAppleCore") && !pkg.contains("unsafeFlags"));
     let manifest = &direct.files.iter().find(|f| f.rel == "packages/modules/probe-cap/Cargo.toml").expect("manifest").content;
     assert!(manifest.contains("[package.metadata.nve]\nswift_target = \"NveProbeCapApple\""));
+    assert!(manifest.contains("nve-hybrid-macros = { workspace = true }"));
     assert!(manifest.contains("cc = { workspace = true }"));
+    assert!(!manifest.contains("nve-codegen"));
 
     let spec_only = plan("probe-cap", &[], true).expect("plan");
     assert_eq!(spec_only.crate_names(), ["nve-probe-cap"]);
-    assert!(!rels(&spec_only).iter().any(|f| f.contains("/web/") || f.contains("/apple/")));
+    let spec_only_files = rels(&spec_only);
+    assert!(spec_only_files.contains(&"packages/modules/probe-cap/src/spec.rs"));
+    assert!(!spec_only_files.iter().any(|f| f.contains("/web/") || f.contains("/apple/") || f.ends_with("build.rs")));
 }
 
 #[test]
 fn interface_id_is_one_past_the_highest_spec() {
     let direct = plan("probe-cap", &[], true).expect("plan");
-    let spec = &direct.files.iter().find(|f| f.rel.ends_with(".nve.rs")).expect("spec").content;
+    let spec = &direct.files.iter().find(|f| f.rel.ends_with("/src/spec.rs")).expect("spec").content;
     let id = spec.split("interface_id = 0x").nth(2).and_then(|s| u16::from_str_radix(&s[..4], 16).ok()).expect("interface id");
     let mut highest = 0;
     for module in fs::read_dir(repo().join("packages/modules")).expect("modules").flatten() {
-        for spec in fs::read_dir(module.path().join("spec")).into_iter().flatten().flatten() {
-            let text = fs::read_to_string(spec.path()).expect("spec");
-            for s in text.split("interface_id = 0x").skip(1) {
-                highest = highest.max(u16::from_str_radix(&s[..4], 16).expect("hex id"));
-            }
+        let Ok(text) = fs::read_to_string(module.path().join("src/spec.rs")) else { continue };
+        for s in text.split("interface_id = 0x").skip(1) {
+            highest = highest.max(u16::from_str_radix(&s[..4], 16).expect("hex id"));
         }
     }
     assert_eq!(id, highest + 1);

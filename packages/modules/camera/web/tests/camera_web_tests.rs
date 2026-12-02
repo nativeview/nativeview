@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{EventSet, NveModStatus, SurfaceToken};
 use nve_backend_web::{WebBackend, WebStoreRenderer};
-use nve_camera::generated::{
+use nve_camera::spec::{
     CameraAsyncBackend as GeneratedCameraAsyncBackend, CameraBackend as GeneratedCameraBackend,
 };
 use nve_camera::{

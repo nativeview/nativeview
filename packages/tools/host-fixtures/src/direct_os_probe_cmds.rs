@@ -4,20 +4,20 @@
 use std::sync::Arc;
 
 use nve_abi::{BinWriter, NveModStatus, NvePropsRef};
-use nve_clipboard::generated::ClipboardBackend as _;
+use nve_clipboard::spec::ClipboardBackend as _;
 use nve_clipboard::{ClipboardAsyncBackend as _, DirectClipboardClient};
-use nve_filesystem::generated::FilesystemBackend as _;
+use nve_filesystem::spec::FilesystemBackend as _;
 use nve_filesystem::{
     DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend as _,
     SaveFileOptions, StandardPathKind,
 };
-use nve_haptics::generated::HapticsBackend as _;
+use nve_haptics::spec::HapticsBackend as _;
 use nve_haptics::{DirectHapticsClient, ImpactStyle, NotificationHaptic};
-use nve_linking::generated::LinkingBackend as _;
+use nve_linking::spec::LinkingBackend as _;
 use nve_linking::DirectLinkingClient;
-use nve_secure_store::generated::SecureStoreBackend as _;
+use nve_secure_store::spec::SecureStoreBackend as _;
 use nve_secure_store::DirectSecureStoreClient;
-use nve_system_env::generated::SystemEnvBackend as _;
+use nve_system_env::spec::SystemEnvBackend as _;
 use nve_system_env::DirectSystemEnvClient;
 
 use super::{status_code, status_code_val, text_direction_u8, AsyncModuleKind, DirectOsProbeApp};

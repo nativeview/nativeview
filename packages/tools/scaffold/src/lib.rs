@@ -77,7 +77,7 @@ pub struct ModuleRequest {
     pub summary: String,
     /// Sorted, deduplicated leaves.
     pub leaves: Vec<Leaf>,
-    /// `--spec direct`: a Direct-FFI host capability spec (`spec/<cap>.nve.rs`).
+    /// `--spec direct`: a Direct-FFI host capability spec (`src/spec.rs`).
     pub direct_spec: bool,
 }
 

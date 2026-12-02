@@ -13,17 +13,17 @@ use nve_abi::{
 use nve_tables::tables::register_core_tables;
 use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, NodeId, NodeStore};
-use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
+use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nve_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
-use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nve_desktop_menu::{
     DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MemoryDesktopMenu,
     MenuBuilder, MenuItemPatch,
 };
 use nve_engine::{Viewport, WakeBridge};
-use nve_filesystem::generated::FilesystemBackend as DirectFilesystemOps;
+use nve_filesystem::spec::FilesystemBackend as DirectFilesystemOps;
 use nve_filesystem::{DirectFilesystemClient, FilesystemBackend, MemoryFilesystem, StandardPathKind};
-use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
+use nve_haptics::spec::HapticsBackend as DirectHapticsOps;
 use nve_haptics::{
     DirectHapticsClient, HapticsBackend, ImpactStyle, MemoryHaptics, NotificationHaptic,
 };
@@ -35,12 +35,12 @@ use nve_interop::{
     NveChannelBus, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
     WindowLifecycleEvent, WindowLifecycleState, WindowRect,
 };
-use nve_linking::generated::LinkingBackend as DirectLinkingOps;
+use nve_linking::spec::LinkingBackend as DirectLinkingOps;
 use nve_linking::{DirectLinkingClient, LinkingBackend, MemoryLinking};
 use nve_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
-use nve_secure_store::generated::SecureStoreBackend as DirectSecureStoreOps;
+use nve_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
 use nve_secure_store::{DirectSecureStoreClient, MemorySecureStore, SecureStoreBackend};
-use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
+use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nve_system_env::{
     ColorScheme, ContrastLevel, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
     SystemEnvBackend, SystemEnvBridge, TextDirection, ThemeSnapshot,

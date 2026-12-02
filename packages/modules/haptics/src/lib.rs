@@ -1,5 +1,5 @@
 //! Tactile haptic feedback capability (`NVE_MOD_HAPTICS_SERVICE_ID`) backed by
-//! `spec/haptics.nve.rs`.
+//! `src/spec.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_HAPTICS`), wire-free Direct-First C-ABI ops ([`NveModHapticsHostOps`] /
@@ -7,14 +7,12 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/haptics_hybrid.generated.rs"));
-}
+pub mod spec;
 pub mod native;
 
 use std::sync::{Arc, Mutex};
 
-pub use generated::{
+pub use spec::{
     box_haptics_host_ops, default_execute_haptics_batch, DirectHapticsClient, HapticsBatch,
     HapticsBatchIter, HapticsBatchOpRef, ImpactStyle, NotificationHaptic, NveModHapticsHostOps,
     NVE_MOD_HAPTICS_SCHEMA_HASH, NVE_MOD_HAPTICS_SERVICE_ID,
@@ -24,9 +22,9 @@ use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_HAPTICS};
 
 pub use native::NativeHaptics;
 
-pub const METHOD_IMPACT: u32 = generated::NVE_MOD_HAPTICS_METHOD_IMPACT;
-pub const METHOD_NOTIFICATION: u32 = generated::NVE_MOD_HAPTICS_METHOD_NOTIFICATION;
-pub const METHOD_SELECTION: u32 = generated::NVE_MOD_HAPTICS_METHOD_SELECTION;
+pub const METHOD_IMPACT: u32 = spec::NVE_MOD_HAPTICS_METHOD_IMPACT;
+pub const METHOD_NOTIFICATION: u32 = spec::NVE_MOD_HAPTICS_METHOD_NOTIFICATION;
+pub const METHOD_SELECTION: u32 = spec::NVE_MOD_HAPTICS_METHOD_SELECTION;
 
 /// Recorded haptic trigger captured by [`MemoryHaptics`] for test assertions.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,7 +57,7 @@ impl ServiceSlot for dyn HapticsBackend {
 
 struct OwnedBackendAdapter<B: HapticsBackend + ?Sized>(Arc<B>);
 
-impl<B: HapticsBackend + ?Sized> generated::HapticsBackend for OwnedBackendAdapter<B> {
+impl<B: HapticsBackend + ?Sized> spec::HapticsBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
         self.0.impact(style).map_err(NveModStatus::from)

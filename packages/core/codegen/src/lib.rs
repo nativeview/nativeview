@@ -8,7 +8,7 @@
 //! - [`targets`]: Output-language code emitters (`c_cpp`, `rust`, `swift`, `kotlin_java`, `dart`,
 //!   `typescript`) plus unified multi-target dispatchers.
 //!
-//! - [`direct_specs`]: discovery of the `packages/modules/*/spec/*.nve.rs` Direct-FFI specs and
+//! - [`direct_specs`]: discovery of the `packages/modules/*/src/spec.rs` Direct-FFI specs and
 //!   their module-leaf layout.
 //!
 //! Dependencies: `nve-abi` / `nve-hash` (ABI descriptors, XXH64), `serde` derives on the IR,
@@ -172,23 +172,6 @@ pub fn export_all_targets(
         outputs.push(export_target(spec, target)?);
     }
     Ok(outputs)
-}
-
-/// Queries `pkg-config --cflags` and `--libs` for `pkg` when building native OS module cores in
-/// `build.rs`. Returns `None` if `pkg-config` or the package is absent.
-pub fn probe_pkg_config(pkg: &str) -> Option<(Vec<String>, Vec<String>)> {
-    let run = |flag: &str| -> Option<Vec<String>> {
-        let out = std::process::Command::new("pkg-config")
-            .args([flag, pkg])
-            .output()
-            .ok()?;
-        out.status.success().then_some(out.stdout).and_then(|b| {
-            String::from_utf8(b)
-                .ok()
-                .map(|s| s.split_whitespace().map(str::to_owned).collect())
-        })
-    };
-    Some((run("--cflags")?, run("--libs")?))
 }
 
 #[cfg(test)]

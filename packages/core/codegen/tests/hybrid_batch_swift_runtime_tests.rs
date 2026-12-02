@@ -16,7 +16,7 @@ use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift, typecheck_generated};
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.nve.rs");
+const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -724,12 +724,13 @@ fn swift6_client_protocol_status_with_detail_is_not_op_failed() {
         return;
     }
     const STR_ERR_SPEC: &str = r#"
-#![nve_hybrid_namespace(name = "str_err_batch")]
-
-#[nve_hybrid_module(name = "StrErrBatch", binding = "direct", impl = "rust", interface_id = 0x7712)]
-#[batchable]
-pub trait StrErrBatch {
-    fn ping(&mut self, msg: String) -> Result<(), String>;
+#[nve_hybrid_spec(namespace = "str_err_batch")]
+pub mod ffi {
+    #[nve_hybrid_module(name = "StrErrBatch", binding = "direct", impl = "rust", interface_id = 0x7712)]
+    #[batchable]
+    pub trait StrErrBatch {
+        fn ping(&mut self, msg: String) -> Result<(), String>;
+    }
 }
 "#;
     let dir = temp_test_dir("p1_4c");

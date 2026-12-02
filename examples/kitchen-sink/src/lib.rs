@@ -28,7 +28,7 @@ use nve_abi::{
     ColorScheme, FrameId, HostServiceId, NveDirectHostEnv, NveGestureDisposition, NveHostCallbacks,
     NveIntrinsicSize, NvePropsRef, NveSizeConstraints, SurfaceId, ValidatedEvents,
 };
-use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nve_desktop_menu::{
     DesktopMenuCapabilities, DesktopMenuEvent, DirectDesktopMenuClient,
     NVE_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -37,7 +37,7 @@ use nve_dioxus::prelude::{Signal, WritableExt};
 use nve_dioxus::DioxusSurface;
 use nve_engine::{HotPatchMsg, NveApp};
 use nve_host_services::{FfiHostServices, HostChannelEvent, HostPushEvent};
-use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
+use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nve_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
     NVE_MOD_SYSTEM_ENV_SERVICE_ID,

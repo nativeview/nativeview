@@ -1,6 +1,6 @@
 //! Native desktop menu bar, context menu, and system tray capability
 //! (`NVE_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`, `SLOT_DESKTOP_MENU`) backed by
-//! `spec/desktop_menu.nve.rs`.
+//! `src/spec.rs`.
 //!
 //! Zero GTK3, `muda`, `tray-icon`, or `libappindicator` dependencies (`[INV:desktop-zero-gtk3-muda-tray-icon]`).
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch,
@@ -10,9 +10,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/desktop_menu_hybrid.generated.rs"));
-}
+pub mod spec;
 
 pub mod accelerator;
 pub mod native;
@@ -24,7 +22,7 @@ use std::mem::{offset_of, size_of};
 use std::sync::{Arc, Mutex};
 
 pub use accelerator::{Accelerator, AcceleratorKey, AcceleratorPlatform, Modifiers};
-pub use generated::{
+pub use spec::{
     box_desktop_menu_host_ops, decode_desktop_menu_context_menu_closed,
     decode_desktop_menu_menu_action, decode_desktop_menu_tray_activated,
     emit_desktop_menu_context_menu_closed, emit_desktop_menu_menu_action,
@@ -44,18 +42,18 @@ pub use validate::{
 use nve_abi::{NveDirectEventSink, NveModStatus, OwnedHostOps, SurfaceToken};
 use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_DESKTOP_MENU};
 
-pub const METHOD_CAPABILITIES: u32 = generated::NVE_MOD_DESKTOP_MENU_METHOD_CAPABILITIES;
-pub const METHOD_SET_APP_MENU: u32 = generated::NVE_MOD_DESKTOP_MENU_METHOD_SET_APP_MENU;
-pub const METHOD_SET_WINDOW_MENU: u32 = generated::NVE_MOD_DESKTOP_MENU_METHOD_SET_WINDOW_MENU;
-pub const METHOD_UPDATE_ITEM: u32 = generated::NVE_MOD_DESKTOP_MENU_METHOD_UPDATE_ITEM;
-pub const METHOD_SHOW_CONTEXT_MENU: u32 = generated::NVE_MOD_DESKTOP_MENU_METHOD_SHOW_CONTEXT_MENU;
-pub const METHOD_SET_TRAY_ICON: u32 = generated::NVE_MOD_DESKTOP_MENU_METHOD_SET_TRAY_ICON;
-pub const METHOD_REMOVE_TRAY_ICON: u32 = generated::NVE_MOD_DESKTOP_MENU_METHOD_REMOVE_TRAY_ICON;
+pub const METHOD_CAPABILITIES: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_CAPABILITIES;
+pub const METHOD_SET_APP_MENU: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_SET_APP_MENU;
+pub const METHOD_SET_WINDOW_MENU: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_SET_WINDOW_MENU;
+pub const METHOD_UPDATE_ITEM: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_UPDATE_ITEM;
+pub const METHOD_SHOW_CONTEXT_MENU: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_SHOW_CONTEXT_MENU;
+pub const METHOD_SET_TRAY_ICON: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_SET_TRAY_ICON;
+pub const METHOD_REMOVE_TRAY_ICON: u32 = spec::NVE_MOD_DESKTOP_MENU_METHOD_REMOVE_TRAY_ICON;
 
-pub const EVENT_MENU_ACTION: u32 = generated::NVE_MOD_DESKTOP_MENU_EVENT_MENU_ACTION;
+pub const EVENT_MENU_ACTION: u32 = spec::NVE_MOD_DESKTOP_MENU_EVENT_MENU_ACTION;
 pub const EVENT_CONTEXT_MENU_CLOSED: u32 =
-    generated::NVE_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED;
-pub const EVENT_TRAY_ACTIVATED: u32 = generated::NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED;
+    spec::NVE_MOD_DESKTOP_MENU_EVENT_CONTEXT_MENU_CLOSED;
+pub const EVENT_TRAY_ACTIVATED: u32 = spec::NVE_MOD_DESKTOP_MENU_EVENT_TRAY_ACTIVATED;
 
 /// Exact C-ABI POD size in bytes of [`DesktopMenuCapabilities`].
 pub const DESKTOP_MENU_CAPABILITIES_REPR_C_LEN: usize = 4;
@@ -152,7 +150,7 @@ impl ServiceSlot for dyn DesktopMenuBackend {
 
 struct OwnedBackendAdapter<B: DesktopMenuBackend + ?Sized>(Arc<B>);
 
-impl<B: DesktopMenuBackend + ?Sized> generated::DesktopMenuBackend for OwnedBackendAdapter<B> {
+impl<B: DesktopMenuBackend + ?Sized> spec::DesktopMenuBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
         self.0.capabilities().map_err(NveModStatus::from)

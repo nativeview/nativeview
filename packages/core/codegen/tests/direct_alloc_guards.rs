@@ -2,7 +2,7 @@
 //! Hybrid FFI clients (`Direct*Client`), zero-waste `wire::Wire*Client` + `dispatch_*_wire`, and
 //! `> 512 B` heap-spill exact-1-allocation proofs.
 //!
-//! Compiles `direct_services.nve.rs` -> `direct_services_hybrid.generated.rs` with `rustc -O` and
+//! Compiles `direct_services.rs` -> `direct_services_hybrid.generated.rs` with `rustc -O` and
 //! executes a standalone binary that installs `nve_test_support`'s counting global allocator, so
 //! measurements observe real optimized release codegen with zero test-harness allocator noise.
 
@@ -14,8 +14,8 @@ use std::process::Command;
 use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
-const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.nve.rs");
+const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
+const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

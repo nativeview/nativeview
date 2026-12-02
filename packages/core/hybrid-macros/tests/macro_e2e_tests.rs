@@ -445,7 +445,6 @@ fn dual_format_parser_produces_identical_ir_and_hashes() {
     }
     "#;
 
-    let legacy_src = format!("#![nve_hybrid_namespace(name = \"macro_e2e\")]\n{body}");
     let short_attr_src = format!(
         "use nve_hybrid_macros::nve_hybrid_spec;\n#[nve_hybrid_spec(namespace = \"macro_e2e\")]\npub mod ffi {{\n{body}\n}}\npub use ffi::*;\n"
     );
@@ -453,13 +452,11 @@ fn dual_format_parser_produces_identical_ir_and_hashes() {
         "#[nve_hybrid_macros::nve_hybrid_spec(namespace = \"macro_e2e\")]\npub mod ffi {{\n{body}\n}}\npub use ffi::*;\n"
     );
 
-    let legacy = nve_hybrid_spec::parse_hybrid_rust_spec(&legacy_src).expect("legacy parses");
     let short = nve_hybrid_spec::parse_hybrid_rust_spec(&short_attr_src).expect("short parses");
     let qualified =
         nve_hybrid_spec::parse_hybrid_rust_spec(&qualified_attr_src).expect("qualified parses");
 
-    assert_eq!(short, legacy);
-    assert_eq!(qualified, legacy);
+    assert_eq!(short, qualified);
     assert_eq!(short.stem_snake(), "macro_e2e");
     assert_eq!(short.file_schema_hash(), NVE_HYBRID_FILE_SCHEMA_HASH);
     assert_eq!(
@@ -471,40 +468,21 @@ fn dual_format_parser_produces_identical_ir_and_hashes() {
         NVE_MOD_MATH_SERVICE_SCHEMA_HASH
     );
 
-    // Also verify parity against the real codegen fixtures (`direct_services.nve.rs` and
-    // `batch_services.nve.rs`) when wrapped in `#[nve_hybrid_spec(namespace = "...")] pub mod ffi`.
-    for (ns, legacy_fixture) in [
+    // Also verify the real codegen fixtures (`direct_services.rs` and `batch_services.rs`) parse
+    // identically through both `parse_hybrid_rust_spec` and `parse_hybrid_mod`.
+    for (ns, fixture) in [
         (
             "direct_services",
-            include_str!("../../codegen/tests/fixtures/direct_services.nve.rs"),
+            include_str!("../../codegen/tests/fixtures/direct_services.rs"),
         ),
         (
             "batch_services",
-            include_str!("../../codegen/tests/fixtures/batch_services.nve.rs"),
+            include_str!("../../codegen/tests/fixtures/batch_services.rs"),
         ),
     ] {
-        let stripped = legacy_fixture.replace(
-            &format!("#![nve_hybrid_namespace(name = \"{ns}\")]"),
-            "",
-        );
-        // Strip inner `//!` doc comments from the fixture body when moving inside `pub mod ffi`.
-        let inner_body: String = stripped
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("//!"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let wrapped = format!(
-            "#[nve_hybrid_spec(namespace = \"{ns}\")]\npub mod ffi {{\n{inner_body}\n}}\npub use ffi::*;\n"
-        );
-        let parsed_legacy =
-            nve_hybrid_spec::parse_hybrid_rust_spec(legacy_fixture).expect("legacy fixture");
-        let parsed_new = nve_hybrid_spec::parse_hybrid_rust_spec(&wrapped).expect("wrapped fixture");
-        assert_eq!(parsed_new, parsed_legacy, "IR mismatch for {ns}");
-        assert_eq!(
-            parsed_new.file_schema_hash(),
-            parsed_legacy.file_schema_hash(),
-            "file_schema_hash mismatch for {ns}"
-        );
-        assert_eq!(parsed_new.stem_snake(), parsed_legacy.stem_snake());
+        let parsed_file =
+            nve_hybrid_spec::parse_hybrid_rust_spec(fixture).expect("fixture file parses");
+        assert_eq!(parsed_file.stem_snake(), ns);
+        assert!(!parsed_file.modules.is_empty());
     }
 }

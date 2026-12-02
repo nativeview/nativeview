@@ -19,7 +19,7 @@ pub(crate) enum CodegenAction {
     },
     /// Parse a declarative Rust `#[nve_hybrid_*]` spec file and emit binary FFI bindings.
     Hybrid {
-        /// Path to the declarative Rust hybrid spec file (`.rs` or `.nve.rs`).
+        /// Path to the declarative Rust `#[nve_hybrid_spec]` spec file (`.rs`).
         spec: PathBuf,
         /// Target language(s): `rust`, `cpp`, `swift`, `kotlin`, `dart`, `ts`, or `all` (comma-separated allowed).
         #[arg(long, default_value = "all")]
@@ -264,7 +264,7 @@ fn find_nve_checkout<'a>(starts: impl IntoIterator<Item = &'a PathBuf>) -> Optio
 
 /// The registry of every file `nve codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
 /// vectors, every registered `nve_policy!` family, the host bindings of every discovered
-/// `packages/modules/*/spec/*.nve.rs` and the linking contract vectors.
+/// `packages/modules/*/src/spec.rs` and the linking contract vectors.
 pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {
     use nve_tables::tables::CORE_TABLE_DESCS;
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
@@ -543,13 +543,16 @@ mod tests {
         assert!(load_export_spec(&export_json).unwrap_err().contains("invalid NveExportSpec in"));
         assert!(load_export_spec(&tmp.join("missing.json")).unwrap_err().contains("read "));
 
-        let spec_file = tmp.join("greeter.nve.rs");
+        let spec_file = tmp.join("greeter.rs");
         std::fs::write(
             &spec_file,
             r#"
-#[nve_hybrid_module(name = "Greeter")]
-pub trait GreeterSpec {
-    fn hello(&self, name: &str) -> String;
+#[nve_hybrid_spec]
+pub mod ffi {
+    #[nve_hybrid_module(name = "Greeter")]
+    pub trait GreeterSpec {
+        fn hello(&self, name: &str) -> String;
+    }
 }
 "#,
         )

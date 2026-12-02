@@ -10,7 +10,7 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::SurfaceToken;
-    use nve_clipboard::generated::ClipboardBackend as GeneratedClipboardBackend;
+    use nve_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
     use nve_clipboard::{box_clipboard_host_ops, DirectClipboardClient};
     use nve_clipboard_web::WebClipboard;
 

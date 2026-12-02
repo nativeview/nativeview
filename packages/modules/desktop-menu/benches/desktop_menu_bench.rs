@@ -14,7 +14,7 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::SurfaceToken;
-    use nve_desktop_menu::generated::DesktopMenuBackend as _;
+    use nve_desktop_menu::spec::DesktopMenuBackend as _;
     use nve_desktop_menu::{
         box_desktop_menu_backend_host_ops, validate_menu_items, Accelerator, AcceleratorPlatform,
         DesktopMenuBackend, DirectDesktopMenuClient, MemoryDesktopMenu, MenuItemKind,
