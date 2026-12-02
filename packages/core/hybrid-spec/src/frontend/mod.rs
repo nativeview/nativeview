@@ -21,6 +21,7 @@ use syn::{Attribute, ForeignItem, ForeignItemFn, Item, ItemMod, Meta};
 
 use crate::error::SpecError;
 use crate::schema::{HybridAliasSpec, HybridConstSpec, HybridFileSpec};
+pub use attrs::SAFE_MODULE_ATTRS;
 use attrs::{Args, keys};
 use items::{TraitSpec, parse_enum, parse_record, parse_trait, reject_generics};
 use types::{convert_type, error_at, ident, is_hex, syn_error, unsigned};
@@ -62,8 +63,7 @@ fn parse_hybrid_mod_inner(
             "`unsafe mod` is not supported in hybrid specs",
         ));
     }
-    let allowed_mod_markers: &[&str] = if allow_spec_attr { &[SPEC_ATTR] } else { &[] };
-    attrs::check_markers(&item_mod.attrs, allowed_mod_markers, "a hybrid spec module")?;
+    check_module_attrs(&item_mod.attrs, allow_spec_attr)?;
 
     let args = Args::parse_tokens(attr_tokens, keys::SPEC)?;
     let ns_span = args.expr_span("namespace");
@@ -87,10 +87,70 @@ fn parse_hybrid_mod_inner(
         parse_item(item, &mut file)?;
     }
     file.resolve_named_types();
-    let fallback_span = ns_span.unwrap_or_else(|| item_mod.ident.span());
+    if let Some(ns) = &file.namespace {
+        let ns_anchor = ns_span.unwrap_or_else(|| item_mod.ident.span());
+        crate::schema::validate_namespace(ns).map_err(|e| e.with_fallback_span(ns_anchor))?;
+    }
     file.validate()
-        .map_err(|e| e.with_fallback_span(fallback_span))?;
+        .map_err(|e| e.with_fallback_span(item_mod.ident.span()))?;
     Ok(file)
+}
+
+/// Validates attributes on a `#[nve_hybrid_spec] mod <name> { ... }` module.
+fn check_module_attrs(attrs: &[Attribute], allow_spec_attr: bool) -> Result<(), SpecError> {
+    let mut seen_spec = false;
+    for a in attrs {
+        attrs::reject_cfg(a)?;
+        if attrs::is_named(a, SPEC_ATTR) {
+            if matches!(a.style, syn::AttrStyle::Inner(_)) {
+                return Err(error_at(
+                    a.span(),
+                    "`#![nve_hybrid_spec]` must be an outer attribute: `#[nve_hybrid_spec]`",
+                ));
+            }
+            if !allow_spec_attr || seen_spec {
+                return Err(error_at(
+                    a.span(),
+                    "duplicate `#[nve_hybrid_spec]` attribute on the same module",
+                ));
+            }
+            seen_spec = true;
+            continue;
+        }
+        attrs::check_markers(std::slice::from_ref(a), &[], "a hybrid spec module")?;
+        if let Some(id) = a.path().get_ident()
+            && SAFE_MODULE_ATTRS.iter().any(|s| id == *s)
+        {
+            if let Meta::NameValue(nv) = &a.meta {
+                types::reject_expr_attrs(&nv.value)?;
+                let valid_str_nv = (id == "doc" || id == "deprecated")
+                    && matches!(
+                        &nv.value,
+                        syn::Expr::Lit(syn::ExprLit {
+                            lit: syn::Lit::Str(_),
+                            ..
+                        })
+                    );
+                if !valid_str_nv {
+                    return Err(error_at(
+                        a.span(),
+                        format!(
+                            "expected a string literal in `#[{id} = ...]` on `#[nve_hybrid_spec]` module"
+                        ),
+                    ));
+                }
+            }
+            continue;
+        }
+        let name = attrs::attr_name(a);
+        return Err(error_at(
+            a.span(),
+            format!(
+                "unsupported attribute `#[{name}]` on `#[nve_hybrid_spec]` module (only `doc`, `allow`, `warn`, `deny`, `forbid`, `expect`, and `deprecated` are supported)"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 fn attrs_have_hybrid_spec(attrs: &[syn::Attribute]) -> bool {
@@ -237,6 +297,13 @@ fn markers_for(item: &Item) -> (&'static [&'static str], &'static str) {
     }
 }
 
+fn unannotated_item_error(span: proc_macro2::Span) -> SpecError {
+    error_at(
+        span,
+        "unannotated item inside `#[nve_hybrid_spec]` would be discarded; annotate with `#[nve_hybrid_*]` or move outside the spec module",
+    )
+}
+
 fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
     let item_attrs = all_item_attrs(item);
     let (allowed, what) = markers_for(item);
@@ -244,62 +311,70 @@ fn parse_item(item: &Item, file: &mut HybridFileSpec) -> Result<(), SpecError> {
     match item {
         Item::Use(_) => {}
         Item::Const(c) => {
-            if let Some(marker) = attrs::find(&c.attrs, "nve_hybrid_const") {
-                Args::parse(marker, keys::NONE)?;
-                file.consts.push(HybridConstSpec {
-                    name: ident(&c.ident)?,
-                    ty: convert_type(&c.ty)?,
-                    value: unsigned(&c.expr, "const value")?,
-                    hex: is_hex(&c.expr),
-                    doc: attrs::docs(&c.attrs),
-                });
-            }
+            let Some(marker) = attrs::find(&c.attrs, "nve_hybrid_const") else {
+                return Err(unannotated_item_error(c.ident.span()));
+            };
+            Args::parse(marker, keys::NONE)?;
+            file.consts.push(HybridConstSpec {
+                name: ident(&c.ident)?,
+                ty: convert_type(&c.ty)?,
+                value: unsigned(&c.expr, "const value")?,
+                hex: is_hex(&c.expr),
+                doc: attrs::docs(&c.attrs),
+            });
         }
         Item::Type(t) => {
-            if let Some(marker) = attrs::find(&t.attrs, "nve_hybrid_alias") {
-                Args::parse(marker, keys::NONE)?;
-                reject_generics(&t.generics)?;
-                file.aliases.push(HybridAliasSpec {
-                    name: ident(&t.ident)?,
-                    target: convert_type(&t.ty)?,
-                    doc: attrs::docs(&t.attrs),
-                });
-            }
+            let Some(marker) = attrs::find(&t.attrs, "nve_hybrid_alias") else {
+                return Err(unannotated_item_error(t.ident.span()));
+            };
+            Args::parse(marker, keys::NONE)?;
+            reject_generics(&t.generics)?;
+            file.aliases.push(HybridAliasSpec {
+                name: ident(&t.ident)?,
+                target: convert_type(&t.ty)?,
+                doc: attrs::docs(&t.attrs),
+            });
         }
         Item::Enum(e) => {
-            if let Some(marker) = attrs::find(&e.attrs, "nve_hybrid_enum") {
-                file.enums.push(parse_enum(e, marker)?);
-            }
+            let Some(marker) = attrs::find(&e.attrs, "nve_hybrid_enum") else {
+                return Err(unannotated_item_error(e.ident.span()));
+            };
+            file.enums.push(parse_enum(e, marker)?);
         }
         Item::Struct(s) => {
-            if let Some(marker) = attrs::find(&s.attrs, "nve_hybrid_struct") {
-                reject_generics(&s.generics)?;
-                let syn::Fields::Named(fields) = &s.fields else {
-                    return Err(error_at(
-                        s.fields.span(),
-                        "hybrid structs need named fields",
-                    ));
-                };
-                file.structs.push(parse_record(
-                    &s.ident,
-                    &s.attrs,
-                    marker,
-                    fields.named.iter(),
-                    false,
-                )?);
-            }
+            let Some(marker) = attrs::find(&s.attrs, "nve_hybrid_struct") else {
+                return Err(unannotated_item_error(s.ident.span()));
+            };
+            reject_generics(&s.generics)?;
+            let syn::Fields::Named(fields) = &s.fields else {
+                return Err(error_at(
+                    s.fields.span(),
+                    "hybrid structs need named fields",
+                ));
+            };
+            file.structs.push(parse_record(
+                &s.ident,
+                &s.attrs,
+                marker,
+                fields.named.iter(),
+                false,
+            )?);
         }
         Item::Union(u) => {
-            if let Some(marker) = attrs::find(&u.attrs, "nve_hybrid_union") {
-                reject_generics(&u.generics)?;
-                file.structs.push(parse_record(
-                    &u.ident,
-                    &u.attrs,
-                    marker,
-                    u.fields.named.iter(),
-                    true,
-                )?);
-            }
+            let Some(marker) = attrs::find(&u.attrs, "nve_hybrid_union") else {
+                return Err(unannotated_item_error(u.ident.span()));
+            };
+            reject_generics(&u.generics)?;
+            file.structs.push(parse_record(
+                &u.ident,
+                &u.attrs,
+                marker,
+                u.fields.named.iter(),
+                true,
+            )?);
+        }
+        Item::Fn(f) => {
+            return Err(unannotated_item_error(f.sig.ident.span()));
         }
         Item::Trait(t) => match parse_trait(t)? {
             TraitSpec::Module(m) => file.modules.push(m),

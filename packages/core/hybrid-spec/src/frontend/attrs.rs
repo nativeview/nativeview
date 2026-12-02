@@ -5,8 +5,19 @@ use proc_macro2::Span;
 use syn::spanned::Spanned;
 use syn::{AttrStyle, Attribute, Expr, Lit, LitInt, Meta};
 
-use super::types::{error_at, unsigned, unsigned_u32};
+use super::types::{error_at, reject_expr_attrs, unsigned, unsigned_u32};
 use crate::error::SpecError;
+
+/// Standard Rust attributes safe to accept and forward onto a `#[nve_hybrid_spec]` module.
+pub const SAFE_MODULE_ATTRS: &[&str] = &[
+    "doc",
+    "allow",
+    "warn",
+    "deny",
+    "forbid",
+    "expect",
+    "deprecated",
+];
 
 /// The `nve_hybrid_*` markers this frontend understands; any other `nve_hybrid_*` is a typo.
 const MARKERS: &[&str] = &[
@@ -64,7 +75,7 @@ pub(super) fn has_member(attrs: &[Attribute], name: &str) -> bool {
 
 /// `#[cfg]` / `#[cfg_attr]` would silently keep or drop declarations: the frontend never
 /// evaluates them, so they are rejected everywhere.
-fn reject_cfg(a: &Attribute) -> Result<(), SpecError> {
+pub(super) fn reject_cfg(a: &Attribute) -> Result<(), SpecError> {
     match a.path().get_ident() {
         Some(i) if i == "cfg" || i == "cfg_attr" => Err(error_at(
             a.span(),
@@ -72,6 +83,14 @@ fn reject_cfg(a: &Attribute) -> Result<(), SpecError> {
         )),
         _ => Ok(()),
     }
+}
+
+/// Human-readable attribute path (`allow` or `foo::bar`) for diagnostics.
+pub(super) fn attr_name(a: &Attribute) -> String {
+    a.path()
+        .get_ident()
+        .map(ToString::to_string)
+        .unwrap_or_else(|| quote_path(a.path()))
 }
 
 /// Rejects any `#[cfg]` / `#[cfg_attr]` attribute in `attrs`.
@@ -96,6 +115,9 @@ pub(super) fn check_markers(
             continue;
         };
         if a.path().is_ident("doc") || a.path().is_ident("repr") {
+            if let Meta::NameValue(nv) = &a.meta {
+                reject_expr_attrs(&nv.value)?;
+            }
             continue;
         }
         let name = seg.ident.to_string();
@@ -197,6 +219,9 @@ pub(super) fn check_member_attrs(
                 .get_ident()
                 .is_some_and(|i| STANDARD_ATTRS.iter().any(|s| i == *s))
         {
+            if let Meta::NameValue(nv) = &a.meta {
+                reject_expr_attrs(&nv.value)?;
+            }
             continue;
         }
         if let Some((_, message)) = misplaced.iter().find(|(m, _)| path.is_ident(m)) {
@@ -282,6 +307,27 @@ impl Args {
         syn::parse::Parser::parse2(
             |input: syn::parse::ParseStream<'_>| {
                 while !input.is_empty() {
+                    if allowed.is_empty() {
+                        failure = Some(error_at(input.span(), "this attribute takes no arguments"));
+                        let _: proc_macro2::TokenStream = input.parse()?;
+                        return Ok(());
+                    }
+                    if input.peek(syn::LitStr) {
+                        let lit: syn::LitStr = input.parse()?;
+                        let hint = match allowed {
+                            [only] => format!(
+                                "expected `{only} = {:?}`, not a bare string literal",
+                                lit.value()
+                            ),
+                            _ => format!(
+                                "expected `key = value` (one of: {}), not a bare string literal",
+                                allowed.join(", ")
+                            ),
+                        };
+                        failure = Some(error_at(lit.span(), hint));
+                        let _: proc_macro2::TokenStream = input.parse()?;
+                        return Ok(());
+                    }
                     let key_ident: syn::Ident = match input.call(syn::ext::IdentExt::parse_any) {
                         Ok(id) => id,
                         Err(e) => {
@@ -292,9 +338,7 @@ impl Args {
                     };
                     let span = key_ident.span();
                     let key = key_ident.to_string();
-                    if allowed.is_empty() {
-                        failure = Some(error_at(span, "this attribute takes no arguments"));
-                    } else if input.peek(syn::Token![::]) {
+                    if input.peek(syn::Token![::]) {
                         failure = Some(error_at(span, "attribute keys are plain identifiers"));
                     } else if !allowed.contains(&key.as_str()) {
                         failure = Some(error_at(
@@ -318,6 +362,11 @@ impl Args {
                     }
                     let _: syn::Token![=] = input.parse()?;
                     let value: Expr = input.parse()?;
+                    if let Err(err) = reject_expr_attrs(&value) {
+                        failure = Some(err);
+                        let _: proc_macro2::TokenStream = input.parse()?;
+                        return Ok(());
+                    }
                     entries.push((key, value));
                     if !input.is_empty() {
                         let _: syn::Token![,] = input.parse()?;
@@ -366,12 +415,15 @@ impl Args {
     }
 
     pub(super) fn string(&self, key: &str) -> Result<Option<String>, SpecError> {
-        match self.expr(key) {
-            None => Ok(None),
-            Some(Expr::Lit(syn::ExprLit {
+        let Some(expr) = self.expr(key) else {
+            return Ok(None);
+        };
+        reject_expr_attrs(expr)?;
+        match expr {
+            Expr::Lit(syn::ExprLit {
                 lit: Lit::Str(s), ..
-            })) => Ok(Some(s.value())),
-            Some(other) => Err(error_at(
+            }) => Ok(Some(s.value())),
+            other => Err(error_at(
                 other.span(),
                 format!("expected a string for `{key}`"),
             )),
@@ -379,12 +431,15 @@ impl Args {
     }
 
     pub(super) fn bool(&self, key: &str) -> Result<Option<bool>, SpecError> {
-        match self.expr(key) {
-            None => Ok(None),
-            Some(Expr::Lit(syn::ExprLit {
+        let Some(expr) = self.expr(key) else {
+            return Ok(None);
+        };
+        reject_expr_attrs(expr)?;
+        match expr {
+            Expr::Lit(syn::ExprLit {
                 lit: Lit::Bool(b), ..
-            })) => Ok(Some(b.value)),
-            Some(other) => Err(error_at(
+            }) => Ok(Some(b.value)),
+            other => Err(error_at(
                 other.span(),
                 format!("expected a bool (`true` or `false`) for `{key}`"),
             )),

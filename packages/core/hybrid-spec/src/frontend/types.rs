@@ -2,8 +2,11 @@
 
 use proc_macro2::Span;
 use syn::spanned::Spanned;
-use syn::{Expr, ExprLit, ExprUnary, GenericArgument, Ident, Lit, PathArguments, Type, UnOp};
+use syn::{
+    Attribute, Expr, ExprLit, ExprUnary, GenericArgument, Ident, Lit, PathArguments, Type, UnOp,
+};
 
+use super::attrs;
 use crate::error::SpecError;
 use crate::schema::{HybridDefaultValue, HybridType};
 
@@ -158,7 +161,69 @@ fn generic_types(args: &PathArguments) -> Result<Vec<&Type>, SpecError> {
     }
 }
 
+/// Rejects any attribute attached to an expression (especially `#[cfg]` / `#[cfg_attr]`),
+/// recursing through unary/parenthesized/grouped wrappers so operands are checked too.
+pub(super) fn reject_expr_attrs(expr: &Expr) -> Result<(), SpecError> {
+    let expr_attrs: &[Attribute] = match expr {
+        Expr::Array(e) => &e.attrs,
+        Expr::Assign(e) => &e.attrs,
+        Expr::Async(e) => &e.attrs,
+        Expr::Await(e) => &e.attrs,
+        Expr::Binary(e) => &e.attrs,
+        Expr::Block(e) => &e.attrs,
+        Expr::Break(e) => &e.attrs,
+        Expr::Call(e) => &e.attrs,
+        Expr::Cast(e) => &e.attrs,
+        Expr::Closure(e) => &e.attrs,
+        Expr::Const(e) => &e.attrs,
+        Expr::Continue(e) => &e.attrs,
+        Expr::Field(e) => &e.attrs,
+        Expr::ForLoop(e) => &e.attrs,
+        Expr::Group(e) => &e.attrs,
+        Expr::If(e) => &e.attrs,
+        Expr::Index(e) => &e.attrs,
+        Expr::Infer(e) => &e.attrs,
+        Expr::Let(e) => &e.attrs,
+        Expr::Lit(e) => &e.attrs,
+        Expr::Loop(e) => &e.attrs,
+        Expr::Macro(e) => &e.attrs,
+        Expr::Match(e) => &e.attrs,
+        Expr::MethodCall(e) => &e.attrs,
+        Expr::Paren(e) => &e.attrs,
+        Expr::Path(e) => &e.attrs,
+        Expr::Range(e) => &e.attrs,
+        Expr::RawAddr(e) => &e.attrs,
+        Expr::Reference(e) => &e.attrs,
+        Expr::Repeat(e) => &e.attrs,
+        Expr::Return(e) => &e.attrs,
+        Expr::Struct(e) => &e.attrs,
+        Expr::Try(e) => &e.attrs,
+        Expr::TryBlock(e) => &e.attrs,
+        Expr::Tuple(e) => &e.attrs,
+        Expr::Unary(e) => &e.attrs,
+        Expr::Unsafe(e) => &e.attrs,
+        Expr::While(e) => &e.attrs,
+        Expr::Yield(e) => &e.attrs,
+        _ => &[],
+    };
+    if let Some(a) = expr_attrs.first() {
+        attrs::reject_cfg(a)?;
+        return Err(error_at(
+            a.span(),
+            "attributes on expressions are not supported in hybrid specs",
+        ));
+    }
+    match expr {
+        Expr::Unary(u) => reject_expr_attrs(&u.expr)?,
+        Expr::Paren(p) => reject_expr_attrs(&p.expr)?,
+        Expr::Group(g) => reject_expr_attrs(&g.expr)?,
+        _ => {}
+    }
+    Ok(())
+}
+
 fn array_len(len: &Expr) -> Result<usize, SpecError> {
+    reject_expr_attrs(len)?;
     match len {
         Expr::Lit(ExprLit {
             lit: Lit::Int(i), ..
@@ -174,6 +239,7 @@ fn array_len(len: &Expr) -> Result<usize, SpecError> {
 
 /// An unsigned integer literal (`u64`; suffixes ignored), else a located error.
 pub(super) fn unsigned(expr: &Expr, what: &str) -> Result<u64, SpecError> {
+    reject_expr_attrs(expr)?;
     match expr {
         Expr::Lit(ExprLit {
             lit: Lit::Int(i), ..
@@ -196,6 +262,7 @@ pub(super) fn unsigned_u32(expr: &Expr, what: &str) -> Result<u32, SpecError> {
 
 /// A signed integer literal (`i32` range, including negative `-N`), located at the expression.
 pub(super) fn signed_i32(expr: &Expr, what: &str) -> Result<i64, SpecError> {
+    reject_expr_attrs(expr)?;
     match expr {
         Expr::Lit(ExprLit {
             lit: Lit::Int(i), ..
@@ -254,6 +321,7 @@ pub(super) fn is_hex(expr: &Expr) -> bool {
 /// A `#[prop(default = ...)]` value: bool, (negative) integer or finite float, string, `None`, or
 /// `Enum::Variant`.
 pub(super) fn default_value(expr: &Expr) -> Result<HybridDefaultValue, SpecError> {
+    reject_expr_attrs(expr)?;
     let unsupported = || error_at(expr.span(), "unsupported #[prop(default = ...)] value");
     match expr {
         Expr::Lit(ExprLit { lit, .. }) => match lit {

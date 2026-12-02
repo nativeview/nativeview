@@ -18,6 +18,7 @@ use crate::error::SpecError;
 use crate::naming::{to_pascal_case, to_snake_case};
 pub(crate) use file_spec::hash_str;
 use file_spec::{hash_method, hash_transitive_types};
+pub(crate) use validate::validate_namespace;
 
 /// Modular C ABI interface identifier (`>= 0x1000_0000` for generated hybrid modules, or explicit low IDs).
 #[repr(transparent)]
@@ -55,7 +56,7 @@ pub const NVE_HYBRID_INTERFACE_ID_MASK: u32 = 0x0FFF_FFFF;
 pub const NVE_HYBRID_ABI_VERSION: u32 = 1;
 
 /// Reserved `NveModStatus` protocol error codes that custom `#[batchable]` error enums cannot reuse
-/// (compile-time/test locked against `nve_abi::is_batch_protocol_status` in `nve-codegen`).
+/// (compile-time locked against `nve_abi::NveModStatus::ALL` + `is_batch_protocol_status` in `nve-codegen`).
 pub const RESERVED_BATCH_PROTOCOL_STATUSES: &[(i32, &str)] = &[
     (-8, "InternalError"),
     (-9, "SchemaMismatch"),
@@ -66,13 +67,15 @@ pub const RESERVED_BATCH_PROTOCOL_STATUSES: &[(i32, &str)] = &[
 /// Returns the `NveModStatus` variant name if `code` is a reserved batch protocol status.
 #[inline]
 pub const fn reserved_batch_protocol_status_name(code: i32) -> Option<&'static str> {
-    match code {
-        -8 => Some("InternalError"),
-        -9 => Some("SchemaMismatch"),
-        -10 => Some("NullHandle"),
-        -11 => Some("Codec"),
-        _ => None,
+    let mut i = 0;
+    while i < RESERVED_BATCH_PROTOCOL_STATUSES.len() {
+        let (reserved_code, name) = RESERVED_BATCH_PROTOCOL_STATUSES[i];
+        if reserved_code == code {
+            return Some(name);
+        }
+        i += 1;
     }
+    None
 }
 
 /// Computes a deterministic hybrid `interface_id >= 0x1000_0000` for a module or view.

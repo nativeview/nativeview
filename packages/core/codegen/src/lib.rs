@@ -4,16 +4,16 @@
 //! - [`abi`]: Askama-rendered host ABI data (Core + Scene ABI, word-table field specs, golden
 //!   XXH64 vectors) for the static `packages/core/host-*` runtimes.
 //! - [`schema`]: Intermediate representations and validation (`export`, `hybrid`).
-//! - [`frontend`]: Input specification parsers (`rn_spec`, and `hybrid_spec` on `syn` 2).
+//! - [`frontend`]: Input specification parsers (`rn_spec`, and `hybrid_spec` via `nve-hybrid-spec`).
 //! - [`targets`]: Output-language code emitters (`c_cpp`, `rust`, `swift`, `kotlin_java`, `dart`,
 //!   `typescript`) plus unified multi-target dispatchers.
 //!
 //! - [`direct_specs`]: discovery of the `packages/modules/*/src/spec.rs` Direct-FFI specs and
 //!   their module-leaf layout.
 //!
-//! Dependencies: `nve-abi` / `nve-hash` (ABI descriptors, XXH64), `serde` derives on the IR,
-//! `askama` (templates), `syn` / `proc-macro2` (the hybrid spec frontend) and `toml` (module
-//! `[package.metadata.nve]` for spec discovery). Reading specs
+//! Dependencies: `nve-abi` / `nve-hash` (ABI descriptors, XXH64), `nve-hybrid-spec` (the hybrid
+//! spec IR, `syn` 2 frontend, and Rust emitter), `serde` derives on the IR, `askama` (templates),
+//! and `toml` (module `[package.metadata.nve]` for spec discovery). Reading specs
 //! from JSON files is the CLI's job (`nve-cli`), so this crate never links `serde_json`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -28,9 +28,28 @@ pub mod schema;
 pub mod targets;
 pub(crate) use nve_hybrid_spec::writer;
 
-// Compile-time lock keeping `nve-hybrid-spec`'s self-contained ABI version identical to `nve-abi`.
+// Compile-time locks keeping `nve-hybrid-spec`'s self-contained ABI constants identical to `nve-abi`.
 const _: () = {
     assert!(nve_hybrid_spec::NVE_HYBRID_ABI_VERSION == nve_abi::hybrid::NVE_HYBRID_ABI_VERSION);
+
+    let all = nve_abi::NveModStatus::ALL;
+    let reserved = nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES;
+    let mut reserved_idx = 0;
+    let mut i = 0;
+    while i < all.len() {
+        let status = all[i];
+        let code = status.as_i32();
+        if nve_abi::is_batch_protocol_status(status) {
+            assert!(reserved_idx < reserved.len());
+            assert!(reserved[reserved_idx].0 == code);
+            assert!(nve_hybrid_spec::reserved_batch_protocol_status_name(code).is_some());
+            reserved_idx += 1;
+        } else {
+            assert!(nve_hybrid_spec::reserved_batch_protocol_status_name(code).is_none());
+        }
+        i += 1;
+    }
+    assert!(reserved_idx == reserved.len());
 };
 
 use std::path::Path;

@@ -54,6 +54,12 @@ pub(super) const GENERATED_ALLOW_ATTR: &str = "#[allow(clippy::too_many_argument
 /// the exact same emitter.
 pub fn generate_hybrid_rust_body(spec: &HybridFileSpec) -> Result<String, SpecError> {
     spec.validate()?;
+    generate_hybrid_rust_body_validated(spec)
+}
+
+/// Emits the Rust hybrid module body of an already-validated `spec` (such as one just returned by
+/// [`crate::parse_hybrid_mod`]), skipping a redundant [`HybridFileSpec::validate`] pass.
+pub fn generate_hybrid_rust_body_validated(spec: &HybridFileSpec) -> Result<String, SpecError> {
     let codec = CodecSupport::new(spec);
     codec.check_members(spec)?;
 

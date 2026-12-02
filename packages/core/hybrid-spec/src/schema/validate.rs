@@ -14,6 +14,12 @@ use types::validate_type;
 
 use super::*;
 
+/// Validates a hybrid spec `namespace` identifier in isolation so frontends can anchor
+/// namespace errors directly to the `namespace = "..."` span.
+pub(crate) fn validate_namespace(ns: &str) -> Result<(), SpecError> {
+    validate_ident("namespace", ns)
+}
+
 impl HybridFileSpec {
     pub fn validate(&self) -> Result<(), SpecError> {
         if self.consts.is_empty()

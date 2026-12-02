@@ -252,3 +252,221 @@ fn file_parser_rejects_invalid_nve_hybrid_spec_layouts() {
     .expect_err("cfg on outer use must fail");
     assert!(err.message().contains("#[cfg]"), "{err}");
 }
+
+#[test]
+fn rejects_expression_level_cfg_and_attrs_with_exact_spans() {
+    let cases: &[(&str, &str, usize, &str)] = &[
+        (
+            "namespace = #[cfg(unix)] \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum E { A = 0 }\n}",
+            1,
+            "#[cfg]",
+        ),
+        (
+            "namespace = \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_const]\n    pub const X: u32 = #[cfg(unix)] 1;\n}",
+            3,
+            "#[cfg]",
+        ),
+        (
+            "namespace = \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_enum]\n    #[repr(i32)]\n    pub enum E {\n        A = -#[cfg(unix)] 1,\n    }\n}",
+            5,
+            "#[cfg]",
+        ),
+        (
+            "namespace = \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_enum]\n    #[repr(i32)]\n    pub enum E {\n        A = #[cfg(unix)] -1,\n    }\n}",
+            5,
+            "#[cfg]",
+        ),
+        (
+            "namespace = \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_struct]\n    pub struct S {\n        pub bytes: [u8; #[cfg(unix)] 4],\n    }\n}",
+            4,
+            "#[cfg]",
+        ),
+        (
+            "namespace = \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_view]\n    pub trait V {\n        #[prop(default = #[cfg(unix)] 3)]\n        fn count(&self) -> u32;\n    }\n}",
+            4,
+            "#[cfg]",
+        ),
+        (
+            "namespace = \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_view]\n    pub trait V {\n        #[prop(default = #[cfg_attr(unix, allow(unused))] None)]\n        fn label(&self) -> Option<String>;\n    }\n}",
+            4,
+            "#[cfg_attr]",
+        ),
+        (
+            "namespace = \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_struct(default = #[cfg(unix)] false)]\n    pub struct S { pub x: u32 }\n}",
+            2,
+            "#[cfg]",
+        ),
+        (
+            "namespace = \"demo\"",
+            "pub mod ffi {\n    #[nve_hybrid_const]\n    pub const X: u32 = #[allow(unused)] 1;\n}",
+            3,
+            "attributes on expressions are not supported",
+        ),
+    ];
+
+    for (attr, src, expected_line, expected_needle) in cases {
+        let err = parse_mod_case(attr, src)
+            .expect_err(&format!("must reject expr attr in attr=`{attr}` src=\n{src}"));
+        assert!(
+            err.message().contains(expected_needle),
+            "expected `{expected_needle}`, got `{err}`"
+        );
+        let span = err.span().expect("must preserve span");
+        assert_eq!(
+            span.start().line,
+            *expected_line,
+            "wrong error line for attr=`{attr}` src=\n{src}\nerr={err}"
+        );
+    }
+}
+
+#[test]
+fn rejects_unannotated_items_inside_spec_mod() {
+    let cases: &[(&str, usize)] = &[
+        ("pub mod ffi {\n    pub struct Stray { pub x: u8 }\n}", 2),
+        ("pub mod ffi {\n    pub enum Stray { A = 0 }\n}", 2),
+        ("pub mod ffi {\n    pub union Stray { pub x: u8 }\n}", 2),
+        ("pub mod ffi {\n    pub const STRAY: u32 = 1;\n}", 2),
+        ("pub mod ffi {\n    pub type Stray = u32;\n}", 2),
+        ("pub mod ffi {\n    pub fn stray() {}\n}", 2),
+    ];
+
+    for (src, expected_line) in cases {
+        let err = parse_mod_case("namespace = \"demo\"", src)
+            .expect_err(&format!("must reject unannotated item in:\n{src}"));
+        assert!(
+            err.message()
+                .contains("unannotated item inside `#[nve_hybrid_spec]` would be discarded"),
+            "unexpected error for:\n{src}\nerr={err}"
+        );
+        let span = err.span().expect("must preserve span");
+        assert_eq!(span.start().line, *expected_line, "wrong line: {err}");
+    }
+}
+
+#[test]
+fn anchors_non_namespace_validation_errors_to_mod_ident_not_namespace_attr() {
+    // `namespace = "demo"` is valid on line 1 of `attr`; `pub mod ffi` is on line 3 of `mod_src`.
+    let mod_with_semantic_err =
+        "\n\npub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum Bad {\n        A = 1,\n        B = 1,\n    }\n}";
+    let err = parse_mod_case("namespace = \"demo\"", mod_with_semantic_err)
+        .expect_err("duplicate discriminant must fail validation");
+    assert!(err.message().contains("duplicate discriminant"), "{err}");
+    let span = err.span().expect("validation error must carry a span");
+    assert_eq!(
+        span.start().line,
+        3,
+        "non-namespace validation error should anchor to `mod ffi` (line 3), not `ns_span` (line 1)"
+    );
+
+    // Invalid namespace itself must still anchor to `ns_span` (line 1, col 13 of `attr`).
+    let err = parse_mod_case("namespace = \"123bad\"", "\n\npub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum Ok { A = 0 }\n}")
+        .expect_err("invalid namespace must fail");
+    assert!(err.message().contains("invalid namespace"), "{err}");
+    let ns_span = err.span().expect("namespace error must carry span");
+    assert_eq!(ns_span.start().line, 1);
+    assert_eq!(ns_span.start().column + 1, 13);
+}
+
+#[test]
+fn handles_safe_and_unsupported_module_attrs_and_ergonomic_spec_errors() {
+    // Safe standard module attributes are accepted by both `parse_hybrid_mod` and file parser.
+    let decorated_mod = r#"
+#[doc = "module doc"]
+#[doc(hidden)]
+#[allow(dead_code)]
+#[warn(missing_docs)]
+#[deny(unused)]
+#[forbid(unsafe_code)]
+#[expect(dead_code)]
+#[deprecated(note = "use v2")]
+pub mod ffi {
+    //! inner doc
+    #![allow(unused_imports)]
+    #[nve_hybrid_enum]
+    pub enum E { A = 0 }
+}
+"#;
+    let spec = parse_mod_case("namespace = \"demo\"", decorated_mod)
+        .expect("safe module attrs must be accepted");
+    assert_eq!(spec.namespace.as_deref(), Some("demo"));
+
+    let decorated_file = format!("#[nve_hybrid_spec(namespace = \"demo\")]\n{decorated_mod}");
+    assert_eq!(
+        parse_hybrid_rust_spec(&decorated_file).expect("file parser accepts safe module attrs"),
+        spec
+    );
+
+    // Unknown / unsupported module attributes are rejected with exact spans.
+    for (src, expected_line, needle) in [
+        (
+            "#[derive(Debug)]\npub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum E { A = 0 }\n}",
+            1,
+            "unsupported attribute `#[derive]`",
+        ),
+        (
+            "#[custom_attr]\npub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum E { A = 0 }\n}",
+            1,
+            "unsupported attribute `#[custom_attr]`",
+        ),
+        (
+            "#[doc = 42]\npub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum E { A = 0 }\n}",
+            1,
+            "expected a string literal in `#[doc = ...]`",
+        ),
+    ] {
+        let err = parse_mod_case("namespace = \"demo\"", src)
+            .expect_err(&format!("must reject unsupported module attr in:\n{src}"));
+        assert!(err.message().contains(needle), "got: {err}");
+        assert_eq!(err.span().expect("span").start().line, expected_line);
+    }
+
+    // Bare string literal `#[nve_hybrid_spec("demo")]` hints `namespace = "demo"`.
+    let valid_mod = "pub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum E { A = 0 }\n}";
+    let err = parse_mod_case("\"demo\"", valid_mod)
+        .expect_err("bare string literal spec arg must fail");
+    assert!(
+        err.message().contains("expected `namespace = \"demo\"`"),
+        "got: {err}"
+    );
+    assert!(err.span().is_some());
+
+    let err_file = parse_hybrid_rust_spec(
+        "#[nve_hybrid_spec(\"demo\")]\npub mod ffi { #[nve_hybrid_enum] pub enum E { A = 0 } }",
+    )
+    .expect_err("bare string literal in file must fail");
+    assert!(
+        err_file.message().contains("expected `namespace = \"demo\"`"),
+        "got: {err_file}"
+    );
+
+    // Duplicate `#[nve_hybrid_spec]` on the same `mod` gives a clear duplicate message in both paths.
+    let dup_mod = "#[nve_hybrid_spec(namespace = \"b\")]\npub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum E { A = 0 }\n}";
+    let err_dup_mod = parse_mod_case("namespace = \"a\"", dup_mod)
+        .expect_err("duplicate #[nve_hybrid_spec] in proc-macro path must fail");
+    assert!(
+        err_dup_mod
+            .message()
+            .contains("duplicate `#[nve_hybrid_spec]`"),
+        "got: {err_dup_mod}"
+    );
+    assert_eq!(err_dup_mod.span().expect("span").start().line, 1);
+
+    let dup_file = "#[nve_hybrid_spec(namespace = \"a\")]\n#[nve_hybrid_spec(namespace = \"b\")]\npub mod ffi {\n    #[nve_hybrid_enum]\n    pub enum E { A = 0 }\n}";
+    let err_dup_file = parse_hybrid_rust_spec(dup_file)
+        .expect_err("duplicate #[nve_hybrid_spec] in file path must fail");
+    assert!(
+        err_dup_file
+            .message()
+            .contains("duplicate `#[nve_hybrid_spec]`"),
+        "got: {err_dup_file}"
+    );
+}

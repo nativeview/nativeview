@@ -12,9 +12,10 @@
 //!   parsed in loops.
 //! - `,` in a group with no open generic `<` (`->` / `=>` do not close one) and no `|` since the
 //!   last restart (closure parameter lists also contain commas): list elements are parsed in loops.
-//! - At file level, after an item's `{...}` body or an attribute `#[...]`, when the item has no
-//!   `=`, `|`, or open `<` so far. Without `=` there is no expression at file level, so nothing
-//!   recursive spans that group.
+//! - At file level or inside an inline `mod <ident> { ... }` item list, after an item's `{...}`
+//!   body or an attribute `#[...]`, when the item has no `=`, `|`, or open `<` so far. Without `=`
+//!   there is no expression at item level, so nothing recursive spans that group (`syn` parses
+//!   both `syn::File::items` and `syn::ItemMod::content` in flat loops).
 //!
 //! The thread's stack is [`STACK_PER_TOKEN`] bytes per token of [`MAX_PATH_TOKENS`]: twice the worst
 //! cost measured over every recursive expression, type, pattern, statement, item, and attribute
@@ -119,6 +120,15 @@ fn lex(body: &str) -> Result<TokenStream, SpecError> {
     })
 }
 
+/// Tracks `mod <ident>` in an item-list frame so the immediately following `{ ... }` is recognized
+/// as an inline module body (parsed by `syn::ItemMod` in the same flat item loop as `syn::File`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ModState {
+    None,
+    SawMod,
+    SawModIdent,
+}
+
 /// Walk state of one bracket group.
 struct Frame {
     tokens: proc_macro2::token_stream::IntoIter,
@@ -126,8 +136,8 @@ struct Frame {
     base: usize,
     /// Path count at the latest token of this group.
     consumed: usize,
-    /// The file itself (item boundaries restart the count, see the module docs).
-    root: bool,
+    /// File root or inline `mod <ident> { ... }` body (item boundaries restart the count).
+    item_list: bool,
     /// Generic `<` not yet closed by a `>` since the last restart.
     angles: usize,
     /// A `|` or `=` since the last restart.
@@ -136,22 +146,25 @@ struct Frame {
     /// The previous token was a joint `-` / `=` (so a `>` is `->` / `=>`) or a `#` / `#!`.
     arrow_lead: bool,
     attribute_lead: bool,
-    /// Restart the parent's count when this group ends (a file-level item body or attribute).
+    /// Whether the current item header has just matched `mod` or `mod <ident>`.
+    mod_state: ModState,
+    /// Restart the parent's count when this group ends (an item-list body or attribute).
     restarts_parent: bool,
 }
 
 impl Frame {
-    fn new(tokens: TokenStream, base: usize, root: bool, restarts_parent: bool) -> Self {
+    fn new(tokens: TokenStream, base: usize, item_list: bool, restarts_parent: bool) -> Self {
         Self {
             tokens: tokens.into_iter(),
             base,
             consumed: base,
-            root,
+            item_list,
             angles: 0,
             pipe: false,
             assign: false,
             arrow_lead: false,
             attribute_lead: false,
+            mod_state: ModState::None,
             restarts_parent,
         }
     }
@@ -161,6 +174,7 @@ impl Frame {
         self.angles = 0;
         self.pipe = false;
         self.assign = false;
+        self.mod_state = ModState::None;
     }
 }
 
@@ -190,25 +204,29 @@ pub(super) fn path_bound(tokens: TokenStream) -> Result<usize, SpecError> {
             ));
         }
         max = max.max(path);
-        let (arrow_lead, attribute_lead) = (frame.arrow_lead, frame.attribute_lead);
+        let (arrow_lead, attribute_lead, mod_state) =
+            (frame.arrow_lead, frame.attribute_lead, frame.mod_state);
         frame.arrow_lead = false;
         frame.attribute_lead = false;
+        frame.mod_state = ModState::None;
         match tree {
             TokenTree::Group(g) => {
-                let item_boundary = frame.root
-                    && frame.angles == 0
-                    && !frame.pipe
-                    && !frame.assign
+                let in_clean_item_header =
+                    frame.item_list && frame.angles == 0 && !frame.pipe && !frame.assign;
+                let item_boundary = in_clean_item_header
                     && match g.delimiter() {
                         Delimiter::Brace => true,
                         Delimiter::Bracket => attribute_lead,
                         Delimiter::Parenthesis | Delimiter::None => false,
                     };
+                let child_item_list = in_clean_item_header
+                    && matches!(g.delimiter(), Delimiter::Brace)
+                    && mod_state == ModState::SawModIdent;
                 // Release `g` before pushing so the outer `TokenTree` is not retained while
                 // walking `inner`.
                 let inner = g.stream();
                 drop(g);
-                stack.push(Frame::new(inner, path, false, item_boundary));
+                stack.push(Frame::new(inner, path, child_item_list, item_boundary));
             }
             TokenTree::Punct(p) => match p.as_char() {
                 ';' => frame.restart(),
@@ -223,7 +241,18 @@ pub(super) fn path_bound(tokens: TokenStream) -> Result<usize, SpecError> {
                     frame.arrow_lead = p.spacing() == Spacing::Joint && matches!(c, '-' | '=');
                 }
             },
-            TokenTree::Ident(_) | TokenTree::Literal(_) => {}
+            TokenTree::Ident(id) => {
+                if frame.item_list && frame.angles == 0 && !frame.pipe && !frame.assign {
+                    frame.mod_state = if id == "mod" {
+                        ModState::SawMod
+                    } else if mod_state == ModState::SawMod {
+                        ModState::SawModIdent
+                    } else {
+                        ModState::None
+                    };
+                }
+            }
+            TokenTree::Literal(_) => {}
         }
     }
     Ok(max)
@@ -289,6 +318,20 @@ mod tests {
         // item bodies still restart the file-level count.
         assert!(bound(&"struct S<T = u8> {} ".repeat(500))? < 16);
         assert!(bound(&"trait T where Self: Iterator<Item = u8> {} ".repeat(500))? < 24);
+        // Inline `mod <ident> { ... }` bodies also restart per item, while expressions inside
+        // them and deeply nested `mod` chains remain strictly bounded.
+        let many_in_mod = format!(
+            "#[nve_hybrid_spec] pub mod ffi {{ {} }}",
+            "/// Doc.\n#[nve_hybrid_struct]\npub struct S { pub x: u32 }\n".repeat(400)
+        );
+        assert!(bound(&many_in_mod)? < 24);
+        assert_eq!(bound("pub mod ffi { const X: u8 = A {} + A {} + A {}; }")?, 18);
+        let deep_mods = format!(
+            "{}{}",
+            "mod a { ".repeat(MAX_PATH_TOKENS / 2),
+            "}".repeat(MAX_PATH_TOKENS / 2)
+        );
+        assert!(bound(&deep_mods).is_err());
         Ok(())
     }
 }

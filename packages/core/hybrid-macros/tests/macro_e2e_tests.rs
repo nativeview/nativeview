@@ -91,6 +91,23 @@ pub mod ffi {
 
 pub use ffi::*;
 
+/// Regression: standard safe module attributes (`#[allow]`, `#[doc(hidden)]`, `#[deprecated]`,
+/// inner `#![allow]`) are preserved on the emitted module without being dropped or rejected.
+#[nve_hybrid_spec(namespace = "mod_attr_preserve")]
+#[allow(dead_code)]
+#[doc(hidden)]
+#[deprecated(note = "testing module attribute forwarding")]
+mod attr_forwarded_ffi {
+    #![allow(unused)]
+
+    #[nve_hybrid_enum]
+    #[repr(u8)]
+    pub enum Flag {
+        Off = 0,
+        On = 1,
+    }
+}
+
 // ===========================================================================
 // Host module runtime implementation
 // ===========================================================================

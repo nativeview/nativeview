@@ -48,9 +48,6 @@ pub struct Packet {
 #[repr(C, align(8))]
 pub union Num { pub i: i64, pub f: f64 }
 
-/// Unannotated declarations are ignored.
-pub struct Ignored { pub x: u8 }
-
 #[nve_hybrid_c_fn]
 pub extern "C" fn nve_cam_open(handle: CameraHandle, mode: Mode, out: *mut Packet) -> i32;
 
@@ -119,7 +116,7 @@ fn parses_every_declaration_form() {
     assert_eq!(values, [("Off", 0), ("On", 7), ("Auto", 8)]);
     assert_eq!(mode.variants[0].doc.as_deref(), Some("Off doc."));
 
-    assert_eq!(spec.structs.len(), 2, "the unannotated struct is ignored");
+    assert_eq!(spec.structs.len(), 2);
     let packet = &spec.structs[0];
     assert_eq!(
         (packet.expected_size, packet.expected_size_64, packet.align),

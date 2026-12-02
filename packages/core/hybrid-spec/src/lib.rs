@@ -17,11 +17,12 @@ pub mod writer;
 
 pub use error::SpecError;
 pub use frontend::{
-    parse_hybrid_mod, parse_hybrid_rust_spec, parse_hybrid_rust_spec_file,
+    SAFE_MODULE_ATTRS, parse_hybrid_mod, parse_hybrid_rust_spec, parse_hybrid_rust_spec_file,
     source_has_hybrid_spec_attr,
 };
 pub use rust_emit::{
-    GeneratedRust, generate_hybrid_rust, generate_hybrid_rust_body, wrap_rust_module,
+    GeneratedRust, generate_hybrid_rust, generate_hybrid_rust_body,
+    generate_hybrid_rust_body_validated, wrap_rust_module,
 };
 pub use schema::{
     DefaultLiteral, HybridAliasSpec, HybridBinding, HybridConstSpec, HybridDefaultValue,
