@@ -305,8 +305,10 @@ jobs:
             -Ipackages/modules/canvas/cxx/include \
             -Ipackages/modules/blur/cxx/include \
             -Ipackages/modules/blur/apple \
+            -Ipackages/modules/blur/apple/Sources/NveBlurAppleCore/include \
             -Ipackages/modules/video/cxx/include \
             -Ipackages/modules/video/apple \
+            -Ipackages/modules/video/apple/Sources/NveVideoAppleCore/include \
             -Ipackages/modules/webview/cxx/include \
             -Ipackages/modules/webview/apple \
             -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \

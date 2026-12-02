@@ -1,0 +1,99 @@
+//! Slim SSR-bootstrap & presentation-only `#[derive(NveTable)]` schema for [`VideoPlayer`]
+//! (`"nve.video_player"`, 0 commands, 0 table events).
+//!
+//! All session lifecycle, playback controls, scrubbing, audio routing, and push events live on
+//! the Direct-FFI control plane (`spec/video.nve.rs`, `0x001C`). This table carries only the
+//! presentation binding (`session_id`, `fit`, `controls`, `poster_uri`) plus `initial_src` for
+//! SSR / `session_id == 0` bootstrap before hydration binds a live session handle.
+
+use nve_store::{NveTable, Str, WordEnum};
+
+/// How video frames are scaled inside the presentation surface bounds.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+pub enum VideoResizeMode {
+    #[default]
+    Contain = 0,
+    Cover = 1,
+    Fill = 2,
+}
+
+impl VideoResizeMode {
+    #[inline]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Contain => "contain",
+            Self::Cover => "cover",
+            Self::Fill => "fill",
+        }
+    }
+}
+
+/// Slim presentation & SSR-bootstrap video player table (`"nve.video_player"`, 0 commands, 0 table events).
+#[derive(NveTable)]
+#[nve_table(name = "nve.video_player", storage = "sparse", flags = "publish")]
+pub struct VideoPlayer {
+    #[effect(realize, paint)]
+    #[default(0u32)]
+    pub session_id: u32,
+    #[effect(paint)]
+    #[default(VideoResizeMode::Contain)]
+    pub fit: VideoResizeMode,
+    #[effect(paint)]
+    #[default(true)]
+    pub controls: bool,
+    #[effect(paint)]
+    pub poster_uri: Str,
+    #[effect(realize, paint)]
+    pub initial_src: Str,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use nve_store::{ChangeSet, NodeId, NodeStore};
+
+    #[test]
+    fn video_player_table_is_slim_zero_event_and_roundtrips() {
+        assert_eq!(VideoPlayer::DESC.events_word, nve_abi::table::NO_VAL_WORD);
+        assert_eq!(VideoPlayer::DESC.str_words.count_ones(), 2);
+
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<VideoPlayer>(n)
+            .session_id(17)
+            .fit(VideoResizeMode::Cover)
+            .controls(false)
+            .poster_uri("https://cdn.nve.dev/poster.jpg")
+            .initial_src("https://cdn.nve.dev/demo.mp4");
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let row = store.try_row::<VideoPlayer>(n).unwrap();
+        assert_eq!(row.session_id(), 17);
+        assert_eq!(row.fit(), VideoResizeMode::Cover);
+        assert!(!row.controls());
+        assert_eq!(row.poster_uri(), "https://cdn.nve.dev/poster.jpg");
+        assert_eq!(row.initial_src(), "https://cdn.nve.dev/demo.mp4");
+    }
+
+    #[test]
+    fn video_player_defaults_are_well_defined() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<VideoPlayer>(n);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let row = store.try_row::<VideoPlayer>(n).unwrap();
+        assert_eq!(row.session_id(), 0);
+        assert_eq!(row.fit(), VideoResizeMode::Contain);
+        assert!(row.controls());
+        assert_eq!(row.poster_uri(), "");
+        assert_eq!(row.initial_src(), "");
+    }
+}

@@ -1,0 +1,557 @@
+//! Deterministic in-memory [`VideoBackend`](crate::VideoBackend) for tests, SSR, and headless harnesses.
+
+use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+
+use nve_abi::{NveDirectEventSink, SurfaceToken};
+use nve_host_services::ServiceError;
+
+use crate::generated::{
+    emit_video_ended, emit_video_error, emit_video_progress, emit_video_ready,
+    emit_video_state_changed, VideoCapabilities, VideoPlaybackSnapshot, VideoPlaybackState,
+    VideoPlayerConfig,
+};
+use crate::policy::{
+    validate_media_uri, validate_playback_rate, validate_volume, MediaUriSchemePolicy,
+};
+use crate::{VideoBackend, VideoEvent};
+
+/// Snapshot of a single session managed by [`MemoryVideo`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct MemoryVideoSession {
+    pub session_id: u32,
+    pub owner_surface: SurfaceToken,
+    pub source_uri: String,
+    pub autoplay: bool,
+    pub progress_interval_ms: u32,
+    pub snapshot: VideoPlaybackSnapshot,
+}
+
+struct MemoryVideoInner {
+    sessions: BTreeMap<u32, MemoryVideoSession>,
+    sink: Option<NveDirectEventSink>,
+    recorded_events: Vec<(SurfaceToken, VideoEvent)>,
+}
+
+/// Deterministic in-memory video playback backend with per-surface ownership, teardown reaping,
+/// Direct-FFI push-event emission to `owner_surface`, and zero-allocation POD hot paths.
+pub struct MemoryVideo {
+    next_session_id: AtomicU32,
+    scheme_policy: MediaUriSchemePolicy,
+    capabilities: VideoCapabilities,
+    inner: Mutex<MemoryVideoInner>,
+}
+
+impl Default for MemoryVideo {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MemoryVideo {
+    /// Creates a [`MemoryVideo`] enforcing native URI policy (`https://`, `http://`, `file://`).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::with_policy(MediaUriSchemePolicy::Native)
+    }
+
+    /// Creates a [`MemoryVideo`] with an explicit [`MediaUriSchemePolicy`].
+    #[must_use]
+    pub fn with_policy(scheme_policy: MediaUriSchemePolicy) -> Self {
+        Self {
+            next_session_id: AtomicU32::new(1),
+            scheme_policy,
+            capabilities: VideoCapabilities {
+                supported: true,
+                supports_hardware_decode: true,
+                supports_external_texture: true,
+                supports_rate_control: true,
+                supports_pip: false,
+                reserved0: 0,
+                reserved1: 0,
+                reserved2: 0,
+            },
+            inner: Mutex::new(MemoryVideoInner {
+                sessions: BTreeMap::new(),
+                sink: None,
+                recorded_events: Vec::new(),
+            }),
+        }
+    }
+
+    /// Overrides the reported [`VideoCapabilities`] flags.
+    pub fn set_capabilities(&mut self, capabilities: VideoCapabilities) {
+        self.capabilities = capabilities;
+    }
+
+    /// Attaches or clears the Direct-FFI push event sink.
+    pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
+        self.inner.lock().unwrap_or_else(|e| e.into_inner()).sink = sink;
+    }
+
+    /// Drains all recorded `(owner_surface, VideoEvent)` tuples for in-process test assertions.
+    pub fn take_events(&self) -> Vec<(SurfaceToken, VideoEvent)> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut guard.recorded_events)
+    }
+
+    /// Returns a cloned snapshot of `session_id`'s full metadata, if present.
+    pub fn session_info(&self, session_id: u32) -> Option<MemoryVideoSession> {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .get(&session_id)
+            .cloned()
+    }
+
+    /// Returns the number of live sessions currently open.
+    pub fn session_count(&self) -> usize {
+        self.inner
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .sessions
+            .len()
+    }
+
+    /// Simulates media metadata becoming ready for `session_id` and emits `ready` + `state_changed`.
+    pub fn simulate_ready(
+        &self,
+        session_id: u32,
+        duration_ms: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<(), ServiceError> {
+        let (owner, sink, next_state) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = guard.sessions.get_mut(&session_id) else {
+                return Err(ServiceError::NotFound);
+            };
+            s.snapshot.duration_ms = duration_ms;
+            s.snapshot.video_width = width;
+            s.snapshot.video_height = height;
+            let next_state = if s.autoplay {
+                VideoPlaybackState::Playing
+            } else {
+                VideoPlaybackState::Ready
+            };
+            s.snapshot.state = next_state;
+            let owner = s.owner_surface;
+            guard.recorded_events.push((
+                owner,
+                VideoEvent::Ready {
+                    session_id,
+                    duration_ms,
+                    width,
+                    height,
+                },
+            ));
+            guard.recorded_events.push((
+                owner,
+                VideoEvent::StateChanged {
+                    session_id,
+                    state: next_state,
+                },
+            ));
+            (owner, guard.sink, next_state)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_video_ready(sink, owner, session_id, duration_ms, width, height);
+            let _ = emit_video_state_changed(sink, owner, session_id, next_state);
+        }
+        Ok(())
+    }
+
+    /// Simulates a periodic progress tick (no-op if `progress_interval_ms == 0`).
+    pub fn simulate_progress(
+        &self,
+        session_id: u32,
+        position_ms: u64,
+        buffered_ms: u64,
+    ) -> Result<bool, ServiceError> {
+        let (owner, sink, duration_ms) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = guard.sessions.get_mut(&session_id) else {
+                return Err(ServiceError::NotFound);
+            };
+            s.snapshot.position_ms = position_ms;
+            s.snapshot.buffered_ms = buffered_ms;
+            if s.progress_interval_ms == 0 {
+                return Ok(false);
+            }
+            let owner = s.owner_surface;
+            let dur = s.snapshot.duration_ms;
+            guard.recorded_events.push((
+                owner,
+                VideoEvent::Progress {
+                    session_id,
+                    position_ms,
+                    duration_ms: dur,
+                    buffered_ms,
+                },
+            ));
+            (owner, guard.sink, dur)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_video_progress(sink, owner, session_id, position_ms, duration_ms, buffered_ms);
+        }
+        Ok(true)
+    }
+
+    /// Simulates end-of-item playback, looping to 0 if `looping == true`, else transitioning to `Ended`.
+    pub fn simulate_ended(&self, session_id: u32) -> Result<(), ServiceError> {
+        let (owner, sink, state_transition) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = guard.sessions.get_mut(&session_id) else {
+                return Err(ServiceError::NotFound);
+            };
+            let owner = s.owner_surface;
+            let state_transition = if s.snapshot.looping {
+                s.snapshot.position_ms = 0;
+                s.snapshot.state = VideoPlaybackState::Playing;
+                None
+            } else {
+                s.snapshot.state = VideoPlaybackState::Ended;
+                Some(VideoPlaybackState::Ended)
+            };
+            guard
+                .recorded_events
+                .push((owner, VideoEvent::Ended { session_id }));
+            if let Some(st) = state_transition {
+                guard.recorded_events.push((
+                    owner,
+                    VideoEvent::StateChanged {
+                        session_id,
+                        state: st,
+                    },
+                ));
+            }
+            (owner, guard.sink, state_transition)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_video_ended(sink, owner, session_id);
+            if let Some(st) = state_transition {
+                let _ = emit_video_state_changed(sink, owner, session_id, st);
+            }
+        }
+        Ok(())
+    }
+
+    /// Simulates a playback error, transitioning to `Failed` and emitting `error` + `state_changed`.
+    pub fn simulate_error(
+        &self,
+        session_id: u32,
+        code: i32,
+        message: impl Into<String>,
+    ) -> Result<(), ServiceError> {
+        let msg = message.into();
+        let (owner, sink) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = guard.sessions.get_mut(&session_id) else {
+                return Err(ServiceError::NotFound);
+            };
+            s.snapshot.state = VideoPlaybackState::Failed;
+            let owner = s.owner_surface;
+            guard.recorded_events.push((
+                owner,
+                VideoEvent::Error {
+                    session_id,
+                    code,
+                    message: msg.clone(),
+                },
+            ));
+            guard.recorded_events.push((
+                owner,
+                VideoEvent::StateChanged {
+                    session_id,
+                    state: VideoPlaybackState::Failed,
+                },
+            ));
+            (owner, guard.sink)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_video_error(sink, owner, session_id, code, &msg);
+            let _ = emit_video_state_changed(sink, owner, session_id, VideoPlaybackState::Failed);
+        }
+        Ok(())
+    }
+
+    fn alloc_session_id(&self) -> u32 {
+        loop {
+            let id = self.next_session_id.fetch_add(1, Ordering::Relaxed);
+            if id != 0 {
+                return id;
+            }
+        }
+    }
+}
+
+impl VideoBackend for MemoryVideo {
+    #[inline]
+    fn capabilities(&self) -> Result<VideoCapabilities, ServiceError> {
+        Ok(self.capabilities)
+    }
+
+    fn create_session_for_surface(
+        &self,
+        surface: SurfaceToken,
+        config: VideoPlayerConfig,
+    ) -> Result<u32, ServiceError> {
+        let source_uri = if config.source_uri.is_empty() {
+            String::new()
+        } else {
+            validate_media_uri(&config.source_uri, self.scheme_policy)?.to_owned()
+        };
+        let volume = validate_volume(if config.volume == 0.0 && !config.muted {
+            // Preserve explicit 0.0 volume cleanly.
+            0.0
+        } else {
+            config.volume
+        })?;
+        let playback_rate = validate_playback_rate(if config.playback_rate == 0.0 {
+            1.0
+        } else {
+            config.playback_rate
+        })?;
+        let state = if source_uri.is_empty() {
+            VideoPlaybackState::Idle
+        } else if config.autoplay {
+            VideoPlaybackState::Playing
+        } else {
+            VideoPlaybackState::Loading
+        };
+        let owner_surface = surface.canonicalize();
+        let session_id = self.alloc_session_id();
+        let session = MemoryVideoSession {
+            session_id,
+            owner_surface,
+            source_uri,
+            autoplay: config.autoplay,
+            progress_interval_ms: config.progress_interval_ms,
+            snapshot: VideoPlaybackSnapshot {
+                position_ms: 0,
+                duration_ms: 0,
+                buffered_ms: 0,
+                volume,
+                playback_rate,
+                video_width: 0,
+                video_height: 0,
+                state,
+                muted: config.muted,
+                looping: config.looping,
+                allow_background_audio: config.allow_background_audio,
+                reserved: 0,
+            },
+        };
+        let sink = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.sessions.insert(session_id, session);
+            if state != VideoPlaybackState::Idle {
+                guard.recorded_events.push((
+                    owner_surface,
+                    VideoEvent::StateChanged { session_id, state },
+                ));
+            }
+            guard.sink
+        };
+        if state != VideoPlaybackState::Idle
+            && let Some(sink) = sink
+        {
+            let _ = emit_video_state_changed(sink, owner_surface, session_id, state);
+        }
+        Ok(session_id)
+    }
+
+    fn close_session(&self, session_id: u32) -> Result<(), ServiceError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.sessions.remove(&session_id).is_none() {
+            return Err(ServiceError::NotFound);
+        }
+        Ok(())
+    }
+
+    fn set_source(&self, session_id: u32, uri: &str) -> Result<(), ServiceError> {
+        let valid = validate_media_uri(uri, self.scheme_policy)?.to_owned();
+        let (owner, sink, next_state) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = guard.sessions.get_mut(&session_id) else {
+                return Err(ServiceError::NotFound);
+            };
+            s.source_uri = valid;
+            s.snapshot.position_ms = 0;
+            s.snapshot.duration_ms = 0;
+            s.snapshot.buffered_ms = 0;
+            s.snapshot.video_width = 0;
+            s.snapshot.video_height = 0;
+            let next_state = if s.autoplay {
+                VideoPlaybackState::Playing
+            } else {
+                VideoPlaybackState::Loading
+            };
+            s.snapshot.state = next_state;
+            let owner = s.owner_surface;
+            guard.recorded_events.push((
+                owner,
+                VideoEvent::StateChanged {
+                    session_id,
+                    state: next_state,
+                },
+            ));
+            (owner, guard.sink, next_state)
+        };
+        if let Some(sink) = sink {
+            let _ = emit_video_state_changed(sink, owner, session_id, next_state);
+        }
+        Ok(())
+    }
+
+    fn play(&self, session_id: u32) -> Result<(), ServiceError> {
+        let (owner, sink, changed) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = guard.sessions.get_mut(&session_id) else {
+                return Err(ServiceError::NotFound);
+            };
+            let changed = s.snapshot.state != VideoPlaybackState::Playing;
+            s.snapshot.state = VideoPlaybackState::Playing;
+            let owner = s.owner_surface;
+            if changed {
+                guard.recorded_events.push((
+                    owner,
+                    VideoEvent::StateChanged {
+                        session_id,
+                        state: VideoPlaybackState::Playing,
+                    },
+                ));
+            }
+            (owner, guard.sink, changed)
+        };
+        if changed && let Some(sink) = sink {
+            let _ = emit_video_state_changed(sink, owner, session_id, VideoPlaybackState::Playing);
+        }
+        Ok(())
+    }
+
+    fn pause(&self, session_id: u32) -> Result<(), ServiceError> {
+        let (owner, sink, changed) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let Some(s) = guard.sessions.get_mut(&session_id) else {
+                return Err(ServiceError::NotFound);
+            };
+            let changed = s.snapshot.state != VideoPlaybackState::Paused;
+            s.snapshot.state = VideoPlaybackState::Paused;
+            let owner = s.owner_surface;
+            if changed {
+                guard.recorded_events.push((
+                    owner,
+                    VideoEvent::StateChanged {
+                        session_id,
+                        state: VideoPlaybackState::Paused,
+                    },
+                ));
+            }
+            (owner, guard.sink, changed)
+        };
+        if changed && let Some(sink) = sink {
+            let _ = emit_video_state_changed(sink, owner, session_id, VideoPlaybackState::Paused);
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn seek_ms(&self, session_id: u32, position_ms: u64) -> Result<(), ServiceError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = guard.sessions.get_mut(&session_id) else {
+            return Err(ServiceError::NotFound);
+        };
+        let clamped = if s.snapshot.duration_ms > 0 {
+            position_ms.min(s.snapshot.duration_ms)
+        } else {
+            position_ms
+        };
+        s.snapshot.position_ms = clamped;
+        Ok(())
+    }
+
+    #[inline]
+    fn set_volume(&self, session_id: u32, volume: f32) -> Result<(), ServiceError> {
+        let v = validate_volume(volume)?;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = guard.sessions.get_mut(&session_id) else {
+            return Err(ServiceError::NotFound);
+        };
+        s.snapshot.volume = v;
+        Ok(())
+    }
+
+    #[inline]
+    fn set_muted(&self, session_id: u32, muted: bool) -> Result<(), ServiceError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = guard.sessions.get_mut(&session_id) else {
+            return Err(ServiceError::NotFound);
+        };
+        s.snapshot.muted = muted;
+        Ok(())
+    }
+
+    #[inline]
+    fn set_looping(&self, session_id: u32, looping: bool) -> Result<(), ServiceError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = guard.sessions.get_mut(&session_id) else {
+            return Err(ServiceError::NotFound);
+        };
+        s.snapshot.looping = looping;
+        Ok(())
+    }
+
+    #[inline]
+    fn set_playback_rate(&self, session_id: u32, rate: f32) -> Result<(), ServiceError> {
+        let r = validate_playback_rate(rate)?;
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = guard.sessions.get_mut(&session_id) else {
+            return Err(ServiceError::NotFound);
+        };
+        s.snapshot.playback_rate = r;
+        Ok(())
+    }
+
+    #[inline]
+    fn set_allow_background_audio(&self, session_id: u32, allow: bool) -> Result<(), ServiceError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = guard.sessions.get_mut(&session_id) else {
+            return Err(ServiceError::NotFound);
+        };
+        s.snapshot.allow_background_audio = allow;
+        Ok(())
+    }
+
+    #[inline]
+    fn set_progress_interval_ms(&self, session_id: u32, interval_ms: u32) -> Result<(), ServiceError> {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = guard.sessions.get_mut(&session_id) else {
+            return Err(ServiceError::NotFound);
+        };
+        s.progress_interval_ms = interval_ms;
+        Ok(())
+    }
+
+    #[inline]
+    fn playback_state(&self, session_id: u32) -> Result<VideoPlaybackSnapshot, ServiceError> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(s) = guard.sessions.get(&session_id) else {
+            return Err(ServiceError::NotFound);
+        };
+        Ok(s.snapshot)
+    }
+
+    fn on_surface_teardown(&self, surface: SurfaceToken) {
+        let surface = surface.canonicalize();
+        if surface.is_null() {
+            return;
+        }
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .sessions
+            .retain(|_, session| session.owner_surface != surface);
+    }
+}

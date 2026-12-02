@@ -130,6 +130,7 @@ pub const SLOT_DESKTOP_MENU: ServiceSlotId = ServiceSlotId::from_const::<7>();
 pub const SLOT_CAMERA: ServiceSlotId = ServiceSlotId::from_const::<8>();
 pub const SLOT_APP_SCENE: ServiceSlotId = ServiceSlotId::from_const::<9>();
 pub const SLOT_WEBVIEW: ServiceSlotId = ServiceSlotId::from_const::<10>();
+pub const SLOT_VIDEO: ServiceSlotId = ServiceSlotId::from_const::<11>();
 
 /// Associates a typed service interface (`dyn SomeBackend` or concrete `T`) with its compile-time
 /// dense [`ServiceSlotId`], enabling zero-argument `slots.get::<dyn SomeBackend>()` calls.

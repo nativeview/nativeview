@@ -1,16 +1,12 @@
 # `nve-video`
 
-Pure-spec capability crate defining the `VideoPlayer` (`nve.video_player`) word table and playback command opcodes.
+Pure-spec capability crate defining the Direct-FFI video playback control plane (`0x001C`, `SLOT_VIDEO = 11`, `surface_scoped = true`), the slim SSR-bootstrap `VideoPlayer` (`nve.video_player`) presentation table (0 commands, 0 table events), single-source URI validation policy, and deterministic `MemoryVideo` backend.
 
 ## Role & API
 
-- Exposes `VideoPlayer` (`#[derive(NveTable)]`) with `source_uri`, `autoplay`, `muted`, `looping`, and `controls`, plus playback commands (`Play`, `Pause`, `SeekMs`, `SetVolume`).
-- Platform adapters live in sibling subdirectories (`web/`, `apple/`).
-
-## Invariants
-
-- Pure specification crate with zero backend or platform dependencies.
-- Enforces safe media URI schemes (`https://`, `http://`, `file://`).
+- Direct-FFI control plane (`spec/video.nve.rs`, `DirectVideoClient`, `NveModVideoHostOps`, `VideoBackend`, `MemoryVideo`) for synchronous session lifecycle, playback controls, zero-alloc POD `seek_ms` / `playback_state`, and `owner_surface`-targeted push events (`ready`, `state_changed`, `progress`, `ended`, `error`).
+- `VideoPlayer` (`#[derive(NveTable)]`) with `session_id`, `fit` (`VideoResizeMode`), `controls`, `poster_uri`, and SSR-bootstrap `initial_src`.
+- Platform adapters live in sibling subdirectories (`web/`, `skia/`, `apple/`).
 
 ## Verification
 

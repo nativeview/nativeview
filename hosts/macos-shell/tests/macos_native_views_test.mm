@@ -7,6 +7,7 @@
 #import "NveAppleComponentHost.h"
 #import "NveAppleVideoPlayerView.h"
 #import "NveAppleWebView.h"
+#import "NveVideoApple.h"
 #import "NveWebViewApple.h"
 #import "RCTNveMacComponentView.h"
 
@@ -44,18 +45,6 @@ NSData *data_from_span(std::span<const uint8_t> s) {
   return [NSData dataWithBytes:s.data() length:s.size()];
 }
 
-std::vector<uint8_t> le_u64(uint64_t v) {
-  std::vector<uint8_t> out(sizeof(v));
-  std::memcpy(out.data(), &v, sizeof(v));
-  return out;
-}
-
-std::vector<uint8_t> le_f32(float v) {
-  std::vector<uint8_t> out(sizeof(v));
-  std::memcpy(out.data(), &v, sizeof(v));
-  return out;
-}
-
 void set_box_size(nve::host::Nve2Writer &w, uint32_t node, float width, float height) {
   CHECK(w.set(node, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, nve::host::length_points(width)));
   CHECK(w.set(node, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, nve::host::length_points(height)));
@@ -74,6 +63,16 @@ void test_end_to_end_plugins_and_commands() {
   __weak NveAppleWebViewContainer *weakWeb = nil;
   __weak WKWebView *weakWk = nil;
   __weak NveAppleCameraPreviewView *weakCam = nil;
+
+  struct ScopedVideoRegistry {
+    NveVideoAppleRegistryRef ref;
+    ~ScopedVideoRegistry() { nve_video_apple_registry_destroy(ref); }
+  };
+  ScopedVideoRegistry vidRegGuard{nve_video_apple_registry_create()};
+  NveVideoAppleRegistryRef vidReg = vidRegGuard.ref;
+  nve::video::apple::AppleVideoHost videoHost(vidReg);
+  const NveSurfaceToken surface1{1u, 1u};
+  uint32_t videoSessionId = 0u;
 
   @autoreleasepool {
     nve::webview::apple::AppleWebViewHost webViewHost(/*isolated=*/true);
@@ -94,6 +93,20 @@ void test_end_to_end_plugins_and_commands() {
     NveAppleComponentHost *host = rootView.nveHost;
     CHECK(host != nil);
     [host updateSurfaceWidth:800.0f height:600.0f scaleFactor:2.0f];
+
+    // Create a Direct-FFI video session (progressIntervalMs=0 -> zero idle timers).
+    nve::hybrid::VideoPlayerConfig vidCfg{};
+    vidCfg.sourceUri = "https://example.com/demo.mp4";
+    vidCfg.autoplay = false;
+    vidCfg.muted = true;
+    vidCfg.looping = true;
+    vidCfg.allowBackgroundAudio = false;
+    vidCfg.volume = 1.0f;
+    vidCfg.playbackRate = 1.0f;
+    vidCfg.progressIntervalMs = 0u;
+    videoSessionId = videoHost.createSession(surface1, vidCfg);
+    CHECK(videoSessionId != 0u);
+    CHECK(!nve_video_apple_session_has_progress_observer(vidReg, videoSessionId));
 
     // Frame 1: mount all 4 module tables BEFORE registering any TablePlugin -> plain NSViews.
     nve::host::Nve2Writer w;
@@ -122,12 +135,9 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(w.set_f32(kBlur, NVE_TABLE_BLUR_SURFACE_DESC, NVE_TABLE_BLUR_SURFACE_INTENSITY, 0.5f));
     CHECK(w.set(kBlur, NVE_TABLE_BLUR_SURFACE_DESC, NVE_TABLE_BLUR_SURFACE_TINT, 0x80302010u));
 
-    // VideoPlayer: safe URL, muted, looping, controls=false, no Progress listener initially.
-    CHECK(w.set_str(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_SOURCE_URI,
-                    "https://example.com/demo.mp4"));
-    CHECK(w.set_bool(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_AUTOPLAY, false));
-    CHECK(w.set_bool(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_MUTED, true));
-    CHECK(w.set_bool(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_LOOPING, true));
+    // Slim presentation-only VideoPlayer (0 commands, 0 table events): bind session_id, Cover, controls=false.
+    CHECK(w.set(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_SESSION_ID, videoSessionId));
+    CHECK(w.set(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_FIT, NVE_VIDEO_RESIZE_MODE_COVER));
     CHECK(w.set_bool(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_CONTROLS, false));
 
     // Slim presentation-only WebView table (0 commands, 0 table events): bind Direct-FFI session_id.
@@ -151,7 +161,7 @@ void test_end_to_end_plugins_and_commands() {
 
     // Register all 4 opt-in plugins -> automatic resync recreates module views cleanly.
     [rootView registerTablePlugin:nve::blur::apple::make_blur_table_plugin()];
-    [rootView registerTablePlugin:nve::video::apple::make_video_table_plugin()];
+    [rootView registerTablePlugin:nve::video::apple::make_video_table_plugin(vidReg)];
     [rootView registerTablePlugin:nve::webview::apple::make_webview_table_plugin(webViewHost.registry())];
     [rootView registerTablePlugin:nve::apple::make_camera_table_plugin()];
 
@@ -167,7 +177,6 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(blurView.nveHasTint && blurView.nveTintRgba == 0x80302010u);
     CHECK(blurView.nveTintOverlayView != nil);
     CHECK([blurView.nveTintOverlayView hitTest:NSMakePoint(10.0, 10.0)] == nil);
-    // Verify LE Rgba(0x10, 0x20, 0x30, 0x80) decoded into CGColor without RRGGBBAA byte-swap.
     CGColorRef tintCg = blurView.nveTintOverlayView.layer.backgroundColor;
     CHECK(tintCg != nullptr);
     NSColor *tintColor = [[NSColor colorWithCGColor:tintCg] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
@@ -179,14 +188,16 @@ void test_end_to_end_plugins_and_commands() {
     NSView *blurChildView = [host nativeViewForNodeId:kBlurChild];
     CHECK(blurChildView != nil && blurChildView.superview == blurView);
 
-    // Verify VideoPlayer view & listener-gated progress observer (off initially).
+    // Verify slim VideoPlayerView attached to Direct-FFI session & videoGravity.
     NSView *vidRaw = [host nativeViewForNodeId:kVideo];
     CHECK([vidRaw isKindOfClass:[NveAppleVideoPlayerView class]]);
     NveAppleVideoPlayerView *vidView = (NveAppleVideoPlayerView *)vidRaw;
     weakVideo = vidView;
-    CHECK([vidView.nveSourceUri isEqualToString:@"https://example.com/demo.mp4"]);
-    CHECK(vidView.nveMuted && vidView.nveLooping && !vidView.nveControls && !vidView.nveAutoplay);
-    CHECK(!vidView.nveHasProgressObserver);
+    CHECK(vidView.nveSessionId == videoSessionId);
+    CHECK(vidView.nveFit == NVE_APPLE_VIDEO_FIT_COVER);
+    CHECK(!vidView.nveControls);
+    CHECK(vidView.nvePlayerLayer.player != nil);
+    CHECK([vidView.nvePlayerLayer.videoGravity isEqualToString:AVLayerVideoGravityResizeAspectFill]);
 
     // Verify WebView container attaches Direct-FFI session's WKWebView + 1-to-1 mount lock.
     NSView *webRaw = [host nativeViewForNodeId:kWeb];
@@ -218,19 +229,29 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(camView.nveOrientationLock == nve::apple::CameraOrientationLock::Portrait);
     CHECK(camView.nveEventMask == (NVE_CAMERA_PREVIEW_EVENT_SET_READY | NVE_CAMERA_PREVIEW_EVENT_SET_ERROR));
 
-    // Frame 2: test visibility=hidden on BlurSurface, Progress event observer toggle on VideoPlayer,
-    // CameraPreview presentation update, and imperative NveTableCommands across VideoPlayer and WebView!
+    // Frame 2: visibility=hidden on BlurSurface, Direct-FFI Video controls, WebView commands,
+    // and CameraPreview presentation update.
     CHECK(w.set(kBlur, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_VISIBILITY, NVE_VISIBILITY_HIDDEN));
-    CHECK(w.set_events(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_EVENTS_WORD,
-                       NVE_VIDEO_PLAYER_EVENT_SET_PROGRESS));
+    CHECK(w.set(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_FIT, NVE_VIDEO_RESIZE_MODE_FILL));
 
-    // Video commands: Play, SeekMs(12500), SetVolume(0.45), SetVolume(NaN - rejected), SetVolume(2.5 -> 1.0), Pause.
-    w.command(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, 1u, {});
-    w.command(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, 3u, le_u64(12500u));
-    w.command(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, 4u, le_f32(0.45f));
-    w.command(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, 4u, le_f32(std::numeric_limits<float>::quiet_NaN()));
-    w.command(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, 4u, le_f32(2.5f));
-    w.command(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, 2u, {});
+    // Direct-FFI video control-plane calls (zero table commands!).
+    videoHost.setProgressIntervalMs(surface1, videoSessionId, 250u);
+    CHECK(nve_video_apple_session_has_progress_observer(vidReg, videoSessionId));
+    videoHost.play(surface1, videoSessionId);
+    videoHost.seekMs(surface1, videoSessionId, 12500u);
+    videoHost.setVolume(surface1, videoSessionId, 0.45f);
+    bool nanRejected = false;
+    try { videoHost.setVolume(surface1, videoSessionId, std::numeric_limits<float>::quiet_NaN()); }
+    catch (const nve::host::DirectError &) { nanRejected = true; }
+    CHECK(nanRejected);
+    videoHost.setVolume(surface1, videoSessionId, 2.5f);
+    videoHost.setPlaybackRate(surface1, videoSessionId, 1.5f);
+    videoHost.pause(surface1, videoSessionId);
+    const auto snap = videoHost.playbackState(surface1, videoSessionId);
+    CHECK(snap.state == nve::hybrid::VideoPlaybackState::Paused);
+    CHECK(snap.positionMs == 12500u);
+    CHECK(std::fabs(snap.volume - 1.0f) < 1e-4f);
+    CHECK(std::fabs(snap.playbackRate - 1.5f) < 1e-4f);
 
     // Direct-FFI WebView control plane: unsafe URLs rejected, safe navigate/reload/back/forward/
     // loadHtml/postMessage/evaluateScript+cancel work cleanly.
@@ -265,13 +286,9 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(std::fabs(blurView.nveEffectiveAlpha) < 1e-6f);
     CHECK(std::fabs(static_cast<float>(blurView.alphaValue)) < 1e-6f);
 
-    // Video commands & progress observer installed.
-    CHECK(vidView.nveHasProgressObserver);
-    CHECK(vidView.nvePlayCount == 1u);
-    CHECK(vidView.nvePauseCount == 1u);
-    CHECK(!vidView.nveIsPlaying);
-    CHECK(vidView.nveSeekCount == 1u && vidView.nvePositionMs == 12500u);
-    CHECK(vidView.nveVolumeChangeCount == 2u && std::fabs(vidView.nveVolume - 1.0f) < 1e-4f);
+    // Video fit updated to Fill.
+    CHECK(vidView.nveFit == NVE_APPLE_VIDEO_FIT_FILL);
+    CHECK([vidView.nvePlayerLayer.videoGravity isEqualToString:AVLayerVideoGravityResize]);
 
     // Camera presentation update applied cleanly.
     CHECK(camView.nveSessionId == 22u);
@@ -281,13 +298,13 @@ void test_end_to_end_plugins_and_commands() {
     // video commands or detach the mounted WebView session!
     [host syncNativeViewsFromHost];
     [host forceResync];
-    CHECK(vidView.nvePlayCount == 1u);
     CHECK(webView.nveAttached && weakWk.superview == webView);
     CHECK(webViewHost.currentUrl(webSurface, webSid) == "https://example.com/next");
 
-    // Frame 3: unsubscribe VideoPlayer progress observer, disable WebView back/forward via Direct-FFI,
-    // toggle scrollable on the table, and remove Camera.
-    CHECK(w.set_events(kVideo, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_EVENTS_WORD, 0u));
+    // Frame 3: disable video progress observer via Direct-FFI (0 -> removed), disable WebView back/forward
+    // via Direct-FFI, toggle scrollable on the table, and remove Camera.
+    videoHost.setProgressIntervalMs(surface1, videoSessionId, 0u);
+    CHECK(!nve_video_apple_session_has_progress_observer(vidReg, videoSessionId));
     CHECK(w.set_bool(kWeb, NVE_TABLE_WEB_VIEW_DESC, NVE_TABLE_WEB_VIEW_SCROLLABLE, false));
     webViewHost.setAllowsBackForward(webSurface, webSid, false);
     expect_direct_err([&] { webViewHost.goBack(webSurface, webSid); }, NVE_MOD_PERMISSION_DENIED);
@@ -296,7 +313,6 @@ void test_end_to_end_plugins_and_commands() {
     w.remove(kCam);
     CHECK([host submitNve2Frame:data_from_span(w.finish(3u))]);
 
-    CHECK(!vidView.nveHasProgressObserver);
     CHECK(!webView.nveScrollEnabled && webView.nveAttached);
     CHECK([host nativeViewForNodeId:kCam] == nil);
     CHECK(camView.nveSessionId == 0u);
@@ -327,6 +343,10 @@ void test_end_to_end_plugins_and_commands() {
     webViewHost.closeSession(otherSurface, otherSid);
     CHECK(nve_webview_apple_session_count(webViewHost.registry()) == 0u);
 
+    // Play before host dealloc -> view detach must auto-pause since allowBackgroundAudio == false!
+    videoHost.play(surface1, videoSessionId);
+    CHECK(videoHost.playbackState(surface1, videoSessionId).state == nve::hybrid::VideoPlaybackState::Playing);
+
     // Leave scope so `rootView` and `host` deallocate -> `NveAppleComponentHost -dealloc` must
     // tear down every plugin view (breaking WKWebView proxy/handler & AVPlayer KVO/observers).
   }
@@ -337,6 +357,11 @@ void test_end_to_end_plugins_and_commands() {
   CHECK(weakWeb == nil);
   CHECK(weakWk == nil);
   CHECK(weakCam == nil);
+
+  // Detaching the last view auto-paused the session because allowBackgroundAudio == false.
+  CHECK(videoHost.playbackState(surface1, videoSessionId).state == nve::hybrid::VideoPlaybackState::Paused);
+  videoHost.onSurfaceTeardown(surface1);
+  CHECK(nve_video_apple_session_count(vidReg) == 0u);
 }
 
 }  // namespace
@@ -474,31 +499,64 @@ void test_adversarial_urls_clamped_ms_and_webview_dealloc() {
   CHECK(weakClosed == nil);
 }
 
-void test_video_background_end_notification_and_autoplay_latch() {
-  // Part A: AVPlayerItemDidPlayToEndTimeNotification posted from a background thread must marshal
-  // onto the main thread and ignore stale AVPlayerItems (both detached and raced in-flight).
+void test_video_direct_ffi_background_end_and_background_audio() {
+  struct EventCapture {
+    std::atomic<uint32_t> ended_count{0u};
+    std::atomic<uint32_t> state_count{0u};
+    std::atomic<uint32_t> last_surface_id{0u};
+    std::atomic<bool> all_on_main{true};
+  };
+  EventCapture cap{};
+  NveDirectEventSink sink{};
+  sink.sink_ctx = &cap;
+  sink.emit_fn = [](void *ctx, NveSurfaceToken target, uint32_t service_id, uint32_t event_id,
+                    uint32_t /*flags*/, const uint8_t * /*ptr*/, size_t /*len*/) -> int32_t {
+    CHECK(service_id == NVE_MOD_VIDEO_SERVICE_ID);
+    auto *c = static_cast<EventCapture *>(ctx);
+    if (![NSThread isMainThread]) c->all_on_main.store(false);
+    c->last_surface_id.store(target.surface_id);
+    if (event_id == NVE_MOD_VIDEO_EVENT_ENDED) c->ended_count.fetch_add(1u);
+    if (event_id == NVE_MOD_VIDEO_EVENT_STATE_CHANGED) c->state_count.fetch_add(1u);
+    return NVE_MOD_OK;
+  };
+
   @autoreleasepool {
-    RCTNveMacComponentView *dummyRoot = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 100, 100)];
-    TestRecordingEventHost *recorder =
-        [[TestRecordingEventHost alloc] initWithAdapter:(id<NveAppleComponentViewAdapter>)dummyRoot
-                                            errorDomain:@"dev.nve.test"];
-    CHECK(recorder != nil);
-    recorder.allOnMainThread = YES;
+    struct ScopedVideoRegistry {
+      NveVideoAppleRegistryRef ref;
+      ~ScopedVideoRegistry() { nve_video_apple_registry_destroy(ref); }
+    };
+    ScopedVideoRegistry regGuard{nve_video_apple_registry_create()};
+    NveVideoAppleRegistryRef reg = regGuard.ref;
+    nve::video::apple::AppleVideoHost host(reg);
+    host.setEventSink(sink);
 
-    NveAppleVideoPlayerView *vid = [[NveAppleVideoPlayerView alloc] initWithFrame:NSMakeRect(0, 0, 320, 180)];
-    [vid configureEventHost:recorder nodeId:42u eventMask:NVE_VIDEO_PLAYER_EVENT_SET_ENDED];
+    const NveSurfaceToken s1{42u, 1u};
+    const NveSurfaceToken s2{43u, 1u};
 
-    nve::video::apple::VideoPlayerProps props{};
-    props.source_uri = "https://example.com/bg-a.mp4";
-    props.autoplay = true;
-    props.looping = false;
-    [vid applyVideoProps:props];
-    CHECK(vid.nveIsPlaying);
-    CHECK(vid.nvePlayCount == 1u);
-    AVPlayerItem *itemA = vid.nvePlayer.currentItem;
+    nve::hybrid::VideoPlayerConfig cfg{};
+    cfg.sourceUri = "https://example.com/bg-a.mp4";
+    cfg.autoplay = true;
+    cfg.looping = false;
+    cfg.allowBackgroundAudio = true;
+    cfg.volume = 1.0f;
+    cfg.playbackRate = 1.0f;
+    const uint32_t sid1 = host.createSession(s1, cfg);
+    nve::hybrid::VideoPlayerConfig cfg2{};
+    cfg2.autoplay = false;
+    cfg2.volume = 0.65f;
+    cfg2.playbackRate = 1.0f;
+    const uint32_t sid2 = host.createSession(s2, cfg2);
+
+    // Attach & detach view when allowBackgroundAudio == true -> playback MUST stay Playing!
+    NveAppleVideoPlayerView *v = [[NveAppleVideoPlayerView alloc] initWithFrame:NSMakeRect(0, 0, 320, 180)
+                                                                       registry:reg];
+    [v attachSessionId:sid1 fit:NVE_APPLE_VIDEO_FIT_CONTAIN controls:YES];
+    AVPlayerItem *itemA = v.nvePlayerLayer.player.currentItem;
     CHECK(itemA != nil);
+    [v detachSession];
+    CHECK(host.playbackState(s1, sid1).state == nve::hybrid::VideoPlaybackState::Playing);
 
-    // 1. Background-thread end notification for active itemA -> delivered on main thread.
+    // Background-thread AVPlayerItemDidPlayToEndTimeNotification marshals onto main thread.
     dispatch_semaphore_t postedA = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification
@@ -506,124 +564,38 @@ void test_video_background_end_notification_and_autoplay_latch() {
       dispatch_semaphore_signal(postedA);
     });
     CHECK(dispatch_semaphore_wait(postedA, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
-    CHECK(spin_main_runloop_until(2.0, ^BOOL { return vid.nveEndedCount == 1u; }));
-    CHECK(recorder.allOnMainThread);
-    CHECK(recorder.dispatchedCount == 1u);
-    CHECK(recorder.lastEventId == 2u);
-    CHECK(recorder.lastTableKey == NVE_TABLE_VIDEO_PLAYER_KEY);
-    CHECK(recorder.lastNodeId == 42u);
-    CHECK(!vid.nveIsPlaying);
+    EventCapture *capPtr = &cap;
+    CHECK(spin_main_runloop_until(2.0, ^BOOL { return capPtr->ended_count.load() == 1u; }));
+    CHECK(cap.all_on_main.load());
+    CHECK(cap.last_surface_id.load() == 42u);
+    CHECK(host.playbackState(s1, sid1).state == nve::hybrid::VideoPlaybackState::Ended);
 
-    // 2. Switch to itemB, then post stale notification for detached itemA from background thread -> ignored.
-    props.source_uri = "https://example.com/bg-b.mp4";
-    [vid applyVideoProps:props];
-    CHECK(vid.nveIsPlaying);
-    CHECK(vid.nvePlayCount == 2u);
-    AVPlayerItem *itemB = vid.nvePlayer.currentItem;
-    CHECK(itemB != nil && itemB != itemA);
-
-    dispatch_semaphore_t postedStaleA = dispatch_semaphore_create(0);
+    // Switch source to itemB, then post stale notification for detached itemA -> ignored.
+    host.setSource(s1, sid1, "https://example.com/bg-b.mp4");
+    dispatch_semaphore_t postedStale = dispatch_semaphore_create(0);
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
       [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification
                                                           object:itemA];
-      dispatch_semaphore_signal(postedStaleA);
+      dispatch_semaphore_signal(postedStale);
     });
-    CHECK(dispatch_semaphore_wait(postedStaleA, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
+    CHECK(dispatch_semaphore_wait(postedStale, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
     drain_main_runloop(0.05);
-    CHECK(vid.nveEndedCount == 1u);
-    CHECK(recorder.dispatchedCount == 1u);
-    CHECK(vid.nveIsPlaying);
+    CHECK(cap.ended_count.load() == 1u);
 
-    // 3. In-flight race: background thread posts end for itemB (queuing main-queue block), then
-    // main thread swaps source to itemC BEFORE spinning the runloop -> stale block must be ignored!
-    dispatch_semaphore_t postedRaceB = dispatch_semaphore_create(0);
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-      [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification
-                                                          object:itemB];
-      dispatch_semaphore_signal(postedRaceB);
-    });
-    CHECK(dispatch_semaphore_wait(postedRaceB, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
-    props.source_uri = "https://example.com/bg-c.mp4";
-    [vid applyVideoProps:props];
-    CHECK(vid.nveIsPlaying);
-    drain_main_runloop(0.05);
-    CHECK(vid.nveEndedCount == 1u);
-    CHECK(recorder.dispatchedCount == 1u);
-    CHECK(vid.nveIsPlaying);
-
-    [vid stopAndCleanup];
-  }
-
-  // Part B: Autoplay latches per source — pausing or reaching end with looping=false stays paused
-  // across unrelated prop edits and forceResync, while URI change or autoplay NO->YES plays again.
-  @autoreleasepool {
-    constexpr uint32_t kRoot = 1u;
-    constexpr uint32_t kVid = 2u;
-    RCTNveMacComponentView *rootView = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
-    NveAppleComponentHost *host = rootView.nveHost;
-    [host updateSurfaceWidth:400.0f height:300.0f scaleFactor:1.0f];
-    [rootView registerTablePlugin:nve::video::apple::make_video_table_plugin()];
-
-    nve::host::Nve2Writer w;
-    w.create(kRoot);
-    w.create(kVid);
-    const std::array<uint32_t, 1> kids{kVid};
-    w.set_children(kRoot, kids);
-    set_box_size(w, kRoot, 400.0f, 300.0f);
-    set_box_size(w, kVid, 320.0f, 180.0f);
-    CHECK(w.set_str(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_SOURCE_URI,
-                    "https://example.com/ap1.mp4"));
-    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_AUTOPLAY, true));
-    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_LOOPING, false));
-    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_MUTED, false));
-    CHECK([host submitNve2Frame:data_from_span(w.finish(1u))]);
-
-    NveAppleVideoPlayerView *vid = (NveAppleVideoPlayerView *)[host nativeViewForNodeId:kVid];
-    CHECK([vid isKindOfClass:[NveAppleVideoPlayerView class]]);
-    CHECK(vid.nveIsPlaying && vid.nvePlayCount == 1u);
-
-    // Pause command -> stays paused across unrelated prop update + forceResync.
-    w.command(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, 2u, {});
-    CHECK([host submitNve2Frame:data_from_span(w.finish(2u))]);
-    CHECK(!vid.nveIsPlaying && vid.nvePauseCount == 1u && vid.nvePlayCount == 1u);
-
-    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_MUTED, true));
-    CHECK([host submitNve2Frame:data_from_span(w.finish(3u))]);
-    [host forceResync];
-    CHECK(!vid.nveIsPlaying && vid.nvePlayCount == 1u);
-
-    // Play then reach end (looping=false) -> stays paused across unrelated prop update + forceResync.
-    w.command(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, 1u, {});
-    CHECK([host submitNve2Frame:data_from_span(w.finish(4u))]);
-    CHECK(vid.nveIsPlaying && vid.nvePlayCount == 2u);
-
-    [[NSNotificationCenter defaultCenter] postNotificationName:AVPlayerItemDidPlayToEndTimeNotification
-                                                        object:vid.nvePlayer.currentItem];
-    CHECK(!vid.nveIsPlaying && vid.nveEndedCount == 1u);
-
-    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_CONTROLS, false));
-    CHECK([host submitNve2Frame:data_from_span(w.finish(5u))]);
-    [host forceResync];
-    CHECK(!vid.nveIsPlaying && vid.nvePlayCount == 2u);
-
-    // Changing URI while autoplay=true autoplays the new source.
-    CHECK(w.set_str(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_SOURCE_URI,
-                    "https://example.com/ap2.mp4"));
-    CHECK([host submitNve2Frame:data_from_span(w.finish(6u))]);
-    CHECK(vid.nveIsPlaying && vid.nvePlayCount == 3u);
-
-    // Pause, toggle autoplay YES->NO then NO->YES on same URI -> autoplays again.
-    w.command(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, 2u, {});
-    CHECK([host submitNve2Frame:data_from_span(w.finish(7u))]);
-    CHECK(!vid.nveIsPlaying && vid.nvePlayCount == 3u);
-
-    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_AUTOPLAY, false));
-    CHECK([host submitNve2Frame:data_from_span(w.finish(8u))]);
-    CHECK(!vid.nveIsPlaying && vid.nvePlayCount == 3u);
-
-    CHECK(w.set_bool(kVid, NVE_TABLE_VIDEO_PLAYER_DESC, NVE_TABLE_VIDEO_PLAYER_AUTOPLAY, true));
-    CHECK([host submitNve2Frame:data_from_span(w.finish(9u))]);
-    CHECK(vid.nveIsPlaying && vid.nvePlayCount == 4u);
+    // Surface teardown on s1 closes sid1 only, leaving sid2 intact.
+    host.onSurfaceTeardown(s1);
+    CHECK(nve_video_apple_session_count(reg) == 1u);
+    bool sid1_gone = false;
+    try { (void)host.playbackState(s1, sid1); } catch (const nve::host::DirectError &e) {
+      sid1_gone = (e.code() == NVE_MOD_NOT_FOUND);
+    }
+    CHECK(sid1_gone);
+    const auto snap2 = host.playbackState(s2, sid2);
+    CHECK(snap2.state == nve::hybrid::VideoPlaybackState::Idle);
+    CHECK(std::fabs(snap2.volume - 0.65f) < 1e-4f);
+    host.onSurfaceTeardown(s2);
+    CHECK(nve_video_apple_session_count(reg) == 0u);
+    host.setEventSink(NveDirectEventSink{nullptr, nullptr});
   }
 }
 
@@ -690,7 +662,7 @@ int main() {
     (void)[NSApplication sharedApplication];
     test_end_to_end_plugins_and_commands();
     test_adversarial_urls_clamped_ms_and_webview_dealloc();
-    test_video_background_end_notification_and_autoplay_latch();
+    test_video_direct_ffi_background_end_and_background_audio();
     test_reentrant_resync_and_plugin_registration();
     std::puts("nve_macos_native_views_test: ALL PASSED");
   }

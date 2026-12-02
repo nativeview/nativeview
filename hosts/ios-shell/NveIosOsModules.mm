@@ -10,6 +10,7 @@
 #include "NveSecureStoreApple.h"
 #include "NveSystemEnvApple.h"
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+#include "NveVideoApple.h"
 #include "NveWebViewApple.h"
 #endif
 
@@ -46,6 +47,8 @@ struct IosDirectOsBundle {
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
   nve::webview::apple::AppleWebViewHost webview;
   nve::hybrid::WebViewHostRegistration webview_reg{webview};
+  nve::video::apple::AppleVideoHost video;
+  nve::hybrid::VideoHostRegistration video_reg{video};
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
   nve::camera::apple::AppleCameraRegistration camera_reg;
@@ -55,10 +58,7 @@ struct IosDirectOsBundle {
 
 std::mutex &bundle_mu() { static std::mutex mu; return mu; }
 std::shared_ptr<IosDirectOsBundle> &active_bundle() { static std::shared_ptr<IosDirectOsBundle> p; return p; }
-std::shared_ptr<IosDirectOsBundle> copy_active_bundle() {
-  std::lock_guard<std::mutex> lock(bundle_mu());
-  return active_bundle();
-}
+std::shared_ptr<IosDirectOsBundle> copy_active_bundle() { std::lock_guard<std::mutex> l(bundle_mu()); return active_bundle(); }
 
 void set_event_sinks(IosDirectOsBundle &b, NveDirectEventSink sink) {
   b.app_scene.setEventSink(sink);
@@ -67,6 +67,7 @@ void set_event_sinks(IosDirectOsBundle &b, NveDirectEventSink sink) {
   else b.system_env.stopObserving();
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
   b.webview.setEventSink(sink);
+  b.video.setEventSink(sink);
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
   b.camera_reg.setEventSink(sink);
@@ -91,7 +92,7 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
                         b->secure_store_reg, b->linking_reg, b->system_env_reg,
                         b->haptics_reg);
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
-      ok = ok && reg_all(b->webview_reg);
+      ok = ok && reg_all(b->webview_reg, b->video_reg);
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
       ok = ok && b->camera_reg.registerWith(api->register_host_ops, api->unregister_host_ops,
@@ -116,6 +117,7 @@ void unregister_os_modules() noexcept {
       old->torn_down.store(true, std::memory_order_release);
       set_event_sinks(*old, NveDirectEventSink{nullptr, nullptr});
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+      old->video_reg.unregister();
       old->webview_reg.unregister();
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
@@ -136,10 +138,7 @@ void notify_incoming_url(NSString *url, NveSurfaceToken target) noexcept {
 }
 
 void discard_surface_urls(uint32_t surface_id) noexcept {
-  try {
-    if (auto b = copy_active_bundle()) b->linking.discardSurface(surface_id);
-  } catch (...) {
-  }
+  try { if (auto b = copy_active_bundle()) b->linking.discardSurface(surface_id); } catch (...) {}
 }
 
 void notify_theme_changed() noexcept {

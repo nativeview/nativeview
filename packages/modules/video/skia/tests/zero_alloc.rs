@@ -7,14 +7,16 @@ use nve_backend_skia::{
 };
 use nve_engine::{StoreBackend, Viewport};
 use nve_resources::external_frame::{
-    CpuFrameDesc, ExternalFrameLease, ExternalTextureId, FrameColorRange, FrameColorSpace,
-    FramePixelFormat, FrameTransfer, NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
+    CpuFrameDesc, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
+    FrameTransfer, NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
 };
 use nve_store::{ChangeSet, Length, NodeId, NodeStore};
 use nve_tables::tables::{Layout, Position};
 use nve_test_support::{assert_counts_only_this_thread, count_allocs};
-use nve_video::VideoPlayer;
-use nve_video_skia::{register_video_skia, video_uri_texture_id, VideoFrameHub, VideoSkiaSystem};
+use nve_video::{VideoPlayer, VideoResizeMode};
+use nve_video_skia::{
+    register_video_skia, video_session_texture_id, VideoFrameHub, VideoSkiaSystem,
+};
 
 nve_test_support::install_counting_allocator!();
 
@@ -61,36 +63,33 @@ fn video_external_texture_and_acquire_latest_are_zero_alloc_with_positive_contro
     let mut store = NodeStore::new();
     let mut tx = store.tx();
     let node_bound = tx.create();
-    let node_uri = tx.create();
-    tx.set_children(NodeId::ROOT, &[node_bound, node_uri]);
+    let node_unbound = tx.create();
+    tx.set_children(NodeId::ROOT, &[node_bound, node_unbound]);
     tx.edit::<VideoPlayer>(node_bound)
-        .source_uri("https://cdn.nve.dev/bound.mp4");
-    tx.edit::<VideoPlayer>(node_uri)
-        .source_uri("https://cdn.nve.dev/uri.mp4");
+        .session_id(42)
+        .fit(VideoResizeMode::Cover);
+    tx.edit::<VideoPlayer>(node_unbound).session_id(0);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
 
     let hub = Arc::new(VideoFrameHub::new());
-    let bound_id = ExternalTextureId::new(500);
-    let uri_id = video_uri_texture_id("https://cdn.nve.dev/uri.mp4");
-    hub.bind_node(node_bound, bound_id);
-    assert!(hub.publish(bound_id, make_solid_bgra_lease(4, 4, [20, 200, 30, 255], 5)));
-    assert!(hub.publish(uri_id, make_solid_bgra_lease(4, 4, [200, 30, 20, 255], 6)));
+    let tex_id = video_session_texture_id(42);
+    assert!(hub.publish_session(42, make_solid_bgra_lease(4, 4, [20, 200, 30, 255], 6)));
 
     let mut registry = SkiaTableRegistry::new();
     let _handle = register_video_skia(&mut registry, Arc::clone(&hub));
-    let sys = VideoSkiaSystem::new(Arc::clone(&hub));
+    let sys = VideoSkiaSystem::with_hub(Arc::clone(&hub));
 
     let (b1, a1) = count_allocs(|| sys.external_texture(&store, node_bound));
-    assert_eq!(a1, 0, "VideoSkiaSystem::external_texture (bound) must be 0-alloc");
-    assert_eq!(b1.expect("bound").texture_id, bound_id);
+    assert_eq!(a1, 0, "VideoSkiaSystem::external_texture must be 0-alloc");
+    assert_eq!(b1.expect("bound").texture_id, tex_id);
 
-    let (b2, a2) = count_allocs(|| sys.external_texture(&store, node_uri));
-    assert_eq!(a2, 0, "VideoSkiaSystem::external_texture (URI) must be 0-alloc");
-    assert_eq!(b2.expect("uri").texture_id, uri_id);
+    let (b2, a2) = count_allocs(|| sys.external_texture(&store, node_unbound));
+    assert_eq!(a2, 0, "VideoSkiaSystem::external_texture (unbound) must be 0-alloc");
+    assert_eq!(b2, None);
 
     let (seq, acq_allocs) = count_allocs(|| {
-        let lease = registry.external_frames().acquire_latest(uri_id)?;
+        let lease = registry.external_frames().acquire_latest(tex_id)?;
         Some(lease.frame().frame_seq)
     });
     assert_eq!(seq, Some(6));
@@ -117,7 +116,8 @@ fn video_skia_renders_live_frame_without_picture_cache() {
         .width(Length::points(64.0))
         .height(Length::points(64.0));
     tx.edit::<VideoPlayer>(player)
-        .source_uri("https://cdn.nve.dev/live.mp4");
+        .session_id(9)
+        .fit(VideoResizeMode::Contain);
     let mut changes = ChangeSet::default();
     tx.commit_into(&mut changes);
     backend.set_viewport(
@@ -130,8 +130,7 @@ fn video_skia_renders_live_frame_without_picture_cache() {
     );
     backend.commit(&store, &changes).expect("commit");
 
-    let id = video_uri_texture_id("https://cdn.nve.dev/live.mp4");
-    assert!(hub.publish(id, make_solid_bgra_lease(64, 64, [40, 180, 220, 255], 1)));
+    assert!(hub.publish_session(9, make_solid_bgra_lease(64, 64, [40, 180, 220, 255], 1)));
 
     let mut cpu = CpuSkiaSurface::new(64, 64).expect("cpu surface");
     let (scene, registry) = backend.scene_paint_parts();

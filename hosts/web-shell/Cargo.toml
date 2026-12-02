@@ -28,6 +28,8 @@ web-host-services = [
     "dep:nve-linking",
     "dep:nve-linking-web",
     "dep:nve-system-env-web",
+    "dep:nve-video",
+    "dep:nve-video-web",
     "dep:nve-webview",
     "dep:nve-webview-web",
 ]
@@ -92,6 +94,8 @@ nve-island = { workspace = true }
 nve-linking = { workspace = true, optional = true }
 nve-linking-web = { workspace = true, optional = true }
 nve-system-env-web = { workspace = true, optional = true }
+nve-video = { workspace = true, optional = true }
+nve-video-web = { workspace = true, optional = true }
 nve-webview = { workspace = true, optional = true }
 nve-webview-web = { workspace = true, optional = true }
 nve-wire-core = { workspace = true }

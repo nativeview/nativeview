@@ -33,6 +33,8 @@ let package = Package(
         .package(path: "../../packages/modules/webview"),
         // Canonical Apple AVFoundation camera Direct-FFI core (`NveCameraAppleCore` + `NveCameraApple`).
         .package(path: "../../packages/modules/camera"),
+        // Native Apple Video Direct-FFI leaf (`AVFoundation` on macOS/iOS/tvOS/visionOS, honest all-false on watchOS).
+        .package(path: "../../packages/modules/video"),
     ],
     targets: [
         .target(
@@ -54,6 +56,8 @@ let package = Package(
                 .product(name: "NveWebViewApple", package: "webview"),
                 .product(name: "CameraHybridAbi", package: "camera"),
                 .product(name: "NveCameraApple", package: "camera"),
+                .product(name: "VideoHybridAbi", package: "video"),
+                .product(name: "NveVideoApple", package: "video"),
             ],
             path: "Sources/NveSwiftUI"
         ),
@@ -76,6 +80,8 @@ let package = Package(
                 .product(name: "NveWebViewApple", package: "webview"),
                 .product(name: "CameraHybridAbi", package: "camera"),
                 .product(name: "NveCameraApple", package: "camera"),
+                .product(name: "VideoHybridAbi", package: "video"),
+                .product(name: "NveVideoApple", package: "video"),
             ],
             path: "Tests/NveSwiftUITests"
         ),

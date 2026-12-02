@@ -497,7 +497,8 @@ suite_ios_simulator_sdk() {
   xcrun --sdk iphonesimulator clang \
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/video/apple/Sources/NveVideoAppleCore/include \
-    packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_core.m &&
+    packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_core.m \
+    packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_session.m &&
   xcrun --sdk iphonesimulator clang \
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \

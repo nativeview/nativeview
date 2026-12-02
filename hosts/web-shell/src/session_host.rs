@@ -76,6 +76,7 @@ impl OwnedHostBridge for WebHostBridgeOwner {
     #[cfg(target_arch = "wasm32")]
     fn register_web_systems(&self, backend: &mut nve_backend_web::WebBackend) {
         backend.table_registry_mut().register(self.services.webview().table_system());
+        backend.table_registry_mut().register(self.services.video().table_system());
     }
 }
 
@@ -125,6 +126,7 @@ impl WebAppSession {
         let bridge = services.into_bridge();
         let callbacks = bridge.callbacks();
         let direct_env = services.direct_env();
+        self.backend_mut().table_registry_mut().register(services.video().table_system());
         let dirty_host = self.app.bind_host(Some(callbacks));
         let dirty_direct = self.app.bind_direct_host(Some(direct_env));
         if let Some(mut old) = self.host_bridge.replace(Box::new(WebHostBridgeOwner {
