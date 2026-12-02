@@ -129,7 +129,6 @@ pub(crate) fn start_take_photo(
 
 pub(crate) fn start_recording(
     instance_id: u64,
-    owner_surface: SurfaceToken,
     session_id: u32,
     opts: &RecordingOptions,
     shared: Arc<WebCameraShared>,
@@ -140,10 +139,12 @@ pub(crate) fn start_recording(
         move |sid: u32, dur_ms: f64, bytes: f64| {
             RECORDING_PROGRESS.with(|s| s.borrow_mut().enter(sid));
             let _guard = ActiveProgressGuard(sid);
-            if let Some(sink) = shared_prog.event_sink() {
+            if let Some(owner) = shared_prog.session_owner(sid).filter(|t| !t.is_null())
+                && let Some(sink) = shared_prog.event_sink()
+            {
                 let _ = emit_camera_recording_progress(
                     sink,
-                    owner_surface,
+                    owner,
                     sid,
                     dur_ms.max(0.0) as u64,
                     bytes.max(0.0) as u64,
@@ -156,10 +157,12 @@ pub(crate) fn start_recording(
         let _guard = ActiveProgressGuard(session_id);
         remove_recording_closure(session_id);
         let status = map_web_camera_error_name(&name);
-        if let Some(sink) = shared.event_sink() {
+        if let Some(owner) = shared.session_owner(session_id).filter(|t| !t.is_null())
+            && let Some(sink) = shared.event_sink()
+        {
             let _ = emit_camera_error(
                 sink,
-                owner_surface,
+                owner,
                 session_id,
                 status.as_i32().unsigned_abs(),
                 &name,

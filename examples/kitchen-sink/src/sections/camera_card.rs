@@ -15,7 +15,7 @@ use nve_camera::{
     EVENT_RECORDING_PROGRESS, NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_dioxus::prelude::*;
-use nve_dioxus::{table_attr_fn, use_direct_session_event, DIRECT_EVENT_SESSION_UNBOUND};
+use nve_dioxus::{table_attr_fn, use_direct_session_event};
 use nve_ui::{
     use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant,
 };
@@ -94,15 +94,10 @@ pub fn CameraShowcaseCard() -> Element {
     // Live recording progress telemetry filtered strictly to this card's active session_id
     // (two mounted CameraShowcaseCards never cross-talk).
     let mut progress_rec_status = record_status;
-    let progress_filter_sid = if cur_sid == 0 {
-        DIRECT_EVENT_SESSION_UNBOUND
-    } else {
-        cur_sid
-    };
     use_direct_session_event(
         NVE_MOD_CAMERA_SERVICE_ID,
         EVENT_RECORDING_PROGRESS,
-        progress_filter_sid,
+        Some(cur_sid).filter(|&s| s != 0),
         move |payload| {
             if let Ok(ev) = nve_camera::decode_camera_recording_progress(payload) {
                 let _ = progress_rec_status.try_write().map(|mut w| {

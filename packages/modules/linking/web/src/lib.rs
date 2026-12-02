@@ -8,7 +8,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use nve_abi::SurfaceToken;
 use nve_host_services::ServiceError;
 pub use nve_linking::DirectLinkingClient;
 use nve_linking::{validate_linking_url, LinkingBackend, PendingUrlQueue, BROADCAST_SURFACE};
@@ -73,16 +72,6 @@ impl WebLinking {
     pub fn enqueue_url(&self, url: &str) -> Result<(), ServiceError> {
         self.lock().enqueue(BROADCAST_SURFACE, url)
     }
-
-    /// Queues an incoming deep link targeted at `surface` (`SurfaceToken::NULL` = broadcast).
-    pub fn enqueue_url_for_surface(
-        &self,
-        surface: SurfaceToken,
-        url: &str,
-    ) -> Result<(), ServiceError> {
-        self.lock()
-            .enqueue(surface.canonicalize().surface_id.raw(), url)
-    }
 }
 
 impl LinkingBackend for WebLinking {
@@ -109,18 +98,6 @@ impl LinkingBackend for WebLinking {
 
     fn take_pending_url(&self) -> Result<Option<String>, ServiceError> {
         Ok(self.lock().take(BROADCAST_SURFACE))
-    }
-
-    fn take_pending_url_for_surface(
-        &self,
-        surface: SurfaceToken,
-    ) -> Result<Option<String>, ServiceError> {
-        Ok(self.lock().take(surface.canonicalize().surface_id.raw()))
-    }
-
-    fn on_surface_teardown(&self, surface: SurfaceToken) {
-        self.lock()
-            .discard_surface(surface.canonicalize().surface_id.raw());
     }
 }
 

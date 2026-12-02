@@ -7,7 +7,6 @@ use core::ffi::c_void;
 use core::mem::size_of;
 use core::ptr::NonNull;
 use core::sync::atomic::{AtomicUsize, Ordering};
-use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 
 use super::direct::{
@@ -505,8 +504,19 @@ impl DirectHostRegistry {
     /// Notifies every registered `surface_scoped = true` host-ops entry that `surface` has been
     /// deactivated, reloaded, or destroyed.
     ///
-    /// Snapshots `(teardown_fn, host_ctx, keep_alive)` under the registry read lock, releases the
-    /// lock strictly before calling any host FFI callback, and catches panics per entry.
+    /// Snapshots `(teardown_fn, host_ctx, keep_alive)` under the registry read lock and releases
+    /// the lock strictly before invoking any host FFI callback.
+    ///
+    /// # Host Callback Contract
+    /// - `teardown_fn` is a `nounwind` `extern "C"` callback: unwinding across the C-ABI boundary
+    ///   aborts the process, so every host thunk (generated Rust `_nve_op_on_surface_teardown`,
+    ///   C++ `noexcept` / `catch (...)`, Swift/Kotlin/Dart thunks) MUST catch panics and
+    ///   exceptions inside its own FFI boundary.
+    /// - Because `notify_surface_teardown` holds an active [`HostOpsKeepAlive`] lease for each
+    ///   snapshotted entry while calling `teardown_fn`, callbacks MUST NOT call
+    ///   [`Self::unregister_and_wait`] (or `nve_runtime_unregister_host_ops`) on their own raw
+    ///   foreign entry, as waiting for leases to drain would deadlock (matching
+    ///   `DirectAsyncSlab::invalidate_surface`). Non-blocking [`Self::unregister`] is safe.
     pub fn notify_surface_teardown(&self, surface: SurfaceToken) {
         let surface = surface.canonicalize();
         if surface.is_null() {
@@ -527,10 +537,9 @@ impl DirectHostRegistry {
             out
         };
         for (teardown_fn, host_ctx, _keep_alive) in targets {
-            let _ = catch_unwind(AssertUnwindSafe(|| {
-                // SAFETY: `_keep_alive` pins both the ops table and `host_ctx` for this call.
-                unsafe { teardown_fn(host_ctx, surface) };
-            }));
+            // SAFETY: `_keep_alive` pins both the ops table and `host_ctx` for this call;
+            // `teardown_fn` is a `nounwind` `extern "C"` thunk.
+            unsafe { teardown_fn(host_ctx, surface) };
         }
     }
 }

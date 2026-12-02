@@ -35,6 +35,7 @@ use nve_interop::{
     NveChannelBus, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
     WindowLifecycleEvent, WindowLifecycleState, WindowRect,
 };
+use nve_linking::generated::LinkingBackend as DirectLinkingOps;
 use nve_linking::{DirectLinkingClient, LinkingBackend, MemoryLinking};
 use nve_runtime::direct::{next_global_reload_gen, DirectSurfaceBinding};
 use nve_secure_store::generated::SecureStoreBackend as DirectSecureStoreOps;

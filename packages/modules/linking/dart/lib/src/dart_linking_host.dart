@@ -231,9 +231,6 @@ final class DartLinkingHost extends HybridLinkingHost {
   @override
   String? takePendingUrl(NveSurfaceToken surface) => _pending.take(surface.surfaceId);
 
-  @override
-  void onSurfaceTeardown(NveSurfaceToken surface) => _pending.discard(surface.surfaceId);
-
   /// Queues an incoming deep link for [target]'s surface (default: broadcast), then wakes every
   /// surface (routing lives in the queue; a surface without matching entries drains nothing).
   /// Returns `ModStatus.invalidArg` (nothing queued) for a URL the contract rejects.

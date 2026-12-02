@@ -25,6 +25,7 @@ mod suite {
         FfiHostServices, HostCallbackBridge, HostEvent, HostPushEvent, HostServiceProvider,
         InvokeResult, MemoryHostServices, ServiceError,
     };
+    use nve_linking::generated::LinkingBackend as DirectLinkingOps;
     use nve_linking::DirectLinkingClient;
     use nve_studio_workspace::StudioWorkspaceModule;
     use nve_system_env::{

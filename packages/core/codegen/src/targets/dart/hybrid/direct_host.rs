@@ -168,6 +168,12 @@ pub(super) fn emit_dart_direct_host_module(
         out,
         "/// on the owning isolate thread (the isolate driving `libnve_runtime`)."
     );
+    if m.surface_scoped {
+        writeln!(
+            out,
+            "/// `onSurfaceTeardown` uses `NativeCallable.listener` and delivers asynchronously on the owning isolate (safe from any OS thread)."
+        );
+    }
     if has_async {
         writeln!(
             out,
@@ -340,7 +346,7 @@ pub(super) fn emit_dart_direct_host_module(
             out,
             "  void _thunkSurfaceTeardown(ffi.Pointer<ffi.Void> _, NveSurfaceToken surface) {{"
         );
-        writeln!(out, "    if (_closed) return;");
+        writeln!(out, "    if (_closed || surface.surfaceId == 0) return;");
         writeln!(out, "    try {{ _impl.onSurfaceTeardown(surface); }} on Object catch (_) {{}}");
         writeln!(out, "  }}");
     }

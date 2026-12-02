@@ -77,12 +77,6 @@ class LinkingHostBase : public nve::hybrid::HybridLinkingHost {
     return incoming_.take(surface);
   }
 
-  void onSurfaceTeardown(NveSurfaceToken surface) noexcept override {
-    if (surface.surface_id != 0u) {
-      incoming_.discard_surface(surface.surface_id);
-    }
-  }
-
   void set_event_sink(NveDirectEventSink sink) noexcept { incoming_.set_sink(sink); }
 
   int32_t deliver_incoming_url(

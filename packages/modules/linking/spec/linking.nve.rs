@@ -10,8 +10,7 @@
     name = "Linking",
     binding = "direct",
     impl = "host",
-    interface_id = 0x0013,
-    surface_scoped = true
+    interface_id = 0x0013
 )]
 pub trait LinkingSpec {
     /// Opens an external URL in the platform's default handler.

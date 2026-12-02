@@ -21,6 +21,8 @@ mod wasm_js;
 pub(crate) use wasm as wasm_impl;
 
 pub use preview::CameraWebSystem;
+#[doc(hidden)]
+pub use types::CancelFilter;
 pub use types::{
     default_browser_formats, map_web_camera_error_name, parse_enumerated_devices, CameraFrameStats,
     CameraSlabCounts, FrameStatsObserver, WebSessionMeta,
@@ -114,6 +116,29 @@ impl WebCamera {
         self.shared.upsert_session(meta);
     }
 
+    /// Simulates the `on_interrupted` browser watcher callback on non-`wasm32` hosts for tests.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[doc(hidden)]
+    pub fn simulate_interrupted(&self, session_id: u32, reason: u32) {
+        self.shared.on_interrupted_event(session_id, reason);
+    }
+
+    /// Simulates the `on_track` browser listener callback on non-`wasm32` hosts for tests.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[doc(hidden)]
+    pub fn simulate_track_event(&self, session_id: u32, kind: u32) {
+        self.shared.on_track_event(session_id, kind);
+    }
+
+    /// Simulates the `on_page_hide` browser watcher callback on non-`wasm32` hosts for tests.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[doc(hidden)]
+    pub fn simulate_page_hide(&self, session_id: u32) {
+        let removed = self.shared.remove_session(session_id);
+        self.shared
+            .emit_session_closed_if_owned(session_id, removed.map(|m| m.owner_surface));
+    }
+
     /// Reads the latest preview video frame pixels as `(width, height, rgba8_bytes)` on `wasm32`.
     pub fn read_latest_frame_rgba(&self, session_id: u32) -> Option<(u32, u32, Vec<u8>)> {
         if !self.shared.owns_session(session_id) {
@@ -135,7 +160,7 @@ impl WebCamera {
     /// Cancels all in-flight async browser camera Promises owned by this instance.
     pub fn cancel_pending(&self) {
         #[cfg(target_arch = "wasm32")]
-        wasm_impl::cancel_ops(wasm_impl::CancelFilter::Instance(self.instance_id));
+        wasm_impl::cancel_ops(types::CancelFilter::Instance(self.instance_id));
     }
 
     /// Closes every active camera session owned by `surface` (and cancels in-flight async ops
@@ -146,7 +171,7 @@ impl WebCamera {
             return 0;
         }
         #[cfg(target_arch = "wasm32")]
-        wasm_impl::cancel_ops(wasm_impl::CancelFilter::InstanceSurface(
+        wasm_impl::cancel_ops(types::CancelFilter::InstanceSurface(
             self.instance_id,
             surface,
         ));
@@ -311,7 +336,9 @@ impl GeneratedCameraBackend for WebCamera {
             s.state = next_state;
             s.owner_surface
         };
-        if let Some(sink) = self.shared.event_sink() {
+        if !owner_surface.is_null()
+            && let Some(sink) = self.shared.event_sink()
+        {
             let _ = emit_camera_session_state_changed(sink, owner_surface, session_id, next_state);
         }
         Ok(())
@@ -323,14 +350,8 @@ impl GeneratedCameraBackend for WebCamera {
         };
         #[cfg(target_arch = "wasm32")]
         let _ = wasm_impl::close_session(self.instance_id, session_id);
-        if let Some(sink) = self.shared.event_sink() {
-            let _ = emit_camera_session_state_changed(
-                sink,
-                removed.owner_surface,
-                session_id,
-                CameraSessionState::Closed,
-            );
-        }
+        self.shared
+            .emit_session_closed_if_owned(session_id, Some(removed.owner_surface));
         Ok(())
     }
 

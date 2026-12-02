@@ -36,13 +36,13 @@ impl LinkingBackend for NoAllocLinking {
 struct GenAdapter(Arc<NoAllocLinking>);
 
 impl GeneratedLinkingBackend for GenAdapter {
-    fn open_url(&self, _surface: SurfaceToken, url: &str) -> Result<(), NveModStatus> {
+    fn open_url(&self, url: &str) -> Result<(), NveModStatus> {
         self.0.open_url(url).map_err(NveModStatus::from)
     }
-    fn can_open_url(&self, _surface: SurfaceToken, url: &str) -> Result<bool, NveModStatus> {
+    fn can_open_url(&self, url: &str) -> Result<bool, NveModStatus> {
         self.0.can_open_url(url).map_err(NveModStatus::from)
     }
-    fn take_pending_url(&self, _surface: SurfaceToken) -> Result<Option<String>, NveModStatus> {
+    fn take_pending_url(&self) -> Result<Option<String>, NveModStatus> {
         self.0.take_pending_url().map_err(NveModStatus::from)
     }
 }
@@ -57,7 +57,7 @@ impl ByteTransport for InlineWireTransport {
         req: &[u8],
         on_reply: &mut dyn FnMut(&[u8]),
     ) -> Result<(), TransportError> {
-        dispatch_linking_wire(&self.0, SurfaceToken::NULL, method_id, req, on_reply)
+        dispatch_linking_wire(&self.0, method_id, req, on_reply)
     }
 
     fn call_async(
@@ -99,12 +99,9 @@ fn linking_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
             direct.open_url(black_box("https://nve.dev/docs")).unwrap();
             assert_eq!(direct.take_pending_url().unwrap(), None);
 
-            assert!(wire
-                .can_open_url(SurfaceToken::NULL, black_box("https://nve.dev/docs"))
-                .unwrap());
-            wire.open_url(SurfaceToken::NULL, black_box("https://nve.dev/docs"))
-                .unwrap();
-            assert_eq!(wire.take_pending_url(SurfaceToken::NULL).unwrap(), None);
+            assert!(wire.can_open_url(black_box("https://nve.dev/docs")).unwrap());
+            wire.open_url(black_box("https://nve.dev/docs")).unwrap();
+            assert_eq!(wire.take_pending_url().unwrap(), None);
         }
     });
     assert_eq!(

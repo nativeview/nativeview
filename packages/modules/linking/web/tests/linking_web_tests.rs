@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use nve_abi::{NveModStatus, SurfaceToken};
 use nve_host_services::ServiceError;
+use nve_linking::generated::LinkingBackend as GeneratedLinkingBackend;
 use nve_linking::{box_linking_backend_host_ops, DirectLinkingClient, LinkingBackend};
 use nve_linking_web::{is_allowed_web_url_scheme, validate_web_url, WebLinking};
 

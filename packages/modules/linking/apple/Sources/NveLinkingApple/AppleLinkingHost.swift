@@ -115,10 +115,6 @@ public final class AppleLinkingHost: HybridLinkingHost, @unchecked Sendable {
         pending.take(surface: surface.surface_id)
     }
 
-    public func onSurfaceTeardown(surface: NveSurfaceToken) {
-        pending.discard(surface: surface.surface_id)
-    }
-
     /// Queues `url` for `target.surface_id` (`0` = broadcast), then wakes every surface with the
     /// payload-free `url_received`. Returns `invalidArg` (nothing queued) for a rejected URL.
     @discardableResult

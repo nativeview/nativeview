@@ -238,10 +238,7 @@ fn emit_direct_client(
             emit_direct_client_sync_method(out, m.surface_scoped, method, spec);
         }
         if m.surface_scoped {
-            writeln!(out, "    fn on_surface_teardown(&self, surface: nve_abi::SurfaceToken) {{");
-            writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
-            writeln!(out, "        if let ::core::option::Option::Some(_nve_td) = _nve_ops.on_surface_teardown {{ unsafe {{ _nve_td(_nve_ops.host_ctx, surface.canonicalize()) }}; }}");
-            writeln!(out, "    }}");
+            emit_direct_client_teardown_method(out);
         }
         if let Some(ref b) = batch {
             emit_direct_client_execute_batch_impl(out, b);
@@ -256,10 +253,7 @@ fn emit_direct_client(
             emit_direct_client_async_method(out, &pascal, m.surface_scoped, method, spec);
         }
         if m.surface_scoped && sync_methods.is_empty() {
-            writeln!(out, "    fn on_surface_teardown(&self, surface: nve_abi::SurfaceToken) {{");
-            writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
-            writeln!(out, "        if let ::core::option::Option::Some(_nve_td) = _nve_ops.on_surface_teardown {{ unsafe {{ _nve_td(_nve_ops.host_ctx, surface.canonicalize()) }}; }}");
-            writeln!(out, "    }}");
+            emit_direct_client_teardown_method(out);
         }
         writeln!(out, "    fn cancel(&self, request_id: u64) {{");
         writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
@@ -585,7 +579,7 @@ fn emit_direct_client_async_method(
     writeln!(out, "                    let _nve_res = nve_abi::{helper}(_nve_st, {RESULT}::Ok(_nve_bytes), |_nve_b| {decode_body}, {map_status_fn}, || {codec_e});");
     writeln!(out, "                    on_done(_nve_res);");
     writeln!(out, "                }}));");
-    writeln!(out, "                let _nve_req_id = unsafe {{ _nve_alloc(env.env_ctx, self.surface, _nve_local_id, _nve_ops.cancel, _nve_ops.host_ctx) }};");
+    writeln!(out, "                let _nve_req_id = unsafe {{ _nve_alloc(env.env_ctx, {surface_expr}, _nve_local_id, _nve_ops.cancel, _nve_ops.host_ctx) }};");
     writeln!(out, "                if _nve_req_id == 0 {{ let _ = local_async.complete(_nve_local_id, nve_abi::NveModStatus::InternalError.as_i32(), &[]); return ::core::option::Option::None; }}");
     writeln!(out, "                local_async.bind_slab_id(_nve_local_id, _nve_req_id);");
     writeln!(out, "                let _nve_done_ctx = ::core::ptr::null_mut();");
@@ -619,8 +613,20 @@ fn emit_direct_client_async_method(
     writeln!(out, "                    let _ = nve_abi::DirectStaticAsyncHub::global().complete(_nve_req_id, _nve_err_st, {RESULT}::Ok(&[]));");
     writeln!(out, "                    return ::core::option::Option::None;");
     writeln!(out, "                }}");
-    writeln!(out, "                ::core::option::Option::Some(_nve_req_id)");
+                writeln!(out, "                ::core::option::Option::Some(_nve_req_id)");
     writeln!(out, "            }}");
     writeln!(out, "        }}");
+    writeln!(out, "    }}");
+}
+
+fn emit_direct_client_teardown_method(out: &mut CodeWriter) {
+    writeln!(out, "    fn on_surface_teardown(&self, surface: nve_abi::SurfaceToken) {{");
+    writeln!(out, "        let _nve_s = surface.canonicalize();");
+    writeln!(out, "        if _nve_s.is_null() {{ return; }}");
+    writeln!(out, "        let _nve_ops = unsafe {{ &*self.ops }};");
+    writeln!(
+        out,
+        "        if let ::core::option::Option::Some(_nve_td) = _nve_ops.on_surface_teardown {{ unsafe {{ _nve_td(_nve_ops.host_ctx, _nve_s) }}; }}"
+    );
     writeln!(out, "    }}");
 }

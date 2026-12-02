@@ -5,10 +5,41 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 use nve_camera::{
-    CameraDeviceInfo, CameraFormatInfo, CameraLensKind, CameraPermissionState,
+    emit_camera_interrupted, emit_camera_session_state_changed, CameraDeviceInfo,
+    CameraFormatInfo, CameraInterruptionReason, CameraLensKind, CameraPermissionState,
     CameraPixelFormatKind, CameraPosition, CameraSessionState, CameraStabilizationMode,
     CapturedPhoto, FrameBackpressureGate, RecordedVideo,
 };
+
+/// Filter selecting pending browser camera operations to cancel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CancelFilter {
+    Instance(u64),
+    InstanceToken(u64, u64),
+    InstanceSession(u64, u32),
+    InstanceSurface(u64, SurfaceToken),
+}
+
+impl CancelFilter {
+    #[inline]
+    pub fn matches(
+        self,
+        instance_id: u64,
+        token: u64,
+        session_id: u32,
+        owner_surface: SurfaceToken,
+    ) -> bool {
+        match self {
+            Self::Instance(inst) => instance_id == inst,
+            Self::InstanceToken(inst, wanted) => instance_id == inst && token == wanted,
+            Self::InstanceSession(inst, sid) => instance_id == inst && session_id == sid,
+            Self::InstanceSurface(inst, surf) => {
+                let target = surf.canonicalize();
+                !target.is_null() && instance_id == inst && owner_surface.canonicalize() == target
+            }
+        }
+    }
+}
 
 pub(crate) type AsyncPermDone = Box<dyn FnOnce(Result<CameraPermissionState, NveModStatus>) + Send>;
 pub(crate) type AsyncOpenDone = Box<dyn FnOnce(Result<u32, NveModStatus>) + Send>;
@@ -124,12 +155,12 @@ impl WebCameraShared {
 
     #[cfg(target_arch = "wasm32")]
     #[inline]
-    pub(crate) fn session_owner(&self, session_id: u32) -> SurfaceToken {
+    pub(crate) fn session_owner(&self, session_id: u32) -> Option<SurfaceToken> {
         self.sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .get(&session_id)
-            .map_or(SurfaceToken::NULL, |s| s.owner_surface)
+            .map(|s| s.owner_surface.canonicalize())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -137,7 +168,8 @@ impl WebCameraShared {
         *self.devices.lock().unwrap_or_else(|e| e.into_inner()) = devices;
     }
 
-    pub(crate) fn upsert_session(&self, meta: WebSessionMeta) {
+    pub(crate) fn upsert_session(&self, mut meta: WebSessionMeta) {
+        meta.owner_surface = meta.owner_surface.canonicalize();
         let sid = meta.session_id;
         self.sessions
             .lock()
@@ -150,16 +182,105 @@ impl WebCameraShared {
             .or_default();
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn mark_session_state(&self, session_id: u32, state: CameraSessionState) {
-        if let Some(s) = self
-            .sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .get_mut(&session_id)
-        {
-            s.state = state;
-            s.active = state == CameraSessionState::Active;
+    pub(crate) fn mark_session_state(
+        &self,
+        session_id: u32,
+        state: CameraSessionState,
+    ) -> Option<SurfaceToken> {
+        let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let s = guard.get_mut(&session_id)?;
+        s.state = state;
+        s.active = state == CameraSessionState::Active;
+        Some(s.owner_surface)
+    }
+
+    pub(crate) fn on_interrupted_event(&self, session_id: u32, reason: u32) {
+        let Some(owner) = self
+            .mark_session_state(session_id, CameraSessionState::Interrupted)
+            .filter(|t| !t.is_null())
+        else {
+            return;
+        };
+        if let Some(sink) = self.event_sink() {
+            let r = u8::try_from(reason)
+                .ok()
+                .and_then(CameraInterruptionReason::from_u8)
+                .unwrap_or(CameraInterruptionReason::Unknown);
+            let _ = emit_camera_interrupted(sink, owner, session_id, r);
+            let _ = emit_camera_session_state_changed(
+                sink,
+                owner,
+                session_id,
+                CameraSessionState::Interrupted,
+            );
+        }
+    }
+
+    pub(crate) fn on_track_event(&self, session_id: u32, kind: u32) {
+        let next_state = match kind {
+            1 | 2 => CameraSessionState::Interrupted,
+            3 => CameraSessionState::Active,
+            _ => return,
+        };
+        let Some(owner) = self
+            .mark_session_state(session_id, next_state)
+            .filter(|t| !t.is_null())
+        else {
+            return;
+        };
+        let Some(sink) = self.event_sink() else {
+            return;
+        };
+        match kind {
+            1 => {
+                let _ = emit_camera_interrupted(
+                    sink,
+                    owner,
+                    session_id,
+                    CameraInterruptionReason::DeviceDisconnected,
+                );
+                let _ = emit_camera_session_state_changed(
+                    sink,
+                    owner,
+                    session_id,
+                    CameraSessionState::Interrupted,
+                );
+            }
+            2 => {
+                let _ = emit_camera_interrupted(
+                    sink,
+                    owner,
+                    session_id,
+                    CameraInterruptionReason::InUseByAnotherClient,
+                );
+            }
+            3 => {
+                let _ = emit_camera_session_state_changed(
+                    sink,
+                    owner,
+                    session_id,
+                    CameraSessionState::Active,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn emit_session_closed_if_owned(
+        &self,
+        session_id: u32,
+        owner: Option<SurfaceToken>,
+    ) {
+        let Some(owner) = owner.map(SurfaceToken::canonicalize).filter(|t| !t.is_null()) else {
+            return;
+        };
+        if let Some(sink) = self.event_sink() {
+            let _ = emit_camera_session_state_changed(
+                sink,
+                owner,
+                session_id,
+                CameraSessionState::Closed,
+            );
         }
     }
 

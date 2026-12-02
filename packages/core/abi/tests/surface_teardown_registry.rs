@@ -50,19 +50,13 @@ unsafe extern "C" fn record_teardown(host_ctx: *mut c_void, surface: SurfaceToke
     }
 }
 
-#[allow(clippy::panic)]
-unsafe extern "C" fn panic_teardown(host_ctx: *mut c_void, surface: SurfaceToken) {
-    // Mirrors generated `_nve_op_on_surface_teardown` thunks: panics are caught inside the
-    // `extern "C"` boundary so sibling teardown callbacks still run without aborting.
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        // SAFETY: `host_ctx` is a live `Box<Arc<TeardownLog>>` pinned by `OwnedHostOps`.
-        let log = unsafe { &*host_ctx.cast::<Arc<TeardownLog>>() };
-        log.tokens
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(surface);
-        panic!("simulated panic in host teardown callback");
-    }));
+unsafe extern "C" fn record_teardown_sibling(host_ctx: *mut c_void, surface: SurfaceToken) {
+    // SAFETY: `host_ctx` is a live `Box<Arc<TeardownLog>>` pinned by `OwnedHostOps`.
+    let log = unsafe { &*host_ctx.cast::<Arc<TeardownLog>>() };
+    log.tokens
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(surface);
 }
 
 unsafe fn drop_log_ctx(ctx: *mut c_void) {
@@ -93,7 +87,7 @@ fn make_scoped_owned(
 }
 
 #[test]
-fn notify_surface_teardown_runs_outside_locks_catches_panics_and_ignores_plain_ops() {
+fn notify_surface_teardown_runs_outside_locks_for_all_scoped_entries_and_ignores_plain_ops() {
     let reg = Arc::new(DirectHostRegistry::new());
     let log1 = Arc::new(TeardownLog {
         tokens: Mutex::new(Vec::new()),
@@ -106,9 +100,14 @@ fn notify_surface_teardown_runs_outside_locks_catches_panics_and_ignores_plain_o
         registry: None,
     });
 
-    let scoped_ok = make_scoped_owned(InterfaceId(0x7001), 0x11, Arc::clone(&log1), Some(record_teardown));
-    let scoped_panic =
-        make_scoped_owned(InterfaceId(0x7002), 0x22, Arc::clone(&log2), Some(panic_teardown));
+    let scoped_ok =
+        make_scoped_owned(InterfaceId(0x7001), 0x11, Arc::clone(&log1), Some(record_teardown));
+    let scoped_sibling = make_scoped_owned(
+        InterfaceId(0x7002),
+        0x22,
+        Arc::clone(&log2),
+        Some(record_teardown_sibling),
+    );
     let plain_ops = PlainTestOps {
         header: DirectOpsHeader {
             abi_version: NVE_DIRECT_ABI_VERSION,
@@ -130,7 +129,7 @@ fn notify_surface_teardown_runs_outside_locks_catches_panics_and_ignores_plain_o
         )
     };
 
-    assert_eq!(reg.register_owned(&scoped_panic), NveModStatus::Ok);
+    assert_eq!(reg.register_owned(&scoped_sibling), NveModStatus::Ok);
     assert_eq!(reg.register_owned(&scoped_ok), NveModStatus::Ok);
     assert_eq!(reg.register_owned(&plain_owned), NveModStatus::Ok);
 

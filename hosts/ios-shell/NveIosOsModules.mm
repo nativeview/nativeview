@@ -123,6 +123,13 @@ void notify_incoming_url(NSString *url, NveSurfaceToken target) noexcept {
   }
 }
 
+void discard_surface_urls(uint32_t surface_id) noexcept {
+  try {
+    if (auto b = copy_active_bundle()) b->linking.discardSurface(surface_id);
+  } catch (...) {
+  }
+}
+
 void notify_theme_changed() noexcept {
   try {
     if (auto b = copy_active_bundle()) {

@@ -446,3 +446,110 @@ fn web_camera_routes_session_events_to_owner_surface_and_tears_down_per_surface(
     assert!(events.iter().all(|(t, _)| !t.is_null()));
     cam.set_event_sink(None);
 }
+
+#[test]
+fn late_closed_session_callbacks_emit_zero_events_and_cancel_filter_scopes_surface() {
+    use nve_abi::{HostServiceId, NveDirectEventSink, SurfaceId};
+    use nve_camera::{CameraEvent, CameraInterruptionReason, NVE_MOD_CAMERA_SERVICE_ID};
+    use nve_camera_web::CancelFilter;
+
+    let cam = Arc::new(WebCamera::headless());
+    let log = Arc::new(Mutex::new(Vec::<(SurfaceToken, CameraEvent)>::new()));
+    unsafe extern "C" fn capture_emit(
+        ctx: *mut core::ffi::c_void,
+        target: SurfaceToken,
+        service_id: HostServiceId,
+        event_id: u32,
+        _flags: u32,
+        ptr: *const u8,
+        len: usize,
+    ) -> i32 {
+        assert_eq!(service_id, NVE_MOD_CAMERA_SERVICE_ID);
+        let bytes = if len == 0 {
+            &[][..]
+        } else {
+            // SAFETY: Direct-FFI emit contract guarantees `(ptr, len)` is readable for the call.
+            unsafe { core::slice::from_raw_parts(ptr, len) }
+        };
+        let ev = CameraEvent::read_direct(event_id, bytes).expect("decode camera event");
+        // SAFETY: `ctx` points to `log` kept alive for the test's duration.
+        let log = unsafe { &*ctx.cast::<Mutex<Vec<(SurfaceToken, CameraEvent)>>>() };
+        log.lock().unwrap().push((target, ev));
+        NveModStatus::Ok.as_i32()
+    }
+    cam.set_event_sink(Some(NveDirectEventSink {
+        sink_ctx: Arc::as_ptr(&log).cast_mut().cast(),
+        emit_fn: Some(capture_emit),
+    }));
+
+    let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(11), 3);
+    let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(12), 4);
+    cam.insert_headless_session(sample_meta_for(10, surf_a));
+    cam.insert_headless_session(sample_meta_for(20, SurfaceToken::NULL));
+
+    // Live callbacks for owned session route strictly to `surf_a`.
+    cam.simulate_interrupted(10, CameraInterruptionReason::Backgrounded as u32);
+    cam.simulate_track_event(10, 1);
+    cam.simulate_track_event(10, 2);
+    cam.simulate_track_event(10, 3);
+    // Callbacks on a null-owner session never broadcast to `SurfaceToken::NULL`.
+    cam.simulate_interrupted(20, CameraInterruptionReason::Backgrounded as u32);
+    cam.simulate_track_event(20, 1);
+    cam.simulate_page_hide(20);
+
+    {
+        let mut events = log.lock().unwrap();
+        assert_eq!(events.len(), 6);
+        assert!(events.iter().all(|(t, _)| *t == surf_a));
+        events.clear();
+    }
+
+    // `pagehide` closes session 10 and emits one Closed event to `surf_a`.
+    cam.simulate_page_hide(10);
+    {
+        let mut events = log.lock().unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].0, surf_a);
+        assert!(matches!(
+            events[0].1,
+            CameraEvent::SessionStateChanged {
+                session_id: 10,
+                state: CameraSessionState::Closed
+            }
+        ));
+        events.clear();
+    }
+
+    // Late callbacks after close (or for an unknown session) MUST emit zero events.
+    cam.simulate_interrupted(10, CameraInterruptionReason::DeviceDisconnected as u32);
+    cam.simulate_track_event(10, 1);
+    cam.simulate_track_event(10, 2);
+    cam.simulate_track_event(10, 3);
+    cam.simulate_page_hide(10);
+    cam.simulate_interrupted(999, CameraInterruptionReason::Unknown as u32);
+    cam.simulate_track_event(999, 1);
+    cam.simulate_page_hide(999);
+    assert!(
+        log.lock().unwrap().is_empty(),
+        "late/closed-session callbacks must emit zero events (never SurfaceToken::NULL broadcast)"
+    );
+    cam.set_event_sink(None);
+
+    // CancelFilter::InstanceSurface matches only the exact (instance, surface) pair.
+    let f = CancelFilter::InstanceSurface(7, surf_a);
+    assert!(f.matches(7, 1, 10, surf_a));
+    assert!(!f.matches(8, 1, 10, surf_a));
+    assert!(!f.matches(7, 1, 10, surf_b));
+    assert!(!f.matches(7, 1, 10, SurfaceToken::NULL));
+    assert!(!CancelFilter::InstanceSurface(7, SurfaceToken::NULL).matches(
+        7,
+        1,
+        10,
+        SurfaceToken::NULL
+    ));
+    assert!(CancelFilter::Instance(7).matches(7, 1, 10, surf_b));
+    assert!(CancelFilter::InstanceToken(7, 42).matches(7, 42, 10, surf_b));
+    assert!(!CancelFilter::InstanceToken(7, 42).matches(7, 43, 10, surf_b));
+    assert!(CancelFilter::InstanceSession(7, 10).matches(7, 42, 10, surf_b));
+    assert!(!CancelFilter::InstanceSession(7, 10).matches(7, 42, 11, surf_b));
+}

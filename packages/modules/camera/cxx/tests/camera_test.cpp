@@ -293,12 +293,80 @@ void test_c11_cpp20_wire_byte_parity() {
   nve_c11_writer_free(&w);
 }
 
+class SpyCameraHost final : public nve::hybrid::HybridCameraHost {
+ public:
+  std::vector<NveSurfaceToken> torn_down;
+
+  nve::hybrid::CameraCapabilities capabilities(NveSurfaceToken) override { return {}; }
+  nve::hybrid::CameraPermissionState checkPermission(NveSurfaceToken, bool) override {
+    return nve::hybrid::CameraPermissionState::NotDetermined;
+  }
+  void requestPermission(NveSurfaceToken, uint64_t, bool,
+                         std::function<void(int32_t, nve::hybrid::CameraPermissionState)>) override {}
+  std::vector<nve::hybrid::CameraDeviceInfo> listDevices(NveSurfaceToken) override { return {}; }
+  std::vector<nve::hybrid::CameraFormatInfo> listFormats(NveSurfaceToken,
+                                                         std::string_view) override {
+    return {};
+  }
+  void openSession(NveSurfaceToken, uint64_t, const nve::hybrid::CameraSessionConfig&,
+                   std::function<void(int32_t, uint32_t)>) override {}
+  void configureSession(NveSurfaceToken, uint64_t, uint32_t,
+                        const nve::hybrid::CameraSessionConfig&,
+                        std::function<void(int32_t)>) override {}
+  void setActive(NveSurfaceToken, uint32_t, bool) override {}
+  void closeSession(NveSurfaceToken, uint32_t) override {}
+  void setZoom(NveSurfaceToken, uint32_t, float) override {}
+  void setTorch(NveSurfaceToken, uint32_t, nve::hybrid::CameraTorchMode) override {}
+  void focusPoint(NveSurfaceToken, uint32_t, float, float) override {}
+  void setExposureBias(NveSurfaceToken, uint32_t, float) override {}
+  void takePhoto(NveSurfaceToken, uint64_t, uint32_t, const nve::hybrid::PhotoCaptureOptions&,
+                 std::function<void(int32_t, nve::hybrid::CapturedPhoto)>) override {}
+  void startRecording(NveSurfaceToken, uint64_t, uint32_t, const nve::hybrid::RecordingOptions&,
+                      std::function<void(int32_t)>) override {}
+  void pauseRecording(NveSurfaceToken, uint32_t) override {}
+  void resumeRecording(NveSurfaceToken, uint32_t) override {}
+  void stopRecording(NveSurfaceToken, uint64_t, uint32_t,
+                     std::function<void(int32_t, nve::hybrid::RecordedVideo)>) override {}
+
+  void onSurfaceTeardown(NveSurfaceToken surface) noexcept override {
+    torn_down.push_back(surface);
+  }
+};
+
+void test_cpp_host_registration_surface_teardown_roundtrip() {
+  SpyCameraHost host;
+  nve::hybrid::CameraHostRegistration reg(host);
+  const NveModCameraHostOps* ops = reg.ops();
+  NVE_CHECK(ops != nullptr);
+  NVE_CHECK(ops->reserved == NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED);
+  NVE_CHECK(ops->host_ctx == &host);
+  NVE_CHECK(ops->on_surface_teardown != nullptr);
+
+  // Invoking the C-ABI slot directly reaches `HybridCameraHost::onSurfaceTeardown`.
+  const NveSurfaceToken tok{42u, 7u};
+  ops->on_surface_teardown(ops->host_ctx, tok);
+  NVE_CHECK(host.torn_down.size() == 1u);
+  NVE_CHECK(host.torn_down[0].surface_id == 42u);
+  NVE_CHECK(host.torn_down[0].reload_gen == 7u);
+
+  // Non-canonical null surface token is canonicalized to {0, 0}.
+  ops->on_surface_teardown(ops->host_ctx, NveSurfaceToken{0u, 99u});
+  NVE_CHECK(host.torn_down.size() == 2u);
+  NVE_CHECK(host.torn_down[1].surface_id == 0u);
+  NVE_CHECK(host.torn_down[1].reload_gen == 0u);
+
+  // Null host_ctx is ignored safely.
+  ops->on_surface_teardown(nullptr, tok);
+  NVE_CHECK(host.torn_down.size() == 2u);
+}
+
 }  // namespace
 
 int main() {
   test_video_frame_abi_and_callbacks();
   test_generated_table_and_direct_ffi_constants();
   test_c11_cpp20_wire_byte_parity();
+  test_cpp_host_registration_surface_teardown_roundtrip();
   std::puts("nve_camera_test: ALL PASSED");
   return 0;
 }

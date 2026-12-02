@@ -13,6 +13,8 @@ namespace nve::ios {
 bool register_os_modules(const NveRuntimeApi* api) noexcept;
 void unregister_os_modules() noexcept;
 void notify_incoming_url(NSString* url, NveSurfaceToken target = NveSurfaceToken{0u, 0u}) noexcept;
+/// Drops undrained deep links targeted at a destroyed scene's surface.
+void discard_surface_urls(uint32_t surface_id) noexcept;
 void notify_theme_changed() noexcept;
 
 }  // namespace nve::ios

@@ -371,7 +371,7 @@ where
     #[cfg(feature = "web-host-services")]
     let web_host = {
         let surface_token =
-            nve_abi::SurfaceToken::new(surface_id, (generation as u32).max(1));
+            nve_abi::SurfaceToken::new(surface_id, crate::host_direct::next_web_surface_gen());
         let host = WebHostServices::new_for_surface(surface_token);
         if !should_hydrate {
             session_val.bind_web_host_services(std::sync::Arc::clone(&host));

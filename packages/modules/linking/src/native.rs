@@ -151,26 +151,6 @@ impl LinkingBackend for NativeLinking {
             .unwrap_or_else(|e| e.into_inner())
             .take(BROADCAST_SURFACE))
     }
-
-    fn take_pending_url_for_surface(
-        &self,
-        surface: SurfaceToken,
-    ) -> Result<Option<String>, ServiceError> {
-        Ok(self
-            .inner
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take(surface.canonicalize().surface_id.raw()))
-    }
-
-    fn on_surface_teardown(&self, surface: SurfaceToken) {
-        self.inner
-            .pending
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .discard_surface(surface.canonicalize().surface_id.raw());
-    }
 }
 
 #[cfg(any(

@@ -20,6 +20,7 @@ use nve_dioxus::{DirectHostHandle, use_direct_event, use_direct_host};
 use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
 use nve_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, NotificationHaptic};
 use nve_host_services::{ServiceError, ServiceSlots};
+use nve_linking::generated::LinkingBackend as DirectLinkingOps;
 use nve_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, LinkingBackend, MAX_PENDING_URLS,
     NVE_MOD_LINKING_SERVICE_ID, validate_linking_url,

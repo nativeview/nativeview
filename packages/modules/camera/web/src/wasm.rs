@@ -5,17 +5,17 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{NveModStatus, SurfaceToken};
 use nve_camera::{
-    emit_camera_device_list_changed, emit_camera_interrupted, emit_camera_session_state_changed,
-    CameraCapabilities, CameraConstraintKind, CameraInterruptionReason, CameraPermissionState,
-    CameraPosition, CameraSessionConfig, CameraSessionState,
+    emit_camera_device_list_changed, emit_camera_session_state_changed, CameraCapabilities,
+    CameraConstraintKind, CameraPermissionState, CameraPosition, CameraSessionConfig,
+    CameraSessionState,
 };
 use nve_host_services::ReentrantSlotSlab;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsValue;
 
 use crate::types::{
-    map_web_camera_error_name, parse_enumerated_devices, CameraSlabCounts, PendingCameraCallback,
-    WebCameraShared, WebSessionMeta,
+    map_web_camera_error_name, parse_enumerated_devices, CameraSlabCounts, CancelFilter,
+    PendingCameraCallback, WebCameraShared, WebSessionMeta,
 };
 use crate::{wasm_capture, wasm_js};
 
@@ -46,13 +46,6 @@ struct WatcherSlot {
     _on_devices: StrClosure,
     _on_interrupted: TrackClosure,
     _on_page_hide: SessionIdClosure,
-}
-
-pub(crate) enum CancelFilter {
-    Instance(u64),
-    InstanceToken(u64, u64),
-    InstanceSession(u64, u32),
-    InstanceSurface(u64, SurfaceToken),
 }
 
 thread_local! {
@@ -154,39 +147,15 @@ pub(crate) fn attach_watcher(instance_id: u64, shared: Arc<WebCameraShared>) {
     let on_interrupted = Closure::<dyn FnMut(u32, u32)>::new(move |session_id: u32, reason: u32| {
         WATCHERS.with(|s| s.borrow_mut().enter(instance_id));
         let _guard = ActiveWatcherGuard(instance_id);
-        let owner = shared_int.session_owner(session_id);
-        shared_int.mark_session_state(session_id, CameraSessionState::Interrupted);
-        if let Some(sink) = shared_int.event_sink() {
-            let r = u8::try_from(reason)
-                .ok()
-                .and_then(CameraInterruptionReason::from_u8)
-                .unwrap_or(CameraInterruptionReason::Unknown);
-            let _ = emit_camera_interrupted(sink, owner, session_id, r);
-            let _ = emit_camera_session_state_changed(
-                sink,
-                owner,
-                session_id,
-                CameraSessionState::Interrupted,
-            );
-        }
+        shared_int.on_interrupted_event(session_id, reason);
     });
     let shared_hide = Arc::clone(&shared);
     let on_page_hide = Closure::<dyn FnMut(u32)>::new(move |session_id: u32| {
         WATCHERS.with(|s| s.borrow_mut().enter(instance_id));
         let _guard = ActiveWatcherGuard(instance_id);
         let removed = shared_hide.remove_session(session_id);
-        let owner = removed.as_ref().map_or(SurfaceToken::NULL, |m| m.owner_surface);
-        let removed_js = close_session(instance_id, session_id);
-        if (removed.is_some() || removed_js)
-            && let Some(sink) = shared_hide.event_sink()
-        {
-            let _ = emit_camera_session_state_changed(
-                sink,
-                owner,
-                session_id,
-                CameraSessionState::Closed,
-            );
-        }
+        let _ = close_session(instance_id, session_id);
+        shared_hide.emit_session_closed_if_owned(session_id, removed.map(|m| m.owner_surface));
     });
     let dc_js = on_device_change.as_ref().clone();
     let devs_js = on_devices.as_ref().clone();
@@ -368,7 +337,9 @@ pub(crate) fn start_open_or_configure_session(
             state,
             enable_frame_processor: enable_frame_proc,
         });
-        if let Some(sink) = shared_ok.event_sink() {
+        if !owner_surface.is_null()
+            && let Some(sink) = shared_ok.event_sink()
+        {
             let _ = emit_camera_session_state_changed(sink, owner_surface, session_id, state);
         }
         match done_ok.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -394,46 +365,7 @@ pub(crate) fn start_open_or_configure_session(
     let on_track = Closure::<dyn FnMut(u32, u32)>::new(move |sid: u32, kind: u32| {
         SESSION_LISTENERS.with(|s| s.borrow_mut().enter(sid));
         let _guard = ActiveSessionGuard(sid);
-        let Some(sink) = shared_track.event_sink() else {
-            return;
-        };
-        let owner = shared_track.session_owner(sid);
-        match kind {
-            1 => {
-                shared_track.mark_session_state(sid, CameraSessionState::Interrupted);
-                let _ = emit_camera_interrupted(
-                    sink,
-                    owner,
-                    sid,
-                    CameraInterruptionReason::DeviceDisconnected,
-                );
-                let _ = emit_camera_session_state_changed(
-                    sink,
-                    owner,
-                    sid,
-                    CameraSessionState::Interrupted,
-                );
-            }
-            2 => {
-                shared_track.mark_session_state(sid, CameraSessionState::Interrupted);
-                let _ = emit_camera_interrupted(
-                    sink,
-                    owner,
-                    sid,
-                    CameraInterruptionReason::InUseByAnotherClient,
-                );
-            }
-            3 => {
-                shared_track.mark_session_state(sid, CameraSessionState::Active);
-                let _ = emit_camera_session_state_changed(
-                    sink,
-                    owner,
-                    sid,
-                    CameraSessionState::Active,
-                );
-            }
-            _ => {}
-        }
+        shared_track.on_track_event(sid, kind);
     });
 
     let shared_frame = Arc::clone(&shared);
@@ -529,17 +461,8 @@ pub(crate) fn cancel_ops(filter: CancelFilter) {
     let mut targets: Vec<(u64, Arc<Mutex<Option<PendingCameraCallback>>>)> = Vec::new();
     let (_keys, evicted) = PENDING_OPS.with(|s| {
         s.borrow_mut().remove_where(
-            |tok, slot| match filter {
-                CancelFilter::Instance(inst) => slot.instance_id == inst,
-                CancelFilter::InstanceToken(inst, wanted) => {
-                    slot.instance_id == inst && tok == wanted
-                }
-                CancelFilter::InstanceSession(inst, sid) => {
-                    slot.instance_id == inst && slot.session_id == sid
-                }
-                CancelFilter::InstanceSurface(inst, surf) => {
-                    slot.instance_id == inst && slot.owner_surface == surf
-                }
+            |tok, slot| {
+                filter.matches(slot.instance_id, tok, slot.session_id, slot.owner_surface)
             },
             |tok, slot| targets.push((tok, Arc::clone(&slot.on_done))),
         )

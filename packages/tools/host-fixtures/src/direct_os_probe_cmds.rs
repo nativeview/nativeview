@@ -13,6 +13,7 @@ use nve_filesystem::{
 };
 use nve_haptics::generated::HapticsBackend as _;
 use nve_haptics::{DirectHapticsClient, ImpactStyle, NotificationHaptic};
+use nve_linking::generated::LinkingBackend as _;
 use nve_linking::DirectLinkingClient;
 use nve_secure_store::generated::SecureStoreBackend as _;
 use nve_secure_store::DirectSecureStoreClient;

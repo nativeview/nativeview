@@ -172,19 +172,21 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
 
     let h1 = Rc::clone(&hits_s1);
     let l1 = Rc::clone(&last_s1_len);
-    let sub1 = bus.subscribe_for_session(svc, ev, 1, move |payload| {
+    let sub1 = bus.subscribe_for_session(svc, ev, Some(1), move |payload| {
         h1.set(h1.get() + 1);
         l1.set(payload.len());
     });
     let h2 = Rc::clone(&hits_s2);
-    let _sub2 = bus.subscribe_for_session(svc, ev, 2, move |_| {
+    let _sub2 = bus.subscribe_for_session(svc, ev, Some(2), move |_| {
         h2.set(h2.get() + 1);
     });
     let hu = Rc::clone(&hits_unbound);
-    let sub_unbound = bus.subscribe_for_session(svc, ev, DIRECT_EVENT_SESSION_UNBOUND, move |_| {
+    let sub_unbound = bus.subscribe_for_session(svc, ev, None, move |_| {
         hu.set(hu.get() + 1);
     });
 
+    let mut payload_s0 = [0u8; 12];
+    payload_s0[..4].copy_from_slice(&0u32.to_le_bytes());
     let mut payload_s1 = [0u8; 12];
     payload_s1[..4].copy_from_slice(&1u32.to_le_bytes());
     let mut payload_s2 = [0u8; 12];
@@ -233,7 +235,7 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
     let sub1_id = sub1.id();
     let count_before = bus.subscriber_count();
     let ((), allocs_rebind) = nve_test_support::count_allocs(|| {
-        sub1.set_session_id(2);
+        sub1.set_session_id(Some(2));
     });
     assert_eq!(allocs_rebind, 0);
     assert_eq!(sub1.id(), sub1_id);
@@ -244,18 +246,32 @@ fn session_filter_skips_mismatched_and_unbound_with_zero_allocs_and_updates_dyna
     assert_eq!(hits_s1.get(), 201);
     assert_eq!(hits_s2.get(), 1);
 
-    // (d) `u32::MAX` (DIRECT_EVENT_SESSION_UNBOUND) suppresses delivery even for payload starting with u32::MAX.
+    // (d) `None` suppresses delivery even for payloads starting with `0` or `u32::MAX`, while
+    // `Some(0)` and `Some(u32::MAX)` match strictly their exact session IDs (zero sentinel footguns).
     let mut payload_max = [0u8; 8];
     payload_max[..4].copy_from_slice(&u32::MAX.to_le_bytes());
-    sub1.set_session_id(DIRECT_EVENT_SESSION_UNBOUND);
-    let (delivered_max, allocs_max) =
-        nve_test_support::count_allocs(|| bus.dispatch(svc, ev, 0, &payload_max));
-    assert!(!delivered_max);
-    assert_eq!(allocs_max, 0);
+    sub1.set_session_id(None);
+    let (delivered_none, allocs_none) = nve_test_support::count_allocs(|| {
+        bus.dispatch(svc, ev, 0, &payload_s0) || bus.dispatch(svc, ev, 0, &payload_max)
+    });
+    assert!(!delivered_none);
+    assert_eq!(allocs_none, 0);
     assert_eq!(hits_unbound.get(), 0);
 
-    // Rebinding unbound subscriber to 0 (unfiltered) delivers immediately.
-    sub_unbound.set_session_id(DIRECT_EVENT_SESSION_UNFILTERED);
-    assert!(bus.dispatch(svc, ev, 0, &payload_s99));
+    sub_unbound.set_session_id(Some(0));
+    let (delivered_zero, allocs_zero) = nve_test_support::count_allocs(|| {
+        let m_other = bus.dispatch(svc, ev, 0, &payload_s99);
+        let m_zero = bus.dispatch(svc, ev, 0, &payload_s0);
+        !m_other && m_zero
+    });
+    assert!(delivered_zero);
+    assert_eq!(allocs_zero, 0);
     assert_eq!(hits_unbound.get(), 1);
+
+    sub_unbound.set_session_id(Some(u32::MAX));
+    let (delivered_max, allocs_max) =
+        nve_test_support::count_allocs(|| bus.dispatch(svc, ev, 0, &payload_max));
+    assert!(delivered_max);
+    assert_eq!(allocs_max, 0);
+    assert_eq!(hits_unbound.get(), 2);
 }

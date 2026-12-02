@@ -39,12 +39,10 @@ fn next_session_id() -> u32 {
 #[cfg(target_arch = "wasm32")]
 impl WebCamera {
     fn resolve_session_owner(&self, session_id: u32, surface: SurfaceToken) -> SurfaceToken {
-        let existing = self.shared.session_owner(session_id);
-        if existing.is_null() {
-            surface.canonicalize()
-        } else {
-            existing
-        }
+        self.shared
+            .session_owner(session_id)
+            .filter(|t| !t.is_null())
+            .unwrap_or_else(|| surface.canonicalize())
     }
 }
 
@@ -214,10 +212,9 @@ impl CameraAsyncBackend for WebCamera {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let owner = self.resolve_session_owner(session_id, surface);
+            let _ = surface;
             on_done(wasm_capture::start_recording(
                 self.instance_id,
-                owner,
                 session_id,
                 &opts,
                 Arc::clone(&self.shared),
@@ -271,7 +268,7 @@ impl CameraAsyncBackend for WebCamera {
 
     fn cancel(&self, request_id: u64) {
         #[cfg(target_arch = "wasm32")]
-        wasm_impl::cancel_ops(wasm_impl::CancelFilter::InstanceToken(
+        wasm_impl::cancel_ops(crate::types::CancelFilter::InstanceToken(
             self.instance_id,
             request_id,
         ));
@@ -340,10 +337,8 @@ impl CameraBackend for WebCamera {
         }
         #[cfg(target_arch = "wasm32")]
         {
-            let owner = self.shared.session_owner(session_id);
             wasm_capture::start_recording(
                 self.instance_id,
-                owner,
                 session_id,
                 &opts,
                 Arc::clone(&self.shared),

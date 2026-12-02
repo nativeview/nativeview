@@ -375,6 +375,10 @@ NveIosPairConfig NveResolveLaunchPairConfig(void) {
     self.window.rootViewController = nil;
     self.window = nil;
   }
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+  // Undrained deep links targeted at this scene's surface can never be delivered.
+  nve::ios::discard_surface_urls(_surfaceId);
+#endif
   id<UIApplicationDelegate> appDelegate = UIApplication.sharedApplication.delegate;
   if ([appDelegate isKindOfClass:[NveIosAppDelegate class]] && _surfaceId != 0u) {
     [(NveIosAppDelegate *)appDelegate unregisterSceneForSurfaceId:_surfaceId session:scene.session];

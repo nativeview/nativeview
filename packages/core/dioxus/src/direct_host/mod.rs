@@ -20,8 +20,7 @@ mod event_bus;
 
 pub use event_bus::{
     try_use_direct_event_bus, use_direct_event, use_direct_event_bus, use_direct_session_event,
-    DirectEventBus, DirectEventSubscription, DIRECT_EVENT_SESSION_UNBOUND,
-    DIRECT_EVENT_SESSION_UNFILTERED,
+    DirectEventBus, DirectEventSubscription,
 };
 
 use std::cell::Cell;

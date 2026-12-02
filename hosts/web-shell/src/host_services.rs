@@ -9,29 +9,30 @@ use std::any::{Any, TypeId};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    NveDirectEventSink, NveDirectHostEnv, SurfaceId, SurfaceToken, METHOD_WINDOW_SET_INSPECTOR,
-    SERVICE_WINDOW,
+    METHOD_WINDOW_SET_INSPECTOR, NveDirectEventSink, NveDirectHostEnv, SERVICE_WINDOW, SurfaceId,
+    SurfaceToken,
 };
-use nve_camera::CameraBackend;
+use nve_camera::{CameraBackend, box_camera_host_ops};
 use nve_camera_web::WebCamera;
-use nve_clipboard::ClipboardBackend;
+use nve_clipboard::{ClipboardBackend, box_clipboard_host_ops};
 use nve_clipboard_web::WebClipboard;
-use nve_desktop_menu::DesktopMenuBackend;
+use nve_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
 use nve_desktop_menu_web::WebDesktopMenu;
-use nve_haptics::HapticsBackend;
+use nve_haptics::{HapticsBackend, box_haptics_backend_host_ops};
 use nve_haptics_web::WebHaptics;
 use nve_host_services::{
     CompletionSink, HostCallbackBridge, HostEvent, HostServiceProvider, HostServiceRegistry,
     InvokeResult, ServiceError, ServiceSlots, TypedEventBus,
 };
 use nve_interop::NveChannelBus;
-use nve_linking::LinkingBackend;
+use nve_linking::{LinkingBackend, box_linking_backend_host_ops};
 use nve_linking_web::WebLinking;
-use nve_system_env::SystemEnvBackend;
+use nve_system_env::{SystemEnvBackend, box_system_env_backend_host_ops};
 use nve_system_env_web::{WebSystemEnv, WebThemeWatcher};
 
 use crate::host_direct::{
-    next_web_surface_gen, WebDirectCompletion, WebDirectEvent, WebDirectState,
+    DirectOpsEntry, WebDirectCompletion, WebDirectEvent, WebDirectState, lock_unpoisoned,
+    next_web_surface_gen,
 };
 
 /// Composite browser host-capability service bound to web-hosted NVE apps via Direct-First
@@ -54,15 +55,33 @@ impl WebHostServices {
     }
 
     pub fn new_for_surface(surface: SurfaceToken) -> Arc<Self> {
-        Self::with_components(surface, Arc::new(WebCamera::new()), Arc::new(WebClipboard::new()), Arc::new(WebSystemEnv::new()))
+        Self::with_components(
+            surface,
+            Arc::new(WebCamera::new()),
+            Arc::new(WebClipboard::new()),
+            Arc::new(WebSystemEnv::new()),
+        )
     }
 
     pub fn headless(clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
-        Self::headless_for_surface(SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()), clipboard, system_env)
+        Self::headless_for_surface(
+            SurfaceToken::new(SurfaceId::ROOT, next_web_surface_gen()),
+            clipboard,
+            system_env,
+        )
     }
 
-    pub fn headless_for_surface(surface: SurfaceToken, clipboard: Arc<WebClipboard>, system_env: Arc<WebSystemEnv>) -> Arc<Self> {
-        Self::with_components(surface, Arc::new(WebCamera::headless()), clipboard, system_env)
+    pub fn headless_for_surface(
+        surface: SurfaceToken,
+        clipboard: Arc<WebClipboard>,
+        system_env: Arc<WebSystemEnv>,
+    ) -> Arc<Self> {
+        Self::with_components(
+            surface,
+            Arc::new(WebCamera::headless()),
+            clipboard,
+            system_env,
+        )
     }
 
     fn with_components(
@@ -71,12 +90,20 @@ impl WebHostServices {
         clipboard: Arc<WebClipboard>,
         system_env: Arc<WebSystemEnv>,
     ) -> Arc<Self> {
-        let (linking, haptics, desktop_menu) = (Arc::new(WebLinking::new()), Arc::new(WebHaptics::new()), Arc::new(WebDesktopMenu::new()));
-        let direct = WebDirectState::new(
-            surface,
-            Arc::clone(&camera), Arc::clone(&clipboard), Arc::clone(&system_env),
-            Arc::clone(&linking), Arc::clone(&haptics), Arc::clone(&desktop_menu),
+        let (linking, haptics, desktop_menu) = (
+            Arc::new(WebLinking::new()),
+            Arc::new(WebHaptics::new()),
+            Arc::new(WebDesktopMenu::new()),
         );
+        let ops: Vec<Box<dyn DirectOpsEntry>> = vec![
+            Box::new(box_camera_host_ops(Arc::clone(&camera))),
+            Box::new(box_clipboard_host_ops(Arc::clone(&clipboard))),
+            Box::new(box_system_env_backend_host_ops(Arc::clone(&system_env))),
+            Box::new(box_linking_backend_host_ops(Arc::clone(&linking))),
+            Box::new(box_haptics_backend_host_ops(Arc::clone(&haptics))),
+            Box::new(box_desktop_menu_backend_host_ops(Arc::clone(&desktop_menu))),
+        ];
+        let direct = WebDirectState::new(surface, ops);
         camera.set_event_sink(Some(direct.event_sink()));
         let slots = ServiceSlots::builder()
             .set::<dyn CameraBackend>(Arc::clone(&camera) as Arc<dyn CameraBackend>)
@@ -87,8 +114,14 @@ impl WebHostServices {
             .set::<dyn DesktopMenuBackend>(desktop_menu as Arc<dyn DesktopMenuBackend>)
             .build();
         Arc::new(Self {
-            registry: HostServiceRegistry::new(), direct, slots, camera, clipboard, system_env,
-            pending_inspector: Mutex::new(None), inspector_wake: Mutex::new(None),
+            registry: HostServiceRegistry::new(),
+            direct,
+            slots,
+            camera,
+            clipboard,
+            system_env,
+            pending_inspector: Mutex::new(None),
+            inspector_wake: Mutex::new(None),
         })
     }
 
@@ -179,19 +212,21 @@ impl WebHostServices {
 
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn set_inspector_wake(&self, wake: Option<Arc<dyn Fn() + Send + Sync>>) {
-        *self.inspector_wake.lock().unwrap_or_else(|e| e.into_inner()) = wake;
+        *lock_unpoisoned(&self.inspector_wake) = wake;
     }
 
     pub fn take_pending_inspector(&self) -> Option<Option<u8>> {
-        self.pending_inspector.lock().unwrap_or_else(|e| e.into_inner()).take()
+        lock_unpoisoned(&self.pending_inspector).take()
     }
 
     fn handle_window_inspector(&self, request: &[u8]) -> Result<InvokeResult, ServiceError> {
         if request.len() > 1 {
-            return Err(ServiceError::InvalidArg("METHOD_WINDOW_SET_INSPECTOR expects 0 or 1 byte".to_owned()));
+            return Err(ServiceError::InvalidArg(
+                "METHOD_WINDOW_SET_INSPECTOR expects 0 or 1 byte".to_owned(),
+            ));
         }
-        *self.pending_inspector.lock().unwrap_or_else(|e| e.into_inner()) = Some(request.first().copied());
-        let wake = self.inspector_wake.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        *lock_unpoisoned(&self.pending_inspector) = Some(request.first().copied());
+        let wake = lock_unpoisoned(&self.inspector_wake).clone();
         if let Some(cb) = wake {
             cb();
         }
@@ -225,13 +260,8 @@ impl HostServiceProvider for WebHostServices {
         if service_id == SERVICE_WINDOW && method_id == METHOD_WINDOW_SET_INSPECTOR {
             return self.handle_window_inspector(request);
         }
-        self.registry.invoke_raw_with_id_for_owner(
-            owner_tag,
-            service_id,
-            method_id,
-            request_id,
-            request,
-        )
+        self.registry
+            .invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
     }
 
     fn typed_service(
@@ -291,9 +321,9 @@ pub(crate) mod wasm_drain {
     #[cfg(feature = "dev")]
     use std::collections::HashMap;
     use std::rc::{Rc, Weak};
+    use std::sync::Arc;
     #[cfg(feature = "dev")]
     use std::sync::Mutex;
-    use std::sync::Arc;
 
     use nve_abi::NveHostEventBatchBuilder;
     #[cfg(feature = "dev")]
@@ -392,33 +422,23 @@ pub(crate) mod wasm_drain {
             let token = ClipboardAsyncBackend::read_text_async(
                 self.services.clipboard().as_ref(),
                 Box::new(move |res| {
-                    let tok = *tok_cb.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(tok) = tok {
-                        results_cb
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .insert(tok, res);
+                    if let Some(tok) = *crate::host_direct::lock_unpoisoned(&tok_cb) {
+                        crate::host_direct::lock_unpoisoned(&results_cb).insert(tok, res);
                     } else {
-                        *sync_cb.lock().unwrap_or_else(|e| e.into_inner()) = Some(res);
+                        *crate::host_direct::lock_unpoisoned(&sync_cb) = Some(res);
                     }
                 }),
             );
             match token {
-                None => {
-                    let res = sync_res.lock().unwrap_or_else(|e| e.into_inner()).take();
-                    match res {
-                        Some(Ok(Some(t))) => format!("sync:{t}"),
-                        Some(Ok(None)) | None => "sync-none".to_owned(),
-                        Some(Err(st)) => format!("err:{}", st.as_i32()),
-                    }
-                }
+                None => match crate::host_direct::lock_unpoisoned(&sync_res).take() {
+                    Some(Ok(Some(t))) => format!("sync:{t}"),
+                    Some(Ok(None)) | None => "sync-none".to_owned(),
+                    Some(Err(st)) => format!("err:{}", st.as_i32()),
+                },
                 Some(tok) => {
-                    *tok_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(tok);
-                    let already = sync_res.lock().unwrap_or_else(|e| e.into_inner()).take();
-                    if let Some(already) = already {
-                        self.probe_results
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
+                    *crate::host_direct::lock_unpoisoned(&tok_slot) = Some(tok);
+                    if let Some(already) = crate::host_direct::lock_unpoisoned(&sync_res).take() {
+                        crate::host_direct::lock_unpoisoned(&self.probe_results)
                             .insert(tok, already);
                     }
                     // Pause auto-drain so the E2E probe can inspect the resolved status directly.
@@ -430,12 +450,7 @@ pub(crate) mod wasm_drain {
 
         #[cfg(feature = "dev")]
         pub(crate) fn debug_take_clipboard_result(&self, request_id: u64) -> String {
-            match self
-                .probe_results
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&request_id)
-            {
+            match crate::host_direct::lock_unpoisoned(&self.probe_results).remove(&request_id) {
                 None => "none".to_owned(),
                 Some(Ok(Some(t))) => format!("ok:{t}"),
                 Some(Ok(None)) => "ok-none".to_owned(),
@@ -460,12 +475,10 @@ pub(crate) mod wasm_drain {
             let active = Rc::new(Cell::new(true));
             let scheduled = Rc::new(Cell::new(false));
             let borrow_retries = Rc::new(Cell::new(0u8));
-            let batch_builder = Rc::new(RefCell::new(NveHostEventBatchBuilder::with_capacity(
-                1024,
-            )));
-            let direct_completions = Rc::new(RefCell::new(Vec::<WebDirectCompletion>::with_capacity(
-                16,
-            )));
+            let batch_builder =
+                Rc::new(RefCell::new(NveHostEventBatchBuilder::with_capacity(1024)));
+            let direct_completions =
+                Rc::new(RefCell::new(Vec::<WebDirectCompletion>::with_capacity(16)));
             let direct_events = Rc::new(RefCell::new(Vec::<WebDirectEvent>::with_capacity(16)));
             let theme_watcher = services.install_theme_watcher();
             let owner_key = Arc::as_ptr(&services) as usize;
@@ -507,7 +520,9 @@ pub(crate) mod wasm_drain {
                                 match cmd {
                                     Some(bits) => {
                                         let _ = guard.set_inspector_flags_synced(
-                                            nve_inspector_web::InspectorFlags::from_bits_truncate(bits),
+                                            nve_inspector_web::InspectorFlags::from_bits_truncate(
+                                                bits,
+                                            ),
                                         );
                                     }
                                     None => {
@@ -572,9 +587,11 @@ pub(crate) mod wasm_drain {
             services.direct_state().set_on_ready(Some(Arc::new(move || {
                 invoke_wake_trampoline(owner_key, false);
             })));
-            services.completion_sink().set_on_ready(Some(Arc::new(move || {
-                invoke_wake_trampoline(owner_key, false);
-            })));
+            services
+                .completion_sink()
+                .set_on_ready(Some(Arc::new(move || {
+                    invoke_wake_trampoline(owner_key, false);
+                })));
             services.set_inspector_wake(Some(Arc::new(move || {
                 invoke_wake_trampoline(owner_key, false);
             })));
@@ -602,7 +619,6 @@ pub(crate) mod wasm_drain {
                 list.borrow_mut().retain(|(k, _)| *k != owner_key);
             });
             cancel_owner_microtasks(owner_key);
-            self.services.camera().set_event_sink(None);
             let _ = self.services.cancel_pending();
             self.services.notify_surface_teardown();
         }
@@ -619,8 +635,6 @@ pub(crate) mod wasm_drain {
 
 impl Drop for WebHostServices {
     fn drop(&mut self) {
-        self.camera.set_event_sink(None);
-        self.camera.cancel_pending();
         self.direct.notify_surface_teardown();
     }
 }

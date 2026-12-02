@@ -27,6 +27,7 @@ use nve_clipboard::generated::{
 use nve_clipboard::{box_clipboard_host_ops, DirectClipboardClient, MemoryClipboard};
 use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
 use nve_haptics::{box_haptics_backend_host_ops, DirectHapticsClient, MemoryHaptics};
+use nve_linking::generated::LinkingBackend as DirectLinkingOps;
 use nve_linking::{box_linking_backend_host_ops, DirectLinkingClient, MemoryLinking};
 use nve_runtime::{
     nve_runtime_direct_event_sink, DirectDrainScratch, DirectEventHub, DirectSurfaceQueue,
