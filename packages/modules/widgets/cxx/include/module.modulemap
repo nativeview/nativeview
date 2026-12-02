@@ -1,0 +1,4 @@
+module WidgetsHybridAbi [system] {
+  header "nve/widgets/WidgetsHybridAbi.generated.h"
+  export *
+}

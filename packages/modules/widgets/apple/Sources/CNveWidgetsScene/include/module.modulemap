@@ -1,0 +1,1 @@
+extern module CNveWidgetsScene "../../../../include/module.modulemap"

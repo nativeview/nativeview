@@ -4,8 +4,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define NVE_WIDGETS_DETAIL_USE_CLANG_CNVEABI_MODULE 0
+#if defined(__clang__)
+#if defined(__has_feature) && defined(__has_include)
+#if __has_feature(modules) && !__has_include("nve/generated/nve_abi.generated.h")
+#undef NVE_WIDGETS_DETAIL_USE_CLANG_CNVEABI_MODULE
+#define NVE_WIDGETS_DETAIL_USE_CLANG_CNVEABI_MODULE 1
+#endif
+#endif
+#endif
+#if NVE_WIDGETS_DETAIL_USE_CLANG_CNVEABI_MODULE
+#pragma clang module import CNveAbi
+#else
 #include "nve/generated/nve_abi.generated.h"
 #include "nve/generated/nve_runtime_abi.generated.h"
+#endif
+#undef NVE_WIDGETS_DETAIL_USE_CLANG_CNVEABI_MODULE
 
 #ifdef __cplusplus
 extern "C" {
