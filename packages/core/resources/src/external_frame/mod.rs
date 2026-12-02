@@ -5,6 +5,7 @@
 //! allocations on clone, drop, publish, take, peek, and CPU plane mapping.
 
 mod lease;
+mod source;
 mod sync;
 
 use std::ffi::c_void;
@@ -14,10 +15,16 @@ use std::mem::{align_of, offset_of, size_of};
 use nve_abi::ReprEnum;
 
 pub use lease::{CpuFrameDesc, CpuPlanesGuard, ExternalFrameLease};
+pub use source::{
+    ExternalFrameHub, ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle,
+};
 pub use sync::{
     FrameBackpressureGate, FramePermit, FrameWakeFn, LatestFrameSlot, OwnedFramePermit,
     DEFAULT_MAX_IN_FLIGHT_FRAMES, MAX_IN_FLIGHT_FRAMES,
 };
+
+/// Capability-neutral alias for [`NveVideoFrame`] used by backend rendering seams.
+pub type ExternalFrame = NveVideoFrame;
 
 /// Wire/ABI version of [`NveVideoFrame`].
 pub const NVE_VIDEO_FRAME_VERSION: u8 = 1;
@@ -402,6 +409,21 @@ impl NveVideoFrame {
     #[inline]
     pub fn backing_kind_enum(&self) -> Option<FrameBackingKind> {
         FrameBackingKind::try_from_u8(self.backing_kind)
+    }
+
+    #[inline]
+    pub fn color_space_enum(&self) -> Option<FrameColorSpace> {
+        FrameColorSpace::try_from_u8(self.color_space)
+    }
+
+    #[inline]
+    pub fn color_range_enum(&self) -> Option<FrameColorRange> {
+        FrameColorRange::try_from_u8(self.color_range)
+    }
+
+    #[inline]
+    pub fn transfer_enum(&self) -> Option<FrameTransfer> {
+        FrameTransfer::try_from_u8(self.transfer)
     }
 
     #[inline]

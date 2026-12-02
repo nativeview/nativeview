@@ -12,8 +12,21 @@ use std::cell::Cell;
 use std::sync::Arc;
 
 use nve_abi::EventBatchBuf;
+use nve_resources::external_frame::{
+    ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle, ExternalTextureId,
+};
 use nve_store::{NodeId, NodeStore, Rgba, TableSlot};
+use nve_tables::tables::ImageFit;
 use skia_safe::{Canvas, Paint, Path, Picture};
+
+/// Declarative live external-texture binding returned by [`SkiaTableSystem::external_texture`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExternalTextureBinding {
+    pub texture_id: ExternalTextureId,
+    pub fit: ImageFit,
+    pub mirror_x: bool,
+    pub quarter_turns: u8,
+}
 
 /// Recording target handed to [`SkiaTableSystem::paint`]: a native Skia canvas in node-local
 /// logical coordinates `(0..width, 0..height)`, already clipped to the node bounds.
@@ -122,6 +135,13 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// contexts).
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool;
 
+    /// Returns a live external-texture binding for `node` (bypassing `PluginPictureCache`).
+    ///
+    /// Static Skia plugins leave the default `None`.
+    fn external_texture(&self, _store: &NodeStore, _node: NodeId) -> Option<ExternalTextureBinding> {
+        None
+    }
+
     /// Whether [`Self::paint`] composites only like `SrcOver` (or calls
     /// [`PluginCanvas::isolate`] itself before a `Clear` / `Src` blend). The default `false`
     /// composites the plugin's picture through its own layer, so a `canvas.clear(..)` never
@@ -215,6 +235,7 @@ impl RemovedNodeLog {
 /// Registry of [`SkiaTableSystem`] plugins installed on a Skia renderer.
 pub struct SkiaTableRegistry {
     systems: Vec<Arc<dyn SkiaTableSystem>>,
+    external_frames: Arc<ExternalFrameRegistry>,
     generation: u64,
     removed: RemovedNodeLog,
 }
@@ -229,9 +250,30 @@ impl SkiaTableRegistry {
     pub fn new() -> Self {
         Self {
             systems: Vec::new(),
+            external_frames: Arc::new(ExternalFrameRegistry::new()),
             generation: crate::next_plugin_epoch(),
             removed: RemovedNodeLog::new(),
         }
+    }
+
+    /// Returns the [`ExternalFrameRegistry`] consulted for [`ExternalTextureBinding`] nodes.
+    #[inline]
+    pub fn external_frames(&self) -> &Arc<ExternalFrameRegistry> {
+        &self.external_frames
+    }
+
+    /// Replaces this registry's [`ExternalFrameRegistry`] with a shared host registry.
+    pub fn set_external_frames(&mut self, registry: Arc<ExternalFrameRegistry>) -> &mut Self {
+        self.external_frames = registry;
+        self
+    }
+
+    /// Registers an [`ExternalFrameSource`] onto this registry's [`ExternalFrameRegistry`].
+    pub fn register_external_frame_source(
+        &self,
+        source: Arc<dyn ExternalFrameSource>,
+    ) -> ExternalSourceHandle {
+        self.external_frames.register(source)
     }
 
     pub fn register<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {

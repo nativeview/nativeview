@@ -100,6 +100,7 @@ pub(crate) fn trim_renderer_caches(
         }
         MemoryPressureLevel::Critical => {
             caches.evict_gpu_entries();
+            caches.external_textures.clear();
             caches.images.clear();
             caches.plugins.clear();
             caches.shadow_tiles.clear();

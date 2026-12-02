@@ -3069,6 +3069,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-camera-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-camera",
+ "nve-engine",
+ "nve-resources",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+]
+
+[[package]]
 name = "nve-camera-web"
 version = "0.1.0"
 dependencies = [
@@ -4337,6 +4352,22 @@ dependencies = [
  "nve-abi",
  "nve-codec",
  "nve-store",
+]
+
+[[package]]
+name = "nve-video-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-engine",
+ "nve-hash",
+ "nve-resources",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-video",
 ]
 
 [[package]]

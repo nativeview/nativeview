@@ -113,8 +113,8 @@ pub use pixel_buffer::PixelBuffer;
 pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStackingStyleSource};
 pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{
-    retained_picture_bytes, FramePaintLayers, PaintLayer, PluginCanvas, SkiaTableRegistry,
-    SkiaTableSystem,
+    retained_picture_bytes, ExternalTextureBinding, FramePaintLayers, PaintLayer, PluginCanvas,
+    SkiaTableRegistry, SkiaTableSystem,
 };
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use nve_engine::editing::{
@@ -211,6 +211,19 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.base_plugin_epoch = next_plugin_epoch();
         self.plugin_base_epoch_dirty = true;
         &mut self.table_registry
+    }
+
+    #[inline]
+    pub fn external_frames(&self) -> &Arc<nve_resources::external_frame::ExternalFrameRegistry> {
+        self.table_registry.external_frames()
+    }
+
+    #[inline]
+    pub fn register_external_frame_source(
+        &self,
+        source: Arc<dyn nve_resources::external_frame::ExternalFrameSource>,
+    ) -> nve_resources::external_frame::ExternalSourceHandle {
+        self.table_registry.register_external_frame_source(source)
     }
 
     #[inline]

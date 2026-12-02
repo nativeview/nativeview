@@ -1,0 +1,30 @@
+[package]
+name = "nve-camera-skia"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+skia-metal = ["nve-backend-skia/skia-metal"]
+
+[dependencies]
+nve-backend-skia = { workspace = true }
+nve-camera = { workspace = true }
+nve-resources = { workspace = true }
+nve-store = { workspace = true }
+nve-tables = { workspace = true }
+
+[dev-dependencies]
+nve-abi = { workspace = true }
+nve-engine = { workspace = true }
+nve-test-support = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+nve-backend-skia = { workspace = true, features = ["skia-metal"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[lints]
+workspace = true

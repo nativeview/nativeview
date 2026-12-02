@@ -97,6 +97,12 @@ pub trait NativeSwapchain {
 
     /// Trims Skia `DirectContext` GPU memory according to `level`.
     fn trim_gpu_memory(&mut self, _level: MemoryPressureLevel) {}
+
+    /// Optional raw `id<MTLDevice>` pointer for zero-copy external-texture import.
+    #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+    fn metal_device_ptr(&self) -> Option<usize> {
+        None
+    }
 }
 
 /// Allocates a budgeted GPU-resident offscreen Skia `Surface` for any Ganesh backend.
@@ -151,8 +157,13 @@ impl<S: NativeSwapchain> Drop for GaneshPresenter<S> {
 impl<S: NativeSwapchain> GaneshPresenter<S> {
     /// Wraps a constructed platform [`NativeSwapchain`] with lifecycle state & telemetry tracking.
     pub fn new(inner: S, extent: SwapchainExtent) -> Self {
+        let renderer = SkiaCanvasRenderer::new();
+        #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+        if let Some(ptr) = inner.metal_device_ptr() {
+            renderer.set_metal_device_ptr(ptr);
+        }
         Self {
-            renderer: SkiaCanvasRenderer::new(),
+            renderer,
             inner,
             extent,
             state: FrameLifecycleState::Idle,

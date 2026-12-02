@@ -15,6 +15,7 @@ use skia_safe::{
 #[cfg(test)]
 use skia_safe::Typeface;
 
+use super::external_texture::ExternalTextureCache;
 use super::paragraph_blob::{CachedParagraphBlobs, MAX_PARAGRAPH_BLOBS, MAX_PARAGRAPH_BLOB_BYTES};
 use super::shadow_geometry::{ShadowNineSliceKey, ShadowNineSlicePlan};
 use super::skia_graphics::GradientScratch;
@@ -105,6 +106,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(super) text_blobs: SlabLru<TextBlobKey, CachedTextBlob, IdentityU64BuildHasher>,
     pub(crate) paragraph_blobs: SlabLru<u64, Arc<CachedParagraphBlobs>, IdentityU64BuildHasher>,
     pub(super) images: SlabLru<SkiaImageKey, CachedSkiaImage, FastBuildHasher>,
+    pub(crate) external_textures: ExternalTextureCache,
     pub(crate) plugins: PluginPictureCache,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     pub(super) shadow_tiles: SlabLru<ShadowNineSliceKey, Image, FastBuildHasher>,
@@ -135,6 +137,7 @@ impl SkiaRendererCaches {
             images: SlabLru::with_initial_capacity_and_hasher(
                 MAX_SKIA_IMAGES, MAX_SKIA_IMAGE_BYTES, 32, FastBuildHasher,
             ),
+            external_textures: ExternalTextureCache::new(),
             plugins: PluginPictureCache::new(),
             mask_filters: SlabLru::with_initial_capacity_and_hasher(
                 MAX_MASK_FILTERS, MAX_MASK_FILTER_BYTES, 16, FastBuildHasher,
@@ -211,6 +214,7 @@ impl SkiaRendererCaches {
     /// fallback/negative entries immediately. MUST be called before dropping or abandoning the
     /// associated Ganesh `DirectContext` / native GPU device.
     pub(crate) fn evict_gpu_entries(&mut self) {
+        self.external_textures.evict_gpu();
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         {
             self.images.retain(|k, v| !v.gpu_backed && k.context_tag == 0);
@@ -232,6 +236,7 @@ impl SkiaRendererCaches {
         self.text_blobs.clear();
         self.paragraph_blobs.clear();
         self.images.clear();
+        self.external_textures.clear();
         self.plugins.clear();
         self.mask_filters.clear();
         self.shadow_tiles.clear();

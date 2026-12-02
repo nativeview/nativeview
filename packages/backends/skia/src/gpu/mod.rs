@@ -16,6 +16,9 @@
 
 pub mod cpu_surface;
 pub mod d3d12;
+pub(crate) mod external_texture;
+#[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+mod external_texture_metal;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub mod ganesh;
 pub mod memory_pressure;
@@ -550,6 +553,8 @@ pub trait GpuFramePresenter {
 
 #[cfg(test)]
 mod context_loss_unit_tests;
+#[cfg(test)]
+mod external_texture_tests;
 #[cfg(test)]
 mod shadow_nine_slice_tests;
 #[cfg(test)]

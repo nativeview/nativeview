@@ -304,6 +304,10 @@ mod imp {
             trim_direct_context_memory(&mut self.direct_context, level);
         }
 
+        fn metal_device_ptr(&self) -> Option<usize> {
+            Some(Retained::as_ptr(&self._device) as usize)
+        }
+
         fn offscreen_surface_and_context_mut(
             &mut self,
         ) -> Option<(&mut Surface, &mut DirectContext)> {

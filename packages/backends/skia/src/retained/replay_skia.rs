@@ -390,13 +390,23 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 plugin_epoch,
             } => {
                 if let Some(plugins) = self.plugins {
-                    self.caches.plugins.draw(
+                    crate::gpu::external_texture::draw_plugin_op(
                         self.canvas,
+                        self.caches,
+                        &self.paints.image,
                         node_id,
                         plugin_epoch,
                         translate_rect(local_rect, wx, wy),
                         inherited_text_color,
+                        self.scale,
+                        self.context_tag,
                         plugins,
+                        #[cfg(any(
+                            feature = "skia-metal",
+                            feature = "skia-vulkan",
+                            feature = "skia-d3d"
+                        ))]
+                        self.direct_context.as_deref_mut(),
                     );
                 }
             }

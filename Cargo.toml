@@ -52,6 +52,7 @@ members = [
     "packages/modules/blur",
     "packages/modules/blur/web",
     "packages/modules/camera",
+    "packages/modules/camera/skia",
     "packages/modules/camera/web",
     "packages/modules/canvas",
     "packages/modules/canvas/skia",
@@ -85,6 +86,7 @@ members = [
     "packages/modules/tv",
     "packages/modules/tv/web",
     "packages/modules/video",
+    "packages/modules/video/skia",
     "packages/modules/video/web",
     "packages/modules/web-element",
     "packages/modules/web-element/web",
@@ -168,6 +170,7 @@ nve-accessibility-windows = { version = "0.1.0", path = "packages/modules/access
 nve-blur = { version = "0.1.0", path = "packages/modules/blur" }
 nve-blur-web = { version = "0.1.0", path = "packages/modules/blur/web" }
 nve-camera = { version = "0.1.0", path = "packages/modules/camera" }
+nve-camera-skia = { version = "0.1.0", path = "packages/modules/camera/skia" }
 nve-camera-web = { version = "0.1.0", path = "packages/modules/camera/web" }
 nve-canvas = { version = "0.1.0", path = "packages/modules/canvas" }
 nve-canvas-skia = { version = "0.1.0", path = "packages/modules/canvas/skia" }
@@ -200,6 +203,7 @@ nve-system-env-web = { version = "0.1.0", path = "packages/modules/system-env/we
 nve-tv = { version = "0.1.0", path = "packages/modules/tv" }
 nve-tv-web = { version = "0.1.0", path = "packages/modules/tv/web" }
 nve-video = { version = "0.1.0", path = "packages/modules/video" }
+nve-video-skia = { version = "0.1.0", path = "packages/modules/video/skia" }
 nve-video-web = { version = "0.1.0", path = "packages/modules/video/web" }
 nve-web-element = { version = "0.1.0", path = "packages/modules/web-element" }
 nve-web-element-web = { version = "0.1.0", path = "packages/modules/web-element/web" }
