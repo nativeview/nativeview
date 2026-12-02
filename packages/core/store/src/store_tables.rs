@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nve_abi::table::{MAX_TABLE_SLOTS, Storage, TableDesc};
 
 use crate::column::Column;
-use crate::id::{NodeId, NodeIndex, TableSet};
+use crate::id::{NodeId, NodeIndex, ResourceId, TableSet};
 use crate::store::{LIVE, NodeStore};
 use crate::store_types::{StoreStats, TableStorage};
 use crate::table::{self, NveTable, OwnedTableDesc, TableMeta, TableSlot};
@@ -97,6 +97,86 @@ impl NodeStore {
             .enumerate()
             .filter(|(_, c)| c.is_some())
             .map(|(i, _)| TableSlot(i as u8))
+    }
+
+    /// Invokes `f` once for every live row owner in `slot` (sparse or dense) storing a `ResourceId`
+    /// matching `is_changed`. Uses `TableDesc::resource_words` when registered, falling back to
+    /// scanning every word of the row when no descriptor exists (including rows wider than 32 words).
+    pub fn for_each_owner_referencing_resources(
+        &self,
+        slot: TableSlot,
+        mut is_changed: impl FnMut(ResourceId) -> bool,
+        mut f: impl FnMut(NodeId),
+    ) {
+        let Some(TableStorage {
+            rows,
+            owners,
+            row_count,
+            ..
+        }) = self.table_storage(slot)
+        else {
+            return;
+        };
+        if row_count == 0 {
+            return;
+        }
+        let desc = self.table_desc(slot);
+        let words_per_row = desc.map_or_else(|| rows.len() / row_count, |d| d.words());
+        let res_mask = desc.map(|d| d.resource_words);
+        if words_per_row == 0 || res_mask == Some(0) {
+            return;
+        }
+        let max_bits = if words_per_row >= 32 {
+            u32::MAX
+        } else {
+            (1u32 << words_per_row) - 1
+        };
+        let is_dense = owners.is_empty();
+        for r in 0..row_count {
+            let owner = if is_dense {
+                let Some(id) = self.id_at(r) else {
+                    continue;
+                };
+                if !self.has_slot(id, slot) {
+                    continue;
+                }
+                id
+            } else {
+                let id = owners.get(r).copied().unwrap_or(NodeId::NULL);
+                if id.is_null() || !self.is_live(id) {
+                    continue;
+                }
+                id
+            };
+            let row_base = r * words_per_row;
+            let hit = if let Some(mask) = res_mask {
+                let mut m = mask & max_bits;
+                let mut found = false;
+                while m != 0 {
+                    let w = m.trailing_zeros() as usize;
+                    m &= m - 1;
+                    if let Some(&word) = rows.get(row_base + w) {
+                        let rid = ResourceId(word);
+                        if !rid.is_none() && is_changed(rid) {
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+                found
+            } else {
+                rows.get(row_base..row_base + words_per_row)
+                    .is_some_and(|row| {
+                        row.iter().any(|&word| {
+                            let rid = ResourceId(word);
+                            !rid.is_none() && is_changed(rid)
+                        })
+                    })
+            };
+            if hit {
+                f(owner);
+            }
+        }
     }
 
     /// A table's storage exactly as published in `NveTableView`.

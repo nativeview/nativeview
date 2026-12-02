@@ -5,7 +5,7 @@ use std::collections::HashSet;
 
 use nve_abi::NodeId;
 use nve_layout::StoreLayoutEngine;
-use nve_store::{ChangeSet, NodeStore, TableStorage};
+use nve_store::{ChangeSet, NodeStore};
 
 use super::emit::SceneSyncEnv;
 use super::{CompositorScene, SceneDirtyKind};
@@ -162,18 +162,7 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         changed_set: Option<&HashSet<nve_store::ResourceId, FastBuildHasher>>,
         dirty_out: &mut Vec<NodeId>,
     ) {
-        let Some(TableStorage {
-            rows,
-            owners,
-            row_count,
-            ..
-        }) = store.table_storage(slot)
-        else {
-            return;
-        };
-        if (changes.resources_defined.is_empty() && changes.resources_released.is_empty())
-            || row_count == 0
-        {
+        if changes.resources_defined.is_empty() && changes.resources_released.is_empty() {
             return;
         }
         let is_changed = |rid: nve_store::ResourceId| -> bool {
@@ -184,35 +173,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
                     || changes.resources_released.contains(&rid)
             }
         };
-
-        let words_per_row = store
-            .table_desc(slot)
-            .map_or_else(|| rows.len() / row_count, |d| d.words());
-        let res_mask = store.table_desc(slot).map_or(u32::MAX, |d| d.resource_words);
-        if res_mask == 0 || words_per_row == 0 {
-            return;
-        }
-        let max_bits = if words_per_row >= 32 { u32::MAX } else { (1u32 << words_per_row) - 1 };
-        let mask = res_mask & max_bits;
-        for r in 0..row_count {
-            let owner = owners.get(r).copied().unwrap_or(NodeId::NULL);
-            if owner.is_null() {
-                continue;
-            }
-            let row_base = r * words_per_row;
-            let mut m = mask;
-            while m != 0 {
-                let w = m.trailing_zeros() as usize;
-                m &= m - 1;
-                if let Some(&word) = rows.get(row_base + w) {
-                    let rid = nve_store::ResourceId(word);
-                    if !rid.is_none() && is_changed(rid) {
-                        self.bump_plugin_epoch(owner);
-                        dirty_out.push(owner);
-                        break;
-                    }
-                }
-            }
-        }
+        store.for_each_owner_referencing_resources(slot, is_changed, |owner| {
+            self.bump_plugin_epoch(owner);
+            dirty_out.push(owner);
+        });
     }
 }

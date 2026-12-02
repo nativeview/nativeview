@@ -18,14 +18,13 @@ use nve_tables::tables::{
 };
 
 use crate::display_list::{
-    effective_background_fill_res, for_each_scrollbar_thumb, intersect_rects, intersects_clip,
+    for_each_scrollbar_thumb, intersect_rects, intersects_clip,
     is_node_display_none_effective, resolve_node_text_style,
 };
 use crate::frame_hook::SkiaFrameHooks;
 use crate::image_cache::ImageCache;
 use crate::retained::sync::SkiaStackingStyleSource;
 use crate::retained::ResolvedChunkText;
-use crate::scroll::compute_scroll_content_size;
 use crate::table_system::SkiaTableRegistry;
 use crate::text::CosmicTextEngine;
 use crate::text_input::emit_text_input_ops;
@@ -403,7 +402,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
         if !scope.hidden
             && in_clip
             && self.store.has::<Scroll>(id)
-            && let Some((cw, ch)) = compute_scroll_content_size(self.store, self.layout_tree, id)
+            && let Some((cw, ch)) = self.layout_tree.scene().scroll_content_size(self.store, id)
         {
             let offset = self.layout_tree.scene().scroll_offset(id);
             let overscroll = self.layout_tree.scene().scroll_overscroll(id);
@@ -516,7 +515,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             if in_clip {
                 let mut painted_gradient = false;
                 if let Some(fill_res) =
-                    effective_background_fill_res(self.store, self.layout_tree, id)
+                    self.layout_tree.scene().effective_background_fill_res(self.store, id)
                     && let Some(fill) = self.store.resource::<BackgroundFillRes>(fill_res)
                 {
                     self.ops.push(PaintOp::FillRoundedRectGradient {

@@ -22,8 +22,8 @@ use super::{LaidOutScene, layout_snapshot_of, visual_snapshot_of};
 
 /// One pseudo-state change (`*_in_store`): the nodes whose pseudo-state changed, and whether it
 /// re-ran layout (paragraph `StateRules`, `StateRules` box patches, top-layer re-hoisting).
-/// Retained hosts must resync their whole scene when `relayout` is set; otherwise repainting
-/// `dirty` suffices.
+/// Retained hosts must sync layout changes (`changed_rects()` / incremental layout delta or full
+/// scene resync) when `relayout` is set; otherwise repainting `dirty` suffices.
 #[must_use]
 #[derive(Debug, Clone, Copy)]
 pub struct InteractionChange<'a> {

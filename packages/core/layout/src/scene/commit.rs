@@ -63,6 +63,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         changes: &ChangeSet,
         hooks: &mut H,
     ) -> CommitOutcome {
+        self.commit_changed_override = None;
         self.sync_changes(store, changes);
         let ran = self.recompute_layout(store);
         let _ = self.reconcile_scroll_offsets_if_needed(store, changes, ran);
@@ -76,7 +77,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             ran || scrolled || hooks_dirty,
             |id, b| hooks.resolve_transform(id, b),
         );
-        let (focus, focus_layout_ran) = self.reconcile_focus_after_commit(store);
+        let (focus, focus_layout_ran) = self.reconcile_focus_after_commit(store, ran);
         if focus_layout_ran {
             // `last_reconciled_scroll_nodes` reports this commit's union of both scroll passes.
             let scroll = &mut self.scroll;

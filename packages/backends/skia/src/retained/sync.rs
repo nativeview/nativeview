@@ -7,9 +7,9 @@ use nve_layout::{
     ScopeIdx, ScopeKind, StackingStyleSource, StoreLayoutEngine,
 };
 use nve_store::{ChangeSet, NodeId};
-use nve_tables::tables::{is_closed_overlay, TextInput};
+use nve_tables::tables::{is_closed_overlay, TextContent, TextInput};
 
-use super::chunks::{CHUNK_IS_REAL_SC, CHUNK_LIVE};
+use super::chunks::{CHUNK_HAS_TEXT_SPLIT, CHUNK_IS_REAL_SC, CHUNK_LIVE};
 use super::emit::{compute_inherit_hash, SceneSyncEnv};
 use super::paragraph_arena::lift_inline_to_paragraph;
 use super::emit_helpers::get_or_alloc_chunk;
@@ -204,7 +204,7 @@ impl CompositorScene {
         }
         self.apply_composite_nodes_inner(env, nodes);
         if refresh_overlays {
-            let _ = self.refresh_top_layer_overlays(env);
+            let _ = self.refresh_top_layer_overlays(env, None);
         }
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
@@ -375,6 +375,9 @@ impl CompositorScene {
                 style_src.position_of(env.store, id),
                 style_src.display_of(env.store, id),
             );
+            meta.set_has_text_split(
+                env.store.has::<TextContent>(id) || env.store.has::<TextInput>(id),
+            );
 
             let prev_tf = self.props.transforms[cidx.index()];
             let prev_hidden = self.props.effects[cidx.index()].effective_hidden;
@@ -476,7 +479,7 @@ impl CompositorScene {
             if !visited && self.chunks[idx].is_live() {
                 let mut meta = self.chunks[idx];
                 self.arenas.retire_chunk_ops(&mut meta);
-                meta.flags &= !(CHUNK_LIVE | CHUNK_IS_REAL_SC);
+                meta.flags &= !(CHUNK_LIVE | CHUNK_IS_REAL_SC | CHUNK_HAS_TEXT_SPLIT);
                 let nid = meta.node_id;
                 if nid.index() < self.node_to_chunk.len()
                     && self.node_to_chunk[nid.index()] == ChunkIdx(idx as u32)

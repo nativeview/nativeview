@@ -21,6 +21,7 @@ pub(crate) const CHUNK_LIVE: u16 = 1 << 0;
 pub(crate) const CHUNK_IS_REAL_SC: u16 = 1 << 1;
 const CHUNK_POS_DISP_SHIFT: u16 = 2;
 const CHUNK_POS_DISP_MASK: u16 = 0x7F;
+pub(crate) const CHUNK_HAS_TEXT_SPLIT: u16 = 1 << 9;
 
 /// Resolved typography fields cached per chunk for inherited-typography stop-pruning.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -189,6 +190,20 @@ impl NodeChunkMeta {
     #[inline]
     pub const fn is_real_sc(&self) -> bool {
         (self.flags & CHUNK_IS_REAL_SC) != 0
+    }
+
+    #[inline]
+    pub const fn has_text_split(&self) -> bool {
+        (self.flags & CHUNK_HAS_TEXT_SPLIT) != 0
+    }
+
+    #[inline]
+    pub fn set_has_text_split(&mut self, v: bool) {
+        if v {
+            self.flags |= CHUNK_HAS_TEXT_SPLIT;
+        } else {
+            self.flags &= !CHUNK_HAS_TEXT_SPLIT;
+        }
     }
 
     #[inline]

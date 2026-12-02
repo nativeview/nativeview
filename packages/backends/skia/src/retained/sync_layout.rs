@@ -24,18 +24,28 @@ impl CompositorScene {
         let cur_touched = self.touched_epoch;
         let mark = |this: &mut Self, id: NodeId| {
             let idx = id.index();
-            if idx >= this.touched_epoch_marks.len() { this.touched_epoch_marks.resize(idx + 1, 0); }
+            if idx >= this.touched_epoch_marks.len() {
+                this.touched_epoch_marks.resize(idx + 1, 0);
+            }
             this.touched_epoch_marks[idx] = cur_touched;
             this.enqueue_dirty(id);
         };
         for id in touched {
-            if env.store.is_live(id) && let Some(target) = lift_inline_to_paragraph(env, id) {
+            if env.store.is_live(id)
+                && let Some(target) = lift_inline_to_paragraph(env, id)
+            {
                 mark(self, target);
             }
         }
         if let Some(paras) = env.layout_tree.scene().paragraphs() {
-            for &pid in paras.dirty_layout_paragraphs().iter().chain(paras.dirty_paint_paragraphs()) {
-                if env.store.is_live(pid) { mark(self, pid); }
+            for &pid in paras
+                .dirty_layout_paragraphs()
+                .iter()
+                .chain(paras.dirty_paint_paragraphs())
+            {
+                if env.store.is_live(pid) {
+                    mark(self, pid);
+                }
             }
         }
         cur_touched
@@ -56,7 +66,12 @@ impl CompositorScene {
         let style_dirty_len = self.dirty_nodes_scratch.len();
         if self.initialized
             && !resp_changed
-            && self.try_sync_layout_delta_queued(env, cur_touched, inspector_heat.as_deref_mut())
+            && self.try_sync_layout_delta_queued(
+                env,
+                cur_touched,
+                style_dirty_len,
+                inspector_heat.as_deref_mut(),
+            )
         {
             return;
         }
@@ -79,23 +94,30 @@ impl CompositorScene {
         if env.layout_tree.scene().responsive_epoch() != self.last_responsive_epoch {
             return false;
         }
-        let touched = changes.touched.iter().copied()
+        let touched = changes
+            .touched
+            .iter()
+            .copied()
             .chain(changes.commands.iter().map(|c| c.node))
             .chain(plugin_dirty_nodes.iter().copied());
         let cur_touched = self.queue_touched_and_paragraphs(env, touched);
-        self.try_sync_layout_delta_queued(env, cur_touched, inspector_heat)
+        let style_dirty_len = self.dirty_nodes_scratch.len();
+        self.try_sync_layout_delta_queued(env, cur_touched, style_dirty_len, inspector_heat)
     }
 
     fn try_sync_layout_delta_queued<L: StoreLayoutEngine>(
         &mut self,
         env: &SceneSyncEnv<'_, L>,
         cur_touched: u64,
-        inspector_heat: Option<&mut InspectorHeatTracker>,
+        style_dirty_len: usize,
+        mut inspector_heat: Option<&mut InspectorHeatTracker>,
     ) -> bool {
         let para_flip = env.layout_tree.scene().paragraphs().is_some_and(|p| {
             !p.inline_to_box_transitions().is_empty() || !p.box_to_inline_transitions().is_empty()
         });
-        let Some(changed_rects) = env.layout_tree.changed_rects() else { return false; };
+        let Some(changed_rects) = env.layout_tree.changed_rects() else {
+            return false;
+        };
         if self.root.is_none()
             || env.layout_tree.scene().top_layer().generation() != self.last_top_layer_gen
             || para_flip
@@ -103,7 +125,9 @@ impl CompositorScene {
             return false;
         }
         for &id in changed_rects {
-            if env.store.is_live(id) && !env.store.is_inline(id) { self.enqueue_dirty(id); }
+            if env.store.is_live(id) && !env.store.is_inline(id) {
+                self.enqueue_dirty(id);
+            }
         }
         let initial_len = self.dirty_nodes_scratch.len();
         let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
@@ -113,49 +137,89 @@ impl CompositorScene {
                 let absent = is_subtree_display_none_effective(env.store, env.layout_tree, id)
                     || is_subtree_closed_overlay(env.store, id)
                     || env.layout_tree.layout_of(id).is_none();
-                if absent && !is_node_display_contents_effective(env.store, env.layout_tree, id) { continue; }
+                if absent && !is_node_display_contents_effective(env.store, env.layout_tree, id) {
+                    continue;
+                }
                 return false;
             };
+            if env.layout_tree.layout_of(id).is_none() {
+                return false;
+            }
+            if i >= style_dirty_len {
+                continue;
+            }
             let is_top_layer = env.layout_tree.scene().resolved_overlay(id).is_some();
-            let (meta, tf, clip, eff) = (self.chunks[cidx.index()], self.props.transforms[cidx.index()], self.props.clips[cidx.index()], self.props.effects[cidx.index()]);
+            let meta = self.chunks[cidx.index()];
+            let tf = self.props.transforms[cidx.index()];
+            let clip = self.props.clips[cidx.index()];
+            let eff = self.props.effects[cidx.index()];
             let (parent_hidden, _) = self.resolve_parent_inheritance(env, id, meta.parent_chunk);
-            let role = StackingNodeRole::resolve(env.store, &style_src, id, is_top_layer, parent_hidden);
-            if role.absent || env.layout_tree.layout_of(id).is_none() || is_top_layer != tf.is_top_layer()
-                || meta.pos_display_bits() != NodeChunkMeta::encode_pos_display(role.position, role.display)
-                || meta.is_real_sc() != role.is_real_sc || tf.has_transform() != role.has_transform
+            let role =
+                StackingNodeRole::resolve(env.store, &style_src, id, is_top_layer, parent_hidden);
+            if role.absent
+                || is_top_layer != tf.is_top_layer()
+                || meta.pos_display_bits()
+                    != NodeChunkMeta::encode_pos_display(role.position, role.display)
+                || meta.is_real_sc() != role.is_real_sc
+                || meta.has_text_split() != role.has_text_split
+                || tf.has_transform() != role.has_transform
                 || (role.is_real_sc && self.stacking.sc_item_z_changed(id, role.sc_z))
-                || role.clips_children != clip.clips_children || role.is_scrollable != tf.scroll_idx.is_some()
+                || role.clips_children != clip.clips_children
+                || role.is_scrollable != tf.scroll_idx.is_some()
                 || role.has_scroll_table != ((tf.flags & TF_SHOW_SCROLLBARS) != 0)
                 || role.effective_hidden != eff.effective_hidden
             {
                 return false;
             }
         }
-        self.reemit_dirty_nodes(env, Some((cur_touched, initial_len)), inspector_heat);
+        self.reemit_dirty_nodes(
+            env,
+            Some((cur_touched, initial_len)),
+            inspector_heat.as_deref_mut(),
+        );
         self.refresh_affected_scroll_containers(env, initial_len);
         self.refresh_sticky_chunks(env);
-        if !self.props.top_layer_chunks.is_empty() { let _ = self.refresh_top_layer_overlays(env); }
+        if !self.props.top_layer_chunks.is_empty() {
+            let _ = self.refresh_top_layer_overlays(env, inspector_heat);
+        }
         self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
         self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
         self.stats.layout_incremental_paths += 1;
         true
     }
 
-    fn refresh_affected_scroll_containers<L: StoreLayoutEngine>(&mut self, env: &SceneSyncEnv<'_, L>, initial_len: usize) {
-        if self.props.scrolls.is_empty() { return; }
+    fn refresh_affected_scroll_containers<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        initial_len: usize,
+    ) {
+        if self.props.scrolls.is_empty() {
+            return;
+        }
         self.live_epoch = self.live_epoch.wrapping_add(1).max(1);
         let mark_epoch = self.live_epoch;
         let reconciled = env.layout_tree.scene().last_reconciled_scroll_nodes();
         for i in 0..initial_len + reconciled.len() {
-            let mut cur = Some(if i < initial_len { self.dirty_nodes_scratch[i] } else { reconciled[i - initial_len] });
+            let start = if i < initial_len {
+                self.dirty_nodes_scratch[i]
+            } else {
+                reconciled[i - initial_len]
+            };
+            let mut cur = Some(start);
             while let Some(nid) = cur {
                 let nidx = nid.index();
-                if nidx >= self.live_epoch_marks.len() { self.live_epoch_marks.resize(nidx + 1, 0); }
-                if self.live_epoch_marks[nidx] == mark_epoch { break; }
+                if nidx >= self.live_epoch_marks.len() {
+                    self.live_epoch_marks.resize(nidx + 1, 0);
+                }
+                if self.live_epoch_marks[nidx] == mark_epoch {
+                    break;
+                }
                 self.live_epoch_marks[nidx] = mark_epoch;
                 if let Some(cidx) = self.live_chunk_idx(nid) {
                     let tf = self.props.transforms[cidx.index()];
-                    if tf.scroll_idx.is_some() && let Some(sc) = self.props.scrolls.get_mut(tf.scroll_idx.index()) {
+                    if tf.scroll_idx.is_some()
+                        && let Some(sc) = self.props.scrolls.get_mut(tf.scroll_idx.index())
+                    {
                         *sc = env.build_scroll_property_node(nid, tf.width, tf.height);
                     }
                 }

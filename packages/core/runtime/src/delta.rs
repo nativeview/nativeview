@@ -6,8 +6,8 @@
 //! (origin relative to its parent's rect, width, height) changed. Hosts position views relative to
 //! their parent, so the descendants of a moved container — whose absolute rects change with it —
 //! are not listed (`rects` still carries their new absolute boxes). Both sets are deduplicated
-//! through one epoch-stamped slot array, so recording is O(changed + node capacity on relayout,
-//! one pass) with zero heap allocations once capacities warm.
+//! through one epoch-stamped slot array, so recording is O(changed) once hydrated (scanning
+//! `1..cap` only on initial hydration or fallback passes) with zero heap allocations once warm.
 //!
 //! Inherited styling is content too: a `Typography` row change / attach / detach, or a subtree
 //! moving under another parent, dirties every text / text-input descendant inheriting it
@@ -164,9 +164,19 @@ impl SceneDelta {
             return;
         };
         self.incremental_rect_passes += 1;
+        let default_rect = NveLayoutRect::default();
         for &id in changed_rects {
-            self.update_rect_slot(store, scene, id.index());
-            if store.is_live(id) && !store.is_inline_context_root(id) {
+            let idx = id.index();
+            let prev = self.rects.get(idx).copied().unwrap_or(default_rect);
+            self.update_rect_slot(store, scene, idx);
+            let next = self.rects.get(idx).copied().unwrap_or(default_rect);
+            let origin_or_presence_changed = prev.x.to_bits() != next.x.to_bits()
+                || prev.y.to_bits() != next.y.to_bits()
+                || same_bits(&prev, &default_rect) != same_bits(&next, &default_rect);
+            if origin_or_presence_changed
+                && store.is_live(id)
+                && !store.is_inline_context_root(id)
+            {
                 for &child in store.children(id) {
                     if !store.is_inline(child) {
                         self.update_rect_slot(store, scene, child.index());
@@ -181,30 +191,11 @@ impl SceneDelta {
             .chain(&changes.touched)
         {
             self.update_rect_slot(store, scene, id.index());
-            // A live subtree detached without removal (`detach_child` / `set_children`) is no
-            // longer reached by layout; clear its descendants' published rects/locals to match.
-            if id != NodeId::ROOT
-                && store.is_live(id)
-                && store.parent(id).is_none()
-                && scene.layout_of(id).is_none()
-                && !store.is_inline_context_root(id)
-                && !store.children(id).is_empty()
-            {
-                self.inherit_stack.clear();
-                self.inherit_stack.extend_from_slice(store.children(id));
-                while let Some(desc) = self.inherit_stack.pop() {
-                    if !store.is_live(desc) || store.is_inline(desc) {
-                        continue;
-                    }
-                    self.update_rect_slot(store, scene, desc.index());
-                    if !store.is_inline_context_root(desc) {
-                        self.inherit_stack.extend_from_slice(store.children(desc));
-                    }
-                }
-            }
+            self.clear_unlaid_descendants(store, scene, id);
         }
         for &id in &changes.children {
             self.update_rect_slot(store, scene, id.index());
+            self.clear_unlaid_descendants(store, scene, id);
             if store.is_live(id) && !store.is_inline_context_root(id) {
                 for &child in store.children(id) {
                     if !store.is_inline(child) {
@@ -224,6 +215,43 @@ impl SceneDelta {
                 .chain(paras.box_to_inline_transitions())
             {
                 self.update_rect_slot(store, scene, id.index());
+            }
+        }
+    }
+
+    /// Clears published `rects`/`locals` across descendants of a live node that is no longer
+    /// reached by layout (detached, reparented under an already-detached ancestor, or hidden).
+    /// Stops at laid-out children (e.g. under a live `display: contents` wrapper) and deduplicates
+    /// via `rect_stamp`.
+    fn clear_unlaid_descendants(
+        &mut self,
+        store: &NodeStore,
+        scene: &LaidOutScene<DynLayoutEngine>,
+        root: NodeId,
+    ) {
+        if root == NodeId::ROOT
+            || !store.is_live(root)
+            || scene.layout_of(root).is_some()
+            || store.is_inline_context_root(root)
+            || store.children(root).is_empty()
+        {
+            return;
+        }
+        self.inherit_stack.clear();
+        self.inherit_stack.extend_from_slice(store.children(root));
+        while let Some(desc) = self.inherit_stack.pop() {
+            let idx = desc.index();
+            if idx >= self.rects.len()
+                || !store.is_live(desc)
+                || store.is_inline(desc)
+                || self.rect_stamp[idx] == self.epoch
+                || scene.layout_of(desc).is_some()
+            {
+                continue;
+            }
+            self.update_rect_slot(store, scene, idx);
+            if !store.is_inline_context_root(desc) {
+                self.inherit_stack.extend_from_slice(store.children(desc));
             }
         }
     }

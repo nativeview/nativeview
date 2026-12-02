@@ -8,9 +8,9 @@ use nve_layout::{
     resolve_node_sc_state, InspectorHeatTracker, StackingStyleSource,
     StoreLayoutEngine,
 };
-use nve_store::{ChangeSet, NodeId, NveTable, ResourceId, TableStorage};
+use nve_store::{ChangeSet, NodeId, NveTable, ResourceId};
 use nve_tables::semantics::is_subtree_closed_overlay;
-use nve_tables::tables::{Image, Interaction, Position, Visual};
+use nve_tables::tables::{Image, Interaction, Position, TextContent, TextInput, Visual};
 
 use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::emit::{compute_inherit_hash, SceneSyncEnv};
@@ -31,6 +31,7 @@ impl CompositorScene {
     pub(super) fn refresh_top_layer_overlays<L: StoreLayoutEngine>(
         &mut self,
         env: &SceneSyncEnv<'_, L>,
+        inspector_heat: Option<&mut InspectorHeatTracker>,
     ) -> bool {
         if self.props.top_layer_chunks.is_empty() {
             return false;
@@ -63,6 +64,12 @@ impl CompositorScene {
                 {
                     tf.width = ro.width;
                     tf.height = ro.height;
+                    let scroll_idx = tf.scroll_idx;
+                    if scroll_idx.is_some()
+                        && let Some(sc) = self.props.scrolls.get_mut(scroll_idx.index())
+                    {
+                        *sc = env.build_scroll_property_node(node_id, ro.width, ro.height);
+                    }
                     moved = true;
                     if !resized {
                         self.begin_dirty_queue();
@@ -73,7 +80,7 @@ impl CompositorScene {
             }
         }
         if resized {
-            self.reemit_dirty_nodes_with_inheritance(env, None);
+            self.reemit_dirty_nodes_with_inheritance(env, inspector_heat);
         }
         moved
     }
@@ -205,42 +212,13 @@ impl CompositorScene {
                 }
             };
 
-            for idx in 0..self.chunks.len() {
-                let meta = self.chunks[idx];
-                if !meta.is_live() {
-                    continue;
-                }
-                let id = meta.node_id;
-                let hits_visual = env.store.try_row::<Visual>(id).is_some_and(|v| {
-                    res_changed(v.box_shadows()) || res_changed(v.background_fill())
-                });
-                let hits_image = env
-                    .store
-                    .try_row::<Image>(id)
-                    .is_some_and(|im| res_changed(im.src()));
-                if hits_visual || hits_image {
-                    self.enqueue_dirty(id);
-                }
-            }
-
-            if let Some(TableStorage {
-                owners, row_count, ..
-            }) = env.store.table_storage(Interaction::slot())
-            {
-                for &id in owners.iter().take(row_count) {
-                    if id.is_null() {
-                        continue;
-                    }
-                    if env.store.is_live(id)
-                        && env
-                            .store
-                            .try_row::<Interaction>(id)
-                            .is_some_and(|inter| res_changed(inter.state_rules()))
-                        && let Some(target) = lift_inline_to_paragraph(env, id)
-                    {
-                        self.enqueue_dirty(target);
-                    }
-                }
+            for slot in [Visual::slot(), Image::slot(), Interaction::slot()] {
+                env.store
+                    .for_each_owner_referencing_resources(slot, res_changed, |id| {
+                        if let Some(target) = lift_inline_to_paragraph(env, id) {
+                            self.enqueue_dirty(target);
+                        }
+                    });
             }
         }
 
@@ -331,6 +309,57 @@ impl CompositorScene {
         self.reemit_dirty_nodes(env, None, inspector_heat);
     }
 
+    /// Updates a chunk's transform/sticky geometry from the current layout pass and returns
+    /// `(width, height, prev_size_eq)`.
+    #[inline]
+    fn apply_layout_geometry<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        id: NodeId,
+        cidx: ChunkIdx,
+    ) -> Option<(f32, f32, bool)> {
+        let base_rect = env.layout_tree.layout_of(id)?;
+        let resolved_overlay = env.layout_tree.scene().resolved_overlay(id);
+        let (w, h) = resolved_overlay
+            .map_or((base_rect.width, base_rect.height), |ro| (ro.width, ro.height));
+        let tf = &mut self.props.transforms[cidx.index()];
+        let prev_size_eq = tf.width.to_bits() == w.to_bits() && tf.height.to_bits() == h.to_bits();
+        tf.base_x = base_rect.x;
+        tf.base_y = base_rect.y;
+        tf.width = w;
+        tf.height = h;
+        if let Some(ro) = resolved_overlay {
+            tf.sticky_x = ro.origin_x - base_rect.x;
+            tf.sticky_y = ro.origin_y - base_rect.y;
+        } else if tf.is_sticky() {
+            let (sx, sy) = env.layout_tree.compute_sticky_delta(env.store, id);
+            tf.sticky_x = sx;
+            tf.sticky_y = sy;
+        }
+        Some((w, h, prev_size_eq))
+    }
+
+    #[inline]
+    fn enqueue_inherited_children<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        parent: NodeId,
+        layout_delta: Option<(u64, usize)>,
+    ) {
+        for &cid in env.store.children(parent) {
+            if env.layout_tree.scene().resolved_overlay(cid).is_none() {
+                if let Some((cur_touched, _)) = layout_delta {
+                    let ci = cid.index();
+                    if ci >= self.touched_epoch_marks.len() {
+                        self.touched_epoch_marks.resize(ci + 1, 0);
+                    }
+                    self.touched_epoch_marks[ci] = cur_touched;
+                }
+                self.enqueue_dirty_child(cid);
+            }
+        }
+    }
+
     pub(super) fn reemit_dirty_nodes<L: StoreLayoutEngine>(
         &mut self,
         env: &SceneSyncEnv<'_, L>,
@@ -354,17 +383,48 @@ impl CompositorScene {
                     && env.store.is_live(id)
                     && is_node_display_contents_effective(env.store, env.layout_tree, id)
                 {
-                    for &cid in env.store.children(id) {
-                        if env.layout_tree.scene().resolved_overlay(cid).is_none() {
-                            self.enqueue_dirty_child(cid);
-                        }
-                    }
+                    self.enqueue_inherited_children(env, id, layout_delta);
                     if !is_layout {
                         needs_stacking_rebuild = true;
                     }
                 }
                 continue;
             };
+            let was_touched = layout_delta.is_none_or(|(cur_touched, _)| {
+                self.touched_epoch_marks
+                    .get(id.index())
+                    .copied()
+                    .unwrap_or(0)
+                    == cur_touched
+            });
+            if is_layout && !was_touched && !propagated {
+                let Some((w, h, prev_size_eq)) = self.apply_layout_geometry(env, id, cidx) else {
+                    continue;
+                };
+                let mut meta = self.chunks[cidx.index()];
+                if !prev_size_eq || meta.plugin_epoch != env.plugin_epoch_of(id) {
+                    let mut style = env.layout_tree.effective_visual(env.store, id);
+                    env.frame_hooks.apply_visual(id, &mut style);
+                    let eff_hidden = self.props.effects[cidx.index()].effective_hidden;
+                    env.emit_chunk_local_ops(
+                        id,
+                        w,
+                        h,
+                        &style,
+                        meta.resolved_text,
+                        eff_hidden,
+                        &mut self.arenas,
+                        &mut meta,
+                    );
+                    self.chunks[cidx.index()] = meta;
+                    self.stats.chunks_emitted += 1;
+                    if let Some(heat) = inspector_heat.as_deref_mut() {
+                        heat.record_paint_reemit(id, SceneDirtyKind::LayoutOrTree);
+                    }
+                }
+                self.mark_dirty_done(id);
+                continue;
+            }
             let mut meta = self.chunks[cidx.index()];
             let (parent_hidden, parent_text) =
                 self.resolve_parent_inheritance(env, id, meta.parent_chunk);
@@ -372,31 +432,16 @@ impl CompositorScene {
             let mut style = env.layout_tree.effective_visual(env.store, id);
             env.frame_hooks.apply_visual(id, &mut style);
 
-            let tf = &mut self.props.transforms[cidx.index()];
             let (width, height, prev_size_eq) = if is_layout {
-                let Some(base_rect) = env.layout_tree.layout_of(id) else {
+                let Some(geom) = self.apply_layout_geometry(env, id, cidx) else {
                     continue;
                 };
-                let resolved_overlay = env.layout_tree.scene().resolved_overlay(id);
-                let (w, h) = resolved_overlay
-                    .map_or((base_rect.width, base_rect.height), |ro| (ro.width, ro.height));
-                let eq = tf.width.to_bits() == w.to_bits() && tf.height.to_bits() == h.to_bits();
-                tf.base_x = base_rect.x;
-                tf.base_y = base_rect.y;
-                tf.width = w;
-                tf.height = h;
-                if let Some(ro) = resolved_overlay {
-                    tf.sticky_x = ro.origin_x - base_rect.x;
-                    tf.sticky_y = ro.origin_y - base_rect.y;
-                } else if tf.is_sticky() {
-                    let (sx, sy) = env.layout_tree.compute_sticky_delta(env.store, id);
-                    tf.sticky_x = sx;
-                    tf.sticky_y = sy;
-                }
-                (w, h, eq)
+                geom
             } else {
+                let tf = &self.props.transforms[cidx.index()];
                 (tf.width, tf.height, true)
             };
+            let tf = &mut self.props.transforms[cidx.index()];
             let was_has_tf = tf.has_transform();
             let is_top_layer = tf.is_top_layer();
             let eff_tf = env.frame_hooks.resolve_transform(
@@ -439,6 +484,12 @@ impl CompositorScene {
                         }
                     }
                 }
+                let now_text_split =
+                    env.store.has::<TextContent>(id) || env.store.has::<TextInput>(id);
+                let text_split_changed = meta.has_text_split() != now_text_split;
+                if text_split_changed {
+                    meta.set_has_text_split(now_text_split);
+                }
                 let was_real_sc = meta.is_real_sc();
                 let (is_real_sc, sc_z, has_tf) =
                     resolve_node_sc_state(env.store, &style_src, id, is_top_layer);
@@ -447,6 +498,7 @@ impl CompositorScene {
                     || prev_clips != clip.clips_children
                     || prev_hidden != effective_hidden
                     || pos_disp_changed
+                    || text_split_changed
                 {
                     needs_stacking_rebuild = true;
                 } else if is_real_sc
@@ -466,21 +518,12 @@ impl CompositorScene {
             );
             let new_inherit_hash = compute_inherit_hash(resolved_text, effective_hidden);
             let inherit_changed = new_inherit_hash != meta.child_inherit_hash;
-            let node_needs_emit = match layout_delta {
-                Some((cur_touched, _)) => {
-                    !prev_size_eq
-                        || inherit_changed
-                        || meta.plugin_epoch != env.plugin_epoch_of(id)
-                        || self
-                            .touched_epoch_marks
-                            .get(id.index())
-                            .copied()
-                            .unwrap_or(0)
-                            == cur_touched
-                        || propagated
-                }
-                None => true,
-            };
+            let node_needs_emit = !is_layout
+                || !prev_size_eq
+                || inherit_changed
+                || meta.plugin_epoch != env.plugin_epoch_of(id)
+                || was_touched
+                || propagated;
             meta.resolved_text = resolved_text;
             meta.child_inherit_hash = new_inherit_hash;
 
@@ -511,11 +554,7 @@ impl CompositorScene {
             self.mark_dirty_done(id);
 
             if inherit_changed && !env.store.is_inline_context_root(id) {
-                for &child_id in env.store.children(id) {
-                    if env.layout_tree.scene().resolved_overlay(child_id).is_none() {
-                        self.enqueue_dirty_child(child_id);
-                    }
-                }
+                self.enqueue_inherited_children(env, id, layout_delta);
             }
         }
 

@@ -21,10 +21,8 @@ use super::property_tree::{
     ClipNode, EffectNode, ScrollPropIdx, ScrollPropertyNode, TransformNode, TF_HAS_TRANSFORM, TF_IS_STICKY, TF_IS_TOP_LAYER, TF_SHOW_SCROLLBARS,
 };
 use super::sync::SkiaStackingStyleSource;
-use crate::display_list::effective_background_fill_res;
 use crate::frame_hook::SkiaFrameHooks;
 use crate::image_cache::ImageCache;
-use crate::scroll::compute_scroll_content_size;
 use crate::table_system::SkiaTableRegistry;
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{canonical_f32, normalize_text_align};
@@ -77,7 +75,10 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             self.layout_tree.scene().compositor_scroll_shift(self.store, id);
         let (scroll_raw_x, scroll_raw_y) = self.layout_tree.scene().scroll_offset(id);
         let (overscroll_x, overscroll_y) = self.layout_tree.scene().scroll_overscroll(id);
-        let (content_w, content_h) = compute_scroll_content_size(self.store, self.layout_tree, id)
+        let (content_w, content_h) = self
+            .layout_tree
+            .scene()
+            .scroll_content_size(self.store, id)
             .unwrap_or((fallback_w, fallback_h));
         ScrollPropertyNode {
             scroll_shift_x,
@@ -234,7 +235,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
         let op_start = arenas.ops.len() as u32;
 
         let mut painted_gradient = false;
-        if let Some(fill_res) = effective_background_fill_res(self.store, self.layout_tree, id)
+        if let Some(fill_res) = self.layout_tree.scene().effective_background_fill_res(self.store, id)
             && let Some(fill) = self.store.resource::<BackgroundFillRes>(fill_res)
         {
             let gradient_idx = arenas.push_gradient(fill.to_owned());

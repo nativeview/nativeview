@@ -348,7 +348,9 @@ impl CompositorScene {
                     self.sync_reconciled_scrolls(env);
                     moved = true;
                 }
-                if overlay_anchor_changed && self.refresh_top_layer_overlays(env) {
+                if overlay_anchor_changed
+                    && self.refresh_top_layer_overlays(env, inspector_heat.as_deref_mut())
+                {
                     moved = true;
                 }
                 if moved {
@@ -360,7 +362,7 @@ impl CompositorScene {
                 self.sync_composite_from_changes(env, changes);
                 self.sync_reconciled_scrolls(env);
                 if overlay_anchor_changed {
-                    let _ = self.refresh_top_layer_overlays(env);
+                    let _ = self.refresh_top_layer_overlays(env, inspector_heat.as_deref_mut());
                 }
             }
             SceneDirtyKind::PaintOnly => {
@@ -373,7 +375,7 @@ impl CompositorScene {
                 if self.stats.last_dirty_kind != Some(SceneDirtyKind::LayoutOrTree) {
                     self.sync_reconciled_scrolls(env);
                     if overlay_anchor_changed {
-                        let _ = self.refresh_top_layer_overlays(env);
+                        let _ = self.refresh_top_layer_overlays(env, inspector_heat.as_deref_mut());
                     }
                 }
             }
@@ -446,7 +448,7 @@ impl CompositorScene {
         sc.overscroll_y = overscroll_y;
 
         self.refresh_sticky_chunks(env);
-        let _ = self.refresh_top_layer_overlays(env);
+        let _ = self.refresh_top_layer_overlays(env, None);
         self.stats.last_dirty_kind = Some(SceneDirtyKind::CompositeOnly);
         self.stats.scroll_fast_paths += 1;
         true

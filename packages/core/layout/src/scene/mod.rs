@@ -60,7 +60,9 @@ pub use light_dismiss::{PressOutcome, PressedOverlay, TopLayerPress, hide_popove
 pub use overlay_scene::OverlayState;
 pub use resolved_overlay::{ResolvedOverlay, close_request_owner, topmost_modal_index};
 pub use scroll::{ScrollChainOutcome, ScrollOffsets, scroll_axes_allow};
-pub use scroll_extent::compute_scroll_content_size;
+pub use scroll_extent::{
+    compute_scroll_content_size, for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip,
+};
 pub use scroll_physics::{
     ActiveScrollAxis, AxisPhase, ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase,
     normalize_shift_wheel, rubber_band_forward, rubber_band_inverse,
@@ -95,6 +97,10 @@ pub struct LaidOutScene<L: StoreLayoutEngine = TaffyStoreLayout> {
     pub(crate) stacking_cache_key: Cell<StackingCacheKey>,
     pub(crate) stacking_cache_has_tf_override: Cell<bool>,
     pub(crate) last_layout_ran: bool,
+    pub(crate) commit_changed_rects: Vec<NodeId>,
+    pub(crate) commit_changed_marks: Vec<u32>,
+    pub(crate) commit_changed_epoch: u32,
+    pub(crate) commit_changed_override: Option<bool>,
     pub(crate) focus_dfs_scratch: Vec<NodeId>,
     pub(crate) last_focus_transition: Option<(Option<NodeId>, Option<NodeId>, bool)>,
 }
@@ -150,6 +156,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             stacking_cache_key: Cell::new(StackingCacheKey::default()),
             stacking_cache_has_tf_override: Cell::new(false),
             last_layout_ran: false,
+            commit_changed_rects: Vec::new(),
+            commit_changed_marks: Vec::new(),
+            commit_changed_epoch: 0,
+            commit_changed_override: None,
             focus_dfs_scratch: Vec::new(),
             last_focus_transition: None,
         }
@@ -217,6 +227,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
             stacking_cache_key: self.stacking_cache_key,
             stacking_cache_has_tf_override: self.stacking_cache_has_tf_override,
             last_layout_ran: self.last_layout_ran,
+            commit_changed_rects: Vec::new(),
+            commit_changed_marks: Vec::new(),
+            commit_changed_epoch: 0,
+            commit_changed_override: None,
             focus_dfs_scratch: self.focus_dfs_scratch,
             last_focus_transition: self.last_focus_transition,
         }
@@ -234,6 +248,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         next.set_text_measurer(Arc::clone(&self.text_measurer));
         self.layout = next;
         self.overlays.clear();
+        self.commit_changed_override = None;
     }
 
     /// Absolute (surface-space) rect of `id` from the latest layout pass.
@@ -242,12 +257,17 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.layout.layout_of(id)
     }
 
-    /// Exact nodes whose committed absolute layout rect changed during the latest layout pass, or
-    /// `None` when callers must fall back to scanning all live nodes (e.g. dead root or an engine
-    /// without incremental rect tracking).
+    /// Exact nodes whose committed absolute layout rect changed during the latest layout pass (or
+    /// the union across both layout passes of a focus-recovery commit), or `None` when callers
+    /// must fall back to scanning all live nodes (e.g. dead root or an engine without incremental
+    /// rect tracking).
     #[inline]
     pub fn changed_rects(&self) -> Option<&[NodeId]> {
-        self.layout.changed_rects()
+        match self.commit_changed_override {
+            None => self.layout.changed_rects(),
+            Some(true) => Some(&self.commit_changed_rects),
+            Some(false) => None,
+        }
     }
 
     /// Borrowed compiled [`ParagraphStore`] from the active layout engine.
@@ -321,6 +341,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     /// Runs the engine's self-gated layout pass for the store root at the current viewport
     /// (state-rule re-layouts between commits; commits go through [`Self::commit_frame`]).
     pub fn recompute_layout(&mut self, store: &NodeStore) -> bool {
+        self.commit_changed_override = None;
         self.capture_scroll_anchors(store);
         let ran = self.layout.compute_layout_with_interaction(
             store,
@@ -359,6 +380,10 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.stacking_cache_key.set(StackingCacheKey::default());
         self.stacking_cache_has_tf_override.set(false);
         self.last_layout_ran = false;
+        self.commit_changed_rects.clear();
+        self.commit_changed_marks.clear();
+        self.commit_changed_epoch = 0;
+        self.commit_changed_override = None;
         self.focus_dfs_scratch.clear();
         self.last_focus_transition = None;
     }

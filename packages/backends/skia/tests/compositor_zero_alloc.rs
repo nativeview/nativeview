@@ -14,9 +14,9 @@ use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot}
 use nve_tables::paint::{BackgroundFill, GradientStop};
 use nve_tables::snapshots::VisualSnapshot;
 use nve_tables::tables::{
-    BackgroundFillRes, BoxShadow, BoxShadows, FlexDirection, Image, ImageFit, ImageSrc,
-    Interaction, Isolation, Layout, Overflow, Position, Scroll, TextContent, Transform, Typography,
-    Visual,
+    BackgroundFillRes, BoxShadow, BoxShadows, ContainerType, Display, FlexDirection, Image,
+    ImageFit, ImageSrc, Interaction, Isolation, Layout, Overflow, Position, Scroll, TextContent,
+    Transform, Typography, Visual,
 };
 use nve_tables::transform::Transform2D;
 use skia_safe::{Color, Color4f, Paint, Rect};
@@ -668,5 +668,105 @@ fn composite_sc_flip_and_skia_hit_test_1000_nodes_zero_allocs() {
     assert_eq!(
         allocs, 0,
         "10x 1,000-node SC-flip + Skia hit_test + Skia raster replay must perform 0 allocs, got {allocs}"
+    );
+}
+
+#[test]
+fn incremental_layout_delta_1000_nodes_zero_allocs() {
+    let _serial = SERIAL_TEST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let target = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .display(Display::Block)
+            .width(Length::points(320.0))
+            .height(Length::points(240.0));
+        let mut panels = Vec::with_capacity(20);
+        let mut target = NodeId::NULL;
+        for p in 0..20usize {
+            let panel = tx.create();
+            tx.edit::<Layout>(panel)
+                .display(Display::Block)
+                .width(Length::points(320.0))
+                .height(Length::points(12.0))
+                .container_type(ContainerType::Size);
+            let mut cards = Vec::with_capacity(50);
+            for c in 0..50usize {
+                let card = tx.create();
+                tx.edit::<Layout>(card)
+                    .display(Display::Block)
+                    .width(Length::points(160.0))
+                    .height(Length::points(10.0));
+                tx.edit::<Visual>(card)
+                    .background(Rgba::rgb(((p * 50 + c) & 255) as u8, 80, 140))
+                    .border_radius(2.0);
+                if p == 0 && c == 0 {
+                    target = card;
+                }
+                cards.push(card);
+            }
+            tx.set_children(panel, &cards);
+            panels.push(panel);
+        }
+        tx.set_children(NodeId::ROOT, &panels);
+        tx.commit_into(&mut changes);
+        target
+    };
+
+    let mut backend = SkiaBackend::new();
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 320.0, height: 240.0, scale_factor: 1.0 },
+    );
+    backend.commit(&store, &changes).expect("init 1k block");
+
+    let mut headless_only = nve_backend_headless::HeadlessBackend::new();
+    headless_only.set_viewport(
+        SurfaceId::ROOT,
+        Viewport { width: 320.0, height: 240.0, scale_factor: 1.0 },
+    );
+    headless_only.commit(&store, &changes).expect("init headless 1k block");
+
+    // Warm up incremental layout delta buffers identically on both.
+    for step in 0..3u32 {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(target).width(Length::points(if step % 2 == 0 { 180.0 } else { 160.0 }));
+        tx.commit_into(&mut changes);
+        headless_only.commit(&store, &changes).expect("warmup headless");
+        backend.commit(&store, &changes).expect("warmup layout delta");
+    }
+
+    let inc_before = backend.scene().stats().layout_incremental_paths;
+    let full_before = backend.scene().stats().layout_tree_syncs;
+    let emitted_before = backend.scene().stats().chunks_emitted;
+    let mut tx_allocs = 0usize;
+    let mut layout_allocs = 0usize;
+    let mut total_commit_allocs = 0usize;
+    for step in 0..6u32 {
+        let ((), a_tx) = count_allocs(|| {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(target)
+                .width(Length::points(if step % 2 == 0 { 200.0 } else { 160.0 }));
+            tx.commit_into(&mut changes);
+        });
+        let ((), a_layout) = count_allocs(|| {
+            headless_only.commit(&store, &changes).expect("headless layout");
+        });
+        let ((), a_skia) = count_allocs(|| {
+            backend.commit(&store, &changes).expect("measured layout delta");
+        });
+        tx_allocs += a_tx;
+        layout_allocs += a_layout;
+        total_commit_allocs += a_skia;
+    }
+
+    assert_eq!(backend.scene().stats().layout_incremental_paths, inc_before + 6);
+    assert_eq!(backend.scene().stats().layout_tree_syncs, full_before);
+    assert_eq!(backend.scene().stats().chunks_emitted, emitted_before + 6);
+    assert_eq!(tx_allocs, 0, "store tx + commit_into must allocate 0 bytes");
+    assert_eq!(
+        total_commit_allocs, layout_allocs,
+        "Skia incremental layout delta sync must add 0 allocs beyond upstream Taffy layout (total={total_commit_allocs}, taffy_layout={layout_allocs})"
     );
 }

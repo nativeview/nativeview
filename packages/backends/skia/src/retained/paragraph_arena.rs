@@ -17,7 +17,7 @@ use super::chunks::{LocalPaintOp, NodeChunkMeta, ResolvedChunkText};
 use super::emit::{SceneSyncEnv, compute_inherit_hash};
 use super::sync::SkiaStackingStyleSource;
 use super::CompositorScene;
-use crate::display_list::{effective_background_fill_res, resolve_node_text_style};
+use crate::display_list::resolve_node_text_style;
 use crate::text_cache::normalize_text_align;
 
 /// Self-contained snapshot of a compiled multi-run (or richly styled) paragraph owned by
@@ -456,7 +456,11 @@ impl CompositorScene {
                 || meta.shadow_len > 0
                 || has_shadows
                 || env.store.has::<Image>(id)
-                || effective_background_fill_res(env.store, env.layout_tree, id).is_some()
+                || env
+                    .layout_tree
+                    .scene()
+                    .effective_background_fill_res(env.store, id)
+                    .is_some()
             {
                 return false;
             }

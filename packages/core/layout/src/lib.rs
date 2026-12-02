@@ -49,7 +49,8 @@ pub use scene::{
     StackingStyleSource, StyleCascade, EffectiveBox, ResponsivePatches, NoResponsivePatches, TopLayerScope,
     PressedOverlay, TopLayerPress, ZOrder, bucket_for_sc_z, close_request_owner, hide_popovers_until,
     top_layer_press, topmost_modal_index,
-    classify_node_sc_with_parent_display, compute_scroll_content_size, layout_snapshot_of,
+    classify_node_sc_with_parent_display, compute_scroll_content_size,
+    for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip, layout_snapshot_of,
     normalize_shift_wheel, paragraph_content_insets, resolve_node_sc_state,
     rubber_band_forward, rubber_band_inverse, scroll_axes_allow, visual_snapshot_of,
 };

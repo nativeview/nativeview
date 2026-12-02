@@ -5,7 +5,8 @@ use std::cell::Cell;
 
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
-    Display, Isolation, Overflow, Position, Scroll, is_closed_overlay, is_translucent_opacity,
+    Display, Isolation, Overflow, Position, Scroll, TextContent, TextInput, is_closed_overlay,
+    is_translucent_opacity,
 };
 use nve_tables::transform::Transform2D;
 
@@ -253,10 +254,14 @@ pub struct StackingNodeRole {
     pub has_scroll_table: bool,
     pub is_scrollable: bool,
     pub effective_hidden: bool,
+    pub has_text_split: bool,
 }
 
 impl StackingNodeRole {
     /// Resolves `id`'s current structural role under `style` and `parent_hidden`.
+    ///
+    /// Runs `resolve_node_sc_state` first (which inspects the box parent before `id`) so `id`
+    /// stays hot in `SceneStackingStyleSource`'s 1-entry cache for every remaining query.
     pub fn resolve<S: StackingStyleSource>(
         store: &NodeStore,
         style: &S,
@@ -264,14 +269,14 @@ impl StackingNodeRole {
         is_top_layer: bool,
         parent_hidden: bool,
     ) -> Self {
+        let (is_real_sc, sc_z, has_transform) =
+            resolve_node_sc_state(store, style, id, is_top_layer);
         let is_contents = style.is_display_contents(store, id);
         let absent = style.is_display_none(store, id)
             || is_closed_overlay(store, id)
             || (!is_top_layer && is_contents);
         let position = style.position_of(store, id);
         let display = style.display_of(store, id);
-        let (is_real_sc, sc_z, has_transform) =
-            resolve_node_sc_state(store, style, id, is_top_layer);
         let has_scroll_table = store.has::<Scroll>(id);
         Self {
             absent,
@@ -284,6 +289,7 @@ impl StackingNodeRole {
             has_scroll_table,
             is_scrollable: has_scroll_table || style.is_scrollable(store, id),
             effective_hidden: style.visibility_hidden(store, id, parent_hidden),
+            has_text_split: store.has::<TextContent>(id) || store.has::<TextInput>(id),
         }
     }
 }

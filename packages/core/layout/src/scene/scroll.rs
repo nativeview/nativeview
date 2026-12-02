@@ -400,17 +400,40 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         let Some((_, _, max_x, max_y)) = self.scroll_bounds(store, node_id) else {
             return (0.0, 0.0, false);
         };
-        let clamped_x = if x.is_finite() {
-            x.clamp(0.0, max_x)
-        } else {
-            0.0
-        };
-        let clamped_y = if y.is_finite() {
-            y.clamp(0.0, max_y)
-        } else {
-            0.0
-        };
+        self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y)
+    }
 
+    /// [`Self::set_scroll_offset_clamped`] using pre-cached `(viewport_w, viewport_h, content_w,
+    /// content_h)` bounds so retained hosts avoid recomputing content extents on 120 Hz scrolls.
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_scroll_offset_clamped_with_bounds(
+        &mut self,
+        store: &NodeStore,
+        node_id: NodeId,
+        x: f32,
+        y: f32,
+        vw: f32,
+        vh: f32,
+        cw: f32,
+        ch: f32,
+    ) -> (f32, f32, bool) {
+        let (allow_x, allow_y) = scroll_axes_allow(store, node_id);
+        let max_x = if allow_x { (cw - vw).max(0.0) } else { 0.0 };
+        let max_y = if allow_y { (ch - vh).max(0.0) } else { 0.0 };
+        self.set_scroll_offset_clamped_max(node_id, x, y, max_x, max_y)
+    }
+
+    #[inline]
+    fn set_scroll_offset_clamped_max(
+        &mut self,
+        node_id: NodeId,
+        x: f32,
+        y: f32,
+        max_x: f32,
+        max_y: f32,
+    ) -> (f32, f32, bool) {
+        let clamped_x = if x.is_finite() { x.clamp(0.0, max_x) } else { 0.0 };
+        let clamped_y = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };
         let had_overscroll = self.cancel_scroll_physics(node_id);
         let prev = self.scroll.get(node_id);
         self.scroll.set_raw(node_id, clamped_x, clamped_y);

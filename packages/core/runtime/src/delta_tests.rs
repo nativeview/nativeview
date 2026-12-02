@@ -7,10 +7,11 @@ use std::hint::black_box;
 
 use nve_abi::{NVE_BOX_KIND_BOX, NVE_BOX_KIND_NONE, NveLayoutRect};
 use nve_layout::{DynLayoutEngine, LaidOutScene, StoreLayoutEngine, TaffyStoreLayout};
-use nve_store::{ChangeSet, Length, NodeId, NodeStore};
+use nve_store::{ChangeSet, Length, NodeId, NodeStore, RowPatch};
+use nve_tables::interaction::{FocusModality, InteractionState, StateStyleRule};
 use nve_tables::tables::{
-    ContainerType, Display, FlexDirection, Layout, Overlay, OverlayFlags, OverlayLayer, Position,
-    register_core_tables,
+    ContainerType, Display, FlexDirection, Interaction, Layout, Overlay, OverlayFlags,
+    OverlayLayer, Position, StateRules, TextContent, Typography, register_core_tables,
 };
 use nve_test_support::count_allocs;
 
@@ -136,12 +137,8 @@ fn assert_delta_parity(
 
     // Force the oracle to always perform the full `1..cap` scan while keeping its own prior
     // `locals` so `moved` matches exact frame-over-frame diffs.
-    let prev_locals = oracle.locals.clone();
     oracle.rects_hydrated = false;
     oracle.record(store, changes, scene, laid_out);
-    // Recompute reference `moved` cleanly from `prev_locals` vs `oracle.locals` if `laid_out`:
-    // Wait: `oracle.record` already compared against `oracle.locals` (which was NOT cleared)!
-    let _ = prev_locals;
 
     assert_eq!(inc.rects.len(), oracle.rects.len(), "{label}: rects len");
     for (i, (a, b)) in inc.rects.iter().zip(&oracle.rects).enumerate() {
@@ -440,4 +437,291 @@ fn localized_scene_delta_record_is_zero_alloc_on_large_tree() {
             assert_eq!(allocs, 0, "localized SceneDelta::record must allocate 0 bytes in steady state");
         }
     }
+}
+
+#[test]
+fn focus_recovery_double_layout_and_reparent_under_detached_match_oracle() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let mut focus_grow = RowPatch::new();
+    focus_grow.set(Typography::FONT_SIZE, 28.0f32);
+    let focus_rules = StateRules::new(vec![StateStyleRule::new(InteractionState::FOCUS, focus_grow)]);
+
+    let (spacer, btn_a, btn_b, detached_host, live_sub, live_grandchild) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(600.0))
+            .height(Length::points(500.0))
+            .flex_direction(FlexDirection::Column);
+        let spacer = tx.create();
+        tx.edit::<Layout>(spacer)
+            .width(Length::points(200.0))
+            .height(Length::points(20.0))
+            .flex_shrink(0.0);
+        let btn_a = tx.create();
+        tx.edit::<Layout>(btn_a)
+            .width(Length::points(120.0))
+            .height(Length::points(24.0))
+            .flex_shrink(0.0);
+        tx.edit::<Interaction>(btn_a).focusable(true).tab_index(Some(0));
+
+        let btn_b = tx.create();
+        tx.edit::<Layout>(btn_b)
+            .width(Length::points(120.0))
+            .flex_shrink(0.0);
+        tx.edit::<TextContent>(btn_b).text("Recovered");
+        tx.edit::<Typography>(btn_b).font_size(14.0);
+        tx.edit::<Interaction>(btn_b)
+            .focusable(true)
+            .tab_index(Some(0))
+            .state_rules(Some(focus_rules));
+
+        let btn_c = tx.create();
+        tx.edit::<Layout>(btn_c)
+            .width(Length::points(120.0))
+            .height(Length::points(24.0))
+            .flex_shrink(0.0);
+        tx.edit::<Interaction>(btn_c).focusable(true).tab_index(Some(0));
+
+        let detached_host = tx.create();
+        tx.edit::<Layout>(detached_host)
+            .width(Length::points(80.0))
+            .height(Length::points(30.0))
+            .flex_shrink(0.0);
+        let detached_inner = tx.create();
+        tx.edit::<Layout>(detached_inner)
+            .width(Length::points(60.0))
+            .height(Length::points(20.0));
+        tx.set_children(detached_host, &[detached_inner]);
+
+        let live_sub = tx.create();
+        tx.edit::<Layout>(live_sub)
+            .width(Length::points(100.0))
+            .height(Length::points(40.0))
+            .flex_shrink(0.0);
+        let live_child = tx.create();
+        tx.edit::<Layout>(live_child)
+            .width(Length::points(80.0))
+            .height(Length::points(20.0));
+        let live_grandchild = tx.create();
+        tx.edit::<Layout>(live_grandchild)
+            .width(Length::points(40.0))
+            .height(Length::points(10.0));
+        tx.set_children(live_child, &[live_grandchild]);
+        tx.set_children(live_sub, &[live_child]);
+
+        tx.set_children(NodeId::ROOT, &[spacer, btn_a, btn_b, btn_c, detached_host, live_sub]);
+        tx.commit_into(&mut changes);
+        (spacer, btn_a, btn_b, detached_inner, live_sub, live_grandchild)
+    };
+
+    let mut scene = LaidOutScene::new(Box::new(TaffyStoreLayout::new()) as DynLayoutEngine);
+    scene.set_viewport(viewport(600.0));
+    assert!(scene.commit_frame(&store, &changes).layout_ran);
+    let _ = scene.set_focus_in_store(&store, Some(btn_a), FocusModality::Keyboard);
+
+    let mut inc = SceneDelta::default();
+    let mut oracle = SceneDelta::default();
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, true, false, "init");
+
+    // Bug #1: double-layout focus recovery commit moving Pass 1 + Pass 2 siblings.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(spacer).height(Length::points(55.0));
+        tx.edit::<Interaction>(btn_a).disabled(true);
+        tx.commit_into(&mut changes);
+    }
+    let out = scene.commit_frame(&store, &changes);
+    assert!(out.layout_ran && out.focus_layout_ran);
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, true, true, "double-layout focus");
+
+    // Bug #1b: focus recovery without Pass 2 relayout must still preserve Pass 1 changed_rects.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(spacer).height(Length::points(85.0));
+        tx.edit::<Interaction>(btn_b).disabled(true);
+        tx.commit_into(&mut changes);
+    }
+    let out = scene.commit_frame(&store, &changes);
+    assert!(out.layout_ran);
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, true, true, "focus recovery pass1");
+
+    // Bug #3: detach outer host, then reparent live laid-out subtree under nested detached container.
+    let outer_detached = store.parent(detached_host).expect("detached_host parent");
+    {
+        let mut tx = store.tx();
+        tx.detach_child(outer_detached);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "detach outer");
+
+    assert_ne!(inc.rects[live_grandchild.index()], NveLayoutRect::default());
+    {
+        let mut tx = store.tx();
+        tx.set_children(detached_host, &[live_sub]);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(
+        &mut inc,
+        &mut oracle,
+        &store,
+        &changes,
+        &scene,
+        laid,
+        laid,
+        "reparent live subtree under already-detached nested container",
+    );
+    assert_eq!(inc.rects[live_grandchild.index()], NveLayoutRect::default());
+}
+
+#[test]
+fn edge_cases_contents_reparent_inline_reuse_size_only_reset_and_epoch_wrap() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let (top, contents_wrap, box_a, box_b, mover, para, span_flip, same_slot) = {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(600.0))
+            .height(Length::points(500.0))
+            .flex_direction(FlexDirection::Column);
+        let top = tx.create();
+        tx.edit::<Layout>(top).width(Length::points(200.0)).height(Length::points(30.0)).flex_shrink(0.0);
+
+        let contents_wrap = tx.create();
+        tx.edit::<Layout>(contents_wrap).display(Display::Contents);
+        let contents_oof = tx.create();
+        tx.edit::<Layout>(contents_oof)
+            .position(Position::Absolute)
+            .inset_left(Length::points(10.0))
+            .inset_top(Length::points(10.0))
+            .width(Length::points(20.0))
+            .height(Length::points(20.0));
+        let contents_inflow = tx.create();
+        tx.edit::<Layout>(contents_inflow).width(Length::points(50.0)).height(Length::points(20.0));
+        tx.set_children(contents_wrap, &[contents_inflow, contents_oof]);
+
+        let box_a = tx.create();
+        tx.edit::<Layout>(box_a)
+            .width(Length::points(180.0))
+            .height(Length::points(60.0))
+            .flex_direction(FlexDirection::Column)
+            .flex_shrink(0.0);
+        let box_b = tx.create();
+        tx.edit::<Layout>(box_b)
+            .width(Length::points(180.0))
+            .height(Length::points(60.0))
+            .flex_direction(FlexDirection::Column)
+            .flex_shrink(0.0);
+        let mover = tx.create();
+        tx.edit::<Layout>(mover).width(Length::points(40.0)).height(Length::points(20.0));
+        tx.set_children(box_a, &[mover]);
+
+        let para = tx.create();
+        tx.edit::<Layout>(para).width(Length::points(200.0)).flex_shrink(0.0);
+        tx.edit::<TextContent>(para).text("");
+        let span_flip = tx.create();
+        tx.edit::<Layout>(span_flip).display(Display::Inline);
+        tx.edit::<TextContent>(span_flip).text("flip");
+        tx.set_children(para, &[span_flip]);
+
+        let same_slot = tx.create();
+        tx.edit::<Layout>(same_slot).width(Length::points(90.0)).height(Length::points(20.0)).flex_shrink(0.0);
+
+        tx.set_children(NodeId::ROOT, &[top, contents_wrap, box_a, box_b, para, same_slot]);
+        tx.commit_into(&mut changes);
+        (top, contents_wrap, box_a, box_b, mover, para, span_flip, same_slot)
+    };
+
+    let mut scene = LaidOutScene::new(Box::new(TaffyStoreLayout::new()) as DynLayoutEngine);
+    scene.set_viewport(viewport(600.0));
+    assert!(scene.commit_frame(&store, &changes).layout_ran);
+
+    let mut inc = SceneDelta::default();
+    let mut oracle = SceneDelta::default();
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, true, false, "init");
+
+    // 1. Container size-only edit (width/height change with fixed origin) -> Fix #5 parity.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(box_a).width(Length::points(240.0));
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "size-only container");
+
+    // 2. Move contents_wrap's siblings (OOF child under display:contents).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(top).height(Length::points(50.0));
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "contents + OOF");
+
+    // 3. Reparent `mover` from `box_a` to `box_b`.
+    {
+        let mut tx = store.tx();
+        tx.set_children(box_a, &[]);
+        tx.set_children(box_b, &[mover]);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "reparent mover");
+
+    // 4. Inline -> box -> inline transition.
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(span_flip).display(Display::Block).width(Length::points(80.0)).height(Length::points(20.0));
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "inline->box");
+
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(span_flip).display(Display::Inline);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "box->inline");
+
+    // 5. Same-rect slot reuse in a single tx (remove + create with identical geometry).
+    {
+        let mut tx = store.tx();
+        tx.remove(same_slot);
+        let repl = tx.create();
+        tx.edit::<Layout>(repl).width(Length::points(90.0)).height(Length::points(20.0)).flex_shrink(0.0);
+        tx.set_children(NodeId::ROOT, &[top, contents_wrap, box_a, box_b, para, repl]);
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, "same-rect slot reuse");
+
+    // 6. Epoch wrap-around (`u32::MAX - 1` -> `u32::MAX` -> `1` -> `2`).
+    inc.epoch = u32::MAX - 1;
+    for (step, h) in [(0, 42.0), (1, 48.0), (2, 36.0)] {
+        {
+            let mut tx = store.tx();
+            tx.edit::<Layout>(top).height(Length::points(h));
+            tx.commit_into(&mut changes);
+        }
+        let laid = scene.commit_frame(&store, &changes).layout_ran;
+        assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, laid, &format!("epoch wrap {step}"));
+    }
+
+    // 7. Reset + re-hydration.
+    inc.reset();
+    oracle.reset();
+    {
+        let mut tx = store.tx();
+        tx.edit::<Layout>(top).height(Length::points(40.0));
+        tx.commit_into(&mut changes);
+    }
+    let laid = scene.commit_frame(&store, &changes).layout_ran;
+    assert_delta_parity(&mut inc, &mut oracle, &store, &changes, &scene, laid, false, "post-reset hydrate");
 }

@@ -3,7 +3,6 @@
 //! [`nve_layout::LaidOutScene`].
 
 use nve_abi::NodeId;
-use nve_backend_headless::HeadlessBackend;
 use nve_engine::LayoutRect;
 use nve_layout::StoreLayoutEngine;
 use nve_store::NodeStore;
@@ -36,18 +35,9 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
     ) -> (f32, f32) {
         let (clamped_x, clamped_y, changed) =
             if let Some((vw, vh, cw, ch)) = self.scene.cached_scroll_bounds(node_id) {
-                let (allow_x, allow_y) = nve_layout::scroll_axes_allow(store, node_id);
-                let max_x = if allow_x { (cw - vw).max(0.0) } else { 0.0 };
-                let max_y = if allow_y { (ch - vh).max(0.0) } else { 0.0 };
-                let cx = if x.is_finite() { x.clamp(0.0, max_x) } else { 0.0 };
-                let cy = if y.is_finite() { y.clamp(0.0, max_y) } else { 0.0 };
-                let had_overscroll = self.layout_tree.scene_mut().cancel_scroll_physics(node_id);
-                let prev = self.layout_tree.scene().scroll_offset(node_id);
-                self.layout_tree.scene_mut().set_scroll_offset_raw(node_id, cx, cy);
-                let diff = had_overscroll
-                    || (prev.0 - cx).abs() > 1e-4
-                    || (prev.1 - cy).abs() > 1e-4;
-                (cx, cy, diff)
+                self.layout_tree.scene_mut().set_scroll_offset_clamped_with_bounds(
+                    store, node_id, x, y, vw, vh, cw, ch,
+                )
             } else {
                 self.layout_tree
                     .scene_mut()
@@ -180,13 +170,4 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self.layout_tree.scene().compositor_scroll_shift(store, id)
     }
 
-}
-
-/// Computes `(content_width, content_height)` for a `Scroll` node.
-pub(crate) fn compute_scroll_content_size<L: StoreLayoutEngine>(
-    store: &NodeStore,
-    layout_tree: &HeadlessBackend<L>,
-    node_id: NodeId,
-) -> Option<(f32, f32)> {
-    layout_tree.scene().scroll_content_size(store, node_id)
 }

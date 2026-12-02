@@ -247,8 +247,8 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
             push_unique(id);
         }
         if n > 0 || relayout {
-            // `relayout`: paragraph `StateRules`, a `:focus` box patch or a top-layer re-hoist
-            // re-ran layout inside the scene; the retained scene resyncs as a whole.
+            // `relayout`: paragraph `StateRules`, a `:focus` box patch, or a top-layer re-hoist
+            // re-ran layout inside the scene; sync via the incremental layout-delta fast path.
             if relayout {
                 self.sync_frame_hooks(store, &dirty[..n]);
                 self.sync_layout_delta(store, &dirty[..n]);

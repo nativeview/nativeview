@@ -23,6 +23,62 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
         self.last_focus_transition.take()
     }
 
+    /// Snapshots Pass 1's `changed_rects()` before post-commit focus recovery can overwrite or
+    /// clear the layout engine's per-pass buffer. Returns `true` if Pass 1 required a full scan.
+    fn snapshot_pass1_changed_rects(&mut self) -> bool {
+        self.commit_changed_rects.clear();
+        let Some(pass1) = self.layout.changed_rects() else {
+            return true;
+        };
+        self.commit_changed_epoch = self.commit_changed_epoch.wrapping_add(1);
+        if self.commit_changed_epoch == 0 {
+            self.commit_changed_marks.fill(0);
+            self.commit_changed_epoch = 1;
+        }
+        let epoch = self.commit_changed_epoch;
+        self.commit_changed_rects.reserve(pass1.len());
+        for &id in pass1 {
+            let idx = id.index();
+            if idx >= self.commit_changed_marks.len() {
+                self.commit_changed_marks.resize(idx + 1, 0);
+            }
+            if self.commit_changed_marks[idx] != epoch {
+                self.commit_changed_marks[idx] = epoch;
+                self.commit_changed_rects.push(id);
+            }
+        }
+        false
+    }
+
+    /// Merges Pass 2's `changed_rects()` (when `pass2_ran`) into the Pass 1 snapshot so
+    /// [`Self::changed_rects`] reports the exact commit-wide union.
+    fn finish_commit_changed_rects(&mut self, pass1_was_none: bool, pass2_ran: bool) {
+        if pass1_was_none {
+            self.commit_changed_override = Some(false);
+            return;
+        }
+        if !pass2_ran {
+            self.commit_changed_override = Some(true);
+            return;
+        }
+        let Some(pass2) = self.layout.changed_rects() else {
+            self.commit_changed_override = Some(false);
+            return;
+        };
+        let epoch = self.commit_changed_epoch;
+        for &id in pass2 {
+            let idx = id.index();
+            if idx >= self.commit_changed_marks.len() {
+                self.commit_changed_marks.resize(idx + 1, 0);
+            }
+            if self.commit_changed_marks[idx] != epoch {
+                self.commit_changed_marks[idx] = epoch;
+                self.commit_changed_rects.push(id);
+            }
+        }
+        self.commit_changed_override = Some(true);
+    }
+
     /// Reconciles focus deterministically after a committed `NodeStore` mutation and overlay pass.
     ///
     /// Returns `(outcome, layout_rerun)` where `layout_rerun` is `true` if a focus-driven
@@ -30,6 +86,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
     pub(super) fn reconcile_focus_after_commit(
         &mut self,
         store: &NodeStore,
+        pass1_ran: bool,
     ) -> (FocusRecoveryResult, bool) {
         let last_input = self.interaction.last_input_modality();
         let current_focused = self.interaction.focused();
@@ -59,6 +116,7 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 modality,
                 focus_visible,
             } => {
+                let pass1_was_none = pass1_ran && self.snapshot_pass1_changed_rects();
                 let is_text = is_text_entry_node(store, next);
                 let _ = self.interaction.set_focus_ex(Some(next), modality, is_text);
                 self.bump_interaction_epoch();
@@ -67,10 +125,12 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                     && (previous.is_some_and(|p| state_rules_touch_layout(store, p))
                         || state_rules_touch_layout(store, next))
                 {
+                    let _ = self.recompute_layout(store);
                     layout_rerun = true;
                 }
-                if layout_rerun {
-                    let _ = self.recompute_layout(store);
+                if pass1_ran {
+                    self.finish_commit_changed_rects(pass1_was_none, layout_rerun);
+                    self.last_layout_ran = true;
                 }
                 let prev = self
                     .last_focus_transition
@@ -79,16 +139,19 @@ impl<L: StoreLayoutEngine> LaidOutScene<L> {
                 (outcome, layout_rerun)
             }
             FocusRecoveryResult::Cleared { previous } => {
+                let pass1_was_none = pass1_ran && self.snapshot_pass1_changed_rects();
                 let _ = self
                     .interaction
                     .set_focus_ex(None, FocusModality::Programmatic, false);
                 self.bump_interaction_epoch();
                 let mut layout_rerun = self.sync_interaction_dirty(store);
                 if !layout_rerun && state_rules_touch_layout(store, previous) {
+                    let _ = self.recompute_layout(store);
                     layout_rerun = true;
                 }
-                if layout_rerun {
-                    let _ = self.recompute_layout(store);
+                if pass1_ran {
+                    self.finish_commit_changed_rects(pass1_was_none, layout_rerun);
+                    self.last_layout_ran = true;
                 }
                 let prev = self
                     .last_focus_transition
