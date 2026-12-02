@@ -2,6 +2,7 @@
 //! `DirectSurfaceBinding`, process-unique `SurfaceToken` minting, and non-reloaded C runtime symbols).
 
 pub mod async_slab;
+mod attach;
 pub mod event_hub;
 pub mod small_bytes;
 pub mod surface_queue;
@@ -425,104 +426,6 @@ impl SurfaceRuntime {
             .direct_binding
             .as_ref()
             .map_or(SurfaceToken::NULL, DirectSurfaceBinding::token))
-    }
-
-    pub(crate) fn attach_app_shared(
-        &self,
-        app: Box<dyn RuntimeApp>,
-    ) -> Result<(), RuntimeError> {
-        let new_binding = self.host_router.new_owner_binding();
-        let new_tag = new_binding.owner_tag();
-        let new_callbacks = new_binding.callbacks();
-        let _attach_defer = self.wake.defer_guard();
-        let (
-            had_pending,
-            app_requested_frame,
-            was_non_empty,
-            seeded_retained,
-            latched_window,
-            old_pair,
-            old_app,
-            old_binding,
-            old_direct,
-        ) = self.with_write(|inner| {
-            let was_non_empty = inner.has_non_empty_scene();
-            let old_pair = inner.pair.take();
-            if let Some(ref pair) = old_pair {
-                pair.disable_wake();
-                inner.state.metrics.pair_connected = 0;
-            }
-            inner.reset_for_app_change();
-            let next_gen = next_global_reload_gen();
-            inner.state.direct_reload_gen = next_gen;
-            let new_token = SurfaceToken::new(self.surface_id, next_gen);
-            let (new_direct, seeded) =
-                DirectSurfaceBinding::new(new_token, Arc::clone(&self.wake));
-            let direct_env = new_direct.env();
-            // Unwind guard guarantees that if `bind_host`, `bind_direct_host`, or
-            // `install_wake_bridge` panics, `app` is unbound and dropped strictly BEFORE
-            // `new_direct` (`DirectEnvState` / host-ops leases) is freed.
-            let mut guard = AttachAppGuard {
-                host_binding: Some(new_binding),
-                direct_binding: Some(new_direct),
-                app: Some(app),
-                router: &self.host_router,
-            };
-            let Some(app_ref) = guard.app.as_mut() else {
-                return Err(RuntimeError::Poisoned);
-            };
-            app_ref.bind_host(Some(new_callbacks));
-            app_ref.bind_direct_host(Some(direct_env));
-            let app_requested_frame = guard
-                .host_binding
-                .as_ref()
-                .is_some_and(OwnerBindingHandle::take_frame_requested);
-            let pending = app_ref.install_wake_bridge(Arc::clone(&self.wake));
-            let Some(committed_app) = guard.app.take() else {
-                return Err(RuntimeError::Poisoned);
-            };
-            let Some(committed_binding) = guard.host_binding.take() else {
-                return Err(RuntimeError::Poisoned);
-            };
-            let Some(committed_direct) = guard.direct_binding.take() else {
-                return Err(RuntimeError::Poisoned);
-            };
-            let old_app = inner.app.replace(committed_app);
-            let old_binding = inner.host_binding.replace(committed_binding);
-            let old_direct = inner.direct_binding.replace(committed_direct);
-            inner.state.active_host_owner_tag = new_tag;
-            let latched_window = self.host_router.on_app_attached();
-            inner.state.needs_render = true;
-            inner.state.needs_publish = true;
-            Ok((
-                pending,
-                app_requested_frame,
-                was_non_empty,
-                seeded,
-                latched_window,
-                old_pair,
-                old_app,
-                old_binding,
-                old_direct,
-            ))
-        })?;
-        // Steps 3-5 outside lock: invalidate old SurfaceToken (cancels in-flight ops outside
-        // slab lock while holding host-ops leases), unbind & destroy Gen1 (`LocalAsyncTable` drops
-        // before `dlclose`), and drop old `DirectEnvState` + leases strictly AFTER `old_app` drops.
-        unbind_and_drop_app_with_direct(old_app, old_binding, old_direct, &self.host_router);
-        if let Some(mut pair) = old_pair {
-            pair.shutdown();
-            self.pair_connected.store(false, Ordering::Release);
-            let _ = self.wake.take_pending();
-        }
-        if had_pending || app_requested_frame || seeded_retained > 0 || latched_window {
-            self.wake.trigger();
-        }
-        drop(_attach_defer);
-        if was_non_empty {
-            self.intrinsic_size.notify();
-        }
-        Ok(())
     }
 }
 

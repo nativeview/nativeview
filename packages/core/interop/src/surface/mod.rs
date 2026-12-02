@@ -10,5 +10,3 @@ pub use types::{
     SafeAreaInsets, SurfaceDescriptor, SurfaceEnvironment, SurfaceEvent, SurfaceRecord,
     TeardownRecord, ThemeContext,
 };
-#[cfg(feature = "window")]
-pub use types::SurfacePresentation;

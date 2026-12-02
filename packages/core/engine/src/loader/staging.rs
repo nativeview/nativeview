@@ -11,6 +11,7 @@ use nve_abi::{NveGetInterfaceFn, Xxh64Hasher};
 use super::LoaderError;
 
 static STAGED_COPY_SEQ: AtomicU64 = AtomicU64::new(1);
+static TOTAL_STAGED_LOADS: AtomicU64 = AtomicU64::new(0);
 
 /// Whether [`StagedDylib`] loads a private copy (desktop) or the file in place (mobile).
 ///
@@ -253,6 +254,7 @@ impl StagedDylib {
                 return Err(LoaderError::MissingEntry(err));
             }
         };
+        TOTAL_STAGED_LOADS.fetch_add(1, Ordering::Relaxed);
         Ok(Self {
             lib: Some(lib),
             get_interface,
@@ -260,6 +262,14 @@ impl StagedDylib {
             owns_copy,
             _in_place: in_place,
         })
+    }
+
+    /// Process-wide count of successful `StagedDylib::load` operations (used to verify
+    /// `[INV:multi-surface-shared-dylib]` — N surfaces sharing one `NveAppModule` increment this
+    /// counter by exactly 1 per reload generation).
+    #[inline]
+    pub fn total_staged_loads() -> u64 {
+        TOTAL_STAGED_LOADS.load(Ordering::Relaxed)
     }
 
     pub fn get_interface(&self) -> NveGetInterfaceFn {

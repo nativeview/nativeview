@@ -43,6 +43,11 @@ name = "interop_bench"
 harness = false
 required-features = ["gesture", "channel"]
 
+[[bench]]
+name = "flyout_bench"
+harness = false
+required-features = ["window"]
+
 [[test]]
 name = "crdt_property_tests"
 required-features = ["crdt"]
@@ -53,6 +58,14 @@ required-features = ["traits"]
 
 [[test]]
 name = "window_manager_tests"
+required-features = ["window"]
+
+[[test]]
+name = "flyout_geometry_tests"
+required-features = ["window"]
+
+[[test]]
+name = "flyout_zero_alloc"
 required-features = ["window"]
 
 [[test]]

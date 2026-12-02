@@ -291,7 +291,10 @@ impl RuntimeApp for DioxusRuntimeApp {
     }
 
     fn install_wake_bridge(&mut self, wake: Arc<WakeBridge>) -> bool {
-        self.wake.install(wake)
+        self.surface
+            .shared_atoms()
+            .set_wake_bridge(Some(Arc::clone(&wake)));
+        self.wake.install(wake) || self.surface.shared_atoms().has_dirty()
     }
 
     fn apply_hot_patch(&mut self, patch: &HotPatchMsg) -> Result<bool, CapabilityUnsupported> {

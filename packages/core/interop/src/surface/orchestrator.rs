@@ -175,8 +175,6 @@ impl SurfaceOrchestrator {
             overrides: desc.overrides,
             #[cfg(feature = "layout")]
             viewport_size: desc.initial_size,
-            #[cfg(feature = "window")]
-            presentation: desc.presentation,
         });
 
         if let Some(parent_id) = desc.parent {

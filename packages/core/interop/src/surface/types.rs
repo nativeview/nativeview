@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "layout")]
 use crate::layout::IntrinsicSize;
-#[cfg(feature = "window")]
-pub use crate::window::SurfacePresentation;
 
 /// UI framework hosting or rendered within an orchestrated surface.
 #[repr(u8)]
@@ -440,8 +438,6 @@ pub struct SurfaceDescriptor {
     pub overrides: EnvironmentOverrides,
     #[cfg(feature = "layout")]
     pub initial_size: IntrinsicSize,
-    #[cfg(feature = "window")]
-    pub presentation: SurfacePresentation,
 }
 
 impl SurfaceDescriptor {
@@ -454,8 +450,6 @@ impl SurfaceDescriptor {
             overrides: EnvironmentOverrides::default(),
             #[cfg(feature = "layout")]
             initial_size: IntrinsicSize::ZERO,
-            #[cfg(feature = "window")]
-            presentation: SurfacePresentation::Embedded,
         }
     }
 
@@ -479,12 +473,6 @@ impl SurfaceDescriptor {
         self.initial_size = size;
         self
     }
-
-    #[cfg(feature = "window")]
-    pub fn with_presentation(mut self, presentation: SurfacePresentation) -> Self {
-        self.presentation = presentation;
-        self
-    }
 }
 
 /// Metadata stored for every registered surface in the hierarchy.
@@ -500,9 +488,6 @@ pub struct SurfaceRecord {
     pub overrides: EnvironmentOverrides,
     #[cfg(feature = "layout")]
     pub viewport_size: IntrinsicSize,
-    #[cfg(feature = "window")]
-    #[serde(default)]
-    pub presentation: SurfacePresentation,
 }
 
 /// Record describing one surface torn down during cascading destruction (bottom-up order).

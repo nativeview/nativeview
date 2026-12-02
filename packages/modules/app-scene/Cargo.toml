@@ -1,0 +1,32 @@
+[package]
+name = "nve-app-scene"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Standalone opt-in NVE multi-surface app lifecycle, presence, anchored flyout, and display capability module (NVE_MOD_APP_SCENE_SERVICE_ID = 0x001A, SLOT_APP_SCENE = 9)"
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-host-services = { workspace = true }
+nve-interop = { workspace = true }
+
+[build-dependencies]
+nve-codegen = { workspace = true }
+
+[dev-dependencies]
+nve-codec = { workspace = true }
+nve-test-support = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "app_scene_bench"
+harness = false
+
+[lints]
+workspace = true
+
+# `nve codegen abi` writes the Swift bindings of `spec/*.nve.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nve]
+swift_target = "NveAppSceneApple"

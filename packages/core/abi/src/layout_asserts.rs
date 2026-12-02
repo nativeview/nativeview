@@ -467,6 +467,6 @@ const _: () = {
     assert!(align_of::<NveSceneView>() == 8);
     assert!(align_of::<NveMappedPlane>() == 8);
     assert!(align_of::<NveVideoFrame>() == 8);
-    assert!(size_of::<crate::runtime::NveRuntimeApi>() == 16 + 44 * 8);
+    assert!(size_of::<crate::runtime::NveRuntimeApi>() == 16 + 49 * 8);
     assert!(align_of::<crate::runtime::NveRuntimeApi>() == 8);
 };

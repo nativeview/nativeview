@@ -116,23 +116,23 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     Err(err) => eprintln!("[nve-skia-shell] secondary app creation failed: {err}"),
                 }
             }
-            WindowCommand::CloseWindow { handle } => {
-                if let Some(modal_child) = self.window_manager.active_modal_blocker(handle) {
-                    if let Some(wid) = self.window_id_for_handle(modal_child)
+            WindowCommand::CloseWindow { surface_id } => {
+                if let Some(modal_child) = self.window_manager.active_modal_blocker(surface_id) {
+                    if let Some(wid) = self.window_id_for_surface(modal_child)
                         && let Some(sw) = self.windows.get(&wid)
                     {
                         sw.window.focus_window();
                     }
                     return;
                 }
-                if let Ok(closed) = self.window_manager.close_window(handle) {
-                    self.finalize_closed_handles(event_loop, &closed);
+                if let Ok(closed) = self.window_manager.close_window(surface_id) {
+                    self.finalize_closed_surfaces(event_loop, &closed);
                     let _ = self.flush_window_lifecycle_events();
                 }
             }
-            WindowCommand::SetTitle { handle, title } => {
-                if self.window_manager.set_title(handle, title.clone()).is_ok()
-                    && let Some(wid) = self.window_id_for_handle(handle)
+            WindowCommand::SetTitle { surface_id, title } => {
+                if self.window_manager.set_title(surface_id, title.clone()).is_ok()
+                    && let Some(wid) = self.window_id_for_surface(surface_id)
                     && let Some(sw) = self.windows.get_mut(&wid)
                 {
                     sw.base_title = title;
@@ -140,9 +140,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     sw.sync_a11y_state(false);
                 }
             }
-            WindowCommand::SetBounds { handle, bounds } => {
-                if self.window_manager.set_bounds(handle, bounds).is_ok() {
-                    if let Some(wid) = self.window_id_for_handle(handle)
+            WindowCommand::SetBounds { surface_id, bounds } => {
+                if self.window_manager.set_bounds(surface_id, bounds).is_ok() {
+                    if let Some(wid) = self.window_id_for_surface(surface_id)
                         && let Some(sw) = self.windows.get(&wid)
                     {
                         sw.window.set_outer_position(LogicalPosition::new(bounds.x as f64, bounds.y as f64));
@@ -154,18 +154,18 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     let _ = self.flush_window_lifecycle_events();
                 }
             }
-            WindowCommand::SetSizeConstraints { handle, min_size, max_size } => {
-                if self.window_manager.set_size_constraints(handle, min_size, max_size).is_ok()
-                    && let Some(wid) = self.window_id_for_handle(handle)
+            WindowCommand::SetSizeConstraints { surface_id, min_size, max_size } => {
+                if self.window_manager.set_size_constraints(surface_id, min_size, max_size).is_ok()
+                    && let Some(wid) = self.window_id_for_surface(surface_id)
                     && let Some(sw) = self.windows.get(&wid)
                 {
                     sw.window.set_min_inner_size(min_size.map(|(w, h)| LogicalSize::new(w as f64, h as f64)));
                     sw.window.set_max_inner_size(max_size.map(|(w, h)| LogicalSize::new(w as f64, h as f64)));
                 }
             }
-            WindowCommand::SetWindowState { handle, state } => {
-                if self.window_manager.set_window_state(handle, state).is_ok() {
-                    if let Some(wid) = self.window_id_for_handle(handle)
+            WindowCommand::SetWindowState { surface_id, state } => {
+                if self.window_manager.set_window_state(surface_id, state).is_ok() {
+                    if let Some(wid) = self.window_id_for_surface(surface_id)
                         && let Some(sw) = self.windows.get(&wid)
                     {
                         apply_window_state(&sw.window, state);
@@ -173,9 +173,19 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     let _ = self.flush_window_lifecycle_events();
                 }
             }
-            WindowCommand::FocusWindow { handle } => match self.window_manager.focus_window(handle) {
+            WindowCommand::SetSceneState { surface_id, state } => {
+                if self.window_manager.set_scene_state(surface_id, state).is_ok() {
+                    if let Some(wid) = self.window_id_for_surface(surface_id)
+                        && let Some(sw) = self.windows.get(&wid)
+                    {
+                        apply_window_state(&sw.window, state);
+                    }
+                    let _ = self.flush_window_lifecycle_events();
+                }
+            }
+            WindowCommand::FocusWindow { surface_id } => match self.window_manager.focus_window(surface_id) {
                 Ok(()) => {
-                    if let Some(wid) = self.window_id_for_handle(handle)
+                    if let Some(wid) = self.window_id_for_surface(surface_id)
                         && let Some(sw) = self.windows.get(&wid)
                     {
                         sw.window.focus_window();
@@ -183,7 +193,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     let _ = self.flush_window_lifecycle_events();
                 }
                 Err(WindowError::BlockedByModalChild { modal_child, .. }) => {
-                    if let Some(wid) = self.window_id_for_handle(modal_child)
+                    if let Some(wid) = self.window_id_for_surface(modal_child)
                         && let Some(sw) = self.windows.get(&wid)
                     {
                         sw.window.focus_window();
@@ -191,17 +201,17 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
                 Err(_) => {}
             },
-            WindowCommand::SetDecorations { handle, decorated } => {
-                if self.window_manager.set_decorations(handle, decorated).is_ok()
-                    && let Some(wid) = self.window_id_for_handle(handle)
+            WindowCommand::SetDecorations { surface_id, decorated } => {
+                if self.window_manager.set_decorations(surface_id, decorated).is_ok()
+                    && let Some(wid) = self.window_id_for_surface(surface_id)
                     && let Some(sw) = self.windows.get(&wid)
                 {
                     sw.window.set_decorations(decorated);
                 }
             }
-            WindowCommand::SetAlwaysOnTop { handle, always_on_top } => {
-                if self.window_manager.set_always_on_top(handle, always_on_top).is_ok()
-                    && let Some(wid) = self.window_id_for_handle(handle)
+            WindowCommand::SetAlwaysOnTop { surface_id, always_on_top } => {
+                if self.window_manager.set_always_on_top(surface_id, always_on_top).is_ok()
+                    && let Some(wid) = self.window_id_for_surface(surface_id)
                     && let Some(sw) = self.windows.get(&wid)
                 {
                     sw.window.set_window_level(if always_on_top {
@@ -211,20 +221,20 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     });
                 }
             }
-            WindowCommand::RespondCloseRequest { handle, allow } => {
-                self.host_services.take_pending_close_response(handle);
-                if allow && let Some(modal_child) = self.window_manager.active_modal_blocker(handle) {
-                    let _ = self.window_manager.respond_close_request(handle, false);
-                    if let Some(wid) = self.window_id_for_handle(modal_child)
+            WindowCommand::RespondCloseRequest { surface_id, allow } => {
+                self.host_services.take_pending_close_response(surface_id);
+                if allow && let Some(modal_child) = self.window_manager.active_modal_blocker(surface_id) {
+                    let _ = self.window_manager.respond_close_request(surface_id, false);
+                    if let Some(wid) = self.window_id_for_surface(modal_child)
                         && let Some(sw) = self.windows.get(&wid)
                     {
                         sw.window.focus_window();
                     }
                     return;
                 }
-                if let Ok(closed) = self.window_manager.respond_close_request(handle, allow) {
+                if let Ok(closed) = self.window_manager.respond_close_request(surface_id, allow) {
                     if allow {
-                        self.finalize_closed_handles(event_loop, &closed);
+                        self.finalize_closed_surfaces(event_loop, &closed);
                     }
                     let _ = self.flush_window_lifecycle_events();
                 }

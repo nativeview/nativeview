@@ -443,15 +443,18 @@ fn emit_direct_client_sync_method(
         } else {
             writeln!(out, "        let _nve_st = unsafe {{ _nve_fn({}) }};", call_args.join(", "));
         }
-        let decode_out = raw_decode_expr("_nve_out", pod, spec)
-            .map(|e| format!("{e}.map_err(|_| {codec_e})"))
-            .unwrap_or_else(|| format!("{RESULT}::Ok(_nve_out)"));
         if ret.is_option_ok() {
+            let decode_some = raw_decode_expr("_nve_out", pod, spec)
+                .map(|e| format!("{e}.map(::core::option::Option::Some).map_err(|_| {codec_e})"))
+                .unwrap_or_else(|| format!("{RESULT}::Ok(::core::option::Option::Some(_nve_out))"));
             writeln!(out, "        match nve_abi::direct_check_opt_status(_nve_st, |_nve_code| {map_st}, || {codec_e})? {{");
-            writeln!(out, "            true => {decode_out}.map(::core::option::Option::Some),");
+            writeln!(out, "            true => {decode_some},");
             writeln!(out, "            false => {RESULT}::Ok(::core::option::Option::None),");
             writeln!(out, "        }}");
         } else {
+            let decode_out = raw_decode_expr("_nve_out", pod, spec)
+                .map(|e| format!("{e}.map_err(|_| {codec_e})"))
+                .unwrap_or_else(|| format!("{RESULT}::Ok(_nve_out)"));
             writeln!(out, "        nve_abi::direct_check_status(_nve_st, |_nve_code| {map_st}, || {codec_e})?;");
             writeln!(out, "        {decode_out}");
         }

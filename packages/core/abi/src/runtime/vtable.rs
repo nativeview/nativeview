@@ -7,7 +7,7 @@ use core::ffi::c_void;
 use nve_abi_macros::NveAbi;
 
 use super::{
-    NveRuntimeConfig, NveRuntimeHandle, NveRuntimeHitTestParagraphFn,
+    NveModuleHandle, NveRuntimeConfig, NveRuntimeHandle, NveRuntimeHitTestParagraphFn,
     NveRuntimeIntrinsicSizeInvalidatedFn, NveRuntimeMeasureParagraphFn, NveRuntimeMetrics,
     NveRuntimeWakeFn, NveSceneView, NveSurfaceMeasure,
 };
@@ -265,6 +265,33 @@ pub struct NveRuntimeApi {
         x: f32,
         y: f32,
         out_node_id: *mut NodeId,
+    ) -> i32,
+    /// Any thread; stages and `dlopen`s an app `cdylib` once into a shared ref-counted module
+    /// handle (`NULL` on error; inspect `last_error`).
+    pub module_load: unsafe extern "C" fn(utf8_path: NveStrSlice) -> NveModuleHandle,
+    /// Any thread; wraps a statically linked `nve_get_interface` entry point as a shared module
+    /// handle (`NULL` on error).
+    pub module_from_interface:
+        unsafe extern "C" fn(get_iface: NveGetInterfaceFn) -> NveModuleHandle,
+    /// Releases a module handle created by `module_load` or `module_from_interface` (attached
+    /// surfaces retain their own `Arc<StagedDylib>` until detached or destroyed).
+    pub module_destroy: unsafe extern "C" fn(module: NveModuleHandle),
+    /// Owner thread; attaches a surface to a shared `module` (sharing the single loaded `cdylib`),
+    /// forwarding optional logical `surface_key` and binary `props_bytes` via `NVE_IFACE_COMPONENT`.
+    pub attach_module: unsafe extern "C" fn(
+        handle: NveRuntimeHandle,
+        module: NveModuleHandle,
+        surface_key: NveStrSlice,
+        props_bytes: NveBufferSlice,
+    ) -> i32,
+    /// Owner thread; atomically reloads `module` across every live attached surface: stages and
+    /// `dlopen`s Gen N+1 once, snapshots/restores state when `carry_state != 0`, recreates every
+    /// attached surface with incremented `reload_gen`, deactivates Gen N direct bindings, and drops
+    /// Gen N. Any failure before commit leaves every Gen N surface untouched.
+    pub module_reload: unsafe extern "C" fn(
+        module: NveModuleHandle,
+        new_utf8_path: NveStrSlice,
+        carry_state: u32,
     ) -> i32,
 }
 

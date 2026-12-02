@@ -18,6 +18,8 @@ use nve_abi::{
 
 pub use staging::{MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, staging_dir};
 
+use crate::app_module::NveAppModule;
+
 #[derive(Debug)]
 pub enum LoaderError {
     /// The library could not be staged (missing / unreadable source, temp dir failure).
@@ -52,7 +54,7 @@ pub struct ReloadOutcome {
 }
 
 pub struct HotAppInstance {
-    staged: Option<StagedDylib>,
+    module: Option<NveAppModule>,
     surface: NveSurfaceApi,
     layout: Option<NveLayoutApi>,
     component: Option<NveComponentApi>,
@@ -78,11 +80,21 @@ impl HotAppInstance {
         generation: u64,
         prior_state: Option<&[u8]>,
     ) -> Result<Self, LoaderError> {
-        let staged = StagedDylib::load(dylib_path, "nve-hotswap", &format!("gen{generation}"))?;
-        let get_iface = staged.get_interface();
+        let module = NveAppModule::load_generation(dylib_path, "nve-hotswap", generation)?;
+        Self::from_module(&module, surface_id, prior_state)
+    }
+
+    /// Instantiates a surface handle backed by a shared [`NveAppModule`] without staging or
+    /// `dlopen`ing the library again (`[INV:multi-surface-shared-dylib]`).
+    pub fn from_module(
+        module: &NveAppModule,
+        surface_id: SurfaceId,
+        prior_state: Option<&[u8]>,
+    ) -> Result<Self, LoaderError> {
+        let get_iface = module.get_interface();
 
         // SAFETY: `get_iface` returns static, properly aligned NVE C-ABI vtable pointers (or null)
-        // that remain valid while `staged` keeps the dylib loaded; `surface.create` / `restore_state`
+        // that remain valid while `module` keeps the dylib loaded; `surface.create` / `restore_state`
         // obey the NVE surface/dev C ABI contract.
         let (surface, layout, component, dev, host, direct_host, handle) = unsafe {
             let surface_ptr = get_iface(NVE_IFACE_SURFACE) as *const NveSurfaceApi;
@@ -119,7 +131,7 @@ impl HotAppInstance {
         };
 
         Ok(Self {
-            staged: Some(staged),
+            module: Some(module.clone()),
             surface,
             layout,
             component,
@@ -130,9 +142,15 @@ impl HotAppInstance {
             bound_direct_host: None,
             handle,
             surface_id,
-            generation,
+            generation: module.generation(),
             close_request: false,
         })
+    }
+
+    /// Borrows the shared [`NveAppModule`] backing this surface instance.
+    #[inline]
+    pub fn module(&self) -> Option<&NveAppModule> {
+        self.module.as_ref()
     }
 
     pub fn surface_id(&self) -> SurfaceId {
@@ -144,9 +162,9 @@ impl HotAppInstance {
     }
 
     pub fn loaded_copy_path(&self) -> &Path {
-        self.staged
+        self.module
             .as_ref()
-            .map(StagedDylib::loaded_copy_path)
+            .and_then(NveAppModule::loaded_copy_path)
             .unwrap_or_else(|| Path::new(""))
     }
 
@@ -484,11 +502,11 @@ impl Drop for HotAppInstance {
             if self.bound_host.is_some() {
                 let _ = self.bind_host(None);
             }
-            // SAFETY: `self.handle` was created by `self.surface.create` and is destroyed once before unloading `staged`.
+            // SAFETY: `self.handle` was created by `self.surface.create` and is destroyed once before unloading `module`.
             unsafe { (self.surface.destroy)(self.handle) };
             self.handle = std::ptr::null_mut();
         }
-        drop(self.staged.take());
+        drop(self.module.take());
     }
 }
 

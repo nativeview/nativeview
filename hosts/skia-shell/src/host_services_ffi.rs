@@ -11,7 +11,7 @@ use nve_abi::{
     NveBufferSlice, NveHostCallbacks, NveHostStatus, OwnedHostOps, SurfaceId, SurfaceToken,
     METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
 };
-use nve_interop::{WindowCommand, WindowHandleId};
+use nve_interop::WindowCommand;
 use nve_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, NveModClipboardHostOps};
 use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, DesktopMenuBackend, NveModDesktopMenuHostOps,
@@ -86,7 +86,7 @@ impl SystemEnvBackend for SkiaSystemEnvBackend {
 pub(super) struct SkiaWindowBackend {
     pub(super) window_sink: Mutex<Option<WindowCommandSink>>,
     pub(super) queued_commands: Mutex<VecDeque<WindowCommand>>,
-    pub(super) pending_close_responses: Mutex<BTreeSet<WindowHandleId>>,
+    pub(super) pending_close_responses: Mutex<BTreeSet<SurfaceId>>,
 }
 
 impl SkiaWindowBackend {
@@ -107,11 +107,11 @@ impl SkiaWindowBackend {
             .clone();
         let mut count = 0usize;
         for cmd in commands {
-            if let WindowCommand::RespondCloseRequest { handle, .. } = &cmd {
+            if let WindowCommand::RespondCloseRequest { surface_id, .. } = &cmd {
                 self.pending_close_responses
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .insert(*handle);
+                    .insert(*surface_id);
             }
             if let Some(sink) = &sink {
                 sink(cmd);

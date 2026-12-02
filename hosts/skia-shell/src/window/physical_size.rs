@@ -4,7 +4,7 @@
 
 use nve_abi::SurfaceId;
 use nve_engine::Viewport;
-use nve_interop::{WindowHandleId, WindowManager, WindowRect};
+use nve_interop::{WindowManager, WindowRect};
 
 use super::session::DesktopSession;
 use super::{DesktopApp, DesktopHostError};
@@ -87,7 +87,6 @@ pub(crate) fn apply_physical_size<A: DesktopApp>(
     services: &SkiaHostServices,
     window_manager: &mut WindowManager,
     surface_id: SurfaceId,
-    handle_id: WindowHandleId,
     extent: Extent,
     scale: f32,
 ) -> Result<Viewport, DesktopHostError> {
@@ -109,11 +108,11 @@ pub(crate) fn apply_physical_size<A: DesktopApp>(
     };
     let vp = session.viewport();
     let cur = window_manager
-        .get(handle_id)
+        .get(surface_id)
         .map(|w| w.descriptor.bounds)
         .unwrap_or_default();
     let _ = window_manager.set_bounds_with_scale(
-        handle_id,
+        surface_id,
         WindowRect::new(cur.x, cur.y, vp.width, vp.height),
         scale,
     );

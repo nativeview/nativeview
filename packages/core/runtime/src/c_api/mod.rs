@@ -6,6 +6,7 @@
 mod app_files;
 mod hooks;
 mod host;
+mod module;
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -16,7 +17,8 @@ use std::time::Duration;
 use nve_abi::{
     NodeId, NveBufferSlice, NveEventBatch, NveGetInterfaceFn, NveRuntimeApi, NveRuntimeConfig,
     NveRuntimeHandle, NveRuntimeMetrics, NveRuntimeStatus, NveRuntimeWakeFn, NveSceneView,
-    NveStrSlice, SurfaceId, ValidatedEvents, NVE_RUNTIME_ABI_VERSION, NVE_RUNTIME_SCHEMA_HASH,
+    NveStrSlice, SurfaceId, ValidatedEvents, NVE_RUNTIME_ABI_VERSION, NVE_RUNTIME_FLAG_HEADLESS,
+    NVE_RUNTIME_SCHEMA_HASH,
 };
 use nve_engine::Viewport;
 use nve_engine::app::format_panic_payload;
@@ -146,6 +148,7 @@ unsafe extern "C" fn rt_create(config: *const NveRuntimeConfig) -> NveRuntimeHan
         let positive_or = |v: f32, fallback: f32| if v.is_finite() && v > 0.0 { v } else { fallback };
         let rt = RuntimeBuilder::new()
             .surface_id(SurfaceId::from_raw(cfg.surface_id).unwrap_or(SurfaceId::ROOT))
+            .headless((cfg.flags & NVE_RUNTIME_FLAG_HEADLESS) != 0)
             .viewport(Viewport {
                 width: positive_or(cfg.width, 800.0),
                 height: positive_or(cfg.height, 600.0),
@@ -469,6 +472,11 @@ static RUNTIME_API: NveRuntimeApi = NveRuntimeApi {
     direct_event_emit: crate::direct::nve_runtime_direct_event_emit,
     direct_surface_token: host::rt_direct_surface_token,
     hit_test_painted: rt_hit_test_painted,
+    module_load: module::rt_module_load,
+    module_from_interface: module::rt_module_from_interface,
+    module_destroy: module::rt_module_destroy,
+    attach_module: module::rt_attach_module,
+    module_reload: module::rt_module_reload,
 };
 
 /// Single exported C ABI entry point for `libnve_runtime`.

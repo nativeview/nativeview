@@ -76,6 +76,13 @@ pub const POLICY_CONSTANT_EXCEPTIONS: &[PolicyConstantException] = &[
         retired_by: None,
         why: "256 KiB cap on image source URLs (data URIs), unrelated to the deep-link cap",
     },
+    PolicyConstantException {
+        path: "packages/core/host-dart/lib/src/overlay_slab.dart",
+        name: "FLYOUT_ANCHOR_GAP_PX",
+        count: 1,
+        retired_by: None,
+        why: "NveOverlayItem word-offset list places _wColor = 6 beside _wAnchor = 7, unrelated to flyout anchor gap",
+    },
 ];
 
 fn stem(word: &str) -> String {

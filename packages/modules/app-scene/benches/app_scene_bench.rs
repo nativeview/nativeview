@@ -1,0 +1,32 @@
+use std::hint::black_box;
+
+use criterion::{criterion_group, criterion_main, Criterion};
+use nve_app_scene::{
+    validate_surface_open_spec, AppSceneBackend, MemoryAppScene, ScreenRect, Size2f,
+    SurfaceOpenSpec,
+};
+
+fn bench_app_scene(c: &mut Criterion) {
+    let spec = SurfaceOpenSpec::status_flyout(
+        "popover",
+        1,
+        Some(ScreenRect::new(1380.0, 0.0, 28.0, 25.0)),
+        Size2f::new(340.0, 480.0),
+    );
+
+    c.bench_function("app_scene/validate_surface_open_spec", |b| {
+        b.iter(|| black_box(validate_surface_open_spec(black_box(&spec)).is_ok()));
+    });
+
+    c.bench_function("app_scene/memory_toggle_cycle", |b| {
+        let scene = MemoryAppScene::new();
+        b.iter(|| {
+            let opened = scene.toggle_surface(black_box(spec.clone()));
+            let closed = scene.toggle_surface(black_box(spec.clone()));
+            black_box((opened, closed))
+        });
+    });
+}
+
+criterion_group!(benches, bench_app_scene);
+criterion_main!(benches);

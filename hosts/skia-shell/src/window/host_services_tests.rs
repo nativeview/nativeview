@@ -309,10 +309,12 @@ fn service_window_queues_typed_commands_before_sink_and_flushes_fifo_into_sink()
         .expect("in-process WindowServiceBackend must resolve");
 
     let cmd1 = WindowCommand::SetTitle {
-        handle: 1,
+        surface_id: SurfaceId::ROOT,
         title: "First".into(),
     };
-    let cmd2 = WindowCommand::FocusWindow { handle: 2 };
+    let cmd2 = WindowCommand::FocusWindow {
+        surface_id: SurfaceId::new(2, 0),
+    };
     let count = window_backend.submit_commands(&[cmd1.clone(), cmd2.clone()]);
     assert_eq!(count, 2);
 
@@ -328,7 +330,9 @@ fn service_window_queues_typed_commands_before_sink_and_flushes_fifo_into_sink()
     );
 
     // Subsequent commands go straight to the sink without buffering or serialization.
-    let cmd3 = WindowCommand::CloseWindow { handle: 2 };
+    let cmd3 = WindowCommand::CloseWindow {
+        surface_id: SurfaceId::new(2, 0),
+    };
     services.submit_window_command(cmd3.clone());
     assert_eq!(forwarded.lock().unwrap().as_slice(), &[cmd1, cmd2, cmd3]);
     assert!(services.drain_queued_window_commands().is_empty());
@@ -425,18 +429,18 @@ impl DesktopApp for HostAwareMockApp {
         let mut intercepted_close = false;
         if let SkiaHostEvent::WindowLifecycle(events) = event {
             for ev in events {
-                if let WindowLifecycleEvent::CloseRequested { handle, surface_id } = *ev
+                if let WindowLifecycleEvent::CloseRequested { surface_id } = *ev
                     && surface_id == self.surface_id
                 {
                     if self.veto_next_close.swap(false, Ordering::SeqCst) {
                         let _ = self.send_window_commands(&[WindowCommand::RespondCloseRequest {
-                            handle,
+                            surface_id,
                             allow: false,
                         }]);
                         intercepted_close = true;
                     } else if self.allow_close_via_service.swap(false, Ordering::SeqCst) {
                         let _ = self.send_window_commands(&[WindowCommand::RespondCloseRequest {
-                            handle,
+                            surface_id,
                             allow: true,
                         }]);
                         intercepted_close = true;
@@ -497,7 +501,7 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
     assert_eq!(primary_locales.lock().unwrap().len(), 1);
     assert_eq!(primary_locales.lock().unwrap()[0].tag, "en-US");
     assert!(primary_events.lock().unwrap().iter().any(
-        |e| matches!(e, WindowLifecycleEvent::Opened { handle, surface_id, .. } if *handle == primary_h && *surface_id == SurfaceId::ROOT)
+        |e| matches!(e, WindowLifecycleEvent::Opened { surface_id, .. } if *surface_id == primary_h && *surface_id == SurfaceId::ROOT)
     ));
 
     // 2. App submits typed WindowCommands directly to open Modal, Sheet, Popover, and update title/bounds.
@@ -519,18 +523,25 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         },
         WindowCommand::OpenWindow {
             surface_id: SurfaceId::new(4, 0),
-            presentation: SurfacePresentation::Popover {
-                anchor_surface: SurfaceId::new(3, 0),
-                anchor_rect: WindowRect::new(10.0, 10.0, 80.0, 24.0),
+            presentation: SurfacePresentation::AnchoredFlyout {
+                anchor: nve_interop::FlyoutAnchor::SurfaceRect {
+                    surface_id: SurfaceId::new(3, 0),
+                    rect: WindowRect::new(10.0, 10.0, 80.0, 24.0),
+                },
+                sizing: nve_interop::FlyoutSizing::Fixed,
+                preferred_edge: nve_interop::FlyoutEdge::Auto,
+                chrome: nve_interop::FlyoutChrome::FloatingPanel,
+                dismiss: nve_interop::DismissPolicy::Transient,
+                material: nve_interop::SurfaceMaterial::PopoverVibrancy,
                 descriptor: WindowDescriptor::new("Tooltip Popover", 180.0, 120.0),
             },
         },
         WindowCommand::SetTitle {
-            handle: primary_h,
+            surface_id: primary_h,
             title: "Primary Renamed".into(),
         },
         WindowCommand::SetBounds {
-            handle: primary_h,
+            surface_id: primary_h,
             bounds: WindowRect::new(24.0, 48.0, 720.0, 540.0),
         },
     ]);
@@ -548,8 +559,8 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
     );
     assert!(primary_events.lock().unwrap().iter().any(|e| matches!(
         e,
-        WindowLifecycleEvent::Resized { handle, width, height, .. }
-            if *handle == primary_h && (*width - 720.0).abs() < 0.1 && (*height - 540.0).abs() < 0.1
+        WindowLifecycleEvent::Resized { surface_id, width, height, .. }
+            if *surface_id == primary_h && (*width - 720.0).abs() < 0.1 && (*height - 540.0).abs() < 0.1
     )));
 
     // 3. Modal parent close blocking works for both handle_close_requested and CloseWindow command.
@@ -564,7 +575,7 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         .unwrap()
         .session
         .app()
-        .send_window_commands(&[WindowCommand::CloseWindow { handle: primary_h }]);
+        .send_window_commands(&[WindowCommand::CloseWindow { surface_id: primary_h }]);
     assert_eq!(
         host.drain_window_commands(|s| u64::from(s.raw())),
         vec![Err(WindowError::BlockedByModalChild {
@@ -579,11 +590,11 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         .unwrap()
         .session
         .app()
-        .send_window_commands(&[WindowCommand::CloseWindow { handle: modal_h }]);
+        .send_window_commands(&[WindowCommand::CloseWindow { surface_id: modal_h }]);
     assert_eq!(host.drain_window_commands(|s| u64::from(s.raw())), vec![Ok(None)]);
     assert_eq!(host.window_count(), 3);
     assert!(primary_events.lock().unwrap().iter().any(
-        |e| matches!(e, WindowLifecycleEvent::Closed { handle, surface_id } if *handle == modal_h && *surface_id == SurfaceId::new(2, 0))
+        |e| matches!(e, WindowLifecycleEvent::Closed { surface_id } if *surface_id == modal_h && *surface_id == SurfaceId::new(2, 0))
     ));
 
     // 5. Live theme change (Dark) and per-window scale (2x on primary, 1x on siblings) stay isolated.

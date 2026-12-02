@@ -29,7 +29,7 @@ pub const MODULE_STAGING_DIR: &str = "nve-runtime-modules";
 
 /// The loader failure as a runtime error naming the module `path` (hosts show it to developers).
 #[cfg(not(target_arch = "wasm32"))]
-fn loader_error(e: LoaderError, path: &Path) -> RuntimeError {
+pub(crate) fn loader_error(e: LoaderError, path: &Path) -> RuntimeError {
     let path = path.display();
     match e {
         LoaderError::Io(e) => RuntimeError::Io(format!("cannot stage app module {path}: {e}")),

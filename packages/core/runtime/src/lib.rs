@@ -16,6 +16,7 @@ pub mod direct;
 mod hooks;
 pub mod host_router;
 mod lock;
+pub mod module;
 mod pair;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 mod pair_rpc;
@@ -25,6 +26,7 @@ mod scene_fact_reader;
 mod scene_facts;
 mod state;
 pub mod surface;
+pub mod wm_c_api;
 pub use nve_engine::wake;
 
 pub use app::{AppFrame, CAbiAppAdapter, FrameTickHook, NveAppAdapter, RuntimeApp};
@@ -41,6 +43,7 @@ pub use direct::{
 };
 pub use hooks::IntrinsicSizeCallback;
 pub use host_router::RuntimeHostRouter;
+pub use module::{RuntimeModule, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 pub use pair::PairReplicaClient;
 pub use scene_fact_reader::{SceneFactError, SceneFacts};

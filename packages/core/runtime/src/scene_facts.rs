@@ -146,6 +146,11 @@ impl PublishedFacts {
         fact.entry(1, (&raw const self.scalars[slot]).cast::<u8>())
     }
 
+    #[inline]
+    pub(crate) fn matches_empty(&self, facts: *const NveSceneFact, count: u32) -> bool {
+        facts == self.table.as_ptr() && count as usize == FACTS
+    }
+
     /// `true` while `(facts, count)` is this table and its borrowed per-node entries still point
     /// at `frame`'s live columns for `capacity` slots (the published view's pointer-drift check;
     /// owned columns cannot drift).

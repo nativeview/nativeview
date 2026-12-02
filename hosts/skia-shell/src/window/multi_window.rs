@@ -17,7 +17,7 @@ use nve_backend_skia::gpu::{
 };
 use nve_backend_skia::CursorKind;
 use nve_engine::LayoutRect;
-use nve_interop::{WindowCommand, WindowDescriptor, WindowFlags, WindowHandleId, WindowState};
+use nve_interop::{WindowCommand, WindowDescriptor, WindowFlags, WindowState};
 use softbuffer::{Context, Surface};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::keyboard::ModifiersState;
@@ -54,7 +54,7 @@ impl From<accesskit_winit::Event> for HostWakeEvent {
     }
 }
 
-pub(crate) type CloseVetoHandler = Box<dyn FnMut(WindowHandleId, SurfaceId) -> bool>;
+pub(crate) type CloseVetoHandler = Box<dyn FnMut(SurfaceId) -> bool>;
 pub(crate) type SecondaryAppFactory<A> =
     Box<dyn FnMut(SurfaceId, &WindowDescriptor) -> Result<A, DesktopHostError>>;
 
@@ -92,7 +92,6 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) occluded: bool,
     pub(crate) scale_reconcile: super::physical_size::ScaleReconcile,
     pub(crate) surface_id: SurfaceId,
-    pub(crate) handle_id: WindowHandleId,
     pub(crate) base_title: String,
     pub(crate) modifiers: ModifiersState,
     pub(crate) ime_allowed: bool,
@@ -328,6 +327,9 @@ pub(crate) fn apply_window_state(window: &Window, state: WindowState) {
         }
         WindowState::Fullscreen => {
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        WindowState::Hibernated => {
+            window.set_visible(false);
         }
     }
 }

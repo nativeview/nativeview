@@ -100,8 +100,10 @@ impl SurfaceRuntime {
     ) -> Result<(), RuntimeError> {
         let measurer = measurer.unwrap_or_else(|| Arc::new(HeuristicTextMeasurer));
         self.with_write(|inner| {
-            inner.state.scene.set_text_measurer(measurer);
-            inner.state.needs_publish = true;
+            if let Some(scene) = inner.state.scene.as_mut() {
+                scene.set_text_measurer(measurer);
+                inner.state.needs_publish = true;
+            }
             Ok(())
         })?;
         self.intrinsic_size.notify();
@@ -149,7 +151,10 @@ impl SurfaceRuntime {
                 return Ok(measured);
             }
             let (store, _, state) = inner.split_store_and_state();
-            Ok(state.scene.measure_root(store, constraints, ideal))
+            Ok(match state.scene.as_mut() {
+                Some(scene) => scene.measure_root(store, constraints, ideal),
+                None => NveSurfaceMeasure::ZERO,
+            })
         })
     }
 

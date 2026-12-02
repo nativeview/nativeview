@@ -98,6 +98,9 @@ impl Drop for SurfaceRuntime {
         self.host_router.shutdown();
         self.pair_connected.store(false, Ordering::Release);
         let inner = self.inner.get_mut();
+        // Unregister from any `RuntimeModule` BEFORE tearing down the app so no concurrent/subsequent
+        // module reload can ever observe a dying `SurfaceRuntime`.
+        drop(inner.module_attachment.take());
         unbind_and_drop_app_with_direct(
             inner.app.take(),
             inner.host_binding.take(),
@@ -249,6 +252,7 @@ impl SurfaceRuntime {
             let old_app = inner.app.take();
             let old_binding = inner.host_binding.take();
             let old_direct = inner.direct_binding.take();
+            drop(inner.module_attachment.take());
             inner.state.active_host_owner_tag = 0;
             inner.reset_for_app_change();
             inner.state.needs_render = false;
@@ -343,19 +347,22 @@ impl SurfaceRuntime {
     }
 
     pub(crate) fn detach_app_shared(&self) -> Result<(), RuntimeError> {
-        let (was_non_empty, old_app, old_binding, old_direct) = self.with_write(|inner| {
-            let was_non_empty = inner.app.is_some() && inner.has_non_empty_scene();
-            let old_app = inner.app.take();
-            let old_binding = inner.host_binding.take();
-            let old_direct = inner.direct_binding.take();
-            if old_app.is_some() {
-                inner.state.active_host_owner_tag = 0;
-                inner.reset_for_app_change();
-                inner.state.needs_render = false;
-                inner.state.needs_publish = false;
-            }
-            Ok((was_non_empty, old_app, old_binding, old_direct))
-        })?;
+        let (was_non_empty, old_app, old_binding, old_direct, old_attachment) =
+            self.with_write(|inner| {
+                let was_non_empty = inner.app.is_some() && inner.has_non_empty_scene();
+                let old_app = inner.app.take();
+                let old_binding = inner.host_binding.take();
+                let old_direct = inner.direct_binding.take();
+                let old_attachment = inner.module_attachment.take();
+                if old_app.is_some() {
+                    inner.state.active_host_owner_tag = 0;
+                    inner.reset_for_app_change();
+                    inner.state.needs_render = false;
+                    inner.state.needs_publish = false;
+                }
+                Ok((was_non_empty, old_app, old_binding, old_direct, old_attachment))
+            })?;
+        drop(old_attachment);
         unbind_and_drop_app_with_direct(old_app, old_binding, old_direct, &self.host_router);
         if was_non_empty {
             self.intrinsic_size.notify();
@@ -391,7 +398,10 @@ impl SurfaceRuntime {
             ));
         }
         self.with_write(|inner| {
-            let changed = inner.state.scene.set_viewport(viewport);
+            let Some(scene) = inner.state.scene.as_mut() else {
+                return Ok(false);
+            };
+            let changed = scene.set_viewport(viewport);
             if changed {
                 inner.state.needs_publish = true;
             }
@@ -402,14 +412,20 @@ impl SurfaceRuntime {
     pub fn swap_layout_engine(&mut self, engine: DynLayoutEngine) -> Result<(), RuntimeError> {
         self.with_write(|inner| {
             let (store, resources, state) = inner.split_store_and_state();
+            if state.scene.is_none() {
+                return Err(RuntimeError::Unsupported(
+                    "headless surface has no layout engine",
+                ));
+            }
             state.invalidate_published_view();
             state.adopt_store(store);
-            state.scene.replace_layout_engine(engine);
-            state.layout_engine_name = state.scene.layout_engine_name();
+            let scene = state.scene.as_mut().expect("checked scene.is_some()");
+            scene.replace_layout_engine(engine);
+            state.layout_engine_name = scene.layout_engine_name();
             state.frame_id = state.frame_id.next();
             let mut full = ChangeSet::default();
             full.created.extend(store.live_nodes());
-            let laid_out = state.scene.commit_frame(store, &full).layout_ran;
+            let laid_out = scene.commit_frame(store, &full).layout_ran;
             state.publish_scene(store, resources, &full, laid_out);
             Ok(())
         })?;
@@ -502,7 +518,11 @@ impl SurfaceRuntime {
         // SAFETY: Owner-thread affinity protects `!Send`/`!Sync` `RuntimeApp::direct_store` and
         // `StoreLayoutEngine`, and `_guard` serializes `stacking_cache` against concurrent writers.
         let inner = unsafe { &*self.inner.get() };
-        Ok(inner.state.scene.hit_test(inner.active_store(), x, y))
+        Ok(inner
+            .state
+            .scene
+            .as_ref()
+            .and_then(|s| s.hit_test(inner.active_store(), x, y)))
     }
 
     /// The deepest painted node at `(x, y)`: the press hit of the top-layer policy.
@@ -512,7 +532,11 @@ impl SurfaceRuntime {
         let _guard = self.lock.hit_read_guard().ok_or(RuntimeError::SceneBusy)?;
         // SAFETY: as `hit_test`: owner-thread affinity and `_guard` serialize `stacking_cache`.
         let inner = unsafe { &*self.inner.get() };
-        Ok(inner.state.scene.hit_test_painted(inner.active_store(), x, y))
+        Ok(inner
+            .state
+            .scene
+            .as_ref()
+            .and_then(|s| s.hit_test_painted(inner.active_store(), x, y)))
     }
 
     pub fn hit_test_interaction(&self, x: f32, y: f32) -> Result<Option<NodeId>, RuntimeError> {
@@ -525,7 +549,8 @@ impl SurfaceRuntime {
         Ok(inner
             .state
             .scene
-            .hit_test_interaction(inner.active_store(), x, y))
+            .as_ref()
+            .and_then(|s| s.hit_test_interaction(inner.active_store(), x, y)))
     }
 
     pub fn scroll_by(
@@ -548,12 +573,15 @@ impl SurfaceRuntime {
         }
         self.with_write(|inner| {
             let (store, _, state) = inner.split_store_and_state();
+            let Some(scene) = state.scene.as_mut() else {
+                return Err(RuntimeError::NotFound("headless surface has no scroll containers"));
+            };
             let id = node_id;
             if !store.is_live(id) {
                 return Err(RuntimeError::NotFound("scroll target node is not live"));
             }
             let is_scrollable = store.has::<Scroll>(id)
-                || state.scene.scroll_offsets().contains(node_id)
+                || scene.scroll_offsets().contains(node_id)
                 || store.try_row::<Visual>(id).is_some_and(|v| {
                     matches!(v.overflow_x(), Overflow::Scroll | Overflow::Auto)
                         || matches!(v.overflow_y(), Overflow::Scroll | Overflow::Auto)
@@ -563,7 +591,7 @@ impl SurfaceRuntime {
                     "target node is not a scroll container",
                 ));
             }
-            let (x, y, changed) = state.scene.apply_scroll_delta(store, id, dx, dy);
+            let (x, y, changed) = scene.apply_scroll_delta(store, id, dx, dy);
             // The published `scroll_offsets` and anchored `overlays` refresh once, on the next
             // tick's `commit_frame` (the scene records that offsets moved).
             state.needs_publish |= changed;

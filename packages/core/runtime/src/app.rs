@@ -12,7 +12,7 @@ use nve_abi::{
 use nve_engine::loader::StagedDylib;
 use std::sync::Arc;
 
-use nve_engine::{AppWake, HotPatchMsg, NveApp, WakeBridge};
+use nve_engine::{AppWake, HotPatchMsg, NveApp, NveAppModule, WakeBridge};
 
 use crate::builder::RuntimeError;
 
@@ -138,10 +138,9 @@ pub struct CAbiAppAdapter {
     patch_scratch: Vec<u8>,
     /// `NVE_DISPATCH_RESULT_CLOSE_REQUEST` of the last `dispatch_events`, until taken.
     close_request: bool,
-    /// The staged `cdylib` backing every pointer above; declared last so it unloads only after
-    /// `Drop` destroyed the app handle.
-    #[cfg(not(target_arch = "wasm32"))]
-    module: Option<StagedDylib>,
+    /// Shared module handle (`Arc<StagedDylib>` or static `NveGetInterfaceFn`) backing every
+    /// pointer above; declared last so it unloads only after `Drop` destroyed the app handle.
+    module: Option<NveAppModule>,
 }
 
 /// Copies the interface table `T` that `get_iface(id)` returns, or `None` when the module returns
@@ -224,20 +223,25 @@ impl CAbiAppAdapter {
             direct_host_api,
             patch_scratch: Vec::new(),
             close_request: false,
-            #[cfg(not(target_arch = "wasm32"))]
             module: None,
         })
+    }
+
+    /// Instantiates the app of a shared [`NveAppModule`] without staging or `dlopen`ing the
+    /// library again (`[INV:multi-surface-shared-dylib]`).
+    pub fn from_app_module(module: NveAppModule, surface_id: SurfaceId) -> Result<Self, RuntimeError> {
+        // SAFETY: `NveAppModule` resolved `nve_get_interface` per the NVE modular C ABI, and the
+        // adapter keeps `module` alive for its whole lifetime.
+        let mut adapter = unsafe { Self::from_get_interface(module.get_interface(), surface_id) }?;
+        adapter.module = Some(module);
+        Ok(adapter)
     }
 
     /// Instantiates the app of a staged `cdylib` (see [`Self::from_get_interface`]); the adapter
     /// owns the library and unloads it (removing the staged copy) after destroying the app.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_staged_dylib(module: StagedDylib, surface_id: SurfaceId) -> Result<Self, RuntimeError> {
-        // SAFETY: `StagedDylib` resolved `nve_get_interface` per the NVE modular C ABI, and the
-        // adapter keeps `module` loaded for its whole lifetime.
-        let mut adapter = unsafe { Self::from_get_interface(module.get_interface(), surface_id) }?;
-        adapter.module = Some(module);
-        Ok(adapter)
+        Self::from_app_module(NveAppModule::from_staged_dylib(Arc::new(module), 1), surface_id)
     }
 }
 

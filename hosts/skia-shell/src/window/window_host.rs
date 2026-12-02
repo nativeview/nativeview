@@ -8,9 +8,7 @@ use std::sync::Arc;
 
 use nve_abi::{NveHostEventBatchBuilder, SurfaceId};
 use nve_engine::{Frame0Meta, Viewport};
-use nve_interop::{
-    SurfacePresentation, WindowDescriptor, WindowFlags, WindowHandleId, WindowManager,
-};
+use nve_interop::{SurfacePresentation, WindowDescriptor, WindowFlags, WindowManager};
 use nve_runtime::PairReplicaClient;
 use nve_wire::PairConnectConfig;
 use winit::application::ApplicationHandler;
@@ -42,7 +40,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) options: DesktopPreviewOptions,
     pub(crate) primary_session: Option<DesktopSession<A>>,
     pub(crate) primary_window_id: Option<WindowId>,
-    primary_handle: Option<WindowHandleId>,
+    primary_surface: Option<SurfaceId>,
     pub(crate) windows: HashMap<WindowId, SurfaceWindow<A>>,
     pub(crate) surface_to_window: BTreeMap<SurfaceId, WindowId>,
     pub(crate) window_manager: WindowManager,
@@ -203,7 +201,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             options,
             primary_session: Some(session),
             primary_window_id: None,
-            primary_handle: None,
+            primary_surface: None,
             windows: HashMap::new(),
             surface_to_window: BTreeMap::new(),
             window_manager: WindowManager::new(),
@@ -329,15 +327,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         res
     }
 
-    pub(crate) fn window_id_for_handle(&self, handle: WindowHandleId) -> Option<WindowId> {
-        self.window_manager
-            .get(handle)
-            .and_then(|w| self.surface_to_window.get(&w.surface_id).copied())
-            .or_else(|| {
-                self.windows
-                    .iter()
-                    .find_map(|(&wid, w)| (w.handle_id == handle).then_some(wid))
-            })
+    pub(crate) fn window_id_for_surface(&self, surface_id: SurfaceId) -> Option<WindowId> {
+        self.surface_to_window.get(&surface_id).copied()
     }
 
     pub(crate) fn spawn_os_window(
@@ -355,7 +346,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .ok_or_else(|| DesktopHostError::Window("cannot spawn Embedded presentation".into()))?
             .clone();
         let is_primary = presentation.is_primary();
-        let handle_id = self
+        let _opened = self
             .window_manager
             .open_window(surface_id, presentation)
             .map_err(|e| DesktopHostError::Window(e.to_string()))?;
@@ -363,14 +354,14 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let window = match event_loop.create_window(build_window_attributes(&desc)) {
             Ok(w) => Arc::new(w),
             Err(err) => {
-                let _ = self.window_manager.close_window(handle_id);
+                let _ = self.window_manager.close_window(surface_id);
                 return Err(DesktopHostError::Window(err.to_string()));
             }
         };
         let proxy = match self.proxy.clone() {
             Some(p) => p,
             None => {
-                let _ = self.window_manager.close_window(handle_id);
+                let _ = self.window_manager.close_window(surface_id);
                 return Err(DesktopHostError::EventLoop("event loop proxy unavailable".into()));
             }
         };
@@ -381,7 +372,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             match create_presenter(&window, self.options.preferred_backend, self.options.vsync) {
                 Ok(p) => p,
                 Err(err) => {
-                    let _ = self.window_manager.close_window(handle_id);
+                    let _ = self.window_manager.close_window(surface_id);
                     return Err(err);
                 }
             };
@@ -423,7 +414,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             occluded: false,
             scale_reconcile: super::physical_size::ScaleReconcile::Idle,
             surface_id,
-            handle_id,
             base_title: desc.title,
             modifiers: ModifiersState::empty(),
             ime_allowed: false,
@@ -455,7 +445,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         self.windows.insert(window_id, sw);
         if is_primary || self.primary_window_id.is_none() {
             self.primary_window_id = Some(window_id);
-            self.primary_handle = Some(handle_id);
+            self.primary_surface = Some(surface_id);
         }
         let _ = self.flush_window_lifecycle_events();
         Ok(window_id)
@@ -527,22 +517,22 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         self.broadcast_host_event(&SkiaHostEvent::WindowLifecycle(events))
     }
 
-    pub(crate) fn finalize_closed_handles(
+    pub(crate) fn finalize_closed_surfaces(
         &mut self,
         event_loop: &ActiveEventLoop,
-        closed: &[WindowHandleId],
+        closed: &[SurfaceId],
     ) {
         if closed.is_empty() {
             return;
         }
-        let primary_closed = self.primary_handle.is_some_and(|p| closed.contains(&p));
+        let primary_closed = self.primary_surface.is_some_and(|p| closed.contains(&p));
         if primary_closed {
             self.save_frame0_if_configured();
         }
         let wids: Vec<(WindowId, SurfaceId)> = self
             .windows
             .iter()
-            .filter(|(_, w)| closed.contains(&w.handle_id))
+            .filter(|(_, w)| closed.contains(&w.surface_id))
             .map(|(&wid, w)| (wid, w.surface_id))
             .collect();
         for (wid, sid) in wids {
@@ -552,7 +542,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         if primary_closed {
             self.primary_window_id = None;
-            self.primary_handle = None;
+            self.primary_surface = None;
         }
         if self.windows.is_empty() || (primary_closed && self.exit_on_primary_close) {
             self.save_frame0_if_configured();

@@ -52,8 +52,6 @@ pub use reconcile::{
     ConflictPolicy, DivergenceKind, LogicalClock, ReconcileBatch, ReconcileDecision,
     StateReconciler, ThreeWayEntry, reconcile_three_way,
 };
-#[cfg(feature = "window")]
-pub use surface::SurfacePresentation;
 pub use surface::{
     ColorScheme, ContrastLevel, EnvironmentOverrides, FrameworkKind, LifecycleState,
     SafeAreaInsets, SurfaceDescriptor, SurfaceEnvironment, SurfaceEvent, SurfaceOrchestrator,
@@ -61,8 +59,12 @@ pub use surface::{
 };
 #[cfg(feature = "window")]
 pub use window::{
-    ManagedWindow, WindowCommand, WindowDescriptor, WindowError, WindowFlags, WindowHandleId,
-    WindowLifecycleEvent, WindowLifecycleState, WindowManager, WindowRect, WindowState,
+    compute_flyout_placement, compute_flyout_rect, snap_rect_to_scale, AppPresence, BarEdge,
+    DismissPolicy, FlyoutAnchor, FlyoutChrome, FlyoutEdge, FlyoutPlacement, FlyoutSizing,
+    ManagedWindow, SceneState, SurfaceMaterial, SurfacePresentation, ToggleDebounce, WindowCommand,
+    WindowDescriptor, WindowError, WindowFlags, WindowLifecycleEvent, WindowLifecycleState,
+    WindowManager, WindowRect, WindowState, DEFAULT_FLYOUT_ANCHOR_GAP_PX,
+    DEFAULT_FLYOUT_SCREEN_MARGIN_PX, DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS,
 };
 #[cfg(feature = "traits")]
 pub use traits::{
@@ -398,8 +400,8 @@ impl InteropRuntime {
             #[cfg(feature = "channel")]
             self.channels.unsubscribe_surface(rec.surface_id);
             #[cfg(feature = "window")]
-            if let Some(handle) = self.windows.handle_for_surface(rec.surface_id) {
-                let _ = self.windows.close_window(handle);
+            if self.windows.contains(rec.surface_id) {
+                let _ = self.windows.close_window(rec.surface_id);
             }
             #[cfg(feature = "plugin-host")]
             self.plugins.detach_destroyed_surface(rec.surface_id);

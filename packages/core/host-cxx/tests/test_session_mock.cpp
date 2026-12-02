@@ -196,6 +196,15 @@ void test_scene_reader_and_session_mock() {
     *out = 1u;
     return NVE_RUNTIME_OK;
   };
+  mock_api.module_load = [](NveStrSlice) -> NveModuleHandle { return nullptr; };
+  mock_api.module_from_interface = [](NveGetInterfaceFn) -> NveModuleHandle { return nullptr; };
+  mock_api.module_destroy = [](NveModuleHandle) {};
+  mock_api.attach_module = [](NveRuntimeHandle, NveModuleHandle, NveStrSlice, NveBufferSlice) -> int32_t {
+    return NVE_RUNTIME_OK;
+  };
+  mock_api.module_reload = [](NveModuleHandle, NveStrSlice, uint32_t) -> int32_t {
+    return NVE_RUNTIME_OK;
+  };
 
   {
     auto sess = nve::host::RuntimeSession::create(&mock_api);

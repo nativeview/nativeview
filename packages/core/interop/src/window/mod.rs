@@ -1,6 +1,10 @@
-//! Multi-OS-window lifecycle state machine (`WindowManager`), surface presentation modes
-//! (`SurfacePresentation`), and direct typed [`WindowCommand`] / [`WindowLifecycleEvent`] APIs.
+//! Multi-surface scene & window lifecycle state machine ([`WindowManager`]), surface presentation
+//! modes ([`SurfacePresentation`]), zero-alloc flyout anchor placement ([`compute_flyout_rect`]),
+//! toggle-close debounce ([`ToggleDebounce`]), and direct typed [`WindowCommand`] /
+//! [`WindowLifecycleEvent`] APIs — all keyed directly by [`SurfaceId`].
 
+mod commands;
+mod flyout;
 mod manager;
 
 use std::fmt;
@@ -8,9 +12,13 @@ use std::fmt;
 use nve_abi::SurfaceId;
 use serde::{Deserialize, Serialize};
 
+pub use flyout::{
+    compute_flyout_placement, compute_flyout_rect, snap_rect_to_scale, BarEdge, FlyoutPlacement,
+    ToggleDebounce, DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
+    DEFAULT_TRAY_TOGGLE_DEBOUNCE_MS,
+};
 pub use manager::WindowManager;
 
-pub type WindowHandleId = u32;
 pub type SizeBounds = (Option<(f32, f32)>, Option<(f32, f32)>);
 
 pub(crate) const MAX_WINDOW_TITLE_BYTES: usize = 16_384;
@@ -54,6 +62,7 @@ impl WindowRect {
     }
 }
 
+/// Window / scene lifecycle state (discriminants match `app_scene.nve.rs::SceneState`).
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
 #[serde(rename_all = "snake_case")]
@@ -63,6 +72,115 @@ pub enum WindowState {
     Minimized = 1,
     Maximized = 2,
     Fullscreen = 3,
+    /// Hidden with FrameClock paused and GPU swapchain/caches evicted.
+    Hibernated = 4,
+}
+
+/// Canonical alias matching `app_scene.nve.rs::SceneState`.
+pub type SceneState = WindowState;
+
+/// Process presence in OS app switchers, Dock, taskbar, and 0-window lifetime
+/// (discriminants match `app_scene.nve.rs::AppPresence`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum AppPresence {
+    #[default]
+    Standard = 1,
+    Accessory = 2,
+    Adaptive = 3,
+}
+
+/// Preferred edge relative to a flyout anchor (discriminants match `app_scene.nve.rs::FlyoutEdge`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum FlyoutEdge {
+    #[default]
+    Auto = 0,
+    Top = 1,
+    Bottom = 2,
+    Left = 3,
+    Right = 4,
+}
+
+/// Native window chrome style for an anchored flyout (discriminants match `app_scene.nve.rs::FlyoutChrome`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum FlyoutChrome {
+    #[default]
+    FloatingPanel = 1,
+    AttachedPopover = 2,
+}
+
+/// Sizing mode for an anchored flyout (discriminants match `app_scene.nve.rs::FlyoutSizing`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum FlyoutSizing {
+    #[default]
+    Fixed = 1,
+    Intrinsic = 2,
+}
+
+/// Dismissal policy for flyouts/panels/sheets (discriminants match `app_scene.nve.rs::DismissPolicy`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum DismissPolicy {
+    #[default]
+    Manual = 0,
+    Transient = 1,
+}
+
+/// Surface backdrop/translucency material (discriminants match `app_scene.nve.rs::SurfaceMaterial`).
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize, nve_abi::ReprEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceMaterial {
+    #[default]
+    Opaque = 0,
+    Transparent = 1,
+    PopoverVibrancy = 2,
+    WindowBackdrop = 3,
+}
+
+/// Semantic anchor for [`SurfacePresentation::AnchoredFlyout`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlyoutAnchor {
+    StatusItem {
+        item_id: u32,
+        fallback_rect: Option<WindowRect>,
+    },
+    SurfaceRect {
+        surface_id: SurfaceId,
+        rect: WindowRect,
+    },
+    ScreenRect(WindowRect),
+}
+
+impl FlyoutAnchor {
+    pub fn validate(&self) -> Result<(), WindowError> {
+        match self {
+            Self::StatusItem { fallback_rect, .. } => {
+                if let Some(r) = fallback_rect {
+                    r.validate(true)?;
+                }
+                Ok(())
+            }
+            Self::SurfaceRect { surface_id, rect } => {
+                if surface_id.is_null() {
+                    return Err(WindowError::InvalidDescriptor(
+                        "FlyoutAnchor::SurfaceRect requires non-null surface_id".into(),
+                    ));
+                }
+                rect.validate(true)
+            }
+            Self::ScreenRect(rect) => rect.validate(true),
+        }
+    }
 }
 
 nve_abi::define_bitflags! {
@@ -181,20 +299,32 @@ pub(crate) fn validate_constraints(
 pub enum SurfacePresentation {
     #[default]
     Embedded,
+    /// Non-rendered controller surface (`SurfaceId(1)`): zero OS window, zero GPU swapchain,
+    /// stays alive at 0 visible windows and never counts toward `Adaptive` visible-scene count.
+    Headless,
     PrimaryWindow(WindowDescriptor),
     SecondaryWindow {
         parent: Option<SurfaceId>,
         modal: bool,
         descriptor: WindowDescriptor,
     },
-    UtilityPanel {
+    FloatingPanel {
         parent: Option<SurfaceId>,
         always_on_top: bool,
+        follow_active_space: bool,
         descriptor: WindowDescriptor,
     },
-    Popover {
-        anchor_surface: SurfaceId,
-        anchor_rect: WindowRect,
+    PictureInPicture {
+        parent: Option<SurfaceId>,
+        descriptor: WindowDescriptor,
+    },
+    AnchoredFlyout {
+        anchor: FlyoutAnchor,
+        sizing: FlyoutSizing,
+        preferred_edge: FlyoutEdge,
+        chrome: FlyoutChrome,
+        dismiss: DismissPolicy,
+        material: SurfaceMaterial,
         descriptor: WindowDescriptor,
     },
     Sheet {
@@ -207,11 +337,18 @@ impl SurfacePresentation {
     pub fn is_embedded(&self) -> bool {
         matches!(self, Self::Embedded)
     }
+    pub fn is_headless(&self) -> bool {
+        matches!(self, Self::Headless)
+    }
     pub fn is_window(&self) -> bool {
-        !self.is_embedded()
+        !matches!(self, Self::Embedded | Self::Headless)
     }
     pub fn is_primary(&self) -> bool {
         matches!(self, Self::PrimaryWindow(_))
+    }
+    /// Returns `true` for scenes that promote `AppPresence::Adaptive` from `Accessory` to `Standard`.
+    pub fn promotes_adaptive_presence(&self) -> bool {
+        matches!(self, Self::PrimaryWindow(_) | Self::SecondaryWindow { .. })
     }
     pub fn is_modal(&self) -> bool {
         match self {
@@ -226,8 +363,15 @@ impl SurfacePresentation {
         matches!(
             self,
             Self::Sheet { .. }
-                | Self::Popover { .. }
-                | Self::UtilityPanel {
+                | Self::AnchoredFlyout {
+                    anchor: FlyoutAnchor::SurfaceRect { .. },
+                    ..
+                }
+                | Self::FloatingPanel {
+                    parent: Some(_),
+                    ..
+                }
+                | Self::PictureInPicture {
                     parent: Some(_),
                     ..
                 }
@@ -240,19 +384,26 @@ impl SurfacePresentation {
     }
     pub fn parent_surface(&self) -> Option<SurfaceId> {
         match self {
-            Self::Embedded | Self::PrimaryWindow(_) => None,
-            Self::SecondaryWindow { parent, .. } | Self::UtilityPanel { parent, .. } => *parent,
-            Self::Popover { anchor_surface, .. } => Some(*anchor_surface),
+            Self::Embedded | Self::Headless | Self::PrimaryWindow(_) => None,
+            Self::SecondaryWindow { parent, .. }
+            | Self::FloatingPanel { parent, .. }
+            | Self::PictureInPicture { parent, .. } => *parent,
+            Self::AnchoredFlyout {
+                anchor: FlyoutAnchor::SurfaceRect { surface_id, .. },
+                ..
+            } => Some(*surface_id),
+            Self::AnchoredFlyout { .. } => None,
             Self::Sheet { parent, .. } => Some(*parent),
         }
     }
     pub fn descriptor(&self) -> Option<&WindowDescriptor> {
         match self {
-            Self::Embedded => None,
+            Self::Embedded | Self::Headless => None,
             Self::PrimaryWindow(d)
             | Self::SecondaryWindow { descriptor: d, .. }
-            | Self::UtilityPanel { descriptor: d, .. }
-            | Self::Popover { descriptor: d, .. }
+            | Self::FloatingPanel { descriptor: d, .. }
+            | Self::PictureInPicture { descriptor: d, .. }
+            | Self::AnchoredFlyout { descriptor: d, .. }
             | Self::Sheet { descriptor: d, .. } => Some(d),
         }
     }
@@ -269,13 +420,13 @@ pub enum WindowLifecycleState {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ManagedWindow {
-    pub handle: WindowHandleId,
     pub surface_id: SurfaceId,
     pub presentation: SurfacePresentation,
     pub descriptor: WindowDescriptor,
-    pub parent_window: Option<WindowHandleId>,
-    pub children: Vec<WindowHandleId>,
+    pub parent_window: Option<SurfaceId>,
+    pub children: Vec<SurfaceId>,
     pub lifecycle: WindowLifecycleState,
+    pub scene_state: SceneState,
     pub focused: bool,
     pub modal: bool,
     pub cascade_close: bool,
@@ -283,16 +434,16 @@ pub struct ManagedWindow {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowError {
-    WindowNotFound(WindowHandleId),
+    WindowNotFound(SurfaceId),
     SurfaceAlreadyHasWindow(SurfaceId),
     ParentSurfaceNotWindow(SurfaceId),
     InvalidDescriptor(String),
     BlockedByModalChild {
-        target: WindowHandleId,
-        modal_child: WindowHandleId,
+        target: SurfaceId,
+        modal_child: SurfaceId,
     },
-    NotClosePending(WindowHandleId),
-    WindowAlreadyClosed(WindowHandleId),
+    NotClosePending(SurfaceId),
+    WindowAlreadyClosed(SurfaceId),
 }
 
 impl fmt::Display for WindowError {
@@ -310,38 +461,42 @@ pub enum WindowCommand {
         presentation: SurfacePresentation,
     },
     CloseWindow {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
     },
     SetTitle {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         title: String,
     },
     SetBounds {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         bounds: WindowRect,
     },
     SetSizeConstraints {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         min_size: Option<(f32, f32)>,
         max_size: Option<(f32, f32)>,
     },
     SetWindowState {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         state: WindowState,
     },
+    SetSceneState {
+        surface_id: SurfaceId,
+        state: SceneState,
+    },
     FocusWindow {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
     },
     SetDecorations {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         decorated: bool,
     },
     SetAlwaysOnTop {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         always_on_top: bool,
     },
     RespondCloseRequest {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         allow: bool,
     },
 }
@@ -349,36 +504,37 @@ pub enum WindowCommand {
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowLifecycleEvent {
     Opened {
-        handle: WindowHandleId,
         surface_id: SurfaceId,
         bounds: WindowRect,
         state: WindowState,
     },
     CloseRequested {
-        handle: WindowHandleId,
         surface_id: SurfaceId,
     },
     Closed {
-        handle: WindowHandleId,
         surface_id: SurfaceId,
     },
     Focused {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         focused: bool,
     },
     Moved {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         x: f32,
         y: f32,
     },
     Resized {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         width: f32,
         height: f32,
         scale_factor: f32,
     },
     StateChanged {
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         state: WindowState,
+    },
+    SceneStateChanged {
+        surface_id: SurfaceId,
+        state: SceneState,
     },
 }

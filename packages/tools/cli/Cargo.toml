@@ -34,6 +34,7 @@ nve-blur = { workspace = true }
 nve-video = { workspace = true }
 nve-webview = { workspace = true }
 nve-camera = { workspace = true }
+nve-app-scene = { workspace = true }
 nve-clipboard = { workspace = true }
 nve-filesystem = { workspace = true }
 nve-secure-store = { workspace = true }

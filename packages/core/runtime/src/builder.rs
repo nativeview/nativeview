@@ -114,6 +114,7 @@ impl std::error::Error for RuntimeError {}
 pub struct RuntimeBuilder {
     surface_id: SurfaceId,
     viewport: Viewport,
+    headless: bool,
     layout: Option<DynLayoutEngine>,
     text_measurer: Option<Arc<dyn TextMeasurer>>,
     realization: Option<RealizationOrder>,
@@ -132,12 +133,21 @@ impl RuntimeBuilder {
         Self {
             surface_id: SurfaceId::ROOT,
             viewport: Viewport::default(),
+            headless: false,
             layout: None,
             text_measurer: None,
             realization: None,
             app: None,
             tick_hooks: Vec::new(),
         }
+    }
+
+    /// Configures this runtime as a `SurfacePresentation::Headless` controller surface: skips
+    /// `LaidOutScene` / Taffy layout engine allocation and scene publication while still running
+    /// app logic, host/direct events, wakes, and atomic module reloads.
+    pub fn headless(mut self, headless: bool) -> Self {
+        self.headless = headless;
+        self
     }
 
     pub fn surface_id(mut self, id: SurfaceId) -> Self {
@@ -177,14 +187,19 @@ impl RuntimeBuilder {
 
     pub fn build(self) -> SurfaceRuntime {
         register_core_tables();
-        let layout: DynLayoutEngine = self
-            .layout
-            .unwrap_or_else(|| Box::new(TaffyStoreLayout::new()));
-        let mut scene = match self.text_measurer {
-            Some(m) => LaidOutScene::with_text_measurer(layout, m),
-            None => LaidOutScene::new(layout),
+        let scene = if self.headless {
+            None
+        } else {
+            let layout: DynLayoutEngine = self
+                .layout
+                .unwrap_or_else(|| Box::new(TaffyStoreLayout::new()));
+            let mut s = match self.text_measurer {
+                Some(m) => LaidOutScene::with_text_measurer(layout, m),
+                None => LaidOutScene::new(layout),
+            };
+            s.set_viewport(self.viewport);
+            Some(s)
         };
-        scene.set_viewport(self.viewport);
 
         let realization_order = self.realization.unwrap_or_else(core_realization_order);
         let mut replica_store = NodeStore::replica();
@@ -222,7 +237,9 @@ impl RuntimeBuilder {
         let host_binding = init_guard.host_binding.take();
         let direct_binding = init_guard.direct_binding.take();
         drop(init_guard);
-        let layout_engine_name = scene.layout_engine_name();
+        let layout_engine_name = scene
+            .as_ref()
+            .map_or("headless", LaidOutScene::layout_engine_name);
         // Even the never-published first view carries every scene fact (boxed: the pointers
         // survive moving the runtime).
         let mut published_facts = crate::scene_facts::PublishedFacts::new();
@@ -242,9 +259,11 @@ impl RuntimeBuilder {
                 app,
                 host_binding,
                 direct_binding,
+                module_attachment: None,
                 pair: None,
                 replica_store,
                 state: SurfaceState {
+                    headless: self.headless,
                     pointer_norm_scratch: nve_abi::EventBatchBuf::new(),
                     frame_id: FrameId::ZERO,
                     scene_epoch: 0,

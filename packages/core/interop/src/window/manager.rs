@@ -1,66 +1,141 @@
-//! [`WindowManager`] multi-window lifecycle state machine operating directly on typed
-//! [`WindowCommand`] and [`WindowLifecycleEvent`] values.
+//! Single-source [`SurfaceId`]-keyed [`WindowManager`] lifecycle state machine operating directly
+//! on typed [`WindowCommand`] and [`WindowLifecycleEvent`] values (`[INV:window-manager-single-source]`).
 
 use std::collections::BTreeMap;
 
 use nve_abi::SurfaceId;
 
 use super::{
-    validate_constraints, ManagedWindow, SurfacePresentation, WindowCommand, WindowError,
-    WindowFlags, WindowHandleId, WindowLifecycleEvent, WindowLifecycleState, WindowRect,
-    WindowState, MAX_WINDOW_TITLE_BYTES,
+    validate_constraints, AppPresence, ManagedWindow, SceneState, SurfacePresentation,
+    WindowDescriptor, WindowError, WindowFlags, WindowLifecycleEvent, WindowLifecycleState,
+    WindowRect, WindowState, MAX_WINDOW_TITLE_BYTES,
 };
 
 #[derive(Debug, Default)]
 pub struct WindowManager {
-    next_handle: WindowHandleId,
-    windows: BTreeMap<WindowHandleId, ManagedWindow>,
-    surface_to_window: BTreeMap<SurfaceId, WindowHandleId>,
-    focused_window: Option<WindowHandleId>,
-    primary_window: Option<WindowHandleId>,
+    windows: BTreeMap<SurfaceId, ManagedWindow>,
+    focused_window: Option<SurfaceId>,
+    primary_window: Option<SurfaceId>,
+    presence: AppPresence,
     events: Vec<WindowLifecycleEvent>,
 }
 
 impl WindowManager {
     pub fn new() -> Self {
-        Self {
-            next_handle: 1,
-            ..Default::default()
+        Self::default()
+    }
+
+    /// Returns the configured process-level [`AppPresence`] policy.
+    #[inline]
+    pub fn presence(&self) -> AppPresence {
+        self.presence
+    }
+
+    /// Sets the configured process-level [`AppPresence`] policy.
+    #[inline]
+    pub fn set_presence(&mut self, presence: AppPresence) {
+        self.presence = presence;
+    }
+
+    /// Resolves the live effective presence: under [`AppPresence::Adaptive`], returns
+    /// [`AppPresence::Standard`] while any non-hibernated `PrimaryWindow` or `SecondaryWindow`
+    /// is open, and [`AppPresence::Accessory`] once only `Headless` or flyout/panel scenes remain.
+    pub fn effective_presence(&self) -> AppPresence {
+        match self.presence {
+            AppPresence::Standard => AppPresence::Standard,
+            AppPresence::Accessory => AppPresence::Accessory,
+            AppPresence::Adaptive => {
+                let has_standard_scene = self.windows.values().any(|w| {
+                    w.lifecycle != WindowLifecycleState::Closed
+                        && w.scene_state != SceneState::Hibernated
+                        && w.presentation.promotes_adaptive_presence()
+                });
+                if has_standard_scene {
+                    AppPresence::Standard
+                } else {
+                    AppPresence::Accessory
+                }
+            }
         }
+    }
+
+    /// Returns `true` if the host should exit its event loop when no visible windows remain.
+    ///
+    /// Under [`AppPresence::Accessory`] or [`AppPresence::Adaptive`], closing the last visible
+    /// scene or dismissing a flyout keeps the process resident until an explicit quit request
+    /// (`[INV:accessory-zero-window-lifecycle]`).
+    pub fn should_exit_on_last_window_closed(&self) -> bool {
+        if self.visible_window_count() > 0 {
+            return false;
+        }
+        !matches!(self.presence, AppPresence::Accessory | AppPresence::Adaptive)
     }
 
     pub fn open_window(
         &mut self,
         surface_id: SurfaceId,
         presentation: SurfacePresentation,
-    ) -> Result<WindowHandleId, WindowError> {
-        if self.surface_to_window.contains_key(&surface_id) {
+    ) -> Result<SurfaceId, WindowError> {
+        if surface_id.is_null() {
+            return Err(WindowError::InvalidDescriptor(
+                "surface_id must be non-null".into(),
+            ));
+        }
+        if self.windows.contains_key(&surface_id) {
             return Err(WindowError::SurfaceAlreadyHasWindow(surface_id));
         }
+        if presentation.is_embedded() {
+            return Err(WindowError::InvalidDescriptor(
+                "Embedded presentation cannot open a window".into(),
+            ));
+        }
+
+        if presentation.is_headless() {
+            self.windows.insert(
+                surface_id,
+                ManagedWindow {
+                    surface_id,
+                    presentation,
+                    descriptor: WindowDescriptor::default(),
+                    parent_window: None,
+                    children: Vec::new(),
+                    lifecycle: WindowLifecycleState::Open,
+                    scene_state: SceneState::Normal,
+                    focused: false,
+                    modal: false,
+                    cascade_close: false,
+                },
+            );
+            self.events.push(WindowLifecycleEvent::Opened {
+                surface_id,
+                bounds: WindowRect::new(0.0, 0.0, 0.0, 0.0),
+                state: WindowState::Normal,
+            });
+            return Ok(surface_id);
+        }
+
         let mut descriptor = presentation
             .descriptor()
             .ok_or_else(|| {
-                WindowError::InvalidDescriptor("Embedded presentation cannot open a window".into())
+                WindowError::InvalidDescriptor("presentation requires WindowDescriptor".into())
             })?
             .clone();
         descriptor.validate()?;
-        if let SurfacePresentation::Popover { anchor_rect, .. } = &presentation {
-            anchor_rect.validate(true)?;
+        if let SurfacePresentation::AnchoredFlyout { anchor, .. } = &presentation {
+            anchor.validate()?;
         }
         let parent_window = match presentation.parent_surface() {
             Some(ps) => {
-                let ph = *self
-                    .surface_to_window
-                    .get(&ps)
-                    .ok_or(WindowError::ParentSurfaceNotWindow(ps))?;
                 if self
                     .windows
-                    .get(&ph)
-                    .is_none_or(|w| w.lifecycle == WindowLifecycleState::Closed)
+                    .get(&ps)
+                    .is_none_or(|w| {
+                        w.lifecycle == WindowLifecycleState::Closed || !w.presentation.is_window()
+                    })
                 {
                     return Err(WindowError::ParentSurfaceNotWindow(ps));
                 }
-                Some(ph)
+                Some(ps)
             }
             None => None,
         };
@@ -70,57 +145,49 @@ impl WindowManager {
         }
         if matches!(
             presentation,
-            SurfacePresentation::UtilityPanel {
+            SurfacePresentation::FloatingPanel {
                 always_on_top: true,
                 ..
-            }
+            } | SurfacePresentation::PictureInPicture { .. }
         ) {
             descriptor.flags.set(WindowFlags::ALWAYS_ON_TOP, true);
         }
-        self.next_handle = self.next_handle.max(1);
-        while self.windows.contains_key(&self.next_handle) {
-            self.next_handle = self.next_handle.saturating_add(1);
-        }
-        let handle = self.next_handle;
-        self.next_handle = self.next_handle.saturating_add(1);
         let (is_primary, bounds, state) =
             (presentation.is_primary(), descriptor.bounds, descriptor.state);
-        if let Some(ph) = parent_window
-            && let Some(p) = self.windows.get_mut(&ph)
+        if let Some(ps) = parent_window
+            && let Some(p) = self.windows.get_mut(&ps)
         {
-            p.children.push(handle);
+            p.children.push(surface_id);
         }
         self.windows.insert(
-            handle,
+            surface_id,
             ManagedWindow {
-                handle,
                 surface_id,
                 presentation,
                 descriptor,
                 parent_window,
                 children: Vec::new(),
                 lifecycle: WindowLifecycleState::Open,
+                scene_state: SceneState::from(state),
                 focused: false,
                 modal,
                 cascade_close,
             },
         );
-        self.surface_to_window.insert(surface_id, handle);
         if is_primary || self.primary_window.is_none() {
-            self.primary_window = Some(handle);
+            self.primary_window = Some(surface_id);
         }
         self.events.push(WindowLifecycleEvent::Opened {
-            handle,
             surface_id,
             bounds,
             state,
         });
-        self.set_focus_internal(Some(handle));
-        Ok(handle)
+        self.set_focus_internal(Some(surface_id));
+        Ok(surface_id)
     }
 
-    pub fn active_modal_blocker(&self, handle: WindowHandleId) -> Option<WindowHandleId> {
-        let win = self.windows.get(&handle)?;
+    pub fn active_modal_blocker(&self, surface_id: SurfaceId) -> Option<SurfaceId> {
+        let win = self.windows.get(&surface_id)?;
         for &cid in win.children.iter().rev() {
             if let Some(deeper) = self.active_modal_blocker(cid) {
                 return Some(deeper);
@@ -128,6 +195,7 @@ impl WindowManager {
             if let Some(c) = self.windows.get(&cid)
                 && c.modal
                 && c.lifecycle != WindowLifecycleState::Closed
+                && c.scene_state != SceneState::Hibernated
             {
                 return Some(cid);
             }
@@ -135,31 +203,36 @@ impl WindowManager {
         None
     }
 
-    pub fn focus_window(&mut self, handle: WindowHandleId) -> Result<(), WindowError> {
+    pub fn focus_window(&mut self, surface_id: SurfaceId) -> Result<(), WindowError> {
         let win = self
             .windows
-            .get(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?;
+            .get(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?;
         if win.lifecycle == WindowLifecycleState::Closed {
-            return Err(WindowError::WindowAlreadyClosed(handle));
+            return Err(WindowError::WindowAlreadyClosed(surface_id));
         }
-        if let Some(modal_child) = self.active_modal_blocker(handle) {
+        if !win.presentation.is_window() {
+            return Err(WindowError::InvalidDescriptor(
+                "headless surface cannot receive window focus".into(),
+            ));
+        }
+        if let Some(modal_child) = self.active_modal_blocker(surface_id) {
             return Err(WindowError::BlockedByModalChild {
-                target: handle,
+                target: surface_id,
                 modal_child,
             });
         }
-        self.set_focus_internal(Some(handle));
+        self.set_focus_internal(Some(surface_id));
         Ok(())
     }
 
-    pub fn set_title(&mut self, handle: WindowHandleId, title: String) -> Result<(), WindowError> {
+    pub fn set_title(&mut self, surface_id: SurfaceId, title: String) -> Result<(), WindowError> {
         if title.len() > MAX_WINDOW_TITLE_BYTES {
             return Err(WindowError::InvalidDescriptor("title too long".into()));
         }
         self.windows
-            .get_mut(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?
             .descriptor
             .title = title;
         Ok(())
@@ -167,15 +240,15 @@ impl WindowManager {
 
     pub fn set_bounds(
         &mut self,
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         bounds: WindowRect,
     ) -> Result<(), WindowError> {
-        self.set_bounds_with_scale(handle, bounds, 1.0)
+        self.set_bounds_with_scale(surface_id, bounds, 1.0)
     }
 
     pub fn set_bounds_with_scale(
         &mut self,
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         mut bounds: WindowRect,
         scale: f32,
     ) -> Result<(), WindowError> {
@@ -185,8 +258,8 @@ impl WindowManager {
         }
         let win = self
             .windows
-            .get_mut(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?;
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?;
         if let Some((mw, mh)) = win.descriptor.min_size {
             bounds.width = bounds.width.max(mw);
             bounds.height = bounds.height.max(mh);
@@ -199,7 +272,7 @@ impl WindowManager {
         win.descriptor.bounds = bounds;
         if (prev.x - bounds.x).abs() > f32::EPSILON || (prev.y - bounds.y).abs() > f32::EPSILON {
             self.events.push(WindowLifecycleEvent::Moved {
-                handle,
+                surface_id,
                 x: bounds.x,
                 y: bounds.y,
             });
@@ -208,7 +281,7 @@ impl WindowManager {
             || (prev.height - bounds.height).abs() > f32::EPSILON
         {
             self.events.push(WindowLifecycleEvent::Resized {
-                handle,
+                surface_id,
                 width: bounds.width,
                 height: bounds.height,
                 scale_factor: scale,
@@ -219,15 +292,15 @@ impl WindowManager {
 
     pub fn set_size_constraints(
         &mut self,
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         min: Option<(f32, f32)>,
         max: Option<(f32, f32)>,
     ) -> Result<(), WindowError> {
         validate_constraints(min, max)?;
         let win = self
             .windows
-            .get_mut(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?;
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?;
         win.descriptor.min_size = min;
         win.descriptor.max_size = max;
         Ok(())
@@ -235,29 +308,72 @@ impl WindowManager {
 
     pub fn set_window_state(
         &mut self,
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         state: WindowState,
     ) -> Result<(), WindowError> {
         let win = self
             .windows
-            .get_mut(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?;
-        if win.descriptor.state != state {
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?;
+        let next_scene = SceneState::from(state);
+        if win.descriptor.state != state || win.scene_state != next_scene {
             win.descriptor.state = state;
+            win.scene_state = next_scene;
             self.events
-                .push(WindowLifecycleEvent::StateChanged { handle, state });
+                .push(WindowLifecycleEvent::StateChanged { surface_id, state });
+            self.events.push(WindowLifecycleEvent::SceneStateChanged {
+                surface_id,
+                state: next_scene,
+            });
+        }
+        Ok(())
+    }
+
+    pub fn set_scene_state(
+        &mut self,
+        surface_id: SurfaceId,
+        state: SceneState,
+    ) -> Result<(), WindowError> {
+        let (changed, win_state_changed, release_focus) = {
+            let win = self
+                .windows
+                .get_mut(&surface_id)
+                .ok_or(WindowError::WindowNotFound(surface_id))?;
+            if win.scene_state == state {
+                return Ok(());
+            }
+            win.scene_state = state;
+            let ws_changed = if state != SceneState::Hibernated && win.descriptor.state != state {
+                win.descriptor.state = state;
+                Some(state)
+            } else {
+                None
+            };
+            (true, ws_changed, state == SceneState::Hibernated)
+        };
+        if changed {
+            if let Some(ws) = win_state_changed {
+                self.events
+                    .push(WindowLifecycleEvent::StateChanged { surface_id, state: ws });
+            }
+            self.events
+                .push(WindowLifecycleEvent::SceneStateChanged { surface_id, state });
+            if release_focus && self.focused_window == Some(surface_id) {
+                let next = self.next_focusable_window(Some(surface_id));
+                self.set_focus_internal(next);
+            }
         }
         Ok(())
     }
 
     pub fn set_decorations(
         &mut self,
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         decorated: bool,
     ) -> Result<(), WindowError> {
         self.windows
-            .get_mut(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?
             .descriptor
             .flags
             .set(WindowFlags::DECORATED, decorated);
@@ -266,182 +382,124 @@ impl WindowManager {
 
     pub fn set_always_on_top(
         &mut self,
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         on_top: bool,
     ) -> Result<(), WindowError> {
         self.windows
-            .get_mut(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?
             .descriptor
             .flags
             .set(WindowFlags::ALWAYS_ON_TOP, on_top);
         Ok(())
     }
 
-    pub fn request_close(&mut self, handle: WindowHandleId) -> Result<bool, WindowError> {
+    pub fn request_close(&mut self, surface_id: SurfaceId) -> Result<bool, WindowError> {
         let win = self
             .windows
-            .get_mut(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?;
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?;
         match win.lifecycle {
             WindowLifecycleState::Open => {
                 win.lifecycle = WindowLifecycleState::ClosePending;
-                self.events.push(WindowLifecycleEvent::CloseRequested {
-                    handle,
-                    surface_id: win.surface_id,
-                });
+                self.events
+                    .push(WindowLifecycleEvent::CloseRequested { surface_id });
                 Ok(true)
             }
             WindowLifecycleState::ClosePending => Ok(false),
-            WindowLifecycleState::Closed => Err(WindowError::WindowAlreadyClosed(handle)),
+            WindowLifecycleState::Closed => Err(WindowError::WindowAlreadyClosed(surface_id)),
         }
     }
 
     pub fn respond_close_request(
         &mut self,
-        handle: WindowHandleId,
+        surface_id: SurfaceId,
         allow: bool,
-    ) -> Result<Vec<WindowHandleId>, WindowError> {
+    ) -> Result<Vec<SurfaceId>, WindowError> {
         let win = self
             .windows
-            .get_mut(&handle)
-            .ok_or(WindowError::WindowNotFound(handle))?;
+            .get_mut(&surface_id)
+            .ok_or(WindowError::WindowNotFound(surface_id))?;
         if win.lifecycle != WindowLifecycleState::ClosePending {
-            return Err(WindowError::NotClosePending(handle));
+            return Err(WindowError::NotClosePending(surface_id));
         }
         if !allow {
             win.lifecycle = WindowLifecycleState::Open;
             return Ok(Vec::new());
         }
-        self.close_window(handle)
+        self.close_window(surface_id)
     }
 
-    pub fn close_window(
-        &mut self,
-        handle: WindowHandleId,
-    ) -> Result<Vec<WindowHandleId>, WindowError> {
-        if !self.windows.contains_key(&handle) {
-            return Err(WindowError::WindowNotFound(handle));
+    pub fn close_window(&mut self, surface_id: SurfaceId) -> Result<Vec<SurfaceId>, WindowError> {
+        if !self.windows.contains_key(&surface_id) {
+            return Err(WindowError::WindowNotFound(surface_id));
         }
         let mut order = Vec::new();
-        self.collect_cascade_post_order(handle, &mut order);
-        let fallback_parent = self.windows.get(&handle).and_then(|w| w.parent_window);
+        self.collect_cascade_post_order(surface_id, &mut order);
+        let fallback_parent = self.windows.get(&surface_id).and_then(|w| w.parent_window);
         let (mut closed, mut focus_closed) = (Vec::with_capacity(order.len()), false);
-        for h in order {
-            if let Some(win) = self.windows.remove(&h) {
+        for sid in order {
+            if let Some(win) = self.windows.remove(&sid) {
                 if let Some(pid) = win.parent_window
                     && let Some(p) = self.windows.get_mut(&pid)
                 {
-                    p.children.retain(|&c| c != h);
+                    p.children.retain(|&c| c != sid);
                 }
                 for cid in &win.children {
                     if let Some(c) = self.windows.get_mut(cid) {
                         c.parent_window = None;
                     }
                 }
-                self.surface_to_window.remove(&win.surface_id);
-                if self.focused_window == Some(h) {
+                if self.focused_window == Some(sid) {
                     self.focused_window = None;
                     focus_closed = true;
                 }
-                if self.primary_window == Some(h) {
+                if self.primary_window == Some(sid) {
                     self.primary_window = None;
                 }
-                self.events.push(WindowLifecycleEvent::Closed {
-                    handle: h,
-                    surface_id: win.surface_id,
-                });
-                closed.push(h);
+                self.events
+                    .push(WindowLifecycleEvent::Closed { surface_id: sid });
+                closed.push(sid);
             }
         }
         if focus_closed {
             let next = fallback_parent
-                .filter(|p| self.windows.contains_key(p) && self.active_modal_blocker(*p).is_none())
-                .or_else(|| self.windows.keys().next_back().copied());
+                .filter(|p| {
+                    self.windows.get(p).is_some_and(|w| {
+                        w.presentation.is_window() && w.scene_state != SceneState::Hibernated
+                    }) && self.active_modal_blocker(*p).is_none()
+                })
+                .or_else(|| self.next_focusable_window(None));
             self.set_focus_internal(next);
         }
         Ok(closed)
     }
 
-    pub fn apply_command(
-        &mut self,
-        cmd: WindowCommand,
-    ) -> Result<Option<WindowHandleId>, WindowError> {
-        match cmd {
-            WindowCommand::OpenWindow {
-                surface_id,
-                presentation,
-            } => Ok(Some(self.open_window(surface_id, presentation)?)),
-            WindowCommand::CloseWindow { handle } => {
-                self.close_window(handle)?;
-                Ok(None)
-            }
-            WindowCommand::SetTitle { handle, title } => {
-                self.set_title(handle, title)?;
-                Ok(None)
-            }
-            WindowCommand::SetBounds { handle, bounds } => {
-                self.set_bounds(handle, bounds)?;
-                Ok(None)
-            }
-            WindowCommand::SetSizeConstraints {
-                handle,
-                min_size,
-                max_size,
-            } => {
-                self.set_size_constraints(handle, min_size, max_size)?;
-                Ok(None)
-            }
-            WindowCommand::SetWindowState { handle, state } => {
-                self.set_window_state(handle, state)?;
-                Ok(None)
-            }
-            WindowCommand::FocusWindow { handle } => {
-                self.focus_window(handle)?;
-                Ok(None)
-            }
-            WindowCommand::SetDecorations { handle, decorated } => {
-                self.set_decorations(handle, decorated)?;
-                Ok(None)
-            }
-            WindowCommand::SetAlwaysOnTop {
-                handle,
-                always_on_top,
-            } => {
-                self.set_always_on_top(handle, always_on_top)?;
-                Ok(None)
-            }
-            WindowCommand::RespondCloseRequest { handle, allow } => {
-                self.respond_close_request(handle, allow)?;
-                Ok(None)
-            }
-        }
-    }
-
-    /// Applies a slice of typed [`WindowCommand`]s in FIFO order with zero serialization.
-    pub fn apply_commands(
-        &mut self,
-        cmds: &[WindowCommand],
-    ) -> Result<Vec<Option<WindowHandleId>>, WindowError> {
-        let mut results = Vec::with_capacity(cmds.len());
-        for cmd in cmds {
-            results.push(self.apply_command(cmd.clone())?);
-        }
-        Ok(results)
-    }
-
-    fn collect_cascade_post_order(&self, handle: WindowHandleId, out: &mut Vec<WindowHandleId>) {
-        if let Some(win) = self.windows.get(&handle) {
+    fn collect_cascade_post_order(&self, surface_id: SurfaceId, out: &mut Vec<SurfaceId>) {
+        if let Some(win) = self.windows.get(&surface_id) {
             for &cid in &win.children {
                 if self.windows.get(&cid).is_some_and(|c| c.cascade_close) {
                     self.collect_cascade_post_order(cid, out);
                 }
             }
-            out.push(handle);
+            out.push(surface_id);
         }
     }
 
-    fn set_focus_internal(&mut self, next: Option<WindowHandleId>) {
+    fn next_focusable_window(&self, exclude: Option<SurfaceId>) -> Option<SurfaceId> {
+        self.windows
+            .iter()
+            .rev()
+            .find_map(|(&sid, w)| {
+                (Some(sid) != exclude
+                    && w.presentation.is_window()
+                    && w.scene_state != SceneState::Hibernated
+                    && self.active_modal_blocker(sid).is_none())
+                .then_some(sid)
+            })
+    }
+
+    fn set_focus_internal(&mut self, next: Option<SurfaceId>) {
         if self.focused_window == next {
             return;
         }
@@ -450,7 +508,7 @@ impl WindowManager {
                 w.focused = false;
             }
             self.events.push(WindowLifecycleEvent::Focused {
-                handle: prev,
+                surface_id: prev,
                 focused: false,
             });
         }
@@ -460,37 +518,60 @@ impl WindowManager {
                 w.focused = true;
             }
             self.events.push(WindowLifecycleEvent::Focused {
-                handle: cur,
+                surface_id: cur,
                 focused: true,
             });
         }
     }
 
-    pub fn get(&self, h: WindowHandleId) -> Option<&ManagedWindow> {
-        self.windows.get(&h)
+    #[inline]
+    pub fn get(&self, surface_id: SurfaceId) -> Option<&ManagedWindow> {
+        self.windows.get(&surface_id)
     }
-    pub fn handle_for_surface(&self, s: SurfaceId) -> Option<WindowHandleId> {
-        self.surface_to_window.get(&s).copied()
+
+    #[inline]
+    pub fn contains(&self, surface_id: SurfaceId) -> bool {
+        self.windows.contains_key(&surface_id)
     }
-    pub fn get_by_surface(&self, s: SurfaceId) -> Option<&ManagedWindow> {
-        self.handle_for_surface(s)
-            .and_then(|h| self.windows.get(&h))
-    }
-    pub fn focused_window(&self) -> Option<WindowHandleId> {
+
+    #[inline]
+    pub fn focused_window(&self) -> Option<SurfaceId> {
         self.focused_window
     }
-    pub fn primary_window(&self) -> Option<WindowHandleId> {
+
+    #[inline]
+    pub fn primary_window(&self) -> Option<SurfaceId> {
         self.primary_window
     }
+
+    /// Total number of managed surfaces (including any `Headless` controller or hibernated scenes).
+    #[inline]
     pub fn open_window_count(&self) -> usize {
         self.windows.len()
     }
+
+    /// Number of currently visible OS windows (excludes `Headless` and `Hibernated` surfaces).
+    pub fn visible_window_count(&self) -> usize {
+        self.windows
+            .values()
+            .filter(|w| {
+                w.lifecycle != WindowLifecycleState::Closed
+                    && w.presentation.is_window()
+                    && w.scene_state != SceneState::Hibernated
+            })
+            .count()
+    }
+
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.windows.is_empty()
     }
-    pub fn windows(&self) -> &BTreeMap<WindowHandleId, ManagedWindow> {
+
+    #[inline]
+    pub fn windows(&self) -> &BTreeMap<SurfaceId, ManagedWindow> {
         &self.windows
     }
+
     pub fn drain_events(&mut self) -> Vec<WindowLifecycleEvent> {
         std::mem::take(&mut self.events)
     }

@@ -16,6 +16,7 @@ use nve_tables::media::MediaQuery;
 use nve_tables::tables::{Responsive, ResponsiveRules, ResponsiveRulesView};
 
 use crate::direct_host::{provide_root_direct_host, DirectEventBus, DirectHostHandle};
+use crate::shared_atom::{provide_root_shared_atom_bridge, SharedAtomBridge};
 use crate::hot_patch::PendingHotPatchQueue;
 use crate::signal_archive::{
     provide_root_signal_registry, HydrationReport, SignalArchiveError, SignalRegistry,
@@ -76,18 +77,22 @@ pub struct DioxusSurface {
     traits: ReactiveTraitStore,
     direct_host: DirectHostHandle,
     direct_events: DirectEventBus,
+    shared_atoms: SharedAtomBridge,
 }
 
 impl Drop for DioxusSurface {
     fn drop(&mut self) {
-        // Clear `NveDirectHostEnv`, pending `LocalAsyncTable` continuations, and event subscriber
-        // closures inside `ScopeId::ROOT` strictly BEFORE `self.vdom` drops so Signal-touching
-        // teardown never panics with `NoCurrentRuntime` and no `.dylib` closure survives `dlclose`.
+        // Clear `NveDirectHostEnv`, pending `LocalAsyncTable` continuations, event subscriber
+        // closures, and `SharedAtom` signal slots inside `ScopeId::ROOT` strictly BEFORE `self.vdom`
+        // drops so Signal-touching teardown never panics with `NoCurrentRuntime` and no `.dylib`
+        // closure survives `dlclose`.
         let direct_host = self.direct_host.clone();
         let direct_events = self.direct_events.clone();
+        let shared_atoms = self.shared_atoms.clone();
         self.vdom.in_scope(ScopeId::ROOT, || {
             direct_host.unbind_for_drop();
             direct_events.clear_all();
+            shared_atoms.clear_for_drop();
         });
     }
 }
@@ -97,6 +102,7 @@ impl DioxusSurface {
         let traits = ReactiveTraitStore::new_root(TraitStore::new());
         let signal_registry = Rc::new(RefCell::new(SignalRegistry::new(1)));
         let direct_events = DirectEventBus::new();
+        let shared_atoms = SharedAtomBridge::new(surface_id);
         let direct_host = vdom.in_scope(ScopeId::ROOT, || {
             provide_root_trait_store(traits.clone());
             provide_root_signal_registry(SignalRegistryHandle::from_shared(Rc::clone(
@@ -104,6 +110,7 @@ impl DioxusSurface {
             )));
             let direct_host = DirectHostHandle::new_in_scope(ScopeId::ROOT);
             provide_root_direct_host(direct_host.clone(), direct_events.clone());
+            provide_root_shared_atom_bridge(shared_atoms.clone());
             direct_host
         });
         Self {
@@ -121,6 +128,7 @@ impl DioxusSurface {
             traits,
             direct_host,
             direct_events,
+            shared_atoms,
         }
     }
 
@@ -281,13 +289,29 @@ impl DioxusSurface {
     /// Returns `true` when one or more scopes became dirty and a subsequent `commit_to` /
     /// `render_nve2` should run. Hosts should re-call `poll_work` after flushing so newly
     /// spawned futures are polled and `waker` stays armed on the scheduler channel.
+    /// Borrows this surface's cross-surface [`SharedAtomBridge`].
+    #[inline]
+    pub fn shared_atoms(&self) -> &SharedAtomBridge {
+        &self.shared_atoms
+    }
+
+    /// Flushes dirty [`crate::SharedAtom`] generations into this surface's local `Signal<u64>`s
+    /// on the owner thread. Returns `true` when any subscribed atom changed.
+    pub fn sync_shared_atoms(&mut self) -> bool {
+        let bridge = self.shared_atoms.clone();
+        self.vdom
+            .in_scope(ScopeId::ROOT, || bridge.sync_dirty_signals_in_root_scope())
+    }
+
     pub fn poll_work(&mut self, waker: &core::task::Waker) -> bool {
+        let atoms_dirty = self.sync_shared_atoms();
         let mut cx = core::task::Context::from_waker(waker);
         let fut = core::pin::pin!(self.vdom.wait_for_work());
-        matches!(
+        let vdom_ready = matches!(
             core::future::Future::poll(fut, &mut cx),
             core::task::Poll::Ready(())
-        )
+        );
+        atoms_dirty || vdom_ready
     }
 
     /// Awaits the next dirty scope or completed async task on the underlying `VirtualDom`.

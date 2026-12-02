@@ -53,7 +53,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             &self.host_services,
             &mut self.window_manager,
             sw.surface_id,
-            sw.handle_id,
             extent,
             scale,
         ) {
@@ -82,33 +81,31 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         match event {
             WindowEvent::CloseRequested => {
-                let Some((handle_id, surface_id)) =
-                    self.windows.get(&window_id).map(|w| (w.handle_id, w.surface_id))
-                else {
+                let Some(surface_id) = self.windows.get(&window_id).map(|w| w.surface_id) else {
                     return;
                 };
-                if let Some(modal_child) = self.window_manager.active_modal_blocker(handle_id) {
-                    if let Some(modal_wid) = self.window_id_for_handle(modal_child)
+                if let Some(modal_child) = self.window_manager.active_modal_blocker(surface_id) {
+                    if let Some(modal_wid) = self.window_id_for_surface(modal_child)
                         && let Some(modal_win) = self.windows.get(&modal_wid)
                     {
                         modal_win.window.focus_window();
                     }
                     return;
                 }
-                if self.window_manager.request_close(handle_id).is_err() {
+                if self.window_manager.request_close(surface_id).is_err() {
                     return;
                 }
                 let app_intercepted = self.flush_window_lifecycle_events();
-                if app_intercepted || self.host_services.has_pending_close_response(handle_id) {
+                if app_intercepted || self.host_services.has_pending_close_response(surface_id) {
                     return;
                 }
                 let allow = match self.close_veto_handler.as_mut() {
-                    Some(cb) => cb(handle_id, surface_id),
+                    Some(cb) => cb(surface_id),
                     None => true,
                 };
-                if let Ok(closed) = self.window_manager.respond_close_request(handle_id, allow) {
+                if let Ok(closed) = self.window_manager.respond_close_request(surface_id, allow) {
                     if allow {
-                        self.finalize_closed_handles(event_loop, &closed);
+                        self.finalize_closed_surfaces(event_loop, &closed);
                     }
                     let _ = self.flush_window_lifecycle_events();
                 }
@@ -118,15 +115,15 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     let _ = self.dispatch_per_window_theme();
                     self.host_services.request_frame_wake();
                 }
-                let Some(handle_id) = self.windows.get(&window_id).map(|w| w.handle_id) else {
+                let Some(surface_id) = self.windows.get(&window_id).map(|w| w.surface_id) else {
                     return;
                 };
-                match self.window_manager.focus_window(handle_id) {
+                match self.window_manager.focus_window(surface_id) {
                     Ok(()) => {
                         let _ = self.flush_window_lifecycle_events();
                     }
                     Err(WindowError::BlockedByModalChild { modal_child, .. }) => {
-                        if let Some(modal_wid) = self.window_id_for_handle(modal_child)
+                        if let Some(modal_wid) = self.window_id_for_surface(modal_child)
                             && let Some(modal_win) = self.windows.get(&modal_wid)
                         {
                             modal_win.window.focus_window();
@@ -162,14 +159,14 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         pacer.sync_display(&sw.window);
                     }
                     let scale = sw.window.scale_factor().max(0.001) as f32;
-                    let handle_id = sw.handle_id;
+                    let surface_id = sw.surface_id;
                     let cur = self
                         .window_manager
-                        .get(handle_id)
+                        .get(surface_id)
                         .map(|w| w.descriptor.bounds)
                         .unwrap_or_default();
                     let _ = self.window_manager.set_bounds_with_scale(
-                        handle_id,
+                        surface_id,
                         WindowRect::new(pos.x as f32 / scale, pos.y as f32 / scale, cur.width, cur.height),
                         scale,
                     );
@@ -253,7 +250,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
                         return;
                     };
-                    if self.window_manager.active_modal_blocker(sw.handle_id).is_some() {
+                    if self.window_manager.active_modal_blocker(sw.surface_id).is_some() {
                         return;
                     }
                     let (x, y) = sw.session.cursor_logical();
@@ -330,7 +327,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
                         return;
                     };
-                    if self.window_manager.active_modal_blocker(sw.handle_id).is_some() {
+                    if self.window_manager.active_modal_blocker(sw.surface_id).is_some() {
                         return;
                     }
                     match sw.session.handle_keyboard_input_ex(

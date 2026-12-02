@@ -83,8 +83,8 @@ pub use host::{
 };
 pub use table::NVE_PRIMARY_SLOT_NONE;
 pub use runtime::{
-    NveLayoutRect, NveNodeRow, NveOverlayItem, NveParagraphSpan, NveRuntimeApi, NveRuntimeConfig,
-    NveRuntimeGetInterfaceFn, NveRuntimeHandle, NveRuntimeHitTestParagraphFn,
+    NveLayoutRect, NveModuleHandle, NveNodeRow, NveOverlayItem, NveParagraphSpan, NveRuntimeApi,
+    NveRuntimeConfig, NveRuntimeGetInterfaceFn, NveRuntimeHandle, NveRuntimeHitTestParagraphFn,
     NveRuntimeIntrinsicSizeInvalidatedFn, NveRuntimeMeasureParagraphFn, NveRuntimeMetrics,
     NveRuntimeStatus, NveRuntimeWakeFn, NveSceneFact, NveSceneView, NveScrollOffset, NveSurfaceMeasure,
     SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec, NVE_SCENE_FACT_MAX,
@@ -100,7 +100,8 @@ pub use runtime::{
     NVE_OVERLAY_LAYER_TOOLTIP, NveOverlayFlags, NveOverlayLayer,
     NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NVE_PARAGRAPH_FLAG_MULTI_STYLE,
     NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NVE_PARAGRAPH_NONE, NVE_PARAGRAPH_SPAN_SIZE,
-    NVE_RUNTIME_ABI_VERSION, NVE_RUNTIME_SCHEMA_HASH, NVE_TABLE_COMMAND_SIZE,
+    NVE_RUNTIME_ABI_VERSION, NVE_RUNTIME_FLAG_HEADLESS, NVE_RUNTIME_SCHEMA_HASH,
+    NVE_TABLE_COMMAND_SIZE,
     NVE_TEXT_RUN_FLAG_HIDDEN, NVE_TEXT_RUN_FLAG_INTERACTIVE, NVE_TEXT_RUN_FLAG_LINK,
     NVE_TEXT_RUN_FLAG_NOWRAP, NVE_TEXT_RUN_SIZE, NVE_TOP_LAYER_STATE_HIDDEN,
     NVE_TOP_LAYER_STATE_HOISTED, NVE_TOP_LAYER_STATE_NONE, NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS,

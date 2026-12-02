@@ -14,7 +14,7 @@ impl RuntimeInner {
     /// NVE-layout host; a batch without un-normed pointer events is not copied), then routes its
     /// close request, if any. Returns `true` when either dispatch dirtied app state.
     pub(crate) fn dispatch_app_events(&mut self, events: ValidatedEvents<'_>) -> bool {
-        if self.app.is_none() || !needs_pointer_norms(events) {
+        if self.app.is_none() || self.state.scene.is_none() || !needs_pointer_norms(events) {
             return self.dispatch_normed_events(events);
         }
         let mut scratch = std::mem::take(&mut self.state.pointer_norm_scratch);
@@ -22,7 +22,9 @@ impl RuntimeInner {
         scratch.extend_from_validated(events);
         {
             let (store, _, state) = self.split_store_and_state();
-            annotate_pointer_norms(store, &mut scratch, &state.scene.pointer_geometry(store));
+            if let Some(scene) = state.scene.as_ref() {
+                annotate_pointer_norms(store, &mut scratch, &scene.pointer_geometry(store));
+            }
         }
         let changed = self.dispatch_normed_events(scratch.as_validated());
         self.state.pointer_norm_scratch = scratch;
@@ -34,10 +36,13 @@ impl RuntimeInner {
             return false;
         };
         let state = &mut self.state;
-        state
-            .scene
-            .dispatch_routing_close_request(events, &mut state.close_request_batch, |ev| {
-                DispatchResult::new(app.dispatch_events(ev), app.take_close_request())
-            })
+        let Some(scene) = state.scene.as_ref() else {
+            let dirty = app.dispatch_events(events);
+            let _ = app.take_close_request();
+            return dirty;
+        };
+        scene.dispatch_routing_close_request(events, &mut state.close_request_batch, |ev| {
+            DispatchResult::new(app.dispatch_events(ev), app.take_close_request())
+        })
     }
 }

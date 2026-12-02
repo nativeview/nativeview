@@ -49,6 +49,7 @@ const MAX_PAIR_FRAMES_PER_TICK: usize = 64;
 /// Disjoint non-store surface state so `app` / `replica_store` and `state` can be borrowed
 /// simultaneously with zero `unsafe` pointer gymnastics or `Box` moves.
 pub(crate) struct SurfaceState {
+    pub(crate) headless: bool,
     pub(crate) frame_id: FrameId,
     /// Reused copy of a dispatched batch that needs `TARGET_LOCAL_NORM` annotation.
     pub(crate) pointer_norm_scratch: nve_abi::EventBatchBuf,
@@ -63,7 +64,8 @@ pub(crate) struct SurfaceState {
     pub(crate) hook_changes: ChangeSet,
     pub(crate) merged_changes: ChangeSet,
     pub(crate) empty_changes: ChangeSet,
-    pub(crate) scene: LaidOutScene<DynLayoutEngine>,
+    /// `None` when `headless == true` (zero layout engine / scene allocation).
+    pub(crate) scene: Option<LaidOutScene<DynLayoutEngine>>,
     pub(crate) tick_hooks: FrameTickRegistry,
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
@@ -123,6 +125,7 @@ pub(crate) struct RuntimeInner {
     pub(crate) app: Option<Box<dyn RuntimeApp>>,
     pub(crate) host_binding: Option<OwnerBindingHandle>,
     pub(crate) direct_binding: Option<DirectSurfaceBinding>,
+    pub(crate) module_attachment: Option<crate::module::ModuleAttachmentGuard>,
     pub(crate) pair: Option<PairSession>,
     pub(crate) replica_store: NodeStore,
     pub(crate) state: SurfaceState,
@@ -287,6 +290,12 @@ impl RuntimeInner {
 
     fn commit_and_publish(&mut self, has_changes: bool) {
         let (store, resources, state) = self.split_store_and_state();
+        if state.scene.is_none() {
+            state.frame_id = state.frame_id.next();
+            state.metrics.frame_id = state.frame_id.raw();
+            state.needs_publish = false;
+            return;
+        }
         state.invalidate_published_view();
         state.frame_id = state.frame_id.next();
         state.adopt_store(store);
@@ -298,7 +307,12 @@ impl RuntimeInner {
             std::mem::take(&mut state.empty_changes)
         };
         let t_lay = Timer::start();
-        let laid_out = state.scene.commit_frame(store, &changes).layout_ran;
+        let laid_out = state
+            .scene
+            .as_mut()
+            .expect("checked scene.is_some()")
+            .commit_frame(store, &changes)
+            .layout_ran;
         state.metrics.layout_us = t_lay.elapsed_us();
         state.publish_scene(store, resources, &changes, laid_out);
         if has_changes {
@@ -429,7 +443,16 @@ impl RuntimeInner {
             || (has_changes && changes_affect_layout(&self.state.merged_changes));
         self.state.intrinsic_size_dirty = false;
 
-        let changed = if has_changes || self.state.needs_publish {
+        let changed = if self.state.headless {
+            self.state.needs_publish = false;
+            if has_changes {
+                self.state.frame_id = self.state.frame_id.next();
+                self.state.metrics.frame_id = self.state.frame_id.raw();
+                true
+            } else {
+                false
+            }
+        } else if has_changes || self.state.needs_publish {
             self.commit_and_publish(has_changes);
             true
         } else {

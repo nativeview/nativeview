@@ -5,6 +5,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod app;
+pub mod app_module;
 pub mod drag;
 pub mod editing;
 pub mod ext;
@@ -25,6 +26,7 @@ use nve_abi::{DecodeError, FrameId, NodeId, SurfaceId};
 use nve_store::{ChangeSet, NodeStore};
 
 pub use app::{clear_last_ffi_panic, last_ffi_panic, take_last_ffi_panic, NveApp};
+pub use app_module::NveAppModule;
 pub use runtime_app::{AppFrame, CapabilityUnsupported, FrameTickHook, RuntimeApp};
 pub use store_backend::{StoreBackend, StoreWireReplica};
 pub use wake::{AppWake, WakeBridge, WakeCallback, WakeDeferGuard, WakeToken};

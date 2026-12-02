@@ -194,7 +194,7 @@ fn close_veto_and_cascading_child_cleanup_and_exit_policy() {
 
     let allow_primary = Arc::new(AtomicBool::new(false));
     let allow_flag = Arc::clone(&allow_primary);
-    host.set_close_veto_handler(move |_handle, sid| {
+    host.set_close_veto_handler(move |sid| {
         if sid == SurfaceId::ROOT { allow_flag.load(Ordering::SeqCst) } else { true }
     });
 
@@ -221,9 +221,16 @@ fn close_veto_and_cascading_child_cleanup_and_exit_policy() {
         .open_window(
             30,
             SurfaceId::new(3, 0),
-            SurfacePresentation::Popover {
-                anchor_surface: SurfaceId::new(2, 0),
-                anchor_rect: WindowRect::new(10.0, 10.0, 80.0, 28.0),
+            SurfacePresentation::AnchoredFlyout {
+                anchor: nve_interop::FlyoutAnchor::SurfaceRect {
+                    surface_id: SurfaceId::new(2, 0),
+                    rect: WindowRect::new(10.0, 10.0, 80.0, 28.0),
+                },
+                sizing: nve_interop::FlyoutSizing::Fixed,
+                preferred_edge: nve_interop::FlyoutEdge::Auto,
+                chrome: nve_interop::FlyoutChrome::FloatingPanel,
+                dismiss: nve_interop::DismissPolicy::Transient,
+                material: nve_interop::SurfaceMaterial::PopoverVibrancy,
                 descriptor: WindowDescriptor::new("Popover", 180.0, 140.0),
             },
             make_session(SurfaceId::new(3, 0), 180.0, 140.0),

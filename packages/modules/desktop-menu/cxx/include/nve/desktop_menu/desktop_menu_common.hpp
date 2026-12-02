@@ -19,14 +19,15 @@
 #include "DesktopMenuHybridSpec.generated.hpp"
 #include "desktop_menu_helpers_c.h"
 
+#include <nve/generated/nve_app_scene_policy.generated.h>
 #include <nve/host/ascii.hpp>
 
 namespace nve::desktop_menu {
 
 inline constexpr size_t kMaxMenuItems = 2048u;
 inline constexpr uint8_t kMaxMenuDepth = 16u;
-inline constexpr uint32_t kMaxTrayIconDim = 256u;
-inline constexpr size_t kMaxTrayIconFrames = 4u;
+inline constexpr uint32_t kMaxTrayIconDim = NVE_MAX_TRAY_ICON_DIM_PX;
+inline constexpr size_t kMaxTrayIconFrames = NVE_MAX_TRAY_ICON_FRAMES;
 inline constexpr uint16_t kMinTrayIconScaleX100 = 50u;
 inline constexpr uint16_t kMaxTrayIconScaleX100 = 1000u;
 

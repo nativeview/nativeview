@@ -9,7 +9,6 @@ use nve_abi::SurfaceId;
 use nve_backend_web::WebBackend;
 use nve_engine::Viewport;
 #[cfg(feature = "multi-window")]
-use nve_interop::WindowHandleId;
 use wasm_bindgen::prelude::*;
 pub use crate::wasm_controller::WebAppController;
 #[cfg(feature = "dev")]
@@ -47,7 +46,7 @@ pub(crate) struct ActiveShell {
     generation: u64,
     suspended: Rc<Cell<bool>>,
     #[cfg(feature = "multi-window")]
-    pub(crate) window_handle: Option<WindowHandleId>,
+    pub(crate) window_handle: Option<SurfaceId>,
     session: Rc<RefCell<WebAppSession>>,
     snapshot_trigger: Option<SnapshotTrigger>,
     #[cfg(feature = "dev")]

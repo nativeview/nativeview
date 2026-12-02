@@ -39,7 +39,7 @@ nve_abi_macros::abi_consts! {
     const RUNTIME_CONSTS;
 
     /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
-    pub const NVE_RUNTIME_ABI_VERSION: u32 = 12;
+    pub const NVE_RUNTIME_ABI_VERSION: u32 = 13;
     /// Exact byte size of one `NveLayoutRect` record (16 bytes).
     pub const NVE_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NveNodeRow` record (32 bytes, matching `nve_store::NodeRow`).
@@ -127,6 +127,10 @@ nve_abi_macros::abi_consts! {
     pub const NVE_MEASURE_FLAG_DRY_RUN: u32 = 1 << 0;
     /// Flag bit in `measure_surface`: intrinsic/unconstrained sizing pass.
     pub const NVE_MEASURE_FLAG_IDEAL: u32 = 1 << 1;
+    /// Flag bit in `NveRuntimeConfig::flags`: headless controller surface (`SurfacePresentation::Headless`).
+    /// Allocates zero layout engine / scene / GPU resources while keeping app logic, events, wakes,
+    /// and atomic module reloads live at 0 visible windows.
+    pub const NVE_RUNTIME_FLAG_HEADLESS: u32 = 1 << 0;
 }
 
 nve_abi_macros::abi_aliases! {
@@ -134,6 +138,8 @@ nve_abi_macros::abi_aliases! {
 
     /// Opaque handle to a live `nve-runtime` surface instance.
     pub type NveRuntimeHandle = *mut c_void;
+    /// Opaque handle to a shared loaded app module (`NveAppModule`) attached across N surfaces.
+    pub type NveModuleHandle = *mut c_void;
 }
 
 concat_abi_slices!(RUNTIME_ALIASES: [AbiAliasDescriptor] = [

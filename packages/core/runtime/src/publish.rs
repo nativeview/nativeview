@@ -21,7 +21,9 @@ impl SurfaceState {
         self.invalidate_published_view();
         self.delta.reset();
         self.published_facts.reset_derived();
-        self.scene.reset();
+        if let Some(scene) = self.scene.as_mut() {
+            scene.reset();
+        }
     }
 
     /// Called before every layout commit: the scene's caches and the published delta belong to
@@ -74,6 +76,11 @@ impl SurfaceState {
             return false;
         }
         let v = &self.published_view;
+        let Some(scene) = self.scene.as_ref() else {
+            return v.node_capacity == 0
+                && v.table_count == 0
+                && self.published_facts.matches_empty(v.facts, v.fact_count);
+        };
         if v.command_count as usize != self.published_commands.len()
             || v.commands != slab_ptr(&self.published_commands)
             || v.command_bytes_len.as_usize() != self.published_command_bytes.len()
@@ -83,7 +90,7 @@ impl SurfaceState {
             || !self.published_facts.matches(
                 v.facts,
                 v.fact_count,
-                crate::scene_facts::FactFrame { scene: &self.scene, store, box_kinds: &self.delta.box_kinds },
+                crate::scene_facts::FactFrame { scene, store, box_kinds: &self.delta.box_kinds },
                 v.node_capacity as usize,
             )
         {
@@ -103,7 +110,7 @@ impl SurfaceState {
         if !(rows_ok && text_ok && children_ok) {
             return false;
         }
-        let (node_to_para, para_spans, para_runs, para_text) = match self.scene.paragraphs() {
+        let (node_to_para, para_spans, para_runs, para_text) = match scene.paragraphs() {
             Some(p) if p.node_to_paragraph_slice().len() >= rows.len() => (
                 p.node_to_paragraph_slice(),
                 p.spans(),
@@ -161,8 +168,12 @@ impl SurfaceState {
         changes: &ChangeSet,
         laid_out: bool,
     ) {
+        let Some(scene) = self.scene.as_mut() else {
+            self.needs_publish = false;
+            return;
+        };
         let t_pub = Timer::start();
-        self.delta.record(store, changes, &self.scene, laid_out);
+        self.delta.record(store, changes, scene, laid_out);
 
         store.publish_table_views(
             changes,
@@ -171,7 +182,7 @@ impl SurfaceState {
         );
 
         self.published_scroll.clear();
-        let scroll = self.scene.scroll_offsets();
+        let scroll = scene.scroll_offsets();
         for (node_id, (sx, sy)) in scroll.iter() {
             let (x, y) = ScrollOffsets::visual_shift_with(store, node_id, sx, sy);
             self.published_scroll.push(NveScrollOffset {
@@ -228,18 +239,18 @@ impl SurfaceState {
 
         self.published_overlays.clear();
         self.published_overlays
-            .extend(self.scene.open_overlays().iter().map(|ro| ro.overlay_item()));
+            .extend(scene.open_overlays().iter().map(|ro| ro.overlay_item()));
 
         let rows_slice = store.node_rows();
-        let frame = crate::scene_facts::FactFrame { scene: &self.scene, store, box_kinds: &self.delta.box_kinds };
+        let frame = crate::scene_facts::FactFrame { scene, store, box_kinds: &self.delta.box_kinds };
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), !changes.is_empty() || laid_out, rows_slice.len());
         let text_slab = store.text_slab();
         let children_slab = store.children_slab();
-        if let Some(p) = self.scene.paragraphs_mut() {
+        if let Some(p) = scene.paragraphs_mut() {
             p.ensure_capacity(rows_slice.len());
         }
-        let (node_to_para, para_spans, para_runs, para_text) = match self.scene.paragraphs() {
+        let (node_to_para, para_spans, para_runs, para_text) = match scene.paragraphs() {
             Some(p) if p.node_to_paragraph_slice().len() >= rows_slice.len() => (
                 p.node_to_paragraph_slice(),
                 p.spans(),

@@ -9,8 +9,8 @@ use std::fmt;
 
 use nve_abi::SurfaceId;
 use nve_interop::{
-    SurfacePresentation, WindowCommand, WindowDescriptor, WindowError, WindowHandleId,
-    WindowLifecycleEvent, WindowManager,
+    SurfacePresentation, WindowCommand, WindowDescriptor, WindowError, WindowLifecycleEvent,
+    WindowManager,
 };
 
 use crate::session::WebAppSession;
@@ -143,41 +143,31 @@ impl WebMultiWindowHost {
         surface_id: SurfaceId,
         session: WebAppSession,
         presentation: SurfacePresentation,
-    ) -> Result<WindowHandleId, PopupWindowError> {
+    ) -> Result<SurfaceId, PopupWindowError> {
         if surface_id.is_null() {
             return Err(PopupWindowError::InvalidSurfaceId);
         }
         if self.sessions.contains_key(&surface_id) {
             return Err(PopupWindowError::DuplicateSurface(surface_id));
         }
-        let handle = self.window_manager.open_window(surface_id, presentation)?;
+        let opened = self.window_manager.open_window(surface_id, presentation)?;
         self.sessions.insert(surface_id, session);
-        Ok(handle)
+        Ok(opened)
     }
 
     pub fn unmount_surface(&mut self, surface_id: SurfaceId) -> Vec<SurfaceId> {
-        let Some(handle) = self.window_manager.handle_for_surface(surface_id) else {
+        if !self.window_manager.contains(surface_id) {
             return if self.sessions.remove(&surface_id).is_some() {
                 vec![surface_id]
             } else {
                 Vec::new()
             };
-        };
-        let surface_by_handle: BTreeMap<WindowHandleId, SurfaceId> = self
-            .window_manager
-            .windows()
-            .iter()
-            .map(|(&h, w)| (h, w.surface_id))
-            .collect();
-        let closed_handles = self.window_manager.close_window(handle).unwrap_or_default();
-        let mut removed = Vec::with_capacity(closed_handles.len());
-        for h in closed_handles {
-            if let Some(&sid) = surface_by_handle.get(&h) {
-                self.sessions.remove(&sid);
-                removed.push(sid);
-            }
         }
-        removed
+        let closed = self.window_manager.close_window(surface_id).unwrap_or_default();
+        for &sid in &closed {
+            self.sessions.remove(&sid);
+        }
+        closed
     }
 
     pub fn session(&self, surface_id: SurfaceId) -> Option<&WebAppSession> {
@@ -208,7 +198,7 @@ impl WebMultiWindowHost {
     pub fn apply_window_command(
         &mut self,
         command: WindowCommand,
-    ) -> Result<Option<WindowHandleId>, PopupWindowError> {
+    ) -> Result<Option<SurfaceId>, PopupWindowError> {
         Ok(self.window_manager.apply_command(command)?)
     }
 
@@ -315,9 +305,16 @@ mod tests {
             .mount_surface(
                 s3,
                 popover,
-                SurfacePresentation::Popover {
-                    anchor_surface: s1,
-                    anchor_rect: WindowRect::new(10.0, 10.0, 80.0, 24.0),
+                SurfacePresentation::AnchoredFlyout {
+                    anchor: nve_interop::FlyoutAnchor::SurfaceRect {
+                        surface_id: s1,
+                        rect: WindowRect::new(10.0, 10.0, 80.0, 24.0),
+                    },
+                    sizing: nve_interop::FlyoutSizing::Fixed,
+                    preferred_edge: nve_interop::FlyoutEdge::Auto,
+                    chrome: nve_interop::FlyoutChrome::FloatingPanel,
+                    dismiss: nve_interop::DismissPolicy::Transient,
+                    material: nve_interop::SurfaceMaterial::PopoverVibrancy,
                     descriptor: WindowDescriptor::new("Quick Menu", 200.0, 140.0),
                 },
             )
@@ -346,10 +343,10 @@ mod tests {
         assert_eq!(
             host.apply_window_commands(&[
                 WindowCommand::SetTitle {
-                    handle: h2,
+                    surface_id: h2,
                     title: "Counter Synced".into(),
                 },
-                WindowCommand::FocusWindow { handle: h1 },
+                WindowCommand::FocusWindow { surface_id: h1 },
             ])
             .unwrap(),
             2

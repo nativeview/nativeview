@@ -1,39 +1,50 @@
 use nve_abi::SurfaceId;
 use nve_interop::{
-    FrameworkKind, InteropRuntime, SurfaceDescriptor, SurfaceEnvironment, SurfacePresentation,
-    WindowCommand, WindowDescriptor, WindowError, WindowFlags, WindowLifecycleEvent,
-    WindowLifecycleState, WindowManager, WindowRect, WindowState,
+    AppPresence, DismissPolicy, FlyoutAnchor, FlyoutChrome, FlyoutEdge, FlyoutSizing,
+    FrameworkKind, InteropRuntime, SceneState, SurfaceDescriptor, SurfaceEnvironment,
+    SurfaceMaterial, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
+    WindowFlags, WindowLifecycleEvent, WindowLifecycleState, WindowManager, WindowRect,
+    WindowState,
 };
 
+fn anchored_surface_flyout(
+    surface_id: SurfaceId,
+    rect: WindowRect,
+    descriptor: WindowDescriptor,
+) -> SurfacePresentation {
+    SurfacePresentation::AnchoredFlyout {
+        anchor: FlyoutAnchor::SurfaceRect { surface_id, rect },
+        sizing: FlyoutSizing::Fixed,
+        preferred_edge: FlyoutEdge::Auto,
+        chrome: FlyoutChrome::FloatingPanel,
+        dismiss: DismissPolicy::Transient,
+        material: SurfaceMaterial::PopoverVibrancy,
+        descriptor,
+    }
+}
+
 #[test]
-fn surface_descriptor_defaults_to_embedded_and_supports_window_presentations() {
+fn window_manager_is_single_source_of_presentation_and_cascades_on_surface_destroy() {
     let mut rt = InteropRuntime::new();
-    let embedded = rt
+    let _embedded = rt
         .register_root(FrameworkKind::Nve, "EmbeddedCard", SurfaceEnvironment::default())
         .unwrap();
-    assert_eq!(rt.surfaces().get(embedded).unwrap().presentation, SurfacePresentation::Embedded);
-    assert!(rt.surfaces().get(embedded).unwrap().presentation.is_embedded());
+    assert!(rt.windows.is_empty());
 
     let primary_desc = WindowDescriptor::new("Main Studio", 1280.0, 800.0)
         .with_bounds(WindowRect::new(100.0, 80.0, 1280.0, 800.0))
         .with_min_size(640.0, 480.0);
     let primary_surface = rt
-        .register_surface(
-            SurfaceDescriptor::new(FrameworkKind::Nve, "PrimaryWindow")
-                .with_presentation(SurfacePresentation::PrimaryWindow(primary_desc.clone())),
-        )
+        .register_surface(SurfaceDescriptor::new(FrameworkKind::Nve, "PrimaryWindow"))
         .unwrap();
-    assert_eq!(
-        rt.surfaces().get(primary_surface).unwrap().presentation,
-        SurfacePresentation::PrimaryWindow(primary_desc.clone())
-    );
 
-    let handle = rt
+    let sid = rt
         .windows
         .open_window(primary_surface, SurfacePresentation::PrimaryWindow(primary_desc))
         .unwrap();
+    assert_eq!(sid, primary_surface);
     assert_eq!(rt.windows.open_window_count(), 1);
-    assert_eq!(rt.windows.handle_for_surface(primary_surface), Some(handle));
+    assert!(rt.windows.contains(primary_surface));
 
     // Cascading surface destruction closes the associated OS window cleanly.
     rt.destroy_surface_cascade(primary_surface).unwrap();
@@ -105,16 +116,23 @@ fn multi_window_open_focus_resize_move_title_state_and_flags() {
     assert_eq!(
         events,
         vec![
-            WindowLifecycleEvent::Focused { handle: secondary, focused: false },
-            WindowLifecycleEvent::Focused { handle: primary, focused: true },
-            WindowLifecycleEvent::Moved { handle: primary, x: 50.0, y: 60.0 },
+            WindowLifecycleEvent::Focused { surface_id: secondary, focused: false },
+            WindowLifecycleEvent::Focused { surface_id: primary, focused: true },
+            WindowLifecycleEvent::Moved { surface_id: primary, x: 50.0, y: 60.0 },
             WindowLifecycleEvent::Resized {
-                handle: primary,
+                surface_id: primary,
                 width: 320.0,
                 height: 240.0,
                 scale_factor: 2.0,
             },
-            WindowLifecycleEvent::StateChanged { handle: primary, state: WindowState::Maximized },
+            WindowLifecycleEvent::StateChanged {
+                surface_id: primary,
+                state: WindowState::Maximized,
+            },
+            WindowLifecycleEvent::SceneStateChanged {
+                surface_id: primary,
+                state: SceneState::Maximized,
+            },
         ]
     );
 }
@@ -204,19 +222,20 @@ fn cascading_close_of_owned_sheets_popovers_and_utility_panels_preserves_indepen
     let popover_on_sheet = wm
         .open_window(
             SurfaceId::new(12, 0),
-            SurfacePresentation::Popover {
-                anchor_surface: SurfaceId::new(11, 0),
-                anchor_rect: WindowRect::new(20.0, 40.0, 120.0, 32.0),
-                descriptor: WindowDescriptor::new("Format Picker", 220.0, 180.0),
-            },
+            anchored_surface_flyout(
+                SurfaceId::new(11, 0),
+                WindowRect::new(20.0, 40.0, 120.0, 32.0),
+                WindowDescriptor::new("Format Picker", 220.0, 180.0),
+            ),
         )
         .unwrap();
     let panel = wm
         .open_window(
             SurfaceId::new(13, 0),
-            SurfacePresentation::UtilityPanel {
+            SurfacePresentation::FloatingPanel {
                 parent: Some(SurfaceId::new(10, 0)),
                 always_on_top: true,
+                follow_active_space: true,
                 descriptor: WindowDescriptor::new("Color Palette", 240.0, 320.0),
             },
         )
@@ -241,11 +260,11 @@ fn cascading_close_of_owned_sheets_popovers_and_utility_panels_preserves_indepen
     assert_eq!(wm.get(independent).unwrap().parent_window, None);
     assert_eq!(wm.focused_window(), Some(independent));
 
-    let closed_events: Vec<u32> = wm
+    let closed_events: Vec<SurfaceId> = wm
         .drain_events()
         .into_iter()
         .filter_map(|e| match e {
-            WindowLifecycleEvent::Closed { handle, .. } => Some(handle),
+            WindowLifecycleEvent::Closed { surface_id } => Some(surface_id),
             _ => None,
         })
         .collect();
@@ -264,11 +283,11 @@ fn close_request_veto_allow_and_deny_flows() {
     let popover = wm
         .open_window(
             SurfaceId::new(2, 0),
-            SurfacePresentation::Popover {
-                anchor_surface: SurfaceId::ROOT,
-                anchor_rect: WindowRect::new(10.0, 10.0, 80.0, 24.0),
-                descriptor: WindowDescriptor::new("Menu", 180.0, 120.0),
-            },
+            anchored_surface_flyout(
+                SurfaceId::ROOT,
+                WindowRect::new(10.0, 10.0, 80.0, 24.0),
+                WindowDescriptor::new("Menu", 180.0, 120.0),
+            ),
         )
         .unwrap();
 
@@ -283,7 +302,6 @@ fn close_request_veto_allow_and_deny_flows() {
     assert_eq!(
         wm.drain_events(),
         vec![WindowLifecycleEvent::CloseRequested {
-            handle: win,
             surface_id: SurfaceId::ROOT,
         }]
     );
@@ -324,19 +342,20 @@ fn direct_typed_window_commands_and_lifecycle_event_flows() {
         },
         WindowCommand::OpenWindow {
             surface_id: SurfaceId::new(3, 0),
-            presentation: SurfacePresentation::UtilityPanel {
+            presentation: SurfacePresentation::FloatingPanel {
                 parent: Some(SurfaceId::ROOT),
                 always_on_top: true,
+                follow_active_space: false,
                 descriptor: WindowDescriptor::new("Tools", 220.0, 480.0),
             },
         },
         WindowCommand::OpenWindow {
             surface_id: SurfaceId::new(4, 0),
-            presentation: SurfacePresentation::Popover {
-                anchor_surface: SurfaceId::ROOT,
-                anchor_rect: WindowRect::new(120.0, 64.0, 88.0, 32.0),
-                descriptor: WindowDescriptor::new("Quick Actions", 260.0, 180.0),
-            },
+            presentation: anchored_surface_flyout(
+                SurfaceId::ROOT,
+                WindowRect::new(120.0, 64.0, 88.0, 32.0),
+                WindowDescriptor::new("Quick Actions", 260.0, 180.0),
+            ),
         },
         WindowCommand::OpenWindow {
             surface_id: SurfaceId::new(5, 0),
@@ -347,38 +366,47 @@ fn direct_typed_window_commands_and_lifecycle_event_flows() {
         },
     ];
 
+    let s1 = SurfaceId::ROOT;
+    let s2 = SurfaceId::new(2, 0);
+    let s3 = SurfaceId::new(3, 0);
+    let s4 = SurfaceId::new(4, 0);
+    let s5 = SurfaceId::new(5, 0);
+
     let mut wm = WindowManager::new();
-    let handles = wm.apply_commands(&open_cmds).unwrap();
-    assert_eq!(handles, vec![Some(1), Some(2), Some(3), Some(4), Some(5)]);
+    let opened = wm.apply_commands(&open_cmds).unwrap();
+    assert_eq!(opened, vec![Some(s1), Some(s2), Some(s3), Some(s4), Some(s5)]);
 
     let mutate_cmds = [
-        WindowCommand::SetTitle { handle: 1, title: "Renamed".into() },
-        WindowCommand::SetBounds { handle: 1, bounds: WindowRect::new(10.0, 20.0, 900.0, 600.0) },
+        WindowCommand::SetTitle { surface_id: s1, title: "Renamed".into() },
+        WindowCommand::SetBounds {
+            surface_id: s1,
+            bounds: WindowRect::new(10.0, 20.0, 900.0, 600.0),
+        },
         WindowCommand::SetSizeConstraints {
-            handle: 1,
+            surface_id: s1,
             min_size: Some((300.0, 200.0)),
             max_size: None,
         },
-        WindowCommand::SetWindowState { handle: 1, state: WindowState::Fullscreen },
-        WindowCommand::FocusWindow { handle: 2 },
-        WindowCommand::SetDecorations { handle: 1, decorated: false },
-        WindowCommand::SetAlwaysOnTop { handle: 3, always_on_top: false },
+        WindowCommand::SetWindowState { surface_id: s1, state: WindowState::Fullscreen },
+        WindowCommand::FocusWindow { surface_id: s2 },
+        WindowCommand::SetDecorations { surface_id: s1, decorated: false },
+        WindowCommand::SetAlwaysOnTop { surface_id: s3, always_on_top: false },
     ];
     let mutate_res = wm.apply_commands(&mutate_cmds).unwrap();
     assert!(mutate_res.iter().all(Option::is_none));
-    assert_eq!(wm.get(1).unwrap().descriptor.title, "Renamed");
-    assert_eq!(wm.get(1).unwrap().descriptor.state, WindowState::Fullscreen);
-    assert!(!wm.get(1).unwrap().descriptor.flags.contains(WindowFlags::DECORATED));
-    assert!(!wm.get(3).unwrap().descriptor.flags.contains(WindowFlags::ALWAYS_ON_TOP));
-    assert_eq!(wm.focused_window(), Some(2));
+    assert_eq!(wm.get(s1).unwrap().descriptor.title, "Renamed");
+    assert_eq!(wm.get(s1).unwrap().descriptor.state, WindowState::Fullscreen);
+    assert!(!wm.get(s1).unwrap().descriptor.flags.contains(WindowFlags::DECORATED));
+    assert!(!wm.get(s3).unwrap().descriptor.flags.contains(WindowFlags::ALWAYS_ON_TOP));
+    assert_eq!(wm.focused_window(), Some(s2));
 
-    wm.request_close(5).unwrap();
+    wm.request_close(s5).unwrap();
     wm.apply_commands(&[
-        WindowCommand::RespondCloseRequest { handle: 5, allow: false },
-        WindowCommand::CloseWindow { handle: 5 },
+        WindowCommand::RespondCloseRequest { surface_id: s5, allow: false },
+        WindowCommand::CloseWindow { surface_id: s5 },
     ])
     .unwrap();
-    assert!(wm.get(5).is_none());
+    assert!(wm.get(s5).is_none());
 
     let events = wm.drain_events();
     assert!(events.iter().any(|e| matches!(e, WindowLifecycleEvent::Opened { .. })));
@@ -434,6 +462,68 @@ fn window_manager_validation_rejects_invalid_descriptors_bounds_and_constraints(
         Err(WindowError::InvalidDescriptor(_))
     ));
 
-    // Unknown window handle fails cleanly.
-    assert_eq!(wm.close_window(999), Err(WindowError::WindowNotFound(999)));
+    // Unknown surface fails cleanly.
+    let missing = SurfaceId::new(999, 0);
+    assert_eq!(wm.close_window(missing), Err(WindowError::WindowNotFound(missing)));
+}
+
+#[test]
+fn headless_controller_adaptive_presence_and_hibernation_lifecycle() {
+    let mut wm = WindowManager::new();
+    wm.set_presence(AppPresence::Adaptive);
+    let controller = wm
+        .open_window(SurfaceId::ROOT, SurfacePresentation::Headless)
+        .unwrap();
+    assert_eq!(controller, SurfaceId::ROOT);
+    assert_eq!(wm.open_window_count(), 1);
+    assert_eq!(wm.visible_window_count(), 0);
+    assert_eq!(wm.primary_window(), None);
+    assert_eq!(wm.focused_window(), None);
+    assert_eq!(wm.effective_presence(), AppPresence::Accessory);
+    assert!(!wm.should_exit_on_last_window_closed());
+
+    // Opening a status-item flyout does NOT promote Adaptive presence to Standard.
+    let flyout = wm
+        .open_window(
+            SurfaceId::new(2, 0),
+            SurfacePresentation::AnchoredFlyout {
+                anchor: FlyoutAnchor::StatusItem {
+                    item_id: 1,
+                    fallback_rect: Some(WindowRect::new(1200.0, 0.0, 24.0, 24.0)),
+                },
+                sizing: FlyoutSizing::Intrinsic,
+                preferred_edge: FlyoutEdge::Bottom,
+                chrome: FlyoutChrome::FloatingPanel,
+                dismiss: DismissPolicy::Transient,
+                material: SurfaceMaterial::PopoverVibrancy,
+                descriptor: WindowDescriptor::new("Status Flyout", 340.0, 420.0),
+            },
+        )
+        .unwrap();
+    assert_eq!(wm.visible_window_count(), 1);
+    assert_eq!(wm.effective_presence(), AppPresence::Accessory);
+
+    // Hibernating the flyout releases focus and reduces visible_window_count to 0 while keeping controller alive.
+    wm.set_scene_state(flyout, SceneState::Hibernated).unwrap();
+    assert_eq!(wm.visible_window_count(), 0);
+    assert_eq!(wm.focused_window(), None);
+    assert!(!wm.should_exit_on_last_window_closed());
+
+    // Opening a Secondary Settings window promotes Adaptive -> Standard.
+    let settings = wm
+        .open_window(
+            SurfaceId::new(3, 0),
+            SurfacePresentation::SecondaryWindow {
+                parent: None,
+                modal: false,
+                descriptor: WindowDescriptor::new("Settings", 640.0, 480.0),
+            },
+        )
+        .unwrap();
+    assert_eq!(wm.effective_presence(), AppPresence::Standard);
+
+    // Closing Settings demotes Adaptive -> Accessory without exiting.
+    wm.close_window(settings).unwrap();
+    assert_eq!(wm.effective_presence(), AppPresence::Accessory);
+    assert!(!wm.should_exit_on_last_window_closed());
 }

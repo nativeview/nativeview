@@ -19,8 +19,10 @@ pub use dioxus_elements as elements;
 pub mod error_boundary;
 mod events;
 pub mod hot_patch;
+pub mod multi_surface;
 pub mod nve_app;
 pub mod runtime_app;
+pub mod shared_atom;
 pub mod signal_archive;
 pub mod stream_slot;
 mod surface;
@@ -83,8 +85,15 @@ pub use direct_host::{
     use_direct_host, use_direct_session_event, DirectEventBus, DirectEventSubscription,
     DirectHostHandle, DIRECT_EVENT_SESSION_UNBOUND, DIRECT_EVENT_SESSION_UNFILTERED,
 };
+pub use multi_surface::{
+    create_multi_surface, create_multi_surface_runtime_app, DioxusMultiSurfaceApp,
+    DioxusMultiSurfaceNveApp, SurfaceMountCtx, INITIAL_PROPS_PROP, SURFACE_KEY_PROP,
+};
 pub use nve_app::{DioxusAppSpec, DioxusSurfaceApp};
 pub use runtime_app::{DioxusRuntimeApp, HostEventEmitter, HostProps};
+pub use shared_atom::{
+    use_shared_atom, SharedAtom, SharedAtomBridge, SharedAtomHandle, SharedAtomReadGuard,
+};
 pub use signal_archive::{
     reconcile_signal_entry, signal_slot_id, use_register_signal, use_register_slot,
     use_signal_registry, BinValueSlot, HydrationReport, SignalArchive, SignalArchiveError,
@@ -187,6 +196,8 @@ pub mod prelude {
         use_register_signal, use_register_slot, use_signal_registry, SignalRegistration,
         SignalRegistrationId, SignalRegistryHandle, SignalSlotId,
     };
+    pub use crate::multi_surface::{DioxusMultiSurfaceApp, SurfaceMountCtx};
+    pub use crate::shared_atom::{use_shared_atom, SharedAtom, SharedAtomHandle};
     pub use crate::{BlurEvent, BlurEventData, CustomEvent, CustomEventData, DioxusSurface};
     pub use dioxus_core;
     pub use dioxus_core::{

@@ -14,6 +14,43 @@ use nve_engine::{HotPatchMsg, NveApp};
 
 use crate::surface::DioxusSurface;
 
+/// Default intrinsic size calculation shared by [`DioxusAppSpec`] and [`crate::DioxusMultiSurfaceApp`].
+#[inline]
+pub(crate) fn default_measure_surface(
+    _surface: &mut DioxusSurface,
+    constraints: NveSizeConstraints,
+) -> NveIntrinsicSize {
+    let w = if constraints.max_w.is_finite() {
+        constraints.max_w.max(constraints.min_w)
+    } else {
+        constraints.min_w
+    };
+    let h = if constraints.max_h.is_finite() {
+        constraints.max_h.max(constraints.min_h)
+    } else {
+        constraints.min_h
+    };
+    NveIntrinsicSize {
+        width: w,
+        height: h,
+    }
+}
+
+/// Shared `NVE_SIG1` signal snapshot helper used by [`DioxusSurfaceApp`] and [`crate::DioxusMultiSurfaceNveApp`].
+pub(crate) fn snapshot_surface_state<'a>(
+    surface: &DioxusSurface,
+    scratch: &'a mut Vec<u8>,
+) -> &'a [u8] {
+    scratch.clear();
+    if !surface.has_snapshot_signals() {
+        return &[];
+    }
+    if let Ok(bytes) = surface.snapshot_signals() {
+        *scratch = bytes;
+    }
+    scratch.as_slice()
+}
+
 /// Blueprint implemented by pure-Dioxus apps exported through [`DioxusSurfaceApp`] +
 /// `nve_engine::export_nve_app!`.
 ///
@@ -25,21 +62,7 @@ pub trait DioxusAppSpec: Sized + 'static {
 
     /// Optional intrinsic size override (defaults to clamping `constraints.max_*` / `min_*`).
     fn measure(surface: &mut DioxusSurface, constraints: NveSizeConstraints) -> NveIntrinsicSize {
-        let _ = surface;
-        let w = if constraints.max_w.is_finite() {
-            constraints.max_w.max(constraints.min_w)
-        } else {
-            constraints.min_w
-        };
-        let h = if constraints.max_h.is_finite() {
-            constraints.max_h.max(constraints.min_h)
-        } else {
-            constraints.min_h
-        };
-        NveIntrinsicSize {
-            width: w,
-            height: h,
-        }
+        default_measure_surface(surface, constraints)
     }
 
     /// Optional hit-test disposition override (defaults to [`NveGestureDisposition::Claim`]).
@@ -110,14 +133,7 @@ impl<S: DioxusAppSpec> NveApp for DioxusSurfaceApp<S> {
     }
 
     fn snapshot_state(&mut self) -> &[u8] {
-        self.state_scratch.clear();
-        if !self.surface.has_snapshot_signals() {
-            return &[];
-        }
-        if let Ok(bytes) = self.surface.snapshot_signals() {
-            self.state_scratch = bytes;
-        }
-        &self.state_scratch
+        snapshot_surface_state(&self.surface, &mut self.state_scratch)
     }
 
     fn restore_state(&mut self, state: &[u8]) {

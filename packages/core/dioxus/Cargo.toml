@@ -29,6 +29,10 @@ harness = false
 name = "writer_bench"
 harness = false
 
+[[bench]]
+name = "shared_atom_bench"
+harness = false
+
 [dev-dependencies]
 nve-test-support = { workspace = true }
 

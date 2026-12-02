@@ -2922,6 +2922,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-app-scene"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-codec",
+ "nve-codegen",
+ "nve-host-services",
+ "nve-interop",
+ "nve-test-support",
+]
+
+[[package]]
 name = "nve-arch-invariants"
 version = "0.1.0"
 dependencies = [
@@ -3164,6 +3177,7 @@ dependencies = [
  "dioxus-core",
  "notify",
  "nve-abi",
+ "nve-app-scene",
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
@@ -3919,6 +3933,7 @@ dependencies = [
  "nve-abi",
  "nve-engine",
  "nve-host-services",
+ "nve-interop",
  "nve-layout",
  "nve-resources",
  "nve-store",

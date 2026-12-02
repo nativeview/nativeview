@@ -30,7 +30,7 @@ use ffi::{
     SkiaWindowBackend,
 };
 pub use ffi::SkiaSlotHostBinding;
-use nve_interop::{WindowCommand, WindowHandleId, WindowLifecycleEvent};
+use nve_interop::{WindowCommand, WindowLifecycleEvent};
 use nve_linking::{LinkingBackend, NativeLinking};
 use nve_runtime::direct::nve_runtime_direct_event_sink;
 use nve_secure_store::{NativeSecureStore, SecureStoreBackend};
@@ -391,22 +391,22 @@ impl SkiaHostServices {
             .collect()
     }
 
-    /// Returns `true` if an app queued `WindowCommand::RespondCloseRequest` for `handle`.
-    pub fn has_pending_close_response(&self, handle: WindowHandleId) -> bool {
+    /// Returns `true` if an app queued `WindowCommand::RespondCloseRequest` for `surface_id`.
+    pub fn has_pending_close_response(&self, surface_id: SurfaceId) -> bool {
         self.window_backend
             .pending_close_responses
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .contains(&handle)
+            .contains(&surface_id)
     }
 
-    /// Clears and returns whether `handle` had a pending `RespondCloseRequest` queued.
-    pub fn take_pending_close_response(&self, handle: WindowHandleId) -> bool {
+    /// Clears and returns whether `surface_id` had a pending `RespondCloseRequest` queued.
+    pub fn take_pending_close_response(&self, surface_id: SurfaceId) -> bool {
         self.window_backend
             .pending_close_responses
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .remove(&handle)
+            .remove(&surface_id)
     }
 
     #[cfg(test)]

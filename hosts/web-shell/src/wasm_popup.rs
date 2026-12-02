@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use nve_abi::SurfaceId;
-use nve_interop::{SurfacePresentation, WindowDescriptor, WindowHandleId, WindowManager};
+use nve_interop::{SurfacePresentation, WindowDescriptor, WindowManager};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -21,7 +21,7 @@ extern "C" {
 }
 
 struct ActivePopupWindow {
-    handle: WindowHandleId,
+    surface_id: SurfaceId,
     window: web_sys::Window,
 }
 
@@ -52,11 +52,11 @@ pub(crate) fn register_mounted_surface_window(
     title: &str,
     width: f32,
     height: f32,
-) -> Option<WindowHandleId> {
+) -> Option<SurfaceId> {
     WINDOW_MANAGER.with(|wm| {
         let mut mgr = wm.borrow_mut();
-        if let Some(existing) = mgr.handle_for_surface(surface_id) {
-            return Some(existing);
+        if mgr.contains(surface_id) {
+            return Some(surface_id);
         }
         let desc = WindowDescriptor::new(title, width.max(1.0), height.max(1.0));
         let pres = if mgr.is_empty() {
@@ -72,8 +72,8 @@ pub(crate) fn register_mounted_surface_window(
     })
 }
 
-pub(crate) fn unregister_surface_window(handle: WindowHandleId) {
-    let _ = WINDOW_MANAGER.with(|wm| wm.borrow_mut().close_window(handle));
+pub(crate) fn unregister_surface_window(surface_id: SurfaceId) {
+    let _ = WINDOW_MANAGER.with(|wm| wm.borrow_mut().close_window(surface_id));
 }
 
 fn ensure_sync_channel(channel_name: &str) -> Result<(), PopupWindowError> {
@@ -120,7 +120,6 @@ pub fn broadcast_window_commands(payload: &[u8]) -> Result<(), JsValue> {
 #[wasm_bindgen]
 pub struct WebPopupController {
     surface_id: SurfaceId,
-    handle: WindowHandleId,
     mount_root_id: String,
     channel_name: String,
 }
@@ -133,8 +132,8 @@ impl WebPopupController {
     }
 
     #[wasm_bindgen(getter)]
-    pub fn window_handle(&self) -> WindowHandleId {
-        self.handle
+    pub fn window_handle(&self) -> u32 {
+        self.surface_id.raw()
     }
 
     #[wasm_bindgen(getter)]
@@ -148,7 +147,7 @@ impl WebPopupController {
     }
 
     pub fn focus(&self) -> bool {
-        let ok = WINDOW_MANAGER.with(|wm| wm.borrow_mut().focus_window(self.handle).is_ok());
+        let ok = WINDOW_MANAGER.with(|wm| wm.borrow_mut().focus_window(self.surface_id).is_ok());
         if !ok {
             return false;
         }
@@ -161,7 +160,7 @@ impl WebPopupController {
     }
 
     pub fn set_title(&self, title: &str) {
-        let _ = WINDOW_MANAGER.with(|wm| wm.borrow_mut().set_title(self.handle, title.to_owned()));
+        let _ = WINDOW_MANAGER.with(|wm| wm.borrow_mut().set_title(self.surface_id, title.to_owned()));
         POPUP_WINDOWS.with(|popups| {
             if let Some(entry) = popups.borrow().get(&self.surface_id)
                 && let Some(doc) = entry.window.document()
@@ -223,7 +222,7 @@ pub fn open_popup_window(
     }
 
     let presentation = spec.to_presentation(primary_surface_id_if_mounted());
-    let handle = WINDOW_MANAGER
+    let _opened = WINDOW_MANAGER
         .with(|wm| wm.borrow_mut().open_window(surface_id, presentation))
         .map_err(|e| {
             let _ = popup.close();
@@ -235,18 +234,17 @@ pub fn open_popup_window(
     POPUP_WINDOWS.with(|popups| {
         popups
             .borrow_mut()
-            .insert(surface_id, ActivePopupWindow { handle, window: popup });
+            .insert(surface_id, ActivePopupWindow { surface_id, window: popup });
     });
 
     Ok(WebPopupController {
         surface_id,
-        handle,
         mount_root_id,
         channel_name: spec.channel_name,
     })
 }
 
-/// Closes a previously opened popup window and unregisters its handle.
+/// Closes a previously opened popup window and unregisters its surface.
 #[wasm_bindgen]
 pub fn close_popup_window(surface_id: u32) {
     let Some(surface_id) = SurfaceId::from_raw(surface_id) else {
@@ -254,7 +252,7 @@ pub fn close_popup_window(surface_id: u32) {
     };
     if let Some(entry) = POPUP_WINDOWS.with(|popups| popups.borrow_mut().remove(&surface_id)) {
         let _ = entry.window.close();
-        let _ = WINDOW_MANAGER.with(|wm| wm.borrow_mut().close_window(entry.handle));
+        let _ = WINDOW_MANAGER.with(|wm| wm.borrow_mut().close_window(entry.surface_id));
     }
     remove_active_shell(surface_id);
 }
