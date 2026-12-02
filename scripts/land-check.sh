@@ -35,8 +35,8 @@ LAND_SWIFT_SUITES="host-swift swiftui-kit"
 # Consumer suites of one repo-relative path (space-separated; empty when it has none).
 land_consumers_of_path() {
   case "$1" in
-    # The ABI crates, codegen and Direct-FFI specs generate the headers / sources every host compiles.
-    packages/core/abi/* | packages/core/abi-macros/* | packages/core/codegen/* | packages/modules/*/src/spec.rs)
+    # The ABI crates, hybrid-spec, codegen and Direct-FFI specs generate the headers / sources every host compiles.
+    packages/core/abi/* | packages/core/abi-macros/* | packages/core/hybrid-spec/* | packages/core/codegen/* | packages/modules/*/src/spec.rs)
       echo "$LAND_CXX_SUITES $LAND_SWIFT_SUITES" ;;
     cxx/os-modules/*)
       echo "os-modules" ;;

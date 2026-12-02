@@ -57,8 +57,8 @@ class ConsumersOfTest(unittest.TestCase):
         self.assertEqual(self.consumers("cxx/os-modules/CMakeLists.txt"), ["os-modules"])
 
     def test_generated_abi_sources_reach_every_cxx_and_swift_host(self) -> None:
-        for path in ("packages/core/abi/src/lib.rs", "packages/core/codegen/src/main.rs",
-                     "packages/modules/haptics/src/spec.rs"):
+        for path in ("packages/core/abi/src/lib.rs", "packages/core/hybrid-spec/src/lib.rs",
+                     "packages/core/codegen/src/main.rs", "packages/modules/haptics/src/spec.rs"):
             self.assertEqual(self.consumers(path), f"{CXX} {SWIFT}".split(), path)
 
     def test_module_native_sources(self) -> None:

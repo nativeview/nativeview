@@ -69,8 +69,8 @@ cargo nve codegen export specs/counter_card.json --target swiftui,compose --out 
 
 ## Nitro-Style Hybrid FFI (`hybrid`)
 
-Author custom native modules once in a declarative Rust spec (`.nve.rs`) with `#[nve_hybrid_module]` / `#[nve_hybrid_view]` annotations and generate type-safe binary FFI bindings across 6 languages (`rust`, `cpp`, `swift`, `kotlin`, `dart`, `ts`):
+Author custom native modules once in a Rust `src/spec.rs` module annotated with `#[nve_hybrid_macros::nve_hybrid_spec(namespace = "...")]` and `#[nve_hybrid_module]` / `#[nve_hybrid_view]`, compiling Rust bindings inline via proc-macro while generating type-safe binary FFI bindings across 6 languages (`rust`, `cpp`, `swift`, `kotlin`, `dart`, `ts`):
 
 ```bash title="Generate 6-language binary hybrid FFI bindings"
-cargo nve codegen hybrid specs/my_audio_module.nve.rs --target all --out generated/hybrid
+cargo nve codegen hybrid packages/modules/my-audio/src/spec.rs --target all --out generated/hybrid
 ```

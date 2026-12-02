@@ -218,7 +218,7 @@ fn modules_zero_codegen_dep(graph: &PackageGraph) -> Vec<Violation> {
 /// 3. Zero crates under `packages/modules/` depend on `nve-codegen` (normal or build).
 pub fn check_direct_ffi_specs_discovered(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
-    for rel in idx.live_files(&["packages"]) {
+    for rel in idx.live_files(&["packages", "hosts", "examples"]) {
         if rel.ends_with(".nve.rs") {
             violations.push(Violation::new(
                 &rel,
