@@ -37,8 +37,14 @@ class WinCameraRegistration final {
     const int32_t rc = nve_mod_camera_register(reg, ops);
     if (rc < 0) return rc;
     if (wire != nullptr) {
-      (void)wire(NVE_MOD_CAMERA_SERVICE_ID, NVE_MOD_CAMERA_SCHEMA_HASH,
-                 &nve::hybrid::CameraHostRegistration::wire_to_direct_camera);
+      const int32_t wrc = wire(NVE_MOD_CAMERA_SERVICE_ID, NVE_MOD_CAMERA_SCHEMA_HASH,
+                               &nve::hybrid::CameraHostRegistration::wire_to_direct_camera);
+      if (wrc < 0) {
+        if (unreg != nullptr) {
+          (void)unreg(NVE_MOD_CAMERA_SERVICE_ID, NVE_MOD_CAMERA_SCHEMA_HASH, ops);
+        }
+        return wrc;
+      }
     }
     unreg_ = unreg;
     registered_ = true;

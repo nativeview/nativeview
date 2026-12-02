@@ -12,10 +12,6 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#ifndef INITGUID
-/* Individual TUs do not define INITGUID; we link mfuuid/uuid/strmiids/dxguid and declare
- * extended camera GUIDs explicitly where needed. */
-#endif
 #include <windows.h>
 #include <objbase.h>
 #include <mfapi.h>
@@ -25,7 +21,7 @@
 #include <mferror.h>
 #include <d3d11.h>
 #include <d3d11_1.h>
-#if defined(__has_include)
+#ifdef __has_include
 #if __has_include(<d3d11_3.h>)
 #include <d3d11_3.h>
 #endif
@@ -48,29 +44,45 @@
 
 #include <nve/camera/CameraHybridWire.generated.h>
 
-#if defined(__has_include) && __has_include(<nve/camera/nve_camera_policy.generated.h>)
+#ifdef __has_include
+#if __has_include(<nve/camera/nve_camera_policy.generated.h>)
 #include <nve/camera/nve_camera_policy.generated.h>
 #else
 #include "../cxx/include/nve/camera/nve_camera_policy.generated.h"
+#endif
+#else
+#include <nve/camera/nve_camera_policy.generated.h>
 #endif
 
 /* Keep internal non-static helper symbols distinct in Cargo builds. */
 #ifdef NVE_CAMERA_WIN_RUST_BUILD
 #define nve_win_cam_utf8_to_wide nve_win_cam_rs_utf8_to_wide
 #define nve_win_cam_wide_to_utf8 nve_win_cam_rs_wide_to_utf8
-#define nve_win_cam_ensure_com_mf nve_win_cam_rs_ensure_com_mf
-#define nve_win_cam_release_com_mf nve_win_cam_rs_release_com_mf
-#define nve_win_cam_get_sink nve_win_cam_rs_get_sink
-#define nve_win_cam_get_frame_cb nve_win_cam_rs_get_frame_cb
+#define nve_win_cam_wcs_copy nve_win_cam_rs_wcs_copy
+#define nve_win_cam_wcs_append nve_win_cam_rs_wcs_append
+#define nve_win_cam_thread_com_enter nve_win_cam_rs_thread_com_enter
+#define nve_win_cam_thread_com_leave nve_win_cam_rs_thread_com_leave
+#define nve_win_cam_core_ensure_mf nve_win_cam_rs_core_ensure_mf
+#define nve_win_cam_core_acquire nve_win_cam_rs_core_acquire
+#define nve_win_cam_core_release nve_win_cam_rs_core_release
+#define nve_win_cam_begin_sink_cb nve_win_cam_rs_begin_sink_cb
+#define nve_win_cam_end_sink_cb nve_win_cam_rs_end_sink_cb
+#define nve_win_cam_begin_frame_cb nve_win_cam_rs_begin_frame_cb
+#define nve_win_cam_end_frame_cb nve_win_cam_rs_end_frame_cb
 #define nve_win_cam_notify_session_closed nve_win_cam_rs_notify_session_closed
 #define nve_win_cam_next_frame_seq nve_win_cam_rs_next_frame_seq
+#define nve_win_cam_next_photo_seq nve_win_cam_rs_next_photo_seq
 #define nve_win_cam_cancel_record nve_win_cam_rs_cancel_record
 #define nve_win_cam_cancel_is_recorded nve_win_cam_rs_cancel_is_recorded
 #define nve_win_cam_session_acquire nve_win_cam_rs_session_acquire
 #define nve_win_cam_session_release nve_win_cam_rs_session_release
 #define nve_win_cam_session_lookup_for_surface nve_win_cam_rs_session_lookup_for_surface
+#define nve_win_cam_session_lookup_by_device nve_win_cam_rs_session_lookup_by_device
 #define nve_win_cam_session_register nve_win_cam_rs_session_register
 #define nve_win_cam_session_remove_for_surface nve_win_cam_rs_session_remove_for_surface
+#define nve_win_cam_session_get_source nve_win_cam_rs_session_get_source
+#define nve_win_cam_session_get_engine nve_win_cam_rs_session_get_engine
+#define nve_win_cam_session_get_preview_sink nve_win_cam_rs_session_get_preview_sink
 #define nve_win_cam_capabilities_impl nve_win_cam_rs_capabilities_impl
 #define nve_win_cam_check_permission_impl nve_win_cam_rs_check_permission_impl
 #define nve_win_cam_request_permission_impl nve_win_cam_rs_request_permission_impl
@@ -78,6 +90,7 @@
 #define nve_win_cam_list_formats_impl nve_win_cam_rs_list_formats_impl
 #define nve_win_cam_activate_for_config nve_win_cam_rs_activate_for_config
 #define nve_win_cam_probe_device_controls nve_win_cam_rs_probe_device_controls
+#define nve_win_cam_mf_subtype_to_fourcc nve_win_cam_rs_mf_subtype_to_fourcc
 #define nve_win_cam_open_session_impl nve_win_cam_rs_open_session_impl
 #define nve_win_cam_configure_session_impl nve_win_cam_rs_configure_session_impl
 #define nve_win_cam_set_active_impl nve_win_cam_rs_set_active_impl
@@ -88,6 +101,13 @@
 #define nve_win_cam_session_update_preview nve_win_cam_rs_session_update_preview
 #define nve_win_cam_d3d_ring_init nve_win_cam_rs_d3d_ring_init
 #define nve_win_cam_d3d_ring_destroy nve_win_cam_rs_d3d_ring_destroy
+#define nve_win_cam_d3d_ring_set_preview_hwnd nve_win_cam_rs_d3d_ring_set_preview_hwnd
+#define nve_win_d3d_gen_acquire nve_win_rs_d3d_gen_acquire
+#define nve_win_d3d_gen_release nve_win_rs_d3d_gen_release
+#define nve_win_d3d_copy_tex_to_buf nve_win_rs_d3d_copy_tex_to_buf
+#define nve_win_d3d_ring_ensure_gen_locked nve_win_rs_d3d_ring_ensure_gen_locked
+#define nve_win_d3d_ring_ensure_vp_locked nve_win_rs_d3d_ring_ensure_vp_locked
+#define nve_win_d3d_present_to_hwnd_locked nve_win_rs_d3d_present_to_hwnd_locked
 #define nve_win_cam_session_emit_sample nve_win_cam_rs_session_emit_sample
 #define nve_win_cam_session_copy_latest_bgra nve_win_cam_rs_session_copy_latest_bgra
 #define nve_win_cam_set_zoom_impl nve_win_cam_rs_set_zoom_impl
@@ -112,8 +132,11 @@
 
 #ifdef _WIN32
 
-/* Guarded Windows SDK Extended Camera Control constants for MinGW compatibility (verified
- * byte-for-byte against Microsoft win32metadata `Windows.Win32.Media.KernelStreaming`). */
+/* Explicit GUIDs verified against Windows SDK / win32metadata so linking works identically across
+ * MSVC and MinGW without extra `ksguid` / `dxguid` import requirements. */
+static const GUID NVE_IID_IKsControl = {
+    0x28F54685u, 0x06FDu, 0x11D2u, {0xB2u, 0x7Au, 0x00u, 0xA0u, 0xC9u, 0x22u, 0x31u, 0x96u}
+};
 static const GUID NVE_KSPROPERTYSETID_EXTENDED_CAMERA_CONTROL = {
     0x1cb79112u, 0xc0d2u, 0x4213u, {0x9cu, 0xa6u, 0xcdu, 0x4fu, 0xdbu, 0x92u, 0x79u, 0x72u}
 };
@@ -253,6 +276,7 @@ enum {
 
 typedef struct NveWinCameraSession NveWinCameraSession;
 typedef struct NveWinRecorder NveWinRecorder;
+typedef struct NveWinD3dRingGen NveWinD3dRingGen;
 
 typedef struct NveWinD3d11Slot {
   ID3D11Texture2D* texture;
@@ -263,26 +287,42 @@ typedef struct NveWinD3d11Slot {
   uint32_t height;
 } NveWinD3d11Slot;
 
-typedef struct NveWinD3d11Ring {
-  CRITICAL_SECTION lock;
-  bool lock_init;
+/* Atomic-refcounted D3D11 ring generation: every emitted `NveVideoFrame` lease retains a ref on
+ * its `NveWinD3dRingGen` so NT shared texture/fence handles and D3D11 resources stay valid across
+ * resolution changes and session teardown until all consumer leases drop. */
+struct NveWinD3dRingGen {
+  volatile LONG ref_count;
+  uint64_t gen_id;
+  CRITICAL_SECTION gpu_lock;
   ID3D11Device* device;
   ID3D11DeviceContext* context;
-  ID3D11VideoDevice* video_device;
-  ID3D11VideoContext* video_context;
-  ID3D11VideoProcessorEnumerator* vp_enum;
-  ID3D11VideoProcessor* vp;
-  ID3D11Texture2D* cpu_upload_tex;
-  ID3D11Texture2D* staging_tex;
-  UINT dxgi_reset_token;
-  IMFDXGIDeviceManager* dxgi_mgr;
 #if NVE_WIN_CAM_HAS_D3D11_FENCE
+  ID3D11DeviceContext4* context4;
   ID3D11Fence* fence;
   HANDLE fence_shared_handle;
 #endif
   NveWinD3d11Slot slots[NVE_WIN_CAM_RING_SLOTS];
   uint32_t width;
   uint32_t height;
+};
+
+typedef struct NveWinD3d11Ring {
+  CRITICAL_SECTION lock;
+  bool lock_init;
+  ID3D11Device* device;
+  ID3D11DeviceContext* context;
+#if NVE_WIN_CAM_HAS_D3D11_FENCE
+  ID3D11DeviceContext4* context4;
+#endif
+  ID3D11VideoDevice* video_device;
+  ID3D11VideoContext* video_context;
+  ID3D11VideoProcessorEnumerator* vp_enum;
+  ID3D11VideoProcessor* vp;
+  UINT dxgi_reset_token;
+  IMFDXGIDeviceManager* dxgi_mgr;
+  NveWinD3dRingGen* gen;
+  uint64_t next_gen_id;
+  uint64_t vp_gen_id;
   DXGI_FORMAT input_format;
   uint32_t input_width;
   uint32_t input_height;
@@ -290,6 +330,10 @@ typedef struct NveWinD3d11Ring {
   uint32_t latest_slot;
   bool has_latest;
   bool active;
+  HWND swap_hwnd;
+  IDXGISwapChain1* swap_chain;
+  uint32_t swap_w;
+  uint32_t swap_h;
 } NveWinD3d11Ring;
 
 typedef struct NveWinDeviceRanges {
@@ -303,6 +347,7 @@ typedef struct NveWinDeviceRanges {
   LONG exp_min;
   LONG exp_max;
   LONG exp_step;
+  bool has_ev_comp;
   float min_ev;
   float max_ev;
   bool has_wb;
@@ -342,16 +387,21 @@ struct NveWinCameraSession {
   bool enable_audio;
   uint32_t width;
   uint32_t height;
+  uint32_t fps_num;
+  uint32_t fps_den;
+  GUID video_subtype;
+  uint16_t sensor_orientation_exif;
   float current_zoom;
   NveWinDeviceRanges ranges;
 
   IMFMediaSource* video_source;
   IMFCaptureEngine* engine;
   IMFCapturePreviewSink* preview_sink;
-  IMFCapturePhotoSink* photo_sink;
+  DWORD preview_stream_idx;
   IMFCaptureEngineOnEventCallback* event_cb;
   IMFCaptureEngineOnSampleCallback* sample_cb;
   HANDLE init_event;
+  HANDLE stop_event;
   HRESULT init_hr;
 
   NveWinD3d11Ring ring;
@@ -365,36 +415,52 @@ struct NveWinCameraSession {
 };
 
 struct NveCameraWinCore {
+  volatile LONG ref_count;
   NveModCameraHostOps ops;
   SRWLOCK lock;
+  SRWLOCK cb_lock;
+  CONDITION_VARIABLE cb_cv;
+  uint32_t inflight_sink_cb;
+  uint32_t inflight_frame_cb;
+  uint32_t inflight_closed_cb;
   NveDirectEventSink sink;
   NveCameraWinFrameFn frame_cb;
   void* frame_ctx;
   NveCameraWinSessionClosedFn session_closed_cb;
   void* session_closed_ctx;
   volatile LONGLONG frame_seq;
+  volatile LONGLONG photo_seq;
   uint32_t next_session_id;
   NveWinCameraSession* sessions[NVE_WIN_CAM_MAX_SESSIONS];
   uint64_t cancel_ring[NVE_WIN_CAM_MAX_CANCEL_TOMBSTONES];
   uint32_t cancel_head;
   uint32_t cancel_count;
+  bool mf_started;
   bool destroyed;
 };
 
-/* Shared Win32 UTF-8/UTF-16 and COM/MF helpers. */
+/* Shared Win32 UTF-8/UTF-16, bounded wide-string, and COM/MF lifetime helpers. */
 bool nve_win_cam_utf8_to_wide(
     const char* utf8, size_t utf8_len, wchar_t* out_w, size_t out_cap);
 size_t nve_win_cam_wide_to_utf8(
     const wchar_t* wide, char* out_utf8, size_t out_cap);
-bool nve_win_cam_ensure_com_mf(bool* out_com_inited, bool* out_mf_started);
-void nve_win_cam_release_com_mf(bool com_inited, bool mf_started);
+void nve_win_cam_wcs_copy(wchar_t* dst, size_t dst_cap, const wchar_t* src);
+void nve_win_cam_wcs_append(wchar_t* dst, size_t dst_cap, const wchar_t* suffix);
+bool nve_win_cam_thread_com_enter(bool* out_com_inited);
+void nve_win_cam_thread_com_leave(bool com_inited);
+bool nve_win_cam_core_ensure_mf(NveCameraWinCore* core);
+void nve_win_cam_core_acquire(NveCameraWinCore* core);
+void nve_win_cam_core_release(NveCameraWinCore* core);
 
-/* Core state & session table helpers (`nve_camera_win_ops.c`). */
-NveDirectEventSink nve_win_cam_get_sink(NveCameraWinCore* core);
-void nve_win_cam_get_frame_cb(
+/* Core callback-draining & session table helpers (`nve_camera_win_ops.c`). */
+bool nve_win_cam_begin_sink_cb(NveCameraWinCore* core, NveDirectEventSink* out_sink);
+void nve_win_cam_end_sink_cb(NveCameraWinCore* core);
+bool nve_win_cam_begin_frame_cb(
     NveCameraWinCore* core, NveCameraWinFrameFn* out_cb, void** out_ctx);
+void nve_win_cam_end_frame_cb(NveCameraWinCore* core);
 void nve_win_cam_notify_session_closed(NveCameraWinCore* core, uint32_t session_id);
 uint64_t nve_win_cam_next_frame_seq(NveCameraWinCore* core);
+uint64_t nve_win_cam_next_photo_seq(NveCameraWinCore* core);
 void nve_win_cam_cancel_record(NveCameraWinCore* core, uint64_t request_id);
 bool nve_win_cam_cancel_is_recorded(NveCameraWinCore* core, uint64_t request_id);
 
@@ -402,12 +468,18 @@ void nve_win_cam_session_acquire(NveWinCameraSession* session);
 void nve_win_cam_session_release(NveWinCameraSession* session);
 NveWinCameraSession* nve_win_cam_session_lookup_for_surface(
     NveCameraWinCore* core, NveSurfaceToken surface, uint32_t session_id);
+NveWinCameraSession* nve_win_cam_session_lookup_by_device(
+    NveCameraWinCore* core, const wchar_t* device_id_w);
 uint32_t nve_win_cam_session_register(
     NveCameraWinCore* core, NveWinCameraSession* session);
 NveWinCameraSession* nve_win_cam_session_remove_for_surface(
     NveCameraWinCore* core, NveSurfaceToken surface, uint32_t session_id);
+IMFMediaSource* nve_win_cam_session_get_source(NveWinCameraSession* session);
+IMFCaptureEngine* nve_win_cam_session_get_engine(NveWinCameraSession* session);
+IMFCapturePreviewSink* nve_win_cam_session_get_preview_sink(NveWinCameraSession* session);
 
 /* Discovery & permission ops (`nve_camera_win_discovery.c`). */
+uint32_t nve_win_cam_mf_subtype_to_fourcc(const GUID* sub);
 int32_t nve_win_cam_capabilities_impl(
     void* host_ctx, NveSurfaceToken surface, NveHybridCameraCapabilities* out_ok);
 int32_t nve_win_cam_check_permission_impl(
@@ -429,7 +501,7 @@ IMFActivate* nve_win_cam_activate_for_config(
 void nve_win_cam_probe_device_controls(
     IMFMediaSource* source, NveWinDeviceRanges* out_ranges);
 
-/* Session & D3D11 ring ops (`nve_camera_win_session.c`). */
+/* Session & preview ops (`nve_camera_win_session.c`). */
 int32_t nve_win_cam_open_session_impl(
     NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id,
     const uint8_t* config_ptr, size_t config_len, NveAsyncBytesDone on_done, void* done_ctx);
@@ -449,9 +521,20 @@ void nve_win_cam_session_update_preview(
     NveWinCameraSession* session, HWND hwnd, uint8_t resize_mode,
     uint8_t mirror_mode, uint8_t orientation_lock);
 
-/* D3D11 shared-texture ring & zero-copy frame emission (`nve_camera_win_d3d11.c`). */
+/* D3D11 shared-texture ring (`nve_camera_win_d3d11.c`) & frame emission (`nve_camera_win_frame.c`). */
 bool nve_win_cam_d3d_ring_init(NveWinD3d11Ring* ring, uint32_t w, uint32_t h);
 void nve_win_cam_d3d_ring_destroy(NveWinD3d11Ring* ring);
+void nve_win_cam_d3d_ring_set_preview_hwnd(NveWinD3d11Ring* ring, HWND hwnd);
+void nve_win_d3d_gen_acquire(NveWinD3dRingGen* gen);
+void nve_win_d3d_gen_release(NveWinD3dRingGen* gen);
+bool nve_win_d3d_copy_tex_to_buf(
+    ID3D11Device* dev, ID3D11DeviceContext* ctx, ID3D11Texture2D* tex,
+    uint32_t w, uint32_t h, uint8_t** out_buf, uint32_t* out_stride);
+bool nve_win_d3d_ring_ensure_gen_locked(NveWinD3d11Ring* ring, uint32_t w, uint32_t h);
+bool nve_win_d3d_ring_ensure_vp_locked(
+    NveWinD3d11Ring* ring, uint32_t in_w, uint32_t in_h, DXGI_FORMAT in_fmt);
+void nve_win_d3d_present_to_hwnd_locked(
+    NveWinD3d11Ring* ring, ID3D11Texture2D* src_tex, uint32_t w, uint32_t h);
 void nve_win_cam_session_emit_sample(NveWinCameraSession* session, IMFSample* sample);
 bool nve_win_cam_session_copy_latest_bgra(
     NveWinCameraSession* session, uint8_t** out_pixels, uint32_t* out_w, uint32_t* out_h);
@@ -481,10 +564,13 @@ int32_t nve_win_cam_set_3a_lock_impl(
     uint8_t lock_af, uint8_t lock_ae, uint8_t lock_awb);
 void nve_win_cam_stop_zoom_ramp_sync(NveWinCameraSession* session);
 
-/* Capture & recording (`nve_camera_win_capture.c`). */
+/* Still photo capture & disk volume helper (`nve_camera_win_capture.c`). */
 int32_t nve_win_cam_take_photo_impl(
     NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx);
+bool nve_win_cam_volume_available_bytes_w(const wchar_t* path_w, uint64_t* out_bytes);
+
+/* Video & audio recording (`nve_camera_win_recorder.c`). */
 int32_t nve_win_cam_start_recording_impl(
     NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx);
@@ -498,7 +584,6 @@ int32_t nve_win_cam_stop_recording_impl(
 void nve_win_cam_recorder_on_video_sample(
     NveWinCameraSession* session, IMFSample* sample);
 void nve_win_cam_recorder_cancel_sync(NveWinCameraSession* session);
-bool nve_win_cam_volume_available_bytes_w(const wchar_t* path_w, uint64_t* out_bytes);
 
 #endif /* _WIN32 */
 

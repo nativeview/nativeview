@@ -1,6 +1,6 @@
 /* Windows Media Foundation device enumeration (`MFEnumDeviceSources`), format listing
  * (`IMFMediaTypeHandler`), `IAMCameraControl` + `IAMVideoProcAmp` + `IKsControl` capability
- * probing, and Windows Camera/Microphone ConsentStore permission queries. */
+ * probing, and Windows Camera/Microphone ConsentStore (`NonPackaged`-aware) permission queries. */
 #include "nve_camera_win_internal.h"
 
 #ifdef _WIN32
@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-static uint32_t nve_mf_subtype_to_fourcc(const GUID* sub) {
+uint32_t nve_win_cam_mf_subtype_to_fourcc(const GUID* sub) {
   if (sub == NULL) return 0u;
   if (IsEqualGUID(sub, &MFVideoFormat_NV12)) return NVE_WIN_CAM_FCC_NV12;
   if (IsEqualGUID(sub, &MFVideoFormat_P010)) return NVE_WIN_CAM_FCC_P010;
@@ -53,57 +53,87 @@ static NveHybridCameraPosition nve_win_infer_position(const wchar_t* name, const
   return NVE_HYBRID_CAMERA_POSITION_FRONT;
 }
 
+static bool nve_win_reg_value_is_deny(HKEY root, const wchar_t* subkey) {
+  wchar_t val[64];
+  memset(val, 0, sizeof(val));
+  DWORD sz = (DWORD)(sizeof(val) - sizeof(wchar_t));
+  const LONG rc = RegGetValueW(root, subkey, L"Value", RRF_RT_REG_SZ, NULL, val, &sz);
+  val[63] = L'\0';
+  return rc == ERROR_SUCCESS && nve_win_wcs_contains_ci(val, L"deny");
+}
+
 static NveHybridCameraPermissionState nve_win_read_consent_store(const wchar_t* capability) {
+  const wchar_t* prefix =
+      L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\";
   wchar_t subkey[256];
-  subkey[0] = L'\0';
-  const wchar_t* prefix = L"Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\";
-  wcsncat(subkey, prefix, 255u);
-  wcsncat(subkey, capability, 255u - wcslen(subkey));
+  wchar_t nonpkg[256];
+  nve_win_cam_wcs_copy(subkey, 256u, prefix);
+  nve_win_cam_wcs_append(subkey, 256u, capability);
+  nve_win_cam_wcs_copy(nonpkg, 256u, subkey);
+  nve_win_cam_wcs_append(nonpkg, 256u, L"\\NonPackaged");
 
   const HKEY roots[2] = {HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
   for (size_t i = 0u; i < 2u; ++i) {
-    HKEY key = NULL;
-    if (RegOpenKeyExW(roots[i], subkey, 0, KEY_READ, &key) == ERROR_SUCCESS) {
-      wchar_t val[64];
-      DWORD sz = (DWORD)sizeof(val);
-      DWORD type = 0u;
-      const LONG rc = RegQueryValueExW(key, L"Value", NULL, &type, (LPBYTE)val, &sz);
-      RegCloseKey(key);
-      if (rc == ERROR_SUCCESS && type == REG_SZ) {
-        if (nve_win_wcs_contains_ci(val, L"deny")) {
-          return NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED;
-        }
-      }
+    if (nve_win_reg_value_is_deny(roots[i], subkey) ||
+        nve_win_reg_value_is_deny(roots[i], nonpkg)) {
+      return NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED;
     }
   }
   return NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED;
 }
 
-static bool nve_win_probe_ks_torch(IMFMediaSource* source) {
-  if (source == NULL) return false;
+static void nve_win_probe_ks_controls(IMFMediaSource* source, NveWinDeviceRanges* out) {
+  if (source == NULL || out == NULL) return;
   IKsControl* ks = NULL;
-  if (FAILED(IMFMediaSource_QueryInterface(source, &IID_IKsControl, (void**)&ks)) || ks == NULL) {
-    return false;
+  if (FAILED(IMFMediaSource_QueryInterface(source, &NVE_IID_IKsControl, (void**)&ks)) ||
+      ks == NULL) {
+    return;
   }
+
   KSPROPERTY prop;
   memset(&prop, 0, sizeof(prop));
   prop.Set = NVE_KSPROPERTYSETID_EXTENDED_CAMERA_CONTROL;
-  prop.Id = KSPROPERTY_CAMERACONTROL_EXTENDED_TORCHMODE;
   prop.Flags = KSPROPERTY_TYPE_GET;
 
   struct {
     NveKsCameraExtHeader hdr;
     NveKsCameraExtValue val;
-  } payload;
-  memset(&payload, 0, sizeof(payload));
-  payload.hdr.Version = 1u;
-  payload.hdr.PinId = KSCAMERA_EXTENDEDPROP_FILTERSCOPE;
-  payload.hdr.Size = (ULONG)sizeof(payload);
+  } torch_p;
+  memset(&torch_p, 0, sizeof(torch_p));
+  torch_p.hdr.Version = 1u;
+  torch_p.hdr.PinId = KSCAMERA_EXTENDEDPROP_FILTERSCOPE;
+  torch_p.hdr.Size = (ULONG)sizeof(torch_p);
+  prop.Id = KSPROPERTY_CAMERACONTROL_EXTENDED_TORCHMODE;
   ULONG ret_bytes = 0u;
-  const HRESULT hr = ks->lpVtbl->KsProperty(
-      ks, &prop, (ULONG)sizeof(prop), &payload, (ULONG)sizeof(payload), &ret_bytes);
+  if (SUCCEEDED(ks->lpVtbl->KsProperty(
+          ks, &prop, (ULONG)sizeof(prop), &torch_p, (ULONG)sizeof(torch_p), &ret_bytes)) &&
+      ((torch_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_VIDEOTORCH_ON) != 0ULL)) {
+    out->has_torch = true;
+  }
+
+  struct {
+    NveKsCameraExtHeader hdr;
+    NveKsCameraExtEvComp ev;
+  } ev_p;
+  memset(&ev_p, 0, sizeof(ev_p));
+  ev_p.hdr.Version = 1u;
+  ev_p.hdr.PinId = KSCAMERA_EXTENDEDPROP_FILTERSCOPE;
+  ev_p.hdr.Size = (ULONG)sizeof(ev_p);
+  prop.Id = KSPROPERTY_CAMERACONTROL_EXTENDED_EVCOMPENSATION;
+  ret_bytes = 0u;
+  if (SUCCEEDED(ks->lpVtbl->KsProperty(
+          ks, &prop, (ULONG)sizeof(prop), &ev_p, (ULONG)sizeof(ev_p), &ret_bytes)) &&
+      ev_p.ev.Max > ev_p.ev.Min) {
+    const double div = (ev_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_EVCOMP_SIXTHSTEP) ? 6.0
+                       : (ev_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_EVCOMP_QUARTERSTEP) ? 4.0
+                       : (ev_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_EVCOMP_THIRDSTEP) ? 3.0
+                       : (ev_p.hdr.Capability & KSCAMERA_EXTENDEDPROP_EVCOMP_HALFSTEP) ? 2.0
+                       : 1.0;
+    out->has_ev_comp = true;
+    out->min_ev = (float)((double)ev_p.ev.Min / div);
+    out->max_ev = (float)((double)ev_p.ev.Max / div);
+  }
   IUnknown_Release((IUnknown*)ks);
-  return SUCCEEDED(hr) && ((payload.hdr.Capability & KSCAMERA_EXTENDEDPROP_VIDEOTORCH_ON) != 0ULL);
 }
 
 void nve_win_cam_probe_device_controls(IMFMediaSource* source, NveWinDeviceRanges* out) {
@@ -133,12 +163,9 @@ void nve_win_cam_probe_device_controls(IMFMediaSource* source, NveWinDeviceRange
       out->exp_min = mn;
       out->exp_max = mx;
       out->exp_step = st > 0 ? st : 1;
-      out->min_ev = (float)mn;
-      out->max_ev = (float)mx;
       out->supports_manual_3a = ((flags & CameraControl_Flags_Manual) != 0);
       out->min_iso = 50.0f;
       out->max_iso = 3200.0f;
-      /* DirectShow exposure value n represents 2^n seconds. */
       const double min_sec = pow(2.0, (double)mn);
       const double max_sec = pow(2.0, (double)mx);
       out->min_exp_ns = (min_sec > 0.0 && min_sec < 10.0) ? (uint64_t)(min_sec * 1e9) : 100000ULL;
@@ -165,7 +192,7 @@ void nve_win_cam_probe_device_controls(IMFMediaSource* source, NveWinDeviceRange
     IUnknown_Release((IUnknown*)proc_amp);
   }
 
-  out->has_torch = nve_win_probe_ks_torch(source);
+  nve_win_probe_ks_controls(source, out);
 }
 
 static bool nve_win_enum_video_activates(IMFActivate*** out_list, UINT32* out_count) {
@@ -194,13 +221,16 @@ int32_t nve_win_cam_capabilities_impl(
     void* host_ctx, NveSurfaceToken surface, NveHybridCameraCapabilities* out_ok) {
   (void)surface;
   if (host_ctx == NULL || out_ok == NULL) return NVE_MOD_INVALID_ARG;
+  NveCameraWinCore* core = (NveCameraWinCore*)host_ctx;
   memset(out_ok, 0, sizeof(*out_ok));
 
-  bool com_inited = false, mf_started = false;
-  if (!nve_win_cam_ensure_com_mf(&com_inited, &mf_started)) {
+  bool com_inited = false;
+  if (!nve_win_cam_thread_com_enter(&com_inited) || !nve_win_cam_core_ensure_mf(core)) {
+    nve_win_cam_thread_com_leave(com_inited);
     return NVE_MOD_OK;
   }
 
+  /* Query device count via MFEnumDeviceSources WITHOUT activating/shutting down active cameras. */
   IMFActivate** devs = NULL;
   UINT32 count = 0u;
   if (nve_win_enum_video_activates(&devs, &count) && count > 0u) {
@@ -211,53 +241,18 @@ int32_t nve_win_cam_capabilities_impl(
     out_ok->supports_raw = false;
     out_ok->max_concurrent_sessions = count >= 2u ? 2u : 1u;
 
-    for (UINT32 i = 0u; i < count; ++i) {
-      IMFMediaSource* src = NULL;
-      if (SUCCEEDED(IMFActivate_ActivateObject(devs[i], &IID_IMFMediaSource, (void**)&src)) &&
-          src != NULL) {
-        NveWinDeviceRanges ranges;
-        nve_win_cam_probe_device_controls(src, &ranges);
-        if (ranges.has_torch) out_ok->supports_torch = true;
-        IMFPresentationDescriptor* pd = NULL;
-        if (SUCCEEDED(IMFMediaSource_CreatePresentationDescriptor(src, &pd)) && pd != NULL) {
-          DWORD sc = 0u;
-          if (SUCCEEDED(IMFPresentationDescriptor_GetStreamDescriptorCount(pd, &sc))) {
-            for (DWORD s = 0u; s < sc && !out_ok->supports_hdr; ++s) {
-              BOOL sel = FALSE;
-              IMFStreamDescriptor* sd = NULL;
-              if (SUCCEEDED(IMFPresentationDescriptor_GetStreamDescriptorByIndex(pd, s, &sel, &sd)) &&
-                  sd != NULL) {
-                IMFMediaTypeHandler* mth = NULL;
-                if (SUCCEEDED(IMFStreamDescriptor_GetMediaTypeHandler(sd, &mth)) && mth != NULL) {
-                  DWORD mtc = 0u;
-                  (void)IMFMediaTypeHandler_GetMediaTypeCount(mth, &mtc);
-                  for (DWORD m = 0u; m < mtc; ++m) {
-                    IMFMediaType* mt = NULL;
-                    if (SUCCEEDED(IMFMediaTypeHandler_GetMediaTypeByIndex(mth, m, &mt)) && mt != NULL) {
-                      GUID sub;
-                      if (SUCCEEDED(IMFMediaType_GetGUID(mt, &MF_MT_SUBTYPE, &sub)) &&
-                          IsEqualGUID(&sub, &MFVideoFormat_P010)) {
-                        out_ok->supports_hdr = true;
-                      }
-                      IUnknown_Release((IUnknown*)mt);
-                    }
-                    if (out_ok->supports_hdr) break;
-                  }
-                  IUnknown_Release((IUnknown*)mth);
-                }
-                IUnknown_Release((IUnknown*)sd);
-              }
-            }
-          }
-          IUnknown_Release((IUnknown*)pd);
-        }
-        (void)IMFMediaSource_Shutdown(src);
-        IUnknown_Release((IUnknown*)src);
+    AcquireSRWLockShared(&core->lock);
+    for (uint32_t i = 0u; i < NVE_WIN_CAM_MAX_SESSIONS; ++i) {
+      NveWinCameraSession* s = core->sessions[i];
+      if (s != NULL && !s->headless) {
+        if (s->ranges.has_torch) out_ok->supports_torch = true;
+        if (s->hdr_enabled) out_ok->supports_hdr = true;
       }
     }
+    ReleaseSRWLockShared(&core->lock);
   }
   nve_win_free_activates(devs, count);
-  nve_win_cam_release_com_mf(com_inited, mf_started);
+  nve_win_cam_thread_com_leave(com_inited);
   return NVE_MOD_OK;
 }
 
@@ -265,7 +260,7 @@ int32_t nve_win_cam_check_permission_impl(
     void* host_ctx, NveSurfaceToken surface, uint8_t include_audio,
     NveHybridCameraPermissionState* out_ok) {
   (void)surface;
-  if (host_ctx == NULL || out_ok == NULL) return NVE_MOD_INVALID_ARG;
+  if (host_ctx == NULL || out_ok == NULL || include_audio > 1u) return NVE_MOD_INVALID_ARG;
   NveHybridCameraPermissionState cam = nve_win_read_consent_store(L"webcam");
   if (include_audio != 0u && cam == NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED) {
     const NveHybridCameraPermissionState mic = nve_win_read_consent_store(L"microphone");
@@ -278,7 +273,7 @@ int32_t nve_win_cam_check_permission_impl(
 int32_t nve_win_cam_request_permission_impl(
     void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint8_t include_audio,
     NveAsyncBytesDone on_done, void* done_ctx) {
-  if (host_ctx == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
+  if (host_ctx == NULL || on_done == NULL || include_audio > 1u) return NVE_MOD_INVALID_ARG;
   NveCameraWinCore* core = (NveCameraWinCore*)host_ctx;
   if (nve_win_cam_cancel_is_recorded(core, request_id)) {
     nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
@@ -294,9 +289,11 @@ int32_t nve_win_cam_list_devices_impl(
     void* host_ctx, NveSurfaceToken surface, NveBytesSink on_ok, void* ok_ctx) {
   (void)surface;
   if (host_ctx == NULL || on_ok == NULL) return NVE_MOD_INVALID_ARG;
+  NveCameraWinCore* core = (NveCameraWinCore*)host_ctx;
 
-  bool com_inited = false, mf_started = false;
-  if (!nve_win_cam_ensure_com_mf(&com_inited, &mf_started)) {
+  bool com_inited = false;
+  if (!nve_win_cam_thread_com_enter(&com_inited) || !nve_win_cam_core_ensure_mf(core)) {
+    nve_win_cam_thread_com_leave(com_inited);
     return NVE_MOD_INTERNAL_ERROR;
   }
 
@@ -329,12 +326,21 @@ int32_t nve_win_cam_list_devices_impl(
     memset(&ranges, 0, sizeof(ranges));
     ranges.min_zoom = 1.0f;
     ranges.max_zoom = 1.0f;
-    IMFMediaSource* src = NULL;
-    if (SUCCEEDED(IMFActivate_ActivateObject(devs[i], &IID_IMFMediaSource, (void**)&src)) &&
-        src != NULL) {
-      nve_win_cam_probe_device_controls(src, &ranges);
-      (void)IMFMediaSource_Shutdown(src);
-      IUnknown_Release((IUnknown*)src);
+    /* Reuse capabilities from an already-open session so we never ShutDown a live camera! */
+    NveWinCameraSession* live = nve_win_cam_session_lookup_by_device(core, sym_w);
+    if (live != NULL) {
+      AcquireSRWLockShared(&live->state_lock);
+      ranges = live->ranges;
+      ReleaseSRWLockShared(&live->state_lock);
+      nve_win_cam_session_release(live);
+    } else {
+      IMFMediaSource* src = NULL;
+      if (SUCCEEDED(IMFActivate_ActivateObject(devs[i], &IID_IMFMediaSource, (void**)&src)) &&
+          src != NULL) {
+        nve_win_cam_probe_device_controls(src, &ranges);
+        (void)IMFMediaSource_Shutdown(src);
+        IUnknown_Release((IUnknown*)src);
+      }
     }
 
     const NveHybridCameraPosition pos = nve_win_infer_position(name_w, sym_w);
@@ -375,7 +381,7 @@ int32_t nve_win_cam_list_devices_impl(
                         : NVE_MOD_CODEC;
   nve_c11_writer_free(&w);
   nve_win_free_activates(devs, raw_count);
-  nve_win_cam_release_com_mf(com_inited, mf_started);
+  nve_win_cam_thread_com_leave(com_inited);
   return rc;
 }
 
@@ -391,42 +397,55 @@ int32_t nve_win_cam_list_formats_impl(
   if (!nve_win_cam_utf8_to_wide((const char*)device_id_ptr, device_id_len, target_w, 512u)) {
     return NVE_MOD_INVALID_ARG;
   }
+  NveCameraWinCore* core = (NveCameraWinCore*)host_ctx;
 
-  bool com_inited = false, mf_started = false;
-  if (!nve_win_cam_ensure_com_mf(&com_inited, &mf_started)) return NVE_MOD_INTERNAL_ERROR;
-
-  IMFActivate** devs = NULL;
-  UINT32 dev_count = 0u;
-  IMFActivate* matched = NULL;
-  if (nve_win_enum_video_activates(&devs, &dev_count)) {
-    for (UINT32 i = 0u; i < dev_count; ++i) {
-      WCHAR* sym_w = NULL;
-      UINT32 cch = 0u;
-      if (SUCCEEDED(IMFActivate_GetAllocatedString(
-              devs[i], &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &sym_w, &cch)) &&
-          sym_w != NULL) {
-        if (wcscmp(sym_w, target_w) == 0) {
-          matched = devs[i];
-          IUnknown_AddRef((IUnknown*)matched);
-        }
-        CoTaskMemFree(sym_w);
-        if (matched != NULL) break;
-      }
-    }
-  }
-  nve_win_free_activates(devs, dev_count);
-  if (matched == NULL) {
-    nve_win_cam_release_com_mf(com_inited, mf_started);
-    return NVE_MOD_NOT_FOUND;
+  bool com_inited = false;
+  if (!nve_win_cam_thread_com_enter(&com_inited) || !nve_win_cam_core_ensure_mf(core)) {
+    nve_win_cam_thread_com_leave(com_inited);
+    return NVE_MOD_INTERNAL_ERROR;
   }
 
   IMFMediaSource* src = NULL;
-  if (FAILED(IMFActivate_ActivateObject(matched, &IID_IMFMediaSource, (void**)&src)) || src == NULL) {
-    IUnknown_Release((IUnknown*)matched);
-    nve_win_cam_release_com_mf(com_inited, mf_started);
-    return NVE_MOD_IO_ERROR;
+  bool should_shutdown_src = false;
+  NveWinCameraSession* live = nve_win_cam_session_lookup_by_device(core, target_w);
+  if (live != NULL) {
+    src = nve_win_cam_session_get_source(live);
+    nve_win_cam_session_release(live);
   }
-  IUnknown_Release((IUnknown*)matched);
+  if (src == NULL) {
+    IMFActivate** devs = NULL;
+    UINT32 dev_count = 0u;
+    IMFActivate* matched = NULL;
+    if (nve_win_enum_video_activates(&devs, &dev_count)) {
+      for (UINT32 i = 0u; i < dev_count; ++i) {
+        WCHAR* sym_w = NULL;
+        UINT32 cch = 0u;
+        if (SUCCEEDED(IMFActivate_GetAllocatedString(
+                devs[i], &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &sym_w, &cch)) &&
+            sym_w != NULL) {
+          if (wcscmp(sym_w, target_w) == 0) {
+            matched = devs[i];
+            IUnknown_AddRef((IUnknown*)matched);
+          }
+          CoTaskMemFree(sym_w);
+          if (matched != NULL) break;
+        }
+      }
+    }
+    nve_win_free_activates(devs, dev_count);
+    if (matched == NULL) {
+      nve_win_cam_thread_com_leave(com_inited);
+      return NVE_MOD_NOT_FOUND;
+    }
+    if (FAILED(IMFActivate_ActivateObject(matched, &IID_IMFMediaSource, (void**)&src)) ||
+        src == NULL) {
+      IUnknown_Release((IUnknown*)matched);
+      nve_win_cam_thread_com_leave(com_inited);
+      return NVE_MOD_IO_ERROR;
+    }
+    IUnknown_Release((IUnknown*)matched);
+    should_shutdown_src = true;
+  }
 
   NveC11WireWriter w;
   nve_c11_writer_init(&w);
@@ -456,13 +475,10 @@ int32_t nve_win_cam_list_formats_impl(
     }
 
     DWORD mtc = 0u;
-    if (video_mth != NULL) {
-      (void)IMFMediaTypeHandler_GetMediaTypeCount(video_mth, &mtc);
-    }
+    if (video_mth != NULL) (void)IMFMediaTypeHandler_GetMediaTypeCount(video_mth, &mtc);
     const size_t total =
         mtc < (DWORD)NVE_C11_WIRE_MAX_ITEMS ? (size_t)mtc : (size_t)NVE_C11_WIRE_MAX_ITEMS;
 
-    /* Count valid video formats first so wire vector length is exact. */
     size_t valid_count = 0u;
     for (size_t i = 0u; i < total; ++i) {
       IMFMediaType* mt = NULL;
@@ -472,7 +488,7 @@ int32_t nve_win_cam_list_formats_impl(
         UINT64 sz_packed = 0u;
         NveHybridCameraPixelFormatKind pf = NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12;
         if (SUCCEEDED(IMFMediaType_GetGUID(mt, &MF_MT_SUBTYPE, &sub)) &&
-            nve_camera_win_fourcc_to_pixel_format(nve_mf_subtype_to_fourcc(&sub), &pf) &&
+            nve_camera_win_fourcc_to_pixel_format(nve_win_cam_mf_subtype_to_fourcc(&sub), &pf) &&
             SUCCEEDED(IMFMediaType_GetUINT64(mt, &MF_MT_FRAME_SIZE, &sz_packed)) &&
             (uint32_t)(sz_packed >> 32u) > 0u && (uint32_t)(sz_packed & 0xFFFFFFFFu) > 0u) {
           valid_count += 1u;
@@ -492,7 +508,7 @@ int32_t nve_win_cam_list_formats_impl(
         NveHybridCameraPixelFormatKind pf = NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12;
         const uint32_t fcc =
             SUCCEEDED(IMFMediaType_GetGUID(mt, &MF_MT_SUBTYPE, &sub))
-                ? nve_mf_subtype_to_fourcc(&sub)
+                ? nve_win_cam_mf_subtype_to_fourcc(&sub)
                 : 0u;
         if (nve_camera_win_fourcc_to_pixel_format(fcc, &pf) &&
             SUCCEEDED(IMFMediaType_GetUINT64(mt, &MF_MT_FRAME_SIZE, &sz_packed))) {
@@ -516,8 +532,6 @@ int32_t nve_win_cam_list_formats_impl(
             fv.min_fps = fps;
             fv.max_fps = fps;
             fv.supports_video_hdr = (fcc == NVE_WIN_CAM_FCC_P010);
-            fv.supports_photo_hdr = false;
-            fv.supports_low_light_boost = false;
             fv.pixel_format = pf;
             fv.supported_stabilization_ptr = stab_off;
             fv.supported_stabilization_len = 1u;
@@ -535,9 +549,9 @@ int32_t nve_win_cam_list_formats_impl(
   }
 
   nve_c11_writer_free(&w);
-  (void)IMFMediaSource_Shutdown(src);
+  if (should_shutdown_src) (void)IMFMediaSource_Shutdown(src);
   IUnknown_Release((IUnknown*)src);
-  nve_win_cam_release_com_mf(com_inited, mf_started);
+  nve_win_cam_thread_com_leave(com_inited);
   return rc;
 }
 
@@ -588,12 +602,9 @@ IMFActivate* nve_win_cam_activate_for_config(
         chosen = devs[i];
         IUnknown_AddRef((IUnknown*)chosen);
         if (out_symlink != NULL && out_symlink_cap > 0u && sym_w != NULL) {
-          wcsncpy(out_symlink, sym_w, out_symlink_cap - 1u);
-          out_symlink[out_symlink_cap - 1u] = L'\0';
+          nve_win_cam_wcs_copy(out_symlink, out_symlink_cap, sym_w);
         }
-        if (out_is_front != NULL) {
-          *out_is_front = (pos == NVE_HYBRID_CAMERA_POSITION_FRONT);
-        }
+        if (out_is_front != NULL) *out_is_front = (pos == NVE_HYBRID_CAMERA_POSITION_FRONT);
       }
       if (sym_w != NULL) CoTaskMemFree(sym_w);
       if (name_w != NULL) CoTaskMemFree(name_w);

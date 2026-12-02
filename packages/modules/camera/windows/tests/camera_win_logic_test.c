@@ -244,6 +244,19 @@ static void test_photo_paths_orientation_surface_and_ops_abi(void) {
   CHECK(nve_camera_win_exif_orientation_deg(6u) == 90u);
   CHECK(nve_camera_win_exif_orientation_deg(8u) == 270u);
 
+  /* BGRA8 -> 24-bpp BGR packing (with padded source stride and bounds checks). */
+  const uint8_t src_bgra[2 * 12] = {
+      10, 20, 30, 255, 40, 50, 60, 128, 99, 99, 99, 99,
+      70, 80, 90, 64,  11, 22, 33, 0,   88, 88, 88, 88,
+  };
+  uint8_t dst_bgr[2 * 6];
+  memset(dst_bgr, 0xCC, sizeof(dst_bgr));
+  CHECK(!nve_camera_win_bgra_to_bgr24(src_bgra, 2u, 2u, 4u, dst_bgr, sizeof(dst_bgr)));
+  CHECK(!nve_camera_win_bgra_to_bgr24(src_bgra, 2u, 2u, 12u, dst_bgr, sizeof(dst_bgr) - 1u));
+  CHECK(nve_camera_win_bgra_to_bgr24(src_bgra, 2u, 2u, 12u, dst_bgr, sizeof(dst_bgr)));
+  const uint8_t expected_bgr[12] = {10, 20, 30, 40, 50, 60, 70, 80, 90, 11, 22, 33};
+  CHECK(memcmp(dst_bgr, expected_bgr, sizeof(expected_bgr)) == 0);
+
   const NveSurfaceToken null_dirty = {0u, 99u};
   const NveSurfaceToken null_clean = nve_camera_win_surface_canonical(null_dirty);
   CHECK(null_clean.surface_id == 0u && null_clean.reload_gen == 0u);

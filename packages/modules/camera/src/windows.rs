@@ -186,29 +186,53 @@ impl WinCameraCore {
     }
 
     pub fn set_frame_handler(&self, handler: Option<CameraFrameHandler>) {
-        let active = handler.is_some();
+        if handler.is_none() {
+            // Drain all in-flight C frame callbacks BEFORE dropping the Rust closure.
+            // SAFETY: `self.state.raw` is live for `&self` and drains `inflight_frame_cb`.
+            unsafe {
+                nve_camera_win_rs_core_set_frame_callback(
+                    self.state.raw.as_ptr(),
+                    None,
+                    ptr::null_mut(),
+                );
+            }
+            *self.state.frame_cb.write().unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        }
         *self.state.frame_cb.write().unwrap_or_else(|e| e.into_inner()) = handler;
         let ctx_ptr = Arc::as_ptr(&self.state) as *mut c_void;
-        // SAFETY: `Arc<WinCameraCoreState>` stays pinned until `Drop` clears the C callback.
+        // SAFETY: `Arc<WinCameraCoreState>` stays pinned until `Drop` clears and drains callbacks.
         unsafe {
             nve_camera_win_rs_core_set_frame_callback(
                 self.state.raw.as_ptr(),
-                active.then_some(win_frame_trampoline),
-                if active { ctx_ptr } else { ptr::null_mut() },
+                Some(win_frame_trampoline),
+                ctx_ptr,
             );
         }
     }
 
     pub fn set_session_closed_handler(&self, handler: Option<CameraSessionClosedHandler>) {
-        let active = handler.is_some();
+        if handler.is_none() {
+            // Drain all in-flight C session-closed callbacks BEFORE dropping the Rust closure.
+            // SAFETY: `self.state.raw` is live for `&self` and drains `inflight_closed_cb`.
+            unsafe {
+                nve_camera_win_rs_core_set_session_closed_callback(
+                    self.state.raw.as_ptr(),
+                    None,
+                    ptr::null_mut(),
+                );
+            }
+            *self.state.closed_cb.write().unwrap_or_else(|e| e.into_inner()) = None;
+            return;
+        }
         *self.state.closed_cb.write().unwrap_or_else(|e| e.into_inner()) = handler;
         let ctx_ptr = Arc::as_ptr(&self.state) as *mut c_void;
-        // SAFETY: `Arc<WinCameraCoreState>` stays pinned until `Drop` clears the C callback.
+        // SAFETY: `Arc<WinCameraCoreState>` stays pinned until `Drop` clears and drains callbacks.
         unsafe {
             nve_camera_win_rs_core_set_session_closed_callback(
                 self.state.raw.as_ptr(),
-                active.then_some(win_session_closed_trampoline),
-                if active { ctx_ptr } else { ptr::null_mut() },
+                Some(win_session_closed_trampoline),
+                ctx_ptr,
             );
         }
     }

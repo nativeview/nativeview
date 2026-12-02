@@ -53,12 +53,15 @@ endif()
 if(WIN32 AND NOT TARGET nve_camera_win_core)
   add_library(nve_camera_win_core STATIC EXCLUDE_FROM_ALL
     windows/nve_camera_win_logic.c
+    windows/nve_camera_win_core_state.c
     windows/nve_camera_win_ops.c
     windows/nve_camera_win_discovery.c
     windows/nve_camera_win_d3d11.c
+    windows/nve_camera_win_frame.c
     windows/nve_camera_win_session.c
     windows/nve_camera_win_controls.c
     windows/nve_camera_win_capture.c
+    windows/nve_camera_win_recorder.c
   )
   add_library(nve::camera_win_core ALIAS nve_camera_win_core)
   set_target_properties(nve_camera_win_core PROPERTIES
@@ -73,6 +76,7 @@ if(WIN32 AND NOT TARGET nve_camera_win_core)
       "${CMAKE_CURRENT_SOURCE_DIR}/windows"
   )
   if(MSVC)
+    target_compile_definitions(nve_camera_win_core PRIVATE _CRT_SECURE_NO_WARNINGS=1)
     target_compile_options(nve_camera_win_core PRIVATE /W4 /WX /utf-8)
   else()
     target_compile_options(nve_camera_win_core PRIVATE -Wall -Wextra -Werror)

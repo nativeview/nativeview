@@ -5,10 +5,14 @@
 
 #include <nve/camera/CameraHybridWire.generated.h>
 
-#if defined(__has_include) && __has_include(<nve/camera/nve_camera_policy.generated.h>)
+#ifdef __has_include
+#if __has_include(<nve/camera/nve_camera_policy.generated.h>)
 #include <nve/camera/nve_camera_policy.generated.h>
 #else
 #include "../cxx/include/nve/camera/nve_camera_policy.generated.h"
+#endif
+#else
+#include <nve/camera/nve_camera_policy.generated.h>
 #endif
 
 #include <ctype.h>
@@ -480,6 +484,30 @@ uint16_t nve_camera_win_exif_orientation_deg(uint16_t exif_tag) {
   if (exif_tag == 5u || exif_tag == 6u) return 90u;
   if (exif_tag == 7u || exif_tag == 8u) return 270u;
   return 0u;
+}
+
+bool nve_camera_win_bgra_to_bgr24(
+    const uint8_t* src_bgra,
+    uint32_t width,
+    uint32_t height,
+    uint32_t src_stride_bytes,
+    uint8_t* dst_bgr24,
+    size_t dst_cap_bytes) {
+  if (src_bgra == NULL || dst_bgr24 == NULL || width == 0u || height == 0u) return false;
+  if ((uint64_t)width * 4ULL > (uint64_t)src_stride_bytes) return false;
+  const uint64_t dst_row = (uint64_t)width * 3ULL;
+  const uint64_t dst_total = dst_row * (uint64_t)height;
+  if (dst_total > (uint64_t)dst_cap_bytes) return false;
+  for (uint32_t y = 0u; y < height; ++y) {
+    const uint8_t* srow = src_bgra + (size_t)y * (size_t)src_stride_bytes;
+    uint8_t* drow = dst_bgr24 + (size_t)y * (size_t)dst_row;
+    for (uint32_t x = 0u; x < width; ++x) {
+      drow[x * 3u + 0u] = srow[x * 4u + 0u];
+      drow[x * 3u + 1u] = srow[x * 4u + 1u];
+      drow[x * 3u + 2u] = srow[x * 4u + 2u];
+    }
+  }
+  return true;
 }
 
 NveSurfaceToken nve_camera_win_surface_canonical(NveSurfaceToken surface) {

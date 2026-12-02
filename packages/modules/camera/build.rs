@@ -165,12 +165,15 @@ fn main() -> Result<(), Box<dyn Error>> {
 
         let sources = [
             "windows/nve_camera_win_logic.c",
+            "windows/nve_camera_win_core_state.c",
             "windows/nve_camera_win_ops.c",
             "windows/nve_camera_win_discovery.c",
             "windows/nve_camera_win_d3d11.c",
+            "windows/nve_camera_win_frame.c",
             "windows/nve_camera_win_session.c",
             "windows/nve_camera_win_controls.c",
             "windows/nve_camera_win_capture.c",
+            "windows/nve_camera_win_recorder.c",
         ];
         let mut build = cc::Build::new();
         for src in sources {
@@ -183,7 +186,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include(&inc_dir)
             .define("NVE_CAMERA_WIN_RUST_BUILD", "1");
         if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
-            build.flag("/std:c11").flag("/W4").flag("/WX").flag("/utf-8");
+            build
+                .define("_CRT_SECURE_NO_WARNINGS", "1")
+                .flag("/std:c11")
+                .flag("/W4")
+                .flag("/WX")
+                .flag("/utf-8");
         } else {
             build
                 .flag("-std=c11")

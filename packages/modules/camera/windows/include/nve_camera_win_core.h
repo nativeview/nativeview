@@ -44,6 +44,7 @@ extern "C" {
 #define nve_camera_win_disk_should_stop nve_camera_win_rs_disk_should_stop
 #define nve_camera_win_resolve_photo_paths nve_camera_win_rs_resolve_photo_paths
 #define nve_camera_win_exif_orientation_deg nve_camera_win_rs_exif_orientation_deg
+#define nve_camera_win_bgra_to_bgr24 nve_camera_win_rs_bgra_to_bgr24
 #define nve_camera_win_surface_canonical nve_camera_win_rs_surface_canonical
 #define nve_camera_win_surface_allows nve_camera_win_rs_surface_allows
 #define nve_camera_win_init_test_ops nve_camera_win_rs_init_test_ops
@@ -252,6 +253,16 @@ void nve_camera_win_resolve_photo_paths(
 
 /* Converts TIFF/EXIF orientation tag (`1..=8`) to clockwise rotation degrees (`0/90/180/270`). */
 uint16_t nve_camera_win_exif_orientation_deg(uint16_t exif_tag);
+
+/* Packs 32-bpp BGRA pixels into tightly-packed 24-bpp BGR rows (`dst_stride == w * 3`) for WIC
+ * JPEG encoders that negotiate `GUID_WICPixelFormat24bppBGR`. Returns `false` on invalid args. */
+bool nve_camera_win_bgra_to_bgr24(
+    const uint8_t* src_bgra,
+    uint32_t width,
+    uint32_t height,
+    uint32_t src_stride_bytes,
+    uint8_t* dst_bgr24,
+    size_t dst_cap_bytes);
 
 /* Surface-scoped token helpers matching Direct-FFI ownership semantics. */
 NveSurfaceToken nve_camera_win_surface_canonical(NveSurfaceToken surface);
