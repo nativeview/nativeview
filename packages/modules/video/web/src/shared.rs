@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
-use nve_abi::{NveDirectEventSink, SurfaceToken};
-use nve_host_services::ServiceError;
+use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 use nve_video::{
     emit_video_ended, emit_video_error, emit_video_progress, emit_video_ready,
     emit_video_state_changed, validate_media_uri, validate_playback_rate, validate_volume,
@@ -14,6 +13,12 @@ use nve_video::{
 };
 
 static NEXT_INSTANCE_ID: AtomicU64 = AtomicU64::new(1);
+
+#[inline]
+pub(crate) fn matches_surface(owner: SurfaceToken, caller: SurfaceToken) -> bool {
+    let caller = caller.canonicalize();
+    caller.is_null() || owner.is_null() || owner == caller
+}
 
 /// Decision computed during `sync_connected` for zero-reload SSR hydration.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,11 +131,18 @@ impl WebVideoShared {
         }
     }
 
+    pub fn has_authorized_session(&self, surface: SurfaceToken, session_id: u32) -> bool {
+        let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .get(&session_id)
+            .is_some_and(|s| matches_surface(s.owner_surface, surface))
+    }
+
     pub fn create_session(
         &self,
         surface: SurfaceToken,
         config: VideoPlayerConfig,
-    ) -> Result<u32, ServiceError> {
+    ) -> Result<u32, NveModStatus> {
         let source_uri = if config.source_uri.is_empty() {
             String::new()
         } else {
@@ -182,12 +194,19 @@ impl WebVideoShared {
         Ok(session_id)
     }
 
-    pub fn close_session(&self, session_id: u32) -> Result<WebVideoSessionState, ServiceError> {
-        self.sessions
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&session_id)
-            .ok_or(ServiceError::NotFound)
+    pub fn close_session(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<WebVideoSessionState, NveModStatus> {
+        let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(existing) = guard.get(&session_id) else {
+            return Err(NveModStatus::NotFound);
+        };
+        if !matches_surface(existing.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
+        guard.remove(&session_id).ok_or(NveModStatus::NotFound)
     }
 
     pub fn session_clone(&self, session_id: u32) -> Option<WebVideoSessionState> {
@@ -227,13 +246,21 @@ impl WebVideoShared {
             .len()
     }
 
-    pub fn set_source(&self, session_id: u32, uri: &str) -> Result<(String, bool), ServiceError> {
-        let valid = validate_media_uri(uri, MediaUriSchemePolicy::Web)?.to_owned();
-        let (owner, next_state, autoplay) = {
+    pub fn set_source(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        uri: &str,
+    ) -> Result<(String, bool), NveModStatus> {
+        let (owner, valid, next_state, autoplay) = {
             let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
+            let valid = validate_media_uri(uri, MediaUriSchemePolicy::Web)?.to_owned();
             s.source_uri = valid.clone();
             s.snapshot.position_ms = 0;
             s.snapshot.duration_ms = 0;
@@ -246,18 +273,26 @@ impl WebVideoShared {
                 VideoPlaybackState::Loading
             };
             s.snapshot.state = next_state;
-            (s.owner_surface, next_state, s.autoplay)
+            (s.owner_surface, valid, next_state, s.autoplay)
         };
         self.emit_state_changed(owner, session_id, next_state);
         Ok((valid, autoplay))
     }
 
-    pub fn mark_state(&self, session_id: u32, state: VideoPlaybackState) -> Result<(), ServiceError> {
+    pub fn mark_state_for_surface(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        state: VideoPlaybackState,
+    ) -> Result<(), NveModStatus> {
         let (owner, changed) = {
             let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
             let changed = s.snapshot.state != state;
             s.snapshot.state = state;
             (s.owner_surface, changed)
@@ -266,6 +301,10 @@ impl WebVideoShared {
             self.emit_state_changed(owner, session_id, state);
         }
         Ok(())
+    }
+
+    pub fn mark_state(&self, session_id: u32, state: VideoPlaybackState) -> Result<(), NveModStatus> {
+        self.mark_state_for_surface(SurfaceToken::NULL, session_id, state)
     }
 
     /// Snapshots `position_ms` on view detach and returns `true` if the DOM element must be
@@ -311,7 +350,7 @@ impl WebVideoShared {
             };
             (s.owner_surface, next)
         };
-        if let Some(sink) = self.event_sink() {
+        if !owner.is_null() && let Some(sink) = self.event_sink() {
             let _ = emit_video_ready(sink, owner, session_id, duration_ms, width, height);
             if let Some(st) = next_state {
                 let _ = emit_video_state_changed(sink, owner, session_id, st);
@@ -339,7 +378,7 @@ impl WebVideoShared {
             }
             s.owner_surface
         };
-        if let Some(sink) = self.event_sink() {
+        if !owner.is_null() && let Some(sink) = self.event_sink() {
             let _ = emit_video_progress(sink, owner, session_id, position_ms, duration_ms, buffered_ms);
         }
     }
@@ -356,7 +395,7 @@ impl WebVideoShared {
             }
             (s.owner_surface, state_changed)
         };
-        if let Some(sink) = self.event_sink() {
+        if !owner.is_null() && let Some(sink) = self.event_sink() {
             let _ = emit_video_ended(sink, owner, session_id);
             if state_changed {
                 let _ = emit_video_state_changed(sink, owner, session_id, VideoPlaybackState::Ended);
@@ -373,7 +412,7 @@ impl WebVideoShared {
             s.snapshot.state = VideoPlaybackState::Failed;
             s.owner_surface
         };
-        if let Some(sink) = self.event_sink() {
+        if !owner.is_null() && let Some(sink) = self.event_sink() {
             let _ = emit_video_error(sink, owner, session_id, code, message);
             let _ = emit_video_state_changed(sink, owner, session_id, VideoPlaybackState::Failed);
         }
@@ -385,7 +424,7 @@ impl WebVideoShared {
         session_id: u32,
         state: VideoPlaybackState,
     ) {
-        if let Some(sink) = self.event_sink() {
+        if !owner.is_null() && let Some(sink) = self.event_sink() {
             let _ = emit_video_state_changed(sink, owner, session_id, state);
         }
     }

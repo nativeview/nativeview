@@ -12,14 +12,16 @@ pub(crate) use wasm as wasm_impl;
 
 use std::sync::Arc;
 
-use nve_abi::{NveDirectEventSink, SurfaceToken};
-use nve_host_services::ServiceError;
+use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 use nve_video::{
     validate_playback_rate, validate_volume, VideoBackend, VideoCapabilities,
     VideoPlaybackSnapshot, VideoPlaybackState, VideoPlayerConfig,
 };
 
-pub use shared::{compute_hydration_src_action, HydrationSrcAction, WebVideoSessionState, WebVideoShared};
+use shared::matches_surface;
+pub use shared::{
+    compute_hydration_src_action, HydrationSrcAction, WebVideoSessionState, WebVideoShared,
+};
 pub use system::VideoWebSystem;
 
 /// Browser `HTMLVideoElement` Direct-FFI video backend (`Send + Sync`, zero `unsafe impl`).
@@ -73,7 +75,7 @@ impl WebVideo {
         let ids = self.shared.session_ids_for_surface(surface);
         let count = ids.len();
         for sid in ids {
-            let _ = VideoBackend::close_session(self, sid);
+            let _ = VideoBackend::close_session(self, surface, sid);
         }
         count
     }
@@ -81,7 +83,7 @@ impl WebVideo {
     /// Closes every active video session owned by this backend.
     pub fn close_all_sessions(&self) {
         for sid in self.shared.all_session_ids() {
-            let _ = VideoBackend::close_session(self, sid);
+            let _ = VideoBackend::close_session(self, SurfaceToken::NULL, sid);
         }
         #[cfg(target_arch = "wasm32")]
         wasm_impl::close_all_dom(self.shared.instance_id());
@@ -90,33 +92,39 @@ impl WebVideo {
 
 impl Drop for WebVideo {
     fn drop(&mut self) {
+        self.shared.set_event_sink(None);
         self.close_all_sessions();
     }
 }
 
 impl VideoBackend for WebVideo {
     #[inline]
-    fn capabilities(&self) -> Result<VideoCapabilities, ServiceError> {
+    fn capabilities(&self, _surface: SurfaceToken) -> Result<VideoCapabilities, NveModStatus> {
         Ok(self.shared.capabilities())
     }
 
-    fn create_session_for_surface(
+    fn create_session(
         &self,
         surface: SurfaceToken,
         config: VideoPlayerConfig,
-    ) -> Result<u32, ServiceError> {
+    ) -> Result<u32, NveModStatus> {
         self.shared.create_session(surface, config)
     }
 
-    fn close_session(&self, session_id: u32) -> Result<(), ServiceError> {
-        let _ = self.shared.close_session(session_id)?;
+    fn close_session(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+        let _ = self.shared.close_session(surface, session_id)?;
         #[cfg(target_arch = "wasm32")]
         wasm_impl::close_session_dom(self.shared.instance_id(), session_id);
         Ok(())
     }
 
-    fn set_source(&self, session_id: u32, uri: &str) -> Result<(), ServiceError> {
-        let (valid, autoplay) = self.shared.set_source(session_id, uri)?;
+    fn set_source(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        uri: &str,
+    ) -> Result<(), NveModStatus> {
+        let (valid, autoplay) = self.shared.set_source(surface, session_id, uri)?;
         #[cfg(target_arch = "wasm32")]
         wasm_impl::set_source_sync(
             self.shared.instance_id(),
@@ -130,9 +138,9 @@ impl VideoBackend for WebVideo {
         Ok(())
     }
 
-    fn play(&self, session_id: u32) -> Result<(), ServiceError> {
+    fn play(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
         self.shared
-            .mark_state(session_id, VideoPlaybackState::Playing)?;
+            .mark_state_for_surface(surface, session_id, VideoPlaybackState::Playing)?;
         // MUST run synchronously inside the Direct-FFI call so browser transient user activation
         // is preserved when `play()` is invoked from a click/key handler.
         #[cfg(target_arch = "wasm32")]
@@ -140,7 +148,10 @@ impl VideoBackend for WebVideo {
         Ok(())
     }
 
-    fn pause(&self, session_id: u32) -> Result<(), ServiceError> {
+    fn pause(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
+        if !self.shared.has_authorized_session(surface, session_id) {
+            return Err(NveModStatus::NotFound);
+        }
         #[cfg(target_arch = "wasm32")]
         if let Some(pos_ms) = wasm_impl::pause_sync(self.shared.instance_id(), session_id)
             && let Some(s) = self
@@ -149,53 +160,82 @@ impl VideoBackend for WebVideo {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .get_mut(&session_id)
+            && matches_surface(s.owner_surface, surface)
         {
             s.snapshot.position_ms = pos_ms;
         }
         self.shared
-            .mark_state(session_id, VideoPlaybackState::Paused)
+            .mark_state_for_surface(surface, session_id, VideoPlaybackState::Paused)
     }
 
-    fn seek_ms(&self, session_id: u32, position_ms: u64) -> Result<(), ServiceError> {
-        {
+    fn seek_ms(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        position_ms: u64,
+    ) -> Result<(), NveModStatus> {
+        let clamped = {
             let mut guard = self
                 .shared
                 .sessions
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
-            s.snapshot.position_ms = if s.snapshot.duration_ms > 0 {
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
+            let clamped = if s.snapshot.duration_ms > 0 {
                 position_ms.min(s.snapshot.duration_ms)
             } else {
                 position_ms
             };
-        }
+            s.snapshot.position_ms = clamped;
+            clamped
+        };
         #[cfg(target_arch = "wasm32")]
-        wasm_impl::seek_sync(self.shared.instance_id(), session_id, position_ms);
+        wasm_impl::seek_sync(self.shared.instance_id(), session_id, clamped);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = clamped;
         Ok(())
     }
 
-    fn set_volume(&self, session_id: u32, volume: f32) -> Result<(), ServiceError> {
-        let v = validate_volume(volume)?;
-        {
+    fn set_volume(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        volume: f32,
+    ) -> Result<(), NveModStatus> {
+        let v = {
             let mut guard = self
                 .shared
                 .sessions
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
+            let v = validate_volume(volume)?;
             s.snapshot.volume = v;
-        }
+            v
+        };
         #[cfg(target_arch = "wasm32")]
         wasm_impl::set_volume_sync(self.shared.instance_id(), session_id, v);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = v;
         Ok(())
     }
 
-    fn set_muted(&self, session_id: u32, muted: bool) -> Result<(), ServiceError> {
+    fn set_muted(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        muted: bool,
+    ) -> Result<(), NveModStatus> {
         {
             let mut guard = self
                 .shared
@@ -203,8 +243,11 @@ impl VideoBackend for WebVideo {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
             s.snapshot.muted = muted;
         }
         #[cfg(target_arch = "wasm32")]
@@ -212,7 +255,12 @@ impl VideoBackend for WebVideo {
         Ok(())
     }
 
-    fn set_looping(&self, session_id: u32, looping: bool) -> Result<(), ServiceError> {
+    fn set_looping(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        looping: bool,
+    ) -> Result<(), NveModStatus> {
         {
             let mut guard = self
                 .shared
@@ -220,8 +268,11 @@ impl VideoBackend for WebVideo {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
             s.snapshot.looping = looping;
         }
         #[cfg(target_arch = "wasm32")]
@@ -229,38 +280,62 @@ impl VideoBackend for WebVideo {
         Ok(())
     }
 
-    fn set_playback_rate(&self, session_id: u32, rate: f32) -> Result<(), ServiceError> {
-        let r = validate_playback_rate(rate)?;
-        {
+    fn set_playback_rate(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        rate: f32,
+    ) -> Result<(), NveModStatus> {
+        let r = {
             let mut guard = self
                 .shared
                 .sessions
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
+            let r = validate_playback_rate(rate)?;
             s.snapshot.playback_rate = r;
-        }
+            r
+        };
         #[cfg(target_arch = "wasm32")]
         wasm_impl::set_playback_rate_sync(self.shared.instance_id(), session_id, r);
+        #[cfg(not(target_arch = "wasm32"))]
+        let _ = r;
         Ok(())
     }
 
-    fn set_allow_background_audio(&self, session_id: u32, allow: bool) -> Result<(), ServiceError> {
+    fn set_allow_background_audio(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        allow: bool,
+    ) -> Result<(), NveModStatus> {
         let mut guard = self
             .shared
             .sessions
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
         s.snapshot.allow_background_audio = allow;
         Ok(())
     }
 
-    fn set_progress_interval_ms(&self, session_id: u32, interval_ms: u32) -> Result<(), ServiceError> {
+    fn set_progress_interval_ms(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        interval_ms: u32,
+    ) -> Result<(), NveModStatus> {
         {
             let mut guard = self
                 .shared
@@ -268,8 +343,11 @@ impl VideoBackend for WebVideo {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
             s.progress_interval_ms = interval_ms;
         }
         #[cfg(target_arch = "wasm32")]
@@ -282,7 +360,14 @@ impl VideoBackend for WebVideo {
         Ok(())
     }
 
-    fn playback_state(&self, session_id: u32) -> Result<VideoPlaybackSnapshot, ServiceError> {
+    fn playback_state(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<VideoPlaybackSnapshot, NveModStatus> {
+        if !self.shared.has_authorized_session(surface, session_id) {
+            return Err(NveModStatus::NotFound);
+        }
         #[cfg(target_arch = "wasm32")]
         let live = wasm_impl::read_live_metrics(self.shared.instance_id(), session_id);
         let mut guard = self
@@ -291,8 +376,11 @@ impl VideoBackend for WebVideo {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
         #[cfg(target_arch = "wasm32")]
         if let Some((pos, dur, buf, w, h)) = live {
             s.snapshot.position_ms = pos;
@@ -312,11 +400,14 @@ impl VideoBackend for WebVideo {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_abi::SurfaceId;
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+
+    use nve_abi::{HostServiceId, SurfaceId};
     use nve_backend_web::WebBackend;
     use nve_engine::StoreBackend;
     use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
-    use nve_video::{VideoPlayer, VideoResizeMode};
+    use nve_video::{VideoEvent, VideoPlayer, VideoResizeMode, NVE_MOD_VIDEO_SERVICE_ID};
 
     #[test]
     fn ssr_emits_initial_src_only_when_session_id_is_zero_and_validates_urls() {
@@ -436,59 +527,151 @@ mod tests {
     }
 
     #[test]
-    fn web_video_surface_teardown_and_detach_auto_pause_semantics() {
-        let v1 = WebVideo::headless();
-        let v2 = WebVideo::headless();
-        assert_ne!(v1.shared().instance_id(), v2.shared().instance_id());
+    fn web_video_auth_null_suppression_validation_events_and_drop() {
+        let received: Arc<Mutex<Vec<(SurfaceToken, VideoEvent)>>> = Arc::new(Mutex::new(Vec::new()));
+        let recv_ctx = Arc::into_raw(Arc::clone(&received)) as *mut c_void;
 
-        let s1 = SurfaceToken::new(SurfaceId::new(1, 0), 1);
-        let s2 = SurfaceToken::new(SurfaceId::new(2, 0), 1);
+        unsafe extern "C" fn capture(
+            sink_ctx: *mut c_void,
+            target: SurfaceToken,
+            service_id: HostServiceId,
+            event_id: u32,
+            _flags: u32,
+            ptr: *const u8,
+            len: usize,
+        ) -> i32 {
+            assert_eq!(service_id, NVE_MOD_VIDEO_SERVICE_ID);
+            let slice = if len == 0 {
+                &[]
+            } else {
+                // SAFETY: `ptr` is valid for `len` bytes during emission.
+                unsafe { std::slice::from_raw_parts(ptr, len) }
+            };
+            let ev = VideoEvent::read_direct(event_id, slice).expect("valid video event");
+            // SAFETY: `sink_ctx` is live until reclaimed after `WebVideo` drops.
+            let list = unsafe { &*(sink_ctx as *const Mutex<Vec<(SurfaceToken, VideoEvent)>>) };
+            list.lock().unwrap().push((target, ev));
+            NveModStatus::Ok.as_i32()
+        }
 
-        let sid1 = v1
-            .create_session_for_surface(
-                s1,
-                VideoPlayerConfig {
-                    source_uri: "blob:https://app.local/1".to_owned(),
-                    autoplay: true,
-                    muted: false,
-                    looping: false,
-                    allow_background_audio: false,
-                    volume: 1.0,
-                    playback_rate: 1.0,
-                    progress_interval_ms: 0,
-                },
-            )
-            .unwrap();
-        let sid2 = v1
-            .create_session_for_surface(
-                s2,
-                VideoPlayerConfig {
-                    source_uri: "https://cdn.nve.dev/bg.mp4".to_owned(),
-                    autoplay: true,
-                    muted: false,
-                    looping: false,
-                    allow_background_audio: true,
-                    volume: 1.0,
-                    playback_rate: 1.0,
-                    progress_interval_ms: 250,
-                },
-            )
-            .unwrap();
+        let shared_ref = {
+            let v1 = WebVideo::headless();
+            let v2 = WebVideo::headless();
+            assert_ne!(v1.shared().instance_id(), v2.shared().instance_id());
+            v1.set_event_sink(Some(NveDirectEventSink {
+                sink_ctx: recv_ctx,
+                emit_fn: Some(capture),
+            }));
 
-        // Detach auto-pauses when allow_background_audio == false, preserves playing when true.
-        assert!(v1.shared().on_view_detach(sid1, Some(4_200)));
-        let snap1 = v1.playback_state(sid1).unwrap();
-        assert_eq!(snap1.position_ms, 4_200);
-        assert_eq!(snap1.state, VideoPlaybackState::Paused);
+            let s1 = SurfaceToken::new(SurfaceId::new(1, 0), 1);
+            let s2 = SurfaceToken::new(SurfaceId::new(2, 0), 1);
 
-        assert!(!v1.shared().on_view_detach(sid2, Some(8_000)));
-        let snap2 = v1.playback_state(sid2).unwrap();
-        assert_eq!(snap2.position_ms, 8_000);
-        assert_eq!(snap2.state, VideoPlaybackState::Playing);
+            let sid1 = v1
+                .create_session(
+                    s1,
+                    VideoPlayerConfig {
+                        source_uri: "blob:https://app.local/1".to_owned(),
+                        autoplay: true,
+                        muted: false,
+                        looping: false,
+                        allow_background_audio: false,
+                        volume: 1.0,
+                        playback_rate: 1.0,
+                        progress_interval_ms: 0,
+                    },
+                )
+                .unwrap();
+            let sid2 = v1
+                .create_session(
+                    s2,
+                    VideoPlayerConfig {
+                        source_uri: "https://cdn.nve.dev/bg.mp4".to_owned(),
+                        autoplay: true,
+                        muted: false,
+                        looping: false,
+                        allow_background_audio: true,
+                        volume: 1.0,
+                        playback_rate: 1.0,
+                        progress_interval_ms: 250,
+                    },
+                )
+                .unwrap();
 
-        // Surface teardown closes only s1's session.
-        v1.on_surface_teardown(s1);
-        assert!(v1.playback_state(sid1).is_err());
-        assert!(v1.playback_state(sid2).is_ok());
+            // Null-owner session must suppress sink broadcasts.
+            let null_sid = v1
+                .create_session(
+                    SurfaceToken::NULL,
+                    VideoPlayerConfig {
+                        source_uri: "https://cdn.nve.dev/null.mp4".to_owned(),
+                        autoplay: true,
+                        muted: false,
+                        looping: false,
+                        allow_background_audio: false,
+                        volume: 1.0,
+                        playback_rate: 1.0,
+                        progress_interval_ms: 250,
+                    },
+                )
+                .unwrap();
+            v1.shared().record_ready(null_sid, 10_000, 640, 360);
+            v1.shared().record_progress(null_sid, 500, 10_000, 1_000);
+            v1.shared().record_ended(null_sid);
+            v1.shared().record_error(null_sid, -1, "err");
+            assert!(
+                received.lock().unwrap().iter().all(|(t, _)| !t.is_null()),
+                "null-owner broadcasts must be suppressed"
+            );
+
+            // Cross-surface authorization oracle (must return NotFound even with invalid args).
+            assert_eq!(v1.set_source(s2, sid1, "javascript:alert(1)"), Err(NveModStatus::NotFound));
+            assert_eq!(v1.set_volume(s2, sid1, f32::NAN), Err(NveModStatus::NotFound));
+            assert_eq!(v1.set_playback_rate(s2, sid1, 0.0), Err(NveModStatus::NotFound));
+            assert_eq!(v1.pause(s2, sid1), Err(NveModStatus::NotFound));
+            assert_eq!(v1.playback_state(s2, sid1), Err(NveModStatus::NotFound));
+            assert_eq!(v1.close_session(s2, sid1), Err(NveModStatus::NotFound));
+
+            // Owner validation errors.
+            assert_eq!(v1.set_source(s1, sid1, "javascript:alert(1)"), Err(NveModStatus::InvalidArg));
+            assert_eq!(v1.set_volume(s1, sid1, f32::NAN), Err(NveModStatus::InvalidArg));
+            assert_eq!(v1.set_volume(s1, sid1, f32::INFINITY), Err(NveModStatus::InvalidArg));
+            assert_eq!(v1.set_playback_rate(s1, sid1, -1.0), Err(NveModStatus::InvalidArg));
+
+            // Event sink delivery for valid surface-owned session.
+            v1.shared().record_ready(sid2, 30_000, 1280, 720);
+            v1.shared().record_progress(sid2, 1_500, 30_000, 5_000);
+            v1.shared().record_ended(sid2);
+            v1.shared().record_error(sid2, -7, "net");
+            assert!(received.lock().unwrap().iter().any(|(t, ev)| *t == s2
+                && *ev == VideoEvent::Ready {
+                    session_id: sid2,
+                    duration_ms: 30_000,
+                    width: 1280,
+                    height: 720,
+                }));
+
+            // Detach auto-pauses when allow_background_audio == false, preserves playing when true.
+            assert!(v1.shared().on_view_detach(sid1, Some(4_200)));
+            let snap1 = v1.playback_state(s1, sid1).unwrap();
+            assert_eq!(snap1.position_ms, 4_200);
+            assert_eq!(snap1.state, VideoPlaybackState::Paused);
+
+            v1.play(s2, sid2).unwrap();
+            assert!(!v1.shared().on_view_detach(sid2, Some(8_000)));
+            let snap2 = v1.playback_state(s2, sid2).unwrap();
+            assert_eq!(snap2.position_ms, 8_000);
+            assert_eq!(snap2.state, VideoPlaybackState::Playing);
+
+            // Surface teardown closes only s1's session.
+            v1.on_surface_teardown(s1);
+            assert_eq!(v1.playback_state(s1, sid1), Err(NveModStatus::NotFound));
+            assert!(v1.playback_state(s2, sid2).is_ok());
+
+            Arc::clone(v1.shared())
+        };
+        // `WebVideo::drop` must clear the event sink and close all sessions.
+        assert!(shared_ref.event_sink().is_none());
+        assert_eq!(shared_ref.session_count(), 0);
+        // SAFETY: `recv_ctx` was produced by `Arc::into_raw` above and the sink has been cleared.
+        unsafe { drop(Arc::from_raw(recv_ctx as *const Mutex<Vec<(SurfaceToken, VideoEvent)>>)) };
     }
 }

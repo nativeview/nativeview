@@ -7,7 +7,8 @@
 //!   [`MemoryVideo`]).
 //! - **Presentation & SSR-bootstrap plane** ([`VideoPlayer`], `"nve.video_player"`, 0 commands,
 //!   0 table events): binds a `session_id` + `fit` + `controls` + `poster_uri` + `initial_src`.
-//! - **Single-source pure-Rust policy** ([`policy`]): media URI validation and parameter clamping.
+//! - **Single-source pure-Rust policy** ([`policy`]): media URI validation and parameter clamping
+//!   via `nve_abi::nve_policy!`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -20,23 +21,22 @@ pub mod policy;
 pub mod table;
 
 use std::mem::size_of;
-use std::sync::Arc;
 
-use nve_abi::{NveModStatus, OwnedHostOps, SurfaceToken};
-use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_VIDEO};
+use nve_host_services::{ServiceSlot, ServiceSlotId, SLOT_VIDEO};
 
 pub use generated::{
     box_video_host_ops, decode_video_ended, decode_video_error, decode_video_progress,
     decode_video_ready, decode_video_state_changed, emit_video_ended, emit_video_error,
     emit_video_progress, emit_video_ready, emit_video_state_changed, register_video_wire_bridge,
-    DirectVideoClient, NveModVideoHostOps, VideoCapabilities, VideoEndedEvent, VideoErrorEvent,
-    VideoPlaybackSnapshot, VideoPlaybackState, VideoPlayerConfig, VideoProgressEvent,
-    VideoReadyEvent, VideoStateChangedEvent, NVE_MOD_VIDEO_SCHEMA_HASH, NVE_MOD_VIDEO_SERVICE_ID,
+    DirectVideoClient, NveModVideoHostOps, VideoBackend, VideoCapabilities, VideoEndedEvent,
+    VideoErrorEvent, VideoPlaybackSnapshot, VideoPlaybackState, VideoPlayerConfig,
+    VideoProgressEvent, VideoReadyEvent, VideoStateChangedEvent, NVE_MOD_VIDEO_SCHEMA_HASH,
+    NVE_MOD_VIDEO_SERVICE_ID,
 };
 pub use memory::{MemoryVideo, MemoryVideoSession};
 pub use policy::{
     is_safe_media_uri, validate_media_uri, validate_playback_rate, validate_volume,
-    MediaUriSchemePolicy, MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE,
+    MediaUriSchemePolicy, MAX_MEDIA_URI_BYTES, MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE, VIDEO_POLICY,
 };
 pub use table::{VideoPlayer, VideoResizeMode};
 
@@ -145,194 +145,21 @@ impl VideoEvent {
     }
 }
 
-/// Direct typed in-process backend trait for the video control plane (`SLOT_VIDEO`).
-pub trait VideoBackend: Send + Sync {
-    fn capabilities(&self) -> Result<VideoCapabilities, ServiceError>;
-    fn create_session(&self, config: VideoPlayerConfig) -> Result<u32, ServiceError> {
-        self.create_session_for_surface(SurfaceToken::NULL, config)
-    }
-    fn create_session_for_surface(
-        &self,
-        surface: SurfaceToken,
-        config: VideoPlayerConfig,
-    ) -> Result<u32, ServiceError>;
-    fn close_session(&self, session_id: u32) -> Result<(), ServiceError>;
-    fn set_source(&self, session_id: u32, uri: &str) -> Result<(), ServiceError>;
-    fn play(&self, session_id: u32) -> Result<(), ServiceError>;
-    fn pause(&self, session_id: u32) -> Result<(), ServiceError>;
-    fn seek_ms(&self, session_id: u32, position_ms: u64) -> Result<(), ServiceError>;
-    fn set_volume(&self, session_id: u32, volume: f32) -> Result<(), ServiceError>;
-    fn set_muted(&self, session_id: u32, muted: bool) -> Result<(), ServiceError>;
-    fn set_looping(&self, session_id: u32, looping: bool) -> Result<(), ServiceError>;
-    fn set_playback_rate(&self, session_id: u32, rate: f32) -> Result<(), ServiceError>;
-    fn set_allow_background_audio(&self, session_id: u32, allow: bool) -> Result<(), ServiceError>;
-    fn set_progress_interval_ms(&self, session_id: u32, interval_ms: u32) -> Result<(), ServiceError>;
-    fn playback_state(&self, session_id: u32) -> Result<VideoPlaybackSnapshot, ServiceError>;
-    fn on_surface_teardown(&self, _surface: SurfaceToken) {}
-}
-
 impl ServiceSlot for dyn VideoBackend {
     const SLOT: ServiceSlotId = SLOT_VIDEO;
-}
-
-struct OwnedBackendAdapter<B: VideoBackend + ?Sized>(Arc<B>);
-
-impl<B: VideoBackend + ?Sized> generated::VideoBackend for OwnedBackendAdapter<B> {
-    #[inline]
-    fn capabilities(&self, _surface: SurfaceToken) -> Result<VideoCapabilities, NveModStatus> {
-        self.0.capabilities().map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn create_session(
-        &self,
-        surface: SurfaceToken,
-        config: VideoPlayerConfig,
-    ) -> Result<u32, NveModStatus> {
-        self.0
-            .create_session_for_surface(surface, config)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn close_session(&self, _surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
-        self.0.close_session(session_id).map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn set_source(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-        uri: &str,
-    ) -> Result<(), NveModStatus> {
-        self.0
-            .set_source(session_id, uri)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn play(&self, _surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
-        self.0.play(session_id).map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn pause(&self, _surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
-        self.0.pause(session_id).map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn seek_ms(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-        position_ms: u64,
-    ) -> Result<(), NveModStatus> {
-        self.0
-            .seek_ms(session_id, position_ms)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn set_volume(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-        volume: f32,
-    ) -> Result<(), NveModStatus> {
-        self.0
-            .set_volume(session_id, volume)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn set_muted(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-        muted: bool,
-    ) -> Result<(), NveModStatus> {
-        self.0
-            .set_muted(session_id, muted)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn set_looping(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-        looping: bool,
-    ) -> Result<(), NveModStatus> {
-        self.0
-            .set_looping(session_id, looping)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn set_playback_rate(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-        rate: f32,
-    ) -> Result<(), NveModStatus> {
-        self.0
-            .set_playback_rate(session_id, rate)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn set_allow_background_audio(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-        allow: bool,
-    ) -> Result<(), NveModStatus> {
-        self.0
-            .set_allow_background_audio(session_id, allow)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn set_progress_interval_ms(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-        interval_ms: u32,
-    ) -> Result<(), NveModStatus> {
-        self.0
-            .set_progress_interval_ms(session_id, interval_ms)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn playback_state(
-        &self,
-        _surface: SurfaceToken,
-        session_id: u32,
-    ) -> Result<VideoPlaybackSnapshot, NveModStatus> {
-        self.0
-            .playback_state(session_id)
-            .map_err(NveModStatus::from)
-    }
-
-    #[inline]
-    fn on_surface_teardown(&self, surface: SurfaceToken) {
-        self.0.on_surface_teardown(surface);
-    }
-}
-
-/// Boxes any [`VideoBackend`] into a Direct-First C-ABI [`NveModVideoHostOps`] table.
-pub fn box_video_backend_host_ops<B: VideoBackend + ?Sized + 'static>(
-    backend: Arc<B>,
-) -> OwnedHostOps<NveModVideoHostOps> {
-    box_video_host_ops(Arc::new(OwnedBackendAdapter(backend)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::ffi::c_void;
     use std::mem::offset_of;
+    use std::sync::{Arc, Mutex};
+
+    use nve_abi::{
+        DirectHostRegistry, HostServiceId, InterfaceId, LocalAsyncTable, NveDirectEventSink,
+        NveDirectHostEnv, NveModStatus, SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
+    };
 
     const _: () = {
         assert!(offset_of!(VideoCapabilities, supported) == 0);
@@ -357,12 +184,6 @@ mod tests {
         assert!(offset_of!(VideoPlaybackSnapshot, allow_background_audio) == 43);
         assert!(offset_of!(VideoPlaybackSnapshot, reserved) == 44);
     };
-    use nve_abi::{
-        DirectHostRegistry, HostServiceId, InterfaceId, LocalAsyncTable, NveDirectEventSink,
-        NveDirectHostEnv, SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
-    };
-    use std::ffi::c_void;
-    use std::sync::Mutex;
 
     fn surface(id: u32, reload_gen: u32) -> SurfaceToken {
         SurfaceToken::new(SurfaceId::new(id, 0), reload_gen)
@@ -394,7 +215,7 @@ mod tests {
     }
 
     #[test]
-    fn direct_ffi_roundtrip_surface_teardown_and_events() {
+    fn direct_ffi_roundtrip_cross_surface_auth_null_suppression_and_events() {
         let backend = Arc::new(MemoryVideo::new());
         let received: Arc<Mutex<Vec<(SurfaceToken, VideoEvent)>>> = Arc::new(Mutex::new(Vec::new()));
         let recv_ctx = Arc::into_raw(Arc::clone(&received)) as *mut c_void;
@@ -427,19 +248,24 @@ mod tests {
             emit_fn: Some(capture_event),
         }));
 
-        let owned = box_video_backend_host_ops(Arc::clone(&backend));
+        let owned = box_video_host_ops(Arc::clone(&backend));
         let registry = DirectHostRegistry::new();
         assert_eq!(registry.register_owned(&owned), NveModStatus::Ok);
 
         let local_async = Arc::new(LocalAsyncTable::new());
         let s1 = surface(1, 1);
         let s2 = surface(2, 1);
-        // SAFETY: `registry` and `owned` outlive both `DirectVideoClient` instances in this test.
+        // SAFETY: `registry` and `owned` outlive all `DirectVideoClient` instances in this test.
         let c1 = unsafe { DirectVideoClient::from_env(test_env(&registry, s1), Arc::clone(&local_async)) }
             .expect("client 1");
-        // SAFETY: `registry` and `owned` outlive both `DirectVideoClient` instances in this test.
+        // SAFETY: `registry` and `owned` outlive all `DirectVideoClient` instances in this test.
         let c2 = unsafe { DirectVideoClient::from_env(test_env(&registry, s2), Arc::clone(&local_async)) }
             .expect("client 2");
+        // SAFETY: `registry` and `owned` outlive all `DirectVideoClient` instances in this test.
+        let c_null = unsafe {
+            DirectVideoClient::from_env(test_env(&registry, SurfaceToken::NULL), Arc::clone(&local_async))
+        }
+        .expect("null client");
 
         let caps = c1.capabilities().expect("caps");
         assert!(caps.supported);
@@ -470,6 +296,54 @@ mod tests {
             })
             .expect("sid2");
 
+        // Null-owner session must never broadcast SurfaceToken::NULL to the event sink.
+        let null_sid = c_null
+            .create_session(VideoPlayerConfig {
+                source_uri: "https://cdn.nve.dev/null.mp4".to_owned(),
+                autoplay: true,
+                muted: false,
+                looping: false,
+                allow_background_audio: false,
+                volume: 1.0,
+                playback_rate: 1.0,
+                progress_interval_ms: 250,
+            })
+            .expect("null_sid");
+        backend.simulate_ready(null_sid, 10_000, 640, 360).unwrap();
+        assert!(backend.simulate_progress(null_sid, 1_000, 2_000).unwrap());
+        backend.simulate_ended(null_sid).unwrap();
+        backend.simulate_error(null_sid, -1, "err").unwrap();
+        c_null.close_session(null_sid).unwrap();
+        {
+            let events = received.lock().unwrap();
+            assert!(
+                events.iter().all(|(t, _)| !t.is_null()),
+                "SurfaceToken::NULL events must be suppressed from sink: {events:?}"
+            );
+        }
+
+        // Cross-surface authorization oracle on all 12 session-scoped methods:
+        // c2 probing sid1 MUST return NotFound even with invalid arguments (zero validation oracle).
+        assert_eq!(c2.set_source(sid1, "javascript:alert(1)"), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_source(sid1, "https://cdn.nve.dev/hijack.mp4"), Err(NveModStatus::NotFound));
+        assert_eq!(c2.play(sid1), Err(NveModStatus::NotFound));
+        assert_eq!(c2.pause(sid1), Err(NveModStatus::NotFound));
+        assert_eq!(c2.seek_ms(sid1, 100), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_volume(sid1, f32::NAN), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_volume(sid1, 0.2), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_muted(sid1, false), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_looping(sid1, true), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_playback_rate(sid1, 0.0), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_playback_rate(sid1, 2.0), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_allow_background_audio(sid1, true), Err(NveModStatus::NotFound));
+        assert_eq!(c2.set_progress_interval_ms(sid1, 100), Err(NveModStatus::NotFound));
+        assert_eq!(c2.playback_state(sid1), Err(NveModStatus::NotFound));
+        assert_eq!(c2.close_session(sid1), Err(NveModStatus::NotFound));
+
+        // Progress simulation returns false when progress_interval_ms == 0.
+        assert!(!backend.simulate_progress(sid1, 1_000, 2_000).unwrap());
+
+        // Owner receives InvalidArg for bad inputs.
         assert_eq!(c1.set_source(sid1, "javascript:alert(1)"), Err(NveModStatus::InvalidArg));
         assert_eq!(c1.set_volume(sid1, f32::NAN), Err(NveModStatus::InvalidArg));
         assert_eq!(c1.set_playback_rate(sid1, 0.0), Err(NveModStatus::InvalidArg));

@@ -31,7 +31,7 @@ use nve_linking::{LinkingBackend, box_linking_backend_host_ops};
 use nve_linking_web::WebLinking;
 use nve_system_env::{SystemEnvBackend, box_system_env_backend_host_ops};
 use nve_system_env_web::{WebSystemEnv, WebThemeWatcher};
-use nve_video::{VideoBackend, box_video_backend_host_ops};
+use nve_video::{VideoBackend, box_video_host_ops};
 use nve_video_web::WebVideo;
 use nve_webview::{WebViewBackend, box_web_view_host_ops};
 use nve_webview_web::WebWebView;
@@ -98,7 +98,7 @@ impl WebHostServices {
             Box::new(box_haptics_backend_host_ops(Arc::clone(&haptics))),
             Box::new(box_desktop_menu_backend_host_ops(Arc::clone(&desktop_menu))),
             Box::new(box_web_view_host_ops(Arc::clone(&webview))),
-            Box::new(box_video_backend_host_ops(Arc::clone(&video))),
+            Box::new(box_video_host_ops(Arc::clone(&video))),
         ];
         let direct = WebDirectState::new(surface, ops);
         app_scene.set_event_sink(Some(direct.event_sink()));

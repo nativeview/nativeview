@@ -230,6 +230,7 @@ if [[ "$ENABLE_NATIVE_VIEWS" -eq 1 ]]; then
     "$REPO_ROOT"/packages/modules/video/cxx/include/nve/video/*.h
     "$REPO_ROOT"/packages/modules/video/cxx/include/nve/video/*.hpp
     "$REPO_ROOT"/packages/modules/video/apple/*.h
+    "$REPO_ROOT"/packages/modules/video/apple/Sources/NveVideoAppleCore/*.h
     "$REPO_ROOT"/packages/modules/video/apple/Sources/NveVideoAppleCore/include/*.h
     "$REPO_ROOT"/packages/modules/webview/cxx/include/nve/webview/*.h
     "$REPO_ROOT"/packages/modules/webview/cxx/include/nve/webview/*.hpp

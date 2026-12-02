@@ -7,9 +7,7 @@ use nve_abi::{
     SurfaceToken, NVE_DIRECT_ABI_VERSION,
 };
 use nve_test_support::{assert_counts_only_this_thread, count_allocs};
-use nve_video::{
-    box_video_backend_host_ops, DirectVideoClient, MemoryVideo, VideoPlayerConfig,
-};
+use nve_video::{box_video_host_ops, DirectVideoClient, MemoryVideo, VideoPlayerConfig};
 
 nve_test_support::install_counting_allocator!();
 
@@ -32,7 +30,7 @@ fn direct_video_pod_hot_paths_are_zero_alloc_with_positive_control() {
     assert!(ctrl_allocs > 0, "positive control must record heap allocation");
 
     let backend = Arc::new(MemoryVideo::new());
-    let owned = box_video_backend_host_ops(Arc::clone(&backend));
+    let owned = box_video_host_ops(Arc::clone(&backend));
     let registry = DirectHostRegistry::new();
     assert_eq!(registry.register_owned(&owned), NveModStatus::Ok);
 

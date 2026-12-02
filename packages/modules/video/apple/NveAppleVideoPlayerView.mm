@@ -24,7 +24,14 @@ namespace {
 class VideoTablePlugin final : public nve::apple::TablePlugin {
  public:
   explicit VideoTablePlugin(NveVideoAppleRegistryRef _Nullable registry) noexcept
-      : registry_(registry) {}
+      : registry_(registry != nullptr ? registry : nve_video_apple_shared_registry()) {
+    nve_video_apple_registry_retain(registry_);
+  }
+
+  ~VideoTablePlugin() override {
+    nve_video_apple_registry_release(registry_);
+    registry_ = nullptr;
+  }
 
   uint64_t table_key() const noexcept override { return NVE_TABLE_VIDEO_PLAYER_KEY; }
 

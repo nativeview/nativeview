@@ -1,6 +1,5 @@
 #import "nve_video_apple_internal.h"
 
-#include <ctype.h>
 #include <math.h>
 #include <string.h>
 
@@ -8,8 +7,18 @@
 #error "nve_video_apple_core.m requires ARC (-fobjc-arc)"
 #endif
 
+static inline unsigned char nve_ascii_lower(unsigned char c) {
+  return (c >= 'A' && c <= 'Z') ? (unsigned char)(c + ('a' - 'A')) : c;
+}
+
+static bool nve_has_valid_authority(const char *rest, size_t rest_len) {
+  if (rest_len == 0u) return false;
+  const char first = rest[0];
+  return first != '/' && first != '?' && first != '#';
+}
+
 bool nve_apple_video_is_safe_media_uri(const char * _Nullable uri, size_t len) {
-  if (uri == NULL || len == 0u) return false;
+  if (uri == NULL || len == 0u || len > (size_t)NVE_VIDEO_MAX_URI_BYTES) return false;
   size_t off = 0u;
   while (off < len && uri[off] == ' ') ++off;
   if (off == len) return false;
@@ -17,7 +26,7 @@ bool nve_apple_video_is_safe_media_uri(const char * _Nullable uri, size_t len) {
   const size_t n = len - off;
   for (size_t i = 0u; i < n; ++i) {
     const unsigned char c = (unsigned char)s[i];
-    if (c < 0x20u || c == 0x7Fu) return false;
+    if (c <= 0x20u || c == 0x7Fu) return false;
   }
   static const char *const kPrefixes[3] = {"https://", "http://", "file://"};
   static const size_t kLens[3] = {8u, 7u, 7u};
@@ -25,12 +34,17 @@ bool nve_apple_video_is_safe_media_uri(const char * _Nullable uri, size_t len) {
     if (n <= kLens[p]) continue;
     bool ok = true;
     for (size_t i = 0u; i < kLens[p]; ++i) {
-      if (tolower((unsigned char)s[i]) != (unsigned char)kPrefixes[p][i]) {
+      if (nve_ascii_lower((unsigned char)s[i]) != (unsigned char)kPrefixes[p][i]) {
         ok = false;
         break;
       }
     }
-    if (ok) return true;
+    if (ok) {
+      if (p < 2u) {
+        return nve_has_valid_authority(s + kLens[p], n - kLens[p]);
+      }
+      return true;
+    }
   }
   return false;
 }
@@ -71,10 +85,16 @@ NveVideoAppleRegistryRef _Nonnull nve_video_apple_shared_registry(void) {
 NveVideoAppleRegistryRef _Nonnull nve_video_apple_registry_create(void) {
   return nve_video_apple_shared_registry();
 }
+void nve_video_apple_registry_retain(NveVideoAppleRegistryRef _Nullable reg) { (void)reg; }
+void nve_video_apple_registry_release(NveVideoAppleRegistryRef _Nullable reg) { (void)reg; }
 void nve_video_apple_registry_destroy(NveVideoAppleRegistryRef _Nullable reg) { (void)reg; }
 void nve_video_apple_set_callbacks(
     NveVideoAppleRegistryRef _Nullable reg, const NveVideoAppleEventCallbacks * _Nullable cb) {
   (void)reg; (void)cb;
+}
+void nve_video_apple_clear_callbacks(
+    NveVideoAppleRegistryRef _Nullable reg, void * _Nullable expected_ctx) {
+  (void)reg; (void)expected_ctx;
 }
 int32_t nve_video_apple_create_session(
     NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, uint32_t gen,
@@ -82,45 +102,55 @@ int32_t nve_video_apple_create_session(
   (void)reg; (void)sid; (void)gen; (void)cfg; (void)out_id;
   return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
-int32_t nve_video_apple_close_session(NveVideoAppleRegistryRef _Nullable reg, uint32_t sid) {
-  (void)reg; (void)sid; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+int32_t nve_video_apple_close_session(
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid) {
+  (void)reg; (void)s; (void)g; (void)sid; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nve_video_apple_set_source(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, const char * _Nullable u, size_t n) {
-  (void)reg; (void)sid; (void)u; (void)n; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid,
+    const char * _Nullable u, size_t n) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)u; (void)n; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
-int32_t nve_video_apple_play(NveVideoAppleRegistryRef _Nullable reg, uint32_t sid) {
-  (void)reg; (void)sid; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+int32_t nve_video_apple_play(
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid) {
+  (void)reg; (void)s; (void)g; (void)sid; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
-int32_t nve_video_apple_pause(NveVideoAppleRegistryRef _Nullable reg, uint32_t sid) {
-  (void)reg; (void)sid; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+int32_t nve_video_apple_pause(
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid) {
+  (void)reg; (void)s; (void)g; (void)sid; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
-int32_t nve_video_apple_seek_ms(NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, uint64_t ms) {
-  (void)reg; (void)sid; (void)ms; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+int32_t nve_video_apple_seek_ms(
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, uint64_t ms) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)ms; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
-int32_t nve_video_apple_set_volume(NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, float v) {
-  (void)reg; (void)sid; (void)v; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+int32_t nve_video_apple_set_volume(
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, float v) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)v; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
-int32_t nve_video_apple_set_muted(NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, bool m) {
-  (void)reg; (void)sid; (void)m; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+int32_t nve_video_apple_set_muted(
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, bool m) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)m; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
-int32_t nve_video_apple_set_looping(NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, bool l) {
-  (void)reg; (void)sid; (void)l; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+int32_t nve_video_apple_set_looping(
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, bool l) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)l; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
-int32_t nve_video_apple_set_playback_rate(NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, float r) {
-  (void)reg; (void)sid; (void)r; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+int32_t nve_video_apple_set_playback_rate(
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, float r) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)r; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nve_video_apple_set_allow_background_audio(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, bool a) {
-  (void)reg; (void)sid; (void)a; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, bool a) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)a; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nve_video_apple_set_progress_interval_ms(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, uint32_t ms) {
-  (void)reg; (void)sid; (void)ms; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid, uint32_t ms) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)ms; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 int32_t nve_video_apple_playback_state(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, NveVideoAppleSnapshot * _Nullable out) {
-  (void)reg; (void)sid; (void)out; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
+    NveVideoAppleRegistryRef _Nullable reg, uint32_t s, uint32_t g, uint32_t sid,
+    NveVideoAppleSnapshot * _Nullable out) {
+  (void)reg; (void)s; (void)g; (void)sid; (void)out; return NVE_VIDEO_APPLE_ERR_UNSUPPORTED;
 }
 void nve_video_apple_on_surface_teardown(
     NveVideoAppleRegistryRef _Nullable reg, uint32_t sid, uint32_t gen) {
@@ -156,103 +186,66 @@ static NSString * _Nullable nve_validated_nsstring_uri(const char * _Nullable ur
 
 NS_ASSUME_NONNULL_BEGIN
 
-@implementation NveVideoAppleRegistry
-
-+ (instancetype)sharedRegistry {
-  static NveVideoAppleRegistry *shared = nil;
-  static dispatch_once_t once;
-  dispatch_once(&once, ^{ shared = [[NveVideoAppleRegistry alloc] init]; });
-  return shared;
-}
+@implementation NveVideoAppleRegistryObj
 
 - (instancetype)init {
   self = [super init];
   if (self) {
-    _lock = [[NSLock alloc] init];
     _sessions = [[NSMutableDictionary alloc] init];
     _nextSessionId = 1u;
   }
   return self;
 }
 
-- (nullable NveVideoAppleSession *)sessionForId:(uint32_t)sessionId {
+- (nullable NveVideoAppleSession *)sessionForIdOnMain:(uint32_t)sessionId {
   if (sessionId == 0u) return nil;
-  [_lock lock];
-  NveVideoAppleSession *s = _sessions[@(sessionId)];
-  [_lock unlock];
-  return s;
+  return _sessions[@(sessionId)];
 }
 
 - (void)emitReadyForSession:(NveVideoAppleSession *)session
                  durationMs:(uint64_t)durationMs
                       width:(uint32_t)width
                      height:(uint32_t)height {
-  [_lock lock];
-  const BOOL has = _hasCallbacks;
-  const NveVideoAppleEventCallbacks cb = _callbacks;
-  [_lock unlock];
-  if (has && cb.on_ready != NULL) {
-    cb.on_ready(cb.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                session.sessionId, durationMs, width, height);
-  }
+  if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_ready == NULL) return;
+  _callbacks.on_ready(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
+                      session.sessionId, durationMs, width, height);
 }
 
 - (void)emitStateChangedForSession:(NveVideoAppleSession *)session state:(uint8_t)state {
-  [_lock lock];
-  const BOOL has = _hasCallbacks;
-  const NveVideoAppleEventCallbacks cb = _callbacks;
-  [_lock unlock];
-  if (has && cb.on_state_changed != NULL) {
-    cb.on_state_changed(cb.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                        session.sessionId, state);
-  }
+  if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_state_changed == NULL) return;
+  _callbacks.on_state_changed(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
+                              session.sessionId, state);
 }
 
 - (void)emitProgressForSession:(NveVideoAppleSession *)session
                     positionMs:(uint64_t)posMs
                     durationMs:(uint64_t)durMs
                     bufferedMs:(uint64_t)bufMs {
-  [_lock lock];
-  const BOOL has = _hasCallbacks;
-  const NveVideoAppleEventCallbacks cb = _callbacks;
-  [_lock unlock];
-  if (has && cb.on_progress != NULL) {
-    cb.on_progress(cb.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                   session.sessionId, posMs, durMs, bufMs);
-  }
+  if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_progress == NULL) return;
+  _callbacks.on_progress(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
+                         session.sessionId, posMs, durMs, bufMs);
 }
 
 - (void)emitEndedForSession:(NveVideoAppleSession *)session {
-  [_lock lock];
-  const BOOL has = _hasCallbacks;
-  const NveVideoAppleEventCallbacks cb = _callbacks;
-  [_lock unlock];
-  if (has && cb.on_ended != NULL) {
-    cb.on_ended(cb.ctx, session.ownerSurfaceId, session.ownerReloadGen, session.sessionId);
-  }
+  if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_ended == NULL) return;
+  _callbacks.on_ended(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
+                      session.sessionId);
 }
 
 - (void)emitErrorForSession:(NveVideoAppleSession *)session
                        code:(int32_t)code
                     message:(NSString *)message {
-  [_lock lock];
-  const BOOL has = _hasCallbacks;
-  const NveVideoAppleEventCallbacks cb = _callbacks;
-  [_lock unlock];
-  if (has && cb.on_error != NULL) {
-    NSData *utf8 = [message dataUsingEncoding:NSUTF8StringEncoding];
-    cb.on_error(cb.ctx, session.ownerSurfaceId, session.ownerReloadGen,
-                session.sessionId, code,
-                utf8 != nil ? (const char *)utf8.bytes : NULL,
-                utf8 != nil ? utf8.length : 0u);
-  }
+  if (session.ownerSurfaceId == 0u || !_hasCallbacks || _callbacks.on_error == NULL) return;
+  NSData *utf8 = [message dataUsingEncoding:NSUTF8StringEncoding];
+  _callbacks.on_error(_callbacks.ctx, session.ownerSurfaceId, session.ownerReloadGen,
+                      session.sessionId, code,
+                      utf8 != nil ? (const char *)utf8.bytes : NULL,
+                      utf8 != nil ? utf8.length : 0u);
 }
 
-- (void)closeAllSessions {
-  [_lock lock];
+- (void)closeAllSessionsOnMain {
   NSArray<NveVideoAppleSession *> *all = _sessions.allValues;
   [_sessions removeAllObjects];
-  [_lock unlock];
   for (NveVideoAppleSession *s in all) {
     [s closeAndCleanup];
   }
@@ -263,33 +256,86 @@ NS_ASSUME_NONNULL_BEGIN
 NS_ASSUME_NONNULL_END
 
 NveVideoAppleRegistryRef _Nonnull nve_video_apple_shared_registry(void) {
-  return (__bridge NveVideoAppleRegistryRef)[NveVideoAppleRegistry sharedRegistry];
+  static struct NveVideoAppleRegistryOpaque shared;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    NveVideoAppleRegistryObj *obj = [[NveVideoAppleRegistryObj alloc] init];
+    shared.obj = (__bridge_retained void *)obj;
+    atomic_init(&shared.refs, 1u);
+    shared.is_shared = true;
+  });
+  return &shared;
 }
 
 NveVideoAppleRegistryRef _Nonnull nve_video_apple_registry_create(void) {
-  NveVideoAppleRegistry *r = [[NveVideoAppleRegistry alloc] init];
-  return (NveVideoAppleRegistryRef)CFBridgingRetain(r);
+  struct NveVideoAppleRegistryOpaque *reg =
+      (struct NveVideoAppleRegistryOpaque *)calloc(1u, sizeof(*reg));
+  NveVideoAppleRegistryObj *obj = [[NveVideoAppleRegistryObj alloc] init];
+  reg->obj = (__bridge_retained void *)obj;
+  atomic_init(&reg->refs, 1u);
+  reg->is_shared = false;
+  return reg;
+}
+
+void nve_video_apple_registry_retain(NveVideoAppleRegistryRef _Nullable reg) {
+  if (reg == NULL || reg->is_shared) return;
+  atomic_fetch_add_explicit(&reg->refs, 1u, memory_order_relaxed);
+}
+
+static void nve_video_teardown_registry_obj(NveVideoAppleRegistryObj * _Nullable obj) {
+  if (obj == nil) return;
+  nve_video_run_main_sync(^{
+    memset(&obj->_callbacks, 0, sizeof(obj->_callbacks));
+    obj->_hasCallbacks = NO;
+    [obj closeAllSessionsOnMain];
+  });
+}
+
+void nve_video_apple_registry_release(NveVideoAppleRegistryRef _Nullable reg) {
+  if (reg == NULL || reg->is_shared) return;
+  if (atomic_fetch_sub_explicit(&reg->refs, 1u, memory_order_acq_rel) != 1u) return;
+  NveVideoAppleRegistryObj *obj = (__bridge_transfer NveVideoAppleRegistryObj *)reg->obj;
+  reg->obj = NULL;
+  nve_video_teardown_registry_obj(obj);
+  free(reg);
 }
 
 void nve_video_apple_registry_destroy(NveVideoAppleRegistryRef _Nullable reg) {
-  if (reg == NULL || reg == nve_video_apple_shared_registry()) return;
-  NveVideoAppleRegistry *r = (__bridge_transfer NveVideoAppleRegistry *)reg;
-  [r closeAllSessions];
+  if (reg == NULL || reg->is_shared) return;
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  nve_video_teardown_registry_obj(obj);
+  nve_video_apple_registry_release(reg);
 }
 
 void nve_video_apple_set_callbacks(
     NveVideoAppleRegistryRef _Nullable reg,
     const NveVideoAppleEventCallbacks * _Nullable callbacks) {
-  NveVideoAppleRegistry *r = nve_video_resolve_reg(reg);
-  [r->_lock lock];
-  if (callbacks != NULL) {
-    r->_callbacks = *callbacks;
-    r->_hasCallbacks = YES;
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return;
+  const bool hasCb = (callbacks != NULL);
+  NveVideoAppleEventCallbacks copy;
+  if (hasCb) {
+    copy = *callbacks;
   } else {
-    memset(&r->_callbacks, 0, sizeof(r->_callbacks));
-    r->_hasCallbacks = NO;
+    memset(&copy, 0, sizeof(copy));
   }
-  [r->_lock unlock];
+  nve_video_run_main_sync(^{
+    obj->_callbacks = copy;
+    obj->_hasCallbacks = hasCb ? YES : NO;
+  });
+}
+
+void nve_video_apple_clear_callbacks(
+    NveVideoAppleRegistryRef _Nullable reg,
+    void * _Nullable expected_ctx) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return;
+  nve_video_run_main_sync(^{
+    if (expected_ctx == NULL || obj->_callbacks.ctx == expected_ctx) {
+      memset(&obj->_callbacks, 0, sizeof(obj->_callbacks));
+      obj->_hasCallbacks = NO;
+    }
+  });
 }
 
 int32_t nve_video_apple_create_session(
@@ -308,163 +354,322 @@ int32_t nve_video_apple_create_session(
     validatedUri = nve_validated_nsstring_uri(cfg->source_uri, cfg->source_uri_len);
     if (validatedUri == nil) return NVE_VIDEO_APPLE_ERR_INVALID_ARG;
   }
-  NveVideoAppleRegistry *r = nve_video_resolve_reg(reg);
-  [r->_lock lock];
-  uint32_t sid = r->_nextSessionId++;
-  if (sid == 0u) sid = r->_nextSessionId++;
-  [r->_lock unlock];
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_INTERNAL;
 
-  NveVideoAppleSession *session = [[NveVideoAppleSession alloc] initWithSessionId:sid
-                                                                        surfaceId:surface_id
-                                                                        reloadGen:reload_gen
-                                                                         registry:r
-                                                                           config:cfg
-                                                                     validatedUri:validatedUri];
-  [r->_lock lock];
-  r->_sessions[@(sid)] = session;
-  [r->_lock unlock];
-  *out_session_id = sid;
+  const NveVideoAppleConfig cfgCopy = *cfg;
+  __block uint32_t createdSid = 0u;
+  nve_video_run_main_sync(^{
+    uint32_t sid = obj->_nextSessionId;
+    while (sid == 0u || obj->_sessions[@(sid)] != nil) {
+      sid = (sid == UINT32_MAX) ? 1u : (sid + 1u);
+    }
+    obj->_nextSessionId = (sid == UINT32_MAX) ? 1u : (sid + 1u);
+
+    NveVideoAppleSession *session =
+        [[NveVideoAppleSession alloc] initWithSessionId:sid
+                                              surfaceId:surface_id
+                                              reloadGen:(surface_id == 0u ? 0u : reload_gen)
+                                               registry:obj
+                                                 config:&cfgCopy];
+    /* Insert into `_sessions` BEFORE loading the item / attaching KVO / emitting state_changed. */
+    obj->_sessions[@(sid)] = session;
+    [session startInitialLoadWithValidatedUri:validatedUri];
+    createdSid = sid;
+  });
+  *out_session_id = createdSid;
   return NVE_VIDEO_APPLE_OK;
 }
 
-int32_t nve_video_apple_close_session(NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id) {
-  NveVideoAppleRegistry *r = nve_video_resolve_reg(reg);
-  [r->_lock lock];
-  NveVideoAppleSession *s = r->_sessions[@(session_id)];
-  if (s != nil) [r->_sessions removeObjectForKey:@(session_id)];
-  [r->_lock unlock];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s closeAndCleanup];
-  return NVE_VIDEO_APPLE_OK;
+static NveVideoAppleSession * _Nullable nve_video_lookup_authorized_on_main(
+    NveVideoAppleRegistryObj *obj,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id) {
+  NveVideoAppleSession *s = [obj sessionForIdOnMain:session_id];
+  if (s == nil || ![s matchesSurfaceId:surface_id reloadGen:reload_gen]) {
+    return nil;
+  }
+  return s;
+}
+
+int32_t nve_video_apple_close_session(
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [obj->_sessions removeObjectForKey:@(session_id)];
+    [s closeAndCleanup];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_set_source(
     NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
     uint32_t session_id,
     const char * _Nullable uri,
     size_t uri_len) {
-  NSString *validated = nve_validated_nsstring_uri(uri, uri_len);
-  if (validated == nil) return NVE_VIDEO_APPLE_ERR_INVALID_ARG;
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s setValidatedSourceUri:validated];
-  return NVE_VIDEO_APPLE_OK;
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    NSString *validated = nve_validated_nsstring_uri(uri, uri_len);
+    if (validated == nil) {
+      status = NVE_VIDEO_APPLE_ERR_INVALID_ARG;
+      return;
+    }
+    [s setValidatedSourceUri:validated];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
-int32_t nve_video_apple_play(NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id) {
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s play];
-  return NVE_VIDEO_APPLE_OK;
+int32_t nve_video_apple_play(
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [s play];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
-int32_t nve_video_apple_pause(NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id) {
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s pause];
-  return NVE_VIDEO_APPLE_OK;
+int32_t nve_video_apple_pause(
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [s pause];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_seek_ms(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, uint64_t position_ms) {
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s seekMs:position_ms];
-  return NVE_VIDEO_APPLE_OK;
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    uint64_t position_ms) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [s seekMs:position_ms];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_set_volume(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, float volume) {
-  if (!isfinite(volume)) return NVE_VIDEO_APPLE_ERR_INVALID_ARG;
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s setVolume:volume];
-  return NVE_VIDEO_APPLE_OK;
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    float volume) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    if (!isfinite(volume)) {
+      status = NVE_VIDEO_APPLE_ERR_INVALID_ARG;
+      return;
+    }
+    [s setVolume:volume];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_set_muted(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, bool muted) {
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s setMuted:muted ? YES : NO];
-  return NVE_VIDEO_APPLE_OK;
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    bool muted) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [s setMuted:muted ? YES : NO];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_set_looping(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, bool looping) {
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s setLooping:looping ? YES : NO];
-  return NVE_VIDEO_APPLE_OK;
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    bool looping) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [s setLooping:looping ? YES : NO];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_set_playback_rate(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, float rate) {
-  if (!isfinite(rate) || rate <= 0.0f) return NVE_VIDEO_APPLE_ERR_INVALID_ARG;
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s setPlaybackRate:rate];
-  return NVE_VIDEO_APPLE_OK;
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    float rate) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    if (!isfinite(rate) || rate <= 0.0f) {
+      status = NVE_VIDEO_APPLE_ERR_INVALID_ARG;
+      return;
+    }
+    [s setPlaybackRate:rate];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_set_allow_background_audio(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, bool allow) {
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s setAllowBackgroundAudio:allow ? YES : NO];
-  return NVE_VIDEO_APPLE_OK;
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    bool allow) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [s setAllowBackgroundAudio:allow ? YES : NO];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_set_progress_interval_ms(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, uint32_t interval_ms) {
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s setProgressIntervalMs:interval_ms];
-  return NVE_VIDEO_APPLE_OK;
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    uint32_t interval_ms) {
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [s setProgressIntervalMs:interval_ms];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 int32_t nve_video_apple_playback_state(
     NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
     uint32_t session_id,
     NveVideoAppleSnapshot * _Nullable out_snapshot) {
   if (out_snapshot == NULL) return NVE_VIDEO_APPLE_ERR_INVALID_ARG;
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  if (s == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
-  [s fillSnapshot:out_snapshot];
-  return NVE_VIDEO_APPLE_OK;
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  __block int32_t status = NVE_VIDEO_APPLE_ERR_NOT_FOUND;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s =
+        nve_video_lookup_authorized_on_main(obj, surface_id, reload_gen, session_id);
+    if (s == nil) return;
+    [s fillSnapshot:out_snapshot];
+    status = NVE_VIDEO_APPLE_OK;
+  });
+  return status;
 }
 
 void nve_video_apple_on_surface_teardown(
     NveVideoAppleRegistryRef _Nullable reg, uint32_t surface_id, uint32_t reload_gen) {
   if (surface_id == 0u) return;
-  NveVideoAppleRegistry *r = nve_video_resolve_reg(reg);
-  NSMutableArray<NveVideoAppleSession *> *closing = [[NSMutableArray alloc] init];
-  [r->_lock lock];
-  NSArray<NSNumber *> *keys = r->_sessions.allKeys;
-  for (NSNumber *k in keys) {
-    NveVideoAppleSession *s = r->_sessions[k];
-    if (s.ownerSurfaceId == surface_id && s.ownerReloadGen == reload_gen) {
-      [closing addObject:s];
-      [r->_sessions removeObjectForKey:k];
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return;
+  nve_video_run_main_sync(^{
+    NSArray<NSNumber *> *keys = obj->_sessions.allKeys;
+    for (NSNumber *k in keys) {
+      NveVideoAppleSession *s = obj->_sessions[k];
+      if (s.ownerSurfaceId == surface_id && s.ownerReloadGen == reload_gen) {
+        [obj->_sessions removeObjectForKey:k];
+        [s closeAndCleanup];
+      }
     }
-  }
-  [r->_lock unlock];
-  for (NveVideoAppleSession *s in closing) {
-    [s closeAndCleanup];
-  }
+  });
 }
 
 bool nve_video_apple_session_has_progress_observer(
     NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id) {
-  NveVideoAppleSession *s = [nve_video_resolve_reg(reg) sessionForId:session_id];
-  return s != nil && s.hasProgressObserver;
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return false;
+  __block bool hasObs = false;
+  nve_video_run_main_sync(^{
+    NveVideoAppleSession *s = [obj sessionForIdOnMain:session_id];
+    hasObs = (s != nil && s.hasProgressObserver);
+  });
+  return hasObs;
 }
 
 uint32_t nve_video_apple_session_count(NveVideoAppleRegistryRef _Nullable reg) {
-  NveVideoAppleRegistry *r = nve_video_resolve_reg(reg);
-  [r->_lock lock];
-  const uint32_t count = (uint32_t)r->_sessions.count;
-  [r->_lock unlock];
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(reg);
+  if (obj == nil) return 0u;
+  __block uint32_t count = 0u;
+  nve_video_run_main_sync(^{
+    count = (uint32_t)obj->_sessions.count;
+  });
   return count;
 }
 

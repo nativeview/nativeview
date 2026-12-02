@@ -17,7 +17,7 @@ mod native {
     };
     use nve_store::{ChangeSet, NodeId, NodeStore};
     use nve_video::{
-        box_video_backend_host_ops, DirectVideoClient, MemoryVideo, VideoPlayer, VideoPlayerConfig,
+        box_video_host_ops, DirectVideoClient, MemoryVideo, VideoPlayer, VideoPlayerConfig,
         VideoResizeMode,
     };
 
@@ -49,7 +49,7 @@ mod native {
         tx.commit_into(&mut changes);
 
         let backend = Arc::new(MemoryVideo::new());
-        let owned = box_video_backend_host_ops(Arc::clone(&backend));
+        let owned = box_video_host_ops(Arc::clone(&backend));
         let registry = DirectHostRegistry::new();
         assert_eq!(registry.register_owned(&owned), NveModStatus::Ok);
         let env = NveDirectHostEnv {

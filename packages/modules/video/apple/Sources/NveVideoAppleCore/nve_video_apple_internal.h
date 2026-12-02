@@ -2,26 +2,47 @@
 #define NVE_VIDEO_APPLE_INTERNAL_H
 
 #import "nve_video_apple_core.h"
+#include "../../../cxx/include/nve/video/nve_video_policy.generated.h"
+
+#include <stdatomic.h>
+#include <stdlib.h>
 
 #ifdef NVE_VIDEO_APPLE_CORE_RUST_BUILD
 #define NveVideoAppleSession NveVideoAppleSession_RustBuild
-#define NveVideoAppleRegistry NveVideoAppleRegistry_RustBuild
-#define NveAppleVideoPlayerView NveAppleVideoPlayerView_RustBuild
+#define NveVideoAppleRegistryObj NveVideoAppleRegistryObj_RustBuild
 #endif
 
 #if !TARGET_OS_WATCH
 
+#import <dispatch/dispatch.h>
+
 NS_ASSUME_NONNULL_BEGIN
+
+static inline void nve_video_run_main_sync(dispatch_block_t block) {
+  if ([NSThread isMainThread]) {
+    block();
+  } else {
+    dispatch_sync(dispatch_get_main_queue(), block);
+  }
+}
 
 static inline float nve_video_clamp_volume(float v) {
   return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
 }
 
 static inline float nve_video_clamp_rate(float r) {
-  return r < 0.0625f ? 0.0625f : (r > 16.0f ? 16.0f : r);
+  const float minRate = (float)NVE_VIDEO_MIN_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0f;
+  const float maxRate = (float)NVE_VIDEO_MAX_PLAYBACK_RATE_TEN_THOUSANDTHS / 10000.0f;
+  return r < minRate ? minRate : (r > maxRate ? maxRate : r);
 }
 
-@class NveVideoAppleRegistry;
+struct NveVideoAppleRegistryOpaque {
+  void * _Nullable obj;
+  _Atomic uint32_t refs;
+  bool is_shared;
+};
+
+@class NveVideoAppleRegistryObj;
 
 @interface NveVideoAppleSession : NSObject
 @property (nonatomic, readonly) uint32_t sessionId;
@@ -35,9 +56,10 @@ static inline float nve_video_clamp_rate(float r) {
 - (instancetype)initWithSessionId:(uint32_t)sessionId
                         surfaceId:(uint32_t)surfaceId
                         reloadGen:(uint32_t)reloadGen
-                         registry:(NveVideoAppleRegistry *)registry
-                           config:(const NveVideoAppleConfig *)cfg
-                     validatedUri:(nullable NSString *)validatedUri;
+                         registry:(NveVideoAppleRegistryObj *)registry
+                           config:(const NveVideoAppleConfig *)cfg;
+- (void)startInitialLoadWithValidatedUri:(nullable NSString *)validatedUri;
+- (BOOL)matchesSurfaceId:(uint32_t)surfaceId reloadGen:(uint32_t)reloadGen;
 - (void)setValidatedSourceUri:(NSString *)uri;
 - (void)play;
 - (void)pause;
@@ -50,20 +72,18 @@ static inline float nve_video_clamp_rate(float r) {
 - (void)setProgressIntervalMs:(uint32_t)intervalMs;
 - (void)fillSnapshot:(NveVideoAppleSnapshot *)outSnap;
 - (void)attachView:(NveAppleVideoPlayerView *)view;
-- (void)detachView:(NveAppleVideoPlayerView *)view;
+- (void)detachView:(nullable NveAppleVideoPlayerView *)view isDeallocating:(BOOL)isDeallocating;
 - (void)closeAndCleanup;
 @end
 
-@interface NveVideoAppleRegistry : NSObject {
+@interface NveVideoAppleRegistryObj : NSObject {
  @package
-  NSLock *_lock;
   NSMutableDictionary<NSNumber *, NveVideoAppleSession *> *_sessions;
   uint32_t _nextSessionId;
   BOOL _hasCallbacks;
   NveVideoAppleEventCallbacks _callbacks;
 }
-+ (instancetype)sharedRegistry;
-- (nullable NveVideoAppleSession *)sessionForId:(uint32_t)sessionId;
+- (nullable NveVideoAppleSession *)sessionForIdOnMain:(uint32_t)sessionId;
 - (void)emitReadyForSession:(NveVideoAppleSession *)session
                  durationMs:(uint64_t)durationMs
                       width:(uint32_t)width
@@ -77,11 +97,14 @@ static inline float nve_video_clamp_rate(float r) {
 - (void)emitErrorForSession:(NveVideoAppleSession *)session
                        code:(int32_t)code
                     message:(NSString *)message;
-- (void)closeAllSessions;
+- (void)closeAllSessionsOnMain;
 @end
 
-static inline NveVideoAppleRegistry *nve_video_resolve_reg(NveVideoAppleRegistryRef _Nullable reg) {
-  return reg != NULL ? (__bridge NveVideoAppleRegistry *)reg : [NveVideoAppleRegistry sharedRegistry];
+static inline NveVideoAppleRegistryObj * _Nullable nve_video_reg_obj(
+    NveVideoAppleRegistryRef _Nullable reg) {
+  NveVideoAppleRegistryRef resolved = reg != NULL ? reg : nve_video_apple_shared_registry();
+  if (resolved == NULL || resolved->obj == NULL) return nil;
+  return (__bridge NveVideoAppleRegistryObj *)resolved->obj;
 }
 
 NS_ASSUME_NONNULL_END

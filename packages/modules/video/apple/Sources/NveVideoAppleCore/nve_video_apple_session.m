@@ -7,7 +7,6 @@
 #if !TARGET_OS_WATCH
 
 #import <CoreMedia/CoreMedia.h>
-#import <dispatch/dispatch.h>
 #include <limits.h>
 
 static void *kNveVideoItemStatusKvoContext = &kNveVideoItemStatusKvoContext;
@@ -15,14 +14,17 @@ static void *kNveVideoItemStatusKvoContext = &kNveVideoItemStatusKvoContext;
 NS_ASSUME_NONNULL_BEGIN
 
 @implementation NveVideoAppleSession {
-  __weak NveVideoAppleRegistry *_registry;
+  __weak NveVideoAppleRegistryObj *_registry;
   AVPlayerItem *_Nullable _observedItem;
   id _Nullable _timeObserver;
   NSHashTable<NveAppleVideoPlayerView *> *_attachedViews;
+  NSUInteger _attachedViewCount;
   BOOL _autoplay;
   BOOL _muted;
   BOOL _looping;
   BOOL _closed;
+  BOOL _hasPendingSeek;
+  uint64_t _seekGeneration;
   float _volume;
   float _playbackRate;
   uint32_t _progressIntervalMs;
@@ -36,9 +38,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithSessionId:(uint32_t)sessionId
                         surfaceId:(uint32_t)surfaceId
                         reloadGen:(uint32_t)reloadGen
-                         registry:(NveVideoAppleRegistry *)registry
-                           config:(const NveVideoAppleConfig *)cfg
-                     validatedUri:(nullable NSString *)validatedUri {
+                         registry:(NveVideoAppleRegistryObj *)registry
+                           config:(const NveVideoAppleConfig *)cfg {
   self = [super init];
   if (self) {
     _sessionId = sessionId;
@@ -47,6 +48,7 @@ NS_ASSUME_NONNULL_BEGIN
     _registry = registry;
     _player = [[AVPlayer alloc] init];
     _attachedViews = [NSHashTable weakObjectsHashTable];
+    _attachedViewCount = 0u;
     _autoplay = cfg->autoplay ? YES : NO;
     _muted = cfg->muted ? YES : NO;
     _looping = cfg->looping ? YES : NO;
@@ -60,24 +62,36 @@ NS_ASSUME_NONNULL_BEGIN
     _player.volume = _volume;
     _player.actionAtItemEnd =
         _looping ? AVPlayerActionAtItemEndNone : AVPlayerActionAtItemEndPause;
-
-    if (validatedUri.length > 0u) {
-      [self _loadItemForUri:validatedUri];
-      if (_autoplay) {
-        _state = NVE_APPLE_VIDEO_STATE_PLAYING;
-        [_player playImmediatelyAtRate:_playbackRate];
-      } else {
-        _state = NVE_APPLE_VIDEO_STATE_LOADING;
-      }
-      [_registry emitStateChangedForSession:self state:_state];
-    }
-    [self _syncProgressObserver];
   }
   return self;
 }
 
+- (void)startInitialLoadWithValidatedUri:(nullable NSString *)validatedUri {
+  if (validatedUri.length > 0u) {
+    if (_autoplay) {
+      _state = NVE_APPLE_VIDEO_STATE_PLAYING;
+    } else {
+      _state = NVE_APPLE_VIDEO_STATE_LOADING;
+    }
+    [self _loadItemForUri:validatedUri];
+    if (_autoplay) {
+      [_player playImmediatelyAtRate:_playbackRate];
+    }
+    [_registry emitStateChangedForSession:self state:_state];
+    [self _handleItemStatusNow:_observedItem];
+  }
+  [self _syncProgressObserver];
+}
+
 - (void)dealloc {
-  [self closeAndCleanup];
+  if (!_closed) {
+    [self closeAndCleanup];
+  }
+}
+
+- (BOOL)matchesSurfaceId:(uint32_t)surfaceId reloadGen:(uint32_t)reloadGen {
+  if (surfaceId == 0u || _ownerSurfaceId == 0u) return YES;
+  return _ownerSurfaceId == surfaceId && _ownerReloadGen == reloadGen;
 }
 
 - (BOOL)hasProgressObserver {
@@ -101,10 +115,12 @@ NS_ASSUME_NONNULL_BEGIN
                                                          CMTIME_IS_NUMERIC(time) ? CMTimeGetSeconds(time) : 0.0;
                                                      const uint64_t posMs =
                                                          nve_apple_video_seconds_to_clamped_ms(posSec);
-                                                     strongSelf->_positionMs = posMs;
+                                                     if (!strongSelf->_hasPendingSeek) {
+                                                       strongSelf->_positionMs = posMs;
+                                                     }
                                                      [strongSelf _refreshDurationAndBuffer];
                                                      [strongSelf->_registry emitProgressForSession:strongSelf
-                                                                                        positionMs:posMs
+                                                                                        positionMs:strongSelf->_positionMs
                                                                                         durationMs:strongSelf->_durationMs
                                                                                         bufferedMs:strongSelf->_bufferedMs];
                                                    }];
@@ -147,6 +163,8 @@ NS_ASSUME_NONNULL_BEGIN
   [self _detachObservedItem];
   NSURL *url = [NSURL URLWithString:uri];
   if (url == nil) return;
+  _hasPendingSeek = NO;
+  ++_seekGeneration;
   _positionMs = 0u;
   _durationMs = 0u;
   _bufferedMs = 0u;
@@ -156,13 +174,35 @@ NS_ASSUME_NONNULL_BEGIN
   _observedItem = item;
   [item addObserver:self
          forKeyPath:@"status"
-            options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionInitial
+            options:NSKeyValueObservingOptionNew
             context:kNveVideoItemStatusKvoContext];
   [[NSNotificationCenter defaultCenter] addObserver:self
                                            selector:@selector(_handleItemDidReachEnd:)
                                                name:AVPlayerItemDidPlayToEndTimeNotification
                                              object:item];
   [_player replaceCurrentItemWithPlayerItem:item];
+}
+
+- (void)_handleItemStatusNow:(nullable AVPlayerItem *)item {
+  if (_closed || item == nil || _observedItem != item) return;
+  const AVPlayerItemStatus status = item.status;
+  if (status == AVPlayerItemStatusReadyToPlay) {
+    [self _refreshDurationAndBuffer];
+    [_registry emitReadyForSession:self
+                        durationMs:_durationMs
+                             width:_videoWidth
+                            height:_videoHeight];
+    if (_state == NVE_APPLE_VIDEO_STATE_LOADING || _state == NVE_APPLE_VIDEO_STATE_IDLE) {
+      _state = NVE_APPLE_VIDEO_STATE_READY;
+      [_registry emitStateChangedForSession:self state:_state];
+    }
+  } else if (status == AVPlayerItemStatusFailed) {
+    _state = NVE_APPLE_VIDEO_STATE_FAILED;
+    NSString *errorDesc = item.error.localizedDescription;
+    NSString *msg = errorDesc.length > 0u ? errorDesc : @"Video playback failed";
+    [_registry emitErrorForSession:self code:(int32_t)item.error.code message:msg];
+    [_registry emitStateChangedForSession:self state:_state];
+  }
 }
 
 - (void)observeValueForKeyPath:(nullable NSString *)keyPath
@@ -175,37 +215,17 @@ NS_ASSUME_NONNULL_BEGIN
   }
   if (![object isKindOfClass:[AVPlayerItem class]]) return;
   AVPlayerItem *item = (AVPlayerItem *)object;
-  const AVPlayerItemStatus status = item.status;
-  NSString *errorDesc = item.error.localizedDescription;
-  const int32_t errorCode = (int32_t)item.error.code;
-
-  void (^handleOnMain)(NveVideoAppleSession *) = ^(NveVideoAppleSession *strongSelf) {
-    if (strongSelf == nil || strongSelf->_closed || strongSelf->_observedItem != item) return;
-    if (status == AVPlayerItemStatusReadyToPlay) {
-      [strongSelf _refreshDurationAndBuffer];
-      [strongSelf->_registry emitReadyForSession:strongSelf
-                                      durationMs:strongSelf->_durationMs
-                                           width:strongSelf->_videoWidth
-                                          height:strongSelf->_videoHeight];
-      if (strongSelf->_state == NVE_APPLE_VIDEO_STATE_LOADING ||
-          strongSelf->_state == NVE_APPLE_VIDEO_STATE_IDLE) {
-        strongSelf->_state = NVE_APPLE_VIDEO_STATE_READY;
-        [strongSelf->_registry emitStateChangedForSession:strongSelf state:strongSelf->_state];
-      }
-    } else if (status == AVPlayerItemStatusFailed) {
-      strongSelf->_state = NVE_APPLE_VIDEO_STATE_FAILED;
-      NSString *msg = errorDesc.length > 0u ? errorDesc : @"Video playback failed";
-      [strongSelf->_registry emitErrorForSession:strongSelf code:errorCode message:msg];
-      [strongSelf->_registry emitStateChangedForSession:strongSelf state:strongSelf->_state];
-    }
-  };
-
   if ([NSThread isMainThread]) {
-    handleOnMain(self);
+    [self _handleItemStatusNow:item];
     return;
   }
   __weak NveVideoAppleSession *weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{ handleOnMain(weakSelf); });
+  dispatch_async(dispatch_get_main_queue(), ^{
+    NveVideoAppleSession *strongSelf = weakSelf;
+    if (strongSelf != nil) {
+      [strongSelf _handleItemStatusNow:item];
+    }
+  });
 }
 
 - (void)_handleItemDidReachEnd:(NSNotification *)note {
@@ -215,6 +235,7 @@ NS_ASSUME_NONNULL_BEGIN
     if (strongSelf == nil || strongSelf->_closed || strongSelf->_observedItem != item) return;
     [strongSelf->_registry emitEndedForSession:strongSelf];
     if (strongSelf->_looping) {
+      strongSelf->_hasPendingSeek = NO;
       strongSelf->_positionMs = 0u;
       [strongSelf->_player seekToTime:kCMTimeZero];
       [strongSelf->_player playImmediatelyAtRate:strongSelf->_playbackRate];
@@ -232,14 +253,17 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)setValidatedSourceUri:(NSString *)uri {
-  [self _loadItemForUri:uri];
   if (_autoplay) {
     _state = NVE_APPLE_VIDEO_STATE_PLAYING;
-    [_player playImmediatelyAtRate:_playbackRate];
   } else {
     _state = NVE_APPLE_VIDEO_STATE_LOADING;
   }
+  [self _loadItemForUri:uri];
+  if (_autoplay) {
+    [_player playImmediatelyAtRate:_playbackRate];
+  }
   [_registry emitStateChangedForSession:self state:_state];
+  [self _handleItemStatusNow:_observedItem];
 }
 
 - (void)play {
@@ -262,9 +286,21 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)seekMs:(uint64_t)positionMs {
   _positionMs = positionMs;
+  _hasPendingSeek = YES;
+  const uint64_t gen = ++_seekGeneration;
   const uint64_t maxI64 = (uint64_t)INT64_MAX;
   const uint64_t capped = positionMs < maxI64 ? positionMs : maxI64;
-  [_player seekToTime:CMTimeMake((int64_t)capped, 1000)];
+  __weak NveVideoAppleSession *weakSelf = self;
+  [_player seekToTime:CMTimeMake((int64_t)capped, 1000)
+    completionHandler:^(BOOL finished) {
+      (void)finished;
+      dispatch_async(dispatch_get_main_queue(), ^{
+        NveVideoAppleSession *strongSelf = weakSelf;
+        if (strongSelf != nil && !strongSelf->_closed && strongSelf->_seekGeneration == gen) {
+          strongSelf->_hasPendingSeek = NO;
+        }
+      });
+    }];
 }
 
 - (void)setVolume:(float)volume {
@@ -302,10 +338,11 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)fillSnapshot:(NveVideoAppleSnapshot *)outSnap {
   [self _refreshDurationAndBuffer];
-  const CMTime cur = _player.currentTime;
-  if (CMTIME_IS_NUMERIC(cur) && _player.currentItem != nil) {
-    const uint64_t livePos = nve_apple_video_seconds_to_clamped_ms(CMTimeGetSeconds(cur));
-    if (livePos > 0u) _positionMs = livePos;
+  if (!_hasPendingSeek) {
+    const CMTime cur = _player.currentTime;
+    if (CMTIME_IS_NUMERIC(cur) && _player.currentItem != nil) {
+      _positionMs = nve_apple_video_seconds_to_clamped_ms(CMTimeGetSeconds(cur));
+    }
   }
   outSnap->position_ms = _positionMs;
   outSnap->duration_ms = _durationMs;
@@ -322,19 +359,32 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)attachView:(NveAppleVideoPlayerView *)view {
   if (_closed || view == nil) return;
-  [_attachedViews addObject:view];
+  if (![_attachedViews containsObject:view]) {
+    [_attachedViews addObject:view];
+    ++_attachedViewCount;
+  }
   view.nvePlayerLayer.player = _player;
 }
 
-- (void)detachView:(NveAppleVideoPlayerView *)view {
-  if (view != nil) {
-    [_attachedViews removeObject:view];
+- (void)detachView:(nullable NveAppleVideoPlayerView *)view isDeallocating:(BOOL)isDeallocating {
+  if (isDeallocating) {
+    /* Do NOT touch `_attachedViews` or `view` inside `-dealloc` (prevents ARC weak resurrection UB). */
+    if (_attachedViewCount > 0u) {
+      --_attachedViewCount;
+    }
+  } else if (view != nil) {
+    if ([_attachedViews containsObject:view]) {
+      [_attachedViews removeObject:view];
+      if (_attachedViewCount > 0u) {
+        --_attachedViewCount;
+      }
+    }
     if (view.nvePlayerLayer.player == _player) {
       view.nvePlayerLayer.player = nil;
     }
   }
   if (_closed) return;
-  if (_attachedViews.allObjects.count == 0u && !_allowBackgroundAudio &&
+  if (_attachedViewCount == 0u && !_allowBackgroundAudio &&
       _state == NVE_APPLE_VIDEO_STATE_PLAYING) {
     [self pause];
   }
@@ -343,6 +393,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)closeAndCleanup {
   if (_closed) return;
   _closed = YES;
+  _hasPendingSeek = NO;
   if (_timeObserver != nil && _player != nil) {
     [_player removeTimeObserver:_timeObserver];
     _timeObserver = nil;
@@ -355,6 +406,7 @@ NS_ASSUME_NONNULL_BEGIN
     }
   }
   [_attachedViews removeAllObjects];
+  _attachedViewCount = 0u;
   [_player pause];
   [_player replaceCurrentItemWithPlayerItem:nil];
 }
@@ -369,7 +421,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 
 @implementation NveAppleVideoPlayerView {
-  __weak NveVideoAppleRegistry *_registry;
+  NveVideoAppleRegistryRef _Nullable _registryRef;
   __weak NveVideoAppleSession *_boundSession;
 }
 
@@ -387,7 +439,8 @@ NS_ASSUME_NONNULL_BEGIN
                      registry:(nullable NveVideoAppleRegistryRef)registry {
   self = [super initWithFrame:frame];
   if (self) {
-    _registry = nve_video_resolve_reg(registry);
+    _registryRef = registry != NULL ? registry : nve_video_apple_shared_registry();
+    nve_video_apple_registry_retain(_registryRef);
 #if TARGET_OS_OSX
     _nvePlayerLayer = [AVPlayerLayer layer];
     _nvePlayerLayer.videoGravity = AVLayerVideoGravityResizeAspect;
@@ -406,7 +459,39 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)dealloc {
-  [self detachSession];
+  NveVideoAppleSession *old = _boundSession;
+  _boundSession = nil;
+  _nvePlayerLayer.player = nil;
+  if (old != nil) {
+    if ([NSThread isMainThread]) {
+      [old detachView:nil isDeallocating:YES];
+    } else {
+      dispatch_async(dispatch_get_main_queue(), ^{
+        [old detachView:nil isDeallocating:YES];
+      });
+    }
+  }
+  nve_video_apple_registry_release(_registryRef);
+  _registryRef = NULL;
+}
+
+- (void)_detachTransiently {
+  if (_boundSession != nil) {
+    NveVideoAppleSession *old = _boundSession;
+    _boundSession = nil;
+    [old detachView:self isDeallocating:NO];
+  }
+  _nvePlayerLayer.player = nil;
+}
+
+- (void)_reattachIfNeeded {
+  if (_nveSessionId == 0u || _boundSession != nil) return;
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(_registryRef);
+  NveVideoAppleSession *target = obj != nil ? [obj sessionForIdOnMain:_nveSessionId] : nil;
+  if (target != nil) {
+    _boundSession = target;
+    [target attachView:self];
+  }
 }
 
 #if TARGET_OS_OSX
@@ -422,14 +507,28 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)viewWillMoveToWindow:(nullable NSWindow *)newWindow {
   [super viewWillMoveToWindow:newWindow];
   if (self.window != nil && newWindow == nil) {
-    [self detachSession];
+    [self _detachTransiently];
+  }
+}
+
+- (void)viewDidMoveToWindow {
+  [super viewDidMoveToWindow];
+  if (self.window != nil) {
+    [self _reattachIfNeeded];
   }
 }
 #else
 - (void)willMoveToWindow:(nullable UIWindow *)newWindow {
   [super willMoveToWindow:newWindow];
   if (self.window != nil && newWindow == nil) {
-    [self detachSession];
+    [self _detachTransiently];
+  }
+}
+
+- (void)didMoveToWindow {
+  [super didMoveToWindow];
+  if (self.window != nil) {
+    [self _reattachIfNeeded];
   }
 }
 #endif
@@ -452,11 +551,12 @@ NS_ASSUME_NONNULL_BEGIN
       break;
   }
 
+  NveVideoAppleRegistryObj *obj = nve_video_reg_obj(_registryRef);
   NveVideoAppleSession *target =
-      (sessionId != 0u) ? [_registry sessionForId:sessionId] : nil;
+      (sessionId != 0u && obj != nil) ? [obj sessionForIdOnMain:sessionId] : nil;
   if (_boundSession != target) {
     if (_boundSession != nil) {
-      [_boundSession detachView:self];
+      [_boundSession detachView:self isDeallocating:NO];
       _boundSession = nil;
     }
     _nveSessionId = sessionId;
@@ -472,13 +572,8 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 - (void)detachSession {
-  if (_boundSession != nil) {
-    NveVideoAppleSession *old = _boundSession;
-    _boundSession = nil;
-    [old detachView:self];
-  }
+  [self _detachTransiently];
   _nveSessionId = 0u;
-  _nvePlayerLayer.player = nil;
 }
 
 @end

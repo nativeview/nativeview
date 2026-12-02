@@ -160,9 +160,11 @@ impl SkiaTableSystem for VideoSkiaSystem {
     }
 
     fn reset(&self) {
-        if let Some(hub) = &self.hub {
-            hub.clear();
-        }
+        // Do NOT clear `self.hub` here: the hub can be shared across multiple Skia windows,
+        // so resetting one window's backend must not wipe live frames of sibling windows.
+        // Per-session frame slots are evicted via `VideoFrameHub::remove_session(session_id)`
+        // when sessions close or surfaces tear down.
+        let _ = &self.hub;
     }
 }
 
@@ -232,5 +234,16 @@ mod tests {
                 quarter_turns: None,
             })
         );
+    }
+
+    #[test]
+    fn reset_does_not_wipe_shared_video_frame_hub() {
+        let hub = Arc::new(VideoFrameHub::new());
+        assert!(hub.session_slot(5).is_some());
+        let sys = VideoSkiaSystem::with_hub(Arc::clone(&hub));
+        sys.reset();
+        // Sibling session slots stay registered until explicitly evicted via `remove_session`.
+        assert!(hub.remove_session(5));
+        assert!(!hub.remove_session(5));
     }
 }

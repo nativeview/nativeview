@@ -14,6 +14,7 @@ namespace nve::video::apple {
 class AppleVideoHost final : public nve::hybrid::HybridVideoHost {
  public:
   explicit AppleVideoHost(NveVideoAppleRegistryRef registry = nullptr) noexcept;
+  explicit AppleVideoHost(bool isolated) noexcept;
   ~AppleVideoHost() override;
 
   AppleVideoHost(const AppleVideoHost&) = delete;

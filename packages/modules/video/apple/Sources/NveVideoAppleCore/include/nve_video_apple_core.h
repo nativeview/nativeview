@@ -6,6 +6,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifdef NVE_VIDEO_APPLE_CORE_RUST_BUILD
+#define NveAppleVideoPlayerView NveAppleVideoPlayerView_RustBuild
+#endif
+
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
 #if !TARGET_OS_WATCH
@@ -27,10 +31,10 @@ extern "C" {
 
 enum {
   NVE_VIDEO_APPLE_OK = 0,
-  NVE_VIDEO_APPLE_ERR_INTERNAL = -1,
   NVE_VIDEO_APPLE_ERR_UNSUPPORTED = -2,
-  NVE_VIDEO_APPLE_ERR_INVALID_ARG = -3,
+  NVE_VIDEO_APPLE_ERR_INVALID_ARG = -4,
   NVE_VIDEO_APPLE_ERR_NOT_FOUND = -5,
+  NVE_VIDEO_APPLE_ERR_INTERNAL = -8,
 };
 
 typedef enum NveAppleVideoPlaybackState {
@@ -97,7 +101,8 @@ typedef struct NveVideoAppleEventCallbacks {
 typedef struct NveVideoAppleRegistryOpaque *NveVideoAppleRegistryRef;
 
 /// Returns `true` if `uri` uses a safe native media scheme (`https://`, `http://`, or `file://`)
-/// with optional leading ASCII spaces and zero ASCII control characters.
+/// within `NVE_VIDEO_MAX_URI_BYTES`, with optional leading ASCII spaces, non-empty authority for
+/// `http(s)://`, and zero ASCII control bytes or unencoded spaces.
 bool nve_apple_video_is_safe_media_uri(const char * _Nullable uri, size_t len);
 
 /// Converts finite non-negative seconds to milliseconds, clamping safely below `2^64` before cast.
@@ -115,16 +120,27 @@ void nve_video_apple_capabilities(
 /// `NveAppleVideoPlayerView` by default.
 NveVideoAppleRegistryRef _Nonnull nve_video_apple_shared_registry(void);
 
-/// Creates an isolated video session registry (for unit tests); release with `destroy`.
+/// Creates an isolated video session registry (refcount = 1); release with `destroy` or `release`.
 NveVideoAppleRegistryRef _Nonnull nve_video_apple_registry_create(void);
 
-/// Closes all sessions and releases an isolated registry created with `create`.
+/// Increments the atomic reference count on an isolated registry (no-op on the shared registry).
+void nve_video_apple_registry_retain(NveVideoAppleRegistryRef _Nullable reg);
+
+/// Decrements the atomic reference count on an isolated registry, tearing down & freeing at 0.
+void nve_video_apple_registry_release(NveVideoAppleRegistryRef _Nullable reg);
+
+/// Tears down all sessions on an isolated registry and releases the caller's reference.
 void nve_video_apple_registry_destroy(NveVideoAppleRegistryRef _Nullable reg);
 
-/// Installs or clears (NULL) push-event callbacks on `reg`.
+/// Installs or clears (NULL) push-event callbacks on `reg` (synchronized on main thread).
 void nve_video_apple_set_callbacks(
     NveVideoAppleRegistryRef _Nullable reg,
     const NveVideoAppleEventCallbacks * _Nullable callbacks);
+
+/// Clears push-event callbacks on `reg` iff `expected_ctx == NULL` or currently matches `expected_ctx`.
+void nve_video_apple_clear_callbacks(
+    NveVideoAppleRegistryRef _Nullable reg,
+    void * _Nullable expected_ctx);
 
 int32_t nve_video_apple_create_session(
     NveVideoAppleRegistryRef _Nullable reg,
@@ -133,32 +149,85 @@ int32_t nve_video_apple_create_session(
     const NveVideoAppleConfig * _Nullable cfg,
     uint32_t * _Nullable out_session_id);
 
-int32_t nve_video_apple_close_session(NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id);
+int32_t nve_video_apple_close_session(
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id);
 
 int32_t nve_video_apple_set_source(
     NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
     uint32_t session_id,
     const char * _Nullable uri,
     size_t uri_len);
 
-int32_t nve_video_apple_play(NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id);
-int32_t nve_video_apple_pause(NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id);
+int32_t nve_video_apple_play(
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id);
+
+int32_t nve_video_apple_pause(
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id);
+
 int32_t nve_video_apple_seek_ms(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, uint64_t position_ms);
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    uint64_t position_ms);
+
 int32_t nve_video_apple_set_volume(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, float volume);
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    float volume);
+
 int32_t nve_video_apple_set_muted(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, bool muted);
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    bool muted);
+
 int32_t nve_video_apple_set_looping(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, bool looping);
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    bool looping);
+
 int32_t nve_video_apple_set_playback_rate(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, float rate);
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    float rate);
+
 int32_t nve_video_apple_set_allow_background_audio(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, bool allow);
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    bool allow);
+
 int32_t nve_video_apple_set_progress_interval_ms(
-    NveVideoAppleRegistryRef _Nullable reg, uint32_t session_id, uint32_t interval_ms);
+    NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
+    uint32_t session_id,
+    uint32_t interval_ms);
+
 int32_t nve_video_apple_playback_state(
     NveVideoAppleRegistryRef _Nullable reg,
+    uint32_t surface_id,
+    uint32_t reload_gen,
     uint32_t session_id,
     NveVideoAppleSnapshot * _Nullable out_snapshot);
 
@@ -180,7 +249,10 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Slim presentation-only Apple (AppKit & UIKit) `AVPlayerLayer` view binding by `session_id`.
 ///
-/// Auto-pauses its bound session on view detach unless `allow_background_audio == true`.
+/// Auto-pauses its bound session when its last view detaches unless `allow_background_audio == true`.
+/// Note: `nveControls` records the `VideoPlayer` table's `controls` presentation hint for callers
+/// / overlays; the bare `AVPlayerLayer` itself does not render native transport chrome (NVE apps
+/// compose declarative controls over the surface or opt into platform player chrome separately).
 @interface NveAppleVideoPlayerView : NveVideoPlatformView
 @property (nonatomic, strong, readonly) AVPlayerLayer *nvePlayerLayer;
 @property (nonatomic, readonly) uint32_t nveSessionId;

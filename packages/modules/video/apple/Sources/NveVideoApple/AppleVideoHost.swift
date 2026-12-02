@@ -117,7 +117,7 @@ public final class AppleVideoHost: HybridVideoHost, @unchecked Sendable {
             }
             nve_video_apple_set_callbacks(registry, &cb)
         } else {
-            nve_video_apple_set_callbacks(registry, nil)
+            nve_video_apple_clear_callbacks(registry, Unmanaged.passUnretained(self).toOpaque())
         }
     }
 
@@ -170,15 +170,17 @@ public final class AppleVideoHost: HybridVideoHost, @unchecked Sendable {
         return sid
     }
 
-    public func closeSession(surface _: NveSurfaceToken, sessionId: UInt32) throws {
-        try check(nve_video_apple_close_session(registry, sessionId))
+    public func closeSession(surface: NveSurfaceToken, sessionId: UInt32) throws {
+        try check(nve_video_apple_close_session(registry, surface.surface_id, surface.reload_gen, sessionId))
     }
 
-    public func setSource(surface _: NveSurfaceToken, sessionId: UInt32, uri: String) throws {
+    public func setSource(surface: NveSurfaceToken, sessionId: UInt32, uri: String) throws {
         let bytes = Array(uri.utf8)
         let st = bytes.withUnsafeBufferPointer { buf in
             nve_video_apple_set_source(
                 registry,
+                surface.surface_id,
+                surface.reload_gen,
                 sessionId,
                 buf.isEmpty ? nil : UnsafeRawPointer(buf.baseAddress!).assumingMemoryBound(to: CChar.self),
                 buf.count
@@ -187,45 +189,45 @@ public final class AppleVideoHost: HybridVideoHost, @unchecked Sendable {
         try check(st)
     }
 
-    public func play(surface _: NveSurfaceToken, sessionId: UInt32) throws {
-        try check(nve_video_apple_play(registry, sessionId))
+    public func play(surface: NveSurfaceToken, sessionId: UInt32) throws {
+        try check(nve_video_apple_play(registry, surface.surface_id, surface.reload_gen, sessionId))
     }
 
-    public func pause(surface _: NveSurfaceToken, sessionId: UInt32) throws {
-        try check(nve_video_apple_pause(registry, sessionId))
+    public func pause(surface: NveSurfaceToken, sessionId: UInt32) throws {
+        try check(nve_video_apple_pause(registry, surface.surface_id, surface.reload_gen, sessionId))
     }
 
-    public func seekMs(surface _: NveSurfaceToken, sessionId: UInt32, positionMs: UInt64) throws {
-        try check(nve_video_apple_seek_ms(registry, sessionId, positionMs))
+    public func seekMs(surface: NveSurfaceToken, sessionId: UInt32, positionMs: UInt64) throws {
+        try check(nve_video_apple_seek_ms(registry, surface.surface_id, surface.reload_gen, sessionId, positionMs))
     }
 
-    public func setVolume(surface _: NveSurfaceToken, sessionId: UInt32, volume: Float) throws {
-        try check(nve_video_apple_set_volume(registry, sessionId, volume))
+    public func setVolume(surface: NveSurfaceToken, sessionId: UInt32, volume: Float) throws {
+        try check(nve_video_apple_set_volume(registry, surface.surface_id, surface.reload_gen, sessionId, volume))
     }
 
-    public func setMuted(surface _: NveSurfaceToken, sessionId: UInt32, muted: Bool) throws {
-        try check(nve_video_apple_set_muted(registry, sessionId, muted))
+    public func setMuted(surface: NveSurfaceToken, sessionId: UInt32, muted: Bool) throws {
+        try check(nve_video_apple_set_muted(registry, surface.surface_id, surface.reload_gen, sessionId, muted))
     }
 
-    public func setLooping(surface _: NveSurfaceToken, sessionId: UInt32, looping: Bool) throws {
-        try check(nve_video_apple_set_looping(registry, sessionId, looping))
+    public func setLooping(surface: NveSurfaceToken, sessionId: UInt32, looping: Bool) throws {
+        try check(nve_video_apple_set_looping(registry, surface.surface_id, surface.reload_gen, sessionId, looping))
     }
 
-    public func setPlaybackRate(surface _: NveSurfaceToken, sessionId: UInt32, rate: Float) throws {
-        try check(nve_video_apple_set_playback_rate(registry, sessionId, rate))
+    public func setPlaybackRate(surface: NveSurfaceToken, sessionId: UInt32, rate: Float) throws {
+        try check(nve_video_apple_set_playback_rate(registry, surface.surface_id, surface.reload_gen, sessionId, rate))
     }
 
-    public func setAllowBackgroundAudio(surface _: NveSurfaceToken, sessionId: UInt32, allow: Bool) throws {
-        try check(nve_video_apple_set_allow_background_audio(registry, sessionId, allow))
+    public func setAllowBackgroundAudio(surface: NveSurfaceToken, sessionId: UInt32, allow: Bool) throws {
+        try check(nve_video_apple_set_allow_background_audio(registry, surface.surface_id, surface.reload_gen, sessionId, allow))
     }
 
-    public func setProgressIntervalMs(surface _: NveSurfaceToken, sessionId: UInt32, intervalMs: UInt32) throws {
-        try check(nve_video_apple_set_progress_interval_ms(registry, sessionId, intervalMs))
+    public func setProgressIntervalMs(surface: NveSurfaceToken, sessionId: UInt32, intervalMs: UInt32) throws {
+        try check(nve_video_apple_set_progress_interval_ms(registry, surface.surface_id, surface.reload_gen, sessionId, intervalMs))
     }
 
-    public func playbackState(surface _: NveSurfaceToken, sessionId: UInt32) throws -> VideoPlaybackSnapshot {
+    public func playbackState(surface: NveSurfaceToken, sessionId: UInt32) throws -> VideoPlaybackSnapshot {
         var raw = NveVideoAppleSnapshot()
-        try check(nve_video_apple_playback_state(registry, sessionId, &raw))
+        try check(nve_video_apple_playback_state(registry, surface.surface_id, surface.reload_gen, sessionId, &raw))
         let state = VideoPlaybackState(rawValue: raw.state) ?? .idle
         return VideoPlaybackSnapshot(
             positionMs: raw.position_ms,

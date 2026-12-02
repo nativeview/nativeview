@@ -1,6 +1,21 @@
 #import "NveVideoApple.h"
 #include "nve_video_apple_core.h"
 
+static_assert(static_cast<int32_t>(NVE_VIDEO_APPLE_OK) == static_cast<int32_t>(NVE_MOD_OK),
+              "NVE_VIDEO_APPLE_OK mismatch");
+static_assert(static_cast<int32_t>(NVE_VIDEO_APPLE_ERR_UNSUPPORTED) ==
+                  static_cast<int32_t>(NVE_MOD_UNSUPPORTED),
+              "UNSUPPORTED mismatch");
+static_assert(static_cast<int32_t>(NVE_VIDEO_APPLE_ERR_INVALID_ARG) ==
+                  static_cast<int32_t>(NVE_MOD_INVALID_ARG),
+              "INVALID_ARG mismatch");
+static_assert(static_cast<int32_t>(NVE_VIDEO_APPLE_ERR_NOT_FOUND) ==
+                  static_cast<int32_t>(NVE_MOD_NOT_FOUND),
+              "NOT_FOUND mismatch");
+static_assert(static_cast<int32_t>(NVE_VIDEO_APPLE_ERR_INTERNAL) ==
+                  static_cast<int32_t>(NVE_MOD_INTERNAL_ERROR),
+              "INTERNAL_ERROR mismatch");
+
 namespace nve::video::apple {
 
 namespace {
@@ -22,12 +37,22 @@ inline NveSurfaceToken make_token(uint32_t surfaceId, uint32_t reloadGen) noexce
 
 AppleVideoHost::AppleVideoHost(NveVideoAppleRegistryRef registry) noexcept
     : registry_(registry != nullptr ? registry : nve_video_apple_shared_registry()),
-      owns_registry_(false) {}
+      owns_registry_(false) {
+  nve_video_apple_registry_retain(registry_);
+}
+
+AppleVideoHost::AppleVideoHost(bool isolated) noexcept
+    : registry_(isolated ? nve_video_apple_registry_create() : nve_video_apple_shared_registry()),
+      owns_registry_(isolated) {}
 
 AppleVideoHost::~AppleVideoHost() {
   setEventSink(NveDirectEventSink{nullptr, nullptr});
-  if (owns_registry_ && registry_ != nullptr) {
-    nve_video_apple_registry_destroy(registry_);
+  if (registry_ != nullptr) {
+    if (owns_registry_) {
+      nve_video_apple_registry_destroy(registry_);
+    } else {
+      nve_video_apple_registry_release(registry_);
+    }
     registry_ = nullptr;
   }
 }
@@ -52,7 +77,7 @@ void AppleVideoHost::setEventSink(NveDirectEventSink sink) noexcept {
     cb.on_error = &AppleVideoHost::cbError;
     nve_video_apple_set_callbacks(registry_, &cb);
   } else {
-    nve_video_apple_set_callbacks(registry_, nullptr);
+    nve_video_apple_clear_callbacks(registry_, this);
   }
 }
 
@@ -140,66 +165,78 @@ uint32_t AppleVideoHost::createSession(NveSurfaceToken surface,
   return sid;
 }
 
-void AppleVideoHost::closeSession(NveSurfaceToken /*surface*/, uint32_t sessionId) {
-  throw_if_err(nve_video_apple_close_session(registry_, sessionId),
-               "Apple video closeSession failed");
+void AppleVideoHost::closeSession(NveSurfaceToken surface, uint32_t sessionId) {
+  throw_if_err(
+      nve_video_apple_close_session(registry_, surface.surface_id, surface.reload_gen, sessionId),
+      "Apple video closeSession failed");
 }
 
-void AppleVideoHost::setSource(NveSurfaceToken /*surface*/, uint32_t sessionId,
+void AppleVideoHost::setSource(NveSurfaceToken surface, uint32_t sessionId,
                                std::string_view uri) {
-  throw_if_err(nve_video_apple_set_source(registry_, sessionId, uri.data(), uri.size()),
+  throw_if_err(nve_video_apple_set_source(
+                   registry_, surface.surface_id, surface.reload_gen, sessionId, uri.data(), uri.size()),
                "Apple video setSource failed");
 }
 
-void AppleVideoHost::play(NveSurfaceToken /*surface*/, uint32_t sessionId) {
-  throw_if_err(nve_video_apple_play(registry_, sessionId), "Apple video play failed");
+void AppleVideoHost::play(NveSurfaceToken surface, uint32_t sessionId) {
+  throw_if_err(nve_video_apple_play(registry_, surface.surface_id, surface.reload_gen, sessionId),
+               "Apple video play failed");
 }
 
-void AppleVideoHost::pause(NveSurfaceToken /*surface*/, uint32_t sessionId) {
-  throw_if_err(nve_video_apple_pause(registry_, sessionId), "Apple video pause failed");
+void AppleVideoHost::pause(NveSurfaceToken surface, uint32_t sessionId) {
+  throw_if_err(nve_video_apple_pause(registry_, surface.surface_id, surface.reload_gen, sessionId),
+               "Apple video pause failed");
 }
 
-void AppleVideoHost::seekMs(NveSurfaceToken /*surface*/, uint32_t sessionId, uint64_t positionMs) {
-  throw_if_err(nve_video_apple_seek_ms(registry_, sessionId, positionMs),
-               "Apple video seekMs failed");
+void AppleVideoHost::seekMs(NveSurfaceToken surface, uint32_t sessionId, uint64_t positionMs) {
+  throw_if_err(
+      nve_video_apple_seek_ms(registry_, surface.surface_id, surface.reload_gen, sessionId, positionMs),
+      "Apple video seekMs failed");
 }
 
-void AppleVideoHost::setVolume(NveSurfaceToken /*surface*/, uint32_t sessionId, float volume) {
-  throw_if_err(nve_video_apple_set_volume(registry_, sessionId, volume),
-               "Apple video setVolume failed");
+void AppleVideoHost::setVolume(NveSurfaceToken surface, uint32_t sessionId, float volume) {
+  throw_if_err(
+      nve_video_apple_set_volume(registry_, surface.surface_id, surface.reload_gen, sessionId, volume),
+      "Apple video setVolume failed");
 }
 
-void AppleVideoHost::setMuted(NveSurfaceToken /*surface*/, uint32_t sessionId, bool muted) {
-  throw_if_err(nve_video_apple_set_muted(registry_, sessionId, muted),
-               "Apple video setMuted failed");
+void AppleVideoHost::setMuted(NveSurfaceToken surface, uint32_t sessionId, bool muted) {
+  throw_if_err(
+      nve_video_apple_set_muted(registry_, surface.surface_id, surface.reload_gen, sessionId, muted),
+      "Apple video setMuted failed");
 }
 
-void AppleVideoHost::setLooping(NveSurfaceToken /*surface*/, uint32_t sessionId, bool looping) {
-  throw_if_err(nve_video_apple_set_looping(registry_, sessionId, looping),
-               "Apple video setLooping failed");
+void AppleVideoHost::setLooping(NveSurfaceToken surface, uint32_t sessionId, bool looping) {
+  throw_if_err(
+      nve_video_apple_set_looping(registry_, surface.surface_id, surface.reload_gen, sessionId, looping),
+      "Apple video setLooping failed");
 }
 
-void AppleVideoHost::setPlaybackRate(NveSurfaceToken /*surface*/, uint32_t sessionId, float rate) {
-  throw_if_err(nve_video_apple_set_playback_rate(registry_, sessionId, rate),
+void AppleVideoHost::setPlaybackRate(NveSurfaceToken surface, uint32_t sessionId, float rate) {
+  throw_if_err(nve_video_apple_set_playback_rate(
+                   registry_, surface.surface_id, surface.reload_gen, sessionId, rate),
                "Apple video setPlaybackRate failed");
 }
 
-void AppleVideoHost::setAllowBackgroundAudio(NveSurfaceToken /*surface*/, uint32_t sessionId,
+void AppleVideoHost::setAllowBackgroundAudio(NveSurfaceToken surface, uint32_t sessionId,
                                              bool allow) {
-  throw_if_err(nve_video_apple_set_allow_background_audio(registry_, sessionId, allow),
+  throw_if_err(nve_video_apple_set_allow_background_audio(
+                   registry_, surface.surface_id, surface.reload_gen, sessionId, allow),
                "Apple video setAllowBackgroundAudio failed");
 }
 
-void AppleVideoHost::setProgressIntervalMs(NveSurfaceToken /*surface*/, uint32_t sessionId,
+void AppleVideoHost::setProgressIntervalMs(NveSurfaceToken surface, uint32_t sessionId,
                                            uint32_t intervalMs) {
-  throw_if_err(nve_video_apple_set_progress_interval_ms(registry_, sessionId, intervalMs),
+  throw_if_err(nve_video_apple_set_progress_interval_ms(
+                   registry_, surface.surface_id, surface.reload_gen, sessionId, intervalMs),
                "Apple video setProgressIntervalMs failed");
 }
 
-nve::hybrid::VideoPlaybackSnapshot AppleVideoHost::playbackState(NveSurfaceToken /*surface*/,
+nve::hybrid::VideoPlaybackSnapshot AppleVideoHost::playbackState(NveSurfaceToken surface,
                                                                  uint32_t sessionId) {
   NveVideoAppleSnapshot raw{};
-  throw_if_err(nve_video_apple_playback_state(registry_, sessionId, &raw),
+  throw_if_err(nve_video_apple_playback_state(
+                   registry_, surface.surface_id, surface.reload_gen, sessionId, &raw),
                "Apple video playbackState failed");
   nve::hybrid::VideoPlaybackSnapshot out{};
   out.positionMs = raw.position_ms;

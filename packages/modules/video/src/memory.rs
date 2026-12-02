@@ -4,18 +4,23 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
-use nve_abi::{NveDirectEventSink, SurfaceToken};
-use nve_host_services::ServiceError;
+use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 
 use crate::generated::{
     emit_video_ended, emit_video_error, emit_video_progress, emit_video_ready,
-    emit_video_state_changed, VideoCapabilities, VideoPlaybackSnapshot, VideoPlaybackState,
-    VideoPlayerConfig,
+    emit_video_state_changed, VideoBackend, VideoCapabilities, VideoPlaybackSnapshot,
+    VideoPlaybackState, VideoPlayerConfig,
 };
 use crate::policy::{
     validate_media_uri, validate_playback_rate, validate_volume, MediaUriSchemePolicy,
 };
-use crate::{VideoBackend, VideoEvent};
+use crate::VideoEvent;
+
+#[inline]
+fn matches_surface(owner: SurfaceToken, caller: SurfaceToken) -> bool {
+    let caller = caller.canonicalize();
+    caller.is_null() || owner.is_null() || owner == caller
+}
 
 /// Snapshot of a single session managed by [`MemoryVideo`].
 #[derive(Debug, Clone, PartialEq)]
@@ -122,11 +127,11 @@ impl MemoryVideo {
         duration_ms: u64,
         width: u32,
         height: u32,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<(), NveModStatus> {
         let (owner, sink, next_state) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.sessions.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
             s.snapshot.duration_ms = duration_ms;
             s.snapshot.video_width = width;
@@ -156,24 +161,24 @@ impl MemoryVideo {
             ));
             (owner, guard.sink, next_state)
         };
-        if let Some(sink) = sink {
+        if !owner.is_null() && let Some(sink) = sink {
             let _ = emit_video_ready(sink, owner, session_id, duration_ms, width, height);
             let _ = emit_video_state_changed(sink, owner, session_id, next_state);
         }
         Ok(())
     }
 
-    /// Simulates a periodic progress tick (no-op if `progress_interval_ms == 0`).
+    /// Simulates a periodic progress tick (no-op returning `Ok(false)` if `progress_interval_ms == 0`).
     pub fn simulate_progress(
         &self,
         session_id: u32,
         position_ms: u64,
         buffered_ms: u64,
-    ) -> Result<bool, ServiceError> {
+    ) -> Result<bool, NveModStatus> {
         let (owner, sink, duration_ms) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.sessions.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
             s.snapshot.position_ms = position_ms;
             s.snapshot.buffered_ms = buffered_ms;
@@ -193,18 +198,18 @@ impl MemoryVideo {
             ));
             (owner, guard.sink, dur)
         };
-        if let Some(sink) = sink {
+        if !owner.is_null() && let Some(sink) = sink {
             let _ = emit_video_progress(sink, owner, session_id, position_ms, duration_ms, buffered_ms);
         }
         Ok(true)
     }
 
     /// Simulates end-of-item playback, looping to 0 if `looping == true`, else transitioning to `Ended`.
-    pub fn simulate_ended(&self, session_id: u32) -> Result<(), ServiceError> {
+    pub fn simulate_ended(&self, session_id: u32) -> Result<(), NveModStatus> {
         let (owner, sink, state_transition) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.sessions.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
             let owner = s.owner_surface;
             let state_transition = if s.snapshot.looping {
@@ -229,7 +234,7 @@ impl MemoryVideo {
             }
             (owner, guard.sink, state_transition)
         };
-        if let Some(sink) = sink {
+        if !owner.is_null() && let Some(sink) = sink {
             let _ = emit_video_ended(sink, owner, session_id);
             if let Some(st) = state_transition {
                 let _ = emit_video_state_changed(sink, owner, session_id, st);
@@ -244,12 +249,12 @@ impl MemoryVideo {
         session_id: u32,
         code: i32,
         message: impl Into<String>,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<(), NveModStatus> {
         let msg = message.into();
         let (owner, sink) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.sessions.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
             s.snapshot.state = VideoPlaybackState::Failed;
             let owner = s.owner_surface;
@@ -270,7 +275,7 @@ impl MemoryVideo {
             ));
             (owner, guard.sink)
         };
-        if let Some(sink) = sink {
+        if !owner.is_null() && let Some(sink) = sink {
             let _ = emit_video_error(sink, owner, session_id, code, &msg);
             let _ = emit_video_state_changed(sink, owner, session_id, VideoPlaybackState::Failed);
         }
@@ -289,26 +294,21 @@ impl MemoryVideo {
 
 impl VideoBackend for MemoryVideo {
     #[inline]
-    fn capabilities(&self) -> Result<VideoCapabilities, ServiceError> {
+    fn capabilities(&self, _surface: SurfaceToken) -> Result<VideoCapabilities, NveModStatus> {
         Ok(self.capabilities)
     }
 
-    fn create_session_for_surface(
+    fn create_session(
         &self,
         surface: SurfaceToken,
         config: VideoPlayerConfig,
-    ) -> Result<u32, ServiceError> {
+    ) -> Result<u32, NveModStatus> {
         let source_uri = if config.source_uri.is_empty() {
             String::new()
         } else {
             validate_media_uri(&config.source_uri, self.scheme_policy)?.to_owned()
         };
-        let volume = validate_volume(if config.volume == 0.0 && !config.muted {
-            // Preserve explicit 0.0 volume cleanly.
-            0.0
-        } else {
-            config.volume
-        })?;
+        let volume = validate_volume(config.volume)?;
         let playback_rate = validate_playback_rate(if config.playback_rate == 0.0 {
             1.0
         } else {
@@ -356,6 +356,7 @@ impl VideoBackend for MemoryVideo {
             guard.sink
         };
         if state != VideoPlaybackState::Idle
+            && !owner_surface.is_null()
             && let Some(sink) = sink
         {
             let _ = emit_video_state_changed(sink, owner_surface, session_id, state);
@@ -363,21 +364,33 @@ impl VideoBackend for MemoryVideo {
         Ok(session_id)
     }
 
-    fn close_session(&self, session_id: u32) -> Result<(), ServiceError> {
+    fn close_session(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        if guard.sessions.remove(&session_id).is_none() {
-            return Err(ServiceError::NotFound);
+        let Some(existing) = guard.sessions.get(&session_id) else {
+            return Err(NveModStatus::NotFound);
+        };
+        if !matches_surface(existing.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
         }
+        guard.sessions.remove(&session_id);
         Ok(())
     }
 
-    fn set_source(&self, session_id: u32, uri: &str) -> Result<(), ServiceError> {
-        let valid = validate_media_uri(uri, self.scheme_policy)?.to_owned();
+    fn set_source(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        uri: &str,
+    ) -> Result<(), NveModStatus> {
         let (owner, sink, next_state) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.sessions.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
+            let valid = validate_media_uri(uri, self.scheme_policy)?.to_owned();
             s.source_uri = valid;
             s.snapshot.position_ms = 0;
             s.snapshot.duration_ms = 0;
@@ -400,18 +413,21 @@ impl VideoBackend for MemoryVideo {
             ));
             (owner, guard.sink, next_state)
         };
-        if let Some(sink) = sink {
+        if !owner.is_null() && let Some(sink) = sink {
             let _ = emit_video_state_changed(sink, owner, session_id, next_state);
         }
         Ok(())
     }
 
-    fn play(&self, session_id: u32) -> Result<(), ServiceError> {
+    fn play(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
         let (owner, sink, changed) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.sessions.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
             let changed = s.snapshot.state != VideoPlaybackState::Playing;
             s.snapshot.state = VideoPlaybackState::Playing;
             let owner = s.owner_surface;
@@ -426,18 +442,21 @@ impl VideoBackend for MemoryVideo {
             }
             (owner, guard.sink, changed)
         };
-        if changed && let Some(sink) = sink {
+        if changed && !owner.is_null() && let Some(sink) = sink {
             let _ = emit_video_state_changed(sink, owner, session_id, VideoPlaybackState::Playing);
         }
         Ok(())
     }
 
-    fn pause(&self, session_id: u32) -> Result<(), ServiceError> {
+    fn pause(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
         let (owner, sink, changed) = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             let Some(s) = guard.sessions.get_mut(&session_id) else {
-                return Err(ServiceError::NotFound);
+                return Err(NveModStatus::NotFound);
             };
+            if !matches_surface(s.owner_surface, surface) {
+                return Err(NveModStatus::NotFound);
+            }
             let changed = s.snapshot.state != VideoPlaybackState::Paused;
             s.snapshot.state = VideoPlaybackState::Paused;
             let owner = s.owner_surface;
@@ -452,18 +471,26 @@ impl VideoBackend for MemoryVideo {
             }
             (owner, guard.sink, changed)
         };
-        if changed && let Some(sink) = sink {
+        if changed && !owner.is_null() && let Some(sink) = sink {
             let _ = emit_video_state_changed(sink, owner, session_id, VideoPlaybackState::Paused);
         }
         Ok(())
     }
 
     #[inline]
-    fn seek_ms(&self, session_id: u32, position_ms: u64) -> Result<(), ServiceError> {
+    fn seek_ms(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        position_ms: u64,
+    ) -> Result<(), NveModStatus> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.sessions.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
         let clamped = if s.snapshot.duration_ms > 0 {
             position_ms.min(s.snapshot.duration_ms)
         } else {
@@ -474,73 +501,126 @@ impl VideoBackend for MemoryVideo {
     }
 
     #[inline]
-    fn set_volume(&self, session_id: u32, volume: f32) -> Result<(), ServiceError> {
-        let v = validate_volume(volume)?;
+    fn set_volume(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        volume: f32,
+    ) -> Result<(), NveModStatus> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.sessions.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
-        s.snapshot.volume = v;
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
+        s.snapshot.volume = validate_volume(volume)?;
         Ok(())
     }
 
     #[inline]
-    fn set_muted(&self, session_id: u32, muted: bool) -> Result<(), ServiceError> {
+    fn set_muted(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        muted: bool,
+    ) -> Result<(), NveModStatus> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.sessions.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
         s.snapshot.muted = muted;
         Ok(())
     }
 
     #[inline]
-    fn set_looping(&self, session_id: u32, looping: bool) -> Result<(), ServiceError> {
+    fn set_looping(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        looping: bool,
+    ) -> Result<(), NveModStatus> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.sessions.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
         s.snapshot.looping = looping;
         Ok(())
     }
 
     #[inline]
-    fn set_playback_rate(&self, session_id: u32, rate: f32) -> Result<(), ServiceError> {
-        let r = validate_playback_rate(rate)?;
+    fn set_playback_rate(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        rate: f32,
+    ) -> Result<(), NveModStatus> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.sessions.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
-        s.snapshot.playback_rate = r;
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
+        s.snapshot.playback_rate = validate_playback_rate(rate)?;
         Ok(())
     }
 
     #[inline]
-    fn set_allow_background_audio(&self, session_id: u32, allow: bool) -> Result<(), ServiceError> {
+    fn set_allow_background_audio(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        allow: bool,
+    ) -> Result<(), NveModStatus> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.sessions.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
         s.snapshot.allow_background_audio = allow;
         Ok(())
     }
 
     #[inline]
-    fn set_progress_interval_ms(&self, session_id: u32, interval_ms: u32) -> Result<(), ServiceError> {
+    fn set_progress_interval_ms(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        interval_ms: u32,
+    ) -> Result<(), NveModStatus> {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.sessions.get_mut(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
         s.progress_interval_ms = interval_ms;
         Ok(())
     }
 
     #[inline]
-    fn playback_state(&self, session_id: u32) -> Result<VideoPlaybackSnapshot, ServiceError> {
+    fn playback_state(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<VideoPlaybackSnapshot, NveModStatus> {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let Some(s) = guard.sessions.get(&session_id) else {
-            return Err(ServiceError::NotFound);
+            return Err(NveModStatus::NotFound);
         };
+        if !matches_surface(s.owner_surface, surface) {
+            return Err(NveModStatus::NotFound);
+        }
         Ok(s.snapshot)
     }
 

@@ -38,7 +38,6 @@ const fn video_fit_inline_css(fit: VideoResizeMode) -> &'static str {
 ///   writes `src` (preserving zero-reload SSR hydration).
 /// - `sync_connected` binds the `<video>` element to `session_id`, adopting matching SSR `src`
 ///   without reloading and synthesizing `ready` if `readyState >= 1`.
-#[derive(Clone)]
 pub struct VideoWebSystem {
     system_id: u64,
     shared: Arc<WebVideoShared>,

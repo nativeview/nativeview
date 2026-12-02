@@ -240,10 +240,18 @@ void test_end_to_end_plugins_and_commands() {
     videoHost.play(surface1, videoSessionId);
     videoHost.seekMs(surface1, videoSessionId, 12500u);
     videoHost.setVolume(surface1, videoSessionId, 0.45f);
-    bool nanRejected = false;
+    int32_t nanCode = 0;
     try { videoHost.setVolume(surface1, videoSessionId, std::numeric_limits<float>::quiet_NaN()); }
-    catch (const nve::host::DirectError &) { nanRejected = true; }
-    CHECK(nanRejected);
+    catch (const nve::host::DirectError &e) { nanCode = e.code(); }
+    CHECK(nanCode == NVE_MOD_INVALID_ARG);
+    int32_t badUriCode = 0;
+    try { videoHost.setSource(surface1, videoSessionId, "https:///no-host.mp4"); }
+    catch (const nve::host::DirectError &e) { badUriCode = e.code(); }
+    CHECK(badUriCode == NVE_MOD_INVALID_ARG);
+    int32_t crossCode = 0;
+    try { videoHost.setVolume(otherSurface, videoSessionId, std::numeric_limits<float>::quiet_NaN()); }
+    catch (const nve::host::DirectError &e) { crossCode = e.code(); }
+    CHECK(crossCode == NVE_MOD_NOT_FOUND);
     videoHost.setVolume(surface1, videoSessionId, 2.5f);
     videoHost.setPlaybackRate(surface1, videoSessionId, 1.5f);
     videoHost.pause(surface1, videoSessionId);
@@ -252,6 +260,8 @@ void test_end_to_end_plugins_and_commands() {
     CHECK(snap.positionMs == 12500u);
     CHECK(std::fabs(snap.volume - 1.0f) < 1e-4f);
     CHECK(std::fabs(snap.playbackRate - 1.5f) < 1e-4f);
+    videoHost.seekMs(surface1, videoSessionId, 0u);
+    CHECK(videoHost.playbackState(surface1, videoSessionId).positionMs == 0u);
 
     // Direct-FFI WebView control plane: unsafe URLs rejected, safe navigate/reload/back/forward/
     // loadHtml/postMessage/evaluateScript+cancel work cleanly.
@@ -560,7 +570,7 @@ void test_adversarial_urls_clamped_ms_and_webview_dealloc() {
   CHECK(!is_safe_apple_webview_url("vbscript:msgbox(1)"));
   CHECK(!is_safe_apple_webview_url("//evil.example/path"));
 
-  // Video allowed & rejected schemes.
+  // Video allowed & rejected schemes (strict parity with Rust `nve-video::policy`).
   CHECK(is_safe_apple_media_uri("https://example.com/v.mp4"));
   CHECK(is_safe_apple_media_uri("HTTPS://Example.COM/v.mp4"));
   CHECK(is_safe_apple_media_uri("  http://example.com/v.mp4"));
@@ -568,6 +578,10 @@ void test_adversarial_urls_clamped_ms_and_webview_dealloc() {
   CHECK(is_safe_apple_media_uri("  FILE:///tmp/demo.mp4"));
   CHECK(!is_safe_apple_media_uri(""));
   CHECK(!is_safe_apple_media_uri("   "));
+  CHECK(!is_safe_apple_media_uri("https:///no-host.mp4"));
+  CHECK(!is_safe_apple_media_uri("https://   "));
+  CHECK(!is_safe_apple_media_uri("file:///tmp/my video.mp4"));
+  CHECK(!is_safe_apple_media_uri("https://example.com/v.mp4 "));
   CHECK(!is_safe_apple_media_uri("ht tps://x"));
   CHECK(!is_safe_apple_media_uri("fi le:///tmp/demo.mp4"));
   CHECK(!is_safe_apple_media_uri("\thttps://example.com/v.mp4"));
@@ -693,6 +707,31 @@ void test_video_direct_ffi_background_end_and_background_audio() {
     CHECK(dispatch_semaphore_wait(postedStale, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)) == 0);
     drain_main_runloop(0.05);
     CHECK(cap.ended_count.load() == 1u);
+
+    // Null-owner session must never broadcast SurfaceToken::NULL events.
+    nve::hybrid::VideoPlayerConfig nullCfg{};
+    nullCfg.sourceUri = "https://example.com/null.mp4";
+    nullCfg.autoplay = true;
+    nullCfg.volume = 1.0f;
+    nullCfg.playbackRate = 1.0f;
+    const uint32_t nullSid = host.createSession(NveSurfaceToken{0u, 0u}, nullCfg);
+    host.pause(NveSurfaceToken{0u, 0u}, nullSid);
+    host.closeSession(NveSurfaceToken{0u, 0u}, nullSid);
+    CHECK(cap.last_surface_id.load() != 0u || cap.state_count.load() == 0u);
+
+    // View outliving an isolated AppleVideoHost must stay ASan-clean (atomic refcount).
+    {
+      NveAppleVideoPlayerView *surviving = nil;
+      {
+        nve::video::apple::AppleVideoHost isolated(/*isolated=*/true);
+        const uint32_t isid = isolated.createSession(s1, cfg);
+        surviving = [[NveAppleVideoPlayerView alloc] initWithFrame:NSMakeRect(0, 0, 100, 60)
+                                                          registry:isolated.registry()];
+        [surviving attachSessionId:isid fit:NVE_APPLE_VIDEO_FIT_CONTAIN controls:YES];
+      }
+      [surviving detachSession];
+      surviving = nil;
+    }
 
     // Surface teardown on s1 closes sid1 only, leaving sid2 intact.
     host.onSurfaceTeardown(s1);
