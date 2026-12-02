@@ -300,6 +300,7 @@ fn property_lifecycle_thermal_interruption_and_disk_policy() {
                 assert_eq!(act.pause_recording, was_rec);
                 let end = sm.on_interruption_ended();
                 assert_eq!(end.next_state, CameraSessionState::Ready);
+                assert_eq!(sm.last_reason(), None);
                 assert!(!end.resume_capture && !end.resume_recording);
             } else {
                 assert!(!act.release_hardware);

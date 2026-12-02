@@ -792,5 +792,17 @@ final class NveCameraAppleTests: XCTestCase {
         XCTAssertTrue(pHeifFallback.0.hasSuffix(".jpg"))
         let pHeifActual = resolve(nil, fmt: UInt8(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_HEIF), heif: true)
         XCTAssertTrue(pHeifActual.0.hasSuffix(".heic"))
+
+        // Bare relative filename must resolve to cwd volume instead of returning false.
+        var relBytes: UInt64 = 0
+        XCTAssertTrue("relative_out.mp4".withCString {
+            nve_camera_apple_volume_available_bytes_checked($0, &relBytes)
+        })
+        XCTAssertGreaterThan(relBytes, 0)
+        var emptyBytes: UInt64 = 123
+        XCTAssertFalse("".withCString {
+            nve_camera_apple_volume_available_bytes_checked($0, &emptyBytes)
+        })
+        XCTAssertEqual(emptyBytes, 0)
     }
 }

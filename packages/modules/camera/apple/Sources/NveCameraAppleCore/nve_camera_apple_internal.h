@@ -205,6 +205,14 @@ static inline bool nve_session_is_closed(NveCameraAppleSessionObj* session) {
   return session == nil || atomic_load_explicit(&session->_closed, memory_order_acquire);
 }
 
+static inline AVCaptureSession* nve_session_capture_session(NveCameraAppleSessionObj* session) {
+  if (session == nil) return nil;
+  os_unfair_lock_lock(&session->_stateLock);
+  AVCaptureSession* cs = session.captureSession;
+  os_unfair_lock_unlock(&session->_stateLock);
+  return cs;
+}
+
 static inline AVCaptureDevice* nve_session_video_device(NveCameraAppleSessionObj* session) {
   if (session == nil) return nil;
   os_unfair_lock_lock(&session->_stateLock);

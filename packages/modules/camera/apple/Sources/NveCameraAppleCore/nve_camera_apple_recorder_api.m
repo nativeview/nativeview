@@ -103,9 +103,13 @@ static NSString* nve_resolve_existing_volume_probe(NSString* path) {
   if (path.length == 0u) return nil;
   NSString* probe = path;
   NSFileManager* fm = [NSFileManager defaultManager];
-  while (probe.length > 1u && ![fm fileExistsAtPath:probe]) {
+  while (probe.length > 0u && ![fm fileExistsAtPath:probe]) {
     NSString* parent = probe.stringByDeletingLastPathComponent;
-    if (parent.length == 0u || [parent isEqualToString:probe]) break;
+    if (parent.length == 0u) {
+      probe = @".";
+      break;
+    }
+    if ([parent isEqualToString:probe]) break;
     probe = parent;
   }
   return [fm fileExistsAtPath:probe] ? probe : nil;

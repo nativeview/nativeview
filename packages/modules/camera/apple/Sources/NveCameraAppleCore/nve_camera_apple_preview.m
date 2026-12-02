@@ -71,15 +71,15 @@ int32_t nve_camera_apple_core_objc_attach_preview(
   dispatch_block_t attachBlock = ^{
     CALayer* hostLayer = nve_resolve_host_layer(target_view_or_layer, is_layer, true);
     if (hostLayer == nil || nve_session_is_closed(session)) return;
-    AVCaptureVideoPreviewLayer* preview =
-        [AVCaptureVideoPreviewLayer layerWithSession:session.captureSession];
+    os_unfair_lock_lock(&session->_stateLock);
+    AVCaptureSession* cs = session.captureSession;
+    const bool front = session.isFrontCamera;
+    os_unfair_lock_unlock(&session->_stateLock);
+    AVCaptureVideoPreviewLayer* preview = [AVCaptureVideoPreviewLayer layerWithSession:cs];
     preview.frame = hostLayer.bounds;
 #if TARGET_OS_OSX
     preview.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
 #endif
-    os_unfair_lock_lock(&session->_stateLock);
-    const bool front = session.isFrontCamera;
-    os_unfair_lock_unlock(&session->_stateLock);
     nve_cam_apple_apply_preview_props(preview, resize_mode, mirror_mode, orientation_lock, front);
     [hostLayer insertSublayer:preview atIndex:0u];
 
@@ -96,8 +96,12 @@ int32_t nve_camera_apple_core_objc_attach_preview(
       [preview removeFromSuperlayer];
       return;
     }
+    AVCaptureSession* latestCs = session.captureSession;
     [session.previews addObject:binding];
     os_unfair_lock_unlock(&session->_stateLock);
+    if (latestCs != cs) {
+      preview.session = latestCs;
+    }
     rc = NVE_MOD_OK;
   };
   if ([NSThread isMainThread]) attachBlock();

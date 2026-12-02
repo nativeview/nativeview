@@ -1048,3 +1048,50 @@ fn memory_camera_tracks_owner_surface_routes_events_and_tears_down_per_surface()
     }));
     mem.set_event_sink(None);
 }
+
+#[test]
+fn memory_camera_rejects_raw_photo_on_front_camera_without_raw_support() {
+    let mem = MemoryCameraBackend::new();
+    let front_sid = mem
+        .open_session(CameraSessionConfig {
+            device_id: "mem-front-wide".into(),
+            position: CameraPosition::Front,
+            lens_kind: CameraLensKind::Wide,
+            ..CameraSessionConfig::default()
+        })
+        .expect("open front session");
+    for fmt in [
+        PhotoCaptureFormat::RawDng,
+        PhotoCaptureFormat::AppleProRaw,
+        PhotoCaptureFormat::RawPlusJpeg,
+    ] {
+        let err = mem
+            .take_photo(
+                front_sid,
+                PhotoCaptureOptions {
+                    format: fmt,
+                    ..PhotoCaptureOptions::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err, ServiceError::Unsupported, "front camera must reject {fmt:?}");
+    }
+    let back_sid = mem
+        .open_session(CameraSessionConfig {
+            device_id: "mem-back-wide".into(),
+            position: CameraPosition::Back,
+            lens_kind: CameraLensKind::Wide,
+            ..CameraSessionConfig::default()
+        })
+        .expect("open back session");
+    let raw_photo = mem
+        .take_photo(
+            back_sid,
+            PhotoCaptureOptions {
+                format: PhotoCaptureFormat::RawPlusJpeg,
+                ..PhotoCaptureOptions::default()
+            },
+        )
+        .expect("back camera must allow RAW+JPEG");
+    assert!(raw_photo.raw_file_path.as_deref().is_some_and(|p| p.ends_with(".dng")));
+}

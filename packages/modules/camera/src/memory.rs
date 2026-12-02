@@ -549,17 +549,15 @@ impl CameraBackend for MemoryCameraBackend {
             return Err(ServiceError::InvalidArg("photo quality must be <= 100".into()));
         }
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let supports_raw = st.capabilities.supports_raw;
+        let sess = st.sessions.get(&session_id).ok_or(ServiceError::NotFound)?;
+        let dev_raw = st.devices.iter().find(|d| d.id == sess.device_id).is_some_and(|d| d.supports_raw);
         if matches!(
             opts.format,
-            PhotoCaptureFormat::RawDng
-                | PhotoCaptureFormat::AppleProRaw
-                | PhotoCaptureFormat::RawPlusJpeg
-        ) && !supports_raw
+            PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw | PhotoCaptureFormat::RawPlusJpeg
+        ) && !(st.capabilities.supports_raw && dev_raw)
         {
             return Err(ServiceError::Unsupported);
         }
-        let sess = st.sessions.get(&session_id).ok_or(ServiceError::NotFound)?;
         let width = sess.width;
         let height = sess.height;
         let iso = sess.manual_iso.unwrap_or(100.0);

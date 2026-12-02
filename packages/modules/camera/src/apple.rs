@@ -100,7 +100,10 @@ unsafe extern "C" {
         out_status: *mut i32,
     ) -> *mut RawRecorder;
     fn nve_camera_apple_rs_recorder_set_min_disk_bytes(rec: *mut RawRecorder, min_stop_bytes: u64);
-    fn nve_camera_apple_rs_volume_available_bytes(path_utf8: *const c_char) -> u64;
+    fn nve_camera_apple_rs_volume_available_bytes_checked(
+        path_utf8: *const c_char,
+        out_bytes: *mut u64,
+    ) -> bool;
     fn nve_camera_apple_rs_recorder_append_video_pb(
         rec: *mut RawRecorder,
         cv_pixel_buffer: *mut c_void,
@@ -517,12 +520,14 @@ impl AppleCameraRecorder {
         unsafe { nve_camera_apple_rs_recorder_set_min_disk_bytes(self.raw.as_ptr(), min_stop_bytes) };
     }
 
-    pub fn volume_available_bytes(path: &str) -> u64 {
-        let Ok(c_path) = CString::new(path) else {
-            return 0;
+    pub fn volume_available_bytes(path: &str) -> Option<u64> {
+        let c_path = CString::new(path).ok()?;
+        let mut bytes = 0u64;
+        // SAFETY: `c_path` is NUL-terminated UTF-8 and `&mut bytes` is valid.
+        let ok = unsafe {
+            nve_camera_apple_rs_volume_available_bytes_checked(c_path.as_ptr(), &mut bytes)
         };
-        // SAFETY: `c_path` is NUL-terminated UTF-8.
-        unsafe { nve_camera_apple_rs_volume_available_bytes(c_path.as_ptr()) }
+        ok.then_some(bytes)
     }
 
     /// Appends a `CVPixelBufferRef` at `pts_ns` (applying accumulated pause-offset adjustment).

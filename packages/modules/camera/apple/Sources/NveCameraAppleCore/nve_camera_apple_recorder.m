@@ -603,34 +603,37 @@ void nve_cam_apple_recorder_obj_stop_async(
   });
 }
 
-int32_t nve_cam_apple_recorder_obj_cancel(NveCameraAppleRecorderObj* obj) {
-  if (obj == nil) return NVE_MOD_INVALID_ARG;
+static void nve_recorder_cancel_or_destroy_sync(
+    NveCameraAppleRecorderObj* obj, bool require_active) {
+  __block dispatch_group_t waitGroup = nil;
+  __block NSString* pathToRemove = nil;
   dispatch_sync(obj.queue, ^{
     @autoreleasepool {
-      if (obj.cancelled || obj.finalized) return;
+      if (obj.cancelled || obj.finalized || (require_active && !obj.active)) return;
       obj.active = false;
       obj.cancelled = true;
       obj.finalized = true;
-      [obj.writer cancelWriting];
-      if (obj.outputPath.length > 0u) {
-        [[NSFileManager defaultManager] removeItemAtPath:obj.outputPath error:nil];
+      pathToRemove = obj.outputPath;
+      if (obj.autoFinalizing) {
+        waitGroup = obj.autoFinalizeGroup;
+      } else {
+        [obj.writer cancelWriting];
       }
     }
   });
+  if (waitGroup != nil) dispatch_group_wait(waitGroup, DISPATCH_TIME_FOREVER);
+  if (pathToRemove.length > 0u) {
+    [[NSFileManager defaultManager] removeItemAtPath:pathToRemove error:nil];
+  }
+}
+
+int32_t nve_cam_apple_recorder_obj_cancel(NveCameraAppleRecorderObj* obj) {
+  if (obj == nil) return NVE_MOD_INVALID_ARG;
+  nve_recorder_cancel_or_destroy_sync(obj, false);
   return NVE_MOD_OK;
 }
 
 void nve_cam_apple_recorder_obj_destroy_sync(NveCameraAppleRecorderObj* obj) {
   if (obj == nil) return;
-  dispatch_sync(obj.queue, ^{
-    if (obj.active && !obj.finalized) {
-      obj.active = false;
-      obj.cancelled = true;
-      obj.finalized = true;
-      [obj.writer cancelWriting];
-      if (obj.outputPath.length > 0u) {
-        [[NSFileManager defaultManager] removeItemAtPath:obj.outputPath error:nil];
-      }
-    }
-  });
+  nve_recorder_cancel_or_destroy_sync(obj, true);
 }

@@ -128,7 +128,8 @@
     (void)note;
     NveCameraAppleSessionObj* strong = weakSelf;
     if (strong != nil && !nve_session_is_closed(strong)) {
-      [strong emitSessionState:strong.captureSession.isRunning
+      AVCaptureSession* cs = nve_session_capture_session(strong);
+      [strong emitSessionState:cs.isRunning
                                    ? NVE_HYBRID_CAMERA_SESSION_STATE_ACTIVE
                                    : NVE_HYBRID_CAMERA_SESSION_STATE_READY];
     }
@@ -167,71 +168,8 @@
 
 @end
 
-#if TARGET_OS_IOS
-static void nve_rebind_previews_to_session(
-    NveCameraAppleSessionObj* session, AVCaptureSession* newSession) {
-  os_unfair_lock_lock(&session->_stateLock);
-  NSArray<NveCameraApplePreviewBinding*>* bindings = [session.previews copy];
-  os_unfair_lock_unlock(&session->_stateLock);
-  if (bindings.count == 0u) return;
-  dispatch_block_t rebind = ^{
-    for (NveCameraApplePreviewBinding* b in bindings) {
-      b.previewLayer.session = newSession;
-    }
-  };
-  if ([NSThread isMainThread]) rebind();
-  else dispatch_async(dispatch_get_main_queue(), rebind);
-}
-#endif
-
-static int32_t nve_configure_session_on_queue(
-    NveCameraAppleSessionObj* session,
-    const NveHybridCameraSessionConfigDecodeView* cfg,
-    bool start_if_active) {
-  if (cfg->enable_multi_cam) {
-#if TARGET_OS_IOS
-    if (!AVCaptureMultiCamSession.isMultiCamSupported) {
-      return NVE_MOD_UNSUPPORTED;
-    }
-    if (![session.captureSession isKindOfClass:[AVCaptureMultiCamSession class]]) {
-      if (session.captureSession.isRunning) {
-        [session.captureSession stopRunning];
-      }
-      nve_cam_apple_remove_observers(session.observers);
-      AVCaptureSession* newCs = [[AVCaptureMultiCamSession alloc] init];
-      os_unfair_lock_lock(&session->_stateLock);
-      session.captureSession = newCs;
-      os_unfair_lock_unlock(&session->_stateLock);
-      session.videoInput = nil;
-      session.audioInput = nil;
-      if (session.observersInstalled) {
-        [session installSessionObservers];
-      }
-      nve_rebind_previews_to_session(session, newCs);
-    }
-#else
-    return NVE_MOD_UNSUPPORTED;
-#endif
-  }
-  AVCaptureDevice* dev = nve_cam_apple_select_device(cfg);
-  if (dev == nil) return NVE_MOD_NOT_FOUND;
-
-  NSError* inErr = nil;
-  AVCaptureDeviceInput* videoIn = [AVCaptureDeviceInput deviceInputWithDevice:dev error:&inErr];
-  if (videoIn == nil || inErr != nil) return NVE_MOD_PERMISSION_DENIED;
-
-  AVCaptureSession* cs = session.captureSession;
-  AVCaptureDeviceInput* prevVideoIn = session.videoInput;
-  [cs beginConfiguration];
-  if (prevVideoIn != nil) [cs removeInput:prevVideoIn];
-  if (![cs canAddInput:videoIn]) {
-    if (prevVideoIn != nil && [cs canAddInput:prevVideoIn]) {
-      [cs addInput:prevVideoIn];
-    }
-    [cs commitConfiguration];
-    return NVE_MOD_INTERNAL_ERROR;
-  }
-  if (session.audioInput != nil) [cs removeInput:session.audioInput];
+static void nve_detach_session_outputs_locked_cs(
+    NveCameraAppleSessionObj* session, AVCaptureSession* cs) {
   os_unfair_lock_lock(&session->_stateLock);
   AVCaptureVideoDataOutput* oldVideoOut = session.videoOutput;
   AVCaptureAudioDataOutput* oldAudioOut = session.audioOutput;
@@ -249,6 +187,88 @@ static int32_t nve_configure_session_on_queue(
     [cs removeOutput:oldAudioOut];
   }
   if (oldPhoto != nil) [cs removeOutput:oldPhoto];
+}
+
+#if TARGET_OS_IOS
+static void nve_rebind_previews_to_session(NveCameraAppleSessionObj* session) {
+  os_unfair_lock_lock(&session->_stateLock);
+  NSArray<NveCameraApplePreviewBinding*>* bindings = [session.previews copy];
+  os_unfair_lock_unlock(&session->_stateLock);
+  if (bindings.count == 0u) return;
+  dispatch_block_t rebind = ^{
+    AVCaptureSession* target = nve_session_capture_session(session);
+    for (NveCameraApplePreviewBinding* b in bindings) {
+      b.previewLayer.session = target;
+    }
+  };
+  if ([NSThread isMainThread]) rebind();
+  else dispatch_async(dispatch_get_main_queue(), rebind);
+}
+#endif
+
+static int32_t nve_configure_session_on_queue(
+    NveCameraAppleSessionObj* session,
+    const NveHybridCameraSessionConfigDecodeView* cfg,
+    bool start_if_active) {
+#if TARGET_OS_IOS
+  if (cfg->enable_multi_cam && !AVCaptureMultiCamSession.isMultiCamSupported) {
+    return NVE_MOD_UNSUPPORTED;
+  }
+  AVCaptureSession* curCs = nve_session_capture_session(session);
+  const bool isMulti = [curCs isKindOfClass:[AVCaptureMultiCamSession class]];
+  if (cfg->enable_multi_cam != isMulti) {
+    if (curCs.isRunning) {
+      [curCs stopRunning];
+    }
+    [curCs beginConfiguration];
+    nve_detach_session_outputs_locked_cs(session, curCs);
+    if (session.videoInput != nil) {
+      [curCs removeInput:session.videoInput];
+      session.videoInput = nil;
+    }
+    if (session.audioInput != nil) {
+      [curCs removeInput:session.audioInput];
+      session.audioInput = nil;
+    }
+    [curCs commitConfiguration];
+    nve_cam_apple_remove_observers(session.observers);
+    AVCaptureSession* newCs =
+        cfg->enable_multi_cam ? [[AVCaptureMultiCamSession alloc] init]
+                              : [[AVCaptureSession alloc] init];
+    os_unfair_lock_lock(&session->_stateLock);
+    session.captureSession = newCs;
+    session.videoDevice = nil;
+    os_unfair_lock_unlock(&session->_stateLock);
+    if (session.observersInstalled) {
+      [session installSessionObservers];
+    }
+    nve_rebind_previews_to_session(session);
+  }
+#else
+  if (cfg->enable_multi_cam) {
+    return NVE_MOD_UNSUPPORTED;
+  }
+#endif
+  AVCaptureDevice* dev = nve_cam_apple_select_device(cfg);
+  if (dev == nil) return NVE_MOD_NOT_FOUND;
+
+  NSError* inErr = nil;
+  AVCaptureDeviceInput* videoIn = [AVCaptureDeviceInput deviceInputWithDevice:dev error:&inErr];
+  if (videoIn == nil || inErr != nil) return NVE_MOD_PERMISSION_DENIED;
+
+  AVCaptureSession* cs = nve_session_capture_session(session);
+  AVCaptureDeviceInput* prevVideoIn = session.videoInput;
+  [cs beginConfiguration];
+  if (prevVideoIn != nil) [cs removeInput:prevVideoIn];
+  if (![cs canAddInput:videoIn]) {
+    if (prevVideoIn != nil && [cs canAddInput:prevVideoIn]) {
+      [cs addInput:prevVideoIn];
+    }
+    [cs commitConfiguration];
+    return NVE_MOD_INTERNAL_ERROR;
+  }
+  if (session.audioInput != nil) [cs removeInput:session.audioInput];
+  nve_detach_session_outputs_locked_cs(session, cs);
   session.audioInput = nil;
 
   [cs addInput:videoIn];
@@ -260,8 +280,8 @@ static int32_t nve_configure_session_on_queue(
   if (cfg->enable_video || cfg->enable_frame_processor) {
     AVCaptureVideoDataOutput* candidate = [[AVCaptureVideoDataOutput alloc] init];
     candidate.alwaysDiscardsLateVideoFrames = YES;
-    [candidate setSampleBufferDelegate:session queue:session.videoQueue];
     if ([cs canAddOutput:candidate]) {
+      [candidate setSampleBufferDelegate:session queue:session.videoQueue];
       [cs addOutput:candidate];
       vout = candidate;
     }
@@ -285,8 +305,8 @@ static int32_t nve_configure_session_on_queue(
         [cs addInput:audIn];
         session.audioInput = audIn;
         AVCaptureAudioDataOutput* aout = [[AVCaptureAudioDataOutput alloc] init];
-        [aout setSampleBufferDelegate:session queue:session.videoQueue];
         if ([cs canAddOutput:aout]) {
+          [aout setSampleBufferDelegate:session queue:session.videoQueue];
           [cs addOutput:aout];
           newAudioOut = aout;
         }
@@ -300,6 +320,21 @@ static int32_t nve_configure_session_on_queue(
   const int32_t fmtRc =
       nve_cam_apple_apply_device_format_and_controls(dev, cfg, &w, &h, &deviceHdrActive);
   if (fmtRc != NVE_MOD_OK) {
+    if (vout != nil) {
+      [vout setSampleBufferDelegate:nil queue:NULL];
+      [cs removeOutput:vout];
+    }
+    if (newAudioOut != nil) {
+      [newAudioOut setSampleBufferDelegate:nil queue:NULL];
+      [cs removeOutput:newAudioOut];
+    }
+    if (newPhoto != nil) [cs removeOutput:newPhoto];
+    if (session.audioInput != nil) {
+      [cs removeInput:session.audioInput];
+      session.audioInput = nil;
+    }
+    [cs removeInput:videoIn];
+    session.videoInput = nil;
     [cs commitConfiguration];
     return fmtRc;
   }

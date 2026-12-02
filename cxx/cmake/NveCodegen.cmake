@@ -65,6 +65,7 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridAbi.generated.h"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridSpec.generated.hpp"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/CameraHybridWire.generated.h"
+    "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/nve_camera_policy.generated.h"
     "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/WebviewHybridAbi.generated.h"
     "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/WebviewHybridSpec.generated.hpp"
     "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/WebviewHybridWire.generated.h"
@@ -107,6 +108,7 @@ function(nve_ensure_abi_codegen)
       "${_nve_repo_root}/packages/core/codegen/src/*.rs"
       "${_nve_repo_root}/packages/core/codegen/templates/*"
       "${_nve_repo_root}/packages/tools/cli/src/codegen.rs"
+      "${_nve_repo_root}/packages/tools/cli/src/policy_registry.rs"
     )
     foreach(_src IN LISTS _nve_abi_sources)
       if("${_src}" IS_NEWER_THAN "${_nve_stamp}")

@@ -6,7 +6,6 @@
 
 #import <ImageIO/ImageIO.h>
 #include <math.h>
-#include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -242,7 +241,8 @@ void nve_camera_apple_resolve_photo_paths(
 
 @interface NveCameraApplePhotoOp : NSObject <AVCapturePhotoCaptureDelegate> {
  @public
-  atomic_bool _completed;
+  os_unfair_lock _stateLock;
+  bool _completed;
 }
 @property(nonatomic, assign) uint64_t requestId;
 @property(nonatomic, assign) NveAsyncBytesDone onDone;
@@ -270,61 +270,74 @@ void nve_camera_apple_resolve_photo_paths(
 - (instancetype)init {
   self = [super init];
   if (self != nil) {
-    atomic_init(&_completed, false);
+    _stateLock = OS_UNFAIR_LOCK_INIT;
+    _completed = false;
   }
   return self;
 }
 
-- (void)cleanupPartialFiles {
-  NSFileManager* fm = [NSFileManager defaultManager];
-  if (self.savedMainPath.length > 0u) {
-    [fm removeItemAtPath:self.savedMainPath error:nil];
-    self.savedMainPath = nil;
-  }
-  if (self.savedRawPath.length > 0u) {
-    [fm removeItemAtPath:self.savedRawPath error:nil];
-    self.savedRawPath = nil;
-  }
-}
-
 - (void)completeWithError:(int32_t)errCode {
-  if (atomic_exchange(&_completed, true)) return;
-  [self cleanupPartialFiles];
-  NveAsyncBytesDone done = self.onDone;
-  void* ctx = self.doneCtx;
-  uint64_t req = self.requestId;
+  os_unfair_lock_lock(&_stateLock);
+  if (_completed) {
+    os_unfair_lock_unlock(&_stateLock);
+    return;
+  }
+  _completed = true;
+  NSString* mainToRemove = self.savedMainPath;
+  NSString* rawToRemove = self.savedRawPath;
+  self.savedMainPath = nil;
+  self.savedRawPath = nil;
   void (^rel)(NveCameraApplePhotoOp*) = self.onRelease;
   self.onRelease = nil;
+  os_unfair_lock_unlock(&_stateLock);
+
+  NSFileManager* fm = [NSFileManager defaultManager];
+  if (mainToRemove.length > 0u) [fm removeItemAtPath:mainToRemove error:nil];
+  if (rawToRemove.length > 0u) [fm removeItemAtPath:rawToRemove error:nil];
   if (rel != nil) rel(self);
-  nve_mod_camera_take_photo_complete_err(done, ctx, req, errCode);
+  nve_mod_camera_take_photo_complete_err(self.onDone, self.doneCtx, self.requestId, errCode);
 }
 
 - (void)completeSuccess {
-  if (atomic_exchange(&_completed, true)) return;
-  NveAsyncBytesDone done = self.onDone;
-  void* ctx = self.doneCtx;
-  uint64_t req = self.requestId;
+  os_unfair_lock_lock(&_stateLock);
+  if (_completed) {
+    os_unfair_lock_unlock(&_stateLock);
+    return;
+  }
+  _completed = true;
+  NSString* savedMain = self.savedMainPath;
+  NSString* savedRaw = self.savedRawPath;
+  const uint32_t width = self.capturedWidth;
+  const uint32_t height = self.capturedHeight;
+  const uint16_t orientationDeg = self.orientationDeg;
+  const uint64_t timestampNs = self.capturedTimestampNs;
+  const float iso = self.capturedIso;
+  const uint64_t exposureNs = self.capturedExposureNs;
+  const float aperture = self.capturedAperture;
+  const float focalLength = self.capturedFocalLength;
   void (^rel)(NveCameraApplePhotoOp*) = self.onRelease;
   self.onRelease = nil;
+  os_unfair_lock_unlock(&_stateLock);
+
   if (rel != nil) rel(self);
 
-  NSString* mainPath = self.savedMainPath.length > 0u ? self.savedMainPath : (self.savedRawPath ?: @"");
+  NSString* mainPath = savedMain.length > 0u ? savedMain : (savedRaw ?: @"");
   NveHybridCapturedPhotoView view;
   memset(&view, 0, sizeof(view));
   view.file_path = nve_c11_str_view(mainPath.UTF8String ?: "");
-  view.width = self.capturedWidth;
-  view.height = self.capturedHeight;
-  view.orientation_deg = self.orientationDeg;
+  view.width = width;
+  view.height = height;
+  view.orientation_deg = orientationDeg;
   view.is_mirrored = self.isMirrored;
-  view.timestamp_ns = self.capturedTimestampNs;
-  view.has_raw_file_path = self.savedRawPath.length > 0u;
+  view.timestamp_ns = timestampNs;
+  view.has_raw_file_path = savedRaw.length > 0u;
   view.raw_file_path =
-      view.has_raw_file_path ? nve_c11_str_view(self.savedRawPath.UTF8String ?: "") : nve_c11_str_view("");
-  view.iso = self.capturedIso;
-  view.exposure_duration_ns = self.capturedExposureNs;
-  view.aperture_f_number = self.capturedAperture;
-  view.focal_length_mm = self.capturedFocalLength;
-  nve_mod_camera_take_photo_complete_ok(done, ctx, req, &view);
+      view.has_raw_file_path ? nve_c11_str_view(savedRaw.UTF8String ?: "") : nve_c11_str_view("");
+  view.iso = iso;
+  view.exposure_duration_ns = exposureNs;
+  view.aperture_f_number = aperture;
+  view.focal_length_mm = focalLength;
+  nve_mod_camera_take_photo_complete_ok(self.onDone, self.doneCtx, self.requestId, &view);
 }
 
 - (void)captureOutput:(AVCapturePhotoOutput*)output
@@ -332,7 +345,10 @@ void nve_camera_apple_resolve_photo_paths(
                        error:(NSError*)error {
   (void)output;
   @autoreleasepool {
-    if (atomic_load(&_completed)) return;
+    os_unfair_lock_lock(&_stateLock);
+    const bool alreadyDone = _completed;
+    os_unfair_lock_unlock(&_stateLock);
+    if (alreadyDone) return;
     if (error != nil || photo == nil) {
       [self completeWithError:NVE_MOD_IO_ERROR];
       return;
@@ -369,6 +385,17 @@ void nve_camera_apple_resolve_photo_paths(
       return;
     }
 
+    CMVideoDimensions dims = photo.resolvedSettings.photoDimensions;
+    uint64_t ts_ns = nve_cam_cmtime_to_ns_u64(photo.timestamp);
+    if (ts_ns == 0u) ts_ns = (uint64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+
+    bool shouldComplete = false;
+    os_unfair_lock_lock(&_stateLock);
+    if (_completed) {
+      os_unfair_lock_unlock(&_stateLock);
+      [[NSFileManager defaultManager] removeItemAtPath:outPath error:nil];
+      return;
+    }
     if (isRaw) {
       self.savedRawPath = outPath;
     } else {
@@ -377,8 +404,6 @@ void nve_camera_apple_resolve_photo_paths(
     if (exif.has_orientation && (!isRaw || self.savedMainPath.length == 0u)) {
       self.orientationDeg = exif.orientation_deg;
     }
-
-    CMVideoDimensions dims = photo.resolvedSettings.photoDimensions;
     if (self.capturedWidth == 0u || !isRaw) {
       if (dims.width > 0 && dims.height > 0) {
         self.capturedWidth = (uint32_t)dims.width;
@@ -395,13 +420,13 @@ void nve_camera_apple_resolve_photo_paths(
       if (exif.focal_length_mm > 0.0f) self.capturedFocalLength = exif.focal_length_mm;
     }
     if (self.capturedTimestampNs == 0u) {
-      uint64_t ts_ns = nve_cam_cmtime_to_ns_u64(photo.timestamp);
-      if (ts_ns == 0u) ts_ns = (uint64_t)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
       self.capturedTimestampNs = ts_ns;
     }
+    shouldComplete = (self.format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG ||
+                      (self.savedMainPath.length > 0u && self.savedRawPath.length > 0u));
+    os_unfair_lock_unlock(&_stateLock);
 
-    if (self.format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG ||
-        (self.savedMainPath.length > 0u && self.savedRawPath.length > 0u)) {
+    if (shouldComplete) {
       [self completeSuccess];
     }
   }
@@ -412,11 +437,14 @@ void nve_camera_apple_resolve_photo_paths(
                                   error:(NSError*)error {
   (void)output;
   (void)resolvedSettings;
-  if (!atomic_load(&_completed)) {
-    const bool complete =
-        (self.format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG)
-            ? (self.savedMainPath.length > 0u && self.savedRawPath.length > 0u)
-            : (self.savedMainPath.length > 0u || self.savedRawPath.length > 0u);
+  os_unfair_lock_lock(&_stateLock);
+  const bool done = _completed;
+  const bool complete =
+      (self.format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG)
+          ? (self.savedMainPath.length > 0u && self.savedRawPath.length > 0u)
+          : (self.savedMainPath.length > 0u || self.savedRawPath.length > 0u);
+  os_unfair_lock_unlock(&_stateLock);
+  if (!done) {
     if (error == nil && complete) {
       [self completeSuccess];
     } else {

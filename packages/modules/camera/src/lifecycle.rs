@@ -266,6 +266,7 @@ impl InterruptionStateMachine {
             self.state = CameraSessionState::Ready;
             self.was_active_before_interrupt = false;
             self.was_recording_before_interrupt = false;
+            self.last_reason = None;
             return InterruptionAction::noop(CameraSessionState::Ready);
         }
         let resume_capture = self.was_active_before_interrupt;

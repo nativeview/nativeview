@@ -416,11 +416,17 @@ fn apple_core_direct_host_ops_round_trip_without_wrappers() {
     assert_eq!(client.resume_recording(999_999), Err(NveModStatus::NotFound));
     assert_eq!(client.close_session(999_999), Err(NveModStatus::NotFound));
 
-    // Verify AppleCameraRecorder volume free-space query & NativeCamera FrameProcessor wiring.
+    // Verify AppleCameraRecorder checked volume free-space query & NativeCamera FrameProcessor wiring.
     let avail = AppleCameraRecorder::volume_available_bytes(
         std::env::temp_dir().to_str().expect("utf8 temp dir"),
-    );
+    )
+    .expect("temp volume query must succeed");
     assert!(avail > 1024 * 1024, "temp volume must report available bytes");
+    assert_eq!(AppleCameraRecorder::volume_available_bytes(""), None);
+    assert!(
+        AppleCameraRecorder::volume_available_bytes("relative_probe_out.mp4").is_some(),
+        "bare relative filename must probe current working directory volume"
+    );
 
     struct CountingProc(Arc<AtomicUsize>);
     impl CameraFrameProcessor for CountingProc {

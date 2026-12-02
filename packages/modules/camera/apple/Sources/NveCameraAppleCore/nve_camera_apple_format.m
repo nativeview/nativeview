@@ -33,6 +33,7 @@ static AVCaptureDeviceFormat* nve_select_auto_format(
   if (!want_hdr && !want_high_fps && !want_multi_cam) return nil;
 
   AVCaptureDeviceFormat* best = nil;
+  bool best_is_10bit = false;
   uint64_t best_area = 0u;
   double best_max_fps = 0.0;
   for (AVCaptureDeviceFormat* fmt in dev.formats) {
@@ -41,16 +42,14 @@ static AVCaptureDeviceFormat* nve_select_auto_format(
       continue;
     }
 #endif
+    const FourCharCode sub = CMFormatDescriptionGetMediaSubType(fmt.formatDescription);
+    const bool is_10bit = (sub == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+                           sub == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
     if (want_hdr) {
-      bool hdr_ok = false;
+      bool hdr_ok = is_10bit;
 #if TARGET_OS_IOS
       if (fmt.isVideoHDRSupported) hdr_ok = true;
 #endif
-      const FourCharCode sub = CMFormatDescriptionGetMediaSubType(fmt.formatDescription);
-      if (sub == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
-          sub == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange) {
-        hdr_ok = true;
-      }
       if (!hdr_ok) continue;
     }
     double max_fps = 0.0;
@@ -67,8 +66,12 @@ static AVCaptureDeviceFormat* nve_select_auto_format(
     const uint64_t area = (dim.width > 0 && dim.height > 0)
                               ? (uint64_t)dim.width * (uint64_t)dim.height
                               : 0u;
-    if (best == nil || area > best_area || (area == best_area && max_fps > best_max_fps)) {
+    const bool better_hdr_tier = (want_hdr && is_10bit && !best_is_10bit);
+    const bool same_hdr_tier = (!want_hdr || is_10bit == best_is_10bit);
+    if (best == nil || better_hdr_tier ||
+        (same_hdr_tier && (area > best_area || (area == best_area && max_fps > best_max_fps)))) {
       best = fmt;
+      best_is_10bit = is_10bit;
       best_area = area;
       best_max_fps = max_fps;
     }
