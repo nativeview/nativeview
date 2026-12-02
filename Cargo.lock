@@ -3221,6 +3221,7 @@ dependencies = [
 name = "nve-desktop-menu"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
  "nve-abi",
  "nve-codegen",

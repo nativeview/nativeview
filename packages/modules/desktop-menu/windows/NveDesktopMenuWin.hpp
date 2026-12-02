@@ -1,15 +1,12 @@
 // Win32 (`CreateMenu` / `CreatePopupMenu` / `PostMessageW(WM_NVE_SHOW_CONTEXT_MENU)` ->
 // `TrackPopupMenuEx` / `CreateAcceleratorTableW` / `Shell_NotifyIconW`) + portable desktop-menu
-// Direct-FFI host leaf (`nve::hybrid::HybridDesktopMenuHost`) for `hosts/windows-shell`.
+// Direct-FFI host leaf (`nve::hybrid::HybridDesktopMenuHost`) for `hosts/windows-shell`,
+// wrapping the single canonical C11 `nve_desktop_menu_win_core`.
 #pragma once
 
 #include <cstdint>
-#include <deque>
 #include <memory>
-#include <mutex>
 #include <optional>
-#include <string>
-#include <unordered_map>
 #include <vector>
 
 #include <nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp>
@@ -26,13 +23,11 @@
 
 namespace nve::desktop_menu {
 
-struct SinkGuard;
-
 /// Custom Win32 messages posted asynchronously to the target window's WndProc so
 /// `TrackPopupMenuEx` never runs inside `SurfaceRuntime::tick()` or holds any lock.
 inline constexpr uint32_t kWmNveShowContextMenu = 0x8000u + 0x4E1u;
 inline constexpr uint32_t kWmNveTrayCallback = 0x8000u + 0x4E2u;
-/// Synchronous UI-thread marshal message (`SendMessageW(..., lparam = std::function<void()>*)`).
+/// Synchronous UI-thread marshal message (`SendMessageW`).
 inline constexpr uint32_t kWmNveMenuInvoke = 0x8000u + 0x4E3u;
 
 /// Portable representation of one Win32 `ACCEL` table entry (`fVirt`, `key`, `cmd`).
@@ -102,44 +97,8 @@ class WinDesktopMenuHost final : public nve::hybrid::HybridDesktopMenuHost {
   [[nodiscard]] size_t tray_count() const;
 
  private:
-#ifdef _WIN32
-  struct SubmenuLocation {
-    HMENU parent = nullptr;
-    UINT position = 0u;
-  };
-#endif
-
-  struct WindowMenuState {
-    std::vector<nve::hybrid::MenuItemSpec> items;
-    std::unordered_map<uint32_t, uint16_t> item_to_cmd;
-    std::unordered_map<uint16_t, uint32_t> cmd_to_item;
-    std::vector<WinAccelEntry> accels;
-#ifdef _WIN32
-    HWND hwnd = nullptr;
-    HMENU hmenu = nullptr;
-    HACCEL haccel = nullptr;
-    std::unordered_map<uint32_t, SubmenuLocation> submenus;
-#endif
-  };
-
-  struct TrayState {
-    nve::hybrid::TrayIconSpec spec;
-#ifdef _WIN32
-    HWND hwnd = nullptr;
-    HICON hicon = nullptr;
-#endif
-  };
-
-#ifdef _WIN32
-  HWND find_ui_hwnd_locked(uint64_t preferred_window_id) const noexcept;
-#endif
-
-  mutable std::mutex mu_;
-  bool shutting_down_ = false;
-  std::shared_ptr<SinkGuard> sink_guard_;
-  std::unordered_map<uint64_t, WindowMenuState> windows_;
-  std::unordered_map<uint32_t, TrayState> trays_;
-  std::deque<PendingContextMenu> pending_context_menus_;
+  struct Impl;
+  std::unique_ptr<Impl> impl_;
 };
 
 }  // namespace nve::desktop_menu

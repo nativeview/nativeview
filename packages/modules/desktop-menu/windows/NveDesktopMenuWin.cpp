@@ -1,9 +1,11 @@
 #include "NveDesktopMenuWin.hpp"
-#include "NveDesktopMenuWinHelpers.hpp"
 
-#include <algorithm>
-#include <cmath>
-#include <utility>
+#include "nve_desktop_menu_win_core.h"
+
+#include <nve/desktop_menu/desktop_menu_common.hpp>
+
+#include <string>
+#include <vector>
 
 namespace nve::desktop_menu {
 namespace {
@@ -14,627 +16,326 @@ using nve::hybrid::MenuEventSource;
 using nve::hybrid::MenuItemKind;
 using nve::hybrid::MenuItemPatch;
 using nve::hybrid::MenuItemSpec;
+using nve::hybrid::PredefinedMenuRole;
 using nve::hybrid::TrayIconSpec;
 using nve::hybrid::TrayTrigger;
-using namespace win_detail;
+
+std::vector<NveDmWinItem> pack_win_items(const std::vector<MenuItemSpec>& items) {
+  std::vector<NveDmWinItem> out;
+  out.reserve(items.size());
+  for (const auto& s : items) {
+    out.push_back(NveDmWinItem{
+        .id = s.id,
+        .parent_id = s.parentId,
+        .kind = static_cast<uint8_t>(s.kind),
+        .role = static_cast<uint8_t>(s.role),
+        .enabled = static_cast<uint8_t>(s.enabled ? 1u : 0u),
+        .checked = static_cast<uint8_t>(s.checked ? 1u : 0u),
+        .radio_group = s.radioGroup,
+        .label = reinterpret_cast<const uint8_t*>(s.label.data()),
+        .label_len = s.label.size(),
+        .accelerator = reinterpret_cast<const uint8_t*>(s.accelerator.data()),
+        .accelerator_len = s.accelerator.size(),
+    });
+  }
+  return out;
+}
+
+MenuItemSpec unpack_win_item(const NveDmWinItem& raw) {
+  MenuItemSpec s{};
+  s.id = raw.id;
+  s.parentId = raw.parent_id;
+  s.kind = static_cast<MenuItemKind>(raw.kind);
+  s.role = static_cast<PredefinedMenuRole>(raw.role);
+  s.enabled = raw.enabled != 0u;
+  s.checked = raw.checked != 0u;
+  s.radioGroup = raw.radio_group;
+  if (raw.label != nullptr && raw.label_len > 0u) {
+    s.label.assign(reinterpret_cast<const char*>(raw.label), raw.label_len);
+  }
+  if (raw.accelerator != nullptr && raw.accelerator_len > 0u) {
+    s.accelerator.assign(reinterpret_cast<const char*>(raw.accelerator), raw.accelerator_len);
+  }
+  return s;
+}
+
+void throw_if_win_err(int32_t rc, const char* msg) {
+  if (rc != NVE_DM_WIN_OK) {
+    throw nve::host::DirectError(rc, msg);
+  }
+}
+
+void collect_pending_cb(void* ctx, const NveDmWinContextMenuReq* raw) {
+  auto* dst = static_cast<std::optional<PendingContextMenu>*>(ctx);
+  if (dst == nullptr || raw == nullptr) return;
+  PendingContextMenu out{};
+  out.surface = NveSurfaceToken{raw->surface_id, raw->reload_gen};
+  out.req.requestId = raw->request_id;
+  out.req.windowId = raw->window_id;
+  out.req.x = raw->x;
+  out.req.y = raw->y;
+  out.req.items.reserve(raw->item_count);
+  for (size_t i = 0u; i < raw->item_count; ++i) {
+    out.req.items.push_back(unpack_win_item(raw->items[i]));
+  }
+  *dst = std::move(out);
+}
+
+void collect_item_cb(void* ctx, const NveDmWinItem* raw) {
+  auto* dst = static_cast<std::optional<MenuItemSpec>*>(ctx);
+  if (dst != nullptr && raw != nullptr) *dst = unpack_win_item(*raw);
+}
+
+void collect_accels_cb(void* ctx, const NveDmWinAccel* entries, size_t count) {
+  auto* dst = static_cast<std::vector<WinAccelEntry>*>(ctx);
+  if (dst == nullptr || entries == nullptr) return;
+  dst->reserve(count);
+  for (size_t i = 0u; i < count; ++i) {
+    dst->push_back(WinAccelEntry{entries[i].virt_flags, entries[i].vk_code, entries[i].cmd_id});
+  }
+}
 
 }  // namespace
 
-WinDesktopMenuHost::WinDesktopMenuHost(NveDirectEventSink event_sink)
-    : sink_guard_(std::make_shared<SinkGuard>(event_sink)) {}
+struct WinDesktopMenuHost::Impl {
+  std::unique_ptr<SinkGuard> sink_guard;
+  NveDmWinHost* core = nullptr;
 
-WinDesktopMenuHost::~WinDesktopMenuHost() {
-  shutdown();
-}
+  explicit Impl(NveDirectEventSink sink) : sink_guard(std::make_unique<SinkGuard>(sink)) {
+    const NveDmWinCallbacks cbs{
+        .ctx = sink_guard.get(),
+        .on_menu_action = &on_core_menu_action,
+        .on_context_menu_closed = &on_core_context_menu_closed,
+        .on_tray_activated = &on_core_tray_activated,
+    };
+    core = nve_dm_win_host_create(/*own_message_window=*/0u, cbs);
+  }
+
+  ~Impl() {
+    if (sink_guard) sink_guard->invalidate();
+    if (core != nullptr) {
+      nve_dm_win_host_destroy(core);
+      core = nullptr;
+    }
+  }
+};
+
+WinDesktopMenuHost::WinDesktopMenuHost(NveDirectEventSink event_sink)
+    : impl_(std::make_unique<Impl>(event_sink)) {}
+
+WinDesktopMenuHost::~WinDesktopMenuHost() = default;
 
 void WinDesktopMenuHost::shutdown() noexcept {
-  sink_guard_->invalidate();
-#ifdef _WIN32
-  std::vector<std::pair<HWND, HMENU>> menus_to_destroy;
-  std::vector<HACCEL> accels_to_destroy;
-  std::vector<std::tuple<uint32_t, HWND, HICON>> trays_to_destroy;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    shutting_down_ = true;
-    pending_context_menus_.clear();
-    for (auto& [_, w] : windows_) {
-      if (w.hmenu) {
-        menus_to_destroy.emplace_back(w.hwnd, w.hmenu);
-        w.hmenu = nullptr;
-      }
-      if (w.haccel) {
-        accels_to_destroy.push_back(w.haccel);
-        w.haccel = nullptr;
-      }
-      w.submenus.clear();
-    }
-    for (auto& [tray_id, t] : trays_) {
-      trays_to_destroy.emplace_back(tray_id, t.hwnd, t.hicon);
-      t.hicon = nullptr;
-    }
-    trays_.clear();
-  }
-  for (const auto& [hwnd, hmenu] : menus_to_destroy) {
-    if (hwnd) {
-      ::SetMenu(hwnd, nullptr);
-      ::DrawMenuBar(hwnd);
-    }
-    ::DestroyMenu(hmenu);
-  }
-  for (HACCEL haccel : accels_to_destroy) {
-    ::DestroyAcceleratorTable(haccel);
-  }
-  for (const auto& [tray_id, hwnd, hicon] : trays_to_destroy) {
-    if (hwnd) {
-      NOTIFYICONDATAW nid{};
-      nid.cbSize = sizeof(NOTIFYICONDATAW);
-      nid.hWnd = hwnd;
-      nid.uID = tray_id;
-      (void)::Shell_NotifyIconW(NIM_DELETE, &nid);
-    }
-    if (hicon) ::DestroyIcon(hicon);
-  }
-#else
-  std::lock_guard<std::mutex> lock(mu_);
-  shutting_down_ = true;
-  pending_context_menus_.clear();
-  trays_.clear();
-#endif
+  if (!impl_) return;
+  impl_->sink_guard->invalidate();
+  if (impl_->core != nullptr) nve_dm_win_host_shutdown(impl_->core);
 }
 
 void WinDesktopMenuHost::set_event_sink(NveDirectEventSink sink) noexcept {
-  sink_guard_->set_sink(sink);
+  if (impl_) impl_->sink_guard->set_sink(sink);
 }
 
 void WinDesktopMenuHost::set_target_surface(NveSurfaceToken token) noexcept {
-  sink_guard_->set_target_surface(token);
+  if (impl_) impl_->sink_guard->set_target_surface(token);
 }
 
 #ifdef _WIN32
-HWND WinDesktopMenuHost::find_ui_hwnd_locked(uint64_t preferred_window_id) const noexcept {
-  if (preferred_window_id != 0u) {
-    if (const auto it = windows_.find(preferred_window_id);
-        it != windows_.end() && it->second.hwnd != nullptr) {
-      return it->second.hwnd;
-    }
-  }
-  for (const auto& [_, w] : windows_) {
-    if (w.hwnd != nullptr) return w.hwnd;
-  }
-  return nullptr;
-}
-
 void WinDesktopMenuHost::bind_window_hwnd(uint64_t window_id, HWND hwnd) {
-  HMENU attach_menu = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    auto& win = windows_[window_id];
-    win.hwnd = hwnd;
-    if (hwnd && win.hmenu) attach_menu = win.hmenu;
-  }
-  if (hwnd && attach_menu) {
-    ::SetMenu(hwnd, attach_menu);
-    ::DrawMenuBar(hwnd);
-  }
+  if (impl_) nve_dm_win_bind_window_hwnd(impl_->core, window_id, static_cast<void*>(hwnd));
 }
 
 void WinDesktopMenuHost::unbind_window_hwnd(uint64_t window_id) {
-  HWND detach_hwnd = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (auto it = windows_.find(window_id); it != windows_.end()) {
-      if (it->second.hwnd && it->second.hmenu) detach_hwnd = it->second.hwnd;
-      it->second.hwnd = nullptr;
-    }
-  }
-  if (detach_hwnd) {
-    ::SetMenu(detach_hwnd, nullptr);
-    ::DrawMenuBar(detach_hwnd);
-  }
-}
-
-HACCEL WinDesktopMenuHost::accelerator_table(uint64_t window_id) const noexcept {
-  std::lock_guard<std::mutex> lock(mu_);
-  const auto it = windows_.find(window_id);
-  return it != windows_.end() ? it->second.haccel : nullptr;
-}
-
-HACCEL WinDesktopMenuHost::accelerator_table_for_hwnd(HWND hwnd) const noexcept {
-  if (hwnd == nullptr) return nullptr;
-  std::lock_guard<std::mutex> lock(mu_);
-  for (const auto& [_, w] : windows_) {
-    if (w.hwnd == hwnd) return w.haccel;
-  }
-  return nullptr;
+  if (impl_) nve_dm_win_unbind_window_hwnd(impl_->core, window_id);
 }
 
 bool WinDesktopMenuHost::handle_window_message(uint64_t window_id, HWND hwnd, UINT msg, WPARAM wp,
                                                LPARAM lp) {
-  if (msg == kWmNveMenuInvoke) {
-    auto* fn = reinterpret_cast<std::function<void()>*>(lp);
-    if (fn != nullptr) (*fn)();
-    return true;
-  }
-  if (msg == WM_COMMAND) {
-    // Ignore child control notifications (`lParam != 0`); only handle menu/accelerator commands
-    // whose 16-bit ID belongs to this window's menu table.
-    if (lp != 0) return false;
-    const uint16_t cmd_id = static_cast<uint16_t>(LOWORD(wp));
-    if (cmd_id == 0u) return false;
-    const auto resolved = resolve_window_command_id(window_id, cmd_id);
-    if (!resolved.has_value()) return false;
-    return dispatch_command(window_id, *resolved, MenuEventSource::WindowMenuBar);
-  }
-  if (msg == kWmNveShowContextMenu) {
-    const auto pending = take_pending_context_menu(static_cast<uint64_t>(wp));
-    if (!pending.has_value()) return true;
-    const UINT dpi = ::GetDpiForWindow(hwnd);
-    const float scale = dpi > 0u ? static_cast<float>(dpi) / 96.0f : 1.0f;
-    POINT pt{static_cast<LONG>(std::lround(pending->req.x * scale)),
-             static_cast<LONG>(std::lround(pending->req.y * scale))};
-    ::ClientToScreen(hwnd, &pt);
-    if (const auto chosen = track_ephemeral_popup(hwnd, pending->req.items, pt); chosen.has_value()) {
-      (void)dispatch_command(pending->req.windowId, *chosen, MenuEventSource::ContextMenu,
-                             pending->surface);
-    }
-    notify_context_menu_closed(pending->req.requestId, pending->surface);
-    return true;
-  }
-  if (msg == kWmNveTrayCallback) {
-    const uint32_t tray_id = static_cast<uint32_t>(wp);
-    const UINT mouse_msg = static_cast<UINT>(LOWORD(lp));
-    POINT pt{};
-    ::GetCursorPos(&pt);
-    if (mouse_msg == WM_LBUTTONUP) {
-      return dispatch_tray_event(tray_id, TrayTrigger::LeftClick, static_cast<float>(pt.x), static_cast<float>(pt.y));
-    }
-    if (mouse_msg == WM_LBUTTONDBLCLK) {
-      return dispatch_tray_event(tray_id, TrayTrigger::DoubleClick, static_cast<float>(pt.x), static_cast<float>(pt.y));
-    }
-    if (mouse_msg == WM_RBUTTONUP || mouse_msg == WM_CONTEXTMENU) {
-      std::vector<MenuItemSpec> items_copy;
-      {
-        std::lock_guard<std::mutex> lock(mu_);
-        if (auto it = trays_.find(tray_id); it != trays_.end()) items_copy = it->second.spec.menuItems;
-      }
-      if (!items_copy.empty()) {
-        bool opened = false;
-        const auto chosen = track_ephemeral_popup(hwnd, items_copy, pt, &opened);
-        if (chosen.has_value()) (void)dispatch_command(tray_id, *chosen, MenuEventSource::TrayMenu);
-        if (opened) return true;
-      }
-      return dispatch_tray_event(tray_id, TrayTrigger::RightClick, static_cast<float>(pt.x), static_cast<float>(pt.y));
-    }
-  }
-  return false;
+  return impl_ &&
+         nve_dm_win_handle_window_message(impl_->core, window_id, static_cast<void*>(hwnd), msg,
+                                          static_cast<uintptr_t>(wp),
+                                          static_cast<intptr_t>(lp)) != 0u;
+}
+
+HACCEL WinDesktopMenuHost::accelerator_table(uint64_t window_id) const noexcept {
+  return impl_ ? static_cast<HACCEL>(nve_dm_win_accelerator_table(impl_->core, window_id))
+               : nullptr;
+}
+
+HACCEL WinDesktopMenuHost::accelerator_table_for_hwnd(HWND hwnd) const noexcept {
+  return impl_ ? static_cast<HACCEL>(
+                     nve_dm_win_accelerator_table_for_hwnd(impl_->core, static_cast<void*>(hwnd)))
+               : nullptr;
 }
 #endif
 
 DesktopMenuCapabilities WinDesktopMenuHost::capabilities(NveSurfaceToken) {
+  uint8_t app = 0u, win = 0u, ctx = 0u, tray = 0u;
+  nve_dm_win_capabilities(impl_->core, &app, &win, &ctx, &tray);
   return DesktopMenuCapabilities{
-      .hasAppMenuBar = false,
-      .hasWindowMenuBar = true,
-      .hasNativeContextMenu = true,
-      .hasSystemTray = true,
+      .hasAppMenuBar = app != 0u,
+      .hasWindowMenuBar = win != 0u,
+      .hasNativeContextMenu = ctx != 0u,
+      .hasSystemTray = tray != 0u,
   };
 }
 
 void WinDesktopMenuHost::setAppMenu(NveSurfaceToken, const std::vector<MenuItemSpec>& items) {
-  validate_menu_items(items);
-  throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "Windows uses per-window menu bars (set_window_menu)");
+  const auto packed = pack_win_items(items);
+  throw_if_win_err(nve_dm_win_set_app_menu(impl_->core, packed.data(), packed.size()),
+                   "Windows uses per-window menu bars (set_window_menu)");
 }
 
 void WinDesktopMenuHost::setWindowMenu(NveSurfaceToken, uint64_t windowId,
                                        const std::vector<MenuItemSpec>& items) {
-  validate_menu_items(items);
-  auto work = [&] {
-    std::unordered_map<uint32_t, uint16_t> item_to_cmd;
-    std::unordered_map<uint16_t, uint32_t> cmd_to_item;
-    build_command_id_maps(items, item_to_cmd, cmd_to_item);
-    auto accels = build_accel_entries(items, item_to_cmd);
-#ifdef _WIN32
-    BuiltHMenu built = build_hmenu(items, item_to_cmd, false);
-    HACCEL next_accel = build_haccel(accels);
-    HWND target_hwnd = nullptr;
-    HMENU new_menu = built.root;
-    HMENU prev_menu = nullptr;
-    HACCEL prev_accel = nullptr;
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      if (shutting_down_) {
-        prev_menu = built.root;
-        prev_accel = next_accel;
-        new_menu = nullptr;
-      } else {
-        auto& win = windows_[windowId];
-        win.items = items;
-        win.item_to_cmd = std::move(item_to_cmd);
-        win.cmd_to_item = std::move(cmd_to_item);
-        win.accels = std::move(accels);
-        prev_menu = win.hmenu;
-        prev_accel = win.haccel;
-        win.hmenu = built.root;
-        win.haccel = next_accel;
-        win.submenus.clear();
-        for (const auto& [sid, loc] : built.submenus) {
-          win.submenus.emplace(sid, SubmenuLocation{loc.first, loc.second});
-        }
-        target_hwnd = win.hwnd;
-      }
-    }
-    if (target_hwnd != nullptr && new_menu != nullptr) {
-      ::SetMenu(target_hwnd, new_menu);
-      ::DrawMenuBar(target_hwnd);
-    }
-    if (prev_menu) ::DestroyMenu(prev_menu);
-    if (prev_accel) ::DestroyAcceleratorTable(prev_accel);
-#else
-    std::lock_guard<std::mutex> lock(mu_);
-    auto& win = windows_[windowId];
-    win.items = items;
-    win.item_to_cmd = std::move(item_to_cmd);
-    win.cmd_to_item = std::move(cmd_to_item);
-    win.accels = std::move(accels);
-#endif
-  };
-#ifdef _WIN32
-  HWND ui_hwnd = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    ui_hwnd = find_ui_hwnd_locked(windowId);
-  }
-  run_on_win_ui_thread(ui_hwnd, work);
-#else
-  work();
-#endif
+  const auto packed = pack_win_items(items);
+  throw_if_win_err(
+      nve_dm_win_set_window_menu(impl_->core, windowId, packed.data(), packed.size()),
+      "setWindowMenu failed");
 }
 
 void WinDesktopMenuHost::updateItem(NveSurfaceToken, const MenuItemPatch& patch) {
-  validate_menu_item_patch(patch);
-  auto work = [&] {
-#ifdef _WIN32
-    std::vector<HWND> redraw_hwnds;
-#endif
-    bool found = false;
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      for (auto& [_, win] : windows_) {
-        bool win_mutated = false;
-        for (auto& item : win.items) {
-          if (item.id != patch.itemId) continue;
-          apply_patch_to_item(item, patch);
-#ifdef _WIN32
-          if (win.hmenu) {
-            if (item.kind == MenuItemKind::Submenu) {
-              if (const auto sit = win.submenus.find(item.id); sit != win.submenus.end()) {
-                patch_hmenu_submenu(sit->second.parent, sit->second.position, item, patch);
-              }
-            } else if (const auto cit = win.item_to_cmd.find(item.id); cit != win.item_to_cmd.end()) {
-              patch_hmenu_leaf(win.hmenu, cit->second, item, patch);
-            }
-            win_mutated = true;
-          }
-#endif
-          found = true;
-        }
-#ifdef _WIN32
-        if (win_mutated && win.hwnd != nullptr) redraw_hwnds.push_back(win.hwnd);
-#else
-        (void)win_mutated;
-#endif
-      }
-      for (auto& [_, tray] : trays_) {
-        for (auto& item : tray.spec.menuItems) {
-          if (item.id != patch.itemId) continue;
-          apply_patch_to_item(item, patch);
-          found = true;
-        }
-      }
-    }
-#ifdef _WIN32
-    for (HWND hwnd : redraw_hwnds) {
-      ::DrawMenuBar(hwnd);
-    }
-#endif
-    if (!found) {
-      throw nve::host::DirectError(NVE_MOD_NOT_FOUND, "menu item id not found");
-    }
+  const NveDmWinPatch raw{
+      .item_id = patch.itemId,
+      .has_label = static_cast<uint8_t>(patch.label.has_value() ? 1u : 0u),
+      .has_enabled = static_cast<uint8_t>(patch.enabled.has_value() ? 1u : 0u),
+      .has_checked = static_cast<uint8_t>(patch.checked.has_value() ? 1u : 0u),
+      .enabled = static_cast<uint8_t>((patch.enabled.has_value() && *patch.enabled) ? 1u : 0u),
+      .checked = static_cast<uint8_t>((patch.checked.has_value() && *patch.checked) ? 1u : 0u),
+      .label = patch.label.has_value() ? reinterpret_cast<const uint8_t*>(patch.label->data())
+                                       : nullptr,
+      .label_len = patch.label.has_value() ? patch.label->size() : 0u,
   };
-#ifdef _WIN32
-  HWND ui_hwnd = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    ui_hwnd = find_ui_hwnd_locked(0u);
-  }
-  run_on_win_ui_thread(ui_hwnd, work);
-#else
-  work();
-#endif
+  throw_if_win_err(nve_dm_win_update_item(impl_->core, &raw), "updateItem failed");
 }
 
 void WinDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextMenuRequest& req) {
-  validate_context_menu_request(req);
-#ifdef _WIN32
-  HWND target_hwnd = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    target_hwnd = find_ui_hwnd_locked(req.windowId);
-    if (target_hwnd != nullptr) {
-      pending_context_menus_.push_back(PendingContextMenu{surface, req});
-    }
-  }
-  if (target_hwnd == nullptr) {
-    (void)sink_guard_->emit_context_menu_closed(req.requestId, surface);
-    throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "no bound Win32 HWND for context menu");
-  }
-  if (!::PostMessageW(target_hwnd, kWmNveShowContextMenu, static_cast<WPARAM>(req.requestId), 0)) {
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      for (auto it = pending_context_menus_.begin(); it != pending_context_menus_.end(); ++it) {
-        if (it->req.requestId == req.requestId) {
-          pending_context_menus_.erase(it);
-          break;
-        }
-      }
-    }
-    (void)sink_guard_->emit_context_menu_closed(req.requestId, surface);
-    throw nve::host::DirectError(NVE_MOD_INTERNAL_ERROR, "PostMessageW failed for context menu");
-  }
-#else
-  std::lock_guard<std::mutex> lock(mu_);
-  pending_context_menus_.push_back(PendingContextMenu{surface, req});
-#endif
+  const auto packed = pack_win_items(req.items);
+  const NveDmWinContextMenuReq raw{
+      .request_id = req.requestId,
+      .window_id = req.windowId,
+      .surface_id = surface.surface_id,
+      .reload_gen = surface.reload_gen,
+      .x = req.x,
+      .y = req.y,
+      .items = packed.data(),
+      .item_count = packed.size(),
+  };
+  throw_if_win_err(nve_dm_win_show_context_menu(impl_->core, &raw), "showContextMenu failed");
 }
 
 void WinDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
-  validate_tray_icon_spec(spec);
-  auto work = [&] {
-#ifdef _WIN32
-    bool existed = false;
-    HWND hwnd = nullptr;
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      if (shutting_down_) {
-        throw nve::host::DirectError(NVE_MOD_CANCELLED, "WinDesktopMenuHost shutting down");
-      }
-      const auto existing_it = trays_.find(spec.trayId);
-      existed = existing_it != trays_.end();
-      hwnd = (existed && existing_it->second.hwnd != nullptr)
-                 ? existing_it->second.hwnd
-                 : find_ui_hwnd_locked(0u);
-    }
-    if (hwnd == nullptr) {
-      throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "no bound Win32 HWND for tray icon");
-    }
-    HICON next_icon = create_hicon_rgba(spec.iconWidth, spec.iconHeight, spec.iconRgba);
-    NOTIFYICONDATAW nid{};
-    nid.cbSize = sizeof(NOTIFYICONDATAW);
-    nid.hWnd = hwnd;
-    nid.uID = spec.trayId;
-    nid.uFlags = NIF_MESSAGE | NIF_TIP;
-    nid.uCallbackMessage = kWmNveTrayCallback;
-    if (next_icon) {
-      nid.uFlags |= NIF_ICON;
-      nid.hIcon = next_icon;
-    }
-    const std::wstring wtip = nve::host::utf8_to_wstring_lossy(spec.tooltip);
-    const size_t copy_n = std::min<size_t>(wtip.size(), 127u);
-    std::memcpy(nid.szTip, wtip.data(), copy_n * sizeof(wchar_t));
-    nid.szTip[copy_n] = L'\0';
-    if (!::Shell_NotifyIconW(existed ? NIM_MODIFY : NIM_ADD, &nid)) {
-      if (next_icon) ::DestroyIcon(next_icon);
-      throw nve::host::DirectError(NVE_MOD_UNSUPPORTED, "Shell_NotifyIconW failed");
-    }
-    HICON old_icon = nullptr;
-    bool rollback_shutdown = false;
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      if (shutting_down_) {
-        rollback_shutdown = true;
-      } else {
-        auto& tray = trays_[spec.trayId];
-        tray.spec = spec;
-        tray.hwnd = hwnd;
-        old_icon = tray.hicon;
-        tray.hicon = next_icon;
-      }
-    }
-    if (rollback_shutdown) {
-      NOTIFYICONDATAW del{};
-      del.cbSize = sizeof(NOTIFYICONDATAW);
-      del.hWnd = hwnd;
-      del.uID = spec.trayId;
-      (void)::Shell_NotifyIconW(NIM_DELETE, &del);
-      if (next_icon) ::DestroyIcon(next_icon);
-    } else if (old_icon) {
-      ::DestroyIcon(old_icon);
-    }
-#else
-    std::lock_guard<std::mutex> lock(mu_);
-    auto& tray = trays_[spec.trayId];
-    tray.spec = spec;
-#endif
+  const auto packed = pack_win_items(spec.menuItems);
+  const NveDmWinTraySpec raw{
+      .tray_id = spec.trayId,
+      .tooltip = reinterpret_cast<const uint8_t*>(spec.tooltip.data()),
+      .tooltip_len = spec.tooltip.size(),
+      .icon_width = spec.iconWidth,
+      .icon_height = spec.iconHeight,
+      .icon_rgba = spec.iconRgba.data(),
+      .icon_rgba_len = spec.iconRgba.size(),
+      .is_template = static_cast<uint8_t>(spec.isTemplate ? 1u : 0u),
+      .menu_items = packed.data(),
+      .menu_item_count = packed.size(),
   };
-#ifdef _WIN32
-  HWND ui_hwnd = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    ui_hwnd = find_ui_hwnd_locked(0u);
-  }
-  run_on_win_ui_thread(ui_hwnd, work);
-#else
-  work();
-#endif
+  throw_if_win_err(nve_dm_win_set_tray_icon(impl_->core, &raw), "setTrayIcon failed");
 }
 
 void WinDesktopMenuHost::removeTrayIcon(NveSurfaceToken, uint32_t trayId) {
-  validate_tray_id(trayId);
-  auto work = [&] {
-#ifdef _WIN32
-    HWND hwnd = nullptr;
-    HICON hicon = nullptr;
-    {
-      std::lock_guard<std::mutex> lock(mu_);
-      const auto it = trays_.find(trayId);
-      if (it == trays_.end()) {
-        throw nve::host::DirectError(NVE_MOD_NOT_FOUND, "tray_id not found");
-      }
-      hwnd = it->second.hwnd;
-      hicon = it->second.hicon;
-      trays_.erase(it);
-    }
-    if (hwnd) {
-      NOTIFYICONDATAW nid{};
-      nid.cbSize = sizeof(NOTIFYICONDATAW);
-      nid.hWnd = hwnd;
-      nid.uID = trayId;
-      (void)::Shell_NotifyIconW(NIM_DELETE, &nid);
-    }
-    if (hicon) ::DestroyIcon(hicon);
-#else
-    std::lock_guard<std::mutex> lock(mu_);
-    const auto it = trays_.find(trayId);
-    if (it == trays_.end()) {
-      throw nve::host::DirectError(NVE_MOD_NOT_FOUND, "tray_id not found");
-    }
-    trays_.erase(it);
-#endif
-  };
-#ifdef _WIN32
-  HWND ui_hwnd = nullptr;
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    ui_hwnd = find_ui_hwnd_locked(0u);
-  }
-  run_on_win_ui_thread(ui_hwnd, work);
-#else
-  work();
-#endif
+  throw_if_win_err(nve_dm_win_remove_tray_icon(impl_->core, trayId), "removeTrayIcon failed");
 }
 
 std::optional<uint32_t> WinDesktopMenuHost::resolve_window_command_id(uint64_t window_id,
                                                                       uint16_t cmd_id) const {
-  std::lock_guard<std::mutex> lock(mu_);
-  const auto wit = windows_.find(window_id);
-  if (wit == windows_.end()) return std::nullopt;
-  const auto cit = wit->second.cmd_to_item.find(cmd_id);
-  if (cit == wit->second.cmd_to_item.end()) return std::nullopt;
-  return cit->second;
+  uint32_t out = 0u;
+  if (impl_ && nve_dm_win_resolve_window_command_id(impl_->core, window_id, cmd_id, &out) != 0u) {
+    return out;
+  }
+  return std::nullopt;
 }
 
 std::optional<uint16_t> WinDesktopMenuHost::command_id_for_item(uint64_t window_id,
                                                                 uint32_t item_id) const {
-  std::lock_guard<std::mutex> lock(mu_);
-  const auto wit = windows_.find(window_id);
-  if (wit == windows_.end()) return std::nullopt;
-  const auto iit = wit->second.item_to_cmd.find(item_id);
-  if (iit == wit->second.item_to_cmd.end()) return std::nullopt;
-  return iit->second;
+  uint16_t out = 0u;
+  if (impl_ && nve_dm_win_command_id_for_item(impl_->core, window_id, item_id, &out) != 0u) {
+    return out;
+  }
+  return std::nullopt;
 }
 
-bool WinDesktopMenuHost::dispatch_command(uint64_t window_id, uint32_t item_id, MenuEventSource source,
+bool WinDesktopMenuHost::dispatch_command(uint64_t window_id, uint32_t item_id,
+                                          MenuEventSource source,
                                           NveSurfaceToken surface_override) {
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (source == MenuEventSource::WindowMenuBar) {
-      const auto wit = windows_.find(window_id);
-      if (wit == windows_.end()) return false;
-#ifdef _WIN32
-      if (!toggle_menu_item_vec(wit->second.items, item_id, &wit->second.item_to_cmd, wit->second.hmenu))
-        return false;
-#else
-      if (!toggle_menu_item_vec(wit->second.items, item_id, &wit->second.item_to_cmd, nullptr))
-        return false;
-#endif
-    } else if (source == MenuEventSource::TrayMenu) {
-      bool matched = false;
-      if (auto tit = trays_.find(static_cast<uint32_t>(window_id)); tit != trays_.end()) {
-        matched = toggle_menu_item_vec(tit->second.spec.menuItems, item_id, nullptr, nullptr);
-      } else {
-        for (auto& [_, tray] : trays_) {
-          if (toggle_menu_item_vec(tray.spec.menuItems, item_id, nullptr, nullptr)) {
-            matched = true;
-            break;
-          }
-        }
-      }
-      if (!matched) return false;
-    }
-  }
-  const uint64_t emit_window_id = (source == MenuEventSource::TrayMenu) ? 0u : window_id;
-  return sink_guard_->emit_menu_action(source, emit_window_id, item_id, surface_override);
+  return impl_ &&
+         nve_dm_win_dispatch_command(impl_->core, window_id, item_id, static_cast<uint8_t>(source),
+                                     surface_override.surface_id,
+                                     surface_override.reload_gen) != 0u;
 }
 
-bool WinDesktopMenuHost::dispatch_tray_event(uint32_t tray_id, TrayTrigger trigger, float x, float y) {
-  {
-    std::lock_guard<std::mutex> lock(mu_);
-    if (trays_.find(tray_id) == trays_.end()) return false;
-  }
-  return sink_guard_->emit_tray_activated(tray_id, trigger, x, y);
+bool WinDesktopMenuHost::dispatch_tray_event(uint32_t tray_id, TrayTrigger trigger, float x,
+                                             float y) {
+  return impl_ &&
+         nve_dm_win_dispatch_tray_event(impl_->core, tray_id, static_cast<uint8_t>(trigger), x,
+                                        y) != 0u;
 }
 
 std::optional<ContextMenuRequest> WinDesktopMenuHost::pop_pending_context_menu() {
-  std::lock_guard<std::mutex> lock(mu_);
-  if (pending_context_menus_.empty()) return std::nullopt;
-  auto req = std::move(pending_context_menus_.front().req);
-  pending_context_menus_.pop_front();
-  return req;
-}
-
-std::optional<PendingContextMenu> WinDesktopMenuHost::take_pending_context_menu(uint64_t request_id) {
-  std::lock_guard<std::mutex> lock(mu_);
-  for (auto it = pending_context_menus_.begin(); it != pending_context_menus_.end(); ++it) {
-    if (it->req.requestId == request_id) {
-      auto out = std::move(*it);
-      pending_context_menus_.erase(it);
-      return out;
-    }
+  std::optional<PendingContextMenu> out;
+  if (impl_ && nve_dm_win_pop_pending_context_menu(impl_->core, &collect_pending_cb, &out) != 0u &&
+      out.has_value()) {
+    return std::move(out->req);
   }
   return std::nullopt;
 }
 
-void WinDesktopMenuHost::notify_context_menu_closed(uint64_t request_id, NveSurfaceToken surface_override) {
-  (void)sink_guard_->emit_context_menu_closed(request_id, surface_override);
+std::optional<PendingContextMenu> WinDesktopMenuHost::take_pending_context_menu(
+    uint64_t request_id) {
+  std::optional<PendingContextMenu> out;
+  if (impl_ &&
+      nve_dm_win_take_pending_context_menu(impl_->core, request_id, &collect_pending_cb, &out) !=
+          0u) {
+    return out;
+  }
+  return std::nullopt;
+}
+
+void WinDesktopMenuHost::notify_context_menu_closed(uint64_t request_id,
+                                                    NveSurfaceToken surface_override) {
+  if (impl_) {
+    nve_dm_win_notify_context_menu_closed(impl_->core, request_id, surface_override.surface_id,
+                                          surface_override.reload_gen);
+  }
 }
 
 std::optional<MenuItemSpec> WinDesktopMenuHost::find_item(uint32_t item_id) const {
-  std::lock_guard<std::mutex> lock(mu_);
-  for (const auto& [_, win] : windows_)
-    for (const auto& item : win.items)
-      if (item.id == item_id) return item;
-  for (const auto& [_, tray] : trays_)
-    for (const auto& item : tray.spec.menuItems)
-      if (item.id == item_id) return item;
-  return std::nullopt;
+  std::optional<MenuItemSpec> out;
+  if (impl_) (void)nve_dm_win_find_item(impl_->core, 0u, 0u, item_id, &collect_item_cb, &out);
+  return out;
 }
 
-std::optional<MenuItemSpec> WinDesktopMenuHost::find_window_item(uint64_t window_id, uint32_t item_id) const {
-  std::lock_guard<std::mutex> lock(mu_);
-  const auto it = windows_.find(window_id);
-  if (it == windows_.end()) return std::nullopt;
-  for (const auto& item : it->second.items)
-    if (item.id == item_id) return item;
-  return std::nullopt;
+std::optional<MenuItemSpec> WinDesktopMenuHost::find_window_item(uint64_t window_id,
+                                                                 uint32_t item_id) const {
+  std::optional<MenuItemSpec> out;
+  if (impl_) {
+    (void)nve_dm_win_find_item(impl_->core, 1u, window_id, item_id, &collect_item_cb, &out);
+  }
+  return out;
 }
 
-std::optional<MenuItemSpec> WinDesktopMenuHost::find_tray_item(uint32_t tray_id, uint32_t item_id) const {
-  std::lock_guard<std::mutex> lock(mu_);
-  const auto it = trays_.find(tray_id);
-  if (it == trays_.end()) return std::nullopt;
-  for (const auto& item : it->second.spec.menuItems)
-    if (item.id == item_id) return item;
-  return std::nullopt;
+std::optional<MenuItemSpec> WinDesktopMenuHost::find_tray_item(uint32_t tray_id,
+                                                               uint32_t item_id) const {
+  std::optional<MenuItemSpec> out;
+  if (impl_) (void)nve_dm_win_find_item(impl_->core, 2u, tray_id, item_id, &collect_item_cb, &out);
+  return out;
 }
 
 std::vector<WinAccelEntry> WinDesktopMenuHost::accelerator_entries(uint64_t window_id) const {
-  std::lock_guard<std::mutex> lock(mu_);
-  const auto it = windows_.find(window_id);
-  return it != windows_.end() ? it->second.accels : std::vector<WinAccelEntry>{};
+  std::vector<WinAccelEntry> out;
+  if (impl_) nve_dm_win_accelerator_entries(impl_->core, window_id, &collect_accels_cb, &out);
+  return out;
 }
 
 size_t WinDesktopMenuHost::tray_count() const {
-  std::lock_guard<std::mutex> lock(mu_);
-  return trays_.size();
+  return impl_ ? nve_dm_win_tray_count(impl_->core) : 0u;
 }
 
 }  // namespace nve::desktop_menu

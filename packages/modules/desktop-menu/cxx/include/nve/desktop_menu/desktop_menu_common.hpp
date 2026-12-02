@@ -96,6 +96,30 @@ struct SinkGuard final {
   }
 };
 
+/// Shared C-ABI callback trampolines forwarding core menu/tray events to a `SinkGuard*`.
+inline void on_core_menu_action(void* ctx, uint32_t surface_id, uint32_t reload_gen, uint8_t source,
+                                uint64_t window_id, uint32_t item_id) noexcept {
+  auto* guard = static_cast<SinkGuard*>(ctx);
+  if (guard == nullptr) return;
+  (void)guard->emit_menu_action(static_cast<nve::hybrid::MenuEventSource>(source), window_id,
+                                item_id, NveSurfaceToken{surface_id, reload_gen});
+}
+
+inline void on_core_context_menu_closed(void* ctx, uint32_t surface_id, uint32_t reload_gen,
+                                        uint64_t request_id) noexcept {
+  auto* guard = static_cast<SinkGuard*>(ctx);
+  if (guard == nullptr) return;
+  (void)guard->emit_context_menu_closed(request_id, NveSurfaceToken{surface_id, reload_gen});
+}
+
+inline void on_core_tray_activated(void* ctx, uint32_t surface_id, uint32_t reload_gen,
+                                   uint32_t tray_id, uint8_t trigger, float x, float y) noexcept {
+  auto* guard = static_cast<SinkGuard*>(ctx);
+  if (guard == nullptr) return;
+  (void)guard->emit_tray_activated(tray_id, static_cast<nve::hybrid::TrayTrigger>(trigger), x, y,
+                                   NveSurfaceToken{surface_id, reload_gen});
+}
+
 inline bool contains_nul(std::string_view sv) noexcept {
   return sv.find('\0') != std::string_view::npos;
 }

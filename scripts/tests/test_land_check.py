@@ -66,6 +66,12 @@ class ConsumersOfTest(unittest.TestCase):
                          ["macos-shell", "ios-sim"])
         self.assertEqual(self.consumers("packages/modules/clipboard/apple/Sources/NveClipboardApple/Host.swift"),
                          ["swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m"),
+                         ["macos-shell", "ios-sim", "swiftui-kit"])
+        self.assertEqual(self.consumers("packages/modules/desktop-menu/linux/nve_desktop_menu_linux_sni_core.c"),
+                         ["qt-shell", "gtk-shell"])
+        self.assertEqual(self.consumers("packages/modules/desktop-menu/windows/nve_desktop_menu_win_core.c"),
+                         ["windows-shell", "windows-mingw"])
         self.assertEqual(self.consumers("packages/modules/clipboard/Package.swift"), ["swiftui-kit"])
         self.assertEqual(self.consumers("packages/modules/clipboard/gtk/NveClipboardGtk.cpp"), ["gtk-shell"])
         self.assertEqual(self.consumers("packages/modules/secure-store/linux/NveSecureStoreLinux.cpp"),

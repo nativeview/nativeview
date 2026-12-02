@@ -1,7 +1,7 @@
 //! Native macOS system wake (`NSWorkspaceDidWakeNotification`) and kernel memory-pressure
 //! (`DISPATCH_SOURCE_TYPE_MEMORYPRESSURE`) observers for `hosts/skia-shell`.
 //!
-//! Uses `nve_host_services::apple_objc` + `libSystem` GCD directly (zero extra `objc2` crates in
+//! Uses local `macos_objc` + `libSystem` GCD directly (zero extra `objc2` crates in
 //! `hosts/skia-shell/Cargo.toml`) and unregisters / cancels cleanly on [`Drop`].
 
 use std::sync::Arc;
@@ -33,11 +33,12 @@ pub(crate) const fn dispatch_memory_pressure_mask_to_level(
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use std::ffi::{c_char, c_void};
+    use std::ffi::c_void;
     use std::sync::{Arc, Mutex, OnceLock};
 
-    use nve_host_services::apple_objc::{
-        cls, msg_id0, nsstring_from_str, objc_msgSend, sel, with_autorelease_pool, Id, Sel,
+    use super::super::macos_objc::{
+        cls, msg_id0, msg_void0, msg_void_id, nsstring_from_str, objc_msgSend,
+        register_nsobject_subclass, sel, with_autorelease_pool, Id, Sel,
     };
 
     use super::{
@@ -48,13 +49,6 @@ mod imp {
 
     #[link(name = "AppKit", kind = "framework")]
     unsafe extern "C" {}
-
-    #[link(name = "objc")]
-    unsafe extern "C" {
-        fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra_bytes: usize) -> Id;
-        fn objc_registerClassPair(cls: Id);
-        fn class_addMethod(cls: Id, name: Sel, imp: *const c_void, types: *const c_char) -> i8;
-    }
 
     #[link(name = "System")]
     unsafe extern "C" {
@@ -128,36 +122,24 @@ mod imp {
     }
 
     fn observer_class() -> Id {
-        let raw = *OBSERVER_CLASS.get_or_init(|| {
-            // SAFETY: Allocates and registers a unique `NSObject` subclass once per process.
-            unsafe {
-                let existing = cls(b"NveSkiaShellSystemObserver\0");
-                if !existing.is_null() {
-                    return existing as usize;
-                }
-                let super_cls = cls(b"NSObject\0");
-                if super_cls.is_null() {
-                    return 0;
-                }
-                let sub = objc_allocateClassPair(
-                    super_cls,
-                    c"NveSkiaShellSystemObserver".as_ptr(),
-                    0,
-                );
-                if sub.is_null() {
-                    return 0;
-                }
-                class_addMethod(
-                    sub,
-                    sel(b"nveOnWorkspaceDidWake:\0"),
-                    on_workspace_did_wake as *const c_void,
-                    c"v@:@".as_ptr(),
-                );
-                objc_registerClassPair(sub);
-                sub as usize
-            }
-        });
-        raw as Id
+        // SAFETY: Registers a unique `NSObject` subclass once per process.
+        unsafe {
+            register_nsobject_subclass(
+                &OBSERVER_CLASS,
+                b"NveSkiaShellSystemObserver\0",
+                b"nveOnWorkspaceDidWake:\0",
+                on_workspace_did_wake as *const c_void,
+            )
+        }
+    }
+
+    unsafe fn workspace_notification_center() -> Id {
+        // SAFETY: Queries `[[NSWorkspace sharedWorkspace] notificationCenter]` inside an autorelease pool.
+        unsafe {
+            let ns_ws = cls(b"NSWorkspace\0");
+            let shared_ws = if ns_ws.is_null() { std::ptr::null_mut() } else { msg_id0(ns_ws, sel(b"sharedWorkspace\0")) };
+            if shared_ws.is_null() { std::ptr::null_mut() } else { msg_id0(shared_ws, sel(b"notificationCenter\0")) }
+        }
     }
 
     /// Owns macOS sleep/wake (`NSWorkspace`) and kernel memory-pressure (GCD) observers and tears
@@ -191,21 +173,9 @@ mod imp {
                     if observer.is_null() {
                         return std::ptr::null_mut();
                     }
-                    let ns_ws = cls(b"NSWorkspace\0");
-                    let shared_ws = if ns_ws.is_null() {
-                        std::ptr::null_mut()
-                    } else {
-                        msg_id0(ns_ws, sel(b"sharedWorkspace\0"))
-                    };
-                    let center = if shared_ws.is_null() {
-                        std::ptr::null_mut()
-                    } else {
-                        msg_id0(shared_ws, sel(b"notificationCenter\0"))
-                    };
+                    let center = workspace_notification_center();
                     if center.is_null() {
-                        let release_fn: unsafe extern "C" fn(Id, Sel) =
-                            std::mem::transmute(objc_msgSend as *const ());
-                        release_fn(observer, sel(b"release\0"));
+                        msg_void0(observer, sel(b"release\0"));
                         return std::ptr::null_mut();
                     }
                     WAKE_SINKS
@@ -269,21 +239,11 @@ mod imp {
                 with_autorelease_pool(|| {
                     // SAFETY: Unregisters and releases the observer created in `install_workspace_observer`.
                     unsafe {
-                        let ns_ws = cls(b"NSWorkspace\0");
-                        if !ns_ws.is_null() {
-                            let shared_ws = msg_id0(ns_ws, sel(b"sharedWorkspace\0"));
-                            if !shared_ws.is_null() {
-                                let center = msg_id0(shared_ws, sel(b"notificationCenter\0"));
-                                if !center.is_null() {
-                                    let rm_fn: unsafe extern "C" fn(Id, Sel, Id) =
-                                        std::mem::transmute(objc_msgSend as *const ());
-                                    rm_fn(center, sel(b"removeObserver:\0"), self.workspace_observer);
-                                }
-                            }
+                        let center = workspace_notification_center();
+                        if !center.is_null() {
+                            msg_void_id(center, sel(b"removeObserver:\0"), self.workspace_observer);
                         }
-                        let release_fn: unsafe extern "C" fn(Id, Sel) =
-                            std::mem::transmute(objc_msgSend as *const ());
-                        release_fn(self.workspace_observer, sel(b"release\0"));
+                        msg_void0(self.workspace_observer, sel(b"release\0"));
                     }
                 });
                 self.workspace_observer = std::ptr::null_mut();

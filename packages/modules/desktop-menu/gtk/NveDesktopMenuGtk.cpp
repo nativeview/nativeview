@@ -1,6 +1,6 @@
 #include "NveDesktopMenuGtk.hpp"
 #include "NveDesktopMenuGtkModel.hpp"
-#include "NveDesktopMenuGtkSni.hpp"
+#include <linux/nve_desktop_menu_linux_sni_core.h>
 
 #include <algorithm>
 #include <cmath>
@@ -51,16 +51,23 @@ struct GtkDesktopMenuHost::Impl {
   BuiltGtkMenu app_menu;
   std::unordered_map<uint64_t, WindowAttachment> windows;
   std::vector<PopupBundle*> active_popups;
-  gtk_detail::SniTrayManager sni;
+  NveDmLinuxSni* sni = nullptr;
+
+  static void on_sni_activated(void* ctx, uint32_t tray_id, uint8_t trigger, float x, float y) {
+    auto* guard = static_cast<SinkGuard*>(ctx);
+    if (guard != nullptr) {
+      (void)guard->emit_tray_activated(tray_id, static_cast<nve::hybrid::TrayTrigger>(trigger), x, y);
+    }
+  }
 
   Impl(NveDirectEventSink sink, GtkApplication* application,
        std::shared_ptr<nve::os_modules::UiDispatchGate> gate)
       : dispatch_gate(gate ? std::move(gate) : std::make_shared<nve::os_modules::UiDispatchGate>()),
         sink_guard(std::make_shared<SinkGuard>(sink)),
         app(application),
-        sni(sink_guard) {
+        sni(nve_dm_linux_sni_create(/*own_main_loop=*/0u, &Impl::on_sni_activated, sink_guard.get())) {
     if (nve::os_modules::is_on_gtk_main_thread(*dispatch_gate)) {
-      sni.start_watch_on_main();
+      nve_dm_linux_sni_start_watch(sni);
     }
   }
 
@@ -308,7 +315,10 @@ struct GtkDesktopMenuHost::Impl {
 
   void teardown_on_main() noexcept {
     dismiss_popups_on_main(std::nullopt);
-    sni.stop_on_main();
+    if (sni != nullptr) {
+      nve_dm_linux_sni_destroy(sni);
+      sni = nullptr;
+    }
     std::lock_guard<std::mutex> lock(mu);
     for (auto& [_, win] : windows) {
       detach_window_widgets_on_main(win);
@@ -359,7 +369,7 @@ void GtkDesktopMenuHost::set_application(GtkApplication* app) noexcept {
     nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [this, app] {
       std::lock_guard<std::mutex> lock(impl_->mu);
       impl_->app = app;
-      impl_->sni.start_watch_on_main();
+      nve_dm_linux_sni_start_watch(impl_->sni);
       if (app != nullptr && impl_->app_menu.root != nullptr) {
         gtk_application_set_menubar(app, G_MENU_MODEL(impl_->app_menu.root));
         impl_->applied_app_menubar = true;
@@ -373,7 +383,7 @@ void GtkDesktopMenuHost::attach_window(uint64_t window_id, GtkWidget* window,
                                        GtkWidget* popover_parent, GtkWidget* menu_bar_box) {
   nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
     std::lock_guard<std::mutex> lock(impl_->mu);
-    impl_->sni.start_watch_on_main();
+    nve_dm_linux_sni_start_watch(impl_->sni);
     auto& att = impl_->windows[window_id];
     att.window.reset(window);
     att.popover_parent.reset(popover_parent ? popover_parent : window);
@@ -412,7 +422,7 @@ DesktopMenuCapabilities GtkDesktopMenuHost::capabilities(NveSurfaceToken) {
       .hasAppMenuBar = true,
       .hasWindowMenuBar = true,
       .hasNativeContextMenu = true,
-      .hasSystemTray = impl_->sni.watcher_present(),
+      .hasSystemTray = nve_dm_linux_sni_watcher_present(impl_->sni) != 0u,
   };
 }
 
@@ -555,14 +565,29 @@ void GtkDesktopMenuHost::showContextMenu(NveSurfaceToken surface, const ContextM
 void GtkDesktopMenuHost::setTrayIcon(NveSurfaceToken, const TrayIconSpec& spec) {
   validate_tray_icon_spec(spec);
   nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
-    impl_->sni.set_tray_icon_on_main(spec);
+    const NveDmLinuxSniTraySpec raw{
+        .tray_id = spec.trayId,
+        .tooltip = reinterpret_cast<const uint8_t*>(spec.tooltip.data()),
+        .tooltip_len = spec.tooltip.size(),
+        .icon_width = spec.iconWidth,
+        .icon_height = spec.iconHeight,
+        .icon_rgba = spec.iconRgba.data(),
+        .icon_rgba_len = spec.iconRgba.size(),
+    };
+    const int32_t rc = nve_dm_linux_sni_set_tray_icon(impl_->sni, &raw);
+    if (rc != NVE_DM_LINUX_OK) {
+      throw nve::host::DirectError(rc, "StatusNotifierItem setTrayIcon failed");
+    }
   });
 }
 
 void GtkDesktopMenuHost::removeTrayIcon(NveSurfaceToken, uint32_t trayId) {
   validate_tray_id(trayId);
   nve::os_modules::run_sync_on_gtk_main(impl_->dispatch_gate, [&] {
-    impl_->sni.remove_tray_icon_on_main(trayId);
+    const int32_t rc = nve_dm_linux_sni_remove_tray_icon(impl_->sni, trayId);
+    if (rc != NVE_DM_LINUX_OK) {
+      throw nve::host::DirectError(rc, "StatusNotifierItem removeTrayIcon failed");
+    }
   });
 }
 

@@ -20,6 +20,12 @@
 #error "nve_system_env_apple_core.m requires ARC (-fobjc-arc)"
 #endif
 
+#ifdef NVE_SYSTEM_ENV_APPLE_RUST_BUILD
+/* Keep Objective-C runtime class names distinct when a host loads both a Rust
+ * cdylib (compiled via build.rs) and libnve_os_modules / native Apple targets. */
+#define NveAppleSystemEnvCoreObserver NveAppleSystemEnvRustCoreObserver
+#endif
+
 static const uint32_t kNveAppleDefaultAccentRgba = 0x007AFFFFu;
 
 static void nve_read_live_theme_impl(NveSystemEnvAppleTheme* out) {

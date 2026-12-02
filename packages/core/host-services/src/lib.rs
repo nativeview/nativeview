@@ -7,8 +7,6 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-#[cfg(target_os = "macos")]
-pub mod apple_objc;
 pub mod bridge;
 pub mod codec;
 pub mod completion;
@@ -22,8 +20,6 @@ pub mod registry;
 pub mod request_table;
 pub mod response_buf;
 pub mod slots;
-#[cfg(target_os = "windows")]
-pub mod win32_str;
 
 pub use bridge::{dispatch_ffi_channel_publish, dispatch_ffi_invoke, HostCallbackBridge};
 pub use codec::{MAX_PAYLOAD_BYTES, MAX_SEQ_ITEMS};

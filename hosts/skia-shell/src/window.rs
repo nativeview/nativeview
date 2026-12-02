@@ -21,6 +21,8 @@ mod iosurface_presenter;
 mod key_code;
 mod key_routing;
 mod keyboard;
+#[cfg(target_os = "macos")]
+mod macos_objc;
 mod macos_observers;
 pub mod multi_window;
 mod physical_size;

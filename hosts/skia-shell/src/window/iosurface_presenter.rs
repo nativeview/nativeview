@@ -13,7 +13,10 @@ use std::ptr;
 use std::time::Instant;
 
 use nve_abi::ColorRgba;
-use nve_host_services::apple_objc::{cls, msg_id0, objc_msgSend, sel, with_autorelease_pool, Id, Sel};
+use super::macos_objc::{
+    cls, msg_id0, msg_void0, msg_void_bool, msg_void_id, objc_msgSend, sel, with_autorelease_pool,
+    Id, Sel,
+};
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::Window;
 
@@ -75,33 +78,6 @@ unsafe extern "C" {
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {
     static kCAGravityTopLeft: Id;
-}
-
-#[inline]
-unsafe fn send_void(obj: Id, s: Sel) {
-    // SAFETY: Caller guarantees `obj` and `s` match a `void ()` Objective-C selector.
-    unsafe {
-        let f: unsafe extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
-        f(obj, s);
-    }
-}
-
-#[inline]
-unsafe fn send_bool(obj: Id, s: Sel, v: bool) {
-    // SAFETY: Caller guarantees `obj` and `s` match a `void (BOOL)` Objective-C selector.
-    unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, i8) = std::mem::transmute(objc_msgSend as *const ());
-        f(obj, s, i8::from(v));
-    }
-}
-
-#[inline]
-unsafe fn send_id(obj: Id, s: Sel, a1: Id) {
-    // SAFETY: Caller guarantees `obj` and `s` match a `void (id)` Objective-C selector.
-    unsafe {
-        let f: unsafe extern "C" fn(Id, Sel, Id) = std::mem::transmute(objc_msgSend as *const ());
-        f(obj, s, a1);
-    }
 }
 
 #[inline]
@@ -362,13 +338,13 @@ impl IoSurfacePresenter {
                 let _ = msg_id0(ns_view, sel(b"retain\0"));
 
                 send_f64(layer, sel(b"setContentsScale:\0"), scale);
-                send_bool(layer, sel(b"setOpaque:\0"), true);
+                msg_void_bool(layer, sel(b"setOpaque:\0"), true);
                 if !kCAGravityTopLeft.is_null() {
-                    send_id(layer, sel(b"setContentsGravity:\0"), kCAGravityTopLeft);
+                    msg_void_id(layer, sel(b"setContentsGravity:\0"), kCAGravityTopLeft);
                 }
                 // AppKit layer-hosting contract: `setLayer:` MUST precede `setWantsLayer:YES`.
-                send_id(ns_view, sel(b"setLayer:\0"), layer);
-                send_bool(ns_view, sel(b"setWantsLayer:\0"), true);
+                msg_void_id(ns_view, sel(b"setLayer:\0"), layer);
+                msg_void_bool(ns_view, sel(b"setWantsLayer:\0"), true);
 
                 Ok(Self {
                     ns_view,
@@ -410,20 +386,20 @@ impl IoSurfacePresenter {
             unsafe {
                 let ca_tx = cls(b"CATransaction\0");
                 if !ca_tx.is_null() {
-                    send_void(ca_tx, sel(b"begin\0"));
-                    send_bool(ca_tx, sel(b"setDisableActions:\0"), true);
+                    msg_void0(ca_tx, sel(b"begin\0"));
+                    msg_void_bool(ca_tx, sel(b"setDisableActions:\0"), true);
                 }
                 if (self.last_scale - scale).abs() > f64::EPSILON {
                     send_f64(self.layer, sel(b"setContentsScale:\0"), scale);
                     self.last_scale = scale;
                 }
                 if self.last_opaque != opaque {
-                    send_bool(self.layer, sel(b"setOpaque:\0"), opaque);
+                    msg_void_bool(self.layer, sel(b"setOpaque:\0"), opaque);
                     self.last_opaque = opaque;
                 }
-                send_id(self.layer, sel(b"setContents:\0"), surface_raw);
+                msg_void_id(self.layer, sel(b"setContents:\0"), surface_raw);
                 if !ca_tx.is_null() {
-                    send_void(ca_tx, sel(b"commit\0"));
+                    msg_void0(ca_tx, sel(b"commit\0"));
                 }
             }
         });
@@ -443,27 +419,27 @@ impl Drop for IoSurfacePresenter {
                 if !self.layer.is_null() {
                     let ca_tx = cls(b"CATransaction\0");
                     if !ca_tx.is_null() {
-                        send_void(ca_tx, sel(b"begin\0"));
-                        send_bool(ca_tx, sel(b"setDisableActions:\0"), true);
+                        msg_void0(ca_tx, sel(b"begin\0"));
+                        msg_void_bool(ca_tx, sel(b"setDisableActions:\0"), true);
                     }
-                    send_id(self.layer, sel(b"setContents:\0"), ptr::null_mut());
+                    msg_void_id(self.layer, sel(b"setContents:\0"), ptr::null_mut());
                     if !ca_tx.is_null() {
-                        send_void(ca_tx, sel(b"commit\0"));
+                        msg_void0(ca_tx, sel(b"commit\0"));
                     }
                 }
                 if !self.ns_view.is_null() && !self.layer.is_null() && is_main_thread() {
                     let cur = msg_id0(self.ns_view, sel(b"layer\0"));
                     if cur == self.layer {
-                        send_id(self.ns_view, sel(b"setLayer:\0"), ptr::null_mut());
-                        send_bool(self.ns_view, sel(b"setWantsLayer:\0"), false);
+                        msg_void_id(self.ns_view, sel(b"setLayer:\0"), ptr::null_mut());
+                        msg_void_bool(self.ns_view, sel(b"setWantsLayer:\0"), false);
                     }
                 }
                 if !self.layer.is_null() {
-                    send_void(self.layer, sel(b"release\0"));
+                    msg_void0(self.layer, sel(b"release\0"));
                     self.layer = ptr::null_mut();
                 }
                 if !self.ns_view.is_null() {
-                    send_void(self.ns_view, sel(b"release\0"));
+                    msg_void0(self.ns_view, sel(b"release\0"));
                     self.ns_view = ptr::null_mut();
                 }
             }

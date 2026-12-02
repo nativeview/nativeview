@@ -62,12 +62,13 @@ pub(crate) fn next_frame_deadline(
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use std::ffi::{c_char, c_void};
+    use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex, OnceLock};
 
-    use nve_host_services::apple_objc::{
-        cls, msg_id0, objc_msgSend, sel, with_autorelease_pool, Id, Sel,
+    use super::super::macos_objc::{
+        cls, msg_id0, msg_void0, msg_void_bool, objc_msgSend, register_nsobject_subclass, sel,
+        with_autorelease_pool, Id, Sel,
     };
     use winit::event_loop::EventLoopProxy;
     use winit::platform::macos::MonitorHandleExtMacOS;
@@ -88,12 +89,6 @@ mod imp {
     unsafe extern "C" {}
     #[link(name = "Foundation", kind = "framework")]
     unsafe extern "C" { static NSRunLoopCommonModes: Id; }
-    #[link(name = "objc")]
-    unsafe extern "C" {
-        fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra_bytes: usize) -> Id;
-        fn objc_registerClassPair(cls: Id);
-        fn class_addMethod(cls: Id, name: Sel, imp: *const c_void, types: *const c_char) -> i8;
-    }
     #[link(name = "CoreVideo", kind = "framework")]
     unsafe extern "C" {
         fn CVDisplayLinkCreateWithActiveCGDisplays(out: *mut CVDisplayLinkRef) -> CVReturn;
@@ -151,39 +146,14 @@ mod imp {
     }
 
     fn display_link_target_class() -> Id {
-        let raw = *DISPLAY_LINK_TARGET_CLASS.get_or_init(|| {
-            // SAFETY: Allocates and registers a unique `NSObject` subclass once per process.
-            unsafe {
-                let existing = cls(b"NveSkiaShellDisplayLinkTarget\0");
-                if !existing.is_null() { return existing as usize; }
-                let super_cls = cls(b"NSObject\0");
-                if super_cls.is_null() { return 0; }
-                let sub = objc_allocateClassPair(super_cls, c"NveSkiaShellDisplayLinkTarget".as_ptr(), 0);
-                if sub.is_null() { return 0; }
-                class_addMethod(sub, sel(b"nveOnDisplayLink:\0"), on_ca_display_link as *const c_void, c"v@:@".as_ptr());
-                objc_registerClassPair(sub);
-                sub as usize
-            }
-        });
-        raw as Id
-    }
-
-    #[inline]
-    unsafe fn msg_void0(obj: Id, s: Sel) {
-        // SAFETY: Caller guarantees `obj` and `s` match a `void` 0-arg Objective-C selector.
+        // SAFETY: Registers a unique `NSObject` subclass once per process.
         unsafe {
-            let f: unsafe extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
-            f(obj, s);
-        }
-    }
-
-    #[inline]
-    unsafe fn set_ca_paused(display_link: Id, paused: bool) {
-        // SAFETY: `CADisplayLink.setPaused:` takes a single ObjC `BOOL` (`i8`).
-        unsafe {
-            let f: unsafe extern "C" fn(Id, Sel, i8) =
-                std::mem::transmute(objc_msgSend as *const ());
-            f(display_link, sel(b"setPaused:\0"), i8::from(paused));
+            register_nsobject_subclass(
+                &DISPLAY_LINK_TARGET_CLASS,
+                b"NveSkiaShellDisplayLinkTarget\0",
+                b"nveOnDisplayLink:\0",
+                on_ca_display_link as *const c_void,
+            )
         }
     }
 
@@ -263,7 +233,7 @@ mod imp {
                         return None;
                     }
                     let _ = msg_id0(display_link, sel(b"retain\0"));
-                    set_ca_paused(display_link, true);
+                    msg_void_bool(display_link, sel(b"setPaused:\0"), true);
 
                     let ns_run_loop = cls(b"NSRunLoop\0");
                     let main_rl = if ns_run_loop.is_null() { std::ptr::null_mut() } else { msg_id0(ns_run_loop, sel(b"mainRunLoop\0")) };
@@ -372,7 +342,7 @@ mod imp {
                 PacerBackend::CaDisplayLink { display_link, .. } => {
                     self.tick_pending.store(false, Ordering::Release);
                     // SAFETY: `display_link` is retained and attached to `mainRunLoop`.
-                    unsafe { set_ca_paused(*display_link, !active) };
+                    unsafe { msg_void_bool(*display_link, sel(b"setPaused:\0"), !active) };
                     self.running = active;
                 }
                 PacerBackend::CvDisplayLink { link, .. } => {
@@ -433,7 +403,7 @@ mod imp {
     mod macos_tests {
         use std::sync::atomic::AtomicUsize;
 
-        use nve_host_services::apple_objc::nsstring_to_string;
+        use super::super::super::macos_objc::nsstring_to_string;
 
         use super::*;
 

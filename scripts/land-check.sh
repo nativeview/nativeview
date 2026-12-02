@@ -40,6 +40,8 @@ land_consumers_of_path() {
       echo "$LAND_CXX_SUITES $LAND_SWIFT_SUITES" ;;
     packages/core/host-cxx/* | cxx/* | packages/modules/*/cxx/*)
       echo "$LAND_CXX_SUITES" ;;
+    packages/modules/*/apple/Sources/*Core/*)
+      echo "macos-shell ios-sim swiftui-kit" ;;
     packages/modules/*/apple/Sources/* | packages/modules/*/apple/Tests/* | packages/modules/*/Package.swift)
       echo "swiftui-kit" ;;
     packages/modules/camera/apple/*) echo "native-modules macos-shell ios-sim" ;;

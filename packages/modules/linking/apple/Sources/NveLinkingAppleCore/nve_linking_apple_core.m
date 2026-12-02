@@ -18,6 +18,12 @@
 #error "nve_linking_apple_core.m requires ARC (-fobjc-arc)"
 #endif
 
+#ifdef NVE_LINKING_APPLE_RUST_BUILD
+/* Keep Objective-C runtime class names distinct when a host loads both a Rust
+ * cdylib (compiled via build.rs) and libnve_os_modules / native Apple targets. */
+#define NveLinkingAppleGetUrlHandler NveLinkingAppleRustGetUrlHandler
+#endif
+
 uint8_t nve_linking_apple_validate_url(
     const uint8_t* url,
     size_t url_len,

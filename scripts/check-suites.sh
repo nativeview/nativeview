@@ -461,6 +461,10 @@ suite_ios_simulator_sdk() {
     -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -Ipackages/modules/system-env/apple/Sources/NveSystemEnvAppleCore/include \
     packages/modules/system-env/apple/Sources/NveSystemEnvAppleCore/nve_system_env_apple_core.m &&
+  xcrun --sdk iphonesimulator clang \
+    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -Ipackages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/include \
+    packages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m &&
   ios_sim_clang_each \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
@@ -487,6 +491,7 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/haptics/apple/Sources/NveHapticsAppleCore/include \
     -Ipackages/modules/desktop-menu/cxx/include \
     -Ipackages/modules/desktop-menu/apple \
+    -Ipackages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/include \
     -Ipackages/modules/blur/cxx/include \
     -Ipackages/modules/blur/apple \
     -Ipackages/modules/video/cxx/include \

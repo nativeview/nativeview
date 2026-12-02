@@ -2,8 +2,8 @@
 import PackageDescription
 
 // Native Apple leaf for `nve-desktop-menu` (`NVE_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017`):
-// Swift 6 strict concurrency, direct AppKit `NSMenu` / `NSStatusItem` on macOS and honest
-// all-false capability reporting on non-macOS Apple targets (iOS/tvOS/watchOS/visionOS).
+// Swift 6 strict concurrency wrapping the single canonical ARC Objective-C `NveDesktopMenuAppleCore`
+// (`NSMenu` / `NSStatusItem` on macOS; honest all-false capability reporting on non-macOS Apple OSes).
 let package = Package(
     name: "NveDesktopMenuApple",
     platforms: [.macOS(.v13), .iOS(.v16), .tvOS(.v16), .watchOS(.v9), .visionOS(.v1)],
@@ -24,9 +24,18 @@ let package = Package(
             publicHeadersPath: "include"
         ),
         .target(
+            name: "NveDesktopMenuAppleCore",
+            path: "apple/Sources/NveDesktopMenuAppleCore",
+            linkerSettings: [
+                .linkedFramework("Foundation"),
+                .linkedFramework("AppKit", .when(platforms: [.macOS])),
+            ]
+        ),
+        .target(
             name: "NveDesktopMenuApple",
             dependencies: [
                 "DesktopMenuHybridAbi",
+                "NveDesktopMenuAppleCore",
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),

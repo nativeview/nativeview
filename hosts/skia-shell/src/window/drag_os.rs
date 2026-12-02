@@ -118,9 +118,7 @@ pub(super) fn query_macos_cursor_logical(
     window: &winit::window::Window,
     viewport_h: f32,
 ) -> Option<(f32, f32)> {
-    use nve_host_services::apple_objc::{
-        cls, msg_id0, objc_msgSend, sel, with_autorelease_pool, Id, Sel,
-    };
+    use super::macos_objc::{cls, msg_id0, objc_msgSend, sel, with_autorelease_pool, Id, Sel};
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
     #[repr(C)]
