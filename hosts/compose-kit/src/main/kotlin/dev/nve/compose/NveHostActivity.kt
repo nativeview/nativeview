@@ -26,7 +26,7 @@ import java.util.concurrent.Executor
  * `nve pair` server ([EXTRA_PAIR_CONNECT] / [EXTRA_PAIR_TOKEN]).
  */
 open class NveHostActivity : ComponentActivity() {
-    private var controller: NveSurfaceController? = null
+    protected var controller: NveSurfaceController? = null
     private var directHosts: NveAndroidDirectHosts.ActivityLease? = null
     private var linking: ActivityLinking? = null
 

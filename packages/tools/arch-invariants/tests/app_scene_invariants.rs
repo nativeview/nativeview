@@ -496,7 +496,7 @@ fn popover_geometry_debounce_and_escape_dismiss_are_deterministic() {
 /// Enforces [INV:cross-surface-reactive-wake]: `SharedAtom` and `DioxusMultiSurfaceApp` in
 /// `packages/core/dioxus` dispatch cross-surface wakes via `WakeBridge` /
 /// `METHOD_WINDOW_REQUEST_FRAME` with `CountingAlloc` zero-alloc test coverage, dogfooded in
-/// `examples/menubar-monitor`.
+/// `packages/modules/app-scene/example`.
 #[test]
 fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
     let idx = repo_index();
@@ -527,13 +527,19 @@ fn cross_surface_shared_atom_wakes_without_polling_or_allocs() {
         "nve-dioxus must enforce zero-alloc SharedAtom wake fan-out via CountingAlloc",
     );
     check.require_tokens(
-        "examples/menubar-monitor/src/lib.rs",
-        &[
-            "SharedAtom",
-            "DioxusMultiSurfaceApp",
-            "use_shared_atom(",
-        ],
-        "examples/menubar-monitor must dogfood SharedAtom and DioxusMultiSurfaceApp",
+        "packages/modules/app-scene/example/src/lib.rs",
+        &["DioxusMultiSurfaceApp"],
+        "packages/modules/app-scene/example must dogfood DioxusMultiSurfaceApp",
+    );
+    check.require_tokens(
+        "packages/modules/app-scene/example/src/model.rs",
+        &["SharedAtom"],
+        "packages/modules/app-scene/example must dogfood SharedAtom",
+    );
+    check.require_tokens(
+        "packages/modules/app-scene/example/src/surfaces.rs",
+        &["use_shared_atom("],
+        "packages/modules/app-scene/example must subscribe to SharedAtom via use_shared_atom",
     );
 
     assert_no_violations(

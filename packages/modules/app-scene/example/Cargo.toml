@@ -1,0 +1,75 @@
+[workspace]
+
+[package]
+name = "nve-example-app-scene-demo"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+name = "nve_app_scene_demo"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[features]
+default = ["cdylib-export"]
+cdylib-export = []
+web = [
+    "dep:nve-app-scene-web",
+    "dep:nve-backend-web",
+    "dep:nve-desktop-menu-web",
+    "dep:wasm-bindgen",
+    "dep:web-sys",
+]
+
+[dependencies]
+nve-abi = { path = "../../../core/abi" }
+nve-app-scene = { path = ".." }
+nve-desktop-menu = { path = "../../desktop-menu" }
+nve-dioxus = { path = "../../../core/dioxus" }
+nve-engine = { path = "../../../core/engine" }
+nve-ui = { path = "../../../framework/ui" }
+dioxus-core = "0.7.10"
+dioxus-core-macro = "0.7.10"
+dioxus-signals = "0.7.10"
+
+nve-app-scene-web = { path = "../web", optional = true }
+nve-backend-web = { path = "../../../backends/web", optional = true }
+nve-desktop-menu-web = { path = "../../desktop-menu/web", optional = true }
+wasm-bindgen = { version = "0.2.130", optional = true }
+web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "EventTarget", "Window"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+nve-host-services = { path = "../../../core/host-services" }
+nve-interop = { path = "../../../core/interop" }
+nve-runtime = { path = "../../../core/runtime", default-features = false }
+toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+panic = "deny"
+
+[profile.dev]
+opt-level = 0
+debug = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = 0
+
+[patch.crates-io]
+dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+dioxus-core-types = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+dioxus-rsx = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+dioxus-signals = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+generational-box = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+subsecond = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+subsecond-types = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }

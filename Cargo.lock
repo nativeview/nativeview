@@ -3521,24 +3521,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nve-example-menubar-monitor"
-version = "0.1.0"
-dependencies = [
- "dioxus-core",
- "dioxus-core-macro",
- "dioxus-signals",
- "nve-abi",
- "nve-app-scene",
- "nve-desktop-menu",
- "nve-dioxus",
- "nve-engine",
- "nve-host-services",
- "nve-interop",
- "nve-runtime",
- "nve-ui",
-]
-
-[[package]]
 name = "nve-filesystem"
 version = "0.1.0"
 dependencies = [

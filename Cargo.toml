@@ -97,7 +97,6 @@ members = [
     "packages/modules/webview",
     "packages/modules/webview/web",
     "examples/kitchen-sink",
-    "examples/menubar-monitor",
     "examples/studio-workspace",
     "examples/studio-workspace/server",
     "examples/nve-docs-site",
