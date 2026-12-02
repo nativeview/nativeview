@@ -10,7 +10,7 @@ if(NOT NVE_WIDGETS_DEMO_STATICLIB)
   message(FATAL_ERROR "Pass -DNVE_WIDGETS_DEMO_STATICLIB=/path/to/libnve_widgets_demo.a")
 endif()
 
-get_filename_component(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." ABSOLUTE)
+get_filename_component(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../.." ABSOLUTE)
 set(NVE_HOST_CXX_INC "${NVE_REPO_ROOT}/packages/core/host-cxx/include")
 set(NVE_WIDGETS_INC "${NVE_REPO_ROOT}/packages/modules/widgets/include")
 set(NVE_WIDGETS_JNI_DIR "${NVE_REPO_ROOT}/packages/modules/widgets/android/jni")

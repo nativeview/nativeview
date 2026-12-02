@@ -9,7 +9,7 @@ if(NOT NVE_WIDGETS_DEMO_STATICLIB)
   message(FATAL_ERROR "Pass -DNVE_WIDGETS_DEMO_STATICLIB=/path/to/libnve_widgets_demo.(a|lib)")
 endif()
 
-get_filename_component(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../.." ABSOLUTE)
+get_filename_component(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSOLUTE)
 set(NVE_WIDGETS_WINDOWS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${NVE_REPO_ROOT}/packages/modules/widgets/windows" "${CMAKE_CURRENT_BINARY_DIR}/nve_widgets_windows")
 
@@ -22,7 +22,7 @@ target_link_libraries(nve_widgets_demo_windows PRIVATE
 if(MSVC)
   target_compile_options(nve_widgets_demo_windows PRIVATE /W4 /WX /utf-8 /Zc:__cplusplus /permissive- /EHsc)
   target_link_libraries(nve_widgets_demo_windows PRIVATE
-    ws2_32 userenv ntdll bcrypt advapi32 ole32 oleaut32 runtimeobject
+    ws2_32 userenv ntdll bcrypt advapi32 ole32 oleaut32 runtimeobject synchronization
   )
 else()
   target_compile_options(nve_widgets_demo_windows PRIVATE -Wall -Wextra -Werror -pedantic)

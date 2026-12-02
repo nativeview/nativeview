@@ -1,6 +1,16 @@
+import AppIntents
 import NveWidgetsProviderApple
 import SwiftUI
 import WidgetKit
+
+/// Declares `NveWidgetsAppIntentsPackage` so `appintentsmetadataprocessor` includes
+/// `NveWidgetActionIntent`, `NveWidgetOpenAppActionIntent`, and `NveWidgetEntityConfigIntent`
+/// in this `.appex` bundle's `Metadata.appintents`.
+struct NveWidgetsDemoExtensionAppIntentsPackage: AppIntentsPackage {
+    static var includedPackages: [any AppIntentsPackage.Type] {
+        [NveWidgetsAppIntentsPackage.self]
+    }
+}
 
 @main
 struct NveWidgetsDemoBundle: WidgetBundle {

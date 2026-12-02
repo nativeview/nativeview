@@ -54,3 +54,10 @@ public enum DemoWidgetBootstrap {
         return base.appendingPathComponent("nve-widgets-demo", isDirectory: true)
     }
 }
+
+/// Optional process bootstrap hook invoked lazily by `NveWidgetProviderRuntime.currentBridge()`
+/// when iOS cold-launches the extension for an `AppIntent` before `WidgetBundle.init()` runs.
+@_cdecl("nve_widget_provider_bootstrap")
+public func nveWidgetProviderBootstrap() {
+    _ = DemoWidgetBootstrap.ensureInitialized()
+}

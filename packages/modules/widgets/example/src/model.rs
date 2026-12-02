@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use nve_codec::NveCodec;
 use nve_widgets::{
     current_wall_ns, widget_action, WidgetDomain, WidgetOutboxStore, WidgetRuntime,
+    WidgetStateSnapshot,
 };
 
 pub const KIND_TODOS: &str = "todos";
@@ -37,17 +38,17 @@ impl Default for DemoDomain {
             todos: vec![
                 DemoTodo {
                     id: 1,
-                    title: "Ship iOS WidgetKit".to_owned(),
+                    title: "iOS WidgetKit".to_owned(),
                     done: true,
                 },
                 DemoTodo {
                     id: 2,
-                    title: "Pin Android widget".to_owned(),
+                    title: "Android APK".to_owned(),
                     done: false,
                 },
                 DemoTodo {
                     id: 3,
-                    title: "Verify dark theme".to_owned(),
+                    title: "Dark theme".to_owned(),
                     done: false,
                 },
             ],
@@ -130,11 +131,22 @@ pub fn current_epoch_s() -> i64 {
 }
 
 /// Folds the current domain state from the configured shared container (or defaults when unset).
+///
+/// Seeds `widget-state.nve` once on first access so the initial focus countdown window stays
+/// pinned across subsequent outbox folds and timeline reloads instead of resetting to `now`.
 pub fn load_current_domain() -> DemoDomain {
     let Some(dir) = WidgetRuntime::container_dir() else {
         return DemoDomain::default();
     };
     let store = WidgetOutboxStore::new(dir);
+    if matches!(store.read_snapshot::<DemoDomain>(), Ok(None)) {
+        let seed = WidgetStateSnapshot {
+            snapshot_version: 1,
+            domain: DemoDomain::default(),
+            ..Default::default()
+        };
+        let _ = store.publish_snapshot(&seed);
+    }
     store
         .fold_state::<DemoDomain>(current_wall_ns())
         .map(|folded| folded.domain)

@@ -143,9 +143,12 @@ inline void write_adaptive_card_toggle(Sink& sink, const ToggleData& data, const
   sink.boolean(true);
 
   if (!data.disabled) {
-    if constexpr (!std::is_same_v<std::remove_cvref_t<SelectActionFn>, std::nullptr_t>) {
+    using Fn = std::remove_cvref_t<SelectActionFn>;
+    if constexpr (!std::is_same_v<Fn, std::nullptr_t>) {
       bool has_action = true;
-      if constexpr (requires(const SelectActionFn& fn) { static_cast<bool>(fn); }) {
+      if constexpr (std::is_pointer_v<Fn>) {
+        has_action = (write_select_action != nullptr);
+      } else if constexpr (requires(const Fn& fn) { fn.operator bool(); }) {
         has_action = static_cast<bool>(write_select_action);
       }
       if (has_action) {

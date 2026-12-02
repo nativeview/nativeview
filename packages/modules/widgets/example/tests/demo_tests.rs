@@ -11,7 +11,7 @@ use nve_widgets::{
     WidgetActionResult, WidgetFamily, WidgetTimelineMeta,
 };
 use nve_widgets_demo::model::{
-    load_current_domain, toggle_todo, KIND_FOCUS, KIND_STATUS, KIND_TODOS,
+    extend_focus, load_current_domain, toggle_todo, KIND_FOCUS, KIND_STATUS, KIND_TODOS,
 };
 use nve_widgets_demo::nve_widgets_demo_init;
 
@@ -122,6 +122,45 @@ fn demo_runtime_renders_all_three_widgets_and_persists_actions() {
         folded.todos.iter().find(|t| t.id == 2).expect("todo 2").done,
         "todo 2 must be persisted done=true in outbox"
     );
+    let initial_focus_start = folded.focus_start_s;
+    let initial_focus_end = folded.focus_end_s;
+    assert!(
+        dir.join("widget-state.nve").is_file(),
+        "initial widget-state.nve snapshot must be seeded to pin focus window"
+    );
+
+    // 2b. Dispatch extend_focus(+5 min) and verify focus_end_s advances by exactly 300s.
+    let ext_call = extend_focus(5 * 60);
+    let (ext_spec, ext_payload, _ext_dispatch) = ext_call.into_parts();
+    let ext_req = WidgetActionRequest {
+        action_id: ext_spec.action_id,
+        schema_hash: ext_spec.schema_hash,
+        payload: ext_payload,
+        toggle_value: None,
+        now_ns: 0,
+    };
+    let ext_req_bytes = ext_req.encode_to_vec().expect("encode extend req");
+    let mut ext_res_slice = NveBufferSlice::EMPTY;
+    let ext_status = unsafe {
+        nve_widget_dispatch_action(
+            ext_req_bytes.as_ptr(),
+            ext_req_bytes.len() as u32,
+            &mut ext_res_slice,
+        )
+    };
+    assert_eq!(ext_status, NveRuntimeStatus::Ok as i32);
+    let ext_res_bytes = unsafe { take_slice(ext_res_slice) };
+    let mut ext_res_reader = ByteReader::new(&ext_res_bytes);
+    let ext_res = WidgetActionResult::decode(&mut ext_res_reader).expect("decode extend res");
+    assert_eq!(
+        ext_res,
+        WidgetActionResult::Completed {
+            reload_kind: Some(KIND_FOCUS.to_owned())
+        }
+    );
+    let after_extend = load_current_domain();
+    assert_eq!(after_extend.focus_start_s, initial_focus_start);
+    assert_eq!(after_extend.focus_end_s, initial_focus_end + 5 * 60);
 
     // 3. Config options lookup.
     let c_todos = CString::new(KIND_TODOS).expect("cstr");

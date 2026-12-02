@@ -8,6 +8,16 @@ Pure-spec, Dioxus-free core crate for NVE cross-platform widgets (`packages/modu
 - **Zero-Taffy `WidgetScenePublisher` (`src/publisher.rs`)**: exhaustive `SceneFact::ALL` publication, non-destructive `nve.toggle` pruning before `MAX_DEPTH = 8` / `MAX_NODES = 64` caps, `MAX_SVG_OP_BYTES = 2048`, and inline raster rejection.
 - **Explicit `WidgetActionRouter` & Crash-Safe HLC Outbox (`src/router.rs`, `src/store.rs`)**: sorted-slice `u64` dispatch (zero static-init registration), monotonic HLC `OpId`, `NVEOP001` checksummed outbox envelopes, pending-op TTL + `RollbackOp`, and iOS `CLASS_C` pre-write file protection.
 
+## Runnable Cross-Platform Example App (`example/`)
+
+Anyone testing `packages/modules/widgets` can build and run the colocated example app in [`example/`](example/README.md) across iOS Simulator (`.app` + WidgetKit `.appex`), Android Emulator (zero-AndroidX APK), and Windows 11 (Adaptive Cards 1.5 + MSIX `IWidgetProvider`):
+
+```bash
+./packages/modules/widgets/example/ios/build-simulator.sh
+./packages/modules/widgets/example/android/build-apk.sh
+pwsh -File packages/modules/widgets/example/windows/build-windows.ps1
+```
+
 ## Verification
 
 ```bash

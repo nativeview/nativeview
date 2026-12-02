@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEMO_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
-REPO_ROOT="$(cd "$DEMO_DIR/../.." && pwd)"
+REPO_ROOT="$(cd "$DEMO_DIR/../../../.." && pwd)"
 
 BUILD_DIR="${NVE_WIDGETS_ANDROID_BUILD_DIR:-$SCRIPT_DIR/build-native}"
 JNI_LIBS_DIR="$BUILD_DIR/jniLibs"

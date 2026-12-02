@@ -1,7 +1,7 @@
 # Enforce LF line endings across generated ABI artifacts and source files so
 # Windows checkouts never introduce CRLF drift on `codegen abi --check`.
 *.generated.* text eol=lf
-**/generated/*.java text eol=lf
+*.java text eol=lf
 *.rs text eol=lf
 *.h text eol=lf
 *.hpp text eol=lf

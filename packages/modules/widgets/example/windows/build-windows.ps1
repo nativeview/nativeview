@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DemoDir = Split-Path -Parent $ScriptDir
-$RepoRoot = Resolve-Path (Join-Path $DemoDir "..\..")
+$RepoRoot = Resolve-Path (Join-Path $DemoDir "..\..\..\..")
 $Profile = if ($DebugBuild) { "debug" } else { "release" }
 $CmakeCfg = if ($DebugBuild) { "Debug" } else { "Release" }
 $BuildDir = Join-Path $ScriptDir "build"

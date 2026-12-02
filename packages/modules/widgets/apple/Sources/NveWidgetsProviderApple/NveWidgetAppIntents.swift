@@ -1,5 +1,11 @@
 import Foundation
 import NveHost
+#if canImport(Darwin)
+import Darwin
+#endif
+#if canImport(os)
+import os
+#endif
 #if canImport(WidgetKit)
 import WidgetKit
 #endif
@@ -131,6 +137,7 @@ public final class NveWidgetProviderRuntime: @unchecked Sendable {
 
     private let lock = NSLock()
     private var bridgeOverride: NveWidgetCBridge?
+    private var didInvokeProcessBootstrap = false
     private var httpExecutorStorage: any NveWidgetHttpExecutor
     private var reloadTimelineStorage: @Sendable (String?) -> Void
     private var openAppStorage: (@Sendable (String) -> Void)?
@@ -186,9 +193,36 @@ public final class NveWidgetProviderRuntime: @unchecked Sendable {
 
     public func currentBridge() -> NveWidgetCBridge? {
         lock.lock()
-        let explicit = bridgeOverride
+        if let explicit = bridgeOverride {
+            lock.unlock()
+            return explicit
+        }
+        let shouldBootstrap = !didInvokeProcessBootstrap
+        if shouldBootstrap {
+            didInvokeProcessBootstrap = true
+        }
         lock.unlock()
-        return explicit ?? NveWidgetCBridge.liveFromProcess()
+
+        if shouldBootstrap {
+            Self.invokeOptionalProcessBootstrap()
+            lock.lock()
+            let bootstrapped = bridgeOverride
+            lock.unlock()
+            if let bootstrapped {
+                return bootstrapped
+            }
+        }
+        return NveWidgetCBridge.liveFromProcess()
+    }
+
+    private static func invokeOptionalProcessBootstrap() {
+        #if canImport(Darwin)
+        let rtldDefault = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let sym = dlsym(rtldDefault, "nve_widget_provider_bootstrap") else { return }
+        typealias BootstrapFn = @convention(c) () -> Void
+        let fn = unsafeBitCast(sym, to: BootstrapFn.self)
+        fn()
+        #endif
     }
 
     public func currentHttpExecutor() -> any NveWidgetHttpExecutor {
@@ -377,12 +411,20 @@ public extension NveWidgetActionIntentProtocol {
 
     func perform() async throws -> some IntentResult {
         let runner = NveWidgetActionRunner(runtime: .shared)
-        _ = try await runner.execute(
-            actionIdString: actionId,
-            schemaHashString: schemaHash,
-            payloadB64: payloadB64,
-            toggleValue: hasToggleValue ? toggleValue : nil
-        )
+        do {
+            _ = try await runner.execute(
+                actionIdString: actionId,
+                schemaHashString: schemaHash,
+                payloadB64: payloadB64,
+                toggleValue: hasToggleValue ? toggleValue : nil
+            )
+        } catch {
+            #if canImport(os)
+            let logger = Logger(subsystem: "dev.nve.widgets", category: "AppIntent")
+            logger.error("NveWidgetActionIntent failed (actionId=\(actionId, privacy: .public)): \(String(describing: error), privacy: .public)")
+            #endif
+            throw error
+        }
         return .result()
     }
 }

@@ -14,20 +14,20 @@ crate-type = ["rlib", "staticlib", "cdylib"]
 dioxus-core = { version = "0.7.10", default-features = false }
 dioxus-core-macro = "0.7.10"
 dioxus-signals = "0.7.10"
-nve-abi = { path = "../../packages/core/abi", default-features = false }
-nve-codec = { path = "../../packages/core/codec" }
-nve-date-text = { path = "../../packages/modules/date-text" }
-nve-dioxus = { path = "../../packages/core/dioxus", default-features = false }
-nve-gauge = { path = "../../packages/modules/gauge" }
-nve-progress = { path = "../../packages/modules/progress" }
-nve-store = { path = "../../packages/core/store" }
-nve-svg = { path = "../../packages/modules/svg" }
-nve-svg-macros = { path = "../../packages/modules/svg/macros" }
-nve-tables = { path = "../../packages/core/tables" }
-nve-toggle = { path = "../../packages/modules/toggle" }
-nve-ui = { path = "../../packages/framework/ui", default-features = false }
-nve-widgets = { path = "../../packages/modules/widgets" }
-nve-widgets-dioxus = { path = "../../packages/modules/widgets/dioxus" }
+nve-abi = { path = "../../../core/abi", default-features = false }
+nve-codec = { path = "../../../core/codec" }
+nve-date-text = { path = "../../date-text" }
+nve-dioxus = { path = "../../../core/dioxus", default-features = false }
+nve-gauge = { path = "../../gauge" }
+nve-progress = { path = "../../progress" }
+nve-store = { path = "../../../core/store" }
+nve-svg = { path = "../../svg" }
+nve-svg-macros = { path = "../../svg/macros" }
+nve-tables = { path = "../../../core/tables" }
+nve-toggle = { path = "../../toggle" }
+nve-ui = { path = "../../../framework/ui", default-features = false }
+nve-widgets = { path = ".." }
+nve-widgets-dioxus = { path = "../dioxus" }
 
 [patch.crates-io]
 dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }

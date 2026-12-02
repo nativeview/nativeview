@@ -16,22 +16,22 @@ dependencyResolutionManagement {
 
 rootProject.name = "nve-widgets-demo-android"
 
-includeBuild("../../../packages/core/host-java")
-includeBuild("../../../packages/modules/svg/android") {
+includeBuild("../../../../core/host-java")
+includeBuild("../../../svg/android") {
     name = "nve-svg-android"
 }
-includeBuild("../../../packages/modules/gauge/android") {
+includeBuild("../../../gauge/android") {
     name = "nve-gauge-android"
 }
-includeBuild("../../../packages/modules/progress/android") {
+includeBuild("../../../progress/android") {
     name = "nve-progress-android"
 }
-includeBuild("../../../packages/modules/date-text/android") {
+includeBuild("../../../date-text/android") {
     name = "nve-date-text-android"
 }
-includeBuild("../../../packages/modules/toggle/android") {
+includeBuild("../../../toggle/android") {
     name = "nve-toggle-android"
 }
-includeBuild("../../../packages/modules/widgets/android") {
+includeBuild("../../android") {
     name = "nve-widgets-android"
 }
