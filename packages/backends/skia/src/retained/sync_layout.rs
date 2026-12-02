@@ -98,7 +98,6 @@ impl CompositorScene {
             .touched
             .iter()
             .copied()
-            .chain(changes.commands.iter().map(|c| c.node))
             .chain(plugin_dirty_nodes.iter().copied());
         let cur_touched = self.queue_touched_and_paragraphs(env, touched);
         let style_dirty_len = self.dirty_nodes_scratch.len();

@@ -80,8 +80,7 @@ struct AppleView {
 /// children, and images are re-decoded only when their resource id or bytes changed
 /// (`resource_unchanged`); inline images are decoded once per resource and shared by every node
 /// reading it. Re-sorts after a `z_index` change and scroll content sizing are deduplicated per
-/// container during a sync and run once in `finish_sync`, followed by exact-once dispatch of
-/// `scene.commands()` to registered `TablePlugin` views.
+/// container during a sync and run once in `finish_sync`.
 struct NveAppleAdapter {
   using Handle = AppleView;
 
@@ -97,10 +96,6 @@ struct NveAppleAdapter {
   /// `nve.svg` module table bound for the duration of the active sync.
   nve::svg::SvgTable svg;
   nve::apple::TablePluginRegistry plugins;
-  /// Last `(scene_epoch, frame_id)` whose `scene.commands()` were dispatched (exact-once guard).
-  bool commands_synced = false;
-  uint32_t last_command_epoch = 0u;
-  uint64_t last_command_frame = 0u;
   /// Node id of every realized view.
   std::unordered_map<const void *, uint32_t> ids;
   /// Decoded tiny inline image of every resource id read since the last eviction (`begin_sync`).
@@ -188,33 +183,6 @@ struct NveAppleAdapter {
       pending_scroll_seeks.clear();
     }
     scene = nullptr;
-    if (active_scene != nullptr && std::uncaught_exceptions() == 0 &&
-        (!commands_synced || last_command_epoch != active_scene->scene_epoch() ||
-         last_command_frame != active_scene->frame_id())) {
-      commands_synced = true;
-      last_command_epoch = active_scene->scene_epoch();
-      last_command_frame = active_scene->frame_id();
-      if (!plugins.empty()) {
-        NveAppleComponentHost *strongHost = host;
-        for (const NveTableCommand &cmd : active_scene->commands()) {
-          AppleView *h = tree->find(cmd.node);
-          if (h == nullptr || h->plugin == nullptr) continue;
-          const uint64_t cmd_table =
-              nve::host::Key64::from_halves(cmd.table_key_lo, cmd.table_key_hi).value;
-          if (h->plugin->table_key() != cmd_table) continue;
-          const TablePluginContext ctx{
-              active_scene,
-              nullptr,
-              nullptr,
-              strongHost,
-              resources,
-              cmd.node,
-              nve::host::node_index(cmd.node),
-          };
-          (void)h->plugin->handle_command(h->view, cmd.op, active_scene->command_payload(cmd), ctx);
-        }
-      }
-    }
   }
 
   uint32_t module_resource(const NodeData &n) const noexcept {
@@ -601,9 +569,6 @@ struct NveAppleAdapter {
   _adapter.top_layer.clear();
   _adapter.inline_images.clear();
   _adapter.encoded_images->clear();
-  _adapter.commands_synced = false;
-  _adapter.last_command_epoch = 0u;
-  _adapter.last_command_frame = 0u;
 }
 
 - (void)clearInlineImages {

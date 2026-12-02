@@ -1,6 +1,6 @@
 //! Zero-copy `#[repr(C)]` raw-memory ABI (`nve_get_interface`, `nve_runtime_get_interface`,
 //! `NveSceneView`, `NveTableView`,
-//! `NveValue`, `NvePropSlice`, `NveCommandSlice`, `NveEventBatch`), plus optional binary wire
+//! `NveValue`, `NveEventBatch`), plus optional binary wire
 //! codecs (`EventRing`, `NveBinValue`) gated behind `feature = "wire"`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -89,7 +89,7 @@ pub use runtime::{
     NveRuntimeStatus, NveRuntimeWakeFn, NveSceneFact, NveSceneView, NveScrollOffset, NveSurfaceMeasure,
     SceneFact, SceneFactElem, SceneFactShape, SceneFactSpec, NVE_SCENE_FACT_MAX,
     is_close_request_key, CLOSE_KEY_ESCAPE, CLOSE_KEY_GO_BACK, CLOSE_REQUEST_KEYS,
-    NveTableCommand, NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex,
+    NveTextParagraphView, NveTextRun, ParagraphRunCount, ParagraphRunIndex,
     TextRunFlags, NVE_BASE_DIR_AUTO, NVE_BASE_DIR_LTR, NVE_BASE_DIR_RTL, NVE_LAYOUT_RECT_SIZE,
     NVE_LINE_HEIGHT_AUTO, NVE_LINE_HEIGHT_PERCENT, NVE_LINE_HEIGHT_POINTS,
     NVE_MEASURE_FLAG_DRY_RUN, NVE_MEASURE_FLAG_IDEAL, NVE_NODE_ROW_FLAG_INLINE,
@@ -101,7 +101,6 @@ pub use runtime::{
     NVE_PARAGRAPH_FLAG_HAS_INTERACTIVE_RUNS, NVE_PARAGRAPH_FLAG_MULTI_STYLE,
     NVE_PARAGRAPH_FLAG_STORE_TEXT_SLAB, NVE_PARAGRAPH_NONE, NVE_PARAGRAPH_SPAN_SIZE,
     NVE_RUNTIME_ABI_VERSION, NVE_RUNTIME_FLAG_HEADLESS, NVE_RUNTIME_SCHEMA_HASH,
-    NVE_TABLE_COMMAND_SIZE,
     NVE_TEXT_RUN_FLAG_HIDDEN, NVE_TEXT_RUN_FLAG_INTERACTIVE, NVE_TEXT_RUN_FLAG_LINK,
     NVE_TEXT_RUN_FLAG_NOWRAP, NVE_TEXT_RUN_SIZE, NVE_TOP_LAYER_STATE_HIDDEN,
     NVE_TOP_LAYER_STATE_HOISTED, NVE_TOP_LAYER_STATE_NONE, NVE_BOX_KIND_BOX, NVE_BOX_KIND_CONTENTS,
@@ -155,13 +154,12 @@ pub use value::{
     BinMapWriter, BinValueView, BinWriter, NveValueTree,
 };
 pub use value::{
-    NveArrayRef, NveCommandSlice, NveCommandSliceRef, NveMapEntry, NveMapRef, NvePropEntry,
-    NvePropSlice, NvePropSliceRef, NvePropsRef, NveStrSlice, NveValue, NveValueArray, NveValueData,
-    NveValueMap, NveValueRef, NveValueTag, NVE_BIN_VALUE_MAX_DEPTH,
+    NveArrayRef, NveMapEntry, NveMapRef, NvePropsRef, NveStrSlice, NveValue, NveValueArray,
+    NveValueData, NveValueMap, NveValueRef, NveValueTag, NVE_BIN_VALUE_MAX_DEPTH,
 };
 
 pub use id::{
     ArenaOffset, ByteLen, DurationMs, DurationUs, EventFlags, EventId, FrameId, InterfaceId,
-    NodeId, NodeIndex, PrimarySlot, PropFieldId, ShortLen, SurfaceId, TimestampMs, TimestampUs,
+    NodeId, NodeIndex, PrimarySlot, ShortLen, SurfaceId, TimestampMs, TimestampUs,
     ZIndex, ROOT_NODE_ID,
 };

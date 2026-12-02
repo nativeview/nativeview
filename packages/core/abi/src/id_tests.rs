@@ -136,7 +136,6 @@ fn display_formats_cleanly_for_live_and_null_handles() {
     assert_eq!(SurfaceId::new(7, 3).to_string(), "surface(7,3)");
 
     assert_eq!(InterfaceId(5).to_string(), "5");
-    assert_eq!(PropFieldId(12).to_string(), "12");
 }
 
 #[test]

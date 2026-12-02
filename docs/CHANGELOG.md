@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Direct-FFI `webview` & `video` Migration (Option 2B) & Runtime ABI v14 Removal of `NveTableCommand` / `CommandSlab`
+
+- **Slice 0 — Surface-Scoped Direct-FFI Teardown & Zero-Alloc Event Filtering (`40328cbe3`, `5fe80ae74`)**:
+  - Added `surface_scoped = true` Direct-FFI codegen (`NveDirectOpsHeader` flags + `on_surface_teardown` hook), `DirectHostRegistry::notify_surface_teardown` (running teardown outside locks), real per-surface Web `SurfaceToken`s (`hosts/web-shell`), and zero-alloc `session_filter` in `DirectEventBus`.
+- **Slice 1 — Delete Legacy `native-views` & Dead SwiftUI Codecs (`ddd8252ad`)**:
+  - Deleted `packages/modules/native-views/` and dead SwiftUI native-view command codecs.
+- **Slice 2 — `webview` Option 2B Direct-FFI (`0x001B`, `SLOT_WEBVIEW = 10`) (`3a10ea25b`, review fixes `d3d467bfb`)**:
+  - Migrated `packages/modules/webview` (`nve-webview`, `nve-webview-web`, `NveWebViewAppleCore`, `AppleWebViewHost`) onto Direct-FFI `0x001B` with SSR-bootstrap `WebView` table (`session_id`, `initial_url`), zero-reload iframe hydration, single-source generated `nve_webview_policy.generated.h` URL/sandbox/size policy, per-session Apple `WKWebView` ownership + thread-safe teardown, and Web `postMessage` / `load` / `error` event bridging.
+- **Slice 3 — `video` Option 2B Direct-FFI (`0x001C`, `SLOT_VIDEO = 11`) & Lock-Free Skia (`0e54b9abb`, review fixes `9dee1bfc6`)**:
+  - Migrated `packages/modules/video` (`nve-video`, `nve-video-web`, `nve-video-skia`, `NveVideoAppleCore`, `AppleVideoHost`) onto Direct-FFI `0x001C` with SSR-bootstrap `VideoPlayer` table (`session_id`, `poster_url`, `fit`, `mirror`), lock-free `AtomicU64` + `ExternalFrameHub` Skia external-texture rendering, single-source generated `nve_video_policy.generated.h`, Apple `AVPlayer` KVO/time-observer teardown hardening, and Web `<video>` adoption + `blob:` cleanup.
+- **Slice 4 — Atomic Removal of `NveTableCommand`, `tx.command`, `Op::Commands`, `CommandSlab` & Legacy Prop Slices (Runtime ABI `v13 → v14`)**:
+  - Removed `NveTableCommand`, `NVE_TABLE_COMMAND_SIZE`, `PropFieldId`, `NvePropEntry`, `NvePropSlice`, `NvePropSliceRef`, `NveCommandSlice`, and `NveCommandSliceRef` from `nve-abi`; shrank `NveSceneView` from `232 B` to `208 B` (64-bit) / `160 B` to `144 B` (32-bit / wasm32) and updated `scene_facts_guard.rs` (`17` scalars, `16` pointers).
+  - Removed `Command`, `ChangeSet::{commands,command_bytes,command_payload}`, `TxCore::{command,command_slot}`, `NodeMut::command`, and `NVE2` `Op::Commands = 10` (retired opcode 10 now returns `WireError::UnknownOp(10)`) from `nve-store`; removed `published_commands` / `published_command_bytes` from `nve-runtime`; fixed incremental `SceneDelta` rect propagation through nested `display: contents` wrappers (`packages/core/runtime/src/delta.rs`); removed `handle_command` / `dispatch_command` from `nve-backend-skia`, `nve-backend-web`, and `hosts/apple-common`.
+  - Deleted `CommandSlab` across Java, Dart, and TypeScript, removed command slabs from C++, Swift, Java, Dart, TypeScript, Android JNI (`NveAndroidSceneJni.cpp`), and SwiftUI-Kit, lowered `packages/core/host-cxx` `HOST_PROD_LOC` (`8_200 → 8_128`, **−72 LOC**), and collapsed ADR-010 from 4 command containers to 3.
+
 ## Cross-Platform Camera Slices 0–2, Single-Source `NveVideoFrame` ABI (`[INV:single-source-generated-abi]`) & Pure-C11 Hybrid Wire Codegen
 
 - **Slice 0 — Foundation, Direct-FFI Spec & `ExternalFrameLease` (`bf6e96239`, `f89f369ef`)**:

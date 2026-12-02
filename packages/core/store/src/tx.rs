@@ -7,7 +7,6 @@ mod children;
 
 use nve_abi::table::effect;
 
-use crate::changes::Command;
 use crate::id::{NodeId, NodeIndex, ResourceId};
 use crate::node_mut::{NodeMut, TempResources};
 use crate::resource::FlatResource;
@@ -587,25 +586,6 @@ impl TxCore<'_> {
         if !created && let Some(col) = s.columns[slot.0 as usize].as_mut() {
             col.record_detached(id);
         }
-    }
-
-    /// Enqueues an imperative command targeting `T` on `id`.
-    #[inline]
-    pub fn command<T: NveTable>(&mut self, id: NodeId, op: u32, payload: &[u8]) {
-        self.command_slot(id, T::slot(), op, payload);
-    }
-
-    pub fn command_slot(&mut self, id: NodeId, table: TableSlot, op: u32, payload: &[u8]) {
-        let s = &mut *self.store;
-        let off = s.command_bytes.len() as u32;
-        s.command_bytes.extend_from_slice(payload);
-        s.commands.push(Command {
-            node: id,
-            table,
-            op,
-            off,
-            len: payload.len() as u32,
-        });
     }
 
     pub(crate) fn store_mut(&mut self) -> &mut NodeStore {

@@ -165,14 +165,6 @@ SceneReader readScene(NveSceneView v, {TopLayerTreeScratch? treeScratch}) {
     paragraphText: v.paragraphTextLen == 0
         ? null
         : require(v.paragraphText, v.paragraphTextLen, 1, 'paragraphText', align: 1).asTypedList(v.paragraphTextLen),
-    commands: v.commandCount == 0
-        ? null
-        : require(v.commands, v.commandCount, tableCommandWords * 4, 'commands')
-            .cast<ffi.Uint32>()
-            .asTypedList(v.commandCount * tableCommandWords),
-    commandBytes: v.commandBytesLen == 0
-        ? null
-        : require(v.commandBytes, v.commandBytesLen, 1, 'commandBytes', align: 1).asTypedList(v.commandBytesLen),
     treeScratch: treeScratch,
     overlays: v.overlayCount == 0
         ? null

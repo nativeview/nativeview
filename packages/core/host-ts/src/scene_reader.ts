@@ -23,7 +23,6 @@ import {
   NVE_TEXT_RUN_SIZE,
   NVE_TOP_LAYER_STATE_HOISTED,
 } from './generated/nve_abi.generated.ts';
-import { CommandSlab } from './command_slab.ts';
 import { SceneFactError, resolveSceneFacts } from './generated/scene_facts.generated.ts';
 import type { SceneFacts } from './generated/scene_facts.generated.ts';
 import { Key64 } from './key64.ts';
@@ -76,8 +75,6 @@ export class SceneReader {
   readonly tables: readonly TableReader[];
   readonly textSlab: Uint8Array;
   readonly paragraphTextSlab: Uint8Array;
-  /** Imperative per-node table commands. */
-  readonly commands: CommandSlab;
   /** Open top-layer overlays, `top_layer_states`, and the shared host overlay policy. */
   readonly overlays: OverlaySlab;
   private readonly rows: DataView;
@@ -203,7 +200,6 @@ export class SceneReader {
     }
     ascending(this.scroll, this.scrollCount, SCROLL.size, 'scroll offset node ids');
     ascending(this.resources, this.dirtyResourceCount, 4, 'dirty resource ids');
-    this.commands = new CommandSlab(s.commands ?? EMPTY, s.commandBytes ?? EMPTY_BYTES);
     this.overlays = new OverlaySlab(this, s.overlays ?? EMPTY, this.facts.topLayerStates, this.facts.topmostModal, treeScratch);
     // The close target and the topmost modal are open overlays (liveness checked by resolve).
     this.requireHoisted(this.facts.closeTarget, 'close target');

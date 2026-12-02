@@ -509,18 +509,6 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                 }
             }
         }
-        for cmd in &changes.commands {
-            self.bump_plugin_epoch(cmd.node);
-            plugin_dirty.push(cmd.node);
-            let _ = self.table_registry.dispatch_command(
-                store,
-                cmd.node,
-                cmd.table,
-                cmd.op,
-                changes.command_payload(cmd),
-                &mut self.table_events,
-            );
-        }
         let base_dirty = std::mem::replace(&mut self.plugin_base_epoch_dirty, false);
         let chunks_before = self.scene.stats().chunks_emitted;
         let dirty_kind = self.sync_scene_for_commit(

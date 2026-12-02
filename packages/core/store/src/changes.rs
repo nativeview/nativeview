@@ -7,16 +7,6 @@ use nve_abi::table::effect;
 use crate::id::{NodeId, ResourceId};
 use crate::table::TableSlot;
 
-/// An imperative command addressed to a node's table (e.g. `webview.reload`, `video.play`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Command {
-    pub node: NodeId,
-    pub table: TableSlot,
-    pub op: u32,
-    pub(crate) off: u32,
-    pub(crate) len: u32,
-}
-
 /// Row changes of one table in one frame.
 #[derive(Debug, Clone, Default)]
 pub struct TableChanges {
@@ -78,8 +68,6 @@ pub struct ChangeSet {
     pub(crate) relocated_rows: Vec<(TableSlot, u32)>,
     pub resources_defined: Vec<ResourceId>,
     pub resources_released: Vec<ResourceId>,
-    pub commands: Vec<Command>,
-    pub command_bytes: Vec<u8>,
 }
 
 impl ChangeSet {
@@ -108,17 +96,12 @@ impl ChangeSet {
             || self.effects_union() & (effect::LAYOUT | effect::MEASURE) != 0
     }
 
-    pub fn command_payload(&self, c: &Command) -> &[u8] {
-        &self.command_bytes[c.off as usize..(c.off + c.len) as usize]
-    }
-
     pub fn is_empty(&self) -> bool {
         self.created.is_empty()
             && self.removed.is_empty()
             && self.children.is_empty()
             && self.touched.is_empty()
             && self.table_len.0 == 0
-            && self.commands.is_empty()
             && self.resources_defined.is_empty()
             && self.resources_released.is_empty()
     }
@@ -203,10 +186,6 @@ impl ChangeSet {
                 tbl.masks.truncate(tw);
                 tbl.detached.retain(|id| !other.removed.contains(id));
             }
-            self.commands.retain(|c| !other.removed.contains(&c.node));
-            if self.commands.is_empty() {
-                self.command_bytes.clear();
-            }
         }
         self.created.extend_from_slice(&other.created);
         self.children.extend_from_slice(&other.children);
@@ -238,19 +217,6 @@ impl ChangeSet {
             .extend_from_slice(&other.resources_defined);
         self.resources_released
             .extend_from_slice(&other.resources_released);
-        if !other.commands.is_empty() {
-            let base = self.command_bytes.len() as u32;
-            self.command_bytes.extend_from_slice(&other.command_bytes);
-            for cmd in &other.commands {
-                self.commands.push(Command {
-                    node: cmd.node,
-                    table: cmd.table,
-                    op: cmd.op,
-                    off: base.saturating_add(cmd.off),
-                    len: cmd.len,
-                });
-            }
-        }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -263,8 +229,6 @@ impl ChangeSet {
         self.relocated_rows.clear();
         self.resources_defined.clear();
         self.resources_released.clear();
-        self.commands.clear();
-        self.command_bytes.clear();
     }
 
     pub(crate) fn next_table(&mut self, slot: TableSlot) -> &mut TableChanges {
@@ -289,51 +253,3 @@ impl ChangeSet {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn merge_from_filters_commands_targeting_removed_nodes() {
-        let n1 = NodeId::new(2, 1);
-        let n2 = NodeId::new(3, 1);
-        let slot = TableSlot(5);
-
-        let mut pump1 = ChangeSet {
-            frame: 1,
-            created: vec![n1, n2],
-            command_bytes: b"deadlive".to_vec(),
-            commands: vec![
-                Command { node: n1, table: slot, op: 1, off: 0, len: 4 },
-                Command { node: n2, table: slot, op: 2, off: 4, len: 4 },
-            ],
-            ..ChangeSet::default()
-        };
-        let pump2 = ChangeSet {
-            frame: 2,
-            removed: vec![n1],
-            command_bytes: b"next".to_vec(),
-            commands: vec![Command { node: n2, table: slot, op: 3, off: 0, len: 4 }],
-            ..ChangeSet::default()
-        };
-
-        pump1.merge_from(&pump2);
-        assert_eq!(pump1.commands.len(), 2);
-        assert_eq!(pump1.commands[0].node, n2);
-        assert_eq!(pump1.commands[0].op, 2);
-        assert_eq!(pump1.command_payload(&pump1.commands[0]), b"live");
-        assert_eq!(pump1.commands[1].node, n2);
-        assert_eq!(pump1.commands[1].op, 3);
-        assert_eq!(pump1.command_payload(&pump1.commands[1]), b"next");
-
-        // Removing the only remaining commanded node clears command_bytes as well.
-        let pump3 = ChangeSet {
-            frame: 3,
-            removed: vec![n2],
-            ..ChangeSet::default()
-        };
-        pump1.merge_from(&pump3);
-        assert!(pump1.commands.is_empty());
-        assert!(pump1.command_bytes.is_empty());
-    }
-}

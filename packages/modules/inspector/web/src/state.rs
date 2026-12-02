@@ -131,7 +131,7 @@ impl DomOverlayLayer for WebInspectorState {
             || (fx_union & (effect::LAYOUT | effect::MEASURE | effect::REALIZE)) != 0
         {
             SceneDirtyKind::LayoutOrTree
-        } else if (fx_union & effect::PAINT) != 0 || !changes.commands.is_empty() {
+        } else if (fx_union & effect::PAINT) != 0 {
             SceneDirtyKind::PaintOnly
         } else if (fx_union & effect::COMPOSITE) != 0 {
             SceneDirtyKind::CompositeOnly

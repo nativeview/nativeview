@@ -36,8 +36,8 @@ use crate::sink::{
 };
 use crate::table::{NveTableView, TABLE_ABI_ALIASES, TABLE_ABI_CONSTS};
 use crate::value::{
-    NveCommandSlice, NveMapEntry, NvePropEntry, NvePropSlice, NveStrSlice, NveValue,
-    NveValueArray, NveValueData, NveValueMap, NveValueTag, VALUE_ABI_CONSTS,
+    NveMapEntry, NveStrSlice, NveValue, NveValueArray, NveValueData, NveValueMap, NveValueTag,
+    VALUE_ABI_CONSTS,
 };
 
 pub use crate::runtime::runtime_abi_descriptor;
@@ -368,9 +368,6 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<RawEventBytes as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveEvent as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveEventBatch as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NvePropEntry as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NvePropSlice as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveCommandSlice as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveSizeConstraints as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveIntrinsicSize as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveHostCallbacks as NveStructSchema>::SCHEMA),

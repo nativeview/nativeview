@@ -9,8 +9,8 @@
 //! ```
 //! Ops are emitted (and must be applied) in this order: `DeclareTables`, `CreateNodes`,
 //! `DefineResources`, per table `Patch` / `SetStrings` / `Detach`, `SetChildren`, `RemoveNodes`,
-//! `ReleaseResources`, `Commands`. The receiving store is a replica: node and resource ids are
-//! mirrored exactly. Table slots are session-scoped: a sender declares each table key once per
+//! `ReleaseResources`. The receiving store is a replica: node and resource ids are mirrored
+//! exactly. Table slots are session-scoped: a sender declares each table key once per
 //! [`WireEncoder`] session and refers to it by its wire slot afterwards.
 
 pub(crate) mod budget;
@@ -39,7 +39,6 @@ pub enum Op {
     Detach = 7,
     SetStrings = 8,
     SetChildren = 9,
-    Commands = 10,
 }
 
 /// Decoding / apply failure. The replica must be discarded (or resynced) after an error.

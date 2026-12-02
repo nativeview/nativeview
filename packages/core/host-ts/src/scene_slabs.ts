@@ -12,7 +12,6 @@ import {
   NVE_ROW_INDEX_PAGE_LEN,
   NVE_SCENE_FACT_MAX,
   NVE_SCROLL_OFFSET_LAYOUT,
-  NVE_TABLE_COMMAND_SIZE,
   NVE_TEXT_RUN_SIZE,
 } from './generated/nve_abi.generated.ts';
 import type { SceneFactEntry } from './generated/scene_facts.generated.ts';
@@ -30,7 +29,6 @@ export type SceneErrorKind =
   | 'invalidUtf8'
   | 'invalidTable'
   | 'invalidParagraph'
-  | 'invalidCommand'
   | 'invalidOverlay'
   | 'invalidSceneFact'
   | 'invalidTopLayerState';
@@ -66,8 +64,6 @@ export interface SceneSlabs {
   readonly paragraphs?: DataView;
   readonly paragraphRuns?: DataView;
   readonly paragraphText?: Uint8Array;
-  readonly commands?: DataView;
-  readonly commandBytes?: Uint8Array;
   readonly overlays?: DataView;
   /** The `NveSceneView::facts` entries (resolved by the generated `resolveSceneFacts`). */
   readonly facts: readonly SceneFactEntry[];
@@ -138,7 +134,6 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
   const paraCount = field(layout.paragraphCount);
   const n2pPtr = field(layout.nodeToParagraph);
   const paraText = slab(field(layout.paragraphText), field(layout.paragraphTextLen), 1, 'paragraphText');
-  const cmdBytes = slab(field(layout.commandBytes), field(layout.commandBytesLen), 1, 'commandBytes');
   const fl = layout.sceneFact;
   const factCount = field(layout.factCount);
   if (factCount > NVE_SCENE_FACT_MAX) throw new SceneError('invalidSceneFact', `${factCount} facts > ${NVE_SCENE_FACT_MAX}`);
@@ -176,8 +171,6 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
     paragraphs: slab(field(layout.paragraphs), paraCount, NVE_PARAGRAPH_SPAN_SIZE, 'paragraphs'),
     paragraphRuns: slab(field(layout.paragraphRuns), field(layout.paragraphRunCount), NVE_TEXT_RUN_SIZE, 'paragraphRuns'),
     paragraphText: new Uint8Array(paraText.buffer, paraText.byteOffset, paraText.byteLength),
-    commands: slab(field(layout.commands), field(layout.commandCount), NVE_TABLE_COMMAND_SIZE, 'commands'),
-    commandBytes: new Uint8Array(cmdBytes.buffer, cmdBytes.byteOffset, cmdBytes.byteLength),
     overlays: slab(field(layout.overlays), field(layout.overlayCount), NVE_OVERLAY_ITEM_SIZE, 'overlays'),
     facts,
     tables,

@@ -4,7 +4,7 @@
 use nve_abi::table::{effect, NveTableView};
 use nve_abi::{
     EventBatchBuf, FrameId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow, NveOverlayItem,
-    NveRuntimeMetrics, NveSceneView, NveScrollOffset, NveTableCommand,
+    NveRuntimeMetrics, NveSceneView, NveScrollOffset,
 };
 use nve_engine::LayoutRect;
 use nve_layout::{DynLayoutEngine, LaidOutScene};
@@ -75,10 +75,6 @@ pub(crate) struct SurfaceState {
     pub(crate) published_scroll: Vec<NveScrollOffset>,
     /// Sorted, deduplicated live resource ids (re)defined on the published frame.
     pub(crate) dirty_resources: Vec<u32>,
-    /// Per-frame imperative table commands published through `NveSceneView::commands`.
-    pub(crate) published_commands: Vec<NveTableCommand>,
-    /// Contiguous payload bytes backing `published_commands`.
-    pub(crate) published_command_bytes: Vec<u8>,
     /// Open top-layer overlays in back-to-front paint order published through `NveSceneView::overlays`.
     pub(crate) published_overlays: Vec<NveOverlayItem>,
     /// `NveSceneView::facts` and the scalar facts it borrows.
@@ -87,9 +83,7 @@ pub(crate) struct SurfaceState {
     /// `ResourceStore` of the store `published_view` borrows; lets `resource_payload` serve any
     /// `scene_acquire` thread without touching `!Sync` apps.
     pub(crate) published_resources: PublishedResources,
-    /// [`NodeStore::instance_id`] the scene, delta and `scene_epoch` were last committed from
-    /// (`0` right after a reset): node and resource ids of another store are another namespace,
-    /// so committing a different store resets them into a new epoch first.
+    /// [`NodeStore::instance_id`] last committed (`0` after reset); a different store resets epoch.
     pub(crate) committed_store: u64,
     pub(crate) metrics: NveRuntimeMetrics,
     pub(crate) host_batch_builder: NveHostEventBatchBuilder,

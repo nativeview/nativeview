@@ -42,7 +42,7 @@ mod tx;
 mod value;
 pub mod wire;
 
-pub use changes::{ChangeSet, Command, TableChanges};
+pub use changes::{ChangeSet, TableChanges};
 pub use events::SurfaceEventTracker;
 pub use id::{Idx, IndexVec, NodeId, NodeIndex, ResourceId, TableSet, TableSetIter};
 pub use inherited::{InheritedTable, ResolvedRow};

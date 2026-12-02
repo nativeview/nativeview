@@ -173,15 +173,8 @@ impl SceneDelta {
             let origin_or_presence_changed = prev.x.to_bits() != next.x.to_bits()
                 || prev.y.to_bits() != next.y.to_bits()
                 || same_bits(&prev, &default_rect) != same_bits(&next, &default_rect);
-            if origin_or_presence_changed
-                && store.is_live(id)
-                && !store.is_inline_context_root(id)
-            {
-                for &child in store.children(id) {
-                    if !store.is_inline(child) {
-                        self.update_rect_slot(store, scene, child.index());
-                    }
-                }
+            if origin_or_presence_changed {
+                self.update_children_through_contents(store, scene, id);
             }
         }
         for &id in changes
@@ -196,13 +189,7 @@ impl SceneDelta {
         for &id in &changes.children {
             self.update_rect_slot(store, scene, id.index());
             self.clear_unlaid_descendants(store, scene, id);
-            if store.is_live(id) && !store.is_inline_context_root(id) {
-                for &child in store.children(id) {
-                    if !store.is_inline(child) {
-                        self.update_rect_slot(store, scene, child.index());
-                    }
-                }
-            }
+            self.update_children_through_contents(store, scene, id);
         }
         for i in 0..self.top_layer_changed.len() {
             let id = self.top_layer_changed[i];
@@ -215,6 +202,33 @@ impl SceneDelta {
                 .chain(paras.box_to_inline_transitions())
             {
                 self.update_rect_slot(store, scene, id.index());
+            }
+        }
+    }
+
+    /// Updates `rects`/`locals` for `parent`'s non-inline children, descending through any
+    /// `display: contents` wrapper whose zero rect tracks its box ancestor's origin (0-alloc).
+    fn update_children_through_contents(
+        &mut self,
+        store: &NodeStore,
+        scene: &LaidOutScene<DynLayoutEngine>,
+        parent: NodeId,
+    ) {
+        if !store.is_live(parent) || store.is_inline_context_root(parent) {
+            return;
+        }
+        self.inherit_stack.clear();
+        self.inherit_stack.extend_from_slice(store.children(parent));
+        while let Some(child) = self.inherit_stack.pop() {
+            if store.is_inline(child) {
+                continue;
+            }
+            let cidx = child.index();
+            self.update_rect_slot(store, scene, cidx);
+            if self.box_kinds.get(cidx).copied() == Some(NVE_BOX_KIND_CONTENTS)
+                && !store.is_inline_context_root(child)
+            {
+                self.inherit_stack.extend_from_slice(store.children(child));
             }
         }
     }

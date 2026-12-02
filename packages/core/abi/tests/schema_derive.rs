@@ -131,7 +131,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
         .iter()
         .any(|cb| cb.name == "NveDirectSurfaceTeardownFn"));
     assert_eq!(core.enums.len(), 14);
-    assert_eq!(core.records.len(), 24);
+    assert_eq!(core.records.len(), 21);
     assert_eq!(core.vtables.len(), 6);
 
     assert!(core
@@ -185,7 +185,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let rt = runtime_abi_descriptor();
     assert_eq!(rt.namespace, Some("NveRuntimeAbi"));
-    assert_eq!(rt.consts.len(), 62);
+    assert_eq!(rt.consts.len(), 61);
     let alias_names: Vec<_> = rt.aliases.iter().map(|a| a.name).collect();
     assert_eq!(
         alias_names,
@@ -193,7 +193,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     );
     assert_eq!(rt.callbacks.len(), 5);
     assert_eq!(rt.enums.len(), 2);
-    assert_eq!(rt.records.len(), 17);
+    assert_eq!(rt.records.len(), 16);
     assert!(rt.records.iter().any(|r| matches!(
         r,
         AbiRecordDescriptor::Struct(s) if s.name == "NveOverlayItem" && s.size == 32
@@ -250,9 +250,9 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
 
     let view = <NveSceneView as NveStructSchema>::SCHEMA;
     assert_eq!(view.size, size_of::<NveSceneView>());
-    assert_eq!(view.fields[18].name, "rows");
-    assert_eq!(view.fields[18].offset, offset_of!(NveSceneView, rows));
-    assert_eq!(view.fields[18].expected_offset, None);
+    assert_eq!(view.fields[16].name, "rows");
+    assert_eq!(view.fields[16].offset, offset_of!(NveSceneView, rows));
+    assert_eq!(view.fields[16].expected_offset, None);
 
     let union_desc = <NveValueData as NveUnionSchema>::SCHEMA;
     assert_eq!(union_desc.size, size_of::<NveValueData>());

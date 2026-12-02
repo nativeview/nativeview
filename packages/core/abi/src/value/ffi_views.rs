@@ -1,8 +1,4 @@
-use crate::PropFieldId;
-
-use super::ffi_types::{
-    guarded_slice, NveCommandSlice, NveMapEntry, NvePropEntry, NvePropSlice, NveValue, NveValueTag,
-};
+use super::ffi_types::{guarded_slice, NveMapEntry, NveValue, NveValueTag};
 
 /// Zero-copy, zero-allocation borrowed view of an FFI `NveValue`.
 #[derive(Clone, Copy)]
@@ -335,75 +331,3 @@ impl<'a> NveMapRef<'a> {
     }
 }
 
-/// Zero-copy borrowed view over an `NvePropSlice` (`field_id` -> `NveValueRef`).
-#[derive(Clone, Copy)]
-pub struct NvePropSliceRef<'a> {
-    entries: &'a [NvePropEntry],
-}
-
-impl<'a> NvePropSliceRef<'a> {
-    pub const EMPTY: Self = Self { entries: &[] };
-
-    /// # Safety
-    /// Caller must ensure `slice.entries` and all nested pointers are valid for `'a`.
-    #[inline] pub unsafe fn try_from_raw(slice: NvePropSlice) -> Option<Self> {
-        // SAFETY: Caller guarantees `slice.entries` and nested pointers are valid for `'a`.
-        Some(Self { entries: unsafe { slice.try_as_slice() }? })
-    }
-    /// # Safety
-    /// Caller must ensure `slice.entries` and all nested pointers are valid for `'a`.
-    #[inline] pub unsafe fn from_raw(slice: NvePropSlice) -> Self {
-        // SAFETY: Caller guarantees `slice.entries` and nested pointers are valid for `'a`.
-        unsafe { Self::try_from_raw(slice) }.unwrap_or(Self::EMPTY)
-    }
-    /// # Safety
-    /// All nested pointers inside `entries` must remain valid for `'a`.
-    #[inline] pub const unsafe fn from_slice(entries: &'a [NvePropEntry]) -> Self { Self { entries } }
-    #[inline] pub const fn len(&self) -> usize { self.entries.len() }
-    #[inline] pub const fn is_empty(&self) -> bool { self.entries.is_empty() }
-    /// Zero-allocation `O(n)` lookup by `field_id`.
-    #[inline] pub fn get(&self, field_id: PropFieldId) -> Option<NveValueRef<'a>> {
-        self.entries.iter().find_map(|e| (e.field_id == field_id).then_some(NveValueRef { raw: &e.value }))
-    }
-    #[inline] pub fn entry(&self, index: usize) -> Option<(PropFieldId, NveValueRef<'a>)> {
-        self.entries.get(index).map(|e| (e.field_id, NveValueRef { raw: &e.value }))
-    }
-    #[inline] pub fn iter(&self) -> impl ExactSizeIterator<Item = (PropFieldId, NveValueRef<'a>)> + 'a {
-        self.entries.iter().map(|e| (e.field_id, NveValueRef { raw: &e.value }))
-    }
-}
-
-/// Zero-copy borrowed view over an `NveCommandSlice` (`opcode` + `NveValueRef` arguments).
-#[derive(Clone, Copy)]
-pub struct NveCommandSliceRef<'a> {
-    opcode: u16,
-    args: &'a [NveValue],
-}
-
-impl<'a> NveCommandSliceRef<'a> {
-    /// # Safety
-    /// Caller must ensure `cmd.args` and all nested pointers are valid for `'a`.
-    #[inline] pub unsafe fn try_from_raw(cmd: NveCommandSlice) -> Option<Self> {
-        // SAFETY: Caller guarantees `cmd.args` and nested pointers are valid for `'a`.
-        Some(Self { opcode: cmd.opcode, args: unsafe { cmd.try_args_slice() }? })
-    }
-    /// # Safety
-    /// Caller must ensure `cmd.args` and all nested pointers are valid for `'a`.
-    #[inline] pub unsafe fn from_raw(cmd: NveCommandSlice) -> Self {
-        // SAFETY: Caller guarantees `cmd.args` and nested pointers are valid for `'a`.
-        unsafe { Self::try_from_raw(cmd) }.unwrap_or(Self { opcode: cmd.opcode, args: &[] })
-    }
-    /// # Safety
-    /// All nested pointers inside `args` must remain valid for `'a`.
-    #[inline] pub const unsafe fn from_parts(opcode: u16, args: &'a [NveValue]) -> Self { Self { opcode, args } }
-    #[inline] pub const fn opcode(&self) -> u16 { self.opcode }
-    #[inline] pub const fn len(&self) -> usize { self.args.len() }
-    #[inline] pub const fn is_empty(&self) -> bool { self.args.is_empty() }
-    #[inline] pub const fn args(&self) -> NveArrayRef<'a> { NveArrayRef { elems: self.args } }
-    #[inline] pub fn arg(&self, index: usize) -> Option<NveValueRef<'a>> {
-        self.args.get(index).map(|raw| NveValueRef { raw })
-    }
-    #[inline] pub fn iter(&self) -> impl ExactSizeIterator<Item = NveValueRef<'a>> + 'a {
-        self.args.iter().map(|raw| NveValueRef { raw })
-    }
-}

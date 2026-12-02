@@ -35,7 +35,6 @@ enum class SceneError : uint8_t {
   UnsortedScrollOffsets,  ///< `scroll_offsets` node ids are not strictly ascending
   UnsortedDirtyResources,  ///< `dirty_resources` ids are not strictly ascending
   InvalidParagraph,        ///< paragraph mapping, span, or run partition/font-family slice is malformed
-  InvalidCommand,          ///< a table command payload span exceeds `command_bytes_len`
   InvalidOverlay,          ///< an `NveOverlayItem` entry has an invalid or repeated node id, non-finite rect, layer, flags, or pad
   InvalidSceneFact,        ///< the `facts` table is rejected by `SceneFacts::resolve` (`fact_error()` says why)
   InvalidTopLayerState,    ///< an overlay item is not hoisted, or the close target / topmost modal is no open overlay
@@ -117,16 +116,6 @@ class SceneReader {
   [[nodiscard]] std::span<const NveParagraphSpan> paragraphs() const noexcept { return paragraphs_; }
   [[nodiscard]] std::span<const NveTextRun> paragraph_runs() const noexcept { return paragraph_runs_; }
   [[nodiscard]] std::string_view paragraph_text() const noexcept { return paragraph_text_; }
-  [[nodiscard]] std::span<const NveTableCommand> commands() const noexcept { return commands_; }
-  [[nodiscard]] std::span<const uint8_t> command_bytes() const noexcept { return command_bytes_; }
-
-  /// Borrowed payload bytes for `cmd` (validated at `open()`).
-  [[nodiscard]] std::span<const uint8_t> command_payload(const NveTableCommand& cmd) const noexcept {
-    if (cmd.payload_off > command_bytes_.size() || cmd.payload_len > command_bytes_.size() - cmd.payload_off) {
-      return {};
-    }
-    return command_bytes_.subspan(cmd.payload_off, cmd.payload_len);
-  }
 
   /// Compact paragraph span for live paragraph root `index` (`nullptr` when dead, unmapped, or
   /// owner-mismatched).
@@ -273,8 +262,6 @@ class SceneReader {
         paragraph_text_(v.paragraph_text_len > 0u
                             ? std::string_view(reinterpret_cast<const char*>(v.paragraph_text), v.paragraph_text_len)
                             : std::string_view()),
-        commands_(span_of(v.commands, v.command_count)),
-        command_bytes_(span_of(v.command_bytes, v.command_bytes_len)),
         overlays_(span_of(v.overlays, v.overlay_count)),
         facts_(facts) {}
 
@@ -310,8 +297,6 @@ class SceneReader {
     if (const SceneError e = check_slab(v->paragraphs, v->paragraph_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->paragraph_runs, v->paragraph_run_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->paragraph_text, v->paragraph_text_len); e != SceneError::None) return e;
-    if (const SceneError e = check_slab(v->commands, v->command_count); e != SceneError::None) return e;
-    if (const SceneError e = check_slab(v->command_bytes, v->command_bytes_len); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->overlays, v->overlay_count); e != SceneError::None) return e;
     if (const SceneError e = check_slab(v->facts, v->fact_count); e != SceneError::None) return e;
     if (v->text_slab_len > 0u && nve_utf8_valid(v->text_slab, v->text_slab_len) == 0) {
@@ -385,12 +370,6 @@ class SceneReader {
       }
       if (cursor != span.text_len) return SceneError::InvalidParagraph;
     }
-    for (uint32_t i = 0u; i < v->command_count; ++i) {
-      const NveTableCommand& c = v->commands[i];
-      if (c.payload_off > v->command_bytes_len || c.payload_len > v->command_bytes_len - c.payload_off) {
-        return SceneError::InvalidCommand;
-      }
-    }
     const auto is_live_id = [v](uint32_t id) noexcept {
       const uint32_t idx = node_index(id);
       if (idx == 0u || idx >= v->node_capacity) return false;
@@ -446,8 +425,6 @@ class SceneReader {
   std::span<const NveParagraphSpan> paragraphs_;
   std::span<const NveTextRun> paragraph_runs_;
   std::string_view paragraph_text_;
-  std::span<const NveTableCommand> commands_;
-  std::span<const uint8_t> command_bytes_;
   std::span<const NveOverlayItem> overlays_;
   SceneFacts facts_;
 };

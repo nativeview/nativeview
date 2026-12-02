@@ -5,7 +5,7 @@
 //! - `commit_node` NEVER writes `src` (zero-reload hydration); it queues Step-6 `sync_connected`.
 //! - `sync_connected` binds the live `HTMLIFrameElement` to `session_id` and adopts any existing
 //!   matching `src` without reloading.
-//! - Zero `handle_command` override (all control-plane actions live on Direct-FFI `0x001B`).
+//! - All control-plane actions live on Direct-FFI `0x001B`.
 
 use std::sync::Arc;
 

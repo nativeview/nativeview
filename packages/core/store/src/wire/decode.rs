@@ -451,23 +451,6 @@ impl WireDecoder {
                     r.u32()?;
                 }
             }
-            Op::Commands => {
-                if (count as usize) > r.remaining() / 16 {
-                    return Err(WireError::Truncated);
-                }
-                for _ in 0..count {
-                    let id = self.live(tx, r.node()?)?;
-                    let raw_slot = r.u32()?;
-                    if raw_slot >= MAX_TABLE_SLOTS as u32 {
-                        return Err(WireError::UndeclaredTable(u8::MAX));
-                    }
-                    let slot = self.local(raw_slot as u8)?;
-                    let opcode = r.u32()?;
-                    let len = r.u32()? as usize;
-                    let payload = r.bytes(len)?;
-                    tx.command_slot(id, slot, opcode, payload);
-                }
-            }
         }
         Ok(())
     }

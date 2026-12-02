@@ -11,7 +11,6 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use nve_abi::EventBatchBuf;
 pub use nve_resources::external_frame::ExternalMirrorMode;
 use nve_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle, ExternalTextureId,
@@ -158,17 +157,6 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// punches through the backdrop; plugins that guarantee `SrcOver` skip that layer.
     fn composites_src_over(&self) -> bool {
         false
-    }
-
-    /// Handles a typed imperative command addressed to this table on `node`.
-    fn handle_command(
-        &self,
-        _store: &NodeStore,
-        _node: NodeId,
-        _op: u32,
-        _payload: &[u8],
-        _events: &mut EventBatchBuf,
-    ) {
     }
 
     /// Cleans up per-node plugin state when `node` detaches this table or is removed.
@@ -333,24 +321,6 @@ impl SkiaTableRegistry {
         self.systems
             .iter()
             .filter(move |sys| store.has_slot(node, sys.slot()))
-    }
-
-    /// Dispatches a typed command to the registered plugin for `slot`.
-    pub fn dispatch_command(
-        &self,
-        store: &NodeStore,
-        node: NodeId,
-        slot: TableSlot,
-        op: u32,
-        payload: &[u8],
-        events: &mut EventBatchBuf,
-    ) -> bool {
-        if let Some(sys) = self.get(slot) {
-            sys.handle_command(store, node, op, payload, events);
-            true
-        } else {
-            false
-        }
     }
 
     /// Notifies every registered plugin that `node` has been removed from the store and logs it

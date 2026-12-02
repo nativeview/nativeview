@@ -14,7 +14,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use nve_abi_macros::{NveAbi, ReprEnum};
 
-use crate::id::{ArenaOffset, ByteLen, NodeId};
+use crate::id::NodeId;
 use crate::schema::{
     concat_abi_slices, hash_abi_descriptor_into, hash_tag_str, AbiAliasDescriptor,
     AbiCallbackDescriptor,
@@ -49,7 +49,7 @@ nve_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
-    pub const NVE_RUNTIME_ABI_VERSION: u32 = 13;
+    pub const NVE_RUNTIME_ABI_VERSION: u32 = 14;
     /// Exact byte size of one `NveLayoutRect` record (16 bytes).
     pub const NVE_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NveNodeRow` record (32 bytes, matching `nve_store::NodeRow`).
@@ -58,8 +58,6 @@ nve_abi_macros::abi_consts! {
     pub const NVE_TEXT_RUN_SIZE: usize = 48;
     /// Exact byte size of one `NveParagraphSpan` record (32 bytes).
     pub const NVE_PARAGRAPH_SPAN_SIZE: usize = 32;
-    /// Exact byte size of one `NveTableCommand` record (24 bytes).
-    pub const NVE_TABLE_COMMAND_SIZE: usize = 24;
     /// Exact byte size of one `NveOverlayItem` record (32 bytes).
     pub const NVE_OVERLAY_ITEM_SIZE: usize = 32;
     /// `NveOverlayItem::flags`: overlay is modal (blocks background pointer, scroll, focus, and
@@ -285,33 +283,6 @@ pub struct NveScrollOffset {
     pub y: f32,
 }
 
-/// Imperative per-frame table command (e.g. `webview.navigate`, `video.seek_ms`,
-/// `camera.capture_photo`) published in `NveSceneView::commands`, with payload bytes borrowed from
-/// `NveSceneView::command_bytes`.
-#[repr(C)]
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, NveAbi)]
-#[nve_abi(size = 24)]
-pub struct NveTableCommand {
-    /// Low 32 bits of the target table's `Key64`.
-    #[nve_abi(offset = 0)]
-    pub table_key_lo: u32,
-    /// High 32 bits of the target table's `Key64`.
-    #[nve_abi(offset = 4)]
-    pub table_key_hi: u32,
-    /// Raw live `NodeId` (`generation << 24 | index`) of the target node.
-    #[nve_abi(offset = 8, c_type = "NveNodeId")]
-    pub node: NodeId,
-    /// Table-defined command opcode.
-    #[nve_abi(offset = 12)]
-    pub op: u32,
-    /// Byte offset into `NveSceneView::command_bytes`.
-    #[nve_abi(offset = 16, c_type = "NveArenaOffset")]
-    pub payload_off: ArenaOffset,
-    /// Byte length in `NveSceneView::command_bytes`.
-    #[nve_abi(offset = 20, c_type = "NveByteLen")]
-    pub payload_len: ByteLen,
-}
-
 /// Zero-copy 32-byte per-node header mirroring `nve_store::NodeRow` directly across C FFI.
 ///
 /// Uses `[u32; 4]` instead of `u128` so C11/C++20/MSVC/32-bit/Swift ClangImporter all agree on
@@ -438,14 +409,6 @@ const _: () = {
     assert!(offset_of!(NveSurfaceMeasure, last_baseline) == 12);
     assert!(size_of::<NveScrollOffset>() == 12);
     assert!(align_of::<NveScrollOffset>() == 4);
-    assert!(size_of::<NveTableCommand>() == NVE_TABLE_COMMAND_SIZE);
-    assert!(align_of::<NveTableCommand>() == 4);
-    assert!(offset_of!(NveTableCommand, table_key_lo) == 0);
-    assert!(offset_of!(NveTableCommand, table_key_hi) == 4);
-    assert!(offset_of!(NveTableCommand, node) == 8);
-    assert!(offset_of!(NveTableCommand, op) == 12);
-    assert!(offset_of!(NveTableCommand, payload_off) == 16);
-    assert!(offset_of!(NveTableCommand, payload_len) == 20);
     assert!(size_of::<NveNodeRow>() == NVE_NODE_ROW_SIZE);
     assert!(align_of::<NveNodeRow>() == 4);
     assert!(size_of::<NveTextRun>() == NVE_TEXT_RUN_SIZE);
@@ -460,10 +423,10 @@ const _: () = {
             == 16 + 2 * size_of::<NveStrSlice>() + size_of::<*const NveTextRun>()
     );
     assert!(size_of::<NveOverlayItem>() == NVE_OVERLAY_ITEM_SIZE);
-    assert!(offset_of!(NveSceneView, rows) == 80);
+    assert!(offset_of!(NveSceneView, rows) == 72);
     assert!(size_of::<NveSceneView>().is_multiple_of(8));
-    assert!(offset_of!(NveSceneView, fact_count) == 80 + 18 * size_of::<*const u8>());
-    assert!(size_of::<NveSceneView>() == 80 + 18 * size_of::<*const u8>() + 8);
+    assert!(offset_of!(NveSceneView, fact_count) == 72 + 16 * size_of::<*const u8>());
+    assert!(size_of::<NveSceneView>() == 72 + 16 * size_of::<*const u8>() + 8);
     assert!(size_of::<NveSceneFact>() == 24);
     assert!(size_of::<NveRuntimeConfig>() == 24);
     assert!(align_of::<NveRuntimeConfig>() == 4);
@@ -491,7 +454,6 @@ const RUNTIME_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<NveLayoutRect as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveSurfaceMeasure as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveScrollOffset as NveStructSchema>::SCHEMA),
-    AbiRecordDescriptor::Struct(<NveTableCommand as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveOverlayItem as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveSceneFact as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveNodeRow as NveStructSchema>::SCHEMA),

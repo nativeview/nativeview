@@ -133,7 +133,7 @@ fn slim_webview_table_has_zero_events_and_expected_defaults() {
     assert_eq!(row.session_id(), 0);
     assert!(row.scrollable());
     assert_eq!(row.initial_url(), "https://nve.dev");
-    assert!(changes.commands.is_empty());
+    assert!(changes.created.contains(&n));
 }
 
 #[test]

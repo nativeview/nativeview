@@ -214,14 +214,6 @@ impl<'a> NodeMut<'a> {
         self
     }
 
-    /// Enqueues a typed imperative command on this node.
-    #[inline]
-    pub fn command<T: NveTable>(&mut self, op: u32, payload: &[u8]) -> &mut Self {
-        let id = self.id();
-        TxCore { store: self.store }.command_slot(id, T::slot(), op, payload);
-        self
-    }
-
     /// Removes this node and its subtree.
     #[inline]
     pub fn remove(self) {

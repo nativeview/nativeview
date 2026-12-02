@@ -1,4 +1,4 @@
-//! Zero-copy `#[repr(C)]` FFI value, prop/command slab, & direct event ABI types,
+//! Zero-copy `#[repr(C)]` FFI value & direct event ABI types,
 //! plus optional compact binary `NveBinValue` codec (`feature = "wire"`).
 
 #[cfg(feature = "wire")]
@@ -33,9 +33,6 @@ pub use bin_writer::{BinArrayWriter, BinMapWriter, BinWriter};
 pub use value_tree::NveValueTree;
 pub(crate) use ffi_types::guarded_slice;
 pub use ffi_types::{
-    NveCommandSlice, NveMapEntry, NvePropEntry, NvePropSlice, NveStrSlice, NveValue,
-    NveValueArray, NveValueData, NveValueMap, NveValueTag,
+    NveMapEntry, NveStrSlice, NveValue, NveValueArray, NveValueData, NveValueMap, NveValueTag,
 };
-pub use ffi_views::{
-    NveArrayRef, NveCommandSliceRef, NveMapRef, NvePropSliceRef, NvePropsRef, NveValueRef,
-};
+pub use ffi_views::{NveArrayRef, NveMapRef, NvePropsRef, NveValueRef};

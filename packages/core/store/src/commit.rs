@@ -173,19 +173,6 @@ impl Transaction<'_> {
             .extend(res.released.iter().copied().filter(|&id| !res.is_live(id)));
         res.end_frame();
 
-        // Filter out commands whose target node was removed before commit so NVE2 replicas never
-        // reject a valid frame with `DeadNode`.
-        let nodes = &s.nodes;
-        s.commands.retain(|c| {
-            nodes
-                .get(c.node.node_index())
-                .is_some_and(|r| r.flags & LIVE != 0 && r.generation == c.node.generation())
-        });
-        core::mem::swap(&mut changes.commands, &mut s.commands);
-        core::mem::swap(&mut changes.command_bytes, &mut s.command_bytes);
-        s.commands.clear();
-        s.command_bytes.clear();
-
         for index in s.pending_free.drain(..) {
             let row = &mut s.nodes[index];
             if row.flags & LIVE == 0 && (row.flags & DEAD_MASK) == DEAD_PENDING_FREE {

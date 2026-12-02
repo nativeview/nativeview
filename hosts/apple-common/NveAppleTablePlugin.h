@@ -25,10 +25,9 @@ NS_ASSUME_NONNULL_END
 #ifdef __cplusplus
 namespace nve::apple {
 
-/// Context passed to a registered `TablePlugin` during view lifecycle and command dispatch.
+/// Context passed to a registered `TablePlugin` during view lifecycle callbacks.
 ///
-/// Stack-lived for the duration of a single callback; `node` and `view_data` are populated for
-/// `create_view` / `update_view` and `nullptr` during `handle_command`.
+/// Stack-lived for the duration of a single `create_view` / `update_view` callback.
 struct TablePluginContext {
   const nve::host::SceneReader *_Nonnull scene{nullptr};
   const nve::host::NodeData *_Nullable node{nullptr};
@@ -87,18 +86,6 @@ class TablePlugin {
   /// `UIVisualEffectView` returns `contentView`).
   [[nodiscard]] virtual NvePlatformView *_Nullable child_container(NvePlatformView *_Nonnull view) const {
     return view;
-  }
-
-  /// Handles one imperative `NveTableCommand` targeting this plugin's `table_key()`.
-  virtual bool handle_command(NvePlatformView *_Nonnull view,
-                              uint32_t op,
-                              std::span<const uint8_t> payload,
-                              const TablePluginContext &ctx) {
-    (void)view;
-    (void)op;
-    (void)payload;
-    (void)ctx;
-    return false;
   }
 
   /// Called immediately before `view` is detached from its superview and released.

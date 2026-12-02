@@ -71,7 +71,6 @@ public final class SceneReader {
     private int scrollBase;
     private int scrollCount;
     private final ParagraphSlabs paragraphs = new ParagraphSlabs();
-    private final CommandSlab commandSlab = new CommandSlab();
     private final OverlaySlab overlaySlab = new OverlaySlab(this);
     private final NveSceneFacts facts = new NveSceneFacts();
     /** {@code NodeId} liveness for {@link NveSceneFacts#resolve}, allocated once. */
@@ -122,8 +121,6 @@ public final class SceneReader {
         final int paraN = count(h[H_PARAGRAPH_COUNT], "paragraphCount");
         final int paraRunN = count(h[H_PARAGRAPH_RUN_COUNT], "paragraphRunCount");
         final int paraTextN = count(h[H_PARAGRAPH_TEXT_LEN], "paragraphTextLen");
-        final int cmdN = count(h[H_COMMAND_COUNT], "commandCount");
-        final int cmdBytesN = count(h[H_COMMAND_BYTES_LEN], "commandBytesLen");
         final int overlayN = count(h[H_OVERLAY_COUNT], "overlayCount");
         requireBytes(s[S_ROWS], (long) cap * ROW_SIZE, "rows");
         requireBytes(s[S_RECTS], (long) cap * RECT_SIZE, "rects");
@@ -138,7 +135,6 @@ public final class SceneReader {
         requireBytes(s[S_PARAGRAPHS], (long) paraN * PARAGRAPH_SPAN_SIZE, "paragraphs");
         requireBytes(s[S_PARAGRAPH_RUNS], (long) paraRunN * TEXT_RUN_SIZE, "paragraphRuns");
         requireBytes(s[S_PARAGRAPH_TEXT], paraTextN, "paragraphText");
-        commandSlab.attach(s[S_COMMANDS], cmdN, s[S_COMMAND_BYTES], cmdBytesN);
         final int dirtyN = idSlab(s[S_DIRTY], h[H_DIRTY_COUNT], "dirtyIndices");
         final int movedN = idSlab(s[S_MOVED], h[H_MOVED_COUNT], "movedIndices");
         final int removedN = idSlab(s[S_REMOVED], h[H_REMOVED_COUNT], "removedIds");
@@ -250,7 +246,6 @@ public final class SceneReader {
         facts.clear();
         paragraphs.detach();
         overlaySlab.detach();
-        commandSlab.detach();
         dirty.bind(null, 0);
         moved.bind(null, 0);
         removed.bind(null, 0);
@@ -344,11 +339,6 @@ public final class SceneReader {
     /** Contiguous UTF-8 text of compiled paragraph {@code slot}. */
     public String paragraphText(int slot) {
         return paragraphs.text(slot);
-    }
-
-    /** The frame's validated per-node table commands. */
-    public CommandSlab commands() {
-        return commandSlab;
     }
 
     public int flags(int index) {

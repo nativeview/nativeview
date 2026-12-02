@@ -20,7 +20,6 @@ import {
   NODE_ID,
   linearMemory,
   expectScene,
-  slabs,
 } from './scene_fixture.ts';
 
 test('multi-run paragraphs and ingress rejections', () => {
@@ -117,24 +116,4 @@ test('multi-run paragraphs and ingress rejections', () => {
   const emptyWithRuns = new DataView(spanBuf.slice(0));
   emptyWithRuns.setUint32(NVE_PARAGRAPH_SPAN_LAYOUT.textLen, 0, true);
   expectScene('invalidParagraph', () => new SceneReader(mkSlabs({ paragraphs: emptyWithRuns })), 'empty text with runs');
-});
-
-test('table commands and ingress rejections', () => {
-  const key = Key64.of('nve.web_view');
-  const payload = new TextEncoder().encode('https://nve.dev');
-  const cmds = words([key.lo, key.hi, NODE_ID(2, 2), 1, 0, payload.length, key.lo, key.hi, NODE_ID(2, 2), 2, payload.length, 0]);
-  const s = new SceneReader(slabs({ commands: cmds, commandBytes: payload }));
-  assert.equal(s.commands.count, 2);
-  assert.ok(s.commands.at(0).tableKey.equals(key));
-  assert.equal(s.commands.at(0).op, 1);
-  assert.equal(new TextDecoder().decode(s.commands.payload(0)), 'https://nve.dev');
-  assert.equal(s.commands.payload(1).length, 0);
-  assert.throws(() => s.commands.at(2), RangeError);
-  assert.throws(() => s.commands.payload(-1), RangeError);
-
-  const oob = words([key.lo, key.hi, NODE_ID(2, 2), 1, payload.length, 1]);
-  expectScene('invalidCommand', () => new SceneReader(slabs({ commands: oob, commandBytes: payload })), 'oob payload');
-  const wrap = words([key.lo, key.hi, NODE_ID(2, 2), 1, 0xffff_ffff, 2]);
-  expectScene('invalidCommand', () => new SceneReader(slabs({ commands: wrap, commandBytes: payload })), 'u32 wrap payload');
-  expectScene('missingSlab', () => new SceneReader(slabs({ commands: new DataView(new ArrayBuffer(20)) })), 'ragged commands slab');
 });

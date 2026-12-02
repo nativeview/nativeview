@@ -248,7 +248,6 @@ impl CompositorScene {
             .iter()
             .copied()
             .chain(changes.created.iter().copied())
-            .chain(changes.commands.iter().map(|c| c.node))
             .chain(plugin_dirty_nodes.iter().copied())
         {
             if let Some(t) = lift_inline_to_paragraph(env, id) {

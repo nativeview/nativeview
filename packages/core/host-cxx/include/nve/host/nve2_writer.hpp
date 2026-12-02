@@ -57,7 +57,6 @@ class Nve2Writer {
     removes_.push_back(node);
     for (uint32_t slot = 0; slot < declared_.size(); ++slot) rows_.erase(row_key(slot, node));
     for (auto& [slot, nodes] : detaches_) nodes.erase(node);
-    std::erase_if(commands_, [node](const Command& c) { return c.node == node; });
   }
 
   void set_children(uint32_t parent, std::span<const uint32_t> kids) {
@@ -155,15 +154,9 @@ class Nve2Writer {
   }
   void release_resource(uint32_t id) { releases_.push_back(id); }
 
-  /// Queues an imperative command targeting `node`'s `t` table for this frame (`Op::Commands`).
-  void command(uint32_t node, const NveTableDesc& t, uint32_t op, std::span<const uint8_t> payload = {}) {
-    const uint8_t slot = declare(t);
-    commands_.push_back(Command{node, slot, op, std::vector<uint8_t>(payload.begin(), payload.end())});
-  }
-
   [[nodiscard]] bool pending() const noexcept {
     if (!creates_.empty() || !resources_.empty() || !children_.empty() || !removes_.empty() ||
-        !releases_.empty() || !commands_.empty() || !new_decls_.empty()) {
+        !releases_.empty() || !new_decls_.empty()) {
       return true;
     }
     for (const auto& [slot, nodes] : detaches_) {
@@ -187,7 +180,6 @@ class Nve2Writer {
     emit_children();
     list(kRemoveNodes, 0u, removes_);
     list(kReleaseResources, 0u, releases_);
-    emit_commands();
     const uint32_t header[6] = {NVE_ABI_MAGIC, kWireVersion, static_cast<uint32_t>(frame),
                                 static_cast<uint32_t>(frame >> 32u), ops_,
                                 static_cast<uint32_t>(out_.size() / 4u)};
@@ -208,14 +200,7 @@ class Nve2Writer {
   static constexpr uint8_t kDetach = 7u;
   static constexpr uint8_t kSetStrings = 8u;
   static constexpr uint8_t kSetChildren = 9u;
-  static constexpr uint8_t kCommands = 10u;
 
-  struct Command {
-    uint32_t node;
-    uint8_t slot;
-    uint32_t op;
-    std::vector<uint8_t> payload;
-  };
   struct Row {
     std::array<uint32_t, NVE_MAX_TABLE_WORDS> words{};
     uint32_t mask = 0u;
@@ -295,7 +280,6 @@ class Nve2Writer {
     children_.clear();
     removes_.clear();
     releases_.clear();
-    commands_.clear();
     detaches_.clear();
     for (auto& [key, r] : rows_) {
       r.mask = 0u;
@@ -423,19 +407,6 @@ class Nve2Writer {
     end();
   }
 
-  void emit_commands() {
-    if (commands_.empty()) return;
-    begin(kCommands, 0u, static_cast<uint32_t>(commands_.size()));
-    for (const Command& c : commands_) {
-      u32(c.node);
-      u32(c.slot);
-      u32(c.op);
-      u32(static_cast<uint32_t>(c.payload.size()));
-      bytes(c.payload);
-    }
-    end();
-  }
-
   // Session state.
   std::vector<const NveTableDesc*> declared_;
   std::map<uint64_t, Row> rows_;
@@ -446,7 +417,6 @@ class Nve2Writer {
   std::map<uint32_t, std::vector<uint32_t>> children_;
   std::vector<uint32_t> removes_;
   std::vector<uint32_t> releases_;
-  std::vector<Command> commands_;
   std::map<uint8_t, std::set<uint32_t>> detaches_;
   std::vector<uint8_t> out_;
   size_t op_start_ = 0u;

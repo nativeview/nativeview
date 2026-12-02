@@ -93,8 +93,6 @@ bool pack(JNIEnv* env, AndroidSurface& s, jlongArray header, jobjectArray slabs)
   h[frame::H_PARAGRAPH_COUNT] = v.paragraph_count;
   h[frame::H_PARAGRAPH_RUN_COUNT] = v.paragraph_run_count;
   h[frame::H_PARAGRAPH_TEXT_LEN] = v.paragraph_text_len;
-  h[frame::H_COMMAND_COUNT] = v.command_count;
-  h[frame::H_COMMAND_BYTES_LEN] = v.command_bytes_len;
   h[frame::H_OVERLAY_COUNT] = v.overlay_count;
   const size_t n2p_bytes =
       v.node_to_paragraph != nullptr ? static_cast<size_t>(v.node_capacity) * sizeof(uint32_t) : 0u;
@@ -114,8 +112,6 @@ bool pack(JNIEnv* env, AndroidSurface& s, jlongArray header, jobjectArray slabs)
       set_slab(env, s, slabs, frame::S_PARAGRAPH_RUNS, v.paragraph_runs,
                static_cast<size_t>(v.paragraph_run_count) * sizeof(NveTextRun)) &&
       set_slab(env, s, slabs, frame::S_PARAGRAPH_TEXT, v.paragraph_text, v.paragraph_text_len) &&
-      set_slab(env, s, slabs, frame::S_COMMANDS, r.commands().data(), bytes_of(r.commands())) &&
-      set_slab(env, s, slabs, frame::S_COMMAND_BYTES, r.command_bytes().data(), r.command_bytes().size()) &&
       set_slab(env, s, slabs, frame::S_OVERLAYS, r.overlays().data(), bytes_of(r.overlays()));
   if (!slabs_ok) return false;
   // Fact `i` is slab `S_FACTS + i`: the slab `SceneFacts::resolve` validated when

@@ -61,17 +61,6 @@ pub trait WebTableSystem: Send + Sync + 'static {
     ) {
     }
 
-    /// Dispatches a typed imperative command addressed to this table on `node`.
-    fn handle_command(
-        &self,
-        _ctx: &mut WebSystemCommitCtx<'_>,
-        _store: &NodeStore,
-        _node: NodeId,
-        _op: u32,
-        _payload: &[u8],
-    ) {
-    }
-
     /// Cleans up resources when `node` detaches this table or is removed.
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {}
 

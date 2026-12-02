@@ -10,7 +10,6 @@ extension NveTestLayoutRect: LayoutRectABI {}
 extension NveTestScrollOffset: ScrollOffsetABI {}
 extension NveTestTextRun: TextRunABI {}
 extension NveTestParagraphSpan: ParagraphSpanABI {}
-extension NveTestTableCommand: TableCommandABI {}
 extension NveTestOverlayItem: OverlayItemABI {}
 extension NveTestSceneView: SceneViewABI {}
 extension NveTestSceneFact: SceneFactABI {}

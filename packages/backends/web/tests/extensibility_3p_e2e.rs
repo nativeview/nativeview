@@ -2,7 +2,6 @@
 //!
 //! Proves that an external crate can define a custom `#[derive(NveTable)]` capability with:
 //! - typed word-table state patches
-//! - typed imperative commands
 //! - uniform pointer-free 64-byte `NveEvent` (`EventBatchBuf` + `NVEV` v2 wire codec) across in-process and FFI boundaries
 //! - `NVE2` binary wire round-trip into a replica `NodeStore`
 //! - zero-decode `NveTableView` publish inside `NveSceneView`
@@ -44,9 +43,7 @@ struct MockMapTable {
     marker_title: Str,
 }
 
-const CMD_FLY_TO: u32 = 1;
-
-fn encode_fly_to(lat: f32, lng: f32, zoom: f32) -> Vec<u8> {
+fn encode_region(lat: f32, lng: f32, zoom: f32) -> Vec<u8> {
     let mut out = Vec::with_capacity(12);
     out.extend_from_slice(&lat.to_le_bytes());
     out.extend_from_slice(&lng.to_le_bytes());
@@ -63,7 +60,7 @@ struct MapRegionChanged {
 
 impl MapRegionChanged {
     fn encode(&self) -> Vec<u8> {
-        encode_fly_to(self.lat, self.lng, self.zoom)
+        encode_region(self.lat, self.lng, self.zoom)
     }
 
     fn decode(bytes: &[u8]) -> Option<Self> {
@@ -113,7 +110,7 @@ impl WebTableSystem for MockMapWebSystem {
         ctx: &mut WebSystemCommitCtx<'_>,
         store: &NodeStore,
         node: NodeId,
-        _dirty_words: u32,
+        dirty_words: u32,
     ) {
         if let Some(row) = store.try_row::<MockMapTable>(node) {
             ctx.set_attr(node, "data-lat", &row.lat().to_string());
@@ -123,31 +120,23 @@ impl WebTableSystem for MockMapWebSystem {
             if !title.is_empty() {
                 ctx.set_attr(node, "data-marker", title);
             }
-        }
-    }
-
-    fn handle_command(
-        &self,
-        ctx: &mut WebSystemCommitCtx<'_>,
-        _store: &NodeStore,
-        node: NodeId,
-        op: u32,
-        payload: &[u8],
-    ) {
-        if op == CMD_FLY_TO && let Some(ev) = MapRegionChanged::decode(payload) {
-            ctx.set_attr(node, "data-lat", &ev.lat.to_string());
-            ctx.set_attr(node, "data-lng", &ev.lng.to_string());
-            ctx.set_attr(node, "data-zoom", &ev.zoom.to_string());
-            ctx.events.push_event(
-                MockMapTable::KEY,
-                SurfaceId::ROOT,
-                node,
-                TimestampUs(1234),
-                MapEvent::RegionChanged,
-                EventFlags::EMPTY,
-                [ev.lat.to_bits(), ev.lng.to_bits(), ev.zoom.to_bits(), 0, 0, 0],
-                &ev.encode(),
-            );
+            if dirty_words != 0 {
+                let ev = MapRegionChanged {
+                    lat: row.lat(),
+                    lng: row.lng(),
+                    zoom: row.zoom(),
+                };
+                ctx.events.push_event(
+                    MockMapTable::KEY,
+                    SurfaceId::ROOT,
+                    node,
+                    TimestampUs(1234),
+                    MapEvent::RegionChanged,
+                    EventFlags::EMPTY,
+                    [ev.lat.to_bits(), ev.lng.to_bits(), ev.zoom.to_bits(), 0, 0, 0],
+                    &ev.encode(),
+                );
+            }
         }
     }
 }
@@ -207,17 +196,17 @@ fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
     assert!(ssr.contains("data-lat=\"37.7749\""));
     assert!(ssr.contains("data-marker=\"SF\""));
 
-    // 3. NVE2 wire encode -> decode into a replica NodeStore preserves MockMapTable + commands.
+    // 3. NVE2 wire encode -> decode into a replica NodeStore preserves MockMapTable state.
     let mut wire_enc = WireEncoder::default();
     let mut frame1_bytes = Vec::new();
     wire_enc.encode(&store, &changes, &mut frame1_bytes);
+    renderer.events.clear();
 
-    // Frame 2: COMPOSITE-only mutation (opacity + translate_x) + FlyTo typed command.
+    // Frame 2: COMPOSITE-only mutation (opacity + translate_x).
     {
         let mut tx = store.tx();
         tx.edit::<Visual>(map_node).opacity(0.65);
         tx.edit::<Transform>(map_node).translate_x(18.0);
-        tx.command::<MockMapTable>(map_node, CMD_FLY_TO, &encode_fly_to(48.8566, 2.3522, 14.0));
         tx.commit_into(&mut changes);
     }
     let mut frame2_bytes = Vec::new();
@@ -230,6 +219,19 @@ fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
     assert_eq!(renderer.composite_fast_lane_hits, 1);
     assert_eq!(renderer.realized(map_node).unwrap().composite_fast_flushes, 1);
     assert!((renderer.realized(map_node).unwrap().opacity - 0.65).abs() < 1e-6);
+
+    // Frame 3: declarative MockMapTable update emits RegionChanged event.
+    {
+        let mut tx = store.tx();
+        tx.edit::<MockMapTable>(map_node)
+            .lat(48.8566)
+            .lng(2.3522)
+            .zoom(14.0);
+        tx.commit_into(&mut changes);
+    }
+    let mut frame3_bytes = Vec::new();
+    wire_enc.encode(&store, &changes, &mut frame3_bytes);
+    renderer.commit(&store, &changes).unwrap();
 
     // 4. Uniform 64 B NveEvent in-process batch + cross-ABI NveEventBatch + NVEV v2 wire roundtrip.
     let expected = MapRegionChanged {
@@ -259,7 +261,7 @@ fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
     assert_eq!(ffi_view.get(0).unwrap().timestamp(), TimestampUs(1234));
     renderer.events.clear();
 
-    // 5. Verify NVE2 replica store receives both frames identically (including MockMapTable + command).
+    // 5. Verify NVE2 replica store receives all frames identically (including MockMapTable updates).
     let mut replica = NodeStore::replica();
     let mut replica_changes = ChangeSet::default();
     let mut dec = WireDecoder::default();
@@ -277,9 +279,14 @@ fn third_party_mock_map_e2e_nve2_scene_view_events_and_web_fast_lane() {
         dec.apply(&mut rtx, &frame2_bytes).unwrap();
         rtx.commit_into(&mut replica_changes);
     }
-    assert_eq!(replica_changes.commands.len(), 1);
-    assert_eq!(replica_changes.commands[0].table, MockMapTable::slot());
-    assert_eq!(replica_changes.commands[0].op, CMD_FLY_TO);
+    {
+        let mut rtx = replica.tx();
+        dec.apply(&mut rtx, &frame3_bytes).unwrap();
+        rtx.commit_into(&mut replica_changes);
+    }
+    let r_row3 = replica.try_row::<MockMapTable>(map_node).unwrap();
+    assert!((r_row3.lat() - 48.8566).abs() < 1e-4);
+    assert!((r_row3.lng() - 2.3522).abs() < 1e-4);
 
     let mut replica_web = WebStoreRenderer::new().with_table_system(MockMapWebSystem);
     replica_web.commit(&replica, &replica_changes).unwrap();

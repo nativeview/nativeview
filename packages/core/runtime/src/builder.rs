@@ -284,8 +284,6 @@ impl RuntimeBuilder {
                     published_dirty_buf: Vec::new(),
                     published_scroll: Vec::new(),
                     dirty_resources: Vec::new(),
-                    published_commands: Vec::new(),
-                    published_command_bytes: Vec::new(),
                     published_overlays: Vec::new(),
                     published_facts,
                     published_resources: PublishedResources::None,

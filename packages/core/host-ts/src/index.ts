@@ -4,7 +4,6 @@
  * Node's type stripping and by any bundler.
  */
 export * from './bin_codec.ts';
-export * from './command_slab.ts';
 export * from './direct_hybrid.ts';
 export * from './event_batch.ts';
 export * from './generated/nve_abi.generated.ts';

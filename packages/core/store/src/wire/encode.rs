@@ -207,7 +207,7 @@ impl WireEncoder {
             w.u32(0);
         }
 
-        // DeclareTables: every forced or changed/commanded table not yet declared in this session.
+        // DeclareTables: every forced or changed table not yet declared in this session.
         let mut to_declare: Vec<(u8, TableSlot)> = Vec::new();
         let mut declared_now = 0u128;
         for &(wire_slot, local_slot) in force_declare {
@@ -223,9 +223,6 @@ impl WireEncoder {
         let mut need = 0u128;
         for t in changes.tables() {
             need |= t.slot.bit();
-        }
-        for c in &changes.commands {
-            need |= c.table.bit();
         }
         let mut need_bits = need;
         while need_bits != 0 {
@@ -422,19 +419,6 @@ impl WireEncoder {
             0,
             changes.resources_released.iter().map(|r: &ResourceId| r.0),
         );
-
-        if !changes.commands.is_empty() {
-            w.begin(Op::Commands, 0, changes.commands.len() as u32);
-            for c in &changes.commands {
-                let payload = changes.command_payload(c);
-                w.u32(c.node.raw());
-                w.u32(wire_of(c.table) as u32);
-                w.u32(c.op);
-                w.u32(payload.len() as u32);
-                w.bytes(payload);
-            }
-            w.end();
-        }
 
         let ops = w.ops;
         let words = ((out.len() - base) / 4) as u32;

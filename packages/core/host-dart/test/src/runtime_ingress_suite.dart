@@ -58,9 +58,8 @@ void runRuntimeIngress(Check c) {
   c.eq(batchOffset((b) => b.eventCount = 1), 2 * _ptr, 'NveEventBatch.eventCount');
   c.eq(batchOffset((b) => b.bytesLen = 1), 2 * _ptr + 4, 'NveEventBatch.bytesLen');
   final viewSize = ffi.sizeOf<NveSceneView>();
-  // 80 B of scalars + 18 pointers + `fact_count`, tail-padded to `align(8)` on every data model.
-  c.eq(viewSize, 80 + 18 * _ptr + 8, 'NveSceneView size (232 on 64-bit, 160 on 32-bit)');
-  c.eq(ffi.sizeOf<NveTableCommand>(), nveTableCommandSize, 'NveTableCommand size (24 B)');
+  // 72 B of scalars + 16 pointers + `fact_count`, tail-padded to `align(8)` on every data model.
+  c.eq(viewSize, 72 + 16 * _ptr + 8, 'NveSceneView size (208 on 64-bit, 144 on 32-bit)');
   c.eq(ffi.sizeOf<NveOverlayItem>(), nveOverlayItemSize, 'NveOverlayItem size (32 B)');
   c.eq(ffi.sizeOf<NveTextRun>(), nveTextRunSize, 'NveTextRun size (48 B)');
   c.eq(ffi.sizeOf<NveParagraphSpan>(), nveParagraphSpanSize, 'NveParagraphSpan size (32 B)');
@@ -78,24 +77,20 @@ void runRuntimeIngress(Check c) {
   c.eq(viewOffset((v) => v.paragraphCount = 1), 56, 'paragraph_count @56');
   c.eq(viewOffset((v) => v.paragraphRunCount = 1), 60, 'paragraph_run_count @60');
   c.eq(viewOffset((v) => v.paragraphTextLen = 1), 64, 'paragraph_text_len @64');
-  c.eq(viewOffset((v) => v.commandCount = 1), 68, 'command_count @68');
-  c.eq(viewOffset((v) => v.commandBytesLen = 1), 72, 'command_bytes_len @72');
-  c.eq(viewOffset((v) => v.overlayCount = 1), 76, 'overlay_count @76');
+  c.eq(viewOffset((v) => v.overlayCount = 1), 68, 'overlay_count @68');
   final p = ffi.Pointer<ffi.Uint32>.fromAddress(0x10);
-  c.eq(viewOffset((v) => v.rows = p.cast(), _ptr), 80, 'rows @80');
-  c.eq(viewOffset((v) => v.tables = p.cast(), _ptr), 80 + 6 * _ptr, 'tables');
-  c.eq(viewOffset((v) => v.scrollOffsets = p.cast(), _ptr), 80 + 7 * _ptr, 'scroll_offsets');
-  c.eq(viewOffset((v) => v.dirtyResources = p.cast(), _ptr), 80 + 8 * _ptr, 'dirty_resources');
-  c.eq(viewOffset((v) => v.movedIndices = p.cast(), _ptr), 80 + 9 * _ptr, 'moved_indices');
-  c.eq(viewOffset((v) => v.nodeToParagraph = p.cast(), _ptr), 80 + 10 * _ptr, 'node_to_paragraph');
-  c.eq(viewOffset((v) => v.paragraphs = p.cast(), _ptr), 80 + 11 * _ptr, 'paragraphs');
-  c.eq(viewOffset((v) => v.paragraphRuns = p.cast(), _ptr), 80 + 12 * _ptr, 'paragraph_runs');
-  c.eq(viewOffset((v) => v.paragraphText = p.cast(), _ptr), 80 + 13 * _ptr, 'paragraph_text');
-  c.eq(viewOffset((v) => v.commands = p.cast(), _ptr), 80 + 14 * _ptr, 'commands');
-  c.eq(viewOffset((v) => v.commandBytes = p.cast(), _ptr), 80 + 15 * _ptr, 'command_bytes');
-  c.eq(viewOffset((v) => v.overlays = p.cast(), _ptr), 80 + 16 * _ptr, 'overlays');
-  c.eq(viewOffset((v) => v.facts = p.cast(), _ptr), 80 + 17 * _ptr, 'facts');
-  c.eq(viewOffset((v) => v.factCount = 1, 4), 80 + 18 * _ptr, 'fact_count is last');
+  c.eq(viewOffset((v) => v.rows = p.cast(), _ptr), 72, 'rows @72');
+  c.eq(viewOffset((v) => v.tables = p.cast(), _ptr), 72 + 6 * _ptr, 'tables');
+  c.eq(viewOffset((v) => v.scrollOffsets = p.cast(), _ptr), 72 + 7 * _ptr, 'scroll_offsets');
+  c.eq(viewOffset((v) => v.dirtyResources = p.cast(), _ptr), 72 + 8 * _ptr, 'dirty_resources');
+  c.eq(viewOffset((v) => v.movedIndices = p.cast(), _ptr), 72 + 9 * _ptr, 'moved_indices');
+  c.eq(viewOffset((v) => v.nodeToParagraph = p.cast(), _ptr), 72 + 10 * _ptr, 'node_to_paragraph');
+  c.eq(viewOffset((v) => v.paragraphs = p.cast(), _ptr), 72 + 11 * _ptr, 'paragraphs');
+  c.eq(viewOffset((v) => v.paragraphRuns = p.cast(), _ptr), 72 + 12 * _ptr, 'paragraph_runs');
+  c.eq(viewOffset((v) => v.paragraphText = p.cast(), _ptr), 72 + 13 * _ptr, 'paragraph_text');
+  c.eq(viewOffset((v) => v.overlays = p.cast(), _ptr), 72 + 14 * _ptr, 'overlays');
+  c.eq(viewOffset((v) => v.facts = p.cast(), _ptr), 72 + 15 * _ptr, 'facts');
+  c.eq(viewOffset((v) => v.factCount = 1, 4), 72 + 16 * _ptr, 'fact_count is last');
   c.eq(_offsetOf<NveScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NveScrollOffset.y @8');
   int tableOffset(void Function(NveTableView t) write, [int width = 4]) =>
       _offsetOf<NveTableView>(ffi.sizeOf<NveTableView>(), (t) => write(t.ref), width);
@@ -225,44 +220,6 @@ void runRuntimeIngress(Check c) {
     rejects(SceneErrorKind.missingSlab, 'NULL scroll offsets with count', (v) => v.scrollCount = 1);
     rejects(SceneErrorKind.missingSlab, 'NULL dirty resources with count', (v) => v.dirtyResourceCount = 1);
     rejects(SceneErrorKind.missingSlab, 'NULL moved indices with count', (v) => v.movedCount = 1);
-    rejects(SceneErrorKind.missingSlab, 'NULL commands with count', (v) => v.commandCount = 1);
-    rejects(SceneErrorKind.missingSlab, 'NULL command bytes with length', (v) => v.commandBytesLen = 1);
-    rejects(SceneErrorKind.missingSlab, 'misaligned commands slab', (v) {
-      v
-        ..commandCount = 1
-        ..commands = (words.cast<ffi.Uint8>() + 2).cast();
-    });
-    rejects(SceneErrorKind.invalidCommand, 'command payload OOB', (v) {
-      words.asTypedList(6).setAll(0, [1, 2, 1, 1, 2, 4]);
-      v
-        ..commandCount = 1
-        ..commandBytesLen = 4
-        ..commands = words.cast()
-        ..commandBytes = (words + 8).cast();
-    });
-    rejects(SceneErrorKind.invalidCommand, 'command payload u32 overflow', (v) {
-      words.asTypedList(6).setAll(0, [1, 2, 1, 1, 0xFFFFFFFF, 2]);
-      v
-        ..commandCount = 1
-        ..commandBytesLen = 4
-        ..commands = words.cast()
-        ..commandBytes = (words + 8).cast();
-    });
-    reset();
-    words.asTypedList(8).setAll(0, [0x11223344, 0x55667788, 0x01000002, 3, 0, 4, 0xDEADBEEF, 0]);
-    view.ref
-      ..commandCount = 1
-      ..commandBytesLen = 4
-      ..commands = words.cast()
-      ..commandBytes = (words + 6).cast();
-    final withCmd = readScene(view.ref);
-    c.eq(withCmd.commands.count, 1, 'valid command count');
-    final cmd0 = withCmd.commands.at(0);
-    c.eq(cmd0.tableKey, const Key64(0x11223344, 0x55667788), 'command tableKey');
-    c.eq(cmd0.node, 0x01000002, 'command node');
-    c.eq(cmd0.op, 3, 'command op');
-    c.eq(withCmd.commands.payload(0).length, 4, 'command payload len');
-    words.asTypedList(8).fillRange(0, 8, 0);
     rejects(SceneErrorKind.missingSlab, 'NULL overlays with count', (v) => v.overlayCount = 1);
     rejects(SceneErrorKind.missingSlab, 'misaligned overlays slab', (v) {
       v

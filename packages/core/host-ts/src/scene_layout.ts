@@ -35,8 +35,6 @@ export interface SceneLayout {
   readonly paragraphCount: number;
   readonly paragraphRunCount: number;
   readonly paragraphTextLen: number;
-  readonly commandCount: number;
-  readonly commandBytesLen: number;
   readonly overlayCount: number;
   readonly rows: number;
   readonly rects: number;
@@ -52,8 +50,6 @@ export interface SceneLayout {
   readonly paragraphs: number;
   readonly paragraphRuns: number;
   readonly paragraphText: number;
-  readonly commands: number;
-  readonly commandBytes: number;
   readonly overlays: number;
   readonly facts: number;
   readonly factCount: number;

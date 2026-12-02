@@ -283,7 +283,6 @@ impl CompositorScene {
 
         let fx_union = changes.effects_union();
         let has_paint = (fx_union & effect::PAINT) != 0
-            || !changes.commands.is_empty()
             || !changes.resources_defined.is_empty()
             || !changes.resources_released.is_empty()
             || frame_hooks.watches_changes(changes)

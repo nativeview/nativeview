@@ -11,7 +11,6 @@ extension NveLayoutRect: @retroactive LayoutRectABI {}
 extension NveScrollOffset: @retroactive ScrollOffsetABI {}
 extension NveTextRun: @retroactive TextRunABI {}
 extension NveParagraphSpan: @retroactive ParagraphSpanABI {}
-extension NveTableCommand: @retroactive TableCommandABI {}
 extension NveOverlayItem: @retroactive OverlayItemABI {}
 extension NveSceneView: @retroactive SceneViewABI {}
 extension NveSceneFact: @retroactive SceneFactABI {}

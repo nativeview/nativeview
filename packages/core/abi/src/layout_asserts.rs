@@ -21,14 +21,13 @@ use crate::host::{
 };
 use crate::runtime::{
     NveLayoutRect, NveNodeRow, NveOverlayItem, NveParagraphSpan, NveRuntimeConfig,
-    NveRuntimeMetrics, NveRuntimeStatus, NveSceneFact, NveSceneView, NveScrollOffset, NveSurfaceMeasure,
-    NveTableCommand, NveTextParagraphView, NveTextRun, NVE_LAYOUT_RECT_SIZE, NVE_NODE_ROW_SIZE,
-    NVE_OVERLAY_ITEM_SIZE, NVE_PARAGRAPH_SPAN_SIZE, NVE_TABLE_COMMAND_SIZE, NVE_TEXT_RUN_SIZE,
+    NveRuntimeMetrics, NveRuntimeStatus, NveSceneFact, NveSceneView, NveScrollOffset,
+    NveSurfaceMeasure, NveTextParagraphView, NveTextRun, NVE_LAYOUT_RECT_SIZE, NVE_NODE_ROW_SIZE,
+    NVE_OVERLAY_ITEM_SIZE, NVE_PARAGRAPH_SPAN_SIZE, NVE_TEXT_RUN_SIZE,
 };
 use crate::sink::SurfaceToken;
 use crate::value::{
-    NveCommandSlice, NveMapEntry, NvePropEntry, NvePropSlice, NveStrSlice, NveValue,
-    NveValueArray, NveValueData, NveValueMap, NveValueTag,
+    NveMapEntry, NveStrSlice, NveValue, NveValueArray, NveValueData, NveValueMap, NveValueTag,
 };
 
 const PTR_SIZE: usize = size_of::<*const ()>();
@@ -176,25 +175,6 @@ const _: () = {
     assert!(align_of::<NveEventBatch>() == PTR_ALIGN);
     assert!(size_of::<NveEventBatch>() == 2 * PTR_SIZE + 8);
 
-    assert!(offset_of!(NvePropEntry, field_id) == 0);
-    assert!(offset_of!(NvePropEntry, _pad) == 2);
-    assert!(offset_of!(NvePropEntry, value) == 8);
-    assert!(align_of::<NvePropEntry>() == align_of::<NveValue>());
-    assert!(size_of::<NvePropEntry>() == 8 + size_of::<NveValue>());
-
-    assert!(offset_of!(NvePropSlice, entries) == 0);
-    assert!(offset_of!(NvePropSlice, len) == PTR_SIZE);
-    assert!(offset_of!(NvePropSlice, _pad) == PTR_SIZE + 4);
-    assert!(align_of::<NvePropSlice>() == PTR_ALIGN);
-    assert!(size_of::<NvePropSlice>() == PTR_SIZE + 8);
-
-    assert!(offset_of!(NveCommandSlice, opcode) == 0);
-    assert!(offset_of!(NveCommandSlice, arg_count) == 2);
-    assert!(offset_of!(NveCommandSlice, _pad) == 4);
-    assert!(offset_of!(NveCommandSlice, args) == 8);
-    assert!(align_of::<NveCommandSlice>() == PTR_ALIGN);
-    assert!(size_of::<NveCommandSlice>() == 8 + PTR_SIZE);
-
     // ---- Word-table view (table.rs) ----
     assert!(offset_of!(crate::table::NveTableView, key_lo) == 0);
     assert!(offset_of!(crate::table::NveTableView, key_hi) == 4);
@@ -325,15 +305,6 @@ const _: () = {
     assert!(offset_of!(NveTextParagraphView, runs) == 16 + 4 * PTR_SIZE);
     assert!(size_of::<NveTextParagraphView>() == 16 + 5 * PTR_SIZE);
 
-    assert!(size_of::<NveTableCommand>() == NVE_TABLE_COMMAND_SIZE);
-    assert!(align_of::<NveTableCommand>() == 4);
-    assert!(offset_of!(NveTableCommand, table_key_lo) == 0);
-    assert!(offset_of!(NveTableCommand, table_key_hi) == 4);
-    assert!(offset_of!(NveTableCommand, node) == 8);
-    assert!(offset_of!(NveTableCommand, op) == 12);
-    assert!(offset_of!(NveTableCommand, payload_off) == 16);
-    assert!(offset_of!(NveTableCommand, payload_len) == 20);
-
     assert!(offset_of!(NveSceneView, dirty_resource_count) == 48);
     assert!(offset_of!(NveSceneView, moved_count) == 52);
     assert!(offset_of!(NveSceneView, paragraph_count) == 56);
@@ -352,30 +323,26 @@ const _: () = {
     assert!(offset_of!(NveOverlayItem, backdrop_color) == 24);
     assert!(offset_of!(NveOverlayItem, anchor_node_id) == 28);
 
-    assert!(offset_of!(NveSceneView, command_count) == 68);
-    assert!(offset_of!(NveSceneView, command_bytes_len) == 72);
-    assert!(offset_of!(NveSceneView, overlay_count) == 76);
-    assert!(offset_of!(NveSceneView, rows) == 80);
-    assert!(offset_of!(NveSceneView, rects) == 80 + PTR_SIZE);
-    assert!(offset_of!(NveSceneView, text_slab) == 80 + 2 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, children_slab) == 80 + 3 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, dirty_indices) == 80 + 4 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, removed_ids) == 80 + 5 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, tables) == 80 + 6 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, scroll_offsets) == 80 + 7 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, dirty_resources) == 80 + 8 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, moved_indices) == 80 + 9 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, node_to_paragraph) == 80 + 10 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, paragraphs) == 80 + 11 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, paragraph_runs) == 80 + 12 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, paragraph_text) == 80 + 13 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, commands) == 80 + 14 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, command_bytes) == 80 + 15 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, overlays) == 80 + 16 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, facts) == 80 + 17 * PTR_SIZE);
-    assert!(offset_of!(NveSceneView, fact_count) == 80 + 18 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, overlay_count) == 68);
+    assert!(offset_of!(NveSceneView, rows) == 72);
+    assert!(offset_of!(NveSceneView, rects) == 72 + PTR_SIZE);
+    assert!(offset_of!(NveSceneView, text_slab) == 72 + 2 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, children_slab) == 72 + 3 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, dirty_indices) == 72 + 4 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, removed_ids) == 72 + 5 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, tables) == 72 + 6 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, scroll_offsets) == 72 + 7 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, dirty_resources) == 72 + 8 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, moved_indices) == 72 + 9 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, node_to_paragraph) == 72 + 10 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, paragraphs) == 72 + 11 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, paragraph_runs) == 72 + 12 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, paragraph_text) == 72 + 13 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, overlays) == 72 + 14 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, facts) == 72 + 15 * PTR_SIZE);
+    assert!(offset_of!(NveSceneView, fact_count) == 72 + 16 * PTR_SIZE);
     assert!(size_of::<NveSceneView>().is_multiple_of(8));
-    assert!(size_of::<NveSceneView>() == 80 + 18 * PTR_SIZE + 8);
+    assert!(size_of::<NveSceneView>() == 72 + 16 * PTR_SIZE + 8);
     assert!(offset_of!(NveSceneFact, fact_id) == 0);
     assert!(offset_of!(NveSceneFact, stride) == 8);
     assert!(offset_of!(NveSceneFact, count) == 12);
@@ -436,25 +403,6 @@ const _: () = {
     assert!(offset_of!(NveEventBatch, event_count) == 16);
     assert!(offset_of!(NveEventBatch, bytes_len) == 20);
 
-    assert!(size_of::<NvePropEntry>() == 32);
-    assert!(align_of::<NvePropEntry>() == 8);
-    assert!(offset_of!(NvePropEntry, field_id) == 0);
-    assert!(offset_of!(NvePropEntry, _pad) == 2);
-    assert!(offset_of!(NvePropEntry, value) == 8);
-
-    assert!(size_of::<NvePropSlice>() == 16);
-    assert!(align_of::<NvePropSlice>() == 8);
-    assert!(offset_of!(NvePropSlice, entries) == 0);
-    assert!(offset_of!(NvePropSlice, len) == 8);
-    assert!(offset_of!(NvePropSlice, _pad) == 12);
-
-    assert!(size_of::<NveCommandSlice>() == 16);
-    assert!(align_of::<NveCommandSlice>() == 8);
-    assert!(offset_of!(NveCommandSlice, opcode) == 0);
-    assert!(offset_of!(NveCommandSlice, arg_count) == 2);
-    assert!(offset_of!(NveCommandSlice, _pad) == 4);
-    assert!(offset_of!(NveCommandSlice, args) == 8);
-
     assert!(size_of::<NveHostCallbacks>() == 24);
 
     assert!(size_of::<crate::table::NveTableView>() == 72);
@@ -462,7 +410,7 @@ const _: () = {
 
     assert!(size_of::<NveTextParagraphView>() == 56);
     assert!(align_of::<NveTextParagraphView>() == 8);
-    assert!(size_of::<NveSceneView>() == 232);
+    assert!(size_of::<NveSceneView>() == 208);
     assert!(size_of::<NveSceneFact>() == 24);
     assert!(align_of::<NveSceneView>() == 8);
     assert!(align_of::<NveMappedPlane>() == 8);

@@ -163,22 +163,6 @@ public final class PackedSceneBuilder {
     private final List<PackedTable> tables = new ArrayList<>();
     private final ByteArrayOutputStream text = new ByteArrayOutputStream();
     private final ByteArrayOutputStream paragraphText = new ByteArrayOutputStream();
-    private static final class BuiltCommand {
-        final Key64 tableKey;
-        final int nodeId;
-        final int op;
-        final int payloadOff;
-        final int payloadLen;
-
-        BuiltCommand(Key64 tableKey, int nodeId, int op, int payloadOff, int payloadLen) {
-            this.tableKey = tableKey;
-            this.nodeId = nodeId;
-            this.op = op;
-            this.payloadOff = payloadOff;
-            this.payloadLen = payloadLen;
-        }
-    }
-
     private final List<ParagraphSpec> paragraphs = new ArrayList<>();
     private final List<BuiltRun> paragraphRuns = new ArrayList<>();
     private final int[] nodeToParagraph;
@@ -207,8 +191,6 @@ public final class PackedSceneBuilder {
         }
     }
 
-    private final List<BuiltCommand> commands = new ArrayList<>();
-    private final ByteArrayOutputStream commandBytes = new ByteArrayOutputStream();
     private final List<BuiltOverlay> overlays = new ArrayList<>();
     /** Closed overlay roots published {@code TOP_LAYER_STATE_HIDDEN}. */
     private final List<Integer> hiddenOverlays = new ArrayList<>();
@@ -378,15 +360,6 @@ public final class PackedSceneBuilder {
         return this;
     }
 
-    /** Appends an imperative per-frame table command (`NveTableCommand`). */
-    public PackedSceneBuilder command(Key64 tableKey, int nodeId, int op, byte[] payload) {
-        final int off = commandBytes.size();
-        final int len = payload == null ? 0 : payload.length;
-        if (len > 0) commandBytes.write(payload, 0, len);
-        commands.add(new BuiltCommand(tableKey, nodeId, op, off, len));
-        return this;
-    }
-
     /** An open top-layer overlay (published {@code HOISTED}) with the default scrim color. */
     public PackedSceneBuilder overlay(int nodeIndex, float x, float y, float width, float height, int flags, int layer) {
         return overlay(nodeIndex, x, y, width, height, flags, layer, DEFAULT_BACKDROP_COLOR);
@@ -457,8 +430,6 @@ public final class PackedSceneBuilder {
         h[H_PARAGRAPH_COUNT] = paragraphs.size();
         h[H_PARAGRAPH_RUN_COUNT] = paragraphRuns.size();
         h[H_PARAGRAPH_TEXT_LEN] = paragraphText.size();
-        h[H_COMMAND_COUNT] = commands.size();
-        h[H_COMMAND_BYTES_LEN] = commandBytes.size();
         h[H_OVERLAY_COUNT] = overlays.size();
         for (int t = 0; t < tables.size(); t++) tables.get(t).writeHeader(h, H_TABLES + t * TABLE_HEADER_STRIDE, capacity);
         return h;
@@ -556,22 +527,6 @@ public final class PackedSceneBuilder {
         s[S_PARAGRAPHS] = paraBuf;
         s[S_PARAGRAPH_RUNS] = runsBuf;
         s[S_PARAGRAPH_TEXT] = pTextBuf;
-        final ByteBuffer cmdBuf = buf(commands.size() * NveRuntimeAbi.SIZEOF_TABLE_COMMAND);
-        for (int k = 0; k < commands.size(); k++) {
-            final BuiltCommand c = commands.get(k);
-            final int at = k * NveRuntimeAbi.SIZEOF_TABLE_COMMAND;
-            cmdBuf.putInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_TABLE_KEY_LO, (int) c.tableKey.value());
-            cmdBuf.putInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_TABLE_KEY_HI, (int) (c.tableKey.value() >>> 32));
-            cmdBuf.putInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_NODE, c.nodeId);
-            cmdBuf.putInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_OP, c.op);
-            cmdBuf.putInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_OFF, c.payloadOff);
-            cmdBuf.putInt(at + NveRuntimeAbi.TABLE_COMMAND_OFFSET_PAYLOAD_LEN, c.payloadLen);
-        }
-        final byte[] cmdPayloadBytes = commandBytes.toByteArray();
-        final ByteBuffer cmdBytesBuf = buf(cmdPayloadBytes.length);
-        for (int k = 0; k < cmdPayloadBytes.length; k++) cmdBytesBuf.put(k, cmdPayloadBytes[k]);
-        s[S_COMMANDS] = cmdBuf;
-        s[S_COMMAND_BYTES] = cmdBytesBuf;
         final ByteBuffer ovBuf = buf(overlays.size() * NveRuntimeAbi.SIZEOF_OVERLAY_ITEM);
         for (int k = 0; k < overlays.size(); k++) {
             final BuiltOverlay o = overlays.get(k);

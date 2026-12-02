@@ -42,10 +42,6 @@ public struct SceneReader<View: SceneViewABI> {
     public let paragraphRuns: UnsafeBufferPointer<View.TextRun>
     /// Compiled multi-run paragraph UTF-8 text slab (`NveSceneView.paragraph_text`).
     public let paragraphText: UnsafeBufferPointer<UInt8>
-    /// Imperative per-frame table commands (`NveSceneView.commands`).
-    public let commands: UnsafeBufferPointer<View.TableCommand>
-    /// Contiguous payload byte slab referenced by `commands` (`NveSceneView.command_bytes`).
-    public let commandBytes: UnsafeBufferPointer<UInt8>
     /// Open top-layer overlays in back-to-front paint/hit-test order (`NveSceneView.overlays`).
     public let overlays: UnsafeBufferPointer<View.OverlayItem>
     /// The validated scene facts (`topLayerStates`, `closeTarget`, `topmostModal`; read node states via `topLayerState(for:)`).
@@ -76,8 +72,6 @@ public struct SceneReader<View: SceneViewABI> {
         let paragraphs = try buffer(v.paragraphs, v.paragraph_count)
         let paragraphRuns = try buffer(v.paragraph_runs, v.paragraph_run_count)
         let paragraphText = try buffer(v.paragraph_text, v.paragraph_text_len)
-        let commands = try buffer(v.commands, v.command_count)
-        let commandBytes = try buffer(v.command_bytes, v.command_bytes_len)
         let overlays = try buffer(v.overlays, v.overlay_count)
         _ = try buffer(v.facts, v.fact_count)
         guard Utf8.isValid(UnsafeRawBufferPointer(text)), Utf8.isValid(UnsafeRawBufferPointer(paragraphText)) else {
@@ -118,11 +112,6 @@ public struct SceneReader<View: SceneViewABI> {
             }
             guard cursor == span.text_len else { throw .invalidParagraph }
         }
-        for cmd in commands {
-            guard Self.range(cmd.payload_off, cmd.payload_len, within: commandBytes.count) != nil else {
-                throw .invalidCommand
-            }
-        }
         func isLive(_ raw: UInt32) -> Bool {
             let nid = NodeId(raw: raw)
             guard nid.index > 0, nid.index < rows.count else { return false }
@@ -156,7 +145,7 @@ public struct SceneReader<View: SceneViewABI> {
             childrenSlab: children, dirtyIndices: dirty, movedIndices: moved, removedIds: removed, tables: tables,
             scrollOffsets: scrolls, dirtyResources: dirtyResources, nodeToParagraph: nodeToParagraph,
             paragraphs: paragraphs, paragraphRuns: paragraphRuns, paragraphText: paragraphText,
-            commands: commands, commandBytes: commandBytes, overlays: overlays, facts: facts)
+            overlays: overlays, facts: facts)
     }
 
     /// O(1) top-layer state of packed `id`; `.none` for stale or out-of-range ids. Hosts never
@@ -235,13 +224,6 @@ public struct SceneReader<View: SceneViewABI> {
 
     public func runFontFamily(for run: View.TextRun) -> String? {
         run.font_family_len == 0 ? "" : text(offset: run.font_family_off, len: run.font_family_len)
-    }
-
-    public func commandPayload(for cmd: View.TableCommand) -> UnsafeBufferPointer<UInt8>? {
-        guard let (start, end) = Self.range(cmd.payload_off, cmd.payload_len, within: commandBytes.count) else {
-            return nil
-        }
-        return UnsafeBufferPointer(rebasing: commandBytes[start..<end])
     }
 
     /// Current `NodeId` of live slot `index`.

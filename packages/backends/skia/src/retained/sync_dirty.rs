@@ -173,7 +173,6 @@ impl CompositorScene {
             .touched
             .iter()
             .copied()
-            .chain(changes.commands.iter().map(|c| c.node))
             .chain(plugin_dirty_nodes.iter().copied())
         {
             if env.store.is_live(id)
@@ -578,7 +577,6 @@ impl CompositorScene {
     ) -> bool {
         if !changes.resources_defined.is_empty()
             || !changes.resources_released.is_empty()
-            || !changes.commands.is_empty()
             || env.frame_hooks.watches_changes(changes)
             || !changes
                 .tables()

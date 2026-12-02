@@ -38,7 +38,7 @@ impl Scalar {
         Some(match s {
             "bool" => Self::Bool,
             "u8" | "PrimarySlot" => Self::U8,
-            "u16" | "ShortLen" | "PropFieldId" => Self::U16,
+            "u16" | "ShortLen" => Self::U16,
             "u32" | "NodeIndex" | "Word" => Self::U32,
             "u64" => Self::U64,
             "i32" | "ZIndex" => Self::I32,

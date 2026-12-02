@@ -1,8 +1,8 @@
 use std::mem::size_of;
 
 use crate::{
-    ByteLen, DecodeError, EventBatchBuf, NodeId, NveBufferSlice, NveEventBatch, PropFieldId,
-    SurfaceId, TimestampUs, ValidatedEvents,
+    ByteLen, DecodeError, EventBatchBuf, NodeId, NveBufferSlice, NveEventBatch, SurfaceId,
+    TimestampUs, ValidatedEvents,
 };
 
 use super::*;
@@ -198,137 +198,6 @@ fn rejects_null_non_empty_misaligned_and_overflowing_raw_slices() {
     }
 }
 
-#[test]
-fn prop_slice_and_command_slice_zero_copy_roundtrip_and_guards() {
-    // 1. NvePropSlice / NvePropSliceRef zero-copy roundtrip & O(n) field_id lookup.
-    let label = "hello-zero-copy";
-    let payload = [0xDEu8, 0xAD, 0xBE, 0xEF];
-    let prop_entries = [
-        NvePropEntry::new(PropFieldId(1), NveValue::bool(true)),
-        NvePropEntry::new(PropFieldId(7), NveValue::i64(-12345)),
-        NvePropEntry::new(PropFieldId(42), NveValue::from_str(label)),
-        NvePropEntry::new(PropFieldId(99), NveValue::from_bytes(&payload)),
-    ];
-    let raw_props = NvePropSlice::from_slice(&prop_entries);
-    assert_eq!(raw_props.len, 4);
-    assert_eq!(raw_props._pad, 0);
-
-    // SAFETY: Stack backing slices outlive the borrowed refs, and hostile raw structs are rejected by pointer/alignment validation before dereferencing.
-    unsafe {
-        let props_ref = NvePropSliceRef::try_from_raw(raw_props).expect("valid prop slice");
-        assert_eq!(props_ref.len(), 4);
-        assert!(!props_ref.is_empty());
-        assert_eq!(
-            props_ref.get(PropFieldId(1)).and_then(|v| v.as_bool()),
-            Some(true)
-        );
-        assert_eq!(
-            props_ref.get(PropFieldId(7)).and_then(|v| v.as_i64()),
-            Some(-12345)
-        );
-        let borrowed_str = props_ref
-            .get(PropFieldId(42))
-            .and_then(|v| v.as_str())
-            .unwrap();
-        assert_eq!(borrowed_str, label);
-        assert_eq!(borrowed_str.as_ptr(), label.as_ptr(), "must be zero-copy");
-        let borrowed_bytes = props_ref
-            .get(PropFieldId(99))
-            .and_then(|v| v.as_bytes())
-            .unwrap();
-        assert_eq!(borrowed_bytes, &payload);
-        assert_eq!(borrowed_bytes.as_ptr(), payload.as_ptr(), "must be zero-copy");
-        assert!(props_ref.get(PropFieldId(404)).is_none());
-        assert_eq!(props_ref.entry(2).map(|(id, _)| id), Some(PropFieldId(42)));
-        assert!(props_ref.entry(4).is_none());
-        let ids: Vec<PropFieldId> = props_ref.iter().map(|(id, _)| id).collect();
-        assert_eq!(
-            ids,
-            vec![
-                PropFieldId(1),
-                PropFieldId(7),
-                PropFieldId(42),
-                PropFieldId(99)
-            ]
-        );
-
-        // Empty / null / misaligned guards for NvePropSlice.
-        let empty_props = NvePropSliceRef::try_from_raw(NvePropSlice::EMPTY).expect("empty");
-        assert!(empty_props.is_empty());
-        assert!(empty_props.get(PropFieldId(1)).is_none());
-
-        let null_non_empty = NvePropSlice {
-            entries: std::ptr::null(),
-            len: 3,
-            _pad: 0,
-        };
-        assert!(null_non_empty.try_as_slice().is_none());
-        assert!(null_non_empty.as_slice().is_empty());
-        assert!(NvePropSliceRef::try_from_raw(null_non_empty).is_none());
-        assert!(NvePropSliceRef::from_raw(null_non_empty).is_empty());
-
-        let misaligned_props = NvePropSlice {
-            entries: std::ptr::without_provenance(1),
-            len: 1,
-            _pad: 0,
-        };
-        assert!(NvePropSliceRef::try_from_raw(misaligned_props).is_none());
-        assert!(NvePropSliceRef::from_raw(misaligned_props).is_empty());
-
-        // 2. NveCommandSlice / NveCommandSliceRef zero-copy roundtrip & guards.
-        let cmd_target = "scrollTo";
-        let cmd_args = [
-            NveValue::from_str(cmd_target),
-            NveValue::f64(120.5),
-            NveValue::bool(true),
-        ];
-        let raw_cmd = NveCommandSlice::from_args(0x0009, &cmd_args);
-        assert_eq!(raw_cmd.opcode, 9);
-        assert_eq!(raw_cmd.arg_count, 3);
-        assert_eq!(raw_cmd._pad, 0);
-
-        let cmd_ref = NveCommandSliceRef::try_from_raw(raw_cmd).expect("valid command");
-        assert_eq!(cmd_ref.opcode(), 9);
-        assert_eq!(cmd_ref.len(), 3);
-        assert!(!cmd_ref.is_empty());
-        let arg0 = cmd_ref.arg(0).and_then(|v| v.as_str()).unwrap();
-        assert_eq!(arg0, cmd_target);
-        assert_eq!(arg0.as_ptr(), cmd_target.as_ptr(), "must be zero-copy");
-        assert_eq!(cmd_ref.arg(1).and_then(|v| v.as_f64()), Some(120.5));
-        assert_eq!(cmd_ref.arg(2).and_then(|v| v.as_bool()), Some(true));
-        assert!(cmd_ref.arg(3).is_none());
-        assert_eq!(cmd_ref.args().len(), 3);
-        assert_eq!(cmd_ref.iter().count(), 3);
-
-        // Empty / null / misaligned guards for NveCommandSlice.
-        let empty_cmd =
-            NveCommandSliceRef::try_from_raw(NveCommandSlice::empty(5)).expect("empty command");
-        assert_eq!(empty_cmd.opcode(), 5);
-        assert!(empty_cmd.is_empty());
-        assert!(empty_cmd.arg(0).is_none());
-
-        let null_cmd = NveCommandSlice {
-            opcode: 7,
-            arg_count: 2,
-            _pad: 0,
-            args: std::ptr::null(),
-        };
-        assert!(null_cmd.try_args_slice().is_none());
-        assert!(null_cmd.args_slice().is_empty());
-        assert!(NveCommandSliceRef::try_from_raw(null_cmd).is_none());
-        let fallback_cmd = NveCommandSliceRef::from_raw(null_cmd);
-        assert_eq!(fallback_cmd.opcode(), 7);
-        assert!(fallback_cmd.is_empty());
-
-        let misaligned_cmd = NveCommandSlice {
-            opcode: 8,
-            arg_count: 1,
-            _pad: 0,
-            args: std::ptr::without_provenance(1),
-        };
-        assert!(NveCommandSliceRef::try_from_raw(misaligned_cmd).is_none());
-    }
-}
 
 #[test]
 fn debug_nve_value_ref_caps_recursion_depth_and_byte_preview() {

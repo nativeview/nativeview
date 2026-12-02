@@ -50,20 +50,6 @@ public protocol TextRunABI {
     var run_flags: UInt8 { get }
 }
 
-/// Shape of the generated C `NveTableCommand` (24 bytes): one imperative per-frame table command.
-public protocol TableCommandABI {
-    var table_key_lo: UInt32 { get }
-    var table_key_hi: UInt32 { get }
-    var node: UInt32 { get }
-    var op: UInt32 { get }
-    var payload_off: UInt32 { get }
-    var payload_len: UInt32 { get }
-}
-
-public extension TableCommandABI {
-    var tableKey: Key64 { Key64(lo: table_key_lo, hi: table_key_hi) }
-}
-
 /// Shape of the generated C `NveOverlayItem` (32 bytes): one open top-layer overlay in viewport coordinates.
 public protocol OverlayItemABI {
     var node_id: UInt32 { get }
@@ -123,7 +109,6 @@ public protocol SceneViewABI {
     associatedtype Scroll: ScrollOffsetABI
     associatedtype ParagraphSpan: ParagraphSpanABI
     associatedtype TextRun: TextRunABI
-    associatedtype TableCommand: TableCommandABI
     associatedtype OverlayItem: OverlayItemABI
     associatedtype Fact: SceneFactABI
 
@@ -142,8 +127,6 @@ public protocol SceneViewABI {
     var paragraph_count: UInt32 { get }
     var paragraph_run_count: UInt32 { get }
     var paragraph_text_len: UInt32 { get }
-    var command_count: UInt32 { get }
-    var command_bytes_len: UInt32 { get }
     var overlay_count: UInt32 { get }
     var rows: UnsafePointer<Row>! { get }
     var rects: UnsafePointer<Rect>! { get }
@@ -159,8 +142,6 @@ public protocol SceneViewABI {
     var paragraphs: UnsafePointer<ParagraphSpan>! { get }
     var paragraph_runs: UnsafePointer<TextRun>! { get }
     var paragraph_text: UnsafePointer<UInt8>! { get }
-    var commands: UnsafePointer<TableCommand>! { get }
-    var command_bytes: UnsafePointer<UInt8>! { get }
     var overlays: UnsafePointer<OverlayItem>! { get }
     var facts: UnsafePointer<Fact>! { get }
     var fact_count: UInt32 { get }
@@ -180,8 +161,6 @@ public enum SceneError: Error, Equatable, Sendable {
     case unsortedIds
     /// Paragraph mapping, span range, run partition, UTF-8 boundary, or font-family slice is invalid.
     case invalidParagraph
-    /// A published table command's payload span exceeds `command_bytes_len`.
-    case invalidCommand
     /// An `NveOverlayItem` entry has an invalid/dead/stale/duplicate node id, non-finite rect, layer, flags, or pad.
     case invalidOverlay
     /// The `facts` table is rejected by the generated `SceneFacts.resolve`.

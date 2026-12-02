@@ -404,30 +404,7 @@ impl WebStoreRenderer {
         mutations
     }
 
-    /// Step 3: dispatch typed imperative commands to registered `WebTableSystem`s.
-    fn dispatch_commands_step3(
-        &mut self,
-        store: &NodeStore,
-        changes: &ChangeSet,
-        #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
-    ) -> u32 {
-        let mut mutations = 0u32;
-        for cmd in &changes.commands {
-            if let Some(sys) = self.registry.get(cmd.table).cloned() {
-                let mut ctx = self.commit_ctx(
-                    cmd.table,
-                    false,
-                    #[cfg(target_arch = "wasm32")]
-                    live_elements.and_then(|m| m.get(&cmd.node)),
-                );
-                sys.handle_command(&mut ctx, store, cmd.node, cmd.op, changes.command_payload(cmd));
-                mutations += 1;
-            }
-        }
-        mutations
-    }
-
-    /// Unified Step 1 -> 2 -> 2a -> 2b -> 3 plugin commit orchestrator shared by `wasm32` live DOM
+    /// Unified Step 1 -> 2 -> 2a -> 2b plugin commit orchestrator shared by `wasm32` live DOM
     /// retag and native/wasm32 unit tests via [`ctx::RetagElementSink`]. Step 2a replays the
     /// FINAL mirrors onto retagged elements, so Step-2 retractions (`remove_attr`,
     /// `forget_attr`) are never undone by a replay of the previous frame's state, and values
@@ -467,7 +444,7 @@ impl WebStoreRenderer {
                 on_sync,
             );
         }
-        mutations + self.dispatch_commands_step3(store, changes, #[cfg(target_arch = "wasm32")] live_dom)
+        mutations
     }
 
     /// Replays resolved plugin mirrors and `sync_retagged_element` onto elements retagged AFTER
@@ -517,7 +494,7 @@ impl WebStoreRenderer {
         {
             let mut mutations = self.detach_plugins_step1(changes);
             mutations += self.commit_plugins_step2(store, changes, #[cfg(test)] &[]);
-            mutations + self.dispatch_commands_step3(store, changes)
+            mutations
         }
     }
 

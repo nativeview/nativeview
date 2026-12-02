@@ -7,7 +7,6 @@ import {
   NVE_ROW_INDEX_PAGE_LEN,
   NVE_SCENE_VIEW_LAYOUT,
   NVE_SCROLL_OFFSET_LAYOUT,
-  NVE_TABLE_COMMAND_LAYOUT,
   SceneReader,
 } from '../src/index.ts';
 import {
@@ -37,8 +36,6 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.frameId,
       WASM32.nodeCapacity,
       WASM32.paragraphCount,
-      WASM32.commandCount,
-      WASM32.commandBytesLen,
       WASM32.overlayCount,
       WASM32.rows,
       WASM32.rects,
@@ -48,13 +45,11 @@ test('wasm32 scene layout offsets are locked', () => {
       WASM32.paragraphs,
       WASM32.paragraphRuns,
       WASM32.paragraphText,
-      WASM32.commands,
-      WASM32.commandBytes,
       WASM32.overlays,
       WASM32.facts,
       WASM32.factCount,
     ],
-    [0, 8, 16, 56, 68, 72, 76, 80, 84, 104, 116, 120, 124, 128, 132, 136, 140, 144, 148, 152],
+    [0, 8, 16, 56, 68, 72, 76, 96, 108, 112, 116, 120, 124, 128, 132, 136],
   );
   assert.deepEqual(
     [WASM32.sceneFact.size, WASM32.sceneFact.factId, WASM32.sceneFact.stride, WASM32.sceneFact.count, WASM32.sceneFact.data],
@@ -64,11 +59,10 @@ test('wasm32 scene layout offsets are locked', () => {
   assert.equal(NODE_ROW_BYTES, 32);
   assert.equal(LAYOUT_RECT_BYTES, 16);
   assert.equal(NVE_SCROLL_OFFSET_LAYOUT.size, 12);
-  assert.equal(NVE_TABLE_COMMAND_LAYOUT.size, 24);
   assert.equal(NVE_OVERLAY_ITEM_LAYOUT.size, 32);
   assert.equal(NVE_OVERLAY_ITEM_LAYOUT.backdropColor, 24);
   assert.equal(NVE_OVERLAY_ITEM_LAYOUT.anchorNodeId, 28);
-  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 160);
+  assert.equal(NVE_SCENE_VIEW_LAYOUT.size, 144);
 });
 
 test('scene from wasm32 linear memory', () => {

@@ -587,26 +587,6 @@ impl fmt::UpperHex for InterfaceId {
     }
 }
 
-/// Direct prop field index in `NvePropEntry`.
-#[repr(transparent)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, NveCodec)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(transparent))]
-pub struct PropFieldId(pub u16);
-
-impl PropFieldId {
-    #[inline(always)]
-    pub const fn raw(self) -> u16 {
-        self.0
-    }
-}
-
-impl fmt::Display for PropFieldId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
 const _: () = {
     assert!(size_of::<NodeIndex>() == 4 && align_of::<NodeIndex>() == align_of::<u32>());
     assert!(size_of::<DurationMs>() == 4 && align_of::<DurationMs>() == align_of::<u32>());
@@ -614,7 +594,6 @@ const _: () = {
     assert!(size_of::<ShortLen>() == 2 && align_of::<ShortLen>() == align_of::<u16>());
     assert!(size_of::<PrimarySlot>() == 1 && align_of::<PrimarySlot>() == align_of::<u8>());
     assert!(size_of::<ZIndex>() == 4 && align_of::<ZIndex>() == align_of::<i32>());
-    assert!(size_of::<PropFieldId>() == 2 && align_of::<PropFieldId>() == align_of::<u16>());
 };
 
 #[cfg(test)]

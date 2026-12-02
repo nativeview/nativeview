@@ -36,8 +36,8 @@ NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, width) == 0, "NveSurfaceMeasure.wi
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, height) == 4, "NveSurfaceMeasure.height @4");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, first_baseline) == 8, "NveSurfaceMeasure.first_baseline @8");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, last_baseline) == 12, "NveSurfaceMeasure.last_baseline @12");
-NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneView) == 232, "NveSceneView is 232 bytes on 64-bit");
-NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NveSceneView) == 160, "NveSceneView is 160 bytes on 32-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(NveSceneView) == 208, "NveSceneView is 208 bytes on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(NveSceneView) == 144, "NveSceneView is 144 bytes on 32-bit");
 
 using nve::host::field;
 using nve::host::Key64;
@@ -419,71 +419,6 @@ void test_scene_reader_paragraphs() {
   }
 }
 
-void test_scene_reader_commands() {
-  SceneFixture fx;
-  const Key64 web_key = Key64::of("nve.web_view");
-  const std::string_view payload = "https://nve.dev";
-  const std::array<NveTableCommand, 2> cmds = {
-      NveTableCommand{web_key.lo(), web_key.hi(), (1u << 24u) | 1u, 1u, 0u, static_cast<uint32_t>(payload.size())},
-      NveTableCommand{web_key.lo(), web_key.hi(), (1u << 24u) | 1u, 2u, static_cast<uint32_t>(payload.size()), 0u},
-  };
-  NveSceneView v = fx.view();
-  v.command_count = static_cast<uint32_t>(cmds.size());
-  v.command_bytes_len = static_cast<uint32_t>(payload.size());
-  v.commands = cmds.data();
-  v.command_bytes = reinterpret_cast<const uint8_t*>(payload.data());
-
-  SceneError err = SceneError::NullView;
-  const auto scene = SceneReader::open(&v, kSchema, &err);
-  CHECK(scene.has_value() && err == SceneError::None);
-  if (scene) {
-    CHECK(scene->commands().size() == 2u);
-    CHECK(Key64::from_halves(scene->commands()[0].table_key_lo, scene->commands()[0].table_key_hi) == web_key);
-    const auto p0 = scene->command_payload(scene->commands()[0]);
-    CHECK(std::string_view(reinterpret_cast<const char*>(p0.data()), p0.size()) == payload);
-    CHECK(scene->command_payload(scene->commands()[1]).empty());
-  }
-
-  // NULL slabs with non-zero counts rejected.
-  {
-    NveSceneView bv = v;
-    bv.commands = nullptr;
-    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::NullSlab);
-  }
-  {
-    NveSceneView bv = v;
-    bv.command_bytes = nullptr;
-    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::NullSlab);
-  }
-  // Misaligned commands pointer rejected.
-  {
-    alignas(NveTableCommand) uint8_t unaligned[sizeof(NveTableCommand) + 4u]{};
-    NveSceneView bv = v;
-    bv.command_count = 1u;
-    bv.commands = reinterpret_cast<const NveTableCommand*>(unaligned + 1u);
-    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::MisalignedSlab);
-  }
-  // Out-of-bounds payload_off + payload_len (including u32 overflow) rejected.
-  {
-    NveTableCommand oob = cmds[0];
-    oob.payload_off = static_cast<uint32_t>(payload.size());
-    oob.payload_len = 1u;
-    NveSceneView bv = v;
-    bv.command_count = 1u;
-    bv.commands = &oob;
-    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidCommand);
-  }
-  {
-    NveTableCommand wrap = cmds[0];
-    wrap.payload_off = 0xFFFFFFFFu;
-    wrap.payload_len = 2u;
-    NveSceneView bv = v;
-    bv.command_count = 1u;
-    bv.commands = &wrap;
-    CHECK(!SceneReader::open(&bv, kSchema, &err).has_value() && err == SceneError::InvalidCommand);
-  }
-}
-
 void test_count_fits_with_32_bit_limits() {
   // The address-space guard is parameterized, so this 64-bit run exercises 32-bit limits directly.
   constexpr uint64_t kPtrdiff32 = 0x7FFFFFFFu;  // PTRDIFF_MAX on a 32-bit host
@@ -526,7 +461,6 @@ int main() {
   test_scene_reader();
   test_scene_reader_rejects();
   test_scene_reader_paragraphs();
-  test_scene_reader_commands();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_table_scene_test: %d failure(s)\n", g_failures);
     return 1;

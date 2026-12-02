@@ -76,7 +76,6 @@ impl Pair {
         a.sort();
         b.sort();
         assert_eq!(a, b);
-        assert_eq!(c.commands.len(), self.dst_changes.commands.len());
         let s_stats = self.src.stats();
         let d_stats = self.dst.stats();
         assert_eq!(s_stats.live_nodes, d_stats.live_nodes);
@@ -103,7 +102,6 @@ fn nve2_roundtrip_mirrors_store_across_frames() {
             .shadows(Some(Shadows(vec![1.0, 2.5])));
         tx.edit::<Visual>(b).shadows(Some(Shadows(vec![1.0, 2.5])));
         tx.edit::<Text>(c).text("leaf");
-        tx.command::<Text>(c, 7, b"focus");
     });
     let ch = p.frame(|tx| {
         tx.edit::<Visual>(a).opacity(0.25).label("bye");
@@ -408,15 +406,7 @@ fn wire_rejects_dos_and_structural_corruption_vectors() {
     );
     assert_eq!(apply(&cycle_frame), Err(WireError::InvalidChildren));
 
-    // 7. Same-frame command on a removed node must NOT poison the wire stream with DeadNode.
-    let mut p = Pair::new();
-    let mut target = NodeId::NULL;
-    p.frame(|tx| {
-        target = tx.create();
-        tx.set_children(NodeId::ROOT, &[target]);
-    });
-    p.frame(|tx| {
-        tx.command::<Visual>(target, 7, &[1, 2, 3]);
-        tx.remove(target);
-    });
+    // 7. Retired opcode 10 (`Op::Commands`) is rejected as `WireError::UnknownOp(10)`.
+    let retired_cmd_frame = build_frame(0, &[(10, 0, 0, &[])]);
+    assert_eq!(apply(&retired_cmd_frame), Err(WireError::UnknownOp(10)));
 }

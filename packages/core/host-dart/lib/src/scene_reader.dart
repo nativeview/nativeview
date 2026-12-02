@@ -10,7 +10,6 @@ library;
 
 import 'dart:typed_data';
 
-import 'command_slab.dart';
 import 'generated/nve_abi_const.generated.dart' show nveTopLayerStateHoisted;
 import 'generated/scene_facts.generated.dart';
 import 'key64.dart';
@@ -19,7 +18,6 @@ import 'paragraph_slabs.dart';
 import 'table_reader.dart';
 import 'utf8.dart';
 
-export 'command_slab.dart';
 export 'overlay_slab.dart';
 export 'paragraph_slabs.dart';
 
@@ -29,7 +27,6 @@ enum SceneErrorKind {
   invalidUtf8,
   invalidTable,
   invalidParagraph,
-  invalidCommand,
   invalidOverlay,
   /// The `facts` table is rejected by the generated `SceneFacts.resolve`.
   invalidSceneFact,
@@ -107,8 +104,6 @@ final class SceneReader {
     Uint32List? paragraphs,
     Uint32List? paragraphRuns,
     Uint8List? paragraphText,
-    Uint32List? commands,
-    Uint8List? commandBytes,
     Uint32List? overlays,
     TopLayerTreeScratch? treeScratch,
   })  : _rows = rows,
@@ -238,7 +233,6 @@ final class SceneReader {
     } on SceneFactException catch (e) {
       throw SceneException(SceneErrorKind.invalidSceneFact, e.toString());
     }
-    this.commands = CommandSlab(commands ?? Uint32List(0), commandBytes ?? Uint8List(0));
     this.overlays =
         OverlaySlab(this, overlays ?? Uint32List(0), this.facts.topLayerStates, this.facts.topmostModal, treeScratch);
     // The close target and the topmost modal are open overlays (liveness checked by resolve).
@@ -258,9 +252,6 @@ final class SceneReader {
 
   /// The frame's validated top-layer overlays and the anchor-aware press check.
   late final OverlaySlab overlays;
-
-  /// The frame's validated per-node table commands.
-  late final CommandSlab commands;
 
   /// Exact 64-bit frame counter.
   final Key64 frameId;

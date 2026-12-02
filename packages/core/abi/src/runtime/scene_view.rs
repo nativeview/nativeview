@@ -8,7 +8,7 @@ use crate::table::NveTableView;
 
 use super::{
     NveLayoutRect, NveNodeRow, NveOverlayItem, NveParagraphSpan, NveSceneFact, NveScrollOffset,
-    NveTableCommand, NveTextRun, NVE_RUNTIME_SCHEMA_HASH,
+    NveTextRun, NVE_RUNTIME_SCHEMA_HASH,
 };
 
 /// Zero-copy borrowed scene view guarded by `scene_acquire` / `scene_release`.
@@ -18,8 +18,8 @@ use super::{
 /// `NveTableView`s, and per-container `NveScrollOffset`s straight from the store's slabs (no
 /// per-node intermediate record).
 ///
-/// `align(8)` keeps one layout on every data model (`80 + 18 pointers + 8` bytes: 232 on 64-bit,
-/// 160 on 32-bit), also on i686, whose `u64` aligns to 4.
+/// `align(8)` keeps one layout on every data model (`72 + 16 pointers + 8` bytes: 208 on 64-bit,
+/// 144 on 32-bit), also on i686, whose `u64` aligns to 4.
 #[repr(C, align(8))]
 #[derive(Debug, Clone, Copy, NveAbi)]
 pub struct NveSceneView {
@@ -70,14 +70,8 @@ pub struct NveSceneView {
     /// Byte length of concatenated UTF-8 `paragraph_text`.
     #[nve_abi(offset = 64, c_type = "NveByteLen")]
     pub paragraph_text_len: ByteLen,
-    /// Count of imperative per-frame [`NveTableCommand`] entries in `commands`.
-    #[nve_abi(offset = 68)]
-    pub command_count: u32,
-    /// Byte length of the contiguous command payload slab `command_bytes`.
-    #[nve_abi(offset = 72, c_type = "NveByteLen")]
-    pub command_bytes_len: ByteLen,
     /// Number of open top-layer [`NveOverlayItem`] entries in `overlays` (back-to-front paint order).
-    #[nve_abi(offset = 76)]
+    #[nve_abi(offset = 68)]
     pub overlay_count: u32,
     /// Borrowed slice of `node_capacity` [`NveNodeRow`] headers directly from `NodeStore`.
     pub rows: *const NveNodeRow,
@@ -118,10 +112,6 @@ pub struct NveSceneView {
     pub paragraph_runs: *const NveTextRun,
     /// Borrowed slice of `paragraph_text_len` UTF-8 bytes for multi-run paragraph concatenation.
     pub paragraph_text: *const u8,
-    /// Borrowed slice of `command_count` per-frame [`NveTableCommand`] entries.
-    pub commands: *const NveTableCommand,
-    /// Borrowed contiguous byte slab referenced by `NveTableCommand::{payload_off, payload_len}`.
-    pub command_bytes: *const u8,
     /// Borrowed slice of `overlay_count` [`NveOverlayItem`] entries in back-to-front paint order.
     pub overlays: *const NveOverlayItem,
     /// Borrowed table of `fact_count` [`NveSceneFact`]s, one per [`SceneFact`] in
@@ -149,8 +139,6 @@ impl Default for NveSceneView {
             paragraph_count: 0,
             paragraph_run_count: 0,
             paragraph_text_len: ByteLen::ZERO,
-            command_count: 0,
-            command_bytes_len: ByteLen::ZERO,
             overlay_count: 0,
             rows: core::ptr::null(),
             rects: core::ptr::null(),
@@ -166,8 +154,6 @@ impl Default for NveSceneView {
             paragraphs: core::ptr::null(),
             paragraph_runs: core::ptr::null(),
             paragraph_text: core::ptr::null(),
-            commands: core::ptr::null(),
-            command_bytes: core::ptr::null(),
             overlays: core::ptr::null(),
             facts: core::ptr::null(),
             fact_count: 0,
