@@ -25,6 +25,8 @@ public final class DateTextModel {
     public static final long MAX_LIVE_CHRONOMETER_SPAN_S = 100L * 365L * 86_400L;
 
     private static final BigInteger BIG_THOUSAND = BigInteger.valueOf(1000L);
+    private static final BigInteger BIG_MAX_CHRONOMETER_SPAN_MS =
+            BigInteger.valueOf(MAX_LIVE_CHRONOMETER_SPAN_S).multiply(BIG_THOUSAND);
     private static final BigInteger BIG_LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE);
     private static final BigInteger BIG_LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE);
     private static final BigInteger BIG_60 = BigInteger.valueOf(60L);
@@ -174,33 +176,20 @@ public final class DateTextModel {
                         || nowEpochS >= targetEpochS) {
                     return Presentation.staticText(formatAt(nowEpochS));
                 }
-                if (isChronometerSpanSafe(targetEpochS, nowEpochS)) {
-                    return Presentation.chronometer(
-                            epochToElapsedRealtime(targetEpochS, nowWallMs, nowElapsedMs), true, true);
-                }
-                return Presentation.staticText(formatAt(nowEpochS));
+                return chronometerOrStatic(targetEpochS, nowWallMs, nowElapsedMs, true, nowEpochS);
             }
             case TIMER: {
                 if (startEpochS == 0L && targetEpochS == 0L) {
                     return Presentation.staticText(timerFallback);
                 }
                 if (targetEpochS != 0L) {
-                    if (isChronometerSpanSafe(targetEpochS, nowEpochS)) {
-                        return Presentation.chronometer(
-                                epochToElapsedRealtime(targetEpochS, nowWallMs, nowElapsedMs),
-                                targetEpochS > nowEpochS,
-                                true);
-                    }
-                    return Presentation.staticText(formatAt(nowEpochS));
+                    return chronometerOrStatic(
+                            targetEpochS, nowWallMs, nowElapsedMs, targetEpochS > nowEpochS, nowEpochS);
                 }
                 if (nowEpochS < startEpochS) {
                     return Presentation.staticText("0:00");
                 }
-                if (isChronometerSpanSafe(startEpochS, nowEpochS)) {
-                    return Presentation.chronometer(
-                            epochToElapsedRealtime(startEpochS, nowWallMs, nowElapsedMs), false, true);
-                }
-                return Presentation.staticText(formatAt(nowEpochS));
+                return chronometerOrStatic(startEpochS, nowWallMs, nowElapsedMs, false, nowEpochS);
             }
             case RELATIVE:
             case OFFSET:
@@ -321,7 +310,12 @@ public final class DateTextModel {
 
     /** Decodes the {@code nve.date_text} row of {@code node} using an already-resolved {@link TableReader}. */
     public static DateTextModel decode(SceneReader reader, TableReader table, int node) {
-        if (reader == null || table == null || !NveModuleTables.DateText.KEY.equals(table.key())) return null;
+        if (reader == null
+                || table == null
+                || !NveModuleTables.DateText.KEY.equals(table.key())
+                || table.words() < NveModuleTables.DateText.WORDS) {
+            return null;
+        }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
         final long startS = table.i64(row, NveModuleTables.DateText.START_EPOCH_S);
@@ -331,8 +325,18 @@ public final class DateTextModel {
         return new DateTextModel(startS, targetS, mode, fallback);
     }
 
-    private static boolean isChronometerSpanSafe(long anchorS, long nowS) {
-        return absDiff(anchorS, nowS).compareTo(BigInteger.valueOf(MAX_LIVE_CHRONOMETER_SPAN_S)) <= 0;
+    private Presentation chronometerOrStatic(
+            long anchorEpochS, long nowWallMs, long nowElapsedMs, boolean countDown, long nowEpochS) {
+        final BigInteger targetMs = BigInteger.valueOf(anchorEpochS).multiply(BIG_THOUSAND);
+        final BigInteger deltaMs = targetMs.subtract(BigInteger.valueOf(nowWallMs));
+        if (deltaMs.abs().compareTo(BIG_MAX_CHRONOMETER_SPAN_MS) > 0) {
+            return Presentation.staticText(formatAt(nowEpochS));
+        }
+        final BigInteger base = BigInteger.valueOf(nowElapsedMs).add(deltaMs);
+        if (base.compareTo(BIG_LONG_MAX) > 0 || base.compareTo(BIG_LONG_MIN) < 0) {
+            return Presentation.staticText(formatAt(nowEpochS));
+        }
+        return Presentation.chronometer(base.longValue(), countDown, true);
     }
 
     private static BigInteger absDiff(long a, long b) {

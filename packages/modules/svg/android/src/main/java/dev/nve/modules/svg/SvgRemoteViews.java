@@ -66,11 +66,30 @@ public final class SvgRemoteViews {
             float heightDp,
             float density,
             boolean isRtl) {
-        if (!Float.isFinite(widthDp) || !Float.isFinite(heightDp) || !Float.isFinite(density) || density <= 0f) {
+        if (model == null
+                || !Float.isFinite(widthDp)
+                || !Float.isFinite(heightDp)
+                || !Float.isFinite(density)
+                || widthDp <= 0f
+                || heightDp <= 0f
+                || density <= 0f) {
             return null;
         }
-        final int wPx = Math.max(1, Math.round(widthDp * density));
-        final int hPx = Math.max(1, Math.round(heightDp * density));
+        final double rawW = (double) widthDp * (double) density;
+        final double rawH = (double) heightDp * (double) density;
+        if (!Double.isFinite(rawW) || !Double.isFinite(rawH) || rawW <= 0.0 || rawH <= 0.0) {
+            return null;
+        }
+        final int wPx;
+        final int hPx;
+        if (rawW <= MAX_BITMAP_DIM_PX && rawH <= MAX_BITMAP_DIM_PX) {
+            wPx = Math.max(1, Math.min(MAX_BITMAP_DIM_PX, (int) Math.round(rawW)));
+            hPx = Math.max(1, Math.min(MAX_BITMAP_DIM_PX, (int) Math.round(rawH)));
+        } else {
+            final double scale = Math.min((double) MAX_BITMAP_DIM_PX / rawW, (double) MAX_BITMAP_DIM_PX / rawH);
+            wPx = Math.max(1, Math.min(MAX_BITMAP_DIM_PX, (int) Math.round(rawW * scale)));
+            hPx = Math.max(1, Math.min(MAX_BITMAP_DIM_PX, (int) Math.round(rawH * scale)));
+        }
         return renderBitmap(model, wPx, hPx, isRtl);
     }
 
@@ -164,7 +183,7 @@ public final class SvgRemoteViews {
                 }
             }
             final SvgModel.Paint stroke = shape.stroke();
-            if (stroke != null && shape.strokeWidth() > 0f) {
+            if (stroke != null && Float.isFinite(shape.strokeWidth()) && shape.strokeWidth() > 0f) {
                 final int argb = stroke.resolveArgb(model.hasTint(), model.tintRgba());
                 if ((argb >>> 24) != 0) {
                     paint.setStyle(Paint.Style.STROKE);
@@ -251,6 +270,7 @@ public final class SvgRemoteViews {
         final boolean mirror;
         final int widthPx;
         final int heightPx;
+        final int hash;
 
         CacheKey(long contentHash, boolean hasTint, int tintRgba, boolean mirror, int widthPx, int heightPx) {
             this.contentHash = contentHash;
@@ -259,6 +279,13 @@ public final class SvgRemoteViews {
             this.mirror = mirror;
             this.widthPx = widthPx;
             this.heightPx = heightPx;
+            int h = Long.hashCode(contentHash);
+            h = 31 * h + (hasTint ? 1231 : 1237);
+            h = 31 * h + this.tintRgba;
+            h = 31 * h + (mirror ? 1231 : 1237);
+            h = 31 * h + widthPx;
+            h = 31 * h + heightPx;
+            this.hash = h;
         }
 
         @Override
@@ -266,7 +293,8 @@ public final class SvgRemoteViews {
             if (this == o) return true;
             if (!(o instanceof CacheKey)) return false;
             final CacheKey other = (CacheKey) o;
-            return contentHash == other.contentHash
+            return hash == other.hash
+                    && contentHash == other.contentHash
                     && hasTint == other.hasTint
                     && tintRgba == other.tintRgba
                     && mirror == other.mirror
@@ -276,7 +304,7 @@ public final class SvgRemoteViews {
 
         @Override
         public int hashCode() {
-            return Objects.hash(contentHash, hasTint, tintRgba, mirror, widthPx, heightPx);
+            return hash;
         }
     }
 }

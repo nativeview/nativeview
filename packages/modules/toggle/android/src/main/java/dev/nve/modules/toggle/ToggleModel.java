@@ -60,7 +60,12 @@ public final class ToggleModel {
 
     /** Decodes the {@code nve.toggle} row of {@code node} using an already-resolved {@link TableReader}. */
     public static ToggleModel decode(SceneReader reader, TableReader table, int node) {
-        if (reader == null || table == null || !NveModuleTables.Toggle.KEY.equals(table.key())) return null;
+        if (reader == null
+                || table == null
+                || !NveModuleTables.Toggle.KEY.equals(table.key())
+                || table.words() < NveModuleTables.Toggle.WORDS) {
+            return null;
+        }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
         final boolean checked = table.bool(row, NveModuleTables.Toggle.CHECKED);

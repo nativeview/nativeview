@@ -45,4 +45,17 @@ final class ToggleModelTest {
 
         assertNull(ToggleModel.decode(reader, 1));
     }
+
+    @Test
+    void rejectsTruncatedTableWordsWithoutThrowing() {
+        for (int words : new int[] {1, NveModuleTables.Toggle.WORDS - 1}) {
+            final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
+            builder.node(2, 1, 0f, 0f, 120f, 40f);
+            final PackedTable shortTable = builder.table(NveModuleTables.Toggle.KEY, 0, words, false);
+            shortTable.row(2);
+
+            final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
+            assertNull(ToggleModel.decode(reader, 2));
+        }
+    }
 }

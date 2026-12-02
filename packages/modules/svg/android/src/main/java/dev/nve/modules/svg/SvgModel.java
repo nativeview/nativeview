@@ -7,7 +7,9 @@ import dev.nve.host.TableReader;
 import dev.nve.host.Xxh64;
 import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveSvgPicture;
+import java.nio.Buffer;
 import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -44,6 +46,16 @@ public final class SvgModel {
     @FunctionalInterface
     public interface ResourceLookup {
         byte[] fetch(int resourceId);
+    }
+
+    /**
+     * Zero-copy lookup callback borrowing a {@link ByteBuffer} view ({@code position()..limit()})
+     * of the {@code nve.res.svg_picture} bytes for a resource id. Reads are absolute and never
+     * mutate buffer position or byte order.
+     */
+    @FunctionalInterface
+    public interface BufferResourceLookup {
+        ByteBuffer fetch(int resourceId);
     }
 
     /** Polygon fill rule matching {@code nve_svg::FillRule}. */
@@ -187,6 +199,14 @@ public final class SvgModel {
         public final float height;
 
         public ViewBox(float x, float y, float width, float height) {
+            if (!Float.isFinite(x)
+                    || !Float.isFinite(y)
+                    || !Float.isFinite(width)
+                    || !Float.isFinite(height)
+                    || width <= 0f
+                    || height <= 0f) {
+                throw new IllegalArgumentException("invalid viewBox");
+            }
             this.x = x;
             this.y = y;
             this.width = width;
@@ -195,7 +215,13 @@ public final class SvgModel {
 
         /** Writes {@code {scale, translateX, translateY}} into {@code out}; {@code false} if undrawable. */
         public boolean aspectFitTransform(float dstWidth, float dstHeight, float[] out) {
-            return SvgPicture.viewBoxTransform(x, y, width, height, dstWidth, dstHeight, out);
+            if (out == null || out.length < 3 || !Float.isFinite(x) || !Float.isFinite(y)) {
+                return false;
+            }
+            if (!SvgPicture.viewBoxTransform(x, y, width, height, dstWidth, dstHeight, out)) {
+                return false;
+            }
+            return Float.isFinite(out[0]) && Float.isFinite(out[1]) && Float.isFinite(out[2]);
         }
 
         @Override
@@ -224,7 +250,16 @@ public final class SvgModel {
         private final FillRule fillRule;
 
         public Shape(List<PathCommand> commands, Paint fill, Paint stroke, float strokeWidth, FillRule fillRule) {
-            this.commands = Collections.unmodifiableList(new ArrayList<>(commands));
+            Objects.requireNonNull(commands, "commands");
+            Objects.requireNonNull(fillRule, "fillRule");
+            if (!Float.isFinite(strokeWidth) || strokeWidth < 0f) {
+                throw new IllegalArgumentException("invalid strokeWidth: " + strokeWidth);
+            }
+            final List<PathCommand> copy = new ArrayList<>(commands.size());
+            for (PathCommand cmd : commands) {
+                copy.add(Objects.requireNonNull(cmd, "command"));
+            }
+            this.commands = Collections.unmodifiableList(copy);
             this.fill = fill;
             this.stroke = stroke;
             this.strokeWidth = strokeWidth;
@@ -276,7 +311,7 @@ public final class SvgModel {
     private final int tintRgba;
     private final boolean mirrorDirectional;
 
-    public SvgModel(
+    SvgModel(
             long contentHash,
             ViewBox viewBox,
             List<Shape> shapes,
@@ -285,7 +320,12 @@ public final class SvgModel {
             boolean mirrorDirectional) {
         this.contentHash = contentHash;
         this.viewBox = Objects.requireNonNull(viewBox, "viewBox");
-        this.shapes = Collections.unmodifiableList(new ArrayList<>(shapes));
+        Objects.requireNonNull(shapes, "shapes");
+        final List<Shape> copy = new ArrayList<>(shapes.size());
+        for (Shape shape : shapes) {
+            copy.add(Objects.requireNonNull(shape, "shape"));
+        }
+        this.shapes = Collections.unmodifiableList(copy);
         this.hasTint = hasTint;
         this.tintRgba = hasTint ? tintRgba : 0;
         this.mirrorDirectional = mirrorDirectional;
@@ -341,17 +381,27 @@ public final class SvgModel {
             int tintRgba,
             boolean mirrorDirectional,
             int maxOpBytes) {
-        if (maxOpBytes < 0 || NveSvgPicture.validate(buf, offset, length) != null) return null;
+        if (buf == null
+                || offset < 0
+                || length < NveSvgPicture.HEADER_SIZE
+                || maxOpBytes < 0
+                || length > ((Buffer) buf).limit() - offset) {
+            return null;
+        }
         final int opBytes = length - NveSvgPicture.HEADER_SIZE;
         if (opBytes > maxOpBytes) return null;
 
-        final ShapeCollector collector = new ShapeCollector();
-        NveSvgPicture.streamValidated(buf, offset, collector);
-        if (collector.failed || !collector.pending.isEmpty()) return null;
-
-        final long expectedHash = (collector.hashLo & 0xFFFF_FFFFL) | ((long) collector.hashHi << 32);
+        final int hashLo = readLeInt(buf, offset + 4);
+        final int hashHi = readLeInt(buf, offset + 8);
+        final long expectedHash = (hashLo & 0xFFFF_FFFFL) | ((long) hashHi << 32);
         final long actualHash = hashPictureBody(buf, offset + 12, length - 12);
         if (actualHash != expectedHash) return null;
+
+        if (NveSvgPicture.validate(buf, offset, length) != null) return null;
+
+        final ShapeCollector collector = new ShapeCollector();
+        NveSvgPicture.streamValidated(buf, offset, collector);
+        if (collector.failed || collector.viewBox == null || !collector.pending.isEmpty()) return null;
 
         return new SvgModel(expectedHash, collector.viewBox, collector.shapes, hasTint, tintRgba, mirrorDirectional);
     }
@@ -369,44 +419,79 @@ public final class SvgModel {
             int node,
             ResourceLookup resources,
             int maxOpBytes) {
+        if (resources == null) return null;
+        return decodeBuffer(
+                reader,
+                table,
+                node,
+                id -> {
+                    final byte[] payload = resources.fetch(id);
+                    return payload == null ? null : ByteBuffer.wrap(payload);
+                },
+                maxOpBytes);
+    }
+
+    /**
+     * Zero-copy decodes the {@code nve.svg} row of {@code node} using an already-resolved
+     * {@link TableReader} under {@link #MAX_SVG_OP_BYTES}.
+     */
+    public static SvgModel decode(
+            SceneReader reader,
+            TableReader table,
+            int node,
+            BufferResourceLookup resources) {
+        return decodeBuffer(reader, table, node, resources, MAX_SVG_OP_BYTES);
+    }
+
+    /**
+     * Zero-copy decodes the {@code nve.svg} row of {@code node} using an already-resolved
+     * {@link TableReader} and caller-supplied {@code maxOpBytes}.
+     */
+    public static SvgModel decodeBuffer(
+            SceneReader reader,
+            TableReader table,
+            int node,
+            BufferResourceLookup resources,
+            int maxOpBytes) {
         if (reader == null || table == null || resources == null) return null;
-        if (!NveModuleTables.Svg.KEY.equals(table.key())) return null;
+        if (!NveModuleTables.Svg.KEY.equals(table.key()) || table.words() < NveModuleTables.Svg.WORDS) return null;
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
         final int pictureId = table.u32(row, NveModuleTables.Svg.PICTURE);
         if (pictureId == 0) return null;
-        final byte[] payload = resources.fetch(pictureId);
+        final ByteBuffer payload = resources.fetch(pictureId);
         if (payload == null) return null;
         final boolean hasTint = table.isPresent(row, NveModuleTables.Svg.TINT);
         final int tintRgba = hasTint ? table.color(row, NveModuleTables.Svg.TINT) : 0;
         final boolean mirror = table.bool(row, NveModuleTables.Svg.MIRROR_DIRECTIONAL);
-        return decode(payload, hasTint, tintRgba, mirror, maxOpBytes);
+        return decode(payload, payload.position(), payload.remaining(), hasTint, tintRgba, mirror, maxOpBytes);
+    }
+
+    private static int readLeInt(ByteBuffer buf, int pos) {
+        final int v = buf.getInt(pos);
+        return buf.order() == ByteOrder.LITTLE_ENDIAN ? v : Integer.reverseBytes(v);
     }
 
     private static long hashPictureBody(ByteBuffer buf, int offset, int length) {
         if (buf.hasArray()) {
             return Xxh64.hash(buf.array(), buf.arrayOffset() + offset, length, 0L);
         }
+        final ByteBuffer dup = buf.duplicate();
+        ((Buffer) dup).position(offset);
         final Xxh64.Hasher hasher = new Xxh64.Hasher(0L);
         final byte[] chunk = new byte[Math.min(length, 256)];
         int remaining = length;
-        int pos = offset;
         while (remaining > 0) {
             final int n = Math.min(remaining, chunk.length);
-            for (int i = 0; i < n; i++) {
-                chunk[i] = buf.get(pos + i);
-            }
+            dup.get(chunk, 0, n);
             hasher.update(chunk, 0, n);
-            pos += n;
             remaining -= n;
         }
         return hasher.digest();
     }
 
     private static final class ShapeCollector implements NveSvgPicture.Sink {
-        int hashLo;
-        int hashHi;
-        ViewBox viewBox = new ViewBox(0f, 0f, 0f, 0f);
+        ViewBox viewBox;
         final List<Shape> shapes = new ArrayList<>();
         final List<PathCommand> pending = new ArrayList<>();
         boolean failed;
@@ -419,8 +504,6 @@ public final class SvgModel {
                 float viewBoxY,
                 float viewBoxWidth,
                 float viewBoxHeight) {
-            this.hashLo = contentHashLo;
-            this.hashHi = contentHashHi;
             this.viewBox = new ViewBox(viewBoxX, viewBoxY, viewBoxWidth, viewBoxHeight);
         }
 

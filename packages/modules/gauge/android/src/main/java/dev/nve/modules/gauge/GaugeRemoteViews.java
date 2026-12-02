@@ -69,12 +69,15 @@ public final class GaugeRemoteViews {
             int trackArgb) {
         if (model == null || sizePx <= 0) return null;
         final int clampedSize = Math.min(sizePx, MAX_RING_DIM_PX);
-        final int strokePx = Math.max(2, Math.round(clampedSize * 0.11f));
+        final float rawStroke = Math.max(2f, Math.round(clampedSize * 0.11f));
+        final float strokePx = Math.min(rawStroke, Math.max(0.5f, clampedSize * 0.25f));
+        final float inset = Math.min(strokePx * 0.5f + (clampedSize >= 8 ? 1f : 0f), clampedSize * 0.4f);
         final int scaledStep = model.scaledProgress(PROGRESS_MAX);
         final int progressArgb = model.hasTint() ? Rgba.toArgb(model.tintRgba()) : fallbackProgressArgb;
         final boolean capacity = model.style().isCapacity();
 
-        final RingCacheKey key = new RingCacheKey(scaledStep, capacity, progressArgb, trackArgb, clampedSize, strokePx);
+        final RingCacheKey key = new RingCacheKey(
+                scaledStep, capacity, progressArgb, trackArgb, clampedSize, Float.floatToRawIntBits(strokePx));
         final Bitmap cached = RING_CACHE.get(key);
         if (cached != null && !cached.isRecycled()) {
             return cached;
@@ -82,7 +85,6 @@ public final class GaugeRemoteViews {
 
         final Bitmap bmp = Bitmap.createBitmap(clampedSize, clampedSize, Bitmap.Config.ARGB_8888);
         final Canvas canvas = new Canvas(bmp);
-        final float inset = strokePx * 0.5f + 1f;
         final RectF oval = new RectF(inset, inset, clampedSize - inset, clampedSize - inset);
 
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -108,7 +110,18 @@ public final class GaugeRemoteViews {
 
     /** Builds a {@link RemoteViews} for {@code model}, choosing linear or circular layout automatically. */
     public static RemoteViews build(Context context, GaugeModel model, int circularSizePx) {
-        return build(context, model, circularSizePx, DEFAULT_PROGRESS_ARGB, DEFAULT_TRACK_ARGB);
+        return build(context, model, circularSizePx, DEFAULT_PROGRESS_ARGB, DEFAULT_TRACK_ARGB, false, 0);
+    }
+
+    /** Builds a {@link RemoteViews} for {@code model} with optional text ARGB color override. */
+    public static RemoteViews build(
+            Context context,
+            GaugeModel model,
+            int circularSizePx,
+            boolean hasTextColor,
+            int textColorArgb) {
+        return build(
+                context, model, circularSizePx, DEFAULT_PROGRESS_ARGB, DEFAULT_TRACK_ARGB, hasTextColor, textColorArgb);
     }
 
     /** Builds a {@link RemoteViews} for {@code model} with explicit circular ring fallback & track colors. */
@@ -118,15 +131,29 @@ public final class GaugeRemoteViews {
             int circularSizePx,
             int fallbackProgressArgb,
             int trackArgb) {
+        return build(context, model, circularSizePx, fallbackProgressArgb, trackArgb, false, 0);
+    }
+
+    /** Builds a {@link RemoteViews} for {@code model} with explicit ring colors and optional text ARGB override. */
+    public static RemoteViews build(
+            Context context,
+            GaugeModel model,
+            int circularSizePx,
+            int fallbackProgressArgb,
+            int trackArgb,
+            boolean hasTextColor,
+            int textColorArgb) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(model, "model");
         if (model.style().isLinear()) {
-            return buildLinear(context, model);
+            return buildLinear(context, model, hasTextColor, textColorArgb);
         }
-        return buildCircular(context, model, circularSizePx, fallbackProgressArgb, trackArgb);
+        return buildCircular(
+                context, model, circularSizePx, fallbackProgressArgb, trackArgb, hasTextColor, textColorArgb);
     }
 
-    private static RemoteViews buildLinear(Context context, GaugeModel model) {
+    private static RemoteViews buildLinear(
+            Context context, GaugeModel model, boolean hasTextColor, int textColorArgb) {
         final RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.nve_w_gauge_linear);
         final boolean hasLabel = !model.label().isEmpty();
         final boolean hasValue = !model.valueText().isEmpty();
@@ -138,6 +165,10 @@ public final class GaugeRemoteViews {
         views.setViewVisibility(R.id.nve_w_gauge_value, hasValue ? View.VISIBLE : View.GONE);
         if (hasValue) {
             views.setTextViewText(R.id.nve_w_gauge_value, model.valueText());
+        }
+        if (hasTextColor) {
+            views.setTextColor(R.id.nve_w_gauge_label, textColorArgb);
+            views.setTextColor(R.id.nve_w_gauge_value, textColorArgb);
         }
         views.setProgressBar(R.id.nve_w_gauge_bar, PROGRESS_MAX, model.scaledProgress(PROGRESS_MAX), false);
         if (model.hasTint() && Build.VERSION.SDK_INT >= 31) {
@@ -154,11 +185,15 @@ public final class GaugeRemoteViews {
             GaugeModel model,
             int circularSizePx,
             int fallbackProgressArgb,
-            int trackArgb) {
+            int trackArgb,
+            boolean hasTextColor,
+            int textColorArgb) {
         final RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.nve_w_gauge_circular);
-        final Bitmap ring = renderCircularRing(model, Math.max(1, circularSizePx), fallbackProgressArgb, trackArgb);
+        final Bitmap ring = renderCircularRing(model, circularSizePx, fallbackProgressArgb, trackArgb);
         if (ring != null) {
             views.setImageViewBitmap(R.id.nve_w_gauge_ring, ring);
+        } else {
+            views.setViewVisibility(R.id.nve_w_gauge_ring, View.GONE);
         }
         final boolean hasValue = !model.valueText().isEmpty();
         views.setViewVisibility(R.id.nve_w_gauge_value, hasValue ? View.VISIBLE : View.GONE);
@@ -170,6 +205,10 @@ public final class GaugeRemoteViews {
         if (hasLabel) {
             views.setTextViewText(R.id.nve_w_gauge_label, model.label());
         }
+        if (hasTextColor) {
+            views.setTextColor(R.id.nve_w_gauge_value, textColorArgb);
+            views.setTextColor(R.id.nve_w_gauge_label, textColorArgb);
+        }
         return views;
     }
 
@@ -179,15 +218,23 @@ public final class GaugeRemoteViews {
         final int progressArgb;
         final int trackArgb;
         final int sizePx;
-        final int strokePx;
+        final int strokeBits;
+        final int hash;
 
-        RingCacheKey(int scaledStep, boolean capacity, int progressArgb, int trackArgb, int sizePx, int strokePx) {
+        RingCacheKey(int scaledStep, boolean capacity, int progressArgb, int trackArgb, int sizePx, int strokeBits) {
             this.scaledStep = scaledStep;
             this.capacity = capacity;
             this.progressArgb = progressArgb;
             this.trackArgb = trackArgb;
             this.sizePx = sizePx;
-            this.strokePx = strokePx;
+            this.strokeBits = strokeBits;
+            int h = scaledStep;
+            h = 31 * h + (capacity ? 1231 : 1237);
+            h = 31 * h + progressArgb;
+            h = 31 * h + trackArgb;
+            h = 31 * h + sizePx;
+            h = 31 * h + strokeBits;
+            this.hash = h;
         }
 
         @Override
@@ -195,17 +242,18 @@ public final class GaugeRemoteViews {
             if (this == o) return true;
             if (!(o instanceof RingCacheKey)) return false;
             final RingCacheKey other = (RingCacheKey) o;
-            return scaledStep == other.scaledStep
+            return hash == other.hash
+                    && scaledStep == other.scaledStep
                     && capacity == other.capacity
                     && progressArgb == other.progressArgb
                     && trackArgb == other.trackArgb
                     && sizePx == other.sizePx
-                    && strokePx == other.strokePx;
+                    && strokeBits == other.strokeBits;
         }
 
         @Override
         public int hashCode() {
-            return Objects.hash(scaledStep, capacity, progressArgb, trackArgb, sizePx, strokePx);
+            return hash;
         }
     }
 }

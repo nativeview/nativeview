@@ -32,19 +32,37 @@ public final class ToggleRemoteViews {
 
     /** Builds a {@link RemoteViews} for {@code model} using the device's API level. */
     public static RemoteViews build(Context context, ToggleModel model, PendingIntent toggleIntent) {
+        return build(context, model, toggleIntent, false, 0);
+    }
+
+    /** Builds a {@link RemoteViews} for {@code model} with optional text ARGB color override. */
+    public static RemoteViews build(
+            Context context,
+            ToggleModel model,
+            PendingIntent toggleIntent,
+            boolean hasTextColor,
+            int textColorArgb) {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(model, "model");
         if (Build.VERSION.SDK_INT >= 31) {
-            return buildNativeSwitch(context, model, toggleIntent);
+            return buildNativeSwitch(context, model, toggleIntent, hasTextColor, textColorArgb);
         }
-        return buildCompatToggle(context, model, toggleIntent);
+        return buildCompatToggle(context, model, toggleIntent, hasTextColor, textColorArgb);
     }
 
-    private static RemoteViews buildNativeSwitch(Context context, ToggleModel model, PendingIntent toggleIntent) {
+    private static RemoteViews buildNativeSwitch(
+            Context context,
+            ToggleModel model,
+            PendingIntent toggleIntent,
+            boolean hasTextColor,
+            int textColorArgb) {
         final RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.nve_w_toggle_switch);
         views.setTextViewText(R.id.nve_w_toggle_switch, model.label());
         views.setCompoundButtonChecked(R.id.nve_w_toggle_switch, model.checked());
         views.setBoolean(R.id.nve_w_toggle_switch, "setEnabled", !model.disabled());
+        if (hasTextColor) {
+            views.setTextColor(R.id.nve_w_toggle_switch, textColorArgb);
+        }
         if (!model.disabled() && toggleIntent != null) {
             views.setOnCheckedChangeResponse(
                     R.id.nve_w_toggle_switch,
@@ -63,12 +81,23 @@ public final class ToggleRemoteViews {
         return views;
     }
 
-    private static RemoteViews buildCompatToggle(Context context, ToggleModel model, PendingIntent toggleIntent) {
+    private static RemoteViews buildCompatToggle(
+            Context context,
+            ToggleModel model,
+            PendingIntent toggleIntent,
+            boolean hasTextColor,
+            int textColorArgb) {
         final RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.nve_w_toggle_compat);
         final String stateLabel = model.checked() ? "ON" : "OFF";
+        final boolean enabled = !model.disabled();
         views.setTextViewText(R.id.nve_w_toggle_label, model.label());
         views.setTextViewText(R.id.nve_w_toggle_state, stateLabel);
-        views.setBoolean(R.id.nve_w_toggle_compat_root, "setEnabled", !model.disabled());
+        views.setBoolean(R.id.nve_w_toggle_compat_root, "setEnabled", enabled);
+        views.setBoolean(R.id.nve_w_toggle_label, "setEnabled", enabled);
+        views.setBoolean(R.id.nve_w_toggle_state, "setEnabled", enabled);
+        if (hasTextColor) {
+            views.setTextColor(R.id.nve_w_toggle_label, textColorArgb);
+        }
         views.setContentDescription(
                 R.id.nve_w_toggle_compat_root,
                 model.label().isEmpty() ? stateLabel : (model.label() + ", " + stateLabel));

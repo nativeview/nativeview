@@ -37,6 +37,10 @@ android {
     }
 }
 
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+}
+
 dependencies {
     implementation("dev.nve:nve-host-java")
 

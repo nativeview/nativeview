@@ -154,7 +154,12 @@ public final class GaugeModel {
 
     /** Decodes the {@code nve.gauge} row of {@code node} using an already-resolved {@link TableReader}. */
     public static GaugeModel decode(SceneReader reader, TableReader table, int node) {
-        if (reader == null || table == null || !NveModuleTables.Gauge.KEY.equals(table.key())) return null;
+        if (reader == null
+                || table == null
+                || !NveModuleTables.Gauge.KEY.equals(table.key())
+                || table.words() < NveModuleTables.Gauge.WORDS) {
+            return null;
+        }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
         final float value = table.f32(row, NveModuleTables.Gauge.VALUE);

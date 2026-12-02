@@ -7,6 +7,7 @@ import dev.nve.host.PackedTable;
 import dev.nve.host.Rgba;
 import dev.nve.host.SceneReader;
 import dev.nve.host.SvgPicture;
+import dev.nve.host.TableReader;
 import dev.nve.host.Xxh64;
 import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveSvgPicture;
@@ -186,5 +187,89 @@ final class SvgModelTest {
         // Missing node / missing resource return null safely.
         assertNull(SvgModel.decode(reader, 1, id -> raw));
         assertNull(SvgModel.decode(reader, 2, id -> null));
+
+        // Zero-copy BufferResourceLookup with direct, non-zero-position, big-endian ByteBuffer.
+        final int leadPad = 16;
+        final ByteBuffer direct = ByteBuffer.allocateDirect(leadPad + raw.length + 8);
+        direct.position(leadPad);
+        direct.put(raw);
+        direct.position(leadPad);
+        direct.limit(leadPad + raw.length);
+        direct.order(ByteOrder.BIG_ENDIAN);
+
+        final TableReader table = reader.findTable(NveModuleTables.Svg.KEY);
+        final SvgModel zeroCopy = SvgModel.decode(reader, table, 2, id -> id == 42 ? direct : null);
+        assertNotNull(zeroCopy);
+        assertEquals(model.contentHash(), zeroCopy.contentHash());
+        assertEquals(model.viewBox(), zeroCopy.viewBox());
+        assertEquals(model.shapes(), zeroCopy.shapes());
+        assertEquals(leadPad, direct.position());
+        assertEquals(leadPad + raw.length, direct.limit());
+        assertEquals(ByteOrder.BIG_ENDIAN, direct.order());
+
+        assertNull(SvgModel.decode(reader, table, 2, id -> null));
+    }
+
+    @Test
+    void rejectsTruncatedTableWordsWithoutThrowing() {
+        final int[] ops = new int[] {
+            NveSvgPicture.OP_MOVE_TO, f(0f), f(0f),
+            NveSvgPicture.OP_LINE_TO, f(10f), f(10f),
+            NveSvgPicture.OP_PAINT_PATH, SvgPicture.PAINT_FILL, rgba(255, 0, 0, 255), 0, f(0f),
+        };
+        final byte[] raw = buildPicture(0f, 0f, 24f, 24f, 3, ops);
+
+        for (int words : new int[] {1, NveModuleTables.Svg.WORDS - 1}) {
+            final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
+            builder.node(2, 1, 0f, 0f, 24f, 24f);
+            final PackedTable shortTable = builder.table(NveModuleTables.Svg.KEY, 0, words, false);
+            shortTable.row(2);
+
+            final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
+            final TableReader table = reader.findTable(NveModuleTables.Svg.KEY);
+            assertNotNull(table);
+            assertNull(SvgModel.decode(reader, 2, id -> raw));
+            assertNull(SvgModel.decode(reader, table, 2, id -> ByteBuffer.wrap(raw)));
+        }
+    }
+
+    @Test
+    void rejectsForgedHashAndOversizedPayloadBeforeParseAndEnforcesModelInvariants() {
+        // Direct big-endian buffer with invalid opCount, NaN viewBox, unknown opcode, and forged hash.
+        final ByteBuffer malformed = ByteBuffer.allocateDirect(NveSvgPicture.HEADER_SIZE + 8);
+        malformed.order(ByteOrder.LITTLE_ENDIAN);
+        malformed.putInt(0, Integer.MAX_VALUE); // absurd opCount
+        malformed.putInt(4, 0xDEADBEEF);        // forged hash lo
+        malformed.putInt(8, 0xCAFEBABE);        // forged hash hi
+        malformed.putFloat(12, Float.NaN);      // invalid viewBox
+        malformed.putFloat(16, Float.NaN);
+        malformed.putFloat(20, -1f);
+        malformed.putFloat(24, -1f);
+        malformed.putInt(28, 999);              // unknown opcode
+        malformed.order(ByteOrder.BIG_ENDIAN);
+        malformed.position(4);
+        assertNull(SvgModel.decode(malformed, 0, malformed.limit(), false, 0, false, SvgModel.MAX_SVG_OP_BYTES));
+        assertEquals(4, malformed.position());
+        assertEquals(ByteOrder.BIG_ENDIAN, malformed.order());
+
+        // Oversized payload is rejected before hash/parse regardless of content.
+        final ByteBuffer oversized = ByteBuffer.allocateDirect(NveSvgPicture.HEADER_SIZE + 64);
+        assertNull(SvgModel.decode(oversized, 0, oversized.limit(), false, 0, false, 32));
+        // Out-of-bounds offset/length & negative cap return null.
+        assertNull(SvgModel.decode(oversized, -1, 28, false, 0, false, 64));
+        assertNull(SvgModel.decode(oversized, 0, oversized.limit() + 4, false, 0, false, 128));
+        assertNull(SvgModel.decode(oversized, 0, 28, false, 0, false, -1));
+
+        // ViewBox and Shape constructor invariants reject non-finite / non-positive / negative values.
+        assertThrows(IllegalArgumentException.class, () -> new SvgModel.ViewBox(Float.NaN, 0f, 10f, 10f));
+        assertThrows(IllegalArgumentException.class, () -> new SvgModel.ViewBox(0f, Float.POSITIVE_INFINITY, 10f, 10f));
+        assertThrows(IllegalArgumentException.class, () -> new SvgModel.ViewBox(0f, 0f, 0f, 10f));
+        assertThrows(IllegalArgumentException.class, () -> new SvgModel.ViewBox(0f, 0f, 10f, -1f));
+        assertThrows(IllegalArgumentException.class, () -> new SvgModel.Shape(List.of(), null, null, -0.5f, SvgModel.FillRule.NON_ZERO));
+        assertThrows(IllegalArgumentException.class, () -> new SvgModel.Shape(List.of(), null, null, Float.NaN, SvgModel.FillRule.NON_ZERO));
+
+        // Overflowing finite ViewBox fails aspectFitTransform cleanly.
+        final SvgModel.ViewBox hugeVb = new SvgModel.ViewBox(1e38f, 1e38f, 1e-4f, 1e-4f);
+        assertFalse(hugeVb.aspectFitTransform(48f, 48f, new float[3]));
     }
 }

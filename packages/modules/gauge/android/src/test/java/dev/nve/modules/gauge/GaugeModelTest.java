@@ -74,4 +74,17 @@ final class GaugeModelTest {
 
         assertNull(GaugeModel.decode(reader, 1));
     }
+
+    @Test
+    void rejectsTruncatedTableWordsWithoutThrowing() {
+        for (int words : new int[] {1, NveModuleTables.Gauge.WORDS - 1}) {
+            final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
+            builder.node(2, 1, 0f, 0f, 100f, 32f);
+            final PackedTable shortTable = builder.table(NveModuleTables.Gauge.KEY, 0, words, false);
+            shortTable.row(2);
+
+            final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
+            assertNull(GaugeModel.decode(reader, 2));
+        }
+    }
 }

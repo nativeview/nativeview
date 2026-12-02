@@ -143,7 +143,12 @@ public final class ProgressModel {
 
     /** Decodes the {@code nve.progress} row of {@code node} using an already-resolved {@link TableReader}. */
     public static ProgressModel decode(SceneReader reader, TableReader table, int node) {
-        if (reader == null || table == null || !NveModuleTables.Progress.KEY.equals(table.key())) return null;
+        if (reader == null
+                || table == null
+                || !NveModuleTables.Progress.KEY.equals(table.key())
+                || table.words() < NveModuleTables.Progress.WORDS) {
+            return null;
+        }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
         final float value = table.f32(row, NveModuleTables.Progress.VALUE);
