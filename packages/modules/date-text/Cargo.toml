@@ -7,6 +7,9 @@ license.workspace = true
 [dependencies]
 nve-store = { workspace = true }
 
+[dev-dependencies]
+nve-test-support = { workspace = true }
+
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
 

@@ -93,7 +93,8 @@ impl Gauge {
             return 0.0;
         }
         let ratio = (f64::from(value) - f64::from(min)) / span;
-        ratio.clamp(0.0, 1.0) as f32
+        let clamped = ratio.clamp(0.0, 1.0) as f32;
+        if clamped == 0.0 { 0.0 } else { clamped }
     }
 
     /// Returns the normalized fraction in `[0.0, 1.0]` for this struct's scalar fields.
@@ -194,6 +195,15 @@ mod tests {
         assert_eq!(Gauge::normalize(0.5, 0.0, f32::INFINITY), 0.0);
         // Extreme finite span must not overflow.
         assert!((Gauge::normalize(0.0, -f32::MAX, f32::MAX) - 0.5).abs() < 1e-6);
+        // -0.0, -inf, and subnormal inputs stay finite, normalized, and non-negative-zero.
+        let neg_zero = Gauge::normalize(-0.0, 0.0, 1.0);
+        assert_eq!(neg_zero, 0.0);
+        assert!(!neg_zero.is_sign_negative());
+        assert_eq!(Gauge::normalize(f32::NEG_INFINITY, 0.0, 1.0), 0.0);
+        assert_eq!(Gauge::normalize(0.5, 0.0, f32::NEG_INFINITY), 0.0);
+        let sub_max = f32::MIN_POSITIVE * 0.5;
+        let sub_val = sub_max * 0.5;
+        assert!((Gauge::normalize(sub_val, 0.0, sub_max) - 0.5).abs() < 1e-6);
     }
 
     #[test]

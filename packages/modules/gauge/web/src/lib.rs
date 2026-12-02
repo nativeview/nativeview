@@ -2,17 +2,74 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use core::fmt::Write as _;
+use core::fmt::{self, Write as _};
 
+use nve_abi::num::format_f64;
 use nve_backend_web::html::{push_text_escaped, write_attr};
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
 use nve_gauge::{Gauge, GaugeRef};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nve_tables::tables::Accessibility;
 
 /// Radius of the circular ring inside the `0 0 36 36` SVG viewBox.
 const RING_RADIUS: f32 = 15.0;
 /// Circumference `2 * pi * 15.0`.
 const RING_CIRCUMFERENCE: f32 = 2.0 * core::f32::consts::PI * RING_RADIUS;
+
+/// Zero-allocation CSS color formatter for SVG stroke and inline CSS custom properties.
+struct StrokeColor(Option<Rgba>);
+
+impl fmt::Display for StrokeColor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(c) => write!(
+                f,
+                "rgba({},{},{},{:.3})",
+                c.r(),
+                c.g(),
+                c.b(),
+                f32::from(c.a()) / 255.0
+            ),
+            None => f.write_str("currentColor"),
+        }
+    }
+}
+
+/// Core `Accessibility` ownership flags shared identically by SSR and live DOM commits.
+struct CoreGaugeAria {
+    role: bool,
+    value_min: bool,
+    value_max: bool,
+    value_now: bool,
+    label: bool,
+    value_text: bool,
+}
+
+impl CoreGaugeAria {
+    #[inline]
+    fn resolve(store: &NodeStore, node: NodeId) -> Self {
+        let a11y = (node != NodeId::ROOT)
+            .then(|| store.try_row::<Accessibility>(node))
+            .flatten();
+        Self {
+            role: a11y.as_ref().and_then(|a| a.role()).is_some(),
+            value_min: a11y
+                .as_ref()
+                .and_then(|a| a.value_min())
+                .is_some_and(f32::is_finite),
+            value_max: a11y
+                .as_ref()
+                .and_then(|a| a.value_max())
+                .is_some_and(f32::is_finite),
+            value_now: a11y
+                .as_ref()
+                .and_then(|a| a.value_now())
+                .is_some_and(f32::is_finite),
+            label: a11y.as_ref().is_some_and(|a| !a.label().is_empty()),
+            value_text: a11y.as_ref().is_some_and(|a| !a.value_text().is_empty()),
+        }
+    }
+}
 
 /// `WebTableSystem` plugin for [`Gauge`] (`nve.gauge`).
 ///
@@ -22,7 +79,8 @@ const RING_CIRCUMFERENCE: f32 = 2.0 * core::f32::consts::PI * RING_RADIUS;
 pub struct GaugeWebSystem;
 
 impl GaugeWebSystem {
-    /// Returns sanitized `(min, max, clamped_value)` guaranteed finite with `max > min`.
+    /// Returns sanitized `(min, max, clamped_value)` guaranteed finite with `max > min` and `-0.0`
+    /// normalized to `+0.0`.
     fn sanitized_bounds(row: &GaugeRef<'_>) -> (f32, f32, f32) {
         let (min, max, val) = (row.min(), row.max(), row.value());
         if min.is_finite() && max.is_finite() && max > min {
@@ -31,7 +89,11 @@ impl GaugeWebSystem {
             } else {
                 min
             };
-            (min, max, clamped)
+            (
+                if min == 0.0 { 0.0 } else { min },
+                if max == 0.0 { 0.0 } else { max },
+                if clamped == 0.0 { 0.0 } else { clamped },
+            )
         } else {
             (0.0, 1.0, 0.0)
         }
@@ -40,21 +102,7 @@ impl GaugeWebSystem {
     fn write_ring_svg(row: &GaugeRef<'_>, out: &mut String) {
         let frac = row.normalized_fraction();
         let dash_offset = RING_CIRCUMFERENCE * (1.0 - frac);
-        let stroke = match row.tint() {
-            Some(c) => {
-                let mut s = String::with_capacity(28);
-                let _ = write!(
-                    s,
-                    "rgba({},{},{},{:.3})",
-                    c.r(),
-                    c.g(),
-                    c.b(),
-                    f32::from(c.a()) / 255.0
-                );
-                s
-            }
-            None => String::from("currentColor"),
-        };
+        let stroke = StrokeColor(row.tint());
         let _ = write!(
             out,
             "<svg viewBox=\"0 0 36 36\" width=\"100%\" height=\"100%\" aria-hidden=\"true\" style=\"display:block\">"
@@ -81,14 +129,14 @@ impl GaugeWebSystem {
     }
 
     fn write_tint_css(tint: Option<Rgba>, is_linear: bool, out: &mut String) {
-        let Some(c) = tint else {
+        if tint.is_none() {
             return;
-        };
-        let a = f32::from(c.a()) / 255.0;
+        }
+        let color = StrokeColor(tint);
         if is_linear {
-            let _ = write!(out, "accent-color:rgba({},{},{},{a:.3});", c.r(), c.g(), c.b());
+            let _ = write!(out, "accent-color:{color};");
         } else {
-            let _ = write!(out, "--nve-gauge-tint:rgba({},{},{},{a:.3});", c.r(), c.g(), c.b());
+            let _ = write!(out, "--nve-gauge-tint:{color};");
         }
     }
 }
@@ -100,6 +148,10 @@ impl WebTableSystem for GaugeWebSystem {
 
     fn priority(&self) -> u8 {
         115
+    }
+
+    fn watches_slot(&self, slot: TableSlot) -> bool {
+        slot == Accessibility::slot()
     }
 
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
@@ -115,35 +167,34 @@ impl WebTableSystem for GaugeWebSystem {
         let Some(row) = store.try_row::<Gauge>(node) else {
             return;
         };
+        let core = CoreGaugeAria::resolve(store, node);
         let (min, max, val) = Self::sanitized_bounds(&row);
-        let mut num = String::with_capacity(16);
+        let mut num = [0u8; 24];
         write_attr("data-nve-gauge-style", row.style().as_str(), out);
         if row.style().is_linear() {
-            let _ = write!(num, "{min}");
-            write_attr("min", &num, out);
-            num.clear();
-            let _ = write!(num, "{max}");
-            write_attr("max", &num, out);
-            num.clear();
-            let _ = write!(num, "{val}");
-            write_attr("value", &num, out);
+            write_attr("min", format_f64(&mut num, f64::from(min)), out);
+            write_attr("max", format_f64(&mut num, f64::from(max)), out);
+            write_attr("value", format_f64(&mut num, f64::from(val)), out);
         } else {
-            write_attr("role", "meter", out);
-            let _ = write!(num, "{min}");
-            write_attr("aria-valuemin", &num, out);
-            num.clear();
-            let _ = write!(num, "{max}");
-            write_attr("aria-valuemax", &num, out);
-            num.clear();
-            let _ = write!(num, "{val}");
-            write_attr("aria-valuenow", &num, out);
+            if !core.role {
+                write_attr("role", "meter", out);
+            }
+            if !core.value_min {
+                write_attr("aria-valuemin", format_f64(&mut num, f64::from(min)), out);
+            }
+            if !core.value_max {
+                write_attr("aria-valuemax", format_f64(&mut num, f64::from(max)), out);
+            }
+            if !core.value_now {
+                write_attr("aria-valuenow", format_f64(&mut num, f64::from(val)), out);
+            }
         }
         let label = row.label();
-        if !label.is_empty() {
+        if !core.label && !label.is_empty() {
             write_attr("aria-label", label, out);
         }
         let value_text = row.value_text();
-        if !value_text.is_empty() {
+        if !core.value_text && !value_text.is_empty() {
             write_attr("aria-valuetext", value_text, out);
         }
     }
@@ -181,23 +232,19 @@ impl WebTableSystem for GaugeWebSystem {
         let Some(row) = store.try_row::<Gauge>(node) else {
             return;
         };
+        let core = CoreGaugeAria::resolve(store, node);
         let (min, max, val) = Self::sanitized_bounds(&row);
-        let mut buf = String::with_capacity(16);
+        let mut num = [0u8; 24];
         ctx.set_attr(node, "data-nve-gauge-style", row.style().as_str());
 
         if row.style().is_linear() {
-            ctx.remove_attr(node, "role");
-            ctx.remove_attr(node, "aria-valuemin");
-            ctx.remove_attr(node, "aria-valuemax");
-            ctx.remove_attr(node, "aria-valuenow");
-            let _ = write!(buf, "{min}");
-            ctx.set_attr(node, "min", &buf);
-            buf.clear();
-            let _ = write!(buf, "{max}");
-            ctx.set_attr(node, "max", &buf);
-            buf.clear();
-            let _ = write!(buf, "{val}");
-            ctx.set_attr(node, "value", &buf);
+            ctx.sync_fallback_attr(node, "role", core.role, None);
+            ctx.sync_fallback_attr(node, "aria-valuemin", core.value_min, None);
+            ctx.sync_fallback_attr(node, "aria-valuemax", core.value_max, None);
+            ctx.sync_fallback_attr(node, "aria-valuenow", core.value_now, None);
+            ctx.set_attr(node, "min", format_f64(&mut num, f64::from(min)));
+            ctx.set_attr(node, "max", format_f64(&mut num, f64::from(max)));
+            ctx.set_attr(node, "value", format_f64(&mut num, f64::from(val)));
 
             let vt = row.value_text();
             if vt.is_empty() {
@@ -211,15 +258,25 @@ impl WebTableSystem for GaugeWebSystem {
             ctx.remove_attr(node, "min");
             ctx.remove_attr(node, "max");
             ctx.remove_attr(node, "value");
-            ctx.set_attr(node, "role", "meter");
-            let _ = write!(buf, "{min}");
-            ctx.set_attr(node, "aria-valuemin", &buf);
-            buf.clear();
-            let _ = write!(buf, "{max}");
-            ctx.set_attr(node, "aria-valuemax", &buf);
-            buf.clear();
-            let _ = write!(buf, "{val}");
-            ctx.set_attr(node, "aria-valuenow", &buf);
+            ctx.sync_fallback_attr(node, "role", core.role, Some("meter"));
+            ctx.sync_fallback_attr(
+                node,
+                "aria-valuemin",
+                core.value_min,
+                Some(format_f64(&mut num, f64::from(min))),
+            );
+            ctx.sync_fallback_attr(
+                node,
+                "aria-valuemax",
+                core.value_max,
+                Some(format_f64(&mut num, f64::from(max))),
+            );
+            ctx.sync_fallback_attr(
+                node,
+                "aria-valuenow",
+                core.value_now,
+                Some(format_f64(&mut num, f64::from(val))),
+            );
 
             let mut svg = String::with_capacity(320);
             Self::write_ring_svg(&row, &mut svg);
@@ -227,17 +284,19 @@ impl WebTableSystem for GaugeWebSystem {
         }
 
         let label = row.label();
-        if !label.is_empty() {
-            ctx.set_attr(node, "aria-label", label);
-        } else {
-            ctx.remove_attr(node, "aria-label");
-        }
+        ctx.sync_fallback_attr(
+            node,
+            "aria-label",
+            core.label,
+            (!label.is_empty()).then_some(label),
+        );
         let value_text = row.value_text();
-        if !value_text.is_empty() {
-            ctx.set_attr(node, "aria-valuetext", value_text);
-        } else {
-            ctx.remove_attr(node, "aria-valuetext");
-        }
+        ctx.sync_fallback_attr(
+            node,
+            "aria-valuetext",
+            core.value_text,
+            (!value_text.is_empty()).then_some(value_text),
+        );
 
         let mut css = String::new();
         Self::write_tint_css(row.tint(), row.style().is_linear(), &mut css);
@@ -303,5 +362,70 @@ mod tests {
         let attrs = web.renderer().plugin_attrs(circ);
         assert!(attrs.iter().any(|(k, v)| k == "value" && v == "0.8"));
         assert!(!attrs.iter().any(|(k, _)| k == "role"));
+    }
+
+    #[test]
+    fn gauge_web_normalizes_neg_zero_and_defers_to_coattached_accessibility() {
+        use nve_tables::tables::AriaRole;
+
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let g = tx.create();
+        tx.edit::<Accessibility>(g)
+            .role(Some(AriaRole::Status))
+            .label("Core Battery")
+            .value_text("Core 0%")
+            .value_min(Some(0.0))
+            .value_max(Some(100.0))
+            .value_now(Some(0.0));
+        tx.edit::<Gauge>(g)
+            .value(-0.0)
+            .min(-0.0)
+            .max(100.0)
+            .style(GaugeStyle::Circular)
+            .label("Plugin Battery")
+            .value_text("Plugin 0%");
+        tx.set_children(NodeId::ROOT, &[g]);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let mut web = WebBackend::new();
+        web.register_table_system(GaugeWebSystem);
+        let html = web.render_html(&store);
+        assert!(!html.contains("\"-0\""), "must never emit -0: {html}");
+        assert_eq!(html.matches("role=").count(), 1, "zero duplicate role: {html}");
+        assert_eq!(html.matches("aria-label=").count(), 1, "zero duplicate aria-label: {html}");
+        assert_eq!(html.matches("aria-valuetext=").count(), 1, "zero duplicate aria-valuetext: {html}");
+        assert_eq!(html.matches("aria-valuemin=").count(), 1, "zero duplicate aria-valuemin: {html}");
+        assert_eq!(html.matches("aria-valuemax=").count(), 1, "zero duplicate aria-valuemax: {html}");
+        assert_eq!(html.matches("aria-valuenow=").count(), 1, "zero duplicate aria-valuenow: {html}");
+        assert!(html.contains("role=\"status\""), "core role wins: {html}");
+        assert!(html.contains("aria-label=\"Core Battery\""), "core label wins: {html}");
+
+        // Live commit: core owns ARIA initially, so plugin_attrs omits overridden attrs.
+        web.commit(&store, &changes).expect("commit");
+        let attrs = web.renderer().plugin_attrs(g);
+        assert!(!attrs.iter().any(|(k, _)| k == "role" || k == "aria-label" || k == "aria-valuenow"));
+
+        // Detaching core `Accessibility` re-runs GaugeWebSystem via `watches_slot` and restores plugin ARIA.
+        let mut tx2 = store.tx();
+        tx2.detach::<Accessibility>(g);
+        let mut changes2 = ChangeSet::default();
+        tx2.commit_into(&mut changes2);
+        web.commit(&store, &changes2).expect("detach a11y");
+        let attrs2 = web.renderer().plugin_attrs(g);
+        assert!(attrs2.iter().any(|(k, v)| k == "role" && v == "meter"));
+        assert!(attrs2.iter().any(|(k, v)| k == "aria-label" && v == "Plugin Battery"));
+        assert!(attrs2.iter().any(|(k, v)| k == "aria-valuenow" && v == "0"));
+
+        // Re-attaching core `Accessibility` cleanly releases plugin ownership via `forget_attr`.
+        let mut tx3 = store.tx();
+        tx3.edit::<Accessibility>(g).role(Some(AriaRole::Status));
+        let mut changes3 = ChangeSet::default();
+        tx3.commit_into(&mut changes3);
+        web.commit(&store, &changes3).expect("reattach a11y");
+        let attrs3 = web.renderer().plugin_attrs(g);
+        assert!(!attrs3.iter().any(|(k, _)| k == "role"), "plugin must relinquish role to core");
+        assert!(attrs3.iter().any(|(k, v)| k == "aria-label" && v == "Plugin Battery"));
     }
 }

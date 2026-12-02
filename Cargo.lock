@@ -3251,6 +3251,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-store",
+ "nve-test-support",
 ]
 
 [[package]]
@@ -3556,10 +3557,12 @@ name = "nve-gauge-web"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nve-abi",
  "nve-backend-web",
  "nve-engine",
  "nve-gauge",
  "nve-store",
+ "nve-tables",
 ]
 
 [[package]]
@@ -3921,6 +3924,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "js-sys",
+ "nve-abi",
  "nve-backend-web",
  "nve-engine",
  "nve-progress",
@@ -4438,6 +4442,7 @@ dependencies = [
  "criterion",
  "nve-backend-skia",
  "nve-store",
+ "nve-tables",
  "nve-test-support",
  "nve-toggle",
  "skia-safe",

@@ -150,6 +150,18 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
         false
     }
 
+    /// Returns `true` when changes to another table `slot` (including attach/detach) must
+    /// invalidate cached pictures for nodes carrying this plugin's table.
+    fn watches_slot(&self, _slot: TableSlot) -> bool { false }
+
+    /// Returns `true` when changes to a node's child list (`ChangeSet::children`) must invalidate
+    /// cached pictures for nodes carrying this plugin's table.
+    fn invalidates_on_children(&self) -> bool { false }
+
+    /// Returns `true` when [`Self::paint`] depends on live wall-clock time for `node` and must
+    /// bypass `PluginPictureCache` so every frame paints fresh output without caching stale state.
+    fn is_time_varying(&self, _store: &NodeStore, _node: NodeId) -> bool { false }
+
     /// Handles a typed imperative command addressed to this table on `node`.
     fn handle_command(
         &self,

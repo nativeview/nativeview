@@ -8,8 +8,19 @@
 
 use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nve_tables::tables::{Display, InputKind, Layout, TextInput};
 use nve_toggle::Toggle;
 use skia_safe::{Color, Paint, PaintStyle, RRect, Rect};
+
+#[inline]
+fn is_non_visual_child(store: &NodeStore, child: NodeId) -> bool {
+    store
+        .try_row::<TextInput>(child)
+        .is_some_and(|ti| ti.input_kind() == InputKind::Hidden)
+        || store
+            .try_row::<Layout>(child)
+            .is_some_and(|l| l.display() == Display::None)
+}
 
 /// `SkiaTableSystem` plugin painting standalone [`Toggle`] (`nve.toggle`) nodes natively via Skia.
 #[derive(Debug, Default, Clone, Copy)]
@@ -24,9 +35,18 @@ impl SkiaTableSystem for ToggleSkiaSystem {
         true
     }
 
+    fn invalidates_on_children(&self) -> bool {
+        true
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
-        // Defer to fallback track/thumb children (e.g. `nve-ui::Switch`) whenever present.
-        if !store.children(node).is_empty() {
+        // Defer to visual fallback children (e.g. `nve-ui::Switch` track/thumb), but ignore
+        // non-visual form/hidden children (`HiddenInput` or `display: none`).
+        if store
+            .children(node)
+            .iter()
+            .any(|&child| !is_non_visual_child(store, child))
+        {
             return false;
         }
         let Some(row) = store.try_row::<Toggle>(node) else {
@@ -146,6 +166,47 @@ mod tests {
         assert!(
             left_thumb.0 > 240 && left_thumb.1 > 240 && left_thumb.2 > 240,
             "unchecked thumb white on left: {left_thumb:?}"
+        );
+    }
+
+    #[test]
+    fn toggle_skia_paints_when_only_hidden_input_or_display_none_children_exist() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let with_hidden_input = tx.create();
+        let hidden_input = tx.create();
+        let display_none_child = tx.create();
+
+        tx.edit::<Toggle>(with_hidden_input)
+            .checked(true)
+            .tint(Some(Rgba::rgb(0, 200, 0)));
+        tx.edit::<TextInput>(hidden_input)
+            .input_kind(InputKind::Hidden)
+            .value("on");
+        tx.edit::<Layout>(display_none_child).display(Display::None);
+        tx.set_children(with_hidden_input, &[hidden_input, display_none_child]);
+        tx.set_children(NodeId::ROOT, &[with_hidden_input]);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        assert!(ToggleSkiaSystem.invalidates_on_children());
+
+        let mut surf = CpuSkiaSurface::new_with_scale(44, 24, 1.0).expect("cpu surface");
+        surf.canvas().clear(Color::BLACK);
+        let target = PluginCanvas::new(surf.canvas(), 44.0, 24.0, Rgba::WHITE);
+        let (drew, allocs) =
+            nve_test_support::count_allocs(|| ToggleSkiaSystem.paint(&store, with_hidden_input, &target));
+        assert!(drew, "standalone Toggle with HiddenInput/display:none children must still paint");
+        assert_eq!(allocs, 0);
+
+        let mut buf = PixelBuffer::new(44, 24);
+        surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+        let left_track = buf.get_rgb(10, 12).expect("left track");
+        let right_thumb = buf.get_rgb(32, 12).expect("right thumb");
+        assert!(left_track.1 > 180 && left_track.0 < 20, "checked track green: {left_track:?}");
+        assert!(
+            right_thumb.0 > 240 && right_thumb.1 > 240 && right_thumb.2 > 240,
+            "checked thumb white on right: {right_thumb:?}"
         );
     }
 }

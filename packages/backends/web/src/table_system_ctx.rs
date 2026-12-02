@@ -434,6 +434,14 @@ impl WebSystemCommitCtx<'_> {
         }
     }
 
+    /// Synchronizes an attribute that defers to core table ownership: calls [`Self::forget_attr`]
+    /// when `core_owned` is true (preserving live DOM written by core), else [`Self::set_attr`]
+    /// for `Some(value)` or [`Self::remove_attr`] for `None`.
+    #[inline]
+    pub fn sync_fallback_attr(&mut self, node: NodeId, name: &str, core_owned: bool, value: Option<&str>) {
+        if core_owned { self.forget_attr(node, name); } else if let Some(v) = value { self.set_attr(node, name, v); } else { self.remove_attr(node, name); }
+    }
+
     /// Element tag `node` resolves to across every registered plugin and the core tables.
     #[inline]
     pub fn resolved_tag<'s>(&self, store: &'s nve_store::NodeStore, node: NodeId) -> &'s str {

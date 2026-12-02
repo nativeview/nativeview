@@ -4,6 +4,7 @@
 
 use core::fmt::Write as _;
 
+use nve_abi::num::{format_f64, format_i64};
 use nve_backend_web::html::write_attr;
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
 use nve_progress::{Progress, ProgressRef};
@@ -48,11 +49,13 @@ impl ProgressWebSystem {
         }
     }
 
-    /// Returns `(max, Option<value>)` matching HTML `<progress>` validity rules.
+    /// Returns `(max, Option<value>)` matching HTML `<progress>` validity rules and
+    /// `Progress::compute_fraction` semantics (degenerate `total <= 0.0` / non-finite -> `(1.0, Some(0.0))`).
     fn resolve_value_max(&self, row: &ProgressRef<'_>) -> (f32, Option<f32>) {
+        let total = row.total();
         if row.indeterminate() {
-            let max = if row.total().is_finite() && row.total() > 0.0 {
-                row.total()
+            let max = if total.is_finite() && total > 0.0 {
+                total
             } else {
                 1.0
             };
@@ -60,19 +63,22 @@ impl ProgressWebSystem {
         }
         if row.has_timer_interval() {
             let frac = row.fraction_at(self.resolve_now_s()).unwrap_or(0.0);
-            return (1.0, Some(frac));
+            return (1.0, Some(if frac == 0.0 { 0.0 } else { frac }));
         }
-        let max = if row.total().is_finite() && row.total() > 0.0 {
-            row.total()
+        if !total.is_finite() || total <= 0.0 {
+            return (1.0, Some(0.0));
+        }
+        let value = row.value();
+        if !value.is_finite() {
+            return (total, Some(0.0));
+        }
+        let clamped = value.clamp(0.0, total);
+        let resolved = if row.counts_down() {
+            (total - clamped).clamp(0.0, total)
         } else {
-            1.0
+            clamped
         };
-        let val = if row.value().is_finite() {
-            row.value().clamp(0.0, max)
-        } else {
-            0.0
-        };
-        (max, Some(val))
+        (total, Some(if resolved == 0.0 { 0.0 } else { resolved }))
     }
 
     fn format_accent_css(tint: Option<Rgba>, out: &mut String) {
@@ -101,23 +107,16 @@ impl WebTableSystem for ProgressWebSystem {
             return;
         };
         let (max, val) = self.resolve_value_max(&row);
-        let mut buf = String::with_capacity(20);
-        let _ = write!(buf, "{max}");
-        write_attr("max", &buf, out);
+        let mut num = [0u8; 24];
+        write_attr("max", format_f64(&mut num, f64::from(max)), out);
         if let Some(v) = val {
-            buf.clear();
-            let _ = write!(buf, "{v}");
-            write_attr("value", &buf, out);
+            write_attr("value", format_f64(&mut num, f64::from(v)), out);
         } else {
             write_attr("data-nve-progress-indeterminate", "1", out);
         }
         if row.has_timer_interval() {
-            buf.clear();
-            let _ = write!(buf, "{}", row.timer_start_s());
-            write_attr("data-nve-timer-start", &buf, out);
-            buf.clear();
-            let _ = write!(buf, "{}", row.timer_end_s());
-            write_attr("data-nve-timer-end", &buf, out);
+            write_attr("data-nve-timer-start", format_i64(&mut num, row.timer_start_s()), out);
+            write_attr("data-nve-timer-end", format_i64(&mut num, row.timer_end_s()), out);
         }
     }
 
@@ -138,14 +137,11 @@ impl WebTableSystem for ProgressWebSystem {
             return;
         };
         let (max, val) = self.resolve_value_max(&row);
-        let mut buf = String::with_capacity(20);
-        let _ = write!(buf, "{max}");
-        ctx.set_attr(node, "max", &buf);
+        let mut num = [0u8; 24];
+        ctx.set_attr(node, "max", format_f64(&mut num, f64::from(max)));
 
         if let Some(v) = val {
-            buf.clear();
-            let _ = write!(buf, "{v}");
-            ctx.set_attr(node, "value", &buf);
+            ctx.set_attr(node, "value", format_f64(&mut num, f64::from(v)));
             ctx.remove_attr(node, "data-nve-progress-indeterminate");
         } else {
             ctx.remove_attr(node, "value");
@@ -153,12 +149,8 @@ impl WebTableSystem for ProgressWebSystem {
         }
 
         if row.has_timer_interval() {
-            buf.clear();
-            let _ = write!(buf, "{}", row.timer_start_s());
-            ctx.set_attr(node, "data-nve-timer-start", &buf);
-            buf.clear();
-            let _ = write!(buf, "{}", row.timer_end_s());
-            ctx.set_attr(node, "data-nve-timer-end", &buf);
+            ctx.set_attr(node, "data-nve-timer-start", format_i64(&mut num, row.timer_start_s()));
+            ctx.set_attr(node, "data-nve-timer-end", format_i64(&mut num, row.timer_end_s()));
         } else {
             ctx.remove_attr(node, "data-nve-timer-start");
             ctx.remove_attr(node, "data-nve-timer-end");
@@ -215,5 +207,52 @@ mod tests {
         let attrs = web.renderer().plugin_attrs(det);
         assert!(!attrs.iter().any(|(k, _)| k == "value"), "indeterminate must remove value attr");
         assert!(attrs.iter().any(|(k, v)| k == "data-nve-progress-indeterminate" && v == "1"));
+    }
+
+    #[test]
+    fn progress_web_guards_degenerate_totals_normalizes_neg_zero_and_handles_counts_down() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let zero_total = tx.create();
+        let neg_total = tx.create();
+        let nan_total = tx.create();
+        let neg_zero = tx.create();
+        let cd_det = tx.create();
+        let cd_timer = tx.create();
+
+        tx.edit::<Progress>(zero_total).value(50.0).total(0.0);
+        tx.edit::<Progress>(neg_total).value(50.0).total(-10.0);
+        tx.edit::<Progress>(nan_total).value(50.0).total(f32::NAN);
+        tx.edit::<Progress>(neg_zero).value(-0.0).total(100.0);
+        tx.edit::<Progress>(cd_det)
+            .value(25.0)
+            .total(100.0)
+            .counts_down(true);
+        tx.edit::<Progress>(cd_timer)
+            .timer_start_s(1000)
+            .timer_end_s(1200)
+            .counts_down(true);
+        tx.set_children(
+            NodeId::ROOT,
+            &[zero_total, neg_total, nan_total, neg_zero, cd_det, cd_timer],
+        );
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let mut web = WebBackend::new();
+        web.register_table_system(ProgressWebSystem::with_fixed_now(1050));
+        let html = web.render_html(&store);
+        assert!(!html.contains("value=\"-0\""), "must never emit -0: {html}");
+        assert!(html.contains("max=\"100\" value=\"75\""), "counts_down determinate: {html}");
+        assert!(html.contains("max=\"1\" value=\"0.75\""), "counts_down timer at 25% elapsed: {html}");
+
+        web.commit(&store, &changes).expect("commit");
+        for degenerate in [zero_total, neg_total, nan_total] {
+            let attrs = web.renderer().plugin_attrs(degenerate);
+            assert!(attrs.iter().any(|(k, v)| k == "max" && v == "1"), "{attrs:?}");
+            assert!(attrs.iter().any(|(k, v)| k == "value" && v == "0"), "{attrs:?}");
+        }
+        let nz_attrs = web.renderer().plugin_attrs(neg_zero);
+        assert!(nz_attrs.iter().any(|(k, v)| k == "value" && v == "0"), "{nz_attrs:?}");
     }
 }

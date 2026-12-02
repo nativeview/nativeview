@@ -5,9 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+nve-abi = { workspace = true }
 nve-backend-web = { workspace = true }
 nve-gauge = { workspace = true }
 nve-store = { workspace = true }
+nve-tables = { workspace = true }
 
 [dev-dependencies]
 nve-engine = { workspace = true }

@@ -4,7 +4,7 @@
 
 use nve_backend_web::html::{push_text_escaped, write_attr};
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
-use nve_date_text::{write_iso8601_utc, DateText};
+use nve_date_text::{write_iso8601_utc, DateText, StackTextBuf};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
 /// `WebTableSystem` plugin for [`DateText`] (`nve.date_text`), rendering semantic
@@ -70,9 +70,9 @@ impl WebTableSystem for DateTextWebSystem {
         };
         write_attr("data-nve-date-mode", row.mode().as_str(), out);
         if let Some(epoch_s) = row.datetime_epoch_s() {
-            let mut iso = String::with_capacity(24);
+            let mut iso = StackTextBuf::new();
             write_iso8601_utc(epoch_s, &mut iso);
-            write_attr("datetime", &iso, out);
+            write_attr("datetime", iso.as_str(), out);
         }
     }
 
@@ -80,9 +80,9 @@ impl WebTableSystem for DateTextWebSystem {
         let Some(row) = store.try_row::<DateText>(node) else {
             return false;
         };
-        let mut formatted = String::with_capacity(32);
-        row.format_at(self.sample_clock(), &mut formatted);
-        push_text_escaped(&formatted, out);
+        let mut stack = StackTextBuf::new();
+        let text = row.resolve_str(self.sample_clock(), &mut stack);
+        push_text_escaped(text, out);
         true
     }
 
@@ -97,17 +97,16 @@ impl WebTableSystem for DateTextWebSystem {
             return;
         };
         ctx.set_attr(node, "data-nve-date-mode", row.mode().as_str());
+        let mut stack = StackTextBuf::new();
         if let Some(epoch_s) = row.datetime_epoch_s() {
-            let mut iso = String::with_capacity(24);
-            write_iso8601_utc(epoch_s, &mut iso);
-            ctx.set_attr(node, "datetime", &iso);
+            write_iso8601_utc(epoch_s, &mut stack);
+            ctx.set_attr(node, "datetime", stack.as_str());
         } else {
             ctx.remove_attr(node, "datetime");
         }
-        let mut raw = String::with_capacity(32);
-        row.format_at(self.sample_clock(), &mut raw);
-        let mut escaped = String::with_capacity(raw.len());
-        push_text_escaped(&raw, &mut escaped);
+        let text = row.resolve_str(self.sample_clock(), &mut stack);
+        let mut escaped = String::with_capacity(text.len());
+        push_text_escaped(text, &mut escaped);
         ctx.set_inner_html(node, escaped);
     }
 }

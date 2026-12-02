@@ -51,6 +51,12 @@ impl SkiaTableSystem for ProgressSkiaSystem {
         true
     }
 
+    fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
+        store
+            .try_row::<Progress>(node)
+            .is_some_and(|row| row.has_timer_interval())
+    }
+
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool {
         let Some(row) = store.try_row::<Progress>(node) else {
             return false;
@@ -142,5 +148,38 @@ mod tests {
         surf.copy_to_pixel_buffer(&mut buf).expect("readback");
         assert!(buf.get_rgb(50, 5).expect("center").0 > 200);
         assert!(buf.get_rgb(10, 5).expect("left edge").0 < 80);
+    }
+
+    #[test]
+    fn progress_skia_counts_down_and_flags_time_varying_for_timer_intervals() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let static_bar = tx.create();
+        let timer_bar = tx.create();
+        tx.edit::<Progress>(static_bar).value(25.0).total(100.0);
+        tx.edit::<Progress>(timer_bar)
+            .timer_start_s(1000)
+            .timer_end_s(1100)
+            .counts_down(true)
+            .tint(Some(Rgba::rgb(0, 200, 0)));
+        tx.set_children(NodeId::ROOT, &[static_bar, timer_bar]);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let sys = ProgressSkiaSystem::with_fixed_now(1025);
+        assert!(!sys.is_time_varying(&store, static_bar));
+        assert!(sys.is_time_varying(&store, timer_bar));
+
+        // At 25% elapsed with counts_down = true, 75% of the bar is filled.
+        let mut surf = CpuSkiaSurface::new_with_scale(100, 10, 1.0).expect("cpu surface");
+        surf.canvas().clear(Color::BLACK);
+        let target = PluginCanvas::new(surf.canvas(), 100.0, 10.0, Rgba::WHITE);
+        let (ok, allocs) = nve_test_support::count_allocs(|| sys.paint(&store, timer_bar, &target));
+        assert!(ok);
+        assert_eq!(allocs, 0);
+        let mut buf = PixelBuffer::new(100, 10);
+        surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+        assert!(buf.get_rgb(65, 5).expect("65% filled").1 > 180);
+        assert!(buf.get_rgb(90, 5).expect("90% track").1 < 80);
     }
 }

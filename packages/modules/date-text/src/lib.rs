@@ -9,6 +9,60 @@
 
 use nve_store::{NodeId, NveTable, Str, Transaction, WordEnum};
 
+/// Stack-allocated 64-byte UTF-8 scratch buffer shared by `nve-date-text-web` and
+/// `nve-date-text-skia` for zero-heap-allocation date/timer/ISO-8601 formatting.
+pub struct StackTextBuf {
+    bytes: [u8; 64],
+    len: usize,
+}
+
+impl Default for StackTextBuf {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StackTextBuf {
+    /// Creates an empty stack buffer.
+    #[inline]
+    pub const fn new() -> Self {
+        Self {
+            bytes: [0; 64],
+            len: 0,
+        }
+    }
+
+    /// Resets the buffer length to zero without zeroing storage.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+
+    /// Returns the written UTF-8 contents.
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        // `write_str` only copies valid UTF-8 slices split on char boundaries.
+        core::str::from_utf8(&self.bytes[..self.len]).unwrap_or("")
+    }
+}
+
+impl core::fmt::Write for StackTextBuf {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let avail = self.bytes.len().saturating_sub(self.len);
+        if avail == 0 {
+            return Ok(());
+        }
+        let mut take = s.len().min(avail);
+        while take > 0 && !s.is_char_boundary(take) {
+            take -= 1;
+        }
+        self.bytes[self.len..self.len + take].copy_from_slice(&s.as_bytes()[..take]);
+        self.len += take;
+        Ok(())
+    }
+}
+
 /// Formatting mode of a [`DateText`] node.
 ///
 /// Wire discriminants `0..=5` are mirrored into foreign host headers via `nve codegen abi`.
@@ -228,21 +282,56 @@ impl DateText {
         }
     }
 
-    /// Formats this struct's fields (without `fallback` string) at `now_epoch_s` into `buf`.
-    #[inline]
-    pub fn format_at(&self, now_epoch_s: i64, buf: &mut String) {
-        Self::format_into(
-            self.start_epoch_s,
-            self.target_epoch_s,
-            self.mode,
-            "",
-            now_epoch_s,
-            buf,
-        );
-    }
 }
 
 impl DateTextRef<'_> {
+    /// Returns `Some(fallback)` when this row selects its authored `fallback` string verbatim
+    /// rather than formatting a live/anchor timestamp.
+    #[inline]
+    pub fn active_fallback(&self) -> Option<&str> {
+        let fb = self.fallback();
+        if fb.is_empty() {
+            return None;
+        }
+        let use_fb = match self.mode() {
+            DateTextMode::Timer | DateTextMode::BoundedCountdown => {
+                self.target_epoch_s() == 0 && self.start_epoch_s() == 0
+            }
+            DateTextMode::Relative
+            | DateTextMode::Offset
+            | DateTextMode::Time
+            | DateTextMode::Date => self.target_epoch_s() == 0,
+        };
+        use_fb.then_some(fb)
+    }
+
+    /// Returns `true` when formatting this row depends on the live wall clock (`now_epoch_s`)
+    /// rather than producing static output (`Time`, `Date`, or empty-anchor fallback).
+    #[inline]
+    pub fn is_time_varying(&self) -> bool {
+        match self.mode() {
+            DateTextMode::Timer | DateTextMode::BoundedCountdown => {
+                self.target_epoch_s() != 0 || self.start_epoch_s() != 0
+            }
+            DateTextMode::Relative | DateTextMode::Offset => {
+                self.target_epoch_s() != 0 || self.fallback().is_empty()
+            }
+            DateTextMode::Time | DateTextMode::Date => false,
+        }
+    }
+
+    /// Resolves formatted text with zero heap allocations: borrows `fallback` directly when
+    /// active (preventing truncation of fallbacks > 64 B), otherwise formats into `buf`.
+    #[inline]
+    pub fn resolve_str<'b>(&'b self, now_epoch_s: i64, buf: &'b mut StackTextBuf) -> &'b str {
+        if let Some(fb) = self.active_fallback() {
+            return fb;
+        }
+        buf.clear();
+        self.format_into_writer(now_epoch_s, buf);
+        buf.as_str()
+    }
+
     /// Formats this [`DateText`] row deterministically at `now_epoch_s` into `buf`.
     #[inline]
     pub fn format_at(&self, now_epoch_s: i64, buf: &mut String) {
@@ -312,6 +401,8 @@ impl DateTextRow {
 mod tests {
     use super::*;
     use nve_store::{ChangeSet, NodeStore};
+
+    nve_test_support::install_counting_allocator!();
 
     fn fmt(start: i64, target: i64, mode: DateTextMode, fallback: &str, now: i64) -> String {
         let mut s = String::new();
@@ -389,11 +480,81 @@ mod tests {
         assert_eq!(row.fallback(), "0:00");
         assert_eq!(row.datetime_epoch_s(), Some(1_700_000_125));
 
-        let mut buf = String::with_capacity(32);
-        row.format_at(1_700_000_060, &mut buf);
-        assert_eq!(buf, "1:05");
-        buf.clear();
-        authored.format_at(1_700_000_200, &mut buf);
+        let mut buf = String::with_capacity(64);
+        let (_, allocs_row) = nve_test_support::count_allocs(|| {
+            buf.clear();
+            row.format_at(1_700_000_060, &mut buf);
+            buf.clear();
+            authored.format_at(1_700_000_200, &mut buf);
+        });
+        assert_eq!(allocs_row, 0, "format_into / format_at buffer reuse must be 0-alloc");
         assert_eq!(buf, "0:00");
+
+        let mut stack = StackTextBuf::new();
+        let (resolved, allocs_stack) = nve_test_support::count_allocs(|| {
+            row.resolve_str(1_700_000_060, &mut stack).len()
+        });
+        assert_eq!(allocs_stack, 0);
+        assert_eq!(resolved, "1:05".len());
+        assert_eq!(stack.as_str(), "1:05");
+    }
+
+    #[test]
+    fn handles_i64_extremes_negative_years_and_untruncated_long_fallback() {
+        // Negative years: 0000-01-01T00:00:00Z = -62_167_219_200; one second earlier is -0001-12-31.
+        let mut iso = StackTextBuf::new();
+        write_iso8601_utc(-62_167_219_200, &mut iso);
+        assert_eq!(iso.as_str(), "0000-01-01T00:00:00Z");
+        iso.clear();
+        write_iso8601_utc(-62_167_219_201, &mut iso);
+        assert_eq!(iso.as_str(), "-0001-12-31T23:59:59Z");
+        assert_eq!(fmt(0, -62_167_219_201, DateTextMode::Date, "", 0), "-0001-12-31");
+
+        // i64::MIN / i64::MAX must never panic or overflow across any mode or ISO-8601 output.
+        for epoch in [i64::MIN, i64::MAX] {
+            let (year, month, day, hour, minute, second) = utc_components(epoch);
+            assert!((1..=12).contains(&month));
+            assert!((1..=31).contains(&day));
+            assert!(hour < 24 && minute < 60 && second < 60);
+            if epoch == i64::MIN {
+                assert!(year < 0);
+            } else {
+                assert!(year > 0);
+            }
+            iso.clear();
+            write_iso8601_utc(epoch, &mut iso);
+            assert!(iso.as_str().ends_with('Z'), "{}", iso.as_str());
+        }
+        assert!(!fmt(i64::MIN, i64::MAX, DateTextMode::Timer, "", 0).is_empty());
+        assert!(!fmt(i64::MIN, i64::MAX, DateTextMode::BoundedCountdown, "", i64::MIN).is_empty());
+        assert_eq!(
+            fmt(i64::MIN, i64::MAX, DateTextMode::BoundedCountdown, "", i64::MAX),
+            "0:00"
+        );
+        assert!(fmt(0, i64::MAX, DateTextMode::Offset, "", i64::MIN).starts_with('+'));
+        assert!(fmt(0, i64::MIN, DateTextMode::Offset, "", i64::MAX).starts_with('-'));
+        assert!(!fmt(0, i64::MAX, DateTextMode::Relative, "", i64::MIN).is_empty());
+
+        // Long fallback (> 64 B) is borrowed verbatim without truncation or heap allocation.
+        let long_fb = "A".repeat(80) + "_TAIL_MARKER";
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.edit::<DateText>(n)
+            .mode(DateTextMode::Timer)
+            .fallback(&long_fb);
+        tx.set_children(NodeId::ROOT, &[n]);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+        let row = store.try_row::<DateText>(n).expect("row");
+        assert!(!row.is_time_varying());
+        let mut stack = StackTextBuf::new();
+        let (len, allocs) = nve_test_support::count_allocs(|| {
+            let s = row.resolve_str(1000, &mut stack);
+            assert_eq!(s, long_fb);
+            s.len()
+        });
+        assert_eq!(len, long_fb.len());
+        assert_eq!(allocs, 0);
     }
 }
