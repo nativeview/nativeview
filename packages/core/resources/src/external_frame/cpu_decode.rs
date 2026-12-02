@@ -5,7 +5,7 @@ use super::{
     ExternalFrame, ExternalFrameLease, FrameColorRange, FrameColorSpace, FramePixelFormat,
 };
 
-/// Pixel byte layout produced by [`decode_external_frame_cpu`].
+/// Pixel byte layout produced by [`with_decoded_cpu_frame`].
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CpuPixelLayout {
@@ -93,7 +93,7 @@ pub fn with_decoded_cpu_frame<R>(
             if plane.len() < needed {
                 return None;
             }
-            let copy_len = stride.checked_mul(h)?.min(plane.len());
+            let copy_len = stride.checked_mul(h).map_or(plane.len(), |n| n.min(plane.len()));
             let layout = if frame.pixel_format_enum() == Some(FramePixelFormat::Bgra8) {
                 CpuPixelLayout::Bgra8Premul
             } else {

@@ -7,6 +7,10 @@ use objc2::{
     runtime::ProtocolObject,
 };
 use objc2_core_foundation::CGSize;
+use std::ptr::NonNull;
+use std::sync::Mutex;
+
+use block2::RcBlock;
 use objc2_metal::{
     MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandQueue, MTLCreateSystemDefaultDevice,
     MTLDevice, MTLPixelFormat,
@@ -212,22 +216,89 @@ pub(super) unsafe fn render_mtk_view_with_overlays(
     Ok(false)
 }
 
-type MtlCmdBuf = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
-type PendingCmdSlot = Option<(u64, MtlCmdBuf)>;
+pub(super) type MtlCmdBuf = Retained<ProtocolObject<dyn MTLCommandBuffer>>;
 
-/// 3-slot in-flight `MTLCommandBuffer` ring tracking monotonic submit/completion tickets.
-pub(super) struct PendingCmdRing {
-    slots: [PendingCmdSlot; 3],
+pub(super) type GpuDropToken = Box<dyn std::any::Any + Send>;
+
+/// Detaches a `CAMetalLayer` from its host `NSView` / superlayer safely on swapchain teardown.
+pub(super) fn detach_metal_layer(
+    layer: &CAMetalLayer,
+    #[cfg(target_os = "macos")] ns_view: &mut Option<Retained<NSView>>,
+) {
+    layer.setDevice(None);
+    #[cfg(target_os = "macos")]
+    if let Some(view) = ns_view.take()
+        && objc2::MainThreadMarker::new().is_some()
+    {
+        let our = std::ptr::from_ref(layer).cast::<std::ffi::c_void>();
+        if view.layer().is_some_and(|cur| Retained::as_ptr(&cur).cast::<std::ffi::c_void>() == our) {
+            view.setLayer(None);
+            view.setWantsLayer(false);
+        }
+    }
+    #[cfg(target_os = "ios")]
+    layer.removeFromSuperlayer();
+}
+
+/// Commits a Metal command buffer on `queue` (optionally presenting `drawable`) and attaches
+/// `retired` to `MTLCommandBuffer::addCompletedHandler` so GPU leases drop on completion.
+pub(super) fn commit_cmd_buf_with_retired(
+    queue: &ProtocolObject<dyn MTLCommandQueue>,
+    drawable: Option<&Retained<ProtocolObject<dyn CAMetalDrawable>>>,
+    retired: Vec<GpuDropToken>,
+) -> Result<MtlCmdBuf, GpuSurfaceError> {
+    autoreleasepool(|_| {
+        let cmd_buf = queue.commandBuffer().ok_or_else(|| {
+            GpuSurfaceError::PresentFailed("MTLCommandQueue::commandBuffer returned None".into())
+        })?;
+        if let Some(d) = drawable {
+            let mtl_d: Retained<ProtocolObject<dyn objc2_metal::MTLDrawable>> = d.into();
+            cmd_buf.presentDrawable(&mtl_d);
+        }
+        if !retired.is_empty() {
+            let pending = Mutex::new(retired);
+            let block = RcBlock::new(move |_cb: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+                drop(std::mem::take(&mut *pending.lock().unwrap_or_else(|e| e.into_inner())));
+            });
+            // SAFETY: `RcBlock::as_ptr` is a valid Objective-C block copied by Metal before return.
+            unsafe { cmd_buf.addCompletedHandler(RcBlock::as_ptr(&block)) };
+        }
+        cmd_buf.commit();
+        Ok(cmd_buf)
+    })
+}
+
+pub(super) trait CmdBufState {
+    fn is_completed(&self) -> bool;
+    fn is_error(&self) -> bool;
+    fn wait_completed(&self);
+}
+
+impl CmdBufState for MtlCmdBuf {
+    #[inline] fn is_completed(&self) -> bool { self.status() == MTLCommandBufferStatus::Completed }
+    #[inline] fn is_error(&self) -> bool { self.status() == MTLCommandBufferStatus::Error }
+    #[inline] fn wait_completed(&self) { self.waitUntilCompleted(); }
+}
+
+/// Strictly-ordered 3-slot FIFO in-flight command-buffer ring tracking monotonic GPU tickets.
+/// Active slots occupy `slots[0..len]` in strictly ascending ticket order (`slots[0]` is oldest).
+pub(super) struct PendingCmdRing<B = MtlCmdBuf> {
+    slots: [Option<(u64, B)>; 3],
+    len: usize,
     next_ticket: u64,
     completed_ticket: u64,
 }
 
-impl PendingCmdRing {
+impl<B: CmdBufState> PendingCmdRing<B> {
     pub(super) fn new() -> Self {
-        Self { slots: [None, None, None], next_ticket: 1, completed_ticket: 0 }
+        Self { slots: [None, None, None], len: 0, next_ticket: 1, completed_ticket: 0 }
     }
 
-    pub(super) fn clear(&mut self) { self.slots = [None, None, None]; }
+    pub(super) fn clear(&mut self) {
+        self.slots = [None, None, None];
+        self.len = 0;
+    }
+
     #[inline] pub(super) fn current_ticket(&self) -> u64 { self.next_ticket }
     #[inline] pub(super) fn completed_ticket(&self) -> u64 { self.completed_ticket }
 
@@ -237,44 +308,153 @@ impl PendingCmdRing {
     }
 
     fn refresh_completed(&mut self) {
-        let done = self.slots.iter().flatten().map(|(t, _)| *t).min()
-            .map_or(self.next_ticket.saturating_sub(1), |t| t.saturating_sub(1));
+        let done = self.slots[0]
+            .as_ref()
+            .map_or(self.next_ticket.saturating_sub(1), |(t, _)| t.saturating_sub(1));
         self.completed_ticket = self.completed_ticket.max(done);
     }
 
-    pub(super) fn poll(&mut self) -> Option<MtlCmdBuf> {
-        for slot in &mut self.slots {
-            match slot.as_ref().map(|(_, cb)| cb.status()) {
-                Some(MTLCommandBufferStatus::Completed) => *slot = None,
-                Some(MTLCommandBufferStatus::Error) => return slot.take().map(|(_, c)| c),
-                _ => {}
+    /// Polls all in-flight slots in FIFO order, preserving ascending ticket order when clearing.
+    pub(super) fn poll(&mut self) -> Option<B> {
+        let mut write = 0usize;
+        let mut err: Option<B> = None;
+        for read in 0..self.len {
+            let Some((ticket, cb)) = self.slots[read].take() else { continue };
+            if err.is_none() && cb.is_error() {
+                err = Some(cb);
+            } else if !cb.is_completed() {
+                self.slots[write] = Some((ticket, cb));
+                write += 1;
             }
         }
+        self.len = write;
         self.refresh_completed();
-        None
+        err
     }
 
-    pub(super) fn push(&mut self, cmd_buf: MtlCmdBuf) -> Option<MtlCmdBuf> {
+    /// Appends `cmd_buf` at the tail, strictly evicting `slots[0]` (the oldest ticket) when full.
+    pub(super) fn push(&mut self, cmd_buf: B) -> Option<B> {
         let ticket = self.next_ticket;
         self.next_ticket = ticket.saturating_add(1);
-        for slot in &mut self.slots {
-            if slot.is_none() {
-                *slot = Some((ticket, cmd_buf));
-                self.refresh_completed();
-                return None;
+        let mut err: Option<B> = None;
+        if self.len == 3 {
+            if let Some((_, evicted)) = self.slots[0].take() {
+                if !evicted.is_completed() && !evicted.is_error() {
+                    evicted.wait_completed();
+                }
+                if evicted.is_error() {
+                    err = Some(evicted);
+                }
             }
+            self.slots[0] = self.slots[1].take();
+            self.slots[1] = self.slots[2].take();
+            self.len = 2;
         }
-        if let Some((_, evicted)) = self.slots[0].take() {
-            if !matches!(evicted.status(), MTLCommandBufferStatus::Completed | MTLCommandBufferStatus::Error) {
-                evicted.waitUntilCompleted();
-            }
-            if evicted.status() == MTLCommandBufferStatus::Error {
-                return Some(evicted);
-            }
-        }
-        self.slots.rotate_left(1);
-        self.slots[2] = Some((ticket, cmd_buf));
+        self.slots[self.len] = Some((ticket, cmd_buf));
+        self.len += 1;
         self.refresh_completed();
-        None
+        err
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use super::{CmdBufState, PendingCmdRing};
+
+    #[derive(Clone)]
+    struct MockCmdBuf {
+        id: u64,
+        completed: Arc<AtomicBool>,
+        errored: Arc<AtomicBool>,
+        waits: Arc<AtomicUsize>,
+    }
+
+    impl MockCmdBuf {
+        fn new(id: u64) -> Self {
+            Self {
+                id,
+                completed: Arc::new(AtomicBool::new(false)),
+                errored: Arc::new(AtomicBool::new(false)),
+                waits: Arc::new(AtomicUsize::new(0)),
+            }
+        }
+    }
+
+    impl CmdBufState for MockCmdBuf {
+        fn is_completed(&self) -> bool { self.completed.load(Ordering::Acquire) }
+        fn is_error(&self) -> bool { self.errored.load(Ordering::Acquire) }
+        fn wait_completed(&self) {
+            self.waits.fetch_add(1, Ordering::AcqRel);
+            self.completed.store(true, Ordering::Release);
+        }
+    }
+
+    #[test]
+    fn pending_cmd_ring_preserves_strict_fifo_eviction_across_out_of_order_holes() {
+        let mut ring = PendingCmdRing::new();
+        let b1 = MockCmdBuf::new(1);
+        let b2 = MockCmdBuf::new(2);
+        let b3 = MockCmdBuf::new(3);
+        let b4 = MockCmdBuf::new(4);
+        let b5 = MockCmdBuf::new(5);
+
+        assert!(ring.push(b1.clone()).is_none());
+        assert!(ring.push(b2.clone()).is_none());
+        assert!(ring.push(b3.clone()).is_none());
+        assert_eq!(ring.completed_ticket(), 0);
+
+        // Complete slot 0 (ticket 1) -> hole cleared, tickets [2, 3] stay in ascending order.
+        b1.completed.store(true, Ordering::Release);
+        assert!(ring.poll().is_none());
+        assert_eq!(ring.completed_ticket(), 1);
+
+        // Push ticket 4 -> ring holds [2, 3, 4].
+        assert!(ring.push(b4.clone()).is_none());
+        assert_eq!(ring.completed_ticket(), 1);
+
+        // Push ticket 5 -> MUST evict oldest ticket 2 (waiting on b2, NOT b4/b5!).
+        assert!(ring.push(b5.clone()).is_none());
+        assert_eq!(b2.waits.load(Ordering::Acquire), 1, "oldest ticket 2 must be waited & evicted");
+        assert_eq!(b3.waits.load(Ordering::Acquire), 0);
+        assert_eq!(b4.waits.load(Ordering::Acquire), 0);
+        assert_eq!(b5.waits.load(Ordering::Acquire), 0);
+        assert_eq!(ring.completed_ticket(), 2, "completed ticket advances to evicted ticket 2");
+
+        // Complete b4 out-of-order while b3 is still pending -> completed_ticket stays 2!
+        b4.completed.store(true, Ordering::Release);
+        assert!(ring.poll().is_none());
+        assert_eq!(ring.completed_ticket(), 2);
+
+        // Complete b3 and b5 -> completed_ticket catches up to 5!
+        b3.completed.store(true, Ordering::Release);
+        b5.completed.store(true, Ordering::Release);
+        assert!(ring.poll().is_none());
+        assert_eq!(ring.completed_ticket(), 5);
+    }
+
+    #[test]
+    fn pending_cmd_ring_propagates_errors_on_poll_and_eviction() {
+        let mut ring = PendingCmdRing::new();
+        let b1 = MockCmdBuf::new(1);
+        let b2 = MockCmdBuf::new(2);
+        let b3 = MockCmdBuf::new(3);
+        let b4 = MockCmdBuf::new(4);
+
+        b1.errored.store(true, Ordering::Release);
+        assert!(ring.push(b1).is_none());
+        assert!(ring.push(b2.clone()).is_none());
+        assert!(ring.push(b3).is_none());
+        // Pushing 4th evicts errored oldest slot (b1) without blocking and returns it.
+        let evicted = ring.push(b4).expect("errored eviction returned");
+        assert_eq!(evicted.id, 1);
+        assert_eq!(evicted.waits.load(Ordering::Acquire), 0);
+
+        // Marking b2 errored is surfaced on poll().
+        b2.errored.store(true, Ordering::Release);
+        let polled = ring.poll().expect("errored poll returned");
+        assert_eq!(polled.id, 2);
     }
 }

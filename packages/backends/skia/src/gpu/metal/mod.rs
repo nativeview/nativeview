@@ -53,14 +53,9 @@ impl MetalSwapchainConfig {
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
 mod imp {
     use nve_abi::ColorRgba;
-    use objc2::{
-        rc::{autoreleasepool, Retained},
-        runtime::ProtocolObject,
-    };
+    use objc2::{rc::Retained, runtime::ProtocolObject};
     use objc2_core_foundation::CGSize;
-    use objc2_metal::{
-        MTLCommandBuffer, MTLCommandBufferError, MTLCommandQueue, MTLDevice, MTLDrawable,
-    };
+    use objc2_metal::{MTLCommandBuffer, MTLCommandBufferError, MTLCommandQueue, MTLDevice};
     use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
     use raw_window_handle::HasWindowHandle;
     use skia_safe::{
@@ -72,8 +67,9 @@ mod imp {
     use objc2_app_kit::NSView;
 
     use super::setup::{
-        acquire_metal_drawable_surface, create_and_attach_metal_layer, create_metal_context,
-        render_mtk_view_with_overlays, PendingCmdRing,
+        acquire_metal_drawable_surface, commit_cmd_buf_with_retired, create_and_attach_metal_layer,
+        create_metal_context, detach_metal_layer, render_mtk_view_with_overlays, GpuDropToken,
+        PendingCmdRing,
     };
     use super::{
         classify_metal_cmd_error_code, MetalSwapchainConfig, MTL_CMD_BUF_ERR_DEVICE_REMOVED,
@@ -118,6 +114,7 @@ mod imp {
         // must drop strictly BEFORE command queue & MTLDevice.
         target: MetalTarget,
         pending_cmd_bufs: PendingCmdRing,
+        staged_retired: Vec<GpuDropToken>,
         direct_context: DirectContext,
         command_queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
         _device: Retained<ProtocolObject<dyn MTLDevice>>,
@@ -138,6 +135,7 @@ mod imp {
             Self {
                 target,
                 pending_cmd_bufs: PendingCmdRing::new(),
+                staged_retired: Vec::new(),
                 direct_context,
                 command_queue,
                 _device: device,
@@ -175,6 +173,7 @@ mod imp {
                 }
             }
             self.pending_cmd_bufs.clear();
+            self.staged_retired.clear();
             self.direct_context.abandon();
         }
 
@@ -217,6 +216,16 @@ mod imp {
         pub(crate) fn direct_context_mut(&mut self) -> &mut DirectContext {
             &mut self.direct_context
         }
+
+        #[cfg(test)]
+        pub(crate) fn commit_retired_on_gpu_for_test(
+            &mut self,
+            batch: Vec<crate::gpu::external_texture::RetiredExternalTexture>,
+        ) -> Result<(), GpuSurfaceError> {
+            let tokens: Vec<GpuDropToken> = if batch.is_empty() { Vec::new() } else { vec![Box::new(batch)] };
+            let cb = commit_cmd_buf_with_retired(&self.command_queue, None, tokens)?;
+            self.push_pending_command_buffer(cb)
+        }
     }
 
     impl Drop for MetalNativeSwapchain {
@@ -235,21 +244,10 @@ mod imp {
                 } => {
                     active_surface.take();
                     active_drawable.take();
-                    layer.setDevice(None);
                     #[cfg(target_os = "macos")]
-                    if let Some(view) = ns_view.take()
-                        && objc2::MainThreadMarker::new().is_some()
-                    {
-                        let our_layer = Retained::as_ptr(layer).cast::<std::ffi::c_void>();
-                        if view.layer().is_some_and(|cur| {
-                            Retained::as_ptr(&cur).cast::<std::ffi::c_void>() == our_layer
-                        }) {
-                            view.setLayer(None);
-                            view.setWantsLayer(false);
-                        }
-                    }
+                    detach_metal_layer(layer, ns_view);
                     #[cfg(target_os = "ios")]
-                    layer.removeFromSuperlayer();
+                    detach_metal_layer(layer);
                 }
                 MetalTarget::Offscreen { surface } => {
                     // Drop offscreen Skia `Surface` strictly BEFORE abandoning `DirectContext`.
@@ -257,6 +255,7 @@ mod imp {
                 }
             }
             self.pending_cmd_bufs.clear();
+            self.staged_retired.clear();
             if lost {
                 self.direct_context.abandon();
             } else {
@@ -311,15 +310,24 @@ mod imp {
             self.pending_cmd_bufs.current_ticket()
         }
 
-        fn completed_gpu_ticket(&mut self) -> u64 {
-            let _ = self.poll_pending_command_buffers();
+        fn completed_gpu_ticket(&self) -> u64 {
             self.pending_cmd_bufs.completed_ticket()
+        }
+
+        fn attach_gpu_retirement(&mut self, token: GpuDropToken) -> Option<GpuDropToken> {
+            if matches!(self.target, MetalTarget::WindowLayer { .. }) {
+                self.staged_retired.push(token);
+                None
+            } else {
+                Some(token)
+            }
         }
 
         fn sync_gpu_before_evict(&mut self) {
             if !self.context_lost && !self.direct_context.abandoned() {
                 let _ = self.direct_context.flush_submit_and_sync_cpu();
             }
+            self.staged_retired.clear();
         }
 
         fn mark_offscreen_synced(&mut self) {
@@ -493,21 +501,9 @@ mod imp {
                 active_drawable, ..
             } = &mut self.target
             {
-                let drawable = active_drawable
-                    .take()
-                    .ok_or(GpuSurfaceError::DrawableUnavailable)?;
-                let committed = autoreleasepool(|_| {
-                    let cmd_buf = self.command_queue.commandBuffer().ok_or_else(|| {
-                        GpuSurfaceError::PresentFailed(
-                            "MTLCommandQueue::commandBuffer returned None".to_string(),
-                        )
-                    })?;
-                    let mtl_drawable: Retained<ProtocolObject<dyn MTLDrawable>> =
-                        (&drawable).into();
-                    cmd_buf.presentDrawable(&mtl_drawable);
-                    cmd_buf.commit();
-                    Ok::<_, GpuSurfaceError>(cmd_buf)
-                })?;
+                let drawable = active_drawable.take().ok_or(GpuSurfaceError::DrawableUnavailable)?;
+                let retired = std::mem::take(&mut self.staged_retired);
+                let committed = commit_cmd_buf_with_retired(&self.command_queue, Some(&drawable), retired)?;
                 self.push_pending_command_buffer(committed)?;
                 self.poll_pending_command_buffers()?;
             }

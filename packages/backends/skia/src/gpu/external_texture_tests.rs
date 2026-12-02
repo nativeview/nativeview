@@ -579,20 +579,97 @@ fn external_texture_coexists_with_paint_plugin_and_evicts_on_remove_or_unseen_sw
     assert_eq!(buf.get_rgb(10, 10), Some((250, 220, 10)), "paint() plugin must not be skipped");
     assert_rgb_close(buf.get_rgb(120, 40).expect("ext TR"), QUAD_TR, 4, "external texture painted");
 
-    // Verify `ExternalTextureCache::evict_texture` + `sweep_unseen` + async retirement ring!
-    let mut cache = ExternalTextureCache::new();
-    cache.begin_frame();
-    cache.sync_gpu_frame(1, 0);
-    let tex = ExternalTextureId::new(50);
-    assert_eq!(cache.entries_len(), 0);
-    assert_eq!(cache.retired_len(), 0);
     // Remove from hub -> next render sees `acquire_latest == None` and leaves background clear.
+    let tex = ExternalTextureId::new(50);
     assert!(hub.remove(tex));
     let (scene, reg) = backend.scene_paint_parts();
     cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::rgb(5, 6, 7), Some((&store, reg)))
         .expect("render after remove");
     cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
     assert_eq!(buf.get_rgb(120, 40), Some((5, 6, 7)), "removed stream must not draw stale frame");
+
+    // Non-Metal cache lifecycle verification: insert, evict_texture, and 2-frame sweep_unseen.
+    let mut cache = ExternalTextureCache::new();
+    let resolve_cpu = |c: &mut ExternalTextureCache, id: ExternalTextureId, seq: u64| {
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, None);
+        #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0);
+    };
+    cache.begin_frame();
+    assert!(resolve_cpu(&mut cache, tex, 1).is_some());
+    assert_eq!(cache.entries_len(), 1);
+    assert!(cache.has_texture(tex));
+    cache.evict_texture(tex);
+    assert_eq!(cache.entries_len(), 0, "evict_texture must remove cached entry immediately");
+
+    // Re-insert and verify 2-frame unseen sweep evicts the unrendered entry.
+    cache.begin_frame();
+    assert!(resolve_cpu(&mut cache, tex, 2).is_some());
+    assert_eq!(cache.entries_len(), 1);
+    cache.begin_frame();
+    cache.sweep_unseen();
+    assert_eq!(cache.entries_len(), 1, "1 unseen frame is tolerated");
+    cache.begin_frame();
+    cache.sweep_unseen();
+    assert_eq!(cache.entries_len(), 0, "2 unseen frames must sweep cached entry");
+}
+
+#[test]
+fn external_texture_combined_rotation_and_mirroring_and_lru_cap() {
+    let mut cpu = CpuSkiaSurface::new(160, 160).expect("cpu");
+    let mut buf = PixelBuffer::new(160, 160);
+
+    // 90° CW (`mode = 2` -> `Some(1)`) + Always mirror (`mode = 2`):
+    // Canvas applies scale(-1, 1) BEFORE rotate(+90°):
+    //   source TL(Red, -,-) -> rot90 (+,-) -> mirror (-,-) => stays TL!
+    //   source BL(Blue, -,+) -> rot90 (-,-) -> mirror (+,-) => lands at TR!
+    //   source TR(Green, +,-) -> rot90 (+,+) -> mirror (-,+) => lands at BL!
+    let (s90, b90, h90) = build_scene_with_ext_node_and_overlay(60, 2, 2, 2, 0.0);
+    h90.publish(ExternalTextureId::new(60), make_cpu_bgra_quadrant_frame(64, 64, 1, 0, false));
+    let (scene, reg) = b90.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&s90, reg)))
+        .expect("render 90+mirror");
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert_rgb_close(buf.get_rgb(40, 40).expect("90+m TL"), QUAD_TL, 4, "90°+mirror TL=Red");
+    assert_rgb_close(buf.get_rgb(120, 40).expect("90+m TR"), QUAD_BL, 4, "90°+mirror TR=Blue");
+    assert_rgb_close(buf.get_rgb(40, 120).expect("90+m BL"), QUAD_TR, 4, "90°+mirror BL=Green");
+
+    // 270° CW (`mode = 4` -> `Some(3)`) + Always mirror (`mode = 2`):
+    //   source BR(White, +,+) -> rot270 (+,-) -> mirror (-,-) => lands at TL!
+    //   source TR(Green, +,-) -> rot270 (-,-) -> mirror (+,-) => lands at TR!
+    //   source BL(Blue, -,+) -> rot270 (+,+) -> mirror (-,+) => lands at BL!
+    let (s270, b270, h270) = build_scene_with_ext_node_and_overlay(61, 2, 2, 4, 0.0);
+    h270.publish(ExternalTextureId::new(61), make_cpu_bgra_quadrant_frame(64, 64, 1, 0, false));
+    let (scene, reg) = b270.scene_paint_parts();
+    cpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&s270, reg)))
+        .expect("render 270+mirror");
+    cpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+    assert_rgb_close(buf.get_rgb(40, 40).expect("270+m TL"), QUAD_BR, 4, "270°+mirror TL=White");
+    assert_rgb_close(buf.get_rgb(120, 40).expect("270+m TR"), QUAD_TR, 4, "270°+mirror TR=Green");
+    assert_rgb_close(buf.get_rgb(40, 120).expect("270+m BL"), QUAD_BL, 4, "270°+mirror BL=Blue");
+
+    // Verify true LRU eviction at MAX_EXTERNAL_TEXTURES = 32 (not FIFO!).
+    let mut cache = ExternalTextureCache::new();
+    cache.begin_frame();
+    let resolve_cpu = |c: &mut ExternalTextureCache, id: ExternalTextureId, seq: u64| {
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, None);
+        #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0);
+    };
+    for i in 1..=32u64 {
+        assert!(resolve_cpu(&mut cache, ExternalTextureId::new(i), 1).is_some());
+    }
+    assert_eq!(cache.entries_len(), 32);
+    // Touch id=1 so id=2 becomes the least-recently-used entry.
+    assert!(resolve_cpu(&mut cache, ExternalTextureId::new(1), 1).is_some());
+    // Insert id=33 -> MUST evict id=2 (LRU), keeping id=1!
+    assert!(resolve_cpu(&mut cache, ExternalTextureId::new(33), 1).is_some());
+    assert_eq!(cache.entries_len(), 32);
+    assert!(cache.has_texture(ExternalTextureId::new(1)), "recently touched id=1 must survive LRU eviction");
+    assert!(!cache.has_texture(ExternalTextureId::new(2)), "least-recently-used id=2 must be evicted");
+    assert!(cache.has_texture(ExternalTextureId::new(33)));
 }
 
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
@@ -1516,13 +1593,228 @@ mod metal_iosurface_tests {
         let (scene, reg) = backend.scene_paint_parts();
         gpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
             .expect("Metal render falls back cleanly to CPU on CVPixelBuffer dimension mismatch");
+        // CPU fallback copies pixels and releases its temporary lease immediately, so ONLY the hub
+        // holds a reference (`live_refs == 1`, NOT 2 as on GPU zero-copy import).
+        assert_eq!(
+            live_refs.load(Ordering::Acquire),
+            1,
+            "dimension-mismatched CVPixelBuffer must fall back to CPU without GPU lease retention"
+        );
         let mut buf = PixelBuffer::new(160, 160);
         gpu.copy_to_pixel_buffer(&mut buf).expect("readback");
-        // Top-left 32x32 of the 64x64 quadrant image is entirely QUAD_TL (Red).
-        assert_rgb_close(buf.get_rgb(40, 40).expect("fallback px"), QUAD_TL, 4, "CPU fallback pixel");
+        // Top-left 32x32 of the 64x64 quadrant image is entirely QUAD_TL (Red), so stretched to
+        // 160x160 BOTH (40,40) AND (120,40) MUST be QUAD_TL (whereas full 64x64 would have QUAD_TR at (120,40)).
+        assert_rgb_close(buf.get_rgb(40, 40).expect("fallback TL"), QUAD_TL, 4, "CPU fallback TL");
+        assert_rgb_close(buf.get_rgb(120, 40).expect("fallback TR"), QUAD_TL, 4, "CPU fallback discriminating TR");
 
         drop(gpu);
         hub.clear();
         assert_eq!(live_refs.load(Ordering::Acquire), 0, "zero leaked refs after mismatch fallback");
+    }
+
+    #[test]
+    fn external_texture_metal_cvpixelbuffer_fourcc_mismatch_falls_back_to_cpu() {
+        let live_refs = Arc::new(AtomicIsize::new(0));
+        // Real BGRA CVPixelBuffer, misdeclared as FramePixelFormat::Rgba8 (FourCC mismatch!).
+        let base_lease = create_cv_pixel_buffer_quadrant_lease(
+            64,
+            64,
+            FramePixelFormat::Bgra8,
+            FrameColorSpace::Srgb,
+            FrameColorRange::Full,
+            1,
+            Arc::clone(&live_refs),
+        );
+        let mut bad_frame = *base_lease.frame();
+        bad_frame.pixel_format = FramePixelFormat::Rgba8 as u8;
+        if let Some(retain) = bad_frame.retain_fn {
+            // SAFETY: `bad_frame.lease_ctx` is live while `base_lease` is alive.
+            unsafe { retain(bad_frame.lease_ctx) };
+        }
+        // SAFETY: paired retain above transfers one owned lease reference.
+        let mismatched = unsafe { ExternalFrameLease::from_raw_owned(bad_frame) }
+            .expect("valid Rgba8-declared lease");
+        drop(base_lease);
+
+        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(96, 2, 0, 0, 0.0);
+        hub.publish(ExternalTextureId::new(96), mismatched);
+
+        let mut gpu = metal_gpu_surface();
+        let (scene, reg) = backend.scene_paint_parts();
+        gpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+            .expect("FourCC mismatch must fall back cleanly to CPU");
+        assert_eq!(
+            live_refs.load(Ordering::Acquire),
+            1,
+            "FourCC-mismatched CVPixelBuffer must NOT be retained by Metal zero-copy cache"
+        );
+        let mut buf = PixelBuffer::new(160, 160);
+        gpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+        // BGRA bytes interpreted as RGBA swaps R<->B, so QUAD_TL(230,35,35) renders as (35,35,230).
+        assert_rgb_close(buf.get_rgb(40, 40).expect("cpu rgba fallback"), (35, 35, 230), 4, "FourCC CPU fallback");
+
+        drop(gpu);
+        hub.clear();
+        assert_eq!(live_refs.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn external_texture_metal_odd_3x3_nv12_iosurface_and_cvpb() {
+        let live_refs = Arc::new(AtomicIsize::new(0));
+        let (store, backend, hub) = build_scene_with_ext_node_and_overlay(97, 2, 0, 0, 0.0);
+        let tex_id = ExternalTextureId::new(97);
+        let (scene, reg) = backend.scene_paint_parts();
+
+        for use_cvpb in [false, true] {
+            let (label, lease) = if use_cvpb {
+                (
+                    "CVPixelBuffer 3x3 NV12",
+                    create_cv_pixel_buffer_quadrant_lease(
+                        3, 3, FramePixelFormat::Nv12, FrameColorSpace::Rec601, FrameColorRange::Full, 2,
+                        Arc::clone(&live_refs),
+                    ),
+                )
+            } else {
+                (
+                    "IOSurface 3x3 NV12",
+                    create_iosurface_quadrant_lease(3, 3, FramePixelFormat::Nv12, 1, Arc::clone(&live_refs)),
+                )
+            };
+            hub.publish(tex_id, lease);
+            let mut gpu = metal_gpu_surface();
+            gpu.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg)))
+                .expect("3x3 Metal NV12 render");
+            let mut buf = PixelBuffer::new(160, 160);
+            gpu.copy_to_pixel_buffer(&mut buf).expect("readback");
+            assert_rgb_close(buf.get_rgb(10, 10).expect("TL"), QUAD_TL, 12, &format!("{label} TL"));
+            assert_rgb_close(buf.get_rgb(150, 150).expect("BR"), QUAD_BR, 12, &format!("{label} BR"));
+            drop(gpu);
+            hub.clear();
+            assert_eq!(live_refs.load(Ordering::Acquire), 0, "{label}: zero leaked refs");
+        }
+    }
+
+    #[test]
+    fn external_texture_metal_push_completion_prevents_backpressure_gate_deadlock() {
+        use nve_resources::external_frame::{FrameBackpressureGate, OwnedFramePermit};
+        use std::time::{Duration, Instant};
+
+        struct GatedIosurfaceCtx {
+            surface: *mut c_void,
+            refs: AtomicUsize,
+            live_counter: Arc<AtomicIsize>,
+            _permit: OwnedFramePermit,
+        }
+        unsafe extern "C" fn gated_retain(ctx: *mut c_void) {
+            // SAFETY: `ctx` is a live `GatedIosurfaceCtx`.
+            let st = unsafe { &*(ctx as *const GatedIosurfaceCtx) };
+            st.refs.fetch_add(1, Ordering::Relaxed);
+            st.live_counter.fetch_add(1, Ordering::Relaxed);
+            // SAFETY: `st.surface` is a live `IOSurfaceRef`.
+            unsafe { CFRetain(st.surface.cast()) };
+        }
+        unsafe extern "C" fn gated_release(ctx: *mut c_void) {
+            // SAFETY: `ctx` is a live `GatedIosurfaceCtx`.
+            let st = unsafe { &*(ctx as *const GatedIosurfaceCtx) };
+            st.live_counter.fetch_sub(1, Ordering::AcqRel);
+            // SAFETY: paired with initial creation or `gated_retain`.
+            unsafe { CFRelease(st.surface.cast()) };
+            if st.refs.fetch_sub(1, Ordering::Release) == 1 {
+                fence(Ordering::Acquire);
+                // SAFETY: last ref dropped; dropping `GatedIosurfaceCtx` releases `OwnedFramePermit`.
+                drop(unsafe { Box::from_raw(ctx as *mut GatedIosurfaceCtx) });
+            }
+        }
+
+        let gate = Arc::new(FrameBackpressureGate::new(3));
+        let live_refs = Arc::new(AtomicIsize::new(0));
+        let make_gated_lease = |seq: u64, permit: OwnedFramePermit| -> ExternalFrameLease {
+            let base = create_iosurface_quadrant_lease(
+                64, 64, FramePixelFormat::Nv12, seq, Arc::new(AtomicIsize::new(0)),
+            );
+            let mut frame = *base.frame();
+            let surf = frame.raw_handle as usize as *mut c_void;
+            // SAFETY: retain `IOSurfaceRef` for `GatedIosurfaceCtx` before dropping `base`.
+            unsafe { CFRetain(surf.cast()) };
+            live_refs.fetch_add(1, Ordering::Relaxed);
+            let ctx = Box::into_raw(Box::new(GatedIosurfaceCtx {
+                surface: surf,
+                refs: AtomicUsize::new(1),
+                live_counter: Arc::clone(&live_refs),
+                _permit: permit,
+            })) as *mut c_void;
+            frame.flags = NVE_FRAME_FLAG_GPU_BACKED;
+            frame.lease_ctx = ctx;
+            frame.retain_fn = Some(gated_retain);
+            frame.release_fn = Some(gated_release);
+            frame.map_cpu_fn = None;
+            frame.unmap_cpu_fn = None;
+            drop(base);
+            // SAFETY: transfers 1 live ref on `GatedIosurfaceCtx` + `IOSurfaceRef`.
+            unsafe { ExternalFrameLease::from_raw_owned(frame) }.expect("valid gated lease")
+        };
+
+        let cfg = GpuSurfaceConfig {
+            width: 64,
+            height: 64,
+            scale_factor: 1.0,
+            preferred_backend: GpuBackendKind::Metal,
+            allow_cpu_fallback: false,
+            ..Default::default()
+        };
+        let mut sw = MetalSwapchain::new_offscreen(cfg).expect("MetalSwapchain");
+        let tex_id = ExternalTextureId::new(98);
+
+        // 3-frame async burst saturating `FrameBackpressureGate::new(3)` with ZERO UI polling!
+        for seq in 1..=3u64 {
+            let permit = gate.try_acquire_owned().expect("permit available for burst frame");
+            let lease = make_gated_lease(seq, permit);
+            let retired_batch = {
+                let mut caches = sw.renderer.caches.borrow_mut();
+                caches.external_textures.sync_gpu_frame(seq, 0);
+                caches.external_textures.begin_frame();
+                let dc = sw.inner.direct_context_mut();
+                let tag = caches.sync_gpu_context(Some(dc));
+                assert!(caches.external_textures.resolve_image(tex_id, lease, tag, Some(dc)).is_some());
+                caches.external_textures.drain_retired_for_commit()
+            };
+            // Push retired leases onto a real committed MTLCommandBuffer completion handler.
+            sw.inner
+                .commit_retired_on_gpu_for_test(retired_batch)
+                .expect("commit Metal completion handler");
+        }
+
+        // Do NOT call any poll / render / finish_gpu_frame method on `sw`!
+        // Metal's `addCompletedHandler` thread MUST release frames 1 & 2 asynchronously so frame 4
+        // acquires a permit without deadlock.
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let permit4 = loop {
+            if let Some(p) = gate.try_acquire_owned() {
+                break p;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "FrameBackpressureGate deadlocked: Metal addCompletedHandler failed to release retired leases (in_flight={}, live_refs={})",
+                gate.in_flight(),
+                live_refs.load(Ordering::Acquire),
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        };
+        drop(permit4);
+        // Wait briefly for both retired frames (1 and 2) to complete -> only active frame 3 remains!
+        let deadline2 = Instant::now() + Duration::from_secs(3);
+        while live_refs.load(Ordering::Acquire) > 1 && Instant::now() < deadline2 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(
+            live_refs.load(Ordering::Acquire),
+            1,
+            "frames 1 & 2 must be dropped by Metal addCompletedHandler with only active frame 3 remaining"
+        );
+        assert_eq!(gate.in_flight(), 1);
+
+        drop(sw);
+        assert_eq!(live_refs.load(Ordering::Acquire), 0);
+        assert_eq!(gate.in_flight(), 0);
     }
 }

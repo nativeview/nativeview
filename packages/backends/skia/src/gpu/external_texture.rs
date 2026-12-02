@@ -23,6 +23,8 @@ use skia_safe::{
 use super::external_texture_metal::{
     import_metal_frame, MetalDeviceHandle, MetalTextureCacheOwner, MetalTextureHandles,
 };
+#[cfg(not(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios"))))]
+type MetalTextureHandles = ();
 use super::renderer_cache::SkiaRendererCaches;
 use super::skia_primitives::{apply_clip, rect_is_valid};
 use super::SkiaPluginContext;
@@ -66,19 +68,22 @@ struct CachedExternalTexture {
     last_gpu_ticket: u64,
     // Drop order [INV:gpu-context-loss-drop-order]: Skia Image -> native handles -> ExternalFrameLease.
     image: Image,
-    #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     _metal_handles: Option<MetalTextureHandles>,
     _lease: Option<ExternalFrameLease>,
 }
 
-struct RetiredExternalTexture {
+pub(crate) struct RetiredExternalTexture {
     #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     retire_after_ticket: u64,
     // Drop order: native handles strictly BEFORE ExternalFrameLease.
-    #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     _metal_handles: Option<MetalTextureHandles>,
     _lease: Option<ExternalFrameLease>,
 }
+
+const _: () = {
+    fn assert_send<T: Send>() {}
+    let _ = assert_send::<RetiredExternalTexture>;
+};
 
 /// Per-presenter cache of live external-texture `skia_safe::Image` imports, async GPU retirement
 /// ring, and held frame leases.
@@ -92,6 +97,8 @@ pub(crate) struct ExternalTextureCache {
     active_gpu_ticket: u64,
     completed_gpu_ticket: u64,
     #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+    metal_cache_dirty: bool,
+    #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     metal_cache: Option<MetalTextureCacheOwner>,
     #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
     metal_device: Option<MetalDeviceHandle>,
@@ -102,6 +109,8 @@ impl ExternalTextureCache {
         Self {
             entries: Vec::new(), retired: Vec::new(), nv12_scratch: Vec::new(),
             frame_counter: 0, use_seq: 0, active_gpu_ticket: 0, completed_gpu_ticket: 0,
+            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+            metal_cache_dirty: false,
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
             metal_cache: None,
             #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
@@ -143,12 +152,31 @@ impl ExternalTextureCache {
     }
 
     #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    pub(crate) fn drain_retired_for_commit(&mut self) -> Vec<RetiredExternalTexture> {
+        if self.retired.is_empty() { return Vec::new(); }
+        #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
+        { self.metal_cache_dirty = true; }
+        std::mem::take(&mut self.retired)
+    }
+
+    #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    pub(crate) fn requeue_retired(&mut self, batch: Vec<RetiredExternalTexture>) {
+        if self.retired.is_empty() { self.retired = batch; } else { self.retired.extend(batch); }
+    }
+
+    #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     pub(crate) fn finish_gpu_frame(&mut self, completed_ticket: u64) {
+        let had_retired = !self.retired.is_empty();
         self.retire_completed(completed_ticket);
         #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-        if let Some(cache) = self.metal_cache.as_ref() {
+        if (!self.entries.is_empty() || had_retired || self.metal_cache_dirty)
+            && let Some(cache) = self.metal_cache.as_ref()
+        {
             cache.flush();
+            self.metal_cache_dirty = false;
         }
+        #[cfg(not(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios"))))]
+        let _ = had_retired;
     }
 
     pub(crate) fn sweep_unseen(&mut self) {
@@ -175,25 +203,12 @@ impl ExternalTextureCache {
     }
 
     fn retire_entry(&mut self, entry: CachedExternalTexture) {
-        let CachedExternalTexture {
-            gpu_backed,
-            last_gpu_ticket,
-            image,
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            _metal_handles,
-            _lease,
-            ..
-        } = entry;
+        let CachedExternalTexture { gpu_backed, last_gpu_ticket, image, _metal_handles, _lease, .. } = entry;
         drop(image);
-        #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-        let has_deferred = _metal_handles.is_some() || _lease.is_some();
-        #[cfg(not(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios"))))]
-        let has_deferred = _lease.is_some();
-        if gpu_backed && last_gpu_ticket > self.completed_gpu_ticket && has_deferred {
+        if gpu_backed && last_gpu_ticket > self.completed_gpu_ticket && (_metal_handles.is_some() || _lease.is_some()) {
             self.retired.push(RetiredExternalTexture {
                 #[cfg(any(test, feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
                 retire_after_ticket: last_gpu_ticket,
-                #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
                 _metal_handles,
                 _lease,
             });
@@ -204,30 +219,22 @@ impl ExternalTextureCache {
         self.entries.retain(|e| !e.gpu_backed && e.stamp.context_tag == 0);
         self.retired.clear();
         #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-        {
-            self.metal_cache = None;
-        }
+        { self.metal_cache = None; self.metal_cache_dirty = false; }
     }
 
-    pub(crate) fn release_scratch(&mut self) {
-        self.nv12_scratch = Vec::new();
-    }
+    pub(crate) fn release_scratch(&mut self) { self.nv12_scratch = Vec::new(); }
 
     pub(crate) fn clear(&mut self) {
         self.entries.clear();
         self.retired.clear();
         self.nv12_scratch = Vec::new();
         #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-        {
-            self.metal_cache = None;
-        }
+        { self.metal_cache = None; self.metal_cache_dirty = false; }
     }
 
-    #[cfg(test)]
-    pub(crate) fn retired_len(&self) -> usize { self.retired.len() }
-
-    #[cfg(test)]
-    pub(crate) fn entries_len(&self) -> usize { self.entries.len() }
+    #[cfg(test)] pub(crate) fn retired_len(&self) -> usize { self.retired.len() }
+    #[cfg(test)] pub(crate) fn entries_len(&self) -> usize { self.entries.len() }
+    #[cfg(test)] pub(crate) fn has_texture(&self, id: ExternalTextureId) -> bool { self.entries.iter().any(|e| e.texture_id == id) }
 
     pub(super) fn resolve_image(
         &mut self,
@@ -255,7 +262,7 @@ impl ExternalTextureCache {
             && let Some(device) = self.metal_device.clone()
         {
             if self.metal_cache.as_ref().is_none_or(|c| !c.matches(context_tag, &device)) {
-                self.evict_gpu();
+                if self.metal_cache.is_some() { self.evict_gpu(); }
                 self.metal_cache = MetalTextureCacheOwner::new(context_tag, device);
             }
             if let Some(cache_owner) = self.metal_cache.as_mut()
@@ -286,11 +293,7 @@ impl ExternalTextureCache {
             && let Some(dc) = direct_context
             && !dc.abandoned()
             && let Some(tex) = gpu::images::texture_from_image(dc, &raster, gpu::Mipmapped::No, gpu::Budgeted::Yes)
-        {
-            (tex, true)
-        } else {
-            (raster, false)
-        };
+        { (tex, true) } else { (raster, false) };
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
         let (image, gpu_backed) = (raster, false);
 
@@ -298,9 +301,7 @@ impl ExternalTextureCache {
         self.push_entry(CachedExternalTexture {
             texture_id, stamp, gpu_backed, last_seen_frame: frame_now,
             last_used_seq: use_seq, last_gpu_ticket: gpu_ticket, image,
-            #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-            _metal_handles: None,
-            _lease: None,
+            _metal_handles: None, _lease: None,
         });
         Some(out)
     }
@@ -320,17 +321,9 @@ impl ExternalTextureCache {
 /// registered, takes one predicted `false` branch straight to `PluginPictureCache`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_plugin_op(
-    canvas: &Canvas,
-    caches: &mut SkiaRendererCaches,
-    image_paint: &Paint,
-    node_id: NodeId,
-    plugin_epoch: u64,
-    rect: LayoutRect,
-    radius: f32,
-    inherited_text_color: Rgba,
-    scale: f32,
-    context_tag: u32,
-    plugins: SkiaPluginContext<'_>,
+    canvas: &Canvas, caches: &mut SkiaRendererCaches, image_paint: &Paint, node_id: NodeId,
+    plugin_epoch: u64, rect: LayoutRect, radius: f32, inherited_text_color: Rgba, scale: f32,
+    context_tag: u32, plugins: SkiaPluginContext<'_>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     mut direct_context: Option<&mut DirectContext>,
 ) {
@@ -339,7 +332,6 @@ pub(crate) fn draw_plugin_op(
         caches.plugins.draw(canvas, node_id, plugin_epoch, rect, inherited_text_color, plugins);
         return;
     }
-
     let mut has_paint_plugin = false;
     for sys in registry.attached(store, node_id) {
         if sys.is_external_texture_system() {
@@ -362,89 +354,55 @@ pub(crate) fn draw_plugin_op(
 
 #[allow(clippy::too_many_arguments)]
 fn draw_external_texture(
-    canvas: &Canvas,
-    caches: &mut SkiaRendererCaches,
-    image_paint: &Paint,
-    rect: LayoutRect,
-    radius: f32,
-    frame_registry: &ExternalFrameRegistry,
-    binding: ExternalTextureBinding,
-    scale: f32,
-    context_tag: u32,
+    canvas: &Canvas, caches: &mut SkiaRendererCaches, image_paint: &Paint, rect: LayoutRect,
+    radius: f32, frame_registry: &ExternalFrameRegistry, binding: ExternalTextureBinding,
+    scale: f32, context_tag: u32,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     direct_context: Option<&mut DirectContext>,
 ) {
-    if !rect_is_valid(rect) || !binding.texture_id.is_valid() {
-        return;
-    }
+    if !rect_is_valid(rect) || !binding.texture_id.is_valid() { return; }
     let Some(lease) = frame_registry.acquire_latest(binding.texture_id) else {
         caches.external_textures.evict_texture(binding.texture_id);
         return;
     };
     let frame = *lease.frame();
     let Some(sk_img) = caches.external_textures.resolve_image(
-        binding.texture_id,
-        lease,
-        context_tag,
+        binding.texture_id, lease, context_tag,
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
         direct_context,
-    ) else {
-        return;
-    };
+    ) else { return };
     draw_oriented_external_image(canvas, image_paint, rect, radius, scale, &frame, binding, &sk_img);
 }
 
 #[allow(clippy::too_many_arguments)]
 fn draw_oriented_external_image(
-    canvas: &Canvas,
-    image_paint: &Paint,
-    rect: LayoutRect,
-    radius: f32,
-    scale: f32,
-    frame: &ExternalFrame,
-    binding: ExternalTextureBinding,
-    sk_img: &Image,
+    canvas: &Canvas, image_paint: &Paint, rect: LayoutRect, radius: f32, scale: f32,
+    frame: &ExternalFrame, binding: ExternalTextureBinding, sk_img: &Image,
 ) {
     let total_turns = binding.quarter_turns.unwrap_or((frame.rotation_deg / 90) as u8) & 3;
     let mirror_x = binding.mirror.resolve(frame.is_mirrored());
-    let (eff_w, eff_h) = if total_turns & 1 == 1 {
-        (frame.height, frame.width)
-    } else {
-        (frame.width, frame.height)
-    };
-    let Some(p) = compute_image_placement_scaled(rect, eff_w, eff_h, eff_w, eff_h, binding.fit) else {
-        return;
-    };
+    let (eff_w, eff_h) = if total_turns & 1 == 1 { (frame.height, frame.width) } else { (frame.width, frame.height) };
+    let Some(p) = compute_image_placement_scaled(rect, eff_w, eff_h, eff_w, eff_h, binding.fit) else { return };
     let eff_scale = super::sanitize_scale_factor(scale);
-    let is_exact = total_turns == 0
-        && !mirror_x
+    let is_exact = total_turns == 0 && !mirror_x
         && (p.dst_w * eff_scale - p.src_w).abs() < 0.01
         && (p.dst_h * eff_scale - p.src_h).abs() < 0.01;
-    let sampling = SamplingOptions::new(
-        if is_exact { FilterMode::Nearest } else { FilterMode::Linear },
-        MipmapMode::None,
-    );
+    let sampling = SamplingOptions::new(if is_exact { FilterMode::Nearest } else { FilterMode::Linear }, MipmapMode::None);
 
     canvas.save();
     apply_clip(canvas, rect, radius);
     let dst_r = Rect::from_xywh(p.dst_x, p.dst_y, p.dst_w, p.dst_h);
     if total_turns == 0 && !mirror_x {
         let src_r = Rect::from_xywh(p.src_x, p.src_y, p.src_w, p.src_h);
-        canvas.draw_image_rect_with_sampling_options(
-            sk_img, Some((&src_r, SrcRectConstraint::Strict)), dst_r, sampling, image_paint,
-        );
+        canvas.draw_image_rect_with_sampling_options(sk_img, Some((&src_r, SrcRectConstraint::Strict)), dst_r, sampling, image_paint);
     } else {
         canvas.clip_rect(dst_r, skia_safe::ClipOp::Intersect, true);
         let (sx, sy) = (p.dst_w / p.src_w.max(f32::EPSILON), p.dst_h / p.src_h.max(f32::EPSILON));
         let (full_w, full_h) = ((eff_w as f32) * sx, (eff_h as f32) * sy);
         let (cx, cy) = (p.dst_x - p.src_x * sx + full_w * 0.5, p.dst_y - p.src_y * sy + full_h * 0.5);
         canvas.translate((cx, cy));
-        if mirror_x {
-            canvas.scale((-1.0, 1.0));
-        }
-        if total_turns != 0 {
-            canvas.rotate((total_turns as f32) * 90.0, None);
-        }
+        if mirror_x { canvas.scale((-1.0, 1.0)); }
+        if total_turns != 0 { canvas.rotate((total_turns as f32) * 90.0, None); }
         let (lw, lh) = if total_turns & 1 == 1 { (full_h, full_w) } else { (full_w, full_h) };
         let local_dst = Rect::from_xywh(-lw * 0.5, -lh * 0.5, lw, lh);
         canvas.draw_image_rect_with_sampling_options(sk_img, None, local_dst, sampling, image_paint);

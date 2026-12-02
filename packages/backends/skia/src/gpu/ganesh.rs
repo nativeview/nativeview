@@ -110,8 +110,17 @@ pub trait NativeSwapchain {
     }
 
     /// Highest GPU submit ticket known completed by hardware (`u64::MAX` = synchronous/no pending work).
-    fn completed_gpu_ticket(&mut self) -> u64 {
+    fn completed_gpu_ticket(&self) -> u64 {
         u64::MAX
+    }
+
+    /// Hands off an opaque `Send` retirement payload to drop on async GPU completion (push-based).
+    /// Returns `Some(token)` when unsupported so synchronous/non-Metal swapchains keep pull-based retirement.
+    fn attach_gpu_retirement(
+        &mut self,
+        token: Box<dyn std::any::Any + Send>,
+    ) -> Option<Box<dyn std::any::Any + Send>> {
+        Some(token)
     }
 
     /// Waits for in-flight GPU work before evicting GPU-retained external textures on teardown or
@@ -547,6 +556,13 @@ impl<S: NativeSwapchain> GpuFramePresenter for GaneshPresenter<S> {
             });
         }
         let t_present = Instant::now();
+        let batch = self.renderer.caches.borrow_mut().external_textures.drain_retired_for_commit();
+        if !batch.is_empty()
+            && let Some(unattached) = self.inner.attach_gpu_retirement(Box::new(batch))
+            && let Ok(batch) = unattached.downcast::<Vec<super::external_texture::RetiredExternalTexture>>()
+        {
+            self.renderer.caches.borrow_mut().external_textures.requeue_retired(*batch);
+        }
         self.inner.present_native_frame()?;
         let done = self.inner.completed_gpu_ticket();
         self.renderer.caches.borrow_mut().external_textures.finish_gpu_frame(done);

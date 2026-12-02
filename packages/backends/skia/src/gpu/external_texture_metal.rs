@@ -30,12 +30,19 @@ const MTL_FMT_R8_UNORM: usize = 10;
 const MTL_FMT_RG8_UNORM: usize = 30;
 const MTL_FMT_RGBA8_UNORM: usize = 70;
 const MTL_FMT_BGRA8_UNORM: usize = 80;
+const CV_FMT_32_BGRA: u32 = u32::from_be_bytes(*b"BGRA");
+const CV_FMT_32_RGBA: u32 = u32::from_be_bytes(*b"RGBA");
+const CV_FMT_420V: u32 = u32::from_be_bytes(*b"420v");
+const CV_FMT_420F: u32 = u32::from_be_bytes(*b"420f");
 
 const _: () = {
     assert!(MTLPixelFormat::R8Unorm.0 == MTL_FMT_R8_UNORM);
     assert!(MTLPixelFormat::RG8Unorm.0 == MTL_FMT_RG8_UNORM);
     assert!(MTLPixelFormat::RGBA8Unorm.0 == MTL_FMT_RGBA8_UNORM);
     assert!(MTLPixelFormat::BGRA8Unorm.0 == MTL_FMT_BGRA8_UNORM);
+    assert!(FrameColorSpace::Unspecified as usize == 0 && FrameColorSpace::Srgb as usize == 1);
+    assert!(FrameColorSpace::Rec601 as usize == 2 && FrameColorSpace::Rec709 as usize == 3);
+    assert!(FrameColorSpace::Bt2020 as usize == 4 && FrameColorSpace::DisplayP3 as usize == 5);
 };
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -45,21 +52,12 @@ unsafe extern "C" {
 
 #[link(name = "CoreVideo", kind = "framework")]
 unsafe extern "C" {
-    fn CVMetalTextureCacheCreate(
-        allocator: *const c_void, cache_attrs: *const c_void, metal_device: *mut c_void,
-        tex_attrs: *const c_void, cache_out: *mut *mut c_void,
-    ) -> i32;
-    fn CVMetalTextureCacheCreateTextureFromImage(
-        allocator: *const c_void, cache: *mut c_void, source: *mut c_void,
-        tex_attrs: *const c_void, pixel_format: usize, width: usize, height: usize,
-        plane_index: usize, texture_out: *mut *mut c_void,
-    ) -> i32;
+    fn CVMetalTextureCacheCreate(a: *const c_void, ca: *const c_void, dev: *mut c_void, ta: *const c_void, out: *mut *mut c_void) -> i32;
+    fn CVMetalTextureCacheCreateTextureFromImage(a: *const c_void, c: *mut c_void, src: *mut c_void, ta: *const c_void, fmt: usize, w: usize, h: usize, plane: usize, out: *mut *mut c_void) -> i32;
     fn CVMetalTextureGetTexture(image: *mut c_void) -> *mut c_void;
     fn CVMetalTextureCacheFlush(texture_cache: *mut c_void, options: u64);
-    fn CVPixelBufferCreateWithIOSurface(
-        allocator: *const c_void, surface: *mut c_void, attrs: *const c_void,
-        pixel_buffer_out: *mut *mut c_void,
-    ) -> i32;
+    fn CVPixelBufferCreateWithIOSurface(a: *const c_void, s: *mut c_void, attrs: *const c_void, out: *mut *mut c_void) -> i32;
+    fn CVPixelBufferGetPixelFormatType(pixel_buffer: *mut c_void) -> u32;
     fn CVPixelBufferGetWidth(pixel_buffer: *mut c_void) -> usize;
     fn CVPixelBufferGetHeight(pixel_buffer: *mut c_void) -> usize;
     fn CVPixelBufferGetPlaneCount(pixel_buffer: *mut c_void) -> usize;
@@ -79,18 +77,11 @@ pub(crate) struct MetalTextureCacheOwner {
 impl MetalTextureCacheOwner {
     pub(crate) fn new(context_tag: u32, device: MetalDeviceHandle) -> Option<Self> {
         let device_ptr = Retained::as_ptr(&device) as usize;
-        if device_ptr == 0 {
-            return None;
-        }
+        if device_ptr == 0 { return None; }
         let mut cache = ptr::null_mut();
         // SAFETY: `device` is a live retained `id<MTLDevice>`; `_device` keeps it alive until drop.
-        let status = unsafe {
-            CVMetalTextureCacheCreate(ptr::null(), ptr::null(), device_ptr as *mut c_void, ptr::null(), &mut cache)
-        };
-        if status != 0 || cache.is_null() {
-            return None;
-        }
-        Some(Self { cache, device_ptr, context_tag, _device: device })
+        let status = unsafe { CVMetalTextureCacheCreate(ptr::null(), ptr::null(), device_ptr as *mut c_void, ptr::null(), &mut cache) };
+        (status == 0 && !cache.is_null()).then_some(Self { cache, device_ptr, context_tag, _device: device })
     }
 
     #[inline]
@@ -121,11 +112,16 @@ impl Drop for MetalTextureCacheOwner {
 }
 
 /// Retains `CVMetalTextureRef`s (and any wrapper `CVPixelBufferRef`) until the cached Skia
-/// `Image` has been dropped.
+/// `Image` has been dropped and any in-flight GPU work has completed.
 pub(crate) struct MetalTextureHandles {
     cv_textures: [*mut c_void; 2],
     cv_pixel_buffer: *mut c_void,
 }
+
+// SAFETY: `MetalTextureHandles` uniquely owns its retained `CVMetalTextureRef`s and optional
+// `CVPixelBufferRef`; CoreFoundation's `CFRelease` is thread-safe, so moving handles to Metal's
+// `MTLCommandBuffer::addCompletedHandler` completion thread is sound.
+unsafe impl Send for MetalTextureHandles {}
 
 impl Default for MetalTextureHandles {
     fn default() -> Self {
@@ -151,41 +147,23 @@ impl Drop for MetalTextureHandles {
 }
 
 const YUV_CS_LIMITED: [YUVColorSpace; 6] = [
-    YUVColorSpace::Rec601_Limited,
-    YUVColorSpace::Rec601_Limited,
-    YUVColorSpace::Rec601_Limited,
-    YUVColorSpace::Rec709_Limited,
-    YUVColorSpace::BT2020_8bit_Limited,
-    YUVColorSpace::Rec601_Limited,
+    YUVColorSpace::Rec601_Limited, YUVColorSpace::Rec601_Limited, YUVColorSpace::Rec601_Limited,
+    YUVColorSpace::Rec709_Limited, YUVColorSpace::BT2020_8bit_Limited, YUVColorSpace::Rec601_Limited,
 ];
-
 const YUV_CS_FULL: [YUVColorSpace; 6] = [
-    YUVColorSpace::JPEG_Full,
-    YUVColorSpace::JPEG_Full,
-    YUVColorSpace::JPEG_Full,
-    YUVColorSpace::Rec709_Full,
-    YUVColorSpace::BT2020_8bit_Full,
-    YUVColorSpace::JPEG_Full,
+    YUVColorSpace::JPEG_Full, YUVColorSpace::JPEG_Full, YUVColorSpace::JPEG_Full,
+    YUVColorSpace::Rec709_Full, YUVColorSpace::BT2020_8bit_Full, YUVColorSpace::JPEG_Full,
 ];
 
 #[inline]
 pub(crate) fn select_yuv_color_space(frame: &ExternalFrame) -> YUVColorSpace {
     let idx = frame.color_space_enum().unwrap_or(FrameColorSpace::Rec601) as usize;
-    if matches!(frame.color_range_enum(), Some(FrameColorRange::Full)) {
-        YUV_CS_FULL[idx]
-    } else {
-        YUV_CS_LIMITED[idx]
-    }
+    if matches!(frame.color_range_enum(), Some(FrameColorRange::Full)) { YUV_CS_FULL[idx] } else { YUV_CS_LIMITED[idx] }
 }
 
 fn create_plane_texture(
-    cache: *mut c_void,
-    cv_pb: *mut c_void,
-    pixel_format: usize,
-    width: usize,
-    height: usize,
-    plane_index: usize,
-    label: &str,
+    cache: *mut c_void, cv_pb: *mut c_void, pixel_format: usize,
+    width: usize, height: usize, plane_index: usize, label: &str,
 ) -> Option<(*mut c_void, gpu::BackendTexture)> {
     let (w_i32, h_i32) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
     let mut cv_tex = ptr::null_mut();
@@ -195,9 +173,7 @@ fn create_plane_texture(
             ptr::null(), cache, cv_pb, ptr::null(), pixel_format, width, height, plane_index, &mut cv_tex,
         )
     };
-    if status != 0 || cv_tex.is_null() {
-        return None;
-    }
+    if status != 0 || cv_tex.is_null() { return None; }
     // SAFETY: `cv_tex` is a live `CVMetalTextureRef`; returned `id<MTLTexture>` is borrowed until `cv_tex` drops.
     let mtl_tex = unsafe { CVMetalTextureGetTexture(cv_tex) };
     if mtl_tex.is_null() {
@@ -208,8 +184,7 @@ fn create_plane_texture(
     // SAFETY: `mtl_tex` is a valid non-null `id<MTLTexture>` retained by `TextureInfo::new` and `cv_tex`.
     let tex_info = unsafe { mtl::TextureInfo::new(mtl_tex as mtl::Handle) };
     // SAFETY: `tex_info` holds a live Metal texture matching `(w_i32, h_i32)`.
-    let backend_tex = unsafe { gpu::backend_textures::make_mtl((w_i32, h_i32), gpu::Mipmapped::No, &tex_info, label) };
-    Some((cv_tex, backend_tex))
+    Some((cv_tex, unsafe { gpu::backend_textures::make_mtl((w_i32, h_i32), gpu::Mipmapped::No, &tex_info, label) }))
 }
 
 /// Imports an `IOSurface` or `CVPixelBuffer`-backed [`ExternalFrameLease`] zero-copy into Skia
@@ -220,9 +195,7 @@ pub(crate) fn import_metal_frame(
     lease: &ExternalFrameLease,
 ) -> Option<(Image, MetalTextureHandles)> {
     let frame = lease.frame();
-    if frame.raw_handle == 0 || frame.width == 0 || frame.height == 0 {
-        return None;
-    }
+    if frame.raw_handle == 0 || frame.width == 0 || frame.height == 0 { return None; }
     let raw_ptr = frame.raw_handle as usize as *mut c_void;
     let mut handles = MetalTextureHandles::default();
     let cv_pb = match frame.backing_kind_enum()? {
@@ -231,9 +204,7 @@ pub(crate) fn import_metal_frame(
             let mut pb = ptr::null_mut();
             // SAFETY: `raw_ptr` is a live `IOSurfaceRef` kept alive by `lease`.
             let status = unsafe { CVPixelBufferCreateWithIOSurface(ptr::null(), raw_ptr, ptr::null(), &mut pb) };
-            if status != 0 || pb.is_null() {
-                return None;
-            }
+            if status != 0 || pb.is_null() { return None; }
             handles.cv_pixel_buffer = pb;
             pb
         }
@@ -242,57 +213,42 @@ pub(crate) fn import_metal_frame(
 
     let (w, h) = (frame.width as usize, frame.height as usize);
     // SAFETY: `cv_pb` is a live `CVPixelBufferRef` (either from `lease` or created above).
-    let (pb_w, pb_h, plane_count) = unsafe {
-        (CVPixelBufferGetWidth(cv_pb), CVPixelBufferGetHeight(cv_pb), CVPixelBufferGetPlaneCount(cv_pb))
+    let (cv_fmt, pb_w, pb_h, plane_count) = unsafe {
+        (CVPixelBufferGetPixelFormatType(cv_pb), CVPixelBufferGetWidth(cv_pb), CVPixelBufferGetHeight(cv_pb), CVPixelBufferGetPlaneCount(cv_pb))
     };
-    if pb_w != w || pb_h != h {
-        return None;
-    }
+    if pb_w != w || pb_h != h { return None; }
 
     match frame.pixel_format_enum()? {
         FramePixelFormat::Bgra8 | FramePixelFormat::Rgba8 => {
-            if plane_count > 1 {
-                return None;
-            }
-            let (mtl_fmt, color_type) = if frame.pixel_format_enum() == Some(FramePixelFormat::Bgra8) {
-                (MTL_FMT_BGRA8_UNORM, ColorType::BGRA8888)
+            let is_bgra = frame.pixel_format_enum() == Some(FramePixelFormat::Bgra8);
+            let (exp_cv, mtl_fmt, ct) = if is_bgra {
+                (CV_FMT_32_BGRA, MTL_FMT_BGRA8_UNORM, ColorType::BGRA8888)
             } else {
-                (MTL_FMT_RGBA8_UNORM, ColorType::RGBA8888)
+                (CV_FMT_32_RGBA, MTL_FMT_RGBA8_UNORM, ColorType::RGBA8888)
             };
-            let (cv_tex, backend_tex) =
-                create_plane_texture(cache_owner.cache, cv_pb, mtl_fmt, w, h, 0, "nve_ext_rgba")?;
+            if plane_count > 1 || cv_fmt != exp_cv { return None; }
+            let (cv_tex, backend_tex) = create_plane_texture(cache_owner.cache, cv_pb, mtl_fmt, w, h, 0, "nve_ext_rgba")?;
             handles.cv_textures[0] = cv_tex;
-            let img = gpu::images::borrow_texture_from(
-                dc, &backend_tex, SurfaceOrigin::TopLeft, color_type, AlphaType::Premul, None,
-            )?;
+            let img = gpu::images::borrow_texture_from(dc, &backend_tex, SurfaceOrigin::TopLeft, ct, AlphaType::Premul, None)?;
             Some((img, handles))
         }
         FramePixelFormat::Nv12 => {
             let (uv_w, uv_h) = (w.div_ceil(2), h.div_ceil(2));
-            if plane_count < 2 {
-                return None;
-            }
-            // SAFETY: `cv_pb` is a live planar `CVPixelBufferRef` with `plane_count >= 2`.
+            if plane_count != 2 || !matches!(cv_fmt, CV_FMT_420V | CV_FMT_420F) { return None; }
+            // SAFETY: `cv_pb` is a live bi-planar `CVPixelBufferRef` with `plane_count == 2`.
             let (p0_w, p0_h, p1_w, p1_h) = unsafe {
-                (
-                    CVPixelBufferGetWidthOfPlane(cv_pb, 0), CVPixelBufferGetHeightOfPlane(cv_pb, 0),
-                    CVPixelBufferGetWidthOfPlane(cv_pb, 1), CVPixelBufferGetHeightOfPlane(cv_pb, 1),
-                )
+                (CVPixelBufferGetWidthOfPlane(cv_pb, 0), CVPixelBufferGetHeightOfPlane(cv_pb, 0),
+                 CVPixelBufferGetWidthOfPlane(cv_pb, 1), CVPixelBufferGetHeightOfPlane(cv_pb, 1))
             };
-            if p0_w != w || p0_h != h || p1_w != uv_w || p1_h != uv_h {
-                return None;
-            }
+            if p0_w != w || p0_h != h || p1_w != uv_w || p1_h != uv_h { return None; }
             let (w_i32, h_i32) = (i32::try_from(w).ok()?, i32::try_from(h).ok()?);
             let (cv_y, tex_y) = create_plane_texture(cache_owner.cache, cv_pb, MTL_FMT_R8_UNORM, w, h, 0, "nve_ext_nv12_y")?;
             handles.cv_textures[0] = cv_y;
             let (cv_uv, tex_uv) = create_plane_texture(cache_owner.cache, cv_pb, MTL_FMT_RG8_UNORM, uv_w, uv_h, 1, "nve_ext_nv12_uv")?;
             handles.cv_textures[1] = cv_uv;
-            let yuva_info = YUVAInfo::new(
-                (w_i32, h_i32), PlaneConfig::Y_UV, Subsampling::S420, select_yuv_color_space(frame), None, None,
-            )?;
+            let yuva_info = YUVAInfo::new((w_i32, h_i32), PlaneConfig::Y_UV, Subsampling::S420, select_yuv_color_space(frame), None, None)?;
             let yuva_textures = YUVABackendTextures::new(&yuva_info, &[tex_y, tex_uv], SurfaceOrigin::TopLeft)?;
-            let img = gpu::images::texture_from_yuva_textures(dc, &yuva_textures, None)?;
-            Some((img, handles))
+            Some((gpu::images::texture_from_yuva_textures(dc, &yuva_textures, None)?, handles))
         }
         FramePixelFormat::P010 | FramePixelFormat::Yuv420_888 => None,
     }
