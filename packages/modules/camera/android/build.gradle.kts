@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "dev.nve.camera"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 24
@@ -46,7 +46,7 @@ val nveRepoRoot = rootProject.projectDir.resolve("../../../..").canonicalFile
 android.sourceSets.getByName("main").java.srcDir(nveRepoRoot.resolve("packages/core/host-java/src/main/java"))
 
 dependencies {
-    val composeBom = platform("androidx.compose:compose-bom:2025.02.00")
+    val composeBom = platform("androidx.compose:compose-bom:2025.05.00")
     implementation(composeBom)
     implementation("androidx.compose.runtime:runtime")
     implementation("androidx.compose.ui:ui")
@@ -54,13 +54,15 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
 
-    // Opt-in Jetpack CameraX dependencies (Direct-FFI Android core lands in Slice 3)
-    val cameraXVersion = "1.4.2"
+    // Opt-in Jetpack CameraX 1.5.3 + Camera2Interop + Compose Viewfinder + ExifInterface
+    val cameraXVersion = "1.5.3"
     implementation("androidx.camera:camera-core:$cameraXVersion")
     implementation("androidx.camera:camera-camera2:$cameraXVersion")
     implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
     implementation("androidx.camera:camera-video:$cameraXVersion")
     implementation("androidx.camera:camera-view:$cameraXVersion")
+    implementation("androidx.camera:camera-compose:$cameraXVersion")
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
 
     // JUnit 5 (binary codec & backend tests)
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")

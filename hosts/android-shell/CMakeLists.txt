@@ -57,6 +57,7 @@ file(CONFIGURE OUTPUT "${NVE_JAVA_CONTRACT_DIR}/nve_java_contract.generated.hpp"
 
 set(_nve_direct_jni_sources
   "${NVE_REPO_ROOT}/packages/modules/app-scene/android/jni/AppSceneHybridJni.generated.cpp"
+  "${NVE_REPO_ROOT}/packages/modules/camera/android/jni/CameraHybridJni.generated.cpp"
   "${NVE_REPO_ROOT}/packages/modules/clipboard/android/jni/ClipboardHybridJni.generated.cpp"
   "${NVE_REPO_ROOT}/packages/modules/filesystem/android/jni/FilesystemHybridJni.generated.cpp"
   "${NVE_REPO_ROOT}/packages/modules/secure-store/android/jni/SecureStoreHybridJni.generated.cpp"
@@ -67,6 +68,8 @@ set(_nve_direct_jni_sources
 set(_nve_direct_module_includes
   "${NVE_REPO_ROOT}/packages/modules/app-scene/cxx/include"
   "${NVE_REPO_ROOT}/packages/modules/app-scene/cxx/include/nve/app_scene"
+  "${NVE_REPO_ROOT}/packages/modules/camera/cxx/include"
+  "${NVE_REPO_ROOT}/packages/modules/camera/cxx/include/nve/camera"
   "${NVE_REPO_ROOT}/packages/modules/clipboard/cxx/include"
   "${NVE_REPO_ROOT}/packages/modules/clipboard/cxx/include/nve/clipboard"
   "${NVE_REPO_ROOT}/packages/modules/filesystem/cxx/include"
@@ -193,6 +196,7 @@ if(NOT ANDROID)
       if(NVE_KOTLIN_STDLIB_JAR)
         set(_nve_kotlin_direct_sources
           "${NVE_REPO_ROOT}/packages/modules/app-scene/android/src/main/kotlin/dev/nve/hybrid/AppSceneHybridSpec.generated.kt"
+          "${NVE_REPO_ROOT}/packages/modules/camera/android/src/main/kotlin/dev/nve/hybrid/CameraHybridSpec.generated.kt"
           "${NVE_REPO_ROOT}/packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt"
           "${NVE_REPO_ROOT}/packages/modules/filesystem/android/src/main/kotlin/dev/nve/hybrid/FilesystemHybridSpec.generated.kt"
           "${NVE_REPO_ROOT}/packages/modules/secure-store/android/src/main/kotlin/dev/nve/hybrid/SecureStoreHybridSpec.generated.kt"

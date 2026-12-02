@@ -638,6 +638,9 @@ suite_android_compose_kit() {
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
     "$REPO_ROOT/hosts/compose-kit/run-tests.sh" testDebugUnitTest --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --console=plain
 }
 
 # The live runtime tests (`NveLiveRuntimeTests`) need libnve_runtime + the host fixture app.
@@ -664,9 +667,12 @@ suite_flutter_plugin() {
   (cd "$REPO_ROOT/hosts/flutter-plugin" && flutter pub get && flutter analyze --fatal-infos && flutter test) || status=1
   if [ "$status" -eq 0 ] && command -v dart >/dev/null 2>&1; then
     local cap
-    for cap in clipboard filesystem haptics linking secure-store system-env; do
+    for cap in camera clipboard filesystem haptics linking secure-store system-env; do
       (cd "$REPO_ROOT/packages/modules/$cap/dart" && (dart pub get --offline || dart pub get) && dart analyze --fatal-infos && dart test) || status=1
     done
+  fi
+  if [ "$status" -eq 0 ]; then
+    (cd "$REPO_ROOT/packages/modules/camera/flutter" && (flutter pub get --offline || flutter pub get) && flutter analyze --fatal-infos && flutter test) || status=1
   fi
   rm -rf "$generated"
   if [ "$FLUTTER_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_BUILD_DIR" ]; then

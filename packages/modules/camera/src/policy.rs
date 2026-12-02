@@ -16,6 +16,14 @@ nve_abi::nve_policy! {
             lang: PolicyLang::C,
             path: "packages/modules/camera/windows/",
         },
+        PolicyConsumer {
+            lang: PolicyLang::Kotlin,
+            path: "packages/modules/camera/android/src/main/kotlin/",
+        },
+        PolicyConsumer {
+            lang: PolicyLang::Dart,
+            path: "packages/modules/camera/dart/lib/",
+        },
     ];
     /// Default minimum free bytes required to begin a new video recording (100 MiB).
     pub const CAMERA_MIN_START_DISK_BYTES: u64 = 100 * 1024 * 1024;

@@ -1,0 +1,529 @@
+package dev.nve.camera
+
+import android.hardware.camera2.params.RggbChannelVector
+import android.os.StatFs
+import androidx.activity.ComponentActivity
+import androidx.activity.result.ActivityResultLauncher
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.ImageProxy
+import androidx.exifinterface.media.ExifInterface
+import androidx.lifecycle.LifecycleOwner
+import dev.nve.host.WireCodec
+import dev.nve.hybrid.CameraConstraint
+import dev.nve.hybrid.CameraConstraintKind
+import dev.nve.hybrid.CameraDeviceInfo
+import dev.nve.hybrid.CameraFormatInfo
+import dev.nve.hybrid.CameraHostBridge
+import dev.nve.hybrid.CameraInterruptionReason
+import dev.nve.hybrid.CameraLensKind
+import dev.nve.hybrid.CameraPosition
+import dev.nve.hybrid.CameraSessionState
+import dev.nve.hybrid.CameraStabilizationMode
+import dev.nve.hybrid.CameraThermalState
+import dev.nve.hybrid.CameraWhiteBalanceMode
+import dev.nve.hybrid.NveCameraPolicy
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+
+/**
+ * Swappable Activity / Lifecycle / Permission delegate for [AndroidCameraHost].
+ *
+ * Mirrors `DocumentPickerDelegate` (`AndroidFilesystemHost`) so a process-wide camera host never
+ * permanently captures a single `ComponentActivity` across Android configuration changes.
+ */
+interface CameraActivityDelegate {
+    val lifecycleOwner: LifecycleOwner?
+    fun requestPermissions(permissions: Array<String>, onResult: (Map<String, Boolean>) -> Unit)
+    fun clearCallbacks() {}
+}
+
+/**
+ * Default [CameraActivityDelegate] bound during `ComponentActivity.onCreate` (before `STARTED`).
+ */
+class ActivityCameraDelegate(private val activity: ComponentActivity) : CameraActivityDelegate {
+    @Volatile
+    private var pendingCallback: ((Map<String, Boolean>) -> Unit)? = null
+
+    private val launcher: ActivityResultLauncher<Array<String>> =
+        activity.registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+            val cb = pendingCallback
+            pendingCallback = null
+            cb?.invoke(results)
+        }
+
+    override val lifecycleOwner: LifecycleOwner get() = activity
+
+    override fun requestPermissions(permissions: Array<String>, onResult: (Map<String, Boolean>) -> Unit) {
+        pendingCallback = onResult
+        launcher.launch(permissions)
+    }
+
+    override fun clearCallbacks() {
+        pendingCallback = null
+    }
+}
+
+/** Injectable free-disk-space provider (default [StatFsDiskSpaceProvider]). */
+fun interface CameraDiskSpaceProvider {
+    fun availableBytes(directory: File): Long
+}
+
+object StatFsDiskSpaceProvider : CameraDiskSpaceProvider {
+    override fun availableBytes(directory: File): Long {
+        val target = resolveExistingDir(directory) ?: return Long.MAX_VALUE
+        return try {
+            StatFs(target.absolutePath).availableBytes
+        } catch (_: Throwable) {
+            Long.MAX_VALUE
+        }
+    }
+
+    private fun resolveExistingDir(dir: File): File? {
+        var cur: File? = if (dir.isDirectory) dir else dir.parentFile
+        while (cur != null && !cur.exists()) {
+            cur = cur.parentFile
+        }
+        return cur
+    }
+}
+
+/** Backpressure-bounded live frame callback (`ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST`). */
+fun interface CameraFrameCallback {
+    fun onFrame(sessionId: Int, image: ImageProxy)
+}
+
+/** Kotlin-side event observer mirrored alongside Direct-FFI `CameraHostBridge.emit*`. */
+interface CameraEventObserver {
+    fun onDeviceListChanged() {}
+    fun onSessionStateChanged(targetToken: Long, sessionId: Int, state: CameraSessionState) {}
+    fun onInterrupted(targetToken: Long, sessionId: Int, reason: CameraInterruptionReason) {}
+    fun onThermalStateChanged(state: CameraThermalState) {}
+    fun onRecordingProgress(targetToken: Long, sessionId: Int, durationMs: Long, bytesWritten: Long) {}
+    fun onError(targetToken: Long, sessionId: Int, code: Int, message: String) {}
+}
+
+/** Fan-out event dispatcher targeting both Direct-FFI (`CameraHostBridge`) and Kotlin observers. */
+class CameraEventDispatcher {
+    @Volatile
+    var sinkFnPtr: Long = 0L
+
+    @Volatile
+    var sinkCtxPtr: Long = 0L
+
+    @Volatile
+    var observer: CameraEventObserver? = null
+
+    fun attachSink(fnPtr: Long, ctxPtr: Long = 0L) {
+        sinkFnPtr = fnPtr
+        sinkCtxPtr = ctxPtr
+    }
+
+    fun detachSink() {
+        sinkFnPtr = 0L
+        sinkCtxPtr = 0L
+    }
+
+    fun emitDeviceListChanged() {
+        observer?.onDeviceListChanged()
+        val fn = sinkFnPtr
+        if (fn != 0L) CameraHostBridge.emitDeviceListChanged(fn, sinkCtxPtr, 0L)
+    }
+
+    fun emitSessionStateChanged(targetToken: Long, sessionId: Int, state: CameraSessionState) {
+        observer?.onSessionStateChanged(targetToken, sessionId, state)
+        val fn = sinkFnPtr
+        if (fn != 0L) CameraHostBridge.emitSessionStateChanged(fn, sinkCtxPtr, targetToken, sessionId, state)
+    }
+
+    fun emitInterrupted(targetToken: Long, sessionId: Int, reason: CameraInterruptionReason) {
+        observer?.onInterrupted(targetToken, sessionId, reason)
+        val fn = sinkFnPtr
+        if (fn != 0L) CameraHostBridge.emitInterrupted(fn, sinkCtxPtr, targetToken, sessionId, reason)
+    }
+
+    fun emitThermalStateChanged(state: CameraThermalState) {
+        observer?.onThermalStateChanged(state)
+        val fn = sinkFnPtr
+        if (fn != 0L) CameraHostBridge.emitThermalStateChanged(fn, sinkCtxPtr, 0L, state)
+    }
+
+    fun emitRecordingProgress(targetToken: Long, sessionId: Int, durationMs: Long, bytesWritten: Long) {
+        observer?.onRecordingProgress(targetToken, sessionId, durationMs, bytesWritten)
+        val fn = sinkFnPtr
+        if (fn != 0L) {
+            CameraHostBridge.emitRecordingProgress(fn, sinkCtxPtr, targetToken, sessionId, durationMs, bytesWritten)
+        }
+    }
+
+    fun emitError(targetToken: Long, sessionId: Int, code: Int, message: String) {
+        observer?.onError(targetToken, sessionId, code, message)
+        val fn = sinkFnPtr
+        if (fn != 0L) CameraHostBridge.emitError(fn, sinkCtxPtr, targetToken, sessionId, code, message)
+    }
+}
+
+data class PhotoExifMetadata(
+    val width: Int = 0,
+    val height: Int = 0,
+    val orientationDeg: Int = 0,
+    val isMirrored: Boolean = false,
+    val iso: Float = 0f,
+    val exposureDurationNs: Long = 0L,
+    val apertureFNumber: Float = 0f,
+    val focalLengthMm: Float = 0f,
+)
+
+data class ClampedManualExposure(val iso: Float, val durationNs: Long)
+data class ClampedWhiteBalance(val mode: CameraWhiteBalanceMode, val temperatureK: Float, val tint: Float)
+data class ClampedZoomRamp(val zoom: Float, val rate: Float)
+
+/**
+ * Pure Kotlin mirror of single-source `CAMERA_POLICY` (`NveCameraPolicy`), validation/clamping,
+ * exponential zoom-ramp stepping, white-balance Kelvin/tint -> RGGB gains, format negotiation, and
+ * orientation-preserving `ExifInterface` extraction/stripping.
+ */
+object CameraPolicySupport {
+    val minStartDiskBytes: Long get() = NveCameraPolicy.CAMERA_MIN_START_DISK_BYTES
+    val minStopDiskBytes: Long get() = NveCameraPolicy.CAMERA_MIN_STOP_DISK_BYTES
+    val minZoomRampRate: Float get() = NveCameraPolicy.CAMERA_MIN_ZOOM_RAMP_RATE_TENTHS / 10.0f
+    val maxZoomRampRate: Float get() = NveCameraPolicy.CAMERA_MAX_ZOOM_RAMP_RATE_TENTHS / 10.0f
+    val minWbTemperatureK: Float get() = NveCameraPolicy.CAMERA_MIN_WB_TEMPERATURE_K.toFloat()
+    val maxWbTemperatureK: Float get() = NveCameraPolicy.CAMERA_MAX_WB_TEMPERATURE_K.toFloat()
+    val maxWbTintAbs: Float get() = NveCameraPolicy.CAMERA_MAX_WB_TINT_ABS.toFloat()
+
+    private val exifStripTags = arrayOf(
+        ExifInterface.TAG_GPS_LATITUDE,
+        ExifInterface.TAG_GPS_LATITUDE_REF,
+        ExifInterface.TAG_GPS_LONGITUDE,
+        ExifInterface.TAG_GPS_LONGITUDE_REF,
+        ExifInterface.TAG_GPS_ALTITUDE,
+        ExifInterface.TAG_GPS_ALTITUDE_REF,
+        ExifInterface.TAG_GPS_TIMESTAMP,
+        ExifInterface.TAG_GPS_DATESTAMP,
+        ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        ExifInterface.TAG_MAKE,
+        ExifInterface.TAG_MODEL,
+        ExifInterface.TAG_SOFTWARE,
+        ExifInterface.TAG_DATETIME,
+        ExifInterface.TAG_DATETIME_ORIGINAL,
+        ExifInterface.TAG_DATETIME_DIGITIZED,
+        ExifInterface.TAG_SUBSEC_TIME,
+        ExifInterface.TAG_SUBSEC_TIME_ORIGINAL,
+        ExifInterface.TAG_SUBSEC_TIME_DIGITIZED,
+        ExifInterface.TAG_USER_COMMENT,
+        ExifInterface.TAG_IMAGE_DESCRIPTION,
+        ExifInterface.TAG_ARTIST,
+        ExifInterface.TAG_COPYRIGHT,
+        ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY,
+        ExifInterface.TAG_EXPOSURE_TIME,
+        ExifInterface.TAG_F_NUMBER,
+        ExifInterface.TAG_FOCAL_LENGTH,
+        ExifInterface.TAG_LENS_MAKE,
+        ExifInterface.TAG_LENS_MODEL,
+        ExifInterface.TAG_CAMERA_OWNER_NAME,
+        ExifInterface.TAG_BODY_SERIAL_NUMBER,
+    )
+
+    fun clampZoom(requested: Float, device: CameraDeviceInfo): Float {
+        val minZ = if (device.minZoom.isFinite() && device.minZoom > 0f) device.minZoom else 1f
+        val maxZ = if (device.maxZoom.isFinite() && device.maxZoom >= minZ) device.maxZoom else minZ
+        val neutral = if (device.neutralZoom.isFinite() && device.neutralZoom > 0f) {
+            device.neutralZoom.coerceIn(minZ, maxZ)
+        } else {
+            1f.coerceIn(minZ, maxZ)
+        }
+        return if (!requested.isFinite() || requested <= 0f) neutral else requested.coerceIn(minZ, maxZ)
+    }
+
+    fun clampExposureBias(requested: Float, device: CameraDeviceInfo): Float {
+        val minEv = if (device.minExposureBias.isFinite()) device.minExposureBias else 0f
+        val maxEv = if (device.maxExposureBias.isFinite() && device.maxExposureBias >= minEv) {
+            device.maxExposureBias
+        } else {
+            minEv
+        }
+        return if (!requested.isFinite()) 0f.coerceIn(minEv, maxEv) else requested.coerceIn(minEv, maxEv)
+    }
+
+    fun validateAndClampManualExposure(
+        iso: Float,
+        durationNs: Long,
+        device: CameraDeviceInfo,
+    ): ClampedManualExposure {
+        if (!iso.isFinite() || iso <= 0f || durationNs <= 0L) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "manual exposure iso and duration_ns must be finite and > 0",
+            )
+        }
+        if (!device.supportsManual3a) {
+            throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "manual 3A unsupported")
+        }
+        val minIso = if (device.minIso.isFinite() && device.minIso > 0f) device.minIso else 1f
+        val maxIso = if (device.maxIso.isFinite() && device.maxIso >= minIso) device.maxIso else minIso
+        val minDur = max(1L, device.minExposureDurationNs)
+        val maxDur = max(minDur, device.maxExposureDurationNs)
+        return ClampedManualExposure(
+            iso = iso.coerceIn(minIso, maxIso),
+            durationNs = durationNs.coerceIn(minDur, maxDur),
+        )
+    }
+
+    fun validateAndClampWhiteBalance(
+        mode: CameraWhiteBalanceMode,
+        temperatureK: Float,
+        tint: Float,
+        device: CameraDeviceInfo,
+    ): ClampedWhiteBalance {
+        if (!temperatureK.isFinite() || !tint.isFinite()) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "white balance temperature_k and tint must be finite",
+            )
+        }
+        if (mode == CameraWhiteBalanceMode.Manual) {
+            if (temperatureK <= 0f) {
+                throw WireCodec.DirectException(
+                    WireCodec.ModStatus.INVALID_ARG.code,
+                    "manual white balance temperature_k must be > 0",
+                )
+            }
+            if (!device.supportsWbGains) {
+                throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "manual WB gains unsupported")
+            }
+        }
+        return ClampedWhiteBalance(
+            mode = mode,
+            temperatureK = temperatureK.coerceIn(minWbTemperatureK, maxWbTemperatureK),
+            tint = tint.coerceIn(-maxWbTintAbs, maxWbTintAbs),
+        )
+    }
+
+    fun validateAndClampZoomRamp(zoom: Float, rate: Float, device: CameraDeviceInfo): ClampedZoomRamp {
+        if (!zoom.isFinite() || zoom <= 0f || !rate.isFinite() || rate <= 0f) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "zoom ramp target and rate must be finite and > 0",
+            )
+        }
+        return ClampedZoomRamp(
+            zoom = clampZoom(zoom, device),
+            rate = rate.coerceIn(minZoomRampRate, maxZoomRampRate),
+        )
+    }
+
+    /**
+     * Advances `currentZoom` toward `targetZoom` exponentially at `ratePow2PerSec` powers of two
+     * per second over `dtSec`. Returns `targetZoom` once reached.
+     */
+    fun computeExponentialZoomStep(
+        currentZoom: Float,
+        targetZoom: Float,
+        ratePow2PerSec: Float,
+        dtSec: Double,
+    ): Float {
+        if (!currentZoom.isFinite() || currentZoom <= 0f || !targetZoom.isFinite() || targetZoom <= 0f) {
+            return targetZoom
+        }
+        if (abs(targetZoom - currentZoom) <= 1e-4f || dtSec <= 0.0) {
+            return targetZoom
+        }
+        val factor = 2.0.pow(ratePow2PerSec.toDouble() * dtSec)
+        return if (targetZoom > currentZoom) {
+            min(targetZoom.toDouble(), currentZoom.toDouble() * factor).toFloat()
+        } else {
+            max(targetZoom.toDouble(), currentZoom.toDouble() / factor).toFloat()
+        }
+    }
+
+    /**
+     * Converts white-balance Kelvin `[2000, 10000]` and green/magenta tint `[-150, +150]` into
+     * Camera2 `RggbChannelVector` gains (normalized around D55 neutral).
+     */
+    fun kelvinTintToRggbGains(temperatureK: Float, tint: Float): RggbChannelVector {
+        val temp = temperatureK.coerceIn(minWbTemperatureK, maxWbTemperatureK).toDouble() / 100.0
+        val rLinear = if (temp <= 66.0) {
+            1.0
+        } else {
+            ((329.698727446 * (temp - 60.0).pow(-0.1332047592)) / 255.0).coerceIn(0.25, 1.0)
+        }
+        val gLinear = if (temp <= 66.0) {
+            ((99.4708025861 * ln(temp) - 161.1195681661) / 255.0).coerceIn(0.25, 1.0)
+        } else {
+            ((288.1221695283 * (temp - 60.0).pow(-0.0755148492)) / 255.0).coerceIn(0.25, 1.0)
+        }
+        val bLinear = when {
+            temp >= 66.0 -> 1.0
+            temp <= 19.0 -> 0.25
+            else -> ((138.5177312231 * ln(temp - 10.0) - 305.0447927307) / 255.0).coerceIn(0.25, 1.0)
+        }
+        val tintScale = (1.0 - (tint.coerceIn(-maxWbTintAbs, maxWbTintAbs) / 300.0)).coerceIn(0.5, 1.5)
+        // Invert illuminant chromaticity to compute compensating RGB gains; normalize green to ~1.0.
+        val rGain = (gLinear / rLinear).toFloat().coerceIn(0.5f, 4.0f)
+        val gGain = tintScale.toFloat().coerceIn(0.5f, 2.0f)
+        val bGain = (gLinear / bLinear).toFloat().coerceIn(0.5f, 4.0f)
+        return RggbChannelVector(rGain, gGain, gGain, bGain)
+    }
+
+    fun selectDevice(
+        devices: List<CameraDeviceInfo>,
+        desiredDeviceId: String,
+        desiredPosition: CameraPosition,
+        desiredLens: CameraLensKind,
+    ): CameraDeviceInfo? {
+        if (devices.isEmpty()) return null
+        if (desiredDeviceId.isNotEmpty()) {
+            devices.firstOrNull { it.id == desiredDeviceId }?.let { return it }
+        }
+        devices.firstOrNull { it.position == desiredPosition && it.lensKind == desiredLens }?.let { return it }
+        var best: CameraDeviceInfo? = null
+        var bestRank = -1
+        for (dev in devices) {
+            if (dev.position != desiredPosition) continue
+            val rank = when {
+                dev.isMultiCam -> 2
+                dev.lensKind == CameraLensKind.Wide -> 1
+                else -> 0
+            }
+            if (rank > bestRank) {
+                best = dev
+                bestRank = rank
+            }
+        }
+        return best ?: devices.first()
+    }
+
+    fun negotiateFormat(
+        formats: List<CameraFormatInfo>,
+        explicitFormatId: Int?,
+        constraints: List<CameraConstraint>,
+    ): CameraFormatInfo? {
+        if (formats.isEmpty()) return null
+        if (explicitFormatId != null) {
+            return formats.firstOrNull { it.formatId == explicitFormatId }
+                ?: throw WireCodec.DirectException(WireCodec.ModStatus.NOT_FOUND.code, "format $explicitFormatId not found")
+        }
+        if (constraints.isEmpty()) {
+            return formats.maxWithOrNull(
+                compareBy<CameraFormatInfo> { it.videoWidth.toLong() * it.videoHeight.toLong() }
+                    .thenBy { it.maxFps },
+            )
+        }
+        return formats.maxWithOrNull { a, b ->
+            for (c in constraints) {
+                val cmp = compareFormatsForConstraint(a, b, c)
+                if (cmp != 0) return@maxWithOrNull cmp
+            }
+            (a.videoWidth.toLong() * a.videoHeight.toLong()).compareTo(b.videoWidth.toLong() * b.videoHeight.toLong())
+        }
+    }
+
+    private fun compareFormatsForConstraint(
+        a: CameraFormatInfo,
+        b: CameraFormatInfo,
+        c: CameraConstraint,
+    ): Int = when (c.kind) {
+        CameraConstraintKind.PhotoResolution ->
+            compareResolution(a.photoWidth, a.photoHeight, b.photoWidth, b.photoHeight, c.targetWidth, c.targetHeight)
+        CameraConstraintKind.VideoResolution ->
+            compareResolution(a.videoWidth, a.videoHeight, b.videoWidth, b.videoHeight, c.targetWidth, c.targetHeight)
+        CameraConstraintKind.Fps -> {
+            val aHit = a.minFps <= c.targetFps && c.targetFps <= a.maxFps
+            val bHit = b.minFps <= c.targetFps && c.targetFps <= b.maxFps
+            aHit.compareTo(bHit).let { if (it != 0) it else abs(b.maxFps - c.targetFps).compareTo(abs(a.maxFps - c.targetFps)) }
+        }
+        CameraConstraintKind.VideoHdr -> (a.supportsVideoHdr == c.targetBool).compareTo(b.supportsVideoHdr == c.targetBool)
+        CameraConstraintKind.PhotoHdr -> (a.supportsPhotoHdr == c.targetBool).compareTo(b.supportsPhotoHdr == c.targetBool)
+        CameraConstraintKind.LowLightBoost ->
+            (a.supportsLowLightBoost == c.targetBool).compareTo(b.supportsLowLightBoost == c.targetBool)
+        CameraConstraintKind.Stabilization -> {
+            val aOk = c.stabilization == CameraStabilizationMode.Off ||
+                c.stabilization == CameraStabilizationMode.Auto ||
+                a.supportedStabilization.contains(c.stabilization)
+            val bOk = c.stabilization == CameraStabilizationMode.Off ||
+                c.stabilization == CameraStabilizationMode.Auto ||
+                b.supportedStabilization.contains(c.stabilization)
+            aOk.compareTo(bOk)
+        }
+    }
+
+    private fun compareResolution(aw: Int, ah: Int, bw: Int, bh: Int, tw: Int, th: Int): Int {
+        if (tw <= 0 || th <= 0) return 0
+        val aExact = aw == tw && ah == th
+        val bExact = bw == tw && bh == th
+        if (aExact != bExact) return aExact.compareTo(bExact)
+        val targetArea = tw.toLong() * th.toLong()
+        val aDist = abs(aw.toLong() * ah.toLong() - targetArea) + abs(aw - tw) + abs(ah - th)
+        val bDist = abs(bw.toLong() * bh.toLong() - targetArea) + abs(bw - tw) + abs(bh - th)
+        return bDist.compareTo(aDist)
+    }
+
+    fun extractPhotoExif(file: File): PhotoExifMetadata {
+        return try {
+            val exif = ExifInterface(file.absolutePath)
+            val orientation = exif.getAttributeInt(
+                ExifInterface.TAG_ORIENTATION,
+                ExifInterface.ORIENTATION_NORMAL,
+            )
+            val (deg, mirrored) = decodeExifOrientation(orientation)
+            val width = exif.getAttributeInt(ExifInterface.TAG_IMAGE_WIDTH, 0)
+            val height = exif.getAttributeInt(ExifInterface.TAG_IMAGE_LENGTH, 0)
+            val iso = exif.getAttributeInt(ExifInterface.TAG_PHOTOGRAPHIC_SENSITIVITY, 0).toFloat()
+            val exposureSec = exif.getAttributeDouble(ExifInterface.TAG_EXPOSURE_TIME, 0.0)
+            val exposureNs = if (exposureSec > 0.0 && exposureSec.isFinite()) {
+                (exposureSec * 1_000_000_000.0).toLong()
+            } else {
+                0L
+            }
+            val aperture = exif.getAttributeDouble(ExifInterface.TAG_F_NUMBER, 0.0).toFloat()
+            val focal = exif.getAttributeDouble(ExifInterface.TAG_FOCAL_LENGTH, 0.0).toFloat()
+            PhotoExifMetadata(
+                width = width,
+                height = height,
+                orientationDeg = deg,
+                isMirrored = mirrored,
+                iso = iso,
+                exposureDurationNs = exposureNs,
+                apertureFNumber = aperture,
+                focalLengthMm = focal,
+            )
+        } catch (_: Throwable) {
+            PhotoExifMetadata()
+        }
+    }
+
+    /**
+     * Strips privacy and camera EXIF metadata from [file] while preserving `TAG_ORIENTATION`.
+     */
+    fun stripExifPreservingOrientation(file: File): Boolean {
+        return try {
+            val exif = ExifInterface(file.absolutePath)
+            val orientation = exif.getAttribute(ExifInterface.TAG_ORIENTATION)
+            for (tag in exifStripTags) {
+                exif.setAttribute(tag, null)
+            }
+            if (!orientation.isNullOrEmpty()) {
+                exif.setAttribute(ExifInterface.TAG_ORIENTATION, orientation)
+            }
+            exif.saveAttributes()
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    internal fun decodeExifOrientation(orientation: Int): Pair<Int, Boolean> = when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90 to false
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180 to false
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270 to false
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> 0 to true
+        ExifInterface.ORIENTATION_FLIP_VERTICAL -> 180 to true
+        ExifInterface.ORIENTATION_TRANSPOSE -> 90 to true
+        ExifInterface.ORIENTATION_TRANSVERSE -> 270 to true
+        else -> 0 to false
+    }
+}

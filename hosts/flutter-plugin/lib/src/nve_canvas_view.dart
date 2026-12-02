@@ -176,6 +176,9 @@ class RenderNveCanvas extends RenderBox {
     }
   }
 
+  @override
+  bool get alwaysNeedsCompositing => _painter.hasLayerPainters;
+
   NveScenePainter get painter => _painter;
 
   /// Swaps in a caller-owned [value], or (with `null`) a painter this render object owns; a
@@ -184,11 +187,15 @@ class RenderNveCanvas extends RenderBox {
     if (value == null ? _ownsPainter : identical(value, _painter)) {
       return;
     }
+    final hadLayers = _painter.hasLayerPainters;
     if (_ownsPainter) {
       _painter.dispose();
     }
     _painter = value ?? NveScenePainter();
     _ownsPainter = value == null;
+    if (_painter.hasLayerPainters != hadLayers) {
+      markNeedsCompositingBitsUpdate();
+    }
     markNeedsPaint();
   }
 
@@ -340,24 +347,25 @@ class RenderNveCanvas extends RenderBox {
 
   @override
   void paint(PaintingContext context, Offset offset) {
-    final canvas = context.canvas;
-    final bounds = offset & size;
-    canvas
-      ..save()
-      ..clipRect(bounds);
-    try {
+    final useLayers = _painter.hasLayerPainters;
+    context.pushClipRect(useLayers && needsCompositing, offset, Offset.zero & size, (ctx, off) {
       if (_background case final bg?) {
-        canvas.drawRect(bounds, _backgroundPaint..color = bg);
+        ctx.canvas.drawRect(off & size, _backgroundPaint..color = bg);
       }
-      if (!_controller.isDisposed) {
-        _controller.withTree((tree) => _painter.paint(canvas, tree, offset,
-            resources: _controller.resources,
-            defaultFontFamily: _controller.defaultFontFamily,
-            onImageLoaded: () => attached ? markNeedsPaint() : null));
+      if (_controller.isDisposed) {
+        return;
       }
-    } finally {
-      canvas.restore();
-    }
+      void onImageLoaded() {
+        if (attached) {
+          markNeedsPaint();
+        }
+      }
+      _controller.withTree((tree) => useLayers
+          ? _painter.paintWithContext(ctx, tree, off,
+              resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, onImageLoaded: onImageLoaded)
+          : _painter.paint(ctx.canvas, tree, off,
+              resources: _controller.resources, defaultFontFamily: _controller.defaultFontFamily, onImageLoaded: onImageLoaded));
+    });
   }
 
   @override

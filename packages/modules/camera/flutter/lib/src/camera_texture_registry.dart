@@ -1,0 +1,141 @@
+/// Registry mapping active camera `sessionId`s to Flutter GPU `textureId`s.
+library;
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+/// Platform MethodChannel name shared by `NveCameraFlutterPlugin` on Android and Darwin.
+const String nveCameraFlutterChannelName = 'dev.nve.camera/flutter';
+
+/// Metadata for one registered external Flutter camera texture.
+@immutable
+final class CameraTextureEntry {
+  const CameraTextureEntry({
+    required this.sessionId,
+    required this.textureId,
+    this.width = 0,
+    this.height = 0,
+    this.orientationDeg = 0,
+    this.isMirrored = false,
+  });
+
+  final int sessionId;
+  final int textureId;
+  final int width;
+  final int height;
+  final int orientationDeg;
+  final bool isMirrored;
+
+  CameraTextureEntry copyWith({
+    int? textureId,
+    int? width,
+    int? height,
+    int? orientationDeg,
+    bool? isMirrored,
+  }) =>
+      CameraTextureEntry(
+        sessionId: sessionId,
+        textureId: textureId ?? this.textureId,
+        width: width ?? this.width,
+        height: height ?? this.height,
+        orientationDeg: orientationDeg ?? this.orientationDeg,
+        isMirrored: isMirrored ?? this.isMirrored,
+      );
+
+  @override
+  bool operator ==(Object other) =>
+      other is CameraTextureEntry &&
+      other.sessionId == sessionId &&
+      other.textureId == textureId &&
+      other.width == width &&
+      other.height == height &&
+      other.orientationDeg == orientationDeg &&
+      other.isMirrored == isMirrored;
+
+  @override
+  int get hashCode => Object.hash(sessionId, textureId, width, height, orientationDeg, isMirrored);
+}
+
+/// Observable mapping from NVE camera `sessionId` to Flutter GPU `textureId`.
+///
+/// Works both with platform plugins (`acquireTexture` / `releaseTexture` over [MethodChannel]) and
+/// direct local registration (`register` / `unregister` for FFI bridges or widget tests).
+final class FlutterCameraTextureRegistry extends ChangeNotifier {
+  FlutterCameraTextureRegistry({MethodChannel? channel})
+      : _channel = channel ?? const MethodChannel(nveCameraFlutterChannelName);
+
+  final MethodChannel _channel;
+  final Map<int, CameraTextureEntry> _entries = <int, CameraTextureEntry>{};
+
+  CameraTextureEntry? entryFor(int sessionId) => _entries[sessionId];
+  int? textureIdFor(int sessionId) => _entries[sessionId]?.textureId;
+  int get length => _entries.length;
+
+  /// Registers or updates a local [CameraTextureEntry] directly and notifies listeners.
+  void register(CameraTextureEntry entry) {
+    if (_entries[entry.sessionId] == entry) return;
+    _entries[entry.sessionId] = entry;
+    notifyListeners();
+  }
+
+  /// Removes a local entry for [sessionId] and notifies listeners.
+  void unregister(int sessionId) {
+    if (_entries.remove(sessionId) != null) {
+      notifyListeners();
+    }
+  }
+
+  /// Requests a native `TextureRegistry` (`SurfaceProducer` / `FlutterTexture`) binding for [sessionId].
+  Future<CameraTextureEntry?> acquireTexture(
+    int sessionId, {
+    int width = 0,
+    int height = 0,
+    bool isMirrored = false,
+  }) async {
+    final result = await _channel.invokeMapMethod<String, Object?>('acquireTexture', <String, Object?>{
+      'sessionId': sessionId,
+      'width': width,
+      'height': height,
+    });
+    final texId = result?['textureId'];
+    if (texId is! int) return null;
+    final entry = CameraTextureEntry(
+      sessionId: sessionId,
+      textureId: texId,
+      width: (result?['width'] as int?) ?? width,
+      height: (result?['height'] as int?) ?? height,
+      orientationDeg: (result?['orientationDeg'] as int?) ?? 0,
+      isMirrored: (result?['isMirrored'] as bool?) ?? isMirrored,
+    );
+    register(entry);
+    return entry;
+  }
+
+  /// Releases the native texture binding for [sessionId] and removes it from the registry.
+  Future<void> releaseTexture(int sessionId) async {
+    unregister(sessionId);
+    try {
+      await _channel.invokeMethod<void>('releaseTexture', <String, Object?>{'sessionId': sessionId});
+    } on MissingPluginException {
+      // Headless / test environments without native plugin channel stay clean.
+    }
+  }
+
+  /// Updates frame geometry when the native camera stream reports a resolution/rotation change.
+  void updateGeometry(int sessionId, {required int width, required int height, int? orientationDeg, bool? isMirrored}) {
+    final prev = _entries[sessionId];
+    if (prev == null) return;
+    register(prev.copyWith(
+      width: width,
+      height: height,
+      orientationDeg: orientationDeg,
+      isMirrored: isMirrored,
+    ));
+  }
+
+  @override
+  void dispose() {
+    _entries.clear();
+    super.dispose();
+  }
+}

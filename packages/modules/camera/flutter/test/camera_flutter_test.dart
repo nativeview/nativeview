@@ -1,0 +1,272 @@
+import 'dart:typed_data';
+
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:nve_camera_flutter/nve_camera_flutter.dart';
+import 'package:nve_flutter/nve_flutter.dart';
+
+final class _TestPaintingContext extends PaintingContext {
+  _TestPaintingContext(super.containerLayer, super.estimatedBounds);
+
+  void finish() => stopRecordingIfNeeded();
+}
+
+List<Layer> _flattenLayers(Layer root) {
+  final out = <Layer>[];
+  void walk(Layer layer) {
+    out.add(layer);
+    if (layer is ContainerLayer) {
+      var c = layer.firstChild;
+      while (c != null) {
+        walk(c);
+        c = c.nextSibling;
+      }
+    }
+  }
+
+  walk(root);
+  return out;
+}
+
+SceneReader _buildCameraScene({
+  required int sessionId,
+  required int fit,
+  required int mirror,
+  double borderRadius = 16.0,
+}) {
+  const schema = Key64(0x1111, 0x2222);
+  // Node capacity = 3: 0 (unused), 1 (root/camera), 2 (foreground HUD sibling/child)
+  final rows = Uint32List(3 * nodeRowWords);
+  // Node 1: live, table_set bit 0 (Visual) | bit 1 (CameraPreview), 1 child (node 2)
+  rows[1 * nodeRowWords + 0] = 0x3;
+  rows[1 * nodeRowWords + 5] = 0; // childOff
+  rows[1 * nodeRowWords + 6] = 1; // childLen
+  rows[1 * nodeRowWords + 7] = (0xFF << 8) | (1 << 24);
+  // Node 2: live, table_set bit 0 (Visual), parent = 1
+  rows[2 * nodeRowWords + 0] = 0x1;
+  rows[2 * nodeRowWords + 4] = 1;
+  rows[2 * nodeRowWords + 7] = (0xFF << 8) | (1 << 24);
+
+  final rects = Float32List.fromList(<double>[
+    0, 0, 0, 0, //
+    10, 20, 200, 200, // node 1: camera preview
+    10, 20, 60, 30, // node 2: HUD badge painted ABOVE camera texture
+  ]);
+
+  // Dense VisualTable (slot 0) for 3 nodes
+  final visualWords = Uint32List(3 * VisualTable.words);
+  for (var n = 0; n < 3; n++) {
+    for (var w = 0; w < VisualTable.words; w++) {
+      visualWords[n * VisualTable.words + w] = VisualTable.defaults[w];
+    }
+  }
+  visualWords[1 * VisualTable.words + VisualTable.borderRadius.word] = f32ToBits(borderRadius);
+  visualWords[2 * VisualTable.words + VisualTable.background.word] = 0xCCFFFFFF;
+  final visualTable = TableReader(
+    key: VisualTable.key,
+    slot: 0,
+    words: VisualTable.words,
+    rowCount: 3,
+    rows: ByteData.sublistView(visualWords),
+  );
+
+  // Sparse CameraPreviewTable (slot 1) attached to node 1
+  final camWords = Uint32List.fromList(<int>[
+    0,
+    sessionId,
+    fit | (mirror << 2),
+  ]);
+  final camTable = TableReader.sparse(
+    key: CameraPreviewTable.key,
+    slot: 1,
+    words: CameraPreviewTable.words,
+    rows: ByteData.sublistView(camWords),
+    owners: const <int>[1],
+  );
+
+  return SceneReader(
+    expectedSchema: schema,
+    schemaHash: schema,
+    frameId: const Key64(1, 0),
+    nodeCapacity: 3,
+    rows: rows,
+    rects: rects,
+    textSlab: Uint8List(0),
+    childrenSlab: Uint32List.fromList(<int>[2]),
+    dirtyIndices: Uint32List(0),
+    removedIds: Uint32List(0),
+    facts: sceneFactEntries(
+      topLayerStates: Uint8List(3),
+      boxKinds: Uint8List(3),
+      closeTarget: 0,
+      topmostModal: 0,
+    ),
+    tables: <TableReader>[visualTable, camTable],
+  );
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('CameraTextureLayerPainter computes cover, contain, fill rects and mirror policy accurately', () {
+    const bounds = Rect.fromLTWH(0, 0, 200, 200);
+    final contain = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NveCameraResizeMode.contain);
+    expect(contain.width, closeTo(200.0, 1e-4));
+    expect(contain.height, closeTo(112.5, 1e-4));
+
+    final cover = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NveCameraResizeMode.cover);
+    expect(cover.height, closeTo(200.0, 1e-4));
+    expect(cover.width, closeTo(355.555, 1e-2));
+
+    final fill = CameraTextureLayerPainter.computeDestRect(bounds, 1920, 1080, NveCameraResizeMode.fill);
+    expect(fill, bounds);
+
+    expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.always, false), isTrue);
+    expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.never, true), isFalse);
+    expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.auto, true), isTrue);
+    expect(CameraTextureLayerPainter.shouldMirror(NveCameraMirrorMode.auto, false), isFalse);
+  });
+
+  test('CameraTextureLayerPainter paints TextureLayer in exact Z-order inside NveScenePainter', () {
+    final registry = FlutterCameraTextureRegistry();
+    var notifications = 0;
+    registry.addListener(() => notifications++);
+    registry.register(const CameraTextureEntry(
+      sessionId: 7,
+      textureId: 901,
+      width: 1920,
+      height: 1080,
+      isMirrored: true,
+    ));
+    expect(notifications, 1);
+
+    final layerPainter = CameraTextureLayerPainter(registry: registry);
+    final scenePainter = NveScenePainter(layerPainters: <NveTableLayerPainter>[layerPainter]);
+    expect(scenePainter.hasLayerPainters, isTrue);
+
+    final scene = _buildCameraScene(
+      sessionId: 7,
+      fit: NveCameraResizeMode.contain,
+      mirror: NveCameraMirrorMode.auto,
+    );
+    expect(CameraPreviewNode.readFromScene(scene, 1)?.sessionId, 7);
+
+    final container = OffsetLayer();
+    final pc = _TestPaintingContext(container, const Rect.fromLTWH(0, 0, 300, 300));
+    scenePainter.paintWithContext(pc, NveSceneTree(scene), Offset.zero);
+    pc.finish();
+
+    final layers = _flattenLayers(container);
+    final texIdx = layers.indexWhere((l) => l is TextureLayer && l.textureId == 901);
+    expect(texIdx, greaterThan(0), reason: 'TextureLayer must be emitted inside ClipRRectLayer + TransformLayer');
+    expect(layers.sublist(0, texIdx).any((l) => l is ClipRRectLayer), isTrue);
+    expect(layers.sublist(0, texIdx).any((l) => l is TransformLayer), isTrue);
+    // Child HUD badge (node 2) must paint into a PictureLayer strictly AFTER the TextureLayer!
+    expect(layers.sublist(texIdx + 1).any((l) => l is PictureLayer), isTrue);
+
+    final tex = layers[texIdx] as TextureLayer;
+    expect(tex.rect.width, closeTo(200.0, 1e-3));
+    expect(tex.rect.height, closeTo(112.5, 1e-3));
+
+    registry.unregister(7);
+    expect(registry.textureIdFor(7), isNull);
+    expect(notifications, 2);
+  });
+
+  test('FlutterCameraChannelAdapter bridges MethodChannel L4 controls, textures, and surface teardown', () async {
+    const channel = MethodChannel('dev.nve.camera/flutter_test');
+    final recordedCalls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        recordedCalls.add(call);
+        switch (call.method) {
+          case 'refreshState':
+            final capW = WireWriter();
+            const CameraCapabilities(
+              hasCamera: true,
+              supportsPhoto: true,
+              supportsVideoRecording: true,
+              supportsTorch: true,
+              supportsMultiCam: true,
+              supportsHdr: true,
+              supportsRaw: false,
+              maxConcurrentSessions: 2,
+            ).encodeWire(capW);
+            final devW = WireWriter()..putU32(0);
+            return <String, Object?>{
+              'capabilities': capW.toBytes(),
+              'cameraPermission': CameraPermissionState.granted.rawValue,
+              'audioPermission': CameraPermissionState.granted.rawValue,
+              'devices': devW.toBytes(),
+              'formats': <String, Uint8List>{},
+            };
+          case 'openSession':
+            return <String, Object?>{'status': 0, 'sessionId': 5, 'textureId': 42, 'width': 1280, 'height': 720};
+          default:
+            return null;
+        }
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final registry = FlutterCameraTextureRegistry(channel: channel);
+    final adapter = FlutterCameraChannelAdapter(textureRegistry: registry, channel: channel);
+    final host = DartCameraHost(adapter: adapter);
+    final surf = nveSurfaceToken(surfaceId: 33);
+
+    await adapter.refreshHardwareState();
+    expect(host.capabilities(surf).hasCamera, isTrue);
+    expect(host.checkPermission(surf, true), CameraPermissionState.granted);
+
+    final sid = await host.openSession(
+      surf,
+      const CameraSessionConfig(
+        deviceId: '0',
+        position: CameraPosition.back,
+        lensKind: CameraLensKind.wide,
+        formatId: null,
+        constraints: <CameraConstraint>[],
+        enablePhoto: true,
+        enableVideo: true,
+        enableAudio: false,
+        enableFrameProcessor: false,
+        targetFps: 30,
+        zoom: 1,
+        torch: CameraTorchMode.off,
+        stabilization: CameraStabilizationMode.off,
+        active: true,
+        enableHdr: false,
+        enableMultiCam: false,
+      ),
+    );
+    expect(sid, 5);
+    expect(registry.textureIdFor(5), 42);
+
+    host.rampZoom(surf, sid, 3.0, 2.0);
+    host.setManualExposure(surf, sid, 400.0, 10000000);
+    host.setWhiteBalance(surf, sid, CameraWhiteBalanceMode.manual, 5600.0, 0.0);
+    host.set3aLock(surf, sid, true, true, false);
+    host.onSurfaceTeardown(surf);
+    expect(registry.textureIdFor(5), isNull);
+
+    await Future<void>.delayed(Duration.zero);
+    final names = recordedCalls.map((c) => c.method).toList();
+    expect(
+      names,
+      containsAll(<String>[
+        'refreshState',
+        'openSession',
+        'rampZoom',
+        'setManualExposure',
+        'setWhiteBalance',
+        'set3aLock',
+        'onSurfaceTeardown',
+      ]),
+    );
+    adapter.dispose();
+  });
+}

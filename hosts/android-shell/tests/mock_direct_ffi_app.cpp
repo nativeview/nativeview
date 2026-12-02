@@ -1,5 +1,6 @@
 // Mock Direct-FFI `cdylib` app for desktop JVM `-Xcheck:jni` end-to-end testing of all 6
 // generated Kotlin `*HostBridge` JNI implementations against live `libnve_runtime` v8.
+#include <nve/camera/CameraHybridSpec.generated.hpp>
 #include <nve/clipboard/ClipboardHybridSpec.generated.hpp>
 #include <nve/filesystem/FilesystemHybridSpec.generated.hpp>
 #include <nve/generated/nve_abi.generated.h>
@@ -299,6 +300,44 @@ uint32_t dispatch_app(NveAppHandle h, NveEventBatch batch) {
         if (s1 != NVE_MOD_OK || s2 != NVE_MOD_OK || s3 != NVE_MOD_UNSUPPORTED) {
           all_ok = false;
           detail += "hap_fail;";
+        }
+      }
+
+      // 7. Camera (POD capabilities/permission/controls + wire list_devices/list_formats + UNSUPPORTED)
+      const auto* cam = resolve_ops<NveModCameraHostOps>(
+          *app, NVE_MOD_CAMERA_SERVICE_ID, NVE_MOD_CAMERA_SCHEMA_HASH);
+      if (cam == nullptr) {
+        all_ok = false;
+        detail += "cam_null;";
+      } else {
+        NveHybridCameraCapabilities cc{};
+        uint8_t perm = 0u;
+        int32_t c_cap = cam->capabilities(cam->host_ctx, app->env.surface, &cc);
+        int32_t c_perm = cam->check_permission(cam->host_ctx, app->env.surface, 1u, &perm);
+        BytesSinkCollector dev_sink;
+        int32_t c_devs = cam->list_devices(cam->host_ctx, app->env.surface, &BytesSinkCollector::callback, &dev_sink);
+        auto dev_bytes = dev_sink.take_bytes();
+        WireReader dr(dev_bytes);
+        const uint32_t dev_n = (c_devs == NVE_MOD_OK && dev_bytes.size() >= 4u) ? dr.read_u32() : 0u;
+        bool dev_ok = false;
+        if (dev_n == 1u) {
+          auto d0 = nve::hybrid::CameraDeviceInfo::decode_wire(dr);
+          dev_ok = dr.require_end() && d0.id == "jni-back" && d0.supportsManual3a && d0.virtualSwitchOverZoomFactors.size() == 2u;
+        }
+        int32_t c_zoom = cam->set_zoom(cam->host_ctx, app->env.surface, 1u, 2.5f);
+        int32_t c_ramp = cam->ramp_zoom(cam->host_ctx, app->env.surface, 1u, 4.0f, 8.0f);
+        int32_t c_cancel_ramp = cam->cancel_zoom_ramp(cam->host_ctx, app->env.surface, 1u);
+        int32_t c_man = cam->set_manual_exposure(cam->host_ctx, app->env.surface, 1u, 400.0f, 10000000ull);
+        int32_t c_wb = cam->set_white_balance(
+            cam->host_ctx, app->env.surface, 1u, static_cast<uint8_t>(nve::hybrid::CameraWhiteBalanceMode::Manual), 5200.0f, -10.0f);
+        int32_t c_lock = cam->set_3a_lock(cam->host_ctx, app->env.surface, 1u, 1u, 1u, 0u);
+        int32_t c_torch = cam->set_torch(cam->host_ctx, app->env.surface, 99u, static_cast<uint8_t>(nve::hybrid::CameraTorchMode::On));
+        if (c_cap != NVE_MOD_OK || !cc.has_camera || !cc.supports_hdr || cc.max_concurrent_sessions != 2u ||
+            c_perm != NVE_MOD_OK || perm != static_cast<uint8_t>(nve::hybrid::CameraPermissionState::Granted) ||
+            !dev_ok || c_zoom != NVE_MOD_OK || c_ramp != NVE_MOD_OK || c_cancel_ramp != NVE_MOD_OK ||
+            c_man != NVE_MOD_OK || c_wb != NVE_MOD_OK || c_lock != NVE_MOD_OK || c_torch != NVE_MOD_NOT_FOUND) {
+          all_ok = false;
+          detail += "cam_fail;";
         }
       }
 

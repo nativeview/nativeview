@@ -7,7 +7,7 @@ library;
 import 'dart:math' as math;
 import 'dart:typed_data';
 
-import 'package:flutter/painting.dart';
+import 'package:flutter/rendering.dart';
 import 'package:nve_host/nve_host.dart';
 
 import 'draw_list_painter.dart';
@@ -15,21 +15,32 @@ import 'svg_picture_painter.dart';
 import 'scene_image_cache.dart';
 import 'scene_resources.dart';
 import 'scene_style.dart';
+import 'scene_text_keys.dart';
 import 'scene_tree.dart';
 
-/// Everything a [NveTablePainter] may use while painting one node.
+/// Everything a [NveTablePainter] or [NveTableLayerPainter] may use while painting one node.
 final class NvePaintContext {
-  NvePaintContext._(this.canvas, this.tree, this.resources);
+  NvePaintContext._(this._canvas, this.tree, this.resources, {this.paintingContext});
 
-  final Canvas canvas;
+  final Canvas? _canvas;
+  final PaintingContext? paintingContext;
   final NveSceneTree tree;
   final NveSceneResources? resources;
+
+  Canvas get canvas => paintingContext?.canvas ?? _canvas!;
 }
 
 /// Paints the leaf content of nodes carrying a module table (keyed by its `Key64`).
 abstract interface class NveTablePainter {
   Key64 get tableKey;
   void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
+}
+
+/// Paints module-table nodes that emit composited Flutter [Layer]s (such as external GPU
+/// `TextureLayer`s) in exact scene Z-order with clips, transforms, opacity, and overlays.
+abstract interface class NveTableLayerPainter {
+  Key64 get tableKey;
+  void paintLayer(PaintingContext context, NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
 }
 
 /// `nve.canvas` (`packages/modules/canvas`): `draw_list: Res<DrawList>` (flat `nve.res.draw_list` `u32`-word payload).
@@ -78,9 +89,13 @@ final class NveSvgTablePainter implements NveTablePainter {
 
 /// Retained-free scene painter; keeps only a per-paint text layout cache and the image cache.
 final class NveScenePainter {
-  NveScenePainter({NveSceneImageCache? imageCache, List<NveTablePainter>? tablePainters})
-      : imageCache = imageCache ?? NveSceneImageCache(),
-        tablePainters = tablePainters ?? <NveTablePainter>[NveCanvasTablePainter(), NveSvgTablePainter()];
+  NveScenePainter({
+    NveSceneImageCache? imageCache,
+    List<NveTablePainter>? tablePainters,
+    List<NveTableLayerPainter>? layerPainters,
+  })  : imageCache = imageCache ?? NveSceneImageCache(),
+        tablePainters = tablePainters ?? <NveTablePainter>[NveCanvasTablePainter(), NveSvgTablePainter()],
+        layerPainters = layerPainters ?? <NveTableLayerPainter>[];
 
   static const int _placeholderColor = 0xB4B8A394; // rgba(148, 163, 184, 180)
 
@@ -90,16 +105,21 @@ final class NveScenePainter {
 
   final NveSceneImageCache imageCache;
   final List<NveTablePainter> tablePainters;
-  final Map<_TextKey, TextPainter> _text = <_TextKey, TextPainter>{};
-  final Set<_TextKey> _usedText = <_TextKey>{};
-  final Map<_ParagraphKey, TextPainter> _paragraphs = <_ParagraphKey, TextPainter>{};
-  final Set<_ParagraphKey> _usedParagraphs = <_ParagraphKey>{};
+  final List<NveTableLayerPainter> layerPainters;
+  final Map<NveTextKey, TextPainter> _text = <NveTextKey, TextPainter>{};
+  final Set<NveTextKey> _usedText = <NveTextKey>{};
+  final Map<NveParagraphKey, TextPainter> _paragraphs = <NveParagraphKey, TextPainter>{};
+  final Set<NveParagraphKey> _usedParagraphs = <NveParagraphKey>{};
+
+  bool get hasLayerPainters => layerPainters.isNotEmpty;
 
   /// Visit marks reused by every paint walk (epoch-stamped, no per-paint allocation).
   final NveTreeWalk _walk = NveTreeWalk();
 
   // Borrowed for one [paint] call only (the tree's reader is valid inside `withScene`).
-  late Canvas _canvas;
+  Canvas? _rawCanvas;
+  PaintingContext? _paintingContext;
+  Canvas get _canvas => _paintingContext?.canvas ?? _rawCanvas!;
   late NveSceneTree _tree;
   late Offset _origin;
   late NvePaintContext _ctx;
@@ -108,24 +128,88 @@ final class NveScenePainter {
   VoidCallback? _onImage;
   TableReader? _typo, _textTable, _input, _image, _transform;
   final List<(NveTablePainter, TableReader)> _modules = <(NveTablePainter, TableReader)>[];
+  final List<(NveTableLayerPainter, TableReader)> _layerModules = <(NveTableLayerPainter, TableReader)>[];
 
   static String _inlineImageKey(int version) => 'nve-res:$version';
 
-  /// Paints [tree] with the surface origin at [origin].
+  /// Paints [tree] with the surface origin at [origin] onto a raw [Canvas].
   void paint(Canvas canvas, NveSceneTree tree, Offset origin,
+          {NveSceneResources? resources, String? defaultFontFamily, VoidCallback? onImageLoaded}) =>
+      _runPaint(canvas, null, tree, origin, resources, defaultFontFamily, onImageLoaded);
+
+  /// Paints [tree] with a composited [PaintingContext] so [layerPainters] can emit `Layer`s
+  /// (e.g. `TextureLayer`) in exact scene Z-order; falls back to the zero-layer [paint] path when
+  /// the frame carries no active layer-painter tables.
+  void paintWithContext(PaintingContext context, NveSceneTree tree, Offset origin,
       {NveSceneResources? resources, String? defaultFontFamily, VoidCallback? onImageLoaded}) {
+    final active = layerPainters.any((p) => (tree.s.findTable(p.tableKey)?.rowCount ?? 0) > 0);
+    _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily, onImageLoaded);
+  }
+
+  static void _pruneCache<K>(Map<K, TextPainter> cache, Set<K> used) => cache.removeWhere((k, p) {
+        final stale = !used.contains(k);
+        if (stale) {
+          p.dispose();
+        }
+        return stale;
+      });
+
+  void _runPaint(Canvas? canvas, PaintingContext? pc, NveSceneTree tree, Offset origin,
+      NveSceneResources? resources, String? defaultFontFamily, VoidCallback? onImageLoaded) {
     final root = tree.root;
     if (root < 0 || _painting) {
       return;
     }
-    final saveCount = canvas.getSaveCount();
+    final saveCount = canvas?.getSaveCount();
     _painting = true;
     try {
-      _paintScene(canvas, tree, root, origin, resources, defaultFontFamily, onImageLoaded);
+      final s = tree.s;
+      _rawCanvas = canvas;
+      _paintingContext = pc;
+      _tree = tree;
+      _origin = origin;
+      _resources = resources;
+      _onImage = onImageLoaded;
+      _ctx = NvePaintContext._(canvas, tree, resources, paintingContext: pc);
+      tree.walk(_walk);
+      // Inline image keys are the source's content versions (`scene_epoch` + `dirty_resources`):
+      // they change exactly when a resource id's bytes do, and superseded decodes are evicted now
+      // instead of waiting for LRU pressure.
+      resources?.versions.observe(s.sceneEpoch, s.frameId, s.dirtyResources,
+          onRetired: (v) => imageCache.evict(_inlineImageKey(v)));
+      _typo = s.findTable(TypographyTable.key);
+      _textTable = s.findTable(TextTable.key);
+      _input = s.findTable(TextInputTable.key);
+      _image = s.findTable(ImageTable.key);
+      _transform = s.findTable(TransformTable.key);
+      _modules..clear()..addAll([for (final p in tablePainters) if (s.findTable(p.tableKey) case final t?) (p, t)]);
+      _layerModules..clear()..addAll([
+        if (pc != null)
+          for (final p in layerPainters)
+            if (s.findTable(p.tableKey) case final t? when t.rowCount > 0) (p, t)
+      ]);
+      _usedText.clear();
+      _usedParagraphs.clear();
+      final baseStyle = NveTextStyle(fontFamily: defaultFontFamily);
+      _node(root, Offset.zero, false, baseStyle);
+      final ov = s.overlays;
+      for (var k = 0; k < ov.count; k++) {
+        if (ov.hasBackdropScrim(k)) {
+          _canvas.drawRect(tree.rectOf(root).shift(origin), _fill..color = Color(ov.backdropArgb(k)));
+        }
+        final ovIdx = s.indexOf(ov.nodeId(k));
+        _node(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, baseStyle);
+      }
+      _pruneCache(_text, _usedText);
+      _pruneCache(_paragraphs, _usedParagraphs);
     } finally {
       // Balanced canvas even when a malformed scene throws mid-tree; no borrowed reader escapes.
-      canvas.restoreToCount(saveCount);
+      if (saveCount != null) {
+        canvas!.restoreToCount(saveCount);
+      }
       _modules.clear();
+      _layerModules.clear();
+      _rawCanvas = _paintingContext = null;
       _typo = _textTable = _input = _image = _transform = null;
       _resources = null;
       _onImage = null;
@@ -133,58 +217,16 @@ final class NveScenePainter {
     }
   }
 
-  void _paintScene(Canvas canvas, NveSceneTree tree, int root, Offset origin, NveSceneResources? resources,
-      String? defaultFontFamily, VoidCallback? onImageLoaded) {
-    final s = tree.s;
-    _canvas = canvas;
-    _tree = tree;
-    _origin = origin;
-    _resources = resources;
-    _onImage = onImageLoaded;
-    _ctx = NvePaintContext._(canvas, tree, resources);
-    tree.walk(_walk);
-    // Inline image keys are the source's content versions (`scene_epoch` + `dirty_resources`):
-    // they change exactly when a resource id's bytes do, and superseded decodes are evicted now
-    // instead of waiting for LRU pressure.
-    resources?.versions.observe(s.sceneEpoch, s.frameId, s.dirtyResources,
-        onRetired: (v) => imageCache.evict(_inlineImageKey(v)));
-    _typo = s.findTable(TypographyTable.key);
-    _textTable = s.findTable(TextTable.key);
-    _input = s.findTable(TextInputTable.key);
-    _image = s.findTable(ImageTable.key);
-    _transform = s.findTable(TransformTable.key);
-    _modules
-      ..clear()
-      ..addAll([
-        for (final p in tablePainters)
-          if (s.findTable(p.tableKey) case final t?) (p, t)
-      ]);
-    _usedText.clear();
-    _usedParagraphs.clear();
-    final baseStyle = NveTextStyle(fontFamily: defaultFontFamily);
-    _node(root, Offset.zero, false, baseStyle);
-    final ov = s.overlays;
-    for (var k = 0; k < ov.count; k++) {
-      if (ov.hasBackdropScrim(k)) {
-        canvas.drawRect(tree.rectOf(root).shift(origin), _fill..color = Color(ov.backdropArgb(k)));
-      }
-      final ovIdx = s.indexOf(ov.nodeId(k));
-      _node(ovIdx, Offset(s.x(ovIdx) - ov.x(k), s.y(ovIdx) - ov.y(k)), false, baseStyle);
+  void _withContext(PaintingContext c, VoidCallback fn) {
+    final prevPc = _paintingContext, prevCtx = _ctx;
+    _paintingContext = c;
+    _ctx = NvePaintContext._(null, _tree, _resources, paintingContext: c);
+    try {
+      fn();
+    } finally {
+      _paintingContext = prevPc;
+      _ctx = prevCtx;
     }
-    _text.removeWhere((k, p) {
-      final stale = !_usedText.contains(k);
-      if (stale) {
-        p.dispose();
-      }
-      return stale;
-    });
-    _paragraphs.removeWhere((k, p) {
-      final stale = !_usedParagraphs.contains(k);
-      if (stale) {
-        p.dispose();
-      }
-      return stale;
-    });
   }
 
   void _node(int index, Offset shift, bool parentHidden, NveTextStyle inherited) {
@@ -206,43 +248,65 @@ final class NveScenePainter {
       return;
     }
     final rect = t.rectOf(index).shift(_origin - shift);
+    final tr = s.rowOf(_transform, index);
+    final radius = vr < 0 ? 0.0 : math.max(0.0, v!.f32(vr, VisualTable.borderRadius));
+    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
+    final style = inherited.resolve(s, _typo, index);
+
+    void paintContent() {
+      if (!hidden && rect.width > 0 && rect.height > 0) {
+        if (vr >= 0) {
+          _box(v!, vr, rect, rrect, radius);
+        }
+        _leaf(index, rect, rrect, radius, style);
+      }
+      final kids = t.paintOrder(index);
+      if (kids.isEmpty) {
+        return;
+      }
+      final childShift = shift + t.scrollShift(index);
+      void paintKids() {
+        for (final kid in kids) {
+          _node(kid, childShift, hidden, style);
+        }
+      }
+
+      if (!t.clipsChildren(index)) {
+        paintKids();
+      } else if (_paintingContext case final pc?) {
+        pc.pushClipRRect(true, Offset.zero, rect, rrect, (c, _) => _withContext(c, paintKids));
+      } else {
+        _canvas..save()..clipRRect(rrect);
+        paintKids();
+        _canvas.restore();
+      }
+    }
+
+    if (_paintingContext case final pc?) {
+      void run(PaintingContext c, Offset _) => tr >= 0
+          ? c.pushTransform(true, Offset.zero, Matrix4.fromFloat64List(_matrix(_transform!, tr, rect)),
+              (cc, _) => _withContext(cc, paintContent))
+          : _withContext(c, paintContent);
+      if (opacity < 0.999) {
+        pc.pushOpacity(Offset.zero, (opacity * 255).round().clamp(0, 255), run);
+      } else {
+        run(pc, Offset.zero);
+      }
+      return;
+    }
+
     var saves = 0;
     if (opacity < 0.999) {
       _canvas.saveLayer(null, _fill..color = Color.fromRGBO(0, 0, 0, opacity));
       saves++;
     }
-    final tr = s.rowOf(_transform, index);
     if (tr >= 0) {
       _canvas
         ..save()
         ..transform(_matrix(_transform!, tr, rect));
       saves++;
     }
-    final radius = vr < 0 ? 0.0 : math.max(0.0, v!.f32(vr, VisualTable.borderRadius));
-    final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
-    final style = inherited.resolve(s, _typo, index);
-    if (!hidden && rect.width > 0 && rect.height > 0) {
-      if (vr >= 0) {
-        _box(v!, vr, rect, rrect, radius);
-      }
-      _leaf(index, rect, rrect, radius, style);
-    }
-    final kids = t.paintOrder(index);
-    if (kids.isNotEmpty) {
-      final clip = t.clipsChildren(index);
-      if (clip) {
-        _canvas
-          ..save()
-          ..clipRRect(rrect);
-      }
-      final childShift = shift + t.scrollShift(index);
-      for (final kid in kids) {
-        _node(kid, childShift, hidden, style);
-      }
-      if (clip) {
-        _canvas.restore();
-      }
-    }
+    paintContent();
     for (; saves > 0; saves--) {
       _canvas.restore();
     }
@@ -305,6 +369,16 @@ final class NveScenePainter {
       final row = s.rowOf(table, index);
       if (row >= 0) {
         painter.paint(_ctx, table, row, index, rect, radius);
+      }
+    }
+    if (_paintingContext case final pc?) {
+      for (final (lp, table) in _layerModules) {
+        final row = s.rowOf(table, index);
+        if (row < 0) {
+          continue;
+        }
+        void emit(PaintingContext c, Offset _) => lp.paintLayer(c, _ctx, table, row, index, rect, radius);
+        radius > 0 ? pc.pushClipRRect(true, Offset.zero, rect, rrect, emit) : pc.pushClipRect(true, Offset.zero, rect, emit);
       }
     }
   }
@@ -430,7 +504,7 @@ final class NveScenePainter {
       }
       return;
     }
-    final runKeys = <_RunKey>[];
+    final runKeys = <NveRunKey>[];
     for (var k = 0; k < runs.length; k++) {
       final r = runs[k];
       final runText = s.runText(pSlot, r);
@@ -438,26 +512,21 @@ final class NveScenePainter {
         continue;
       }
       final family = s.runFontFamily(r);
-      runKeys.add(_RunKey(
-        runText,
-        r.color,
-        r.background,
+      runKeys.add((
+        runText, r.color, r.background,
         r.fontSize.isFinite && r.fontSize > 0 ? r.fontSize : style.fontSize,
-        r.fontWeight,
-        r.fontStyle != NveFontStyle.normal,
+        r.fontWeight, r.fontStyle != NveFontStyle.normal,
         family.isEmpty ? style.fontFamily : family,
         r.letterSpacing.isFinite ? r.letterSpacing : 0.0,
         r.lineHeight.isFinite ? r.lineHeight : 0.0,
-        r.lineHeightUnit,
-        r.textDecoration,
-        (r.runFlags & textRunFlagHidden) != 0,
+        r.lineHeightUnit, r.textDecoration, (r.runFlags & textRunFlagHidden) != 0,
       ));
     }
     if (runKeys.isEmpty) {
       return;
     }
     final dir = span.baseDirection == baseDirRtl ? TextDirection.rtl : TextDirection.ltr;
-    final key = _ParagraphKey(runKeys, align, dir, maxLines, rect.width);
+    final key = NveParagraphKey(runKeys, align, dir, maxLines, rect.width);
     _usedParagraphs.add(key);
     final painter = _paragraphs[key] ??= TextPainter(
       text: TextSpan(children: [for (final rk in runKeys) rk.toSpan()]),
@@ -472,7 +541,7 @@ final class NveScenePainter {
   TextPainter _layout(String text, NveTextStyle style, double width, int? maxLines, {int? colorOverride}) {
     // Runtime text measurement and Flutter shaping can differ by sub-pixel amounts: half a point of
     // slack keeps a line the runtime measured as fitting from wrapping here.
-    final key = _TextKey(text, style, width, maxLines, colorOverride);
+    final key = (text, style, width, maxLines, colorOverride);
     _usedText.add(key);
     return _text[key] ??= TextPainter(
       text: TextSpan(text: text, style: style.toTextStyle(colorOverride: colorOverride)),
@@ -495,131 +564,4 @@ final class NveScenePainter {
     _paragraphs.clear();
     imageCache.dispose();
   }
-}
-
-final class _RunKey {
-  const _RunKey(
-    this.text,
-    this.color,
-    this.background,
-    this.fontSize,
-    this.fontWeight,
-    this.italic,
-    this.fontFamily,
-    this.letterSpacing,
-    this.lineHeight,
-    this.lineHeightUnit,
-    this.decoration,
-    this.hidden,
-  );
-
-  final String text;
-  final int color;
-  final int background;
-  final double fontSize;
-  final int fontWeight;
-  final bool italic;
-  final String? fontFamily;
-  final double letterSpacing;
-  final double lineHeight;
-  final int lineHeightUnit;
-  final int decoration;
-  final bool hidden;
-
-  TextSpan toSpan() {
-    final lhPts = switch (lineHeightUnit) {
-      lineHeightPoints when lineHeight > 0 => lineHeight,
-      lineHeightPercent when lineHeight > 0 => fontSize * lineHeight / 100.0,
-      _ => null,
-    };
-    return TextSpan(
-      text: text,
-      style: TextStyle(
-        color: hidden ? const Color(0x00000000) : nveColor(color),
-        backgroundColor: !hidden && (background >>> 24) != 0 ? nveColor(background) : null,
-        fontSize: fontSize,
-        fontWeight: FontWeight.values[((fontWeight.clamp(100, 900) + 50) ~/ 100) - 1],
-        fontStyle: italic ? FontStyle.italic : FontStyle.normal,
-        fontFamily: fontFamily,
-        letterSpacing: letterSpacing != 0.0 ? letterSpacing : null,
-        height: lhPts != null && fontSize > 0 ? lhPts / fontSize : null,
-        decoration: TextDecoration.combine([
-          if (decoration & NveTextDecoration.underline != 0) TextDecoration.underline,
-          if (decoration & NveTextDecoration.overline != 0) TextDecoration.overline,
-          if (decoration & NveTextDecoration.lineThrough != 0) TextDecoration.lineThrough,
-        ]),
-      ),
-    );
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is _RunKey &&
-      other.text == text &&
-      other.color == color &&
-      other.background == background &&
-      other.fontSize == fontSize &&
-      other.fontWeight == fontWeight &&
-      other.italic == italic &&
-      other.fontFamily == fontFamily &&
-      other.letterSpacing == letterSpacing &&
-      other.lineHeight == lineHeight &&
-      other.lineHeightUnit == lineHeightUnit &&
-      other.decoration == decoration &&
-      other.hidden == hidden;
-
-  @override
-  int get hashCode => Object.hash(text, color, background, fontSize, fontWeight, italic, fontFamily, letterSpacing,
-      lineHeight, lineHeightUnit, decoration, hidden);
-}
-
-final class _ParagraphKey {
-  _ParagraphKey(this.runs, this.align, this.textDirection, this.maxLines, this.width);
-
-  final List<_RunKey> runs;
-  final TextAlign align;
-  final TextDirection textDirection;
-  final int? maxLines;
-  final double width;
-
-  @override
-  bool operator ==(Object other) {
-    if (other is! _ParagraphKey ||
-        other.align != align ||
-        other.textDirection != textDirection ||
-        other.maxLines != maxLines ||
-        other.width != width ||
-        other.runs.length != runs.length) {
-      return false;
-    }
-    for (var i = 0; i < runs.length; i++) {
-      if (other.runs[i] != runs[i]) return false;
-    }
-    return true;
-  }
-
-  @override
-  int get hashCode => Object.hash(Object.hashAll(runs), align, textDirection, maxLines, width);
-}
-
-final class _TextKey {
-  _TextKey(this.text, this.style, this.width, this.maxLines, this.color);
-
-  final String text;
-  final NveTextStyle style;
-  final double width;
-  final int? maxLines;
-  final int? color;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _TextKey &&
-      other.text == text &&
-      other.width == width &&
-      other.maxLines == maxLines &&
-      other.color == color &&
-      other.style == style;
-
-  @override
-  int get hashCode => Object.hash(text, width, maxLines, color, style);
 }
