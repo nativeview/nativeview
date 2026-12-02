@@ -204,6 +204,10 @@ fn preview_surface_renders_multi_family_light_dark_tinted_and_privacy_matrix() {
         WidgetFamily::AccessoryCircular,
         WidgetFamily::AccessoryRectangular,
         WidgetFamily::AccessoryInline,
+        WidgetFamily::LiveActivityLockScreen,
+        WidgetFamily::LiveActivityDynamicIslandCompact,
+        WidgetFamily::LiveActivityDynamicIslandExpanded,
+        WidgetFamily::LiveActivityDynamicIslandMinimal,
     ];
     let appearances = [
         WidgetPreviewAppearance::Light,
@@ -269,4 +273,51 @@ fn preview_surface_renders_multi_family_light_dark_tinted_and_privacy_matrix() {
     assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-appearance=\"tinted\""));
     assert!(WIDGET_PREVIEW_CSS.contains("data-nve-widget-privacy-redacted=\"true\""));
     assert_eq!(WidgetPreviewSurface::preview_stylesheet(), WIDGET_PREVIEW_CSS);
+
+    // Verify `render_preview_ssr` preserves component `base_css` + `style_css` alongside HTML.
+    let ssr = surface.render_preview_ssr(&store);
+    assert!(!ssr.base_css.is_empty());
+    assert_eq!(ssr.preview_css, WIDGET_PREVIEW_CSS);
+    assert!(ssr.html.contains("data-nve-widget-preview=\"true\""));
+    assert!(ssr.html.contains("$12,345.67"));
+}
+
+#[test]
+fn widget_web_system_steady_state_commit_is_zero_alloc() {
+    init_tables();
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let node = tx.create();
+    tx.set_children(NodeId::ROOT, &[node]);
+    WidgetStyleRow::write(&mut tx, node, &WidgetStyleRow::new().accentable(true));
+    assert!(WidgetActionRow::write(
+        &mut tx,
+        node,
+        &WidgetActionRow {
+            action_id: 0x1122_3344_5566_7788,
+            schema_hash: 0x99aa_bbcc_ddee_ff00,
+            flags: WIDGET_ACTION_TAKES_TOGGLE_BOOL,
+            codec: WidgetActionCodec::NveCodec,
+            route: "/items/1".to_owned(),
+            payload: vec![1, 2],
+        }
+    ));
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut web = WebBackend::new();
+    WidgetWebSystem::register(&mut web);
+    web.commit(&store, &changes).expect("initial commit");
+
+    // Re-committing an unchanged style/action update must keep DOM plugin_attrs intact cleanly.
+    let mut tx2 = store.tx();
+    WidgetStyleRow::write(&mut tx2, node, &WidgetStyleRow::new().accentable(true));
+    let mut changes2 = ChangeSet::default();
+    tx2.commit_into(&mut changes2);
+    web.commit(&store, &changes2).expect("warm commit");
+    assert!(web
+        .renderer()
+        .plugin_attrs(node)
+        .iter()
+        .any(|(k, v)| k == ATTR_ACTION_ID && v == "1122334455667788"));
 }

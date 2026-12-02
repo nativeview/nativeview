@@ -2,30 +2,96 @@
 //! `WidgetLocalWorker`.
 //!
 //! Every raw pointer inside [`NveSceneView`], `NveTableView`, and `NveSceneFact` points strictly
-//! into immutable heap-owned `Box<[T]>` buffers inside [`OwnedWidgetFrameInner`] (zero
-//! self-referential struct pointers, zero move UB across threads).
+//! into heap allocations owned via [`RawSlab`] / [`RawBox`] (`Box::into_raw` once after
+//! initialization, freed via `Box::from_raw` in `Drop` — zero `Box` `Unique` move-retag UB and
+//! zero intra-array `&mut` invalidation UB under Stacked/Tree Borrows).
 
-use std::collections::BTreeMap;
-
-use nve_abi::table::{FieldKind, NveTableView, NVE_ROW_INDEX_PAGE_LEN};
+use nve_abi::table::{NveTableView, NVE_ROW_INDEX_PAGE_LEN};
 use nve_abi::{
-    slab_ptr, ByteLen, NodeId as AbiNodeId, NveLayoutRect, NveNodeRow, NveSceneFact, NveSceneView,
+    ByteLen, NodeId as AbiNodeId, NveLayoutRect, NveNodeRow, NveSceneFact, NveSceneView,
     SceneFact, SceneFactShape, NVE_RUNTIME_SCHEMA_HASH,
 };
+use nve_codec::ByteReader;
 use nve_store::{NodeStore, ResourceId};
+use nve_widgets::{WidgetError, WidgetScenePublisher};
 
 const FACTS: usize = SceneFact::ALL.len();
 
+/// Raw heap-allocated slice freed on drop without `Box<[T]>` `Unique` retags when moved.
+struct RawSlab<T> {
+    ptr: *mut [T],
+    len: usize,
+}
+
+impl<T> RawSlab<T> {
+    #[inline]
+    fn from_boxed(boxed: Box<[T]>) -> Self {
+        let len = boxed.len();
+        Self {
+            ptr: Box::into_raw(boxed),
+            len,
+        }
+    }
+
+    #[inline]
+    fn empty() -> Self {
+        Self::from_boxed(Box::new([]))
+    }
+
+    #[inline]
+    fn as_ptr(&self) -> *const T {
+        if self.len == 0 {
+            core::ptr::null()
+        } else {
+            self.ptr.cast::<T>()
+        }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.len
+    }
+}
+
+impl<T> Drop for RawSlab<T> {
+    fn drop(&mut self) {
+        // SAFETY: `self.ptr` came exclusively from `Box::into_raw` and is dropped once here.
+        unsafe { drop(Box::from_raw(self.ptr)) };
+    }
+}
+
+/// Raw heap-allocated fixed-size allocation freed on drop without `Box<T>` `Unique` retags.
+struct RawBox<T>(*mut T);
+
+impl<T> RawBox<T> {
+    #[inline]
+    fn from_box(boxed: Box<T>) -> Self {
+        Self(Box::into_raw(boxed))
+    }
+
+    #[inline]
+    fn as_ptr(&self) -> *const T {
+        self.0
+    }
+}
+
+impl<T> Drop for RawBox<T> {
+    fn drop(&mut self) {
+        // SAFETY: `self.0` came exclusively from `Box::into_raw` and is dropped once here.
+        unsafe { drop(Box::from_raw(self.0)) };
+    }
+}
+
 struct OwnedTableSlabs {
-    _rows: Box<[u32]>,
-    _owners: Box<[AbiNodeId]>,
-    _row_index_dir: Box<[u32]>,
-    _row_index_pages: Box<[u32]>,
+    _rows: RawSlab<u32>,
+    _owners: RawSlab<AbiNodeId>,
+    _row_index_dir: RawSlab<u32>,
+    _row_index_pages: RawSlab<u32>,
 }
 
 struct OwnedFactBuffers {
-    _scalars: Box<[u32; FACTS]>,
-    _per_node_bytes: Box<[Box<[u8]>]>,
+    _scalars: RawBox<[u32; FACTS]>,
+    _per_node_bytes: Box<[RawSlab<u8>]>,
 }
 
 struct OwnedResourceEntry {
@@ -35,22 +101,22 @@ struct OwnedResourceEntry {
 }
 
 struct OwnedWidgetFrameInner {
-    // Declared FIRST so `view` drops before any heap slab it references.
+    // Declared FIRST so `view` drops before any raw heap slab it references.
     view: NveSceneView,
-    _rows: Box<[NveNodeRow]>,
-    _rects: Box<[NveLayoutRect]>,
-    _text_slab: Box<[u8]>,
-    _children_slab: Box<[u32]>,
-    _tables: Box<[NveTableView]>,
+    _rows: RawSlab<NveNodeRow>,
+    _rects: RawSlab<NveLayoutRect>,
+    _text_slab: RawSlab<u8>,
+    _children_slab: RawSlab<u32>,
+    _tables: RawSlab<NveTableView>,
     _table_slabs: Box<[OwnedTableSlabs]>,
-    _facts: Box<[NveSceneFact; FACTS]>,
+    _facts: RawBox<[NveSceneFact; FACTS]>,
     _fact_buffers: OwnedFactBuffers,
     /// Sorted by `id` for O(log R) lookup via [`OwnedWidgetFrame::resource_payload`].
     resources: Box<[OwnedResourceEntry]>,
 }
 
 /// Heap-pinned, immutable, `Send + Sync` snapshot of a published widget `NveSceneView` and its
-/// referenced resources.
+/// referenced resources (including transitive child resources).
 ///
 /// Safe to send across threads from [`crate::WidgetLocalWorker`] without referencing the worker's
 /// thread-confined `!Send` `DioxusSurface` or `NodeStore`.
@@ -59,98 +125,64 @@ pub struct OwnedWidgetFrame {
 }
 
 // SAFETY: Every raw pointer stored in `inner.view`, `inner._tables`, and `inner._facts` targets an
-// immutable heap-owned `Box<[T]>` allocation owned exclusively by `OwnedWidgetFrameInner`, never
-// mutated after construction and dropped strictly after `view`. Moving or sharing
-// `OwnedWidgetFrame` across threads never moves those heap allocations.
+// immutable heap allocation owned exclusively by `RawSlab`/`RawBox` inside `OwnedWidgetFrameInner`,
+// never mutated after pointer derivation and dropped strictly after `view`.
 unsafe impl Send for OwnedWidgetFrame {}
 // SAFETY: `OwnedWidgetFrame` exposes strictly shared immutable access after construction.
 unsafe impl Sync for OwnedWidgetFrame {}
 
 impl OwnedWidgetFrame {
+    /// Safe entry point: publishes `store` via `publisher` and captures a self-contained,
+    /// `Send + Sync` snapshot in one step.
+    pub fn publish_snapshot(
+        publisher: &mut WidgetScenePublisher,
+        store: &NodeStore,
+    ) -> Result<Self, WidgetError> {
+        let view = publisher.publish(store)?;
+        // SAFETY: `view` was just produced by `publisher.publish(store)` with valid aligned slabs.
+        Ok(unsafe { Self::snapshot_from(store, view) })
+    }
+
     /// Captures a complete, self-contained heap-pinned snapshot of `view` and all resources
     /// referenced by live nodes in `store`.
-    pub fn snapshot_from(store: &NodeStore, view: &NveSceneView) -> Self {
+    ///
+    /// # Safety
+    /// Every non-null pointer and length in `view`, its `NveTableView` entries, and its
+    /// `NveSceneFact` entries MUST point to valid, properly aligned, live memory corresponding to
+    /// `store` for the duration of this call.
+    pub unsafe fn snapshot_from(store: &NodeStore, view: &NveSceneView) -> Self {
         let cap = view.node_capacity as usize;
-        let rows: Box<[NveNodeRow]> = if cap == 0 || view.rows.is_null() {
-            Box::new([])
-        } else {
-            // SAFETY: `view` is a live published `NveSceneView` with `node_capacity` rows.
-            unsafe { core::slice::from_raw_parts(view.rows, cap) }.into()
-        };
+        let rows = copy_raw_slab(view.rows, cap);
+        let rects = copy_raw_slab(view.rects, cap);
+        let text_slab = copy_raw_slab(view.text_slab, view.text_slab_len as usize);
+        let children_slab = copy_raw_slab(view.children_slab, view.children_slab_len as usize);
 
-        let rects: Box<[NveLayoutRect]> = if cap == 0 || view.rects.is_null() {
-            Box::new([])
-        } else {
-            // SAFETY: `view` is a live published `NveSceneView` with `node_capacity` rects.
-            unsafe { core::slice::from_raw_parts(view.rects, cap) }.into()
-        };
-
-        let text_len = view.text_slab_len as usize;
-        let text_slab: Box<[u8]> = if text_len == 0 || view.text_slab.is_null() {
-            Box::new([])
-        } else {
-            // SAFETY: `view.text_slab` is valid for `text_slab_len` bytes.
-            unsafe { core::slice::from_raw_parts(view.text_slab, text_len) }.into()
-        };
-
-        let children_len = view.children_slab_len as usize;
-        let children_slab: Box<[u32]> = if children_len == 0 || view.children_slab.is_null() {
-            Box::new([])
-        } else {
-            // SAFETY: `view.children_slab` is valid for `children_slab_len` u32s.
-            unsafe { core::slice::from_raw_parts(view.children_slab, children_len) }.into()
-        };
-
-        let table_count = view.table_count as usize;
-        let src_tables: &[NveTableView] = if table_count == 0 || view.tables.is_null() {
-            &[]
-        } else {
-            // SAFETY: `view.tables` is valid for `table_count` entries.
-            unsafe { core::slice::from_raw_parts(view.tables, table_count) }
-        };
+        let src_tables: &[NveTableView] =
+            if view.table_count == 0 || view.tables.is_null() || !view.tables.is_aligned() {
+                &[]
+            } else {
+                // SAFETY: Caller guarantees `view.tables` is valid and aligned for `table_count`.
+                unsafe { core::slice::from_raw_parts(view.tables, view.table_count as usize) }
+            };
 
         let mut owned_tables = Vec::with_capacity(src_tables.len());
         let mut owned_table_slabs = Vec::with_capacity(src_tables.len());
         for t in src_tables {
             let word_len = (t.row_count as usize).saturating_mul(t.words as usize);
-            let t_rows: Box<[u32]> = if word_len == 0 || t.rows.is_null() {
-                Box::new([])
-            } else {
-                // SAFETY: `t.rows` holds `row_count * words` words.
-                unsafe { core::slice::from_raw_parts(t.rows, word_len) }.into()
-            };
-
-            let owners: Box<[AbiNodeId]> = if t.row_count == 0 || t.owners.is_null() {
-                Box::new([])
-            } else {
-                // SAFETY: `t.owners` holds `row_count` entries for sparse tables.
-                unsafe { core::slice::from_raw_parts(t.owners, t.row_count as usize) }.into()
-            };
-
-            let dir_len = t.row_index_dir_len as usize;
-            let row_index_dir: Box<[u32]> = if dir_len == 0 || t.row_index_dir.is_null() {
-                Box::new([])
-            } else {
-                // SAFETY: `t.row_index_dir` holds `row_index_dir_len` entries.
-                unsafe { core::slice::from_raw_parts(t.row_index_dir, dir_len) }.into()
-            };
-
+            let t_rows = copy_raw_slab(t.rows, word_len);
+            let owners = copy_raw_slab(t.owners, t.row_count as usize);
+            let row_index_dir = copy_raw_slab(t.row_index_dir, t.row_index_dir_len as usize);
             let pages_len = (t.row_index_page_count as usize)
                 .saturating_mul(NVE_ROW_INDEX_PAGE_LEN as usize);
-            let row_index_pages: Box<[u32]> = if pages_len == 0 || t.row_index_pages.is_null() {
-                Box::new([])
-            } else {
-                // SAFETY: `t.row_index_pages` holds `row_index_page_count * NVE_ROW_INDEX_PAGE_LEN` entries.
-                unsafe { core::slice::from_raw_parts(t.row_index_pages, pages_len) }.into()
-            };
+            let row_index_pages = copy_raw_slab(t.row_index_pages, pages_len);
 
             owned_tables.push(NveTableView {
-                rows: slab_ptr(&t_rows),
-                owners: slab_ptr(&owners),
+                rows: t_rows.as_ptr(),
+                owners: owners.as_ptr(),
                 dirty_rows: core::ptr::null(),
                 dirty_count: 0,
-                row_index_dir: slab_ptr(&row_index_dir),
-                row_index_pages: slab_ptr(&row_index_pages),
+                row_index_dir: row_index_dir.as_ptr(),
+                row_index_pages: row_index_pages.as_ptr(),
                 ..*t
             });
             owned_table_slabs.push(OwnedTableSlabs {
@@ -160,10 +192,12 @@ impl OwnedWidgetFrame {
                 _row_index_pages: row_index_pages,
             });
         }
-        let tables = owned_tables.into_boxed_slice();
+        let tables = RawSlab::from_boxed(owned_tables.into_boxed_slice());
         let table_slabs = owned_table_slabs.into_boxed_slice();
 
-        let (facts, fact_buffers) = copy_scene_facts(view);
+        // SAFETY: `view` satisfies `snapshot_from`'s caller safety contract (valid, aligned fact
+        // table pointers for the duration of this copy).
+        let (facts, fact_buffers) = unsafe { copy_scene_facts(view) };
         let resources = snapshot_live_resources(store);
 
         let owned_view = NveSceneView {
@@ -185,13 +219,13 @@ impl OwnedWidgetFrame {
             command_count: 0,
             command_bytes_len: ByteLen::ZERO,
             overlay_count: 0,
-            rows: slab_ptr(&rows),
-            rects: slab_ptr(&rects),
-            text_slab: slab_ptr(&text_slab),
-            children_slab: slab_ptr(&children_slab),
+            rows: rows.as_ptr(),
+            rects: rects.as_ptr(),
+            text_slab: text_slab.as_ptr(),
+            children_slab: children_slab.as_ptr(),
             dirty_indices: core::ptr::null(),
             removed_ids: core::ptr::null(),
-            tables: slab_ptr(&tables),
+            tables: tables.as_ptr(),
             scroll_offsets: core::ptr::null(),
             dirty_resources: core::ptr::null(),
             moved_indices: core::ptr::null(),
@@ -202,7 +236,7 @@ impl OwnedWidgetFrame {
             commands: core::ptr::null(),
             command_bytes: core::ptr::null(),
             overlays: core::ptr::null(),
-            facts: facts.as_ptr(),
+            facts: facts.as_ptr().cast::<NveSceneFact>(),
             fact_count: FACTS as u32,
         };
 
@@ -265,56 +299,79 @@ impl OwnedWidgetFrame {
     }
 }
 
-fn copy_scene_facts(view: &NveSceneView) -> (Box<[NveSceneFact; FACTS]>, OwnedFactBuffers) {
-    let mut facts = Box::new([NveSceneFact::default(); FACTS]);
-    let mut scalars = Box::new([0u32; FACTS]);
-    let mut per_node_bytes: Vec<Box<[u8]>> = Vec::with_capacity(FACTS);
+#[inline]
+fn copy_raw_slab<T: Copy>(ptr: *const T, len: usize) -> RawSlab<T> {
+    if len == 0 || ptr.is_null() || !ptr.is_aligned() {
+        return RawSlab::empty();
+    }
+    // SAFETY: Caller of `snapshot_from` guarantees `ptr` is valid and aligned for `len` items.
+    let slice = unsafe { core::slice::from_raw_parts(ptr, len) };
+    RawSlab::from_boxed(slice.into())
+}
 
-    let src_facts: &[NveSceneFact] = if view.fact_count == 0 || view.facts.is_null() {
-        &[]
-    } else {
-        // SAFETY: `view.facts` is valid for `fact_count` entries.
-        unsafe { core::slice::from_raw_parts(view.facts, view.fact_count as usize) }
-    };
+unsafe fn copy_scene_facts(view: &NveSceneView) -> (RawBox<[NveSceneFact; FACTS]>, OwnedFactBuffers) {
+    let mut scalar_vals = Box::new([0u32; FACTS]);
+    let mut per_node_bytes: Vec<RawSlab<u8>> = Vec::with_capacity(FACTS);
 
+    let src_facts: &[NveSceneFact] =
+        if view.fact_count == 0 || view.facts.is_null() || !view.facts.is_aligned() {
+            &[]
+        } else {
+            // SAFETY: Caller guarantees `view.facts` is valid and aligned for `fact_count` entries.
+            unsafe { core::slice::from_raw_parts(view.facts, view.fact_count as usize) }
+        };
+
+    // Pass 1: populate all scalar values BEFORE converting `scalar_vals` to a raw pointer so no
+    // later `&mut` index into the array can invalidate an earlier scalar element pointer.
     for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
-        let src = src_facts.iter().find(|f| f.fact_id.0 == fact.id());
+        if matches!(fact.shape(), SceneFactShape::Scalar) {
+            let src = src_facts.iter().find(|f| f.fact_id.0 == fact.id());
+            let val = src
+                .filter(|f| !f.data.is_null() && f.count == 1 && f.stride == 4)
+                .and_then(|f| {
+                    // SAFETY: validated 4-byte scalar buffer.
+                    let bytes = unsafe { core::slice::from_raw_parts(f.data, 4) };
+                    ByteReader::new(bytes).read_u32().ok()
+                })
+                .unwrap_or(0);
+            scalar_vals[slot] = val;
+        }
+    }
+
+    let scalars = RawBox::from_box(scalar_vals);
+    let scalars_base = scalars.as_ptr().cast::<u32>();
+    let mut facts = Box::new([NveSceneFact::default(); FACTS]);
+
+    // Pass 2: assemble `NveSceneFact` descriptors pointing strictly into finalized raw buffers.
+    for (slot, fact) in SceneFact::ALL.into_iter().enumerate() {
         match fact.shape() {
             SceneFactShape::Scalar => {
-                let val = src
-                    .filter(|f| !f.data.is_null() && f.count == 1 && f.stride == 4)
-                    .map(|f| {
-                        // SAFETY: validated 4-byte scalar buffer.
-                        let bytes = unsafe { core::slice::from_raw_parts(f.data, 4) };
-                        u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
-                    })
-                    .unwrap_or(0);
-                scalars[slot] = val;
-                facts[slot] = fact.entry(1, (&raw const scalars[slot]).cast::<u8>());
+                // SAFETY: `slot < FACTS`, within the `[u32; FACTS]` allocation owned by `scalars`.
+                let ptr = unsafe { scalars_base.add(slot) }.cast::<u8>();
+                facts[slot] = fact.entry(1, ptr);
             }
             SceneFactShape::PerNode => {
+                let src = src_facts.iter().find(|f| f.fact_id.0 == fact.id());
                 let stride = fact.elem().stride() as usize;
                 let count = view.node_capacity as usize;
                 let byte_len = count.saturating_mul(stride);
-                let owned: Box<[u8]> = if byte_len == 0 {
-                    Box::new([])
-                } else if let Some(f) = src
-                    .filter(|f| !f.data.is_null() && f.count as usize == count && f.stride as usize == stride)
-                {
-                    // SAFETY: `f.data` has `count * stride` bytes.
-                    unsafe { core::slice::from_raw_parts(f.data, byte_len) }.into()
+                let owned = if byte_len == 0 {
+                    RawSlab::empty()
+                } else if let Some(f) = src.filter(|f| {
+                    !f.data.is_null() && f.count as usize == count && f.stride as usize == stride
+                }) {
+                    copy_raw_slab(f.data, byte_len)
                 } else {
-                    vec![0u8; byte_len].into_boxed_slice()
+                    RawSlab::from_boxed(vec![0u8; byte_len].into_boxed_slice())
                 };
-                let ptr = slab_ptr(&owned);
-                facts[slot] = fact.entry(count as u32, ptr);
+                facts[slot] = fact.entry(count as u32, owned.as_ptr());
                 per_node_bytes.push(owned);
             }
         }
     }
 
     (
-        facts,
+        RawBox::from_box(facts),
         OwnedFactBuffers {
             _scalars: scalars,
             _per_node_bytes: per_node_bytes.into_boxed_slice(),
@@ -323,9 +380,9 @@ fn copy_scene_facts(view: &NveSceneView) -> (Box<[NveSceneFact; FACTS]>, OwnedFa
 }
 
 fn snapshot_live_resources(store: &NodeStore) -> Box<[OwnedResourceEntry]> {
-    let mut collected: BTreeMap<u32, (u64, Box<[u8]>)> = BTreeMap::new();
     let resources = store.resources();
     let rows = store.node_rows();
+    let mut ids: Vec<u32> = Vec::new();
 
     for (idx, row) in rows.iter().enumerate().skip(1) {
         if !row.is_live() {
@@ -339,31 +396,54 @@ fn snapshot_live_resources(store: &NodeStore) -> Box<[OwnedResourceEntry]> {
             let Some(desc) = store.table_desc(slot) else {
                 continue;
             };
+            let mut mask = desc.resource_words;
+            if mask == 0 {
+                continue;
+            }
             let Some(words) = store.words(node, slot) else {
                 continue;
             };
-            for field in desc.fields {
-                if field.kind != FieldKind::Resource {
-                    continue;
-                }
-                let Some(&raw_id) = words.get(field.word as usize) else {
-                    continue;
-                };
-                let rid = ResourceId(raw_id);
-                if rid.is_none() || collected.contains_key(&raw_id) {
-                    continue;
-                }
-                if let (Some(kind), Some(bytes)) = (resources.kind(rid), resources.payload_bytes(rid))
+            while mask != 0 {
+                let word_idx = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                if let Some(&raw_id) = words.get(word_idx)
+                    && raw_id != 0
                 {
-                    collected.insert(raw_id, (kind.0, bytes.into()));
+                    ids.push(raw_id);
                 }
             }
         }
     }
 
-    collected
-        .into_iter()
-        .map(|(id, (kind, bytes))| OwnedResourceEntry { id, kind, bytes })
-        .collect::<Vec<_>>()
-        .into_boxed_slice()
+    if ids.is_empty() {
+        return Box::new([]);
+    }
+
+    // Expand transitive child `ResourceId`s (e.g. `StateRules` / `ResponsiveRules`) to fixed point.
+    let mut cursor = 0;
+    while cursor < ids.len() {
+        let rid = ResourceId(ids[cursor]);
+        cursor += 1;
+        for &child in resources.children_of(rid) {
+            if !child.is_none() && !ids.contains(&child.0) {
+                ids.push(child.0);
+            }
+        }
+    }
+
+    ids.sort_unstable();
+    ids.dedup();
+
+    let mut entries = Vec::with_capacity(ids.len());
+    for raw_id in ids {
+        let rid = ResourceId(raw_id);
+        if let (Some(kind), Some(bytes)) = (resources.kind(rid), resources.payload_bytes(rid)) {
+            entries.push(OwnedResourceEntry {
+                id: raw_id,
+                kind: kind.0,
+                bytes: bytes.into(),
+            });
+        }
+    }
+    entries.into_boxed_slice()
 }

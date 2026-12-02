@@ -2,8 +2,9 @@
 //!
 //! Runs a single dedicated OS thread owning an LRU cache of thread-confined `!Send`
 //! [`WidgetBatchSession`]s + [`WidgetScenePublisher`]s behind a `std::sync::mpsc` channel, with
-//! configurable idle TTL eviction and zero async runtime overhead.
+//! configurable idle TTL eviction, panic isolation, and zero async runtime overhead.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -20,7 +21,8 @@ use crate::frame::OwnedWidgetFrame;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WidgetWorkerConfig {
     /// Maximum number of warm `(kind, family, config)` sessions retained simultaneously.
-    /// Setting `0` disables caching and drops every session immediately after rendering.
+    /// Setting `0` (or `idle_ttl == Duration::ZERO`) disables caching and drops every session
+    /// immediately after rendering.
     pub max_cached_sessions: usize,
     /// Duration after last use before an idle cached session is dropped on the worker thread.
     pub idle_ttl: Duration,
@@ -107,7 +109,7 @@ enum WorkerCmd {
 /// for 0 idle RSS.
 pub struct WidgetLocalWorker {
     tx: Mutex<Option<Sender<WorkerCmd>>>,
-    join_handle: Mutex<Option<JoinHandle<()>>>,
+    join_handle: Option<JoinHandle<()>>,
 }
 
 impl WidgetLocalWorker {
@@ -128,7 +130,7 @@ impl WidgetLocalWorker {
             .map_err(|e| WidgetError::Io(format!("failed to spawn widget worker thread: {e}")))?;
         Ok(Self {
             tx: Mutex::new(Some(tx)),
-            join_handle: Mutex::new(Some(handle)),
+            join_handle: Some(handle),
         })
     }
 
@@ -207,8 +209,7 @@ impl Drop for WidgetLocalWorker {
                 let _ = tx.send(WorkerCmd::Shutdown);
             }
         }
-        let mut handle_guard = self.join_handle.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(handle) = handle_guard.take() {
+        if let Some(handle) = self.join_handle.take() {
             let _ = handle.join();
         }
     }
@@ -222,6 +223,10 @@ struct WorkerState {
 }
 
 impl WorkerState {
+    fn caching_enabled(&self) -> bool {
+        self.config.max_cached_sessions > 0 && !self.config.idle_ttl.is_zero()
+    }
+
     fn evict_expired(&mut self, now: Instant) -> usize {
         let before = self.cache.len();
         let ttl = self.config.idle_ttl;
@@ -241,39 +246,51 @@ impl WorkerState {
 
     fn render(
         &mut self,
-        input: &WidgetEntryInput<'_>,
+        req: OwnedRenderReq,
         now: Instant,
     ) -> Result<OwnedWidgetFrame, WidgetError> {
         self.evict_expired(now);
 
-        let key = SessionKey {
-            kind: input.kind.to_owned(),
-            family: input.family,
-            config: input.config.to_vec(),
-        };
-
-        if let Some(pos) = self.cache.iter().position(|e| e.key == key) {
+        // Zero-allocation warm-cache probe (borrows `req.kind` / `req.config`).
+        if let Some(pos) = self.cache.iter().position(|e| {
+            e.key.kind == req.kind
+                && e.key.family == req.family
+                && e.key.config.as_slice() == req.config.as_slice()
+        }) {
             self.stats.cache_hits += 1;
             let mut entry = self.cache.remove(pos);
-            entry.last_used = now;
-            let res = render_and_snapshot(&mut *entry.session, &mut entry.publisher, input);
-            self.cache.push(entry);
             self.stats.cached_sessions = self.cache.len();
+            let input = req.as_input();
+            let res = render_and_snapshot(&mut *entry.session, &mut entry.publisher, &input);
+            // Re-cache only on success; drop poisoned/oversized sessions on error or panic.
+            if res.is_ok() && self.caching_enabled() {
+                entry.last_used = now;
+                self.cache.push(entry);
+                self.stats.cached_sessions = self.cache.len();
+            }
             return res;
         }
 
         self.stats.cache_misses += 1;
         let mut session = self
             .producer
-            .begin_batch(input.kind, input.family, input.config)?;
+            .begin_batch(&req.kind, req.family, &req.config)?;
         let mut publisher = WidgetScenePublisher::new();
-        let frame = render_and_snapshot(&mut *session, &mut publisher, input)?;
+        let frame = {
+            let input = req.as_input();
+            render_and_snapshot(&mut *session, &mut publisher, &input)?
+        };
 
-        if self.config.max_cached_sessions > 0 {
+        if self.caching_enabled() {
             while self.cache.len() >= self.config.max_cached_sessions {
                 self.cache.remove(0);
                 self.stats.lru_evictions += 1;
             }
+            let key = SessionKey {
+                kind: req.kind,
+                family: req.family,
+                config: req.config,
+            };
             self.cache.push(CachedSession {
                 key,
                 session,
@@ -293,8 +310,7 @@ fn render_and_snapshot(
     input: &WidgetEntryInput<'_>,
 ) -> Result<OwnedWidgetFrame, WidgetError> {
     let store = session.render_entry(input)?;
-    let view = publisher.publish(store)?;
-    Ok(OwnedWidgetFrame::snapshot_from(store, view))
+    OwnedWidgetFrame::publish_snapshot(publisher, store)
 }
 
 fn worker_loop(
@@ -328,8 +344,8 @@ fn worker_loop(
 
         match cmd {
             WorkerCmd::Render { req, reply } => {
-                let input = req.as_input();
-                let res = state.render(&input, Instant::now());
+                let res = catch_unwind(AssertUnwindSafe(|| state.render(req, Instant::now())))
+                    .unwrap_or_else(|_| Err(WidgetError::State("widget render panicked".to_owned())));
                 let _ = reply.send(res);
             }
             WorkerCmd::GetTimeline {
@@ -338,7 +354,10 @@ fn worker_loop(
                 config,
                 reply,
             } => {
-                let res = state.producer.get_timeline(&kind, family, &config);
+                let res = catch_unwind(AssertUnwindSafe(|| {
+                    state.producer.get_timeline(&kind, family, &config)
+                }))
+                .unwrap_or_else(|_| Err(WidgetError::State("widget get_timeline panicked".to_owned())));
                 let _ = reply.send(res);
             }
             WorkerCmd::EvictIdle { reply } => {

@@ -14,8 +14,8 @@ use dioxus_signals::{Signal, WritableExt};
 use nve_dioxus::{table_attr, PressAction, TableAttr, ToggleAction};
 use nve_store::{NodeId, Transaction};
 use nve_widgets::{
-    ImageAccentMode, IntoRpcIntent, RpcWidgetIntent, WidgetAction, WidgetActionBinding,
-    WidgetActionCall, WidgetActionRow, WidgetDomain, WidgetRpcCall, WidgetStyle, WidgetStyleRow,
+    ImageAccentMode, IntoRpcIntent, RpcWidgetIntent, WidgetAction, WidgetActionCall,
+    WidgetActionRow, WidgetActionSpec, WidgetDomain, WidgetRpcCall, WidgetStyle, WidgetStyleRow,
     WidgetToggleActionCall, WidgetToggleRpcCall,
 };
 
@@ -25,6 +25,8 @@ use nve_query::OptimisticTx;
 use nve_query_dioxus::DioxusQueryBridge;
 #[cfg(feature = "app-rpc")]
 use nve_rpc::{Action as RpcAction, CborCodec, Procedure, RpcCodec};
+
+use crate::producer::try_use_widget_entry;
 
 /// Converts a [`WidgetStyleRow`] into a value-diffing [`TableAttr`] for `nve.widget.style`.
 ///
@@ -129,8 +131,50 @@ impl IntoAttributeValue for WidgetStyleBuilder {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct CompactWidgetAction {
+    spec: WidgetActionSpec,
+    payload: Rc<[u8]>,
+}
+
+fn write_compact_action(tx: &mut Transaction<'_>, node: NodeId, data: &CompactWidgetAction) {
+    let ok = WidgetActionRow::write_parts(
+        tx,
+        node,
+        data.spec.action_id,
+        data.spec.schema_hash,
+        data.spec.flags,
+        data.spec.codec,
+        data.spec.route,
+        &data.payload,
+    );
+    if !ok {
+        debug_assert!(
+            false,
+            "widget action payload exceeded MAX_ACTION_PAYLOAD_BYTES ({} B)",
+            data.payload.len()
+        );
+        tx.detach::<WidgetAction>(node);
+    }
+}
+
+#[inline]
+fn compact_action_attr(spec: WidgetActionSpec, payload: Rc<[u8]>) -> TableAttr {
+    table_attr::<WidgetAction, CompactWidgetAction>(
+        CompactWidgetAction { spec, payload },
+        write_compact_action,
+    )
+}
+
 fn write_widget_action_row(tx: &mut Transaction<'_>, node: NodeId, row: &WidgetActionRow) {
-    let _ = WidgetActionRow::write(tx, node, row);
+    if !WidgetActionRow::write(tx, node, row) {
+        debug_assert!(
+            false,
+            "widget action payload exceeded MAX_ACTION_PAYLOAD_BYTES ({} B)",
+            row.payload.len()
+        );
+        tx.detach::<WidgetAction>(node);
+    }
 }
 
 /// Converts a [`WidgetActionRow`] into a value-diffing [`TableAttr`] writing `nve.widget.action`
@@ -138,6 +182,11 @@ fn write_widget_action_row(tx: &mut Transaction<'_>, node: NodeId, row: &WidgetA
 #[inline]
 pub fn widget_action_attr(row: WidgetActionRow) -> TableAttr {
     table_attr::<WidgetAction, WidgetActionRow>(row, write_widget_action_row)
+}
+
+#[inline]
+fn in_widget_batch_mode() -> bool {
+    try_use_widget_entry().is_some()
 }
 
 type DomainDispatchFn<Op> = Rc<dyn Fn(&Op)>;
@@ -200,19 +249,25 @@ pub fn provide_widget_domain_dispatcher<D: WidgetDomain>(dispatcher: WidgetDomai
 /// Converts a local `#[widget_action]` press handle into a table-only [`PressAction`] (widget mode).
 #[inline]
 pub fn press_action<Op: 'static>(call: WidgetActionCall<Op>) -> PressAction {
-    PressAction::table_only(widget_action_attr(call.to_action_row()))
+    let (spec, payload, _) = call.into_parts();
+    PressAction::table_only(compact_action_attr(spec, Rc::from(payload)))
 }
 
 /// Converts a local `#[widget_action]` press handle into a [`PressAction`] with an explicit
-/// app-mode `on_op` callback.
+/// app-mode `on_op` callback (automatically short-circuits to `table_only` inside widget batches).
 #[inline]
 pub fn press_action_with<Op: 'static>(
     call: WidgetActionCall<Op>,
     on_op: impl Fn(Op) + 'static,
 ) -> PressAction {
-    let attr = widget_action_attr(call.to_action_row());
+    let (spec, payload, dispatch) = call.into_parts();
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let attr = compact_action_attr(spec, Rc::clone(&shared));
+    if in_widget_batch_mode() {
+        return PressAction::table_only(attr);
+    }
     PressAction::new(attr, move || {
-        if let Ok(op) = call.invoke() {
+        if let Ok(op) = dispatch(&shared, None) {
             on_op(op);
         }
     })
@@ -223,11 +278,21 @@ pub fn press_action_with<Op: 'static>(
 /// via non-hook `try_consume_context` inside the invoke closure (safe inside loops).
 #[inline]
 pub fn press_action_for_domain<D: WidgetDomain>(call: WidgetActionCall<D::Op>) -> PressAction {
-    let attr = widget_action_attr(call.to_action_row());
+    let (spec, payload, dispatch) = call.into_parts();
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let attr = compact_action_attr(spec, Rc::clone(&shared));
+    if in_widget_batch_mode() {
+        return PressAction::table_only(attr);
+    }
+    let captured = dioxus_core::try_consume_context::<WidgetDomainDispatcher<D>>();
     PressAction::new(attr, move || {
-        if let Some(dispatcher) = dioxus_core::try_consume_context::<WidgetDomainDispatcher<D>>()
-            && let Ok(op) = call.invoke()
-        {
+        let Some(dispatcher) = captured
+            .clone()
+            .or_else(dioxus_core::try_consume_context::<WidgetDomainDispatcher<D>>)
+        else {
+            return;
+        };
+        if let Ok(op) = dispatch(&shared, None) {
             dispatcher.dispatch(&op);
         }
     })
@@ -236,19 +301,25 @@ pub fn press_action_for_domain<D: WidgetDomain>(call: WidgetActionCall<D::Op>) -
 /// Converts a local `#[widget_action]` toggle handle into a table-only [`ToggleAction`] (widget mode).
 #[inline]
 pub fn toggle_action<Op: 'static>(call: WidgetToggleActionCall<Op>) -> ToggleAction {
-    ToggleAction::table_only(widget_action_attr(call.to_action_row()))
+    let (spec, payload, _) = call.into_parts();
+    ToggleAction::table_only(compact_action_attr(spec, Rc::from(payload)))
 }
 
 /// Converts a local `#[widget_action]` toggle handle into a [`ToggleAction`] with an explicit
-/// app-mode `on_op` callback.
+/// app-mode `on_op` callback (automatically short-circuits to `table_only` inside widget batches).
 #[inline]
 pub fn toggle_action_with<Op: 'static>(
     call: WidgetToggleActionCall<Op>,
     on_op: impl Fn(Op) + 'static,
 ) -> ToggleAction {
-    let attr = widget_action_attr(call.to_action_row());
+    let (spec, payload, dispatch) = call.into_parts();
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let attr = compact_action_attr(spec, Rc::clone(&shared));
+    if in_widget_batch_mode() {
+        return ToggleAction::table_only(attr);
+    }
     ToggleAction::new(attr, move |checked| {
-        if let Ok(op) = call.invoke(checked) {
+        if let Ok(op) = dispatch(&shared, Some(checked)) {
             on_op(op);
         }
     })
@@ -261,11 +332,21 @@ pub fn toggle_action_with<Op: 'static>(
 pub fn toggle_action_for_domain<D: WidgetDomain>(
     call: WidgetToggleActionCall<D::Op>,
 ) -> ToggleAction {
-    let attr = widget_action_attr(call.to_action_row());
+    let (spec, payload, dispatch) = call.into_parts();
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let attr = compact_action_attr(spec, Rc::clone(&shared));
+    if in_widget_batch_mode() {
+        return ToggleAction::table_only(attr);
+    }
+    let captured = dioxus_core::try_consume_context::<WidgetDomainDispatcher<D>>();
     ToggleAction::new(attr, move |checked| {
-        if let Some(dispatcher) = dioxus_core::try_consume_context::<WidgetDomainDispatcher<D>>()
-            && let Ok(op) = call.invoke(checked)
-        {
+        let Some(dispatcher) = captured
+            .clone()
+            .or_else(dioxus_core::try_consume_context::<WidgetDomainDispatcher<D>>)
+        else {
+            return;
+        };
+        if let Ok(op) = dispatch(&shared, Some(checked)) {
             dispatcher.dispatch(&op);
         }
     })
@@ -275,7 +356,8 @@ pub fn toggle_action_for_domain<D: WidgetDomain>(
 /// `nve-query` / `tokio` dependency).
 #[inline]
 pub fn rpc_press_action<I: IntoRpcIntent>(call: WidgetRpcCall<I>) -> PressAction {
-    PressAction::table_only(widget_action_attr(call.to_action_row()))
+    let (spec, payload, _) = call.into_parts();
+    PressAction::table_only(compact_action_attr(spec, Rc::from(payload)))
 }
 
 /// Converts a `#[widget_rpc]` press handle into a [`PressAction`] with a custom app-mode handler.
@@ -284,9 +366,14 @@ pub fn rpc_press_action_with<I: IntoRpcIntent>(
     call: WidgetRpcCall<I>,
     on_intent: impl Fn(RpcWidgetIntent<I::Proc, I::Op>) + 'static,
 ) -> PressAction {
-    let attr = widget_action_attr(call.to_action_row());
+    let (spec, payload, dispatch) = call.into_parts();
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let attr = compact_action_attr(spec, Rc::clone(&shared));
+    if in_widget_batch_mode() {
+        return PressAction::table_only(attr);
+    }
     PressAction::new(attr, move || {
-        if let Ok(intent) = call.invoke() {
+        if let Ok(intent) = dispatch(&shared, None) {
             on_intent(intent.into_rpc_intent());
         }
     })
@@ -295,7 +382,8 @@ pub fn rpc_press_action_with<I: IntoRpcIntent>(
 /// Converts a `#[widget_rpc]` toggle handle into a table-only [`ToggleAction`] (widget mode).
 #[inline]
 pub fn rpc_toggle_action<I: IntoRpcIntent>(call: WidgetToggleRpcCall<I>) -> ToggleAction {
-    ToggleAction::table_only(widget_action_attr(call.to_action_row()))
+    let (spec, payload, _) = call.into_parts();
+    ToggleAction::table_only(compact_action_attr(spec, Rc::from(payload)))
 }
 
 /// Converts a `#[widget_rpc]` toggle handle into a [`ToggleAction`] with a custom app-mode handler.
@@ -304,9 +392,14 @@ pub fn rpc_toggle_action_with<I: IntoRpcIntent>(
     call: WidgetToggleRpcCall<I>,
     on_intent: impl Fn(RpcWidgetIntent<I::Proc, I::Op>) + 'static,
 ) -> ToggleAction {
-    let attr = widget_action_attr(call.to_action_row());
+    let (spec, payload, dispatch) = call.into_parts();
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let attr = compact_action_attr(spec, Rc::clone(&shared));
+    if in_widget_batch_mode() {
+        return ToggleAction::table_only(attr);
+    }
     ToggleAction::new(attr, move |checked| {
-        if let Ok(intent) = call.invoke(checked) {
+        if let Ok(intent) = dispatch(&shared, Some(checked)) {
             on_intent(intent.into_rpc_intent());
         }
     })
@@ -327,7 +420,8 @@ where
 }
 
 /// App-mode `#[widget_rpc]` press adapter applying an optimistic `OptimisticTx` patch derived from
-/// `RpcWidgetIntent::optimistic` synchronously before spawning the RPC via `DioxusQueryBridge`.
+/// `RpcWidgetIntent::optimistic` synchronously before spawning the RPC in `QueryClientProvider`'s
+/// scope via `DioxusQueryBridge::run_optimistic_action`.
 #[cfg(feature = "app-rpc")]
 pub fn rpc_press_action_app_optimistic<I, Opt>(
     call: WidgetRpcCall<I>,
@@ -341,17 +435,25 @@ where
         + RpcCodec<<I::Proc as Procedure>::Error>,
     Opt: Fn(&I::Op, &mut OptimisticTx<'_, CborCodec>) + 'static,
 {
-    let attr = widget_action_attr(call.to_action_row());
+    let (spec, payload, dispatch) = call.into_parts();
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let attr = compact_action_attr(spec, Rc::clone(&shared));
+    if in_widget_batch_mode() {
+        return PressAction::table_only(attr);
+    }
     let optimistic = Rc::new(optimistic);
+    let captured_bridge = dioxus_core::try_consume_context::<DioxusQueryBridge>();
     PressAction::new(attr, move || {
-        let Some(bridge) = dioxus_core::try_consume_context::<DioxusQueryBridge>() else {
+        let Some(bridge) = captured_bridge
+            .clone()
+            .or_else(dioxus_core::try_consume_context::<DioxusQueryBridge>)
+        else {
             return;
         };
-        let Ok(raw_intent) = call.invoke() else {
+        let Ok(raw_intent) = dispatch(&shared, None) else {
             return;
         };
-        let intent = raw_intent.into_rpc_intent();
-        dispatch_rpc_intent_via_bridge::<I, Opt>(&bridge, intent, &optimistic);
+        dispatch_rpc_intent_via_bridge::<I, Opt>(&bridge, raw_intent.into_rpc_intent(), &optimistic);
     })
 }
 
@@ -370,7 +472,8 @@ where
 }
 
 /// App-mode `#[widget_rpc]` toggle adapter applying an optimistic `OptimisticTx` patch derived
-/// from `RpcWidgetIntent::optimistic` synchronously before spawning the RPC via `DioxusQueryBridge`.
+/// from `RpcWidgetIntent::optimistic` synchronously before spawning the RPC in
+/// `QueryClientProvider`'s scope via `DioxusQueryBridge::run_optimistic_action`.
 #[cfg(feature = "app-rpc")]
 pub fn rpc_toggle_action_app_optimistic<I, Opt>(
     call: WidgetToggleRpcCall<I>,
@@ -384,17 +487,25 @@ where
         + RpcCodec<<I::Proc as Procedure>::Error>,
     Opt: Fn(&I::Op, &mut OptimisticTx<'_, CborCodec>) + 'static,
 {
-    let attr = widget_action_attr(call.to_action_row());
+    let (spec, payload, dispatch) = call.into_parts();
+    let shared: Rc<[u8]> = Rc::from(payload);
+    let attr = compact_action_attr(spec, Rc::clone(&shared));
+    if in_widget_batch_mode() {
+        return ToggleAction::table_only(attr);
+    }
     let optimistic = Rc::new(optimistic);
+    let captured_bridge = dioxus_core::try_consume_context::<DioxusQueryBridge>();
     ToggleAction::new(attr, move |checked| {
-        let Some(bridge) = dioxus_core::try_consume_context::<DioxusQueryBridge>() else {
+        let Some(bridge) = captured_bridge
+            .clone()
+            .or_else(dioxus_core::try_consume_context::<DioxusQueryBridge>)
+        else {
             return;
         };
-        let Ok(raw_intent) = call.invoke(checked) else {
+        let Ok(raw_intent) = dispatch(&shared, Some(checked)) else {
             return;
         };
-        let intent = raw_intent.into_rpc_intent();
-        dispatch_rpc_intent_via_bridge::<I, Opt>(&bridge, intent, &optimistic);
+        dispatch_rpc_intent_via_bridge::<I, Opt>(&bridge, raw_intent.into_rpc_intent(), &optimistic);
     })
 }
 
@@ -411,19 +522,12 @@ fn dispatch_rpc_intent_via_bridge<I, Opt>(
         + RpcCodec<<I::Proc as Procedure>::Error>,
     Opt: Fn(&I::Op, &mut OptimisticTx<'_, CborCodec>) + 'static,
 {
-    let client = bridge.client().clone();
     let opt_op = intent.optimistic;
     let opt_fn = Rc::clone(optimistic);
-    let handle = client.apply_optimistic(|tx| {
+    let _ = bridge.run_optimistic_action::<I::Proc, _>(intent.args, move |tx| {
         if let Some(ref op) = opt_op {
             opt_fn(op, tx);
         }
-    });
-    let args = intent.args;
-    dioxus_core::spawn(async move {
-        let _ = client
-            .execute_action_with_handle::<I::Proc>(&args, handle)
-            .await;
     });
 }
 

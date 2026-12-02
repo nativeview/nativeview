@@ -202,6 +202,16 @@ filter:grayscale(1) contrast(1.1);}\
 filter:blur(8px);user-select:none;pointer-events:none;}\
 ";
 
+/// Complete SSR Studio preview payload preserving component stylesheets (`base_css`, `style_css`)
+/// alongside [`WIDGET_PREVIEW_CSS`] and the wrapped preview container HTML.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WidgetPreviewSsr {
+    pub base_css: &'static str,
+    pub style_css: String,
+    pub preview_css: &'static str,
+    pub html: String,
+}
+
 /// Web/SSR Studio widget preview surface owning a [`WebBackend`] pre-registered with
 /// [`WidgetWebSystem`].
 pub struct WidgetPreviewSurface {
@@ -219,7 +229,12 @@ impl WidgetPreviewSurface {
     /// Creates a preview surface pre-registered with [`WidgetWebSystem`] (both `nve.widget.style`
     /// and `nve.widget.action`).
     pub fn new(config: WidgetPreviewConfig) -> Self {
-        let mut backend = WebBackend::new();
+        Self::from_backend(WebBackend::new(), config)
+    }
+
+    /// Wraps an existing [`WebBackend`] (e.g. `WebBackend::mount_into(el)` on `wasm32`) and
+    /// registers [`WidgetWebSystem`] on it without clobbering mounted DOM state.
+    pub fn from_backend(mut backend: WebBackend, config: WidgetPreviewConfig) -> Self {
         WidgetWebSystem::register(&mut backend);
         Self { backend, config }
     }
@@ -239,6 +254,14 @@ impl WidgetPreviewSurface {
     #[inline]
     pub fn set_config(&mut self, config: WidgetPreviewConfig) {
         self.config = config;
+    }
+
+    /// Formats the inline CSS `style` declaration for `self.config` (for syncing a mounted DOM
+    /// preview wrapper element alongside `data-nve-widget-*` attributes).
+    pub fn wrapper_inline_style(&self) -> String {
+        let mut out = String::with_capacity(96);
+        write_preview_inline_style(self.config, &mut out);
+        out
     }
 
     #[inline]
@@ -267,6 +290,31 @@ impl WidgetPreviewSurface {
         self.backend.commit(store, changes)
     }
 
+    /// Renders `store` with complete component CSS (`base_css` + `style_css`) and wrapped preview
+    /// container HTML using `self.config`.
+    pub fn render_preview_ssr(&self, store: &NodeStore) -> WidgetPreviewSsr {
+        self.render_preview_ssr_for(store, self.config)
+    }
+
+    /// Renders `store` with complete component CSS and wrapped preview container HTML for `config`.
+    pub fn render_preview_ssr_for(
+        &self,
+        store: &NodeStore,
+        config: WidgetPreviewConfig,
+    ) -> WidgetPreviewSsr {
+        let ssr = self.backend.render_ssr(store);
+        let mut html = String::with_capacity(ssr.html.len() + 256);
+        write_preview_open_tag(config, &mut html);
+        html.push_str(&ssr.html);
+        html.push_str("</div>");
+        WidgetPreviewSsr {
+            base_css: ssr.base_css,
+            style_css: ssr.style_css,
+            preview_css: WIDGET_PREVIEW_CSS,
+            html,
+        }
+    }
+
     /// Renders `store` inside a sized, appearance-tagged Studio preview frame HTML element using
     /// `self.config`.
     pub fn render_preview_html(&self, store: &NodeStore) -> String {
@@ -275,43 +323,15 @@ impl WidgetPreviewSurface {
         out
     }
 
-    /// Appends the Studio preview frame HTML for `config` into `out`.
+    /// Appends the Studio preview frame HTML for `config` into `out` without extra wrapper
+    /// `String` allocations.
     pub fn render_preview_html_for_into(
         &self,
         store: &NodeStore,
         config: WidgetPreviewConfig,
         out: &mut String,
     ) {
-        let dims = config.dimensions();
-        out.push_str("<div");
-        write_attr("data-nve-widget-preview", "true", out);
-        write_attr("data-nve-widget-family", family_attr_value(config.family), out);
-        write_attr(
-            "data-nve-widget-appearance",
-            config.appearance.as_attr_value(),
-            out,
-        );
-        if config.privacy_redacted {
-            write_attr("data-nve-widget-privacy-redacted", "true", out);
-        }
-        let mut style = String::with_capacity(96);
-        let _ = write!(
-            style,
-            "width:{}px;height:{}px;--nve-widget-radius:{}px;",
-            dims.width_px, dims.height_px, dims.corner_radius_px
-        );
-        if let Some(c) = config.accent_color {
-            let a = f32::from(c.a()) / 255.0;
-            let _ = write!(
-                style,
-                "--nve-widget-accent:rgba({},{},{},{a:.3});",
-                c.r(),
-                c.g(),
-                c.b()
-            );
-        }
-        write_attr("style", &style, out);
-        out.push('>');
+        write_preview_open_tag(config, out);
         let inner = self.backend.render_html(store);
         out.push_str(&inner);
         out.push_str("</div>");
@@ -333,4 +353,40 @@ impl WidgetPreviewSurface {
             })
             .collect()
     }
+}
+
+fn write_preview_inline_style(config: WidgetPreviewConfig, out: &mut String) {
+    let dims = config.dimensions();
+    let _ = write!(
+        out,
+        "width:{}px;height:{}px;--nve-widget-radius:{}px;",
+        dims.width_px, dims.height_px, dims.corner_radius_px
+    );
+    if let Some(c) = config.accent_color {
+        let a = f32::from(c.a()) / 255.0;
+        let _ = write!(
+            out,
+            "--nve-widget-accent:rgba({},{},{},{a:.3});",
+            c.r(),
+            c.g(),
+            c.b()
+        );
+    }
+}
+
+fn write_preview_open_tag(config: WidgetPreviewConfig, out: &mut String) {
+    out.push_str("<div");
+    write_attr("data-nve-widget-preview", "true", out);
+    write_attr("data-nve-widget-family", family_attr_value(config.family), out);
+    write_attr(
+        "data-nve-widget-appearance",
+        config.appearance.as_attr_value(),
+        out,
+    );
+    if config.privacy_redacted {
+        write_attr("data-nve-widget-privacy-redacted", "true", out);
+    }
+    out.push_str(" style=\"");
+    write_preview_inline_style(config, out);
+    out.push_str("\">");
 }

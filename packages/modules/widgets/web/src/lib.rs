@@ -10,7 +10,7 @@ pub mod system;
 
 pub use preview::{
     dimensions_for_family, family_attr_value, WidgetPreviewAppearance, WidgetPreviewConfig,
-    WidgetPreviewDimensions, WidgetPreviewSurface, WIDGET_PREVIEW_CSS,
+    WidgetPreviewDimensions, WidgetPreviewSsr, WidgetPreviewSurface, WIDGET_PREVIEW_CSS,
 };
 pub use system::{
     format_hex_u64_stack, WidgetWebSystem, ATTR_ACCENTABLE, ATTR_ACTION_ID, ATTR_ACTION_OPENS_APP,

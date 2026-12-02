@@ -144,16 +144,18 @@ impl DioxusWidgetBatchSession {
 
         let raw_idx = (NEXT_WIDGET_SURFACE_ID.fetch_add(1, Ordering::Relaxed) & 0x00FF_FFFF).max(1);
         let mut surface = DioxusSurface::new(SurfaceId::new(raw_idx, 0), root);
-        if let Some(init) = surface_init {
-            init(&mut surface);
-        }
 
+        // Provision `Signal<WidgetEntryState>` BEFORE invoking `surface_init` so initializers can
+        // inspect `try_use_widget_entry()` during setup.
         let initial = WidgetEntryState::for_batch(kind, family, config);
         let entry_signal = surface.in_root_scope(|| {
             let sig = Signal::new_in_scope(initial, ScopeId::ROOT);
             dioxus_core::provide_context(sig);
             sig
         });
+        if let Some(init) = surface_init {
+            init(&mut surface);
+        }
 
         Self {
             surface,
@@ -218,6 +220,8 @@ struct RegisteredWidget {
 #[derive(Default)]
 pub struct DioxusWidgetProducerBuilder {
     widgets: Vec<RegisteredWidget>,
+    pending_config_options: Vec<(String, ConfigOptionsFn)>,
+    pending_surface_inits: Vec<(String, SurfaceInitFn)>,
     default_surface_init: Option<SurfaceInitFn>,
 }
 
@@ -260,7 +264,10 @@ impl DioxusWidgetProducerBuilder {
         self
     }
 
-    /// Attaches a v1 configuration picker option provider to the most recently registered widget.
+    /// Attaches a v1 configuration picker option provider to the registered widget `kind`.
+    ///
+    /// # Panics
+    /// [`Self::build`] panics if `kind` was never registered via [`Self::widget`].
     pub fn with_config_options(
         mut self,
         kind: &str,
@@ -269,26 +276,47 @@ impl DioxusWidgetProducerBuilder {
             + Sync
             + 'static,
     ) -> Self {
-        if let Some(entry) = self.widgets.iter_mut().find(|w| w.kind == kind) {
-            entry.config_options = Some(Arc::new(options));
-        }
+        self.pending_config_options
+            .push((kind.to_owned(), Arc::new(options)));
         self
     }
 
-    /// Attaches a per-kind surface initializer hook run before entry 0.
+    /// Attaches a per-kind surface initializer hook run before entry 0 for `kind`.
+    ///
+    /// # Panics
+    /// [`Self::build`] panics if `kind` was never registered via [`Self::widget`].
     pub fn with_widget_surface_init(
         mut self,
         kind: &str,
         init: impl Fn(&mut DioxusSurface) + Send + Sync + 'static,
     ) -> Self {
-        if let Some(entry) = self.widgets.iter_mut().find(|w| w.kind == kind) {
-            entry.surface_init = Some(Arc::new(init));
-        }
+        self.pending_surface_inits
+            .push((kind.to_owned(), Arc::new(init)));
         self
     }
 
     /// Finalizes the immutable, thread-safe [`DioxusWidgetProducer`].
+    ///
+    /// # Panics
+    /// Panics if any `with_config_options` or `with_widget_surface_init` call named an unregistered
+    /// widget `kind`.
     pub fn build(mut self) -> DioxusWidgetProducer {
+        for (kind, options) in self.pending_config_options {
+            let entry = self
+                .widgets
+                .iter_mut()
+                .find(|w| w.kind == kind)
+                .expect("with_config_options called for an unregistered widget kind");
+            entry.config_options = Some(options);
+        }
+        for (kind, init) in self.pending_surface_inits {
+            let entry = self
+                .widgets
+                .iter_mut()
+                .find(|w| w.kind == kind)
+                .expect("with_widget_surface_init called for an unregistered widget kind");
+            entry.surface_init = Some(init);
+        }
         self.widgets.sort_unstable_by(|a, b| a.kind.cmp(&b.kind));
         DioxusWidgetProducer {
             widgets: self.widgets.into_boxed_slice(),

@@ -5,10 +5,10 @@ use core::marker::PhantomData;
 
 use dioxus_core::use_hook;
 use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
-use nve_query::{OptimisticHandle, OptimisticTx, Shared};
+use nve_query::{OptimisticTx, Shared};
 use nve_rpc::{Action, CallReply, CborCodec, Procedure, RpcCodec, RpcError};
 
-use crate::bridge::{consume_bridge, DioxusQueryBridge, ErasedQueryClient};
+use crate::bridge::{consume_bridge, DioxusQueryBridge, ErasedQueryClient, OptimisticDropGuard};
 
 struct ActionUiState<O, E> {
     pending_count: u32,
@@ -36,21 +36,6 @@ impl<O: 'static, E: 'static> Drop for PendingGuard<O, E> {
             && let Ok(mut w) = sig.try_write()
         {
             w.pending_count = w.pending_count.saturating_sub(1);
-        }
-    }
-}
-
-struct OptimisticDropGuard {
-    client: ErasedQueryClient,
-    handle: Option<OptimisticHandle>,
-}
-
-impl Drop for OptimisticDropGuard {
-    fn drop(&mut self) {
-        if let Some(handle) = self.handle.take()
-            && handle.touched_count() > 0
-        {
-            self.client.rollback_optimistic(&handle);
         }
     }
 }

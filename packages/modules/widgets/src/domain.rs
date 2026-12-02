@@ -181,12 +181,15 @@ pub trait WidgetActionBinding {
     }
 }
 
+/// Function pointer decoding a canonical action payload + optional toggle state into a typed value.
+pub type WidgetDispatchFn<T> = fn(&[u8], Option<bool>) -> Result<T, DispatchError>;
+
 /// Typed press-action call handle produced by a non-toggle `#[widget_action]` function.
 #[derive(Clone)]
 pub struct WidgetActionCall<Op> {
     spec: WidgetActionSpec,
     payload: Vec<u8>,
-    dispatch: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+    dispatch: WidgetDispatchFn<Op>,
 }
 
 impl<Op> WidgetActionCall<Op> {
@@ -194,7 +197,7 @@ impl<Op> WidgetActionCall<Op> {
     pub const fn new(
         spec: WidgetActionSpec,
         payload: Vec<u8>,
-        dispatch: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+        dispatch: WidgetDispatchFn<Op>,
     ) -> Self {
         Self {
             spec,
@@ -207,6 +210,12 @@ impl<Op> WidgetActionCall<Op> {
     #[inline]
     pub fn invoke(&self) -> Result<Op, DispatchError> {
         (self.dispatch)(&self.payload, None)
+    }
+
+    /// Consumes this call handle into `(spec, payload, dispatch)` without cloning `payload`.
+    #[inline]
+    pub fn into_parts(self) -> (WidgetActionSpec, Vec<u8>, WidgetDispatchFn<Op>) {
+        (self.spec, self.payload, self.dispatch)
     }
 }
 
@@ -227,7 +236,7 @@ impl<Op> WidgetActionBinding for WidgetActionCall<Op> {
 pub struct WidgetToggleActionCall<Op> {
     spec: WidgetActionSpec,
     payload: Vec<u8>,
-    dispatch: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+    dispatch: WidgetDispatchFn<Op>,
 }
 
 impl<Op> WidgetToggleActionCall<Op> {
@@ -235,7 +244,7 @@ impl<Op> WidgetToggleActionCall<Op> {
     pub const fn new(
         spec: WidgetActionSpec,
         payload: Vec<u8>,
-        dispatch: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+        dispatch: WidgetDispatchFn<Op>,
     ) -> Self {
         Self {
             spec,
@@ -248,6 +257,12 @@ impl<Op> WidgetToggleActionCall<Op> {
     #[inline]
     pub fn invoke(&self, toggle_value: bool) -> Result<Op, DispatchError> {
         (self.dispatch)(&self.payload, Some(toggle_value))
+    }
+
+    /// Consumes this toggle call handle into `(spec, payload, dispatch)` without cloning `payload`.
+    #[inline]
+    pub fn into_parts(self) -> (WidgetActionSpec, Vec<u8>, WidgetDispatchFn<Op>) {
+        (self.spec, self.payload, self.dispatch)
     }
 }
 
@@ -269,7 +284,7 @@ pub struct WidgetRpcCall<I> {
     spec: WidgetActionSpec,
     http_prefix: &'static str,
     payload: Vec<u8>,
-    dispatch: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+    dispatch: WidgetDispatchFn<I>,
 }
 
 impl<I> WidgetRpcCall<I> {
@@ -278,7 +293,7 @@ impl<I> WidgetRpcCall<I> {
         spec: WidgetActionSpec,
         http_prefix: &'static str,
         payload: Vec<u8>,
-        dispatch: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+        dispatch: WidgetDispatchFn<I>,
     ) -> Self {
         Self {
             spec,
@@ -296,6 +311,12 @@ impl<I> WidgetRpcCall<I> {
     #[inline]
     pub fn invoke(&self) -> Result<I, DispatchError> {
         (self.dispatch)(&self.payload, None)
+    }
+
+    /// Consumes this RPC call handle into `(spec, payload, dispatch)` without cloning `payload`.
+    #[inline]
+    pub fn into_parts(self) -> (WidgetActionSpec, Vec<u8>, WidgetDispatchFn<I>) {
+        (self.spec, self.payload, self.dispatch)
     }
 }
 
@@ -317,7 +338,7 @@ pub struct WidgetToggleRpcCall<I> {
     spec: WidgetActionSpec,
     http_prefix: &'static str,
     payload: Vec<u8>,
-    dispatch: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+    dispatch: WidgetDispatchFn<I>,
 }
 
 impl<I> WidgetToggleRpcCall<I> {
@@ -326,7 +347,7 @@ impl<I> WidgetToggleRpcCall<I> {
         spec: WidgetActionSpec,
         http_prefix: &'static str,
         payload: Vec<u8>,
-        dispatch: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+        dispatch: WidgetDispatchFn<I>,
     ) -> Self {
         Self {
             spec,
@@ -344,6 +365,12 @@ impl<I> WidgetToggleRpcCall<I> {
     #[inline]
     pub fn invoke(&self, toggle_value: bool) -> Result<I, DispatchError> {
         (self.dispatch)(&self.payload, Some(toggle_value))
+    }
+
+    /// Consumes this toggle RPC call handle into `(spec, payload, dispatch)` without cloning `payload`.
+    #[inline]
+    pub fn into_parts(self) -> (WidgetActionSpec, Vec<u8>, WidgetDispatchFn<I>) {
+        (self.spec, self.payload, self.dispatch)
     }
 }
 

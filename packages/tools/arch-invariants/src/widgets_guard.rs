@@ -36,21 +36,28 @@ pub const APPEX_BANNED_NORMAL_DEPS: &[&str] = &[
     "serde_json",
 ];
 
+/// Web-only crates forbidden from native `.appex` / desktop / mobile widget targets.
+pub const APPEX_BANNED_NATIVE_ONLY_DEPS: &[&str] = &["web-sys", "wasm-bindgen", "js-sys"];
+
 /// Workspace crates whose default-feature normal DAG must stay lean for `.appex` extensions.
 const APPEX_LEAN_ROOTS: &[&str] = &["nve-widgets", "nve-widgets-dioxus"];
 
-/// Target triples audited for the default-feature `.appex` DAG (including iOS + desktop + wasm).
-const APPEX_TARGET_TRIPLES: &[&str] = &[
-    "aarch64-apple-ios",
-    "aarch64-apple-ios-sim",
-    "aarch64-apple-darwin",
-    "x86_64-unknown-linux-gnu",
-    "x86_64-pc-windows-msvc",
-    "wasm32-unknown-unknown",
+/// `(target, host)` pairs audited for the default-feature `.appex` DAG (iOS + Android + desktop + wasm).
+const APPEX_TARGET_HOST_PAIRS: &[(&str, &str)] = &[
+    ("aarch64-apple-ios", "aarch64-apple-darwin"),
+    ("aarch64-apple-ios-sim", "aarch64-apple-darwin"),
+    ("aarch64-apple-darwin", "aarch64-apple-darwin"),
+    ("aarch64-linux-android", "x86_64-unknown-linux-gnu"),
+    ("x86_64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"),
+    ("x86_64-pc-windows-msvc", "x86_64-pc-windows-msvc"),
+    ("wasm32-unknown-unknown", "x86_64-unknown-linux-gnu"),
 ];
 
 /// Standalone primitive crates (and their leaves) that must stay zero-dependency on widgets.
 const PRIMITIVE_MODULE_CRATES: &[&str] = &[
+    "nve-svg",
+    "nve-svg-web",
+    "nve-svg-skia",
     "nve-gauge",
     "nve-gauge-web",
     "nve-gauge-skia",
@@ -65,15 +72,7 @@ const PRIMITIVE_MODULE_CRATES: &[&str] = &[
     "nve-toggle-skia",
 ];
 
-/// Directory prefixes of standalone primitive modules whose leaves must never depend on widgets.
-const PRIMITIVE_MODULE_DIRS: &[&str] = &[
-    "packages/modules/gauge",
-    "packages/modules/progress",
-    "packages/modules/date-text",
-    "packages/modules/toggle",
-];
-
-/// Widget crates forbidden as dependencies of standalone primitive modules.
+/// Widget crates forbidden as dependencies of any non-widget capability module.
 const FORBIDDEN_WIDGET_DEPS: &[&str] = &[
     "nve-widgets",
     "nve-widgets-dioxus",
@@ -423,9 +422,23 @@ pub fn check_widgets_appex_lean_dag(graph: &PackageGraph) -> Vec<Violation> {
 
     for pkg in graph.workspace().iter() {
         let name = pkg.name();
-        if APPEX_LEAN_ROOTS.contains(&name) {
-            found_appex_roots.insert(name);
-            let chains = default_normal_transitive_chains(graph, pkg.id(), APPEX_TARGET_TRIPLES);
+        let dir = workspace_rel_dir(&pkg);
+        let is_non_web_widget = dir.as_deref().is_some_and(|d| {
+            (d == "packages/modules/widgets" || d.starts_with("packages/modules/widgets/"))
+                && d != "packages/modules/widgets/web"
+                && !d.starts_with("packages/modules/widgets/web/")
+                && d != "packages/modules/widgets/macros"
+        });
+        if APPEX_LEAN_ROOTS.contains(&name) || is_non_web_widget {
+            if APPEX_LEAN_ROOTS.contains(&name) {
+                found_appex_roots.insert(name);
+            }
+            let chains = default_normal_transitive_chains(
+                graph,
+                pkg.id(),
+                APPEX_TARGET_HOST_PAIRS,
+                &mut violations,
+            );
             for (dep_id, chain) in chains {
                 let Ok(dep) = graph.metadata(dep_id) else {
                     continue;
@@ -443,16 +456,40 @@ pub fn check_widgets_appex_lean_dag(graph: &PackageGraph) -> Vec<Violation> {
                     ));
                 }
             }
+            // Native `.appex` targets must also pull zero wasm/web-sys crates.
+            let native_pairs: Vec<(&'static str, &'static str)> = APPEX_TARGET_HOST_PAIRS
+                .iter()
+                .copied()
+                .filter(|(t, _)| !t.starts_with("wasm32-"))
+                .collect();
+            for (dep_id, chain) in
+                default_normal_transitive_chains(graph, pkg.id(), &native_pairs, &mut violations)
+            {
+                let Ok(dep) = graph.metadata(dep_id) else {
+                    continue;
+                };
+                if APPEX_BANNED_NATIVE_ONLY_DEPS.contains(&dep.name()) {
+                    violations.push(Violation::new(
+                        rel_manifest(&pkg),
+                        1,
+                        chain.join(" -> "),
+                        format!(
+                            "Native `.appex` crate `{name}` must have zero normal dependency on \
+                             web-only crate `{}` (`widgets-appex-lean-dag`)",
+                            dep.name()
+                        ),
+                    ));
+                }
+            }
         }
 
-        let dir = workspace_rel_dir(&pkg);
-        let is_primitive = PRIMITIVE_MODULE_CRATES.contains(&name)
+        let is_non_widget_module = PRIMITIVE_MODULE_CRATES.contains(&name)
             || dir.as_deref().is_some_and(|d| {
-                PRIMITIVE_MODULE_DIRS
-                    .iter()
-                    .any(|prefix| d == *prefix || d.starts_with(&format!("{prefix}/")))
+                d.starts_with("packages/modules/")
+                    && d != "packages/modules/widgets"
+                    && !d.starts_with("packages/modules/widgets/")
             });
-        if is_primitive {
+        if is_non_widget_module {
             if PRIMITIVE_MODULE_CRATES.contains(&name) {
                 found_primitives.insert(name);
             }
@@ -460,15 +497,16 @@ pub fn check_widgets_appex_lean_dag(graph: &PackageGraph) -> Vec<Violation> {
                 let Ok(dep) = graph.metadata(dep_id) else {
                     continue;
                 };
-                let dep_under_widgets = workspace_rel_dir(&dep)
-                    .is_some_and(|d| d == "packages/modules/widgets" || d.starts_with("packages/modules/widgets/"));
+                let dep_under_widgets = workspace_rel_dir(&dep).is_some_and(|d| {
+                    d == "packages/modules/widgets" || d.starts_with("packages/modules/widgets/")
+                });
                 if FORBIDDEN_WIDGET_DEPS.contains(&dep.name()) || dep_under_widgets {
                     violations.push(Violation::new(
                         rel_manifest(&pkg),
                         1,
                         chain.join(" -> "),
                         format!(
-                            "Primitive module crate `{name}` must have zero dependency on widget crate `{}` (`widgets-appex-lean-dag`)",
+                            "Capability module crate `{name}` must have zero dependency on widget crate `{}` (`widgets-appex-lean-dag`)",
                             dep.name()
                         ),
                     ));
@@ -504,11 +542,12 @@ pub fn check_widgets_appex_lean_dag(graph: &PackageGraph) -> Vec<Violation> {
 }
 
 /// Shortest transitive normal dependency chains reachable from `root_id` with
-/// `StandardFeatures::Default` and `include_dev = false` across every triple in `triples`.
+/// `StandardFeatures::Default` and `include_dev = false` across every `(target, host)` pair.
 fn default_normal_transitive_chains<'g>(
     graph: &'g PackageGraph,
     root_id: &'g PackageId,
-    triples: &[&'static str],
+    pairs: &[(&'static str, &'static str)],
+    violations: &mut Vec<Violation>,
 ) -> BTreeMap<&'g PackageId, Vec<String>> {
     let fg = graph.feature_graph();
     let Ok(root_pkg) = graph.metadata(root_id) else {
@@ -519,26 +558,37 @@ fn default_normal_transitive_chains<'g>(
     };
     let initials = root_set.to_feature_set(StandardFeatures::Default);
     let features_only = fg.resolve_none();
-    let host_linux = platform_spec("x86_64-unknown-linux-gnu");
 
     let mut active_ids: BTreeSet<&'g PackageId> = BTreeSet::new();
     active_ids.insert(root_pkg.id());
 
-    for &triple in triples {
-        let target = platform_spec(triple);
+    for &(target_triple, host_triple) in pairs {
         let mut opts = CargoOptions::new();
         opts.set_include_dev(false)
             .set_initials_platform(InitialsPlatform::Standard)
-            .set_target_platform(target)
-            .set_host_platform(host_linux.clone());
-        if let Ok(cargo_set) = CargoSet::new(initials.clone(), features_only.clone(), &opts) {
-            for pid in cargo_set
-                .target_features()
-                .to_package_set()
-                .package_ids(DependencyDirection::Forward)
-            {
-                active_ids.insert(pid);
+            .set_target_platform(platform_spec(target_triple))
+            .set_host_platform(platform_spec(host_triple));
+        let cargo_set = match CargoSet::new(initials.clone(), features_only.clone(), &opts) {
+            Ok(set) => set,
+            Err(e) => {
+                violations.push(Violation::new(
+                    rel_manifest(&root_pkg),
+                    1,
+                    format!("{target_triple} / {host_triple}"),
+                    format!(
+                        "guppy CargoSet resolution failed for `{}` on ({target_triple}, {host_triple}): {e}",
+                        root_pkg.name()
+                    ),
+                ));
+                continue;
             }
+        };
+        for pid in cargo_set
+            .target_features()
+            .to_package_set()
+            .package_ids(DependencyDirection::Forward)
+        {
+            active_ids.insert(pid);
         }
     }
 
@@ -572,68 +622,16 @@ fn default_normal_transitive_chains<'g>(
     visited
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{check_manifest, check_rust_source};
-
-    #[test]
-    fn catches_all_manifest_dependency_forms_and_ignores_comments() {
-        let manifest = r#"
-[package]
-name = "widgets-bad"
-version = "0.1.0"
-
-[dependencies]
-# linkme = "0.3"
-inventory.workspace = true
-aliased_dq = { package = "linkme", version = "0.3" }
-aliased_sq = { package = 'ctor', version = '0.2' }
-
-[dependencies.ctor]
-version = "0.2"
-
-[target.'cfg(unix)'.dev-dependencies]
-inv_alias = { package = "inventory", version = "0.3" }
-"#;
-        let mut v = Vec::new();
-        check_manifest("packages/modules/widgets/Cargo.toml", manifest, &mut v);
-        assert_eq!(v.len(), 5, "expected 5 manifest violations, got: {v:?}");
-    }
-
-    #[test]
-    fn catches_rust2024_unsafe_cfg_attr_renames_paths_and_extern_crate() {
-        let src = r#"
-/// Mentions inventory, linkme, ctor, and #[used] only in docs.
-#[used]
-#[link_section = ".init_array"]
-static REG_A: usize = 0;
-
-#[unsafe(link_section = ".init_array")]
-static REG_B: usize = 0;
-
-#[cfg_attr(unix, used)]
-static REG_C: usize = 0;
-
-#[cfg_attr(unix, unsafe(link_section = ".init_array"))]
-static REG_D: usize = 0;
-
-#[cfg_attr(unix, cfg_attr(target_os = "macos", ctor::ctor))]
-fn init_fn() {}
-
-use inventory as inv;
-use linkme::distributed_slice;
-extern crate ctor as c;
-
-fn call_paths() {
-    inventory::submit!(1);
-    let _ = ::inventory::iter::<u32>();
-    // Local variable named `ctor` must NOT false-positive.
-    let ctor = 42u32;
-    let _ = ctor;
+/// Exposed for integration unit tests verifying manifest/source static-init detection.
+pub fn check_manifest_for_test(rel: &str, text: &str) -> Vec<Violation> {
+    let mut out = Vec::new();
+    check_manifest(rel, text, &mut out);
+    out
 }
-"#;
-        let mut v = Vec::new();
-        check_rust_source("packages/modules/widgets/src/bad.rs", src, &mut v);
-        assert_eq!(v.len(), 11, "expected 11 source violations, got: {v:?}");
-    }
+
+/// Exposed for integration unit tests verifying Rust source static-init detection.
+pub fn check_rust_source_for_test(rel: &str, text: &str) -> Vec<Violation> {
+    let mut out = Vec::new();
+    check_rust_source(rel, text, &mut out);
+    out
 }
