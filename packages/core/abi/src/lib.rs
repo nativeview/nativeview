@@ -10,6 +10,7 @@ extern crate self as nve_abi;
 pub mod appearance;
 pub mod bitflags;
 pub mod event;
+pub mod external_frame;
 pub mod ffi;
 pub mod hash;
 pub mod host;
@@ -50,6 +51,13 @@ pub use nve_codec as codec;
 pub use nve_codec::hex_nibble;
 pub use nve_hash::{const_id, xxh64, Key64, Xxh64Hasher};
 
+pub use external_frame::{
+    ExternalFrameError, ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace,
+    FramePixelFormat, FrameTransfer, NveFrameMapCpuFn, NveFramePlane, NveFrameReleaseFn,
+    NveFrameRetainFn, NveFrameUnmapCpuFn, NveMappedPlane, NveVideoFrame,
+    NVE_FRAME_FLAG_CPU_MAPPABLE, NVE_FRAME_FLAG_GPU_BACKED, NVE_FRAME_FLAG_MIRRORED,
+    NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_SIZE, NVE_VIDEO_FRAME_VERSION,
+};
 pub use ffi::{
     slab_ptr, DecodeError, DispatchResult, NveAppHandle, NveBufferSlice, NveComponentApi, NveDevApi,
     NveGestureDisposition, NveGetInterfaceFn, NveIntrinsicSize, NveLayoutApi, NveSizeConstraints,

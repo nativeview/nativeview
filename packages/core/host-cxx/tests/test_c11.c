@@ -8,7 +8,6 @@
 #include "nve/host/linking_queue_abi.h"
 #include "nve/host/table_word.h"
 #include "nve/host/utf8.h"
-#include "nve/host/video_frame.h"
 #include "nve/host/xxh64.h"
 #include "vectors.h"
 
@@ -21,6 +20,8 @@ NVE_STATIC_ASSERT(NVE_OFFSETOF(LayoutProbe, b) == 8, "u64 field aligned to 8");
 NVE_STATIC_ASSERT(NVE_ALIGNOF(NveKey64) == NVE_ALIGNOF(uint64_t), "NveKey64 is one u64");
 NVE_STATIC_ASSERT(sizeof(NveFieldSpec) == 8, "NveFieldSpec packs into 8 bytes");
 NVE_STATIC_ASSERT(sizeof(NveEvent) == NVE_EVENT_SIZE, "NveEvent is 64 bytes");
+NVE_STATIC_ASSERT(sizeof(NveFramePlane) == 12, "NveFramePlane is 12 bytes");
+NVE_STATIC_ASSERT(sizeof(NveVideoFrame) == 96 + 6 * sizeof(void*), "NveVideoFrame matches generated C ABI");
 
 static void test_xxh64_vectors(void) {
   static uint8_t buf[NVE_HASH_VECTOR_MAX_LEN];

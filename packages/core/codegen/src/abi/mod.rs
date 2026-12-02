@@ -140,7 +140,7 @@ fn render_with_cap(
 /// `nve_abi.generated.h`: the merged C ABI header every C / C++ / Objective-C / Swift host imports.
 pub fn generate_c_abi_header() -> Result<String, CodegenError> {
     let m = abi_model()?;
-    Ok(render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 48 * 1024)?.content)
+    Ok(render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 64 * 1024)?.content)
 }
 
 /// Renders the C runtime ABI header for an arbitrary validated [`RuntimeAbiModel`].
@@ -164,7 +164,7 @@ pub fn generate_abi_files() -> Result<Vec<GeneratedFile>, CodegenError> {
     let runtime = runtime_abi_model(&m)?;
     let jni = JniFrameModel::new();
     let mut files = vec![
-        render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 48 * 1024)?,
+        render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 64 * 1024)?,
         render(&CRuntimeAbi { m: &runtime }, C_RUNTIME_ABI_HEADER.to_owned())?,
         render(
             &SwiftAbiConsts { m: &m, rt: &runtime },

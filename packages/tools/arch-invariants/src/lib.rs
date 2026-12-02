@@ -32,6 +32,7 @@ pub mod placement;
 pub mod rust_modules;
 pub mod scene_abi_guard;
 pub mod scene_facts_guard;
+pub mod single_source_abi_guard;
 pub mod skia_native_guard;
 pub mod source_files;
 pub mod source_lexer;

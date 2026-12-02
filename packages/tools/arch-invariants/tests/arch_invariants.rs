@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, dup_functions, examples_dag,
     is_self_invariant_file, native_build,
-    repo_index, rpc_dag, Stage, Violation,
+    repo_index, rpc_dag, single_source_abi_guard, Stage, Violation,
 };
 
 // ============================================================================
@@ -228,6 +228,17 @@ fn cross_file_repr_c_abi_layout_asserts_and_cache_line_locks() {
 
     assert_no_violations(
         "Cross-file #[repr(C)] ABI layout asserts & cache-line locks (NodeRow=32, NveNodeRow=32, NveEvent=64)",
+        &violations,
+    );
+}
+
+/// Enforces [INV:single-source-generated-abi].
+#[test]
+fn single_source_generated_abi_no_hand_written_mirrors_or_ad_hoc_offset_of() {
+    let idx = repo_index();
+    let violations = single_source_abi_guard::check_single_source_generated_abi(idx);
+    assert_no_violations(
+        "Single-source generated C ABI ([INV:single-source-generated-abi]): zero new hand-written C/C++ offsetof locks, zero duplicate Nve* definitions, zero ad-hoc Rust offset_of! outside packages/core/abi, and zero stale baseline entries",
         &violations,
     );
 }

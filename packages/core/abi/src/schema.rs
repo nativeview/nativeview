@@ -12,6 +12,11 @@ use crate::event::{
     ScrollEvent, TextInputEvent, DRAG_ABI_CONSTS, EVENT_ABI_CONSTS, EVENT_FLAG_ABI_CONSTS,
     EVENT_TABLE_ABI_CONSTS,
 };
+use crate::external_frame::{
+    ExternalTextureId, FrameBackingKind, FrameColorRange, FrameColorSpace, FramePixelFormat,
+    FrameTransfer, NveFramePlane, NveMappedPlane, NveVideoFrame, EXTERNAL_FRAME_ABI_CALLBACKS,
+    EXTERNAL_FRAME_ABI_CONSTS,
+};
 use crate::ffi::{
     NveBufferSlice, NveComponentApi, NveDevApi, NveGestureDisposition, NveIntrinsicSize,
     NveLayoutApi, NveSizeConstraints, NveSurfaceApi, FFI_ABI_ALIASES, FFI_ABI_CALLBACKS,
@@ -299,6 +304,7 @@ concat_abi_slices!(CORE_CONSTS: [AbiConstDescriptor] = [
     EVENT_FLAG_ABI_CONSTS,
     EVENT_TABLE_ABI_CONSTS,
     DRAG_ABI_CONSTS,
+    EXTERNAL_FRAME_ABI_CONSTS,
 ]);
 
 const CORE_HANDLE_ALIASES_PRE: &[AbiAliasDescriptor] = &[
@@ -317,6 +323,7 @@ const CORE_HANDLE_ALIASES_POST: &[AbiAliasDescriptor] = &[
     <InterfaceId as NveAliasSchema>::SCHEMA,
     <HostServiceId as NveAliasSchema>::SCHEMA,
     <HostRequestId as NveAliasSchema>::SCHEMA,
+    <ExternalTextureId as NveAliasSchema>::SCHEMA,
 ];
 
 concat_abi_slices!(CORE_ALIASES: [AbiAliasDescriptor] = [
@@ -330,6 +337,7 @@ concat_abi_slices!(CORE_CALLBACKS: [AbiCallbackDescriptor] = [
     HOST_ABI_CALLBACKS,
     SINK_ABI_CALLBACKS,
     FFI_ABI_CALLBACKS,
+    EXTERNAL_FRAME_ABI_CALLBACKS,
 ]);
 
 const CORE_ENUMS: &[AbiEnumDescriptor] = &[
@@ -342,6 +350,11 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <DragDropEvent as NveEnumSchema>::SCHEMA,
     <NveHostStatus as NveEnumSchema>::SCHEMA,
     <NveModStatus as NveEnumSchema>::SCHEMA,
+    <FramePixelFormat as NveEnumSchema>::SCHEMA,
+    <FrameColorSpace as NveEnumSchema>::SCHEMA,
+    <FrameTransfer as NveEnumSchema>::SCHEMA,
+    <FrameColorRange as NveEnumSchema>::SCHEMA,
+    <FrameBackingKind as NveEnumSchema>::SCHEMA,
 ];
 
 const CORE_RECORDS: &[AbiRecordDescriptor] = &[
@@ -366,6 +379,9 @@ const CORE_RECORDS: &[AbiRecordDescriptor] = &[
     AbiRecordDescriptor::Struct(<DirectOpsHeader as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveDirectEventSink as NveStructSchema>::SCHEMA),
     AbiRecordDescriptor::Struct(<NveDirectHostEnv as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveFramePlane as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveMappedPlane as NveStructSchema>::SCHEMA),
+    AbiRecordDescriptor::Struct(<NveVideoFrame as NveStructSchema>::SCHEMA),
 ];
 
 const CORE_VTABLES: &[AbiVtableDescriptor] = &[
