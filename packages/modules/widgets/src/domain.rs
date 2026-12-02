@@ -1,0 +1,342 @@
+//! Pure-spec widget domain, action metadata descriptors, and typed `#[widget_action]` /
+//! `#[widget_rpc]` call handles.
+
+use nve_codec::{NveDecode, NveEncode};
+use nve_rpc::Procedure;
+
+use crate::router::DispatchError;
+use crate::tables::WidgetActionRow;
+
+/// Pure domain state folded from `(widget-state.nve + outbox/*.nve-op)`.
+///
+/// Implemented once by the application and shared verbatim between the main app and widget
+/// extensions.
+pub trait WidgetDomain: NveEncode + NveDecode + Default + 'static {
+    type Op: NveEncode + NveDecode + 'static;
+
+    /// Applies one deterministic domain operation in-place.
+    fn apply(&mut self, op: &Self::Op);
+}
+
+/// Deterministic `u64` action identity (`xxh64(name, 0)`), identical to `Key64::of(name).0`.
+#[inline]
+pub const fn action_id(name: &str) -> u64 {
+    nve_hash::xxh64(name.as_bytes(), 0)
+}
+
+/// Compile-time schema fingerprint for `#[widget_rpc]` actions combining `Procedure::NAME` and
+/// canonical argument signature.
+pub const fn rpc_schema_hash(proc_name: &str, args_sig: &str) -> u64 {
+    let prefix = b"nve.widget.rpc.schema.v1\0";
+    let mut h = nve_hash::xxh64(prefix, 0);
+    h = nve_hash::xxh64(proc_name.as_bytes(), h);
+    nve_hash::xxh64(args_sig.as_bytes(), h)
+}
+
+/// Intent returned by a `#[widget_rpc]` constructor pairing RPC procedure arguments with an
+/// optional optimistic local domain op.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RpcWidgetIntent<P: Procedure, Op> {
+    pub args: P::Args,
+    pub optimistic: Option<Op>,
+    pub reload_optimistic: bool,
+}
+
+impl<P: Procedure, Op> RpcWidgetIntent<P, Op> {
+    #[inline]
+    pub const fn new(args: P::Args) -> Self {
+        Self {
+            args,
+            optimistic: None,
+            reload_optimistic: true,
+        }
+    }
+
+    #[inline]
+    pub fn optimistic(mut self, op: Op) -> Self {
+        self.optimistic = Some(op);
+        self
+    }
+
+    #[inline]
+    pub const fn reload_optimistic(mut self, reload: bool) -> Self {
+        self.reload_optimistic = reload;
+        self
+    }
+}
+
+/// Projection trait extracting `(Proc, Op)` from [`RpcWidgetIntent`] (including through type
+/// aliases returned by `#[widget_rpc]` functions).
+pub trait IntoRpcIntent: Sized + 'static {
+    type Proc: Procedure;
+    type Op: NveEncode + NveDecode + 'static;
+
+    fn into_rpc_intent(self) -> RpcWidgetIntent<Self::Proc, Self::Op>;
+}
+
+impl<P, Op> IntoRpcIntent for RpcWidgetIntent<P, Op>
+where
+    P: Procedure,
+    Op: NveEncode + NveDecode + 'static,
+{
+    type Proc = P;
+    type Op = Op;
+
+    #[inline]
+    fn into_rpc_intent(self) -> RpcWidgetIntent<P, Op> {
+        self
+    }
+}
+
+/// Static compile-time descriptor emitted by `#[widget_action]` and `#[widget_rpc]`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WidgetActionSpec {
+    pub name: &'static str,
+    pub action_id: u64,
+    pub schema_hash: u64,
+    pub reload_kind: &'static str,
+    pub flags: u8,
+    pub codec: u8,
+    pub route: &'static str,
+}
+
+/// Registration descriptor for a local `#[widget_action]` consumable by `WidgetActionRouter`.
+#[derive(Clone, Copy)]
+pub struct WidgetActionDescriptor<Op> {
+    pub spec: WidgetActionSpec,
+    pub decode_and_invoke: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+}
+
+impl<Op> WidgetActionDescriptor<Op> {
+    #[inline]
+    pub const fn new(
+        spec: WidgetActionSpec,
+        decode_and_invoke: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+    ) -> Self {
+        Self {
+            spec,
+            decode_and_invoke,
+        }
+    }
+}
+
+/// Registration descriptor for an async `#[widget_rpc]` consumable by `WidgetActionRouter`.
+#[derive(Clone, Copy)]
+pub struct WidgetRpcDescriptor<I> {
+    pub spec: WidgetActionSpec,
+    pub http_prefix: &'static str,
+    pub decode_and_invoke: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+}
+
+impl<I> WidgetRpcDescriptor<I> {
+    #[inline]
+    pub const fn new(
+        spec: WidgetActionSpec,
+        http_prefix: &'static str,
+        decode_and_invoke: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+    ) -> Self {
+        Self {
+            spec,
+            http_prefix,
+            decode_and_invoke,
+        }
+    }
+}
+
+/// Shared interface over all four typed widget action call handles for building `WidgetActionRow`.
+pub trait WidgetActionBinding {
+    fn spec(&self) -> WidgetActionSpec;
+    fn payload_bytes(&self) -> &[u8];
+
+    /// Builds a [`WidgetActionRow`] ready to attach onto a `NodeStore` node.
+    #[inline]
+    fn to_action_row(&self) -> WidgetActionRow {
+        let s = self.spec();
+        WidgetActionRow {
+            action_id: s.action_id,
+            schema_hash: s.schema_hash,
+            flags: s.flags,
+            codec: s.codec,
+            route: s.route.to_owned(),
+            payload: self.payload_bytes().to_vec(),
+        }
+    }
+}
+
+/// Typed press-action call handle produced by a non-toggle `#[widget_action]` function.
+#[derive(Clone)]
+pub struct WidgetActionCall<Op> {
+    spec: WidgetActionSpec,
+    payload: Vec<u8>,
+    dispatch: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+}
+
+impl<Op> WidgetActionCall<Op> {
+    #[inline]
+    pub const fn new(
+        spec: WidgetActionSpec,
+        payload: Vec<u8>,
+        dispatch: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+    ) -> Self {
+        Self {
+            spec,
+            payload,
+            dispatch,
+        }
+    }
+
+    /// Evaluates the pure op constructor in-process (used in app mode or unit tests).
+    #[inline]
+    pub fn invoke(&self) -> Result<Op, DispatchError> {
+        (self.dispatch)(&self.payload, None)
+    }
+}
+
+impl<Op> WidgetActionBinding for WidgetActionCall<Op> {
+    #[inline]
+    fn spec(&self) -> WidgetActionSpec {
+        self.spec
+    }
+
+    #[inline]
+    fn payload_bytes(&self) -> &[u8] {
+        &self.payload
+    }
+}
+
+/// Typed toggle-action call handle produced by a `#[widget_action]` with a `#[toggle_value]` param.
+#[derive(Clone)]
+pub struct WidgetToggleActionCall<Op> {
+    spec: WidgetActionSpec,
+    payload: Vec<u8>,
+    dispatch: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+}
+
+impl<Op> WidgetToggleActionCall<Op> {
+    #[inline]
+    pub const fn new(
+        spec: WidgetActionSpec,
+        payload: Vec<u8>,
+        dispatch: fn(&[u8], Option<bool>) -> Result<Op, DispatchError>,
+    ) -> Self {
+        Self {
+            spec,
+            payload,
+            dispatch,
+        }
+    }
+
+    /// Evaluates the pure op constructor with the runtime `toggle_value`.
+    #[inline]
+    pub fn invoke(&self, toggle_value: bool) -> Result<Op, DispatchError> {
+        (self.dispatch)(&self.payload, Some(toggle_value))
+    }
+}
+
+impl<Op> WidgetActionBinding for WidgetToggleActionCall<Op> {
+    #[inline]
+    fn spec(&self) -> WidgetActionSpec {
+        self.spec
+    }
+
+    #[inline]
+    fn payload_bytes(&self) -> &[u8] {
+        &self.payload
+    }
+}
+
+/// Typed press-action call handle produced by a non-toggle `#[widget_rpc]` function.
+#[derive(Clone)]
+pub struct WidgetRpcCall<I> {
+    spec: WidgetActionSpec,
+    http_prefix: &'static str,
+    payload: Vec<u8>,
+    dispatch: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+}
+
+impl<I> WidgetRpcCall<I> {
+    #[inline]
+    pub const fn new(
+        spec: WidgetActionSpec,
+        http_prefix: &'static str,
+        payload: Vec<u8>,
+        dispatch: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+    ) -> Self {
+        Self {
+            spec,
+            http_prefix,
+            payload,
+            dispatch,
+        }
+    }
+
+    #[inline]
+    pub const fn http_prefix(&self) -> &'static str {
+        self.http_prefix
+    }
+
+    #[inline]
+    pub fn invoke(&self) -> Result<I, DispatchError> {
+        (self.dispatch)(&self.payload, None)
+    }
+}
+
+impl<I> WidgetActionBinding for WidgetRpcCall<I> {
+    #[inline]
+    fn spec(&self) -> WidgetActionSpec {
+        self.spec
+    }
+
+    #[inline]
+    fn payload_bytes(&self) -> &[u8] {
+        &self.payload
+    }
+}
+
+/// Typed toggle-action call handle produced by a `#[widget_rpc]` with a `#[toggle_value]` param.
+#[derive(Clone)]
+pub struct WidgetToggleRpcCall<I> {
+    spec: WidgetActionSpec,
+    http_prefix: &'static str,
+    payload: Vec<u8>,
+    dispatch: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+}
+
+impl<I> WidgetToggleRpcCall<I> {
+    #[inline]
+    pub const fn new(
+        spec: WidgetActionSpec,
+        http_prefix: &'static str,
+        payload: Vec<u8>,
+        dispatch: fn(&[u8], Option<bool>) -> Result<I, DispatchError>,
+    ) -> Self {
+        Self {
+            spec,
+            http_prefix,
+            payload,
+            dispatch,
+        }
+    }
+
+    #[inline]
+    pub const fn http_prefix(&self) -> &'static str {
+        self.http_prefix
+    }
+
+    #[inline]
+    pub fn invoke(&self, toggle_value: bool) -> Result<I, DispatchError> {
+        (self.dispatch)(&self.payload, Some(toggle_value))
+    }
+}
+
+impl<I> WidgetActionBinding for WidgetToggleRpcCall<I> {
+    #[inline]
+    fn spec(&self) -> WidgetActionSpec {
+        self.spec
+    }
+
+    #[inline]
+    fn payload_bytes(&self) -> &[u8] {
+        &self.payload
+    }
+}

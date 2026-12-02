@@ -45,6 +45,7 @@ pub mod spec_registry;
 pub mod sync_layout;
 pub mod theme_hygiene;
 pub mod ui_focus_guard;
+pub mod widgets_guard;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -38,6 +38,7 @@ nve-gauge = { workspace = true }
 nve-progress = { workspace = true }
 nve-date-text = { workspace = true }
 nve-toggle = { workspace = true }
+nve-widgets = { workspace = true }
 nve-clipboard = { workspace = true }
 nve-filesystem = { workspace = true }
 nve-secure-store = { workspace = true }

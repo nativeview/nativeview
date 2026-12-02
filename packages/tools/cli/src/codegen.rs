@@ -148,6 +148,10 @@ const DATE_TEXT_TABLES: &[&nve_store::TableDesc] =
     &[&<nve_date_text::DateText as nve_store::NveTable>::DESC];
 const TOGGLE_TABLES: &[&nve_store::TableDesc] =
     &[&<nve_toggle::Toggle as nve_store::NveTable>::DESC];
+const WIDGETS_TABLES: &[&nve_store::TableDesc] = &[
+    &<nve_widgets::WidgetStyle as nve_store::NveTable>::DESC,
+    &<nve_widgets::WidgetAction as nve_store::NveTable>::DESC,
+];
 const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
     &<nve_canvas::Canvas as nve_store::NveTable>::DESC,
     &<nve_svg::Svg as nve_store::NveTable>::DESC,
@@ -159,6 +163,8 @@ const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
     &<nve_progress::Progress as nve_store::NveTable>::DESC,
     &<nve_date_text::DateText as nve_store::NveTable>::DESC,
     &<nve_toggle::Toggle as nve_store::NveTable>::DESC,
+    &<nve_widgets::WidgetStyle as nve_store::NveTable>::DESC,
+    &<nve_widgets::WidgetAction as nve_store::NveTable>::DESC,
 ];
 
 /// Capability-module table mirrors for C/C++ and Swift hosts. They are generated here (tools may
@@ -214,6 +220,11 @@ fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen
             "toggle",
             TOGGLE_TABLES,
             "packages/modules/toggle/cxx/include/nve/toggle/nve_toggle_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "widgets",
+            WIDGETS_TABLES,
+            "packages/modules/widgets/cxx/include/nve/widgets/nve_widgets_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES)?,
     ])

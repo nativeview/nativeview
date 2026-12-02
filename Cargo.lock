@@ -3183,6 +3183,7 @@ dependencies = [
  "nve-toggle",
  "nve-video",
  "nve-webview",
+ "nve-widgets",
  "nve-wire",
  "serde_json",
  "tokio",
@@ -4677,6 +4678,36 @@ dependencies = [
  "nve-backend-web",
  "nve-store",
  "nve-webview",
+]
+
+[[package]]
+name = "nve-widgets"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "minicbor",
+ "nve-abi",
+ "nve-codec",
+ "nve-engine",
+ "nve-hash",
+ "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-rpc",
+ "nve-store",
+ "nve-svg",
+ "nve-tables",
+ "nve-test-support",
+ "nve-toggle",
+ "nve-widgets-macros",
+]
+
+[[package]]
+name = "nve-widgets-macros"
+version = "0.1.0"
+dependencies = [
+ "nve-hash",
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]
