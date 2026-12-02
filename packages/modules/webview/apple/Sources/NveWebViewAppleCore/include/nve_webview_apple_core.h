@@ -65,9 +65,10 @@ typedef struct NveWebViewAppleEventCallbacks {
       const char * _Nullable body, size_t body_len);
 } NveWebViewAppleEventCallbacks;
 
-/// Returns `true` if `url` uses a safe scheme (`https://<host>`, `http://<host>`, or exact
-/// `about:blank`) with optional leading ASCII spaces, length `<= NVE_WEBVIEW_MAX_URL_BYTES`,
-/// and zero ASCII control characters (`< 0x20` or `0x7F`).
+/// Returns `true` if `url` has raw length `<= NVE_WEBVIEW_MAX_URL_BYTES`, zero ASCII control
+/// characters (`< 0x20` or `0x7F`), and (after optional leading ASCII spaces) uses a safe scheme
+/// (`https://<authority>`, `http://<authority>` with non-empty, space-free authority, or exact
+/// `about:blank`).
 bool nve_apple_webview_is_safe_url(const char * _Nullable url, size_t len);
 
 /// Returns the process-wide default registry shared by Direct-FFI hosts and `WebViewTablePlugin`.
@@ -88,9 +89,17 @@ void nve_webview_apple_registry_release(NveWebViewAppleRegistry * _Nullable reg)
 /// to an isolated registry.
 void nve_webview_apple_registry_destroy(NveWebViewAppleRegistry * _Nullable reg);
 
-/// Installs or clears (NULL/zeroed) event callbacks for push events emitted by `reg`.
+/// Installs or replaces event callbacks for push events emitted by `reg`.
+/// Mutates callbacks on the main thread so any in-flight `WKWebView` delegate callback completes
+/// before returning.
 void nve_webview_apple_set_event_callbacks(
     NveWebViewAppleRegistry * _Nonnull reg, NveWebViewAppleEventCallbacks callbacks);
+
+/// Clears event callbacks on `reg` iff the currently installed `ctx` equals `expected_ctx`
+/// (or unconditionally when `expected_ctx == NULL`). Synchronizes on the main thread so any
+/// in-flight `WKWebView` delegate callback completes before returning.
+void nve_webview_apple_clear_callbacks(
+    NveWebViewAppleRegistry * _Nonnull reg, void * _Nullable expected_ctx);
 
 /// Queries platform WebView capabilities.
 NveWebViewAppleCapabilities nve_webview_apple_capabilities(void);

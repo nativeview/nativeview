@@ -126,14 +126,9 @@ impl WebViewBackend for WebWebView {
         surface: SurfaceToken,
         config: WebViewConfig,
     ) -> Result<u32, NveModStatus> {
-        let (sid, rec) = self.registry.create_session(surface, config)?;
+        let (sid, _rec) = self.registry.create_session(surface, config)?;
         #[cfg(target_arch = "wasm32")]
         wasm_impl::on_sessions_changed(&self.registry);
-        if !rec.desired_url.is_empty()
-            && let Some(sink) = self.registry.event_sink()
-        {
-            let _ = emit_web_view_load_start(sink, rec.owner_surface, sid, &rec.desired_url);
-        }
         Ok(sid)
     }
 
@@ -154,18 +149,25 @@ impl WebViewBackend for WebWebView {
         url: &str,
     ) -> Result<(), NveModStatus> {
         let valid = validate_webview_url(url).ok_or(NveModStatus::InvalidArg)?;
-        let owner = self.registry.with_session_mut(surface, session_id, |sess| {
+        let (owner, mounted) = self.registry.with_session_mut(surface, session_id, |sess| {
             sess.desired_url.clear();
             sess.desired_url.push_str(valid);
             sess.desired_srcdoc = None;
-            sess.is_loading = true;
-            sess.progress_bps = 0;
-            Ok(sess.owner_surface)
+            let mounted = sess.mounted_node.is_some();
+            if mounted {
+                sess.is_loading = true;
+                sess.progress_bps = 0;
+            }
+            Ok((sess.owner_surface, mounted))
         })?;
-        #[cfg(target_arch = "wasm32")]
-        wasm_impl::navigate_mounted(self.registry.registry_id(), session_id, valid);
-        if let Some(sink) = self.registry.event_sink() {
-            let _ = emit_web_view_load_start(sink, owner, session_id, valid);
+        if mounted {
+            #[cfg(target_arch = "wasm32")]
+            wasm_impl::navigate_mounted(self.registry.registry_id(), session_id, valid);
+            if !owner.is_null()
+                && let Some(sink) = self.registry.event_sink()
+            {
+                let _ = emit_web_view_load_start(sink, owner, session_id, valid);
+            }
         }
         Ok(())
     }
@@ -185,44 +187,60 @@ impl WebViewBackend for WebWebView {
             }
             _ => "about:blank".to_owned(),
         };
-        let owner = self.registry.with_session_mut(surface, session_id, |sess| {
+        let (owner, mounted) = self.registry.with_session_mut(surface, session_id, |sess| {
             sess.desired_url = effective_url.clone();
             sess.desired_srcdoc = Some(html.to_owned());
-            sess.is_loading = true;
-            sess.progress_bps = 0;
-            Ok(sess.owner_surface)
+            let mounted = sess.mounted_node.is_some();
+            if mounted {
+                sess.is_loading = true;
+                sess.progress_bps = 0;
+            }
+            Ok((sess.owner_surface, mounted))
         })?;
-        #[cfg(target_arch = "wasm32")]
-        wasm_impl::load_html_mounted(self.registry.registry_id(), session_id, html);
-        if let Some(sink) = self.registry.event_sink() {
-            let _ = emit_web_view_load_start(sink, owner, session_id, &effective_url);
+        if mounted {
+            #[cfg(target_arch = "wasm32")]
+            wasm_impl::load_html_mounted(self.registry.registry_id(), session_id, html);
+            if !owner.is_null()
+                && let Some(sink) = self.registry.event_sink()
+            {
+                let _ = emit_web_view_load_start(sink, owner, session_id, &effective_url);
+            }
         }
         Ok(())
     }
 
     fn reload(&self, surface: SurfaceToken, session_id: u32) -> Result<(), NveModStatus> {
-        let (owner, url, srcdoc) = self.registry.with_session_mut(surface, session_id, |sess| {
-            sess.is_loading = true;
-            sess.progress_bps = 0;
-            Ok((
-                sess.owner_surface,
-                sess.desired_url.clone(),
-                sess.desired_srcdoc.clone(),
-            ))
-        })?;
-        #[cfg(target_arch = "wasm32")]
-        wasm_impl::reload_mounted(
-            self.registry.registry_id(),
-            session_id,
-            &url,
-            srcdoc.as_deref(),
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = srcdoc;
-        if !url.is_empty()
-            && let Some(sink) = self.registry.event_sink()
-        {
-            let _ = emit_web_view_load_start(sink, owner, session_id, &url);
+        let (owner, should_reload, url, srcdoc) =
+            self.registry.with_session_mut(surface, session_id, |sess| {
+                let should_reload = sess.mounted_node.is_some()
+                    && (sess.desired_srcdoc.is_some() || !sess.desired_url.is_empty());
+                if should_reload {
+                    sess.is_loading = true;
+                    sess.progress_bps = 0;
+                }
+                Ok((
+                    sess.owner_surface,
+                    should_reload,
+                    sess.desired_url.clone(),
+                    sess.desired_srcdoc.clone(),
+                ))
+            })?;
+        if should_reload {
+            #[cfg(target_arch = "wasm32")]
+            wasm_impl::reload_mounted(
+                self.registry.registry_id(),
+                session_id,
+                &url,
+                srcdoc.as_deref(),
+            );
+            #[cfg(not(target_arch = "wasm32"))]
+            let _ = srcdoc;
+            if !url.is_empty()
+                && !owner.is_null()
+                && let Some(sink) = self.registry.event_sink()
+            {
+                let _ = emit_web_view_load_start(sink, owner, session_id, &url);
+            }
         }
         Ok(())
     }

@@ -172,15 +172,9 @@ public final class AppleWebViewHost: HybridWebViewHost, @unchecked Sendable {
             )
             nve_webview_apple_set_event_callbacks(registry, cbs)
         } else {
-            nve_webview_apple_set_event_callbacks(
+            nve_webview_apple_clear_callbacks(
                 registry,
-                NveWebViewAppleEventCallbacks(
-                    ctx: nil,
-                    on_load_start: nil,
-                    on_load_end: nil,
-                    on_error: nil,
-                    on_message: nil
-                )
+                Unmanaged.passUnretained(sinkBox).toOpaque()
             )
         }
     }

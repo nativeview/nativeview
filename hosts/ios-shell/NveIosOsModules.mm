@@ -144,6 +144,10 @@ void discard_surface_urls(uint32_t surface_id) noexcept {
   try { if (auto b = copy_active_bundle()) b->linking.discardSurface(surface_id); } catch (...) {}
 }
 
+void notify_theme_changed() noexcept {
+  try { if (auto b = copy_active_bundle()) (void)b->system_env.notifyThemeChanged(); } catch (...) {}
+}
+
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
 NveCameraAppleCore *active_camera_core() noexcept {
   auto b = copy_active_bundle();
@@ -152,14 +156,4 @@ NveCameraAppleCore *active_camera_core() noexcept {
 #endif
 
 }  // namespace nve::ios
-
-#else  // !NVE_ENABLE_OS_MODULES
-
-namespace nve::ios {
-bool register_os_modules(const NveRuntimeApi *) noexcept { return true; }
-void unregister_os_modules() noexcept {}
-void notify_incoming_url(NSString *, NveSurfaceToken) noexcept {}
-void discard_surface_urls(uint32_t) noexcept {}
-}  // namespace nve::ios
-
 #endif
