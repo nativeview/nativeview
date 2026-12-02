@@ -3,8 +3,8 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+use nve_abi::NveModStatus;
 use nve_haptics::{HapticsBackend, ImpactStyle, NotificationHaptic};
-use nve_host_services::ServiceError;
 
 /// Static vibration pattern (in milliseconds) for selection tick feedback.
 pub const SELECTION_PATTERN_MS: &[u32] = &[6];
@@ -40,33 +40,33 @@ impl WebHaptics {
         Self
     }
 
-    fn trigger_pattern(pattern: &[u32]) -> Result<(), ServiceError> {
+    fn trigger_pattern(pattern: &[u32]) -> Result<(), NveModStatus> {
         #[cfg(target_arch = "wasm32")]
         {
             if wasm_impl::vibrate(pattern) {
                 Ok(())
             } else {
-                Err(ServiceError::Unsupported)
+                Err(NveModStatus::Unsupported)
             }
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
             let _ = pattern;
-            Err(ServiceError::Unsupported)
+            Err(NveModStatus::Unsupported)
         }
     }
 }
 
 impl HapticsBackend for WebHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), ServiceError> {
+    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
         Self::trigger_pattern(impact_pattern_ms(style))
     }
 
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), ServiceError> {
+    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
         Self::trigger_pattern(notification_pattern_ms(kind))
     }
 
-    fn selection(&self) -> Result<(), ServiceError> {
+    fn selection(&self) -> Result<(), NveModStatus> {
         Self::trigger_pattern(SELECTION_PATTERN_MS)
     }
 }

@@ -15,7 +15,6 @@ use nve_store::wire::WireEncoder;
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nve_clipboard::{ClipboardBackend, DirectClipboardClient, MemoryClipboard};
-use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nve_desktop_menu::{
     DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MemoryDesktopMenu,
     MenuBuilder, MenuItemPatch,
@@ -23,7 +22,6 @@ use nve_desktop_menu::{
 use nve_engine::{Viewport, WakeBridge};
 use nve_filesystem::spec::FilesystemBackend as DirectFilesystemOps;
 use nve_filesystem::{DirectFilesystemClient, FilesystemBackend, MemoryFilesystem, StandardPathKind};
-use nve_haptics::spec::HapticsBackend as DirectHapticsOps;
 use nve_haptics::{
     DirectHapticsClient, HapticsBackend, ImpactStyle, MemoryHaptics, NotificationHaptic,
 };

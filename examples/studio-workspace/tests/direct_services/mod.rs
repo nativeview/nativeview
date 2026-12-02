@@ -24,9 +24,8 @@ pub use nve_clipboard::{
 };
 pub use nve_desktop_menu::spec::emit_desktop_menu_menu_action;
 pub use nve_desktop_menu::{
-    box_desktop_menu_backend_host_ops, MemoryDesktopMenu, MenuEventSource,
-    NveModDesktopMenuHostOps, EVENT_MENU_ACTION, NVE_MOD_DESKTOP_MENU_SCHEMA_HASH,
-    NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    box_desktop_menu_host_ops, MemoryDesktopMenu, MenuEventSource, NveModDesktopMenuHostOps,
+    EVENT_MENU_ACTION, NVE_MOD_DESKTOP_MENU_SCHEMA_HASH, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 pub use nve_engine::{AppFrame, NveApp, StoreBackend, StoreWireReplica, Viewport};
 pub use nve_filesystem::spec::{
@@ -38,8 +37,8 @@ pub use nve_filesystem::{
     StandardPathKind, NVE_MOD_FILESYSTEM_SCHEMA_HASH, NVE_MOD_FILESYSTEM_SERVICE_ID,
 };
 pub use nve_haptics::{
-    box_haptics_backend_host_ops, MemoryHaptics, NotificationHaptic, NveModHapticsHostOps,
-    RecordedHaptic, NVE_MOD_HAPTICS_SCHEMA_HASH, NVE_MOD_HAPTICS_SERVICE_ID,
+    box_haptics_host_ops, MemoryHaptics, NotificationHaptic, NveModHapticsHostOps, RecordedHaptic,
+    NVE_MOD_HAPTICS_SCHEMA_HASH, NVE_MOD_HAPTICS_SERVICE_ID,
 };
 pub use nve_host_services::{ServiceError, ServiceSlots};
 pub use nve_interop::traits::ColorScheme;
@@ -336,9 +335,9 @@ impl FullMockDirectEnv {
         Box::new(Self {
             clip_ops: box_clipboard_backend_host_ops(Arc::clone(&clip)),
             env_ops: box_system_env_backend_host_ops(Arc::clone(&env)),
-            menu_ops: box_desktop_menu_backend_host_ops(Arc::clone(&menu)),
+            menu_ops: box_desktop_menu_host_ops(Arc::clone(&menu)),
             linking_ops: box_linking_backend_host_ops(Arc::clone(&linking)),
-            haptics_ops: box_haptics_backend_host_ops(Arc::clone(&haptics)),
+            haptics_ops: box_haptics_host_ops(Arc::clone(&haptics)),
             fs_ops: box_filesystem_host_ops(Arc::clone(&fs)),
             secure_ops: box_secure_store_backend_host_ops(Arc::clone(&secure)),
             clip,

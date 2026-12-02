@@ -13,14 +13,13 @@ mod native {
 
     use criterion::{criterion_group, BenchmarkId, Criterion};
     use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_abi::{BatchError, NveModStatus, SurfaceToken};
+    use nve_abi::{NveModStatus, SurfaceToken};
     use nve_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
-    use nve_haptics::spec::HapticsBackend as GeneratedHapticsBackend;
     use nve_haptics::{
-        box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch,
-        ImpactStyle, MemoryHaptics, NotificationHaptic,
+        box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
+        MemoryHaptics, NotificationHaptic,
     };
-    use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+    use nve_host_services::ServiceSlotsBuilder;
 
     #[derive(Default)]
     struct BenchHaptics {
@@ -29,44 +28,25 @@ mod native {
 
     impl HapticsBackend for BenchHaptics {
         #[inline(never)]
-        fn impact(&self, style: ImpactStyle) -> Result<(), ServiceError> {
+        fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
             self.pulses.fetch_add(style as usize, Ordering::Relaxed);
             Ok(())
         }
 
         #[inline(never)]
-        fn notification(&self, kind: NotificationHaptic) -> Result<(), ServiceError> {
+        fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
             self.pulses.fetch_add(kind as usize, Ordering::Relaxed);
             Ok(())
         }
 
         #[inline(never)]
-        fn selection(&self) -> Result<(), ServiceError> {
+        fn selection(&self) -> Result<(), NveModStatus> {
             self.pulses.fetch_add(1, Ordering::Relaxed);
             Ok(())
         }
     }
 
-    struct GenAdapter(Arc<BenchHaptics>);
-
-    impl GeneratedHapticsBackend for GenAdapter {
-        fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
-            self.0.impact(style).map_err(NveModStatus::from)
-        }
-        fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
-            self.0.notification(kind).map_err(NveModStatus::from)
-        }
-        fn selection(&self) -> Result<(), NveModStatus> {
-            self.0.selection().map_err(NveModStatus::from)
-        }
-        fn execute_batch(&self, cmds: &[u8]) -> Result<(), BatchError<NveModStatus>> {
-            self.0
-                .execute_batch(cmds)
-                .map_err(|e| e.map_op_err(NveModStatus::from))
-        }
-    }
-
-    struct FencedWireTransport(GenAdapter);
+    struct FencedWireTransport(Arc<BenchHaptics>);
 
     impl ByteTransport for FencedWireTransport {
         #[inline(never)]
@@ -100,10 +80,10 @@ mod native {
             .set::<dyn HapticsBackend>(backend.clone())
             .build();
         let cached = slots.get::<dyn HapticsBackend>().expect("slot");
-        let owned_ops = box_haptics_backend_host_ops(backend.clone());
+        let owned_ops = box_haptics_host_ops(backend.clone());
         let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
-        let wire = WireHapticsClient::new(FencedWireTransport(GenAdapter(backend.clone())));
+        let wire = WireHapticsClient::new(FencedWireTransport(backend.clone()));
 
         let mut g = c.benchmark_group("haptics_impact");
         g.bench_function("service_slots_cached", |b| {
@@ -226,7 +206,7 @@ mod native {
         }
         // Single-lock vs per-op Mutex comparison at N = 64
         let mem = Arc::new(MemoryHaptics::new());
-        let mem_ops = box_haptics_backend_host_ops(mem);
+        let mem_ops = box_haptics_host_ops(mem);
         let mem_direct = DirectHapticsClient::from_owned_ops(&mem_ops, SurfaceToken::NULL)
             .expect("mem host ops");
         let s64 = &styles[..64];

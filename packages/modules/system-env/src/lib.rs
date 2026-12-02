@@ -271,7 +271,7 @@ impl<B: SystemEnvBackend + ?Sized> spec::SystemEnvBackend for OwnedBackendAdapte
 }
 
 /// Boxes any [`SystemEnvBackend`] into a Direct-First C-ABI [`NveModSystemEnvHostOps`] table.
-pub fn box_system_env_backend_host_ops<B: SystemEnvBackend + 'static>(
+pub fn box_system_env_backend_host_ops<B: SystemEnvBackend + ?Sized + 'static>(
     backend: Arc<B>,
 ) -> OwnedHostOps<NveModSystemEnvHostOps> {
     box_system_env_host_ops(Arc::new(OwnedBackendAdapter(backend)))

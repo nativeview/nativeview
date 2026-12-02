@@ -1,13 +1,11 @@
 use std::sync::Arc;
 
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_desktop_menu::spec::DesktopMenuBackend as _;
 use nve_desktop_menu::{
-    box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuBackend,
-    DesktopMenuCapabilities, DirectDesktopMenuClient, MenuBuilder, MenuItemPatch, TrayIconSpec,
+    box_desktop_menu_host_ops, ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities,
+    DirectDesktopMenuClient, MenuBuilder, MenuItemPatch, TrayIconSpec,
 };
 use nve_desktop_menu_web::{AcceleratorPlatform, WebDesktopMenu};
-use nve_host_services::ServiceError;
 
 #[test]
 fn web_desktop_menu_honestly_reports_all_false_and_validates_ingress() {
@@ -21,7 +19,7 @@ fn web_desktop_menu_honestly_reports_all_false_and_validates_ingress() {
     assert_eq!(web.capabilities().expect("web caps"), expected);
 
     // Direct C-ABI round-trip returns all-false capabilities and Unsupported on valid mutations.
-    let owned_ops = box_desktop_menu_backend_host_ops(web.clone());
+    let owned_ops = box_desktop_menu_host_ops(web.clone());
     let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
     assert_eq!(direct.capabilities().expect("direct web caps"), expected);
@@ -69,19 +67,16 @@ fn web_desktop_menu_honestly_reports_all_false_and_validates_ingress() {
     assert_eq!(direct.remove_tray_icon(1), Err(NveModStatus::Unsupported));
 
     // Malformed ingress still returns InvalidArg rather than Unsupported.
-    assert!(matches!(
-        web.remove_tray_icon(0),
-        Err(ServiceError::InvalidArg(_))
-    ));
-    assert!(matches!(
+    assert_eq!(web.remove_tray_icon(0), Err(NveModStatus::InvalidArg));
+    assert_eq!(
         web.update_item(MenuItemPatch {
             item_id: 0,
             label: None,
             enabled: None,
             checked: None,
         }),
-        Err(ServiceError::InvalidArg(_))
-    ));
+        Err(NveModStatus::InvalidArg)
+    );
 
     // Re-exported portable shortcut matcher works for Web fallback menus.
     assert!(WebDesktopMenu::matches_shortcut(

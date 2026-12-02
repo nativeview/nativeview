@@ -83,7 +83,7 @@ impl<B: FilesystemBackend + ?Sized> spec::FilesystemAsyncBackend for OwnedBacken
 
 /// Boxes any [`FilesystemBackend`] into a Direct-First C-ABI [`NveModFilesystemHostOps`] table
 /// (`pick_files` and `save_file` complete inline via `on_done` with zero thread spawn).
-pub fn box_filesystem_backend_host_ops<B: FilesystemBackend + 'static>(
+pub fn box_filesystem_backend_host_ops<B: FilesystemBackend + ?Sized + 'static>(
     backend: Arc<B>,
 ) -> OwnedHostOps<NveModFilesystemHostOps> {
     box_filesystem_host_ops(Arc::new(OwnedBackendAdapter(backend)))

@@ -11,6 +11,7 @@ use crate::model::direct_model::{
 };
 use crate::writer::CodeWriter;
 
+use super::GENERATED_ALLOW_ATTR;
 use super::direct_common::push_rust_direct_c_params;
 use super::emit_doc_comments;
 use super::type_map::{RESULT, raw_c_type, rust_owned_type, rust_param_type};
@@ -70,6 +71,47 @@ pub(super) fn emit_host_traits(
         }
         writeln!(out, "}}");
         writeln!(out);
+        writeln!(out, "{GENERATED_ALLOW_ATTR}");
+        writeln!(
+            out,
+            "impl<T: {pascal}Backend + ?Sized> {pascal}Backend for ::std::sync::Arc<T> {{"
+        );
+        for method in sync_methods {
+            let mn = rust_ident(&method.name);
+            write!(out, "    #[inline] fn {mn}(&self");
+            let mut arg_names = Vec::with_capacity(method.params.len());
+            for p in &method.params {
+                let pn = rust_ident(&p.name);
+                write!(out, ", {pn}: {}", rust_param_type(&p.ty));
+                arg_names.push(pn);
+            }
+            let fwd = if arg_names.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", arg_names.join(", "))
+            };
+            writeln!(
+                out,
+                ") -> {} {{ <T as {pascal}Backend>::{mn}(&**self{fwd}) }}",
+                rust_owned_type(&method.return_type)
+            );
+        }
+        if let Some(ref b) = batch {
+            let err_ty = rust_batch_err_type(&b.err_kind, "");
+            if b.has_replies {
+                writeln!(
+                    out,
+                    "    #[inline] fn execute_batch(&self, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{ <T as {pascal}Backend>::execute_batch(&**self, cmds, on_replies) }}"
+                );
+            } else {
+                writeln!(
+                    out,
+                    "    #[inline] fn execute_batch(&self, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{ <T as {pascal}Backend>::execute_batch(&**self, cmds) }}"
+                );
+            }
+        }
+        writeln!(out, "}}");
+        writeln!(out);
     }
     if !async_methods.is_empty() {
         emit_doc_comments(out, "", m.doc.as_deref());
@@ -90,6 +132,37 @@ pub(super) fn emit_host_traits(
             );
         }
         writeln!(out, "    fn cancel(&self, _request_id: u64) {{}}");
+        writeln!(out, "}}");
+        writeln!(out);
+        writeln!(out, "{GENERATED_ALLOW_ATTR}");
+        writeln!(
+            out,
+            "impl<T: {pascal}AsyncBackend + ?Sized> {pascal}AsyncBackend for ::std::sync::Arc<T> {{"
+        );
+        for method in async_methods {
+            let mn = rust_ident(&method.name);
+            write!(out, "    #[inline] fn {mn}(&self");
+            let mut arg_names = Vec::with_capacity(method.params.len());
+            for p in &method.params {
+                let pn = rust_ident(&p.name);
+                write!(out, ", {pn}: {}", rust_param_type(&p.ty));
+                arg_names.push(pn);
+            }
+            let fwd = if arg_names.is_empty() {
+                String::new()
+            } else {
+                format!(", {}", arg_names.join(", "))
+            };
+            writeln!(
+                out,
+                ", on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({}) + ::core::marker::Send>) -> ::core::option::Option<u64> {{ <T as {pascal}AsyncBackend>::{mn}(&**self{fwd}, on_done) }}",
+                rust_owned_type(&method.return_type)
+            );
+        }
+        writeln!(
+            out,
+            "    #[inline] fn cancel(&self, request_id: u64) {{ <T as {pascal}AsyncBackend>::cancel(&**self, request_id); }}"
+        );
         writeln!(out, "}}");
         writeln!(out);
     }

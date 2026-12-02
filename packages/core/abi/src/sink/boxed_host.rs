@@ -21,18 +21,18 @@ enum AsyncSlotState {
 }
 
 /// Heap-boxed holder for an `Arc<B>` backend with cancellation-safe async request-ID tracking.
-pub struct BoxedAsyncHost<B> {
+pub struct BoxedAsyncHost<B: ?Sized> {
     backend: Arc<B>,
     active_ids: Mutex<HashMap<u64, AsyncSlotState>>,
 }
 
-struct ActiveIdGuard<B> {
+struct ActiveIdGuard<B: ?Sized> {
     holder: Arc<BoxedAsyncHost<B>>,
     finished: Arc<AtomicBool>,
     req_id: u64,
 }
 
-impl<B> Drop for ActiveIdGuard<B> {
+impl<B: ?Sized> Drop for ActiveIdGuard<B> {
     fn drop(&mut self) {
         let mut map = self
             .holder
@@ -47,7 +47,7 @@ impl<B> Drop for ActiveIdGuard<B> {
 /// Boxes an `Arc<B>` for a sync-only `NveMod<Name>HostOps::host_ctx` (freed by [`drop_boxed_arc`]).
 #[must_use]
 #[inline]
-pub fn into_boxed_sync_ctx<B>(backend: Arc<B>) -> *mut c_void {
+pub fn into_boxed_sync_ctx<B: ?Sized>(backend: Arc<B>) -> *mut c_void {
     Box::into_raw(Box::new(backend)).cast::<c_void>()
 }
 
@@ -55,7 +55,7 @@ pub fn into_boxed_sync_ctx<B>(backend: Arc<B>) -> *mut c_void {
 /// (freed by [`drop_boxed_async_ctx`]).
 #[must_use]
 #[inline]
-pub fn into_boxed_async_ctx<B>(backend: Arc<B>) -> *mut c_void {
+pub fn into_boxed_async_ctx<B: ?Sized>(backend: Arc<B>) -> *mut c_void {
     let holder = Arc::new(BoxedAsyncHost {
         backend,
         active_ids: Mutex::new(HashMap::new()),
@@ -68,7 +68,7 @@ pub fn into_boxed_async_ctx<B>(backend: Arc<B>) -> *mut c_void {
 /// # Safety
 /// `ctx` must have been created by `Box::into_raw(Box::new(Arc<T>))` and must not be used again.
 #[inline]
-pub unsafe fn drop_boxed_arc<T>(ctx: *mut c_void) {
+pub unsafe fn drop_boxed_arc<T: ?Sized>(ctx: *mut c_void) {
     // SAFETY: Caller guarantees `ctx` came from `Box::into_raw(Box::new(Arc<T>))`.
     drop(unsafe { Box::from_raw(ctx.cast::<Arc<T>>()) });
 }
@@ -78,7 +78,7 @@ pub unsafe fn drop_boxed_arc<T>(ctx: *mut c_void) {
 /// # Safety
 /// `ctx` must have been created by [`into_boxed_async_ctx`] and must not be used again.
 #[inline]
-pub unsafe fn drop_boxed_async_ctx<B>(ctx: *mut c_void) {
+pub unsafe fn drop_boxed_async_ctx<B: ?Sized>(ctx: *mut c_void) {
     // SAFETY: `into_boxed_async_ctx` stores `Box<Arc<BoxedAsyncHost<B>>>`.
     unsafe { drop_boxed_arc::<BoxedAsyncHost<B>>(ctx) };
 }
@@ -91,7 +91,7 @@ pub unsafe fn drop_boxed_async_ctx<B>(ctx: *mut c_void) {
 /// - `cmds_ptr`, `cmds_len`, `out_failed_op`, and `on_ok` must satisfy [`super::run_direct_batch_ffi`].
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub unsafe fn run_boxed_sync_batch_op<B>(
+pub unsafe fn run_boxed_sync_batch_op<B: ?Sized>(
     host_ctx: *mut c_void,
     cmds_ptr: *const u8,
     cmds_len: usize,
@@ -127,7 +127,7 @@ pub unsafe fn run_boxed_sync_batch_op<B>(
 /// - `cmds_ptr`, `cmds_len`, `out_failed_op`, and `on_ok` must satisfy [`super::run_direct_batch_ffi`].
 #[allow(clippy::too_many_arguments)]
 #[inline]
-pub unsafe fn run_boxed_async_batch_op<B>(
+pub unsafe fn run_boxed_async_batch_op<B: ?Sized>(
     host_ctx: *mut c_void,
     cmds_ptr: *const u8,
     cmds_len: usize,
@@ -160,7 +160,7 @@ pub unsafe fn run_boxed_async_batch_op<B>(
 /// # Safety
 /// When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_sync_ctx::<B>`].
 #[inline]
-pub unsafe fn run_boxed_sync_op<B>(host_ctx: *mut c_void, f: impl FnOnce(&B) -> i32) -> i32 {
+pub unsafe fn run_boxed_sync_op<B: ?Sized>(host_ctx: *mut c_void, f: impl FnOnce(&B) -> i32) -> i32 {
     if host_ctx.is_null() {
         return NveModStatus::NullHandle.as_i32();
     }
@@ -178,7 +178,7 @@ pub unsafe fn run_boxed_sync_op<B>(host_ctx: *mut c_void, f: impl FnOnce(&B) -> 
 /// # Safety
 /// When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_async_ctx::<B>`].
 #[inline]
-pub unsafe fn run_boxed_async_sync_op<B>(
+pub unsafe fn run_boxed_async_sync_op<B: ?Sized>(
     host_ctx: *mut c_void,
     f: impl FnOnce(&B) -> i32,
 ) -> i32 {
@@ -213,7 +213,7 @@ pub unsafe fn run_boxed_async_op<B, Args, R>(
     cancel_backend: impl FnOnce(&B, u64),
 ) -> i32
 where
-    B: Send + Sync + 'static,
+    B: ?Sized + Send + Sync + 'static,
     R: 'static,
 {
     if host_ctx.is_null() {
@@ -305,7 +305,7 @@ where
 /// # Safety
 /// When non-null, `host_ctx` must be a live pointer returned by [`into_boxed_async_ctx::<B>`].
 #[inline]
-pub unsafe fn run_boxed_cancel<B>(
+pub unsafe fn run_boxed_cancel<B: ?Sized>(
     host_ctx: *mut c_void,
     request_id: u64,
     cancel_backend: impl FnOnce(&B, u64),

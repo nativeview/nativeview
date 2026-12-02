@@ -1,7 +1,6 @@
 //! Linux pure-GIO SNI D-Bus tray + portable unsupported fallback for [`crate::NativeDesktopMenu`].
 
-use nve_abi::NveDirectEventSink;
-use nve_host_services::ServiceError;
+use nve_abi::{NveDirectEventSink, NveModStatus};
 
 use crate::{
     validate_context_menu_request, validate_menu_item_patch, validate_menu_items,
@@ -13,8 +12,7 @@ use crate::{
 mod gio_sni {
     use std::ffi::c_void;
 
-    use nve_abi::{NveDirectEventSink, SurfaceToken};
-    use nve_host_services::ServiceError;
+    use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 
     use crate::TrayIconSpec;
 
@@ -103,7 +101,7 @@ mod gio_sni {
             unsafe { nve_dm_linux_sni_rs_watcher_present(self.sni) != 0 }
         }
 
-        pub fn set_tray_icon(&self, spec: &TrayIconSpec) -> Result<(), ServiceError> {
+        pub fn set_tray_icon(&self, spec: &TrayIconSpec) -> Result<(), NveModStatus> {
             let raw = RawLinuxSniTraySpec {
                 tray_id: spec.tray_id,
                 tooltip: spec.tooltip.as_ptr(),
@@ -117,7 +115,7 @@ mod gio_sni {
             status_to_result(unsafe { nve_dm_linux_sni_rs_set_tray_icon(self.sni, &raw) })
         }
 
-        pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
+        pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
             // SAFETY: `self.sni` is live.
             status_to_result(unsafe { nve_dm_linux_sni_rs_remove_tray_icon(self.sni, tray_id) })
         }
@@ -152,7 +150,7 @@ impl PlatformDesktopMenu {
         let _ = event_sink;
     }
 
-    pub fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
+    pub fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
         #[cfg(all(target_os = "linux", nve_linux_gio))]
         let has_system_tray = self.sni.watcher_present();
         #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
@@ -165,51 +163,51 @@ impl PlatformDesktopMenu {
         })
     }
 
-    pub fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
-        validate_menu_items(&items).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    pub fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
+        validate_menu_items(&items)?;
+        Err(NveModStatus::Unsupported)
     }
 
     pub fn set_window_menu(
         &self,
         _window_id: u64,
         items: Vec<MenuItemSpec>,
-    ) -> Result<(), ServiceError> {
-        validate_menu_items(&items).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    ) -> Result<(), NveModStatus> {
+        validate_menu_items(&items)?;
+        Err(NveModStatus::Unsupported)
     }
 
-    pub fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
-        validate_menu_item_patch(&patch).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    pub fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
+        validate_menu_item_patch(&patch)?;
+        Err(NveModStatus::Unsupported)
     }
 
-    pub fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
-        validate_context_menu_request(&req).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    pub fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus> {
+        validate_context_menu_request(&req)?;
+        Err(NveModStatus::Unsupported)
     }
 
-    pub fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
-        validate_tray_icon_spec(&spec).map_err(ServiceError::from)?;
+    pub fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
+        validate_tray_icon_spec(&spec)?;
         #[cfg(all(target_os = "linux", nve_linux_gio))]
         {
             self.sni.set_tray_icon(&spec)
         }
         #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
         {
-            Err(ServiceError::Unsupported)
+            Err(NveModStatus::Unsupported)
         }
     }
 
-    pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
-        validate_tray_id(tray_id).map_err(ServiceError::from)?;
+    pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
+        validate_tray_id(tray_id)?;
         #[cfg(all(target_os = "linux", nve_linux_gio))]
         {
             self.sni.remove_tray_icon(tray_id)
         }
         #[cfg(not(all(target_os = "linux", nve_linux_gio)))]
         {
-            Err(ServiceError::Unsupported)
+            Err(NveModStatus::Unsupported)
         }
     }
 }

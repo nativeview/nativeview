@@ -14,9 +14,8 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_abi::SurfaceToken;
-    use nve_desktop_menu::spec::DesktopMenuBackend as _;
     use nve_desktop_menu::{
-        box_desktop_menu_backend_host_ops, validate_menu_items, Accelerator, AcceleratorPlatform,
+        box_desktop_menu_host_ops, validate_menu_items, Accelerator, AcceleratorPlatform,
         DesktopMenuBackend, DirectDesktopMenuClient, MemoryDesktopMenu, MenuItemKind,
         MenuItemPatch, MenuItemSpec, PredefinedMenuRole,
     };
@@ -83,7 +82,7 @@ mod native {
             .set::<dyn DesktopMenuBackend>(mem.clone())
             .build();
         let cached = slots.get::<dyn DesktopMenuBackend>().expect("slot");
-        let owned_ops = box_desktop_menu_backend_host_ops(mem);
+        let owned_ops = box_desktop_menu_host_ops(mem);
         let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
             .expect("valid host ops");
 

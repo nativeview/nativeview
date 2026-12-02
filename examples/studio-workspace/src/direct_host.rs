@@ -9,7 +9,6 @@ use dioxus_core::{Element, provide_root_context, try_consume_context, use_hook};
 use nve_abi::HostServiceId;
 use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nve_clipboard::{ClipboardBackend, DirectClipboardClient};
-use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nve_desktop_menu::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
     DirectDesktopMenuClient, EVENT_MENU_ACTION, MenuItemPatch, MenuItemSpec,
@@ -17,7 +16,6 @@ use nve_desktop_menu::{
 };
 use nve_dioxus::prelude::*;
 use nve_dioxus::{DirectHostHandle, use_direct_event, use_direct_host};
-use nve_haptics::spec::HapticsBackend as DirectHapticsOps;
 use nve_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, NotificationHaptic};
 use nve_host_services::{ServiceError, ServiceSlots};
 use nve_linking::spec::LinkingBackend as DirectLinkingOps;

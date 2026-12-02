@@ -13,14 +13,13 @@ use std::sync::Arc;
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{HostServiceId, NveDirectEventSink, NveModStatus, SurfaceToken};
 use nve_desktop_menu::spec::wire::{dispatch_desktop_menu_wire, WireDesktopMenuClient};
-use nve_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
 use nve_desktop_menu::{
-    box_desktop_menu_backend_host_ops, decode_desktop_menu_menu_action,
-    emit_desktop_menu_menu_action, Accelerator, AcceleratorPlatform, ContextMenuRequest,
-    DesktopMenuBackend, DesktopMenuCapabilities, DirectDesktopMenuClient, MenuEventSource,
-    MenuItemPatch, MenuItemSpec, TrayIconSpec, EVENT_MENU_ACTION, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+    box_desktop_menu_host_ops, decode_desktop_menu_menu_action, emit_desktop_menu_menu_action,
+    Accelerator, AcceleratorPlatform, ContextMenuRequest, DesktopMenuBackend,
+    DesktopMenuCapabilities, DirectDesktopMenuClient, MenuEventSource, MenuItemPatch,
+    MenuItemSpec, TrayIconSpec, EVENT_MENU_ACTION, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
 };
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nve_host_services::ServiceSlotsBuilder;
 
 use nve_test_support::count_allocs;
 nve_test_support::install_counting_allocator!();
@@ -30,62 +29,34 @@ struct NoAllocDesktopMenu {
 }
 
 impl DesktopMenuBackend for NoAllocDesktopMenu {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
         Ok(self.caps)
     }
-    fn set_app_menu(&self, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+    fn set_app_menu(&self, _items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
         Ok(())
     }
-    fn set_window_menu(&self, _window_id: u64, _items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+    fn set_window_menu(&self, _window_id: u64, _items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
         Ok(())
     }
-    fn update_item(&self, _patch: MenuItemPatch) -> Result<(), ServiceError> {
+    fn update_item(&self, _patch: MenuItemPatch) -> Result<(), NveModStatus> {
         Ok(())
     }
-    fn show_context_menu(&self, _req: ContextMenuRequest) -> Result<(), ServiceError> {
+    fn show_context_menu(&self, _req: ContextMenuRequest) -> Result<(), NveModStatus> {
         Ok(())
     }
-    fn set_tray_icon(&self, _spec: TrayIconSpec) -> Result<(), ServiceError> {
+    fn set_tray_icon(&self, _spec: TrayIconSpec) -> Result<(), NveModStatus> {
         Ok(())
     }
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
         if tray_id == 0 {
-            Err(ServiceError::InvalidArg(String::new()))
+            Err(NveModStatus::InvalidArg)
         } else {
             Ok(())
         }
     }
 }
 
-struct GenAdapter(Arc<NoAllocDesktopMenu>);
-
-impl GeneratedDesktopMenuBackend for GenAdapter {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
-        self.0.capabilities().map_err(NveModStatus::from)
-    }
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
-        self.0.set_app_menu(items).map_err(NveModStatus::from)
-    }
-    fn set_window_menu(&self, window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
-        self.0
-            .set_window_menu(window_id, items)
-            .map_err(NveModStatus::from)
-    }
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
-        self.0.update_item(patch).map_err(NveModStatus::from)
-    }
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus> {
-        self.0.show_context_menu(req).map_err(NveModStatus::from)
-    }
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
-        self.0.set_tray_icon(spec).map_err(NveModStatus::from)
-    }
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
-        self.0.remove_tray_icon(tray_id).map_err(NveModStatus::from)
-    }
-}
-
-struct InlineWireTransport(GenAdapter);
+struct InlineWireTransport(Arc<NoAllocDesktopMenu>);
 
 impl ByteTransport for InlineWireTransport {
     fn call_sync(
@@ -130,10 +101,10 @@ fn desktop_menu_hot_paths_capabilities_remove_tray_event_and_accelerator_are_zer
     let slots = ServiceSlotsBuilder::new()
         .set::<dyn DesktopMenuBackend>(backend.clone())
         .build();
-    let owned_ops = box_desktop_menu_backend_host_ops(backend.clone());
+    let owned_ops = box_desktop_menu_host_ops(backend.clone());
     let direct = DirectDesktopMenuClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireDesktopMenuClient::new(InlineWireTransport(GenAdapter(backend)));
+    let wire = WireDesktopMenuClient::new(InlineWireTransport(backend));
 
     // 1. capabilities() + remove_tray_icon() across ServiceSlots, Direct C-ABI, and Wire.
     let (_, call_allocs) = count_allocs(|| {

@@ -6,14 +6,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-use nve_abi::{BatchError, NveModStatus, SurfaceToken};
+use nve_abi::{NveModStatus, SurfaceToken};
 use nve_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
-use nve_haptics::spec::HapticsBackend as GeneratedHapticsBackend;
 use nve_haptics::{
-    box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
+    box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
     NotificationHaptic,
 };
-use nve_host_services::{ServiceError, ServiceSlotsBuilder};
+use nve_host_services::ServiceSlotsBuilder;
 
 use nve_test_support::count_allocs;
 nve_test_support::install_counting_allocator!();
@@ -24,42 +23,23 @@ struct NoAllocHaptics {
 }
 
 impl HapticsBackend for NoAllocHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), ServiceError> {
+    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
         self.pulses.fetch_add(style as usize, Ordering::Relaxed);
         Ok(())
     }
 
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), ServiceError> {
+    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
         self.pulses.fetch_add(kind as usize, Ordering::Relaxed);
         Ok(())
     }
 
-    fn selection(&self) -> Result<(), ServiceError> {
+    fn selection(&self) -> Result<(), NveModStatus> {
         self.pulses.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 }
 
-struct GenAdapter(Arc<NoAllocHaptics>);
-
-impl GeneratedHapticsBackend for GenAdapter {
-    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
-        self.0.impact(style).map_err(NveModStatus::from)
-    }
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
-        self.0.notification(kind).map_err(NveModStatus::from)
-    }
-    fn selection(&self) -> Result<(), NveModStatus> {
-        self.0.selection().map_err(NveModStatus::from)
-    }
-    fn execute_batch(&self, cmds: &[u8]) -> Result<(), BatchError<NveModStatus>> {
-        self.0
-            .execute_batch(cmds)
-            .map_err(|e| e.map_op_err(NveModStatus::from))
-    }
-}
-
-struct InlineWireTransport(GenAdapter);
+struct InlineWireTransport(Arc<NoAllocHaptics>);
 
 impl ByteTransport for InlineWireTransport {
     fn call_sync(
@@ -95,10 +75,10 @@ fn haptics_service_slots_direct_c_abi_and_wire_are_zero_alloc() {
     let slots = ServiceSlotsBuilder::new()
         .set::<dyn HapticsBackend>(backend.clone())
         .build();
-    let owned_ops = box_haptics_backend_host_ops(backend.clone());
+    let owned_ops = box_haptics_host_ops(backend.clone());
     let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireHapticsClient::new(InlineWireTransport(GenAdapter(backend)));
+    let wire = WireHapticsClient::new(InlineWireTransport(backend));
 
     let (_, allocs) = count_allocs(|| {
         for _ in 0..64 {

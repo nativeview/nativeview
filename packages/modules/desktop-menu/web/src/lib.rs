@@ -13,7 +13,7 @@ pub use nve_desktop_menu::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, MenuBuilder, MenuItemPatch,
     MenuItemSpec, MenuTree, Modifiers, TrayIconSpec,
 };
-use nve_host_services::ServiceError;
+use nve_abi::NveModStatus;
 
 /// Browser [`DesktopMenuBackend`] for `hosts/web-shell` Direct-FFI and `ServiceSlots`.
 #[derive(Debug, Default, Clone, Copy)]
@@ -59,7 +59,7 @@ impl WebDesktopMenu {
 
 impl DesktopMenuBackend for WebDesktopMenu {
     #[inline]
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
         Ok(DesktopMenuCapabilities {
             has_app_menu_bar: false,
             has_window_menu_bar: false,
@@ -68,33 +68,33 @@ impl DesktopMenuBackend for WebDesktopMenu {
         })
     }
 
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
-        validate_menu_items(&items).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
+        validate_menu_items(&items)?;
+        Err(NveModStatus::Unsupported)
     }
 
-    fn set_window_menu(&self, _window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
-        validate_menu_items(&items).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    fn set_window_menu(&self, _window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
+        validate_menu_items(&items)?;
+        Err(NveModStatus::Unsupported)
     }
 
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
-        validate_menu_item_patch(&patch).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
+        validate_menu_item_patch(&patch)?;
+        Err(NveModStatus::Unsupported)
     }
 
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
-        validate_context_menu_request(&req).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus> {
+        validate_context_menu_request(&req)?;
+        Err(NveModStatus::Unsupported)
     }
 
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
-        validate_tray_icon_spec(&spec).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
+        validate_tray_icon_spec(&spec)?;
+        Err(NveModStatus::Unsupported)
     }
 
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
-        validate_tray_id(tray_id).map_err(ServiceError::from)?;
-        Err(ServiceError::Unsupported)
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
+        validate_tray_id(tray_id)?;
+        Err(NveModStatus::Unsupported)
     }
 }

@@ -9,8 +9,7 @@
 //!   D-Bus tray on a dedicated GLib `GMainLoop` when `gio-2.0` is available); menu bars & context
 //!   menus return honest `Unsupported` so `nve-ui` renders portable in-window menus.
 
-use nve_abi::NveDirectEventSink;
-use nve_host_services::ServiceError;
+use nve_abi::{NveDirectEventSink, NveModStatus};
 
 use crate::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, MenuItemPatch, MenuItemSpec,
@@ -23,7 +22,6 @@ mod c_common {
     use std::sync::Mutex;
 
     use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
-    use nve_host_services::ServiceError;
 
     use crate::{emit_desktop_menu_tray_activated, TrayTrigger};
 
@@ -50,17 +48,15 @@ mod c_common {
         *slot.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn status_to_result(rc: i32) -> Result<(), ServiceError> {
+    pub fn status_to_result(rc: i32) -> Result<(), NveModStatus> {
         if rc == 0 {
             return Ok(());
         }
-        Err(match NveModStatus::from_i32(rc) {
-            NveModStatus::Unsupported => ServiceError::Unsupported,
-            NveModStatus::NotFound => ServiceError::NotFound,
-            NveModStatus::Cancelled => ServiceError::Cancelled,
-            NveModStatus::InvalidArg => ServiceError::InvalidArg(String::new()),
-            NveModStatus::PermissionDenied => ServiceError::PermissionDenied,
-            _ => ServiceError::InternalError(format!("desktop-menu core error {rc}")),
+        let status = NveModStatus::from_i32(rc);
+        Err(if status.is_err() {
+            status
+        } else {
+            NveModStatus::InternalError
         })
     }
 
@@ -85,8 +81,7 @@ mod c_common {
 mod platform {
     use std::ffi::c_void;
 
-    use nve_abi::{NveDirectEventSink, SurfaceId, SurfaceToken};
-    use nve_host_services::ServiceError;
+    use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceId, SurfaceToken};
 
     use crate::{
         emit_desktop_menu_context_menu_closed, emit_desktop_menu_menu_action, ContextMenuRequest,
@@ -342,7 +337,7 @@ mod platform {
             unsafe { nve_dm_win_rs_unbind_window_hwnd(self.core, window_id) };
         }
 
-        pub fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
+        pub fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
             let (mut app, mut win, mut ctx, mut tray) = (0u8, 0u8, 0u8, 0u8);
             #[cfg(target_os = "macos")]
             // SAFETY: Out-pointers are valid stack bytes.
@@ -362,7 +357,7 @@ mod platform {
             })
         }
 
-        pub fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+        pub fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
             let packed = pack_items(&items);
             // SAFETY: `packed` borrows `items` for the duration of the call.
             status_to_result(unsafe { c_set_app_menu(self.core, packed.as_ptr(), packed.len()) })
@@ -372,7 +367,7 @@ mod platform {
             &self,
             window_id: u64,
             items: Vec<MenuItemSpec>,
-        ) -> Result<(), ServiceError> {
+        ) -> Result<(), NveModStatus> {
             let packed = pack_items(&items);
             // SAFETY: `packed` borrows `items` for the duration of the call.
             status_to_result(unsafe {
@@ -380,7 +375,7 @@ mod platform {
             })
         }
 
-        pub fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
+        pub fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
             let (has_label, label, label_len) = match patch.label.as_deref() {
                 Some(s) => (1u8, s.as_ptr(), s.len()),
                 None => (0u8, core::ptr::null(), 0usize),
@@ -399,7 +394,7 @@ mod platform {
             status_to_result(unsafe { c_update_item(self.core, &raw) })
         }
 
-        pub fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
+        pub fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus> {
             let packed = pack_items(&req.items);
             let raw = RawContextMenuReq {
                 request_id: req.request_id,
@@ -415,7 +410,7 @@ mod platform {
             status_to_result(unsafe { c_show_context_menu(self.core, &raw) })
         }
 
-        pub fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
+        pub fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
             let packed = pack_items(&spec.menu_items);
             let raw = RawTraySpec {
                 tray_id: spec.tray_id,
@@ -433,7 +428,7 @@ mod platform {
             status_to_result(unsafe { c_set_tray_icon(self.core, &raw) })
         }
 
-        pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
+        pub fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
             // SAFETY: `self.core` is live.
             status_to_result(unsafe { c_remove_tray_icon(self.core, tray_id) })
         }
@@ -492,31 +487,31 @@ impl NativeDesktopMenu {
 }
 
 impl DesktopMenuBackend for NativeDesktopMenu {
-    fn capabilities(&self) -> Result<DesktopMenuCapabilities, ServiceError> {
+    fn capabilities(&self) -> Result<DesktopMenuCapabilities, NveModStatus> {
         self.inner.capabilities()
     }
 
-    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+    fn set_app_menu(&self, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
         self.inner.set_app_menu(items)
     }
 
-    fn set_window_menu(&self, window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), ServiceError> {
+    fn set_window_menu(&self, window_id: u64, items: Vec<MenuItemSpec>) -> Result<(), NveModStatus> {
         self.inner.set_window_menu(window_id, items)
     }
 
-    fn update_item(&self, patch: MenuItemPatch) -> Result<(), ServiceError> {
+    fn update_item(&self, patch: MenuItemPatch) -> Result<(), NveModStatus> {
         self.inner.update_item(patch)
     }
 
-    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), ServiceError> {
+    fn show_context_menu(&self, req: ContextMenuRequest) -> Result<(), NveModStatus> {
         self.inner.show_context_menu(req)
     }
 
-    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), ServiceError> {
+    fn set_tray_icon(&self, spec: TrayIconSpec) -> Result<(), NveModStatus> {
         self.inner.set_tray_icon(spec)
     }
 
-    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), ServiceError> {
+    fn remove_tray_icon(&self, tray_id: u32) -> Result<(), NveModStatus> {
         self.inner.remove_tray_icon(tray_id)
     }
 }

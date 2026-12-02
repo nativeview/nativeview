@@ -25,8 +25,7 @@ use nve_clipboard::spec::{
     ClipboardAsyncBackend, ClipboardBackend as DirectClipboardOps,
 };
 use nve_clipboard::{box_clipboard_host_ops, DirectClipboardClient, MemoryClipboard};
-use nve_haptics::spec::HapticsBackend as DirectHapticsOps;
-use nve_haptics::{box_haptics_backend_host_ops, DirectHapticsClient, MemoryHaptics};
+use nve_haptics::{box_haptics_host_ops, DirectHapticsClient, HapticsBackend, MemoryHaptics};
 use nve_linking::spec::LinkingBackend as DirectLinkingOps;
 use nve_linking::{box_linking_backend_host_ops, DirectLinkingClient, MemoryLinking};
 use nve_runtime::{
@@ -166,7 +165,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
     assert!(device_linking_ops.register_global().is_ok());
 
     let device_haptics = Arc::new(MemoryHaptics::new());
-    let device_haptics_ops = box_haptics_backend_host_ops(Arc::clone(&device_haptics));
+    let device_haptics_ops = box_haptics_host_ops(Arc::clone(&device_haptics));
     assert!(device_haptics_ops.register_global().is_ok());
 
     // 2. Start dev-machine `NveWireServer` + `PairByteTransport` + `PairHostRegistration`.

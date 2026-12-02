@@ -95,7 +95,7 @@ impl<B: LinkingBackend + ?Sized> spec::LinkingBackend for OwnedBackendAdapter<B>
 }
 
 /// Boxes any [`LinkingBackend`] into a Direct-First C-ABI [`NveModLinkingHostOps`] table.
-pub fn box_linking_backend_host_ops<B: LinkingBackend + 'static>(
+pub fn box_linking_backend_host_ops<B: LinkingBackend + ?Sized + 'static>(
     backend: Arc<B>,
 ) -> OwnedHostOps<NveModLinkingHostOps> {
     box_linking_host_ops(Arc::new(OwnedBackendAdapter(backend)))

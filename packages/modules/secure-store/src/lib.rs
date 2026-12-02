@@ -96,7 +96,7 @@ impl<B: SecureStoreBackend + ?Sized> spec::SecureStoreBackend for OwnedBackendAd
 }
 
 /// Boxes any [`SecureStoreBackend`] into a Direct-First C-ABI [`NveModSecureStoreHostOps`] table.
-pub fn box_secure_store_backend_host_ops<B: SecureStoreBackend + 'static>(
+pub fn box_secure_store_backend_host_ops<B: SecureStoreBackend + ?Sized + 'static>(
     backend: Arc<B>,
 ) -> OwnedHostOps<NveModSecureStoreHostOps> {
     box_secure_store_host_ops(Arc::new(OwnedBackendAdapter(backend)))

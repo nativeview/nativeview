@@ -31,10 +31,10 @@ pub(super) fn emit_box_host_ops(
     let hash_const = mod_schema_hash_const(&m.name);
     let has_async = !async_methods.is_empty();
     let trait_bound = match (!sync_methods.is_empty(), has_async) {
-        (true, true) => format!("{pascal}Backend + {pascal}AsyncBackend + 'static"),
-        (true, false) => format!("{pascal}Backend + 'static"),
-        (false, true) => format!("{pascal}AsyncBackend + 'static"),
-        (false, false) => "::core::marker::Send + ::core::marker::Sync + 'static".to_owned(),
+        (true, true) => format!("{pascal}Backend + {pascal}AsyncBackend + ?Sized + 'static"),
+        (true, false) => format!("{pascal}Backend + ?Sized + 'static"),
+        (false, true) => format!("{pascal}AsyncBackend + ?Sized + 'static"),
+        (false, false) => "::core::marker::Send + ::core::marker::Sync + ?Sized + 'static".to_owned(),
     };
 
     writeln!(

@@ -277,8 +277,8 @@ mod tests {
         NVE_DIRECT_ABI_VERSION,
     };
     use nve_desktop_menu::{
-        box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuCapabilities,
-        MemoryDesktopMenu, MenuEventSource, NveModDesktopMenuHostOps, EVENT_MENU_ACTION,
+        box_desktop_menu_host_ops, ContextMenuRequest, DesktopMenuCapabilities, MemoryDesktopMenu,
+        MenuEventSource, NveModDesktopMenuHostOps, EVENT_MENU_ACTION,
         NVE_MOD_DESKTOP_MENU_SERVICE_ID,
     };
     use nve_engine::NveApp;
@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn studio_installs_native_menu_and_dispatches_actions_with_o1_checkbox_sync() {
         let mem = Arc::new(MemoryDesktopMenu::new());
-        let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
+        let owned_ops = box_desktop_menu_host_ops(Arc::clone(&mem));
         let env = make_direct_env(&owned_ops);
 
         let mut module = StudioWorkspaceModule::with_services(
@@ -434,7 +434,7 @@ mod tests {
             has_system_tray: false,
         };
         let mem = Arc::new(MemoryDesktopMenu::with_capabilities(web_caps));
-        let owned_ops = box_desktop_menu_backend_host_ops(Arc::clone(&mem));
+        let owned_ops = box_desktop_menu_host_ops(Arc::clone(&mem));
         let env = make_direct_env(&owned_ops);
 
         let mut module = StudioWorkspaceModule::with_services(

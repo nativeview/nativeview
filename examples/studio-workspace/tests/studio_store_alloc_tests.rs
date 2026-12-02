@@ -9,14 +9,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{
-    FrameId, HostServiceId, InterfaceId, NveDirectHostEnv, OwnedHostOps, SurfaceId, SurfaceToken,
-    NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
+    FrameId, HostServiceId, InterfaceId, NveDirectHostEnv, NveModStatus, OwnedHostOps, SurfaceId,
+    SurfaceToken, NVE_DIRECT_ABI_VERSION, NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nve_haptics::{
     HapticsBackend, ImpactStyle, NotificationHaptic, NveModHapticsHostOps,
-    NVE_MOD_HAPTICS_SCHEMA_HASH, NVE_MOD_HAPTICS_SERVICE_ID, box_haptics_backend_host_ops,
+    NVE_MOD_HAPTICS_SCHEMA_HASH, NVE_MOD_HAPTICS_SERVICE_ID, box_haptics_host_ops,
 };
-use nve_host_services::ServiceError;
 use nve_studio_workspace::direct_host;
 use nve_studio_workspace::theme::{
     LayoutMetrics, XRayPalette, author_tone, studio_theme, task_status_tone,
@@ -126,17 +125,17 @@ struct NoAllocHaptics {
 }
 
 impl HapticsBackend for NoAllocHaptics {
-    fn impact(&self, _style: ImpactStyle) -> Result<(), ServiceError> {
+    fn impact(&self, _style: ImpactStyle) -> Result<(), NveModStatus> {
         self.impacts.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
-    fn notification(&self, _kind: NotificationHaptic) -> Result<(), ServiceError> {
+    fn notification(&self, _kind: NotificationHaptic) -> Result<(), NveModStatus> {
         self.notifications.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 
-    fn selection(&self) -> Result<(), ServiceError> {
+    fn selection(&self) -> Result<(), NveModStatus> {
         self.selections.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
@@ -170,7 +169,7 @@ unsafe extern "C" fn haptics_only_get_ops(
 fn direct_haptics_batch_and_direct_event_dispatch_zero_alloc() {
     let haptics = Arc::new(NoAllocHaptics::default());
     let ctx = Box::new(HapticsOnlyDirectEnv {
-        haptics_ops: box_haptics_backend_host_ops(Arc::clone(&haptics)),
+        haptics_ops: box_haptics_host_ops(Arc::clone(&haptics)),
     });
     let env = NveDirectHostEnv {
         abi_version: NVE_DIRECT_ABI_VERSION,

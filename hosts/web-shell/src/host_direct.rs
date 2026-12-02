@@ -21,9 +21,9 @@ use nve_camera::{box_camera_host_ops, NveModCameraHostOps};
 use nve_camera_web::WebCamera;
 use nve_clipboard::{box_clipboard_host_ops, NveModClipboardHostOps};
 use nve_clipboard_web::WebClipboard;
-use nve_desktop_menu::{box_desktop_menu_backend_host_ops, NveModDesktopMenuHostOps};
+use nve_desktop_menu::{box_desktop_menu_host_ops, NveModDesktopMenuHostOps};
 use nve_desktop_menu_web::WebDesktopMenu;
-use nve_haptics::{box_haptics_backend_host_ops, NveModHapticsHostOps};
+use nve_haptics::{box_haptics_host_ops, NveModHapticsHostOps};
 use nve_haptics_web::WebHaptics;
 use nve_linking::{box_linking_backend_host_ops, NveModLinkingHostOps};
 use nve_linking_web::WebLinking;
@@ -126,8 +126,8 @@ impl WebDirectOps {
             clipboard: box_clipboard_host_ops(clipboard),
             system_env: box_system_env_backend_host_ops(system_env),
             linking: box_linking_backend_host_ops(linking),
-            haptics: box_haptics_backend_host_ops(haptics),
-            desktop_menu: box_desktop_menu_backend_host_ops(desktop_menu),
+            haptics: box_haptics_host_ops(haptics),
+            desktop_menu: box_desktop_menu_host_ops(desktop_menu),
         }
     }
 
