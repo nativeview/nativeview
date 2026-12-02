@@ -13,14 +13,22 @@ get_filename_component(NV_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.."
 set(NV_WIDGETS_WINDOWS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 add_subdirectory("${NV_REPO_ROOT}/packages/modules/widgets/windows" "${CMAKE_CURRENT_BINARY_DIR}/nv_widgets_windows")
 
-add_executable(nv_widgets_demo_windows main.cpp)
+if(WIN32)
+  # Use the Windows GUI subsystem so Windows 11 Widgets Board COM activation
+  # (`-RegisterProcessAsComServer`) never pops open a console window, while
+  # keeping standard `main(int, char**)` for `--preview`.
+  add_executable(nv_widgets_demo_windows WIN32 main.cpp)
+else()
+  add_executable(nv_widgets_demo_windows main.cpp)
+endif()
 target_link_libraries(nv_widgets_demo_windows PRIVATE
   nv::widgets_windows
   "${NV_WIDGETS_DEMO_STATICLIB}"
 )
 
 if(MSVC)
-  target_compile_options(nv_widgets_demo_windows PRIVATE /W4 /WX /utf-8 /Zc:__cplusplus /permissive- /EHsc)
+  target_compile_options(nv_widgets_demo_windows PRIVATE /W4 /WX /utf-8 /Zc:__cplusplus /permissive- /EHsc /bigobj)
+  target_link_options(nv_widgets_demo_windows PRIVATE /ENTRY:mainCRTStartup)
   target_link_libraries(nv_widgets_demo_windows PRIVATE
     ws2_32 userenv ntdll bcrypt advapi32 ole32 oleaut32 runtimeobject synchronization
   )

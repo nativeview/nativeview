@@ -297,7 +297,6 @@ class AdaptiveCardEmitter {
     }
 
     [[nodiscard]] bool is_simple_text_button(uint32_t idx) const {
-      if (has_border(idx)) return false;
       std::vector<uint32_t> kids;
       collect_visible_children(idx, kids);
       if (kids.empty()) return true;
@@ -340,6 +339,15 @@ class AdaptiveCardEmitter {
       writer.key("columns");
       writer.begin_array();
 
+      const bool distribute_evenly =
+          !has_explicit_spacer &&
+          (justify == NV_JUSTIFY_CONTENT_SPACE_AROUND || justify == NV_JUSTIFY_CONTENT_SPACE_EVENLY);
+      const bool center_row = !has_explicit_spacer && justify == NV_JUSTIFY_CONTENT_CENTER;
+
+      if (center_row) {
+        detail::write_stretch_spacer_column(writer, {});
+      }
+
       for (size_t i = 0u; i < kids.size(); ++i) {
         const uint32_t child = kids[reverse ? (kids.size() - 1u - i) : i];
         if (i > 0u && justify == NV_JUSTIFY_CONTENT_SPACE_BETWEEN && !has_explicit_spacer) {
@@ -357,7 +365,7 @@ class AdaptiveCardEmitter {
           writer.key("spacing");
           writer.str(item_spacing);
         }
-        std::string width_token = "auto";
+        std::string width_token = distribute_evenly ? "stretch" : "auto";
         if (layout_.has(child)) {
           const host::RowRef clr = layout_.at(child);
           if (clr.f32(NV_TABLE_LAYOUT_FLEX_GROW) > 0.0f) {
@@ -380,6 +388,9 @@ class AdaptiveCardEmitter {
         if (err != EmitError::None) return err;
         writer.end_array();
         writer.end_object();
+      }
+      if (center_row) {
+        detail::write_stretch_spacer_column(writer, {});
       }
       writer.end_array();
       writer.end_object();
@@ -430,9 +441,13 @@ class AdaptiveCardEmitter {
       const bool disabled = interaction_.has(idx) && interaction_.at(idx).boolean(NV_TABLE_INTERACTION_DISABLED);
       const std::string label = extract_label(idx);
       if (!disabled && is_simple_text_button(idx)) {
+        const std::string_view bg_style = detail::node_container_style(ctx_, idx);
+        const std::string_view action_style = bg_style == "accent"      ? std::string_view("positive")
+                                              : bg_style == "attention" ? std::string_view("destructive")
+                                                                        : std::string_view{};
         return detail::emit_single_action_set(writer, spacing, [&](JsonWriter& w) {
           if (!write_widget_action_execute(w, ctx_, idx, label.empty() ? std::string_view("Action") : std::string_view(label),
-                                           false, false)) {
+                                           false, false, action_style)) {
             return w.error() == JsonWriteError::CapacityExceeded ? EmitError::PayloadTooLarge
                                                                  : EmitError::InvalidAction;
           }

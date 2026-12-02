@@ -421,10 +421,13 @@ inline void append_descendant_text_in_scene(const host::SceneReader& scene, cons
 
 inline void write_container_chrome_fields(JsonWriter& writer, const TableEmitContext& ctx, uint32_t idx,
                                           std::string_view spacing, std::string_view v_align) {
-  const bool bordered = node_has_border(ctx.visual, ctx.adaptive_paint, idx);
+  const bool inherits_os_card_chrome =
+      ctx.widget_style.has(idx) &&
+      (ctx.widget_style.at(idx).bits(NV_TABLE_WIDGET_STYLE_STYLE_FLAGS) & WIDGET_STYLE_CONTAINER_RELATIVE_SHAPE) != 0u;
+  const bool bordered = !inherits_os_card_chrome && node_has_border(ctx.visual, ctx.adaptive_paint, idx);
   std::string_view style = node_container_style(ctx, idx);
   if (bordered && style.empty()) style = "default";
-  if (!style.empty()) {
+  if (!style.empty() && !(inherits_os_card_chrome && style == "default")) {
     writer.key("style");
     writer.str(style);
   }
@@ -433,7 +436,8 @@ inline void write_container_chrome_fields(JsonWriter& writer, const TableEmitCon
     writer.key("showBorder");
     writer.boolean(true);
   }
-  if (ctx.visual.has(idx) && ctx.visual.at(idx).f32(NV_TABLE_VISUAL_BORDER_RADIUS) > 0.0f) {
+  if (!inherits_os_card_chrome && ctx.visual.has(idx) &&
+      ctx.visual.at(idx).f32(NV_TABLE_VISUAL_BORDER_RADIUS) > 0.0f) {
     writer.key("roundedCorners");
     writer.boolean(true);
   }

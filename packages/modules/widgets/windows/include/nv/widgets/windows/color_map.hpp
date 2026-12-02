@@ -88,7 +88,9 @@ struct ResolvedTextColor {
     case NV_SYSTEM_COLOR_ACCENT:
     case NV_SYSTEM_COLOR_ACCENT_SUBTLE:
     case NV_SYSTEM_COLOR_INFO: return ResolvedTextColor{"accent", false};
-    case NV_SYSTEM_COLOR_ON_ACCENT: return ResolvedTextColor{"light", false};
+    // AC 1.5 `Container.style: "accent"` already sets a contrasting `default` foreground color
+    // (dark on Windows 11's light-tinted accent surface); forcing `"light"` produces white-on-light.
+    case NV_SYSTEM_COLOR_ON_ACCENT: return ResolvedTextColor{"default", false};
     case NV_SYSTEM_COLOR_SUCCESS: return ResolvedTextColor{"good", false};
     case NV_SYSTEM_COLOR_WARNING: return ResolvedTextColor{"warning", false};
     case NV_SYSTEM_COLOR_DANGER: return ResolvedTextColor{"attention", false};

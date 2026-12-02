@@ -169,7 +169,7 @@ pub fn FocusWidget() -> impl View {
     let entry = use_widget_entry();
     let domain =
         Memo::new(move || entry.with(|snap| snap.decode_state::<DemoDomain>().unwrap_or_default()));
-    let accent = ColorRgba::rgba(37, 99, 235, 255);
+    let accent = ColorRgba::rgba(59, 130, 246, 255);
 
     view! {
         Card(

@@ -9,12 +9,23 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 #include <nv/widgets/windows/widget_c_bridge.hpp>
 #include <nv/widgets/windows/widget_provider_core.hpp>
@@ -42,7 +53,22 @@ std::string resolve_container_dir() {
   return dir.string();
 }
 
+void attach_parent_console_if_needed() {
+#if defined(_WIN32)
+  const HANDLE h_out = GetStdHandle(STD_OUTPUT_HANDLE);
+  if (h_out == nullptr || h_out == INVALID_HANDLE_VALUE || GetFileType(h_out) == FILE_TYPE_UNKNOWN) {
+    if (AttachConsole(ATTACH_PARENT_PROCESS) != 0) {
+      FILE* dummy = nullptr;
+      (void)freopen_s(&dummy, "CONOUT$", "w", stdout);
+      (void)freopen_s(&dummy, "CONOUT$", "w", stderr);
+      std::ios::sync_with_stdio();
+    }
+  }
+#endif
+}
+
 int run_preview_mode() {
+  attach_parent_console_if_needed();
   namespace ww = nv::widgets_windows;
   std::vector<ww::WidgetUpdatePayload> updates;
 
