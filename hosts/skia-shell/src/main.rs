@@ -16,6 +16,7 @@ mod window;
 
 use std::path::PathBuf;
 
+use nve_app_scene::AppPresence;
 use nve_backend_skia::gpu::GpuBackendKind;
 use nve_wire::NveWireTransportKind;
 use window::{
@@ -56,9 +57,25 @@ Options:
   --scale <factor>          HiDPI scale factor for headless rendering (default: 1.0)
   --backend <mode>          Render backend: auto, metal, vulkan, d3d, or cpu (default: auto)
   --layout <taffy|yoga>     Layout engine (default: taffy; yoga requires `--features yoga`)
+  --presence <mode>         App presence: standard, accessory, or adaptive (default: standard)
   --inspector               Start with the live Visual Layout & Recomposition Inspector enabled
   --no-hud                  Hide the top-left hot-reload HUD banner
   -h, --help                Show this help message";
+
+fn parse_presence_arg(raw: &str) -> Result<AppPresence, String> {
+    let s = raw.trim();
+    if s.eq_ignore_ascii_case("standard") {
+        Ok(AppPresence::Standard)
+    } else if s.eq_ignore_ascii_case("accessory") {
+        Ok(AppPresence::Accessory)
+    } else if s.eq_ignore_ascii_case("adaptive") {
+        Ok(AppPresence::Adaptive)
+    } else {
+        Err(format!(
+            "invalid --presence '{s}' (expected one of: standard, accessory, adaptive)"
+        ))
+    }
+}
 
 fn parse_backend_arg(raw: &str) -> Result<GpuBackendKind, String> {
     let s = raw.trim();
@@ -221,6 +238,15 @@ where
                     .next()
                     .ok_or_else(|| "--layout requires one of: taffy, yoga".to_string())?;
                 options.layout_engine = LayoutEngineChoice::parse(&raw)?;
+            }
+            "--presence" => {
+                let raw = iter
+                    .next()
+                    .ok_or_else(|| "--presence requires one of: standard, accessory, adaptive".to_string())?;
+                options.presence = parse_presence_arg(&raw)?;
+            }
+            arg if arg.starts_with("--presence=") => {
+                options.presence = parse_presence_arg(&arg["--presence=".len()..])?;
             }
             "--inspector" => {
                 options.inspector = true;
@@ -442,6 +468,23 @@ mod tests {
             .unwrap();
         assert_eq!(taffy.options.layout_engine, LayoutEngineChoice::Taffy);
         assert!(parse_args(s(&["libapp.dylib", "--layout", "bogus"])).is_err());
+    }
+
+    #[test]
+    fn parses_presence_flag() {
+        let std_cfg = parse_args(s(&["libapp.dylib", "--presence", "standard"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(std_cfg.options.presence, AppPresence::Standard);
+        let acc_cfg = parse_args(s(&["libapp.dylib", "--presence", "accessory"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(acc_cfg.options.presence, AppPresence::Accessory);
+        let adp_cfg = parse_args(s(&["libapp.dylib", "--presence=adaptive"]))
+            .unwrap()
+            .unwrap();
+        assert_eq!(adp_cfg.options.presence, AppPresence::Adaptive);
+        assert!(parse_args(s(&["libapp.dylib", "--presence", "bogus"])).is_err());
     }
 
     #[test]

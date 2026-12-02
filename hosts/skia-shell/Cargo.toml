@@ -43,6 +43,7 @@ nve-linking = { workspace = true }
 nve-system-env = { workspace = true }
 nve-haptics = { workspace = true }
 nve-desktop-menu = { workspace = true }
+nve-app-scene = { workspace = true }
 nve-camera = { workspace = true }
 nve-camera-skia = { workspace = true }
 nve-accessibility = { workspace = true }

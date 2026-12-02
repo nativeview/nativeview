@@ -4,11 +4,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use nve_abi::{NveHostEventBatchBuilder, SurfaceId};
-use nve_engine::{Frame0Meta, Viewport};
-use nve_interop::{SurfacePresentation, WindowDescriptor, WindowFlags, WindowManager};
+use nve_app_scene::{AppPresence, SurfaceOpenSpec};
+use nve_engine::{Frame0Meta, NveAppModule, Viewport};
+use nve_interop::{SurfacePresentation, WindowDescriptor, WindowFlags};
 use nve_runtime::PairReplicaClient;
 use nve_wire::PairConnectConfig;
 use winit::application::ApplicationHandler;
@@ -42,15 +43,17 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) primary_window_id: Option<WindowId>,
     primary_surface: Option<SurfaceId>,
     pub(crate) windows: HashMap<WindowId, SurfaceWindow<A>>,
+    pub(crate) headless_surfaces: BTreeMap<SurfaceId, DesktopSession<A>>,
+    pub(crate) flyout_specs: HashMap<SurfaceId, SurfaceOpenSpec>,
+    pub(crate) shared_module: Option<Arc<Mutex<NveAppModule>>>,
     pub(crate) surface_to_window: BTreeMap<SurfaceId, WindowId>,
-    pub(crate) window_manager: WindowManager,
     pub(crate) host_services: Arc<SkiaHostServices>,
     pub(crate) host_batch_builder: NveHostEventBatchBuilder,
     exit_on_primary_close: bool,
     pub(crate) close_veto_handler: Option<CloseVetoHandler>,
     pub(crate) secondary_app_factory: Option<SecondaryAppFactory<A>>,
     pub(crate) hot_reload: Option<HotReloadClient>,
-    macos_observers: Option<MacOsSystemObservers>,
+    pub(crate) macos_observers: Option<MacOsSystemObservers>,
     pub(crate) wheel_scratch: Vec<CoalescedWheel>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
 }
@@ -85,7 +88,20 @@ impl DesktopWindowHost<HotAppSlot> {
         });
 
         let host_services = SkiaHostServices::new();
-        let mut app = HotAppSlot::load(&dylib_path, options.surface_id)?;
+        let module = Arc::new(Mutex::new(NveAppModule::load_generation(
+            &dylib_path,
+            "nve-hotswap",
+            1,
+        )?));
+        let initial_key = if options.presence != AppPresence::Standard {
+            "controller"
+        } else {
+            "main"
+        };
+        let mut app = {
+            let guard = module.lock().unwrap_or_else(|e| e.into_inner());
+            HotAppSlot::from_module(&guard, options.surface_id, initial_key, &[])?
+        };
         let _ = app.bind_host_services(Some(Arc::clone(&host_services)));
         let mut session = if let Some((replica, pixel_buffer, _footer)) = prewarmed {
             DesktopSession::from_parts(
@@ -115,16 +131,20 @@ impl DesktopWindowHost<HotAppSlot> {
         }
         session.ingest_frame()?;
 
-        let factory_dylib = dylib_path;
+        let factory_mod = Arc::clone(&module);
         let factory_host = Arc::clone(&host_services);
-        let factory: SecondaryAppFactory<HotAppSlot> = Box::new(move |surface_id, _desc| {
-            let mut app = HotAppSlot::load(&factory_dylib, surface_id)?;
+        let factory: SecondaryAppFactory<HotAppSlot> = Box::new(move |surface_id, key, props| {
+            let mut app = {
+                let guard = factory_mod.lock().unwrap_or_else(|e| e.into_inner());
+                HotAppSlot::from_module(&guard, surface_id, key, props)?
+            };
             let _ = app.bind_host_services(Some(Arc::clone(&factory_host)));
             Ok(app)
         });
 
         let mut host =
             Self::from_primary_session_with_host_services(options, session, host_services);
+        host.shared_module = Some(module);
         host.secondary_app_factory = Some(factory);
         Ok(host)
     }
@@ -204,8 +224,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             primary_window_id: None,
             primary_surface: None,
             windows: HashMap::new(),
+            headless_surfaces: BTreeMap::new(),
+            flyout_specs: HashMap::new(),
+            shared_module: None,
             surface_to_window: BTreeMap::new(),
-            window_manager: WindowManager::new(),
             host_services,
             host_batch_builder: NveHostEventBatchBuilder::with_capacity(4096),
             exit_on_primary_close: true,
@@ -275,7 +297,15 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     }
 
     pub fn run(mut self) -> Result<(), DesktopHostError> {
-        let event_loop = EventLoop::<HostWakeEvent>::with_user_event()
+        let mut builder = EventLoop::<HostWakeEvent>::with_user_event();
+        #[cfg(target_os = "macos")]
+        if self.options.presence != AppPresence::Standard
+            || self.host_services.app_scene().requested_presence() != AppPresence::Standard
+        {
+            use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+            builder.with_activation_policy(ActivationPolicy::Accessory);
+        }
+        let event_loop = builder
             .build()
             .map_err(|e| DesktopHostError::EventLoop(e.to_string()))?;
         let _clip_guard = self.host_services.native_clipboard().and_then(|cb| {
@@ -348,22 +378,17 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             .ok_or_else(|| DesktopHostError::Window("cannot spawn Embedded presentation".into()))?
             .clone();
         let is_primary = presentation.is_primary();
-        let _opened = self
-            .window_manager
-            .open_window(surface_id, presentation)
-            .map_err(|e| DesktopHostError::Window(e.to_string()))?;
-
         let window = match event_loop.create_window(build_window_attributes(&desc)) {
             Ok(w) => Arc::new(w),
             Err(err) => {
-                let _ = self.window_manager.close_window(surface_id);
+                let _ = self.host_services.app_scene().on_os_surface_closed(surface_id);
                 return Err(DesktopHostError::Window(err.to_string()));
             }
         };
         let proxy = match self.proxy.clone() {
             Some(p) => p,
             None => {
-                let _ = self.window_manager.close_window(surface_id);
+                let _ = self.host_services.app_scene().on_os_surface_closed(surface_id);
                 return Err(DesktopHostError::EventLoop("event loop proxy unavailable".into()));
             }
         };
@@ -374,7 +399,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             match create_presenter(&window, self.options.preferred_backend, self.options.vsync) {
                 Ok(p) => p,
                 Err(err) => {
-                    let _ = self.window_manager.close_window(surface_id);
+                    let _ = self.host_services.app_scene().on_os_surface_closed(surface_id);
                     return Err(err);
                 }
             };
@@ -414,6 +439,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.options.vsync,
             ),
             occluded: false,
+            hibernated: false,
             scale_reconcile: super::physical_size::ScaleReconcile::Idle,
             surface_id,
             base_title: desc.title,
@@ -428,6 +454,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             animating: false,
             last_frame_time: None,
             pending_input: Default::default(),
+            transient_flyout: false,
         };
         let initial_theme = self.host_services.publish_theme_for_surface(
             surface_id,
@@ -449,74 +476,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             self.primary_window_id = Some(window_id);
             self.primary_surface = Some(surface_id);
         }
-        let _ = self.flush_window_lifecycle_events();
         Ok(window_id)
-    }
-
-    /// Composes and dispatches a per-window `ThemeChanged` snapshot for every open window using
-    /// shared global OS theme state paired with each window's own `scale_factor_x100` and
-    /// `SurfaceToken` so multi-monitor windows never clobber sibling scales.
-    pub(crate) fn dispatch_per_window_theme(&mut self) -> bool {
-        if self.windows.is_empty() {
-            let global = self.host_services.current_theme();
-            self.host_services.publish_global_theme_direct(global);
-            if let Some(primary) = self.primary_session.as_mut()
-                && primary.dispatch_host_event(&SkiaHostEvent::ThemeChanged(global))
-            {
-                let _ = primary.render_and_rasterize();
-                return true;
-            }
-            return false;
-        }
-        let mut any_handled = false;
-        for sw in self.windows.values_mut() {
-            let scale = sw.session.viewport().scale_factor;
-            let snap = self.host_services.publish_theme_for_surface(
-                sw.surface_id,
-                sw.session.direct_surface_token(),
-                scale,
-            );
-            if sw.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap)) {
-                any_handled = true;
-                if let Err(err) = sw.session.render_and_rasterize() {
-                    eprintln!("[nve-skia-shell] per-window theme render error: {err}");
-                }
-                sw.sync_ime_state();
-                sw.sync_a11y_state(false);
-                sw.request_redraw();
-            }
-        }
-        any_handled
-    }
-
-    pub(crate) fn broadcast_host_event(&mut self, event: &SkiaHostEvent) -> bool {
-        let mut any_handled = false;
-        for sw in self.windows.values_mut() {
-            if sw.session.dispatch_host_event(event) {
-                any_handled = true;
-                if let Err(err) = sw.session.render_and_rasterize() {
-                    eprintln!("[nve-skia-shell] host event render error: {err}");
-                }
-                sw.sync_ime_state();
-                sw.sync_a11y_state(false);
-                sw.request_redraw();
-            }
-        }
-        if let Some(primary) = self.primary_session.as_mut()
-            && primary.dispatch_host_event(event)
-        {
-            any_handled = true;
-            let _ = primary.render_and_rasterize();
-        }
-        any_handled
-    }
-
-    pub(crate) fn flush_window_lifecycle_events(&mut self) -> bool {
-        let events = self.window_manager.drain_events();
-        if events.is_empty() {
-            return false;
-        }
-        self.broadcast_host_event(&SkiaHostEvent::WindowLifecycle(events))
     }
 
     pub(crate) fn finalize_closed_surfaces(
@@ -540,13 +500,22 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         for (wid, sid) in wids {
             self.windows.remove(&wid);
             self.surface_to_window.remove(&sid);
+            self.flyout_specs.remove(&sid);
             self.host_services.remove_surface_scale(sid);
+        }
+        for &sid in closed {
+            self.headless_surfaces.remove(&sid);
+            self.flyout_specs.remove(&sid);
         }
         if primary_closed {
             self.primary_window_id = None;
             self.primary_surface = None;
         }
-        if self.windows.is_empty() || (primary_closed && self.exit_on_primary_close) {
+        let app_scene = self.host_services.app_scene();
+        let should_exit = app_scene.quit_requested()
+            || (app_scene.should_exit_on_last_window_closed()
+                && (self.windows.is_empty() || (primary_closed && self.exit_on_primary_close)));
+        if should_exit {
             self.save_frame0_if_configured();
             self.hot_reload.take();
             self.macos_observers.take();
@@ -554,6 +523,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.host_services.remove_surface_scale(sid);
             }
             self.windows.clear();
+            self.headless_surfaces.clear();
             self.surface_to_window.clear();
             event_loop.exit();
         }
@@ -579,12 +549,33 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             self.handle_resumed_vacant();
             return;
         }
+        if !self.headless_surfaces.is_empty() {
+            return;
+        }
         let Some(session) = self.primary_session.take() else { return; };
+        if self.options.presence != AppPresence::Standard {
+            let _ = self.host_services.app_scene().register_initial_surface(
+                self.options.surface_id,
+                "controller",
+                SurfacePresentation::Headless,
+                self.options.presence,
+            );
+            self.headless_surfaces.insert(self.options.surface_id, session);
+            self.process_app_wakes();
+            return;
+        }
         let mut flags = WindowFlags::standard();
         if self.exit_on_primary_close { flags.set(WindowFlags::EXIT_ON_CLOSE, true); }
         let desc = WindowDescriptor::new(self.options.title.clone(), self.options.width, self.options.height)
             .with_flags(flags);
-        if let Err(err) = self.spawn_os_window(event_loop, self.options.surface_id, SurfacePresentation::PrimaryWindow(desc), session) {
+        let pres = SurfacePresentation::PrimaryWindow(desc);
+        let _ = self.host_services.app_scene().register_initial_surface(
+            self.options.surface_id,
+            "main",
+            pres.clone(),
+            AppPresence::Standard,
+        );
+        if let Err(err) = self.spawn_os_window(event_loop, self.options.surface_id, pres, session) {
             eprintln!("[nve-skia-shell] failed to create primary window: {err}");
             event_loop.exit();
             return;
@@ -597,7 +588,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::HotReload => self.process_pending_hot_patches(),
             HostWakeEvent::RemoteFrame => self.process_pending_remote_frames(),
             HostWakeEvent::AppWake => self.process_app_wakes(),
-            HostWakeEvent::WindowCommand(cmd) => self.apply_window_command(event_loop, cmd),
+            HostWakeEvent::AppScene(cmd) => self.apply_app_scene_command(event_loop, *cmd),
             HostWakeEvent::SetInspector { owner_tag, flags } => self.apply_inspector_event(owner_tag, flags),
             HostWakeEvent::AccessKit(ak_ev) => self.handle_accesskit_event(ak_ev),
             HostWakeEvent::SystemWake => self.handle_system_wake(),

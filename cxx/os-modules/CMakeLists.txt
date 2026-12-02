@@ -25,7 +25,7 @@ if(NOT TARGET nve_host_cxx)
   )
 endif()
 
-foreach(_mod clipboard filesystem haptics secure-store linking system-env)
+foreach(_mod clipboard filesystem haptics secure-store linking system-env app-scene)
   string(REPLACE "-" "_" _snake "${_mod}")
   if(NOT TARGET nve_${_snake}_cxx)
     add_subdirectory(
@@ -56,6 +56,7 @@ target_link_libraries(nve_os_modules PUBLIC
   nve::secure_store_cxx
   nve::linking_cxx
   nve::system_env_cxx
+  nve::app_scene_cxx
 )
 
 if(APPLE)
@@ -66,6 +67,7 @@ if(APPLE)
     nve::secure_store_apple
     nve::linking_apple
     nve::system_env_apple
+    nve::app_scene_apple
     nve::runtime
   )
   target_link_options(nve_os_modules PRIVATE "-Wl,-exported_symbol,_nve_os_modules_*")

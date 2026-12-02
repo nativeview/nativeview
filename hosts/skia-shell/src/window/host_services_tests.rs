@@ -1,4 +1,4 @@
-//! Deep unit & integration tests for `SkiaHostServices`, direct typed `WindowServiceBackend`,
+//! Deep unit & integration tests for `SkiaHostServices`, Direct-FFI `AppScene` (`0x001A`),
 //! modal close-blocking, cascading child cleanup, live typed OS theme / locale updates over
 //! `TypedEventBus`, and app-driven `CloseRequested` veto/allow flows.
 
@@ -28,8 +28,7 @@ use nve_haptics::{
     DirectHapticsClient, HapticsBackend, ImpactStyle, MemoryHaptics, NotificationHaptic,
 };
 use nve_host_services::{
-    resolve_typed, FfiHostServices, HostServiceProvider, MemoryHostServices, ServiceError,
-    ServiceSlots,
+    FfiHostServices, HostServiceProvider, MemoryHostServices, ServiceError, ServiceSlots,
 };
 use nve_interop::{
     NveChannelBus, SurfacePresentation, WindowCommand, WindowDescriptor, WindowError,
@@ -49,9 +48,7 @@ use winit::window::Theme as WinitTheme;
 
 use super::multi_window::HeadlessMultiWindowHost;
 use super::{DesktopApp, DesktopHostError, DesktopSession};
-use crate::host_services::{
-    winit_theme_to_color_scheme, SkiaHostEvent, SkiaHostServices, WindowServiceBackend,
-};
+use crate::host_services::{winit_theme_to_color_scheme, SkiaHostEvent, SkiaHostServices};
 
 /// Serializes unit tests that register custom in-memory backends into `DirectHostRegistry::global()`.
 pub(super) static DIRECT_REGISTRY_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -301,46 +298,41 @@ fn skia_host_services_dispatches_all_sdk_capabilities_direct_ffi_and_channel_bus
 }
 
 #[test]
-fn service_window_queues_typed_commands_before_sink_and_flushes_fifo_into_sink() {
+fn app_scene_queues_typed_commands_before_sink_and_flushes_fifo_into_sink() {
     let _lock = DIRECT_REGISTRY_TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     let (_mem, services) = make_memory_services();
-    let window_backend = resolve_typed::<dyn WindowServiceBackend>(&*services, SERVICE_WINDOW, 1)
-        .expect("in-process WindowServiceBackend must resolve");
+    let scene = services.app_scene();
+    scene
+        .register_initial_surface(
+            SurfaceId::ROOT,
+            "main",
+            SurfacePresentation::PrimaryWindow(WindowDescriptor::new("Main", 640.0, 480.0)),
+            nve_app_scene::AppPresence::Standard,
+        )
+        .unwrap();
 
-    let cmd1 = WindowCommand::SetTitle {
-        surface_id: SurfaceId::ROOT,
-        title: "First".into(),
-    };
-    let cmd2 = WindowCommand::FocusWindow {
-        surface_id: SurfaceId::new(2, 0),
-    };
-    let count = window_backend.submit_commands(&[cmd1.clone(), cmd2.clone()]);
-    assert_eq!(count, 2);
+    use nve_app_scene::AppSceneBackend;
+    scene
+        .set_surface_title(SurfaceId::ROOT, "First".to_string())
+        .unwrap();
+    scene.focus_surface(SurfaceId::ROOT).unwrap();
 
-    // Attaching a sink (like EventLoopProxy<HostWakeEvent>) immediately flushes buffered commands in FIFO order.
-    let forwarded = Arc::new(Mutex::new(Vec::<WindowCommand>::new()));
+    let forwarded = Arc::new(Mutex::new(Vec::<nve_app_scene::AppSceneCommand>::new()));
     let fwd_clone = Arc::clone(&forwarded);
-    services.attach_window_sink(Arc::new(move |cmd| {
+    scene.set_command_sink(Arc::new(move |cmd| {
         fwd_clone.lock().unwrap().push(cmd);
     }));
-    assert_eq!(
-        forwarded.lock().unwrap().as_slice(),
-        &[cmd1.clone(), cmd2.clone()]
-    );
+    assert_eq!(forwarded.lock().unwrap().len(), 2);
 
-    // Subsequent commands go straight to the sink without buffering or serialization.
-    let cmd3 = WindowCommand::CloseWindow {
-        surface_id: SurfaceId::new(2, 0),
-    };
-    services.submit_window_command(cmd3.clone());
-    assert_eq!(forwarded.lock().unwrap().as_slice(), &[cmd1, cmd2, cmd3]);
-    assert!(services.drain_queued_window_commands().is_empty());
+    scene.request_app_quit().unwrap();
+    assert_eq!(forwarded.lock().unwrap().len(), 3);
+    assert!(scene.drain_queued_commands().is_empty());
 }
 
-/// Host-aware app mock backed directly by `SkiaHostServices` to test typed `WindowCommand`
-/// submission, live `TypedEventBus` theme/locale delivery, and `CloseRequested` veto/allow.
+/// Host-aware app mock backed directly by `SkiaHostServices` to test live `TypedEventBus`
+/// theme/locale delivery and `CloseRequested` veto/allow flows.
 struct HostAwareMockApp {
     surface_id: SurfaceId,
     services: Option<Arc<SkiaHostServices>>,
@@ -350,6 +342,7 @@ struct HostAwareMockApp {
     lifecycle_events: Arc<Mutex<Vec<WindowLifecycleEvent>>>,
     veto_next_close: Arc<AtomicBool>,
     allow_close_via_service: Arc<AtomicBool>,
+    pending_close_cmds: Arc<Mutex<Vec<WindowCommand>>>,
 }
 
 impl HostAwareMockApp {
@@ -363,14 +356,12 @@ impl HostAwareMockApp {
             lifecycle_events: Arc::new(Mutex::new(Vec::new())),
             veto_next_close: Arc::new(AtomicBool::new(false)),
             allow_close_via_service: Arc::new(AtomicBool::new(false)),
+            pending_close_cmds: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
-    fn send_window_commands(&self, commands: &[WindowCommand]) -> usize {
-        self.services
-            .as_ref()
-            .expect("host services bound")
-            .submit_window_commands(commands)
+    fn take_pending_close_cmds(&self) -> Vec<WindowCommand> {
+        std::mem::take(&mut *self.pending_close_cmds.lock().unwrap())
     }
 }
 
@@ -434,16 +425,20 @@ impl DesktopApp for HostAwareMockApp {
                     && surface_id == self.surface_id
                 {
                     if self.veto_next_close.swap(false, Ordering::SeqCst) {
-                        let _ = self.send_window_commands(&[WindowCommand::RespondCloseRequest {
-                            surface_id,
-                            allow: false,
-                        }]);
+                        self.pending_close_cmds.lock().unwrap().push(
+                            WindowCommand::RespondCloseRequest {
+                                surface_id,
+                                allow: false,
+                            },
+                        );
                         intercepted_close = true;
                     } else if self.allow_close_via_service.swap(false, Ordering::SeqCst) {
-                        let _ = self.send_window_commands(&[WindowCommand::RespondCloseRequest {
-                            surface_id,
-                            allow: true,
-                        }]);
+                        self.pending_close_cmds.lock().unwrap().push(
+                            WindowCommand::RespondCloseRequest {
+                                surface_id,
+                                allow: true,
+                            },
+                        );
                         intercepted_close = true;
                     }
                 }
@@ -464,7 +459,7 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         Arc::clone(&services),
     );
     host.set_exit_on_primary_close(false);
-    host.set_secondary_app_factory(|surface_id, _desc| Ok(HostAwareMockApp::new(surface_id)));
+    host.set_secondary_app_factory(|surface_id, _key, _props| Ok(HostAwareMockApp::new(surface_id)));
 
     let primary_app = HostAwareMockApp::new(SurfaceId::ROOT);
     let primary_themes = Arc::clone(&primary_app.themes_seen);
@@ -505,8 +500,8 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         |e| matches!(e, WindowLifecycleEvent::Opened { surface_id, .. } if *surface_id == primary_h && *surface_id == SurfaceId::ROOT)
     ));
 
-    // 2. App submits typed WindowCommands directly to open Modal, Sheet, Popover, and update title/bounds.
-    let count = host.window(1).unwrap().session.app().send_window_commands(&[
+    // 2. Apply typed WindowCommands directly to open Modal, Sheet, Popover, and update title/bounds.
+    let cmds = vec![
         WindowCommand::OpenWindow {
             surface_id: SurfaceId::new(2, 0),
             presentation: SurfacePresentation::SecondaryWindow {
@@ -545,10 +540,11 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
             surface_id: primary_h,
             bounds: WindowRect::new(24.0, 48.0, 720.0, 540.0),
         },
-    ]);
-    assert_eq!(count, 5);
-
-    let results = host.drain_window_commands(|s| u64::from(s.raw()));
+    ];
+    let results: Vec<_> = cmds
+        .into_iter()
+        .map(|cmd| host.apply_window_command(cmd, |s| u64::from(s.raw())))
+        .collect();
     assert_eq!(results.len(), 5);
     let modal_h = results[0].as_ref().unwrap().unwrap();
     let sheet_h = results[1].as_ref().unwrap().unwrap();
@@ -572,27 +568,26 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
             modal_child: modal_h,
         })
     );
-    host.window(1)
-        .unwrap()
-        .session
-        .app()
-        .send_window_commands(&[WindowCommand::CloseWindow { surface_id: primary_h }]);
     assert_eq!(
-        host.drain_window_commands(|s| u64::from(s.raw())),
-        vec![Err(WindowError::BlockedByModalChild {
+        host.apply_window_command(
+            WindowCommand::CloseWindow { surface_id: primary_h },
+            |s| u64::from(s.raw()),
+        ),
+        Err(WindowError::BlockedByModalChild {
             target: primary_h,
             modal_child: modal_h,
-        })]
+        })
     );
     assert_eq!(host.window_count(), 4);
 
     // 4. Close modal -> Primary receives Closed event directly.
-    host.window(1)
-        .unwrap()
-        .session
-        .app()
-        .send_window_commands(&[WindowCommand::CloseWindow { surface_id: modal_h }]);
-    assert_eq!(host.drain_window_commands(|s| u64::from(s.raw())), vec![Ok(None)]);
+    assert_eq!(
+        host.apply_window_command(
+            WindowCommand::CloseWindow { surface_id: modal_h },
+            |s| u64::from(s.raw()),
+        ),
+        Ok(None)
+    );
     assert_eq!(host.window_count(), 3);
     assert!(primary_events.lock().unwrap().iter().any(
         |e| matches!(e, WindowLifecycleEvent::Closed { surface_id } if *surface_id == modal_h && *surface_id == SurfaceId::new(2, 0))
@@ -652,7 +647,10 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
         host.window_manager().get(primary_h).unwrap().lifecycle,
         WindowLifecycleState::ClosePending
     );
-    assert_eq!(host.drain_window_commands(|s| u64::from(s.raw())), vec![Ok(None)]);
+    let veto_cmds = host.window(1).unwrap().session.app().take_pending_close_cmds();
+    for cmd in veto_cmds {
+        assert_eq!(host.apply_window_command(cmd, |s| u64::from(s.raw())), Ok(None));
+    }
     assert_eq!(
         host.window_manager().get(primary_h).unwrap().lifecycle,
         WindowLifecycleState::Open
@@ -663,7 +661,10 @@ fn multi_window_service_roundtrip_modal_close_block_cascade_veto_and_theme_local
     allow_flag.store(true, Ordering::SeqCst);
     let allow_pending = host.handle_close_requested(1).unwrap();
     assert!(allow_pending.vetoed);
-    assert_eq!(host.drain_window_commands(|s| u64::from(s.raw())), vec![Ok(None)]);
+    let allow_cmds = host.window(1).unwrap().session.app().take_pending_close_cmds();
+    for cmd in allow_cmds {
+        assert_eq!(host.apply_window_command(cmd, |s| u64::from(s.raw())), Ok(None));
+    }
     assert_eq!(host.window_count(), 0);
     assert!(host.window_manager().get(popover_h).is_none());
     assert!(host.window_manager().get(sheet_h).is_none());

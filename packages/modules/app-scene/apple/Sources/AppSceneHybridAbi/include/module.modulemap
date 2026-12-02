@@ -1,0 +1,3 @@
+// `AppSceneHybridAbi` is defined once under `cxx/include/module.modulemap` (next to the
+// generated `AppSceneHybridAbi.generated.h` header from `nve codegen abi`).
+extern module AppSceneHybridAbi "../../../../cxx/include/module.modulemap"

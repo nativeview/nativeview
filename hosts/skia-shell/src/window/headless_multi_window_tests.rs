@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, Viewport};
-use nve_interop::{SurfacePresentation, WindowCommand, WindowDescriptor, WindowError, WindowManager};
+use nve_interop::{SurfacePresentation, WindowCommand, WindowError, WindowManager};
 use nve_system_env::LocaleSnapshot;
 use winit::window::Theme as WinitTheme;
 
@@ -83,7 +83,7 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
 
     pub fn set_secondary_app_factory<F>(&mut self, factory: F)
     where
-        F: FnMut(SurfaceId, &WindowDescriptor) -> Result<A, DesktopHostError> + 'static,
+        F: FnMut(SurfaceId, &str, &[u8]) -> Result<A, DesktopHostError> + 'static,
     {
         self.secondary_app_factory = Some(Box::new(factory));
     }
@@ -216,7 +216,7 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
         let applied = apply_physical_size(
             &mut win.session,
             &self.host_services,
-            &mut self.window_manager,
+            Some(&mut self.window_manager),
             win.surface_id,
             extent,
             scale,
@@ -253,7 +253,7 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
         }
         self.window_manager.request_close(surface_id)?;
         let app_intercepted = self.flush_window_lifecycle_events();
-        if app_intercepted || self.host_services.has_pending_close_response(surface_id) {
+        if app_intercepted {
             return Ok(CloseOutcome {
                 vetoed: true,
                 closed_handles: Vec::new(),
@@ -285,7 +285,6 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
         surface_id: SurfaceId,
         allow: bool,
     ) -> Result<CloseOutcome, WindowError> {
-        self.host_services.take_pending_close_response(surface_id);
         if allow && let Some(modal_child) = self.window_manager.active_modal_blocker(surface_id) {
             let _ = self.window_manager.respond_close_request(surface_id, false);
             return Err(WindowError::BlockedByModalChild {
@@ -308,7 +307,7 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
                     .ok_or_else(|| WindowError::InvalidDescriptor("Embedded presentation".into()))?
                     .clone();
                 let app = match self.secondary_app_factory.as_mut() {
-                    Some(factory) => factory(surface_id, &desc)
+                    Some(factory) => factory(surface_id, &desc.title, &[])
                         .map_err(|e| WindowError::InvalidDescriptor(e.to_string()))?,
                     None => {
                         return Err(WindowError::InvalidDescriptor(
@@ -341,17 +340,6 @@ impl<K: Eq + Hash + Copy, A: DesktopApp> HeadlessMultiWindowHost<K, A> {
                 Ok(res)
             }
         }
-    }
-
-    pub fn drain_window_commands(
-        &mut self,
-        mut key_alloc: impl FnMut(SurfaceId) -> K,
-    ) -> Vec<Result<Option<SurfaceId>, WindowError>> {
-        self.host_services
-            .drain_queued_window_commands()
-            .into_iter()
-            .map(|cmd| self.apply_window_command(cmd, &mut key_alloc))
-            .collect()
     }
 
     pub fn simulate_theme_change(&mut self, theme: WinitTheme) -> bool {

@@ -414,6 +414,7 @@ impl<A: DesktopApp> DesktopSession<A> {
 
     /// Dispatches a direct typed [`SkiaHostEvent`] into the mounted app with zero serialization.
     pub fn dispatch_host_event(&mut self, event: &SkiaHostEvent) -> bool {
+        #[allow(irrefutable_let_patterns)]
         if let SkiaHostEvent::ThemeChanged(theme) = event {
             let (store, backend) = self.replica.store_and_backend_mut();
             backend.set_reduced_motion(store, theme.reduced_motion);
@@ -475,11 +476,7 @@ impl<A: DesktopApp> DesktopSession<A> {
     ) -> Result<(), DesktopHostError> {
         let pw = physical_width.max(1);
         let ph = physical_height.max(1);
-        let scale = if scale_factor.is_finite() && scale_factor > 0.0 {
-            scale_factor
-        } else {
-            1.0
-        };
+        let scale = if scale_factor.is_finite() && scale_factor > 0.0 { scale_factor } else { 1.0 };
         self.physical_size = (pw, ph);
         self.viewport = Viewport {
             width: pw as f32 / scale,

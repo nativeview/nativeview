@@ -182,6 +182,17 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 /// Submits a raw `NVE2` keyframe or delta frame directly (`submit_nve2`) while no app is attached.
 - (BOOL)submitNve2Frame:(NSData *)frame;
 
+/// Attaches this host to a shared `NveModuleHandle` (`rt_module_load`) with its logical `surfaceKey`.
+- (BOOL)attachModule:(NveModuleHandle)module
+           surfaceId:(uint32_t)surfaceId
+          surfaceKey:(NSString *)surfaceKey
+        initialProps:(nullable NSData *)initialProps
+               error:(NSError *_Nullable *_Nullable)error;
+/// Measures intrinsic content size via `NVE_IFACE_LAYOUT = 2` (`measure_surface`).
+- (BOOL)measureSurfaceWithMaxWidth:(float)maxWidth maxHeight:(float)maxHeight outSize:(CGSize *)outSize;
+/// Invoked on the main queue whenever `set_intrinsic_size_invalidated_callback` fires.
+@property (nonatomic, copy, nullable) void (^onIntrinsicSizeInvalidated)(void);
+
 @end
 
 NS_ASSUME_NONNULL_END

@@ -35,8 +35,8 @@ endmacro()
 # Adds all OS module subdirectories (7 core + opt-in `webview`, idempotent).
 function(nve_add_os_module_specs)
   get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
-  set(_caps clipboard filesystem secure-store linking system-env haptics desktop-menu webview)
-  set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu webview)
+  set(_caps clipboard filesystem secure-store linking system-env haptics desktop-menu webview app-scene)
+  set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu webview app_scene)
   list(LENGTH _caps _count)
   math(EXPR _last "${_count} - 1")
   foreach(_i RANGE 0 ${_last})
@@ -69,6 +69,7 @@ function(nve_add_apple_os_modules)
     nve::system_env_apple
     nve::haptics_apple
     nve::desktop_menu_apple
+    nve::app_scene_apple
     PARENT_SCOPE
   )
 endfunction()

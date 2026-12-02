@@ -8,7 +8,8 @@ use nve_backend_skia::gpu::{
 };
 
 use super::multi_window::{
-    attach_hardware_presenter, create_cpu_presenter, SurfaceWindow, WindowPresenter,
+    attach_hardware_presenter, create_cpu_presenter, create_presenter, SurfaceWindow,
+    WindowPresenter,
 };
 use super::session::OffscreenMode;
 use super::window_host::DesktopWindowHost;
@@ -259,6 +260,76 @@ impl<A: DesktopApp> SurfaceWindow<A> {
             }
         }
     }
+
+    /// Stops vsync pacing, trims GPU/renderer/session caches, and drops any
+    /// `WindowPresenter::Hardware` swapchain to `Vacant` (preserving `[INV:gpu-context-loss-drop-order]`).
+    pub(crate) fn vacate_hardware_presenter(&mut self) {
+        if let Some(pacer) = self.vsync_pacer.as_mut() {
+            pacer.set_active(false);
+        }
+        self.redraw_pending = false;
+        match &mut self.presenter {
+            WindowPresenter::Hardware(hw) => {
+                hw.trim_gpu_memory(MemoryPressureLevel::Background);
+                self.presenter = WindowPresenter::Vacant;
+            }
+            #[cfg(target_os = "macos")]
+            WindowPresenter::IoSurface { renderer, .. } => {
+                renderer.trim_memory(MemoryPressureLevel::Background);
+            }
+            WindowPresenter::Softbuffer { renderer, .. } => {
+                renderer.trim_memory(MemoryPressureLevel::Background);
+            }
+            WindowPresenter::Vacant => {}
+        }
+        self.session.trim_memory(MemoryPressureLevel::Background);
+    }
+
+    /// Hibernates this window to idle residency: hides the OS window and vacates its GPU swapchain
+    /// while preserving `DesktopSession` UI state.
+    pub(crate) fn hibernate(&mut self) {
+        self.hibernated = true;
+        self.window.set_visible(false);
+        self.vacate_hardware_presenter();
+    }
+
+    /// Wakes a hibernated window: lazily recreates its presenter when `Vacant` (respecting
+    /// `degraded_to_cpu` and falling back to CPU so a woken window never remains `Vacant`),
+    /// shows & focuses the OS window, and schedules an immediate redraw.
+    pub(crate) fn wake_from_hibernation(&mut self) {
+        self.hibernated = false;
+        self.redraw_pending = false;
+        if matches!(self.presenter, WindowPresenter::Vacant) {
+            let rebuilt = if self.recovery.degraded_to_cpu {
+                create_cpu_presenter(&self.window, Some("degraded to CPU before hibernation".into()))
+            } else {
+                create_presenter(
+                    &self.window,
+                    self.recovery.preferred_backend,
+                    self.recovery.vsync,
+                )
+            };
+            match rebuilt {
+                Ok(presenter) => {
+                    self.session.set_offscreen_mode(
+                        if matches!(presenter, WindowPresenter::Hardware(_)) {
+                            OffscreenMode::HardwareWindow
+                        } else {
+                            OffscreenMode::CpuOnly
+                        },
+                    );
+                    self.presenter = presenter;
+                }
+                Err(err) => {
+                    eprintln!("[nve-skia-shell] failed to rebuild presenter on wake: {err}");
+                    self.degrade_to_softbuffer(format!("wake presenter fallback: {err}"));
+                }
+            }
+        }
+        self.window.set_visible(true);
+        self.window.focus_window();
+        self.request_redraw();
+    }
 }
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
@@ -268,26 +339,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     pub(crate) fn handle_suspended(&mut self) {
         nve_backend_skia::ImageCache::shared().trim_memory(MemoryPressureLevel::Background);
         for sw in self.windows.values_mut() {
-            if let Some(pacer) = sw.vsync_pacer.as_mut() {
-                pacer.set_active(false);
-            }
-            sw.redraw_pending = false;
             sw.recovery.mark_suspended();
-            match &mut sw.presenter {
-                WindowPresenter::Hardware(hw) => {
-                    hw.trim_gpu_memory(MemoryPressureLevel::Background);
-                    sw.presenter = WindowPresenter::Vacant;
-                }
-                #[cfg(target_os = "macos")]
-                WindowPresenter::IoSurface { renderer, .. } => {
-                    renderer.trim_memory(MemoryPressureLevel::Background);
-                }
-                WindowPresenter::Softbuffer { renderer, .. } => {
-                    renderer.trim_memory(MemoryPressureLevel::Background);
-                }
-                WindowPresenter::Vacant => {}
-            }
-            sw.session.trim_memory(MemoryPressureLevel::Background);
+            sw.vacate_hardware_presenter();
         }
     }
 
@@ -298,6 +351,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         for sw in self.windows.values_mut() {
             sw.redraw_pending = false;
             let was_suspended = std::mem::replace(&mut sw.recovery.suspended, false);
+            if sw.hibernated {
+                continue;
+            }
             if was_suspended && matches!(sw.presenter, WindowPresenter::Vacant) {
                 sw.try_rebuild_hardware_presenter(now);
             }
@@ -309,6 +365,9 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     pub(crate) fn handle_system_wake(&mut self) {
         let now = Instant::now();
         for sw in self.windows.values_mut() {
+            if sw.hibernated {
+                continue;
+            }
             sw.redraw_pending = false;
             if let Some(pacer) = sw.vsync_pacer.as_mut() {
                 pacer.sync_display(&sw.window);
@@ -348,7 +407,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     pub(crate) fn handle_image_decoded(&mut self) {
         nve_backend_skia::ImageCache::shared().clear_wake_pending();
         for sw in self.windows.values_mut() {
-            if !sw.occluded {
+            if !sw.occluded && !sw.hibernated {
                 sw.request_redraw();
             }
         }
@@ -358,7 +417,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     pub(crate) fn handle_external_frame(&mut self) {
         self.host_services.clear_external_frame_wake();
         for sw in self.windows.values_mut() {
-            if !sw.occluded && sw.session.has_external_texture_ops() {
+            if !sw.occluded && !sw.hibernated && sw.session.has_external_texture_ops() {
                 sw.request_redraw();
             }
         }
@@ -369,6 +428,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         let now = Instant::now();
         for sw in self.windows.values_mut() {
             if !sw.recovery.suspended
+                && !sw.hibernated
                 && matches!(sw.presenter, WindowPresenter::Vacant)
                 && sw.recovery.take_due_retry(now)
             {
@@ -377,7 +437,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         }
         self.windows
             .values()
-            .filter(|sw| !sw.recovery.suspended)
+            .filter(|sw| !sw.recovery.suspended && !sw.hibernated)
             .filter_map(|sw| sw.recovery.next_retry_at())
             .min()
     }

@@ -18,7 +18,9 @@ pub mod generated {
 }
 
 pub mod convert;
+pub mod coordinator;
 mod memory;
+pub mod native;
 pub mod policy;
 pub mod validate;
 
@@ -38,7 +40,12 @@ pub use generated::{
     SurfaceLifecycleKind, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,
     NVE_MOD_APP_SCENE_SCHEMA_HASH, NVE_MOD_APP_SCENE_SERVICE_ID,
 };
+pub use coordinator::{
+    AppSceneCommand, AppSceneCommandSink, HostAppScene, OsCloseAction, ResolvedStatusAnchor,
+    StatusItemAnchorResolver,
+};
 pub use memory::MemoryAppScene;
+pub use native::NativeAppScenePlatform;
 pub use policy::{
     APP_SCENE_POLICY, APP_SCENE_SURFACE_POLICY, FLYOUT_ANCHOR_GAP_PX, FLYOUT_SCREEN_MARGIN_PX,
     MAX_APP_BADGE_BYTES, MAX_INITIAL_PROPS_BYTES, MAX_SURFACE_KEY_BYTES, MAX_TRAY_ICON_DIM_PX,
@@ -255,7 +262,8 @@ impl SurfaceOpenSpec {
             width,
             height,
         );
-        spec.flags = (WindowFlags::RESIZABLE | WindowFlags::ALWAYS_ON_TOP).bits();
+        spec.flags =
+            (WindowFlags::RESIZABLE | WindowFlags::ALWAYS_ON_TOP | WindowFlags::TRANSPARENT).bits();
         spec.material = SurfaceMaterial::WindowBackdrop;
         spec.follow_active_space = true;
         spec
@@ -297,7 +305,7 @@ impl SurfaceOpenSpec {
             size.height,
         );
         spec.singleton = true;
-        spec.flags = WindowFlags::ALWAYS_ON_TOP.bits();
+        spec.flags = (WindowFlags::ALWAYS_ON_TOP | WindowFlags::TRANSPARENT).bits();
         spec.anchor_kind = FlyoutAnchorKind::StatusItem;
         spec.anchor_id = tray_id;
         spec.anchor_rect = anchor_rect;
@@ -327,7 +335,7 @@ impl SurfaceOpenSpec {
             size.height,
         );
         spec.singleton = true;
-        spec.flags = WindowFlags::ALWAYS_ON_TOP.bits();
+        spec.flags = (WindowFlags::ALWAYS_ON_TOP | WindowFlags::TRANSPARENT).bits();
         spec.parent_surface_id = parent.raw();
         spec.anchor_kind = FlyoutAnchorKind::SurfaceRect;
         spec.anchor_rect = Some(anchor_rect);

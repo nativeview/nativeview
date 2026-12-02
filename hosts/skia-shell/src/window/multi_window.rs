@@ -11,13 +11,14 @@ use std::time::Instant;
 use accesskit_winit::Adapter as AccessKitAdapter;
 use nve_abi::SurfaceId;
 use nve_accessibility::AccessKitTreeBridge;
+use nve_app_scene::AppSceneCommand;
 use nve_backend_skia::gpu::{
     FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter, GpuSurfaceConfig,
     GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SkiaCanvasRenderer,
 };
 use nve_backend_skia::CursorKind;
 use nve_engine::LayoutRect;
-use nve_interop::{WindowCommand, WindowDescriptor, WindowFlags, WindowState};
+use nve_interop::{WindowDescriptor, WindowFlags, WindowState};
 use softbuffer::{Context, Surface};
 use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
 use winit::keyboard::ModifiersState;
@@ -39,7 +40,7 @@ pub enum HostWakeEvent {
     HotReload,
     RemoteFrame,
     AppWake,
-    WindowCommand(WindowCommand),
+    AppScene(Box<AppSceneCommand>),
     SetInspector { owner_tag: u64, flags: Option<u8> },
     AccessKit(accesskit_winit::Event),
     SystemWake,
@@ -57,7 +58,7 @@ impl From<accesskit_winit::Event> for HostWakeEvent {
 
 pub(crate) type CloseVetoHandler = Box<dyn FnMut(SurfaceId) -> bool>;
 pub(crate) type SecondaryAppFactory<A> =
-    Box<dyn FnMut(SurfaceId, &WindowDescriptor) -> Result<A, DesktopHostError>>;
+    Box<dyn FnMut(SurfaceId, &str, &[u8]) -> Result<A, DesktopHostError>>;
 
 pub(crate) enum WindowPresenter {
     Hardware(GpuSwapchain),
@@ -91,6 +92,7 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) session: DesktopSession<A>,
     pub(crate) recovery: PresenterRecoveryState,
     pub(crate) occluded: bool,
+    pub(crate) hibernated: bool,
     pub(crate) scale_reconcile: super::physical_size::ScaleReconcile,
     pub(crate) surface_id: SurfaceId,
     pub(crate) base_title: String,
@@ -105,6 +107,7 @@ pub struct SurfaceWindow<A: DesktopApp> {
     pub(crate) animating: bool,
     pub(crate) last_frame_time: Option<Instant>,
     pub(crate) pending_input: super::scroll_input::PendingWindowInput,
+    pub(crate) transient_flyout: bool,
 }
 
 impl<A: DesktopApp> SurfaceWindow<A> {
@@ -112,7 +115,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
     /// `redraw_pending`.
     #[inline]
     pub(crate) fn request_redraw(&mut self) {
-        if super::vsync::claim_redraw(&mut self.redraw_pending, self.occluded) {
+        if !self.hibernated && super::vsync::claim_redraw(&mut self.redraw_pending, self.occluded) {
             self.window.request_redraw();
         }
     }
@@ -164,7 +167,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
     }
 
     pub(crate) fn present_pixels(&mut self) {
-        if self.occluded {
+        if self.occluded || self.hibernated {
             return;
         }
         let mut lost_reason: Option<GpuContextLossReason> = None;

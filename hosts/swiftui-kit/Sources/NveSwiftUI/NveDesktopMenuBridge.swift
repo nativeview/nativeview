@@ -4,48 +4,75 @@ import Foundation
 import NveDesktopMenuApple
 import NveHost
 
-/// Thin RAII bridge registering `NveDesktopMenuAppleHost` onto an `NveRuntimeSession`
-/// via ABI v8 Direct-First Hybrid FFI (`register_host_ops` / `unregister_host_ops` /
-/// `wire_bridge` / `direct_event_emit`). Stores the `unregister_host_ops` callback directly
-/// inside `DesktopMenuHostRegistration` so teardown always drains `DirectHostRegistry::global()`
-/// even if `session` was already deallocated.
-public final class NveDesktopMenuBridge {
-    public let host: NveDesktopMenuAppleHost
-    public let registration: DesktopMenuHostRegistration
+/// Shared RAII bridge base registering an event-sink-bearing Apple Direct-FFI host onto an
+/// `NveRuntimeSession` (`register_host_ops` / `unregister_host_ops` / `wire_bridge` /
+/// `direct_event_emit`).
+public class NveDirectSessionBridge<Host: AnyObject, Registration: AnyObject> {
+    public let host: Host
+    public let registration: Registration
 
-    public init(applyToNSApp: Bool = true) {
-        self.host = NveDesktopMenuAppleHost(applyToNSApp: applyToNSApp)
-        self.registration = DesktopMenuHostRegistration(host)
+    private let setSinkFn: (Host, NveDirectEventSink) -> Void
+    private let shutdownFn: (Host) -> Void
+    private let registerFn: (Registration, NveDirectRegisterOpsFn, NveDirectUnregisterOpsFn?, NveDirectRegisterWireBridgeFn?) -> Int32
+    private let unregisterFn: (Registration) -> Void
+
+    init(
+        host: Host,
+        registration: Registration,
+        setSink: @escaping (Host, NveDirectEventSink) -> Void,
+        shutdown: @escaping (Host) -> Void,
+        register: @escaping (Registration, NveDirectRegisterOpsFn, NveDirectUnregisterOpsFn?, NveDirectRegisterWireBridgeFn?) -> Int32,
+        unregister: @escaping (Registration) -> Void
+    ) {
+        self.host = host
+        self.registration = registration
+        self.setSinkFn = setSink
+        self.shutdownFn = shutdown
+        self.registerFn = register
+        self.unregisterFn = unregister
     }
 
-    /// Registers the desktop-menu host ops table (and wire bridge for `nve pair`) into `session`'s
-    /// Direct-FFI registry and wires `session.directEventSink` for AppKit menu/tray push events.
     @discardableResult
     public func register(
         with session: NveRuntimeSession,
         wireRegisterFn: NveDirectRegisterWireBridgeFn? = nil
     ) -> Int32 {
         unregister()
-        host.setEventSink(session.directEventSink)
-        let rc = registration.register(
-            with: session.directRegisterOpsFn,
-            unregister: session.directUnregisterOpsFn,
-            wireRegister: wireRegisterFn ?? session.directRegisterWireBridgeFn
+        setSinkFn(host, session.directEventSink)
+        let rc = registerFn(
+            registration,
+            session.directRegisterOpsFn,
+            session.directUnregisterOpsFn,
+            wireRegisterFn ?? session.directRegisterWireBridgeFn
         )
         if rc < 0 {
-            host.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
+            setSinkFn(host, NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
         }
         return rc
     }
 
-    /// Clears the event sink and unregisters the desktop-menu host ops table from the runtime registry.
     public func unregister() {
-        host.setEventSink(NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
-        registration.unregister()
+        setSinkFn(host, NveDirectEventSink(sink_ctx: nil, emit_fn: nil))
+        unregisterFn(registration)
     }
 
     deinit {
-        host.shutdown()
-        registration.unregister()
+        shutdownFn(host)
+        unregisterFn(registration)
+    }
+}
+
+/// Thin RAII bridge registering `NveDesktopMenuAppleHost` onto an `NveRuntimeSession`.
+public final class NveDesktopMenuBridge: NveDirectSessionBridge<NveDesktopMenuAppleHost, DesktopMenuHostRegistration> {
+    public init(applyToNSApp: Bool = true) {
+        let host = NveDesktopMenuAppleHost(applyToNSApp: applyToNSApp)
+        super.init(
+            host: host,
+            registration: DesktopMenuHostRegistration(host),
+            setSink: { $0.setEventSink($1) },
+            shutdown: { $0.shutdown() },
+            register: { $0.register(with: $1, unregister: $2, wireRegister: $3) },
+            unregister: { $0.unregister() }
+        )
     }
 }

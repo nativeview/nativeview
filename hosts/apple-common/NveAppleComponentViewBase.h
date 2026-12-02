@@ -62,6 +62,8 @@ typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString 
 /// `nil` when `libnve_runtime` is not linked into the process.
 @property (nonatomic, strong, readonly, nullable) NveAppleComponentHost *nveHost;
 @property (nonatomic, copy, nullable) NveAppleEventHandler onNveEvent;
+/// Invoked when an `Escape` / `cancelOperation:` press is not consumed by any in-surface overlay.
+@property (nonatomic, copy, nullable) void (^onUnconsumedEscape)(void);
 @property (nonatomic, readonly) uint32_t nveSurfaceId;
 @property (nonatomic, readonly) uint32_t nveNodeCount;
 @property (nonatomic, readonly) uint32_t nveLastReconciledDirtyCount;

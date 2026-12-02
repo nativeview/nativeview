@@ -5,6 +5,7 @@
 #ifndef NVE_OS_MODULES_C_API_H
 #define NVE_OS_MODULES_C_API_H
 
+#include <nve/app_scene/AppSceneHybridAbi.generated.h>
 #include <nve/clipboard/ClipboardHybridAbi.generated.h>
 #include <nve/filesystem/FilesystemHybridAbi.generated.h>
 #include <nve/haptics/HapticsHybridAbi.generated.h>
@@ -115,6 +116,17 @@ NVE_OS_MODULES_API int32_t nve_os_modules_system_env_notify_theme_changed(
 NVE_OS_MODULES_API int32_t nve_os_modules_system_env_notify_locale_changed(
     const NveModSystemEnvHostOps* ops,
     NveSurfaceToken target);
+
+/* Creates a canonical OS app-scene host ops table (Apple on macOS/iOS; NULL until Win32/Linux cores land). */
+NVE_OS_MODULES_API const NveModAppSceneHostOps* nve_os_modules_app_scene_create(void);
+
+/* Destroys an app-scene ops table created by `nve_os_modules_app_scene_create`. NULL is a no-op. */
+NVE_OS_MODULES_API void nve_os_modules_app_scene_destroy(const NveModAppSceneHostOps* ops);
+
+/* Attaches (or detaches, with a NULL `emit_fn`) the runtime app-scene event sink. */
+NVE_OS_MODULES_API void nve_os_modules_app_scene_set_event_sink(
+    const NveModAppSceneHostOps* ops,
+    NveDirectEventSink sink);
 
 #ifdef __cplusplus
 }

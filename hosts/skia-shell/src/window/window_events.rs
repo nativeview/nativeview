@@ -2,9 +2,10 @@
 
 use std::time::Instant;
 
+use nve_app_scene::{AppSceneBackend, OsCloseAction, ScreenRect};
 use nve_backend_skia::gpu::{GpuFramePresenter, MemoryPressureLevel};
-use nve_interop::{WindowError, WindowRect};
 use winit::event::{ElementState, WindowEvent};
+use winit::keyboard::{Key, NamedKey};
 use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowId;
 
@@ -51,7 +52,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if let Err(err) = apply_physical_size(
             &mut sw.session,
             &self.host_services,
-            &mut self.window_manager,
+            None,
             sw.surface_id,
             extent,
             scale,
@@ -61,7 +62,6 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         sw.sync_ime_state();
         sw.sync_a11y_state(true);
         sw.request_redraw();
-        let _ = self.flush_window_lifecycle_events();
     }
 
     pub(crate) fn dispatch_window_event(
@@ -84,30 +84,36 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let Some(surface_id) = self.windows.get(&window_id).map(|w| w.surface_id) else {
                     return;
                 };
-                if let Some(modal_child) = self.window_manager.active_modal_blocker(surface_id) {
-                    if let Some(modal_wid) = self.window_id_for_surface(modal_child)
-                        && let Some(modal_win) = self.windows.get(&modal_wid)
-                    {
-                        modal_win.window.focus_window();
+                match self.host_services.app_scene().request_os_close(surface_id) {
+                    OsCloseAction::BlockedByModal(modal_child) => {
+                        if let Some(modal_wid) = self.window_id_for_surface(modal_child)
+                            && let Some(modal_win) = self.windows.get(&modal_wid)
+                        {
+                            modal_win.window.focus_window();
+                        }
                     }
-                    return;
-                }
-                if self.window_manager.request_close(surface_id).is_err() {
-                    return;
-                }
-                let app_intercepted = self.flush_window_lifecycle_events();
-                if app_intercepted || self.host_services.has_pending_close_response(surface_id) {
-                    return;
-                }
-                let allow = match self.close_veto_handler.as_mut() {
-                    Some(cb) => cb(surface_id),
-                    None => true,
-                };
-                if let Ok(closed) = self.window_manager.respond_close_request(surface_id, allow) {
-                    if allow {
-                        self.finalize_closed_surfaces(event_loop, &closed);
+                    OsCloseAction::Hibernate => {
+                        if let Some(sw) = self.windows.get_mut(&window_id) {
+                            sw.hibernate();
+                        }
                     }
-                    let _ = self.flush_window_lifecycle_events();
+                    OsCloseAction::CloseRequested => {
+                        let app_intercepted = self.drain_host_service_batches();
+                        if app_intercepted
+                            || !self.host_services.app_scene().is_close_pending(surface_id)
+                        {
+                            return;
+                        }
+                        let allow = match self.close_veto_handler.as_mut() {
+                            Some(cb) => cb(surface_id),
+                            None => true,
+                        };
+                        let _ = self
+                            .host_services
+                            .app_scene()
+                            .respond_close_request(surface_id, allow);
+                    }
+                    OsCloseAction::Ignore => {}
                 }
             }
             WindowEvent::Focused(true) => {
@@ -118,23 +124,25 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 let Some(surface_id) = self.windows.get(&window_id).map(|w| w.surface_id) else {
                     return;
                 };
-                match self.window_manager.focus_window(surface_id) {
-                    Ok(()) => {
-                        let _ = self.flush_window_lifecycle_events();
-                    }
-                    Err(WindowError::BlockedByModalChild { modal_child, .. }) => {
-                        if let Some(modal_wid) = self.window_id_for_surface(modal_child)
-                            && let Some(modal_win) = self.windows.get(&modal_wid)
-                        {
-                            modal_win.window.focus_window();
-                        }
-                    }
-                    Err(_) => {}
+                if let Err(modal_child) = self
+                    .host_services
+                    .app_scene()
+                    .on_os_surface_focused(surface_id, true)
+                    && let Some(modal_wid) = self.window_id_for_surface(modal_child)
+                    && let Some(modal_win) = self.windows.get(&modal_wid)
+                {
+                    modal_win.window.focus_window();
                 }
             }
             WindowEvent::Focused(false) => {
                 self.flush_pending_input(window_id, true);
+                let mut transient_dismiss_sid = None;
+                let mut blurred_sid = None;
                 if let Some(sw) = self.windows.get_mut(&window_id) {
+                    blurred_sid = Some(sw.surface_id);
+                    if sw.transient_flyout && !sw.hibernated {
+                        transient_dismiss_sid = Some(sw.surface_id);
+                    }
                     sw.session.clear_latched_scroll_target();
                     match sw.session.handle_window_blur() {
                         Ok(true) => {
@@ -149,6 +157,17 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         Err(err) => eprintln!("[nve-skia-shell] window blur error: {err}"),
                     }
                 }
+                if let Some(sid) = blurred_sid {
+                    let _ = self.host_services.app_scene().on_os_surface_focused(sid, false);
+                }
+                if let Some(sid) = transient_dismiss_sid
+                    && let Some(cmd) = self
+                        .host_services
+                        .app_scene()
+                        .handle_transient_dismiss(sid, false, None)
+                {
+                    self.apply_app_scene_command(event_loop, cmd);
+                }
                 if self.primary_window_id == Some(window_id) {
                     self.save_frame0_if_configured();
                 }
@@ -160,17 +179,15 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     }
                     let scale = sw.window.scale_factor().max(0.001) as f32;
                     let surface_id = sw.surface_id;
-                    let cur = self
-                        .window_manager
-                        .get(surface_id)
-                        .map(|w| w.descriptor.bounds)
-                        .unwrap_or_default();
-                    let _ = self.window_manager.set_bounds_with_scale(
+                    let app_scene = self.host_services.app_scene();
+                    let cur = app_scene
+                        .window_bounds(surface_id)
+                        .unwrap_or(ScreenRect::new(0.0, 0.0, 0.0, 0.0));
+                    app_scene.on_os_surface_bounds_changed(
                         surface_id,
-                        WindowRect::new(pos.x as f32 / scale, pos.y as f32 / scale, cur.width, cur.height),
+                        ScreenRect::new(pos.x as f32 / scale, pos.y as f32 / scale, cur.width, cur.height),
                         scale,
                     );
-                    let _ = self.flush_window_lifecycle_events();
                 }
             }
             WindowEvent::Resized(new_size) => {
@@ -250,7 +267,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
                         return;
                     };
-                    if self.window_manager.active_modal_blocker(sw.surface_id).is_some() {
+                    if self
+                        .host_services
+                        .app_scene()
+                        .active_modal_blocker(sw.surface_id)
+                        .is_some()
+                    {
                         return;
                     }
                     let (x, y) = sw.session.cursor_logical();
@@ -323,11 +345,19 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 self.flush_pending_input(window_id, true);
                 let mut reschedule = false;
+                let mut dismiss_escape_sid = None;
+                let is_fresh_escape =
+                    !event.repeat && matches!(event.logical_key, Key::Named(NamedKey::Escape));
                 {
                     let Some(sw) = self.windows.get_mut(&window_id) else {
                         return;
                     };
-                    if self.window_manager.active_modal_blocker(sw.surface_id).is_some() {
+                    if self
+                        .host_services
+                        .app_scene()
+                        .active_modal_blocker(sw.surface_id)
+                        .is_some()
+                    {
                         return;
                     }
                     match sw.session.handle_keyboard_input_ex(
@@ -344,9 +374,21 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             sw.sync_a11y_state(false);
                             sw.request_redraw();
                         }
-                        Ok(false) => {}
+                        Ok(false) => {
+                            if is_fresh_escape && sw.transient_flyout && !sw.hibernated {
+                                dismiss_escape_sid = Some(sw.surface_id);
+                            }
+                        }
                         Err(err) => eprintln!("[nve-skia-shell] keyboard dispatch error: {err}"),
                     }
+                }
+                if let Some(sid) = dismiss_escape_sid
+                    && let Some(cmd) = self
+                        .host_services
+                        .app_scene()
+                        .handle_transient_dismiss(sid, true, None)
+                {
+                    self.apply_app_scene_command(event_loop, cmd);
                 }
                 if reschedule {
                     self.host_services.request_frame_wake();
@@ -414,7 +456,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
                             hw.trim_gpu_memory(MemoryPressureLevel::Moderate);
                         }
-                    } else {
+                    } else if !sw.hibernated {
                         sw.request_redraw();
                     }
                     sw.sync_vsync_pacer();

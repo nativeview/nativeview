@@ -201,4 +201,45 @@ impl<A: super::DesktopApp> super::session::DesktopSession<A> {
             }
         }
     }
+
+    /// Transactionally reloads this session onto a pre-loaded shared [`nve_engine::NveAppModule`]
+    /// so multi-surface apps share one `dlopen` handle across reload generations.
+    pub fn handle_shared_module_reload(
+        &mut self,
+        new_module: &nve_engine::NveAppModule,
+        generation: u64,
+        build_ms: u64,
+        rasterize: bool,
+    ) -> Result<bool, super::DesktopHostError> {
+        let t0 = Instant::now();
+        let layout = self.layout_choice.build_layout_engine()?;
+        let prev_inspector = self.inspector_flags();
+        let new_gen = self.app.reload_from_module(new_module)?;
+        self.replica =
+            super::session::new_shell_skia_replica_with_layout(self.surface_id, self.viewport, layout);
+        if prev_inspector.is_enabled() {
+            self.inspector
+                .set_flags(self.replica.backend_mut(), prev_inspector);
+        }
+        self.drag = super::drag::DragSession::default();
+        self.store_generation = self.store_generation.wrapping_add(1).max(1);
+        self.a11y_synced_wire_frame = 0;
+        self.a11y_dirty_nodes.clear();
+        self.a11y_needs_full_sync = false;
+        self.last_frame_bytes.clear();
+        let swap_ms = t0.elapsed().as_millis();
+        self.status_banner = Some(format!(
+            "Hot reload gen #{new_gen} (build {build_ms}ms, swap {swap_ms}ms, srv #{generation})"
+        ));
+        if rasterize {
+            self.render_and_rasterize()?;
+        } else {
+            self.ingest_frame()?;
+        }
+        Ok(true)
+    }
+}
+
+pub(crate) fn resolve_reload_dylib_path(dylib_path: &str) -> PathBuf {
+    resolve_dylib_path(dylib_path)
 }

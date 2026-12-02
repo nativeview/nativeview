@@ -453,7 +453,12 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             accesskit_winit::WindowEvent::ActionRequested(req) => {
                 let mut reschedule = false;
                 if let Some(sw) = self.windows.get_mut(&window_id) {
-                    if self.window_manager.active_modal_blocker(sw.surface_id).is_some() {
+                    if self
+                        .host_services
+                        .app_scene()
+                        .active_modal_blocker(sw.surface_id)
+                        .is_some()
+                    {
                         return;
                     }
                     let cur_gen = sw.session.store_generation();

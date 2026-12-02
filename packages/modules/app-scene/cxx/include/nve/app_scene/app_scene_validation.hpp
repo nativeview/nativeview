@@ -20,8 +20,8 @@
 
 namespace nve::app_scene {
 
-inline constexpr size_t kMaxAppBadgeBytes = 64u;
-inline constexpr size_t kMaxInitialPropsBytes = 1024u * 1024u;
+inline constexpr size_t kMaxAppBadgeBytes = NVE_MAX_APP_BADGE_BYTES;
+inline constexpr size_t kMaxInitialPropsBytes = NVE_MAX_INITIAL_PROPS_BYTES;
 inline constexpr uint32_t kKnownWindowFlagsMask = (1u << 9u) - 1u;
 
 struct ResolvedAnchor {

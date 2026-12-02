@@ -1,56 +1,93 @@
 #import "NveMacWindowManager.h"
 #import "NveAppleComponentHost.h"
+#import "NveAppleImageCache.h"
 
-#include <algorithm>
-#include <vector>
+#include <memory>
+#include <optional>
+#include <unordered_map>
 
-@interface NveMacManagedWindowEntry : NSObject
-@property (nonatomic, assign) uint32_t surfaceId;
-@property (nonatomic, assign) uint32_t parentSurfaceId;
-@property (nonatomic, assign) BOOL modal;
-@property (nonatomic, assign) BOOL cascadeClose;
-@property (nonatomic, assign) BOOL alwaysOnTop;
-@property (nonatomic, strong) NSWindow *window;
-@property (nonatomic, strong) RCTNveMacComponentView *componentView;
-@property (nonatomic, strong) NSMutableArray<NSNumber *> *childSurfaceIds;
-@end
+namespace {
 
-@implementation NveMacManagedWindowEntry
-- (instancetype)init {
-  self = [super init];
-  if (self) {
-    _childSurfaceIds = [NSMutableArray array];
-  }
-  return self;
-}
-@end
+constexpr NveSurfaceToken kZeroSurface{0u, 0u};
+
+struct MacSurfaceSlot {
+  NSWindow *window = nil;
+  RCTNveMacComponentView *componentView = nil;
+  nve::app_scene::AppleFlyoutWindow flyout;
+  uint32_t parentSurfaceId = 0u;
+  nve::hybrid::FlyoutAnchorKind anchorKind = nve::hybrid::FlyoutAnchorKind::None;
+  nve::hybrid::FlyoutChrome chrome = nve::hybrid::FlyoutChrome::FloatingPanel;
+  std::optional<nve::hybrid::ScreenRect> anchorRect;
+  bool isSheet = false;
+  bool headless = false;
+  bool hibernated = false;
+};
+
+}  // namespace
 
 @implementation NveMacWindowManager {
-  NSMutableDictionary<NSNumber *, NveMacManagedWindowEntry *> *_entries;
-  uint32_t _focusedSurfaceId;
+  nve::app_scene::AppleAppSceneHost *_appScene;
+  std::unique_ptr<nve::app_scene::AppleAppSceneHost> _ownedAppScene;
+  std::unordered_map<uint32_t, MacSurfaceSlot> _slots;
   BOOL _closingInternal;
 }
 
 - (instancetype)init {
-  self = [super init];
-  if (self) {
-    _entries = [NSMutableDictionary dictionary];
-    _focusedSurfaceId = 0u;
+  return [self initWithAppScene:nullptr];
+}
+
+- (instancetype)initWithAppScene:(nullable nve::app_scene::AppleAppSceneHost *)appScene {
+  if ((self = [super init])) {
     _closingInternal = NO;
+    if (appScene != nullptr) {
+      _appScene = appScene;
+    } else {
+      _ownedAppScene = std::make_unique<nve::app_scene::AppleAppSceneHost>();
+      _appScene = _ownedAppScene.get();
+      __weak NveMacWindowManager *weakSelf = self;
+      nve::app_scene::HostDelegate del;
+      del.on_close_surfaces = [weakSelf](const std::vector<uint32_t> &closed) {
+        [weakSelf teardownSurfaceIds:closed];
+      };
+      _ownedAppScene->set_delegate(std::move(del));
+    }
   }
   return self;
 }
 
 - (void)dealloc {
   [self closeAllWindows];
+  if (_ownedAppScene) _ownedAppScene->shutdown();
 }
 
 - (NSUInteger)windowCount {
-  return _entries.count;
+  NSUInteger n = 0u;
+  for (const auto &[_, slot] : _slots) {
+    if (!slot.headless) ++n;
+  }
+  return n;
 }
 
-- (uint32_t)focusedSurfaceId {
-  return _focusedSurfaceId;
+- (NSUInteger)visibleWindowCount { return static_cast<NSUInteger>(_appScene->visible_surface_count()); }
+- (uint32_t)focusedSurfaceId { return _appScene->focused_surface_id(); }
+
+- (void)setAppPresence:(uint8_t)presence {
+  (void)_appScene->window_manager().set_presence(presence);
+}
+
+- (BOOL)shouldExitOnLastWindowClosed {
+  return _appScene->should_exit_on_last_window_closed() ? YES : NO;
+}
+
+- (BOOL)openHeadlessSurfaceId:(uint32_t)surfaceId {
+  if (surfaceId == 0u || _slots.contains(surfaceId)) return NO;
+  NveWmOpenDesc desc{};
+  desc.presentation_kind = NVE_WM_PRES_HEADLESS;
+  if (!_appScene->register_host_surface(surfaceId, desc, "controller")) return NO;
+  MacSurfaceSlot slot{};
+  slot.headless = true;
+  _slots.emplace(surfaceId, std::move(slot));
+  return YES;
 }
 
 - (nullable RCTNveMacComponentView *)openWindowWithSurfaceId:(uint32_t)surfaceId
@@ -79,244 +116,270 @@
                                                  alwaysOnTop:(BOOL)alwaysOnTop
                                                 cascadeClose:(BOOL)cascadeClose
                                                      present:(BOOL)present {
-  if (surfaceId == 0u || _entries[@(surfaceId)] != nil) {
-    return nil;
-  }
-  NveMacManagedWindowEntry *parentEntry = nil;
-  if (parentSurfaceId != 0u) {
-    parentEntry = _entries[@(parentSurfaceId)];
-    if (parentEntry == nil) {
-      return nil;
-    }
-  }
-
+  if (surfaceId == 0u || _slots.contains(surfaceId)) return nil;
   const NSRect safeFrame = NSMakeRect(
-      frame.origin.x,
-      frame.origin.y,
+      frame.origin.x, frame.origin.y,
       frame.size.width > 0.0 ? frame.size.width : 640.0,
       frame.size.height > 0.0 ? frame.size.height : 420.0);
+  NSString *safeTitle = title ?: @"NVE macOS Window";
+  const bool isSheet = modal && parentSurfaceId != 0u;
+
+  if (!_appScene->is_surface_open(surfaceId)) {
+    NveWmOpenDesc desc{};
+    if (modal) {
+      desc.presentation_kind = isSheet ? NVE_WM_PRES_SHEET : NVE_WM_PRES_SECONDARY;
+      desc.modal = 1u;
+    } else if (cascadeClose && parentSurfaceId != 0u) {
+      desc.presentation_kind = NVE_WM_PRES_FLOATING_PANEL;
+    } else {
+      desc.presentation_kind =
+          (parentSurfaceId == 0u && _appScene->primary_surface_id() == 0u) ? NVE_WM_PRES_PRIMARY
+                                                                           : NVE_WM_PRES_SECONDARY;
+    }
+    desc.parent_surface_id = parentSurfaceId;
+    desc.always_on_top = alwaysOnTop ? 1u : 0u;
+    desc.flags = (modal ? (1u << 4u) : 0u) | (alwaysOnTop ? (1u << 3u) : 0u);
+    desc.bounds = NveWmRect{static_cast<float>(safeFrame.origin.x),
+                            static_cast<float>(safeFrame.origin.y),
+                            static_cast<float>(safeFrame.size.width),
+                            static_cast<float>(safeFrame.size.height)};
+    if (!_appScene->register_host_surface(surfaceId, desc, safeTitle.UTF8String ?: "")) return nil;
+  }
 
   NSWindow *window = [[NSWindow alloc] initWithContentRect:safeFrame
                                                  styleMask:styleMask
                                                    backing:NSBackingStoreBuffered
                                                      defer:NO];
   window.releasedWhenClosed = NO;
-  window.title = title ?: @"NVE macOS Window";
+  window.title = safeTitle;
   window.delegate = self;
-  if (alwaysOnTop) {
-    window.level = NSFloatingWindowLevel;
-  }
+  if (alwaysOnTop) window.level = NSFloatingWindowLevel;
 
-  const NSRect contentBounds = NSMakeRect(0.0, 0.0, safeFrame.size.width, safeFrame.size.height);
-  RCTNveMacComponentView *rootView = [[RCTNveMacComponentView alloc] initWithFrame:contentBounds];
+  RCTNveMacComponentView *rootView =
+      [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, safeFrame.size.width,
+                                                               safeFrame.size.height)];
   rootView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   window.contentView = rootView;
 
-  NveMacManagedWindowEntry *entry = [[NveMacManagedWindowEntry alloc] init];
-  entry.surfaceId = surfaceId;
-  entry.parentSurfaceId = parentSurfaceId;
-  entry.modal = modal;
-  entry.cascadeClose = cascadeClose || modal;
-  entry.alwaysOnTop = alwaysOnTop;
-  entry.window = window;
-  entry.componentView = rootView;
-
-  _entries[@(surfaceId)] = entry;
-  if (parentEntry != nil) {
-    [parentEntry.childSurfaceIds addObject:@(surfaceId)];
-  }
-  _focusedSurfaceId = surfaceId;
+  MacSurfaceSlot slot{};
+  slot.window = window;
+  slot.componentView = rootView;
+  slot.parentSurfaceId = parentSurfaceId;
+  slot.isSheet = isSheet;
+  _slots.emplace(surfaceId, std::move(slot));
 
   if (present) {
-    if (safeFrame.origin.x == 0.0 && safeFrame.origin.y == 0.0) {
-      [window center];
+    NSWindow *parentWin = isSheet ? [self windowForSurfaceId:parentSurfaceId] : nil;
+    if (parentWin != nil) {
+      [parentWin beginSheet:window completionHandler:nil];
+    } else {
+      if (safeFrame.origin.x == 0.0 && safeFrame.origin.y == 0.0) [window center];
+      [window makeKeyAndOrderFront:nil];
     }
-    [window makeKeyAndOrderFront:nil];
   }
   return rootView;
 }
 
+- (void *)_anchorHandleForSlot:(const MacSurfaceSlot &)slot statusItem:(nullable void *)nsStatusItem {
+  if (nsStatusItem != nullptr) return nsStatusItem;
+  if (slot.chrome != nve::hybrid::FlyoutChrome::AttachedPopover) return nullptr;
+  NSView *view = slot.parentSurfaceId != 0u ? [self componentViewForSurfaceId:slot.parentSurfaceId] : nil;
+  if (view == nil) view = [NSApp keyWindow].contentView;
+  return (__bridge void *)view;
+}
+
+- (nullable RCTNveMacComponentView *)openFlyoutWithSurfaceId:(uint32_t)surfaceId
+                                               rawAppleCore:(void *)rawAppleCore
+                                                       spec:(const nve::hybrid::SurfaceOpenSpec &)spec
+                                                     bounds:(const nve::hybrid::ScreenRect &)bounds
+                                                 statusItem:(nullable void *)nsStatusItem
+                                                    present:(BOOL)present {
+  if (surfaceId == 0u || _slots.contains(surfaceId)) return nil;
+  RCTNveMacComponentView *rootView =
+      [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, bounds.width, bounds.height)];
+  rootView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+
+  auto flyout = nve::app_scene::AppleFlyoutWindow::create(
+      rawAppleCore, surfaceId, spec, bounds, (__bridge void *)rootView, nsStatusItem);
+  if (!flyout.valid()) return nil;
+
+  MacSurfaceSlot slot{};
+  slot.window = (__bridge NSWindow *)flyout.nswindow();
+  slot.componentView = rootView;
+  slot.flyout = std::move(flyout);
+  slot.parentSurfaceId = spec.parentSurfaceId;
+  slot.anchorKind = spec.anchorKind;
+  slot.chrome = spec.chrome;
+  slot.anchorRect = spec.anchorRect;
+  if (present) {
+    void *anchorObj = [self _anchorHandleForSlot:slot statusItem:nsStatusItem];
+    const auto *relRect = (nsStatusItem == nullptr && slot.anchorRect.has_value()) ? &(*slot.anchorRect) : nullptr;
+    (void)slot.flyout.show(anchorObj, static_cast<uint8_t>(spec.preferredEdge), relRect);
+  }
+  _slots.emplace(surfaceId, std::move(slot));
+  return rootView;
+}
+
+- (BOOL)showFlyoutSurfaceId:(uint32_t)surfaceId
+                     bounds:(const nve::hybrid::ScreenRect &)bounds
+                 statusItem:(nullable void *)nsStatusItem
+              preferredEdge:(uint8_t)preferredEdge {
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end() || !it->second.flyout.valid()) return NO;
+  it->second.hibernated = false;
+  if (nsStatusItem != nullptr) it->second.flyout.set_ignored_status_item(nsStatusItem);
+  it->second.flyout.set_frame(bounds);
+  void *anchorObj = [self _anchorHandleForSlot:it->second statusItem:nsStatusItem];
+  const auto *relRect =
+      (nsStatusItem == nullptr && it->second.anchorRect.has_value()) ? &(*it->second.anchorRect) : nullptr;
+  return it->second.flyout.show(anchorObj, preferredEdge, relRect) ? YES : NO;
+}
+
+- (BOOL)setFlyoutBounds:(const nve::hybrid::ScreenRect &)bounds forSurfaceId:(uint32_t)surfaceId {
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end() || !it->second.flyout.valid()) return NO;
+  it->second.flyout.set_frame(bounds);
+  return YES;
+}
+
+- (nullable nve::app_scene::AppleFlyoutWindow *)flyoutForSurfaceId:(uint32_t)surfaceId {
+  auto it = _slots.find(surfaceId);
+  return (it != _slots.end() && it->second.flyout.valid()) ? &it->second.flyout : nullptr;
+}
+
+- (BOOL)hibernateSurfaceId:(uint32_t)surfaceId {
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end() || it->second.headless) return NO;
+  it->second.hibernated = true;
+  if (it->second.flyout.valid()) {
+    it->second.flyout.hide();
+  } else if (it->second.window != nil) {
+    [it->second.window orderOut:nil];
+  }
+  nve::apple::trim_all_image_caches(nve::apple::MemoryPressureLevel::Background);
+  return YES;
+}
+
 - (nullable NSWindow *)windowForSurfaceId:(uint32_t)surfaceId {
-  return _entries[@(surfaceId)].window;
+  auto it = _slots.find(surfaceId);
+  return it != _slots.end() ? it->second.window : nil;
 }
 
 - (nullable RCTNveMacComponentView *)componentViewForSurfaceId:(uint32_t)surfaceId {
-  return _entries[@(surfaceId)].componentView;
+  auto it = _slots.find(surfaceId);
+  return it != _slots.end() ? it->second.componentView : nil;
 }
 
 - (NSArray<NSNumber *> *)activeSurfaceIds {
-  NSArray<NSNumber *> *keys = _entries.allKeys;
-  return [keys sortedArrayUsingSelector:@selector(compare:)];
+  NSMutableArray<NSNumber *> *ids = [NSMutableArray arrayWithCapacity:_slots.size()];
+  for (const auto &[sid, slot] : _slots) {
+    if (!slot.headless) [ids addObject:@(sid)];
+  }
+  return [ids sortedArrayUsingSelector:@selector(compare:)];
 }
 
 - (uint32_t)activeModalBlockerForSurfaceId:(uint32_t)surfaceId {
-  NveMacManagedWindowEntry *entry = _entries[@(surfaceId)];
-  if (entry == nil) {
-    return 0u;
-  }
-  for (NSNumber *childNum in [entry.childSurfaceIds reverseObjectEnumerator]) {
-    const uint32_t childId = childNum.unsignedIntValue;
-    const uint32_t deeper = [self activeModalBlockerForSurfaceId:childId];
-    if (deeper != 0u) {
-      return deeper;
-    }
-    NveMacManagedWindowEntry *child = _entries[childNum];
-    if (child != nil && child.modal) {
-      return childId;
-    }
-  }
-  return 0u;
+  return _appScene->active_modal_blocker(surfaceId);
 }
 
 - (BOOL)focusWindowWithSurfaceId:(uint32_t)surfaceId {
-  NveMacManagedWindowEntry *entry = _entries[@(surfaceId)];
-  if (entry == nil) {
-    return NO;
-  }
-  if ([self activeModalBlockerForSurfaceId:surfaceId] != 0u) {
-    return NO;
-  }
-  _focusedSurfaceId = surfaceId;
-  if (entry.window.visible) {
-    [entry.window makeKeyAndOrderFront:nil];
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end()) return NO;
+  uint32_t blocker = 0u;
+  if (!_appScene->on_os_surface_focused(surfaceId, true, &blocker) && blocker != 0u) return NO;
+  if (it->second.window != nil && it->second.window.visible) {
+    [it->second.window makeKeyAndOrderFront:nil];
   }
   return YES;
 }
 
 - (BOOL)setTitle:(NSString *)title forSurfaceId:(uint32_t)surfaceId {
-  NveMacManagedWindowEntry *entry = _entries[@(surfaceId)];
-  if (entry == nil) {
-    return NO;
-  }
-  entry.window.title = title ?: @"";
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end()) return NO;
+  NSString *safe = title ?: @"";
+  if (it->second.window != nil) it->second.window.title = safe;
   return YES;
 }
 
 - (BOOL)setFrame:(NSRect)frame forSurfaceId:(uint32_t)surfaceId {
-  NveMacManagedWindowEntry *entry = _entries[@(surfaceId)];
-  if (entry == nil || frame.size.width <= 0.0 || frame.size.height <= 0.0) {
-    return NO;
-  }
-  [entry.window setFrame:frame display:NO];
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end() || frame.size.width <= 0.0 || frame.size.height <= 0.0) return NO;
+  if (it->second.window != nil) [it->second.window setFrame:frame display:NO];
   return YES;
 }
 
 - (BOOL)setAlwaysOnTop:(BOOL)alwaysOnTop forSurfaceId:(uint32_t)surfaceId {
-  NveMacManagedWindowEntry *entry = _entries[@(surfaceId)];
-  if (entry == nil) {
-    return NO;
-  }
-  entry.alwaysOnTop = alwaysOnTop;
-  entry.window.level = alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
+  auto it = _slots.find(surfaceId);
+  if (it == _slots.end() || it->second.window == nil) return NO;
+  it->second.window.level = alwaysOnTop ? NSFloatingWindowLevel : NSNormalWindowLevel;
   return YES;
 }
 
-- (void)_collectCascadeOrderForSurfaceId:(uint32_t)surfaceId outOrder:(std::vector<uint32_t> &)out {
-  NveMacManagedWindowEntry *entry = _entries[@(surfaceId)];
-  if (entry == nil) {
-    return;
-  }
-  for (NSNumber *childNum in entry.childSurfaceIds) {
-    NveMacManagedWindowEntry *child = _entries[childNum];
-    if (child != nil && child.cascadeClose) {
-      [self _collectCascadeOrderForSurfaceId:child.surfaceId outOrder:out];
+- (void)teardownSurfaceIds:(const std::vector<uint32_t> &)closed {
+  const BOOL prevClosing = _closingInternal;
+  _closingInternal = YES;
+  for (uint32_t sid : closed) {
+    auto it = _slots.find(sid);
+    if (it == _slots.end()) continue;
+    MacSurfaceSlot doomed = std::move(it->second);
+    _slots.erase(it);
+    if (doomed.componentView != nil) {
+      [[NveAppleComponentHost hostForRootView:doomed.componentView] teardownSession];
+    }
+    if (doomed.flyout.valid()) {
+      doomed.flyout.reset();
+    } else if (doomed.window != nil) {
+      if (doomed.isSheet && doomed.window.sheetParent != nil) {
+        [doomed.window.sheetParent endSheet:doomed.window];
+      }
+      doomed.window.contentView = nil;
+      doomed.window.delegate = nil;
+      [doomed.window close];
     }
   }
-  out.push_back(surfaceId);
+  _closingInternal = prevClosing;
+
+  if (self.onWindowClosed != nil) {
+    for (uint32_t sid : closed) self.onWindowClosed(sid);
+  }
+  if (self.windowCount == 0u && _appScene->should_exit_on_last_window_closed() &&
+      self.onAllWindowsClosed != nil) {
+    self.onAllWindowsClosed();
+  }
 }
 
 - (BOOL)requestCloseSurfaceId:(uint32_t)surfaceId {
-  if (_entries[@(surfaceId)] == nil) {
+  if (!_slots.contains(surfaceId)) return NO;
+  if (!_appScene->request_os_close(surfaceId)) return NO;
+  const BOOL allow = self.shouldCloseWindow == nil || self.shouldCloseWindow(surfaceId);
+  try {
+    _appScene->respondCloseRequest(kZeroSurface, surfaceId, allow == YES);
+  } catch (...) {
     return NO;
   }
-  if (self.shouldCloseWindow != nil && !self.shouldCloseWindow(surfaceId)) {
-    return NO;
-  }
-  return [self closeWindowWithSurfaceId:surfaceId];
+  return allow;
 }
 
 - (BOOL)closeWindowWithSurfaceId:(uint32_t)surfaceId {
-  NveMacManagedWindowEntry *rootEntry = _entries[@(surfaceId)];
-  if (rootEntry == nil) {
-    return NO;
-  }
-  const uint32_t fallbackParent = rootEntry.parentSurfaceId;
-  std::vector<uint32_t> order;
-  [self _collectCascadeOrderForSurfaceId:surfaceId outOrder:order];
-
-  const BOOL prevClosing = _closingInternal;
-  _closingInternal = YES;
-
-  BOOL focusClosed = NO;
-  std::vector<uint32_t> closedIds;
-  closedIds.reserve(order.size());
-
-  for (uint32_t sid : order) {
-    NveMacManagedWindowEntry *entry = _entries[@(sid)];
-    if (entry == nil) {
-      continue;
-    }
-    if (entry.parentSurfaceId != 0u) {
-      NveMacManagedWindowEntry *parent = _entries[@(entry.parentSurfaceId)];
-      [parent.childSurfaceIds removeObject:@(sid)];
-    }
-    for (NSNumber *cid in entry.childSurfaceIds) {
-      NveMacManagedWindowEntry *remainingChild = _entries[cid];
-      if (remainingChild != nil) {
-        remainingChild.parentSurfaceId = 0u;
-      }
-    }
-    [_entries removeObjectForKey:@(sid)];
-    if (_focusedSurfaceId == sid) {
-      _focusedSurfaceId = 0u;
-      focusClosed = YES;
-    }
-
-    NveAppleComponentHost *host = [NveAppleComponentHost hostForRootView:entry.componentView];
-    [host teardownSession];
-    entry.window.contentView = nil;
-    entry.window.delegate = nil;
-    [entry.window close];
-    closedIds.push_back(sid);
-  }
-
-  _closingInternal = prevClosing;
-
-  if (focusClosed) {
-    if (fallbackParent != 0u && _entries[@(fallbackParent)] != nil &&
-        [self activeModalBlockerForSurfaceId:fallbackParent] == 0u) {
-      _focusedSurfaceId = fallbackParent;
-    } else {
-      NSNumber *last = [self activeSurfaceIds].lastObject;
-      _focusedSurfaceId = last != nil ? last.unsignedIntValue : 0u;
-    }
-  }
-
-  if (self.onWindowClosed != nil) {
-    for (uint32_t sid : closedIds) {
-      self.onWindowClosed(sid);
-    }
-  }
-  if (_entries.count == 0u && self.onAllWindowsClosed != nil) {
-    self.onAllWindowsClosed();
-  }
+  if (!_slots.contains(surfaceId)) return NO;
+  std::vector<uint32_t> closed = _appScene->on_os_surface_closed(surfaceId);
+  if (closed.empty()) closed.push_back(surfaceId);
+  [self teardownSurfaceIds:closed];
   return YES;
 }
 
 - (void)closeAllWindows {
-  NSArray<NSNumber *> *ids = [self activeSurfaceIds];
-  for (NSNumber *sid in ids) {
-    if (_entries[sid] != nil) {
-      [self closeWindowWithSurfaceId:sid.unsignedIntValue];
-    }
+  std::vector<uint32_t> ids;
+  ids.reserve(_slots.size());
+  for (const auto &[sid, _] : _slots) ids.push_back(sid);
+  for (uint32_t sid : ids) {
+    if (_slots.contains(sid)) [self closeWindowWithSurfaceId:sid];
   }
 }
 
 - (uint32_t)_surfaceIdForWindow:(NSWindow *)window {
-  for (NSNumber *key in _entries) {
-    if (_entries[key].window == window) {
-      return key.unsignedIntValue;
-    }
+  for (const auto &[sid, slot] : _slots) {
+    if (slot.window == window) return sid;
   }
   return 0u;
 }
@@ -325,49 +388,40 @@
 
 - (BOOL)windowShouldClose:(NSWindow *)sender {
   const uint32_t sid = [self _surfaceIdForWindow:sender];
-  if (sid == 0u) {
-    return YES;
-  }
-  if (self.shouldCloseWindow != nil && !self.shouldCloseWindow(sid)) {
+  if (sid == 0u) return YES;
+  if (self.shouldCloseWindow != nil) {
+    (void)[self requestCloseSurfaceId:sid];
     return NO;
   }
-  [self closeWindowWithSurfaceId:sid];
+  if (const uint32_t blocker = _appScene->active_modal_blocker(sid); blocker != 0u) {
+    if (NSWindow *mw = [self windowForSurfaceId:blocker]; mw != nil && mw.visible) {
+      [mw makeKeyAndOrderFront:nil];
+    }
+    return NO;
+  }
+  if (!_appScene->request_os_close(sid)) return NO;
+  if (self.onAppCloseRequested != nil) self.onAppCloseRequested(sid);
   return NO;
 }
 
 - (void)windowWillClose:(NSNotification *)notification {
-  if (_closingInternal) {
-    return;
-  }
+  if (_closingInternal) return;
   NSWindow *sender = notification.object;
-  if (![sender isKindOfClass:[NSWindow class]]) {
-    return;
-  }
+  if (![sender isKindOfClass:[NSWindow class]]) return;
   const uint32_t sid = [self _surfaceIdForWindow:sender];
-  if (sid != 0u) {
-    [self closeWindowWithSurfaceId:sid];
-  }
+  if (sid != 0u) [self closeWindowWithSurfaceId:sid];
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)notification {
   NSWindow *sender = notification.object;
-  if (![sender isKindOfClass:[NSWindow class]]) {
-    return;
-  }
+  if (![sender isKindOfClass:[NSWindow class]]) return;
   const uint32_t sid = [self _surfaceIdForWindow:sender];
-  if (sid == 0u) {
-    return;
+  if (sid == 0u) return;
+  uint32_t blocker = 0u;
+  if (!_appScene->on_os_surface_focused(sid, true, &blocker) && blocker != 0u) {
+    NSWindow *modalWin = [self windowForSurfaceId:blocker];
+    if (modalWin != nil && modalWin.visible) [modalWin makeKeyAndOrderFront:nil];
   }
-  const uint32_t blocker = [self activeModalBlockerForSurfaceId:sid];
-  if (blocker != 0u) {
-    NSWindow *modalWin = _entries[@(blocker)].window;
-    if (modalWin != nil && modalWin.visible) {
-      [modalWin makeKeyAndOrderFront:nil];
-    }
-    _focusedSurfaceId = blocker;
-    return;
-  }
-  _focusedSurfaceId = sid;
 }
 
 @end

@@ -1,11 +1,68 @@
 //! Async frame, hot-patch, and host-service batch pumping helpers for [`DesktopWindowHost`].
 
-use super::hot_reload_client::HotReloadClient;
+use nve_engine::{HotPatchMsg, NveAppModule};
+
+use super::hot_reload_client::{resolve_reload_dylib_path, HotReloadClient};
 use super::multi_window::SurfaceWindow;
+use super::session::DesktopSession;
 use super::window_host::DesktopWindowHost;
 use super::DesktopApp;
+use crate::host_services::SkiaHostEvent;
 
 impl<A: DesktopApp> DesktopWindowHost<A> {
+    /// Composes and dispatches a per-window `ThemeChanged` snapshot for every open window using
+    /// shared global OS theme state paired with each window's own `scale_factor_x100` and
+    /// `SurfaceToken` so multi-monitor windows never clobber sibling scales.
+    pub(crate) fn dispatch_per_window_theme(&mut self) -> bool {
+        if self.windows.is_empty() {
+            let global = self.host_services.current_theme();
+            self.host_services.publish_global_theme_direct(global);
+            if let Some(primary) = self.primary_session.as_mut()
+                && primary.dispatch_host_event(&SkiaHostEvent::ThemeChanged(global))
+            {
+                let _ = primary.render_and_rasterize();
+                return true;
+            }
+            return false;
+        }
+        let mut any_handled = false;
+        for sw in self.windows.values_mut() {
+            let scale = sw.session.viewport().scale_factor;
+            let snap = self.host_services.publish_theme_for_surface(
+                sw.surface_id,
+                sw.session.direct_surface_token(),
+                scale,
+            );
+            if sw.session.dispatch_host_event(&SkiaHostEvent::ThemeChanged(snap)) {
+                any_handled = true;
+                if let Err(err) = sw.session.render_and_rasterize() {
+                    eprintln!("[nve-skia-shell] per-window theme render error: {err}");
+                }
+                sw.sync_ime_state();
+                sw.sync_a11y_state(false);
+                sw.request_redraw();
+            }
+        }
+        any_handled
+    }
+
+    pub(crate) fn pump_headless_session(
+        session: &mut DesktopSession<A>,
+        force_initial_render: bool,
+    ) -> bool {
+        const MAX_PUMPS: usize = 8;
+        let mut force = force_initial_render;
+        for _ in 0..MAX_PUMPS {
+            let polled = session.app_mut().poll_async_work();
+            if !polled && !force {
+                return false;
+            }
+            force = false;
+            let _ = session.ingest_frame();
+        }
+        true
+    }
+
     pub(crate) fn process_pending_hot_patches(&mut self) {
         let msgs = self
             .hot_reload
@@ -15,22 +72,79 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if msgs.is_empty() {
             return;
         }
-        for sw in self.windows.values_mut() {
-            let mut needs_redraw = false;
-            for msg in &msgs {
-                match sw.session.handle_hot_patch(msg.clone()) {
-                    Ok(updated) => needs_redraw |= updated,
+        for msg in &msgs {
+            if let HotPatchMsg::DylibReload {
+                generation,
+                dylib_path,
+                build_ms,
+            } = msg
+                && let Some(shared) = self.shared_module.clone()
+            {
+                let resolved = resolve_reload_dylib_path(dylib_path);
+                let next_gen = shared
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .generation()
+                    .saturating_add(1);
+                match NveAppModule::load_generation(&resolved, "nve-hotswap", next_gen) {
+                    Ok(new_mod) => {
+                        let mut all_ok = true;
+                        for session in self.headless_surfaces.values_mut() {
+                            if let Err(err) = session.handle_shared_module_reload(
+                                &new_mod,
+                                *generation,
+                                *build_ms,
+                                false,
+                            ) {
+                                all_ok = false;
+                                eprintln!("[nve-skia-shell] headless reload error: {err}");
+                            }
+                        }
+                        for sw in self.windows.values_mut() {
+                            if let Err(err) = sw.session.handle_shared_module_reload(
+                                &new_mod,
+                                *generation,
+                                *build_ms,
+                                !sw.hibernated,
+                            ) {
+                                all_ok = false;
+                                eprintln!("[nve-skia-shell] {err}");
+                            }
+                            if !sw.hibernated {
+                                sw.sync_title();
+                                sw.sync_ime_state();
+                                sw.sync_a11y_state(false);
+                                sw.request_redraw();
+                            }
+                        }
+                        if all_ok {
+                            *shared.lock().unwrap_or_else(|e| e.into_inner()) = new_mod;
+                        }
+                        continue;
+                    }
                     Err(err) => {
-                        eprintln!("[nve-skia-shell] {err}");
-                        needs_redraw = true;
+                        eprintln!("[nve-skia-shell] shared module load failed: {err}");
+                        continue;
                     }
                 }
             }
-            sw.sync_title();
-            sw.sync_ime_state();
-            sw.sync_a11y_state(false);
-            if needs_redraw {
-                sw.request_redraw();
+            for session in self.headless_surfaces.values_mut() {
+                let _ = session.handle_hot_patch(msg.clone());
+            }
+            for sw in self.windows.values_mut() {
+                let updated = match sw.session.handle_hot_patch(msg.clone()) {
+                    Ok(updated) => updated,
+                    Err(err) => {
+                        eprintln!("[nve-skia-shell] {err}");
+                        true
+                    }
+                };
+                sw.sync_title();
+                sw.sync_ime_state();
+                sw.sync_a11y_state(false);
+                if updated {
+                    sw.request_redraw();
+                }
             }
         }
     }
@@ -52,11 +166,34 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     Self::refresh_window_after_host_batch(sw);
                 }
             }
+            for session in self.headless_surfaces.values_mut() {
+                if session.dispatch_host_batch(bytes) {
+                    any_handled = true;
+                    let _ = session.ingest_frame();
+                }
+            }
             if let Some(primary) = self.primary_session.as_mut()
                 && primary.dispatch_host_batch(bytes)
             {
                 any_handled = true;
                 let _ = primary.render_and_rasterize();
+            }
+        }
+        for session in self.headless_surfaces.values_mut() {
+            let mut dirty = session.drain_direct_host_events();
+            let owner_tag = session.host_owner_tag();
+            self.host_batch_builder.clear();
+            if self
+                .host_services
+                .drain_batch_for_owner_into(owner_tag, &mut self.host_batch_builder)
+                > 0
+                && session.dispatch_host_batch(self.host_batch_builder.as_bytes())
+            {
+                dirty = true;
+            }
+            if dirty {
+                any_handled = true;
+                let _ = session.ingest_frame();
             }
         }
         for sw in self.windows.values_mut() {
@@ -99,6 +236,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     }
 
     fn refresh_window_after_host_batch(sw: &mut SurfaceWindow<A>) {
+        if sw.hibernated {
+            let _ = sw.session.ingest_frame();
+            return;
+        }
         if let Err(err) = sw.session.render_and_rasterize() {
             eprintln!("[nve-skia-shell] host batch render error: {err}");
         }
@@ -110,12 +251,20 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
     pub(crate) fn process_pending_remote_frames(&mut self) {
         let _ = self.drain_host_service_batches();
-        if self.windows.is_empty() {
+        if self.windows.is_empty() && self.headless_surfaces.is_empty() {
             return;
         }
         let mut reschedule = false;
+        for session in self.headless_surfaces.values_mut() {
+            let has_remote = session.app().has_pending_remote_frame();
+            reschedule |= Self::pump_headless_session(session, has_remote);
+        }
         for sw in self.windows.values_mut() {
             let has_remote = sw.session.app().has_pending_remote_frame();
+            if sw.hibernated {
+                reschedule |= Self::pump_headless_session(&mut sw.session, has_remote);
+                continue;
+            }
             let mut banner_changed = false;
             if let Some(banner) = sw.session.app().remote_status_banner()
                 && sw.session.status_banner() != Some(banner.as_str())
@@ -142,12 +291,19 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
     pub(crate) fn process_app_wakes(&mut self) {
         let _ = self.drain_host_service_batches();
-        if self.windows.is_empty() {
+        if self.windows.is_empty() && self.headless_surfaces.is_empty() {
             return;
         }
         let host_woke = self.host_services.take_pending_app_wake();
         let mut reschedule = false;
+        for session in self.headless_surfaces.values_mut() {
+            reschedule |= Self::pump_headless_session(session, host_woke);
+        }
         for sw in self.windows.values_mut() {
+            if sw.hibernated {
+                reschedule |= Self::pump_headless_session(&mut sw.session, host_woke);
+                continue;
+            }
             let (rendered, exhausted) = Self::pump_window_async(sw, host_woke);
             reschedule |= exhausted;
             if rendered {

@@ -18,18 +18,10 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   return table;
 }
 
-/// Weak host box handed to the runtime wake callback (fires on any thread; only dereferenced on
-/// the main queue).
-@interface NveAppleHostWakeBox : NSObject
-@property (nonatomic, weak) NveAppleComponentHost *host;
-@end
 @implementation NveAppleHostWakeBox
 @end
 
 @implementation NveAppleComponentHost {
-  /// Retained `NveAppleHostWakeBox` handed to the runtime; released only once the runtime has
-  /// confirmed (by a successful clear) that no worker thread can still fire it.
-  void *_wakeCtx;
   CFTimeInterval _lastTick;
   /// Last reported scene acquisition failure (`SceneError` + 1, 0 = none): logged once per change.
   uint32_t _reportedSceneFailure;
@@ -82,6 +74,8 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [_reconciler clearNativeNodeViews];
   // A NULL `set_wake_callback` drains in-flight callbacks; only then may the box die. If clearing
   // fails (e.g. a non-owner thread), the box is leaked rather than freed under a firing worker.
+  _onIntrinsicSizeInvalidated = nil;
+  (void)_session.clear_intrinsic_size_invalidated_callback();
   if (_wakeCtx != nullptr && _session.clear_wake_callback() == NVE_RUNTIME_OK) {
     CFBridgingRelease(_wakeCtx);
     _wakeCtx = nullptr;

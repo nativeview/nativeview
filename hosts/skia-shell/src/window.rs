@@ -42,6 +42,8 @@ pub mod window_host;
 #[cfg(test)]
 mod a11y_tests;
 #[cfg(test)]
+mod app_scene_tests;
+#[cfg(test)]
 mod dioxus_app_tests;
 #[cfg(test)]
 mod drag_tests;
@@ -88,7 +90,10 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use nve_abi::{ColorRgba, FrameId, SurfaceId, ValidatedEvents};
+use nve_abi::{
+    ColorRgba, FrameId, NveIntrinsicSize, NveSizeConstraints, SurfaceId, ValidatedEvents,
+};
+use nve_app_scene::AppPresence;
 use nve_backend_skia::encode_rgb_png;
 use nve_backend_skia::gpu::GpuBackendKind;
 use nve_backend_skia::PixelBuffer;
@@ -234,6 +239,7 @@ pub struct DesktopPreviewOptions {
     pub layout_engine: LayoutEngineChoice,
     pub vsync: bool,
     pub frame0_path: Option<PathBuf>,
+    pub presence: AppPresence,
 }
 
 impl Default for DesktopPreviewOptions {
@@ -252,6 +258,7 @@ impl Default for DesktopPreviewOptions {
             layout_engine: LayoutEngineChoice::Taffy,
             vsync: true,
             frame0_path: None,
+            presence: AppPresence::Standard,
         }
     }
 }
@@ -276,6 +283,20 @@ pub trait DesktopApp {
         new_dylib_path: &Path,
         surface_id: SurfaceId,
     ) -> Result<u64, DesktopHostError>;
+
+    /// Measures intrinsic content size via `NVE_IFACE_LAYOUT = 2` (`measure_surface`), when supported.
+    fn measure_surface(&mut self, _constraints: NveSizeConstraints) -> Option<NveIntrinsicSize> {
+        None
+    }
+
+    /// Transactionally reloads this slot onto a pre-loaded shared [`nve_engine::NveAppModule`]
+    /// (zero duplicate `dlopen` across sibling surfaces). Defaults to [`Self::reload`] when overridden.
+    fn reload_from_module(
+        &mut self,
+        _new_module: &nve_engine::NveAppModule,
+    ) -> Result<u64, DesktopHostError> {
+        Ok(self.generation())
+    }
 
     /// Returns `true` when this app exposes `NVE_IFACE_HOST = 5`.
     #[cfg(test)]

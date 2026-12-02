@@ -2,7 +2,7 @@
 //! `DirectHostRegistry` registrations (`DirectOpsRegistrations`) for [`SkiaHostServices`].
 
 use std::any::{Any, TypeId};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -11,7 +11,9 @@ use nve_abi::{
     NveBufferSlice, NveHostCallbacks, NveHostStatus, OwnedHostOps, SurfaceId, SurfaceToken,
     METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
 };
-use nve_interop::WindowCommand;
+use nve_app_scene::{
+    box_app_scene_backend_host_ops, AppSceneBackend, NveModAppSceneHostOps,
+};
 use nve_camera::{register_camera_wire_bridge, NativeCamera, NveModCameraHostOps};
 use nve_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, NveModClipboardHostOps};
 use nve_desktop_menu::{
@@ -38,7 +40,7 @@ use nve_system_env::{
     ThemeSnapshot,
 };
 
-use super::{SkiaHostServices, WindowCommandSink, WindowServiceBackend};
+use super::SkiaHostServices;
 
 static NEXT_SLOT_OWNER_TAG: AtomicU64 = AtomicU64::new(1);
 
@@ -80,58 +82,6 @@ impl SystemEnvBackend for SkiaSystemEnvBackend {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone())
-    }
-}
-
-/// Shared direct window-command queue & sink exposed via [`WindowServiceBackend`].
-pub(super) struct SkiaWindowBackend {
-    pub(super) window_sink: Mutex<Option<WindowCommandSink>>,
-    pub(super) queued_commands: Mutex<VecDeque<WindowCommand>>,
-    pub(super) pending_close_responses: Mutex<BTreeSet<SurfaceId>>,
-}
-
-impl SkiaWindowBackend {
-    pub(super) fn new() -> Self {
-        Self {
-            window_sink: Mutex::new(None),
-            queued_commands: Mutex::new(VecDeque::new()),
-            pending_close_responses: Mutex::new(BTreeSet::new()),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn submit_iter(&self, commands: impl IntoIterator<Item = WindowCommand>) -> usize {
-        let sink = self
-            .window_sink
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let mut count = 0usize;
-        for cmd in commands {
-            if let WindowCommand::RespondCloseRequest { surface_id, .. } = &cmd {
-                self.pending_close_responses
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(*surface_id);
-            }
-            if let Some(sink) = &sink {
-                sink(cmd);
-            } else {
-                self.queued_commands
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push_back(cmd);
-            }
-            count += 1;
-        }
-        count
-    }
-}
-
-impl WindowServiceBackend for SkiaWindowBackend {
-    #[cfg(test)]
-    fn submit_commands(&self, commands: &[WindowCommand]) -> usize {
-        self.submit_iter(commands.iter().cloned())
     }
 }
 
@@ -203,6 +153,7 @@ pub(super) struct DirectOpsRegistrations {
     haptics: Option<OwnedHostOps<NveModHapticsHostOps>>,
     desktop_menu: Option<OwnedHostOps<NveModDesktopMenuHostOps>>,
     camera: Option<OwnedHostOps<NveModCameraHostOps>>,
+    app_scene: Option<OwnedHostOps<NveModAppSceneHostOps>>,
 }
 
 impl DirectOpsRegistrations {
@@ -216,6 +167,7 @@ impl DirectOpsRegistrations {
             haptics: None,
             desktop_menu: None,
             camera: None,
+            app_scene: None,
         }
     }
 
@@ -248,6 +200,9 @@ impl DirectOpsRegistrations {
             register_camera_wire_bridge();
             register_owned(cam.to_owned_host_ops())
         });
+        let app_scene = slots
+            .get_arc::<dyn AppSceneBackend>()
+            .map(|b| register_owned(box_app_scene_backend_host_ops(b)));
         Self {
             clipboard,
             filesystem,
@@ -257,12 +212,14 @@ impl DirectOpsRegistrations {
             haptics,
             desktop_menu,
             camera,
+            app_scene,
         }
     }
 }
 
 impl Drop for DirectOpsRegistrations {
     fn drop(&mut self) {
+        if let Some(ops) = &self.app_scene { ops.unregister_global(); }
         if let Some(ops) = &self.clipboard { ops.unregister_global(); }
         if let Some(ops) = &self.filesystem { ops.unregister_global(); }
         if let Some(ops) = &self.secure_store { ops.unregister_global(); }
@@ -500,10 +457,6 @@ impl HostServiceProvider for SkiaHostServices {
         method_id: u32,
         type_id: TypeId,
     ) -> Option<Arc<dyn Any + Send + Sync>> {
-        if service_id == SERVICE_WINDOW {
-            return (self.window_backend_typed.0 == type_id)
-                .then(|| Arc::clone(&self.window_backend_typed.1));
-        }
         self.inner.typed_service(service_id, method_id, type_id)
     }
 
@@ -526,36 +479,90 @@ impl HostServiceProvider for SkiaHostServices {
 
 #[cfg(test)]
 impl SkiaHostServices {
-    /// Creates a host service with custom [`ServiceSlots`] and a custom lean [`HostServiceProvider`].
     pub fn with_slots_and_provider(
         slots: ServiceSlots,
         inner: Arc<dyn HostServiceProvider>,
     ) -> Arc<Self> {
+        use nve_app_scene::{HostAppScene, ResolvedStatusAnchor, ScreenRect};
+        use nve_camera_skia::CameraFrameHub;
+        use nve_runtime::direct::nve_runtime_direct_event_sink;
+
         let live_source = slots.get_arc::<dyn SystemEnvBackend>();
-        let initial_theme = live_source.as_ref().and_then(|e| e.get_theme().ok()).unwrap_or_default();
-        let initial_locale = live_source.as_ref().and_then(|e| e.get_locale().ok()).unwrap_or_default();
+        let initial_theme = live_source
+            .as_ref()
+            .and_then(|e| e.get_theme().ok())
+            .unwrap_or_default();
+        let initial_locale = live_source
+            .as_ref()
+            .and_then(|e| e.get_locale().ok())
+            .unwrap_or_default();
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(initial_theme),
             surface_scales: Mutex::new(BTreeMap::new()),
             locale: Mutex::new(initial_locale),
             live_source,
         });
-        let slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
-        Self::assemble(inner, slots, cached_env, None, None, None, Arc::new(nve_camera_skia::CameraFrameHub::new()), true)
+        let sink = nve_runtime_direct_event_sink();
+        let app_scene = HostAppScene::new(sink);
+        if let Some(menu) = slots.get_arc::<dyn DesktopMenuBackend>() {
+            app_scene.set_anchor_resolver(Some(Arc::new(move |tray_id| {
+                let anchor = menu.get_tray_anchor_rect(tray_id).ok().flatten()?;
+                Some(ResolvedStatusAnchor {
+                    rect: ScreenRect {
+                        x: anchor.x,
+                        y: anchor.y,
+                        width: anchor.width,
+                        height: anchor.height,
+                    },
+                    bar_edge: super::map_bar_edge(anchor.bar_edge),
+                    display_id: anchor.display_id,
+                })
+            })));
+        }
+        let mut slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
+        if slots.get_arc::<dyn AppSceneBackend>().is_none() {
+            slots = slots.with_override::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _);
+        }
+        Self::assemble(
+            inner,
+            slots,
+            app_scene,
+            cached_env,
+            None,
+            None,
+            None,
+            Arc::new(CameraFrameHub::new()),
+            true,
+        )
     }
 
-    /// Creates a lean host service backed by a custom [`HostServiceProvider`] without registering
-    /// global Direct-FFI ops.
     pub fn with_provider(inner: Arc<dyn HostServiceProvider>) -> Arc<Self> {
+        use nve_app_scene::HostAppScene;
+        use nve_camera_skia::CameraFrameHub;
+        use nve_runtime::direct::nve_runtime_direct_event_sink;
+
         let cached_env = Arc::new(SkiaSystemEnvBackend {
             theme: Mutex::new(ThemeSnapshot::default()),
             surface_scales: Mutex::new(BTreeMap::new()),
             locale: Mutex::new(LocaleSnapshot::default()),
             live_source: None,
         });
+        let app_scene = HostAppScene::new(nve_runtime_direct_event_sink());
         let slots = ServiceSlots::builder()
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
+            .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _)
             .build();
-        Self::assemble(inner, slots, cached_env, None, None, None, Arc::new(nve_camera_skia::CameraFrameHub::new()), false)
+        Self::assemble(
+            inner,
+            slots,
+            app_scene,
+            cached_env,
+            None,
+            None,
+            None,
+            Arc::new(CameraFrameHub::new()),
+            false,
+        )
     }
 }
+

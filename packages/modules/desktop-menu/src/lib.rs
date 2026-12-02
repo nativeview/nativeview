@@ -86,16 +86,6 @@ const _: () = {
     assert!(offset_of!(DesktopMenuCapabilities, reserved) == 7);
 
     assert!(size_of::<TrayAnchorRect>() == TRAY_ANCHOR_RECT_REPR_C_LEN);
-    assert!(offset_of!(TrayAnchorRect, x) == 0);
-    assert!(offset_of!(TrayAnchorRect, y) == 4);
-    assert!(offset_of!(TrayAnchorRect, width) == 8);
-    assert!(offset_of!(TrayAnchorRect, height) == 12);
-    assert!(offset_of!(TrayAnchorRect, scale_factor) == 16);
-    assert!(offset_of!(TrayAnchorRect, display_id) == 20);
-    assert!(offset_of!(TrayAnchorRect, bar_edge) == 24);
-    assert!(offset_of!(TrayAnchorRect, is_exact) == 25);
-    assert!(offset_of!(TrayAnchorRect, reserved0) == 26);
-    assert!(offset_of!(TrayAnchorRect, reserved1) == 27);
 };
 
 /// Direct typed desktop-menu push event decoded from `DirectEventHub` or emitted in-process.

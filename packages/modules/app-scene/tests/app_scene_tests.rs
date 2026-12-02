@@ -3,16 +3,20 @@
 
 use std::sync::Arc;
 
-use nve_abi::{SurfaceId, SurfaceToken};
+use std::sync::Mutex;
+
+use nve_abi::{NveDirectEventSink, SurfaceId, SurfaceToken};
 use nve_app_scene::generated::AppSceneBackend as GeneratedAppSceneBackend;
 use nve_app_scene::{
     box_app_scene_backend_host_ops, decode_app_scene_presence_changed,
     decode_app_scene_surface_lifecycle, validate_badge, validate_flyout_reanchor_spec,
     validate_surface_key, validate_surface_open_spec, validate_title, AppPresence, AppSceneBackend,
-    AppSceneEvent, DirectAppSceneClient, FlyoutAnchorKind, FlyoutEdge, FlyoutReanchorSpec,
-    MemoryAppScene, SceneState, ScreenRect, Size2f, SurfaceLifecycleKind, SurfaceOpenSpec,
-    EVENT_PRESENCE_CHANGED, EVENT_SURFACE_LIFECYCLE, MAX_SURFACE_KEY_BYTES, MAX_WINDOW_TITLE_BYTES,
+    AppSceneCommand, AppSceneEvent, DirectAppSceneClient, FlyoutAnchorKind, FlyoutEdge,
+    FlyoutReanchorSpec, HostAppScene, MemoryAppScene, NativeAppScenePlatform, OsCloseAction,
+    SceneState, ScreenRect, Size2f, SurfaceLifecycleKind, SurfaceOpenSpec, EVENT_PRESENCE_CHANGED,
+    EVENT_SURFACE_LIFECYCLE, MAX_SURFACE_KEY_BYTES, MAX_WINDOW_TITLE_BYTES,
 };
+use nve_interop::SurfacePresentation;
 use nve_codec::{ByteWriter, NveEncode};
 use nve_host_services::{ServiceSlotsBuilder, SLOT_APP_SCENE};
 
@@ -303,4 +307,190 @@ fn direct_event_decode_roundtrip() {
             presence: AppPresence::Adaptive,
         })
     );
+}
+
+#[test]
+fn host_app_scene_lifecycle_debounce_reanchor_modal_and_zero_wm_leak() {
+    let sink = NveDirectEventSink {
+        sink_ctx: core::ptr::null_mut(),
+        emit_fn: None,
+    };
+    let platform = Arc::new(NativeAppScenePlatform::new(sink));
+    let scene = HostAppScene::with_platform(platform, sink);
+    let cmds = Arc::new(Mutex::new(Vec::<AppSceneCommand>::new()));
+    let cmds_cb = Arc::clone(&cmds);
+    scene.set_command_sink(Arc::new(move |cmd| {
+        cmds_cb.lock().unwrap().push(cmd);
+    }));
+
+    // App sets Adaptive BEFORE boot registers initial headless controller (M5 safety).
+    let _ = scene.set_app_presence(AppPresence::Adaptive);
+    scene
+        .register_initial_surface(
+            SurfaceId::ROOT,
+            "controller",
+            SurfacePresentation::Headless,
+            AppPresence::Standard,
+        )
+        .expect("register headless controller");
+    assert_eq!(scene.requested_presence(), AppPresence::Adaptive);
+    assert_eq!(scene.effective_presence(), AppPresence::Accessory);
+    assert_eq!(scene.wm_pending_events_len(), 0);
+
+    // Transparent flag is set on vibrancy flyouts (B8).
+    let anchor = ScreenRect::new(1380.0, 0.0, 28.0, 25.0);
+    let flyout_spec = SurfaceOpenSpec::status_flyout(
+        "popover",
+        1,
+        Some(anchor),
+        Size2f::new(320.0, 220.0),
+    );
+    assert_ne!(
+        flyout_spec.flags & nve_interop::WindowFlags::TRANSPARENT.bits(),
+        0
+    );
+
+    let fid = scene
+        .toggle_surface(flyout_spec.clone())
+        .expect("toggle open")
+        .expect("flyout id");
+    assert_eq!(scene.wm_pending_events_len(), 0);
+
+    // Intrinsic flyout bounds calculation clamps against min/max.
+    let measured = scene
+        .compute_flyout_bounds_for_size(fid, 280.0, 190.0)
+        .expect("computed flyout bounds");
+    assert!((measured.width - 280.0).abs() < 1.5);
+    assert!((measured.height - 190.0).abs() < 1.5);
+
+    // Visible singleton reuse with changed bounds dispatches SetBounds before FocusSurface (M6).
+    cmds.lock().unwrap().clear();
+    let mut resized_spec = flyout_spec.clone();
+    resized_spec.initial_bounds.width = 360.0;
+    let reused = scene.open_surface(resized_spec).expect("reuse flyout");
+    assert_eq!(reused, fid);
+    {
+        let log = cmds.lock().unwrap();
+        assert!(
+            matches!(log.first(), Some(AppSceneCommand::SetBounds { surface_id, .. }) if *surface_id == fid),
+            "expected SetBounds first, got {log:?}"
+        );
+        assert!(
+            matches!(log.get(1), Some(AppSceneCommand::FocusSurface { surface_id }) if *surface_id == fid),
+            "expected FocusSurface second, got {log:?}"
+        );
+    }
+
+    // Reanchor flyout updates bounds cleanly.
+    scene
+        .reanchor_flyout(FlyoutReanchorSpec {
+            surface_id: fid.raw(),
+            anchor_kind: FlyoutAnchorKind::ScreenRect,
+            anchor_id: 0,
+            anchor_rect: Some(ScreenRect::new(200.0, 100.0, 40.0, 20.0)),
+            preferred_edge: FlyoutEdge::Bottom,
+        })
+        .expect("reanchor flyout");
+    assert_eq!(scene.wm_pending_events_len(), 0);
+
+    // M2: Outside click at unrelated point (10, 500) dismisses WITHOUT arming debounce!
+    scene.set_synthetic_clock_ns(Some(1_000_000_000));
+    let dismiss_cmd = scene
+        .handle_transient_dismiss(fid, false, Some((10.0, 500.0)))
+        .expect("dismiss outside");
+    assert!(matches!(
+        dismiss_cmd,
+        AppSceneCommand::HibernateSurface { surface_id } if surface_id == fid
+    ));
+    scene.set_synthetic_clock_ns(Some(1_050_000_000));
+    let reopened = scene
+        .toggle_surface(flyout_spec.clone())
+        .expect("toggle after unrelated outside click");
+    assert_eq!(
+        reopened,
+        Some(fid),
+        "unrelated outside click at (10, 500) must NOT suppress reopen"
+    );
+
+    // M2: Outside click INSIDE anchor rect arms debounce and suppresses reopen within 200ms!
+    scene.set_synthetic_clock_ns(Some(2_000_000_000));
+    let _ = scene
+        .handle_transient_dismiss(fid, false, Some((1390.0, 10.0)))
+        .expect("dismiss inside anchor");
+    scene.set_synthetic_clock_ns(Some(2_050_000_000));
+    assert_eq!(
+        scene
+            .toggle_surface(flyout_spec.clone())
+            .expect("debounced toggle"),
+        None,
+        "click inside anchor rect within 200ms must suppress reopen"
+    );
+
+    // Escape dismissal does NOT arm debounce.
+    scene.set_synthetic_clock_ns(Some(3_000_000_000));
+    assert_eq!(
+        scene.toggle_surface(flyout_spec.clone()).expect("reopen"),
+        Some(fid)
+    );
+    let esc_cmd = scene
+        .handle_transient_dismiss(fid, true, None)
+        .expect("escape dismiss");
+    assert!(matches!(
+        esc_cmd,
+        AppSceneCommand::HibernateSurface { surface_id } if surface_id == fid
+    ));
+    scene.set_synthetic_clock_ns(Some(3_020_000_000));
+    assert_eq!(
+        scene.toggle_surface(flyout_spec).expect("reopen after escape"),
+        Some(fid)
+    );
+
+    // Secondary window + modal sheet: modal blocking + close-veto + cascade close!
+    let sec = scene
+        .open_surface(SurfaceOpenSpec::secondary_singleton(
+            "settings", "Settings", 400.0, 300.0,
+        ))
+        .expect("open settings");
+    assert_eq!(scene.effective_presence(), AppPresence::Standard);
+    let sheet = scene
+        .open_surface(SurfaceOpenSpec::sheet(
+            "confirm",
+            sec,
+            "Confirm",
+            Size2f::new(280.0, 160.0),
+        ))
+        .expect("open sheet");
+    assert_eq!(scene.active_modal_blocker(sec), Some(sheet));
+    assert_eq!(scene.on_os_surface_focused(sec, true), Err(sheet));
+    assert_eq!(scene.request_os_close(sec), OsCloseAction::BlockedByModal(sheet));
+
+    // Close sheet via OS close-request veto then allow.
+    assert_eq!(scene.request_os_close(sheet), OsCloseAction::CloseRequested);
+    assert!(scene.is_close_pending(sheet));
+    scene
+        .respond_close_request(sheet, false)
+        .expect("veto sheet close");
+    assert!(!scene.is_close_pending(sheet));
+    assert!(scene.is_surface_open(sheet));
+
+    assert_eq!(scene.request_os_close(sheet), OsCloseAction::CloseRequested);
+    scene
+        .respond_close_request(sheet, true)
+        .expect("allow sheet close");
+    assert!(!scene.is_surface_open(sheet));
+    assert_eq!(scene.active_modal_blocker(sec), None);
+
+    // External OS close of settings returns Adaptive to Accessory.
+    let closed = scene.on_os_surface_closed(sec);
+    assert_eq!(closed, vec![sec]);
+    assert_eq!(scene.effective_presence(), AppPresence::Accessory);
+
+    // Displays query succeeds without panic.
+    let displays = scene.list_displays().expect("list_displays");
+    for d in &displays {
+        assert!(d.scale_factor > 0.0);
+    }
+
+    // B9: WindowManager event queue stayed completely drained throughout.
+    assert_eq!(scene.wm_pending_events_len(), 0);
 }

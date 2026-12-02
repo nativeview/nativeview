@@ -1,5 +1,6 @@
 import CNveAbi
 import Foundation
+import NveAppSceneApple
 import NveCameraApple
 import NveClipboardApple
 import NveDesktopMenuApple
@@ -21,6 +22,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
     public let systemEnv = AppleSystemEnvHost()
     public let haptics = AppleHapticsHost()
     public let desktopMenu: NveDesktopMenuAppleHost
+    public let appScene = NveAppSceneAppleHost()
     public let webView = AppleWebViewHost()
     public let camera = AppleCameraHost()
     public let video = AppleVideoHost()
@@ -32,6 +34,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
     private let systemEnvReg: SystemEnvHostRegistration
     private let hapticsReg: HapticsHostRegistration
     private let desktopMenuReg: DesktopMenuHostRegistration
+    private let appSceneReg: AppSceneHostRegistration
     private let webViewReg: WebViewHostRegistration
     private let videoReg: VideoHostRegistration
 
@@ -41,11 +44,11 @@ public final class NveDirectOsModules: @unchecked Sendable {
         self.clipboardReg = ClipboardHostRegistration(clipboard); self.filesystemReg = FilesystemHostRegistration(filesystem)
         self.secureStoreReg = SecureStoreHostRegistration(secureStore); self.linkingReg = LinkingHostRegistration(linking)
         self.systemEnvReg = SystemEnvHostRegistration(systemEnv); self.hapticsReg = HapticsHostRegistration(haptics)
-        self.desktopMenuReg = DesktopMenuHostRegistration(desktopMenu); self.webViewReg = WebViewHostRegistration(webView)
-        self.videoReg = VideoHostRegistration(video)
+        self.desktopMenuReg = DesktopMenuHostRegistration(desktopMenu); self.appSceneReg = AppSceneHostRegistration(appScene)
+        self.webViewReg = WebViewHostRegistration(webView); self.videoReg = VideoHostRegistration(video)
     }
 
-    deinit { desktopMenu.shutdown(); unregisterAll() }
+    deinit { appScene.shutdown(); desktopMenu.shutdown(); unregisterAll() }
 
     @discardableResult
     public func registerAll(on session: NveRuntimeSession, wireRegisterFn: NveDirectRegisterWireBridgeFn? = nil) -> Int32 {
@@ -58,7 +61,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
         registerFn: NveDirectRegisterOpsFn, unregisterFn: NveDirectUnregisterOpsFn?, eventSink: NveDirectEventSink,
         wireRegisterFn: NveDirectRegisterWireBridgeFn? = NveRuntimeSession.linkedWireBridgeRegisterFn()
     ) -> Int32 {
-        desktopMenu.setEventSink(eventSink); camera.setEventSink(eventSink)
+        desktopMenu.setEventSink(eventSink); appScene.setEventSink(eventSink); camera.setEventSink(eventSink)
         let codes: [Int32] = [
             clipboardReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             filesystemReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
@@ -67,6 +70,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
             systemEnvReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             hapticsReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             desktopMenuReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            appSceneReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             webViewReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             camera.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             videoReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
@@ -80,8 +84,8 @@ public final class NveDirectOsModules: @unchecked Sendable {
     public func unregisterAll() {
         let nullSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
         systemEnv.stopObserving(); linking.setEventSink(nullSink); desktopMenu.setEventSink(nullSink)
-        webView.setEventSink(nullSink); camera.setEventSink(nullSink); video.setEventSink(nullSink)
-        videoReg.unregister(); camera.unregister(); webViewReg.unregister(); desktopMenuReg.unregister()
+        appScene.setEventSink(nullSink); webView.setEventSink(nullSink); camera.setEventSink(nullSink); video.setEventSink(nullSink)
+        videoReg.unregister(); camera.unregister(); webViewReg.unregister(); appSceneReg.unregister(); desktopMenuReg.unregister()
         hapticsReg.unregister(); systemEnvReg.unregister(); linkingReg.unregister(); secureStoreReg.unregister()
         filesystemReg.unregister(); clipboardReg.unregister()
     }

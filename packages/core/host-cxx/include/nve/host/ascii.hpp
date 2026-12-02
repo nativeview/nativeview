@@ -36,6 +36,11 @@ namespace nve::host {
   return false;
 }
 
+/// Returns true iff `s` contains an embedded NUL byte (`'\0'`).
+[[nodiscard]] constexpr bool ascii_has_nul(std::string_view s) noexcept {
+  return s.find('\0') != std::string_view::npos;
+}
+
 /// `s` without leading and trailing ASCII whitespace (`ascii_is_ws`).
 [[nodiscard]] constexpr std::string_view ascii_trim_ws(std::string_view s) noexcept {
   while (!s.empty() && ascii_is_ws(s.front())) s.remove_prefix(1u);

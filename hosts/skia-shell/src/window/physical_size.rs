@@ -80,12 +80,11 @@ pub(crate) fn scale_change_extent(current_physical: (u32, u32), session_physical
 }
 
 /// Window-independent half of a size/scale change: session layout, per-surface scale + theme
-/// broadcast, and window-manager bounds. Returns the session viewport afterwards. Callers add
-/// their own presenter/IME/AccessKit sync and flush lifecycle events.
+/// broadcast, and window-manager / `HostAppScene` bounds update.
 pub(crate) fn apply_physical_size<A: DesktopApp>(
     session: &mut DesktopSession<A>,
     services: &SkiaHostServices,
-    window_manager: &mut WindowManager,
+    window_manager: Option<&mut WindowManager>,
     surface_id: SurfaceId,
     extent: Extent,
     scale: f32,
@@ -107,15 +106,27 @@ pub(crate) fn apply_physical_size<A: DesktopApp>(
         _ => Ok(()),
     };
     let vp = session.viewport();
-    let cur = window_manager
-        .get(surface_id)
-        .map(|w| w.descriptor.bounds)
-        .unwrap_or_default();
-    let _ = window_manager.set_bounds_with_scale(
-        surface_id,
-        WindowRect::new(cur.x, cur.y, vp.width, vp.height),
-        scale,
-    );
+    if let Some(wm) = window_manager {
+        let cur = wm
+            .get(surface_id)
+            .map(|w| w.descriptor.bounds)
+            .unwrap_or_default();
+        let _ = wm.set_bounds_with_scale(
+            surface_id,
+            WindowRect::new(cur.x, cur.y, vp.width, vp.height),
+            scale,
+        );
+    } else {
+        let app_scene = services.app_scene();
+        let cur = app_scene
+            .window_bounds(surface_id)
+            .unwrap_or(nve_app_scene::ScreenRect::new(0.0, 0.0, vp.width, vp.height));
+        app_scene.on_os_surface_bounds_changed(
+            surface_id,
+            nve_app_scene::ScreenRect::new(cur.x, cur.y, vp.width, vp.height),
+            scale,
+        );
+    }
     applied.and(themed).map(|()| vp)
 }
 

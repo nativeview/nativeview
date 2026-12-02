@@ -140,7 +140,13 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 
 - (void)keyDown:(NSEvent *)event {
   if (event.keyCode == kEscapeKeyCode) {
-    if (![_nveHost forwardCloseKey:NveEscapeKey() down:YES repeat:event.ARepeat]) [super cancelOperation:self];
+    if (![_nveHost forwardCloseKey:NveEscapeKey() down:YES repeat:event.ARepeat]) {
+      if (self.onUnconsumedEscape != nil) {
+        self.onUnconsumedEscape();
+      } else {
+        [super cancelOperation:self];
+      }
+    }
     return;
   }
   [super keyDown:event];
@@ -153,7 +159,13 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 
 /// `cancelOperation:` without an Escape key event (Cmd-. or a responder-chain action): one whole press.
 - (void)cancelOperation:(id)sender {
-  if (![_nveHost forwardCloseKeyPress:NveEscapeKey()]) [super cancelOperation:sender];
+  if (![_nveHost forwardCloseKeyPress:NveEscapeKey()]) {
+    if (self.onUnconsumedEscape != nil) {
+      self.onUnconsumedEscape();
+    } else {
+      [super cancelOperation:sender];
+    }
+  }
 }
 #else
 - (void)_nveDisplayScaleDidChange {

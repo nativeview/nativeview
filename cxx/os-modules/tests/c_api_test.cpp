@@ -259,6 +259,23 @@ int main() {
   nve_os_modules_system_env_stop_watching(sys);
   nve_os_modules_system_env_destroy(sys);
 
+  // AppScene ops table validation (Apple).
+  nve_os_modules_app_scene_destroy(nullptr);
+#if defined(__APPLE__)
+  const NveModAppSceneHostOps* scene = nve_os_modules_app_scene_create();
+  CHECK(scene != nullptr);
+  CHECK(scene->abi_version == NVE_DIRECT_ABI_VERSION);
+  CHECK(scene->struct_size == sizeof(NveModAppSceneHostOps));
+  CHECK(scene->interface_id == NVE_MOD_APP_SCENE_SERVICE_ID);
+  CHECK(scene->schema_hash == NVE_MOD_APP_SCENE_SCHEMA_HASH);
+  NveHybridAppSceneCapabilities scene_caps{};
+  CHECK(scene->capabilities(scene->host_ctx, surf, &scene_caps) == NVE_MOD_OK);
+  CHECK(scene_caps.supports_multi_surface && scene_caps.supports_accessory_mode &&
+        scene_caps.supports_anchored_flyout && scene_caps.supports_app_badge);
+  nve_os_modules_app_scene_set_event_sink(scene, sink);
+  nve_os_modules_app_scene_destroy(scene);
+#endif
+
   std::puts("nve_os_modules_c_api_test: PASS");
   return 0;
 }

@@ -35,6 +35,8 @@ let package = Package(
         .package(path: "../../packages/modules/camera"),
         // Native Apple Video Direct-FFI leaf (`AVFoundation` on macOS/iOS/tvOS/visionOS, honest all-false on watchOS).
         .package(path: "../../packages/modules/video"),
+        // Native Apple app-scene Direct-FFI leaf (`NSApp` presence, dock badge, displays, `NSPanel`/`NSPopover` flyout).
+        .package(path: "../../packages/modules/app-scene"),
     ],
     targets: [
         .target(
@@ -58,6 +60,8 @@ let package = Package(
                 .product(name: "NveCameraApple", package: "camera"),
                 .product(name: "VideoHybridAbi", package: "video"),
                 .product(name: "NveVideoApple", package: "video"),
+                .product(name: "AppSceneHybridAbi", package: "app-scene"),
+                .product(name: "NveAppSceneApple", package: "app-scene"),
             ],
             path: "Sources/NveSwiftUI"
         ),
@@ -82,6 +86,8 @@ let package = Package(
                 .product(name: "NveCameraApple", package: "camera"),
                 .product(name: "VideoHybridAbi", package: "video"),
                 .product(name: "NveVideoApple", package: "video"),
+                .product(name: "AppSceneHybridAbi", package: "app-scene"),
+                .product(name: "NveAppSceneApple", package: "app-scene"),
             ],
             path: "Tests/NveSwiftUITests"
         ),

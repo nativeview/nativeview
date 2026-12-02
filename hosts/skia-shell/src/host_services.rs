@@ -1,13 +1,11 @@
 //! Direct-First Hybrid FFI & lean `NVE_IFACE_HOST = 5` host-capability bridge for `hosts/skia-shell`.
 //!
-//! Registers all 7 OS capability modules (`nve-clipboard`, `nve-filesystem`, `nve-secure-store`,
-//! `nve-linking`, `nve-system-env`, `nve-haptics`, `nve-desktop-menu`) into
-//! [`nve_abi::DirectHostRegistry::global`]
-//! and single-binary [`ServiceSlots`], emits retained theme/locale events into
-//! [`nve_runtime::direct::DirectEventHub::global`] and [`TypedEventBus`], and keeps lean
-//! `NVE_IFACE_HOST = 5` strictly for [`SERVICE_WINDOW`] and `NveChannelBus`.
+//! Registers all 8 OS capability modules (`nve-clipboard`, `nve-filesystem`, `nve-secure-store`,
+//! `nve-linking`, `nve-system-env`, `nve-haptics`, `nve-desktop-menu`, `nve-app-scene`) into
+//! [`nve_abi::DirectHostRegistry::global`] and single-binary [`ServiceSlots`], emits retained
+//! theme/locale events into [`nve_runtime::direct::DirectEventHub::global`] and [`TypedEventBus`],
+//! and keeps lean `NVE_IFACE_HOST = 5` strictly for frame wakes, inspector toggles, and `NveChannelBus`.
 
-use std::any::{Any, TypeId};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -15,24 +13,22 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use nve_abi::NveHostCallbacks;
 use nve_abi::{NveHostEventBatchBuilder, SurfaceId, SurfaceToken};
+use nve_app_scene::{AppSceneBackend, HostAppScene, ResolvedStatusAnchor, ScreenRect};
 use nve_camera::NativeCamera;
 use nve_camera_skia::CameraFrameHub;
 use nve_clipboard::{ClipboardBackend, NativeClipboard};
 use nve_desktop_menu::{DesktopMenuBackend, NativeDesktopMenu};
 use nve_filesystem::{FilesystemBackend, NativeFilesystem};
 use nve_haptics::{HapticsBackend, NativeHaptics};
-use nve_host_services::{
-    pack_typed, HostServiceProvider, HostServiceRegistry, ServiceSlots, TypedEventBus,
-};
+use nve_host_services::{HostServiceProvider, HostServiceRegistry, ServiceSlots, TypedEventBus};
 
 #[path = "host_services_ffi.rs"]
 mod ffi;
-use ffi::{
-    resolve_surface_token, scale_to_x100, DirectOpsRegistrations, SkiaSystemEnvBackend,
-    SkiaWindowBackend,
-};
+use ffi::{resolve_surface_token, scale_to_x100, DirectOpsRegistrations, SkiaSystemEnvBackend};
 pub use ffi::SkiaSlotHostBinding;
-use nve_interop::{WindowCommand, WindowLifecycleEvent};
+use nve_interop::BarEdge;
+#[cfg(test)]
+use nve_interop::WindowLifecycleEvent;
 use nve_linking::{LinkingBackend, NativeLinking};
 use nve_runtime::direct::nve_runtime_direct_event_sink;
 use nve_secure_store::{NativeSecureStore, SecureStoreBackend};
@@ -47,9 +43,6 @@ use winit::window::Theme as WinitTheme;
 
 use crate::window::HostWakeEvent;
 
-/// Callback invoked whenever an app submits a typed [`WindowCommand`].
-pub type WindowCommandSink = Arc<dyn Fn(WindowCommand) + Send + Sync>;
-
 /// Direct typed host event delivered in-process to mounted desktop apps with zero serialization.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SkiaHostEvent {
@@ -61,13 +54,18 @@ pub enum SkiaHostEvent {
         theme: ThemeSnapshot,
         locale: LocaleSnapshot,
     },
+    #[cfg(test)]
     WindowLifecycle(Vec<WindowLifecycleEvent>),
 }
 
-/// Direct typed in-process backend for [`SERVICE_WINDOW`] (`resolve_typed::<dyn WindowServiceBackend>`).
-pub trait WindowServiceBackend: Send + Sync {
-    #[cfg(test)]
-    fn submit_commands(&self, commands: &[WindowCommand]) -> usize;
+fn map_bar_edge(edge: nve_desktop_menu::BarEdge) -> BarEdge {
+    match edge {
+        nve_desktop_menu::BarEdge::Unknown => BarEdge::Unknown,
+        nve_desktop_menu::BarEdge::Top => BarEdge::Top,
+        nve_desktop_menu::BarEdge::Bottom => BarEdge::Bottom,
+        nve_desktop_menu::BarEdge::Left => BarEdge::Left,
+        nve_desktop_menu::BarEdge::Right => BarEdge::Right,
+    }
 }
 
 /// Maps a `winit::window::Theme` to `nve_system_env`'s [`ColorScheme`].
@@ -91,8 +89,7 @@ pub struct SkiaHostServices {
     slots: ServiceSlots,
     _direct_ops: DirectOpsRegistrations,
     typed_events: Arc<TypedEventBus>,
-    window_backend: Arc<SkiaWindowBackend>,
-    window_backend_typed: (TypeId, Arc<dyn Any + Send + Sync>),
+    app_scene: Arc<HostAppScene>,
     cached_env: Arc<SkiaSystemEnvBackend>,
     native_clipboard: Option<Arc<NativeClipboard>>,
     native_linking: Option<Arc<NativeLinking>>,
@@ -122,8 +119,8 @@ impl Drop for SkiaHostServices {
 
 impl SkiaHostServices {
     /// Creates a host service registering all native OS capability modules into
-    /// `DirectHostRegistry::global()` + [`ServiceSlots`], seeding retained theme & locale
-    /// snapshots onto [`TypedEventBus`] and `DirectEventHub::global()`.
+    /// `DirectHostRegistry::global()` + [`ServiceSlots`], wiring `HostAppScene` status-item
+    /// anchors directly to `NativeDesktopMenu`, and seeding retained theme & locale snapshots.
     pub fn new() -> Arc<Self> {
         let native_env = Arc::new(NativeSystemEnv::new());
         let initial_theme = native_env.get_theme().unwrap_or_default();
@@ -147,6 +144,22 @@ impl SkiaHostServices {
         native_camera.set_session_closed_handler(Some(Arc::new(move |sid| {
             let _ = cam_hub_close.remove_session(sid);
         })));
+        let native_menu = Arc::new(NativeDesktopMenu::with_event_sink(sink));
+        let app_scene = HostAppScene::new(sink);
+        let menu_for_anchor = Arc::clone(&native_menu);
+        app_scene.set_anchor_resolver(Some(Arc::new(move |tray_id| {
+            let anchor = menu_for_anchor.get_tray_anchor_rect(tray_id).ok().flatten()?;
+            Some(ResolvedStatusAnchor {
+                rect: ScreenRect {
+                    x: anchor.x,
+                    y: anchor.y,
+                    width: anchor.width,
+                    height: anchor.height,
+                },
+                bar_edge: map_bar_edge(anchor.bar_edge),
+                display_id: anchor.display_id,
+            })
+        })));
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)
             .set::<dyn FilesystemBackend>(Arc::new(NativeFilesystem::new()))
@@ -154,11 +167,13 @@ impl SkiaHostServices {
             .set::<dyn LinkingBackend>(Arc::clone(&native_linking) as _)
             .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
             .set::<dyn HapticsBackend>(Arc::new(NativeHaptics::new()))
-            .set::<dyn DesktopMenuBackend>(Arc::new(NativeDesktopMenu::with_event_sink(sink)))
+            .set::<dyn DesktopMenuBackend>(Arc::clone(&native_menu) as _)
+            .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _)
             .build();
         Self::assemble(
             Arc::new(HostServiceRegistry::new()),
             slots,
+            app_scene,
             cached_env,
             Some(native_clipboard),
             Some(native_linking),
@@ -172,6 +187,7 @@ impl SkiaHostServices {
     fn assemble(
         inner: Arc<dyn HostServiceProvider>,
         slots: ServiceSlots,
+        app_scene: Arc<HostAppScene>,
         cached_env: Arc<SkiaSystemEnvBackend>,
         native_clipboard: Option<Arc<NativeClipboard>>,
         native_linking: Option<Arc<NativeLinking>>,
@@ -192,16 +208,13 @@ impl SkiaHostServices {
         } else {
             DirectOpsRegistrations::empty()
         };
-        let window_backend = Arc::new(SkiaWindowBackend::new());
-        let window_backend_typed = pack_typed::<dyn WindowServiceBackend>(window_backend.clone());
         Arc::new(Self {
             inner,
             #[cfg(test)]
             slots,
             _direct_ops: direct_ops,
             typed_events,
-            window_backend,
-            window_backend_typed,
+            app_scene,
             cached_env,
             native_clipboard,
             native_linking,
@@ -213,6 +226,12 @@ impl SkiaHostServices {
             inspector_sink: Mutex::new(None),
             pending_inspector: Mutex::new(None),
         })
+    }
+
+    /// Returns the production Direct-FFI [`HostAppScene`] coordinator (`0x001A`).
+    #[inline]
+    pub fn app_scene(&self) -> &Arc<HostAppScene> {
+        &self.app_scene
     }
 
     /// Returns the shared OS [`NativeClipboard`] backend so windowing hosts can bind display handles.
@@ -253,8 +272,8 @@ impl SkiaHostServices {
         ffi::direct_service_callbacks(self)
     }
 
-    /// Attaches a `winit` [`EventLoopProxy`] as the live window command sink and async frame wake
-    /// sink, immediately flushing any commands buffered prior to event-loop startup.
+    /// Attaches a `winit` [`EventLoopProxy`] as the live `HostAppScene` command sink and async
+    /// frame wake sink, immediately flushing any commands buffered prior to event-loop startup.
     pub fn attach_event_loop_proxy(&self, proxy: EventLoopProxy<HostWakeEvent>) {
         let wake_proxy = proxy.clone();
         self.attach_wake_sink(Arc::new(move || {
@@ -271,8 +290,8 @@ impl SkiaHostServices {
         self.attach_inspector_sink(Arc::new(move |owner_tag, flags| {
             let _ = insp_proxy.send_event(HostWakeEvent::SetInspector { owner_tag, flags });
         }));
-        self.attach_window_sink(Arc::new(move |cmd| {
-            let _ = proxy.send_event(HostWakeEvent::WindowCommand(cmd));
+        self.app_scene.set_command_sink(Arc::new(move |cmd| {
+            let _ = proxy.send_event(HostWakeEvent::AppScene(Box::new(cmd)));
         }));
     }
 
@@ -349,68 +368,6 @@ impl SkiaHostServices {
     /// Consumes and returns whether an async app frame wake was requested via `SERVICE_WINDOW`.
     pub fn take_pending_app_wake(&self) -> bool {
         self.pending_app_wake.swap(false, Ordering::AcqRel)
-    }
-
-    /// Attaches a custom window command sink and flushes any previously queued commands in FIFO order.
-    pub fn attach_window_sink(&self, sink: WindowCommandSink) {
-        let pending: Vec<WindowCommand> = {
-            let mut sink_guard = self
-                .window_backend
-                .window_sink
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            *sink_guard = Some(Arc::clone(&sink));
-            let mut q = self
-                .window_backend
-                .queued_commands
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            q.drain(..).collect()
-        };
-        for cmd in pending {
-            sink(cmd);
-        }
-    }
-
-    /// Submits a single typed [`WindowCommand`] directly with zero serialization.
-    #[cfg(test)]
-    pub fn submit_window_command(&self, cmd: WindowCommand) {
-        let _ = self.window_backend.submit_iter(std::iter::once(cmd));
-    }
-
-    /// Submits a batch of typed [`WindowCommand`]s directly with zero serialization.
-    #[cfg(test)]
-    pub fn submit_window_commands(&self, commands: &[WindowCommand]) -> usize {
-        self.window_backend.submit_commands(commands)
-    }
-
-    /// Drains all buffered window commands (used by headless hosts and unit tests).
-    #[cfg(test)]
-    pub fn drain_queued_window_commands(&self) -> Vec<WindowCommand> {
-        self.window_backend
-            .queued_commands
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .drain(..)
-            .collect()
-    }
-
-    /// Returns `true` if an app queued `WindowCommand::RespondCloseRequest` for `surface_id`.
-    pub fn has_pending_close_response(&self, surface_id: SurfaceId) -> bool {
-        self.window_backend
-            .pending_close_responses
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .contains(&surface_id)
-    }
-
-    /// Clears and returns whether `surface_id` had a pending `RespondCloseRequest` queued.
-    pub fn take_pending_close_response(&self, surface_id: SurfaceId) -> bool {
-        self.window_backend
-            .pending_close_responses
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(&surface_id)
     }
 
     #[cfg(test)]

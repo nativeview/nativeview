@@ -1,6 +1,7 @@
 #include "nve/os_modules/c_api.h"
 
 #if defined(__APPLE__)
+#include <apple/NveAppSceneApple.hpp>
 #include <apple/NveClipboardApple.h>
 #include <apple/NveFilesystemApple.h>
 #include <apple/NveHapticsApple.h>
@@ -171,6 +172,16 @@ OwnedOpsPool<SystemEnvBundle, NveModSystemEnvHostOps>& system_env_pool() {
   return *pool;
 }
 
+#if defined(__APPLE__)
+using AppSceneBundle =
+    OwnedBundle<nve::app_scene::AppleAppSceneHost, nve::hybrid::AppSceneHostRegistration>;
+
+OwnedOpsPool<AppSceneBundle, NveModAppSceneHostOps>& app_scene_pool() {
+  static auto* const pool = new OwnedOpsPool<AppSceneBundle, NveModAppSceneHostOps>();
+  return *pool;
+}
+#endif
+
 }  // namespace
 
 extern "C" {
@@ -340,6 +351,41 @@ int32_t nve_os_modules_system_env_notify_locale_changed(
   } catch (...) {
     return NVE_MOD_INTERNAL_ERROR;
   }
+}
+
+const NveModAppSceneHostOps* nve_os_modules_app_scene_create(void) {
+#if defined(__APPLE__)
+  try {
+    return app_scene_pool().insert(std::make_shared<AppSceneBundle>());
+  } catch (...) {
+    return nullptr;
+  }
+#else
+  return nullptr;
+#endif
+}
+
+void nve_os_modules_app_scene_destroy(const NveModAppSceneHostOps* ops) {
+#if defined(__APPLE__)
+  if (auto b = app_scene_pool().find(ops)) {
+    b->host.shutdown();
+  }
+  app_scene_pool().erase(ops);
+#else
+  (void)ops;
+#endif
+}
+
+void nve_os_modules_app_scene_set_event_sink(
+    const NveModAppSceneHostOps* ops, NveDirectEventSink sink) {
+#if defined(__APPLE__)
+  if (auto b = app_scene_pool().find(ops)) {
+    b->host.set_event_sink(sink);
+  }
+#else
+  (void)ops;
+  (void)sink;
+#endif
 }
 
 }  // extern "C"

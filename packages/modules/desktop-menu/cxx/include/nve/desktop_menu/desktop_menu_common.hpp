@@ -202,9 +202,7 @@ inline void on_core_tray_availability_changed(void* ctx, uint8_t available) noex
   (void)guard->emit_tray_availability_changed(available != 0u);
 }
 
-inline bool contains_nul(std::string_view sv) noexcept {
-  return sv.find('\0') != std::string_view::npos;
-}
+using nve::host::ascii_has_nul;
 
 /// Escapes `&` as `&&` so Win32 and Qt display literal ampersands instead of underlined mnemonics.
 inline std::string escape_mnemonic_ampersand(std::string_view text) {
@@ -245,7 +243,7 @@ inline void validate_menu_items(const std::vector<nve::hybrid::MenuItemSpec>& it
     if (item.id == 0u) {
       throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "menu item id must be non-zero");
     }
-    if (contains_nul(item.label) || contains_nul(item.accelerator)) {
+    if (ascii_has_nul(item.label) || ascii_has_nul(item.accelerator)) {
       throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "menu item strings must not contain embedded NUL");
     }
     uint8_t depth = 1u;
@@ -270,7 +268,7 @@ inline void validate_menu_item_patch(const nve::hybrid::MenuItemPatch& patch) {
   if (patch.itemId == 0u) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "patch item_id must be non-zero");
   }
-  if (patch.label.has_value() && contains_nul(*patch.label)) {
+  if (patch.label.has_value() && ascii_has_nul(*patch.label)) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "patch label must not contain embedded NUL");
   }
 }
@@ -286,7 +284,7 @@ inline void validate_tray_icon_spec(const nve::hybrid::TrayIconSpec& spec) {
   if (spec.trayId == 0u) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray_id must be non-zero");
   }
-  if (contains_nul(spec.title) || contains_nul(spec.tooltip) || contains_nul(spec.accessibleLabel)) {
+  if (ascii_has_nul(spec.title) || ascii_has_nul(spec.tooltip) || ascii_has_nul(spec.accessibleLabel)) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray strings must not contain embedded NUL");
   }
   if (spec.iconFrames.size() > kMaxTrayIconFrames) {
@@ -314,10 +312,10 @@ inline void validate_tray_icon_patch(const nve::hybrid::TrayIconPatch& patch) {
   if (patch.trayId == 0u) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray_id must be non-zero");
   }
-  if (patch.title.has_value() && contains_nul(*patch.title)) {
+  if (patch.title.has_value() && ascii_has_nul(*patch.title)) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray patch title must not contain embedded NUL");
   }
-  if (patch.tooltip.has_value() && contains_nul(*patch.tooltip)) {
+  if (patch.tooltip.has_value() && ascii_has_nul(*patch.tooltip)) {
     throw nve::host::DirectError(NVE_MOD_INVALID_ARG, "tray patch tooltip must not contain embedded NUL");
   }
 }

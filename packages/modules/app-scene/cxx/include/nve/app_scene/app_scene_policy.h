@@ -1,11 +1,19 @@
-/* Single-source C11 helpers reading every generated `APP_SCENE_POLICY` symbol. */
+/* Single-source C11 helpers reading every generated `APP_SCENE_POLICY` & `APP_SCENE_SURFACE_POLICY` symbol. */
 #ifndef NVE_APP_SCENE_POLICY_H
 #define NVE_APP_SCENE_POLICY_H
 
 #include <stddef.h>
 #include <stdint.h>
 
+#if defined(__clang__) && defined(__has_feature) && defined(__has_include)
+#if __has_feature(modules) && !__has_include(<nve/generated/nve_app_scene_policy.generated.h>)
+#pragma clang module import CNveAbi
+#else
 #include <nve/generated/nve_app_scene_policy.generated.h>
+#endif
+#else
+#include <nve/generated/nve_app_scene_policy.generated.h>
+#endif
 #include "nve_app_scene_surface_policy.generated.h"
 
 static inline uint32_t nve_app_scene_flyout_screen_margin_px(void) {

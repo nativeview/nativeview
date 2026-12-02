@@ -162,13 +162,17 @@ pub fn reanchor_to_interop(
 pub fn spec_to_presentation(
     spec: &SurfaceOpenSpec,
 ) -> Result<SurfacePresentation, ServiceError> {
+    let mut flags = WindowFlags::from_bits_truncate(spec.flags);
+    if spec.material != SurfaceMaterial::Opaque {
+        flags.insert(WindowFlags::TRANSPARENT);
+    }
     let descriptor = WindowDescriptor {
         title: spec.title.clone(),
         bounds: rect_to_interop(spec.initial_bounds),
         min_size: spec.min_size.map(|s| (s.width, s.height)),
         max_size: spec.max_size.map(|s| (s.width, s.height)),
         state: WindowState::Normal,
-        flags: WindowFlags::from_bits_truncate(spec.flags),
+        flags,
     };
     let parent = SurfaceId::from_raw(spec.parent_surface_id);
     match spec.role {

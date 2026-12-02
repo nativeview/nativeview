@@ -5,6 +5,8 @@
 #include <nve/host/urls.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <limits>
 #include <string>
 
 namespace nve::apple {
@@ -488,6 +490,67 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   [self renderFrame];
   [self syncNativeViewsFromHost];  // `submit_nve2` publishes immediately; mount it now
   return YES;
+}
+
+- (BOOL)attachModule:(NveModuleHandle)module
+           surfaceId:(uint32_t)surfaceId
+          surfaceKey:(NSString *)surfaceKey
+        initialProps:(nullable NSData *)initialProps
+               error:(NSError **)error {
+  _surfaceId = surfaceId;
+  if (_pairRequested) [self disconnectPaired];
+  const char *keyUtf8 = surfaceKey.UTF8String ?: "";
+  std::span<const uint8_t> props_span{};
+  if (initialProps.length > 0u) {
+    props_span = std::span<const uint8_t>(static_cast<const uint8_t *>(initialProps.bytes),
+                                          initialProps.length);
+  }
+  const NveRuntimeStatus st = _session.attach_module(module, keyUtf8, props_span);
+  if (st != NVE_RUNTIME_OK) {
+    if (error) *error = [self _runtimeError:@"Attaching shared module failed" status:st];
+    return NO;
+  }
+  _appAttached = YES;
+  _pairRequested = NO;
+  [self renderFrame];
+  return YES;
+}
+
+- (BOOL)measureSurfaceWithMaxWidth:(float)maxWidth maxHeight:(float)maxHeight outSize:(CGSize *)outSize {
+  if (outSize == nullptr) return NO;
+  const auto bound = [](float v) {
+    return (v > 0.0f && std::isfinite(v)) ? v : std::numeric_limits<float>::infinity();
+  };
+  const NveSizeConstraints constraints{0.0f, 0.0f, bound(maxWidth), bound(maxHeight)};
+  NveSurfaceMeasure measured{};
+  if (_session.measure_surface(constraints, 0u, &measured) != NVE_RUNTIME_OK) return NO;
+  if (!std::isfinite(measured.width) || !std::isfinite(measured.height)) return NO;
+  if (measured.width <= 0.0f || measured.height <= 0.0f) return NO;
+  *outSize = CGSizeMake(measured.width, measured.height);
+  return YES;
+}
+
+- (void (^)(void))onIntrinsicSizeInvalidated {
+  return _onIntrinsicSizeInvalidated;
+}
+
+- (void)setOnIntrinsicSizeInvalidated:(void (^)(void))onIntrinsicSizeInvalidated {
+  _onIntrinsicSizeInvalidated = [onIntrinsicSizeInvalidated copy];
+  if (_onIntrinsicSizeInvalidated != nil && _wakeCtx != nullptr) {
+    (void)_session.set_intrinsic_size_invalidated_callback(
+        [](void *ctx) {
+          NveAppleHostWakeBox *b = (__bridge NveAppleHostWakeBox *)ctx;
+          dispatch_async(dispatch_get_main_queue(), ^{
+            NveAppleComponentHost *h = b.host;
+            if (h != nil && h.onIntrinsicSizeInvalidated != nil) {
+              h.onIntrinsicSizeInvalidated();
+            }
+          });
+        },
+        _wakeCtx);
+  } else {
+    (void)_session.clear_intrinsic_size_invalidated_callback();
+  }
 }
 
 @end

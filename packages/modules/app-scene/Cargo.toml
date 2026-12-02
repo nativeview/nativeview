@@ -11,6 +11,7 @@ nve-host-services = { workspace = true }
 nve-interop = { workspace = true }
 
 [build-dependencies]
+cc = { workspace = true }
 nve-codegen = { workspace = true }
 
 [dev-dependencies]

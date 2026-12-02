@@ -68,6 +68,7 @@ target_include_directories(nve_macos_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR
 target_compile_options(nve_macos_shell_lib PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_shell_lib PUBLIC
   nve::runtime
+  nve::app_scene_apple
   nve::canvas_cxx
   nve::svg_cxx
   "-framework Cocoa"
@@ -178,6 +179,11 @@ target_compile_options(nve_macos_desktop_menu_test PRIVATE -fobjc-arc -Wall -Wex
 target_link_libraries(nve_macos_desktop_menu_test PRIVATE nve_macos_shell_lib nve::desktop_menu_apple)
 add_test(NAME macos_desktop_menu_test COMMAND nve_macos_desktop_menu_test)
 
+add_executable(nve_macos_app_scene_test tests/macos_app_scene_test.mm NveMacOsModules.mm)
+target_compile_options(nve_macos_app_scene_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nve_macos_app_scene_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+add_test(NAME macos_app_scene_test COMMAND nve_macos_app_scene_test)
+
 add_executable(nve_apple_image_cache_test tests/apple_image_cache_test.mm)
 target_compile_options(nve_apple_image_cache_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_apple_image_cache_test PRIVATE nve_macos_shell_lib "-framework UniformTypeIdentifiers")
@@ -199,6 +205,7 @@ nve_host_sanitize(
   nve_camera_apple_core
   nve_camera_apple
   nve_desktop_menu_apple
+  nve_app_scene_apple
   nve_macos_shell
   nve_macos_shell_test
   nve_macos_window_manager_test
@@ -208,5 +215,6 @@ nve_host_sanitize(
   nve_macos_os_modules_test
   nve_linking_pending_url_queue_test
   nve_macos_desktop_menu_test
+  nve_macos_app_scene_test
   nve_apple_image_cache_test
 )

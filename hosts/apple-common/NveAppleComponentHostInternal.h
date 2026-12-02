@@ -36,6 +36,11 @@ struct AppleTextInputState {
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Weak host box handed to runtime wake/invalidation callbacks (only dereferenced on main queue).
+@interface NveAppleHostWakeBox : NSObject
+@property (nonatomic, weak) NveAppleComponentHost *host;
+@end
+
 @interface NveAppleComponentHost () {
  @package
   __weak id<NveAppleComponentViewAdapter> _adapter;
@@ -43,6 +48,8 @@ NS_ASSUME_NONNULL_BEGIN
   NveAppleSceneReconciler *_reconciler;
   nve::host::RuntimeSession _session;
   uint32_t _surfaceId;
+  void *_Nullable _wakeCtx;
+  void (^_Nullable _onIntrinsicSizeInvalidated)(void);
   /// The in-flight close-key press's consumption, decided on its first DOWN.
   nve::host::CloseKeyPress _closeKeyPress;
   /// Reused event batches of a forwarded key and of one press's light-dismiss closes.

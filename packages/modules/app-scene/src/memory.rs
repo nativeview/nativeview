@@ -160,6 +160,16 @@ impl MemoryAppScene {
         self.lock().wm.visible_window_count()
     }
 
+    /// Returns `(surface_id, surface_key, role)` for every currently open surface.
+    #[must_use]
+    pub fn open_surface_roles(&self) -> Vec<(SurfaceId, String, SurfaceRole)> {
+        self.lock()
+            .surfaces
+            .iter()
+            .map(|(&sid, e)| (sid, e.key.clone(), e.role))
+            .collect()
+    }
+
     #[must_use]
     pub fn surface_bounds(&self, sid: SurfaceId) -> Option<ScreenRect> {
         surface_bounds_in(&self.lock().wm, sid)

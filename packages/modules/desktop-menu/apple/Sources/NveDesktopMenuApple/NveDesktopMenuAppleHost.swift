@@ -2,36 +2,7 @@ import CNveAbi
 import Foundation
 import NveDesktopMenuAppleCore
 import NveHost
-
-private final class SwiftSinkBox: @unchecked Sendable {
-    private let lock = NSLock()
-    private var alive = true
-    private var sink: NveDirectEventSink
-
-    init(_ sink: NveDirectEventSink) {
-        self.sink = sink
-    }
-
-    func set(_ next: NveDirectEventSink) {
-        lock.lock()
-        defer { lock.unlock() }
-        if alive { sink = next }
-    }
-
-    func invalidate() {
-        lock.lock()
-        defer { lock.unlock() }
-        alive = false
-        sink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
-    }
-
-    func snapshot() -> NveDirectEventSink? {
-        lock.lock()
-        defer { lock.unlock() }
-        guard alive, sink.emit_fn != nil else { return nil }
-        return sink
-    }
-}
+import NveHostAbi
 
 private final class StringCollector {
     var value = ""
@@ -61,7 +32,7 @@ private func anchorFromC(_ raw: NveDmAppleTrayAnchorRect) -> TrayAnchorRect {
 
 private let swiftOnMenuAction: nve_dm_apple_menu_action_cb = { ctx, sid, rgen, sourceRaw, targetSid, iid in
     guard let ctx else { return }
-    let box = Unmanaged<SwiftSinkBox>.fromOpaque(ctx).takeUnretainedValue()
+    let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
     guard let sink = box.snapshot(), let source = MenuEventSource(rawValue: sourceRaw) else { return }
     _ = DesktopMenuHostRegistration.emitMenuAction(
         sink: sink,
@@ -74,7 +45,7 @@ private let swiftOnMenuAction: nve_dm_apple_menu_action_cb = { ctx, sid, rgen, s
 
 private let swiftOnContextClosed: nve_dm_apple_ctx_closed_cb = { ctx, sid, rgen, reqId in
     guard let ctx else { return }
-    let box = Unmanaged<SwiftSinkBox>.fromOpaque(ctx).takeUnretainedValue()
+    let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
     guard let sink = box.snapshot() else { return }
     _ = DesktopMenuHostRegistration.emitContextMenuClosed(
         sink: sink,
@@ -85,7 +56,7 @@ private let swiftOnContextClosed: nve_dm_apple_ctx_closed_cb = { ctx, sid, rgen,
 
 private let swiftOnTrayActivated: nve_dm_apple_tray_activated_cb = { ctx, sid, rgen, tid, trigRaw, anchorPtr in
     guard let ctx else { return }
-    let box = Unmanaged<SwiftSinkBox>.fromOpaque(ctx).takeUnretainedValue()
+    let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
     guard let sink = box.snapshot(), let trig = TrayTrigger(rawValue: trigRaw) else { return }
     let anchor = anchorPtr.map { anchorFromC($0.pointee) } ?? TrayAnchorRect()
     _ = DesktopMenuHostRegistration.emitTrayActivated(
@@ -99,7 +70,7 @@ private let swiftOnTrayActivated: nve_dm_apple_tray_activated_cb = { ctx, sid, r
 
 private let swiftOnTrayAvailabilityChanged: nve_dm_apple_tray_availability_cb = { ctx, available in
     guard let ctx else { return }
-    let box = Unmanaged<SwiftSinkBox>.fromOpaque(ctx).takeUnretainedValue()
+    let box = Unmanaged<DirectEventSinkBox>.fromOpaque(ctx).takeUnretainedValue()
     guard let sink = box.snapshot() else { return }
     _ = DesktopMenuHostRegistration.emitTrayAvailabilityChanged(
         sink: sink,
@@ -108,7 +79,7 @@ private let swiftOnTrayAvailabilityChanged: nve_dm_apple_tray_availability_cb = 
     )
 }
 
-private func makeSwiftAppleCallbacks(_ box: SwiftSinkBox) -> NveDmAppleCallbacks {
+private func makeSwiftAppleCallbacks(_ box: DirectEventSinkBox) -> NveDmAppleCallbacks {
     NveDmAppleCallbacks(
         ctx: Unmanaged.passUnretained(box).toOpaque(),
         on_menu_action: swiftOnMenuAction,
@@ -208,14 +179,14 @@ private func checkCoreStatus(_ rc: Int32) throws {
 
 /// Swift 6 `HybridDesktopMenuHost` leaf for `hosts/swiftui-kit` wrapping canonical `NveDesktopMenuAppleCore`.
 public final class NveDesktopMenuAppleHost: HybridDesktopMenuHost, @unchecked Sendable {
-    private let sinkBox: SwiftSinkBox
+    private let sinkBox: DirectEventSinkBox
     private let core: OpaquePointer?
 
     public init(
         eventSink: NveDirectEventSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil),
         applyToNSApp: Bool = true
     ) {
-        let box = SwiftSinkBox(eventSink)
+        let box = DirectEventSinkBox(eventSink)
         self.sinkBox = box
         self.core = nve_dm_apple_host_create(applyToNSApp ? 1 : 0, makeSwiftAppleCallbacks(box))
     }

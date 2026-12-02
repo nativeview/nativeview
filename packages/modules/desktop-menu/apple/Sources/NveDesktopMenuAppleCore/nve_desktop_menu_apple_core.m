@@ -45,6 +45,22 @@ _Static_assert(offsetof(NveDmAppleItem, accelerator_len) ==
                    offsetof(NveDmCItemView, accelerator_len),
                "accelerator_len offset");
 
+void nve_dm_apple_flip_screen_rect(
+    double origin_x,
+    double origin_y,
+    double width,
+    double height,
+    double primary_height,
+    float* out_x,
+    float* out_y,
+    float* out_w,
+    float* out_h) {
+  if (out_x != NULL) *out_x = (float)origin_x;
+  if (out_y != NULL) *out_y = (float)(primary_height - (origin_y + height));
+  if (out_w != NULL) *out_w = (float)width;
+  if (out_h != NULL) *out_h = (float)height;
+}
+
 void nve_dm_apple_capabilities(NveDmAppleCapabilities* out) {
   if (out == NULL) return;
   memset(out, 0, sizeof(*out));
@@ -273,22 +289,6 @@ static CGFloat nve_dm_primary_screen_height(void) {
   }
   NSScreen* main = [NSScreen mainScreen];
   return main != nil ? main.frame.size.height : 0.0;
-}
-
-void nve_dm_apple_flip_screen_rect(
-    double origin_x,
-    double origin_y,
-    double width,
-    double height,
-    double primary_height,
-    float* out_x,
-    float* out_y,
-    float* out_w,
-    float* out_h) {
-  if (out_x != NULL) *out_x = (float)origin_x;
-  if (out_y != NULL) *out_y = (float)(primary_height - (origin_y + height));
-  if (out_w != NULL) *out_w = (float)width;
-  if (out_h != NULL) *out_h = (float)height;
 }
 
 static NveDmAppleTrayAnchorRect nve_dm_compute_tray_anchor_on_main(NSStatusBarButton* btn) {
@@ -1837,22 +1837,6 @@ uint8_t nve_dm_apple_perform_tray_click(
   (void)tray_id;
   (void)trigger;
   return 0u;
-}
-
-void nve_dm_apple_flip_screen_rect(
-    double origin_x,
-    double origin_y,
-    double width,
-    double height,
-    double primary_height,
-    float* out_x,
-    float* out_y,
-    float* out_w,
-    float* out_h) {
-  if (out_x != NULL) *out_x = (float)origin_x;
-  if (out_y != NULL) *out_y = (float)(primary_height - (origin_y + height));
-  if (out_w != NULL) *out_w = (float)width;
-  if (out_h != NULL) *out_h = (float)height;
 }
 
 uint8_t nve_dm_apple_dispatch_tray_event_for_test(
