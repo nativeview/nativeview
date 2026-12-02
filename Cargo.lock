@@ -3232,9 +3232,9 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-host-services",
+ "nve-hybrid-spec",
  "nve-tables",
  "nve-test-support",
- "proc-macro2",
  "serde",
  "serde_json",
  "syn 2.0.119",
@@ -3603,6 +3603,26 @@ dependencies = [
  "nve-rpc",
  "nve-test-support",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "nve-hybrid-macros"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-hybrid-spec",
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nve-hybrid-spec"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-hash",
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]

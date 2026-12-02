@@ -1,7 +1,7 @@
 //! The `syn`-based hybrid `.rs` spec frontend: every declaration form it accepts (pinned by a
 //! golden snapshot), every Rust form it rejects (each with its location), and its nesting bound.
 
-use nve_abi::InterfaceId;
+use nve_codegen::schema::hybrid::InterfaceId;
 use nve_codegen::{CodegenError, HybridDefaultValue, HybridType, parse_hybrid_rust_spec};
 
 const EVERY_FORM: &str = r#"

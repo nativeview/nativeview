@@ -488,7 +488,7 @@ fn rejects_negative_and_malformed_specs() {
         ..Default::default()
     });
     assert!(matches!(
-        bad_ident.validate(),
+        bad_ident.validate().map_err(CodegenError::from),
         Err(CodegenError::Validation(_))
     ));
 
@@ -1341,7 +1341,7 @@ pub trait UserAnalyticsSpec {
 "#;
 
     let spec = parse_hybrid_rust_spec(spec_src).expect("parse fixed interface_id + layout spec");
-    assert_eq!(spec.modules[0].interface_id(), nve_abi::InterfaceId(1));
+    assert_eq!(spec.modules[0].interface_id(), nve_codegen::schema::hybrid::InterfaceId(1));
     assert!(spec.modules[1].interface_id().raw() >= NVE_HYBRID_INTERFACE_ID_BASE);
     assert_eq!(spec.structs[0].align, Some(16));
     assert_eq!(spec.structs[0].expected_size, Some(16));

@@ -1,0 +1,20 @@
+[package]
+name = "nve-hybrid-macros"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Proc-macro attribute `#[nve_hybrid_spec]` expanding inline Direct-FFI / Hybrid FFI Rust spec modules."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+nve-hybrid-spec = { workspace = true }
+proc-macro2 = { workspace = true }
+syn = { workspace = true }
+
+[dev-dependencies]
+nve-abi = { workspace = true }
+
+[lints]
+workspace = true

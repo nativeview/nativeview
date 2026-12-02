@@ -23,10 +23,15 @@ pub mod direct_specs;
 pub mod embedded_templates;
 pub mod error;
 pub mod frontend;
-pub mod naming;
+pub use nve_hybrid_spec::naming;
 pub mod schema;
 pub mod targets;
-pub(crate) mod writer;
+pub(crate) use nve_hybrid_spec::writer;
+
+// Compile-time lock keeping `nve-hybrid-spec`'s self-contained ABI version identical to `nve-abi`.
+const _: () = {
+    assert!(nve_hybrid_spec::NVE_HYBRID_ABI_VERSION == nve_abi::hybrid::NVE_HYBRID_ABI_VERSION);
+};
 
 use std::path::Path;
 
@@ -184,4 +189,39 @@ pub fn probe_pkg_config(pkg: &str) -> Option<(Vec<String>, Vec<String>)> {
         })
     };
     Some((run("--cflags")?, run("--libs")?))
+}
+
+#[cfg(test)]
+mod hybrid_spec_parity_tests {
+    #[test]
+    fn reserved_batch_protocol_statuses_match_nve_abi() {
+        let mut expected = Vec::new();
+        for status in nve_abi::NveModStatus::ALL {
+            if nve_abi::is_batch_protocol_status(status) {
+                expected.push((status.as_i32(), format!("{status:?}")));
+            }
+        }
+        let actual: Vec<(i32, String)> = nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES
+            .iter()
+            .map(|&(code, name)| (code, name.to_owned()))
+            .collect();
+        assert_eq!(
+            actual, expected,
+            "nve-hybrid-spec RESERVED_BATCH_PROTOCOL_STATUSES drifted from nve_abi::is_batch_protocol_status"
+        );
+        for &(code, name) in nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES {
+            assert_eq!(
+                nve_hybrid_spec::reserved_batch_protocol_status_name(code),
+                Some(name)
+            );
+        }
+        for status in nve_abi::NveModStatus::ALL {
+            if !nve_abi::is_batch_protocol_status(status) {
+                assert_eq!(
+                    nve_hybrid_spec::reserved_batch_protocol_status_name(status.as_i32()),
+                    None
+                );
+            }
+        }
+    }
 }

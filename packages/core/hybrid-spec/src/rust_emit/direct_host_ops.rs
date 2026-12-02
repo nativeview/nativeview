@@ -1,0 +1,240 @@
+//! Direct-First Rust `impl = "host"` traits (`<Name>Backend` / `<Name>AsyncBackend`) and
+//! `#[repr(C)] pub struct NveMod<Name>HostOps` with compile-time layout locks (extracted from
+//! `direct_host_emitter.rs` to stay well under the 650-line file limit).
+
+use crate::naming::{rust_ident, to_pascal_case, to_snake_case};
+use crate::schema::{HybridFileSpec, HybridMethodSpec, HybridModuleSpec};
+use crate::model::batch_model::DirectBatchSpec;
+use crate::model::direct_model::{
+    DirectErrKind, DirectReturnSpec, mod_host_ops_name, mod_schema_hash_const,
+    mod_service_id_const,
+};
+use crate::writer::CodeWriter;
+
+use super::direct_common::push_rust_direct_c_params;
+use super::emit_doc_comments;
+use super::type_map::{RESULT, raw_c_type, rust_owned_type, rust_param_type};
+
+pub(super) fn rust_batch_err_type(err: &DirectErrKind, prefix: &str) -> String {
+    match err {
+        DirectErrKind::ModStatus | DirectErrKind::None => "nve_abi::NveModStatus".to_owned(),
+        DirectErrKind::CustomEnum(name) => format!("{prefix}{name}"),
+        DirectErrKind::String => "::std::string::String".to_owned(),
+    }
+}
+
+pub(super) fn emit_host_traits(
+    out: &mut CodeWriter,
+    m: &HybridModuleSpec,
+    sync_methods: &[&HybridMethodSpec],
+    async_methods: &[&HybridMethodSpec],
+    spec: &HybridFileSpec,
+) {
+    let pascal = to_pascal_case(&m.name);
+    let snake = to_snake_case(&m.name);
+    let batch = DirectBatchSpec::from_module(m, spec);
+    if !sync_methods.is_empty() {
+        emit_doc_comments(out, "", m.doc.as_deref());
+        writeln!(
+            out,
+            "pub trait {pascal}Backend: ::core::marker::Send + ::core::marker::Sync {{"
+        );
+        for method in sync_methods {
+            emit_doc_comments(out, "    ", method.doc.as_deref());
+            write!(out, "    fn {}(&self", rust_ident(&method.name));
+            for p in &method.params {
+                write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
+            }
+            writeln!(out, ") -> {};", rust_owned_type(&method.return_type));
+        }
+        if let Some(ref b) = batch {
+            let err_ty = rust_batch_err_type(&b.err_kind, "");
+            if b.has_replies {
+                writeln!(
+                    out,
+                    "    fn execute_batch(&self, cmds: &[u8], on_replies: &mut dyn ::core::ops::FnMut(&[u8])) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                );
+                writeln!(
+                    out,
+                    "        default_execute_{snake}_batch(self, cmds, on_replies)"
+                );
+                writeln!(out, "    }}");
+            } else {
+                writeln!(
+                    out,
+                    "    fn execute_batch(&self, cmds: &[u8]) -> {RESULT}<(), nve_abi::BatchError<{err_ty}>> {{"
+                );
+                writeln!(out, "        default_execute_{snake}_batch(self, cmds)");
+                writeln!(out, "    }}");
+            }
+        }
+        writeln!(out, "}}");
+        writeln!(out);
+    }
+    if !async_methods.is_empty() {
+        emit_doc_comments(out, "", m.doc.as_deref());
+        writeln!(
+            out,
+            "pub trait {pascal}AsyncBackend: ::core::marker::Send + ::core::marker::Sync {{"
+        );
+        for method in async_methods {
+            emit_doc_comments(out, "    ", method.doc.as_deref());
+            write!(out, "    fn {}(&self", rust_ident(&method.name));
+            for p in &method.params {
+                write!(out, ", {}: {}", rust_ident(&p.name), rust_param_type(&p.ty));
+            }
+            writeln!(
+                out,
+                ", on_done: ::std::boxed::Box<dyn ::core::ops::FnOnce({}) + ::core::marker::Send>) -> ::core::option::Option<u64>;",
+                rust_owned_type(&method.return_type)
+            );
+        }
+        writeln!(out, "    fn cancel(&self, _request_id: u64) {{}}");
+        writeln!(out, "}}");
+        writeln!(out);
+    }
+}
+
+pub(super) fn emit_host_ops_struct(
+    out: &mut CodeWriter,
+    m: &HybridModuleSpec,
+    has_async: bool,
+    spec: &HybridFileSpec,
+) {
+    let ops = mod_host_ops_name(&m.name);
+    let batch = DirectBatchSpec::from_module(m, spec);
+    writeln!(out, "#[repr(C)]");
+    writeln!(out, "#[derive(Clone, Copy)]");
+    writeln!(out, "pub struct {ops} {{");
+    writeln!(out, "    pub abi_version: u32,");
+    writeln!(out, "    pub struct_size: u32,");
+    writeln!(out, "    pub interface_id: nve_abi::InterfaceId,");
+    writeln!(out, "    pub reserved: u32,");
+    writeln!(out, "    pub schema_hash: u64,");
+    writeln!(out, "    pub host_ctx: *mut ::core::ffi::c_void,");
+    for method in &m.methods {
+        let mut params = vec![
+            "host_ctx: *mut ::core::ffi::c_void".to_owned(),
+            "surface: nve_abi::SurfaceToken".to_owned(),
+        ];
+        if method.is_async {
+            params.push("request_id: u64".to_owned());
+        }
+        for p in &method.params {
+            push_rust_direct_c_params(&mut params, &p.name, &p.ty, spec, "");
+        }
+        let ret = DirectReturnSpec::classify(method, spec);
+        if method.is_async {
+            params.push("on_done: ::core::option::Option<nve_abi::NveAsyncBytesDone>".to_owned());
+            params.push("done_ctx: *mut ::core::ffi::c_void".to_owned());
+        } else {
+            if let Some(pod) = ret.sync_out_pod() {
+                params.push(format!("out_ok: *mut {}", raw_c_type(pod, spec)));
+            }
+            if ret.uses_sync_ok_sink() {
+                params.push("on_ok: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
+                params.push("ok_ctx: *mut ::core::ffi::c_void".to_owned());
+            }
+            if ret.uses_sync_err_sink() {
+                params.push("on_err: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
+                params.push("err_ctx: *mut ::core::ffi::c_void".to_owned());
+            }
+        }
+        writeln!(
+            out,
+            "    pub {}: ::core::option::Option<unsafe extern \"C\" fn({}) -> i32>,",
+            rust_ident(&method.name),
+            params.join(", ")
+        );
+    }
+    if has_async {
+        writeln!(
+            out,
+            "    pub cancel: ::core::option::Option<nve_abi::NveDirectCancelFn>,"
+        );
+    }
+    if let Some(ref b) = batch {
+        let mut bparams = vec![
+            "host_ctx: *mut ::core::ffi::c_void".to_owned(),
+            "surface: nve_abi::SurfaceToken".to_owned(),
+            "cmds_ptr: *const u8".to_owned(),
+            "cmds_len: usize".to_owned(),
+            "out_failed_op: *mut u32".to_owned(),
+        ];
+        if b.has_replies {
+            bparams.push("on_ok: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
+            bparams.push("ok_ctx: *mut ::core::ffi::c_void".to_owned());
+        }
+        if b.uses_err_sink() {
+            bparams.push("on_err: ::core::option::Option<nve_abi::NveBytesSink>".to_owned());
+            bparams.push("err_ctx: *mut ::core::ffi::c_void".to_owned());
+        }
+        writeln!(
+            out,
+            "    pub submit_batch: ::core::option::Option<unsafe extern \"C\" fn({}) -> i32>,",
+            bparams.join(", ")
+        );
+    }
+    writeln!(out, "}}");
+    writeln!(out);
+    writeln!(
+        out,
+        "// SAFETY: Generated host-ops C ABI table carries thread-safe host context and static extern \"C\" function pointers."
+    );
+    writeln!(out, "unsafe impl ::core::marker::Send for {ops} {{}}");
+    writeln!(
+        out,
+        "// SAFETY: Generated host-ops C ABI table is immutable after construction and safe to invoke concurrently."
+    );
+    writeln!(out, "unsafe impl ::core::marker::Sync for {ops} {{}}");
+    writeln!(out, "const _: () = {{");
+    writeln!(
+        out,
+        "    ::core::assert!(::core::mem::offset_of!({ops}, abi_version) == 0);"
+    );
+    writeln!(
+        out,
+        "    ::core::assert!(::core::mem::offset_of!({ops}, struct_size) == 4);"
+    );
+    writeln!(
+        out,
+        "    ::core::assert!(::core::mem::offset_of!({ops}, interface_id) == 8);"
+    );
+    writeln!(
+        out,
+        "    ::core::assert!(::core::mem::offset_of!({ops}, reserved) == 12);"
+    );
+    writeln!(
+        out,
+        "    ::core::assert!(::core::mem::offset_of!({ops}, schema_hash) == 16);"
+    );
+    writeln!(
+        out,
+        "    ::core::assert!(::core::mem::offset_of!({ops}, host_ctx) == 24);"
+    );
+    let ptr_fields = 1usize + m.methods.len() + usize::from(has_async) + usize::from(batch.is_some());
+    if batch.is_some() {
+        let sb_idx = 1usize + m.methods.len() + usize::from(has_async);
+        writeln!(
+            out,
+            "    ::core::assert!(::core::mem::offset_of!({ops}, submit_batch) == 24 + {sb_idx} * ::core::mem::size_of::<*const ::core::ffi::c_void>());"
+        );
+    }
+    writeln!(
+        out,
+        "    ::core::assert!(::core::mem::size_of::<{ops}>() == ((24 + {ptr_fields} * ::core::mem::size_of::<*const ::core::ffi::c_void>() + ::core::mem::align_of::<{ops}>() - 1) & !(::core::mem::align_of::<{ops}>() - 1)));"
+    );
+    writeln!(out, "}};");
+    let svc_const = mod_service_id_const(&m.name);
+    let hash_const = mod_schema_hash_const(&m.name);
+    writeln!(out, "// SAFETY: `{ops}` is `#[repr(C)]` with a compile-time locked 24-byte `DirectOpsHeader` prefix.");
+    writeln!(out, "unsafe impl nve_abi::DirectHostOps for {ops} {{");
+    writeln!(out, "    const SERVICE_ID: nve_abi::HostServiceId = {svc_const};");
+    writeln!(out, "    const SCHEMA_HASH: u64 = {hash_const};");
+    writeln!(out, "    #[inline(always)] fn host_ctx(&self) -> *mut ::core::ffi::c_void {{ self.host_ctx }}");
+    if has_async {
+        writeln!(out, "    #[inline(always)] fn cancel_fn(&self) -> ::core::option::Option<nve_abi::NveDirectCancelFn> {{ self.cancel }}");
+    }
+    writeln!(out, "}}");
+    writeln!(out);
+}

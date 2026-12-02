@@ -417,7 +417,8 @@ fn fixed_arrays_hold_1_to_4096_elements() {
         let src = format!(
             "#[nve_hybrid_module(name = \"Edge\")]\npub trait EdgeSpec {{\n    fn take(&mut self, a: {ty});\n}}\n"
         );
-        let result = parse_hybrid_rust_spec(&src).and_then(|spec| spec.validate());
+        let result = parse_hybrid_rust_spec(&src)
+            .and_then(|spec| spec.validate().map_err(Into::into));
         match result {
             Ok(()) => assert!(ok, "{ty} must be rejected"),
             Err(err) => {

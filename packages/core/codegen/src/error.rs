@@ -51,4 +51,16 @@ impl fmt::Display for CodegenError {
     }
 }
 
+impl From<nve_hybrid_spec::SpecError> for CodegenError {
+    fn from(err: nve_hybrid_spec::SpecError) -> Self {
+        match err {
+            nve_hybrid_spec::SpecError::Parse {
+                line, col, message, ..
+            } => Self::Parse { line, col, message },
+            nve_hybrid_spec::SpecError::Validation { message, .. } => Self::Validation(message),
+            nve_hybrid_spec::SpecError::Io { path, message } => Self::Io { path, message },
+        }
+    }
+}
+
 impl std::error::Error for CodegenError {}

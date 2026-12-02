@@ -14,6 +14,8 @@ members = [
     "packages/core/runtime",
     "packages/core/dioxus-macros",
     "packages/core/dioxus",
+    "packages/core/hybrid-spec",
+    "packages/core/hybrid-macros",
     "packages/core/codegen",
     "packages/core/interop",
     "packages/core/host-services",
@@ -139,6 +141,8 @@ nve-resources = { version = "0.1.0", path = "packages/core/resources" }
 nve-runtime = { version = "0.1.0", path = "packages/core/runtime" }
 nve-dioxus-macros = { version = "0.1.0", path = "packages/core/dioxus-macros" }
 nve-dioxus = { version = "0.1.0", path = "packages/core/dioxus" }
+nve-hybrid-spec = { version = "0.1.0", path = "packages/core/hybrid-spec" }
+nve-hybrid-macros = { version = "0.1.0", path = "packages/core/hybrid-macros" }
 nve-codegen = { version = "0.1.0", path = "packages/core/codegen" }
 nve-interop = { version = "0.1.0", path = "packages/core/interop" }
 nve-host-services = { version = "0.1.0", path = "packages/core/host-services" }
