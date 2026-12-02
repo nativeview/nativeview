@@ -128,6 +128,9 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/placement/policy_constants.rs", "POLICY_CONSTANT_EXCEPTIONS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/placement/policy_reads.rs", "POLICY_READ_GAPS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/dup_functions/baseline.rs", "BASELINE", Direction::ShrinkOnly, dup_baseline_row),
+    table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_A_LEGACY_FILES", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_B_LEGACY_MIRRORS", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_C_ALLOWED_OFFSET_OF", Direction::ShrinkOnly, pair_row),
 ];
 
 fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {

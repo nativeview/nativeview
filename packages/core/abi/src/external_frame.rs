@@ -8,7 +8,7 @@
 
 use core::ffi::c_void;
 use core::fmt;
-use core::mem::{align_of, size_of};
+use core::mem::size_of;
 
 use nve_abi_macros::{NveAbi, ReprEnum};
 
@@ -310,11 +310,8 @@ pub struct NveVideoFrame {
 }
 
 const PTR_SIZE: usize = size_of::<*mut c_void>();
-const VIDEO_FRAME_RAW_END: usize = 96 + 6 * PTR_SIZE;
-const VIDEO_FRAME_ALIGN: usize = align_of::<NveVideoFrame>();
 /// Exact byte size of [`NveVideoFrame`] on the current target (`144` on 64-bit, `120` on 32-bit).
-pub const NVE_VIDEO_FRAME_SIZE: usize =
-    (VIDEO_FRAME_RAW_END + VIDEO_FRAME_ALIGN - 1) & !(VIDEO_FRAME_ALIGN - 1);
+pub const NVE_VIDEO_FRAME_SIZE: usize = 96 + 6 * PTR_SIZE;
 
 /// Ingress validation failure for [`NveVideoFrame`] / `ExternalFrameLease`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -365,10 +362,7 @@ impl NveVideoFrame {
         if !matches!(self.rotation_deg, 0 | 90 | 180 | 270) {
             return Err(ExternalFrameError::InvalidRotation(self.rotation_deg));
         }
-        if self.plane_count == 0
-            || usize::from(self.plane_count) > NVE_VIDEO_FRAME_MAX_PLANES
-            || self.plane_count != fmt.plane_count()
-        {
+        if self.plane_count != fmt.plane_count() {
             return Err(ExternalFrameError::InvalidPlaneCount(self.plane_count));
         }
         for i in 0..usize::from(self.plane_count) {

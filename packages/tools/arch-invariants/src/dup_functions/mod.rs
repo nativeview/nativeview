@@ -15,7 +15,7 @@ mod bindings;
 mod extract;
 mod fingerprint;
 mod keywords;
-mod tokenize;
+pub(crate) mod tokenize;
 
 use std::num::NonZero;
 use std::sync::atomic::{AtomicUsize, Ordering};

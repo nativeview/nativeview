@@ -92,6 +92,27 @@ fn growth_is_detected_and_needs_a_justification() {
         ["BASELINE packages/framework/query-dioxus/src/bridge.rs(WakeNotifier::notify), packages/framework/sync-dioxus/src/bridge.rs(WakeNotifier::notify) (raised 2 → 3)"]
     );
     assert!(growth_keys("BASELINE", &dup_base, &dup_shrunk).is_empty(), "lowering multiset cardinality is shrinking");
+    let rule_a = |rows: &str| format!("pub const RULE_A_LEGACY_FILES: &[&str] = &[{rows}];");
+    assert_eq!(
+        growth_keys("RULE_A_LEGACY_FILES", &rule_a(r#""a.h""#), &rule_a(r#""a.h", "b.h""#)),
+        ["RULE_A_LEGACY_FILES b.h (new row)"]
+    );
+    assert!(growth_keys("RULE_A_LEGACY_FILES", &rule_a(r#""a.h", "b.h""#), &rule_a(r#""a.h""#)).is_empty());
+
+    let rule_b = |rows: &str| format!("pub const RULE_B_LEGACY_MIRRORS: &[(&str, &str)] = &[{rows}];");
+    assert_eq!(
+        growth_keys("RULE_B_LEGACY_MIRRORS", &rule_b(r#"("a.h", "NveA")"#), &rule_b(r#"("a.h", "NveA"), ("b.h", "NveB")"#)),
+        ["RULE_B_LEGACY_MIRRORS b.h NveB (new row)"]
+    );
+    assert!(growth_keys("RULE_B_LEGACY_MIRRORS", &rule_b(r#"("a.h", "NveA"), ("b.h", "NveB")"#), &rule_b(r#"("a.h", "NveA")"#)).is_empty());
+
+    let rule_c = |rows: &str| format!("pub const RULE_C_ALLOWED_OFFSET_OF: &[(&str, &str)] = &[{rows}];");
+    assert_eq!(
+        growth_keys("RULE_C_ALLOWED_OFFSET_OF", &rule_c(r#"("a.rs", "Foo")"#), &rule_c(r#"("a.rs", "Foo"), ("b.rs", "Bar")"#)),
+        ["RULE_C_ALLOWED_OFFSET_OF b.rs Bar (new row)"]
+    );
+    assert!(growth_keys("RULE_C_ALLOWED_OFFSET_OF", &rule_c(r#"("a.rs", "Foo"), ("b.rs", "Bar")"#), &rule_c(r#"("a.rs", "Foo")"#)).is_empty());
+
     let dup_table = RATCHET_TABLES.iter().find(|t| t.constant == "BASELINE").expect("BASELINE table");
     let dup_growths = table_growth(dup_table, &table_rows(&dup_base, dup_table).expect("base"), &table_rows(&dup_added, dup_table).expect("head"));
     let dup_v = check_growth(&dup_growths, &[]);

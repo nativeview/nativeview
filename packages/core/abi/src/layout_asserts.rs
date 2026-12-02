@@ -386,49 +386,22 @@ const _: () = {
     assert!(offset_of!(NveScrollOffset, x) == 4);
     assert!(offset_of!(NveScrollOffset, y) == 8);
 
-    // ---- External frame ABI structs (external_frame.rs) ----
-    assert!(size_of::<NveFramePlane>() == 12);
+    // ---- External frame ABI structs (fixed & 64-bit offsets/sizes locked by `#[derive(NveAbi)]`) ----
     assert!(align_of::<NveFramePlane>() == 4);
-    assert!(offset_of!(NveFramePlane, offset) == 0);
-    assert!(offset_of!(NveFramePlane, stride_bytes) == 4);
-    assert!(offset_of!(NveFramePlane, pixel_stride) == 8);
-    assert!(offset_of!(NveFramePlane, _pad) == 10);
-
-    assert!(offset_of!(NveMappedPlane, data) == 0);
+    assert!(align_of::<NveMappedPlane>() == PTR_ALIGN);
     assert!(offset_of!(NveMappedPlane, len) == PTR_SIZE);
     assert!(offset_of!(NveMappedPlane, stride_bytes) == 2 * PTR_SIZE);
     assert!(offset_of!(NveMappedPlane, pixel_stride) == 2 * PTR_SIZE + 4);
     assert!(offset_of!(NveMappedPlane, _pad) == 2 * PTR_SIZE + 6);
     assert!(size_of::<NveMappedPlane>() == 2 * PTR_SIZE + 8);
 
-    assert!(offset_of!(NveVideoFrame, version) == 0);
-    assert!(offset_of!(NveVideoFrame, plane_count) == 1);
-    assert!(offset_of!(NveVideoFrame, pixel_format) == 2);
-    assert!(offset_of!(NveVideoFrame, color_space) == 3);
-    assert!(offset_of!(NveVideoFrame, transfer) == 4);
-    assert!(offset_of!(NveVideoFrame, color_range) == 5);
-    assert!(offset_of!(NveVideoFrame, flags) == 6);
-    assert!(offset_of!(NveVideoFrame, _pad0) == 7);
-    assert!(offset_of!(NveVideoFrame, width) == 8);
-    assert!(offset_of!(NveVideoFrame, height) == 12);
-    assert!(offset_of!(NveVideoFrame, rotation_deg) == 16);
-    assert!(offset_of!(NveVideoFrame, _pad1) == 18);
-    assert!(offset_of!(NveVideoFrame, source_id) == 20);
-    assert!(offset_of!(NveVideoFrame, timestamp_ns) == 24);
-    assert!(offset_of!(NveVideoFrame, frame_seq) == 32);
-    assert!(offset_of!(NveVideoFrame, planes) == 40);
-    assert!(offset_of!(NveVideoFrame, backing_kind) == 76);
-    assert!(offset_of!(NveVideoFrame, _pad2) == 77);
-    assert!(offset_of!(NveVideoFrame, raw_handle) == 80);
-    assert!(offset_of!(NveVideoFrame, aux_handle) == 88);
-    assert!(offset_of!(NveVideoFrame, lease_ctx) == 96);
+    assert!(align_of::<NveVideoFrame>() == align_of::<u64>());
     assert!(offset_of!(NveVideoFrame, retain_fn) == 96 + PTR_SIZE);
     assert!(offset_of!(NveVideoFrame, release_fn) == 96 + 2 * PTR_SIZE);
     assert!(offset_of!(NveVideoFrame, map_cpu_fn) == 96 + 3 * PTR_SIZE);
     assert!(offset_of!(NveVideoFrame, unmap_cpu_fn) == 96 + 4 * PTR_SIZE);
     assert!(offset_of!(NveVideoFrame, _reserved_ptr) == 96 + 5 * PTR_SIZE);
     assert!(size_of::<NveVideoFrame>() == NVE_VIDEO_FRAME_SIZE);
-    assert!(size_of::<NveVideoFrame>() == 96 + 6 * PTR_SIZE);
 
     // `NveRuntimeApi` slots & ILP32-aligned size are locked by `#[derive(NveAbi)]` in `runtime/vtable.rs`.
 };
@@ -492,9 +465,7 @@ const _: () = {
     assert!(size_of::<NveSceneView>() == 232);
     assert!(size_of::<NveSceneFact>() == 24);
     assert!(align_of::<NveSceneView>() == 8);
-    assert!(size_of::<NveMappedPlane>() == 24);
     assert!(align_of::<NveMappedPlane>() == 8);
-    assert!(size_of::<NveVideoFrame>() == 144);
     assert!(align_of::<NveVideoFrame>() == 8);
     assert!(size_of::<crate::runtime::NveRuntimeApi>() == 16 + 44 * 8);
     assert!(align_of::<crate::runtime::NveRuntimeApi>() == 8);

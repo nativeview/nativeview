@@ -259,45 +259,68 @@ fn unit_single_source_generated_abi_rules_a_b_c_positive_and_negative() {
     use std::collections::BTreeMap;
     use nve_arch_invariants::single_source_abi_guard as guard;
 
-    // Header path scoping
-    assert!(guard::is_non_generated_prod_header("packages/core/host-cxx/include/nve/host/foo.h"));
-    assert!(guard::is_non_generated_prod_header("hosts/apple-common/foo.hpp"));
-    assert!(!guard::is_non_generated_prod_header("packages/core/host-cxx/include/nve/generated/nve_abi.generated.h"));
-    assert!(!guard::is_non_generated_prod_header("packages/core/codegen/templates/c/records.h"));
-    assert!(!guard::is_non_generated_prod_header("packages/core/host-swift/Tests/CNveHostTestABI/include/nve_host_test_abi.h"));
-    assert!(!guard::is_non_generated_prod_header("packages/modules/camera/cxx/tests/foo.h"));
+    let rk = nve_arch_invariants::repo_index().rust_file_kinds();
 
-    // Rule A positive: comments, strings, and sizeof-only asserts must pass.
-    let clean_hdr = r#"
-        /* NVE_STATIC_ASSERT(offsetof(NveFoo, a) == 0, "in comment"); */
-        const char* msg = "static_assert(offsetof(NveFoo, a) == 0)";
-        NVE_STATIC_ASSERT(sizeof(float) == 4, "IEEE-754 float");
-    "#;
-    assert!(guard::scan_header_offsetof_asserts("foo.h", clean_hdr).is_empty());
+    // Path scoping via shared `source_files::is_production_source` (headers + C/C++/ObjC sources).
+    assert!(guard::is_non_generated_prod_header(rk, "packages/core/host-cxx/include/nve/host/foo.h"));
+    assert!(guard::is_non_generated_prod_header(rk, "hosts/apple-common/foo.hpp"));
+    assert!(guard::is_non_generated_prod_header(rk, "packages/modules/foo/bar.hh"));
+    assert!(guard::is_non_generated_prod_header(rk, "packages/modules/foo/bar.hxx"));
+    assert!(guard::is_non_generated_prod_header(rk, "packages/modules/foo/bar.inl"));
+    assert!(!guard::is_non_generated_prod_header(rk, "packages/modules/foo/bar.cpp"));
+    assert!(guard::is_non_generated_prod_c_source(rk, "packages/modules/foo/bar.cpp"));
+    assert!(guard::is_non_generated_prod_c_source(rk, "hosts/apple-common/foo.m"));
+    assert!(guard::is_non_generated_prod_c_source(rk, "hosts/apple-common/foo.mm"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/core/host-cxx/include/nve/generated/nve_abi.generated.h"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/core/codegen/templates/c/records.h"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/core/host-swift/Tests/CNveHostTestABI/include/nve_host_test_abi.h"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/modules/camera/cxx/tests/foo.h"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/modules/foo/testFixtures/bar.h"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/modules/foo/e2e/bar.cpp"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/modules/foo/benches/bar.cpp"));
+    assert!(!guard::is_non_generated_prod_c_source(rk, "packages/modules/foo/foo_test.h"));
+    assert!(guard::is_rule_c_excluded_rust_path("packages/core/abi/src/external_frame.rs"));
+    assert!(guard::is_rule_c_excluded_rust_path("packages/core/abi-macros/src/emit.rs"));
+    assert!(guard::is_rule_c_excluded_rust_path("packages/core/codegen/src/abi/layout.rs"));
+    assert!(!guard::is_rule_c_excluded_rust_path("packages/core/resources/src/c_api.rs"));
+    assert!(!guard::is_rule_c_excluded_rust_path("hosts/skia-shell/src/window/drag_os.rs"));
 
-    // Rule A negative: NVE_STATIC_ASSERT / static_assert / _Static_assert with offsetof (including multiline).
-    let bad_hdr = r#"
-        NVE_STATIC_ASSERT(offsetof(NveBad, x) == 0, "x");
-        static_assert(
-            offsetof(NveBad, y) == 4,
-            "y"
-        );
-        _Static_assert(NVE_OFFSETOF(NveBad, z) == 8, "z");
-    "#;
-    let a_hits = guard::scan_header_offsetof_asserts("bad.h", bad_hdr);
-    assert_eq!(a_hits.len(), 3, "expected all 3 Rule A offsetof asserts caught: {a_hits:?}");
+    // Rule A positive: comments, strings, #define lines, and sizeof-only asserts pass (including UTF-8 BOM).
+    let clean_hdr = "\u{feff}/* NVE_STATIC_ASSERT(offsetof(NveFoo, a) == 0, \"in comment\"); */\n\
+        #define NVE_OFFSETOF(t, m) offsetof(t, m)\n\
+        const char* msg = \"static_assert(offsetof(NveFoo, a) == 0) — café\";\n\
+        NVE_STATIC_ASSERT(sizeof(float) == 4, \"IEEE-754 float\");\n";
+    assert!(guard::scan_c_offsetof_asserts("foo.h", clean_hdr).is_empty());
 
-    // Rule B positive: forward decls and opaque pointer typedefs are NOT definitions.
-    let fwd_hdr = r#"
-        struct NveVideoFrame;
-        typedef struct NveLinkingQueueHandle NveLinkingQueue;
-        void f(const struct NveSceneView* view);
-        /* struct NveVideoFrame { int x; }; */
-    "#;
-    assert!(guard::extract_header_nve_definitions(fwd_hdr).is_empty());
+    // Rule A negative: NVE_STATIC_ASSERT / static_assert / _Static_assert / C_ASSERT + __builtin_offsetof + BOM.
+    let bad_hdr = "\u{feff}NVE_STATIC_ASSERT(offsetof(NveBad, x) == 0, \"x\");\n\
+        static_assert(\n\
+            __builtin_offsetof(NveBad, y) == 4,\n\
+            \"y\"\n\
+        );\n\
+        _Static_assert(NVE_OFFSETOF(NveBad, z) == 8, \"z\");\n\
+        C_ASSERT(offsetof(NveBad, w) == 12);\n";
+    let a_hits = guard::scan_c_offsetof_asserts("bad.c", bad_hdr);
+    assert_eq!(a_hits.len(), 4, "expected all 4 Rule A asserts caught: {a_hits:?}");
 
-    // Rule B negative: concrete struct, enum, enum class, and anonymous typedef struct definitions
-    // matching Rust #[repr(C)] / #[repr(u8)] / #[nve_abi(name = "...")] types.
+    // Rule B positive: forward decls, opaque pointers, inline fn params, sizeof(struct ...) in if,
+    // qualified C++ nested classes, and @class are NOT definitions (even with UTF-8 BOM + Unicode).
+    let non_def_hdr = "\u{feff}/* café — struct NveVideoFrame { int x; }; */\n\
+        @class NveAppleHost;\n\
+        struct NveVideoFrame;\n\
+        typedef struct NveLinkingQueueHandle NveLinkingQueue;\n\
+        static inline void f(const struct NveVideoFrame* f) { (void)f; }\n\
+        static inline int check_sz(void) { if (sizeof(struct NveVideoFrame) == 144) { return 1; } return 0; }\n\
+        template <class NveParam> struct OtherHelper { int x; };\n\
+        class NveOuter::Inner final : public Base { int café_field; };\n";
+    assert!(
+        guard::extract_header_nve_definitions(non_def_hdr).is_empty(),
+        "non-definitions must never trigger Rule B: {:?}",
+        guard::extract_header_nve_definitions(non_def_hdr)
+    );
+
+    // Rule B negative: concrete struct/class/enum/union with attributes, alignas, final, base classes,
+    // qualified typedefs, multi-declarator typedefs, and Rust #[repr(transparent|usize|C|u8)].
     let rust_ast = syn::parse_file(
         r#"
         #[repr(C)]
@@ -305,8 +328,18 @@ fn unit_single_source_generated_abi_rules_a_b_c_positive_and_negative() {
         #[repr(u8)]
         #[nve_abi(name = "NveFramePixelFormat")]
         pub enum FramePixelFormat { Bgra8 = 0 }
+        #[repr(transparent)]
+        pub struct NveHandle(u64);
+        #[repr(usize)]
+        pub enum NveWordEnum { A = 0 }
         #[repr(C)]
-        pub struct NveAnonMirror { pub y: u32 }
+        pub struct NvePacked { pub a: u8 }
+        #[repr(C)]
+        pub struct NveAligned { pub a: u64 }
+        #[repr(C)]
+        pub struct NveFinalClass { pub a: u32 }
+        #[repr(C)]
+        pub struct NveMultiTypedef { pub y: u32 }
         #[cfg(test)]
         #[repr(C)]
         pub struct NveTestOnly { pub z: u32 }
@@ -315,45 +348,62 @@ fn unit_single_source_generated_abi_rules_a_b_c_positive_and_negative() {
     .unwrap();
     let mut rust_types = BTreeMap::new();
     guard::collect_rust_repr_nve_types("packages/core/abi/src/external_frame.rs", &rust_ast, &mut rust_types);
-    assert!(rust_types.contains_key("NveVideoFrame"));
-    assert!(rust_types.contains_key("NveFramePixelFormat"));
-    assert!(rust_types.contains_key("NveAnonMirror"));
+    for expected in [
+        "NveVideoFrame",
+        "NveFramePixelFormat",
+        "NveHandle",
+        "NveWordEnum",
+        "NvePacked",
+        "NveAligned",
+        "NveFinalClass",
+        "NveMultiTypedef",
+    ] {
+        assert!(rust_types.contains_key(expected), "missing {expected}");
+    }
     assert!(!rust_types.contains_key("NveTestOnly"), "#[cfg(test)] structs must be ignored");
 
-    let mirror_hdr = r#"
-        typedef struct NveVideoFrame { uint32_t x; } NveVideoFrame;
-        enum class NveFramePixelFormat : uint8_t { BGRA8 = 0 };
-        typedef struct { uint32_t y; } NveAnonMirror;
-        typedef struct NveHostOnlyHelper { int a; } NveHostOnlyHelper;
-    "#;
+    let mirror_hdr = "\u{feff}\
+        typedef struct NveVideoFrame { uint32_t x; } NveVideoFrame;\n\
+        enum class NveFramePixelFormat : uint8_t { BGRA8 = 0 };\n\
+        struct NvePacked __attribute__((packed)) { uint8_t a; };\n\
+        struct alignas(8) NveAligned { uint64_t a; };\n\
+        class NveFinalClass final : public Base<int, long> { uint32_t a; };\n\
+        typedef __attribute__((packed)) struct { uint32_t y; } NveMultiTypedef, *NveMultiTypedefPtr;\n\
+        typedef struct NveHostOnlyHelper { int a; } NveHostOnlyHelper;\n";
     let defs: Vec<String> = guard::extract_header_nve_definitions(mirror_hdr)
         .into_iter()
         .map(|(n, _)| n)
         .collect();
     assert_eq!(
         defs,
-        vec!["NveVideoFrame", "NveFramePixelFormat", "NveAnonMirror", "NveHostOnlyHelper"]
+        vec![
+            "NveVideoFrame",
+            "NveFramePixelFormat",
+            "NvePacked",
+            "NveAligned",
+            "NveFinalClass",
+            "NveMultiTypedef",
+            "NveHostOnlyHelper",
+        ]
     );
-    let dupes: Vec<&str> = defs
-        .iter()
-        .filter(|n| rust_types.contains_key(n.as_str()))
-        .map(String::as_str)
-        .collect();
-    assert_eq!(dupes, vec!["NveVideoFrame", "NveFramePixelFormat", "NveAnonMirror"]);
 
-    // Rule C positive + negative: production offset_of! caught; #[cfg(test)] offset_of! ignored.
+    // Rule C: spaced `offset_of !(`, generics `MyFfi<A, B>`, and `#[cfg(test)]` on static/macro/mod.
     let rs_rule_c = syn::parse_file(
         r#"
         #[repr(C)]
-        pub struct RogueFfi { pub a: u32 }
+        pub struct RogueFfi<A, B> { pub a: A, pub b: B }
         const _: () = {
-            assert!(offset_of!(RogueFfi, a) == 0);
-            assert!(core::mem::offset_of!(OtherFfi, b) == 4);
+            assert!(offset_of !(RogueFfi<u32, u64>, a) == 0);
+            assert!(core::mem::offset_of!(crate::OtherFfi<Vec<u8>, i32>, b) == 4);
         };
+        #[cfg(test)]
+        static TEST_OFF: usize = core::mem::offset_of!(TestStaticStruct, x);
+        #[cfg(test)]
+        assert_eq!(core::mem::offset_of!(TestMacroStruct, x), 0);
         #[cfg(test)]
         mod tests {
             fn ok_in_test() {
-                let _ = core::mem::offset_of!(TestOnlyStruct, x);
+                let _ = core::mem::offset_of!(TestModStruct, x);
             }
         }
         "#,
@@ -364,4 +414,41 @@ fn unit_single_source_generated_abi_rules_a_b_c_positive_and_negative() {
         .map(|(ty, _)| ty)
         .collect();
     assert_eq!(c_hits, vec!["RogueFfi", "OtherFfi"]);
+
+    // End-to-end evaluator: allowlist suppression, new violations across packages/ + hosts/,
+    // and stale-baseline detection for all 3 allowlists.
+    let c_inputs = vec![
+        ("packages/core/host-cxx/include/nve/host/legacy.h".to_owned(),
+         "typedef struct NveLegacy { uint32_t x; } NveLegacy;\nNVE_STATIC_ASSERT(offsetof(NveLegacy, x) == 0, \"x\");\n".to_owned(),
+         true),
+        ("hosts/apple-common/bad.h".to_owned(),
+         "struct NveRogue { uint32_t x; };\nstatic_assert(__builtin_offsetof(NveRogue, x) == 0, \"x\");\n".to_owned(),
+         true),
+    ];
+    let rust_inputs = vec![
+        ("packages/core/abi/src/abi.rs".to_owned(),
+         "#[repr(C)] pub struct NveLegacy { pub x: u32 }\nconst _: () = { assert!(offset_of!(NveLegacy, x) == 0); };\n".to_owned()),
+        ("hosts/skia-shell/src/rogue.rs".to_owned(),
+         "#[repr(C)] pub struct NveRogue { pub x: u32 }\nconst _: () = { assert!(offset_of !(NveRogue, x) == 0); };\n".to_owned()),
+        ("packages/core/resources/src/allowed.rs".to_owned(),
+         "const _: () = { assert!(offset_of!(AllowedFfi, x) == 0); };\n".to_owned()),
+    ];
+    let v = guard::evaluate_single_source_abi(
+        &c_inputs,
+        &rust_inputs,
+        &["packages/core/host-cxx/include/nve/host/legacy.h", "packages/stale/gone.h"],
+        &[("packages/core/host-cxx/include/nve/host/legacy.h", "NveLegacy"), ("packages/stale/gone.h", "NveGone")],
+        &[("packages/core/resources/src/allowed.rs", "AllowedFfi"), ("packages/stale/gone.rs", "StaleFfi")],
+    );
+    // Allowed legacy entries produce 0 violations; rogue entries + 3 stale entries produce exact 6 violations.
+    assert!(!v.iter().any(|x| x.path.ends_with("legacy.h")), "allowlisted Rule A/B must pass: {v:?}");
+    assert!(!v.iter().any(|x| x.path.ends_with("allowed.rs")), "allowlisted Rule C must pass: {v:?}");
+    assert!(!v.iter().any(|x| x.path.ends_with("abi.rs")), "packages/core/abi Rule C must pass: {v:?}");
+    assert!(v.iter().any(|x| x.path == "hosts/apple-common/bad.h" && x.reason.contains("offsetof")));
+    assert!(v.iter().any(|x| x.path == "hosts/apple-common/bad.h" && x.reason.contains("NveRogue")));
+    assert!(v.iter().any(|x| x.path == "hosts/skia-shell/src/rogue.rs" && x.reason.contains("NveRogue")));
+    assert!(v.iter().any(|x| x.reason.contains("Stale `RULE_A_LEGACY_FILES`")));
+    assert!(v.iter().any(|x| x.reason.contains("Stale `RULE_B_LEGACY_MIRRORS`")));
+    assert!(v.iter().any(|x| x.reason.contains("Stale `RULE_C_ALLOWED_OFFSET_OF`")));
+    assert_eq!(v.len(), 6, "expected exactly 3 rogue + 3 stale violations: {v:?}");
 }
