@@ -61,7 +61,8 @@ bool nve_cam_linux_v4l2_fourcc_info(uint32_t fourcc, NveCamLinuxFourccInfo* out_
       out_info->hybrid_format = NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_RGBA8;
       out_info->frame_pixel_format = (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8;
       out_info->plane_count = 1u;
-      out_info->zero_copy_tier = 1u;
+      /* Tier 0 so raw preview-capable formats (NV12/BGRA/RGBA/YU12/YUYV) always beat MJPG. */
+      out_info->zero_copy_tier = 0u;
       out_info->is_mjpeg = true;
       return true;
     default:
@@ -359,5 +360,65 @@ bool nve_cam_linux_populate_dmabuf_frame(
   out_frame->release_fn = release_fn;
   out_frame->map_cpu_fn = map_cpu_fn;
   out_frame->unmap_cpu_fn = unmap_cpu_fn;
+  return true;
+}
+
+static uint8_t clamp_u8_pixel(int v) {
+  return v < 0 ? 0u : (v > 255 ? 255u : (uint8_t)v);
+}
+
+bool nve_cam_linux_convert_yuyv_to_rgba(
+    const uint8_t* src,
+    size_t src_len,
+    uint32_t width,
+    uint32_t height,
+    uint32_t src_stride,
+    uint8_t* dst,
+    size_t dst_len) {
+  if (src == NULL || dst == NULL || width == 0u || height == 0u) return false;
+  const uint64_t min_src_stride = (uint64_t)width * 2u;
+  if ((uint64_t)src_stride < min_src_stride) return false;
+  const uint64_t need_src = (uint64_t)height * (uint64_t)src_stride;
+  const uint64_t need_dst = (uint64_t)width * (uint64_t)height * 4u;
+  if (need_src > (uint64_t)src_len || need_dst > (uint64_t)dst_len) return false;
+
+  for (uint32_t y = 0u; y < height; ++y) {
+    const uint8_t* row = src + (size_t)y * (size_t)src_stride;
+    uint8_t* out = dst + (size_t)y * (size_t)width * 4u;
+    uint32_t x = 0u;
+    int last_u = 0;
+    int last_v = 0;
+    for (; x + 1u < width; x += 2u) {
+      const int u = (int)row[x * 2u + 1u] - 128;
+      const int v = (int)row[x * 2u + 3u] - 128;
+      last_u = u;
+      last_v = v;
+      const int ro = (359 * v) >> 8;
+      const int go = (-88 * u - 183 * v) >> 8;
+      const int bo = (454 * u) >> 8;
+      const int y0 = (int)row[x * 2u + 0u];
+      const int y1 = (int)row[x * 2u + 2u];
+      out[x * 4u + 0u] = clamp_u8_pixel(y0 + ro);
+      out[x * 4u + 1u] = clamp_u8_pixel(y0 + go);
+      out[x * 4u + 2u] = clamp_u8_pixel(y0 + bo);
+      out[x * 4u + 3u] = 255u;
+      out[(x + 1u) * 4u + 0u] = clamp_u8_pixel(y1 + ro);
+      out[(x + 1u) * 4u + 1u] = clamp_u8_pixel(y1 + go);
+      out[(x + 1u) * 4u + 2u] = clamp_u8_pixel(y1 + bo);
+      out[(x + 1u) * 4u + 3u] = 255u;
+    }
+    if (x < width) {
+      const int y0 = (int)row[x * 2u + 0u];
+      const int u = (x * 2u + 1u < src_stride) ? ((int)row[x * 2u + 1u] - 128) : last_u;
+      const int v = (x * 2u + 3u < src_stride) ? ((int)row[x * 2u + 3u] - 128) : last_v;
+      const int ro = (359 * v) >> 8;
+      const int go = (-88 * u - 183 * v) >> 8;
+      const int bo = (454 * u) >> 8;
+      out[x * 4u + 0u] = clamp_u8_pixel(y0 + ro);
+      out[x * 4u + 1u] = clamp_u8_pixel(y0 + go);
+      out[x * 4u + 2u] = clamp_u8_pixel(y0 + bo);
+      out[x * 4u + 3u] = 255u;
+    }
+  }
   return true;
 }

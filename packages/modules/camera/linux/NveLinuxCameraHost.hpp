@@ -30,6 +30,7 @@ class LinuxCameraRegistration final {
   int32_t register_with(NveDirectRegisterOpsFn reg,
                         NveDirectUnregisterOpsFn unreg,
                         NveDirectRegisterWireBridgeFn wire) noexcept {
+    if (registered_) unregister();
     const NveModCameraHostOps* ops = nve_camera_linux_core_get_ops(core_);
     const int32_t rc = nve_mod_camera_register(reg, ops);
     if (rc < 0) return rc;

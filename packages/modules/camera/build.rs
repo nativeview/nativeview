@@ -88,9 +88,20 @@ fn apply_pkg_config(
 ) {
     if let Some((cflags, libs)) = nve_codegen::probe_pkg_config(pkg) {
         build.define(define_name, "1");
-        for token in cflags {
-            if let Some(dir) = token.strip_prefix("-I") {
-                build.include(dir);
+        let mut iter = cflags.into_iter();
+        while let Some(token) = iter.next() {
+            if token == "-I" {
+                if let Some(dir) = iter.next() {
+                    build.flag("-isystem").flag(&dir);
+                }
+            } else if let Some(dir) = token.strip_prefix("-I") {
+                build.flag("-isystem").flag(dir);
+            } else if token == "-isystem" {
+                if let Some(dir) = iter.next() {
+                    build.flag("-isystem").flag(&dir);
+                }
+            } else if token == "-pthread" {
+                build.flag("-pthread");
             } else if let Some(def) = token.strip_prefix("-D") {
                 if let Some((k, v)) = def.split_once('=') {
                     build.define(k, v);
@@ -257,10 +268,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             "linux/nve_camera_linux_policy.c",
             "linux/nve_camera_linux_discovery.c",
             "linux/nve_camera_linux_ops.c",
+            "linux/nve_camera_linux_frame.c",
             "linux/nve_camera_linux_controls.c",
             "linux/nve_camera_linux_portal.c",
+            "linux/nve_camera_linux_pipewire_discovery.c",
             "linux/nve_camera_linux_pipewire.c",
             "linux/nve_camera_linux_v4l2.c",
+            "linux/nve_camera_linux_v4l2_controls.c",
             "linux/nve_camera_linux_jpeg.c",
             "linux/nve_camera_linux_capture.c",
         ];
@@ -275,7 +289,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             .include(&core_dir)
             .include(&inc_dir)
             .define("NVE_CAMERA_LINUX_RUST_BUILD", "1")
-            .flag("-std=c11")
+            .flag("-std=gnu11")
             .flag("-Wall")
             .flag("-Wextra")
             .flag("-Werror");

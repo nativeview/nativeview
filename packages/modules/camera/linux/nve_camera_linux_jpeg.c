@@ -1,5 +1,6 @@
 /* Zero-dependency portable C11 Baseline JPEG (JFIF) encoder shared by Linux photo capture and
- * RIFF MJPEG-AVI video recording. */
+ * RIFF MJPEG-AVI video recording. Implements full 8x8 separable 1D DCT with a precomputed cosine
+ * basis LUT and ISO/IEC 10918-1 Baseline coefficient clamping. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "nve_camera_linux_internal.h"
@@ -64,9 +65,14 @@ static void sample_ycbcr_pixel(
   const uint32_t cy = y < h ? y : h - 1u;
   if (is_yuyv) {
     const uint32_t row_stride = stride >= w * 2u ? stride : w * 2u;
-    const size_t base = (size_t)cy * (size_t)row_stride + (size_t)(cx & ~1u) * 2u;
-    if (base + 3u < src_len) {
-      *out_y = (float)src[base + ((cx & 1u) ? 2u : 0u)] - 128.0f;
+    uint32_t pair_x = (cx & ~1u) * 2u;
+    if (pair_x + 3u >= row_stride) {
+      pair_x = row_stride >= 4u ? ((row_stride - 4u) & ~3u) : 0u;
+    }
+    const size_t base = (size_t)cy * (size_t)row_stride + (size_t)pair_x;
+    const size_t y_off = (size_t)cy * (size_t)row_stride + (size_t)cx * 2u;
+    if (y_off < src_len && base + 3u < src_len && pair_x + 3u < row_stride) {
+      *out_y = (float)src[y_off] - 128.0f;
       *out_cb = (float)src[base + 1u] - 128.0f;
       *out_cr = (float)src[base + 3u] - 128.0f;
       return;
@@ -74,9 +80,13 @@ static void sample_ycbcr_pixel(
   } else if (pixel_format == NVE_FRAME_PIXEL_FORMAT_NV12) {
     const uint32_t row_stride = stride >= w ? stride : w;
     const size_t y_off = (size_t)cy * (size_t)row_stride + (size_t)cx;
-    const size_t uv_off = (size_t)row_stride * (size_t)h +
-                          (size_t)(cy / 2u) * (size_t)row_stride + (size_t)(cx & ~1u);
-    if (y_off < src_len && uv_off + 1u < src_len) {
+    uint32_t uv_x = cx & ~1u;
+    if (uv_x + 1u >= row_stride) {
+      uv_x = row_stride >= 2u ? ((row_stride - 2u) & ~1u) : 0u;
+    }
+    const size_t uv_off =
+        (size_t)row_stride * (size_t)h + (size_t)(cy / 2u) * (size_t)row_stride + (size_t)uv_x;
+    if (y_off < src_len && uv_x + 1u < row_stride && uv_off + 1u < src_len) {
       *out_y = (float)src[y_off] - 128.0f;
       *out_cb = (float)src[uv_off] - 128.0f;
       *out_cr = (float)src[uv_off + 1u] - 128.0f;
@@ -85,9 +95,13 @@ static void sample_ycbcr_pixel(
   } else if (pixel_format == NVE_FRAME_PIXEL_FORMAT_P010) {
     const uint32_t row_stride = stride >= w * 2u ? stride : w * 2u;
     const size_t y_off = (size_t)cy * (size_t)row_stride + (size_t)cx * 2u;
-    const size_t uv_off = (size_t)row_stride * (size_t)h +
-                          (size_t)(cy / 2u) * (size_t)row_stride + (size_t)(cx & ~1u) * 2u;
-    if (y_off + 1u < src_len && uv_off + 3u < src_len) {
+    uint32_t uv_x = (cx & ~1u) * 2u;
+    if (uv_x + 3u >= row_stride) {
+      uv_x = row_stride >= 4u ? ((row_stride - 4u) & ~3u) : 0u;
+    }
+    const size_t uv_off =
+        (size_t)row_stride * (size_t)h + (size_t)(cy / 2u) * (size_t)row_stride + (size_t)uv_x;
+    if (y_off + 1u < src_len && uv_x + 3u < row_stride && uv_off + 3u < src_len) {
       *out_y = (float)src[y_off + 1u] - 128.0f;
       *out_cb = (float)src[uv_off + 1u] - 128.0f;
       *out_cr = (float)src[uv_off + 3u] - 128.0f;
@@ -101,7 +115,7 @@ static void sample_ycbcr_pixel(
     const size_t y_off = (size_t)cy * (size_t)y_stride + (size_t)cx;
     const size_t u_off = y_plane + (size_t)(cy / 2u) * (size_t)uv_stride + (size_t)(cx / 2u);
     const size_t v_off = u_off + u_plane;
-    if (y_off < src_len && v_off < src_len) {
+    if (y_off < src_len && u_off < src_len && v_off < src_len) {
       *out_y = (float)src[y_off] - 128.0f;
       *out_cb = (float)src[u_off] - 128.0f;
       *out_cr = (float)src[v_off] - 128.0f;
@@ -125,6 +139,18 @@ static void sample_ycbcr_pixel(
   *out_cb = 0.0f;
   *out_cr = 0.0f;
 }
+
+/* Precomputed orthonormal 1D DCT-II matrix: `C[k][n] = alpha(k) * cos((2n + 1) * k * pi / 16)`. */
+static const float kDctC[8][8] = {
+    {0.35355339f, 0.35355339f, 0.35355339f, 0.35355339f, 0.35355339f, 0.35355339f, 0.35355339f, 0.35355339f},
+    {0.49039264f, 0.41573481f, 0.27778512f, 0.09754516f, -0.09754516f, -0.27778512f, -0.41573481f, -0.49039264f},
+    {0.46193977f, 0.19134172f, -0.19134172f, -0.46193977f, -0.46193977f, -0.19134172f, 0.19134172f, 0.46193977f},
+    {0.41573481f, -0.09754516f, -0.49039264f, -0.27778512f, 0.27778512f, 0.49039264f, 0.09754516f, -0.41573481f},
+    {0.35355339f, -0.35355339f, -0.35355339f, 0.35355339f, 0.35355339f, -0.35355339f, -0.35355339f, 0.35355339f},
+    {0.27778512f, -0.49039264f, 0.09754516f, 0.41573481f, -0.41573481f, -0.09754516f, 0.49039264f, -0.27778512f},
+    {0.19134172f, -0.46193977f, 0.46193977f, -0.19134172f, -0.19134172f, 0.46193977f, -0.46193977f, 0.19134172f},
+    {0.09754516f, -0.27778512f, 0.41573481f, -0.49039264f, 0.49039264f, -0.41573481f, 0.27778512f, -0.09754516f},
+};
 
 static const uint8_t kJpegZigzag[64] = {
     0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
@@ -185,20 +211,47 @@ static void jpeg_write_dht(JpegBuf* jb, uint8_t tc_th, const uint8_t bits[16],
   for (size_t i = 0u; i < nvals; ++i) jbuf_put(jb, vals[i]);
 }
 
+static int clamp_int(int v, int lo, int hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+static void dct8x8_separable(const float block[64], float out[64]) {
+  float tmp[64];
+  for (int y = 0; y < 8; ++y) {
+    const float* row = &block[y * 8];
+    for (int u = 0; u < 8; ++u) {
+      const float* cu = kDctC[u];
+      tmp[y * 8 + u] = row[0] * cu[0] + row[1] * cu[1] + row[2] * cu[2] + row[3] * cu[3] +
+                       row[4] * cu[4] + row[5] * cu[5] + row[6] * cu[6] + row[7] * cu[7];
+    }
+  }
+  for (int u = 0; u < 8; ++u) {
+    for (int v = 0; v < 8; ++v) {
+      const float* cv = kDctC[v];
+      out[v * 8 + u] = tmp[0 * 8 + u] * cv[0] + tmp[1 * 8 + u] * cv[1] +
+                       tmp[2 * 8 + u] * cv[2] + tmp[3 * 8 + u] * cv[3] +
+                       tmp[4 * 8 + u] * cv[4] + tmp[5 * 8 + u] * cv[5] +
+                       tmp[6 * 8 + u] * cv[6] + tmp[7 * 8 + u] * cv[7];
+    }
+  }
+}
+
 static void encode_block(
     JpegBuf* jb, const float block[64], const uint8_t qtbl[64], int* prev_dc,
     const uint16_t dc_codes[256], const uint8_t dc_lens[256],
     const uint16_t ac_codes[256], const uint8_t ac_lens[256]) {
-  static const float kInvSqrt2 = 0.70710678f;
-  float sum = 0.0f;
-  for (int i = 0; i < 64; ++i) sum += block[i];
-  const int dc = (int)lrintf((sum / 8.0f) / (float)qtbl[0]);
-  const int diff = dc - *prev_dc;
+  float dct[64];
+  dct8x8_separable(block, dct);
+
+  /* ISO/IEC 10918-1 Baseline 8-bit: DC in [-1023..1023] (diff in [-2046..2046], cat 0..11),
+   * AC in [-1023..1023] (cat 1..10, matching Annex K Table K.5 without bitstream corruption). */
+  const int dc = clamp_int((int)lrintf(dct[0] / (float)qtbl[0]), -1023, 1023);
+  const int diff = clamp_int(dc - *prev_dc, -2047, 2047);
   *prev_dc = dc;
 
   int mag = diff < 0 ? -diff : diff;
   int cat = 0;
-  while (mag > 0 && cat < 11) {
+  while (mag > 0) {
     mag >>= 1;
     cat += 1;
   }
@@ -207,27 +260,11 @@ static void encode_block(
     const uint32_t vbits = diff < 0 ? (uint32_t)(diff + ((1 << cat) - 1)) : (uint32_t)diff;
     jbuf_put_bits(jb, vbits, cat);
   }
-  int coeffs[64];
-  memset(coeffs, 0, sizeof(coeffs));
-  for (int u = 0; u < 2; ++u) {
-    for (int v = 0; v < 2; ++v) {
-      if (u == 0 && v == 0) continue;
-      float acc = 0.0f;
-      for (int y = 0; y < 8; ++y) {
-        const float cy = cosf((float)(2 * y + 1) * (float)v * 3.14159265f / 16.0f);
-        for (int x = 0; x < 8; ++x) {
-          const float cx = cosf((float)(2 * x + 1) * (float)u * 3.14159265f / 16.0f);
-          acc += block[y * 8 + x] * cx * cy;
-        }
-      }
-      const float alpha = ((u == 0) ? kInvSqrt2 : 1.0f) * ((v == 0) ? kInvSqrt2 : 1.0f) * 0.25f;
-      const int idx = v * 8 + u;
-      coeffs[idx] = (int)lrintf((acc * alpha) / (float)qtbl[idx]);
-    }
-  }
+
   int zero_run = 0;
   for (int k = 1; k < 64; ++k) {
-    const int val = coeffs[kJpegZigzag[k]];
+    const int idx = (int)kJpegZigzag[k];
+    const int val = clamp_int((int)lrintf(dct[idx] / (float)qtbl[idx]), -1023, 1023);
     if (val == 0) {
       zero_run += 1;
       continue;
@@ -238,7 +275,7 @@ static void encode_block(
     }
     int amag = val < 0 ? -val : val;
     int acat = 0;
-    while (amag > 0 && acat < 10) {
+    while (amag > 0) {
       amag >>= 1;
       acat += 1;
     }
@@ -255,7 +292,8 @@ bool nve_cam_linux_encode_baseline_jpeg(
     const uint8_t* src, size_t src_len, uint32_t w, uint32_t h, uint32_t stride,
     uint8_t pixel_format, bool is_yuyv, uint8_t quality,
     uint8_t** out_bytes, size_t* out_len) {
-  if (src == NULL || src_len == 0u || w == 0u || h == 0u || w > 65535u || h > 65535u) {
+  if (src == NULL || src_len == 0u || w == 0u || h == 0u || w > 65535u || h > 65535u ||
+      out_bytes == NULL || out_len == NULL) {
     return false;
   }
   const int q = quality == 0u ? 85 : (quality > 100u ? 100 : (int)quality);

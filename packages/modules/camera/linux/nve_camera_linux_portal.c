@@ -1,6 +1,6 @@
 /* XDG Desktop Portal Camera integration (`org.freedesktop.portal.Camera`: `AccessCamera` +
- * `OpenPipeWireRemote`) via optional `gio-2.0` (`NVE_CAMERA_LINUX_HAS_GIO`), with clean fallback
- * to direct PipeWire / V4L2 when unsandboxed or when GIO is absent. */
+ * `OpenPipeWireRemote`) via optional `gio-2.0` (`NVE_CAMERA_LINUX_HAS_GIO`), with async detached
+ * worker dispatch, cancellation support, and clean fallback when unsandboxed or GIO is absent. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "nve_camera_linux_internal.h"
@@ -9,6 +9,64 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+struct NveCamLinuxPortalGate {
+  atomic_uint_fast32_t refs;
+  pthread_mutex_t lock;
+  NveCameraLinuxCore* core;
+};
+
+#if defined(__linux__) && defined(NVE_CAMERA_LINUX_HAS_GIO)
+static NveCamLinuxPortalGate* portal_gate_get_or_create(NveCameraLinuxCore* core) {
+  if (core == NULL) return NULL;
+  pthread_mutex_lock(&core->lock);
+  if (core->destroyed) {
+    pthread_mutex_unlock(&core->lock);
+    return NULL;
+  }
+  if (core->portal_gate == NULL) {
+    NveCamLinuxPortalGate* g = (NveCamLinuxPortalGate*)calloc(1u, sizeof(*g));
+    if (g != NULL) {
+      atomic_init(&g->refs, 1u);
+      pthread_mutex_init(&g->lock, NULL);
+      g->core = core;
+      core->portal_gate = g;
+    }
+  }
+  NveCamLinuxPortalGate* out = core->portal_gate;
+  if (out != NULL) atomic_fetch_add_explicit(&out->refs, 1u, memory_order_relaxed);
+  pthread_mutex_unlock(&core->lock);
+  return out;
+}
+
+static void portal_gate_release(NveCamLinuxPortalGate* g) {
+  if (g == NULL) return;
+  if (atomic_fetch_sub_explicit(&g->refs, 1u, memory_order_acq_rel) == 1u) {
+    pthread_mutex_destroy(&g->lock);
+    free(g);
+  }
+}
+
+static bool portal_gate_is_cancelled(NveCamLinuxPortalGate* g, uint64_t request_id) {
+  if (g == NULL) return true;
+  pthread_mutex_lock(&g->lock);
+  NveCameraLinuxCore* core = g->core;
+  const bool cancelled = (core == NULL) || nve_cam_linux_core_cancel_is_recorded(core, request_id);
+  pthread_mutex_unlock(&g->lock);
+  return cancelled;
+}
+#endif
+
+void nve_cam_linux_portal_gate_destroy(NveCamLinuxPortalGate* gate) {
+  if (gate == NULL) return;
+  pthread_mutex_lock(&gate->lock);
+  gate->core = NULL;
+  pthread_mutex_unlock(&gate->lock);
+  if (atomic_fetch_sub_explicit(&gate->refs, 1u, memory_order_acq_rel) == 1u) {
+    pthread_mutex_destroy(&gate->lock);
+    free(gate);
+  }
+}
 
 bool nve_cam_linux_portal_is_sandboxed(void) {
 #if defined(__linux__)
@@ -23,7 +81,6 @@ bool nve_cam_linux_portal_is_sandboxed(void) {
 
 #if defined(__linux__) && defined(NVE_CAMERA_LINUX_HAS_GIO)
 
-#include <fcntl.h>
 #include <gio/gio.h>
 #include <gio/gunixfdlist.h>
 
@@ -34,23 +91,18 @@ static const char* kPortalRequestIface = "org.freedesktop.portal.Request";
 
 typedef struct PortalAccessWait {
   GMainLoop* loop;
+  NveCamLinuxPortalGate* gate;
+  uint64_t request_id;
   bool got_response;
+  bool cancelled;
   uint32_t response_code;
 } PortalAccessWait;
 
 static void on_portal_response(
-    GDBusConnection* conn,
-    const gchar* sender_name,
-    const gchar* object_path,
-    const gchar* interface_name,
-    const gchar* signal_name,
-    GVariant* parameters,
+    GDBusConnection* conn, const gchar* sender_name, const gchar* object_path,
+    const gchar* interface_name, const gchar* signal_name, GVariant* parameters,
     gpointer user_data) {
-  (void)conn;
-  (void)sender_name;
-  (void)object_path;
-  (void)interface_name;
-  (void)signal_name;
+  (void)conn; (void)sender_name; (void)object_path; (void)interface_name; (void)signal_name;
   PortalAccessWait* w = (PortalAccessWait*)user_data;
   if (w == NULL || parameters == NULL) return;
   guint32 resp = 2u;
@@ -66,20 +118,33 @@ static gboolean on_portal_timeout(gpointer user_data) {
   return G_SOURCE_REMOVE;
 }
 
-static void build_expected_request_path(
+static gboolean on_portal_cancel_poll(gpointer user_data) {
+  PortalAccessWait* w = (PortalAccessWait*)user_data;
+  if (w == NULL) return G_SOURCE_REMOVE;
+  if (portal_gate_is_cancelled(w->gate, w->request_id)) {
+    w->cancelled = true;
+    if (w->loop != NULL) g_main_loop_quit(w->loop);
+    return G_SOURCE_REMOVE;
+  }
+  return G_SOURCE_CONTINUE;
+}
+
+static bool build_expected_request_path(
     GDBusConnection* conn, const char* token, char* out_path, size_t out_cap) {
   const char* unique = g_dbus_connection_get_unique_name(conn);
+  if (unique == NULL || unique[0] == '\0') return false;
   char sender[128];
   size_t pos = 0u;
-  if (unique != NULL) {
-    const char* p = unique[0] == ':' ? unique + 1 : unique;
-    while (*p != '\0' && pos + 1u < sizeof(sender)) {
-      sender[pos++] = (*p == '.') ? '_' : *p;
-      p++;
-    }
+  const char* p = unique[0] == ':' ? unique + 1 : unique;
+  while (*p != '\0' && pos + 1u < sizeof(sender)) {
+    sender[pos++] = (*p == '.') ? '_' : *p;
+    p++;
   }
   sender[pos] = '\0';
-  (void)snprintf(out_path, out_cap, "/org/freedesktop/portal/desktop/request/%s/%s", sender, token);
+  if (pos == 0u) return false;
+  const int n = snprintf(
+      out_path, out_cap, "/org/freedesktop/portal/desktop/request/%s/%s", sender, token);
+  return n > 0 && (size_t)n < out_cap;
 }
 
 NveHybridCameraPermissionState nve_cam_linux_portal_check_permission(void) {
@@ -134,11 +199,8 @@ int nve_cam_linux_portal_open_pipewire_fd(void) {
   int owned_fd = -1;
   if (fd_idx >= 0) {
     GError* fd_err = NULL;
-    const int raw_fd = g_unix_fd_list_get(out_fds, fd_idx, &fd_err);
-    if (raw_fd >= 0) {
-      owned_fd = fcntl(raw_fd, F_DUPFD_CLOEXEC, 0);
-      close(raw_fd);
-    }
+    /* `g_unix_fd_list_get` already returns a freshly duplicated FD_CLOEXEC descriptor. */
+    owned_fd = g_unix_fd_list_get(out_fds, fd_idx, &fd_err);
     if (fd_err != NULL) g_error_free(fd_err);
   }
   g_variant_unref(res);
@@ -146,65 +208,146 @@ int nve_cam_linux_portal_open_pipewire_fd(void) {
   return owned_fd;
 }
 
-NveHybridCameraPermissionState nve_cam_linux_portal_request_permission(int* out_pw_fd) {
-  if (out_pw_fd != NULL) *out_pw_fd = -1;
-  GError* err = NULL;
-  GDBusConnection* conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
-  if (conn == NULL) {
-    if (err != NULL) g_error_free(err);
-    return NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED;
+typedef struct PortalAsyncReq {
+  NveCamLinuxPortalGate* gate;
+  uint64_t request_id;
+  NveAsyncBytesDone on_done;
+  void* done_ctx;
+} PortalAsyncReq;
+
+static void* portal_request_worker(void* arg) {
+  PortalAsyncReq* req = (PortalAsyncReq*)arg;
+  NveHybridCameraPermissionState st = NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED;
+  bool cancelled = portal_gate_is_cancelled(req->gate, req->request_id);
+
+  if (!cancelled) {
+    GError* err = NULL;
+    GDBusConnection* conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
+    if (conn == NULL) {
+      if (err != NULL) g_error_free(err);
+    } else {
+      static atomic_uint token_seq = 1u;
+      const uint32_t seq = atomic_fetch_add_explicit(&token_seq, 1u, memory_order_relaxed);
+      char token[64];
+      (void)snprintf(token, sizeof(token), "nve_cam_%ld_%u", (long)getpid(), seq);
+      char req_path[256];
+      if (build_expected_request_path(conn, token, req_path, sizeof(req_path))) {
+        GMainContext* ctx = g_main_context_new();
+        g_main_context_push_thread_default(ctx);
+        PortalAccessWait wait = {g_main_loop_new(ctx, FALSE), req->gate, req->request_id,
+                                 false, false, 2u};
+
+        guint sub_id = g_dbus_connection_signal_subscribe(
+            conn, kPortalBusName, kPortalRequestIface, "Response", req_path, NULL,
+            G_DBUS_SIGNAL_FLAGS_NONE, &on_portal_response, &wait, NULL);
+
+        GVariantBuilder opts;
+        g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&opts, "{sv}", "handle_token", g_variant_new_string(token));
+
+        GVariant* call_res = g_dbus_connection_call_sync(
+            conn, kPortalBusName, kPortalObjPath, kPortalCameraIface, "AccessCamera",
+            g_variant_new("(a{sv})", &opts), G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 5000,
+            NULL, &err);
+
+        if (call_res != NULL) {
+          const gchar* actual_path = NULL;
+          g_variant_get(call_res, "(&o)", &actual_path);
+          if (actual_path != NULL && strcmp(actual_path, req_path) != 0) {
+            if (sub_id != 0u) g_dbus_connection_signal_unsubscribe(conn, sub_id);
+            sub_id = g_dbus_connection_signal_subscribe(
+                conn, kPortalBusName, kPortalRequestIface, "Response", actual_path, NULL,
+                G_DBUS_SIGNAL_FLAGS_NONE, &on_portal_response, &wait, NULL);
+          }
+          g_variant_unref(call_res);
+
+          GSource* timer = g_timeout_source_new_seconds(30u);
+          g_source_set_callback(timer, &on_portal_timeout, &wait, NULL);
+          g_source_attach(timer, ctx);
+          GSource* cancel_src = g_timeout_source_new(100u);
+          g_source_set_callback(cancel_src, &on_portal_cancel_poll, &wait, NULL);
+          g_source_attach(cancel_src, ctx);
+          g_main_loop_run(wait.loop);
+          g_source_destroy(cancel_src);
+          g_source_unref(cancel_src);
+          g_source_destroy(timer);
+          g_source_unref(timer);
+        } else if (err != NULL) {
+          g_error_free(err);
+        }
+
+        if (sub_id != 0u) g_dbus_connection_signal_unsubscribe(conn, sub_id);
+        g_main_loop_unref(wait.loop);
+        g_main_context_pop_thread_default(ctx);
+        g_main_context_unref(ctx);
+        cancelled = wait.cancelled || portal_gate_is_cancelled(req->gate, req->request_id);
+        if (!cancelled && wait.got_response && wait.response_code == 0u) {
+          st = NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED;
+        }
+      }
+      g_object_unref(conn);
+    }
   }
 
-  static atomic_uint token_seq = 1u;
-  const uint32_t seq = atomic_fetch_add_explicit(&token_seq, 1u, memory_order_relaxed);
-  char token[64];
-  (void)snprintf(token, sizeof(token), "nve_cam_%ld_%u", (long)getpid(), seq);
-  char req_path[256];
-  build_expected_request_path(conn, token, req_path, sizeof(req_path));
-
-  GMainContext* ctx = g_main_context_new();
-  g_main_context_push_thread_default(ctx);
-  PortalAccessWait wait = {g_main_loop_new(ctx, FALSE), false, 2u};
-
-  /* Subscribe BEFORE invoking AccessCamera to prevent losing a fast response signal. */
-  const guint sub_id = g_dbus_connection_signal_subscribe(
-      conn, kPortalBusName, kPortalRequestIface, "Response", req_path, NULL,
-      G_DBUS_SIGNAL_FLAGS_NONE, &on_portal_response, &wait, NULL);
-
-  GVariantBuilder opts;
-  g_variant_builder_init(&opts, G_VARIANT_TYPE_VARDICT);
-  g_variant_builder_add(&opts, "{sv}", "handle_token", g_variant_new_string(token));
-
-  GVariant* call_res = g_dbus_connection_call_sync(
-      conn, kPortalBusName, kPortalObjPath, kPortalCameraIface, "AccessCamera",
-      g_variant_new("(a{sv})", &opts), G_VARIANT_TYPE("(o)"), G_DBUS_CALL_FLAGS_NONE, 5000,
-      NULL, &err);
-
-  if (call_res != NULL) {
-    g_variant_unref(call_res);
-    GSource* timer = g_timeout_source_new_seconds(30u);
-    g_source_set_callback(timer, &on_portal_timeout, &wait, NULL);
-    g_source_attach(timer, ctx);
-    g_main_loop_run(wait.loop);
-    g_source_destroy(timer);
-    g_source_unref(timer);
-  } else if (err != NULL) {
-    g_error_free(err);
+  bool core_alive = false;
+  pthread_mutex_lock(&req->gate->lock);
+  if (req->gate->core != NULL) {
+    core_alive = true;
+    if (!cancelled) {
+      NveCameraLinuxCore* core = req->gate->core;
+      pthread_mutex_lock(&core->lock);
+      core->cached_permission = st;
+      core->caps_valid = false;
+      pthread_mutex_unlock(&core->lock);
+      atomic_store_explicit(
+          &core->portal_granted, st == NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED,
+          memory_order_release);
+    }
   }
+  pthread_mutex_unlock(&req->gate->lock);
 
-  g_dbus_connection_signal_unsubscribe(conn, sub_id);
-  g_main_loop_unref(wait.loop);
-  g_main_context_pop_thread_default(ctx);
-  g_main_context_unref(ctx);
-  g_object_unref(conn);
+  if (core_alive && req->on_done != NULL) {
+    if (cancelled) {
+      nve_mod_camera_request_permission_complete_err(
+          req->on_done, req->done_ctx, req->request_id, NVE_MOD_CANCELLED);
+    } else {
+      nve_mod_camera_request_permission_complete_ok(req->on_done, req->done_ctx, req->request_id, st);
+    }
+  }
+  portal_gate_release(req->gate);
+  free(req);
+  return NULL;
+}
 
-  if (!wait.got_response || wait.response_code != 0u) {
-    return NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED;
+int32_t nve_cam_linux_portal_request_permission_async(
+    NveCameraLinuxCore* core, uint64_t request_id, NveAsyncBytesDone on_done, void* done_ctx) {
+  NveCamLinuxPortalGate* gate = portal_gate_get_or_create(core);
+  if (gate == NULL) {
+    nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
+    return NVE_MOD_OK;
   }
-  if (out_pw_fd != NULL) {
-    *out_pw_fd = nve_cam_linux_portal_open_pipewire_fd();
+  PortalAsyncReq* req = (PortalAsyncReq*)calloc(1u, sizeof(*req));
+  if (req == NULL) {
+    portal_gate_release(gate);
+    return NVE_MOD_INTERNAL_ERROR;
   }
-  return NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED;
+  req->gate = gate;
+  req->request_id = request_id;
+  req->on_done = on_done;
+  req->done_ctx = done_ctx;
+
+  pthread_attr_t attr;
+  pthread_attr_init(&attr);
+  pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+  pthread_t tid;
+  const int rc = pthread_create(&tid, &attr, &portal_request_worker, req);
+  pthread_attr_destroy(&attr);
+  if (rc != 0) {
+    portal_gate_release(gate);
+    free(req);
+    return NVE_MOD_INTERNAL_ERROR;
+  }
+  return NVE_MOD_OK;
 }
 
 #else
@@ -213,11 +356,14 @@ NveHybridCameraPermissionState nve_cam_linux_portal_check_permission(void) {
   return NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED;
 }
 
-NveHybridCameraPermissionState nve_cam_linux_portal_request_permission(int* out_pw_fd) {
-  if (out_pw_fd != NULL) *out_pw_fd = -1;
-  return NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED;
-}
-
 int nve_cam_linux_portal_open_pipewire_fd(void) { return -1; }
+
+int32_t nve_cam_linux_portal_request_permission_async(
+    NveCameraLinuxCore* core, uint64_t request_id, NveAsyncBytesDone on_done, void* done_ctx) {
+  (void)core;
+  nve_mod_camera_request_permission_complete_ok(
+      on_done, done_ctx, request_id, NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED);
+  return NVE_MOD_OK;
+}
 
 #endif /* __linux__ && NVE_CAMERA_LINUX_HAS_GIO */

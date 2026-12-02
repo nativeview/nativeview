@@ -82,10 +82,13 @@ if(PROJECT_IS_TOP_LEVEL)
       "${_nve_cam_linux_dir}/nve_camera_linux_policy.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_discovery.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_ops.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_frame.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_controls.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_portal.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_pipewire_discovery.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_pipewire.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_v4l2.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_v4l2_controls.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_jpeg.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_capture.c"
     )

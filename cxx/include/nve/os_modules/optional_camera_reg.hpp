@@ -16,6 +16,14 @@ namespace nve::os_modules {
 
 class OptionalCameraRegistration final {
  public:
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA && defined(__APPLE__)
+  [[nodiscard]] NveCameraAppleCore* core() noexcept { return reg_.core(); }
+#elif defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA && defined(__linux__)
+  [[nodiscard]] NveCameraLinuxCore* core() noexcept { return reg_.core(); }
+#else
+  [[nodiscard]] void* core() noexcept { return nullptr; }
+#endif
+
   void set_event_sink(NveDirectEventSink sink) noexcept {
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
 #if defined(__APPLE__)

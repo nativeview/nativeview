@@ -4,6 +4,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "nve_camera_linux_core.h"
+#include "nve_camera_linux_internal.h"
 #include "nve_camera_linux_logic.h"
 
 #include <nve/camera/CameraHybridWire.generated.h>
@@ -15,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define CHECK(expr)                                                               \
@@ -122,7 +124,7 @@ static void test_fourcc_spa_and_format_scoring(void) {
   CHECK(nve_cam_linux_v4l2_fourcc_info(NVE_CAM_FOURCC_YUYV, &fi) && fi.is_yuyv &&
         !fi.supports_dmabuf);
   CHECK(nve_cam_linux_v4l2_fourcc_info(NVE_CAM_FOURCC_MJPG, &fi) && fi.is_mjpeg &&
-        !fi.supports_dmabuf);
+        !fi.supports_dmabuf && fi.zero_copy_tier == 0u);
   CHECK(nve_cam_linux_v4l2_fourcc_info(NVE_CAM_FOURCC_XR24, &fi) &&
         fi.hybrid_format == NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_BGRA8 && fi.supports_dmabuf);
   CHECK(nve_cam_linux_v4l2_fourcc_info(NVE_CAM_FOURCC_AB24, &fi) &&
@@ -139,7 +141,7 @@ static void test_fourcc_spa_and_format_scoring(void) {
 
   const NveCamLinuxFormatCandidate cands[3] = {
       {1u, NVE_CAM_FOURCC_MJPG, 1920u, 1080u, 15.0f, 30.0f,
-       NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_RGBA8, 1u, false},
+       NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_RGBA8, 0u, false},
       {2u, NVE_CAM_FOURCC_NV12, 1920u, 1080u, 15.0f, 60.0f,
        NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, 4u, false},
       {3u, NVE_CAM_FOURCC_P010, 1280u, 720u, 15.0f, 60.0f,
@@ -343,6 +345,131 @@ static void test_pts_pause_resume_and_disk_policy(void) {
         NVE_CAM_LINUX_RECORD_LIMIT_MAX_DURATION);
 }
 
+static uint32_t read_le32(const uint8_t* p) {
+  return (uint32_t)p[0] | ((uint32_t)p[1] << 8u) | ((uint32_t)p[2] << 16u) | ((uint32_t)p[3] << 24u);
+}
+
+static uint16_t read_be16(const uint8_t* p) {
+  return (uint16_t)(((uint16_t)p[0] << 8u) | (uint16_t)p[1]);
+}
+
+/* Parses all Baseline JPEG markers and verifies SOI, APP0, 2xDQT, SOF0(w,h), 2xDHT, SOS, EOI. */
+static size_t verify_baseline_jpeg_structure(
+    const uint8_t* data, size_t len, uint32_t expect_w, uint32_t expect_h) {
+  CHECK(data != NULL && len >= 64u);
+  CHECK(data[0] == 0xFFu && data[1] == 0xD8u);
+  CHECK(data[len - 2u] == 0xFFu && data[len - 1u] == 0xD9u);
+  size_t pos = 2u;
+  uint32_t dqt_count = 0u, dht_count = 0u;
+  bool saw_app0 = false, saw_sof0 = false, saw_sos = false;
+  size_t scan_bytes = 0u;
+  while (pos + 4u <= len) {
+    CHECK(data[pos] == 0xFFu);
+    const uint8_t marker = data[pos + 1u];
+    const uint16_t seg_len = read_be16(data + pos + 2u);
+    CHECK(seg_len >= 2u && pos + 2u + seg_len <= len);
+    if (marker == 0xE0u) saw_app0 = true;
+    else if (marker == 0xDBu) dqt_count += 1u;
+    else if (marker == 0xC0u) {
+      CHECK(seg_len >= 17u && data[pos + 4u] == 8u);
+      CHECK(read_be16(data + pos + 5u) == expect_h);
+      CHECK(read_be16(data + pos + 7u) == expect_w);
+      saw_sof0 = true;
+    } else if (marker == 0xC4u) dht_count += 1u;
+    else if (marker == 0xDAu) {
+      saw_sos = true;
+      pos += 2u + seg_len;
+      CHECK(pos <= len - 2u);
+      scan_bytes = (len - 2u) - pos;
+      break;
+    }
+    pos += 2u + seg_len;
+  }
+  CHECK(saw_app0 && saw_sof0 && saw_sos && dqt_count == 2u && dht_count == 2u);
+  return scan_bytes;
+}
+
+static void test_jpeg_dct_quality_odd_dims_and_yuyv(void) {
+  /* 64x64 high-frequency checkerboard + color gradient -> non-trivial AC energy & q100 > q50. */
+  const uint32_t w = 64u, h = 64u;
+  uint8_t* rgba = (uint8_t*)malloc((size_t)w * (size_t)h * 4u);
+  CHECK(rgba != NULL);
+  for (uint32_t y = 0u; y < h; ++y) {
+    for (uint32_t x = 0u; x < w; ++x) {
+      const bool hi = (((x ^ y) & 1u) != 0u);
+      const size_t idx = ((size_t)y * (size_t)w + (size_t)x) * 4u;
+      rgba[idx + 0u] = hi ? 255u : 0u;
+      rgba[idx + 1u] = (uint8_t)((x * 4u) & 0xFFu);
+      rgba[idx + 2u] = (uint8_t)((y * 4u) & 0xFFu);
+      rgba[idx + 3u] = 255u;
+    }
+  }
+  uint8_t* jpg50 = NULL;
+  uint8_t* jpg100 = NULL;
+  size_t len50 = 0u, len100 = 0u;
+  CHECK(!nve_cam_linux_encode_baseline_jpeg(
+      rgba, (size_t)w * h * 4u, w, h, w * 4u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, false, 80u,
+      NULL, &len50));
+  CHECK(nve_cam_linux_encode_baseline_jpeg(
+      rgba, (size_t)w * h * 4u, w, h, w * 4u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, false, 50u,
+      &jpg50, &len50));
+  CHECK(nve_cam_linux_encode_baseline_jpeg(
+      rgba, (size_t)w * h * 4u, w, h, w * 4u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, false, 100u,
+      &jpg100, &len100));
+  const size_t scan50 = verify_baseline_jpeg_structure(jpg50, len50, w, h);
+  const size_t scan100 = verify_baseline_jpeg_structure(jpg100, len100, w, h);
+  CHECK(scan50 > 200u && scan100 > scan50 && len100 > len50);
+  free(jpg50); free(jpg100); free(rgba);
+
+  /* Odd 17x13 dimensions across RGBA8, NV12, P010, and YUYV under ASan/UBSan (zero OOB). */
+  const uint32_t ow = 17u, oh = 13u;
+  uint8_t odd_rgba[17u * 13u * 4u];
+  memset(odd_rgba, 0xA5, sizeof(odd_rgba));
+  uint8_t* out = NULL;
+  size_t out_len = 0u;
+  CHECK(nve_cam_linux_encode_baseline_jpeg(
+      odd_rgba, sizeof(odd_rgba), ow, oh, ow * 4u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, false,
+      95u, &out, &out_len));
+  CHECK(verify_baseline_jpeg_structure(out, out_len, ow, oh) > 0u);
+  free(out); out = NULL;
+
+  uint8_t odd_nv12[17u * 13u + 17u * 7u];
+  memset(odd_nv12, 128, sizeof(odd_nv12));
+  CHECK(nve_cam_linux_encode_baseline_jpeg(
+      odd_nv12, sizeof(odd_nv12), ow, oh, ow, (uint8_t)NVE_FRAME_PIXEL_FORMAT_NV12, false,
+      90u, &out, &out_len));
+  CHECK(verify_baseline_jpeg_structure(out, out_len, ow, oh) > 0u);
+  free(out); out = NULL;
+
+  uint8_t odd_p010[17u * 2u * 13u + 17u * 2u * 7u];
+  memset(odd_p010, 128, sizeof(odd_p010));
+  CHECK(nve_cam_linux_encode_baseline_jpeg(
+      odd_p010, sizeof(odd_p010), ow, oh, ow * 2u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_P010, false,
+      90u, &out, &out_len));
+  CHECK(verify_baseline_jpeg_structure(out, out_len, ow, oh) > 0u);
+  free(out); out = NULL;
+
+  /* Odd-width YUYV->RGBA conversion initializes every pixel including column ow - 1. */
+  uint8_t odd_yuyv[17u * 2u * 13u];
+  for (size_t i = 0u; i < sizeof(odd_yuyv); i += 2u) {
+    odd_yuyv[i] = 200u;
+    odd_yuyv[i + 1u] = 128u;
+  }
+  uint8_t conv_rgba[17u * 13u * 4u];
+  memset(conv_rgba, 0, sizeof(conv_rgba));
+  CHECK(!nve_cam_linux_convert_yuyv_to_rgba(
+      odd_yuyv, sizeof(odd_yuyv) - 1u, ow, oh, ow * 2u, conv_rgba, sizeof(conv_rgba)));
+  CHECK(nve_cam_linux_convert_yuyv_to_rgba(
+      odd_yuyv, sizeof(odd_yuyv), ow, oh, ow * 2u, conv_rgba, sizeof(conv_rgba)));
+  const size_t last_px = ((size_t)(oh - 1u) * (size_t)ow + (size_t)(ow - 1u)) * 4u;
+  CHECK(conv_rgba[last_px + 0u] == 200u && conv_rgba[last_px + 3u] == 255u);
+  CHECK(nve_cam_linux_encode_baseline_jpeg(
+      odd_yuyv, sizeof(odd_yuyv), ow, oh, ow * 2u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, true,
+      90u, &out, &out_len));
+  CHECK(verify_baseline_jpeg_structure(out, out_len, ow, oh) > 0u);
+  free(out);
+}
+
 static void test_core_ops_lifecycle_photo_and_recording(void) {
   NveCameraLinuxCore* core = nve_camera_linux_core_create();
   CHECK(core != NULL);
@@ -381,8 +508,16 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
   /* Surface isolation: surface B cannot control or close surface A's session. */
   CHECK(ops->set_zoom(ops->host_ctx, surf_b, sid_a, 2.0f) == NVE_MOD_NOT_FOUND);
   CHECK(ops->close_session(ops->host_ctx, surf_b, sid_a) == NVE_MOD_NOT_FOUND);
-  CHECK(ops->set_zoom(ops->host_ctx, surf_a, sid_a, 2.5f) == NVE_MOD_OK);
-  CHECK(ops->ramp_zoom(ops->host_ctx, surf_a, sid_a, 4.0f, 4.0f) == NVE_MOD_OK);
+  /* Fast cached capabilities() returns cleanly on repeated calls. */
+  NveHybridCameraCapabilities caps1, caps2;
+  CHECK(ops->capabilities(ops->host_ctx, surf_a, &caps1) == NVE_MOD_OK);
+  CHECK(ops->capabilities(ops->host_ctx, surf_a, &caps2) == NVE_MOD_OK);
+  CHECK(caps1.has_camera == caps2.has_camera && caps1.supports_hdr == caps2.supports_hdr);
+
+  CHECK(ops->set_zoom(ops->host_ctx, surf_a, sid_a, 2.0f) == NVE_MOD_OK);
+  CHECK(ops->ramp_zoom(ops->host_ctx, surf_a, sid_a, 6.0f, 8.0f) == NVE_MOD_OK);
+  struct timespec nap = {0, 40000000L};
+  nanosleep(&nap, NULL);
   CHECK(ops->cancel_zoom_ramp(ops->host_ctx, surf_a, sid_a) == NVE_MOD_OK);
   CHECK(ops->set_manual_exposure(ops->host_ctx, surf_a, sid_a, 400.0f, 10000000ull) == NVE_MOD_OK);
   CHECK(ops->set_white_balance(
@@ -439,6 +574,14 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
                         &on_async_done, &cap) == NVE_MOD_OK);
   CHECK(cap.status == NVE_MOD_UNSUPPORTED);
 
+  /* Cancel tombstone rejects pre-cancelled async request with NVE_MOD_CANCELLED. */
+  ops->cancel(ops->host_ctx, surf_a, 99ull);
+  async_reset(&cap);
+  CHECK(ops->take_photo(ops->host_ctx, surf_a, 99ull, sid_a,
+                        nve_c11_writer_data(&w), nve_c11_writer_len(&w),
+                        &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.calls == 1u && cap.status == NVE_MOD_CANCELLED);
+
   /* Video recording: start -> frames -> pause -> 10s gap -> resume -> frames -> stop -> AVI check. */
   char vid_path[128];
   (void)snprintf(vid_path, sizeof(vid_path), "/tmp/nve_cam_linux_test_%ld.avi", (long)getpid());
@@ -471,20 +614,55 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
   CHECK(vid_out.bytes_written > 224u && vid_out.duration_ms >= 95u && vid_out.duration_ms <= 110u);
   FILE* vf = fopen(vid_path, "rb");
   CHECK(vf != NULL);
-  char riff[12];
-  CHECK(fread(riff, 1u, 12u, vf) == 12u && memcmp(riff, "RIFF", 4u) == 0 &&
-        memcmp(riff + 8, "AVI ", 4u) == 0);
+  CHECK(fseek(vf, 0L, SEEK_END) == 0);
+  const long vlen = ftell(vf);
+  CHECK(vlen > 224L && (uint64_t)vlen == vid_out.bytes_written);
+  uint8_t* vbuf = (uint8_t*)malloc((size_t)vlen);
+  CHECK(vbuf != NULL && fseek(vf, 0L, SEEK_SET) == 0 &&
+        fread(vbuf, 1u, (size_t)vlen, vf) == (size_t)vlen);
   fclose(vf);
+  CHECK(memcmp(vbuf, "RIFF", 4u) == 0 && read_le32(vbuf + 4u) == (uint32_t)(vlen - 8L) &&
+        memcmp(vbuf + 8u, "AVI ", 4u) == 0 && memcmp(vbuf + 220u, "movi", 4u) == 0);
+  const size_t idx1_off = (size_t)vlen - (8u + 3u * 16u);
+  CHECK(memcmp(vbuf + idx1_off, "idx1", 4u) == 0 && read_le32(vbuf + idx1_off + 4u) == 3u * 16u);
+  free(vbuf);
+  (void)unlink(vid_path);
+
+  /* Cancel recording deletes partial file cleanly. */
+  async_reset(&cap);
+  CHECK(ops->start_recording(ops->host_ctx, surf_a, 50ull, sid_a,
+                             nve_c11_writer_data(&w), nve_c11_writer_len(&w),
+                             &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.status == NVE_MOD_OK && access(vid_path, F_OK) == 0);
+  CHECK(nve_camera_linux_core_cancel_recording(core, surf_a, sid_a) == NVE_MOD_OK);
+  CHECK(access(vid_path, F_OK) != 0);
+
+  /* Runtime disk-full auto-stop emits DISK_FULL and finalizes cleanly. */
+  nve_camera_linux_core_set_min_disk_bytes(core, 1u, UINT64_MAX);
+  async_reset(&cap);
+  CHECK(ops->start_recording(ops->host_ctx, surf_a, 51ull, sid_a,
+                             nve_c11_writer_data(&w), nve_c11_writer_len(&w),
+                             &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.status == NVE_MOD_OK);
+  log.error_events = 0u; log.last_error_code = 0u;
+  CHECK(nve_camera_linux_core_submit_synthetic_frame(
+            core, sid_a, 32u, 32u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, rgba, sizeof(rgba),
+            32u * 4u, 20000000000LL, false) == NVE_MOD_OK);
+  CHECK(log.error_events == 1u && log.last_error_code == NVE_HYBRID_CAMERA_ERROR_CODE_DISK_FULL);
+  async_reset(&cap);
+  CHECK(ops->stop_recording(ops->host_ctx, surf_a, 52ull, sid_a, &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.status == NVE_MOD_OK);
   (void)unlink(vid_path);
 
   /* Disk-full preflight emits NVE_HYBRID_CAMERA_ERROR_CODE_DISK_FULL. */
   nve_camera_linux_core_set_min_disk_bytes(core, UINT64_MAX, UINT64_MAX);
+  log.error_events = 0u; log.last_error_code = 0u;
   async_reset(&cap);
   CHECK(ops->start_recording(ops->host_ctx, surf_a, 5ull, sid_a,
                              nve_c11_writer_data(&w), nve_c11_writer_len(&w),
                              &on_async_done, &cap) == NVE_MOD_OK);
   CHECK(cap.status == NVE_MOD_IO_ERROR);
-  CHECK(log.error_events >= 1u && log.last_error_code == NVE_HYBRID_CAMERA_ERROR_CODE_DISK_FULL);
+  CHECK(log.error_events == 1u && log.last_error_code == NVE_HYBRID_CAMERA_ERROR_CODE_DISK_FULL);
 
   /* on_surface_teardown closes ONLY surf_a, leaving surf_b alive. */
   ops->on_surface_teardown(ops->host_ctx, surf_a);
@@ -503,6 +681,7 @@ int main(void) {
   test_dmabuf_validation_and_population();
   test_zoom_ramp_and_3a_clamping();
   test_pts_pause_resume_and_disk_policy();
+  test_jpeg_dct_quality_odd_dims_and_yuyv();
   test_core_ops_lifecycle_photo_and_recording();
   puts("camera_linux_logic_test: ALL PASSED");
   return 0;

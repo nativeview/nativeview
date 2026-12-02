@@ -1,20 +1,53 @@
-/* Linux camera backend selection, capabilities, permissions, device/format discovery, and
- * soft-constraint device/format resolution. */
+/* Linux camera backend selection, cached capabilities, permissions, device/format discovery,
+ * and soft-constraint device/format resolution. */
 #define _POSIX_C_SOURCE 200809L
 
 #include "nve_camera_linux_internal.h"
 
 #include <stdlib.h>
 #include <string.h>
-#include <unistd.h>
+
+static void update_cached_caps(
+    NveCameraLinuxCore* core,
+    const NveCamLinuxBackendVtable* backend,
+    bool use_portal,
+    const NveCamLinuxDeviceList* list) {
+  if (core == NULL || list == NULL) return;
+  const bool has_cam = list->count > 0u;
+  bool has_torch = false;
+  bool has_hdr = false;
+  NveCamLinuxFormatList* fmts = NULL;
+  if (has_cam && backend != NULL && backend->list_formats != NULL) {
+    fmts = (NveCamLinuxFormatList*)calloc(1u, sizeof(*fmts));
+  }
+  for (size_t i = 0u; i < list->count; ++i) {
+    if (list->items[i].has_torch) has_torch = true;
+    if (!has_hdr && fmts != NULL) {
+      fmts->count = 0u;
+      if (backend->list_formats(use_portal, &list->items[i], fmts) == NVE_MOD_OK) {
+        for (size_t j = 0u; j < fmts->count; ++j) {
+          if (fmts->items[j].supports_hdr) {
+            has_hdr = true;
+            break;
+          }
+        }
+      }
+    }
+  }
+  free(fmts);
+  NveHybridCameraCapabilities caps = {
+      has_cam, has_cam, has_cam, has_torch, has_hdr, false, false, has_cam ? 1u : 0u};
+  pthread_mutex_lock(&core->lock);
+  core->cached_caps = caps;
+  core->caps_valid = true;
+  pthread_mutex_unlock(&core->lock);
+}
 
 const NveCamLinuxBackendVtable* nve_cam_linux_select_active_backend(NveCameraLinuxCore* core) {
-  pthread_mutex_lock(&core->lock);
-  const int pw_fd = core->portal_pw_fd;
-  pthread_mutex_unlock(&core->lock);
-
+  (void)core;
+  const bool use_portal = nve_cam_linux_portal_is_sandboxed();
   const NveCamLinuxBackendVtable* pw = nve_cam_linux_pw_backend();
-  if (pw != NULL && pw->is_available != NULL && pw->is_available(pw_fd)) return pw;
+  if (pw != NULL && pw->is_available != NULL && pw->is_available(use_portal)) return pw;
   return nve_cam_linux_v4l2_backend();
 }
 
@@ -22,10 +55,12 @@ bool nve_cam_linux_select_device_and_format(
     NveCameraLinuxCore* core, const NveCamLinuxBackendVtable* backend,
     const NveHybridCameraSessionConfigDecodeView* cfg,
     NveCamLinuxDeviceInfo* out_dev, NveCamLinuxFormatCandidate* out_fmt) {
+  (void)core;
+  const bool use_portal = nve_cam_linux_portal_is_sandboxed();
   NveCamLinuxDeviceList* devs = (NveCamLinuxDeviceList*)calloc(1u, sizeof(*devs));
   if (devs == NULL) return false;
   if (backend != NULL && backend->list_devices != NULL) {
-    (void)backend->list_devices(core->portal_pw_fd, devs);
+    (void)backend->list_devices(use_portal, devs);
   }
   if (devs->count == 0u) {
     free(devs);
@@ -57,7 +92,7 @@ bool nve_cam_linux_select_device_and_format(
   NveCamLinuxFormatList* fmts = (NveCamLinuxFormatList*)calloc(1u, sizeof(*fmts));
   if (fmts == NULL) return false;
   if (backend != NULL && backend->list_formats != NULL) {
-    (void)backend->list_formats(core->portal_pw_fd, out_dev, fmts);
+    (void)backend->list_formats(use_portal, out_dev, fmts);
   }
 
   NveHybridCameraConstraintView constraints[16];
@@ -106,20 +141,26 @@ int32_t nve_cam_linux_op_capabilities(
   (void)surface;
   NveCameraLinuxCore* core = (NveCameraLinuxCore*)host_ctx;
   if (core == NULL || out_ok == NULL) return NVE_MOD_INVALID_ARG;
+
+  pthread_mutex_lock(&core->lock);
+  const bool valid = core->caps_valid;
+  if (valid) *out_ok = core->cached_caps;
+  pthread_mutex_unlock(&core->lock);
+  if (valid) return NVE_MOD_OK;
+
+  const bool use_portal = nve_cam_linux_portal_is_sandboxed();
   const NveCamLinuxBackendVtable* backend = nve_cam_linux_select_active_backend(core);
   NveCamLinuxDeviceList* list = (NveCamLinuxDeviceList*)calloc(1u, sizeof(*list));
   if (list == NULL) return NVE_MOD_INTERNAL_ERROR;
   if (backend != NULL && backend->list_devices != NULL) {
-    (void)backend->list_devices(core->portal_pw_fd, list);
+    (void)backend->list_devices(use_portal, list);
   }
-  const bool has_cam = list->count > 0u;
-  bool has_torch = false;
-  for (size_t i = 0u; i < list->count; ++i) {
-    if (list->items[i].has_torch) has_torch = true;
-  }
+  update_cached_caps(core, backend, use_portal, list);
   free(list);
-  *out_ok = (NveHybridCameraCapabilities){
-      has_cam, has_cam, has_cam, has_torch, false, false, false, has_cam ? 1u : 0u};
+
+  pthread_mutex_lock(&core->lock);
+  *out_ok = core->cached_caps;
+  pthread_mutex_unlock(&core->lock);
   return NVE_MOD_OK;
 }
 
@@ -152,19 +193,11 @@ int32_t nve_cam_linux_op_request_permission(
     nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
     return NVE_MOD_OK;
   }
-  NveHybridCameraPermissionState st = NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED;
   if (nve_cam_linux_portal_is_sandboxed()) {
-    int pw_fd = -1;
-    st = nve_cam_linux_portal_request_permission(&pw_fd);
-    pthread_mutex_lock(&core->lock);
-    core->cached_permission = st;
-    if (pw_fd >= 0) {
-      if (core->portal_pw_fd >= 0) close(core->portal_pw_fd);
-      core->portal_pw_fd = pw_fd;
-    }
-    pthread_mutex_unlock(&core->lock);
+    return nve_cam_linux_portal_request_permission_async(core, request_id, on_done, done_ctx);
   }
-  nve_mod_camera_request_permission_complete_ok(on_done, done_ctx, request_id, st);
+  nve_mod_camera_request_permission_complete_ok(
+      on_done, done_ctx, request_id, NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED);
   return NVE_MOD_OK;
 }
 
@@ -173,12 +206,14 @@ int32_t nve_cam_linux_op_list_devices(
   (void)surface;
   NveCameraLinuxCore* core = (NveCameraLinuxCore*)host_ctx;
   if (core == NULL || on_ok == NULL) return NVE_MOD_INVALID_ARG;
+  const bool use_portal = nve_cam_linux_portal_is_sandboxed();
   const NveCamLinuxBackendVtable* backend = nve_cam_linux_select_active_backend(core);
   NveCamLinuxDeviceList* list = (NveCamLinuxDeviceList*)calloc(1u, sizeof(*list));
   if (list == NULL) return NVE_MOD_INTERNAL_ERROR;
   if (backend != NULL && backend->list_devices != NULL) {
-    (void)backend->list_devices(core->portal_pw_fd, list);
+    (void)backend->list_devices(use_portal, list);
   }
+  update_cached_caps(core, backend, use_portal, list);
   NveC11WireWriter w;
   nve_c11_writer_init(&w);
   bool ok = nve_c11_writer_write_len_max(&w, list->count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
@@ -223,11 +258,12 @@ int32_t nve_cam_linux_op_list_formats(
       !nve_c11_utf8_valid(device_id_ptr, device_id_len)) {
     return NVE_MOD_INVALID_ARG;
   }
+  const bool use_portal = nve_cam_linux_portal_is_sandboxed();
   const NveCamLinuxBackendVtable* backend = nve_cam_linux_select_active_backend(core);
   NveCamLinuxDeviceList* devs = (NveCamLinuxDeviceList*)calloc(1u, sizeof(*devs));
   if (devs == NULL) return NVE_MOD_INTERNAL_ERROR;
   if (backend != NULL && backend->list_devices != NULL) {
-    (void)backend->list_devices(core->portal_pw_fd, devs);
+    (void)backend->list_devices(use_portal, devs);
   }
   const NveCamLinuxDeviceInfo* matched = NULL;
   for (size_t i = 0u; i < devs->count; ++i) {
@@ -247,7 +283,7 @@ int32_t nve_cam_linux_op_list_formats(
     return NVE_MOD_INTERNAL_ERROR;
   }
   if (backend != NULL && backend->list_formats != NULL) {
-    (void)backend->list_formats(core->portal_pw_fd, matched, fmts);
+    (void)backend->list_formats(use_portal, matched, fmts);
   }
   NveC11WireWriter w;
   nve_c11_writer_init(&w);

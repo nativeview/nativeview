@@ -19,6 +19,7 @@ extern "C" {
 #define nve_cam_linux_v4l2_fourcc_info nve_cam_linux_rs_v4l2_fourcc_info
 #define nve_cam_linux_spa_format_info nve_cam_linux_rs_spa_format_info
 #define nve_cam_linux_select_best_format nve_cam_linux_rs_select_best_format
+#define nve_cam_linux_convert_yuyv_to_rgba nve_cam_linux_rs_convert_yuyv_to_rgba
 #define nve_cam_linux_min_plane_stride nve_cam_linux_rs_min_plane_stride
 #define nve_cam_linux_validate_dmabuf nve_cam_linux_rs_validate_dmabuf
 #define nve_cam_linux_populate_dmabuf_frame nve_cam_linux_rs_populate_dmabuf_frame
@@ -127,6 +128,16 @@ typedef enum NveCamLinuxRecordLimitDecision {
 
 bool nve_cam_linux_v4l2_fourcc_info(uint32_t fourcc, NveCamLinuxFourccInfo* out_info);
 bool nve_cam_linux_spa_format_info(uint32_t spa_video_format, NveCamLinuxFourccInfo* out_info);
+
+/* Bounds-checked YUYV/YUY2 (4:2:2 packed) -> RGBA8 conversion, including odd widths. */
+bool nve_cam_linux_convert_yuyv_to_rgba(
+    const uint8_t* src,
+    size_t src_len,
+    uint32_t width,
+    uint32_t height,
+    uint32_t src_stride,
+    uint8_t* dst,
+    size_t dst_len);
 
 /* Selects the best format index (`SIZE_MAX` if `count == 0`) respecting priority-ordered soft
  * constraints, target FPS, HDR preference, resolution area, and zero-copy Vulkan format tier. */

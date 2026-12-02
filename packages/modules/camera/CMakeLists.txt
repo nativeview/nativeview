@@ -107,10 +107,13 @@ if(UNIX AND NOT APPLE AND NOT TARGET nve_camera_linux_core)
     linux/nve_camera_linux_policy.c
     linux/nve_camera_linux_discovery.c
     linux/nve_camera_linux_ops.c
+    linux/nve_camera_linux_frame.c
     linux/nve_camera_linux_controls.c
     linux/nve_camera_linux_portal.c
+    linux/nve_camera_linux_pipewire_discovery.c
     linux/nve_camera_linux_pipewire.c
     linux/nve_camera_linux_v4l2.c
+    linux/nve_camera_linux_v4l2_controls.c
     linux/nve_camera_linux_jpeg.c
     linux/nve_camera_linux_capture.c
   )
@@ -118,7 +121,7 @@ if(UNIX AND NOT APPLE AND NOT TARGET nve_camera_linux_core)
   set_target_properties(nve_camera_linux_core PROPERTIES
     C_STANDARD 11
     C_STANDARD_REQUIRED ON
-    C_EXTENSIONS OFF
+    C_EXTENSIONS ON
     AUTOMOC OFF
   )
   target_include_directories(nve_camera_linux_core
@@ -137,11 +140,13 @@ if(UNIX AND NOT APPLE AND NOT TARGET nve_camera_linux_core)
     pkg_check_modules(NVE_CAM_PIPEWIRE QUIET IMPORTED_TARGET libpipewire-0.3)
     if(NVE_CAM_PIPEWIRE_FOUND)
       target_compile_definitions(nve_camera_linux_core PRIVATE NVE_CAMERA_LINUX_HAS_PIPEWIRE=1)
+      target_include_directories(nve_camera_linux_core SYSTEM PRIVATE ${NVE_CAM_PIPEWIRE_INCLUDE_DIRS})
       target_link_libraries(nve_camera_linux_core PRIVATE PkgConfig::NVE_CAM_PIPEWIRE)
     endif()
     pkg_check_modules(NVE_CAM_GIO QUIET IMPORTED_TARGET gio-2.0)
     if(NVE_CAM_GIO_FOUND)
       target_compile_definitions(nve_camera_linux_core PRIVATE NVE_CAMERA_LINUX_HAS_GIO=1)
+      target_include_directories(nve_camera_linux_core SYSTEM PRIVATE ${NVE_CAM_GIO_INCLUDE_DIRS})
       target_link_libraries(nve_camera_linux_core PRIVATE PkgConfig::NVE_CAM_GIO)
     endif()
   endif()
