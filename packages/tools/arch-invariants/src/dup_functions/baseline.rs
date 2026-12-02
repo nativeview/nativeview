@@ -38,7 +38,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("hosts/ios-shell/RCTNveComponentView.mm", "RCTNveComponentView::textField:shouldChangeCharactersInRange:replacementString:"), ("hosts/ios-shell/RCTNveComponentView.mm", "RCTNveComponentView::textView:shouldChangeTextInRange:replacementText:")],
     &[("hosts/ios-shell/RCTNveComponentView.mm", "RCTNveComponentView::textFieldDidBeginEditing:"), ("hosts/ios-shell/RCTNveComponentView.mm", "RCTNveComponentView::textViewDidBeginEditing:")],
     &[("hosts/ios-shell/RCTNveComponentView.mm", "RCTNveComponentView::textFieldDidEndEditing:"), ("hosts/ios-shell/RCTNveComponentView.mm", "RCTNveComponentView::textViewDidEndEditing:")],
-    &[("hosts/ios-shell/main.mm", "register_opted_in_plugins"), ("hosts/macos-shell/main.mm", "register_opted_in_plugins")],
     &[("hosts/skia-shell/src/window/inspector.rs", "DesktopSession::toggle_inspector"), ("packages/backends/web/src/inspector.rs", "WebBackend::toggle_inspector")],
     &[("hosts/swiftui-kit/Sources/NveSwiftUI/NvePlatformTextInput.swift", "Coordinator::emit"), ("hosts/swiftui-kit/Sources/NveSwiftUI/NvePlatformTextInputUIKit.swift", "Coordinator::emit")],
     &[("hosts/swiftui-kit/Sources/NveSwiftUI/NvePlatformTextInput.swift", "NveMacTextInputRepresentable::updateHostGeometry"), ("hosts/swiftui-kit/Sources/NveSwiftUI/NvePlatformTextInputUIKit.swift", "NveUIKitTextInputRepresentable::updateHostGeometry")],

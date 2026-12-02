@@ -11,6 +11,10 @@
 #include "NveWebViewApple.h"
 #endif
 
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+#include "NveAppleCameraHost.hpp"
+#endif
+
 #include <nve/generated/nve_runtime_abi.generated.h>
 
 #include <optional>
@@ -41,6 +45,9 @@ class DirectOsModules final {
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
   nve::webview::apple::AppleWebViewHost& webview() noexcept { return webview_; }
 #endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+  NveCameraAppleCore* cameraCore() noexcept { return camera_reg_.core(); }
+#endif
 
  private:
   nve::clipboard::apple::AppleClipboardHost clipboard_;
@@ -60,6 +67,9 @@ class DirectOsModules final {
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
   nve::webview::apple::AppleWebViewHost webview_;
   nve::hybrid::WebViewHostRegistration webview_reg_{webview_};
+#endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+  nve::camera::apple::AppleCameraRegistration camera_reg_;
 #endif
 };
 

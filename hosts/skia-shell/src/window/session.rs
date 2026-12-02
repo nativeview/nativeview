@@ -117,6 +117,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) key_interceptors: super::key_routing::ShellKeyInterceptors<A>,
     pub(super) key_route: super::key_routing::KeyRouteResult,
     pub(super) gpu_surface: Option<GpuSurface>,
+    camera_hub_registered: bool,
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
@@ -227,6 +228,20 @@ impl<A: DesktopApp> DesktopSession<A> {
             key_interceptors: Self::shell_key_interceptors(),
             key_route: Ok(true),
             gpu_surface: None,
+            camera_hub_registered: false,
+        }
+    }
+
+    pub(crate) fn register_camera_preview_hub(
+        &mut self,
+        hub: std::sync::Arc<nve_camera_skia::CameraFrameHub>,
+    ) {
+        if !self.camera_hub_registered {
+            let _ = nve_camera_skia::register_camera_skia(
+                self.replica.backend_mut().table_registry_mut(),
+                hub,
+            );
+            self.camera_hub_registered = true;
         }
     }
 

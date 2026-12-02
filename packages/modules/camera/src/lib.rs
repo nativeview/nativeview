@@ -16,8 +16,11 @@ pub mod generated {
     include!(concat!(env!("OUT_DIR"), "/camera_hybrid.generated.rs"));
 }
 
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod apple;
 pub mod frame;
 pub mod memory;
+pub mod native;
 pub mod negotiate;
 pub mod orientation;
 pub mod table;
@@ -54,7 +57,10 @@ pub use generated::{
     NveModCameraHostOps, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
     NVE_MOD_CAMERA_SCHEMA_HASH, NVE_MOD_CAMERA_SERVICE_ID,
 };
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
+pub use native::{CameraFrameHandler, NativeCamera};
 pub use negotiate::{
     clamp_controls_for_device, clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format,
     negotiate_format_with_sink, select_device, NegotiatedFormat, NegotiatedSummary,

@@ -51,6 +51,19 @@ int main() {
     // Direct C++ leaf assertions before loading the cdylib.
     {
       const NveSurfaceToken root_tok{0u, 0u};
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+      CHECK(modules.cameraCore() != nullptr);
+      const auto *cam_ops = static_cast<const NveModCameraHostOps *>(
+          api->get_host_ops(NVE_MOD_CAMERA_SERVICE_ID, NVE_MOD_CAMERA_SCHEMA_HASH,
+                            sizeof(NveModCameraHostOps)));
+      CHECK(cam_ops != nullptr);
+      if (cam_ops != nullptr) {
+        NveHybridCameraCapabilities caps{};
+        CHECK(cam_ops->capabilities(cam_ops->host_ctx, root_tok, &caps) == NVE_MOD_OK);
+        CHECK(caps.supports_photo);
+        CHECK(caps.supports_video_recording);
+      }
+#endif
       modules.clipboard().clear(root_tok);
       CHECK(!modules.clipboard().hasText(root_tok));
       CHECK(!modules.clipboard().readText(root_tok).has_value());

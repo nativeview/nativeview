@@ -1,0 +1,1 @@
+extern module CameraHybridAbi "../../../../cxx/include/module.modulemap"

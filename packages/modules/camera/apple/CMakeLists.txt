@@ -1,15 +1,20 @@
 cmake_minimum_required(VERSION 3.24)
-project(nve_camera_apple LANGUAGES C CXX OBJCXX)
+project(nve_camera_apple LANGUAGES C CXX OBJC OBJCXX)
 
 set(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
 set(NVE_APPLE_COMMON_DIR "${NVE_REPO_ROOT}/hosts/apple-common")
 
 include("${NVE_REPO_ROOT}/cxx/cmake/NveModuleCxx.cmake")
 
+if(NOT TARGET nve_camera_apple_core)
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/.." "${CMAKE_CURRENT_BINARY_DIR}/nve_camera_root")
+endif()
+
 nve_define_apple_view_module(
   NAME camera
   SOURCES NveAppleCamera.mm
 )
+target_link_libraries(nve_camera_apple PUBLIC nve::camera_apple_core)
 
 if(PROJECT_IS_TOP_LEVEL)
   enable_testing()

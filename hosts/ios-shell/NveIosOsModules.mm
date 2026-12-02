@@ -12,6 +12,10 @@
 #include "NveWebViewApple.h"
 #endif
 
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+#include "NveAppleCameraHost.hpp"
+#endif
+
 #include <atomic>
 #include <memory>
 #include <mutex>
@@ -38,6 +42,9 @@ struct IosDirectOsBundle {
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
   nve::webview::apple::AppleWebViewHost webview;
   nve::hybrid::WebViewHostRegistration webview_reg{webview};
+#endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+  nve::camera::apple::AppleCameraRegistration camera_reg;
 #endif
   std::atomic<bool> torn_down{false};
 };
@@ -68,6 +75,10 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
       ok = ok && reg_all(b->webview_reg);
 #endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+      ok = ok && b->camera_reg.registerWith(api->register_host_ops, api->unregister_host_ops,
+                                            &nve_runtime_register_wire_bridge) >= 0;
+#endif
       if (!ok) return false;
       active_bundle() = b;
     }
@@ -77,12 +88,18 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
     b->webview.setEventSink(sink);
 #endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+    b->camera_reg.setEventSink(sink);
+#endif
     if (b->torn_down.load(std::memory_order_acquire)) {
       constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
       b->linking.setEventSink(kNullSink);
       b->system_env.stopObserving();
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
       b->webview.setEventSink(kNullSink);
+#endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+      b->camera_reg.setEventSink(kNullSink);
 #endif
     }
     return true;
@@ -102,6 +119,9 @@ void unregister_os_modules() noexcept {
 #endif
       old->linking.setEventSink(kNullSink);
       old->system_env.stopObserving();
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+      old->camera_reg.unregister();
+#endif
       auto unreg_all = [](auto &...r) { (r.unregister(), ...); };
       unreg_all(old->haptics_reg, old->system_env_reg, old->linking_reg,
                 old->secure_store_reg, old->filesystem_reg, old->clipboard_reg);
@@ -125,6 +145,13 @@ void discard_surface_urls(uint32_t surface_id) noexcept {
 void notify_theme_changed() noexcept {
   try { if (auto b = copy_active_bundle()) (void)b->system_env.notifyThemeChanged(); } catch (...) {}
 }
+
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+NveCameraAppleCore *active_camera_core() noexcept {
+  auto b = copy_active_bundle();
+  return b ? b->camera_reg.core() : nullptr;
+}
+#endif
 
 }  // namespace nve::ios
 #endif

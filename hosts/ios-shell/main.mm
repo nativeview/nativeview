@@ -27,7 +27,11 @@ void register_opted_in_plugins(RCTNveComponentView *componentView) {
   [componentView registerTablePlugin:nve::webview::apple::make_webview_table_plugin()];
 #endif
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
+  [componentView registerTablePlugin:nve::apple::make_camera_table_plugin(nve::ios::active_camera_core())];
+#else
   [componentView registerTablePlugin:nve::apple::make_camera_table_plugin()];
+#endif
 #endif
 }
 

@@ -18,6 +18,7 @@ nve-store = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [build-dependencies]
+cc = { workspace = true }
 nve-codegen = { workspace = true }
 
 [dev-dependencies]

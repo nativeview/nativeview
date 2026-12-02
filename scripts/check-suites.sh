@@ -493,6 +493,13 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \
     packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_core.m \
     packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_ops.m &&
+  xcrun --sdk iphonesimulator clang \
+    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
+    -Ipackages/core/host-cxx/include \
+    -Ipackages/modules/camera/cxx/include \
+    -Ipackages/modules/camera/apple/Sources/NveCameraAppleCore/include \
+    -Ipackages/modules/camera/apple/Sources/NveCameraAppleCore \
+    packages/modules/camera/apple/Sources/NveCameraAppleCore/*.m &&
   ios_sim_clang_each \
     -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
     -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
@@ -531,6 +538,7 @@ suite_ios_simulator_sdk() {
     -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \
     -Ipackages/modules/camera/cxx/include \
     -Ipackages/modules/camera/apple \
+    -Ipackages/modules/camera/apple/Sources/NveCameraAppleCore/include \
     -Ihosts/apple-common \
     -Ihosts/apple-common/Sources/NveAppleCore/include \
     -Ihosts/ios-shell \

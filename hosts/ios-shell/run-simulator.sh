@@ -257,13 +257,24 @@ if [[ "$ENABLE_CAMERA" -eq 1 ]]; then
     -DNVE_ENABLE_CAMERA=1
     -I"$REPO_ROOT/packages/modules/camera/cxx/include"
     -I"$REPO_ROOT/packages/modules/camera/apple"
+    -I"$REPO_ROOT/packages/modules/camera/apple/Sources/NveCameraAppleCore/include"
+    -I"$REPO_ROOT/packages/modules/camera/apple/Sources/NveCameraAppleCore"
   )
   HEADER_DEPS+=(
     "$REPO_ROOT"/packages/modules/camera/cxx/include/nve/camera/*.h
+    "$REPO_ROOT"/packages/modules/camera/cxx/include/nve/camera/*.hpp
     "$REPO_ROOT"/packages/modules/camera/apple/*.h
+    "$REPO_ROOT"/packages/modules/camera/apple/Sources/NveCameraAppleCore/include/*.h
+    "$REPO_ROOT"/packages/modules/camera/apple/Sources/NveCameraAppleCore/*.h
   )
   SRC_FILES+=(
+    "$REPO_ROOT"/packages/modules/camera/apple/Sources/NveCameraAppleCore/*.m
     "$REPO_ROOT/packages/modules/camera/apple/NveAppleCamera.mm"
+  )
+  EXTRA_FRAMEWORKS+=(
+    -framework AVFoundation
+    -framework CoreMedia
+    -framework CoreVideo
   )
 fi
 

@@ -31,6 +31,8 @@ let package = Package(
         .package(path: "../../packages/modules/desktop-menu"),
         // Native Apple WebView Direct-FFI leaf (`WKWebView` on macOS/iOS/visionOS, honest all-false on tvOS/watchOS).
         .package(path: "../../packages/modules/webview"),
+        // Canonical Apple AVFoundation camera Direct-FFI core (`NveCameraAppleCore` + `NveCameraApple`).
+        .package(path: "../../packages/modules/camera"),
     ],
     targets: [
         .target(
@@ -50,6 +52,8 @@ let package = Package(
                 .product(name: "NveDesktopMenuApple", package: "desktop-menu"),
                 .product(name: "WebviewHybridAbi", package: "webview"),
                 .product(name: "NveWebViewApple", package: "webview"),
+                .product(name: "CameraHybridAbi", package: "camera"),
+                .product(name: "NveCameraApple", package: "camera"),
             ],
             path: "Sources/NveSwiftUI"
         ),
@@ -70,6 +74,8 @@ let package = Package(
                 .product(name: "NveDesktopMenuApple", package: "desktop-menu"),
                 .product(name: "WebviewHybridAbi", package: "webview"),
                 .product(name: "NveWebViewApple", package: "webview"),
+                .product(name: "CameraHybridAbi", package: "camera"),
+                .product(name: "NveCameraApple", package: "camera"),
             ],
             path: "Tests/NveSwiftUITests"
         ),

@@ -197,6 +197,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if let Some(cb) = host_services.native_clipboard() {
             session.clipboard = Box::new(FallbackClipboard::new(Arc::clone(cb)));
         }
+        session.register_camera_preview_hub(host_services.camera_frame_hub());
         Self {
             options,
             primary_session: Some(session),
@@ -341,6 +342,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         if let Some(cb) = self.host_services.native_clipboard() {
             session.clipboard = Box::new(FallbackClipboard::new(Arc::clone(cb)));
         }
+        session.register_camera_preview_hub(self.host_services.camera_frame_hub());
         let desc = presentation
             .descriptor()
             .ok_or_else(|| DesktopHostError::Window("cannot spawn Embedded presentation".into()))?
@@ -560,6 +562,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
 
 impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
     fn drop(&mut self) {
+        self.host_services.camera_frame_hub().bind_waker(None);
         nve_backend_skia::ImageCache::shared().set_wake_sink(None);
         self.macos_observers.take();
         self.save_frame0_if_configured();
@@ -600,6 +603,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             HostWakeEvent::SystemWake => self.handle_system_wake(),
             HostWakeEvent::MemoryPressure(level) => self.handle_memory_pressure(level),
             HostWakeEvent::ImageDecoded => self.handle_image_decoded(),
+            HostWakeEvent::ExternalFrame => self.handle_external_frame(),
             HostWakeEvent::VsyncTick(window_id) => self.handle_vsync_tick(window_id),
         }
     }

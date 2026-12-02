@@ -1,5 +1,6 @@
 import CNveAbi
 import Foundation
+import NveCameraApple
 import NveClipboardApple
 import NveDesktopMenuApple
 import NveFilesystemApple
@@ -20,6 +21,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
     public let haptics = AppleHapticsHost()
     public let desktopMenu: NveDesktopMenuAppleHost
     public let webView = AppleWebViewHost()
+    public let camera: AppleCameraHost
 
     private let clipboardReg: ClipboardHostRegistration
     private let filesystemReg: FilesystemHostRegistration
@@ -33,6 +35,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
     public init(pasteboardName: String? = nil, applyMenuToNSApp: Bool = true) {
         self.clipboard = AppleClipboardHost(pasteboardName: pasteboardName)
         self.desktopMenu = NveDesktopMenuAppleHost(applyToNSApp: applyMenuToNSApp)
+        self.camera = AppleCameraHost()
         self.clipboardReg = ClipboardHostRegistration(clipboard)
         self.filesystemReg = FilesystemHostRegistration(filesystem)
         self.secureStoreReg = SecureStoreHostRegistration(secureStore)
@@ -66,6 +69,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
         wireRegisterFn: NveDirectRegisterWireBridgeFn? = NveRuntimeSession.linkedWireBridgeRegisterFn()
     ) -> Int32 {
         desktopMenu.setEventSink(eventSink)
+        camera.setEventSink(eventSink)
         let codes: [Int32] = [
             clipboardReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             filesystemReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
@@ -75,6 +79,7 @@ public final class NveDirectOsModules: @unchecked Sendable {
             hapticsReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             desktopMenuReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
             webViewReg.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
+            camera.register(with: registerFn, unregister: unregisterFn, wireRegister: wireRegisterFn),
         ]
         if let err = codes.first(where: { $0 < 0 }) { unregisterAll(); return err }
         linking.setEventSink(eventSink); webView.setEventSink(eventSink); systemEnv.startObserving(sink: eventSink)
@@ -83,8 +88,8 @@ public final class NveDirectOsModules: @unchecked Sendable {
 
     public func unregisterAll() {
         let nullSink = NveDirectEventSink(sink_ctx: nil, emit_fn: nil)
-        systemEnv.stopObserving(); linking.setEventSink(nullSink); webView.setEventSink(nullSink); desktopMenu.setEventSink(nullSink)
-        webViewReg.unregister(); desktopMenuReg.unregister(); hapticsReg.unregister(); systemEnvReg.unregister()
+        systemEnv.stopObserving(); linking.setEventSink(nullSink); webView.setEventSink(nullSink); desktopMenu.setEventSink(nullSink); camera.setEventSink(nullSink)
+        camera.unregister(); webViewReg.unregister(); desktopMenuReg.unregister(); hapticsReg.unregister(); systemEnvReg.unregister()
         linkingReg.unregister(); secureStoreReg.unregister(); filesystemReg.unregister(); clipboardReg.unregister()
     }
 

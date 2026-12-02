@@ -1,6 +1,7 @@
 #pragma once
 
 #import "NveAppleTablePlugin.h"
+#include "nve_camera_apple_core.h"
 
 #include <nve/host/bound_table.hpp>
 
@@ -47,15 +48,16 @@ CameraPreviewError extract_camera_preview_props(const nve::host::RowRef &row,
                                                 CameraPreviewProps &out) noexcept;
 
 /// Returns a `TablePlugin` binding `nve.camera.preview` (`NVE_TABLE_CAMERA_PREVIEW_DESC`) to
-/// `NveAppleCameraPreviewView`.
-std::shared_ptr<TablePlugin> make_camera_table_plugin();
+/// `NveAppleCameraPreviewView`. When `core` is non-null, live `AVCaptureVideoPreviewLayer`
+/// attachment and layout updates route directly to `NveCameraAppleCore`.
+std::shared_ptr<TablePlugin> make_camera_table_plugin(NveCameraAppleCore *_Nullable core = nullptr);
 
 }  // namespace nve::apple
 
 NS_ASSUME_NONNULL_BEGIN
 
-/// Native Apple camera preview container bound to a Direct-FFI camera `session_id`.
-/// Full `AVCaptureVideoPreviewLayer` attachment lands in Slice 2 (`NveCameraAppleCore`).
+/// Native Apple camera preview container bound to a Direct-FFI camera `session_id` and backed by
+/// `NveCameraAppleCore`'s `AVCaptureVideoPreviewLayer` attachment when a live core is bound.
 @interface NveAppleCameraPreviewView : NvePlatformView
 
 @property (nonatomic, readonly) uint32_t nveSessionId;
@@ -65,6 +67,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) uint32_t nveEventMask;
 @property (nonatomic, readonly) NSUInteger nveUpdateCount;
 
+- (void)bindCameraCore:(NveCameraAppleCore *_Nullable)core;
 - (void)applyCameraPreviewProps:(const nve::apple::CameraPreviewProps &)props;
 - (void)stopAndCleanup;
 

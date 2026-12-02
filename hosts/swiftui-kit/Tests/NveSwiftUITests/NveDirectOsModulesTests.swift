@@ -1,3 +1,4 @@
+import CameraHybridAbi
 import ClipboardHybridAbi
 import CNveAbi
 import Darwin
@@ -5,6 +6,7 @@ import FilesystemHybridAbi
 import Foundation
 import HapticsHybridAbi
 import LinkingHybridAbi
+import NveCameraApple
 import NveClipboardApple
 import NveFilesystemApple
 import NveHapticsApple
@@ -351,6 +353,16 @@ final class NveDirectOsModulesTests: XCTestCase {
             schemaHash: HapticsDirectConstants.schemaHash,
             expectedSize: MemoryLayout<NveModHapticsHostOps>.stride
         ))
+        let rawCam = try XCTUnwrap(session.getHostOps(
+            interfaceId: CameraDirectConstants.serviceId,
+            schemaHash: CameraDirectConstants.schemaHash,
+            expectedSize: MemoryLayout<NveModCameraHostOps>.stride
+        ))
+        let camOps = rawCam.assumingMemoryBound(to: NveModCameraHostOps.self).pointee
+        var camCaps = NveHybridCameraCapabilities()
+        XCTAssertEqual(camOps.capabilities(camOps.host_ctx, emptySurface, &camCaps), ModStatus.ok.rawValue)
+        XCTAssertTrue(camCaps.supports_photo)
+        XCTAssertTrue(camCaps.supports_video_recording)
 
         // Emit retained theme & deep-link push events directly into `libnve_runtime` v8 DirectEventHub.
         XCTAssertGreaterThanOrEqual(modules.notifyThemeChanged(), 0)

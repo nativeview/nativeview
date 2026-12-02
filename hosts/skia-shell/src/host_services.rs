@@ -15,6 +15,8 @@ use std::sync::{Arc, Mutex};
 #[cfg(test)]
 use nve_abi::NveHostCallbacks;
 use nve_abi::{NveHostEventBatchBuilder, SurfaceId, SurfaceToken};
+use nve_camera::NativeCamera;
+use nve_camera_skia::CameraFrameHub;
 use nve_clipboard::{ClipboardBackend, NativeClipboard};
 use nve_desktop_menu::{DesktopMenuBackend, NativeDesktopMenu};
 use nve_filesystem::{FilesystemBackend, NativeFilesystem};
@@ -94,6 +96,8 @@ pub struct SkiaHostServices {
     cached_env: Arc<SkiaSystemEnvBackend>,
     native_clipboard: Option<Arc<NativeClipboard>>,
     native_linking: Option<Arc<NativeLinking>>,
+    native_camera: Option<NativeCamera>,
+    camera_frame_hub: Arc<CameraFrameHub>,
     wake_sink: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pending_app_wake: AtomicBool,
     inspector_sink: Mutex<Option<InspectorSink>>,
@@ -102,6 +106,12 @@ pub struct SkiaHostServices {
 
 impl Drop for SkiaHostServices {
     fn drop(&mut self) {
+        if let Some(cam) = &self.native_camera {
+            cam.set_frame_handler(None);
+            cam.set_event_sink(None);
+        }
+        self.camera_frame_hub.bind_waker(None);
+        self.camera_frame_hub.clear();
         if let Some(cs) = self.inner.host_completion_sink() {
             cs.set_on_ready(None);
         }
@@ -109,7 +119,7 @@ impl Drop for SkiaHostServices {
 }
 
 impl SkiaHostServices {
-    /// Creates a host service registering all 7 native OS capability modules into
+    /// Creates a host service registering all native OS capability modules into
     /// `DirectHostRegistry::global()` + [`ServiceSlots`], seeding retained theme & locale
     /// snapshots onto [`TypedEventBus`] and `DirectEventHub::global()`.
     pub fn new() -> Arc<Self> {
@@ -125,6 +135,12 @@ impl SkiaHostServices {
         let native_clipboard = Arc::new(NativeClipboard::new());
         let sink = nve_runtime_direct_event_sink();
         let native_linking = Arc::new(NativeLinking::with_event_sink(sink));
+        let camera_frame_hub = Arc::new(CameraFrameHub::new());
+        let native_camera = NativeCamera::with_event_sink(sink);
+        let cam_hub = Arc::clone(&camera_frame_hub);
+        native_camera.set_frame_handler(Some(Arc::new(move |session_id, lease| {
+            let _ = cam_hub.publish_session(session_id, lease);
+        })));
         let slots = ServiceSlots::builder()
             .set::<dyn ClipboardBackend>(Arc::clone(&native_clipboard) as _)
             .set::<dyn FilesystemBackend>(Arc::new(NativeFilesystem::new()))
@@ -140,59 +156,21 @@ impl SkiaHostServices {
             cached_env,
             Some(native_clipboard),
             Some(native_linking),
+            Some(native_camera),
+            camera_frame_hub,
             true,
         )
     }
 
-    /// Creates a host service with custom [`ServiceSlots`] (registered into
-    /// `DirectHostRegistry::global()`) and a custom lean [`HostServiceProvider`] for
-    /// `SERVICE_WINDOW` / `NveChannelBus`.
-    #[cfg(test)]
-    pub fn with_slots_and_provider(
-        slots: ServiceSlots,
-        inner: Arc<dyn HostServiceProvider>,
-    ) -> Arc<Self> {
-        let live_source = slots.get_arc::<dyn SystemEnvBackend>();
-        let initial_theme = live_source
-            .as_ref()
-            .and_then(|e| e.get_theme().ok())
-            .unwrap_or_default();
-        let initial_locale = live_source
-            .as_ref()
-            .and_then(|e| e.get_locale().ok())
-            .unwrap_or_default();
-        let cached_env = Arc::new(SkiaSystemEnvBackend {
-            theme: Mutex::new(initial_theme),
-            surface_scales: Mutex::new(BTreeMap::new()),
-            locale: Mutex::new(initial_locale),
-            live_source,
-        });
-        let slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
-        Self::assemble(inner, slots, cached_env, None, None, true)
-    }
-
-    /// Creates a lean host service backed by a custom [`HostServiceProvider`] without registering
-    /// global Direct-FFI ops (ideal for isolated lean `NVE_IFACE_HOST = 5` unit tests).
-    #[cfg(test)]
-    pub fn with_provider(inner: Arc<dyn HostServiceProvider>) -> Arc<Self> {
-        let cached_env = Arc::new(SkiaSystemEnvBackend {
-            theme: Mutex::new(ThemeSnapshot::default()),
-            surface_scales: Mutex::new(BTreeMap::new()),
-            locale: Mutex::new(LocaleSnapshot::default()),
-            live_source: None,
-        });
-        let slots = ServiceSlots::builder()
-            .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
-            .build();
-        Self::assemble(inner, slots, cached_env, None, None, false)
-    }
-
+    #[allow(clippy::too_many_arguments)]
     fn assemble(
         inner: Arc<dyn HostServiceProvider>,
         slots: ServiceSlots,
         cached_env: Arc<SkiaSystemEnvBackend>,
         native_clipboard: Option<Arc<NativeClipboard>>,
         native_linking: Option<Arc<NativeLinking>>,
+        native_camera: Option<NativeCamera>,
+        camera_frame_hub: Arc<CameraFrameHub>,
         register_direct_ops: bool,
     ) -> Arc<Self> {
         let initial_theme = *cached_env.theme.lock().unwrap_or_else(|e| e.into_inner());
@@ -204,7 +182,7 @@ impl SkiaHostServices {
             let sink = nve_runtime_direct_event_sink();
             let _ = emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(initial_theme));
             let _ = emit_system_env_locale_changed(sink, SurfaceToken::NULL, initial_locale);
-            DirectOpsRegistrations::register_from_slots(&slots)
+            DirectOpsRegistrations::register_from_slots(&slots, native_camera.as_ref())
         } else {
             DirectOpsRegistrations::empty()
         };
@@ -221,6 +199,8 @@ impl SkiaHostServices {
             cached_env,
             native_clipboard,
             native_linking,
+            native_camera,
+            camera_frame_hub,
             wake_sink: Mutex::new(None),
             pending_app_wake: AtomicBool::new(false),
             inspector_sink: Mutex::new(None),
@@ -235,6 +215,10 @@ impl SkiaHostServices {
     /// Returns the shared OS [`NativeLinking`] backend so windowing hosts can install macOS `kAEGetURL`.
     #[inline]
     pub fn native_linking(&self) -> Option<&Arc<NativeLinking>> { self.native_linking.as_ref() }
+
+    /// Returns the shared zero-copy [`CameraFrameHub`] wired to `NativeCamera`.
+    #[inline]
+    pub fn camera_frame_hub(&self) -> Arc<CameraFrameHub> { Arc::clone(&self.camera_frame_hub) }
 
     /// Lock-free single-binary [`ServiceSlots`] snapshot for in-process typed capability access.
     #[cfg(test)]
@@ -263,6 +247,10 @@ impl SkiaHostServices {
         self.attach_wake_sink(Arc::new(move || {
             let _ = wake_proxy.send_event(HostWakeEvent::AppWake);
         }));
+        let frame_proxy = proxy.clone();
+        self.camera_frame_hub.bind_waker(Some(Arc::new(move || {
+            let _ = frame_proxy.send_event(HostWakeEvent::ExternalFrame);
+        })));
         let insp_proxy = proxy.clone();
         self.attach_inspector_sink(Arc::new(move |owner_tag, flags| {
             let _ = insp_proxy.send_event(HostWakeEvent::SetInspector { owner_tag, flags });

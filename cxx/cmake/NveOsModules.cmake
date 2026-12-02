@@ -54,6 +54,13 @@ endfunction()
 function(nve_add_apple_os_modules)
   _nve_enable_apple_objc_langs()
   nve_add_os_module_specs()
+  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
+  if(NOT TARGET nve_camera_apple_core)
+    add_subdirectory(
+      "${_repo_root}/packages/modules/camera"
+      "${CMAKE_BINARY_DIR}/nve_os_modules/camera"
+    )
+  endif()
   set(NVE_APPLE_OS_MODULE_TARGETS
     nve::clipboard_apple
     nve::filesystem_apple

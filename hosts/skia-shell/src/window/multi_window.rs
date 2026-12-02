@@ -45,6 +45,7 @@ pub enum HostWakeEvent {
     SystemWake,
     MemoryPressure(MemoryPressureLevel),
     ImageDecoded,
+    ExternalFrame,
     VsyncTick(WindowId),
 }
 

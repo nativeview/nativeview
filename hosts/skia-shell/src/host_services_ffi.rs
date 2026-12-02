@@ -12,6 +12,7 @@ use nve_abi::{
     METHOD_WINDOW_REQUEST_FRAME, METHOD_WINDOW_SET_INSPECTOR, SERVICE_WINDOW,
 };
 use nve_interop::WindowCommand;
+use nve_camera::{register_camera_wire_bridge, NativeCamera, NveModCameraHostOps};
 use nve_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, NveModClipboardHostOps};
 use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, DesktopMenuBackend, NveModDesktopMenuHostOps,
@@ -201,6 +202,7 @@ pub(super) struct DirectOpsRegistrations {
     system_env: Option<OwnedHostOps<NveModSystemEnvHostOps>>,
     haptics: Option<OwnedHostOps<NveModHapticsHostOps>>,
     desktop_menu: Option<OwnedHostOps<NveModDesktopMenuHostOps>>,
+    camera: Option<OwnedHostOps<NveModCameraHostOps>>,
 }
 
 impl DirectOpsRegistrations {
@@ -213,10 +215,14 @@ impl DirectOpsRegistrations {
             system_env: None,
             haptics: None,
             desktop_menu: None,
+            camera: None,
         }
     }
 
-    pub(super) fn register_from_slots(slots: &ServiceSlots) -> Self {
+    pub(super) fn register_from_slots(
+        slots: &ServiceSlots,
+        native_camera: Option<&NativeCamera>,
+    ) -> Self {
         let clipboard = slots
             .get_arc::<dyn ClipboardBackend>()
             .map(|b| register_owned(box_clipboard_backend_host_ops(b)));
@@ -238,6 +244,10 @@ impl DirectOpsRegistrations {
         let desktop_menu = slots
             .get_arc::<dyn DesktopMenuBackend>()
             .map(|b| register_owned(box_desktop_menu_backend_host_ops(b)));
+        let camera = native_camera.map(|cam| {
+            register_camera_wire_bridge();
+            register_owned(cam.to_owned_host_ops())
+        });
         Self {
             clipboard,
             filesystem,
@@ -246,6 +256,7 @@ impl DirectOpsRegistrations {
             system_env,
             haptics,
             desktop_menu,
+            camera,
         }
     }
 }
@@ -259,6 +270,7 @@ impl Drop for DirectOpsRegistrations {
         if let Some(ops) = &self.system_env { ops.unregister_global(); }
         if let Some(ops) = &self.haptics { ops.unregister_global(); }
         if let Some(ops) = &self.desktop_menu { ops.unregister_global(); }
+        if let Some(ops) = &self.camera { ops.unregister_global(); }
     }
 }
 
@@ -509,5 +521,41 @@ impl HostServiceProvider for SkiaHostServices {
 
     fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
         self.inner.discard_pending_for_owner(owner_tag)
+    }
+}
+
+#[cfg(test)]
+impl SkiaHostServices {
+    /// Creates a host service with custom [`ServiceSlots`] and a custom lean [`HostServiceProvider`].
+    pub fn with_slots_and_provider(
+        slots: ServiceSlots,
+        inner: Arc<dyn HostServiceProvider>,
+    ) -> Arc<Self> {
+        let live_source = slots.get_arc::<dyn SystemEnvBackend>();
+        let initial_theme = live_source.as_ref().and_then(|e| e.get_theme().ok()).unwrap_or_default();
+        let initial_locale = live_source.as_ref().and_then(|e| e.get_locale().ok()).unwrap_or_default();
+        let cached_env = Arc::new(SkiaSystemEnvBackend {
+            theme: Mutex::new(initial_theme),
+            surface_scales: Mutex::new(BTreeMap::new()),
+            locale: Mutex::new(initial_locale),
+            live_source,
+        });
+        let slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
+        Self::assemble(inner, slots, cached_env, None, None, None, Arc::new(nve_camera_skia::CameraFrameHub::new()), true)
+    }
+
+    /// Creates a lean host service backed by a custom [`HostServiceProvider`] without registering
+    /// global Direct-FFI ops.
+    pub fn with_provider(inner: Arc<dyn HostServiceProvider>) -> Arc<Self> {
+        let cached_env = Arc::new(SkiaSystemEnvBackend {
+            theme: Mutex::new(ThemeSnapshot::default()),
+            surface_scales: Mutex::new(BTreeMap::new()),
+            locale: Mutex::new(LocaleSnapshot::default()),
+            live_source: None,
+        });
+        let slots = ServiceSlots::builder()
+            .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
+            .build();
+        Self::assemble(inner, slots, cached_env, None, None, None, Arc::new(nve_camera_skia::CameraFrameHub::new()), false)
     }
 }

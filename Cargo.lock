@@ -3081,6 +3081,7 @@ dependencies = [
 name = "nve-camera"
 version = "0.1.0"
 dependencies = [
+ "cc",
  "criterion",
  "nve-abi",
  "nve-codegen",
@@ -3981,6 +3982,8 @@ dependencies = [
  "nve-abi",
  "nve-accessibility",
  "nve-backend-skia",
+ "nve-camera",
+ "nve-camera-skia",
  "nve-canvas",
  "nve-canvas-skia",
  "nve-clipboard",

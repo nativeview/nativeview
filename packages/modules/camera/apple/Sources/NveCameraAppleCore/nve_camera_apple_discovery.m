@@ -1,0 +1,414 @@
+/* Capabilities, permissions, device discovery, and streaming format enumeration
+ * (writing directly into `NveC11WireWriter` with zero temporary device/format arrays). */
+#import "nve_camera_apple_internal.h"
+
+#include <string.h>
+
+NSString* nve_cam_apple_nsstring_from_view(NveC11StrView view) {
+  if (view.ptr == NULL || view.len == 0u) return @"";
+  NSString* s = [[NSString alloc] initWithBytes:view.ptr
+                                         length:(NSUInteger)view.len
+                                       encoding:NSUTF8StringEncoding];
+  return s != nil ? s : @"";
+}
+
+NveHybridCameraThermalState nve_cam_apple_thermal_state_now(void) {
+  switch ([NSProcessInfo processInfo].thermalState) {
+    case NSProcessInfoThermalStateNominal:
+      return NVE_HYBRID_CAMERA_THERMAL_STATE_NOMINAL;
+    case NSProcessInfoThermalStateFair:
+      return NVE_HYBRID_CAMERA_THERMAL_STATE_FAIR;
+    case NSProcessInfoThermalStateSerious:
+      return NVE_HYBRID_CAMERA_THERMAL_STATE_SERIOUS;
+    case NSProcessInfoThermalStateCritical:
+      return NVE_HYBRID_CAMERA_THERMAL_STATE_CRITICAL;
+  }
+  return NVE_HYBRID_CAMERA_THERMAL_STATE_NOMINAL;
+}
+
+NSArray<AVCaptureDevice*>* nve_cam_apple_all_devices(void) {
+  NSMutableArray<AVCaptureDeviceType>* types = [NSMutableArray array];
+  [types addObject:AVCaptureDeviceTypeBuiltInWideAngleCamera];
+#if TARGET_OS_IOS
+  [types addObject:AVCaptureDeviceTypeBuiltInUltraWideCamera];
+  [types addObject:AVCaptureDeviceTypeBuiltInTelephotoCamera];
+  [types addObject:AVCaptureDeviceTypeBuiltInDualCamera];
+  [types addObject:AVCaptureDeviceTypeBuiltInDualWideCamera];
+  [types addObject:AVCaptureDeviceTypeBuiltInTripleCamera];
+  [types addObject:AVCaptureDeviceTypeBuiltInTrueDepthCamera];
+  if (@available(iOS 17.0, *)) {
+    [types addObject:AVCaptureDeviceTypeExternal];
+  }
+#elif TARGET_OS_OSX
+  if (@available(macOS 14.0, *)) {
+    [types addObject:AVCaptureDeviceTypeExternal];
+    [types addObject:AVCaptureDeviceTypeContinuityCamera];
+  } else {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [types addObject:AVCaptureDeviceTypeExternalUnknown];
+#pragma clang diagnostic pop
+  }
+  [types addObject:AVCaptureDeviceTypeDeskViewCamera];
+#endif
+  AVCaptureDeviceDiscoverySession* ds = [AVCaptureDeviceDiscoverySession
+      discoverySessionWithDeviceTypes:types
+                            mediaType:AVMediaTypeVideo
+                             position:AVCaptureDevicePositionUnspecified];
+  return ds.devices ?: @[];
+}
+
+NveHybridCameraPosition nve_cam_apple_device_position(AVCaptureDevice* dev) {
+  if (dev == nil) return NVE_HYBRID_CAMERA_POSITION_UNKNOWN;
+#if TARGET_OS_OSX
+  if (@available(macOS 14.0, *)) {
+    if ([dev.deviceType isEqualToString:AVCaptureDeviceTypeExternal] ||
+        [dev.deviceType isEqualToString:AVCaptureDeviceTypeContinuityCamera]) {
+      return NVE_HYBRID_CAMERA_POSITION_EXTERNAL;
+    }
+  }
+#elif TARGET_OS_IOS
+  if (@available(iOS 17.0, *)) {
+    if ([dev.deviceType isEqualToString:AVCaptureDeviceTypeExternal]) {
+      return NVE_HYBRID_CAMERA_POSITION_EXTERNAL;
+    }
+  }
+#endif
+  switch (dev.position) {
+    case AVCaptureDevicePositionBack:
+      return NVE_HYBRID_CAMERA_POSITION_BACK;
+    case AVCaptureDevicePositionFront:
+      return NVE_HYBRID_CAMERA_POSITION_FRONT;
+    case AVCaptureDevicePositionUnspecified:
+#if TARGET_OS_OSX
+      return NVE_HYBRID_CAMERA_POSITION_FRONT;
+#else
+      return NVE_HYBRID_CAMERA_POSITION_UNKNOWN;
+#endif
+  }
+  return NVE_HYBRID_CAMERA_POSITION_UNKNOWN;
+}
+
+NveHybridCameraLensKind nve_cam_apple_device_lens_kind(AVCaptureDevice* dev) {
+  if (dev == nil) return NVE_HYBRID_CAMERA_LENS_KIND_UNKNOWN;
+  AVCaptureDeviceType dt = dev.deviceType;
+  if ([dt isEqualToString:AVCaptureDeviceTypeBuiltInWideAngleCamera]) {
+    return NVE_HYBRID_CAMERA_LENS_KIND_WIDE;
+  }
+#if TARGET_OS_IOS
+  if ([dt isEqualToString:AVCaptureDeviceTypeBuiltInUltraWideCamera]) return NVE_HYBRID_CAMERA_LENS_KIND_ULTRA_WIDE;
+  if ([dt isEqualToString:AVCaptureDeviceTypeBuiltInTelephotoCamera]) return NVE_HYBRID_CAMERA_LENS_KIND_TELEPHOTO;
+  if ([dt isEqualToString:AVCaptureDeviceTypeBuiltInDualCamera]) return NVE_HYBRID_CAMERA_LENS_KIND_DUAL;
+  if ([dt isEqualToString:AVCaptureDeviceTypeBuiltInDualWideCamera]) return NVE_HYBRID_CAMERA_LENS_KIND_DUAL_WIDE;
+  if ([dt isEqualToString:AVCaptureDeviceTypeBuiltInTripleCamera]) return NVE_HYBRID_CAMERA_LENS_KIND_TRIPLE;
+  if ([dt isEqualToString:AVCaptureDeviceTypeBuiltInTrueDepthCamera]) return NVE_HYBRID_CAMERA_LENS_KIND_TRUE_DEPTH;
+  if (@available(iOS 17.0, *)) {
+    if ([dt isEqualToString:AVCaptureDeviceTypeExternal]) return NVE_HYBRID_CAMERA_LENS_KIND_EXTERNAL;
+  }
+#elif TARGET_OS_OSX
+  if (@available(macOS 14.0, *)) {
+    if ([dt isEqualToString:AVCaptureDeviceTypeExternal] ||
+        [dt isEqualToString:AVCaptureDeviceTypeContinuityCamera]) {
+      return NVE_HYBRID_CAMERA_LENS_KIND_EXTERNAL;
+    }
+  }
+#endif
+  return NVE_HYBRID_CAMERA_LENS_KIND_UNKNOWN;
+}
+
+NveHybridCameraPixelFormatKind nve_cam_apple_pixel_format_from_fourcc(FourCharCode fourcc) {
+  switch (fourcc) {
+    case kCVPixelFormatType_32BGRA:
+      return NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_BGRA8;
+    case kCVPixelFormatType_32RGBA:
+      return NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_RGBA8;
+    case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
+    case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
+      return NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_P010;
+    default:
+      return NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12;
+  }
+}
+
+static NveHybridCameraPermissionState nve_map_auth_status(AVAuthorizationStatus st) {
+  switch (st) {
+    case AVAuthorizationStatusNotDetermined:
+      return NVE_HYBRID_CAMERA_PERMISSION_STATE_NOT_DETERMINED;
+    case AVAuthorizationStatusRestricted:
+      return NVE_HYBRID_CAMERA_PERMISSION_STATE_RESTRICTED;
+    case AVAuthorizationStatusDenied:
+      return NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED;
+    case AVAuthorizationStatusAuthorized:
+      return NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED;
+  }
+  return NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED;
+}
+
+static NveHybridCameraPermissionState nve_combine_perm(
+    NveHybridCameraPermissionState a, NveHybridCameraPermissionState b) {
+  if (a == NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED ||
+      b == NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED) {
+    return NVE_HYBRID_CAMERA_PERMISSION_STATE_DENIED;
+  }
+  if (a == NVE_HYBRID_CAMERA_PERMISSION_STATE_RESTRICTED ||
+      b == NVE_HYBRID_CAMERA_PERMISSION_STATE_RESTRICTED) {
+    return NVE_HYBRID_CAMERA_PERMISSION_STATE_RESTRICTED;
+  }
+  if (a == NVE_HYBRID_CAMERA_PERMISSION_STATE_NOT_DETERMINED ||
+      b == NVE_HYBRID_CAMERA_PERMISSION_STATE_NOT_DETERMINED) {
+    return NVE_HYBRID_CAMERA_PERMISSION_STATE_NOT_DETERMINED;
+  }
+  return NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED;
+}
+
+int32_t nve_cam_apple_capabilities_impl(
+    void* host_ctx, NveSurfaceToken surface, NveHybridCameraCapabilities* out_ok) {
+  (void)surface;
+  if (host_ctx == NULL || out_ok == NULL) return NVE_MOD_INVALID_ARG;
+  @autoreleasepool {
+    NSArray<AVCaptureDevice*>* devices = nve_cam_apple_all_devices();
+    bool has_cam = devices.count > 0u;
+    bool has_torch = false;
+    bool has_hdr = false;
+    for (AVCaptureDevice* dev in devices) {
+      if (dev.hasTorch) has_torch = true;
+#if TARGET_OS_IOS
+      for (AVCaptureDeviceFormat* fmt in dev.formats) {
+        if (fmt.isVideoHDRSupported) {
+          has_hdr = true;
+          break;
+        }
+      }
+#endif
+    }
+    bool multi_cam = false;
+    uint8_t max_sessions = has_cam ? 1u : 0u;
+#if TARGET_OS_IOS
+    multi_cam = AVCaptureMultiCamSession.isMultiCamSupported;
+    if (multi_cam && max_sessions > 0u) max_sessions = 2u;
+#endif
+    out_ok->has_camera = has_cam;
+    out_ok->supports_photo = has_cam;
+    out_ok->supports_video_recording = has_cam;
+    out_ok->supports_torch = has_torch;
+    out_ok->supports_multi_cam = multi_cam;
+    out_ok->supports_hdr = has_hdr;
+    out_ok->supports_raw = false;
+    out_ok->max_concurrent_sessions = max_sessions;
+    return NVE_MOD_OK;
+  }
+}
+
+int32_t nve_cam_apple_check_permission_impl(
+    void* host_ctx, NveSurfaceToken surface, uint8_t include_audio,
+    NveHybridCameraPermissionState* out_ok) {
+  (void)surface;
+  if (host_ctx == NULL || out_ok == NULL) return NVE_MOD_INVALID_ARG;
+  @autoreleasepool {
+    NveHybridCameraPermissionState video =
+        nve_map_auth_status([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]);
+    if (include_audio != 0u) {
+      NveHybridCameraPermissionState audio =
+          nve_map_auth_status([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]);
+      video = nve_combine_perm(video, audio);
+    }
+    *out_ok = video;
+    return NVE_MOD_OK;
+  }
+}
+
+int32_t nve_cam_apple_request_permission_impl(
+    void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint8_t include_audio,
+    NveAsyncBytesDone on_done, void* done_ctx) {
+  (void)surface;
+  if (host_ctx == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
+  NveCameraAppleCore* core = (NveCameraAppleCore*)host_ctx;
+  if (nve_cam_apple_cancel_is_recorded(core, request_id)) {
+    nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
+    return NVE_MOD_OK;
+  }
+  @autoreleasepool {
+    const AVAuthorizationStatus vidSt =
+        [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+    if (vidSt != AVAuthorizationStatusNotDetermined &&
+        (include_audio == 0u ||
+         [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio] !=
+             AVAuthorizationStatusNotDetermined)) {
+      NveHybridCameraPermissionState st = nve_map_auth_status(vidSt);
+      if (include_audio != 0u) {
+        st = nve_combine_perm(
+            st, nve_map_auth_status([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]));
+      }
+      nve_mod_camera_request_permission_complete_ok(on_done, done_ctx, request_id, st);
+      return NVE_MOD_OK;
+    }
+
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
+                             completionHandler:^(BOOL videoGranted) {
+      if (nve_cam_apple_cancel_is_recorded(core, request_id)) {
+        nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
+        return;
+      }
+      NveHybridCameraPermissionState vidState =
+          videoGranted ? NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED
+                       : nve_map_auth_status(
+                             [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]);
+      if (include_audio == 0u || !videoGranted) {
+        nve_mod_camera_request_permission_complete_ok(on_done, done_ctx, request_id, vidState);
+        return;
+      }
+      [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
+                               completionHandler:^(BOOL audioGranted) {
+        if (nve_cam_apple_cancel_is_recorded(core, request_id)) {
+          nve_mod_camera_request_permission_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
+          return;
+        }
+        NveHybridCameraPermissionState audState =
+            audioGranted ? NVE_HYBRID_CAMERA_PERMISSION_STATE_GRANTED
+                         : nve_map_auth_status(
+                               [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio]);
+        nve_mod_camera_request_permission_complete_ok(
+            on_done, done_ctx, request_id, nve_combine_perm(vidState, audState));
+      }];
+    }];
+    return NVE_MOD_OK;
+  }
+}
+
+int32_t nve_cam_apple_list_devices_impl(
+    void* host_ctx, NveSurfaceToken surface, NveBytesSink on_ok, void* ok_ctx) {
+  (void)surface;
+  if (host_ctx == NULL || on_ok == NULL) return NVE_MOD_INVALID_ARG;
+  @autoreleasepool {
+    NSArray<AVCaptureDevice*>* devices = nve_cam_apple_all_devices();
+    const NSUInteger count =
+        devices.count < (NSUInteger)NVE_C11_WIRE_MAX_ITEMS ? devices.count : NVE_C11_WIRE_MAX_ITEMS;
+
+    NveC11WireWriter w;
+    nve_c11_writer_init(&w);
+    bool ok = nve_c11_writer_write_len_max(&w, (size_t)count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
+    for (NSUInteger i = 0u; ok && i < count; ++i) {
+      AVCaptureDevice* dev = devices[i];
+      NveHybridCameraDeviceInfoView v;
+      memset(&v, 0, sizeof(v));
+      v.id = nve_c11_str_view(dev.uniqueID.UTF8String ?: "");
+      v.name = nve_c11_str_view(dev.localizedName.UTF8String ?: "");
+      v.position = nve_cam_apple_device_position(dev);
+      v.lens_kind = nve_cam_apple_device_lens_kind(dev);
+      v.has_flash = dev.hasFlash ? true : false;
+      v.has_torch = dev.hasTorch ? true : false;
+#if TARGET_OS_IOS
+      v.is_multi_cam = dev.isVirtualDevice ? true : false;
+      v.min_zoom = (float)dev.minAvailableVideoZoomFactor;
+      v.max_zoom = (float)dev.maxAvailableVideoZoomFactor;
+      v.neutral_zoom = 1.0f;
+      v.min_exposure_bias = dev.minExposureTargetBias;
+      v.max_exposure_bias = dev.maxExposureTargetBias;
+      v.sensor_orientation_deg = (dev.position == AVCaptureDevicePositionFront) ? 270u : 90u;
+#else
+      v.is_multi_cam = false;
+      v.min_zoom = 1.0f;
+      v.max_zoom = 1.0f;
+      v.neutral_zoom = 1.0f;
+      v.min_exposure_bias = 0.0f;
+      v.max_exposure_bias = 0.0f;
+      v.sensor_orientation_deg = 0u;
+#endif
+      ok = nve_hybrid_camera_encode_camera_device_info(&w, &v);
+    }
+    const int32_t rc = ok ? nve_mod_camera_list_devices_reply_writer(on_ok, ok_ctx, &w)
+                          : NVE_MOD_CODEC;
+    nve_c11_writer_free(&w);
+    return rc;
+  }
+}
+
+int32_t nve_cam_apple_list_formats_impl(
+    void* host_ctx, NveSurfaceToken surface, const uint8_t* device_id_ptr, size_t device_id_len,
+    NveBytesSink on_ok, void* ok_ctx) {
+  (void)surface;
+  if (host_ctx == NULL || on_ok == NULL || (device_id_len > 0u && device_id_ptr == NULL)) {
+    return NVE_MOD_INVALID_ARG;
+  }
+  @autoreleasepool {
+    if (!nve_c11_utf8_valid(device_id_ptr, device_id_len)) return NVE_MOD_INVALID_ARG;
+    NSString* targetId = nve_cam_apple_nsstring_from_view(
+        nve_c11_str_view_len((const char*)device_id_ptr, device_id_len));
+    if (targetId.length == 0u) return NVE_MOD_INVALID_ARG;
+    AVCaptureDevice* device = [AVCaptureDevice deviceWithUniqueID:targetId];
+    if (device == nil) return NVE_MOD_NOT_FOUND;
+
+    NSArray<AVCaptureDeviceFormat*>* formats = device.formats ?: @[];
+    const NSUInteger count =
+        formats.count < (NSUInteger)NVE_C11_WIRE_MAX_ITEMS ? formats.count : NVE_C11_WIRE_MAX_ITEMS;
+
+    NveC11WireWriter w;
+    nve_c11_writer_init(&w);
+    bool ok = nve_c11_writer_write_len_max(&w, (size_t)count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
+    for (NSUInteger i = 0u; ok && i < count; ++i) {
+      AVCaptureDeviceFormat* fmt = formats[i];
+      CMVideoDimensions vdim = CMVideoFormatDescriptionGetDimensions(fmt.formatDescription);
+      uint32_t vw = vdim.width > 0 ? (uint32_t)vdim.width : 0u;
+      uint32_t vh = vdim.height > 0 ? (uint32_t)vdim.height : 0u;
+      uint32_t pw = vw;
+      uint32_t ph = vh;
+      for (NSValue* val in fmt.supportedMaxPhotoDimensions) {
+        CMVideoDimensions pdim = {0, 0};
+        [val getValue:&pdim];
+        if (pdim.width > 0 && pdim.height > 0 &&
+            (uint64_t)pdim.width * (uint64_t)pdim.height > (uint64_t)pw * (uint64_t)ph) {
+          pw = (uint32_t)pdim.width;
+          ph = (uint32_t)pdim.height;
+        }
+      }
+      float min_fps = 0.0f;
+      float max_fps = 0.0f;
+      for (AVFrameRateRange* range in fmt.videoSupportedFrameRateRanges) {
+        const float rmin = (float)range.minFrameRate;
+        const float rmax = (float)range.maxFrameRate;
+        if (min_fps == 0.0f || rmin < min_fps) min_fps = rmin;
+        if (rmax > max_fps) max_fps = rmax;
+      }
+      NveHybridCameraStabilizationMode stabs[4];
+      uint32_t stab_count = 0u;
+      stabs[stab_count++] = NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF;
+#if TARGET_OS_IOS
+      if ([fmt isVideoStabilizationModeSupported:AVCaptureVideoStabilizationModeStandard]) {
+        stabs[stab_count++] = NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD;
+      }
+      if ([fmt isVideoStabilizationModeSupported:AVCaptureVideoStabilizationModeCinematic]) {
+        stabs[stab_count++] = NVE_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC;
+      }
+      if ([fmt isVideoStabilizationModeSupported:AVCaptureVideoStabilizationModeAuto]) {
+        stabs[stab_count++] = NVE_HYBRID_CAMERA_STABILIZATION_MODE_AUTO;
+      }
+#endif
+      const FourCharCode sub = CMFormatDescriptionGetMediaSubType(fmt.formatDescription);
+      NveHybridCameraFormatInfoEncodeView fv;
+      memset(&fv, 0, sizeof(fv));
+      fv.format_id = (uint32_t)(i + 1u);
+      fv.photo_width = pw;
+      fv.photo_height = ph;
+      fv.video_width = vw;
+      fv.video_height = vh;
+      fv.min_fps = min_fps;
+      fv.max_fps = max_fps;
+#if TARGET_OS_IOS
+      fv.supports_video_hdr = fmt.isVideoHDRSupported ? true : false;
+      fv.supports_photo_hdr = fmt.isVideoHDRSupported ? true : false;
+#else
+      fv.supports_video_hdr = false;
+      fv.supports_photo_hdr = false;
+#endif
+      fv.supports_low_light_boost = false;
+      fv.pixel_format = nve_cam_apple_pixel_format_from_fourcc(sub);
+      fv.supported_stabilization_ptr = stabs;
+      fv.supported_stabilization_len = stab_count;
+      ok = nve_hybrid_camera_encode_camera_format_info(&w, &fv);
+    }
+    const int32_t rc = ok ? nve_mod_camera_list_formats_reply_writer(on_ok, ok_ctx, &w)
+                          : NVE_MOD_CODEC;
+    nve_c11_writer_free(&w);
+    return rc;
+  }
+}

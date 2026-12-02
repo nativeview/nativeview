@@ -161,8 +161,9 @@ add_executable(nve_macos_os_modules_test tests/macos_os_modules_test.mm NveMacOs
 target_compile_options(nve_macos_os_modules_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_compile_definitions(nve_macos_os_modules_test PRIVATE
   NVE_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nve_test_dylib_direct_ffi>"
+  NVE_ENABLE_CAMERA=1
 )
-target_link_libraries(nve_macos_os_modules_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+target_link_libraries(nve_macos_os_modules_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS} nve::camera_apple_core)
 add_dependencies(nve_macos_os_modules_test nve_test_dylib_direct_ffi)
 add_test(NAME macos_os_modules_test COMMAND nve_macos_os_modules_test)
 
@@ -194,6 +195,7 @@ nve_host_sanitize(
   nve_video_apple
   nve_webview_apple
   nve_webview_view_apple
+  nve_camera_apple_core
   nve_camera_apple
   nve_desktop_menu_apple
   nve_macos_shell
