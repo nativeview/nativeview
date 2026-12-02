@@ -16,7 +16,7 @@ pub(super) fn emit_wire_encode_stmt(
     ty: &HybridType,
 ) {
     if !matches!(ty, HybridType::Void) {
-        writeln!(out, "{indent}nve_abi::codec::NveEncode::encode(&{expr}, {w})?;");
+        writeln!(out, "{indent}nve_abi::codec::NveEncode::encode(&({expr}), {w})?;");
     }
 }
 

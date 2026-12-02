@@ -2,8 +2,8 @@
 
 use crate::{canonical_f32_bits, canonical_f64_bits, CodecError, NveEncode};
 
-/// Shared little-endian primitive writing sink implemented by both [`ByteWriter`] and
-/// [`SliceWriter`], enabling fixed-layout wire types to write one shared serialization path.
+/// Shared little-endian primitive writing sink implemented by [`ByteWriter`], [`SliceWriter`], and
+/// [`StackWriter`], enabling wire types to share one zero-alloc serialization path.
 pub trait ByteSink {
     fn put_raw(&mut self, bytes: &[u8]) -> Result<(), CodecError>;
     fn put_zeroes(&mut self, count: usize) -> Result<(), CodecError>;

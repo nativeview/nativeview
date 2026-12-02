@@ -81,8 +81,22 @@ pub fn decode_enum<E>(
     name: &'static str,
     from_u32: fn(u32) -> Option<E>,
 ) -> Result<E, DecodeError> {
-    let raw = u32::try_from(raw).map_err(|_| DecodeError::OutOfRange(name))?;
-    from_u32(raw).ok_or(DecodeError::InvalidEnum(name, raw))
+    decode_enum_repr(raw, name, from_u32)
+}
+
+/// Decodes a signed or unsigned integer enum discriminant (`u8`/`u16`/`u32`/`i32`) directly from
+/// an `i64`: `OutOfRange` when `raw` does not fit in `R`, `InvalidEnum` for an undeclared value.
+#[inline]
+pub fn decode_enum_repr<R, E>(
+    raw: i64,
+    name: &'static str,
+    try_from_repr: fn(R) -> Option<E>,
+) -> Result<E, DecodeError>
+where
+    R: TryFrom<i64> + Copy,
+{
+    let repr = R::try_from(raw).map_err(|_| DecodeError::OutOfRange(name))?;
+    try_from_repr(repr).ok_or(DecodeError::InvalidEnum(name, raw as u32))
 }
 
 impl HybridFields for BinValueView<'_> {
@@ -480,22 +494,22 @@ macro_rules! hybrid_enum_codec {
                 view: $crate::BinValueView<'_>,
             ) -> ::core::result::Result<Self, $crate::DecodeError> {
                 let raw = <i64 as $crate::hybrid::HybridCodec>::decode_bin(view)?;
-                $crate::hybrid::decode_enum(raw, ::core::stringify!($ty), |r| {
-                    <$repr as ::core::convert::TryFrom<u32>>::try_from(r)
-                        .ok()
-                        .and_then($ty::$try_from_fn)
-                })
+                $crate::hybrid::decode_enum_repr::<$repr, Self>(
+                    raw,
+                    ::core::stringify!($ty),
+                    $ty::$try_from_fn,
+                )
             }
             #[inline]
             fn decode_value_ref(
                 value: $crate::NveValueRef<'_>,
             ) -> ::core::result::Result<Self, $crate::DecodeError> {
                 let raw = <i64 as $crate::hybrid::HybridCodec>::decode_value_ref(value)?;
-                $crate::hybrid::decode_enum(raw, ::core::stringify!($ty), |r| {
-                    <$repr as ::core::convert::TryFrom<u32>>::try_from(r)
-                        .ok()
-                        .and_then($ty::$try_from_fn)
-                })
+                $crate::hybrid::decode_enum_repr::<$repr, Self>(
+                    raw,
+                    ::core::stringify!($ty),
+                    $ty::$try_from_fn,
+                )
             }
         }
         impl $crate::hybrid::HybridElem for $ty {}

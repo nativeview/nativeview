@@ -21,7 +21,7 @@ pub use crate::sink;
 pub use args::{buffer_arg, decode_array, decode_bool, decode_opt};
 pub use codec::{
     HybridCodec, HybridElem, HybridFields, HybridStruct, decode_bin_arg, decode_enum,
-    decode_struct_bin, decode_struct_value_ref, encode_struct, encode_to_vec,
+    decode_enum_repr, decode_struct_bin, decode_struct_value_ref, encode_struct, encode_to_vec,
 };
 pub use crate::sink::{
     into_async_bytes_done, invoke_async_bytes_done, invoke_bytes_sink, sink_bytes,

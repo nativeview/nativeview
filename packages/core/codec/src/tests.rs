@@ -802,3 +802,54 @@ fn nve_encode_targets_any_byte_sink_plus_generic_arrays_and_usize() {
     assert_eq!(fixed, [0x04, 0x03, 0x02, 0x01, 4]);
     assert_eq!(Wrapper::decode_exact(&fixed).unwrap(), w_val);
 }
+
+#[test]
+fn signed_repr_enum_with_nve_codec_and_array_error_boundaries() {
+    #[repr(i32)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi_macros::ReprEnum, NveCodec)]
+    #[nve_codec(crate_path = "crate")]
+    enum SignedStatus {
+        Ok = 0,
+        Failed = -7,
+        Min = -2147483648,
+    }
+
+    for v in [SignedStatus::Ok, SignedStatus::Failed, SignedStatus::Min] {
+        assert_eq!(SignedStatus::try_from_i32(v.as_i32()), Some(v));
+        let mut buf = [0u8; 4];
+        let mut sw = SliceWriter::new(&mut buf);
+        v.encode(&mut sw).unwrap();
+        sw.finish().unwrap();
+        assert_eq!(SignedStatus::decode_exact(&buf).unwrap(), v);
+
+        let via_stack = with_stack_writer::<16, _>(|w| v.encode(w), |b| b.to_vec()).unwrap();
+        assert_eq!(via_stack.as_slice(), &buf);
+    }
+
+    // SliceWriter overflow on signed enum.
+    let mut short = [0u8; 3];
+    let mut sw_short = SliceWriter::new(&mut short);
+    assert!(matches!(
+        SignedStatus::Failed.encode(&mut sw_short),
+        Err(CodecError::Truncated { needed: 4, remaining: 3 })
+    ));
+
+    // StackWriter LenOverflow propagates cleanly without spilling.
+    let too_many_u16 = vec![0u16; DEFAULT_MAX_ITEMS + 1];
+    let overflow = with_stack_writer::<16, _>(|w| too_many_u16.encode(w), |b| b.len());
+    assert!(matches!(
+        overflow,
+        Err(CodecError::LenOverflow { max: DEFAULT_MAX_ITEMS, .. })
+    ));
+
+    // Mid-array semantic UTF-8 failure on [String; 3] stops before reading element 2.
+    let mut w = ByteWriter::new();
+    w.write_str("good").unwrap();
+    w.write_bytes(&[0xFF, 0xFE]).unwrap(); // invalid UTF-8 at element 1
+    w.write_str("never-read").unwrap();
+    let bytes = w.into_bytes();
+    let mut r = ByteReader::new(&bytes);
+    assert_eq!(<[String; 3]>::decode(&mut r), Err(CodecError::InvalidUtf8));
+    // Element 2 ("never-read") remains unread.
+    assert!(r.remaining() >= 4 + "never-read".len());
+}
