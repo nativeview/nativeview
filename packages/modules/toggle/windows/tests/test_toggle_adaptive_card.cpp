@@ -1,0 +1,367 @@
+// Tests for `packages/modules/toggle/windows` (Adaptive Cards 1.5 `Toggle` emitter).
+#include <array>
+#include <charconv>
+#include <cstdio>
+#include <functional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <nve/toggle/windows/adaptive_card.hpp>
+
+namespace {
+
+int g_failures = 0;
+#define CHECK(cond)                                                               \
+  do {                                                                            \
+    if (!(cond)) {                                                                \
+      std::fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #cond); \
+      ++g_failures;                                                               \
+    }                                                                             \
+  } while (0)
+
+struct TestJsonWriter {
+  std::string out;
+  struct Frame {
+    bool is_object = false;
+    bool need_comma = false;
+  };
+  std::vector<Frame> stack;
+
+  void before_value() {
+    if (stack.empty()) return;
+    Frame& top = stack.back();
+    if (top.is_object) {
+      top.need_comma = true;
+    } else {
+      if (top.need_comma) out.push_back(',');
+      top.need_comma = true;
+    }
+  }
+  void write_escaped(std::string_view s) {
+    out.push_back('"');
+    for (const char ch : s) {
+      const auto c = static_cast<unsigned char>(ch);
+      if (c == '"') out.append("\\\"");
+      else if (c == '\\') out.append("\\\\");
+      else if (c == '\n') out.append("\\n");
+      else if (c == '\r') out.append("\\r");
+      else if (c == '\t') out.append("\\t");
+      else if (c < 0x20u) {
+        char esc[7]{};
+        std::snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned>(c));
+        out.append(esc);
+      } else {
+        out.push_back(static_cast<char>(c));
+      }
+    }
+    out.push_back('"');
+  }
+  void begin_object() {
+    before_value();
+    out.push_back('{');
+    stack.push_back({true, false});
+  }
+  void end_object() {
+    out.push_back('}');
+    stack.pop_back();
+  }
+  void begin_array() {
+    before_value();
+    out.push_back('[');
+    stack.push_back({false, false});
+  }
+  void end_array() {
+    out.push_back(']');
+    stack.pop_back();
+  }
+  void key(std::string_view k) {
+    if (stack.back().need_comma) out.push_back(',');
+    write_escaped(k);
+    out.push_back(':');
+  }
+  void str(std::string_view v) {
+    before_value();
+    write_escaped(v);
+  }
+  void integer(int64_t v) {
+    before_value();
+    out.append(std::to_string(v));
+  }
+  void number(double v) {
+    before_value();
+    char buf[32]{};
+    const auto r = std::to_chars(buf, buf + sizeof(buf), v);
+    out.append(buf, static_cast<size_t>(r.ptr - buf));
+  }
+  void boolean(bool v) {
+    before_value();
+    out.append(v ? "true" : "false");
+  }
+};
+
+static_assert(nve::toggle::windows::JsonSink<TestJsonWriter>);
+
+struct JsonValidator {
+  std::string_view s;
+  size_t i = 0u;
+  void ws() {
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
+  }
+  bool consume(char c) {
+    ws();
+    if (i < s.size() && s[i] == c) {
+      ++i;
+      return true;
+    }
+    return false;
+  }
+  bool parse_string() {
+    if (!consume('"')) return false;
+    while (i < s.size()) {
+      const unsigned char c = static_cast<unsigned char>(s[i++]);
+      if (c == '"') return true;
+      if (c < 0x20u) return false;
+      if (c == '\\') {
+        if (i >= s.size()) return false;
+        const char e = s[i++];
+        if (e == 'u') {
+          if (i + 4u > s.size()) return false;
+          i += 4u;
+        }
+      }
+    }
+    return false;
+  }
+  bool parse_number() {
+    ws();
+    if (i < s.size() && s[i] == '-') ++i;
+    if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    return true;
+  }
+  bool parse_value() {
+    ws();
+    if (i >= s.size()) return false;
+    if (s[i] == '{') {
+      ++i;
+      if (consume('}')) return true;
+      for (;;) {
+        if (!parse_string() || !consume(':') || !parse_value()) return false;
+        if (consume('}')) return true;
+        if (!consume(',')) return false;
+      }
+    }
+    if (s[i] == '[') {
+      ++i;
+      if (consume(']')) return true;
+      for (;;) {
+        if (!parse_value()) return false;
+        if (consume(']')) return true;
+        if (!consume(',')) return false;
+      }
+    }
+    if (s[i] == '"') return parse_string();
+    if (s.substr(i).starts_with("true")) {
+      i += 4u;
+      return true;
+    }
+    if (s.substr(i).starts_with("false")) {
+      i += 5u;
+      return true;
+    }
+    if (s.substr(i).starts_with("null")) {
+      i += 4u;
+      return true;
+    }
+    return parse_number();
+  }
+  static bool valid(std::string_view json) {
+    JsonValidator v{json, 0u};
+    if (!v.parse_value()) return false;
+    v.ws();
+    return v.i == v.s.size();
+  }
+};
+
+void test_checked_unchecked_enabled_and_disabled() {
+  using namespace nve::toggle::windows;
+
+  // Enabled unchecked toggle -> passes `next_checked = true` to selectAction and emits Action.Execute.
+  {
+    TestJsonWriter sink;
+    bool callback_called = false;
+    bool received_next = false;
+    ToggleData data{false, false, "Do Not \"Disturb\"\nMode", std::nullopt};
+    write_adaptive_card_toggle(sink, data, ToggleEmitOptions{}, [&](TestJsonWriter& w, bool next_checked) {
+      callback_called = true;
+      received_next = next_checked;
+      write_execute_select_action(w, "nve.action", data.label, [&](TestJsonWriter& dw) {
+        dw.begin_object();
+        dw.key("targetValue");
+        dw.boolean(next_checked);
+        dw.end_object();
+      });
+    });
+    CHECK(callback_called && received_next == true);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("Input.Toggle") == std::string::npos);
+    CHECK(sink.out.find("\"type\":\"Container\"") != std::string::npos);
+    CHECK(sink.out.find("\"showBorder\":true") != std::string::npos);
+    CHECK(sink.out.find("\"roundedCorners\":true") != std::string::npos);
+    CHECK(sink.out.find("\"style\":\"default\"") != std::string::npos);
+    CHECK(sink.out.find("\"selectAction\":{\"type\":\"Action.Execute\"") != std::string::npos);
+    CHECK(sink.out.find("\"associatedInputs\":\"none\"") != std::string::npos);
+    CHECK(sink.out.find("\"targetValue\":true") != std::string::npos);
+    CHECK(sink.out.find("\"text\":\"Do Not \\\"Disturb\\\"\\nMode\"") != std::string::npos);
+    CHECK(sink.out.find("\"wrap\":true") != std::string::npos);
+  }
+
+  // Enabled checked toggle -> `style: "accent"`, `next_checked = false`, checkmark indicator.
+  {
+    TestJsonWriter sink;
+    bool received_next = true;
+    ToggleData data{true, false, "Wi-Fi", std::nullopt};
+    write_adaptive_card_toggle(sink, data, ToggleEmitOptions{}, [&](TestJsonWriter& w, bool next_checked) {
+      received_next = next_checked;
+      write_execute_select_action(w, "nve.action", "Toggle Wi-Fi");
+    });
+    CHECK(received_next == false);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("Input.Toggle") == std::string::npos);
+    CHECK(sink.out.find("\"style\":\"accent\"") != std::string::npos);
+    CHECK(sink.out.find("\xE2\x9C\x93") != std::string::npos);
+    CHECK(sink.out.find("\"selectAction\":") != std::string::npos);
+  }
+
+  // Disabled toggle -> MUST omit `selectAction`, MUST NOT invoke callback, NEVER emits Input.Toggle.
+  {
+    TestJsonWriter sink;
+    bool callback_called = false;
+    ToggleData data{true, true, "Airplane Mode", std::nullopt};
+    write_adaptive_card_toggle(sink, data, ToggleEmitOptions{}, [&](TestJsonWriter& w, bool) {
+      callback_called = true;
+      write_execute_select_action(w, "nve.action");
+    });
+    CHECK(!callback_called);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("Input.Toggle") == std::string::npos);
+    CHECK(sink.out.find("selectAction") == std::string::npos);
+    CHECK(sink.out.find("\"style\":\"emphasis\"") != std::string::npos);
+    CHECK(sink.out.find("\"isSubtle\":true") != std::string::npos);
+  }
+
+  // Empty std::function callback on enabled toggle omits `selectAction` cleanly.
+  {
+    TestJsonWriter sink;
+    std::function<void(TestJsonWriter&, bool)> empty_cb;
+    write_adaptive_card_toggle(sink, ToggleData{false, false, "Inert", std::nullopt}, ToggleEmitOptions{}, empty_cb);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("selectAction") == std::string::npos);
+    CHECK(sink.out.find("Input.Toggle") == std::string::npos);
+  }
+}
+
+void test_scene_table_decode_roundtrip() {
+  using namespace nve::toggle::windows;
+
+  const std::string text_slab = "Focus Assist";
+  std::array<NveNodeRow, 2> rows{};
+  rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+  rows[1].table_set[0] = 1u;
+  std::array<NveLayoutRect, 2> rects{};
+
+  // `nve.toggle` (4 words): (checked:1 | disabled:1 | tint_bit:1), label_off, label_len, tint_val.
+  std::array<uint32_t, 4> words{
+      (1u << 0u) | (1u << 2u),  // checked=true, disabled=false, tint=Some
+      0u,
+      static_cast<uint32_t>(text_slab.size()),
+      0xFF59C734u,
+  };
+  std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
+  std::array<uint32_t, 1> dir{0u};
+  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  page[1] = 1u;
+
+  NveTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_TOGGLE_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_TOGGLE_KEY >> 32u);
+  tbl.slot = 0u;
+  tbl.words = NVE_TABLE_TOGGLE_WORDS;
+  tbl.row_count = 1u;
+  tbl.rows = words.data();
+  tbl.owners = owners.data();
+  tbl.row_index_dir = dir.data();
+  tbl.row_index_dir_len = 1u;
+  tbl.row_index_pages = page.data();
+  tbl.row_index_page_count = 1u;
+
+  std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
+  std::array<uint8_t, 2> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 2> focusable{0u, 0u};
+  std::array<uint8_t, 32> image_dest{};
+  std::array<uint8_t, 8> value_gen{};
+  std::array<uint8_t, 4> zero_scalar{};
+  std::array<NveSceneFact, 7> facts{{
+      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
+      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
+      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+      {nve::host::SCENE_FACT_IMAGE_DEST_RECT_ID, 16u, 2u, image_dest.data()},
+      {nve::host::SCENE_FACT_VALUE_GENERATION_ID, 4u, 2u, value_gen.data()},
+  }};
+
+  NveSceneView view{};
+  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  view.frame_id = 1u;
+  view.scene_epoch = 1u;
+  view.node_capacity = 2u;
+  view.rows = rows.data();
+  view.rects = rects.data();
+  view.text_slab = reinterpret_cast<const uint8_t*>(text_slab.data());
+  view.text_slab_len = static_cast<uint32_t>(text_slab.size());
+  view.table_count = 1u;
+  view.tables = &tbl;
+  view.fact_count = static_cast<uint32_t>(facts.size());
+  view.facts = facts.data();
+
+  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view);
+  CHECK(scene.has_value());
+  if (!scene) return;
+
+  ToggleTable tt;
+  tt.bind(*scene);
+  CHECK(tt.has(1u) && !tt.has(0u));
+  const ToggleData decoded = tt.at(*scene, 1u);
+  CHECK(decoded.checked && !decoded.disabled);
+  CHECK(decoded.label == "Focus Assist");
+  CHECK(decoded.tint && decoded.tint->packed == 0xFF59C734u);
+
+  TestJsonWriter sink;
+  write_adaptive_card_toggle(sink, *scene, tt, 1u, ToggleEmitOptions{}, [](TestJsonWriter& w, bool next) {
+    write_execute_select_action(w, "nve.toggle", "Focus Assist", [next](TestJsonWriter& dw) {
+      dw.begin_object();
+      dw.key("next");
+      dw.boolean(next);
+      dw.end_object();
+    });
+  });
+  CHECK(JsonValidator::valid(sink.out));
+  CHECK(sink.out.find("Input.Toggle") == std::string::npos);
+  CHECK(sink.out.find("\"text\":\"Focus Assist\"") != std::string::npos);
+  CHECK(sink.out.find("\"next\":false") != std::string::npos);
+}
+
+}  // namespace
+
+int main() {
+  test_checked_unchecked_enabled_and_disabled();
+  test_scene_table_decode_roundtrip();
+  if (g_failures != 0) {
+    std::fprintf(stderr, "%d failure(s)\n", g_failures);
+    return 1;
+  }
+  std::puts("nve_toggle_windows: ok");
+  return 0;
+}
