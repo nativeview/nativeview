@@ -571,14 +571,18 @@ impl CameraBackend for MemoryCameraBackend {
             PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => "dng",
             PhotoCaptureFormat::Jpeg | PhotoCaptureFormat::RawPlusJpeg => "jpg",
         };
-        let file_path = opts
+        let mut file_path = opts
             .output_path
             .unwrap_or_else(|| format!("/tmp/nve_camera_photo_{seq}.{ext}"));
         let raw_file_path = match opts.format {
             PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => Some(file_path.clone()),
             PhotoCaptureFormat::RawPlusJpeg => {
-                let stem = file_path.rsplit_once('.').map_or(file_path.as_str(), |(s, _)| s);
-                Some(format!("{stem}.dng"))
+                let p = std::path::Path::new(&file_path);
+                let raw = p.with_extension("dng").to_string_lossy().into_owned();
+                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dng")) {
+                    file_path = p.with_extension("jpg").to_string_lossy().into_owned();
+                }
+                Some(raw)
             }
             PhotoCaptureFormat::Jpeg | PhotoCaptureFormat::Heif => None,
         };

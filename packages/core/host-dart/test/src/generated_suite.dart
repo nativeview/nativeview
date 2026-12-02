@@ -45,6 +45,19 @@ void runGenerated(Check c) {
   c.eq(camReader.u32(0, CameraPreviewTable.mirror), NveCameraMirrorMode.auto, 'CameraPreviewTable.mirror default');
   c.eq(camReader.u32(0, CameraPreviewTable.orientationLock), NveCameraOrientationLock.auto, 'CameraPreviewTable.orientationLock default');
 
+  // Verify non-zero packed bitfields (word 2: fit, mirror, orientationLock) round-trip cleanly.
+  final packed = (NveCameraResizeMode.contain << CameraPreviewTable.fit.shift) |
+      (NveCameraMirrorMode.always << CameraPreviewTable.mirror.shift) |
+      (NveCameraOrientationLock.landscapeRight << CameraPreviewTable.orientationLock.shift);
+  camRows.setUint32(CameraPreviewTable.fit.word * 4, packed, Endian.little);
+  c.eq(camReader.u32(0, CameraPreviewTable.fit), NveCameraResizeMode.contain, 'CameraPreviewTable.fit non-zero');
+  c.eq(camReader.u32(0, CameraPreviewTable.mirror), NveCameraMirrorMode.always, 'CameraPreviewTable.mirror non-zero');
+  c.eq(
+    camReader.u32(0, CameraPreviewTable.orientationLock),
+    NveCameraOrientationLock.landscapeRight,
+    'CameraPreviewTable.orientationLock non-zero',
+  );
+
   final rows = ByteData(LayoutTable.words * 4);
   for (var i = 0; i < LayoutTable.words; i++) {
     rows.setUint32(i * 4, LayoutTable.defaults[i], Endian.little);

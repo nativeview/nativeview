@@ -1,0 +1,30 @@
+//! Single-source pure-Rust camera policy constants (`CAMERA_POLICY`) rendered for native hosts.
+//!
+//! Shared across [`crate::lifecycle`], `nve-camera-web`, and Apple ObjC (`nve_camera_policy.generated.h`)
+//! via [`nve_abi::nve_policy!`] (`[INV:host-policy-single-source]`).
+
+use nve_abi::policy::{PolicyConsumer, PolicyHome, PolicyLang};
+
+nve_abi::nve_policy! {
+    /// Camera recording disk-space thresholds and manual-control bounds (`nve_camera::policy`).
+    pub policy CAMERA_POLICY = "camera" in PolicyHome::Module("camera"), consumers [
+        PolicyConsumer {
+            lang: PolicyLang::C,
+            path: "packages/modules/camera/apple/Sources/NveCameraAppleCore/",
+        },
+    ];
+    /// Default minimum free bytes required to begin a new video recording (100 MiB).
+    pub const CAMERA_MIN_START_DISK_BYTES: u64 = 100 * 1024 * 1024;
+    /// Default minimum free bytes below which an active recording auto-stops cleanly (50 MiB).
+    pub const CAMERA_MIN_STOP_DISK_BYTES: u64 = 50 * 1024 * 1024;
+    /// Minimum allowed smooth zoom ramp rate in tenths of powers-of-two per second (`1` = `0.1`).
+    pub const CAMERA_MIN_ZOOM_RAMP_RATE_TENTHS: u32 = 1;
+    /// Maximum allowed smooth zoom ramp rate in tenths of powers-of-two per second (`1000` = `100.0`).
+    pub const CAMERA_MAX_ZOOM_RAMP_RATE_TENTHS: u32 = 1_000;
+    /// Minimum supported white-balance color temperature in Kelvin (`2000 K`).
+    pub const CAMERA_MIN_WB_TEMPERATURE_K: u32 = 2_000;
+    /// Maximum supported white-balance color temperature in Kelvin (`10000 K`).
+    pub const CAMERA_MAX_WB_TEMPERATURE_K: u32 = 10_000;
+    /// Maximum symmetric white-balance green/magenta tint magnitude (`±150`).
+    pub const CAMERA_MAX_WB_TINT_ABS: u32 = 150;
+}

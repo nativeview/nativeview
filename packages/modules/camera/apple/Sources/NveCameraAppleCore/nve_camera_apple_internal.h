@@ -25,6 +25,12 @@
 #endif
 #undef NVE_CAM_APPLE_WIRE_USE_MODULES
 
+#if defined(__has_include) && __has_include(<nve/camera/nve_camera_policy.generated.h>)
+#include <nve/camera/nve_camera_policy.generated.h>
+#else
+#include "../../../cxx/include/nve/camera/nve_camera_policy.generated.h"
+#endif
+
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
@@ -111,16 +117,18 @@
 #define nve_cam_apple_recorder_obj_stop_async nve_cam_apple_rs_recorder_obj_stop_async
 #define nve_cam_apple_recorder_obj_cancel nve_cam_apple_rs_recorder_obj_cancel
 #define nve_cam_apple_recorder_obj_destroy_sync nve_cam_apple_rs_recorder_obj_destroy_sync
+#define nve_cam_apple_recorder_file_type_for_path nve_cam_apple_rs_recorder_file_type_for_path
+#define nve_cam_apple_recorder_file_size_at_path nve_cam_apple_rs_recorder_file_size_at_path
+#define nve_cam_apple_recorder_copy_sample_with_offset nve_cam_apple_rs_recorder_copy_sample_with_offset
 #define nve_cam_apple_volume_available_ns nve_cam_apple_rs_volume_available_ns
+#define nve_cam_apple_volume_available_statvfs_ns nve_cam_apple_rs_volume_available_statvfs_ns
+#define nve_cam_apple_select_device nve_cam_apple_rs_select_device
+#define nve_cam_apple_apply_device_format_and_controls nve_cam_apple_rs_apply_device_format_and_controls
 #define nve_cam_apple_apply_preview_props nve_cam_apple_rs_apply_preview_props
 #define nve_cam_apple_photo_begin nve_cam_apple_rs_photo_begin
 #define nve_cam_apple_photo_cancel_op nve_cam_apple_rs_photo_cancel_op
 #define nve_cam_apple_photo_op_req_id nve_cam_apple_rs_photo_op_req_id
 #endif
-
-static const uint32_t kNveCameraErrorDiskFull = 1001u;
-static const uint64_t kNveMinStartDiskBytes = 100ull * 1024ull * 1024ull;
-static const uint64_t kNveMinStopDiskBytes = 50ull * 1024ull * 1024ull;
 
 @class NveCameraAppleCoreObj;
 @class NveCameraApplePhotoOp;
@@ -170,11 +178,27 @@ struct NveCameraAppleRecorder {
 @property(nonatomic, assign) bool isFrontCamera;
 @property(nonatomic, assign) bool hdrEnabled;
 @property(nonatomic, assign) bool multiCamEnabled;
+@property(nonatomic, assign) bool observersInstalled;
 
 - (instancetype)initWithCoreObj:(NveCameraAppleCoreObj*)coreObj surface:(NveSurfaceToken)surface;
 - (void)emitSessionState:(NveHybridCameraSessionState)state;
 - (void)installSessionObservers;
 @end
+
+#if TARGET_OS_IOS
+/* Clamps requested zoom strictly inside `[minAvailableVideoZoomFactor, maxAvailableVideoZoomFactor]`
+ * so virtual/multi-cam/ProRAW/stabilized sessions never throw `NSInvalidArgumentException`. */
+static inline CGFloat nve_cam_apple_clamp_zoom_for_device(AVCaptureDevice* dev, float zoom) {
+  CGFloat minZ = dev.minAvailableVideoZoomFactor;
+  CGFloat maxZ = dev.maxAvailableVideoZoomFactor;
+  if (!(minZ > 0.0)) minZ = 1.0;
+  if (!(maxZ >= minZ)) maxZ = minZ;
+  CGFloat z = (CGFloat)zoom;
+  if (z < minZ) z = minZ;
+  if (z > maxZ) z = maxZ;
+  return z;
+}
+#endif
 
 /* Inline helpers shared across core files. */
 static inline bool nve_session_is_closed(NveCameraAppleSessionObj* session) {
@@ -363,7 +387,8 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start(
     uint32_t bitrate_bps, bool enable_audio, int32_t* out_status);
 NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
     const char* output_path_utf8, uint32_t width, uint32_t height,
-    uint32_t bitrate_bps, bool enable_audio, bool enable_hdr, int32_t* out_status);
+    uint32_t bitrate_bps, bool enable_audio, bool enable_hdr,
+    int32_t* out_status, bool* out_disk_full);
 void nve_cam_apple_recorder_obj_set_min_disk_bytes(
     NveCameraAppleRecorderObj* obj, uint64_t min_stop_bytes);
 int32_t nve_cam_apple_recorder_obj_append_video_dispatch(
@@ -384,7 +409,16 @@ void nve_cam_apple_recorder_obj_stop_async(
     void (^completion)(int32_t, uint64_t, uint64_t, uint32_t, uint32_t, bool, NSString*));
 int32_t nve_cam_apple_recorder_obj_cancel(NveCameraAppleRecorderObj* obj);
 void nve_cam_apple_recorder_obj_destroy_sync(NveCameraAppleRecorderObj* obj);
-uint64_t nve_cam_apple_volume_available_ns(NSString* path);
+AVFileType nve_cam_apple_recorder_file_type_for_path(NSString* path);
+uint64_t nve_cam_apple_recorder_file_size_at_path(NSString* path);
+CMSampleBufferRef nve_cam_apple_recorder_copy_sample_with_offset(
+    CMSampleBufferRef sb, int64_t offset_ns);
+bool nve_cam_apple_volume_available_ns(NSString* path, uint64_t* out_bytes);
+bool nve_cam_apple_volume_available_statvfs_ns(NSString* path, uint64_t* out_bytes);
+AVCaptureDevice* nve_cam_apple_select_device(const NveHybridCameraSessionConfigDecodeView* cfg);
+int32_t nve_cam_apple_apply_device_format_and_controls(
+    AVCaptureDevice* dev, const NveHybridCameraSessionConfigDecodeView* cfg,
+    uint32_t* out_w, uint32_t* out_h, bool* out_hdr_active);
 void nve_cam_apple_apply_preview_props(
     AVCaptureVideoPreviewLayer* layer, uint8_t resize_mode, uint8_t mirror_mode,
     uint8_t orientation_lock, bool is_front_camera);

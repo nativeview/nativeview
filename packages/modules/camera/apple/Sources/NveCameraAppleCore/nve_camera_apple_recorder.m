@@ -36,6 +36,8 @@ static const uint64_t kNveSizeCheckIntervalFrames = 15u;
 @property(nonatomic, assign) bool sessionStarted;
 @property(nonatomic, assign) bool needsResumeOffset;
 @property(nonatomic, assign) bool limitReached;
+@property(nonatomic, assign) bool autoFinalizing;
+@property(nonatomic, strong) dispatch_group_t autoFinalizeGroup;
 @property(nonatomic, assign) bool errorEmitted;
 @property(nonatomic, assign) bool hasAudioPts;
 @property(nonatomic, assign) int64_t startAdjPtsNs;
@@ -57,21 +59,6 @@ static const uint64_t kNveSizeCheckIntervalFrames = 15u;
 
 @implementation NveCameraAppleRecorderObj
 @end
-
-static AVFileType nve_file_type_for_path(NSString* path) {
-  NSString* ext = path.pathExtension.lowercaseString;
-  if ([ext isEqualToString:@"mov"] || [ext isEqualToString:@"qt"]) {
-    return AVFileTypeQuickTimeMovie;
-  }
-  return AVFileTypeMPEG4;
-}
-
-static uint64_t nve_file_size_at_path(NSString* path) {
-  if (path.length == 0u) return 0u;
-  struct stat st;
-  if (stat(path.fileSystemRepresentation, &st) != 0 || st.st_size < 0) return 0u;
-  return (uint64_t)st.st_size;
-}
 
 static void nve_recorder_emit_coded_error_once_locked(
     NveCameraAppleRecorderObj* obj, uint32_t explicit_code, const char* fallback) {
@@ -99,39 +86,23 @@ static uint64_t nve_recorder_duration_ms_locked(NveCameraAppleRecorderObj* obj) 
   return (uint64_t)(total_ns / 1000000LL);
 }
 
-static CMSampleBufferRef nve_copy_sample_with_offset(CMSampleBufferRef sb, int64_t offset_ns) {
-  if (offset_ns == 0) {
-    CFRetain(sb);
-    return sb;
-  }
-  CMItemCount count = 0;
-  if (CMSampleBufferGetSampleTimingInfoArray(sb, 0, NULL, &count) != noErr || count <= 0) {
-    return NULL;
-  }
-  CMSampleTimingInfo stack_info[8];
-  CMSampleTimingInfo* timing = stack_info;
-  if (count > 8) {
-    timing = (CMSampleTimingInfo*)malloc((size_t)count * sizeof(CMSampleTimingInfo));
-    if (timing == NULL) return NULL;
-  }
-  OSStatus st = CMSampleBufferGetSampleTimingInfoArray(sb, count, timing, &count);
-  CMSampleBufferRef out = NULL;
-  if (st == noErr) {
-    const CMTime offset = CMTimeMake(offset_ns, 1000000000);
-    for (CMItemCount i = 0; i < count; ++i) {
-      if (CMTIME_IS_NUMERIC(timing[i].presentationTimeStamp)) {
-        timing[i].presentationTimeStamp = CMTimeSubtract(timing[i].presentationTimeStamp, offset);
-      }
-      if (CMTIME_IS_NUMERIC(timing[i].decodeTimeStamp)) {
-        timing[i].decodeTimeStamp = CMTimeSubtract(timing[i].decodeTimeStamp, offset);
-      }
+static void nve_recorder_auto_finalize_locked(NveCameraAppleRecorderObj* obj) {
+  if (obj.autoFinalizing || obj.finalized || obj.cancelled) return;
+  obj.autoFinalizing = true;
+  if (obj.sessionStarted && obj.writer.status == AVAssetWriterStatusWriting) {
+    dispatch_group_t grp = dispatch_group_create();
+    obj.autoFinalizeGroup = grp;
+    dispatch_group_enter(grp);
+    [obj.videoInput markAsFinished];
+    if (obj.audioInput != nil) {
+      [obj.audioInput markAsFinished];
     }
-    (void)CMSampleBufferCreateCopyWithNewTiming(kCFAllocatorDefault, sb, count, timing, &out);
+    [obj.writer finishWritingWithCompletionHandler:^{
+      dispatch_group_leave(grp);
+    }];
+  } else if (obj.writer.status == AVAssetWriterStatusWriting) {
+    [obj.writer cancelWriting];
   }
-  if (timing != stack_info) {
-    free(timing);
-  }
-  return out;
 }
 
 static int32_t nve_recorder_append_video_locked(
@@ -190,16 +161,20 @@ static int32_t nve_recorder_append_video_locked(
   obj.sizeCheckFrames += 1u;
   if (checkDue) {
     if (obj.maxFileSizeBytes > 0u &&
-        nve_file_size_at_path(obj.outputPath) >= obj.maxFileSizeBytes) {
+        nve_cam_apple_recorder_file_size_at_path(obj.outputPath) >= obj.maxFileSizeBytes) {
       obj.limitReached = true;
       return NVE_MOD_OK;
     }
     if (obj.minStopDiskBytes > 0u) {
-      const uint64_t avail = nve_cam_apple_volume_available_ns(obj.outputPath);
-      if (avail < obj.minStopDiskBytes) {
+      uint64_t avail = 0u;
+      /* Use fast non-blocking `statvfs` on `videoQueue` (never CacheDelete XPC). */
+      if (nve_cam_apple_volume_available_statvfs_ns(obj.outputPath, &avail) &&
+          avail < obj.minStopDiskBytes) {
         obj.limitReached = true;
         nve_recorder_emit_coded_error_once_locked(
-            obj, kNveCameraErrorDiskFull, "disk full: auto-stopping video recording");
+            obj, NVE_HYBRID_CAMERA_ERROR_CODE_DISK_FULL,
+            "disk full: auto-stopping video recording");
+        nve_recorder_auto_finalize_locked(obj);
         return NVE_MOD_IO_ERROR;
       }
     }
@@ -239,7 +214,7 @@ static int32_t nve_recorder_append_video_locked(
     const NveDirectEventSink sink = nve_cam_apple_get_sink(coreObj);
     if (sink.emit_fn != NULL) {
       const uint64_t dur_ms = nve_recorder_duration_ms_locked(obj);
-      const uint64_t bytes = nve_file_size_at_path(obj.outputPath);
+      const uint64_t bytes = nve_cam_apple_recorder_file_size_at_path(obj.outputPath);
       (void)nve_mod_camera_push_recording_progress(
           sink, obj.progressSurface, obj.progressSessionId, dur_ms, bytes);
     }
@@ -254,8 +229,10 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
     uint32_t bitrate_bps,
     bool enable_audio,
     bool enable_hdr,
-    int32_t* out_status) {
+    int32_t* out_status,
+    bool* out_disk_full) {
   if (out_status != NULL) *out_status = NVE_MOD_INVALID_ARG;
+  if (out_disk_full != NULL) *out_disk_full = false;
   if (output_path_utf8 == NULL || output_path_utf8[0] == '\0' || width == 0u || height == 0u) {
     return nil;
   }
@@ -269,8 +246,10 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
     if (parent.length > 0u) {
       [fm createDirectoryAtPath:parent withIntermediateDirectories:YES attributes:nil error:nil];
     }
-    const uint64_t avail_bytes = nve_cam_apple_volume_available_ns(path);
-    if (avail_bytes > 0u && avail_bytes < kNveMinStartDiskBytes) {
+    uint64_t avail_bytes = 0u;
+    if (nve_cam_apple_volume_available_ns(path, &avail_bytes) &&
+        avail_bytes < (uint64_t)NVE_CAMERA_MIN_START_DISK_BYTES) {
+      if (out_disk_full != NULL) *out_disk_full = true;
       if (out_status != NULL) *out_status = NVE_MOD_IO_ERROR;
       return nil;
     }
@@ -280,7 +259,7 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
     NSURL* url = [NSURL fileURLWithPath:path];
     NSError* err = nil;
     AVAssetWriter* writer = [[AVAssetWriter alloc] initWithURL:url
-                                                      fileType:nve_file_type_for_path(path)
+                                                      fileType:nve_cam_apple_recorder_file_type_for_path(path)
                                                          error:&err];
     if (writer == nil || err != nil) {
       if (out_status != NULL) *out_status = NVE_MOD_IO_ERROR;
@@ -295,9 +274,11 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
     }
     NSMutableDictionary<NSString*, id>* videoSettings = nil;
     OSType srcPixFmt = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    bool actualHdr = false;
     if (enable_hdr) {
-      comp[AVVideoProfileLevelKey] = (__bridge NSString*)kVTProfileLevel_HEVC_Main10_AutoLevel;
-      videoSettings = [@{
+      NSMutableDictionary<NSString*, id>* hdrComp = [comp mutableCopy];
+      hdrComp[AVVideoProfileLevelKey] = (__bridge NSString*)kVTProfileLevel_HEVC_Main10_AutoLevel;
+      NSMutableDictionary<NSString*, id>* hdrSettings = [@{
         AVVideoCodecKey : AVVideoCodecTypeHEVC,
         AVVideoWidthKey : @(eff_w),
         AVVideoHeightKey : @(eff_h),
@@ -306,17 +287,27 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
           AVVideoTransferFunctionKey : AVVideoTransferFunction_ITU_R_2100_HLG,
           AVVideoYCbCrMatrixKey : AVVideoYCbCrMatrix_ITU_R_2020,
         },
+        AVVideoCompressionPropertiesKey : hdrComp,
       } mutableCopy];
-      srcPixFmt = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
-    } else {
+      if ([writer canApplyOutputSettings:hdrSettings forMediaType:AVMediaTypeVideo]) {
+        videoSettings = hdrSettings;
+        srcPixFmt = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
+        actualHdr = true;
+      }
+    }
+    if (videoSettings == nil) {
       videoSettings = [@{
         AVVideoCodecKey : AVVideoCodecTypeH264,
         AVVideoWidthKey : @(eff_w),
         AVVideoHeightKey : @(eff_h),
       } mutableCopy];
-    }
-    if (comp.count > 0u) {
-      videoSettings[AVVideoCompressionPropertiesKey] = comp;
+      if (comp.count > 0u) {
+        videoSettings[AVVideoCompressionPropertiesKey] = comp;
+      }
+      if (![writer canApplyOutputSettings:videoSettings forMediaType:AVMediaTypeVideo]) {
+        if (out_status != NULL) *out_status = NVE_MOD_UNSUPPORTED;
+        return nil;
+      }
     }
 
     AVAssetWriterInput* videoInput =
@@ -346,14 +337,16 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
         AVSampleRateKey : @44100.0,
         AVEncoderBitRateKey : @128000,
       };
-      AVAssetWriterInput* candidate =
-          [[AVAssetWriterInput alloc] initWithMediaType:AVMediaTypeAudio
-                                         outputSettings:audioSettings];
-      candidate.expectsMediaDataInRealTime = YES;
-      if ([writer canAddInput:candidate]) {
-        [writer addInput:candidate];
-        audioInput = candidate;
-        attachedAudio = true;
+      if ([writer canApplyOutputSettings:audioSettings forMediaType:AVMediaTypeAudio]) {
+        AVAssetWriterInput* candidate =
+            [[AVAssetWriterInput alloc] initWithMediaType:AVMediaTypeAudio
+                                           outputSettings:audioSettings];
+        candidate.expectsMediaDataInRealTime = YES;
+        if ([writer canAddInput:candidate]) {
+          [writer addInput:candidate];
+          audioInput = candidate;
+          attachedAudio = true;
+        }
       }
     }
 
@@ -372,8 +365,8 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
     obj.width = eff_w;
     obj.height = eff_h;
     obj.hasAudio = attachedAudio;
-    obj.hdrEnabled = enable_hdr;
-    obj.minStopDiskBytes = kNveMinStopDiskBytes;
+    obj.hdrEnabled = actualHdr;
+    obj.minStopDiskBytes = (uint64_t)NVE_CAMERA_MIN_STOP_DISK_BYTES;
     obj.active = true;
     if (out_status != NULL) *out_status = NVE_MOD_OK;
     return obj;
@@ -388,7 +381,7 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start(
     bool enable_audio,
     int32_t* out_status) {
   return nve_cam_apple_recorder_obj_start_ex(
-      output_path_utf8, width, height, bitrate_bps, enable_audio, false, out_status);
+      output_path_utf8, width, height, bitrate_bps, enable_audio, false, out_status, NULL);
 }
 
 void nve_cam_apple_recorder_obj_set_min_disk_bytes(
@@ -454,7 +447,7 @@ int32_t nve_cam_apple_recorder_obj_append_audio_sb(
       if (!obj.audioInput.isReadyForMoreMediaData) {
         return;
       }
-      CMSampleBufferRef adjusted = nve_copy_sample_with_offset(sample_buffer, obj.pauseOffsetNs);
+      CMSampleBufferRef adjusted = nve_cam_apple_recorder_copy_sample_with_offset(sample_buffer, obj.pauseOffsetNs);
       if (adjusted != NULL) {
         const int64_t adj_ns =
             nve_cam_cmtime_to_ns_signed(CMSampleBufferGetPresentationTimeStamp(adjusted));
@@ -568,6 +561,26 @@ void nve_cam_apple_recorder_obj_stop_async(
         nve_dispatch_stop_completion(completion, NVE_MOD_OK, 0u, 0u, w, h, has_audio, path);
         return;
       }
+      if (obj.autoFinalizing) {
+        dispatch_group_t grp = obj.autoFinalizeGroup;
+        if (grp != nil) {
+          dispatch_group_notify(grp, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @autoreleasepool {
+              const int32_t st = (obj.writer.status == AVAssetWriterStatusCompleted)
+                                     ? NVE_MOD_OK
+                                     : NVE_MOD_IO_ERROR;
+              const uint64_t bytes = (st == NVE_MOD_OK) ? nve_cam_apple_recorder_file_size_at_path(path) : 0u;
+              if (completion) completion(st, dur_ms, bytes, w, h, has_audio, path);
+            }
+          });
+        } else {
+          const int32_t st =
+              (obj.writer.status == AVAssetWriterStatusCompleted) ? NVE_MOD_OK : NVE_MOD_IO_ERROR;
+          const uint64_t bytes = (st == NVE_MOD_OK) ? nve_cam_apple_recorder_file_size_at_path(path) : 0u;
+          nve_dispatch_stop_completion(completion, st, dur_ms, bytes, w, h, has_audio, path);
+        }
+        return;
+      }
       if (obj.writer.status != AVAssetWriterStatusWriting) {
         nve_recorder_emit_coded_error_once_locked(obj, 0u, "AVAssetWriter failed before stop");
         nve_dispatch_stop_completion(completion, NVE_MOD_IO_ERROR, dur_ms, 0u, w, h, has_audio, path);
@@ -582,7 +595,7 @@ void nve_cam_apple_recorder_obj_stop_async(
         @autoreleasepool {
           const int32_t st =
               (obj.writer.status == AVAssetWriterStatusCompleted) ? NVE_MOD_OK : NVE_MOD_IO_ERROR;
-          const uint64_t bytes = (st == NVE_MOD_OK) ? nve_file_size_at_path(path) : 0u;
+          const uint64_t bytes = (st == NVE_MOD_OK) ? nve_cam_apple_recorder_file_size_at_path(path) : 0u;
           nve_dispatch_stop_completion(completion, st, dur_ms, bytes, w, h, has_audio, path);
         }
       }];

@@ -230,6 +230,7 @@ fn select_device_and_control_clamping_edge_cases() {
             max_exposure_duration_ns: 500_000_000,
             supports_manual_3a: true,
             supports_wb_gains: true,
+            supports_raw: true,
             virtual_switch_over_zoom_factors: Vec::new(),
         },
         CameraDeviceInfo {
@@ -252,6 +253,7 @@ fn select_device_and_control_clamping_edge_cases() {
             max_exposure_duration_ns: 1_000_000_000,
             supports_manual_3a: true,
             supports_wb_gains: true,
+            supports_raw: true,
             virtual_switch_over_zoom_factors: vec![2.0, 6.0],
         },
         CameraDeviceInfo {
@@ -274,6 +276,7 @@ fn select_device_and_control_clamping_edge_cases() {
             max_exposure_duration_ns: 250_000_000,
             supports_manual_3a: false,
             supports_wb_gains: false,
+            supports_raw: false,
             virtual_switch_over_zoom_factors: Vec::new(),
         },
     ];
@@ -509,6 +512,40 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
     assert_eq!(photo.iso, 400.0);
     assert_eq!(photo.exposure_duration_ns, 12_500_000);
     assert!(photo.aperture_f_number > 0.0 && photo.focal_length_mm > 0.0);
+
+    // `.dng` and extensionless `RawPlusJpeg` inputs must derive distinct `.jpg` / `.dng` sibling paths.
+    let photo_dng = mem
+        .take_photo(
+            sid,
+            PhotoCaptureOptions {
+                flash: CameraFlashMode::Off,
+                quality: 90,
+                enable_hdr: false,
+                enable_shutter_sound: false,
+                output_path: Some("/tmp/test_dng.dng".into()),
+                format: PhotoCaptureFormat::RawPlusJpeg,
+                preserve_exif: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(photo_dng.file_path, "/tmp/test_dng.jpg");
+    assert_eq!(photo_dng.raw_file_path.as_deref(), Some("/tmp/test_dng.dng"));
+    let photo_noext = mem
+        .take_photo(
+            sid,
+            PhotoCaptureOptions {
+                flash: CameraFlashMode::Off,
+                quality: 90,
+                enable_hdr: false,
+                enable_shutter_sound: false,
+                output_path: Some("/tmp/test_noext".into()),
+                format: PhotoCaptureFormat::RawPlusJpeg,
+                preserve_exif: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(photo_noext.file_path, "/tmp/test_noext");
+    assert_eq!(photo_noext.raw_file_path.as_deref(), Some("/tmp/test_noext.dng"));
 
     mem.start_recording(
         sid,

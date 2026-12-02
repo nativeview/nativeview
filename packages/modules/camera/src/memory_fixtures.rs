@@ -30,6 +30,7 @@ pub(crate) fn default_devices_and_formats(
             max_exposure_duration_ns: 1_000_000_000,
             supports_manual_3a: true,
             supports_wb_gains: true,
+            supports_raw: true,
             virtual_switch_over_zoom_factors: vec![2.0, 5.0],
         },
         CameraDeviceInfo {
@@ -52,6 +53,7 @@ pub(crate) fn default_devices_and_formats(
             max_exposure_duration_ns: 500_000_000,
             supports_manual_3a: true,
             supports_wb_gains: true,
+            supports_raw: false,
             virtual_switch_over_zoom_factors: Vec::new(),
         },
     ];

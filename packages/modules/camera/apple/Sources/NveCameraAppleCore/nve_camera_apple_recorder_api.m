@@ -3,7 +3,59 @@
 #import "nve_camera_apple_internal.h"
 
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
+
+AVFileType nve_cam_apple_recorder_file_type_for_path(NSString* path) {
+  NSString* ext = path.pathExtension.lowercaseString;
+  if ([ext isEqualToString:@"mov"] || [ext isEqualToString:@"qt"]) {
+    return AVFileTypeQuickTimeMovie;
+  }
+  return AVFileTypeMPEG4;
+}
+
+uint64_t nve_cam_apple_recorder_file_size_at_path(NSString* path) {
+  if (path.length == 0u) return 0u;
+  struct stat st;
+  if (stat(path.fileSystemRepresentation, &st) != 0 || st.st_size < 0) return 0u;
+  return (uint64_t)st.st_size;
+}
+
+CMSampleBufferRef nve_cam_apple_recorder_copy_sample_with_offset(
+    CMSampleBufferRef sb, int64_t offset_ns) {
+  if (offset_ns == 0) {
+    CFRetain(sb);
+    return sb;
+  }
+  CMItemCount count = 0;
+  if (CMSampleBufferGetSampleTimingInfoArray(sb, 0, NULL, &count) != noErr || count <= 0) {
+    return NULL;
+  }
+  CMSampleTimingInfo stack_info[8];
+  CMSampleTimingInfo* timing = stack_info;
+  if (count > 8) {
+    timing = (CMSampleTimingInfo*)malloc((size_t)count * sizeof(CMSampleTimingInfo));
+    if (timing == NULL) return NULL;
+  }
+  OSStatus st = CMSampleBufferGetSampleTimingInfoArray(sb, count, timing, &count);
+  CMSampleBufferRef out = NULL;
+  if (st == noErr) {
+    const CMTime offset = CMTimeMake(offset_ns, 1000000000);
+    for (CMItemCount i = 0; i < count; ++i) {
+      if (CMTIME_IS_NUMERIC(timing[i].presentationTimeStamp)) {
+        timing[i].presentationTimeStamp = CMTimeSubtract(timing[i].presentationTimeStamp, offset);
+      }
+      if (CMTIME_IS_NUMERIC(timing[i].decodeTimeStamp)) {
+        timing[i].decodeTimeStamp = CMTimeSubtract(timing[i].decodeTimeStamp, offset);
+      }
+    }
+    (void)CMSampleBufferCreateCopyWithNewTiming(kCFAllocatorDefault, sb, count, timing, &out);
+  }
+  if (timing != stack_info) {
+    free(timing);
+  }
+  return out;
+}
 
 static NveCameraAppleRecorderObj* nve_rec_obj(NveCameraAppleRecorder* rec) {
   if (rec == NULL || rec->retained_obj == NULL) return nil;
@@ -19,7 +71,7 @@ NveCameraAppleRecorder* nve_camera_apple_recorder_start_ex(
     bool enable_hdr,
     int32_t* out_status) {
   NveCameraAppleRecorderObj* obj = nve_cam_apple_recorder_obj_start_ex(
-      output_path_utf8, width, height, bitrate_bps, enable_audio, enable_hdr, out_status);
+      output_path_utf8, width, height, bitrate_bps, enable_audio, enable_hdr, out_status, NULL);
   if (obj == nil) return NULL;
   NveCameraAppleRecorder* rec = (NveCameraAppleRecorder*)calloc(1u, sizeof(NveCameraAppleRecorder));
   if (rec == NULL) {
@@ -47,8 +99,8 @@ void nve_camera_apple_recorder_set_min_disk_bytes(
   nve_cam_apple_recorder_obj_set_min_disk_bytes(nve_rec_obj(rec), min_stop_bytes);
 }
 
-uint64_t nve_cam_apple_volume_available_ns(NSString* path) {
-  if (path.length == 0u) return 0u;
+static NSString* nve_resolve_existing_volume_probe(NSString* path) {
+  if (path.length == 0u) return nil;
   NSString* probe = path;
   NSFileManager* fm = [NSFileManager defaultManager];
   while (probe.length > 1u && ![fm fileExistsAtPath:probe]) {
@@ -56,6 +108,27 @@ uint64_t nve_cam_apple_volume_available_ns(NSString* path) {
     if (parent.length == 0u || [parent isEqualToString:probe]) break;
     probe = parent;
   }
+  return [fm fileExistsAtPath:probe] ? probe : nil;
+}
+
+bool nve_cam_apple_volume_available_statvfs_ns(NSString* path, uint64_t* out_bytes) {
+  if (out_bytes != NULL) *out_bytes = 0u;
+  NSString* probe = nve_resolve_existing_volume_probe(path);
+  if (probe == nil) return false;
+  struct statvfs sfs;
+  if (statvfs(probe.fileSystemRepresentation, &sfs) != 0) return false;
+  const uint64_t avail = (uint64_t)sfs.f_bavail;
+  const uint64_t bsize = (uint64_t)sfs.f_frsize;
+  if (out_bytes != NULL) {
+    *out_bytes = (bsize > 0u && avail <= UINT64_MAX / bsize) ? (avail * bsize) : UINT64_MAX;
+  }
+  return true;
+}
+
+bool nve_cam_apple_volume_available_ns(NSString* path, uint64_t* out_bytes) {
+  if (out_bytes != NULL) *out_bytes = 0u;
+  NSString* probe = nve_resolve_existing_volume_probe(path);
+  if (probe == nil) return false;
   NSURL* url = [NSURL fileURLWithPath:probe];
   id value = nil;
   NSError* err = nil;
@@ -64,26 +137,26 @@ uint64_t nve_cam_apple_volume_available_ns(NSString* path) {
                       error:&err] &&
       [value isKindOfClass:[NSNumber class]]) {
     const int64_t cap = [(NSNumber*)value longLongValue];
-    if (cap > 0) return (uint64_t)cap;
-  }
-  struct statvfs sfs;
-  if (statvfs(probe.fileSystemRepresentation, &sfs) == 0) {
-    const uint64_t avail = (uint64_t)sfs.f_bavail;
-    const uint64_t bsize = (uint64_t)sfs.f_frsize;
-    if (bsize > 0u && avail <= UINT64_MAX / bsize) {
-      return avail * bsize;
+    if (cap >= 0) {
+      if (out_bytes != NULL) *out_bytes = (uint64_t)cap;
+      return true;
     }
-    return UINT64_MAX;
   }
-  return 0u;
+  return nve_cam_apple_volume_available_statvfs_ns(probe, out_bytes);
+}
+
+bool nve_camera_apple_volume_available_bytes_checked(const char* path_utf8, uint64_t* out_bytes) {
+  if (out_bytes != NULL) *out_bytes = 0u;
+  if (path_utf8 == NULL || path_utf8[0] == '\0') return false;
+  @autoreleasepool {
+    NSString* path = [NSString stringWithUTF8String:path_utf8];
+    return nve_cam_apple_volume_available_ns(path, out_bytes);
+  }
 }
 
 uint64_t nve_camera_apple_volume_available_bytes(const char* path_utf8) {
-  if (path_utf8 == NULL || path_utf8[0] == '\0') return 0u;
-  @autoreleasepool {
-    NSString* path = [NSString stringWithUTF8String:path_utf8];
-    return nve_cam_apple_volume_available_ns(path);
-  }
+  uint64_t bytes = 0u;
+  return nve_camera_apple_volume_available_bytes_checked(path_utf8, &bytes) ? bytes : 0u;
 }
 
 int32_t nve_camera_apple_recorder_append_video_pb(

@@ -74,6 +74,7 @@ fn sample_device(supports_3a: bool, supports_wb: bool) -> CameraDeviceInfo {
         max_exposure_duration_ns: 500_000_000,
         supports_manual_3a: supports_3a,
         supports_wb_gains: supports_wb,
+        supports_raw: true,
         virtual_switch_over_zoom_factors: vec![2.0, 6.0],
     }
 }
@@ -296,6 +297,7 @@ fn property_lifecycle_thermal_interruption_and_disk_policy() {
 
             if reason == CameraInterruptionReason::DeviceDisconnected {
                 assert!(act.release_hardware);
+                assert_eq!(act.pause_recording, was_rec);
                 let end = sm.on_interruption_ended();
                 assert_eq!(end.next_state, CameraSessionState::Ready);
                 assert!(!end.resume_capture && !end.resume_recording);
@@ -321,10 +323,11 @@ fn property_lifecycle_thermal_interruption_and_disk_policy() {
 
     // DiskSpacePolicy monotonicity & overflow safety.
     let disk = DiskSpacePolicy::new(100 * 1024 * 1024, 50 * 1024 * 1024, 500 * 1024 * 1024);
-    assert_eq!(disk.can_start_recording(0), Err(CameraErrorCode::DISK_FULL));
+    assert_eq!(CameraErrorCode::DiskFull as u32, 1001);
+    assert_eq!(disk.can_start_recording(0), Err(CameraErrorCode::DiskFull));
     assert_eq!(
         disk.can_start_recording(disk.min_start_bytes - 1),
-        Err(CameraErrorCode::DISK_FULL)
+        Err(CameraErrorCode::DiskFull)
     );
     assert_eq!(disk.can_start_recording(disk.min_start_bytes), Ok(()));
     assert_eq!(

@@ -153,6 +153,23 @@ impl WebCameraShared {
             .contains_key(&session_id)
     }
 
+    #[inline]
+    pub(crate) fn owns_session_for_surface(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+    ) -> bool {
+        let caller = surface.canonicalize();
+        self.sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&session_id)
+            .is_some_and(|meta| {
+                let owner = meta.owner_surface.canonicalize();
+                caller.is_null() || owner.is_null() || caller == owner
+            })
+    }
+
     #[cfg(target_arch = "wasm32")]
     #[inline]
     pub(crate) fn session_owner(&self, session_id: u32) -> Option<SurfaceToken> {
@@ -295,6 +312,32 @@ impl WebCameraShared {
             .remove(&session_id)
     }
 
+    pub(crate) fn remove_session_for_surface(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+    ) -> Option<WebSessionMeta> {
+        let caller = surface.canonicalize();
+        let removed = {
+            let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+            let allowed = guard.get(&session_id).is_some_and(|meta| {
+                let owner = meta.owner_surface.canonicalize();
+                caller.is_null() || owner.is_null() || caller == owner
+            });
+            if !allowed {
+                return None;
+            }
+            guard.remove(&session_id)
+        };
+        if removed.is_some() {
+            self.frames
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&session_id);
+        }
+        removed
+    }
+
     pub(crate) fn set_frame_observer(
         &self,
         session_id: u32,
@@ -407,6 +450,7 @@ pub fn parse_enumerated_devices(encoded: &str) -> Vec<CameraDeviceInfo> {
             max_exposure_duration_ns: 0,
             supports_manual_3a: false,
             supports_wb_gains: false,
+            supports_raw: false,
             virtual_switch_over_zoom_factors: Vec::new(),
         });
     }

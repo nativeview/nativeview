@@ -3,6 +3,10 @@ use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[allow(dead_code)]
+#[path = "src/policy.rs"]
+mod camera_policy;
+
 fn write_if_changed(path: &Path, content: &str) -> Result<(), Box<dyn Error>> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -16,6 +20,7 @@ fn write_if_changed(path: &Path, content: &str) -> Result<(), Box<dyn Error>> {
 fn main() -> Result<(), Box<dyn Error>> {
     let spec_path = PathBuf::from("spec/camera.nve.rs");
     println!("cargo:rerun-if-changed={}", spec_path.display());
+    println!("cargo:rerun-if-changed=src/policy.rs");
 
     let spec = nve_codegen::parse_hybrid_rust_spec_file(&spec_path)?;
     let files = nve_codegen::generate_hybrid_rust(&spec)?;
@@ -62,9 +67,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                 wrote += 1;
             }
         }
-        if wrote != 4 {
+        let direct_spec = nve_codegen::DirectSpec {
+            spec_rel: "packages/modules/camera/spec/camera.nve.rs".to_owned(),
+            path: spec_path.clone(),
+            cap_dir: "camera".to_owned(),
+            stem: "camera".to_owned(),
+            swift_target: "NveCameraApple".to_owned(),
+        };
+        for pol in nve_codegen::generate_policy_files(
+            &[&camera_policy::CAMERA_POLICY],
+            &[direct_spec],
+        )? {
+            let name = Path::new(&pol.relative_path)
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or_default();
+            if name == "nve_camera_policy.generated.h" {
+                write_if_changed(&inc_dir.join("nve/camera").join(name), &pol.content)?;
+                wrote += 1;
+            }
+        }
+        if wrote != 5 {
             return Err(format!(
-                "expected 4 generated C11 headers for NveCameraAppleCore, wrote {wrote}"
+                "expected 5 generated C11 headers for NveCameraAppleCore, wrote {wrote}"
             )
             .into());
         }
@@ -81,6 +106,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let sources = [
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_ops.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_discovery.m",
+            "apple/Sources/NveCameraAppleCore/nve_camera_apple_format.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_session.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_controls.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_preview.m",

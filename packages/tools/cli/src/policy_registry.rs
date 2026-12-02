@@ -14,4 +14,5 @@ pub const POLICIES: &[&Policy] = &[
     &nve_app_scene::policy::APP_SCENE_SURFACE_POLICY,
     &nve_webview::policy::WEBVIEW_POLICY,
     &nve_video::policy::VIDEO_POLICY,
+    &nve_camera::policy::CAMERA_POLICY,
 ];

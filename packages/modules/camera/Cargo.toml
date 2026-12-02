@@ -19,6 +19,7 @@ serde = { workspace = true, optional = true }
 
 [build-dependencies]
 cc = { workspace = true }
+nve-abi = { workspace = true }
 nve-codegen = { workspace = true }
 
 [dev-dependencies]

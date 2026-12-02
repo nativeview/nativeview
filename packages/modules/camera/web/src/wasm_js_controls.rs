@@ -8,13 +8,18 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(inline_js = "
 function cancelRamp(e) {
   if (e && typeof e.zoomRampCancel === 'function') {
-    try { e.zoomRampCancel(); } catch (_) {}
+    const fn = e.zoomRampCancel;
     e.zoomRampCancel = null;
+    try { fn(); } catch (_) {}
   }
 }
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
+}
+
+function hasFiniteRange(r) {
+  return Boolean(r && Number.isFinite(r.min) && Number.isFinite(r.max) && r.max >= r.min);
 }
 
 function applyAdv(vt, adv) {
@@ -24,11 +29,14 @@ function applyAdv(vt, adv) {
 }
 
 function startZoomRamp(e, vt, caps, target, rate) {
-  if (!caps.zoom) return -2;
-  const dst = clamp(target, caps.zoom.min, caps.zoom.max);
+  if (!hasFiniteRange(caps.zoom)) return -2;
+  const minZ = Math.max(1e-3, caps.zoom.min);
+  const maxZ = Math.max(minZ, caps.zoom.max);
+  const dst = clamp(target, minZ, maxZ);
+  const clampedRate = clamp(rate, 0.1, 100.0);
   cancelRamp(e);
   const st = vt.getSettings ? (vt.getSettings() || {}) : {};
-  let cur = Number.isFinite(st.zoom) ? st.zoom : caps.zoom.min;
+  let cur = (Number.isFinite(st.zoom) && st.zoom > 0) ? clamp(st.zoom, minZ, maxZ) : minZ;
   if (Math.abs(dst - cur) < 1e-4) return applyAdv(vt, { zoom: dst });
   let cancelled = false, handle = 0, useRaf = typeof requestAnimationFrame === 'function';
   let lastMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -37,20 +45,34 @@ function startZoomRamp(e, vt, caps, target, rate) {
     try { if (useRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(handle); else clearTimeout(handle); } catch (_) {}
     handle = 0;
   };
-  e.zoomRampCancel = () => { cancelled = true; clear(); };
+  const cancelFn = () => { cancelled = true; clear(); };
+  e.zoomRampCancel = cancelFn;
+  const finish = () => { if (e.zoomRampCancel === cancelFn) e.zoomRampCancel = null; };
+  const schedule = () => {
+    if (cancelled || e.videoTrack !== vt || vt.readyState === 'ended') { finish(); return; }
+    handle = useRaf ? requestAnimationFrame(step) : setTimeout(step, 16);
+  };
   const step = () => {
     handle = 0;
-    if (cancelled || e.videoTrack !== vt || vt.readyState === 'ended') { e.zoomRampCancel = null; return; }
+    if (cancelled || e.videoTrack !== vt || vt.readyState === 'ended') { finish(); return; }
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     const dt = Math.max(0.001, Math.min(0.25, (now - lastMs) / 1000));
     lastMs = now;
-    const delta = rate * dt;
-    cur = Math.abs(dst - cur) <= delta ? dst : (cur + Math.sign(dst - cur) * delta);
-    applyAdv(vt, { zoom: clamp(cur, caps.zoom.min, caps.zoom.max) });
-    if (Math.abs(dst - cur) <= 1e-4) { e.zoomRampCancel = null; return; }
-    handle = useRaf ? requestAnimationFrame(step) : setTimeout(step, 16);
+    const sign = dst > cur ? 1 : -1;
+    const next = cur * Math.pow(2, sign * clampedRate * dt);
+    cur = (sign > 0 ? next >= dst : next <= dst) ? dst : next;
+    const clampedCur = clamp(cur, minZ, maxZ);
+    const done = Math.abs(dst - clampedCur) <= 1e-4;
+    let p;
+    try { p = vt.applyConstraints({ advanced: [{ zoom: clampedCur }] }); } catch (_) { finish(); return; }
+    const afterApply = () => {
+      if (cancelled || done) { finish(); return; }
+      schedule();
+    };
+    if (p && typeof p.then === 'function') p.then(afterApply, afterApply);
+    else afterApply();
   };
-  handle = useRaf ? requestAnimationFrame(step) : setTimeout(step, 16);
+  schedule();
   return 0;
 }
 
@@ -62,7 +84,7 @@ export function nve_web_cam_apply_control_entry(e, kind, v1, v2, v3) {
   try {
     const caps = vt.getCapabilities() || {};
     if (kind === 1) {
-      if (!caps.zoom) return -2;
+      if (!hasFiniteRange(caps.zoom)) return -2;
       cancelRamp(e);
       return applyAdv(vt, { zoom: clamp(v1, caps.zoom.min, caps.zoom.max) });
     }
@@ -76,7 +98,7 @@ export function nve_web_cam_apply_control_entry(e, kind, v1, v2, v3) {
       return -2;
     }
     if (kind === 4) {
-      if (!caps.exposureCompensation) return -2;
+      if (!hasFiniteRange(caps.exposureCompensation)) return -2;
       return applyAdv(vt, { exposureCompensation: clamp(v1, caps.exposureCompensation.min, caps.exposureCompensation.max) });
     }
     if (kind === 5) return startZoomRamp(e, vt, caps, v1, v2);
@@ -84,10 +106,8 @@ export function nve_web_cam_apply_control_entry(e, kind, v1, v2, v3) {
       const adv = {};
       const modes = Array.isArray(caps.exposureMode) ? caps.exposureMode : [];
       if (modes.includes('manual')) adv.exposureMode = 'manual';
-      if (caps.iso && Number.isFinite(caps.iso.min) && Number.isFinite(caps.iso.max)) adv.iso = clamp(v1, caps.iso.min, caps.iso.max);
-      if (caps.exposureTime && Number.isFinite(caps.exposureTime.min) && Number.isFinite(caps.exposureTime.max)) {
-        adv.exposureTime = clamp(v2, caps.exposureTime.min, caps.exposureTime.max);
-      }
+      if (hasFiniteRange(caps.iso)) adv.iso = clamp(v1, caps.iso.min, caps.iso.max);
+      if (hasFiniteRange(caps.exposureTime)) adv.exposureTime = clamp(v2, caps.exposureTime.min, caps.exposureTime.max);
       if (!('iso' in adv) && !('exposureTime' in adv)) return -2;
       return applyAdv(vt, adv);
     }
@@ -104,9 +124,7 @@ export function nve_web_cam_apply_control_entry(e, kind, v1, v2, v3) {
         else return -2;
       } else if (mode === 1) {
         if (modes.includes('manual')) adv.whiteBalanceMode = 'manual';
-        if (caps.colorTemperature && Number.isFinite(caps.colorTemperature.min) && Number.isFinite(caps.colorTemperature.max)) {
-          adv.colorTemperature = clamp(v2, caps.colorTemperature.min, caps.colorTemperature.max);
-        }
+        if (hasFiniteRange(caps.colorTemperature)) adv.colorTemperature = clamp(v2, caps.colorTemperature.min, caps.colorTemperature.max);
         if (!('colorTemperature' in adv) && !('whiteBalanceMode' in adv)) return -2;
       } else return -4;
       void v3;

@@ -140,6 +140,17 @@ pub enum PhotoCaptureFormat {
     RawPlusJpeg = 4,
 }
 
+/// Stable structured error codes emitted on `CameraEvent::Error { code, .. }`.
+#[repr(u32)]
+#[nve_hybrid_enum]
+pub enum CameraErrorCode {
+    DiskFull = 1001,
+    ThermalShutdown = 1002,
+    HardwareDisconnected = 1003,
+    UnsupportedFormat = 1004,
+    ManualControlUnsupported = 1005,
+}
+
 /// 8-byte C-ABI POD capability advertisement (zero heap allocation).
 #[repr(C)]
 #[nve_hybrid_struct(size = 8)]
@@ -184,6 +195,7 @@ pub struct CameraDeviceInfo {
     pub max_exposure_duration_ns: u64,
     pub supports_manual_3a: bool,
     pub supports_wb_gains: bool,
+    pub supports_raw: bool,
     pub virtual_switch_over_zoom_factors: Vec<f32>,
 }
 

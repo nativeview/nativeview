@@ -15,10 +15,10 @@ int32_t nve_cam_apple_set_zoom_impl(
   AVCaptureDevice* dev = nve_session_video_device(session);
   if (dev == nil) return NVE_MOD_NOT_FOUND;
   if (![dev lockForConfiguration:nil]) return NVE_MOD_IO_ERROR;
-  CGFloat clamped = (CGFloat)zoom;
-  if (clamped < dev.minAvailableVideoZoomFactor) clamped = dev.minAvailableVideoZoomFactor;
-  if (clamped > dev.activeFormat.videoMaxZoomFactor) clamped = dev.activeFormat.videoMaxZoomFactor;
-  dev.videoZoomFactor = clamped;
+  if (dev.isRampingVideoZoom) {
+    [dev cancelVideoZoomRamp];
+  }
+  dev.videoZoomFactor = nve_cam_apple_clamp_zoom_for_device(dev, zoom);
   [dev unlockForConfiguration];
   return NVE_MOD_OK;
 #else
@@ -40,12 +40,12 @@ int32_t nve_cam_apple_ramp_zoom_impl(
   AVCaptureDevice* dev = nve_session_video_device(session);
   if (dev == nil) return NVE_MOD_NOT_FOUND;
   if (![dev lockForConfiguration:nil]) return NVE_MOD_IO_ERROR;
-  CGFloat clamped = (CGFloat)zoom;
-  if (clamped < dev.minAvailableVideoZoomFactor) clamped = dev.minAvailableVideoZoomFactor;
-  if (clamped > dev.activeFormat.videoMaxZoomFactor) clamped = dev.activeFormat.videoMaxZoomFactor;
+  const CGFloat clamped = nve_cam_apple_clamp_zoom_for_device(dev, zoom);
+  const float minRate = (float)NVE_CAMERA_MIN_ZOOM_RAMP_RATE_TENTHS / 10.0f;
+  const float maxRate = (float)NVE_CAMERA_MAX_ZOOM_RAMP_RATE_TENTHS / 10.0f;
   float clampedRate = rate;
-  if (clampedRate < 0.1f) clampedRate = 0.1f;
-  if (clampedRate > 100.0f) clampedRate = 100.0f;
+  if (clampedRate < minRate) clampedRate = minRate;
+  if (clampedRate > maxRate) clampedRate = maxRate;
   [dev rampToVideoZoomFactor:clamped withRate:clampedRate];
   [dev unlockForConfiguration];
   return NVE_MOD_OK;
@@ -161,16 +161,35 @@ int32_t nve_cam_apple_set_manual_exposure_impl(
   AVCaptureDevice* dev = nve_session_video_device(session);
   if (dev == nil) return NVE_MOD_NOT_FOUND;
   if (![dev isExposureModeSupported:AVCaptureExposureModeCustom]) return NVE_MOD_UNSUPPORTED;
+  if (![dev lockForConfiguration:nil]) return NVE_MOD_IO_ERROR;
   AVCaptureDeviceFormat* fmt = dev.activeFormat;
-  if (fmt == nil) return NVE_MOD_UNSUPPORTED;
+  if (fmt == nil) {
+    [dev unlockForConfiguration];
+    return NVE_MOD_UNSUPPORTED;
+  }
+  const CMTime minDur = fmt.minExposureDuration;
+  const CMTime maxDur = fmt.maxExposureDuration;
+  const double minSec = CMTIME_IS_NUMERIC(minDur) ? CMTimeGetSeconds(minDur) : 0.0;
+  const double maxSec = CMTIME_IS_NUMERIC(maxDur) ? CMTimeGetSeconds(maxDur) : 0.0;
+  if (!isfinite(minSec) || !isfinite(maxSec) || minSec <= 0.0 || maxSec < minSec) {
+    [dev unlockForConfiguration];
+    return NVE_MOD_UNSUPPORTED;
+  }
   float clampedIso = iso;
   if (clampedIso < fmt.minISO) clampedIso = fmt.minISO;
   if (clampedIso > fmt.maxISO) clampedIso = fmt.maxISO;
-  const int64_t durVal = duration_ns > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)duration_ns;
-  CMTime dur = CMTimeMake(durVal, 1000000000);
-  if (CMTimeCompare(dur, fmt.minExposureDuration) < 0) dur = fmt.minExposureDuration;
-  if (CMTimeCompare(dur, fmt.maxExposureDuration) > 0) dur = fmt.maxExposureDuration;
-  if (![dev lockForConfiguration:nil]) return NVE_MOD_IO_ERROR;
+  const double reqSec = (double)duration_ns * 1e-9;
+  CMTime dur;
+  if (reqSec <= minSec) {
+    dur = minDur;
+  } else if (reqSec >= maxSec) {
+    dur = maxDur;
+  } else {
+    const int64_t clampedNs = (int64_t)llround(reqSec * 1e9);
+    dur = CMTimeMake(clampedNs > 1 ? clampedNs : 1, 1000000000);
+    if (CMTimeCompare(dur, minDur) < 0) dur = minDur;
+    if (CMTimeCompare(dur, maxDur) > 0) dur = maxDur;
+  }
   [dev setExposureModeCustomWithDuration:dur ISO:clampedIso completionHandler:nil];
   [dev unlockForConfiguration];
   return NVE_MOD_OK;
@@ -214,18 +233,20 @@ int32_t nve_cam_apple_set_white_balance_impl(
     return NVE_MOD_OK;
   }
 #if TARGET_OS_IOS
-  if (![dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeLocked] ||
+  if (!dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported ||
       dev.maxWhiteBalanceGain <= 1.0f) {
     return NVE_MOD_UNSUPPORTED;
   }
-  float temp = temperature_k;
-  if (temp < 2000.0f) temp = 2000.0f;
-  if (temp > 10000.0f) temp = 10000.0f;
-  float clampedTint = tint;
-  if (clampedTint < -150.0f) clampedTint = -150.0f;
-  if (clampedTint > 150.0f) clampedTint = 150.0f;
+  const float minTemp = (float)NVE_CAMERA_MIN_WB_TEMPERATURE_K;
+  const float maxTemp = (float)NVE_CAMERA_MAX_WB_TEMPERATURE_K;
+  const float maxTint = (float)NVE_CAMERA_MAX_WB_TINT_ABS;
+  float temp = temperature_k < minTemp ? minTemp : (temperature_k > maxTemp ? maxTemp : temperature_k);
+  float clampedTint = tint < -maxTint ? -maxTint : (tint > maxTint ? maxTint : tint);
   AVCaptureWhiteBalanceTemperatureAndTintValues tt = {temp, clampedTint};
   AVCaptureWhiteBalanceGains gains = [dev deviceWhiteBalanceGainsForTemperatureAndTintValues:tt];
+  if (!isfinite(gains.redGain) || !isfinite(gains.greenGain) || !isfinite(gains.blueGain)) {
+    return NVE_MOD_INVALID_ARG;
+  }
   const float maxGain = dev.maxWhiteBalanceGain;
   if (gains.redGain < 1.0f) gains.redGain = 1.0f;
   if (gains.redGain > maxGain) gains.redGain = maxGain;
@@ -251,17 +272,48 @@ int32_t nve_cam_apple_set_3a_lock_impl(
   if (session == nil) return NVE_MOD_NOT_FOUND;
   AVCaptureDevice* dev = nve_session_video_device(session);
   if (dev == nil) return NVE_MOD_NOT_FOUND;
+
+  bool hasFm = false;
+  AVCaptureFocusMode fm = AVCaptureFocusModeLocked;
+  if (lock_af != 0u) {
+    hasFm = [dev isFocusModeSupported:AVCaptureFocusModeLocked];
+  } else if ([dev isFocusModeSupported:AVCaptureFocusModeContinuousAutoFocus]) {
+    fm = AVCaptureFocusModeContinuousAutoFocus;
+    hasFm = true;
+  } else if ([dev isFocusModeSupported:AVCaptureFocusModeAutoFocus]) {
+    fm = AVCaptureFocusModeAutoFocus;
+    hasFm = true;
+  }
+
+  bool hasEm = false;
+  AVCaptureExposureMode em = AVCaptureExposureModeLocked;
+  if (lock_ae != 0u) {
+    hasEm = [dev isExposureModeSupported:AVCaptureExposureModeLocked];
+  } else if ([dev isExposureModeSupported:AVCaptureExposureModeContinuousAutoExposure]) {
+    em = AVCaptureExposureModeContinuousAutoExposure;
+    hasEm = true;
+  } else if ([dev isExposureModeSupported:AVCaptureExposureModeAutoExpose]) {
+    em = AVCaptureExposureModeAutoExpose;
+    hasEm = true;
+  }
+
+  bool hasWm = false;
+  AVCaptureWhiteBalanceMode wm = AVCaptureWhiteBalanceModeLocked;
+  if (lock_awb != 0u) {
+    hasWm = [dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeLocked];
+  } else if ([dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance]) {
+    wm = AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance;
+    hasWm = true;
+  } else if ([dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeAutoWhiteBalance]) {
+    wm = AVCaptureWhiteBalanceModeAutoWhiteBalance;
+    hasWm = true;
+  }
+
+  if (!hasFm && !hasEm && !hasWm) return NVE_MOD_UNSUPPORTED;
   if (![dev lockForConfiguration:nil]) return NVE_MOD_IO_ERROR;
-  AVCaptureFocusMode fm =
-      lock_af != 0u ? AVCaptureFocusModeLocked : AVCaptureFocusModeContinuousAutoFocus;
-  if ([dev isFocusModeSupported:fm]) dev.focusMode = fm;
-  AVCaptureExposureMode em =
-      lock_ae != 0u ? AVCaptureExposureModeLocked : AVCaptureExposureModeContinuousAutoExposure;
-  if ([dev isExposureModeSupported:em]) dev.exposureMode = em;
-  AVCaptureWhiteBalanceMode wm = lock_awb != 0u
-                                     ? AVCaptureWhiteBalanceModeLocked
-                                     : AVCaptureWhiteBalanceModeContinuousAutoWhiteBalance;
-  if ([dev isWhiteBalanceModeSupported:wm]) dev.whiteBalanceMode = wm;
+  if (hasFm) dev.focusMode = fm;
+  if (hasEm) dev.exposureMode = em;
+  if (hasWm) dev.whiteBalanceMode = wm;
   [dev unlockForConfiguration];
   return NVE_MOD_OK;
 }
@@ -336,9 +388,14 @@ int32_t nve_cam_apple_take_photo_impl(
       os_unfair_lock_lock(&session->_stateLock);
       const bool front = session.isFrontCamera;
       os_unfair_lock_unlock(&session->_stateLock);
+#if TARGET_OS_IOS
+      const uint16_t fallbackOrient = front ? 270u : 90u;
+#else
+      const uint16_t fallbackOrient = 0u;
+#endif
       __weak NveCameraAppleSessionObj* weakSess = session;
       (void)nve_cam_apple_photo_begin(
-          photoOut, request_id, &localOpts, front, 0u, on_done, done_ctx,
+          photoOut, request_id, &localOpts, front, fallbackOrient, on_done, done_ctx,
           ^bool(NveCameraApplePhotoOp* newOp) {
             os_unfair_lock_lock(&session->_stateLock);
             if (nve_session_is_closed(session)) {
@@ -405,10 +462,19 @@ int32_t nve_cam_apple_start_recording_impl(
       }
       NSString* outPath = nve_cam_apple_nsstring_from_view(localOpts.output_path);
       int32_t st = NVE_MOD_INTERNAL_ERROR;
+      bool diskFull = false;
       NveCameraAppleRecorderObj* rec = nve_cam_apple_recorder_obj_start_ex(
           outPath.UTF8String, w, h, localOpts.video_bitrate_bps,
-          localOpts.enable_audio && session.audioOutput != nil, hdr, &st);
+          localOpts.enable_audio && session.audioOutput != nil, hdr, &st, &diskFull);
       if (rec == nil) {
+        if (diskFull) {
+          const NveDirectEventSink sink = nve_cam_apple_get_sink(strongCore);
+          if (sink.emit_fn != NULL) {
+            (void)nve_mod_camera_push_error(
+                sink, session.surface, session_id, NVE_HYBRID_CAMERA_ERROR_CODE_DISK_FULL,
+                nve_c11_str_view("disk full: insufficient free space to start recording"));
+          }
+        }
         nve_mod_camera_start_recording_complete_err(on_done, done_ctx, request_id, st);
         return;
       }

@@ -332,7 +332,12 @@ int32_t nve_cam_apple_list_devices_impl(
           [dev isExposureModeSupported:AVCaptureExposureModeCustom] ? true : false;
       v.supports_wb_gains =
           (dev.maxWhiteBalanceGain > 1.0f &&
-           [dev isWhiteBalanceModeSupported:AVCaptureWhiteBalanceModeLocked])
+           dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported)
+              ? true
+              : false;
+      v.supports_raw =
+          (dev.position == AVCaptureDevicePositionBack &&
+           v.lens_kind != NVE_HYBRID_CAMERA_LENS_KIND_EXTERNAL)
               ? true
               : false;
       NSArray<NSNumber*>* sw = dev.virtualDeviceSwitchOverVideoZoomFactors;
@@ -358,6 +363,7 @@ int32_t nve_cam_apple_list_devices_impl(
       v.max_exposure_duration_ns = 0u;
       v.supports_manual_3a = false;
       v.supports_wb_gains = false;
+      v.supports_raw = false;
       v.virtual_switch_over_zoom_factors_ptr = NULL;
       v.virtual_switch_over_zoom_factors_len = 0u;
 #endif

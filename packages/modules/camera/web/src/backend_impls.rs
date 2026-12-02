@@ -122,7 +122,7 @@ impl CameraAsyncBackend for WebCamera {
         config: CameraSessionConfig,
         on_done: AsyncUnitDone,
     ) -> Option<u64> {
-        if !self.shared.owns_session(session_id) {
+        if !self.shared.owns_session_for_surface(surface, session_id) {
             on_done(Err(NveModStatus::NotFound));
             return None;
         }
@@ -167,13 +167,14 @@ impl CameraAsyncBackend for WebCamera {
             on_done(Err(NveModStatus::InvalidArg));
             return None;
         }
-        if !self.shared.owns_session(session_id) {
+        if !self.shared.owns_session_for_surface(surface, session_id) {
             on_done(Err(NveModStatus::NotFound));
             return None;
         }
         if matches!(
             opts.format,
-            PhotoCaptureFormat::RawDng
+            PhotoCaptureFormat::Heif
+                | PhotoCaptureFormat::RawDng
                 | PhotoCaptureFormat::AppleProRaw
                 | PhotoCaptureFormat::RawPlusJpeg
         ) {
@@ -215,7 +216,7 @@ impl CameraAsyncBackend for WebCamera {
         opts: RecordingOptions,
         on_done: AsyncUnitDone,
     ) -> Option<u64> {
-        if !self.shared.owns_session(session_id) {
+        if !self.shared.owns_session_for_surface(surface, session_id) {
             on_done(Err(NveModStatus::NotFound));
             return None;
         }
@@ -244,7 +245,7 @@ impl CameraAsyncBackend for WebCamera {
         session_id: u32,
         on_done: AsyncVideoDone,
     ) -> Option<u64> {
-        if !self.shared.owns_session(session_id) {
+        if !self.shared.owns_session_for_surface(surface, session_id) {
             on_done(Err(NveModStatus::NotFound));
             return None;
         }

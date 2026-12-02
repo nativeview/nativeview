@@ -2,15 +2,13 @@
 // Word-table keys, schema hashes, default rows, field specs, resource kinds, and value sets for
 // `TableReader` (web-safe). A `0xFF` word / bit means "none".
 {% if !core %}
-import 'generated/nve_tables.generated.dart' show NveTableInfo;
+import 'nve_tables.generated.dart' show NveTableInfo;
 {%- endif %}
 {%- if core || !tables.is_empty() %}
 import '{{ import_prefix }}key64.dart';
 import '{{ import_prefix }}table_reader.dart';
 {%- endif %}
 {% if core %}
-export '../nve_module_tables.generated.dart';
-
 /// Key, row width, and field specs of one generated word table.
 final class NveTableInfo {
   const NveTableInfo(this.name, this.key, this.schemaHash, this.words, this.eventsWord, this.inherited, this.fields);

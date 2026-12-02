@@ -7,6 +7,8 @@
 
 use std::fmt;
 use std::sync::atomic::{AtomicU64, Ordering};
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+use std::sync::Mutex;
 use std::sync::{Arc, RwLock};
 
 use nve_abi::{NveDirectEventSink, OwnedHostOps};
@@ -38,10 +40,17 @@ pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>
 /// Callback invoked whenever a camera session closes so consumers can evict cached frames.
 pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
 
+#[derive(Default)]
+struct FrameConsumers {
+    handler: Option<CameraFrameHandler>,
+    processor: Option<Arc<dyn CameraFrameProcessor>>,
+}
+
 struct NativeFramePipeline {
     gate: Arc<FrameBackpressureGate>,
-    frame_handler: RwLock<Option<CameraFrameHandler>>,
-    frame_processor: RwLock<Option<Arc<dyn CameraFrameProcessor>>>,
+    consumers: RwLock<FrameConsumers>,
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    bridge_sync: Mutex<()>,
     processed_frames: AtomicU64,
 }
 
@@ -49,23 +58,11 @@ impl NativeFramePipeline {
     fn new(max_in_flight: u32) -> Self {
         Self {
             gate: Arc::new(FrameBackpressureGate::new(max_in_flight)),
-            frame_handler: RwLock::new(None),
-            frame_processor: RwLock::new(None),
+            consumers: RwLock::new(FrameConsumers::default()),
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
+            bridge_sync: Mutex::new(()),
             processed_frames: AtomicU64::new(0),
         }
-    }
-
-    #[cfg(any(target_os = "macos", target_os = "ios"))]
-    fn has_any_consumer(&self) -> bool {
-        self.frame_handler
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
-            || self
-                .frame_processor
-                .read()
-                .unwrap_or_else(|e| e.into_inner())
-                .is_some()
     }
 
     /// Routes one zero-copy [`FrameLease`] to the preview handler (if attached) and through the
@@ -74,16 +71,10 @@ impl NativeFramePipeline {
     /// Returns `true` if delivered (or if no processor is attached), `false` if dropped due to
     /// backpressure saturation.
     fn dispatch_frame(&self, session_id: u32, lease: FrameLease) -> bool {
-        let handler = self
-            .frame_handler
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
-        let processor = self
-            .frame_processor
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone();
+        let (handler, processor) = {
+            let guard = self.consumers.read().unwrap_or_else(|e| e.into_inner());
+            (guard.handler.clone(), guard.processor.clone())
+        };
 
         if let Some(cb) = handler {
             if processor.is_some() {
@@ -163,8 +154,8 @@ impl NativeCamera {
     }
 
     #[cfg(any(target_os = "macos", target_os = "ios"))]
-    fn sync_apple_frame_bridge(&self) {
-        if self.pipeline.has_any_consumer() {
+    fn sync_apple_frame_bridge_locked(&self, has_any_consumer: bool) {
+        if has_any_consumer {
             let pipe = Arc::clone(&self.pipeline);
             self.inner
                 .set_frame_handler(Some(Arc::new(move |session_id, lease| {
@@ -175,27 +166,37 @@ impl NativeCamera {
         }
     }
 
+    fn update_consumers(&self, f: impl FnOnce(&mut FrameConsumers)) {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        let _sync_guard = self
+            .pipeline
+            .bridge_sync
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let has_any = {
+            let mut guard = self
+                .pipeline
+                .consumers
+                .write()
+                .unwrap_or_else(|e| e.into_inner());
+            f(&mut guard);
+            guard.handler.is_some() || guard.processor.is_some()
+        };
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        self.sync_apple_frame_bridge_locked(has_any);
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+        let _ = has_any;
+    }
+
     /// Attaches or clears the preview frame handler (e.g., `CameraFrameHub` publisher).
     pub fn set_frame_handler(&self, handler: Option<CameraFrameHandler>) {
-        *self
-            .pipeline
-            .frame_handler
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = handler;
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        self.sync_apple_frame_bridge();
+        self.update_consumers(|c| c.handler = handler);
     }
 
     /// Attaches or clears a zero-copy [`CameraFrameProcessor`] gated by the drop-newest
     /// [`FrameBackpressureGate`].
     pub fn set_frame_processor(&self, processor: Option<Arc<dyn CameraFrameProcessor>>) {
-        *self
-            .pipeline
-            .frame_processor
-            .write()
-            .unwrap_or_else(|e| e.into_inner()) = processor;
-        #[cfg(any(target_os = "macos", target_os = "ios"))]
-        self.sync_apple_frame_bridge();
+        self.update_consumers(|c| c.processor = processor);
     }
 
     /// Pushes one zero-copy [`FrameLease`] through the preview handler and backpressure-gated

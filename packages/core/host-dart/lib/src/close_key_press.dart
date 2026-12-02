@@ -41,11 +41,8 @@ final class CloseKeyPress {
   /// [closeKeyUpConsumed] iff its press was consumed.
   int up(String key) {
     final b = _bit(key);
-    if (b == 0) {
-      return closeKeyUpForward;
-    }
-    if (_inFlight & b == 0) {
-      return 0;
+    if (b == 0 || _inFlight & b == 0) {
+      return b == 0 ? closeKeyUpForward : 0;
     }
     final verdict = closeKeyUpForward | (_consumed & b != 0 ? closeKeyUpConsumed : 0);
     _inFlight &= ~b;

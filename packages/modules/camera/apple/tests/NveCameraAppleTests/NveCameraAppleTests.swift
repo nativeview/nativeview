@@ -1,11 +1,14 @@
 import AVFoundation
 import CameraHybridAbi
 import CNveAbi
+import CoreGraphics
 import CoreVideo
 import Foundation
+import ImageIO
 import NveCameraApple
 import NveCameraAppleCore
 import NveHost
+import UniformTypeIdentifiers
 import XCTest
 
 private final class BytesBox: @unchecked Sendable {
@@ -594,16 +597,26 @@ final class NveCameraAppleTests: XCTestCase {
         }
     }
 
-    func testVolumeCapacityAndDiskFullAutoStop() throws {
+    func testVolumeCapacityAndDiskFullAutoStop() async throws {
         let tmpDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("nve-cam-disk-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: tmpDir) }
 
-        let avail = tmpDir.path.withCString { cPath in
-            nve_camera_apple_volume_available_bytes(cPath)
+        var checkedAvail: UInt64 = 0
+        let okValid = tmpDir.path.withCString { cPath in
+            nve_camera_apple_volume_available_bytes_checked(cPath, &checkedAvail)
         }
-        XCTAssertGreaterThan(avail, 1024 * 1024, "temp volume must report positive available capacity")
+        XCTAssertTrue(okValid, "checked volume query must succeed on temp directory")
+        XCTAssertGreaterThan(checkedAvail, 1024 * 1024, "temp volume must report positive available capacity")
+
+        // Error sentinel must be distinct from 0 bytes free.
+        var errOut: UInt64 = 12345
+        XCTAssertFalse(nve_camera_apple_volume_available_bytes_checked(nil, &errOut))
+        XCTAssertEqual(errOut, 0)
+        var emptyOut: UInt64 = 12345
+        XCTAssertFalse("".withCString { nve_camera_apple_volume_available_bytes_checked($0, &emptyOut) })
+        XCTAssertEqual(emptyOut, 0)
 
         let outUrl = tmpDir.appendingPathComponent("disk_stop.mp4")
         var st: Int32 = -1
@@ -613,13 +626,21 @@ final class NveCameraAppleTests: XCTestCase {
             }
         )
         XCTAssertEqual(st, ModStatus.ok.rawValue)
+
+        // Write 3 frames first so AVAssetWriter starts a session before hitting the disk threshold.
+        let pb = try makeNv12PixelBuffer(width: 160, height: 120, luma: 128, cb: 128, cr: 128)
+        let rawPb = Unmanaged.passUnretained(pb).toOpaque()
+        for f in 0..<3 {
+            XCTAssertEqual(
+                nve_camera_apple_recorder_append_video_pb(rec, rawPb, Int64(f) * 33_333_333),
+                ModStatus.ok.rawValue
+            )
+        }
         // Force disk-full auto-stop threshold above volume capacity.
         nve_camera_apple_recorder_set_min_disk_bytes(rec, UInt64.max)
 
-        let pb = try makeNv12PixelBuffer(width: 160, height: 120, luma: 128, cb: 128, cr: 128)
-        let rawPb = Unmanaged.passUnretained(pb).toOpaque()
         var sawDiskFull = false
-        for f in 0..<20 {
+        for f in 3..<25 {
             let rc = nve_camera_apple_recorder_append_video_pb(rec, rawPb, Int64(f) * 33_333_333)
             if rc == ModStatus.ioError.rawValue {
                 sawDiskFull = true
@@ -627,7 +648,149 @@ final class NveCameraAppleTests: XCTestCase {
             }
         }
         XCTAssertTrue(sawDiskFull, "recorder must auto-stop with IoError once free disk drops below min_stop_bytes")
-        _ = nve_camera_apple_recorder_cancel(rec)
+
+        // Calling stop after disk-full auto-finalize must succeed and yield a playable finalized MP4.
+        var durMs: UInt64 = 0, bytesWritten: UInt64 = 0, outW: UInt32 = 0, outH: UInt32 = 0
+        XCTAssertEqual(
+            nve_camera_apple_recorder_stop(rec, &durMs, &bytesWritten, &outW, &outH),
+            ModStatus.ok.rawValue
+        )
         nve_camera_apple_recorder_destroy(rec)
+        XCTAssertGreaterThan(bytesWritten, 0)
+        let asset = AVURLAsset(url: outUrl)
+        let isPlayable = try await asset.load(.isPlayable)
+        XCTAssertTrue(isPlayable, "disk-full auto-finalized MP4 must be playable")
+    }
+
+    func testExifExtractionAndOrientationPreservingStripping() throws {
+        // Build a 16x12 RGB CGImage and encode JPEG with Orientation=6 + EXIF + GPS + TIFF.
+        let cs = CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 16, height: 12, bitsPerComponent: 8, bytesPerRow: 16 * 4,
+            space: cs, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1.0)
+        ctx.fill(CGRect(x: 0, y: 0, width: 16, height: 12))
+        let cgImg = try XCTUnwrap(ctx.makeImage())
+
+        let jpegData = NSMutableData()
+        let dst = try XCTUnwrap(CGImageDestinationCreateWithData(
+            jpegData, UTType.jpeg.identifier as CFString, 1, nil
+        ))
+        let props: [CFString: Any] = [
+            kCGImagePropertyOrientation: 6,
+            kCGImagePropertyExifDictionary: [
+                kCGImagePropertyExifISOSpeedRatings: [400],
+                kCGImagePropertyExifExposureTime: 0.01,
+                kCGImagePropertyExifFNumber: 1.8,
+                kCGImagePropertyExifFocalLength: 26.0,
+            ],
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 37.7749,
+                kCGImagePropertyGPSLongitude: 122.4194,
+            ],
+            kCGImagePropertyTIFFDictionary: [
+                kCGImagePropertyTIFFMake: "TestCam",
+                kCGImagePropertyTIFFOrientation: 6,
+            ],
+        ]
+        CGImageDestinationAddImage(dst, cgImg, props as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(dst))
+
+        // 1. Verify full EXIF + orientation extraction.
+        var exif = NveCameraApplePhotoExif()
+        let bytes = jpegData as Data
+        bytes.withUnsafeBytes { raw in
+            let ptr = raw.bindMemory(to: UInt8.self).baseAddress
+            nve_camera_apple_extract_photo_exif(ptr, bytes.count, &exif)
+        }
+        XCTAssertEqual(exif.width, 16)
+        XCTAssertEqual(exif.height, 12)
+        XCTAssertTrue(exif.has_orientation)
+        XCTAssertEqual(exif.orientation_deg, 90)
+        XCTAssertEqual(exif.iso, 400.0, accuracy: 0.5)
+        XCTAssertEqual(exif.exposure_duration_ns, 10_000_000)
+        XCTAssertEqual(exif.aperture_f_number, 1.8, accuracy: 0.05)
+        XCTAssertEqual(exif.focal_length_mm, 26.0, accuracy: 0.1)
+
+        // 2. Strip EXIF/GPS/TIFF metadata and verify portrait orientation=6 survives intact.
+        var strippedPtr: UnsafeMutablePointer<UInt8>?
+        let strippedLen = bytes.withUnsafeBytes { raw in
+            let ptr = raw.bindMemory(to: UInt8.self).baseAddress
+            return nve_camera_apple_strip_exif_preserving_orientation(ptr, bytes.count, &strippedPtr)
+        }
+        defer { nve_camera_apple_free_bytes(strippedPtr) }
+        XCTAssertGreaterThan(strippedLen, 0)
+        let strippedData = Data(bytes: try XCTUnwrap(strippedPtr), count: strippedLen)
+
+        let src = try XCTUnwrap(CGImageSourceCreateWithData(strippedData as CFData, nil))
+        let outProps = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+        XCTAssertEqual(outProps[kCGImagePropertyOrientation] as? Int, 6, "portrait orientation must survive EXIF stripping")
+        XCTAssertNil(outProps[kCGImagePropertyGPSDictionary], "GPS dictionary must be stripped")
+        if let outExif = outProps[kCGImagePropertyExifDictionary] as? [CFString: Any] {
+            XCTAssertNil(outExif[kCGImagePropertyExifISOSpeedRatings])
+            XCTAssertNil(outExif[kCGImagePropertyExifExposureTime])
+        }
+        if let outTiff = outProps[kCGImagePropertyTIFFDictionary] as? [CFString: Any] {
+            XCTAssertNil(outTiff[kCGImagePropertyTIFFMake], "TIFF camera make must be stripped")
+        }
+
+        var postExif = NveCameraApplePhotoExif()
+        strippedData.withUnsafeBytes { raw in
+            nve_camera_apple_extract_photo_exif(raw.bindMemory(to: UInt8.self).baseAddress, strippedData.count, &postExif)
+        }
+        XCTAssertTrue(postExif.has_orientation)
+        XCTAssertEqual(postExif.orientation_deg, 90)
+        XCTAssertEqual(postExif.iso, 0.0)
+        XCTAssertEqual(postExif.exposure_duration_ns, 0)
+    }
+
+    func testRawPlusJpegSiblingPathResolutionAndHeifFallbackExtension() throws {
+        func resolve(_ req: String?, fmt: UInt8, heif: Bool) -> (String, String) {
+            var mainBuf = [CChar](repeating: 0, count: 512)
+            var rawBuf = [CChar](repeating: 0, count: 512)
+            if let req {
+                req.withCString { cReq in
+                    nve_camera_apple_resolve_photo_paths(cReq, fmt, heif, &mainBuf, mainBuf.count, &rawBuf, rawBuf.count)
+                }
+            } else {
+                nve_camera_apple_resolve_photo_paths(nil, fmt, heif, &mainBuf, mainBuf.count, &rawBuf, rawBuf.count)
+            }
+            let mainStr = mainBuf.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+            let rawStr = rawBuf.withUnsafeBufferPointer { String(cString: $0.baseAddress!) }
+            return (mainStr, rawStr)
+        }
+
+        // Standard .jpg input -> .jpg + .dng
+        let p1 = resolve("/tmp/shot.jpg", fmt: UInt8(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG), heif: false)
+        XCTAssertEqual(p1.0, "/tmp/shot.jpg")
+        XCTAssertEqual(p1.1, "/tmp/shot.dng")
+
+        // .dng input -> distinct .jpg + .dng (never collides!)
+        let p2 = resolve("/tmp/shot.dng", fmt: UInt8(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG), heif: false)
+        XCTAssertEqual(p2.0, "/tmp/shot.jpg")
+        XCTAssertEqual(p2.1, "/tmp/shot.dng")
+        XCTAssertNotEqual(p2.0, p2.1)
+
+        // Extensionless input -> distinct .jpg + .dng
+        let p3 = resolve("/tmp/shot", fmt: UInt8(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG), heif: false)
+        XCTAssertEqual(p3.0, "/tmp/shot.jpg")
+        XCTAssertEqual(p3.1, "/tmp/shot.dng")
+
+        // Empty path -> single shared UUID stem for RAW+JPEG
+        let p4 = resolve(nil, fmt: UInt8(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG), heif: false)
+        XCTAssertTrue(p4.0.hasSuffix(".jpg"))
+        XCTAssertTrue(p4.1.hasSuffix(".dng"))
+        XCTAssertEqual(
+            (p4.0 as NSString).deletingPathExtension,
+            (p4.1 as NSString).deletingPathExtension,
+            "RAW+JPEG auto-generated paths must share ONE UUID stem"
+        )
+
+        // HEIF fallback to JPEG must emit .jpg, not .heic; true HEIF emits .heic.
+        let pHeifFallback = resolve(nil, fmt: UInt8(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_HEIF), heif: false)
+        XCTAssertTrue(pHeifFallback.0.hasSuffix(".jpg"))
+        let pHeifActual = resolve(nil, fmt: UInt8(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_HEIF), heif: true)
+        XCTAssertTrue(pHeifActual.0.hasSuffix(".heic"))
     }
 }

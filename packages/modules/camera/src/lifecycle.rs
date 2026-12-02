@@ -8,26 +8,15 @@
 use nve_host_services::ServiceError;
 
 use crate::generated::{
-    CameraDeviceInfo, CameraInterruptionReason, CameraSessionState, CameraThermalState,
-    CameraWhiteBalanceMode,
+    CameraDeviceInfo, CameraErrorCode, CameraInterruptionReason, CameraSessionState,
+    CameraThermalState, CameraWhiteBalanceMode,
 };
 use crate::negotiate::clamp_zoom;
-
-/// Stable structured error codes emitted on `CameraEvent::Error { code, .. }`.
-pub struct CameraErrorCode;
-
-impl CameraErrorCode {
-    /// Storage volume fell below the minimum safe free-space threshold for recording.
-    pub const DISK_FULL: u32 = 1001;
-    /// Device thermal pressure forced FPS/HDR/multi-cam degradation or recording pause.
-    pub const THERMAL_THROTTLED: u32 = 1002;
-    /// Active camera hardware disconnected or was permanently revoked by the OS.
-    pub const HARDWARE_LOST: u32 = 1003;
-    /// Requested pixel format, photo format (e.g., RAW/ProRAW), or codec is unsupported.
-    pub const FORMAT_UNSUPPORTED: u32 = 1004;
-    /// Concurrent multi-cam session exceeded hardware ISP/bandwidth budget.
-    pub const MULTI_CAM_BUDGET_EXCEEDED: u32 = 1005;
-}
+use crate::policy::{
+    CAMERA_MAX_WB_TEMPERATURE_K, CAMERA_MAX_WB_TINT_ABS, CAMERA_MAX_ZOOM_RAMP_RATE_TENTHS,
+    CAMERA_MIN_START_DISK_BYTES, CAMERA_MIN_STOP_DISK_BYTES, CAMERA_MIN_WB_TEMPERATURE_K,
+    CAMERA_MIN_ZOOM_RAMP_RATE_TENTHS,
+};
 
 /// Recommended session adjustments for a given [`CameraThermalState`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -242,9 +231,10 @@ impl InterruptionStateMachine {
         }
         let release_hardware = matches!(reason, CameraInterruptionReason::DeviceDisconnected);
         let already_interrupted = self.state == CameraSessionState::Interrupted;
+        let was_recording = self.recording;
         if !already_interrupted {
             self.was_active_before_interrupt = self.state == CameraSessionState::Active;
-            self.was_recording_before_interrupt = self.recording;
+            self.was_recording_before_interrupt = was_recording;
         }
         self.last_reason = Some(reason);
         self.state = CameraSessionState::Interrupted;
@@ -256,8 +246,7 @@ impl InterruptionStateMachine {
             next_state: CameraSessionState::Interrupted,
             pause_capture: !already_interrupted && self.was_active_before_interrupt,
             resume_capture: false,
-            pause_recording: !already_interrupted
-                && (self.was_recording_before_interrupt || (release_hardware && self.recording)),
+            pause_recording: !already_interrupted && was_recording,
             resume_recording: false,
             release_hardware,
         }
@@ -319,9 +308,9 @@ impl InterruptionStateMachine {
 }
 
 /// Default minimum free bytes required to begin a new video recording (100 MiB).
-pub const DEFAULT_MIN_START_DISK_BYTES: u64 = 100 * 1024 * 1024;
+pub const DEFAULT_MIN_START_DISK_BYTES: u64 = CAMERA_MIN_START_DISK_BYTES;
 /// Default minimum free bytes below which an active recording auto-stops cleanly (50 MiB).
-pub const DEFAULT_MIN_STOP_DISK_BYTES: u64 = 50 * 1024 * 1024;
+pub const DEFAULT_MIN_STOP_DISK_BYTES: u64 = CAMERA_MIN_STOP_DISK_BYTES;
 
 /// Decision returned by [`DiskSpacePolicy::should_stop_recording`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,9 +357,9 @@ impl DiskSpacePolicy {
 
     /// Preflight check before opening `AVAssetWriter` / `MediaRecorder`.
     #[inline]
-    pub const fn can_start_recording(&self, available_bytes: u64) -> Result<(), u32> {
+    pub const fn can_start_recording(&self, available_bytes: u64) -> Result<(), CameraErrorCode> {
         if available_bytes < self.min_start_bytes {
-            Err(CameraErrorCode::DISK_FULL)
+            Err(CameraErrorCode::DiskFull)
         } else {
             Ok(())
         }
@@ -418,17 +407,17 @@ impl DiskSpacePolicy {
 }
 
 /// Minimum supported white-balance color temperature in Kelvin.
-pub const MIN_WB_TEMPERATURE_K: f32 = 2_000.0;
+pub const MIN_WB_TEMPERATURE_K: f32 = CAMERA_MIN_WB_TEMPERATURE_K as f32;
 /// Maximum supported white-balance color temperature in Kelvin.
-pub const MAX_WB_TEMPERATURE_K: f32 = 10_000.0;
+pub const MAX_WB_TEMPERATURE_K: f32 = CAMERA_MAX_WB_TEMPERATURE_K as f32;
 /// Minimum supported white-balance green/magenta tint offset.
-pub const MIN_WB_TINT: f32 = -150.0;
+pub const MIN_WB_TINT: f32 = -(CAMERA_MAX_WB_TINT_ABS as f32);
 /// Maximum supported white-balance green/magenta tint offset.
-pub const MAX_WB_TINT: f32 = 150.0;
+pub const MAX_WB_TINT: f32 = CAMERA_MAX_WB_TINT_ABS as f32;
 /// Minimum allowed zoom ramp rate (powers-of-two per second).
-pub const MIN_ZOOM_RAMP_RATE: f32 = 0.1;
+pub const MIN_ZOOM_RAMP_RATE: f32 = (CAMERA_MIN_ZOOM_RAMP_RATE_TENTHS as f32) / 10.0;
 /// Maximum allowed zoom ramp rate (powers-of-two per second).
-pub const MAX_ZOOM_RAMP_RATE: f32 = 100.0;
+pub const MAX_ZOOM_RAMP_RATE: f32 = (CAMERA_MAX_ZOOM_RAMP_RATE_TENTHS as f32) / 10.0;
 
 /// Validated & device-clamped manual exposure pair.
 #[derive(Debug, Clone, Copy, PartialEq)]

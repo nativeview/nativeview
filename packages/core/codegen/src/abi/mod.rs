@@ -351,11 +351,11 @@ pub fn generate_dart_module_tables(tables: &[&TableDesc]) -> Result<GeneratedFil
         &DartTables {
             core: false,
             list_name: "nveModuleTables",
-            import_prefix: "",
+            import_prefix: "../",
             tables: &t,
             value_sets: &sets,
         },
-        format!("{DART}/lib/src/nve_module_tables.generated.dart"),
+        format!("{DART}/lib/src/generated/nve_module_tables.generated.dart"),
     )
 }
 

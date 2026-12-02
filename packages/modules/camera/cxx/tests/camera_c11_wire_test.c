@@ -210,10 +210,10 @@ static void test_host_helpers_and_events(void) {
   const NveHybridCameraDeviceInfoEncodeView devs[2] = {
       {nve_c11_str_view("dev-0"), nve_c11_str_view("Wide"), NVE_HYBRID_CAMERA_POSITION_BACK,
        NVE_HYBRID_CAMERA_LENS_KIND_WIDE, true, true, false, 1.0f, 10.0f, 1.0f, -2.0f, 2.0f, 90u,
-       50.0f, 3200.0f, 100000ull, 500000000ull, true, true, switch_zooms, 2u},
+       50.0f, 3200.0f, 100000ull, 500000000ull, true, true, true, switch_zooms, 2u},
       {nve_c11_str_view("dev-1"), nve_c11_str_view("TrueDepth"), NVE_HYBRID_CAMERA_POSITION_FRONT,
        NVE_HYBRID_CAMERA_LENS_KIND_TRUE_DEPTH, false, false, true, 0.5f, 4.0f, 1.0f, -1.5f, 1.5f, 270u,
-       100.0f, 1600.0f, 500000ull, 250000000ull, false, false, NULL, 0u},
+       100.0f, 1600.0f, 500000ull, 250000000ull, false, false, false, NULL, 0u},
   };
   CHECK(nve_mod_camera_list_devices_reply(&sink_capture, &cap, devs, 2u) == NVE_MOD_OK);
   CHECK(cap.calls == 1u && cap.len > 0u);
@@ -225,8 +225,9 @@ static void test_host_helpers_and_events(void) {
   CHECK(nve_hybrid_camera_decode_camera_device_info(&r, &d0));
   CHECK(nve_hybrid_camera_decode_camera_device_info(&r, &d1));
   CHECK(nve_c11_reader_finish(&r));
-  CHECK(str_eq(d0.id, "dev-0") && d0.sensor_orientation_deg == 90u && d0.supports_manual_3a && d0.min_iso == 50.0f);
-  CHECK(str_eq(d1.name, "TrueDepth") && d1.is_multi_cam && !d1.supports_wb_gains);
+  CHECK(str_eq(d0.id, "dev-0") && d0.sensor_orientation_deg == 90u && d0.supports_manual_3a &&
+        d0.supports_raw && d0.min_iso == 50.0f);
+  CHECK(str_eq(d1.name, "TrueDepth") && d1.is_multi_cam && !d1.supports_wb_gains && !d1.supports_raw);
   NveC11WireReader zr;
   uint32_t zc = 0u;
   CHECK(nve_hybrid_camera_camera_device_info_virtual_switch_over_zoom_factors_iter_init(&d0, &zr, &zc) && zc == 2u);

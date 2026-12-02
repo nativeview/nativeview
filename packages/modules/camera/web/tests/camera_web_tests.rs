@@ -652,3 +652,84 @@ fn late_closed_session_callbacks_emit_zero_events_and_cancel_filter_scopes_surfa
     assert!(CancelFilter::InstanceSession(7, 10).matches(7, 42, 10, surf_b));
     assert!(!CancelFilter::InstanceSession(7, 10).matches(7, 42, 11, surf_b));
 }
+
+#[test]
+fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
+    use nve_abi::SurfaceId;
+    use nve_camera::generated::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
+    use nve_camera::{CameraWhiteBalanceMode, PhotoCaptureFormat, PhotoCaptureOptions};
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    let cam = WebCamera::headless();
+    let surf_a = SurfaceToken::new(SurfaceId::from_raw_or_null(31), 1);
+    let surf_b = SurfaceToken::new(SurfaceId::from_raw_or_null(32), 1);
+    cam.insert_headless_session(sample_meta_for(77, surf_a));
+
+    // Foreign surface `surf_b` must get `NotFound` across session-scoped controls & close.
+    assert_eq!(
+        GeneratedCameraBackend::set_active(&cam, surf_b, 77, false),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::set_zoom(&cam, surf_b, 77, 2.0),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::ramp_zoom(&cam, surf_b, 77, 2.0, 1.5),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::set_white_balance(&cam, surf_b, 77, CameraWhiteBalanceMode::Auto, 5500.0, 0.0),
+        Err(NveModStatus::NotFound)
+    );
+    assert_eq!(
+        GeneratedCameraBackend::close_session(&cam, surf_b, 77),
+        Err(NveModStatus::NotFound)
+    );
+
+    // Non-finite white-balance args must be rejected across ALL modes (Auto, Locked, Manual).
+    for mode in [
+        CameraWhiteBalanceMode::Auto,
+        CameraWhiteBalanceMode::Locked,
+        CameraWhiteBalanceMode::Manual,
+    ] {
+        assert_eq!(
+            GeneratedCameraBackend::set_white_balance(&cam, surf_a, 77, mode, f32::NAN, 0.0),
+            Err(NveModStatus::InvalidArg)
+        );
+        assert_eq!(
+            GeneratedCameraBackend::set_white_balance(&cam, surf_a, 77, mode, 5500.0, f32::INFINITY),
+            Err(NveModStatus::InvalidArg)
+        );
+    }
+
+    // HEIF capture must explicitly return `Unsupported` (not silently emit JPEG/PNG).
+    let status = Arc::new(AtomicI32::new(0));
+    let st_clone = Arc::clone(&status);
+    let _ = CameraAsyncBackend::take_photo(
+        &cam,
+        surf_a,
+        77,
+        PhotoCaptureOptions {
+            flash: nve_camera::CameraFlashMode::Off,
+            quality: 90,
+            enable_hdr: false,
+            enable_shutter_sound: false,
+            output_path: None,
+            format: PhotoCaptureFormat::Heif,
+            preserve_exif: true,
+        },
+        Box::new(move |res| {
+            let code = match res {
+                Ok(_) => NveModStatus::Ok as i32,
+                Err(e) => e as i32,
+            };
+            st_clone.store(code, Ordering::SeqCst);
+        }),
+    );
+    assert_eq!(status.load(Ordering::SeqCst), NveModStatus::Unsupported as i32);
+
+    // Owning surface `surf_a` can mutate and close session 77.
+    assert_eq!(GeneratedCameraBackend::set_active(&cam, surf_a, 77, false), Ok(()));
+    assert_eq!(GeneratedCameraBackend::close_session(&cam, surf_a, 77), Ok(()));
+}

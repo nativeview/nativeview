@@ -479,7 +479,7 @@ mod tests {
             assert!(tmp.join(vectors).is_file(), "missing {vectors}");
         }
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
-        assert!(tmp.join("packages/core/host-dart/lib/src/nve_module_tables.generated.dart").exists());
+        assert!(tmp.join("packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart").exists());
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
         assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h").exists());
         assert!(tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java").exists());

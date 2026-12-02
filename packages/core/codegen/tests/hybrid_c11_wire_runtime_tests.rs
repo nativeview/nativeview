@@ -347,6 +347,7 @@ fn sample_devices() -> Vec<CameraDeviceInfo> {
         max_exposure_duration_ns: 500_000_000,
         supports_manual_3a: true,
         supports_wb_gains: true,
+        supports_raw: true,
         virtual_switch_over_zoom_factors: vec![2.0, 6.0],
     }]
 }
@@ -602,7 +603,7 @@ int main(void) {
       nve_c11_str_view("dev-back-0"), nve_c11_str_view("Back Wide \xF0\x9F\x93\xB7"),
       NVE_HYBRID_CAMERA_POSITION_BACK, NVE_HYBRID_CAMERA_LENS_KIND_TRIPLE,
       true, true, true, 0.5f, 15.0f, 1.0f, -2.5f, 2.5f, 90u,
-      50.0f, 6400.0f, 100000ull, 500000000ull, true, true, switch_zooms, 2u};
+      50.0f, 6400.0f, 100000ull, 500000000ull, true, true, true, switch_zooms, 2u};
   CHECK(nve_mod_camera_list_devices_reply(&sink_cb, &buf, &dev, 1u) == NVE_MOD_OK);
   assert_parity(1u, buf.data, buf.len);
 

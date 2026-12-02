@@ -206,13 +206,13 @@ void test_c11_cpp20_wire_byte_parity() {
   const NveHybridCameraDeviceInfoEncodeView c11_dev = {
       nve_c11_str_view("id-1"), nve_c11_str_view("Rear"), NVE_HYBRID_CAMERA_POSITION_BACK,
       NVE_HYBRID_CAMERA_LENS_KIND_TRIPLE, true, true, true, 0.5f, 15.0f, 1.0f, -3.0f, 3.0f, 90u,
-      50.0f, 3200.0f, 100000ull, 500000000ull, true, true, c11_zooms, 2u};
+      50.0f, 3200.0f, 100000ull, 500000000ull, true, true, true, c11_zooms, 2u};
   NVE_CHECK(nve_mod_camera_list_devices_reply(sink_fn, &sink_out, &c11_dev, 1u) == NVE_MOD_OK);
   cw.clear();
   cw.put_len(1u);
   H::CameraDeviceInfo cpp_dev{"id-1", "Rear", H::CameraPosition::Back, H::CameraLensKind::Triple,
                               true, true, true, 0.5f, 15.0f, 1.0f, -3.0f, 3.0f, 90u,
-                              50.0f, 3200.0f, 100000ull, 500000000ull, true, true, {2.0f, 6.0f}};
+                              50.0f, 3200.0f, 100000ull, 500000000ull, true, true, true, {2.0f, 6.0f}};
   cpp_dev.encode_wire(cw);
   assert_bytes_eq(sink_out.data(), sink_out.size(), cw.bytes());
 

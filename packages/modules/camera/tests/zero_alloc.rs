@@ -113,6 +113,7 @@ fn negotiate_and_orientation_hot_paths_allocate_zero_bytes() {
         max_exposure_duration_ns: 500_000_000,
         supports_manual_3a: true,
         supports_wb_gains: true,
+        supports_raw: true,
         virtual_switch_over_zoom_factors: vec![2.0, 6.0],
     }];
     let formats = vec![

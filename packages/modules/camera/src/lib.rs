@@ -25,6 +25,7 @@ mod memory_fixtures;
 pub mod native;
 pub mod negotiate;
 pub mod orientation;
+pub mod policy;
 pub mod table;
 
 use std::mem::{offset_of, size_of};
@@ -51,7 +52,7 @@ pub use generated::{
     emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed, register_camera_wire_bridge, CameraCapabilities,
     CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraDeviceListChangedEvent,
-    CameraErrorEvent, CameraFlashMode, CameraFormatInfo, CameraInterruptedEvent,
+    CameraErrorCode, CameraErrorEvent, CameraFlashMode, CameraFormatInfo, CameraInterruptedEvent,
     CameraInterruptionReason, CameraLensKind, CameraPermissionState, CameraPixelFormatKind,
     CameraPosition, CameraRecordingProgressEvent, CameraSessionConfig, CameraSessionState,
     CameraSessionStateChangedEvent, CameraStabilizationMode, CameraThermalState,
@@ -63,12 +64,13 @@ pub use generated::{
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
 pub use lifecycle::{
     validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
-    validate_and_clamp_zoom_ramp, CameraErrorCode, ClampedManualExposure, ClampedWhiteBalance,
-    ClampedZoomRamp, DiskSpacePolicy, DiskStopDecision, InterruptionAction,
-    InterruptionStateMachine, ThermalDegradationAction, ThermalDegradationPolicy,
-    DEFAULT_MIN_START_DISK_BYTES, DEFAULT_MIN_STOP_DISK_BYTES, MAX_WB_TEMPERATURE_K, MAX_WB_TINT,
-    MAX_ZOOM_RAMP_RATE, MIN_WB_TEMPERATURE_K, MIN_WB_TINT, MIN_ZOOM_RAMP_RATE,
+    validate_and_clamp_zoom_ramp, ClampedManualExposure, ClampedWhiteBalance, ClampedZoomRamp,
+    DiskSpacePolicy, DiskStopDecision, InterruptionAction, InterruptionStateMachine,
+    ThermalDegradationAction, ThermalDegradationPolicy, DEFAULT_MIN_START_DISK_BYTES,
+    DEFAULT_MIN_STOP_DISK_BYTES, MAX_WB_TEMPERATURE_K, MAX_WB_TINT, MAX_ZOOM_RAMP_RATE,
+    MIN_WB_TEMPERATURE_K, MIN_WB_TINT, MIN_ZOOM_RAMP_RATE,
 };
+pub use policy::CAMERA_POLICY;
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
 pub use native::{CameraFrameHandler, CameraSessionClosedHandler, NativeCamera};
 pub use negotiate::{

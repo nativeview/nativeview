@@ -55,6 +55,11 @@ extern "C" {
 #define nve_camera_apple_recorder_cancel nve_camera_apple_rs_recorder_cancel
 #define nve_camera_apple_recorder_destroy nve_camera_apple_rs_recorder_destroy
 #define nve_camera_apple_volume_available_bytes nve_camera_apple_rs_volume_available_bytes
+#define nve_camera_apple_volume_available_bytes_checked nve_camera_apple_rs_volume_available_bytes_checked
+#define nve_camera_apple_extract_photo_exif nve_camera_apple_rs_extract_photo_exif
+#define nve_camera_apple_strip_exif_preserving_orientation nve_camera_apple_rs_strip_exif_preserving_orientation
+#define nve_camera_apple_free_bytes nve_camera_apple_rs_free_bytes
+#define nve_camera_apple_resolve_photo_paths nve_camera_apple_rs_resolve_photo_paths
 #endif
 
 typedef struct NveCameraAppleCore NveCameraAppleCore;
@@ -171,6 +176,11 @@ void nve_camera_apple_recorder_set_min_disk_bytes(
     NveCameraAppleRecorder* rec,
     uint64_t min_stop_bytes);
 uint64_t nve_camera_apple_volume_available_bytes(const char* path_utf8);
+/* Distinct query-status variant: returns `true` and sets `*out_bytes` (including `0` bytes free)
+ * on success; returns `false` when the volume query itself failed. */
+bool nve_camera_apple_volume_available_bytes_checked(
+    const char* path_utf8,
+    uint64_t* out_bytes);
 int32_t nve_camera_apple_recorder_append_video_pb(
     NveCameraAppleRecorder* rec,
     void* cv_pixel_buffer,
@@ -185,6 +195,37 @@ int32_t nve_camera_apple_recorder_stop(
     uint32_t* out_height);
 int32_t nve_camera_apple_recorder_cancel(NveCameraAppleRecorder* rec);
 void nve_camera_apple_recorder_destroy(NveCameraAppleRecorder* rec);
+
+/* Photo EXIF metadata extraction, orientation-preserving EXIF stripping, and deterministic
+ * paired `RAW+JPEG` path resolution (used by production photo capture and direct tests). */
+typedef struct NveCameraApplePhotoExif {
+  uint32_t width;
+  uint32_t height;
+  uint16_t orientation_deg;
+  bool has_orientation;
+  float iso;
+  uint64_t exposure_duration_ns;
+  float aperture_f_number;
+  float focal_length_mm;
+} NveCameraApplePhotoExif;
+
+void nve_camera_apple_extract_photo_exif(
+    const uint8_t* data_ptr,
+    size_t data_len,
+    NveCameraApplePhotoExif* out_exif);
+size_t nve_camera_apple_strip_exif_preserving_orientation(
+    const uint8_t* data_ptr,
+    size_t data_len,
+    uint8_t** out_ptr);
+void nve_camera_apple_free_bytes(uint8_t* ptr);
+void nve_camera_apple_resolve_photo_paths(
+    const char* requested_path_utf8,
+    uint8_t format,
+    bool actual_is_heif,
+    char* out_main_buf,
+    size_t out_main_cap,
+    char* out_raw_buf,
+    size_t out_raw_cap);
 
 #ifdef __cplusplus
 }
