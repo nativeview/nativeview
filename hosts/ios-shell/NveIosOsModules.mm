@@ -60,6 +60,19 @@ std::shared_ptr<IosDirectOsBundle> copy_active_bundle() {
   return active_bundle();
 }
 
+void set_event_sinks(IosDirectOsBundle &b, NveDirectEventSink sink) {
+  b.app_scene.setEventSink(sink);
+  b.linking.setEventSink(sink);
+  if (sink.emit_fn) b.system_env.startObserving(sink);
+  else b.system_env.stopObserving();
+#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
+  b.webview.setEventSink(sink);
+#endif
+#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+  b.camera_reg.setEventSink(sink);
+#endif
+}
+
 }  // namespace
 
 bool register_os_modules(const NveRuntimeApi *api) noexcept {
@@ -87,27 +100,9 @@ bool register_os_modules(const NveRuntimeApi *api) noexcept {
       if (!ok) return false;
       active_bundle() = b;
     }
-    const NveDirectEventSink sink{nullptr, api->direct_event_emit};
-    b->app_scene.setEventSink(sink);
-    b->linking.setEventSink(sink);
-    b->system_env.startObserving(sink);
-#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
-    b->webview.setEventSink(sink);
-#endif
-#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
-    b->camera_reg.setEventSink(sink);
-#endif
+    set_event_sinks(*b, NveDirectEventSink{nullptr, api->direct_event_emit});
     if (b->torn_down.load(std::memory_order_acquire)) {
-      constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
-      b->app_scene.setEventSink(kNullSink);
-      b->linking.setEventSink(kNullSink);
-      b->system_env.stopObserving();
-#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
-      b->webview.setEventSink(kNullSink);
-#endif
-#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
-      b->camera_reg.setEventSink(kNullSink);
-#endif
+      set_event_sinks(*b, NveDirectEventSink{nullptr, nullptr});
     }
     return true;
   } catch (...) { return false; }
@@ -118,15 +113,11 @@ void unregister_os_modules() noexcept {
     std::shared_ptr<IosDirectOsBundle> old;
     { std::lock_guard<std::mutex> lock(bundle_mu()); old = std::move(active_bundle()); }
     if (old) {
-      constexpr NveDirectEventSink kNullSink{nullptr, nullptr};
       old->torn_down.store(true, std::memory_order_release);
+      set_event_sinks(*old, NveDirectEventSink{nullptr, nullptr});
 #if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
-      old->webview.setEventSink(kNullSink);
       old->webview_reg.unregister();
 #endif
-      old->app_scene.setEventSink(kNullSink);
-      old->linking.setEventSink(kNullSink);
-      old->system_env.stopObserving();
 #if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
       old->camera_reg.unregister();
 #endif
