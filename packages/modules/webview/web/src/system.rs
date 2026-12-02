@@ -66,10 +66,10 @@ impl WebViewWebSystem {
             return;
         };
         let sid = row.session_id();
+        if let Some(prev_sid) = self.registry.detach_node_if_other(node, sid) {
+            crate::wasm_impl::detach_session_iframe(self.registry.registry_id(), prev_sid);
+        }
         if sid == 0 {
-            if let Some(prev_sid) = self.registry.detach_node(node) {
-                crate::wasm_impl::detach_session_iframe(self.registry.registry_id(), prev_sid);
-            }
             if let Some(valid) = validate_webview_url(row.initial_url()) {
                 let existing = el.get_attribute("src");
                 if crate::registry::should_apply_iframe_src(existing.as_deref(), valid) {

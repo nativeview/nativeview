@@ -282,31 +282,49 @@ void nve_webview_apple_evaluate_script(
   entry.sessionId = session_id;
   entry.doneFn = done_fn;
   entry.doneCtx = done_ctx;
+  NveWebViewEvalEntry *superseded = obj.pendingEvals[reqKey];
   obj.pendingEvals[reqKey] = entry;
   [obj.evalLock unlock];
+  if (superseded != nil && superseded.doneFn != NULL) {
+    superseded.doneFn(superseded.doneCtx, NVE_WEBVIEW_APPLE_CANCELLED, NULL, 0u);
+  }
 
   dispatch_block_t runEval = ^{
+    [obj.evalLock lock];
+    const BOOL stillPending = (obj.pendingEvals[reqKey] == entry);
+    [obj.evalLock unlock];
+    if (!stillPending) return;
+
     NveWebViewAppleSession *s = obj.sessions[@(session_id)];
-    if (s == nil || ![s matchesSurfaceId:surface_id reloadGen:reload_gen] || !s.javascriptEnabled) {
-      const int32_t err = (s != nil && !s.javascriptEnabled)
-                              ? NVE_WEBVIEW_APPLE_PERMISSION_DENIED
-                              : NVE_WEBVIEW_APPLE_NOT_FOUND;
+    int32_t preErr = NVE_WEBVIEW_APPLE_OK;
+    if (s == nil || s.cleanedUp || ![s matchesSurfaceId:surface_id reloadGen:reload_gen]) {
+      preErr = NVE_WEBVIEW_APPLE_NOT_FOUND;
+    } else if (!s.javascriptEnabled) {
+      preErr = NVE_WEBVIEW_APPLE_PERMISSION_DENIED;
+    }
+    if (preErr != NVE_WEBVIEW_APPLE_OK) {
       NveWebViewEvalEntry *removed = nil;
       [obj.evalLock lock];
-      removed = obj.pendingEvals[reqKey];
-      if (removed != nil) [obj.pendingEvals removeObjectForKey:reqKey];
+      if (obj.pendingEvals[reqKey] == entry) {
+        removed = entry;
+        [obj.pendingEvals removeObjectForKey:reqKey];
+      }
       [obj.evalLock unlock];
-      if (removed != nil) removed.doneFn(removed.doneCtx, err, NULL, 0u);
+      if (removed != nil && removed.doneFn != NULL) {
+        removed.doneFn(removed.doneCtx, preErr, NULL, 0u);
+      }
       return;
     }
     [s.webView evaluateJavaScript:js
                 completionHandler:^(id _Nullable result, NSError * _Nullable error) {
                   NveWebViewEvalEntry *removed = nil;
                   [obj.evalLock lock];
-                  removed = obj.pendingEvals[reqKey];
-                  if (removed != nil) [obj.pendingEvals removeObjectForKey:reqKey];
+                  if (obj.pendingEvals[reqKey] == entry) {
+                    removed = entry;
+                    [obj.pendingEvals removeObjectForKey:reqKey];
+                  }
                   [obj.evalLock unlock];
-                  if (removed == nil) return;
+                  if (removed == nil || removed.doneFn == NULL) return;
                   if (error != nil) {
                     removed.doneFn(removed.doneCtx, NVE_WEBVIEW_APPLE_INTERNAL, NULL, 0u);
                     return;

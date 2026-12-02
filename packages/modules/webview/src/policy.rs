@@ -31,19 +31,29 @@ fn starts_with_ignore_ascii_case(haystack: &str, prefix: &str) -> bool {
         .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
 }
 
+#[inline]
+fn has_valid_authority(rest: &str) -> bool {
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or("");
+    !auth.is_empty() && !auth.as_bytes().contains(&b' ')
+}
+
 /// Validates `url` against the NVE WebView navigation allowlist and returns the trimmed URL slice.
 ///
 /// Rules:
+/// - Rejects raw inputs exceeding [`MAX_URL_BYTES`] before trimming leading ASCII spaces.
 /// - Trims optional leading ASCII spaces (`' '`, `0x20`) only (never tabs, newlines, or trailing spaces).
-/// - Rejects empty/whitespace-only strings and URLs exceeding [`MAX_URL_BYTES`].
-/// - Rejects every ASCII control byte (`< 0x20` or `0x7F`, including embedded NUL, CR, LF, TAB).
-/// - Allows only case-insensitive `https://<non-empty>`, `http://<non-empty>`, or exact `about:blank`.
+/// - Rejects empty/whitespace-only strings and every ASCII control byte (`< 0x20` or `0x7F`).
+/// - Allows only case-insensitive `https://<authority>`, `http://<authority>` (non-empty,
+///   space-free authority), or exact `about:blank`.
 /// - Rejects `javascript:`, `data:`, `file:`, `vbscript:`, protocol-relative `//`, and all other schemes.
 #[must_use]
 #[inline]
 pub fn validate_webview_url(url: &str) -> Option<&str> {
+    if url.len() > MAX_URL_BYTES {
+        return None;
+    }
     let trimmed = url.trim_start_matches(' ');
-    if trimmed.is_empty() || trimmed.len() > MAX_URL_BYTES {
+    if trimmed.is_empty() {
         return None;
     }
     if trimmed.bytes().any(|b| b < 0x20 || b == 0x7F) {
@@ -53,10 +63,10 @@ pub fn validate_webview_url(url: &str) -> Option<&str> {
         return None;
     }
     if starts_with_ignore_ascii_case(trimmed, "https://") {
-        return (trimmed.len() > "https://".len()).then_some(trimmed);
+        return has_valid_authority(&trimmed["https://".len()..]).then_some(trimmed);
     }
     if starts_with_ignore_ascii_case(trimmed, "http://") {
-        return (trimmed.len() > "http://".len()).then_some(trimmed);
+        return has_valid_authority(&trimmed["http://".len()..]).then_some(trimmed);
     }
     if trimmed.eq_ignore_ascii_case("about:blank") {
         return Some(trimmed);

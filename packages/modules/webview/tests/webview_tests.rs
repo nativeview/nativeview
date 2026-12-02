@@ -71,11 +71,18 @@ fn url_policy_allows_only_safe_schemes_and_bounds() {
     assert_eq!(too_long.len(), MAX_URL_BYTES + 1);
     assert!(!is_safe_webview_url(&too_long));
 
+    let leading_space_over = format!("{}https://a.com", " ".repeat(MAX_URL_BYTES));
+    assert!(!is_safe_webview_url(&leading_space_over));
+
     for bad in [
         "",
         "   ",
         "https://",
+        "https:// ",
+        "https:///path",
+        "https://foo bar/path",
         "http://",
+        "http:// ",
         "ht tps://x",
         "https ://x",
         "about:blank\t",
@@ -214,6 +221,10 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
     assert_eq!(mem.current_url(s1, sid1).expect("url"), "https://example.com/base");
 
     mem.post_message(s1, sid1, r#"{"ping":1}"#).expect("post_message");
+    assert_eq!(
+        mem.post_message(s2, sid2, r#"{"denied":1}"#),
+        Err(NveModStatus::PermissionDenied)
+    );
     mem.emit_page_message(sid1, "pong").expect("emit_page_message");
     mem.emit_navigation_error(sid1, -1009, "offline").expect("emit_error");
 
@@ -268,4 +279,36 @@ fn memory_webview_lifecycle_events_surface_teardown_and_service_slot() {
         && matches!(ev, WebViewDirectEvent::Error { session_id, code: -1009, .. } if *session_id == sid1)));
     assert!(events.iter().any(|(t, ev)| *t == s2
         && matches!(ev, WebViewDirectEvent::LoadEnd { session_id, .. } if *session_id == sid2)));
+}
+
+#[test]
+fn memory_webview_suppresses_events_for_null_owner_surface() {
+    let rec = Box::new(RecordedEvents::default());
+    let sink = NveDirectEventSink {
+        sink_ctx: (&*rec as *const RecordedEvents) as *mut c_void,
+        emit_fn: Some(record_event_cb),
+    };
+    let mem = MemoryWebView::new();
+    mem.set_event_sink(Some(sink));
+
+    let sid = mem
+        .create_session(
+            SurfaceToken::NULL,
+            WebViewConfig {
+                initial_url: "https://example.com/null-owner".into(),
+                allows_back_forward: true,
+                javascript_enabled: true,
+                user_agent: None,
+            },
+        )
+        .expect("create null-owner session");
+    mem.navigate(SurfaceToken::NULL, sid, "https://example.com/next")
+        .expect("navigate");
+    mem.emit_page_message(sid, "secret").expect("emit_page_message");
+    mem.emit_navigation_error(sid, -1, "err").expect("emit_error");
+
+    assert!(
+        rec.items.lock().expect("lock").is_empty(),
+        "null-owner sessions must never broadcast SurfaceToken::NULL events"
+    );
 }

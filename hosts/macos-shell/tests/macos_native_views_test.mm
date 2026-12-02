@@ -301,8 +301,98 @@ void test_end_to_end_plugins_and_commands() {
     CHECK([host nativeViewForNodeId:kCam] == nil);
     CHECK(camView.nveSessionId == 0u);
 
-    // Direct-FFI loadHtml + evaluateScript cancel tombstone + surface-scoped teardown.
-    webViewHost.loadHtml(webSurface, webSid, "<html><body>ok</body></html>", std::nullopt);
+    // Direct-FFI push-event sink (load_start, load_end, message + SurfaceToken scoping),
+    // live evaluateScript completion, cross-surface oracle protection, duplicate request_id
+    // superseding, and cancel tombstone.
+    struct RecordedWebEvent {
+      NveSurfaceToken target;
+      uint32_t event_id;
+    };
+    std::vector<RecordedWebEvent> wvEvents;
+    NveDirectEventSink wvSink{
+        &wvEvents,
+        [](void *ctx, NveSurfaceToken target, uint32_t service_id, uint32_t event_id,
+           uint32_t /*flags*/, const uint8_t * /*ptr*/, size_t /*len*/) noexcept -> int32_t {
+          if (ctx != nullptr && service_id == NVE_MOD_WEB_VIEW_SERVICE_ID) {
+            static_cast<std::vector<RecordedWebEvent> *>(ctx)->push_back(
+                RecordedWebEvent{target, event_id});
+          }
+          return NVE_MOD_OK;
+        },
+    };
+    webViewHost.setEventSink(wvSink);
+
+    // Cross-surface oracle check: probing another surface's js-disabled session returns NOT_FOUND
+    // (never PERMISSION_DENIED), while its owner receives PERMISSION_DENIED.
+    nve::hybrid::WebViewConfig jsOffCfg{};
+    jsOffCfg.initialUrl = "about:blank";
+    jsOffCfg.allowsBackForward = true;
+    jsOffCfg.javascriptEnabled = false;
+    const uint32_t jsOffSid = webViewHost.createSession(otherSurface, jsOffCfg);
+    int32_t oracleStatus = 0;
+    webViewHost.evaluateScript(webSurface, 9002u, jsOffSid, "1 + 1",
+                               [&](int32_t st, std::string) { oracleStatus = st; });
+    CHECK(oracleStatus == NVE_MOD_NOT_FOUND);
+    int32_t ownerDeniedStatus = 0;
+    webViewHost.evaluateScript(otherSurface, 9003u, jsOffSid, "1 + 1",
+                               [&](int32_t st, std::string) { ownerDeniedStatus = st; });
+    CHECK(ownerDeniedStatus == NVE_MOD_PERMISSION_DENIED);
+    webViewHost.closeSession(otherSurface, jsOffSid);
+
+    // Null-owner session must never broadcast SurfaceToken::NULL events.
+    nve::hybrid::WebViewConfig nullCfg{};
+    nullCfg.initialUrl = "about:blank";
+    nullCfg.allowsBackForward = true;
+    nullCfg.javascriptEnabled = true;
+    const uint32_t nullSid = webViewHost.createSession(NveSurfaceToken{0u, 0u}, nullCfg);
+    webViewHost.loadHtml(NveSurfaceToken{0u, 0u}, nullSid, "<html><body>n</body></html>", std::nullopt);
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    for (const auto &ev : wvEvents) {
+      CHECK(ev.target.surface_id != 0u);
+    }
+    webViewHost.closeSession(NveSurfaceToken{0u, 0u}, nullSid);
+
+    // Live loadHtml + evaluateScript completion + script message bridge + surface-scoped events.
+    wvEvents.clear();
+    webViewHost.loadHtml(
+        webSurface, webSid,
+        "<html><body><script>window.webkit.messageHandlers.nve.postMessage('hi-nve');</script>ok</body></html>",
+        std::nullopt);
+    bool evalFinished = false;
+    int32_t evalStatus = -999;
+    std::string evalResult;
+    webViewHost.evaluateScript(webSurface, 9004u, webSid, "20 + 22",
+                               [&](int32_t st, std::string res) {
+                                 evalStatus = st;
+                                 evalResult = std::move(res);
+                                 evalFinished = true;
+                               });
+    auto hasWebSurfaceEvent = [&] {
+      for (const auto &ev : wvEvents) {
+        if (ev.target.surface_id == webSurface.surface_id &&
+            ev.target.reload_gen == webSurface.reload_gen) {
+          return true;
+        }
+      }
+      return false;
+    };
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:3.0];
+    while ((!evalFinished || !hasWebSurfaceEvent()) && [deadline timeIntervalSinceNow] > 0) {
+      [[NSRunLoop currentRunLoop] runMode:NSDefaultRunLoopMode
+                               beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    }
+    CHECK(evalFinished && evalStatus == NVE_MOD_OK && evalResult == "42");
+    CHECK(hasWebSurfaceEvent());
+    for (const auto &ev : wvEvents) {
+      const bool isWeb = (ev.target.surface_id == webSurface.surface_id &&
+                          ev.target.reload_gen == webSurface.reload_gen);
+      const bool isOther = (ev.target.surface_id == otherSurface.surface_id &&
+                            ev.target.reload_gen == otherSurface.reload_gen);
+      CHECK(isWeb || isOther);
+    }
+    webViewHost.setEventSink(NveDirectEventSink{nullptr, nullptr});
+
+    // Cancel tombstone prevents execution.
     int32_t cancelStatus = 0;
     webViewHost.cancel(webSurface, 9001u);
     webViewHost.evaluateScript(webSurface, 9001u, webSid, "1 + 1", [&](int32_t st, std::string) {
@@ -337,6 +427,28 @@ void test_end_to_end_plugins_and_commands() {
   CHECK(weakWeb == nil);
   CHECK(weakWk == nil);
   CHECK(weakCam == nil);
+
+  // Container-outlives-isolated-host refcount safety (no UAF when container deallocates after host).
+  @autoreleasepool {
+    NveAppleWebViewContainer *survivingContainer = nil;
+    {
+      nve::webview::apple::AppleWebViewHost isolatedHost(/*isolated=*/true);
+      const NveSurfaceToken tok{99u, 1u};
+      nve::hybrid::WebViewConfig cfg{};
+      cfg.initialUrl = "about:blank";
+      cfg.allowsBackForward = true;
+      cfg.javascriptEnabled = true;
+      const uint32_t sid = isolatedHost.createSession(tok, cfg);
+      survivingContainer =
+          [[NveAppleWebViewContainer alloc] initWithFrame:NSMakeRect(0, 0, 120, 80)
+                                                 registry:isolatedHost.registry()];
+      [survivingContainer applySessionId:sid scrollEnabled:YES];
+      CHECK(survivingContainer.nveAttached);
+    }
+    // `isolatedHost` is destroyed; detaching & deallocating `survivingContainer` must stay clean under ASan.
+    [survivingContainer detachSession];
+    survivingContainer = nil;
+  }
 }
 
 }  // namespace

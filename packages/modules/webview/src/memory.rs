@@ -195,7 +195,9 @@ impl MemoryWebView {
             let sess = st.sessions.get(&session_id).ok_or(NveModStatus::NotFound)?;
             (sess.owner_surface, st.event_sink)
         };
-        if let Some(sink) = sink {
+        if !owner.is_null()
+            && let Some(sink) = sink
+        {
             let bounded = clamp_message_body(body);
             let _ = emit_web_view_message(sink, owner, session_id, bounded);
         }
@@ -215,7 +217,9 @@ impl MemoryWebView {
             sess.is_loading = false;
             (sess.owner_surface, st.event_sink)
         };
-        if let Some(sink) = sink {
+        if !owner.is_null()
+            && let Some(sink) = sink
+        {
             let _ = emit_web_view_error(sink, owner, session_id, code, message);
         }
         Ok(())
@@ -239,7 +243,9 @@ impl MemoryWebView {
         can_go_back: bool,
         can_go_forward: bool,
     ) {
-        if let Some(sink) = sink {
+        if !owner.is_null()
+            && let Some(sink) = sink
+        {
             let _ = emit_web_view_load_start(sink, owner, session_id, url);
             let _ = emit_web_view_load_end(
                 sink,
@@ -552,6 +558,9 @@ impl WebViewBackend for MemoryWebView {
             .get_mut(&session_id)
             .filter(|s| s.matches_caller(surface))
             .ok_or(NveModStatus::NotFound)?;
+        if !sess.javascript_enabled {
+            return Err(NveModStatus::PermissionDenied);
+        }
         sess.posted_messages.push(msg.to_owned());
         Ok(())
     }
