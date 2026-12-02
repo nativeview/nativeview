@@ -139,27 +139,24 @@
            fromConnection:(AVCaptureConnection*)connection {
   (void)connection;
   if (nve_session_is_closed(self) || sampleBuffer == NULL) return;
-  if (output == self.videoOutput) {
+  os_unfair_lock_lock(&_stateLock);
+  AVCaptureVideoDataOutput* vout = self.videoOutput;
+  AVCaptureAudioDataOutput* aout = self.audioOutput;
+  const bool front = self.isFrontCamera;
+  NveCameraAppleRecorderObj* rec = self.recorder;
+  os_unfair_lock_unlock(&_stateLock);
+  if (output == vout) {
     CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sampleBuffer);
     NveCameraAppleCoreObj* coreObj = self.coreObj;
     if (pb != NULL && coreObj != nil) {
       const uint64_t ts_ns =
           nve_cam_cmtime_to_ns_u64(CMSampleBufferGetPresentationTimeStamp(sampleBuffer));
-      os_unfair_lock_lock(&_stateLock);
-      const bool front = self.isFrontCamera;
-      os_unfair_lock_unlock(&_stateLock);
       (void)nve_cam_apple_emit_pb_internal(coreObj, self.sessionId, pb, ts_ns, 0u, front);
     }
-    os_unfair_lock_lock(&_stateLock);
-    NveCameraAppleRecorderObj* rec = self.recorder;
-    os_unfair_lock_unlock(&_stateLock);
     if (rec != nil) {
       (void)nve_cam_apple_recorder_obj_append_video_sb(rec, sampleBuffer);
     }
-  } else if (output == self.audioOutput) {
-    os_unfair_lock_lock(&_stateLock);
-    NveCameraAppleRecorderObj* rec = self.recorder;
-    os_unfair_lock_unlock(&_stateLock);
+  } else if (output == aout) {
     if (rec != nil) {
       (void)nve_cam_apple_recorder_obj_append_audio_sb(rec, sampleBuffer);
     }
@@ -266,13 +263,24 @@ static int32_t nve_configure_session_on_queue(
     return NVE_MOD_INTERNAL_ERROR;
   }
   if (session.audioInput != nil) [cs removeInput:session.audioInput];
-  if (session.videoOutput != nil) [cs removeOutput:session.videoOutput];
-  if (session.audioOutput != nil) [cs removeOutput:session.audioOutput];
-  AVCapturePhotoOutput* oldPhoto = nve_session_photo_output(session);
-  if (oldPhoto != nil) [cs removeOutput:oldPhoto];
-  session.audioInput = nil;
+  os_unfair_lock_lock(&session->_stateLock);
+  AVCaptureVideoDataOutput* oldVideoOut = session.videoOutput;
+  AVCaptureAudioDataOutput* oldAudioOut = session.audioOutput;
+  AVCapturePhotoOutput* oldPhoto = session.photoOutput;
   session.videoOutput = nil;
   session.audioOutput = nil;
+  session.photoOutput = nil;
+  os_unfair_lock_unlock(&session->_stateLock);
+  if (oldVideoOut != nil) {
+    [oldVideoOut setSampleBufferDelegate:nil queue:NULL];
+    [cs removeOutput:oldVideoOut];
+  }
+  if (oldAudioOut != nil) {
+    [oldAudioOut setSampleBufferDelegate:nil queue:NULL];
+    [cs removeOutput:oldAudioOut];
+  }
+  if (oldPhoto != nil) [cs removeOutput:oldPhoto];
+  session.audioInput = nil;
 
   [cs addInput:videoIn];
   session.videoInput = videoIn;
@@ -290,7 +298,6 @@ static int32_t nve_configure_session_on_queue(
       vout = candidate;
     }
   }
-  session.videoOutput = vout;
 
   AVCapturePhotoOutput* newPhoto = nil;
   if (cfg->enable_photo) {
@@ -301,6 +308,7 @@ static int32_t nve_configure_session_on_queue(
     }
   }
 
+  AVCaptureAudioDataOutput* newAudioOut = nil;
   if (cfg->enable_audio) {
     AVCaptureDevice* mic = [AVCaptureDevice defaultDeviceWithMediaType:AVMediaTypeAudio];
     if (mic != nil) {
@@ -312,11 +320,17 @@ static int32_t nve_configure_session_on_queue(
         [aout setSampleBufferDelegate:session queue:session.videoQueue];
         if ([cs canAddOutput:aout]) {
           [cs addOutput:aout];
-          session.audioOutput = aout;
+          newAudioOut = aout;
         }
       }
     }
   }
+
+  os_unfair_lock_lock(&session->_stateLock);
+  session.videoOutput = vout;
+  session.audioOutput = newAudioOut;
+  session.photoOutput = newPhoto;
+  os_unfair_lock_unlock(&session->_stateLock);
 
   [cs commitConfiguration];
 
@@ -327,7 +341,6 @@ static int32_t nve_configure_session_on_queue(
 
   os_unfair_lock_lock(&session->_stateLock);
   session.videoDevice = dev;
-  session.photoOutput = newPhoto;
   session.isFrontCamera = isFront;
   session.activeWidth = w;
   session.activeHeight = h;

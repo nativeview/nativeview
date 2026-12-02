@@ -507,6 +507,11 @@ void nve_cam_apple_recorder_obj_stop_async(
         nve_dispatch_stop_completion(completion, NVE_MOD_OK, 0u, 0u, w, h, has_audio, path);
         return;
       }
+      if (obj.writer.status != AVAssetWriterStatusWriting) {
+        nve_recorder_emit_error_once_locked(obj, "AVAssetWriter failed before stop");
+        nve_dispatch_stop_completion(completion, NVE_MOD_IO_ERROR, dur_ms, 0u, w, h, has_audio, path);
+        return;
+      }
 
       [obj.videoInput markAsFinished];
       if (obj.audioInput != nil) {
@@ -528,7 +533,7 @@ int32_t nve_cam_apple_recorder_obj_cancel(NveCameraAppleRecorderObj* obj) {
   if (obj == nil) return NVE_MOD_INVALID_ARG;
   dispatch_sync(obj.queue, ^{
     @autoreleasepool {
-      if (obj.cancelled) return;
+      if (obj.cancelled || obj.finalized) return;
       obj.active = false;
       obj.cancelled = true;
       obj.finalized = true;

@@ -65,8 +65,8 @@ typedef void (*NveCameraAppleFrameFn)(
     uint32_t session_id,
     const NveVideoFrame* frame);
 
-/* Lifecycle callback invoked whenever a camera session finishes closing (explicit `close_session`,
- * `on_surface_teardown`, or core teardown) so frame hubs can evict its buffered lease. */
+/* Lifecycle callback invoked whenever a camera session finishes closing (`close_session` or
+ * `on_surface_teardown`) so frame hubs can evict its buffered lease. */
 typedef void (*NveCameraAppleSessionClosedFn)(
     void* ctx,
     uint32_t session_id);

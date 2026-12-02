@@ -158,6 +158,33 @@ int main() {
     NVE_CHECK(camView.nveSessionId == 0u);
     NVE_CHECK(camView.nveEventMask == 0u);
 
+    // 3. Regression: releasing an attached NveAppleCameraPreviewView without stopAndCleanup
+    // must detach via CALayer without retaining `self` inside `-dealloc` (zero ARC resurrection),
+    // and switching to an invalid session must reset attachment state so reverting re-attaches.
+    NveCameraAppleCore *core = nve_camera_apple_core_create();
+    NVE_CHECK(core != nullptr);
+    const NveSurfaceToken surf{1u, 1u};
+    const uint32_t sid = nve_camera_apple_core_insert_headless_session(core, surf);
+    NVE_CHECK(sid != 0u);
+    auto livePlugin = nve::apple::make_camera_table_plugin(core);
+    @autoreleasepool {
+      const auto sLive = synth.open(sid, NVE_CAMERA_RESIZE_MODE_COVER, 0u, 0u, 0u);
+      livePlugin->bind(sLive);
+      nve::apple::TablePluginContext liveCtx{&sLive, nullptr, nullptr, nil, nil, 2u, 2u};
+      NveAppleCameraPreviewView *v = (NveAppleCameraPreviewView *)livePlugin->create_view(liveCtx);
+      livePlugin->update_view(v, liveCtx);
+      NVE_CHECK(v.wantsLayer);
+      // Switch to non-existent session, then back to valid session.
+      const auto sBad = synth.open(999999u, NVE_CAMERA_RESIZE_MODE_COVER, 0u, 0u, 0u);
+      livePlugin->bind(sBad);
+      nve::apple::TablePluginContext badCtx{&sBad, nullptr, nullptr, nil, nil, 2u, 2u};
+      livePlugin->update_view(v, badCtx);
+      livePlugin->bind(sLive);
+      livePlugin->update_view(v, liveCtx);
+      // Drop `v` directly without calling stopAndCleanup or destroy_view.
+    }
+    nve_camera_apple_core_destroy(core);
+
     std::puts("nve_apple_camera_test: ALL PASSED");
   }
   return 0;

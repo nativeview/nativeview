@@ -348,7 +348,7 @@ static CALayer* nve_resolve_host_layer(
   if (target_view_or_layer == NULL) return nil;
   if (is_layer) return (__bridge CALayer*)target_view_or_layer;
 #if TARGET_OS_OSX
-  NSView* view = (__bridge NSView*)target_view_or_layer;
+  __unsafe_unretained NSView* view = (__bridge NSView*)target_view_or_layer;
   if (create_if_missing) {
     view.wantsLayer = YES;
   } else if (!view.wantsLayer) {
@@ -357,7 +357,7 @@ static CALayer* nve_resolve_host_layer(
   return view.layer;
 #elif TARGET_OS_IOS || (defined(TARGET_OS_VISION) && TARGET_OS_VISION)
   (void)create_if_missing;
-  UIView* view = (__bridge UIView*)target_view_or_layer;
+  __unsafe_unretained UIView* view = (__bridge UIView*)target_view_or_layer;
   return view.layer;
 #else
   (void)create_if_missing;
@@ -409,6 +409,7 @@ int32_t nve_camera_apple_core_objc_attach_preview(
   NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(coreObj, session_id);
   if (session == nil) return NVE_MOD_NOT_FOUND;
 
+  __block int32_t rc = NVE_MOD_NOT_FOUND;
   dispatch_block_t attachBlock = ^{
     CALayer* hostLayer = nve_resolve_host_layer(target_view_or_layer, is_layer, true);
     if (hostLayer == nil || nve_session_is_closed(session)) return;
@@ -439,10 +440,11 @@ int32_t nve_camera_apple_core_objc_attach_preview(
     }
     [session.previews addObject:binding];
     os_unfair_lock_unlock(&session->_stateLock);
+    rc = NVE_MOD_OK;
   };
   if ([NSThread isMainThread]) attachBlock();
   else dispatch_sync(dispatch_get_main_queue(), attachBlock);
-  return NVE_MOD_OK;
+  return rc;
 }
 
 void nve_camera_apple_core_objc_detach_preview(

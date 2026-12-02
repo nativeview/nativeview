@@ -21,8 +21,8 @@ use crate::{
 /// emitted by a live Apple camera session (or deterministic test emitter).
 pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>;
 
-/// Callback invoked whenever a camera session closes (explicit `close_session`, surface teardown,
-/// or core teardown) so consumers such as `CameraFrameHub` can evict stale retained frames.
+/// Callback invoked whenever a camera session closes (`close_session` or `on_surface_teardown`)
+/// so consumers such as `CameraFrameHub` can evict stale retained frames.
 pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
 
 type RawCore = c_void;

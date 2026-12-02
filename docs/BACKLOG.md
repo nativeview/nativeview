@@ -102,14 +102,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## Postponed / Long-Horizon
 
-- [ ] **L4 Gold-Standard Standalone Cross-Platform Camera (`react-native-vision-camera` Bar)**
-  - `packages/modules/camera` intentionally retains only the typed `CameraPreview` `NativeViewSpec`, 40B `#[repr(C)]` `CameraFrameWireLayout`, and pluggable VisionCamera v5 hybrid adapter contracts (`@protocol NveVisionCameraAppleBridge`, `NveVisionCameraAdapter.kt`, `HybridCameraSession`). All incomplete standalone platform stubs (`NativeCamera`, `InMemoryLinuxCameraBridge`, `InMemoryWindowsMediaCaptureBridge`, standalone `AVCaptureSession`/`CameraX`/`getUserMedia` wrappers) were removed.
-  - Shipping a true L4 standalone cross-platform camera requires a dedicated multi-milestone effort covering:
-    - Real hardware device/lens discovery (wide, ultra-wide, telephoto, logical multi-cam, continuity/external cameras) and explicit format negotiation (4K, HDR10/Dolby Vision, 60/120/240fps, aspect ratios, stabilization modes).
-    - Lifetime-safe zero-copy GPU frame processors (`CVPixelBufferRetain`/`Release`, `AHardwareBuffer_acquire`/`release`, `ID3D11Texture2D`, PipeWire `DMA-BUF`, Web `requestVideoFrameCallback`) with synchronous worklet/callback backpressure.
-    - Production photo capture (RAW/HEIF/JPEG, flash, HDR, quality/speed prioritization, EXIF/orientation) and hardware video+audio muxing (`AVAssetWriter`, `MediaCodec`/`MediaMuxer`, Media Foundation Sink Writer, GStreamer/PipeWire) with pause/resume and disk-full recovery.
-    - Full camera controls (tap-to-focus/exposure metering, ISO/shutter/EV, optical/digital zoom ramps, torch, OIS/EIS, sensor/device rotation handling) and OS lifecycle hardening (backgrounding, phone call / audio-session interruptions, thermal throttling, permissions).
-    - Real physical device QA matrix across iOS, Android (LEGACY/LIMITED/FULL/LEVEL_3), macOS, Windows, Linux, and Web browsers.
+- [ ] **Cross-Platform Camera Slices 3–5 (Android CameraX 1.5+, Windows/Linux Desktop & L4 Physical-Device Hardening)**
+  - Plan: [docs/design/camera.md](./design/camera.md). Slices 0–2 (Direct-FFI spec, `NveVideoFrame` in `nve-abi`, Web E2E, Skia Metal zero-copy NV12 seam, canonical Apple `NveCameraAppleCore` + `skia-shell`/`macos-shell`/`ios-shell`/`swiftui-kit`) are landed (see [CHANGELOG.md](./CHANGELOG.md)).
+  - **Slice 3 — Android (CameraX 1.5+ / `Camera2Interop`) & Flutter (`Texture`)**: real `AHardwareBuffer` / `ImageProxy` zero-copy frame bridge, `PreviewView` + `skia-vulkan` external-texture import, Kotlin/JNI Direct-FFI host (`AndroidCameraHost`), `MediaRecorder`/`Recorder` video+audio muxing, and Flutter `TextureRegistry` adapter.
+  - **Slice 4 — Windows & Linux Desktop**: Windows Media Foundation (`IMFSourceReader`/`IMFSinkWriter` + `ID3D11Texture2D` zero-copy seam) and Linux PipeWire/V4L2 (`DMA-BUF` + GStreamer/VA-API muxing) compiled cleanly for `skia-shell`, `windows-shell`, `gtk-shell`, and `qt-shell`.
+  - **Slice 5 — L4 VisionCamera-Bar Hardening**: physical device QA matrix across iOS, Android (`LEGACY`/`LIMITED`/`FULL`/`LEVEL_3`), macOS, Windows, Linux, and browsers; RAW/ProRAW/HDR10/Dolby Vision, logical multi-cam, manual ISO/shutter/WB, synchronous frame-processor worklets, and disk-full/thermal stress tests.
 
 - [ ] **Cross-Platform `<ShaderView>` / Portable Shader Effects (`packages/modules/shader`)**
   - Standalone opt-in module for custom GPU fragment/effect shaders (typed uniform buffers via `FlatResource`, zero core/backend coupling), lowering one portable shader authoring/IR subset to each host's native consumer: SkSL (`SkRuntimeEffect` on Skia, `RuntimeShader`/AGSL on Android 13+), WGSL/GLSL ES 3.00 (WebGPU/WebGL2 on Web), MSL/Metal AIR (Apple / SwiftUI `[[stitchable]]` / `CAMetalLayer`), SPIR-V/GLSL (Flutter Impeller, Qt 6 `qsb`, GTK4), and DXBC/D3D12 interop (Windows).

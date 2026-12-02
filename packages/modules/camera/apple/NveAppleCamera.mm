@@ -72,6 +72,8 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
       if (nve_camera_apple_core_objc_attach_preview(
               (__bridge void *)coreObj, props.session_id, (__bridge void *)self, false, fit, mirror, orient) == NVE_MOD_OK) {
         _attachedSessionId = props.session_id;
+      } else {
+        _attachedSessionId = 0u;
       }
     } else {
       nve_camera_apple_core_objc_update_preview_layout(
@@ -165,7 +167,14 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
 - (void)dealloc {
   id coreObj = _coreObj;
   if (coreObj != nil && _attachedSessionId != 0u) {
-    nve_camera_apple_core_objc_detach_preview((__bridge void *)coreObj, (__bridge void *)self, false);
+#if TARGET_OS_OSX
+    CALayer *hostLayer = self.wantsLayer ? self.layer : nil;
+#else
+    CALayer *hostLayer = self.layer;
+#endif
+    if (hostLayer != nil) {
+      nve_camera_apple_core_objc_detach_preview((__bridge void *)coreObj, (__bridge void *)hostLayer, true);
+    }
   }
 }
 

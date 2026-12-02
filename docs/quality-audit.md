@@ -112,14 +112,16 @@ Default posture is skepticism: nothing is graded above L1 without verified real 
 
 ## 4. `packages/modules/*` (21 Live Packages; 7 Pure-L0 Crates + `pair` + Legacy Native Views Deleted)
 
-### Special Deep Dive: `packages/modules/camera` — **L1 (Trimmed to VisionCamera Adapter + `CameraPreview` Spec)**
+### Special Deep Dive: `packages/modules/camera` — **L2–L3 (Slices 0–2 Shipped: Direct-FFI Spec, Web E2E, Skia Metal Zero-Copy & Canonical Apple Core; Slices 3–5 Open)**
 
-In **Step 1 Part B**, all half-baked standalone platform stubs (`src/host_service*.rs`, `nve_camera_linux.hpp`, `nve_camera_windows.hpp`, standalone `AVCaptureSession` capture in `NveAppleCamera.mm`, `NveAndroidCameraXBinding.kt`/`NveCameraXAdapter.kt`/`NveCameraPreviewComposable.kt`, `camera/web/`, and `react-native/windows/`) were **deleted**, and `react-native/package.json` was corrected to state honestly that `@nve/camera` is an optional VisionCamera adapter / `CameraPreview` binding.
+Legacy VisionCamera v5 / Nitro / RN camera shims were deleted in Slice 0 and replaced by a standalone Direct-FFI camera architecture ([docs/design/camera.md](./design/camera.md)):
 
-- **Retained Adapter Surface (Keep & Harden)**:
-  - Typed `CameraPreview` `NativeViewSpec` + 40B `#[repr(C)]` `CameraFrameWireLayout` (`src/spec.rs`, `src/frame.rs`).
-  - Pluggable **VisionCamera hybrid adapter contracts** (`@protocol NveVisionCameraAppleBridge`, `interface VisionCameraSessionBridge` / `NveVisionCameraAdapter.kt`, `HybridCameraSession` in `nve_vision_camera_hybrid.hpp`) — note these still need compilation/verification against real Margelo VisionCamera v5 headers.
-- **Postponed**: Full standalone L4 Gold-Standard cross-platform camera (the `react-native-vision-camera` bar) is tracked honestly in [docs/BACKLOG.md](./BACKLOG.md#postponed--long-horizon).
+- **Shipped (Slices 0–2)**:
+  - Single-source `spec/camera.nve.rs` (`interface_id = 0x0019`, `SLOT_CAMERA`, `surface_scoped = true`, 18 methods, 6 events), slim 3-word `CameraPreviewTable` (`nve.camera.preview`), format negotiator, `f64` orientation math, `MemoryCameraBackend`, and single-source `NveVideoFrame` in `packages/core/abi` + `ExternalFrameLease`/`ExternalFrameHub` in `nve-resources`.
+  - **Web (`packages/modules/camera/web`)**: Real `navigator.mediaDevices`, `<video>` DOM attach, `MediaStreamTrackProcessor`/`rVFC`, `ImageCapture` + canvas fallback, `MediaRecorder` codec prober, Kitchen Sink showcase (`CameraShowcaseCard`), verified by live Chromium CDP E2E (`0` console errors).
+  - **Skia Metal Zero-Copy (`packages/modules/camera/skia`, `packages/backends/skia`)**: `CVMetalTextureCache` BGRA8 + bi-planar NV12 `YUVABackendTextures`, push-based `MTLCommandBuffer::addCompletedHandler` retirement, 3-round `DirectContext::abandon()` recovery, and live macOS Metal pixel + zero-alloc verification.
+  - **Apple (`NveCameraAppleCore` + `NveCameraApple` + `hosts/{skia-shell,macos-shell,ios-shell,swiftui-kit}`)**: Single ARC Objective-C core directly on codegen'd `NveModCameraHostOps` + `CameraHybridWire.generated.h` (`AVCaptureSession`, `AVCapturePhotoOutput`, `AVAssetWriter` pause/resume PTS adjustment, zero-copy `CVPixelBuffer`→`NveVideoFrame`, `surface_scoped` teardown), verified across Cargo, CMake, SwiftPM `-warnings-as-errors`, `macos-shell` ASan/UBSan CTests, and `iphonesimulator` `-Werror`.
+- **Remaining (Slices 3–5)**: Android CameraX 1.5+ / `Camera2Interop` & Flutter `Texture` (Slice 3), Windows Media Foundation & Linux PipeWire desktop backends (Slice 4), and L4 VisionCamera-bar physical device QA + advanced HDR/RAW/multi-cam hardening (Slice 5) are tracked in [docs/BACKLOG.md](./BACKLOG.md#postponed--long-horizon).
 
 ### Remaining & Deleted Module Crates
 
