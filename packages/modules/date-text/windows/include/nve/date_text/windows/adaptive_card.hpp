@@ -131,18 +131,35 @@ namespace detail {
   return a > b ? (static_cast<uint64_t>(a) - static_cast<uint64_t>(b)) : 0u;
 }
 
-inline void append_u64(std::string& out, uint64_t v) {
+struct StackBuf {
+  char* data = nullptr;
+  size_t cap = 0u;
+  size_t len = 0u;
+
+  void push_back(char c) noexcept {
+    if (len < cap) data[len++] = c;
+  }
+  void append(const char* p, size_t n) noexcept {
+    const size_t avail = cap - len;
+    const size_t take = n < avail ? n : avail;
+    for (size_t i = 0u; i < take; ++i) data[len++] = p[i];
+  }
+  void append(std::string_view sv) noexcept { append(sv.data(), sv.size()); }
+  [[nodiscard]] std::string_view view() const noexcept { return std::string_view(data, len); }
+};
+
+inline void append_u64(StackBuf& out, uint64_t v) noexcept {
   char buf[24]{};
   const auto res = std::to_chars(buf, buf + sizeof(buf), v);
   out.append(buf, static_cast<size_t>(res.ptr - buf));
 }
 
-inline void append_2d(std::string& out, uint32_t v) {
+inline void append_2d(StackBuf& out, uint32_t v) noexcept {
   const char d[2] = {static_cast<char>('0' + (v / 10u) % 10u), static_cast<char>('0' + (v % 10u))};
   out.append(d, 2u);
 }
 
-inline void append_year4(std::string& out, int64_t year) {
+inline void append_year4(StackBuf& out, int64_t year) noexcept {
   uint64_t mag = 0u;
   if (year < 0) {
     out.push_back('-');
@@ -157,7 +174,7 @@ inline void append_year4(std::string& out, int64_t year) {
   out.append(buf, len);
 }
 
-inline void append_hms(std::string& out, uint64_t total_secs) {
+inline void append_hms(StackBuf& out, uint64_t total_secs) noexcept {
   const uint64_t hours = total_secs / 3600u;
   const uint32_t mins = static_cast<uint32_t>((total_secs % 3600u) / 60u);
   const uint32_t secs = static_cast<uint32_t>(total_secs % 60u);
@@ -174,7 +191,7 @@ inline void append_hms(std::string& out, uint64_t total_secs) {
   }
 }
 
-inline void append_compact_duration(std::string& out, uint64_t total_secs) {
+inline void append_compact_duration(StackBuf& out, uint64_t total_secs) noexcept {
   if (total_secs == 0u) {
     out.append("0s");
   } else if (total_secs < 60u) {
@@ -215,10 +232,13 @@ inline void append_compact_duration(std::string& out, uint64_t total_secs) {
 
 }  // namespace detail
 
-/// Deterministic static formatter matching `nve_date_text::DateText::format_into` across all 6
-/// modes, negative years, fallback overrides, and `INT64_MIN..INT64_MAX` extremes.
-[[nodiscard]] inline std::string format_at(const DateTextData& data, int64_t effective_epoch_s) {
-  std::string out;
+/// Zero-allocation stack-buffer resolver matching `nve_date_text::DateText::format_into` across
+/// all 6 modes, negative years, fallback overrides, and `INT64_MIN..INT64_MAX` extremes.
+/// Borrows `data.fallback` verbatim (zero heap allocations for arbitrary-length fallbacks) and
+/// formats computed strings into `buf` (max computed length is 22 bytes).
+[[nodiscard]] inline std::string_view resolve_view(const DateTextData& data, int64_t effective_epoch_s,
+                                                   char (&buf)[64]) noexcept {
+  detail::StackBuf out{buf, sizeof(buf), 0u};
   switch (data.mode) {
     case DateTextMode::Timer: {
       if (data.target_epoch_s != 0) {
@@ -226,58 +246,52 @@ inline void append_compact_duration(std::string& out, uint64_t total_secs) {
       } else if (data.start_epoch_s != 0) {
         detail::append_hms(out, detail::clamped_epoch_diff(effective_epoch_s, data.start_epoch_s));
       } else if (!data.fallback.empty()) {
-        out.assign(data.fallback);
+        return data.fallback;
       } else {
-        out.assign("0:00");
+        return "0:00";
       }
-      break;
+      return out.view();
     }
     case DateTextMode::BoundedCountdown: {
       if (data.target_epoch_s == 0 && data.start_epoch_s == 0) {
-        out.assign(data.fallback.empty() ? std::string_view("0:00") : data.fallback);
-        break;
+        return data.fallback.empty() ? std::string_view("0:00") : data.fallback;
       }
       const int64_t effective_now =
           (data.start_epoch_s != 0 && effective_epoch_s < data.start_epoch_s) ? data.start_epoch_s : effective_epoch_s;
       detail::append_hms(out, detail::clamped_epoch_diff(data.target_epoch_s, effective_now));
-      break;
+      return out.view();
     }
     case DateTextMode::Relative: {
       if (data.target_epoch_s == 0 && !data.fallback.empty()) {
-        out.assign(data.fallback);
-        break;
+        return data.fallback;
       }
       detail::append_compact_duration(out, detail::abs_epoch_diff(data.target_epoch_s, effective_epoch_s));
-      break;
+      return out.view();
     }
     case DateTextMode::Offset: {
       if (data.target_epoch_s == 0 && !data.fallback.empty()) {
-        out.assign(data.fallback);
-        break;
+        return data.fallback;
       }
       if (data.target_epoch_s == effective_epoch_s) {
-        out.assign("now");
-      } else {
-        out.push_back(data.target_epoch_s > effective_epoch_s ? '+' : '-');
-        detail::append_compact_duration(out, detail::abs_epoch_diff(data.target_epoch_s, effective_epoch_s));
+        return "now";
       }
-      break;
+      out.push_back(data.target_epoch_s > effective_epoch_s ? '+' : '-');
+      detail::append_compact_duration(out, detail::abs_epoch_diff(data.target_epoch_s, effective_epoch_s));
+      return out.view();
     }
     case DateTextMode::Time: {
       if (data.target_epoch_s == 0 && !data.fallback.empty()) {
-        out.assign(data.fallback);
-        break;
+        return data.fallback;
       }
       const UtcComponents c = utc_components(data.target_epoch_s);
       detail::append_2d(out, c.hour);
       out.push_back(':');
       detail::append_2d(out, c.minute);
-      break;
+      return out.view();
     }
     case DateTextMode::Date: {
       if (data.target_epoch_s == 0 && !data.fallback.empty()) {
-        out.assign(data.fallback);
-        break;
+        return data.fallback;
       }
       const UtcComponents c = utc_components(data.target_epoch_s);
       detail::append_year4(out, c.year);
@@ -285,10 +299,16 @@ inline void append_compact_duration(std::string& out, uint64_t total_secs) {
       detail::append_2d(out, c.month);
       out.push_back('-');
       detail::append_2d(out, c.day);
-      break;
+      return out.view();
     }
   }
-  return out;
+  return "0:00";
+}
+
+/// Deterministic static formatter returning an owning `std::string` via `resolve_view`.
+[[nodiscard]] inline std::string format_at(const DateTextData& data, int64_t effective_epoch_s) {
+  char buf[64]{};
+  return std::string(resolve_view(data, effective_epoch_s, buf));
 }
 
 /// Maps font size in px to the AC 1.5 `TextBlock.size` bucket (`docs/design/widgets.md` §3.2 #3):
@@ -325,7 +345,8 @@ struct DateTextEmitOptions {
 template <JsonSink Sink>
 inline void write_adaptive_card_date_text(Sink& sink, const DateTextData& data, int64_t effective_epoch_s,
                                           const DateTextEmitOptions& opts = {}) {
-  const std::string formatted = format_at(data, effective_epoch_s);
+  char buf[64]{};
+  const std::string_view formatted = resolve_view(data, effective_epoch_s, buf);
   sink.begin_object();
   sink.key("type");
   sink.str("TextBlock");

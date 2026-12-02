@@ -7,6 +7,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <nve/progress/windows/adaptive_card.hpp>
@@ -46,7 +47,11 @@ struct TestJsonWriter {
       const auto c = static_cast<unsigned char>(ch);
       if (c == '"') out.append("\\\"");
       else if (c == '\\') out.append("\\\\");
+      else if (c == '\b') out.append("\\b");
+      else if (c == '\f') out.append("\\f");
       else if (c == '\n') out.append("\\n");
+      else if (c == '\r') out.append("\\r");
+      else if (c == '\t') out.append("\\t");
       else if (c < 0x20u) {
         char esc[7]{};
         std::snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned>(c));
@@ -102,9 +107,14 @@ struct TestJsonWriter {
 
 static_assert(nve::progress::windows::JsonSink<TestJsonWriter>);
 
+// Strict RFC 8259 JSON validator: escapes (+ 4 hex digits for `\uXXXX`), no leading zeros, no duplicate keys.
 struct JsonValidator {
   std::string_view s;
   size_t i = 0u;
+
+  static bool is_hex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+  }
   void ws() {
     while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
   }
@@ -116,8 +126,9 @@ struct JsonValidator {
     }
     return false;
   }
-  bool parse_string() {
+  bool parse_string(std::string* decoded = nullptr) {
     if (!consume('"')) return false;
+    if (decoded != nullptr) decoded->clear();
     while (i < s.size()) {
       const unsigned char c = static_cast<unsigned char>(s[i++]);
       if (c == '"') return true;
@@ -127,8 +138,24 @@ struct JsonValidator {
         const char e = s[i++];
         if (e == 'u') {
           if (i + 4u > s.size()) return false;
+          for (size_t k = 0u; k < 4u; ++k) {
+            if (!is_hex(s[i + k])) return false;
+          }
+          if (decoded != nullptr) {
+            decoded->append("\\u");
+            decoded->append(s.substr(i, 4u));
+          }
           i += 4u;
+        } else if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') {
+          if (decoded != nullptr) {
+            decoded->push_back('\\');
+            decoded->push_back(e);
+          }
+        } else {
+          return false;
         }
+      } else if (decoded != nullptr) {
+        decoded->push_back(static_cast<char>(c));
       }
     }
     return false;
@@ -137,9 +164,20 @@ struct JsonValidator {
     ws();
     if (i < s.size() && s[i] == '-') ++i;
     if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
-    while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    if (s[i] == '0') {
+      ++i;
+      if (i < s.size() && s[i] >= '0' && s[i] <= '9') return false;
+    } else {
+      while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    }
     if (i < s.size() && s[i] == '.') {
       ++i;
+      if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+      while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    }
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+      ++i;
+      if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
       if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
       while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
     }
@@ -151,8 +189,15 @@ struct JsonValidator {
     if (s[i] == '{') {
       ++i;
       if (consume('}')) return true;
+      std::vector<std::string> seen;
       for (;;) {
-        if (!parse_string() || !consume(':') || !parse_value()) return false;
+        std::string key_str;
+        if (!parse_string(&key_str)) return false;
+        for (const std::string& prev : seen) {
+          if (prev == key_str) return false;
+        }
+        seen.push_back(std::move(key_str));
+        if (!consume(':') || !parse_value()) return false;
         if (consume('}')) return true;
         if (!consume(',')) return false;
       }
@@ -189,40 +234,57 @@ struct JsonValidator {
   }
 };
 
+size_t count_occurrences(std::string_view haystack, std::string_view needle) {
+  size_t count = 0u;
+  size_t pos = 0u;
+  while ((pos = haystack.find(needle, pos)) != std::string_view::npos) {
+    ++count;
+    pos += needle.size();
+  }
+  return count;
+}
+
+void test_json_validator_hardening() {
+  CHECK(JsonValidator::valid("{\"a\":0,\"b\":\"\\u0041\"}"));
+  CHECK(!JsonValidator::valid("{\"a\":1,\"a\":2}"));
+  CHECK(!JsonValidator::valid("{\"a\":00}"));
+  CHECK(!JsonValidator::valid("{\"a\":\"\\v\"}"));
+  CHECK(!JsonValidator::valid("{\"a\":\"\\u123x\"}"));
+}
+
 void test_compute_fraction_parity() {
   using namespace nve::progress::windows;
   const float nan = std::numeric_limits<float>::quiet_NaN();
   const float inf = std::numeric_limits<float>::infinity();
 
-  // Indeterminate always wins (even with counts_down + active timer).
   CHECK(!compute_fraction(ProgressData{50.0f, 100.0f, true, false, 100, 200, std::nullopt}, 150).has_value());
   CHECK(!compute_fraction(ProgressData{50.0f, 100.0f, true, true, 100, 200, std::nullopt}, 150).has_value());
 
-  // Determinate & degenerate bounds.
   CHECK(compute_fraction(ProgressData{25.0f, 100.0f, false, false, 0, 0, std::nullopt}, 0) == 0.25f);
   CHECK(compute_fraction(ProgressData{-5.0f, 100.0f, false, false, 0, 0, std::nullopt}, 0) == 0.0f);
   CHECK(compute_fraction(ProgressData{250.0f, 100.0f, false, false, 0, 0, std::nullopt}, 0) == 1.0f);
   CHECK(compute_fraction(ProgressData{nan, 100.0f, false, false, 0, 0, std::nullopt}, 0) == 0.0f);
+  CHECK(compute_fraction(ProgressData{inf, 100.0f, false, false, 0, 0, std::nullopt}, 0) == 0.0f);
+  CHECK(compute_fraction(ProgressData{-inf, 100.0f, false, false, 0, 0, std::nullopt}, 0) == 0.0f);
   CHECK(compute_fraction(ProgressData{10.0f, 0.0f, false, false, 0, 0, std::nullopt}, 0) == 0.0f);
   CHECK(compute_fraction(ProgressData{10.0f, -4.0f, false, false, 0, 0, std::nullopt}, 0) == 0.0f);
   CHECK(compute_fraction(ProgressData{10.0f, inf, false, false, 0, 0, std::nullopt}, 0) == 0.0f);
   CHECK(compute_fraction(ProgressData{10.0f, -inf, false, false, 0, 0, std::nullopt}, 0) == 0.0f);
 
-  // Degenerate bounds still yield 0.0 even when counts_down is true.
+  // Degenerate bounds (including value = ±Inf) yield 0.0 even when counts_down is true.
   CHECK(compute_fraction(ProgressData{10.0f, 0.0f, false, true, 0, 0, std::nullopt}, 0) == 0.0f);
   CHECK(compute_fraction(ProgressData{10.0f, -4.0f, false, true, 0, 0, std::nullopt}, 0) == 0.0f);
   CHECK(compute_fraction(ProgressData{nan, 100.0f, false, true, 0, 0, std::nullopt}, 0) == 0.0f);
+  CHECK(compute_fraction(ProgressData{inf, 100.0f, false, true, 0, 0, std::nullopt}, 0) == 0.0f);
+  CHECK(compute_fraction(ProgressData{-inf, 100.0f, false, true, 0, 0, std::nullopt}, 0) == 0.0f);
 
-  // -0.0 normalizes cleanly to +0.0.
   const std::optional<float> nz = compute_fraction(ProgressData{-0.0f, 100.0f, false, false, 0, 0, std::nullopt}, 0);
   CHECK(nz.has_value() && *nz == 0.0f && !std::signbit(*nz));
 
-  // counts_down inverts determinate and timer intervals.
   CHECK(compute_fraction(ProgressData{25.0f, 100.0f, false, true, 0, 0, std::nullopt}, 0) == 0.75f);
   CHECK(compute_fraction(ProgressData{0.0f, 100.0f, false, true, 0, 0, std::nullopt}, 0) == 1.0f);
   CHECK(compute_fraction(ProgressData{100.0f, 100.0f, false, true, 0, 0, std::nullopt}, 0) == 0.0f);
 
-  // Timer intervals before start, mid-way, and after end.
   CHECK(compute_fraction(ProgressData{0.0f, 1.0f, false, false, 1000, 1100, std::nullopt}, 900) == 0.0f);
   CHECK(compute_fraction(ProgressData{0.0f, 1.0f, false, false, 1000, 1100, std::nullopt}, 1025) == 0.25f);
   CHECK(compute_fraction(ProgressData{0.0f, 1.0f, false, false, 1000, 1100, std::nullopt}, 1200) == 1.0f);
@@ -230,7 +292,6 @@ void test_compute_fraction_parity() {
   CHECK(compute_fraction(ProgressData{0.0f, 1.0f, false, true, 1000, 1100, std::nullopt}, 1025) == 0.75f);
   CHECK(compute_fraction(ProgressData{0.0f, 1.0f, false, true, 1000, 1100, std::nullopt}, 1200) == 0.0f);
 
-  // Extreme int64 range does not overflow.
   const std::optional<float> mid = compute_fraction(
       ProgressData{0.0f, 1.0f, false, false, std::numeric_limits<int64_t>::min(),
                    std::numeric_limits<int64_t>::max(), std::nullopt},
@@ -241,14 +302,15 @@ void test_compute_fraction_parity() {
 void test_adaptive_card_emission_and_scene_decode() {
   using namespace nve::progress::windows;
 
-  // Determinate 2-column weighted ColumnSet.
+  // Determinate 2-column weighted ColumnSet emits `"spacing":"none"` on column 1.
   {
     TestJsonWriter sink;
     ProgressEmitOptions opts{};
     opts.accessible_label = "Syncing";
     write_adaptive_card_progress(sink, ProgressData{35.0f, 100.0f, false, false, 0, 0, std::nullopt}, 0, opts);
     CHECK(JsonValidator::valid(sink.out));
-    CHECK(sink.out.find("\"type\":\"ColumnSet\"") != std::string::npos);
+    CHECK(count_occurrences(sink.out, "\"type\":\"Column\"") == 2u);
+    CHECK(count_occurrences(sink.out, "\"spacing\":\"none\"") == 1u);
     CHECK(sink.out.find("\"width\":35") != std::string::npos);
     CHECK(sink.out.find("\"width\":65") != std::string::npos);
     CHECK(sink.out.find("\"wrap\":true") != std::string::npos);
@@ -257,16 +319,44 @@ void test_adaptive_card_emission_and_scene_decode() {
     CHECK(sink.out.find("\"style\":\"emphasis\"") != std::string::npos);
   }
 
-  // Indeterminate emits centered indicator columns (30/40/30).
+  // `0%` emits a single full-width track column (zero `0`-weight stub, no `"spacing":"none"`).
+  {
+    TestJsonWriter sink;
+    write_adaptive_card_progress(sink, ProgressData{0.0f, 100.0f, false, false, 0, 0, std::nullopt}, 0);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(count_occurrences(sink.out, "\"type\":\"Column\"") == 1u);
+    CHECK(sink.out.find("\"width\":100") != std::string::npos);
+    CHECK(sink.out.find("\"width\":0") == std::string::npos);
+    CHECK(sink.out.find("\"style\":\"emphasis\"") != std::string::npos);
+    CHECK(sink.out.find("\"style\":\"accent\"") == std::string::npos);
+    CHECK(sink.out.find("\"spacing\":\"none\"") == std::string::npos);
+  }
+
+  // `100%` emits a single full-width fill column (zero `0`-weight stub, no `"spacing":"none"`).
+  {
+    TestJsonWriter sink;
+    write_adaptive_card_progress(sink, ProgressData{100.0f, 100.0f, false, false, 0, 0, std::nullopt}, 0);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(count_occurrences(sink.out, "\"type\":\"Column\"") == 1u);
+    CHECK(sink.out.find("\"width\":100") != std::string::npos);
+    CHECK(sink.out.find("\"width\":0") == std::string::npos);
+    CHECK(sink.out.find("\"style\":\"accent\"") != std::string::npos);
+    CHECK(sink.out.find("\"style\":\"emphasis\"") == std::string::npos);
+    CHECK(sink.out.find("\"spacing\":\"none\"") == std::string::npos);
+  }
+
+  // Indeterminate emits 3 columns (30/40/30) with `"spacing":"none"` on columns 1 and 2.
   {
     TestJsonWriter sink;
     write_adaptive_card_progress(sink, ProgressData{50.0f, 100.0f, true, false, 0, 0, std::nullopt}, 0);
     CHECK(JsonValidator::valid(sink.out));
+    CHECK(count_occurrences(sink.out, "\"type\":\"Column\"") == 3u);
+    CHECK(count_occurrences(sink.out, "\"spacing\":\"none\"") == 2u);
     CHECK(sink.out.find("\"width\":30") != std::string::npos);
     CHECK(sink.out.find("\"width\":40") != std::string::npos);
   }
 
-  // End-to-end SceneReader + ProgressTable decode (with 64-bit timer_start_s / timer_end_s and counts_down).
+  // End-to-end SceneReader + ProgressTable decode + missing-row defaults (`total = 1.0f`).
   std::array<NveNodeRow, 2> rows{};
   rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
   rows[1].table_set[0] = 1u;
@@ -279,16 +369,10 @@ void test_adaptive_card_emission_and_scene_decode() {
   };
   const uint64_t t_start = 1700000000ULL;
   const uint64_t t_end = 1700000600ULL;
-  // `nve.progress` (8 words): value, total, (indet:1 | counts_down:1 | tint_bit:1),
-  // timer_start_s(lo,hi), timer_end_s(lo,hi), tint_val.
   std::array<uint32_t, 8> words{
-      f32_bits(0.0f),
-      f32_bits(1.0f),
-      (1u << 1u) | (1u << 2u),  // counts_down=true, tint=Some
-      static_cast<uint32_t>(t_start & 0xFFFFFFFFULL),
-      static_cast<uint32_t>(t_start >> 32u),
-      static_cast<uint32_t>(t_end & 0xFFFFFFFFULL),
-      static_cast<uint32_t>(t_end >> 32u),
+      f32_bits(0.0f), f32_bits(1.0f), (1u << 1u) | (1u << 2u),
+      static_cast<uint32_t>(t_start & 0xFFFFFFFFULL), static_cast<uint32_t>(t_start >> 32u),
+      static_cast<uint32_t>(t_end & 0xFFFFFFFFULL), static_cast<uint32_t>(t_end >> 32u),
       0xFFFF7A00u,
   };
   std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
@@ -345,22 +429,26 @@ void test_adaptive_card_emission_and_scene_decode() {
   pt.bind(*scene);
   CHECK(pt.has(1u) && !pt.has(0u));
   const ProgressData decoded = pt.at(1u);
-  CHECK(decoded.has_timer_interval());
-  CHECK(decoded.counts_down);
-  CHECK(decoded.timer_start_s == 1700000000);
-  CHECK(decoded.timer_end_s == 1700000600);
+  CHECK(decoded.has_timer_interval() && decoded.counts_down);
+  CHECK(decoded.timer_start_s == 1700000000 && decoded.timer_end_s == 1700000600);
   CHECK(decoded.tint && decoded.tint->packed == 0xFFFF7A00u);
+
+  const ProgressData def = pt.at(0u);
+  CHECK(def.value == 0.0f && def.total == 1.0f && !def.indeterminate && !def.counts_down);
+  CHECK(def.timer_start_s == 0 && def.timer_end_s == 0 && !def.tint.has_value());
 
   TestJsonWriter sink;
   write_adaptive_card_progress(sink, pt, 1u, 1700000150);  // 25% elapsed -> 75% remaining
   CHECK(JsonValidator::valid(sink.out));
   CHECK(sink.out.find("\"width\":75") != std::string::npos);
   CHECK(sink.out.find("\"width\":25") != std::string::npos);
+  CHECK(count_occurrences(sink.out, "\"spacing\":\"none\"") == 1u);
 }
 
 }  // namespace
 
 int main() {
+  test_json_validator_hardening();
   test_compute_fraction_parity();
   test_adaptive_card_emission_and_scene_decode();
   if (g_failures != 0) {

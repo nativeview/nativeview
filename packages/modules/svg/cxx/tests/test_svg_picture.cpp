@@ -212,6 +212,72 @@ void test_fixture_expectations_parse() {
   CHECK(first.tinted.r == 255u && first.tinted.a == 255u);
 }
 
+void test_svg_table_decodes_mirror_directional() {
+  std::array<NveNodeRow, 2> rows{};
+  rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+  rows[1].table_set[0] = 1u;
+  std::array<NveLayoutRect, 2> rects{};
+
+  // `nve.svg` sparse row: picture=7, tint=Some(0xFF112233), mirror_directional=true.
+  std::array<uint32_t, 3> words{7u, 0x3u, 0xFF112233u};
+  std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
+  std::array<uint32_t, 1> dir{0u};
+  std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
+  page[1] = 1u;
+
+  NveTableView tbl{};
+  tbl.key_lo = static_cast<uint32_t>(NVE_TABLE_SVG_KEY & 0xFFFFFFFFULL);
+  tbl.key_hi = static_cast<uint32_t>(NVE_TABLE_SVG_KEY >> 32u);
+  tbl.slot = 0u;
+  tbl.words = NVE_TABLE_SVG_WORDS;
+  tbl.row_count = 1u;
+  tbl.rows = words.data();
+  tbl.owners = owners.data();
+  tbl.row_index_dir = dir.data();
+  tbl.row_index_dir_len = 1u;
+  tbl.row_index_pages = page.data();
+  tbl.row_index_page_count = 1u;
+
+  std::array<uint8_t, 2> box_kinds{NVE_BOX_KIND_BOX, NVE_BOX_KIND_BOX};
+  std::array<uint8_t, 2> top_layer_states{NVE_TOP_LAYER_STATE_NONE, NVE_TOP_LAYER_STATE_NONE};
+  std::array<uint8_t, 2> focusable{0u, 0u};
+  std::array<uint8_t, 32> image_dest{};
+  std::array<uint8_t, 8> value_gen{};
+  std::array<uint8_t, 4> zero_scalar{};
+  std::array<NveSceneFact, 7> facts{{
+      {nve::host::SCENE_FACT_TOP_LAYER_STATES_ID, 1u, 2u, top_layer_states.data()},
+      {nve::host::SCENE_FACT_CLOSE_TARGET_ID, 4u, 1u, zero_scalar.data()},
+      {nve::host::SCENE_FACT_TOPMOST_MODAL_ID, 4u, 1u, zero_scalar.data()},
+      {nve::host::SCENE_FACT_BOX_KINDS_ID, 1u, 2u, box_kinds.data()},
+      {nve::host::SCENE_FACT_FOCUSABLE_ID, 1u, 2u, focusable.data()},
+      {nve::host::SCENE_FACT_IMAGE_DEST_RECT_ID, 16u, 2u, image_dest.data()},
+      {nve::host::SCENE_FACT_VALUE_GENERATION_ID, 4u, 2u, value_gen.data()},
+  }};
+
+  NveSceneView view{};
+  view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
+  view.frame_id = 1u;
+  view.scene_epoch = 1u;
+  view.node_capacity = 2u;
+  view.rows = rows.data();
+  view.rects = rects.data();
+  view.table_count = 1u;
+  view.tables = &tbl;
+  view.fact_count = static_cast<uint32_t>(facts.size());
+  view.facts = facts.data();
+
+  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view);
+  CHECK(scene.has_value());
+  if (!scene) return;
+  SvgTable table;
+  table.bind(*scene);
+  CHECK(table.has(1u) && !table.has(0u));
+  const SvgData d1 = table.at(1u);
+  CHECK(d1.picture == 7u && d1.tint == 0xFF112233u && d1.mirror_directional);
+  const SvgData d0 = table.at(0u);
+  CHECK((d0 == SvgData{0u, std::nullopt, false}));
+}
+
 }  // namespace
 
 int main() {
@@ -222,6 +288,7 @@ int main() {
   test_hostile_payloads_draw_nothing();
   test_fixture_expectations_parse();
   test_record_then_tint_matches_draw();
+  test_svg_table_decodes_mirror_directional();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

@@ -5,6 +5,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <nve/toggle/windows/adaptive_card.hpp>
@@ -44,6 +45,8 @@ struct TestJsonWriter {
       const auto c = static_cast<unsigned char>(ch);
       if (c == '"') out.append("\\\"");
       else if (c == '\\') out.append("\\\\");
+      else if (c == '\b') out.append("\\b");
+      else if (c == '\f') out.append("\\f");
       else if (c == '\n') out.append("\\n");
       else if (c == '\r') out.append("\\r");
       else if (c == '\t') out.append("\\t");
@@ -102,9 +105,14 @@ struct TestJsonWriter {
 
 static_assert(nve::toggle::windows::JsonSink<TestJsonWriter>);
 
+// Strict RFC 8259 JSON validator: escapes (+ 4 hex digits for `\uXXXX`), no leading zeros, no duplicate keys.
 struct JsonValidator {
   std::string_view s;
   size_t i = 0u;
+
+  static bool is_hex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+  }
   void ws() {
     while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
   }
@@ -116,8 +124,9 @@ struct JsonValidator {
     }
     return false;
   }
-  bool parse_string() {
+  bool parse_string(std::string* decoded = nullptr) {
     if (!consume('"')) return false;
+    if (decoded != nullptr) decoded->clear();
     while (i < s.size()) {
       const unsigned char c = static_cast<unsigned char>(s[i++]);
       if (c == '"') return true;
@@ -127,8 +136,24 @@ struct JsonValidator {
         const char e = s[i++];
         if (e == 'u') {
           if (i + 4u > s.size()) return false;
+          for (size_t k = 0u; k < 4u; ++k) {
+            if (!is_hex(s[i + k])) return false;
+          }
+          if (decoded != nullptr) {
+            decoded->append("\\u");
+            decoded->append(s.substr(i, 4u));
+          }
           i += 4u;
+        } else if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') {
+          if (decoded != nullptr) {
+            decoded->push_back('\\');
+            decoded->push_back(e);
+          }
+        } else {
+          return false;
         }
+      } else if (decoded != nullptr) {
+        decoded->push_back(static_cast<char>(c));
       }
     }
     return false;
@@ -137,7 +162,23 @@ struct JsonValidator {
     ws();
     if (i < s.size() && s[i] == '-') ++i;
     if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
-    while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    if (s[i] == '0') {
+      ++i;
+      if (i < s.size() && s[i] >= '0' && s[i] <= '9') return false;
+    } else {
+      while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    }
+    if (i < s.size() && s[i] == '.') {
+      ++i;
+      if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+      while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    }
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+      ++i;
+      if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+      if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+      while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    }
     return true;
   }
   bool parse_value() {
@@ -146,8 +187,15 @@ struct JsonValidator {
     if (s[i] == '{') {
       ++i;
       if (consume('}')) return true;
+      std::vector<std::string> seen;
       for (;;) {
-        if (!parse_string() || !consume(':') || !parse_value()) return false;
+        std::string key_str;
+        if (!parse_string(&key_str)) return false;
+        for (const std::string& prev : seen) {
+          if (prev == key_str) return false;
+        }
+        seen.push_back(std::move(key_str));
+        if (!consume(':') || !parse_value()) return false;
         if (consume('}')) return true;
         if (!consume(',')) return false;
       }
@@ -184,7 +232,25 @@ struct JsonValidator {
   }
 };
 
-void test_checked_unchecked_enabled_and_disabled() {
+size_t count_occurrences(std::string_view haystack, std::string_view needle) {
+  size_t count = 0u;
+  size_t pos = 0u;
+  while ((pos = haystack.find(needle, pos)) != std::string_view::npos) {
+    ++count;
+    pos += needle.size();
+  }
+  return count;
+}
+
+void test_json_validator_hardening() {
+  CHECK(JsonValidator::valid("{\"a\":0,\"b\":\"\\u0041\"}"));
+  CHECK(!JsonValidator::valid("{\"a\":1,\"a\":2}"));
+  CHECK(!JsonValidator::valid("{\"a\":00}"));
+  CHECK(!JsonValidator::valid("{\"a\":\"\\z\"}"));
+  CHECK(!JsonValidator::valid("{\"a\":\"\\u123_\"}"));
+}
+
+void test_checked_unchecked_enabled_disabled_and_overloads() {
   using namespace nve::toggle::windows;
 
   // Enabled unchecked toggle -> passes `next_checked = true` to selectAction and emits Action.Execute.
@@ -260,9 +326,47 @@ void test_checked_unchecked_enabled_and_disabled() {
     CHECK(sink.out.find("selectAction") == std::string::npos);
     CHECK(sink.out.find("Input.Toggle") == std::string::npos);
   }
+
+  // Empty label emits only the indicator column (1 Column, 1 TextBlock).
+  {
+    TestJsonWriter sink;
+    write_adaptive_card_toggle(sink, ToggleData{true, false, "", std::nullopt}, ToggleEmitOptions{});
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(count_occurrences(sink.out, "\"type\":\"Column\"") == 1u);
+    CHECK(count_occurrences(sink.out, "\"type\":\"TextBlock\"") == 1u);
+    CHECK(sink.out.find("selectAction") == std::string::npos);
+  }
+
+  // 1-arg `selectAction(Sink&)` branch + empty `write_data` callback in `write_execute_select_action`.
+  {
+    TestJsonWriter sink;
+    bool one_arg_called = false;
+    std::function<void(TestJsonWriter&)> empty_data_fn;
+    write_adaptive_card_toggle(sink, ToggleData{false, false, "Bluetooth", std::nullopt}, ToggleEmitOptions{},
+                               [&](TestJsonWriter& w) {
+                                 one_arg_called = true;
+                                 write_execute_select_action(w, "nve.bt", "Toggle BT", empty_data_fn);
+                               });
+    CHECK(one_arg_called);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("\"verb\":\"nve.bt\"") != std::string::npos);
+    CHECK(sink.out.find("\"associatedInputs\":\"none\"") != std::string::npos);
+    CHECK(sink.out.find("\"data\":") == std::string::npos);
+  }
+
+  // Inert 3-arg overload emits no `selectAction`.
+  {
+    TestJsonWriter sink;
+    ToggleEmitOptions custom{};
+    custom.unchecked_style = "attention";
+    write_adaptive_card_toggle(sink, ToggleData{false, false, "Read Only", std::nullopt}, custom);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("\"style\":\"attention\"") != std::string::npos);
+    CHECK(sink.out.find("selectAction") == std::string::npos);
+  }
 }
 
-void test_scene_table_decode_roundtrip() {
+void test_scene_table_decode_roundtrip_and_missing_defaults() {
   using namespace nve::toggle::windows;
 
   const std::string text_slab = "Focus Assist";
@@ -271,12 +375,8 @@ void test_scene_table_decode_roundtrip() {
   rows[1].table_set[0] = 1u;
   std::array<NveLayoutRect, 2> rects{};
 
-  // `nve.toggle` (4 words): (checked:1 | disabled:1 | tint_bit:1), label_off, label_len, tint_val.
   std::array<uint32_t, 4> words{
-      (1u << 0u) | (1u << 2u),  // checked=true, disabled=false, tint=Some
-      0u,
-      static_cast<uint32_t>(text_slab.size()),
-      0xFF59C734u,
+      (1u << 0u) | (1u << 2u), 0u, static_cast<uint32_t>(text_slab.size()), 0xFF59C734u,
   };
   std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
@@ -338,6 +438,9 @@ void test_scene_table_decode_roundtrip() {
   CHECK(decoded.label == "Focus Assist");
   CHECK(decoded.tint && decoded.tint->packed == 0xFF59C734u);
 
+  const ToggleData def = tt.at(*scene, 0u);
+  CHECK(!def.checked && !def.disabled && def.label.empty() && !def.tint.has_value());
+
   TestJsonWriter sink;
   write_adaptive_card_toggle(sink, *scene, tt, 1u, ToggleEmitOptions{}, [](TestJsonWriter& w, bool next) {
     write_execute_select_action(w, "nve.toggle", "Focus Assist", [next](TestJsonWriter& dw) {
@@ -356,8 +459,9 @@ void test_scene_table_decode_roundtrip() {
 }  // namespace
 
 int main() {
-  test_checked_unchecked_enabled_and_disabled();
-  test_scene_table_decode_roundtrip();
+  test_json_validator_hardening();
+  test_checked_unchecked_enabled_disabled_and_overloads();
+  test_scene_table_decode_roundtrip_and_missing_defaults();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

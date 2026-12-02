@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <nve/host/scene_reader.hpp>
@@ -28,7 +29,6 @@ struct TestJsonWriter {
   struct Frame {
     bool is_object = false;
     bool need_comma = false;
-    bool expect_value = false;
   };
   std::vector<Frame> stack;
 
@@ -36,7 +36,6 @@ struct TestJsonWriter {
     if (stack.empty()) return;
     Frame& top = stack.back();
     if (top.is_object) {
-      top.expect_value = false;
       top.need_comma = true;
     } else {
       if (top.need_comma) out.push_back(',');
@@ -67,7 +66,7 @@ struct TestJsonWriter {
   void begin_object() {
     before_value();
     out.push_back('{');
-    stack.push_back({true, false, false});
+    stack.push_back({true, false});
   }
   void end_object() {
     out.push_back('}');
@@ -76,18 +75,16 @@ struct TestJsonWriter {
   void begin_array() {
     before_value();
     out.push_back('[');
-    stack.push_back({false, false, false});
+    stack.push_back({false, false});
   }
   void end_array() {
     out.push_back(']');
     stack.pop_back();
   }
   void key(std::string_view k) {
-    Frame& top = stack.back();
-    if (top.need_comma) out.push_back(',');
+    if (stack.back().need_comma) out.push_back(',');
     write_escaped(k);
     out.push_back(':');
-    top.expect_value = true;
   }
   void str(std::string_view v) {
     before_value();
@@ -111,11 +108,14 @@ struct TestJsonWriter {
 
 static_assert(nve::svg::windows::JsonSink<TestJsonWriter>);
 
-// Minimal strict RFC 8259 JSON syntax validator.
+// Strict RFC 8259 JSON validator: escapes (+ 4 hex digits for `\uXXXX`), no leading zeros, no duplicate keys.
 struct JsonValidator {
   std::string_view s;
   size_t i = 0u;
 
+  static bool is_hex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+  }
   void ws() {
     while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
   }
@@ -127,8 +127,9 @@ struct JsonValidator {
     }
     return false;
   }
-  bool parse_string() {
+  bool parse_string(std::string* decoded = nullptr) {
     if (!consume('"')) return false;
+    if (decoded != nullptr) decoded->clear();
     while (i < s.size()) {
       const unsigned char c = static_cast<unsigned char>(s[i++]);
       if (c == '"') return true;
@@ -138,10 +139,24 @@ struct JsonValidator {
         const char e = s[i++];
         if (e == 'u') {
           if (i + 4u > s.size()) return false;
+          for (size_t k = 0u; k < 4u; ++k) {
+            if (!is_hex(s[i + k])) return false;
+          }
+          if (decoded != nullptr) {
+            decoded->append("\\u");
+            decoded->append(s.substr(i, 4u));
+          }
           i += 4u;
-        } else if (e != '"' && e != '\\' && e != '/' && e != 'b' && e != 'f' && e != 'n' && e != 'r' && e != 't') {
+        } else if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') {
+          if (decoded != nullptr) {
+            decoded->push_back('\\');
+            decoded->push_back(e);
+          }
+        } else {
           return false;
         }
+      } else if (decoded != nullptr) {
+        decoded->push_back(static_cast<char>(c));
       }
     }
     return false;
@@ -152,11 +167,18 @@ struct JsonValidator {
     if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
     if (s[i] == '0') {
       ++i;
+      if (i < s.size() && s[i] >= '0' && s[i] <= '9') return false;
     } else {
       while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
     }
     if (i < s.size() && s[i] == '.') {
       ++i;
+      if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+      while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    }
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+      ++i;
+      if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
       if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
       while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
     }
@@ -168,8 +190,15 @@ struct JsonValidator {
     if (s[i] == '{') {
       ++i;
       if (consume('}')) return true;
+      std::vector<std::string> seen;
       for (;;) {
-        if (!parse_string() || !consume(':') || !parse_value()) return false;
+        std::string key_str;
+        if (!parse_string(&key_str)) return false;
+        for (const std::string& prev : seen) {
+          if (prev == key_str) return false;
+        }
+        seen.push_back(std::move(key_str));
+        if (!consume(':') || !parse_value()) return false;
         if (consume('}')) return true;
         if (!consume(',')) return false;
       }
@@ -232,6 +261,16 @@ std::string decode_base64(std::string_view b64) {
   return out;
 }
 
+std::string extract_svg_from_json(std::string_view json) {
+  static constexpr std::string_view kNeedle = "\"url\":\"data:image/svg+xml;base64,";
+  const size_t pos = json.find(kNeedle);
+  if (pos == std::string_view::npos) return {};
+  const size_t start = pos + kNeedle.size();
+  const size_t end = json.find('"', start);
+  if (end == std::string_view::npos) return {};
+  return decode_base64(json.substr(start, end - start));
+}
+
 void push_u32(std::vector<uint8_t>& b, uint32_t v) {
   for (unsigned shift = 0u; shift < 32u; shift += 8u) b.push_back(static_cast<uint8_t>((v >> shift) & 0xFFu));
 }
@@ -240,6 +279,36 @@ void push_f32(std::vector<uint8_t>& b, float v) {
   uint32_t bits = 0u;
   std::memcpy(&bits, &v, 4u);
   push_u32(b, bits);
+}
+
+std::vector<uint8_t> make_simple_picture(float vx, float vy, float vw, float vh) {
+  std::vector<uint8_t> b;
+  push_u32(b, 3u);
+  push_u32(b, 0u);
+  push_u32(b, 0u);
+  for (const float v : {vx, vy, vw, vh}) push_f32(b, v);
+  push_u32(b, 1u);  // MoveTo
+  push_f32(b, vx);
+  push_f32(b, vy);
+  push_u32(b, 2u);  // LineTo
+  push_f32(b, vx + 10.0f);
+  push_f32(b, vy + 10.0f);
+  push_u32(b, 6u);  // PaintPath (fill=currentColor)
+  push_u32(b, nve::svg::kPaintFill | nve::svg::kPaintFillCurrentColor);
+  push_u32(b, 0xFF000000u);
+  push_u32(b, 0u);
+  push_f32(b, 0.0f);
+  return b;
+}
+
+void test_json_validator_hardening() {
+  CHECK(JsonValidator::valid("{\"a\":0,\"b\":\"\\u0041\\n\"}"));
+  CHECK(!JsonValidator::valid("{\"a\":1,\"a\":2}"));      // duplicate key
+  CHECK(!JsonValidator::valid("{\"a\":00}"));             // leading zero
+  CHECK(!JsonValidator::valid("{\"a\":0123}"));           // leading zero
+  CHECK(!JsonValidator::valid("{\"a\":\"\\x\"}"));        // invalid escape
+  CHECK(!JsonValidator::valid("{\"a\":\"\\u123g\"}"));    // non-hex unicode escape
+  CHECK(!JsonValidator::valid("{\"a\":\"\\u12\"}"));      // truncated unicode escape
 }
 
 void test_fixture_all_6_opcodes_and_base64_svg() {
@@ -261,7 +330,6 @@ void test_fixture_all_6_opcodes_and_base64_svg() {
   const std::string xml = decode_base64(std::string_view(uri).substr(kPrefix.size()));
   CHECK(xml.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"32\" height=\"40\" viewBox=\"0 0 100 100\">"));
   CHECK(xml.ends_with("</svg>"));
-  // Fixture exercises all 6 opcodes (MoveTo, LineTo, QuadTo, CubicTo, Close, PaintPath).
   CHECK(xml.find('M') != std::string::npos);
   CHECK(xml.find('L') != std::string::npos);
   CHECK(xml.find('Q') != std::string::npos);
@@ -269,24 +337,35 @@ void test_fixture_all_6_opcodes_and_base64_svg() {
   CHECK(xml.find('Z') != std::string::npos);
   CHECK(xml.find("fill-rule=\"evenodd\"") != std::string::npos);
   CHECK(xml.find("stroke-linecap=\"round\" stroke-linejoin=\"round\"") != std::string::npos);
-  // Fixed red fill stays #ff0000; tinted currentColor stroke (204*153+127)/255 = 122 -> 122*1000+127/255 = 478 -> 0.478.
   CHECK(xml.find("fill=\"#ff0000\"") != std::string::npos);
   CHECK(xml.find("rgba(32,96,192,0.478)") != std::string::npos);
 
-  // Mirror directional wraps paths in horizontal flip <g>.
-  opts.mirror_horizontal = true;
+  // Streaming base64 matches `write_svg_markup` verbatim and respects exact budget boundaries.
+  std::string direct_xml;
+  CHECK(write_svg_markup(bytes, opts, direct_xml));
+  CHECK(xml == direct_xml);
+  SvgEmitOptions exact = opts;
+  exact.max_data_uri_bytes = uri.size();
+  std::string exact_uri;
+  CHECK(write_svg_data_uri(bytes, exact, exact_uri) && exact_uri == uri);
+  exact.max_data_uri_bytes = uri.size() - 1u;
+  CHECK(!write_svg_data_uri(bytes, exact, exact_uri) && exact_uri.empty());
+
+  // Mirror translation computed in `double` without the `1e6` float clamp.
+  const std::vector<uint8_t> big_vb = make_simple_picture(600000.0f, 0.0f, 100000.0f, 100.0f);
+  SvgEmitOptions mirror_opts{};
+  mirror_opts.mirror_horizontal = true;
   std::string mirrored_xml;
-  CHECK(write_svg_markup(bytes, opts, mirrored_xml));
-  CHECK(mirrored_xml.find("<g transform=\"translate(100 0) scale(-1 1)\">") != std::string::npos);
+  CHECK(write_svg_markup(big_vb, mirror_opts, mirrored_xml));
+  CHECK(mirrored_xml.find("<g transform=\"translate(1300000 0) scale(-1 1)\">") != std::string::npos);
   CHECK(mirrored_xml.ends_with("</g></svg>"));
 }
 
-void test_rejects_over_2kib_and_malformed_streams() {
+void test_rejects_malformed_and_extreme_dimensions() {
   using namespace nve::svg::windows;
   const std::vector<uint8_t> fixture_bytes = nve::svg::fixture::picture_bytes();
 
-  // Build a valid op stream whose total size exceeds MAX_SVG_OP_BYTES (2048).
-  // Header = 28 B. Each MoveTo = 12 B. 170 MoveTo ops = 2040 B + 28 B + PaintPath (20 B) = 2088 B > 2048 B.
+  // Structurally valid stream exceeding MAX_SVG_OP_BYTES (2048 B) is rejected.
   std::vector<uint8_t> huge;
   const uint32_t move_count = 170u;
   push_u32(huge, move_count + 1u);
@@ -294,63 +373,104 @@ void test_rejects_over_2kib_and_malformed_streams() {
   push_u32(huge, 0u);
   for (const float v : {0.0f, 0.0f, 24.0f, 24.0f}) push_f32(huge, v);
   for (uint32_t i = 0u; i < move_count; ++i) {
-    push_u32(huge, 1u);  // MoveTo
+    push_u32(huge, 1u);
     push_f32(huge, static_cast<float>(i % 24u));
     push_f32(huge, 1.0f);
   }
-  push_u32(huge, 6u);  // PaintPath
+  push_u32(huge, 6u);
   push_u32(huge, 1u);
   push_u32(huge, 0xFF000000u);
   push_u32(huge, 0u);
   push_f32(huge, 0.0f);
-  CHECK(huge.size() > MAX_SVG_OP_BYTES);
-  CHECK(nve::svg::picture::validate(huge).ok());  // structurally valid, must still fail 2 KiB widget cap!
-
+  CHECK(huge.size() > MAX_SVG_OP_BYTES && nve::svg::picture::validate(huge).ok());
   std::string uri = "stale";
-  CHECK(!write_svg_data_uri(huge, SvgEmitOptions{}, uri));
-  CHECK(uri.empty());
+  CHECK(!write_svg_data_uri(huge, SvgEmitOptions{}, uri) && uri.empty());
 
-  // Empty, truncated, unknown opcode, trailing bytes, and tight output budget all fail with zero JSON output.
   TestJsonWriter sink;
-  CHECK(!write_adaptive_card_image(sink, {}));
-  CHECK(sink.out.empty());
+  CHECK(!write_adaptive_card_image(sink, {}) && sink.out.empty());
   for (size_t cut = 0u; cut < fixture_bytes.size(); cut += 7u) {
-    CHECK(!write_adaptive_card_image(sink, std::span<const uint8_t>(fixture_bytes.data(), cut)));
-    CHECK(sink.out.empty());
+    CHECK(!write_adaptive_card_image(sink, std::span<const uint8_t>(fixture_bytes.data(), cut)) && sink.out.empty());
   }
+  // Trailing bytes, unaligned length, unknown opcode, non-finite floats, tiny viewBox <= 1e-6f.
+  std::vector<uint8_t> trailing = fixture_bytes;
+  trailing.insert(trailing.end(), {0u, 0u, 0u, 0u});
+  CHECK(!write_adaptive_card_image(sink, trailing) && sink.out.empty());
+  std::vector<uint8_t> unaligned = fixture_bytes;
+  unaligned.push_back(0u);
+  CHECK(!write_adaptive_card_image(sink, unaligned) && sink.out.empty());
   std::vector<uint8_t> bad_op = fixture_bytes;
   bad_op[28] = 99u;
-  CHECK(!write_adaptive_card_image(sink, bad_op));
-  CHECK(sink.out.empty());
+  CHECK(!write_adaptive_card_image(sink, bad_op) && sink.out.empty());
+  std::vector<uint8_t> nan_coord = fixture_bytes;
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float inf = std::numeric_limits<float>::infinity();
+  std::memcpy(&nan_coord[32], &nan, 4u);
+  CHECK(!write_adaptive_card_image(sink, nan_coord) && sink.out.empty());
+  std::vector<uint8_t> inf_vb = fixture_bytes;
+  std::memcpy(&inf_vb[20], &inf, 4u);
+  CHECK(!write_adaptive_card_image(sink, inf_vb) && sink.out.empty());
+  const std::vector<uint8_t> tiny_vb = make_simple_picture(0.0f, 0.0f, 1e-7f, 10.0f);
+  CHECK(!write_adaptive_card_image(sink, tiny_vb) && sink.out.empty());
 
   AdaptiveCardImageOptions tight{};
   tight.svg.max_data_uri_bytes = 64u;
-  CHECK(!write_adaptive_card_image(sink, fixture_bytes, tight));
-  CHECK(sink.out.empty());
+  CHECK(!write_adaptive_card_image(sink, fixture_bytes, tight) && sink.out.empty());
+  tight.svg.max_data_uri_bytes = 10u;  // shorter than prefix
+  CHECK(!write_adaptive_card_image(sink, fixture_bytes, tight) && sink.out.empty());
 
+  // Extreme width_px = 1e20f clamps to 4096px (never overflows lround to 1px); NaN/<=0 falls back to viewBox.
+  {
+    TestJsonWriter dim_sink;
+    AdaptiveCardImageOptions extreme{};
+    extreme.svg.width_px = 1e20f;
+    extreme.svg.height_px = nan;
+    CHECK(write_adaptive_card_image(dim_sink, fixture_bytes, extreme));
+    CHECK(JsonValidator::valid(dim_sink.out));
+    CHECK(dim_sink.out.find("\"width\":\"4096px\"") != std::string::npos);
+    CHECK(dim_sink.out.find("\"height\":\"100px\"") != std::string::npos);
+  }
+  {
+    TestJsonWriter neg_sink;
+    AdaptiveCardImageOptions neg{};
+    neg.svg.width_px = -5.0f;
+    neg.svg.height_px = 0.0f;
+    CHECK(write_adaptive_card_image(neg_sink, fixture_bytes, neg));
+    CHECK(JsonValidator::valid(neg_sink.out));
+    CHECK(neg_sink.out.find("\"width\":\"100px\"") != std::string::npos);
+    CHECK(neg_sink.out.find("\"height\":\"100px\"") != std::string::npos);
+  }
+  // `prefer_png_fallback = true` falls back cleanly to inline SVG data-URI on non-Windows hosts.
+  {
+    TestJsonWriter png_sink;
+    AdaptiveCardImageOptions png_opts{};
+    png_opts.prefer_png_fallback = true;
+    png_opts.svg.width_px = 24.0f;
+    png_opts.svg.height_px = 24.0f;
+    CHECK(write_adaptive_card_image(png_sink, fixture_bytes, png_opts));
+    CHECK(JsonValidator::valid(png_sink.out));
 #ifndef _WIN32
-  std::string png_uri = "stale";
-  CHECK(!try_rasterize_svg_png_data_uri(fixture_bytes, SvgEmitOptions{}, png_uri));
-  CHECK(png_uri.empty());
+    CHECK(png_sink.out.find("\"url\":\"data:image/svg+xml;base64,") != std::string::npos);
+    std::string png_uri = "stale";
+    CHECK(!try_rasterize_svg_png_data_uri(fixture_bytes, SvgEmitOptions{}, png_uri) && png_uri.empty());
 #endif
+  }
 }
 
-void test_scene_table_decode_and_adaptive_card_json() {
+void test_scene_table_decode_tint_and_ltr_vs_rtl_mirroring() {
   using namespace nve::svg::windows;
   const std::vector<uint8_t> bytes = nve::svg::fixture::picture_bytes();
 
-  // Build a minimal valid NveSceneView containing a sparse `nve.svg` row on node index 1.
   std::array<NveNodeRow, 2> rows{};
   rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
-  rows[1].table_set[0] = 1u;  // slot 0
+  rows[1].table_set[0] = 1u;
   std::array<NveLayoutRect, 2> rects{};
 
-  // `nve.svg` sparse row (3 words): picture=42, tint=Some(0xFF112233), mirror_directional=true.
-  std::array<uint32_t, 3> svg_words{42u, 0x3u, 0xFF112233u};  // bit0=tint present, bit1=mirror_directional
+  // `nve.svg` sparse row (3 words): picture=42, tint=Some(0xFF332211 -> r=0x11,g=0x22,b=0x33), mirror_directional=true.
+  std::array<uint32_t, 3> svg_words{42u, 0x3u, 0xFF332211u};
   std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
   std::array<uint32_t, NVE_ROW_INDEX_PAGE_LEN> page{};
-  page[1] = 1u;  // row 0 + 1
+  page[1] = 1u;
 
   NveTableView svg_table{};
   svg_table.key_lo = static_cast<uint32_t>(NVE_TABLE_SVG_KEY & 0xFFFFFFFFULL);
@@ -394,40 +514,63 @@ void test_scene_table_decode_and_adaptive_card_json() {
   view.facts = facts.data();
 
   nve::host::SceneError err = nve::host::SceneError::None;
-  const std::optional<nve::host::SceneReader> scene = nve::host::SceneReader::open(&view, nve::host::Key64{NVE_RUNTIME_SCHEMA_HASH}, &err);
+  const std::optional<nve::host::SceneReader> scene =
+      nve::host::SceneReader::open(&view, nve::host::Key64{NVE_RUNTIME_SCHEMA_HASH}, &err);
   CHECK(scene.has_value() && err == nve::host::SceneError::None);
   if (!scene) return;
 
-  SvgNodeTable table;
+  nve::svg::SvgTable table;
   table.bind(*scene);
   CHECK(table.has(1u) && !table.has(0u));
-  const SvgNodeData decoded = table.at(1u);
-  CHECK(decoded.picture == 42u);
-  CHECK(decoded.tint == 0xFF112233u);
-  CHECK(decoded.mirror_directional);
+  const nve::svg::SvgData decoded = table.at(1u);
+  CHECK(decoded.picture == 42u && decoded.tint == 0xFF332211u && decoded.mirror_directional);
 
-  TestJsonWriter sink;
-  AdaptiveCardImageOptions opts{};
-  opts.svg.width_px = 24.0f;
-  opts.svg.height_px = 24.0f;
-  opts.alt_text = "Weather \"Sun\" Icon";
-  opts.horizontal_alignment = "center";
-  CHECK(write_adaptive_card_image(sink, table, 1u, bytes, opts));
-  CHECK(JsonValidator::valid(sink.out));
-  CHECK(sink.out.find("\"type\":\"Image\"") != std::string::npos);
-  CHECK(sink.out.find("\"url\":\"data:image/svg+xml;base64,") != std::string::npos);
-  CHECK(sink.out.find("\"width\":\"24px\"") != std::string::npos);
-  CHECK(sink.out.find("\"height\":\"24px\"") != std::string::npos);
-  CHECK(sink.out.find("\"altText\":\"Weather \\\"Sun\\\" Icon\"") != std::string::npos);
-  CHECK(sink.out.find("\"horizontalAlignment\":\"center\"") != std::string::npos);
+  // LTR (`is_rtl = false`): tint is applied, MUST NOT mirror even though `mirror_directional == true`.
+  {
+    TestJsonWriter sink;
+    AdaptiveCardImageOptions opts{};
+    opts.svg.width_px = 24.0f;
+    opts.svg.height_px = 24.0f;
+    opts.alt_text = "Weather \"Sun\" Icon";
+    opts.horizontal_alignment = "center";
+    opts.is_rtl = false;
+    CHECK(write_adaptive_card_image(sink, table, 1u, bytes, opts));
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("\"type\":\"Image\"") != std::string::npos);
+    CHECK(sink.out.find("\"width\":\"24px\"") != std::string::npos);
+    CHECK(sink.out.find("\"height\":\"24px\"") != std::string::npos);
+    CHECK(sink.out.find("\"altText\":\"Weather \\\"Sun\\\" Icon\"") != std::string::npos);
+    CHECK(sink.out.find("\"horizontalAlignment\":\"center\"") != std::string::npos);
+
+    const std::string xml = extract_svg_from_json(sink.out);
+    CHECK(xml.find("fill=\"#112233\"") != std::string::npos);
+    CHECK(xml.find("scale(-1 1)") == std::string::npos);
+  }
+
+  // RTL (`is_rtl = true`): tint is applied AND directional icon IS horizontally mirrored.
+  {
+    TestJsonWriter sink;
+    AdaptiveCardImageOptions opts{};
+    opts.svg.width_px = 24.0f;
+    opts.svg.height_px = 24.0f;
+    opts.is_rtl = true;
+    CHECK(write_adaptive_card_image(sink, table, 1u, bytes, opts));
+    CHECK(JsonValidator::valid(sink.out));
+
+    const std::string xml = extract_svg_from_json(sink.out);
+    CHECK(xml.find("fill=\"#112233\"") != std::string::npos);
+    CHECK(xml.find("<g transform=\"translate(100 0) scale(-1 1)\">") != std::string::npos);
+    CHECK(xml.ends_with("</g></svg>"));
+  }
 }
 
 }  // namespace
 
 int main() {
+  test_json_validator_hardening();
   test_fixture_all_6_opcodes_and_base64_svg();
-  test_rejects_over_2kib_and_malformed_streams();
-  test_scene_table_decode_and_adaptive_card_json();
+  test_rejects_malformed_and_extreme_dimensions();
+  test_scene_table_decode_tint_and_ltr_vs_rtl_mirroring();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;

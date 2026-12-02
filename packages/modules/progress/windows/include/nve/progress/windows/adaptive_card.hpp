@@ -131,10 +131,14 @@ namespace detail {
 
 template <JsonSink Sink>
 inline void write_bar_segment_column(Sink& sink, int64_t weight, std::string_view style,
-                                     std::string_view bar_height) {
+                                     std::string_view bar_height, bool spacing_none) {
   sink.begin_object();
   sink.key("type");
   sink.str("Column");
+  if (spacing_none) {
+    sink.key("spacing");
+    sink.str("none");
+  }
   sink.key("width");
   sink.integer(weight);
   sink.key("items");
@@ -159,8 +163,10 @@ inline void write_bar_segment_column(Sink& sink, int64_t weight, std::string_vie
 }  // namespace detail
 
 /// Emits an Adaptive Cards 1.5 weighted `ColumnSet` progress bar inside an accessible `Container`.
-/// Determinate rows emit a 2-column `ColumnSet` with explicit filled/track weights (`0..100`, sum
-/// `100`). Indeterminate rows emit a centered 3-column indicator bar (`30 / 40 / 30`).
+/// Determinate rows emit a single full-width column at `0%` / `100%` (omitting `0`-weight columns
+/// so AC 1.5 styled containers never draw padding stubs) or a 2-column `ColumnSet` with
+/// `"spacing": "none"` on column 1. Indeterminate rows emit a centered 3-column indicator bar
+/// (`30 / 40 / 30`) with `"spacing": "none"` after column 0.
 template <JsonSink Sink>
 inline void write_adaptive_card_progress(Sink& sink, const ProgressData& data, int64_t effective_epoch_s,
                                          const ProgressEmitOptions& opts = {}) {
@@ -201,12 +207,16 @@ inline void write_adaptive_card_progress(Sink& sink, const ProgressData& data, i
   sink.begin_array();
 
   if (w.indeterminate) {
-    detail::write_bar_segment_column(sink, 30, track_style, bar_height);
-    detail::write_bar_segment_column(sink, 40, fill_style, bar_height);
-    detail::write_bar_segment_column(sink, 30, track_style, bar_height);
+    detail::write_bar_segment_column(sink, 30, track_style, bar_height, false);
+    detail::write_bar_segment_column(sink, 40, fill_style, bar_height, true);
+    detail::write_bar_segment_column(sink, 30, track_style, bar_height, true);
+  } else if (w.filled == 0) {
+    detail::write_bar_segment_column(sink, 100, track_style, bar_height, false);
+  } else if (w.track == 0) {
+    detail::write_bar_segment_column(sink, 100, fill_style, bar_height, false);
   } else {
-    detail::write_bar_segment_column(sink, w.filled, fill_style, bar_height);
-    detail::write_bar_segment_column(sink, w.track, track_style, bar_height);
+    detail::write_bar_segment_column(sink, w.filled, fill_style, bar_height, false);
+    detail::write_bar_segment_column(sink, w.track, track_style, bar_height, true);
   }
 
   sink.end_array();

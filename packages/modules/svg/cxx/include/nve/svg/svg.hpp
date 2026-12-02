@@ -34,18 +34,23 @@ inline constexpr uint32_t kPaintStrokeCurrentColor = 1u << 4u;
 struct SvgData {
   uint32_t picture = 0u;                // `ResourceId`, 0 = nothing drawn
   std::optional<uint32_t> tint;         // packed RGBA: the CSS `color` of `currentColor` paints
+  bool mirror_directional = false;      // flip horizontally in RTL layouts
   friend bool operator==(const SvgData&, const SvgData&) = default;
 };
 
 /// `nve.svg` bound to one acquired scene (absent until an app publishes an svg node).
 class SvgTable {
  public:
-  void bind(const host::SceneReader& scene) { table_.bind(scene, NVE_TABLE_SVG_DESC); }
+  void bind(const host::SceneReader& scene) noexcept { table_.bind(scene, NVE_TABLE_SVG_DESC); }
   [[nodiscard]] bool has(uint32_t index) const noexcept { return table_.has(index); }
   [[nodiscard]] SvgData at(uint32_t index) const noexcept {
     const host::RowRef r = table_.at(index);
     const std::optional<host::Rgba> tint = r.opt_color(NVE_TABLE_SVG_TINT);
-    return SvgData{r.bits(NVE_TABLE_SVG_PICTURE), tint ? std::optional<uint32_t>(tint->packed) : std::nullopt};
+    return SvgData{
+        r.bits(NVE_TABLE_SVG_PICTURE),
+        tint ? std::optional<uint32_t>(tint->packed) : std::nullopt,
+        r.boolean(NVE_TABLE_SVG_MIRROR_DIRECTIONAL),
+    };
   }
 
  private:

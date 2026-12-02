@@ -206,6 +206,20 @@ inline std::string format_percent_label(int64_t pct) {
   return out;
 }
 
+/// Formats an alpha byte (`0..254`) as a locale-independent SVG opacity token (`"0"`, `"0.502"`).
+inline std::string format_alpha_opacity(uint8_t alpha) {
+  const uint32_t milli = (static_cast<uint32_t>(alpha) * 1000u + 127u) / 255u;
+  if (milli == 0u) return "0";
+  if (milli >= 1000u) return "1";
+  char frac[5] = {'0', '.',
+                  static_cast<char>('0' + (milli / 100u) % 10u),
+                  static_cast<char>('0' + (milli / 10u) % 10u),
+                  static_cast<char>('0' + (milli % 10u))};
+  size_t len = 5u;
+  while (len > 3u && frac[len - 1u] == '0') --len;
+  return std::string(frac, len);
+}
+
 template <JsonSink Sink>
 inline void write_wrapped_text(Sink& sink, std::string_view text, std::string_view size, std::string_view weight,
                                std::string_view align, bool subtle) {
@@ -269,6 +283,11 @@ inline std::string build_circular_ring_data_uri(float fraction, GaugeStyle style
     const std::string offset_str = detail::format_hundredths(offset_centi);
     b64.push("<circle cx=\"18\" cy=\"18\" r=\"15\" fill=\"none\" stroke=\"");
     b64.push(hex);
+    if (stroke_rgba.a() < 255u) {
+      const std::string opacity = detail::format_alpha_opacity(stroke_rgba.a());
+      b64.push("\" stroke-opacity=\"");
+      b64.push(opacity);
+    }
     b64.push("\" stroke-width=\"");
     b64.push(stroke_w);
     b64.push("\" stroke-linecap=\"round\" stroke-dasharray=\"94.25\" stroke-dashoffset=\"");
@@ -282,7 +301,8 @@ inline std::string build_circular_ring_data_uri(float fraction, GaugeStyle style
 
 /// Emits an Adaptive Cards 1.5 fragment for `data` into `sink`.
 /// - Circular styles: compact `<2 KiB` inline SVG ring data-URI `Image` + wrapped `TextBlock`s.
-/// - Linear styles: header `TextBlock`(s) (`wrap: true`) + weighted 2-column `ColumnSet` bar.
+/// - Linear styles: header `TextBlock`(s) (`wrap: true`) + weighted `ColumnSet` bar (single
+///   full-width column at `0%` / `100%`, or 2 columns with `"spacing": "none"` on column 1).
 template <JsonSink Sink>
 inline void write_adaptive_card_gauge(Sink& sink, const GaugeData& data, const GaugeEmitOptions& opts = {}) {
   const float frac = normalize_fraction(data.value, data.min_value, data.max_value);
@@ -324,7 +344,7 @@ inline void write_adaptive_card_gauge(Sink& sink, const GaugeData& data, const G
       detail::write_wrapped_text(sink, data.label, "small", "", "center", true);
     }
   } else {
-    // Linear / LinearCapacity: header row + weighted 2-column ColumnSet bar.
+    // Linear / LinearCapacity: header row + weighted ColumnSet bar.
     if (!data.label.empty()) {
       sink.begin_object();
       sink.key("type");
@@ -360,7 +380,38 @@ inline void write_adaptive_card_gauge(Sink& sink, const GaugeData& data, const G
       detail::write_wrapped_text(sink, display_value, "small", "bolder", "left", false);
     }
 
+    const std::string_view fill_style = opts.fill_style.empty() ? "accent" : opts.fill_style;
+    const std::string_view track_style = opts.track_style.empty() ? "emphasis" : opts.track_style;
     const std::string_view bar_height = is_capacity(data.style) ? "10px" : "6px";
+    const auto emit_bar_column = [&](int64_t weight, std::string_view style, bool spacing_none) {
+      sink.begin_object();
+      sink.key("type");
+      sink.str("Column");
+      if (spacing_none) {
+        sink.key("spacing");
+        sink.str("none");
+      }
+      sink.key("width");
+      sink.integer(weight);
+      sink.key("items");
+      sink.begin_array();
+      sink.begin_object();
+      sink.key("type");
+      sink.str("Container");
+      sink.key("style");
+      sink.str(style);
+      sink.key("minHeight");
+      sink.str(bar_height);
+      sink.key("roundedCorners");
+      sink.boolean(true);
+      sink.key("items");
+      sink.begin_array();
+      sink.end_array();
+      sink.end_object();
+      sink.end_array();
+      sink.end_object();
+    };
+
     sink.begin_object();
     sink.key("type");
     sink.str("ColumnSet");
@@ -369,51 +420,14 @@ inline void write_adaptive_card_gauge(Sink& sink, const GaugeData& data, const G
     sink.key("columns");
     sink.begin_array();
 
-    sink.begin_object();
-    sink.key("type");
-    sink.str("Column");
-    sink.key("width");
-    sink.integer(filled_pct);
-    sink.key("items");
-    sink.begin_array();
-    sink.begin_object();
-    sink.key("type");
-    sink.str("Container");
-    sink.key("style");
-    sink.str(opts.fill_style.empty() ? "accent" : opts.fill_style);
-    sink.key("minHeight");
-    sink.str(bar_height);
-    sink.key("roundedCorners");
-    sink.boolean(true);
-    sink.key("items");
-    sink.begin_array();
-    sink.end_array();
-    sink.end_object();
-    sink.end_array();
-    sink.end_object();
-
-    sink.begin_object();
-    sink.key("type");
-    sink.str("Column");
-    sink.key("width");
-    sink.integer(track_pct);
-    sink.key("items");
-    sink.begin_array();
-    sink.begin_object();
-    sink.key("type");
-    sink.str("Container");
-    sink.key("style");
-    sink.str(opts.track_style.empty() ? "emphasis" : opts.track_style);
-    sink.key("minHeight");
-    sink.str(bar_height);
-    sink.key("roundedCorners");
-    sink.boolean(true);
-    sink.key("items");
-    sink.begin_array();
-    sink.end_array();
-    sink.end_object();
-    sink.end_array();
-    sink.end_object();
+    if (filled_pct == 0) {
+      emit_bar_column(100, track_style, false);
+    } else if (track_pct == 0) {
+      emit_bar_column(100, fill_style, false);
+    } else {
+      emit_bar_column(filled_pct, fill_style, false);
+      emit_bar_column(track_pct, track_style, true);
+    }
 
     sink.end_array();
     sink.end_object();

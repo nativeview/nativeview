@@ -7,7 +7,9 @@ project(nve_svg_windows LANGUAGES C CXX)
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../../../cxx/cmake/NveCodegen.cmake")
 nve_ensure_abi_codegen()
 
-if(NOT TARGET nve::svg_cxx)
+option(NVE_SVG_WINDOWS_BUILD_TESTS "Build the nve_svg_windows test suite" ${PROJECT_IS_TOP_LEVEL})
+
+if(NOT TARGET nve::svg_cxx OR (NVE_SVG_WINDOWS_BUILD_TESTS AND NOT TARGET nve::svg_cxx_fixture))
   add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cxx" "${CMAKE_CURRENT_BINARY_DIR}/nve_svg_cxx")
 endif()
 
@@ -22,7 +24,6 @@ if(NOT TARGET nve_svg_windows)
   endif()
 endif()
 
-option(NVE_SVG_WINDOWS_BUILD_TESTS "Build the nve_svg_windows test suite" ${PROJECT_IS_TOP_LEVEL})
 if(NVE_SVG_WINDOWS_BUILD_TESTS)
   enable_testing()
   if(MSVC)
@@ -38,9 +39,9 @@ if(NVE_SVG_WINDOWS_BUILD_TESTS)
   target_compile_options(nve_svg_windows_test PRIVATE ${_nve_win_warnings})
   add_test(NAME nve_svg_windows COMMAND nve_svg_windows_test)
 
-  # Standalone header self-containment check.
+  # Standalone header self-containment checks.
   set(_hdr_tu "${CMAKE_CURRENT_BINARY_DIR}/header_check_svg_windows.cpp")
-  file(WRITE "${_hdr_tu}" "#include <nve/svg/windows/adaptive_card.hpp>\n")
+  file(WRITE "${_hdr_tu}" "#include <nve/svg/windows/detail/wic_png.hpp>\n#include <nve/svg/windows/adaptive_card.hpp>\n")
   add_library(nve_svg_windows_hdr_check OBJECT "${_hdr_tu}")
   set_target_properties(nve_svg_windows_hdr_check PROPERTIES
     CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)

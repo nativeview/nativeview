@@ -6,6 +6,7 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <nve/gauge/windows/adaptive_card.hpp>
@@ -45,7 +46,11 @@ struct TestJsonWriter {
       const auto c = static_cast<unsigned char>(ch);
       if (c == '"') out.append("\\\"");
       else if (c == '\\') out.append("\\\\");
+      else if (c == '\b') out.append("\\b");
+      else if (c == '\f') out.append("\\f");
       else if (c == '\n') out.append("\\n");
+      else if (c == '\r') out.append("\\r");
+      else if (c == '\t') out.append("\\t");
       else if (c < 0x20u) {
         char esc[7]{};
         std::snprintf(esc, sizeof(esc), "\\u%04x", static_cast<unsigned>(c));
@@ -101,9 +106,14 @@ struct TestJsonWriter {
 
 static_assert(nve::gauge::windows::JsonSink<TestJsonWriter>);
 
+// Strict RFC 8259 JSON validator: escapes (+ 4 hex digits for `\uXXXX`), no leading zeros, no duplicate keys.
 struct JsonValidator {
   std::string_view s;
   size_t i = 0u;
+
+  static bool is_hex(char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+  }
   void ws() {
     while (i < s.size() && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
   }
@@ -115,8 +125,9 @@ struct JsonValidator {
     }
     return false;
   }
-  bool parse_string() {
+  bool parse_string(std::string* decoded = nullptr) {
     if (!consume('"')) return false;
+    if (decoded != nullptr) decoded->clear();
     while (i < s.size()) {
       const unsigned char c = static_cast<unsigned char>(s[i++]);
       if (c == '"') return true;
@@ -126,8 +137,24 @@ struct JsonValidator {
         const char e = s[i++];
         if (e == 'u') {
           if (i + 4u > s.size()) return false;
+          for (size_t k = 0u; k < 4u; ++k) {
+            if (!is_hex(s[i + k])) return false;
+          }
+          if (decoded != nullptr) {
+            decoded->append("\\u");
+            decoded->append(s.substr(i, 4u));
+          }
           i += 4u;
+        } else if (e == '"' || e == '\\' || e == '/' || e == 'b' || e == 'f' || e == 'n' || e == 'r' || e == 't') {
+          if (decoded != nullptr) {
+            decoded->push_back('\\');
+            decoded->push_back(e);
+          }
+        } else {
+          return false;
         }
+      } else if (decoded != nullptr) {
+        decoded->push_back(static_cast<char>(c));
       }
     }
     return false;
@@ -136,9 +163,20 @@ struct JsonValidator {
     ws();
     if (i < s.size() && s[i] == '-') ++i;
     if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
-    while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    if (s[i] == '0') {
+      ++i;
+      if (i < s.size() && s[i] >= '0' && s[i] <= '9') return false;
+    } else {
+      while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    }
     if (i < s.size() && s[i] == '.') {
       ++i;
+      if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
+      while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
+    }
+    if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+      ++i;
+      if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
       if (i >= s.size() || s[i] < '0' || s[i] > '9') return false;
       while (i < s.size() && s[i] >= '0' && s[i] <= '9') ++i;
     }
@@ -150,8 +188,15 @@ struct JsonValidator {
     if (s[i] == '{') {
       ++i;
       if (consume('}')) return true;
+      std::vector<std::string> seen;
       for (;;) {
-        if (!parse_string() || !consume(':') || !parse_value()) return false;
+        std::string key_str;
+        if (!parse_string(&key_str)) return false;
+        for (const std::string& prev : seen) {
+          if (prev == key_str) return false;
+        }
+        seen.push_back(std::move(key_str));
+        if (!consume(':') || !parse_value()) return false;
         if (consume('}')) return true;
         if (!consume(',')) return false;
       }
@@ -188,6 +233,32 @@ struct JsonValidator {
   }
 };
 
+std::string decode_base64(std::string_view b64) {
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+  };
+  std::string out;
+  if (b64.size() % 4u != 0u) return {};
+  for (size_t i = 0u; i < b64.size(); i += 4u) {
+    const int a = val(b64[i]);
+    const int b = val(b64[i + 1u]);
+    const int c = b64[i + 2u] == '=' ? 0 : val(b64[i + 2u]);
+    const int d = b64[i + 3u] == '=' ? 0 : val(b64[i + 3u]);
+    if (a < 0 || b < 0 || c < 0 || d < 0) return {};
+    const uint32_t tri = (static_cast<uint32_t>(a) << 18u) | (static_cast<uint32_t>(b) << 12u) |
+                         (static_cast<uint32_t>(c) << 6u) | static_cast<uint32_t>(d);
+    out.push_back(static_cast<char>((tri >> 16u) & 0xFFu));
+    if (b64[i + 2u] != '=') out.push_back(static_cast<char>((tri >> 8u) & 0xFFu));
+    if (b64[i + 3u] != '=') out.push_back(static_cast<char>(tri & 0xFFu));
+  }
+  return out;
+}
+
 size_t count_occurrences(std::string_view haystack, std::string_view needle) {
   size_t count = 0u;
   size_t pos = 0u;
@@ -196,6 +267,14 @@ size_t count_occurrences(std::string_view haystack, std::string_view needle) {
     pos += needle.size();
   }
   return count;
+}
+
+void test_json_validator_hardening() {
+  CHECK(JsonValidator::valid("{\"a\":0,\"b\":\"\\u0041\"}"));
+  CHECK(!JsonValidator::valid("{\"a\":1,\"a\":2}"));
+  CHECK(!JsonValidator::valid("{\"a\":01}"));
+  CHECK(!JsonValidator::valid("{\"a\":\"\\q\"}"));
+  CHECK(!JsonValidator::valid("{\"a\":\"\\u12zz\"}"));
 }
 
 void test_normalize_fraction_parity() {
@@ -209,7 +288,6 @@ void test_normalize_fraction_parity() {
   CHECK(normalize_fraction(150.0f, 0.0f, 100.0f) == 1.0f);
   CHECK(normalize_fraction(0.0f, -50.0f, 50.0f) == 0.5f);
 
-  // Degenerate bounds & non-finite values always clamp to +0.0f.
   CHECK(normalize_fraction(5.0f, 10.0f, 10.0f) == 0.0f);
   CHECK(normalize_fraction(5.0f, 20.0f, 10.0f) == 0.0f);
   CHECK(normalize_fraction(nan, 0.0f, 1.0f) == 0.0f);
@@ -221,15 +299,42 @@ void test_normalize_fraction_parity() {
   CHECK(normalize_fraction(0.5f, 0.0f, inf) == 0.0f);
   CHECK(normalize_fraction(0.5f, 0.0f, -inf) == 0.0f);
 
-  // Extreme finite span must not overflow.
   CHECK(std::fabs(normalize_fraction(0.0f, -fmax, fmax) - 0.5f) < 1e-6f);
-
-  // -0.0f normalizes to +0.0f (no negative zero sign bit).
   const float nz = normalize_fraction(-0.0f, 0.0f, 1.0f);
   CHECK(nz == 0.0f && !std::signbit(nz));
 }
 
-void test_all_four_styles_emit_valid_ac15() {
+void test_circular_ring_svg_decoding_and_clamping() {
+  using namespace nve::gauge::windows;
+  static constexpr std::string_view kPrefix = "data:image/svg+xml;base64,";
+
+  // Translucent tint (a = 128 -> 0.502), r=0x34 g=0xc7 b=0x59 -> packed 0x8059C734.
+  const std::string uri = build_circular_ring_data_uri(0.5f, GaugeStyle::CircularCapacity, nve::host::Rgba{0x8059C734u}, 64u);
+  CHECK(uri.starts_with(kPrefix) && uri.size() < MAX_RING_DATA_URI_BYTES);
+  const std::string xml = decode_base64(std::string_view(uri).substr(kPrefix.size()));
+  CHECK(xml.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"64\" height=\"64\" viewBox=\"0 0 36 36\">"));
+  CHECK(xml.ends_with("</svg>"));
+  CHECK(count_occurrences(xml, "<circle ") == 2u);
+  CHECK(xml.find("stroke=\"#34c759\"") != std::string::npos);
+  CHECK(xml.find("stroke-opacity=\"0.502\"") != std::string::npos);
+  CHECK(xml.find("stroke-width=\"4.5\"") != std::string::npos);
+
+  // Opaque tint omits value-arc `stroke-opacity`; `100%` has `stroke-dashoffset="0.00"`.
+  const std::string full_uri = build_circular_ring_data_uri(1.0f, GaugeStyle::Circular, nve::host::Rgba{0xFF59C734u}, 4u);
+  const std::string full_xml = decode_base64(std::string_view(full_uri).substr(kPrefix.size()));
+  CHECK(full_xml.find("width=\"16\" height=\"16\"") != std::string::npos);  // clamped min 16
+  CHECK(count_occurrences(full_xml, "<circle ") == 2u);
+  CHECK(count_occurrences(full_xml, "stroke-opacity=") == 1u);  // only track circle
+  CHECK(full_xml.find("stroke-dashoffset=\"0.00\"") != std::string::npos);
+
+  // `0%` omits the value arc circle completely; `ring_size_px > 256` clamps to 256.
+  const std::string zero_uri = build_circular_ring_data_uri(0.0f, GaugeStyle::Circular, nve::host::Rgba{0xFF59C734u}, 999u);
+  const std::string zero_xml = decode_base64(std::string_view(zero_uri).substr(kPrefix.size()));
+  CHECK(zero_xml.find("width=\"256\" height=\"256\"") != std::string::npos);
+  CHECK(count_occurrences(zero_xml, "<circle ") == 1u);
+}
+
+void test_all_four_styles_and_linear_bar_invariants() {
   using namespace nve::gauge::windows;
 
   for (const GaugeStyle style :
@@ -239,7 +344,7 @@ void test_all_four_styles_emit_valid_ac15() {
     data.min_value = 0.0f;
     data.max_value = 100.0f;
     data.style = style;
-    data.label = "Battery";
+    data.label = "Temp \"CPU\"\n\\C\t\x01";
     data.value_text = "72%";
     data.tint = nve::host::Rgba{0xFF59C734u};
 
@@ -247,41 +352,79 @@ void test_all_four_styles_emit_valid_ac15() {
     write_adaptive_card_gauge(sink, data);
     CHECK(JsonValidator::valid(sink.out));
 
-    // Every emitted TextBlock MUST carry `"wrap":true`.
     const size_t tb_count = count_occurrences(sink.out, "\"type\":\"TextBlock\"");
     const size_t wrap_count = count_occurrences(sink.out, "\"wrap\":true");
     CHECK(tb_count >= 2u && tb_count == wrap_count);
-    CHECK(sink.out.find("\"text\":\"Battery\"") != std::string::npos);
-    CHECK(sink.out.find("\"text\":\"72%\"") != std::string::npos);
+    CHECK(sink.out.find("\"text\":\"Temp \\\"CPU\\\"\\n\\\\C\\t\\u0001\"") != std::string::npos);
 
     if (is_circular(style)) {
       CHECK(sink.out.find("\"type\":\"Image\"") != std::string::npos);
       CHECK(sink.out.find("\"url\":\"data:image/svg+xml;base64,") != std::string::npos);
-      const std::string uri = build_circular_ring_data_uri(0.72f, style, *data.tint, 48u);
-      CHECK(uri.size() < MAX_RING_DATA_URI_BYTES);
     } else {
-      CHECK(sink.out.find("\"type\":\"ColumnSet\"") != std::string::npos);
       CHECK(sink.out.find("\"width\":72") != std::string::npos);
       CHECK(sink.out.find("\"width\":28") != std::string::npos);
+      CHECK(sink.out.find("\"spacing\":\"none\"") != std::string::npos);
       CHECK(sink.out.find(is_capacity(style) ? "\"minHeight\":\"10px\"" : "\"minHeight\":\"6px\"") != std::string::npos);
     }
   }
 
-  // Degenerate bounds (max <= min, NaN, -0.0) produce valid JSON at 0%.
-  GaugeData deg{};
-  deg.value = std::numeric_limits<float>::quiet_NaN();
-  deg.min_value = 10.0f;
-  deg.max_value = 5.0f;
-  deg.style = GaugeStyle::Linear;
-  TestJsonWriter deg_sink;
-  write_adaptive_card_gauge(deg_sink, deg);
-  CHECK(JsonValidator::valid(deg_sink.out));
-  CHECK(deg_sink.out.find("\"width\":0") != std::string::npos);
-  CHECK(deg_sink.out.find("\"width\":100") != std::string::npos);
-  CHECK(deg_sink.out.find("\"text\":\"0%\"") != std::string::npos);
+  // Ring size clamping in AC JSON `Image` width/height.
+  {
+    GaugeData g{};
+    g.value = 0.5f;
+    g.style = GaugeStyle::Circular;
+    GaugeEmitOptions lo{};
+    lo.ring_size_px = 4u;
+    TestJsonWriter s_lo;
+    write_adaptive_card_gauge(s_lo, g, lo);
+    CHECK(JsonValidator::valid(s_lo.out) && s_lo.out.find("\"width\":\"16px\"") != std::string::npos);
+
+    GaugeEmitOptions hi{};
+    hi.ring_size_px = 512u;
+    TestJsonWriter s_hi;
+    write_adaptive_card_gauge(s_hi, g, hi);
+    CHECK(JsonValidator::valid(s_hi.out) && s_hi.out.find("\"width\":\"256px\"") != std::string::npos);
+  }
+
+  // `0%` linear bar (and degenerate NaN/inverted bounds) emits a single `width: 100` track column.
+  {
+    GaugeData deg{};
+    deg.value = std::numeric_limits<float>::quiet_NaN();
+    deg.min_value = 10.0f;
+    deg.max_value = 5.0f;
+    deg.style = GaugeStyle::Linear;
+    TestJsonWriter sink;
+    write_adaptive_card_gauge(sink, deg);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("\"width\":0") == std::string::npos);
+    CHECK(sink.out.find("\"width\":100") != std::string::npos);
+    CHECK(count_occurrences(sink.out, "\"type\":\"Column\"") == 1u);
+    CHECK(sink.out.find("\"style\":\"emphasis\"") != std::string::npos);
+    CHECK(sink.out.find("\"style\":\"accent\"") == std::string::npos);
+    CHECK(sink.out.find("\"spacing\":\"none\"") == std::string::npos);
+    CHECK(sink.out.find("\"text\":\"0%\"") != std::string::npos);
+  }
+
+  // `100%` linear bar emits a single `width: 100` fill column (zero `0`-weight track stub).
+  {
+    GaugeData full{};
+    full.value = 100.0f;
+    full.min_value = 0.0f;
+    full.max_value = 100.0f;
+    full.style = GaugeStyle::Linear;
+    TestJsonWriter sink;
+    write_adaptive_card_gauge(sink, full);
+    CHECK(JsonValidator::valid(sink.out));
+    CHECK(sink.out.find("\"width\":0") == std::string::npos);
+    CHECK(sink.out.find("\"width\":100") != std::string::npos);
+    CHECK(count_occurrences(sink.out, "\"type\":\"Column\"") == 1u);
+    CHECK(sink.out.find("\"style\":\"accent\"") != std::string::npos);
+    CHECK(sink.out.find("\"style\":\"emphasis\"") == std::string::npos);
+    CHECK(sink.out.find("\"spacing\":\"none\"") == std::string::npos);
+  }
 }
 
-void test_scene_table_decode_roundtrip() {
+void test_scene_table_decode_roundtrip_and_missing_defaults() {
   using namespace nve::gauge::windows;
 
   const std::string text_slab = "CPU Load64%";
@@ -295,17 +438,10 @@ void test_scene_table_decode_roundtrip() {
     std::memcpy(&bits, &v, 4u);
     return bits;
   };
-  // `nve.gauge` (9 words): value, min, max, (style:2 | tint_bit:1), label(off,len), value_text(off,len), tint_val.
   std::array<uint32_t, 9> words{
-      f32_bits(64.0f),
-      f32_bits(0.0f),
-      f32_bits(100.0f),
+      f32_bits(64.0f), f32_bits(0.0f), f32_bits(100.0f),
       static_cast<uint32_t>(NVE_GAUGE_STYLE_CIRCULAR_CAPACITY) | (1u << 2u),
-      0u,
-      8u,   // "CPU Load"
-      8u,
-      3u,   // "64%"
-      0xFF34C759u,
+      0u, 8u, 8u, 3u, 0xFF34C759u,
   };
   std::array<uint32_t, 1> owners{nve::host::make_node_id(1u, 0u)};
   std::array<uint32_t, 1> dir{0u};
@@ -368,6 +504,11 @@ void test_scene_table_decode_roundtrip() {
   CHECK(d.label == "CPU Load" && d.value_text == "64%");
   CHECK(d.tint && d.tint->packed == 0xFF34C759u);
 
+  // Missing row resolves cleanly to generated table defaults (`max = 1.0f`).
+  const GaugeData def = gauge_table.at(*scene, 0u);
+  CHECK(def.value == 0.0f && def.min_value == 0.0f && def.max_value == 1.0f);
+  CHECK(def.style == GaugeStyle::Circular && def.label.empty() && def.value_text.empty() && !def.tint.has_value());
+
   TestJsonWriter sink;
   write_adaptive_card_gauge(sink, *scene, gauge_table, 1u);
   CHECK(JsonValidator::valid(sink.out));
@@ -378,9 +519,11 @@ void test_scene_table_decode_roundtrip() {
 }  // namespace
 
 int main() {
+  test_json_validator_hardening();
   test_normalize_fraction_parity();
-  test_all_four_styles_emit_valid_ac15();
-  test_scene_table_decode_roundtrip();
+  test_circular_ring_svg_decoding_and_clamping();
+  test_all_four_styles_and_linear_bar_invariants();
+  test_scene_table_decode_roundtrip_and_missing_defaults();
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);
     return 1;
