@@ -24,7 +24,7 @@ fn generation_is_deterministic_lf_only_and_lands_in_the_host_packages() {
         first, second,
         "ABI codegen must be byte-for-byte deterministic"
     );
-    assert_eq!(first.len(), 26);
+    assert_eq!(first.len(), 28);
     for f in &first {
         assert!(
             !f.content.contains('\r'),
@@ -81,7 +81,7 @@ fn templates_are_lf_only_and_under_650_lines() {
         }
     }
     // One template per generated file, plus the shared `c/records.h` macros.
-    assert_eq!(checked, 37, "one template per generated file");
+    assert_eq!(checked, 38, "one template per generated file");
 }
 
 #[test]

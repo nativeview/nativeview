@@ -1,5 +1,6 @@
 #include <nve/camera/CameraHybridAbi.generated.h>
 #include <nve/camera/CameraHybridSpec.generated.hpp>
+#include <nve/camera/CameraHybridWire.generated.h>
 #include <nve/camera/nve_camera_tables.generated.h>
 #include <nve/generated/nve_abi.generated.h>
 
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 #define NVE_CHECK(expr)                                                           \
   do {                                                                            \
@@ -122,11 +124,181 @@ void test_generated_table_and_direct_ffi_constants() {
   NVE_CHECK(caps.has_camera && caps.max_concurrent_sessions == 2u);
 }
 
+void assert_bytes_eq(const uint8_t* a, size_t alen, std::span<const uint8_t> b) {
+  NVE_CHECK(alen == b.size());
+  if (alen > 0u) {
+    NVE_CHECK(a != nullptr && std::memcmp(a, b.data(), alen) == 0);
+  }
+}
+
+void test_c11_cpp20_wire_byte_parity() {
+  namespace H = nve::hybrid;
+  using nve::host::WireReader;
+  using nve::host::WireWriter;
+
+  /* 1. CameraSessionConfig */
+  H::CameraSessionConfig cpp_cfg{};
+  cpp_cfg.deviceId = "back-wide";
+  cpp_cfg.position = H::CameraPosition::Back;
+  cpp_cfg.lensKind = H::CameraLensKind::UltraWide;
+  cpp_cfg.formatId = 17u;
+  cpp_cfg.constraints = {
+      H::CameraConstraint{H::CameraConstraintKind::Fps, 1920u, 1080u, 60.0f, true,
+                          H::CameraStabilizationMode::Cinematic},
+  };
+  cpp_cfg.enablePhoto = true;
+  cpp_cfg.enableVideo = true;
+  cpp_cfg.enableAudio = true;
+  cpp_cfg.enableFrameProcessor = false;
+  cpp_cfg.targetFps = 60.0f;
+  cpp_cfg.zoom = 2.25f;
+  cpp_cfg.torch = H::CameraTorchMode::On;
+  cpp_cfg.stabilization = H::CameraStabilizationMode::Auto;
+  cpp_cfg.active = true;
+
+  WireWriter cw;
+  cpp_cfg.encode_wire(cw);
+  NVE_CHECK(cw.ok());
+
+  const NveHybridCameraConstraintView c11_c = {
+      NVE_HYBRID_CAMERA_CONSTRAINT_KIND_FPS, 1920u, 1080u, 60.0f, true,
+      NVE_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC};
+  NveHybridCameraSessionConfigEncodeView c11_cfg{};
+  c11_cfg.device_id = nve_c11_str_view("back-wide");
+  c11_cfg.position = NVE_HYBRID_CAMERA_POSITION_BACK;
+  c11_cfg.lens_kind = NVE_HYBRID_CAMERA_LENS_KIND_ULTRA_WIDE;
+  c11_cfg.has_format_id = true;
+  c11_cfg.format_id = 17u;
+  c11_cfg.constraints_ptr = &c11_c;
+  c11_cfg.constraints_len = 1u;
+  c11_cfg.enable_photo = true;
+  c11_cfg.enable_video = true;
+  c11_cfg.enable_audio = true;
+  c11_cfg.enable_frame_processor = false;
+  c11_cfg.target_fps = 60.0f;
+  c11_cfg.zoom = 2.25f;
+  c11_cfg.torch = NVE_HYBRID_CAMERA_TORCH_MODE_ON;
+  c11_cfg.stabilization = NVE_HYBRID_CAMERA_STABILIZATION_MODE_AUTO;
+  c11_cfg.active = true;
+
+  NveC11WireWriter w;
+  nve_c11_writer_init(&w);
+  NVE_CHECK(nve_hybrid_camera_encode_camera_session_config(&w, &c11_cfg));
+  assert_bytes_eq(nve_c11_writer_data(&w), nve_c11_writer_len(&w), cw.bytes());
+
+  /* Cross-decode C11 bytes in C++20 */
+  WireReader cr(std::span<const uint8_t>(nve_c11_writer_data(&w), nve_c11_writer_len(&w)));
+  const auto round_cfg = H::CameraSessionConfig::decode_wire(cr);
+  NVE_CHECK(cr.require_end() && round_cfg.deviceId == "back-wide" && round_cfg.formatId == 17u);
+  NVE_CHECK(round_cfg.constraints.size() == 1u && round_cfg.constraints[0].targetFps == 60.0f);
+
+  /* 2. Vec<CameraDeviceInfo> via list_devices_reply */
+  std::vector<uint8_t> sink_out;
+  auto sink_fn = [](void* ctx, const uint8_t* ptr, size_t len) {
+    auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+    v->assign(ptr, ptr + len);
+  };
+  const NveHybridCameraDeviceInfoView c11_dev = {
+      nve_c11_str_view("id-1"), nve_c11_str_view("Rear"), NVE_HYBRID_CAMERA_POSITION_BACK,
+      NVE_HYBRID_CAMERA_LENS_KIND_TRIPLE, true, true, true, 0.5f, 15.0f, 1.0f, -3.0f, 3.0f, 90u};
+  NVE_CHECK(nve_mod_camera_list_devices_reply(sink_fn, &sink_out, &c11_dev, 1u) == NVE_MOD_OK);
+  cw.clear();
+  cw.put_len(1u);
+  H::CameraDeviceInfo cpp_dev{"id-1", "Rear", H::CameraPosition::Back, H::CameraLensKind::Triple,
+                              true, true, true, 0.5f, 15.0f, 1.0f, -3.0f, 3.0f, 90u};
+  cpp_dev.encode_wire(cw);
+  assert_bytes_eq(sink_out.data(), sink_out.size(), cw.bytes());
+
+  /* 3. Vec<CameraFormatInfo> via list_formats_reply */
+  const NveHybridCameraStabilizationMode c11_stabs[2] = {
+      NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF, NVE_HYBRID_CAMERA_STABILIZATION_MODE_AUTO};
+  const NveHybridCameraFormatInfoEncodeView c11_fmt = {
+      9u, 4032u, 3024u, 3840u, 2160u, 15.0f, 60.0f, true, false, true,
+      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_P010, c11_stabs, 2u};
+  NVE_CHECK(nve_mod_camera_list_formats_reply(sink_fn, &sink_out, &c11_fmt, 1u) == NVE_MOD_OK);
+  cw.clear();
+  cw.put_len(1u);
+  H::CameraFormatInfo cpp_fmt{9u, 4032u, 3024u, 3840u, 2160u, 15.0f, 60.0f, true, false, true,
+                              H::CameraPixelFormatKind::P010,
+                              {H::CameraStabilizationMode::Off, H::CameraStabilizationMode::Auto}};
+  cpp_fmt.encode_wire(cw);
+  assert_bytes_eq(sink_out.data(), sink_out.size(), cw.bytes());
+
+  /* 4. PhotoCaptureOptions, CapturedPhoto, RecordingOptions, RecordedVideo */
+  nve_c11_writer_reset(&w);
+  NveHybridPhotoCaptureOptionsView c11_popts{
+      NVE_HYBRID_CAMERA_FLASH_MODE_ON, 85u, true, true, true, nve_c11_str_view("/tmp/p.jpg")};
+  NVE_CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &c11_popts));
+  cw.clear();
+  H::PhotoCaptureOptions{H::CameraFlashMode::On, 85u, true, true, std::string("/tmp/p.jpg")}.encode_wire(cw);
+  assert_bytes_eq(nve_c11_writer_data(&w), nve_c11_writer_len(&w), cw.bytes());
+
+  nve_c11_writer_reset(&w);
+  NveHybridCapturedPhotoView c11_photo{nve_c11_str_view("/tmp/p.jpg"), 100u, 200u, 90u, false, 777ull};
+  NVE_CHECK(nve_hybrid_camera_encode_captured_photo(&w, &c11_photo));
+  cw.clear();
+  H::CapturedPhoto{"/tmp/p.jpg", 100u, 200u, 90u, false, 777ull}.encode_wire(cw);
+  assert_bytes_eq(nve_c11_writer_data(&w), nve_c11_writer_len(&w), cw.bytes());
+
+  nve_c11_writer_reset(&w);
+  NveHybridRecordingOptionsView c11_ropts{nve_c11_str_view("/tmp/r.mp4"), false, 5000ull, 1000000ull, 8000000u};
+  NVE_CHECK(nve_hybrid_camera_encode_recording_options(&w, &c11_ropts));
+  cw.clear();
+  H::RecordingOptions{"/tmp/r.mp4", false, 5000ull, 1000000ull, 8000000u}.encode_wire(cw);
+  assert_bytes_eq(nve_c11_writer_data(&w), nve_c11_writer_len(&w), cw.bytes());
+
+  nve_c11_writer_reset(&w);
+  NveHybridRecordedVideoView c11_vid{nve_c11_str_view("/tmp/r.mp4"), 4321ull, 987654ull, 1280u, 720u, true};
+  NVE_CHECK(nve_hybrid_camera_encode_recorded_video(&w, &c11_vid));
+  cw.clear();
+  H::RecordedVideo{"/tmp/r.mp4", 4321ull, 987654ull, 1280u, 720u, true}.encode_wire(cw);
+  assert_bytes_eq(nve_c11_writer_data(&w), nve_c11_writer_len(&w), cw.bytes());
+
+  /* 5. All 6 Camera events: C11 push_* vs C++20 CameraHostRegistration::push* */
+  std::vector<uint8_t> c11_ev, cpp_ev;
+  auto ev_sink_fn = [](void* ctx, NveSurfaceToken, NveHostServiceId, uint32_t, uint32_t,
+                       const uint8_t* ptr, size_t len) -> int32_t {
+    auto* v = static_cast<std::vector<uint8_t>*>(ctx);
+    v->assign(ptr, ptr + len);
+    return NVE_MOD_OK;
+  };
+  NveDirectEventSink s_c11{&c11_ev, ev_sink_fn};
+  NveDirectEventSink s_cpp{&cpp_ev, ev_sink_fn};
+  NveSurfaceToken tok{1u, 1u};
+
+  NVE_CHECK(nve_mod_camera_push_device_list_changed(s_c11, tok) == NVE_MOD_OK);
+  NVE_CHECK(H::CameraHostRegistration::pushDeviceListChanged(s_cpp, tok) == NVE_MOD_OK);
+  assert_bytes_eq(c11_ev.data(), c11_ev.size(), cpp_ev);
+
+  NVE_CHECK(nve_mod_camera_push_session_state_changed(s_c11, tok, 3u, NVE_HYBRID_CAMERA_SESSION_STATE_READY) == NVE_MOD_OK);
+  NVE_CHECK(H::CameraHostRegistration::pushSessionStateChanged(s_cpp, tok, 3u, H::CameraSessionState::Ready) == NVE_MOD_OK);
+  assert_bytes_eq(c11_ev.data(), c11_ev.size(), cpp_ev);
+
+  NVE_CHECK(nve_mod_camera_push_interrupted(s_c11, tok, 3u, NVE_HYBRID_CAMERA_INTERRUPTION_REASON_BACKGROUNDED) == NVE_MOD_OK);
+  NVE_CHECK(H::CameraHostRegistration::pushInterrupted(s_cpp, tok, 3u, H::CameraInterruptionReason::Backgrounded) == NVE_MOD_OK);
+  assert_bytes_eq(c11_ev.data(), c11_ev.size(), cpp_ev);
+
+  NVE_CHECK(nve_mod_camera_push_thermal_state_changed(s_c11, tok, NVE_HYBRID_CAMERA_THERMAL_STATE_CRITICAL) == NVE_MOD_OK);
+  NVE_CHECK(H::CameraHostRegistration::pushThermalStateChanged(s_cpp, tok, H::CameraThermalState::Critical) == NVE_MOD_OK);
+  assert_bytes_eq(c11_ev.data(), c11_ev.size(), cpp_ev);
+
+  NVE_CHECK(nve_mod_camera_push_recording_progress(s_c11, tok, 3u, 5555ull, 999999ull) == NVE_MOD_OK);
+  NVE_CHECK(H::CameraHostRegistration::pushRecordingProgress(s_cpp, tok, 3u, 5555ull, 999999ull) == NVE_MOD_OK);
+  assert_bytes_eq(c11_ev.data(), c11_ev.size(), cpp_ev);
+
+  NVE_CHECK(nve_mod_camera_push_error(s_c11, tok, 3u, 12u, nve_c11_str_view("capture failed")) == NVE_MOD_OK);
+  NVE_CHECK(H::CameraHostRegistration::pushError(s_cpp, tok, 3u, 12u, "capture failed") == NVE_MOD_OK);
+  assert_bytes_eq(c11_ev.data(), c11_ev.size(), cpp_ev);
+
+  nve_c11_writer_free(&w);
+}
+
 }  // namespace
 
 int main() {
   test_video_frame_abi_and_callbacks();
   test_generated_table_and_direct_ffi_constants();
+  test_c11_cpp20_wire_byte_parity();
   std::puts("nve_camera_test: ALL PASSED");
   return 0;
 }

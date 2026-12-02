@@ -467,8 +467,10 @@ mod tests {
                 .filter(|f| f.relative_path.starts_with(&format!("packages/modules/{}/", spec.cap_dir)))
                 .filter(|f| f.relative_path.contains("Hybrid") || f.relative_path.contains("_hybrid"))
                 .count();
-            assert_eq!(per_spec, 7, "{} must emit 7 host bindings (C ABI, C++, Swift, Kotlin, JNI, TS, Dart)", spec.stem);
+            assert_eq!(per_spec, 9, "{} must emit 9 host bindings (C ABI, C11 wire, SwiftPM C11 wire, C++, Swift, Kotlin, JNI, TS, Dart)", spec.stem);
         }
+        assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_wire_c11.generated.h").exists());
+        assert!(tmp.join("packages/core/host-swift/Sources/CNveAbi/include/nve_wire_c11.generated.h").exists());
         for vectors in [
             "packages/modules/linking/cxx/tests/linking_contract_vectors.generated.hpp",
             "packages/modules/linking/apple/Tests/NveLinkingAppleTests/LinkingContractVectors.generated.swift",
@@ -485,9 +487,14 @@ mod tests {
         assert!(tmp.join("packages/modules/linking/dart/lib/src/nve_deep_link_policy.generated.dart").exists());
         assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridAbi.generated.h").exists());
         assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridSpec.generated.hpp").exists());
+        assert!(tmp.join("packages/modules/desktop-menu/cxx/include/nve/desktop_menu/DesktopMenuHybridWire.generated.h").exists());
+        assert!(tmp.join("packages/modules/desktop-menu/apple/Sources/DesktopMenuHybridAbi/include/DesktopMenuHybridWire.generated.h").exists());
         assert!(tmp.join("packages/modules/desktop-menu/apple/Sources/NveDesktopMenuApple/DesktopMenuHybridSpec.generated.swift").exists());
+        assert!(tmp.join("packages/modules/camera/cxx/include/nve/camera/CameraHybridWire.generated.h").exists());
+        assert!(tmp.join("packages/modules/camera/apple/Sources/CameraHybridAbi/include/CameraHybridWire.generated.h").exists());
         assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridAbi.generated.h").exists());
         assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridSpec.generated.hpp").exists());
+        assert!(tmp.join("packages/modules/clipboard/cxx/include/nve/clipboard/ClipboardHybridWire.generated.h").exists());
         assert!(tmp.join("packages/modules/clipboard/apple/Sources/NveClipboardApple/ClipboardHybridSpec.generated.swift").exists());
         assert!(tmp.join("packages/modules/clipboard/android/src/main/kotlin/dev/nve/hybrid/ClipboardHybridSpec.generated.kt").exists());
         assert!(tmp.join("packages/modules/clipboard/android/jni/ClipboardHybridJni.generated.cpp").exists());
@@ -529,6 +536,7 @@ pub trait GreeterSpec {
         assert!(hybrid_out.join("rust/greeter_hybrid.generated.rs").exists());
         assert!(hybrid_out.join("cpp/GreeterHybridAbi.generated.h").exists());
         assert!(hybrid_out.join("cpp/GreeterHybridSpec.generated.hpp").exists());
+        assert!(hybrid_out.join("cpp/GreeterHybridWire.generated.h").exists());
         assert!(hybrid_out.join("swift/GreeterHybridSpec.generated.swift").exists());
         assert!(hybrid_out.join("kotlin/GreeterHybridSpec.generated.kt").exists());
         assert!(hybrid_out.join("kotlin/GreeterHybridJni.generated.cpp").exists());

@@ -13,6 +13,8 @@ mod bin_emitter;
 mod client_emitter;
 mod codec_emitter;
 mod direct_batch;
+mod direct_c11_host_helpers;
+mod direct_c11_wire;
 mod direct_c_emitter;
 mod direct_codec;
 mod direct_cpp_emitter;
@@ -49,15 +51,18 @@ use crate::schema::hybrid::{
     PodOptionScope,
 };
 
-/// Emits `<Stem>HybridAbi.generated.h` (pure C11) and `<Stem>HybridSpec.generated.hpp` (C++20).
+/// Emits `<Stem>HybridAbi.generated.h` (pure C11 ABI), `<Stem>HybridSpec.generated.hpp` (C++20),
+/// and `<Stem>HybridWire.generated.h` (pure C11 positional wire codec & direct host helpers).
 pub fn generate_hybrid_cpp(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
     spec.validate()?;
     let stem = spec.stem_pascal();
     let header_name = format!("{stem}HybridAbi.generated.h");
     let hpp_name = format!("{stem}HybridSpec.generated.hpp");
+    let wire_name = format!("{stem}HybridWire.generated.h");
 
     let c_header = emit_c11_header(spec)?;
     let cpp_header = emit_cpp20_spec(spec, &header_name);
+    let c11_wire_header = direct_c11_wire::emit_c11_wire_header(spec, &header_name);
 
     Ok(vec![
         GeneratedFile {
@@ -67,6 +72,10 @@ pub fn generate_hybrid_cpp(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, 
         GeneratedFile {
             relative_path: hpp_name,
             content: cpp_header,
+        },
+        GeneratedFile {
+            relative_path: wire_name,
+            content: c11_wire_header,
         },
     ])
 }
