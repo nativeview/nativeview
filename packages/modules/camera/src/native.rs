@@ -17,10 +17,18 @@ use nve_abi::{NveDirectEventSink, OwnedHostOps};
 use nve_host_services::ServiceError;
 
 use crate::frame::{
-    CameraFrameProcessor, FrameBackpressureGate, FrameLease, DEFAULT_MAX_IN_FLIGHT_FRAMES,
+    CameraFrameProcessor, ExternalFrameLease, FrameBackpressureGate, FrameLease,
+    DEFAULT_MAX_IN_FLIGHT_FRAMES,
 };
-pub use crate::native_bridge::{CameraFrameHandler, CameraSessionClosedHandler};
 use crate::NveModCameraHostOps;
+
+/// Callback receiving ownership of every zero-copy [`ExternalFrameLease`] emitted by a live
+/// native camera session (or deterministic test emitter).
+pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>;
+
+/// Callback invoked whenever a camera session closes (`close_session` or `on_surface_teardown`)
+/// so consumers such as `CameraFrameHub` can evict stale retained frames.
+pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
 #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")))]
 use crate::{
     box_camera_backend_host_ops, CameraBackend, CameraCapabilities, CameraDeviceInfo,

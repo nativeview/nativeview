@@ -49,7 +49,7 @@ pub(crate) const TARGET_TRIPLES_ALL: &[&str] = &[
     "wasm32-unknown-unknown",
 ];
 
-const TARGET_TRIPLES_NATIVE: &[&str] = &[
+pub(crate) const TARGET_TRIPLES_NATIVE: &[&str] = &[
     "x86_64-unknown-linux-gnu",
     "aarch64-apple-darwin",
     "x86_64-pc-windows-msvc",

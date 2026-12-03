@@ -221,6 +221,9 @@ fn main() {
     let good_example = r#"
 [dependencies]
 nve-camera = { path = ".." }
+
+[dev-dependencies]
+nve-camera = { path = "..", features = ["native"] }
 "#;
     assert!(
         check_camera_native_manifest_and_build(
@@ -232,31 +235,86 @@ nve-camera = { path = ".." }
         .is_empty()
     );
 
-    let bad_build = "fn main() { cc::Build::new().compile(\"x\"); }\n";
-    let bad_example_inline = r#"
-[dependencies]
-nve-camera = { path = "..", features = ["native"] }
+    // Comment-only or rerun-only build.rs must still fail the env-read gate.
+    let rerun_only_build = r#"
+fn main() {
+    // if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() { return; }
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+}
 "#;
-    let bad_example_feature = r#"
+    let v_rerun_only = check_camera_native_manifest_and_build(
+        "packages/modules/camera/build.rs",
+        rerun_only_build,
+        "packages/modules/camera/example/Cargo.toml",
+        good_example,
+    );
+    assert_eq!(v_rerun_only.len(), 1, "rerun-only build.rs must fail: {v_rerun_only:#?}");
+
+    // Single-quoted feature, weak dep feature, renamed alias, and multiline table must all fail.
+    let bad_single_quote = r#"
+[dependencies]
+nve-camera = { path = "..", features = ['native'] }
+"#;
+    assert_eq!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            bad_single_quote,
+        )
+        .len(),
+        1
+    );
+
+    let bad_weak_feature = r#"
 [features]
-default = ["nve-camera/native"]
+default = ["nve-camera?/native"]
 [dependencies]
 nve-camera = { path = ".." }
 "#;
-
-    let v1 = check_camera_native_manifest_and_build(
-        "packages/modules/camera/build.rs",
-        bad_build,
-        "packages/modules/camera/example/Cargo.toml",
-        bad_example_inline,
+    assert_eq!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            bad_weak_feature,
+        )
+        .len(),
+        1
     );
-    assert_eq!(v1.len(), 3, "expected 2 build.rs + 1 inline dep violation: {v1:#?}");
 
-    let v2 = check_camera_native_manifest_and_build(
-        "packages/modules/camera/build.rs",
-        good_build,
-        "packages/modules/camera/example/Cargo.toml",
-        bad_example_feature,
+    let bad_renamed = r#"
+[features]
+extra = ["cam?/native"]
+[dependencies]
+cam = { package = "nve-camera", path = "..", features = ["native"] }
+"#;
+    assert_eq!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            bad_renamed,
+        )
+        .len(),
+        2
     );
-    assert_eq!(v2.len(), 1, "expected feature-forwarding violation: {v2:#?}");
+
+    let bad_multiline_table = r#"
+[dependencies.nve-camera]
+path = ".."
+features = [
+    "native",
+]
+"#;
+    assert_eq!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            bad_multiline_table,
+        )
+        .len(),
+        1
+    );
 }

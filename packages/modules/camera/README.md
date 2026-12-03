@@ -20,7 +20,7 @@ assert!(!xform.mirror_x);
 ## Features
 
 - `spec` *(default)*: Pure-Rust Direct-FFI control-plane types, `CameraPreviewTable`, format negotiation, orientation math, lifecycle policy, and zero-copy `FrameLease` types. Compiles zero native C/ObjC code and links zero OS camera frameworks — keep this default for app dylibs and pure-spec consumers.
-- `native` *(opt-in)*: Compiles and links the canonical OS camera core (`NveCameraAppleCore`, `nve_camera_win_core`, or `nve_camera_linux_core`) and exposes `NativeCamera` and OS core FFI wrappers. Enable only in native host processes (such as `nve-skia-shell`) or native integration tests so dynamically loaded app dylibs never duplicate ObjC runtime classes.
+- `native` *(opt-in)*: Compiles and links the canonical OS camera core (`NveCameraAppleCore`, `nve_camera_win_core`, or `nve_camera_linux_core`) and exposes `NativeCamera` and OS core FFI wrappers. Enable only in native host processes (such as `nve-skia-shell`) or native integration tests so dynamically loaded app dylibs never duplicate ObjC runtime classes. When building workspace app dylibs (e.g. `nve-example-kitchen-sink`), build them in their own `cargo build -p <app>` invocation rather than alongside `-p nve-skia-shell` or `--workspace` so Cargo feature unification does not pull `nve-camera/native` into the app dylib.
 - `serde` *(opt-in)*: Enables `serde` support.
 
 ## Dependency Invariants

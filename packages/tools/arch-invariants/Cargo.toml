@@ -16,6 +16,7 @@ proc-macro2 = { workspace = true }
 quote = "1"
 regex = "1"
 syn = { workspace = true, features = ["visit"] }
+toml = "1"
 
 [dev-dependencies]
 # The `nve_policy!` registry `nve codegen abi` renders (placement tests derive the manifest from it).
@@ -30,7 +31,6 @@ nve-layout = { workspace = true }
 nve-layout-yoga = { workspace = true }
 nve-ui = { workspace = true }
 nve-scaffold = { workspace = true }
-toml = "1"
 
 [lints]
 workspace = true

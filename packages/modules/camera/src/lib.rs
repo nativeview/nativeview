@@ -28,7 +28,10 @@ pub mod memory;
 mod memory_fixtures;
 #[cfg(feature = "native")]
 pub mod native;
-#[cfg(feature = "native")]
+#[cfg(all(
+    feature = "native",
+    any(target_os = "macos", target_os = "ios", target_os = "linux")
+))]
 mod native_bridge;
 pub mod negotiate;
 pub mod orientation;

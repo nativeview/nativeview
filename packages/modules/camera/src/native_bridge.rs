@@ -3,17 +3,11 @@
 
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::{Arc, RwLock};
+use std::sync::RwLock;
 
 use nve_resources::external_frame::{ExternalFrameLease, NveVideoFrame};
 
-/// Callback receiving ownership of every zero-copy [`ExternalFrameLease`] emitted by a live
-/// native camera session (or deterministic test emitter).
-pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>;
-
-/// Callback invoked whenever a camera session closes (`close_session` or `on_surface_teardown`)
-/// so consumers such as `CameraFrameHub` can evict stale retained frames.
-pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
+use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
 
 /// Raw C frame callback signature shared by canonical OS cores.
 pub type RawFrameCallback =
