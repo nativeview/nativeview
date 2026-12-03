@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
-use nve_tables::tables::ImageFit;
+use nve_tables::tables::{ImageFit, ImageSampling};
 
 use super::cache_parity_tests::{
     compare_buffers, count_lit_ink, lock_shared_image_cache, register_checker_image,
@@ -167,6 +167,7 @@ fn skia_image_cache_never_pins_evicted_decoded_images_and_invalidates_on_same_ur
             radius: 0.0,
             src: img_key.to_owned(),
             fit: ImageFit::Fill,
+            sampling: ImageSampling::Auto,
             resolved: ImageCache::shared().resolve_cached_handle(img_key),
         }],
     };
@@ -405,6 +406,7 @@ fn gpu_to_cpu_context_switch_evicts_gpu_images_and_plugins() {
                 radius: 0.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Fill,
+                sampling: ImageSampling::Auto,
                 resolved: ImageCache::shared().resolve_cached_handle(img_key),
             },
             PaintOp::Plugin {

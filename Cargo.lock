@@ -3105,6 +3105,7 @@ dependencies = [
  "nve-module-build",
  "nve-resources",
  "nve-store",
+ "nve-tables",
  "nve-test-support",
  "serde",
 ]
@@ -4465,6 +4466,7 @@ dependencies = [
  "nve-codec",
  "nve-store",
  "nve-test-support",
+ "serde",
 ]
 
 [[package]]
@@ -4583,6 +4585,7 @@ dependencies = [
  "nve-host-services",
  "nve-hybrid-macros",
  "nve-store",
+ "nve-tables",
  "nve-test-support",
 ]
 

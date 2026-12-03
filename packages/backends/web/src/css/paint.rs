@@ -4,9 +4,9 @@ use crate::css::{Keyword, WriteCss};
 use nve_abi::num::{write_i64, write_u64};
 use nve_abi::ColorRgba;
 use nve_tables::tables::{
-    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Image, Interaction,
-    Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior, PointerEvents, Scroll,
-    ScrollAxes, Scrollbars, TextAlign,
+    is_translucent_opacity, BackgroundFillRes, BoxShadows, FontStyle, Image, ImageSampling,
+    Interaction, Isolation, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    PointerEvents, Scroll, ScrollAxes, Scrollbars, TextAlign,
     TextContent, TextDecoration, Transform, Typography, UserSelect, Visibility, Visual, WhiteSpace,
     WordBreak,
 };
@@ -101,6 +101,9 @@ pub(super) fn write_visual_and_typography_css(
         out.push_str("object-fit:");
         out.push_str(img.fit().keyword());
         out.push(';');
+        if img.sampling() == ImageSampling::Nearest {
+            out.push_str("image-rendering:pixelated;");
+        }
     }
 
     if let Some(inter) = store.try_row::<Interaction>(id) {

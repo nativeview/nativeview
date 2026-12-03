@@ -201,7 +201,7 @@ fn real_hardware_metal_swapchain_offscreen_renders_with_cpu_parity_and_hidpi_res
 }
 
 fn sample_image_canvas_clip_display_list() -> DisplayList {
-    use nve_tables::tables::ImageFit;
+    use nve_tables::tables::{ImageFit, ImageSampling};
 
     const AVATAR_MAYA: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJElEQVR42mOQ07T+jw8zgAgerzysGEWBxd4fKHggFOB1JD4MAKjRfBnTmv6zAAAAAElFTkSuQmCC";
 
@@ -239,6 +239,7 @@ fn sample_image_canvas_clip_display_list() -> DisplayList {
                 radius: 12.0,
                 src: AVATAR_MAYA.to_string(),
                 fit: ImageFit::Cover,
+                sampling: ImageSampling::Auto,
                 resolved: None,
             },
             // 3. Secondary clipped card at (110, 10, 160x130) with yellow accent inside clip.

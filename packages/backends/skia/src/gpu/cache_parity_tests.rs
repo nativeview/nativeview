@@ -10,7 +10,7 @@ use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nve_tables::tables::ImageFit;
+use nve_tables::tables::{ImageFit, ImageSampling};
 use nve_tables::transform::Transform2D;
 
 use super::super::*;
@@ -170,6 +170,7 @@ pub(super) fn build_rich_corpus(img_key: &str, plugin_node: NodeId, plugin_epoch
                 radius: 6.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Cover,
+                sampling: ImageSampling::Auto,
                 resolved: ImageCache::shared().resolve_cached_handle(img_key),
             },
             PaintOp::DrawImage {
@@ -177,6 +178,7 @@ pub(super) fn build_rich_corpus(img_key: &str, plugin_node: NodeId, plugin_epoch
                 radius: 6.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Contain,
+                sampling: ImageSampling::Auto,
                 resolved: ImageCache::shared().resolve_cached_handle(img_key),
             },
             PaintOp::DrawImage {
@@ -184,6 +186,7 @@ pub(super) fn build_rich_corpus(img_key: &str, plugin_node: NodeId, plugin_epoch
                 radius: 6.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Fill,
+                sampling: ImageSampling::Auto,
                 resolved: ImageCache::shared().resolve_cached_handle(img_key),
             },
             PaintOp::DrawText {

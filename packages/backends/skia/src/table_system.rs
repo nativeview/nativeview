@@ -16,7 +16,7 @@ use nve_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle, ExternalTextureId,
 };
 use nve_store::{NodeId, NodeStore, Rgba, TableSlot};
-use nve_tables::tables::ImageFit;
+use nve_tables::tables::{ImageFit, ImageSampling};
 use skia_safe::{Canvas, Paint, Path, Picture};
 
 /// Declarative live external-texture binding returned by [`SkiaTableSystem::external_texture`].
@@ -24,10 +24,13 @@ use skia_safe::{Canvas, Paint, Path, Picture};
 pub struct ExternalTextureBinding {
     pub texture_id: ExternalTextureId,
     pub fit: ImageFit,
+    pub sampling: ImageSampling,
     pub mirror: ExternalMirrorMode,
     /// Explicit clockwise quarter-turn override (`0..=3`), or `None` to follow `frame.rotation_deg`.
     pub quarter_turns: Option<u8>,
 }
+
+const _: () = assert!(std::mem::size_of::<ExternalTextureBinding>() == 16);
 
 /// Recording target handed to [`SkiaTableSystem::paint`]: a native Skia canvas in node-local
 /// logical coordinates `(0..width, 0..height)`, already clipped to the node bounds.

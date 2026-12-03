@@ -356,6 +356,7 @@ impl SkiaCanvasRenderer {
                     radius,
                     src,
                     fit,
+                    sampling,
                     resolved,
                 } => {
                     draw_image_cached(
@@ -367,6 +368,7 @@ impl SkiaCanvasRenderer {
                         src,
                         *resolved,
                         *fit,
+                        *sampling,
                         scale,
                         nve_store::ResourceId::NONE,
                         plugins.as_ref().map(|p| p.0),
@@ -396,7 +398,6 @@ impl SkiaCanvasRenderer {
                             *rect,
                             *radius,
                             *inherited_text_color,
-                            scale,
                             context_tag,
                             plugins,
                             #[cfg(any(

@@ -189,8 +189,32 @@ fn field_model<'a>(
 /// identifiers, every emitted `NVE_<SET>_<VALUE>` constant must be unique across all sets and
 /// clear of the `NVE_TABLE_*` namespace, and every value must fit its field once encoded.
 pub fn value_sets(tables: &[TableModel<'_>]) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
+    value_sets_with_core(tables, &[], true)
+}
+
+/// Like [`value_sets`], validating `tables` against already-emitted `core_sets` (core `NveTables`
+/// value sets when rendering capability-module mirrors).
+///
+/// Any value set whose name matches an entry in `core_sets` MUST have an identical definition
+/// (otherwise validation fails with `"defined twice differently"`). When `omit_core` is `true`
+/// (Swift, Dart, Java), core-shared sets are omitted from the returned list so they are defined
+/// once in core tables; when `false` (standalone C/C++ module headers using `#ifndef`), they are
+/// retained so standalone inclusion stays self-contained. Every field carrying a core-shared set
+/// is still checked for bit-width fit, and new module sets are checked for constant collisions
+/// against `core_sets`.
+pub fn value_sets_with_core(
+    tables: &[TableModel<'_>],
+    core_sets: &[&'static ValueSetDesc],
+    omit_core: bool,
+) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
     let mut out: Vec<&'static ValueSetDesc> = Vec::new();
     let mut constants = BTreeSet::new();
+    for core in core_sets {
+        let prefix = super::spell::screaming(core.name);
+        for &(name, _) in core.values {
+            constants.insert(format!("{prefix}_{}", super::spell::screaming(name)));
+        }
+    }
     for t in tables {
         let fields = t.desc.fields.iter().filter_map(|f| f.values.map(|set| (set, Some(f))));
         for (set, field) in t.desc.events.map(|set| (set, None)).into_iter().chain(fields) {
@@ -201,6 +225,15 @@ pub fn value_sets(tables: &[TableModel<'_>]) -> Result<Vec<&'static ValueSetDesc
                 && let Some(&(name, _)) = set.values.iter().find(|&&(_, v)| !fits(f, v))
             {
                 return Err(fail(format!("value `{name}` exceeds field `{}`", f.name)));
+            }
+            if let Some(core) = core_sets.iter().find(|s| s.name == set.name) {
+                if *core != set {
+                    return Err(fail("defined twice differently".into()));
+                }
+                if !omit_core && out.iter().all(|s| s.name != set.name) {
+                    out.push(set);
+                }
+                continue;
             }
             if let Some(seen) = out.iter().find(|s| s.name == set.name) {
                 if *seen != set {

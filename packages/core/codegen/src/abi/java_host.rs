@@ -10,8 +10,8 @@ use nve_abi::{
     TimestampUs,
 };
 
-use super::tables::{tables_model, value_sets};
-use super::{JavaTables, render};
+use super::tables::tables_model;
+use super::{JavaTables, module_value_sets, render};
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 
@@ -81,9 +81,13 @@ pub fn java_event_ring_vectors() -> GeneratedFile {
 
 /// `NveModuleTables.java`: the capability-module tables (`nve.canvas`, ...) that core
 /// `NveTables` cannot list without a core → module edge, from the same template and validation.
-pub fn java_module_tables(tables: &[&TableDesc]) -> Result<GeneratedFile, CodegenError> {
+/// Value sets already emitted in `NveTables.Values` are validated for exact equality and omitted.
+pub fn java_module_tables(
+    tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
+) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = value_sets(&t)?;
+    let sets = module_value_sets(&t, core_tables, true)?;
     render(
         &JavaTables {
             class: "NveModuleTables",
@@ -96,8 +100,11 @@ pub fn java_module_tables(tables: &[&TableDesc]) -> Result<GeneratedFile, Codege
 }
 
 /// Every file of this module.
-pub fn generate_java_host_files(module_tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>, CodegenError> {
-    Ok(vec![java_module_tables(module_tables)?, java_event_ring_vectors()])
+pub fn generate_java_host_files(
+    module_tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
+) -> Result<Vec<GeneratedFile>, CodegenError> {
+    Ok(vec![java_module_tables(module_tables, core_tables)?, java_event_ring_vectors()])
 }
 
 #[cfg(test)]
@@ -123,7 +130,7 @@ mod tests {
 
     #[test]
     fn files_live_in_the_generated_package_with_expected_constants() {
-        let files = generate_java_host_files(&[]).expect("java host files");
+        let files = generate_java_host_files(&[], &[]).expect("java host files");
         for f in &files {
             assert!(f.relative_path.contains("/dev/nve/host/generated/"), "{}", f.relative_path);
             assert!(f.content.contains("package dev.nve.host.generated;"));

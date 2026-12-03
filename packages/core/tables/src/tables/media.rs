@@ -150,6 +150,38 @@ impl ImageFit {
     }
 }
 
+/// Image and external-texture resampling filter policy.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub enum ImageSampling {
+    #[default]
+    Auto = 0,
+    Nearest = 1,
+    Linear = 2,
+    High = 3,
+}
+
+impl ImageSampling {
+    pub fn parse(raw: &str) -> Option<Self> {
+        let s = raw.trim();
+        if s.eq_ignore_ascii_case("auto") {
+            Some(Self::Auto)
+        } else if s.eq_ignore_ascii_case("nearest")
+            || s.eq_ignore_ascii_case("pixelated")
+            || s.eq_ignore_ascii_case("crisp-edges")
+        {
+            Some(Self::Nearest)
+        } else if s.eq_ignore_ascii_case("linear") || s.eq_ignore_ascii_case("smooth") {
+            Some(Self::Linear)
+        } else if s.eq_ignore_ascii_case("high") || s.eq_ignore_ascii_case("high-quality") {
+            Some(Self::High)
+        } else {
+            None
+        }
+    }
+}
+
 /// Image node table. Presence replaces `ComponentKind::Image`.
 #[derive(NveTable)]
 #[nve_table(name = "nve.image", storage = "sparse", flags = "publish | no_inline_context")]
@@ -160,6 +192,9 @@ pub struct Image {
     pub alt: Str,
     #[effect(paint)]
     pub fit: ImageFit,
+    #[effect(paint)]
+    #[default(ImageSampling::Auto)]
+    pub sampling: ImageSampling,
     /// Optional tint color (`None` = no tint).
     #[effect(paint)]
     pub tint: Option<Rgba>,
@@ -169,6 +204,54 @@ pub struct Image {
     /// Optional intrinsic height hint in px (`None` = unknown).
     #[effect(measure)]
     pub intrinsic_height: Option<u16>,
+}
+
+const _: () = assert!(Image::DESC.words() == 7);
+
+#[cfg(test)]
+mod image_sampling_tests {
+    use super::*;
+    use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+
+    #[test]
+    fn image_sampling_zero_extra_words_and_roundtrip() {
+        assert_eq!(Image::DESC.words(), 7, "Image must stay 7 words (28 bytes)");
+        assert_eq!(ImageSampling::parse("auto"), Some(ImageSampling::Auto));
+        assert_eq!(ImageSampling::parse("NEAREST"), Some(ImageSampling::Nearest));
+        assert_eq!(ImageSampling::parse("pixelated"), Some(ImageSampling::Nearest));
+        assert_eq!(ImageSampling::parse("crisp-edges"), Some(ImageSampling::Nearest));
+        assert_eq!(ImageSampling::parse("linear"), Some(ImageSampling::Linear));
+        assert_eq!(ImageSampling::parse("smooth"), Some(ImageSampling::Linear));
+        assert_eq!(ImageSampling::parse("high"), Some(ImageSampling::High));
+        assert_eq!(ImageSampling::parse("high-quality"), Some(ImageSampling::High));
+        assert_eq!(ImageSampling::parse("invalid"), None);
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let n = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<Image>(n).fit(ImageFit::Contain);
+            tx.commit_into(&mut changes);
+            n
+        };
+        assert_eq!(store.try_row::<Image>(n).unwrap().sampling(), ImageSampling::Auto);
+
+        for mode in [
+            ImageSampling::Nearest,
+            ImageSampling::Linear,
+            ImageSampling::High,
+            ImageSampling::Auto,
+        ] {
+            let mut tx = store.tx();
+            tx.edit::<Image>(n).sampling(mode);
+            tx.commit_into(&mut changes);
+            let row = store.try_row::<Image>(n).unwrap();
+            assert_eq!(row.sampling(), mode);
+            assert_eq!(row.fit(), ImageFit::Contain);
+        }
+    }
 }
 
 #[repr(u8)]

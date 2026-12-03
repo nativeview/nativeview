@@ -199,7 +199,7 @@ fn table_specs_are_validated_before_any_host_sees_them() {
         matches!(generate_table_files(&[&OK, &OK]), Err(CodegenError::Validation(m)) if m.contains("duplicate"))
     );
 
-    let dart_mod = nve_codegen::generate_dart_module_tables(&[&OK]).expect("dart module tables");
+    let dart_mod = nve_codegen::generate_dart_module_tables(&[&OK], &[]).expect("dart module tables");
     assert_eq!(
         dart_mod.relative_path,
         "packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart"

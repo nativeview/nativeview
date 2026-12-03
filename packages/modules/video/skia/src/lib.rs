@@ -154,6 +154,7 @@ impl SkiaTableSystem for VideoSkiaSystem {
         Some(ExternalTextureBinding {
             texture_id,
             fit: RESIZE_MODE_TO_IMAGE_FIT[row.fit() as usize],
+            sampling: row.sampling(),
             mirror: ExternalMirrorMode::Auto,
             quarter_turns: None,
         })
@@ -181,6 +182,7 @@ pub fn register_video_skia(
 mod tests {
     use super::*;
     use nve_store::ChangeSet;
+    use nve_video::ImageSampling;
 
     #[test]
     fn video_binding_maps_session_id_and_fit_lock_free() {
@@ -197,10 +199,12 @@ mod tests {
             .fit(VideoResizeMode::Contain);
         tx.edit::<VideoPlayer>(cover)
             .session_id(6)
-            .fit(VideoResizeMode::Cover);
+            .fit(VideoResizeMode::Cover)
+            .sampling(ImageSampling::Nearest);
         tx.edit::<VideoPlayer>(fill)
             .session_id(7)
-            .fit(VideoResizeMode::Fill);
+            .fit(VideoResizeMode::Fill)
+            .sampling(ImageSampling::High);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
 
@@ -212,6 +216,7 @@ mod tests {
             Some(ExternalTextureBinding {
                 texture_id: video_session_texture_id(5),
                 fit: ImageFit::Contain,
+                sampling: ImageSampling::Auto,
                 mirror: ExternalMirrorMode::Auto,
                 quarter_turns: None,
             })
@@ -221,6 +226,7 @@ mod tests {
             Some(ExternalTextureBinding {
                 texture_id: video_session_texture_id(6),
                 fit: ImageFit::Cover,
+                sampling: ImageSampling::Nearest,
                 mirror: ExternalMirrorMode::Auto,
                 quarter_turns: None,
             })
@@ -230,6 +236,7 @@ mod tests {
             Some(ExternalTextureBinding {
                 texture_id: video_session_texture_id(7),
                 fit: ImageFit::Fill,
+                sampling: ImageSampling::High,
                 mirror: ExternalMirrorMode::Auto,
                 quarter_turns: None,
             })

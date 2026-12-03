@@ -63,7 +63,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
     use nve_engine::LayoutRect;
     use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
     use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
-    use nve_tables::tables::ImageFit;
+    use nve_tables::tables::{ImageFit, ImageSampling};
 
     #[derive(NveTable)]
     #[nve_table(name = "nve.test.cache_zero_alloc.plugin", storage = "sparse")]
@@ -187,6 +187,7 @@ fn warm_skia_text_blob_lookup_and_cpu_frame_allocate_zero_rust_heap() {
                 radius: 4.0,
                 src: img_key.to_owned(),
                 fit: ImageFit::Cover,
+                sampling: ImageSampling::Auto,
                 resolved: ImageCache::shared().resolve_cached_handle(img_key),
             },
             PaintOp::DrawText {
@@ -256,7 +257,7 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
         NveFramePlane, NVE_VIDEO_FRAME_MAX_PLANES,
     };
     use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-    use nve_tables::tables::ImageFit;
+    use nve_tables::tables::{ImageFit, ImageSampling};
 
     #[allow(dead_code)]
     #[derive(NveTable)]
@@ -292,6 +293,7 @@ fn warm_external_texture_draw_plugin_op_is_zero_alloc() {
             (id != 0).then_some(ExternalTextureBinding {
                 texture_id: ExternalTextureId::new(id),
                 fit: ImageFit::Cover,
+                sampling: ImageSampling::Auto,
                 mirror: ExternalMirrorMode::Auto,
                 quarter_turns: None,
             })

@@ -169,65 +169,78 @@ const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
 
 /// Capability-module table mirrors for C/C++ and Swift hosts. They are generated here (tools may
 /// link pure-spec modules) because core `nve-codegen` stays module-free.
-fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
+fn module_table_headers(
+    core_tables: &[&nve_store::TableDesc],
+) -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
     Ok(vec![
         nve_codegen::generate_module_table_header(
             "canvas",
             CANVAS_TABLES,
+            core_tables,
             "packages/modules/canvas/cxx/include/nve/canvas/nve_canvas_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "svg",
             SVG_TABLES,
+            core_tables,
             "packages/modules/svg/cxx/include/nve/svg/nve_svg_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "blur",
             BLUR_TABLES,
+            core_tables,
             "packages/modules/blur/cxx/include/nve/blur/nve_blur_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "video",
             VIDEO_TABLES,
+            core_tables,
             "packages/modules/video/cxx/include/nve/video/nve_video_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "webview",
             WEBVIEW_TABLES,
+            core_tables,
             "packages/modules/webview/cxx/include/nve/webview/nve_webview_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "camera",
             CAMERA_TABLES,
+            core_tables,
             "packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "gauge",
             GAUGE_TABLES,
+            core_tables,
             "packages/modules/gauge/cxx/include/nve/gauge/nve_gauge_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "progress",
             PROGRESS_TABLES,
+            core_tables,
             "packages/modules/progress/cxx/include/nve/progress/nve_progress_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "date_text",
             DATE_TEXT_TABLES,
+            core_tables,
             "packages/modules/date-text/cxx/include/nve/date_text/nve_date_text_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "toggle",
             TOGGLE_TABLES,
+            core_tables,
             "packages/modules/toggle/cxx/include/nve/toggle/nve_toggle_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "widgets",
             WIDGETS_TABLES,
+            core_tables,
             "packages/modules/widgets/cxx/include/nve/widgets/nve_widgets_tables.generated.h".to_owned(),
         )?,
-        nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES)?,
-        nve_codegen::generate_dart_module_tables(ALL_MODULE_TABLES)?,
+        nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES, core_tables)?,
+        nve_codegen::generate_dart_module_tables(ALL_MODULE_TABLES, core_tables)?,
     ])
 }
 
@@ -281,9 +294,12 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
     use nve_tables::tables::CORE_TABLE_DESCS;
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
-    files.extend(module_table_headers().map_err(|e| format!("module table codegen failed: {e}"))?);
     files.extend(
-        nve_codegen::generate_java_host_files(ALL_MODULE_TABLES)
+        module_table_headers(CORE_TABLE_DESCS)
+            .map_err(|e| format!("module table codegen failed: {e}"))?,
+    );
+    files.extend(
+        nve_codegen::generate_java_host_files(ALL_MODULE_TABLES, CORE_TABLE_DESCS)
             .map_err(|e| format!("Java host codegen failed: {e}"))?,
     );
     files.extend(

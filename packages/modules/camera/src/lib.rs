@@ -97,7 +97,7 @@ pub use orientation::{
 };
 pub use table::{
     CameraMirrorMode, CameraOrientationLock, CameraPreviewEvent, CameraPreviewTable,
-    CameraResizeMode,
+    CameraResizeMode, ImageSampling,
 };
 
 pub const EVENT_DEVICE_LIST_CHANGED: u32 = spec::NVE_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED;

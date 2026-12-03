@@ -544,6 +544,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                             radius,
                             src: url.to_owned(),
                             fit: img.fit(),
+                            sampling: img.sampling(),
                             resolved: ImageCache::shared().resolve_cached_handle(url),
                         });
                     }

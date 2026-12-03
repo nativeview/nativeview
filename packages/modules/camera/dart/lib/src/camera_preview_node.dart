@@ -11,6 +11,7 @@ final class CameraPreviewNode {
     required this.fit,
     required this.mirror,
     required this.orientationLock,
+    this.sampling = NveImageSampling.auto,
   });
 
   final int nodeIndex;
@@ -18,6 +19,7 @@ final class CameraPreviewNode {
   final int fit;
   final int mirror;
   final int orientationLock;
+  final int sampling;
 
   bool get isBound => sessionId != 0;
 
@@ -28,6 +30,7 @@ final class CameraPreviewNode {
         fit: table.enumValue(row, CameraPreviewTable.fit),
         mirror: table.enumValue(row, CameraPreviewTable.mirror),
         orientationLock: table.enumValue(row, CameraPreviewTable.orientationLock),
+        sampling: table.enumValue(row, CameraPreviewTable.sampling),
       );
 
   /// Looks up `CameraPreviewTable` in [scene] and decodes [nodeIndex]'s row, or `null` if absent.
@@ -46,8 +49,9 @@ final class CameraPreviewNode {
       other.sessionId == sessionId &&
       other.fit == fit &&
       other.mirror == mirror &&
-      other.orientationLock == orientationLock;
+      other.orientationLock == orientationLock &&
+      other.sampling == sampling;
 
   @override
-  int get hashCode => Object.hash(nodeIndex, sessionId, fit, mirror, orientationLock);
+  int get hashCode => Object.hash(nodeIndex, sessionId, fit, mirror, orientationLock, sampling);
 }

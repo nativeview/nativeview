@@ -36,7 +36,7 @@ pub use policy::{
     is_safe_media_uri, validate_media_uri, validate_playback_rate, validate_volume,
     MediaUriSchemePolicy, MAX_MEDIA_URI_BYTES, MAX_PLAYBACK_RATE, MIN_PLAYBACK_RATE, VIDEO_POLICY,
 };
-pub use table::{VideoPlayer, VideoResizeMode};
+pub use table::{ImageSampling, VideoPlayer, VideoResizeMode};
 
 pub const EVENT_READY: u32 = spec::NVE_MOD_VIDEO_EVENT_READY;
 pub const EVENT_STATE_CHANGED: u32 = spec::NVE_MOD_VIDEO_EVENT_STATE_CHANGED;

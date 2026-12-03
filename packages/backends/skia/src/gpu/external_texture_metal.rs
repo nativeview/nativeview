@@ -230,11 +230,12 @@ fn import_biplanar_metal(
 
 /// Imports an `IOSurface` or `CVPixelBuffer`-backed [`ExternalFrameLease`] zero-copy into Skia
 /// Ganesh Metal as a BGRA8/RGBA8 borrowed texture or bi-planar NV12 / 10-bit P010 YUVA texture.
+/// Returns `(image, handles, is_yuva)` where `is_yuva == true` for bi-planar NV12 / 10-bit P010.
 pub(crate) fn import_metal_frame(
     cache_owner: &mut MetalTextureCacheOwner,
     dc: &mut DirectContext,
     lease: &ExternalFrameLease,
-) -> Option<(Image, MetalTextureHandles)> {
+) -> Option<(Image, MetalTextureHandles, bool)> {
     let frame = lease.frame();
     if frame.raw_handle == 0 || frame.width == 0 || frame.height == 0 { return None; }
     let raw_ptr = frame.raw_handle as usize as *mut c_void;
@@ -274,7 +275,7 @@ pub(crate) fn import_metal_frame(
                 dc, &backend_tex, SurfaceOrigin::TopLeft, ct, AlphaType::Premul,
                 select_frame_color_space(frame),
             )?;
-            Some((img, handles))
+            Some((img, handles, false))
         }
         FramePixelFormat::Nv12 => {
             let img = import_biplanar_metal(
@@ -282,7 +283,7 @@ pub(crate) fn import_metal_frame(
                 [CV_FMT_420V, CV_FMT_420F], MTL_FMT_R8_UNORM, MTL_FMT_RG8_UNORM,
                 ["nve_ext_nv12_y", "nve_ext_nv12_uv"], &mut handles,
             )?;
-            Some((img, handles))
+            Some((img, handles, true))
         }
         FramePixelFormat::P010 => {
             let img = import_biplanar_metal(
@@ -290,7 +291,7 @@ pub(crate) fn import_metal_frame(
                 [CV_FMT_X420, CV_FMT_XF20], MTL_FMT_R16_UNORM, MTL_FMT_RG16_UNORM,
                 ["nve_ext_p010_y", "nve_ext_p010_uv"], &mut handles,
             )?;
-            Some((img, handles))
+            Some((img, handles, true))
         }
         FramePixelFormat::Yuv420_888 => None,
     }

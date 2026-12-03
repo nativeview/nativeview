@@ -28,7 +28,7 @@ use nve_abi::table::{TableDesc, ValueSetDesc};
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 use model::{AbiModel, HashVector, RuntimeAbiModel, hash_vectors};
-use tables::{TableModel, tables_model, value_sets};
+use tables::{TableModel, tables_model, value_sets, value_sets_with_core};
 use jni_frame::JniFrameModel;
 use spell::{c, dart, swift, ts};
 
@@ -315,23 +315,40 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
     ])
 }
 
+pub(crate) fn module_value_sets(
+    tables: &[TableModel<'_>],
+    core_tables: &[&TableDesc],
+    omit_core: bool,
+) -> Result<Vec<&'static ValueSetDesc>, CodegenError> {
+    let core_models = tables_model(core_tables)?;
+    let core_sets = value_sets(&core_models)?;
+    value_sets_with_core(tables, &core_sets, omit_core)
+}
+
 /// The C11 / C++20 mirror of a capability module's tables (`module` = `canvas` ->
 /// `NVE_CANVAS_TABLES_GENERATED_H`, includes `<nve/host/table_word.h>` from `nve::host_cxx`).
-/// The caller links the module and passes its descriptors, so this crate stays module-free.
+/// The caller links the module and passes its descriptors plus `core_tables` (for cross-check
+/// against core `WordEnum` value sets), so this crate stays module-free.
 pub fn generate_module_table_header(
     module: &str,
     tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
     relative_path: String,
 ) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = value_sets(&t)?;
+    let sets = module_value_sets(&t, core_tables, false)?;
     render(&CTables::new(&t, &sets, Some(module)), relative_path)
 }
 
 /// Swift mirror (`NveModuleTables.generated.swift`) of capability-module tables (`nve.canvas`, ...).
-pub fn generate_swift_module_tables(tables: &[&TableDesc]) -> Result<GeneratedFile, CodegenError> {
+/// Value sets already emitted in core `NveTables.generated.swift` are validated for exact equality
+/// and omitted so both files coexist cleanly in `NveHost`.
+pub fn generate_swift_module_tables(
+    tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
+) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = value_sets(&t)?;
+    let sets = module_value_sets(&t, core_tables, true)?;
     render(
         &SwiftTables {
             namespace: "NveModuleTables",
@@ -344,9 +361,14 @@ pub fn generate_swift_module_tables(tables: &[&TableDesc]) -> Result<GeneratedFi
 }
 
 /// Dart mirror (`nve_module_tables.generated.dart`) of capability-module tables (`nve.canvas`, ...).
-pub fn generate_dart_module_tables(tables: &[&TableDesc]) -> Result<GeneratedFile, CodegenError> {
+/// Value sets already exported by `nve_tables.generated.dart` are validated for exact equality and
+/// omitted so `nve_host.dart` has zero ambiguous exports.
+pub fn generate_dart_module_tables(
+    tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
+) -> Result<GeneratedFile, CodegenError> {
     let t = tables_model(tables)?;
-    let sets = value_sets(&t)?;
+    let sets = module_value_sets(&t, core_tables, true)?;
     render(
         &DartTables {
             core: false,

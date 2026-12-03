@@ -14,7 +14,7 @@ use std::sync::Arc;
 use nve_abi::{ColorRgba, SurfaceId};
 use nve_engine::{LayoutRect, StoreBackend, Viewport};
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{ImageFit, Layout, TextInput, Typography};
+use nve_tables::tables::{ImageFit, ImageSampling, Layout, TextInput, Typography};
 
 use super::cache_parity_tests::{
     lock_shared_image_cache, register_checker_image,
@@ -360,6 +360,7 @@ fn ten_thousand_frame_multi_cache_churn_respects_every_individual_cap() {
                 radius: 0.0,
                 src: img_key,
                 fit: ImageFit::Fill,
+                sampling: ImageSampling::Auto,
                 resolved: None,
             });
             ops.push(PaintOp::Plugin {

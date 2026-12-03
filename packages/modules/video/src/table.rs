@@ -7,6 +7,7 @@
 //! SSR / `session_id == 0` bootstrap before hydration binds a live session handle.
 
 use nve_store::{NveTable, Str, WordEnum};
+pub use nve_tables::tables::ImageSampling;
 
 /// How video frames are scaled inside the presentation surface bounds.
 #[repr(u8)]
@@ -43,10 +44,15 @@ pub struct VideoPlayer {
     #[default(true)]
     pub controls: bool,
     #[effect(paint)]
+    #[default(ImageSampling::Auto)]
+    pub sampling: ImageSampling,
+    #[effect(paint)]
     pub poster_uri: Str,
     #[effect(realize, paint)]
     pub initial_src: Str,
 }
+
+const _: () = assert!(VideoPlayer::DESC.words() == 6);
 
 #[cfg(test)]
 mod tests {
@@ -66,6 +72,7 @@ mod tests {
             .session_id(17)
             .fit(VideoResizeMode::Cover)
             .controls(false)
+            .sampling(ImageSampling::Nearest)
             .poster_uri("https://cdn.nve.dev/poster.jpg")
             .initial_src("https://cdn.nve.dev/demo.mp4");
         let mut changes = ChangeSet::default();
@@ -75,6 +82,7 @@ mod tests {
         assert_eq!(row.session_id(), 17);
         assert_eq!(row.fit(), VideoResizeMode::Cover);
         assert!(!row.controls());
+        assert_eq!(row.sampling(), ImageSampling::Nearest);
         assert_eq!(row.poster_uri(), "https://cdn.nve.dev/poster.jpg");
         assert_eq!(row.initial_src(), "https://cdn.nve.dev/demo.mp4");
     }
@@ -93,6 +101,7 @@ mod tests {
         assert_eq!(row.session_id(), 0);
         assert_eq!(row.fit(), VideoResizeMode::Contain);
         assert!(row.controls());
+        assert_eq!(row.sampling(), ImageSampling::Auto);
         assert_eq!(row.poster_uri(), "");
         assert_eq!(row.initial_src(), "");
     }

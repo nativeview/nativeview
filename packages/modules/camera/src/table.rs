@@ -8,6 +8,7 @@
 
 use nve_abi::EventEnum;
 use nve_store::{NveTable, WordEnum};
+pub use nve_tables::tables::ImageSampling;
 
 /// Minimal presentation events emitted back from camera preview hosts.
 #[repr(u8)]
@@ -92,7 +93,7 @@ impl CameraOrientationLock {
 /// Word layout (3 `u32` words total = 12 bytes, 0 strings, 0 commands):
 /// - Word 0: `EventSet<CameraPreviewEvent>` listener mask (`Ready` / `Error`).
 /// - Word 1: `session_id: u32` (`0` = unbound).
-/// - Word 2: packed `fit` (2 b) | `mirror` (2 b) | `orientation_lock` (3 b).
+/// - Word 2: packed `fit` (2 b) | `mirror` (2 b) | `orientation_lock` (3 b) | `sampling` (2 b).
 #[derive(NveTable)]
 #[nve_table(
     name = "nve.camera.preview",
@@ -113,7 +114,12 @@ pub struct CameraPreviewTable {
     #[effect(paint)]
     #[default(CameraOrientationLock::Auto)]
     pub orientation_lock: CameraOrientationLock,
+    #[effect(paint)]
+    #[default(ImageSampling::Auto)]
+    pub sampling: ImageSampling,
 }
+
+const _: () = assert!(CameraPreviewTable::DESC.words() == 3);
 
 #[cfg(test)]
 mod tests {
@@ -138,7 +144,8 @@ mod tests {
             .session_id(42)
             .fit(CameraResizeMode::Contain)
             .mirror(CameraMirrorMode::Always)
-            .orientation_lock(CameraOrientationLock::LandscapeLeft);
+            .orientation_lock(CameraOrientationLock::LandscapeLeft)
+            .sampling(ImageSampling::High);
         let mut changes = ChangeSet::default();
         tx.commit_into(&mut changes);
 
@@ -147,6 +154,7 @@ mod tests {
         assert_eq!(row.fit(), CameraResizeMode::Contain);
         assert_eq!(row.mirror(), CameraMirrorMode::Always);
         assert_eq!(row.orientation_lock(), CameraOrientationLock::LandscapeLeft);
+        assert_eq!(row.sampling(), ImageSampling::High);
         assert_eq!(CameraPreviewEvent::Ready.event_id().raw(), 0);
         assert_eq!(CameraPreviewEvent::Error.event_id().raw(), 1);
     }

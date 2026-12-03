@@ -179,6 +179,7 @@ impl SkiaTableSystem for CameraSkiaSystem {
         Some(ExternalTextureBinding {
             texture_id,
             fit: RESIZE_MODE_TO_IMAGE_FIT[row.fit() as usize],
+            sampling: row.sampling(),
             mirror: MIRROR_MODE_TO_EXTERNAL[row.mirror() as usize],
             quarter_turns: ORIENTATION_LOCK_TO_TURNS[row.orientation_lock() as usize],
         })
@@ -204,6 +205,7 @@ pub fn register_camera_skia(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nve_camera::ImageSampling;
     use nve_store::ChangeSet;
 
     #[test]
@@ -220,12 +222,14 @@ mod tests {
             .session_id(7)
             .fit(CameraResizeMode::Contain)
             .mirror(CameraMirrorMode::Always)
-            .orientation_lock(CameraOrientationLock::LandscapeRight);
+            .orientation_lock(CameraOrientationLock::LandscapeRight)
+            .sampling(ImageSampling::Nearest);
         tx.edit::<CameraPreviewTable>(portrait)
             .session_id(8)
             .fit(CameraResizeMode::Cover)
             .mirror(CameraMirrorMode::Never)
-            .orientation_lock(CameraOrientationLock::Portrait);
+            .orientation_lock(CameraOrientationLock::Portrait)
+            .sampling(ImageSampling::High);
         tx.edit::<CameraPreviewTable>(auto_orient)
             .session_id(9)
             .fit(CameraResizeMode::Fill)
@@ -242,6 +246,7 @@ mod tests {
             Some(ExternalTextureBinding {
                 texture_id: camera_session_texture_id(7),
                 fit: ImageFit::Contain,
+                sampling: ImageSampling::Nearest,
                 mirror: ExternalMirrorMode::Always,
                 quarter_turns: Some(3),
             })
@@ -251,6 +256,7 @@ mod tests {
             Some(ExternalTextureBinding {
                 texture_id: camera_session_texture_id(8),
                 fit: ImageFit::Cover,
+                sampling: ImageSampling::High,
                 mirror: ExternalMirrorMode::Never,
                 quarter_turns: Some(0),
             })
@@ -260,6 +266,7 @@ mod tests {
             Some(ExternalTextureBinding {
                 texture_id: camera_session_texture_id(9),
                 fit: ImageFit::Fill,
+                sampling: ImageSampling::Auto,
                 mirror: ExternalMirrorMode::Auto,
                 quarter_turns: None,
             })

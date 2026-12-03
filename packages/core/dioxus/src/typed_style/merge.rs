@@ -251,6 +251,7 @@ impl TypedStyle {
         if let Some(v) = other.overscroll_behavior_y { self.overscroll_behavior_y = Some(v); }
         if let Some(v) = other.overflow_anchor { self.overflow_anchor = Some(v); }
         if let Some(v) = other.object_fit { self.object_fit = Some(v); }
+        if let Some(v) = other.image_sampling { self.image_sampling = Some(v); }
         if let Some(ref other_ext) = other.layout_ext {
             let em = other.layout_ext_mask.bits();
             if em != 0 {

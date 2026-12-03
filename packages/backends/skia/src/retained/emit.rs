@@ -277,6 +277,7 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
                         str_off,
                         str_len,
                         fit: img.fit(),
+                        sampling: img.sampling(),
                         handle_idx,
                         resource_id: src_res,
                     });

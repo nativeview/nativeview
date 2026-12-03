@@ -65,10 +65,10 @@ pub use nve_abi::{
 };
 pub use nve_tables::tables::{
     AdaptivePaint, Alignment, AriaRole, AriaTriState, Display, DragAcceptMask, DragDrop,
-    DragDropEvent, DropEffect, FlexWrap, FontStyle, ImageFit, Overflow, OverflowAnchor,
-    OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior,
-    PointerCaptureMode, PointerEvents, SemanticTone, Side, SystemColor, TextAlign, TextDecoration,
-    UserSelect, WhiteSpace, WordBreak,
+    DragDropEvent, DropEffect, FlexWrap, FontStyle, ImageFit, ImageSampling, Overflow,
+    OverflowAnchor, OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
+    OverscrollBehavior, PointerCaptureMode, PointerEvents, SemanticTone, Side, SystemColor,
+    TextAlign, TextDecoration, UserSelect, WhiteSpace, WordBreak,
 };
 pub use nve_tables::semantics::{NativeRole, ResolvedRole, SemanticScratch};
 pub use nve_tables::semantics_query::{RoleQuery, SemanticQueryError, SemanticTree, TextMatch};
@@ -228,10 +228,10 @@ pub mod prelude {
     pub use nve_tables::media::{MediaQuery, ResponsiveRule};
     pub use nve_tables::tables::{
         AdaptivePaint, AlignSelf, Alignment, ContainerType, Display, DragAcceptMask, DragDrop,
-        DragDropEvent, DropEffect, FlexWrap, FontStyle, ImageFit, Overflow, OverflowAnchor,
-        OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, OverscrollBehavior,
-        PointerCaptureMode, PointerEvents, SemanticTone, Side, SystemColor, TextAlign,
-        TextDecoration, UserSelect, WhiteSpace, WordBreak,
+        DragDropEvent, DropEffect, FlexWrap, FontStyle, ImageFit, ImageSampling, Overflow,
+        OverflowAnchor, OverflowWrap, Overlay, OverlayFlags, OverlayLayer, OverlayPlacement,
+        OverscrollBehavior, PointerCaptureMode, PointerEvents, SemanticTone, Side, SystemColor,
+        TextAlign, TextDecoration, UserSelect, WhiteSpace, WordBreak,
     };
     pub use nve_tables::StylePatchExt;
     pub use nve_store::{Length, RowPatch};

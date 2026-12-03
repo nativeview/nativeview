@@ -11,7 +11,8 @@ use nve_tables::container::ContainerQuery;
 use nve_tables::media::MediaQuery;
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
 use nve_tables::tables::{
-    BoxShadow, FontStyle, ImageFit, Overflow, OverflowAnchor, OverflowWrap, OverscrollBehavior,
+    BoxShadow, FontStyle, ImageFit, ImageSampling, Overflow, OverflowAnchor, OverflowWrap,
+    OverscrollBehavior,
     PointerCaptureMode, PointerEvents, TextAlign, TextDecoration, UserSelect, WhiteSpace,
 };
 use nve_tables::StylePatchExt;
@@ -372,6 +373,12 @@ impl TypedStyle {
     #[inline]
     pub fn object_fit(mut self, mode: ImageFit) -> Self {
         self.object_fit = Some(mode);
+        self
+    }
+
+    #[inline]
+    pub fn image_sampling(mut self, mode: ImageSampling) -> Self {
+        self.image_sampling = Some(mode);
         self
     }
 

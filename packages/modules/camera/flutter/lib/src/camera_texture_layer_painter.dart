@@ -50,12 +50,13 @@ final class CameraTextureLayerPainter implements NveTableLayerPainter {
     final effH = quarterTurn ? entry.width : entry.height;
     final dstRect = computeDestRect(rect, effW, effH, node.fit);
     final mirror = shouldMirror(node.mirror, entry.isMirrored);
+    final resolvedQuality = resolveFilterQuality(node.sampling, fallback: filterQuality);
 
     if (!mirror && rotDeg == 0) {
       context.addLayer(TextureLayer(
         rect: dstRect,
         textureId: entry.textureId,
-        filterQuality: filterQuality,
+        filterQuality: resolvedQuality,
       ));
       return;
     }
@@ -68,10 +69,22 @@ final class CameraTextureLayerPainter implements NveTableLayerPainter {
       inner.addLayer(TextureLayer(
         rect: layerRect,
         textureId: entry.textureId,
-        filterQuality: filterQuality,
+        filterQuality: resolvedQuality,
       ));
     });
   }
+
+  /// Maps shared `ImageSampling` (`NveImageSampling`) to Flutter [FilterQuality].
+  static FilterQuality resolveFilterQuality(
+    int sampling, {
+    FilterQuality fallback = FilterQuality.medium,
+  }) =>
+      switch (sampling) {
+        NveImageSampling.nearest => FilterQuality.none,
+        NveImageSampling.linear => FilterQuality.low,
+        NveImageSampling.high => FilterQuality.high,
+        _ => fallback,
+      };
 
   /// Builds `translate(cx, cy) * scale(sx, 1) * rotate(rad) * translate(-cx, -cy)` so horizontal
   /// mirroring always flips along screen-X after sensor rotation (e.g. front portrait `90°`).

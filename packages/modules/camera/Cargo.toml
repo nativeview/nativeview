@@ -12,7 +12,7 @@ spec = []
 # wrappers (`NativeCamera`, `AppleCameraCore`, `WinCameraCore`, `LinuxCameraCore`). Leave disabled
 # on pure-spec clients and dynamically loaded app dylibs so only the host process links the OS core.
 native = []
-serde = ["dep:serde"]
+serde = ["dep:serde", "nve-tables/serde"]
 
 [dependencies]
 nve-abi = { workspace = true }
@@ -20,6 +20,7 @@ nve-host-services = { workspace = true }
 nve-hybrid-macros = { workspace = true }
 nve-resources = { workspace = true }
 nve-store = { workspace = true }
+nve-tables = { workspace = true }
 serde = { workspace = true, optional = true }
 
 [build-dependencies]

@@ -190,6 +190,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 str_off,
                 str_len,
                 fit,
+                sampling,
                 handle_idx,
                 resource_id: _,
             } => self.ops.push(PaintOp::DrawImage {
@@ -197,6 +198,7 @@ impl ReplaySink for DisplayListSink<'_> {
                 radius,
                 src: scene.arenas.str_slice(str_off, str_len).to_owned(),
                 fit,
+                sampling,
                 resolved: scene.arenas.image_handle(handle_idx),
             }),
             LocalPaintOp::Plugin {

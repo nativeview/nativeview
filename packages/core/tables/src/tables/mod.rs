@@ -37,9 +37,9 @@ pub use layout::{
     GridLayoutRef, GridLine, JustifyContent, Layout, LayoutMut, LayoutRef, Position,
 };
 pub use media::{
-    Image, ImageFit, ImageMut, ImageRef, InputKind, Link, LinkMut, LinkRef, LinkRel, LinkTarget,
-    OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut, ScrollRef, Scrollbars,
-    TextInput, TextInputMut, TextInputRef,
+    Image, ImageFit, ImageMut, ImageRef, ImageSampling, InputKind, Link, LinkMut, LinkRef,
+    LinkRel, LinkTarget, OverflowAnchor, OverscrollBehavior, Scroll, ScrollAxes, ScrollMut,
+    ScrollRef, Scrollbars, TextInput, TextInputMut, TextInputRef,
 };
 pub use overlay::{
     Alignment, Overlay, OverlayFlags, OverlayLayer, OverlayMut, OverlayPlacement, OverlayRef, Side,

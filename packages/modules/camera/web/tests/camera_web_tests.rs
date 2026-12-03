@@ -179,6 +179,27 @@ fn camera_web_system_commit_node_dirty_words_and_zero_alloc() {
     }
     renderer.commit(&store, &changes).unwrap();
     assert_eq!(renderer.plugin_inline_css(n), Some("object-fit:contain;"));
+
+    // 4. Setting `ImageSampling::Nearest` emits `image-rendering:pixelated;`; other modes omit it.
+    {
+        let mut tx = store.tx();
+        tx.edit::<CameraPreviewTable>(n)
+            .sampling(nve_camera::ImageSampling::Nearest);
+        tx.commit_into(&mut changes);
+    }
+    renderer.commit(&store, &changes).unwrap();
+    assert_eq!(
+        renderer.plugin_inline_css(n),
+        Some("object-fit:contain;image-rendering:pixelated;")
+    );
+    {
+        let mut tx = store.tx();
+        tx.edit::<CameraPreviewTable>(n)
+            .sampling(nve_camera::ImageSampling::High);
+        tx.commit_into(&mut changes);
+    }
+    renderer.commit(&store, &changes).unwrap();
+    assert_eq!(renderer.plugin_inline_css(n), Some("object-fit:contain;"));
 }
 
 #[test]

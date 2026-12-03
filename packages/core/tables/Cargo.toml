@@ -4,10 +4,14 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+serde = ["dep:serde"]
+
 [dependencies]
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
 nve-store = { workspace = true }
+serde = { workspace = true, optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }

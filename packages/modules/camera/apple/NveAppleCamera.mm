@@ -16,6 +16,26 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::Landscape
 static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::LandscapeRight) == NVE_CAMERA_ORIENTATION_LOCK_LANDSCAPE_RIGHT);
 static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitUpsideDown) == NVE_CAMERA_ORIENTATION_LOCK_PORTRAIT_UPSIDE_DOWN);
 
+static void nve_apply_layer_sampling(CALayer *_Nullable layer, uint8_t sampling) {
+  if (layer == nil) return;
+  switch (sampling) {
+    case NVE_IMAGE_SAMPLING_NEAREST:
+      layer.minificationFilter = kCAFilterNearest;
+      layer.magnificationFilter = kCAFilterNearest;
+      break;
+    case NVE_IMAGE_SAMPLING_LINEAR:
+      layer.minificationFilter = kCAFilterLinear;
+      layer.magnificationFilter = kCAFilterLinear;
+      break;
+    case NVE_IMAGE_SAMPLING_HIGH:
+    case NVE_IMAGE_SAMPLING_AUTO:
+    default:
+      layer.minificationFilter = kCAFilterTrilinear;
+      layer.magnificationFilter = kCAFilterLinear;
+      break;
+  }
+}
+
 @implementation NveAppleCameraPreviewView {
   __weak id _coreObj;
   uint32_t _attachedSessionId;
@@ -30,6 +50,7 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
     _nveFit = nve::apple::CameraResizeMode::Cover;
     _nveMirror = nve::apple::CameraMirrorMode::Auto;
     _nveOrientationLock = nve::apple::CameraOrientationLock::Auto;
+    _nveSampling = NVE_IMAGE_SAMPLING_AUTO;
     _nveEventMask = 0u;
     _nveUpdateCount = 0u;
   }
@@ -55,6 +76,7 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
   _nveFit = props.fit;
   _nveMirror = props.mirror;
   _nveOrientationLock = props.orientation_lock;
+  _nveSampling = props.sampling;
   _nveEventMask = props.event_mask;
   ++_nveUpdateCount;
 
@@ -80,6 +102,19 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
           (__bridge void *)coreObj, (__bridge void *)self, false, fit, mirror, orient);
     }
   }
+  [self applySamplingToLayers];
+}
+
+- (void)applySamplingToLayers {
+#if TARGET_OS_OSX
+  CALayer *hostLayer = self.wantsLayer ? self.layer : nil;
+#else
+  CALayer *hostLayer = self.layer;
+#endif
+  nve_apply_layer_sampling(hostLayer, _nveSampling);
+  for (CALayer *sub in hostLayer.sublayers) {
+    nve_apply_layer_sampling(sub, _nveSampling);
+  }
 }
 
 #if TARGET_OS_OSX
@@ -101,6 +136,7 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
                                                   static_cast<uint8_t>(_nveMirror),
                                                   static_cast<uint8_t>(_nveOrientationLock)) == NVE_MOD_OK) {
       _attachedSessionId = _nveSessionId;
+      [self applySamplingToLayers];
     }
   }
 }
@@ -136,6 +172,7 @@ static_assert(static_cast<uint32_t>(nve::apple::CameraOrientationLock::PortraitU
                                                   static_cast<uint8_t>(_nveMirror),
                                                   static_cast<uint8_t>(_nveOrientationLock)) == NVE_MOD_OK) {
       _attachedSessionId = _nveSessionId;
+      [self applySamplingToLayers];
     }
   }
 }
@@ -200,6 +237,10 @@ CameraPreviewError extract_camera_preview_props(const nve::host::RowRef &row,
     return CameraPreviewError::InvalidEnum;
   }
   out.orientation_lock = static_cast<CameraOrientationLock>(orient);
+
+  const uint32_t sampling = row.bits(NVE_TABLE_CAMERA_PREVIEW_SAMPLING);
+  if (sampling > NVE_IMAGE_SAMPLING_HIGH) return CameraPreviewError::InvalidEnum;
+  out.sampling = static_cast<uint8_t>(sampling);
 
   out.event_mask = row.events(NVE_TABLE_CAMERA_PREVIEW_EVENTS_WORD);
   return CameraPreviewError::Ok;

@@ -19,7 +19,7 @@ fn core_header() -> String {
 }
 
 fn module_header(tables: &[&TableDesc]) -> Result<String, CodegenError> {
-    generate_module_table_header("demo_cap", tables, "demo/nve_demo_cap_tables.generated.h".into())
+    generate_module_table_header("demo_cap", tables, &[], "demo/nve_demo_cap_tables.generated.h".into())
         .map(|f| f.content)
 }
 
@@ -263,4 +263,144 @@ fn desc_aggregates_match_rust_in_c11_and_cxx20() {
         }
     }
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+static SHARED_SAMPLING: ValueSetDesc = ValueSetDesc {
+    name: "ImageSampling",
+    flags: false,
+    values: &[("Auto", 0), ("Nearest", 1), ("Linear", 2), ("High", 3)],
+};
+static CONFLICTING_SAMPLING: ValueSetDesc = ValueSetDesc {
+    name: "ImageSampling",
+    flags: false,
+    values: &[("Auto", 0), ("Nearest", 1), ("Linear", 2), ("Cubic", 3)],
+};
+static MOD_ONLY: ValueSetDesc = ValueSetDesc {
+    name: "ModOnlyMode",
+    flags: false,
+    values: &[("Alpha", 0), ("Beta", 1)],
+};
+static MOD_USING_CORE_SET: TableDesc = table(
+    "nve.demo.media",
+    &[
+        field("sampling", 0, 2, &SHARED_SAMPLING),
+        field("mode", 2, 2, &MOD_ONLY),
+    ],
+);
+static MOD_USING_CORE_SET_B: TableDesc = table(
+    "nve.demo.media_b",
+    &[field("sampling", 0, 2, &SHARED_SAMPLING)],
+);
+static MOD_CONFLICTING_CORE_SET: TableDesc = table(
+    "nve.demo.bad_media",
+    &[field("sampling", 0, 2, &CONFLICTING_SAMPLING)],
+);
+
+#[test]
+fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
+    // 1. Swift: `NveTables.generated.swift` defines `NveImageSampling`; `NveModuleTables.generated.swift` omits it.
+    let swift_mod = nve_codegen::generate_swift_module_tables(&[&MOD_USING_CORE_SET], CORE_TABLE_DESCS)
+        .expect("swift module tables");
+    assert!(
+        !swift_mod.content.contains("enum NveImageSampling"),
+        "Swift module tables must omit core-shared NveImageSampling"
+    );
+    assert!(
+        swift_mod.content.contains("public enum NveModOnlyMode: UInt32"),
+        "Swift module tables must keep module-only value sets"
+    );
+
+    // 2. Dart: `nve_tables.generated.dart` defines `NveImageSampling`; `nve_module_tables.generated.dart` omits it.
+    let dart_mod = nve_codegen::generate_dart_module_tables(&[&MOD_USING_CORE_SET], CORE_TABLE_DESCS)
+        .expect("dart module tables");
+    assert!(
+        !dart_mod.content.contains("class NveImageSampling"),
+        "Dart module tables must omit core-shared NveImageSampling"
+    );
+    assert!(
+        dart_mod.content.contains("abstract final class NveModOnlyMode"),
+        "Dart module tables must keep module-only value sets"
+    );
+
+    // 3. Java: `NveTables.java` defines `Values.ImageSampling`; `NveModuleTables.java` omits it.
+    let java_files = nve_codegen::generate_java_host_files(&[&MOD_USING_CORE_SET], CORE_TABLE_DESCS)
+        .expect("java module tables");
+    let java_mod = &java_files[0].content;
+    assert!(
+        !java_mod.contains("class ImageSampling"),
+        "Java module tables must omit core-shared Values.ImageSampling"
+    );
+    assert!(
+        java_mod.contains("public static final class ModOnlyMode"),
+        "Java module tables must keep module-only value sets"
+    );
+
+    // 4. C/C++: module headers guard `#define NVE_IMAGE_SAMPLING_*` with `#ifndef` so standalone
+    //    AND combined inclusion (in either order) compiles cleanly under `-Wall -Wextra -Werror -pedantic`.
+    let c_mod_a = generate_module_table_header(
+        "demo_a",
+        &[&MOD_USING_CORE_SET],
+        CORE_TABLE_DESCS,
+        "demo/a.generated.h".into(),
+    )
+    .expect("c module header a")
+    .content;
+    let c_mod_b = generate_module_table_header(
+        "demo_b",
+        &[&MOD_USING_CORE_SET_B],
+        CORE_TABLE_DESCS,
+        "demo/b.generated.h".into(),
+    )
+    .expect("c module header b")
+    .content;
+    assert!(c_mod_a.contains("#define NVE_IMAGE_SAMPLING_NEAREST 1u\n"));
+    assert!(!c_mod_a.contains("#ifndef NVE_IMAGE_SAMPLING_NEAREST"));
+    assert!(c_mod_b.contains("#define NVE_IMAGE_SAMPLING_HIGH 3u\n"));
+
+    // 5. Conflicting definition against core must be rejected across every target!
+    for (label, res) in [
+        ("c", generate_module_table_header("bad", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, "bad.h".into()).map(|_| ())),
+        ("swift", nve_codegen::generate_swift_module_tables(&[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS).map(|_| ())),
+        ("dart", nve_codegen::generate_dart_module_tables(&[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS).map(|_| ())),
+        ("java", nve_codegen::generate_java_host_files(&[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS).map(|_| ())),
+    ] {
+        match res {
+            Err(CodegenError::Validation(m)) => assert!(
+                m.contains("defined twice differently"),
+                "{label}: unexpected validation error: {m}"
+            ),
+            other => panic!("{label}: expected conflict error, got {other:?}"),
+        }
+    }
+
+    // 6. Compile combined core + module headers in both include orders in C11 and C++20.
+    if common::require_tool("clang") && common::require_tool("clang++") {
+        let dir = std::env::temp_dir().join(format!("nve_shared_enum_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        common::copy_tree(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nve/host"),
+            &dir.join("nve/host"),
+        );
+        std::fs::create_dir_all(dir.join("nve/generated")).unwrap();
+        std::fs::create_dir_all(dir.join("demo")).unwrap();
+        std::fs::write(dir.join("nve/generated/nve_tables.generated.h"), core_header()).unwrap();
+        std::fs::write(dir.join("demo/a.generated.h"), &c_mod_a).unwrap();
+        std::fs::write(dir.join("demo/b.generated.h"), &c_mod_b).unwrap();
+
+        let core_first = "#include <nve/generated/nve_tables.generated.h>\n#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
+        let mod_first = "#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
+        let standalone = "#include <demo/a.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u); printf(\"bad %d\\n\", bad); return bad; }\n";
+        for (name, program) in [
+            ("core_first", core_first),
+            ("mod_first", mod_first),
+            ("standalone", standalone),
+        ] {
+            for (ext, compiler, std) in [("c", "clang", "-std=c11"), ("cpp", "clang++", "-std=c++20")] {
+                let src = format!("{name}.{ext}");
+                std::fs::write(dir.join(&src), program).unwrap();
+                compile_and_run(&dir, &src, compiler, std);
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

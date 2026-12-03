@@ -62,7 +62,7 @@ mod skia_recovery_tests {
     use nve_backend_skia::{CpuSkiaSurface, DisplayList, GpuSurfaceBackend, PaintOp};
     use nve_engine::LayoutRect;
     use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient};
-    use nve_tables::tables::ImageFit;
+    use nve_tables::tables::{ImageFit, ImageSampling};
 
     use super::{count_allocs, SERIAL_TEST};
 
@@ -99,6 +99,7 @@ mod skia_recovery_tests {
                     radius: 4.0,
                     src: img_key.to_owned(),
                     fit: ImageFit::Cover,
+                    sampling: ImageSampling::Auto,
                     resolved: ImageCache::shared().resolve_cached_handle(img_key),
                 },
                 PaintOp::DrawText {

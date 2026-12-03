@@ -11,7 +11,7 @@ use nve_store::{
     ValidatedWords,
 };
 use nve_tables::paint::{BackgroundFill, GradientStop, LinearGradient, RadialGradient};
-use nve_tables::tables::{ImageFit, Layout};
+use nve_tables::tables::{ImageFit, ImageSampling, Layout};
 
 use super::cache_parity_tests::{CountingPluginSystem, ParityPlugin};
 use super::super::*;
@@ -500,6 +500,7 @@ fn non_finite_display_list_ops_and_negative_zero_text_keys_render_safely() {
                 radius: f32::NAN,
                 src: "nve-test://missing".to_owned(),
                 fit: ImageFit::Cover,
+                sampling: ImageSampling::Auto,
                 resolved: None,
             },
             PaintOp::DrawText {

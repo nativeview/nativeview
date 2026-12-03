@@ -4,7 +4,7 @@ use core::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
-use nve_camera::{CameraMirrorMode, CameraPreviewTable, CameraResizeMode};
+use nve_camera::{CameraMirrorMode, CameraPreviewTable, CameraResizeMode, ImageSampling};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
@@ -16,6 +16,7 @@ const ALL_WORDS_MASK: u32 = (1u32 << CameraPreviewTable::DESC.words()) - 1;
 const _: () = {
     assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::MIRROR.word());
     assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::ORIENTATION_LOCK.word());
+    assert!(CameraPreviewTable::FIT.word() == CameraPreviewTable::SAMPLING.word());
 };
 
 /// Stack-formats a decimal `u32` without heap allocation.
@@ -35,15 +36,28 @@ fn format_u32_ascii(mut v: u32, buf: &mut [u8; 10]) -> &str {
 }
 
 /// Zero-allocation static CSS lookup for `object-fit` + independent `scale:-1 1;` mirroring
-/// (avoids clobbering `el.style.transform` owned by NVE `Transform` tables).
+/// (avoids clobbering `el.style.transform` owned by NVE `Transform` tables) + pixelated sampling.
 #[inline]
-const fn preview_inline_css(fit: CameraResizeMode, mirrored: bool) -> &'static str {
-    const TABLE: [[&str; 2]; 3] = [
-        ["object-fit:cover;", "object-fit:cover;scale:-1 1;"],
-        ["object-fit:contain;", "object-fit:contain;scale:-1 1;"],
-        ["object-fit:fill;", "object-fit:fill;scale:-1 1;"],
+const fn preview_inline_css(
+    fit: CameraResizeMode,
+    mirrored: bool,
+    sampling: ImageSampling,
+) -> &'static str {
+    const TABLE: [[[&str; 2]; 2]; 3] = [
+        [
+            ["object-fit:cover;", "object-fit:cover;image-rendering:pixelated;"],
+            ["object-fit:cover;scale:-1 1;", "object-fit:cover;scale:-1 1;image-rendering:pixelated;"],
+        ],
+        [
+            ["object-fit:contain;", "object-fit:contain;image-rendering:pixelated;"],
+            ["object-fit:contain;scale:-1 1;", "object-fit:contain;scale:-1 1;image-rendering:pixelated;"],
+        ],
+        [
+            ["object-fit:fill;", "object-fit:fill;image-rendering:pixelated;"],
+            ["object-fit:fill;scale:-1 1;", "object-fit:fill;scale:-1 1;image-rendering:pixelated;"],
+        ],
     ];
-    TABLE[fit as usize][mirrored as usize]
+    TABLE[fit as usize][mirrored as usize][matches!(sampling, ImageSampling::Nearest) as usize]
 }
 
 /// `WebTableSystem` plugin for [`CameraPreviewTable`] (`nve.camera.preview`).
@@ -155,7 +169,7 @@ impl WebTableSystem for CameraWebSystem {
             return;
         };
         let mirrored = should_mirror_preview(row.mirror(), row.session_id());
-        out.push_str(preview_inline_css(row.fit(), mirrored));
+        out.push_str(preview_inline_css(row.fit(), mirrored, row.sampling()));
     }
 
     fn commit_node(
@@ -195,7 +209,10 @@ impl WebTableSystem for CameraWebSystem {
         }
         if style_dirty || (session_dirty && row.mirror() == CameraMirrorMode::Auto) {
             let mirrored = should_mirror_preview(row.mirror(), row.session_id());
-            ctx.set_inline_css(node, preview_inline_css(row.fit(), mirrored).to_owned());
+            ctx.set_inline_css(
+                node,
+                preview_inline_css(row.fit(), mirrored, row.sampling()).to_owned(),
+            );
         }
         ctx.request_connected_sync(node);
     }

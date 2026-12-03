@@ -5,9 +5,9 @@ use nve_store::{GridLine, Length, NodeId, Rgba, Transaction};
 use nve_tables::interaction::CursorKind;
 use nve_tables::tables::{
     AdaptivePaint, AlignItems, AlignSelf, ContainerType, Direction, Display, FlexWrap, GridItem,
-    GridLayout, Image, ImageFit, Interaction, JustifyContent, Layout, Overflow, OverflowAnchor,
-    OverscrollBehavior, PointerCaptureMode, Position, Responsive, Scroll, Transform, Typography,
-    Visual,
+    GridLayout, Image, ImageFit, ImageSampling, Interaction, JustifyContent, Layout, Overflow,
+    OverflowAnchor, OverscrollBehavior, PointerCaptureMode, Position, Responsive, Scroll,
+    Transform, Typography, Visual,
 };
 
 use super::merge::{
@@ -70,6 +70,12 @@ impl TypedStyle {
         }
         if self.adaptive_paint.is_some() && next.is_none_or(|n| n.adaptive_paint.is_none()) {
             tx.detach::<AdaptivePaint>(node);
+        }
+        if self.image_sampling.is_some()
+            && next.is_none_or(|n| n.image_sampling.is_none())
+            && tx.store().has::<Image>(node)
+        {
+            tx.edit::<Image>(node).sampling(ImageSampling::Auto);
         }
         if self.transform.is_some() && next.is_none_or(|n| n.transform.is_none()) {
             tx.detach::<Transform>(node);

@@ -2,7 +2,7 @@
 //! renderer.
 
 use nve_engine::LayoutRect;
-use nve_tables::tables::ImageFit;
+use nve_tables::tables::{ImageFit, ImageSampling};
 
 use nve_abi::image::{IMAGE_DECODE_BUCKETS, SMALL_ICON_NATURAL_THRESHOLD_PX};
 
@@ -275,4 +275,78 @@ pub fn compute_image_placement_scaled(
         placement.src_h = (placement.src_h * sy).clamp(0.0, dec_h as f32 - placement.src_y);
     }
     Some(placement)
+}
+
+/// Platform-agnostic resolved resampling mode for raster/GPU backends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedSampling {
+    Nearest,
+    Linear,
+    Trilinear,
+    Cubic,
+}
+
+/// Resolves a semantic [`ImageSampling`] intent into a concrete sampling mode given whether the
+/// draw is an exact 1:1 pixel copy (`is_exact`) or downscaling (`is_minifying`).
+#[inline]
+pub const fn resolve_sampling_mode(
+    sampling: ImageSampling,
+    is_exact: bool,
+    is_minifying: bool,
+) -> ResolvedSampling {
+    match (sampling, is_exact, is_minifying) {
+        (ImageSampling::Nearest, _, _) | (ImageSampling::Auto | ImageSampling::High, true, _) => {
+            ResolvedSampling::Nearest
+        }
+        (ImageSampling::Auto | ImageSampling::High, false, true) => ResolvedSampling::Trilinear,
+        (ImageSampling::Linear, _, _) | (ImageSampling::Auto, false, false) => {
+            ResolvedSampling::Linear
+        }
+        (ImageSampling::High, false, false) => ResolvedSampling::Cubic,
+    }
+}
+
+/// Computes `(is_exact, is_minifying)` from a 4x4 local-to-device transform's 2D linear terms
+/// `(m00, m10, m01, m11)` and bottom perspective row `(m30, m31, m33)`.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub fn compute_matrix_sampling_flags(
+    m00: f32,
+    m10: f32,
+    m01: f32,
+    m11: f32,
+    m30: f32,
+    m31: f32,
+    m33: f32,
+    dst_w: f32,
+    dst_h: f32,
+    src_w: f32,
+    src_h: f32,
+    allow_exact: bool,
+) -> (bool, bool) {
+    let (dst_phys_w, dst_phys_h) = (dst_w * m00.hypot(m10), dst_h * m01.hypot(m11));
+    if !dst_phys_w.is_finite() || !dst_phys_h.is_finite() || dst_phys_w <= 1e-4 || dst_phys_h <= 1e-4
+    {
+        return (false, false);
+    }
+    let no_persp = m30.abs() < 1e-4 && m31.abs() < 1e-4 && (m33 - 1.0).abs() < 1e-4;
+    let axis_pos = no_persp && m10.abs() < 1e-4 && m01.abs() < 1e-4 && m00 > 0.0 && m11 > 0.0;
+    let is_exact = allow_exact
+        && axis_pos
+        && (dst_phys_w - src_w).abs() < 0.01
+        && (dst_phys_h - src_h).abs() < 0.01;
+    let mut is_minifying = dst_phys_w + 0.5 < src_w || dst_phys_h + 0.5 < src_h;
+    if !is_minifying && src_w > 0.0 && src_h > 0.0 {
+        let (sx, sy) = (dst_w / src_w, dst_h / src_h);
+        let (ux, uy, vx, vy) = (m00 * sx, m10 * sx, m01 * sy, m11 * sy);
+        let dot = ux * vx + uy * vy;
+        if dot.abs() > 1e-4 {
+            let (a, b) = (ux * ux + uy * uy, vx * vx + vy * vy);
+            let disc = ((a - b) * (a - b) + 4.0 * dot * dot).sqrt();
+            let sigma_min = (0.5 * (a + b - disc)).max(0.0).sqrt();
+            let min_src = src_w.min(src_h);
+            is_minifying = sigma_min * min_src + 0.5 < min_src;
+        }
+    }
+    (is_exact, is_minifying)
 }

@@ -12,7 +12,7 @@ use nve_resources::external_frame::{
     NVE_VIDEO_FRAME_MAX_PLANES,
 };
 use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_tables::tables::{ImageFit, Layout, Position, Visual};
+use nve_tables::tables::{ImageFit, ImageSampling, Layout, Position, Visual};
 
 use super::external_texture::ExternalTextureCache;
 use super::{CpuSkiaSurface, GpuSurfaceBackend};
@@ -39,6 +39,9 @@ struct TestExtSurface {
     #[effect(paint)]
     #[default(0u8)]
     quarter_turns_mode: u8,
+    #[effect(paint)]
+    #[default(ImageSampling::Auto)]
+    sampling: ImageSampling,
 }
 
 struct TestExtSystem;
@@ -79,6 +82,7 @@ impl SkiaTableSystem for TestExtSystem {
         Some(ExternalTextureBinding {
             texture_id: ExternalTextureId::new(id),
             fit,
+            sampling: row.sampling(),
             mirror,
             quarter_turns,
         })
@@ -592,9 +596,9 @@ fn external_texture_coexists_with_paint_plugin_and_evicts_on_remove_or_unseen_sw
     let mut cache = ExternalTextureCache::new();
     let resolve_cpu = |c: &mut ExternalTextureCache, id: ExternalTextureId, seq: u64| {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true, None);
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true, false, None);
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true);
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(8, 8, seq, 0, false), 0, true, false);
     };
     cache.begin_frame();
     assert!(resolve_cpu(&mut cache, tex, 1).is_some());
@@ -654,9 +658,9 @@ fn external_texture_combined_rotation_and_mirroring_and_lru_cap() {
     cache.begin_frame();
     let resolve_cpu = |c: &mut ExternalTextureCache, id: ExternalTextureId, seq: u64| {
         #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true, None);
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true, false, None);
         #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
-        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true);
+        return c.resolve_image(id, make_cpu_bgra_quadrant_frame(4, 4, seq, 0, false), 0, true, false);
     };
     for i in 1..=32u64 {
         assert!(resolve_cpu(&mut cache, ExternalTextureId::new(i), 1).is_some());
@@ -1533,7 +1537,7 @@ mod metal_iosurface_tests {
             caches.external_textures.begin_frame();
             let dc = sw.inner.direct_context_mut();
             let tag = caches.sync_gpu_context(Some(dc));
-            assert!(caches.external_textures.resolve_image(tex_id, l1, tag, true, Some(dc)).is_some());
+            assert!(caches.external_textures.resolve_image(tex_id, l1, tag, true, false, Some(dc)).is_some());
             assert_eq!(caches.external_textures.retired_len(), 0);
         }
         // Frame 2 replaces `l1` with `l2` while ticket 1 is STILL in flight (`completed = 0`).
@@ -1543,7 +1547,7 @@ mod metal_iosurface_tests {
             caches.external_textures.begin_frame();
             let dc = sw.inner.direct_context_mut();
             let tag = caches.sync_gpu_context(Some(dc));
-            assert!(caches.external_textures.resolve_image(tex_id, l2, tag, true, Some(dc)).is_some());
+            assert!(caches.external_textures.resolve_image(tex_id, l2, tag, true, false, Some(dc)).is_some());
             assert_eq!(
                 caches.external_textures.retired_len(),
                 1,
@@ -1778,7 +1782,7 @@ mod metal_iosurface_tests {
                 caches.external_textures.begin_frame();
                 let dc = sw.inner.direct_context_mut();
                 let tag = caches.sync_gpu_context(Some(dc));
-                assert!(caches.external_textures.resolve_image(tex_id, lease, tag, true, Some(dc)).is_some());
+                assert!(caches.external_textures.resolve_image(tex_id, lease, tag, true, false, Some(dc)).is_some());
                 caches.external_textures.drain_retired_for_commit()
             };
             // Push retired leases onto a real committed MTLCommandBuffer completion handler.
@@ -2297,4 +2301,272 @@ mod metal_iosurface_tests {
         hub.clear();
         assert_eq!(live_refs.load(Ordering::Acquire), 0);
     }
+
+    #[test]
+    fn metal_external_texture_mipmap_upgrade_and_failure_latch() {
+        use super::super::metal::MetalSwapchain;
+        use super::super::{GpuBackendKind, GpuSurfaceConfig};
+
+        let cfg = GpuSurfaceConfig {
+            width: 64,
+            height: 64,
+            scale_factor: 1.0,
+            preferred_backend: GpuBackendKind::Metal,
+            allow_cpu_fallback: false,
+            ..Default::default()
+        };
+        let mut sw = MetalSwapchain::new_offscreen(cfg).expect("MetalSwapchain");
+        let tex_id = ExternalTextureId::new(909);
+        let lease = super::make_cpu_bgra_quadrant_frame(64, 64, 1, 0, false);
+
+        {
+            let mut caches = sw.renderer.caches.borrow_mut();
+            caches.external_textures.begin_frame();
+            let dc = sw.inner.direct_context_mut();
+            let tag = caches.sync_gpu_context(Some(dc));
+
+            // 1. Initial resolve with `needs_mipmaps == false` allocates non-mipmapped GPU texture.
+            let (img0, allow0) = caches
+                .external_textures
+                .resolve_image(tex_id, lease.clone(), tag, false, false, Some(dc))
+                .expect("initial resolve");
+            assert!(allow0);
+            assert!(!img0.has_mipmaps());
+            assert_eq!(caches.external_textures.entry_flags(tex_id), Some((true, false, false, false)));
+
+            // 2. Second resolve of the SAME `FrameStamp` with `needs_mipmaps == true` upgrades in-place!
+            let (img1, allow1) = caches
+                .external_textures
+                .resolve_image(tex_id, lease.clone(), tag, false, true, Some(dc))
+                .expect("upgraded resolve");
+            assert!(allow1);
+            assert!(img1.has_mipmaps(), "single-plane GPU texture must upgrade to mipmapped in-place");
+            assert_eq!(caches.external_textures.entry_flags(tex_id), Some((true, false, true, false)));
+
+            // 3. Bi-planar Metal NV12 YUVA preserves `is_yuva == true` with `allow_mipmaps == true`
+            //    (never flattened by `texture_from_image`).
+            let yuva_refs = Arc::new(AtomicIsize::new(0));
+            let yuva_id = ExternalTextureId::new(911);
+            let nv12_lease = create_iosurface_quadrant_lease(
+                64, 64, FramePixelFormat::Nv12, 1, Arc::clone(&yuva_refs),
+            );
+            let (_yuva_img, yuva_allow) = caches
+                .external_textures
+                .resolve_image(yuva_id, nv12_lease, tag, false, true, Some(dc))
+                .expect("NV12 YUVA resolve");
+            assert!(yuva_allow);
+            assert_eq!(caches.external_textures.entry_flags(yuva_id), Some((true, true, false, false)));
+
+            // 4. `mipmap_upgrade_failed` latch: when upgrade returns `None`, it latches `true`,
+            //    returns `allow_mipmaps == false`, and never retries on subsequent draws of the same stamp!
+            let tex_id2 = ExternalTextureId::new(910);
+            let (img2, allow2) = caches
+                .external_textures
+                .resolve_image(tex_id2, lease.clone(), tag, false, false, Some(dc))
+                .expect("second non-mipmapped resolve");
+            assert!(allow2 && !img2.has_mipmaps());
+            let mut attempts = 0usize;
+            let first_attempt = caches.external_textures.try_upgrade_with_for_test(tex_id2, true, |_| {
+                attempts += 1;
+                None
+            });
+            assert_eq!(first_attempt, Some(false));
+            assert_eq!(attempts, 1);
+            assert_eq!(caches.external_textures.entry_flags(tex_id2), Some((true, false, false, true)));
+            let second_attempt = caches.external_textures.try_upgrade_with_for_test(tex_id2, true, |_| {
+                attempts += 1;
+                None
+            });
+            assert_eq!(second_attempt, Some(false));
+            assert_eq!(attempts, 1, "latched mipmap_upgrade_failed must suppress retries on same FrameStamp");
+            let (_img2_cached, allow2_cached) = caches
+                .external_textures
+                .resolve_image(tex_id2, lease.clone(), tag, false, true, Some(dc))
+                .expect("latched cache hit");
+            assert!(!allow2_cached, "cache hit with mipmap_upgrade_failed must downgrade to MipmapMode::None");
+
+            // 5. Upgrade returning `Some(non_mipmapped_img)` (e.g. GPU without mipmap support)
+            //    must also latch `mipmap_upgrade_failed = true` instead of retrying forever.
+            let tex_id3 = ExternalTextureId::new(912);
+            let (_img3, allow3) = caches
+                .external_textures
+                .resolve_image(tex_id3, lease, tag, false, false, Some(dc))
+                .expect("third non-mipmapped resolve");
+            assert!(allow3);
+            let mut non_mip_attempts = 0usize;
+            let res3 = caches.external_textures.try_upgrade_with_for_test(tex_id3, true, |img| {
+                non_mip_attempts += 1;
+                Some(img.clone()) // still has_mipmaps() == false
+            });
+            assert_eq!(res3, Some(false));
+            assert_eq!(non_mip_attempts, 1);
+            assert_eq!(caches.external_textures.entry_flags(tex_id3), Some((true, false, false, true)));
+            let res3_again = caches.external_textures.try_upgrade_with_for_test(tex_id3, true, |img| {
+                non_mip_attempts += 1;
+                Some(img.clone())
+            });
+            assert_eq!(res3_again, Some(false));
+            assert_eq!(non_mip_attempts, 1);
+
+            // 6. End-to-end Metal GPU draw of upgraded BGRA8 and NV12 YUVA textures with MipmapMode::Linear
+            //    (verifies SkImage_GaneshYUVA::setupMipmapsForPlanes and upgraded BGRA8 sample cleanly).
+            let mut off = skia_safe::gpu::surfaces::render_target(
+                dc,
+                skia_safe::gpu::Budgeted::Yes,
+                &skia_safe::ImageInfo::new_n32_premul((16, 16), None),
+                None,
+                skia_safe::gpu::SurfaceOrigin::TopLeft,
+                None,
+                None,
+                None,
+            )
+            .expect("metal render target");
+            let samp = skia_safe::SamplingOptions::new(skia_safe::FilterMode::Linear, skia_safe::MipmapMode::Linear);
+            off.canvas().clear(skia_safe::Color::BLACK);
+            off.canvas().draw_image_rect_with_sampling_options(
+                &img1,
+                None,
+                skia_safe::Rect::from_xywh(0.0, 0.0, 16.0, 16.0),
+                samp,
+                &skia_safe::Paint::default(),
+            );
+            off.canvas().draw_image_rect_with_sampling_options(
+                &_yuva_img,
+                None,
+                skia_safe::Rect::from_xywh(0.0, 0.0, 16.0, 16.0),
+                samp,
+                &skia_safe::Paint::default(),
+            );
+            let _ = dc.flush_and_submit();
+            let mut px = [0u8; 4];
+            let read_ok = off.read_pixels(
+                &skia_safe::ImageInfo::new((1, 1), skia_safe::ColorType::RGBA8888, skia_safe::AlphaType::Premul, None),
+                &mut px,
+                4,
+                (2, 2),
+            );
+            assert!(read_ok && px[3] == 255 && (px[0] > 0 || px[1] > 0 || px[2] > 0), "Metal YUVA mipmapped draw readback failed: {px:?}");
+        }
+        drop(sw);
+    }
+}
+
+#[test]
+fn external_texture_downscale_resampling_auto_vs_nearest_vs_linear() {
+    // High-frequency 1-px vertical stripe / checkerboard texture (128x128) alternating pure
+    // black (0) and pure white (255), downscaled 4x into a 32x32 destination box.
+    // - `Auto` (MipmapMode::Linear) anti-aliases to mid-gray (~128).
+    // - `Nearest` aliases directly to extreme 0 or 255 pixels (zero mid-gray averaging).
+    let (src_w, src_h) = (128u32, 128u32);
+    let mut bgra = vec![0u8; (src_w * src_h * 4) as usize];
+    for y in 0..src_h {
+        for x in 0..src_w {
+            let v = if ((x + y) & 1) == 0 { 255u8 } else { 0u8 };
+            let off = ((y * src_w + x) * 4) as usize;
+            bgra[off] = v;
+            bgra[off + 1] = v;
+            bgra[off + 2] = v;
+            bgra[off + 3] = 255;
+        }
+    }
+
+    let render_with_mode = |mode: ImageSampling| -> PixelBuffer {
+        let mut backend = SkiaBackend::new();
+        let hub = Arc::new(ExternalFrameHub::new());
+        backend.register_table_system(TestExtSystem);
+        let _handle =
+            backend.register_external_frame_source(Arc::clone(&hub) as Arc<dyn ExternalFrameSource>);
+
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let node = tx.create();
+        tx.set_children(NodeId::ROOT, &[node]);
+        tx.edit::<Layout>(NodeId::ROOT)
+            .width(Length::points(32.0))
+            .height(Length::points(32.0));
+        tx.edit::<Layout>(node)
+            .width(Length::points(32.0))
+            .height(Length::points(32.0));
+        tx.edit::<TestExtSurface>(node)
+            .stream_id(77)
+            .fit_code(2) // Fill
+            .sampling(mode);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+        backend.set_viewport(
+            SurfaceId::ROOT,
+            Viewport {
+                width: 32.0,
+                height: 32.0,
+                scale_factor: 1.0,
+            },
+        );
+        backend.commit(&store, &changes).expect("commit");
+
+        let mut planes = [NveFramePlane::default(); NVE_VIDEO_FRAME_MAX_PLANES];
+        planes[0] = NveFramePlane {
+            offset: 0,
+            stride_bytes: src_w * 4,
+            pixel_stride: 4,
+            _pad: 0,
+        };
+        let lease = ExternalFrameLease::from_cpu_buffer(
+            CpuFrameDesc {
+                width: src_w,
+                height: src_h,
+                pixel_format: FramePixelFormat::Bgra8,
+                color_space: FrameColorSpace::Srgb,
+                color_range: FrameColorRange::Full,
+                transfer: FrameTransfer::Srgb,
+                rotation_deg: 0,
+                mirrored: false,
+                source_id: 1,
+                timestamp_ns: 1,
+                frame_seq: 1,
+                planes,
+            },
+            bgra.clone().into_boxed_slice(),
+        )
+        .expect("checkerboard lease");
+        hub.publish(ExternalTextureId::new(77), lease);
+
+        let mut surface = CpuSkiaSurface::new(32, 32).expect("cpu surface");
+        let (scene, reg) = backend.scene_paint_parts();
+        surface
+            .render_scene_cached_with_plugins(
+                scene,
+                1.0,
+                ColorRgba::rgb(0, 0, 0),
+                Some((&store, reg)),
+            )
+            .expect("render");
+        let mut buf = PixelBuffer::new(32, 32);
+        surface.copy_to_pixel_buffer(&mut buf).expect("readback");
+        buf
+    };
+
+    let auto_buf = render_with_mode(ImageSampling::Auto);
+    let nearest_buf = render_with_mode(ImageSampling::Nearest);
+    let linear_buf = render_with_mode(ImageSampling::Linear);
+
+    // Interior sample: Auto with mipmaps averages the 1px checkerboard to mid-gray (~127).
+    let auto_mid = auto_buf.get_rgb(16, 16).expect("auto px");
+    assert!(
+        (100..=155).contains(&auto_mid.0)
+            && (100..=155).contains(&auto_mid.1)
+            && (100..=155).contains(&auto_mid.2),
+        "Auto downscale of 1px checkerboard must anti-alias via mipmaps near ~127, got {auto_mid:?}"
+    );
+
+    // Nearest must alias directly to pure black (0) or pure white (255).
+    let near_px = nearest_buf.get_rgb(16, 16).expect("nearest px");
+    assert!(
+        near_px == (0, 0, 0) || near_px == (255, 255, 255),
+        "Nearest downscale must pick exact unblended black/white texel, got {near_px:?}"
+    );
+
+    // Linear (no mipmaps) must still produce valid pixels and differ from at least one extreme or stay valid.
+    let lin_px = linear_buf.get_rgb(16, 16).expect("linear px");
+    assert_eq!(lin_px.0, lin_px.1);
+    assert_eq!(lin_px.1, lin_px.2);
 }

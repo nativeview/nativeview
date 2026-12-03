@@ -6,16 +6,18 @@ use std::sync::Arc;
 use nve_backend_web::html::write_attr;
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
-use nve_video::{validate_media_uri, MediaUriSchemePolicy, VideoPlayer, VideoResizeMode};
+use nve_video::{
+    validate_media_uri, ImageSampling, MediaUriSchemePolicy, VideoPlayer, VideoResizeMode,
+};
 
 use crate::shared::WebVideoShared;
 
 static NEXT_SYSTEM_ID: AtomicU64 = AtomicU64::new(1);
 
-const FIT_INLINE_CSS: [&str; 3] = [
-    "object-fit:contain;",
-    "object-fit:cover;",
-    "object-fit:fill;",
+const FIT_SAMPLING_INLINE_CSS: [[&str; 2]; 3] = [
+    ["object-fit:contain;", "object-fit:contain;image-rendering:pixelated;"],
+    ["object-fit:cover;", "object-fit:cover;image-rendering:pixelated;"],
+    ["object-fit:fill;", "object-fit:fill;image-rendering:pixelated;"],
 ];
 
 const _: () = {
@@ -25,8 +27,8 @@ const _: () = {
 };
 
 #[inline]
-const fn video_fit_inline_css(fit: VideoResizeMode) -> &'static str {
-    FIT_INLINE_CSS[fit as usize]
+const fn video_inline_css(fit: VideoResizeMode, sampling: ImageSampling) -> &'static str {
+    FIT_SAMPLING_INLINE_CSS[fit as usize][matches!(sampling, ImageSampling::Nearest) as usize]
 }
 
 /// `WebTableSystem` plugin for [`VideoPlayer`] (`nve.video_player`, 0 commands, 0 table events).
@@ -113,7 +115,7 @@ impl WebTableSystem for VideoWebSystem {
         let Some(row) = store.try_row::<VideoPlayer>(node) else {
             return;
         };
-        out.push_str(video_fit_inline_css(row.fit()));
+        out.push_str(video_inline_css(row.fit(), row.sampling()));
     }
 
     fn commit_node(
@@ -138,7 +140,7 @@ impl WebTableSystem for VideoWebSystem {
         } else {
             ctx.remove_attr(node, "poster");
         }
-        ctx.set_inline_css(node, video_fit_inline_css(row.fit()).to_owned());
+        ctx.set_inline_css(node, video_inline_css(row.fit(), row.sampling()).to_owned());
         ctx.request_connected_sync(node);
     }
 
@@ -178,5 +180,60 @@ impl WebTableSystem for VideoWebSystem {
                 &self.shared,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+    use nve_backend_web::WebBackend;
+    use nve_engine::StoreBackend;
+    use nve_store::{ChangeSet, NodeStore};
+
+    #[test]
+    fn video_web_system_emits_pixelated_css_only_for_nearest_sampling() {
+        assert_eq!(
+            video_inline_css(VideoResizeMode::Contain, ImageSampling::Auto),
+            "object-fit:contain;"
+        );
+        assert_eq!(
+            video_inline_css(VideoResizeMode::Cover, ImageSampling::Linear),
+            "object-fit:cover;"
+        );
+        assert_eq!(
+            video_inline_css(VideoResizeMode::Fill, ImageSampling::High),
+            "object-fit:fill;"
+        );
+        assert_eq!(
+            video_inline_css(VideoResizeMode::Contain, ImageSampling::Nearest),
+            "object-fit:contain;image-rendering:pixelated;"
+        );
+        assert_eq!(
+            video_inline_css(VideoResizeMode::Cover, ImageSampling::Nearest),
+            "object-fit:cover;image-rendering:pixelated;"
+        );
+
+        let mut store = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let node = {
+            let mut tx = store.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<VideoPlayer>(n)
+                .fit(VideoResizeMode::Contain)
+                .sampling(ImageSampling::Nearest);
+            tx.commit_into(&mut changes);
+            n
+        };
+
+        let mut web = WebBackend::new();
+        web.table_registry_mut().register(VideoWebSystem::default());
+        web.commit(&store, &changes).expect("commit nearest");
+        assert_eq!(
+            web.renderer().plugin_inline_css(node),
+            Some("object-fit:contain;image-rendering:pixelated;")
+        );
+        let html = web.render_html(&store);
+        assert!(html.contains("image-rendering:pixelated;"), "{html}");
     }
 }

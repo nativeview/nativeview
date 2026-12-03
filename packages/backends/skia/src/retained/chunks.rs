@@ -10,7 +10,7 @@ use nve_abi::ColorRgba;
 use nve_engine::LayoutRect;
 use nve_store::{NodeId, ResourceId, Rgba};
 use nve_tables::paint::BackgroundFill;
-use nve_tables::tables::{Display, ImageFit, Position};
+use nve_tables::tables::{Display, ImageFit, ImageSampling, Position};
 
 use super::paragraph_arena::SceneParagraph;
 use super::property_tree::ChunkIdx;
@@ -110,6 +110,7 @@ pub enum LocalPaintOp {
         str_off: u32,
         str_len: u32,
         fit: ImageFit,
+        sampling: ImageSampling,
         /// Index into [`ChunkArenas::image_handles`] (`Cell<Option<ImageSlotHandle>>`), enabling
         /// lock-free warm fast-path hits AND 1-frame self-healing backfill after cold decode or
         /// eviction while keeping `LocalPaintOp: Copy` and replay on `&CompositorScene`.
@@ -465,6 +466,7 @@ impl ChunkArenas {
                             str_off,
                             str_len,
                             fit,
+                            sampling,
                             handle_idx,
                             resource_id,
                         } => {
@@ -479,6 +481,7 @@ impl ChunkArenas {
                                 str_off: off,
                                 str_len: src.len() as u32,
                                 fit,
+                                sampling,
                                 handle_idx: next_hidx,
                                 resource_id,
                             }

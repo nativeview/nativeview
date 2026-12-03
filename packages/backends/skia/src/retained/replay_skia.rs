@@ -353,6 +353,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 str_off,
                 str_len,
                 fit,
+                sampling,
                 handle_idx,
                 resource_id,
             } => {
@@ -368,6 +369,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                     src,
                     prev_handle,
                     fit,
+                    sampling,
                     self.scale,
                     resource_id,
                     store_ref,
@@ -400,7 +402,6 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         translate_rect(local_rect, wx, wy),
                         radius,
                         inherited_text_color,
-                        self.scale,
                         self.context_tag,
                         plugins,
                         #[cfg(any(

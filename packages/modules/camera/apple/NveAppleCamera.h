@@ -40,6 +40,7 @@ struct CameraPreviewProps {
   CameraResizeMode fit{CameraResizeMode::Cover};
   CameraMirrorMode mirror{CameraMirrorMode::Auto};
   CameraOrientationLock orientation_lock{CameraOrientationLock::Auto};
+  uint8_t sampling{0u};
   uint32_t event_mask{0u};
 };
 
@@ -64,6 +65,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) nve::apple::CameraResizeMode nveFit;
 @property (nonatomic, readonly) nve::apple::CameraMirrorMode nveMirror;
 @property (nonatomic, readonly) nve::apple::CameraOrientationLock nveOrientationLock;
+@property (nonatomic, readonly) uint8_t nveSampling;
 @property (nonatomic, readonly) uint32_t nveEventMask;
 @property (nonatomic, readonly) NSUInteger nveUpdateCount;
 

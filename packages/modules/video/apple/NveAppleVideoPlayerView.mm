@@ -59,6 +59,20 @@ class VideoTablePlugin final : public nve::apple::TablePlugin {
             : NVE_APPLE_VIDEO_FIT_CONTAIN;
     const BOOL controls = row.boolean(NVE_TABLE_VIDEO_PLAYER_CONTROLS) ? YES : NO;
     [playerView attachSessionId:sessionId fit:fit controls:controls];
+    const uint32_t sampling = row.bits(NVE_TABLE_VIDEO_PLAYER_SAMPLING);
+    CALayer *layer = playerView.nvePlayerLayer;
+    if (layer != nil) {
+      if (sampling == NVE_IMAGE_SAMPLING_NEAREST) {
+        layer.minificationFilter = kCAFilterNearest;
+        layer.magnificationFilter = kCAFilterNearest;
+      } else if (sampling == NVE_IMAGE_SAMPLING_LINEAR) {
+        layer.minificationFilter = kCAFilterLinear;
+        layer.magnificationFilter = kCAFilterLinear;
+      } else {
+        layer.minificationFilter = kCAFilterTrilinear;
+        layer.magnificationFilter = kCAFilterLinear;
+      }
+    }
   }
 
   void destroy_view(NvePlatformView *_Nonnull view, uint32_t node_id) override {

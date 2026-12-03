@@ -7,7 +7,7 @@ use nve_abi::{ColorRgba, NodeId};
 use nve_engine::LayoutRect;
 use nve_store::Rgba;
 use nve_tables::paint::BackgroundFill;
-use nve_tables::tables::ImageFit;
+use nve_tables::tables::{ImageFit, ImageSampling};
 
 use crate::image_cache::ImageSlotHandle;
 use crate::retained;
@@ -70,6 +70,7 @@ pub enum PaintOp {
         radius: f32,
         src: String,
         fit: ImageFit,
+        sampling: ImageSampling,
         resolved: Option<ImageSlotHandle>,
     },
     Plugin {

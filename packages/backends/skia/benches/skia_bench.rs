@@ -131,7 +131,7 @@ mod native {
         {
             use nve_backend_skia::{CpuSkiaSurface, DisplayList, ImageCache, PaintOp};
             use nve_engine::LayoutRect;
-            use nve_tables::tables::ImageFit;
+            use nve_tables::tables::{ImageFit, ImageSampling};
 
             let mut cpu = CpuSkiaSurface::new(320, 240).expect("bench cpu skia surface");
             cpu.render_cached_with_plugins(&opaque_list, 1.0, ColorRgba::BLACK, None)
@@ -194,6 +194,7 @@ mod native {
                     resolved: short_handle,
                     src: short_uri,
                     fit: ImageFit::Fill,
+                    sampling: ImageSampling::Auto,
                 }],
             };
             let long_dl = DisplayList {
@@ -208,6 +209,7 @@ mod native {
                     resolved: long_handle,
                     src: long_uri,
                     fit: ImageFit::Fill,
+                    sampling: ImageSampling::Auto,
                 }],
             };
             let mut img_cpu = CpuSkiaSurface::new(64, 64).expect("img bench surface");

@@ -372,6 +372,9 @@ impl TypedStyle {
         if let Some(fit) = self.object_fit {
             tx.edit::<Image>(node).fit(fit);
         }
+        if let Some(sampling) = self.image_sampling {
+            tx.edit::<Image>(node).sampling(sampling);
+        }
 
         if let Some(tf) = self.transform {
             tx.edit::<Transform>(node)

@@ -5,14 +5,18 @@
 use std::sync::Once;
 
 use nve_engine::LayoutRect;
-use nve_layout::image_place::compute_scaled_dimensions;
+use nve_layout::image_place::{
+    compute_matrix_sampling_flags, compute_scaled_dimensions, resolve_sampling_mode,
+    ResolvedSampling,
+};
 use nve_resources::image::{checked_rgba_len, DecodedImage, ImageDecodeError};
 use nve_store::{NodeStore, ResourceId};
-use nve_tables::tables::{ImageFit, ImageSrc, ImageSrcView};
+use nve_tables::tables::{ImageFit, ImageSampling, ImageSrc, ImageSrcView};
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 use skia_safe::gpu::DirectContext;
 use skia_safe::{
-    canvas::SrcRectConstraint, Canvas, FilterMode, MipmapMode, Paint, Rect, SamplingOptions,
+    canvas::SrcRectConstraint, Canvas, CubicResampler, FilterMode, MipmapMode, Paint, Rect,
+    SamplingOptions,
 };
 
 use super::renderer_cache::SkiaRendererCaches;
@@ -105,6 +109,7 @@ pub(crate) fn draw_image_cached(
     src: &str,
     resolved: Option<ImageSlotHandle>,
     fit: ImageFit,
+    sampling: ImageSampling,
     scale: f32,
     resource_id: ResourceId,
     store: Option<&NodeStore>,
@@ -133,7 +138,7 @@ pub(crate) fn draw_image_cached(
         let needed_bucket = compute_decode_bucket(nat_w, nat_h, dst_w_px, dst_h_px, fit);
         if handle.satisfies(needed_bucket) {
             draw_resolved_skia_image(
-                canvas, image_paint, rect, radius, eff_scale, fit, &sk_img, nat_w, nat_h, dec_w,
+                canvas, image_paint, rect, radius, fit, sampling, &sk_img, nat_w, nat_h, dec_w,
                 dec_h,
             );
             return Some(handle);
@@ -197,61 +202,131 @@ pub(crate) fn draw_image_cached(
     };
 
     draw_resolved_skia_image(
-        canvas, image_paint, rect, radius, eff_scale, fit, &sk_img, nat_w, nat_h, dec_w, dec_h,
+        canvas, image_paint, rect, radius, fit, sampling, &sk_img, nat_w, nat_h, dec_w, dec_h,
     );
     effective_handle
 }
 
+/// Resolves shared [`ImageSampling`] plus physical draw ratio into Skia [`SamplingOptions`].
+#[inline]
+pub(crate) fn resolve_skia_sampling(
+    sampling: ImageSampling, is_exact: bool, is_minifying: bool,
+) -> SamplingOptions {
+    match resolve_sampling_mode(sampling, is_exact, is_minifying) {
+        ResolvedSampling::Nearest => SamplingOptions::new(FilterMode::Nearest, MipmapMode::None),
+        ResolvedSampling::Linear => SamplingOptions::new(FilterMode::Linear, MipmapMode::None),
+        ResolvedSampling::Trilinear => SamplingOptions::new(FilterMode::Linear, MipmapMode::Linear),
+        ResolvedSampling::Cubic => SamplingOptions::from(CubicResampler::mitchell()),
+    }
+}
+
+/// Computes `(is_exact, is_minifying)` from the canvas's live `local_to_device` CTM.
+#[inline]
+pub(crate) fn compute_ctm_sampling_flags(
+    canvas: &Canvas, dst_w: f32, dst_h: f32, src_w: f32, src_h: f32, allow_exact: bool,
+) -> (bool, bool) {
+    let m = canvas.local_to_device();
+    compute_matrix_sampling_flags(
+        m.rc(0, 0), m.rc(1, 0), m.rc(0, 1), m.rc(1, 1),
+        m.rc(3, 0), m.rc(3, 1), m.rc(3, 3),
+        dst_w, dst_h, src_w, src_h, allow_exact,
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_resolved_skia_image(
-    canvas: &Canvas,
-    image_paint: &Paint,
-    rect: LayoutRect,
-    radius: f32,
-    scale: f32,
-    fit: ImageFit,
-    sk_img: &skia_safe::Image,
-    nat_w: u32,
-    nat_h: u32,
-    dec_w: u32,
-    dec_h: u32,
+    canvas: &Canvas, image_paint: &Paint, rect: LayoutRect, radius: f32, fit: ImageFit,
+    sampling: ImageSampling, sk_img: &skia_safe::Image, nat_w: u32, nat_h: u32, dec_w: u32, dec_h: u32,
 ) {
-    let Some(placement) = compute_image_placement_scaled(rect, nat_w, nat_h, dec_w, dec_h, fit)
-    else {
-        return;
-    };
+    let Some(p) = compute_image_placement_scaled(rect, nat_w, nat_h, dec_w, dec_h, fit) else { return };
     canvas.save();
     apply_clip(canvas, rect, radius);
-    let src_r = Rect::from_xywh(
-        placement.src_x,
-        placement.src_y,
-        placement.src_w,
-        placement.src_h,
-    );
-    let dst_r = Rect::from_xywh(
-        placement.dst_x,
-        placement.dst_y,
-        placement.dst_w,
-        placement.dst_h,
-    );
-    let dst_phys_w = placement.dst_w * scale;
-    let dst_phys_h = placement.dst_h * scale;
-    let is_exact_1_to_1 = (dst_phys_w - placement.src_w).abs() < 0.01
-        && (dst_phys_h - placement.src_h).abs() < 0.01;
-    let is_minifying = dst_phys_w + 0.5 < placement.src_w || dst_phys_h + 0.5 < placement.src_h;
-    let (filter, mipmap) = if is_exact_1_to_1 {
-        (FilterMode::Nearest, MipmapMode::None)
-    } else if is_minifying {
-        (FilterMode::Linear, MipmapMode::Linear)
-    } else {
-        (FilterMode::Linear, MipmapMode::None)
-    };
-    canvas.draw_image_rect_with_sampling_options(
-        sk_img,
-        Some((&src_r, SrcRectConstraint::Strict)),
-        dst_r,
-        SamplingOptions::new(filter, mipmap),
-        image_paint,
-    );
+    let src_r = Rect::from_xywh(p.src_x, p.src_y, p.src_w, p.src_h);
+    let dst_r = Rect::from_xywh(p.dst_x, p.dst_y, p.dst_w, p.dst_h);
+    let (is_exact, is_minifying) = compute_ctm_sampling_flags(canvas, p.dst_w, p.dst_h, p.src_w, p.src_h, true);
+    let opts = resolve_skia_sampling(sampling, is_exact, is_minifying);
+    canvas.draw_image_rect_with_sampling_options(sk_img, Some((&src_r, SrcRectConstraint::Strict)), dst_r, opts, image_paint);
     canvas.restore();
+}
+
+#[cfg(test)]
+mod sampling_tests {
+    use super::*;
+    use skia_safe::surfaces;
+
+    #[test]
+    fn resolve_skia_sampling_covers_all_modes_and_ratios() {
+        // Nearest ignores exact/minify/magnify
+        for (ex, min) in [(true, false), (false, true), (false, false)] {
+            let s = resolve_skia_sampling(ImageSampling::Nearest, ex, min);
+            assert!(!s.use_cubic && s.filter == FilterMode::Nearest && s.mipmap == MipmapMode::None);
+        }
+        // Linear always bilinear without mipmaps
+        for (ex, min) in [(true, false), (false, true), (false, false)] {
+            let s = resolve_skia_sampling(ImageSampling::Linear, ex, min);
+            assert!(!s.use_cubic && s.filter == FilterMode::Linear && s.mipmap == MipmapMode::None);
+        }
+        // Auto: exact -> Nearest, minifying -> Linear+MipmapLinear, magnifying -> Linear+None
+        let auto_ex = resolve_skia_sampling(ImageSampling::Auto, true, false);
+        assert!(!auto_ex.use_cubic && auto_ex.filter == FilterMode::Nearest && auto_ex.mipmap == MipmapMode::None);
+        let auto_min = resolve_skia_sampling(ImageSampling::Auto, false, true);
+        assert!(!auto_min.use_cubic && auto_min.filter == FilterMode::Linear && auto_min.mipmap == MipmapMode::Linear);
+        let auto_mag = resolve_skia_sampling(ImageSampling::Auto, false, false);
+        assert!(!auto_mag.use_cubic && auto_mag.filter == FilterMode::Linear && auto_mag.mipmap == MipmapMode::None);
+        // High: exact -> Nearest, minifying -> Linear+MipmapLinear, magnifying -> Cubic Mitchell
+        let hi_ex = resolve_skia_sampling(ImageSampling::High, true, false);
+        assert!(!hi_ex.use_cubic && hi_ex.filter == FilterMode::Nearest && hi_ex.mipmap == MipmapMode::None);
+        let hi_min = resolve_skia_sampling(ImageSampling::High, false, true);
+        assert!(!hi_min.use_cubic && hi_min.filter == FilterMode::Linear && hi_min.mipmap == MipmapMode::Linear);
+        let hi_mag = resolve_skia_sampling(ImageSampling::High, false, false);
+        assert!(hi_mag.use_cubic && hi_mag.cubic == CubicResampler::mitchell());
+    }
+
+    #[test]
+    fn ctm_sampling_flags_respect_transform_scale_and_rotation() {
+        let mut surface = surfaces::raster_n32_premul((256, 256)).expect("raster surface");
+        let c = surface.canvas();
+
+        // 1:1 identity CTM -> exact, not minifying
+        assert_eq!(compute_ctm_sampling_flags(c, 100.0, 100.0, 100.0, 100.0, true), (true, false));
+        assert_eq!(compute_ctm_sampling_flags(c, 100.0, 100.0, 100.0, 100.0, false), (false, false));
+
+        // CSS `transform: scale(0.25)` on a 100x100 logical box with 100x100 source -> 25px physical => minifying!
+        c.save();
+        c.scale((0.25, 0.25));
+        assert_eq!(compute_ctm_sampling_flags(c, 100.0, 100.0, 100.0, 100.0, true), (false, true));
+        c.restore();
+
+        // DPR=2 + CSS `transform: scale(0.5)` -> net physical scale 1.0 => exact 1:1!
+        c.save();
+        c.scale((2.0, 2.0));
+        c.scale((0.5, 0.5));
+        assert_eq!(compute_ctm_sampling_flags(c, 100.0, 100.0, 100.0, 100.0, true), (true, false));
+        c.restore();
+
+        // CSS `transform: scale(2.0)` -> magnifying!
+        c.save();
+        c.scale((2.0, 2.0));
+        assert_eq!(compute_ctm_sampling_flags(c, 100.0, 100.0, 100.0, 100.0, true), (false, false));
+        c.restore();
+
+        // Non-axis-aligned rotation (45 deg) at 1.0 scale -> not exact, not minifying!
+        c.save();
+        c.rotate(45.0, None);
+        assert_eq!(compute_ctm_sampling_flags(c, 100.0, 100.0, 100.0, 100.0, true), (false, false));
+        c.restore();
+
+        // Zero-scale (`transform: scale(0)`) -> never exact, never minifying (no GPU mipgen for 0px draw!)
+        c.save();
+        c.scale((0.0, 1.0));
+        assert_eq!(compute_ctm_sampling_flags(c, 100.0, 100.0, 100.0, 100.0, true), (false, false));
+        c.restore();
+
+        // High-shear matrix `[[1, 1], [0.99, 1]]` -> severe minor-axis compression => minifying!
+        c.save();
+        let shear = skia_safe::Matrix::new_all(1.0, 1.0, 0.0, 0.99, 1.0, 0.0, 0.0, 0.0, 1.0);
+        c.concat(&shear);
+        assert_eq!(compute_ctm_sampling_flags(c, 100.0, 100.0, 100.0, 100.0, true), (false, true));
+        c.restore();
+    }
 }

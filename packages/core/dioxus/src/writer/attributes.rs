@@ -8,7 +8,8 @@ use dioxus_core::{AttributeValue, ElementId};
 use nve_tables::input_hints::{AutofillHint, InputMode};
 use nve_tables::media::MediaQuery;
 use nve_tables::tables::{
-    Image, ImageFit, ImageSrc, InputKind, Interaction, Link, LinkRel, LinkTarget, Responsive,
+    Image, ImageFit, ImageSampling, ImageSrc, InputKind, Interaction, Link, LinkRel, LinkTarget,
+    Responsive,
     Scroll, TextInput, Typography, UserSelect, Visual,
 };
 use nve_store::NodeId;
@@ -203,6 +204,12 @@ impl StoreMutationTx<'_, '_> {
             "resizeMode" | "resize_mode" | "object-fit" | "objectFit" => {
                 let fit = ImageFit::parse(value).unwrap_or(ImageFit::Cover);
                 self.tx.edit::<Image>(node).fit(fit);
+            }
+            "image-sampling" | "imageSampling" | "image_sampling"
+            | "image-rendering" | "imageRendering" | "image_rendering" => {
+                if let Some(sampling) = ImageSampling::parse(value) {
+                    self.tx.edit::<Image>(node).sampling(sampling);
+                }
             }
             "user-select" | "userSelect" | "user_select" => {
                 if let Some(mode) = UserSelect::parse(value) {

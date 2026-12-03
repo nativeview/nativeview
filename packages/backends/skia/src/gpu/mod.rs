@@ -19,6 +19,12 @@ pub(crate) mod async_retirement;
 pub mod cpu_surface;
 pub mod d3d12;
 pub(crate) mod external_texture;
+#[cfg(any(
+    all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
+    all(feature = "skia-d3d", target_os = "windows"),
+    feature = "skia-vulkan"
+))]
+mod external_texture_color;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
 mod external_texture_d3d12;
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
