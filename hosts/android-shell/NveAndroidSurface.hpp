@@ -75,6 +75,8 @@ struct AndroidSurface {
   JavaCallback wake;
   JavaCallback intrinsic_size_invalidated;
   JavaHostBridge host_bridge;
+  /// Retained dynamic-library handle for `attachAppSymbol` (closed only after the runtime drops its app).
+  void* symbol_lib = nullptr;
   std::string last_error;
 };
 

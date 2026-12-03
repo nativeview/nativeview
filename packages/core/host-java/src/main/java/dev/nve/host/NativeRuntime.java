@@ -148,6 +148,13 @@ public final class NativeRuntime {
      */
     public static native int attachApp(long handle, String soPath, boolean carryState);
 
+    /**
+     * Resolves {@code symbolName} ({@code null} / empty defaults to {@code "nve_get_interface"})
+     * from {@code soPath} ({@code null} / empty searches already-loaded process libraries) and
+     * attaches it, replacing any running app or pairing.
+     */
+    public static native int attachAppSymbol(long handle, String soPath, String symbolName, boolean carryState);
+
     public static native int detachApp(long handle);
 
     /** Applies the first {@code length} bytes of {@code nve2} (an {@code NVE2} frame, direct buffer). */

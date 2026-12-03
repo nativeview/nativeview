@@ -36,6 +36,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 /// Fired for every outbound app event (`drain_emitted_events`).
 typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString *, id> *payload);
+/// Fired for every outbound app event with raw `NveBinValue` (or event arena) payload bytes.
+typedef void (^NveAppleBinaryEventHandler)(NSString *eventName, NSData *payloadBytes);
 
 /// `UIImageView` / `NSImageView` for `nve.image` nodes (macOS passes clicks through unless it has
 /// gesture recognizers).
@@ -62,6 +64,11 @@ typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString 
 /// `nil` when `libnve_runtime` is not linked into the process.
 @property (nonatomic, strong, readonly, nullable) NveAppleComponentHost *nveHost;
 @property (nonatomic, copy, nullable) NveAppleEventHandler onNveEvent;
+/// Raw binary outbound event callback (`NveBinValue` payload bytes; zero `NSDictionary` boxing).
+@property (nonatomic, copy, nullable) NveAppleBinaryEventHandler onNveEventBytes;
+/// Invoked on the main queue whenever the runtime invalidates intrinsic surface dimensions
+/// (in addition to calling `invalidateIntrinsicContentSize`).
+@property (nonatomic, copy, nullable) void (^onNveIntrinsicSizeInvalidated)(void);
 /// Invoked when an `Escape` / `cancelOperation:` press is not consumed by any in-surface overlay.
 @property (nonatomic, copy, nullable) void (^onUnconsumedEscape)(void);
 @property (nonatomic, readonly) uint32_t nveSurfaceId;
@@ -74,6 +81,9 @@ typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString 
 
 /// Attach a statically linked app entry point (`nve_get_interface`).
 - (BOOL)attachNveInterface:(NveGetInterfaceFn)getInterface surfaceId:(uint32_t)surfaceId;
+/// Resolves an exported `NveGetInterfaceFn` symbol (e.g. `nve_get_interface_<name>`) via
+/// `dlsym(RTLD_DEFAULT, ...)` and attaches it to this view.
+- (BOOL)attachNveSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId;
 /// `dlopen` an app `cdylib` exporting `nve_get_interface`.
 - (BOOL)loadNveDylibAtPath:(NSString *)dylibPath surfaceId:(uint32_t)surfaceId error:(NSError *_Nullable *_Nullable)error;
 /// Tier-2 reload preserving app state (`snapshot_state` / `restore_state`).
@@ -103,6 +113,13 @@ typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString 
                       error:(NSError *_Nullable *_Nullable)error;
 /// Props from an `NSDictionary` (`set_props`).
 - (BOOL)applyPropsDictionary:(NSDictionary<NSString *, id> *)props;
+/// Props from raw `NveBinValue` map bytes (`set_props`; zero `NSDictionary` boxing).
+- (BOOL)applyNvePropsBytes:(NSData *)nveBinMapBytes;
+/// Dispatches a named `nve.custom` event with optional raw `NveBinValue` payload bytes.
+- (void)dispatchNveCustomEvent:(NSString *)eventName payloadBytes:(nullable NSData *)payloadBytes;
+/// Dry-run intrinsic measurement via `NVE_IFACE_LAYOUT::measure_surface` (`0` or `CGFLOAT_MAX`
+/// on either axis means unconstrained; returns `CGSizeZero` when unavailable).
+- (CGSize)measureNveSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight;
 /// Ticks, reconciles native views, and flushes outbound events.
 - (void)renderNveFrame;
 - (void)drainNveEmittedEvents;
@@ -122,6 +139,8 @@ typedef void (^NveAppleEventHandler)(NSString *eventName, NSDictionary<NSString 
 - (nullable NveGetInterfaceFn)defaultNveGetInterface;
 /// Codegen-generated subclasses forward events into typed Fabric emitters; default: `onNveEvent`.
 - (void)handleNveEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload;
+/// Binary outbound event override point; default forwards to `onNveEventBytes`.
+- (void)handleNveEvent:(NSString *)eventName payloadBytes:(NSData *)payloadBytes;
 
 @end
 

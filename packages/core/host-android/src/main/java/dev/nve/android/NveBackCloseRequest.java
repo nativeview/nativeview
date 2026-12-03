@@ -1,6 +1,7 @@
 package dev.nve.android;
 
 import android.app.Activity;
+import android.content.Context;
 import android.os.Build;
 import android.view.KeyEvent;
 import android.window.OnBackInvokedCallback;
@@ -36,9 +37,10 @@ final class NveBackCloseRequest {
     private boolean registered;
     private final CloseKeyPress press = new CloseKeyPress();
 
-    NveBackCloseRequest(Activity activity, KeySink sink) {
+    NveBackCloseRequest(Context context, KeySink sink) {
         this.sink = sink;
-        if (Build.VERSION.SDK_INT >= 33) {
+        final Activity activity = NveViewStyle.findActivity(context);
+        if (Build.VERSION.SDK_INT >= 33 && activity != null) {
             dispatcher = activity.getOnBackInvokedDispatcher();
             callback = (OnBackInvokedCallback) () -> {
                 sink.key(true, KeyEvent.KEYCODE_BACK, 0);
@@ -52,7 +54,7 @@ final class NveBackCloseRequest {
 
     /** Called after every applied frame with its {@code close_target} fact. */
     void update(int closeTarget) {
-        if (Build.VERSION.SDK_INT < 33 || registered == (closeTarget != 0)) return;
+        if (Build.VERSION.SDK_INT < 33 || dispatcher == null || registered == (closeTarget != 0)) return;
         registered = closeTarget != 0;
         if (registered) {
             dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, (OnBackInvokedCallback) callback);

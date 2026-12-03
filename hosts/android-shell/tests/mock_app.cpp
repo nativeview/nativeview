@@ -380,4 +380,8 @@ extern "C" __attribute__((visibility("default"))) const void* nve_get_interface(
   return nullptr;
 }
 
+extern "C" __attribute__((visibility("default"))) const void* nve_get_interface_mock_alt(uint32_t id) {
+  return nve_get_interface(id);
+}
+
 #endif

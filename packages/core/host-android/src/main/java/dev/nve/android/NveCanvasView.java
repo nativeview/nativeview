@@ -39,11 +39,7 @@ public final class NveCanvasView extends View implements DrawList.Sink {
 
     public NveCanvasView(Context context) {
         super(context);
-        fillPaint.setStyle(Paint.Style.FILL);
-        strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-        setWillNotDraw(false);
+        NveViewStyle.initVectorView(this, fillPaint, strokePaint);
     }
 
     public void setDensity(float nextDensity) {

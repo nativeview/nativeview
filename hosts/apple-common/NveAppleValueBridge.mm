@@ -272,4 +272,10 @@ NSDictionary<NSString *, id> *payload_dictionary_from_event(const NveEvent &ev, 
   return p;
 }
 
+NSData *payload_bytes_from_event(const NveEvent &ev, NveEventBatch batch) {
+  const std::span<const uint8_t> data =
+      nve::host::is_custom_event(ev) ? nve::host::event_custom_data(ev, batch) : nve::host::event_bytes(ev, batch);
+  return !data.empty() ? [NSData dataWithBytes:data.data() length:data.size()] : [NSData data];
+}
+
 }  // namespace nve::apple

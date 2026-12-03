@@ -58,6 +58,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
       _wakeCtx = nullptr;
     }
     [nve_host_registry() setObject:self forKey:[adapter nveHostRootView]];
+    [self _syncIntrinsicSizeCallback];
     [self _installMemoryPressureObservers];
     [self _installTopLayerInput];
   }
@@ -324,22 +325,35 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   [self _dispatchEvent:nve::host::EventFactory{_surfaceId}.focus(nodeId, focused == YES)];
 }
 
-- (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId flags:(uint32_t)flags {
-  if (nodeId == 0u || name.length == 0u) return;
+- (void)dispatchCustomEvent:(NSString *)name
+               payloadBytes:(nullable NSData *)payloadBytes
+                   onNodeId:(uint32_t)nodeId
+                      flags:(uint32_t)flags {
+  if (name.length == 0u) return;
   if (_reconciling) {
-    NSString *copy = [name copy];
+    NSString *nameCopy = [name copy];
+    NSData *payloadCopy = [payloadBytes copy];
     [self _deferToNextTurn:^(NveAppleComponentHost *host) {
-      [host dispatchCustomEvent:copy onNodeId:nodeId flags:flags];
+      [host dispatchCustomEvent:nameCopy payloadBytes:payloadCopy onNodeId:nodeId flags:flags];
     }];
     return;
   }
   const char *utf8 = name.UTF8String;
   if (utf8 == nullptr || *utf8 == '\0') return;
+  const std::span<const uint8_t> data =
+      payloadBytes.length > 0u
+          ? std::span<const uint8_t>(static_cast<const uint8_t *>(payloadBytes.bytes), payloadBytes.length)
+          : std::span<const uint8_t>();
   nve::host::OwnedEvents evs;
-  if (!evs.push_custom(_surfaceId, nodeId, nve::host::EventFactory::now_us(), std::string_view(utf8), {}, flags)) {
+  if (!evs.push_custom(_surfaceId, nodeId, nve::host::EventFactory::now_us(), std::string_view(utf8), data, flags)) {
     return;
   }
   [self _dispatchBatch:evs.batch()];
+}
+
+- (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId flags:(uint32_t)flags {
+  if (nodeId == 0u) return;
+  [self dispatchCustomEvent:name payloadBytes:nil onNodeId:nodeId flags:flags];
 }
 
 - (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId {
@@ -501,12 +515,22 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   if (adapter == nil || _session.drain_emitted_events(&batch) != NVE_RUNTIME_OK) return;
   const std::span<const NveEvent> span = nve::host::batch_events(batch);
   if (span.empty()) return;
+  const BOOL wantsBytes = [adapter respondsToSelector:@selector(nveEmitEvent:payloadBytes:)];
   // Copy out before emitting: handlers may call back into the runtime, invalidating the batch.
   NSMutableArray<NSArray *> *events = [NSMutableArray arrayWithCapacity:span.size()];
   for (const NveEvent &ev : span) {
-    [events addObject:@[ nve::apple::event_name(ev, batch), nve::apple::payload_dictionary_from_event(ev, batch) ]];
+    NSString *name = nve::apple::event_name(ev, batch);
+    NSDictionary<NSString *, id> *dict = nve::apple::payload_dictionary_from_event(ev, batch);
+    if (wantsBytes) {
+      [events addObject:@[ name, dict, nve::apple::payload_bytes_from_event(ev, batch) ]];
+    } else {
+      [events addObject:@[ name, dict ]];
+    }
   }
-  for (NSArray *e in events) [adapter nveEmitEvent:e[0] payload:e[1]];
+  for (NSArray *e in events) {
+    if (wantsBytes) [adapter nveEmitEvent:e[0] payloadBytes:e[2]];
+    [adapter nveEmitEvent:e[0] payload:e[1]];
+  }
 }
 
 #pragma mark - Layout

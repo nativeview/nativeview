@@ -1,7 +1,10 @@
 package dev.nve.android;
 
+import android.app.Activity;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.Editable;
@@ -573,6 +576,25 @@ final class NveViewStyle {
     static void detach(View v) {
         final ViewParent p = v.getParent();
         if (p instanceof ViewGroup) ((ViewGroup) p).removeView(v);
+    }
+
+    /** Configures standard fill/stroke paints and enables custom drawing on vector views. */
+    static void initVectorView(View view, Paint fillPaint, Paint strokePaint) {
+        fillPaint.setStyle(Paint.Style.FILL);
+        strokePaint.setStyle(Paint.Style.STROKE);
+        strokePaint.setStrokeCap(Paint.Cap.ROUND);
+        strokePaint.setStrokeJoin(Paint.Join.ROUND);
+        view.setWillNotDraw(false);
+    }
+
+    /** Unwraps {@link ContextWrapper} chains to find the hosting {@link Activity}, or {@code null}. */
+    static Activity findActivity(Context context) {
+        Context c = context;
+        while (c instanceof ContextWrapper) {
+            if (c instanceof Activity) return (Activity) c;
+            c = ((ContextWrapper) c).getBaseContext();
+        }
+        return null;
     }
 
     private static String className(int role) {

@@ -56,6 +56,11 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 - (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId;
 /// Dispatches a custom event with explicit `NVE_EVENT_FLAG_*` flags.
 - (void)dispatchCustomEvent:(NSString *)name onNodeId:(uint32_t)nodeId flags:(uint32_t)flags;
+/// Dispatches a custom event with optional raw `NveBinValue` payload bytes (`nodeId == 0` targets surface).
+- (void)dispatchCustomEvent:(NSString *)name
+               payloadBytes:(nullable NSData *)payloadBytes
+                   onNodeId:(uint32_t)nodeId
+                      flags:(uint32_t)flags;
 - (void)dispatchScrollOnNodeId:(uint32_t)nodeId
                              x:(float)x
                              y:(float)y
@@ -188,6 +193,8 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
           surfaceKey:(NSString *)surfaceKey
         initialProps:(nullable NSData *)initialProps
                error:(NSError *_Nullable *_Nullable)error;
+/// Forwards binary `NveBinValue` map bytes straight to `set_props` with zero `NSDictionary` boxing.
+- (BOOL)applyPropsBytes:(NSData *)nveBinMapBytes;
 /// Measures intrinsic content size via `NVE_IFACE_LAYOUT = 2` (`measure_surface`).
 - (BOOL)measureSurfaceWithMaxWidth:(float)maxWidth maxHeight:(float)maxHeight outSize:(CGSize *)outSize;
 /// Invoked on the main queue whenever `set_intrinsic_size_invalidated_callback` fires.

@@ -30,11 +30,7 @@ public final class NveSvgView extends View implements SvgPicture.PathCanvas {
 
     public NveSvgView(Context context) {
         super(context);
-        fillPaint.setStyle(Paint.Style.FILL);
-        strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-        setWillNotDraw(false);
+        NveViewStyle.initVectorView(this, fillPaint, strokePaint);
     }
 
     /** Copies picture {@code src} (its remaining bytes; {@code null} clears the view). */

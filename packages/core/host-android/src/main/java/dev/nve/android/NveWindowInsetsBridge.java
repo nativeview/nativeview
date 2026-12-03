@@ -2,7 +2,6 @@ package dev.nve.android;
 
 import android.app.Activity;
 import android.content.Context;
-import android.content.ContextWrapper;
 import android.graphics.Insets;
 import android.graphics.Rect;
 import android.os.Build;
@@ -291,15 +290,10 @@ final class NveWindowInsetsBridge {
     }
 
     private static int windowSoftInputMode(Context context) {
-        Context c = context;
-        while (c instanceof ContextWrapper) {
-            if (c instanceof Activity) {
-                final Window w = ((Activity) c).getWindow();
-                return w != null && w.getAttributes() != null ? w.getAttributes().softInputMode : 0;
-            }
-            c = ((ContextWrapper) c).getBaseContext();
-        }
-        return 0;
+        final Activity activity = NveViewStyle.findActivity(context);
+        if (activity == null) return 0;
+        final Window w = activity.getWindow();
+        return w != null && w.getAttributes() != null ? w.getAttributes().softInputMode : 0;
     }
 
     private static float sanitizeNonNeg(float v) {

@@ -7,6 +7,10 @@
 #import "NveAppleKeyboardObserver.h"
 #import "NveAppleSvgView.h"
 
+extern "C" __attribute__((visibility("default"))) const void *nve_get_interface_test_demo(uint32_t id) {
+  return DemoApp::get_interface(id);
+}
+
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -49,6 +53,77 @@ int main() {
     CHECK(events.count == 2u && [events.lastObject[0] isEqualToString:@"countChanged"]);
     CHECK([events.lastObject[1][@"value"] isEqual:@2]);
     CHECK(view.nveLastReconciledDirtyCount >= 1u && view.nveLastReconciledRemovedCount == 0u);
+
+    // 3b. Binary props (`applyNvePropsBytes:`), binary emitted events (`onNveEventBytes`),
+    //     dry-run intrinsic measure (`measureNveSurfaceWithMaxWidth:maxHeight:`), invalidation
+    //     callback (`onNveIntrinsicSizeInvalidated`), and symbol lookup (`attachNveSymbol:`).
+    {
+      RCTNveMacComponentView *binView = make_view();
+      CHECK(![binView attachNveSymbol:@"" surfaceId:9u]);
+      CHECK(![binView attachNveSymbol:@"nve_nonexistent_symbol_xyz" surfaceId:9u]);
+      CHECK([binView attachNveSymbol:@"nve_get_interface_test_demo" surfaceId:9u]);
+      CHECK(binView.nveSurfaceId == 9u && [label_text(binView, DemoApp::kTitle) isEqualToString:@"NVE Apple Host"]);
+
+      NSMutableArray<NSArray *> *binEvents = [NSMutableArray array];
+      binView.onNveEventBytes = ^(NSString *name, NSData *payloadBytes) {
+        [binEvents addObject:@[ name, payloadBytes ]];
+      };
+      __block int viewInvalidations = 0;
+      __block int hostInvalidations = 0;
+      binView.onNveIntrinsicSizeInvalidated = ^{ ++viewInvalidations; };
+      binView.nveHost.onIntrinsicSizeInvalidated = ^{ ++hostInvalidations; };
+
+      nve::host::BinWriter pw;
+      const auto pm = pw.begin_map(3u);
+      pw.write_map_key("title");
+      pw.write_str("Binary Props");
+      pw.write_map_key("accent");
+      pw.write_i64(static_cast<int64_t>(0xFFFF0000u));  // ABGR blue (R=0, G=0, B=255, A=255)
+      pw.write_map_key("nested");
+      const auto nm = pw.begin_map(1u);
+      pw.write_map_key("items");
+      const auto am = pw.begin_array(2u);
+      pw.write_i64(10);
+      pw.write_str("ok");
+      pw.end(am);
+      pw.end(nm);
+      pw.end(pm);
+      NSData *propData = [NSData dataWithBytes:pw.bytes().data() length:pw.bytes().size()];
+      CHECK([binView applyNvePropsBytes:propData]);
+      CHECK([label_text(binView, DemoApp::kTitle) isEqualToString:@"Binary Props"]);
+      NSColor *blue = [label_attribute(binView, DemoApp::kTitle, NSForegroundColorAttributeName)
+          colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      CHECK(blue != nil && near(blue.blueComponent, 1.0) && near(blue.redComponent, 0.0));
+      CHECK([binView applyNvePropsBytes:[NSData data]]);  // empty map accepted
+
+      // Malformed / non-map / trailing binary payloads are rejected cleanly.
+      nve::host::BinWriter nonMap;
+      nonMap.write_i64(7);
+      CHECK(![binView applyNvePropsBytes:[NSData dataWithBytes:nonMap.bytes().data() length:nonMap.bytes().size()]]);
+      std::vector<uint8_t> withTrailing(pw.bytes().begin(), pw.bytes().end());
+      withTrailing.push_back(0u);
+      CHECK(![binView applyNvePropsBytes:[NSData dataWithBytes:withTrailing.data() length:withTrailing.size()]]);
+      const uint8_t truncated[] = {7u, 10u, 0u, 0u, 0u, 1u, 0u, 0u, 0u};
+      CHECK(![binView applyNvePropsBytes:[NSData dataWithBytes:truncated length:sizeof truncated]]);
+
+      // Outbound binary event arrives with exact `NveBinValue` payload (`i64 = 1`).
+      [binView simulatePressOnNodeId:DemoApp::kButton atPoint:CGPointMake(4, 4)];
+      CHECK(binEvents.count == 1u && [binEvents[0][0] isEqualToString:@"countChanged"]);
+      NSData *evData = binEvents[0][1];
+      nve::host::BinReader br(std::span<const uint8_t>(static_cast<const uint8_t *>(evData.bytes), evData.length));
+      CHECK(br.peek_tag() == nve::host::BinTag::I64 && br.read_i64() == 1 && br.ok() && br.at_end());
+
+      // Dry-run intrinsic measure respects bounds and treats 0 / CGFLOAT_MAX as unconstrained.
+      const CGSize bounded = [binView measureNveSurfaceWithMaxWidth:240.0 maxHeight:500.0];
+      CHECK(near(bounded.width, 240.0) && near(bounded.height, 200.0));
+      const CGSize idealZero = [binView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0];
+      CHECK(near(idealZero.width, 320.0) && near(idealZero.height, 200.0));
+      const CGSize idealMax = [binView measureNveSurfaceWithMaxWidth:CGFLOAT_MAX maxHeight:CGFLOAT_MAX];
+      CHECK(near(idealMax.width, 320.0) && near(idealMax.height, 200.0));
+
+      [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+      CHECK(viewInvalidations >= 1 && hostInvalidations >= 1);
+    }
 
     // 4. Resize relayouts through the runtime viewport.
     const CGFloat before = card.frame.size.width;

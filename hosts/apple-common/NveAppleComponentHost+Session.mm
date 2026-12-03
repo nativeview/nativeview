@@ -516,14 +516,51 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   return YES;
 }
 
+- (BOOL)applyPropsBytes:(NSData *)nveBinMapBytes {
+  if (_reconciling) {
+    NSData *copy = [nveBinMapBytes copy];
+    [self _deferToNextTurn:^(NveAppleComponentHost *host) { (void)[host applyPropsBytes:copy]; }];
+    return YES;
+  }
+  const std::span<const uint8_t> bytes =
+      nveBinMapBytes.length > 0u
+          ? std::span<const uint8_t>(static_cast<const uint8_t *>(nveBinMapBytes.bytes), nveBinMapBytes.length)
+          : std::span<const uint8_t>();
+  if (bytes.empty()) {
+    bool changed = false;
+    if (_session.set_props(nullptr, 0u, &changed) != NVE_RUNTIME_OK) return NO;
+    [self renderFrame];
+    return YES;
+  }
+  nve::host::BinReader reader(bytes);
+  _propsTree.clear();
+  const NveValue root = _propsTree.read_value(reader);
+  if (!reader.ok() || !reader.at_end() || root.tag != NVE_VAL_MAP ||
+      root.data.map_val.len > std::numeric_limits<uint32_t>::max()) {
+    _propsTree.clear();
+    return NO;
+  }
+  bool changed = false;
+  const NveRuntimeStatus st =
+      _session.set_props(root.data.map_val.ptr, static_cast<uint32_t>(root.data.map_val.len), &changed);
+  _propsTree.clear();
+  if (st != NVE_RUNTIME_OK) return NO;
+  [self renderFrame];
+  return YES;
+}
+
 - (BOOL)measureSurfaceWithMaxWidth:(float)maxWidth maxHeight:(float)maxHeight outSize:(CGSize *)outSize {
   if (outSize == nullptr) return NO;
   const auto bound = [](float v) {
     return (v > 0.0f && std::isfinite(v)) ? v : std::numeric_limits<float>::infinity();
   };
-  const NveSizeConstraints constraints{0.0f, 0.0f, bound(maxWidth), bound(maxHeight)};
+  const float maxW = bound(maxWidth);
+  const float maxH = bound(maxHeight);
+  const NveSizeConstraints constraints{0.0f, 0.0f, maxW, maxH};
+  const uint32_t flags =
+      NVE_MEASURE_FLAG_DRY_RUN | ((std::isinf(maxW) && std::isinf(maxH)) ? NVE_MEASURE_FLAG_IDEAL : 0u);
   NveSurfaceMeasure measured{};
-  if (_session.measure_surface(constraints, 0u, &measured) != NVE_RUNTIME_OK) return NO;
+  if (_session.measure_surface(constraints, flags, &measured) != NVE_RUNTIME_OK) return NO;
   if (!std::isfinite(measured.width) || !std::isfinite(measured.height)) return NO;
   if (measured.width <= 0.0f || measured.height <= 0.0f) return NO;
   *outSize = CGSizeMake(measured.width, measured.height);
@@ -534,15 +571,20 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   return _onIntrinsicSizeInvalidated;
 }
 
-- (void)setOnIntrinsicSizeInvalidated:(void (^)(void))onIntrinsicSizeInvalidated {
-  _onIntrinsicSizeInvalidated = [onIntrinsicSizeInvalidated copy];
-  if (_onIntrinsicSizeInvalidated != nil && _wakeCtx != nullptr) {
+- (void)_syncIntrinsicSizeCallback {
+  const BOOL adapterListens = [_adapter respondsToSelector:@selector(nveIntrinsicSizeDidInvalidate)];
+  if ((_onIntrinsicSizeInvalidated != nil || adapterListens) && _wakeCtx != nullptr) {
     (void)_session.set_intrinsic_size_invalidated_callback(
         [](void *ctx) {
           NveAppleHostWakeBox *b = (__bridge NveAppleHostWakeBox *)ctx;
           dispatch_async(dispatch_get_main_queue(), ^{
             NveAppleComponentHost *h = b.host;
-            if (h != nil && h.onIntrinsicSizeInvalidated != nil) {
+            if (h == nil) return;
+            id<NveAppleComponentViewAdapter> adapter = h->_adapter;
+            if ([adapter respondsToSelector:@selector(nveIntrinsicSizeDidInvalidate)]) {
+              [adapter nveIntrinsicSizeDidInvalidate];
+            }
+            if (h.onIntrinsicSizeInvalidated != nil) {
               h.onIntrinsicSizeInvalidated();
             }
           });
@@ -551,6 +593,11 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   } else {
     (void)_session.clear_intrinsic_size_invalidated_callback();
   }
+}
+
+- (void)setOnIntrinsicSizeInvalidated:(void (^)(void))onIntrinsicSizeInvalidated {
+  _onIntrinsicSizeInvalidated = [onIntrinsicSizeInvalidated copy];
+  [self _syncIntrinsicSizeCallback];
 }
 
 @end

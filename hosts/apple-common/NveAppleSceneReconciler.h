@@ -24,6 +24,10 @@ NS_ASSUME_NONNULL_BEGIN
                       image:(nullable id)image;
 
 @optional
+/// Invoked for every outbound app event with its raw `NveBinValue` (or event arena) payload bytes.
+- (void)nveEmitEvent:(NSString *)eventName payloadBytes:(NSData *)payloadBytes;
+/// Invoked on the main queue whenever `set_intrinsic_size_invalidated_callback` fires.
+- (void)nveIntrinsicSizeDidInvalidate;
 /// Invoked right before a managed native view is removed and released.
 - (void)nveWillDestroyNativeView:(NvePlatformView *)view forNodeId:(uint32_t)nodeId;
 /// Container override for mounting children (e.g. AppKit `NSScrollView.documentView`).

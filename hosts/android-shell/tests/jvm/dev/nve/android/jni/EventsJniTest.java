@@ -182,6 +182,7 @@ public final class EventsJniTest {
         NativeRuntime.destroy(h);
 
         abiV6EndToEnd(c, fx, Path.of(args[1]), Path.of(args[3]));
+        attachAppSymbolEndToEnd(c, Path.of(args[1]));
         closeDeadlockRegression(c, Path.of(args[1]));
         c.finish("android_events_jni_test");
     }
@@ -760,6 +761,33 @@ public final class EventsJniTest {
         c.that(!worker.isAlive(), "worker exited without AB-BA deadlock during close()");
         c.that(callbackSawHandleLockCalls.get(), "in-flight wake callback completed handleLock calls cleanly");
         c.eq(sf.handle(), 0L, "surface closed cleanly");
+    }
+
+    static void attachAppSymbolEndToEnd(Expect c, Path showcaseApp) {
+        final ConcurrentLinkedQueue<Runnable> queue = new ConcurrentLinkedQueue<>();
+        try (RuntimeSurface sf = new RuntimeSurface(23, 360f, 800f, 1f, queue::add)) {
+            sf.setFrameConsumer((s, surface) -> { /* consumed */ });
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_get_interface_mock_alt", false),
+                    NveRuntimeAbi.STATUS_OK, "attachAppSymbol custom exported symbol");
+            c.that(sf.render(), "render after attachAppSymbol");
+            c.eq(sf.restoreState("carry-sym".getBytes(StandardCharsets.UTF_8)),
+                    NveRuntimeAbi.STATUS_OK, "seed state before symbol reload");
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_get_interface_mock_alt", true),
+                    NveRuntimeAbi.STATUS_OK, "reload same symbol with carryState=true");
+            c.eq(new String(sf.snapshotState(), StandardCharsets.UTF_8),
+                    "carry-sym", "attachAppSymbol preserved state across reload");
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_missing_symbol_xyz", false),
+                    NveRuntimeAbi.STATUS_NOT_FOUND, "missing symbol returns NOT_FOUND");
+            c.that(sf.lastError().contains("nve_missing_symbol_xyz"), "missing symbol reports lastError");
+            c.eq(new String(sf.snapshotState(), StandardCharsets.UTF_8),
+                    "carry-sym", "failed attachAppSymbol leaves live app untouched");
+            c.eq(sf.attachAppSymbol("/nonexistent/libmissing.so", "nve_get_interface_mock_alt", false),
+                    NveRuntimeAbi.STATUS_IO, "missing library returns STATUS_IO");
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), null, true),
+                    NveRuntimeAbi.STATUS_OK, "null symbol defaults to nve_get_interface via load_app_module");
+            c.eq(new String(sf.snapshotState(), StandardCharsets.UTF_8),
+                    "carry-sym", "default symbol reload carried state");
+        }
     }
 
     static String title(Fixtures.Scene scene, Fixtures fx) {

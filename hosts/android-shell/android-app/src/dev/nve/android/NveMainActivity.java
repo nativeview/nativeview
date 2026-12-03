@@ -2,14 +2,10 @@ package dev.nve.android;
 
 import android.app.Activity;
 import android.content.Intent;
-import android.content.res.Configuration;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.util.DisplayMetrics;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.KeyEvent;
@@ -20,57 +16,27 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.TextView;
 
-import dev.nve.host.AndroidKeys;
-import dev.nve.host.KeySend;
-import dev.nve.linking.ActivityLinking;
-import dev.nve.host.RuntimeSurface;
-import dev.nve.host.generated.NveAbi;
 import dev.nve.host.generated.NveRuntimeAbi;
+import dev.nve.linking.ActivityLinking;
 
 /**
  * Standalone zero-Gradle Activity hosting an NVE app on native Android Views through
- * {@code libnve_runtime}: the bundled {@code libnve_app.so} (attached via {@code nve_get_interface},
- * hot-reloadable), or a paired {@code nve pair} server when launched with
- * {@code pair_connect} / {@code nve://pair?endpoint=...}. Layout runs in the runtime with Android's
- * own text measurement; {@link NveSceneRenderer} realizes each frame.
+ * {@link NveAndroidViewSurface}: the bundled {@code libnve_app.so} (attached via
+ * {@code nve_get_interface}, hot-reloadable), or a paired {@code nve pair} server when launched
+ * with {@code pair_connect} / {@code nve://pair?endpoint=...}.
  */
 public final class NveMainActivity extends Activity {
     private static final String TAG = "NveMainActivity";
     static final String EXTRA_PAIR_CONNECT = "pair_connect";
     static final String EXTRA_PAIR_TOKEN = "pair_token";
 
-    static {
-        System.loadLibrary("nve_android_shell");
-    }
-
-    private final Handler main = new Handler(Looper.getMainLooper());
-    private FrameLayout root;
-    private RuntimeSurface surface;
-    private NveSceneRenderer renderer;
-    private NveBackCloseRequest back;
-    private NveWindowInsetsBridge insetsBridge;
+    private NveAndroidViewSurface surfaceView;
     private ActivityLinking linking;
-    private float density = 1f;
-    private float lastDensity;
-    private int lastWidthPx;
-    private int lastHeightPx;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureEdgeToEdge();
-        final DisplayMetrics metrics = getResources().getDisplayMetrics();
-        density = metrics.density > 0f ? metrics.density : 1f;
-        root = new FrameLayout(this) {
-            @Override
-            protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-                super.onSizeChanged(w, h, oldw, oldh);
-                resize(w, h);
-            }
-        };
-        root.setBackgroundColor(Color.rgb(15, 23, 42));
-        root.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
-        setContentView(root);
 
         // Registers Linking and replays this Activity's deep link (not a pairing intent) into the
         // fresh runtime, targeted at its own surface id.
@@ -78,35 +44,26 @@ public final class NveMainActivity extends Activity {
         final String[] pair = pairTarget(launchIntent);
         linking = ActivityLinking.onCreate(this, savedInstanceState, pair == null ? launchIntent : null);
 
-        surface = new RuntimeSurface(linking.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, main::post);
-        renderer = new NveSceneRenderer(this, root, density);
-        back = new NveBackCloseRequest(this, (down, code, flags) -> sendKey(down, code, 0, flags));
-        surface.setFrameConsumer((scene, s) -> {
-            renderer.onFrame(scene, s);
-            back.update(renderer.closeTarget());
-        });
-        surface.setTextMeasurer(new NveTextMeasurer());
-        insetsBridge = new NveWindowInsetsBridge(root, density, (serviceId, eventId, payload) -> {
-            if (surface != null) surface.hostIngress().pushHostEvent(serviceId, eventId, payload);
-        });
-        insetsBridge.attach();
+        surfaceView = new NveAndroidViewSurface(this, linking.surfaceId());
+        surfaceView.setBackgroundColor(Color.rgb(15, 23, 42));
+        surfaceView.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        setContentView(surfaceView);
 
         final int status;
         final String what;
         if (pair != null) {
             what = pair[0];
-            status = surface.pair(pair[0], pair[1]);
+            status = surfaceView.pair(pair[0], pair[1]);
         } else {
             what = getApplicationInfo().nativeLibraryDir + "/libnve_app.so";
-            status = surface.attachApp(what, false);
+            status = surfaceView.attachApp(what, false);
         }
         if (status != NveRuntimeAbi.STATUS_OK) {
-            final String err = surface.lastError();
+            final String err = surfaceView.lastError();
             Log.e(TAG, "Failed to start " + what + ": " + err);
             showError("Failed to start NVE:\n" + what + "\n" + err);
-            return;
         }
-        surface.render();
     }
 
     /** {@code [uri, token]} from {@code pair_connect} / {@code pair_token} extras or an {@code nve://pair} link. */
@@ -126,51 +83,10 @@ public final class NveMainActivity extends Activity {
         return s == null || s.trim().isEmpty() ? null : s.trim();
     }
 
-    private void resize(int widthPx, int heightPx) {
-        if (surface == null || widthPx <= 0 || heightPx <= 0
-                || (widthPx == lastWidthPx && heightPx == lastHeightPx && density == lastDensity)) return;
-        lastWidthPx = widthPx;
-        lastHeightPx = heightPx;
-        lastDensity = density;
-        surface.setViewport(widthPx / density, heightPx / density, density);
-        surface.render();
-    }
-
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (surface == null || renderer == null || event == null) return super.dispatchKeyEvent(event);
-        final int code = event.getKeyCode();
-        // Back (below API 33; above it the `OnBackInvokedCallback`) and Escape reach the runtime as
-        // plain `GoBack` / `Escape` keys; it closes the `close_target` overlay itself.
-        if (NveBackCloseRequest.isCloseKey(code)) {
-            return back.onCloseKey(event, renderer.closeTarget(), modifiers(event)) || super.dispatchKeyEvent(event);
-        }
-        final int action = event.getAction();
-        if (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP) {
-            sendKey(action == KeyEvent.ACTION_DOWN, code, event.getUnicodeChar(), modifiers(event));
-        }
+        if (surfaceView != null && surfaceView.handleKeyEvent(event)) return true;
         return super.dispatchKeyEvent(event);
-    }
-
-    /** One plain W3C key event of Android key {@code code} to the focused node (never a hit test). */
-    private void sendKey(boolean down, int code, int unicodeChar, int flags) {
-        if (surface == null || renderer == null) return;
-        final int kind = down ? NveAbi.INTERACTION_EVENT_KEY_DOWN : NveAbi.INTERACTION_EVENT_KEY_UP;
-        final String key = AndroidKeys.key(code, unicodeChar);
-        final String physical = AndroidKeys.code(code);
-        keySend.send(surface, kind, renderer.nodeIdOf(getCurrentFocus()), NveSceneRenderer.now(), key, physical, flags, code);
-    }
-
-    /** Reused key writer: no capturing lambda per key. */
-    private final KeySend keySend = new KeySend();
-
-    /** `NVE_EVENT_FLAG_MOD_*`: meta, ctrl, alt, shift, repeat. */
-    private static int modifiers(KeyEvent e) {
-        return (e.isMetaPressed() ? NveAbi.EVENT_FLAG_MOD_META : 0)
-                | (e.isCtrlPressed() ? NveAbi.EVENT_FLAG_MOD_CTRL : 0)
-                | (e.isAltPressed() ? NveAbi.EVENT_FLAG_MOD_ALT : 0)
-                | (e.isShiftPressed() ? NveAbi.EVENT_FLAG_MOD_SHIFT : 0)
-                | (e.getRepeatCount() > 0 ? NveAbi.EVENT_FLAG_MOD_REPEAT : 0);
     }
 
     private void showError(String message) {
@@ -178,9 +94,11 @@ public final class NveMainActivity extends Activity {
         tv.setText(message);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 15f);
-        final int pad = Math.round(20f * density);
+        final float d = getResources().getDisplayMetrics().density;
+        final int pad = Math.round(20f * (d > 0f ? d : 1f));
         tv.setPadding(pad, pad, pad, pad);
-        root.addView(tv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        surfaceView.addView(tv, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     @SuppressWarnings("deprecation")
@@ -204,49 +122,19 @@ public final class NveMainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (surface == null || intent == null) return;
+        if (surfaceView == null || intent == null) return;
         final String[] pair = pairTarget(intent);
         if (pair != null) {
-            surface.pair(pair[0], pair[1]);
-            surface.render();
+            surfaceView.pair(pair[0], pair[1]);
             return;
         }
-        linking.onNewIntent(intent);
+        if (linking != null) linking.onNewIntent(intent);
     }
 
     @Override
     protected void onSaveInstanceState(Bundle outState) {
         super.onSaveInstanceState(outState);
-        linking.onSaveInstanceState(outState);
-    }
-
-    @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        final DisplayMetrics metrics = getResources().getDisplayMetrics();
-        final float nextDensity = (newConfig != null && newConfig.densityDpi > 0)
-                ? (newConfig.densityDpi / (float) DisplayMetrics.DENSITY_DEFAULT)
-                : (metrics.density > 0f ? metrics.density : 1f);
-        final boolean densityChanged =
-                Float.isFinite(nextDensity) && nextDensity > 0f && Math.abs(nextDensity - density) > 1e-4f;
-        if (densityChanged) {
-            density = nextDensity;
-            if (renderer != null) renderer.setDensity(density);
-            if (insetsBridge != null) insetsBridge.setDensity(density);
-        }
-        if (surface != null) {
-            if (densityChanged) {
-                final int w = root != null && root.getWidth() > 0 ? root.getWidth() : metrics.widthPixels;
-                final int h = root != null && root.getHeight() > 0 ? root.getHeight() : metrics.heightPixels;
-                if (w > 0 && h > 0) {
-                    lastWidthPx = w;
-                    lastHeightPx = h;
-                    lastDensity = density;
-                    surface.setViewport(w / density, h / density, density);
-                }
-            }
-            surface.render();
-        }
+        if (linking != null) linking.onSaveInstanceState(outState);
     }
 
     @Override
@@ -263,22 +151,15 @@ public final class NveMainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        if (insetsBridge != null) {
-            insetsBridge.detach();
-            insetsBridge = null;
-        }
-        if (renderer != null) renderer.clear();
-        if (back != null) back.close();
-        if (surface != null) {
-            surface.close();
-            surface = null;
+        if (surfaceView != null) {
+            surfaceView.destroy();
+            surfaceView = null;
         }
         if (linking != null) {
             // A configuration change keeps undrained deep links for the recreated runtime.
             linking.onDestroy(isChangingConfigurations());
             linking = null;
         }
-        main.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 }

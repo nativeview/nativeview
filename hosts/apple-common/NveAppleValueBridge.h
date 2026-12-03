@@ -50,9 +50,11 @@ id _Nonnull objc_object_from_nve_value(const NveValue &value, uint32_t depth = 0
 std::vector<NveMapEntry> map_entries_from_dictionary(NSDictionary<NSString *, id> *_Nonnull props, ValueArena &arena,
                                                      uint32_t depth = 0u);
 
-/// Event name (`"press"`, `"textChange"`, custom name, …) and payload dictionary of an outbound
+/// Event name (`"press"`, `"textChange"`, custom name, …), payload dictionary, and raw binary
+/// payload bytes (`event_custom_data` for custom events, else the raw event bytes) of an outbound
 /// app event inside `batch`.
 NSString *_Nonnull event_name(const NveEvent &ev, NveEventBatch batch);
 NSDictionary<NSString *, id> *_Nonnull payload_dictionary_from_event(const NveEvent &ev, NveEventBatch batch);
+NSData *_Nonnull payload_bytes_from_event(const NveEvent &ev, NveEventBatch batch);
 
 }  // namespace nve::apple

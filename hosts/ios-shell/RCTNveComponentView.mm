@@ -225,8 +225,17 @@ using nve::apple::NodeView;
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {
+  const CGSize measured = [self measureNveSurfaceWithMaxWidth:size.width maxHeight:size.height];
+  if (measured.width > 0.0 || measured.height > 0.0) return measured;
   CGSize root = CGSizeZero;
   return [self.nveHost getRootLayoutSize:&root] ? root : [super sizeThatFits:size];
+}
+
+- (CGSize)intrinsicContentSize {
+  const CGSize measured = [self measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0];
+  if (measured.width > 0.0 || measured.height > 0.0) return measured;
+  CGSize root = CGSizeZero;
+  return [self.nveHost getRootLayoutSize:&root] ? root : [super intrinsicContentSize];
 }
 
 #pragma mark - NveAppleComponentViewAdapter (UIKit)

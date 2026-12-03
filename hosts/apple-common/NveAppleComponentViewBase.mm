@@ -4,6 +4,10 @@
 
 #include <nve/generated/nve_scene_facts.generated.hpp>
 
+#include <cmath>
+#include <dlfcn.h>
+#include <limits>
+
 /// The generated close-request key `Escape` ([INV:close-request-single-path]: never spelled here).
 static NSString *NveEscapeKey() {
   static NSString *const key = nve::host::apple::nsstring_from_utf8_or_empty(nve::host::CLOSE_KEY_ESCAPE);
@@ -239,6 +243,15 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
   return [_nveHost attachInterface:getInterface surfaceId:surfaceId];
 }
 
+- (BOOL)attachNveSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId {
+  if (_nveHost == nil || symbol.length == 0u) return NO;
+  const char *utf8 = symbol.UTF8String;
+  if (utf8 == nullptr || *utf8 == '\0') return NO;
+  void *sym = dlsym(RTLD_DEFAULT, utf8);
+  if (sym == nullptr) return NO;
+  return [self attachNveInterface:reinterpret_cast<NveGetInterfaceFn>(sym) surfaceId:surfaceId];
+}
+
 - (BOOL)loadNveDylibAtPath:(NSString *)dylibPath surfaceId:(uint32_t)surfaceId error:(NSError **)error {
   if (_nveHost == nil) {
     if (error) *error = [NSError errorWithDomain:[self nveErrorDomain] code:3 userInfo:@{NSLocalizedDescriptionKey : @"libnve_runtime is not linked"}];
@@ -296,6 +309,25 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 }
 
 - (BOOL)applyPropsDictionary:(NSDictionary<NSString *, id> *)props { return [_nveHost applyPropsDictionary:props]; }
+- (BOOL)applyNvePropsBytes:(NSData *)nveBinMapBytes { return [_nveHost applyPropsBytes:nveBinMapBytes]; }
+
+- (void)dispatchNveCustomEvent:(NSString *)eventName payloadBytes:(nullable NSData *)payloadBytes {
+  [_nveHost dispatchCustomEvent:eventName payloadBytes:payloadBytes onNodeId:0u flags:NVE_EVENT_FLAG_NO_BUBBLE];
+}
+
+- (CGSize)measureNveSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight {
+  if (_nveHost == nil) return CGSizeZero;
+  const auto to_bound = [](CGFloat v) -> float {
+    return (v > 0.0 && std::isfinite(v) && v < static_cast<CGFloat>(std::numeric_limits<float>::max()) * 0.5)
+               ? static_cast<float>(v)
+               : std::numeric_limits<float>::infinity();
+  };
+  CGSize out = CGSizeZero;
+  return [_nveHost measureSurfaceWithMaxWidth:to_bound(maxWidth) maxHeight:to_bound(maxHeight) outSize:&out]
+             ? out
+             : CGSizeZero;
+}
+
 - (void)renderNveFrame { [_nveHost renderFrame]; }
 - (void)drainNveEmittedEvents { [_nveHost drainEmittedEvents]; }
 
@@ -311,6 +343,10 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 
 - (void)handleNveEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {
   if (self.onNveEvent) self.onNveEvent(eventName, payload);
+}
+
+- (void)handleNveEvent:(NSString *)eventName payloadBytes:(NSData *)payloadBytes {
+  if (self.onNveEventBytes) self.onNveEventBytes(eventName, payloadBytes);
 }
 
 #if defined(NVE_WITH_RN_FABRIC) && NVE_WITH_RN_FABRIC
@@ -335,6 +371,17 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 
 - (void)nveEmitEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {
   [self handleNveEvent:eventName payload:payload];
+}
+
+- (void)nveEmitEvent:(NSString *)eventName payloadBytes:(NSData *)payloadBytes {
+  [self handleNveEvent:eventName payloadBytes:payloadBytes];
+}
+
+- (void)nveIntrinsicSizeDidInvalidate {
+  [self invalidateIntrinsicContentSize];
+  if (self.onNveIntrinsicSizeInvalidated != nil) {
+    self.onNveIntrinsicSizeInvalidated();
+  }
 }
 
 - (NvePlatformView *)nveCreateNativeViewForNode:(const nve::apple::NodeView &)node {

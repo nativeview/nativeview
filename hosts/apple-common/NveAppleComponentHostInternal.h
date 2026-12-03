@@ -7,6 +7,7 @@
 #include <nve/host/owned_events.hpp>
 #include <nve/host/host_session.hpp>
 #include <nve/host/top_layer_policy.hpp>
+#include <nve/host/value_tree.hpp>
 
 #include <optional>
 #include <string>
@@ -65,6 +66,7 @@ NS_ASSUME_NONNULL_BEGIN
   /// The scene guard held during reconcile (`resource_payload` borrows from it).
   const nve::host::RuntimeSceneGuard *_Nullable _activeScene;
   nve::apple::ValueArena _arena;
+  nve::host::NveValueTree _propsTree;
   std::unordered_map<uint32_t, nve::apple::AppleTextInputState> _textInputs;
 #if TARGET_OS_OSX
   dispatch_source_t _memoryPressureSource;
@@ -99,6 +101,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)_deferToNextTurn:(void (^)(NveAppleComponentHost *host))block;
 - (void)_dispatchBatch:(NveEventBatch)batch;
 
+@end
+
+@interface NveAppleComponentHost (SessionInternal)
+- (void)_syncIntrinsicSizeCallback;
 @end
 
 /// OS memory pressure trims the image caches (`+MemoryPressure`).

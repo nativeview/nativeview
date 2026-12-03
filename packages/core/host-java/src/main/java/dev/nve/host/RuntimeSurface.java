@@ -142,15 +142,16 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return nullableCallback == null && !inFrame && handle == 0L;
     }
 
-    /**
-     * Loads the app {@code .so} through the runtime ({@code load_app_module}: a private staged copy
-     * on desktop, in place on Android) and attaches it, replacing the running app (hot reload) or
-     * pairing; {@code carryState} restores the running app's state into it. A failure keeps the
-     * running app. Returns a {@code STATUS_*} code.
-     */
+    /** Loads {@code soPath} ({@code nve_get_interface}) and attaches it, replacing any running app or pairing. */
     public int attachApp(String soPath, boolean carryState) {
         structural("attachApp");
         return source(NativeRuntime.attachApp(handle, soPath, carryState), false, true);
+    }
+
+    /** Resolves {@code symbolName} from {@code soPath} (or loaded process libraries when null/empty) and attaches it. */
+    public int attachAppSymbol(String soPath, String symbolName, boolean carryState) {
+        structural("attachAppSymbol");
+        return source(NativeRuntime.attachAppSymbol(handle, soPath, symbolName, carryState), false, true);
     }
 
     public int detachApp() {
@@ -227,22 +228,15 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         return st;
     }
 
-    /** Forwards embedding-host props encoded as a single {@link BinWriter} {@code NveBinValue} map (direct buffer {@code [0..length)}). */
-    public int setProps(ByteBuffer binMap, int length) {
-        return setProps(binMap, length, null);
-    }
+    public int setProps(ByteBuffer binMap, int length) { return setProps(binMap, length, null); }
 
-    /** Forwards embedding-host props encoded as a single {@link BinWriter} {@code NveBinValue} map. */
     public int setProps(byte[] binMap, boolean[] outChanged) {
         structural("setProps");
         final int len = binMap == null ? 0 : binMap.length;
         return setProps(scratch.of(binMap), len, outChanged);
     }
 
-    /** Forwards embedding-host props encoded as a single {@link BinWriter} {@code NveBinValue} map. */
-    public int setProps(byte[] binMap) {
-        return setProps(binMap, null);
-    }
+    public int setProps(byte[] binMap) { return setProps(binMap, null); }
 
     /** Manually drains outbound app events as an {@code NVEV} v2 byte array ({@code null} when empty or unsupported). */
     public byte[] drainEmittedEvents() {

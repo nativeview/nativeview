@@ -26,7 +26,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("examples/nve-docs-site/src/wasm/chrome.rs", "document"), ("packages/modules/tv/web/src/dom.rs", "document")],
     &[("examples/studio-workspace/server/src/http_service.rs", "now_ms"), ("examples/studio-workspace/server/src/native_peer.rs", "now_ms"), ("packages/framework/sync-server/src/registry_encode.rs", "current_epoch_ms")],
     &[("hosts/android-shell/NveAndroidRuntimeJni.cpp", "positive_or"), ("hosts/gtk-shell/NveGtkInternal.hpp", "positive_or"), ("hosts/qt-shell/NveQtHost.cpp", "positive_or"), ("hosts/windows-shell/NveWinHost.cpp", "positive_or")],
-    &[("hosts/android-shell/android-app/src/dev/nve/android/NveCanvasView.java", "NveCanvasView::NveCanvasView"), ("hosts/android-shell/android-app/src/dev/nve/android/NveSvgView.java", "NveSvgView::NveSvgView")],
     &[("hosts/apple-common/NveAppleDemoApp.hpp", "DemoApp::view"), ("packages/core/host-cxx/include/nve/host/runtime_session.hpp", "str_view")],
     &[("hosts/gtk-shell/NveGtkHost.cpp", "NveGtkHost::submit_frame"), ("hosts/qt-shell/NveQtHost.cpp", "QtHost::submit_frame"), ("hosts/windows-shell/NveWinHost.cpp", "NveWinHost::submit_frame")],
     &[("hosts/gtk-shell/NveGtkText.cpp", "NveGtkHost::scene_resource"), ("hosts/qt-shell/NveQtHost.cpp", "QtHost::scene_resource"), ("hosts/windows-shell/NveWinVisualTree.cpp", "NveWinVisualTree::resource")],
