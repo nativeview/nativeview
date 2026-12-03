@@ -173,71 +173,50 @@ pub(crate) fn resolve_target_and_shell(
     };
     let explicit_shell = shell_opt.map(HostShell::parse).transpose()?;
 
+    let select = |manifest_default: Option<HostShell>,
+                  fallback: HostShell,
+                  allowed: &[HostShell],
+                  expected: &str|
+     -> Result<HostShell, String> {
+        let chosen = explicit_shell.or(manifest_default).unwrap_or(fallback);
+        if !allowed.contains(&chosen) {
+            return Err(format!(
+                "--shell '{}' is not valid for --target {} (expected: {expected})",
+                chosen.as_str(),
+                target.as_str()
+            ));
+        }
+        Ok(chosen)
+    };
+
     let shell = match target {
-        BuildTarget::Macos => {
-            let chosen = match explicit_shell {
-                Some(s) => s,
-                None => match manifest.app.shell.macos.as_deref() {
-                    Some(raw) => HostShell::parse(raw)?,
-                    None => HostShell::Macos,
-                },
-            };
-            if !matches!(chosen, HostShell::Macos | HostShell::Skia) {
-                return Err(format!(
-                    "--shell '{}' is not valid for --target macos (expected: macos, skia)",
-                    chosen.as_str()
-                ));
-            }
-            Some(chosen)
-        }
-        BuildTarget::Linux => {
-            let chosen = match explicit_shell {
-                Some(s) => s,
-                None => match manifest.app.shell.linux.as_deref() {
-                    Some(raw) => HostShell::parse(raw)?,
-                    None => HostShell::Gtk,
-                },
-            };
-            if !matches!(chosen, HostShell::Gtk | HostShell::Qt | HostShell::Skia) {
-                return Err(format!(
-                    "--shell '{}' is not valid for --target linux (expected: gtk, qt, skia)",
-                    chosen.as_str()
-                ));
-            }
-            Some(chosen)
-        }
-        BuildTarget::Windows => {
-            let chosen = match explicit_shell {
-                Some(s) => s,
-                None => match manifest.app.shell.windows.as_deref() {
-                    Some(raw) => HostShell::parse(raw)?,
-                    None => HostShell::Windows,
-                },
-            };
-            if !matches!(chosen, HostShell::Windows | HostShell::Skia) {
-                return Err(format!(
-                    "--shell '{}' is not valid for --target windows (expected: windows, skia)",
-                    chosen.as_str()
-                ));
-            }
-            Some(chosen)
-        }
-        BuildTarget::Android => {
-            let chosen = match explicit_shell {
-                Some(s) => s,
-                None => match manifest.app.shell.android.unwrap_or(AndroidShell::View) {
-                    AndroidShell::View => HostShell::View,
-                    AndroidShell::Compose => HostShell::Compose,
-                },
-            };
-            if !matches!(chosen, HostShell::View | HostShell::Compose) {
-                return Err(format!(
-                    "--shell '{}' is not valid for --target android (expected: view, compose)",
-                    chosen.as_str()
-                ));
-            }
-            Some(chosen)
-        }
+        BuildTarget::Macos => Some(select(
+            manifest.app.shell.macos.as_deref().map(HostShell::parse).transpose()?,
+            HostShell::Macos,
+            &[HostShell::Macos, HostShell::Skia],
+            "macos, skia",
+        )?),
+        BuildTarget::Linux => Some(select(
+            manifest.app.shell.linux.as_deref().map(HostShell::parse).transpose()?,
+            HostShell::Gtk,
+            &[HostShell::Gtk, HostShell::Qt, HostShell::Skia],
+            "gtk, qt, skia",
+        )?),
+        BuildTarget::Windows => Some(select(
+            manifest.app.shell.windows.as_deref().map(HostShell::parse).transpose()?,
+            HostShell::Windows,
+            &[HostShell::Windows, HostShell::Skia],
+            "windows, skia",
+        )?),
+        BuildTarget::Android => Some(select(
+            manifest.app.shell.android.map(|s| match s {
+                AndroidShell::View => HostShell::View,
+                AndroidShell::Compose => HostShell::Compose,
+            }),
+            HostShell::View,
+            &[HostShell::View, HostShell::Compose],
+            "view, compose",
+        )?),
         BuildTarget::Web
         | BuildTarget::IosSim
         | BuildTarget::WebPkg
@@ -483,8 +462,8 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         cwd,
     )?;
 
-    if target.is_export_package() {
-        if target == BuildTarget::WebPkg && opts.platforms.is_some() {
+    if plan.target.is_export_package() {
+        if plan.target == BuildTarget::WebPkg && opts.platforms.is_some() {
             return Err("--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg".to_owned());
         }
         if opts.dry_run {
@@ -497,7 +476,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     if opts.platforms.is_some() {
         return Err(format!(
             "--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg (got --target {})",
-            target.as_str()
+            plan.target.as_str()
         ));
     }
 
