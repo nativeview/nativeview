@@ -9,11 +9,12 @@ use super::host_cache::{
     cmake_configure_args, host_cache_dir, locate_cmake_shell_binary, modules_cache_key,
     reset_stale_cmake_cache, select_windows_implib, should_use_ninja_for_host, HostShell,
 };
-use super::macos_bundle::macos_bundle_id;
+use super::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
 use super::pipeline::{
-    desktop_shell_launch_args, resolve_target_and_shell, resolved_out_dir, run_build_command,
-    run_run_command, should_direct_exec_macos, AppBuildOptions, AppRunOptions, BuildTarget,
+    resolve_target_and_shell, resolved_out_dir, run_build_command, run_run_command,
+    AppBuildOptions, AppRunOptions, BuildTarget,
 };
+use super::plan_format::desktop_shell_launch_args;
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent};
 use crate::cargo_env::{self, AppContext, NveSdkRoot};
 use crate::static_http::mime_type_for;

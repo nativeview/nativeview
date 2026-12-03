@@ -6,15 +6,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_cli::manifest::{AndroidShell, AppPresenceConfig, NveManifest};
+use nve_cli::manifest::{AndroidShell, NveManifest};
 
 use super::android_bundle::build_android_apk;
 use super::android_run::run_android_apk;
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
 use super::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
-use super::macos_bundle::{launch_macos_app, package_macos_app_bundle};
-use super::plan_format::{format_app_plan, format_built_app_summary, PlanRunOptions};
+use super::macos_bundle::{launch_macos_app, package_macos_app_bundle, should_direct_exec_macos};
+pub(crate) use super::plan_format::append_manifest_shell_args;
+use super::plan_format::{
+    desktop_shell_launch_args, format_app_plan, format_built_app_summary, PlanRunOptions,
+};
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
     absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_sdk, AppContext,
@@ -113,15 +116,6 @@ pub(crate) struct AppRunOptions {
     pub pair_dev: bool,
     pub dry_run: bool,
     pub shell_args: Vec<String>,
-}
-
-/// Returns `true` when `nve run` on macOS should exec `Contents/MacOS/<Executable>` directly
-/// (forwarding stdio, cwd, exit codes, and SIGINT) instead of launching via `open -W -n`.
-pub(crate) fn should_direct_exec_macos(direct: bool, shell_args: &[String]) -> bool {
-    direct
-        || shell_args.iter().any(|a| {
-            a == "--screenshot" || a.starts_with("--screenshot=") || a == "--help" || a == "-h"
-        })
 }
 
 fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
@@ -322,38 +316,6 @@ pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpe
     }
 }
 
-/// Appends manifest-configured desktop shell flags (`--presence`, `--width`, `--height`).
-pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NveManifest) {
-    if manifest.app.presence != AppPresenceConfig::Standard {
-        args.push("--presence".to_owned());
-        args.push(manifest.app.presence.as_str().to_owned());
-    }
-    if let Some(w) = manifest.app.width {
-        args.push("--width".to_owned());
-        args.push(w.to_string());
-    }
-    if let Some(h) = manifest.app.height {
-        args.push("--height".to_owned());
-        args.push(h.to_string());
-    }
-}
-
-/// Computes CLI launch arguments passed to a Linux/Windows host shell binary.
-pub(crate) fn desktop_shell_launch_args(
-    shell: HostShell,
-    dylib_path: &Path,
-    manifest: &NveManifest,
-    extra_args: &[String],
-) -> Vec<String> {
-    let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
-    append_manifest_shell_args(&mut args, manifest);
-    if shell == HostShell::Skia {
-        args.push("--no-ws".to_owned());
-    }
-    args.extend(extra_args.iter().cloned());
-    args
-}
-
 fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
     let required = match target {
         BuildTarget::Macos | BuildTarget::IosSim => "macos",
@@ -479,33 +441,47 @@ fn execute_build(
     }
 }
 
-pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
-    let target_pre = match opts.target.as_deref() {
+fn prepare_build_plan(
+    selector: &AppSelector,
+    target_opt: Option<&str>,
+    shell_opt: Option<&str>,
+    sdk_root_opt: Option<&Path>,
+    out_opt: Option<&Path>,
+    release: bool,
+    cwd: &Path,
+) -> Result<(AppContext, NveSdkRoot, NveManifest, ResolvedBuildPlan), String> {
+    let target_pre = match target_opt {
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
-    let selector = AppSelector { app_path: opts.app_path, package: opts.package };
     let (app, sdk_root) = resolve_app_and_sdk(
-        &selector,
-        opts.sdk_root.as_deref(),
+        selector,
+        sdk_root_opt,
         cwd,
         filter_platform_for_target(target_pre),
     )?;
     let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
-    let (target, shell) =
-        resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
-    let out_dir = resolved_out_dir(
-        &app.target_directory,
-        &app.lib_name,
-        target,
-        shell,
-        opts.out.as_deref(),
-        cwd,
-    );
-    let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
+    let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
+    let out_dir =
+        resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
+    let plan = ResolvedBuildPlan { target, shell, out_dir, release };
     if target == BuildTarget::Android {
         manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
     }
+    Ok((app, sdk_root, manifest, plan))
+}
+
+pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
+    let selector = AppSelector { app_path: opts.app_path, package: opts.package };
+    let (app, sdk_root, manifest, plan) = prepare_build_plan(
+        &selector,
+        opts.target.as_deref(),
+        opts.shell.as_deref(),
+        opts.sdk_root.as_deref(),
+        opts.out.as_deref(),
+        opts.release,
+        cwd,
+    )?;
 
     if target.is_export_package() {
         if target == BuildTarget::WebPkg && opts.platforms.is_some() {
@@ -588,20 +564,15 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
     let pair_only = opts.pair_only || opts.pair_dev || resolved_pair_uri.is_some();
 
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
-    let (app, sdk_root) = resolve_app_and_sdk(
+    let (app, sdk_root, manifest, plan) = prepare_build_plan(
         &selector,
+        opts.target.as_deref(),
+        opts.shell.as_deref(),
         opts.sdk_root.as_deref(),
+        None,
+        opts.release,
         cwd,
-        filter_platform_for_target(target_pre),
     )?;
-    let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
-    let (target, shell) =
-        resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
-    let out_dir = resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, None, cwd);
-    let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
-    if target == BuildTarget::Android {
-        manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
-    }
 
     if opts.dry_run {
         return Ok(format_app_plan(

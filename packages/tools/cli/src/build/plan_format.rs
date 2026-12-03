@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use nve_cli::manifest::{AndroidShell, NveManifest};
+use nve_cli::manifest::{AndroidShell, AppPresenceConfig, NveManifest};
 
 use super::android_bundle::{
     android_apk_output_path, android_app_cdylib_spec, android_cmake_configure_args,
@@ -20,11 +20,42 @@ use super::ios_bundle::{
     ios_sim_app_cdylib_spec, ios_sim_cmake_configure_args, ios_sim_host_cache_dir,
     ios_sim_runtime_spec, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
 };
-use super::macos_bundle::macos_bundle_id;
+use super::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
 use super::pipeline::{
-    app_cdylib_spec, app_wasm_spec, desktop_shell_launch_args, should_direct_exec_macos,
-    BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
+    app_cdylib_spec, app_wasm_spec, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
 };
+
+/// Appends manifest-configured desktop shell flags (`--presence`, `--width`, `--height`).
+pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NveManifest) {
+    if manifest.app.presence != AppPresenceConfig::Standard {
+        args.push("--presence".to_owned());
+        args.push(manifest.app.presence.as_str().to_owned());
+    }
+    if let Some(w) = manifest.app.width {
+        args.push("--width".to_owned());
+        args.push(w.to_string());
+    }
+    if let Some(h) = manifest.app.height {
+        args.push("--height".to_owned());
+        args.push(h.to_string());
+    }
+}
+
+/// Computes CLI launch arguments passed to a Linux/Windows host shell binary.
+pub(crate) fn desktop_shell_launch_args(
+    shell: HostShell,
+    dylib_path: &Path,
+    manifest: &NveManifest,
+    extra_args: &[String],
+) -> Vec<String> {
+    let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
+    append_manifest_shell_args(&mut args, manifest);
+    if shell == HostShell::Skia {
+        args.push("--no-ws".to_owned());
+    }
+    args.extend(extra_args.iter().cloned());
+    args
+}
 use crate::cargo_env::{AppContext, NveSdkRoot};
 
 /// Launch-specific options rendered in `[run]` sections of `nve run --dry-run`.

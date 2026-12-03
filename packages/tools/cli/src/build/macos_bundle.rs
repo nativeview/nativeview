@@ -30,6 +30,15 @@ pub(crate) struct MacosBundleOutput {
     pub bundle_id: String,
 }
 
+/// Returns `true` when `nve run` on macOS should exec `Contents/MacOS/<Executable>` directly
+/// (forwarding stdio, cwd, exit codes, and SIGINT) instead of launching via `open -W -n`.
+pub(crate) fn should_direct_exec_macos(direct: bool, shell_args: &[String]) -> bool {
+    direct
+        || shell_args.iter().any(|a| {
+            a == "--screenshot" || a.starts_with("--screenshot=") || a == "--help" || a == "-h"
+        })
+}
+
 /// Computes the macOS `CFBundleIdentifier` (`<id>` for `--shell macos`, `<id>.skia` for `--shell skia`).
 pub(crate) fn macos_bundle_id(
     manifest: &NveManifest,
