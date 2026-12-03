@@ -13,6 +13,7 @@ mod dup_functions;
 mod example_deps;
 mod graph;
 mod layout_and_specs;
+mod manifest_boundaries;
 mod repr_enums;
 mod scanners;
 mod tracked_files;

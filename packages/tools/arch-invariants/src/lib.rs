@@ -27,6 +27,7 @@ pub mod handle_hygiene;
 pub mod hot_path;
 pub mod hygiene;
 pub mod inline_style_keys;
+pub mod manifest_boundaries;
 pub mod persistence_guard;
 pub mod placement;
 pub mod progress_guard;

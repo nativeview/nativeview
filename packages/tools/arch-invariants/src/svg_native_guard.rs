@@ -1,8 +1,9 @@
-//! Guard for `[INV:svg-native-every-host]`: every native platform host draws `nve.svg` with its
-//! platform's own vector path API (never a hand-written rasterizer), replaying the
-//! codegen-generated `nve.res.svg_picture` reader, and really calls it: the reconciler binds the
-//! `nve.svg` table and the paint pass calls the renderer. Tokens are matched on comment-free code,
-//! and every `hosts/*` directory is either covered or exempt with a reason.
+//! Guard for `[INV:svg-native-every-host]`: every native platform host and extracted native backend
+//! draws `nve.svg` with its platform's own vector path API (never a hand-written rasterizer),
+//! replaying the codegen-generated `nve.res.svg_picture` reader, and really calls it: the
+//! reconciler binds the `nve.svg` table and the paint pass calls the renderer. Tokens are matched
+//! on comment-free code, and every `hosts/*` and `packages/backends/*` directory is either covered
+//! or exempt with a reason.
 
 use std::collections::BTreeSet;
 
@@ -91,8 +92,9 @@ pub const CALL_SITES: &[Required] = &[
     Required { file: "hosts/gtk-shell/NveGtkHost.cpp", tokens: &["svg_.bind("] },
     Required { file: "hosts/gtk-shell/NveGtkReconciler.cpp", tokens: &["render_svg_to_cairo("] },
     Required { file: "hosts/qt-shell/NveQtPaint.hpp", tokens: &["svg.bind("] },
-    Required { file: "hosts/qt-shell/NveQtWidget.cpp", tokens: &["modules_.bind("] },
-    Required { file: "hosts/qt-shell/NveQtQuickItem.cpp", tokens: &["modules_.bind("] },
+    Required { file: "hosts/qt-shell/NveQtHost.hpp", tokens: &["modules_.bind("] },
+    Required { file: "hosts/qt-shell/NveQtWidget.cpp", tokens: &["sync_tree("] },
+    Required { file: "hosts/qt-shell/NveQtQuickItem.cpp", tokens: &["sync_tree("] },
     Required { file: "hosts/qt-shell/NveQtPaint.cpp", tokens: &["paint_svg("] },
     Required { file: "hosts/windows-shell/NveWinVisualTree.cpp", tokens: &["svg_.bind("] },
     Required { file: "hosts/windows-shell/NveWinD2DRenderer.cpp", tokens: &["render_svg_to_d2d("] },
@@ -104,22 +106,108 @@ pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
     ("web-shell", "web backend: `nve-svg-web` emits inline DOM `<svg>`, the browser renders it"),
 ];
 
+/// `packages/backends/*` directories with no native svg renderer of their own, and why.
+pub const EXEMPT_BACKENDS: &[(&str, &str)] = &[
+    ("headless", "headless store backend: no raster or platform vector painter"),
+    ("skia", "Rust Skia backend: `nve-svg-skia`'s table system paints, no platform path API"),
+    ("web", "web backend: `nve-svg-web` emits inline DOM `<svg>`, the browser renders it"),
+];
+
 /// Hand-written rasterization vocabulary that must never appear in a native svg renderer.
 const FORBIDDEN: &[&str] = &["scanline", "subscanline", "coverage_row", "premul_rgba", "rasterize_shape"];
 
-pub fn check_svg_native_every_host(idx: &RepoIndex) -> Vec<Violation> {
-    check_sources(|file| idx.read_text(file), &idx.dirs_in("hosts"))
+const UNIT_PREFIXES: [&str; 2] = ["hosts/", "packages/backends/"];
+
+fn unit_dir_of(rel: &str) -> Option<String> {
+    for prefix in UNIT_PREFIXES {
+        if let Some(rest) = rel.strip_prefix(prefix) {
+            let dir = rest.split('/').next()?;
+            return Some(format!("{prefix}{dir}"));
+        }
+    }
+    None
 }
 
-/// The guard over any source reader and `hosts/*` directory names (so tests can feed doctored
-/// sources).
-pub fn check_sources(read: impl Fn(&str) -> Option<String>, host_dirs: &[String]) -> Vec<Violation> {
+fn check_unit_coverage(
+    prefix: &str,
+    kind: &str,
+    dirs: &[String],
+    covered: &BTreeSet<String>,
+    exempt_table: &[(&str, &str)],
+    exempt_name: &str,
+    out: &mut Vec<Violation>,
+) {
+    for dir in dirs {
+        let exempt = exempt_table.iter().any(|(d, _)| d == dir);
+        let file = format!("{prefix}{dir}");
+        match (covered.contains(&file), exempt) {
+            (false, false) => out.push(Violation::new(
+                &file,
+                0,
+                "",
+                format!("{kind} neither renders nve.svg natively nor is in {exempt_name}"),
+            )),
+            (true, true) => out.push(Violation::new(
+                &file,
+                0,
+                "",
+                format!("{kind} renders nve.svg yet is in {exempt_name}"),
+            )),
+            _ => {}
+        }
+    }
+    for (dir, _) in exempt_table.iter().filter(|(d, _)| !dirs.iter().any(|h| h == d)) {
+        out.push(Violation::new(
+            format!("{prefix}{dir}"),
+            0,
+            "",
+            format!("stale {exempt_name} entry: no such {kind}"),
+        ));
+    }
+}
+
+pub fn check_svg_native_every_host(idx: &RepoIndex) -> Vec<Violation> {
+    check_sources(|file| idx.read_text(file), &idx.dirs_in("hosts"), &idx.dirs_in("packages/backends"))
+}
+
+/// The guard over any source reader, `hosts/*` directory names, and `packages/backends/*`
+/// directory names (so tests can feed doctored sources).
+pub fn check_sources(
+    read: impl Fn(&str) -> Option<String>,
+    host_dirs: &[String],
+    backend_dirs: &[String],
+) -> Vec<Violation> {
+    check_sources_with_tables(
+        read,
+        RENDERERS,
+        DRIVERS,
+        CALL_SITES,
+        host_dirs,
+        backend_dirs,
+        EXEMPT_HOSTS,
+        EXEMPT_BACKENDS,
+    )
+}
+
+/// Fully parameterized guard entry point (used by tests simulating extracted `packages/backends/*`
+/// renderers during M3b).
+#[expect(clippy::too_many_arguments, reason = "parameterized test seam mirroring live constant tables")]
+pub fn check_sources_with_tables(
+    read: impl Fn(&str) -> Option<String>,
+    renderers: &[Required],
+    drivers: &[Required],
+    call_sites: &[Required],
+    host_dirs: &[String],
+    backend_dirs: &[String],
+    exempt_hosts: &[(&str, &str)],
+    exempt_backends: &[(&str, &str)],
+) -> Vec<Violation> {
     let mut out = Vec::new();
-    for (r, what) in RENDERERS
+    for (r, what) in renderers
         .iter()
-        .chain(DRIVERS)
+        .chain(drivers)
         .map(|r| (r, "native nve.svg renderer / driver"))
-        .chain(CALL_SITES.iter().map(|r| (r, "nve.svg call site")))
+        .chain(call_sites.iter().map(|r| (r, "nve.svg call site")))
     {
         let Some(src) = read(r.file) else {
             out.push(Violation::new(r.file, 0, "", format!("missing {what}")));
@@ -139,22 +227,20 @@ pub fn check_sources(read: impl Fn(&str) -> Option<String>, host_dirs: &[String]
             }
         }
     }
-    let covered: BTreeSet<&str> = RENDERERS
+    let covered: BTreeSet<String> = renderers
         .iter()
-        .chain(CALL_SITES)
-        .filter_map(|r| r.file.strip_prefix("hosts/")?.split('/').next())
+        .chain(call_sites)
+        .filter_map(|r| unit_dir_of(r.file))
         .collect();
-    for dir in host_dirs {
-        let exempt = EXEMPT_HOSTS.iter().any(|(d, _)| d == dir);
-        let file = format!("hosts/{dir}");
-        match (covered.contains(dir.as_str()), exempt) {
-            (false, false) => out.push(Violation::new(&file, 0, "", "host neither renders nve.svg natively nor is in EXEMPT_HOSTS")),
-            (true, true) => out.push(Violation::new(&file, 0, "", "host renders nve.svg yet is in EXEMPT_HOSTS")),
-            _ => {}
-        }
-    }
-    for (dir, _) in EXEMPT_HOSTS.iter().filter(|(d, _)| !host_dirs.iter().any(|h| h == d)) {
-        out.push(Violation::new(format!("hosts/{dir}"), 0, "", "stale EXEMPT_HOSTS entry: no such host"));
-    }
+    check_unit_coverage("hosts/", "host", host_dirs, &covered, exempt_hosts, "EXEMPT_HOSTS", &mut out);
+    check_unit_coverage(
+        "packages/backends/",
+        "backend",
+        backend_dirs,
+        &covered,
+        exempt_backends,
+        "EXEMPT_BACKENDS",
+        &mut out,
+    );
     out
 }

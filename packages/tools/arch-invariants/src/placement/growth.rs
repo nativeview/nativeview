@@ -128,6 +128,9 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_A_LEGACY_FILES", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_B_LEGACY_MIRRORS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/single_source_abi_guard/baseline.rs", "RULE_C_ALLOWED_OFFSET_OF", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "PACKAGES_TO_HOSTS_BASELINE", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "HOST_SDK_TARGETS_BASELINE", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_BACKEND_MODULE_DEPS", Direction::ShrinkOnly, pair_row),
 ];
 
 fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {
@@ -155,6 +158,20 @@ fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {
             .for_each(|f| atoms(&f.expr, out)),
         _ => {}
     }
+}
+
+/// Number of array elements declared in `const <constant>: … = &[…];` in `source`.
+pub fn table_array_len(source: &str, constant: &str) -> Option<usize> {
+    let ast = syn::parse_file(source).ok()?;
+    let mut expr = ast.items.iter().find_map(|i| match i {
+        syn::Item::Const(c) if c.ident == constant => Some(&*c.expr),
+        _ => None,
+    })?;
+    while let syn::Expr::Reference(r) = expr {
+        expr = &r.expr;
+    }
+    let syn::Expr::Array(arr) = expr else { return None };
+    Some(arr.elems.len())
 }
 
 /// Rows of `constant` in `source`, by key; `None` when the source has no such table.

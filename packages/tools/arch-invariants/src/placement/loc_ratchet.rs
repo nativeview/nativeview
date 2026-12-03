@@ -11,8 +11,9 @@
 
 use std::collections::BTreeMap;
 
-use crate::source_files::{production_loc, unknown_ext};
-use crate::{RepoIndex, Violation};
+use crate::rust_modules::RustFileKinds;
+use crate::source_files::{is_production_source, production_loc, unknown_ext};
+use crate::{RepoIndex, SourceTree, Violation};
 
 /// How far below its ceiling a unit may sit before the ceiling must be lowered.
 pub const LOC_SLACK: usize = 250;
@@ -48,18 +49,23 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("packages/core/host-ts", 3_629),
 ];
 
-/// The unit directories under `parent/` whose name starts with `name_prefix`, from tracked files.
-pub fn units_under(idx: &RepoIndex, parent: &str, name_prefix: &str) -> Vec<String> {
-    let mut units: Vec<String> = idx
-        .tracked
+/// The unit directories under `parent/` whose name starts with `name_prefix`, from `files`.
+pub fn units_in_files(files: &[String], parent: &str, name_prefix: &str) -> Vec<String> {
+    let mut units: Vec<String> = files
         .iter()
         .filter_map(|rel| rel.strip_prefix(parent)?.strip_prefix('/'))
         .filter_map(|rest| rest.split_once('/').map(|(dir, _)| dir))
         .filter(|dir| dir.starts_with(name_prefix))
         .map(|dir| format!("{parent}/{dir}"))
         .collect();
+    units.sort();
     units.dedup();
     units
+}
+
+/// The unit directories under `parent/` whose name starts with `name_prefix`, from tracked files.
+pub fn units_under(idx: &RepoIndex, parent: &str, name_prefix: &str) -> Vec<String> {
+    units_in_files(&idx.tracked, parent, name_prefix)
 }
 
 fn unit_of<'a>(units: &'a [String], rel: &str) -> Option<&'a String> {
@@ -78,18 +84,29 @@ pub fn unknown_unit_extensions(idx: &RepoIndex, units: &[String]) -> Vec<Violati
         .collect()
 }
 
-/// Production LOC of each unit, over tracked files read from the working tree.
-pub fn measure_units(idx: &RepoIndex, units: &[String]) -> BTreeMap<String, usize> {
+/// Production LOC of each unit over `files` read from `source`, across every supported language
+/// (Rust via `rust` module kinds; non-Rust languages via `source_files::CODE_EXTS`).
+pub fn measure_units_in(
+    source: &dyn SourceTree,
+    rust: &RustFileKinds,
+    files: &[String],
+    units: &[String],
+) -> BTreeMap<String, usize> {
     let mut out: BTreeMap<String, usize> = units.iter().map(|u| (u.clone(), 0)).collect();
-    for rel in &idx.tracked {
+    for rel in files {
         let Some(unit) = unit_of(units, rel) else { continue };
-        if !idx.is_production_source(rel) {
+        if !is_production_source(rust, rel) {
             continue;
         }
-        let Some(content) = idx.read_text(rel) else { continue };
+        let Some(content) = source.read_text(rel) else { continue };
         *out.entry(unit.clone()).or_default() += production_loc(rel, &content);
     }
     out
+}
+
+/// Production LOC of each unit, over tracked files read from the working tree.
+pub fn measure_units(idx: &RepoIndex, units: &[String]) -> BTreeMap<String, usize> {
+    measure_units_in(idx, idx.rust_file_kinds(), &idx.tracked, units)
 }
 
 /// Every backend crate directory.

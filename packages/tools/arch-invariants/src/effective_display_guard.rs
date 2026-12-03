@@ -58,12 +58,15 @@ pub fn scan_raw_display_reads(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     }
 }
 
-/// Every tracked production host source under `hosts/` and `packages/core/host-*`.
+/// Every tracked production host source under `hosts/`, `packages/core/host-*`, and non-Rust
+/// `packages/backends/*` (Rust web/skia CSS emitters read `Layout::DISPLAY` to emit styles).
 pub fn check_host_raw_display_reads(idx: &RepoIndex) -> Vec<Violation> {
     let mut out = Vec::new();
     let mut scanned = 0usize;
     for rel in idx.tracked.iter().filter(|p| {
-        (p.starts_with("hosts/") || p.starts_with("packages/core/host-"))
+        (p.starts_with("hosts/")
+            || p.starts_with("packages/core/host-")
+            || (p.starts_with("packages/backends/") && !p.ends_with(".rs")))
             && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e))
             && !is_host_test_path(p)
             && !p.contains("/generated/")

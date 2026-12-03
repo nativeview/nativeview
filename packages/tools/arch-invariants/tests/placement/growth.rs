@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::Command;
 
 use nve_arch_invariants::placement::growth::{
-    check_growth, growth_violations, scan_growth, table_growth, table_rows, trailer_justifications, GrowthInputs, GrowthScan,
-    RATCHET_TABLES,
+    check_growth, growth_violations, scan_growth, table_array_len, table_growth, table_rows, trailer_justifications,
+    GrowthInputs, GrowthScan, RATCHET_TABLES,
 };
 use nve_arch_invariants::{assert_no_violations, repo_index};
 
@@ -27,13 +27,17 @@ fn placement_tables_only_shrink() {
     assert_no_violations(&title, &v);
 }
 
-/// Every ratcheted table exists in today's source (a renamed constant would silently skip).
+/// Every ratcheted table exists in today's source (a renamed constant would silently skip), and
+/// every non-empty source array parses into at least one row (so a broken row parser fails).
 #[test]
 fn every_ratcheted_table_parses() {
     for t in RATCHET_TABLES {
         let src = std::fs::read_to_string(repo_index().root.join(t.file)).expect("table file");
+        let len = table_array_len(&src, t.constant).unwrap_or_else(|| panic!("{} not found in {}", t.constant, t.file));
         let rows = table_rows(&src, t).unwrap_or_else(|| panic!("{} not found in {}", t.constant, t.file));
-        assert!(!rows.is_empty(), "{} has rows", t.constant);
+        if len > 0 {
+            assert!(!rows.is_empty(), "{} has {len} elements in source but parsed 0 rows", t.constant);
+        }
     }
 }
 
@@ -112,6 +116,34 @@ fn growth_is_detected_and_needs_a_justification() {
         ["RULE_C_ALLOWED_OFFSET_OF b.rs Bar (new row)"]
     );
     assert!(growth_keys("RULE_C_ALLOWED_OFFSET_OF", &rule_c(r#"("a.rs", "Foo"), ("b.rs", "Bar")"#), &rule_c(r#"("a.rs", "Foo")"#)).is_empty());
+
+    let p2h = |rows: &str| format!("pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[{rows}];");
+    assert_eq!(
+        growth_keys(
+            "PACKAGES_TO_HOSTS_BASELINE",
+            &p2h(r#"row("packages/a/CMakeLists.txt", "hosts/apple-common", BoundarySlice::M3b1, "why")"#),
+            &p2h(r#"row("packages/a/CMakeLists.txt", "hosts/apple-common", BoundarySlice::M3b1, "why"), row("packages/b/Package.swift", "hosts/swiftui-kit", BoundarySlice::M3b1, "why")"#),
+        ),
+        ["PACKAGES_TO_HOSTS_BASELINE packages/b/Package.swift hosts/swiftui-kit (new row)"]
+    );
+    let hsdk = |rows: &str| format!("pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[{rows}];");
+    assert_eq!(
+        growth_keys(
+            "HOST_SDK_TARGETS_BASELINE",
+            &hsdk(r#"row("hosts/apple-common/Package.swift", "NveAppleCore", BoundarySlice::M3b1, "why")"#),
+            &hsdk(r#"row("hosts/apple-common/Package.swift", "NveAppleCore", BoundarySlice::M3b1, "why"), row("hosts/new-kit/Package.swift", "NewKit", BoundarySlice::M3b1, "why")"#),
+        ),
+        ["HOST_SDK_TARGETS_BASELINE hosts/new-kit/Package.swift NewKit (new row)"]
+    );
+    let trans = |rows: &str| format!("pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[{rows}];");
+    assert_eq!(
+        growth_keys(
+            "TRANSITIONAL_BACKEND_MODULE_DEPS",
+            &trans(""),
+            &trans(r#"row("packages/backends/apple/CMakeLists.txt", "nve::svg_cxx", BoundarySlice::M4_1, "why")"#),
+        ),
+        ["TRANSITIONAL_BACKEND_MODULE_DEPS packages/backends/apple/CMakeLists.txt nve::svg_cxx (new row)"]
+    );
 
     let dup_table = RATCHET_TABLES.iter().find(|t| t.constant == "BASELINE").expect("BASELINE table");
     let dup_growths = table_growth(dup_table, &table_rows(&dup_base, dup_table).expect("base"), &table_rows(&dup_added, dup_table).expect("head"));

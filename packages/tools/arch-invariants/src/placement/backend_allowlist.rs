@@ -16,7 +16,7 @@
 
 use std::collections::BTreeSet;
 
-use super::backend_tree::{under, BackendTree};
+use super::backend_tree::{under, BackendKind, BackendTree};
 use super::loc_ratchet::ceiling_violation;
 use super::{backend_src, why_violations, Slice};
 use crate::rust_modules::RustFileKind;
@@ -152,7 +152,14 @@ pub fn check_backend_submodules(table: &[BackendSubmodule], tree: &BackendTree, 
         }
         let pending = matches!(e.kind, SubmoduleKind::Pending { .. });
         v.extend(why_violations(&at, e.path, e.why, (!pending).then_some(tokens)));
-        if !tree.entries.contains(&(e.krate.to_string(), e.path.to_string())) {
+        if tree.kind_of(e.krate) == Some(BackendKind::Native) {
+            v.push(Violation::new(
+                &at,
+                0,
+                "",
+                "BACKEND_SUBMODULES tracks Rust backends only; native backends are tracked by BACKEND_PROD_LOC",
+            ));
+        } else if !tree.entries.contains(&(e.krate.to_string(), e.path.to_string())) {
             v.push(Violation::new(&at, 0, "", "stale BACKEND_SUBMODULES entry: the path is gone, delete the entry"));
         } else if let SubmoduleKind::Pending { loc: ceiling, .. } = e.kind {
             let loc = tree.production_loc_under(&at);

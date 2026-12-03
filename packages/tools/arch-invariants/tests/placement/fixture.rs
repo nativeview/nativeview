@@ -6,11 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nve_arch_invariants::placement::backend_allowlist::{check_backend_submodules, BackendSubmodule, SubmoduleKind};
-use nve_arch_invariants::placement::backend_tree::scan_backend_tree;
+use nve_arch_invariants::placement::backend_tree::{scan_backend_tree, BackendKind};
 use nve_arch_invariants::placement::capability_names::{capability_tokens, check_capability_names, scan_backend_name_hits};
+use nve_arch_invariants::placement::loc_ratchet::{check_loc_ceilings, measure_units_in, units_in_files};
 use nve_arch_invariants::placement::Slice;
 use nve_arch_invariants::rust_modules::{conventional_roots, declared_files, DeclaredFile, RustFileKind, RustFileKinds};
-use nve_arch_invariants::DiskTree;
+use nve_arch_invariants::{DiskTree, SourceTree};
 
 use super::reasons;
 
@@ -136,4 +137,105 @@ fn declared_files_follow_rustc_resolution() {
     let lib: syn::File = syn::parse_quote! { mod a; };
     let root = declared_files("src/lib.rs", true, &lib.items, &|_| false);
     assert_eq!(root, [file("src/a.rs", false, false)]);
+}
+
+/// Multi-language `packages/backends/*`: `BackendKind::Rust` crates keep full `BACKEND_SUBMODULES`,
+/// `rust_modules`, and `CAPABILITY_NAMES` enforcement, while `BackendKind::Native` toolkits
+/// (Swift/ObjC++/Kotlin/Dart/C++, even when they contain `src/main/...` or `src/test/.../*.rs`
+/// fixtures) never trip Rust module-tree errors and are tracked by multi-language `BACKEND_PROD_LOC`.
+#[test]
+fn backend_kind_distinguishes_rust_and_native_backends() {
+    let fx = Fixture::new(
+        "backend-kind",
+        &[
+            ("packages/backends/skia-desktop/Cargo.toml", "[package]\nname = \"nve-backend-skia-desktop\"\n"),
+            ("packages/backends/skia-desktop/src/lib.rs", "mod window;\n"),
+            ("packages/backends/skia-desktop/src/window.rs", "// comment\npub fn run() {}\n"),
+            ("packages/backends/apple/Package.swift", "// swift-tools-version: 5.9\n"),
+            ("packages/backends/apple/NveAppleHost.mm", "// header\nvoid mount() {\n  int x = 1;\n}\n"),
+            ("packages/backends/apple/tests/apple_test.mm", "void test() {}\n"),
+            ("packages/backends/compose/build.gradle.kts", "plugins { id(\"com.android.library\") }\n"),
+            ("packages/backends/compose/src/main/kotlin/NveSurface.kt", "// doc\nfun draw() {}\nfun measure() {}\n"),
+            ("packages/backends/compose/src/test/kotlin/NveSurfaceTest.kt", "fun t() {}\n"),
+            ("packages/backends/compose/src/test/resources/export-specs/nve_counter_card.rs", "fn fixture() {}\n"),
+            ("packages/backends/flutter/pubspec.yaml", "name: nve_flutter\n"),
+            ("packages/backends/flutter/lib/src/scene.dart", "void paint() {}\n"),
+            ("packages/backends/flutter/lib/src/abi.generated.dart", "const int v = 1;\n"),
+            ("packages/backends/flutter/test/scene_test.dart", "void main() {}\n"),
+        ],
+    );
+    let source = fx.tree();
+    let all_files = source.files_under("");
+    let roots = conventional_roots("packages/backends/skia-desktop", all_files.iter().map(String::as_str));
+    let kinds = RustFileKinds::build(&source, &roots);
+    let tree = scan_backend_tree(&source, &kinds);
+
+    assert_eq!(tree.kind_of("skia-desktop"), Some(BackendKind::Rust));
+    assert_eq!(tree.kind_of("apple"), Some(BackendKind::Native));
+    assert_eq!(tree.kind_of("compose"), Some(BackendKind::Native));
+    assert_eq!(tree.kind_of("flutter"), Some(BackendKind::Native));
+    assert_eq!(tree.crates.iter().map(String::as_str).collect::<Vec<_>>(), ["skia-desktop"]);
+    assert_eq!(tree.rust_backends().collect::<Vec<_>>(), ["skia-desktop"]);
+    assert_eq!(tree.native_backends().collect::<Vec<_>>(), ["apple", "compose", "flutter"]);
+    assert!(
+        tree.entries.iter().all(|(krate, _)| krate == "skia-desktop"),
+        "native backend `src/main/...` must never enter Rust allowlist entries: {:?}",
+        tree.entries
+    );
+    assert!(
+        tree.files.keys().all(|rel| rel.starts_with("packages/backends/skia-desktop/")),
+        "native backend test fixture `.rs` must never enter Rust backend files: {:?}",
+        tree.files
+    );
+
+    let table = [
+        BackendSubmodule {
+            krate: "skia-desktop",
+            path: "lib.rs",
+            kind: SubmoduleKind::ExtensionInfra,
+            why: "crate root wiring the desktop window loop and renderer",
+        },
+        BackendSubmodule {
+            krate: "skia-desktop",
+            path: "window.rs",
+            kind: SubmoduleKind::PlatformGlue,
+            why: "platform window creation and frame scheduling glue",
+        },
+    ];
+    let v = check_backend_submodules(&table, &tree, &[]);
+    assert!(v.is_empty(), "native backends must not trip Rust submodule checks: {:?}", reasons(&v));
+
+    // Adding a BACKEND_SUBMODULES entry for a native backend fails clearly.
+    let mut bad_table = table.to_vec();
+    bad_table.push(BackendSubmodule {
+        krate: "apple",
+        path: "lib.rs",
+        kind: SubmoduleKind::PlatformGlue,
+        why: "invalid entry targeting a native non-Rust backend",
+    });
+    let v_bad = check_backend_submodules(&bad_table, &tree, &[]);
+    assert!(
+        v_bad.iter().any(|v| v.reason.contains("Rust backends only")),
+        "native backend entry in BACKEND_SUBMODULES must fail: {:?}",
+        reasons(&v_bad)
+    );
+
+    // Multi-language BACKEND_PROD_LOC measures both Rust and Native backends accurately.
+    let units = units_in_files(&all_files, "packages/backends", "");
+    let measured = measure_units_in(&source, &kinds, &all_files, &units);
+    assert_eq!(measured.get("packages/backends/skia-desktop"), Some(&2));
+    assert_eq!(measured.get("packages/backends/apple"), Some(&3));
+    assert_eq!(measured.get("packages/backends/compose"), Some(&2));
+    assert_eq!(measured.get("packages/backends/flutter"), Some(&1));
+
+    let ceilings = &[
+        ("packages/backends/skia-desktop", 2),
+        ("packages/backends/apple", 3),
+        ("packages/backends/compose", 2),
+        ("packages/backends/flutter", 1),
+    ];
+    assert!(check_loc_ceilings("BACKEND_PROD_LOC", ceilings, &measured).is_empty());
+    let over = check_loc_ceilings("BACKEND_PROD_LOC", &[("packages/backends/apple", 2)], &measured);
+    assert!(over.iter().any(|v| v.path == "packages/backends/apple" && v.reason.contains("grew past its ceiling")));
+    assert!(over.iter().any(|v| v.path == "packages/backends/compose" && v.reason.contains("no BACKEND_PROD_LOC ceiling")));
 }

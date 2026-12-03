@@ -1,7 +1,9 @@
 //! Architectural invariant tests for native `nve.svg` rendering on every native platform host.
 
 use nve_arch_invariants::{assert_no_violations, repo_index, svg_native_guard};
-use svg_native_guard::{check_sources, CALL_SITES, EXEMPT_HOSTS, RENDERERS};
+use svg_native_guard::{
+    check_sources, check_sources_with_tables, Required, CALL_SITES, EXEMPT_BACKENDS, EXEMPT_HOSTS, RENDERERS,
+};
 
 /// Enforces [INV:svg-native-every-host].
 #[test]
@@ -41,9 +43,21 @@ fn hosts() -> Vec<String> {
     dirs
 }
 
+fn backends() -> Vec<String> {
+    let mut dirs: Vec<String> = RENDERERS
+        .iter()
+        .chain(CALL_SITES)
+        .filter_map(|r| Some(r.file.strip_prefix("packages/backends/")?.split('/').next()?.to_owned()))
+        .chain(EXEMPT_BACKENDS.iter().map(|(d, _)| (*d).to_owned()))
+        .collect();
+    dirs.sort();
+    dirs.dedup();
+    dirs
+}
+
 #[test]
 fn synthetic_sources_with_every_token_pass() {
-    let v = check_sources(|f| Some(all_tokens(f)), &hosts());
+    let v = check_sources(|f| Some(all_tokens(f)), &hosts(), &backends());
     assert!(v.is_empty(), "{v:?}");
 }
 
@@ -55,7 +69,7 @@ fn a_token_only_in_comments_fails() {
         "/* render_svg_to_cairo(cr, w, h, pic, tint); */ int x = 0;\n",
         "/// render_svg_to_cairo( documented, never called\n",
     ] {
-        let v = check_sources(reader(file, doctored.to_owned()), &hosts());
+        let v = check_sources(reader(file, doctored.to_owned()), &hosts(), &backends());
         assert!(
             v.iter().any(|v| v.path == file && v.snippet == "render_svg_to_cairo("),
             "comment-only call site must fail: {doctored:?} -> {v:?}"
@@ -63,25 +77,108 @@ fn a_token_only_in_comments_fails() {
     }
     let renderer = "hosts/qt-shell/NveQtSvg.cpp";
     let commented = all_tokens(renderer).replace("Qt::OddEvenFill", "/* Qt::OddEvenFill */");
-    let v = check_sources(reader(renderer, commented), &hosts());
+    let v = check_sources(reader(renderer, commented), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == renderer && v.snippet == "Qt::OddEvenFill"), "{v:?}");
 }
 
 #[test]
-fn every_host_dir_is_covered_or_exempt() {
+fn every_host_and_backend_dir_is_covered_or_exempt() {
     let mut dirs = hosts();
     dirs.push("tizen-shell".to_owned());
-    let v = check_sources(|f| Some(all_tokens(f)), &dirs);
+    let v = check_sources(|f| Some(all_tokens(f)), &dirs, &backends());
     assert!(v.iter().any(|v| v.path == "hosts/tizen-shell"), "an uncovered host must fail: {v:?}");
 
     let without_exempt: Vec<String> = hosts().into_iter().filter(|d| d != EXEMPT_HOSTS[0].0).collect();
-    let v = check_sources(|f| Some(all_tokens(f)), &without_exempt);
+    let v = check_sources(|f| Some(all_tokens(f)), &without_exempt, &backends());
     assert!(v.iter().any(|v| v.path == format!("hosts/{}", EXEMPT_HOSTS[0].0)), "a stale exemption must fail: {v:?}");
+
+    let mut b_dirs = backends();
+    b_dirs.push("qt".to_owned());
+    let v = check_sources(|f| Some(all_tokens(f)), &hosts(), &b_dirs);
+    assert!(
+        v.iter().any(|v| v.path == "packages/backends/qt" && v.reason.contains("EXEMPT_BACKENDS")),
+        "an uncovered backend must fail: {v:?}"
+    );
+
+    let without_backend_exempt: Vec<String> = backends().into_iter().filter(|d| d != EXEMPT_BACKENDS[0].0).collect();
+    let v = check_sources(|f| Some(all_tokens(f)), &hosts(), &without_backend_exempt);
+    assert!(
+        v.iter().any(|v| v.path == format!("packages/backends/{}", EXEMPT_BACKENDS[0].0) && v.reason.contains("stale")),
+        "a stale backend exemption must fail: {v:?}"
+    );
+}
+
+#[test]
+fn extracted_backend_renderer_is_checked_identically_to_hosts() {
+    let renderers = &[Required {
+        file: "packages/backends/qt/NveQtSvg.cpp",
+        tokens: &["QPainterPath", "Qt::OddEvenFill"],
+    }];
+    let call_sites = &[Required {
+        file: "packages/backends/qt/NveQtPaint.cpp",
+        tokens: &["paint_svg("],
+    }];
+    let backend_dirs = vec!["qt".to_owned(), "skia".to_owned()];
+    let exempt_backends = &[("skia", "Rust Skia backend paints via nve-svg-skia")];
+
+    let ok = check_sources_with_tables(
+        |f| match f {
+            "packages/backends/qt/NveQtSvg.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
+            "packages/backends/qt/NveQtPaint.cpp" => Some("paint_svg(p);".into()),
+            _ => None,
+        },
+        renderers,
+        &[],
+        call_sites,
+        &[],
+        &backend_dirs,
+        &[],
+        exempt_backends,
+    );
+    assert!(ok.is_empty(), "{ok:?}");
+
+    // Comment-only token + hand-written rasterizer word under packages/backends/* fail.
+    let bad = check_sources_with_tables(
+        |f| match f {
+            "packages/backends/qt/NveQtSvg.cpp" => Some("QPainterPath p; /* Qt::OddEvenFill */ int scanline = 0;".into()),
+            "packages/backends/qt/NveQtPaint.cpp" => Some("paint_svg(p);".into()),
+            _ => None,
+        },
+        renderers,
+        &[],
+        call_sites,
+        &[],
+        &backend_dirs,
+        &[],
+        exempt_backends,
+    );
+    assert!(bad.iter().any(|v| v.snippet == "Qt::OddEvenFill"), "{bad:?}");
+    assert!(bad.iter().any(|v| v.reason.contains("hand-written rasterizer")), "{bad:?}");
+
+    // Covered backend listed in exempt_backends fails.
+    let both = check_sources_with_tables(
+        |f| match f {
+            "packages/backends/qt/NveQtSvg.cpp" => Some("QPainterPath p; Qt::OddEvenFill;".into()),
+            "packages/backends/qt/NveQtPaint.cpp" => Some("paint_svg(p);".into()),
+            _ => None,
+        },
+        renderers,
+        &[],
+        call_sites,
+        &[],
+        &backend_dirs,
+        &[],
+        &[("qt", "duplicate"), ("skia", "ok")],
+    );
+    assert!(
+        both.iter().any(|v| v.path == "packages/backends/qt" && v.reason.contains("yet is in EXEMPT_BACKENDS")),
+        "{both:?}"
+    );
 }
 
 #[test]
 fn a_missing_file_fails() {
     let file = "hosts/apple-common/NveAppleSvgView.mm";
-    let v = check_sources(|f| (f != file).then(|| all_tokens(f)), &hosts());
+    let v = check_sources(|f| (f != file).then(|| all_tokens(f)), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == file), "{v:?}");
 }

@@ -203,19 +203,47 @@ fn defines_dispatch_close(line: &str) -> bool {
     ["fun dispatchClose(", "func dispatchClose(", "void dispatchClose(", "int dispatchClose("].iter().any(|k| line.contains(k))
 }
 
+/// Directory prefixes scanned by [`check_host_close_sends`] (host shells, host runtimes, and
+/// extracted UI-toolkit backends under `packages/backends/`).
+pub const HOST_CLOSE_SEND_ROOTS: &[&str] = &["hosts/", "packages/core/host-", "packages/backends/"];
+
+/// Directory prefixes scanned by [`check_host_close_key_literals`] (host shells and extracted
+/// UI-toolkit backends under `packages/backends/`; `packages/core/host-*` is exempt because its
+/// key tables spell W3C physical `code` values and its close-key constants are generated).
+pub const HOST_CLOSE_KEY_LITERAL_ROOTS: &[&str] = &["hosts/", "packages/backends/"];
+
+fn rust_cfg_test_ranges(rel: &str, raw: &str) -> Vec<(usize, usize)> {
+    if !rel.ends_with(".rs") || !raw.contains("cfg(") {
+        return Vec::new();
+    }
+    let Ok(ast) = syn::parse_file(raw) else {
+        return Vec::new();
+    };
+    if is_cfg_test_attr(&ast.attrs) {
+        vec![(1, usize::MAX)]
+    } else {
+        crate::source_files::cfg_test_line_ranges(&ast.items)
+    }
+}
+
+fn in_ranges(line_1based: usize, ranges: &[(usize, usize)]) -> bool {
+    ranges.iter().any(|&(s, e)| (s..=e).contains(&line_1based))
+}
+
 /// Reports, in host source `raw`: a `close` event send that is neither gated by a light-dismiss
 /// outcome nor the body of the `dispatchClose` helper, a `dispatchClose(..)` call without that
 /// gate, and any [`REMOVED_HOST_DERIVATIONS`] name. Hosts never close an overlay for a key: they
 /// forward `Escape` / `GoBack` and the runtime closes its `close_target`.
 pub fn scan_host_close_sends(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     let lines: Vec<&str> = raw.lines().collect();
+    let test_ranges = rust_cfg_test_ranges(rel, raw);
     let gated = |i: usize, helper_ok: bool| {
         lines[i.saturating_sub(GATE_WINDOW - 1)..=i]
             .iter()
             .any(|l| names_light_dismiss(l) || (helper_ok && defines_dispatch_close(l)))
     };
     for (i, line) in lines.iter().enumerate() {
-        if is_comment(line) {
+        if in_ranges(i + 1, &test_ranges) || is_comment(line) {
             continue;
         }
         let mut flag = |why: String| out.push(Violation::new(rel, i + 1, *line, why));
@@ -236,27 +264,43 @@ pub fn scan_host_close_sends(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     }
 }
 
-/// Runs `scan` over every tracked non-test host source under the `roots` prefixes (tracked files
-/// only, so the gitignored `.generated.` ones never count).
-fn scan_host_sources(idx: &RepoIndex, roots: &[&str], scan: fn(&str, &str, &mut Vec<Violation>)) -> Vec<Violation> {
-    let files: Vec<&String> = idx
-        .tracked
-        .iter()
-        .filter(|p| roots.iter().any(|r| p.starts_with(r)) && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e)) && !is_host_test_path(p))
-        .collect();
-    assert!(files.iter().any(|p| p.ends_with(".kt")) && files.iter().any(|p| p.ends_with(".dart")), "host sources missing");
+/// Runs `scan` over every non-test host source in `files` under `roots`, reading via `read`.
+pub fn scan_host_sources_in<'a>(
+    files: impl IntoIterator<Item = &'a str>,
+    roots: &[&str],
+    read: impl Fn(&str) -> Option<String>,
+    scan: fn(&str, &str, &mut Vec<Violation>),
+) -> Vec<Violation> {
     let mut violations = Vec::new();
-    for rel in files {
-        if let Some(raw) = idx.read_text(rel) {
+    for rel in files.into_iter().filter(|p| {
+        roots.iter().any(|r| p.starts_with(r))
+            && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e))
+            && !is_host_test_path(p)
+    }) {
+        if let Some(raw) = read(rel) {
             scan(rel, &raw, &mut violations);
         }
     }
     violations
 }
 
-/// Every tracked non-test host source under `hosts/` (see [`scan_host_close_sends`]).
+/// Runs `scan` over every tracked non-test host source under the `roots` prefixes (tracked files
+/// only, so the gitignored `.generated.` ones never count).
+fn scan_host_sources(idx: &RepoIndex, roots: &[&str], scan: fn(&str, &str, &mut Vec<Violation>)) -> Vec<Violation> {
+    let files: Vec<&str> = idx
+        .tracked
+        .iter()
+        .map(String::as_str)
+        .filter(|p| roots.iter().any(|r| p.starts_with(r)) && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e)) && !is_host_test_path(p))
+        .collect();
+    assert!(files.iter().any(|p| p.ends_with(".kt")) && files.iter().any(|p| p.ends_with(".dart")), "host sources missing");
+    scan_host_sources_in(files, roots, |rel| idx.read_text(rel), scan)
+}
+
+/// Every tracked non-test host and backend source under [`HOST_CLOSE_SEND_ROOTS`] (see
+/// [`scan_host_close_sends`]).
 pub fn check_host_close_sends(idx: &RepoIndex) -> Vec<Violation> {
-    scan_host_sources(idx, &["hosts/", "packages/core/host-"], scan_host_close_sends)
+    scan_host_sources(idx, HOST_CLOSE_SEND_ROOTS, scan_host_close_sends)
 }
 
 /// Whether the quoted literal starting at byte `at` of `line` is a physical-key `code` value
@@ -280,8 +324,9 @@ fn is_physical_code_value(line: &str, at: usize) -> bool {
 /// `CLOSE_KEY_*` / `closeKey*`), so the one list in `nve_abi::CLOSE_REQUEST_KEYS` stays the only
 /// spelling ([INV:close-request-single-path]).
 pub fn scan_host_close_key_literals(rel: &str, raw: &str, out: &mut Vec<Violation>) {
+    let test_ranges = rust_cfg_test_ranges(rel, raw);
     for (i, line) in raw.lines().enumerate() {
-        if is_comment(line) {
+        if in_ranges(i + 1, &test_ranges) || is_comment(line) {
             continue;
         }
         for key in nve_abi::CLOSE_REQUEST_KEYS {
@@ -305,11 +350,11 @@ pub fn scan_host_close_key_literals(rel: &str, raw: &str, out: &mut Vec<Violatio
     }
 }
 
-/// Every tracked non-test host source under `hosts/` (see [`scan_host_close_key_literals`]). The
-/// host runtimes are exempt: their key tables also spell W3C physical `code` values
-/// (`AndroidKeys.code`), and their close-key constants are generated.
+/// Every tracked non-test host and backend source under [`HOST_CLOSE_KEY_LITERAL_ROOTS`] (see
+/// [`scan_host_close_key_literals`]). The host runtimes are exempt: their key tables also spell
+/// W3C physical `code` values (`AndroidKeys.code`), and their close-key constants are generated.
 pub fn check_host_close_key_literals(idx: &RepoIndex) -> Vec<Violation> {
-    scan_host_sources(idx, &["hosts/"], scan_host_close_key_literals)
+    scan_host_sources(idx, HOST_CLOSE_KEY_LITERAL_ROOTS, scan_host_close_key_literals)
 }
 
 #[cfg(test)]
@@ -430,5 +475,53 @@ mod tests {
         );
         assert_eq!(bad.len(), 3, "{bad:?}");
         assert!(bad.iter().all(|v| v.reason.contains("[INV:close-request-single-path]")));
+    }
+
+    #[test]
+    fn backend_paths_are_scanned_and_rust_cfg_test_blocks_are_skipped() {
+        let sources = [
+            (
+                "packages/backends/apple/NveAppleHost.mm",
+                "[host forwardCloseKey:@\"Escape\" down:YES repeat:NO];\nsend(target, \"close\");\n",
+            ),
+            (
+                "packages/backends/compose/src/main/kotlin/NveSurface.kt",
+                "fun onBack() { dispatchClose(topmostDismissibleOverlayId) }\n",
+            ),
+            (
+                "packages/backends/web/src/native_events.rs",
+                "fn prod() {}\n#[cfg(test)]\nmod tests { fn t() { let _ = (\"close\", \"Escape\"); } }\n",
+            ),
+            (
+                "packages/backends/qt/tests/qt_test.cpp",
+                "send(target, \"close\"); key = \"Escape\";\n",
+            ),
+        ];
+        let paths: Vec<&str> = sources.iter().map(|(p, _)| *p).collect();
+        let read = |rel: &str| sources.iter().find(|(p, _)| *p == rel).map(|(_, s)| (*s).to_owned());
+
+        let sends = scan_host_sources_in(paths.iter().copied(), HOST_CLOSE_SEND_ROOTS, read, scan_host_close_sends);
+        assert!(sends.iter().any(|v| v.path == "packages/backends/apple/NveAppleHost.mm"), "{sends:?}");
+        assert!(
+            sends.iter().any(|v| v.path == "packages/backends/compose/src/main/kotlin/NveSurface.kt"),
+            "{sends:?}"
+        );
+        assert!(
+            !sends.iter().any(|v| v.path == "packages/backends/web/src/native_events.rs"),
+            "inline #[cfg(test)] block must be skipped: {sends:?}"
+        );
+        assert!(
+            !sends.iter().any(|v| v.path.contains("/tests/")),
+            "backend test files must be skipped: {sends:?}"
+        );
+
+        let lits = scan_host_sources_in(
+            paths.iter().copied(),
+            HOST_CLOSE_KEY_LITERAL_ROOTS,
+            read,
+            scan_host_close_key_literals,
+        );
+        assert_eq!(lits.len(), 1, "{lits:?}");
+        assert_eq!(lits[0].path, "packages/backends/apple/NveAppleHost.mm");
     }
 }

@@ -49,13 +49,16 @@ pub fn pre_hydration_replay_script_tag(mount_id: &str, scope: ReplayScope) -> St
     let (key_vars, key_handler, keys, body_keys) = match scope {
         ReplayScope::Page => (
             "W=window,K='keydown',",
-            "R=(e,n,f)=>{let{key:k,metaKey:m,ctrlKey:c}=e;\
-             (m||c||k=='Escape'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),\
-             P({k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}))},",
+            format!(
+                "R=(e,n,f)=>{{let{{key:k,metaKey:m,ctrlKey:c}}=e;\
+                 (m||c||k=='{esc}'||f&&k=='Enter')&&(e.__n=1,(m||c)&&/^k$/i.test(k)&&e.preventDefault(),\
+                 P({{k:'k',id:n,key:k,m,c,sh:e.shiftKey,a:e.altKey}}))}},",
+                esc = nve_abi::CLOSE_KEY_ESCAPE,
+            ),
             "[K,e=>R(e,I(G(e))||1,1)],",
             ",[K,e=>!e.__n&&R(e,1),W]",
         ),
-        ReplayScope::Island => ("", "", "", ""),
+        ReplayScope::Island => ("", String::new(), "", ""),
     };
     format!(
         concat!(

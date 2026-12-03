@@ -1,12 +1,10 @@
 //! Workspace architectural invariant suite: crate DAG boundaries and cross-file `syn` AST checks
 //! (see `tests/unit_tests/` for synthetic positive/negative unit tests).
 
-use std::collections::BTreeSet;
-
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, dup_functions, examples_dag,
-    hot_path, is_self_invariant_file, native_build,
-    repo_index, rpc_dag, single_source_abi_guard, Stage, Violation,
+    hot_path, is_self_invariant_file, manifest_boundaries, native_build,
+    repo_index, rpc_dag, single_source_abi_guard, Stage,
 };
 
 // ============================================================================
@@ -17,24 +15,11 @@ use nve_arch_invariants::{
 #[test]
 fn no_sdk_library_crates_in_hosts_and_zero_packages_to_hosts_deps() {
     let idx = repo_index();
-    let approved: BTreeSet<&str> = dag::APPROVED_HOST_CARGO_TOMLS.iter().copied().collect();
-    let mut violations: Vec<Violation> = idx
-        .files_under("hosts")
-        .into_iter()
-        .filter(|rel| rel.ends_with("/Cargo.toml") && !approved.contains(rel.as_str()))
-        .map(|rel| {
-            Violation::new(
-                &rel,
-                1,
-                &rel,
-                "hosts/ must not contain SDK library crates outside approved host shell entry points",
-            )
-        })
-        .collect();
+    let mut violations = manifest_boundaries::check_multi_language_module_and_host_boundaries(idx);
     violations.extend(dag::check_packages_to_hosts_deps(&idx.graph));
     violations.extend(examples_dag::check_packages_zero_example_deps(&idx.graph));
     assert_no_violations(
-        "No SDK library crates in hosts/, no packages/** -> hosts/**, and no packages/** -> examples/** (or nve-cli -> nve-docs/nve-ui)",
+        "No SDK library targets in hosts/, no packages/** -> hosts/**, no packages/backends/** -> packages/modules/** (all languages), and no packages/** -> examples/**",
         &violations,
     );
 }
