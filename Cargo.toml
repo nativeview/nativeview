@@ -48,6 +48,7 @@ members = [
     "packages/tools/arch-invariants",
     "packages/tools/bench",
     "packages/tools/golden",
+    "packages/tools/progress-schema",
     "packages/tools/test-support",
     "packages/tools/scaffold",
     "packages/modules/accessibility",
@@ -145,6 +146,7 @@ panic = "deny"
 
 [workspace.dependencies]
 nve-golden = { version = "0.1.0", path = "packages/tools/golden" }
+nve-progress-schema = { version = "0.1.0", path = "packages/tools/progress-schema" }
 nve-test-support = { version = "0.1.0", path = "packages/tools/test-support" }
 nve-scaffold = { version = "0.1.0", path = "packages/tools/scaffold" }
 nve-hash = { version = "0.1.0", path = "packages/core/hash" }

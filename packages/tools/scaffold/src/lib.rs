@@ -73,7 +73,7 @@ impl FromStr for Leaf {
 pub struct ModuleRequest {
     /// Kebab-case capability name: the `packages/modules/<cap>` directory.
     pub cap: String,
-    /// One-line description: crate `description`, README, crate docs and the quality-audit row.
+    /// One-line description: crate `description`, README, crate docs and the `docs/progress.json` entry.
     pub summary: String,
     /// Sorted, deduplicated leaves.
     pub leaves: Vec<Leaf>,
@@ -111,7 +111,7 @@ impl std::error::Error for ScaffoldError {}
 pub struct PlannedFile {
     pub rel: String,
     pub content: String,
-    /// An existing repository file rewritten in place (root `Cargo.toml`, quality audit); every
+    /// An existing repository file rewritten in place (root `Cargo.toml`, `docs/progress.json`); every
     /// other file is new and never overwrites anything.
     pub edits_existing: bool,
 }
@@ -137,7 +137,7 @@ impl ModulePlan {
 ///
 /// # Errors
 /// An invalid or taken capability name, an invalid leaf set or summary, or a repository whose
-/// root `Cargo.toml` / `docs/quality-audit.md` lack the anchors the edits need.
+/// root `Cargo.toml` / `docs/progress.json` lack the anchors or valid schema the edits need.
 pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePlan, ScaffoldError> {
     let name = CapName::parse(&request.cap)?;
     names::check_available(repo_root, &name)?;
@@ -155,6 +155,6 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
     let interface_id = if request.direct_spec { Some(workspace::next_interface_id(repo_root)?) } else { None };
     let mut files = templates::render_module(&name, request, interface_id)?;
     files.push(workspace::edit_root_manifest(repo_root, &name, request)?);
-    files.push(workspace::edit_quality_audit(repo_root, &name, request)?);
+    files.push(workspace::edit_progress_json(repo_root, &name, request, interface_id)?);
     Ok(ModulePlan { name, request: request.clone(), files })
 }

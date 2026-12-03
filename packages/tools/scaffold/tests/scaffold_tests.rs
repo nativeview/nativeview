@@ -119,8 +119,26 @@ fn shared_file_edits_insert_sorted_and_writes_never_overwrite() {
     let modules: Vec<&str> = manifest.lines().filter(|l| l.starts_with("    \"packages/modules/")).collect();
     assert!(modules.windows(2).all(|w| w[0] < w[1]) && modules.contains(&"    \"packages/modules/probe-cap/web\","));
     assert!(manifest.contains("nve-probe-cap-web = { version = \"0.1.0\", path = \"packages/modules/probe-cap/web\" }"));
-    let audit = &p.files.iter().find(|f| f.rel == "docs/quality-audit.md").expect("audit edit").content;
-    assert!(audit.contains("| `packages/modules/probe-cap` (+ `web/`) | 0 | **L0** | Probe capability. Scaffolded by"));
+    let progress_raw = &p.files.iter().find(|f| f.rel == "docs/progress.json").expect("progress.json edit").content;
+    let progress = nve_progress_schema::parse_progress_json(progress_raw).expect("valid progress.json");
+    assert!(progress.areas.modules.windows(2).all(|w| w[0].id < w[1].id));
+    let entry = progress.areas.modules.iter().find(|m| m.id == "probe-cap").expect("probe-cap entry");
+    assert_eq!(entry.level, nve_progress_schema::Level::L0);
+    assert!(!entry.direct_spec && entry.interface_id.is_none());
+    assert_eq!(entry.leaves.keys().map(String::as_str).collect::<Vec<_>>(), ["web"]);
+    assert!(entry.summary.starts_with("Probe capability. Scaffolded by `nve new module`"));
+
+    let direct = plan("probe-direct", &Leaf::ALL, true).expect("direct plan");
+    let direct_progress = nve_progress_schema::parse_progress_json(
+        &direct.files.iter().find(|f| f.rel == "docs/progress.json").expect("direct progress edit").content,
+    )
+    .expect("valid direct progress.json");
+    let direct_entry = direct_progress.areas.modules.iter().find(|m| m.id == "probe-direct").expect("probe-direct entry");
+    assert!(direct_entry.direct_spec && direct_entry.interface_id.is_some());
+    assert_eq!(
+        direct_entry.leaves.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["android", "apple", "cxx", "dart", "linux", "skia", "web", "windows"]
+    );
 
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("scaffold-unit-write");
     let _ = fs::remove_dir_all(&dir);

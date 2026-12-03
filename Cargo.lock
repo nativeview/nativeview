@@ -2965,6 +2965,7 @@ dependencies = [
  "nve-hash",
  "nve-layout",
  "nve-layout-yoga",
+ "nve-progress-schema",
  "nve-scaffold",
  "nve-store",
  "nve-tables",
@@ -3216,6 +3217,7 @@ dependencies = [
  "nve-linking",
  "nve-mdx",
  "nve-progress",
+ "nve-progress-schema",
  "nve-runtime",
  "nve-scaffold",
  "nve-secure-store",
@@ -3961,6 +3963,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-progress-schema"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nve-progress-skia"
 version = "0.1.0"
 dependencies = [
@@ -4113,6 +4123,9 @@ dependencies = [
 [[package]]
 name = "nve-scaffold"
 version = "0.1.0"
+dependencies = [
+ "nve-progress-schema",
+]
 
 [[package]]
 name = "nve-secure-store"

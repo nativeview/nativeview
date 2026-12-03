@@ -473,6 +473,61 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         _ => panic!("expected Run"),
     }
 
+    // `nve progress` subcommands
+    assert!(matches!(
+        Cli::try_parse_from(["nve", "progress", "status"]).unwrap().command,
+        Commands::Progress {
+            action: crate::progress::ProgressAction::Status { .. }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["nve", "progress", "check"]).unwrap().command,
+        Commands::Progress {
+            action: crate::progress::ProgressAction::Check { .. }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "nve",
+            "progress",
+            "set",
+            "modules/camera",
+            "--level",
+            "L3",
+            "--add-gap",
+            "Physical QA",
+        ])
+        .unwrap()
+        .command,
+        Commands::Progress {
+            action: crate::progress::ProgressAction::Set { .. }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "nve",
+            "progress",
+            "set",
+            "--ui",
+            "unicode-shaping-emoji",
+            "--status",
+            "done",
+        ])
+        .unwrap()
+        .command,
+        Commands::Progress {
+            action: crate::progress::ProgressAction::Set { .. }
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from(["nve", "progress", "snapshot", "--label", "Slice 2"])
+            .unwrap()
+            .command,
+        Commands::Progress {
+            action: crate::progress::ProgressAction::Snapshot { .. }
+        }
+    ));
+
     // Invalid invocations must be rejected cleanly.
     assert!(Cli::try_parse_from(["nve"]).is_err());
     assert!(Cli::try_parse_from(["nve", "unknown"]).is_err());

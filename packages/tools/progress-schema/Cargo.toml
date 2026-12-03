@@ -1,0 +1,14 @@
+[package]
+name = "nve-progress-schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Shared schema, canonical JSON serializer, rollup derivations, and repository-parity validators for docs/progress.json and docs/progress-history.jsonl"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

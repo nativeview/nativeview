@@ -13,7 +13,7 @@ Renders a new capability module under `packages/modules/<cap>/` for `nve new mod
 
 - `plan_module(repo_root, &ModuleRequest)` validates the capability name and leaf set, then returns
   every new file plus the edited root `Cargo.toml` (sorted `members` and workspace dependencies) and
-  `docs/quality-audit.md` (an L0 row). Nothing is written.
+  `docs/progress.json` (a canonical L0 module entry). Nothing is written.
 - `ModulePlan::write(root)` writes the plan under any root (the repository, or a probe directory);
   new files are created exclusively and never overwrite existing ones.
 - `--spec direct` adds `src/spec.rs` (`#[nve_hybrid_macros::nve_hybrid_spec]`) and

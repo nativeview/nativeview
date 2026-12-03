@@ -9,11 +9,11 @@ use nve_scaffold::{FactShape, Leaf, ModuleRequest, PlannedFile, SceneFactRequest
 #[derive(Subcommand)]
 pub(crate) enum NewAction {
     /// Scaffold `packages/modules/<cap>/`: a spec-only root crate, its leaves, tests, benchmarks,
-    /// sorted workspace entries and an L0 quality-audit row.
+    /// sorted workspace entries and an L0 `docs/progress.json` entry.
     Module {
         /// Kebab-case capability name (`ambient-light`).
         cap: String,
-        /// One-line summary for the crate description, README, docs and quality audit.
+        /// One-line summary for the crate description, README, docs and `docs/progress.json`.
         #[arg(long)]
         summary: String,
         /// Leaves to create (comma-separated): `web`, `skia` (Rust table-system leaves) and `apple`,

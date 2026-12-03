@@ -11,7 +11,8 @@ use nve_abi::policy::Policy;
 use crate::{
     ast_enums, bench, close_request_guard, core_controls_guard, dag, direct_ffi_guard, drag_drop_guard, dup_functions,
     dynamic_type_guard, effective_display_guard, examples_dag, extension_points, gpu_drop_order_guard, host_runtimes, hot_path,
-    hygiene, inline_style_keys, native_build, os_unification_guard, persistence_guard, placement, purity, rpc_dag, scene_abi_guard, scene_facts_guard,
+    hygiene, inline_style_keys, native_build, os_unification_guard, persistence_guard, placement,
+    progress_guard, purity, rpc_dag, scene_abi_guard, scene_facts_guard,
     single_source_abi_guard, skia_native_guard, spec_registry, state_border_guard, svg_native_guard, theme_hygiene, ui_focus_guard, widgets_guard, RepoIndex, Violation,
 };
 
@@ -126,6 +127,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx os_unification_guard::check_os_module_single_source,
     idx persistence_guard::check_banned_legacy_persistence_symbols,
     idx persistence_guard::check_banned_legacy_persistence_paths,
+    idx progress_guard::check_progress_ssot_synced,
     idx purity::check_retired_zero_tolerance_acronyms,
     idx purity::check_codegen_hygiene_and_dart_53bit,
     idx scene_abi_guard::check_no_legacy_single_run_text_abi,

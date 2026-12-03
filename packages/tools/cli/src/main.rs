@@ -13,6 +13,7 @@
 //! - `nve docs`      — validates, statically builds (SSR + WASM), and serves NVE documentation sites.
 //! - `nve new`       — scaffolds a capability module (`nve new module <cap>`).
 //! - `nve prerender` — pre-bakes a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app (`--dylib`, `--package`, or `--manifest-path`).
+//! - `nve progress`  — inspects, updates, snapshots, and validates `docs/progress.json` and `docs/progress-history.jsonl`.
 
 mod bench;
 mod build;
@@ -33,6 +34,7 @@ mod new;
 mod pair;
 mod pair_app;
 mod prerender;
+mod progress;
 mod rsx_diff;
 mod static_http;
 mod web_shell;
@@ -48,6 +50,7 @@ use crate::docs::DocsAction;
 use crate::new::NewAction;
 use crate::pair::PairOptions;
 use crate::prerender::PrerenderOptions;
+use crate::progress::ProgressAction;
 
 #[derive(Parser)]
 #[command(name = "nve", about = "Native View Engine developer CLI")]
@@ -253,6 +256,11 @@ pub(crate) enum Commands {
     New {
         #[command(subcommand)]
         action: NewAction,
+    },
+    /// Inspect, update, snapshot, and validate `docs/progress.json` and `docs/progress-history.jsonl`.
+    Progress {
+        #[command(subcommand)]
+        action: ProgressAction,
     },
     /// Pre-bake a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app.
     Prerender {
@@ -490,6 +498,7 @@ fn main() {
         Commands::Codegen { action } => codegen::cmd_codegen(action),
         Commands::Docs { action } => docs::cmd_docs(action),
         Commands::New { action } => new::cmd_new(action),
+        Commands::Progress { action } => progress::cmd_progress(action),
         Commands::Prerender {
             dylib,
             package,

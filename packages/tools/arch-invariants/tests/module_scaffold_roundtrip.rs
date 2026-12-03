@@ -157,8 +157,21 @@ fn scaffolded_modules_pass_every_repository_guard() {
             let path = path.unwrap_or_default();
             assert!(members.contains(&path), "[INV:module-scaffold-roundtrip] {name} ({path}) is no workspace member");
         }
-        let audit = plan.files.iter().find(|f| f.rel == "docs/quality-audit.md").expect("quality-audit edit");
-        assert!(audit.content.contains(&format!("| `packages/modules/{}`", plan.name.kebab)), "[INV:module-scaffold-roundtrip] no quality-audit row");
+        let progress_file = plan.files.iter().find(|f| f.rel == "docs/progress.json").expect("docs/progress.json edit");
+        let progress = nve_progress_schema::parse_progress_json(&progress_file.content).expect("edited docs/progress.json parses");
+        assert!(
+            progress.areas.modules.windows(2).all(|w| w[0].id < w[1].id),
+            "[INV:module-scaffold-roundtrip] docs/progress.json modules must stay sorted"
+        );
+        let entry = progress
+            .areas
+            .modules
+            .iter()
+            .find(|m| m.id == plan.name.kebab)
+            .expect("[INV:module-scaffold-roundtrip] no docs/progress.json entry");
+        assert_eq!(entry.level, nve_progress_schema::Level::L0);
+        assert_eq!(entry.direct_spec, plan.request.direct_spec);
+        assert_eq!(entry.interface_id.is_some(), plan.request.direct_spec);
 
         let module_toml: toml::Table = plan.files.iter().find(|f| f.rel == format!("packages/modules/{}/Cargo.toml", plan.name.kebab)).expect("root crate").content.parse().expect("toml");
         let swift_target = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nve")?.get("swift_target")?.as_str());
@@ -252,20 +265,25 @@ fn overlay_guards_catch_a_broken_scaffold() {
     let module = format!("packages/modules/{}", plan.name.kebab);
     let lib = format!("{module}/src/lib.rs");
     let oversized: String = (0..=nve_arch_invariants::hygiene::MAX_PROD_LINES).map(|i| format!("pub fn f{i}() {{}}\n")).collect();
-    let files = plan.files.iter().filter(|f| !f.rel.starts_with(&format!("{module}/benches/"))).map(|f| {
-        let content = match f.rel.as_str() {
-            r if r == format!("{module}/README.md") => "# Too short\n".to_string(),
-            r if r == lib => format!("{}{oversized}", f.content),
-            r if r == format!("{module}/Cargo.toml") => f.content.split("[[bench]]").next().unwrap_or_default().to_string(),
-            _ => f.content.clone(),
-        };
-        (f.rel.clone(), content)
-    });
+    let files = plan
+        .files
+        .iter()
+        .filter(|f| !f.rel.starts_with(&format!("{module}/benches/")) && f.rel != "docs/progress.json")
+        .map(|f| {
+            let content = match f.rel.as_str() {
+                r if r == format!("{module}/README.md") => "# Too short\n".to_string(),
+                r if r == lib => format!("{}{oversized}", f.content),
+                r if r == format!("{module}/Cargo.toml") => f.content.split("[[bench]]").next().unwrap_or_default().to_string(),
+                _ => f.content.clone(),
+            };
+            (f.rel.clone(), content)
+        });
     let v = added_violations(&overlay("broken", files));
     let caught = |guard: &str, path: &str| v.iter().any(|x| x.starts_with(guard) && x.contains(path));
     assert!(caught("hygiene::check_crate_readmes_and_doctest_hooks", &format!("{module}/README.md")), "README guard: {v:#?}");
     assert!(caught("hygiene::check_production_file_sizes", &lib), "file-size guard: {v:#?}");
     assert!(caught("bench::check_crate_benchmarks_and_alloc_guards", &format!("{module}/Cargo.toml")), "benchmark guard: {v:#?}");
+    assert!(caught("progress_guard::check_progress_ssot_synced", "docs/progress.json"), "progress guard: {v:#?}");
 }
 
 /// A workspace holding only the probe crates, whose `workspace.dependencies` point at the real

@@ -29,6 +29,7 @@ pub mod hygiene;
 pub mod inline_style_keys;
 pub mod persistence_guard;
 pub mod placement;
+pub mod progress_guard;
 pub mod rust_modules;
 pub mod scene_abi_guard;
 pub mod scene_facts_guard;
@@ -57,7 +58,6 @@ pub use repo_index::{repo_index, DiskTree, RepoIndex, SourceTree};
 pub const DOC_EXCLUDES: &[&str] = &[
     "docs/CHANGELOG.md",
     "docs/BACKLOG.md",
-    "docs/quality-audit.md",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

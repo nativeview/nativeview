@@ -3,7 +3,7 @@
 
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_layout, bench, dag, hot_path, hygiene,
-    inline_style_keys, is_self_invariant_file, purity, repo_index,
+    inline_style_keys, is_self_invariant_file, progress_guard, purity, repo_index,
     scene_abi_guard, spec_registry, theme_hygiene, ui_focus_guard, Stage, Violation,
 };
 
@@ -238,5 +238,15 @@ fn ui_controls_zero_focus_signal_hacks() {
     assert_no_violations(
         "Zero `use_signal(|| false)` focus-ring state hacks in `packages/framework/ui/src/components/`",
         &ui_focus_guard::check_ui_controls_no_focus_signal_hack(idx),
+    );
+}
+
+/// Enforces [INV:progress-ssot-synced].
+#[test]
+fn progress_ssot_is_synced_with_tracked_repo() {
+    let idx = repo_index();
+    assert_no_violations(
+        "docs/progress.json & docs/progress-history.jsonl stay synced with tracked repo tree ([INV:progress-ssot-synced])",
+        &progress_guard::check_progress_ssot_synced(idx),
     );
 }

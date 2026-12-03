@@ -203,7 +203,7 @@ This lives in `packages/tools/scaffold/` (`nve-scaffold`, shared by `nve-cli` an
    - a contract-vector test when the module declares an `nve_policy!` family;
    - a smoke registration test per leaf.
 6. Sorted insertion into the root `Cargo.toml` `members`.
-7. A `docs/quality-audit.md` row at L0.
+7. A `docs/progress.json` entry at L0.
 
 Registration needs zero edits:
 

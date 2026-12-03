@@ -11,6 +11,7 @@ nve-abi = { workspace = true }
 nve-codegen = { workspace = true }
 nve-tables = { workspace = true }
 nve-hash = { workspace = true }
+nve-progress-schema = { workspace = true }
 nve-store = { workspace = true }
 proc-macro2 = { workspace = true }
 quote = "1"

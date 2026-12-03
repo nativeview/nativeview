@@ -227,7 +227,7 @@ impl NveYogaLayoutExt {
                 Position::Static | Position::Relative => 0,
                 // Yoga has no `position: fixed` and this adapter does not hoist: a fixed box is
                 // laid out as absolute against its parent, which matches CSS only when that
-                // parent is the layout root (known gap, see `docs/quality-audit.md`).
+                // parent is the layout root (known gap, see `docs/progress.json`).
                 Position::Absolute | Position::Fixed => 1,
                 Position::Sticky => 2,
             },
