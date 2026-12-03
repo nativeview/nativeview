@@ -2,9 +2,15 @@
 package dev.nve.host.generated;
 
 import dev.nve.host.Key64;
+{%- if m.has_str_slice %}
+import dev.nve.host.Utf8;
+{%- endif %}
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+{%- if m.has_str_slice %}
+import java.nio.charset.StandardCharsets;
+{%- endif %}
 
 /**
  * Zero-allocation validator and streaming decoder for flat 4-byte-aligned {@code {{ m.kind_name }}}
@@ -35,6 +41,10 @@ public final class Nve{{ m.name }} {
         NON_FINITE_FLOAT,
         NEGATIVE_FLOAT,
         NON_POSITIVE_FLOAT,
+{%- if m.has_str_slice %}
+        INVALID_UTF8,
+        NON_ZERO_PADDING,
+{%- endif %}
         TRAILING_BYTES,
     }
 
@@ -45,13 +55,13 @@ public final class Nve{{ m.name }} {
 {%- endif %}
 {%- for op in m.ops %}
 {%- if op.has_point_slice() %}
-        void on{{ op.name }}Start(int count{% for f in op.scalars %}, {{ f.kind.java_type() }} {{ f.camel }}{% endfor %});
+        void on{{ op.name }}Start(int count{% for arg in op.non_point_args %}, {{ arg.java_type() }} {{ arg.camel }}{% endfor %});
 
         void on{{ op.name }}Point(int index, float x, float y);
 
         void on{{ op.name }}End();
 {%- else %}
-        void on{{ op.name }}({% for f in op.scalars %}{{ f.kind.java_type() }} {{ f.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+        void on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.java_type() }} {{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
 {%- endif %}
 {%- if !loop.last %}
 
@@ -89,6 +99,57 @@ public final class Nve{{ m.name }} {
             switch (op) {
 {%- for op in m.ops %}
                 case OP_{{ op.screaming }}: {
+{%- if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+                    if (end - pos < 4) return Error.TRUNCATED;
+{%- if f.kind.is_float() %}
+                    {
+                        final float v = f32(buf, pos);
+                        if (!Float.isFinite(v)) return Error.NON_FINITE_FLOAT;
+{%- if f.kind.rejects_negative() %}
+                        if (v < 0.0f) return Error.NEGATIVE_FLOAT;
+{%- else if f.kind.rejects_non_positive() %}
+                        if (v <= 0.0f) return Error.NON_POSITIVE_FLOAT;
+{%- endif %}
+                    }
+{%- endif %}
+                    pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+                    {
+                        if (end - pos < 4) return Error.TRUNCATED;
+                        final long strLenL = u32(buf, pos);
+                        pos += 4;
+                        if (strLenL > {{ s.max_bytes }}L) return Error.SLICE_LEN_EXCEEDS_LIMIT;
+                        final int strLen = (int) strLenL;
+                        final int strPad = ((strLen + 3) >> 2) * 4;
+                        if (end - pos < strPad) return Error.TRUNCATED;
+                        for (int pad = strLen; pad < strPad; pad++) {
+                            if (buf.get(pos + pad) != 0) return Error.NON_ZERO_PADDING;
+                        }
+                        if (strLen > 0 && !Utf8.isValid(buf, pos, strLen)) return Error.INVALID_UTF8;
+                        pos += strPad;
+                    }
+{%- else if let Some(ps) = step.as_point_slice() %}
+                    if (end - pos < 4) return Error.TRUNCATED;
+                    final long ptCount = u32(buf, pos);
+                    pos += 4;
+                    if (ptCount > {{ ps.max_const_screaming }}) return Error.SLICE_LEN_EXCEEDS_LIMIT;
+                    final long neededBytes = ptCount * 8L;
+                    if (neededBytes > end - pos) return Error.TRUNCATED;
+                    for (int p = 0; p < (int) ptCount; p++, pos += 8) {
+                        final float px = f32(buf, pos);
+                        final float py = f32(buf, pos + 4);
+                        if (!Float.isFinite(px) || !Float.isFinite(py)) return Error.NON_FINITE_FLOAT;
+{%- if ps.coord_kind.rejects_negative() %}
+                        if (px < 0.0f || py < 0.0f) return Error.NEGATIVE_FLOAT;
+{%- else if ps.coord_kind.rejects_non_positive() %}
+                        if (px <= 0.0f || py <= 0.0f) return Error.NON_POSITIVE_FLOAT;
+{%- endif %}
+                    }
+{%- endif %}
+{%- endfor %}
+{%- else %}
 {%- if op.fixed_bytes > 0 %}
                     if (end - pos < {{ op.fixed_bytes }}) return Error.TRUNCATED;
 {%- endif %}
@@ -121,6 +182,7 @@ public final class Nve{{ m.name }} {
                     }
 {%- else if op.fixed_bytes > 0 %}
                     pos += {{ op.fixed_bytes }};
+{%- endif %}
 {%- endif %}
                     break;
                 }
@@ -162,6 +224,40 @@ public final class Nve{{ m.name }} {
                         scopeDepth--;
                         sink.on{{ op.name }}();
                     }
+{%- else if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+                    final {{ f.kind.java_type() }} _f_{{ f.camel }} = {% if f.kind.is_float() %}f32(buf, pos){% else %}i32(buf, pos){% endif %};
+                    pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+                    final int _slen_{{ s.arg_index }} = (int) u32(buf, pos);
+                    pos += 4;
+                    final String _f_{{ s.camel }} = utf8(buf, pos, _slen_{{ s.arg_index }});
+                    pos += ((_slen_{{ s.arg_index }} + 3) >> 2) * 4;
+{%- else if let Some(ps) = step.as_point_slice() %}
+                    final int ptCount = (int) u32(buf, pos);
+                    pos += 4;
+                    sink.on{{ op.name }}Start(ptCount{% for arg in op.non_point_args %}, _f_{{ arg.camel }}{% endfor %});
+                    for (int p = 0; p < ptCount; p++, pos += 8) {
+                        sink.on{{ op.name }}Point(p, f32(buf, pos), f32(buf, pos + 4));
+                    }
+                    sink.on{{ op.name }}End();
+{%- endif %}
+{%- endfor %}
+{%- if !op.has_point_slice() %}
+{%- if op.is_scope_push() %}
+{%- if let Some(scope) = m.scope %}
+                    if (scopeDepth < {{ scope.limit_screaming }}) {
+                        scopeDepth++;
+                        sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+                    } else {
+                        overflowDepth++;
+                    }
+{%- endif %}
+{%- else %}
+                    sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+{%- endif %}
+{%- endif %}
 {%- else if let Some(ps) = op.point_slice %}
                     final int ptCount = (int) u32(buf, pos + {{ ps.count_byte_offset }});
                     sink.on{{ op.name }}Start(ptCount{% for f in op.scalars %}, {% if f.kind.is_float() %}f32(buf, pos + {{ f.byte_offset }}){% else %}i32(buf, pos + {{ f.byte_offset }}){% endif %}{% endfor %});
@@ -218,4 +314,16 @@ public final class Nve{{ m.name }} {
     private static float f32(ByteBuffer b, int p) {
         return Float.intBitsToFloat(i32(b, p));
     }
+{%- if m.has_str_slice %}
+
+    private static String utf8(ByteBuffer b, int at, int len) {
+        if (len == 0) return "";
+        if (b.hasArray()) {
+            return new String(b.array(), b.arrayOffset() + at, len, StandardCharsets.UTF_8);
+        }
+        final byte[] tmp = new byte[len];
+        for (int k = 0; k < len; k++) tmp[k] = b.get(at + k);
+        return new String(tmp, StandardCharsets.UTF_8);
+    }
+{%- endif %}
 }

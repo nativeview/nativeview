@@ -5,6 +5,9 @@
 import 'dart:typed_data';
 
 import 'src/key64.dart';
+{%- if m.has_str_slice %}
+import 'src/utf8.dart' show decodeUtf8PreserveBom, isValidUtf8;
+{%- endif %}
 
 /// Why `Nve{{ m.name }}.validate` rejected a flat stream.
 enum Nve{{ m.name }}Error {
@@ -15,6 +18,10 @@ enum Nve{{ m.name }}Error {
   nonFiniteFloat,
   negativeFloat,
   nonPositiveFloat,
+{%- if m.has_str_slice %}
+  invalidUtf8,
+  nonZeroPadding,
+{%- endif %}
   trailingBytes,
 }
 
@@ -25,11 +32,11 @@ abstract interface class Nve{{ m.name }}Sink {
 {%- endif %}
 {%- for op in m.ops %}
 {%- if op.has_point_slice() %}
-  void on{{ op.name }}Start(int count{% for f in op.scalars %}, {{ f.kind.dart_type() }} {{ f.camel }}{% endfor %});
+  void on{{ op.name }}Start(int count{% for arg in op.non_point_args %}, {{ arg.dart_type() }} {{ arg.camel }}{% endfor %});
   void on{{ op.name }}Point(int index, double x, double y);
   void on{{ op.name }}End();
 {%- else %}
-  void on{{ op.name }}({% for f in op.scalars %}{{ f.kind.dart_type() }} {{ f.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+  void on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.dart_type() }} {{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
 {%- endif %}
 {%- endfor %}
 }
@@ -98,6 +105,9 @@ abstract final class Nve{{ m.name }} {
     if (total - pos < count * 4) {
       return Nve{{ m.name }}Error.truncated;
     }
+{%- if m.has_str_slice %}
+    final Uint8List raw = data.buffer.asUint8List(data.offsetInBytes, total);
+{%- endif %}
 
     for (int i = 0; i < count; i++) {
       if (total - pos < 4) {
@@ -108,6 +118,86 @@ abstract final class Nve{{ m.name }} {
       switch (op) {
 {%- for op in m.ops %}
         case op{{ op.name }}:
+{%- if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+          if (total - pos < 4) {
+            return Nve{{ m.name }}Error.truncated;
+          }
+{%- if f.kind.is_float() %}
+          {
+            final double v = data.getFloat32(pos, Endian.little);
+            if (!v.isFinite) {
+              return Nve{{ m.name }}Error.nonFiniteFloat;
+            }
+{%- if f.kind.rejects_negative() %}
+            if (v < 0.0) {
+              return Nve{{ m.name }}Error.negativeFloat;
+            }
+{%- else if f.kind.rejects_non_positive() %}
+            if (v <= 0.0) {
+              return Nve{{ m.name }}Error.nonPositiveFloat;
+            }
+{%- endif %}
+          }
+{%- endif %}
+          pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+          {
+            if (total - pos < 4) {
+              return Nve{{ m.name }}Error.truncated;
+            }
+            final int strLen = data.getUint32(pos, Endian.little);
+            pos += 4;
+            if (strLen > {{ s.max_bytes }}) {
+              return Nve{{ m.name }}Error.sliceLenExceedsLimit;
+            }
+            final int strPad = ((strLen + 3) >> 2) * 4;
+            if (total - pos < strPad) {
+              return Nve{{ m.name }}Error.truncated;
+            }
+            for (int pad = strLen; pad < strPad; pad++) {
+              if (data.getUint8(pos + pad) != 0) {
+                return Nve{{ m.name }}Error.nonZeroPadding;
+              }
+            }
+            if (strLen > 0 && !isValidUtf8(raw, pos, pos + strLen)) {
+              return Nve{{ m.name }}Error.invalidUtf8;
+            }
+            pos += strPad;
+          }
+{%- else if let Some(ps) = step.as_point_slice() %}
+          if (total - pos < 4) {
+            return Nve{{ m.name }}Error.truncated;
+          }
+          final int ptCount = data.getUint32(pos, Endian.little);
+          pos += 4;
+          if (ptCount > {{ ps.max_const_camel }}) {
+            return Nve{{ m.name }}Error.sliceLenExceedsLimit;
+          }
+          final int neededBytes = ptCount * 8;
+          if (total - pos < neededBytes) {
+            return Nve{{ m.name }}Error.truncated;
+          }
+          for (int p = 0; p < ptCount; p++, pos += 8) {
+            final double px = data.getFloat32(pos, Endian.little);
+            final double py = data.getFloat32(pos + 4, Endian.little);
+            if (!px.isFinite || !py.isFinite) {
+              return Nve{{ m.name }}Error.nonFiniteFloat;
+            }
+{%- if ps.coord_kind.rejects_negative() %}
+            if (px < 0.0 || py < 0.0) {
+              return Nve{{ m.name }}Error.negativeFloat;
+            }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+            if (px <= 0.0 || py <= 0.0) {
+              return Nve{{ m.name }}Error.nonPositiveFloat;
+            }
+{%- endif %}
+          }
+{%- endif %}
+{%- endfor %}
+{%- else %}
 {%- if op.fixed_bytes > 0 %}
           if (total - pos < {{ op.fixed_bytes }}) {
             return Nve{{ m.name }}Error.truncated;
@@ -161,6 +251,7 @@ abstract final class Nve{{ m.name }} {
 {%- else if op.fixed_bytes > 0 %}
           pos += {{ op.fixed_bytes }};
 {%- endif %}
+{%- endif %}
           break;
 {%- endfor %}
         default:
@@ -194,6 +285,9 @@ abstract final class Nve{{ m.name }} {
   static void streamValidatedView(ByteData data, Nve{{ m.name }}Sink sink) {
     final int count = data.getUint32(0, Endian.little);
     int pos = headerSize;
+{%- if m.has_str_slice %}
+    final Uint8List raw = data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+{%- endif %}
 {%- if !m.header.is_empty() %}
     sink.onHeader({% for f in m.header %}{% if f.kind.is_float() %}data.getFloat32({{ f.byte_offset }}, Endian.little){% else %}data.getUint32({{ f.byte_offset }}, Endian.little){% endif %}{% if !loop.last %}, {% endif %}{% endfor %});
 {%- endif %}
@@ -215,6 +309,42 @@ abstract final class Nve{{ m.name }} {
             scopeDepth--;
             sink.on{{ op.name }}();
           }
+{%- else if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+          final {{ f.kind.dart_type() }} f{{ f.arg_index }} = {% if f.kind.is_float() %}data.getFloat32(pos, Endian.little){% else %}data.getUint32(pos, Endian.little){% endif %};
+          pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+          final int strLen{{ s.arg_index }} = data.getUint32(pos, Endian.little);
+          pos += 4;
+          final String f{{ s.arg_index }} = strLen{{ s.arg_index }} == 0
+              ? ''
+              : decodeUtf8PreserveBom(Uint8List.sublistView(raw, pos, pos + strLen{{ s.arg_index }}));
+          pos += ((strLen{{ s.arg_index }} + 3) >> 2) * 4;
+{%- else if let Some(ps) = step.as_point_slice() %}
+          final int ptCount = data.getUint32(pos, Endian.little);
+          pos += 4;
+          sink.on{{ op.name }}Start(ptCount{% for arg in op.non_point_args %}, f{{ arg.arg_index }}{% endfor %});
+          for (int p = 0; p < ptCount; p++, pos += 8) {
+            sink.on{{ op.name }}Point(p, data.getFloat32(pos, Endian.little), data.getFloat32(pos + 4, Endian.little));
+          }
+          sink.on{{ op.name }}End();
+{%- endif %}
+{%- endfor %}
+{%- if !op.has_point_slice() %}
+{%- if op.is_scope_push() %}
+{%- if let Some(scope) = m.scope %}
+          if (scopeDepth < {{ scope.limit_camel }}) {
+            scopeDepth++;
+            sink.on{{ op.name }}({% for arg in op.non_point_args %}f{{ arg.arg_index }}{% if !loop.last %}, {% endif %}{% endfor %});
+          } else {
+            overflowDepth++;
+          }
+{%- endif %}
+{%- else %}
+          sink.on{{ op.name }}({% for arg in op.non_point_args %}f{{ arg.arg_index }}{% if !loop.last %}, {% endif %}{% endfor %});
+{%- endif %}
+{%- endif %}
 {%- else if let Some(ps) = op.point_slice %}
           final int ptCount = data.getUint32(pos + {{ ps.count_byte_offset }}, Endian.little);
           sink.on{{ op.name }}Start(ptCount{% for f in op.scalars %}, {% if f.kind.is_float() %}data.getFloat32(pos + {{ f.byte_offset }}, Endian.little){% else %}data.getUint32(pos + {{ f.byte_offset }}, Endian.little){% endif %}{% endfor %});

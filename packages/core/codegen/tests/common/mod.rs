@@ -11,6 +11,7 @@ pub mod specs;
 pub mod table_desc;
 pub mod swift;
 pub mod dart;
+pub mod flat_op_str_drivers;
 pub mod ts;
 
 use std::path::{Path, PathBuf};

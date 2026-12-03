@@ -2,6 +2,9 @@
 // Zero-allocation TypeScript validator and streaming decoder for flat 4-byte-aligned `u32`-word streams.
 
 import { Key64 } from '../key64.ts';
+{%- if m.has_str_slice %}
+import { isValidUtf8, UTF8_DECODER } from '../utf8.ts';
+{%- endif %}
 
 export const NVE_{{ m.screaming }}_KIND = new Key64({{ m.kind.lo_hex() }}, {{ m.kind.hi_hex() }});
 export const NVE_{{ m.screaming }}_HEADER_SIZE = {{ m.header_bytes }};
@@ -29,6 +32,10 @@ export const Nve{{ m.name }}Error = {
   NonFiniteFloat: 'non_finite_float',
   NegativeFloat: 'negative_float',
   NonPositiveFloat: 'non_positive_float',
+{%- if m.has_str_slice %}
+  InvalidUtf8: 'invalid_utf8',
+  NonZeroPadding: 'non_zero_padding',
+{%- endif %}
   TrailingBytes: 'trailing_bytes',
 } as const;
 
@@ -40,11 +47,11 @@ export interface Nve{{ m.name }}Sink {
 {%- endif %}
 {%- for op in m.ops %}
 {%- if op.has_point_slice() %}
-  on{{ op.name }}Start(count: number{% for f in op.scalars %}, {{ f.camel }}: {{ f.kind.ts_type() }}{% endfor %}): void;
+  on{{ op.name }}Start(count: number{% for arg in op.non_point_args %}, {{ arg.camel }}: {{ arg.ts_type() }}{% endfor %}): void;
   on{{ op.name }}Point(index: number, x: number, y: number): void;
   on{{ op.name }}End(): void;
 {%- else %}
-  on{{ op.name }}({% for f in op.scalars %}{{ f.camel }}: {{ f.kind.ts_type() }}{% if !loop.last %}, {% endif %}{% endfor %}): void;
+  on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.camel }}: {{ arg.ts_type() }}{% if !loop.last %}, {% endif %}{% endfor %}): void;
 {%- endif %}
 {%- endfor %}
 }
@@ -81,6 +88,9 @@ function validate{{ m.name }}View(view: DataView): Nve{{ m.name }}Error | null {
   if (total - pos < opCount * 4) {
     return Nve{{ m.name }}Error.Truncated;
   }
+{%- if m.has_str_slice %}
+  const raw = new Uint8Array(view.buffer, view.byteOffset, total);
+{%- endif %}
 
   for (let i = 0; i < opCount; i++) {
     if (total - pos < 4) {
@@ -91,6 +101,86 @@ function validate{{ m.name }}View(view: DataView): Nve{{ m.name }}Error | null {
     switch (op) {
 {%- for op in m.ops %}
       case Nve{{ m.name }}Opcode.{{ op.name }}: {
+{%- if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+        if (total - pos < 4) {
+          return Nve{{ m.name }}Error.Truncated;
+        }
+{%- if f.kind.is_float() %}
+        {
+          const v = view.getFloat32(pos, true);
+          if (!Number.isFinite(v)) {
+            return Nve{{ m.name }}Error.NonFiniteFloat;
+          }
+{%- if f.kind.rejects_negative() %}
+          if (v < 0) {
+            return Nve{{ m.name }}Error.NegativeFloat;
+          }
+{%- else if f.kind.rejects_non_positive() %}
+          if (v <= 0) {
+            return Nve{{ m.name }}Error.NonPositiveFloat;
+          }
+{%- endif %}
+        }
+{%- endif %}
+        pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+        {
+          if (total - pos < 4) {
+            return Nve{{ m.name }}Error.Truncated;
+          }
+          const strLen = view.getUint32(pos, true);
+          pos += 4;
+          if (strLen > {{ s.max_bytes }}) {
+            return Nve{{ m.name }}Error.SliceLenExceedsLimit;
+          }
+          const strPad = ((strLen + 3) >> 2) * 4;
+          if (total - pos < strPad) {
+            return Nve{{ m.name }}Error.Truncated;
+          }
+          for (let pad = strLen; pad < strPad; pad++) {
+            if (view.getUint8(pos + pad) !== 0) {
+              return Nve{{ m.name }}Error.NonZeroPadding;
+            }
+          }
+          if (strLen > 0 && !isValidUtf8(raw, pos, pos + strLen)) {
+            return Nve{{ m.name }}Error.InvalidUtf8;
+          }
+          pos += strPad;
+        }
+{%- else if let Some(ps) = step.as_point_slice() %}
+        if (total - pos < 4) {
+          return Nve{{ m.name }}Error.Truncated;
+        }
+        const ptCount = view.getUint32(pos, true);
+        pos += 4;
+        if (ptCount > NVE_{{ m.screaming }}_{{ ps.max_const_screaming }}) {
+          return Nve{{ m.name }}Error.SliceLenExceedsLimit;
+        }
+        const neededBytes = ptCount * 8;
+        if (total - pos < neededBytes) {
+          return Nve{{ m.name }}Error.Truncated;
+        }
+        for (let p = 0; p < ptCount; p++, pos += 8) {
+          const px = view.getFloat32(pos, true);
+          const py = view.getFloat32(pos + 4, true);
+          if (!Number.isFinite(px) || !Number.isFinite(py)) {
+            return Nve{{ m.name }}Error.NonFiniteFloat;
+          }
+{%- if ps.coord_kind.rejects_negative() %}
+          if (px < 0 || py < 0) {
+            return Nve{{ m.name }}Error.NegativeFloat;
+          }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+          if (px <= 0 || py <= 0) {
+            return Nve{{ m.name }}Error.NonPositiveFloat;
+          }
+{%- endif %}
+        }
+{%- endif %}
+{%- endfor %}
+{%- else %}
 {%- if op.fixed_bytes > 0 %}
         if (total - pos < {{ op.fixed_bytes }}) {
           return Nve{{ m.name }}Error.Truncated;
@@ -142,6 +232,7 @@ function validate{{ m.name }}View(view: DataView): Nve{{ m.name }}Error | null {
 {%- else if op.fixed_bytes > 0 %}
         pos += {{ op.fixed_bytes }};
 {%- endif %}
+{%- endif %}
         break;
       }
 {%- endfor %}
@@ -180,6 +271,9 @@ export function streamValidated{{ m.name }}(bytes: Uint8Array, sink: Nve{{ m.nam
 function streamValidated{{ m.name }}View(view: DataView, sink: Nve{{ m.name }}Sink): void {
   const opCount = view.getUint32(0, true);
   let pos = NVE_{{ m.screaming }}_HEADER_SIZE;
+{%- if m.has_str_slice %}
+  const raw = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+{%- endif %}
 {%- if !m.header.is_empty() %}
   sink.onHeader({% for f in m.header %}{% if f.kind.is_float() %}view.getFloat32({{ f.byte_offset }}, true){% else %}view.getUint32({{ f.byte_offset }}, true){% endif %}{% if !loop.last %}, {% endif %}{% endfor %});
 {%- endif %}
@@ -201,6 +295,40 @@ function streamValidated{{ m.name }}View(view: DataView, sink: Nve{{ m.name }}Si
           scopeDepth--;
           sink.on{{ op.name }}();
         }
+{%- else if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+        const _f_{{ f.camel }} = {% if f.kind.is_float() %}view.getFloat32(pos, true){% else %}view.getUint32(pos, true){% endif %};
+        pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+        const _slen_{{ s.arg_index }} = view.getUint32(pos, true);
+        pos += 4;
+        const _f_{{ s.camel }} = _slen_{{ s.arg_index }} === 0 ? '' : UTF8_DECODER.decode(raw.subarray(pos, pos + _slen_{{ s.arg_index }}));
+        pos += ((_slen_{{ s.arg_index }} + 3) >> 2) * 4;
+{%- else if let Some(ps) = step.as_point_slice() %}
+        const ptCount = view.getUint32(pos, true);
+        pos += 4;
+        sink.on{{ op.name }}Start(ptCount{% for arg in op.non_point_args %}, _f_{{ arg.camel }}{% endfor %});
+        for (let p = 0; p < ptCount; p++, pos += 8) {
+          sink.on{{ op.name }}Point(p, view.getFloat32(pos, true), view.getFloat32(pos + 4, true));
+        }
+        sink.on{{ op.name }}End();
+{%- endif %}
+{%- endfor %}
+{%- if !op.has_point_slice() %}
+{%- if op.is_scope_push() %}
+{%- if let Some(scope) = m.scope %}
+        if (scopeDepth < NVE_{{ m.screaming }}_{{ scope.limit_screaming }}) {
+          scopeDepth++;
+          sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+        } else {
+          overflowDepth++;
+        }
+{%- endif %}
+{%- else %}
+        sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+{%- endif %}
+{%- endif %}
 {%- else if let Some(ps) = op.point_slice %}
         const ptCount = view.getUint32(pos + {{ ps.count_byte_offset }}, true);
         sink.on{{ op.name }}Start(ptCount{% for f in op.scalars %}, {% if f.kind.is_float() %}view.getFloat32(pos + {{ f.byte_offset }}, true){% else %}view.getUint32(pos + {{ f.byte_offset }}, true){% endif %}{% endfor %});

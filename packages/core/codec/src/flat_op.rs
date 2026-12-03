@@ -8,6 +8,9 @@
 //! ```
 //! Each scalar field occupies one little-endian 32-bit word (`u32`, `ColorRgba` packed as
 //! `r | (g << 8) | (b << 16) | (a << 24)`, or IEEE-754 `f32`). Variable-length
+//! [`FlatOpFieldType::StrSlice`] fields encode `[byte_len: u32, zero_padded_utf8_le_words...]`
+//! (`1 + byte_len.div_ceil(4)` words, strict UTF-8, trailing padding bytes zeroed, matching
+//! `nve-store`'s `write_str_words`/`validate_str_words`). Variable-length
 //! [`FlatOpFieldType::Point2Slice`] fields encode `[count: u32, (x: f32, y: f32) * count]` and
 //! must appear as the final field of their operation. Optional fixed [`FlatOpStreamDesc::header`]
 //! scalar fields (e.g. a picture `viewBox`) follow `op_count` and reach every generated sink once,
@@ -56,6 +59,15 @@ pub enum FlatOpFieldType {
         /// Float constraint applied to every decoded `(x, y)` coordinate.
         coord_constraint: FloatConstraint,
     },
+    /// Variable-length word-padded UTF-8 string slice:
+    /// `[byte_len: u32, zero_padded_utf8_le_words...]` (`1 + byte_len.div_ceil(4)` words).
+    ///
+    /// Matches `nve-store`'s `write_str_words` / `validate_str_words` wire layout: strict UTF-8,
+    /// `byte_len <= max_bytes`, and trailing padding bytes in the final word MUST be zero.
+    StrSlice {
+        /// Strict upper bound on encoded UTF-8 byte length.
+        max_bytes: u32,
+    },
 }
 
 /// Named payload field inside a [`FlatOpDesc`], ordered in exact wire sequence.
@@ -96,6 +108,19 @@ impl FlatOpDesc {
             self.fields[self.fields.len() - 1].ty,
             FlatOpFieldType::Point2Slice { .. }
         )
+    }
+
+    /// Returns `true` if this operation contains any [`FlatOpFieldType::StrSlice`] field.
+    #[inline]
+    pub const fn has_str_slice(&self) -> bool {
+        let mut i = 0;
+        while i < self.fields.len() {
+            if matches!(self.fields[i].ty, FlatOpFieldType::StrSlice { .. }) {
+                return true;
+            }
+            i += 1;
+        }
+        false
     }
 }
 
@@ -201,6 +226,25 @@ mod tests {
     fn flat_op_desc_reports_word_shape() {
         assert_eq!(SAMPLE_OP.fixed_words(), 3);
         assert!(SAMPLE_OP.has_point_slice());
+        assert!(!SAMPLE_OP.has_str_slice());
+
+        const TEXT_OP: FlatOpDesc = FlatOpDesc {
+            name: "DrawText",
+            opcode: 9,
+            fields: &[
+                FlatOpFieldDesc {
+                    name: "x",
+                    ty: FlatOpFieldType::F32(FloatConstraint::Finite),
+                },
+                FlatOpFieldDesc {
+                    name: "text",
+                    ty: FlatOpFieldType::StrSlice { max_bytes: 4096 },
+                },
+            ],
+        };
+        assert_eq!(TEXT_OP.fixed_words(), 2);
+        assert!(!TEXT_OP.has_point_slice());
+        assert!(TEXT_OP.has_str_slice());
 
         const EMPTY_OP: FlatOpDesc = FlatOpDesc {
             name: "RestoreClip",
@@ -209,5 +253,6 @@ mod tests {
         };
         assert_eq!(EMPTY_OP.fixed_words(), 0);
         assert!(!EMPTY_OP.has_point_slice());
+        assert!(!EMPTY_OP.has_str_slice());
     }
 }

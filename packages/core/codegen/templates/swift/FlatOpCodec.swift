@@ -9,6 +9,10 @@ public enum Nve{{ m.name }}Error: Error, Equatable, Sendable {
     case nonFiniteFloat
     case negativeFloat
     case nonPositiveFloat
+{%- if m.has_str_slice %}
+    case invalidUtf8
+    case nonZeroPadding
+{%- endif %}
     case trailingBytes(Int)
 }
 
@@ -61,7 +65,7 @@ public protocol Nve{{ m.name }}Sink {
     mutating func onHeader({% for f in m.header %}{{ f.camel }}: {{ f.kind.swift_type() }}{% if !loop.last %}, {% endif %}{% endfor %})
 {%- endif %}
 {%- for op in m.ops %}
-    mutating func on{{ op.name }}({% for f in op.scalars %}{{ f.camel }}: {{ f.kind.swift_type() }}{% if !loop.last || op.has_point_slice() %}, {% endif %}{% endfor %}{% if let Some(ps) = op.point_slice %}{{ ps.camel }}: Nve{{ m.name }}PointSlice{% endif %})
+    mutating func on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.camel }}: {{ arg.swift_type() }}{% if !loop.last || op.has_point_slice() %}, {% endif %}{% endfor %}{% if let Some(ps) = op.point_slice %}{{ ps.camel }}: Nve{{ m.name }}PointSlice{% endif %})
 {%- endfor %}
 }
 
@@ -113,6 +117,64 @@ public enum Nve{{ m.name }} {
             switch rawOp {
 {%- for op in m.ops %}
             case Nve{{ m.name }}Opcode.{{ op.camel }}.rawValue:
+{%- if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+                guard total - pos >= 4 else { return .truncated }
+{%- if f.kind.is_float() %}
+                do {
+                    let v = readF32(bytes, at: pos)
+                    guard v.isFinite else { return .nonFiniteFloat }
+{%- if f.kind.rejects_negative() %}
+                    guard v >= 0 else { return .negativeFloat }
+{%- else if f.kind.rejects_non_positive() %}
+                    guard v > 0 else { return .nonPositiveFloat }
+{%- endif %}
+                }
+{%- endif %}
+                pos += 4
+{%- else if let Some(s) = step.as_str_slice() %}
+                do {
+                    guard total - pos >= 4 else { return .truncated }
+                    let strLenU32 = readU32(bytes, at: pos)
+                    pos += 4
+                    guard strLenU32 <= {{ s.max_bytes }} else { return .sliceLenExceedsLimit(strLenU32) }
+                    let strLen = Int(strLenU32)
+                    let strPad = ((strLen + 3) >> 2) * 4
+                    guard total - pos >= strPad else { return .truncated }
+                    for pad in strLen ..< strPad {
+                        guard bytes[pos + pad] == 0 else { return .nonZeroPadding }
+                    }
+                    if strLen > 0 {
+                        guard Utf8.isValid(UnsafeRawBufferPointer(rebasing: bytes[pos ..< pos + strLen])) else {
+                            return .invalidUtf8
+                        }
+                    }
+                    pos += strPad
+                }
+{%- else if let Some(ps) = step.as_point_slice() %}
+                guard total - pos >= 4 else { return .truncated }
+                let ptCountU32 = readU32(bytes, at: pos)
+                pos += 4
+                guard ptCountU32 <= {{ ps.max_const_camel }} else { return .sliceLenExceedsLimit(ptCountU32) }
+                let ptCount = Int(ptCountU32)
+                let neededBytes = ptCount * 8
+                guard total - pos >= neededBytes else { return .truncated }
+                for p in 0 ..< ptCount {
+                    let off = pos + p * 8
+                    let px = readF32(bytes, at: off)
+                    let py = readF32(bytes, at: off + 4)
+                    guard px.isFinite, py.isFinite else { return .nonFiniteFloat }
+{%- if ps.coord_kind.rejects_negative() %}
+                    guard px >= 0, py >= 0 else { return .negativeFloat }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+                    guard px > 0, py > 0 else { return .nonPositiveFloat }
+{%- endif %}
+                }
+                pos += neededBytes
+{%- endif %}
+{%- endfor %}
+{%- else %}
 {%- if op.fixed_bytes > 0 %}
                 guard total - pos >= {{ op.fixed_bytes }} else { return .truncated }
 {%- endif %}
@@ -152,6 +214,7 @@ public enum Nve{{ m.name }} {
                 pos += {{ op.fixed_bytes }}
 {%- else %}
                 break
+{%- endif %}
 {%- endif %}
 {%- endfor %}
             default:
@@ -258,6 +321,45 @@ public enum Nve{{ m.name }} {
                     scopeDepth -= 1
                     sink.on{{ op.name }}()
                 }
+{%- else if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+                let _f_{{ f.camel }} = {% if f.kind.is_float() %}readF32(bytes, at: pos){% else %}readU32(bytes, at: pos){% endif %}
+                pos += 4
+{%- else if let Some(s) = step.as_str_slice() %}
+                let _f_{{ s.camel }}: String
+                do {
+                    let strLen = Int(readU32(bytes, at: pos))
+                    pos += 4
+                    let strPad = ((strLen + 3) >> 2) * 4
+                    _f_{{ s.camel }} = strLen == 0
+                        ? ""
+                        : String(decoding: UnsafeRawBufferPointer(rebasing: bytes[pos ..< pos + strLen]), as: UTF8.self)
+                    pos += strPad
+                }
+{%- else if let Some(ps) = step.as_point_slice() %}
+                let ptCount = Int(readU32(bytes, at: pos))
+                pos += 4
+                let ptsEnd = pos + ptCount * 8
+                let slice = Nve{{ m.name }}PointSlice(
+                    bytes: UnsafeRawBufferPointer(rebasing: bytes[pos ..< ptsEnd]),
+                    count: ptCount
+                )
+                pos = ptsEnd
+{%- endif %}
+{%- endfor %}
+{%- if op.is_scope_push() %}
+{%- if let Some(scope) = m.scope %}
+                if scopeDepth < {{ scope.limit_camel }} {
+                    scopeDepth += 1
+                    sink.on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.camel }}: _f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %})
+                } else {
+                    overflowDepth += 1
+                }
+{%- endif %}
+{%- else %}
+                sink.on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.camel }}: _f_{{ arg.camel }}{% if !loop.last || op.has_point_slice() %}, {% endif %}{% endfor %}{% if let Some(ps) = op.point_slice %}{{ ps.camel }}: slice{% endif %})
+{%- endif %}
 {%- else if let Some(ps) = op.point_slice %}
                 let ptCount = Int(readU32(bytes, at: pos + {{ ps.count_byte_offset }}))
 {%- for f in op.scalars %}

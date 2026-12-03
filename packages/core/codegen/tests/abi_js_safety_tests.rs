@@ -69,6 +69,20 @@ const SAMPLE_FLAT_OP_STREAM: FlatOpStreamDesc = FlatOpStreamDesc {
             opcode: 4,
             fields: &[],
         },
+        FlatOpDesc {
+            name: "Label",
+            opcode: 5,
+            fields: &[
+                FlatOpFieldDesc {
+                    name: "text",
+                    ty: FlatOpFieldType::StrSlice { max_bytes: 4096 },
+                },
+                FlatOpFieldDesc {
+                    name: "color",
+                    ty: FlatOpFieldType::ColorRgba,
+                },
+            ],
+        },
     ],
 };
 

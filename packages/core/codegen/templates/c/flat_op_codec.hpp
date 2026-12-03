@@ -7,6 +7,11 @@
 #include <cstdint>
 #include <cstring>
 #include <span>
+{%- if m.has_str_slice %}
+#include <string_view>
+
+#include "nve_wire_c11.generated.h"
+{%- endif %}
 
 namespace nve::generated::{{ m.snake }} {
 
@@ -148,6 +153,9 @@ struct {{ op.name }}Op {
 {%- if let Some(ps) = op.point_slice %}
   Point2View {{ ps.name }}{};
 {%- endif %}
+{%- for s in op.str_slices %}
+  std::string_view {{ s.name }}{};
+{%- endfor %}
 {%- for f in op.scalars %}
   {{ f.kind.cxx_type() }} {{ f.name }}{{ "{" }}{{ f.kind.cxx_default() }}{{ "}" }};
 {%- endfor %}
@@ -164,6 +172,10 @@ enum class Error : uint8_t {
   NonFiniteFloat,
   NegativeFloat,
   NonPositiveFloat,
+{%- if m.has_str_slice %}
+  InvalidUtf8,
+  NonZeroPadding,
+{%- endif %}
   TrailingBytes,
 };
 
@@ -245,6 +257,88 @@ inline DecodeResult validate(std::span<const uint8_t> bytes) noexcept {
     switch (static_cast<Opcode>(raw_opcode)) {
 {%- for op in m.ops %}
       case Opcode::{{ op.name }}: {
+{%- if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+        if (total - pos < 4u) {
+          return DecodeResult{Error::Truncated, validated_ops, pos};
+        }
+{%- if f.kind.is_float() %}
+        {
+          const float v = detail::read_le_f32_unaligned(data + pos);
+          if (!std::isfinite(v)) {
+            return DecodeResult{Error::NonFiniteFloat, validated_ops, pos + 4u};
+          }
+{%- if f.kind.rejects_negative() %}
+          if (v < 0.0f) {
+            return DecodeResult{Error::NegativeFloat, validated_ops, pos + 4u};
+          }
+{%- else if f.kind.rejects_non_positive() %}
+          if (v <= 0.0f) {
+            return DecodeResult{Error::NonPositiveFloat, validated_ops, pos + 4u};
+          }
+{%- endif %}
+        }
+{%- endif %}
+        pos += 4u;
+{%- else if let Some(s) = step.as_str_slice() %}
+        {
+          if (total - pos < 4u) {
+            return DecodeResult{Error::Truncated, validated_ops, pos};
+          }
+          const uint32_t str_len = detail::read_le_u32_unaligned(data + pos);
+          pos += 4u;
+          if (str_len > {{ s.max_bytes }}u) {
+            return DecodeResult{Error::SliceLenExceedsLimit, validated_ops, pos};
+          }
+          const size_t str_pad = (static_cast<size_t>(str_len) + 3u) & ~size_t{3u};
+          if (total - pos < str_pad) {
+            return DecodeResult{Error::Truncated, validated_ops, pos};
+          }
+          for (size_t pad = static_cast<size_t>(str_len); pad < str_pad; ++pad) {
+            if (data[pos + pad] != 0u) {
+              return DecodeResult{Error::NonZeroPadding, validated_ops, pos + pad};
+            }
+          }
+          if (str_len > 0u && !nve_c11_utf8_valid(data + pos, static_cast<size_t>(str_len))) {
+            return DecodeResult{Error::InvalidUtf8, validated_ops, pos};
+          }
+          pos += str_pad;
+        }
+{%- else if let Some(ps) = step.as_point_slice() %}
+        if (total - pos < 4u) {
+          return DecodeResult{Error::Truncated, validated_ops, pos};
+        }
+        const uint32_t pt_count = detail::read_le_u32_unaligned(data + pos);
+        pos += 4u;
+        if (static_cast<size_t>(pt_count) > k{{ ps.max_const_pascal }}) {
+          return DecodeResult{Error::SliceLenExceedsLimit, validated_ops, pos};
+        }
+        const size_t needed_bytes = static_cast<size_t>(pt_count) * 8u;
+        if (total - pos < needed_bytes) {
+          return DecodeResult{Error::Truncated, validated_ops, pos};
+        }
+        for (uint32_t p = 0u; p < pt_count; ++p) {
+          const uint8_t* pair = data + pos + static_cast<size_t>(p) * 8u;
+          const float px = detail::read_le_f32_unaligned(pair);
+          const float py = detail::read_le_f32_unaligned(pair + 4u);
+          if (!std::isfinite(px) || !std::isfinite(py)) {
+            return DecodeResult{Error::NonFiniteFloat, validated_ops, pos + static_cast<size_t>(p) * 8u + 8u};
+          }
+{%- if ps.coord_kind.rejects_negative() %}
+          if (px < 0.0f || py < 0.0f) {
+            return DecodeResult{Error::NegativeFloat, validated_ops, pos + static_cast<size_t>(p) * 8u + 8u};
+          }
+{%- else if ps.coord_kind.rejects_non_positive() %}
+          if (px <= 0.0f || py <= 0.0f) {
+            return DecodeResult{Error::NonPositiveFloat, validated_ops, pos + static_cast<size_t>(p) * 8u + 8u};
+          }
+{%- endif %}
+        }
+        pos += needed_bytes;
+{%- endif %}
+{%- endfor %}
+{%- else %}
 {%- if op.fixed_bytes > 0 %}
         if (total - pos < {{ op.fixed_bytes }}u) {
           return DecodeResult{Error::Truncated, validated_ops, pos};
@@ -299,6 +393,7 @@ inline DecodeResult validate(std::span<const uint8_t> bytes) noexcept {
         pos += needed_bytes;
 {%- else if op.fixed_bytes > 0 %}
         pos += {{ op.fixed_bytes }}u;
+{%- endif %}
 {%- endif %}
         break;
       }
@@ -358,6 +453,35 @@ inline uint32_t stream_validated(std::span<const uint8_t> bytes, Visitor&& visit
         }
 {%- else %}
         {{ op.name }}Op op{};
+{%- if op.has_str_slice() %}
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+{%- if f.kind.is_float() %}
+        op.{{ f.name }} = detail::read_le_f32_unaligned(data + pos);
+{%- else if f.kind.is_color() %}
+        op.{{ f.name }} = ColorRgba::from_u32(detail::read_le_u32_unaligned(data + pos));
+{%- else %}
+        op.{{ f.name }} = detail::read_le_u32_unaligned(data + pos);
+{%- endif %}
+        pos += 4u;
+{%- else if let Some(s) = step.as_str_slice() %}
+        {
+          const uint32_t str_len = detail::read_le_u32_unaligned(data + pos);
+          pos += 4u;
+          const size_t str_pad = (static_cast<size_t>(str_len) + 3u) & ~size_t{3u};
+          op.{{ s.name }} = str_len == 0u
+              ? std::string_view{}
+              : std::string_view(reinterpret_cast<const char*>(data + pos), static_cast<size_t>(str_len));
+          pos += str_pad;
+        }
+{%- else if let Some(ps) = step.as_point_slice() %}
+        const uint32_t pt_count = detail::read_le_u32_unaligned(data + pos);
+        pos += 4u;
+        op.{{ ps.name }} = Point2View(data + pos, pt_count);
+        pos += static_cast<size_t>(pt_count) * 8u;
+{%- endif %}
+{%- endfor %}
+{%- else %}
 {%- for f in op.scalars %}
 {%- if f.kind.is_float() %}
         op.{{ f.name }} = detail::read_le_f32_unaligned(data + pos + {{ f.byte_offset }}u);
@@ -374,6 +498,7 @@ inline uint32_t stream_validated(std::span<const uint8_t> bytes, Visitor&& visit
         pos += static_cast<size_t>(pt_count) * 8u;
 {%- else if op.fixed_bytes > 0 %}
         pos += {{ op.fixed_bytes }}u;
+{%- endif %}
 {%- endif %}
 {%- if op.is_scope_push() %}
 {%- if let Some(scope) = m.scope %}

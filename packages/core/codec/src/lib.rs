@@ -11,6 +11,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod flat_op;
+mod flat_op_str;
 mod reader;
 mod traits;
 pub mod transport;
@@ -126,6 +127,11 @@ use core::ops::{Deref, DerefMut};
 pub use flat_op::{
     FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpScopeDesc, FlatOpStreamDesc,
     FloatConstraint,
+};
+pub use flat_op_str::{
+    flat_op_str_padded_bytes, flat_op_str_word_len, read_flat_op_str_bytes, read_flat_op_str_words,
+    read_flat_op_str_words_into, validate_flat_op_str_bytes, validate_flat_op_str_words,
+    write_flat_op_str_bytes, write_flat_op_str_words, FlatOpStrError,
 };
 pub use nve_abi_macros::{NveCodec, ReprEnum};
 pub use reader::{ByteReader, DEFAULT_MAX_DEPTH};

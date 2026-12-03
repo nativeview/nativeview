@@ -6,9 +6,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use nve_codec::{
-    call_sync_decode, encode_f32_stack, try_with_stack_writer, with_stack_writer, ByteReader,
-    ByteTransport, ByteWriter, CodecError, NveCodec, NveDecode, NveEncode, TransportError,
-    DEFAULT_MAX_ITEMS,
+    call_sync_decode, encode_f32_stack, read_flat_op_str_bytes, read_flat_op_str_words_into,
+    try_with_stack_writer, validate_flat_op_str_words, with_stack_writer, write_flat_op_str_bytes,
+    write_flat_op_str_words, ByteReader, ByteTransport, ByteWriter, CodecError, NveCodec,
+    NveDecode, NveEncode, TransportError, DEFAULT_MAX_ITEMS,
 };
 
 use nve_test_support::count_allocs;
@@ -244,5 +245,43 @@ fn counting_alloc_positive_probe_and_stack_writer_byte_transport_zero_alloc() {
     assert!(
         spill_allocs >= 1,
         "overflowing StackWriter must spill to heap Vec<u8>"
+    );
+}
+
+#[test]
+fn flat_op_str_helpers_allocate_zero_bytes_in_steady_state() {
+    let sample = format!("{}日本語🚀", "a".repeat(254));
+    let mut words = Vec::with_capacity(128);
+    let mut bytes = Vec::with_capacity(512);
+    let mut scratch = String::with_capacity(512);
+
+    assert!(write_flat_op_str_words(&mut words, &sample, 1024));
+    assert!(write_flat_op_str_bytes(&mut bytes, &sample, 1024));
+
+    let ((), allocs) = count_allocs(|| {
+        for _ in 0..64 {
+            words.clear();
+            bytes.clear();
+            assert!(write_flat_op_str_words(&mut words, &sample, 1024));
+            assert!(write_flat_op_str_bytes(&mut bytes, &sample, 1024));
+
+            let mut wp = 0;
+            validate_flat_op_str_words(&words, &mut wp, 1024).unwrap();
+            assert_eq!(wp, words.len());
+
+            let mut wp2 = 0;
+            read_flat_op_str_words_into(&words, &mut wp2, 1024, &mut scratch).unwrap();
+            assert_eq!(scratch, sample);
+            assert_eq!(wp2, words.len());
+
+            let mut bp = 0;
+            let borrowed = read_flat_op_str_bytes(&bytes, &mut bp, 1024).unwrap();
+            assert_eq!(borrowed, sample);
+            assert_eq!(bp, bytes.len());
+        }
+    });
+    assert_eq!(
+        allocs, 0,
+        "steady-state flat_op_str encode/validate/decode must allocate 0 bytes"
     );
 }
