@@ -357,9 +357,9 @@ fn build_android_compose_apk(
     libs: &AndroidNativeLibs,
 ) -> Result<PathBuf, String> {
     let gradlew = sdk_root.path().join(if cfg!(windows) {
-        "hosts/compose-kit/gradlew.bat"
+        "packages/backends/compose/gradlew.bat"
     } else {
-        "hosts/compose-kit/gradlew"
+        "packages/backends/compose/gradlew"
     });
     if !gradlew.is_file() {
         return Err(format!("missing Compose Gradle wrapper at '{}'", gradlew.display()));
@@ -394,7 +394,6 @@ fn build_android_compose_apk(
         .arg("-p")
         .arg(&proj.project_dir)
         .arg("-PnveSkipCodegen")
-        .arg("-PnveComposeKitIncluded=true")
         .arg(task)
         .arg("--no-daemon");
     run_checked(&mut cmd, &format!("gradlew {task}"))?;

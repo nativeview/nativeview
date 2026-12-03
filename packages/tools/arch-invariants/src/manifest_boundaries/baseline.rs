@@ -57,24 +57,11 @@ const fn row(
 
 /// Pre-M3b `packages/**` (and shared `cxx/cmake/**`) references back into `hosts/**`.
 /// Shrink-only; must reach empty by M3b-5.
-pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[
-    row(
-        "packages/modules/camera/android/build.gradle.kts",
-        "dev.nve:compose-kit",
-        BoundarySlice::M3b2,
-        "camera Android Gradle depends on compose-kit until M3b-2 extracts packages/backends/compose",
-    ),
-];
+pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[];
 
 /// Pre-M3b reusable host SDK library targets living in `hosts/**` prior to M3b-1..4 extraction.
 /// Shrink-only; must reach empty by M3b-5.
 pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[
-    row(
-        "hosts/compose-kit/build.gradle.kts",
-        "com.android.library",
-        BoundarySlice::M3b2,
-        "Compose Android library moves to packages/backends/compose and packs/standard-android in M3b-2",
-    ),
     row(
         "hosts/gtk-shell/CMakeLists.txt",
         "nve_gtk_shell_lib",

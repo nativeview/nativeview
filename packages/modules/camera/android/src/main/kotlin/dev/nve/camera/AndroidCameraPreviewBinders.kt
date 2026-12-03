@@ -66,7 +66,7 @@ data class CameraPreviewSpec(
 /**
  * Opt-in Jetpack Compose camera preview binder using CameraX 1.5.3's [CameraXViewfinder].
  *
- * Lives strictly inside `packages/modules/camera/android/` so `hosts/compose-kit` stays free of
+ * Lives strictly inside `packages/modules/camera/android/` so `packages/backends/compose` stays free of
  * CameraX dependencies (`[INV:module-and-host-boundaries]`).
  */
 @Composable

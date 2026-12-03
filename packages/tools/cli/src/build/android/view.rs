@@ -234,7 +234,7 @@ pub(crate) fn build_android_view_apk(
     let sdk = sdk_root.path();
     let java_roots = [
         sdk.join("packages/core/host-java/src/main/java"),
-        sdk.join("packages/core/host-android/src/main/java"),
+        sdk.join("packages/backends/android/src/main/java"),
         sdk.join("packages/modules/linking/android/src/main/java"),
         sdk.join("hosts/android-shell/android-app/src"),
     ];

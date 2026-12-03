@@ -28,7 +28,7 @@ data class NveTvKeyEvent(
 
 /**
  * Minimal standalone `NVEV` v2 typed `KeyDown` wire encoder/decoder matching
- * `packages/core/abi/src/event/wire.rs` byte-for-byte without depending on `hosts/compose-kit`.
+ * `packages/core/abi/src/event/wire.rs` byte-for-byte without depending on `packages/backends/compose`.
  */
 object NveTvEventRingWire {
     val TABLE_INTERACTION: Long = 0x7F37FFD2CBF7C243uL.toLong()

@@ -60,7 +60,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 
 - **Symptom**: the test JVM aborts (exit 134, test shown as `SKIPPED`) with `JniConstants F … Class not found: java/nio/FloatBuffer` (or `ShortBuffer`) when the first native image decode runs on background threads, e.g. the bitmap cache's decode pool.
 - **Cause**: the native runtime resolves its `java.nio` classes lazily on first use; concurrent first use off the main thread makes `FindClass` fail fatally. No upstream Robolectric issue found; the same abort is reported downstream (e.g. ivanDsky/PuzzleBox#1325, biskyt/MyTVPlayer#60).
-- **Mitigation**: tests inject `ManualExecutor` (`hosts/compose-kit/src/test/kotlin/dev/nve/android/`) into `NveBitmapCache`, which runs decodes on the test's main thread at fixed points. That also makes the tests deterministic. Any future Robolectric test that decodes on real worker threads must first decode one image on the main thread.
+- **Mitigation**: tests inject `ManualExecutor` (`packages/backends/android/src/testFixtures/kotlin/dev/nve/android/`) into `NveBitmapCache`, which runs decodes on the test's main thread at fixed points. That also makes the tests deterministic. Any future Robolectric test that decodes on real worker threads must first decode one image on the main thread.
 
 ### Rust `std` on `wasm32-unknown-unknown`
 

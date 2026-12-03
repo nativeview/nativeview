@@ -266,7 +266,7 @@ fn format_android_plan(
             let ks = android_debug_keystore(&app.target_directory);
             out.push_str(&format!(
                 "[2/3] Android View host Java + DEX (HotSpot JDK)\n\
-                 \x20 cmd   javac --release 11 -Xlint:all -Werror -cp <android.jar> <host-java,host-android,linking,android-app>\n\
+                 \x20 cmd   javac --release 11 -Xlint:all -Werror -cp <android.jar> <host-java,backends/android,linking,android-app>\n\
                  \x20 cmd   d8 --min-api {min_sdk} --lib <android.jar> <classes>\n\n\
                  [3/3] Signed zero-Gradle APK\n\
                  \x20 cmd   aapt2 link --min-sdk-version {min_sdk} --target-sdk-version {target_sdk}\n\
@@ -280,17 +280,21 @@ fn format_android_plan(
         }
         AndroidShell::Compose => {
             let proj = compose_project_dir(&app.target_directory, &app.lib_name);
-            let gradlew = sdk_root.path().join("hosts/compose-kit/gradlew");
+            let gradlew = sdk_root.path().join("packages/backends/compose/gradlew");
             let task = if plan.release { "assembleRelease" } else { "assembleDebug" };
             let has_camera = app.host_modules.iter().any(|m| m == "camera");
-            let deps = if has_camera { "dev.nve:compose-kit, dev.nve:camera" } else { "dev.nve:compose-kit" };
+            let deps = if has_camera {
+                "dev.nve:nve-standard-android, dev.nve:camera"
+            } else {
+                "dev.nve:nve-standard-android"
+            };
             out.push_str(&format!(
                 "[2/3] Synthesize cached Android Compose project\n\
                  \x20 dir   {}\n\
                  \x20 deps  {deps}\n\
                  \x20 libs  src/main/jniLibs/arm64-v8a/{{libnve_android_shell.so,libnve_app.so,libc++_shared.so}}\n\n\
                  [3/3] Assemble Compose APK (HotSpot JDK 17–23)\n\
-                 \x20 cmd   {} -p {} -PnveSkipCodegen -PnveComposeKitIncluded=true {task} --no-daemon\n\
+                 \x20 cmd   {} -p {} -PnveSkipCodegen {task} --no-daemon\n\
                  \x20 apk   {}\n\
                  \x20 id    {app_id}\n",
                 proj.display(),

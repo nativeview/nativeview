@@ -163,7 +163,7 @@ fn format_mobile_pkg_plan(
         plan.out_dir.display()
     ));
     out.push_str(&format!(
-        "  android {}/android/src/main/java (host-java + host-android NveAndroidViewSurface)\n\n",
+        "  android {}/android/src/main/java (host-java + backends/android NveAndroidViewSurface)\n\n",
         plan.out_dir.display()
     ));
 
@@ -477,7 +477,7 @@ fn stage_shared_mobile_hosts(
     let android_java = out_dir.join("android/src/main/java");
     for src_root in [
         sdk_root.join("packages/core/host-java/src/main/java"),
-        sdk_root.join("packages/core/host-android/src/main/java"),
+        sdk_root.join("packages/backends/android/src/main/java"),
     ] {
         copy_tree_filtered(&src_root, &android_java, &|p| {
             p.is_dir() || matches!(p.extension().and_then(|e| e.to_str()), Some("java" | "kt"))

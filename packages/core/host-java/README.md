@@ -44,7 +44,7 @@ copy), and every result is checked with `BinReader.expectEnd()`.
 O=$(mktemp -d) && javac --release 11 -Xlint:all -Werror -d "$O" $(find packages/core/host-java/src -name '*.java') \
   && java -cp "$O" dev.nve.host.HostTestMain
 # or, with Gradle 8 on JDK 17/21 (the suite is a plain main, so it runs offline):
-hosts/compose-kit/gradlew -p packages/core/host-java --offline check
+packages/backends/compose/gradlew -p packages/core/host-java --offline check
 ```
 
 Consumers wire the package in with `includeBuild("../../packages/core/host-java")` (Gradle) or by

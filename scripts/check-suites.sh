@@ -566,15 +566,25 @@ suite_android_jni_host() {
 }
 
 suite_android_compose_kit() {
+  local gradlew="$REPO_ROOT/packages/backends/compose/gradlew"
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/hosts/compose-kit/run-tests.sh" testDebugUnitTest --console=plain
+    "$gradlew" -p "$REPO_ROOT/packages/backends/android" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --console=plain
+    "$REPO_ROOT/packages/backends/compose/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/hosts/compose-kit/gradlew" -p "$REPO_ROOT/packages/modules/charts/android" testDebugUnitTest --console=plain
+    "$gradlew" -p "$REPO_ROOT/packages/packs/standard-android" testDebugUnitTest --no-daemon --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$gradlew" -p "$REPO_ROOT/packages/modules/linking/android" testDebugUnitTest --no-daemon --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$gradlew" -p "$REPO_ROOT/packages/modules/charts/android" testDebugUnitTest --no-daemon --console=plain
 }
 
 # The live runtime tests (`NveLiveRuntimeTests`) need libnve_runtime + the host fixture app.

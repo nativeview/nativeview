@@ -383,11 +383,11 @@ else
   skip_suite "Android JNI host" "JDK / JNI headers not found"
 fi
 
-# 6b. Android Compose kit (Gradle unit tests)
+# 6b. Android & Compose backends + standard-android pack (Gradle unit tests)
 DETECTED_ANDROID_SDK=""
 DETECTED_HOTSPOT_JAVA_HOME=""
-if [ ! -x "$REPO_ROOT/hosts/compose-kit/run-tests.sh" ]; then
-  skip_suite "Android Compose kit" "hosts/compose-kit/run-tests.sh not found"
+if [ ! -x "$REPO_ROOT/packages/backends/compose/run-tests.sh" ]; then
+  skip_suite "Android Compose kit" "packages/backends/compose/run-tests.sh not found"
 elif ! DETECTED_ANDROID_SDK="$(detect_android_sdk)"; then
   skip_suite "Android Compose kit" "Android SDK not found"
 elif ! DETECTED_HOTSPOT_JAVA_HOME="$(detect_hotspot_java_home)"; then

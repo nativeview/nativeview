@@ -72,7 +72,7 @@ cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch6
 
 ### 5. Android (Jetpack Compose + CameraX 1.5.3 `AndroidCameraHost`)
 
-`nve.toml` sets `[app.shell] android = "compose"` and declares `android.permission.CAMERA` + `android.permission.RECORD_AUDIO`. `cargo nve build -t android` auto-detects `host_module = "camera"`, synthesizes a cached Compose project linking `dev.nve:compose-kit` + `dev.nve:camera`, registers `AndroidCameraHost`, and builds a signed `arm64-v8a` APK:
+`nve.toml` sets `[app.shell] android = "compose"` and declares `android.permission.CAMERA` + `android.permission.RECORD_AUDIO`. `cargo nve build -t android` auto-detects `host_module = "camera"`, synthesizes a cached Compose project linking `dev.nve:nve-standard-android` + `dev.nve:camera`, registers `AndroidCameraHost`, and builds a signed `arm64-v8a` APK:
 
 ```bash
 cargo nve build packages/modules/camera/example -t android

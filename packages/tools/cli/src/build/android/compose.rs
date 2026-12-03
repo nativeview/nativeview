@@ -1,5 +1,5 @@
 //! Cached Jetpack Compose (`com.android.application`) Gradle project synthesis for
-//! `nve build/run -t android --shell compose` (zero LOC added to `hosts/compose-kit`).
+//! `nve build/run -t android --shell compose` (zero LOC added to `packages/backends/compose`).
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -60,15 +60,28 @@ pub(crate) fn compose_project_dir(target_dir: &Path, lib_name: &str) -> PathBuf 
     target_dir.join("nve-apps").join(lib_name).join("android-compose")
 }
 
-/// Renders `settings.gradle.kts` `includeBuild`ing `hosts/compose-kit` and (when `"camera"` is in
-/// `host_modules`) `packages/modules/camera/android`.
+/// Renders `settings.gradle.kts` `includeBuild`ing `packages/packs/standard-android` plus its
+/// transitive core/backend/module builds and (when `"camera"` is in `host_modules`)
+/// `packages/modules/camera/android`.
 pub(crate) fn render_compose_settings_gradle(
     sdk_root: &Path,
     lib_name: &str,
     has_camera: bool,
 ) -> String {
-    let compose_kit = escape_kotlin_str(&sdk_root.join("hosts/compose-kit").display().to_string());
     let project_name = escape_kotlin_str(&format!("{}-android", lib_name.replace('_', "-")));
+    let included = [
+        ("packages/core/host-java", "nve-host-java"),
+        ("packages/backends/android", "nve-backend-android"),
+        ("packages/backends/compose", "nve-backend-compose"),
+        ("packages/modules/app-scene/android", "nve-app-scene-android"),
+        ("packages/modules/clipboard/android", "nve-clipboard-android"),
+        ("packages/modules/filesystem/android", "nve-filesystem-android"),
+        ("packages/modules/haptics/android", "nve-haptics-android"),
+        ("packages/modules/linking/android", "nve-linking-android"),
+        ("packages/modules/secure-store/android", "nve-secure-store-android"),
+        ("packages/modules/system-env/android", "nve-system-env-android"),
+        ("packages/packs/standard-android", "nve-standard-android"),
+    ];
     let mut out = format!(
         "pluginManagement {{\n\
          \x20   repositories {{\n\
@@ -86,20 +99,19 @@ pub(crate) fn render_compose_settings_gradle(
          \x20   }}\n\
          }}\n\
          \n\
-         rootProject.name = \"{project_name}\"\n\
-         \n\
-         includeBuild(\"{compose_kit}\") {{\n\
-         \x20   dependencySubstitution {{\n\
-         \x20       substitute(module(\"dev.nve:compose-kit\")).using(project(\":\"))\n\
-         \x20   }}\n\
-         }}\n",
+         rootProject.name = \"{project_name}\"\n\n",
     );
+    for (rel, build_name) in included {
+        let dir = escape_kotlin_str(&sdk_root.join(rel).display().to_string());
+        out.push_str(&format!("includeBuild(\"{dir}\") {{ name = \"{build_name}\" }}\n"));
+    }
     if has_camera {
         let cam = escape_kotlin_str(
             &sdk_root.join("packages/modules/camera/android").display().to_string(),
         );
         out.push_str(&format!(
             "\nincludeBuild(\"{cam}\") {{\n\
+             \x20   name = \"nve-module-camera-android\"\n\
              \x20   dependencySubstitution {{\n\
              \x20       substitute(module(\"dev.nve:camera\")).using(project(\":\"))\n\
              \x20   }}\n\
@@ -123,7 +135,7 @@ pub(crate) fn render_compose_build_gradle(
     let compile_sdk = target_sdk.max(36);
 
     let mut deps = String::from(
-        "    implementation(\"dev.nve:compose-kit\")\n\
+        "    implementation(\"dev.nve:nve-standard-android\")\n\
          \x20   implementation(\"androidx.activity:activity-compose:1.10.0\")\n",
     );
     if has_camera {

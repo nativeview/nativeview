@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
-GRADLEW="$REPO_ROOT/hosts/compose-kit/gradlew"
+GRADLEW="$REPO_ROOT/packages/backends/compose/gradlew"
 
 # Prefer a HotSpot/JBR JDK over Eclipse OpenJ9 (see docs/UPSTREAM.md).
 is_openj9() {

@@ -4,7 +4,7 @@ description: "Zero-GC Android JNI DirectByteBuffer slabs over libnve_runtime, Sc
 order: 6
 ---
 
-# Android & Jetpack Compose (`hosts/android-shell` + `hosts/compose-kit`)
+# Android & Jetpack Compose (`hosts/android-shell` + `packages/backends/{android,compose}`)
 
 Android hosts read the `NveSceneView` that `libnve_runtime` publishes (32-byte `NveNodeRow` rows, 16-byte `NveLayoutRect` rects, text/children slabs, delta indices, tables) straight from native memory into Java/Kotlin via persistent **`DirectByteBuffer`** views — binary, zero per-frame JNI object allocations, and zero GC pressure at 120fps.
 
@@ -41,7 +41,7 @@ cmake -S hosts/android-shell -B hosts/android-shell/build -G Ninja \
 On macOS arm64, running Android `build-tools/36.0.0/d8` under Eclipse OpenJ9 triggers a Scavenger GC assertion crash. `cargo nve build/run -t android` automatically detects OpenJ9 and switches `JAVA_HOME` to a HotSpot/JBR JDK (e.g., Android Studio JBR or Temurin 21).
 </Callout>
 
-## Jetpack Compose Kit (`hosts/compose-kit`)
+## Jetpack Compose Backend (`packages/backends/compose` + `packages/packs/standard-android`)
 
 `dev.nve.compose` is a drop-in Android Library Gradle module for embedding NVE Rust surfaces directly inside Jetpack Compose apps:
 
@@ -73,5 +73,5 @@ class MainActivity : ComponentActivity() {
 ```
 
 ```bash title="Run Compose JUnit 5 + Robolectric test suite"
-(cd hosts/compose-kit && ./run-tests.sh)
+(cd packages/backends/compose && ./run-tests.sh)
 ```

@@ -236,8 +236,13 @@ jobs:
             "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" "build-tools;36.0.0"
           fi
 
-      - name: Run Android Compose Kit unit tests
-        run: ./hosts/compose-kit/run-tests.sh testDebugUnitTest --console=plain
+      - name: Run Android & Compose backend, pack, and module unit tests
+        run: |
+          ./packages/backends/compose/gradlew -p packages/backends/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/run-tests.sh testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/linking/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/modules/camera/android/run-tests.sh testDebugUnitTest --no-daemon --console=plain
 
   macos:
     name: macOS (Rust + Skia + AppKit + iOS + SwiftUI + Flutter)

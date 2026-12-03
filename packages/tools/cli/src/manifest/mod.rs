@@ -97,7 +97,7 @@ pub enum AndroidShell {
     /// Zero-Gradle native Android View host (`hosts/android-shell`).
     #[default]
     View,
-    /// Jetpack Compose host (`hosts/compose-kit`).
+    /// Jetpack Compose host (`packages/backends/compose` + `packages/packs/standard-android`).
     Compose,
 }
 

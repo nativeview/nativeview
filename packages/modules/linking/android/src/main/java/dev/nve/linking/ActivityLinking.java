@@ -9,7 +9,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * The per-Activity Linking lifecycle shared by {@code hosts/android-shell} and
- * {@code hosts/compose-kit}. Each host Activity forwards four callbacks here:
+ * {@code packages/packs/standard-android}. Each host Activity forwards four callbacks here:
  *
  * <ul>
  *   <li><b>Surface identity:</b> every Activity instance gets a unique {@link #surfaceId()} for its

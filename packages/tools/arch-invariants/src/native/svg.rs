@@ -37,11 +37,11 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["NveSvgPicture.validate", "withCGContext", "nve_apple_cg_svg_render_bytes"],
     },
     Required {
-        file: "packages/core/host-android/src/main/java/dev/nve/android/NveSvgView.java",
+        file: "packages/backends/android/src/main/java/dev/nve/android/NveSvgView.java",
         tokens: &["path.quadTo", "path.cubicTo", "Path.FillType.EVEN_ODD", "SvgPicture.draw"],
     },
     Required {
-        file: "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSvgPainter.kt",
+        file: "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSvgPainter.kt",
         tokens: &["quadraticTo", "cubicTo", "PathFillType.EvenOdd", "clipRect(", "SvgPicture.draw"],
     },
     Required {
@@ -87,9 +87,9 @@ pub const CALL_SITES: &[Required] = &[
         tokens: &["NveSvgPictureRenderer.draw("],
     },
     Required { file: "packages/core/host-java/src/main/java/dev/nve/host/SceneSemantics.java", tokens: &["return Kind.SVG"] },
-    Required { file: "packages/core/host-android/src/main/java/dev/nve/android/NveSceneRenderer.java", tokens: &["case SVG"] },
+    Required { file: "packages/backends/android/src/main/java/dev/nve/android/NveSceneRenderer.java", tokens: &["case SVG"] },
     Required { file: "hosts/android-shell/android-app/src/dev/nve/android/NveMainActivity.java", tokens: &["NveAndroidViewSurface"] },
-    Required { file: "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSurface.kt", tokens: &["NveNodeKind.SVG", "NveSvgPainter()"] },
+    Required { file: "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSurface.kt", tokens: &["NveNodeKind.SVG", "NveSvgPainter()"] },
     Required { file: "packages/backends/flutter/lib/src/scene_painter.dart", tokens: &["NveSvgTablePainter()"] },
     Required { file: "hosts/gtk-shell/NveGtkHost.cpp", tokens: &["svg_.bind("] },
     Required { file: "hosts/gtk-shell/NveGtkReconciler.cpp", tokens: &["render_svg_to_cairo("] },

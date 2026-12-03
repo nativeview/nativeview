@@ -91,7 +91,7 @@ add_library(nve_android_shell SHARED
   NveAndroidDirectHostJni.cpp
   NveAndroidImageCacheJni.cpp
   ${_nve_direct_jni_sources}
-  # The Android Linking leaf (`dev.nve.linking.LinkingNative`), shared with `hosts/compose-kit`.
+  # The Android Linking leaf (`dev.nve.linking.LinkingNative`), shared with `packages/packs/standard-android`.
   "${NVE_REPO_ROOT}/packages/modules/linking/android/jni/NveLinkingAndroid.cpp"
 )
 target_include_directories(nve_android_shell PRIVATE

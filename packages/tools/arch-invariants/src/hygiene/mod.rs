@@ -114,13 +114,13 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
             || rel.starts_with("packages/packs/"))
             && rel
                 .split('/')
-                .any(|seg| matches!(seg, "build" | ".build" | ".gradle" | ".dart_tool"));
+                .any(|seg| matches!(seg, "build" | ".build" | ".gradle" | ".kotlin" | ".dart_tool"));
         if rel.starts_with("cxx/build") || is_host_build {
             violations.push(Violation::new(
                 rel,
                 0,
                 rel,
-                "Build directories (`cxx/build*`, `{hosts,packages/backends,packages/packs}/**/{build,.build,.gradle,.dart_tool}`) must never be tracked",
+                "Build directories (`cxx/build*`, `{hosts,packages/backends,packages/packs}/**/{build,.build,.gradle,.kotlin,.dart_tool}`) must never be tracked",
             ));
         }
 

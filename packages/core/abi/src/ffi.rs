@@ -1,6 +1,6 @@
 //! Modular zero-cost C ABI (`nve_get_interface`) shared between Rust (`nve-engine`),
 //! `libnve_runtime` (which attaches app modules to its surfaces), ObjC++ (`hosts/apple-common`),
-//! Kotlin/JNI (`hosts/android-shell`, `hosts/compose-kit`), Dart FFI (`packages/backends/flutter`),
+//! Kotlin/JNI (`hosts/android-shell`, `packages/backends/{android,compose}`), Dart FFI (`packages/backends/flutter`),
 //! Swift (`hosts/swiftui-kit`), and Tier-2 hot-swappable app `cdylib`s.
 //!
 //! Instead of a monolithic vtable that grows on every feature, each NVE module exports ONE
