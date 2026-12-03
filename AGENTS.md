@@ -47,7 +47,7 @@ High-signal invariants, engineering principles, and workflow rules. Keep this fi
 
 ## Quick Verification
 
-- **Agentic UI hot-reload loop**: iterate on Rust UI (`examples/*`, `packages/ui`, transitive workspace crates) with `cargo nve dev --package <pkg> --pair --auto-ports` (plus `--skia` or `--web`), boot Simulator once via `./hosts/ios-shell/run-simulator.sh --pair-dev`, and block after each save with `cargo nve dev wait <path> --require-host --json` (or omit `--require-host` to fall back to build-only when no host is attached; exit `0` = `applied`/`built`/`noop`, `1` = build/host error with structured `file:line:col` diagnostics, `2` = timeout/`not_running`/`no_hosts_connected`/`outside_watch_roots` -> Tier-3 host rebuild needed for `hosts/*`, `packages/core/{host-*,runtime,abi}`, native module `.m`/`.mm`/`.swift`/`.cpp`/`.kt`, or final PR verification; [docs/iteration-speed.md](docs/iteration-speed.md)).
+- **Agentic UI hot-reload loop**: iterate on Rust UI (`examples/*`, `packages/ui`, transitive workspace crates) with `cargo nve dev --package <pkg> --pair --auto-ports` (plus `--skia` or `--web`), boot Simulator once via `cargo nve run -t ios-sim --pair-dev`, and block after each save with `cargo nve dev wait <path> --require-host --json` (or omit `--require-host` to fall back to build-only when no host is attached; exit `0` = `applied`/`built`/`noop`, `1` = build/host error with structured `file:line:col` diagnostics, `2` = timeout/`not_running`/`no_hosts_connected`/`outside_watch_roots` -> Tier-3 host rebuild needed for `hosts/*`, `packages/core/{host-*,runtime,abi}`, native module `.m`/`.mm`/`.swift`/`.cpp`/`.kt`, or final PR verification; [docs/iteration-speed.md](docs/iteration-speed.md)).
 
 ```bash
 ./scripts/check-all.sh --quick

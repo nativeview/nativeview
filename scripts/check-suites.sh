@@ -420,156 +420,77 @@ suite_macos_appkit() {
     ctest --test-dir "$build_dir" --output-on-failure
 }
 
-# `clang++` for the iOS Simulator SDK with each `.mm` argument in its own process, all in parallel
-# (one driver checks its inputs one after another), on half the cores; the other arguments are the
-# flags.
-ios_sim_clang_each() {
-  local arg flags=() sources=()
-  for arg in "$@"; do
-    case "$arg" in *.mm) sources+=("$arg") ;; *) flags+=("$arg") ;; esac
-  done
-  printf '%s\0' ${sources[@]+"${sources[@]}"} |
-    xargs -0 -n 1 -P "$(( ($(sysctl -n hw.ncpu) + 1) / 2 ))" \
-      xcrun --sdk iphonesimulator clang++ ${flags[@]+"${flags[@]}"}
+has_ios_sim_target() {
+  command -v rustup >/dev/null 2>&1 \
+    && rustup target list --installed | grep -qx 'aarch64-apple-ios-sim'
 }
 
 # Steps chain with `&&`: errexit is off when a caller is a condition.
 suite_ios_simulator_sdk() {
   cd "$REPO_ROOT" || return 1
-  # 1. Default build (zero optional module includes / defines — proves zero coupling in apple-common).
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ihosts/apple-common/Sources/NveAppleCore/include \
-    hosts/apple-common/Sources/NveAppleCore/*.m &&
-  ios_sim_clang_each \
-    -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/core/host-cxx/include \
-    -Ipackages/modules/canvas/cxx/include \
-    -Ipackages/modules/svg/cxx/include \
-    -Ihosts/apple-common \
-    -Ihosts/apple-common/Sources/NveAppleCore/include \
-    -Ihosts/ios-shell \
-    hosts/apple-common/*.mm \
-    hosts/ios-shell/*.mm &&
-  # 2. Full Direct-FFI OS modules + opt-in native views & camera build.
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
-    packages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/nve_app_scene_uikit_core.m &&
+  local sdkroot
+  sdkroot="$(xcrun --sdk iphonesimulator --show-sdk-path)" || return 1
+  local rt_lib="$CARGO_TARGET_ROOT/aarch64-apple-ios-sim/debug/libnve_runtime.a"
+  local rt_prebuilt_args=()
+  local can_link=0
+  if has_ios_sim_target; then
+    SDKROOT="$sdkroot" IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+      cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch64-apple-ios-sim || return 1
+    rt_prebuilt_args=("-DNVE_RUNTIME_PREBUILT_LIB=$rt_lib")
+    can_link=1
+  fi
+
+  local base_dir="$BUILD_ROOT/ios-shell-base"
+  local all_dir="$BUILD_ROOT/ios-shell-all"
+  local common_cmake=(
+    ${CMAKE_GEN_ARGS[@]+"${CMAKE_GEN_ARGS[@]}"}
+    -DCMAKE_SYSTEM_NAME=iOS
+    -DCMAKE_OSX_SYSROOT=iphonesimulator
+    -DCMAKE_OSX_ARCHITECTURES=arm64
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0
+    -DCMAKE_BUILD_TYPE=Debug
+    -DNVE_SKIP_CODEGEN=ON
+    -DNVE_HOST_SANITIZE=OFF
+    ${rt_prebuilt_args[@]+"${rt_prebuilt_args[@]}"}
+  )
+
+  # 1. Default iOS Simulator host (`-DNVE_MODULES=""`): proves zero optional module coupling.
+  cmake -S hosts/ios-shell -B "$base_dir" "${common_cmake[@]}" -DNVE_MODULES="" || return 1
+  if [ "$can_link" -eq 1 ]; then
+    cmake --build "$base_dir" --target nve_ios_shell --parallel || return 1
+    if otool -L "$base_dir/nve_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+      echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
+      return 1
+    fi
+  else
+    cmake --build "$base_dir" --target nve_ios_shell_lib --parallel || return 1
+  fi
+
+  # 2. Full iOS Simulator host (`-DNVE_MODULES="camera;blur;video;webview"`).
+  cmake -S hosts/ios-shell -B "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="camera;blur;video;webview" || return 1
+  if [ "$can_link" -eq 1 ]; then
+    cmake --build "$all_dir" --target nve_ios_shell --parallel || return 1
+    otool -L "$all_dir/nve_ios_shell" | grep -q 'AVFoundation' || {
+      echo "error: full nve_ios_shell missing AVFoundation" >&2
+      return 1
+    }
+    otool -L "$all_dir/nve_ios_shell" | grep -q 'WebKit' || {
+      echo "error: full nve_ios_shell missing WebKit" >&2
+      return 1
+    }
+  else
+    cmake --build "$all_dir" --target nve_ios_shell_lib nve_blur_apple nve_video_view_apple nve_webview_view_apple nve_camera_apple --parallel || return 1
+  fi
+
+  # 3. visionOS Simulator syntax check on UIKit app-scene core (when xrsimulator SDK is installed).
   if xcrun --sdk xrsimulator --show-sdk-path >/dev/null 2>&1; then
     xcrun --sdk xrsimulator clang \
       -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
       -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
       packages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/nve_app_scene_uikit_core.m || return 1
-  fi &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/clipboard/apple/Sources/NveClipboardAppleCore/include \
-    packages/modules/clipboard/apple/Sources/NveClipboardAppleCore/nve_clipboard_apple_core.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/filesystem/apple/Sources/NveFilesystemAppleCore/include \
-    packages/modules/filesystem/apple/Sources/NveFilesystemAppleCore/nve_filesystem_apple_core.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/haptics/apple/Sources/NveHapticsAppleCore/include \
-    packages/modules/haptics/apple/Sources/NveHapticsAppleCore/nve_haptics_apple_core.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/secure-store/apple/Sources/NveSecureStoreAppleCore/include \
-    packages/modules/secure-store/apple/Sources/NveSecureStoreAppleCore/nve_secure_store_apple_core.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/linking/apple/Sources/NveLinkingAppleCore/include \
-    packages/modules/linking/apple/Sources/NveLinkingAppleCore/nve_linking_apple_core.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/system-env/apple/Sources/NveSystemEnvAppleCore/include \
-    packages/modules/system-env/apple/Sources/NveSystemEnvAppleCore/nve_system_env_apple_core.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/include \
-    packages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/blur/apple/Sources/NveBlurAppleCore/include \
-    packages/modules/blur/apple/Sources/NveBlurAppleCore/nve_blur_apple_core.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/video/apple/Sources/NveVideoAppleCore/include \
-    packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_core.m \
-    packages/modules/video/apple/Sources/NveVideoAppleCore/nve_video_apple_session.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \
-    packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_core.m \
-    packages/modules/webview/apple/Sources/NveWebViewAppleCore/nve_webview_apple_ops.m &&
-  xcrun --sdk iphonesimulator clang \
-    -std=c11 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -Ipackages/core/host-cxx/include \
-    -Ipackages/modules/camera/cxx/include \
-    -Ipackages/modules/camera/apple/Sources/NveCameraAppleCore/include \
-    -Ipackages/modules/camera/apple/Sources/NveCameraAppleCore \
-    packages/modules/camera/apple/Sources/NveCameraAppleCore/*.m &&
-  ios_sim_clang_each \
-    -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-    -DNVE_ENABLE_OS_MODULES=1 -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
-    -Ipackages/core/host-cxx/include \
-    -Ipackages/modules/canvas/cxx/include \
-    -Ipackages/modules/svg/cxx/include \
-    -Ipackages/modules/app-scene/cxx/include \
-    -Ipackages/modules/app-scene/apple \
-    -Ipackages/modules/app-scene/apple/Sources/NveAppSceneUiKitCore/include \
-    -Ipackages/modules/clipboard/cxx/include \
-    -Ipackages/modules/clipboard/apple \
-    -Ipackages/modules/clipboard/apple/Sources/NveClipboardAppleCore/include \
-    -Ipackages/modules/filesystem/cxx/include \
-    -Ipackages/modules/filesystem/apple \
-    -Ipackages/modules/filesystem/apple/Sources/NveFilesystemAppleCore/include \
-    -Ipackages/modules/secure-store/cxx/include \
-    -Ipackages/modules/secure-store/apple \
-    -Ipackages/modules/secure-store/apple/Sources/NveSecureStoreAppleCore/include \
-    -Ipackages/modules/linking/cxx/include \
-    -Ipackages/modules/linking/apple \
-    -Ipackages/modules/linking/apple/Sources/NveLinkingAppleCore/include \
-    -Ipackages/modules/system-env/cxx/include \
-    -Ipackages/modules/system-env/apple \
-    -Ipackages/modules/system-env/apple/Sources/NveSystemEnvAppleCore/include \
-    -Ipackages/modules/haptics/cxx/include \
-    -Ipackages/modules/haptics/apple \
-    -Ipackages/modules/haptics/apple/Sources/NveHapticsAppleCore/include \
-    -Ipackages/modules/desktop-menu/cxx/include \
-    -Ipackages/modules/desktop-menu/apple \
-    -Ipackages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/include \
-    -Ipackages/modules/blur/cxx/include \
-    -Ipackages/modules/blur/apple \
-    -Ipackages/modules/blur/apple/Sources/NveBlurAppleCore/include \
-    -Ipackages/modules/video/cxx/include \
-    -Ipackages/modules/video/apple \
-    -Ipackages/modules/video/apple/Sources/NveVideoAppleCore/include \
-    -Ipackages/modules/webview/cxx/include \
-    -Ipackages/modules/webview/apple \
-    -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \
-    -Ipackages/modules/camera/cxx/include \
-    -Ipackages/modules/camera/apple \
-    -Ipackages/modules/camera/apple/Sources/NveCameraAppleCore/include \
-    -Ihosts/apple-common \
-    -Ihosts/apple-common/Sources/NveAppleCore/include \
-    -Ihosts/ios-shell \
-    hosts/apple-common/*.mm \
-    hosts/ios-shell/*.mm \
-    packages/modules/app-scene/apple/NveAppSceneUiKit.mm \
-    packages/modules/clipboard/apple/*.mm \
-    packages/modules/filesystem/apple/*.mm \
-    packages/modules/secure-store/apple/*.mm \
-    packages/modules/linking/apple/*.mm \
-    packages/modules/system-env/apple/*.mm \
-    packages/modules/haptics/apple/*.mm \
-    packages/modules/desktop-menu/apple/*.mm \
-    packages/modules/blur/apple/*.mm \
-    packages/modules/video/apple/*.mm \
-    packages/modules/webview/apple/*.mm \
-    packages/modules/camera/apple/*.mm &&
+  fi
+
+  # 4. UIKit app-scene host unit test on macOS.
   local uikit_test_bin
   uikit_test_bin="$(mktemp -t nve_uikit_host_test_XXXXXX)"
   xcrun --sdk macosx clang++ -std=c++20 -fobjc-arc -Wall -Wextra -Werror \

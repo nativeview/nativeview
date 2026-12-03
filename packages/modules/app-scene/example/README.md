@@ -36,8 +36,11 @@ cargo nve run packages/modules/app-scene/example --shell skia
 ### iOS / iPadOS Simulator
 
 ```bash
-# Build & verify ios/build/NveAppSceneDemo.app (UIApplicationSupportsMultipleScenes = YES):
-./packages/modules/app-scene/example/ios/build-simulator.sh --debug
+# Build & verify NveAppSceneDemo.app (UIApplicationSupportsMultipleScenes = YES):
+cargo nve build packages/modules/app-scene/example -t ios-sim
+
+# Build, install, and launch in the iOS Simulator:
+cargo nve run packages/modules/app-scene/example -t ios-sim
 ```
 
 ### Android (Jetpack Compose + `AndroidAppSceneHost`)

@@ -236,6 +236,11 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             sdk_root: Some(root.clone()),
             http_port: 8090,
             direct: false,
+            device: None,
+            headless: false,
+            pair_only: false,
+            pair_uri: None,
+            pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
         },
@@ -255,6 +260,11 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             sdk_root: Some(root.clone()),
             http_port: 8090,
             direct: false,
+            device: None,
+            headless: false,
+            pair_only: false,
+            pair_uri: None,
+            pair_dev: false,
             dry_run: true,
             shell_args: vec!["--screenshot".into(), "out.png".into()],
         },
@@ -263,6 +273,36 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     .expect("camera macos screenshot direct dry-run");
     assert!(cam_macos_direct.contains("Contents/MacOS/NveCameraDemo --screenshot out.png"));
     assert!(!cam_macos_direct.contains("open -W -n"));
+
+    let cam_ios = run_run_command(
+        AppRunOptions {
+            app_path: Some(camera_dir),
+            package: None,
+            target: Some("ios-sim".into()),
+            shell: None,
+            release: false,
+            sdk_root: Some(root.clone()),
+            http_port: 8090,
+            direct: false,
+            device: Some("iPhone 16 Pro".into()),
+            headless: true,
+            pair_only: false,
+            pair_uri: None,
+            pair_dev: false,
+            dry_run: true,
+            shell_args: Vec::new(),
+        },
+        &root,
+    )
+    .expect("camera ios-sim dry-run");
+    assert!(cam_ios.contains("modules:  camera"));
+    assert!(cam_ios.contains("--target aarch64-apple-ios-sim"));
+    assert!(cam_ios.contains("-DCMAKE_SYSTEM_NAME=iOS"));
+    assert!(cam_ios.contains("-DNVE_MODULES=camera"));
+    assert!(cam_ios.contains("ios-sim-shell-debug-camera"));
+    assert!(cam_ios.contains("NveCameraDemo.app/libnve_app.dylib"));
+    assert!(cam_ios.contains("device   iPhone 16 Pro (headless=true)"));
+    assert!(cam_ios.contains("xcrun simctl launch iPhone 16 Pro dev.nve.camera.demo"));
 
     let scene_macos = run_build_command(
         AppBuildOptions {
@@ -291,6 +331,11 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             sdk_root: Some(root.clone()),
             http_port: 8093,
             direct: false,
+            device: None,
+            headless: false,
+            pair_only: false,
+            pair_uri: None,
+            pair_dev: false,
             dry_run: true,
             shell_args: Vec::new(),
         },
@@ -300,6 +345,81 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     assert!(scene_web.contains("--target wasm32-unknown-unknown"));
     assert!(scene_web.contains("ext  "));
     assert!(scene_web.contains("http://localhost:8093/"));
+}
+
+#[test]
+fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
+    use super::ios_bundle::{
+        ios_sim_cmake_configure_args, ios_sim_host_cache_dir, resolve_simulator_gui_app,
+        select_simulator_device, SimulatorGuiApp,
+    };
+
+    let sample_json = r#"{
+      "devices": {
+        "com.apple.CoreSimulator.SimRuntime.tvOS-18-0": [
+          {"udid": "TV-1", "name": "Apple TV", "state": "Booted", "isAvailable": true}
+        ],
+        "com.apple.CoreSimulator.SimRuntime.iOS-18-2": [
+          {"udid": "OLD-IPAD", "name": "iPad Air", "state": "Shutdown", "isAvailable": true},
+          {"udid": "BOOT-IPHONE", "name": "iPhone 16 Pro", "state": "Booted", "isAvailable": true}
+        ],
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
+          {"udid": "NEW-IPHONE", "name": "iPhone 17 Pro", "state": "Shutdown", "isAvailable": true},
+          {"udid": "UNAVAIL", "name": "iPhone 17 Max", "state": "Shutdown", "isAvailable": false}
+        ]
+      }
+    }"#;
+
+    // Default picks already-booted iPhone over newer shutdown iPhone.
+    let auto = select_simulator_device(sample_json, None).unwrap();
+    assert_eq!(auto.udid, "BOOT-IPHONE");
+
+    // Exact UDID and case-insensitive substring queries work.
+    assert_eq!(select_simulator_device(sample_json, Some("NEW-IPHONE")).unwrap().name, "iPhone 17 Pro");
+    assert_eq!(select_simulator_device(sample_json, Some("ipad air")).unwrap().udid, "OLD-IPAD");
+    assert!(select_simulator_device(sample_json, Some("iPhone 99")).is_err());
+
+    // When none booted, picks newest available iPhone.
+    let none_booted = sample_json.replace("\"Booted\"", "\"Shutdown\"");
+    assert_eq!(select_simulator_device(&none_booted, None).unwrap().udid, "NEW-IPHONE");
+
+    // Xcode 27 Simulator.app -> DeviceHub.app -> OpenByName fallback.
+    let tmp = std::env::temp_dir().join(format!("nve-ios-gui-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let dev_dir = tmp.join("Xcode.app/Contents/Developer");
+    std::fs::create_dir_all(&dev_dir).unwrap();
+    assert_eq!(resolve_simulator_gui_app(Some(&dev_dir)), SimulatorGuiApp::OpenByName);
+
+    let hub = tmp.join("Xcode.app/Contents/Applications/DeviceHub.app");
+    std::fs::create_dir_all(&hub).unwrap();
+    assert_eq!(resolve_simulator_gui_app(Some(&dev_dir)), SimulatorGuiApp::DeviceHubApp(hub));
+
+    let sim = dev_dir.join("Applications/Simulator.app");
+    std::fs::create_dir_all(&sim).unwrap();
+    assert_eq!(resolve_simulator_gui_app(Some(&dev_dir)), SimulatorGuiApp::SimulatorApp(sim));
+    let _ = std::fs::remove_dir_all(&tmp);
+
+    // Cache dir + CMake configure args lock.
+    let mods = vec!["camera".to_owned()];
+    assert_eq!(
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), false, &mods),
+        PathBuf::from("/tmp/t/nve-hosts/ios-sim-shell-debug-camera")
+    );
+    let cfg = ios_sim_cmake_configure_args(
+        Path::new("/sdk/hosts/ios-shell"),
+        Path::new("/tmp/b"),
+        false,
+        &mods,
+        Path::new("/tmp/t/aarch64-apple-ios-sim/debug/libnve_runtime.a"),
+        "17.0",
+        true,
+    );
+    assert!(cfg.contains(&"-DCMAKE_SYSTEM_NAME=iOS".to_owned()));
+    assert!(cfg.contains(&"-DCMAKE_OSX_SYSROOT=iphonesimulator".to_owned()));
+    assert!(cfg.contains(&"-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned()));
+    assert!(cfg.contains(&"-DCMAKE_OSX_DEPLOYMENT_TARGET=17.0".to_owned()));
+    assert!(cfg.contains(&"-DNVE_SKIP_CODEGEN=ON".to_owned()));
+    assert!(cfg.contains(&"-DNVE_MODULES=camera".to_owned()));
 }
 
 #[test]

@@ -50,7 +50,7 @@ impl Drop for TempFileGuard {
     }
 }
 
-fn run_checked(program: &str, args: &[String]) -> Result<(), String> {
+pub(crate) fn run_checked(program: &str, args: &[String]) -> Result<(), String> {
     let out = Command::new(program)
         .args(args)
         .output()
@@ -69,7 +69,7 @@ fn run_checked(program: &str, args: &[String]) -> Result<(), String> {
 }
 
 #[cfg(unix)]
-fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
+pub(crate) fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let perms = fs::Permissions::from_mode(mode);
     fs::set_permissions(path, perms)
@@ -77,7 +77,70 @@ fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
+pub(crate) fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
+    Ok(())
+}
+
+/// Ad-hoc signs an Apple `.app` bundle bottom-up (optional embedded dylib first, then the `.app`
+/// with `--identifier` and optional linted entitlements) and verifies with `--deep --strict`.
+pub(crate) fn sign_apple_bundle(
+    out_dir: &Path,
+    app_bundle: &Path,
+    executable: &str,
+    bundle_id: &str,
+    dylib_path: Option<&Path>,
+    manifest: &NveManifest,
+) -> Result<(), String> {
+    let ent_guard = match manifest.emit_apple_entitlements_plist() {
+        Some(ent_xml) => {
+            let tmp_ent = out_dir.join(format!(
+                ".{executable}.entitlements-{}.plist",
+                std::process::id()
+            ));
+            fs::write(&tmp_ent, ent_xml)
+                .map_err(|e| format!("failed to write '{}': {e}", tmp_ent.display()))?;
+            let guard = TempFileGuard(Some(tmp_ent.clone()));
+            run_checked("plutil", &["-lint".to_owned(), tmp_ent.display().to_string()])?;
+            guard
+        }
+        None => TempFileGuard(None),
+    };
+
+    if let Some(dylib) = dylib_path {
+        run_checked(
+            "codesign",
+            &[
+                "--force".to_owned(),
+                "--sign".to_owned(),
+                "-".to_owned(),
+                dylib.display().to_string(),
+            ],
+        )?;
+    }
+
+    let mut app_sign_args = vec![
+        "--force".to_owned(),
+        "--sign".to_owned(),
+        "-".to_owned(),
+        "--identifier".to_owned(),
+        bundle_id.to_owned(),
+    ];
+    if let Some(ent_path) = ent_guard.0.as_ref() {
+        app_sign_args.push("--entitlements".to_owned());
+        app_sign_args.push(ent_path.display().to_string());
+    }
+    app_sign_args.push(app_bundle.display().to_string());
+    run_checked("codesign", &app_sign_args)?;
+    run_checked(
+        "codesign",
+        &[
+            "--verify".to_owned(),
+            "--deep".to_owned(),
+            "--strict".to_owned(),
+            app_bundle.display().to_string(),
+        ],
+    )?;
+    drop(ent_guard);
     Ok(())
 }
 
@@ -144,55 +207,47 @@ pub(crate) fn package_macos_app_bundle(
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
-    // 4. Optional temporary entitlements plist outside the `.app` bundle (linted + auto-deleted).
-    let ent_guard = match manifest.emit_apple_entitlements_plist() {
-        Some(ent_xml) => {
-            let tmp_ent = out_dir.join(format!(
-                ".{executable}.entitlements-{}.plist",
-                std::process::id()
-            ));
-            fs::write(&tmp_ent, ent_xml)
-                .map_err(|e| format!("failed to write '{}': {e}", tmp_ent.display()))?;
-            let guard = TempFileGuard(Some(tmp_ent.clone()));
-            run_checked("plutil", &["-lint".to_owned(), tmp_ent.display().to_string()])?;
-            guard
-        }
-        None => TempFileGuard(None),
-    };
-
-    // 5. Ad-hoc sign bottom-up (dylib first, then `.app` bundle) and verify strictly.
-    run_checked(
-        "codesign",
-        &[
-            "--force".to_owned(),
-            "--sign".to_owned(),
-            "-".to_owned(),
-            dylib_path.display().to_string(),
-        ],
+    // 4. Ad-hoc sign bottom-up (dylib first, then `.app` bundle) and verify strictly.
+    sign_apple_bundle(
+        out_dir,
+        &app_bundle,
+        &executable,
+        &bundle_id,
+        Some(&dylib_path),
+        manifest,
     )?;
-    let mut app_sign_args = vec![
-        "--force".to_owned(),
-        "--sign".to_owned(),
-        "-".to_owned(),
-        "--identifier".to_owned(),
-        bundle_id.clone(),
-    ];
-    if let Some(ent_path) = ent_guard.0.as_ref() {
-        app_sign_args.push("--entitlements".to_owned());
-        app_sign_args.push(ent_path.display().to_string());
-    }
-    app_sign_args.push(app_bundle.display().to_string());
-    run_checked("codesign", &app_sign_args)?;
-    run_checked(
-        "codesign",
-        &[
-            "--verify".to_owned(),
-            "--deep".to_owned(),
-            "--strict".to_owned(),
-            app_bundle.display().to_string(),
-        ],
-    )?;
-    drop(ent_guard);
 
     Ok(MacosBundleOutput { app_bundle, executable_path, dylib_path, plist_path, bundle_id })
+}
+
+/// Launches a packaged macOS `.app` bundle either directly (`Contents/MacOS/<Executable>`) or via
+/// `open -W -n`.
+pub(crate) fn launch_macos_app(
+    app_bundle: &Path,
+    executable: &Path,
+    direct_exec: bool,
+    shell_args: &[String],
+) -> Result<(), String> {
+    if direct_exec {
+        println!("==> Running {} directly...", executable.display());
+        let status = Command::new(executable)
+            .args(shell_args)
+            .status()
+            .map_err(|e| format!("failed to spawn '{}': {e}", executable.display()))?;
+        if !status.success() {
+            return Err(format!("app exited with {status}"));
+        }
+    } else {
+        let mut cmd = Command::new("open");
+        cmd.args(["-W", "-n"]).arg(app_bundle);
+        if !shell_args.is_empty() {
+            cmd.arg("--args").args(shell_args);
+        }
+        println!("==> Launching {}...", app_bundle.display());
+        let status = cmd.status().map_err(|e| format!("failed to spawn `open`: {e}"))?;
+        if !status.success() {
+            return Err(format!("app exited with {status}"));
+        }
+    }
+    Ok(())
 }

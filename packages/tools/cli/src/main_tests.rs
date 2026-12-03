@@ -442,6 +442,39 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         "run",
         "packages/modules/app-scene/example",
         "--target",
+        "ios-sim",
+        "--device",
+        "iPhone 16 Pro",
+        "--headless",
+        "--pair-uri",
+        "nve://pair?host=127.0.0.1:9000",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Run {
+            target,
+            device,
+            headless,
+            pair_uri,
+            dry_run,
+            ..
+        } => {
+            assert_eq!(target.as_deref(), Some("ios-sim"));
+            assert_eq!(device.as_deref(), Some("iPhone 16 Pro"));
+            assert!(headless);
+            assert_eq!(pair_uri.as_deref(), Some("nve://pair?host=127.0.0.1:9000"));
+            assert!(dry_run);
+        }
+        _ => panic!("expected Run"),
+    }
+
+    match Cli::try_parse_from([
+        "nve",
+        "run",
+        "packages/modules/app-scene/example",
+        "--target",
         "web",
         "--http-port",
         "8095",

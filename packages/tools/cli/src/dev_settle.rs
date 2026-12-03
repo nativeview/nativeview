@@ -305,7 +305,7 @@ pub(crate) fn evaluate_settled(
                 hosts,
                 watched_roots,
                 "build succeeded, but no host is connected to acknowledge it".to_owned(),
-                Some("Connect Skia (`--skia`), Web (`http://127.0.0.1:<web_port>`), or iOS Simulator (`./hosts/ios-shell/run-simulator.sh --pair-dev`), or pass `--wait-for build`.".to_owned()),
+                Some("Connect Skia (`--skia`), Web (`http://127.0.0.1:<web_port>`), or iOS Simulator (`cargo nve run -t ios-sim --pair-dev`), or pass `--wait-for build`.".to_owned()),
             ));
         }
         return Some(ControlResponse {

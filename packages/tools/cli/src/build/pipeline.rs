@@ -3,22 +3,20 @@
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
-use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, RwLock};
 
 use nve_cli::manifest::{AppPresenceConfig, NveManifest};
 
 use super::host_cache::{ensure_host_shell, HostShell};
-use super::macos_bundle::package_macos_app_bundle;
-use super::plan_format::format_app_plan;
-use super::web_bundle::{build_web_app, copy_file_ensuring_parent};
+use super::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
+use super::macos_bundle::{launch_macos_app, package_macos_app_bundle};
+use super::plan_format::{format_app_plan, PlanRunOptions};
+use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
     absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_sdk, AppContext,
     AppSelector, ArtifactKind, BuildArtifactSpec, NveSdkRoot,
 };
-use crate::static_http::Redirect;
 
 pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
@@ -102,6 +100,11 @@ pub(crate) struct AppRunOptions {
     pub sdk_root: Option<PathBuf>,
     pub http_port: u16,
     pub direct: bool,
+    pub device: Option<String>,
+    pub headless: bool,
+    pub pair_only: bool,
+    pub pair_uri: Option<String>,
+    pub pair_dev: bool,
     pub dry_run: bool,
     pub shell_args: Vec<String>,
 }
@@ -145,6 +148,12 @@ pub(crate) struct ResolvedBuildPlan {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum BuiltAppArtifact {
     MacosApp { app_bundle: PathBuf, executable: PathBuf, dylib: PathBuf, bundle_id: String },
+    IosSimApp {
+        app_bundle: PathBuf,
+        executable: PathBuf,
+        dylib: Option<PathBuf>,
+        bundle_id: String,
+    },
     DesktopStaged { shell_binary: PathBuf, app_dylib: PathBuf, shell: HostShell },
     WebBundle { pwa_dir: PathBuf, extension_dir: Option<PathBuf> },
 }
@@ -313,7 +322,7 @@ pub(crate) fn desktop_shell_launch_args(
 
 fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
     let required = match target {
-        BuildTarget::Macos => "macos",
+        BuildTarget::Macos | BuildTarget::IosSim => "macos",
         BuildTarget::Linux => "linux",
         BuildTarget::Windows => "windows",
         _ => return Ok(()),
@@ -333,11 +342,19 @@ fn execute_build(
     sdk_root: &NveSdkRoot,
     manifest: &NveManifest,
     plan: &ResolvedBuildPlan,
+    pair_only: bool,
 ) -> Result<BuiltAppArtifact, String> {
     match plan.target {
-        BuildTarget::IosSim => Err(
-            "--target ios-sim is not implemented yet (planned for Slice 2); use `nve xcframework` for Apple Tier-3 staticlibs".to_owned(),
-        ),
+        BuildTarget::IosSim => {
+            ensure_matching_host_os(BuildTarget::IosSim)?;
+            let bundle = build_ios_sim_app(app, sdk_root, manifest, &plan.out_dir, plan.release, pair_only)?;
+            Ok(BuiltAppArtifact::IosSimApp {
+                app_bundle: bundle.app_bundle,
+                executable: bundle.executable_path,
+                dylib: bundle.dylib_path,
+                bundle_id: bundle.bundle_id,
+            })
+        }
         BuildTarget::Android => {
             Err("--target android is not implemented yet (planned for Slice 3)".to_owned())
         }
@@ -442,10 +459,10 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
 
     if opts.dry_run {
-        return Ok(format_app_plan(&app, &sdk_root, &manifest, &plan, None, false, &[]));
+        return Ok(format_app_plan(&app, &sdk_root, &manifest, &plan, None));
     }
 
-    let built = execute_build(&app, &sdk_root, &manifest, &plan)?;
+    let built = execute_build(&app, &sdk_root, &manifest, &plan, false)?;
     let mut summary = String::from("==> Build complete:\n");
     match built {
         BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id } => {
@@ -455,6 +472,16 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
                 executable.display(),
                 dylib.display(),
             ));
+        }
+        BuiltAppArtifact::IosSimApp { app_bundle, executable, dylib, bundle_id } => {
+            summary.push_str(&format!(
+                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n",
+                app_bundle.display(),
+                executable.display(),
+            ));
+            if let Some(d) = dylib {
+                summary.push_str(&format!("    dylib:     {}\n", d.display()));
+            }
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
             summary.push_str(&format!(
@@ -473,11 +500,30 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     Ok(summary)
 }
 
-pub(crate) fn run_run_command(opts: AppRunOptions, cwd: &Path) -> Result<String, String> {
+pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<String, String> {
     let target_pre = match opts.target.as_deref() {
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
+    let mut resolved_pair_uri = opts.pair_uri.clone();
+    if opts.pair_dev && !opts.dry_run {
+        let (ws_root, target_dir) = crate::dev_session::fast_workspace_and_target_dir()
+            .ok_or_else(|| "could not locate workspace root for --pair-dev".to_owned())?;
+        let session = crate::dev_session::discover_live_session(
+            &target_dir,
+            &ws_root,
+            opts.package.as_deref(),
+        )?;
+        let uri = session.pair_uri.ok_or_else(|| {
+            "live `nve dev` session has no pair_uri; start it with `--pair`".to_owned()
+        })?;
+        resolved_pair_uri = Some(uri);
+        if opts.app_path.is_none() && opts.package.is_none() {
+            opts.package = Some(session.package);
+        }
+    }
+    let pair_only = opts.pair_only || opts.pair_dev || resolved_pair_uri.is_some();
+
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
     let (app, sdk_root) = resolve_app_and_sdk(
         &selector,
@@ -497,36 +543,38 @@ pub(crate) fn run_run_command(opts: AppRunOptions, cwd: &Path) -> Result<String,
             &sdk_root,
             &manifest,
             &plan,
-            Some(opts.http_port),
-            opts.direct,
-            &opts.shell_args,
+            Some(PlanRunOptions {
+                http_port: opts.http_port,
+                direct: opts.direct,
+                device: opts.device.as_deref(),
+                headless: opts.headless,
+                pair_only,
+                pair_uri: resolved_pair_uri.as_deref(),
+                shell_args: &opts.shell_args,
+            }),
         ));
     }
 
-    let built = execute_build(&app, &sdk_root, &manifest, &plan)?;
+    let built = execute_build(&app, &sdk_root, &manifest, &plan, pair_only)?;
     match built {
         BuiltAppArtifact::MacosApp { app_bundle, executable, .. } => {
-            if should_direct_exec_macos(opts.direct, &opts.shell_args) {
-                println!("==> Running {} directly...", executable.display());
-                let status = Command::new(&executable)
-                    .args(&opts.shell_args)
-                    .status()
-                    .map_err(|e| format!("failed to spawn '{}': {e}", executable.display()))?;
-                if !status.success() {
-                    return Err(format!("app exited with {status}"));
-                }
-            } else {
-                let mut cmd = Command::new("open");
-                cmd.args(["-W", "-n"]).arg(&app_bundle);
-                if !opts.shell_args.is_empty() {
-                    cmd.arg("--args").args(&opts.shell_args);
-                }
-                println!("==> Launching {}...", app_bundle.display());
-                let status = cmd.status().map_err(|e| format!("failed to spawn `open`: {e}"))?;
-                if !status.success() {
-                    return Err(format!("app exited with {status}"));
-                }
-            }
+            launch_macos_app(
+                &app_bundle,
+                &executable,
+                should_direct_exec_macos(opts.direct, &opts.shell_args),
+                &opts.shell_args,
+            )?;
+            Ok(String::new())
+        }
+        BuiltAppArtifact::IosSimApp { app_bundle, bundle_id, .. } => {
+            launch_ios_sim_app(
+                &app_bundle,
+                &bundle_id,
+                opts.device.as_deref(),
+                opts.headless,
+                resolved_pair_uri.as_deref(),
+                &opts.shell_args,
+            )?;
             Ok(String::new())
         }
         BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, shell } => {
@@ -542,33 +590,7 @@ pub(crate) fn run_run_command(opts: AppRunOptions, cwd: &Path) -> Result<String,
             Ok(String::new())
         }
         BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
-            let addr = ("127.0.0.1", opts.http_port);
-            let listener = TcpListener::bind(addr).map_err(|e| {
-                format!("failed to bind http://127.0.0.1:{}: {e}", opts.http_port)
-            })?;
-            let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(opts.http_port);
-            println!("==> Serving {} at http://localhost:{bound_port}/", pwa_dir.display());
-            if let Some(ext) = extension_dir {
-                println!("    Extension (MV3): {}", ext.display());
-            }
-            let redirect: Option<Redirect> = (manifest.web.index != "index.html").then(|| {
-                let target_index = format!("/{}", manifest.web.index);
-                Arc::new(move |req_target: &str, _host: Option<&str>| {
-                    let (path_only, query) = match req_target.split_once('?') {
-                        Some((p, q)) => (p, Some(q)),
-                        None => (req_target, None),
-                    };
-                    if path_only == "/" {
-                        Some(match query {
-                            Some(q) => format!("{target_index}?{q}"),
-                            None => target_index.clone(),
-                        })
-                    } else {
-                        None
-                    }
-                }) as Redirect
-            });
-            crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), redirect);
+            serve_web_bundle(pwa_dir, extension_dir, &manifest.web.index, opts.http_port)?;
             Ok(String::new())
         }
     }

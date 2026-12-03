@@ -202,6 +202,21 @@ pub(crate) enum Commands {
         /// Exec macOS `Contents/MacOS/<Executable>` directly instead of `open -W -n` (auto-enabled for `--screenshot` / `--help`).
         #[arg(long, default_value_t = false)]
         direct: bool,
+        /// Target iOS Simulator UDID or device name (used with `--target ios-sim`).
+        #[arg(long, value_name = "UDID_OR_NAME")]
+        device: Option<String>,
+        /// Do not open the Simulator GUI app when launching `--target ios-sim`.
+        #[arg(long, default_value_t = false)]
+        headless: bool,
+        /// Build/launch `--target ios-sim` without bundling a local iOS Rust cdylib (connect via pairing).
+        #[arg(long, default_value_t = false)]
+        pair_only: bool,
+        /// Connect launched `--target ios-sim` shell to a live `nve dev --pair` or `nve pair` URI (implies `--pair-only`).
+        #[arg(long, value_name = "URI")]
+        pair_uri: Option<String>,
+        /// Auto-discover the active worktree's `nve dev --pair` URI from `session.json` (implies `--pair-only`).
+        #[arg(long, default_value_t = false)]
+        pair_dev: bool,
         /// Print the deterministic build + launch plan without executing.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
@@ -452,6 +467,11 @@ fn main() {
             sdk_root,
             http_port,
             direct,
+            device,
+            headless,
+            pair_only,
+            pair_uri,
+            pair_dev,
             dry_run,
             shell_args,
         } => build::cmd_run(AppRunOptions {
@@ -463,6 +483,11 @@ fn main() {
             sdk_root,
             http_port,
             direct,
+            device,
+            headless,
+            pair_only,
+            pair_uri,
+            pair_dev,
             dry_run,
             shell_args,
         }),

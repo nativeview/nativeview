@@ -116,3 +116,43 @@ pub(crate) fn build_web_app(
 
     Ok(BuiltWebBundle { pwa_dir, extension_dir })
 }
+
+/// Serves a built Web PWA bundle over `127.0.0.1:<http_port>`, redirecting `/` to
+/// `/{manifest.web.index}` when a non-default index filename is configured.
+pub(crate) fn serve_web_bundle(
+    pwa_dir: PathBuf,
+    extension_dir: Option<PathBuf>,
+    index: &str,
+    http_port: u16,
+) -> Result<(), String> {
+    use std::net::TcpListener;
+    use std::sync::{Arc, RwLock};
+    use crate::static_http::Redirect;
+
+    let listener = TcpListener::bind(("127.0.0.1", http_port))
+        .map_err(|e| format!("failed to bind http://127.0.0.1:{http_port}: {e}"))?;
+    let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(http_port);
+    println!("==> Serving {} at http://localhost:{bound_port}/", pwa_dir.display());
+    if let Some(ext) = extension_dir {
+        println!("    Extension (MV3): {}", ext.display());
+    }
+    let redirect: Option<Redirect> = (index != "index.html").then(|| {
+        let target_index = format!("/{index}");
+        Arc::new(move |req_target: &str, _host: Option<&str>| {
+            let (path_only, query) = match req_target.split_once('?') {
+                Some((p, q)) => (p, Some(q)),
+                None => (req_target, None),
+            };
+            if path_only == "/" {
+                Some(match query {
+                    Some(q) => format!("{target_index}?{q}"),
+                    None => target_index.clone(),
+                })
+            } else {
+                None
+            }
+        }) as Redirect
+    });
+    crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), redirect);
+    Ok(())
+}

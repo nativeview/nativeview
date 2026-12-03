@@ -710,13 +710,6 @@ fn nve_toml_matches_real_platform_manifests_and_mv3_csp() {
         Some(vec!["popup.js"])
     );
 
-    // iOS Info.plist enables multi-scene matching [app].multi_scene = true.
-    let ios_plist = std::fs::read_to_string(example_dir.join("ios/Info.plist"))
-        .expect("ios/Info.plist must exist")
-        .replace("\r\n", "\n");
-    assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n    <true/>"));
-    assert!(ios_plist.contains("<key>UISceneConfigurations</key>"));
-
     // Android manifest enables PiP & resizeableActivity matching [app].pip = true.
     let android_manifest =
         std::fs::read_to_string(example_dir.join("android/src/main/AndroidManifest.xml"))

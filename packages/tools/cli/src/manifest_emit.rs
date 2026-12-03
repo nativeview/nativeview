@@ -142,7 +142,9 @@ pub(super) fn emit_ios_info_plist(manifest: &NveManifest, info: &ManifestAppInfo
          \x20   <string>UIInterfaceOrientationPortrait</string>\n\
          \x20   <string>UIInterfaceOrientationLandscapeLeft</string>\n\
          \x20   <string>UIInterfaceOrientationLandscapeRight</string>\n\
-         \x20 </array>\n",
+         \x20 </array>\n\
+         \x20 <key>UIViewControllerBasedStatusBarAppearance</key>\n\
+         \x20 <true/>\n",
     );
     out.push_str("  <key>UIApplicationSceneManifest</key>\n  <dict>\n");
     push_plist_bool(&mut out, "    ", "UIApplicationSupportsMultipleScenes", manifest.app.multi_scene);

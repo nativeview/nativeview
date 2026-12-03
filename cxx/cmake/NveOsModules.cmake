@@ -87,17 +87,19 @@ function(nve_add_apple_os_modules)
       "${CMAKE_BINARY_DIR}/nve_os_modules/camera"
     )
   endif()
-  set(NVE_APPLE_OS_MODULE_TARGETS
+  set(_apple_os_targets
     nve::clipboard_apple
     nve::filesystem_apple
     nve::secure_store_apple
     nve::linking_apple
     nve::system_env_apple
     nve::haptics_apple
-    nve::desktop_menu_apple
     nve::app_scene_apple
-    PARENT_SCOPE
   )
+  if(NOT IOS)
+    list(APPEND _apple_os_targets nve::desktop_menu_apple)
+  endif()
+  set(NVE_APPLE_OS_MODULE_TARGETS ${_apple_os_targets} PARENT_SCOPE)
 endfunction()
 
 # Declarative OS-first leaf resolver for a single OS capability module.
@@ -259,7 +261,7 @@ function(nve_configure_host_modules)
   set(_camera_accessor "  [[nodiscard]] void* camera_core() noexcept { return nullptr; }")
   set(_view_plugins_fn "")
 
-  if(_arg_HOST STREQUAL "macos")
+  if(_arg_HOST STREQUAL "macos" OR _arg_HOST STREQUAL "ios")
     if("blur" IN_LIST _mods)
       _nve_ensure_apple_opt_module("blur/apple" nve::blur_apple nve_blur_apple)
       target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::blur_apple)

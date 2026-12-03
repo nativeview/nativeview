@@ -25,7 +25,7 @@ Every upstream bug, platform SDK quirk, or toolchain footgun discovered during d
 
 ### Xcode 27 & iOS 27 Simulator SDK (`iPhoneSimulator27.0.sdk`)
 
-- **`Simulator.app` replaced by `DeviceHub.app`** — `open -a Simulator` fails on Xcode 27 because the GUI moved to `Xcode.app/Contents/Applications/DeviceHub.app`. **Mitigation:** `hosts/ios-shell/run-simulator.sh` falls back to `DeviceHub.app` and treats GUI launch as non-fatal.
+- **`Simulator.app` replaced by `DeviceHub.app`** — `open -a Simulator` fails on Xcode 27 because the GUI moved to `Xcode.app/Contents/Applications/DeviceHub.app`. **Mitigation:** `cargo nve run -t ios-sim` (`packages/tools/cli/src/build/ios_bundle.rs`) falls back to `DeviceHub.app` and treats GUI launch as non-fatal.
 - **Fatal `SIGTRAP` without `UIScene` adoption** — Creating a `UIWindow` in `UIApplicationDelegate` without `UIApplicationSceneManifest` traps immediately in `UIKitCore`. **Mitigation:** `hosts/ios-shell/Info.plist` + `main.mm` adopt `NveIosSceneDelegate` (`UIWindowSceneDelegate`).
 
 ### GTK 4 (`gtk4 4.24.2`)
