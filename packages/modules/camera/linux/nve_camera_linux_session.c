@@ -30,13 +30,21 @@ void nve_cam_linux_session_release(NveCamLinuxSession* s) {
   }
 }
 
+static void session_clear_latest_locked(NveCamLinuxSession* s) {
+  s->latest.len = 0u;
+  s->latest.width = 0u;
+  s->latest.height = 0u;
+}
+
 void nve_cam_linux_session_begin_close(NveCamLinuxSession* s) {
   if (s == NULL) return;
   atomic_store_explicit(&s->closed, true, memory_order_release);
+  atomic_store_explicit(&s->active, false, memory_order_release);
   nve_cam_linux_session_stop_zoom_ramp(s, true);
 
   pthread_mutex_lock(&s->state_lock);
   atomic_store_explicit(&s->recording_active, false, memory_order_release);
+  session_clear_latest_locked(s);
   NveCamLinuxRecorder* rec = s->recorder;
   s->recorder = NULL;
   const NveCamLinuxBackendVtable* backend = s->backend;
@@ -102,6 +110,7 @@ static NveCamLinuxSession* session_alloc(NveCameraLinuxCore* core, NveSurfaceTok
   s->core = core;
   s->surface = nve_cam_linux_canonicalize_surface(surface);
   atomic_init(&s->closed, false);
+  atomic_init(&s->active, false);
   atomic_init(&s->recording_active, false);
   atomic_init(&s->photo_waiters, 0u);
   s->current_zoom = 1.0f;
@@ -229,7 +238,7 @@ int32_t nve_cam_linux_op_open_session(
 
   pthread_mutex_lock(&s->state_lock);
   s->backend_handle = handle;
-  s->active = cfg.active;
+  atomic_store_explicit(&s->active, cfg.active, memory_order_release);
   apply_initial_controls_locked(s, &cfg);
   pthread_mutex_unlock(&s->state_lock);
 
@@ -276,7 +285,8 @@ int32_t nve_cam_linux_op_configure_session(
   }
   if (s->headless) {
     pthread_mutex_lock(&s->state_lock);
-    s->active = cfg.active;
+    atomic_store_explicit(&s->active, cfg.active, memory_order_release);
+    if (!cfg.active) session_clear_latest_locked(s);
     s->hdr_enabled = cfg.enable_hdr;
     if (isfinite(cfg.target_fps) && cfg.target_fps > 0.0f) s->target_fps = cfg.target_fps;
     apply_initial_controls_locked(s, &cfg);
@@ -301,6 +311,7 @@ int32_t nve_cam_linux_op_configure_session(
   pthread_mutex_lock(&s->state_lock);
   void* old_handle = s->backend_handle;
   s->backend_handle = NULL;
+  session_clear_latest_locked(s);
   pthread_mutex_unlock(&s->state_lock);
   if (old_handle != NULL && s->backend->close_stream != NULL) s->backend->close_stream(old_handle);
 
@@ -330,7 +341,8 @@ int32_t nve_cam_linux_op_configure_session(
   s->target_fps = fps;
   s->hdr_enabled = cfg.enable_hdr && fmt.supports_hdr;
   s->backend_handle = new_handle;
-  s->active = cfg.active;
+  atomic_store_explicit(&s->active, cfg.active, memory_order_release);
+  if (!cfg.active) session_clear_latest_locked(s);
   apply_initial_controls_locked(s, &cfg);
   const NveSurfaceToken tok = s->surface;
   pthread_mutex_unlock(&s->state_lock);
@@ -357,7 +369,8 @@ int32_t nve_cam_linux_op_set_active(
   if (atomic_load_explicit(&s->closed, memory_order_acquire)) {
     rc = NVE_MOD_NOT_FOUND;
   } else {
-    s->active = (active != 0u);
+    atomic_store_explicit(&s->active, active != 0u, memory_order_release);
+    if (active == 0u) session_clear_latest_locked(s);
     if (!s->headless && s->backend != NULL && s->backend->set_active != NULL &&
         s->backend_handle != NULL) {
       backend = s->backend;
@@ -369,6 +382,11 @@ int32_t nve_cam_linux_op_set_active(
   pthread_mutex_unlock(&s->state_lock);
   if (handle != NULL) {
     rc = backend->set_active(handle, active != 0u);
+    if (active == 0u) {
+      pthread_mutex_lock(&s->state_lock);
+      if (!atomic_load_explicit(&s->active, memory_order_acquire)) session_clear_latest_locked(s);
+      pthread_mutex_unlock(&s->state_lock);
+    }
     if (backend->release_stream != NULL) backend->release_stream(handle);
   }
   nve_cam_linux_session_release(s);
@@ -400,6 +418,7 @@ uint32_t nve_camera_linux_core_insert_headless_session(
   NveCamLinuxSession* s = session_alloc(core, surface);
   if (s == NULL) return 0u;
   s->headless = true;
+  atomic_store_explicit(&s->active, true, memory_order_release);
   s->width = 640u;
   s->height = 480u;
   s->device.min_zoom = 1.0f;

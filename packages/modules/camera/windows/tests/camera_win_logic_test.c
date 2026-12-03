@@ -295,6 +295,20 @@ static void test_photo_paths_orientation_surface_and_ops_abi(void) {
   CHECK(ops.reserved == NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED);
   CHECK(ops.schema_hash == NVE_MOD_CAMERA_SCHEMA_HASH);
   CHECK(ops.host_ctx == &dummy_ctx);
+  CHECK(ops.take_snapshot == NULL);
+
+  /* Snapshot quality normalization + snapshot stem path resolution. */
+  CHECK(nve_camera_win_normalize_snapshot_quality(0u) ==
+        (uint8_t)NVE_CAMERA_DEFAULT_SNAPSHOT_QUALITY);
+  CHECK(nve_camera_win_normalize_snapshot_quality(1u) == 1u);
+  CHECK(nve_camera_win_normalize_snapshot_quality(85u) == 85u);
+  CHECK(nve_camera_win_normalize_snapshot_quality(100u) == 100u);
+  CHECK(nve_camera_win_normalize_snapshot_quality(101u) == 100u);
+  CHECK(nve_camera_win_normalize_snapshot_quality(255u) == 100u);
+  nve_camera_win_resolve_photo_paths(
+      "", "C:\\Temp\\", "nve-snapshot-1", NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG,
+      main_buf, sizeof(main_buf), raw_buf, sizeof(raw_buf));
+  CHECK(strcmp(main_buf, "C:\\Temp\\nve-snapshot-1.jpg") == 0 && raw_buf[0] == '\0');
 }
 
 int main(void) {

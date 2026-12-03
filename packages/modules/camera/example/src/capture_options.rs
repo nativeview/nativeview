@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use dioxus_signals::{ReadableExt, WritableExt};
 use nve_camera::{
     negotiate_format, CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
-    CameraPhotoQualityPrioritization, DirectCameraClient, PhotoCaptureFormat,
+    CameraPhotoQualityPrioritization, CapturedPhoto, DirectCameraClient, PhotoCaptureFormat,
 };
 use nve_dioxus::DirectHostHandle;
 
@@ -393,5 +393,85 @@ pub fn reconfigure_active_session(
     } else if started.is_none() {
         prev.restore(signals);
         signals.set_status("Direct camera host unavailable");
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static SNAPSHOT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+pub struct SnapshotTimer {
+    #[cfg(not(target_arch = "wasm32"))]
+    started: std::time::Instant,
+    #[cfg(target_arch = "wasm32")]
+    started_ms: f64,
+}
+
+impl SnapshotTimer {
+    pub fn start() -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            Self {
+                started: std::time::Instant::now(),
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self {
+                started_ms: Self::wasm_now_ms(),
+            }
+        }
+    }
+
+    pub fn elapsed_ms(&self) -> f64 {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.started.elapsed().as_secs_f64() * 1000.0
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            (Self::wasm_now_ms() - self.started_ms).max(0.0)
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn wasm_now_ms() -> f64 {
+        #[cfg(feature = "web")]
+        {
+            web_sys::window()
+                .and_then(|w| w.performance())
+                .map_or(0.0, |p| p.now())
+        }
+        #[cfg(not(feature = "web"))]
+        {
+            0.0
+        }
+    }
+}
+
+pub fn format_captured_snapshot(photo: &CapturedPhoto, elapsed_ms: f64) -> String {
+    format!(
+        "Snapshot ({elapsed_ms:.1} ms): {}x{} · {}° · {}",
+        photo.width, photo.height, photo.orientation_deg, photo.file_path
+    )
+}
+
+pub fn next_snapshot_output_path(fmt: PhotoCaptureFormat) -> Option<String> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = fmt;
+        None
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let ext = match fmt {
+            PhotoCaptureFormat::Heif => "heic",
+            _ => "jpg",
+        };
+        let seq = SNAPSHOT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let ts = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis());
+        let path = std::env::temp_dir().join(format!("nve-camera-snapshot-{ts}-{seq}.{ext}"));
+        Some(path.to_string_lossy().into_owned())
     }
 }

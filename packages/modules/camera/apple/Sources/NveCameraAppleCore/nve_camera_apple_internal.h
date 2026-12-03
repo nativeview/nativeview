@@ -98,6 +98,7 @@
 #define nve_cam_apple_take_snapshot_impl nve_cam_apple_rs_take_snapshot_impl
 #define nve_session_update_latest_pb nve_cam_apple_rs_session_update_latest_pb
 #define nve_session_clear_latest_pb nve_cam_apple_rs_session_clear_latest_pb
+#define nve_cam_apple_connection_rotation_deg nve_cam_apple_rs_connection_rotation_deg
 #define nve_cam_apple_start_recording_impl nve_cam_apple_rs_start_recording_impl
 #define nve_cam_apple_pause_recording_impl nve_cam_apple_rs_pause_recording_impl
 #define nve_cam_apple_resume_recording_impl nve_cam_apple_rs_resume_recording_impl
@@ -163,6 +164,7 @@ struct NveCameraAppleRecorder {
  @public
   os_unfair_lock _stateLock;
   atomic_bool _closed;
+  bool _active;
   CVPixelBufferRef _latestPixelBuffer;
   uint64_t _latestFrameTimestampNs;
   uint16_t _latestFrameRotationDeg;
@@ -387,6 +389,7 @@ void nve_session_update_latest_pb(
     NveCameraAppleSessionObj* session, CVPixelBufferRef pb,
     uint64_t ts_ns, uint16_t rotation_deg, bool mirrored);
 void nve_session_clear_latest_pb(NveCameraAppleSessionObj* session);
+uint16_t nve_cam_apple_connection_rotation_deg(AVCaptureConnection* connection);
 int32_t nve_cam_apple_start_recording_impl(
     NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx);

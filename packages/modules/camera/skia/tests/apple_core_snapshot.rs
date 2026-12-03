@@ -491,7 +491,16 @@ fn apple_core_take_snapshot_end_to_end_jpeg_heif_quality_orientation_and_pool_cl
         Err(NveModStatus::NotFound)
     );
 
-    // 8. Re-emit and close_session -> releases latestPixelBuffer cleanly.
+    // 8. Emitting while paused must NOT cache stale frames; resuming + re-emitting caches again,
+    // and close_session releases latestPixelBuffer cleanly back to retain count 1.
+    assert_eq!(
+        // SAFETY: `pb_bgra` is valid.
+        unsafe { core.emit_cv_pixel_buffer(sid, pb_bgra, 98_000_000, 270, false) },
+        NveModStatus::Ok
+    );
+    // SAFETY: `pb_bgra` is live; paused session must not retain it.
+    assert_eq!(unsafe { CFGetRetainCount(pb_bgra) }, 1);
+    assert_eq!(client_a.set_active(sid, true), Ok(()));
     assert_eq!(
         // SAFETY: `pb_bgra` is valid.
         unsafe { core.emit_cv_pixel_buffer(sid, pb_bgra, 99_000_000, 270, false) },

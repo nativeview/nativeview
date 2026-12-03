@@ -568,6 +568,12 @@ void nve_camera_win_resolve_photo_paths(
   }
 }
 
+uint8_t nve_camera_win_normalize_snapshot_quality(uint8_t quality) {
+  if (quality == 0u) return (uint8_t)NVE_CAMERA_DEFAULT_SNAPSHOT_QUALITY;
+  if (quality > 100u) return (uint8_t)100u;
+  return quality;
+}
+
 uint16_t nve_camera_win_exif_orientation_deg(uint16_t exif_tag) {
   if (exif_tag == 3u || exif_tag == 4u) return 180u;
   if (exif_tag == 5u || exif_tag == 6u) return 90u;

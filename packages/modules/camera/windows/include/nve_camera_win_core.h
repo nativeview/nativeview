@@ -44,6 +44,7 @@ extern "C" {
 #define nve_camera_win_disk_can_start nve_camera_win_rs_disk_can_start
 #define nve_camera_win_disk_should_stop nve_camera_win_rs_disk_should_stop
 #define nve_camera_win_resolve_photo_paths nve_camera_win_rs_resolve_photo_paths
+#define nve_camera_win_normalize_snapshot_quality nve_camera_win_rs_normalize_snapshot_quality
 #define nve_camera_win_exif_orientation_deg nve_camera_win_rs_exif_orientation_deg
 #define nve_camera_win_bgra_to_bgr24 nve_camera_win_rs_bgra_to_bgr24
 #define nve_camera_win_surface_canonical nve_camera_win_rs_surface_canonical
@@ -263,6 +264,9 @@ void nve_camera_win_resolve_photo_paths(
     size_t out_main_cap,
     char* out_raw_buf,
     size_t out_raw_cap);
+
+/* Normalizes `SnapshotOptions.quality`: 0 -> `NVE_CAMERA_DEFAULT_SNAPSHOT_QUALITY`, >100 -> 100. */
+uint8_t nve_camera_win_normalize_snapshot_quality(uint8_t quality);
 
 /* Converts TIFF/EXIF orientation tag (`1..=8`) to clockwise rotation degrees (`0/90/180/270`). */
 uint16_t nve_camera_win_exif_orientation_deg(uint16_t exif_tag);

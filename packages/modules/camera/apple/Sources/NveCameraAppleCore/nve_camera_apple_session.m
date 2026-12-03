@@ -15,6 +15,7 @@
   if (self != nil) {
     _stateLock = OS_UNFAIR_LOCK_INIT;
     atomic_init(&_closed, false);
+    _active = true;
     _coreObj = coreObj;
     _surface = nve_cam_canonicalize_surface(surface);
     _sessionQueue = dispatch_queue_create("nve.camera.session", DISPATCH_QUEUE_SERIAL);
@@ -153,23 +154,37 @@
 - (void)captureOutput:(AVCaptureOutput*)output
     didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
            fromConnection:(AVCaptureConnection*)connection {
-  (void)connection;
   if (nve_session_is_closed(self) || sampleBuffer == NULL) return;
+  CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sampleBuffer);
+  const uint64_t ts_ns =
+      pb != NULL ? nve_cam_cmtime_to_ns_u64(CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+                 : 0u;
+  const uint16_t rotDeg = nve_cam_apple_connection_rotation_deg(connection);
+  const bool connMirrored = (connection != nil && connection.isVideoMirrored);
+  CVPixelBufferRef prevPb = NULL;
+
   os_unfair_lock_lock(&_stateLock);
   AVCaptureVideoDataOutput* vout = self.videoOutput;
   AVCaptureAudioDataOutput* aout = self.audioOutput;
-  const bool front = self.isFrontCamera;
+  const bool mirrored = connMirrored || self.isFrontCamera;
   NveCameraAppleRecorderObj* rec = self.recorder;
+  if (output == vout && pb != NULL && !nve_session_is_closed(self) && _active) {
+    prevPb = _latestPixelBuffer;
+    _latestPixelBuffer = CVPixelBufferRetain(pb);
+    _latestFrameTimestampNs = ts_ns;
+    _latestFrameRotationDeg = rotDeg;
+    _latestFrameMirrored = mirrored;
+  }
   os_unfair_lock_unlock(&_stateLock);
+  if (prevPb != NULL) {
+    CVPixelBufferRelease(prevPb);
+  }
+
   if (output == vout) {
-    CVPixelBufferRef pb = CMSampleBufferGetImageBuffer(sampleBuffer);
     if (pb != NULL) {
-      const uint64_t ts_ns =
-          nve_cam_cmtime_to_ns_u64(CMSampleBufferGetPresentationTimeStamp(sampleBuffer));
-      nve_session_update_latest_pb(self, pb, ts_ns, 0u, front);
       NveCameraAppleCoreObj* coreObj = self.coreObj;
       if (coreObj != nil) {
-        (void)nve_cam_apple_emit_pb_internal(coreObj, self.sessionId, pb, ts_ns, 0u, front);
+        (void)nve_cam_apple_emit_pb_internal(coreObj, self.sessionId, pb, ts_ns, rotDeg, mirrored);
       }
     }
     if (rec != nil) {
@@ -310,7 +325,8 @@ static int32_t nve_configure_session_on_queue(
   if (session.coreObj != nil) {
     nve_cam_apple_get_frame_cb(session.coreObj, &frame_cb, &frame_ctx);
   }
-  if (cfg->enable_photo || cfg->enable_video || cfg->enable_frame_processor || frame_cb != NULL) {
+  if (!cfg->enable_multi_cam || cfg->enable_video || cfg->enable_frame_processor ||
+      frame_cb != NULL) {
     AVCaptureVideoDataOutput* candidate = [[AVCaptureVideoDataOutput alloc] init];
     candidate.alwaysDiscardsLateVideoFrames = YES;
     if ([cs canAddOutput:candidate]) {
@@ -430,6 +446,7 @@ static int32_t nve_configure_session_on_queue(
   session.maxPhotoHeight = resolvedMaxPhotoH;
   session.hdrEnabled = hdrNegotiated;
   session.multiCamEnabled = cfg->enable_multi_cam;
+  session->_active = cfg->active;
   os_unfair_lock_unlock(&session->_stateLock);
 
   if (start_if_active) {
@@ -565,39 +582,15 @@ int32_t nve_cam_apple_configure_session_impl(
   return NVE_MOD_OK;
 }
 
-int32_t nve_cam_apple_set_active_impl(
-    NveCameraAppleCoreObj* coreObj, NveSurfaceToken surface, uint32_t session_id, uint8_t active) {
-  NveCameraAppleSessionObj* session =
-      nve_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
-  if (session == nil) return NVE_MOD_NOT_FOUND;
-  const bool want = active != 0u;
-  if (!want) {
-    nve_session_clear_latest_pb(session);
-  }
-  dispatch_async(session.sessionQueue, ^{
-    @autoreleasepool {
-      if (nve_session_is_closed(session)) return;
-      if (nve_session_video_device(session) == nil) {
-        if (!want) nve_session_clear_latest_pb(session);
-        [session emitSessionState:want ? NVE_HYBRID_CAMERA_SESSION_STATE_ACTIVE
-                                       : NVE_HYBRID_CAMERA_SESSION_STATE_READY];
-        return;
-      }
-      if (want && !session.captureSession.isRunning) {
-        [session.captureSession startRunning];
-      } else if (!want && session.captureSession.isRunning) {
-        [session.captureSession stopRunning];
-        nve_session_clear_latest_pb(session);
-      }
-    }
-  });
-  return NVE_MOD_OK;
-}
-
 void nve_cam_apple_session_close_sync(
     NveCameraAppleSessionObj* session, NveCameraAppleCoreObj* coreObj) {
   if (session == nil) return;
+  /* Publish `_closed` under `_stateLock` so any concurrent `take_snapshot` either sees `_closed`
+   * and aborts or has already enqueued on `snapshotQueue` before the `dispatch_sync` barrier. */
+  os_unfair_lock_lock(&session->_stateLock);
   atomic_store_explicit(&session->_closed, true, memory_order_release);
+  session->_active = false;
+  os_unfair_lock_unlock(&session->_stateLock);
   nve_cam_apple_session_cancel_all_photos(session);
   nve_cam_apple_session_cancel_rec_sync(session);
   dispatch_sync(session.sessionQueue, ^{

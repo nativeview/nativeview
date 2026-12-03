@@ -234,9 +234,10 @@ function findReadyVideo(sessionId) {
   return null;
 }
 
-async function captureCanvasBlob(entry, quality) {
+async function captureCanvasBlob(entry, quality, failFast) {
   let video = findReadyVideo(entry.sessionId), tmp = null;
   try {
+    if (failFast && (!entry.active || !video)) throw new DOMException('', 'NotFoundError');
     if (!video) {
       tmp = document.createElement('video');
       tmp.muted = true; tmp.playsInline = true; tmp.autoplay = true; tmp.srcObject = entry.stream;
@@ -252,17 +253,18 @@ async function captureCanvasBlob(entry, quality) {
       video = tmp;
     }
     let w = video.videoWidth || entry.width || 640, h = video.videoHeight || entry.height || 480;
-    if (entry.maxPhotoW > 0 && entry.maxPhotoH > 0 && (w > entry.maxPhotoW || h > entry.maxPhotoH)) {
+    if (!failFast && entry.maxPhotoW > 0 && entry.maxPhotoH > 0 && (w > entry.maxPhotoW || h > entry.maxPhotoH)) {
       const s = Math.min(entry.maxPhotoW / w, entry.maxPhotoH / h);
-      w = Math.max(1, Math.round(w * s));
-      h = Math.max(1, Math.round(h * s));
+      w = Math.max(1, Math.round(w * s)); h = Math.max(1, Math.round(h * s));
     }
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const ctx = c.getContext('2d');
     if (!ctx) throw new DOMException('', 'NotSupportedError');
     ctx.drawImage(video, 0, 0, w, h);
-    const q = Math.max(0.1, Math.min(1.0, (quality || 90) / 100));
-    const blob = await new Promise((res) => c.toBlob((b) => (b?.size ? res(b) : c.toBlob(res, 'image/png')), 'image/jpeg', q));
+    const q = Math.max(0.01, Math.min(1.0, (quality || (failFast ? 85 : 90)) / 100));
+    const blob = await new Promise((res) => (failFast
+      ? c.toBlob(res, 'image/jpeg', q)
+      : c.toBlob((b) => (b?.size ? res(b) : c.toBlob(res, 'image/png')), 'image/jpeg', q)));
     if (!blob?.size) throw new DOMException('', 'IoError');
     return { blob, width: w, height: h };
   } finally {
@@ -469,18 +471,13 @@ export function nve_web_cam_close_session(instId, sessionId) {
   return true;
 }
 
-export function nve_web_cam_session_entry(instId, sessionId) {
-  const e = sessions.get(sessionId);
-  return e && e.instanceId === instId ? e : null;
-}
-
-export function nve_web_cam_ready_video(sessionId) {
-  return findReadyVideo(sessionId);
-}
+export function nve_web_cam_session_entry(instId, sessionId) { const e = sessions.get(sessionId); return e && e.instanceId === instId ? e : null; }
+export function nve_web_cam_ready_video(sessionId) { return findReadyVideo(sessionId); }
 
 function runPhotoOrSnapshot(token, instId, sessionId, useImageCapture, quality, onOk, onErr) {
   const entry = sessions.get(sessionId);
   if (!entry || entry.instanceId !== instId || !entry.videoTrack) return false;
+  if (!useImageCapture && (!entry.active || !findReadyVideo(sessionId))) return false;
   pendingOps.set(token, { cancelled: false, instId, sessionId, onOk, onErr });
   (async () => {
     try {
@@ -502,11 +499,8 @@ function runPhotoOrSnapshot(token, instId, sessionId, useImageCapture, quality, 
             } catch (_) {}
           }
           let b = null;
-          if (settings) {
-            try { b = await ic.takePhoto(settings); } catch (_) { b = await ic.takePhoto(); }
-          } else {
-            b = await ic.takePhoto();
-          }
+          if (settings) { try { b = await ic.takePhoto(settings); } catch (_) { b = await ic.takePhoto(); } }
+          else { b = await ic.takePhoto(); }
           if (b?.size > 0) {
             blob = b;
             if (typeof createImageBitmap === 'function') {
@@ -522,7 +516,7 @@ function runPhotoOrSnapshot(token, instId, sessionId, useImageCapture, quality, 
                       const ctx = c.getContext('2d');
                       if (ctx) {
                         ctx.drawImage(bmp, 0, 0, dw, dh);
-                        const q = Math.max(0.1, Math.min(1.0, (quality || 90) / 100));
+                        const q = Math.max(0.01, Math.min(1.0, (quality || 90) / 100));
                         const scaled = await new Promise((res) => c.toBlob((sb) => (sb?.size ? res(sb) : c.toBlob(res, 'image/png')), 'image/jpeg', q));
                         if (scaled?.size > 0) { blob = scaled; width = dw; height = dh; }
                       }
@@ -537,7 +531,7 @@ function runPhotoOrSnapshot(token, instId, sessionId, useImageCapture, quality, 
       if (!blob) {
         const curMid = pendingOps.get(token);
         if (!curMid || curMid.cancelled || sessions.get(sessionId) !== entry) { pendingOps.delete(token); return; }
-        const cap = await captureCanvasBlob(entry, quality);
+        const cap = await captureCanvasBlob(entry, quality, !useImageCapture);
         blob = cap.blob; width = cap.width; height = cap.height;
       }
       const cur = pendingOps.get(token);
@@ -553,12 +547,8 @@ function runPhotoOrSnapshot(token, instId, sessionId, useImageCapture, quality, 
   })();
   return true;
 }
-export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, onErr) {
-  return runPhotoOrSnapshot(token, instId, sessionId, true, quality, onOk, onErr);
-}
-export function nve_web_cam_take_snapshot(token, instId, sessionId, quality, onOk, onErr) {
-  return runPhotoOrSnapshot(token, instId, sessionId, false, quality, onOk, onErr);
-}
+export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, onErr) { return runPhotoOrSnapshot(token, instId, sessionId, true, quality, onOk, onErr); }
+export function nve_web_cam_take_snapshot(token, instId, sessionId, quality, onOk, onErr) { return runPhotoOrSnapshot(token, instId, sessionId, false, quality, onOk, onErr); }
 
 export function nve_web_cam_stop_recording(token, instId, sessionId, onOk, onErr) {
   const e = sessions.get(sessionId);

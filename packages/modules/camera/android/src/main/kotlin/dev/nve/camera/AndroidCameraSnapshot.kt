@@ -7,6 +7,7 @@ import android.graphics.Rect
 import android.graphics.YuvImage
 import androidx.camera.core.ImageProxy
 import androidx.camera.view.PreviewView
+import androidx.exifinterface.media.ExifInterface
 import dev.nve.host.WireCodec
 import dev.nve.hybrid.CapturedPhoto
 import dev.nve.hybrid.PhotoCaptureFormat
@@ -16,6 +17,7 @@ import java.io.FileOutputStream
 import java.lang.ref.WeakReference
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -30,6 +32,7 @@ internal class CameraXSnapshotHelper(
     private val mainExecutor: Executor,
     private val ioExecutor: ExecutorService,
     private val released: AtomicBoolean,
+    private val nv21JpegEncoder: (ByteArray, Int, Int, Int, File) -> Boolean = ::encodeNv21ToJpegFile,
 ) {
     private val lock = Any()
     private var previewViewRef: WeakReference<PreviewView>? = null
@@ -44,6 +47,8 @@ internal class CameraXSnapshotHelper(
             previewViewRef = view?.let(::WeakReference)
         }
     }
+
+    fun hasPreviewView(): Boolean = synchronized(lock) { previewViewRef?.get() != null }
 
     fun clearCachedFrame() {
         synchronized(lock) {
@@ -72,6 +77,8 @@ internal class CameraXSnapshotHelper(
         if (w <= 0 || h <= 0) return
         val needed = w * h + (w * h) / 2
         synchronized(lock) {
+            // Skip per-frame Kotlin YUV->NV21 copy when a PreviewView is bound (uses PreviewView.bitmap).
+            if (previewViewRef?.get() != null) return
             var buf = latestNv21
             if (buf == null || buf.size < needed) {
                 buf = ByteArray(needed)
@@ -82,6 +89,24 @@ internal class CameraXSnapshotHelper(
             latestHeight = h
             latestRotationDeg = normalizeRightAngle(image.imageInfo.rotationDegrees)
             latestTimestampNs = image.imageInfo.timestamp.takeIf { it > 0L } ?: System.nanoTime()
+        }
+    }
+
+    private fun executeOnIoOrCancel(
+        bmp: Bitmap?,
+        onDone: (Int, CapturedPhoto?) -> Unit,
+        task: () -> Unit,
+    ) {
+        if (released.get()) {
+            bmp?.recycle()
+            onDone(WireCodec.ModStatus.CANCELLED.code, null)
+            return
+        }
+        try {
+            ioExecutor.execute(task)
+        } catch (_: RejectedExecutionException) {
+            bmp?.recycle()
+            onDone(WireCodec.ModStatus.CANCELLED.code, null)
         }
     }
 
@@ -101,20 +126,34 @@ internal class CameraXSnapshotHelper(
             ?: File(appContext.cacheDir, "nve_camera_snapshot_${System.nanoTime()}.jpg")
         val view = synchronized(lock) { previewViewRef?.get() }
         if (view != null) {
-            mainExecutor.execute {
-                val bmp = if (released.get()) null else runCatching { view.bitmap }.getOrNull()
-                if (bmp != null) {
-                    ioExecutor.execute { writeBitmapSnapshot(bmp, outFile, quality, isFront, onDone) }
-                } else {
-                    ioExecutor.execute { writeCachedYuvSnapshot(outFile, quality, isFront, onDone) }
+            try {
+                mainExecutor.execute {
+                    if (released.get()) {
+                        onDone(WireCodec.ModStatus.CANCELLED.code, null)
+                        return@execute
+                    }
+                    val bmp = runCatching { view.bitmap }.getOrNull()
+                    if (bmp != null) {
+                        executeOnIoOrCancel(bmp, onDone) {
+                            writeBitmapSnapshot(bmp, outFile, quality, isFront, onDone)
+                        }
+                    } else {
+                        executeOnIoOrCancel(null, onDone) {
+                            writeCachedYuvSnapshot(outFile, quality, isFront, onDone)
+                        }
+                    }
                 }
+            } catch (_: RejectedExecutionException) {
+                onDone(WireCodec.ModStatus.CANCELLED.code, null)
             }
         } else {
-            ioExecutor.execute { writeCachedYuvSnapshot(outFile, quality, isFront, onDone) }
+            executeOnIoOrCancel(null, onDone) {
+                writeCachedYuvSnapshot(outFile, quality, isFront, onDone)
+            }
         }
     }
 
-    private fun writeBitmapSnapshot(
+    internal fun writeBitmapSnapshot(
         bmp: Bitmap,
         outFile: File,
         quality: Int,
@@ -155,7 +194,7 @@ internal class CameraXSnapshotHelper(
         }
     }
 
-    private fun writeCachedYuvSnapshot(
+    internal fun writeCachedYuvSnapshot(
         outFile: File,
         quality: Int,
         isFront: Boolean,
@@ -181,13 +220,19 @@ internal class CameraXSnapshotHelper(
         }
         try {
             outFile.parentFile?.mkdirs()
-            val yuv = YuvImage(nv21Copy, ImageFormat.NV21, w, h, null)
-            val ok = FileOutputStream(outFile).use { fos ->
-                yuv.compressToJpeg(Rect(0, 0, w, h), quality, fos)
-            }
+            val ok = nv21JpegEncoder(nv21Copy, w, h, quality, outFile)
             if (!ok) {
                 outFile.delete()
                 return onDone(WireCodec.ModStatus.IO_ERROR.code, null)
+            }
+            val exifOrient = toExifOrientation(rot, isFront)
+            if (exifOrient != ExifInterface.ORIENTATION_NORMAL) {
+                runCatching {
+                    ExifInterface(outFile.absolutePath).apply {
+                        setAttribute(ExifInterface.TAG_ORIENTATION, exifOrient.toString())
+                        saveAttributes()
+                    }
+                }
             }
             onDone(
                 WireCodec.ModStatus.OK.code,
@@ -211,16 +256,30 @@ internal class CameraXSnapshotHelper(
         }
     }
 
-    private companion object {
+    internal companion object {
+        fun encodeNv21ToJpegFile(nv21: ByteArray, w: Int, h: Int, quality: Int, outFile: File): Boolean {
+            val yuv = YuvImage(nv21, ImageFormat.NV21, w, h, null)
+            return FileOutputStream(outFile).use { fos ->
+                yuv.compressToJpeg(Rect(0, 0, w, h), quality, fos)
+            }
+        }
+
         fun normalizeRightAngle(deg: Int): Int = (((deg / 90) % 4 + 4) % 4) * 90
+
+        fun toExifOrientation(deg: Int, mirrored: Boolean): Int = when (normalizeRightAngle(deg)) {
+            90 -> if (mirrored) ExifInterface.ORIENTATION_TRANSPOSE else ExifInterface.ORIENTATION_ROTATE_90
+            180 -> if (mirrored) ExifInterface.ORIENTATION_FLIP_VERTICAL else ExifInterface.ORIENTATION_ROTATE_180
+            270 -> if (mirrored) ExifInterface.ORIENTATION_TRANSVERSE else ExifInterface.ORIENTATION_ROTATE_270
+            else -> if (mirrored) ExifInterface.ORIENTATION_FLIP_HORIZONTAL else ExifInterface.ORIENTATION_NORMAL
+        }
 
         fun copyYuv420ToNv21(image: ImageProxy, w: Int, h: Int, out: ByteArray) {
             val yPlane = image.planes[0]
             val uPlane = image.planes[1]
             val vPlane = image.planes[2]
-            val yBuf = yPlane.buffer
-            val uBuf = uPlane.buffer
-            val vBuf = vPlane.buffer
+            val yBuf = yPlane.buffer.duplicate()
+            val uBuf = uPlane.buffer.duplicate()
+            val vBuf = vPlane.buffer.duplicate()
             val yRow = yPlane.rowStride
             val yPix = yPlane.pixelStride
             var pos = 0

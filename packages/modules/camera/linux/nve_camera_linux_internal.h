@@ -204,7 +204,7 @@ struct NveCamLinuxSession {
   atomic_bool recording_active;
   atomic_uint_fast32_t photo_waiters;
   bool headless;
-  bool active;
+  atomic_bool active;
   bool hdr_enabled;
   bool audio_enabled;
   uint32_t width;

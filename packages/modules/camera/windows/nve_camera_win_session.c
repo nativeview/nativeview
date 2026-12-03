@@ -353,6 +353,11 @@ int32_t nve_win_cam_set_active_impl(
     AcquireSRWLockExclusive(&s->state_lock);
     s->active = (active != 0u);
     ReleaseSRWLockExclusive(&s->state_lock);
+    if (active == 0u && s->ring.lock_init) {
+      EnterCriticalSection(&s->ring.lock);
+      s->ring.has_latest = false;
+      LeaveCriticalSection(&s->ring.lock);
+    }
     NveDirectEventSink sink;
     if (nve_win_cam_begin_sink_cb(core, &sink)) {
       (void)nve_mod_camera_push_session_state_changed(

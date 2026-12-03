@@ -87,6 +87,7 @@ class CameraXSessionPipeline(
     @Volatile private var imageAnalysis: ImageAnalysis? = null
     @Volatile private var activeRecording: Recording? = null
     @Volatile private var pendingStopCallback: ((Int, RecordedVideo?) -> Unit)? = null
+    @Volatile private var sessionActive: Boolean = false
 
     private var boundUseCases: List<UseCase> = emptyList()
     private var lastBindSpec: BindSpec? = null
@@ -124,6 +125,8 @@ class CameraXSessionPipeline(
             lastSurfaceProvider = surfaceProvider
             lastFrameCallback = frameCallback
             lastBindSpec = BindSpec(sessionId, config, device, format, owner)
+            sessionActive = config.active
+            if (!config.active) snapshotHelper.clearCachedFrame()
             recordingWidth = format?.videoWidth?.takeIf { it > 0 } ?: 1920
             recordingHeight = format?.videoHeight?.takeIf { it > 0 } ?: 1080
         }
@@ -213,7 +216,7 @@ class CameraXSessionPipeline(
             null
         }
 
-        val newAnalysis = if (config.enableFrameProcessor || frameCb != null) {
+        val newAnalysis = if (config.enableFrameProcessor || frameCb != null || !snapshotHelper.hasPreviewView()) {
             ImageAnalysis.Builder()
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(previewSelector)
@@ -276,7 +279,7 @@ class CameraXSessionPipeline(
     private fun attachAnalyzer(analysis: ImageAnalysis, sessionId: Int, callback: CameraFrameCallback?) {
         analysis.setAnalyzer(ioExecutor) { image ->
             try {
-                snapshotHelper.updateFromImageProxy(image)
+                if (sessionActive) snapshotHelper.updateFromImageProxy(image)
                 callback?.onFrame(sessionId, image)
             } finally {
                 image.close()
@@ -303,6 +306,8 @@ class CameraXSessionPipeline(
     }
 
     override fun setActive(active: Boolean) {
+        sessionActive = active
+        if (!active) snapshotHelper.clearCachedFrame()
         mainExecutor.execute {
             if (released.get()) return@execute
             val provider = cameraProvider ?: return@execute
@@ -462,6 +467,7 @@ class CameraXSessionPipeline(
     }
 
     override fun takeSnapshot(opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
+        if (!sessionActive) return onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
         val isFront = synchronized(stateLock) { boundDevice?.position == CameraPosition.Front }
         snapshotHelper.takeSnapshot(opts, isFront, onDone)
     }

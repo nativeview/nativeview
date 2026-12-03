@@ -251,6 +251,17 @@ impl CameraAsyncBackend for WebCamera {
             on_done(Err(NveModStatus::NotFound));
             return None;
         }
+        let is_active = self
+            .shared
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&session_id)
+            .is_some_and(|m| m.active);
+        if !is_active {
+            on_done(Err(NveModStatus::NotFound));
+            return None;
+        }
         if opts.format != PhotoCaptureFormat::Jpeg {
             on_done(Err(NveModStatus::Unsupported));
             return None;

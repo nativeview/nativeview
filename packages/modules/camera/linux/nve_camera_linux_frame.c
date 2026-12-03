@@ -141,6 +141,7 @@ bool nve_cam_linux_cpu_frame_create(
 bool nve_cam_linux_session_wants_snapshot(const NveCamLinuxSession* session) {
   if (session == NULL || atomic_load_explicit(&session->closed, memory_order_acquire)) return false;
   return session->headless ||
+         atomic_load_explicit(&session->active, memory_order_acquire) ||
          atomic_load_explicit(&session->recording_active, memory_order_acquire) ||
          atomic_load_explicit(&session->photo_waiters, memory_order_acquire) > 0u;
 }
@@ -151,11 +152,13 @@ void nve_cam_linux_session_update_latest_frame(
     bool is_mjpeg, bool is_yuyv) {
   if (data == NULL || len == 0u || !nve_cam_linux_session_wants_snapshot(session)) return;
 
-  const bool need_latest =
-      session->headless || atomic_load_explicit(&session->photo_waiters, memory_order_acquire) > 0u;
-
   NveCamLinuxRecorder* rec = NULL;
   pthread_mutex_lock(&session->state_lock);
+  const bool need_latest =
+      !atomic_load_explicit(&session->closed, memory_order_acquire) &&
+      (session->headless ||
+       atomic_load_explicit(&session->active, memory_order_acquire) ||
+       atomic_load_explicit(&session->photo_waiters, memory_order_acquire) > 0u);
   if (need_latest) {
     if (len > session->latest.cap) {
       uint8_t* next = (uint8_t*)realloc(session->latest.data, len);

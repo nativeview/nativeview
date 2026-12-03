@@ -649,6 +649,66 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
                            nve_c11_writer_data(&sw), nve_c11_writer_len(&sw),
                            &on_async_done, &cap) == NVE_MOD_OK);
   CHECK(cap.calls == 1u && cap.status == NVE_MOD_UNSUPPORTED);
+
+  /* Embedded NUL in output_path -> NVE_MOD_INVALID_ARG. */
+  const char nul_path_raw[14] = {'/', 't', 'm', 'p', '/', 'a', '\0', 'b', '.', 'j', 'p', 'g', 0, 0};
+  nve_c11_writer_reset(&sw);
+  sopts.format = NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG;
+  sopts.has_output_path = true;
+  sopts.output_path = (NveC11StrView){(const uint8_t*)nul_path_raw, 12u};
+  CHECK(nve_hybrid_camera_encode_snapshot_options(&sw, &sopts));
+  async_reset(&cap);
+  CHECK(ops->take_snapshot(ops->host_ctx, surf_a, 14ull, sid_a,
+                           nve_c11_writer_data(&sw), nve_c11_writer_len(&sw),
+                           &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.calls == 1u && cap.status == NVE_MOD_INVALID_ARG);
+
+  /* Non-headless active session populates latest without photo_waiters, reuses buffer,
+   * creates missing parent dirs, and clears cached frame / returns NOT_FOUND when paused. */
+  NveCamLinuxSession* live_s = nve_cam_linux_core_find_session(core, surf_a, sid_a);
+  CHECK(live_s != NULL);
+  live_s->headless = false;
+  CHECK(nve_cam_linux_session_wants_snapshot(live_s));
+  nve_cam_linux_session_update_latest_frame(
+      live_s, 32u, 32u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, rgba, sizeof(rgba),
+      32u * 4u, 1100000000LL, false, false);
+  uint8_t* first_buf = live_s->latest.data;
+  CHECK(first_buf != NULL && live_s->latest.len == sizeof(rgba));
+  nve_cam_linux_session_update_latest_frame(
+      live_s, 32u, 32u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, rgba, sizeof(rgba),
+      32u * 4u, 1200000000LL, false, false);
+  CHECK(live_s->latest.data == first_buf);
+  char nested_dir[128], nested_path[160];
+  (void)snprintf(nested_dir, sizeof(nested_dir), "/tmp/nve_cam_linux_nested_%ld", (long)getpid());
+  (void)snprintf(nested_path, sizeof(nested_path), "%s/sub/snap.jpg", nested_dir);
+  nve_c11_writer_reset(&sw);
+  sopts.output_path = nve_c11_str_view(nested_path);
+  CHECK(nve_hybrid_camera_encode_snapshot_options(&sw, &sopts));
+  async_reset(&cap);
+  CHECK(ops->take_snapshot(ops->host_ctx, surf_a, 15ull, sid_a,
+                           nve_c11_writer_data(&sw), nve_c11_writer_len(&sw),
+                           &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.calls == 1u && cap.status == NVE_MOD_OK && access(nested_path, F_OK) == 0);
+  (void)unlink(nested_path);
+  char nested_sub[144];
+  (void)snprintf(nested_sub, sizeof(nested_sub), "%s/sub", nested_dir);
+  (void)rmdir(nested_sub);
+  (void)rmdir(nested_dir);
+
+  /* Pause clears latest frame and rejects snapshot immediately with NOT_FOUND. */
+  CHECK(ops->set_active(ops->host_ctx, surf_a, sid_a, 0u) == NVE_MOD_OK);
+  CHECK(live_s->latest.len == 0u && !nve_cam_linux_session_wants_snapshot(live_s));
+  async_reset(&cap);
+  CHECK(ops->take_snapshot(ops->host_ctx, surf_a, 16ull, sid_a,
+                           nve_c11_writer_data(&sw), nve_c11_writer_len(&sw),
+                           &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.calls == 1u && cap.status == NVE_MOD_NOT_FOUND);
+  live_s->headless = true;
+  nve_cam_linux_session_release(live_s);
+  CHECK(ops->set_active(ops->host_ctx, surf_a, sid_a, 1u) == NVE_MOD_OK);
+  CHECK(nve_camera_linux_core_submit_synthetic_frame(
+            core, sid_a, 32u, 32u, (uint8_t)NVE_FRAME_PIXEL_FORMAT_RGBA8, rgba, sizeof(rgba),
+            32u * 4u, 1300000000LL, false) == NVE_MOD_OK);
   nve_c11_writer_free(&sw);
 
   /* Cancel tombstone rejects pre-cancelled async request with NVE_MOD_CANCELLED. */

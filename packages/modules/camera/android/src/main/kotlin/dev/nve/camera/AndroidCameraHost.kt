@@ -61,7 +61,7 @@ class AndroidCameraHost(
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
     private val sessions = LinkedHashMap<Int, ManagedCameraSession>()
-    private val pendingSurfaceProviders = HashMap<Int, Preview.SurfaceProvider>()
+    private val pendingSurfaceProviders = HashMap<Int, Pair<Preview.SurfaceProvider, PreviewView?>>()
     private val pendingFrameCallbacks = HashMap<Int, CameraFrameCallback>()
     private val activePermissionCancels = HashMap<Long, PendingPermission>()
     private var delegate: CameraActivityDelegate? = activityDelegate
@@ -110,7 +110,7 @@ class AndroidCameraHost(
     /** Attaches or detaches a `Preview.SurfaceProvider` (PreviewView, CameraXViewfinder, or Flutter SurfaceProducer). */
     fun setPreviewSurfaceProvider(sessionId: Int, provider: Preview.SurfaceProvider?, previewView: PreviewView? = null) {
         val sess = synchronized(lock) {
-            if (provider != null) pendingSurfaceProviders[sessionId] = provider else pendingSurfaceProviders.remove(sessionId)
+            if (provider != null) pendingSurfaceProviders[sessionId] = provider to previewView else pendingSurfaceProviders.remove(sessionId)
             sessions[sessionId]?.also { it.surfaceProvider = provider; it.previewView = previewView }
         }
         sess?.pipeline?.setPreviewView(previewView)
@@ -253,6 +253,7 @@ class AndroidCameraHost(
             val sid = nextSessionId++
             if (nextSessionId <= 0) nextSessionId = 1
             owner = delegate?.lifecycleOwner
+            val pendingSurf = pendingSurfaceProviders[sid]
             session = ManagedCameraSession(
                 sessionId = sid,
                 ownerSurfaceToken = surfaceToken,
@@ -262,12 +263,14 @@ class AndroidCameraHost(
                 pipeline = pipelineFactory.create(appContext, diskSpaceProvider, mainExecutor),
                 state = if (config.active) CameraSessionState.Active else CameraSessionState.Ready,
                 currentZoom = CameraPolicySupport.clampZoom(config.zoom, device),
-                surfaceProvider = pendingSurfaceProviders[sid],
+                surfaceProvider = pendingSurf?.first,
+                previewView = pendingSurf?.second,
                 frameCallback = pendingFrameCallbacks[sid],
             )
             sessions[sid] = session
         }
 
+        if (session.previewView != null) session.pipeline.setPreviewView(session.previewView)
         session.pipeline.bind(
             session.sessionId,
             config,
@@ -463,15 +466,9 @@ class AndroidCameraHost(
         sess.pipeline.takePhoto(opts, onDone)
     }
 
-    override fun takeSnapshot(
-        surfaceToken: Long,
-        requestId: Long,
-        sessionId: Int,
-        opts: SnapshotOptions,
-        onDone: (Int, CapturedPhoto?) -> Unit,
-    ) {
+    override fun takeSnapshot(surfaceToken: Long, requestId: Long, sessionId: Int, opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
         val sess = synchronized(lock) {
-            sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
+            sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken && it.state == CameraSessionState.Active }
         } ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
         sess.pipeline.takeSnapshot(opts, onDone)
     }

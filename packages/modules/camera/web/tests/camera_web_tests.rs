@@ -855,7 +855,22 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
         assert_eq!(snap_status.load(Ordering::SeqCst), NveModStatus::Unsupported as i32);
     }
 
-    // Owning surface `surf_a` can mutate and close session 77.
+    // Owning surface `surf_a` pausing session 77 rejects `take_snapshot` immediately with `NotFound`.
     assert_eq!(GeneratedCameraBackend::set_active(&cam, surf_a, 77, false), Ok(()));
+    let st_paused = Arc::clone(&snap_status);
+    let _ = CameraAsyncBackend::take_snapshot(
+        &cam,
+        surf_a,
+        77,
+        nve_camera::SnapshotOptions {
+            quality: 85,
+            output_path: None,
+            format: PhotoCaptureFormat::Jpeg,
+        },
+        Box::new(move |res| {
+            st_paused.store(res.err().map_or(0, |e| e as i32), Ordering::SeqCst);
+        }),
+    );
+    assert_eq!(snap_status.load(Ordering::SeqCst), NveModStatus::NotFound as i32);
     assert_eq!(GeneratedCameraBackend::close_session(&cam, surf_a, 77), Ok(()));
 }

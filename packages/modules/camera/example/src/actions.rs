@@ -10,12 +10,14 @@ use nve_camera::{
 };
 use nve_dioxus::DirectHostHandle;
 
-use crate::capture_options::hydrate_formats_for_active_device;
+use crate::capture_options::{
+    format_captured_snapshot, hydrate_formats_for_active_device, next_snapshot_output_path,
+    SnapshotTimer,
+};
 use crate::state::{
-    build_session_config, format_captured_photo, format_captured_snapshot, format_recorded_video,
-    invoke_camera, next_photo_output_path, next_snapshot_output_path, next_video_output_path,
-    permission_label, photo_format_label, release_web_url, swap_blob_slot, CameraDemoSignals,
-    CameraLifetime, SnapshotTimer,
+    build_session_config, format_captured_photo, format_recorded_video, invoke_camera,
+    next_photo_output_path, next_video_output_path, permission_label, photo_format_label,
+    release_web_url, swap_blob_slot, CameraDemoSignals, CameraLifetime,
 };
 
 fn apply_inventory(
@@ -405,7 +407,7 @@ pub fn trigger_take_snapshot(
         return;
     }
     let fmt = match *signals.photo_format.read() {
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         PhotoCaptureFormat::Heif => PhotoCaptureFormat::Heif,
         _ => PhotoCaptureFormat::Jpeg,
     };

@@ -11,12 +11,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static const int64_t kNveLinuxProgressThrottleNs = 250000000LL;
 static const uint64_t kNveLinuxDiskCheckCadence = 15u;
 /* Leave generous headroom below 32-bit RIFF/AVI 4 GiB offset ceiling (for `idx1` + headers). */
 static const uint64_t kNveLinuxAviMaxBytes = UINT64_C(0xF0000000);
+
+static void nve_cam_linux_ensure_parent_dirs(const char* file_path) {
+  char buf[NVE_CAM_LINUX_PATH_CAP];
+  const size_t len = strlen(file_path);
+  if (len == 0u || len >= sizeof(buf)) return;
+  memcpy(buf, file_path, len + 1u);
+  for (size_t i = 1u; i < len; ++i) {
+    if (buf[i] == '/') {
+      buf[i] = '\0';
+      if (buf[0] != '\0') (void)mkdir(buf, 0755);
+      buf[i] = '/';
+    }
+  }
+}
 
 static int32_t nve_cam_linux_capture_jpeg_common(
     NveCameraLinuxCore* core,
@@ -37,6 +52,12 @@ static int32_t nve_cam_linux_capture_jpeg_common(
   }
   if (wait_for_next_frame && quality > 100u) return NVE_MOD_INVALID_ARG;
   if (format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG) return NVE_MOD_UNSUPPORTED;
+  if (has_output_path && output_path.len > 0u) {
+    if (output_path.ptr == NULL || output_path.len >= out_path_cap ||
+        memchr(output_path.ptr, '\0', output_path.len) != NULL) {
+      return NVE_MOD_INVALID_ARG;
+    }
+  }
 
   uint8_t* frame_copy = NULL;
   size_t frame_len = 0u;
@@ -46,6 +67,10 @@ static int32_t nve_cam_linux_capture_jpeg_common(
   uint64_t ts_ns = 0u;
 
   pthread_mutex_lock(&session->state_lock);
+  if (!wait_for_next_frame && !atomic_load_explicit(&session->active, memory_order_acquire)) {
+    pthread_mutex_unlock(&session->state_lock);
+    return NVE_MOD_NOT_FOUND;
+  }
   if (wait_for_next_frame && !session->headless &&
       !atomic_load_explicit(&session->closed, memory_order_acquire)) {
     const uint64_t prev_gen = session->latest.generation;
@@ -85,10 +110,6 @@ static int32_t nve_cam_linux_capture_jpeg_common(
   }
 
   if (has_output_path && output_path.len > 0u) {
-    if (output_path.len >= out_path_cap) {
-      free(frame_copy);
-      return NVE_MOD_INVALID_ARG;
-    }
     memcpy(out_path, output_path.ptr, output_path.len);
     out_path[output_path.len] = '\0';
   } else {
@@ -110,6 +131,7 @@ static int32_t nve_cam_linux_capture_jpeg_common(
     write_ptr = encoded;
   }
 
+  nve_cam_linux_ensure_parent_dirs(out_path);
   FILE* f = fopen(out_path, "wb");
   if (f == NULL) {
     free(encoded);

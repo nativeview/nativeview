@@ -85,7 +85,7 @@ static bool nve_win_encode_bgra_jpeg_wic(
             orient_var.vt = VT_UI2;
             orient_var.uiVal = (exif_orient_tag >= 1u && exif_orient_tag <= 8u)
                                    ? exif_orient_tag
-                                   : 1u;
+                                   : (USHORT)1u;
             (void)IWICMetadataQueryWriter_SetMetadataByName(
                 mqw, L"/app1/ifd/{ushort=274}", &orient_var);
             (void)preserve_exif;
@@ -127,6 +127,34 @@ static bool nve_win_encode_bgra_jpeg_wic(
   NVE_COM_SAFE_RELEASE(stream);
   NVE_COM_SAFE_RELEASE(factory);
   return ok;
+}
+
+static void nve_win_ensure_parent_dirs_w(const wchar_t* file_path_w) {
+  if (file_path_w == NULL || file_path_w[0] == L'\0') return;
+  wchar_t buf[512];
+  nve_win_cam_wcs_copy(buf, 512u, file_path_w);
+  const size_t len = wcslen(buf);
+  size_t start = 1u;
+  if (len >= 3u && buf[1] == L':' && (buf[2] == L'\\' || buf[2] == L'/')) {
+    start = 3u;
+  } else if (len >= 2u && (buf[0] == L'\\' || buf[0] == L'/') &&
+             (buf[1] == L'\\' || buf[1] == L'/')) {
+    /* UNC path \\server\share\...: skip server and share components. */
+    size_t slashes = 0u;
+    start = 2u;
+    while (start < len && slashes < 2u) {
+      if (buf[start] == L'\\' || buf[start] == L'/') slashes += 1u;
+      start += 1u;
+    }
+  }
+  for (size_t i = start; i < len; ++i) {
+    if (buf[i] == L'\\' || buf[i] == L'/') {
+      const wchar_t saved = buf[i];
+      buf[i] = L'\0';
+      if (buf[0] != L'\0') (void)CreateDirectoryW(buf, NULL);
+      buf[i] = saved;
+    }
+  }
 }
 
 static void nve_win_complete_capture_err(
@@ -216,9 +244,17 @@ static int32_t nve_win_cam_capture_jpeg_common(
   }
 
   AcquireSRWLockShared(&s->state_lock);
+  const bool is_active = s->active;
   const bool is_front = s->is_front;
   const uint16_t exif_tag = s->sensor_orientation_exif;
   ReleaseSRWLockShared(&s->state_lock);
+
+  if (is_snapshot && !is_active) {
+    nve_win_cam_thread_com_leave(com_inited);
+    nve_win_cam_session_release(s);
+    nve_win_complete_capture_err(true, on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
+    return NVE_MOD_OK;
+  }
 
   uint8_t* pixels = NULL;
   uint32_t pw = 0u, ph = 0u;
@@ -226,6 +262,7 @@ static int32_t nve_win_cam_capture_jpeg_common(
   bool captured = false;
   bool file_created = false;
   if (has_frame) {
+    nve_win_ensure_parent_dirs_w(out_w);
     captured = nve_win_encode_bgra_jpeg_wic(
         out_w, pixels, pw, ph, quality, preserve_exif, exif_tag, &file_created);
     free(pixels);
@@ -286,10 +323,7 @@ int32_t nve_win_cam_take_snapshot_impl(
   if (!nve_hybrid_camera_decode_snapshot_options_exact(opts_ptr, opts_len, &opts)) {
     return NVE_MOD_CODEC;
   }
-  const uint8_t quality =
-      opts.quality == 0u
-          ? (uint8_t)NVE_CAMERA_DEFAULT_SNAPSHOT_QUALITY
-          : (opts.quality > 100u ? 100u : opts.quality);
+  const uint8_t quality = nve_camera_win_normalize_snapshot_quality(opts.quality);
   return nve_win_cam_capture_jpeg_common(
       core, surface, request_id, session_id, opts.format, quality, false,
       opts.has_output_path, opts.output_path, true, on_done, done_ctx);

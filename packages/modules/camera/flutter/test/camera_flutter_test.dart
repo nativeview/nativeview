@@ -403,4 +403,117 @@ void main() {
     expect(argsOf('stopRecording')['requestId'], 4005);
     adapter.dispose();
   });
+
+  test('FlutterCameraChannelAdapter takeSnapshot encodes wire options, decodes CapturedPhoto, and enforces isolation', () async {
+    const channel = MethodChannel('dev.nve.camera/flutter_snapshot_test');
+    final calls = <MethodCall>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async {
+        calls.add(call);
+        switch (call.method) {
+          case 'openSession':
+            return <String, Object?>{'status': 0, 'sessionId': 11, 'textureId': 88};
+          case 'takeSnapshot':
+            final args = call.arguments as Map<Object?, Object?>;
+            final optsReader = WireReader(args['optsWire'] as Uint8List);
+            final opts = SnapshotOptions.decodeWire(optsReader);
+            optsReader.requireEnd();
+            if (opts.format != PhotoCaptureFormat.jpeg) {
+              throw PlatformException(code: 'NVE_${ModStatus.unsupported.code}', message: 'raw unsupported');
+            }
+            final w = WireWriter();
+            CapturedPhoto(
+              filePath: opts.outputPath ?? '/tmp/flutter_snap.jpg',
+              width: 1280,
+              height: 720,
+              orientationDeg: 90,
+              isMirrored: true,
+              timestampNs: 987654,
+              rawFilePath: null,
+              iso: 0.0,
+              exposureDurationNs: 0,
+              apertureFNumber: 0.0,
+              focalLengthMm: 0.0,
+            ).encodeWire(w);
+            return w.toBytes();
+          default:
+            return null;
+        }
+      },
+    );
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    });
+
+    final registry = FlutterCameraTextureRegistry(channel: channel);
+    final adapter = FlutterCameraChannelAdapter(textureRegistry: registry, channel: channel);
+    final host = DartCameraHost(adapter: adapter);
+    final surf = nveSurfaceToken(surfaceId: 50, reloadGen: 1);
+    final otherSurf = nveSurfaceToken(surfaceId: 51, reloadGen: 1);
+
+    final sid = await host.openSession(
+      surf,
+      const CameraSessionConfig(
+        deviceId: '0',
+        position: CameraPosition.front,
+        lensKind: CameraLensKind.wide,
+        formatId: null,
+        constraints: <CameraConstraint>[],
+        enablePhoto: true,
+        enableVideo: false,
+        enableAudio: false,
+        enableFrameProcessor: false,
+        targetFps: 30,
+        zoom: 1,
+        torch: CameraTorchMode.off,
+        stabilization: CameraStabilizationMode.off,
+        active: true,
+        enableHdr: false,
+        enableMultiCam: false,
+        photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
+        maxPhotoDimensions: null,
+      ),
+    );
+
+    final snap = await host.takeSnapshot(
+      surf,
+      sid,
+      const SnapshotOptions(quality: 85, outputPath: '/tmp/fl_snap.jpg', format: PhotoCaptureFormat.jpeg),
+      requestId: 777,
+    );
+    expect(snap.filePath, '/tmp/fl_snap.jpg');
+    expect(snap.width, 1280);
+    expect(snap.height, 720);
+    expect(snap.orientationDeg, 90);
+    expect(snap.isMirrored, isTrue);
+    expect(snap.iso, 0.0);
+    expect(snap.exposureDurationNs, 0);
+
+    final snapCall = calls.singleWhere((c) => c.method == 'takeSnapshot');
+    final snapArgs = snapCall.arguments as Map<Object?, Object?>;
+    expect(snapArgs['sessionId'], sid);
+    expect(snapArgs['requestId'], 777);
+
+    // RAW snapshot surfaces ModStatus.unsupported from platform channel.
+    await expectLater(
+      host.takeSnapshot(
+        surf,
+        sid,
+        const SnapshotOptions(quality: 85, outputPath: null, format: PhotoCaptureFormat.rawDng),
+      ),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
+    );
+
+    // Foreign surface token rejected before hitting platform channel.
+    await expectLater(
+      host.takeSnapshot(
+        otherSurf,
+        sid,
+        const SnapshotOptions(quality: 85, outputPath: null, format: PhotoCaptureFormat.jpeg),
+      ),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.notFound.code)),
+    );
+    adapter.dispose();
+  });
 }
