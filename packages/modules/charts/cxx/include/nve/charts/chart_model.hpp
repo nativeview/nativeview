@@ -13,6 +13,7 @@
 
 #include <nve/generated/nve_chart_spec.generated.hpp>
 #include <nve/host/bound_table.hpp>
+#include <nve/host/xxh64.h>
 #include <nve/host/xxh64.hpp>
 
 #include "nve_charts_tables.generated.h"
@@ -45,11 +46,21 @@ inline constexpr uint32_t kAllChartFlags =
     kChartFlagHorizontal | kChartFlagShowGrid | kChartFlagShowAxes | kChartFlagShowLegend | kChartFlagHasYMin |
     kChartFlagHasYMax;
 
+/// Op-level validation limits matching `packages/modules/charts/src/desc.rs`.
+inline constexpr uint32_t kMaxChartSeries = 256u;
+inline constexpr uint32_t kMaxTreemapGroups = 256u;
+inline constexpr uint32_t kMaxAxisLabels = 4096u;
+inline constexpr uint32_t kMaxHeatmapDim = 1024u;
+inline constexpr uint32_t kColorSlotCount = 14u;
+
 /// Per-op flag bitmask constants.
 inline constexpr uint32_t kSeriesFlagAreaFill = 1u << 0u;
 inline constexpr uint32_t kSeriesFlagDashed = 1u << 1u;
+inline constexpr uint32_t kAllSeriesFlags = kSeriesFlagAreaFill | kSeriesFlagDashed;
 inline constexpr uint32_t kRefLineFlagDashed = 1u << 0u;
+inline constexpr uint32_t kAllRefLineFlags = kRefLineFlagDashed;
 inline constexpr uint32_t kTileFlagHatched = 1u << 0u;
+inline constexpr uint32_t kAllTileFlags = kTileFlagHatched;
 
 enum class ChartKind : uint8_t {
   Bar = 0u,
@@ -174,9 +185,7 @@ inline constexpr ChartPalette kDefaultLightPalette{
 /// Decodes a 56-byte `nve.res.chart_palette` resource in canonical wire order.
 [[nodiscard]] inline std::optional<ChartPalette> decode_palette(std::span<const uint8_t> bytes) noexcept {
   if (bytes.size() != ChartPalette::kByteCount) return std::nullopt;
-  const auto word = [&](size_t idx) noexcept {
-    return spec_codec::detail::read_le_u32_unaligned(bytes.data() + idx * 4u);
-  };
+  const auto word = [&](size_t idx) noexcept { return nve_load_u32_le(bytes.data() + idx * 4u); };
   ChartPalette pal{};
   pal.bg = word(0u);
   pal.surface = word(1u);
@@ -223,9 +232,65 @@ class ChartTable {
   host::BoundTable table_;
 };
 
-/// Validates `bytes` using generated `nve::generated::chart_spec::validate`, header enum/flag
-/// ranges, and XXH64 `content_hash` over `bytes.subspan(12)` (exact parity with Rust `ChartSpec`).
+namespace detail {
+struct OpValidator {
+  bool valid = true;
+
+  void on_header(const spec_codec::Header&) noexcept {}
+
+  void on_axis_label(const spec_codec::AxisLabelOp& op) noexcept {
+    if (op.axis > kAxisYTitle || op.idx >= kMaxAxisLabels) valid = false;
+  }
+
+  void on_series_meta(const spec_codec::SeriesMetaOp& op) noexcept {
+    if (op.series_idx >= kMaxChartSeries || op.color_slot >= kColorSlotCount ||
+        (op.flags & ~kAllSeriesFlags) != 0u) {
+      valid = false;
+    }
+  }
+
+  void on_data_point(const spec_codec::DataPointOp& op) noexcept {
+    if (op.series_idx >= kMaxChartSeries) valid = false;
+  }
+
+  void on_reference_line(const spec_codec::ReferenceLineOp& op) noexcept {
+    if (op.axis > kAxisY || op.color_slot >= kColorSlotCount || (op.flags & ~kAllRefLineFlags) != 0u) {
+      valid = false;
+    }
+  }
+
+  void on_treemap_group(const spec_codec::TreemapGroupOp& op) noexcept {
+    if (op.group_idx >= kMaxTreemapGroups || op.color_slot >= kColorSlotCount || op.flags != 0u) {
+      valid = false;
+    }
+  }
+
+  void on_treemap_tile(const spec_codec::TreemapTileOp& op) noexcept {
+    if (op.group_idx >= kMaxTreemapGroups || op.color_slot >= kColorSlotCount ||
+        (op.flags & ~kAllTileFlags) != 0u) {
+      valid = false;
+    }
+  }
+
+  void on_heatmap_cell(const spec_codec::HeatmapCellOp& op) noexcept {
+    if (op.row >= kMaxHeatmapDim || op.col >= kMaxHeatmapDim || op.color_slot >= kColorSlotCount ||
+        op.flags != 0u) {
+      valid = false;
+    }
+  }
+};
+}  // namespace detail
+
+/// Validates `bytes` with a fast XXH64 `content_hash` pre-check, generated
+/// `nve::generated::chart_spec::validate`, header enum/flag ranges, and full per-op field
+/// validation (exact 1-to-1 parity with Rust `nve_charts::flat::ChartSpec::validate`).
 [[nodiscard]] inline std::optional<spec_codec::Header> validate_spec(std::span<const uint8_t> bytes) noexcept {
+  if (bytes.size() < spec_codec::kHeaderSize || (bytes.size() & 3u) != 0u) return std::nullopt;
+  const uint64_t expected_hash =
+      static_cast<uint64_t>(nve_load_u32_le(bytes.data() + 4u)) |
+      (static_cast<uint64_t>(nve_load_u32_le(bytes.data() + 8u)) << 32u);
+  if (host::xxh64(bytes.subspan(12u), 0u) != expected_hash) return std::nullopt;
+
   if (!spec_codec::validate(bytes).ok()) return std::nullopt;
   spec_codec::Header h{};
   if (spec_codec::decode_header(bytes, h) != spec_codec::Error::Ok) return std::nullopt;
@@ -235,10 +300,9 @@ class ChartTable {
   if (h.y_format > static_cast<uint32_t>(AxisFormat::Bytes)) return std::nullopt;
   if (h.weighting > static_cast<uint32_t>(TreemapWeighting::Equal)) return std::nullopt;
 
-  const uint64_t expected_hash =
-      static_cast<uint64_t>(h.content_hash_lo) | (static_cast<uint64_t>(h.content_hash_hi) << 32u);
-  const uint64_t actual_hash = host::xxh64(bytes.subspan(12u), 0u);
-  if (actual_hash != expected_hash) return std::nullopt;
+  detail::OpValidator op_check{};
+  (void)spec_codec::stream_validated(bytes, op_check);
+  if (!op_check.valid) return std::nullopt;
   return h;
 }
 
@@ -325,7 +389,7 @@ struct ModelViewCollector {
   ChartSpecModelView out;
 
   static void set_indexed(std::vector<std::string_view>& vec, uint32_t idx, std::string_view v) {
-    if (idx >= 4096u) return;
+    if (idx >= kMaxAxisLabels) return;
     if (vec.size() <= idx) vec.resize(static_cast<size_t>(idx) + 1u);
     vec[idx] = v;
   }
@@ -372,7 +436,7 @@ struct ModelViewCollector {
   }
 
   void on_series_meta(const spec_codec::SeriesMetaOp& op) {
-    if (op.series_idx >= 256u) return;
+    if (op.series_idx >= kMaxChartSeries) return;
     ensure_series(op.series_idx);
     ChartSeriesView& s = out.series[op.series_idx];
     s.name = op.name;
@@ -382,7 +446,7 @@ struct ModelViewCollector {
   }
 
   void on_data_point(const spec_codec::DataPointOp& op) {
-    if (op.series_idx >= 256u) return;
+    if (op.series_idx >= kMaxChartSeries) return;
     ensure_series(op.series_idx);
     out.series[op.series_idx].points.push_back(ChartPointView{op.x, op.y, op.label});
   }
@@ -398,14 +462,14 @@ struct ModelViewCollector {
   }
 
   void on_treemap_group(const spec_codec::TreemapGroupOp& op) {
-    if (op.group_idx >= 256u) return;
+    if (op.group_idx >= kMaxTreemapGroups) return;
     ensure_group(op.group_idx);
     out.treemap_groups[op.group_idx].label = op.label;
     out.treemap_groups[op.group_idx].color_slot = color_slot_from_u32(op.color_slot);
   }
 
   void on_treemap_tile(const spec_codec::TreemapTileOp& op) {
-    if (op.group_idx >= 256u) return;
+    if (op.group_idx >= kMaxTreemapGroups) return;
     ensure_group(op.group_idx);
     out.treemap_groups[op.group_idx].items.push_back(ChartTreemapTileView{
         op.label,

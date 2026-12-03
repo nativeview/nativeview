@@ -128,9 +128,27 @@ public final class ChartLayout {
         }
     }
 
+    public static boolean isHorizontalBar(ChartModel.Spec spec) {
+        return spec.horizontal && (spec.kind == ChartModel.Kind.BAR || spec.kind == ChartModel.Kind.STACKED_BAR);
+    }
+
+    public static boolean isCartesian(ChartModel.Spec spec) {
+        return spec.kind == ChartModel.Kind.BAR || spec.kind == ChartModel.Kind.STACKED_BAR
+                || spec.kind == ChartModel.Kind.LINE || spec.kind == ChartModel.Kind.AREA;
+    }
+
+    private static double clampFiniteDouble(double v) {
+        if (!Double.isFinite(v)) return v > 0.0 ? Float.MAX_VALUE : -Float.MAX_VALUE;
+        return Math.max(-(double) Float.MAX_VALUE, Math.min((double) Float.MAX_VALUE, v));
+    }
+
+    private static float clampFiniteFloat(double v) {
+        return (float) clampFiniteDouble(v);
+    }
+
     public static String formatAxisValue(double value, ChartModel.AxisFormat fmt) {
         if (!Double.isFinite(value)) return "0";
-        final double v = Math.abs(value) < 1e-9 ? 0.0 : value;
+        final double v = Math.abs(value) < 1e-15 ? 0.0 : value;
         switch (fmt) {
             case PERCENT: return compactDecimal(v, 1) + "%";
             case DURATION_NS: {
@@ -151,15 +169,21 @@ public final class ChartLayout {
             case AUTO:
             default: {
                 final double av = Math.abs(v);
+                if (av >= 1.0e15) return String.format(Locale.ROOT, "%.2e", v);
                 if (av >= 1_000_000.0) return compactDecimal(v / 1_000_000.0, 1) + "M";
                 if (av >= 10_000.0) return compactDecimal(v / 1_000.0, 1) + "k";
+                if (av > 0.0 && av < 1.0e-3) return String.format(Locale.ROOT, "%.0e", v);
+                if (av > 0.0 && av < 1.0e-2) return compactDecimal(v, 3);
                 return compactDecimal(v, 2);
             }
         }
     }
 
     private static String compactDecimal(double value, int maxDecimals) {
-        final double v = Math.abs(value) < 1e-9 ? 0.0 : value;
+        final double v = Math.abs(value) < 1e-15 ? 0.0 : value;
+        if (Math.abs(v) >= 9.0e18) {
+            return String.format(Locale.ROOT, "%.2e", v);
+        }
         if (maxDecimals == 0 || Math.abs(v - Math.rint(v)) < 1e-6) {
             return Long.toString(Math.round(v));
         }
@@ -168,6 +192,42 @@ public final class ChartLayout {
         while (end > 0 && s.charAt(end - 1) == '0') end--;
         if (end > 0 && s.charAt(end - 1) == '.') end--;
         return s.substring(0, end);
+    }
+
+    /** Selects non-overlapping X-axis tick indices matching {@code nve_charts::select_x_tick_indices}. */
+    public static int[] selectXTickIndices(int count, float availableWidth, float minSlotPx) {
+        if (count <= 0) return new int[0];
+        if (count == 1) return new int[] {0};
+        final float minSlot = (Float.isFinite(minSlotPx) && minSlotPx > 1f) ? minSlotPx : 56f;
+        final float width = (Float.isFinite(availableWidth) && availableWidth > 0f) ? availableWidth : minSlot;
+        final int maxLabels = Math.max(2, Math.min(count, (int) Math.floor(width / minSlot)));
+        if (maxLabels >= count) {
+            final int[] all = new int[count];
+            for (int i = 0; i < count; i++) all[i] = i;
+            return all;
+        }
+        final int stride = Math.max(1, ((count - 1) + (maxLabels - 2)) / (maxLabels - 1));
+        final int[] tmp = new int[maxLabels + 2];
+        int len = 0;
+        for (int i = 0; i < count; i += stride) tmp[len++] = i;
+        if (len > 0 && tmp[len - 1] != count - 1) {
+            final float gap = (count - 1 - tmp[len - 1]) * (width / (count - 1));
+            if (gap < minSlot * 0.7f && len > 1) len--;
+            tmp[len++] = count - 1;
+        }
+        final int[] out = new int[len];
+        System.arraycopy(tmp, 0, out, 0, len);
+        return out;
+    }
+
+    /** Truncates {@code text} to at most {@code maxChars} Unicode code points, appending {@code …}. */
+    public static String truncateLabel(String text, int maxChars) {
+        if (text == null || maxChars <= 0) return "";
+        final int cpCount = text.codePointCount(0, text.length());
+        if (cpCount <= maxChars) return text;
+        if (maxChars == 1) return "…";
+        final int endIdx = text.offsetByCodePoints(0, maxChars - 1);
+        return text.substring(0, endIdx) + "…";
     }
 
     public static double niceNumber(double range, boolean round) {
@@ -191,30 +251,33 @@ public final class ChartLayout {
     }
 
     public static Rect computePlotRect(ChartModel.Spec spec, float width, float height) {
-        final float w = (Float.isFinite(width) && width > 1f) ? width : 640f;
-        final float h = (Float.isFinite(height) && height > 1f) ? height : 320f;
+        return computePlotRect(spec, width, height, 1f);
+    }
+
+    public static Rect computePlotRect(ChartModel.Spec spec, float width, float height, float density) {
+        final float d = (Float.isFinite(density) && density > 0f) ? density : 1f;
+        final float w = (Float.isFinite(width) && width > 1f) ? width : 640f * d;
+        final float h = (Float.isFinite(height) && height > 1f) ? height : 320f * d;
         if (spec.kind == ChartModel.Kind.SPARKLINE) {
-            final float pad = Math.min(2f, Math.min(w * 0.1f, h * 0.1f));
+            final float pad = Math.min(2f * d, Math.min(w * 0.1f, h * 0.1f));
             return new Rect(pad, pad, Math.max(1f, w - pad * 2f), Math.max(1f, h - pad * 2f));
         }
-        final boolean isCart = spec.kind == ChartModel.Kind.BAR || spec.kind == ChartModel.Kind.STACKED_BAR
-                || spec.kind == ChartModel.Kind.LINE || spec.kind == ChartModel.Kind.AREA;
-        final float top = (spec.showLegend && !spec.series.isEmpty() && isCart) ? 28f : 12f;
+        final float top = (spec.showLegend && !spec.series.isEmpty() && isCartesian(spec)) ? 28f * d : 12f * d;
         final float left, right, bottom;
         if (spec.kind == ChartModel.Kind.TREEMAP) {
-            left = 4f; right = 4f; bottom = 4f;
+            left = 4f * d; right = 4f * d; bottom = 4f * d;
         } else if (spec.kind == ChartModel.Kind.HEATMAP) {
-            left = spec.yLabels.isEmpty() ? 12f : 72f;
-            right = 12f;
-            bottom = spec.xLabels.isEmpty() ? 12f : 26f;
-        } else if ((spec.kind == ChartModel.Kind.BAR || spec.kind == ChartModel.Kind.STACKED_BAR) && spec.horizontal) {
-            left = spec.showAxes ? (spec.xLabels.isEmpty() ? 44f : 84f) : 12f;
-            right = 20f;
-            bottom = spec.showAxes ? 26f : 10f;
+            left = (spec.yLabels.isEmpty() ? 12f : 72f) * d;
+            right = 12f * d;
+            bottom = (spec.xLabels.isEmpty() ? 12f : 26f) * d;
+        } else if (isHorizontalBar(spec)) {
+            left = (spec.showAxes ? (spec.xLabels.isEmpty() ? 44f : 84f) : 12f) * d;
+            right = 20f * d;
+            bottom = (spec.showAxes ? 26f : 10f) * d;
         } else {
-            left = spec.showAxes ? 54f : 10f;
-            right = 16f;
-            bottom = spec.showAxes ? (spec.xTitle.isEmpty() ? 28f : 40f) : 10f;
+            left = (spec.showAxes ? 54f : 10f) * d;
+            right = 16f * d;
+            bottom = (spec.showAxes ? (spec.xTitle.isEmpty() ? 28f : 40f) : 10f) * d;
         }
         return new Rect(left, top, Math.max(1f, w - left - right), Math.max(1f, h - top - bottom));
     }
@@ -227,73 +290,123 @@ public final class ChartLayout {
 
     public static Axis computeValueAxis(ChartModel.Spec spec, int maxTicks) {
         final int target = Math.max(2, Math.min(12, maxTicks));
-        float lo = Float.POSITIVE_INFINITY, hi = Float.NEGATIVE_INFINITY;
+        final boolean isLog = spec.yScale == ChartModel.AxisScale.LOG10;
+        double lo = Double.POSITIVE_INFINITY, hi = Double.NEGATIVE_INFINITY;
         if (spec.kind == ChartModel.Kind.STACKED_BAR) {
             final int count = categoryCount(spec);
             for (int i = 0; i < count; i++) {
-                float pos = 0f, neg = 0f;
+                double pos = 0.0, neg = 0.0;
                 for (ChartModel.Series s : spec.series) {
                     if (i < s.points.size()) {
                         final float y = s.points.get(i).y;
                         if (Float.isFinite(y)) { if (y >= 0f) pos += y; else neg += y; }
                     }
                 }
-                lo = Math.min(lo, neg);
-                hi = Math.max(hi, pos);
+                if (isLog) {
+                    if (pos > 0.0) { lo = Math.min(lo, pos); hi = Math.max(hi, pos); }
+                } else {
+                    lo = Math.min(lo, neg);
+                    hi = Math.max(hi, pos);
+                }
             }
         } else {
             for (ChartModel.Series s : spec.series) {
                 for (ChartModel.DataPoint pt : s.points) {
-                    if (Float.isFinite(pt.y)) { lo = Math.min(lo, pt.y); hi = Math.max(hi, pt.y); }
+                    if (Float.isFinite(pt.y) && (!isLog || pt.y > 0f)) {
+                        lo = Math.min(lo, pt.y);
+                        hi = Math.max(hi, pt.y);
+                    }
                 }
             }
         }
         for (ChartModel.ReferenceLine r : spec.referenceLines) {
-            if (r.axis == ChartModel.AXIS_Y && Float.isFinite(r.value)) {
+            if (r.axis == ChartModel.AXIS_Y && Float.isFinite(r.value) && (!isLog || r.value > 0f)) {
                 lo = Math.min(lo, r.value);
                 hi = Math.max(hi, r.value);
             }
         }
-        if (!Float.isFinite(lo) || !Float.isFinite(hi)) { lo = 0f; hi = 1f; }
+        if (!Double.isFinite(lo) || !Double.isFinite(hi)) {
+            lo = isLog ? 1.0 : 0.0;
+            hi = isLog ? 10.0 : 1.0;
+        }
         if (spec.hasYMin && Float.isFinite(spec.yMin)) lo = spec.yMin;
-        else if (spec.yScale == ChartModel.AxisScale.LINEAR && lo > 0f) lo = 0f;
+        else if (!isLog && lo > 0.0) lo = 0.0;
         if (spec.hasYMax && Float.isFinite(spec.yMax)) hi = spec.yMax;
-        if (hi < lo) { final float t = lo; lo = hi; hi = t; }
+        if (hi < lo) { final double t = lo; lo = hi; hi = t; }
 
-        if (spec.yScale == ChartModel.AxisScale.LOG10) {
-            final int expLo = (int) Math.floor(Math.log10(Math.max(lo, 1.0)));
-            final int expHi = Math.max(expLo + 1, (int) Math.ceil(Math.log10(Math.max(hi, Math.max(lo, 1.0) * 10.0))));
+        if (isLog) {
+            final double minLog = 1e-12;
+            final int minExp = -12, maxExp = 38;
+            final double minPos;
+            if (lo > 0.0) minPos = Math.max(lo, minLog);
+            else if (hi > 0.0) minPos = Math.max(Math.max(hi, minLog) / 10.0, minLog);
+            else minPos = 1.0;
+            final double maxPos = Math.max(hi, minPos * 10.0);
+            final int expLo = Math.max(minExp, Math.min(maxExp - 1, (int) Math.floor(Math.log10(minPos) + 1e-6)));
+            final int expHi = Math.max(expLo + 1, Math.min(maxExp, (int) Math.ceil(Math.log10(maxPos) - 1e-6)));
             final double niceMin = Math.pow(10.0, expLo), niceMax = Math.pow(10.0, expHi);
-            final double span = Math.max(1.0, expHi - expLo);
+            final double span = Math.max(1.0, (double) (expHi - expLo));
+            final int totalDecades = expHi - expLo + 1;
+            final int stride = Math.max(1, (totalDecades + target - 1) / target);
             final List<AxisTick> ticks = new ArrayList<>();
-            for (int e = expLo; e <= expHi; e++) {
+            for (int e = expLo; e <= expHi; e += stride) {
                 final double val = Math.pow(10.0, e);
-                ticks.add(new AxisTick((float) val, (float) ((e - expLo) / span), formatAxisValue(val, spec.yFormat)));
+                ticks.add(new AxisTick(
+                        clampFiniteFloat(val),
+                        (float) Math.max(0.0, Math.min(1.0, (e - expLo) / span)),
+                        formatAxisValue(val, spec.yFormat)));
             }
-            return new Axis((float) niceMin, (float) niceMax, ChartModel.AxisScale.LOG10, ticks);
+            if (ticks.isEmpty() || Math.abs(ticks.get(ticks.size() - 1).position - 1f) > 1e-3f) {
+                ticks.add(new AxisTick(clampFiniteFloat(niceMax), 1f, formatAxisValue(niceMax, spec.yFormat)));
+            }
+            return new Axis(clampFiniteFloat(niceMin), clampFiniteFloat(niceMax), ChartModel.AxisScale.LOG10, ticks);
         }
 
-        if (Math.abs(hi - lo) < 1e-9f) hi = (hi == 0f) ? (spec.yFormat == ChartModel.AxisFormat.PERCENT ? 100f : 1f) : hi * 1.2f;
-        final double niceRange = niceNumber((double) hi - (double) lo, false);
+        if (Math.abs(hi - lo) < 1e-9) {
+            if (hi == 0.0) {
+                hi = (spec.yFormat == ChartModel.AxisFormat.PERCENT) ? 100.0 : 1.0;
+            } else {
+                final double pad = Math.abs(hi) * 0.2;
+                lo -= pad;
+                hi += pad;
+            }
+        }
+        final double niceRange = niceNumber(hi - lo, false);
         final double step = Math.max(1e-9, niceNumber(niceRange / (target - 1), true));
-        final double niceMin = spec.hasYMin ? lo : Math.floor(lo / step) * step;
-        final double niceMax = spec.hasYMax ? hi : Math.ceil(hi / step) * step;
+        final double niceMin = clampFiniteDouble(spec.hasYMin ? lo : Math.floor(lo / step) * step);
+        final double niceMax = clampFiniteDouble(spec.hasYMax ? hi : Math.ceil(hi / step) * step);
         final double span = Math.max(1e-9, niceMax - niceMin);
         final long startIdx = (long) Math.ceil(niceMin / step);
         final long endIdx = (long) Math.floor(niceMax / step);
-        final int count = (int) Math.max(0, Math.min(24, endIdx - startIdx + 1));
+        final long rawCount = (endIdx >= startIdx) ? (endIdx - startIdx + 1L) : 0L;
         final List<AxisTick> ticks = new ArrayList<>();
-        if (count <= 1) {
-            ticks.add(new AxisTick((float) niceMin, 0f, formatAxisValue(niceMin, spec.yFormat)));
-            ticks.add(new AxisTick((float) niceMax, 1f, formatAxisValue(niceMax, spec.yFormat)));
+        if (rawCount <= 1L) {
+            ticks.add(new AxisTick(clampFiniteFloat(niceMin), 0f, formatAxisValue(niceMin, spec.yFormat)));
+            ticks.add(new AxisTick(clampFiniteFloat(niceMax), 1f, formatAxisValue(niceMax, spec.yFormat)));
         } else {
-            for (int i = 0; i < count; i++) {
-                double val = (startIdx + i) * step;
+            final long stride = rawCount > 24L ? Math.max(1L, ((rawCount - 1L) + 22L) / 23L) : 1L;
+            long lastEmitted = startIdx;
+            for (long idx = startIdx; idx <= endIdx; ) {
+                double val = idx * step;
                 if (Math.abs(val) < step * 1e-6) val = 0.0;
-                ticks.add(new AxisTick((float) val, (float) Math.max(0.0, Math.min(1.0, (val - niceMin) / span)), formatAxisValue(val, spec.yFormat)));
+                ticks.add(new AxisTick(
+                        clampFiniteFloat(val),
+                        (float) Math.max(0.0, Math.min(1.0, (val - niceMin) / span)),
+                        formatAxisValue(val, spec.yFormat)));
+                lastEmitted = idx;
+                if (idx > Long.MAX_VALUE - stride) break;
+                idx += stride;
+            }
+            if (stride > 1L && lastEmitted < endIdx) {
+                double val = endIdx * step;
+                if (Math.abs(val) < step * 1e-6) val = 0.0;
+                ticks.add(new AxisTick(
+                        clampFiniteFloat(val),
+                        (float) Math.max(0.0, Math.min(1.0, (val - niceMin) / span)),
+                        formatAxisValue(val, spec.yFormat)));
             }
         }
-        return new Axis((float) niceMin, (float) niceMax, ChartModel.AxisScale.LINEAR, ticks);
+        return new Axis(clampFiniteFloat(niceMin), clampFiniteFloat(niceMax), ChartModel.AxisScale.LINEAR, ticks);
     }
 
     public static List<BarRect> computeBars(ChartModel.Spec spec, Rect plot, Axis axis) {
@@ -302,13 +415,14 @@ public final class ChartLayout {
         if (cats == 0 || nSeries == 0) return Collections.emptyList();
         final List<BarRect> out = new ArrayList<>(cats * nSeries);
         final boolean stacked = spec.kind == ChartModel.Kind.STACKED_BAR;
+        final boolean horiz = isHorizontalBar(spec);
         final float zeroFrac = axis.map(0f);
 
         for (int ci = 0; ci < cats; ci++) {
-            final float slot = (spec.horizontal ? plot.h : plot.w) / cats;
-            final float pad = Math.max(2f, Math.min(spec.horizontal ? 10f : 12f, slot * 0.16f));
+            final float slot = (horiz ? plot.h : plot.w) / cats;
+            final float pad = Math.max(2f, Math.min(horiz ? 10f : 12f, slot * 0.16f));
             final float avail = Math.max(2f, slot - pad * 2f);
-            final float base = (spec.horizontal ? plot.y : plot.x) + ci * slot + pad;
+            final float base = (horiz ? plot.y : plot.x) + ci * slot + pad;
             if (stacked) {
                 float posAcc = 0f, negAcc = 0f;
                 for (int si = 0; si < nSeries; si++) {
@@ -319,7 +433,7 @@ public final class ChartLayout {
                     final float v0 = y >= 0f ? posAcc : (negAcc + y);
                     final float v1 = y >= 0f ? (posAcc + y) : negAcc;
                     if (y >= 0f) posAcc += y; else negAcc += y;
-                    if (spec.horizontal) {
+                    if (horiz) {
                         final float x0 = plot.x + axis.map(v0) * plot.w, x1 = plot.x + axis.map(v1) * plot.w;
                         out.add(new BarRect(si, ci, new Rect(Math.min(x0, x1), base, Math.max(1f, Math.abs(x1 - x0)), avail), s.colorSlot, y));
                     } else {
@@ -335,7 +449,7 @@ public final class ChartLayout {
                     if (ci >= s.points.size()) continue;
                     final float y = s.points.get(ci).y;
                     if (!Float.isFinite(y)) continue;
-                    if (spec.horizontal) {
+                    if (horiz) {
                         final float zx = plot.x + zeroFrac * plot.w, vx = plot.x + axis.map(y) * plot.w;
                         out.add(new BarRect(si, ci, new Rect(Math.min(zx, vx), base + si * (bw + gap), Math.max(y == 0f ? 0f : 1f, Math.abs(vx - zx)), bw), s.colorSlot, y));
                     } else {

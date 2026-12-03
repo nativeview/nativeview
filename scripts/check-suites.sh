@@ -350,9 +350,10 @@ suite_python_tests() {
   python3 -B -m unittest discover -s scripts/tests -v
 }
 
-# Camera module's C++ codec (and, on macOS, its AppKit adapter) under AddressSanitizer / UBSan.
+# Native C++ / Apple module suites under AddressSanitizer / UBSan.
 native_modules() {
   echo camera/cxx
+  echo charts/cxx
   [ "$OS_NAME" != "Darwin" ] || echo camera/apple
 }
 
@@ -565,6 +566,9 @@ suite_android_compose_kit() {
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
     "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$REPO_ROOT/hosts/compose-kit/gradlew" -p "$REPO_ROOT/packages/modules/charts/android" testDebugUnitTest --console=plain
 }
 
 # The live runtime tests (`NveLiveRuntimeTests`) need libnve_runtime + the host fixture app.
@@ -573,6 +577,10 @@ suite_swiftui_kit() {
   swift test \
     --package-path "$REPO_ROOT/hosts/swiftui-kit" \
     --scratch-path "$BUILD_ROOT/swiftui-kit" \
+    -Xswiftc -warnings-as-errors
+  swift test \
+    --package-path "$REPO_ROOT/packages/modules/charts" \
+    --scratch-path "$BUILD_ROOT/charts-apple" \
     -Xswiftc -warnings-as-errors
 }
 

@@ -37,10 +37,19 @@ public final class ChartModel {
     public static final int ALL_CHART_FLAGS =
             FLAG_HORIZONTAL | FLAG_SHOW_GRID | FLAG_SHOW_AXES | FLAG_SHOW_LEGEND | FLAG_HAS_Y_MIN | FLAG_HAS_Y_MAX;
 
+    public static final int MAX_CHART_SERIES = 256;
+    public static final int MAX_TREEMAP_GROUPS = 256;
+    public static final int MAX_AXIS_LABELS = 4096;
+    public static final int MAX_HEATMAP_DIM = 1024;
+    public static final int COLOR_SLOT_COUNT = 14;
+
     public static final int SERIES_FLAG_AREA_FILL = 1 << 0;
     public static final int SERIES_FLAG_DASHED = 1 << 1;
+    public static final int ALL_SERIES_FLAGS = SERIES_FLAG_AREA_FILL | SERIES_FLAG_DASHED;
     public static final int REF_LINE_FLAG_DASHED = 1 << 0;
+    public static final int ALL_REF_LINE_FLAGS = REF_LINE_FLAG_DASHED;
     public static final int TILE_FLAG_HATCHED = 1 << 0;
+    public static final int ALL_TILE_FLAGS = TILE_FLAG_HATCHED;
 
     @FunctionalInterface
     public interface ResourceLookup {
@@ -102,16 +111,18 @@ public final class ChartModel {
         public final int bg, surface, grid, axis, text, textMuted, focus, threshold;
         private final int[] series;
 
+        private static final int[] DEFAULT_DARK_SERIES = new int[] {
+            rgba(0x38, 0xBD, 0xF8, 0xFF), rgba(0x34, 0xD3, 0x99, 0xFF),
+            rgba(0xFB, 0xBF, 0x24, 0xFF), rgba(0xA7, 0x8B, 0xFA, 0xFF),
+            rgba(0xFB, 0x71, 0x85, 0xFF), rgba(0x94, 0xA3, 0xB8, 0xFF),
+        };
+
         public static final Palette DEFAULT_DARK = new Palette(
                 rgba(0x09, 0x09, 0x0B, 0xFF), rgba(0x18, 0x18, 0x1B, 0xFF),
                 rgba(0xFA, 0xFA, 0xFA, 0x24), rgba(0x52, 0x52, 0x5B, 0xFF),
                 rgba(0xF4, 0xF4, 0xF5, 0xFF), rgba(0xA1, 0xA1, 0xAA, 0xFF),
                 rgba(0x38, 0xBD, 0xF8, 0xFF), rgba(0xF5, 0x9E, 0x0B, 0xFF),
-                new int[] {
-                    rgba(0x38, 0xBD, 0xF8, 0xFF), rgba(0x34, 0xD3, 0x99, 0xFF),
-                    rgba(0xFB, 0xBF, 0x24, 0xFF), rgba(0xA7, 0x8B, 0xFA, 0xFF),
-                    rgba(0xFB, 0x71, 0x85, 0xFF), rgba(0x94, 0xA3, 0xB8, 0xFF),
-                });
+                DEFAULT_DARK_SERIES);
 
         public static final Palette DEFAULT_LIGHT = new Palette(
                 rgba(0xFF, 0xFF, 0xFF, 0xFF), rgba(0xF4, 0xF4, 0xF5, 0xFF),
@@ -135,7 +146,7 @@ public final class ChartModel {
             this.threshold = threshold;
             this.series = new int[6];
             for (int i = 0; i < 6; i++) {
-                this.series[i] = (series != null && i < series.length) ? series[i] : rgba(0x38, 0xBD, 0xF8, 0xFF);
+                this.series[i] = (series != null && i < series.length) ? series[i] : DEFAULT_DARK_SERIES[i];
             }
         }
 
@@ -324,7 +335,16 @@ public final class ChartModel {
         }
 
         public static Spec decode(ByteBuffer buf, int offset, int length) {
-            if (buf == null || offset < 0 || length < NveChartSpec.HEADER_SIZE || length > ((Buffer) buf).limit() - offset) {
+            if (buf == null || offset < 0 || length < NveChartSpec.HEADER_SIZE
+                    || (length & 3) != 0 || length > ((Buffer) buf).limit() - offset) {
+                return null;
+            }
+            // Verify XXH64 content_hash BEFORE streaming/allocating ops so forged or corrupted
+            // buffers fail fast with zero model allocations.
+            final int hashLo = readI32Le(buf, offset + 4);
+            final int hashHi = readI32Le(buf, offset + 8);
+            final long expectedHash = (hashLo & 0xFFFF_FFFFL) | ((long) hashHi << 32);
+            if (hashWords(buf, offset + 12, length - 12) != expectedHash) {
                 return null;
             }
             if (NveChartSpec.validate(buf, offset, length) != null) return null;
@@ -332,9 +352,6 @@ public final class ChartModel {
             final SpecCollector collector = new SpecCollector();
             NveChartSpec.streamValidated(buf, offset, collector);
             if (collector.failed) return null;
-
-            final long actualHash = hashWords(buf, offset + 12, length - 12);
-            if (actualHash != collector.contentHash) return null;
             return collector.build();
         }
     }
@@ -384,6 +401,11 @@ public final class ChartModel {
         final String title = reader.text(table, row, NveModuleTables.Chart.TITLE);
         final String ariaLabel = reader.text(table, row, NveModuleTables.Chart.ARIA_LABEL);
         return new ChartModel(spec, palette, title, ariaLabel);
+    }
+
+    private static int readI32Le(ByteBuffer buf, int pos) {
+        final int v = buf.getInt(pos);
+        return buf.order() == ByteOrder.LITTLE_ENDIAN ? v : Integer.reverseBytes(v);
     }
 
     private static long hashWords(ByteBuffer buf, int offset, int length) {
@@ -461,18 +483,28 @@ public final class ChartModel {
         @Override
         public void onAxisLabel(int axis, int idx, String label) {
             if (failed) return;
+            if (axis < 0 || axis > AXIS_Y_TITLE || idx < 0 || idx >= MAX_AXIS_LABELS) {
+                failed = true;
+                return;
+            }
             switch (axis) {
                 case AXIS_X: setIndexed(xLabels, idx, label); break;
                 case AXIS_Y: setIndexed(yLabels, idx, label); break;
                 case AXIS_X_TITLE: xTitle = label; break;
                 case AXIS_Y_TITLE: yTitle = label; break;
-                default: break;
+                default: failed = true; break;
             }
         }
 
         @Override
         public void onSeriesMeta(int seriesIdx, int colorSlot, int flags, String name) {
-            if (failed || seriesIdx < 0 || seriesIdx >= 256) return;
+            if (failed) return;
+            if (seriesIdx < 0 || seriesIdx >= MAX_CHART_SERIES
+                    || colorSlot < 0 || colorSlot >= COLOR_SLOT_COUNT
+                    || (flags & ~ALL_SERIES_FLAGS) != 0) {
+                failed = true;
+                return;
+            }
             final MutableSeries s = ensureSeries(seriesIdx);
             s.name = name;
             s.colorSlot = ColorSlot.fromWire(colorSlot);
@@ -482,19 +514,35 @@ public final class ChartModel {
 
         @Override
         public void onDataPoint(int seriesIdx, float x, float y, String label) {
-            if (failed || seriesIdx < 0 || seriesIdx >= 256) return;
+            if (failed) return;
+            if (seriesIdx < 0 || seriesIdx >= MAX_CHART_SERIES) {
+                failed = true;
+                return;
+            }
             ensureSeries(seriesIdx).points.add(new DataPoint(x, y, label));
         }
 
         @Override
         public void onReferenceLine(int axis, float value, int colorSlot, int flags, String label) {
             if (failed) return;
+            if (axis < 0 || axis > AXIS_Y
+                    || colorSlot < 0 || colorSlot >= COLOR_SLOT_COUNT
+                    || (flags & ~ALL_REF_LINE_FLAGS) != 0) {
+                failed = true;
+                return;
+            }
             referenceLines.add(new ReferenceLine(axis, value, ColorSlot.fromWire(colorSlot), (flags & REF_LINE_FLAG_DASHED) != 0, label));
         }
 
         @Override
         public void onTreemapGroup(int groupIdx, int colorSlot, int flags, String label) {
-            if (failed || groupIdx < 0 || groupIdx >= 256) return;
+            if (failed) return;
+            if (groupIdx < 0 || groupIdx >= MAX_TREEMAP_GROUPS
+                    || colorSlot < 0 || colorSlot >= COLOR_SLOT_COUNT
+                    || flags != 0) {
+                failed = true;
+                return;
+            }
             final MutableGroup g = ensureGroup(groupIdx);
             g.label = label;
             g.colorSlot = ColorSlot.fromWire(colorSlot);
@@ -502,19 +550,32 @@ public final class ChartModel {
 
         @Override
         public void onTreemapTile(int groupIdx, float weight, int colorSlot, int flags, String label, String detail) {
-            if (failed || groupIdx < 0 || groupIdx >= 256) return;
+            if (failed) return;
+            if (groupIdx < 0 || groupIdx >= MAX_TREEMAP_GROUPS
+                    || colorSlot < 0 || colorSlot >= COLOR_SLOT_COUNT
+                    || (flags & ~ALL_TILE_FLAGS) != 0) {
+                failed = true;
+                return;
+            }
             ensureGroup(groupIdx).items.add(new TreemapItem(
                     label, detail, weight, ColorSlot.fromWire(colorSlot), (flags & TILE_FLAG_HATCHED) != 0));
         }
 
         @Override
         public void onHeatmapCell(int row, int col, float value, int colorSlot, int flags, String label) {
-            if (failed || row < 0 || col < 0) return;
+            if (failed) return;
+            if (row < 0 || row >= MAX_HEATMAP_DIM
+                    || col < 0 || col >= MAX_HEATMAP_DIM
+                    || colorSlot < 0 || colorSlot >= COLOR_SLOT_COUNT
+                    || flags != 0) {
+                failed = true;
+                return;
+            }
             heatmapCells.add(new HeatmapCell(row, col, value, ColorSlot.fromWire(colorSlot), label));
         }
 
         private static void setIndexed(List<String> list, int idx, String val) {
-            if (idx < 0 || idx >= 4096) return;
+            if (idx < 0 || idx >= MAX_AXIS_LABELS) return;
             while (list.size() <= idx) list.add("");
             list.set(idx, val);
         }

@@ -444,3 +444,72 @@ fn chart_table_and_palette_roundtrip_in_node_store() {
     assert_eq!(spec_view.kind(), ChartKind::Heatmap);
     assert_eq!(spec_view.to_owned(), row.spec);
 }
+
+#[test]
+fn parity_vector_rust_emitted_bytes_and_hash_are_pinned() {
+    let spec = ChartSpec::line()
+        .show_grid(true)
+        .show_axes(true)
+        .show_legend(true)
+        .y_scale(AxisScale::Linear)
+        .y_format(AxisFormat::Percent)
+        .weighting(TreemapWeighting::Sqrt)
+        .y_bounds(Some(0.0), Some(100.0))
+        .x_title("Mon")
+        .y_title("Pct")
+        .x_labels(["Q1", "Q2"])
+        .y_labels(["R0"])
+        .series(
+            ChartSeries::new("L2+", ChartColorSlot::Series0)
+                .area_fill(true)
+                .dashed(true)
+                .points(vec![
+                    ChartPoint::new(0.0, 25.5).with_label("A"),
+                    ChartPoint::new(1.0, 82.0).with_label("Peak"),
+                ]),
+        )
+        .reference_line(ChartReferenceLine::y_threshold(80.0, "SLO"))
+        .treemap_group(
+            ChartTreemapGroup::new("Core", ChartColorSlot::Series1).items(vec![
+                ChartTreemapItem::new("charts", 49.0, ChartColorSlot::Series2)
+                    .detail("L2")
+                    .hatched(true),
+            ]),
+        )
+        .heatmap_cell(ChartHeatmapCell::new(0, 1, 3.0, ChartColorSlot::Series3).label("OK"));
+
+    let mut words = Vec::new();
+    assert!(spec.write_words(&mut words));
+    let vw = ValidatedWords::<ChartSpec>::try_new(&words).expect("valid parity spec");
+    let view = ChartSpec::view(vw);
+    assert_eq!(view.content_hash(), spec.content_hash());
+    assert_eq!(view.to_owned(), spec);
+
+    let mut pal_words = Vec::new();
+    assert!(ChartPalette::DEFAULT_LIGHT.write_words(&mut pal_words));
+    let pal_vw = ValidatedWords::<ChartPalette>::try_new(&pal_words).expect("valid parity palette");
+    assert_eq!(ChartPalette::view(pal_vw), ChartPalette::DEFAULT_LIGHT);
+
+    const EXPECTED_HASH: u64 = 0xfbfa_aff0_5e19_f1f4;
+    const EXPECTED_WORDS: [u32; 84] = [
+        0x0000_000c, 0x5e19_f1f4, 0xfbfa_aff0, 0x0000_0002, 0x0000_003e, 0x0000_0000, 0x0000_0002,
+        0x0000_0001, 0x0000_0000, 0x42c8_0000, 0x0000_0001, 0x0000_0002, 0x0000_0000, 0x0000_0003,
+        0x006e_6f4d, 0x0000_0001, 0x0000_0003, 0x0000_0000, 0x0000_0003, 0x0074_6350, 0x0000_0001,
+        0x0000_0000, 0x0000_0000, 0x0000_0002, 0x0000_3151, 0x0000_0001, 0x0000_0000, 0x0000_0001,
+        0x0000_0002, 0x0000_3251, 0x0000_0001, 0x0000_0001, 0x0000_0000, 0x0000_0002, 0x0000_3052,
+        0x0000_0002, 0x0000_0000, 0x0000_0000, 0x0000_0003, 0x0000_0003, 0x002b_324c, 0x0000_0003,
+        0x0000_0000, 0x0000_0000, 0x41cc_0000, 0x0000_0001, 0x0000_0041, 0x0000_0003, 0x0000_0000,
+        0x3f80_0000, 0x42a4_0000, 0x0000_0004, 0x6b61_6550, 0x0000_0004, 0x0000_0001, 0x42a0_0000,
+        0x0000_000d, 0x0000_0001, 0x0000_0003, 0x004f_4c53, 0x0000_0005, 0x0000_0000, 0x0000_0001,
+        0x0000_0000, 0x0000_0004, 0x6572_6f43, 0x0000_0006, 0x0000_0000, 0x4244_0000, 0x0000_0002,
+        0x0000_0001, 0x0000_0006, 0x7261_6863, 0x0000_7374, 0x0000_0002, 0x0000_324c, 0x0000_0007,
+        0x0000_0000, 0x0000_0001, 0x4040_0000, 0x0000_0003, 0x0000_0000, 0x0000_0002, 0x0000_4b4f,
+    ];
+    const EXPECTED_PAL_WORDS: [u32; 14] = [
+        0xffff_ffff, 0xfff5_f4f4, 0x1e1b_1818, 0xff7a_7171, 0xff1b_1818, 0xff5b_5252, 0xffc7_8402,
+        0xff09_53b4, 0xffc7_8402, 0xff69_9605, 0xff09_53b4, 0xffed_3a7c, 0xff48_1de1, 0xff69_5547,
+    ];
+    assert_eq!(view.content_hash(), EXPECTED_HASH);
+    assert_eq!(words.as_slice(), &EXPECTED_WORDS);
+    assert_eq!(pal_words.as_slice(), &EXPECTED_PAL_WORDS);
+}

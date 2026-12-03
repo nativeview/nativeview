@@ -162,10 +162,19 @@ public struct NveChartSpecModel: Hashable, Sendable {
     public static let allFlags: UInt32 =
         flagHorizontal | flagShowGrid | flagShowAxes | flagShowLegend | flagHasYMin | flagHasYMax
 
+    public static let maxChartSeries: UInt32 = 256
+    public static let maxTreemapGroups: UInt32 = 256
+    public static let maxAxisLabels: UInt32 = 4096
+    public static let maxHeatmapDim: UInt32 = 1024
+    public static let colorSlotCount: UInt32 = 14
+
     public static let seriesFlagAreaFill: UInt32 = 1 << 0
     public static let seriesFlagDashed: UInt32 = 1 << 1
+    public static let allSeriesFlags: UInt32 = seriesFlagAreaFill | seriesFlagDashed
     public static let refLineFlagDashed: UInt32 = 1 << 0
+    public static let allRefLineFlags: UInt32 = refLineFlagDashed
     public static let tileFlagHatched: UInt32 = 1 << 0
+    public static let allTileFlags: UInt32 = tileFlagHatched
 
     public let contentHash: UInt64
     public let kind: NveChartKind
@@ -189,18 +198,23 @@ public struct NveChartSpecModel: Hashable, Sendable {
 
     /// Decodes a validated `nve.res.chart_spec` binary buffer via generated `NveChartSpec`.
     public static func decode(bytes raw: UnsafeRawBufferPointer) -> NveChartSpecModel? {
-        guard NveChartSpec.validate(raw) == nil, raw.count >= NveChartSpec.headerSize else {
+        guard raw.count >= NveChartSpec.headerSize, (raw.count & 3) == 0 else {
             return nil
         }
-        var collector = ChartSpecCollector()
-        NveChartSpec.streamValidated(raw, into: &collector)
-        guard !collector.failed else { return nil }
-
-        // Verify XXH64 `content_hash` over payload bytes `12..<raw.count` (matches Rust `words[3..]`).
+        // Verify XXH64 `content_hash` over payload bytes `12..<raw.count` BEFORE streaming/allocating
+        // ops (matches Rust `words[3..]`), failing fast on forged/corrupted buffers with zero allocs.
+        let expectedHashLo = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self))
+        let expectedHashHi = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self))
+        let expectedHash = UInt64(expectedHashLo) | (UInt64(expectedHashHi) << 32)
         let body = UnsafeRawBufferPointer(rebasing: raw[12..<raw.count])
         var hasher = Xxh64Hasher(seed: 0)
         hasher.update(body)
-        guard hasher.digest() == collector.contentHash else { return nil }
+        guard hasher.digest() == expectedHash else { return nil }
+
+        guard NveChartSpec.validate(raw) == nil else { return nil }
+        var collector = ChartSpecCollector()
+        NveChartSpec.streamValidated(raw, into: &collector)
+        guard !collector.failed else { return nil }
 
         return NveChartSpecModel(
             contentHash: collector.contentHash,
@@ -388,6 +402,10 @@ private struct ChartSpecCollector: NveChartSpecSink {
 
     mutating func onAxisLabel(axis: UInt32, idx: UInt32, label: String) {
         guard !failed else { return }
+        guard axis <= NveChartSpecModel.axisYTitle, idx < NveChartSpecModel.maxAxisLabels else {
+            failed = true
+            return
+        }
         switch axis {
         case NveChartSpecModel.axisX:
             Self.setIndexed(&xLabels, index: Int(idx), value: label)
@@ -398,12 +416,19 @@ private struct ChartSpecCollector: NveChartSpecSink {
         case NveChartSpecModel.axisYTitle:
             yTitle = label
         default:
-            break
+            failed = true
         }
     }
 
     mutating func onSeriesMeta(seriesIdx: UInt32, colorSlot: UInt32, flags: UInt32, name: String) {
-        guard !failed, seriesIdx < 256 else { return }
+        guard !failed else { return }
+        guard seriesIdx < NveChartSpecModel.maxChartSeries,
+              colorSlot < NveChartSpecModel.colorSlotCount,
+              (flags & ~NveChartSpecModel.allSeriesFlags) == 0
+        else {
+            failed = true
+            return
+        }
         let idx = Int(seriesIdx)
         ensureSeries(idx)
         series[idx].name = name
@@ -413,7 +438,11 @@ private struct ChartSpecCollector: NveChartSpecSink {
     }
 
     mutating func onDataPoint(seriesIdx: UInt32, x: Float, y: Float, label: String) {
-        guard !failed, seriesIdx < 256 else { return }
+        guard !failed else { return }
+        guard seriesIdx < NveChartSpecModel.maxChartSeries else {
+            failed = true
+            return
+        }
         let idx = Int(seriesIdx)
         ensureSeries(idx)
         series[idx].points.append(NveChartPoint(x: x, y: y, label: label))
@@ -421,6 +450,13 @@ private struct ChartSpecCollector: NveChartSpecSink {
 
     mutating func onReferenceLine(axis: UInt32, value: Float, colorSlot: UInt32, flags: UInt32, label: String) {
         guard !failed else { return }
+        guard axis <= NveChartSpecModel.axisY,
+              colorSlot < NveChartSpecModel.colorSlotCount,
+              (flags & ~NveChartSpecModel.allRefLineFlags) == 0
+        else {
+            failed = true
+            return
+        }
         referenceLines.append(NveChartReferenceLine(
             axis: axis,
             value: value,
@@ -431,7 +467,14 @@ private struct ChartSpecCollector: NveChartSpecSink {
     }
 
     mutating func onTreemapGroup(groupIdx: UInt32, colorSlot: UInt32, flags: UInt32, label: String) {
-        guard !failed, groupIdx < 256 else { return }
+        guard !failed else { return }
+        guard groupIdx < NveChartSpecModel.maxTreemapGroups,
+              colorSlot < NveChartSpecModel.colorSlotCount,
+              flags == 0
+        else {
+            failed = true
+            return
+        }
         let idx = Int(groupIdx)
         ensureGroup(idx)
         treemapGroups[idx].label = label
@@ -446,7 +489,14 @@ private struct ChartSpecCollector: NveChartSpecSink {
         label: String,
         detail: String
     ) {
-        guard !failed, groupIdx < 256 else { return }
+        guard !failed else { return }
+        guard groupIdx < NveChartSpecModel.maxTreemapGroups,
+              colorSlot < NveChartSpecModel.colorSlotCount,
+              (flags & ~NveChartSpecModel.allTileFlags) == 0
+        else {
+            failed = true
+            return
+        }
         let idx = Int(groupIdx)
         ensureGroup(idx)
         treemapGroups[idx].items.append(NveChartTreemapItem(
@@ -460,6 +510,14 @@ private struct ChartSpecCollector: NveChartSpecSink {
 
     mutating func onHeatmapCell(row: UInt32, col: UInt32, value: Float, colorSlot: UInt32, flags: UInt32, label: String) {
         guard !failed else { return }
+        guard row < NveChartSpecModel.maxHeatmapDim,
+              col < NveChartSpecModel.maxHeatmapDim,
+              colorSlot < NveChartSpecModel.colorSlotCount,
+              flags == 0
+        else {
+            failed = true
+            return
+        }
         heatmapCells.append(NveChartHeatmapCell(
             row: row,
             col: col,
@@ -470,7 +528,7 @@ private struct ChartSpecCollector: NveChartSpecSink {
     }
 
     private static func setIndexed(_ array: inout [String], index: Int, value: String) {
-        guard index >= 0, index < 4096 else { return }
+        guard index >= 0, index < Int(NveChartSpecModel.maxAxisLabels) else { return }
         while array.count <= index {
             array.append("")
         }

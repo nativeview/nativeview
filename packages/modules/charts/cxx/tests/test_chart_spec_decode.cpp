@@ -213,6 +213,77 @@ void test_treemap_and_heatmap_decode() {
   }
 }
 
+struct CountingVisitor {
+  size_t calls = 0u;
+  void on_header(const spec_codec::Header&) noexcept { ++calls; }
+  void on_axis_label(const spec_codec::AxisLabelOp&) noexcept { ++calls; }
+  void on_series_meta(const spec_codec::SeriesMetaOp&) noexcept { ++calls; }
+  void on_data_point(const spec_codec::DataPointOp&) noexcept { ++calls; }
+  void on_reference_line(const spec_codec::ReferenceLineOp&) noexcept { ++calls; }
+  void on_treemap_group(const spec_codec::TreemapGroupOp&) noexcept { ++calls; }
+  void on_treemap_tile(const spec_codec::TreemapTileOp&) noexcept { ++calls; }
+  void on_heatmap_cell(const spec_codec::HeatmapCellOp&) noexcept { ++calls; }
+};
+
+void test_rust_parity_vector() {
+  // Exact canonical words emitted by Rust `ChartSpec::write_words` + `ChartPalette::write_words`
+  // (`packages/modules/charts/src/tests.rs::parity_vector_rust_emitted_bytes_and_hash_are_pinned`).
+  constexpr uint64_t kExpectedHash = UINT64_C(0xfbfaaff05e19f1f4);
+  const std::vector<uint32_t> kRustSpecWords = {
+      0x0000000cu, 0x5e19f1f4u, 0xfbfaaff0u, 0x00000002u, 0x0000003eu, 0x00000000u, 0x00000002u,
+      0x00000001u, 0x00000000u, 0x42c80000u, 0x00000001u, 0x00000002u, 0x00000000u, 0x00000003u,
+      0x006e6f4du, 0x00000001u, 0x00000003u, 0x00000000u, 0x00000003u, 0x00746350u, 0x00000001u,
+      0x00000000u, 0x00000000u, 0x00000002u, 0x00003151u, 0x00000001u, 0x00000000u, 0x00000001u,
+      0x00000002u, 0x00003251u, 0x00000001u, 0x00000001u, 0x00000000u, 0x00000002u, 0x00003052u,
+      0x00000002u, 0x00000000u, 0x00000000u, 0x00000003u, 0x00000003u, 0x002b324cu, 0x00000003u,
+      0x00000000u, 0x00000000u, 0x41cc0000u, 0x00000001u, 0x00000041u, 0x00000003u, 0x00000000u,
+      0x3f800000u, 0x42a40000u, 0x00000004u, 0x6b616550u, 0x00000004u, 0x00000001u, 0x42a00000u,
+      0x0000000du, 0x00000001u, 0x00000003u, 0x004f4c53u, 0x00000005u, 0x00000000u, 0x00000001u,
+      0x00000000u, 0x00000004u, 0x65726f43u, 0x00000006u, 0x00000000u, 0x42440000u, 0x00000002u,
+      0x00000001u, 0x00000006u, 0x72616863u, 0x00007374u, 0x00000002u, 0x0000324cu, 0x00000007u,
+      0x00000000u, 0x00000001u, 0x40400000u, 0x00000003u, 0x00000000u, 0x00000002u, 0x00004b4fu,
+  };
+  const std::vector<uint32_t> kRustPalWords = {
+      0xffffffffu, 0xfff5f4f4u, 0x1e1b1818u, 0xff7a7171u, 0xff1b1818u, 0xff5b5252u, 0xffc78402u,
+      0xff0953b4u, 0xffc78402u, 0xff699605u, 0xff0953b4u, 0xffed3a7cu, 0xff481de1u, 0xff695547u,
+  };
+
+  const std::vector<uint8_t> spec_bytes = words_to_bytes(kRustSpecWords);
+  const std::optional<ChartSpecModelView> m = decode_spec_view(spec_bytes);
+  CHECK(m.has_value());
+  if (!m) return;
+  CHECK(m->content_hash == kExpectedHash);
+  CHECK(m->kind == ChartKind::Line);
+  CHECK(!m->horizontal && m->show_grid && m->show_axes && m->show_legend);
+  CHECK(m->y_scale == AxisScale::Linear && m->y_format == AxisFormat::Percent);
+  CHECK(m->weighting == TreemapWeighting::Sqrt);
+  CHECK(m->y_min == 0.0f && m->y_max == 100.0f);
+  CHECK(m->x_title == "Mon" && points_into(m->x_title, spec_bytes));
+  CHECK(m->y_title == "Pct" && points_into(m->y_title, spec_bytes));
+  CHECK(m->x_labels.size() == 2u && m->x_labels[0] == "Q1" && m->x_labels[1] == "Q2");
+  CHECK(m->y_labels.size() == 1u && m->y_labels[0] == "R0");
+  CHECK(m->series.size() == 1u && m->series[0].name == "L2+");
+  CHECK(m->series[0].color_slot == ColorSlot::Series0 && m->series[0].area_fill && m->series[0].dashed);
+  CHECK(m->series[0].points.size() == 2u);
+  CHECK(m->series[0].points[0].x == 0.0f && m->series[0].points[0].y == 25.5f && m->series[0].points[0].label == "A");
+  CHECK(m->series[0].points[1].x == 1.0f && m->series[0].points[1].y == 82.0f && m->series[0].points[1].label == "Peak");
+  CHECK(m->reference_lines.size() == 1u && m->reference_lines[0].axis == kAxisY);
+  CHECK(m->reference_lines[0].value == 80.0f && m->reference_lines[0].color_slot == ColorSlot::Threshold);
+  CHECK(m->reference_lines[0].dashed && m->reference_lines[0].label == "SLO");
+  CHECK(m->treemap_groups.size() == 1u && m->treemap_groups[0].label == "Core");
+  CHECK(m->treemap_groups[0].color_slot == ColorSlot::Series1 && m->treemap_groups[0].items.size() == 1u);
+  CHECK(m->treemap_groups[0].items[0].label == "charts" && m->treemap_groups[0].items[0].detail == "L2");
+  CHECK(m->treemap_groups[0].items[0].weight == 49.0f && m->treemap_groups[0].items[0].color_slot == ColorSlot::Series2);
+  CHECK(m->treemap_groups[0].items[0].hatched);
+  CHECK(m->heatmap_cells.size() == 1u && m->heatmap_cells[0].row == 0u && m->heatmap_cells[0].col == 1u);
+  CHECK(m->heatmap_cells[0].value == 3.0f && m->heatmap_cells[0].color_slot == ColorSlot::Series3);
+  CHECK(m->heatmap_cells[0].label == "OK" && points_into(m->heatmap_cells[0].label, spec_bytes));
+
+  const std::vector<uint8_t> pal_bytes = words_to_bytes(kRustPalWords);
+  const std::optional<ChartPalette> pal = decode_palette(pal_bytes);
+  CHECK(pal.has_value() && *pal == kDefaultLightPalette);
+}
+
 void test_malformed_inputs_rejected() {
   std::vector<uint32_t> ops;
   push_u32(ops, static_cast<uint32_t>(spec_codec::Opcode::SeriesMeta));
@@ -223,15 +294,17 @@ void test_malformed_inputs_rejected() {
   const std::vector<uint8_t> valid = build_spec_bytes(0u, 0u, 0u, 0u, 1u, 0.0f, 0.0f, 1u, ops);
   CHECK(validate_spec(valid).has_value());
 
-  // Empty & every truncation prefix
+  // Empty & EVERY byte truncation prefix (aligned and unaligned)
   CHECK(!validate_spec({}).has_value());
-  for (size_t cut = 0u; cut < valid.size(); cut += 3u) {
+  for (size_t cut = 0u; cut < valid.size(); ++cut) {
     CHECK(!validate_spec(std::span<const uint8_t>(valid.data(), cut)).has_value());
   }
-  // Trailing bytes
-  std::vector<uint8_t> trailing = valid;
-  trailing.insert(trailing.end(), {0u, 0u, 0u, 0u});
-  CHECK(!validate_spec(trailing).has_value());
+  // Trailing bytes (1, 2, 3, and 4 bytes)
+  for (size_t extra = 1u; extra <= 4u; ++extra) {
+    std::vector<uint8_t> trailing = valid;
+    trailing.insert(trailing.end(), extra, 0u);
+    CHECK(!validate_spec(trailing).has_value());
+  }
   // Spoofed content_hash
   std::vector<uint8_t> spoofed = valid;
   spoofed[4] ^= 0x01u;
@@ -253,6 +326,54 @@ void test_malformed_inputs_rejected() {
   CHECK(!validate_spec(build_spec_bytes(5u, 0u, 0u, 0u, 1u, 0.0f, 0.0f, 1u, neg_tile)).has_value());
   // Unknown opcode
   CHECK(!validate_spec(build_spec_bytes(0u, 0u, 0u, 0u, 1u, 0.0f, 0.0f, 1u, {777u})).has_value());
+
+  // Invalid UTF-8 in StrSlice (0xFF 0xFE, signed with valid hash)
+  {
+    const std::vector<uint32_t> bad_utf8 = {
+        static_cast<uint32_t>(spec_codec::Opcode::SeriesMeta), 0u, 0u, 0u, 2u, 0x0000FEFFu,
+    };
+    CHECK(!validate_spec(build_spec_bytes(0u, 0u, 0u, 0u, 1u, 0.0f, 0.0f, 1u, bad_utf8)).has_value());
+  }
+  // Non-zero StrSlice padding byte (len=2 "ok" with non-zero 3rd byte, signed with valid hash)
+  {
+    const std::vector<uint32_t> bad_pad = {
+        static_cast<uint32_t>(spec_codec::Opcode::SeriesMeta), 0u, 0u, 0u, 2u, 0x00016b6fu,
+    };
+    CHECK(!validate_spec(build_spec_bytes(0u, 0u, 0u, 0u, 1u, 0.0f, 0.0f, 1u, bad_pad)).has_value());
+  }
+
+  // All 17 op-level invalid-bounds/flags/slot cases (signed with valid XXH64 hash) matching Rust `flat.rs`:
+  // both `decode_spec_view` and `stream_spec` must reject with zero visitor calls.
+  uint32_t one_bits = 0u;
+  const float one = 1.0f;
+  std::memcpy(&one_bits, &one, 4u);
+  const std::vector<std::vector<uint32_t>> bad_ops = {
+      {1u, 4u, 0u, 0u},                                          // AxisLabel: axis > 3
+      {1u, kAxisX, kMaxAxisLabels, 0u},                          // AxisLabel: idx >= 4096
+      {2u, kMaxChartSeries, 0u, 0u, 0u},                         // SeriesMeta: series_idx >= 256
+      {2u, 0u, kColorSlotCount, 0u, 0u},                         // SeriesMeta: color_slot >= 14
+      {2u, 0u, 0u, 1u << 4u, 0u},                                // SeriesMeta: flags & ~0b11 != 0
+      {3u, kMaxChartSeries, 0u, one_bits, 0u},                   // DataPoint: series_idx >= 256
+      {4u, 2u, one_bits, 0u, 0u, 0u},                            // ReferenceLine: axis > 1
+      {4u, kAxisY, one_bits, kColorSlotCount, 0u, 0u},           // ReferenceLine: color_slot >= 14
+      {4u, kAxisY, one_bits, 0u, 1u << 3u, 0u},                  // ReferenceLine: flags & ~0b1 != 0
+      {5u, kMaxTreemapGroups, 0u, 0u, 0u},                       // TreemapGroup: group_idx >= 256
+      {5u, 0u, 0u, 1u, 0u},                                      // TreemapGroup: flags != 0
+      {6u, kMaxTreemapGroups, one_bits, 0u, 0u, 0u, 0u},         // TreemapTile: group_idx >= 256
+      {6u, 0u, one_bits, 0u, 1u << 2u, 0u, 0u},                  // TreemapTile: flags & ~0b1 != 0
+      {7u, kMaxHeatmapDim, 0u, one_bits, 0u, 0u, 0u},            // HeatmapCell: row >= 1024
+      {7u, 0u, 0xFFFFFFFFu, one_bits, 0u, 0u, 0u},               // HeatmapCell: col >= 1024 (u32::MAX)
+      {7u, 0u, 0u, one_bits, 99u, 0u, 0u},                       // HeatmapCell: color_slot >= 14
+      {7u, 0u, 0u, one_bits, 0u, 1u, 0u},                        // HeatmapCell: flags != 0
+  };
+  for (const auto& op : bad_ops) {
+    const std::vector<uint8_t> b = build_spec_bytes(2u, 0u, 0u, 0u, 0u, 0.0f, 0.0f, 1u, op);
+    CHECK(!validate_spec(b).has_value());
+    CHECK(!decode_spec_view(b).has_value());
+    CountingVisitor visitor{};
+    CHECK(!stream_spec(b, visitor));
+    CHECK(visitor.calls == 0u);
+  }
 }
 
 void test_palette_and_chart_table_binding() {
@@ -340,6 +461,7 @@ void test_palette_and_chart_table_binding() {
 }  // namespace
 
 int main() {
+  test_rust_parity_vector();
   test_line_and_bar_zero_copy_decode();
   test_treemap_and_heatmap_decode();
   test_malformed_inputs_rejected();

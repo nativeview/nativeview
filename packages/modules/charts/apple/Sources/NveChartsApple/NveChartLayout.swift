@@ -74,10 +74,12 @@ extension NveTreemapWeighting {
 }
 
 extension NveAxisFormat {
-    /// Formats `value` identically to `nve_charts::format_axis_value`.
+    private static let posixLocale = Locale(identifier: "en_US_POSIX")
+
+    /// Formats `value` identically to `nve_charts::format_axis_value` (locale-independent, overflow-safe).
     public func format(_ value: Double) -> String {
         guard value.isFinite else { return "0" }
-        let v = abs(value) < 1e-9 ? 0.0 : value
+        let v = abs(value) < 1e-15 ? 0.0 : value
         switch self {
         case .percent:
             return Self.compactDecimal(v, maxDecimals: 1) + "%"
@@ -95,18 +97,24 @@ extension NveAxisFormat {
             return Self.compactDecimal(v / 1_073_741_824, maxDecimals: 2) + "GB"
         case .number, .auto:
             let av = abs(v)
+            if av >= 1.0e15 { return String(format: "%.2e", locale: Self.posixLocale, v).lowercased() }
             if av >= 1_000_000 { return Self.compactDecimal(v / 1_000_000, maxDecimals: 1) + "M" }
             if av >= 10_000 { return Self.compactDecimal(v / 1_000, maxDecimals: 1) + "k" }
+            if av > 0 && av < 1.0e-3 { return String(format: "%.0e", locale: Self.posixLocale, v).lowercased() }
+            if av > 0 && av < 1.0e-2 { return Self.compactDecimal(v, maxDecimals: 3) }
             return Self.compactDecimal(v, maxDecimals: 2)
         }
     }
 
     private static func compactDecimal(_ value: Double, maxDecimals: Int) -> String {
-        let v = abs(value) < 1e-9 ? 0.0 : value
+        let v = abs(value) < 1e-15 ? 0.0 : value
+        if abs(v) >= 9.0e18 {
+            return String(format: "%.2e", locale: Self.posixLocale, v).lowercased()
+        }
         if maxDecimals == 0 || abs(v - v.rounded()) < 1e-6 {
             return String(Int64(v.rounded()))
         }
-        var out = String(format: "%.\(maxDecimals)f", v)
+        var out = String(format: "%.\(maxDecimals)f", locale: Self.posixLocale, v)
         while out.hasSuffix("0") { out.removeLast() }
         if out.hasSuffix(".") { out.removeLast() }
         return out
@@ -213,6 +221,7 @@ public enum NveChartLayout {
 
     /// Computes a clean numeric Y-axis domain `(min, max)` covering data, stacked sums, and reference lines.
     public static func valueDomain(for spec: NveChartSpecModel) -> ClosedRange<Double> {
+        let isLog = spec.yScale == .log10
         var lo = Double.infinity
         var hi = -Double.infinity
         if spec.kind == .stackedBar {
@@ -226,41 +235,108 @@ public enum NveChartLayout {
                         if y >= 0 { pos += y } else { neg += y }
                     }
                 }
-                lo = Swift.min(lo, neg)
-                hi = Swift.max(hi, pos)
+                if isLog {
+                    if pos > 0 {
+                        lo = Swift.min(lo, pos)
+                        hi = Swift.max(hi, pos)
+                    }
+                } else {
+                    lo = Swift.min(lo, neg)
+                    hi = Swift.max(hi, pos)
+                }
             }
         } else {
             for s in spec.series {
-                for pt in s.points where pt.y.isFinite {
+                for pt in s.points where pt.y.isFinite && (!isLog || pt.y > 0) {
                     lo = Swift.min(lo, Double(pt.y))
                     hi = Swift.max(hi, Double(pt.y))
                 }
             }
         }
-        for ref in spec.referenceLines where ref.axis == NveChartSpecModel.axisY && ref.value.isFinite {
+        for ref in spec.referenceLines where ref.axis == NveChartSpecModel.axisY && ref.value.isFinite && (!isLog || ref.value > 0) {
             lo = Swift.min(lo, Double(ref.value))
             hi = Swift.max(hi, Double(ref.value))
         }
         if !lo.isFinite || !hi.isFinite {
-            lo = 0
-            hi = spec.yFormat == .percent ? 100 : 1
+            lo = isLog ? 1.0 : 0.0
+            hi = isLog ? 10.0 : (spec.yFormat == .percent ? 100.0 : 1.0)
         }
         if let forcedMin = spec.yMin, forcedMin.isFinite {
             lo = Double(forcedMin)
-        } else if spec.yScale == .linear && lo > 0 {
+        } else if !isLog && lo > 0 {
             lo = 0
         }
         if let forcedMax = spec.yMax, forcedMax.isFinite {
             hi = Double(forcedMax)
         }
-        if spec.yScale == .log10 {
-            lo = Swift.max(lo, 1.0)
-            hi = Swift.max(hi, lo * 10.0)
+        if hi < lo {
+            swap(&lo, &hi)
+        }
+        if isLog {
+            let minLog = 1e-12
+            let minPos: Double
+            if lo > 0 {
+                minPos = Swift.max(lo, minLog)
+            } else if hi > 0 {
+                minPos = Swift.max(Swift.max(hi, minLog) / 10.0, minLog)
+            } else {
+                minPos = 1.0
+            }
+            let maxPos = Swift.max(hi, minPos * 10.0)
+            return minPos...maxPos
+        }
+        if abs(hi - lo) < 1e-9 {
+            if hi == 0 {
+                hi = spec.yFormat == .percent ? 100.0 : 1.0
+            } else {
+                let pad = Swift.max(abs(hi) * 0.2, 1e-6)
+                lo -= pad
+                hi += pad
+            }
         }
         if hi <= lo {
             hi = lo + (spec.yFormat == .percent ? 100.0 : 1.0)
         }
         return lo...hi
+    }
+
+    /// Computes numeric Audio Graph Y-axis range for all 7 chart kinds (including treemap tile
+    /// weights and heatmap cell values instead of falling back to `0...1`).
+    public static func accessibilityValueDomain(for spec: NveChartSpecModel) -> ClosedRange<Double> {
+        switch spec.kind {
+        case .treemap:
+            var lo = Double.infinity
+            var hi = -Double.infinity
+            for group in spec.treemapGroups {
+                for item in group.items where item.weight.isFinite {
+                    let w = Double(item.weight)
+                    lo = Swift.min(lo, w)
+                    hi = Swift.max(hi, w)
+                }
+            }
+            guard lo.isFinite && hi.isFinite else { return 0.0...1.0 }
+            if hi <= lo {
+                return hi > 0 ? 0.0...hi : 0.0...1.0
+            }
+            return lo...hi
+        case .heatmap:
+            var lo = Double.infinity
+            var hi = -Double.infinity
+            for cell in spec.heatmapCells where cell.value.isFinite {
+                let v = Double(cell.value)
+                lo = Swift.min(lo, v)
+                hi = Swift.max(hi, v)
+            }
+            guard lo.isFinite && hi.isFinite else { return 0.0...1.0 }
+            if hi <= lo {
+                if hi == 0 { return 0.0...1.0 }
+                let pad = Swift.max(abs(hi) * 0.2, 1e-6)
+                return (lo - pad)...(hi + pad)
+            }
+            return lo...hi
+        default:
+            return valueDomain(for: spec)
+        }
     }
 
     private static func squarify(weights: [Double], bounds: NveNormRect, wPx: Double, hPx: Double) -> [NveNormRect] {

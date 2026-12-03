@@ -213,4 +213,157 @@ final class ChartModelTest {
         assertEquals(16, direct.position());
         assertEquals(ByteOrder.BIG_ENDIAN, direct.order());
     }
+
+    private static byte[] wordsToBytes(int[] words) {
+        final ByteBuffer buf = ByteBuffer.allocate(words.length * 4).order(ByteOrder.LITTLE_ENDIAN);
+        for (int i = 0; i < words.length; i++) buf.putInt(i * 4, words[i]);
+        return buf.array();
+    }
+
+    @Test
+    void decodesPinnedRustParityVectorAndPalette() {
+        // Exact canonical words emitted by Rust `ChartSpec::write_words` + `ChartPalette::write_words`
+        // (`packages/modules/charts/src/tests.rs::parity_vector_rust_emitted_bytes_and_hash_are_pinned`).
+        final long expectedHash = 0xfbfaaff05e19f1f4L;
+        final int[] rustSpecWords = new int[] {
+            0x0000000c, 0x5e19f1f4, 0xfbfaaff0, 0x00000002, 0x0000003e, 0x00000000, 0x00000002,
+            0x00000001, 0x00000000, 0x42c80000, 0x00000001, 0x00000002, 0x00000000, 0x00000003,
+            0x006e6f4d, 0x00000001, 0x00000003, 0x00000000, 0x00000003, 0x00746350, 0x00000001,
+            0x00000000, 0x00000000, 0x00000002, 0x00003151, 0x00000001, 0x00000000, 0x00000001,
+            0x00000002, 0x00003251, 0x00000001, 0x00000001, 0x00000000, 0x00000002, 0x00003052,
+            0x00000002, 0x00000000, 0x00000000, 0x00000003, 0x00000003, 0x002b324c, 0x00000003,
+            0x00000000, 0x00000000, 0x41cc0000, 0x00000001, 0x00000041, 0x00000003, 0x00000000,
+            0x3f800000, 0x42a40000, 0x00000004, 0x6b616550, 0x00000004, 0x00000001, 0x42a00000,
+            0x0000000d, 0x00000001, 0x00000003, 0x004f4c53, 0x00000005, 0x00000000, 0x00000001,
+            0x00000000, 0x00000004, 0x65726f43, 0x00000006, 0x00000000, 0x42440000, 0x00000002,
+            0x00000001, 0x00000006, 0x72616863, 0x00007374, 0x00000002, 0x0000324c, 0x00000007,
+            0x00000000, 0x00000001, 0x40400000, 0x00000003, 0x00000000, 0x00000002, 0x00004b4f,
+        };
+        final int[] rustPalWords = new int[] {
+            0xffffffff, 0xfff5f4f4, 0x1e1b1818, 0xff7a7171, 0xff1b1818, 0xff5b5252, 0xffc78402,
+            0xff0953b4, 0xffc78402, 0xff699605, 0xff0953b4, 0xffed3a7c, 0xff481de1, 0xff695547,
+        };
+
+        final ChartModel.Spec spec = ChartModel.Spec.decode(wordsToBytes(rustSpecWords));
+        assertNotNull(spec);
+        assertEquals(expectedHash, spec.contentHash);
+        assertEquals(ChartModel.Kind.LINE, spec.kind);
+        assertFalse(spec.horizontal);
+        assertTrue(spec.showGrid && spec.showAxes && spec.showLegend);
+        assertEquals(ChartModel.AxisScale.LINEAR, spec.yScale);
+        assertEquals(ChartModel.AxisFormat.PERCENT, spec.yFormat);
+        assertEquals(ChartModel.TreemapWeighting.SQRT, spec.weighting);
+        assertTrue(spec.hasYMin && spec.hasYMax);
+        assertEquals(0f, spec.yMin);
+        assertEquals(100f, spec.yMax);
+        assertEquals("Mon", spec.xTitle);
+        assertEquals("Pct", spec.yTitle);
+        assertEquals(List.of("Q1", "Q2"), spec.xLabels);
+        assertEquals(List.of("R0"), spec.yLabels);
+        assertEquals(1, spec.series.size());
+        assertEquals("L2+", spec.series.get(0).name);
+        assertTrue(spec.series.get(0).areaFill && spec.series.get(0).dashed);
+        assertEquals(2, spec.series.get(0).points.size());
+        assertEquals(25.5f, spec.series.get(0).points.get(0).y);
+        assertEquals("A", spec.series.get(0).points.get(0).label);
+        assertEquals(82f, spec.series.get(0).points.get(1).y);
+        assertEquals("Peak", spec.series.get(0).points.get(1).label);
+        assertEquals(1, spec.referenceLines.size());
+        assertEquals("SLO", spec.referenceLines.get(0).label);
+        assertEquals(1, spec.treemapGroups.size());
+        assertEquals("Core", spec.treemapGroups.get(0).label);
+        assertEquals("charts", spec.treemapGroups.get(0).items.get(0).label);
+        assertEquals("L2", spec.treemapGroups.get(0).items.get(0).detail);
+        assertTrue(spec.treemapGroups.get(0).items.get(0).hatched);
+        assertEquals(1, spec.heatmapCells.size());
+        assertEquals("OK", spec.heatmapCells.get(0).label);
+
+        final ChartModel.Palette pal = ChartModel.Palette.decode(wordsToBytes(rustPalWords));
+        assertNotNull(pal);
+        assertEquals(ChartModel.Palette.DEFAULT_LIGHT.bg, pal.bg);
+        assertEquals(ChartModel.Palette.DEFAULT_LIGHT.colorRgba(ChartModel.ColorSlot.SERIES5), pal.colorRgba(ChartModel.ColorSlot.SERIES5));
+    }
+
+    @Test
+    void rejectsAllSeventeenOpViolationsMalformedWireAndEdgeCaseAxes() {
+        final int one = f(1f);
+        final int[][] badOps = new int[][] {
+            {1, 4, 0, 0},
+            {1, ChartModel.AXIS_X, ChartModel.MAX_AXIS_LABELS, 0},
+            {2, ChartModel.MAX_CHART_SERIES, 0, 0, 0},
+            {2, 0, ChartModel.COLOR_SLOT_COUNT, 0, 0},
+            {2, 0, 0, 1 << 4, 0},
+            {3, ChartModel.MAX_CHART_SERIES, 0, one, 0},
+            {4, 2, one, 0, 0, 0},
+            {4, ChartModel.AXIS_Y, one, ChartModel.COLOR_SLOT_COUNT, 0, 0},
+            {4, ChartModel.AXIS_Y, one, 0, 1 << 3, 0},
+            {5, ChartModel.MAX_TREEMAP_GROUPS, 0, 0, 0},
+            {5, 0, 0, 1, 0},
+            {6, ChartModel.MAX_TREEMAP_GROUPS, one, 0, 0, 0, 0},
+            {6, 0, one, 0, 1 << 2, 0, 0},
+            {7, ChartModel.MAX_HEATMAP_DIM, 0, one, 0, 0, 0},
+            {7, 0, -1, one, 0, 0, 0}, // 0xFFFF_FFFF (unsigned u32::MAX)
+            {7, 0, 0, one, 99, 0, 0},
+            {7, 0, 0, one, 0, 1, 0},
+        };
+        for (int idx = 0; idx < badOps.length; idx++) {
+            final List<Integer> op = new ArrayList<>();
+            for (int w : badOps[idx]) op.add(w);
+            assertNull(ChartModel.Spec.decode(buildSpec(2, 0, 0, 0, 0, 0f, 0f, 1, op)), "bad op #" + idx);
+        }
+
+        // Invalid UTF-8 & non-zero StrSlice padding (signed with valid hash)
+        assertNull(ChartModel.Spec.decode(buildSpec(0, 0, 0, 0, 0, 0f, 0f, 1, List.of(2, 0, 0, 0, 2, 0x0000FEFF))));
+        assertNull(ChartModel.Spec.decode(buildSpec(0, 0, 0, 0, 0, 0f, 0f, 1, List.of(2, 0, 0, 0, 2, 0x00016B6F))));
+
+        // Every unaligned truncation prefix & 1..4 trailing bytes
+        final byte[] valid = sampleLineSpec();
+        for (int cut = 0; cut < valid.length; cut++) {
+            assertNull(ChartModel.Spec.decode(ByteBuffer.wrap(valid), 0, cut), "cut " + cut);
+        }
+        for (int extra = 1; extra <= 4; extra++) {
+            final byte[] trailing = new byte[valid.length + extra];
+            System.arraycopy(valid, 0, trailing, 0, valid.length);
+            assertNull(ChartModel.Spec.decode(trailing), "trailing " + extra);
+        }
+
+        // Short Palette series padding uses distinct DEFAULT_DARK series colors
+        final ChartModel.Palette shortPal = new ChartModel.Palette(0, 0, 0, 0, 0, 0, 0, 0, new int[] {0xFF112233});
+        assertEquals(0xFF112233, shortPal.colorRgba(ChartModel.ColorSlot.SERIES0));
+        assertEquals(ChartModel.Palette.DEFAULT_DARK.colorRgba(ChartModel.ColorSlot.SERIES1), shortPal.colorRgba(ChartModel.ColorSlot.SERIES1));
+        assertEquals(ChartModel.Palette.DEFAULT_DARK.colorRgba(ChartModel.ColorSlot.SERIES2), shortPal.colorRgba(ChartModel.ColorSlot.SERIES2));
+        assertNotEquals(shortPal.colorRgba(ChartModel.ColorSlot.SERIES1), shortPal.colorRgba(ChartModel.ColorSlot.SERIES2));
+
+        // Constant negative series: lo < -25 < hi (not inverted!)
+        final List<Integer> negOps = List.of(3, 0, f(0f), f(-25f), 0, 3, 0, f(1f), f(-25f), 0);
+        final ChartModel.Spec negSpec = ChartModel.Spec.decode(buildSpec(ChartModel.Kind.LINE.wireValue, 0, 0, 1, 0, 0f, 0f, 2, negOps));
+        assertNotNull(negSpec);
+        final ChartLayout.Axis negAxis = ChartLayout.computeValueAxis(negSpec, 5);
+        assertTrue(negAxis.min < -25f && negAxis.max > -25f, "min=" + negAxis.min + " max=" + negAxis.max);
+
+        // Sub-unit log10 (0.001..0.5) & decade stride thinning on huge log10 span
+        final List<Integer> subLogOps = List.of(3, 0, f(0f), f(-2f), 0, 3, 0, f(1f), f(0.001f), 0, 3, 0, f(2f), f(0.5f), 0);
+        final ChartModel.Spec subLogSpec = ChartModel.Spec.decode(buildSpec(ChartModel.Kind.LINE.wireValue, 0, ChartModel.AxisScale.LOG10.wireValue, 1, 0, 0f, 0f, 3, subLogOps));
+        assertNotNull(subLogSpec);
+        final ChartLayout.Axis subLogAxis = ChartLayout.computeValueAxis(subLogSpec, 5);
+        assertEquals(0.001f, subLogAxis.min, 1e-6f);
+        assertEquals(1f, subLogAxis.max, 1e-6f);
+
+        // Float.MAX_VALUE stays finite (no +Infinity) & >= 9e18 formatting never saturates Long.MAX_VALUE
+        final List<Integer> maxOps = List.of(3, 0, f(0f), f(Float.MAX_VALUE), 0);
+        final ChartModel.Spec maxSpec = ChartModel.Spec.decode(buildSpec(ChartModel.Kind.LINE.wireValue, 0, 0, 1, 0, 0f, 0f, 1, maxOps));
+        assertNotNull(maxSpec);
+        final ChartLayout.Axis maxAxis = ChartLayout.computeValueAxis(maxSpec, 5);
+        assertTrue(Float.isFinite(maxAxis.max) && Float.isFinite(maxAxis.min));
+        for (ChartLayout.AxisTick tick : maxAxis.ticks) {
+            assertTrue(Float.isFinite(tick.value));
+            assertFalse(tick.label.contains("9223372036854775807"), "saturated: " + tick.label);
+        }
+        assertFalse(ChartLayout.formatAxisValue(1.0e24, ChartModel.AxisFormat.DURATION_NS).contains("9223372036854775807"));
+
+        // horizontal=true on LINE is ignored by isHorizontalBar
+        final ChartModel.Spec horizLine = ChartModel.Spec.decode(buildSpec(ChartModel.Kind.LINE.wireValue, ChartModel.FLAG_HORIZONTAL, 0, 1, 0, 0f, 0f, 0, List.of()));
+        assertNotNull(horizLine);
+        assertFalse(ChartLayout.isHorizontalBar(horizLine));
+    }
 }
