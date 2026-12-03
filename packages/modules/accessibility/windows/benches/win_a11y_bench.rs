@@ -17,7 +17,7 @@ mod native_bench {
     struct FrozenSnapshot {
         store: NodeStore,
         tables: Vec<NveTableView>,
-        _dirty_buf: Vec<u32>,
+        _dirty_buf: Vec<NodeId>,
         rects: Vec<NveLayoutRect>,
         scrolls: Vec<NveScrollOffset>,
         dirty_idx: Vec<u32>,

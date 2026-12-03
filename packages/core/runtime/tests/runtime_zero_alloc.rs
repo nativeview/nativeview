@@ -346,8 +346,8 @@ fn direct_app_frame_tick_hook_propagates_changes_is_zero_alloc_and_enforces_scen
             .find(|t| t.slot == Visual::slot().0 as u32)
             .expect("Visual table published");
         assert!(
-            visual_view.dirty_count >= 1 && !visual_view.dirty_rows.is_null(),
-            "FrameTickHook Visual edit must populate NveTableView::dirty_rows"
+            visual_view.dirty_count >= 1 && !visual_view.dirty_owners.is_null(),
+            "FrameTickHook Visual edit must populate NveTableView::dirty_owners"
         );
     }
 

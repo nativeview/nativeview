@@ -46,7 +46,7 @@ use nve_store::{NodeId, NveTable, Res, Str, Transaction};
 
 /// Standalone data-visualization node table (`nve.chart`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.chart", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.chart", storage = "sparse", flags = "publish", priority = 105)]
 pub struct Chart {
     #[effect(realize, paint)]
     pub spec: Res<ChartSpec>,

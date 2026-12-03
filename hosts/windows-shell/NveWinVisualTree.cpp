@@ -421,6 +421,8 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
                            node.input.input_kind,
                            node.input.max_length};
   }
+  v.has_scroll = node.has_scroll;
+  v.has_link = node.has_link;
   v.scroll = node.scroll;
   v.interaction = node.interaction;
   v.drag_events = node.drag_drop.events;

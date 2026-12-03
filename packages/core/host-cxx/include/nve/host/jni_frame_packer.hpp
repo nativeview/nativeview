@@ -6,11 +6,13 @@
 
 #include <jni.h>
 
-#include <array>
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <span>
+#include <utility>
+#include <vector>
 
 #include <nve/generated/nve_abi.generated.h>
 #include <nve/generated/nve_jni_frame.generated.hpp>
@@ -31,6 +33,8 @@ class CachedDirectBuffer {
   CachedDirectBuffer() noexcept = default;
   CachedDirectBuffer(const CachedDirectBuffer&) = delete;
   CachedDirectBuffer& operator=(const CachedDirectBuffer&) = delete;
+  CachedDirectBuffer(CachedDirectBuffer&& o) noexcept
+      : ptr_(std::exchange(o.ptr_, nullptr)), len_(std::exchange(o.len_, 0u)), ref_(std::exchange(o.ref_, nullptr)) {}
 
   /// Sets `*out` to the global ref for `[ptr, ptr + len)` (`nullptr` for an empty range). `false`
   /// on a JNI failure, with the pending exception cleared and `*out == nullptr`.
@@ -76,8 +80,14 @@ class JniFramePacker {
                                  jlongArray header, jobjectArray slabs) {
     namespace frame = nve::jni_frame;
     if (env == nullptr || header == nullptr || slabs == nullptr || v.table_count > frame::MAX_TABLES) return false;
+    const size_t header_words = frame::header_len(v.table_count);
+    const size_t active_slabs = frame::slabs_len(v.table_count);
+    const size_t slabs_len = static_cast<size_t>(env->GetArrayLength(slabs));
+    if (static_cast<size_t>(env->GetArrayLength(header)) < header_words || slabs_len < active_slabs) return false;
     auto fail = [&]() noexcept { reset_after_failure(env); return false; };
-    jlong h[frame::HEADER_LEN];
+    if (header_buf_.size() < header_words) header_buf_.resize(header_words);
+    if (slabs_.size() < active_slabs) slabs_.resize(active_slabs);
+    jlong* h = header_buf_.data();
     h[frame::H_SCHEMA] = static_cast<jlong>(v.schema_hash);
     h[frame::H_FRAME_ID] = static_cast<jlong>(v.frame_id);
     h[frame::H_NODE_CAPACITY] = v.node_capacity;
@@ -128,40 +138,42 @@ class JniFramePacker {
       th[frame::TH_WORDS] = tv.words;
       th[frame::TH_ROW_COUNT] = tv.row_count;
       th[frame::TH_DIRTY_COUNT] = tv.dirty_count;
+      th[frame::TH_DETACHED_COUNT] = tv.detached_count;
       th[frame::TH_ROW_INDEX_DIR_LEN] = tv.row_index_dir_len;
       th[frame::TH_ROW_INDEX_PAGE_COUNT] = tv.row_index_page_count;
-      const size_t base = frame::S_TABLES + t * frame::TABLE_SLAB_STRIDE;
+      const size_t base = frame::S_TABLES + static_cast<size_t>(t) * frame::TABLE_SLAB_STRIDE;
       const size_t word = sizeof(uint32_t);
       const size_t row_words = static_cast<size_t>(tv.row_count) * tv.words;
       const size_t page_words = static_cast<size_t>(tv.row_index_page_count) * NVE_ROW_INDEX_PAGE_LEN;
       const bool ok =
           set_slab(env, slabs, base + frame::TS_ROWS, tv.rows, row_words * word) &&
-          set_slab(env, slabs, base + frame::TS_OWNERS, tv.owners,
-                   tv.owners != nullptr ? tv.row_count * word : 0u) &&
-          set_slab(env, slabs, base + frame::TS_DIRTY_ROWS, tv.dirty_rows, tv.dirty_count * word) &&
+          set_slab(env, slabs, base + frame::TS_OWNERS, tv.owners, tv.owners != nullptr ? tv.row_count * word : 0u) &&
+          set_slab(env, slabs, base + frame::TS_DIRTY_OWNERS, tv.dirty_owners, tv.dirty_count * word) &&
+          set_slab(env, slabs, base + frame::TS_DETACHED_OWNERS, tv.detached_owners, tv.detached_count * word) &&
           set_slab(env, slabs, base + frame::TS_ROW_INDEX_DIR, tv.row_index_dir, tv.row_index_dir_len * word) &&
           set_slab(env, slabs, base + frame::TS_ROW_INDEX_PAGES, tv.row_index_pages, page_words * word);
       if (!ok) return fail();
     }
     // Only tables that disappeared since the previous frame still hold stale buffers.
-    const size_t stale_end =
-        frame::S_TABLES + static_cast<size_t>(prev_table_count_) * frame::TABLE_SLAB_STRIDE;
-    for (size_t slot = frame::S_TABLES + v.table_count * frame::TABLE_SLAB_STRIDE; slot < stale_end; ++slot) {
-      if (!set_slab(env, slabs, slot, nullptr, 0u)) return fail();
+    const size_t stale_end = std::min(slabs_len, frame::slabs_len(prev_table_count_));
+    for (size_t slot = active_slabs; slot < stale_end; ++slot) {
+      if (slot < slabs_.size()) slabs_[slot].release(env);
+      env->SetObjectArrayElement(slabs, static_cast<jsize>(slot), nullptr);
+      if (clear_exception(env)) return fail();
     }
     prev_table_count_ = v.table_count;
-    env->SetLongArrayRegion(header, 0, static_cast<jsize>(frame::H_TABLES + v.table_count * frame::TABLE_HEADER_STRIDE),
-                            h);
+    env->SetLongArrayRegion(header, 0, static_cast<jsize>(header_words), h);
     return clear_exception(env) ? fail() : true;
   }
 
   /// Drops every cached slab `DirectByteBuffer` global ref.
   inline void release(JNIEnv* env) noexcept {
     for (CachedDirectBuffer& b : slabs_) b.release(env);
+    slabs_.clear();
   }
 
-  /// Drops every cached slab buffer and forces the next `pack` to clear all table slots after a
-  /// partial failure left `slabs` in an indeterminate state.
+  /// Drops every cached slab buffer and forces the next `pack` to clear all previously-touched
+  /// table slots after a partial failure left `slabs` in an indeterminate state.
   inline void reset_after_failure(JNIEnv* env) noexcept {
     release(env);
     prev_table_count_ = static_cast<uint32_t>(nve::jni_frame::MAX_TABLES);
@@ -173,16 +185,16 @@ class JniFramePacker {
     return s.size() * sizeof(T);
   }
 
-  /// Fills one `slabs[slot]`; `false` (exception cleared) on any JNI failure.
-  [[nodiscard]] inline bool set_slab(JNIEnv* env, jobjectArray slabs, size_t slot, const void* ptr,
-                                     size_t len) {
+  [[nodiscard]] inline bool set_slab(JNIEnv* env, jobjectArray slabs, size_t slot, const void* ptr, size_t len) {
     jobject buf = nullptr;
     if (!slabs_[slot].sync(env, ptr, len, &buf)) return false;
     env->SetObjectArrayElement(slabs, static_cast<jsize>(slot), buf);
-    return !clear_exception(env);  // e.g. ArrayStoreException: `slabs` is not a ByteBuffer[]
+    return !clear_exception(env);
   }
 
-  std::array<CachedDirectBuffer, nve::jni_frame::SLABS_LEN> slabs_{};
+  /// Pooled slab refs sized lazily to `slabs_len(active_tables)` high-water mark.
+  std::vector<CachedDirectBuffer> slabs_;
+  std::vector<jlong> header_buf_;
   /// Tables packed by the previous `pack`: only `[table_count, prev_table_count_)` slab slots need
   /// clearing on the next one.
   uint32_t prev_table_count_ = 0u;

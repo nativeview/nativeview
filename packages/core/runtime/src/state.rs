@@ -3,8 +3,8 @@
 
 use nve_abi::table::{effect, NveTableView};
 use nve_abi::{
-    EventBatchBuf, FrameId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow, NveOverlayItem,
-    NveRuntimeMetrics, NveSceneView, NveScrollOffset,
+    EventBatchBuf, FrameId, NodeId, NveHostEventBatchBuilder, NveLayoutRect, NveNodeRow,
+    NveOverlayItem, NveRuntimeMetrics, NveSceneView, NveScrollOffset,
 };
 use nve_engine::LayoutRect;
 use nve_layout::{DynLayoutEngine, LaidOutScene};
@@ -70,7 +70,7 @@ pub(crate) struct SurfaceState {
     /// Published rects and dirty / moved / removed sets.
     pub(crate) delta: SceneDelta,
     pub(crate) published_tables: Vec<NveTableView>,
-    pub(crate) published_dirty_buf: Vec<u32>,
+    pub(crate) published_dirty_buf: Vec<NodeId>,
     /// Visual scroll shifts published through `NveSceneView::scroll_offsets`.
     pub(crate) published_scroll: Vec<NveScrollOffset>,
     /// Sorted, deduplicated live resource ids (re)defined on the published frame.

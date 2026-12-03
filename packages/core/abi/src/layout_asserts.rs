@@ -182,16 +182,19 @@ const _: () = {
     assert!(offset_of!(crate::table::NveTableView, words) == 12);
     assert!(offset_of!(crate::table::NveTableView, row_count) == 16);
     assert!(offset_of!(crate::table::NveTableView, dirty_count) == 20);
-    assert!(offset_of!(crate::table::NveTableView, row_index_dir_len) == 24);
-    assert!(offset_of!(crate::table::NveTableView, row_index_page_count) == 28);
-    assert!(offset_of!(crate::table::NveTableView, rows) == 32);
-    assert!(offset_of!(crate::table::NveTableView, owners) == 32 + PTR_SIZE);
-    assert!(offset_of!(crate::table::NveTableView, dirty_rows) == 32 + 2 * PTR_SIZE);
-    assert!(offset_of!(crate::table::NveTableView, row_index_dir) == 32 + 3 * PTR_SIZE);
-    assert!(offset_of!(crate::table::NveTableView, row_index_pages) == 32 + 4 * PTR_SIZE);
+    assert!(offset_of!(crate::table::NveTableView, detached_count) == 24);
+    assert!(offset_of!(crate::table::NveTableView, row_index_dir_len) == 28);
+    assert!(offset_of!(crate::table::NveTableView, row_index_page_count) == 32);
+    assert!(offset_of!(crate::table::NveTableView, _pad0) == 36);
+    assert!(offset_of!(crate::table::NveTableView, rows) == 40);
+    assert!(offset_of!(crate::table::NveTableView, owners) == 40 + PTR_SIZE);
+    assert!(offset_of!(crate::table::NveTableView, dirty_owners) == 40 + 2 * PTR_SIZE);
+    assert!(offset_of!(crate::table::NveTableView, detached_owners) == 40 + 3 * PTR_SIZE);
+    assert!(offset_of!(crate::table::NveTableView, row_index_dir) == 40 + 4 * PTR_SIZE);
+    assert!(offset_of!(crate::table::NveTableView, row_index_pages) == 40 + 5 * PTR_SIZE);
     assert!(
         size_of::<crate::table::NveTableView>()
-            == align_up(32 + 5 * PTR_SIZE, align_of::<crate::table::NveTableView>())
+            == align_up(40 + 6 * PTR_SIZE, align_of::<crate::table::NveTableView>())
     );
 
     // ---- Zero-copy runtime ABI types (runtime.rs) ----
@@ -405,7 +408,7 @@ const _: () = {
 
     assert!(size_of::<NveHostCallbacks>() == 24);
 
-    assert!(size_of::<crate::table::NveTableView>() == 72);
+    assert!(size_of::<crate::table::NveTableView>() == 88);
     assert!(align_of::<crate::table::NveTableView>() == 8);
 
     assert!(size_of::<NveTextParagraphView>() == 56);

@@ -163,9 +163,10 @@ scene_facts! {
         elem: F32x4,
         doc: "Destination rect `[x, y, w, h]` (4 little-endian finite f32s) of an image node's ImageFit placement, or `[0, 0, 0, 0]`.",
     },
-    /// Per node: deterministic non-zero `u8` fingerprint of a `TextInput` node's controlled `value`
-    /// (`(xxh64(value) as u8) | 1` when `TextInput` is present, else `0`), enabling native hosts
-    /// to suppress controlled-input echo without re-comparing strings.
+    /// Per node: monotonic non-zero `u32` generation counter (`1..=u32::MAX`, wrapping past `0` to
+    /// `1`) for live `nve.text_input` nodes, bumped only on `TextInput::value` mutation, attach,
+    /// or scene epoch reset (`0` for non-`TextInput` / removed nodes), enabling native hosts to
+    /// suppress controlled-input echo without re-comparing strings.
     ValueGeneration {
         name: "value_generation",
         shape: PerNode,

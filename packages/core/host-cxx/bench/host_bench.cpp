@@ -103,11 +103,12 @@ struct Frame {
     }
     const Key64 dense = Key64::of("bench.visual");
     const Key64 sparse = Key64::of("bench.sparse");
-    tables[0] = NveTableView{dense.lo(), dense.hi(), kDenseSlot, kTableWords, capacity, 0u, 0u, 0u,
-                             table_rows.data(), nullptr, nullptr, nullptr, nullptr};
+    tables[0] = NveTableView{dense.lo(), dense.hi(), kDenseSlot, kTableWords, capacity, 0u, 0u, 0u, 0u, 0u,
+                             table_rows.data(), nullptr, nullptr, nullptr, nullptr, nullptr};
     tables[1] = NveTableView{sparse.lo(), sparse.hi(), kSparseSlot, kSparseWords,
-                             static_cast<uint32_t>(sparse_owners.size()), 0u, pages, pages, sparse_rows.data(),
-                             sparse_owners.data(), nullptr, sparse_dir.data(), sparse_pages.data()};
+                             static_cast<uint32_t>(sparse_owners.size()), 0u, 0u, pages, pages, 0u,
+                             sparse_rows.data(), sparse_owners.data(), nullptr, nullptr, sparse_dir.data(),
+                             sparse_pages.data()};
     view.schema_hash = NVE_RUNTIME_SCHEMA_HASH;
     view.frame_id = 1u;
     view.node_capacity = capacity;

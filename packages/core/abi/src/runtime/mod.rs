@@ -49,7 +49,7 @@ nve_abi_macros::abi_consts! {
     const RUNTIME_BASE_CONSTS;
 
     /// Current C ABI version expected by `nve_runtime_get_interface(uint32_t abi_version)`.
-    pub const NVE_RUNTIME_ABI_VERSION: u32 = 14;
+    pub const NVE_RUNTIME_ABI_VERSION: u32 = 15;
     /// Exact byte size of one `NveLayoutRect` record (16 bytes).
     pub const NVE_LAYOUT_RECT_SIZE: usize = 16;
     /// Exact byte size of one `NveNodeRow` record (32 bytes, matching `nve_store::NodeRow`).
@@ -309,7 +309,8 @@ pub struct NveNodeRow {
     /// Highest-priority realizing `TableSlot` (`0xFF` = plain container).
     #[nve_abi(offset = 29)]
     pub primary_slot: u8,
-    /// Union of `effect::*` bits dirtied on this node during the latest frame.
+    /// Internal per-frame `effect::*` scratch byte in `nve-store`; always `0` over FFI (cleared
+    /// before publication).
     #[nve_abi(offset = 30)]
     pub effects: u8,
     /// Node row flags (`NVE_NODE_ROW_FLAG_LIVE` = bit 0, `NVE_NODE_ROW_FLAG_INLINE` = bit 1).

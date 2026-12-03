@@ -9,11 +9,14 @@ export interface TableViewLayout {
   readonly words: number;
   readonly rowCount: number;
   readonly dirtyCount: number;
+  readonly detachedCount: number;
   readonly rowIndexDirLen: number;
   readonly rowIndexPageCount: number;
+  readonly pad0: number;
   readonly rows: number;
   readonly owners: number;
-  readonly dirtyRows: number;
+  readonly dirtyOwners: number;
+  readonly detachedOwners: number;
   readonly rowIndexDir: number;
   readonly rowIndexPages: number;
 }

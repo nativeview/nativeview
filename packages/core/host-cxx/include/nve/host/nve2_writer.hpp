@@ -189,7 +189,7 @@ class Nve2Writer {
   }
 
  private:
-  static constexpr uint32_t kWireVersion = 2u;
+  static constexpr uint32_t kWireVersion = 3u;
   // `nve_store::wire::Op` (packages/core/store/src/wire/mod.rs).
   static constexpr uint8_t kDeclareTables = 1u;
   static constexpr uint8_t kRemoveNodes = 2u;
@@ -327,6 +327,7 @@ class Nve2Writer {
       u32(uint32_t{slot} | (uint32_t{t.storage} << 8u) | (uint32_t{t.flags} << 16u) | (uint32_t{t.words} << 24u));
       u32(t.str_words);
       u32(t.resource_words);
+      u32(t.realization_priority);
       for (uint32_t w = 0; w < t.words; ++w) u32(t.defaults[w]);
       bytes(std::span<const uint8_t>(t.word_effects, t.words));
       u32(t.name_len);

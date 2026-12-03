@@ -43,7 +43,7 @@ pub struct WidgetScenePublisher {
     fact_scalars: Box<[u32; FACTS]>,
     rects: Vec<NveLayoutRect>,
     published_tables: Vec<NveTableView>,
-    published_dirty_buf: Vec<u32>,
+    published_dirty_buf: Vec<NodeId>,
     box_kinds: Vec<u8>,
     zero_u8_slab: Vec<u8>,
     zero_f32x4_slab: Vec<[f32; 4]>,

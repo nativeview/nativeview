@@ -10,7 +10,7 @@ use nve_store::{NodeId, NveTable, Rgba, Str, Transaction};
 
 /// Semantic toggle switch node table (`nve.toggle`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.toggle", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.toggle", storage = "sparse", flags = "publish", priority = 95)]
 pub struct Toggle {
     #[effect(paint)]
     pub checked: bool,

@@ -10,7 +10,7 @@ use nve_store::{NodeId, NveTable, Rgba, Transaction};
 
 /// Progress indicator node table (`nve.progress`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.progress", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.progress", storage = "sparse", flags = "publish", priority = 85)]
 pub struct Progress {
     #[effect(paint)]
     pub value: f32,

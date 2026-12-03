@@ -54,7 +54,17 @@ test('field specs, lengths, colors', () => {
 });
 
 test('dense and sparse tables, bounds and invalid shapes', () => {
-  const t = new TableReader({ key: VISUAL, slot: 4, words: 6, rowCount: 2, rows: words(ROWS), dirtyRows: words([1]), dirtyCount: 1 });
+  const t = new TableReader({
+    key: VISUAL,
+    slot: 4,
+    words: 6,
+    rowCount: 2,
+    rows: words(ROWS),
+    dirtyOwners: words([0x0100_0001]),
+    dirtyCount: 1,
+    detachedOwners: words([0x0100_0002]),
+    detachedCount: 1,
+  });
   assert.ok(!t.isSparse && t.key.equals(VISUAL) && t.slot === 4);
   assert.equal(t.u32(0, OPACITY), 200);
   assert.equal(t.i32(0, Z), -3);
@@ -67,14 +77,16 @@ test('dense and sparse tables, bounds and invalid shapes', () => {
   assert.equal(t.f32(0, SCALE), 1.5);
   assert.ok(Object.is(t.f32(1, SCALE), -0));
   assert.equal(t.u32(1, field(5, FieldKind.U32)), 0x8000_0000, 'u32 stays unsigned');
-  assert.equal(t.dirtyRow(0), 1);
+  assert.equal(t.dirtyOwner(0), 0x0100_0001);
+  assert.equal(t.detachedOwner(0), 0x0100_0002);
   assert.equal(t.rowOf(1), 1);
   assert.equal(t.rowOf(2), null);
   assert.equal(t.owner(1), 1);
   assert.throws(() => t.u32(2, OPACITY), RangeError);
   assert.throws(() => t.word(0, 6), RangeError);
   assert.throws(() => t.str(0, field(5, FieldKind.Str)), RangeError);
-  assert.throws(() => t.dirtyRow(1), RangeError);
+  assert.throws(() => t.dirtyOwner(1), RangeError);
+  assert.throws(() => t.detachedOwner(1), RangeError);
 
   const sp = TableReader.sparse({ key: VISUAL, slot: 0, words: 2, rows: words([1, 2, 3, 4]), owners: [0x0100_0007, 0x0200_0003] });
   assert.equal(sp.rowOfNode(3), 1);
@@ -113,6 +125,7 @@ test('dense and sparse tables, bounds and invalid shapes', () => {
   assert.throws(() => new TableReader({ key: VISUAL, slot: 0, words: 0, rowCount: 0, rows: words([]) }), RangeError);
   assert.throws(() => new TableReader({ key: VISUAL, slot: 0, words: 2, rowCount: 2, rows: words([1, 2, 3, 4]), owners: words([1]) }), RangeError);
   assert.throws(() => new TableReader({ key: VISUAL, slot: 0, words: 2, rowCount: 0, rows: words([]), dirtyCount: 2 }), RangeError);
+  assert.throws(() => new TableReader({ key: VISUAL, slot: 0, words: 2, rowCount: 0, rows: words([]), detachedCount: 2 }), RangeError);
 });
 
 test('a dead row is never validated and never live', () => {
@@ -170,6 +183,7 @@ test('hardening: specs, NaN / fractional / Infinity arguments, hostile tables, B
     assert.equal(t.rowOf(bad), null, `rowOf ${bad}`);
     assert.throws(() => new TableReader({ key: VISUAL, slot: 0, words: 6, rowCount: bad, rows: words(ROWS) }), RangeError);
     assert.throws(() => new TableReader({ key: VISUAL, slot: 0, words: 6, rowCount: 0, rows: words([]), dirtyCount: bad }), RangeError);
+    assert.throws(() => new TableReader({ key: VISUAL, slot: 0, words: 6, rowCount: 0, rows: words([]), detachedCount: bad }), RangeError);
     assert.throws(() => new TableReader({ key: VISUAL, slot: 0, words: bad, rowCount: 0, rows: words([]) }), RangeError);
   }
   // A plain object literal is not a FieldSpec (nominal class), so it cannot smuggle a bad shift in.

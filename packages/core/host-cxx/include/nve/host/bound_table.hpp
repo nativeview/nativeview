@@ -129,8 +129,11 @@ class BoundTable {
   [[nodiscard]] std::optional<uint32_t> slot() const noexcept {
     return reader_ ? std::optional<uint32_t>(reader_->slot()) : std::nullopt;
   }
-  [[nodiscard]] std::span<const uint32_t> dirty_rows() const noexcept {
-    return reader_ ? reader_->dirty_rows() : std::span<const uint32_t>();
+  [[nodiscard]] std::span<const uint32_t> dirty_owners() const noexcept {
+    return reader_ ? reader_->dirty_owners() : std::span<const uint32_t>();
+  }
+  [[nodiscard]] std::span<const uint32_t> detached_owners() const noexcept {
+    return reader_ ? reader_->detached_owners() : std::span<const uint32_t>();
   }
   [[nodiscard]] const std::optional<TableReader>& reader() const noexcept { return reader_; }
 

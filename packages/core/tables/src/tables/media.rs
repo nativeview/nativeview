@@ -184,7 +184,7 @@ impl ImageSampling {
 
 /// Image node table. Presence replaces `ComponentKind::Image`.
 #[derive(NveTable)]
-#[nve_table(name = "nve.image", storage = "sparse", flags = "publish | no_inline_context")]
+#[nve_table(name = "nve.image", storage = "sparse", flags = "publish | no_inline_context", priority = 50)]
 pub struct Image {
     #[effect(realize, paint, measure)]
     pub src: Res<ImageSrc>,
@@ -306,6 +306,7 @@ impl InputKind {
     name = "nve.text_input",
     storage = "sparse",
     flags = "publish | no_inline_context",
+    priority = 40,
     events = nve_abi::TextInputEvent
 )]
 pub struct TextInput {

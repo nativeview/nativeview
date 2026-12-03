@@ -114,7 +114,8 @@ class TableReader {
   [[nodiscard]] static std::optional<TableReader> make(Key64 key, uint32_t slot, uint32_t words, uint32_t row_count,
                                                        std::span<const uint32_t> rows,
                                                        std::span<const uint32_t> owners,
-                                                       std::span<const uint32_t> dirty_rows,
+                                                       std::span<const uint32_t> dirty_owners,
+                                                       std::span<const uint32_t> detached_owners = {},
                                                        std::span<const uint32_t> row_index_dir = {},
                                                        std::span<const uint32_t> row_index_pages = {}) noexcept {
     if (words == 0u || words > NVE_MAX_TABLE_WORDS) return std::nullopt;
@@ -130,7 +131,8 @@ class TableReader {
     t.row_count_ = row_count;
     t.rows_ = rows.first(static_cast<size_t>(row_count) * words);
     t.owners_ = owners.empty() ? owners : owners.first(row_count);
-    t.dirty_rows_ = dirty_rows;
+    t.dirty_owners_ = dirty_owners;
+    t.detached_owners_ = detached_owners;
     t.row_index_dir_ = row_index_dir;
     t.row_index_pages_ = row_index_pages.first(row_index_pages.size() - row_index_pages.size() % kPageLen);
     return t;
@@ -144,12 +146,14 @@ class TableReader {
     const uint64_t row_words64 = static_cast<uint64_t>(v.row_count) * v.words;               // <= 2^37, exact
     const uint64_t page_words64 = static_cast<uint64_t>(v.row_index_page_count) * kPageLen;  // <= 2^40, exact
     if (!count_fits_host(row_words64, sizeof(uint32_t)) || !count_fits_host(v.dirty_count, sizeof(uint32_t)) ||
+        !count_fits_host(v.detached_count, sizeof(uint32_t)) ||
         !count_fits_host(v.row_index_dir_len, sizeof(uint32_t)) || !count_fits_host(page_words64, sizeof(uint32_t))) {
       return std::nullopt;
     }
     const size_t row_words = static_cast<size_t>(row_words64);
     const size_t page_words = static_cast<size_t>(page_words64);
-    if ((row_words > 0u && v.rows == nullptr) || (v.dirty_count > 0u && v.dirty_rows == nullptr) ||
+    if ((row_words > 0u && v.rows == nullptr) || (v.dirty_count > 0u && v.dirty_owners == nullptr) ||
+        (v.detached_count > 0u && v.detached_owners == nullptr) ||
         (v.row_index_dir_len > 0u && v.row_index_dir == nullptr) || (page_words > 0u && v.row_index_pages == nullptr)) {
       return std::nullopt;
     }
@@ -157,8 +161,9 @@ class TableReader {
       return n > 0u ? std::span<const uint32_t>(p, n) : std::span<const uint32_t>();
     };
     return make(Key64::from_halves(v.key_lo, v.key_hi), v.slot, v.words, v.row_count, span(v.rows, row_words),
-                span(v.owners, v.owners != nullptr ? v.row_count : 0u), span(v.dirty_rows, v.dirty_count),
-                span(v.row_index_dir, v.row_index_dir_len), span(v.row_index_pages, page_words));
+                span(v.owners, v.owners != nullptr ? v.row_count : 0u), span(v.dirty_owners, v.dirty_count),
+                span(v.detached_owners, v.detached_count), span(v.row_index_dir, v.row_index_dir_len),
+                span(v.row_index_pages, page_words));
   }
 
   [[nodiscard]] Key64 key() const noexcept { return key_; }
@@ -166,7 +171,8 @@ class TableReader {
   [[nodiscard]] uint32_t words() const noexcept { return words_; }
   [[nodiscard]] uint32_t row_count() const noexcept { return row_count_; }
   [[nodiscard]] bool is_sparse() const noexcept { return !owners_.empty(); }
-  [[nodiscard]] std::span<const uint32_t> dirty_rows() const noexcept { return dirty_rows_; }
+  [[nodiscard]] std::span<const uint32_t> dirty_owners() const noexcept { return dirty_owners_; }
+  [[nodiscard]] std::span<const uint32_t> detached_owners() const noexcept { return detached_owners_; }
 
   /// All words of `row` (empty when out of range).
   [[nodiscard]] std::span<const uint32_t> row(uint32_t r) const noexcept {
@@ -315,7 +321,8 @@ class TableReader {
   uint32_t row_count_ = 0u;
   std::span<const uint32_t> rows_;
   std::span<const uint32_t> owners_;
-  std::span<const uint32_t> dirty_rows_;
+  std::span<const uint32_t> dirty_owners_;
+  std::span<const uint32_t> detached_owners_;
   std::span<const uint32_t> row_index_dir_;
   std::span<const uint32_t> row_index_pages_;
 };

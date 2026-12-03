@@ -48,6 +48,7 @@ struct Table {
     name: String,
     dense: bool,
     flags: u8,
+    priority: u8,
     inherited: bool,
     events_ty: Option<String>,
     fields: Vec<Field>,
@@ -267,8 +268,8 @@ fn check_no_method_collisions(
 
 fn parse(tokens: &[Tok]) -> Result<Table, String> {
     let mut pos = 0;
-    let (mut name, mut dense, mut flags, mut inherited, mut events_ty) =
-        (None, true, 0u8, false, None::<String>);
+    let (mut name, mut dense, mut flags, mut priority, mut inherited, mut events_ty) =
+        (None, true, 0u8, None::<u8>, false, None::<String>);
     while is_punct(tokens, pos, '#') {
         if let Some(Tok::Group(Delim::Bracket, inner)) = tokens.get(pos + 1)
             && matches!(inner.first(), Some(Tok::Ident(i)) if i == "nve_table")
@@ -319,6 +320,27 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
                             );
                         }
                         events_ty = Some(render_tokens(&kv[start..i]));
+                    }
+                    "priority" => {
+                        if !is_punct(kv, i + 1, '=') {
+                            return Err("expected `=` after #[nve_table] key `priority`".into());
+                        }
+                        if priority.is_some() {
+                            return Err("#[nve_table]: duplicate `priority` key".into());
+                        }
+                        let Tok::Literal(v) =
+                            kv.get(i + 2).ok_or("expected integer literal for #[nve_table] key `priority`")?
+                        else {
+                            return Err(
+                                "expected integer literal for #[nve_table] key `priority`".into(),
+                            );
+                        };
+                        let n = parse_usize_literal(v)?;
+                        let p = u8::try_from(n).map_err(|_| {
+                            format!("#[nve_table]: `priority` must be in 0..=255, got `{n}`")
+                        })?;
+                        priority = Some(p);
+                        i += 3;
                     }
                     key => {
                         if !is_punct(kv, i + 1, '=') {
@@ -435,6 +457,7 @@ fn parse(tokens: &[Tok]) -> Result<Table, String> {
         name,
         dense,
         flags,
+        priority: priority.unwrap_or(0),
         inherited,
         events_ty,
         fields,

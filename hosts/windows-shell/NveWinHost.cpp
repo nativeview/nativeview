@@ -352,7 +352,7 @@ bool NveWinHost::wheel_at(float x, float y, float dx, float dy) {
   for (const WinNodeVisual* c = tree_.nearest(tree_.hit_test(x, y), scrollable); c != nullptr;
        c = tree_.nearest(tree_.parent_in_layer(c), scrollable)) {
     if (std::abs(rem_x) <= 1e-4f && std::abs(rem_y) <= 1e-4f) break;
-    const uint8_t axes = c->kind == host::NodeKind::Scroll ? c->scroll.axes
+    const uint8_t axes = (c->has_scroll || c->kind == host::NodeKind::Scroll) ? c->scroll.axes
                          : (c->visual.overflow_x >= NVE_OVERFLOW_SCROLL && c->visual.overflow_y >= NVE_OVERFLOW_SCROLL)
                              ? NVE_SCROLL_AXES_BOTH
                          : c->visual.overflow_x >= NVE_OVERFLOW_SCROLL ? NVE_SCROLL_AXES_HORIZONTAL

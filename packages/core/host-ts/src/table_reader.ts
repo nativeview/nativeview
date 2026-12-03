@@ -220,8 +220,10 @@ export interface TableReaderInit {
   readonly rowCount: number;
   readonly rows: DataView;
   readonly owners?: DataView | null;
-  readonly dirtyRows?: DataView;
+  readonly dirtyOwners?: DataView;
   readonly dirtyCount?: number;
+  readonly detachedOwners?: DataView;
+  readonly detachedCount?: number;
   /** Sparse tables: page of every `NVE_ROW_INDEX_PAGE_LEN` node indices (`NVE_ROW_INDEX_NO_PAGE` = none). */
   readonly rowIndexDir?: DataView;
   /** Sparse tables: `row + 1` per node index of each page (`0` = no row); a partial tail page is dropped. */
@@ -238,9 +240,11 @@ export class TableReader {
   readonly words: number;
   readonly rowCount: number;
   readonly dirtyCount: number;
+  readonly detachedCount: number;
   private readonly rows: DataView;
   private readonly owners: DataView | null;
   private readonly dirty: DataView | null;
+  private readonly detached: DataView | null;
   private readonly dir: DataView | null;
   private readonly pages: DataView | null;
   private readonly pageCount: number;
@@ -281,14 +285,23 @@ export class TableReader {
   /** Throws `RangeError` when `words` is outside `1..=32` or a view is shorter than its count. */
   constructor(init: TableReaderInit) {
     const dirtyCount = init.dirtyCount ?? 0;
+    const detachedCount = init.detachedCount ?? 0;
     if (!isIntIn(init.words, 1, MAX_TABLE_WORDS)) throw new RangeError(`words ${init.words} outside 1..=${MAX_TABLE_WORDS}`);
     const maxCount = 0xffff_ffff;
-    if (!isIntIn(init.rowCount, 0, maxCount) || !isIntIn(dirtyCount, 0, maxCount) || !isIntIn(init.slot, 0, maxCount)) {
-      throw new RangeError(`counts must be u32 integers: rowCount=${init.rowCount} dirtyCount=${dirtyCount} slot=${init.slot}`);
+    if (
+      !isIntIn(init.rowCount, 0, maxCount) ||
+      !isIntIn(dirtyCount, 0, maxCount) ||
+      !isIntIn(detachedCount, 0, maxCount) ||
+      !isIntIn(init.slot, 0, maxCount)
+    ) {
+      throw new RangeError(
+        `counts must be u32 integers: rowCount=${init.rowCount} dirtyCount=${dirtyCount} detachedCount=${detachedCount} slot=${init.slot}`,
+      );
     }
     if (Math.floor(wordsIn(init.rows) / init.words) < init.rowCount) throw new RangeError(`rows hold ${wordsIn(init.rows)} words`);
     if (init.owners && wordsIn(init.owners) < init.rowCount) throw new RangeError(`owners hold ${wordsIn(init.owners)} words`);
-    if (wordsIn(init.dirtyRows) < dirtyCount) throw new RangeError(`dirtyRows hold ${wordsIn(init.dirtyRows)} words`);
+    if (wordsIn(init.dirtyOwners) < dirtyCount) throw new RangeError(`dirtyOwners hold ${wordsIn(init.dirtyOwners)} words`);
+    if (wordsIn(init.detachedOwners) < detachedCount) throw new RangeError(`detachedOwners hold ${wordsIn(init.detachedOwners)} words`);
     // Sparse rows without a row index (one whole page at least) could never be resolved.
     if (init.owners && init.rowCount > 0 && (wordsIn(init.rowIndexDir) === 0 || wordsIn(init.rowIndexPages) < NVE_ROW_INDEX_PAGE_LEN)) {
       throw new RangeError(`sparse table with ${init.rowCount} rows publishes no row index`);
@@ -298,11 +311,13 @@ export class TableReader {
     this.words = init.words;
     this.rowCount = init.rowCount;
     this.dirtyCount = dirtyCount;
+    this.detachedCount = detachedCount;
     this.rows = init.rows;
     // An empty table is dense whatever its owners pointer (Rust publishes `NonNull::dangling()`
     // for an empty `Vec`), like C++ `is_sparse()`.
     this.owners = init.rowCount > 0 ? (init.owners ?? null) : null;
-    this.dirty = init.dirtyRows ?? null;
+    this.dirty = init.dirtyOwners ?? null;
+    this.detached = init.detachedOwners ?? null;
     this.dir = init.rowIndexDir ?? null;
     this.pages = init.rowIndexPages ?? null;
     // Whole pages only (like C++ `TableReader::make`): a partial tail page is unreachable.
@@ -560,8 +575,15 @@ export class TableReader {
     return r !== null && this.owners.getUint32(r * 4, true) === ownerId ? r : null;
   }
 
-  dirtyRow(i: number): number {
+  /** Generation-checked live `NodeId` owner changed this frame. */
+  dirtyOwner(i: number): number {
     if (!isIntIn(i, 0, this.dirtyCount - 1) || !this.dirty) throw new RangeError(`dirty ${i} outside ${this.dirtyCount}`);
     return this.dirty.getUint32(i * 4, true);
+  }
+
+  /** Generation-checked live `NodeId` owner that detached this table this frame. */
+  detachedOwner(i: number): number {
+    if (!isIntIn(i, 0, this.detachedCount - 1) || !this.detached) throw new RangeError(`detached ${i} outside ${this.detachedCount}`);
+    return this.detached.getUint32(i * 4, true);
   }
 }

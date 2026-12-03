@@ -22,7 +22,7 @@ pub use encode::WireEncoder;
 
 /// `"NVE2"` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"NVE2");
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 /// Header size in words.
 pub const HEADER_WORDS: usize = 6;
 

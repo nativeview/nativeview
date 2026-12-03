@@ -243,6 +243,10 @@ struct NodeData : NodeGeometry {
   AccessibilityData a11y;
   DebugIdData debug_id;
   std::string_view href;
+  /// `true` when `nve.scroll` is attached (priority-0 container modifier).
+  bool has_scroll = false;
+  /// `true` when `nve.link` is attached (priority-0 container modifier).
+  bool has_link = false;
   /// `is_display_none`: effectively `display: none` under the runtime's cascade.
   bool display_none = false;
 
@@ -266,7 +270,7 @@ struct NodeData : NodeGeometry {
     return !interaction.disabled && (drag_drop.events & event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool scrollable() const noexcept {
-    return kind == NodeKind::Scroll || visual.overflow_x >= NVE_OVERFLOW_SCROLL ||
+    return has_scroll || kind == NodeKind::Scroll || visual.overflow_x >= NVE_OVERFLOW_SCROLL ||
            visual.overflow_y >= NVE_OVERFLOW_SCROLL;
   }
 };
@@ -275,6 +279,7 @@ struct NodeData : NodeGeometry {
 /// (a view that takes presses is a button), or `std::nullopt` for a plain container.
 [[nodiscard]] inline std::optional<uint8_t> aria_role(const NodeData& node) noexcept {
   if (node.a11y.present && node.a11y.role.has_value()) return node.a11y.role;
+  if (node.has_link) return static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
   switch (node.kind) {
     case NodeKind::Text: return static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
     case NodeKind::Image: return static_cast<uint8_t>(NVE_ARIA_ROLE_IMAGE);
@@ -285,6 +290,7 @@ struct NodeData : NodeGeometry {
     case NodeKind::Scroll: return static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
     case NodeKind::View: break;
   }
+  if (node.has_scroll) return static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
   return node.wants(NVE_INTERACTION_EVENT_PRESS)
              ? std::optional<uint8_t>(static_cast<uint8_t>(NVE_ARIA_ROLE_BUTTON))
              : std::nullopt;
@@ -319,13 +325,15 @@ struct SceneTables {
     overlay.bind(scene, NVE_TABLE_OVERLAY_DESC);
   }
 
-  [[nodiscard]] NodeKind kind_of(uint8_t primary_slot) const noexcept {
+  [[nodiscard]] NodeKind kind_of(uint8_t primary_slot, uint32_t index) const noexcept {
     const auto is = [primary_slot](const BoundTable& t) { return t.slot() == std::optional<uint32_t>(primary_slot); };
     if (is(image)) return NodeKind::Image;
     if (is(text_input)) return NodeKind::TextInput;
-    if (is(scroll)) return NodeKind::Scroll;
-    if (is(link)) return NodeKind::Link;
     if (is(text)) return NodeKind::Text;
+    if (primary_slot == NVE_PRIMARY_SLOT_NONE) {
+      if (scroll.has(index)) return NodeKind::Scroll;
+      if (link.has(index)) return NodeKind::Link;
+    }
     return NodeKind::View;
   }
 };
@@ -425,7 +433,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                               const NveNodeRow& row, NodeGeometry& g) noexcept {
   g.index = index;
   g.id = make_node_id(index, row.generation);
-  g.kind = t.kind_of(row.primary_slot);
+  g.kind = t.kind_of(row.primary_slot, index);
   const NveOverlayItem* ov =
       scene.top_layer_state(g.id) == NVE_TOP_LAYER_STATE_HOISTED ? scene.top_layer().find(g.id) : nullptr;
   const NveLayoutRect* parent_rect = nullptr;
@@ -539,6 +547,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                             r.opt_u32(NVE_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u)};
   }
   if (t.scroll.has(index)) {
+    n.has_scroll = true;
     const RowRef r = t.scroll.at(index);
     n.scroll = ScrollData{r.events(NVE_TABLE_SCROLL_EVENTS_WORD),
                           static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_AXES)),
@@ -601,7 +610,10 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
     n.debug_id = DebugIdData{r.str(NVE_TABLE_DEBUG_ID_TEST_ID, scene), r.str(NVE_TABLE_DEBUG_ID_ID, scene),
                              r.str(NVE_TABLE_DEBUG_ID_SLOT, scene)};
   }
-  n.href = t.link.at(index).str(NVE_TABLE_LINK_HREF, scene);
+  if (t.link.has(index)) {
+    n.has_link = true;
+    n.href = t.link.at(index).str(NVE_TABLE_LINK_HREF, scene);
+  }
   return n;
 }
 

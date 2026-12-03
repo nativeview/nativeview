@@ -94,6 +94,7 @@ pub(crate) struct OwnedTableDesc {
     pub(crate) schema_hash: u64,
     pub(crate) storage: Storage,
     pub(crate) flags: u8,
+    pub(crate) realization_priority: u8,
     pub(crate) defaults: Box<[Word]>,
     pub(crate) word_effects: Box<[u8]>,
     pub(crate) str_words: u32,
@@ -105,6 +106,7 @@ pub(crate) struct TableDescSpec<'a> {
     pub(crate) schema_hash: u64,
     pub(crate) storage: Storage,
     pub(crate) flags: u8,
+    pub(crate) realization_priority: u8,
     pub(crate) defaults: &'a [Word],
     pub(crate) word_effects: &'a [u8],
     pub(crate) str_words: u32,
@@ -124,6 +126,7 @@ impl OwnedTableDesc {
         self.schema_hash == spec.schema_hash
             && self.storage == spec.storage
             && (self.flags & !table_flags::HOST_SLOT) == (spec.flags & !table_flags::HOST_SLOT)
+            && self.realization_priority == spec.realization_priority
             && self.defaults.as_ref() == spec.defaults
             && self.word_effects.as_ref() == spec.word_effects
             && self.str_words == spec.str_words
@@ -177,6 +180,14 @@ impl TableMeta {
         match self {
             Self::Static(d) => d.flags,
             Self::Dynamic(d) => d.flags,
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn realization_priority(&self) -> u8 {
+        match self {
+            Self::Static(d) => d.realization_priority,
+            Self::Dynamic(d) => d.realization_priority,
         }
     }
 
@@ -298,6 +309,7 @@ pub(crate) fn static_desc_matches(existing: &TableDesc, spec: &TableDescSpec<'_>
     existing.schema_hash == spec.schema_hash
         && existing.storage == spec.storage
         && (existing.flags & !table_flags::HOST_SLOT) == (spec.flags & !table_flags::HOST_SLOT)
+        && existing.realization_priority == spec.realization_priority
         && existing.defaults == spec.defaults
         && existing.word_effects == spec.word_effects
         && existing.str_words == spec.str_words
@@ -334,6 +346,7 @@ fn register_locked(desc: &'static TableDesc) -> Result<TableSlot, RegistryError>
             schema_hash: desc.schema_hash,
             storage: desc.storage,
             flags: desc.flags,
+            realization_priority: desc.realization_priority,
             defaults: desc.defaults,
             word_effects: desc.word_effects,
             str_words: desc.str_words,

@@ -536,8 +536,9 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             consumer.onFrame(reader, this);
             ok = true;
         } finally {
+            final int packedTables = (int) Math.max(0L, Math.min(header[NveJniFrame.H_TABLE_COUNT], NveJniFrame.MAX_TABLES));
             reader.detach();
-            Arrays.fill(slabs, null);
+            Arrays.fill(slabs, 0, NveJniFrame.slabsLen(packedTables), null);
             NativeRuntime.releaseScene(handle);
             inFrame = false;
         }

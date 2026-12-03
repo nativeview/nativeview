@@ -26,18 +26,19 @@ final class GeneratedTest {
         c.eq(NveAbi.SIZEOF_EVENT, 64, "NveEvent stride");
         c.eq(NveAbi.EVENT_OFFSET_PAYLOAD, 32, "NveEvent.payload @32");
         c.eq(NveAbi.EVENT_OFFSET_BYTES, 56, "NveEvent.bytes @56");
-        c.eq(NveAbi.SIZEOF_TABLE_VIEW_64, 32 + 5 * 8, "NveTableView 64-bit size");
-        c.eq(NveAbi.SIZEOF_TABLE_VIEW_32, 32 + 5 * 4, "NveTableView 32-bit size");
-        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROW_INDEX_DIR_LEN, 24, "NveTableView.row_index_dir_len @24");
-        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROW_INDEX_PAGE_COUNT, 28, "NveTableView.row_index_page_count @28");
-        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROWS, 32, "NveTableView.rows @32");
-        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROW_INDEX_PAGES_64, 32 + 4 * 8, "NveTableView.row_index_pages is last (64-bit)");
-        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROW_INDEX_PAGES_32, 32 + 4 * 4, "NveTableView.row_index_pages is last (32-bit)");
+        c.eq(NveAbi.SIZEOF_TABLE_VIEW_64, 40 + 6 * 8, "NveTableView 64-bit size");
+        c.eq(NveAbi.SIZEOF_TABLE_VIEW_32, 40 + 6 * 4, "NveTableView 32-bit size");
+        c.eq(NveAbi.TABLE_VIEW_OFFSET_DETACHED_COUNT, 24, "NveTableView.detached_count @24");
+        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROW_INDEX_DIR_LEN, 28, "NveTableView.row_index_dir_len @28");
+        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROW_INDEX_PAGE_COUNT, 32, "NveTableView.row_index_page_count @32");
+        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROWS, 40, "NveTableView.rows @40");
+        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROW_INDEX_PAGES_64, 40 + 5 * 8, "NveTableView.row_index_pages is last (64-bit)");
+        c.eq(NveAbi.TABLE_VIEW_OFFSET_ROW_INDEX_PAGES_32, 40 + 5 * 4, "NveTableView.row_index_pages is last (32-bit)");
 
         final int[] defaults = NveTables.Layout.defaults();
         final ByteBuffer rows = TableSceneTest.words(defaults);
-        final TableReader layout =
-                new TableReader().attach(NveTables.Layout.KEY, 0, NveTables.Layout.WORDS, 1, rows, null, null, 0, null, 0, null, 0);
+        final TableReader layout = new TableReader()
+                .attach(NveTables.Layout.KEY, 0, NveTables.Layout.WORDS, 1, rows, null, null, 0, null, 0, null, 0, null, 0);
         c.that(layout.f32(0, NveTables.Layout.FLEX_SHRINK) == 1.0f, "Layout.flex_shrink default is 1.0");
         c.that(!layout.isPresent(0, NveTables.Layout.ASPECT_RATIO), "Layout.aspect_ratio default is absent");
         c.eq(NveTables.Layout.EVENTS_WORD, 0, "Layout events word is 0");
@@ -55,7 +56,7 @@ final class GeneratedTest {
         row[label.word] = 5;
         row[label.word + 1] = 7;
         final TableReader a11y = new TableReader()
-                .attach(NveTables.Accessibility.KEY, 0, NveTables.Accessibility.WORDS, 1, TableSceneTest.words(row), null, null, 0, null, 0, null, 0);
+                .attach(NveTables.Accessibility.KEY, 0, NveTables.Accessibility.WORDS, 1, TableSceneTest.words(row), null, null, 0, null, 0, null, 0, null, 0);
         c.eq(a11y.strOffset(0, label), 5, "Accessibility.label offset");
         c.eq(a11y.strLen(0, label), 7, "Accessibility.label len");
         c.that(!a11y.isPresent(0, NveTables.Accessibility.ROLE), "Accessibility.role default absent");

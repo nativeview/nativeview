@@ -113,9 +113,9 @@ private final class MockCProviderState: @unchecked Sendable {
         let tv = UnsafeMutablePointer<NveTableView>.allocate(capacity: 1)
         tv.initialize(to: NveTableView(
             key_lo: NveTables.Text.key.lo, key_hi: NveTables.Text.key.hi, slot: 0,
-            words: UInt32(NveTables.Text.words), row_count: 1, dirty_count: 0,
-            row_index_dir_len: 1, row_index_page_count: 1, rows: UnsafePointer(words),
-            owners: UnsafePointer(owners), dirty_rows: nil,
+            words: UInt32(NveTables.Text.words), row_count: 1, dirty_count: 0, detached_count: 0,
+            row_index_dir_len: 1, row_index_page_count: 1, _pad0: 0, rows: UnsafePointer(words),
+            owners: UnsafePointer(owners), dirty_owners: nil, detached_owners: nil,
             row_index_dir: UnsafePointer(dir), row_index_pages: UnsafePointer(pages)
         ))
         sceneTableView = tv

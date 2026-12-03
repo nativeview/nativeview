@@ -518,6 +518,7 @@ pub(super) fn emit(t: &Table) -> String {
         ),
         None => "::core::option::Option::None".to_owned(),
     };
+    let priority = t.priority;
     let has_events_impl = if let Some(ev_ty) = &t.events_ty {
         format!(
             r#"
@@ -564,6 +565,7 @@ const _: () = {{
                 {name},
                 {S}::Storage::{storage},
                 __NVE_FINAL_FLAGS,
+                {priority},
                 &__NVE_DEFAULTS_ARR,
                 &__NVE_EFFECTS_ARR,
                 __NVE_LAYOUT.str_words,
@@ -575,6 +577,7 @@ const _: () = {{
             ),
             storage: {S}::Storage::{storage},
             flags: __NVE_FINAL_FLAGS,
+            realization_priority: {priority},
             defaults: &__NVE_DEFAULTS_ARR,
             word_effects: &__NVE_EFFECTS_ARR,
             str_words: __NVE_LAYOUT.str_words,

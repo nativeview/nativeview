@@ -471,6 +471,11 @@ impl WireDecoder {
         );
         let str_words = r.u32()?;
         let resource_words = r.u32()?;
+        let priority_raw = r.u32()?;
+        if priority_raw > u8::MAX as u32 {
+            return Err(WireError::SchemaMismatch { key: key.0 });
+        }
+        let realization_priority = priority_raw as u8;
         if words == 0 || words > 32 || wire_slot as usize >= MAX_TABLE_SLOTS {
             return Err(WireError::BadMask {
                 mask: 0,
@@ -507,6 +512,7 @@ impl WireDecoder {
             schema_hash,
             storage,
             flags,
+            realization_priority,
             defaults: &defaults,
             word_effects: &effects,
             str_words,
@@ -569,6 +575,7 @@ impl WireDecoder {
             schema_hash,
             storage,
             flags: flags | table_flags::HOST_SLOT,
+            realization_priority,
             defaults: defaults.into_boxed_slice(),
             word_effects: effects.into_boxed_slice(),
             str_words,

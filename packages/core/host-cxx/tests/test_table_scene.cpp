@@ -19,17 +19,22 @@ namespace {
 
 // Mirrors Rust `nve_abi::table::NveTableView`; its 64-bit layout is locked below.
 struct TestTableView {
-  uint32_t key_lo, key_hi, slot, words, row_count, dirty_count, row_index_dir_len, row_index_page_count;
+  uint32_t key_lo, key_hi, slot, words, row_count, dirty_count, detached_count, row_index_dir_len, row_index_page_count,
+      _pad0;
   const uint32_t* rows;
   const uint32_t* owners;
-  const uint32_t* dirty_rows;
+  const uint32_t* dirty_owners;
+  const uint32_t* detached_owners;
   const uint32_t* row_index_dir;
   const uint32_t* row_index_pages;
 };
 
 NVE_STATIC_ASSERT(offsetof(TestTableView, dirty_count) == 20, "NveTableView.dirty_count @20");
-NVE_STATIC_ASSERT(offsetof(TestTableView, row_index_page_count) == 28, "NveTableView.row_index_page_count @28");
-NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(TestTableView) == 72, "NveTableView is 72 bytes on 64-bit");
+NVE_STATIC_ASSERT(offsetof(TestTableView, detached_count) == 24, "NveTableView.detached_count @24");
+NVE_STATIC_ASSERT(offsetof(TestTableView, row_index_page_count) == 32, "NveTableView.row_index_page_count @32");
+NVE_STATIC_ASSERT(offsetof(TestTableView, _pad0) == 36, "NveTableView._pad0 @36");
+NVE_STATIC_ASSERT(sizeof(void*) != 8 || sizeof(TestTableView) == 88, "NveTableView is 88 bytes on 64-bit");
+NVE_STATIC_ASSERT(sizeof(void*) != 4 || sizeof(TestTableView) == 64, "NveTableView is 64 bytes on 32-bit");
 NVE_STATIC_ASSERT(sizeof(TestTableView) == sizeof(NveTableView), "mirror matches the generated NveTableView");
 NVE_STATIC_ASSERT(sizeof(NveSurfaceMeasure) == 16, "NveSurfaceMeasure is 16 bytes");
 NVE_STATIC_ASSERT(offsetof(NveSurfaceMeasure, width) == 0, "NveSurfaceMeasure.width @0");
@@ -61,8 +66,11 @@ constexpr auto kScale = field(5, 0, 32, NVE_FIELD_F32);
 
 void test_table_reader_dense() {
   const std::vector<uint32_t> rows = make_rows();
-  const std::array<uint32_t, 1> dirty = {1u};
-  const TestTableView view{kVisual.lo(), kVisual.hi(), 4u, 6u, 2u, 1u, 0u, 0u, rows.data(), nullptr, dirty.data(), nullptr, nullptr};
+  const std::array<uint32_t, 1> dirty = {0x01000001u};
+  const std::array<uint32_t, 1> detached = {0x01000002u};
+  const TestTableView view{kVisual.lo(), kVisual.hi(), 4u,      6u,         2u,       1u,         1u,      0u,
+                           0u,           0u,           rows.data(), nullptr, dirty.data(), detached.data(), nullptr,
+                           nullptr};
   const std::optional<TableReader> t = TableReader::from_view(view);
   CHECK(t.has_value());
   CHECK(t->key() == kVisual && t->slot() == 4u && t->words() == 6u && t->row_count() == 2u && !t->is_sparse());
@@ -76,7 +84,8 @@ void test_table_reader_dense() {
   CHECK(t->color(0, kColor)->a() == 0x80 && t->color(0, kColor)->r() == 0x10);
   CHECK(t->str(0, kLabel) == (nve::host::StrSpan{0u, 3u}));
   CHECK(t->f32(0, kScale) == 1.5f);
-  CHECK(t->dirty_rows().size() == 1u && t->dirty_rows()[0] == 1u);
+  CHECK(t->dirty_owners().size() == 1u && t->dirty_owners()[0] == 0x01000001u);
+  CHECK(t->detached_owners().size() == 1u && t->detached_owners()[0] == 0x01000002u);
   CHECK(t->owner(1) == 1u);
   CHECK(t->row_of(1) == 1u);
   CHECK(!t->row_of(2).has_value());
@@ -98,7 +107,8 @@ void test_table_reader_sparse_and_invalid() {
   pages[3] = 2u;
   pages[NVE_ROW_INDEX_PAGE_LEN + 4u] = 3u;
   const std::array<uint32_t, 4> dir = {0u, 1u, NVE_ROW_INDEX_NO_PAGE, 9u};
-  const TestTableView sparse{1u, 2u, 0u, 6u, 2u, 0u, 4u, 2u, rows.data(), owners.data(), nullptr, dir.data(), pages.data()};
+  const TestTableView sparse{1u, 2u, 0u, 6u, 2u, 0u, 0u, 4u, 2u, 0u, rows.data(), owners.data(), nullptr, nullptr,
+                             dir.data(), pages.data()};
   const std::optional<TableReader> t = TableReader::from_view(sparse);
   CHECK(t.has_value() && t->is_sparse());
   CHECK(t->row_of_node(7u) == 0u);
@@ -114,27 +124,39 @@ void test_table_reader_sparse_and_invalid() {
   CHECK(!t->row_of(1u).has_value());
   CHECK(t->owner(0) == 0x01000007u);
   // Null index spans with non-zero counts are rejected before a span is formed.
-  const TestTableView null_dir{1u, 2u, 0u, 6u, 2u, 0u, 4u, 2u, rows.data(), owners.data(), nullptr, nullptr, pages.data()};
+  const TestTableView null_dir{1u, 2u, 0u, 6u, 2u, 0u, 0u, 4u, 2u, 0u, rows.data(), owners.data(), nullptr, nullptr,
+                               nullptr, pages.data()};
   CHECK(!TableReader::from_view(null_dir).has_value());
-  const TestTableView null_pages{1u, 2u, 0u, 6u, 2u, 0u, 4u, 2u, rows.data(), owners.data(), nullptr, dir.data(), nullptr};
+  const TestTableView null_pages{1u, 2u, 0u, 6u, 2u, 0u, 0u, 4u, 2u, 0u, rows.data(), owners.data(), nullptr, nullptr,
+                                 dir.data(), nullptr};
   CHECK(!TableReader::from_view(null_pages).has_value());
   // A sparse table with rows but no row index (or less than one page) is rejected, never read as
   // "no rows"; one without rows needs none.
-  const TestTableView no_index{1u, 2u, 0u, 6u, 2u, 0u, 0u, 0u, rows.data(), owners.data(), nullptr, nullptr, nullptr};
+  const TestTableView no_index{1u, 2u, 0u, 6u, 2u, 0u, 0u, 0u, 0u, 0u, rows.data(), owners.data(), nullptr, nullptr,
+                               nullptr, nullptr};
   CHECK(!TableReader::from_view(no_index).has_value());
-  CHECK(!TableReader::make(kVisual, 0u, 6u, 2u, rows, owners, {}, dir, std::span(pages).first(10u)).has_value());
-  const TestTableView no_dir{1u, 2u, 0u, 6u, 2u, 0u, 0u, 2u, rows.data(), owners.data(), nullptr, nullptr, pages.data()};
+  CHECK(!TableReader::make(kVisual, 0u, 6u, 2u, rows, owners, {}, {}, dir, std::span(pages).first(10u)).has_value());
+  const TestTableView no_dir{1u, 2u, 0u, 6u, 2u, 0u, 0u, 0u, 2u, 0u, rows.data(), owners.data(), nullptr, nullptr,
+                             nullptr, pages.data()};
   CHECK(!TableReader::from_view(no_dir).has_value());
-  const TestTableView empty_sparse{1u, 2u, 0u, 6u, 0u, 0u, 0u, 0u, rows.data(), owners.data(), nullptr, nullptr, nullptr};
+  const TestTableView empty_sparse{1u, 2u, 0u, 6u, 0u, 0u, 0u, 0u, 0u, 0u, rows.data(), owners.data(), nullptr, nullptr,
+                                   nullptr, nullptr};
   CHECK(TableReader::from_view(empty_sparse).has_value());
 
-  const TestTableView null_rows{1u, 2u, 0u, 6u, 2u, 0u, 0u, 0u, nullptr, nullptr, nullptr, nullptr, nullptr};
+  const TestTableView null_rows{1u, 2u, 0u, 6u, 2u, 0u, 0u, 0u, 0u, 0u, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                nullptr};
   CHECK(!TableReader::from_view(null_rows).has_value());
-  const TestTableView null_dirty{1u, 2u, 0u, 6u, 2u, 3u, 0u, 0u, rows.data(), nullptr, nullptr, nullptr, nullptr};
+  const TestTableView null_dirty{1u, 2u, 0u, 6u, 2u, 3u, 0u, 0u, 0u, 0u, rows.data(), nullptr, nullptr, nullptr,
+                                 nullptr, nullptr};
   CHECK(!TableReader::from_view(null_dirty).has_value());
-  const TestTableView too_wide{1u, 2u, 0u, 33u, 0u, 0u, 0u, 0u, nullptr, nullptr, nullptr, nullptr, nullptr};
+  const TestTableView null_detached{1u, 2u, 0u, 6u, 2u, 0u, 2u, 0u, 0u, 0u, rows.data(), nullptr, nullptr, nullptr,
+                                    nullptr, nullptr};
+  CHECK(!TableReader::from_view(null_detached).has_value());
+  const TestTableView too_wide{1u, 2u, 0u, 33u, 0u, 0u, 0u, 0u, 0u, 0u, nullptr, nullptr, nullptr, nullptr, nullptr,
+                               nullptr};
   CHECK(!TableReader::from_view(too_wide).has_value());
-  const TestTableView zero_words{1u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, nullptr, nullptr, nullptr, nullptr, nullptr};
+  const TestTableView zero_words{1u, 2u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                 nullptr};
   CHECK(!TableReader::from_view(zero_words).has_value());
   CHECK(!TableReader::make(kVisual, 0u, 6u, 3u, rows, {}, {}).has_value());  // 2 rows supplied
 }
@@ -191,9 +213,11 @@ void test_hostile_specs_and_views() {
   CHECK(!ext0->boolean(0, kOptBool).has_value() && !ext0->i32(0, kOptI16).has_value() &&
         !ext0->f32(0, kOptWideF).has_value() && !ext0->grid_line(0, kOptGrid).has_value());
   // Hostile word counts are rejected before any span is formed (64-bit overflow / 32-bit hosts).
-  const TestTableView huge{1u, 2u, 0u, 0x80000001u, 0xFFFFFFFFu, 0u, 0u, 0u, rows.data(), nullptr, nullptr, nullptr, nullptr};
+  const TestTableView huge{1u, 2u, 0u, 0x80000001u, 0xFFFFFFFFu, 0u, 0u, 0u, 0u, 0u, rows.data(), nullptr, nullptr,
+                           nullptr, nullptr, nullptr};
   CHECK(!TableReader::from_view(huge).has_value());
-  const TestTableView max_rows{1u, 2u, 0u, 32u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u, rows.data(), nullptr, rows.data(), nullptr, nullptr};
+  const TestTableView max_rows{1u, 2u, 0u, 32u, 0xFFFFFFFFu, 0xFFFFFFFFu, 0u, 0u, 0u, 0u, rows.data(), nullptr,
+                               rows.data(), nullptr, nullptr, nullptr};
   if constexpr (sizeof(void*) == 4) CHECK(!TableReader::from_view(max_rows).has_value());
 }
 

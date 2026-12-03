@@ -32,7 +32,7 @@ impl VideoResizeMode {
 
 /// Slim presentation & SSR-bootstrap video player table (`"nve.video_player"`, 0 commands, 0 table events).
 #[derive(NveTable)]
-#[nve_table(name = "nve.video_player", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.video_player", storage = "sparse", flags = "publish", priority = 120)]
 pub struct VideoPlayer {
     #[effect(realize, paint)]
     #[default(0u32)]

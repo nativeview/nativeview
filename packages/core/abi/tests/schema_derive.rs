@@ -206,7 +206,7 @@ fn core_and_scene_view_descriptors_reflect_real_rustc_layouts() {
     assert_eq!(rt.vtables[0].name, "NveRuntimeApi");
     assert_eq!(rt.vtables[0].slots_offset, 16);
     assert_eq!(rt.vtables[0].header_fields.len(), 3);
-    assert_eq!(rt.vtables[0].methods.len(), 49);
+    assert_eq!(rt.vtables[0].methods.len(), 50);
 
     assert_eq!(
         <NodeId as NveSchema>::ITEM,

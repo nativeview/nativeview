@@ -326,7 +326,7 @@ void NveQtQuickItem::Impl::update_record(QuickNodeView& v, const host::NodeData&
   v.clips = overflow_clips || v.scrollable;
   if (v.scrollable) {
     scrollers_.insert(&v);
-    v.scroll_axes = node.kind == host::NodeKind::Scroll ? node.scroll.axes
+    v.scroll_axes = (node.has_scroll || node.kind == host::NodeKind::Scroll) ? node.scroll.axes
                     : (node.visual.overflow_x >= NVE_OVERFLOW_SCROLL && node.visual.overflow_y >= NVE_OVERFLOW_SCROLL)
                         ? NVE_SCROLL_AXES_BOTH
                     : node.visual.overflow_x >= NVE_OVERFLOW_SCROLL ? NVE_SCROLL_AXES_HORIZONTAL

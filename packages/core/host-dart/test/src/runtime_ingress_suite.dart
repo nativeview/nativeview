@@ -36,7 +36,7 @@ void runRuntimeIngress(Check c) {
   c.eq(nveNodeRowSize, 32, 'NveNodeRow is 32 bytes');
   c.eq(scrollOffsetWords * 4, 12, 'NveScrollOffset is 12 bytes');
   c.eq(ffi.sizeOf<NveScrollOffset>(), scrollOffsetWords * 4, 'NveScrollOffset size');
-  c.eq(ffi.sizeOf<NveTableView>(), 32 + 5 * _ptr, 'NveTableView size (72 on 64-bit, 52 on 32-bit)');
+  c.eq(ffi.sizeOf<NveTableView>(), 40 + 6 * _ptr, 'NveTableView size (88 on 64-bit, 64 on 32-bit)');
   c.eq(ffi.sizeOf<RawEventBytes>(), 8, 'RawEventBytes size');
   c.eq(ffi.sizeOf<NveEvent>(), nveEventSize, 'NveEvent size (64 bytes)');
   c.eq(ffi.sizeOf<NveEventBatch>(), 2 * _ptr + 8, 'NveEventBatch size (24 on 64-bit, 16 on 32-bit)');
@@ -94,11 +94,13 @@ void runRuntimeIngress(Check c) {
   c.eq(_offsetOf<NveScrollOffset>(12, (s) => s.ref.y = 1, 4), 8, 'NveScrollOffset.y @8');
   int tableOffset(void Function(NveTableView t) write, [int width = 4]) =>
       _offsetOf<NveTableView>(ffi.sizeOf<NveTableView>(), (t) => write(t.ref), width);
-  c.eq(tableOffset((t) => t.rowIndexDirLen = 1), 24, 'NveTableView.row_index_dir_len @24');
-  c.eq(tableOffset((t) => t.rowIndexPageCount = 1), 28, 'NveTableView.row_index_page_count @28');
-  c.eq(tableOffset((t) => t.rows = p, _ptr), 32, 'NveTableView.rows @32');
-  c.eq(tableOffset((t) => t.rowIndexDir = p, _ptr), 32 + 3 * _ptr, 'NveTableView.row_index_dir');
-  c.eq(tableOffset((t) => t.rowIndexPages = p, _ptr), 32 + 4 * _ptr, 'NveTableView.row_index_pages is last');
+  c.eq(tableOffset((t) => t.detachedCount = 1), 24, 'NveTableView.detached_count @24');
+  c.eq(tableOffset((t) => t.rowIndexDirLen = 1), 28, 'NveTableView.row_index_dir_len @28');
+  c.eq(tableOffset((t) => t.rowIndexPageCount = 1), 32, 'NveTableView.row_index_page_count @32');
+  c.eq(tableOffset((t) => t.rows = p, _ptr), 40, 'NveTableView.rows @40');
+  c.eq(tableOffset((t) => t.detachedOwners = p, _ptr), 40 + 3 * _ptr, 'NveTableView.detached_owners');
+  c.eq(tableOffset((t) => t.rowIndexDir = p, _ptr), 40 + 4 * _ptr, 'NveTableView.row_index_dir');
+  c.eq(tableOffset((t) => t.rowIndexPages = p, _ptr), 40 + 5 * _ptr, 'NveTableView.row_index_pages is last');
 
   // NveRuntimeConfig / NveRuntimeMetrics (Rust `layout_asserts.rs`) and the NveRuntimeApi vtable.
   c.eq(ffi.sizeOf<NveRuntimeConfig>(), 24, 'NveRuntimeConfig size');
@@ -282,7 +284,9 @@ void runRuntimeIngress(Check c) {
             ..rowCount = 2
             ..rows = ffi.nullptr;
         }));
-    rejects(SceneErrorKind.missingSlab, 'NULL dirty rows with count', (v) => withTable(v, (t) => t.dirtyCount = 1));
+    rejects(SceneErrorKind.missingSlab, 'NULL dirty owners with count', (v) => withTable(v, (t) => t.dirtyCount = 1));
+    rejects(SceneErrorKind.missingSlab, 'NULL detached owners with count',
+        (v) => withTable(v, (t) => t.detachedCount = 1));
     rejects(SceneErrorKind.invalidTable, 'table slot out of range', (v) => withTable(v, (t) => t.slot = 1000));
     rejects(SceneErrorKind.missingSlab, 'NULL row index dir with length', (v) => withTable(v, (t) => t.rowIndexDirLen = 1));
     rejects(SceneErrorKind.missingSlab, 'NULL row index pages with count', (v) => withTable(v, (t) => t.rowIndexPageCount = 1));

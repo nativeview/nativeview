@@ -163,6 +163,8 @@ struct WinNodeVisual {
   float scroll_y = 0.0f;
   uint64_t touched_pass = 0u;  // damage pass that queued this node's bounds (dedup)
   uint64_t subtree_pass = 0u;  // damage pass that queued every descendant's bounds
+  bool has_scroll = false;
+  bool has_link = false;
   bool synced = false;
 
   [[nodiscard]] bool wants(NveInteractionEvent ev) const noexcept {
@@ -181,7 +183,7 @@ struct WinNodeVisual {
     return !interaction.disabled && (drag_events & host::event_set_bit(ev)) != 0u;
   }
   [[nodiscard]] bool scrollable() const noexcept {
-    return kind == host::NodeKind::Scroll || visual.overflow_x >= NVE_OVERFLOW_SCROLL ||
+    return has_scroll || kind == host::NodeKind::Scroll || visual.overflow_x >= NVE_OVERFLOW_SCROLL ||
            visual.overflow_y >= NVE_OVERFLOW_SCROLL;
   }
   [[nodiscard]] bool clips() const noexcept {

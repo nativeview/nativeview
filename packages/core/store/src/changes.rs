@@ -63,9 +63,6 @@ pub struct ChangeSet {
     /// Per-table row changes (only tables that changed).
     pub tables: Vec<TableChanges>,
     pub(crate) table_len: TableCount,
-    /// Sparse rows relocated via swap-remove this frame (`(slot, row_idx)`), merged into
-    /// `NveTableView::dirty_rows` without causing `NVE2` to re-transmit unmodified rows.
-    pub(crate) relocated_rows: Vec<(TableSlot, u32)>,
     pub resources_defined: Vec<ResourceId>,
     pub resources_released: Vec<ResourceId>,
 }
@@ -145,9 +142,9 @@ impl ChangeSet {
         self.merge_from(other);
     }
 
-    /// Merges `other` into `self` while preserving `Vec` capacities, reconciling nodes created in
-    /// `self` and removed in `other` (preventing create-then-remove resurrection across multi-pump
-    /// ticks), and keeping `relocated_rows` ordered by `TableSlot` for linear `publish_table_views`.
+    /// Merges `other` into `self` while preserving `Vec` capacities and reconciling nodes created
+    /// in `self` and removed in `other` (preventing create-then-remove resurrection across
+    /// multi-pump ticks).
     pub fn merge_from(&mut self, other: &ChangeSet) {
         if other.frame > self.frame {
             self.frame = other.frame;
@@ -206,13 +203,6 @@ impl ChangeSet {
                 dst.detached.extend_from_slice(&src.detached);
             }
         }
-        if !other.relocated_rows.is_empty() {
-            let had = !self.relocated_rows.is_empty();
-            self.relocated_rows.extend_from_slice(&other.relocated_rows);
-            if had {
-                self.relocated_rows.sort_unstable();
-            }
-        }
         self.resources_defined
             .extend_from_slice(&other.resources_defined);
         self.resources_released
@@ -226,7 +216,6 @@ impl ChangeSet {
         self.touched.clear();
         self.effects.clear();
         self.table_len = TableCount(0);
-        self.relocated_rows.clear();
         self.resources_defined.clear();
         self.resources_released.clear();
     }

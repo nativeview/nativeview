@@ -10,7 +10,7 @@
 
 use nve_abi::{slab_ptr, NodeId, NveSceneFact, SceneFact, SceneFactShape};
 use nve_layout::{DynLayoutEngine, LaidOutScene};
-use nve_store::NodeStore;
+use nve_store::{ChangeSet, NodeStore, NveTable};
 
 const FACTS: usize = SceneFact::ALL.len();
 
@@ -19,12 +19,14 @@ const FACTS: usize = SceneFact::ALL.len();
 pub(crate) struct FactFrame<'a> {
     pub scene: &'a LaidOutScene<DynLayoutEngine>,
     pub store: &'a NodeStore,
+    pub changes: &'a ChangeSet,
     /// The delta's `box_kinds` column.
     pub box_kinds: &'a [u8],
 }
 
-/// Fills an owned per-node column over `capacity` slots from one frame.
-type DeriveColumn = fn(&mut Vec<u8>, FactFrame<'_>, usize);
+/// Fills an owned per-node column over `capacity` slots from one frame (`reset` is `true` on the
+/// first publish after creation, scene-epoch reset, or store instance swap).
+type DeriveColumn = fn(&mut Vec<u8>, FactFrame<'_>, usize, bool);
 
 /// Everything besides a store commit a derived column may read: the store instance, its
 /// capacity, both cascade epochs and the topmost modal.
@@ -128,9 +130,10 @@ impl PublishedFacts {
                 Some((frame, FactSource::Derived(derive))) => {
                     let d = &mut self.derived[slot];
                     let inputs = DeriveInputs::of(frame, capacity);
+                    let reset = d.inputs.is_none_or(|prev| prev.store != inputs.store);
                     if committed || d.inputs != Some(inputs) {
                         d.inputs = Some(inputs);
-                        derive(&mut d.column, frame, capacity);
+                        derive(&mut d.column, frame, capacity, reset);
                     }
                     per_node(fact, &d.column, capacity)
                 }
@@ -188,7 +191,7 @@ fn per_node_slab(column: &[u8], capacity: usize, stride: usize) -> (*const u8, u
 /// engine focus moves read too) under the scene's cascade, once per slot. Focusability folds
 /// subtree inputs (an ancestor's `display: none`, `disabled`, `visibility: hidden`, a closed
 /// overlay, modal inertness), so a change re-derives every slot.
-fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
+fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _reset: bool) {
     out.clear();
     out.resize(capacity, 0);
     let (store, oracle) = (frame.store, frame.scene.style_cascade());
@@ -197,26 +200,79 @@ fn fill_focusable(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
     }
 }
 
+#[inline]
+fn bump_gen_slot(out: &mut [u8], index: usize) {
+    let base = index * 4;
+    let prev = u32::from_le_bytes([out[base], out[base + 1], out[base + 2], out[base + 3]]);
+    let next = prev.wrapping_add(1);
+    let next_gen = if next == 0 { 1 } else { next };
+    out[base..base + 4].copy_from_slice(&next_gen.to_le_bytes());
+}
+
 /// The `value_generation` fact over `capacity` slots (`u32`, 4 bytes per slot): maintains a
 /// monotonic non-zero `u32` counter (`1..=u32::MAX`, wrapping past `0` to `1`) for every live
-/// `nve.text_input` slot and `0` for non-`TextInput` / removed slots.
-fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
+/// `nve.text_input` slot, bumped only on `TextInput::value` word mutations, newly attached/created
+/// `TextInput` rows, or scene epoch reset (`0` for non-`TextInput` / removed slots).
+fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, reset: bool) {
+    use nve_tables::tables::TextInput;
+
+    const VALUE_WORD_MASK: u32 = {
+        let w = TextInput::VALUE.word() as u32;
+        (1u32 << w) | (1u32 << (w + 1))
+    };
+
     let byte_len = capacity.saturating_mul(4);
     out.resize(byte_len, 0);
     let store = frame.store;
-    // Clear any slot that is no longer a live `TextInput`, and bump every live `TextInput` slot.
-    for index in 0..capacity {
-        let base = index * 4;
-        let is_text_input = store
-            .id_at(index)
-            .is_some_and(|id| store.try_row::<nve_tables::tables::TextInput>(id).is_some());
-        if !is_text_input {
+    if reset {
+        for index in 0..capacity {
+            let base = index * 4;
+            let is_text_input = store
+                .id_at(index)
+                .is_some_and(|id| store.try_row::<TextInput>(id).is_some());
+            if is_text_input {
+                bump_gen_slot(out, index);
+            } else {
+                out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
+            }
+        }
+        return;
+    }
+
+    let slot = TextInput::slot();
+    for &id in &frame.changes.removed {
+        let index = id.index();
+        if index < capacity
+            && !store
+                .id_at(index)
+                .is_some_and(|live| store.has_slot(live, slot))
+        {
+            let base = index * 4;
             out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
-        } else {
-            let prev = u32::from_le_bytes([out[base], out[base + 1], out[base + 2], out[base + 3]]);
-            let next = prev.wrapping_add(1);
-            let next_gen = if next == 0 { 1 } else { next };
-            out[base..base + 4].copy_from_slice(&next_gen.to_le_bytes());
+        }
+    }
+
+    if let Some(tc) = frame.changes.table(slot) {
+        for &id in &tc.detached {
+            let index = id.index();
+            if index < capacity
+                && !store
+                    .id_at(index)
+                    .is_some_and(|live| store.has_slot(live, slot))
+            {
+                let base = index * 4;
+                out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
+            }
+        }
+        for (id, mask) in tc.iter() {
+            let index = id.index();
+            if index < capacity
+                && (mask & VALUE_WORD_MASK) != 0
+                && store.is_live(id)
+                && store.has_slot(id, slot)
+            {
+                bump_gen_slot(out, index);
+            }
         }
     }
 }
@@ -225,7 +281,7 @@ fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usiz
 /// per slot): iterates only the sparse `nve.image` owners (`O(images)`) and writes the unclipped
 /// destination rect relative to the node box (hosts clip to the node box, so `Cover` / oversized
 /// `None` never stretch; `[0.0; 4]` for non-image nodes or unknown intrinsic dims).
-fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize) {
+fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize, _reset: bool) {
     out.clear();
     out.resize(capacity.saturating_mul(16), 0);
     let store = frame.store;
@@ -240,31 +296,15 @@ fn fill_image_dest_rect(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usize
             continue;
         }
         let Some(rect) = frame.scene.layout_of(id) else { continue };
-        let (dw, dh) = (rect.width, rect.height);
-        if !dw.is_finite() || !dh.is_finite() || dw <= 0.0 || dh <= 0.0 {
+        let Some(vals) = nve_layout::image_place::unclipped_image_dest_rect(
+            rect.width,
+            rect.height,
+            f32::from(iw),
+            f32::from(ih),
+            img.fit(),
+        ) else {
             continue;
-        }
-        let (nw, nh) = (f32::from(iw), f32::from(ih));
-        let (w, h) = match img.fit() {
-            nve_tables::tables::ImageFit::Fill => (dw, dh),
-            nve_tables::tables::ImageFit::Contain => {
-                let s = (dw / nw).min(dh / nh);
-                (nw * s, nh * s)
-            }
-            nve_tables::tables::ImageFit::Cover => {
-                let s = (dw / nw).max(dh / nh);
-                (nw * s, nh * s)
-            }
-            nve_tables::tables::ImageFit::None => (nw, nh),
-            nve_tables::tables::ImageFit::ScaleDown => {
-                let s = (dw / nw).min(dh / nh).min(1.0);
-                (nw * s, nh * s)
-            }
         };
-        let vals = [(dw - w) * 0.5, (dh - h) * 0.5, w, h];
-        if !vals.iter().all(|v| v.is_finite()) {
-            continue;
-        }
         let base = index * 16;
         for (i, v) in vals.into_iter().enumerate() {
             out[base + i * 4..base + (i + 1) * 4].copy_from_slice(&v.to_le_bytes());

@@ -154,6 +154,51 @@ pub const fn compute_scaled_dimensions(nat_w: u32, nat_h: u32, max_edge: u32) ->
     }
 }
 
+/// Computes the unclipped destination rect `[dst_x, dst_y, dst_w, dst_h]` relative to a `(dw, dh)`
+/// box for an image with natural size `(nw, nh)` under `fit`.
+///
+/// Unlike [`compute_image_placement`], `ImageFit::Cover` and oversized `ImageFit::None` extend
+/// outside `(0, 0, dw, dh)` so hosts drawing the full source image inside a clipped box never
+/// stretch or require a separate source-crop rect.
+#[inline]
+pub fn unclipped_image_dest_rect(
+    dw: f32,
+    dh: f32,
+    nw: f32,
+    nh: f32,
+    fit: ImageFit,
+) -> Option<[f32; 4]> {
+    if !dw.is_finite()
+        || !dh.is_finite()
+        || !nw.is_finite()
+        || !nh.is_finite()
+        || dw <= 0.0
+        || dh <= 0.0
+        || nw <= 0.0
+        || nh <= 0.0
+    {
+        return None;
+    }
+    let (w, h) = match fit {
+        ImageFit::Fill => (dw, dh),
+        ImageFit::Contain => {
+            let s = (dw / nw).min(dh / nh);
+            (nw * s, nh * s)
+        }
+        ImageFit::Cover => {
+            let s = (dw / nw).max(dh / nh);
+            (nw * s, nh * s)
+        }
+        ImageFit::None => (nw, nh),
+        ImageFit::ScaleDown => {
+            let s = (dw / nw).min(dh / nh).min(1.0);
+            (nw * s, nh * s)
+        }
+    };
+    let rect = [(dw - w) * 0.5, (dh - h) * 0.5, w, h];
+    rect.iter().all(|v| v.is_finite()).then_some(rect)
+}
+
 /// Computes exact source crop and destination rect for rendering an `(img_w, img_h)` image into
 /// `dst_rect` under `fit`. The resulting destination rectangle is guaranteed to lie inside
 /// `dst_rect`.
@@ -349,4 +394,52 @@ pub fn compute_matrix_sampling_flags(
         }
     }
     (is_exact, is_minifying)
+}
+
+#[cfg(test)]
+mod unclipped_dest_rect_tests {
+    use super::*;
+
+    #[test]
+    fn unclipped_image_dest_rect_preserves_cover_and_oversized_none() {
+        // Cover: 200x100 natural in 100x100 box -> scale=1.0 -> 200x100 centered at (-50, 0).
+        assert_eq!(
+            unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::Cover),
+            Some([-50.0, 0.0, 200.0, 100.0])
+        );
+        // Oversized None: 300x200 natural in 100x100 box -> unclipped 300x200 centered at (-100, -50).
+        assert_eq!(
+            unclipped_image_dest_rect(100.0, 100.0, 300.0, 200.0, ImageFit::None),
+            Some([-100.0, -50.0, 300.0, 200.0])
+        );
+        // Undersized None: 40x20 in 100x100 -> centered at (30, 40).
+        assert_eq!(
+            unclipped_image_dest_rect(100.0, 100.0, 40.0, 20.0, ImageFit::None),
+            Some([30.0, 40.0, 40.0, 20.0])
+        );
+        // Contain: 200x100 in 100x100 -> 100x50 centered at (0, 25).
+        assert_eq!(
+            unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::Contain),
+            Some([0.0, 25.0, 100.0, 50.0])
+        );
+        // Fill: stretches to box.
+        assert_eq!(
+            unclipped_image_dest_rect(100.0, 60.0, 200.0, 100.0, ImageFit::Fill),
+            Some([0.0, 0.0, 100.0, 60.0])
+        );
+        // ScaleDown: shrinks oversized like Contain, keeps undersized like None.
+        assert_eq!(
+            unclipped_image_dest_rect(100.0, 100.0, 200.0, 100.0, ImageFit::ScaleDown),
+            Some([0.0, 25.0, 100.0, 50.0])
+        );
+        assert_eq!(
+            unclipped_image_dest_rect(100.0, 100.0, 40.0, 20.0, ImageFit::ScaleDown),
+            Some([30.0, 40.0, 40.0, 20.0])
+        );
+        // Degenerate / non-finite dimensions return None.
+        assert_eq!(unclipped_image_dest_rect(0.0, 100.0, 50.0, 50.0, ImageFit::Cover), None);
+        assert_eq!(unclipped_image_dest_rect(100.0, 100.0, 0.0, 50.0, ImageFit::Cover), None);
+        assert_eq!(unclipped_image_dest_rect(f32::NAN, 100.0, 50.0, 50.0, ImageFit::Cover), None);
+        assert_eq!(unclipped_image_dest_rect(100.0, 100.0, f32::INFINITY, 50.0, ImageFit::None), None);
+    }
 }

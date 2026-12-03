@@ -38,7 +38,7 @@ use nve_store::{NodeId, NveTable, Res, Rgba, Transaction};
 
 /// Vector SVG node table (`nve.svg`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.svg", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.svg", storage = "sparse", flags = "publish", priority = 110)]
 pub struct Svg {
     #[effect(realize, paint)]
     pub picture: Res<SvgPicture>,

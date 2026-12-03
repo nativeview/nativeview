@@ -179,8 +179,10 @@ impl OwnedWidgetFrame {
             owned_tables.push(NveTableView {
                 rows: t_rows.as_ptr(),
                 owners: owners.as_ptr(),
-                dirty_rows: core::ptr::null(),
+                dirty_owners: core::ptr::null(),
                 dirty_count: 0,
+                detached_owners: core::ptr::null(),
+                detached_count: 0,
                 row_index_dir: row_index_dir.as_ptr(),
                 row_index_pages: row_index_pages.as_ptr(),
                 ..*t

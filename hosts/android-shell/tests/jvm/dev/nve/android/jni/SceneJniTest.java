@@ -93,7 +93,9 @@ public final class SceneJniTest {
                 && a11y.u32(br, NveTables.Accessibility.ROLE) == NveTables.Values.AriaRole.BUTTON, "button role");
         c.eq(str(s, NveTables.DebugId.KEY, button, NveTables.DebugId.TEST_ID), "submit-btn", "test id");
         semantics(c, fx, s);
-        c.that(s.primaryTable(s.resolve(fx.id("scroll"))) != null, "scroll container realizes a table");
+        final int scrollIdx = s.resolve(fx.id("scroll"));
+        c.that(s.primaryTable(scrollIdx) == null, "scroll is a priority-0 modifier and does not claim primary_slot");
+        c.that(s.rowOf(table(s, NveTables.Scroll.KEY), scrollIdx) >= 0, "scroll container attaches nve.scroll table");
         c.eq(s.childCount(s.resolve(fx.id("scroll"))), 3, "scroll children");
         c.eq(s.childId(s.resolve(fx.id("scroll")), 2), fx.id("row2"), "third row");
         final int bi = s.resolve(button);

@@ -119,7 +119,7 @@ final class TableSceneTests: XCTestCase {
             dirty.words = 1
             dirty.row_count = 1
             dirty.rows = rp.baseAddress
-            dirty.dirty_rows = rp.baseAddress
+            dirty.dirty_owners = rp.baseAddress
             dirty.dirty_count = .max
             let fits = UInt64(UInt32.max) <= UInt64(Int.max / MemoryLayout<UInt32>.stride)
             XCTAssertEqual(TableReader(view: dirty) != nil, fits)
@@ -380,14 +380,16 @@ final class TableSceneTests: XCTestCase {
                                             NveTestTableView(
                                                 key_lo: NveTables.Typography.key.lo, key_hi: NveTables.Typography.key.hi,
                                                 slot: typoSlot, words: UInt32(NveTables.Typography.words),
-                                                row_count: 2, dirty_count: 0, row_index_dir_len: 1, row_index_page_count: 1,
-                                                rows: trp.baseAddress, owners: top.baseAddress, dirty_rows: nil,
+                                                row_count: 2, dirty_count: 0, detached_count: 0, row_index_dir_len: 1,
+                                                row_index_page_count: 1, _pad0: 0, rows: trp.baseAddress,
+                                                owners: top.baseAddress, dirty_owners: nil, detached_owners: nil,
                                                 row_index_dir: tdp.baseAddress, row_index_pages: tpp.baseAddress),
                                             NveTestTableView(
                                                 key_lo: NveTables.Interaction.key.lo, key_hi: NveTables.Interaction.key.hi,
                                                 slot: interSlot, words: UInt32(NveTables.Interaction.words),
-                                                row_count: 1, dirty_count: 0, row_index_dir_len: 1, row_index_page_count: 1,
-                                                rows: irp.baseAddress, owners: iop.baseAddress, dirty_rows: nil,
+                                                row_count: 1, dirty_count: 0, detached_count: 0, row_index_dir_len: 1,
+                                                row_index_page_count: 1, _pad0: 0, rows: irp.baseAddress,
+                                                owners: iop.baseAddress, dirty_owners: nil, detached_owners: nil,
                                                 row_index_dir: idp.baseAddress, row_index_pages: ipp.baseAddress),
                                         ]
                                         try rows.withUnsafeBufferPointer { nrp in

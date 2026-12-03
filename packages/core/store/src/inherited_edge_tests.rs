@@ -444,6 +444,7 @@ fn nve2_wire_clear_flip_string_release_encode_full_and_dynamic_inherited_replica
         );
         push_u32(&mut decl, 0); // str_words
         push_u32(&mut decl, 0); // resource_words
+        push_u32(&mut decl, 0); // realization_priority
         push_u32(&mut decl, 0); // default[0]
         push_u32(&mut decl, 0); // default[1]
         decl.extend_from_slice(&[word_fx[0], word_fx[1], 0, 0]);

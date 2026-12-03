@@ -109,6 +109,7 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
     try {
       const rowCount = u32(t + tl.rowCount);
       const tableDirty = u32(t + tl.dirtyCount);
+      const tableDetached = u32(t + tl.detachedCount);
       const ownersPtr = u32(t + tl.owners);
       tables.push(
         new TableReader({
@@ -118,8 +119,10 @@ export function sceneSlabsFromLinearMemory(memory: ArrayBuffer, viewPtr: number,
           rowCount,
           rows: slab(u32(t + tl.rows), rowCount * words, 4, `table ${i} rows`),
           owners: ownersPtr === 0 ? null : slab(ownersPtr, rowCount, 4, `table ${i} owners`),
-          dirtyRows: slab(u32(t + tl.dirtyRows), tableDirty, 4, `table ${i} dirtyRows`),
+          dirtyOwners: slab(u32(t + tl.dirtyOwners), tableDirty, 4, `table ${i} dirtyOwners`),
           dirtyCount: tableDirty,
+          detachedOwners: slab(u32(t + tl.detachedOwners), tableDetached, 4, `table ${i} detachedOwners`),
+          detachedCount: tableDetached,
           rowIndexDir: slab(u32(t + tl.rowIndexDir), u32(t + tl.rowIndexDirLen), 4, `table ${i} rowIndexDir`),
           rowIndexPages: slab(u32(t + tl.rowIndexPages), u32(t + tl.rowIndexPageCount) * NVE_ROW_INDEX_PAGE_LEN, 4, `table ${i} rowIndexPages`),
         }),

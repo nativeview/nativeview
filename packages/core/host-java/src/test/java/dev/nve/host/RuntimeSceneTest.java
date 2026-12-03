@@ -30,7 +30,7 @@ final class RuntimeSceneTest {
                 .dirty(1, 2)
                 .moved()
                 .removed(0x77);
-        b.table(VISUAL_KEY, VISUAL_SLOT, 1, true).set(1, BG, 0x11).set(2, BG, 0x22).dirtyRows(2);
+        b.table(VISUAL_KEY, VISUAL_SLOT, 1, true).set(1, BG, 0x11).set(2, BG, 0x22).dirtyOwners(b.nodeId(2)).detachedOwners(b.nodeId(1));
         b.table(TEXT_KEY, TEXT_SLOT, 2, false).set(2, TEXT_FIELD, "h\u00e9");
         b.appendText("\ud83d\ude80");
         return b;
@@ -299,7 +299,8 @@ final class RuntimeSceneTest {
         c.that(s.primaryTable(2) == text && s.primaryTable(1) == null, "primary table");
         c.eq(s.rowOf(visual, 2), 2, "dense row");
         c.eq(visual.color(s.rowOf(visual, 2), BG), 0x22, "dense value");
-        c.eq(visual.dirtyRow(0), 2, "dense dirty row");
+        c.eq(visual.dirtyOwner(0), child(b), "dense dirty owner");
+        c.eq(visual.detachedOwner(0), b.nodeId(1), "dense detached owner");
         c.eq(s.rowOf(text, 2), 0, "sparse row through the published index");
         c.eq(s.rowOf(text, 1), -1, "no table bit");
         c.eq(s.rowOf(text, 3), -1, "free node");

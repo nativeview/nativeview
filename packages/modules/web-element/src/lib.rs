@@ -121,7 +121,7 @@ impl FlatResource for WebElementAttrs {
 
 /// Arbitrary custom Web Element table (`nve.web_element`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.web_element", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.web_element", storage = "sparse", flags = "publish", priority = 118)]
 pub struct WebElement {
     #[effect(realize)]
     pub tag: Str,

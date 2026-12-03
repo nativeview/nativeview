@@ -215,6 +215,9 @@ pub struct TableDesc {
     pub schema_hash: u64,
     pub storage: Storage,
     pub flags: u8,
+    /// Declarative realization priority (`0` = non-realizing / modifier table; `1..=255` = realizing
+    /// component priority where higher wins and ties break deterministically by `TableKey`).
+    pub realization_priority: u8,
     pub defaults: &'static [Word],
     /// Effect class per word (`len == defaults.len()`).
     pub word_effects: &'static [u8],
@@ -274,6 +277,7 @@ pub const fn compute_table_schema_hash(
     name: &str,
     storage: Storage,
     flags: u8,
+    realization_priority: u8,
     defaults: &[Word],
     word_effects: &[u8],
     str_words: u32,
@@ -284,9 +288,9 @@ pub const fn compute_table_schema_hash(
     resource_kinds: &[(u8, Key64)],
 ) -> u64 {
     let mut h = Xxh64Hasher::new(0);
-    h.update(b"NVE_TABLE_V5;");
+    h.update(b"NVE_TABLE_V6;");
     h.update(name.as_bytes());
-    h.update(&[0xFF, storage as u8, flags, events_word, inherited as u8]);
+    h.update(&[0xFF, storage as u8, flags, realization_priority, events_word, inherited as u8]);
     h.update_u64(defaults.len() as u64);
     let mut i = 0;
     while i < defaults.len() {
@@ -344,7 +348,7 @@ pub const fn compute_table_schema_hash(
 /// (n & (NVE_ROW_INDEX_PAGE_LEN - 1))]` is `row + 1` (`0` = no row).
 #[repr(C)]
 #[derive(Debug, Clone, Copy, NveAbi)]
-#[nve_abi(size_64 = 72)]
+#[nve_abi(size_64 = 88)]
 pub struct NveTableView {
     /// Low 32 bits of the `TableKey`.
     #[nve_abi(offset = 0)]
@@ -361,21 +365,30 @@ pub struct NveTableView {
     /// Number of rows reachable through `rows`.
     #[nve_abi(offset = 16)]
     pub row_count: u32,
-    /// Number of entries in `dirty_rows`.
+    /// Number of entries in `dirty_owners`.
     #[nve_abi(offset = 20)]
     pub dirty_count: u32,
-    /// Entries in `row_index_dir` (sparse tables; `0` for dense tables).
+    /// Number of entries in `detached_owners`.
     #[nve_abi(offset = 24)]
+    pub detached_count: u32,
+    /// Entries in `row_index_dir` (sparse tables; `0` for dense tables).
+    #[nve_abi(offset = 28)]
     pub row_index_dir_len: u32,
     /// Pages of `NVE_ROW_INDEX_PAGE_LEN` entries in `row_index_pages` (sparse tables).
-    #[nve_abi(offset = 28)]
+    #[nve_abi(offset = 32)]
     pub row_index_page_count: u32,
+    /// Explicit padding aligning pointer fields to 8 bytes on 64-bit targets (`0`).
+    #[nve_abi(offset = 36)]
+    pub _pad0: u32,
     /// `row_count * words` row words.
     pub rows: *const u32,
     /// Raw `NodeId` owner per row (sparse tables) or null (dense tables).
     pub owners: *const crate::NodeId,
-    /// Row indices changed this frame.
-    pub dirty_rows: *const u32,
+    /// Generation-checked live `NodeId` owners whose row changed this frame (excludes swap-remove
+    /// relocations).
+    pub dirty_owners: *const crate::NodeId,
+    /// Generation-checked live `NodeId` owners that detached this table this frame.
+    pub detached_owners: *const crate::NodeId,
     /// Sparse tables: page of each `NVE_ROW_INDEX_PAGE_LEN` node indices, or
     /// `NVE_ROW_INDEX_NO_PAGE`. Null for dense tables (row = node index).
     pub row_index_dir: *const u32,

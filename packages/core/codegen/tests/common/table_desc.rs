@@ -28,6 +28,7 @@ pub const fn table(
         schema_hash: 1,
         storage: Storage::Sparse,
         flags: 0,
+        realization_priority: 0,
         defaults: words,
         word_effects: &[0, 0, 0],
         str_words: 0,

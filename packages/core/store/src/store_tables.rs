@@ -56,7 +56,10 @@ impl NodeStore {
                 if (desc.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
                     self.non_inline_context_slots.insert(slot);
                 }
+                let priority = desc.realization_priority;
+                let key = desc.key;
                 self.columns[slot_idx] = Some(Column::new(TableMeta::Dynamic(desc)));
+                self.register_realizing_slot(slot, priority, key);
                 true
             }
             Some(col) => {

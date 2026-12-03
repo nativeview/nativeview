@@ -33,6 +33,7 @@ NVE_EXTERN_C_BEGIN
 #define NVE_TABLE_{{ t.screaming }}_WORDS {{ t.desc.words() }}u
 #define NVE_TABLE_{{ t.screaming }}_DENSE {% if t.dense() %}1{% else %}0{% endif %}
 #define NVE_TABLE_{{ t.screaming }}_FLAGS {{ t.desc.flags }}u
+#define NVE_TABLE_{{ t.screaming }}_REALIZATION_PRIORITY {{ t.desc.realization_priority }}u
 #define NVE_TABLE_{{ t.screaming }}_STR_WORDS 0x{{ "{:08X}"|format(t.desc.str_words) }}u
 #define NVE_TABLE_{{ t.screaming }}_RESOURCE_WORDS 0x{{ "{:08X}"|format(t.desc.resource_words) }}u
 /* Word of the `EventSet<E>` listener mask (`0xFF`: no events). */
@@ -46,7 +47,7 @@ NVE_TABLE_CONST uint8_t NVE_TABLE_{{ t.screaming }}_WORD_EFFECTS[{{ t.desc.words
 {%- for e in t.desc.word_effects %}0x{{ "{:02X}"|format(e) }}u{% if !loop.last %}, {% endif %}{% endfor -%}
 };
 /* Everything an `NVE2` `DeclareTables` entry carries. */
-NVE_TABLE_CONST NveTableDesc NVE_TABLE_{{ t.screaming }}_DESC = { NVE_TABLE_{{ t.screaming }}_KEY, NVE_TABLE_{{ t.screaming }}_SCHEMA_HASH, NVE_TABLE_{{ t.screaming }}_NAME, {{ t.desc.name.len() }}u, {% if t.dense() %}0{% else %}1{% endif %}u, NVE_TABLE_{{ t.screaming }}_FLAGS, NVE_TABLE_{{ t.screaming }}_WORDS, 0u, NVE_TABLE_{{ t.screaming }}_STR_WORDS, NVE_TABLE_{{ t.screaming }}_RESOURCE_WORDS, NVE_TABLE_{{ t.screaming }}_DEFAULTS, NVE_TABLE_{{ t.screaming }}_WORD_EFFECTS };
+NVE_TABLE_CONST NveTableDesc NVE_TABLE_{{ t.screaming }}_DESC = { NVE_TABLE_{{ t.screaming }}_KEY, NVE_TABLE_{{ t.screaming }}_SCHEMA_HASH, NVE_TABLE_{{ t.screaming }}_NAME, {{ t.desc.name.len() }}u, {% if t.dense() %}0{% else %}1{% endif %}u, NVE_TABLE_{{ t.screaming }}_FLAGS, NVE_TABLE_{{ t.screaming }}_WORDS, NVE_TABLE_{{ t.screaming }}_REALIZATION_PRIORITY, NVE_TABLE_{{ t.screaming }}_STR_WORDS, NVE_TABLE_{{ t.screaming }}_RESOURCE_WORDS, NVE_TABLE_{{ t.screaming }}_DEFAULTS, NVE_TABLE_{{ t.screaming }}_WORD_EFFECTS };
 /* X-macro over the table's fields: `X(TABLE_IDENT, FIELD_IDENT)`. */
 #define NVE_TABLE_{{ t.screaming }}_FIELD_LIST(X)
 {%- for f in t.fields %} \

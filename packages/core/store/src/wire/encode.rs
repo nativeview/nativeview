@@ -241,33 +241,45 @@ impl WireEncoder {
         if !to_declare.is_empty() {
             w.begin(Op::DeclareTables, 0, to_declare.len() as u32);
             for (wire_slot, local_slot) in to_declare {
-                let (key, schema_hash, storage, flags, str_w, res_w, defaults, word_effects, name) =
-                    if let Some(m) = store.table_meta(local_slot) {
-                        (
-                            m.key(),
-                            m.schema_hash(),
-                            m.storage(),
-                            m.flags() & !table_flags::HOST_SLOT,
-                            m.str_words(),
-                            m.resource_words(),
-                            m.defaults(),
-                            m.word_effects(),
-                            m.name(),
-                        )
-                    } else {
-                        let d = crate::table::desc(local_slot);
-                        (
-                            d.key,
-                            d.schema_hash,
-                            d.storage,
-                            d.flags & !table_flags::HOST_SLOT,
-                            d.str_words,
-                            d.resource_words,
-                            d.defaults,
-                            d.word_effects,
-                            d.name,
-                        )
-                    };
+                let (
+                    key,
+                    schema_hash,
+                    storage,
+                    flags,
+                    realization_priority,
+                    str_w,
+                    res_w,
+                    defaults,
+                    word_effects,
+                    name,
+                ) = if let Some(m) = store.table_meta(local_slot) {
+                    (
+                        m.key(),
+                        m.schema_hash(),
+                        m.storage(),
+                        m.flags() & !table_flags::HOST_SLOT,
+                        m.realization_priority(),
+                        m.str_words(),
+                        m.resource_words(),
+                        m.defaults(),
+                        m.word_effects(),
+                        m.name(),
+                    )
+                } else {
+                    let d = crate::table::desc(local_slot);
+                    (
+                        d.key,
+                        d.schema_hash,
+                        d.storage,
+                        d.flags & !table_flags::HOST_SLOT,
+                        d.realization_priority,
+                        d.str_words,
+                        d.resource_words,
+                        d.defaults,
+                        d.word_effects,
+                        d.name,
+                    )
+                };
                 w.u32(key.lo());
                 w.u32(key.hi());
                 w.u32(schema_hash as u32);
@@ -280,6 +292,7 @@ impl WireEncoder {
                 );
                 w.u32(str_w);
                 w.u32(res_w);
+                w.u32(realization_priority as u32);
                 for &v in defaults {
                     w.u32(v);
                 }

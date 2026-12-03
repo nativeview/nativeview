@@ -27,7 +27,8 @@ public final class PackedTable {
     final int words;
     final boolean dense;
     final Map<Integer, int[]> rows = new LinkedHashMap<>();
-    int[] dirtyRows = new int[0];
+    int[] dirtyOwners = new int[0];
+    int[] detachedOwners = new int[0];
     /** The owning builder's text slab, which {@code STR} fields point into. */
     private final ByteArrayOutputStream text;
 
@@ -125,9 +126,15 @@ public final class PackedTable {
         return this;
     }
 
-    /** Published {@code dirty_rows} (row indices) of this frame. */
-    public PackedTable dirtyRows(int... rows) {
-        dirtyRows = rows.clone();
+    /** Published {@code dirty_owners} (raw {@code NodeId}s) of this frame. */
+    public PackedTable dirtyOwners(int... owners) {
+        dirtyOwners = owners.clone();
+        return this;
+    }
+
+    /** Published {@code detached_owners} (raw {@code NodeId}s) of this frame. */
+    public PackedTable detachedOwners(int... owners) {
+        detachedOwners = owners.clone();
         return this;
     }
 
@@ -137,7 +144,8 @@ public final class PackedTable {
         h[at + TH_SLOT] = slot;
         h[at + TH_WORDS] = words;
         h[at + TH_ROW_COUNT] = dense ? capacity : rows.size();
-        h[at + TH_DIRTY_COUNT] = dirtyRows.length;
+        h[at + TH_DIRTY_COUNT] = dirtyOwners.length;
+        h[at + TH_DETACHED_COUNT] = detachedOwners.length;
         if (!dense) {
             final int[][] index = rowIndex();
             h[at + TH_ROW_INDEX_DIR_LEN] = index[0].length;
@@ -157,7 +165,8 @@ public final class PackedTable {
             owners[r++] = nodeId.applyAsInt(e.getKey());
         }
         s[at + TS_ROWS] = ints(packed);
-        s[at + TS_DIRTY_ROWS] = ints(dirtyRows);
+        s[at + TS_DIRTY_OWNERS] = ints(dirtyOwners);
+        s[at + TS_DETACHED_OWNERS] = ints(detachedOwners);
         if (!dense) {
             final int[][] index = rowIndex();
             s[at + TS_OWNERS] = ints(owners);

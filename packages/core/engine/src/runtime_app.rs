@@ -163,7 +163,7 @@ pub trait RuntimeApp {
 /// `nve-runtime` via this trait so core stays strictly decoupled from every module. All mutations
 /// go through the runtime-owned `Transaction` so every table/layout/visual change is committed
 /// into a reusable `ChangeSet`, fed into `LaidOutScene::commit`, and published with accurate
-/// `dirty_indices`, `NveTableView::dirty_rows`, and `frame_id`.
+/// `dirty_indices`, `NveTableView::{dirty_owners, detached_owners}`, and `frame_id`.
 pub trait FrameTickHook: Send {
     /// Returns `true` while this hook has pending work.
     ///

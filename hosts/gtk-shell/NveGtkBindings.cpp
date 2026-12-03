@@ -260,7 +260,7 @@ void NveGtkHost::edit_text(GtkNodeView& view) {
 
 void NveGtkHost::update_scroll(GtkNodeView& v, const host::NodeData& node) {
   GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v.widget);
-  const uint8_t axes = node.kind == host::NodeKind::Scroll ? node.scroll.axes
+  const uint8_t axes = (node.has_scroll || node.kind == host::NodeKind::Scroll) ? node.scroll.axes
                        : (node.visual.overflow_x >= NVE_OVERFLOW_SCROLL && node.visual.overflow_y >= NVE_OVERFLOW_SCROLL)
                            ? NVE_SCROLL_AXES_BOTH
                        : node.visual.overflow_x >= NVE_OVERFLOW_SCROLL ? NVE_SCROLL_AXES_HORIZONTAL

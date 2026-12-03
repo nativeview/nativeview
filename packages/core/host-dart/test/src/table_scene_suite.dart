@@ -56,6 +56,9 @@ void runHardening(Check c) {
   // Negative and overflowing counts.
   c.throwsA<ArgumentError>(
       () => TableReader(key: visual, slot: 0, words: 2, rowCount: 0, rows: ByteData(0), dirtyCount: -1), 'dirtyCount -1');
+  c.throwsA<ArgumentError>(
+      () => TableReader(key: visual, slot: 0, words: 2, rowCount: 0, rows: ByteData(0), detachedCount: -1),
+      'detachedCount -1');
   c.throwsA<ArgumentError>(() => TableReader(key: visual, slot: 0, words: 2, rowCount: -1, rows: ByteData(0)), 'rowCount -1');
   const isWeb = identical(0, 0.0);
   if (!isWeb) {
@@ -87,7 +90,17 @@ void runTableScene(Check c) {
   c.that(rgba.r == 0x10 && rgba.g == 0x20 && rgba.b == 0x40 && rgba.a == 0x80, 'rgba');
 
   // Dense table.
-  final t = TableReader(key: visual, slot: 4, words: 6, rowCount: 2, rows: words(rowWords), dirtyRows: words([1]), dirtyCount: 1);
+  final t = TableReader(
+    key: visual,
+    slot: 4,
+    words: 6,
+    rowCount: 2,
+    rows: words(rowWords),
+    dirtyOwners: words([0x01000001]),
+    dirtyCount: 1,
+    detachedOwners: words([0x01000002]),
+    detachedCount: 1,
+  );
   c.that(!t.isSparse && t.key == visual && t.slot == 4, 'dense header');
   c.eq(t.u32(0, opacity), 200, 'opacity');
   c.eq(t.i32(0, z), -3, 'z -3');
@@ -99,14 +112,16 @@ void runTableScene(Check c) {
   c.eq(t.str(0, label), (0, 3), 'label');
   c.eq(t.f32(0, scale), 1.5, 'scale');
   c.that(t.f32(1, scale) == 0 && t.f32(1, scale).isNegative, '-0.0 scale');
-  c.eq(t.dirtyRow(0), 1, 'dirty row');
+  c.eq(t.dirtyOwner(0), 0x01000001, 'dirty owner');
+  c.eq(t.detachedOwner(0), 0x01000002, 'detached owner');
   c.eq(t.rowOf(1), 1, 'dense rowOf');
   c.eq(t.rowOf(2), null, 'dense rowOf miss');
   c.eq(t.owner(1), 1, 'dense owner');
   c.throwsA<RangeError>(() => t.u32(2, opacity), 'row oob');
   c.throwsA<RangeError>(() => t.word(0, 6), 'word oob');
   c.throwsA<RangeError>(() => t.str(0, FieldSpec(5, FieldKind.str)), 'str second word oob');
-  c.throwsA<RangeError>(() => t.dirtyRow(1), 'dirty oob');
+  c.throwsA<RangeError>(() => t.dirtyOwner(1), 'dirty oob');
+  c.throwsA<RangeError>(() => t.detachedOwner(1), 'detached oob');
 
   // Sparse and invalid tables.
   final sp = TableReader.sparse(key: visual, slot: 0, words: 2, rows: words([1, 2, 3, 4]), owners: [0x01000007, 0x02000003]);
@@ -146,6 +161,9 @@ void runTableScene(Check c) {
   c.throwsA<ArgumentError>(
       () => TableReader(key: visual, slot: 0, words: 2, rowCount: 2, rows: words([1, 2, 3, 4]), owners: words([1])), 'short owners');
   c.throwsA<ArgumentError>(() => TableReader(key: visual, slot: 0, words: 2, rowCount: 0, rows: ByteData(0), dirtyCount: 2), 'null dirty');
+  c.throwsA<ArgumentError>(
+      () => TableReader(key: visual, slot: 0, words: 2, rowCount: 0, rows: ByteData(0), detachedCount: 2),
+      'null detached');
 
   _runOptWideAndGrid(c);
 }

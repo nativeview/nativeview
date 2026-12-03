@@ -272,11 +272,14 @@ internal final class TestWidgetSceneBuilder {
                 words: UInt32(t.words),
                 row_count: UInt32(t.owners.count),
                 dirty_count: 0,
+                detached_count: 0,
                 row_index_dir_len: UInt32(dirBufs[i].count),
                 row_index_page_count: 1,
+                _pad0: 0,
                 rows: pinU32(t.rows),
                 owners: pinU32(t.owners),
-                dirty_rows: nil,
+                dirty_owners: nil,
+                detached_owners: nil,
                 row_index_dir: pinU32(dirBufs[i]),
                 row_index_pages: pinU32(pageBufs[i])
             ))

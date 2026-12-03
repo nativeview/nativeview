@@ -381,16 +381,16 @@ fn two_pump_create_then_remove_and_duplicate_table_edits_are_clean_and_deduplica
         let row = unsafe { *v.rows.add(idx as usize) };
         assert!(row.is_live(), "dead transient slot {idx} leaked into dirty_indices");
     }
-    // `Visual` table `dirty_rows` must be deduplicated (no duplicate row index for `persistent`)!
+    // `Visual` table `dirty_owners` must be deduplicated (no duplicate owner id for `persistent`)!
     // SAFETY: `guard` holds the reader lock for `table_count` entries.
     let tables = unsafe { std::slice::from_raw_parts(v.tables, v.table_count as usize) };
     let vis = tables
         .iter()
         .find(|t| t.slot == Visual::slot().0 as u32)
         .expect("Visual table published");
-    assert_eq!(vis.dirty_count, 1, "duplicate Visual edits across pumps must deduplicate to 1 dirty row");
+    assert_eq!(vis.dirty_count, 1, "duplicate Visual edits across pumps must deduplicate to 1 dirty owner");
     // SAFETY: `vis.dirty_count == 1` and `guard` holds the reader lock.
-    let vis_dirty = unsafe { std::slice::from_raw_parts(vis.dirty_rows, vis.dirty_count as usize) };
+    let vis_dirty = unsafe { std::slice::from_raw_parts(vis.dirty_owners, vis.dirty_count as usize) };
     assert_eq!(vis_dirty.len(), 1);
 }
 

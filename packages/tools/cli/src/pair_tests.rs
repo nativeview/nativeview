@@ -468,6 +468,7 @@ fn pair_session_late_join_preserves_wire_slot_labels_and_empty_sparse_tables() {
             out.extend_from_slice(&packed.to_le_bytes());
             out.extend_from_slice(&0u32.to_le_bytes()); // str_words
             out.extend_from_slice(&0u32.to_le_bytes()); // resource_words
+            out.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
             out.extend_from_slice(&0u32.to_le_bytes()); // default[0]
             out.extend_from_slice(&[1u8, 0, 0, 0]); // word_effects[0] padded to 4B
             out.extend_from_slice(&(name.len() as u32).to_le_bytes());

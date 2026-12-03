@@ -247,7 +247,7 @@ const _: () = {
 /// Text run content. Presence makes a node a text leaf (DOM inline text, `UILabel`, measured
 /// leaf in layout).
 #[derive(NveTable)]
-#[nve_table(name = "nve.text", storage = "sparse", flags = "publish|inline_context")]
+#[nve_table(name = "nve.text", storage = "sparse", flags = "publish|inline_context", priority = 10)]
 pub struct TextContent {
     #[effect(measure, paint, semantics)]
     pub text: Str,

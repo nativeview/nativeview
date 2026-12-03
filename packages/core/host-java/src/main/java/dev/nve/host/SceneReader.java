@@ -75,7 +75,8 @@ public final class SceneReader {
     private final NveSceneFacts facts = new NveSceneFacts();
     /** {@code NodeId} liveness for {@link NveSceneFacts#resolve}, allocated once. */
     private final java.util.function.IntPredicate liveId = id -> resolve(id) >= 0;
-    private final TableReader[] pool = new TableReader[MAX_TABLES];
+    /** Lazily grown pool of reusable {@link TableReader} instances sized to active {@code tableCount}. */
+    private TableReader[] pool = new TableReader[0];
     /** Pool readers attached at least once since the last {@link #detach} (all detached there). */
     private int poolUsed;
     private int tableCount;
@@ -147,6 +148,9 @@ public final class SceneReader {
         paragraphs.attach(s[S_NODE_TO_PARAGRAPH], n2pN, s[S_PARAGRAPHS], paraN, s[S_PARAGRAPH_RUNS], paraRunN,
                 s[S_PARAGRAPH_TEXT], paraTextN, le(s[S_TEXT]), base(s[S_TEXT]), textN);
 
+        if (tables > pool.length) {
+            pool = java.util.Arrays.copyOf(pool, Math.min(MAX_TABLES, Math.max(tables, pool.length * 2)));
+        }
         java.util.Arrays.fill(bySlot, -1);
         for (int t = 0; t < tables; t++) {
             final int th = H_TABLES + t * TABLE_HEADER_STRIDE;
@@ -158,7 +162,9 @@ public final class SceneReader {
             final int slot = count(h[th + TH_SLOT], "slot");
             try {
                 r.attach(key, slot, count(h[th + TH_WORDS], "words"), count(h[th + TH_ROW_COUNT], "rowCount"),
-                        s[ts + TS_ROWS], s[ts + TS_OWNERS], s[ts + TS_DIRTY_ROWS], count(h[th + TH_DIRTY_COUNT], "dirtyCount"),
+                        s[ts + TS_ROWS], s[ts + TS_OWNERS],
+                        s[ts + TS_DIRTY_OWNERS], count(h[th + TH_DIRTY_COUNT], "dirtyCount"),
+                        s[ts + TS_DETACHED_OWNERS], count(h[th + TH_DETACHED_COUNT], "detachedCount"),
                         s[ts + TS_ROW_INDEX_DIR], count(h[th + TH_ROW_INDEX_DIR_LEN], "rowIndexDirLen"),
                         s[ts + TS_ROW_INDEX_PAGES], count(h[th + TH_ROW_INDEX_PAGE_COUNT], "rowIndexPageCount"));
             } catch (IllegalArgumentException e) {

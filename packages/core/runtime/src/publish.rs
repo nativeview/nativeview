@@ -11,6 +11,31 @@ use nve_store::{ChangeSet, NodeStore, TableSlot};
 use crate::builder::Timer;
 use crate::state::{PublishedResources, SurfaceState};
 
+/// Returns `true` when `(ptr, count)` is either empty (`count == 0 && ptr.is_null()`) or lies
+/// strictly within `slice` (aligned to `T`).
+#[inline]
+fn ptr_range_in_slice<T>(ptr: *const T, count: u32, slice: &[T]) -> bool {
+    let n = count as usize;
+    if n == 0 {
+        return ptr.is_null();
+    }
+    if ptr.is_null() || slice.is_empty() {
+        return false;
+    }
+    let elem = core::mem::size_of::<T>();
+    let base = slice.as_ptr() as usize;
+    let Some(end) = base.checked_add(slice.len().saturating_mul(elem)) else {
+        return false;
+    };
+    let p = ptr as usize;
+    let Some(byte_len) = n.checked_mul(elem) else {
+        return false;
+    };
+    p >= base
+        && (p - base).is_multiple_of(elem)
+        && p.checked_add(byte_len).is_some_and(|p_end| p_end <= end)
+}
+
 impl SurfaceState {
     /// Discards the committed scene, layout caches and published delta into a new
     /// `scene_epoch` (the next commit starts from a different or reset store).
@@ -83,7 +108,12 @@ impl SurfaceState {
             || !self.published_facts.matches(
                 v.facts,
                 v.fact_count,
-                crate::scene_facts::FactFrame { scene, store, box_kinds: &self.delta.box_kinds },
+                crate::scene_facts::FactFrame {
+                    scene,
+                    store,
+                    changes: &self.empty_changes,
+                    box_kinds: &self.delta.box_kinds,
+                },
                 v.node_capacity as usize,
             )
         {
@@ -139,6 +169,12 @@ impl SurfaceState {
             if tv.row_count as usize != t.row_count
                 || tv.rows != slab_ptr(t.rows)
                 || tv.owners != slab_ptr(t.owners)
+                || !ptr_range_in_slice(tv.dirty_owners, tv.dirty_count, &self.published_dirty_buf)
+                || !ptr_range_in_slice(
+                    tv.detached_owners,
+                    tv.detached_count,
+                    &self.published_dirty_buf,
+                )
                 || tv.row_index_dir_len as usize != t.row_index_dir.len()
                 || tv.row_index_dir != slab_ptr(t.row_index_dir)
                 || tv.row_index_page_count as usize * NVE_ROW_INDEX_PAGE_LEN as usize
@@ -205,7 +241,12 @@ impl SurfaceState {
             .extend(scene.open_overlays().iter().map(|ro| ro.overlay_item()));
 
         let rows_slice = store.node_rows();
-        let frame = crate::scene_facts::FactFrame { scene, store, box_kinds: &self.delta.box_kinds };
+        let frame = crate::scene_facts::FactFrame {
+            scene,
+            store,
+            changes,
+            box_kinds: &self.delta.box_kinds,
+        };
         let (facts, fact_count) =
             self.published_facts.publish(Some(frame), !changes.is_empty() || laid_out, rows_slice.len());
         let text_slab = store.text_slab();

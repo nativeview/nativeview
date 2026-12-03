@@ -99,6 +99,7 @@ impl CameraOrientationLock {
     name = "nve.camera.preview",
     storage = "sparse",
     flags = "publish",
+    priority = 120,
     events = CameraPreviewEvent
 )]
 pub struct CameraPreviewTable {

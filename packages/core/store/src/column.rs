@@ -235,12 +235,6 @@ pub(crate) struct Column {
     pub(crate) dirty: DirtyList,
     /// `NodeId`s that detached this table this frame (deduplicated sparsely at `commit_into`).
     pub(crate) detached: Vec<NodeId>,
-    /// Packed sparse row indices populated by swap-remove this frame (deduplicated via
-    /// `relocated_epoch` in O(1); merged into `NveTableView::dirty_rows` without `NVE2` re-send).
-    pub(crate) relocated_rows: Vec<u32>,
-    /// Per-row-index stamp preventing duplicate `relocated_rows` entries within one frame.
-    pub(crate) relocated_epoch: Vec<u64>,
-    pub(crate) frame_epoch: u64,
 }
 
 impl Column {
@@ -255,23 +249,12 @@ impl Column {
             index: PagedIndex::default(),
             dirty: DirtyList::default(),
             detached: Vec::new(),
-            relocated_rows: Vec::new(),
-            relocated_epoch: Vec::new(),
-            frame_epoch: 1,
         }
     }
 
     #[inline]
     pub(crate) fn record_detached(&mut self, id: NodeId) {
         self.detached.push(id);
-    }
-
-    pub(crate) fn next_frame_epoch(&mut self) {
-        self.frame_epoch = self.frame_epoch.wrapping_add(1);
-        if self.frame_epoch == 0 {
-            self.relocated_epoch.fill(0);
-            self.frame_epoch = 1;
-        }
     }
 
     /// Only compiled static tables declared `Storage::Dense` use dense node-indexed storage.
@@ -536,8 +519,7 @@ impl Column {
     }
 
     /// Removes the row of `node_index` (dense: clears owner; sparse: swap-remove preserving the
-    /// moved tail row's existing dirty mask for `NVE2` while recording `r` in `relocated_rows` so
-    /// published `NveTableView::dirty_rows` still notifies index-based caches).
+    /// moved tail row's existing dirty mask without marking the unmodified moved owner dirty).
     pub(crate) fn remove_row(&mut self, node_index: NodeIndex) {
         if self.is_dense() {
             let n = node_index.as_usize();
@@ -559,15 +541,6 @@ impl Column {
             self.masks[r] = was;
             let moved = self.owners[r].node_index();
             self.index.set(moved, r as u32 + 1);
-            if self.desc.flags() & nve_abi::table::table_flags::PUBLISH_TO_SCENE != 0 {
-                if self.relocated_epoch.len() <= r {
-                    self.relocated_epoch.resize(r + 1, 0);
-                }
-                if self.relocated_epoch[r] != self.frame_epoch {
-                    self.relocated_epoch[r] = self.frame_epoch;
-                    self.relocated_rows.push(r as u32);
-                }
-            }
         }
         self.owners.pop();
         self.masks.pop();

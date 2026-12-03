@@ -66,8 +66,8 @@ NodeView node_view(const NodeData &n, const ModuleRows &modules) {
   s.border_radius = std::max(0.0f, n.visual.border_radius);
   s.opacity = std::clamp(n.visual.opacity, 0.0f, 1.0f);
   s.z_index = n.visual.z_index;
-  s.clips_children = n.kind == nve::host::NodeKind::Scroll || n.visual.overflow_x != NVE_OVERFLOW_VISIBLE ||
-                     n.visual.overflow_y != NVE_OVERFLOW_VISIBLE;
+  s.clips_children = n.has_scroll || n.kind == nve::host::NodeKind::Scroll ||
+                     n.visual.overflow_x != NVE_OVERFLOW_VISIBLE || n.visual.overflow_y != NVE_OVERFLOW_VISIBLE;
   s.visible = n.visual.visibility != NVE_VISIBILITY_HIDDEN;
   s.text_rgba = n.text_style.color;
   s.font_family.assign(n.text_style.font_family);
@@ -153,7 +153,7 @@ NodeView node_view(const NodeData &n, const ModuleRows &modules) {
       }
       break;
   }
-  const bool link = n.kind == nve::host::NodeKind::Link;
+  const bool link = n.has_link || n.kind == nve::host::NodeKind::Link;
   v.interactive = link || n.wants(NVE_INTERACTION_EVENT_PRESS);
   v.drag_events = n.drag_drop.events;
   v.drag_accept = n.drag_drop.accept;

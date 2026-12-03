@@ -259,9 +259,11 @@ pub fn is_subtree_display_none(store: &nve_store::NodeStore, id: nve_store::Node
     false
 }
 
-/// Default cross-platform core realization priority order (`Image > TextInput > Scroll > Link > TextContent`).
-/// Backends/hosts prepend any higher-priority module tables (`Svg`, `Canvas`, `WebView`, `Video`,
-/// `Camera`, `WebHtml`, 3P tables) before installing onto a [`nve_store::NodeStore`].
+/// Default cross-platform core realization priority order (`Image > TextInput > TextContent`).
+/// Container modifiers (`Scroll`, `Link`, `Blur`, `Accessibility`, etc.) have `realization_priority = 0`
+/// and never override a node's realizing leaf. Higher-priority module tables (static or dynamic
+/// `cdylib` slots `96..127`) are merged automatically from `TableDesc::realization_priority` when
+/// their columns install onto a [`nve_store::NodeStore`].
 ///
 /// Also registers every core table first: replicas are built with this order, and a wire
 /// declaration for a core table must resolve to the static slot typed lookups use — not to a
@@ -271,7 +273,5 @@ pub fn core_realization_order() -> RealizationOrder {
     RealizationOrder::new()
         .with::<Image>()
         .with::<TextInput>()
-        .with::<Scroll>()
-        .with::<Link>()
         .with::<TextContent>()
 }

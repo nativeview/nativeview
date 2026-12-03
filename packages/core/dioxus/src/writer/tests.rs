@@ -36,7 +36,10 @@ fn direct_numeric_and_bool_attributes_avoid_string_roundtrip() {
     let inter = store.try_row::<Interaction>(node).unwrap();
     assert!(inter.disabled());
     assert_eq!(inter.tab_index(), Some(3));
-    assert_eq!(store.primary_slot(node), Link::slot());
+    assert!(store.has::<Link>(node));
+    assert_eq!(store.try_row::<Link>(node).unwrap().href(), "https://example.com");
+    // `Link` is a priority-0 container modifier and does not claim `primary_slot`.
+    assert_eq!(store.primary_slot(node), nve_store::TableSlot::NONE);
 }
 
 #[test]

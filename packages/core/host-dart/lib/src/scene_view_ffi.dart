@@ -96,7 +96,7 @@ SceneReader readScene(NveSceneView v, {TopLayerTreeScratch? treeScratch}) {
     return SceneFactEntry(id.lo, id.hi, f.stride, f.count, data);
   }, growable: false);
 
-  // `NveTableView` holds 32 bytes of `u32` fields plus 5 pointers, so its ABI alignment is
+  // `NveTableView` holds 40 bytes of `u32` fields plus 6 pointers, so its ABI alignment is
   // `alignof(void*)` (4 on 32-bit targets, 8 on 64-bit targets).
   final tableAlign = ffi.sizeOf<ffi.Pointer<ffi.Void>>();
   final tablesPtr = v.tableCount == 0
@@ -115,8 +115,10 @@ SceneReader readScene(NveSceneView v, {TopLayerTreeScratch? treeScratch}) {
         rowCount: t.rowCount,
         rows: ByteData.sublistView(u32s(t.rows, t.rowCount, 'table $i rows', t.words)),
         owners: t.owners.address == 0 ? null : ByteData.sublistView(u32s(t.owners, t.rowCount, 'table $i owners')),
-        dirtyRows: ByteData.sublistView(u32s(t.dirtyRows, t.dirtyCount, 'table $i dirtyRows')),
+        dirtyOwners: ByteData.sublistView(u32s(t.dirtyOwners, t.dirtyCount, 'table $i dirtyOwners')),
         dirtyCount: t.dirtyCount,
+        detachedOwners: ByteData.sublistView(u32s(t.detachedOwners, t.detachedCount, 'table $i detachedOwners')),
+        detachedCount: t.detachedCount,
         rowIndexDir: ByteData.sublistView(u32s(t.rowIndexDir, t.rowIndexDirLen, 'table $i rowIndexDir')),
         rowIndexPages: ByteData.sublistView(
             u32s(t.rowIndexPages, t.rowIndexPageCount, 'table $i rowIndexPages', nveRowIndexPageLen)),

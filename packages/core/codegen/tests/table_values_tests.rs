@@ -99,6 +99,7 @@ const fn table(name: &'static str, fields: &'static [FieldDesc]) -> TableDesc {
         schema_hash: 7,
         storage: Storage::Sparse,
         flags: 2,
+        realization_priority: 0,
         defaults: &[0],
         word_effects: &[4],
         str_words: 0,

@@ -31,7 +31,7 @@ use nve_store::{
 /// `innerHTML`. Callers MUST only supply trusted static/author-controlled markup or HTML sanitized
 /// with an allow-list HTML sanitizer; never write untrusted user input directly into `WebHtml::html`.
 #[derive(NveTable)]
-#[nve_table(name = "nve.web_html", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.web_html", storage = "sparse", flags = "publish", priority = 118)]
 pub struct WebHtml {
     /// Wrapper HTML tag (empty = `"div"`). Validated against `is_safe_custom_tag` on web.
     #[effect(realize)]

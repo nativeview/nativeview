@@ -55,7 +55,7 @@ test('wasm32 scene layout offsets are locked', () => {
     [WASM32.sceneFact.size, WASM32.sceneFact.factId, WASM32.sceneFact.stride, WASM32.sceneFact.count, WASM32.sceneFact.data],
     [24, 0, 8, 12, 16],
   );
-  assert.deepEqual([WASM32.tableView.stride, WASM32.tableView.rows, WASM32.tableView.rowIndexPages], [52, 32, 48]);
+  assert.deepEqual([WASM32.tableView.stride, WASM32.tableView.rows, WASM32.tableView.rowIndexPages], [64, 40, 60]);
   assert.equal(NODE_ROW_BYTES, 32);
   assert.equal(LAYOUT_RECT_BYTES, 16);
   assert.equal(NVE_SCROLL_OFFSET_LAYOUT.size, 12);
@@ -128,7 +128,8 @@ test('scene from wasm32 linear memory', () => {
   assert.equal(s.rowOf(dense, 3), -1, 'node 3 has no dense table');
   assert.equal(dense.u32(s.rowOf(dense, 1), OPACITY), 200);
   assert.equal(s.str(dense, 1, LABEL), 'hé');
-  assert.equal(dense.dirtyRow(0), 2);
+  assert.equal(dense.dirtyOwner(0), NODE_ID(2, 2));
+  assert.equal(dense.detachedOwner(0), NODE_ID(3, 1));
   // sparse table behind rowIndexDir / rowIndexPages
   const sparse = s.findTable(new Key64(1, 2));
   assert.ok(sparse?.isSparse && sparse.slot === SPARSE_SLOT);

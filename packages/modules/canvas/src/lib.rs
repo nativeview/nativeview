@@ -30,7 +30,7 @@ use nve_store::{NveTable, Res};
 
 /// Vector canvas node table (`nve.canvas`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.canvas", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.canvas", storage = "sparse", flags = "publish", priority = 115)]
 pub struct Canvas {
     #[effect(realize, paint)]
     pub draw_list: Res<DrawList>,

@@ -657,9 +657,67 @@ void test_display_none_and_closed_overlay_are_hidden() {
   }
 }
 
+void test_scroll_and_link_priority_zero_modifiers() {
+  Harness h;
+  CHECK(h.host != nullptr);
+  if (!h.host) return;
+  Nve2Writer& w = h.w;
+  for (uint32_t id = 1u; id <= 6u; ++id) w.create(id);
+  // 2: plain Scroll container
+  w.attach(2u, NVE_TABLE_SCROLL_DESC);
+  CHECK(w.set(2u, NVE_TABLE_SCROLL_DESC, NVE_TABLE_SCROLL_AXES, NVE_SCROLL_AXES_HORIZONTAL));
+  // 3: plain Link container
+  CHECK(w.set_str(3u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://example.com"));
+  // 4: Link + TextContent (TextContent priority 10 > Link priority 0)
+  CHECK(w.set_str(4u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://nve.dev"));
+  CHECK(w.set_str(4u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "Docs"));
+  // 5: Scroll + TextInput (TextInput priority 40 > Scroll priority 0)
+  w.attach(5u, NVE_TABLE_SCROLL_DESC);
+  CHECK(w.set_str(5u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hello"));
+  // 6: Scroll + Link (both priority 0)
+  w.attach(6u, NVE_TABLE_SCROLL_DESC);
+  CHECK(w.set_str(6u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://both.dev"));
+
+  w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u, 5u, 6u});
+  CHECK(h.submit());
+  auto g = h.host->runtime().acquire_scene();
+  CHECK(g.has_value());
+  if (!g) return;
+  const SceneReader& scene = g->reader();
+  SceneTables t;
+  t.bind(scene);
+
+  CHECK(scene.row(2u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
+  CHECK(scene.row(3u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
+  CHECK(scene.row(4u)->primary_slot == t.text.slot().value());
+  CHECK(scene.row(5u)->primary_slot == t.text_input.slot().value());
+  CHECK(scene.row(6u)->primary_slot == NVE_PRIMARY_SLOT_NONE);
+
+  const NodeData scroll_only = read_node(scene, t, 2u, TextStyle{});
+  CHECK(scroll_only.kind == NodeKind::Scroll && scroll_only.has_scroll && !scroll_only.has_link);
+  CHECK(scroll_only.scrollable() && aria_role(scroll_only) == NVE_ARIA_ROLE_SCROLL_AREA);
+
+  const NodeData link_only = read_node(scene, t, 3u, TextStyle{});
+  CHECK(link_only.kind == NodeKind::Link && link_only.has_link && !link_only.has_scroll);
+  CHECK(link_only.href == "https://example.com" && aria_role(link_only) == NVE_ARIA_ROLE_LINK);
+
+  const NodeData link_text = read_node(scene, t, 4u, TextStyle{});
+  CHECK(link_text.kind == NodeKind::Text && link_text.has_link && link_text.text == "Docs");
+  CHECK(link_text.href == "https://nve.dev" && aria_role(link_text) == NVE_ARIA_ROLE_LINK);
+
+  const NodeData scroll_input = read_node(scene, t, 5u, TextStyle{});
+  CHECK(scroll_input.kind == NodeKind::TextInput && scroll_input.has_scroll && scroll_input.scrollable());
+  CHECK(scroll_input.input.value == "hello");
+
+  const NodeData scroll_link = read_node(scene, t, 6u, TextStyle{});
+  CHECK(scroll_link.kind == NodeKind::Scroll && scroll_link.has_scroll && scroll_link.has_link);
+  CHECK(scroll_link.scrollable() && aria_role(scroll_link) == NVE_ARIA_ROLE_LINK);
+}
+
 int main() {
   test_event_bits();
   test_display_none_and_closed_overlay_are_hidden();
+  test_scroll_and_link_priority_zero_modifiers();
   test_read_node_seals_floats();
   test_text_wrappers_are_containers();
   test_resource_codecs();

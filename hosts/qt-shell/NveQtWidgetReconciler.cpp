@@ -474,7 +474,7 @@ void NveQtWidget::Impl::update_text_input(QtNodeView& v, const host::NodeData& n
 }
 
 void NveQtWidget::Impl::update_scroll(QtNodeView& v, const host::NodeData& node) {
-  v.axes = node.kind == host::NodeKind::Scroll ? node.scroll.axes
+  v.axes = (node.has_scroll || node.kind == host::NodeKind::Scroll) ? node.scroll.axes
            : (node.visual.overflow_x >= NVE_OVERFLOW_SCROLL && node.visual.overflow_y >= NVE_OVERFLOW_SCROLL)
                ? NVE_SCROLL_AXES_BOTH
            : node.visual.overflow_x >= NVE_OVERFLOW_SCROLL ? NVE_SCROLL_AXES_HORIZONTAL

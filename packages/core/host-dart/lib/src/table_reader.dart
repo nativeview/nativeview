@@ -247,15 +247,18 @@ final class TableReader {
     required this.rowCount,
     required ByteData rows,
     ByteData? owners,
-    ByteData? dirtyRows,
+    ByteData? dirtyOwners,
     this.dirtyCount = 0,
+    ByteData? detachedOwners,
+    this.detachedCount = 0,
     ByteData? rowIndexDir,
     ByteData? rowIndexPages,
   })  : _rows = rows,
         // An empty table is dense whatever its owners pointer (Rust publishes
         // `NonNull::dangling()` for an empty `Vec`), like C++ `is_sparse()`.
         _owners = rowCount > 0 ? owners : null,
-        _dirty = dirtyRows ?? ByteData(0),
+        _dirty = dirtyOwners ?? ByteData(0),
+        _detached = detachedOwners ?? ByteData(0),
         _dir = rowIndexDir ?? ByteData(0),
         // Whole pages only (like C++ `TableReader::make`): a partial tail page is unreachable.
         _pageCount = (rowIndexPages?.lengthInBytes ?? 0) ~/ (4 * nveRowIndexPageLen),
@@ -263,8 +266,8 @@ final class TableReader {
     if (words < 1 || words > maxTableWords) {
       throw ArgumentError.value(words, 'words', 'must be in 1..=$maxTableWords');
     }
-    if (rowCount < 0 || dirtyCount < 0) {
-      throw ArgumentError('negative count: rowCount=$rowCount dirtyCount=$dirtyCount');
+    if (rowCount < 0 || dirtyCount < 0 || detachedCount < 0) {
+      throw ArgumentError('negative count: rowCount=$rowCount dirtyCount=$dirtyCount detachedCount=$detachedCount');
     }
     // Division, never `rowCount * words`: a hostile count cannot wrap the 64-bit VM `int`.
     _require(rows, rowCount, words, 'rows');
@@ -275,7 +278,8 @@ final class TableReader {
         throw ArgumentError('sparse table with $rowCount rows publishes no row index');
       }
     }
-    _require(dirtyRows, dirtyCount, 1, 'dirtyRows');
+    _require(dirtyOwners, dirtyCount, 1, 'dirtyOwners');
+    _require(detachedOwners, detachedCount, 1, 'detachedOwners');
   }
 
   /// Throws unless [view] holds `count` groups of `wordsPer` u32 words.
@@ -294,9 +298,11 @@ final class TableReader {
   final int words;
   final int rowCount;
   final int dirtyCount;
+  final int detachedCount;
   final ByteData _rows;
   final ByteData? _owners;
   final ByteData _dirty;
+  final ByteData _detached;
   final ByteData _dir;
   final ByteData _pages;
   final int _pageCount;
@@ -310,8 +316,10 @@ final class TableReader {
     required int words,
     required ByteData rows,
     required List<int> owners,
-    ByteData? dirtyRows,
+    ByteData? dirtyOwners,
     int dirtyCount = 0,
+    ByteData? detachedOwners,
+    int detachedCount = 0,
   }) {
     final dir = <int>[];
     final pages = <Uint32List>[];
@@ -343,8 +351,10 @@ final class TableReader {
       rowCount: owners.length,
       rows: rows,
       owners: ByteData.sublistView(Uint32List.fromList(owners)),
-      dirtyRows: dirtyRows,
+      dirtyOwners: dirtyOwners,
       dirtyCount: dirtyCount,
+      detachedOwners: detachedOwners,
+      detachedCount: detachedCount,
       rowIndexDir: ByteData.sublistView(Uint32List.fromList(dir)),
       rowIndexPages: ByteData.sublistView(flat),
     );
@@ -553,8 +563,15 @@ final class TableReader {
     return r != null && owners.getUint32(r * 4, Endian.little) == ownerId ? r : null;
   }
 
-  int dirtyRow(int i) {
+  /// Generation-checked live `NodeId` owner changed this frame.
+  int dirtyOwner(int i) {
     RangeError.checkValidIndex(i, this, 'dirty', dirtyCount);
     return _dirty.getUint32(i * 4, Endian.little);
+  }
+
+  /// Generation-checked live `NodeId` owner that detached this table this frame.
+  int detachedOwner(int i) {
+    RangeError.checkValidIndex(i, this, 'detached', detachedCount);
+    return _detached.getUint32(i * 4, Endian.little);
   }
 }

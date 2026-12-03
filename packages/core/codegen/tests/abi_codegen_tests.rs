@@ -119,7 +119,7 @@ fn c_headers_carry_their_schema_hashes_and_no_hand_written_layout_cases() {
     assert!(h.contains("NveDirectHostEnv"));
     // `NveValue` has no explicit alignment: i386 differs from other 32-bit targets.
     assert!(h.contains("sizeof(NveValue) == (sizeof(void*) == 8u ? 24u : (NVE_ABI_U64_FIELD_ALIGN == 8u ? 16u : 12u))"));
-    assert!(h.contains("offsetof(NveTableView, row_index_pages) == (sizeof(void*) == 8u ? 64u : 48u)"));
+    assert!(h.contains("offsetof(NveTableView, row_index_pages) == (sizeof(void*) == 8u ? 80u : 60u)"));
     assert!(h.contains("#include \"../host/api.h\""));
     let files = generate_abi_files().expect("abi");
     assert_eq!(files[0].content, h);

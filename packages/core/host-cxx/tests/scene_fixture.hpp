@@ -36,7 +36,9 @@ struct SceneFixture {
   std::vector<uint32_t> dirty{0u, 2u};
   std::vector<uint32_t> removed{42u};
   std::vector<uint32_t> rows = make_rows();
-  std::vector<NveTableView> tables{{kVisual.lo(), kVisual.hi(), 0u, 6u, 2u, 0u, 0u, 0u, rows.data(), nullptr, nullptr, nullptr, nullptr}};
+  std::vector<NveTableView> tables{
+      {kVisual.lo(), kVisual.hi(), 0u, 6u, 2u, 0u, 0u, 0u, 0u, 0u, rows.data(), nullptr, nullptr, nullptr, nullptr,
+       nullptr}};
 
   static std::vector<NveNodeRow> make_node_rows() {
     std::vector<NveNodeRow> out(3);

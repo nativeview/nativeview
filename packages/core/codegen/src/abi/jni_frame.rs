@@ -28,8 +28,16 @@ pub const HEADER: &[&str] = &[
     "overlay_count",
 ];
 /// Per-table header words (`TH_*`), repeated `MAX_TABLES` times after `HEADER`.
-pub const TABLE_HEADER: &[&str] =
-    &["key", "slot", "words", "row_count", "dirty_count", "row_index_dir_len", "row_index_page_count"];
+pub const TABLE_HEADER: &[&str] = &[
+    "key",
+    "slot",
+    "words",
+    "row_count",
+    "dirty_count",
+    "detached_count",
+    "row_index_dir_len",
+    "row_index_page_count",
+];
 /// Frame-wide slabs (`S_*`), in order; one `S_FACT_<NAME>` slab per registered `SceneFact`
 /// (its bytes, resolved by id in the packer) follows them.
 pub const SLABS: &[&str] = &[
@@ -49,7 +57,14 @@ pub const SLABS: &[&str] = &[
     "overlays",
 ];
 /// Per-table slabs (`TS_*`), repeated `MAX_TABLES` times after `SLABS`.
-pub const TABLE_SLABS: &[&str] = &["rows", "owners", "dirty_rows", "row_index_dir", "row_index_pages"];
+pub const TABLE_SLABS: &[&str] = &[
+    "rows",
+    "owners",
+    "dirty_owners",
+    "detached_owners",
+    "row_index_dir",
+    "row_index_pages",
+];
 
 /// One named index of a group (`H_SCENE_EPOCH = 10`).
 #[derive(Debug)]

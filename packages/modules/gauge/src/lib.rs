@@ -58,7 +58,7 @@ impl GaugeStyle {
 
 /// Bounded gauge node table (`nve.gauge`).
 #[derive(NveTable)]
-#[nve_table(name = "nve.gauge", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.gauge", storage = "sparse", flags = "publish", priority = 90)]
 pub struct Gauge {
     #[effect(paint)]
     pub value: f32,

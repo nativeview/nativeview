@@ -266,11 +266,13 @@ public protocol TableViewABI {
     var words: UInt32 { get }
     var row_count: UInt32 { get }
     var dirty_count: UInt32 { get }
+    var detached_count: UInt32 { get }
     var row_index_dir_len: UInt32 { get }
     var row_index_page_count: UInt32 { get }
     var rows: UnsafePointer<UInt32>! { get }
     var owners: UnsafePointer<UInt32>! { get }
-    var dirty_rows: UnsafePointer<UInt32>! { get }
+    var dirty_owners: UnsafePointer<UInt32>! { get }
+    var detached_owners: UnsafePointer<UInt32>! { get }
     var row_index_dir: UnsafePointer<UInt32>! { get }
     var row_index_pages: UnsafePointer<UInt32>! { get }
 }
@@ -287,7 +289,8 @@ public struct TableReader {
     public let rowCount: Int
     public let rows: UnsafeBufferPointer<UInt32>
     public let owners: UnsafeBufferPointer<UInt32>
-    public let dirtyRows: UnsafeBufferPointer<UInt32>
+    public let dirtyOwners: UnsafeBufferPointer<UInt32>
+    public let detachedOwners: UnsafeBufferPointer<UInt32>
     /// Sparse tables: page of every `nveRowIndexPageLen` node indices (`nveRowIndexNoPage` = none).
     public let rowIndexDir: UnsafeBufferPointer<UInt32>
     /// Sparse tables: `row + 1` per node index of each page (0 = no row).
@@ -300,7 +303,8 @@ public struct TableReader {
     public init?(
         key: Key64, slot: UInt32, words: Int, rowCount: Int,
         rows: UnsafeBufferPointer<UInt32>, owners: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0),
-        dirtyRows: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0),
+        dirtyOwners: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0),
+        detachedOwners: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0),
         rowIndexDir: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0),
         rowIndexPages: UnsafeBufferPointer<UInt32> = .init(start: nil, count: 0)
     ) {
@@ -314,7 +318,8 @@ public struct TableReader {
         self.rowCount = rowCount
         self.rows = UnsafeBufferPointer(rebasing: rows[0..<rowCount * words])
         self.owners = owners.isEmpty ? owners : UnsafeBufferPointer(rebasing: owners[0..<rowCount])
-        self.dirtyRows = dirtyRows
+        self.dirtyOwners = dirtyOwners
+        self.detachedOwners = detachedOwners
         self.rowIndexDir = rowIndexDir
         self.rowIndexPages = UnsafeBufferPointer(rebasing: rowIndexPages[0..<rowIndexPages.count - rowIndexPages.count % pageLen])
     }
@@ -327,17 +332,21 @@ public struct TableReader {
               let rowWords = Self.fitsAddressSpace(UInt64(v.row_count) * UInt64(v.words), stride: stride),
               let rowCount = Self.fitsAddressSpace(UInt64(v.row_count), stride: stride),
               let dirtyCount = Self.fitsAddressSpace(UInt64(v.dirty_count), stride: stride),
+              let detachedCount = Self.fitsAddressSpace(UInt64(v.detached_count), stride: stride),
               let dirLen = Self.fitsAddressSpace(UInt64(v.row_index_dir_len), stride: stride),
               let pageWords = Self.fitsAddressSpace(
                   UInt64(v.row_index_page_count) * UInt64(pageLen), stride: stride),
-              rowWords == 0 || v.rows != nil, dirtyCount == 0 || v.dirty_rows != nil,
+              rowWords == 0 || v.rows != nil,
+              dirtyCount == 0 || v.dirty_owners != nil,
+              detachedCount == 0 || v.detached_owners != nil,
               dirLen == 0 || v.row_index_dir != nil, pageWords == 0 || v.row_index_pages != nil
         else { return nil }
         self.init(
             key: Key64(lo: v.key_lo, hi: v.key_hi), slot: v.slot, words: Int(v.words), rowCount: rowCount,
             rows: UnsafeBufferPointer(start: rowWords > 0 ? v.rows : nil, count: rowWords),
             owners: UnsafeBufferPointer(start: rowCount > 0 ? v.owners : nil, count: v.owners == nil ? 0 : rowCount),
-            dirtyRows: UnsafeBufferPointer(start: dirtyCount > 0 ? v.dirty_rows : nil, count: dirtyCount),
+            dirtyOwners: UnsafeBufferPointer(start: dirtyCount > 0 ? v.dirty_owners : nil, count: dirtyCount),
+            detachedOwners: UnsafeBufferPointer(start: detachedCount > 0 ? v.detached_owners : nil, count: detachedCount),
             rowIndexDir: UnsafeBufferPointer(start: dirLen > 0 ? v.row_index_dir : nil, count: dirLen),
             rowIndexPages: UnsafeBufferPointer(start: pageWords > 0 ? v.row_index_pages : nil, count: pageWords)
         )

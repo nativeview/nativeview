@@ -233,6 +233,7 @@ fn declare_tables_dynamic_does_not_pollute_global_registry() {
     body.extend_from_slice(&packed.to_le_bytes());
     body.extend_from_slice(&0u32.to_le_bytes()); // str_words
     body.extend_from_slice(&0u32.to_le_bytes()); // resource_words
+    body.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
     body.extend_from_slice(&0u32.to_le_bytes()); // default[0]
     body.extend_from_slice(&[1, 0, 0, 0]); // effects (1 byte + 3 pad)
     let name = b"dyn.test";
@@ -438,6 +439,7 @@ fn dynamic_table_cap_disjoint_from_lazy_static_str_table() {
         body.extend_from_slice(&packed.to_le_bytes());
         body.extend_from_slice(&0u32.to_le_bytes()); // str_words
         body.extend_from_slice(&0u32.to_le_bytes()); // resource_words
+        body.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
         body.extend_from_slice(&0u32.to_le_bytes()); // default[0]
         body.extend_from_slice(&[1, 0, 0, 0]); // word_effects
         let name = format!("dyn.cap.{idx:02}");
@@ -530,10 +532,15 @@ fn sparse_swap_remove_notifies_table_view_without_wire_retransmit() {
         .find(|v| v.key_lo == PubSparse::KEY.lo() && v.key_hi == PubSparse::KEY.hi())
         .expect("PubSparse table view");
     assert_eq!(view.row_count, 1);
-    assert_eq!(view.dirty_count, 1, "relocated row index 0 must be reported dirty");
-    // SAFETY: `view.dirty_rows` borrows `dirty_buf` with `view.dirty_count` initialized entries.
-    let dirty_slice = unsafe { core::slice::from_raw_parts(view.dirty_rows, view.dirty_count as usize) };
-    assert_eq!(dirty_slice, &[0]);
+    assert_eq!(
+        view.dirty_count, 0,
+        "swap-remove relocation must NOT pollute dirty_owners for unmodified tail row"
+    );
+    assert_eq!(view.detached_count, 1, "detached live node must be reported in detached_owners");
+    // SAFETY: `view.detached_owners` borrows `dirty_buf` with `view.detached_count` initialized entries.
+    let detached_slice =
+        unsafe { core::slice::from_raw_parts(view.detached_owners, view.detached_count as usize) };
+    assert_eq!(detached_slice, &[a]);
     assert_eq!(store.row::<PubSparse>(b).val(), 22);
 }
 

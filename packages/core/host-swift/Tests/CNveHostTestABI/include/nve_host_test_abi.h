@@ -14,11 +14,14 @@ typedef struct NveTestTableView {
   uint32_t words;
   uint32_t row_count;
   uint32_t dirty_count;
+  uint32_t detached_count;
   uint32_t row_index_dir_len;
   uint32_t row_index_page_count;
+  uint32_t _pad0;
   const uint32_t* rows;
   const uint32_t* owners;
-  const uint32_t* dirty_rows;
+  const uint32_t* dirty_owners;
+  const uint32_t* detached_owners;
   const uint32_t* row_index_dir;
   const uint32_t* row_index_pages;
 } NveTestTableView;
@@ -169,10 +172,12 @@ _Static_assert(offsetof(NveTestSceneView, fact_count) == 200, "NveSceneView.fact
 _Static_assert(sizeof(NveTestSceneView) == 208, "NveSceneView is 208 bytes");
 _Static_assert(sizeof(NveTestSceneFact) == 24, "NveSceneFact is 24 bytes");
 _Static_assert(offsetof(NveTestSceneFact, data) == 16, "NveSceneFact.data @16");
-_Static_assert(offsetof(NveTestTableView, row_index_dir_len) == 24, "NveTableView.row_index_dir_len @24");
-_Static_assert(offsetof(NveTestTableView, rows) == 32, "NveTableView.rows @32");
-_Static_assert(offsetof(NveTestTableView, row_index_pages) == 64, "NveTableView.row_index_pages @64");
-_Static_assert(sizeof(NveTestTableView) == 72, "NveTableView is 72 bytes");
+_Static_assert(offsetof(NveTestTableView, detached_count) == 24, "NveTableView.detached_count @24");
+_Static_assert(offsetof(NveTestTableView, row_index_dir_len) == 28, "NveTableView.row_index_dir_len @28");
+_Static_assert(offsetof(NveTestTableView, rows) == 40, "NveTableView.rows @40");
+_Static_assert(offsetof(NveTestTableView, detached_owners) == 64, "NveTableView.detached_owners @64");
+_Static_assert(offsetof(NveTestTableView, row_index_pages) == 80, "NveTableView.row_index_pages @80");
+_Static_assert(sizeof(NveTestTableView) == 88, "NveTableView is 88 bytes");
 
 /* Static fixture frame published from C memory (schema 0xF00DFACEC0FFEE11, frame 7): slot 0 null,
  * slot 1 live root (children 2v1, 3v2), slot 2 live leaf generation 1, slot 3 dead generation 2. */

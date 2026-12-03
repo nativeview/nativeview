@@ -25,12 +25,15 @@ public final class TableReader {
     private int words;
     private int rowCount;
     private int dirtyCount;
+    private int detachedCount;
     private ByteBuffer rows;
     private int rowsBase;
     private ByteBuffer owners;
     private int ownersBase;
-    private ByteBuffer dirtyRows;
+    private ByteBuffer dirtyOwners;
     private int dirtyBase;
+    private ByteBuffer detachedOwners;
+    private int detachedBase;
     private ByteBuffer indexDir;
     private int indexDirBase;
     private int indexDirLen;
@@ -46,16 +49,19 @@ public final class TableReader {
      */
     public TableReader attach(
             Key64 key, int slot, int words, int rowCount,
-            ByteBuffer rows, ByteBuffer owners, ByteBuffer dirtyRows, int dirtyCount,
+            ByteBuffer rows, ByteBuffer owners,
+            ByteBuffer dirtyOwners, int dirtyCount,
+            ByteBuffer detachedOwners, int detachedCount,
             ByteBuffer rowIndexDir, int rowIndexDirLen, ByteBuffer rowIndexPages, int rowIndexPageCount) {
         try {
             if (words < 1 || words > MAX_WORDS) throw new IllegalArgumentException("words " + words);
-            if (rowCount < 0 || dirtyCount < 0 || rowIndexDirLen < 0 || rowIndexPageCount < 0) {
+            if (rowCount < 0 || dirtyCount < 0 || detachedCount < 0 || rowIndexDirLen < 0 || rowIndexPageCount < 0) {
                 throw new IllegalArgumentException("negative count");
             }
             requireWords(rows, (long) rowCount * words, "rows");
             if (owners != null) requireWords(owners, rowCount, "owners");
-            requireWords(dirtyRows, dirtyCount, "dirtyRows");
+            requireWords(dirtyOwners, dirtyCount, "dirtyOwners");
+            requireWords(detachedOwners, detachedCount, "detachedOwners");
             requireWords(rowIndexDir, rowIndexDirLen, "rowIndexDir");
             requireWords(rowIndexPages, (long) rowIndexPageCount * PAGE_LEN, "rowIndexPages");
         } catch (IllegalArgumentException e) {
@@ -67,14 +73,17 @@ public final class TableReader {
         this.words = words;
         this.rowCount = rowCount;
         this.dirtyCount = dirtyCount;
+        this.detachedCount = detachedCount;
         this.rows = FrameSlabs.le(rows);
         this.rowsBase = FrameSlabs.base(rows);
         // An empty table is dense whatever its owners buffer (Rust publishes a dangling pointer
         // for an empty `Vec`), like C++ `is_sparse()`.
         this.owners = rowCount > 0 ? FrameSlabs.le(owners) : null;
         this.ownersBase = rowCount > 0 ? FrameSlabs.base(owners) : 0;
-        this.dirtyRows = FrameSlabs.le(dirtyRows);
-        this.dirtyBase = FrameSlabs.base(dirtyRows);
+        this.dirtyOwners = FrameSlabs.le(dirtyOwners);
+        this.dirtyBase = FrameSlabs.base(dirtyOwners);
+        this.detachedOwners = FrameSlabs.le(detachedOwners);
+        this.detachedBase = FrameSlabs.base(detachedOwners);
         this.indexDir = FrameSlabs.le(rowIndexDir);
         this.indexDirBase = FrameSlabs.base(rowIndexDir);
         this.indexDirLen = rowIndexDirLen;
@@ -90,9 +99,9 @@ public final class TableReader {
      * reuses it without allocating.
      */
     public void detach() {
-        slot = words = rowCount = dirtyCount = indexDirLen = indexPageCount = 0;
-        rows = owners = dirtyRows = indexDir = indexPages = null;
-        rowsBase = ownersBase = dirtyBase = indexDirBase = indexPagesBase = 0;
+        slot = words = rowCount = dirtyCount = detachedCount = indexDirLen = indexPageCount = 0;
+        rows = owners = dirtyOwners = detachedOwners = indexDir = indexPages = null;
+        rowsBase = ownersBase = dirtyBase = detachedBase = indexDirBase = indexPagesBase = 0;
     }
 
     public boolean isAttached() {
@@ -125,6 +134,10 @@ public final class TableReader {
 
     public int dirtyCount() {
         return dirtyCount;
+    }
+
+    public int detachedCount() {
+        return detachedCount;
     }
 
     public boolean isSparse() {
@@ -387,8 +400,15 @@ public final class TableReader {
         return r >= 0 && owners.getInt(ownersBase + r * 4) == ownerId ? r : -1;
     }
 
-    public int dirtyRow(int i) {
+    /** Generation-checked live {@code NodeId} owner changed this frame. */
+    public int dirtyOwner(int i) {
         if (i < 0 || i >= dirtyCount) throw new IndexOutOfBoundsException("dirty " + i + " of " + dirtyCount);
-        return dirtyRows.getInt(dirtyBase + i * 4);
+        return dirtyOwners.getInt(dirtyBase + i * 4);
+    }
+
+    /** Generation-checked live {@code NodeId} owner that detached this table this frame. */
+    public int detachedOwner(int i) {
+        if (i < 0 || i >= detachedCount) throw new IndexOutOfBoundsException("detached " + i + " of " + detachedCount);
+        return detachedOwners.getInt(detachedBase + i * 4);
     }
 }

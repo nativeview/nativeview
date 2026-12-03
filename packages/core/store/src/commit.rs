@@ -101,26 +101,7 @@ impl Transaction<'_> {
         for (slot, col) in s.columns.iter_mut().enumerate() {
             let Some(col) = col else { continue };
             let slot = TableSlot(slot as u8);
-            let mut advance_epoch = false;
-            if !col.relocated_rows.is_empty() {
-                advance_epoch = true;
-                if col.desc.flags() & nve_abi::table::table_flags::PUBLISH_TO_SCENE != 0 {
-                    let row_count = col.row_count() as u32;
-                    for r in col.relocated_rows.drain(..) {
-                        // Rows with non-zero mask are already emitted via `t.nodes` below, so
-                        // checking `masks[r] == 0` guarantees disjoint, O(1)-deduped dirty rows.
-                        if r < row_count && col.masks[r as usize] == 0 {
-                            changes.relocated_rows.push((slot, r));
-                        }
-                    }
-                } else {
-                    col.relocated_rows.clear();
-                }
-            }
             if col.dirty.as_slice().is_empty() && col.detached.is_empty() {
-                if advance_epoch {
-                    col.next_frame_epoch();
-                }
                 continue;
             }
             let t = changes.next_table(slot);
@@ -158,7 +139,6 @@ impl Transaction<'_> {
                     t.detached.push(id);
                 }
             }
-            col.next_frame_epoch();
             changes.pop_empty_table();
         }
 
@@ -338,9 +318,9 @@ impl NodeStore {
     }
 }
 
-/// Deduplicates a sorted `u32` slice in-place with zero heap allocations; returns the unique length.
+/// Deduplicates a sorted `NodeId` slice in-place with zero heap allocations; returns the unique length.
 #[inline]
-fn dedup_sorted_u32(slice: &mut [u32]) -> usize {
+fn dedup_sorted_node_ids(slice: &mut [NodeId]) -> usize {
     if slice.len() <= 1 {
         return slice.len();
     }
@@ -357,21 +337,23 @@ fn dedup_sorted_u32(slice: &mut [u32]) -> usize {
 impl crate::store::NodeStore {
     /// Populates `out` with zero-copy [`nve_abi::table::NveTableView`] entries for every
     /// `PUBLISH_TO_SCENE` table currently allocated in this store — zero heap allocations when
-    /// `out` and `dirty_buf` have sufficient capacity.
+    /// `out` and `owners_buf` have sufficient capacity.
     ///
-    /// Dirty row indices are sorted and deduplicated per table inside `dirty_buf` (which must live
+    /// Both `dirty_owners` (from `TableChanges::nodes`, excluding swap-remove relocations) and
+    /// `detached_owners` (from `TableChanges::detached`, live nodes that no longer carry the table)
+    /// are sorted by raw `NodeId` and deduplicated per table inside `owners_buf` (which must live
     /// as long as `out` is read).
     pub fn publish_table_views(
         &self,
         changes: &ChangeSet,
         out: &mut Vec<nve_abi::table::NveTableView>,
-        dirty_buf: &mut Vec<u32>,
+        owners_buf: &mut Vec<NodeId>,
     ) {
         out.clear();
-        dirty_buf.clear();
-        let mut ranges = [(TableSlot(0), 0usize, 0usize); nve_abi::table::MAX_TABLE_SLOTS];
+        owners_buf.clear();
+        let mut ranges =
+            [(TableSlot(0), 0usize, 0usize, 0usize, 0usize); nve_abi::table::MAX_TABLE_SLOTS];
         let mut range_len = 0usize;
-        let mut reloc_pos = 0usize;
         for slot in self.table_slots() {
             let Some(col) = self.columns[slot.0 as usize].as_ref() else {
                 continue;
@@ -379,42 +361,48 @@ impl crate::store::NodeStore {
             if col.desc.flags() & nve_abi::table::table_flags::PUBLISH_TO_SCENE == 0 {
                 continue;
             }
-            let start = dirty_buf.len();
+            let dirty_start = owners_buf.len();
             if let Some(tc) = changes.table(slot) {
                 for &nid in &tc.nodes {
                     if self.is_live(nid)
-                        && let Some(row_idx) = col.find_row(nid.node_index())
+                        && self.has_slot(nid, slot)
+                        && col.find_row(nid.node_index()).is_some()
                     {
-                        dirty_buf.push(row_idx as u32);
+                        owners_buf.push(nid);
                     }
                 }
             }
-            while reloc_pos < changes.relocated_rows.len()
-                && changes.relocated_rows[reloc_pos].0 < slot
-            {
-                reloc_pos += 1;
+            if owners_buf.len() - dirty_start > 1 {
+                let slice = &mut owners_buf[dirty_start..];
+                slice.sort_unstable_by_key(|id| id.raw());
+                let unique = dedup_sorted_node_ids(slice);
+                owners_buf.truncate(dirty_start + unique);
             }
-            let row_count_u32 = col.row_count() as u32;
-            while reloc_pos < changes.relocated_rows.len()
-                && changes.relocated_rows[reloc_pos].0 == slot
-            {
-                let row_idx = changes.relocated_rows[reloc_pos].1;
-                if row_idx < row_count_u32 {
-                    dirty_buf.push(row_idx);
+            let dirty_len = owners_buf.len() - dirty_start;
+
+            let detached_start = owners_buf.len();
+            if let Some(tc) = changes.table(slot) {
+                for &nid in &tc.detached {
+                    if self.is_live(nid) && !self.has_slot(nid, slot) {
+                        owners_buf.push(nid);
+                    }
                 }
-                reloc_pos += 1;
             }
-            if dirty_buf.len() - start > 1 {
-                let slice = &mut dirty_buf[start..];
-                slice.sort_unstable();
-                let unique = dedup_sorted_u32(slice);
-                dirty_buf.truncate(start + unique);
+            if owners_buf.len() - detached_start > 1 {
+                let slice = &mut owners_buf[detached_start..];
+                slice.sort_unstable_by_key(|id| id.raw());
+                let unique = dedup_sorted_node_ids(slice);
+                owners_buf.truncate(detached_start + unique);
             }
-            ranges[range_len] = (slot, start, dirty_buf.len() - start);
+            let detached_len = owners_buf.len() - detached_start;
+
+            ranges[range_len] = (slot, dirty_start, dirty_len, detached_start, detached_len);
             range_len += 1;
         }
 
-        for &(slot, start, dirty_count) in &ranges[..range_len] {
+        for &(slot, dirty_start, dirty_count, detached_start, detached_count) in
+            &ranges[..range_len]
+        {
             // Dense tables publish no owners or row index (row = node index) and only the rows of
             // node slots that exist; the column's power-of-two growth tail belongs to no node.
             let (Some(col), Some(t)) = (
@@ -430,13 +418,18 @@ impl crate::store::NodeStore {
                 words: col.w as u32,
                 row_count: t.row_count as u32,
                 dirty_count: dirty_count as u32,
+                detached_count: detached_count as u32,
                 row_index_dir_len: t.row_index_dir.len() as u32,
                 row_index_page_count: (t.row_index_pages.len()
                     / nve_abi::table::NVE_ROW_INDEX_PAGE_LEN as usize)
                     as u32,
+                _pad0: 0,
                 rows: nve_abi::slab_ptr(t.rows),
                 owners: nve_abi::slab_ptr(t.owners),
-                dirty_rows: nve_abi::slab_ptr(&dirty_buf[start..start + dirty_count]),
+                dirty_owners: nve_abi::slab_ptr(&owners_buf[dirty_start..dirty_start + dirty_count]),
+                detached_owners: nve_abi::slab_ptr(
+                    &owners_buf[detached_start..detached_start + detached_count],
+                ),
                 row_index_dir: nve_abi::slab_ptr(t.row_index_dir),
                 row_index_pages: nve_abi::slab_ptr(t.row_index_pages),
             });

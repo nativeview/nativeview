@@ -162,7 +162,8 @@ export function linearMemory(tableWords = 6): Frame {
   });
   place('facts', factTable);
   const denseRows = place('denseRows', asBytes(words([0, 0, 0, 0, 0, 0, ...ROWS, 0, 0, 0, 0, 0, 0])));
-  place('denseDirty', asBytes(words([2])));
+  place('denseDirty', asBytes(words([NODE_ID(2, 2)])));
+  place('denseDetached', asBytes(words([NODE_ID(3, 1)])));
   const sparseRows = place('sparseRows', asBytes(words([1, 2, 3, 4])));
   place('sparseOwners', asBytes(words([NODE_ID(3, 1), NODE_ID(1, 1)])));
   place('dir', asBytes(words([0, NO_PAGE])));
@@ -177,7 +178,8 @@ export function linearMemory(tableWords = 6): Frame {
   };
   writeTable(tables, [
     [tl.keyLo, VISUAL.lo], [tl.keyHi, VISUAL.hi], [tl.slot, DENSE_SLOT], [tl.words, tableWords], [tl.rowCount, CAP],
-    [tl.dirtyCount, 1], [tl.rows, denseRows], [tl.owners, 0], [tl.dirtyRows, at.denseDirty!],
+    [tl.dirtyCount, 1], [tl.detachedCount, 1], [tl.rows, denseRows], [tl.owners, 0], [tl.dirtyOwners, at.denseDirty!],
+    [tl.detachedOwners, at.denseDetached!],
   ]);
   writeTable(tables + tl.stride, [
     [tl.keyLo, 1], [tl.keyHi, 2], [tl.slot, SPARSE_SLOT], [tl.words, 2], [tl.rowCount, 2], [tl.rows, sparseRows],

@@ -30,4 +30,12 @@ inline constexpr size_t {{ s.name }} = {{ s.index }}u;
 inline constexpr size_t TABLE_SLAB_STRIDE = {{ m.table_slabs.len() }}u;
 inline constexpr size_t SLABS_LEN = {{ m.slabs_len }}u;
 
+[[nodiscard]] inline constexpr size_t header_len(size_t table_count) noexcept {
+  return H_TABLES + table_count * TABLE_HEADER_STRIDE;
+}
+
+[[nodiscard]] inline constexpr size_t slabs_len(size_t table_count) noexcept {
+  return S_TABLES + table_count * TABLE_SLAB_STRIDE;
+}
+
 }  // namespace nve::jni_frame

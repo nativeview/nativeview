@@ -33,4 +33,14 @@ public final class NveJniFrame {
 {%- endfor %}
     public static final int TABLE_SLAB_STRIDE = {{ m.table_slabs.len() }};
     public static final int SLABS_LEN = {{ m.slabs_len }};
+
+    /** Exact header words used by a frame publishing {@code tableCount} tables. */
+    public static int headerLen(int tableCount) {
+        return H_TABLES + tableCount * TABLE_HEADER_STRIDE;
+    }
+
+    /** Exact slab slots used by a frame publishing {@code tableCount} tables. */
+    public static int slabsLen(int tableCount) {
+        return S_TABLES + tableCount * TABLE_SLAB_STRIDE;
+    }
 }

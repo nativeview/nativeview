@@ -196,9 +196,12 @@ struct NveWidgetBatch {
     tv.words = words;
     tv.row_count = 1u;
     tv.dirty_count = 0u;
+    tv.detached_count = 0u;
+    tv._pad0 = 0u;
     tv.rows = rows_ptr;
     tv.owners = owners_ptr;
-    tv.dirty_rows = nullptr;
+    tv.dirty_owners = nullptr;
+    tv.detached_owners = nullptr;
     tv.row_index_dir = row_index_dir.data();
     tv.row_index_dir_len = 1u;
     tv.row_index_pages = row_index_page.data();

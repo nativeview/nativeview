@@ -5,7 +5,7 @@ static const uint32_t kTableRows[12] = {
     200u | (0xFFDu << 8) | (1u << 20), 0x42480001u, 0x80402010u, 0u, 3u, 0x3FC00000u,
     2047u << 8,                         2u,          0u,          3u, 0u, 0x80000000u};
 static const NveTestTableView kTables[1] = {
-    {0x985A4FD6u, 0x33E73115u, 5u, 6u, 2u, 0u, 0u, 0u, kTableRows, NULL, NULL, NULL, NULL}};
+    {0x985A4FD6u, 0x33E73115u, 5u, 6u, 2u, 0u, 0u, 0u, 0u, 0u, kTableRows, NULL, NULL, NULL, NULL, NULL}};
 static const NveTestNodeRow kRows[4] = {
     {{0u, 0u, 0u, 0u}, 0u, 0u, 0u, 0u, 0u, 0u, 0u},
     {{1u << 5, 0u, 0u, 0u}, 0u, 0u, 2u, 0u, 0xFFu, 0u, 1u},

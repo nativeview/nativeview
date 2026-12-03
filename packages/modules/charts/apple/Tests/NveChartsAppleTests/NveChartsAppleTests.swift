@@ -43,10 +43,10 @@ private struct ChartTestSceneFact: SceneFactABI {
 }
 private struct ChartTestTableView: TableViewABI {
     var key_lo: UInt32; var key_hi: UInt32; var slot: UInt32; var words: UInt32
-    var row_count: UInt32; var dirty_count: UInt32 = 0
+    var row_count: UInt32; var dirty_count: UInt32 = 0; var detached_count: UInt32 = 0
     var row_index_dir_len: UInt32; var row_index_page_count: UInt32
     var rows: UnsafePointer<UInt32>!; var owners: UnsafePointer<UInt32>!
-    var dirty_rows: UnsafePointer<UInt32>! = nil
+    var dirty_owners: UnsafePointer<UInt32>! = nil; var detached_owners: UnsafePointer<UInt32>! = nil
     var row_index_dir: UnsafePointer<UInt32>!; var row_index_pages: UnsafePointer<UInt32>!
 }
 private struct ChartTestSceneView: SceneViewABI {

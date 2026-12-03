@@ -218,7 +218,7 @@ Uint8List _coreOnlyFrame0Nve2({required int childCount}) {
   final totalNodes = 1 + childCount;
   final words = <int>[
     0x3245564E, // "NVE2" LE
-    2, // version = 2, flags = 0
+    3, // version = 3, flags = 0
     1, 0, // frame = 1 (u64 LE)
     2, // op_count = 2 (CreateNodes, SetChildren)
     0, // total_words placeholder

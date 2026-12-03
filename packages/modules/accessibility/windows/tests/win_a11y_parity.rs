@@ -50,7 +50,7 @@ impl ResourceReader for MapResources {
 
 struct PublishedScene {
     tables: Vec<NveTableView>,
-    _dirty_buf: Vec<u32>,
+    _dirty_buf: Vec<NodeId>,
     rects: Vec<NveLayoutRect>,
     scrolls: Vec<NveScrollOffset>,
     dirty_indices: Vec<u32>,

@@ -323,9 +323,9 @@ final class MockRuntime: @unchecked Sendable {
             let (dir, pages) = scene.rowIndex(t)
             return NveTableView(
                 key_lo: t.key.lo, key_hi: t.key.hi, slot: t.slot, words: UInt32(t.words),
-                row_count: UInt32(t.rows.count / t.words), dirty_count: 0,
-                row_index_dir_len: UInt32(dir.count), row_index_page_count: UInt32(pages.count / pageLen),
-                rows: pin(t.rows), owners: pin(t.owners), dirty_rows: nil,
+                row_count: UInt32(t.rows.count / t.words), dirty_count: 0, detached_count: 0,
+                row_index_dir_len: UInt32(dir.count), row_index_page_count: UInt32(pages.count / pageLen), _pad0: 0,
+                rows: pin(t.rows), owners: pin(t.owners), dirty_owners: nil, detached_owners: nil,
                 row_index_dir: pin(dir), row_index_pages: pin(pages))
         }
         // Like the runtime: every scroll container's offset, sorted by node id.

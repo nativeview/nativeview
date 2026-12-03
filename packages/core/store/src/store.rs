@@ -246,8 +246,48 @@ impl NodeStore {
             .reserve_bulk(expected_rows, max_node_index, budget)
     }
 
+    /// Inserts a realizing `slot` (`priority > 0`) into `self.realization` and `self.realization_mask`
+    /// ordered by descending `realization_priority` (ties broken by ascending `TableKey`), recomputing
+    /// `NodeRow::primary_slot` for any live nodes that already carry `slot`.
+    pub(crate) fn register_realizing_slot(
+        &mut self,
+        slot: TableSlot,
+        priority: u8,
+        key: nve_abi::table::TableKey,
+    ) {
+        if priority == 0 || self.realization_mask.contains(slot) {
+            return;
+        }
+        let rank = |s: TableSlot| -> (u8, core::cmp::Reverse<u64>) {
+            if let Some(m) = self.table_meta(s) {
+                (m.realization_priority(), core::cmp::Reverse(m.key().0))
+            } else if let Some(d) = table::try_desc(s) {
+                (d.realization_priority, core::cmp::Reverse(d.key.0))
+            } else {
+                (0, core::cmp::Reverse(u64::MAX))
+            }
+        };
+        let new_rank = (priority, core::cmp::Reverse(key.0));
+        let pos = self
+            .realization
+            .slots
+            .iter()
+            .position(|&existing| rank(existing) < new_rank)
+            .unwrap_or(self.realization.slots.len());
+        self.realization.slots.insert(pos, slot);
+        self.realization_mask.insert(slot);
+        let n = self.nodes.len();
+        for i in 1..n {
+            let row = &mut self.nodes[NodeIndex(i as u32)];
+            if row.flags & LIVE != 0 && row.tables.contains(slot) {
+                row.primary_slot = self.realization.primary_slot(row.tables);
+            }
+        }
+    }
+
     /// Installs the backend's ordered realization priority list used to derive
-    /// `NodeRow::primary_slot` at commit.
+    /// `NodeRow::primary_slot` at commit, merging any already-installed declarative realizing
+    /// columns (`realization_priority > 0`) not explicitly listed in `order`.
     pub fn set_realization_order(&mut self, order: RealizationOrder) {
         self.realization_mask = TableSet(order.slots.iter().fold(0u128, |m, &s| m | s.bit()));
         for &slot in &order.slots {
@@ -261,6 +301,20 @@ impl NodeStore {
             }
         }
         self.realization = order;
+        let mut installed = [(TableSlot(0), 0u8, nve_abi::Key64(0)); MAX_TABLE_SLOTS];
+        let mut installed_len = 0usize;
+        for (i, col) in self.columns.iter().enumerate() {
+            if let Some(col) = col {
+                let p = col.desc.realization_priority();
+                if p > 0 {
+                    installed[installed_len] = (TableSlot(i as u8), p, col.desc.key());
+                    installed_len += 1;
+                }
+            }
+        }
+        for &(slot, priority, key) in &installed[..installed_len] {
+            self.register_realizing_slot(slot, priority, key);
+        }
         let n = self.nodes.len();
         for i in 1..n {
             let row = &mut self.nodes[NodeIndex(i as u32)];
@@ -507,10 +561,7 @@ impl NodeStore {
 
     pub(crate) fn column_mut(&mut self, slot: TableSlot) -> &mut Column {
         let slot_idx = slot.0 as usize;
-        let sc_tables = &mut self.stacking_context_tables;
-        let inline_slots = &mut self.inline_context_slots;
-        let non_inline_slots = &mut self.non_inline_context_slots;
-        self.columns[slot_idx].get_or_insert_with(|| {
+        if self.columns[slot_idx].is_none() {
             assert!(
                 slot_idx < table::MAX_STATIC_TABLE_SLOTS,
                 "cannot lazily allocate static column in dynamic slot {}",
@@ -518,16 +569,20 @@ impl NodeStore {
             );
             let d = table::desc(slot);
             if (d.flags & nve_abi::table::table_flags::STACKING_CONTEXT) != 0 {
-                sc_tables.insert(slot);
+                self.stacking_context_tables.insert(slot);
             }
             if (d.flags & nve_abi::table::table_flags::INLINE_CONTEXT) != 0 {
-                inline_slots.insert(slot);
+                self.inline_context_slots.insert(slot);
             }
             if (d.flags & nve_abi::table::table_flags::NO_INLINE_CONTEXT) != 0 {
-                non_inline_slots.insert(slot);
+                self.non_inline_context_slots.insert(slot);
             }
-            Column::new(TableMeta::Static(d))
-        })
+            self.columns[slot_idx] = Some(Column::new(TableMeta::Static(d)));
+            self.register_realizing_slot(slot, d.realization_priority, d.key);
+        }
+        self.columns[slot_idx]
+            .as_mut()
+            .expect("column initialized above")
     }
 
     #[inline]

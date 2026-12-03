@@ -878,6 +878,7 @@ fn install_dynamic_table_rejects_static_slot_and_schema_mismatch() {
             schema_hash,
             storage: Storage::Sparse,
             flags: table_flags::HOST_SLOT,
+            realization_priority: 0,
             defaults: vec![0u32].into_boxed_slice(),
             word_effects: vec![1u8].into_boxed_slice(),
             str_words: 0,
@@ -1088,6 +1089,7 @@ fn encode_table_decl(desc: &nve_abi::table::TableDesc, wire_slot: u8) -> Vec<u8>
     b.extend_from_slice(&packed.to_le_bytes());
     b.extend_from_slice(&desc.str_words.to_le_bytes());
     b.extend_from_slice(&desc.resource_words.to_le_bytes());
+    b.extend_from_slice(&u32::from(desc.realization_priority).to_le_bytes());
     for &d in desc.defaults {
         b.extend_from_slice(&d.to_le_bytes());
     }
@@ -1224,6 +1226,7 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
         decls.extend_from_slice(&packed.to_le_bytes());
         decls.extend_from_slice(&0u32.to_le_bytes());
         decls.extend_from_slice(&0u32.to_le_bytes());
+        decls.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
         decls.extend_from_slice(&[0u8; 32 * 4]);
         decls.extend_from_slice(&[1u8; 32]);
         decls.extend_from_slice(&(name.len() as u32).to_le_bytes());
@@ -1284,6 +1287,7 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
     mismatch_decl.extend_from_slice(&packed_sparse.to_le_bytes());
     mismatch_decl.extend_from_slice(&0u32.to_le_bytes());
     mismatch_decl.extend_from_slice(&0u32.to_le_bytes());
+    mismatch_decl.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
     mismatch_decl.extend_from_slice(&[0u8; 32 * 4]);
     mismatch_decl.extend_from_slice(&[1u8; 32]);
     mismatch_decl.extend_from_slice(&(name0.len() as u32).to_le_bytes());
@@ -1598,6 +1602,7 @@ fn wire_detach_on_high_index_node_across_sparse_and_dynamic_tables_dedups_sparse
         decls.extend_from_slice(&packed.to_le_bytes());
         decls.extend_from_slice(&0u32.to_le_bytes());
         decls.extend_from_slice(&0u32.to_le_bytes());
+        decls.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
         decls.extend_from_slice(&0u32.to_le_bytes());
         decls.extend_from_slice(&[1u8, 0, 0, 0]);
         decls.extend_from_slice(&(name.len() as u32).to_le_bytes());
@@ -1684,7 +1689,6 @@ fn wire_detach_on_high_index_node_across_sparse_and_dynamic_tables_dedups_sparse
             col.detached.capacity() <= 8,
             "sparse column detached buffer must stay O(1), not dense"
         );
-        assert!(col.relocated_epoch.is_empty());
         if col.row_count() == 1 {
             reattached_seen += 1;
             assert!(
@@ -1994,6 +1998,7 @@ fn paged_index_duplicate_patch_avoids_over_reserve_and_stride_256_hits_budget() 
             decls.extend_from_slice(&packed.to_le_bytes());
             decls.extend_from_slice(&0u32.to_le_bytes());
             decls.extend_from_slice(&0u32.to_le_bytes());
+            decls.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
             decls.resize(decls.len() + usize::from(words) * 4, 0u8);
             decls.resize(decls.len() + usize::from(words), 1u8);
             while !decls.len().is_multiple_of(4) {

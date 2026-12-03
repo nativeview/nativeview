@@ -280,6 +280,7 @@ fn wire_rejects_dos_and_structural_corruption_vectors() {
         b.extend_from_slice(&packed.to_le_bytes());
         b.extend_from_slice(&str_words.to_le_bytes());
         b.extend_from_slice(&res_words.to_le_bytes());
+        b.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
         for &d in defaults {
             b.extend_from_slice(&d.to_le_bytes());
         }

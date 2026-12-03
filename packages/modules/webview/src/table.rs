@@ -11,7 +11,8 @@ use nve_store::{NveTable, Str};
 #[nve_table(
     name = "nve.web_view",
     storage = "sparse",
-    flags = "publish"
+    flags = "publish",
+    priority = 120
 )]
 pub struct WebView {
     #[effect(realize, paint)]
