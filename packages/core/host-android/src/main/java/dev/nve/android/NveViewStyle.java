@@ -25,6 +25,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import java.lang.reflect.Method;
 import android.view.autofill.AutofillManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -528,16 +529,36 @@ final class NveViewStyle {
         }
     }
 
+    // Android API 36 `AccessibilityNodeInfo.CHECKED_STATE_*` constants + `setChecked(int)` handle,
+    // resolved reflectively so host libraries also compile cleanly against `compileSdk 35`.
+    private static final int A11Y_CHECKED_STATE_FALSE = 0;
+    private static final int A11Y_CHECKED_STATE_TRUE = 1;
+    private static final int A11Y_CHECKED_STATE_PARTIAL = 2;
+    private static final Method A11Y_SET_CHECKED_INT = findSetCheckedInt();
+
+    private static Method findSetCheckedInt() {
+        try {
+            return AccessibilityNodeInfo.class.getMethod("setChecked", int.class);
+        } catch (NoSuchMethodException ignored) {
+            return null;
+        }
+    }
+
     /** Tri-state `aria-checked` (API 36: `mixed` as a partial check; earlier: checked or not). */
     @SuppressWarnings("deprecation")
     private static void setChecked(AccessibilityNodeInfo info, int checked) {
-        if (Build.VERSION.SDK_INT >= 36) {
-            info.setChecked(checked == NveTables.Values.AriaTriState.TRUE ? AccessibilityNodeInfo.CHECKED_STATE_TRUE
-                    : checked == NveTables.Values.AriaTriState.MIXED ? AccessibilityNodeInfo.CHECKED_STATE_PARTIAL
-                    : AccessibilityNodeInfo.CHECKED_STATE_FALSE);
-        } else {
-            info.setChecked(checked == NveTables.Values.AriaTriState.TRUE);
+        if (Build.VERSION.SDK_INT >= 36 && A11Y_SET_CHECKED_INT != null) {
+            final int state = checked == NveTables.Values.AriaTriState.TRUE ? A11Y_CHECKED_STATE_TRUE
+                    : checked == NveTables.Values.AriaTriState.MIXED ? A11Y_CHECKED_STATE_PARTIAL
+                    : A11Y_CHECKED_STATE_FALSE;
+            try {
+                A11Y_SET_CHECKED_INT.invoke(info, state);
+                return;
+            } catch (ReflectiveOperationException ignored) {
+                // Fall through to legacy boolean `setChecked`.
+            }
         }
+        info.setChecked(checked == NveTables.Values.AriaTriState.TRUE);
     }
 
     /** Label, hint, role, heading, hidden, checked / selected, disabled, and test id for TalkBack. */

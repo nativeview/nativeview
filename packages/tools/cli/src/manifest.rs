@@ -156,6 +156,8 @@ pub struct AppSection {
 pub struct AppleSection {
     pub min_macos: String,
     pub min_ios: String,
+    /// `true` when `[apple].min_ios` was explicitly set in `nve.toml`.
+    pub min_ios_explicit: bool,
     pub url_schemes: Vec<String>,
     pub usage_descriptions: BTreeMap<String, String>,
     pub entitlements: BTreeMap<String, EntitlementValue>,
@@ -166,10 +168,19 @@ impl Default for AppleSection {
         Self {
             min_macos: "13.0".to_owned(),
             min_ios: "17.0".to_owned(),
+            min_ios_explicit: false,
             url_schemes: Vec::new(),
             usage_descriptions: BTreeMap::new(),
             entitlements: BTreeMap::new(),
         }
+    }
+}
+
+impl AppleSection {
+    /// Minimum iOS deployment target for React Native `rn-pkg` exports: defaults to `"15.1"`
+    /// (matching RN 0.76+ `min_ios_version_supported`) unless `[apple].min_ios` was explicitly set.
+    pub fn resolved_rn_min_ios(&self) -> &str {
+        if self.min_ios_explicit { &self.min_ios } else { "15.1" }
     }
 }
 
@@ -401,6 +412,7 @@ impl NveManifest {
                 Some(v) => emit::validate_apple_version("apple.min_ios", v)?,
                 None => "17.0".to_owned(),
             },
+            min_ios_explicit: raw.apple.min_ios.is_some(),
             url_schemes,
             usage_descriptions,
             entitlements,

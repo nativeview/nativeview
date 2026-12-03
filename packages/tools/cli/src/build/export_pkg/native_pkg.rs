@@ -62,6 +62,7 @@ pub(crate) fn format_rn_pkg_plan(
         app,
         sdk_root,
         manifest,
+        manifest.apple.resolved_rn_min_ios(),
         ctx,
         plan,
         platforms,
@@ -97,6 +98,7 @@ pub(crate) fn format_nitro_ui_pkg_plan(
         app,
         sdk_root,
         manifest,
+        manifest.apple.min_ios.as_str(),
         ctx,
         plan,
         platforms,
@@ -118,6 +120,7 @@ fn format_mobile_pkg_plan(
     app: &AppContext,
     sdk_root: &NveSdkRoot,
     manifest: &NveManifest,
+    min_ios: &str,
     ctx: &ExportContext,
     plan: &ResolvedBuildPlan,
     platforms: &ExportPlatformSelection,
@@ -158,7 +161,6 @@ fn format_mobile_pkg_plan(
 
     out.push_str("[3/4] iOS XCFramework (single combined staticlib shim)\n");
     if platforms.has_ios() {
-        let min_ios = manifest.apple.min_ios.as_str();
         let bridge_dir = ios_xcf_bridge_dir(&app.target_directory, app);
         for (enabled, triple) in [
             (platforms.ios_sim, IOS_SIM_RUST_TARGET),
@@ -288,7 +290,16 @@ pub(crate) fn build_rn_pkg(
     )?;
 
     stage_shared_mobile_hosts(sdk_root.path(), out_dir, ctx, false)?;
-    let notes = build_mobile_native_libs(app, sdk_root, manifest, ctx, out_dir, release, platforms)?;
+    let notes = build_mobile_native_libs(
+        app,
+        sdk_root,
+        manifest,
+        ctx,
+        out_dir,
+        release,
+        platforms,
+        manifest.apple.resolved_rn_min_ios(),
+    )?;
 
     Ok(BuiltExportPackage {
         target: BuildTarget::RnPkg,
@@ -347,7 +358,16 @@ pub(crate) fn build_nitro_ui_pkg(
     )?;
 
     stage_shared_mobile_hosts(sdk_root.path(), out_dir, ctx, true)?;
-    let notes = build_mobile_native_libs(app, sdk_root, manifest, ctx, out_dir, release, platforms)?;
+    let notes = build_mobile_native_libs(
+        app,
+        sdk_root,
+        manifest,
+        ctx,
+        out_dir,
+        release,
+        platforms,
+        manifest.apple.min_ios.as_str(),
+    )?;
 
     Ok(BuiltExportPackage {
         target: BuildTarget::NitroUiPkg,

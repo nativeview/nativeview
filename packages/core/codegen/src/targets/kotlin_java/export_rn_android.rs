@@ -103,9 +103,6 @@ pub(crate) fn emit_android_view_manager_kt(file: &HybridFileSpec, view: &HybridV
     if has_events || has_structs {
         writeln!(out, "import com.facebook.react.bridge.WritableMap");
     }
-    if has_events {
-        writeln!(out, "import com.facebook.react.common.MapBuilder");
-    }
     writeln!(out, "import com.facebook.react.module.annotations.ReactModule");
     writeln!(out, "import com.facebook.react.uimanager.SimpleViewManager");
     writeln!(out, "import com.facebook.react.uimanager.ThemedReactContext");
@@ -442,18 +439,18 @@ fn emit_event_constants(out: &mut CodeWriter, events: &[HybridEventSpec]) {
         out,
         "    override fun getExportedCustomDirectEventTypeConstants(): MutableMap<String, Any> {{"
     );
-    writeln!(out, "        val _builder = MapBuilder.builder<String, Any>()");
+    writeln!(out, "        return mutableMapOf(");
     for ev in events {
         let top = format!("top{}", event_stem_pascal(&ev.name));
         let handler = event_handler_name(&ev.name);
         writeln!(
             out,
-            "        _builder.put(\"{}\", MapBuilder.of(\"registrationName\", \"{}\"))",
+            "            \"{}\" to mapOf(\"registrationName\" to \"{}\"),",
             escape_kotlin_string(&top),
             escape_kotlin_string(&handler)
         );
     }
-    writeln!(out, "        return _builder.build()");
+    writeln!(out, "        )");
     writeln!(out, "    }}");
 }
 

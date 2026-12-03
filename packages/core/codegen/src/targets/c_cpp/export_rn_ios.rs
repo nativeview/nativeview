@@ -54,6 +54,7 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out, "#include <nve/host/value_tree.hpp>");
     writeln!(out, "#include <mutex>");
     writeln!(out, "#import <React/RCTConversions.h>");
+    writeln!(out, "#include <react/renderer/core/LayoutConstraints.h>");
     writeln!(
         out,
         "#import <react/renderer/components/{codegen_spec}/ComponentDescriptors.h>"

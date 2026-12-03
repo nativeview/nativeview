@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use nve_cli::manifest::NveManifest;
 
@@ -19,6 +20,14 @@ use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, NveSdkRoot};
 
 pub(super) const IOS_DEVICE_RUST_TARGET: &str = "aarch64-apple-ios";
+pub(super) const IOS_SIM_X86_64_RUST_TARGET: &str = "x86_64-apple-ios";
+
+/// Distinct staticlib stem inside `<IosModuleName>.xcframework` (`lib<IosModuleName>Core.a`) so
+/// CocoaPods does not collide `-l<IosModuleName>` between the ObjC++ pod archive and the Rust
+/// staticlib.
+pub(super) fn ios_xcf_staticlib_stem(ios_module_name: &str) -> String {
+    format!("{ios_module_name}Core")
+}
 
 /// Location of the generated combined `staticlib` bridge crate linking both the app crate (`rlib`)
 /// and `nve-runtime` (`rlib`) into one `.a` per iOS slice (zero duplicate Rust `std` symbols).
@@ -41,7 +50,7 @@ pub(super) fn ios_combined_staticlib_spec(
         working_dir: bridge_dir.to_path_buf(),
         package: pkg_name,
         package_id: String::new(),
-        artifact_name: ios_module_name.to_owned(),
+        artifact_name: ios_xcf_staticlib_stem(ios_module_name),
         kind: ArtifactKind::Staticlib,
         crate_type_override: None,
         target_triple: Some(rust_triple.to_owned()),
@@ -119,7 +128,7 @@ crate-type = ["staticlib"]
 nve_app_crate = {{ package = "{app_pkg}", path = "{app_dir}" }}
 nve_runtime_crate = {{ package = "nve-runtime", path = "{runtime_dir}" }}
 "#,
-        lib_name = escape_toml_str(&ctx.ios_module_name),
+        lib_name = escape_toml_str(&ios_xcf_staticlib_stem(&ctx.ios_module_name)),
         app_pkg = escape_toml_str(&app.package_name),
     );
     if !patch_section.trim().is_empty() {
@@ -235,6 +244,7 @@ pub(super) fn android_cmake_configure_args(
     args
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build_mobile_native_libs(
     app: &AppContext,
     sdk_root: &NveSdkRoot,
@@ -243,6 +253,7 @@ pub(super) fn build_mobile_native_libs(
     out_dir: &Path,
     release: bool,
     platforms: &ExportPlatformSelection,
+    min_ios: &str,
 ) -> Result<Vec<String>, String> {
     let mut notes = Vec::new();
     if platforms.has_ios() {
@@ -252,7 +263,7 @@ pub(super) fn build_mobile_native_libs(
             }
             notes.push("ios: skipped (non-macOS host)".to_owned());
         } else {
-            let xcf = build_ios_xcframework(app, sdk_root, manifest, ctx, out_dir, release, platforms)?;
+            let xcf = build_ios_xcframework(app, sdk_root, ctx, out_dir, release, platforms, min_ios)?;
             notes.push(format!("ios: {}", xcf.display()));
         }
     }
@@ -283,44 +294,104 @@ pub(super) fn build_mobile_native_libs(
     Ok(notes)
 }
 
+fn has_rust_target_installed(triple: &str) -> bool {
+    let Ok(out) = Command::new("rustc").args(["--print", "sysroot"]).output() else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    let sysroot = String::from_utf8_lossy(&out.stdout);
+    Path::new(sysroot.trim()).join("lib/rustlib").join(triple).is_dir()
+}
+
 fn build_ios_xcframework(
     app: &AppContext,
     sdk_root: &NveSdkRoot,
-    manifest: &NveManifest,
     ctx: &ExportContext,
     out_dir: &Path,
     release: bool,
     platforms: &ExportPlatformSelection,
+    min_ios: &str,
 ) -> Result<PathBuf, String> {
-    let min_ios = manifest.apple.min_ios.as_str();
     let bridge_dir = materialize_ios_xcf_bridge_crate(app, sdk_root, ctx)?;
     let headers_dir = sdk_root.path().join("packages/core/host-cxx/include");
+    let lib_stem = ios_xcf_staticlib_stem(&ctx.ios_module_name);
     let mut xcf_args = vec!["-create-xcframework".to_owned()];
 
-    for (enabled, triple, sdk_name) in [
-        (platforms.ios_sim, IOS_SIM_RUST_TARGET, "iphonesimulator"),
-        (platforms.ios_device, IOS_DEVICE_RUST_TARGET, "iphoneos"),
-    ] {
-        if !enabled {
-            continue;
-        }
-        let sdkroot = resolve_apple_sdk(sdk_name)?;
+    if platforms.ios_sim {
+        let sdkroot = resolve_apple_sdk("iphonesimulator")?;
         println!(
-            "==> Building single combined '{}' + nve-runtime staticlib ({triple})...",
+            "==> Building single combined '{}' + nve-runtime staticlib ({IOS_SIM_RUST_TARGET}, min_ios={min_ios})...",
             app.package_name
         );
-        let combined_lib = build_artifact(&ios_combined_staticlib_spec(
+        let sim_arm64 = build_artifact(&ios_combined_staticlib_spec(
             &bridge_dir,
             &ctx.ios_module_name,
             &app.target_directory,
-            triple,
+            IOS_SIM_RUST_TARGET,
+            release,
+            Some(&sdkroot),
+            min_ios,
+        ))?;
+        let sim_lib = if has_rust_target_installed(IOS_SIM_X86_64_RUST_TARGET) {
+            println!(
+                "==> Building single combined '{}' + nve-runtime staticlib ({IOS_SIM_X86_64_RUST_TARGET}, min_ios={min_ios})...",
+                app.package_name
+            );
+            let sim_x64 = build_artifact(&ios_combined_staticlib_spec(
+                &bridge_dir,
+                &ctx.ios_module_name,
+                &app.target_directory,
+                IOS_SIM_X86_64_RUST_TARGET,
+                release,
+                Some(&sdkroot),
+                min_ios,
+            ))?;
+            let fat_dir = bridge_dir.join("universal-sim");
+            fs::create_dir_all(&fat_dir)
+                .map_err(|e| format!("failed to create '{}': {e}", fat_dir.display()))?;
+            let fat_lib = fat_dir.join(format!("lib{lib_stem}.a"));
+            run_checked(
+                "lipo",
+                &[
+                    "-create".to_owned(),
+                    sim_arm64.display().to_string(),
+                    sim_x64.display().to_string(),
+                    "-output".to_owned(),
+                    fat_lib.display().to_string(),
+                ],
+            )?;
+            fat_lib
+        } else {
+            sim_arm64
+        };
+        xcf_args.extend([
+            "-library".to_owned(),
+            sim_lib.display().to_string(),
+            "-headers".to_owned(),
+            headers_dir.display().to_string(),
+        ]);
+    }
+
+    if platforms.ios_device {
+        let sdkroot = resolve_apple_sdk("iphoneos")?;
+        println!(
+            "==> Building single combined '{}' + nve-runtime staticlib ({IOS_DEVICE_RUST_TARGET}, min_ios={min_ios})...",
+            app.package_name
+        );
+        let device_lib = build_artifact(&ios_combined_staticlib_spec(
+            &bridge_dir,
+            &ctx.ios_module_name,
+            &app.target_directory,
+            IOS_DEVICE_RUST_TARGET,
             release,
             Some(&sdkroot),
             min_ios,
         ))?;
         xcf_args.extend([
             "-library".to_owned(),
-            combined_lib.display().to_string(),
+            device_lib.display().to_string(),
             "-headers".to_owned(),
             headers_dir.display().to_string(),
         ]);

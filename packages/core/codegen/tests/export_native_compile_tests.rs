@@ -115,9 +115,11 @@ fn real_clang_compiles_rn_ios_with_fabric_enabled() {
     let stubs_fabric = dir.join("stubs_fabric");
     let react_dir = stubs_react.join("React");
     let comp_dir = stubs_fabric.join("react/renderer/components").join(nve_codegen::rn_codegen_spec_name(&file));
+    let core_dir = stubs_fabric.join("react/renderer/core");
     let folly_dir = stubs_fabric.join("folly");
     std::fs::create_dir_all(&react_dir).unwrap();
     std::fs::create_dir_all(&comp_dir).unwrap();
+    std::fs::create_dir_all(&core_dir).unwrap();
     std::fs::create_dir_all(&folly_dir).unwrap();
 
     std::fs::write(
@@ -175,11 +177,7 @@ struct Size { Float width{0}; Float height{0}; };
 struct Rect { Size size{}; };
 struct LayoutMetrics { Rect frame{}; Float pointScaleFactor{2.0f}; };
 struct LayoutContext {};
-struct LayoutConstraints {
-  Size minimumSize{};
-  Size maximumSize{};
-  Size clamp(Size s) const { return s; }
-};
+struct LayoutConstraints;
 struct Props { using Shared = std::shared_ptr<const Props>; };
 struct EventEmitter { using Shared = std::shared_ptr<const EventEmitter>; };
 struct ShadowNodeTraits {
@@ -204,6 +202,20 @@ template <typename T> ComponentDescriptorProvider concreteComponentDescriptorPro
     )
     .unwrap();
     std::fs::write(react_dir.join("RCTConversions.h"), "#pragma once\n").unwrap();
+    std::fs::write(
+        core_dir.join("LayoutConstraints.h"),
+        r#"#pragma once
+#import <React/RCTViewComponentView.h>
+namespace facebook::react {
+struct LayoutConstraints {
+  Size minimumSize{};
+  Size maximumSize{};
+  Size clamp(Size s) const { return s; }
+};
+}
+"#,
+    )
+    .unwrap();
 
     std::fs::write(
         comp_dir.join("Props.h"),

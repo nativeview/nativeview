@@ -252,3 +252,40 @@ pub mod single {
     let rn_empty = export_rn(&single, &single.views[0]).expect("rn empty");
     assert!(rn_empty.ios_component_view_mm.content.contains("return &nve_get_interface;"));
 }
+
+#[test]
+fn android_package_preserves_underscores_and_escapes_kotlin_keywords() {
+    let spec = parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec(namespace = "dev.in.embed_card")]
+pub mod embed_card_spec {
+    #[nve_hybrid_view(name = "EmbedCard")]
+    pub trait EmbedCardSpec {
+        #[prop(default = 0)]
+        fn count(&self) -> i32;
+        #[event]
+        fn on_increment(&self, new_count: i32);
+    }
+}
+"#,
+    )
+    .expect("parse snake_case namespace spec");
+
+    let rn = export_rn(&spec, &spec.views[0]).expect("export_rn");
+    assert!(
+        rn.android_view_manager_kt.content.contains("package dev.`in`.embed_card\n"),
+        "expected underscores preserved and keyword escaped, got:\n{}",
+        &rn.android_view_manager_kt.content[..200]
+    );
+    assert!(rn.android_react_package_kt.content.contains("package dev.`in`.embed_card\n"));
+    assert!(
+        !rn.android_view_manager_kt.content.contains("MapBuilder"),
+        "RN Fabric ViewManager should avoid deprecated MapBuilder"
+    );
+
+    let nitro = export_nitro_ui(&spec, &spec.views[0]).expect("export_nitro_ui");
+    assert!(nitro.android_hybrid_kt.content.contains("package dev.`in`.embed_card\n"));
+
+    let compose = export_compose(&spec, &spec.views[0]).expect("export_compose");
+    assert!(compose.compose_kt.content.contains("package dev.`in`.embed_card\n"));
+}

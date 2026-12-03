@@ -1,7 +1,9 @@
 //! Shared helpers for exporting `#[nve_hybrid_view]` specs across all 6 target frameworks.
 
 use crate::error::CodegenError;
-use crate::naming::{kotlin_ident, strip_on_prefix, to_camel_case, to_pascal_case, to_snake_case};
+use crate::naming::{
+    kotlin_package_segment, strip_on_prefix, to_camel_case, to_pascal_case, to_snake_case,
+};
 
 /// Crate-level snake_case library stem shared by all views in `file` (`lib<stem>.so`,
 /// `<stem>_web.js`), ensuring multi-view specs load from one compiled crate binary while
@@ -22,11 +24,12 @@ pub fn nitro_ios_anchor_fn(view_name: &str) -> String {
     format!("nve_export_interface_{}", to_snake_case(view_name))
 }
 
-/// Kotlin-safe `package` header name with every dotted segment escaped via `kotlin_ident`.
+/// Kotlin-safe `package` header name preserving segment underscores/casing while backtick-escaping
+/// reserved Kotlin keywords.
 pub(crate) fn android_package_kotlin(file: &HybridFileSpec) -> String {
     file.android_package()
         .split('.')
-        .map(kotlin_ident)
+        .map(kotlin_package_segment)
         .collect::<Vec<_>>()
         .join(".")
 }

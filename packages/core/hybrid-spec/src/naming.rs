@@ -197,9 +197,7 @@ pub fn cpp_ident(raw: &str) -> String {
     }
 }
 
-/// Escapes reserved Kotlin keywords.
-pub fn kotlin_ident(raw: &str) -> String {
-    let mut ident = to_camel_case(raw);
+fn escape_kotlin_keyword(mut ident: String) -> String {
     if ident.chars().next().is_some_and(|c| c.is_ascii_digit()) {
         ident.insert(0, '_');
     }
@@ -210,6 +208,17 @@ pub fn kotlin_ident(raw: &str) -> String {
         | "while" => format!("`{ident}`"),
         _ => ident,
     }
+}
+
+/// Converts to camelCase and escapes reserved Kotlin keywords.
+pub fn kotlin_ident(raw: &str) -> String {
+    escape_kotlin_keyword(to_camel_case(raw))
+}
+
+/// Escapes a dotted Kotlin package segment without altering underscores or casing, keeping Kotlin
+/// `package` headers aligned 1-to-1 with Gradle `namespace` and RN `codegenConfig.android.javaPackageName`.
+pub fn kotlin_package_segment(raw: &str) -> String {
+    escape_kotlin_keyword(raw.trim().to_owned())
 }
 
 /// Escapes reserved Dart keywords.

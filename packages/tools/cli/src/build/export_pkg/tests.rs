@@ -205,10 +205,15 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert_eq!(rn_pkg_json["codegenConfig"]["name"], "EmbedCardSpec");
     assert_eq!(rn_pkg_json["codegenConfig"]["type"], "components");
     assert_eq!(rn_pkg_json["codegenConfig"]["jsSrcsDir"], "src");
+    assert_eq!(
+        rn_pkg_json["codegenConfig"]["ios"]["componentProvider"]["EmbedCard"],
+        "EmbedCardComponentView"
+    );
     assert_eq!(rn_pkg_json["codegenConfig"]["android"]["javaPackageName"], "dev.nve.embed_card");
 
     let podspec = emit_rn_podspec(&ctx, &manifest);
     assert!(podspec.contains("s.name         = \"NveEmbedCard\""));
+    assert!(podspec.contains("s.platforms    = { :ios => \"15.1\" }"));
     assert!(podspec.contains("s.vendored_frameworks = \"ios/NveEmbedCard.xcframework\""));
     assert!(podspec.contains("\"Security\", \"CoreFoundation\""));
     assert!(podspec.contains("s.libraries  = \"iconv\", \"c++\""));
@@ -216,7 +221,12 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(podspec.contains("NVE_WITH_RN_FABRIC=1"));
     assert!(podspec.contains("install_modules_dependencies(s)"));
 
+    let explicit_manifest = NveManifest::parse_toml("[apple]\nmin_ios = \"16.4\"\n").unwrap();
+    assert!(emit_rn_podspec(&ctx, &explicit_manifest).contains("s.platforms    = { :ios => \"16.4\" }"));
+    assert_eq!(super::native_libs::ios_xcf_staticlib_stem(&ctx.ios_module_name), "NveEmbedCardCore");
+
     let rn_gradle = emit_rn_android_build_gradle(&ctx, &manifest);
+    assert!(rn_gradle.contains("apply plugin: \"com.facebook.react\""));
     assert!(rn_gradle.contains("namespace \"dev.nve.embed_card\""));
     assert!(rn_gradle.contains("com.facebook.react:react-android"));
     assert!(!rn_gradle.contains("compose"), "rn-pkg must have zero Jetpack Compose");
@@ -305,12 +315,22 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(rn_out.join("src/EmbedCardNativeComponent.ts").is_file());
     assert!(!rn_out.join("src/EmbedCardNativeComponent.generated.ts").exists());
     let rn_mm = fs::read_to_string(rn_out.join("ios/EmbedCardComponentView.generated.mm")).unwrap();
+    assert!(rn_mm.contains("#include <react/renderer/core/LayoutConstraints.h>"));
     assert!(rn_mm.contains("#import <react/renderer/components/EmbedCardSpec/Props.h>"));
     assert!(rn_out.join("ios/nve-host/include/nve/canvas/canvas.hpp").is_file());
     assert!(rn_out.join("ios/nve-host/include/nve/svg/svg.hpp").is_file());
     assert!(!rn_out.join("ios/nve-host/include/module.modulemap").exists());
     assert!(rn_out.join("NveEmbedCard.podspec").is_file());
-    assert!(rn_out.join("android/src/main/java/dev/nve/embed_card/EmbedCardViewManager.generated.kt").is_file());
+    let rn_vm_kt = fs::read_to_string(
+        rn_out.join("android/src/main/java/dev/nve/embed_card/EmbedCardViewManager.generated.kt"),
+    )
+    .unwrap();
+    assert!(rn_vm_kt.contains("package dev.nve.embed_card\n"));
+    let rn_pkg_kt = fs::read_to_string(
+        rn_out.join("android/src/main/java/dev/nve/embed_card/EmbedCardReactPackage.generated.kt"),
+    )
+    .unwrap();
+    assert!(rn_pkg_kt.contains("package dev.nve.embed_card\n"));
     assert!(rn_out.join("android/src/main/java/dev/nve/android/NveAndroidViewSurface.java").is_file());
 
     assert!(nitro_out.join("src/specs/NativeEmbedCard.nitro.ts").is_file());
