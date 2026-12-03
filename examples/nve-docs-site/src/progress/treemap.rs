@@ -54,7 +54,8 @@ pub fn TreemapSection() -> Element {
         .height_px(440.0)
         .radius(10.0)
         .border(1.0, theme.border.default)
-        .overflow_mode(Overflow::Hidden);
+        .overflow_mode(Overflow::Hidden)
+        .at(MediaQuery::max_width(959), RowPatch::new().height_px(300.0));
 
     let level_badge_variant = |level: &str| match level {
         "L2" | "L3" | "L4" => BadgeVariant::Success,

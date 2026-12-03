@@ -174,7 +174,7 @@ pub(crate) fn SiteFooter() -> Element {
             ],
         ),
         (
-            "Hosts (All 10)",
+            "Hosts (All 12)",
             &[
                 ("Platform Matrix", "/docs/hosts/overview", false),
                 ("Apple AppKit & UIKit", "/docs/hosts/apple-macos-ios", false),
@@ -306,7 +306,7 @@ pub(crate) fn SiteFooter() -> Element {
                     }
                     text {
                         nve_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).color(theme.text.link),
-                        "nve_get_interface(1..=5) · Binary ABI"
+                        "nve_get_interface(1..=6) · Binary ABI"
                     }
                 }
             }

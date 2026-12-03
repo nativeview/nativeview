@@ -152,3 +152,25 @@ fn every_docs_content_file_is_embedded() {
     }
     assert!(count > 0, "docs/content has no embeddable files");
 }
+
+#[test]
+fn embedded_history_windows_are_bounded_to_60_points() {
+    assert!(
+        !nve_docs_site::progress::data::PROGRESS_HISTORY.is_empty(),
+        "PROGRESS_HISTORY must contain at least one entry"
+    );
+    assert!(
+        nve_docs_site::progress::data::PROGRESS_HISTORY.len() <= 60,
+        "PROGRESS_HISTORY exceeded 60-point bound: {}",
+        nve_docs_site::progress::data::PROGRESS_HISTORY.len()
+    );
+    assert!(
+        !nve_docs_site::benchmarks::data::BENCH_HISTORY_SNAPSHOTS.is_empty(),
+        "BENCH_HISTORY_SNAPSHOTS must contain at least one entry"
+    );
+    assert!(
+        nve_docs_site::benchmarks::data::BENCH_HISTORY_SNAPSHOTS.len() <= 60,
+        "BENCH_HISTORY_SNAPSHOTS exceeded 60-point bound: {}",
+        nve_docs_site::benchmarks::data::BENCH_HISTORY_SNAPSHOTS.len()
+    );
+}

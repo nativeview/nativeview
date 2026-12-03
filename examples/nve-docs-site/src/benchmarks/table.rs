@@ -35,7 +35,11 @@ fn apply_sort(
         sort_dir.set(next);
     } else {
         sort_col.set(col);
-        sort_dir.set(TableSortDirection::Ascending);
+        let default_dir = match col {
+            SortCol::Ops => TableSortDirection::Descending,
+            SortCol::Name | SortCol::Median => TableSortDirection::Ascending,
+        };
+        sort_dir.set(default_dir);
     }
 }
 
@@ -76,10 +80,10 @@ pub fn BenchmarkMetricsTable(
         let ord = match cur_col {
             SortCol::Name => a.name.cmp(b.name),
             SortCol::Median => a.median_ns.total_cmp(&b.median_ns),
-            SortCol::Ops => b
+            SortCol::Ops => a
                 .ops_per_sec
                 .unwrap_or(0.0)
-                .total_cmp(&a.ops_per_sec.unwrap_or(0.0)),
+                .total_cmp(&b.ops_per_sec.unwrap_or(0.0)),
         };
         if cur_dir == TableSortDirection::Descending {
             ord.reverse()
@@ -126,18 +130,21 @@ pub fn BenchmarkMetricsTable(
                 TableHead {
                     TableRow {
                         TableHeaderCell {
+                            test_id: Some("bench-sort-name".to_string()),
                             sort: col_sort_state(SortCol::Name),
                             on_sort: move |_| apply_sort(sort_col, sort_dir, SortCol::Name),
                             "Benchmark"
                         }
                         TableHeaderCell { "Layer / Suite" }
                         TableHeaderCell {
+                            test_id: Some("bench-sort-median".to_string()),
                             align: TableAlign::Right,
                             sort: col_sort_state(SortCol::Median),
                             on_sort: move |_| apply_sort(sort_col, sort_dir, SortCol::Median),
                             "Median"
                         }
                         TableHeaderCell {
+                            test_id: Some("bench-sort-ops".to_string()),
                             align: TableAlign::Right,
                             sort: col_sort_state(SortCol::Ops),
                             on_sort: move |_| apply_sort(sort_col, sort_dir, SortCol::Ops),
@@ -155,6 +162,7 @@ pub fn BenchmarkMetricsTable(
                             rsx! {
                                 TableRow {
                                     key: "bench-row-{entry.key}",
+                                    test_id: Some(format!("bench-row-{}", entry.key)),
                                     TableCell {
                                         text {
                                             nve_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).color(theme.text.primary),

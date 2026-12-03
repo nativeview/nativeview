@@ -15,10 +15,10 @@ use nve_ui::{
 use crate::landing::SiteFooter;
 use data::{
     BASELINE_BENCHMARKS, BASELINE_COMMIT, BASELINE_GENERATED_AT, BASELINE_MACHINE,
-    BASELINE_MACHINE_ID, BenchCategory, KITCHEN_SINK_BROTLI_BUDGET_KB, STUDIO_BROTLI_BUDGET_KB,
-    STUDIO_WASM_GZIP_KIB, WASM_BROTLI_BUDGET_KB, build_deterministic_spec, build_hot_path_bar_spec,
-    build_wall_clock_trend_spec, filtered_hot_bars, format_bytes, format_ns,
-    latest_deterministic_metrics, lookup_baseline,
+    BASELINE_MACHINE_ID, BenchCategory, KITCHEN_SINK_BROTLI_BUDGET_KIB, STUDIO_BROTLI_BUDGET_KIB,
+    build_deterministic_spec, build_hot_path_bar_spec, build_wall_clock_trend_spec,
+    filtered_hot_bars, format_metric_value, format_ns, friendly_deterministic_label,
+    latest_deterministic_metrics, lookup_baseline, wasm_budget_summary,
 };
 use table::BenchmarkMetricsTable;
 
@@ -54,14 +54,16 @@ pub fn BenchmarkExplorerPanel(
         .height_px(260.0)
         .radius(10.0)
         .border(1.0, theme.border.default)
-        .overflow_mode(Overflow::Hidden);
+        .overflow_mode(Overflow::Hidden)
+        .at(MediaQuery::max_width(959), RowPatch::new().height_px(200.0));
     let trend_chart_style = TypedStyle::new()
         .width_px(520.0)
         .max_width_pct(100.0)
         .height_px(230.0)
         .radius(10.0)
         .border(1.0, theme.border.default)
-        .overflow_mode(Overflow::Hidden);
+        .overflow_mode(Overflow::Hidden)
+        .at(MediaQuery::max_width(959), RowPatch::new().height_px(190.0));
 
     rsx! {
         view {
@@ -313,14 +315,20 @@ pub fn BenchmarksPage() -> Element {
     let meth_href = config.resolve_href("/docs/reference/benchmarks");
     let prog_href = config.resolve_href("/progress");
     let get_iface = lookup_baseline("rust::abi/nve_get_interface/lookup_interface")
-        .map_or("0.98 ns".to_owned(), |e| format_ns(e.median_ns));
+        .map_or_else(|| "—".to_owned(), |e| format_ns(e.median_ns));
     let cxx_dirty = lookup_baseline("cxx::scene_read_dirty_10_of_1000")
-        .map_or("15.8 ns".to_owned(), |e| format_ns(e.median_ns));
+        .map_or_else(|| "—".to_owned(), |e| format_ns(e.median_ns));
     let ssr_100 = lookup_baseline("rust::backend_web/render_html_100_rows")
-        .map_or("12.45 µs".to_owned(), |e| format_ns(e.median_ns));
+        .map_or_else(|| "—".to_owned(), |e| format_ns(e.median_ns));
     let taffy_1k = lookup_baseline("rust::backend_headless/taffy_layout/initial_rows/1000")
-        .map_or("1.77 ms".to_owned(), |e| format_ns(e.median_ns));
+        .map_or_else(|| "—".to_owned(), |e| format_ns(e.median_ns));
     let det_metrics = latest_deterministic_metrics();
+    let wasm_budget = wasm_budget_summary();
+    let wasm_tint = if wasm_budget.is_within_budget() {
+        theme.status.success.text
+    } else {
+        theme.status.danger.text
+    };
 
     let band_style = TypedStyle::new()
         .width_pct(100.0)
@@ -433,7 +441,7 @@ pub fn BenchmarksPage() -> Element {
                             BenchKpi { label: "Taffy Flexbox (1,000 rows)", value: taffy_1k, sub: "rust::backend_headless/taffy_layout" }
                         }
 
-                        // WASM Brotli Budget Gauge Card (nve_ui::Gauge + nve_ui::Progress)
+                        // WASM Release Budget Gauge Card (nve_ui::Gauge + nve_ui::Progress)
                         view {
                             test_id: "bench-wasm-budget-card",
                             nve_style: TypedStyle::new()
@@ -456,31 +464,38 @@ pub fn BenchmarksPage() -> Element {
                                     }
                                     text {
                                         nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                                        "Studio {STUDIO_WASM_GZIP_KIB:.1} KiB gz · {WASM_BROTLI_BUDGET_KB:.0} KB budget"
+                                        "Studio {wasm_budget.measured_kib:.1} KiB {wasm_budget.compression} / {wasm_budget.budget_kib:.0} KiB target"
+                                    }
+                                    text {
+                                        nve_style: TypedStyle::new().font_size(11.0).font_weight(600).color(wasm_tint),
+                                        "{wasm_budget.status_label()}"
                                     }
                                 }
                                 Gauge {
                                     test_id: Some("bench-wasm-gauge".to_string()),
-                                    value: STUDIO_WASM_GZIP_KIB,
+                                    value: wasm_budget.measured_kib,
                                     min: 0.0,
-                                    max: WASM_BROTLI_BUDGET_KB,
+                                    max: wasm_budget.budget_kib,
                                     style: GaugeStyle::CircularCapacity,
                                     label: Some("WASM Size".to_string()),
-                                    value_text: Some(format!("{:.0}%", (STUDIO_WASM_GZIP_KIB / WASM_BROTLI_BUDGET_KB) * 100.0)),
-                                    tint: Some(theme.status.success.text),
+                                    value_text: Some(format!("{:.0}%", wasm_budget.pct())),
+                                    tint: Some(wasm_tint),
                                 }
                             }
                             view {
                                 nve_style: TypedStyle::new().flex_col().gap(6.0),
                                 text {
                                     nve_style: TypedStyle::new().font_size(11.0).color(theme.text.secondary),
-                                    "Studio cap: {STUDIO_BROTLI_BUDGET_KB:.1} KB br · Kitchen Sink cap: {KITCHEN_SINK_BROTLI_BUDGET_KB:.1} KB br"
+                                    "Brotli caps: Studio {STUDIO_BROTLI_BUDGET_KIB:.1} KiB · Kitchen Sink {KITCHEN_SINK_BROTLI_BUDGET_KIB:.1} KiB"
                                 }
                                 Progress {
-                                    value: STUDIO_WASM_GZIP_KIB,
-                                    total: WASM_BROTLI_BUDGET_KB,
-                                    tint: Some(theme.status.success.text),
-                                    accessibility_label: Some("Studio WASM bundle size against 350 KB budget".to_string()),
+                                    value: wasm_budget.measured_kib,
+                                    total: wasm_budget.budget_kib.max(1.0),
+                                    tint: Some(wasm_tint),
+                                    accessibility_label: Some(format!(
+                                        "Studio WASM bundle size ({:.1} KiB {}) against {:.0} KiB budget",
+                                        wasm_budget.measured_kib, wasm_budget.compression, wasm_budget.budget_kib
+                                    )),
                                 }
                             }
                             if !det_metrics.is_empty() {
@@ -488,11 +503,12 @@ pub fn BenchmarksPage() -> Element {
                                     nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(6.0),
                                     for m in det_metrics {
                                         {
-                                            let short = m.key.rsplit('/').next().unwrap_or(m.key);
+                                            let label = friendly_deterministic_label(m.key);
+                                            let formatted = format_metric_value(m.value, m.unit);
                                             rsx! {
                                                 Badge {
                                                     key: "det-{m.key}",
-                                                    label: format!("{short}: {}", format_bytes(m.value)),
+                                                    label: format!("{label}: {formatted}"),
                                                     variant: BadgeVariant::Neutral,
                                                 }
                                             }
@@ -506,7 +522,7 @@ pub fn BenchmarksPage() -> Element {
                     // Cross-Layer Hot-Path Chart + Machine-Scoped & Deterministic Trend Charts
                     BenchmarkExplorerPanel { show_trends: true }
 
-                    // Full Semantic Sortable/Filterable Table of ALL 46 Live Metrics
+                    // Full Semantic Sortable/Filterable Table of All Live Metrics
                     view {
                         test_id: "bench-full-table-section",
                         nve_style: TypedStyle::new()

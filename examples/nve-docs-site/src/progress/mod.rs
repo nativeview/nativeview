@@ -35,6 +35,9 @@ pub fn ProgressPage() -> Element {
     let l1_count = PROGRESS_LEVEL_COUNTS[1];
     let l0_count = PROGRESS_LEVEL_COUNTS[0];
     let l3_l4_count = PROGRESS_LEVEL_COUNTS[3] + PROGRESS_LEVEL_COUNTS[4];
+    let l2_plus_count = l2_count + l3_l4_count;
+    let l3_l4_pct = (l3_l4_count as f64 / PROGRESS_TRACKED_DIRS.max(1) as f64) * 100.0;
+    let l0_summary_badge = format!("{l0_count} L0 Stubs · L3–L4: {l3_l4_pct:.0}%");
 
     let bench_href = config.resolve_href("/benchmarks");
     let readiness_spec = build_readiness_stacked_spec();
@@ -63,7 +66,8 @@ pub fn ProgressPage() -> Element {
         .height_px(240.0)
         .radius(10.0)
         .border(1.0, theme.border.default)
-        .overflow_mode(Overflow::Hidden);
+        .overflow_mode(Overflow::Hidden)
+        .at(MediaQuery::max_width(959), RowPatch::new().height_px(195.0));
 
     rsx! {
         view {
@@ -101,7 +105,7 @@ pub fn ProgressPage() -> Element {
                                 nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(8.0),
                                 Badge { label: format!("Updated {PROGRESS_UPDATED}"), variant: BadgeVariant::Accent }
                                 Badge { label: "docs/progress.json SSoT".to_string(), variant: BadgeVariant::Neutral }
-                                Badge { label: "Zero L0 Stubs · L3–L4: 0%".to_string(), variant: BadgeVariant::Success }
+                                Badge { label: l0_summary_badge, variant: BadgeVariant::Success }
                             }
                             view {
                                 accessibility_role: "heading",
@@ -187,7 +191,7 @@ pub fn ProgressPage() -> Element {
                                 }
                                 text {
                                     nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                                    "L2 Working Core: {l2_count} ({l2_plus_pct:.1}%) · L1 Prototype: {l1_count} ({l1_pct:.1}%) · L0 Stub: {l0_count} · L3–L4 Production/Gold: {l3_l4_count} (0%)"
+                                    "L2 Working Core: {l2_count} ({l2_plus_pct:.1}% L2+) · L1 Prototype: {l1_count} ({l1_pct:.1}%) · L0 Stub: {l0_count} ({l0_pct:.1}%) · L3–L4 Production/Gold: {l3_l4_count} ({l3_l4_pct:.1}%)"
                                 }
                             }
                             view {
@@ -206,7 +210,7 @@ pub fn ProgressPage() -> Element {
                                     nve_style: TypedStyle::new().flex_col().gap(2.0),
                                     text {
                                         nve_style: TypedStyle::new().font_size(13.0).font_weight(700).color(theme.status.success.text),
-                                        "{l2_count} / {PROGRESS_TRACKED_DIRS} at L2"
+                                        "{l2_plus_count} / {PROGRESS_TRACKED_DIRS} at L2+"
                                     }
                                     text {
                                         nve_style: TypedStyle::new().font_size(11.0).color(theme.text.secondary),
@@ -226,14 +230,15 @@ pub fn ProgressPage() -> Element {
                                     .max_width_pct(100.0)
                                     .height_px(96.0)
                                     .radius(8.0)
-                                    .overflow_mode(Overflow::Hidden),
+                                    .overflow_mode(Overflow::Hidden)
+                                    .at(MediaQuery::max_width(959), RowPatch::new().height_px(84.0)),
                             ),
                         }
                         Progress {
-                            value: l2_count as f32,
+                            value: l2_plus_count as f32,
                             total: PROGRESS_TRACKED_DIRS.max(1) as f32,
                             tint: Some(theme.status.success.text),
-                            accessibility_label: Some(format!("{l2_count} of {PROGRESS_TRACKED_DIRS} packages at L2 Working Core")),
+                            accessibility_label: Some(format!("{l2_plus_count} of {PROGRESS_TRACKED_DIRS} packages at L2+ Working Core")),
                         }
                     }
 

@@ -526,39 +526,114 @@ async function run() {
     await cdp.eval(`document.querySelector('[data-testid="docs-theme-mode-system"]').click()`);
     await cdp.waitFor(`window.__NVE_DOCS__.dark_mode === true`, 4000, "dark theme restore");
 
-    // Development & Benchmark Progression Dashboard: scroll to controls + charts, capture screenshot, test Log scale + category pills + Table view
+    // Live Progress Teaser & L4 nve-charts Benchmark Explorer on `/`: verify SVG charts, Log10/Linear switch, category filter & Table view
     await cdp.eval(`document.querySelector('[data-testid="bench-controls-bar"]').scrollIntoView({ block: "start" })`);
     await new Promise((r) => setTimeout(r, 200));
-    await cdp.waitFor(`!!document.querySelector('[data-testid="bench-latest-canvas"]')`, 4000, "benchmark NVE_DRAW1 canvas");
+    await cdp.waitFor(
+      `!!document.querySelector('[data-testid="bench-latest-chart"] svg') && !!document.querySelector('[data-testid="landing-maturity-chart"] svg')`,
+      4000,
+      "benchmark and maturity nve-charts SVGs"
+    );
     await cdp.capturePng(path.join(shotsDir, "landing-benchmarks.png"));
 
-    const yaxisBefore = await cdp.eval(`document.querySelector('[data-testid="bench-bar-yaxis"]')?.textContent || ""`);
+    await cdp.waitFor(
+      `document.querySelector('[data-testid="bench-scale-badge"]')?.textContent?.includes("Log10")`,
+      4000,
+      "initial Log10 scale badge"
+    );
     await cdp.eval(`document.querySelector('[data-testid="bench-log-scale"]').click()`);
     await cdp.waitFor(
-      `(document.querySelector('[data-testid="bench-bar-yaxis"]')?.textContent || "") !== ${JSON.stringify(yaxisBefore)}`,
+      `document.querySelector('[data-testid="bench-scale-badge"]')?.textContent?.includes("Linear")`,
       4000,
-      "benchmark Log scale toggle"
+      "benchmark Linear scale toggle"
     );
-    await cdp.eval(`document.querySelector('[data-testid="bench-filter-web-wasm"]').click()`);
+    await cdp.eval(`document.querySelector('[data-testid="bench-log-scale"]').click()`);
     await cdp.waitFor(
-      `!!document.querySelector('[data-testid="bench-card-web-ssr-payload"]') && !document.querySelector('[data-testid="bench-card-cmdbuf-encode"]')`,
+      `document.querySelector('[data-testid="bench-scale-badge"]')?.textContent?.includes("Log10")`,
       4000,
-      "benchmark Web & WASM category filter"
+      "benchmark Log10 scale restore"
+    );
+    await cdp.eval(`document.querySelector('[data-testid="bench-filter-cxx-scene"]').click()`);
+    await cdp.waitFor(
+      `document.querySelector('[data-testid="bench-bar-legend"]')?.textContent?.includes("cxx:") || document.querySelector('[data-testid="bench-bar-legend"]')?.textContent?.includes("scene_read")`,
+      4000,
+      "benchmark C++ SceneReader category filter"
     );
     await cdp.eval(`document.querySelector('[data-testid="bench-filter-all"]').click()`);
-    await cdp.waitFor(`!!document.querySelector('[data-testid="bench-card-cmdbuf-encode"]')`, 4000, "benchmark All filter restore");
+    await cdp.waitFor(
+      `document.querySelector('[data-testid="bench-bar-legend"]')?.textContent?.includes("get_iface")`,
+      4000,
+      "benchmark All filter restore"
+    );
     await cdp.eval(`document.querySelector('[data-testid="bench-table-toggle"]').click()`);
     await cdp.waitFor(
-      `!!document.querySelector('[data-testid="bench-latest-table"]') && !document.querySelector('[data-testid="bench-latest-canvas"]')`,
+      `!!document.querySelector('[data-testid="bench-latest-table"]') && !document.querySelector('[data-testid="bench-latest-chart"]')`,
       4000,
       "benchmark Table view toggle"
     );
     await cdp.eval(`document.querySelector('[data-testid="bench-table-toggle"]').click()`);
-    await cdp.waitFor(`!!document.querySelector('[data-testid="bench-latest-canvas"]')`, 4000, "benchmark Chart view restore");
-    console.log("    ✓ Development & Benchmark Progression dashboard (Log scale, category pills, Table view, landing-benchmarks.png) verified");
+    await cdp.waitFor(
+      `!!document.querySelector('[data-testid="bench-latest-chart"] svg')`,
+      4000,
+      "benchmark Chart view restore"
+    );
+    console.log("    ✓ Landing Live Progress teaser & nve-charts Benchmark Explorer (Log10/Linear, filters, Table view, landing-benchmarks.png) verified");
 
-    // SPA navigation from Landing -> Examples Gallery (/examples)
+    // SPA navigation from Landing -> /progress (treemap weighting/area/drawer + 30-module search)
     await cdp.eval(`window.__SPA_ALIVE__ = "yes";`);
+    await cdp.eval(`document.querySelector('[data-testid="docs-section-progress"]').click()`);
+    await cdp.waitFor(`location.pathname.endsWith("/progress") && !!document.querySelector('[data-testid="progress-page"]')`, 5000, "SPA pushState to /progress");
+    assert((await cdp.eval(`window.__SPA_ALIVE__`)) === "yes", "Progress nav reloaded the page!");
+    await cdp.waitFor(
+      `!!document.querySelector('[data-testid="progress-treemap-chart"] svg') && !!document.querySelector('[data-testid="progress-maturity-trend-chart"] svg')`,
+      4000,
+      "/progress nve-charts SVGs"
+    );
+    await cdp.eval(`document.querySelector('[data-testid="treemap-weight-equal"]').click()`);
+    await cdp.waitFor(`document.querySelector('[data-testid="treemap-weight-equal"]')?.getAttribute("aria-pressed") === "true"`, 4000, "treemap Equal weight toggle");
+    await cdp.eval(`document.querySelector('[data-testid="treemap-area-modules"]').click()`);
+    await cdp.eval(`document.querySelector('[data-testid="treemap-chip-modules-camera"]').click()`);
+    await cdp.waitFor(`document.querySelector('[data-testid="treemap-detail-drawer"]')?.textContent?.includes("modules/camera")`, 4000, "treemap detail drawer");
+    await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-testid="module-matrix-search"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setter.call(inp, "android");
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      `!!document.querySelector('[data-testid="module-row-camera"]') && !document.querySelector('[data-testid="module-row-island"]')`,
+      4000,
+      "module matrix leaf search"
+    );
+    console.log("    ✓ SPA /progress dashboard (treemap weighting/filter/drawer + 30-module matrix search) verified");
+
+    // SPA navigation from /progress -> /benchmarks (charts, WASM gauge, table search & Ops/s sort)
+    await cdp.eval(`document.querySelector('[data-testid="docs-section-benchmarks"]').click()`);
+    await cdp.waitFor(`location.pathname.endsWith("/benchmarks") && !!document.querySelector('[data-testid="benchmarks-page"]')`, 5000, "SPA pushState to /benchmarks");
+    assert((await cdp.eval(`window.__SPA_ALIVE__`)) === "yes", "Benchmarks nav reloaded the page!");
+    await cdp.waitFor(
+      `!!document.querySelector('[data-testid="bench-latest-chart"] svg') && !!document.querySelector('[data-testid="bench-wasm-gauge"]')`,
+      4000,
+      "/benchmarks SVG chart and WASM gauge"
+    );
+    await cdp.eval(`document.querySelector('[data-testid="bench-sort-ops"] button').click()`);
+    await cdp.waitFor(`document.querySelector('[data-testid="bench-sort-ops"]')?.getAttribute("aria-sort") === "descending"`, 4000, "benchmarks Ops/s descending sort");
+    await cdp.eval(`document.querySelector('[data-testid="bench-sort-ops"] button').click()`);
+    await cdp.waitFor(`document.querySelector('[data-testid="bench-sort-ops"]')?.getAttribute("aria-sort") === "ascending"`, 4000, "benchmarks Ops/s ascending sort");
+    await cdp.eval(`(() => {
+      const inp = document.querySelector('[data-testid="bench-table-search"]');
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+      setter.call(inp, "scene_read");
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    })()`);
+    await cdp.waitFor(
+      `!!document.querySelector('[data-testid="bench-row-cxx::scene_read_all_1000"]') && !document.querySelector('[data-testid="bench-row-rust::abi/nve_get_interface/lookup_interface"]')`,
+      4000,
+      "benchmarks table search filter"
+    );
+    console.log("    ✓ SPA /benchmarks dashboard (nve-charts SVG, WASM gauge, Ops/s sort & search) verified");
+
+    // SPA navigation from /benchmarks -> Examples Gallery (/examples)
     await cdp.eval(`document.querySelector('[data-testid="docs-section-examples"]').click()`);
     await cdp.waitFor(`location.pathname.endsWith("/examples")`, 5000, "SPA pushState to /examples");
     assert((await cdp.eval(`window.__SPA_ALIVE__`)) === "yes", "Examples nav reloaded the page!");

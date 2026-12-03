@@ -68,7 +68,7 @@ Legend: **✓** Verified live · **◐** Cross-compiled / off-target verified ·
 | [`accessibility`](packages/modules/accessibility) | L2 | Bridge | — | — | — | — | ◐ | — | — | — | — |
 | [`blur`](packages/modules/blur) | L1 | `NveTable` | ✓ | — | ✓ | — | ◐ | — | — | — | ◐ |
 | [`canvas`](packages/modules/canvas) | L1 | `NveTable` | ✓ | ✓ | — | — | — | — | — | — | — |
-| [`charts`](packages/modules/charts) | L2 | `NveTable` | ✓ | ✓ | — | — | — | — | — | — | — |
+| [`charts`](packages/modules/charts) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | — | — | — | — | — |
 | [`date-text`](packages/modules/date-text) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | [`gauge`](packages/modules/gauge) | L2 | `NveTable` | ✓ | ✓ | ✓ | ✓ | ✓ | — | — | — | — |
 | [`inspector`](packages/modules/inspector) | L2 | `NveTable` | ✓ | ✓ | — | — | — | — | — | — | — |
@@ -143,7 +143,7 @@ cargo nve dev --package nve-studio-workspace --pair --auto-ports --skia
 cargo nve dev wait examples/studio-workspace/src/lib.rs --require-host --json
 
 # 4. Build the static SSR docs + live /progress & /benchmarks dashboards locally
-cargo run --locked -p nve-cli -- docs build --content docs/content --out dist/docs --skip-wasm
+cargo run --locked -p nve-docs-site --bin nve-docs-site -- build --out dist/docs --skip-wasm
 ```
 
 ---

@@ -22,8 +22,12 @@ pub fn DevAndBenchProgression() -> Element {
     drop(snap);
 
     let (_, l1_pct, l2_plus_pct) = readiness_percentages();
-    let l2_count = PROGRESS_LEVEL_COUNTS[2];
+    let l0_count = PROGRESS_LEVEL_COUNTS[0];
     let l1_count = PROGRESS_LEVEL_COUNTS[1];
+    let l2_count = PROGRESS_LEVEL_COUNTS[2];
+    let l3_l4_count = PROGRESS_LEVEL_COUNTS[3] + PROGRESS_LEVEL_COUNTS[4];
+    let l2_plus_count = l2_count + l3_l4_count;
+    let l3_l4_pct = (l3_l4_count as f64 / PROGRESS_TRACKED_DIRS.max(1) as f64) * 100.0;
     let progress_href = config.resolve_href("/progress");
     let benchmarks_href = config.resolve_href("/benchmarks");
     let maturity_spec = build_maturity_trend_spec();
@@ -96,17 +100,17 @@ pub fn DevAndBenchProgression() -> Element {
                             nve_style: TypedStyle::new().flex_col().gap(8.0),
                             text {
                                 nve_style: TypedStyle::new().font_size(16.0).font_weight(700).color(theme.text.primary),
-                                "{l2_count} / {PROGRESS_TRACKED_DIRS} Packages at L2 Working Core ({PROGRESS_CARGO_CRATES} Crates)"
+                                "{l2_plus_count} / {PROGRESS_TRACKED_DIRS} Packages at L2+ Working Core ({PROGRESS_CARGO_CRATES} Crates)"
                             }
                             text {
                                 nve_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary).line_height_ratio(1.5),
-                                "Honest L0–L4 rubric: {l2_count} L2 Working Core ({l2_plus_pct:.0}%), {l1_count} L1 Prototype ({l1_pct:.0}%), 0 L0 stubs, and 0% L3–L4 until full multi-OS hardware QA lands."
+                                "Honest L0–L4 rubric: {l2_count} L2 Working Core ({l2_plus_pct:.0}% L2+), {l1_count} L1 Prototype ({l1_pct:.0}%), {l0_count} L0 stubs, and {l3_l4_count} ({l3_l4_pct:.0}%) at L3–L4 until full multi-OS hardware QA lands."
                             }
                             Progress {
-                                value: l2_count as f32,
+                                value: l2_plus_count as f32,
                                 total: PROGRESS_TRACKED_DIRS.max(1) as f32,
                                 tint: Some(theme.status.success.text),
-                                accessibility_label: Some("L2 Working Core readiness".to_string()),
+                                accessibility_label: Some("L2+ Working Core readiness".to_string()),
                             }
                         }
                         view {
@@ -124,7 +128,7 @@ pub fn DevAndBenchProgression() -> Element {
                                 onpress: move |_| navigate_to(state, DocsRoute::new("/progress")),
                                 text {
                                     nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(theme.text.link),
-                                    "Explore Progress & 100-Package Treemap →"
+                                    "Explore Progress & {PROGRESS_TRACKED_DIRS}-Package Treemap →"
                                 }
                             }
                             pressable {
@@ -164,7 +168,8 @@ pub fn DevAndBenchProgression() -> Element {
                                     .height_px(190.0)
                                     .radius(10.0)
                                     .border(1.0, theme.border.default)
-                                    .overflow_mode(Overflow::Hidden),
+                                    .overflow_mode(Overflow::Hidden)
+                                    .at(MediaQuery::max_width(959), RowPatch::new().height_px(165.0)),
                             ),
                         }
                     }

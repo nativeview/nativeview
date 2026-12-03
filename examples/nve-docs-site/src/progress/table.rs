@@ -76,6 +76,7 @@ pub fn ModuleMatrixSection() -> Element {
             contains_ascii_ci(m.id, q)
                 || contains_ascii_ci(m.summary, q)
                 || contains_ascii_ci(m.category, q)
+                || m.leaves.iter().any(|&(leaf, _)| contains_ascii_ci(leaf, q))
                 || m.gaps.iter().any(|g| contains_ascii_ci(g, q))
         })
         .collect();
@@ -109,7 +110,7 @@ pub fn ModuleMatrixSection() -> Element {
                     }
                     text {
                         nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                        "Every capability module under packages/modules/* listed individually. ✓ Verified live · ◐ Cross-verified · — N/A or planned."
+                        "Every capability module under packages/modules/* listed individually. ✓ Verified live · ◐ Cross-verified · ○ Stub · — N/A or planned."
                     }
                 }
                 view {
@@ -253,10 +254,10 @@ pub fn ModuleMatrixSection() -> Element {
                             } else {
                                 m.example_platforms.join(", ")
                             };
-                            let gap_label = if m.gaps.is_empty() {
-                                "None".to_string()
-                            } else {
-                                m.gaps[0].to_string()
+                            let gap_label = match m.gaps {
+                                [] => "None".to_string(),
+                                [only] => (*only).to_string(),
+                                [first, rest @ ..] => format!("{first} (+{})", rest.len()),
                             };
                             rsx! {
                                 TableRow {

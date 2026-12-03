@@ -7,7 +7,10 @@ use nve_tables::TestIdExt;
 use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::WebBackend;
 use nve_canvas::{Canvas, DrawList};
-use nve_tables::tables::TextContent;
+use nve_charts::{AxisScale, Chart, ChartSpec, TreemapWeighting};
+use nve_tables::tables::{
+    Accessibility, AriaTriState, TableSemantics, TableSortDirection, TextContent,
+};
 use nve_docs::{DocsViewport, default_component_registry};
 use nve_engine::{StoreBackend, StoreWireReplica};
 use nve_mdx::validate_site;
@@ -76,8 +79,7 @@ impl InteractiveHarness {
             .map_or(0, |dl| dl.len())
     }
 
-    fn press(&mut self, test_id: &str) {
-        let node_id = self.find(test_id);
+    fn press_node(&mut self, node_id: NodeId) {
         let mut batch = EventBatchBuf::new();
         batch.push_press(
             SurfaceId::ROOT,
@@ -88,12 +90,50 @@ impl InteractiveHarness {
         );
         assert!(
             self.surface.dispatch_events(batch.as_validated()),
-            "press on '{test_id}' should be handled"
+            "press on node {node_id:?} should be handled"
         );
         self.frame_id += 1;
         self.surface
             .commit_to(FrameId(self.frame_id), &mut self.backend)
             .expect("commit_to");
+    }
+
+    fn press(&mut self, test_id: &str) {
+        let node_id = self.find(test_id);
+        self.press_node(node_id);
+    }
+
+    fn chart_spec(&self, test_id: &str) -> ChartSpec {
+        let id = self.find(test_id);
+        let store = self.surface.store();
+        let row = store
+            .try_row::<Chart>(id)
+            .expect("Chart table row on ChartView");
+        store
+            .resource::<ChartSpec>(row.spec())
+            .expect("ChartSpec resource")
+            .to_owned()
+    }
+
+    fn table_sort_of(&self, test_id: &str) -> Option<TableSortDirection> {
+        let id = self.find(test_id);
+        self.surface
+            .store()
+            .try_row::<TableSemantics>(id)
+            .and_then(|r| r.sort())
+    }
+
+    fn table_body_row_texts(&self, table_test_id: &str) -> Vec<String> {
+        let table_id = self.find(table_test_id);
+        let store = self.surface.store();
+        let mut rows = Vec::new();
+        // Table children: [TableHead, TableBody] (optional Caption before)
+        if let Some(&tbody) = store.children(table_id).last() {
+            for &row_id in store.children(tbody) {
+                rows.push(self.collect_text(row_id));
+            }
+        }
+        rows
     }
 
     fn type_text(&mut self, test_id: &str, value: &str) {
@@ -268,10 +308,12 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
     assert!(h.maybe_find("landing-maturity-chart").is_some());
     assert!(h.maybe_find("bench-latest-chart").is_some());
 
-    // Toggle Log10 scale -> Linear and verify scale badge updates
+    // Toggle Log10 scale -> Linear and verify both badge AND actual ChartSpec::y_scale change
     assert!(h.text_of("bench-scale-badge").contains("Log10"));
+    assert_eq!(h.chart_spec("bench-latest-chart").y_scale, AxisScale::Log10);
     h.press("bench-log-scale");
     assert!(h.text_of("bench-scale-badge").contains("Linear"));
+    assert_eq!(h.chart_spec("bench-latest-chart").y_scale, AxisScale::Linear);
 
     // Filter to C++ SceneReader category -> updates bars
     h.press("bench-filter-cxx-scene");
@@ -283,29 +325,90 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
     assert!(h.maybe_find("bench-latest-table").is_some());
     assert!(h.maybe_find("bench-latest-chart").is_none());
 
-    // Verify interactive `/progress` dashboard: treemap weighting, area filter, detail drawer, 30 modules
+    // Verify interactive `/progress` dashboard: real ChartSpec mutations on treemap weight/area,
+    // detail drawer, leaf-name search in 30-module matrix, and Disclosure toggle
     let mut pr = InteractiveHarness::mount("/progress");
     assert!(pr.maybe_find("progress-page").is_some());
-    assert!(pr.maybe_find("progress-treemap-chart").is_some());
+    let tm_before = pr.chart_spec("progress-treemap-chart");
+    assert_eq!(tm_before.weighting, TreemapWeighting::Sqrt);
+    assert_eq!(tm_before.treemap_groups.len(), 7);
     assert!(pr.maybe_find("progress-modules-table").is_some());
     assert!(pr.maybe_find("module-row-camera").is_some());
     assert!(pr.maybe_find("module-row-charts").is_some());
     assert!(pr.maybe_find("module-row-widgets").is_some());
+
     pr.press("treemap-weight-equal");
+    assert_eq!(
+        pr.chart_spec("progress-treemap-chart").weighting,
+        TreemapWeighting::Equal,
+        "treemap-weight-equal must update ChartSpec::weighting"
+    );
     pr.press("treemap-area-modules");
+    assert_eq!(
+        pr.chart_spec("progress-treemap-chart").treemap_groups.len(),
+        1,
+        "treemap-area-modules must filter ChartSpec to 1 group"
+    );
     pr.press("treemap-chip-modules-camera");
     assert!(pr.text_of("treemap-detail-drawer").contains("modules/camera"));
+
+    // Search by platform leaf name ("android") matches modules with android leaf and excludes web-only modules
+    pr.type_text("module-matrix-search", "android");
+    assert!(pr.maybe_find("module-row-camera").is_some());
+    assert!(pr.maybe_find("module-row-island").is_none());
+    pr.type_text("module-matrix-search", "");
+
     pr.press("module-level-l1");
     assert!(pr.maybe_find("module-row-camera").is_none());
     assert!(pr.maybe_find("module-row-blur").is_some());
 
-    // Verify interactive `/benchmarks` dashboard: WASM gauge, trend charts, full 46-metric table
-    let bm = InteractiveHarness::mount("/benchmarks");
+    // Toggle UI Tier 2 Disclosure open & verify expanded state flips
+    let disc2_summary = pr.find("ui-tier-disclosure-2-summary");
+    assert_eq!(
+        pr.surface.store().try_row::<Accessibility>(disc2_summary).and_then(|a| a.expanded()),
+        Some(AriaTriState::False)
+    );
+    pr.press_node(disc2_summary);
+    assert_eq!(
+        pr.surface.store().try_row::<Accessibility>(pr.find("ui-tier-disclosure-2-summary")).and_then(|a| a.expanded()),
+        Some(AriaTriState::True)
+    );
+
+    // Verify interactive `/benchmarks` dashboard: WASM gauge, trend charts, search, and Ops/s sort parity
+    let mut bm = InteractiveHarness::mount("/benchmarks");
     assert!(bm.maybe_find("benchmarks-page").is_some());
     assert!(bm.maybe_find("bench-wasm-gauge").is_some());
     assert!(bm.maybe_find("bench-wall-trend-chart").is_some());
     assert!(bm.maybe_find("bench-det-trend-chart").is_some());
     assert!(bm.maybe_find("bench-all-metrics-table").is_some());
+
+    // Click Ops/s sort header -> Descending first (highest throughput row first, lookup_interface ~1.02G/s)
+    let ops_th = bm.find("bench-sort-ops");
+    let ops_btn = bm.surface.store().children(ops_th)[0];
+    bm.press_node(ops_btn);
+    assert_eq!(bm.table_sort_of("bench-sort-ops"), Some(TableSortDirection::Descending));
+    let rows_desc = bm.table_body_row_texts("bench-all-metrics-table");
+    assert!(
+        rows_desc.first().is_some_and(|r| r.contains("lookup_interface")),
+        "Ops/s descending must put highest-throughput lookup_interface first, got {:?}",
+        rows_desc.first()
+    );
+
+    // Click Ops/s sort header again -> Ascending (lowest throughput row first, nve2_wire_decode/10000 ~263/s)
+    let ops_btn_2 = bm.surface.store().children(bm.find("bench-sort-ops"))[0];
+    bm.press_node(ops_btn_2);
+    assert_eq!(bm.table_sort_of("bench-sort-ops"), Some(TableSortDirection::Ascending));
+    let rows_asc = bm.table_body_row_texts("bench-all-metrics-table");
+    assert!(
+        rows_asc.first().is_some_and(|r| r.contains("nve2_wire_decode/10000")),
+        "Ops/s ascending must put lowest-throughput nve2_wire_decode/10000 first, got {:?}",
+        rows_asc.first()
+    );
+
+    // Filter benchmark table via search input
+    bm.type_text("bench-table-search", "scene_read");
+    assert!(bm.maybe_find("bench-row-cxx::scene_read_all_1000").is_some());
+    assert!(bm.maybe_find("bench-row-rust::abi/nve_get_interface/lookup_interface").is_none());
 
     // Navigate via CTA to Examples Gallery and switch playgrounds
     let mut eg = InteractiveHarness::mount("/examples");

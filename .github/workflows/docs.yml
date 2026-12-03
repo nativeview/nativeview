@@ -90,6 +90,29 @@ jobs:
       - name: Build lazy-loaded WASM example apps (Studio & Kitchen Sink)
         run: ./hosts/web-shell/build.sh studio kitchen-sink
 
+      - name: Overlay bench-data history before docs build if orphan branch exists
+        run: |
+          set +e
+          git ls-remote --exit-code --heads origin bench-data >/dev/null 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            git fetch --no-tags --depth=1 origin bench-data
+            tmp="$(mktemp benchmarks/history.jsonl.XXXXXX)"
+            trap 'rm -f "$tmp"' EXIT
+            if git show FETCH_HEAD:history.jsonl > "$tmp" && [ -s "$tmp" ]; then
+              mv -f "$tmp" benchmarks/history.jsonl
+              echo "Staged origin/bench-data:history.jsonl into benchmarks/history.jsonl"
+            else
+              echo "origin/bench-data:history.jsonl missing or empty; keeping checked-in benchmarks/history.jsonl"
+            fi
+          elif [ "$rc" -eq 2 ]; then
+            echo "origin/bench-data not present yet; keeping checked-in benchmarks/history.jsonl"
+          else
+            echo "git ls-remote origin bench-data failed with exit code $rc" >&2
+            exit "$rc"
+          fi
+
       - name: Build static SSR Landing, Docs & Examples site
         run: |
           cargo run --locked -p nve-cli -- docs build \
@@ -98,18 +121,6 @@ jobs:
             --base-path /native-view-engine \
             --site-url https://samuelscheit.github.io/native-view-engine \
             --web-shell-dist hosts/web-shell
-
-      - name: Overlay bench-data history if orphan branch exists
-        run: |
-          mkdir -p dist/docs/data
-          if git ls-remote --exit-code --heads origin bench-data >/dev/null 2>&1; then
-            git fetch --no-tags --depth=1 origin bench-data
-            if git show FETCH_HEAD:history.jsonl > dist/docs/data/bench-history.jsonl 2>/dev/null; then
-              echo "Staged bench-data/history.jsonl into dist/docs/data/bench-history.jsonl"
-            fi
-          else
-            echo "origin/bench-data not present yet; keeping checked-in benchmarks/history.jsonl"
-          fi
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

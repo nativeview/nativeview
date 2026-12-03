@@ -1,6 +1,7 @@
 //! Live verified benchmark data embedded from `benchmarks/baseline.json` and
 //! `benchmarks/history.jsonl` at compile time plus `nve-charts` `ChartSpec` builders.
 
+use nve_charts::axes::truncate_label;
 use nve_charts::{
     AxisFormat, AxisScale, ChartColorSlot, ChartPoint, ChartReferenceLine, ChartSeries, ChartSpec,
 };
@@ -10,14 +11,89 @@ include!(concat!(
     "/embedded_benchmarks.generated.rs"
 ));
 
-/// WASM release Brotli budget target in KiB (`350 KB` ceiling).
-pub const WASM_BROTLI_BUDGET_KB: f32 = 350.0;
+/// WASM release gzip budget target in KiB (`350 KiB` ceiling).
+pub const WASM_GZIP_BUDGET_KIB: f32 = 350.0;
 /// Verified Studio WASM gzip size in KiB (`hosts/web-shell/build.sh` `wasm-release` + `wasm-opt -Oz`).
 pub const STUDIO_WASM_GZIP_KIB: f32 = 285.8;
 /// Studio WASM Brotli budget ceiling from `packages/tools/bench/src/wasm_bundle_size.rs` (316,416 B).
-pub const STUDIO_BROTLI_BUDGET_KB: f32 = 316.4;
+pub const STUDIO_BROTLI_BUDGET_KIB: f32 = 316_416.0 / 1024.0;
 /// Kitchen Sink WASM Brotli budget ceiling from `packages/tools/bench/src/wasm_bundle_size.rs` (315,392 B).
-pub const KITCHEN_SINK_BROTLI_BUDGET_KB: f32 = 315.4;
+pub const KITCHEN_SINK_BROTLI_BUDGET_KIB: f32 = 315_392.0 / 1024.0;
+
+/// Resolved WASM bundle size vs matching compression budget (all in KiB).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WasmBudgetSummary {
+    pub measured_kib: f32,
+    pub budget_kib: f32,
+    pub compression: &'static str,
+    pub from_history: bool,
+}
+
+impl WasmBudgetSummary {
+    pub fn is_within_budget(&self) -> bool {
+        self.measured_kib <= self.budget_kib
+    }
+
+    pub fn ratio(&self) -> f32 {
+        if self.budget_kib <= 0.0 {
+            return 0.0;
+        }
+        (self.measured_kib / self.budget_kib).clamp(0.0, 1.0)
+    }
+
+    pub fn pct(&self) -> f32 {
+        if self.budget_kib <= 0.0 {
+            return 0.0;
+        }
+        (self.measured_kib / self.budget_kib) * 100.0
+    }
+
+    pub fn status_label(&self) -> String {
+        if self.is_within_budget() {
+            format!("Within {:.0} KiB {} Budget", self.budget_kib, self.compression)
+        } else {
+            let over = self.measured_kib - self.budget_kib;
+            format!(
+                "Over {:.0} KiB {} Budget (+{over:.1} KiB)",
+                self.budget_kib, self.compression
+            )
+        }
+    }
+}
+
+/// Resolves the live WASM bundle budget from `benchmarks/history.jsonl` if any `wasm::*` bytes
+/// metric is present, falling back to the verified Studio gzip KiB baseline against the matching
+/// 350 KiB gzip ceiling (strictly matching units and compression).
+pub fn wasm_budget_summary() -> WasmBudgetSummary {
+    for snap in BENCH_HISTORY_SNAPSHOTS.iter().rev() {
+        for m in snap.metrics {
+            if m.unit == "bytes" && m.key.starts_with("wasm::") {
+                let is_br = m.key.contains("brotli") || m.key.ends_with("_br");
+                let compression = if is_br { "Brotli" } else { "gzip" };
+                let default_budget = if is_br {
+                    STUDIO_BROTLI_BUDGET_KIB
+                } else {
+                    WASM_GZIP_BUDGET_KIB
+                };
+                let budget_kib = m
+                    .budget
+                    .map_or(default_budget, |b| (b / 1024.0) as f32);
+                return WasmBudgetSummary {
+                    measured_kib: (m.value / 1024.0) as f32,
+                    budget_kib,
+                    compression,
+                    from_history: true,
+                };
+            }
+        }
+    }
+    WasmBudgetSummary {
+        measured_kib: STUDIO_WASM_GZIP_KIB,
+        budget_kib: WASM_GZIP_BUDGET_KIB,
+        compression: "gzip",
+        from_history: false,
+    }
+}
 
 /// Benchmark family filter categories covering every live `rust::*` and `cxx::*` entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,17 +214,39 @@ pub fn format_bytes(bytes: f64) -> String {
     }
 }
 
-/// Short readable label for a metric key when plotted on a bar chart X-axis.
+/// Formats a history metric strictly according to its declared `unit`.
+pub fn format_metric_value(value: f64, unit: &str) -> String {
+    match unit {
+        "bytes" => format_bytes(value),
+        "ns" => format_ns(value),
+        "allocs" => format!("{value:.0} allocs"),
+        "count" => format!("{value:.0}"),
+        other => format!("{value:.1} {other}"),
+    }
+}
+
+/// Human-readable label for deterministic `NVE2` / runtime wire metrics.
+pub fn friendly_deterministic_label(key: &str) -> String {
+    match key {
+        "runtime::nve2_wire/frame0_empty_bytes" => "Frame-0 empty".to_owned(),
+        "runtime::nve2_wire/rows_100_init_bytes" => "100-row init".to_owned(),
+        "runtime::nve2_wire/rows_1000_init_bytes" => "1,000-row init".to_owned(),
+        "runtime::nve2_wire/rows_1000_patch_10_bytes" => "1,000-row 10-patch".to_owned(),
+        other => other
+            .rsplit('/')
+            .next()
+            .unwrap_or(other)
+            .replace('_', " "),
+    }
+}
+
+/// Short UTF-8-safe label for a metric key when plotted on a bar chart X-axis.
 pub fn short_metric_label(entry: &EmbeddedBaselineEntry) -> String {
     if let Some(&(short, _)) = HOT_PATH_KEYS.iter().find(|&&(_, k)| k == entry.key) {
         return short.to_owned();
     }
     let tail = entry.name.rsplit('/').next().unwrap_or(entry.name);
-    if tail.len() <= 14 {
-        tail.to_owned()
-    } else {
-        format!("{}…", &tail[..13])
-    }
+    truncate_label(tail, 14)
 }
 
 /// Returns the bars to display in the hot-path comparison chart for `category`.
@@ -283,8 +381,6 @@ pub fn build_deterministic_spec() -> ChartSpec {
         return spec;
     }
 
-    // With 1 deterministic snapshot recorded so far, show the exact byte breakdown cleanly on
-    // a log10 bar chart with explicit Y-axis byte labels and a 350 KB reference line.
     let metrics = latest_deterministic_metrics();
     let pairs: [(&str, &str); 4] = [
         ("Empty F0", "runtime::nve2_wire/frame0_empty_bytes"),
@@ -300,6 +396,7 @@ pub fn build_deterministic_spec() -> ChartSpec {
             labels.push(short.to_owned());
         }
     }
+    let budget = wasm_budget_summary();
     ChartSpec::bar()
         .show_axes(true)
         .show_grid(true)
@@ -309,7 +406,10 @@ pub fn build_deterministic_spec() -> ChartSpec {
         .x_labels(labels)
         .series(ChartSeries::new("Wire Bytes", ChartColorSlot::Series3).points(pts))
         .reference_line(
-            ChartReferenceLine::y_threshold(WASM_BROTLI_BUDGET_KB * 1024.0, "350 KB")
-                .color_slot(ChartColorSlot::Threshold),
+            ChartReferenceLine::y_threshold(
+                budget.budget_kib * 1024.0,
+                format!("{:.0} KiB", budget.budget_kib),
+            )
+            .color_slot(ChartColorSlot::Threshold),
         )
 }
