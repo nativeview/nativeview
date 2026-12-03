@@ -1,0 +1,531 @@
+//! Skia `Canvas` display-list renderer with unified `CosmicTextEngine`
+//! `TextBlob` shaping and per-presenter bounded `SlabLru` GPU/CPU caches.
+
+use std::cell::RefCell;
+use std::sync::Arc;
+
+use nve_abi::ColorRgba;
+#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+use skia_safe::gpu::DirectContext;
+use skia_safe::{Canvas, Color, FontMgr, Matrix, Paint, PaintStyle, RRect, Rect};
+
+#[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+pub(crate) use crate::gpu::cpu_surface::read_surface_to_pixel_buffer;
+pub use crate::gpu::cpu_surface::{CpuSkiaSurface, GpuSurfaceBackend};
+pub use crate::gpu::renderer_cache::RendererCacheStats;
+use crate::gpu::paragraph_blob::paint_paragraph_cached;
+use crate::gpu::renderer_cache::SkiaRendererCaches;
+use crate::gpu::sanitize_scale_factor;
+use super::graphics::draw_rounded_rect_gradient;
+use super::primitives::{
+    apply_clip, draw_border_rrect, draw_fill_rrect, draw_image_cached, draw_shadow_cached,
+    draw_text_cached, FramePaints,
+};
+use crate::text::{CosmicTextEngine, TextAlign};
+use crate::{DisplayList, PaintOp};
+
+#[inline]
+pub(crate) fn to_skia_color(c: ColorRgba) -> Color {
+    Color::from_argb(c.a, c.r, c.g, c.b)
+}
+
+/// Paints an NVE retained [`DisplayList`] (or retained scene) directly onto any
+/// [`skia_safe::Canvas`], shaping text with `CosmicTextEngine` (HarfBuzz) and caching
+/// `Typeface`, `TextBlob`, `Image`, plugin pictures, and blur `MaskFilter`s per presenter via
+/// bounded `SlabLru`s.
+pub struct SkiaCanvasRenderer {
+    pub(crate) font_mgr: FontMgr,
+    pub(crate) text_engine: Arc<CosmicTextEngine>,
+    pub(crate) caches: RefCell<SkiaRendererCaches>,
+}
+
+impl Default for SkiaCanvasRenderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SkiaCanvasRenderer {
+    pub fn new() -> Self {
+        Self::with_text_engine(CosmicTextEngine::shared())
+    }
+
+    pub fn with_text_engine(text_engine: Arc<CosmicTextEngine>) -> Self {
+        Self {
+            font_mgr: FontMgr::new(),
+            text_engine,
+            caches: RefCell::new(SkiaRendererCaches::new()),
+        }
+    }
+
+    pub fn font_mgr(&self) -> &FontMgr {
+        &self.font_mgr
+    }
+
+    pub fn text_engine(&self) -> &Arc<CosmicTextEngine> {
+        &self.text_engine
+    }
+
+    /// Returns a snapshot of cache hit/miss/upload/eviction counters and live byte footprint.
+    pub fn cache_stats(&self) -> RendererCacheStats {
+        self.caches.borrow().stats()
+    }
+
+    /// Resets hit/miss/upload counters without evicting live cached entries.
+    pub fn reset_cache_stats(&self) {
+        self.caches.borrow_mut().reset_stats();
+    }
+
+    /// Immediately drops all GPU-backed textures retained by this renderer.
+    pub fn evict_gpu_caches(&self) {
+        self.caches.borrow_mut().evict_gpu_entries();
+    }
+
+
+    /// Trims renderer caches (GPU textures, image/plugin caches, text blobs) according to `level`,
+    /// preserving zero-copy mmap base typefaces.
+    pub fn trim_memory(&self, level: crate::gpu::MemoryPressureLevel) {
+        self.caches.borrow_mut().trim_memory(level);
+    }
+
+    /// Drops all cached typefaces, text blobs, images, plugins, and blur filters.
+    pub fn clear_caches(&self) {
+        self.caches.borrow_mut().clear_all();
+    }
+
+    pub(crate) fn paint_display_list_opt_plugins(
+        &self,
+        display_list: &DisplayList,
+        canvas: &Canvas,
+        scale_factor: f32,
+        plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+    ) {
+        self.paint_display_list_inner(
+            display_list,
+            canvas,
+            scale_factor,
+            plugins,
+            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+            None,
+        );
+    }
+
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    pub(crate) fn paint_display_list_with_gpu_context(
+        &self,
+        display_list: &DisplayList,
+        canvas: &Canvas,
+        scale_factor: f32,
+        plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+        direct_context: Option<&mut DirectContext>,
+    ) {
+        self.paint_display_list_inner(display_list, canvas, scale_factor, plugins, direct_context);
+    }
+
+    pub(crate) fn paint_scene_opt_plugins(
+        &self,
+        scene: &crate::retained::CompositorScene,
+        canvas: &Canvas,
+        scale_factor: f32,
+        plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+    ) {
+        let mut caches = self.caches.borrow_mut();
+        crate::retained::paint_scene_onto_skia_canvas(
+            scene,
+            canvas,
+            &self.font_mgr,
+            &self.text_engine,
+            &mut caches,
+            scale_factor,
+            None,
+            plugins,
+            #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+            None,
+        );
+    }
+
+    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+    pub(crate) fn paint_scene_with_gpu_context(
+        &self,
+        scene: &crate::retained::CompositorScene,
+        canvas: &Canvas,
+        scale_factor: f32,
+        plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+        direct_context: Option<&mut DirectContext>,
+    ) {
+        let mut caches = self.caches.borrow_mut();
+        crate::retained::paint_scene_onto_skia_canvas(
+            scene,
+            canvas,
+            &self.font_mgr,
+            &self.text_engine,
+            &mut caches,
+            scale_factor,
+            None,
+            plugins,
+            direct_context,
+        );
+    }
+
+    fn paint_display_list_inner(
+        &self,
+        display_list: &DisplayList,
+        canvas: &Canvas,
+        scale_factor: f32,
+        plugins: Option<crate::gpu::SkiaPluginContext<'_>>,
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        mut direct_context: Option<&mut DirectContext>,
+    ) {
+        // One epoch per painted frame: newly visible images preempt scrolled-past decode jobs.
+        crate::ImageCache::shared().advance_frame_epoch();
+        let scale = sanitize_scale_factor(scale_factor);
+        let saved = canvas.save();
+        if (scale - 1.0).abs() > f32::EPSILON {
+            canvas.scale((scale, scale));
+        }
+
+        let mut caches = self.caches.borrow_mut();
+        #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+        let context_tag = caches.sync_gpu_context(direct_context.as_deref_mut());
+        #[cfg(not(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d")))]
+        let context_tag = 0u32;
+        if let Some((_, registry)) = plugins {
+            caches.plugins.forget_removed_nodes(registry.removed_nodes());
+        }
+        caches.external_textures.begin_frame();
+
+        let mut paints = FramePaints::new();
+        let mut save_depth = 0usize;
+
+        for op in &display_list.ops {
+            match op {
+                PaintOp::SaveOpacity(alpha) => {
+                    let safe_alpha = if alpha.is_finite() {
+                        alpha.clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    if safe_alpha >= 0.999 {
+                        canvas.save();
+                    } else {
+                        canvas.save_layer_alpha_f(None, safe_alpha);
+                    }
+                    save_depth += 1;
+                }
+                PaintOp::Restore => {
+                    if save_depth > 0 {
+                        canvas.restore();
+                        save_depth -= 1;
+                    }
+                }
+                PaintOp::PushClip { rect, radius } => {
+                    canvas.save();
+                    save_depth += 1;
+                    apply_clip(canvas, *rect, *radius);
+                }
+                PaintOp::PopClip => {
+                    if save_depth > 0 {
+                        canvas.restore();
+                        save_depth -= 1;
+                    }
+                }
+                PaintOp::PushTransform { matrix } => {
+                    canvas.save();
+                    save_depth += 1;
+                    if matrix.iter().all(|v| v.is_finite()) {
+                        let m = Matrix::new_all(
+                            matrix[0], matrix[2], matrix[4],
+                            matrix[1], matrix[3], matrix[5],
+                            0.0, 0.0, 1.0,
+                        );
+                        canvas.concat(&m);
+                    }
+                }
+                PaintOp::PopTransform => {
+                    if save_depth > 0 {
+                        canvas.restore();
+                        save_depth -= 1;
+                    }
+                }
+                PaintOp::DrawShadow {
+                    rect,
+                    radius,
+                    offset_x,
+                    offset_y,
+                    blur_radius,
+                    spread_radius,
+                    color,
+                    border_width,
+                    inset,
+                } => {
+                    if *inset {
+                        crate::gpu::skia_primitives::draw_inset_shadow_cached(
+                            canvas,
+                            &mut caches,
+                            &mut paints.shadow,
+                            *rect,
+                            *radius,
+                            *border_width,
+                            *offset_x,
+                            *offset_y,
+                            *blur_radius,
+                            *spread_radius,
+                            *color,
+                        );
+                    } else {
+                        draw_shadow_cached(
+                            canvas,
+                            &mut caches,
+                            &mut paints.shadow,
+                            *rect,
+                            *radius,
+                            *offset_x,
+                            *offset_y,
+                            *blur_radius,
+                            *spread_radius,
+                            *color,
+                            context_tag == 0,
+                        );
+                    }
+                }
+                PaintOp::FillRoundedRect {
+                    rect,
+                    radius,
+                    color,
+                } => {
+                    draw_fill_rrect(canvas, &mut paints.fill, *rect, *radius, *color);
+                }
+                PaintOp::FillRoundedRectGradient {
+                    rect,
+                    radius,
+                    gradient,
+                } => {
+                    draw_rounded_rect_gradient(
+                        canvas,
+                        *rect,
+                        *radius,
+                        gradient,
+                        &mut paints.gradient,
+                        &mut caches.grad_scratch,
+                    );
+                }
+                PaintOp::StrokeRoundedRect {
+                    rect,
+                    radius,
+                    width,
+                    color,
+                } => {
+                    draw_border_rrect(canvas, &mut paints.fill, *rect, *radius, *width, *color);
+                }
+                PaintOp::DrawText {
+                    rect,
+                    text,
+                    font_size,
+                    font_weight,
+                    text_align,
+                    color,
+                } => {
+                    draw_text_cached(
+                        canvas,
+                        &self.font_mgr,
+                        &self.text_engine,
+                        &mut caches,
+                        &mut paints.text,
+                        *rect,
+                        text,
+                        *font_size,
+                        *font_weight,
+                        *text_align,
+                        *color,
+                    );
+                }
+                PaintOp::DrawParagraph { rect, paragraph } => {
+                    paint_paragraph_cached(
+                        canvas,
+                        &self.font_mgr,
+                        &self.text_engine,
+                        &mut caches,
+                        &mut paints.fill,
+                        &mut paints.text,
+                        *rect,
+                        paragraph,
+                    );
+                }
+                PaintOp::DrawImage {
+                    rect,
+                    radius,
+                    src,
+                    fit,
+                    sampling,
+                    resolved,
+                } => {
+                    draw_image_cached(
+                        canvas,
+                        &mut caches,
+                        &paints.image,
+                        *rect,
+                        *radius,
+                        src,
+                        *resolved,
+                        *fit,
+                        *sampling,
+                        scale,
+                        nve_store::ResourceId::NONE,
+                        plugins.as_ref().map(|p| p.0),
+                        context_tag,
+                        #[cfg(any(
+                            feature = "skia-metal",
+                            feature = "skia-vulkan",
+                            feature = "skia-d3d"
+                        ))]
+                        direct_context.as_deref_mut(),
+                    );
+                }
+                PaintOp::PluginBeforeBorders {
+                    node_id,
+                    rect,
+                    radius,
+                    inherited_text_color,
+                    plugin_epoch,
+                }
+                | PaintOp::Plugin {
+                    node_id,
+                    rect,
+                    radius,
+                    inherited_text_color,
+                    plugin_epoch,
+                } => {
+                    if let Some(plugins) = plugins {
+                        let phase = if matches!(op, PaintOp::PluginBeforeBorders { .. }) {
+                            crate::table_system::SkiaPaintPhase::BeforeBorders
+                        } else {
+                            crate::table_system::SkiaPaintPhase::Foreground
+                        };
+                        crate::gpu::external_texture::draw_plugin_op(
+                            canvas,
+                            &self.font_mgr,
+                            &self.text_engine,
+                            &mut caches,
+                            &paints.image,
+                            *node_id,
+                            *plugin_epoch,
+                            phase,
+                            *rect,
+                            *radius,
+                            *inherited_text_color,
+                            context_tag,
+                            plugins,
+                            #[cfg(any(
+                                feature = "skia-metal",
+                                feature = "skia-vulkan",
+                                feature = "skia-d3d"
+                            ))]
+                            direct_context.as_deref_mut(),
+                        );
+                    }
+                }
+            }
+        }
+
+        caches.external_textures.sweep_unseen();
+        canvas.restore_to_count(saved);
+    }
+
+    /// Paints a compact translucent developer HUD status banner directly on a Skia [`Canvas`]
+    /// using the unified `CosmicTextEngine` + `TextBlob` pipeline (zero `draw_str`).
+    pub fn paint_hud_banner(&self, canvas: &Canvas, scale_factor: f32, banner: &str) {
+        if banner.is_empty() {
+            return;
+        }
+        let scale = sanitize_scale_factor(scale_factor);
+        let saved = canvas.save();
+        if (scale - 1.0).abs() > f32::EPSILON {
+            canvas.scale((scale, scale));
+        }
+
+        let font_size = 12.0;
+        let (text_w, text_h) = self.text_engine.measure_text(banner, font_size, None);
+        let pad_x = 10.0;
+        let box_w = (text_w + pad_x * 2.0).max(96.0);
+        let box_h = (text_h + 8.0).max(24.0);
+        let rect = Rect::from_xywh(10.0, 10.0, box_w, box_h);
+
+        let mut bg = Paint::default();
+        bg.set_anti_alias(true);
+        bg.set_color(Color::from_argb(218, 15, 23, 42));
+        canvas.draw_rrect(RRect::new_rect_xy(rect, 6.0, 6.0), &bg);
+
+        let mut border = Paint::default();
+        border.set_anti_alias(true);
+        border.set_style(PaintStyle::Stroke);
+        border.set_stroke_width(1.0);
+        border.set_color(Color::from_argb(180, 56, 189, 248));
+        canvas.draw_rrect(RRect::new_rect_xy(rect, 6.0, 6.0), &border);
+
+        let text_y = 10.0 + ((box_h - text_h) * 0.5).max(2.0);
+        let style = crate::PluginTextStyle {
+            font_size,
+            font_weight: 400,
+            color: nve_store::Rgba::rgb(226, 232, 240),
+            monospace: false,
+        };
+        let mut caches = self.caches.borrow_mut();
+        let c = &mut *caches;
+        crate::table_system::draw_shaped_or_bitmap(
+            canvas, &self.font_mgr, &self.text_engine, &mut c.base_typefaces, &mut c.shaped_scratch,
+            &mut c.stats.typeface_hits, &mut c.stats.typeface_misses, banner, 10.0 + pad_x, text_y, style,
+        );
+
+        canvas.restore_to_count(saved);
+    }
+
+    /// Builds or fetches a cached `TextBlob` for `text` (exposes warm-path zero-alloc testing).
+    pub fn build_cached_text_blob(
+        &self,
+        text: &str,
+        font_size: f32,
+        font_weight: u16,
+        text_align: TextAlign,
+        wrap_width: Option<f32>,
+        align_width: f32,
+    ) -> Option<skia_safe::TextBlob> {
+        self.caches.borrow_mut().get_or_build_text_blob(
+            &self.font_mgr,
+            &self.text_engine,
+            text,
+            font_size,
+            font_weight,
+            text_align,
+            wrap_width,
+            align_width,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn resolve_typeface_for_test(
+        &self,
+        face_id: cosmic_text::fontdb::ID,
+        weight: u16,
+    ) -> Option<skia_safe::Typeface> {
+        self.caches.borrow_mut().resolve_typeface_for_test(
+            &self.font_mgr,
+            &self.text_engine,
+            face_id,
+            weight,
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_base_typefaces_cap_for_test(&self, max_entries: usize) {
+        self.caches
+            .borrow_mut()
+            .set_base_typefaces_cap_for_test(max_entries);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_base_typefaces_byte_cap_for_test(&self, max_bytes: usize) {
+        self.caches
+            .borrow_mut()
+            .set_base_typefaces_byte_cap_for_test(max_bytes);
+    }
+}

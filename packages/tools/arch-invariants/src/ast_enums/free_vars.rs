@@ -10,7 +10,7 @@ use syn::visit::Visit;
 use syn::{Expr, Stmt};
 
 use super::extract::collect_pat_idents;
-use super::normalize_helpers::{is_rust_keyword_or_primitive, scan_format_captures};
+use super::normalize::helpers::{is_rust_keyword_or_primitive, scan_format_captures};
 
 pub(super) fn collect_free_vars(expr: &Expr, initial_bound: &[String], out: &mut BTreeSet<String>) {
     struct FreeVarScanner<'a> {

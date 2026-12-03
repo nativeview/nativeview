@@ -6,10 +6,11 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-mod dpr_watcher;
+mod dpr;
 mod painter;
 
-pub use dpr_watcher::CanvasDprWatcherCounts;
+use dpr as dpr_watcher;
+pub use dpr::CanvasDprWatcherCounts;
 #[cfg(target_arch = "wasm32")]
 pub use painter::{WebCanvas2dPainter, WebCanvas2dSink};
 

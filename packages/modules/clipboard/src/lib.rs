@@ -8,13 +8,8 @@
 
 pub mod contract;
 pub mod spec;
-#[cfg(all(feature = "native", target_os = "linux"))]
 mod linux;
-pub mod linux_proto;
-#[cfg(all(feature = "native", target_os = "linux"))]
-mod linux_wayland;
-#[cfg(all(feature = "native", target_os = "linux"))]
-mod linux_x11;
+pub use linux::proto as linux_proto;
 #[cfg(feature = "native")]
 pub mod native;
 

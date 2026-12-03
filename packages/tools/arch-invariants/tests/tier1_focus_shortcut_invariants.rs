@@ -320,7 +320,7 @@ fn web_prevent_default_guard_bans_legacy_hacks_and_preserves_native_browser_keys
     let idx = repo_index();
 
     let key_events_src = idx
-        .read_text("packages/backends/web/src/key_events.rs")
+        .read_text("packages/backends/web/src/events/keys.rs")
         .expect("read key_events.rs");
     assert!(
         !key_events_src.contains("eq_ignore_ascii_case(\"k\")"),

@@ -14,10 +14,9 @@ pub mod host_session;
 pub mod http_live;
 pub mod projection;
 pub mod registry;
-mod registry_encode;
-mod wire_dispatch;
-pub mod wire_server;
-pub mod wire_transport;
+mod wire;
+pub use wire::server as wire_server;
+pub use wire::transport as wire_transport;
 pub mod ws_policy;
 
 pub use error::SyncServerError;

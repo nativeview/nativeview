@@ -44,7 +44,7 @@ fn bench_charts_web(c: &mut Criterion) {
         b.iter(|| {
             out.classes.clear();
             out.class_rules.clear();
-            ChartWebSystem.resolve_style(black_box(&store), n, &mut out);
+            ChartWebSystem.resolve_style(black_box(&store), n, None, &mut out);
             black_box(out.class_rules.len())
         });
     });

@@ -11,7 +11,7 @@ use std::sync::Arc;
 use nve_abi::{NveDirectEventSink, NveModStatus, OwnedHostOps, SurfaceToken};
 
 pub use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
-use crate::native_bridge::{
+use crate::native::bridge::{
     NativeFrameBridge, RawFrameCallback, RawSessionClosedCallback,
 };
 use crate::{NveModCameraHostOps, NVE_MOD_CAMERA_SCHEMA_HASH};

@@ -1,0 +1,12 @@
+//! Linux clipboard protocol helpers and native Wayland/X11 backends.
+
+pub mod proto;
+#[cfg(all(feature = "native", target_os = "linux"))]
+mod backend;
+#[cfg(all(feature = "native", target_os = "linux"))]
+pub(crate) mod wayland;
+#[cfg(all(feature = "native", target_os = "linux"))]
+pub(crate) mod x11;
+
+#[cfg(all(feature = "native", target_os = "linux"))]
+pub(crate) use backend::*;

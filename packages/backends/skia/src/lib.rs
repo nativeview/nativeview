@@ -22,13 +22,10 @@ mod scroll;
 mod scroll_physics;
 pub mod table_system;
 pub mod text;
-mod text_cache;
-mod text_input;
-pub mod text_paragraph;
+pub(crate) use text::{cache as text_cache, input as text_input};
+pub use text::paragraph as text_paragraph;
 
 #[cfg(test)] mod tests;
-#[cfg(test)] mod text_bidi_tests;
-#[cfg(test)] mod text_tests;
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

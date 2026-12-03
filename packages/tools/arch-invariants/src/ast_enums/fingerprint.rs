@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::extract::{extract_match_sites_with_crate, MatchSite, NormalizedArm};
-use super::normalize_helpers::is_noop_body;
+use super::normalize::helpers::is_noop_body;
 use super::patterns::{MirrorAtom, MirrorKey};
 use super::scope::EnumQualifier;
 

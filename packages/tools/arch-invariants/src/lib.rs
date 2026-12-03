@@ -6,49 +6,42 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod ast_enums;
-pub mod ast_layout;
-pub mod bench;
-pub mod close_request_guard;
-pub mod codegen_53bit;
-pub mod core_controls_guard;
 pub mod dag;
-pub mod direct_ffi_guard;
-pub mod drag_drop_guard;
 pub mod dup_functions;
-pub mod dynamic_type_guard;
-pub mod effective_display_guard;
-pub mod extension_points;
-pub mod state_border_guard;
-pub mod examples_dag;
-pub mod gpu_drop_order_guard;
 pub mod guards;
 pub mod host_runtimes;
-pub mod handle_hygiene;
-pub mod hot_path;
 pub mod hygiene;
 pub mod inline_style_keys;
 pub mod manifest_boundaries;
-pub mod persistence_guard;
+pub mod native;
 pub mod placement;
-pub mod progress_guard;
-pub mod rust_modules;
-pub mod scene_abi_guard;
-pub mod scene_facts_guard;
+pub mod scene;
 pub mod single_source_abi_guard;
-pub mod skia_native_guard;
-pub mod source_files;
-pub mod source_lexer;
-pub mod svg_native_guard;
-pub mod native_build;
-pub mod os_unification_guard;
-pub mod purity;
-pub mod repo_index;
-pub mod rpc_dag;
+pub mod source;
 pub mod spec_registry;
-pub mod sync_layout;
-pub mod theme_hygiene;
-pub mod ui_focus_guard;
-pub mod widgets_guard;
+
+pub use dag::{examples as examples_dag, rpc as rpc_dag};
+pub use guards::{
+    close_request as close_request_guard, core_controls as core_controls_guard,
+    drag_drop as drag_drop_guard, dynamic_type as dynamic_type_guard,
+    effective_display as effective_display_guard, persistence as persistence_guard,
+    progress as progress_guard, state_border as state_border_guard, ui_focus as ui_focus_guard,
+};
+pub use hygiene::{
+    bench, extension_points, handles as handle_hygiene, hot_path, purity, theme as theme_hygiene,
+};
+pub use native::{
+    build as native_build, direct_ffi as direct_ffi_guard, gpu_drop_order as gpu_drop_order_guard,
+    os_unification as os_unification_guard, skia as skia_native_guard, svg as svg_native_guard,
+    widgets as widgets_guard,
+};
+pub use scene::{
+    abi_guard as scene_abi_guard, ast_layout, codegen_53bit, facts_guard as scene_facts_guard,
+    sync_layout,
+};
+pub use source::{
+    files as source_files, lexer as source_lexer, repo_index, rust_modules,
+};
 
 use std::fs;
 use std::path::{Path, PathBuf};

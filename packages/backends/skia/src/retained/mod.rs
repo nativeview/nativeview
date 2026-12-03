@@ -12,34 +12,21 @@
 mod bridge;
 pub mod chunks;
 mod emit;
-pub(crate) mod emit_helpers;
+pub(crate) use emit::helpers as emit_helpers;
 pub mod paragraph_arena;
 pub mod property_tree;
 pub mod replay;
-mod replay_clips;
-mod replay_display_list;
-mod replay_skia;
 pub(crate) mod sync;
 pub use sync::SkiaStackingStyleSource;
-mod sync_dirty;
-mod sync_layout;
 
 #[cfg(test)]
-mod inset_shadow_parity_tests;
-#[cfg(test)]
-mod inset_shadow_tests;
+mod inset;
 #[cfg(test)]
 mod layout_delta_tests;
 #[cfg(test)]
-mod oracle_edge_more_tests;
+mod oracle;
 #[cfg(test)]
-mod oracle_edge_tests;
-#[cfg(test)]
-mod oracle_lifecycle_tests;
-#[cfg(test)]
-mod oracle_display_list;
-#[cfg(test)]
-mod oracle_tests;
+pub(crate) use oracle::tests as oracle_tests;
 
 use nve_abi::table::effect;
 use nve_abi::NodeId;
@@ -54,8 +41,8 @@ pub use paragraph_arena::SceneParagraph;
 pub use property_tree::{
     ChunkIdx, ClipNode, EffectNode, PropertyTrees, ScrollPropIdx, ScrollPropertyNode, TransformNode,
 };
-pub use replay_display_list::materialize_scene_display_list;
-pub(crate) use replay_skia::paint_scene_onto_skia_canvas;
+pub use replay::display_list::materialize_scene_display_list;
+pub(crate) use replay::skia::paint_scene_onto_skia_canvas;
 
 use crate::frame_hook::SkiaFrameHooks;
 use crate::DisplayList;

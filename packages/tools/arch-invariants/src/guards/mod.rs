@@ -1,0 +1,192 @@
+//! Every repository guard, as one registry over a [`RepoIndex`].
+//!
+//! The invariant tests call the guards one by one with their own labels and ratchets; the
+//! registry runs all of them on any index, so a check over planned files (the `nve new module`
+//! round trip, `[INV:module-scaffold-roundtrip]`, on [`RepoIndex::overlaid`]) covers each guard
+//! automatically. A unit test keeps it complete: every `pub fn check_*` taking a `&RepoIndex` or a
+//! `&PackageGraph` must be registered.
+
+use nve_abi::policy::Policy;
+
+pub mod close_request;
+pub mod core_controls;
+pub mod drag_drop;
+pub mod dynamic_type;
+pub mod effective_display;
+pub mod persistence;
+pub mod progress;
+pub mod state_border;
+pub mod ui_focus;
+
+use crate::{
+    ast_enums, dag, dup_functions, guards, host_runtimes, hygiene, inline_style_keys,
+    manifest_boundaries, native, placement, scene, single_source_abi_guard, spec_registry,
+    RepoIndex, Violation,
+};
+
+/// Registry inputs the guard crate cannot name itself (the `nve_policy!` registry lives in
+/// `nve-cli`, above every module).
+pub struct GuardInputs<'a> {
+    pub policies: &'a [&'a Policy],
+}
+
+pub struct RepoGuard {
+    /// The guard function's path, e.g. `hygiene::check_backlog_open_only`.
+    pub name: &'static str,
+    pub check: fn(&RepoIndex, &GuardInputs) -> Vec<Violation>,
+}
+
+/// A guard result flattened to violations.
+pub trait IntoViolations {
+    fn into_violations(self) -> Vec<Violation>;
+}
+
+impl IntoViolations for Vec<Violation> {
+    fn into_violations(self) -> Vec<Violation> {
+        self
+    }
+}
+
+impl IntoViolations for (Vec<Violation>, Vec<Violation>) {
+    fn into_violations(self) -> Vec<Violation> {
+        let (mut a, b) = self;
+        a.extend(b);
+        a
+    }
+}
+
+impl IntoViolations for hygiene::bench::BenchAllocReport {
+    fn into_violations(self) -> Vec<Violation> {
+        // `active_nodestore` and `core_backend_benches` are subsets of the other two.
+        let mut v = self.all_crate_benches;
+        v.extend(self.alloc_guards);
+        v
+    }
+}
+
+impl IntoViolations for spec_registry::SpecCoverageReport {
+    fn into_violations(self) -> Vec<Violation> {
+        self.violations
+    }
+}
+
+impl IntoViolations for ast_enums::DuplicateMatchReport {
+    fn into_violations(self) -> Vec<Violation> {
+        let mut v = self.active_violations;
+        v.extend(self.allowlisted_violations);
+        v
+    }
+}
+
+impl IntoViolations for dup_functions::DuplicateFunctionReport {
+    fn into_violations(self) -> Vec<Violation> {
+        let mut v = self.active_violations;
+        v.extend(self.allowlisted_violations);
+        v
+    }
+}
+
+macro_rules! repo_guards {
+    ($($input:ident $path:path),* $(,)?) => {
+        &[$(RepoGuard { name: stringify!($path), check: repo_guards!(@$input $path) }),*]
+    };
+    (@idx $path:path) => { |idx, _| IntoViolations::into_violations($path(idx)) };
+    (@graph $path:path) => { |idx, _| IntoViolations::into_violations($path(&idx.graph)) };
+    (@policies $path:path) => { |idx, inputs| IntoViolations::into_violations($path(idx, inputs.policies)) };
+}
+
+pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
+    idx hygiene::bench::check_existing_benchmarks_not_stubs,
+    idx hygiene::bench::check_single_counting_allocator,
+    idx hygiene::bench::check_crate_benchmarks_and_alloc_guards,
+    idx ast_enums::check_duplicate_enum_match_arms,
+    idx dag::check_os_native_features_opt_in,
+    idx dag::check_web_backend_new_auto_reg,
+    idx guards::close_request::check_close_request_single_path,
+    idx guards::close_request::check_close_request_forwarding,
+    idx guards::close_request::check_host_close_sends,
+    idx guards::close_request::check_host_close_key_literals,
+    idx guards::core_controls::check_slider_no_text_input,
+    idx guards::core_controls::check_tooltip_focusable_describedby,
+    idx guards::core_controls::check_controls_form_draft_safe,
+    idx native::direct_ffi::check_no_legacy_os_service_ids,
+    idx native::direct_ffi::check_no_oversized_retry_cache,
+    idx native::direct_ffi::check_direct_ffi_specs_discovered,
+    idx native::direct_ffi::check_direct_batch_zero_alloc_and_parity,
+    idx guards::drag_drop::check_drag_drop_zero_idle_listeners,
+    idx dup_functions::check_duplicate_functions,
+    idx guards::dynamic_type::check_dynamic_type_no_fixed_text_height,
+    idx guards::effective_display::check_host_raw_display_reads,
+    idx hygiene::extension_points::check_repo_extension_points,
+    idx native::gpu_drop_order::check_gpu_context_loss_drop_order,
+    idx host_runtimes::check_host_runtime_mirrors,
+    idx host_runtimes::check_in_place_validators,
+    idx hygiene::hot_path::check_hot_path_perf_and_utf8,
+    idx hygiene::hot_path::check_zero_fnv1a_repo_wide,
+    idx hygiene::hot_path::check_zero_per_node_downcast_ref,
+    idx hygiene::hot_path::check_zero_overhead_component_dispatch,
+    idx hygiene::check_backlog_open_only,
+    idx hygiene::check_generated_files_and_artifacts,
+    idx hygiene::check_zero_json_buzzword,
+    idx hygiene::check_personal_endpoints_or_paths,
+    idx hygiene::check_crate_readmes_and_doctest_hooks,
+    idx hygiene::check_production_file_sizes,
+    idx inline_style_keys::check_no_inline_css_style_attrs,
+    idx manifest_boundaries::check_multi_language_module_and_host_boundaries,
+    idx native::build::check_core_zero_native_cxx,
+    idx native::os_unification::check_os_module_single_source,
+    idx guards::persistence::check_banned_legacy_persistence_symbols,
+    idx guards::persistence::check_banned_legacy_persistence_paths,
+    idx guards::progress::check_progress_ssot_synced,
+    idx hygiene::purity::check_retired_zero_tolerance_acronyms,
+    idx hygiene::purity::check_codegen_hygiene_and_dart_53bit,
+    idx scene::abi_guard::check_no_legacy_single_run_text_abi,
+    idx scene::facts_guard::check_scene_facts_registered,
+    idx scene::abi_guard::check_single_scene_abi,
+    idx single_source_abi_guard::check_single_source_generated_abi,
+    idx native::skia::check_plugins_native_skia,
+    idx native::skia::check_skia_only_rasterizer,
+    idx spec_registry::check_repo_spec_invariants,
+    idx guards::state_border::check_ui_state_invariant_border_width,
+    idx native::svg::check_svg_native_every_host,
+    idx hygiene::theme::check_theme_token_hygiene,
+    idx hygiene::theme::check_solid_only_as_fill,
+    idx hygiene::theme::check_no_theme_tree_scraping,
+    idx guards::ui_focus::check_ui_controls_no_focus_signal_hack,
+    idx native::widgets::check_widgets_no_static_init_registry,
+    idx placement::live::check_backend_allowlist,
+    idx placement::live::check_backend_capability_names,
+    idx placement::live::check_backend_prod_loc,
+    idx placement::live::check_host_prod_loc,
+    idx placement::live::check_host_policy_families,
+    policies placement::live::check_host_policy_constants,
+    policies placement::live::check_host_policy_reads,
+    graph dag::check_packages_to_hosts_deps,
+    graph dag::check_no_memmap2_dep,
+    graph dag::check_desktop_zero_gtk3_muda_tray_icon,
+    graph dag::check_core_zero_dioxus,
+    graph dag::check_core_zero_platform_crates,
+    graph dag::check_zero_serde_json,
+    graph dag::check_core_backend_module_deps,
+    graph dag::check_module_root_spec_and_wasm32_dev_deps,
+    graph dag::examples::check_packages_zero_example_deps,
+    graph native::build::check_core_zero_native_cxx_graph,
+    graph dag::rpc::check_framework_rpc_server_purity,
+    graph dag::rpc::check_zero_fnv_crate_dep,
+    graph native::widgets::check_widgets_appex_lean_dag,
+];
+
+/// Every registered guard's violations on `idx`, tagged with the guard's name. Guards run in
+/// parallel (they only read the index), results in registry order.
+pub fn run_repo_guards(idx: &RepoIndex, inputs: &GuardInputs) -> Vec<(&'static str, Violation)> {
+    let _ = idx.rust_file_kinds();
+    std::thread::scope(|s| {
+        let runs: Vec<_> = REPO_GUARDS.iter().map(|g| (g.name, s.spawn(move || (g.check)(idx, inputs)))).collect();
+        runs.into_iter()
+            .flat_map(|(name, run)| run.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)).into_iter().map(move |v| (name, v)))
+            .collect()
+    })
+}
+
+#[cfg(test)]
+mod tests;
