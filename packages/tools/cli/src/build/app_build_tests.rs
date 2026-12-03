@@ -7,14 +7,16 @@ use nve_cli::manifest::{ManifestAppInfo, NveManifest};
 
 use super::host_cache::{
     cmake_configure_args, host_cache_dir, locate_cmake_shell_binary, modules_cache_key,
-    reset_stale_cmake_cache, HostShell,
+    reset_stale_cmake_cache, select_windows_implib, should_use_ninja_for_host, HostShell,
 };
 use super::macos_bundle::macos_bundle_id;
 use super::pipeline::{
     desktop_shell_launch_args, resolve_target_and_shell, resolved_out_dir, run_build_command,
-    run_run_command, AppBuildOptions, AppRunOptions, BuildTarget,
+    run_run_command, should_direct_exec_macos, AppBuildOptions, AppRunOptions, BuildTarget,
 };
-use crate::cargo_env;
+use super::web_bundle::{build_web_app, copy_file_ensuring_parent};
+use crate::cargo_env::{self, AppContext, NveSdkRoot};
+use crate::static_http::mime_type_for;
 
 #[test]
 fn host_cache_dir_and_cmake_args_encode_modules_and_zero_recursive_cargo() {
@@ -81,7 +83,10 @@ fn stale_cmake_cache_detection_and_multiconfig_binary_probe() {
     fs::create_dir_all(build_dir.join("Release")).unwrap();
     fs::write(
         build_dir.join("CMakeCache.txt"),
-        format!("CMAKE_HOME_DIRECTORY:INTERNAL={}\n", src_a.display()),
+        format!(
+            "CMAKE_HOME_DIRECTORY:INTERNAL={}\nCMAKE_GENERATOR:INTERNAL=Ninja\n",
+            src_a.display()
+        ),
     )
     .unwrap();
     fs::write(build_dir.join("Release/nve_windows_shell.exe"), b"mz").unwrap();
@@ -90,10 +95,38 @@ fn stale_cmake_cache_detection_and_multiconfig_binary_probe() {
         locate_cmake_shell_binary(&build_dir, "nve_windows_shell", true, ".exe"),
         Some(build_dir.join("Release/nve_windows_shell.exe"))
     );
-    assert!(!reset_stale_cmake_cache(&build_dir, &src_a).unwrap());
+    assert!(!reset_stale_cmake_cache(&build_dir, &src_a, Some("Ninja")).unwrap());
     assert!(build_dir.exists());
-    assert!(reset_stale_cmake_cache(&build_dir, &src_b).unwrap());
+
+    // Generator mismatch (cached Ninja vs non-Ninja VS generator) wipes stale cache.
+    assert!(reset_stale_cmake_cache(&build_dir, &src_a, None).unwrap());
     assert!(!build_dir.exists());
+
+    // Source directory mismatch wipes stale cache.
+    fs::create_dir_all(&build_dir).unwrap();
+    fs::write(
+        build_dir.join("CMakeCache.txt"),
+        format!("CMAKE_HOME_DIRECTORY:INTERNAL={}\nCMAKE_GENERATOR:INTERNAL=Ninja\n", src_a.display()),
+    )
+    .unwrap();
+    assert!(reset_stale_cmake_cache(&build_dir, &src_b, Some("Ninja")).unwrap());
+    assert!(!build_dir.exists());
+
+    // Windows MSVC Ninja requires `cl.exe` on PATH; non-Windows only requires `ninja`.
+    assert!(!should_use_ninja_for_host(true, true, false));
+    assert!(should_use_ninja_for_host(true, true, true));
+    assert!(should_use_ninja_for_host(false, true, false));
+
+    // Windows implib selection prefers `.dll.lib` on MSVC and `.dll.a` on GNU.
+    let lib_dir = tmp.join("winlibs");
+    fs::create_dir_all(&lib_dir).unwrap();
+    let msvc_lib = lib_dir.join("nve_accessibility_windows.dll.lib");
+    let gnu_lib = lib_dir.join("libnve_accessibility_windows.dll.a");
+    fs::write(&msvc_lib, b"lib").unwrap();
+    fs::write(&gnu_lib, b"a").unwrap();
+    let siblings = vec![gnu_lib.clone(), msvc_lib.clone()];
+    assert_eq!(select_windows_implib(&siblings, &lib_dir, true), Some(msvc_lib));
+    assert_eq!(select_windows_implib(&siblings, &lib_dir, false), Some(gnu_lib));
     let _ = fs::remove_dir_all(&tmp);
 }
 
@@ -135,9 +168,15 @@ linux = "skia"
         BuildTarget::Macos,
         Some(HostShell::Skia),
         None,
-    )
-    .unwrap();
+        Path::new("/opt/nve"),
+    );
     assert_eq!(out, PathBuf::from("/opt/nve/target/nve-apps/nve_camera_demo/macos-skia"));
+    assert!(should_direct_exec_macos(true, &[]));
+    assert!(should_direct_exec_macos(false, &["--screenshot".into(), "out.png".into()]));
+    assert!(should_direct_exec_macos(false, &["--help".into()]));
+    assert!(!should_direct_exec_macos(false, &["--width".into(), "800".into()]));
+    assert_eq!(mime_type_for(Path::new("manifest.json")), "application/json; charset=utf-8");
+    assert_eq!(mime_type_for(Path::new("app.webmanifest")), "application/json; charset=utf-8");
 
     let args = desktop_shell_launch_args(
         HostShell::Skia,
@@ -196,6 +235,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             release: false,
             sdk_root: Some(root.clone()),
             http_port: 8090,
+            direct: false,
             dry_run: true,
             shell_args: Vec::new(),
         },
@@ -204,6 +244,25 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     .expect("camera linux dry-run");
     assert!(cam_linux.contains("shell=skia"));
     assert!(cam_linux.contains("--width 920 --height 860 --no-ws"));
+
+    let cam_macos_direct = run_run_command(
+        AppRunOptions {
+            app_path: Some(camera_dir.clone()),
+            package: None,
+            target: Some("macos".into()),
+            shell: Some("skia".into()),
+            release: false,
+            sdk_root: Some(root.clone()),
+            http_port: 8090,
+            direct: false,
+            dry_run: true,
+            shell_args: vec!["--screenshot".into(), "out.png".into()],
+        },
+        &root,
+    )
+    .expect("camera macos screenshot direct dry-run");
+    assert!(cam_macos_direct.contains("Contents/MacOS/NveCameraDemo --screenshot out.png"));
+    assert!(!cam_macos_direct.contains("open -W -n"));
 
     let scene_macos = run_build_command(
         AppBuildOptions {
@@ -231,6 +290,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
             release: true,
             sdk_root: Some(root.clone()),
             http_port: 8093,
+            direct: false,
             dry_run: true,
             shell_args: Vec::new(),
         },
@@ -240,4 +300,35 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     assert!(scene_web.contains("--target wasm32-unknown-unknown"));
     assert!(scene_web.contains("ext  "));
     assert!(scene_web.contains("http://localhost:8093/"));
+}
+
+#[test]
+fn web_bundle_errors_without_web_feature_or_missing_assets() {
+    let app = AppContext {
+        manifest_path: PathBuf::from("/opt/app/Cargo.toml"),
+        manifest_dir: PathBuf::from("/opt/app"),
+        workspace_root: PathBuf::from("/opt/app"),
+        target_directory: PathBuf::from("/opt/app/target"),
+        package_id: "app@0.1.0".into(),
+        package_name: "no-web-app".into(),
+        package_version: "0.1.0".into(),
+        lib_name: "no_web_app".into(),
+        has_web_feature: false,
+        has_lockfile: false,
+        host_modules: Vec::new(),
+    };
+    let err = build_web_app(
+        &app,
+        &NveSdkRoot(PathBuf::from("/opt/nve")),
+        &NveManifest::default(),
+        Path::new("/tmp/out"),
+        false,
+    )
+    .expect_err("must reject package without [features] web");
+    assert!(err.contains("web"), "got: {err}");
+
+    let missing_err =
+        copy_file_ensuring_parent(Path::new("/tmp/nve-does-not-exist-xyz"), Path::new("/tmp/dst"))
+            .expect_err("must reject missing web asset");
+    assert!(missing_err.contains("required asset not found"), "got: {missing_err}");
 }

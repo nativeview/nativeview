@@ -109,19 +109,24 @@ pub(crate) fn parse_wasm_bindgen_version(stdout: &str) -> Option<String> {
 }
 
 /// Resolves the `wasm-bindgen` executable name (honoring `WASM_BINDGEN` env var) and checks it
-/// against `Cargo.lock`'s `wasm-bindgen` version.
-pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
+/// against `app_workspace_root/Cargo.lock` (falling back to `sdk_root/Cargo.lock`).
+pub(crate) fn verify_wasm_bindgen_for(app_workspace_root: &Path, sdk_root: &Path) -> Result<String, String> {
     let bin = env::var("WASM_BINDGEN")
         .ok()
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "wasm-bindgen".to_owned());
-    let locked_ver = fs::read_to_string(repo_root.join("Cargo.lock"))
+    let lock_path = {
+        let app_lock = app_workspace_root.join("Cargo.lock");
+        if app_lock.is_file() { app_lock } else { sdk_root.join("Cargo.lock") }
+    };
+    let locked_ver = fs::read_to_string(&lock_path)
         .ok()
         .and_then(|s| parse_cargo_lock_version(&s, "wasm-bindgen"));
+    let run_dir = if app_workspace_root.is_dir() { app_workspace_root } else { sdk_root };
 
     let out = ProcessCommand::new(&bin)
-        .current_dir(repo_root)
+        .current_dir(run_dir)
         .arg("--version")
         .output()
         .map_err(|e| match locked_ver.as_deref() {
@@ -151,6 +156,11 @@ pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
         ));
     }
     Ok(bin)
+}
+
+/// Resolves the `wasm-bindgen` executable name and checks it against `repo_root/Cargo.lock`.
+pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
+    verify_wasm_bindgen_for(repo_root, repo_root)
 }
 
 /// Ensures the `wasm32-unknown-unknown` rustc target is installed for `repo_root`'s active

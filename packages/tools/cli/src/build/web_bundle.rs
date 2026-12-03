@@ -64,8 +64,8 @@ pub(crate) fn build_web_app(
             app.manifest_path.display()
         ));
     }
-    let wasm_bindgen = web_shell::verify_wasm_bindgen(sdk_root.path())?;
-    web_shell::ensure_wasm32_target(sdk_root.path())?;
+    let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, sdk_root.path())?;
+    web_shell::ensure_wasm32_target(&app.manifest_dir)?;
 
     println!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name);
     let wasm_path = build_artifact(&app_wasm_spec(app, release))?;

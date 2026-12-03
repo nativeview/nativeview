@@ -1,9 +1,13 @@
 //! Deterministic `--dry-run` plan formatter for `nve build` and `nve run`.
 
-use super::host_cache::{cmake_configure_args, host_cache_dir, modules_cache_key, HostShell};
+use super::host_cache::{
+    cmake_build_args, cmake_configure_args, host_cache_dir, modules_cache_key,
+    prebuild_runtime_spec, prebuild_win_a11y_spec, HostShell,
+};
 use super::macos_bundle::macos_bundle_id;
 use super::pipeline::{
-    app_cdylib_spec, app_wasm_spec, desktop_shell_launch_args, BuildTarget, ResolvedBuildPlan,
+    app_cdylib_spec, app_wasm_spec, desktop_shell_launch_args, should_direct_exec_macos,
+    BuildTarget, ResolvedBuildPlan,
 };
 use crate::cargo_env::{AppContext, NveSdkRoot};
 use nve_cli::manifest::NveManifest;
@@ -15,6 +19,7 @@ pub(crate) fn format_app_plan(
     manifest: &NveManifest,
     plan: &ResolvedBuildPlan,
     run_port: Option<u16>,
+    direct: bool,
     shell_args: &[String],
 ) -> String {
     let profile = if plan.release { "release" } else { "debug" };
@@ -35,7 +40,9 @@ pub(crate) fn format_app_plan(
 
     match plan.target {
         BuildTarget::Macos | BuildTarget::Linux | BuildTarget::Windows => {
-            format_desktop_plan(&mut out, app, sdk_root, manifest, plan, profile, run_port, shell_args);
+            format_desktop_plan(
+                &mut out, app, sdk_root, manifest, plan, profile, run_port, direct, shell_args,
+            );
         }
         BuildTarget::Web => {
             let wasm_cmd = app_wasm_spec(app, plan.release).cargo_args().join(" ");
@@ -75,6 +82,7 @@ fn format_desktop_plan(
     plan: &ResolvedBuildPlan,
     profile: &str,
     run_port: Option<u16>,
+    direct: bool,
     shell_args: &[String],
 ) {
     let info = app.manifest_app_info();
@@ -96,12 +104,19 @@ fn format_desktop_plan(
     } else if let Some(hdir) = shell.cmake_host_dir()
         && let Some(target_name) = shell.cmake_target_name()
     {
+        let is_win = plan.target == BuildTarget::Windows;
         let build_dir =
             host_cache_dir(&app.target_directory, shell, plan.release, &app.host_modules);
+        let rt_spec = prebuild_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, is_win);
+        out.push_str(&format!("  cmd  cargo {}\n", rt_spec.cargo_args().join(" ")));
+        if shell == HostShell::Windows {
+            let a11y_spec = prebuild_win_a11y_spec(sdk_root.path(), &app.target_directory, plan.release);
+            out.push_str(&format!("  cmd  cargo {}\n", a11y_spec.cargo_args().join(" ")));
+        }
         let rt_lib = app.target_directory.join(profile).join(format!(
             "{}nve_runtime{}",
-            if plan.target == BuildTarget::Windows { "" } else { "lib" },
-            if plan.target == BuildTarget::Windows { ".lib" } else { ".a" }
+            if is_win { "" } else { "lib" },
+            if is_win { ".lib" } else { ".a" }
         ));
         let win_a11y = (shell == HostShell::Windows).then(|| {
             (
@@ -109,6 +124,7 @@ fn format_desktop_plan(
                 app.target_directory.join(profile).join("nve_accessibility_windows.dll.lib"),
             )
         });
+        let use_ninja = !is_win;
         let cfg = cmake_configure_args(
             &sdk_root.path().join("hosts").join(hdir),
             &build_dir,
@@ -117,34 +133,42 @@ fn format_desktop_plan(
             &app.host_modules,
             &rt_lib,
             win_a11y.as_ref().map(|(d, i)| (d.as_path(), i.as_path())),
-            true,
+            use_ninja,
             plan.target == BuildTarget::Macos,
         );
+        let bld = cmake_build_args(&build_dir, target_name, plan.release, is_win && !use_ninja);
         out.push_str(&format!("  cache {}\n", build_dir.display()));
         out.push_str(&format!("  cmd  cmake {}\n", cfg.join(" ")));
-        out.push_str(&format!(
-            "  cmd  cmake --build {} --target {target_name} --parallel\n\n",
-            build_dir.display()
-        ));
+        out.push_str(&format!("  cmd  cmake {}\n\n", bld.join(" ")));
     }
 
     if plan.target == BuildTarget::Macos {
         let exe = manifest.resolved_executable(&info);
         let bundle_id = macos_bundle_id(manifest, &info, shell);
         let bundle = plan.out_dir.join(format!("{exe}.app"));
+        let binary = bundle.join("Contents").join("MacOS").join(&exe);
         out.push_str(&format!(
-            "[3/3] macOS .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}/Contents/MacOS/{exe}\n  dylib     {}/Contents/Frameworks/libnve_app.dylib\n",
+            "[3/3] macOS .app bundle\n  bundle    {}\n  bundle_id {bundle_id}\n  binary    {}\n  dylib     {}/Contents/Frameworks/libnve_app.dylib\n",
             bundle.display(),
-            bundle.display(),
+            binary.display(),
             bundle.display(),
         ));
         if run_port.is_some() {
-            let extra = if shell_args.is_empty() {
-                String::new()
+            if should_direct_exec_macos(direct, shell_args) {
+                let extra = if shell_args.is_empty() {
+                    String::new()
+                } else {
+                    format!(" {}", shell_args.join(" "))
+                };
+                out.push_str(&format!("\n[run]\n  cmd  {}{extra}\n", binary.display()));
             } else {
-                format!(" --args {}", shell_args.join(" "))
-            };
-            out.push_str(&format!("\n[run]\n  cmd  open -W -n {}{extra}\n", bundle.display()));
+                let extra = if shell_args.is_empty() {
+                    String::new()
+                } else {
+                    format!(" --args {}", shell_args.join(" "))
+                };
+                out.push_str(&format!("\n[run]\n  cmd  open -W -n {}{extra}\n", bundle.display()));
+            }
         }
     } else {
         let exe_name = shell.cmake_target_name().unwrap_or("nve-skia-shell");

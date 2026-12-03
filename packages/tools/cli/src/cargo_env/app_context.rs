@@ -2,11 +2,12 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::env;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use super::{
-    absolutize_path, find_package, load_full_cargo_metadata, select_cdylib_package, CargoMetadata,
-    CargoPackageInfo,
+    absolutize_path_from, find_package, load_full_cargo_metadata_in, select_cdylib_package,
+    CargoMetadata, CargoPackageInfo,
 };
 
 const DEFAULT_ROOT_WORKSPACE_APP: &str = "nve-studio-workspace";
@@ -104,9 +105,10 @@ pub(crate) fn resolve_sdk_root(
     env_sdk_root: Option<&str>,
     meta: &CargoMetadata,
     app_manifest_dir: &Path,
+    cwd: &Path,
 ) -> Result<NveSdkRoot, String> {
     if let Some(explicit) = sdk_override {
-        let abs = absolutize_path(explicit)?;
+        let abs = absolutize_path_from(explicit, cwd);
         return if is_nve_sdk_root(&abs) {
             Ok(NveSdkRoot(abs))
         } else {
@@ -117,7 +119,7 @@ pub(crate) fn resolve_sdk_root(
         };
     }
     if let Some(env_val) = env_sdk_root.map(str::trim).filter(|s| !s.is_empty()) {
-        let abs = absolutize_path(Path::new(env_val))?;
+        let abs = absolutize_path_from(Path::new(env_val), cwd);
         return if is_nve_sdk_root(&abs) {
             Ok(NveSdkRoot(abs))
         } else {
@@ -147,8 +149,48 @@ pub(crate) fn resolve_sdk_root(
     )
 }
 
-fn resolve_manifest_path_from_app_path(app_path: &Path) -> Result<PathBuf, String> {
-    let abs = absolutize_path(app_path)?;
+fn paths_equal_or_canonical(a: &Path, b: &Path) -> bool {
+    a == b
+        || match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(ca), Ok(cb)) => ca == cb,
+            _ => false,
+        }
+}
+
+fn path_starts_with_or_canonical(child: &Path, parent: &Path) -> bool {
+    child.starts_with(parent)
+        || match (std::fs::canonicalize(child), std::fs::canonicalize(parent)) {
+            (Ok(cc), Ok(cp)) => cc.starts_with(cp),
+            _ => false,
+        }
+}
+
+/// Resolves the effective Cargo `target_directory` for an app:
+/// - Honors explicit non-blank `CARGO_TARGET_DIR` (already resolved into `meta_target_dir` by Cargo).
+/// - Shares `<sdk_root>/target` ONLY for in-SDK standalone workspaces (`manifest_dir` inside
+///   `sdk_root`) whose `meta_target_dir` is still the default `<workspace_root>/target`
+///   (preserving external apps and custom `.cargo/config.toml` `build.target-dir`).
+pub(crate) fn resolve_app_target_directory(
+    meta_target_dir: &Path,
+    meta_workspace_root: &Path,
+    manifest_dir: &Path,
+    sdk_root: &Path,
+    env_cargo_target_dir: Option<&OsStr>,
+) -> PathBuf {
+    let has_env = env_cargo_target_dir.is_some_and(|v| {
+        v.to_str().map(|s| !s.trim().is_empty()).unwrap_or(!v.is_empty())
+    });
+    if !has_env
+        && path_starts_with_or_canonical(manifest_dir, sdk_root)
+        && paths_equal_or_canonical(meta_target_dir, &meta_workspace_root.join("target"))
+    {
+        return sdk_root.join("target");
+    }
+    meta_target_dir.to_path_buf()
+}
+
+fn resolve_manifest_path_from_app_path(app_path: &Path, cwd: &Path) -> Result<PathBuf, String> {
+    let abs = absolutize_path_from(app_path, cwd);
     if abs.is_dir() {
         let manifest = abs.join("Cargo.toml");
         if manifest.is_file() {
@@ -162,14 +204,16 @@ fn resolve_manifest_path_from_app_path(app_path: &Path) -> Result<PathBuf, Strin
     Err(format!("app path does not exist: '{}'", app_path.display()))
 }
 
-/// Resolves both [`AppContext`] and [`NveSdkRoot`] from CLI selector, optional `--sdk-root`, and `cwd`.
+/// Resolves both [`AppContext`] and [`NveSdkRoot`] from CLI selector, optional `--sdk-root`, `cwd`,
+/// and optional `--filter-platform` triple.
 pub(crate) fn resolve_app_and_sdk(
     selector: &AppSelector,
     sdk_override: Option<&Path>,
     cwd: &Path,
+    filter_platform: Option<&str>,
 ) -> Result<(AppContext, NveSdkRoot), String> {
     let explicit_manifest = match selector.app_path.as_deref() {
-        Some(p) => Some(resolve_manifest_path_from_app_path(p)?),
+        Some(p) => Some(resolve_manifest_path_from_app_path(p, cwd)?),
         None => None,
     };
 
@@ -178,7 +222,7 @@ pub(crate) fn resolve_app_and_sdk(
         cwd_manifest.is_file().then_some(cwd_manifest.as_path())
     });
 
-    let meta = load_full_cargo_metadata(query_manifest)?;
+    let meta = load_full_cargo_metadata_in(query_manifest, cwd, filter_platform)?;
     let pkg = select_app_package(&meta, selector.package.as_deref(), explicit_manifest.as_deref(), cwd)?;
     let manifest_dir = pkg
         .manifest_dir()
@@ -190,14 +234,16 @@ pub(crate) fn resolve_app_and_sdk(
         .ok_or_else(|| format!("package '{}' has no `cdylib` library target", pkg.name))?;
 
     let env_sdk = env::var("NVE_SDK_ROOT").ok();
-    let sdk_root = resolve_sdk_root(sdk_override, env_sdk.as_deref(), &meta, &manifest_dir)?;
+    let sdk_root = resolve_sdk_root(sdk_override, env_sdk.as_deref(), &meta, &manifest_dir, cwd)?;
 
-    // Share `<sdk_root>/target` when `CARGO_TARGET_DIR` is unset so standalone `[workspace]`
-    // examples reuse already-compiled NVE dependencies.
-    let target_directory = match env::var_os("CARGO_TARGET_DIR").filter(|v| !v.is_empty()) {
-        Some(_) => meta.target_directory.clone(),
-        None => sdk_root.path().join("target"),
-    };
+    let env_target = env::var_os("CARGO_TARGET_DIR");
+    let target_directory = resolve_app_target_directory(
+        &meta.target_directory,
+        &meta.workspace_root,
+        &manifest_dir,
+        sdk_root.path(),
+        env_target.as_deref(),
+    );
     let host_modules = collect_host_modules(&meta, &pkg.id);
     let has_lockfile = meta.workspace_root.join("Cargo.lock").is_file();
 

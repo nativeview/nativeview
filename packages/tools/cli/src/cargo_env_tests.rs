@@ -226,15 +226,41 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
                 "metadata": { "nve": { "host_module": "video" } },
                 "features": {},
                 "targets": [{ "name": "nve_video", "kind": ["rlib"] }]
+            },
+            {
+                "id": "dev-webview@0.1.0",
+                "name": "nve-webview",
+                "version": "0.1.0",
+                "manifest_path": "/opt/nve/packages/modules/webview/Cargo.toml",
+                "metadata": { "nve": { "host_module": "webview" } },
+                "features": {},
+                "targets": [{ "name": "nve_webview", "kind": ["rlib"] }]
             }
         ],
         "resolve": {
             "nodes": [
-                { "id": "app@0.1.0", "dependencies": ["mid@0.1.0", "cam@0.1.0"] },
-                { "id": "mid@0.1.0", "dependencies": ["blur@0.1.0", "cam@0.1.0"] },
-                { "id": "cam@0.1.0", "dependencies": [] },
-                { "id": "blur@0.1.0", "dependencies": [] },
-                { "id": "unused-vid@0.1.0", "dependencies": [] }
+                {
+                    "id": "app@0.1.0",
+                    "dependencies": ["mid@0.1.0", "cam@0.1.0", "unused-vid@0.1.0", "dev-webview@0.1.0"],
+                    "deps": [
+                        { "pkg": "mid@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] },
+                        { "pkg": "cam@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] },
+                        { "pkg": "unused-vid@0.1.0", "dep_kinds": [{ "kind": "build", "target": null }] },
+                        { "pkg": "dev-webview@0.1.0", "dep_kinds": [{ "kind": "dev", "target": null }] }
+                    ]
+                },
+                {
+                    "id": "mid@0.1.0",
+                    "dependencies": ["blur@0.1.0", "cam@0.1.0"],
+                    "deps": [
+                        { "pkg": "blur@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] },
+                        { "pkg": "cam@0.1.0", "dep_kinds": [{ "kind": null, "target": null }] }
+                    ]
+                },
+                { "id": "cam@0.1.0", "dependencies": [], "deps": [] },
+                { "id": "blur@0.1.0", "dependencies": [], "deps": [] },
+                { "id": "unused-vid@0.1.0", "dependencies": [], "deps": [] },
+                { "id": "dev-webview@0.1.0", "dependencies": [], "deps": [] }
             ]
         }
     }"#;
@@ -242,8 +268,111 @@ fn collects_transitive_host_modules_deduped_and_sorted() {
     let meta = parse_cargo_metadata(raw).expect("parse full graph");
     assert_eq!(meta.packages[0].version, "0.2.0");
     assert_eq!(meta.packages[2].host_module.as_deref(), Some("camera"));
+    // dev-dependencies (`webview`) and build-dependencies (`video`) MUST be excluded.
     let mods = app_context::collect_host_modules(&meta, "app@0.1.0");
     assert_eq!(mods, vec!["blur", "camera"]);
+}
+
+#[test]
+fn sdk_root_precedence_and_external_app_target_directory_preservation() {
+    let tmp = std::env::temp_dir().join(format!("nve-sdk-root-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    let sdk_a = tmp.join("sdk-a");
+    let sdk_b = tmp.join("sdk-b");
+    let ext_app = tmp.join("ext-app");
+    for sdk in [&sdk_a, &sdk_b] {
+        std::fs::create_dir_all(sdk.join("hosts")).unwrap();
+        std::fs::create_dir_all(sdk.join("packages/core/abi")).unwrap();
+    }
+    std::fs::create_dir_all(&ext_app).unwrap();
+
+    let meta = CargoMetadata {
+        target_directory: ext_app.join("target"),
+        workspace_root: ext_app.clone(),
+        workspace_members: Vec::new(),
+        packages: vec![CargoPackageInfo {
+            id: "nve-abi@0.1.0".into(),
+            name: "nve-abi".into(),
+            version: "0.1.0".into(),
+            manifest_path: sdk_b.join("packages/core/abi/Cargo.toml"),
+            cdylib_name: None,
+            bin_names: Vec::new(),
+            features: Vec::new(),
+            host_module: None,
+        }],
+        resolve_deps: std::collections::HashMap::new(),
+    };
+
+    // 1. Explicit `--sdk-root` beats `NVE_SDK_ROOT` and `nve-abi` dependency.
+    assert_eq!(
+        app_context::resolve_sdk_root(
+            Some(Path::new("sdk-a")),
+            Some(sdk_b.to_str().unwrap()),
+            &meta,
+            &ext_app,
+            &tmp,
+        )
+        .unwrap()
+        .0,
+        sdk_a
+    );
+    // 2. `NVE_SDK_ROOT` beats `nve-abi` dependency.
+    assert_eq!(
+        app_context::resolve_sdk_root(None, Some("sdk-a"), &meta, &ext_app, &tmp).unwrap().0,
+        sdk_a
+    );
+    // 3. `nve-abi` dependency ancestor wins when explicit & env are unset.
+    assert_eq!(
+        app_context::resolve_sdk_root(None, None, &meta, &ext_app, &tmp).unwrap().0,
+        sdk_b
+    );
+    // 4. Invalid explicit `--sdk-root` fails cleanly.
+    assert!(app_context::resolve_sdk_root(Some(&ext_app), None, &meta, &ext_app, &tmp).is_err());
+
+    // Target directory: external app keeps its own target dir; in-SDK standalone example shares sdk/target;
+    // custom `.cargo/config.toml` `build.target-dir` is never overwritten.
+    assert_eq!(
+        app_context::resolve_app_target_directory(
+            &ext_app.join("target"),
+            &ext_app,
+            &ext_app,
+            &sdk_a,
+            None,
+        ),
+        ext_app.join("target")
+    );
+    let in_sdk_ex = sdk_a.join("packages/modules/camera/example");
+    assert_eq!(
+        app_context::resolve_app_target_directory(
+            &in_sdk_ex.join("target"),
+            &in_sdk_ex,
+            &in_sdk_ex,
+            &sdk_a,
+            None,
+        ),
+        sdk_a.join("target")
+    );
+    assert_eq!(
+        app_context::resolve_app_target_directory(
+            &tmp.join("custom-config-target"),
+            &in_sdk_ex,
+            &in_sdk_ex,
+            &sdk_a,
+            None,
+        ),
+        tmp.join("custom-config-target")
+    );
+    assert_eq!(
+        app_context::resolve_app_target_directory(
+            &in_sdk_ex.join("target"),
+            &in_sdk_ex,
+            &in_sdk_ex,
+            &sdk_a,
+            Some(OsStr::new("  ")),
+        ),
+        sdk_a.join("target")
+    );
+    let _ = std::fs::remove_dir_all(&tmp);
 }
 
 #[test]

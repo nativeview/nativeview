@@ -104,15 +104,15 @@ fn array_contains_str(val: Option<&serde_json::Value>, needle: &str) -> bool {
         .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(needle)))
 }
 
-/// Extracts the authoritative compiled library artifact (`cdylib` or `staticlib`) from Cargo JSON.
-pub(crate) fn parse_lib_artifact_from_json(
+/// Extracts the matched library artifact plus all sibling `filenames` from that Cargo JSON message.
+pub(crate) fn parse_lib_artifact_with_siblings_from_json(
     stdout: &[u8],
     package_id: &str,
     lib_name: &str,
     crate_type: &str,
     suffix: &str,
-) -> Result<PathBuf, String> {
-    let mut found: Option<PathBuf> = None;
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    let mut found: Option<(PathBuf, Vec<PathBuf>)> = None;
     for line in stdout.split(|&b| b == b'\n') {
         if line.is_empty() {
             continue;
@@ -130,9 +130,11 @@ pub(crate) fn parse_lib_artifact_from_json(
             continue;
         }
         if let Some(files) = msg.get("filenames").and_then(serde_json::Value::as_array) {
-            for f in files.iter().filter_map(serde_json::Value::as_str) {
-                if f.ends_with(suffix) {
-                    found = Some(PathBuf::from(f));
+            let all_files: Vec<PathBuf> =
+                files.iter().filter_map(serde_json::Value::as_str).map(PathBuf::from).collect();
+            for f in &all_files {
+                if f.to_string_lossy().ends_with(suffix) {
+                    found = Some((f.clone(), all_files.clone()));
                 }
             }
         }
@@ -140,6 +142,18 @@ pub(crate) fn parse_lib_artifact_from_json(
     found.ok_or_else(|| {
         format!("cargo JSON output contained no `{crate_type}` artifact ending with '{suffix}' for '{lib_name}'")
     })
+}
+
+/// Extracts the authoritative compiled library artifact (`cdylib` or `staticlib`) from Cargo JSON.
+pub(crate) fn parse_lib_artifact_from_json(
+    stdout: &[u8],
+    package_id: &str,
+    lib_name: &str,
+    crate_type: &str,
+    suffix: &str,
+) -> Result<PathBuf, String> {
+    parse_lib_artifact_with_siblings_from_json(stdout, package_id, lib_name, crate_type, suffix)
+        .map(|(p, _)| p)
 }
 
 /// Extracts the authoritative compiled `cdylib` artifact path from Cargo JSON output.
@@ -207,8 +221,11 @@ pub(crate) fn run_cargo_json_command(
     Ok(out.stdout)
 }
 
-/// Executes [`BuildArtifactSpec`] and returns the authoritative Cargo-reported artifact path.
-pub(crate) fn build_artifact(spec: &BuildArtifactSpec) -> Result<PathBuf, String> {
+/// Executes [`BuildArtifactSpec`] and returns the matched artifact plus sibling `filenames` from
+/// Cargo JSON output.
+pub(crate) fn build_artifact_with_siblings(
+    spec: &BuildArtifactSpec,
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let mut cmd = ProcessCommand::new("cargo");
     if spec.working_dir.is_dir() {
         cmd.current_dir(&spec.working_dir);
@@ -223,22 +240,25 @@ pub(crate) fn build_artifact(spec: &BuildArtifactSpec) -> Result<PathBuf, String
     cmd.args(&args);
     let desc = format!("cargo {}", args.join(" "));
     let stdout = run_cargo_json_command(&mut cmd, &desc)?;
-    let path = match spec.kind {
-        ArtifactKind::Cdylib => parse_lib_artifact_from_json(
+    let (path, siblings) = match spec.kind {
+        ArtifactKind::Cdylib => parse_lib_artifact_with_siblings_from_json(
             &stdout,
             &spec.package_id,
             &spec.artifact_name,
             "cdylib",
             &spec.expected_suffix,
         )?,
-        ArtifactKind::Staticlib => parse_lib_artifact_from_json(
+        ArtifactKind::Staticlib => parse_lib_artifact_with_siblings_from_json(
             &stdout,
             &spec.package_id,
             &spec.artifact_name,
             "staticlib",
             &spec.expected_suffix,
         )?,
-        ArtifactKind::Bin => parse_bin_artifact_from_json(&stdout, &spec.package_id, &spec.artifact_name)?,
+        ArtifactKind::Bin => {
+            let p = parse_bin_artifact_from_json(&stdout, &spec.package_id, &spec.artifact_name)?;
+            (p.clone(), vec![p])
+        }
     };
     if !path.is_file() {
         return Err(format!(
@@ -247,7 +267,12 @@ pub(crate) fn build_artifact(spec: &BuildArtifactSpec) -> Result<PathBuf, String
             path.display()
         ));
     }
-    Ok(path)
+    Ok((path, siblings))
+}
+
+/// Executes [`BuildArtifactSpec`] and returns the authoritative Cargo-reported artifact path.
+pub(crate) fn build_artifact(spec: &BuildArtifactSpec) -> Result<PathBuf, String> {
+    build_artifact_with_siblings(spec).map(|(p, _)| p)
 }
 
 /// Builds a package's `cdylib` using already-loaded `CargoMetadata`.

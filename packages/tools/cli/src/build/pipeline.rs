@@ -15,9 +15,10 @@ use super::macos_bundle::package_macos_app_bundle;
 use super::plan_format::format_app_plan;
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent};
 use crate::cargo_env::{
-    absolutize_path, build_artifact, resolve_app_and_sdk, AppContext, AppSelector, ArtifactKind,
-    BuildArtifactSpec, NveSdkRoot,
+    absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_sdk, AppContext,
+    AppSelector, ArtifactKind, BuildArtifactSpec, NveSdkRoot,
 };
+use crate::static_http::Redirect;
 
 pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
@@ -100,8 +101,35 @@ pub(crate) struct AppRunOptions {
     pub release: bool,
     pub sdk_root: Option<PathBuf>,
     pub http_port: u16,
+    pub direct: bool,
     pub dry_run: bool,
     pub shell_args: Vec<String>,
+}
+
+/// Returns `true` when `nve run` on macOS should exec `Contents/MacOS/<Executable>` directly
+/// (forwarding stdio, cwd, exit codes, and SIGINT) instead of launching via `open -W -n`.
+pub(crate) fn should_direct_exec_macos(direct: bool, shell_args: &[String]) -> bool {
+    direct
+        || shell_args.iter().any(|a| {
+            a == "--screenshot" || a.starts_with("--screenshot=") || a == "--help" || a == "-h"
+        })
+}
+
+fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
+    match target {
+        BuildTarget::Web => Some(WASM_TARGET),
+        BuildTarget::Macos => {
+            if env::consts::OS == "macos" { host_target_triple() } else { Some("aarch64-apple-darwin") }
+        }
+        BuildTarget::Linux => {
+            if env::consts::OS == "linux" { host_target_triple() } else { Some("x86_64-unknown-linux-gnu") }
+        }
+        BuildTarget::Windows => {
+            if env::consts::OS == "windows" { host_target_triple() } else { Some("x86_64-pc-windows-msvc") }
+        }
+        BuildTarget::IosSim => Some("aarch64-apple-ios-sim"),
+        BuildTarget::Android => Some("aarch64-linux-android"),
+    }
 }
 
 /// Resolved target + shell + output directory for a build or run invocation.
@@ -204,15 +232,16 @@ pub(crate) fn resolved_out_dir(
     target: BuildTarget,
     shell: Option<HostShell>,
     out_override: Option<&Path>,
-) -> Result<PathBuf, String> {
+    cwd: &Path,
+) -> PathBuf {
     if let Some(custom) = out_override {
-        return absolutize_path(custom);
+        return absolutize_path_from(custom, cwd);
     }
     let seg = match shell {
         Some(s) => format!("{}-{}", target.as_str(), s.as_str()),
         None => target.as_str().to_owned(),
     };
-    Ok(target_dir.join("nve-apps").join(lib_name).join(seg))
+    target_dir.join("nve-apps").join(lib_name).join(seg)
 }
 
 pub(crate) fn app_cdylib_spec(app: &AppContext, release: bool, suffix: &str) -> BuildArtifactSpec {
@@ -388,17 +417,32 @@ fn execute_build(
 }
 
 pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
+    let target_pre = match opts.target.as_deref() {
+        Some(raw) => BuildTarget::parse(raw)?,
+        None => BuildTarget::host_default()?,
+    };
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
-    let (app, sdk_root) = resolve_app_and_sdk(&selector, opts.sdk_root.as_deref(), cwd)?;
+    let (app, sdk_root) = resolve_app_and_sdk(
+        &selector,
+        opts.sdk_root.as_deref(),
+        cwd,
+        filter_platform_for_target(target_pre),
+    )?;
     let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
     let (target, shell) =
         resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
-    let out_dir =
-        resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, opts.out.as_deref())?;
+    let out_dir = resolved_out_dir(
+        &app.target_directory,
+        &app.lib_name,
+        target,
+        shell,
+        opts.out.as_deref(),
+        cwd,
+    );
     let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
 
     if opts.dry_run {
-        return Ok(format_app_plan(&app, &sdk_root, &manifest, &plan, None, &[]));
+        return Ok(format_app_plan(&app, &sdk_root, &manifest, &plan, None, false, &[]));
     }
 
     let built = execute_build(&app, &sdk_root, &manifest, &plan)?;
@@ -430,12 +474,21 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
 }
 
 pub(crate) fn run_run_command(opts: AppRunOptions, cwd: &Path) -> Result<String, String> {
+    let target_pre = match opts.target.as_deref() {
+        Some(raw) => BuildTarget::parse(raw)?,
+        None => BuildTarget::host_default()?,
+    };
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
-    let (app, sdk_root) = resolve_app_and_sdk(&selector, opts.sdk_root.as_deref(), cwd)?;
+    let (app, sdk_root) = resolve_app_and_sdk(
+        &selector,
+        opts.sdk_root.as_deref(),
+        cwd,
+        filter_platform_for_target(target_pre),
+    )?;
     let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
     let (target, shell) =
         resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
-    let out_dir = resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, None)?;
+    let out_dir = resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, None, cwd);
     let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
 
     if opts.dry_run {
@@ -445,22 +498,34 @@ pub(crate) fn run_run_command(opts: AppRunOptions, cwd: &Path) -> Result<String,
             &manifest,
             &plan,
             Some(opts.http_port),
+            opts.direct,
             &opts.shell_args,
         ));
     }
 
     let built = execute_build(&app, &sdk_root, &manifest, &plan)?;
     match built {
-        BuiltAppArtifact::MacosApp { app_bundle, .. } => {
-            let mut cmd = Command::new("open");
-            cmd.args(["-W", "-n"]).arg(&app_bundle);
-            if !opts.shell_args.is_empty() {
-                cmd.arg("--args").args(&opts.shell_args);
-            }
-            println!("==> Launching {}...", app_bundle.display());
-            let status = cmd.status().map_err(|e| format!("failed to spawn `open`: {e}"))?;
-            if !status.success() {
-                return Err(format!("app exited with {status}"));
+        BuiltAppArtifact::MacosApp { app_bundle, executable, .. } => {
+            if should_direct_exec_macos(opts.direct, &opts.shell_args) {
+                println!("==> Running {} directly...", executable.display());
+                let status = Command::new(&executable)
+                    .args(&opts.shell_args)
+                    .status()
+                    .map_err(|e| format!("failed to spawn '{}': {e}", executable.display()))?;
+                if !status.success() {
+                    return Err(format!("app exited with {status}"));
+                }
+            } else {
+                let mut cmd = Command::new("open");
+                cmd.args(["-W", "-n"]).arg(&app_bundle);
+                if !opts.shell_args.is_empty() {
+                    cmd.arg("--args").args(&opts.shell_args);
+                }
+                println!("==> Launching {}...", app_bundle.display());
+                let status = cmd.status().map_err(|e| format!("failed to spawn `open`: {e}"))?;
+                if !status.success() {
+                    return Err(format!("app exited with {status}"));
+                }
             }
             Ok(String::new())
         }
@@ -486,7 +551,24 @@ pub(crate) fn run_run_command(opts: AppRunOptions, cwd: &Path) -> Result<String,
             if let Some(ext) = extension_dir {
                 println!("    Extension (MV3): {}", ext.display());
             }
-            crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), None);
+            let redirect: Option<Redirect> = (manifest.web.index != "index.html").then(|| {
+                let target_index = format!("/{}", manifest.web.index);
+                Arc::new(move |req_target: &str, _host: Option<&str>| {
+                    let (path_only, query) = match req_target.split_once('?') {
+                        Some((p, q)) => (p, Some(q)),
+                        None => (req_target, None),
+                    };
+                    if path_only == "/" {
+                        Some(match query {
+                            Some(q) => format!("{target_index}?{q}"),
+                            None => target_index.clone(),
+                        })
+                    } else {
+                        None
+                    }
+                }) as Redirect
+            });
+            crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), redirect);
             Ok(String::new())
         }
     }

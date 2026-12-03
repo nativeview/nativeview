@@ -6,7 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::cargo_env::{build_artifact, ArtifactKind, BuildArtifactSpec, NveSdkRoot};
+use crate::cargo_env::{
+    build_artifact, build_artifact_with_siblings, ArtifactKind, BuildArtifactSpec, NveSdkRoot,
+};
 
 /// Desktop host shell runtime used by `nve build` / `nve run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,10 +111,6 @@ pub(crate) fn staticlib_suffix_for_windows_msvc(is_windows_msvc: bool) -> &'stat
     if is_windows_msvc { ".lib" } else { ".a" }
 }
 
-pub(crate) fn host_staticlib_suffix() -> &'static str {
-    staticlib_suffix_for_windows_msvc(cfg!(all(windows, target_env = "msvc")))
-}
-
 /// Builds the deterministic `cmake` configure argument list (pure, unit-testable).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmake_configure_args(
@@ -156,12 +154,13 @@ pub(crate) fn cmake_configure_args(
     args
 }
 
-/// Checks an existing `CMakeCache.txt` in `build_dir`: if `CMAKE_HOME_DIRECTORY` points to a
-/// different source directory (e.g. another git worktree), wipes `build_dir` so CMake reconfigures
-/// cleanly. Returns `Ok(true)` when a stale cache was cleared.
+/// Checks an existing `CMakeCache.txt` in `build_dir`: wipes `build_dir` when
+/// `CMAKE_HOME_DIRECTORY` points to a different source directory OR `CMAKE_GENERATOR` mismatches
+/// the selected generator. Returns `Ok(true)` when a stale cache was cleared.
 pub(crate) fn reset_stale_cmake_cache(
     build_dir: &Path,
     expected_source_dir: &Path,
+    expected_generator: Option<&str>,
 ) -> Result<bool, String> {
     let cache = build_dir.join("CMakeCache.txt");
     if !cache.is_file() {
@@ -173,14 +172,23 @@ pub(crate) fn reset_stale_cmake_cache(
         .lines()
         .find_map(|line| line.strip_prefix("CMAKE_HOME_DIRECTORY:INTERNAL="))
         .map(str::trim);
-    let Some(cached_raw) = cached_src else {
-        return Ok(false);
+    let src_mismatch = cached_src.is_some_and(|raw| {
+        let cached_path = Path::new(raw);
+        let same = cached_path == expected_source_dir
+            || (fs::canonicalize(cached_path).ok() == fs::canonicalize(expected_source_dir).ok()
+                && fs::canonicalize(expected_source_dir).is_ok());
+        !same
+    });
+    let cached_gen = text
+        .lines()
+        .find_map(|line| line.strip_prefix("CMAKE_GENERATOR:INTERNAL="))
+        .map(str::trim);
+    let gen_mismatch = match (expected_generator, cached_gen) {
+        (Some(want), Some(have)) => !want.eq_ignore_ascii_case(have),
+        (None, Some(have)) => have.eq_ignore_ascii_case("Ninja"),
+        _ => false,
     };
-    let cached_path = Path::new(cached_raw);
-    let same = cached_path == expected_source_dir
-        || (fs::canonicalize(cached_path).ok() == fs::canonicalize(expected_source_dir).ok()
-            && fs::canonicalize(expected_source_dir).is_ok());
-    if !same {
+    if src_mismatch || gen_mismatch {
         fs::remove_dir_all(build_dir).map_err(|e| {
             format!("failed to clear stale CMake build dir '{}': {e}", build_dir.display())
         })?;
@@ -189,12 +197,58 @@ pub(crate) fn reset_stale_cmake_cache(
     Ok(false)
 }
 
+/// Decides whether `-G Ninja` should be used: on Windows MSVC, requires `cl.exe` on `PATH` so
+/// builds outside a Visual Studio Developer Prompt fall back cleanly to the VS generator.
+pub(crate) fn should_use_ninja_for_host(
+    is_windows_msvc: bool,
+    has_ninja: bool,
+    has_cl_on_path: bool,
+) -> bool {
+    if is_windows_msvc { has_ninja && has_cl_on_path } else { has_ninja }
+}
+
+pub(crate) fn expected_cmake_generator(use_ninja: bool) -> Option<&'static str> {
+    use_ninja.then_some("Ninja")
+}
+
+fn has_tool_on_path(bin: &str, arg: &str) -> bool {
+    Command::new(bin).arg(arg).output().map(|o| o.status.success()).unwrap_or(false)
+}
+
 fn has_ninja_on_path() -> bool {
-    Command::new("ninja")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
+    has_tool_on_path("ninja", "--version")
+}
+
+fn has_cl_on_path() -> bool {
+    #[cfg(all(windows, target_env = "msvc"))]
+    {
+        Command::new("cl.exe").output().is_ok()
+    }
+    #[cfg(not(all(windows, target_env = "msvc")))]
+    {
+        false
+    }
+}
+
+/// Builds the deterministic `cmake --build` argument list (shared between live builds and `--dry-run`).
+pub(crate) fn cmake_build_args(
+    build_dir: &Path,
+    target_name: &str,
+    release: bool,
+    multi_config: bool,
+) -> Vec<String> {
+    let mut args = vec![
+        "--build".to_owned(),
+        build_dir.display().to_string(),
+        "--target".to_owned(),
+        target_name.to_owned(),
+    ];
+    if multi_config {
+        args.push("--config".to_owned());
+        args.push(cmake_build_type(release).to_owned());
+    }
+    args.push("--parallel".to_owned());
+    args
 }
 
 /// Locates the compiled CMake shell executable across single-config and multi-config build layouts.
@@ -210,15 +264,15 @@ pub(crate) fn locate_cmake_shell_binary(
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn prebuild_nve_runtime(
-    sdk_root: &NveSdkRoot,
+pub(crate) fn prebuild_runtime_spec(
+    sdk_root: &Path,
     target_dir: &Path,
     release: bool,
-) -> Result<PathBuf, String> {
-    let sdk = sdk_root.path();
-    build_artifact(&BuildArtifactSpec {
-        manifest_path: Some(sdk.join("Cargo.toml")),
-        working_dir: sdk.to_path_buf(),
+    is_windows_msvc: bool,
+) -> BuildArtifactSpec {
+    BuildArtifactSpec {
+        manifest_path: Some(sdk_root.join("Cargo.toml")),
+        working_dir: sdk_root.to_path_buf(),
         package: "nve-runtime".to_owned(),
         package_id: String::new(),
         artifact_name: "nve_runtime".to_owned(),
@@ -228,22 +282,21 @@ fn prebuild_nve_runtime(
         no_default_features: false,
         features: Vec::new(),
         release,
-        locked: sdk.join("Cargo.lock").is_file(),
+        locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env: BTreeMap::new(),
-        expected_suffix: host_staticlib_suffix().to_owned(),
-    })
+        expected_suffix: staticlib_suffix_for_windows_msvc(is_windows_msvc).to_owned(),
+    }
 }
 
-fn prebuild_windows_a11y(
-    sdk_root: &NveSdkRoot,
+pub(crate) fn prebuild_win_a11y_spec(
+    sdk_root: &Path,
     target_dir: &Path,
     release: bool,
-) -> Result<(PathBuf, PathBuf), String> {
-    let sdk = sdk_root.path();
-    let dll = build_artifact(&BuildArtifactSpec {
-        manifest_path: Some(sdk.join("Cargo.toml")),
-        working_dir: sdk.to_path_buf(),
+) -> BuildArtifactSpec {
+    BuildArtifactSpec {
+        manifest_path: Some(sdk_root.join("Cargo.toml")),
+        working_dir: sdk_root.to_path_buf(),
         package: "nve-accessibility-windows".to_owned(),
         package_id: String::new(),
         artifact_name: "nve_accessibility_windows".to_owned(),
@@ -253,19 +306,59 @@ fn prebuild_windows_a11y(
         no_default_features: false,
         features: Vec::new(),
         release,
-        locked: sdk.join("Cargo.lock").is_file(),
+        locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
         env: BTreeMap::new(),
         expected_suffix: ".dll".to_owned(),
-    })?;
+    }
+}
+
+pub(crate) fn select_windows_implib(
+    siblings: &[PathBuf],
+    dll_dir: &Path,
+    is_msvc: bool,
+) -> Option<PathBuf> {
+    let preferred_order = if is_msvc {
+        [".dll.lib", ".dll.a"]
+    } else {
+        [".dll.a", ".dll.lib"]
+    };
+    for suffix in preferred_order {
+        if let Some(hit) = siblings.iter().find(|p| p.to_string_lossy().ends_with(suffix) && p.is_file()) {
+            return Some(hit.clone());
+        }
+    }
+    let disk_order = if is_msvc {
+        ["nve_accessibility_windows.dll.lib", "libnve_accessibility_windows.dll.a"]
+    } else {
+        ["libnve_accessibility_windows.dll.a", "nve_accessibility_windows.dll.lib"]
+    };
+    disk_order.into_iter().map(|n| dll_dir.join(n)).find(|p| p.is_file())
+}
+
+fn prebuild_nve_runtime(
+    sdk_root: &NveSdkRoot,
+    target_dir: &Path,
+    release: bool,
+) -> Result<PathBuf, String> {
+    let spec = prebuild_runtime_spec(
+        sdk_root.path(),
+        target_dir,
+        release,
+        cfg!(all(windows, target_env = "msvc")),
+    );
+    build_artifact(&spec)
+}
+
+fn prebuild_windows_a11y(
+    sdk_root: &NveSdkRoot,
+    target_dir: &Path,
+    release: bool,
+) -> Result<(PathBuf, PathBuf), String> {
+    let (dll, siblings) =
+        build_artifact_with_siblings(&prebuild_win_a11y_spec(sdk_root.path(), target_dir, release))?;
     let dir = dll.parent().unwrap_or(target_dir);
-    let implib = [
-        dir.join("nve_accessibility_windows.dll.lib"),
-        dir.join("libnve_accessibility_windows.dll.a"),
-    ]
-    .into_iter()
-    .find(|p| p.is_file())
-    .ok_or_else(|| {
+    let implib = select_windows_implib(&siblings, dir, cfg!(target_env = "msvc")).ok_or_else(|| {
         format!(
             "built '{}' but neither nve_accessibility_windows.dll.lib nor libnve_accessibility_windows.dll.a was found in '{}'",
             dll.display(),
@@ -342,8 +435,12 @@ pub(crate) fn ensure_host_shell(
 
     // 3. Configure + build CMake host shell in the shared cache.
     let build_dir = host_cache_dir(target_dir, shell, release, modules);
-    reset_stale_cmake_cache(&build_dir, &source_dir)?;
-    let use_ninja = has_ninja_on_path();
+    let use_ninja = should_use_ninja_for_host(
+        cfg!(all(windows, target_env = "msvc")),
+        has_ninja_on_path(),
+        has_cl_on_path(),
+    );
+    reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
     let cfg_args = cmake_configure_args(
         &source_dir,
         &build_dir,
@@ -369,16 +466,10 @@ pub(crate) fn ensure_host_shell(
     }
 
     println!("==> Building '{target_name}'...");
-    let mut build_cmd = Command::new("cmake");
-    build_cmd
-        .args(["--build"])
-        .arg(&build_dir)
-        .args(["--target", target_name]);
-    if cfg!(windows) && !use_ninja {
-        build_cmd.args(["--config", cmake_build_type(release)]);
-    }
-    build_cmd.arg("--parallel");
-    let build_status = build_cmd
+    let multi_config = cfg!(windows) && !use_ninja;
+    let build_args = cmake_build_args(&build_dir, target_name, release, multi_config);
+    let build_status = Command::new("cmake")
+        .args(&build_args)
         .status()
         .map_err(|e| format!("failed to run `cmake --build`: {e}"))?;
     if !build_status.success() {

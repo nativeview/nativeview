@@ -124,6 +124,10 @@ assets = ["popup.js"]
     assert!(mac_plist.contains("<string>nvedemo</string>"));
 
     let ios_plist = manifest.emit_ios_info_plist(&info);
+    assert!(ios_plist.contains("<key>UILaunchScreen</key>\n  <dict/>"));
+    assert!(ios_plist.contains("<key>UIDeviceFamily</key>"));
+    assert!(ios_plist.contains("<key>UIApplicationSupportsIndirectInputEvents</key>\n  <true/>"));
+    assert!(ios_plist.contains("<key>UISupportedInterfaceOrientations</key>"));
     assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n    <true/>"));
     assert!(ios_plist.contains("<key>UISceneDelegateClassName</key>\n          <string>NveIosSceneDelegate</string>"));
 
@@ -177,5 +181,50 @@ fn rejects_unknown_fields_and_invalid_values() {
     assert!(matches!(
         NveManifest::default().emit_web_mv3_manifest_json(&sample_info()),
         Err(ManifestError::InvalidField { field: "web.extension", .. })
+    ));
+
+    // Single-component executable, reverse-DNS app.id, android SDK bounds, entitlements, and `foo..bar.js`.
+    for bad_exe in ["sub/Exe", ".hidden", "My App", ".."] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[app]\nexecutable = \"{bad_exe}\"\n")),
+            Err(ManifestError::InvalidField { field: "app.executable", .. })
+        ));
+    }
+    for bad_id in ["bad id", ".leading", "trailing.", "a..b", "dev/nve"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[app]\nid = \"{bad_id}\"\n")),
+            Err(ManifestError::InvalidField { field: "app.id", .. })
+        ));
+    }
+    assert!(matches!(
+        NveManifest::parse_toml("[android]\nmin_sdk = 36\ntarget_sdk = 35\n"),
+        Err(ManifestError::InvalidField { field: "android.min_sdk", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[android]\nmin_sdk = 0\n"),
+        Err(ManifestError::InvalidField { field: "android.min_sdk", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[apple.entitlements]\n\"\" = true\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[apple.entitlements]\n\"com.example.key\" = \"\"\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[apple.entitlements]\n\"com.example.arr\" = [\"ok\", \"bad\\u0007\"]\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+    // `foo..bar.js` is a valid filename, and `web.root = "."` is allowed.
+    let dot_ok = NveManifest::parse_toml(
+        "[web]\nroot = \".\"\nindex = \"app..v2.html\"\n[web.extension]\nassets = [\"foo..bar.js\"]\n",
+    )
+    .expect("double-dot filenames and web.root='.' must be accepted");
+    assert_eq!(dot_ok.web.root, ".");
+    assert_eq!(dot_ok.web.index, "app..v2.html");
+    assert!(matches!(
+        NveManifest::parse_toml("[web]\nindex = \".\"\n"),
+        Err(ManifestError::InvalidField { field: "web.index", .. })
     ));
 }

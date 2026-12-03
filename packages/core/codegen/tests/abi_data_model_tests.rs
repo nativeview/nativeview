@@ -239,7 +239,7 @@ fn record_layouts_match_rustc_on_every_data_model() {
 
 /// `CNveAbi` is defined once (host-cxx's module map; host-swift's only refers to it), so Swift
 /// imports it with both header directories on the search path, as an app linking the SwiftPM
-/// package and an `nve build --xcframework` framework does.
+/// package and an `nve xcframework --xcframework` framework does.
 #[test]
 fn cnveabi_module_is_defined_once() {
     if !common::tool_available("swiftc") {

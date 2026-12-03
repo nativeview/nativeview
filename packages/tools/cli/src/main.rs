@@ -199,6 +199,9 @@ pub(crate) enum Commands {
         /// Local HTTP port when running `--target web` (`http://localhost:<port>/`).
         #[arg(long, default_value_t = 8090)]
         http_port: u16,
+        /// Exec macOS `Contents/MacOS/<Executable>` directly instead of `open -W -n` (auto-enabled for `--screenshot` / `--help`).
+        #[arg(long, default_value_t = false)]
+        direct: bool,
         /// Print the deterministic build + launch plan without executing.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
@@ -448,6 +451,7 @@ fn main() {
             release,
             sdk_root,
             http_port,
+            direct,
             dry_run,
             shell_args,
         } => build::cmd_run(AppRunOptions {
@@ -458,6 +462,7 @@ fn main() {
             release,
             sdk_root,
             http_port,
+            direct,
             dry_run,
             shell_args,
         }),

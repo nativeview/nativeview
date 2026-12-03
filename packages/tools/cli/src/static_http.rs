@@ -143,6 +143,8 @@ pub(crate) fn mime_type_for(path: &Path) -> &'static str {
         "application/wasm"
     } else if ext.eq_ignore_ascii_case("css") {
         "text/css; charset=utf-8"
+    } else if ext.eq_ignore_ascii_case("json") || ext.eq_ignore_ascii_case("webmanifest") {
+        "application/json; charset=utf-8"
     } else if ext.eq_ignore_ascii_case("xml") {
         "application/xml; charset=utf-8"
     } else if ext.eq_ignore_ascii_case("svg") {

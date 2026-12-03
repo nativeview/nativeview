@@ -11,7 +11,7 @@ mod tests;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use serde::Deserialize;
 
@@ -295,10 +295,11 @@ pub(crate) fn validate_non_empty_label(field: &'static str, value: &str) -> Resu
     Ok(trimmed.to_owned())
 }
 
-pub(crate) fn validate_rel_asset_path(field: &'static str, value: &str) -> Result<String, ManifestError> {
+pub(crate) fn validate_single_filename(field: &'static str, value: &str) -> Result<String, ManifestError> {
     let trimmed = validate_non_empty_label(field, value)?;
-    if trimmed.starts_with('/')
-        || trimmed.contains("..")
+    if trimmed.starts_with('.')
+        || trimmed.chars().any(char::is_whitespace)
+        || trimmed.contains('/')
         || trimmed.contains('\\')
         || trimmed.contains(':')
         || trimmed.contains('?')
@@ -306,7 +307,75 @@ pub(crate) fn validate_rel_asset_path(field: &'static str, value: &str) -> Resul
     {
         return Err(ManifestError::InvalidField {
             field,
-            reason: "must be a clean relative path without leading '/', '..', '\\', ':', '?', or '#'".to_owned(),
+            reason: "must be a single filename without leading '.', whitespace, or path separators".to_owned(),
+        });
+    }
+    let mut comps = Path::new(&trimmed).components();
+    match (comps.next(), comps.next()) {
+        (Some(Component::Normal(_)), None) => Ok(trimmed),
+        _ => Err(ManifestError::InvalidField {
+            field,
+            reason: "must be a single normal filename component".to_owned(),
+        }),
+    }
+}
+
+pub(crate) fn validate_app_id(field: &'static str, value: &str) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    let valid_chars = trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+    if !valid_chars
+        || trimmed.starts_with('.')
+        || trimmed.ends_with('.')
+        || trimmed.starts_with('-')
+        || trimmed.ends_with('-')
+        || trimmed.contains("..")
+        || !trimmed.bytes().any(|b| b.is_ascii_alphanumeric())
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: "must contain only reverse-DNS-safe characters ([A-Za-z0-9.-]) without leading/trailing '.' or '-' or '..'".to_owned(),
+        });
+    }
+    Ok(trimmed)
+}
+
+pub(crate) fn validate_rel_asset_path(field: &'static str, value: &str) -> Result<String, ManifestError> {
+    validate_rel_path_inner(field, value, false)
+}
+
+fn validate_rel_path_inner(
+    field: &'static str,
+    value: &str,
+    allow_dot_dir: bool,
+) -> Result<String, ManifestError> {
+    let trimmed = validate_non_empty_label(field, value)?;
+    if trimmed.contains('\\') || trimmed.contains(':') || trimmed.contains('?') || trimmed.contains('#') {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: "must be a clean relative path without '\\', ':', '?', or '#'".to_owned(),
+        });
+    }
+    if allow_dot_dir && trimmed == "." {
+        return Ok(trimmed);
+    }
+    let mut count = 0usize;
+    for comp in Path::new(&trimmed).components() {
+        match comp {
+            Component::Normal(_) => count += 1,
+            _ => {
+                return Err(ManifestError::InvalidField {
+                    field,
+                    reason: "must contain only normal relative path segments (no leading '/', '.', or '..')".to_owned(),
+                });
+            }
+        }
+    }
+    if count == 0 {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: "must not be empty".to_owned(),
         });
     }
     Ok(trimmed)
@@ -351,12 +420,12 @@ impl NveManifest {
             None => AppPresenceConfig::Standard,
         };
         let name = raw.app.name.as_deref().map(|v| validate_non_empty_label("app.name", v)).transpose()?;
-        let id = raw.app.id.as_deref().map(|v| validate_non_empty_label("app.id", v)).transpose()?;
+        let id = raw.app.id.as_deref().map(|v| validate_app_id("app.id", v)).transpose()?;
         let executable = raw
             .app
             .executable
             .as_deref()
-            .map(|v| validate_rel_asset_path("app.executable", v))
+            .map(|v| validate_single_filename("app.executable", v))
             .transpose()?;
         if let Some(0) = raw.app.width {
             return Err(ManifestError::InvalidField { field: "app.width", reason: "must be >= 1".to_owned() });
@@ -381,6 +450,24 @@ impl NveManifest {
                 validate_non_empty_label("apple.usage_descriptions", &v)?,
             );
         }
+        let mut entitlements = BTreeMap::new();
+        for (k, v) in raw.apple.entitlements {
+            let key = validate_non_empty_label("apple.entitlements", &k)?;
+            let validated_val = match v {
+                EntitlementValue::Bool(b) => EntitlementValue::Bool(b),
+                EntitlementValue::String(s) => {
+                    EntitlementValue::String(validate_non_empty_label("apple.entitlements", &s)?)
+                }
+                EntitlementValue::Array(items) => {
+                    let mut clean = Vec::with_capacity(items.len());
+                    for item in items {
+                        clean.push(validate_non_empty_label("apple.entitlements", &item)?);
+                    }
+                    EntitlementValue::Array(clean)
+                }
+            };
+            entitlements.insert(key, validated_val);
+        }
         let apple = AppleSection {
             min_macos: match raw.apple.min_macos.as_deref() {
                 Some(v) => validate_non_empty_label("apple.min_macos", v)?,
@@ -392,21 +479,25 @@ impl NveManifest {
             },
             url_schemes,
             usage_descriptions,
-            entitlements: raw.apple.entitlements,
+            entitlements,
         };
 
         let mut permissions = Vec::with_capacity(raw.android.permissions.len());
         for p in raw.android.permissions {
             permissions.push(validate_non_empty_label("android.permissions", &p)?);
         }
-        let android = AndroidSection {
-            min_sdk: raw.android.min_sdk.unwrap_or(24),
-            target_sdk: raw.android.target_sdk.unwrap_or(35),
-            permissions,
-        };
+        let min_sdk = raw.android.min_sdk.unwrap_or(24);
+        let target_sdk = raw.android.target_sdk.unwrap_or(35);
+        if min_sdk == 0 || target_sdk == 0 || min_sdk > target_sdk {
+            return Err(ManifestError::InvalidField {
+                field: "android.min_sdk",
+                reason: format!("must satisfy 1 <= min_sdk ({min_sdk}) <= target_sdk ({target_sdk})"),
+            });
+        }
+        let android = AndroidSection { min_sdk, target_sdk, permissions };
 
         let web_root = match raw.web.root.as_deref() {
-            Some(v) => validate_rel_asset_path("web.root", v)?,
+            Some(v) => validate_rel_path_inner("web.root", v, true)?,
             None => "web".to_owned(),
         };
         let web_index = match raw.web.index.as_deref() {

@@ -1,11 +1,12 @@
 # `nve-cli`
 
-Developer CLI binary `nve` (`packages/tools/cli`, **Tools layer**) providing `doctor`, `inspect`, `bench`, `dev`, `pair`, `build`, `codegen`, `docs`, and generic `prerender`.
+Developer CLI binary `nve` (`packages/tools/cli`, **Tools layer**) providing `doctor`, `inspect`, `bench`, `dev`, `pair`, `build`, `run`, `xcframework`, `codegen`, `docs`, `new`, and generic `prerender`.
 
 ## Key Entry Points
 
-- Binary `nve` (`src/main.rs`) subcommands: `doctor`, `inspect`, `bench`, `dev`, `pair`, `build`, `codegen abi [--check]`, `docs`, `prerender`
-- Shared Cargo metadata / `cdylib` resolver (`src/cargo_env.rs`) honoring `CARGO_TARGET_DIR` and external `--manifest-path` projects
+- Binary `nve` (`src/main.rs`) subcommands: `doctor`, `inspect`, `bench`, `dev`, `pair`, `build`, `run`, `xcframework`, `codegen abi [--check]`, `docs`, `new`, `prerender`
+- Declarative `nve.toml` schema & platform manifest emitters (`src/manifest.rs`, `src/manifest_emit.rs`)
+- Shared Cargo metadata / `AppContext` / `cdylib` resolver (`src/cargo_env/`) honoring `CARGO_TARGET_DIR` and external app projects
 - Portable cross-platform Rust `nve-web-shell` dev WASM builder (`src/web_shell.rs`)
 - Integration tests: `tests/prerender_cli_tests.rs`, `tests/docs_cli_tests.rs`, `tests/pair_live_ws.rs` (workspace architectural invariants live in `packages/tools/arch-invariants`)
 

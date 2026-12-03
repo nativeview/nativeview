@@ -127,6 +127,23 @@ pub(super) fn emit_ios_info_plist(manifest: &NveManifest, info: &ManifestAppInfo
     push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
     push_plist_bool(&mut out, "  ", "LSRequiresIPhoneOS", true);
     push_plist_str(&mut out, "  ", "MinimumOSVersion", &manifest.apple.min_ios);
+    out.push_str(
+        "  <key>UILaunchScreen</key>\n\
+         \x20 <dict/>\n\
+         \x20 <key>UIDeviceFamily</key>\n\
+         \x20 <array>\n\
+         \x20   <integer>1</integer>\n\
+         \x20   <integer>2</integer>\n\
+         \x20 </array>\n\
+         \x20 <key>UIApplicationSupportsIndirectInputEvents</key>\n\
+         \x20 <true/>\n\
+         \x20 <key>UISupportedInterfaceOrientations</key>\n\
+         \x20 <array>\n\
+         \x20   <string>UIInterfaceOrientationPortrait</string>\n\
+         \x20   <string>UIInterfaceOrientationLandscapeLeft</string>\n\
+         \x20   <string>UIInterfaceOrientationLandscapeRight</string>\n\
+         \x20 </array>\n",
+    );
     out.push_str("  <key>UIApplicationSceneManifest</key>\n  <dict>\n");
     push_plist_bool(&mut out, "    ", "UIApplicationSupportsMultipleScenes", manifest.app.multi_scene);
     out.push_str(

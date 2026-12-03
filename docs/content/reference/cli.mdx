@@ -130,6 +130,7 @@ Runs `cargo nve build` for the target app and launches it directly (`open -W -n 
 | `--release` | `false` | Build and launch with release profile |
 | `--sdk-root <DIR>` | `$NVE_SDK_ROOT` / auto | Override NVE SDK checkout root |
 | `--http-port <PORT>` | `8090` | Localhost HTTP port when running `--target web` |
+| `--direct` | `false` | Exec macOS `Contents/MacOS/<Executable>` directly (instead of `open -W -n`) for foreground stdio/exit-code forwarding (auto-enabled for `--screenshot` / `--help`) |
 | `--dry-run` | `false` | Print deterministic build + launch plan without executing |
 | `-- [SHELL_ARGS...]` | *(none)* | Extra flags passed through to the launched host shell |
 

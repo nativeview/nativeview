@@ -7,11 +7,13 @@ use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
+use std::sync::OnceLock;
 
 pub(crate) use app_context::{resolve_app_and_sdk, AppContext, AppSelector, NveSdkRoot};
 pub(crate) use artifact::{
-    build_artifact, build_package_cdylib, build_package_cdylib_in, build_workspace_bin_in,
-    parse_cdylib_artifact_from_json, run_cargo_json_command, ArtifactKind, BuildArtifactSpec,
+    build_artifact, build_artifact_with_siblings, build_package_cdylib, build_package_cdylib_in,
+    build_workspace_bin_in, parse_cdylib_artifact_from_json, run_cargo_json_command, ArtifactKind,
+    BuildArtifactSpec,
 };
 #[cfg(test)]
 pub(crate) use artifact::parse_bin_artifact_from_json;
@@ -104,7 +106,7 @@ pub(crate) fn resolve_target_dir_with_env(
 
 /// Preserves Cargo's `cwd`-relative `CARGO_TARGET_DIR` semantics when spawning a Cargo subprocess
 /// in a different working directory.
-pub(crate) fn preserve_relative_cargo_target_dir(cmd: &mut ProcessCommand) {
+pub(crate) fn preserve_relative_cargo_target_dir_from(cmd: &mut ProcessCommand, cwd: Option<&Path>) {
     let Some(raw) = std::env::var_os("CARGO_TARGET_DIR") else { return };
     let path = match raw.to_str() {
         Some(s) => {
@@ -115,11 +117,20 @@ pub(crate) fn preserve_relative_cargo_target_dir(cmd: &mut ProcessCommand) {
         None if raw.is_empty() => return,
         None => PathBuf::from(&raw),
     };
-    if !path.is_absolute()
-        && let Ok(cwd) = std::env::current_dir()
-    {
-        cmd.env("CARGO_TARGET_DIR", cwd.join(path));
+    if !path.is_absolute() {
+        let base = cwd.map(Path::to_path_buf).or_else(|| std::env::current_dir().ok());
+        if let Some(base_dir) = base {
+            cmd.env("CARGO_TARGET_DIR", base_dir.join(path));
+        }
     }
+}
+
+pub(crate) fn preserve_relative_cargo_target_dir(cmd: &mut ProcessCommand) {
+    preserve_relative_cargo_target_dir_from(cmd, None);
+}
+
+pub(crate) fn absolutize_path_from(path: &Path, cwd: &Path) -> PathBuf {
+    if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) }
 }
 
 pub(crate) fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
@@ -129,6 +140,24 @@ pub(crate) fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
     std::env::current_dir()
         .map(|cwd| cwd.join(path))
         .map_err(|e| format!("failed to read current working directory: {e}"))
+}
+
+/// Returns the active `rustc` host target triple (cached once per process).
+pub(crate) fn host_target_triple() -> Option<&'static str> {
+    static HOST: OnceLock<Option<String>> = OnceLock::new();
+    HOST.get_or_init(|| {
+        let out = ProcessCommand::new("rustc").arg("-vV").output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find_map(|l| l.strip_prefix("host:"))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    })
+    .as_deref()
 }
 
 /// Parses `cargo metadata --format-version 1` JSON output (both `--no-deps` and full graphs).
@@ -223,11 +252,29 @@ pub(crate) fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, Strin
     if let Some(nodes) = meta.pointer("/resolve/nodes").and_then(serde_json::Value::as_array) {
         for node in nodes {
             let Some(id) = node.get("id").and_then(serde_json::Value::as_str) else { continue };
-            let deps: Vec<String> = node
-                .get("dependencies")
-                .and_then(serde_json::Value::as_array)
-                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
-                .unwrap_or_default();
+            let deps: Vec<String> = if let Some(detailed) =
+                node.get("deps").and_then(serde_json::Value::as_array)
+            {
+                detailed
+                    .iter()
+                    .filter(|d| {
+                        // Keep ONLY normal runtime dependencies (`"kind": null` in `dep_kinds`),
+                        // excluding `dev-dependencies` and `build-dependencies`.
+                        match d.get("dep_kinds").and_then(serde_json::Value::as_array) {
+                            Some(kinds) if !kinds.is_empty() => {
+                                kinds.iter().any(|k| k.get("kind").is_some_and(serde_json::Value::is_null))
+                            }
+                            _ => true,
+                        }
+                    })
+                    .filter_map(|d| d.get("pkg").and_then(serde_json::Value::as_str).map(str::to_owned))
+                    .collect()
+            } else {
+                node.get("dependencies")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                    .unwrap_or_default()
+            };
             resolve_deps.insert(id.to_owned(), deps);
         }
     }
@@ -240,20 +287,34 @@ pub(crate) fn parse_cargo_target_dir(stdout: &[u8]) -> Result<PathBuf, String> {
     parse_cargo_metadata(stdout).map(|m| m.target_directory)
 }
 
-fn run_cargo_metadata(manifest_path: Option<&Path>, no_deps: bool) -> Result<CargoMetadata, String> {
+fn run_cargo_metadata(
+    manifest_path: Option<&Path>,
+    cwd: Option<&Path>,
+    no_deps: bool,
+    filter_platform: Option<&str>,
+) -> Result<CargoMetadata, String> {
     let mut cmd = ProcessCommand::new("cargo");
     cmd.arg("metadata");
     if no_deps {
         cmd.arg("--no-deps");
+    } else if let Some(triple) = filter_platform {
+        cmd.args(["--filter-platform", triple]);
     }
     cmd.args(["--format-version", "1"]);
+    preserve_relative_cargo_target_dir_from(&mut cmd, cwd);
     if let Some(mp) = manifest_path {
-        let abs_mp = absolutize_path(mp)?;
-        preserve_relative_cargo_target_dir(&mut cmd);
+        let abs_mp = match cwd {
+            Some(c) => absolutize_path_from(mp, c),
+            None => absolutize_path(mp)?,
+        };
         if let Some(dir) = abs_mp.parent() {
             cmd.current_dir(dir);
+        } else if let Some(c) = cwd {
+            cmd.current_dir(c);
         }
         cmd.arg("--manifest-path").arg(&abs_mp);
+    } else if let Some(c) = cwd {
+        cmd.current_dir(c);
     }
     let out = cmd.output().map_err(|e| format!("failed to run `cargo metadata`: {e}"))?;
     if !out.status.success() {
@@ -275,12 +336,16 @@ fn run_cargo_metadata(manifest_path: Option<&Path>, no_deps: bool) -> Result<Car
 
 /// Runs `cargo metadata --no-deps --format-version 1`.
 pub(crate) fn load_cargo_metadata(manifest_path: Option<&Path>) -> Result<CargoMetadata, String> {
-    run_cargo_metadata(manifest_path, true)
+    run_cargo_metadata(manifest_path, None, true, None)
 }
 
-/// Runs full `cargo metadata --format-version 1` (including resolved dependency graph).
-pub(crate) fn load_full_cargo_metadata(manifest_path: Option<&Path>) -> Result<CargoMetadata, String> {
-    run_cargo_metadata(manifest_path, false)
+/// Runs full `cargo metadata --format-version 1` in `cwd`, optionally filtered to `filter_platform`.
+pub(crate) fn load_full_cargo_metadata_in(
+    manifest_path: Option<&Path>,
+    cwd: &Path,
+    filter_platform: Option<&str>,
+) -> Result<CargoMetadata, String> {
+    run_cargo_metadata(manifest_path, Some(cwd), false, filter_platform)
 }
 
 /// Resolves the active Cargo target directory, falling back cleanly when outside a workspace.
