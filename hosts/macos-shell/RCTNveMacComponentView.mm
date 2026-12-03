@@ -352,6 +352,10 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
   if (node.kind == NodeKind::Scroll && [view isKindOfClass:[NSScrollView class]]) {
     NSScrollView *scroll = (NSScrollView *)view;
+    const BOOL hasBg = (node.style.background_rgba >> 24u) != 0u;
+    scroll.drawsBackground = hasBg;
+    scroll.backgroundColor = hasBg ? nve::apple::color_from_rgba(node.style.background_rgba) : NSColor.clearColor;
+    if (hasBg) scroll.layer.backgroundColor = nil;
     if ([scroll isKindOfClass:[NveMacScrollView class]]) {
       NveMacScrollView *nveScroll = (NveMacScrollView *)scroll;
       nveScroll.nveScrollAxes = node.scroll_axes;

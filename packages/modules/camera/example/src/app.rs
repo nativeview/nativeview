@@ -2,8 +2,10 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use dioxus_signals::{ReadableExt, WritableExt};
+use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
+use nve_abi::{ColorScheme, ContrastLevel};
 use nve_camera::{
     decode_camera_error, decode_camera_interrupted, decode_camera_recording_progress,
     decode_camera_session_state_changed, decode_camera_thermal_state_changed,
@@ -12,32 +14,108 @@ use nve_camera::{
     EVENT_SESSION_STATE_CHANGED, EVENT_THERMAL_STATE_CHANGED, NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_dioxus::prelude::*;
+use nve_dioxus::traits::HighContrast;
 use nve_dioxus::{table_attr_fn, use_direct_event, use_direct_session_event};
+use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
+use nve_system_env::{
+    decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
+    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+};
 use nve_ui::{
-    use_theme, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card, CardVariant, Theme,
-    ThemeProvider,
+    use_theme, AppBrand, Appearance, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, Card,
+    CardVariant, ThemeConfig, ThemeMode, ThemeProvider,
 };
 
 use crate::actions::{refresh_host_inventory, request_camera_permission};
 use crate::controls::{ProOpticsAndPreviewControls, SessionAndCaptureControls};
 use crate::devices::CapabilitiesAndDevicesCard;
 use crate::state::{
-    format_camera_error, interruption_label, permission_label, session_state_label, thermal_label,
-    CameraDemoSignals, CameraLifetime,
+    cycle_in_ring, format_camera_error, interruption_label, permission_label, session_state_label,
+    thermal_label, CameraDemoSignals, CameraLifetime, THEME_MODE_RING,
 };
+
+fn appearance_from_snapshot(snap: ThemeSnapshot, fallback_scheme: ColorScheme) -> Appearance {
+    Appearance {
+        scheme: snap.color_scheme.unwrap_or(fallback_scheme),
+        contrast: snap.contrast,
+    }
+}
+
+fn query_host_appearance(host: &DirectHostHandle, fallback_scheme: ColorScheme) -> Option<Appearance> {
+    let env = host.peek_env()?;
+    let local_async = Arc::clone(host.local_async());
+    // SAFETY: `env` stays valid while bound by the active host runtime.
+    let client = unsafe { DirectSystemEnvClient::from_env(env, local_async) }?;
+    let raw = client.get_theme().ok()?;
+    Some(appearance_from_snapshot(ThemeSnapshot::from(raw), fallback_scheme))
+}
 
 #[component]
 pub fn CameraDemoApp() -> Element {
+    let host = use_direct_host();
+    let trait_scheme = use_trait::<ColorScheme>();
+    let trait_hc = use_trait::<HighContrast>();
+    let trait_appearance = Appearance {
+        scheme: trait_scheme,
+        contrast: if trait_hc {
+            ContrastLevel::High
+        } else {
+            ContrastLevel::Standard
+        },
+    };
+
+    let theme_mode = dioxus_core::use_hook(|| Signal::<ThemeMode, SyncStorage>::new_maybe_sync(ThemeMode::System));
+    let mut host_appearance =
+        dioxus_core::use_hook(|| Signal::<Option<Appearance>, SyncStorage>::new_maybe_sync(None));
+    let theme_hydrated_rev = dioxus_core::use_hook(|| Rc::new(RefCell::new(0u64)));
+    let binding_rev = host.binding_revision();
+    if binding_rev != *theme_hydrated_rev.borrow() {
+        *theme_hydrated_rev.borrow_mut() = binding_rev;
+        let next = query_host_appearance(&host, trait_scheme);
+        if *host_appearance.peek() != next {
+            let _ = host_appearance.try_write().map(|mut w| *w = next);
+        }
+    }
+
+    let mut theme_ev_sig = host_appearance;
+    use_direct_event(
+        NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        EVENT_THEME_CHANGED,
+        move |payload| {
+            if let Ok(ev) = decode_system_env_theme_changed(payload) {
+                let fallback = theme_ev_sig
+                    .try_read()
+                    .ok()
+                    .and_then(|g| *g)
+                    .map_or(ColorScheme::Light, |a| a.scheme);
+                let next = Some(appearance_from_snapshot(
+                    ThemeSnapshot::from(ev.snapshot),
+                    fallback,
+                ));
+                if theme_ev_sig.try_read().ok().is_none_or(|g| *g != next) {
+                    let _ = theme_ev_sig.try_write().map(|mut w| *w = next);
+                }
+            }
+        },
+    );
+
+    let os_appearance = host_appearance.read().unwrap_or(trait_appearance);
+    let theme = ThemeConfig {
+        mode: *theme_mode.read(),
+        ..ThemeConfig::new(AppBrand::Default)
+    }
+    .resolve(os_appearance);
+
     rsx! {
         ThemeProvider {
-            theme: Theme::DARK,
-            CameraDemoContent {}
+            theme,
+            CameraDemoContent { theme_mode }
         }
     }
 }
 
 #[component]
-fn CameraDemoContent() -> Element {
+fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element {
     let theme = use_theme();
     let host = use_direct_host();
     let signals = CameraDemoSignals::use_init();
@@ -266,6 +344,7 @@ fn CameraDemoContent() -> Element {
                     view {
                         nve_style: TypedStyle::new().flex_col().gap(2.0),
                         text {
+                            test_id: "cam-app-title",
                             nve_style: TypedStyle::new()
                                 .font_size(theme.typography.title.size)
                                 .line_height_ratio(theme.typography.title.line_height)
@@ -292,6 +371,16 @@ fn CameraDemoContent() -> Element {
                             test_id: Some("cam-thermal-badge".to_owned()),
                             label: format!("Thermal: {}", thermal_label(thermal)),
                             variant: thermal_variant,
+                        }
+                        Button {
+                            test_id: Some("cam-btn-theme-mode".to_owned()),
+                            variant: ButtonVariant::Outline,
+                            size: ButtonSize::Sm,
+                            on_press: move |_| {
+                                let next = cycle_in_ring(*theme_mode.read(), &THEME_MODE_RING);
+                                let _ = theme_mode.try_write().map(|mut w| *w = next);
+                            },
+                            text { "Theme: {theme_mode.read().label()}" }
                         }
                         Button {
                             test_id: Some("cam-btn-request-perm".to_owned()),

@@ -16,6 +16,8 @@ use nve_backend_web::WebBackend;
 use nve_camera::{box_camera_host_ops, NveModCameraHostOps};
 use nve_camera_web::{CameraWebSystem, WebCamera};
 use nve_engine::{NveApp, StoreBackend, Viewport};
+use nve_system_env::{box_system_env_backend_host_ops, NveModSystemEnvHostOps};
+use nve_system_env_web::{WebSystemEnv, WebThemeWatcher};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -48,6 +50,7 @@ struct AsyncSlotEntry {
 struct CameraWebRuntime {
     camera: Arc<WebCamera>,
     camera_ops: OwnedHostOps<NveModCameraHostOps>,
+    system_env_ops: OwnedHostOps<NveModSystemEnvHostOps>,
     async_slots: RefCell<HashMap<u64, AsyncSlotEntry>>,
     completions: RefCell<VecDeque<PendingCompletion>>,
     events: RefCell<VecDeque<PendingEvent>>,
@@ -85,11 +88,18 @@ unsafe extern "C" fn web_camera_resolve_ops(
     }
     // SAFETY: `env_ctx` points to the pinned `CameraWebRuntime` freed after unbinding in `Drop`.
     let rt = unsafe { &*(env_ctx as *const CameraWebRuntime) };
-    if rt.camera_ops.interface_id() != interface_id || rt.camera_ops.schema_hash() != schema_hash {
+    let ptr = if rt.camera_ops.interface_id() == interface_id
+        && rt.camera_ops.schema_hash() == schema_hash
+    {
+        rt.camera_ops.as_ptr().cast::<c_void>()
+    } else if rt.system_env_ops.interface_id() == interface_id
+        && rt.system_env_ops.schema_hash() == schema_hash
+    {
+        rt.system_env_ops.as_ptr().cast::<c_void>()
+    } else {
         return core::ptr::null();
-    }
-    let ptr = rt.camera_ops.as_ptr().cast::<c_void>();
-    // SAFETY: `ptr` points to `rt.camera_ops` owned by `rt`.
+    };
+    // SAFETY: `ptr` points to a host-ops table owned by `rt`.
     if unsafe { DirectOpsHeader::validate_prefix(ptr, interface_id, schema_hash, expected_size) } {
         ptr
     } else {
@@ -228,11 +238,13 @@ struct CameraWebSession {
     backend: WebBackend,
     window: web_sys::Window,
     resize_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
+    theme_watcher: Option<WebThemeWatcher>,
     raw_runtime: *mut CameraWebRuntime,
 }
 
 impl Drop for CameraWebSession {
     fn drop(&mut self) {
+        self.theme_watcher.take();
         if let Some(cb) = self.resize_cb.take() {
             let _ = self
                 .window
@@ -339,9 +351,11 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
     backend.set_viewport(SurfaceId::ROOT, measure_viewport(&window));
 
     let camera = Arc::new(WebCamera::new());
+    let system_env = Arc::new(WebSystemEnv::new());
     let raw_runtime = Box::into_raw(Box::new(CameraWebRuntime {
         camera: Arc::clone(&camera),
         camera_ops: box_camera_host_ops(Arc::clone(&camera)),
+        system_env_ops: box_system_env_backend_host_ops(Arc::clone(&system_env)),
         async_slots: RefCell::new(HashMap::new()),
         completions: RefCell::new(VecDeque::new()),
         events: RefCell::new(VecDeque::new()),
@@ -350,10 +364,12 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
     ACTIVE_RUNTIME_PTR.with(|c| *c.borrow_mut() = raw_runtime);
 
     let env_ptr = raw_runtime.cast::<c_void>();
-    camera.set_event_sink(Some(NveDirectEventSink {
+    let event_sink = NveDirectEventSink {
         sink_ctx: env_ptr,
         emit_fn: Some(web_camera_emit_event),
-    }));
+    };
+    camera.set_event_sink(Some(event_sink));
+    let theme_watcher = WebThemeWatcher::install(Arc::clone(&system_env), event_sink);
 
     let env = NveDirectHostEnv {
         abi_version: NVE_DIRECT_ABI_VERSION,
@@ -372,6 +388,7 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
 
     let frame_id = FrameId(1);
     if let Err(err) = app.surface_mut().commit_to(frame_id, &mut backend) {
+        drop(theme_watcher);
         app.bind_direct_host(None);
         camera.set_event_sink(None);
         ACTIVE_RUNTIME_PTR.with(|c| *c.borrow_mut() = core::ptr::null_mut());
@@ -388,6 +405,7 @@ pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsVa
         backend,
         window: window.clone(),
         resize_cb: None,
+        theme_watcher: Some(theme_watcher),
         raw_runtime,
     }));
 

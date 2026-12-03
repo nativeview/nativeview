@@ -244,6 +244,19 @@ int main() {
       CFRelease(cgWheel);
       [innerSv scrollWheel:wheelUp];
       CHECK(near(outerSv.contentView.bounds.origin.y, 100.0));  // Contain blocked wheel-up leak to outer
+      // Verify `NodeKind::Scroll` syncs `NSScrollView.drawsBackground` / `backgroundColor` (and clears it).
+      NSScrollView *innerScroll = (NSScrollView *)innerSv;
+      CHECK(!innerScroll.drawsBackground);
+      scrollNode.style.background_rgba = 0xFF141820u;
+      [scene nveUpdateNativeView:innerSv forNode:scrollNode image:nil];
+      CHECK(innerScroll.drawsBackground);
+      CHECK(innerScroll.layer.backgroundColor == nil);
+      NSColor *bgSrgb = [innerScroll.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+      CHECK(bgSrgb != nil && near(bgSrgb.redComponent, 0x20 / 255.0) &&
+            near(bgSrgb.greenComponent, 0x18 / 255.0) && near(bgSrgb.blueComponent, 0x14 / 255.0));
+      scrollNode.style.background_rgba = 0u;
+      [scene nveUpdateNativeView:innerSv forNode:scrollNode image:nil];
+      CHECK(!innerScroll.drawsBackground);
       [scene nveWillDestroyNativeView:innerSv forNodeId:99u];
     }
 

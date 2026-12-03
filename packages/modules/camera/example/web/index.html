@@ -5,13 +5,28 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>NVE Camera Studio · Web</title>
     <style>
+      :root {
+        color-scheme: light dark;
+        --page-bg: #f6f7f9;
+        --page-fg: #111827;
+        --bar-bg: #ffffff;
+        --bar-border: #e5e7eb;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --page-bg: #0a0d14;
+          --page-fg: #e2e8f0;
+          --bar-bg: #111827;
+          --bar-border: #1e293b;
+        }
+      }
       html, body {
         margin: 0;
         padding: 0;
         width: 100%;
         min-height: 100vh;
-        background: #0a0d14;
-        color: #e2e8f0;
+        background: var(--page-bg);
+        color: var(--page-fg);
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       }
       .bar {
@@ -19,8 +34,8 @@
         align-items: center;
         justify-content: space-between;
         padding: 10px 16px;
-        border-bottom: 1px solid #1e293b;
-        background: #111827;
+        border-bottom: 1px solid var(--bar-border);
+        background: var(--bar-bg);
         font-size: 13px;
       }
       #app {

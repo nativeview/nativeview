@@ -16,6 +16,7 @@ default = ["cdylib-export"]
 cdylib-export = []
 web = [
     "dep:nve-camera-web",
+    "dep:nve-system-env-web",
     "dep:nve-backend-web",
     "dep:wasm-bindgen",
     "dep:web-sys",
@@ -26,12 +27,14 @@ nve-abi = { path = "../../../core/abi" }
 nve-camera = { path = ".." }
 nve-dioxus = { path = "../../../core/dioxus" }
 nve-engine = { path = "../../../core/engine" }
+nve-system-env = { path = "../../system-env" }
 nve-ui = { path = "../../../framework/ui" }
 dioxus-core = "0.7.10"
 dioxus-core-macro = "0.7.10"
 dioxus-signals = "0.7.10"
 
 nve-camera-web = { path = "../web", optional = true }
+nve-system-env-web = { path = "../../system-env/web", optional = true }
 nve-backend-web = { path = "../../../backends/web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "EventTarget", "Performance", "Window"], optional = true }

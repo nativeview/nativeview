@@ -71,6 +71,12 @@ pub const TORCH_RING: [CameraTorchMode; 3] = [
     CameraTorchMode::Auto,
 ];
 
+pub const THEME_MODE_RING: [nve_ui::ThemeMode; 3] = [
+    nve_ui::ThemeMode::System,
+    nve_ui::ThemeMode::Light,
+    nve_ui::ThemeMode::Dark,
+];
+
 /// Advances `cur` to the next entry in `ring`, wrapping back to index 0.
 pub fn cycle_in_ring<T: Copy + PartialEq>(cur: T, ring: &[T]) -> T {
     let idx = ring.iter().position(|&item| item == cur).unwrap_or(0);
