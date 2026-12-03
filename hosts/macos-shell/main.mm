@@ -555,7 +555,10 @@ int main(int argc, const char *argv[]) {
         opts.pair_transport.assign(*canonical);
         if (!opts.pair_uri.empty()) {
           const auto rewritten = nve::host::apply_pair_transport(opts.pair_uri, opts.pair_transport);
-          if (!rewritten.has_value()) return 2;
+          if (!rewritten.has_value()) {
+            std::fprintf(stderr, "error: invalid --pair URI for NVE_PAIR_TRANSPORT='%s'\n", env);
+            return 2;
+          }
           opts.pair_uri = *rewritten;
         }
       }
@@ -584,10 +587,11 @@ int main(int argc, const char *argv[]) {
       return s.empty() ? nil : [NSString stringWithUTF8String:s.c_str()];
     };
     const auto presence = static_cast<nve::hybrid::AppPresence>(opts.presence);
+    const bool regularPolicy =
+        !opts.pair_uri.empty() || (presence == nve::hybrid::AppPresence::Standard);
     NSApplication *app = [NSApplication sharedApplication];
-    [app setActivationPolicy:(presence == nve::hybrid::AppPresence::Standard)
-                                 ? NSApplicationActivationPolicyRegular
-                                 : NSApplicationActivationPolicyAccessory];
+    [app setActivationPolicy:regularPolicy ? NSApplicationActivationPolicyRegular
+                                           : NSApplicationActivationPolicyAccessory];
     NveMacAppDelegate *delegate = [[NveMacAppDelegate alloc] init];
     delegate.dylibPath = toNSString(opts.dylib_path);
     delegate.pairConnect = toNSString(opts.pair_uri);

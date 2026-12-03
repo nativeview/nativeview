@@ -353,6 +353,43 @@ int main() {
       CHECK(bundleOpts.presence == 3u);
       CHECK(bundleOpts.width == 1024 && bundleOpts.height == 768);
 
+      // Non-bundled binary (`is_app_bundle = false`) without CLI overrides ignores plist & dylib.
+      {
+        nve::host::LaunchOptions bareOpts;
+        NSString *bareTitle = nil;
+        nve::macos::apply_bundle_defaults(bareOpts, plist, fwDir, false, &bareTitle);
+        CHECK(bareOpts.dylib_path.empty());
+        CHECK(bareTitle == nil);
+        CHECK(bareOpts.presence == 1u);
+        CHECK(bareOpts.width == 640 && bareOpts.height == 420);
+      }
+
+      // Directory named `libnve_app.dylib` must NOT be mistaken for a dylib file.
+      {
+        NSString *dirFw = [tmpDir stringByAppendingPathComponent:@"Dir.app/Contents/Frameworks"];
+        NSString *fakeDirDylib = [dirFw stringByAppendingPathComponent:@"libnve_app.dylib"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:fakeDirDylib
+                                  withIntermediateDirectories:YES
+                                                   attributes:nil
+                                                        error:nil];
+        nve::host::LaunchOptions dirOpts;
+        nve::macos::apply_bundle_defaults(dirOpts, @{}, dirFw, true, nullptr);
+        CHECK(dirOpts.dylib_path.empty());
+      }
+
+      // Malformed Info.plist values (@YES, string width, INFINITY, 1e20, negative, invalid presence).
+      for (NSDictionary<NSString *, id> *badPlist in @[
+             @{@"NveWindowWidth" : @YES, @"NveWindowHeight" : @NO, @"NvePresence" : @"bogus"},
+             @{@"NveWindowWidth" : @"1024", @"NveWindowHeight" : @(INFINITY)},
+             @{@"NveWindowWidth" : @(1e20), @"NveWindowHeight" : @(-5)},
+             @{@"NveWindowWidth" : @(NAN), @"NveWindowHeight" : @0},
+           ]) {
+        nve::host::LaunchOptions badOpts;
+        nve::macos::apply_bundle_defaults(badOpts, badPlist, @"", true, nullptr);
+        CHECK(badOpts.presence == 1u);
+        CHECK(badOpts.width == 640 && badOpts.height == 420);
+      }
+
       // Explicit CLI values override Info.plist defaults and `--dylib` / `--pair-connect`.
       nve::host::LaunchOptions cliOpts;
       const char *cliArgv[] = {"shell", "-psn_0_12345", "--dylib", "/custom/app.dylib",
@@ -360,9 +397,9 @@ int main() {
       std::string cliErr;
       CHECK(nve::host::parse_launch_args(9, cliArgv, cliOpts, &cliErr) == nve::host::LaunchParse::Run);
       NSString *cliTitle = nil;
-      nve::macos::apply_bundle_defaults(cliOpts, plist, fwDir, false, &cliTitle);
+      nve::macos::apply_bundle_defaults(cliOpts, plist, fwDir, true, &cliTitle);
       CHECK(cliOpts.dylib_path == "/custom/app.dylib");
-      CHECK(cliTitle == nil);
+      CHECK(cliTitle != nil && [cliTitle isEqualToString:@"Camera Studio"]);
       CHECK(cliOpts.presence == 1u);
       CHECK(cliOpts.width == 900 && cliOpts.height == 500);
 

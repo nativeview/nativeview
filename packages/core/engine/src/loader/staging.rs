@@ -72,21 +72,29 @@ pub(crate) fn is_macos_app_bundle_frameworks_path(path: &Path) -> bool {
     })
 }
 
-/// Effective staging root for `dylib_path`: respects [`MODULE_STAGE_DIR_ENV`] first, loads
-/// immutable macOS `.app/Contents/Frameworks/` dylibs in place (preserving `@loader_path` and
-/// Hardened Runtime / Sandbox Library Validation with zero startup copy), and otherwise delegates
-/// to [`stage_root`].
-fn stage_root_for(dylib_path: &Path) -> Option<PathBuf> {
-    if let Some(root) = std::env::var_os(MODULE_STAGE_DIR_ENV).filter(|v| !v.is_empty()) {
-        return Some(PathBuf::from(root));
+enum LoadStrategy {
+    StageCopy(PathBuf),
+    InPlace { resolved: Option<PathBuf> },
+}
+
+/// Effective staging strategy for `dylib_path`: respects `env_stage_dir` ([`MODULE_STAGE_DIR_ENV`])
+/// first, loads immutable macOS `.app/Contents/Frameworks/` dylibs in place (canonicalizing once
+/// so `InPlaceClaim` does not repeat the syscall), and otherwise delegates to [`stage_root`].
+fn resolve_load_strategy(dylib_path: &Path, env_stage_dir: Option<&std::ffi::OsStr>) -> LoadStrategy {
+    if let Some(root) = env_stage_dir.filter(|v| !v.is_empty()) {
+        return LoadStrategy::StageCopy(PathBuf::from(root));
     }
     if cfg!(target_os = "macos") {
-        let resolved = std::fs::canonicalize(dylib_path).unwrap_or_else(|_| dylib_path.to_path_buf());
-        if is_macos_app_bundle_frameworks_path(&resolved) {
-            return None;
+        let resolved = std::fs::canonicalize(dylib_path).ok();
+        let check_path = resolved.as_deref().unwrap_or(dylib_path);
+        if is_macos_app_bundle_frameworks_path(check_path) {
+            return LoadStrategy::InPlace { resolved };
         }
     }
-    stage_root()
+    match STAGES_PRIVATE_COPY.then(std::env::temp_dir) {
+        Some(root) => LoadStrategy::StageCopy(root),
+        None => LoadStrategy::InPlace { resolved: None },
+    }
 }
 
 /// The private directory staged copies for `subdir` go to (`<root>/<subdir>-<euid>` on unix, so
@@ -159,10 +167,17 @@ struct InPlaceClaim {
 }
 
 impl InPlaceClaim {
+    #[cfg(all(test, unix))]
     fn new(path: &Path) -> Result<Self, LoaderError> {
-        let resolved_path = std::fs::canonicalize(path)
-            .or_else(|_| std::path::absolute(path))
-            .unwrap_or_else(|_| path.to_path_buf());
+        Self::new_with_resolved(path, None)
+    }
+
+    fn new_with_resolved(path: &Path, pre_resolved: Option<PathBuf>) -> Result<Self, LoaderError> {
+        let resolved_path = pre_resolved.unwrap_or_else(|| {
+            std::fs::canonicalize(path)
+                .or_else(|_| std::path::absolute(path))
+                .unwrap_or_else(|_| path.to_path_buf())
+        });
         let mut file = std::fs::File::open(&resolved_path).map_err(LoaderError::Io)?;
         let meta = file.metadata().map_err(LoaderError::Io)?;
         #[cfg(unix)]
@@ -260,20 +275,41 @@ pub struct StagedDylib {
 
 impl StagedDylib {
     pub fn load(dylib_path: &Path, subdir: &str, label: &str) -> Result<Self, LoaderError> {
-        let root = stage_root_for(dylib_path);
-        Self::load_with_root(dylib_path, root.as_deref(), subdir, label)
+        let env_dir = std::env::var_os(MODULE_STAGE_DIR_ENV);
+        Self::load_with_strategy(
+            dylib_path,
+            resolve_load_strategy(dylib_path, env_dir.as_deref()),
+            subdir,
+            label,
+        )
     }
 
+    #[cfg(all(test, unix))]
     fn load_with_root(
         dylib_path: &Path,
         root: Option<&Path>,
         subdir: &str,
         label: &str,
     ) -> Result<Self, LoaderError> {
-        let (loaded_path, owns_copy, mut in_place) = match root {
-            Some(root) => (stage_private_copy(root, dylib_path, subdir, label)?, true, None),
-            None => {
-                let claim = InPlaceClaim::new(dylib_path)?;
+        let strategy = match root {
+            Some(r) => LoadStrategy::StageCopy(r.to_path_buf()),
+            None => LoadStrategy::InPlace { resolved: None },
+        };
+        Self::load_with_strategy(dylib_path, strategy, subdir, label)
+    }
+
+    fn load_with_strategy(
+        dylib_path: &Path,
+        strategy: LoadStrategy,
+        subdir: &str,
+        label: &str,
+    ) -> Result<Self, LoaderError> {
+        let (loaded_path, owns_copy, mut in_place) = match strategy {
+            LoadStrategy::StageCopy(root) => {
+                (stage_private_copy(&root, dylib_path, subdir, label)?, true, None)
+            }
+            LoadStrategy::InPlace { resolved } => {
+                let claim = InPlaceClaim::new_with_resolved(dylib_path, resolved)?;
                 (claim.resolved_path().to_path_buf(), false, Some(claim))
             }
         };

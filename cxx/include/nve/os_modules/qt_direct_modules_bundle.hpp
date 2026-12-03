@@ -125,8 +125,12 @@ class QtDirectModulesBundle {
     const bool ok = register_direct_module_regs(
         api, wire_reg, clipboard_reg_, filesystem_reg_, secure_store_reg_, linking_reg_,
         system_env_reg_, haptics_reg_, desktop_menu_reg_, app_scene_reg_, optional_modules_);
-    if (!ok) unregister_all();
-    return ok;
+    if (!ok) {
+      unregister_all();
+      return false;
+    }
+    optional_modules_.activate_sinks(sink);
+    return true;
   }
 
   void unregister_all() noexcept {

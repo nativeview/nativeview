@@ -1,5 +1,8 @@
 #import "NveMacOsModules.h"
 
+#include <climits>
+#include <cmath>
+
 extern "C" int32_t nve_runtime_register_wire_bridge(
     NveInterfaceId interface_id, uint64_t schema_hash, NveDirectWireBridgeFn bridge_fn);
 
@@ -67,54 +70,41 @@ void DirectOsModules::unregisterAll() noexcept {
   } catch (...) {}
 }
 
-void apply_bundle_defaults(nve::host::LaunchOptions &opts,
-                           NSDictionary<NSString *, id> *info,
-                           NSString *frameworks_dir,
-                           bool is_app_bundle,
-                           NSString * __strong *out_title) {
+static std::optional<int> parse_plist_pos_int(id raw) {
+  if (![raw isKindOfClass:[NSNumber class]] || CFGetTypeID((__bridge CFTypeRef)raw) == CFBooleanGetTypeID()) return std::nullopt;
+  const double d = [(NSNumber *)raw doubleValue];
+  return (std::isfinite(d) && d >= 1.0 && d <= static_cast<double>(INT_MAX)) ? std::optional<int>(static_cast<int>(d)) : std::nullopt;
+}
+
+void apply_bundle_defaults(nve::host::LaunchOptions &opts, NSDictionary<NSString *, id> *info,
+                           NSString *frameworks_dir, bool is_app_bundle, NSString * __strong *out_title) {
+  if (!is_app_bundle) return;
   if (opts.dylib_path.empty() && opts.pair_uri.empty() && frameworks_dir.length > 0) {
     NSString *bundled = [frameworks_dir stringByAppendingPathComponent:@"libnve_app.dylib"];
-    if ([[NSFileManager defaultManager] fileExistsAtPath:bundled]) {
-      opts.dylib_path = bundled.UTF8String ?: "";
-    }
+    BOOL isDir = NO;
+    if ([[NSFileManager defaultManager] fileExistsAtPath:bundled isDirectory:&isDir] && !isDir) opts.dylib_path = bundled.UTF8String ?: "";
   }
   if (![info isKindOfClass:[NSDictionary class]]) return;
-  if (is_app_bundle && out_title != nullptr) {
-    id displayName = info[@"CFBundleDisplayName"];
-    id bundleName = info[@"CFBundleName"];
-    if ([displayName isKindOfClass:[NSString class]] && ((NSString *)displayName).length > 0) {
-      *out_title = (NSString *)displayName;
-    } else if ([bundleName isKindOfClass:[NSString class]] && ((NSString *)bundleName).length > 0) {
-      *out_title = (NSString *)bundleName;
-    }
+  auto dict_str = [&](NSString *key) -> NSString * {
+    id v = info[key];
+    return ([v isKindOfClass:[NSString class]] && ((NSString *)v).length > 0) ? (NSString *)v : nil;
+  };
+  if (out_title != nullptr) {
+    if (NSString *t = dict_str(@"CFBundleDisplayName") ?: dict_str(@"CFBundleName")) *out_title = t;
   }
   if (!opts.has_presence) {
-    id rawPresence = info[@"NvePresence"];
-    if ([rawPresence isKindOfClass:[NSString class]]) {
-      if (const auto parsed = nve::app_scene::parse_presence_flag(((NSString *)rawPresence).UTF8String)) {
-        opts.presence = static_cast<uint8_t>(*parsed);
-      }
+    if (NSString *p = dict_str(@"NvePresence")) {
+      if (const uint8_t parsed = p.UTF8String ? nve::host::parse_presence(p.UTF8String) : 0u; parsed != 0u) opts.presence = parsed;
     }
   }
-  if (!opts.has_width) {
-    id rawW = info[@"NveWindowWidth"];
-    if ([rawW isKindOfClass:[NSNumber class]] && [(NSNumber *)rawW doubleValue] >= 1.0) {
-      opts.width = [(NSNumber *)rawW intValue];
-    }
-  }
-  if (!opts.has_height) {
-    id rawH = info[@"NveWindowHeight"];
-    if ([rawH isKindOfClass:[NSNumber class]] && [(NSNumber *)rawH doubleValue] >= 1.0) {
-      opts.height = [(NSNumber *)rawH intValue];
-    }
-  }
+  if (!opts.has_width) if (const auto w = parse_plist_pos_int(info[@"NveWindowWidth"])) opts.width = *w;
+  if (!opts.has_height) if (const auto h = parse_plist_pos_int(info[@"NveWindowHeight"])) opts.height = *h;
 }
 
 void apply_main_bundle_defaults(nve::host::LaunchOptions &opts, NSString * __strong *out_title) {
   NSBundle *bundle = [NSBundle mainBundle];
   if (bundle == nil) return;
-  const bool isAppBundle =
-      [bundle.bundlePath.pathExtension caseInsensitiveCompare:@"app"] == NSOrderedSame;
+  const bool isAppBundle = [bundle.bundlePath.pathExtension caseInsensitiveCompare:@"app"] == NSOrderedSame;
   apply_bundle_defaults(opts, bundle.infoDictionary, bundle.privateFrameworksPath, isAppBundle, out_title);
 }
 

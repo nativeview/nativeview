@@ -19,20 +19,10 @@ set(NVE_APPLE_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../apple-common")
 set(NVE_APPLE_CORE_DIR "${NVE_APPLE_COMMON_DIR}/Sources/NveAppleCore")
 set(NVE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules")
 
-# Optional Apple module adapters (always configured as static targets for testing, but NEVER linked
-# into `nve_macos_shell_lib` or the default `nve_macos_shell` executable unless explicitly opted in).
-if(NOT TARGET nve::blur_apple)
-  add_subdirectory("${NVE_MODULES_DIR}/blur/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/blur_apple")
-endif()
-if(NOT TARGET nve::video_view_apple)
-  add_subdirectory("${NVE_MODULES_DIR}/video/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/video_view_apple")
-endif()
-if(NOT TARGET nve::webview_view_apple)
-  add_subdirectory("${NVE_MODULES_DIR}/webview/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/webview_view_apple")
-endif()
-if(NOT TARGET nve::camera_apple)
-  add_subdirectory("${NVE_MODULES_DIR}/camera/apple" "${CMAKE_CURRENT_BINARY_DIR}/modules/camera_apple")
-endif()
+# Optional Apple module adapters (always configured as static targets for testing via
+# `NveOsModules.cmake`, but NEVER linked into `nve_macos_shell_lib` or the default
+# `nve_macos_shell` executable unless opted in via `-DNVE_MODULES=...`).
+nve_add_apple_optional_modules()
 
 add_library(nve_macos_shell_lib STATIC
   "${NVE_APPLE_CORE_DIR}/nve_apple_cg_draw_core.m"

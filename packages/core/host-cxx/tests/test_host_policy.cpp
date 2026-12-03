@@ -150,9 +150,25 @@ void test_launch_args() {
   CHECK(pt_scheme.pair_uri == "quic://127.0.0.1:8092/nve-wire?token=t");
   LaunchOptions h;
   CHECK(parse({"--width", "10", "-h", "--bogus"}, h) == LaunchParse::Help);
-  // Errors: unknown flag, missing / invalid / out-of-range values, exclusive sources, bad pair transport.
+  // Trimmed ASCII case-insensitive `--presence` helper and CLI flags.
+  CHECK(parse_presence("standard") == 1u);
+  CHECK(parse_presence("  ACCESSORY\t") == 2u);
+  CHECK(parse_presence("\nAdaptive ") == 3u);
+  CHECK(parse_presence("") == 0u);
+  CHECK(parse_presence("background") == 0u);
+  {
+    LaunchOptions pr;
+    CHECK(parse({"--presence", "  Adaptive "}, pr) == LaunchParse::Run);
+    CHECK(pr.has_presence && pr.presence == 3u);
+    LaunchOptions pr_eq;
+    CHECK(parse({"--presence=ACCESSORY"}, pr_eq) == LaunchParse::Run);
+    CHECK(pr_eq.has_presence && pr_eq.presence == 2u);
+  }
+  // Errors: unknown flag, missing / empty / invalid / out-of-range values, exclusive sources, bad pair transport.
   for (const std::vector<const char*>& bad : std::vector<std::vector<const char*>>{
-           {"--bogus"}, {"--dylib"}, {"--width", "0"}, {"--width", "12px"}, {"--height", "-3"}, {"--schema", "x"},
+           {"--bogus"}, {"--dylib"}, {"--dylib", ""}, {"--pair", ""}, {"--pair-connect", ""},
+           {"--pair-transport="}, {"--pair-transport", ""}, {"--presence="}, {"--presence", "bogus"},
+           {"--width", "0"}, {"--width", "12px"}, {"--height", "-3"}, {"--schema", "x"},
            {"--dylib", "a", "--pair", "nve://x"}, {"--pair-transport"}, {"--pair-transport", "gopher"},
            {"--pair", "ftp://127.0.0.1:21", "--pair-transport", "quic"}}) {
     LaunchOptions e;

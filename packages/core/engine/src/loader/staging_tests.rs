@@ -272,6 +272,30 @@ fn macos_app_bundle_frameworks_dylib_loads_in_place_while_dev_dylib_stages_copy(
     // SAFETY: Test fixture returns its integer tag without dereferencing.
     assert_eq!(unsafe { (d_dev.get_interface())(nve_abi::InterfaceId(0)) as usize }, 88);
 
-    drop((d_bundled, d_dev));
+    // Symlink inside `.app/Contents/Frameworks/` pointing outside to a dev dylib must still stage
+    // a private copy (canonical target is outside the bundle).
+    let link_in_bundle = fw_dir.join("libdev_link.dylib");
+    std::os::unix::fs::symlink(&dev, &link_in_bundle).expect("test fs op");
+    let d_link = StagedDylib::load(&link_in_bundle, "mods", "g1").expect("load symlinked dev");
+    assert_ne!(d_link.loaded_copy_path(), std::fs::canonicalize(&dev).expect("canon"));
+    // SAFETY: Test fixture returns its integer tag without dereferencing.
+    assert_eq!(unsafe { (d_link.get_interface())(nve_abi::InterfaceId(0)) as usize }, 88);
+
+    // Explicit `NVE_MODULE_STAGE_DIR` override forces private-copy staging even for a bundled dylib.
+    let custom_stage = dir.join("custom-stage");
+    std::fs::create_dir_all(&custom_stage).expect("test fs op");
+    let strategy = super::resolve_load_strategy(&bundled, Some(custom_stage.as_os_str()));
+    let d_override = StagedDylib::load_with_strategy(&bundled, strategy, "mods", "g2")
+        .expect("load bundled with stage-dir override");
+    assert!(
+        d_override.loaded_copy_path().starts_with(&custom_stage),
+        "expected staged copy under {}, got {}",
+        custom_stage.display(),
+        d_override.loaded_copy_path().display()
+    );
+    // SAFETY: Test fixture returns its integer tag without dereferencing.
+    assert_eq!(unsafe { (d_override.get_interface())(nve_abi::InterfaceId(0)) as usize }, 77);
+
+    drop((d_bundled, d_dev, d_link, d_override));
     std::fs::remove_dir_all(&dir).expect("test fs op");
 }

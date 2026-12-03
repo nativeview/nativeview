@@ -71,11 +71,7 @@ template <class T>
   return true;
 }
 
-/// Validates a positional launch deep-link URI (RFC 3986 multi-char scheme `>= 2`, non-empty
-/// target, no ASCII control characters, not starting with `-`). Rejects 1-char Windows drive
-/// paths like `C:\foo` and plain unknown tokens.
-[[nodiscard]] inline std::optional<std::string_view> parse_positional_deep_link_url(
-    std::string_view raw) noexcept {
+[[nodiscard]] inline std::string_view trim_ascii_ws(std::string_view raw) noexcept {
   while (!raw.empty() &&
          (raw.front() == ' ' || raw.front() == '\t' || raw.front() == '\r' || raw.front() == '\n')) {
     raw.remove_prefix(1u);
@@ -84,11 +80,16 @@ template <class T>
          (raw.back() == ' ' || raw.back() == '\t' || raw.back() == '\r' || raw.back() == '\n')) {
     raw.remove_suffix(1u);
   }
-  if (raw.empty() || raw.front() == '-') return std::nullopt;
-  for (const char c : raw) {
-    const auto u = static_cast<unsigned char>(c);
-    if (u < 0x20u || u == 0x7Fu) return std::nullopt;
-  }
+  return raw;
+}
+
+/// Validates a positional launch deep-link URI (RFC 3986 multi-char scheme `>= 2`, non-empty
+/// target, no ASCII control characters, not starting with `-`). Rejects 1-char Windows drive
+/// paths like `C:\foo` and plain unknown tokens.
+[[nodiscard]] inline std::optional<std::string_view> parse_positional_deep_link_url(
+    std::string_view raw) noexcept {
+  raw = trim_ascii_ws(raw);
+  if (raw.empty() || raw.front() == '-' || ascii_has_control(raw)) return std::nullopt;
   const size_t colon = raw.find(':');
   if (colon == std::string_view::npos || colon < 2u || colon + 1u >= raw.size()) {
     return std::nullopt;
@@ -101,6 +102,16 @@ template <class T>
   return raw;
 }
 }  // namespace launch_detail
+
+/// Parses a presence name (`standard`=1, `accessory`=2, `adaptive`=3), trimming ASCII whitespace
+/// and matching ASCII case-insensitively. Returns `0` for invalid values.
+[[nodiscard]] inline uint8_t parse_presence(std::string_view raw) noexcept {
+  raw = launch_detail::trim_ascii_ws(raw);
+  if (ascii_iequals(raw, "standard")) return 1u;
+  if (ascii_iequals(raw, "accessory")) return 2u;
+  if (ascii_iequals(raw, "adaptive")) return 3u;
+  return 0u;
+}
 
 /// Parses `argv[1..argc)`; `error` gets the reason for `Error`.
 [[nodiscard]] inline LaunchParse parse_launch_args(int argc, const char* const argv[], LaunchOptions& o,
@@ -118,19 +129,25 @@ template <class T>
       ++i;
       return true;
     };
+    const auto non_empty_text = [&](std::string& out) {
+      if (value == nullptr || value[0] == '\0') return false;
+      out = value;
+      ++i;
+      return true;
+    };
     const auto number = [&](auto min, auto& out) {
       if (!launch_detail::parse_number(value, min, out)) return false;
       ++i;
       return true;
     };
     const auto parse_transport = [&](std::string_view raw) {
-      const auto canonical = canonical_pair_transport(raw);
+      const auto canonical = raw.empty() ? std::nullopt : canonical_pair_transport(raw);
       if (!canonical) return false;
       o.pair_transport.assign(*canonical);
       return true;
     };
-    const auto parse_presence = [&](std::string_view raw) {
-      o.presence = (raw == "standard") ? 1u : (raw == "accessory") ? 2u : (raw == "adaptive") ? 3u : 0u;
+    const auto set_presence = [&](std::string_view raw) {
+      o.presence = parse_presence(raw);
       return o.has_presence = (o.presence != 0u);
     };
     bool ok = true;
@@ -138,13 +155,13 @@ template <class T>
     if (flag.rfind("-psn_", 0u) == 0u) continue;
     if (flag == "--no-state") o.no_state = true;
     else if (flag == "--reset-state") o.reset_state = true;
-    else if (flag == "--dylib") ok = text(o.dylib_path);
-    else if (flag == "--pair" || flag == "--pair-connect") ok = text(o.pair_uri);
+    else if (flag == "--dylib") ok = non_empty_text(o.dylib_path);
+    else if (flag == "--pair" || flag == "--pair-connect") ok = non_empty_text(o.pair_uri);
     else if (flag == "--pair-token") ok = text(o.pair_token);
-    else if (flag == "--pair-transport") { std::string raw; ok = text(raw) && parse_transport(raw); }
+    else if (flag == "--pair-transport") { std::string raw; ok = non_empty_text(raw) && parse_transport(raw); }
     else if (flag.rfind("--pair-transport=", 0u) == 0u) ok = parse_transport(flag.substr(17u));
-    else if (flag == "--presence") { std::string raw; ok = text(raw) && parse_presence(raw); }
-    else if (flag.rfind("--presence=", 0u) == 0u) ok = parse_presence(flag.substr(11u));
+    else if (flag == "--presence") { std::string raw; ok = non_empty_text(raw) && set_presence(raw); }
+    else if (flag.rfind("--presence=", 0u) == 0u) ok = set_presence(flag.substr(11u));
     else if (flag == "--prop") {
       std::string kv;
       const size_t eq = (ok = text(kv)) ? kv.find('=') : std::string::npos;

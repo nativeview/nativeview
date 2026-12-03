@@ -117,8 +117,8 @@ where
 {
     let mut iter = args.into_iter();
     let (mut dylib_path, mut pair_connect, mut pair_token, mut pair_transport) = (None, None, None, None);
-    let (mut explicit_ws, mut explicit_ws_url, mut explicit_w, mut explicit_h, mut explicit_pres) =
-        (false, false, false, false, false);
+    let (mut explicit_ws, mut explicit_w, mut explicit_h, mut explicit_pres) =
+        (false, false, false, false);
     let mut options = DesktopPreviewOptions { ws_url: Some(DEFAULT_WS_URL.to_string()), ..Default::default() };
     let mut screenshot_path: Option<PathBuf> = None;
 
@@ -138,7 +138,6 @@ where
             "--ws" => {
                 options.ws_url = Some(iter.next().ok_or("--ws requires a WebSocket URL argument")?);
                 explicit_ws = true;
-                explicit_ws_url = true;
             }
             "--no-ws" => { options.ws_url = None; explicit_ws = true; }
             "--frame0" => options.frame0_path = Some(PathBuf::from(iter.next().ok_or("--frame0 requires a file path argument")?)),
@@ -165,12 +164,12 @@ where
 
     if let Some(b) = bundle {
         if !explicit_ws { options.ws_url = None; }
-        if !explicit_ws_url { options.show_hud = false; }
+        if options.ws_url.is_none() { options.show_hud = false; }
         if !explicit_pres && let Some(p) = b.presence { options.presence = p; }
         if !explicit_w && let Some(w) = b.width { options.width = w; }
         if !explicit_h && let Some(h) = b.height { options.height = h; }
         if let Some(t) = b.title { options.title = t; }
-        if pair_connect.is_none() && dylib_path.is_none() { dylib_path = Some(b.dylib_path); }
+        if pair_connect.is_none() && dylib_path.is_none() { dylib_path = b.dylib_path; }
     }
 
     let target = if let Some(addr) = pair_connect {
@@ -443,8 +442,9 @@ mod tests {
 
     #[test]
     fn ignores_macos_launchservices_psn_and_applies_bundle_defaults() {
+        let bundled_dylib = PathBuf::from("/Applications/Demo.app/Contents/Frameworks/libnve_app.dylib");
         let bundle = BundleDefaults {
-            dylib_path: PathBuf::from("/Applications/Demo.app/Contents/Frameworks/libnve_app.dylib"),
+            dylib_path: Some(bundled_dylib.clone()),
             title: Some("Demo App".to_string()),
             presence: Some(AppPresence::Adaptive),
             width: Some(1024.0),
@@ -454,7 +454,7 @@ mod tests {
         let cfg = parse_args_with_bundle(s(&["-psn_0_12345"]), Some(bundle.clone()))
             .unwrap()
             .unwrap();
-        assert_eq!(cfg.target, LaunchTarget::LocalDylib(bundle.dylib_path.clone()));
+        assert_eq!(cfg.target, LaunchTarget::LocalDylib(bundled_dylib.clone()));
         assert_eq!(cfg.options.ws_url, None);
         assert!(!cfg.options.show_hud);
         assert_eq!(cfg.options.title, "Demo App");
@@ -478,21 +478,37 @@ mod tests {
         )
         .unwrap()
         .unwrap();
-        assert_eq!(overridden.target, LaunchTarget::LocalDylib(bundle.dylib_path.clone()));
+        assert_eq!(overridden.target, LaunchTarget::LocalDylib(bundled_dylib.clone()));
         assert_eq!(overridden.options.ws_url.as_deref(), Some("ws://127.0.0.1:9001"));
         assert!(overridden.options.show_hud);
         assert_eq!(overridden.options.presence, AppPresence::Standard);
         assert_eq!(overridden.options.width, 800.0);
         assert_eq!(overridden.options.height, 600.0);
 
-        // Explicit `--pair-connect` overrides bundled dylib target.
+        // `--ws <url> --no-ws` must disable HUD because the effective `ws_url` is `None`.
+        let ws_then_no_ws = parse_args_with_bundle(
+            s(&["--ws", "ws://127.0.0.1:9001", "--no-ws"]),
+            Some(bundle.clone()),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(ws_then_no_ws.options.ws_url, None);
+        assert!(!ws_then_no_ws.options.show_hud);
+
+        // Bundled `.app` without `libnve_app.dylib` still applies Info.plist defaults for `--pair-connect` / `--dylib`.
+        let no_dylib_bundle = BundleDefaults { dylib_path: None, ..bundle };
         let paired = parse_args_with_bundle(
             s(&["--pair-connect", "127.0.0.1:8091", "--pair-token", "tok"]),
-            Some(bundle),
+            Some(no_dylib_bundle.clone()),
         )
         .unwrap()
         .unwrap();
         assert!(matches!(paired.target, LaunchTarget::Pair(_)));
         assert!(!paired.options.show_hud);
+        assert_eq!(paired.options.title, "Demo App");
+        assert_eq!(paired.options.width, 1024.0);
+        assert_eq!(paired.options.height, 720.0);
+
+        assert!(parse_args_with_bundle(s(&["-psn_0_1"]), Some(no_dylib_bundle)).is_err());
     }
 }
