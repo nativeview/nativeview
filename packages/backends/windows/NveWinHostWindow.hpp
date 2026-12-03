@@ -10,7 +10,6 @@
 
 #include <nve/canvas/draw_list.hpp>
 #include <nve/svg/svg.hpp>
-#include <windows/NveDesktopMenuWin.hpp>
 
 #include <d2d1_1.h>
 #include <windows.h>
@@ -30,10 +29,64 @@
 
 struct IDropTarget;
 struct IWICImagingFactory;
-struct NveA11yWinHandle;
-struct NveA11yWinAction;
 
 namespace nve::win {
+
+enum class WinA11yActionKind : uint32_t {
+  Unknown = 0,
+  Click = 1,
+  Focus = 2,
+  Blur = 3,
+  SetValue = 4,
+  SetNumericValue = 5,
+  ReplaceSelectedText = 6,
+  SetTextSelection = 7,
+  ScrollIntoView = 8,
+  ScrollBy = 9,
+  SetScrollOffset = 10,
+  Increment = 11,
+  Decrement = 12,
+  Expand = 13,
+  Collapse = 14,
+  ShowContextMenu = 15,
+};
+
+struct WinA11yAction {
+  uint32_t node_id = 0u;
+  WinA11yActionKind kind = WinA11yActionKind::Unknown;
+  float x = 0.0f;
+  float y = 0.0f;
+  double numeric_value = 0.0;
+  size_t anchor_char = 0u;
+  size_t focus_char = 0u;
+  std::string text;
+};
+
+/// Abstract Win32 UI Automation provider injected by host shells so `packages/backends/windows`
+/// stays free of `packages/modules/accessibility/windows`.
+class WinA11yProvider {
+ public:
+  virtual ~WinA11yProvider() = default;
+  [[nodiscard]] virtual bool is_active() const noexcept = 0;
+  virtual void activate() noexcept = 0;
+  [[nodiscard]] virtual bool wants_wm_getobject(LPARAM lparam) const noexcept = 0;
+  virtual bool handle_wm_getobject(WPARAM wparam, LPARAM lparam, LRESULT* out_result) noexcept = 0;
+  virtual void set_window_focus(bool focused) noexcept = 0;
+  virtual void sync_scene(const host::RuntimeSceneGuard& guard, uint32_t focused_node_id,
+                          float scale_factor, const char* window_title_utf8) noexcept = 0;
+};
+
+using WinA11yActionSink = std::function<void(WinA11yAction)>;
+using WinA11yProviderFactory = std::function<std::unique_ptr<WinA11yProvider>(
+    HWND hwnd, bool is_focused, WinA11yActionSink on_action)>;
+
+/// Hook for external `WNDPROC` handlers (e.g. Win32 desktop menu / tray subclassing).
+/// Return `true` (and optionally write `*out_result`) to consume the message before `DefWindowProcW`.
+using WinMessageHook = std::function<bool(uint32_t surface_id, HWND hwnd, UINT msg,
+                                          WPARAM wparam, LPARAM lparam, LRESULT* out_result)>;
+
+/// Pre-dispatch `MSG` filter for `run_message_loop` (e.g. Win32 menu accelerator translation).
+using WinMessageTranslator = std::function<bool(MSG& msg)>;
 
 /// Runtime wake (any thread) -> `NveWinHost::pump()` on the UI thread.
 inline constexpr UINT WM_APP_WAKE = WM_APP + 1u;
@@ -52,6 +105,16 @@ struct WinHostWindowOptions {
   bool tool_window = false;
   bool always_on_top = false;
   uint8_t material = 0u;
+};
+
+/// Optional shell-injected hooks for platform flyout styling, multi-monitor coordinate conversion,
+/// and UIA accessibility provider construction.
+struct WinWindowHooks {
+  std::function<void(HWND hwnd, const WinHostWindowOptions& opts)> apply_window_style;
+  std::function<void(float lx, float ly, float lw, float lh,
+                     int32_t* out_x, int32_t* out_y, int32_t* out_w, int32_t* out_h,
+                     uint32_t* out_dpi)> logical_rect_to_physical;
+  WinA11yProviderFactory create_a11y_provider;
 };
 
 /// Device resources of ONE render target, owned next to it (window member, screenshot local) and
@@ -185,7 +248,7 @@ bool render_visual_tree_to_bmp(const NveWinVisualTree& tree, const DirectWriteTe
 /// press / link / wheel / hover / cursor input, native `EDIT` text inputs, queued runtime wakes.
 class NveWinHostWindow {
  public:
-  explicit NveWinHostWindow(WinHostWindowOptions options = {});
+  explicit NveWinHostWindow(WinHostWindowOptions options = {}, WinWindowHooks hooks = {});
   ~NveWinHostWindow();
   NveWinHostWindow(const NveWinHostWindow&) = delete;
   NveWinHostWindow& operator=(const NveWinHostWindow&) = delete;
@@ -194,10 +257,14 @@ class NveWinHostWindow {
   /// area; `error` gets the reason on failure. `host()` is valid only after a successful create.
   bool create(HINSTANCE instance, std::string* error = nullptr);
   void show(int cmd_show = SW_SHOWDEFAULT);
-  /// Runs the thread's message loop until `WM_QUIT` (translating Win32 menu accelerators when `menu_host != nullptr`).
-  static int run_message_loop(nve::desktop_menu::WinDesktopMenuHost* menu_host = nullptr);
-  /// Attaches a non-owning process-wide `WinDesktopMenuHost` (owned by `NveWinDirectModules`) to this window.
-  void attach_desktop_menu(nve::desktop_menu::WinDesktopMenuHost* menu_host) noexcept;
+  /// Runs the thread's message loop until `WM_QUIT` (applying optional pre-dispatch `translator`).
+  static int run_message_loop(WinMessageTranslator translator = {});
+  /// Installs an optional `WNDPROC` message hook for `WM_COMMAND` and custom window messages.
+  void set_message_hook(WinMessageHook hook) { message_hook_ = std::move(hook); }
+  /// Invoked once right before the HWND detaches / is destroyed (e.g. unbinding desktop menus).
+  void set_on_hwnd_teardown(std::function<void(uint32_t)> callback) {
+    on_hwnd_teardown_ = std::move(callback);
+  }
 
   /// Renders the current tree to a `.bmp` (client size x DPI scale).
   bool save_screenshot_bmp(std::string_view out_bmp_path, std::string* out_error = nullptr) const;
@@ -227,20 +294,10 @@ class NveWinHostWindow {
   [[nodiscard]] NveWinHost& host() noexcept { return *host_; }
   [[nodiscard]] const NveWinHost& host() const noexcept { return *host_; }
   [[nodiscard]] const WinTextInputs& text_inputs() const noexcept { return inputs_; }
-  /// Called by the C-ABI UIA action callback (may run on a COM worker thread).
-  void enqueue_a11y_action(const NveA11yWinAction& action);
+  /// Called by the injected `WinA11yProvider` action callback (may run on a COM worker thread).
+  void enqueue_a11y_action(WinA11yAction action);
 
  private:
-  struct QueuedA11yAction {
-    uint32_t node_id = 0u;
-    uint32_t kind = 0u;
-    float x = 0.0f;
-    float y = 0.0f;
-    double numeric_value = 0.0;
-    size_t anchor_char = 0u;
-    size_t focus_char = 0u;
-    std::string text;
-  };
 
   static LRESULT CALLBACK static_wnd_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
   LRESULT handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
@@ -256,7 +313,7 @@ class NveWinHostWindow {
   void schedule_input_sync();
   void sync_a11y_with_guard(const host::RuntimeSceneGuard& guard);
   void sync_a11y_now();
-  void execute_a11y_action(const QueuedA11yAction& action);
+  void execute_a11y_action(const WinA11yAction& action);
   void drain_a11y_actions();
   void destroy_a11y() noexcept;
   void revoke_drop_target() noexcept;
@@ -268,17 +325,19 @@ class NveWinHostWindow {
   [[nodiscard]] RECT outer_rect(int width_dips, int height_dips) const noexcept;
 
   WinHostWindowOptions options_;
+  WinWindowHooks hooks_;
   std::unique_ptr<NveWinHost> host_;
-  nve::desktop_menu::WinDesktopMenuHost* desktop_menu_host_ = nullptr;  // non-owning (owned by NveWinDirectModules)
+  WinMessageHook message_hook_;
+  std::function<void(uint32_t)> on_hwnd_teardown_;
   WinTextInputs inputs_;
   D2DPaintCache cache_;
   HWND hwnd_ = nullptr;
   std::atomic<HWND> wake_hwnd_{nullptr};  // read by wake posters on any thread; null once destroyed
   /// Cleared on destruction / `WM_DESTROY` so callbacks that destroy `this` stop touching members.
   std::shared_ptr<std::atomic<bool>> alive_ = std::make_shared<std::atomic<bool>>(true);
-  NveA11yWinHandle* a11y_ = nullptr;
+  std::unique_ptr<WinA11yProvider> a11y_;
   std::mutex a11y_mu_;
-  std::vector<QueuedA11yAction> a11y_actions_;
+  std::vector<WinA11yAction> a11y_actions_;
   ID2D1Factory* d2d_factory_ = nullptr;
   ID2D1HwndRenderTarget* render_target_ = nullptr;
   IDropTarget* drop_target_ = nullptr;

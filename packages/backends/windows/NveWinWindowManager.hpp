@@ -5,7 +5,7 @@
 #include "NveWinHostWindow.hpp"
 #endif
 
-#include <nve/os_modules/managed_window_ops.hpp>
+#include <nve/host/managed_window_ops.hpp>
 
 #include <cstdint>
 #include <memory>
@@ -13,13 +13,9 @@
 #include <string_view>
 #include <vector>
 
-namespace nve::desktop_menu {
-class WinDesktopMenuHost;
-}
-
 namespace nve::win {
 
-using WinManagedWindowSpec = nve::os_modules::ManagedWindowSpec<std::string>;
+using WinManagedWindowSpec = nve::host::ManagedWindowSpec<std::string>;
 
 struct WinManagedEntry {
   WinManagedWindowSpec spec{};
@@ -33,9 +29,9 @@ struct WinManagedEntry {
 
 /// Multi-window Win32 + portable lifecycle manager backed by a single `nve::host::WindowManagerHost`.
 class NveWinWindowManager
-    : public nve::os_modules::ManagedWindowManagerBase<
+    : public nve::host::ManagedWindowManagerBase<
           NveWinWindowManager, WinManagedEntry, WinManagedWindowSpec> {
-  friend class nve::os_modules::ManagedWindowManagerBase<
+  friend class nve::host::ManagedWindowManagerBase<
       NveWinWindowManager, WinManagedEntry, WinManagedWindowSpec>;
 
  public:
@@ -45,11 +41,12 @@ class NveWinWindowManager
   NveWinWindowManager& operator=(const NveWinWindowManager&) = delete;
 
 #if defined(_WIN32)
+  void set_window_hooks(WinWindowHooks hooks) { window_hooks_ = std::move(hooks); }
   NveWinHostWindow* open_window(HINSTANCE instance, const WinManagedWindowSpec& spec,
                                 bool show_window = true, bool sync_wm = true);
   NveWinHostWindow* window_for_surface(uint32_t surface_id) noexcept;
   const NveWinHostWindow* window_for_surface(uint32_t surface_id) const noexcept;
-  int run_message_loop(nve::desktop_menu::WinDesktopMenuHost* menu = nullptr);
+  int run_message_loop(WinMessageTranslator translator = {});
 #endif
   NveWinHost* open_headless_window(const WinManagedWindowSpec& spec, bool sync_wm = true);
   NveWinHost* open_headless_controller(uint32_t surface_id, bool sync_wm = true);
@@ -73,6 +70,9 @@ class NveWinWindowManager
   bool native_set_title(Entry& e, std::string_view title);
   void teardown_closed_ids(const std::vector<uint32_t>& closed_ids, bool notify_closed);
 
+#if defined(_WIN32)
+  WinWindowHooks window_hooks_{};
+#endif
   bool quit_posted_{false};
 };
 

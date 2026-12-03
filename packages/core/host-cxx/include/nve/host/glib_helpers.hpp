@@ -1,5 +1,5 @@
-// GLib / GObject helpers shared by GTK4 hosts and the GTK / GIO OS module leaves (no GTK
-// dependency: the Qt leaves reuse them with GIO only on Linux).
+// GLib / GObject helpers shared by the GTK4 backend, GTK4 shell, and GTK / GIO OS module leaves
+// (GLib/GObject only — no GTK dependency).
 #pragma once
 
 #include <glib-object.h>
@@ -7,7 +7,7 @@
 
 #include <type_traits>
 
-namespace nve::os_modules {
+namespace nve::host {
 
 /// Casts a typed C callback to GLib's `GCallback` without `-Wcast-function-type`.
 template <typename Fn>
@@ -39,4 +39,4 @@ template <typename Fn>
   return false;
 }
 
-}  // namespace nve::os_modules
+}  // namespace nve::host

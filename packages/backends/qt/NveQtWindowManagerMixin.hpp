@@ -3,7 +3,7 @@
 // for both QWidget and Qt Quick surfaces.
 #pragma once
 
-#include <nve/os_modules/managed_window_ops.hpp>
+#include <nve/host/managed_window_ops.hpp>
 
 #include <QCloseEvent>
 #include <QEvent>
@@ -20,15 +20,15 @@
 #include <utility>
 #include <vector>
 
-namespace nve::os_modules {
+namespace nve::qt {
 
 template <class Derived, class Entry, class Spec, class WidgetT, class HostT>
 class QtWindowManagerMixin
-    : protected ManagedWindowManagerBase<
+    : protected nve::host::ManagedWindowManagerBase<
           QtWindowManagerMixin<Derived, Entry, Spec, WidgetT, HostT>, Entry, Spec> {
   using Self = QtWindowManagerMixin<Derived, Entry, Spec, WidgetT, HostT>;
-  using Base = ManagedWindowManagerBase<Self, Entry, Spec>;
-  friend class ManagedWindowManagerBase<Self, Entry, Spec>;
+  using Base = nve::host::ManagedWindowManagerBase<Self, Entry, Spec>;
+  friend class nve::host::ManagedWindowManagerBase<Self, Entry, Spec>;
 
  public:
   using CloseVetoCallback = typename Base::CloseVetoCallback;
@@ -58,8 +58,11 @@ class QtWindowManagerMixin
     return this->show_window(surfaceId, bounds, syncWm);
   }
   bool measureAndResizeFlyout(uint32_t surfaceId, NveWmRect workArea,
-                              nve::app_scene::AppSceneHostBase* appScene = nullptr) {
-    return this->measure_and_resize_flyout(surfaceId, workArea, appScene);
+                              const nve::host::FlyoutPlacementHooks* hooks = nullptr) {
+    return this->measure_and_resize_flyout(surfaceId, workArea, hooks);
+  }
+  void setFlyoutPlacementHooks(nve::host::FlyoutPlacementHooks hooks) {
+    this->set_flyout_placement_hooks(std::move(hooks));
   }
   void teardownManagedSurface(uint32_t surfaceId) { this->teardown_managed_surface(surfaceId); }
 
@@ -87,7 +90,7 @@ class QtWindowManagerMixin
   }
   bool focusWindow(uint32_t sid, bool syncWm = true) { return this->focus_window(sid, syncWm); }
   bool setTitle(uint32_t sid, const QString& title, bool syncWm = true) {
-    return set_title_managed(
+    return nve::host::set_title_managed(
         this->wm_, this->entries_, sid, title.toStdString(), syncWm, [&title](Entry& e) {
           e.spec.title = title;
           if (e.widget != nullptr) {
@@ -100,7 +103,7 @@ class QtWindowManagerMixin
   }
   bool setBounds(uint32_t sid, const QRect& bounds, bool syncWm = true) {
     if (!bounds.isValid()) return false;
-    return set_bounds_managed(
+    return nve::host::set_bounds_managed(
         this->wm_, this->entries_, sid, bounds.x(), bounds.y(), bounds.width(), bounds.height(),
         syncWm, [&bounds](Entry& e) {
           if (e.widget != nullptr) {
@@ -246,8 +249,8 @@ class QtWindowManagerMixin
   const Derived& qt_derived() const noexcept { return static_cast<const Derived&>(*this); }
 
   static NveWmOpenDesc buildOpenDesc(const Spec& spec, bool isFirstPrimary) noexcept {
-    return build_wm_open_desc(spec, isFirstPrimary, false, spec.always_on_top, 0u,
-                              spec.preferred_edge);
+    return nve::host::build_wm_open_desc(spec, isFirstPrimary, false, spec.always_on_top, 0u,
+                                         spec.preferred_edge);
   }
 
   uint32_t surfaceIdForObject(const QObject* obj) const noexcept {
@@ -293,4 +296,4 @@ class QtWindowManagerMixin
   int event_filter_depth_{0};
 };
 
-}  // namespace nve::os_modules
+}  // namespace nve::qt

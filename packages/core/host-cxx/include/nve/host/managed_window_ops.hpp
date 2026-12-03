@@ -1,10 +1,8 @@
-// Shared C++20 managed-window operations over a single `nve::host::WindowManagerHost` +
-// `nve::host::ToggleDebounce` + `AppSceneHostBase`, eliminating duplicated lifecycle/close/
-// hibernate/show/focus/title/bounds/intrinsic-flyout code across `windows-shell`, `gtk-shell`,
-// and `qt-shell`.
+// Shared C++20 managed-window operations over `nve::host::WindowManagerHost` +
+// `nve::host::ToggleDebounce` (module-free: optional flyout placement hooks are injected by host
+// shells wiring `app-scene`).
 #pragma once
 
-#include <nve/app_scene/app_scene_common.hpp>
 #include <nve/host/clock.hpp>
 #include <nve/host/runtime_session.hpp>
 #include <nve/host/window_manager.hpp>
@@ -19,10 +17,10 @@
 #include <utility>
 #include <vector>
 
-namespace nve::os_modules {
+namespace nve::host {
 
-/// Unified window creation spec shared by GTK, Win32, and Qt shells (preserving C++20 designated
-/// initializer field order across all three hosts).
+/// Unified window creation spec shared by GTK, Win32, and Qt backends (preserving C++20 designated
+/// initializer field order across all three backends).
 template <class TitleStr>
 struct ManagedWindowSpec {
   uint32_t surface_id{1};
@@ -49,7 +47,17 @@ struct ManagedWindowSpec {
   std::optional<NveWmRect> anchor_rect{};
 };
 
-/// Translates any host window spec (with standard geometry/role fields) into `NveWmOpenDesc`.
+/// Optional host-shell hooks injected into `ManagedWindowManagerBase` when `app-scene` manages
+/// multi-monitor display work areas and anchored flyout repositioning.
+struct FlyoutPlacementHooks {
+  std::function<NveWmRect(uint32_t surface_id)> work_area_for_surface;
+  std::function<std::optional<NveWmRect>(uint32_t surface_id, float width, float height)>
+      reposition_intrinsic_flyout;
+  float anchor_gap_px{0.0f};
+  float screen_margin_px{0.0f};
+};
+
+/// Translates any backend window spec (with standard geometry/role fields) into `NveWmOpenDesc`.
 template <class Spec>
 [[nodiscard]] inline NveWmOpenDesc build_wm_open_desc(
     const Spec& s, bool is_first_primary, bool floating_panel = false,
@@ -117,10 +125,10 @@ template <class SessionLike, class Spec>
           std::max(1, static_cast<int>(std::lround(std::clamp(h, lo_h, hi_h))))};
 }
 
-/// Shared `focus_window` over a shell window map with optional `wm_` sync + draining.
+/// Shared `focus_window` over a backend window map with optional `wm` sync + draining.
 template <class Map, class NativeFocusFn>
 inline bool focus_managed(
-    nve::host::WindowManagerHost& wm, Map& entries, uint32_t sid, bool sync_wm,
+    WindowManagerHost& wm, Map& entries, uint32_t sid, bool sync_wm,
     NativeFocusFn&& native_focus) {
   auto it = entries.find(sid);
   if (it == entries.end()) return false;
@@ -132,10 +140,10 @@ inline bool focus_managed(
   return true;
 }
 
-/// Shared `set_title` over a shell window map with optional `wm_` sync + draining.
+/// Shared `set_title` over a backend window map with optional `wm` sync + draining.
 template <class Map, class NativeTitleFn>
 inline bool set_title_managed(
-    nve::host::WindowManagerHost& wm, Map& entries, uint32_t sid, std::string_view title_utf8,
+    WindowManagerHost& wm, Map& entries, uint32_t sid, std::string_view title_utf8,
     bool sync_wm, NativeTitleFn&& apply_title) {
   auto it = entries.find(sid);
   if (it == entries.end()) return false;
@@ -146,10 +154,10 @@ inline bool set_title_managed(
   return apply_title(it->second);
 }
 
-/// Shared `set_bounds` over a shell window map with optional `wm_` sync + draining.
+/// Shared `set_bounds` over a backend window map with optional `wm` sync + draining.
 template <class Map, class NativeBoundsFn>
 inline bool set_bounds_managed(
-    nve::host::WindowManagerHost& wm, Map& entries, uint32_t sid,
+    WindowManagerHost& wm, Map& entries, uint32_t sid,
     int x, int y, int width, int height, bool sync_wm, NativeBoundsFn&& apply_bounds) {
   auto it = entries.find(sid);
   if (it == entries.end() || width <= 0 || height <= 0) return false;
@@ -167,10 +175,10 @@ inline bool set_bounds_managed(
   return true;
 }
 
-/// Shared `request_close` with optional `AppScene` close-veto delegation + event draining.
+/// Shared `request_close` with optional OS-close veto delegation + event draining.
 template <class OsCloseFn, class VetoFn, class TeardownFn>
 inline bool request_close_managed(
-    nve::host::WindowManagerHost& wm, uint32_t surface_id,
+    WindowManagerHost& wm, uint32_t surface_id,
     const OsCloseFn& os_close_handler, const VetoFn& should_close, TeardownFn&& teardown) {
   if (os_close_handler && os_close_handler(surface_id)) return false;
   const bool closed = wm.request_close_and_teardown(surface_id, should_close, teardown);
@@ -181,23 +189,23 @@ inline bool request_close_managed(
 /// Shared force-close + event draining.
 template <class TeardownFn>
 inline bool close_managed(
-    nve::host::WindowManagerHost& wm, uint32_t surface_id, TeardownFn&& teardown) {
+    WindowManagerHost& wm, uint32_t surface_id, TeardownFn&& teardown) {
   const bool closed = wm.close_and_teardown(surface_id, teardown);
   wm.drain_discard();
   return closed;
 }
 
-/// Shared transient-flyout deactivation: delegates to `AppScene` when bound, else updates the
-/// single `ToggleDebounce`, notifies `on_dismissed`, and hibernates or closes the surface.
+/// Shared transient-flyout deactivation: delegates to an injected handler when bound, else updates
+/// `ToggleDebounce`, notifies `on_dismissed`, and hibernates or closes the surface.
 template <class Map, class DismissHandlerFn, class DismissedCb, class HibFn, class CloseFn>
 inline void handle_transient_deactivate_managed(
-    Map& entries, nve::host::ToggleDebounce& debounce, uint32_t sid,
+    Map& entries, ToggleDebounce& debounce, uint32_t sid,
     const DismissHandlerFn& dismiss_handler, const DismissedCb& on_dismissed,
     HibFn&& hibernate_fn, CloseFn&& close_fn) {
   auto it = entries.find(sid);
   if (it == entries.end() || !it->second.spec.transient_dismiss || it->second.hibernated) return;
   if (dismiss_handler && dismiss_handler(sid)) return;
-  debounce.record_dismissal(nve::host::steady_now_us() * 1000u, it->second.spec.anchor_rect);
+  debounce.record_dismissal(steady_now_us() * 1000u, it->second.spec.anchor_rect);
   const bool hib = it->second.spec.hibernate_on_dismiss;
   if (on_dismissed) on_dismissed(sid);
   if (hib) {
@@ -207,10 +215,10 @@ inline void handle_transient_deactivate_managed(
   }
 }
 
-/// Shared hibernation transition over a shell window map.
+/// Shared hibernation transition over a backend window map.
 template <class Map, class NativeHideFn>
 inline bool hibernate_managed(
-    nve::host::WindowManagerHost& wm, Map& entries, uint32_t sid, bool sync_wm,
+    WindowManagerHost& wm, Map& entries, uint32_t sid, bool sync_wm,
     NativeHideFn&& native_hide) {
   auto it = entries.find(sid);
   if (it == entries.end() || it->second.headless_controller) return false;
@@ -224,10 +232,10 @@ inline bool hibernate_managed(
   return true;
 }
 
-/// Shared show / wake transition over a shell window map.
+/// Shared show / wake transition over a backend window map.
 template <class Map, class ApplyBoundsFn, class NativeShowFn>
 inline bool show_managed(
-    nve::host::WindowManagerHost& wm, Map& entries, uint32_t sid,
+    WindowManagerHost& wm, Map& entries, uint32_t sid,
     std::optional<NveWmRect> bounds, bool sync_wm,
     ApplyBoundsFn&& apply_bounds, NativeShowFn&& native_show) {
   auto it = entries.find(sid);
@@ -247,17 +255,19 @@ inline bool show_managed(
 /// Shared intrinsic flyout measurement + bottom/non-primary re-anchoring.
 template <class Map, class SessionFn, class ApplyBoundsFn>
 inline bool measure_and_resize_managed_flyout(
-    Map& entries, uint32_t sid, NveWmRect work_area, nve::app_scene::AppSceneHostBase* app_scene,
+    Map& entries, uint32_t sid, NveWmRect work_area, const FlyoutPlacementHooks* hooks,
     SessionFn&& get_session, ApplyBoundsFn&& apply_bounds) {
   auto it = entries.find(sid);
   if (it == entries.end()) return false;
   auto* session = get_session(it->second);
   if (session == nullptr) return false;
   const NveWmRect eff_work =
-      app_scene != nullptr ? app_scene->work_area_for_surface(sid) : work_area;
+      (hooks != nullptr && hooks->work_area_for_surface)
+          ? hooks->work_area_for_surface(sid)
+          : work_area;
   const auto [w, h] = measure_intrinsic_flyout_px(*session, it->second.spec, eff_work);
-  if (app_scene != nullptr) {
-    if (const auto placed = app_scene->reposition_intrinsic_flyout(
+  if (hooks != nullptr && hooks->reposition_intrinsic_flyout) {
+    if (const auto placed = hooks->reposition_intrinsic_flyout(
             sid, static_cast<float>(w), static_cast<float>(h));
         placed.has_value()) {
       return apply_bounds(
@@ -271,149 +281,19 @@ inline bool measure_and_resize_managed_flyout(
   int next_x = it->second.spec.x;
   int next_y = it->second.spec.y;
   if (it->second.spec.borderless_flyout && it->second.spec.anchor_rect.has_value()) {
-    const auto placed = nve::host::compute_flyout_rect(
+    const float gap = hooks != nullptr ? hooks->anchor_gap_px : 0.0f;
+    const float margin = hooks != nullptr ? hooks->screen_margin_px : 0.0f;
+    const auto placed = compute_flyout_rect(
         *it->second.spec.anchor_rect, static_cast<float>(w), static_cast<float>(h), eff_work,
-        it->second.spec.preferred_edge, 0u,
-        static_cast<float>(nve_app_scene_flyout_anchor_gap_px()),
-        static_cast<float>(nve_app_scene_flyout_screen_margin_px()));
+        it->second.spec.preferred_edge, 0u, gap, margin);
     next_x = static_cast<int>(std::lround(placed.rect.x));
     next_y = static_cast<int>(std::lround(placed.rect.y));
   }
   return apply_bounds(next_x, next_y, w, h, true);
 }
 
-/// Shared `SceneHostCallbacks` + WM lifecycle wiring for `AppSceneHostBase` + `DesktopMenuHost`.
-struct AppSceneWmHooks {
-  std::function<void()> quit;
-  std::function<void(uint32_t, const nve::hybrid::SurfaceOpenSpec&, const nve::hybrid::ScreenRect&)>
-      realize;
-  std::function<void(uint32_t, const nve::hybrid::ScreenRect&)> show;
-  std::function<void(uint32_t)> hibernate;
-  std::function<void(uint32_t)> teardown_surface;
-  std::function<void(uint32_t)> focus;
-  std::function<void(uint32_t, std::string_view)> set_title;
-  std::function<void(uint32_t, int, int, int, int)> set_bounds;
-  std::function<void(uint32_t)> detach_menu;
-};
-
-template <class DesktopMenuHost, class BindCloseFn, class BindDismissFn, class BindClosedFn>
-inline void wire_app_scene_to_wm(
-    nve::app_scene::AppSceneHostBase& app_scene, DesktopMenuHost& desktop_menu,
-    nve::host::WindowManagerHost& wm, nve::host::ToggleDebounce& debounce,
-    AppSceneWmHooks hooks, BindCloseFn&& bind_os_close,
-    BindDismissFn&& bind_transient_dismiss, BindClosedFn&& bind_window_closed) {
-  app_scene.bind_window_manager(&wm, &debounce);
-  nve::app_scene::SceneHostCallbacks cbs{};
-  cbs.on_quit_requested = std::move(hooks.quit);
-  cbs.resolve_status_item_anchor = [&desktop_menu](uint32_t tray_id)
-      -> std::optional<nve::app_scene::ResolvedAnchor> {
-    const auto r = desktop_menu.getTrayAnchorRect(NveSurfaceToken{0u, 0u}, tray_id);
-    if (!r.has_value()) return std::nullopt;
-    return nve::app_scene::ResolvedAnchor{
-        nve::hybrid::ScreenRect{r->x, r->y, r->width, r->height},
-        static_cast<uint8_t>(r->barEdge),
-        r->isExact,
-    };
-  };
-  cbs.on_realize_surface = std::move(hooks.realize);
-  cbs.on_show_surface = std::move(hooks.show);
-  cbs.on_hibernate_surface = std::move(hooks.hibernate);
-  cbs.on_close_surface = [detach = hooks.detach_menu, teardown = std::move(hooks.teardown_surface)](
-                             uint32_t sid) {
-    if (detach) detach(sid);
-    if (teardown) teardown(sid);
-  };
-  cbs.on_focus_surface = std::move(hooks.focus);
-  cbs.on_set_title = std::move(hooks.set_title);
-  cbs.on_set_bounds = [fn = std::move(hooks.set_bounds)](uint32_t sid,
-                                                         const nve::hybrid::ScreenRect& b) {
-    if (fn) {
-      fn(sid, static_cast<int>(std::lround(b.x)), static_cast<int>(std::lround(b.y)),
-         std::max(1, static_cast<int>(std::lround(b.width))),
-         std::max(1, static_cast<int>(std::lround(b.height))));
-    }
-  };
-  app_scene.set_callbacks(std::move(cbs));
-  bind_os_close([&app_scene](uint32_t sid) { return app_scene.handle_os_close_request(sid); });
-  bind_transient_dismiss([&app_scene](uint32_t sid) {
-    app_scene.notify_flyout_dismissed(sid, nve::hybrid::SurfaceLifecycleKind::DismissedOutside);
-    return true;
-  });
-  bind_window_closed([&app_scene, detach = std::move(hooks.detach_menu)](uint32_t sid) {
-    if (detach) detach(sid);
-    app_scene.notify_surface_closed_external(sid);
-  });
-}
-
-/// Wires standard snake_case WindowManagers (`NveWinWindowManager`, `NveGtkWindowManager`)
-/// to `AppSceneHostBase` + `DesktopMenuHost` in one call.
-template <class DesktopMenuHost, class Wm, class QuitFn, class RealizeFn, class DetachFn>
-inline void wire_snake_wm_to_app_scene(
-    nve::app_scene::AppSceneHostBase& app_scene, DesktopMenuHost& desktop_menu, Wm& wm,
-    QuitFn&& quit, RealizeFn&& realize, DetachFn&& detach_menu) {
-  wire_app_scene_to_wm(
-      app_scene, desktop_menu, wm.wm(), wm.toggle_debounce(),
-      AppSceneWmHooks{
-          .quit = std::forward<QuitFn>(quit),
-          .realize = std::forward<RealizeFn>(realize),
-          .show = [&wm, &app_scene](uint32_t sid, const nve::hybrid::ScreenRect& b) {
-            (void)wm.show_window(sid, NveWmRect{b.x, b.y, b.width, b.height}, false);
-            if (const auto* sp = wm.spec_for_surface(sid); sp != nullptr && sp->intrinsic_sizing) {
-              (void)wm.measure_and_resize_flyout(sid, NveWmRect{}, &app_scene);
-            }
-          },
-          .hibernate = [&wm](uint32_t sid) { (void)wm.hibernate_window(sid, false); },
-          .teardown_surface = [&wm](uint32_t sid) { wm.teardown_managed_surface(sid); },
-          .focus = [&wm](uint32_t sid) { (void)wm.focus_window(sid, false); },
-          .set_title = [&wm](uint32_t sid, std::string_view t) { (void)wm.set_title(sid, t, false); },
-          .set_bounds = [&wm](uint32_t sid, int x, int y, int w, int h) {
-            (void)wm.set_bounds(sid, x, y, w, h, false);
-          },
-          .detach_menu = std::forward<DetachFn>(detach_menu),
-      },
-      [&wm](auto fn) { wm.set_os_close_handler(std::move(fn)); },
-      [&wm](auto fn) { wm.set_transient_dismiss_handler(std::move(fn)); },
-      [&wm](auto fn) { wm.set_on_window_closed_callback(std::move(fn)); });
-}
-
-/// Wires `NveQtWindowManager` (camelCase Qt API) to `AppSceneHostBase` + `DesktopMenuHost`.
-template <class DesktopMenuHost, class QtWm, class QuitFn, class RealizeFn, class DetachFn,
-          class TitleFn, class RectFn>
-inline void wire_qt_wm_to_app_scene(
-    nve::app_scene::AppSceneHostBase& app_scene, DesktopMenuHost& desktop_menu, QtWm& wm,
-    QuitFn&& quit, RealizeFn&& realize, DetachFn&& detach_menu,
-    TitleFn&& make_title, RectFn&& make_rect) {
-  wire_app_scene_to_wm(
-      app_scene, desktop_menu, wm.rawWm(), wm.toggleDebounce(),
-      AppSceneWmHooks{
-          .quit = std::forward<QuitFn>(quit),
-          .realize = std::forward<RealizeFn>(realize),
-          .show = [&wm, &app_scene](uint32_t sid, const nve::hybrid::ScreenRect& b) {
-            (void)wm.showWindow(sid, NveWmRect{b.x, b.y, b.width, b.height}, false);
-            if (const auto* sp = wm.specForSurface(sid); sp != nullptr && sp->intrinsic_sizing) {
-              (void)wm.measureAndResizeFlyout(sid, NveWmRect{}, &app_scene);
-            }
-          },
-          .hibernate = [&wm](uint32_t sid) { (void)wm.hibernateWindow(sid, false); },
-          .teardown_surface = [&wm](uint32_t sid) { wm.teardownManagedSurface(sid); },
-          .focus = [&wm](uint32_t sid) { (void)wm.focusWindow(sid, false); },
-          .set_title = [&wm, make_title = std::forward<TitleFn>(make_title)](
-                           uint32_t sid, std::string_view t) {
-            (void)wm.setTitle(sid, make_title(t), false);
-          },
-          .set_bounds = [&wm, make_rect = std::forward<RectFn>(make_rect)](
-                            uint32_t sid, int x, int y, int w, int h) {
-            (void)wm.setBounds(sid, make_rect(x, y, w, h), false);
-          },
-          .detach_menu = std::forward<DetachFn>(detach_menu),
-      },
-      [&wm](auto fn) { wm.setOsCloseHandler(std::move(fn)); },
-      [&wm](auto fn) { wm.setTransientDismissHandler(std::move(fn)); },
-      [&wm](auto fn) { wm.setOnWindowClosedCallback(std::move(fn)); });
-}
-
 /// Shared CRTP base implementing the single `WindowManagerHost` + `ToggleDebounce` + `entries_`
-/// lifecycle operations across GTK4, Win32, and Qt window managers.
+/// lifecycle operations across GTK4, Win32, and Qt backends.
 template <class Derived, class Entry, class Spec>
 class ManagedWindowManagerBase {
  public:
@@ -432,10 +312,10 @@ class ManagedWindowManagerBase {
   [[nodiscard]] bool should_exit_on_last_window_closed() const noexcept {
     return wm_.should_exit_on_last_window_closed();
   }
-  [[nodiscard]] nve::host::ToggleDebounce& toggle_debounce() noexcept { return toggle_debounce_; }
-  [[nodiscard]] nve::host::WindowManagerHost& wm() noexcept { return wm_; }
+  [[nodiscard]] ToggleDebounce& toggle_debounce() noexcept { return toggle_debounce_; }
+  [[nodiscard]] WindowManagerHost& wm() noexcept { return wm_; }
   [[nodiscard]] const Spec* spec_for_surface(uint32_t surface_id) const noexcept {
-    return nve::host::find_surface_spec(entries_, surface_id);
+    return find_surface_spec(entries_, surface_id);
   }
   [[nodiscard]] uint32_t active_modal_blocker(uint32_t surface_id) const noexcept {
     return wm_.active_modal_blocker(surface_id);
@@ -444,7 +324,7 @@ class ManagedWindowManagerBase {
   [[nodiscard]] size_t visible_window_count() const noexcept { return wm_.visible_count(); }
   [[nodiscard]] uint32_t focused_surface_id() const noexcept { return wm_.focused_window(); }
   [[nodiscard]] std::vector<uint32_t> active_surface_ids() const {
-    return nve::host::sorted_surface_ids(entries_);
+    return sorted_surface_ids(entries_);
   }
 
   bool hibernate_window(uint32_t surface_id, bool sync_wm = true) {
@@ -464,9 +344,10 @@ class ManagedWindowManagerBase {
         [this](Entry& e) { derived().native_show(e); });
   }
   bool measure_and_resize_flyout(uint32_t surface_id, NveWmRect work_area,
-                                 nve::app_scene::AppSceneHostBase* app_scene = nullptr) {
+                                 const FlyoutPlacementHooks* hooks = nullptr) {
+    const FlyoutPlacementHooks* eff_hooks = hooks != nullptr ? hooks : &flyout_placement_hooks_;
     return measure_and_resize_managed_flyout(
-        entries_, surface_id, work_area, app_scene,
+        entries_, surface_id, work_area, eff_hooks,
         [this](Entry& e) { return derived().session_for_entry(e); },
         [this, surface_id](int x, int y, int w, int h, bool sync) {
           return derived().apply_managed_bounds(surface_id, x, y, w, h, sync);
@@ -493,7 +374,7 @@ class ManagedWindowManagerBase {
                          [this](const auto& ids) { derived().teardown_closed_ids(ids, true); });
   }
   void close_all() {
-    nve::host::close_all_surfaces(entries_, [this](uint32_t sid) { return close_window(sid); });
+    close_all_surfaces(entries_, [this](uint32_t sid) { return close_window(sid); });
   }
 
   void set_should_close_callback(CloseVetoCallback cb) { should_close_ = std::move(cb); }
@@ -507,6 +388,9 @@ class ManagedWindowManagerBase {
   void set_os_close_handler(OsCloseHandler cb) { os_close_handler_ = std::move(cb); }
   void set_transient_dismiss_handler(TransientDismissHandler cb) {
     transient_dismiss_handler_ = std::move(cb);
+  }
+  void set_flyout_placement_hooks(FlyoutPlacementHooks hooks) {
+    flyout_placement_hooks_ = std::move(hooks);
   }
 
  protected:
@@ -537,8 +421,8 @@ class ManagedWindowManagerBase {
         [this](uint32_t id) { return close_window(id); });
   }
 
-  nve::host::WindowManagerHost wm_;
-  nve::host::ToggleDebounce toggle_debounce_;
+  WindowManagerHost wm_;
+  ToggleDebounce toggle_debounce_;
   std::map<uint32_t, Entry> entries_;
   CloseVetoCallback should_close_;
   WindowClosedCallback on_window_closed_;
@@ -546,6 +430,7 @@ class ManagedWindowManagerBase {
   FlyoutDismissedCallback on_flyout_dismissed_;
   OsCloseHandler os_close_handler_;
   TransientDismissHandler transient_dismiss_handler_;
+  FlyoutPlacementHooks flyout_placement_hooks_;
 };
 
-}  // namespace nve::os_modules
+}  // namespace nve::host

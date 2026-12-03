@@ -2,12 +2,13 @@
 // paired `nve dev` server) in native Win32 + Direct2D windows/flyouts via `AppScene`.
 #include "NveWinDirectModules.hpp"
 #include "NveWinHostWindow.hpp"
+#include "NveWinShellHooks.hpp"
 #include "NveWinWindowManager.hpp"
 
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
 #include <nve/host/shell_session.hpp>
-#include <nve/os_modules/managed_window_ops.hpp>
+#include <nve/os_modules/app_scene_wm_wiring.hpp>
 
 #include <atomic>
 #include <charconv>
@@ -126,6 +127,7 @@ int run_window(Options& o) {
   int status = 0;
   {
     nve::win::NveWinWindowManager wm;
+    wm.set_window_hooks(nve::win::make_win_shell_window_hooks());
     auto& app_scene = direct_modules.app_scene();
     nve::os_modules::wire_snake_wm_to_app_scene(
         app_scene, direct_modules.desktop_menu(), wm,
@@ -144,10 +146,10 @@ int run_window(Options& o) {
           ws.material = p.material;
           ws.preferred_edge = p.preferred_edge;
           if (auto* w = wm.open_window(hinst, ws, false, false); w != nullptr) {
-            w->attach_desktop_menu(&direct_modules.desktop_menu());
+            nve::win::attach_win_desktop_menu(*w, direct_modules.desktop_menu());
             (void)nve::host::attach_launch_app(
                 w->host(), o, shared_mod, "nve-windows-shell", spec.surfaceKey, spec.initialProps);
-            if (ws.intrinsic_sizing) (void)wm.measure_and_resize_flyout(sid, NveWmRect{}, &app_scene);
+            if (ws.intrinsic_sizing) (void)wm.measure_and_resize_flyout(sid, NveWmRect{});
             w->show(SW_SHOW);
           }
         },
@@ -182,7 +184,7 @@ int run_window(Options& o) {
         return 1;
       }
       direct_modules.set_owner_hwnd(win->hwnd());
-      win->attach_desktop_menu(&direct_modules.desktop_menu());
+      nve::win::attach_win_desktop_menu(*win, direct_modules.desktop_menu());
       direct_modules.system_env().notify_theme_changed(false);
       win->set_on_setting_change([&direct_modules](std::string_view p) {
         direct_modules.system_env().on_setting_change(p);
@@ -216,12 +218,14 @@ int run_window(Options& o) {
     }
 
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, TRUE);
-    status = wm.run_message_loop(&direct_modules.desktop_menu());
+    status = wm.run_message_loop(nve::win::make_win_menu_translator(direct_modules.desktop_menu()));
     g_main_window.store(nullptr, std::memory_order_release);
     (void)::SetConsoleCtrlHandler(&on_console_ctrl, FALSE);
     if (auto* h1 = wm.host_for_surface(1u); h1 != nullptr) h1->set_wake_poster({});
     app_scene.set_headless_wake_callback({});
     app_scene.set_callbacks({});
+    wm.set_flyout_placement_hooks({});
+    wm.set_window_hooks({});
     direct_modules.set_owner_hwnd(nullptr);
     wm.close_all();
     app_scene.bind_window_manager(nullptr, nullptr);

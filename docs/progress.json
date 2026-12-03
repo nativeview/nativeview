@@ -233,10 +233,28 @@
         ]
       },
       {
+        "id": "gtk",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Reusable module-free GTK4 + Cairo backend (nve::backend_gtk: NveGtkHost, reconciler, Cairo DrawList/SVG, GSK box-shadow, keyboard/IME, GtkAccessible, NveGtkWindowManager over host-cxx ManagedWindowManagerBase with injected flyout hooks).",
+        "gaps": [
+          "Transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-4; no embedded WebView/Video adapters."
+        ]
+      },
+      {
         "id": "headless",
         "level": "L2",
         "disposition": "keep-and-harden",
         "summary": "HeadlessBackend directly over NodeStore: live StateRules-aware SemanticTree oracle, Taffy Flexbox+Grid layout, pooled CSR hoisting, display: contents, zero-alloc CSS 2.1 StackingPlan + canonical iterative hit walk, InteractionTracker, and prerender_native_frame0."
+      },
+      {
+        "id": "qt",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Reusable module-free Qt 6 Widgets and Qt Quick retained QSGNode backend (nve::backend_qt, nve::backend_qt_quick: QtHost, NveQtWidget, NveQtQuickItem, QTextLayout measurer, QPainter DrawList/SVG, CSS box-shadow, NveQtSemantics, NveQtWindowManager over QtWindowManagerMixin).",
+        "gaps": [
+          "Transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-4; no embedded native WebView/Video adapters."
+        ]
       },
       {
         "id": "skia",
@@ -263,6 +281,15 @@
         "summary": "Real web-sys DOM backend directly over NodeStore: Option 5 Hybrid CSS with SsrStyleTracker streaming dedup and CSP style_nonce, generic key-interceptor hooks, LIS keyed child diffing, top-down structural hydration + atomic DSD promotion, semantic HTML5 SSR/SSG, Shadow-aware composedPath replay, gradients, inline SVG, and XXH64 SSR hashing.",
         "gaps": [
           "Zero in-crate wasm_bindgen_test suites (currently covered via live Chrome CDP E2E)."
+        ]
+      },
+      {
+        "id": "windows",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Reusable module-free Win32 + Direct2D/DirectWrite/WIC backend (nve::backend_windows: portable NveWinVisualTree/NveWinHost/NveWinWindowManager plus Win32 NveWinHostWindow, D2D renderer/SVG/shadow, EDIT+IME overlays, and injected WinWindowHooks/WinA11yProvider/WinMessageHook seams).",
+        "gaps": [
+          "Transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-4; live Windows MSVC /W4 /WX run and optional IDCompositionDevice Acrylic/Mica backdrop remain open."
         ]
       }
     ],
@@ -470,13 +497,12 @@
         "leaves": {
           "apple": "verified",
           "flutter": "cross-verified",
-          "web": "verified",
-          "windows": "cross-verified"
+          "web": "verified"
         },
         "disposition": "keep-and-wire",
-        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), Win32 DWM blur adapter (windows/), and Flutter BackdropFilter leaf (flutter/).",
+        "summary": "Standalone nve.blur_surface NveTable spec with CSS backdrop-filter web leaf (nve-blur-web), canonical Apple NSVisualEffectView/UIBlurEffect core (apple/), and Flutter BackdropFilter leaf (flutter/).",
         "gaps": [
-          "Native Apple, Windows, and Flutter blur leaves need full end-to-end host wiring and pixel verification across all shells."
+          "Native Apple and Flutter blur leaves need full end-to-end host wiring and pixel verification across all shells; Windows blur leaf re-lands via M5 component plugin."
         ]
       },
       {
@@ -1031,9 +1057,9 @@
         "id": "gtk-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Real GTK4 + Cairo host on libnve_runtime v14 + host-cxx: flat DrawList/SVG Cairo rendering, keyboard/IME, GSK box-shadow, GtkAccessible, WindowManagerHost (nve_wm_*), NveAppSceneGtk, desktop-menu v2 (pure-GIO SNI + dbusmenu), opt-in Linux camera, Direct-FFI leaves, Frame-0 boot, and live cdylib ASan/UBSan CTests.",
+        "summary": "Thin runnable GTK4 app shell linking nve::backend_gtk plus PRIVATE Direct-FFI OS modules (NveAppSceneGtk, desktop-menu v2 pure-GIO SNI + dbusmenu, opt-in Linux camera), wiring flyout hooks and live cdylib ASan/UBSan CTests.",
         "gaps": [
-          "Live Linux Wayland gtk4-layer-shell and PipeWire/V4L2 camera runtime verification open; no embedded WebView/Video adapters."
+          "Live Linux Wayland gtk4-layer-shell and PipeWire/V4L2 camera runtime verification open."
         ]
       },
       {
@@ -1068,9 +1094,9 @@
         "id": "qt-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Qt 6 Widgets and Qt Quick retained QSGNode host on libnve_runtime v14 + host-cxx: WindowManagerHost, NveAppSceneQt, OS-unified desktop-menu v2, opt-in camera, Direct-FFI modules (QT_NO_KEYWORDS clean), QTextLayout measurer, flat DrawList/SVG QPainter, CSS box-shadow, Frame-0 boot, pairing, hot reload, and live cdylib ASan/UBSan CTests.",
+        "summary": "Thin runnable Qt 6 Widgets + Quick app shell linking nve::backend_qt / nve::backend_qt_quick plus PRIVATE Direct-FFI OS modules (NveAppSceneQt, OS-unified desktop-menu v2, opt-in camera, QT_NO_KEYWORDS clean), with live cdylib ASan/UBSan CTests.",
         "gaps": [
-          "No embedded native WebView/Video adapters; live Linux PipeWire/V4L2 camera QA pending."
+          "Live Linux PipeWire/V4L2 camera QA pending."
         ]
       },
       {
@@ -1113,10 +1139,9 @@
         "id": "windows-shell",
         "level": "L1",
         "disposition": "keep-and-harden",
-        "summary": "Direct2D/DirectWrite/WIC Win32 host on libnve_runtime v14 + host-cxx: WindowManagerHost, NveAppSceneWin (HWND_MESSAGE residency, DWM-rounded flyout, render-target hibernation), desktop-menu v2, opt-in Windows MF/D3D11 camera, nve-accessibility-windows UIA bridge, Direct-FFI leaves, portable ASan/UBSan CTests, and MinGW-w64 -Werror cross-build (62/62).",
+        "summary": "Thin runnable Win32 CLI + RN-Windows Fabric (nve_rnw_component) shell linking nve::backend_windows plus PRIVATE Direct-FFI OS modules (NveAppSceneWin, desktop-menu v2, opt-in Windows MF/D3D11 camera) and nve-accessibility-windows UIA hooks, with portable ASan/UBSan CTests and MinGW-w64 -Werror cross-builds.",
         "gaps": [
-          "Live Windows MSVC /W4 /WX build and runtime Win32/UIA/app-scene/desktop-menu/camera suite not yet executed on Windows.",
-          "Optional IDCompositionDevice premultiplied Acrylic/Mica backdrop remains open."
+          "Live Windows MSVC /W4 /WX build and runtime Win32/UIA/app-scene/desktop-menu/camera suite not yet executed on Windows."
         ]
       }
     ],

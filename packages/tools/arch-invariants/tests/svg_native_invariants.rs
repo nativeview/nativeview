@@ -63,7 +63,7 @@ fn synthetic_sources_with_every_token_pass() {
 
 #[test]
 fn a_token_only_in_comments_fails() {
-    let file = "hosts/gtk-shell/NveGtkReconciler.cpp";
+    let file = "packages/backends/gtk/NveGtkReconciler.cpp";
     for doctored in [
         "// (void)render_svg_to_cairo(cr, w, h, pic, tint);\n",
         "/* render_svg_to_cairo(cr, w, h, pic, tint); */ int x = 0;\n",
@@ -75,7 +75,7 @@ fn a_token_only_in_comments_fails() {
             "comment-only call site must fail: {doctored:?} -> {v:?}"
         );
     }
-    let renderer = "hosts/qt-shell/NveQtSvg.cpp";
+    let renderer = "packages/backends/qt/NveQtSvg.cpp";
     let commented = all_tokens(renderer).replace("Qt::OddEvenFill", "/* Qt::OddEvenFill */");
     let v = check_sources(reader(renderer, commented), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == renderer && v.snippet == "Qt::OddEvenFill"), "{v:?}");
@@ -93,10 +93,10 @@ fn every_host_and_backend_dir_is_covered_or_exempt() {
     assert!(v.iter().any(|v| v.path == format!("hosts/{}", EXEMPT_HOSTS[0].0)), "a stale exemption must fail: {v:?}");
 
     let mut b_dirs = backends();
-    b_dirs.push("qt".to_owned());
+    b_dirs.push("tizen".to_owned());
     let v = check_sources(|f| Some(all_tokens(f)), &hosts(), &b_dirs);
     assert!(
-        v.iter().any(|v| v.path == "packages/backends/qt" && v.reason.contains("EXEMPT_BACKENDS")),
+        v.iter().any(|v| v.path == "packages/backends/tizen" && v.reason.contains("EXEMPT_BACKENDS")),
         "an uncovered backend must fail: {v:?}"
     );
 

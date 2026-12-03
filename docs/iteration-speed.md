@@ -76,6 +76,12 @@ cmake -S hosts/macos-shell -B hosts/macos-shell/build -G Ninja \
   && cmake --build hosts/macos-shell/build \
   && ctest --test-dir hosts/macos-shell/build --output-on-failure
 
+# Desktop C++ backend standalone builds (`-DNVE_MODULES=""`) & thin shell CTests:
+cmake -S packages/backends/qt -B build/backend-qt -G Ninja -DNVE_MODULES="" && cmake --build build/backend-qt
+cmake -S packages/backends/gtk -B build/backend-gtk -G Ninja -DNVE_MODULES="" && cmake --build build/backend-gtk
+cmake -S hosts/qt-shell -B build/qt-shell -G Ninja && cmake --build build/qt-shell && ctest --test-dir build/qt-shell --output-on-failure
+cmake -S hosts/gtk-shell -B build/gtk-shell -G Ninja && cmake --build build/gtk-shell && ctest --test-dir build/gtk-shell --output-on-failure
+
 # Windows host cross-build off Windows (MinGW-w64 GCC -Wall -Wextra -Werror; compile + link only):
 # `brew install mingw-w64` / `apt install mingw-w64`, `rustup target add x86_64-pc-windows-gnu`
 cmake -S hosts/windows-shell -B build/windows-shell-mingw -G Ninja \

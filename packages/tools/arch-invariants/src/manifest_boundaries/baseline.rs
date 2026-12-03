@@ -61,32 +61,7 @@ pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[];
 
 /// Pre-M3b reusable host SDK library targets living in `hosts/**` prior to M3b-1..4 extraction.
 /// Shrink-only; must reach empty by M3b-5.
-pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[
-    row(
-        "hosts/gtk-shell/CMakeLists.txt",
-        "nve_gtk_shell_lib",
-        BoundarySlice::M3b4,
-        "GTK4 backend library extracts to packages/backends/gtk in M3b-4",
-    ),
-    row(
-        "hosts/qt-shell/CMakeLists.txt",
-        "nve_qt_shell_lib",
-        BoundarySlice::M3b4,
-        "Qt Widgets backend library extracts to packages/backends/qt in M3b-4",
-    ),
-    row(
-        "hosts/qt-shell/CMakeLists.txt",
-        "nve_qt_quick_lib",
-        BoundarySlice::M3b4,
-        "Qt Quick backend library extracts to packages/backends/qt in M3b-4",
-    ),
-    row(
-        "hosts/windows-shell/CMakeLists.txt",
-        "nve_windows_shell_lib",
-        BoundarySlice::M3b4,
-        "Win32 and Direct2D backend library extracts to packages/backends/windows in M3b-4",
-    ),
-];
+pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[];
 
 /// Transitional M3b `PRIVATE` `nve::svg_cxx` / `nve::canvas_cxx` links permitted in extracted CMake
 /// backends (`packages/backends/{apple,qt,gtk,windows}/CMakeLists.txt`) strictly between M3b and
@@ -103,6 +78,42 @@ pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[
         "nve::svg_cxx",
         BoundarySlice::M4_1,
         "NveAppleSvgView and NveAppleSceneReconciler link nve::svg_cxx privately until M4-1 evicts svg",
+    ),
+    row(
+        "packages/backends/gtk/CMakeLists.txt",
+        "nve::canvas_cxx",
+        BoundarySlice::M4_4,
+        "NveGtkMedia and NveGtkReconciler link nve::canvas_cxx privately until M4-4 evicts canvas",
+    ),
+    row(
+        "packages/backends/gtk/CMakeLists.txt",
+        "nve::svg_cxx",
+        BoundarySlice::M4_4,
+        "NveGtkSvg and NveGtkReconciler link nve::svg_cxx privately until M4-4 evicts svg",
+    ),
+    row(
+        "packages/backends/qt/CMakeLists.txt",
+        "nve::canvas_cxx",
+        BoundarySlice::M4_4,
+        "NveQtDrawList and NveQtPaint link nve::canvas_cxx privately until M4-4 evicts canvas",
+    ),
+    row(
+        "packages/backends/qt/CMakeLists.txt",
+        "nve::svg_cxx",
+        BoundarySlice::M4_4,
+        "NveQtSvg and NveQtPaint link nve::svg_cxx privately until M4-4 evicts svg",
+    ),
+    row(
+        "packages/backends/windows/CMakeLists.txt",
+        "nve::canvas_cxx",
+        BoundarySlice::M4_4,
+        "NveWinD2DMedia and NveWinVisualTree link nve::canvas_cxx privately until M4-4 evicts canvas",
+    ),
+    row(
+        "packages/backends/windows/CMakeLists.txt",
+        "nve::svg_cxx",
+        BoundarySlice::M4_4,
+        "NveWinD2DSvg and NveWinVisualTree link nve::svg_cxx privately until M4-4 evicts svg",
     ),
 ];
 

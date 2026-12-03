@@ -2,7 +2,6 @@
 #include "NveWinHostWindow.hpp"
 #include "NveWinHostWindowInternal.hpp"
 
-#include <nve_a11y_win.h>
 #include <nve/host/utf16.hpp>
 
 #include <windowsx.h>
@@ -76,31 +75,30 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       return 0;
     case WM_APP_A11Y_ACTION: drain_a11y_actions(); return 0;
     case WM_GETOBJECT:
-      if (a11y_ != nullptr && nve_a11y_win_wants_wm_getobject(static_cast<intptr_t>(lparam))) {
-        if (!nve_a11y_win_is_active(a11y_)) {
-          nve_a11y_win_activate(a11y_);
+      if (a11y_ != nullptr && a11y_->wants_wm_getobject(lparam)) {
+        if (!a11y_->is_active()) {
+          a11y_->activate();
           sync_a11y_now();
         }
-        intptr_t res = 0;
-        if (nve_a11y_win_handle_wm_getobject(a11y_, static_cast<uintptr_t>(wparam), static_cast<intptr_t>(lparam),
-                                             &res)) {
-          return static_cast<LRESULT>(res);
+        LRESULT res = 0;
+        if (a11y_->handle_wm_getobject(wparam, lparam, &res)) {
+          return res;
         }
       }
       break;
     case WM_SETFOCUS:
     case WM_EXITMENULOOP:
     case WM_EXITSIZEMOVE:
-      if (a11y_ != nullptr) nve_a11y_win_set_window_focus(a11y_, 1);
+      if (a11y_ != nullptr) a11y_->set_window_focus(true);
       break;
     case WM_KILLFOCUS:
       // Moving focus to a child native `EDIT` control keeps focus inside this top-level window.
       if (wparam != 0 && ::IsChild(hwnd_, reinterpret_cast<HWND>(wparam))) break;
-      if (a11y_ != nullptr) nve_a11y_win_set_window_focus(a11y_, 0);
+      if (a11y_ != nullptr) a11y_->set_window_focus(false);
       break;
     case WM_ENTERMENULOOP:
     case WM_ENTERSIZEMOVE:
-      if (a11y_ != nullptr) nve_a11y_win_set_window_focus(a11y_, 0);
+      if (a11y_ != nullptr) a11y_->set_window_focus(false);
       break;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN: on_key(wparam, lparam, true); return 0;
@@ -151,17 +149,11 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       break;  // child EDITs and the frame set their own
     case WM_COMMAND:
       if (inputs_.on_command(wparam, lparam)) return 0;
-      if (desktop_menu_host_ != nullptr &&
-          desktop_menu_host_->handle_window_message(options_.surface_id, hwnd, msg, wparam, lparam)) {
-        return 0;
-      }
-      break;
-    case nve::desktop_menu::kWmNveShowContextMenu:
-    case nve::desktop_menu::kWmNveTrayCallback:
-    case nve::desktop_menu::kWmNveMenuInvoke:
-      if (desktop_menu_host_ != nullptr &&
-          desktop_menu_host_->handle_window_message(options_.surface_id, hwnd, msg, wparam, lparam)) {
-        return 0;
+      if (message_hook_) {
+        LRESULT hook_res = 0;
+        if (message_hook_(options_.surface_id, hwnd, msg, wparam, lparam, &hook_res)) {
+          return hook_res;
+        }
       }
       break;
     case WM_CTLCOLOREDIT:
@@ -197,9 +189,9 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       host_->set_on_scene_sync({});  // no UIA sync during teardown
       revoke_drop_target();          // revoke OLE IDropTarget before destroying HWND
       destroy_a11y();                // detach UIA action callbacks before destroying HWND
-      if (desktop_menu_host_ != nullptr) {
-        desktop_menu_host_->unbind_window_hwnd(options_.surface_id);
-        desktop_menu_host_ = nullptr;
+      message_hook_ = {};
+      if (auto teardown = std::exchange(on_hwnd_teardown_, {}); teardown) {
+        teardown(options_.surface_id);
       }
       inputs_.detach();              // destroying EDITs raises EN_KILLFOCUS: ignored once detached
       discard_render_target();
@@ -215,11 +207,10 @@ LRESULT NveWinHostWindow::handle_message(HWND hwnd, UINT msg, WPARAM wparam, LPA
       return 0;
     }
     default:
-      if (desktop_menu_host_ != nullptr) {
-        const uint32_t tb_msg = nve::desktop_menu::WinDesktopMenuHost::taskbar_created_message();
-        if (tb_msg != 0u && msg == tb_msg) {
-          (void)desktop_menu_host_->handle_window_message(options_.surface_id, hwnd, msg, wparam,
-                                                          lparam);
+      if (message_hook_) {
+        LRESULT hook_res = 0;
+        if (message_hook_(options_.surface_id, hwnd, msg, wparam, lparam, &hook_res)) {
+          return hook_res;
         }
       }
       break;

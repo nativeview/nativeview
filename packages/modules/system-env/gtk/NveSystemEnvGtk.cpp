@@ -2,7 +2,7 @@
 
 #include <linux/nve_system_env_linux_core.h>
 #include <nve/host/ascii.hpp>
-#include <nve/os_modules/glib_helpers.hpp>
+#include <nve/host/glib_helpers.hpp>
 #include <nve/os_modules/ui_dispatch_gtk.hpp>
 #include <nve/system_env/locale_parser.hpp>
 
@@ -33,7 +33,7 @@ namespace {
 
 constexpr uint32_t kDefaultGtkAccentRgba = 0x3584E4FFu;
 
-using nve::os_modules::to_gcallback;
+using nve::host::to_gcallback;
 
 bool contains_ascii_dark(std::string_view s) noexcept {
   if (s.size() < 4u) return false;

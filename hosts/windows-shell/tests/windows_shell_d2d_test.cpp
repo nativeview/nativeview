@@ -4,6 +4,7 @@
 // overlays (controlled echo, rejecting app, submit, removal), queued wakes, window manager HWNDs.
 #include "windows_d2d_offscreen.hpp"
 
+#include "NveWinShellHooks.hpp"
 #include "NveWinWindowManager.hpp"
 
 #include <nve/canvas/draw_list_encoder.hpp>
@@ -560,7 +561,8 @@ void test_window_uia_and_ime_messages() {
   const uint32_t kids[] = {kInput, kBtn};
   app.w.set_children(1u, kids);
 
-  NveWinHostWindow window(WinHostWindowOptions{.title = "uia-ime", .width = 320, .height = 200, .quit_on_destroy = false});
+  NveWinHostWindow window(WinHostWindowOptions{.title = "uia-ime", .width = 320, .height = 200, .quit_on_destroy = false},
+                          make_win_shell_window_hooks());
   std::string error;
   NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
   NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));

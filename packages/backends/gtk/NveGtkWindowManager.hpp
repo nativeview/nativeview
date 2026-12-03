@@ -2,7 +2,7 @@
 
 #include "NveGtkHost.hpp"
 
-#include <nve/os_modules/managed_window_ops.hpp>
+#include <nve/host/managed_window_ops.hpp>
 
 #include <gtk/gtk.h>
 
@@ -14,7 +14,14 @@
 
 namespace nve::gtk {
 
-using GtkWindowSpec = nve::os_modules::ManagedWindowSpec<std::string>;
+using GtkWindowSpec = nve::host::ManagedWindowSpec<std::string>;
+
+/// Optional shell-injected hooks for platform flyout configuration / repositioning (e.g.
+/// `gtk4-layer-shell` wired by `hosts/gtk-shell` from `GtkAppSceneHost`).
+struct GtkFlyoutHooks {
+  std::function<bool(GtkWindow*, NveWmRect, uint8_t preferred_edge)> configure_flyout;
+  std::function<bool(GtkWindow*, NveWmRect, uint8_t preferred_edge)> update_flyout_position;
+};
 
 class NveGtkWindowManager;
 
@@ -41,9 +48,9 @@ struct GtkManagedEntry {
 /// Process residency (`g_application_hold` / `g_application_release`) is owned solely by
 /// `GtkAppSceneHost`.
 class NveGtkWindowManager
-    : public nve::os_modules::ManagedWindowManagerBase<
+    : public nve::host::ManagedWindowManagerBase<
           NveGtkWindowManager, GtkManagedEntry, GtkWindowSpec> {
-  friend class nve::os_modules::ManagedWindowManagerBase<
+  friend class nve::host::ManagedWindowManagerBase<
       NveGtkWindowManager, GtkManagedEntry, GtkWindowSpec>;
 
  public:
@@ -53,6 +60,7 @@ class NveGtkWindowManager
   NveGtkWindowManager& operator=(const NveGtkWindowManager&) = delete;
 
   void set_application(GtkApplication* app) noexcept { app_ = app; }
+  void set_flyout_hooks(GtkFlyoutHooks hooks) { flyout_hooks_ = std::move(hooks); }
 
   NveGtkHost* open_window(const GtkWindowSpec& spec, GtkApplication* app = nullptr,
                           bool present = false, bool sync_wm = true);
@@ -87,6 +95,7 @@ class NveGtkWindowManager
   static void on_gtk_map(GtkWidget* widget, gpointer user_data);
 
   GtkApplication* app_{nullptr};
+  GtkFlyoutHooks flyout_hooks_{};
 };
 
 }  // namespace nve::gtk

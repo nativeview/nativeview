@@ -20,14 +20,11 @@ else()
   set(_nve_win_warnings -Wall -Wextra -Werror)
 endif()
 
-# Portable core (retained model + runtime controller + window manager): every OS builds and tests it.
-add_library(nve_windows_shell_lib STATIC
-  NveWinVisualTree.cpp
-  NveWinHost.cpp
-  NveWinOverlay.cpp
-  NveWinFocus.cpp
-  NveWinWindowManager.cpp
+add_subdirectory(
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/windows"
+  "${CMAKE_BINARY_DIR}/nve_backend_windows"
 )
+
 if(WIN32)
   # Build / import the Windows UI Automation (AccessKit) C-ABI cdylib (`nve-accessibility-windows`).
   # Built as a DLL (`cdylib`) instead of a second Rust `staticlib` so MSVC/MinGW never sees
@@ -121,40 +118,21 @@ if(WIN32)
   if(TARGET nve_a11y_win_cargo_build)
     add_dependencies(nve_accessibility_windows nve_a11y_win_cargo_build)
   endif()
-
-  # Win32 window, Direct2D / DirectWrite / WIC painting, native EDIT overlays + IME + UIA.
-  target_sources(nve_windows_shell_lib PRIVATE
-    NveWinHostWindow.cpp
-    NveWinHostWindowA11y.cpp
-    NveWinHostWindowMessages.cpp
-    NveWinTextInputs.cpp
-    NveWinD2DRenderer.cpp
-    NveWinD2DSvg.cpp
-    NveWinD2DMedia.cpp
-    NveWinD2DShadow.cpp
-  )
-  target_compile_definitions(nve_windows_shell_lib PUBLIC NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
-  target_link_libraries(nve_windows_shell_lib PUBLIC d2d1 dxguid dwrite windowscodecs ole32 oleaut32 user32 gdi32 comctl32
-                                                     shell32 shlwapi crypt32 imm32 uiautomationcore
-                                                     nve_accessibility_windows)
 endif()
-target_include_directories(nve_windows_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_options(nve_windows_shell_lib PRIVATE ${_nve_win_warnings})
-target_link_libraries(nve_windows_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx)
-nve_link_windows_os_modules(nve_windows_shell_lib)
-nve_link_app_scene_module(nve_windows_shell_lib win)
 
-# react-native-windows Fabric component: an optional layer ON TOP of the host (the host never
+# react-native-windows Fabric component: an optional layer ON TOP of the backend (the backend never
 # depends on it).
 if(NVE_WITH_RNW_FABRIC)
   if(NOT WIN32)
     message(FATAL_ERROR "NVE_WITH_RNW_FABRIC=ON is only supported on Windows")
   endif()
   add_library(nve_rnw_component STATIC NveRnwComponentView.cpp)
+  target_include_directories(nve_rnw_component PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   # The header / TU guard on this define: without it the target compiles to nothing.
   target_compile_definitions(nve_rnw_component PUBLIC NVE_WITH_RNW_FABRIC=1)
   target_compile_options(nve_rnw_component PRIVATE ${_nve_win_warnings})
-  target_link_libraries(nve_rnw_component PUBLIC nve_windows_shell_lib windowsapp ${NVE_RNW_LIBS})
+  target_link_libraries(nve_rnw_component PUBLIC nve::backend_windows windowsapp ${NVE_RNW_LIBS})
+  target_link_libraries(nve_rnw_component PRIVATE nve::canvas_cxx nve::svg_cxx)
   if(RNW_GENERATED_DIR)
     target_include_directories(nve_rnw_component PUBLIC "${RNW_GENERATED_DIR}")
   endif()
@@ -165,11 +143,20 @@ endif()
 
 if(WIN32)
   add_executable(nve_windows_shell main.cpp)
+  target_include_directories(nve_windows_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_options(nve_windows_shell PRIVATE ${_nve_win_warnings})
   if(MINGW)  # `wmain` entry point (MSVC picks it up by itself)
     target_link_options(nve_windows_shell PRIVATE -municode)
   endif()
-  target_link_libraries(nve_windows_shell PRIVATE nve_windows_shell_lib)
+  target_link_libraries(nve_windows_shell PRIVATE
+    nve::backend_windows
+    nve::canvas_cxx
+    nve::svg_cxx
+    uiautomationcore
+    nve_accessibility_windows
+  )
+  nve_link_windows_os_modules(nve_windows_shell)
+  nve_link_app_scene_module(nve_windows_shell win)
   add_custom_command(TARGET nve_windows_shell POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:nve_accessibility_windows>"
@@ -191,8 +178,10 @@ add_executable(nve_windows_shell_test
   tests/windows_direct_modules_test.cpp
   tests/windows_desktop_menu_test.cpp
 )
+target_include_directories(nve_windows_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 if(WIN32)
   target_sources(nve_windows_shell_test PRIVATE tests/windows_shell_d2d_test.cpp tests/windows_shell_d2d_svg_test.cpp)
+  target_link_libraries(nve_windows_shell_test PRIVATE uiautomationcore nve_accessibility_windows)
   add_custom_command(TARGET nve_windows_shell_test POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       "$<TARGET_FILE:nve_accessibility_windows>"
@@ -203,12 +192,20 @@ endif()
 target_compile_options(nve_windows_shell_test PRIVATE ${_nve_win_warnings})
 nve_use_app_module_fixtures(nve_windows_shell_test nve_win_fixture)
 nve_use_direct_os_app_fixture(nve_windows_shell_test nve_win_fixture)
-target_link_libraries(nve_windows_shell_test PRIVATE nve_windows_shell_lib nve::host_test_support nve::svg_cxx_fixture)
+target_link_libraries(nve_windows_shell_test PRIVATE
+  nve::backend_windows
+  nve::canvas_cxx
+  nve::svg_cxx
+  nve::host_test_support
+  nve::svg_cxx_fixture
+)
+nve_link_windows_os_modules(nve_windows_shell_test)
+nve_link_app_scene_module(nve_windows_shell_test win)
 if(NOT NVE_RUNTIME_NO_DEFAULT_FEATURES)  # the runtime pairs (`wire` feature): live loopback test
   target_compile_definitions(nve_windows_shell_test PRIVATE NVE_RUNTIME_TEST_HAS_WIRE=1)
 endif()
 add_test(NAME windows_shell_test COMMAND nve_windows_shell_test)
-nve_host_sanitize(nve_windows_shell_lib nve_windows_shell_test)
+nve_host_sanitize(nve_backend_windows nve_windows_shell_test)
 if(TARGET nve_windows_shell)
   nve_host_sanitize(nve_windows_shell)
 endif()

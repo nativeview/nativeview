@@ -49,15 +49,15 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NveSvgPicture.streamValidated"],
     },
     Required {
-        file: "hosts/gtk-shell/NveGtkSvg.cpp",
+        file: "packages/backends/gtk/NveGtkSvg.cpp",
         tokens: &["cairo_curve_to", "CAIRO_FILL_RULE_EVEN_ODD", "svg::draw_picture"],
     },
     Required {
-        file: "hosts/qt-shell/NveQtSvg.cpp",
+        file: "packages/backends/qt/NveQtSvg.cpp",
         tokens: &["QPainterPath", "quadTo", "Qt::OddEvenFill", "svg::draw_picture"],
     },
     Required {
-        file: "hosts/windows-shell/NveWinD2DSvg.cpp",
+        file: "packages/backends/windows/NveWinD2DSvg.cpp",
         tokens: &["ID2D1PathGeometry", "AddQuadraticBezier", "D2D1_FILL_MODE_ALTERNATE", "svg::record_picture"],
     },
 ];
@@ -98,15 +98,18 @@ pub const CALL_SITES: &[Required] = &[
         file: "packages/packs/standard-flutter/lib/src/standard_painters.dart",
         tokens: &["NveSvgTablePainter("],
     },
-    Required { file: "hosts/gtk-shell/NveGtkHost.cpp", tokens: &["svg_.bind("] },
-    Required { file: "hosts/gtk-shell/NveGtkReconciler.cpp", tokens: &["render_svg_to_cairo("] },
-    Required { file: "hosts/qt-shell/NveQtPaint.hpp", tokens: &["svg.bind("] },
-    Required { file: "hosts/qt-shell/NveQtHost.hpp", tokens: &["modules_.bind("] },
-    Required { file: "hosts/qt-shell/NveQtWidget.cpp", tokens: &["sync_tree("] },
-    Required { file: "hosts/qt-shell/NveQtQuickItem.cpp", tokens: &["sync_tree("] },
-    Required { file: "hosts/qt-shell/NveQtPaint.cpp", tokens: &["paint_svg("] },
-    Required { file: "hosts/windows-shell/NveWinVisualTree.cpp", tokens: &["svg_.bind("] },
-    Required { file: "hosts/windows-shell/NveWinD2DRenderer.cpp", tokens: &["render_svg_to_d2d("] },
+    Required { file: "packages/backends/gtk/NveGtkHost.cpp", tokens: &["svg_.bind("] },
+    Required { file: "packages/backends/gtk/NveGtkReconciler.cpp", tokens: &["render_svg_to_cairo("] },
+    Required { file: "hosts/gtk-shell/main.cpp", tokens: &["NveGtkWindowManager"] },
+    Required { file: "packages/backends/qt/NveQtPaint.hpp", tokens: &["svg.bind("] },
+    Required { file: "packages/backends/qt/NveQtHost.hpp", tokens: &["modules_.bind("] },
+    Required { file: "packages/backends/qt/NveQtWidget.cpp", tokens: &["sync_tree("] },
+    Required { file: "packages/backends/qt/NveQtQuickItem.cpp", tokens: &["sync_tree("] },
+    Required { file: "packages/backends/qt/NveQtPaint.cpp", tokens: &["paint_svg("] },
+    Required { file: "hosts/qt-shell/main.cpp", tokens: &["NveQtWindowManager"] },
+    Required { file: "packages/backends/windows/NveWinVisualTree.cpp", tokens: &["svg_.bind("] },
+    Required { file: "packages/backends/windows/NveWinD2DRenderer.cpp", tokens: &["render_svg_to_d2d("] },
+    Required { file: "hosts/windows-shell/main.cpp", tokens: &["NveWinWindowManager"] },
 ];
 
 /// `hosts/*` directories with no native svg renderer of their own, and why.

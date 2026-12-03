@@ -106,7 +106,7 @@ void NveGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
   if (needs && v.click == nullptr) {
     v.click = gtk_gesture_click_new();
     gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(v.click), GDK_BUTTON_PRIMARY);
-    g_signal_connect(v.click, "released", os_modules::to_gcallback(&on_click_released), &v);
+    g_signal_connect(v.click, "released", host::to_gcallback(&on_click_released), &v);
     gtk_widget_add_controller(v.widget, GTK_EVENT_CONTROLLER(v.click));
   } else if (!needs && v.click != nullptr) {
     remove_controller(v, GTK_EVENT_CONTROLLER(v.click));
@@ -120,8 +120,8 @@ void NveGtkHost::update_press(GtkNodeView& v, const host::NodeData& node) {
   gtk_widget_set_focusable(v.widget, v.focusable ? TRUE : FALSE);
   if (v.focusable && v.focus == nullptr) {
     v.focus = gtk_event_controller_focus_new();
-    g_signal_connect(v.focus, "enter", os_modules::to_gcallback(&gtk_internal::on_focus_enter), &v);
-    g_signal_connect(v.focus, "leave", os_modules::to_gcallback(&gtk_internal::on_focus_leave), &v);
+    g_signal_connect(v.focus, "enter", host::to_gcallback(&gtk_internal::on_focus_enter), &v);
+    g_signal_connect(v.focus, "leave", host::to_gcallback(&gtk_internal::on_focus_leave), &v);
     gtk_widget_add_controller(v.widget, v.focus);
   } else if (!v.focusable && !is_input && v.focus != nullptr) {
     remove_controller(v, v.focus);

@@ -77,11 +77,11 @@ if(NVE_HOST_CXX_BUILD_TESTS)
 
   # Every public header compiles on its own (includes what it uses), warnings as errors, with Qt's
   # keyword macros defined (`slots`, `signals`, `emit`: Qt hosts include these headers after
-  # `<QObject>`). `jni.hpp` and `jni_frame_packer.hpp` need a JDK's `jni.h` and are covered by
-  # the Android host build.
+  # `<QObject>`). `jni.hpp` / `jni_frame_packer.hpp` need a JDK's `jni.h` (covered by the Android
+  # build) and `glib_helpers.hpp` needs GLib headers (covered by the GTK4 build).
   file(GLOB _nve_host_headers RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/include"
        "${CMAKE_CURRENT_SOURCE_DIR}/include/nve/host/*.hpp")
-  list(REMOVE_ITEM _nve_host_headers nve/host/jni.hpp nve/host/jni_frame_packer.hpp)
+  list(REMOVE_ITEM _nve_host_headers nve/host/jni.hpp nve/host/jni_frame_packer.hpp nve/host/glib_helpers.hpp)
   foreach(_header ${_nve_host_headers})
     string(MAKE_C_IDENTIFIER "${_header}" _header_id)
     set(_header_tu "${CMAKE_CURRENT_BINARY_DIR}/header_checks/${_header_id}.cpp")

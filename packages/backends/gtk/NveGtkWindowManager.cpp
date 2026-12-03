@@ -1,7 +1,5 @@
 #include "NveGtkWindowManager.hpp"
 
-#include <gtk/NveAppSceneGtk.hpp>
-
 #include <utility>
 
 namespace nve::gtk {
@@ -60,7 +58,7 @@ NveGtkHost* NveGtkWindowManager::open_window(
     parent_window = pit->second.window;
   }
   if (sync_wm) {
-    const NveWmOpenDesc desc = nve::os_modules::build_wm_open_desc(
+    const NveWmOpenDesc desc = nve::host::build_wm_open_desc(
         spec, wm_.primary_window() == 0u, false, false, 0u, spec.preferred_edge);
     if (wm_.open_window(spec.surface_id, desc, spec.title) != NVE_WM_OK) return nullptr;
     wm_.drain_discard();
@@ -72,12 +70,14 @@ NveGtkHost* NveGtkWindowManager::open_window(
   gtk_window_set_title(window, spec.title.empty() ? "NVE GTK4 Window" : spec.title.c_str());
   gtk_window_set_default_size(window, spec.width, spec.height);
   if (spec.borderless_flyout) {
-    const nve::hybrid::ScreenRect rect{
-        static_cast<float>(spec.x), static_cast<float>(spec.y),
-        static_cast<float>(spec.width), static_cast<float>(spec.height),
-    };
-    (void)nve::app_scene::GtkAppSceneHost::configure_flyout_window(
-        window, rect, static_cast<nve::hybrid::FlyoutEdge>(spec.preferred_edge));
+    gtk_window_set_decorated(window, FALSE);
+    if (flyout_hooks_.configure_flyout) {
+      const NveWmRect rect{
+          static_cast<float>(spec.x), static_cast<float>(spec.y),
+          static_cast<float>(spec.width), static_cast<float>(spec.height),
+      };
+      (void)flyout_hooks_.configure_flyout(window, rect, spec.preferred_edge);
+    }
   }
   if (parent_window != nullptr) {
     gtk_window_set_transient_for(window, parent_window);
@@ -99,16 +99,16 @@ NveGtkHost* NveGtkWindowManager::open_window(
 
   auto ctx = std::make_unique<GtkSignalCtx>(GtkSignalCtx{this, spec.surface_id});
   const gulong close_h = g_signal_connect(
-      window, "close-request", os_modules::to_gcallback(&on_gtk_close_request), ctx.get());
+      window, "close-request", host::to_gcallback(&on_gtk_close_request), ctx.get());
   const gulong active_h = spec.transient_dismiss
       ? g_signal_connect(
-            window, "notify::is-active", os_modules::to_gcallback(&on_gtk_active_notify), ctx.get())
+            window, "notify::is-active", host::to_gcallback(&on_gtk_active_notify), ctx.get())
       : 0u;
   const gulong unmap_h = spec.hibernate_on_dismiss
-      ? g_signal_connect(window, "unmap", os_modules::to_gcallback(&on_gtk_unmap), ctx.get())
+      ? g_signal_connect(window, "unmap", host::to_gcallback(&on_gtk_unmap), ctx.get())
       : 0u;
   const gulong map_h = spec.hibernate_on_dismiss
-      ? g_signal_connect(window, "map", os_modules::to_gcallback(&on_gtk_map), ctx.get())
+      ? g_signal_connect(window, "map", host::to_gcallback(&on_gtk_map), ctx.get())
       : 0u;
 
   NveGtkHost* raw_host = host.get();
@@ -192,14 +192,14 @@ bool NveGtkWindowManager::set_bounds(
     uint32_t surface_id, int x, int y, int width, int height, bool sync_wm) {
   auto it = entries_.find(surface_id);
   if (it == entries_.end() || it->second.window == nullptr) return false;
-  return nve::os_modules::set_bounds_managed(
-      wm_, entries_, surface_id, x, y, width, height, sync_wm, [x, y, width, height](Entry& e) {
+  return nve::host::set_bounds_managed(
+      wm_, entries_, surface_id, x, y, width, height, sync_wm,
+      [this, x, y, width, height](Entry& e) {
         gtk_window_set_default_size(e.window, width, height);
-        if (e.spec.borderless_flyout) {
-          const nve::hybrid::ScreenRect rect{static_cast<float>(x), static_cast<float>(y),
-                                             static_cast<float>(width), static_cast<float>(height)};
-          (void)nve::app_scene::GtkAppSceneHost::update_flyout_position(
-              e.window, rect, static_cast<nve::hybrid::FlyoutEdge>(e.spec.preferred_edge));
+        if (e.spec.borderless_flyout && flyout_hooks_.update_flyout_position) {
+          const NveWmRect rect{static_cast<float>(x), static_cast<float>(y),
+                               static_cast<float>(width), static_cast<float>(height)};
+          (void)flyout_hooks_.update_flyout_position(e.window, rect, e.spec.preferred_edge);
         }
         if (e.host != nullptr) {
           e.host->set_surface_size(static_cast<float>(width), static_cast<float>(height), 1.0f);

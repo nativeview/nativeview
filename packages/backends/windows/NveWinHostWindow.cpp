@@ -3,11 +3,8 @@
 #include "NveWinHostWindowInternal.hpp"
 #include "NveWinTextOffsets.hpp"
 
-#include <nve_a11y_win.h>
 #include <nve/host/urls.hpp>
 #include <nve/host/utf16.hpp>
-#include <windows/NveAppSceneWin.hpp>
-#include <windows/nve_app_scene_win_core.h>
 
 #include <ole2.h>
 #include <shellapi.h>
@@ -17,16 +14,6 @@
 #include <cmath>
 #include <cwchar>
 #include <utility>
-
-extern "C" {
-
-
-static void nve_win_a11y_action_cb(void* ctx, const NveA11yWinAction* action) {
-  if (ctx == nullptr || action == nullptr) return;
-  static_cast<nve::win::NveWinHostWindow*>(ctx)->enqueue_a11y_action(*action);
-}
-
-}  // extern "C"
 
 namespace nve::win {
 
@@ -196,11 +183,13 @@ LPCWSTR system_cursor(uint8_t kind) noexcept {
   }
 }
 
-NveWinHostWindow::NveWinHostWindow(WinHostWindowOptions options) : options_(std::move(options)) {}
+NveWinHostWindow::NveWinHostWindow(WinHostWindowOptions options, WinWindowHooks hooks)
+    : options_(std::move(options)), hooks_(std::move(hooks)) {}
 
 NveWinHostWindow::~NveWinHostWindow() {
   alive_->store(false, std::memory_order_release);
   on_destroy_ = {};
+  message_hook_ = {};
   wake_hwnd_.store(nullptr, std::memory_order_release);
   if (host_ != nullptr) {
     host_->set_wake_poster({});  // drains in-flight wakes
@@ -209,9 +198,8 @@ NveWinHostWindow::~NveWinHostWindow() {
   }
   revoke_drop_target();
   destroy_a11y();
-  if (desktop_menu_host_ != nullptr) {
-    desktop_menu_host_->unbind_window_hwnd(options_.surface_id);
-    desktop_menu_host_ = nullptr;
+  if (auto teardown = std::exchange(on_hwnd_teardown_, {}); teardown) {
+    teardown(options_.surface_id);
   }
   inputs_.detach();
   discard_render_target();
@@ -278,17 +266,13 @@ bool NveWinHostWindow::create(HINSTANCE instance, std::string* error) {
     wake_hwnd_.store(nullptr, std::memory_order_release);  // WM_NCCREATE may have published it
     return fail("CreateWindowExW failed");
   }
-  if (options_.borderless_flyout) {
-    (void)nve::app_scene::WinAppSceneHost::apply_flyout_style(
-        hwnd_, static_cast<nve::hybrid::SurfaceMaterial>(options_.material),
-        options_.always_on_top || options_.borderless_flyout, true);
-  } else if (options_.tool_window) {
-    (void)nve::app_scene::WinAppSceneHost::apply_tool_window_style(hwnd_, options_.always_on_top);
+  if (hooks_.apply_window_style) {
+    hooks_.apply_window_style(hwnd_, options_);
   }
-  // Initialize UIA adapter before `show()` (never inside `WM_GETOBJECT`).
-  a11y_ = nve_a11y_win_create(hwnd_, ::GetFocus() == hwnd_ ? 1 : 0, &nve_win_a11y_action_cb, this);
-  if (desktop_menu_host_ != nullptr) {
-    desktop_menu_host_->bind_window_hwnd(options_.surface_id, hwnd_);
+  // Initialize injected UIA provider before `show()` (never inside `WM_GETOBJECT`).
+  if (hooks_.create_a11y_provider) {
+    a11y_ = hooks_.create_a11y_provider(hwnd_, ::GetFocus() == hwnd_,
+                                        [this](WinA11yAction act) { enqueue_a11y_action(std::move(act)); });
   }
   // Wakes fire on any thread, also inline inside attach / restore_state: always queue them.
   host_->set_wake_poster([this] {
@@ -329,27 +313,10 @@ void NveWinHostWindow::show(int cmd_show) {
   ::UpdateWindow(hwnd_);
 }
 
-void NveWinHostWindow::attach_desktop_menu(nve::desktop_menu::WinDesktopMenuHost* menu_host) noexcept {
-  if (desktop_menu_host_ != nullptr && desktop_menu_host_ != menu_host) {
-    desktop_menu_host_->unbind_window_hwnd(options_.surface_id);
-  }
-  desktop_menu_host_ = menu_host;
-  if (desktop_menu_host_ != nullptr && hwnd_ != nullptr) {
-    desktop_menu_host_->bind_window_hwnd(options_.surface_id, hwnd_);
-  }
-}
-
-int NveWinHostWindow::run_message_loop(nve::desktop_menu::WinDesktopMenuHost* menu_host) {
+int NveWinHostWindow::run_message_loop(WinMessageTranslator translator) {
   MSG msg{};
   while (::GetMessageW(&msg, nullptr, 0, 0) > 0) {
-    if (menu_host != nullptr && msg.hwnd != nullptr) {
-      HWND root_hwnd = ::GetAncestor(msg.hwnd, GA_ROOT);
-      if (root_hwnd == nullptr) root_hwnd = msg.hwnd;
-      if (HACCEL haccel = menu_host->accelerator_table_for_hwnd(root_hwnd);
-          haccel != nullptr && ::TranslateAcceleratorW(root_hwnd, haccel, &msg) != 0) {
-        continue;
-      }
-    }
+    if (translator && translator(msg)) continue;
     ::TranslateMessage(&msg);
     ::DispatchMessageW(&msg);
   }
@@ -379,15 +346,18 @@ void NveWinHostWindow::set_title(std::string_view title) {
 
 void NveWinHostWindow::set_bounds(int x, int y, int width, int height) {
   if (hwnd_ == nullptr || width <= 0 || height <= 0) return;
-  int32_t phys_x = x;
-  int32_t phys_y = y;
-  int32_t phys_w = width;
-  int32_t phys_h = height;
   uint32_t target_dpi = ::GetDpiForWindow(hwnd_);
-  nve_as_win_logical_rect_to_physical(
-      static_cast<float>(x), static_cast<float>(y),
-      static_cast<float>(width), static_cast<float>(height),
-      &phys_x, &phys_y, &phys_w, &phys_h, &target_dpi);
+  if (target_dpi == 0u) target_dpi = 96u;
+  int32_t phys_x = ::MulDiv(x, static_cast<int>(target_dpi), 96);
+  int32_t phys_y = ::MulDiv(y, static_cast<int>(target_dpi), 96);
+  int32_t phys_w = ::MulDiv(width, static_cast<int>(target_dpi), 96);
+  int32_t phys_h = ::MulDiv(height, static_cast<int>(target_dpi), 96);
+  if (hooks_.logical_rect_to_physical) {
+    hooks_.logical_rect_to_physical(
+        static_cast<float>(x), static_cast<float>(y),
+        static_cast<float>(width), static_cast<float>(height),
+        &phys_x, &phys_y, &phys_w, &phys_h, &target_dpi);
+  }
   if (target_dpi == 0u) target_dpi = 96u;
   RECT outer{0, 0, phys_w, phys_h};
   const DWORD style = options_.borderless_flyout ? (WS_POPUP | WS_CLIPCHILDREN) : kWindowStyle;

@@ -199,19 +199,19 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         "macos-shell must delegate window-graph policy to AppleAppSceneHost / WindowManagerHost",
     );
     for rel in [
-        "hosts/windows-shell/NveWinWindowManager.hpp",
-        "hosts/gtk-shell/NveGtkWindowManager.hpp",
+        "packages/backends/windows/NveWinWindowManager.hpp",
+        "packages/backends/gtk/NveGtkWindowManager.hpp",
     ] {
         check.require_tokens(
             rel,
             &["ManagedWindowManagerBase"],
-            "desktop shell window manager must inherit ManagedWindowManagerBase over WindowManagerHost",
+            "desktop backend window manager must inherit ManagedWindowManagerBase over WindowManagerHost",
         );
     }
     check.require_tokens(
-        "hosts/qt-shell/NveQtWindowManager.hpp",
+        "packages/backends/qt/NveQtWindowManager.hpp",
         &["QtWindowManagerMixin"],
-        "qt-shell window manager must inherit QtWindowManagerMixin over WindowManagerHost",
+        "qt backend window manager must inherit QtWindowManagerMixin over WindowManagerHost",
     );
     for rel in idx.rs_files_under("hosts/skia-shell/src") {
         check.forbid_tokens(
@@ -333,7 +333,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "macos-shell must wire headless controller startup and Accessory/Adaptive residency",
     );
     check.require_tokens(
-        "hosts/windows-shell/NveWinWindowManager.cpp",
+        "packages/backends/windows/NveWinWindowManager.cpp",
         &[
             "open_headless_controller(",
             "wm_.should_exit_on_last_window_closed()",
@@ -351,7 +351,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "GTK app-scene leaf must hold GApplication while resident",
     );
     check.require_tokens(
-        "hosts/gtk-shell/NveGtkWindowManager.cpp",
+        "packages/backends/gtk/NveGtkWindowManager.cpp",
         &[
             "open_headless_controller(",
             "wm_.should_exit_on_last_window_closed()",
@@ -364,7 +364,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "Qt app-scene leaf must toggle QApplication::setQuitOnLastWindowClosed for residency",
     );
     check.require_tokens(
-        "hosts/qt-shell/NveQtWindowManager.cpp",
+        "packages/backends/qt/NveQtWindowManager.cpp",
         &["openHeadlessController("],
         "qt-shell must support headless controller surfaces",
     );

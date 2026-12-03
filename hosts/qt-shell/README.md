@@ -1,6 +1,6 @@
 # NVE Qt 6 Host Shell (`hosts/qt-shell`)
 
-Native **Qt 6** desktop host for Native View Engine with two front ends on one host core: a retained **`QWidget`** tree and a **Qt Quick** item rendering a retained scene graph. Both sit on the shared C++ host stack (`packages/core/host-cxx`: `HostSession`, `RetainedTree`, `SceneTables` / `read_node`, `EventFactory`, `ControlledText`, `app_state`) over `libnve_runtime` and `nve::canvas_cxx`, linked through `cxx/cmake/NveHostStack.cmake`.
+Thin runnable **Qt 6** desktop app shell linking the reusable module-free backends in `packages/backends/qt` (`nve::backend_qt` for `QWidget`, `nve::backend_qt_quick` for Qt Quick) plus `PRIVATE` Direct-FFI OS modules (`NveOsModules.cmake`).
 
 ## Architecture
 

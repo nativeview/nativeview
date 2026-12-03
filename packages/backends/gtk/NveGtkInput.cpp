@@ -256,7 +256,7 @@ void NveGtkHost::attach_im_context(GtkNodeView& view) {
   if (im == nullptr) {
     if (view.realize_handler == 0u) {
       view.realize_handler =
-          g_signal_connect(view.widget, "realize", os_modules::to_gcallback(&NveGtkHost::on_input_realize_cb), &view);
+          g_signal_connect(view.widget, "realize", host::to_gcallback(&NveGtkHost::on_input_realize_cb), &view);
     }
     return;
   }
@@ -265,10 +265,10 @@ void NveGtkHost::attach_im_context(GtkNodeView& view) {
     view.realize_handler = 0u;
   }
   view.im_context = GTK_IM_CONTEXT(g_object_ref(im));
-  g_signal_connect(view.im_context, "preedit-start", os_modules::to_gcallback(&NveGtkHost::on_im_preedit_start_cb), &view);
-  g_signal_connect(view.im_context, "preedit-changed", os_modules::to_gcallback(&NveGtkHost::on_im_preedit_changed_cb), &view);
-  g_signal_connect(view.im_context, "preedit-end", os_modules::to_gcallback(&NveGtkHost::on_im_preedit_end_cb), &view);
-  g_signal_connect(view.im_context, "commit", os_modules::to_gcallback(&NveGtkHost::on_im_commit_cb), &view);
+  g_signal_connect(view.im_context, "preedit-start", host::to_gcallback(&NveGtkHost::on_im_preedit_start_cb), &view);
+  g_signal_connect(view.im_context, "preedit-changed", host::to_gcallback(&NveGtkHost::on_im_preedit_changed_cb), &view);
+  g_signal_connect(view.im_context, "preedit-end", host::to_gcallback(&NveGtkHost::on_im_preedit_end_cb), &view);
+  g_signal_connect(view.im_context, "commit", host::to_gcallback(&NveGtkHost::on_im_commit_cb), &view);
 }
 
 void NveGtkHost::detach_im_context(GtkNodeView& view) {

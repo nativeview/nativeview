@@ -15,7 +15,7 @@ bool NveWinWindowManager::register_entry(
     return false;
   }
   if (sync_wm) {
-    const NveWmOpenDesc desc = nve::os_modules::build_wm_open_desc(
+    const NveWmOpenDesc desc = nve::host::build_wm_open_desc(
         spec, wm_.primary_window() == 0u, spec.tool_window, spec.always_on_top,
         spec.material, spec.preferred_edge);
     if (wm_.open_window(spec.surface_id, desc, spec.title) != NVE_WM_OK) return false;
@@ -46,7 +46,7 @@ NveWinHostWindow* NveWinWindowManager::open_window(
   opts.tool_window = spec.tool_window || spec.borderless_flyout;
   opts.always_on_top = spec.always_on_top || spec.borderless_flyout;
   opts.material = spec.material;
-  auto win = std::make_unique<NveWinHostWindow>(opts);
+  auto win = std::make_unique<NveWinHostWindow>(opts, window_hooks_);
   if (!win->create(instance)) return nullptr;
   if (spec.x != 0 || spec.y != 0) win->set_bounds(spec.x, spec.y, spec.width, spec.height);
   win->set_on_close_request([this](uint32_t sid) { return request_close(sid); });
@@ -71,8 +71,8 @@ const NveWinHostWindow* NveWinWindowManager::window_for_surface(uint32_t surface
   return it != entries_.end() ? it->second.window.get() : nullptr;
 }
 
-int NveWinWindowManager::run_message_loop(nve::desktop_menu::WinDesktopMenuHost* menu) {
-  return NveWinHostWindow::run_message_loop(menu);
+int NveWinWindowManager::run_message_loop(WinMessageTranslator translator) {
+  return NveWinHostWindow::run_message_loop(std::move(translator));
 }
 #endif
 
@@ -168,7 +168,7 @@ const NveWinHost* NveWinWindowManager::host_for_surface(uint32_t surface_id) con
 
 bool NveWinWindowManager::set_bounds(
     uint32_t surface_id, int x, int y, int width, int height, bool sync_wm) {
-  return nve::os_modules::set_bounds_managed(
+  return nve::host::set_bounds_managed(
       wm_, entries_, surface_id, x, y, width, height, sync_wm, [x, y, width, height](Entry& e) {
 #if defined(_WIN32)
         if (e.window != nullptr) e.window->set_bounds(x, y, width, height);

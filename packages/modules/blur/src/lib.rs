@@ -7,8 +7,7 @@ use nve_store::{NveTable, Rgba, WordEnum};
 /// Platform-native backdrop blur material style (AppKit `NSVisualEffectView`,
 /// UIKit `UIBlurEffect`, WinUI Acrylic/Mica, Flutter `BackdropFilter`, CSS `backdrop-filter`).
 ///
-/// Wire discriminants `0..=5` match `nve::blur::apple::BlurMaterial`,
-/// `nve::blur::win::BlurMaterial`, and Dart `NveBlurMaterial`.
+/// Wire discriminants `0..=5` match `nve::blur::apple::BlurMaterial` and Dart `NveBlurMaterial`.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, WordEnum)]
 pub enum BlurMaterial {

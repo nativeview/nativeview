@@ -6,7 +6,7 @@
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
 #include <nve/host/shell_session.hpp>
-#include <nve/os_modules/managed_window_ops.hpp>
+#include <nve/os_modules/app_scene_wm_wiring.hpp>
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <glib-unix.h>
@@ -77,6 +77,18 @@ void on_activate(GtkApplication* app, gpointer data) {
   s->shared_module = nve::host::load_launch_module(api, *s, "nve-gtk-shell");
 
   auto& app_scene = s->direct_modules.app_scene();
+  s->wm.set_flyout_hooks(nve::gtk::GtkFlyoutHooks{
+      .configure_flyout = [](GtkWindow* win, NveWmRect r, uint8_t edge) {
+        return nve::app_scene::GtkAppSceneHost::configure_flyout_window(
+            win, nve::hybrid::ScreenRect{r.x, r.y, r.width, r.height},
+            static_cast<nve::hybrid::FlyoutEdge>(edge));
+      },
+      .update_flyout_position = [](GtkWindow* win, NveWmRect r, uint8_t edge) {
+        return nve::app_scene::GtkAppSceneHost::update_flyout_position(
+            win, nve::hybrid::ScreenRect{r.x, r.y, r.width, r.height},
+            static_cast<nve::hybrid::FlyoutEdge>(edge));
+      },
+  });
   nve::os_modules::wire_snake_wm_to_app_scene(
       app_scene, s->direct_modules.desktop_menu(), s->wm,
       [s, app]() {
@@ -84,8 +96,8 @@ void on_activate(GtkApplication* app, gpointer data) {
         s->wm.close_all();
         g_application_quit(G_APPLICATION(app));
       },
-      [s, app, &app_scene](uint32_t sid, const nve::hybrid::SurfaceOpenSpec& spec,
-                           const nve::hybrid::ScreenRect& bounds) {
+      [s, app](uint32_t sid, const nve::hybrid::SurfaceOpenSpec& spec,
+               const nve::hybrid::ScreenRect& bounds) {
         const auto p = nve::app_scene::to_shell_params(sid, spec, bounds, "NVE GTK4 Host Shell");
         auto gs = nve::app_scene::convert_shell_params<nve::gtk::GtkWindowSpec>(
             p, [](const std::string& t) { return t; });
@@ -96,7 +108,7 @@ void on_activate(GtkApplication* app, gpointer data) {
               sid, GTK_WIDGET(win), host->host_widget(), s->wm.root_box_for_surface(sid));
           (void)nve::host::attach_launch_app(
               *host, *s, s->shared_module, "nve-gtk-shell", spec.surfaceKey, spec.initialProps);
-          if (gs.intrinsic_sizing) (void)s->wm.measure_and_resize_flyout(sid, NveWmRect{}, &app_scene);
+          if (gs.intrinsic_sizing) (void)s->wm.measure_and_resize_flyout(sid, NveWmRect{});
           gtk_window_present(win);
         }
       },
@@ -117,7 +129,7 @@ void on_activate(GtkApplication* app, gpointer data) {
     s->direct_modules.system_env().set_scale_factor(
         static_cast<double>(gtk_widget_get_scale_factor(GTK_WIDGET(window))));
     g_signal_connect(
-        window, "notify::scale-factor", nve::os_modules::to_gcallback(&on_window_scale_notify), s);
+        window, "notify::scale-factor", nve::host::to_gcallback(&on_window_scale_notify), s);
     s->direct_modules.desktop_menu().attach_window(
         1u, GTK_WIDGET(window), root_host->host_widget(), s->wm.root_box_for_surface(1u));
   }
@@ -185,8 +197,8 @@ int main(int argc, char* argv[]) {
 #endif
   GtkApplication* app = gtk_application_new("dev.nve.GtkShell", app_flags);
   s.app = app;
-  g_signal_connect(app, "activate", nve::os_modules::to_gcallback(&on_activate), &s);
-  g_signal_connect(app, "open", nve::os_modules::to_gcallback(&on_open), &s);
+  g_signal_connect(app, "activate", nve::host::to_gcallback(&on_activate), &s);
+  g_signal_connect(app, "open", nve::host::to_gcallback(&on_open), &s);
 #if defined(__unix__) || defined(__APPLE__)
   const guint sigint_id = g_unix_signal_add(SIGINT, &on_termination_signal, &s);
   const guint sigterm_id = g_unix_signal_add(SIGTERM, &on_termination_signal, &s);
@@ -204,6 +216,8 @@ int main(int argc, char* argv[]) {
 #endif
   persist_state(&s, "shutdown");
   s.direct_modules.app_scene().set_callbacks({});
+  s.wm.set_flyout_placement_hooks({});
+  s.wm.set_flyout_hooks({});
   s.wm.close_all();
   s.direct_modules.app_scene().bind_window_manager(nullptr, nullptr);
   s.wm.set_application(nullptr);

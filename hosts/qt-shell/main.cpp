@@ -14,7 +14,7 @@
 #include <nve/host/demo_counter_app.hpp>
 #include <nve/host/launch_options.hpp>
 #include <nve/host/shell_session.hpp>
-#include <nve/os_modules/managed_window_ops.hpp>
+#include <nve/os_modules/app_scene_wm_wiring.hpp>
 
 #include <QApplication>
 #include <QEvent>
@@ -137,7 +137,7 @@ int run_shell(QApplication& qapp, LaunchOptions& o, NveQtDirectModules& direct_m
         }
         (void)nve::host::attach_launch_app(
             *host, o, shared_mod, "nve-qt-shell", spec.surfaceKey, spec.initialProps);
-        if (ws.intrinsic_sizing) (void)wm.measureAndResizeFlyout(sid, NveWmRect{}, &app_scene);
+        if (ws.intrinsic_sizing) (void)wm.measureAndResizeFlyout(sid, NveWmRect{});
         (void)wm.showWindow(sid, std::nullopt, false);
       },
       [&direct_modules](uint32_t sid) { direct_modules.detach_menu_window(sid); },
@@ -221,6 +221,7 @@ int run_shell(QApplication& qapp, LaunchOptions& o, NveQtDirectModules& direct_m
   const int status = qapp.exec();
   persister.persistUnlessSaved("shutdown");
   app_scene.set_callbacks({});
+  wm.setFlyoutPlacementHooks({});
   direct_modules.set_parent_widget(nullptr);
   wm.closeAllWindows();
   app_scene.bind_window_manager(nullptr, nullptr);

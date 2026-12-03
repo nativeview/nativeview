@@ -1,8 +1,8 @@
 # GTK4 Native Host Shell (`hosts/gtk-shell`)
 
-Native **GTK4** (Linux Wayland/X11, and macOS via Homebrew GTK) host for NVE apps. It runs apps on
-`libnve_runtime` and mirrors the runtime's published scene into retained GTK widgets through the
-shared C++ host stack (`packages/core/host-cxx`, linked via `cxx/cmake/NveHostStack.cmake`).
+Thin runnable **GTK4** (Linux Wayland/X11, and macOS via Homebrew GTK) app shell linking the
+reusable module-free backend in `packages/backends/gtk` (`nve::backend_gtk`) plus `PRIVATE`
+Direct-FFI OS modules (`NveOsModules.cmake`).
 
 ## Architecture
 

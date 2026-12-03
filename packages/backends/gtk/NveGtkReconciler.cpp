@@ -152,27 +152,27 @@ GtkNodeView* NveGtkHost::Adapter::create(const host::NodeData& node) {
       gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(v->widget), v->content);
       GtkScrolledWindow* sw = GTK_SCROLLED_WINDOW(v->widget);
       v->h_handler = g_signal_connect(gtk_scrolled_window_get_hadjustment(sw), "value-changed",
-                                      os_modules::to_gcallback(&on_scroll_value_changed), v);
+                                      host::to_gcallback(&on_scroll_value_changed), v);
       v->v_handler = g_signal_connect(gtk_scrolled_window_get_vadjustment(sw), "value-changed",
-                                      os_modules::to_gcallback(&on_scroll_value_changed), v);
+                                      host::to_gcallback(&on_scroll_value_changed), v);
       v->scroll_ctrl = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
       gtk_event_controller_set_propagation_phase(v->scroll_ctrl, GTK_PHASE_BUBBLE);
-      g_signal_connect(v->scroll_ctrl, "scroll", os_modules::to_gcallback(&on_scroll_contain), v);
+      g_signal_connect(v->scroll_ctrl, "scroll", host::to_gcallback(&on_scroll_contain), v);
       gtk_widget_add_controller(v->widget, v->scroll_ctrl);
       break;
     }
     case WidgetKind::Entry:
     case WidgetKind::TextView: {
       if (v->kind == WidgetKind::Entry) {
-        v->changed_handler = g_signal_connect(v->widget, "changed", os_modules::to_gcallback(&on_entry_changed), v);
-        v->activate_handler = g_signal_connect(v->widget, "activate", os_modules::to_gcallback(&on_entry_activate), v);
+        v->changed_handler = g_signal_connect(v->widget, "changed", host::to_gcallback(&on_entry_changed), v);
+        v->activate_handler = g_signal_connect(v->widget, "activate", host::to_gcallback(&on_entry_activate), v);
       } else {
         v->changed_handler = g_signal_connect(gtk_text_view_get_buffer(GTK_TEXT_VIEW(v->widget)), "changed",
-                                              os_modules::to_gcallback(&on_buffer_changed), v);
+                                              host::to_gcallback(&on_buffer_changed), v);
       }
       v->focus = gtk_event_controller_focus_new();
-      g_signal_connect(v->focus, "enter", os_modules::to_gcallback(&on_focus_enter), v);
-      g_signal_connect(v->focus, "leave", os_modules::to_gcallback(&on_focus_leave), v);
+      g_signal_connect(v->focus, "enter", host::to_gcallback(&on_focus_enter), v);
+      g_signal_connect(v->focus, "leave", host::to_gcallback(&on_focus_leave), v);
       gtk_widget_add_controller(v->widget, v->focus);
       host->attach_im_context(*v);
       break;

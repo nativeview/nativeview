@@ -44,37 +44,22 @@ else()
   set(_nve_qt_warnings -Wall -Wextra -Werror)
 endif()
 
-add_library(nve_qt_shell_lib STATIC
-  NveQtDrawList.cpp
-  NveQtSvg.cpp
-  NveQtHost.cpp
-  NveQtImageCache.cpp
-  NveQtPaint.cpp
-  NveQtSemantics.cpp
-  NveQtShadow.cpp
-  NveQtText.cpp
-  NveQtWidget.hpp
-  NveQtWidget.cpp
-  NveQtCustomWidgets.cpp
-  NveQtWidgetReconciler.cpp
-  NveQtWidgetTopLayer.cpp
-  NveQtWindowManager.hpp
-  NveQtWindowManager.cpp
+add_subdirectory(
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/qt"
+  "${CMAKE_BINARY_DIR}/nve_backend_qt"
 )
-target_include_directories(nve_qt_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_compile_options(nve_qt_shell_lib PRIVATE ${_nve_qt_warnings})
-target_link_libraries(nve_qt_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx Qt6::Widgets Qt6::Svg)
-if(APPLE)
-  target_sources(nve_qt_shell_lib PRIVATE NveQtAppleWindow.mm)
-  set_source_files_properties(NveQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-  target_link_libraries(nve_qt_shell_lib PRIVATE "-framework AppKit")
-endif()
-nve_link_qt_os_modules(nve_qt_shell_lib)
-nve_link_app_scene_module(nve_qt_shell_lib qt)
 
 add_executable(nve_qt_shell main.cpp)
+target_include_directories(nve_qt_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_qt_shell PRIVATE ${_nve_qt_warnings})
-target_link_libraries(nve_qt_shell PRIVATE nve_qt_shell_lib)
+target_link_libraries(nve_qt_shell PRIVATE nve::backend_qt nve::canvas_cxx nve::svg_cxx)
+if(APPLE)
+  target_sources(nve_qt_shell PRIVATE NveQtAppleWindow.mm)
+  set_source_files_properties(NveQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  target_link_libraries(nve_qt_shell PRIVATE "-framework AppKit")
+endif()
+nve_link_qt_os_modules(nve_qt_shell)
+nve_link_app_scene_module(nve_qt_shell qt)
 
 enable_testing()
 
@@ -92,37 +77,45 @@ add_executable(nve_qt_shell_test
   tests/qt_direct_modules_test.cpp
   tests/qt_desktop_menu_test.cpp
 )
+target_include_directories(nve_qt_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_qt_shell_test PRIVATE ${_nve_qt_warnings})
+if(APPLE)
+  target_sources(nve_qt_shell_test PRIVATE NveQtAppleWindow.mm)
+  set_source_files_properties(NveQtAppleWindow.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+  target_link_libraries(nve_qt_shell_test PRIVATE "-framework AppKit")
+endif()
 nve_use_app_module_fixtures(nve_qt_shell_test nve_qt_fixture)
 nve_use_direct_os_app_fixture(nve_qt_shell_test nve_qt_fixture)
-target_link_libraries(nve_qt_shell_test PRIVATE nve_qt_shell_lib nve::host_test_support nve::svg_cxx_fixture)
+target_link_libraries(nve_qt_shell_test PRIVATE
+  nve::backend_qt
+  nve::canvas_cxx
+  nve::svg_cxx
+  nve::host_test_support
+  nve::svg_cxx_fixture
+)
+nve_link_qt_os_modules(nve_qt_shell_test)
+nve_link_app_scene_module(nve_qt_shell_test qt)
 add_test(NAME qt_shell_test COMMAND nve_qt_shell_test)
 set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
 # Own executable: it configures a two-screen (dpr 1 / dpr 2) offscreen QPA before `QApplication`.
 add_executable(nve_qt_dpr_reparent_test tests/qt_dpr_reparent_test.cpp)
+target_include_directories(nve_qt_dpr_reparent_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_qt_dpr_reparent_test PRIVATE ${_nve_qt_warnings})
-target_link_libraries(nve_qt_dpr_reparent_test PRIVATE nve_qt_shell_lib nve::host_test_support)
+target_link_libraries(nve_qt_dpr_reparent_test PRIVATE
+  nve::backend_qt
+  nve::canvas_cxx
+  nve::svg_cxx
+  nve::host_test_support
+)
 add_test(NAME qt_dpr_reparent_test COMMAND nve_qt_dpr_reparent_test)
 
-nve_host_sanitize(nve_qt_shell_lib nve_qt_shell nve_qt_shell_test nve_qt_dpr_reparent_test)
+nve_host_sanitize(nve_backend_qt nve_qt_shell nve_qt_shell_test nve_qt_dpr_reparent_test)
 
 # Qt Quick host (`NveQtQuickItem`, QML `import Nve 1.0` / `NveSurface`): optional with the Quick
 # component (Homebrew: qtdeclarative).
-if(TARGET Qt6::Quick AND TARGET Qt6::Qml)
-  add_library(nve_qt_quick_lib STATIC
-    NveQtQuickItem.hpp
-    NveQtQuickItem.cpp
-    NveQtQuickInput.cpp
-    NveQtQuickAccessible.cpp
-    NveQtQuickTopLayer.cpp
-    NveQtSGBuilder.cpp
-    NveQtQuickRaster.cpp
-  )
-  target_compile_options(nve_qt_quick_lib PRIVATE ${_nve_qt_warnings})
-  target_link_libraries(nve_qt_quick_lib PUBLIC nve_qt_shell_lib Qt6::Quick Qt6::Qml)
-  target_compile_definitions(nve_qt_quick_lib PUBLIC NVE_QT_HAS_QUICK=1)
-  target_link_libraries(nve_qt_shell PRIVATE nve_qt_quick_lib)
+if(TARGET nve::backend_qt_quick)
+  target_link_libraries(nve_qt_shell PRIVATE nve::backend_qt_quick)
 
   add_executable(nve_qt_quick_test
     tests/qt_quick_test.cpp
@@ -131,11 +124,18 @@ if(TARGET Qt6::Quick AND TARGET Qt6::Qml)
     tests/qt_quick_media_canvas_test.cpp
     tests/qt_quick_svg_test.cpp
   )
+  target_include_directories(nve_qt_quick_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   target_compile_options(nve_qt_quick_test PRIVATE ${_nve_qt_warnings})
   nve_use_app_module_fixtures(nve_qt_quick_test nve_qt_fixture)
-  target_link_libraries(nve_qt_quick_test PRIVATE nve_qt_quick_lib nve::host_test_support nve::svg_cxx_fixture)
+  target_link_libraries(nve_qt_quick_test PRIVATE
+    nve::backend_qt_quick
+    nve::canvas_cxx
+    nve::svg_cxx
+    nve::host_test_support
+    nve::svg_cxx_fixture
+  )
   add_test(NAME qt_quick_test COMMAND nve_qt_quick_test)
   set_tests_properties(qt_quick_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
 
-  nve_host_sanitize(nve_qt_quick_lib nve_qt_quick_test)
+  nve_host_sanitize(nve_backend_qt_quick nve_qt_quick_test)
 endif()

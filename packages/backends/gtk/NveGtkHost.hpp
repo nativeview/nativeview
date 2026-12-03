@@ -9,7 +9,7 @@
 #include <nve/host/host_session.hpp>
 #include <nve/host/retained_tree.hpp>
 #include <nve/host/urls.hpp>
-#include <nve/os_modules/glib_helpers.hpp>
+#include <nve/host/glib_helpers.hpp>
 
 #include <atomic>
 #include <cstdint>

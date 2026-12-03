@@ -28,28 +28,17 @@ include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 
 set(_nve_gtk_warnings -Wall -Wextra -Werror)
 
-add_library(nve_gtk_shell_lib STATIC
-  NveGtkHost.cpp
-  NveGtkInput.cpp
-  NveGtkMedia.cpp
-  NveGtkSvg.cpp
-  NveGtkStyleA11y.cpp
-  NveGtkReconciler.cpp
-  NveGtkBindings.cpp
-  NveGtkDropTarget.cpp
-  NveGtkTopLayer.cpp
-  NveGtkText.cpp
-  NveGtkWindowManager.cpp
+add_subdirectory(
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/gtk"
+  "${CMAKE_BINARY_DIR}/nve_backend_gtk"
 )
-target_include_directories(nve_gtk_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} "${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/include")
-target_compile_options(nve_gtk_shell_lib PRIVATE ${_nve_gtk_warnings})
-target_link_libraries(nve_gtk_shell_lib PUBLIC nve::host_cxx nve::runtime nve::canvas_cxx nve::svg_cxx PkgConfig::GTK4)
-nve_link_gtk_os_modules(nve_gtk_shell_lib)
-nve_link_app_scene_module(nve_gtk_shell_lib gtk)
 
 add_executable(nve_gtk_shell main.cpp)
+target_include_directories(nve_gtk_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_gtk_shell PRIVATE ${_nve_gtk_warnings})
-target_link_libraries(nve_gtk_shell PRIVATE nve_gtk_shell_lib)
+target_link_libraries(nve_gtk_shell PRIVATE nve::backend_gtk nve::canvas_cxx nve::svg_cxx)
+nve_link_gtk_os_modules(nve_gtk_shell)
+nve_link_app_scene_module(nve_gtk_shell gtk)
 
 enable_testing()
 
@@ -67,9 +56,18 @@ add_executable(nve_gtk_shell_test
   tests/gtk_direct_modules_test.cpp
   tests/gtk_desktop_menu_test.cpp
 )
+target_include_directories(nve_gtk_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_gtk_shell_test PRIVATE ${_nve_gtk_warnings})
 nve_use_app_module_fixtures(nve_gtk_shell_test nve_gtk_fixture)
 nve_use_direct_os_app_fixture(nve_gtk_shell_test nve_gtk_fixture)
-target_link_libraries(nve_gtk_shell_test PRIVATE nve_gtk_shell_lib nve::host_test_support nve::svg_cxx_fixture)
+target_link_libraries(nve_gtk_shell_test PRIVATE
+  nve::backend_gtk
+  nve::canvas_cxx
+  nve::svg_cxx
+  nve::host_test_support
+  nve::svg_cxx_fixture
+)
+nve_link_gtk_os_modules(nve_gtk_shell_test)
+nve_link_app_scene_module(nve_gtk_shell_test gtk)
 add_test(NAME gtk_shell_test COMMAND nve_gtk_shell_test)
-nve_host_sanitize(nve_gtk_shell_lib nve_gtk_shell nve_gtk_shell_test)
+nve_host_sanitize(nve_backend_gtk nve_gtk_shell nve_gtk_shell_test)
