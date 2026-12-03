@@ -1,21 +1,24 @@
 //! Benchmark capture collectors for Criterion (`rust::*`), `nve_host_cxx_bench` (`cxx::*`),
-//! web-shell WASM bundles (`wasm::*`), and deterministic NVE2 wire/artifact metrics (`runtime::*`).
+//! web-shell WASM bundles (`wasm::*`), and deterministic NVE2 wire / artifact metrics (`runtime::*`).
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use nve_bench_schema::{
     BenchMetric, BenchSnapshot, BenchUnit, DEFAULT_MICROBENCH_TOLERANCE_PCT, DEFAULT_THRESHOLD_PCT,
     DEFAULT_WASM_BROTLI_BUDGET_BYTES, MICROBENCH_THRESHOLD_NS, MachineInfo, SnapshotKind,
-    derive_metric_group, is_valid_iso_date_or_timestamp, parse_snapshot_json,
+    derive_metric_group, is_valid_iso_date_or_timestamp, parse_snapshot_json, slugify_segment,
 };
 
 use super::profile::{BenchFeedSource, collect_artifact_sizes};
 use crate::cargo_env::{find_workspace_root, resolve_cargo_target_dir_or_fallback};
 use crate::progress::{git_head_short, now_utc_timestamp, today_utc_iso};
+
+/// Filesystem mtime granularity slack so coarse-clock ext4/overlayfs never drops fresh Criterion outputs.
+const CRITERION_MTIME_SLACK: Duration = Duration::from_secs(2);
 
 /// Options controlling `nve bench capture`.
 #[derive(Debug, Clone)]
@@ -97,7 +100,9 @@ pub(crate) fn capture_snapshot(opts: &CaptureOptions) -> Result<BenchSnapshot, S
                 .unwrap_or_else(|| target_dir.join("criterion"));
 
             if opts.run_rust {
-                let start = SystemTime::now();
+                let start = SystemTime::now()
+                    .checked_sub(CRITERION_MTIME_SLACK)
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
                 run_rust_criterion(&repo_root, opts)?;
                 let parsed = parse_criterion_dir(
                     &criterion_dir,
@@ -155,27 +160,26 @@ pub(crate) fn capture_snapshot(opts: &CaptureOptions) -> Result<BenchSnapshot, S
             }
 
             if let Some(pkg_dir) = &opts.wasm_pkg_dir {
+                ensure_dir_exists("WASM pkg directory", pkg_dir)?;
                 metrics.extend(collect_wasm_bundle_metrics(pkg_dir));
             }
             if opts.include_runtime {
-                metrics.extend(collect_deterministic_runtime_metrics(
-                    &repo_root,
-                    &target_dir,
-                ));
+                metrics.extend(collect_deterministic_runtime_metrics());
+                metrics.extend(collect_native_artifact_metrics(&repo_root, &target_dir));
             }
         }
         SnapshotKind::Deterministic => {
-            let pkg_dir = opts
-                .wasm_pkg_dir
-                .clone()
-                .unwrap_or_else(|| repo_root.join("hosts/web-shell/pkg"));
-            if pkg_dir.is_dir() {
-                metrics.extend(collect_wasm_bundle_metrics(&pkg_dir));
+            if let Some(explicit_pkg_dir) = &opts.wasm_pkg_dir {
+                ensure_dir_exists("WASM pkg directory", explicit_pkg_dir)?;
+                metrics.extend(collect_wasm_bundle_metrics(explicit_pkg_dir));
+            } else {
+                let default_pkg = repo_root.join("hosts/web-shell/pkg");
+                if default_pkg.is_dir() {
+                    metrics.extend(collect_wasm_bundle_metrics(&default_pkg));
+                }
             }
-            metrics.extend(collect_deterministic_runtime_metrics(
-                &repo_root,
-                &target_dir,
-            ));
+            // Deterministic snapshots record strictly hardware-independent metrics (no host native binaries).
+            metrics.extend(collect_deterministic_runtime_metrics());
         }
     }
 
@@ -189,6 +193,13 @@ pub(crate) fn capture_snapshot(opts: &CaptureOptions) -> Result<BenchSnapshot, S
     let mut snapshot = BenchSnapshot::new(date, commit, opts.label.clone(), opts.kind, machine);
     snapshot.metrics = metrics;
     Ok(snapshot)
+}
+
+fn ensure_dir_exists(label: &str, path: &Path) -> Result<(), String> {
+    if !path.is_dir() {
+        return Err(format!("{label} not found: {}", path.display()));
+    }
+    Ok(())
 }
 
 fn resolve_snapshot_date(explicit: Option<&str>, kind: SnapshotKind) -> Result<String, String> {
@@ -211,7 +222,10 @@ fn load_preserved_tolerances(path: Option<&Path>) -> Result<BTreeMap<String, f64
         return Ok(BTreeMap::new());
     };
     if !path.is_file() {
-        return Ok(BTreeMap::new());
+        return Err(format!(
+            "preserve-tolerances baseline not found: {}",
+            path.display()
+        ));
     }
     let raw = fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
     let prev = parse_snapshot_json(&raw).map_err(|e| e.0)?;
@@ -311,12 +325,7 @@ pub(crate) fn parse_criterion_dir(
     microbench_tol: f64,
     preserved_tols: &BTreeMap<String, f64>,
 ) -> Result<BTreeMap<String, BenchMetric>, String> {
-    if !criterion_dir.is_dir() {
-        return Err(format!(
-            "Criterion directory not found: {}",
-            criterion_dir.display()
-        ));
-    }
+    ensure_dir_exists("Criterion directory", criterion_dir)?;
     let mut estimate_paths = Vec::new();
     collect_estimates_files(criterion_dir, &mut estimate_paths);
     estimate_paths.sort();
@@ -412,7 +421,10 @@ pub(crate) fn parse_cxx_json(
     } else if let Some(arr) = payload.get("benchmarks").and_then(serde_json::Value::as_array) {
         arr
     } else {
-        return Err("C++ benchmark JSON must be an array or an object with a `benchmarks` array".to_owned());
+        return Err(
+            "C++ benchmark JSON must be an array or an object with a `benchmarks` array"
+                .to_owned(),
+        );
     };
 
     let mut out = BTreeMap::new();
@@ -446,52 +458,60 @@ pub(crate) fn parse_cxx_json(
     Ok(out)
 }
 
-/// Collects deterministic raw/gzip/brotli byte sizes for built web-shell bundles (`wasm::*`).
+/// Resolves the active published directory named by `pkg/<bundle>/manifest.json` so stale
+/// content-hash directories and `.stage-*` directories are never double-counted.
+fn resolve_active_wasm_bundle_dir(bundle_dir: &Path) -> Option<PathBuf> {
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(bundle_dir.join("manifest.json")).ok()?).ok()?;
+    let rel_str = manifest
+        .get("wasm")
+        .and_then(serde_json::Value::as_str)
+        .or_else(|| manifest.get("js").and_then(serde_json::Value::as_str))?;
+    let rel = Path::new(rel_str);
+    if rel.is_absolute()
+        || rel
+            .components()
+            .any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+    {
+        return None;
+    }
+    let entry_file = bundle_dir.join(rel);
+    if !entry_file.is_file() {
+        return None;
+    }
+    Some(entry_file.parent()?.to_path_buf())
+}
+
+/// Collects deterministic raw/gzip/brotli byte sizes for active published web-shell bundles (`wasm::*`).
 pub(crate) fn collect_wasm_bundle_metrics(pkg_root: &Path) -> BTreeMap<String, BenchMetric> {
     let mut out = BTreeMap::new();
     for bundle in ["studio", "kitchen-sink", "dev"] {
         let dir = pkg_root.join(bundle);
-        if !dir.is_dir() {
+        let Some(active_dir) = resolve_active_wasm_bundle_dir(&dir) else {
             continue;
-        }
+        };
         let mut raw_bytes = 0u64;
         let mut gzip_bytes = 0u64;
         let mut brotli_bytes = 0u64;
-        accumulate_wasm_bundle_bytes(&dir, &mut raw_bytes, &mut gzip_bytes, &mut brotli_bytes);
+        accumulate_wasm_bundle_bytes(&active_dir, &mut raw_bytes, &mut gzip_bytes, &mut brotli_bytes);
         if raw_bytes == 0 && gzip_bytes == 0 && brotli_bytes == 0 {
             continue;
         }
         let group = format!("web-shell/{bundle}");
-        let brotli_budget = match bundle {
-            "studio" | "kitchen-sink" => Some(DEFAULT_WASM_BROTLI_BUDGET_BYTES),
-            _ => None,
-        };
-        if raw_bytes > 0 {
-            let name = format!("web-shell/{bundle}/total.raw");
-            out.insert(
-                format!("wasm::{name}"),
-                BenchMetric::deterministic(name, &group, BenchUnit::Bytes, raw_bytes as f64, None),
-            );
-        }
-        if gzip_bytes > 0 {
-            let name = format!("web-shell/{bundle}/total.gzip");
-            out.insert(
-                format!("wasm::{name}"),
-                BenchMetric::deterministic(name, &group, BenchUnit::Bytes, gzip_bytes as f64, None),
-            );
-        }
-        if brotli_bytes > 0 {
-            let name = format!("web-shell/{bundle}/total.brotli");
-            out.insert(
-                format!("wasm::{name}"),
-                BenchMetric::deterministic(
-                    name,
-                    &group,
-                    BenchUnit::Bytes,
-                    brotli_bytes as f64,
-                    brotli_budget,
-                ),
-            );
+        let brotli_budget = matches!(bundle, "studio" | "kitchen-sink")
+            .then_some(DEFAULT_WASM_BROTLI_BUDGET_BYTES);
+        for (suffix, bytes, budget) in [
+            ("raw", raw_bytes, None),
+            ("gzip", gzip_bytes, None),
+            ("brotli", brotli_bytes, brotli_budget),
+        ] {
+            if bytes > 0 {
+                let name = format!("web-shell/{bundle}/total.{suffix}");
+                out.insert(
+                    format!("wasm::{name}"),
+                    BenchMetric::deterministic(name, &group, BenchUnit::Bytes, bytes as f64, budget),
+                );
+            }
         }
     }
     out
@@ -503,6 +523,12 @@ fn accumulate_wasm_bundle_bytes(dir: &Path, raw: &mut u64, gzip: &mut u64, brotl
     };
     for entry in entries.flatten() {
         let path = entry.path();
+        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if fname.starts_with('.') {
+            continue;
+        }
         let Ok(meta) = entry.metadata() else {
             continue;
         };
@@ -513,9 +539,6 @@ fn accumulate_wasm_bundle_bytes(dir: &Path, raw: &mut u64, gzip: &mut u64, brotl
         if !meta.is_file() {
             continue;
         }
-        let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
         let len = meta.len();
         if fname.ends_with(".wasm") || fname.ends_with(".js") {
             *raw = raw.saturating_add(len);
@@ -527,70 +550,38 @@ fn accumulate_wasm_bundle_bytes(dir: &Path, raw: &mut u64, gzip: &mut u64, brotl
     }
 }
 
-/// Collects hardware-independent `runtime::*` metrics (deterministic NVE2 wire payload sizes
-/// and any built release artifact sizes).
-pub(crate) fn collect_deterministic_runtime_metrics(
+/// Collects hardware-independent `runtime::*` metrics (deterministic NVE2 wire payload sizes).
+pub(crate) fn collect_deterministic_runtime_metrics() -> BTreeMap<String, BenchMetric> {
+    let mut feed0 = BenchFeedSource::new(0);
+    let mut feed100 = BenchFeedSource::new(100);
+    let mut feed1000 = BenchFeedSource::new(1000);
+    let entries = [
+        ("nve2_wire/frame0_empty_bytes", feed0.build_initial_frame().len()),
+        ("nve2_wire/rows_100_init_bytes", feed100.build_initial_frame().len()),
+        ("nve2_wire/rows_1000_init_bytes", feed1000.build_initial_frame().len()),
+        ("nve2_wire/rows_1000_patch_10_bytes", feed1000.build_incremental_frame(2).len()),
+    ];
+    let mut out = BTreeMap::new();
+    for (name, bytes) in entries {
+        out.insert(
+            format!("runtime::{name}"),
+            BenchMetric::deterministic(name, "nve2_wire", BenchUnit::Bytes, bytes as f64, None),
+        );
+    }
+    out
+}
+
+/// Collects machine-dependent native release binary / cdylib artifact sizes (for wall-clock snapshots).
+pub(crate) fn collect_native_artifact_metrics(
     workspace_root: &Path,
     target_dir: &Path,
 ) -> BTreeMap<String, BenchMetric> {
     let mut out = BTreeMap::new();
-
-    let mut feed0 = BenchFeedSource::new(0);
-    let empty_bytes = feed0.build_initial_frame().len();
-    out.insert(
-        "runtime::nve2_wire/frame0_empty_bytes".to_owned(),
-        BenchMetric::deterministic(
-            "nve2_wire/frame0_empty_bytes",
-            "nve2_wire",
-            BenchUnit::Bytes,
-            empty_bytes as f64,
-            None,
-        ),
-    );
-
-    let mut feed100 = BenchFeedSource::new(100);
-    let rows100_bytes = feed100.build_initial_frame().len();
-    out.insert(
-        "runtime::nve2_wire/rows_100_init_bytes".to_owned(),
-        BenchMetric::deterministic(
-            "nve2_wire/rows_100_init_bytes",
-            "nve2_wire",
-            BenchUnit::Bytes,
-            rows100_bytes as f64,
-            None,
-        ),
-    );
-
-    let mut feed1000 = BenchFeedSource::new(1000);
-    let rows1000_bytes = feed1000.build_initial_frame().len();
-    let patch10_bytes = feed1000.build_incremental_frame(2).len();
-    out.insert(
-        "runtime::nve2_wire/rows_1000_init_bytes".to_owned(),
-        BenchMetric::deterministic(
-            "nve2_wire/rows_1000_init_bytes",
-            "nve2_wire",
-            BenchUnit::Bytes,
-            rows1000_bytes as f64,
-            None,
-        ),
-    );
-    out.insert(
-        "runtime::nve2_wire/rows_1000_patch_10_bytes".to_owned(),
-        BenchMetric::deterministic(
-            "nve2_wire/rows_1000_patch_10_bytes",
-            "nve2_wire",
-            BenchUnit::Bytes,
-            patch10_bytes as f64,
-            None,
-        ),
-    );
-
     for art in collect_artifact_sizes(workspace_root, target_dir, None) {
         if !art.label.contains("(release)") && !art.label.contains("(wasm-release)") {
             continue;
         }
-        let slug = MachineInfo::slugify_id("artifact", "size", &art.label);
-        let name = format!("artifact/{slug}");
+        let name = format!("artifact/{}", slugify_segment(&art.label));
         out.insert(
             format!("runtime::{name}"),
             BenchMetric::deterministic(name, "artifact", BenchUnit::Bytes, art.bytes as f64, None),

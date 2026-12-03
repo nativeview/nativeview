@@ -103,11 +103,23 @@ fn v2_snapshot_roundtrip_and_deny_unknown_fields() {
     let parsed = parse_snapshot_json(&json).expect("parse");
     assert_eq!(parsed, snap);
 
-    let with_extra = json.replace(
+    let with_extra_top = json.replace(
         "\"schema_version\": 2,",
         "\"schema_version\": 2,\n  \"unknown_extra\": true,",
     );
-    assert!(parse_snapshot_json(&with_extra).is_err());
+    assert!(parse_snapshot_json(&with_extra_top).is_err());
+
+    let with_extra_machine = json.replace(
+        "\"os\": \"Darwin\",",
+        "\"os\": \"Darwin\",\n    \"cpu_count\": 20,",
+    );
+    assert!(parse_snapshot_json(&with_extra_machine).is_err());
+
+    let with_extra_metric = json.replace(
+        "\"unit\": \"ns\",",
+        "\"unit\": \"ns\",\n      \"legacy_field\": 1,",
+    );
+    assert!(parse_snapshot_json(&with_extra_metric).is_err());
 }
 
 #[test]
@@ -150,22 +162,33 @@ fn wall_clock_comparison_detects_regressions_and_improvements() {
 }
 
 #[test]
-fn deterministic_comparison_allows_different_hosts_and_enforces_hard_budget() {
+fn deterministic_comparison_allows_different_hosts_and_enforces_strict_budget() {
     let mut base = sample_deterministic("2026-12-01", 290_000.0, Some(358_400.0));
     base.machine = sample_machine("darwin-arm64-apple-m1-ultra");
-    let mut curr = sample_deterministic("2026-12-03", 360_000.0, Some(358_400.0));
+    // Current tries to weaken budget from 358_400 -> 500_000; baseline's stricter cap MUST win.
+    let mut curr = sample_deterministic("2026-12-03", 360_000.0, Some(500_000.0));
     curr.machine = sample_machine("linux-x86_64-github-runner");
 
     let report = compare_snapshots(&base, &curr, 50.0).expect("deterministic compare");
     assert_eq!(report.verdict, CompareVerdict::BudgetExceeded);
     assert!(!report.machine_mismatch);
     assert_eq!(report.summary.budget_exceeded, 1);
-    assert!(report.rows.iter().any(|r| r.status == CompareStatus::BudgetExceeded));
-    assert!(render_markdown(&report).contains("OVER BUDGET"));
+    let row = report
+        .rows
+        .iter()
+        .find(|r| r.key == "wasm::web-shell/studio/total.brotli")
+        .expect("wasm row");
+    assert_eq!(row.status, CompareStatus::BudgetExceeded);
+    assert_eq!(row.budget, Some(358_400.0));
+    let md = render_markdown(&report);
+    assert!(md.contains("OVER BUDGET"));
+    assert!(md.contains("<= 350.0 KiB"));
+    let console = render_console(&report);
+    assert!(console.contains("<= 350.0 KiB"));
 }
 
 #[test]
-fn higher_is_better_direction_inverts_regression_and_improvement() {
+fn higher_is_better_direction_budget_breach_and_strict_floor() {
     let mut base = BenchSnapshot::new(
         "2026-12-01",
         None,
@@ -209,6 +232,123 @@ fn higher_is_better_direction_inverts_regression_and_improvement() {
         .expect("compare");
     assert_eq!(r_slow.verdict, CompareVerdict::Regression);
     assert_eq!(r_slow.summary.regressions, 1);
+
+    // Below budget floor (800.0), even if current tries to weaken floor to 500.0.
+    let mut under_budget = base.clone();
+    let m = under_budget
+        .metrics
+        .get_mut("runtime::throughput/ops_count")
+        .expect("metric");
+    m.value = 750.0;
+    m.budget = Some(500.0);
+    let r_budget = compare_snapshots_with_options(&base, &under_budget, CompareOptions::default())
+        .expect("compare");
+    assert_eq!(r_budget.verdict, CompareVerdict::BudgetExceeded);
+    assert_eq!(r_budget.summary.budget_exceeded, 1);
+    let md = render_markdown(&r_budget);
+    assert!(md.contains(">= 800"));
+    assert!(render_console(&r_budget).contains(">= 800"));
+}
+
+#[test]
+fn comparison_edge_cases_zero_values_missing_unbaselined_and_invalid_inputs() {
+    // 1. Zero-value comparison: 0 -> 0 is Ok; 0 -> >0 is Regression for LowerIsBetter.
+    let mut zero_base = sample_deterministic("2026-12-01", 290_000.0, None);
+    let mut zero_curr = sample_deterministic("2026-12-02", 290_000.0, None);
+    let r_zero_ok = compare_snapshots(&zero_base, &zero_curr, 10.0).expect("0->0");
+    assert!(r_zero_ok.passed());
+    let alloc_row = r_zero_ok
+        .rows
+        .iter()
+        .find(|r| r.key == "runtime::alloc/hot_frame_dispatch")
+        .expect("alloc row");
+    assert_eq!(alloc_row.status, CompareStatus::Ok);
+    assert_eq!(alloc_row.delta_pct, Some(0.0));
+
+    zero_curr
+        .metrics
+        .get_mut("runtime::alloc/hot_frame_dispatch")
+        .expect("alloc")
+        .value = 1.0;
+    let r_zero_reg = compare_snapshots(&zero_base, &zero_curr, 10.0).expect("0->1");
+    assert_eq!(r_zero_reg.verdict, CompareVerdict::Regression);
+    assert_eq!(r_zero_reg.summary.regressions, 1);
+
+    // 2. fail_on_missing marks Missing rows in failures() and fails verdict.
+    let mut missing_curr = zero_base.clone();
+    missing_curr.metrics.remove("runtime::alloc/hot_frame_dispatch");
+    let r_missing = compare_snapshots_with_options(
+        &zero_base,
+        &missing_curr,
+        CompareOptions {
+            fail_on_missing: true,
+            ..CompareOptions::default()
+        },
+    )
+    .expect("missing");
+    assert_eq!(r_missing.verdict, CompareVerdict::Regression);
+    assert_eq!(r_missing.summary.missing, 1);
+    assert_eq!(r_missing.failures().len(), 1);
+    assert_eq!(r_missing.failures()[0].status, CompareStatus::Missing);
+
+    // 3. Unbaselined family appears in both Markdown and console output.
+    let mut extra_family = zero_base.clone();
+    extra_family.metrics.insert(
+        "cxx::scene_read_all_1000".to_owned(),
+        BenchMetric::deterministic("scene_read_all_1000", "scene_reader", BenchUnit::Count, 1.0, None),
+    );
+    let r_unbaselined = compare_snapshots(&zero_base, &extra_family, 15.0).expect("unbaselined");
+    assert_eq!(r_unbaselined.verdict, CompareVerdict::Regression);
+    assert_eq!(r_unbaselined.unbaselined_families, vec!["cxx".to_owned()]);
+    assert!(render_markdown(&r_unbaselined).contains("Unbaselined Families"));
+    assert!(render_console(&r_unbaselined).contains("Unbaselined families"));
+
+    // 4. Kind mismatch, unit mismatch, direction mismatch, non-positive improvement_pct, NaN/negative rejected.
+    let wall = sample_wall_clock("darwin-arm64-apple-m1-ultra", "2026-12-03", 1000.0);
+    assert!(compare_snapshots(&wall, &zero_base, 15.0).is_err());
+
+    let mut bad_unit = zero_base.clone();
+    bad_unit
+        .metrics
+        .get_mut("runtime::nve2_wire/rows_1000_init_bytes")
+        .expect("m")
+        .unit = BenchUnit::Count;
+    assert!(compare_snapshots(&zero_base, &bad_unit, 15.0).is_err());
+
+    let mut bad_dir = zero_base.clone();
+    bad_dir
+        .metrics
+        .get_mut("runtime::nve2_wire/rows_1000_init_bytes")
+        .expect("m")
+        .direction = BenchDirection::HigherIsBetter;
+    assert!(compare_snapshots(&zero_base, &bad_dir, 15.0).is_err());
+
+    assert!(
+        compare_snapshots_with_options(
+            &zero_base,
+            &zero_base,
+            CompareOptions {
+                improvement_pct: 0.0,
+                ..CompareOptions::default()
+            }
+        )
+        .is_err()
+    );
+
+    let mut nan_snap = zero_base.clone();
+    nan_snap
+        .metrics
+        .get_mut("runtime::nve2_wire/rows_1000_init_bytes")
+        .expect("m")
+        .value = f64::NAN;
+    assert!(compare_snapshots(&zero_base, &nan_snap, 15.0).is_err());
+
+    zero_base
+        .metrics
+        .get_mut("runtime::nve2_wire/rows_1000_init_bytes")
+        .expect("m")
+        .budget = Some(-1.0);
+    assert!(compare_snapshots(&zero_base, &zero_curr, 15.0).is_err());
 }
 
 #[test]
@@ -290,6 +430,9 @@ fn history_jsonl_roundtrip_stream_grouping_and_strict_dates() {
     assert!(is_valid_iso_date_or_timestamp("2026-12-03T16:30:00Z"));
     assert!(!is_valid_iso_date_or_timestamp("2026-02-30"));
     assert!(!is_valid_iso_date_or_timestamp("2026-12-03T25:00:00Z"));
+    assert!(!is_valid_iso_date_or_timestamp("2026-+1-+1"));
+    assert!(!is_valid_iso_date_or_timestamp("+026-12-03"));
+    assert!(!is_valid_iso_date_or_timestamp("2026-12-03T+1:00:00Z"));
     assert_eq!(
         derive_metric_group("rust", "abi/nve2_wire_encode/1000"),
         "abi/nve2_wire_encode"

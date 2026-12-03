@@ -202,9 +202,28 @@ mod tests {
         assert_eq!(cm.tolerance_pct, Some(25.0));
 
         let studio_dir = tmp.join("pkg/studio");
-        fs::create_dir_all(&studio_dir).expect("mkdir studio");
-        fs::write(studio_dir.join("app.wasm"), vec![0u8; 400_000]).expect("write wasm");
-        fs::write(studio_dir.join("app.wasm.br"), vec![0u8; 290_000]).expect("write br");
+        let active_hash = studio_dir.join("abcdef0123456789");
+        let stale_hash = studio_dir.join("0000000000000000");
+        fs::create_dir_all(&active_hash).expect("mkdir active studio");
+        fs::create_dir_all(&stale_hash).expect("mkdir stale studio");
+        fs::write(
+            studio_dir.join("manifest.json"),
+            r#"{"js":"abcdef0123456789/nve_web_shell.js","wasm":"abcdef0123456789/nve_web_shell_bg.wasm"}"#,
+        )
+        .expect("write manifest");
+        fs::write(active_hash.join("nve_web_shell_bg.wasm"), vec![0u8; 400_000])
+            .expect("write wasm");
+        fs::write(active_hash.join("nve_web_shell_bg.wasm.br"), vec![0u8; 290_000])
+            .expect("write br");
+        // Stale hash dir & dotfiles must NOT be double-counted.
+        fs::write(stale_hash.join("nve_web_shell_bg.wasm"), vec![0u8; 999_999])
+            .expect("write stale wasm");
+        fs::write(stale_hash.join("nve_web_shell_bg.wasm.br"), vec![0u8; 999_999])
+            .expect("write stale br");
+        let stage_dir = active_hash.join(".stage-tmp");
+        fs::create_dir_all(&stage_dir).expect("mkdir stage");
+        fs::write(stage_dir.join("tmp.wasm.br"), vec![0u8; 111_111]).expect("write stage");
+
         let wasm_metrics = collect_wasm_bundle_metrics(&tmp.join("pkg"));
         let wm = wasm_metrics
             .get("wasm::web-shell/studio/total.brotli")

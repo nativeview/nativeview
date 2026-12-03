@@ -75,6 +75,11 @@ fn emit_embedded_benchmarks(manifest_dir: &Path, out_dir: &Path) {
         .expect("read benchmarks/baseline.json");
     let snapshot =
         nve_bench_schema::parse_snapshot_json(&raw).expect("parse v2 benchmarks/baseline.json");
+    let issues = nve_bench_schema::validate_snapshot(&snapshot, BENCHMARK_BASELINE, None);
+    assert!(
+        issues.is_empty(),
+        "benchmarks/baseline.json failed v2 schema validation: {issues:?}"
+    );
 
     let generated_at = snapshot.date.as_str();
     let machine = snapshot.machine.display_label();
@@ -94,20 +99,26 @@ fn emit_embedded_benchmarks(manifest_dir: &Path, out_dir: &Path) {
     out.push_str("    pub name: &'static str,\n");
     out.push_str("    pub suite: &'static str,\n");
     out.push_str("    pub median_ns: f64,\n");
-    out.push_str("    pub mean_ns: f64,\n");
+    out.push_str("    pub ops_per_sec: Option<f64>,\n");
     out.push_str("    pub tolerance_pct: f64,\n");
     out.push_str("}\n");
     out.push_str("pub const BASELINE_BENCHMARKS: &[EmbeddedBaselineEntry] = &[\n");
     for (key, metric) in &snapshot.metrics {
+        if metric.unit != nve_bench_schema::BenchUnit::Ns {
+            continue;
+        }
         let suite = nve_bench_schema::metric_family(key).unwrap_or("unknown");
         let median_ns = metric.median.unwrap_or(metric.value);
-        let mean_ns = metric.value;
+        let ops_expr = match metric.ops_per_sec {
+            Some(v) => format!("Some({v:?}_f64)"),
+            None => "None".to_owned(),
+        };
         let tol_pct = metric
             .tolerance_pct
             .unwrap_or(nve_bench_schema::DEFAULT_THRESHOLD_PCT);
         let _ = writeln!(
             out,
-            "    EmbeddedBaselineEntry {{ key: {key:?}, name: {:?}, suite: {suite:?}, median_ns: {median_ns:?}_f64, mean_ns: {mean_ns:?}_f64, tolerance_pct: {tol_pct:?}_f64 }},",
+            "    EmbeddedBaselineEntry {{ key: {key:?}, name: {:?}, suite: {suite:?}, median_ns: {median_ns:?}_f64, ops_per_sec: {ops_expr}, tolerance_pct: {tol_pct:?}_f64 }},",
             metric.name
         );
     }

@@ -75,7 +75,6 @@ jobs:
 
       - name: Compare against baseline (machine_id-safe)
         id: compare
-        continue-on-error: true
         run: |
           cargo run --locked -p nve-cli -- bench compare \
             --baseline benchmarks/baseline.json \
@@ -111,13 +110,54 @@ jobs:
         with:
           fetch-depth: 1
 
-      - name: Setup Rust toolchain
+      - name: Setup Rust toolchain (wasm32-unknown-unknown)
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Capture zero-noise deterministic metrics (WASM + NVE2 wire / runtime)
+      - name: Resolve locked wasm-bindgen version
+        id: wbg
+        run: |
+          VER=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache wasm-bindgen-cli & wasm-tools binaries
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/wasm-bindgen
+            ~/.cargo/bin/wasm-tools
+          key: wasm-cli-${{ runner.os }}-wbg-${{ steps.wbg.outputs.version }}-v1
+
+      - name: Install WASM build tools and Skia link dependencies
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends \
+            binaryen \
+            brotli \
+            libfreetype-dev \
+            libfontconfig-dev
+          if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ]; then
+            cargo install --locked wasm-bindgen-cli --version "${{ steps.wbg.outputs.version }}"
+          fi
+          if [ ! -x "$HOME/.cargo/bin/wasm-tools" ]; then
+            cargo install --locked wasm-tools
+          fi
+
+      - name: Setup Node.js (terser JS glue minification)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Generate NVE ABI bindings
+        run: cargo run --locked -p nve-cli -- codegen abi
+
+      - name: Build release web-shell WASM bundles (Studio & Kitchen Sink)
+        run: ./hosts/web-shell/build.sh studio kitchen-sink
+
+      - name: Capture zero-noise deterministic metrics (WASM + NVE2 wire)
         run: |
           cargo run --locked -p nve-cli -- bench capture \
             --kind deterministic \
@@ -128,25 +168,51 @@ jobs:
         run: |
           set -euo pipefail
           DATA_DIR="$RUNNER_TEMP/bench-data"
-          rm -rf "$DATA_DIR"
-          git fetch origin bench-data:refs/remotes/origin/bench-data 2>/dev/null || true
-          if git show-ref --verify --quiet refs/remotes/origin/bench-data; then
-            git worktree add "$DATA_DIR" origin/bench-data
-            git -C "$DATA_DIR" checkout -B bench-data origin/bench-data
-          else
-            git worktree add --orphan -b bench-data "$DATA_DIR"
-          fi
+          SHORT_SHA="$(git rev-parse --short=8 HEAD)"
 
-          cargo run --locked -p nve-cli -- bench record \
-            --snapshot build/deterministic-snapshot.json \
-            --history "$DATA_DIR/history.jsonl"
+          cleanup_worktree() {
+            git worktree remove --force "$DATA_DIR" 2>/dev/null || rm -rf "$DATA_DIR"
+          }
+          trap cleanup_worktree EXIT
 
-          git -C "$DATA_DIR" config user.name "github-actions[bot]"
-          git -C "$DATA_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git -C "$DATA_DIR" add history.jsonl
-          if ! git -C "$DATA_DIR" diff --cached --quiet; then
-            SHORT_SHA="$(git rev-parse --short=8 HEAD)"
+          for attempt in 1 2 3; do
+            cleanup_worktree
+
+            set +e
+            git ls-remote --exit-code --heads origin bench-data >/dev/null
+            probe_rc=$?
+            set -e
+
+            if [ "$probe_rc" -eq 0 ]; then
+              git fetch --depth=1 origin bench-data:refs/remotes/origin/bench-data
+              git worktree add --detach "$DATA_DIR" refs/remotes/origin/bench-data
+              git -C "$DATA_DIR" checkout -B bench-data refs/remotes/origin/bench-data
+            elif [ "$probe_rc" -eq 2 ]; then
+              git worktree add --orphan -b bench-data "$DATA_DIR"
+            else
+              echo "git ls-remote failed with exit code $probe_rc (auth/network error)" >&2
+              exit "$probe_rc"
+            fi
+
+            cargo run --locked -p nve-cli -- bench record \
+              --snapshot build/deterministic-snapshot.json \
+              --history "$DATA_DIR/history.jsonl"
+
+            git -C "$DATA_DIR" config user.name "github-actions[bot]"
+            git -C "$DATA_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C "$DATA_DIR" add history.jsonl
+            if git -C "$DATA_DIR" diff --cached --quiet; then
+              echo "bench-data history.jsonl unchanged; nothing to push"
+              exit 0
+            fi
+
             git -C "$DATA_DIR" commit -m "chore(bench-data): record deterministic snapshot ${SHORT_SHA}"
-            git -C "$DATA_DIR" push origin HEAD:refs/heads/bench-data
-          fi
-          git worktree remove --force "$DATA_DIR"
+            if git -C "$DATA_DIR" push origin HEAD:refs/heads/bench-data; then
+              exit 0
+            fi
+
+            echo "Push to bench-data failed on attempt ${attempt}; retrying after fresh fetch..." >&2
+          done
+
+          echo "Failed to push deterministic snapshot to bench-data after 3 attempts" >&2
+          exit 1

@@ -5,14 +5,15 @@
 mod compare;
 mod history;
 mod model;
+mod render;
 
 use std::fmt;
 
 pub use compare::{
     CompareOptions, CompareRow, CompareStatus, CompareVerdict, ComparisonReport, ComparisonSummary,
-    compare_snapshots, compare_snapshots_with_options, format_delta_pct, format_metric_value,
-    render_console, render_markdown,
+    compare_snapshots, compare_snapshots_with_options,
 };
+pub use render::{format_delta_pct, format_metric_value, render_console, render_markdown};
 pub use history::{
     HistoryStreamKey, ValidationIssue, append_history_entry, format_history_jsonl,
     group_history_by_stream, is_valid_iso_date_or_timestamp, parse_history_jsonl,
@@ -20,7 +21,7 @@ pub use history::{
 };
 pub use model::{
     BenchDirection, BenchMetric, BenchSnapshot, BenchUnit, MachineInfo, SnapshotKind,
-    derive_metric_group, metric_family, parse_snapshot_json, round_metric,
+    derive_metric_group, metric_family, parse_snapshot_json, round_metric, slugify_segment,
 };
 
 /// Repository-relative path to the checked-in v2 benchmark baseline snapshot.

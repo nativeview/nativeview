@@ -4,6 +4,8 @@
 mod capture;
 mod check;
 mod profile;
+#[cfg(test)]
+mod tests;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -78,7 +80,7 @@ pub(crate) enum BenchAction {
         /// Web-shell `pkg/` directory containing `{studio,kitchen-sink,dev}` bundles.
         #[arg(long)]
         wasm_pkg_dir: Option<PathBuf>,
-        /// Include deterministic NVE2 wire payload & artifact size metrics (`runtime::*`).
+        /// Include runtime NVE2 wire payload & native release artifact size metrics (`runtime::*`).
         #[arg(long, default_value_t = false)]
         include_runtime: bool,
         /// Override `machine.machine_id` (defaults to detected host or `deterministic`).
@@ -153,6 +155,9 @@ pub(crate) enum BenchAction {
         /// Also write the recorded snapshot to `--baseline`.
         #[arg(long, default_value_t = false)]
         update_baseline: bool,
+        /// Allow `--update-baseline` to overwrite an existing baseline of a different `SnapshotKind`.
+        #[arg(long, default_value_t = false)]
+        force_kind: bool,
         /// Snapshot kind when capturing live (`wall-clock` or `deterministic`).
         #[arg(long, default_value = "deterministic")]
         kind: SnapshotKind,
@@ -171,7 +176,7 @@ pub(crate) enum BenchAction {
         /// Override snapshot ISO date (`YYYY-MM-DD` or `YYYY-MM-DDTHH:MM:SSZ`).
         #[arg(long)]
         date: Option<String>,
-        /// Override `machine.machine_id`.
+        /// Override `machine.machine_id` (applies to both `--snapshot` and live capture).
         #[arg(long)]
         machine_id: Option<String>,
     },
@@ -289,6 +294,7 @@ pub(crate) fn cmd_bench(
             baseline,
             history,
             update_baseline,
+            force_kind,
             kind,
             criterion_dir,
             cxx_json,
@@ -301,6 +307,7 @@ pub(crate) fn cmd_bench(
             &baseline,
             &history,
             update_baseline,
+            force_kind,
             kind,
             criterion_dir,
             cxx_json,
@@ -351,7 +358,7 @@ fn write_parent_and_file(path: &Path, content: &str) -> Result<(), String> {
     fs::write(path, content).map_err(|e| format!("write {}: {e}", path.display()))
 }
 
-fn run_capture_cmd(out: Option<&Path>, opts: &CaptureOptions) -> Result<i32, String> {
+pub(crate) fn run_capture_cmd(out: Option<&Path>, opts: &CaptureOptions) -> Result<i32, String> {
     let snapshot = capture_snapshot(opts)?;
     let issues = validate_snapshot(&snapshot, "captured-snapshot", None);
     if let Some(first) = issues.first() {
@@ -380,7 +387,7 @@ fn run_capture_cmd(out: Option<&Path>, opts: &CaptureOptions) -> Result<i32, Str
     clippy::too_many_arguments,
     reason = "maps CLI flags of `nve bench compare` cleanly in one place"
 )]
-fn run_compare_cmd(
+pub(crate) fn run_compare_cmd(
     baseline_path: &Path,
     current_arg: &Path,
     opts: CompareOptions,
@@ -395,6 +402,10 @@ fn run_compare_cmd(
     let baseline_raw = fs::read_to_string(baseline_path)
         .map_err(|e| format!("read {}: {e}", baseline_path.display()))?;
     let baseline = parse_snapshot_json(&baseline_raw).map_err(|e| e.0)?;
+    let base_issues = validate_snapshot(&baseline, &baseline_path.display().to_string(), None);
+    if let Some(first) = base_issues.first() {
+        return Err(format!("baseline failed v2 validation: {first}"));
+    }
 
     let current = if current_arg == Path::new("run") {
         let snap = capture_snapshot(&CaptureOptions {
@@ -413,6 +424,10 @@ fn run_compare_cmd(
             .map_err(|e| format!("read {}: {e}", current_arg.display()))?;
         parse_snapshot_json(&current_raw).map_err(|e| e.0)?
     };
+    let curr_issues = validate_snapshot(&current, &current_arg.display().to_string(), None);
+    if let Some(first) = curr_issues.first() {
+        return Err(format!("current snapshot failed v2 validation: {first}"));
+    }
 
     let report = compare_snapshots_with_options(&baseline, &current, opts).map_err(|e| e.0)?;
 
@@ -447,11 +462,12 @@ fn run_compare_cmd(
     clippy::too_many_arguments,
     reason = "maps CLI flags of `nve bench record` cleanly in one place"
 )]
-fn run_record_cmd(
+pub(crate) fn run_record_cmd(
     snapshot_path: Option<&Path>,
     baseline_path: &Path,
     history_path: &Path,
     update_baseline: bool,
+    force_kind: bool,
     kind: SnapshotKind,
     criterion_dir: Option<PathBuf>,
     cxx_json: Option<PathBuf>,
@@ -471,11 +487,16 @@ fn run_record_cmd(
             wasm_pkg_dir,
             label: label.clone(),
             date: date.clone(),
-            machine_id,
+            machine_id: machine_id.clone(),
             ..CaptureOptions::default()
         })?
     };
 
+    if let Some(mid) = machine_id
+        && !mid.trim().is_empty()
+    {
+        snapshot.machine.machine_id = mid.trim().to_owned();
+    }
     if let Some(l) = label {
         snapshot.label = Some(l);
     }
@@ -485,10 +506,21 @@ fn run_record_cmd(
 
     let issues = validate_snapshot(&snapshot, "record-snapshot", None);
     if let Some(first) = issues.first() {
-        return Err(format!(
-            "cannot record invalid snapshot: {} [{}]",
-            first.reason, first.snippet
-        ));
+        return Err(format!("cannot record invalid snapshot: {first}"));
+    }
+
+    if update_baseline && !force_kind && baseline_path.is_file() {
+        let existing_raw = fs::read_to_string(baseline_path)
+            .map_err(|e| format!("read {}: {e}", baseline_path.display()))?;
+        let existing = parse_snapshot_json(&existing_raw).map_err(|e| e.0)?;
+        if existing.kind != snapshot.kind {
+            return Err(format!(
+                "refusing to overwrite `{}` baseline ({}) with `{}` snapshot; pass --force-kind to override",
+                existing.kind,
+                baseline_path.display(),
+                snapshot.kind
+            ));
+        }
     }
 
     let mut entries = if history_path.is_file() {
@@ -501,12 +533,10 @@ fn run_record_cmd(
 
     upsert_history_entry(&mut entries, snapshot.clone()).map_err(|e| e.0)?;
     let formatted = format_history_jsonl(&entries).map_err(|e| e.0)?;
-    let history_issues = validate_history_jsonl(&formatted, &history_path.display().to_string(), None);
+    let history_issues =
+        validate_history_jsonl(&formatted, &history_path.display().to_string(), None);
     if let Some(first) = history_issues.first() {
-        return Err(format!(
-            "recorded history failed validation: {} [{}]",
-            first.reason, first.snippet
-        ));
+        return Err(format!("recorded history failed validation: {first}"));
     }
     write_parent_and_file(history_path, &formatted)?;
 

@@ -215,27 +215,8 @@ impl MachineInfo {
 
     /// Builds a deterministic kebab-case machine identifier from OS, arch, and CPU model.
     pub fn slugify_id(os: &str, arch: &str, cpu_model: &str) -> String {
-        let mut raw = String::with_capacity(os.len() + arch.len() + cpu_model.len() + 2);
-        raw.push_str(os);
-        raw.push('-');
-        raw.push_str(arch);
-        raw.push('-');
-        raw.push_str(cpu_model);
-
-        let mut slug = String::with_capacity(raw.len());
-        let mut prev_dash = true;
-        for ch in raw.chars() {
-            if ch.is_ascii_alphanumeric() {
-                slug.push(ch.to_ascii_lowercase());
-                prev_dash = false;
-            } else if !prev_dash {
-                slug.push('-');
-                prev_dash = true;
-            }
-        }
-        while slug.ends_with('-') {
-            slug.pop();
-        }
+        let raw = format!("{os}-{arch}-{cpu_model}");
+        let slug = slugify_segment(&raw);
         if slug.is_empty() {
             "unknown-machine".to_owned()
         } else {
@@ -307,6 +288,25 @@ impl BenchSnapshot {
 pub fn parse_snapshot_json(raw: &str) -> Result<BenchSnapshot, SchemaError> {
     serde_json::from_str(raw)
         .map_err(|e| SchemaError(format!("parse v2 benchmark snapshot JSON: {e}")))
+}
+
+/// Slugifies an arbitrary label into lowercase ASCII kebab-case (`a-z`, `0-9`, `-`).
+pub fn slugify_segment(raw: &str) -> String {
+    let mut slug = String::with_capacity(raw.len());
+    let mut prev_dash = true;
+    for ch in raw.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    slug
 }
 
 /// Rounds floating-point metric values to 3 decimal places for stable diffs.

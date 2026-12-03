@@ -262,14 +262,19 @@ pub fn BenchmarkProgressionDashboard() -> Element {
                             text { nve_style: th_cell(3.0, false), "BENCHMARK" }
                             text { nve_style: th_cell(1.0, false), "SUITE" }
                             text { nve_style: th_cell(1.0, true), "MEDIAN" }
-                            text { nve_style: th_cell(1.0, true), "MEAN" }
+                            text { nve_style: th_cell(1.0, true), "OPS/S" }
                             text { nve_style: th_cell(1.0, true), "TOL." }
                         }
                         for (idx, (spec, entry)) in filtered_bars.iter().enumerate() {
                             {
                                 let row_bg = if idx % 2 == 0 { theme.surface.canvas } else { theme.surface.base };
                                 let med_str = format_ns(entry.median_ns);
-                                let mean_str = format_ns(entry.mean_ns);
+                                let ops_str = match entry.ops_per_sec {
+                                    Some(v) if v >= 1_000_000.0 => format!("{:.1}M/s", v / 1_000_000.0),
+                                    Some(v) if v >= 1_000.0 => format!("{:.1}K/s", v / 1_000.0),
+                                    Some(v) => format!("{v:.0}/s"),
+                                    None => "—".to_string(),
+                                };
                                 let tol_str = format!("±{:.0}%", entry.tolerance_pct);
                                 let td_mono_r = TypedStyle::new().flex_grow(1.0).flex_basis_pct(0.0).font_size(12.0).font_family("monospace").color(theme.text.secondary).text_align(TextAlign::Right);
                                 rsx! {
@@ -286,7 +291,7 @@ pub fn BenchmarkProgressionDashboard() -> Element {
                                         text { nve_style: TypedStyle::new().flex_grow(3.0).flex_basis_pct(0.0).font_size(12.0).font_family("monospace").color(theme.text.primary), "{entry.name}" }
                                         text { nve_style: TypedStyle::new().flex_grow(1.0).flex_basis_pct(0.0).font_size(12.0).color(theme.text.secondary), "{entry.suite}" }
                                         text { nve_style: td_mono_r.clone().font_weight(700).color(theme.text.link), "{med_str}" }
-                                        text { nve_style: td_mono_r.clone(), "{mean_str}" }
+                                        text { nve_style: td_mono_r.clone(), "{ops_str}" }
                                         text { nve_style: td_mono_r, "{tol_str}" }
                                     }
                                 }

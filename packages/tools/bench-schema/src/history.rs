@@ -62,6 +62,12 @@ pub fn is_valid_iso_date_or_timestamp(s: &str) -> bool {
     if bytes[4] != b'-' || bytes[7] != b'-' {
         return false;
     }
+    let date_digits_ok = bytes[0..4].iter().all(u8::is_ascii_digit)
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[8..10].iter().all(u8::is_ascii_digit);
+    if !date_digits_ok {
+        return false;
+    }
     let Ok(year) = s[0..4].parse::<u32>() else {
         return false;
     };
@@ -91,6 +97,12 @@ pub fn is_valid_iso_date_or_timestamp(s: &str) -> bool {
         return true;
     }
     if bytes[10] != b'T' || bytes[13] != b':' || bytes[16] != b':' || bytes[19] != b'Z' {
+        return false;
+    }
+    let time_digits_ok = bytes[11..13].iter().all(u8::is_ascii_digit)
+        && bytes[14..16].iter().all(u8::is_ascii_digit)
+        && bytes[17..19].iter().all(u8::is_ascii_digit);
+    if !time_digits_ok {
         return false;
     }
     let Ok(hour) = s[11..13].parse::<u32>() else {
