@@ -2,7 +2,7 @@
 //! (`nve-charts-skia`) renderers so plot margins, bars, polylines, treemaps, and heatmaps match
 //! identically across every platform.
 
-use crate::axes::{AxisLayout, PlotRect, compute_nice_axis};
+use crate::axes::{AxisLayout, AxisScale, PlotRect, compute_nice_axis};
 use crate::desc::{AXIS_Y, ChartKind};
 use crate::palette::ChartColorSlot;
 use crate::chart_spec::ChartSpec;
@@ -46,8 +46,10 @@ pub fn compute_chart_frame(spec: &ChartSpec, width: f32, height: f32) -> ChartFr
     let (left, right, bottom) = match spec.kind {
         ChartKind::Treemap => (4.0, 4.0, 4.0),
         ChartKind::Heatmap => {
-            let l = if spec.y_labels.is_empty() { 12.0 } else { 72.0 };
-            let b = if spec.x_labels.is_empty() { 12.0 } else { 26.0 };
+            let l = if spec.y_labels.is_empty() { 12.0 } else { 72.0 }
+                + if !spec.y_title.is_empty() { 14.0 } else { 0.0 };
+            let b = if spec.x_labels.is_empty() { 12.0 } else { 26.0 }
+                + if !spec.x_title.is_empty() { 14.0 } else { 0.0 };
             (l, 12.0, b)
         }
         ChartKind::Bar | ChartKind::StackedBar if spec.horizontal => {
@@ -57,12 +59,20 @@ pub fn compute_chart_frame(spec: &ChartSpec, width: f32, height: f32) -> ChartFr
                 44.0
             } else {
                 12.0
+            } + if spec.show_axes && !spec.y_title.is_empty() { 14.0 } else { 0.0 };
+            let b = if spec.show_axes {
+                if !spec.x_title.is_empty() { 40.0 } else { 26.0 }
+            } else {
+                10.0
             };
-            let b = if spec.show_axes { 26.0 } else { 10.0 };
             (l, 20.0, b)
         }
         _ => {
-            let l = if spec.show_axes { 54.0 } else { 10.0 };
+            let l = if spec.show_axes {
+                if !spec.y_title.is_empty() { 68.0 } else { 54.0 }
+            } else {
+                10.0
+            };
             let b = if spec.show_axes {
                 if !spec.x_title.is_empty() { 40.0 } else { 28.0 }
             } else {
@@ -84,6 +94,7 @@ pub fn compute_chart_frame(spec: &ChartSpec, width: f32, height: f32) -> ChartFr
 
 /// Computes the numeric value axis for Bar / StackedBar / Line / Area / Sparkline specs.
 pub fn compute_value_axis(spec: &ChartSpec, max_ticks: usize) -> AxisLayout {
+    let is_log = spec.y_scale == AxisScale::Log10;
     let mut lo = f32::INFINITY;
     let mut hi = f32::NEG_INFINITY;
 
@@ -103,13 +114,20 @@ pub fn compute_value_axis(spec: &ChartSpec, max_ticks: usize) -> AxisLayout {
                     }
                 }
             }
-            lo = lo.min(neg_sum);
-            hi = hi.max(pos_sum);
+            if is_log {
+                if pos_sum > 0.0 {
+                    lo = lo.min(pos_sum);
+                    hi = hi.max(pos_sum);
+                }
+            } else {
+                lo = lo.min(neg_sum);
+                hi = hi.max(pos_sum);
+            }
         }
     } else {
         for s in &spec.series {
             for pt in &s.points {
-                if pt.y.is_finite() {
+                if pt.y.is_finite() && (!is_log || pt.y > 0.0) {
                     lo = lo.min(pt.y);
                     hi = hi.max(pt.y);
                 }
@@ -118,15 +136,15 @@ pub fn compute_value_axis(spec: &ChartSpec, max_ticks: usize) -> AxisLayout {
     }
 
     for r in &spec.reference_lines {
-        if r.axis == AXIS_Y && r.value.is_finite() {
+        if r.axis == AXIS_Y && r.value.is_finite() && (!is_log || r.value > 0.0) {
             lo = lo.min(r.value);
             hi = hi.max(r.value);
         }
     }
 
     if !lo.is_finite() || !hi.is_finite() {
-        lo = 0.0;
-        hi = 1.0;
+        lo = if is_log { 1.0 } else { 0.0 };
+        hi = if is_log { 10.0 } else { 1.0 };
     }
 
     compute_nice_axis(
@@ -340,6 +358,9 @@ pub struct HeatmapCellRect {
 pub struct HeatmapLayout {
     pub rows: usize,
     pub cols: usize,
+    pub cell_w: f32,
+    pub cell_h: f32,
+    pub gap: f32,
     pub cells: Vec<HeatmapCellRect>,
 }
 
@@ -348,14 +369,14 @@ pub fn compute_heatmap_layout(spec: &ChartSpec, plot: PlotRect) -> HeatmapLayout
     let max_row = spec
         .heatmap_cells
         .iter()
-        .map(|c| c.row as usize + 1)
+        .map(|c| (c.row as usize).saturating_add(1))
         .max()
         .unwrap_or(0)
         .max(spec.y_labels.len());
     let max_col = spec
         .heatmap_cells
         .iter()
-        .map(|c| c.col as usize + 1)
+        .map(|c| (c.col as usize).saturating_add(1))
         .max()
         .unwrap_or(0)
         .max(spec.x_labels.len());
@@ -384,7 +405,7 @@ pub fn compute_heatmap_layout(spec: &ChartSpec, plot: PlotRect) -> HeatmapLayout
             }
         })
         .collect();
-    HeatmapLayout { rows: max_row, cols: max_col, cells }
+    HeatmapLayout { rows: max_row, cols: max_col, cell_w, cell_h, gap, cells }
 }
 
 /// Bridges [`ChartSpec::treemap_groups`] into [`layout_treemap`] for `plot`.

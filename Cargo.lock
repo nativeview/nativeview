@@ -3651,9 +3651,12 @@ name = "nve-gauge-skia"
 version = "0.1.0"
 dependencies = [
  "criterion",
+ "nve-abi",
  "nve-backend-skia",
+ "nve-engine",
  "nve-gauge",
  "nve-store",
+ "nve-tables",
  "nve-test-support",
  "skia-safe",
 ]

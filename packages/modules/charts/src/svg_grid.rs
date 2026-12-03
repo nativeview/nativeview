@@ -3,14 +3,65 @@
 use core::fmt::Write as _;
 
 use crate::axes::{PlotRect, truncate_label};
+use crate::chart_spec::ChartSpec;
 use crate::geometry::{compute_heatmap_layout, compute_treemap_for_spec};
 use crate::palette::ChartColorSlot;
-use crate::chart_spec::ChartSpec;
-use crate::svg::{ColorMode, MONO_FONT, SANS_FONT, write_xml_escaped};
+use crate::svg::{ColorMode, MONO_FONT, SANS_FONT, emit_axis_titles, write_xml_escaped};
+use crate::treemap::treemap_pill_vertical;
 
 pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect, out: &mut String) {
     let layout = compute_treemap_for_spec(spec, plot);
-    for g in &layout.groups {
+    let hash = spec.content_hash();
+
+    let mut hatch_mask = 0u16;
+    for tile in &layout.tiles {
+        if tile.hatched {
+            hatch_mask |= 1u16 << (tile.color_slot as u8);
+        }
+    }
+    let has_clips = layout.groups.iter().any(|g| g.show_header)
+        || layout.tiles.iter().any(|t| t.show_label || t.show_detail);
+    if hatch_mask != 0 || has_clips {
+        out.push_str("<defs>");
+        for s in 0..ChartColorSlot::COUNT as u8 {
+            if (hatch_mask & (1u16 << s)) == 0 {
+                continue;
+            }
+            let slot = ChartColorSlot::from_u8(s);
+            let _ = write!(
+                out,
+                "<pattern id=\"nve-ch-{hash:016x}-h{s}\" width=\"8\" height=\"8\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"8\" stroke=\""
+            );
+            mode.write_color(slot, out);
+            out.push_str("\" stroke-opacity=\"0.38\" stroke-width=\"2\"/></pattern>");
+        }
+        for (gi, g) in layout.groups.iter().enumerate() {
+            if g.show_header && spec.treemap_groups.get(g.group_idx).is_some() {
+                let (hx, hy, hw, hh) = g.header_rect.to_pixels(plot.x, plot.y, plot.w, plot.h);
+                let (pill_y, pill_h) = treemap_pill_vertical(hy, hh);
+                let clip_w = (hw - 6.0).max(1.0);
+                let _ = write!(
+                    out,
+                    "<clipPath id=\"nve-ch-{hash:016x}-p{gi}\"><rect x=\"{:.1}\" y=\"{pill_y:.1}\" width=\"{clip_w:.1}\" height=\"{pill_h:.1}\"/></clipPath>",
+                    hx + 4.0
+                );
+            }
+        }
+        for (ti, tile) in layout.tiles.iter().enumerate() {
+            if tile.show_label || tile.show_detail {
+                let (tx, ty, tw, th) = tile.rect.to_pixels(plot.x, plot.y, plot.w, plot.h);
+                if tw >= 1.0 && th >= 1.0 {
+                    let _ = write!(
+                        out,
+                        "<clipPath id=\"nve-ch-{hash:016x}-t{ti}\"><rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\"/></clipPath>"
+                    );
+                }
+            }
+        }
+        out.push_str("</defs>");
+    }
+
+    for (gi, g) in layout.groups.iter().enumerate() {
         let (gx, gy, gw, gh) = g.rect.to_pixels(plot.x, plot.y, plot.w, plot.h);
         let _ = write!(
             out,
@@ -28,21 +79,20 @@ pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
             let max_chars = ((hw - 16.0) / 6.5).floor().max(1.0) as usize;
             let lbl = truncate_label(&gm.label, max_chars);
             let pill_w = ((lbl.chars().count() as f32 * 6.4) + 14.0).min((hw - 6.0).max(20.0));
-            let pill_h = (hh - 4.0).clamp(14.0, 18.0);
+            let (pill_y, pill_h) = treemap_pill_vertical(hy, hh);
             let _ = write!(
                 out,
-                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{pill_w:.1}\" height=\"{pill_h:.1}\" rx=\"{:.1}\" fill=\"",
+                "<rect x=\"{:.1}\" y=\"{pill_y:.1}\" width=\"{pill_w:.1}\" height=\"{pill_h:.1}\" rx=\"{:.1}\" fill=\"",
                 hx + 4.0,
-                hy + 2.0,
                 pill_h * 0.5
             );
             mode.write_color(g.color_slot, out);
             out.push_str("\" fill-opacity=\"0.20\"/>");
             let _ = write!(
                 out,
-                "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"",
+                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nve-ch-{hash:016x}-p{gi})\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"",
                 hx + 11.0,
-                hy + 2.0 + pill_h * 0.72
+                pill_y + pill_h * 0.72
             );
             mode.write_color(ChartColorSlot::Text, out);
             out.push_str("\">");
@@ -51,7 +101,7 @@ pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
         }
     }
 
-    for tile in &layout.tiles {
+    for (ti, tile) in layout.tiles.iter().enumerate() {
         let Some(item) = spec
             .treemap_groups
             .get(tile.group_idx)
@@ -82,10 +132,10 @@ pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
         out.push_str("\" stroke-opacity=\"0.75\" stroke-width=\"1\"/>");
 
         if tile.hatched {
-            let slot_id = (tile.color_slot as u8).min(5);
+            let slot_id = tile.color_slot as u8;
             let _ = write!(
                 out,
-                "<rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\" fill=\"url(#nve-ch-h{slot_id})\"/>"
+                "<rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\" fill=\"url(#nve-ch-{hash:016x}-h{slot_id})\"/>"
             );
         }
 
@@ -94,7 +144,7 @@ pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
             let short = truncate_label(&item.label, max_c);
             let _ = write!(
                 out,
-                "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{SANS_FONT}\" font-size=\"11\" font-weight=\"600\" fill=\"",
+                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nve-ch-{hash:016x}-t{ti})\" font-family=\"{SANS_FONT}\" font-size=\"11\" font-weight=\"600\" fill=\"",
                 tx + 6.0,
                 ty + 15.0
             );
@@ -108,7 +158,7 @@ pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
             let short = truncate_label(&item.detail, max_c);
             let _ = write!(
                 out,
-                "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"",
+                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nve-ch-{hash:016x}-t{ti})\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"",
                 tx + 6.0,
                 ty + 29.0
             );
@@ -128,9 +178,7 @@ pub(crate) fn emit_heatmap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
     if layout.rows == 0 || layout.cols == 0 {
         return;
     }
-    let gap = 2.0f32;
-    let cell_w = ((plot.w - gap * (layout.cols - 1) as f32) / layout.cols as f32).max(2.0);
-    let cell_h = ((plot.h - gap * (layout.rows - 1) as f32) / layout.rows as f32).max(2.0);
+    let (cell_w, cell_h, gap) = (layout.cell_w, layout.cell_h, layout.gap);
 
     for (ri, lbl) in spec.y_labels.iter().take(layout.rows).enumerate() {
         let cy = plot.y + ri as f32 * (cell_h + gap) + cell_h * 0.5 + 3.5;
@@ -195,4 +243,5 @@ pub(crate) fn emit_heatmap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
             out.push_str("</g>");
         }
     }
+    emit_axis_titles(spec, mode, plot, out);
 }

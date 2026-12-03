@@ -109,6 +109,40 @@ fn paints_bar_line_treemap_and_heatmap_with_visible_pixels() {
         160,
     );
     assert!(count_non_bg_pixels(&heat_buf, pal.bg) > 1000, "heatmap must paint cells + labels");
+
+    let titled_buf = paint_spec_to_buffer(
+        ChartSpec::bar()
+            .x_title("Backends")
+            .y_title("Latency")
+            .x_labels(["Web", "Skia"])
+            .series(ChartSeries::from_ys("P95", ChartColorSlot::Series0, [12.0, 8.0])),
+        pal,
+        320,
+        200,
+    );
+    let untitled_buf = paint_spec_to_buffer(
+        ChartSpec::bar()
+            .x_labels(["Web", "Skia"])
+            .series(ChartSeries::from_ys("P95", ChartColorSlot::Series0, [12.0, 8.0])),
+        pal,
+        320,
+        200,
+    );
+    // Left strip (x < 24) only receives pixels when rotated `y_title` is painted.
+    let left_strip_lit = |buf: &PixelBuffer| -> usize {
+        (0..buf.height())
+            .flat_map(|y| (0..24).map(move |x| (x, y)))
+            .filter(|&(x, y)| {
+                buf.get_rgb(x, y).is_some_and(|(r, g, b)| {
+                    r.abs_diff(pal.bg.r()) > 6 || g.abs_diff(pal.bg.g()) > 6 || b.abs_diff(pal.bg.b()) > 6
+                })
+            })
+            .count()
+    };
+    assert!(
+        left_strip_lit(&titled_buf) > left_strip_lit(&untitled_buf) + 10,
+        "y_title must paint visible pixels in left margin strip"
+    );
 }
 
 #[test]

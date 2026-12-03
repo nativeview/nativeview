@@ -1,10 +1,12 @@
 //! Web DOM & SSR adapter for `nve-charts` (`WebTableSystem`).
 //!
-//! Emits CSP-safe semantic `<svg role="img">` referencing `--nve-chart-*` CSS custom properties
+//! Emits CSP-safe semantic `<svg>` referencing `--nve-chart-*` CSS custom properties
 //! contributed through `StyleSheetCache` (zero inline `<style>` tags, 4-polarity SSR diffable),
 //! with discrete zero-JS hover/focus crosshair bands and keyboard-focusable treemap/heatmap tiles.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+use core::fmt::Write as _;
 
 use nve_abi::ColorRgba;
 use nve_backend_web::css::{WriteCss, format_content_class};
@@ -14,10 +16,20 @@ use nve_charts::{Chart, ChartKind, ChartPalette, ChartSpec, write_web_svg_inner}
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{Accessibility, Layout};
 
+const SPEC_WORD_MASK: u32 = 1u32 << Chart::SPEC.word();
+const TITLE_WORD_MASK: u32 = 1u32 << Chart::TITLE.word();
+const ARIA_LABEL_WORD_MASK: u32 = 1u32 << Chart::ARIA_LABEL.word();
+const SVG_DIRTY_MASK: u32 = SPEC_WORD_MASK | TITLE_WORD_MASK | ARIA_LABEL_WORD_MASK;
+
+const _: () = {
+    assert!(Chart::PALETTE.word() != Chart::SPEC.word());
+    assert!(Chart::PALETTE.word() != Chart::TITLE.word());
+    assert!(Chart::PALETTE.word() != Chart::ARIA_LABEL.word());
+};
+
 /// Static deduplicated CSS Nesting rules for zero-JS hover/focus crosshair bands and tile focus
-/// outlines. Single-declaration nested blocks intentionally omit trailing semicolons so
-/// `ssr_style_overrides` diffs only `--nve-chart-*` palette custom properties across polarities.
-const CHART_INTERACTION_CSS: &str = "& .nve-ch-tip{opacity:0}& .nve-ch-tip{pointer-events:none}& .nve-ch-rule{opacity:0}& .nve-ch-band:is(:hover,:focus-within) .nve-ch-tip{opacity:1}& .nve-ch-band:is(:hover,:focus-within) .nve-ch-rule{opacity:1}& .nve-ch-band:focus{outline:none}& .nve-ch-tile:is(:hover,:focus-visible) rect{stroke:var(--nve-chart-focus)}";
+/// outlines (brace-depth-aware `ssr_style_overrides` diffs only `--nve-chart-*` custom properties).
+const CHART_INTERACTION_CSS: &str = "& .nve-ch-tip{opacity:0;pointer-events:none;}& .nve-ch-rule{opacity:0;}& .nve-ch-band:is(:hover,:focus-within) .nve-ch-tip{opacity:1;}& .nve-ch-band:is(:hover,:focus-within) .nve-ch-rule{opacity:1;}& .nve-ch-band:focus{outline:none;}& .nve-ch-tile:is(:hover,:focus-visible) rect{stroke:var(--nve-chart-focus);}";
 
 /// `WebTableSystem` plugin for [`Chart`] (`nve.chart`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -147,13 +159,22 @@ impl WebTableSystem for ChartWebSystem {
         ctx: &mut WebSystemCommitCtx<'_>,
         store: &NodeStore,
         node: NodeId,
-        _dirty_words: u32,
+        dirty_words: u32,
     ) {
+        // Palette-only edits update CSS custom properties in `resolve_style`; SVG & attrs stay intact.
+        if dirty_words != 0 && (dirty_words & SVG_DIRTY_MASK) == 0 {
+            return;
+        }
         let Some(row) = store.try_row::<Chart>(node) else {
             return;
         };
-        if let Some(spec) = store.resource::<ChartSpec>(row.spec()) {
-            ctx.set_attr(node, "data-nve-chart-kind", spec.kind().as_str());
+        let spec_view = store.resource::<ChartSpec>(row.spec());
+        if dirty_words == 0 || (dirty_words & SPEC_WORD_MASK) != 0 {
+            if let Some(spec) = spec_view {
+                ctx.set_attr(node, "data-nve-chart-kind", spec.kind().as_str());
+            } else {
+                ctx.remove_attr(node, "data-nve-chart-kind");
+            }
         }
         let label = if !row.aria_label().is_empty() {
             row.aria_label()
@@ -166,6 +187,20 @@ impl WebTableSystem for ChartWebSystem {
             Self::has_core_aria_label(store, node),
             (!label.is_empty()).then_some(label),
         );
+        // On watched-table re-commits (`dirty_words == 0`, e.g. Accessibility or unrelated Layout
+        // change), skip rebuilding `<svg>` when the rendered viewBox dimensions already match.
+        if dirty_words == 0 {
+            let Some(spec) = spec_view else {
+                ctx.clear_inner_html(node);
+                return;
+            };
+            let (w, h) = Self::resolve_viewbox(store, node, spec.kind());
+            let mut prefix = String::with_capacity(40);
+            let _ = write!(prefix, "<svg viewBox=\"0 0 {w:.0} {h:.0}\"");
+            if ctx.inner_html.get(&node).is_some_and(|s| s.starts_with(&prefix)) {
+                return;
+            }
+        }
         let mut svg = String::with_capacity(2048);
         if Self::render_svg(store, node, &mut svg) {
             ctx.set_inner_html(node, svg);
@@ -337,5 +372,57 @@ mod tests {
                 "{label}: static nested rules must never leak into polarity overrides: {decls}"
             );
         }
+    }
+
+    #[test]
+    fn chart_web_commit_skips_svg_rebuild_on_palette_or_a11y_edit_and_clears_kind_attr() {
+        let mut store = NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        ChartRow::write(
+            &mut tx,
+            n,
+            &ChartRow {
+                spec: sample_line_spec(),
+                palette: ChartPalette::DEFAULT_DARK,
+                title: "Latency".to_owned(),
+                aria_label: "Latency".to_owned(),
+            },
+        );
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+
+        let mut web = WebBackend::new();
+        web.register_table_system(ChartWebSystem);
+        web.commit(&store, &changes).expect("initial commit");
+        let initial_svg = web.renderer().plugin_inner_html(n).expect("initial svg").to_owned();
+        assert!(web.renderer().plugin_attrs(n).iter().any(|(k, v)| k == "data-nve-chart-kind" && v == "line"));
+
+        // Palette-only edit must not rebuild `<svg>` innerHTML.
+        let mut tx = store.tx();
+        tx.edit::<Chart>(n).palette(Some(ChartPalette::DEFAULT_LIGHT));
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+        web.commit(&store, &changes).expect("palette commit");
+        assert_eq!(web.renderer().plugin_inner_html(n), Some(initial_svg.as_str()));
+
+        // Watched `Accessibility` label edit updates `aria-label` without rebuilding `<svg>`.
+        let mut tx = store.tx();
+        tx.edit::<Accessibility>(n).label("Core label");
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+        web.commit(&store, &changes).expect("a11y commit");
+        assert_eq!(web.renderer().plugin_inner_html(n), Some(initial_svg.as_str()));
+        assert!(!web.renderer().plugin_attrs(n).iter().any(|(k, _)| k == "aria-label"));
+
+        // Clearing `spec` to `None` removes `data-nve-chart-kind` and clears `inner_html`.
+        let mut tx = store.tx();
+        tx.edit::<Chart>(n).spec(None);
+        let mut changes = ChangeSet::default();
+        tx.commit_into(&mut changes);
+        web.commit(&store, &changes).expect("clear spec commit");
+        assert!(web.renderer().plugin_inner_html(n).is_none());
+        assert!(!web.renderer().plugin_attrs(n).iter().any(|(k, _)| k == "data-nve-chart-kind"));
     }
 }

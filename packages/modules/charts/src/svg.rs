@@ -95,9 +95,10 @@ fn emit_svg(
     let plot = frame.plot;
 
     if mode.is_web() {
+        let role = if spec.kind == ChartKind::Sparkline { "img" } else { "group" };
         let _ = write!(
             out,
-            "<svg viewBox=\"0 0 {w:.0} {h:.0}\" width=\"100%\" height=\"100%\" role=\"img\" preserveAspectRatio=\"xMidYMid meet\""
+            "<svg viewBox=\"0 0 {w:.0} {h:.0}\" width=\"100%\" height=\"100%\" role=\"{role}\" preserveAspectRatio=\"xMidYMid meet\""
         );
         if !aria_label.is_empty() {
             out.push_str(" aria-label=\"");
@@ -123,8 +124,6 @@ fn emit_svg(
         out.push_str("</desc>");
     }
 
-    emit_hatch_defs(spec, mode, out);
-
     // Background fill
     let _ = write!(out, "<rect width=\"{w:.1}\" height=\"{h:.1}\" rx=\"6\" fill=\"");
     mode.write_color(ChartColorSlot::Bg, out);
@@ -144,25 +143,6 @@ fn emit_svg(
     }
 
     out.push_str("</svg>");
-}
-
-fn emit_hatch_defs(spec: &ChartSpec, mode: ColorMode<'_>, out: &mut String) {
-    let has_hatched = spec.kind == ChartKind::Treemap
-        && spec.treemap_groups.iter().any(|g| g.items.iter().any(|it| it.hatched));
-    if !has_hatched {
-        return;
-    }
-    out.push_str("<defs>");
-    for s in 0..6u8 {
-        let slot = ChartColorSlot::from_u8(s);
-        let _ = write!(
-            out,
-            "<pattern id=\"nve-ch-h{s}\" width=\"8\" height=\"8\" patternUnits=\"userSpaceOnUse\" patternTransform=\"rotate(45)\"><line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"8\" stroke=\""
-        );
-        mode.write_color(slot, out);
-        out.push_str("\" stroke-opacity=\"0.38\" stroke-width=\"2\"/></pattern>");
-    }
-    out.push_str("</defs>");
 }
 
 fn emit_legend(spec: &ChartSpec, mode: ColorMode<'_>, start_x: f32, y: f32, out: &mut String) {
@@ -236,6 +216,7 @@ fn emit_cartesian_grid_and_axes(
                 write_xml_escaped(&short, out);
                 out.push_str("</text>");
             }
+            emit_axis_titles(spec, mode, plot, out);
         }
         return;
     }
@@ -308,6 +289,38 @@ fn emit_cartesian_grid_and_axes(
             write_xml_escaped(lbl, out);
             out.push_str("</text>");
         }
+        emit_axis_titles(spec, mode, plot, out);
+    }
+}
+
+pub(crate) fn emit_axis_titles(
+    spec: &ChartSpec,
+    mode: ColorMode<'_>,
+    plot: PlotRect,
+    out: &mut String,
+) {
+    if !spec.x_title.is_empty() {
+        let _ = write!(
+            out,
+            "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{SANS_FONT}\" font-size=\"11\" font-weight=\"500\" fill=\"",
+            plot.x + plot.w * 0.5,
+            plot.bottom() + 31.0
+        );
+        mode.write_color(ChartColorSlot::TextMuted, out);
+        out.push_str("\">");
+        write_xml_escaped(&spec.x_title, out);
+        out.push_str("</text>");
+    }
+    if !spec.y_title.is_empty() {
+        let cy = plot.y + plot.h * 0.5;
+        let _ = write!(
+            out,
+            "<text x=\"13.0\" y=\"{cy:.1}\" text-anchor=\"middle\" transform=\"rotate(-90 13.0 {cy:.1})\" font-family=\"{SANS_FONT}\" font-size=\"11\" font-weight=\"500\" fill=\""
+        );
+        mode.write_color(ChartColorSlot::TextMuted, out);
+        out.push_str("\">");
+        write_xml_escaped(&spec.y_title, out);
+        out.push_str("</text>");
     }
 }
 
@@ -386,8 +399,12 @@ fn emit_bars(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect, out: &mut St
         out.push_str("\"/>");
     }
     emit_reference_lines(spec, mode, plot, &axis, out);
-    if mode.is_web() && !spec.horizontal {
-        emit_interactive_bands(spec, plot, true, out);
+    if mode.is_web() {
+        if spec.horizontal {
+            emit_horizontal_bar_bands(spec, plot, out);
+        } else {
+            emit_interactive_bands(spec, plot, true, out);
+        }
     }
 }
 
@@ -444,6 +461,114 @@ fn emit_lines(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect, out: &mut S
 
 /// Emits discrete CSS-only hover/focus crosshair bands with right-edge alignment flip in the
 /// rightmost 25% of the plot so tooltip cards never clip.
+fn emit_tooltip_card(
+    spec: &ChartSpec,
+    cat_idx: usize,
+    header: &str,
+    tip: PlotRect,
+    rows: usize,
+    out: &mut String,
+) {
+    let _ = write!(
+        out,
+        "<g class=\"nve-ch-tip\"><rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"5\" fill=\"var(--nve-chart-surface)\" stroke=\"var(--nve-chart-axis)\" stroke-width=\"1\"/>",
+        tip.x, tip.y, tip.w, tip.h
+    );
+    let _ = write!(
+        out,
+        "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"var(--nve-chart-text)\">",
+        tip.x + 8.0,
+        tip.y + 14.0
+    );
+    write_xml_escaped(&truncate_label(header, 16), out);
+    out.push_str("</text>");
+
+    for (ri, s) in spec.series.iter().take(rows).enumerate() {
+        let val = s
+            .points
+            .get(cat_idx)
+            .map(|p| format_axis_value(f64::from(p.y), spec.y_format))
+            .unwrap_or_else(|| "–".to_owned());
+        let ry = tip.y + 28.0 + ri as f32 * 14.0;
+        let _ = write!(
+            out,
+            "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"3\" fill=\"{}\"/>",
+            tip.x + 11.0,
+            ry - 3.0,
+            s.color_slot.css_var()
+        );
+        let _ = write!(
+            out,
+            "<text x=\"{:.1}\" y=\"{ry:.1}\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"var(--nve-chart-muted)\">",
+            tip.x + 18.0
+        );
+        let line = if s.name.is_empty() {
+            val
+        } else {
+            format!("{}: {val}", truncate_label(&s.name, 9))
+        };
+        write_xml_escaped(&line, out);
+        out.push_str("</text>");
+    }
+    out.push_str("</g>");
+}
+
+fn emit_band_title(spec: &ChartSpec, cat_idx: usize, header: &str, out: &mut String) {
+    out.push_str("<title>");
+    write_xml_escaped(header, out);
+    for s in spec.series.iter().take(4) {
+        if let Some(p) = s.points.get(cat_idx) {
+            out.push_str(" — ");
+            if !s.name.is_empty() {
+                write_xml_escaped(&s.name, out);
+                out.push_str(": ");
+            }
+            let val = format_axis_value(f64::from(p.y), spec.y_format);
+            write_xml_escaped(&val, out);
+        }
+    }
+    out.push_str("</title>");
+}
+
+fn emit_horizontal_bar_bands(spec: &ChartSpec, plot: PlotRect, out: &mut String) {
+    let cats = category_count(spec);
+    if cats == 0 || spec.series.is_empty() {
+        return;
+    }
+    let slot_h = plot.h / cats as f32;
+    let rows = spec.series.len().min(4);
+    let tip_h = 22.0 + rows as f32 * 14.0;
+    let tip_w = 132.0f32.min((plot.w * 0.45).max(88.0));
+    let tip_x = (plot.right() - tip_w - 6.0).max(plot.x + 2.0);
+
+    for i in 0..cats {
+        let by = plot.y + i as f32 * slot_h;
+        let cy = by + slot_h * 0.5;
+        let header = spec
+            .x_labels
+            .get(i)
+            .filter(|s| !s.is_empty())
+            .cloned()
+            .unwrap_or_else(|| format!("#{}", i + 1));
+        let tip_y = (cy - tip_h * 0.5).clamp(plot.y + 2.0, (plot.bottom() - tip_h - 2.0).max(plot.y + 2.0));
+
+        out.push_str("<g class=\"nve-ch-band\" tabindex=\"0\">");
+        emit_band_title(spec, i, &header, out);
+        let _ = write!(
+            out,
+            "<rect x=\"{:.1}\" y=\"{by:.1}\" width=\"{:.1}\" height=\"{slot_h:.1}\" fill=\"transparent\"/>",
+            plot.x, plot.w
+        );
+        let _ = write!(
+            out,
+            "<line class=\"nve-ch-rule\" x1=\"{:.1}\" y1=\"{cy:.1}\" x2=\"{:.1}\" y2=\"{cy:.1}\" stroke=\"var(--nve-chart-focus)\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/>",
+            plot.x, plot.right()
+        );
+        emit_tooltip_card(spec, i, &header, PlotRect::new(tip_x, tip_y, tip_w, tip_h), rows, out);
+        out.push_str("</g>");
+    }
+}
+
 fn emit_interactive_bands(spec: &ChartSpec, plot: PlotRect, is_bar: bool, out: &mut String) {
     let cats = category_count(spec);
     if cats == 0 || spec.series.is_empty() {
@@ -456,13 +581,23 @@ fn emit_interactive_bands(spec: &ChartSpec, plot: PlotRect, is_bar: bool, out: &
     let tip_w = 132.0f32.min((plot.w * 0.45).max(88.0));
 
     for i in 0..cats {
-        let cx = if is_bar {
-            plot.x + (i as f32 + 0.5) * band_w
+        let (cx, bx, bw) = if is_bar {
+            let left = plot.x + i as f32 * band_w;
+            (left + band_w * 0.5, left, band_w)
         } else {
-            line_x_at(i, cats, plot)
+            let cx = line_x_at(i, cats, plot);
+            let left = if i == 0 {
+                plot.x
+            } else {
+                0.5 * (line_x_at(i - 1, cats, plot) + cx)
+            };
+            let right = if i + 1 == cats {
+                plot.right()
+            } else {
+                0.5 * (cx + line_x_at(i + 1, cats, plot))
+            };
+            (cx, left, (right - left).max(0.0))
         };
-        let bx = (cx - band_w * 0.5).max(plot.x);
-        let bw = (bx + band_w).min(plot.right()) - bx;
         let header = spec
             .x_labels
             .get(i)
@@ -483,6 +618,7 @@ fn emit_interactive_bands(spec: &ChartSpec, plot: PlotRect, is_bar: bool, out: &
             out.push_str(" data-flip=\"left\"");
         }
         out.push('>');
+        emit_band_title(spec, i, &header, out);
         let _ = write!(
             out,
             "<rect x=\"{bx:.1}\" y=\"{:.1}\" width=\"{bw:.1}\" height=\"{:.1}\" fill=\"transparent\"/>",
@@ -493,47 +629,8 @@ fn emit_interactive_bands(spec: &ChartSpec, plot: PlotRect, is_bar: bool, out: &
             "<line class=\"nve-ch-rule\" x1=\"{cx:.1}\" y1=\"{:.1}\" x2=\"{cx:.1}\" y2=\"{:.1}\" stroke=\"var(--nve-chart-focus)\" stroke-width=\"1\" stroke-dasharray=\"3 3\"/>",
             plot.y, plot.bottom()
         );
-        let _ = write!(
-            out,
-            "<g class=\"nve-ch-tip\"><rect x=\"{tip_x:.1}\" y=\"{tip_y:.1}\" width=\"{tip_w:.1}\" height=\"{tip_h:.1}\" rx=\"5\" fill=\"var(--nve-chart-surface)\" stroke=\"var(--nve-chart-axis)\" stroke-width=\"1\"/>"
-        );
-        let _ = write!(
-            out,
-            "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"var(--nve-chart-text)\">",
-            tip_x + 8.0,
-            tip_y + 14.0
-        );
-        write_xml_escaped(&truncate_label(&header, 16), out);
-        out.push_str("</text>");
-
-        for (ri, s) in spec.series.iter().take(rows).enumerate() {
-            let val = s
-                .points
-                .get(i)
-                .map(|p| format_axis_value(f64::from(p.y), spec.y_format))
-                .unwrap_or_else(|| "–".to_owned());
-            let ry = tip_y + 28.0 + ri as f32 * 14.0;
-            let _ = write!(
-                out,
-                "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"3\" fill=\"{}\"/>",
-                tip_x + 11.0,
-                ry - 3.0,
-                s.color_slot.css_var()
-            );
-            let _ = write!(
-                out,
-                "<text x=\"{:.1}\" y=\"{ry:.1}\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"var(--nve-chart-muted)\">",
-                tip_x + 18.0
-            );
-            let line = if s.name.is_empty() {
-                val
-            } else {
-                format!("{}: {val}", truncate_label(&s.name, 9))
-            };
-            write_xml_escaped(&line, out);
-            out.push_str("</text>");
-        }
-        out.push_str("</g></g>");
+        emit_tooltip_card(spec, i, &header, PlotRect::new(tip_x, tip_y, tip_w, tip_h), rows, out);
+        out.push_str("</g>");
     }
 }
 

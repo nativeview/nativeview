@@ -103,7 +103,11 @@ pub fn nice_number(range: f64, round: bool) -> f64 {
 }
 
 fn format_compact_decimal(value: f64, max_decimals: usize, out: &mut String) {
-    let v = if value.abs() < 1e-9 { 0.0 } else { value };
+    let v = if value.abs() < 1e-15 { 0.0 } else { value };
+    if v.abs() >= 9.0e18 {
+        let _ = write!(out, "{v:.2e}");
+        return;
+    }
     if max_decimals == 0 || (v - v.round()).abs() < 1e-6 {
         let _ = write!(out, "{}", v.round() as i64);
         return;
@@ -133,7 +137,7 @@ pub fn format_axis_value(value: f64, format: AxisFormat) -> String {
     if !value.is_finite() {
         return "0".to_owned();
     }
-    let v = if value.abs() < 1e-9 { 0.0 } else { value };
+    let v = if value.abs() < 1e-15 { 0.0 } else { value };
     let mut out = String::with_capacity(16);
     match format {
         AxisFormat::Percent => {
@@ -174,18 +178,29 @@ pub fn format_axis_value(value: f64, format: AxisFormat) -> String {
         }
         AxisFormat::Number | AxisFormat::Auto => {
             let av = v.abs();
-            if av >= 1_000_000.0 {
+            if av >= 1.0e15 {
+                let _ = write!(out, "{v:.2e}");
+            } else if av >= 1_000_000.0 {
                 format_compact_decimal(v / 1_000_000.0, 1, &mut out);
                 out.push('M');
             } else if av >= 10_000.0 {
                 format_compact_decimal(v / 1_000.0, 1, &mut out);
                 out.push('k');
+            } else if av > 0.0 && av < 1.0e-3 {
+                let _ = write!(out, "{v:.0e}");
+            } else if av > 0.0 && av < 1.0e-2 {
+                format_compact_decimal(v, 3, &mut out);
             } else {
                 format_compact_decimal(v, 2, &mut out);
             }
         }
     }
     out
+}
+
+#[inline]
+fn clamp_finite_f32(v: f64) -> f32 {
+    v.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32
 }
 
 /// Computes Wilkinson/Heckbert nice ticks for linear or `log10` axes.
@@ -199,12 +214,20 @@ pub fn compute_nice_axis(
     forced_max: Option<f32>,
 ) -> AxisLayout {
     let target_ticks = max_ticks.clamp(2, 12);
-    let mut lo = forced_min
-        .filter(|v| v.is_finite())
-        .unwrap_or_else(|| if data_min.is_finite() { data_min } else { 0.0 });
-    let mut hi = forced_max
-        .filter(|v| v.is_finite())
-        .unwrap_or_else(|| if data_max.is_finite() { data_max } else { 1.0 });
+    let mut lo = f64::from(
+        forced_min
+            .filter(|v| v.is_finite())
+            .unwrap_or_else(|| if data_min.is_finite() { data_min } else { 0.0 }),
+    );
+    let mut hi = f64::from(
+        forced_max
+            .filter(|v| v.is_finite())
+            .unwrap_or_else(|| if data_max.is_finite() { data_max } else { 1.0 }),
+    );
+
+    if hi < lo {
+        core::mem::swap(&mut lo, &mut hi);
+    }
 
     if scale == AxisScale::Log10 {
         return compute_log10_axis(lo, hi, format, target_ticks);
@@ -212,9 +235,6 @@ pub fn compute_nice_axis(
 
     if forced_min.is_none() && lo > 0.0 {
         lo = 0.0;
-    }
-    if hi < lo {
-        core::mem::swap(&mut lo, &mut hi);
     }
     if (hi - lo).abs() < 1e-9 {
         if hi == 0.0 {
@@ -226,62 +246,92 @@ pub fn compute_nice_axis(
         }
     }
 
-    let raw_range = f64::from(hi) - f64::from(lo);
+    let raw_range = hi - lo;
     let nice_range = nice_number(raw_range, false);
     let step = nice_number(nice_range / (target_ticks - 1) as f64, true).max(1e-9);
     let nice_min = if forced_min.is_some() {
-        f64::from(lo)
+        lo
     } else {
-        (f64::from(lo) / step).floor() * step
-    };
+        (lo / step).floor() * step
+    }
+    .clamp(f64::from(f32::MIN), f64::from(f32::MAX));
     let nice_max = if forced_max.is_some() {
-        f64::from(hi)
+        hi
     } else {
-        (f64::from(hi) / step).ceil() * step
-    };
+        (hi / step).ceil() * step
+    }
+    .clamp(f64::from(f32::MIN), f64::from(f32::MAX));
     let span = (nice_max - nice_min).max(1e-9);
 
     let mut ticks = Vec::with_capacity(target_ticks + 2);
     let start_idx = (nice_min / step).ceil() as i64;
     let end_idx = (nice_max / step).floor() as i64;
-    let count = (end_idx - start_idx + 1).clamp(0, 24);
-    if count <= 1 {
+    let raw_count = end_idx.saturating_sub(start_idx).saturating_add(1);
+    if raw_count <= 1 {
         ticks.push(AxisTick {
-            value: nice_min as f32,
+            value: clamp_finite_f32(nice_min),
             position: 0.0,
             label: format_axis_value(nice_min, format),
         });
         ticks.push(AxisTick {
-            value: nice_max as f32,
+            value: clamp_finite_f32(nice_max),
             position: 1.0,
             label: format_axis_value(nice_max, format),
         });
     } else {
-        for i in 0..count {
-            let val = (start_idx + i) as f64 * step;
+        let stride = if raw_count > 24 {
+            ((raw_count - 1) as u64).div_ceil(23).max(1) as i64
+        } else {
+            1
+        };
+        let push_tick = |idx: i64, ticks: &mut Vec<AxisTick>| {
+            let val = idx as f64 * step;
             let val = if val.abs() < step * 1e-6 { 0.0 } else { val };
             let pos = ((val - nice_min) / span).clamp(0.0, 1.0) as f32;
             ticks.push(AxisTick {
-                value: val as f32,
+                value: clamp_finite_f32(val),
                 position: pos,
                 label: format_axis_value(val, format),
             });
+        };
+        let mut idx = start_idx;
+        let mut last_emitted = start_idx;
+        while idx <= end_idx {
+            push_tick(idx, &mut ticks);
+            last_emitted = idx;
+            match idx.checked_add(stride) {
+                Some(next) => idx = next,
+                None => break,
+            }
+        }
+        if stride > 1 && last_emitted < end_idx {
+            push_tick(end_idx, &mut ticks);
         }
     }
 
     AxisLayout {
-        min: nice_min as f32,
-        max: nice_max as f32,
+        min: clamp_finite_f32(nice_min),
+        max: clamp_finite_f32(nice_max),
         scale: AxisScale::Linear,
         ticks,
     }
 }
 
-fn compute_log10_axis(lo: f32, hi: f32, format: AxisFormat, max_ticks: usize) -> AxisLayout {
-    let min_pos = f64::from(lo).max(1.0);
-    let max_pos = f64::from(hi).max(min_pos * 10.0);
-    let exp_lo = min_pos.log10().floor() as i32;
-    let exp_hi = (max_pos.log10().ceil() as i32).max(exp_lo + 1);
+fn compute_log10_axis(lo: f64, hi: f64, format: AxisFormat, max_ticks: usize) -> AxisLayout {
+    const MIN_LOG: f64 = 1e-12;
+    const MIN_EXP: i32 = -12;
+    const MAX_EXP: i32 = 38;
+
+    let min_pos = if lo > 0.0 {
+        lo.max(MIN_LOG)
+    } else if hi > 0.0 {
+        (hi.max(MIN_LOG) / 10.0).max(MIN_LOG)
+    } else {
+        1.0
+    };
+    let max_pos = hi.max(min_pos * 10.0);
+    let exp_lo = ((min_pos.log10() + 1e-6).floor() as i32).clamp(MIN_EXP, MAX_EXP - 1);
+    let exp_hi = ((max_pos.log10() - 1e-6).ceil() as i32).clamp(exp_lo + 1, MAX_EXP);
     let nice_min = 10f64.powi(exp_lo);
     let nice_max = 10f64.powi(exp_hi);
     let span = f64::from(exp_hi - exp_lo).max(1.0);

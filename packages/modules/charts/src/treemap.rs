@@ -53,6 +53,15 @@ impl NormRect {
         Self { x: nx, y: ny, w: nw, h: nh }
     }
 
+    /// Insets by `(dx, dy)` while capping each side to at most 25% of width/height so thin tiles
+    /// never collapse to zero area.
+    #[inline]
+    pub fn inset_bounded(self, dx: f32, dy: f32) -> Self {
+        let bx = dx.min((self.w * 0.25).max(0.0));
+        let by = dy.min((self.h * 0.25).max(0.0));
+        self.inset(bx, by)
+    }
+
     /// Maps this normalized rect into pixel coordinates `(ox, oy, ow, oh)`.
     #[inline]
     pub fn to_pixels(self, ox: f32, oy: f32, ow: f32, oh: f32) -> (f32, f32, f32, f32) {
@@ -118,6 +127,16 @@ pub fn tile_label_visibility(px_w: f32, px_h: f32, has_detail: bool) -> (bool, b
     let show_label = px_w >= 46.0 && px_h >= 22.0;
     let show_detail = show_label && has_detail && px_w >= 68.0 && px_h >= 40.0;
     (show_label, show_detail)
+}
+
+/// Computes a header pill's `(y, height)` inside header band `(hy, hh)`, guaranteeing
+/// `pill_h <= hh - 2.0` so the pill never overlaps the group's tile content area.
+#[inline]
+pub fn treemap_pill_vertical(hy: f32, hh: f32) -> (f32, f32) {
+    let max_h = (hh - 2.0).max(1.0);
+    let pill_h = (hh - 4.0).min(18.0).min(max_h).max(10.0f32.min(max_h));
+    let pill_y = hy + ((hh - pill_h) * 0.5).max(0.0);
+    (pill_y, pill_h)
 }
 
 /// Computes a 2-level nested Bruls–Huizing–van Wijk squarified treemap layout normalized to
@@ -187,12 +206,13 @@ pub fn layout_treemap(
     let tile_gap_y = (1.5 / h_px).min(0.01);
     let header_h_norm = (22.0 / h_px).min(0.18);
 
+    let multi_group = group_entries.len() > 1;
     let mut out_groups = Vec::with_capacity(group_entries.len());
     let mut out_tiles = Vec::with_capacity(items.len());
 
     for ((gi, _, mut item_indices), raw_rect) in group_entries.into_iter().zip(group_rects) {
-        let rect = if out_groups.capacity() > 1 {
-            raw_rect.inset(group_gap_x, group_gap_y)
+        let rect = if multi_group {
+            raw_rect.inset_bounded(group_gap_x, group_gap_y)
         } else {
             raw_rect
         };
@@ -211,11 +231,10 @@ pub fn layout_treemap(
                 y: rect.y + hh,
                 w: rect.w,
                 h: (rect.h - hh).max(0.0),
-            }
-            .inset(tile_gap_x, tile_gap_y);
+            };
             (hdr, body)
         } else {
-            (NormRect::default(), rect.inset(tile_gap_x, tile_gap_y))
+            (NormRect::default(), rect)
         };
 
         // Sort items inside this group descending by effective weight.
@@ -233,7 +252,7 @@ pub fn layout_treemap(
 
         let tile_start = out_tiles.len();
         for (&idx, tr) in item_indices.iter().zip(tile_rects) {
-            let inset_tr = tr.inset(tile_gap_x, tile_gap_y);
+            let inset_tr = tr.inset_bounded(tile_gap_x, tile_gap_y);
             let item = &items[idx];
             let (show_label, show_detail) = tile_label_visibility(
                 inset_tr.w * w_px,

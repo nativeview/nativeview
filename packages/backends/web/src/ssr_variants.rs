@@ -41,8 +41,37 @@ impl std::fmt::Display for SsrVariantMismatch {
 
 impl std::error::Error for SsrVariantMismatch {}
 
+/// Yields top-level `(property, value)` declarations, skipping nested `{ ... }` blocks so CSS
+/// Nesting rules (`& .child{...}`) are never split on inner `;` or turned into broken `:unset;`.
 fn declarations(decls: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
-    decls.split(';').filter_map(|d| d.split_once(':')).map(|(p, v)| (p.trim(), v))
+    let mut out = Vec::new();
+    let (bytes, mut depth, mut start, mut quote) = (decls.as_bytes(), 0usize, 0usize, 0u8);
+    for (i, &b) in bytes.iter().enumerate() {
+        if quote != 0 {
+            if b == quote && bytes.get(i.wrapping_sub(1)) != Some(&b'\\') { quote = 0; }
+            continue;
+        }
+        match b {
+            b'"' | b'\'' => quote = b,
+            b'{' => depth += 1,
+            b'}' if depth > 0 => { depth -= 1; if depth == 0 { start = i + 1; } }
+            b';' if depth == 0 => {
+                if let Some((p, v)) = decls[start..i].split_once(':') {
+                    let p = p.trim();
+                    if !p.is_empty() { out.push((p, v)); }
+                }
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    if depth == 0 && start < bytes.len()
+        && let Some((p, v)) = decls[start..].split_once(':')
+    {
+        let p = p.trim();
+        if !p.is_empty() { out.push((p, v)); }
+    }
+    out.into_iter()
 }
 
 fn last_decl<'a>(decls: &'a str, prop: &str) -> Option<&'a str> {
@@ -85,7 +114,7 @@ fn node_style_rules(store: &NodeStore, id: NodeId, systems: &WebTableRegistry) -
             classes.push(cls);
         }
         if !d.is_empty() {
-            if !decls.is_empty() && !decls.ends_with(';') {
+            if !decls.is_empty() && !decls.ends_with(';') && !decls.ends_with('}') {
                 decls.push(';');
             }
             decls.push_str(&d);

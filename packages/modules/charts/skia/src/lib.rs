@@ -12,7 +12,7 @@ use nve_charts::geometry::{
     category_count, compute_bar_rects, compute_chart_frame, compute_heatmap_layout,
     compute_line_series, compute_treemap_for_spec, compute_value_axis, line_x_at,
 };
-use nve_charts::{AXIS_Y, Chart, ChartKind, ChartPalette, ChartSpec};
+use nve_charts::{AXIS_Y, Chart, ChartKind, ChartPalette, ChartSpec, treemap_pill_vertical};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use skia_safe::{
     ClipOp, Color, Paint, PaintCap, PaintJoin, PaintStyle, PathBuilder, PathEffect, RRect, Rect,
@@ -174,6 +174,7 @@ fn paint_cartesian_axes(
                 let cy = plot.y + (ci as f32 + 0.5) * slot_h - th * 0.5;
                 target.draw_text(&short, (plot.x - 8.0 - tw).max(2.0), cy, label_style);
             }
+            paint_axis_titles(spec, palette, plot, target);
         }
         return;
     }
@@ -214,6 +215,40 @@ fn paint_cartesian_axes(
             };
             target.draw_text(lbl, tx, plot.bottom() + 4.0, tick_style);
         }
+        paint_axis_titles(spec, palette, plot, target);
+    }
+}
+
+fn paint_axis_titles(
+    spec: &ChartSpec,
+    palette: &ChartPalette,
+    plot: PlotRect,
+    target: &PluginCanvas<'_>,
+) {
+    let title_style = PluginTextStyle {
+        font_size: 11.0,
+        font_weight: 500,
+        color: palette.text_muted,
+        monospace: false,
+    };
+    if !spec.x_title.is_empty() {
+        let (tw, _) = target.measure_text(&spec.x_title, title_style);
+        target.draw_text(
+            &spec.x_title,
+            plot.x + (plot.w - tw) * 0.5,
+            plot.bottom() + 20.0,
+            title_style,
+        );
+    }
+    if !spec.y_title.is_empty() {
+        let (tw, th) = target.measure_text(&spec.y_title, title_style);
+        let cy = plot.y + plot.h * 0.5;
+        let canvas = target.canvas();
+        canvas.save();
+        canvas.translate((13.0, cy));
+        canvas.rotate(-90.0, None);
+        target.draw_text(&spec.y_title, -tw * 0.5, -th * 0.5, title_style);
+        canvas.restore();
     }
 }
 
@@ -381,13 +416,17 @@ fn paint_treemap(
             let lbl = truncate_label(&gm.label, max_c);
             let (tw, th) = target.measure_text(&lbl, hdr_style);
             let pill_w = (tw + 14.0).min((hw - 6.0).max(20.0));
-            let pill_h = (hh - 4.0).clamp(14.0, 18.0);
+            let (pill_y, pill_h) = treemap_pill_vertical(hy, hh);
+            let pill_rect = Rect::from_xywh(hx + 4.0, pill_y, pill_w, pill_h);
             let pill = fill_paint(sk_color_alpha(palette.color(g.color_slot), 0.20));
             canvas.draw_rrect(
-                RRect::new_rect_xy(Rect::from_xywh(hx + 4.0, hy + 2.0, pill_w, pill_h), pill_h * 0.5, pill_h * 0.5),
+                RRect::new_rect_xy(pill_rect, pill_h * 0.5, pill_h * 0.5),
                 &pill,
             );
-            target.draw_text(&lbl, hx + 11.0, hy + 2.0 + (pill_h - th) * 0.5, hdr_style);
+            canvas.save();
+            canvas.clip_rect(pill_rect, ClipOp::Intersect, true);
+            target.draw_text(&lbl, hx + 11.0, pill_y + (pill_h - th) * 0.5, hdr_style);
+            canvas.restore();
         }
     }
 
@@ -420,15 +459,20 @@ fn paint_treemap(
         }
         canvas.draw_rrect(rr, &stroke_paint(sk_color_alpha(color, 0.75), 1.0));
 
-        if tile.show_label {
-            let max_c = ((tw - 10.0) / 6.5).floor().max(1.0) as usize;
-            let short = truncate_label(&item.label, max_c);
-            target.draw_text(&short, tx + 6.0, ty + 4.0, tile_title_style);
-        }
-        if tile.show_detail {
-            let max_c = ((tw - 10.0) / 6.0).floor().max(1.0) as usize;
-            let short = truncate_label(&item.detail, max_c);
-            target.draw_text(&short, tx + 6.0, ty + 18.0, tile_detail_style);
+        if tile.show_label || tile.show_detail {
+            canvas.save();
+            canvas.clip_rect(Rect::from_xywh(tx, ty, tw, th), ClipOp::Intersect, true);
+            if tile.show_label {
+                let max_c = ((tw - 10.0) / 6.5).floor().max(1.0) as usize;
+                let short = truncate_label(&item.label, max_c);
+                target.draw_text(&short, tx + 6.0, ty + 4.0, tile_title_style);
+            }
+            if tile.show_detail {
+                let max_c = ((tw - 10.0) / 6.0).floor().max(1.0) as usize;
+                let short = truncate_label(&item.detail, max_c);
+                target.draw_text(&short, tx + 6.0, ty + 18.0, tile_detail_style);
+            }
+            canvas.restore();
         }
     }
 }
@@ -443,9 +487,7 @@ fn paint_heatmap(
     if layout.rows == 0 || layout.cols == 0 {
         return;
     }
-    let gap = 2.0f32;
-    let cell_w = ((plot.w - gap * (layout.cols - 1) as f32) / layout.cols as f32).max(2.0);
-    let cell_h = ((plot.h - gap * (layout.rows - 1) as f32) / layout.rows as f32).max(2.0);
+    let (cell_w, cell_h, gap) = (layout.cell_w, layout.cell_h, layout.gap);
     let axis_style = PluginTextStyle {
         font_size: 10.0,
         font_weight: 400,
@@ -493,6 +535,7 @@ fn paint_heatmap(
             );
         }
     }
+    paint_axis_titles(spec, palette, plot, target);
 }
 
 #[cfg(test)]

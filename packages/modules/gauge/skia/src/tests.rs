@@ -109,3 +109,89 @@ fn circular_gauge_paints_centered_value_text() {
         "circular gauge with value_text must paint visible centered text pixels"
     );
 }
+
+#[test]
+fn circular_gauge_value_text_renders_end_to_end_via_skia_backend_and_picture_cache() {
+    use nve_abi::SurfaceId;
+    use nve_backend_skia::SkiaBackend;
+    use nve_engine::{StoreBackend, Viewport};
+    use nve_store::Length;
+    use nve_tables::tables::{Layout, Typography};
+
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let gauge = tx.create();
+    tx.set_children(NodeId::ROOT, &[gauge]);
+    tx.edit::<Layout>(gauge)
+        .width(Length::points(96.0))
+        .height(Length::points(96.0));
+    tx.edit::<Typography>(gauge).color(Rgba::WHITE);
+    tx.edit::<Gauge>(gauge)
+        .value(0.72)
+        .min(0.0)
+        .max(1.0)
+        .style(GaugeStyle::Circular)
+        .value_text("72%")
+        .tint(Some(Rgba::rgb(56, 189, 248)));
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut backend = SkiaBackend::new();
+    backend.register_table_system(GaugeSkiaSystem);
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 96.0,
+            height: 96.0,
+            scale_factor: 1.0,
+        },
+    );
+    backend.commit(&store, &changes).expect("commit");
+
+    let mut surface = CpuSkiaSurface::new_with_scale(96, 96, 1.0).expect("cpu surface");
+    let (scene, registry) = backend.scene_paint_parts();
+
+    // Cold render exercises real `PluginTextCtx` (`CosmicTextEngine`) and caches the Picture.
+    surface
+        .render_scene_cached_with_plugins(
+            scene,
+            1.0,
+            nve_abi::ColorRgba::BLACK,
+            Some((&store, registry)),
+        )
+        .expect("cold render");
+
+    let mut buf = PixelBuffer::new(96, 96);
+    surface.copy_to_pixel_buffer(&mut buf).expect("readback");
+    let mut center_lit = 0usize;
+    for y in 28..68 {
+        for x in 28..68 {
+            let (r, g, b) = buf.get_rgb(x, y).expect("center px");
+            if r > 32 && g > 32 && b > 32 {
+                center_lit += 1;
+            }
+        }
+    }
+    assert!(
+        center_lit > 20,
+        "end-to-end SkiaBackend render must paint centered value_text via CosmicTextEngine: {center_lit}"
+    );
+
+    // Warm frame replays cached Picture with 0 heap allocations.
+    let before_hits = surface.cache_stats().plugin_hits;
+    let (_, allocs) = nve_test_support::count_allocs(|| {
+        surface
+            .render_scene_cached_with_plugins(
+                scene,
+                1.0,
+                nve_abi::ColorRgba::BLACK,
+                Some((&store, registry)),
+            )
+            .expect("warm render");
+    });
+    assert_eq!(allocs, 0, "warm gauge picture replay must allocate 0 bytes");
+    assert!(
+        surface.cache_stats().plugin_hits > before_hits,
+        "warm frame must hit PluginPictureCache"
+    );
+}

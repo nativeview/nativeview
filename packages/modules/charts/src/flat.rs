@@ -9,12 +9,13 @@ use nve_store::{FlatResource, ValidatedWords};
 
 use crate::axes::{AxisFormat, AxisScale};
 use crate::desc::{
-    ALL_CHART_FLAGS, AXIS_X, AXIS_X_TITLE, AXIS_Y, AXIS_Y_TITLE, CHART_FLAG_HAS_Y_MAX,
-    CHART_FLAG_HAS_Y_MIN, CHART_FLAG_HORIZONTAL, CHART_FLAG_SHOW_AXES, CHART_FLAG_SHOW_GRID,
-    CHART_FLAG_SHOW_LEGEND, ChartKind, MAX_CHART_LABEL_BYTES, MAX_CHART_OPS,
-    MAX_HEATMAP_LABEL_BYTES, OP_AXIS_LABEL, OP_DATA_POINT, OP_HEATMAP_CELL, OP_REFERENCE_LINE,
-    OP_SERIES_META, OP_TREEMAP_GROUP, OP_TREEMAP_TILE, REF_LINE_FLAG_DASHED, SERIES_FLAG_AREA_FILL,
-    SERIES_FLAG_DASHED, TILE_FLAG_HATCHED,
+    ALL_CHART_FLAGS, ALL_REF_LINE_FLAGS, ALL_SERIES_FLAGS, ALL_TILE_FLAGS, AXIS_X, AXIS_X_TITLE,
+    AXIS_Y, AXIS_Y_TITLE, CHART_FLAG_HAS_Y_MAX, CHART_FLAG_HAS_Y_MIN, CHART_FLAG_HORIZONTAL,
+    CHART_FLAG_SHOW_AXES, CHART_FLAG_SHOW_GRID, CHART_FLAG_SHOW_LEGEND, ChartKind, MAX_AXIS_LABELS,
+    MAX_CHART_LABEL_BYTES, MAX_CHART_OPS, MAX_CHART_SERIES, MAX_HEATMAP_DIM,
+    MAX_HEATMAP_LABEL_BYTES, MAX_TREEMAP_GROUPS, OP_AXIS_LABEL, OP_DATA_POINT, OP_HEATMAP_CELL,
+    OP_REFERENCE_LINE, OP_SERIES_META, OP_TREEMAP_GROUP, OP_TREEMAP_TILE, REF_LINE_FLAG_DASHED,
+    SERIES_FLAG_AREA_FILL, SERIES_FLAG_DASHED, TILE_FLAG_HATCHED,
 };
 use crate::palette::ChartColorSlot;
 use crate::chart_spec::{
@@ -143,11 +144,12 @@ impl<'a> ChartSpecView<'a> {
                         break;
                     };
                     ensure_series(&mut spec.series, s_idx);
-                    let s = &mut spec.series[s_idx];
-                    s.name = name;
-                    s.color_slot = color_slot;
-                    s.area_fill = s_flags & SERIES_FLAG_AREA_FILL != 0;
-                    s.dashed = s_flags & SERIES_FLAG_DASHED != 0;
+                    if let Some(s) = spec.series.get_mut(s_idx) {
+                        s.name = name;
+                        s.color_slot = color_slot;
+                        s.area_fill = s_flags & SERIES_FLAG_AREA_FILL != 0;
+                        s.dashed = s_flags & SERIES_FLAG_DASHED != 0;
+                    }
                 }
                 OP_DATA_POINT => {
                     let s_idx = self.words[pos] as usize;
@@ -160,7 +162,9 @@ impl<'a> ChartSpecView<'a> {
                         break;
                     };
                     ensure_series(&mut spec.series, s_idx);
-                    spec.series[s_idx].points.push(ChartPoint { x, y, label });
+                    if let Some(s) = spec.series.get_mut(s_idx) {
+                        s.points.push(ChartPoint { x, y, label });
+                    }
                 }
                 OP_REFERENCE_LINE => {
                     let axis = self.words[pos];
@@ -191,8 +195,10 @@ impl<'a> ChartSpecView<'a> {
                         break;
                     };
                     ensure_group(&mut spec.treemap_groups, g_idx);
-                    spec.treemap_groups[g_idx].label = label;
-                    spec.treemap_groups[g_idx].color_slot = color_slot;
+                    if let Some(g) = spec.treemap_groups.get_mut(g_idx) {
+                        g.label = label;
+                        g.color_slot = color_slot;
+                    }
                 }
                 OP_TREEMAP_TILE => {
                     let g_idx = self.words[pos] as usize;
@@ -211,13 +217,15 @@ impl<'a> ChartSpecView<'a> {
                         break;
                     };
                     ensure_group(&mut spec.treemap_groups, g_idx);
-                    spec.treemap_groups[g_idx].items.push(ChartTreemapItem {
-                        label,
-                        detail,
-                        weight,
-                        color_slot,
-                        hatched: t_flags & TILE_FLAG_HATCHED != 0,
-                    });
+                    if let Some(g) = spec.treemap_groups.get_mut(g_idx) {
+                        g.items.push(ChartTreemapItem {
+                            label,
+                            detail,
+                            weight,
+                            color_slot,
+                            hatched: t_flags & TILE_FLAG_HATCHED != 0,
+                        });
+                    }
                 }
                 OP_HEATMAP_CELL => {
                     let row = self.words[pos];
@@ -246,17 +254,19 @@ impl<'a> ChartSpecView<'a> {
 }
 
 fn set_indexed(vec: &mut Vec<String>, idx: usize, value: String) {
-    if idx >= 4096 {
+    if idx >= MAX_AXIS_LABELS {
         return;
     }
     if vec.len() <= idx {
         vec.resize_with(idx + 1, String::new);
     }
-    vec[idx] = value;
+    if let Some(slot) = vec.get_mut(idx) {
+        *slot = value;
+    }
 }
 
 fn ensure_series(series: &mut Vec<ChartSeries>, idx: usize) {
-    if idx >= 256 {
+    if idx >= MAX_CHART_SERIES {
         return;
     }
     while series.len() <= idx {
@@ -266,7 +276,7 @@ fn ensure_series(series: &mut Vec<ChartSeries>, idx: usize) {
 }
 
 fn ensure_group(groups: &mut Vec<ChartTreemapGroup>, idx: usize) {
-    if idx >= 256 {
+    if idx >= MAX_TREEMAP_GROUPS {
         return;
     }
     while groups.len() <= idx {
@@ -275,21 +285,69 @@ fn ensure_group(groups: &mut Vec<ChartTreemapGroup>, idx: usize) {
     }
 }
 
-impl FlatResource for ChartSpec {
-    const KIND: Key64 = Key64::of("nve.res.chart_spec");
-    type View<'a> = ChartSpecView<'a>;
+trait PayloadSink {
+    const STRICT: bool;
+    fn push_words(&mut self, words: &[u32]);
+    fn push_str(&mut self, text: &str, max_bytes: u32) -> bool;
+}
 
-    fn write_words(&self, out: &mut Vec<u32>) -> bool {
+struct VecSink<'a>(&'a mut Vec<u32>);
+
+impl PayloadSink for VecSink<'_> {
+    const STRICT: bool = true;
+    #[inline]
+    fn push_words(&mut self, words: &[u32]) {
+        self.0.extend_from_slice(words);
+    }
+    #[inline]
+    fn push_str(&mut self, text: &str, max_bytes: u32) -> bool {
+        write_flat_op_str_words(self.0, text, max_bytes)
+    }
+}
+
+struct HashSink(Xxh64Hasher);
+
+impl PayloadSink for HashSink {
+    const STRICT: bool = false;
+    #[inline]
+    fn push_words(&mut self, words: &[u32]) {
+        for &w in words {
+            self.0.update_u32(w);
+        }
+    }
+    #[inline]
+    fn push_str(&mut self, text: &str, _max_bytes: u32) -> bool {
+        let bytes = text.as_bytes();
+        self.0.update_u32(bytes.len() as u32);
+        let (chunks, rem) = bytes.as_chunks::<4>();
+        for &c in chunks {
+            self.0.update_u32(u32::from_le_bytes(c));
+        }
+        if !rem.is_empty() {
+            let mut tail = [0u8; 4];
+            tail[..rem.len()].copy_from_slice(rem);
+            self.0.update_u32(u32::from_le_bytes(tail));
+        }
+        true
+    }
+}
+
+impl ChartSpec {
+    /// Streams payload words (`words[3..]`) into `sink` and returns `Some(op_count)` on success.
+    fn stream_payload<S: PayloadSink>(&self, sink: &mut S) -> Option<usize> {
         let y_min = self.y_min.unwrap_or(0.0);
         let y_max = self.y_max.unwrap_or(0.0);
-        if !FloatConstraint::Finite.check(y_min) || !FloatConstraint::Finite.check(y_max) {
-            return false;
+        if S::STRICT
+            && (!FloatConstraint::Finite.check(y_min)
+                || !FloatConstraint::Finite.check(y_max)
+                || self.series.len() > MAX_CHART_SERIES
+                || self.treemap_groups.len() > MAX_TREEMAP_GROUPS
+                || self.x_labels.len() > MAX_AXIS_LABELS
+                || self.y_labels.len() > MAX_AXIS_LABELS)
+        {
+            return None;
         }
-        let start = out.len();
-        out.extend_from_slice(&[
-            0,
-            0,
-            0,
+        sink.push_words(&[
             self.kind as u32,
             self.header_flags(),
             self.y_scale as u32,
@@ -300,73 +358,118 @@ impl FlatResource for ChartSpec {
         ]);
 
         let mut op_count = 0usize;
-        let mut push_axis = |axis: u32, idx: u32, text: &str, out: &mut Vec<u32>| -> bool {
+        let mut push_axis = |axis: u32, idx: u32, text: &str, sink: &mut S| -> bool {
             op_count += 1;
-            out.extend_from_slice(&[OP_AXIS_LABEL, axis, idx]);
-            write_flat_op_str_words(out, text, MAX_CHART_LABEL_BYTES)
+            sink.push_words(&[OP_AXIS_LABEL, axis, idx]);
+            sink.push_str(text, MAX_CHART_LABEL_BYTES)
         };
 
-        if !self.x_title.is_empty() && !push_axis(AXIS_X_TITLE, 0, &self.x_title, out) {
-            return false;
+        if !self.x_title.is_empty() && !push_axis(AXIS_X_TITLE, 0, &self.x_title, sink) {
+            return None;
         }
-        if !self.y_title.is_empty() && !push_axis(AXIS_Y_TITLE, 0, &self.y_title, out) {
-            return false;
+        if !self.y_title.is_empty() && !push_axis(AXIS_Y_TITLE, 0, &self.y_title, sink) {
+            return None;
         }
         for (i, lbl) in self.x_labels.iter().enumerate() {
-            if !push_axis(AXIS_X, i as u32, lbl, out) { return false; }
+            if !push_axis(AXIS_X, i as u32, lbl, sink) { return None; }
         }
         for (i, lbl) in self.y_labels.iter().enumerate() {
-            if !push_axis(AXIS_Y, i as u32, lbl, out) { return false; }
+            if !push_axis(AXIS_Y, i as u32, lbl, sink) { return None; }
         }
         for (si, s) in self.series.iter().enumerate() {
             let mut sf = 0u32;
             if s.area_fill { sf |= SERIES_FLAG_AREA_FILL; }
             if s.dashed { sf |= SERIES_FLAG_DASHED; }
             op_count += 1;
-            out.extend_from_slice(&[OP_SERIES_META, si as u32, s.color_slot as u32, sf]);
-            if !write_flat_op_str_words(out, &s.name, MAX_CHART_LABEL_BYTES) { return false; }
+            sink.push_words(&[OP_SERIES_META, si as u32, s.color_slot as u32, sf]);
+            if !sink.push_str(&s.name, MAX_CHART_LABEL_BYTES) { return None; }
             for pt in &s.points {
-                if !FloatConstraint::Finite.check(pt.x) || !FloatConstraint::Finite.check(pt.y) {
-                    return false;
+                if S::STRICT
+                    && (!FloatConstraint::Finite.check(pt.x) || !FloatConstraint::Finite.check(pt.y))
+                {
+                    return None;
                 }
                 op_count += 1;
-                out.extend_from_slice(&[OP_DATA_POINT, si as u32, pt.x.to_bits(), pt.y.to_bits()]);
-                if !write_flat_op_str_words(out, &pt.label, MAX_CHART_LABEL_BYTES) { return false; }
+                sink.push_words(&[OP_DATA_POINT, si as u32, pt.x.to_bits(), pt.y.to_bits()]);
+                if !sink.push_str(&pt.label, MAX_CHART_LABEL_BYTES) { return None; }
             }
         }
         for r in &self.reference_lines {
-            if !FloatConstraint::Finite.check(r.value) { return false; }
+            if S::STRICT && (r.axis > AXIS_Y || !FloatConstraint::Finite.check(r.value)) {
+                return None;
+            }
             op_count += 1;
             let rf = if r.dashed { REF_LINE_FLAG_DASHED } else { 0 };
-            out.extend_from_slice(&[OP_REFERENCE_LINE, r.axis, r.value.to_bits(), r.color_slot as u32, rf]);
-            if !write_flat_op_str_words(out, &r.label, MAX_CHART_LABEL_BYTES) { return false; }
+            sink.push_words(&[OP_REFERENCE_LINE, r.axis, r.value.to_bits(), r.color_slot as u32, rf]);
+            if !sink.push_str(&r.label, MAX_CHART_LABEL_BYTES) { return None; }
         }
         for (gi, g) in self.treemap_groups.iter().enumerate() {
             op_count += 1;
-            out.extend_from_slice(&[OP_TREEMAP_GROUP, gi as u32, g.color_slot as u32, 0]);
-            if !write_flat_op_str_words(out, &g.label, MAX_CHART_LABEL_BYTES) { return false; }
+            sink.push_words(&[OP_TREEMAP_GROUP, gi as u32, g.color_slot as u32, 0]);
+            if !sink.push_str(&g.label, MAX_CHART_LABEL_BYTES) { return None; }
             for item in &g.items {
-                if !FloatConstraint::NonNegative.check(item.weight) { return false; }
+                if S::STRICT && !FloatConstraint::NonNegative.check(item.weight) {
+                    return None;
+                }
                 op_count += 1;
                 let tf = if item.hatched { TILE_FLAG_HATCHED } else { 0 };
-                out.extend_from_slice(&[OP_TREEMAP_TILE, gi as u32, item.weight.to_bits(), item.color_slot as u32, tf]);
-                if !write_flat_op_str_words(out, &item.label, MAX_CHART_LABEL_BYTES)
-                    || !write_flat_op_str_words(out, &item.detail, MAX_CHART_LABEL_BYTES)
+                sink.push_words(&[
+                    OP_TREEMAP_TILE,
+                    gi as u32,
+                    item.weight.to_bits(),
+                    item.color_slot as u32,
+                    tf,
+                ]);
+                if !sink.push_str(&item.label, MAX_CHART_LABEL_BYTES)
+                    || !sink.push_str(&item.detail, MAX_CHART_LABEL_BYTES)
                 {
-                    return false;
+                    return None;
                 }
             }
         }
         for c in &self.heatmap_cells {
-            if !FloatConstraint::Finite.check(c.value) { return false; }
+            if S::STRICT
+                && (c.row >= MAX_HEATMAP_DIM
+                    || c.col >= MAX_HEATMAP_DIM
+                    || !FloatConstraint::Finite.check(c.value))
+            {
+                return None;
+            }
             op_count += 1;
-            out.extend_from_slice(&[OP_HEATMAP_CELL, c.row, c.col, c.value.to_bits(), c.color_slot as u32, 0]);
-            if !write_flat_op_str_words(out, &c.label, MAX_HEATMAP_LABEL_BYTES) { return false; }
+            sink.push_words(&[OP_HEATMAP_CELL, c.row, c.col, c.value.to_bits(), c.color_slot as u32, 0]);
+            if !sink.push_str(&c.label, MAX_HEATMAP_LABEL_BYTES) { return None; }
         }
+        if S::STRICT && op_count > MAX_CHART_OPS {
+            return None;
+        }
+        Some(op_count)
+    }
 
-        if op_count > MAX_CHART_OPS {
+    /// Deterministic XXH64 content hash matching [`ChartSpecView::content_hash`] with zero heap allocations.
+    pub fn content_hash(&self) -> u64 {
+        let mut sink = HashSink(Xxh64Hasher::new(0));
+        let _ = self.stream_payload(&mut sink);
+        sink.0.digest()
+    }
+}
+
+#[inline]
+fn is_valid_color_slot(word: u32) -> bool {
+    word < ChartColorSlot::COUNT as u32
+}
+
+impl FlatResource for ChartSpec {
+    const KIND: Key64 = Key64::of("nve.res.chart_spec");
+    type View<'a> = ChartSpecView<'a>;
+
+    fn write_words(&self, out: &mut Vec<u32>) -> bool {
+        let start = out.len();
+        out.extend_from_slice(&[0, 0, 0]);
+        let mut sink = VecSink(out);
+        let Some(op_count) = self.stream_payload(&mut sink) else {
+            out.truncate(start);
             return false;
-        }
+        };
         out[start] = op_count as u32;
         let hash = hash_payload_words(&out[start + 3..]);
         out[start + 1] = hash as u32;
@@ -414,14 +517,38 @@ impl FlatResource for ChartSpec {
             pos += 1;
             match opcode {
                 OP_AXIS_LABEL => {
-                    if pos + 2 > words.len() { return false; }
+                    if pos + 2 > words.len()
+                        || words[pos] > AXIS_Y_TITLE
+                        || words[pos + 1] >= MAX_AXIS_LABELS as u32
+                    {
+                        return false;
+                    }
                     pos += 2;
                     if validate_flat_op_str_words(words, &mut pos, MAX_CHART_LABEL_BYTES).is_err() {
                         return false;
                     }
                 }
-                OP_SERIES_META | OP_TREEMAP_GROUP => {
-                    if pos + 3 > words.len() { return false; }
+                OP_SERIES_META => {
+                    if pos + 3 > words.len()
+                        || words[pos] >= MAX_CHART_SERIES as u32
+                        || !is_valid_color_slot(words[pos + 1])
+                        || (words[pos + 2] & !ALL_SERIES_FLAGS) != 0
+                    {
+                        return false;
+                    }
+                    pos += 3;
+                    if validate_flat_op_str_words(words, &mut pos, MAX_CHART_LABEL_BYTES).is_err() {
+                        return false;
+                    }
+                }
+                OP_TREEMAP_GROUP => {
+                    if pos + 3 > words.len()
+                        || words[pos] >= MAX_TREEMAP_GROUPS as u32
+                        || !is_valid_color_slot(words[pos + 1])
+                        || words[pos + 2] != 0
+                    {
+                        return false;
+                    }
                     pos += 3;
                     if validate_flat_op_str_words(words, &mut pos, MAX_CHART_LABEL_BYTES).is_err() {
                         return false;
@@ -429,6 +556,7 @@ impl FlatResource for ChartSpec {
                 }
                 OP_DATA_POINT => {
                     if pos + 3 > words.len()
+                        || words[pos] >= MAX_CHART_SERIES as u32
                         || !FloatConstraint::Finite.check(f32::from_bits(words[pos + 1]))
                         || !FloatConstraint::Finite.check(f32::from_bits(words[pos + 2]))
                     {
@@ -441,7 +569,10 @@ impl FlatResource for ChartSpec {
                 }
                 OP_REFERENCE_LINE => {
                     if pos + 4 > words.len()
+                        || words[pos] > AXIS_Y
                         || !FloatConstraint::Finite.check(f32::from_bits(words[pos + 1]))
+                        || !is_valid_color_slot(words[pos + 2])
+                        || (words[pos + 3] & !ALL_REF_LINE_FLAGS) != 0
                     {
                         return false;
                     }
@@ -452,7 +583,10 @@ impl FlatResource for ChartSpec {
                 }
                 OP_TREEMAP_TILE => {
                     if pos + 4 > words.len()
+                        || words[pos] >= MAX_TREEMAP_GROUPS as u32
                         || !FloatConstraint::NonNegative.check(f32::from_bits(words[pos + 1]))
+                        || !is_valid_color_slot(words[pos + 2])
+                        || (words[pos + 3] & !ALL_TILE_FLAGS) != 0
                     {
                         return false;
                     }
@@ -465,7 +599,11 @@ impl FlatResource for ChartSpec {
                 }
                 OP_HEATMAP_CELL => {
                     if pos + 5 > words.len()
+                        || words[pos] >= MAX_HEATMAP_DIM
+                        || words[pos + 1] >= MAX_HEATMAP_DIM
                         || !FloatConstraint::Finite.check(f32::from_bits(words[pos + 2]))
+                        || !is_valid_color_slot(words[pos + 3])
+                        || words[pos + 4] != 0
                     {
                         return false;
                     }

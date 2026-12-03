@@ -6,6 +6,14 @@ use nve_codec::{FlatOpDesc, FlatOpFieldDesc, FlatOpFieldType, FlatOpStreamDesc, 
 
 /// Maximum number of flat operations in one [`crate::ChartSpec`] stream.
 pub const MAX_CHART_OPS: usize = 65_536;
+/// Maximum number of series in one [`crate::ChartSpec`].
+pub const MAX_CHART_SERIES: usize = 256;
+/// Maximum number of treemap groups in one [`crate::ChartSpec`].
+pub const MAX_TREEMAP_GROUPS: usize = 256;
+/// Maximum number of axis category labels per axis in one [`crate::ChartSpec`].
+pub const MAX_AXIS_LABELS: usize = 4096;
+/// Exclusive upper bound on heatmap cell row and column indices.
+pub const MAX_HEATMAP_DIM: u32 = 1024;
 /// Maximum UTF-8 byte length of general chart labels (`AxisLabel`, `SeriesMeta`, `DataPoint`,
 /// `ReferenceLine`, `TreemapGroup`, `TreemapTile`).
 pub const MAX_CHART_LABEL_BYTES: u32 = 256;
@@ -43,12 +51,15 @@ pub(crate) const ALL_CHART_FLAGS: u32 = CHART_FLAG_HORIZONTAL
 /// `SeriesMeta.flags` bitmask constants.
 pub const SERIES_FLAG_AREA_FILL: u32 = 1 << 0;
 pub const SERIES_FLAG_DASHED: u32 = 1 << 1;
+pub(crate) const ALL_SERIES_FLAGS: u32 = SERIES_FLAG_AREA_FILL | SERIES_FLAG_DASHED;
 
 /// `ReferenceLine.flags` bitmask constants.
 pub const REF_LINE_FLAG_DASHED: u32 = 1 << 0;
+pub(crate) const ALL_REF_LINE_FLAGS: u32 = REF_LINE_FLAG_DASHED;
 
 /// `TreemapTile.flags` bitmask constants.
 pub const TILE_FLAG_HATCHED: u32 = 1 << 0;
+pub(crate) const ALL_TILE_FLAGS: u32 = TILE_FLAG_HATCHED;
 
 /// Supported chart visualization kinds.
 #[repr(u8)]

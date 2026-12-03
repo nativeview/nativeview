@@ -314,3 +314,52 @@ fn web_ssr_emits_user_select_and_webkit_prefix_only_when_non_auto() {
         "unset node must omit user-select in raw SSR HTML: {raw_html}"
     );
 }
+
+#[test]
+fn nested_css_blocks_never_leak_or_corrupt_ssr_style_overrides() {
+    struct NestedRulePlugin;
+    impl WebTableSystem for NestedRulePlugin {
+        fn slot(&self) -> TableSlot {
+            DebugId::slot()
+        }
+        fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+            let Some(row) = store.try_row::<DebugId>(node) else { return };
+            let val = row.slot();
+            if !val.is_empty() {
+                let decls = format!("--nve-nested-fg:{val};& .tip{{opacity:0;pointer-events:none;}}& .band:is(:hover,:focus-within) .tip{{opacity:1;}}");
+                let cls = nve_backend_web::css::format_content_class("nve-nst-", &[decls.as_bytes()]);
+                out.push_class_rule(cls, decls);
+            }
+        }
+    }
+
+    let make = |fg: &str| {
+        let mut s = NodeStore::new();
+        let mut tx = s.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<DebugId>(n).slot(fg);
+        tx.commit_into(&mut ChangeSet::default());
+        s
+    };
+
+    let mut reg = WebTableRegistry::new();
+    reg.register(NestedRulePlugin);
+
+    let dark = make("#38bdf8");
+    let light = make("#0284c7");
+    let cleared = make("");
+
+    let diff = ssr_style_overrides(&dark, &light, &reg).expect("matching tree");
+    assert_eq!(diff.len(), 1, "{diff:?}");
+    assert_eq!(diff[0].declarations, "--nve-nested-fg:#0284c7;");
+
+    let unset = ssr_style_overrides(&dark, &cleared, &reg).expect("matching tree");
+    assert_eq!(unset.len(), 1, "{unset:?}");
+    assert_eq!(unset[0].declarations, "--nve-nested-fg:unset;");
+    assert!(
+        !unset[0].declarations.contains('{') && !unset[0].declarations.contains("pointer-events"),
+        "nested blocks must never leak into :unset overrides: {:?}",
+        unset[0].declarations
+    );
+}

@@ -181,9 +181,19 @@ pub fn ChartView(
 ) -> Element {
     let theme = use_theme();
     let resolved_palette = palette.unwrap_or(theme.charts);
+    let default_h = match spec.kind {
+        ChartKind::Sparkline => 28.0,
+        ChartKind::Bar
+        | ChartKind::StackedBar
+        | ChartKind::Line
+        | ChartKind::Area
+        | ChartKind::Treemap
+        | ChartKind::Heatmap => 200.0,
+    };
     let base_style = TypedStyle::new()
         .width_pct(100.0)
         .min_width_px(0.0)
+        .height_px(default_h)
         .color(theme.text.primary)
         .merge_opt(nve_style.as_ref());
 
@@ -200,7 +210,7 @@ pub fn ChartView(
     rsx! {
         view {
             test_id: test_id,
-            accessibility_role: "img",
+            accessibility_role: "region",
             accessibility_label: label_for_a11y,
             nve_table: combined_table,
             nve_style: base_style,
