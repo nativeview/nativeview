@@ -6,15 +6,23 @@ import SwiftUI
 ///
 /// Lowers cleanly to:
 /// - `ProgressView()` when `indeterminate`
+/// - `ProgressView(value:total:)` evaluated at `snapshotEpochS` when `snapshotEpochS` is supplied
+///   (used by interactive WidgetKit entries to avoid iOS `WidgetRenderer_Default` timer-bar freezes)
 /// - `ProgressView(timerInterval:countsDown:)` when a valid `[start, end]` timer interval is active
 /// - `ProgressView(value:total:)` with clamped finite bounds otherwise
 public struct NveProgressView: View {
     public nonisolated let model: NveProgressModel
     public nonisolated let tintOverride: Color?
+    public nonisolated let snapshotEpochS: Int64?
 
-    public nonisolated init(model: NveProgressModel, tintOverride: Color? = nil) {
+    public nonisolated init(
+        model: NveProgressModel,
+        tintOverride: Color? = nil,
+        snapshotEpochS: Int64? = nil
+    ) {
         self.model = model
         self.tintOverride = tintOverride
+        self.snapshotEpochS = snapshotEpochS
     }
 
     public var body: some View {
@@ -27,6 +35,8 @@ public struct NveProgressView: View {
     private var progressBody: some View {
         if model.indeterminate {
             ProgressView()
+        } else if let snapshotEpochS, model.hasTimerInterval {
+            ProgressView(value: model.fraction(at: snapshotEpochS) ?? 0.0, total: 1.0)
         } else if let interval = model.timerInterval {
             ProgressView(timerInterval: interval, countsDown: model.countsDown) {
                 EmptyView()

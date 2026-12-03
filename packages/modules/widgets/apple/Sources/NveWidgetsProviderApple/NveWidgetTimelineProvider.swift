@@ -67,12 +67,13 @@ public struct NveWidgetTimelineBatchBuilder: Sendable {
             var out: [NveWidgetLoweredEntry] = []
             out.reserveCapacity(meta.entries.count)
             for item in meta.entries {
-                let scene = try batch.renderEntry(
+                var scene = try batch.renderEntry(
                     effectiveEpochS: item.effectiveEpochS,
                     stateBytes: item.stateBytes
                 ) { reader, resources in
                     lowerer.lower(reader: reader, family: family, resources: resources)
                 }
+                scene.effectiveEpochS = item.effectiveEpochS
                 out.append(NveWidgetLoweredEntry(
                     effectiveEpochS: item.effectiveEpochS,
                     relevanceScore: item.relevanceScore,
@@ -92,11 +93,12 @@ public struct NveWidgetTimelineBatchBuilder: Sendable {
         effectiveEpochS: Int64 = Int64(Date().timeIntervalSince1970),
         stateBytes: [UInt8] = []
     ) throws -> NveWidgetLoweredEntry {
-        let scene = try bridge.withBatch(kind: kind, family: family, config: config) { batch in
+        var scene = try bridge.withBatch(kind: kind, family: family, config: config) { batch in
             try batch.renderEntry(effectiveEpochS: effectiveEpochS, stateBytes: stateBytes) { reader, resources in
                 lowerer.lower(reader: reader, family: family, resources: resources)
             }
         }
+        scene.effectiveEpochS = effectiveEpochS
         return NveWidgetLoweredEntry(
             effectiveEpochS: effectiveEpochS,
             relevanceScore: 0,

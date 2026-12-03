@@ -47,8 +47,19 @@ fn build_timeline(
         state_bytes: state_bytes.clone(),
     }];
 
-    // For `"focus"`, emit a completion entry at `focus_end_s` so OS schedulers flip cleanly.
+    // For `"focus"`, emit periodic progress checkpoints (every 60s up to 5 min) plus a completion
+    // entry at `focus_end_s` so both live countdown text and determinate progress bars step smoothly.
     if kind == KIND_FOCUS && domain.focus_end_s > now_s {
+        for step in 1..=5i64 {
+            let t = now_s.saturating_add(step * 60);
+            if t < domain.focus_end_s {
+                entries.push(WidgetTimelineEntry {
+                    effective_epoch_s: t,
+                    relevance_score: 0.9,
+                    state_bytes: state_bytes.clone(),
+                });
+            }
+        }
         entries.push(WidgetTimelineEntry {
             effective_epoch_s: domain.focus_end_s,
             relevance_score: 1.0,

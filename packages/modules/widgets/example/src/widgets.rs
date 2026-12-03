@@ -56,7 +56,7 @@ pub fn TodosWidget() -> Element {
             nve_table: Some(widget_style().container_relative_shape().into()),
             nve_style: TypedStyle::new()
                 .flex_col()
-                .gap(6.0)
+                .gap(if compact { 6.0 } else { 4.0 })
                 .padding(10.0)
                 .width_pct(100.0)
                 .height_pct(100.0),
@@ -66,16 +66,30 @@ pub fn TodosWidget() -> Element {
                     .align_items(FlexAlign::Center)
                     .justify_content(FlexJustify::SpaceBetween)
                     .gap(6.0),
-                text {
-                    nve_table: widget_style().accentable(),
+                view {
                     nve_style: TypedStyle::new()
-                        .font_size(14.0)
-                        .font_weight(700),
-                    "NVE Tasks"
+                        .flex_row()
+                        .align_items(FlexAlign::Center)
+                        .gap(6.0),
+                    text {
+                        nve_table: widget_style().accentable(),
+                        nve_style: TypedStyle::new()
+                            .font_size(14.0)
+                            .font_weight(700),
+                        "NVE Tasks"
+                    }
+                    text {
+                        nve_style: TypedStyle::new().font_size(12.0),
+                        "{done_count}/{domain.todos.len()}"
+                    }
                 }
-                text {
-                    nve_style: TypedStyle::new().font_size(12.0),
-                    "{done_count}/{domain.todos.len()}"
+                if !compact {
+                    Button {
+                        variant: ButtonVariant::Secondary,
+                        size: ButtonSize::Sm,
+                        action: Some(press_action_for_domain::<DemoDomain>(reset_todos())),
+                        "Reset All"
+                    }
                 }
             }
             Progress {
@@ -100,14 +114,6 @@ pub fn TodosWidget() -> Element {
                             action: Some(toggle_action_for_domain::<DemoDomain>(toggle_todo(item.id))),
                         }
                     }
-                }
-            }
-            if !compact {
-                Button {
-                    variant: ButtonVariant::Secondary,
-                    size: ButtonSize::Sm,
-                    action: Some(press_action_for_domain::<DemoDomain>(reset_todos())),
-                    "Reset All"
                 }
             }
         }

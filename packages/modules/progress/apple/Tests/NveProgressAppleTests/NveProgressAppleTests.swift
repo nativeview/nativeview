@@ -341,6 +341,15 @@ final class NveProgressAppleTests: XCTestCase {
             "countdown timer-interval progress bar must match determinate bar height"
         )
 
+        // Snapshot-evaluated timer-interval progress renders at the exact determinate height.
+        let snapRenderer = ImageRenderer(
+            content: NveProgressView(model: timerDownModel, snapshotEpochS: now).frame(width: 120)
+        )
+        snapRenderer.scale = 1
+        let snapImg = try XCTUnwrap(snapRenderer.cgImage)
+        XCTAssertEqual(snapImg.height, detImg.height)
+        XCTAssertEqual(snapImg.width, detImg.width)
+
         // Indeterminate progress renders cleanly too.
         let indRenderer = ImageRenderer(content: NveProgressView(model: NveProgressModel(indeterminate: true)).frame(width: 120))
         indRenderer.scale = 1

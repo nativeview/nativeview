@@ -102,7 +102,7 @@ public enum NveWidgetImageDownsampler {
     #endif
 }
 
-/// Concrete root SwiftUI view for an eagerly lowered `NveWidgetScene` (zero `AnyView`).
+/// Concrete root SwiftUI view for an eagerly lowered `NveWidgetScene`.
 ///
 /// Hoists `.containerBackground(for: .widget)` and `.widgetURL(_:)` directly onto the concrete
 /// root view to honor WidgetKit's archival requirements.
@@ -132,8 +132,15 @@ public struct NveWidgetRootView: View {
         if scene.family.isAccessoryInline, let inline = scene.inlineContent {
             NveWidgetInlineView(content: inline)
         } else {
-            NveWidgetNodeView(node: scene.root, family: scene.family)
-                .applyPadding(scene.rootBackground?.padding ?? .zero)
+            let timerSnapshotEpochS: Int64? = scene.root.hasInteractiveControls
+                ? (scene.effectiveEpochS ?? Int64(Date().timeIntervalSince1970))
+                : nil
+            NveWidgetNodeView(
+                node: scene.root,
+                family: scene.family,
+                timerProgressSnapshotEpochS: timerSnapshotEpochS
+            )
+            .applyPadding(scene.rootBackground?.padding ?? .zero)
         }
     }
 }
@@ -165,107 +172,80 @@ public struct NveWidgetInlineView: View {
     }
 }
 
-/// Compile-time depth-indexed child renderer enabling a strictly concrete, zero-`AnyView`
-/// SwiftUI view hierarchy covering the full `MAX_WIDGET_DEPTH = 8` (9 levels, plus headroom).
-public protocol NveWidgetChildRenderer: Sendable {
-    associatedtype ChildView: View
-    @MainActor @ViewBuilder
-    static func render(node: NveWidgetNode, family: NveWidgetFamily) -> ChildView
-}
-
-/// Base depth level rendering terminal leaf widget nodes (including depth-8 interactive/linked leaves).
-public enum NveWidgetDepthLeaf: NveWidgetChildRenderer {
-    @MainActor @ViewBuilder
-    public static func render(node: NveWidgetNode, family: NveWidgetFamily) -> some View {
-        NveWidgetLeafNodeView(node: node, family: family)
-    }
-}
-
-/// Inductive depth level delegating nested children to `Next` (nominal, non-recursive opaque type).
-public enum NveWidgetDepthStep<Next: NveWidgetChildRenderer>: NveWidgetChildRenderer {
-    @MainActor @ViewBuilder
-    public static func render(node: NveWidgetNode, family: NveWidgetFamily) -> some View {
-        NveWidgetContainerView<Next>(node: node, family: family)
-    }
-}
-
-/// 9 concrete container nesting levels + `NveWidgetDepthLeaf` (10 node levels total: depths 0..=9),
-/// guaranteeing every valid `MAX_WIDGET_DEPTH = 8` scene renders completely without truncation.
-public typealias NveWidgetRootDepth =
-    NveWidgetDepthStep<
-        NveWidgetDepthStep<
-            NveWidgetDepthStep<
-                NveWidgetDepthStep<
-                    NveWidgetDepthStep<
-                        NveWidgetDepthStep<
-                            NveWidgetDepthStep<
-                                NveWidgetDepthStep<
-                                    NveWidgetDepthStep<NveWidgetDepthLeaf>
-                                >
-                            >
-                        >
-                    >
-                >
-            >
-        >
-    >
-
-/// Concrete `@ViewBuilder` SwiftUI renderer for `NveWidgetNode` (zero `AnyView`).
+/// Recursive SwiftUI renderer for `NveWidgetNode`.
+///
+/// Uses `AnyView` at container recursion points (with `.containerBackground(for: .widget)` and
+/// `.widgetURL(_:)` concretely hoisted on `NveWidgetRootView`) so the static SwiftUI type graph
+/// stays O(1) instead of expanding an exponential `4^10` nested `_ConditionalContent` tree
+/// (which breaks `WidgetRenderer_Default`'s interactive control transition diffing on iOS).
 public struct NveWidgetNodeView: View {
     public nonisolated let node: NveWidgetNode
     public nonisolated let family: NveWidgetFamily
+    public nonisolated let timerProgressSnapshotEpochS: Int64?
 
-    public nonisolated init(node: NveWidgetNode, family: NveWidgetFamily = .systemMedium) {
+    public nonisolated init(
+        node: NveWidgetNode,
+        family: NveWidgetFamily = .systemMedium,
+        timerProgressSnapshotEpochS: Int64? = nil
+    ) {
         self.node = node
         self.family = family
-    }
-
-    public var body: some View {
-        NveWidgetRootDepth.render(node: node, family: family)
-    }
-}
-
-/// Concrete container + leaf view at one depth level, delegating children and overlays to `Child`.
-public struct NveWidgetContainerView<Child: NveWidgetChildRenderer>: View {
-    public nonisolated let node: NveWidgetNode
-    public nonisolated let family: NveWidgetFamily
-
-    public nonisolated init(node: NveWidgetNode, family: NveWidgetFamily) {
-        self.node = node
-        self.family = family
+        self.timerProgressSnapshotEpochS = timerProgressSnapshotEpochS
     }
 
     public var body: some View {
         switch node {
         case .empty, .spacer, .text, .image, .separator, .leaf:
-            NveWidgetLeafNodeView(node: node, family: family)
+            AnyView(NveWidgetLeafNodeView(
+                node: node,
+                family: family,
+                timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+            ))
         case let .vStack(alignment, spacing, children, overlays, style):
-            VStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
-                ForEach(0..<children.count, id: \.self) { idx in
-                    Child.render(node: children[idx], family: family)
+            AnyView(
+                VStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
+                    ForEach(0..<children.count, id: \.self) { idx in
+                        NveWidgetNodeView(
+                            node: children[idx],
+                            family: family,
+                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                        )
+                    }
                 }
-            }
-            .overlay { overlayLayer(overlays) }
-            .applyWidgetStyle(style)
-            .applyWidgetInteractionAndLink(style)
+                .applyOptionalOverlay(overlays) { overlayLayer($0) }
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+            )
         case let .hStack(alignment, spacing, children, overlays, style):
-            HStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
-                ForEach(0..<children.count, id: \.self) { idx in
-                    Child.render(node: children[idx], family: family)
+            AnyView(
+                HStack(alignment: alignment.swiftUI, spacing: CGFloat(spacing)) {
+                    ForEach(0..<children.count, id: \.self) { idx in
+                        NveWidgetNodeView(
+                            node: children[idx],
+                            family: family,
+                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                        )
+                    }
                 }
-            }
-            .overlay { overlayLayer(overlays) }
-            .applyWidgetStyle(style)
-            .applyWidgetInteractionAndLink(style)
+                .applyOptionalOverlay(overlays) { overlayLayer($0) }
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+            )
         case let .zStack(alignment, children, overlays, style):
-            ZStack(alignment: alignment.swiftUI) {
-                ForEach(0..<children.count, id: \.self) { idx in
-                    Child.render(node: children[idx], family: family)
+            AnyView(
+                ZStack(alignment: alignment.swiftUI) {
+                    ForEach(0..<children.count, id: \.self) { idx in
+                        NveWidgetNodeView(
+                            node: children[idx],
+                            family: family,
+                            timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                        )
+                    }
                 }
-            }
-            .overlay { overlayLayer(overlays) }
-            .applyWidgetStyle(style)
-            .applyWidgetInteractionAndLink(style)
+                .applyOptionalOverlay(overlays) { overlayLayer($0) }
+                .applyWidgetStyle(style)
+                .applyWidgetInteractionAndLink(style)
+            )
         }
     }
 
@@ -274,13 +254,17 @@ public struct NveWidgetContainerView<Child: NveWidgetChildRenderer>: View {
         ZStack {
             ForEach(0..<overlays.count, id: \.self) { idx in
                 let item = overlays[idx]
-                Child.render(node: item.node, family: family)
-                    .applyPadding(item.insets)
-                    .frame(
-                        maxWidth: .infinity,
-                        maxHeight: .infinity,
-                        alignment: item.alignment.swiftUI
-                    )
+                NveWidgetNodeView(
+                    node: item.node,
+                    family: family,
+                    timerProgressSnapshotEpochS: timerProgressSnapshotEpochS
+                )
+                .applyPadding(item.insets)
+                .frame(
+                    maxWidth: .infinity,
+                    maxHeight: .infinity,
+                    alignment: item.alignment.swiftUI
+                )
             }
         }
     }
@@ -290,13 +274,19 @@ public struct NveWidgetContainerView<Child: NveWidgetChildRenderer>: View {
 public struct NveWidgetLeafNodeView: View {
     public nonisolated let node: NveWidgetNode
     public nonisolated let family: NveWidgetFamily
+    public nonisolated let timerProgressSnapshotEpochS: Int64?
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var displayScale
 
-    public nonisolated init(node: NveWidgetNode, family: NveWidgetFamily) {
+    public nonisolated init(
+        node: NveWidgetNode,
+        family: NveWidgetFamily,
+        timerProgressSnapshotEpochS: Int64? = nil
+    ) {
         self.node = node
         self.family = family
+        self.timerProgressSnapshotEpochS = timerProgressSnapshotEpochS
     }
 
     public var body: some View {
@@ -377,7 +367,8 @@ public struct NveWidgetLeafNodeView: View {
         case let .progress(model, tintOverride):
             NveProgressView(
                 model: model,
-                tintOverride: tintOverride?.swiftUIColor(for: colorScheme)
+                tintOverride: tintOverride?.swiftUIColor(for: colorScheme),
+                snapshotEpochS: timerProgressSnapshotEpochS
             )
         case let .dateText(model, textStyle):
             let base = NveDateTextView(model: model)

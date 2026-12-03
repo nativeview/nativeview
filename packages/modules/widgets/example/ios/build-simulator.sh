@@ -190,9 +190,10 @@ printf '%s\n' "$PROVIDER_METADATA" > "$META_TMP/static-metadata-files.txt"
 
 extract_appintents_metadata() {
   local module_name="$1"
-  local bundle_dir="$2"
-  local tmp_dir="$3"
-  shift 3
+  local bundle_id="$2"
+  local bundle_dir="$3"
+  local tmp_dir="$4"
+  shift 4
   : > "$tmp_dir/sources.txt"
   : > "$tmp_dir/constvals.txt"
   for src in "$@"; do
@@ -204,6 +205,9 @@ extract_appintents_metadata() {
   xcrun appintentsmetadataprocessor \
     --toolchain-dir "$TOOLCHAIN_DIR" \
     --module-name "$module_name" \
+    --binary-file "$bundle_dir/$module_name" \
+    --bundle-identifier "$bundle_id" \
+    --compile-time-extraction \
     --sdk-root "$SDK_PATH" \
     --xcode-version "$XCODE_BUILD_VER" \
     --platform-family iOS \
@@ -220,6 +224,7 @@ extract_appintents_metadata() {
 # in-process inside the extension instead of waking the main `.app` process.
 extract_appintents_metadata \
   "NveWidgetsDemoExtension" \
+  "dev.nve.widgets-demo.widgets" \
   "$APPEX_BUNDLE" \
   "$META_TMP/appex" \
   "$SCRIPT_DIR/Sources/DemoBridgeBootstrap.swift" \

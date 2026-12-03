@@ -397,6 +397,47 @@ final class NveWidgetsAdaptiveColorAndRenderTests: XCTestCase {
         XCTAssertEqual(predecoded.pixelWidth, 100)
         XCTAssertEqual(predecoded.pixelHeight, 50)
     }
+
+    func testHasInteractiveControlsDetectsActionsAcrossContainersTogglesAndOverlays() {
+        let action = NveWidgetActionDescriptor(actionId: 7, schemaHash: 11)
+        let staticNode = NveWidgetNode.vStack(
+            alignment: .leading,
+            spacing: 4,
+            children: [
+                .text("Static", textStyle: .default, style: .empty),
+                .leaf(.toggle(NveToggleModel(checked: true, label: "Read-only"), action: nil, tintOverride: nil), style: .empty),
+                .leaf(.progress(NveProgressModel(countsDown: true, timerStartEpochS: 100, timerEndEpochS: 200), tintOverride: nil), style: .empty),
+            ],
+            overlays: [],
+            style: .empty
+        )
+        XCTAssertFalse(staticNode.hasInteractiveControls)
+
+        let withToggleAction = NveWidgetNode.vStack(
+            alignment: .leading,
+            spacing: 4,
+            children: [
+                .leaf(.toggle(NveToggleModel(checked: false, label: "Task"), action: action, tintOverride: nil), style: .empty),
+            ],
+            overlays: [],
+            style: .empty
+        )
+        XCTAssertTrue(withToggleAction.hasInteractiveControls)
+
+        let withButtonOverlay = NveWidgetNode.hStack(
+            alignment: .center,
+            spacing: 4,
+            children: [.text("Title", textStyle: .default, style: .empty)],
+            overlays: [
+                NveWidgetOverlayItem(
+                    alignment: .topTrailing,
+                    node: .text("+5", textStyle: .default, style: NveWidgetNodeStyle(action: action))
+                ),
+            ],
+            style: .empty
+        )
+        XCTAssertTrue(withButtonOverlay.hasInteractiveControls)
+    }
     #endif
     #endif
 }

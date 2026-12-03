@@ -169,7 +169,7 @@ internal struct NveWidgetStyleModifier: ViewModifier {
             ))
             .applyPadding(style.margin)
             .opacity(Double(style.opacity))
-            .privacySensitive(style.privacySensitive)
+            .applyOptionalPrivacySensitive(style.privacySensitive)
             .applyWidgetAccentable(style.accentable)
 
         if let label = style.accessibilityLabel, !label.isEmpty {
@@ -180,8 +180,8 @@ internal struct NveWidgetStyleModifier: ViewModifier {
     }
 }
 
-/// Concrete `ViewModifier` wrapping a node in `Button(intent:)` and/or `Link(destination:)` within
-/// the same `NveWidgetDepthStep` so interactive wrappers never consume extra recursion depth.
+/// Concrete `ViewModifier` wrapping a node in `Button(intent:)` and/or `Link(destination:)`
+/// directly on its owning container or leaf node.
 internal struct NveWidgetInteractionModifier: ViewModifier {
     let action: NveWidgetActionDescriptor?
     let disabled: Bool
@@ -274,9 +274,35 @@ internal extension View {
         }
     }
 
+    @ViewBuilder
+    func applyOptionalOverlay<OverlayContent: View>(
+        _ overlays: [NveWidgetOverlayItem],
+        @ViewBuilder content: ([NveWidgetOverlayItem]) -> OverlayContent
+    ) -> some View {
+        if overlays.isEmpty {
+            self
+        } else {
+            self.overlay { content(overlays) }
+        }
+    }
+
+    @ViewBuilder
+    func applyOptionalPrivacySensitive(_ enabled: Bool) -> some View {
+        if enabled {
+            self.privacySensitive(true)
+        } else {
+            self
+        }
+    }
+
+    @ViewBuilder
     func applyWidgetAccentable(_ enabled: Bool) -> some View {
         #if canImport(WidgetKit)
-        self.widgetAccentable(enabled)
+        if enabled {
+            self.widgetAccentable(true)
+        } else {
+            self
+        }
         #else
         self
         #endif

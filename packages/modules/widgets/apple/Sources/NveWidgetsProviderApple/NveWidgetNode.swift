@@ -347,8 +347,7 @@ public struct NveWidgetOverlayItem: Equatable, Sendable {
 /// Eagerly lowered, `Sendable` widget view tree completely detached from `SceneReader`.
 ///
 /// Overlays, interactive `Button` actions, and `Link` destinations live directly on container/leaf
-/// payloads so 1 `NodeStore` depth level consumes at most 1 `NveWidgetDepthStep` (guaranteeing full
-/// `MAX_WIDGET_DEPTH = 8` rendering without `EmptyView()` truncation).
+/// payloads so arbitrarily nested `NodeStore` trees render cleanly without truncation.
 public indirect enum NveWidgetNode: Equatable, Sendable {
     case empty
     case spacer(minLength: Float?)
@@ -376,6 +375,32 @@ public indirect enum NveWidgetNode: Equatable, Sendable {
     case image(NveWidgetImageModel, style: NveWidgetNodeStyle)
     case separator(color: NveWidgetColor?, thickness: Float, vertical: Bool, style: NveWidgetNodeStyle)
     case leaf(NveWidgetLeaf, style: NveWidgetNodeStyle)
+
+    /// `true` when this node or any descendant/overlay carries an interactive `AppIntent` action.
+    public var hasInteractiveControls: Bool {
+        switch self {
+        case .empty, .spacer:
+            return false
+        case let .vStack(_, _, children, overlays, style),
+             let .hStack(_, _, children, overlays, style),
+             let .zStack(_, children, overlays, style):
+            return style.action != nil
+                || children.contains(where: \.hasInteractiveControls)
+                || overlays.contains { $0.node.hasInteractiveControls }
+        case let .text(_, _, style),
+             let .image(_, style),
+             let .separator(_, _, _, style):
+            return style.action != nil
+        case let .leaf(leaf, style):
+            if style.action != nil {
+                return true
+            }
+            if case let .toggle(_, action, _) = leaf {
+                return action != nil
+            }
+            return false
+        }
+    }
 }
 
 /// Root `Card` background & padding hoisted out to `.containerBackground(for: .widget)`.
@@ -431,18 +456,21 @@ public struct NveWidgetScene: Equatable, Sendable {
     public var widgetURL: URL?
     public var inlineContent: NveWidgetInlineContent?
     public var root: NveWidgetNode
+    public var effectiveEpochS: Int64?
 
     public init(
         family: NveWidgetFamily,
         rootBackground: NveWidgetRootBackground? = nil,
         widgetURL: URL? = nil,
         inlineContent: NveWidgetInlineContent? = nil,
-        root: NveWidgetNode = .empty
+        root: NveWidgetNode = .empty,
+        effectiveEpochS: Int64? = nil
     ) {
         self.family = family
         self.rootBackground = rootBackground
         self.widgetURL = widgetURL
         self.inlineContent = inlineContent
         self.root = root
+        self.effectiveEpochS = effectiveEpochS
     }
 }
