@@ -59,7 +59,7 @@ fn escape_toml_str(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
-/// Extracts any `[patch]` tables from the workspace root `Cargo.toml` so the standalone combined
+/// Extracts any `[patch.*]` tables from the workspace root `Cargo.toml` so the standalone combined
 /// bridge crate resolves identical git/path overrides as the app workspace.
 fn extract_workspace_patch_toml(workspace_root: &Path) -> Result<String, String> {
     let manifest_path = workspace_root.join("Cargo.toml");
@@ -67,15 +67,21 @@ fn extract_workspace_patch_toml(workspace_root: &Path) -> Result<String, String>
         Ok(s) => s,
         Err(_) => return Ok(String::new()),
     };
-    let parsed: toml::Value = toml::from_str(&raw)
-        .map_err(|e| format!("failed to parse '{}': {e}", manifest_path.display()))?;
-    let Some(patch_table) = parsed.get("patch") else {
-        return Ok(String::new());
-    };
-    let mut wrapper = toml::map::Map::new();
-    wrapper.insert("patch".to_owned(), patch_table.clone());
-    toml::to_string_pretty(&toml::Value::Table(wrapper))
-        .map_err(|e| format!("failed to serialize [patch] table: {e}"))
+    let mut out = String::new();
+    let mut in_patch = false;
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && !trimmed.starts_with("[[") {
+            in_patch = trimmed.starts_with("[patch.") || trimmed == "[patch]";
+        } else if trimmed.starts_with("[[") {
+            in_patch = false;
+        }
+        if in_patch {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    Ok(out)
 }
 
 /// Generates `<target_dir>/nve-hosts/xcf-bridge/<crate>/` linking both the app crate (`rlib`) and
@@ -461,7 +467,10 @@ fn build_android_abi_libs(
     let bld_args = cmake_build_args(&build_dir, "nve_android_shell", release, false);
     run_checked("cmake", &bld_args)?;
 
-    let shell_so = locate_cmake_shell_binary(&build_dir, "libnve_android_shell.so", release)?;
+    let shell_so = locate_cmake_shell_binary(&build_dir, "libnve_android_shell", release, ".so")
+        .ok_or_else(|| {
+            format!("built Android shell library libnve_android_shell.so not found under '{}'", build_dir.display())
+        })?;
     let jni_dir = out_dir.join("android/src/main/jniLibs").join(abi.jni_dir());
     copy_file_ensuring_parent(&shell_so, &jni_dir.join("libnve_android_shell.so"))?;
     copy_file_ensuring_parent(

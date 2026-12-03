@@ -480,7 +480,7 @@ impl NveManifest {
             return exe.clone();
         }
         if let Some(name) = &self.app.name {
-            let pascal = export::to_pascal_case(name);
+            let pascal = to_pascal_case(name);
             if !pascal.is_empty() {
                 return pascal;
             }
