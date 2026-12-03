@@ -187,7 +187,7 @@ class RetainedTree {
         users_.for_each_binding(id, [&](uint32_t view_idx, uint16_t slot) {
           if (slot == ResourceUsers::kCoreSlot || slot == ResourceUsers::kLegacyModuleSlot) {
             resource_work_.push_back(view_idx);
-          } else if (slot < 128u) {
+          } else if (slot < 128u && scene.has_table(view_idx, static_cast<uint8_t>(slot))) {
             batch_.res_dirty.push(static_cast<uint8_t>(slot), view_idx);
           }
         });
@@ -200,24 +200,11 @@ class RetainedTree {
       }
       resource_work_.clear();
     }
-    // Inherited typography: a changed resolved style re-renders descendants until it stops changing.
-    for (size_t q = 0; q < cascade_.size(); ++q) {
-      const uint32_t i = cascade_[q];
-      if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i)) {
-        visit(scene, tables, adapter, i);
-      }
-    }
-    cascade_.clear();
-    batch_.flush_mounts(scene, tables, adapter);
-    batch_.res_dirty.finalize();
-    batch_.mounted_by_slot.finalize();
-    batch_.notify_paint_invalidations(scene, entries_, adapter);
-    batch_.sync_tables(scene, tables, entries_, users_, adapter, full);
-
+    drain_cascade(scene, tables, adapter);
     if (!full) {
       for (const uint32_t i : scene.moved_indices()) {
         if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i)) {
-          move(scene, tables, adapter, i);
+          schedule_move(scene, tables, adapter, i);
         }
       }
       // Pure scroll/resize anchor updates may move an open overlay without marking it dirty/moved.
@@ -228,10 +215,23 @@ class RetainedTree {
         if (oi < entries_.size() && entries_[oi].live && entries_[oi].stamp != epoch_ &&
             (was == nullptr || was->x != ov.x || was->y != ov.y || was->width != ov.width ||
              was->height != ov.height)) {
-          move(scene, tables, adapter, oi);
+          schedule_move(scene, tables, adapter, oi);
         }
       }
-      batch_.flush_mounts(scene, tables, adapter);
+      drain_cascade(scene, tables, adapter);
+    }
+    batch_.flush_mounts(scene, tables, adapter);
+    batch_.res_dirty.finalize();
+    batch_.removed_by_slot.finalize();
+    batch_.notify_paint_invalidations(scene, entries_, adapter);
+    batch_.sync_tables(scene, tables, entries_, users_, adapter, full);
+    if constexpr (MovingAdapter<Adapter>) {
+      for (const uint32_t i : move_work_) {
+        if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i)) {
+          move_live(scene, tables, adapter, i);
+        }
+      }
+      move_work_.clear();
     }
     // Children of every dirty node, plus the parents of views (re)created under a clean parent.
     for (const uint32_t i : work_) relink_.push_back(i);
@@ -260,22 +260,20 @@ class RetainedTree {
     return updated_;
   }
 
-  /// Destroys every view.
   void clear(Adapter& adapter) {
     if constexpr (TopLayerAdapter<Adapter>) {
-      if (!prev_top_layers_.empty()) {
-        adapter.set_top_layers({});
-      }
+      if (!prev_top_layers_.empty()) adapter.set_top_layers({});
     }
-    overlays_.clear();
-    top_layer_facts_ = {};
-    top_layers_.clear();
-    prev_top_layers_.clear();
-    for (uint32_t i = 0; i < entries_.size(); ++i) {
-      if (entries_[i].live) destroy_immediate(i, adapter);
-    }
-    initialized_ = false;
+    overlays_.clear(); top_layer_facts_ = {}; top_layers_.clear(); prev_top_layers_.clear();
     incremental_ = false;
+    for (uint32_t i = 0; i < entries_.size(); ++i) {
+      if (entries_[i].live) queue_destroy(i, adapter);
+      else entries_[i].contents = entries_[i].batch_mounted = false;
+    }
+    batch_.flush_unmounts(adapter);
+    batch_.clear();
+    users_.reset();
+    initialized_ = false;
     last_frame_ = 0u;
   }
 
@@ -320,26 +318,28 @@ class RetainedTree {
 
  private:
   struct Entry {
-    uint32_t id = 0u;
-    uint32_t tag = 0u;
-    uint32_t stamp = 0u;        // last epoch this node was visited
-    uint32_t resolved = 0u;     // epoch of `style`
-    uint32_t linked = 0u;       // last epoch its children were handed to the adapter
-    uint32_t batch_stamp = 0u;  // scratch deduplication stamp for table-major batches
-    bool live = false;          // owns a view (`handle`)
-    bool contents = false;      // mirrored `display: contents` node `id`: no view
+    uint32_t id = 0u, tag = 0u, stamp = 0u, resolved = 0u, linked = 0u, batch_stamp = 0u;
+    uint32_t table_set[4]{};
+    bool live = false, contents = false, batch_mounted = false;
     [[nodiscard]] bool mirrored() const noexcept { return live || contents; }
     Handle handle{};
-    TextStyle style;             // resolved in epoch `resolved` (borrows that sync's scene)
-    TextStyle applied;           // last style handed to the adapter, without `font_family`
-    std::string applied_family;  // ... whose family is owned here
+    TextStyle style, applied;
+    std::string applied_family;
   };
 
   void clear_scratch() noexcept {
-    resource_work_.clear();
+    resource_work_.clear(); cascade_.clear(); move_work_.clear(); relink_.clear(); batch_.clear();
+  }
+
+  void drain_cascade(const SceneReader& scene, const SceneTables& tables, Adapter& adapter) {
+    // Inherited typography: a changed resolved style re-renders descendants until it stops changing.
+    for (size_t q = 0u; q < cascade_.size(); ++q) {
+      const uint32_t i = cascade_[q];
+      if (i < entries_.size() && entries_[i].stamp != epoch_ && scene.is_live(i) && !scene.is_inline(i)) {
+        visit(scene, tables, adapter, i);
+      }
+    }
     cascade_.clear();
-    relink_.clear();
-    batch_.clear();
   }
 
   [[nodiscard]] static bool same_applied(const Entry& e, const TextStyle& s) noexcept {
@@ -352,12 +352,6 @@ class RetainedTree {
     e.applied = s;
     e.applied.font_family = {};
     e.applied_family.assign(s.font_family);
-  }
-
-  [[nodiscard]] bool should_recreate_on_tag(Adapter& adapter, uint32_t old_tag, uint32_t new_tag) const noexcept {
-    if (old_tag == new_tag) return false;
-    if constexpr (TagRecreationAdapter<Adapter>) return adapter.recreates_on_tag_change(old_tag, new_tag);
-    return mode_ == TreeSyncMode::RetainedView;
   }
 
   void set_node_resources(uint32_t i, Adapter& adapter, const NodeData& node) {
@@ -374,29 +368,18 @@ class RetainedTree {
 
   void destroy_immediate(uint32_t i, Adapter& adapter) {
     Entry& e = entries_[i];
+    if (incremental_ && e.live) batch_.record_removed_tables(adapter, e.table_set, e.id);
     if (e.live && i != kRootIndex) adapter.destroy(e.id, e.handle);
     users_.clear(i);
-    e.live = false;
-    e.contents = false;
+    e.live = e.contents = e.batch_mounted = false;
+    e.table_set[0] = e.table_set[1] = e.table_set[2] = e.table_set[3] = 0u;
     e.handle = Handle{};
   }
 
   void queue_destroy(uint32_t i, Adapter& adapter) {
-    Entry& e = entries_[i];
-    if constexpr (BatchMountAdapter<Adapter>) {
-      if (e.live && i != kRootIndex) {
-        const uint8_t old_slot = tag_primary_slot(e.tag);
-        if (adapter.handles_slot_batch(old_slot)) {
-          batch_.unmounts.push(old_slot, UnmountItem<Handle>{e.id, i, e.tag, std::move(e.handle)});
-          users_.clear(i);
-          e.live = false;
-          e.contents = false;
-          e.handle = Handle{};
-          return;
-        }
-      }
+    if (!batch_.try_queue_unmount(entries_[i], i, adapter, users_, incremental_)) {
+      destroy_immediate(i, adapter);
     }
-    destroy_immediate(i, adapter);
   }
 
   /// Calls `f(child)` for every scene child of live node `i` in document order, descending into
@@ -478,7 +461,8 @@ class RetainedTree {
     return entries_[i].style;
   }
 
-  void visit(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i) {
+  void visit(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i,
+             bool from_move = false) {
     Entry& e = entries_[i];
     e.stamp = epoch_;
     if (is_display_contents(scene, i)) {
@@ -486,51 +470,32 @@ class RetainedTree {
       visit_contents(scene, adapter, i, style);
       return;
     }
-    if constexpr (SlotTagAdapter<Adapter> && BatchMountAdapter<Adapter>) {
-      if (i != kRootIndex) {
-        const NveNodeRow& row = *scene.row(i);
-        if (adapter.handles_slot_batch(row.primary_slot)) {
-          const uint32_t id = make_node_id(i, row.generation);
-          const uint32_t new_tag = make_node_tag(row.primary_slot, static_cast<uint16_t>(adapter.subtag(scene, tables, i)));
-          e.contents = false;
-          if (e.live && (e.id != id || should_recreate_on_tag(adapter, e.tag, new_tag))) queue_destroy(i, adapter);
-          if (!e.live) {
-            e.id = id;
-            e.tag = new_tag;
-            e.live = true;
-            batch_.mounts.push(row.primary_slot, MountItem<Handle>{id, i, new_tag, &e.handle});
-            batch_.mounted_by_slot.push(row.primary_slot, id);
-            relink_.push_back(i);
-            const uint32_t parent = box_parent(scene, i, row);
-            if (parent != 0u) relink_.push_back(node_index(parent));
-            top_layers_dirty_ = top_layers_dirty_ || tables.overlay.has(i);
-          } else {
-            e.tag = new_tag;
-            if constexpr (BatchChromeAdapter<Adapter>) adapter.sync_node_chrome(scene, tables, e.handle, i);
-          }
-          if (tables.typography.has(i)) {
-            const TextStyle style = resolve_style(scene, tables, i);
-            if (!same_applied(e, style)) {
-              store_applied(e, style);
-              if (scene.paragraph_of(i) == nullptr) {
-                for (const uint32_t child : scene.node_children(i).value_or(std::span<const uint32_t>())) {
-                  cascade_.push_back(node_index(child));
+    if (batch_.try_visit_batch(
+            scene, tables, adapter, mode_, e, i, from_move, users_, relink_, top_layers_dirty_,
+            [&] { queue_destroy(i, adapter); },
+            [&](bool was_live) {
+              const TextStyle style = resolve_style(scene, tables, i);
+              if (!was_live || !same_applied(e, style)) {
+                store_applied(e, style);
+                if (scene.paragraph_of(i) == nullptr) {
+                  for (const uint32_t child : scene.node_children(i).value_or(std::span<const uint32_t>())) {
+                    cascade_.push_back(node_index(child));
+                  }
                 }
               }
-            }
-          }
-          ++updated_;
-          return;
-        }
-      }
+            })) {
+      ++updated_;
+      return;
     }
     const TextStyle style = resolve_style(scene, tables, i);
     const NodeData node = read_node(scene, tables, i, style);
     const bool style_changed = !e.live || !same_applied(e, style);
     if (i == kRootIndex) {
+      if (!e.live) batch_.mounted_nodes.push_back(node.id);
       adapter.update_root(node);
       e.id = node.id;
       e.live = true;
+      e.batch_mounted = false;
     } else {
       uint32_t tag = 0u;
       if constexpr (SlotTagAdapter<Adapter>) {
@@ -539,14 +504,14 @@ class RetainedTree {
         tag = adapter.tag(node);
       }
       e.contents = false;  // contents -> box: the new view adopts the children its ancestor held
-      if (e.live && (e.id != node.id || should_recreate_on_tag(adapter, e.tag, tag))) queue_destroy(i, adapter);
+      if (e.live && (e.id != node.id || should_recreate_node(adapter, mode_, e, tag, false))) queue_destroy(i, adapter);
       if (!e.live) {
         e.handle = adapter.create(node);
         e.id = node.id;
         e.tag = tag;
         e.live = true;
-        // A new view joins its parent and adopts its children (also when recreated by a cascade);
-        // a new overlay root view must be (re)mounted in the top layer.
+        e.batch_mounted = false;
+        batch_.mounted_nodes.push_back(node.id);
         relink_.push_back(i);
         if (node.parent != 0u) relink_.push_back(node_index(node.parent));
         top_layers_dirty_ = top_layers_dirty_ || tables.overlay.has(i);
@@ -555,6 +520,7 @@ class RetainedTree {
       }
       adapter.update(e.handle, node);
     }
+    copy_entry_table_set<Adapter>(e, scene.row(i));
     set_node_resources(i, adapter, node);
     store_applied(e, style);
     ++updated_;
@@ -563,19 +529,25 @@ class RetainedTree {
     }
   }
 
-  /// A node whose geometry alone changed: `move` when its view is current, else a full visit.
-  void move(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i) {
-    Entry& e = entries_[i];
+  /// Defers live `MovingAdapter::move` until after `flush_mounts`, or falls back to `visit` now so
+  /// any late-mounted batch views enter `flush_mounts` + `sync_tables` on the same frame.
+  void schedule_move(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i) {
     if constexpr (MovingAdapter<Adapter>) {
-      const std::optional<NodeGeometry> g = read_geometry(scene, tables, i);
-      if (g && i != kRootIndex && e.live && e.id == g->id) {
-        e.stamp = epoch_;
-        adapter.move(e.handle, *g);
-        ++moved_;
+      if (i != kRootIndex && entries_[i].live && entries_[i].id == scene.node_id(i)) {
+        move_work_.push_back(i);
         return;
       }
     }
-    visit(scene, tables, adapter, i);
+    visit(scene, tables, adapter, i, true);
+  }
+
+  void move_live(const SceneReader& scene, const SceneTables& tables, Adapter& adapter, uint32_t i) {
+    Entry& e = entries_[i];
+    if (const std::optional<NodeGeometry> g = read_geometry(scene, tables, i); g && e.live && e.id == g->id) {
+      e.stamp = epoch_;
+      adapter.move(e.handle, *g);
+      ++moved_;
+    }
   }
 
   /// Hands live node `i`'s child views to the adapter (`relink_` may name dead or recycled slots).
@@ -615,26 +587,17 @@ class RetainedTree {
   TreeSyncMode mode_ = TreeSyncMode::RetainedView;
   std::vector<Entry> entries_;
   ResourceUsers users_;
-  std::vector<uint32_t> work_;
-  std::vector<uint32_t> resource_work_;
-  std::vector<uint32_t> cascade_;
-  std::vector<uint32_t> relink_;
-  std::vector<uint32_t> chain_;
+  std::vector<uint32_t> work_, resource_work_, cascade_, move_work_, relink_, chain_;
   std::vector<std::span<const uint32_t>> flat_;
   std::vector<Handle*> kids_;
   BatchSyncState<Handle> batch_;
   std::vector<NveOverlayItem> overlays_;
-  TopLayerFacts top_layer_facts_;  // the last sync's `close_target` / `topmost_modal`
-  std::vector<TopLayerEntry<Handle>> top_layers_;
-  std::vector<TopLayerEntry<Handle>> prev_top_layers_;
+  TopLayerFacts top_layer_facts_;
+  std::vector<TopLayerEntry<Handle>> top_layers_, prev_top_layers_;
   uint64_t last_frame_ = 0u;
-  uint32_t scene_epoch_ = 0u;
-  uint32_t epoch_ = 0u;
-  size_t updated_ = 0u;
-  size_t moved_ = 0u;
-  bool initialized_ = false;
-  bool incremental_ = false;
-  bool top_layers_dirty_ = false;  // an overlay root view was (re)created since the last handoff
+  uint32_t scene_epoch_ = 0u, epoch_ = 0u;
+  size_t updated_ = 0u, moved_ = 0u;
+  bool initialized_ = false, incremental_ = false, top_layers_dirty_ = false;
 };
 
 }  // namespace nve::host

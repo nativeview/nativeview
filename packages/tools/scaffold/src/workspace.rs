@@ -123,6 +123,7 @@ pub fn edit_root_manifest(
 
 const CLI_MANIFEST_REL: &str = "packages/tools/cli/Cargo.toml";
 const CLI_MODULES_MARKER: &str = "# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nve]`)";
+const CLI_MODULES_END_MARKER: &str = "# end capability modules";
 
 /// Adds a table-declaring module root crate to `packages/tools/cli/Cargo.toml` in sorted order so
 /// `packages/tools/cli/build.rs` auto-registers its `[package.metadata.nve].tables`.
@@ -134,23 +135,23 @@ pub fn edit_cli_manifest(repo_root: &Path, name: &CapName) -> Result<PlannedFile
             "{CLI_MANIFEST_REL} is missing capability-module anchor `{CLI_MODULES_MARKER}`"
         )));
     };
-    let mut end = start + 1;
-    while end < lines.len()
-        && lines[end].starts_with("nve-")
-        && lines[end].ends_with("= { workspace = true }")
-        && !lines[end].starts_with("nve-wire ")
-        && !lines[end].starts_with("nve-backend-")
-        && !lines[end].starts_with("nve-layout ")
-        && !lines[end].starts_with("nve-mdx ")
-        && !lines[end].starts_with("nve-bench-")
-        && !lines[end].starts_with("nve-progress-")
-        && !lines[end].starts_with("nve-scaffold ")
-    {
-        end += 1;
-    }
+    let Some(rel_end) = lines[start + 1..].iter().position(|l| l.trim() == CLI_MODULES_END_MARKER) else {
+        return Err(ScaffoldError(format!(
+            "{CLI_MANIFEST_REL} is missing capability-module end anchor `{CLI_MODULES_END_MARKER}`"
+        )));
+    };
+    let end = start + 1 + rel_end;
     let pkg = format!("nve-{}", name.kebab);
     let new_line = format!("{pkg} = {{ workspace = true }}");
     let slice = &lines[start + 1..end];
+    if slice
+        .iter()
+        .any(|l| !l.starts_with("nve-") || !l.ends_with("= { workspace = true }"))
+    {
+        return Err(ScaffoldError(format!(
+            "{CLI_MANIFEST_REL} capability-module block must only contain `nve-* = {{ workspace = true }}` entries"
+        )));
+    }
     if slice.windows(2).any(|w| w[0] >= w[1]) {
         return Err(ScaffoldError(format!(
             "{CLI_MANIFEST_REL} capability-module block must stay sorted"

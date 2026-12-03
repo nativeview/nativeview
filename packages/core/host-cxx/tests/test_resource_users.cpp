@@ -10,6 +10,7 @@
 
 #include "check.h"
 #include "nve/host/resource_users.hpp"
+#include "nve/host/retained_tree_batch.hpp"
 
 namespace {
 
@@ -146,6 +147,69 @@ void test_overflow_slots_removal_and_reuse() {
          std::vector<std::pair<uint32_t, uint16_t>>{{2u, 12u}, {3u, ResourceUsers::kCoreSlot}}));
   u.reset();
   CHECK(u.referenced() == 0u && u.overflow_live() == 0u && u.overflow_pool_size() == 0u);
+
+  // Deterministic `add_extra` and `clear_extra` coverage.
+  u.set(1u, {55u, 0u, 0u, 0u});
+  u.add_extra(1u, 0u, 4u);  // zero id ignored
+  u.add_extra(1u, 600u, 4u);
+  u.add_extra(1u, 601u, 4u);
+  u.add_extra(1u, 602u, 8u);
+  CHECK(u.overflow_live() == 3u);
+  CHECK((bindings_of(u, 600u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 4u}}));
+  CHECK((bindings_of(u, 602u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 8u}}));
+  u.clear_extra(1u);
+  CHECK(u.overflow_live() == 0u);
+  CHECK(users_of(u, 600u).empty() && users_of(u, 601u).empty() && users_of(u, 602u).empty());
+  // Core slots survive `clear_extra`.
+  CHECK((bindings_of(u, 55u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, ResourceUsers::kCoreSlot}}));
+}
+
+void test_reset_overflow_capacity_scaling_and_binder_safety() {
+  // Steady-state > 1024 overflow bindings keep capacity across reset (no drop to 0).
+  ResourceUsers u;
+  u.reserve_views(2000u);
+  for (uint32_t v = 0u; v < 1500u; ++v) u.add_extra(v, 1000u + v, 3u);
+  const size_t cap_before = u.overflow_pool_capacity();
+  CHECK(cap_before >= 1500u);
+  u.reset();
+  CHECK(u.overflow_live() == 0u && u.overflow_pool_size() == 0u);
+  CHECK(u.overflow_pool_capacity() == cap_before);
+
+  // Huge spike cleared back to 0 shrinks on reset.
+  ResourceUsers spike;
+  spike.reserve_views(8000u);
+  for (uint32_t v = 0u; v < 8000u; ++v) spike.add_extra(v, 1000u + v, 3u);
+  CHECK(spike.overflow_pool_capacity() >= 8000u);
+  for (uint32_t v = 0u; v < 8000u; ++v) spike.clear_extra(v);
+  spike.reset();
+  CHECK(spike.overflow_pool_capacity() <= 1024u);
+
+  // `ResourceBinder` accepts packed `NodeId` (non-zero generation in top 8 bits) and bounds-checks OOB.
+  ResourceUsers bounded;
+  bounded.reserve_views(8u);
+  nve::host::ResourceBinder binder(bounded, 5u);
+  const uint32_t packed_id = (7u << 24u) | 3u;
+  const uint32_t ids[] = {701u, 702u};
+  binder.set(packed_id, ids);
+  CHECK(bounded.overflow_live() == 2u);
+  CHECK((bindings_of(bounded, 701u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, 5u}}));
+  CHECK((bindings_of(bounded, 702u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, 5u}}));
+  binder.set_one(packed_id, 703u);
+  CHECK(bounded.overflow_live() == 1u);
+  CHECK((bindings_of(bounded, 703u) == std::vector<std::pair<uint32_t, uint16_t>>{{3u, 5u}}));
+  binder.clear(packed_id);
+  CHECK(bounded.overflow_live() == 0u);
+
+  // Out-of-bounds packed NodeId and raw index must be harmless no-ops (ASan/UBSan clean).
+  const uint32_t oob_packed = (9u << 24u) | 99999u;
+  binder.set(oob_packed, ids);
+  binder.set_one(oob_packed, 704u);
+  binder.clear(oob_packed);
+  bounded.set(99999u, {1u, 2u, 3u, 4u});
+  bounded.add_extra(99999u, 705u, 5u);
+  bounded.clear_extra(99999u);
+  bounded.clear(99999u);
+  CHECK(bounded.overflow_live() == 0u && bounded.referenced() == 0u);
 }
 
 void test_random_overflow_ops_match_an_oracle() {
@@ -159,7 +223,7 @@ void test_random_overflow_ops_match_an_oracle() {
   std::mt19937 rng(99u);
   for (int step = 0; step < 12000; ++step) {
     const uint32_t view = rng() % kViews;
-    switch (rng() % 9u) {
+    switch (rng() % 11u) {
       case 0:
         u.clear(view);
         core_oracle[view] = {};
@@ -184,6 +248,18 @@ void test_random_overflow_ops_match_an_oracle() {
         for (uint32_t& id : next) id = rng() % 3u == 0u ? 0u : ids[rng() % ids.size()];
         u.set(view, next);
         core_oracle[view] = next;
+        break;
+      }
+      case 5: {
+        u.clear_extra(view);
+        extra_oracle[view].clear();
+        break;
+      }
+      case 6: {
+        const uint16_t s = tag_slots[rng() % tag_slots.size()];
+        const uint32_t rid = rng() % 4u == 0u ? 0u : ids[rng() % ids.size()];
+        u.add_extra(view, rid, s);
+        if (rid != 0u) extra_oracle[view][s].push_back(rid);
         break;
       }
       default: {
@@ -234,6 +310,7 @@ int main() {
   test_random_ops_match_an_oracle();
   test_memory_is_bounded_by_referenced_ids_not_id_values();
   test_overflow_slots_removal_and_reuse();
+  test_reset_overflow_capacity_scaling_and_binder_safety();
   test_random_overflow_ops_match_an_oracle();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_resource_users_test: %d failure(s)\n", g_failures);

@@ -22,12 +22,23 @@ pub const CMAKE_CATALOG_PATH: &str = "cxx/cmake/NveModuleCatalog.generated.cmake
 
 const OS_KEYS: &[&str] = &["apple", "linux", "windows"];
 const BACKEND_KEYS: &[&str] = &["apple", "gtk", "qt", "windows"];
+const DIRECT_HOST_KEYS: &[&str] = &[
+    "snake", "os_spec", "routing", "default_os_link", "apple_os_target", "apple_ios",
+    "apple_extra_subdir", "apple_extra_guard", "optional", "core_accessor_name",
+    "apple", "linux", "windows",
+];
+const DIRECT_HOST_OS_KEYS: &[&str] = &[
+    "subdir", "guard_target", "target", "raw_targets", "include", "members", "set_sink",
+    "register", "activate", "unregister", "core_accessor_type", "core_accessor_expr",
+    "apple_host_only",
+];
+const COMPONENT_KEYS: &[&str] = &["snake", "optional", "apple", "gtk", "qt", "windows"];
+const COMPONENT_BACKEND_KEYS: &[&str] = &[
+    "subdir", "target", "raw_targets", "header", "objc", "factory", "direct_host_arg",
+];
 const ROUTING_KINDS: &[&str] = &[
-    "pure_os",
-    "header_fallback_non_apple",
-    "linux_toolkit_exception",
-    "window_toolkit_exception",
-    "os_only",
+    "pure_os", "header_fallback_non_apple", "linux_toolkit_exception",
+    "window_toolkit_exception", "os_only",
 ];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -92,61 +103,193 @@ fn io(path: &Path, e: impl std::fmt::Display) -> CodegenError {
     CodegenError::Io { path: path.display().to_string(), message: e.to_string() }
 }
 
-fn get_bool(tbl: &toml::Table, key: &str, default: bool) -> bool {
-    tbl.get(key).and_then(toml::Value::as_bool).unwrap_or(default)
+fn reject_unknown_keys(tbl: &toml::Table, allowed: &[&str], ctx: &str) -> Result<(), CodegenError> {
+    for key in tbl.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(CodegenError::validation(format!(
+                "{ctx}: unknown key `{key}` (allowed: {})",
+                allowed.join(", ")
+            )));
+        }
+    }
+    Ok(())
 }
 
-fn get_str(tbl: &toml::Table, key: &str) -> Option<String> {
-    tbl.get(key).and_then(toml::Value::as_str).map(str::to_owned)
+fn opt_bool(tbl: &toml::Table, key: &str, default: bool, ctx: &str) -> Result<bool, CodegenError> {
+    match tbl.get(key) {
+        None => Ok(default),
+        Some(v) => v
+            .as_bool()
+            .ok_or_else(|| CodegenError::validation(format!("{ctx}: `{key}` must be a boolean"))),
+    }
+}
+
+fn opt_str(tbl: &toml::Table, key: &str, ctx: &str) -> Result<Option<String>, CodegenError> {
+    match tbl.get(key) {
+        None => Ok(None),
+        Some(v) => v
+            .as_str()
+            .map(|s| Some(s.to_owned()))
+            .ok_or_else(|| CodegenError::validation(format!("{ctx}: `{key}` must be a string"))),
+    }
 }
 
 fn req_str(tbl: &toml::Table, key: &str, ctx: &str) -> Result<String, CodegenError> {
-    get_str(tbl, key).ok_or_else(|| CodegenError::validation(format!("{ctx}: missing string key `{key}`")))
+    match opt_str(tbl, key, ctx)? {
+        Some(s) if !s.is_empty() => Ok(s),
+        Some(_) => Err(CodegenError::validation(format!("{ctx}: `{key}` must not be empty"))),
+        None => Err(CodegenError::validation(format!("{ctx}: missing string key `{key}`"))),
+    }
 }
 
-fn get_str_list(tbl: &toml::Table, key: &str) -> Result<Vec<String>, CodegenError> {
+fn opt_table<'a>(tbl: &'a toml::Table, key: &str, ctx: &str) -> Result<Option<&'a toml::Table>, CodegenError> {
+    match tbl.get(key) {
+        None => Ok(None),
+        Some(v) => v
+            .as_table()
+            .map(Some)
+            .ok_or_else(|| CodegenError::validation(format!("{ctx}: `{key}` must be a TOML table"))),
+    }
+}
+
+fn get_str_list(tbl: &toml::Table, key: &str, ctx: &str) -> Result<Vec<String>, CodegenError> {
     let Some(val) = tbl.get(key) else {
         return Ok(Vec::new());
     };
     let arr = val
         .as_array()
-        .ok_or_else(|| CodegenError::validation(format!("`{key}` must be an array of strings")))?;
+        .ok_or_else(|| CodegenError::validation(format!("{ctx}: `{key}` must be an array of strings")))?;
     arr.iter()
         .map(|v| {
             v.as_str()
                 .map(str::to_owned)
-                .ok_or_else(|| CodegenError::validation(format!("`{key}` entries must be strings")))
+                .ok_or_else(|| CodegenError::validation(format!("{ctx}: `{key}` entries must be strings")))
         })
         .collect()
 }
 
+fn validate_cap_dir(val: &str, ctx: &str) -> Result<(), CodegenError> {
+    let valid = !val.is_empty()
+        && val.bytes().next().is_some_and(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        && val
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_');
+    if !valid {
+        return Err(CodegenError::validation(format!(
+            "{ctx}: invalid module directory name `{val}` for CMake catalog"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_ident(val: &str, key: &str, ctx: &str) -> Result<(), CodegenError> {
+    let valid = !val.is_empty()
+        && val.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && val.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !valid {
+        return Err(CodegenError::validation(format!(
+            "{ctx}: `{key}` value `{val}` must be a valid ASCII identifier"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_cmake_target(val: &str, key: &str, ctx: &str) -> Result<(), CodegenError> {
+    let valid = !val.is_empty()
+        && val
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b':' | b'.' | b'+'));
+    if !valid {
+        return Err(CodegenError::validation(format!(
+            "{ctx}: `{key}` value `{val}` contains characters unsafe for CMake target tokens"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_rel_subdir(val: &str, key: &str, ctx: &str) -> Result<(), CodegenError> {
+    let valid = !val.is_empty()
+        && !val.starts_with('/')
+        && val.split('/').all(|seg| !seg.is_empty() && seg != "..")
+        && val
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'/'));
+    if !valid {
+        return Err(CodegenError::validation(format!(
+            "{ctx}: `{key}` value `{val}` must be a safe relative path"
+        )));
+    }
+    Ok(())
+}
+
+fn validate_single_line(val: &str, key: &str, ctx: &str) -> Result<(), CodegenError> {
+    if val.contains('\n') || val.contains('\r') {
+        return Err(CodegenError::validation(format!("{ctx}: `{key}` must be single-line")));
+    }
+    Ok(())
+}
+
 fn parse_direct_host_os(tbl: &toml::Table, ctx: &str) -> Result<DirectHostOsBinding, CodegenError> {
+    reject_unknown_keys(tbl, DIRECT_HOST_OS_KEYS, ctx)?;
+    let subdir = req_str(tbl, "subdir", ctx)?;
+    let guard_target = req_str(tbl, "guard_target", ctx)?;
+    let target = req_str(tbl, "target", ctx)?;
+    let raw_targets = get_str_list(tbl, "raw_targets", ctx)?;
+    let include = req_str(tbl, "include", ctx)?;
+    let core_accessor_type = opt_str(tbl, "core_accessor_type", ctx)?.unwrap_or_default();
+    let core_accessor_expr = opt_str(tbl, "core_accessor_expr", ctx)?.unwrap_or_default();
+    validate_rel_subdir(&subdir, "subdir", ctx)?;
+    validate_cmake_target(&guard_target, "guard_target", ctx)?;
+    validate_cmake_target(&target, "target", ctx)?;
+    for raw in &raw_targets {
+        validate_cmake_target(raw, "raw_targets", ctx)?;
+    }
+    validate_single_line(&include, "include", ctx)?;
+    validate_single_line(&core_accessor_type, "core_accessor_type", ctx)?;
+    validate_single_line(&core_accessor_expr, "core_accessor_expr", ctx)?;
     Ok(DirectHostOsBinding {
-        subdir: req_str(tbl, "subdir", ctx)?,
-        guard_target: req_str(tbl, "guard_target", ctx)?,
-        target: req_str(tbl, "target", ctx)?,
-        raw_targets: get_str_list(tbl, "raw_targets")?,
-        include: req_str(tbl, "include", ctx)?,
-        members: get_str(tbl, "members").unwrap_or_default(),
-        set_sink: get_str(tbl, "set_sink").unwrap_or_default(),
-        register: get_str(tbl, "register").unwrap_or_default(),
-        activate: get_str(tbl, "activate").unwrap_or_default(),
-        unregister: get_str(tbl, "unregister").unwrap_or_default(),
-        core_accessor_type: get_str(tbl, "core_accessor_type").unwrap_or_default(),
-        core_accessor_expr: get_str(tbl, "core_accessor_expr").unwrap_or_default(),
-        apple_host_only: get_bool(tbl, "apple_host_only", false),
+        subdir,
+        guard_target,
+        target,
+        raw_targets,
+        include,
+        members: opt_str(tbl, "members", ctx)?.unwrap_or_default(),
+        set_sink: opt_str(tbl, "set_sink", ctx)?.unwrap_or_default(),
+        register: opt_str(tbl, "register", ctx)?.unwrap_or_default(),
+        activate: opt_str(tbl, "activate", ctx)?.unwrap_or_default(),
+        unregister: opt_str(tbl, "unregister", ctx)?.unwrap_or_default(),
+        core_accessor_type,
+        core_accessor_expr,
+        apple_host_only: opt_bool(tbl, "apple_host_only", false, ctx)?,
     })
 }
 
 fn parse_component_backend(tbl: &toml::Table, ctx: &str) -> Result<ComponentBackendBinding, CodegenError> {
+    reject_unknown_keys(tbl, COMPONENT_BACKEND_KEYS, ctx)?;
+    let subdir = req_str(tbl, "subdir", ctx)?;
+    let target = req_str(tbl, "target", ctx)?;
+    let raw_targets = get_str_list(tbl, "raw_targets", ctx)?;
+    let header = req_str(tbl, "header", ctx)?;
+    let factory = req_str(tbl, "factory", ctx)?;
+    let direct_host_arg = opt_str(tbl, "direct_host_arg", ctx)?;
+    validate_rel_subdir(&subdir, "subdir", ctx)?;
+    validate_cmake_target(&target, "target", ctx)?;
+    for raw in &raw_targets {
+        validate_cmake_target(raw, "raw_targets", ctx)?;
+    }
+    validate_single_line(&header, "header", ctx)?;
+    validate_single_line(&factory, "factory", ctx)?;
+    if let Some(ref arg) = direct_host_arg {
+        validate_ident(arg, "direct_host_arg", ctx)?;
+    }
     Ok(ComponentBackendBinding {
-        subdir: req_str(tbl, "subdir", ctx)?,
-        target: req_str(tbl, "target", ctx)?,
-        raw_targets: get_str_list(tbl, "raw_targets")?,
-        header: req_str(tbl, "header", ctx)?,
-        objc: get_bool(tbl, "objc", false),
-        factory: req_str(tbl, "factory", ctx)?,
-        direct_host_arg: get_str(tbl, "direct_host_arg"),
+        subdir,
+        target,
+        raw_targets,
+        header,
+        objc: opt_bool(tbl, "objc", false, ctx)?,
+        factory,
+        direct_host_arg,
     })
 }
 
@@ -156,59 +299,89 @@ fn parse_module_manifest(
 ) -> Result<(Option<DirectHostEntry>, Option<ComponentPluginEntry>), CodegenError> {
     let text = std::fs::read_to_string(manifest).map_err(|e| io(manifest, e))?;
     let root: toml::Table = text.parse().map_err(|e| io(manifest, e))?;
-    let Some(nve) = root
+    let ctx_base = format!("{MODULES_DIR}/{cap_dir}/Cargo.toml");
+    let Some(nve_val) = root
         .get("package")
         .and_then(|p| p.get("metadata"))
         .and_then(|m| m.get("nve"))
-        .and_then(toml::Value::as_table)
     else {
         return Ok((None, None));
     };
+    let nve = nve_val
+        .as_table()
+        .ok_or_else(|| CodegenError::validation(format!("{ctx_base}: `[package.metadata.nve]` must be a table")))?;
 
     let default_snake = cap_dir.replace('-', "_");
-    let ctx_base = format!("{MODULES_DIR}/{cap_dir}/Cargo.toml");
 
-    let direct_host = if let Some(dh) = nve.get("direct_host").and_then(toml::Value::as_table) {
-        let snake = get_str(dh, "snake").unwrap_or_else(|| default_snake.clone());
-        let routing = get_str(dh, "routing");
+    let direct_host = if let Some(dh) = opt_table(nve, "direct_host", &ctx_base)? {
+        let dh_ctx = format!("{ctx_base} [package.metadata.nve.direct_host]");
+        validate_cap_dir(cap_dir, &dh_ctx)?;
+        reject_unknown_keys(dh, DIRECT_HOST_KEYS, &dh_ctx)?;
+        let snake = opt_str(dh, "snake", &dh_ctx)?.unwrap_or_else(|| default_snake.clone());
+        validate_ident(&snake, "snake", &dh_ctx)?;
+        let routing = opt_str(dh, "routing", &dh_ctx)?;
         if let Some(ref r) = routing
             && !ROUTING_KINDS.contains(&r.as_str())
         {
             return Err(CodegenError::validation(format!(
-                "{ctx_base}: unknown direct_host.routing `{r}` (expected one of {})",
+                "{dh_ctx}: unknown direct_host.routing `{r}` (expected one of {})",
                 ROUTING_KINDS.join(", ")
             )));
         }
+        let apple_extra_guard = opt_str(dh, "apple_extra_guard", &dh_ctx)?;
+        if let Some(ref g) = apple_extra_guard {
+            validate_cmake_target(g, "apple_extra_guard", &dh_ctx)?;
+        }
+        let core_accessor_name = opt_str(dh, "core_accessor_name", &dh_ctx)?;
+        if let Some(ref acc) = core_accessor_name {
+            validate_ident(acc, "core_accessor_name", &dh_ctx)?;
+        }
+        let optional = opt_bool(dh, "optional", false, &dh_ctx)?;
         let mut os_bindings = BTreeMap::new();
         for &os in OS_KEYS {
-            if let Some(sub) = dh.get(os).and_then(toml::Value::as_table) {
+            if let Some(sub) = opt_table(dh, os, &dh_ctx)? {
                 let ctx = format!("{ctx_base} [package.metadata.nve.direct_host.{os}]");
                 os_bindings.insert(os.to_owned(), parse_direct_host_os(sub, &ctx)?);
             }
         }
+        if !os_bindings.is_empty() && !optional {
+            return Err(CodegenError::validation(format!(
+                "{dh_ctx}: per-OS direct_host bindings require `optional = true` (non-optional OS modules use `os_spec` + `default_os_link` + `routing`)"
+            )));
+        }
         Some(DirectHostEntry {
             cap_dir: cap_dir.to_owned(),
             snake,
-            os_spec: get_bool(dh, "os_spec", false),
+            os_spec: opt_bool(dh, "os_spec", false, &dh_ctx)?,
             routing,
-            default_os_link: get_bool(dh, "default_os_link", false),
-            apple_os_target: get_bool(dh, "apple_os_target", false),
-            apple_ios: get_bool(dh, "apple_ios", true),
-            apple_extra_subdir: get_bool(dh, "apple_extra_subdir", false),
-            apple_extra_guard: get_str(dh, "apple_extra_guard"),
-            optional: get_bool(dh, "optional", false),
-            core_accessor_name: get_str(dh, "core_accessor_name"),
+            default_os_link: opt_bool(dh, "default_os_link", false, &dh_ctx)?,
+            apple_os_target: opt_bool(dh, "apple_os_target", false, &dh_ctx)?,
+            apple_ios: opt_bool(dh, "apple_ios", true, &dh_ctx)?,
+            apple_extra_subdir: opt_bool(dh, "apple_extra_subdir", false, &dh_ctx)?,
+            apple_extra_guard,
+            optional,
+            core_accessor_name,
             os_bindings,
         })
     } else {
         None
     };
 
-    let component = if let Some(comp) = nve.get("component").and_then(toml::Value::as_table) {
-        let snake = get_str(comp, "snake").unwrap_or_else(|| default_snake.clone());
+    let component = if let Some(comp) = opt_table(nve, "component", &ctx_base)? {
+        let comp_ctx = format!("{ctx_base} [package.metadata.nve.component]");
+        validate_cap_dir(cap_dir, &comp_ctx)?;
+        reject_unknown_keys(comp, COMPONENT_KEYS, &comp_ctx)?;
+        let snake = opt_str(comp, "snake", &comp_ctx)?.unwrap_or_else(|| default_snake.clone());
+        validate_ident(&snake, "snake", &comp_ctx)?;
+        let optional = opt_bool(comp, "optional", true, &comp_ctx)?;
+        if !optional {
+            return Err(CodegenError::validation(format!(
+                "{comp_ctx}: `optional = false` is unsupported (component plugins must set `optional = true` so hosts link them via `-DNVE_MODULES=...`)"
+            )));
+        }
         let mut backends = BTreeMap::new();
         for &backend in BACKEND_KEYS {
-            if let Some(sub) = comp.get(backend).and_then(toml::Value::as_table) {
+            if let Some(sub) = opt_table(comp, backend, &comp_ctx)? {
                 let ctx = format!("{ctx_base} [package.metadata.nve.component.{backend}]");
                 backends.insert(backend.to_owned(), parse_component_backend(sub, &ctx)?);
             }
@@ -216,7 +389,7 @@ fn parse_module_manifest(
         Some(ComponentPluginEntry {
             cap_dir: cap_dir.to_owned(),
             snake,
-            optional: get_bool(comp, "optional", true),
+            optional,
             backends,
         })
     } else {
@@ -279,12 +452,17 @@ fn cmake_escape(s: &str) -> String {
     out
 }
 
-fn push_set_list(out: &mut String, var: &str, items: &[String]) {
+fn push_set_list(out: &mut String, var: &str, items: &[String]) -> Result<(), CodegenError> {
+    validate_ident(var, "cmake_var", CMAKE_CATALOG_PATH)?;
     if items.is_empty() {
         let _ = writeln!(out, "set({var} \"\")");
-    } else {
-        let _ = writeln!(out, "set({var} {})", items.join(" "));
+        return Ok(());
     }
+    for tok in items {
+        validate_cmake_target(tok, var, CMAKE_CATALOG_PATH)?;
+    }
+    let _ = writeln!(out, "set({var} {})", items.join(" "));
+    Ok(())
 }
 
 /// Renders the two-part `cxx/cmake/NveModuleCatalog.generated.cmake` from `catalog`.
@@ -329,13 +507,13 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         .map(|d| d.apple_extra_guard.clone().unwrap_or_else(|| format!("nve_{}_cxx", d.snake)))
         .collect();
 
-    push_set_list(&mut out, "NVE_CATALOG_OS_SPEC_CAPS", &os_spec_caps);
-    push_set_list(&mut out, "NVE_CATALOG_OS_SPEC_SNAKES", &os_spec_snakes);
-    push_set_list(&mut out, "NVE_CATALOG_DEFAULT_OS_LINK_SNAKES", &default_os_links);
-    push_set_list(&mut out, "NVE_CATALOG_APPLE_OS_TARGETS", &apple_os_always);
-    push_set_list(&mut out, "NVE_CATALOG_APPLE_MACOS_ONLY_OS_TARGETS", &apple_os_macos_only);
-    push_set_list(&mut out, "NVE_CATALOG_APPLE_EXTRA_SPEC_CAPS", &apple_extra_caps);
-    push_set_list(&mut out, "NVE_CATALOG_APPLE_EXTRA_SPEC_GUARDS", &apple_extra_guards);
+    push_set_list(&mut out, "NVE_CATALOG_OS_SPEC_CAPS", &os_spec_caps)?;
+    push_set_list(&mut out, "NVE_CATALOG_OS_SPEC_SNAKES", &os_spec_snakes)?;
+    push_set_list(&mut out, "NVE_CATALOG_DEFAULT_OS_LINK_SNAKES", &default_os_links)?;
+    push_set_list(&mut out, "NVE_CATALOG_APPLE_OS_TARGETS", &apple_os_always)?;
+    push_set_list(&mut out, "NVE_CATALOG_APPLE_MACOS_ONLY_OS_TARGETS", &apple_os_macos_only)?;
+    push_set_list(&mut out, "NVE_CATALOG_APPLE_EXTRA_SPEC_CAPS", &apple_extra_caps)?;
+    push_set_list(&mut out, "NVE_CATALOG_APPLE_EXTRA_SPEC_GUARDS", &apple_extra_guards)?;
 
     for &(routing_kind, var) in &[
         ("pure_os", "NVE_CATALOG_ROUTING_PURE_OS"),
@@ -349,7 +527,7 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
             .filter(|d| d.routing.as_deref() == Some(routing_kind))
             .map(|d| d.snake.clone())
             .collect();
-        push_set_list(&mut out, var, &mods);
+        push_set_list(&mut out, var, &mods)?;
     }
 
     let opt_direct: Vec<String> = catalog
@@ -358,31 +536,33 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         .filter(|d| d.optional && !d.os_bindings.is_empty())
         .map(|d| d.snake.clone())
         .collect();
-    push_set_list(&mut out, "NVE_CATALOG_OPTIONAL_DIRECT_HOSTS", &opt_direct);
+    push_set_list(&mut out, "NVE_CATALOG_OPTIONAL_DIRECT_HOSTS", &opt_direct)?;
 
     let core_accessors: Vec<String> = catalog
         .direct_hosts
         .iter()
         .filter_map(|d| d.core_accessor_name.clone())
         .collect();
-    push_set_list(&mut out, "NVE_CATALOG_CORE_ACCESSORS", &core_accessors);
+    push_set_list(&mut out, "NVE_CATALOG_CORE_ACCESSORS", &core_accessors)?;
 
     for dh in catalog.direct_hosts.iter().filter(|d| d.optional && !d.os_bindings.is_empty()) {
+        validate_ident(&dh.snake, "snake", CMAKE_CATALOG_PATH)?;
         let up = dh.snake.to_ascii_uppercase();
         out.push('\n');
         let _ = writeln!(out, "# direct_host: {} ({})", dh.snake, dh.cap_dir);
         if let Some(ref acc) = dh.core_accessor_name {
+            validate_ident(acc, "core_accessor_name", CMAKE_CATALOG_PATH)?;
             let _ = writeln!(out, "set(NVE_CATALOG_DIRECT_HOST_{up}_CORE_ACCESSOR \"{acc}\")");
         }
         let os_list: Vec<String> = dh.os_bindings.keys().cloned().collect();
-        push_set_list(&mut out, &format!("NVE_CATALOG_DIRECT_HOST_{up}_OS_LIST"), &os_list);
+        push_set_list(&mut out, &format!("NVE_CATALOG_DIRECT_HOST_{up}_OS_LIST"), &os_list)?;
         for (os, b) in &dh.os_bindings {
             let os_up = os.to_ascii_uppercase();
             let p = format!("NVE_CATALOG_DIRECT_HOST_{up}_{os_up}");
             let _ = writeln!(out, "set({p}_SUBDIR \"{}\")", cmake_escape(&b.subdir));
             let _ = writeln!(out, "set({p}_GUARD_TARGET \"{}\")", cmake_escape(&b.guard_target));
             let _ = writeln!(out, "set({p}_TARGET \"{}\")", cmake_escape(&b.target));
-            push_set_list(&mut out, &format!("{p}_RAW_TARGETS"), &b.raw_targets);
+            push_set_list(&mut out, &format!("{p}_RAW_TARGETS"), &b.raw_targets)?;
             let _ = writeln!(out, "set({p}_INCLUDE \"{}\")", cmake_escape(&b.include));
             let _ = writeln!(out, "set({p}_MEMBERS \"{}\")", cmake_escape(&b.members));
             let _ = writeln!(out, "set({p}_SET_SINK \"{}\")", cmake_escape(&b.set_sink));
@@ -401,7 +581,7 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
     out.push_str("# =============================================================================\n\n");
 
     let comp_mods: Vec<String> = catalog.component_plugins.iter().map(|c| c.snake.clone()).collect();
-    push_set_list(&mut out, "NVE_CATALOG_COMPONENT_PLUGINS", &comp_mods);
+    push_set_list(&mut out, "NVE_CATALOG_COMPONENT_PLUGINS", &comp_mods)?;
 
     let mut all_optional: Vec<String> = Vec::new();
     for m in opt_direct.iter().chain(
@@ -416,20 +596,21 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
         }
     }
     all_optional.sort();
-    push_set_list(&mut out, "NVE_CATALOG_OPTIONAL_MODULES", &all_optional);
+    push_set_list(&mut out, "NVE_CATALOG_OPTIONAL_MODULES", &all_optional)?;
 
     for comp in &catalog.component_plugins {
+        validate_ident(&comp.snake, "snake", CMAKE_CATALOG_PATH)?;
         let up = comp.snake.to_ascii_uppercase();
         out.push('\n');
         let _ = writeln!(out, "# component_plugin: {} ({})", comp.snake, comp.cap_dir);
         let backend_list: Vec<String> = comp.backends.keys().cloned().collect();
-        push_set_list(&mut out, &format!("NVE_CATALOG_COMPONENT_{up}_BACKENDS"), &backend_list);
+        push_set_list(&mut out, &format!("NVE_CATALOG_COMPONENT_{up}_BACKENDS"), &backend_list)?;
         for (backend, b) in &comp.backends {
             let b_up = backend.to_ascii_uppercase();
             let p = format!("NVE_CATALOG_COMPONENT_{up}_{b_up}");
             let _ = writeln!(out, "set({p}_SUBDIR \"{}\")", cmake_escape(&b.subdir));
             let _ = writeln!(out, "set({p}_TARGET \"{}\")", cmake_escape(&b.target));
-            push_set_list(&mut out, &format!("{p}_RAW_TARGETS"), &b.raw_targets);
+            push_set_list(&mut out, &format!("{p}_RAW_TARGETS"), &b.raw_targets)?;
             let _ = writeln!(out, "set({p}_HEADER \"{}\")", cmake_escape(&b.header));
             let _ = writeln!(out, "set({p}_OBJC {})", if b.objc { 1 } else { 0 });
             let _ = writeln!(out, "set({p}_FACTORY \"{}\")", cmake_escape(&b.factory));
@@ -448,48 +629,5 @@ pub fn generate_cmake_module_catalog(catalog: &ModuleCatalog) -> Result<Generate
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn discovers_two_part_catalog_and_emits_cmake() {
-        let root = std::env::temp_dir().join(format!("nve_mod_catalog_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let write_mod = |cap: &str, toml_body: &str| {
-            let dir = root.join(MODULES_DIR).join(cap);
-            std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join("Cargo.toml"), toml_body).unwrap();
-        };
-        write_mod(
-            "secure-store",
-            "[package]\nname = \"nve-secure-store\"\n\n\
-             [package.metadata.nve.direct_host]\n\
-             os_spec = true\ndefault_os_link = true\napple_os_target = true\nrouting = \"pure_os\"\n",
-        );
-        write_mod(
-            "camera",
-            "[package]\nname = \"nve-camera\"\n\n\
-             [package.metadata.nve.direct_host]\n\
-             optional = true\ncore_accessor_name = \"camera_core\"\n\
-             [package.metadata.nve.direct_host.apple]\n\
-             subdir = \"camera\"\nguard_target = \"nve_camera_cxx\"\ntarget = \"nve::camera_apple_core\"\n\
-             raw_targets = [\"nve_camera_apple_core\"]\ninclude = \"\\\"NveAppleCameraHost.hpp\\\"\"\n\
-             core_accessor_type = \"NveCameraAppleCore*\"\ncore_accessor_expr = \"camera_reg_.core()\"\n\n\
-             [package.metadata.nve.component]\noptional = true\n\
-             [package.metadata.nve.component.apple]\n\
-             subdir = \"camera/apple\"\ntarget = \"nve::camera_apple\"\nraw_targets = [\"nve_camera_apple\"]\n\
-             header = \"\\\"NveAppleCamera.h\\\"\"\nobjc = true\n\
-             factory = \"nve::apple::make_camera_table_plugin\"\ndirect_host_arg = \"camera_core\"\n",
-        );
-        let catalog = discover_module_catalog_in(&[root.as_path()]).expect("discover");
-        assert_eq!(catalog.direct_hosts.len(), 2);
-        assert_eq!(catalog.component_plugins.len(), 1);
-        let file = generate_cmake_module_catalog(&catalog).expect("emit");
-        assert_eq!(file.relative_path, CMAKE_CATALOG_PATH);
-        assert!(file.content.contains("Section 1: direct_host"));
-        assert!(file.content.contains("Section 2: component_plugin"));
-        assert!(file.content.contains("NVE_CATALOG_ROUTING_PURE_OS secure_store"));
-        assert!(file.content.contains("NVE_CATALOG_COMPONENT_CAMERA_APPLE_DIRECT_HOST_ARG \"camera_core\""));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
+#[path = "module_catalog_tests.rs"]
+mod tests;

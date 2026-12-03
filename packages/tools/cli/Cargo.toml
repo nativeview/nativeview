@@ -53,6 +53,7 @@ nve-toggle = { workspace = true }
 nve-video = { workspace = true }
 nve-webview = { workspace = true }
 nve-widgets = { workspace = true }
+# end capability modules
 nve-wire = { workspace = true, features = ["client", "server"] }
 nve-backend-headless = { workspace = true }
 nve-layout = { workspace = true }

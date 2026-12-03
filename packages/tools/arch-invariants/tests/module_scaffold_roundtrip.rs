@@ -196,6 +196,31 @@ fn scaffolded_modules_pass_every_repository_guard() {
             let opt = nve_meta
                 .and_then(|n| n.get("component")?.get("optional")?.as_bool());
             assert_eq!(opt, Some(true), "[INV:module-scaffold-roundtrip] [package.metadata.nve.component] optional");
+            let lib_rs = plan
+                .files
+                .iter()
+                .find(|f| f.rel == format!("packages/modules/{}/src/lib.rs", plan.name.kebab))
+                .expect("component src/lib.rs");
+            assert!(
+                lib_rs.content.contains("realization_priority = 100"),
+                "[INV:module-scaffold-roundtrip] --component must set realization_priority = 100 in {}",
+                lib_rs.rel
+            );
+            let ws = probe_dir(&format!("catalog-{}", plan.name.kebab));
+            for f in module_files(&plan) {
+                let p = ws.join(&f.rel);
+                fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+                fs::write(p, &f.content).expect("write");
+            }
+            let catalog = nve_codegen::discover_module_catalog_in(&[ws.as_path(), &repo_root()])
+                .expect("[INV:module-scaffold-roundtrip] discover catalog with scaffolded --component");
+            let cmake = nve_codegen::generate_cmake_module_catalog(&catalog)
+                .expect("[INV:module-scaffold-roundtrip] emit catalog with scaffolded --component");
+            assert!(
+                cmake.content.contains(&plan.name.snake),
+                "[INV:module-scaffold-roundtrip] generated CMake catalog missing scaffolded component `{}`",
+                plan.name.snake
+            );
         }
         if plan.request.direct_spec && plan.request.leaves.is_empty() {
             let rels: Vec<&str> = module_files(&plan).map(|f| f.rel.as_str()).collect();
@@ -418,7 +443,7 @@ fn scaffolded_modules_build_lint_test_and_codegen() {
         };
         run(&format!("{} clippy", plan.name.kebab), cargo(&["clippy", "--offline", "--all-targets"]).args(["--", "-D", "warnings"]));
         run(&format!("{} test", plan.name.kebab), &mut cargo(&["test", "--offline", "--all-targets"]));
-        if plan.request.direct_spec {
+        if plan.request.direct_spec || plan.request.component {
             for check in [false, true] {
                 let mut cmd = Command::new(env!("CARGO"));
                 cmd.current_dir(&root).args(["run", "--locked", "--offline", "-q", "-p", "nve-cli", "--", "codegen", "abi", "--out"]).arg(&ws);
@@ -427,12 +452,24 @@ fn scaffolded_modules_build_lint_test_and_codegen() {
                 }
                 run(&format!("{} codegen abi{}", plan.name.kebab, if check { " --check" } else { "" }), &mut cmd);
             }
-            let swift = ws.join(format!(
-                "packages/modules/{}/apple/Sources/Nve{p}Apple/{p}HybridSpec.generated.swift",
-                plan.name.kebab,
-                p = plan.name.pascal
-            ));
-            assert!(swift.is_file(), "[INV:module-scaffold-roundtrip] codegen did not discover the scaffolded spec: no {}", swift.display());
+            if plan.request.direct_spec {
+                let swift = ws.join(format!(
+                    "packages/modules/{}/apple/Sources/Nve{p}Apple/{p}HybridSpec.generated.swift",
+                    plan.name.kebab,
+                    p = plan.name.pascal
+                ));
+                assert!(swift.is_file(), "[INV:module-scaffold-roundtrip] codegen did not discover the scaffolded spec: no {}", swift.display());
+            }
+            if plan.request.component {
+                let catalog_path = ws.join(nve_codegen::CMAKE_CATALOG_PATH);
+                let catalog_txt = fs::read_to_string(&catalog_path)
+                    .expect("[INV:module-scaffold-roundtrip] codegen did not emit NveModuleCatalog.generated.cmake");
+                assert!(
+                    catalog_txt.contains(&plan.name.snake),
+                    "[INV:module-scaffold-roundtrip] codegen catalog missing scaffolded component `{}`",
+                    plan.name.snake
+                );
+            }
         }
     }
 }

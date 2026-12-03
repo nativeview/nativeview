@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "check.h"
+#include "nve/host/core_resources.hpp"
 #include "nve/host/testing/recorder.hpp"
 
 namespace {
@@ -88,8 +89,8 @@ constexpr NveTableDesc kPluginBDesc = {
 };
 constexpr FieldSpec kPluginBVal = field(0u, 0u, 32u, NVE_FIELD_U32);
 
-constexpr uint32_t kModDefaults[1] = {0u};
-constexpr uint8_t kModEffects[1] = {0x02u};
+constexpr uint32_t kModDefaults[2] = {0u, 0u};
+constexpr uint8_t kModEffects[2] = {0x02u, 0x02u};
 constexpr char kModName[] = "nve.test.mod_zero";
 constexpr NveTableDesc kModDesc = {
     xxh64(kModName),
@@ -98,14 +99,15 @@ constexpr NveTableDesc kModDesc = {
     static_cast<uint32_t>(sizeof(kModName) - 1u),
     1u,
     kPublishToSceneFlag,
-    1u,
+    2u,
     0u,  // realization_priority = 0 (non-realizing modifier)
     0u,
-    0u,
+    0x02u,  // resource_words: bit 1
     kModDefaults,
     kModEffects,
 };
 constexpr FieldSpec kModVal = field(0u, 0u, 32u, NVE_FIELD_U32);
+constexpr FieldSpec kModRes = field(1u, 0u, 32u, NVE_FIELD_RESOURCE);
 
 constexpr Key64 kTestResKind = Key64::of("nve.test.res");
 
@@ -159,9 +161,11 @@ struct BatchAdapter {
   bool bind_overflow_6 = false;
   bool record_logs = true;
   bool recreate_only_subtag_hi = false;
+  uint16_t extra_subtag_bump = 0u;
   size_t prepare_calls = 0u;
   size_t sync_calls = 0u;
   size_t invalidation_calls = 0u;
+  std::map<uint32_t, uint32_t> core_text_colors;
   BatchLog log;
 
   void begin_sync(const SceneReader& scene, bool) {
@@ -175,10 +179,13 @@ struct BatchAdapter {
 
   void finish_sync() {}
 
-  [[nodiscard]] uint16_t subtag(const SceneReader& scene, const SceneTables&, uint32_t index) const noexcept {
+  [[nodiscard]] uint16_t subtag(const SceneReader& scene, const SceneTables& tables, uint32_t index) const noexcept {
     const NveNodeRow* row = scene.row(index);
     if (row != nullptr && row->primary_slot == slot_a) {
-      return static_cast<uint16_t>(plugin_a.at(index).bits(kPluginAMode) & 0xFFFFu);
+      return static_cast<uint16_t>((plugin_a.at(index).bits(kPluginAMode) + extra_subtag_bump) & 0xFFFFu);
+    }
+    if (row != nullptr && row->primary_slot == NVE_PRIMARY_SLOT_NONE) {
+      return static_cast<uint16_t>(tables.kind_of(*row, index));
     }
     return 0u;
   }
@@ -205,8 +212,7 @@ struct BatchAdapter {
     }
   }
 
-  void unmount_batch(const SceneReader&, const SceneTables&, uint8_t primary_slot,
-                     std::span<UnmountItem<Handle>> items) {
+  void unmount_batch(uint8_t primary_slot, std::span<UnmountItem<Handle>> items) {
     if (record_logs) {
       log.events.push_back("unmount");
       std::vector<uint32_t> ids;
@@ -239,10 +245,14 @@ struct BatchAdapter {
         if (bind_overflow_6) {
           const uint32_t six[6] = {row.bits(kPluginARes[0]), row.bits(kPluginARes[1]), row.bits(kPluginARes[2]),
                                    row.bits(kPluginARes[3]), row.bits(kPluginARes[4]), row.bits(kPluginARes[5])};
-          binder.set(idx, six);
+          binder.set(nid, six);
         } else {
-          binder.set_one(idx, row.bits(kPluginARes[0]));
+          binder.set_one(nid, row.bits(kPluginARes[0]));
         }
+      }
+    } else if (slot == slot_mod) {
+      for (const uint32_t nid : dirty_owners) {
+        binder.set_one(nid, mod_zero.at(node_index(nid)).bits(kModRes));
       }
     }
   }
@@ -278,7 +288,11 @@ struct BatchAdapter {
     ++log.core_creates;
     return Handle{n.id, 0u, next_serial++, true, 0u, 0u};
   }
-  void update(Handle& h, const NodeData&) { ++log.core_updates; ++h.syncs; }
+  void update(Handle& h, const NodeData& n) {
+    ++log.core_updates;
+    ++h.syncs;
+    if (record_logs) core_text_colors[n.id] = n.text_style.color;
+  }
   void update_root(const NodeData&) {}
   void destroy(uint32_t, Handle& h) { ++log.core_destroys; h = Handle{}; }
   void set_children(const NodeGeometry&, Handle*, std::span<Handle* const>) {}
@@ -464,11 +478,374 @@ void test_snapshot_tree_mode_and_zero_alloc_steady_state() {
   CHECK(h.adapter.invalidation_calls == inv_before + 8u);
 }
 
+bool batch_has(const std::vector<std::pair<uint8_t, std::vector<uint32_t>>>& list, uint8_t slot, uint32_t id) {
+  for (const auto& [s, ids] : list) {
+    if (s == slot && std::find(ids.begin(), ids.end(), id) != ids.end()) return true;
+  }
+  return false;
+}
+
+void test_recreation_resyncs_unchanged_modifier_tables_and_removal_evicts() {
+  SessionHarness h(TreeSyncMode::RetainedView);
+  const std::array<uint8_t, 4> p1 = {1u, 1u, 1u, 1u};
+  const std::array<uint8_t, 4> p2 = {2u, 2u, 2u, 2u};
+  for (uint32_t r = 700u; r <= 705u; ++r) h.w.define_resource(r, kTestResKind, p1);
+  // root(1) -> [plain(2), plugin_a(3), core_recreate(4), plain_no_mod(5)]
+  for (uint32_t id = 1u; id <= 5u; ++id) h.w.create(id);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u, 5u});
+  // Attach unchanged priority-0 modifier + overflow resource to 2, 3, 4.
+  h.w.set(2u, kModDesc, kModRes, 700u);
+  h.w.set(3u, kPluginADesc, kPluginAMode, 1u);
+  h.w.set(3u, kPluginADesc, kPluginARes[0], 703u);
+  h.w.set(3u, kModDesc, kModRes, 701u);
+  h.w.set(4u, kModDesc, kModRes, 702u);
+  CHECK(h.submit());
+  h.sync();
+
+  // (i) Subtag change on plugin_a (node 3): unchanged mod_zero must re-sync & re-bind resource 701.
+  const uint32_t s3 = h.tree.find(3u)->serial;
+  h.adapter.log.clear();
+  h.w.set(3u, kPluginADesc, kPluginAMode, 7u);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.tree.find(3u)->serial != s3);
+  CHECK(batch_has(h.adapter.log.prepare_dirty, h.adapter.slot_mod, 3u));
+  CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_mod, 3u));
+
+  // (ii) plain -> plugin_a (node 2): unchanged mod_zero must re-sync & re-bind resource 700.
+  const uint32_t s2 = h.tree.find(2u)->serial;
+  h.adapter.log.clear();
+  h.w.define_resource(704u, kTestResKind, p1);
+  h.w.set(2u, kPluginADesc, kPluginAMode, 1u);
+  h.w.set(2u, kPluginADesc, kPluginARes[0], 704u);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.tree.find(2u)->serial != s2 && !h.tree.find(2u)->core);
+  CHECK(batch_has(h.adapter.log.prepare_dirty, h.adapter.slot_mod, 2u));
+  CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_mod, 2u));
+
+  // (iii) plugin A -> plugin B (node 2): BOTH unchanged plugin_a (secondary) & mod_zero re-sync!
+  const uint32_t s2_b = h.tree.find(2u)->serial;
+  h.adapter.log.clear();
+  h.w.set(2u, kPluginBDesc, kPluginBVal, 11u);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.tree.find(2u)->serial != s2_b && tag_primary_slot(h.tree.find(2u)->tag) == h.adapter.slot_b);
+  CHECK(batch_has(h.adapter.log.prepare_dirty, h.adapter.slot_a, 2u));
+  CHECK(batch_has(h.adapter.log.prepare_dirty, h.adapter.slot_mod, 2u));
+  CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_a, 2u));
+  CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_mod, 2u));
+
+  // (iv) core -> core recreation (node 4: View -> Text via nve.text): unchanged mod_zero re-syncs!
+  const uint32_t s4 = h.tree.find(4u)->serial;
+  h.adapter.log.clear();
+  CHECK(h.w.set_str(4u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.tree.find(4u)->serial != s4 && h.tree.find(4u)->core);
+  CHECK(batch_has(h.adapter.log.prepare_dirty, h.adapter.slot_mod, 4u));
+  CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_mod, 4u));
+
+  // Subsequent dirty_resources for 700, 701, 702, 704 must STILL reach all recreated handles!
+  h.adapter.log.clear();
+  h.w.define_resource(700u, kTestResKind, p2);
+  h.w.define_resource(701u, kTestResKind, p2);
+  h.w.define_resource(702u, kTestResKind, p2);
+  h.w.define_resource(704u, kTestResKind, p2);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(batch_has(h.adapter.log.prepare_res_dirty, h.adapter.slot_mod, 2u));
+  CHECK(batch_has(h.adapter.log.prepare_res_dirty, h.adapter.slot_mod, 3u));
+  CHECK(batch_has(h.adapter.log.prepare_res_dirty, h.adapter.slot_mod, 4u));
+  CHECK(batch_has(h.adapter.log.prepare_res_dirty, h.adapter.slot_a, 2u));
+
+  // Removal of plain core node 5 (no plugin tables) must wake up ZERO table batches.
+  h.adapter.log.clear();
+  h.w.remove(5u);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u});
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.adapter.log.prepare_dirty.empty() && h.adapter.log.sync_batches.empty());
+
+  // Removal of core node 4 carrying priority-0 mod_zero must deliver eviction in detached_owners.
+  h.adapter.log.clear();
+  h.w.remove(4u);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u});
+  CHECK(h.submit());
+  h.sync();
+  CHECK(batch_has(h.adapter.log.prepare_detached, h.adapter.slot_mod, 4u));
+  CHECK(batch_has(h.adapter.log.sync_detached, h.adapter.slot_mod, 4u));
+}
+
+void test_same_frame_detach_and_dirty_resource() {
+  SessionHarness h(TreeSyncMode::RetainedView);
+  const std::array<uint8_t, 4> p1 = {1u, 2u, 3u, 4u};
+  const std::array<uint8_t, 4> p2 = {5u, 6u, 7u, 8u};
+  h.w.define_resource(800u, kTestResKind, p1);
+  h.w.define_resource(801u, kTestResKind, p1);
+  for (uint32_t id = 1u; id <= 3u; ++id) h.w.create(id);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u});
+  h.w.set(2u, kModDesc, kModRes, 800u);
+  h.w.set(3u, kPluginADesc, kPluginAMode, 1u);
+  h.w.set(3u, kPluginADesc, kPluginARes[0], 801u);
+  CHECK(h.submit());
+  h.sync();
+
+  // Same frame: detach table AND republish the resource it was bound to.
+  h.adapter.log.clear();
+  h.w.detach(2u, kModDesc);
+  h.w.define_resource(800u, kTestResKind, p2);
+  h.w.detach(3u, kPluginADesc);
+  h.w.define_resource(801u, kTestResKind, p2);
+  CHECK(h.submit());
+  h.sync();
+
+  CHECK(h.adapter.log.invalidations.empty());
+  CHECK(!batch_has(h.adapter.log.prepare_res_dirty, h.adapter.slot_mod, 2u));
+  CHECK(!batch_has(h.adapter.log.prepare_res_dirty, h.adapter.slot_a, 3u));
+  CHECK(!batch_has(h.adapter.log.sync_batches, h.adapter.slot_mod, 2u));
+  CHECK(!batch_has(h.adapter.log.sync_batches, h.adapter.slot_a, 3u));
+  CHECK(batch_has(h.adapter.log.prepare_detached, h.adapter.slot_mod, 2u));
+  CHECK(batch_has(h.adapter.log.sync_detached, h.adapter.slot_mod, 2u));
+  CHECK(batch_has(h.adapter.log.prepare_detached, h.adapter.slot_a, 3u));
+  CHECK(batch_has(h.adapter.log.sync_detached, h.adapter.slot_a, 3u));
+
+  // Next frame: republishing 800/801 yields zero stale notifications.
+  h.adapter.log.clear();
+  h.w.define_resource(800u, kTestResKind, p1, true);
+  h.w.define_resource(801u, kTestResKind, p1, true);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.adapter.log.invalidations.empty() && h.adapter.log.prepare_res_dirty.empty());
+}
+
+void test_typography_cascade_through_batch_container_plugin() {
+  SessionHarness h(TreeSyncMode::RetainedView);
+  // root(1) -> container_plugin(2, plugin_a, no typography) -> text_child(3)
+  // root(1) -> leaf_plugin(4, plugin_a, no children, no typography)
+  for (uint32_t id = 1u; id <= 4u; ++id) h.w.create(id);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 4u});
+  h.w.set_children(2u, std::vector<uint32_t>{3u});
+  h.w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF112233u);
+  h.w.set(2u, kPluginADesc, kPluginAMode, 1u);
+  CHECK(h.w.set_str(3u, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "child"));
+  h.w.set(4u, kPluginADesc, kPluginAMode, 2u);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.adapter.core_text_colors[3u] == 0xFF112233u);
+
+  // Ancestor changes color: must cascade through batch container plugin 2 even without nve.typography!
+  h.w.set(1u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF445566u);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.adapter.core_text_colors[3u] == 0xFF445566u);
+
+  // Container plugin 2 overrides typography color, then detaches nve.typography -> child must revert!
+  h.w.set(2u, NVE_TABLE_TYPOGRAPHY_DESC, NVE_TABLE_TYPOGRAPHY_COLOR, 0xFF778899u);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.adapter.core_text_colors[3u] == 0xFF778899u);
+
+  h.w.detach(2u, NVE_TABLE_TYPOGRAPHY_DESC);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.adapter.core_text_colors[3u] == 0xFF445566u);
+}
+
+void test_moved_indices_on_non_moving_batch_host() {
+  static_assert(!MovingAdapter<BatchAdapter>);
+  SessionHarness h(TreeSyncMode::RetainedView);
+  // root(1) -> [spacer(2), plugin_node(3, plugin_a + mod_zero)]
+  for (uint32_t id = 1u; id <= 3u; ++id) h.w.create(id);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u});
+  h.w.set(1u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, length_points(200.0f));
+  h.w.set(1u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(200.0f));
+  h.w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(20.0f));
+  h.w.set(3u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(30.0f));
+  h.w.set(3u, kPluginADesc, kPluginAMode, 1u);
+  h.w.set(3u, kModDesc, kModVal, 5u);
+  CHECK(h.submit());
+  h.sync();
+
+  // Frame 2: grow spacer -> plugin_node(3) enters moved_indices() only (clean!).
+  // Non-MovingAdapter batch host must receive sync_batch for node 3 on the same frame.
+  h.adapter.log.clear();
+  h.w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(60.0f));
+  CHECK(h.submit());
+  {
+    auto g = h.host->runtime().acquire_scene();
+    CHECK(g.has_value());
+    const auto moved = g->reader().moved_indices();
+    CHECK(std::find(moved.begin(), moved.end(), 3u) != moved.end());
+    h.tree.sync(g->reader(), h.tables, h.adapter);
+  }
+  CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_a, 3u));
+
+  // Frame 3: move node 3 AGAIN while subtag changes -> fallback visit recreates node 3 and MUST
+  // deliver mount_batch + prepare_batch + sync_batch (for both plugin_a and mod_zero) on same frame!
+  const uint32_t s3 = h.tree.find(3u)->serial;
+  h.adapter.extra_subtag_bump = 1u;
+  h.adapter.log.clear();
+  h.w.set(2u, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, length_points(90.0f));
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.tree.find(3u)->serial != s3);
+  CHECK(batch_has(h.adapter.log.unmount_batches, h.adapter.slot_a, 3u));
+  CHECK(batch_has(h.adapter.log.mount_batches, h.adapter.slot_a, 3u));
+  CHECK(batch_has(h.adapter.log.prepare_dirty, h.adapter.slot_a, 3u));
+  CHECK(batch_has(h.adapter.log.prepare_dirty, h.adapter.slot_mod, 3u));
+  CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_a, 3u));
+  CHECK(batch_has(h.adapter.log.sync_batches, h.adapter.slot_mod, 3u));
+}
+
+struct ChromeBatchAdapter : BatchAdapter {
+  std::vector<uint32_t> chrome_synced;
+  void sync_node_chrome(const SceneReader&, const SceneTables&, Handle&, uint32_t index) {
+    chrome_synced.push_back(index);
+  }
+};
+static_assert(BatchChromeAdapter<ChromeBatchAdapter>);
+
+void test_clear_uses_unmount_batch_and_batch_chrome_resources() {
+  testing::TreeHarness<ChromeBatchAdapter> h;
+  const std::array<uint8_t, 4> shadow1 = {0u, 0u, 0u, 0u};
+  const std::array<uint8_t, 4> shadow2 = {1u, 0u, 0u, 0u};
+  h.w.define_resource(900u, kBoxShadowsKind, shadow1);
+  for (uint32_t id = 1u; id <= 4u; ++id) h.w.create(id);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u, 4u});
+  h.w.set(3u, kPluginADesc, kPluginAMode, 1u);
+  h.w.set(3u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BOX_SHADOWS, 900u);
+  h.w.set(4u, kPluginBDesc, kPluginBVal, 9u);
+  CHECK(h.submit());
+  h.sync();
+
+  // Frame 2: republishing core box_shadows resource 900 must invoke sync_node_chrome on plugin node 3!
+  h.rec.chrome_synced.clear();
+  h.w.define_resource(900u, kBoxShadowsKind, shadow2);
+  CHECK(h.submit());
+  h.sync();
+  CHECK((h.rec.chrome_synced == std::vector<uint32_t>{3u}));
+
+  // `tree.clear(adapter)` must route batch-mounted handles through `unmount_batch`, core via `destroy`.
+  h.rec.log.clear();
+  h.tree.clear(h.rec);
+  CHECK(h.tree.size() == 0u);
+  CHECK(h.rec.log.core_destroys == 1u);  // only core node 2
+  CHECK(batch_has(h.rec.log.unmount_batches, h.rec.slot_a, 3u));
+  CHECK(batch_has(h.rec.log.unmount_batches, h.rec.slot_b, 4u));
+}
+
+struct PlainSnapshotAdapter {
+  using Handle = BatchHandle;
+  BatchAdapter inner;
+  void begin_sync(const SceneReader& s, bool inc) { inner.begin_sync(s, inc); }
+  void finish_sync() { inner.finish_sync(); }
+  uint16_t subtag(const SceneReader& s, const SceneTables& t, uint32_t i) const noexcept { return inner.subtag(s, t, i); }
+  bool handles_slot_batch(uint8_t slot) const noexcept { return inner.handles_slot_batch(slot); }
+  void mount_batch(const SceneReader& s, const SceneTables& t, uint8_t slot, std::span<MountItem<Handle>> items) {
+    inner.mount_batch(s, t, slot, items);
+  }
+  void unmount_batch(uint8_t slot, std::span<UnmountItem<Handle>> items) { inner.unmount_batch(slot, items); }
+  bool wants_table_prepare(uint8_t slot) const noexcept { return inner.wants_table_prepare(slot); }
+  void prepare_batch(const SceneReader& s, const SceneTables& t, const TableReader& tr,
+                     std::span<const uint32_t> d, std::span<const uint32_t> det, std::span<const uint32_t> rd,
+                     ResourceBinder& b) {
+    inner.prepare_batch(s, t, tr, d, det, rd, b);
+  }
+  bool wants_table_sync(uint8_t slot) const noexcept { return inner.wants_table_sync(slot); }
+  void sync_batch(const SceneReader& s, const SceneTables& t, const TableReader& tr,
+                  std::span<const SyncItem<Handle>> items, std::span<const uint32_t> det) {
+    inner.sync_batch(s, t, tr, items, det);
+  }
+  Handle create(const NodeData& n) { return inner.create(n); }
+  void update(Handle& h, const NodeData& n) { inner.update(h, n); }
+  void update_root(const NodeData& n) { inner.update_root(n); }
+  void destroy(uint32_t id, Handle& h) { inner.destroy(id, h); }
+  void set_children(const NodeGeometry& p, Handle* pv, std::span<Handle* const> kids) { inner.set_children(p, pv, kids); }
+};
+static_assert(!TagRecreationAdapter<PlainSnapshotAdapter>);
+
+void test_snapshot_tree_crosses_batch_boundary_without_tag_recreation_adapter() {
+  testing::TreeHarness<PlainSnapshotAdapter> h;
+  h.tree.set_mode(TreeSyncMode::SnapshotTree);
+  for (uint32_t id = 1u; id <= 3u; ++id) h.w.create(id);
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u});
+  h.w.set(3u, kPluginADesc, kPluginAMode, 1u);
+  CHECK(h.submit());
+  h.sync();
+  const uint32_t s2 = h.tree.find(2u)->serial;
+  const uint32_t s3 = h.tree.find(3u)->serial;
+  CHECK(h.tree.find(2u)->core && !h.tree.find(3u)->core);
+
+  // Within batch ownership (subtag change & plugin_a -> plugin_b): SnapshotTree keeps handle in place.
+  h.rec.inner.log.clear();
+  h.w.set(3u, kPluginADesc, kPluginAMode, 4u);
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.tree.find(3u)->serial == s3);
+  CHECK(h.rec.inner.log.mount_batches.empty() && h.rec.inner.log.unmount_batches.empty());
+
+  // Crossing core <-> plugin boundary MUST recreate even in SnapshotTree without TagRecreationAdapter!
+  h.rec.inner.log.clear();
+  h.w.set(2u, kPluginADesc, kPluginAMode, 2u);  // core -> plugin
+  h.w.detach(3u, kPluginADesc);                 // plugin -> core
+  CHECK(h.submit());
+  h.sync();
+  CHECK(h.tree.find(2u)->serial != s2 && !h.tree.find(2u)->core);
+  CHECK(h.tree.find(3u)->serial != s3 && h.tree.find(3u)->core);
+  CHECK(h.rec.inner.log.core_destroys == 1u && h.rec.inner.log.core_creates == 1u);
+  CHECK(batch_has(h.rec.inner.log.mount_batches, h.rec.inner.slot_a, 2u));
+  CHECK(batch_has(h.rec.inner.log.unmount_batches, h.rec.inner.slot_a, 3u));
+}
+
+void test_retained_view_mount_unmount_churn_zero_alloc() {
+  SessionHarness h(TreeSyncMode::RetainedView);
+  h.adapter.bind_overflow_6 = true;
+  h.adapter.record_logs = false;
+  const std::array<uint8_t, 4> payload = {3u, 4u, 5u, 6u};
+  for (uint32_t r = 600u; r < 606u; ++r) h.w.define_resource(r, kTestResKind, payload);
+  h.w.create(1u);
+  h.w.create(2u);
+  h.w.set_children(1u, std::vector<uint32_t>{2u});
+  h.w.set(2u, kPluginADesc, kPluginAMode, 1u);
+  for (uint32_t k = 0u; k < 6u; ++k) h.w.set(2u, kPluginADesc, kPluginARes[k], 600u + k);
+  h.w.set(2u, kModDesc, kModVal, 1u);
+  CHECK(h.submit());
+  h.sync();
+
+  // Warm up mount/unmount + overflow re-bind buffers in RetainedView mode.
+  for (int i = 0; i < 4; ++i) {
+    h.w.set(2u, kPluginADesc, kPluginAMode, static_cast<uint32_t>((i & 1) + 1));
+    CHECK(h.submit());
+    h.sync();
+  }
+  // Steady-state RetainedView mount/unmount churn must allocate ZERO heap memory.
+  for (int i = 0; i < 8; ++i) {
+    const uint32_t prev_serial = h.tree.find(2u)->serial;
+    h.w.set(2u, kPluginADesc, kPluginAMode, static_cast<uint32_t>((i & 1) + 10));
+    CHECK(h.submit());
+    auto g = h.host->runtime().acquire_scene();
+    CHECK(g.has_value());
+    const size_t before = g_allocs.load(std::memory_order_relaxed);
+    h.tree.sync(g->reader(), h.tables, h.adapter);
+    const size_t after = g_allocs.load(std::memory_order_relaxed);
+    CHECK(after == before);
+    CHECK(h.tree.find(2u)->serial != prev_serial);
+  }
+}
+
 }  // namespace
 
 int main() {
   test_lazy_tag_bucketing_dirty_detached_and_overflow_resources();
   test_snapshot_tree_mode_and_zero_alloc_steady_state();
+  test_recreation_resyncs_unchanged_modifier_tables_and_removal_evicts();
+  test_same_frame_detach_and_dirty_resource();
+  test_typography_cascade_through_batch_container_plugin();
+  test_moved_indices_on_non_moving_batch_host();
+  test_clear_uses_unmount_batch_and_batch_chrome_resources();
+  test_snapshot_tree_crosses_batch_boundary_without_tag_recreation_adapter();
+  test_retained_view_mount_unmount_churn_zero_alloc();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_retained_tree_batch_test: %d failure(s)\n", g_failures);
     return 1;

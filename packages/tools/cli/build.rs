@@ -29,6 +29,16 @@ fn to_pascal(kebab: &str) -> String {
     out
 }
 
+fn opt_str<'a>(tbl: &'a toml::Table, key: &str, path: &Path) -> Result<Option<&'a str>, String> {
+    match tbl.get(key) {
+        None => Ok(None),
+        Some(v) => v
+            .as_str()
+            .map(Some)
+            .ok_or_else(|| format!("{}: `[package.metadata.nve].{key}` must be a string", path.display())),
+    }
+}
+
 fn str_list(tbl: &toml::Table, key: &str, path: &Path) -> Result<Vec<String>, String> {
     let Some(val) = tbl.get(key) else {
         return Ok(Vec::new());
@@ -75,6 +85,7 @@ fn main() -> Result<(), String> {
         let Some(cap_dir) = dir.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
+        println!("cargo:rerun-if-changed=../../modules/{cap_dir}");
         let manifest_path = dir.join("Cargo.toml");
         if !manifest_path.is_file() {
             continue;
@@ -93,17 +104,30 @@ fn main() -> Result<(), String> {
         else {
             continue;
         };
-        let Some(nve) = parsed
+        let Some(nve_val) = parsed
             .get("package")
             .and_then(|p| p.get("metadata"))
             .and_then(|m| m.get("nve"))
-            .and_then(toml::Value::as_table)
         else {
             continue;
         };
+        let nve = nve_val
+            .as_table()
+            .ok_or_else(|| format!("{}: `[package.metadata.nve]` must be a table", manifest_path.display()))?;
 
         let tables = str_list(nve, "tables", &manifest_path)?;
         let codecs = str_list(nve, "codecs", &manifest_path)?;
+        let swift_tables_target_explicit = opt_str(nve, "swift_tables_target", &manifest_path)?;
+        let swift_target = opt_str(nve, "swift_target", &manifest_path)?;
+        let java_package = opt_str(nve, "java_package", &manifest_path)?;
+        let _ = opt_str(nve, "host_module", &manifest_path)?;
+        for sub in ["direct_host", "component"] {
+            if let Some(v) = nve.get(sub)
+                && !v.is_table()
+            {
+                return Err(format!("{}: `[package.metadata.nve].{sub}` must be a table", manifest_path.display()));
+            }
+        }
         if tables.is_empty() && codecs.is_empty() {
             continue;
         }
@@ -119,11 +143,7 @@ fn main() -> Result<(), String> {
         let crate_ident = pkg_name.replace('-', "_");
         let stem = cap_dir.replace('-', "_");
         let pascal = to_pascal(cap_dir);
-        let swift_tables_target = nve
-            .get("swift_tables_target")
-            .or_else(|| nve.get("swift_target"))
-            .and_then(toml::Value::as_str);
-        let java_package = nve.get("java_package").and_then(toml::Value::as_str);
+        let swift_tables_target = swift_tables_target_explicit.or(swift_target);
 
         if !tables.is_empty() {
             let mut desc_refs = String::new();
