@@ -70,7 +70,7 @@ pub struct DocsSiteConfig {
     pub github_repo_url: Option<String>,
     /// Optional base URL for "Edit this page on GitHub" links (joined with `page.source_path`).
     pub edit_base_url: Option<String>,
-    /// Optional deployment base path (e.g. `""` or `"/native-view-engine"`).
+    /// Optional deployment base path (e.g. `""` or `"/nativeview"`).
     pub base_path: String,
     /// Optional route prefix under which compiled MDX docs pages live (e.g. `""` for standalone
     /// docs sites, or `"/docs"` when mounted alongside a `/` landing page and `/examples` gallery).

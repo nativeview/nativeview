@@ -118,9 +118,9 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
             "docs/content",
             "--skip-wasm",
             "--base-path",
-            "/native-view-engine",
+            "/nativeview",
             "--site-url",
-            "https://nativeview.github.io/native-view-engine",
+            "https://nativeview.github.io/nativeview",
             "--out",
         ])
         .arg(&out_dir)
@@ -150,13 +150,13 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
 
     // Verify sitemap contains canonical URLs for Landing, Examples, and /docs/**
     let sitemap = fs::read_to_string(out_dir.join("sitemap.xml")).expect("read sitemap.xml");
-    assert!(sitemap.contains("https://nativeview.github.io/native-view-engine/</loc>"));
-    assert!(sitemap.contains("https://nativeview.github.io/native-view-engine/examples/</loc>"));
+    assert!(sitemap.contains("https://nativeview.github.io/nativeview/</loc>"));
+    assert!(sitemap.contains("https://nativeview.github.io/nativeview/examples/</loc>"));
     assert!(
-        sitemap.contains("https://nativeview.github.io/native-view-engine/examples/studio/</loc>")
+        sitemap.contains("https://nativeview.github.io/nativeview/examples/studio/</loc>")
     );
     assert!(
-        sitemap.contains("https://nativeview.github.io/native-view-engine/docs/guides/ui-components/</loc>")
+        sitemap.contains("https://nativeview.github.io/nativeview/docs/guides/ui-components/</loc>")
     );
 
     // Verify all 35 HTML files exist:
@@ -177,11 +177,11 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
     assert!(root_html.contains("Native-speed UI in Rust"));
     assert!(!root_html.contains("nve_web_shell.js"));
     assert!(
-        root_html.contains("href=\"/native-view-engine/docs/getting-started/quickstart\""),
+        root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""),
         "expected base_path + /docs prefixed quickstart CTA href"
     );
     assert!(
-        root_html.contains("href=\"/native-view-engine/examples/studio/\""),
+        root_html.contains("href=\"/nativeview/examples/studio/\""),
         "expected base_path prefixed studio launch CTA href"
     );
 
@@ -201,7 +201,7 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
         fs::read_to_string(out_dir.join("docs/index.html")).expect("read docs/index.html");
     assert!(docs_root_html.contains("<nav") && docs_root_html.contains("<main") && docs_root_html.contains("<article"));
     assert!(
-        docs_root_html.contains("href=\"/native-view-engine/docs/getting-started/quickstart\""),
+        docs_root_html.contains("href=\"/nativeview/docs/getting-started/quickstart\""),
         "expected /docs prefixed internal links in docs index"
     );
 

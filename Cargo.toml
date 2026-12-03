@@ -137,7 +137,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/nativeview/native-view-engine"
+repository = "https://github.com/nativeview/nativeview"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

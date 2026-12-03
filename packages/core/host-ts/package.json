@@ -5,7 +5,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/nativeview/native-view-engine.git",
+    "url": "https://github.com/nativeview/nativeview.git",
     "directory": "packages/core/host-ts"
   },
   "private": true,

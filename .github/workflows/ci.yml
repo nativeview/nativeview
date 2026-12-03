@@ -167,10 +167,10 @@ jobs:
           cargo run --locked -p nve-cli -- docs build \
             --content docs/content \
             --out dist/docs \
-            --base-path /native-view-engine \
-            --site-url https://nativeview.github.io/native-view-engine \
+            --base-path /nativeview \
+            --site-url https://nativeview.github.io/nativeview \
             --web-shell-dist hosts/web-shell
-          node examples/nve-docs-site/e2e/run_docs_e2e.mjs dist/docs --base-path /native-view-engine --shots-dir /tmp/nve-landing-shots
+          node examples/nve-docs-site/e2e/run_docs_e2e.mjs dist/docs --base-path /nativeview --shots-dir /tmp/nve-landing-shots
 
       - name: Build and test Qt 6 host shell (Widgets + Quick, offscreen)
         run: |

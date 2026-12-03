@@ -44,7 +44,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         "--out",
         "/tmp/docs-out",
         "--base-path",
-        "/native-view-engine",
+        "/nativeview",
         "--skip-wasm",
     ])
     .unwrap()
@@ -62,7 +62,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
         } => {
             assert_eq!(content, PathBuf::from("docs/content"));
             assert_eq!(out, PathBuf::from("/tmp/docs-out"));
-            assert_eq!(base_path, "/native-view-engine");
+            assert_eq!(base_path, "/nativeview");
             assert!(skip_wasm);
         }
         _ => panic!("expected Docs Build"),

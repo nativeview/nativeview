@@ -279,7 +279,7 @@ struct DartTables<'a> {
     value_sets: &'a [&'static ValueSetDesc],
 }
 
-/// TypeScript word-table mirror (core `host-ts` or per-module leaf importing `@nve/host`).
+/// TypeScript word-table mirror (core `host-ts` or per-module leaf importing `@nativeview/host`).
 #[derive(Template)]
 #[template(path = "ts/nve_tables.ts", escape = "none")]
 struct TsTables<'a> {
@@ -438,7 +438,7 @@ pub fn generate_dart_module_table_file(
     )
 }
 
-/// Per-module TypeScript table mirror (`nve_<stem>_tables.generated.ts`) importing `@nve/host`.
+/// Per-module TypeScript table mirror (`nve_<stem>_tables.generated.ts`) importing `@nativeview/host`.
 pub fn generate_ts_module_table_file(
     list_name: &str,
     tables: &[&TableDesc],

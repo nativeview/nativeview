@@ -20,8 +20,8 @@ export interface NveTableInfo {
   readonly resourceKinds: Readonly<Record<string, Key64>>;
 }
 {%- else %}
-import { FieldKind, FieldSpec, Key64, OptEncoding } from '@nve/host';
-import type { NveTableInfo } from '@nve/host';
+import { FieldKind, FieldSpec, Key64, OptEncoding } from '@nativeview/host';
+import type { NveTableInfo } from '@nativeview/host';
 {%- endif %}
 
 {%- for t in tables %}
