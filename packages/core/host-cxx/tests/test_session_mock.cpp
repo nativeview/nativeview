@@ -205,6 +205,9 @@ void test_scene_reader_and_session_mock() {
   mock_api.module_reload = [](NveModuleHandle, NveStrSlice, uint32_t) -> int32_t {
     return NVE_RUNTIME_OK;
   };
+  mock_api.load_app_module_symbol = [](NveRuntimeHandle, NveStrSlice, NveStrSlice, uint32_t) -> int32_t {
+    return NVE_RUNTIME_IO;
+  };
 
   {
     auto sess = nve::host::RuntimeSession::create(&mock_api);

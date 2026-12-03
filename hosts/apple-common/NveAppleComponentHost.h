@@ -193,10 +193,16 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
           surfaceKey:(NSString *)surfaceKey
         initialProps:(nullable NSData *)initialProps
                error:(NSError *_Nullable *_Nullable)error;
+/// Validates `symbol` (`nve_get_interface` or `nve_get_interface_[A-Za-z0-9_]+`) and attaches the
+/// exported in-process symbol atomically via `libnve_runtime::load_app_module_symbol`.
+- (BOOL)attachSymbol:(NSString *)symbol
+           surfaceId:(uint32_t)surfaceId
+               error:(NSError *_Nullable *_Nullable)error;
 /// Forwards binary `NveBinValue` map bytes straight to `set_props` with zero `NSDictionary` boxing.
 - (BOOL)applyPropsBytes:(NSData *)nveBinMapBytes;
-/// Measures intrinsic content size via `NVE_IFACE_LAYOUT = 2` (`measure_surface`).
-- (BOOL)measureSurfaceWithMaxWidth:(float)maxWidth maxHeight:(float)maxHeight outSize:(CGSize *)outSize;
+/// Measures intrinsic content size via `NVE_IFACE_LAYOUT = 2` (`measure_surface`); accepts `>= 0`
+/// dimensions for a live surface and returns `NO` when no app/scene is mounted or measure fails.
+- (BOOL)measureSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize;
 /// Invoked on the main queue whenever `set_intrinsic_size_invalidated_callback` fires.
 @property (nonatomic, copy, nullable) void (^onIntrinsicSizeInvalidated)(void);
 

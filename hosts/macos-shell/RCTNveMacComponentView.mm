@@ -218,6 +218,9 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
 - (NSSize)intrinsicContentSize {
   CGSize size = CGSizeZero;
+  if ([self measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&size]) {
+    return NSMakeSize(size.width, size.height);
+  }
   if ([self.nveHost getRootLayoutSize:&size]) return NSMakeSize(size.width, size.height);
   return [super intrinsicContentSize];
 }
@@ -225,6 +228,14 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 - (void)layout {
   [super layout];
   [self propagateBoundsToNveHost];
+}
+
+- (BOOL)nveWantsEventPayloadDictionary {
+  if (self.onNveEvent != nil) return YES;
+  id<RCTNveMacComponentViewDelegate> delegate = self.delegate;
+  if ([delegate respondsToSelector:@selector(nveComponentView:didEmitEvent:payload:)]) return YES;
+  return [self methodForSelector:@selector(handleNveEvent:payload:)] !=
+         [RCTNveMacComponentView instanceMethodForSelector:@selector(handleNveEvent:payload:)];
 }
 
 - (void)handleNveEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {

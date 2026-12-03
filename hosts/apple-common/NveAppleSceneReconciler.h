@@ -26,6 +26,12 @@ NS_ASSUME_NONNULL_BEGIN
 @optional
 /// Invoked for every outbound app event with its raw `NveBinValue` (or event arena) payload bytes.
 - (void)nveEmitEvent:(NSString *)eventName payloadBytes:(NSData *)payloadBytes;
+/// Fast-path query: return `NO` when no dictionary event consumer is active so `drainEmittedEvents`
+/// skips `NSDictionary` boxing. Default (when unimplemented): `YES`.
+- (BOOL)nveWantsEventPayloadDictionary;
+/// Fast-path query: return `NO` when no binary event consumer is active so `drainEmittedEvents`
+/// skips copying `NSData`. Default (when unimplemented): `respondsToSelector:@selector(nveEmitEvent:payloadBytes:)`.
+- (BOOL)nveWantsEventPayloadBytes;
 /// Invoked on the main queue whenever `set_intrinsic_size_invalidated_callback` fires.
 - (void)nveIntrinsicSizeDidInvalidate;
 /// Invoked right before a managed native view is removed and released.

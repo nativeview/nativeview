@@ -776,17 +776,36 @@ public final class EventsJniTest {
                     NveRuntimeAbi.STATUS_OK, "reload same symbol with carryState=true");
             c.eq(new String(sf.snapshotState(), StandardCharsets.UTF_8),
                     "carry-sym", "attachAppSymbol preserved state across reload");
-            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_missing_symbol_xyz", false),
-                    NveRuntimeAbi.STATUS_NOT_FOUND, "missing symbol returns NOT_FOUND");
-            c.that(sf.lastError().contains("nve_missing_symbol_xyz"), "missing symbol reports lastError");
+            // Strict symbol validation rejects non-nve_get_interface*, empty suffix, and embedded NULs.
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "exit", false),
+                    NveRuntimeAbi.STATUS_INVALID_ARG, "arbitrary libc symbol rejected");
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_get_interface_", false),
+                    NveRuntimeAbi.STATUS_INVALID_ARG, "empty suffix rejected");
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_get_interface_mock_alt\u0000evil", false),
+                    NveRuntimeAbi.STATUS_INVALID_ARG, "embedded NUL symbol rejected");
+            c.eq(sf.attachAppSymbol("", "exit", false),
+                    NveRuntimeAbi.STATUS_INVALID_ARG, "in-process arbitrary symbol rejected");
+            // Valid format but absent symbol returns NOT_FOUND; live app & state remain intact.
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_get_interface_missing_xyz", false),
+                    NveRuntimeAbi.STATUS_NOT_FOUND, "missing valid-format symbol returns NOT_FOUND");
             c.eq(new String(sf.snapshotState(), StandardCharsets.UTF_8),
-                    "carry-sym", "failed attachAppSymbol leaves live app untouched");
+                    "carry-sym", "failed symbol lookup leaves live app untouched");
+            // Failing interface (returns NULL for NVE_IFACE_SURFACE) returns UNSUPPORTED and preserves live app.
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_get_interface_mock_null", true),
+                    NveRuntimeAbi.STATUS_UNSUPPORTED, "null-surface symbol returns UNSUPPORTED");
+            c.eq(new String(sf.snapshotState(), StandardCharsets.UTF_8),
+                    "carry-sym", "failing interface preserves live app state");
             c.eq(sf.attachAppSymbol("/nonexistent/libmissing.so", "nve_get_interface_mock_alt", false),
                     NveRuntimeAbi.STATUS_IO, "missing library returns STATUS_IO");
             c.eq(sf.attachAppSymbol(showcaseApp.toString(), null, true),
-                    NveRuntimeAbi.STATUS_OK, "null symbol defaults to nve_get_interface via load_app_module");
+                    NveRuntimeAbi.STATUS_OK, "null symbol defaults to nve_get_interface via load_app_module_symbol");
             c.eq(new String(sf.snapshotState(), StandardCharsets.UTF_8),
                     "carry-sym", "default symbol reload carried state");
+            // Detach + re-attach custom symbol cleanly.
+            c.eq(sf.detachApp(), NveRuntimeAbi.STATUS_OK, "detach after custom symbol");
+            c.eq(sf.attachAppSymbol(showcaseApp.toString(), "nve_get_interface_mock_alt", false),
+                    NveRuntimeAbi.STATUS_OK, "re-attach custom symbol after detach");
+            c.that(sf.render(), "render after re-attach");
         }
     }
 

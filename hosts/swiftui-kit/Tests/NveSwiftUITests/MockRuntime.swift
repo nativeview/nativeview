@@ -633,6 +633,11 @@ final class MockRuntime: @unchecked Sendable {
             }
             return MockRuntime.shared.status()
         }
+        a.load_app_module_symbol = { _, path, _, carry in
+            let m = MockRuntime.shared
+            m.loads.append((String(decoding: UnsafeBufferPointer(start: path.ptr, count: path.len), as: UTF8.self), carry))
+            return m.status()
+        }
         let p = UnsafeMutablePointer<NveRuntimeApi>.allocate(capacity: 1)
         p.initialize(to: a)
         return UnsafePointer(p)

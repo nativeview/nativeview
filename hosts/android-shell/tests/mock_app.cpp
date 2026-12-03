@@ -384,4 +384,8 @@ extern "C" __attribute__((visibility("default"))) const void* nve_get_interface_
   return nve_get_interface(id);
 }
 
+extern "C" __attribute__((visibility("default"))) const void* nve_get_interface_mock_null(uint32_t) {
+  return nullptr;
+}
+
 #endif

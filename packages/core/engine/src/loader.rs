@@ -16,7 +16,10 @@ use nve_abi::{
     NVE_IFACE_LAYOUT, NVE_IFACE_SURFACE,
 };
 
-pub use staging::{MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, staging_dir};
+pub use staging::{
+    MODULE_STAGE_DIR_ENV, STAGES_PRIVATE_COPY, StagedDylib, is_valid_nve_interface_symbol,
+    resolve_in_process_symbol, staging_dir,
+};
 
 use crate::app_module::NveAppModule;
 
@@ -26,8 +29,12 @@ pub enum LoaderError {
     Io(std::io::Error),
     /// The OS loader rejected the staged copy (`dlopen` / `LoadLibraryW`).
     Load(libloading::Error),
-    /// The library loaded but exports no `nve_get_interface`.
+    /// The requested symbol does not match `nve_get_interface` or `nve_get_interface_[A-Za-z0-9_]+`.
+    InvalidSymbol,
+    /// The library loaded but exports no matching `nve_get_interface` entry point.
     MissingEntry(libloading::Error),
+    /// The process image does not export the requested `nve_get_interface*` symbol.
+    MissingSymbol,
     MissingSurfaceInterface,
     NullHandle,
     /// Loading in place (no staging root) a file whose bytes changed since this process already

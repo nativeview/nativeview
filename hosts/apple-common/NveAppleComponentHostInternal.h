@@ -9,6 +9,7 @@
 #include <nve/host/top_layer_policy.hpp>
 #include <nve/host/value_tree.hpp>
 
+#include <atomic>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -38,7 +39,10 @@ struct AppleTextInputState {
 NS_ASSUME_NONNULL_BEGIN
 
 /// Weak host box handed to runtime wake/invalidation callbacks (only dereferenced on main queue).
-@interface NveAppleHostWakeBox : NSObject
+@interface NveAppleHostWakeBox : NSObject {
+ @package
+  std::atomic<bool> _intrinsicInvalidationPosted;
+}
 @property (nonatomic, weak) NveAppleComponentHost *host;
 @end
 
@@ -53,9 +57,10 @@ NS_ASSUME_NONNULL_BEGIN
   void (^_Nullable _onIntrinsicSizeInvalidated)(void);
   /// The in-flight close-key press's consumption, decided on its first DOWN.
   nve::host::CloseKeyPress _closeKeyPress;
-  /// Reused event batches of a forwarded key and of one press's light-dismiss closes.
+  /// Reused event batches of a forwarded key, light-dismiss closes, and drained outbound events.
   nve::host::OwnedEvents _keyEvents;
   nve::host::OwnedEvents _pressCloses;
+  nve::host::OwnedEvents _emittedEvents;
   BOOL _appAttached;
   BOOL _pairRequested;
   BOOL _hasReplayedFrame0;
@@ -87,7 +92,9 @@ NS_ASSUME_NONNULL_BEGIN
 }
 
 /// Attaches `getInterface` (an in-process app; `NULL` detaches), replacing any app or pairing, and pumps.
-- (BOOL)_attachGetInterface:(NveGetInterfaceFn)getInterface error:(NSError *_Nullable *_Nullable)error;
+- (BOOL)_attachGetInterface:(NveGetInterfaceFn)getInterface
+                  surfaceId:(uint32_t)surfaceId
+                      error:(NSError *_Nullable *_Nullable)error;
 /// Loads the app `.dylib` at `path` through the runtime (`load_app_module`; `carry` restores the
 /// running app's state into it), replacing any app or pairing, and pumps.
 - (BOOL)_loadAppModule:(NSString *)path carryState:(BOOL)carry error:(NSError *_Nullable *_Nullable)error;

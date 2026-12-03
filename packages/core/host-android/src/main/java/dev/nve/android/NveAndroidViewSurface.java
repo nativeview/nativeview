@@ -25,6 +25,7 @@ import java.nio.ByteBuffer;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 
 /**
  * Reusable pure-Android {@link FrameLayout} surface hosting one {@link RuntimeSurface} through
@@ -72,6 +73,7 @@ public final class NveAndroidViewSurface extends FrameLayout {
         int setTextMeasurer(NativeRuntime.TextMeasurer measurer);
         int setProps(byte[] binMap, boolean[] outChanged);
         byte[] drainEmittedEvents();
+        int measureSurface(float minWidthDp, float minHeightDp, float maxWidthDp, float maxHeightDp, int flags, float[] outMeasure);
         SurfaceMeasure measureSurface(float minWidthDp, float minHeightDp, float maxWidthDp, float maxHeightDp, int flags);
         int setIntrinsicSizeInvalidatedListener(Runnable listener);
         int pushHostEvent(int serviceId, int eventId, byte[] payload);
@@ -85,10 +87,12 @@ public final class NveAndroidViewSurface extends FrameLayout {
 
     private static final float DEFAULT_WIDTH_DP = 412f;
     private static final float DEFAULT_HEIGHT_DP = 915f;
+    /** Clamped to {@link View#MEASURED_SIZE_MASK} (24-bit measured size, also safely within 30-bit MeasureSpec). */
+    private static final int MAX_MEASURE_PX = MEASURED_SIZE_MASK;
     private static final AtomicInteger NEXT_SURFACE_ID = new AtomicInteger(1);
     private static volatile boolean nativeLoaded;
 
-    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Handler main;
     private final int surfaceId;
     private final SurfaceBackend backend;
     private final NveSceneRenderer renderer;
@@ -97,11 +101,13 @@ public final class NveAndroidViewSurface extends FrameLayout {
     private final KeySend keySend = new KeySend();
     private final EventRingReader eventRingReader = new EventRingReader();
     private final boolean[] propsChanged = new boolean[1];
+    private final float[] measureOut = new float[4];
     private final AtomicBoolean intrinsicLayoutPosted = new AtomicBoolean();
     private final Runnable intrinsicLayoutTask = this::runIntrinsicLayoutInvalidation;
 
     private EmittedEventListener emittedEventListener;
     private Runnable onIntrinsicSizeInvalidated;
+    private KeyEvent activeActivityKeyEvent;
     private int emittedDispatchDepth;
     private float density;
     private float lastDensity;
@@ -116,12 +122,21 @@ public final class NveAndroidViewSurface extends FrameLayout {
 
     /** Creates an embeddable NVE surface view bound to an explicit {@code surfaceId}. */
     public NveAndroidViewSurface(Context context, int surfaceId) {
-        this(context, surfaceId, createNativeBackend(context, surfaceId));
+        this(context, surfaceId, new Handler(Looper.getMainLooper()));
+    }
+
+    private NveAndroidViewSurface(Context context, int surfaceId, Handler mainHandler) {
+        this(context, surfaceId, mainHandler, createNativeBackend(context, surfaceId, mainHandler));
     }
 
     /** Test-injectable constructor avoiding native {@code System.loadLibrary} under Robolectric. */
     NveAndroidViewSurface(Context context, int surfaceId, SurfaceBackend backend) {
+        this(context, surfaceId, new Handler(Looper.getMainLooper()), backend);
+    }
+
+    private NveAndroidViewSurface(Context context, int surfaceId, Handler mainHandler, SurfaceBackend backend) {
         super(context);
+        this.main = mainHandler;
         this.surfaceId = surfaceId > 0 ? surfaceId : 1;
         this.backend = backend;
         this.density = readDensity(context);
@@ -132,20 +147,20 @@ public final class NveAndroidViewSurface extends FrameLayout {
         });
         backend.setFrameListener((scene, host) -> {
             renderer.apply(scene, host);
-            if (isAttachedToWindow()) back.update(renderer.closeTarget());
+            if (!destroyed && isAttachedToWindow()) back.update(renderer.closeTarget());
         });
         backend.setTextMeasurer(new NveTextMeasurer());
         backend.setIntrinsicSizeInvalidatedListener(this::scheduleIntrinsicLayout);
     }
 
-    private static SurfaceBackend createNativeBackend(Context context, int surfaceId) {
+    private static SurfaceBackend createNativeBackend(Context context, int surfaceId, Handler mainHandler) {
         ensureNativeLoaded();
         final float d = readDensity(context);
-        final DisplayMetrics metrics = context.getResources().getDisplayMetrics();
+        final DisplayMetrics metrics = context != null && context.getResources() != null
+                ? context.getResources().getDisplayMetrics() : null;
         final float widthDp = metrics != null && metrics.widthPixels > 0 ? metrics.widthPixels / d : DEFAULT_WIDTH_DP;
         final float heightDp = metrics != null && metrics.heightPixels > 0 ? metrics.heightPixels / d : DEFAULT_HEIGHT_DP;
-        final Handler handler = new Handler(Looper.getMainLooper());
-        final Executor ownerThread = handler::post;
+        final Executor ownerThread = mainHandler::post;
         final int id = surfaceId > 0 ? surfaceId : 1;
         return new RuntimeBackend(new RuntimeSurface(id, widthDp, heightDp, d, ownerThread));
     }
@@ -200,10 +215,15 @@ public final class NveAndroidViewSurface extends FrameLayout {
         return status;
     }
 
-    /** Detaches any running local app from this surface. */
+    /** Detaches any running local app from this surface and clears stale Views and Back hooks. */
     public int detachApp() {
         if (destroyed) return NveRuntimeAbi.STATUS_INVALID_ARG;
-        return backend.detachApp();
+        final int status = backend.detachApp();
+        if (status == NveRuntimeAbi.STATUS_OK) {
+            renderer.clear();
+            back.close();
+        }
+        return status;
     }
 
     /** Connects to an {@code nve dev --pair} endpoint for live hot reload and renders on success. */
@@ -214,10 +234,15 @@ public final class NveAndroidViewSurface extends FrameLayout {
         return status;
     }
 
-    /** Disconnects any active pairing session. */
+    /** Disconnects any active pairing session and clears stale Views and Back hooks. */
     public int unpair() {
         if (destroyed) return NveRuntimeAbi.STATUS_INVALID_ARG;
-        return backend.unpair();
+        final int status = backend.unpair();
+        if (status == NveRuntimeAbi.STATUS_OK) {
+            renderer.clear();
+            back.close();
+        }
+        return status;
     }
 
     public boolean isPaired() {
@@ -310,10 +335,31 @@ public final class NveAndroidViewSurface extends FrameLayout {
         return false;
     }
 
+    /**
+     * Routes an Activity-level {@code dispatchKeyEvent} through this surface without duplicating
+     * delivery when {@code superDispatch} subsequently enters {@link #dispatchKeyEvent(KeyEvent)}.
+     */
+    public boolean dispatchActivityKeyEvent(KeyEvent event, BooleanSupplier superDispatch) {
+        if (event == null) return superDispatch.getAsBoolean();
+        if (handleKeyEvent(event)) return true;
+        final KeyEvent prev = activeActivityKeyEvent;
+        activeActivityKeyEvent = event;
+        try {
+            return superDispatch.getAsBoolean();
+        } finally {
+            activeActivityKeyEvent = prev;
+        }
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (handleKeyEvent(event)) return true;
+        if (event != null && event != activeActivityKeyEvent && handleKeyEvent(event)) return true;
         return super.dispatchKeyEvent(event);
+    }
+
+    private static int clampMeasurePx(double px) {
+        if (!Double.isFinite(px) || px <= 0.0) return 0;
+        return px >= MAX_MEASURE_PX ? MAX_MEASURE_PX : (int) Math.ceil(px);
     }
 
     @Override
@@ -326,22 +372,31 @@ public final class NveAndroidViewSurface extends FrameLayout {
         }
         final int wSize = MeasureSpec.getSize(widthMeasureSpec);
         final int hSize = MeasureSpec.getSize(heightMeasureSpec);
-        final float minW = wMode == MeasureSpec.EXACTLY ? wSize / density : 0f;
-        final float maxW = wMode == MeasureSpec.UNSPECIFIED ? Float.POSITIVE_INFINITY : wSize / density;
-        final float minH = hMode == MeasureSpec.EXACTLY ? hSize / density : 0f;
-        final float maxH = hMode == MeasureSpec.UNSPECIFIED ? Float.POSITIVE_INFINITY : hSize / density;
+        final int padX = getPaddingLeft() + getPaddingRight();
+        final int padY = getPaddingTop() + getPaddingBottom();
+        final float minW = wMode == MeasureSpec.EXACTLY ? Math.max(0, wSize - padX) / density : 0f;
+        final float maxW = wMode == MeasureSpec.UNSPECIFIED
+                ? Float.POSITIVE_INFINITY : Math.max(0, wSize - padX) / density;
+        final float minH = hMode == MeasureSpec.EXACTLY ? Math.max(0, hSize - padY) / density : 0f;
+        final float maxH = hMode == MeasureSpec.UNSPECIFIED
+                ? Float.POSITIVE_INFINITY : Math.max(0, hSize - padY) / density;
         final int flags = NveRuntimeAbi.MEASURE_FLAG_DRY_RUN
                 | (wMode == MeasureSpec.UNSPECIFIED && hMode == MeasureSpec.UNSPECIFIED
                 ? NveRuntimeAbi.MEASURE_FLAG_IDEAL : 0);
-        final SurfaceMeasure measured = backend.measureSurface(minW, minH, maxW, maxH, flags);
-        if (measured == null || !Float.isFinite(measured.width) || !Float.isFinite(measured.height)) {
+        final int st = backend.measureSurface(minW, minH, maxW, maxH, flags, measureOut);
+        if (st != NveRuntimeAbi.STATUS_OK
+                || !Float.isFinite(measureOut[0]) || !Float.isFinite(measureOut[1])) {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             return;
         }
-        final int desiredW = (int) Math.ceil(Math.max(0f, measured.width) * density);
-        final int desiredH = (int) Math.ceil(Math.max(0f, measured.height) * density);
-        final int resolvedW = wMode == MeasureSpec.EXACTLY ? wSize : resolveSize(desiredW, widthMeasureSpec);
-        final int resolvedH = hMode == MeasureSpec.EXACTLY ? hSize : resolveSize(desiredH, heightMeasureSpec);
+        final int desiredW = Math.max(getSuggestedMinimumWidth(),
+                clampMeasurePx((double) Math.max(0f, measureOut[0]) * density + padX));
+        final int desiredH = Math.max(getSuggestedMinimumHeight(),
+                clampMeasurePx((double) Math.max(0f, measureOut[1]) * density + padY));
+        final int resolvedW = wMode == MeasureSpec.EXACTLY
+                ? wSize : Math.min(MAX_MEASURE_PX, resolveSize(desiredW, widthMeasureSpec));
+        final int resolvedH = hMode == MeasureSpec.EXACTLY
+                ? hSize : Math.min(MAX_MEASURE_PX, resolveSize(desiredH, heightMeasureSpec));
         super.onMeasure(
                 MeasureSpec.makeMeasureSpec(resolvedW, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(resolvedH, MeasureSpec.EXACTLY));
@@ -358,7 +413,7 @@ public final class NveAndroidViewSurface extends FrameLayout {
     protected void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (destroyed) return;
-        final DisplayMetrics metrics = getResources().getDisplayMetrics();
+        final DisplayMetrics metrics = getResources() != null ? getResources().getDisplayMetrics() : null;
         final float nextDensity = (newConfig != null && newConfig.densityDpi > 0)
                 ? (newConfig.densityDpi / (float) DisplayMetrics.DENSITY_DEFAULT)
                 : readDensity(getContext());
@@ -376,6 +431,7 @@ public final class NveAndroidViewSurface extends FrameLayout {
                 lastDensity = density;
                 backend.setViewport(w / density, h / density, density);
             }
+            requestLayout();
         }
         backend.render();
     }
@@ -402,22 +458,25 @@ public final class NveAndroidViewSurface extends FrameLayout {
 
     /**
      * Deterministically destroys the underlying {@link RuntimeSurface}, drops all native views and
-     * Direct-FFI leases, and clears window/back listeners. Idempotent.
+     * Direct-FFI leases, and clears window/back listeners. Idempotent; safe inside {@code onFrame}
+     * (defers native handle teardown until frame end) and refuses off-thread calls cleanly.
      */
     public void destroy() {
         if (destroyed) return;
+        // Close first: checks owner thread before mutating state and defers cleanly inside onFrame.
+        backend.close();
         destroyed = true;
         emittedEventListener = null;
         onIntrinsicSizeInvalidated = null;
-        insetsBridge.detach();
-        renderer.clear();
-        back.close();
-        backend.setEmittedEventConsumer(null);
-        backend.setIntrinsicSizeInvalidatedListener(null);
-        backend.setTextMeasurer(null);
-        backend.close();
-        main.removeCallbacksAndMessages(null);
-        intrinsicLayoutPosted.set(false);
+        try {
+            backend.setEmittedEventConsumer(null);
+        } finally {
+            insetsBridge.detach();
+            renderer.clear();
+            back.close();
+            main.removeCallbacksAndMessages(null);
+            intrinsicLayoutPosted.set(false);
+        }
     }
 
     private void updateViewport(int widthPx, int heightPx) {
@@ -433,8 +492,7 @@ public final class NveAndroidViewSurface extends FrameLayout {
     }
 
     private void dispatchEmittedBatch(byte[] nvevBatch) {
-        final EmittedEventListener listener = emittedEventListener;
-        if (destroyed || listener == null || nvevBatch == null || nvevBatch.length == 0) return;
+        if (destroyed || emittedEventListener == null || nvevBatch == null || nvevBatch.length == 0) return;
         final EventRingReader reader = emittedDispatchDepth == 0 ? eventRingReader : new EventRingReader();
         emittedDispatchDepth++;
         try {
@@ -444,15 +502,18 @@ public final class NveAndroidViewSurface extends FrameLayout {
                 return;
             }
             for (int i = 0; i < reader.count(); i++) {
+                final EmittedEventListener cur = emittedEventListener;
+                if (destroyed || cur == null) break;
                 final long tableBits = reader.tableBits(i);
                 final int flags = reader.flags(i);
                 final boolean custom = tableBits == NveAbi.TABLE_CUSTOM.value()
                         && (flags & NveAbi.EVENT_FLAG_CUSTOM_NAMED) != 0;
                 final String name = custom ? reader.customName(i) : "";
                 final byte[] payload = custom ? reader.customData(i) : reader.bytes(i);
-                listener.onEmittedEvent(name, payload);
+                cur.onEmittedEvent(name, payload);
             }
         } finally {
+            reader.detach();
             emittedDispatchDepth--;
         }
     }
@@ -508,6 +569,9 @@ public final class NveAndroidViewSurface extends FrameLayout {
         @Override public int setTextMeasurer(NativeRuntime.TextMeasurer m) { return surface.setTextMeasurer(m); }
         @Override public int setProps(byte[] map, boolean[] changed) { return surface.setProps(map, changed); }
         @Override public byte[] drainEmittedEvents() { return surface.drainEmittedEvents(); }
+        @Override public int measureSurface(float minW, float minH, float maxW, float maxH, int f, float[] out) {
+            return surface.measureSurface(minW, minH, maxW, maxH, f, out);
+        }
         @Override public SurfaceMeasure measureSurface(float minW, float minH, float maxW, float maxH, int f) {
             return surface.measureSurface(minW, minH, maxW, maxH, f);
         }
