@@ -131,6 +131,9 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "PACKAGES_TO_HOSTS_BASELINE", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "HOST_SDK_TARGETS_BASELINE", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_BACKEND_MODULE_DEPS", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_CMAKE_TARGETS", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "CORE_CMAKE_NVE_TARGETS", Direction::ShrinkOnly, first_str_row),
+    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_ALLOWED_TARGETS", Direction::ShrinkOnly, first_str_row),
 ];
 
 fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {
@@ -160,6 +163,50 @@ fn atoms(expr: &syn::Expr, out: &mut Vec<Atom>) {
     }
 }
 
+/// Parsed contents of a ratcheted `const <constant>: … = &[…];` array, recording both the
+/// parsed rows and any element indices whose row parser returned `None`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TableParse {
+    pub rows: BTreeMap<String, Row>,
+    pub total_elems: usize,
+    pub parsed_elems: usize,
+    pub unparsed_indices: Vec<usize>,
+}
+
+/// Parses `t.constant` from `source`, reporting every unparseable array element index so a broken
+/// or obfuscated row can never silently escape the ratchet.
+pub fn parse_table(source: &str, t: &RatchetTable) -> Option<TableParse> {
+    let ast = syn::parse_file(source).ok()?;
+    let mut expr = ast.items.iter().find_map(|i| match i {
+        syn::Item::Const(c) if c.ident == t.constant => Some(&*c.expr),
+        _ => None,
+    })?;
+    while let syn::Expr::Reference(r) = expr {
+        expr = &r.expr;
+    }
+    let syn::Expr::Array(arr) = expr else { return None };
+    let mut rows: BTreeMap<String, Row> = BTreeMap::new();
+    let mut parsed_elems = 0usize;
+    let mut unparsed_indices = Vec::new();
+    for (idx, e) in arr.elems.iter().enumerate() {
+        let mut a = Vec::new();
+        atoms(e, &mut a);
+        let Some(row) = (t.row)(&a) else {
+            unparsed_indices.push(idx);
+            continue;
+        };
+        parsed_elems += 1;
+        rows.entry(row.key.clone())
+            .and_modify(|existing| {
+                if let (Some(was), Some(add)) = (existing.size, row.size) {
+                    existing.size = Some(was.saturating_add(add));
+                }
+            })
+            .or_insert(row);
+    }
+    Some(TableParse { rows, total_elems: arr.elems.len(), parsed_elems, unparsed_indices })
+}
+
 /// Number of array elements declared in `const <constant>: … = &[…];` in `source`.
 pub fn table_array_len(source: &str, constant: &str) -> Option<usize> {
     let ast = syn::parse_file(source).ok()?;
@@ -176,30 +223,7 @@ pub fn table_array_len(source: &str, constant: &str) -> Option<usize> {
 
 /// Rows of `constant` in `source`, by key; `None` when the source has no such table.
 pub fn table_rows(source: &str, t: &RatchetTable) -> Option<BTreeMap<String, Row>> {
-    let ast = syn::parse_file(source).ok()?;
-    let expr = ast.items.iter().find_map(|i| match i {
-        syn::Item::Const(c) if c.ident == t.constant => Some(&*c.expr),
-        _ => None,
-    })?;
-    let mut expr = expr;
-    while let syn::Expr::Reference(r) = expr {
-        expr = &r.expr;
-    }
-    let syn::Expr::Array(arr) = expr else { return None };
-    let mut rows: BTreeMap<String, Row> = BTreeMap::new();
-    for e in &arr.elems {
-        let mut a = Vec::new();
-        atoms(e, &mut a);
-        let Some(row) = (t.row)(&a) else { continue };
-        rows.entry(row.key.clone())
-            .and_modify(|existing| {
-                if let (Some(was), Some(add)) = (existing.size, row.size) {
-                    existing.size = Some(was.saturating_add(add));
-                }
-            })
-            .or_insert(row);
-    }
-    Some(rows)
+    parse_table(source, t).map(|p| p.rows)
 }
 
 /// One unjustified-until-proven growth: `key` is `<CONSTANT> <row key>`.
@@ -400,7 +424,17 @@ pub fn scan_growth(root: &Path, inputs: GrowthInputs) -> GrowthScan {
             Some(tables) => tables.get(t.constant).cloned().unwrap_or_default(),
             None => std::fs::read_to_string(root.join(t.file)).unwrap_or_default(),
         };
-        let head_rows = table_rows(&head_src, t);
+        let head_parse = parse_table(&head_src, t);
+        if let Some(p) = &head_parse {
+            for &idx in &p.unparsed_indices {
+                growths.push(Growth {
+                    file: t.file,
+                    key: format!("{} (unparsed row #{idx})", t.constant),
+                    what: "array element failed to parse into a ratcheted row".into(),
+                });
+            }
+        }
+        let head_rows = head_parse.map(|p| p.rows);
         match base_tables.get(t.constant).and_then(|s| table_rows(s, t)) {
             Some(base_rows) => growths.extend(table_growth(t, &base_rows, &head_rows.unwrap_or_default())),
             None if head_rows.is_some() => growths.push(Growth {

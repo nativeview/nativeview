@@ -110,6 +110,28 @@ pub fn production_loc(rel: &str, content: &str) -> usize {
         .count()
 }
 
+/// 1-based inclusive line ranges of `#[cfg(test)]` items in a Rust file (whole-file
+/// `(1, usize::MAX)` when the file itself carries `#![cfg(test)]`). Returns empty for non-Rust
+/// files or files that fail to parse.
+pub fn rust_cfg_test_ranges(rel: &str, raw: &str) -> Vec<(usize, usize)> {
+    if !rel.ends_with(".rs") || !raw.contains("cfg(") {
+        return Vec::new();
+    }
+    let Ok(ast) = syn::parse_file(raw) else {
+        return Vec::new();
+    };
+    if is_cfg_test_attr(&ast.attrs) {
+        vec![(1, usize::MAX)]
+    } else {
+        cfg_test_line_ranges(&ast.items)
+    }
+}
+
+/// Whether 1-based `line_1based` falls inside any inclusive `(start, end)` range.
+pub fn line_in_ranges(line_1based: usize, ranges: &[(usize, usize)]) -> bool {
+    ranges.iter().any(|&(s, e)| (s..=e).contains(&line_1based))
+}
+
 /// 1-based inclusive line ranges of `#[cfg(test)]` items, descending into inline modules.
 pub fn cfg_test_line_ranges(items: &[syn::Item]) -> Vec<(usize, usize)> {
     let mut ranges = Vec::new();

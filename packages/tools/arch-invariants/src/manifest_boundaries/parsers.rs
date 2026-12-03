@@ -1,8 +1,11 @@
 //! Lightweight multi-language manifest parsers for `[INV:module-and-host-boundaries]`:
-//! Cargo (`Cargo.toml`), SwiftPM (`Package.swift`), Gradle (`build.gradle.kts`,
-//! `settings.gradle.kts`), and Dart/Flutter (`pubspec.yaml`); CMake lives in [`super::cmake`].
+//! Cargo (`Cargo.toml`), SwiftPM (`Package.swift`), CocoaPods (`*.podspec`), and Dart/Flutter
+//! (`pubspec.yaml`); Gradle lives in [`super::gradle`] and CMake in [`super::cmake`].
 
-use crate::source_lexer::{strip, Lang, Strip};
+use std::collections::BTreeSet;
+
+use crate::line_at;
+use crate::source_lexer::{lex_spans, strip, Lang, SpanKind, Strip};
 
 /// One cross-layer dependency or path reference extracted from a manifest.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -52,66 +55,136 @@ pub(super) fn manifest_dir(rel: &str) -> &str {
     rel.rsplit_once('/').map_or("", |(d, _)| d)
 }
 
-/// Canonicalizes a path pointing into `hosts/<dir>` or `packages/modules/<cap>`.
+pub(super) fn line_of_offset(text: &str, offset: usize) -> usize {
+    text[..offset.min(text.len())].bytes().filter(|&b| b == b'\n').count() + 1
+}
+
+/// Canonicalizes a path pointing into `hosts/<dir>` (or bare `hosts`) or `packages/modules/<cap>`.
 fn canonical_layer_target(normalized: &str) -> Option<String> {
-    for (prefix, depth) in [("hosts/", 2usize), ("packages/modules/", 3usize)] {
-        if normalized == prefix.trim_end_matches('/') {
-            return Some(normalized.to_string());
+    let trimmed = normalized.trim_end_matches('/');
+    for (root, prefix, depth) in [
+        ("hosts", "hosts/", 2usize),
+        ("packages/modules", "packages/modules/", 3usize),
+    ] {
+        if trimmed == root {
+            return Some(root.to_string());
         }
-        if normalized.starts_with(prefix) {
-            let mut segs = normalized.split('/');
-            let mut out = Vec::with_capacity(depth);
-            for _ in 0..depth {
-                if let Some(s) = segs.next() {
-                    out.push(s);
-                }
-            }
+        if trimmed.starts_with(prefix) {
+            let out: Vec<&str> = trimmed.split('/').take(depth).collect();
             return Some(out.join("/"));
         }
     }
     None
 }
 
-/// Resolves a path literal that may be repo-root-prefixed (`${NVE_REPO_ROOT}/hosts/...`,
-/// `hosts/...`, `packages/modules/...`) or parent-relative (`../...`) from `base_dir`.
-pub(super) fn resolve_manifest_path(base_dir: &str, raw: &str) -> Option<String> {
-    let cleaned = raw.trim().trim_matches(['"', '\'']).replace('\\', "/");
-    if let Some(idx) = cleaned.find("hosts/") {
-        return canonical_layer_target(&cleaned[idx..]);
+/// Finds `hosts` or `packages/modules` only at a leading path boundary (`/` or start-of-string)
+/// and trailing path boundary (`/` or end-of-string), so `my-hosts/foo` never false-positives.
+fn find_layer_at_boundary(cleaned: &str) -> Option<String> {
+    let bytes = cleaned.as_bytes();
+    for needle in ["packages/modules", "hosts"] {
+        for (idx, _) in cleaned.match_indices(needle) {
+            let leading_ok = idx == 0 || bytes[idx - 1] == b'/';
+            let end = idx + needle.len();
+            let trailing_ok = end == bytes.len() || bytes[end] == b'/';
+            if leading_ok && trailing_ok {
+                return canonical_layer_target(&cleaned[idx..]);
+            }
+        }
     }
-    if let Some(idx) = cleaned.find("packages/modules/") {
-        return canonical_layer_target(&cleaned[idx..]);
-    }
-    // Strip leading `${CMAKE_CURRENT_SOURCE_DIR}/` or `${CMAKE_SOURCE_DIR}/` before normalizing.
-    let rel_raw = cleaned
-        .strip_prefix("${CMAKE_CURRENT_SOURCE_DIR}/")
-        .or_else(|| cleaned.strip_prefix("${CMAKE_SOURCE_DIR}/"))
-        .unwrap_or(&cleaned);
-    // Only normalize paths that actually traverse `..` (bare coordinates like `dev.nve:foo` or
-    // local subdirs inside a module must not be mistaken for cross-layer paths).
-    if !rel_raw.contains("..") || rel_raw.starts_with("${") || rel_raw.starts_with('$') {
-        return None;
-    }
-    let norm = normalize_rel_path(base_dir, rel_raw)?;
-    canonical_layer_target(&norm)
+    None
 }
 
-/// Extracts quoted string literals `(line, content)` from comment-stripped code.
-fn quoted_strings(stripped: &str) -> Vec<(usize, String, usize)> {
+const KNOWN_PATH_VAR_PREFIXES: &[&str] = &[
+    "${CMAKE_CURRENT_SOURCE_DIR}/",
+    "${CMAKE_CURRENT_LIST_DIR}/",
+    "${CMAKE_SOURCE_DIR}/",
+    "${PROJECT_SOURCE_DIR}/",
+    "$(PODS_TARGET_SRCROOT)/",
+    "${PODS_TARGET_SRCROOT}/",
+];
+
+/// Resolves a single path literal that may be repo-root-prefixed (`${NVE_REPO_ROOT}/hosts`,
+/// `${NVE_REPO_ROOT}/hosts/...`, `hosts/...`, `packages/modules/...`) or parent-relative
+/// (`../...`, `${CMAKE_CURRENT_LIST_DIR}/../...`) from `base_dir`. Rejects URLs (`://`).
+pub(super) fn resolve_manifest_path(base_dir: &str, raw: &str) -> Option<String> {
+    let cleaned = raw.trim().trim_matches(['"', '\'']).replace('\\', "/");
+    if cleaned.is_empty() || cleaned.contains("://") {
+        return None;
+    }
+    let rel_raw = KNOWN_PATH_VAR_PREFIXES
+        .iter()
+        .find_map(|p| cleaned.strip_prefix(p))
+        .unwrap_or(&cleaned);
+
+    // Normalize relative `..` paths first so paths that traverse into and back out of a layer
+    // (or climb from `packages/backends/<x>` into `../../modules/<cap>`) resolve accurately.
+    if rel_raw.contains("..")
+        && !rel_raw.starts_with('$')
+        && let Some(norm) = normalize_rel_path(base_dir, rel_raw)
+    {
+        return canonical_layer_target(&norm);
+    }
+    find_layer_at_boundary(rel_raw)
+}
+
+/// Returns the substring inside a balanced `(...)` call starting right after the opening `(`.
+/// Respects single/double quotes and backslash escapes so `)` inside a string never closes early.
+pub(super) fn balanced_paren_slice(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut i = 0usize;
+    let mut depth = 1usize;
+    while i < bytes.len() && depth > 0 {
+        match bytes[i] {
+            b'"' | b'\'' => {
+                let q = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != q {
+                    if bytes[i] == b'\\' && i + 1 < bytes.len() {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                }
+                if i < bytes.len() {
+                    i += 1;
+                }
+            }
+            b'(' => {
+                depth += 1;
+                i += 1;
+            }
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &s[..i];
+                }
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    s
+}
+
+/// Extracts quoted string literals `(line, content, byte_offset)` from comment-stripped code.
+/// When `allow_single` is true, both `"..."` and `'...'` literals are extracted (Groovy/Ruby).
+pub(super) fn quoted_strings(stripped: &str, allow_single: bool) -> Vec<(usize, String, usize)> {
     let mut out = Vec::new();
     let bytes = stripped.as_bytes();
     let mut i = 0;
     let mut line = 1usize;
     while i < bytes.len() {
-        if bytes[i] == b'\n' {
+        let b = bytes[i];
+        if b == b'\n' {
             line += 1;
             i += 1;
-        } else if bytes[i] == b'"' {
+        } else if b == b'"' || (allow_single && b == b'\'') {
+            let q = b;
             let start_line = line;
             let start_off = i;
             i += 1;
             let mut val = String::new();
-            while i < bytes.len() && bytes[i] != b'"' {
+            while i < bytes.len() && bytes[i] != q {
                 if bytes[i] == b'\\' && i + 1 < bytes.len() {
                     i += 2;
                     continue;
@@ -133,8 +206,21 @@ fn quoted_strings(stripped: &str) -> Vec<(usize, String, usize)> {
     out
 }
 
-pub(super) fn line_text(raw: &str, line_1based: usize) -> String {
-    raw.lines().nth(line_1based.saturating_sub(1)).unwrap_or("").trim().to_string()
+fn strip_hash_comment(line: &str) -> &str {
+    let mut in_single = false;
+    let mut in_double = false;
+    let bytes = line.as_bytes();
+    for (i, &b) in bytes.iter().enumerate() {
+        match b {
+            b'\'' if !in_double => in_single = !in_single,
+            b'"' if !in_single => in_double = !in_double,
+            b'#' if !in_single && !in_double && (i == 0 || bytes[i - 1].is_ascii_whitespace()) => {
+                return &line[..i];
+            }
+            _ => {}
+        }
+    }
+    line
 }
 
 // --- Cargo.toml ---------------------------------------------------------------------------------
@@ -154,7 +240,8 @@ pub fn extract_cargo_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
         let mut rest = code;
         while let Some(pos) = rest.find("path") {
             let before_ok = pos == 0
-                || !rest.as_bytes()[pos - 1].is_ascii_alphanumeric() && rest.as_bytes()[pos - 1] != b'_';
+                || !rest.as_bytes()[pos - 1].is_ascii_alphanumeric()
+                    && rest.as_bytes()[pos - 1] != b'_';
             let after = &rest[pos + 4..];
             let trimmed_after = after.trim_start();
             if before_ok
@@ -183,129 +270,100 @@ pub fn extract_cargo_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
 
 // --- Package.swift ------------------------------------------------------------------------------
 
+fn unwrap_swift_string(tok: &str) -> Option<&str> {
+    let hashes = tok.bytes().take_while(|&b| b == b'#').count();
+    let inner = &tok[hashes..];
+    if !inner.starts_with('"') {
+        return None;
+    }
+    let end_hashes = inner.bytes().rev().take_while(|&b| b == b'#').count();
+    if end_hashes < hashes || inner.len() < hashes + 2 {
+        return None;
+    }
+    let quoted = &inner[..inner.len() - hashes];
+    if let Some(body) = quoted.strip_prefix("\"\"\"").and_then(|s| s.strip_suffix("\"\"\"")) {
+        Some(body)
+    } else {
+        quoted.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+    }
+}
+
+/// Scans all non-comment string literals in `Package.swift` (normal, triple-quoted, and raw
+/// `#"..."#`) across `.package(`, `.target(`, `.binaryTarget(`, `.headerSearchPath(`, etc.
 pub fn extract_swift_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
     let base = manifest_dir(manifest);
-    let stripped = strip(Lang::Swift, raw, Strip::Comments);
     let mut out = Vec::new();
-    for (line, val, offset) in quoted_strings(&stripped) {
-        let before = stripped[..offset].trim_end();
-        if !before.ends_with("path:") {
+    let mut cursor = 0usize;
+    let mut line = 1usize;
+    for span in lex_spans(Lang::Swift, raw) {
+        if span.kind != SpanKind::Literal {
             continue;
         }
-        // Only dependency `.package(path: ...)` references (ignore target-local `path: "Sources/..."`).
-        let window_start = before.len().saturating_sub(64);
-        let window = &before[window_start..];
-        if !window.contains(".package(") {
-            continue;
-        }
-        if let Some(target) = resolve_manifest_path(base, &val) {
+        line += raw[cursor..span.start].bytes().filter(|&b| b == b'\n').count();
+        cursor = span.start;
+        let tok = &raw[span.start..span.end];
+        if let Some(val) = unwrap_swift_string(tok)
+            && let Some(target) = resolve_manifest_path(base, val)
+        {
             out.push(ManifestRef {
                 line,
                 target,
                 is_private: false,
-                snippet: line_text(raw, line),
+                snippet: line_at(raw, line).trim().to_string(),
             });
         }
     }
     out
 }
 
+/// Extracts `.library(...)` product declarations, strictly bounded to each `.library(...)`'s
+/// matching `)` so an unnamed `.library(...)` never scans into a subsequent `.target(name: ...)`.
 pub fn extract_swift_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
     let stripped = strip(Lang::Swift, raw, Strip::Comments);
     let mut out = Vec::new();
     let mut search = 0usize;
     while let Some(rel) = stripped[search..].find(".library(") {
         let start = search + rel;
-        let line = stripped[..start].bytes().filter(|&b| b == b'\n').count() + 1;
-        let tail = &stripped[start + ".library(".len()..];
-        let name = tail
+        let line = line_of_offset(&stripped, start);
+        let body = balanced_paren_slice(&stripped[start + ".library(".len()..]);
+        let name = body
             .find("name:")
             .and_then(|pos| {
-                let after = tail[pos + 5..].trim_start();
-                let rest = after.strip_prefix('"')?;
-                let end = rest.find('"')?;
+                let after = body[pos + 5..].trim_start();
+                let hashes = after.bytes().take_while(|&b| b == b'#').count();
+                let rest = after[hashes..].strip_prefix('"')?;
+                let close = format!("\"{}", "#".repeat(hashes));
+                let end = rest.find(&close)?;
                 Some(rest[..end].to_string())
             })
             .unwrap_or_else(|| "<unnamed-swift-library>".to_string());
-        out.push(HostLibraryTarget { line, name, snippet: line_text(raw, line) });
+        out.push(HostLibraryTarget { line, name, snippet: line_at(raw, line).trim().to_string() });
         search = start + ".library(".len();
     }
     out
 }
 
-// --- Gradle (build.gradle.kts / settings.gradle.kts) --------------------------------------------
+// --- CocoaPods (*.podspec) ----------------------------------------------------------------------
 
-const HOST_GRADLE_ARTIFACTS: &[&str] = &[
-    "dev.nve:compose-kit",
-    "dev.nve:nve-compose-kit",
-    "dev.nve:android-shell",
-];
-
-pub fn extract_gradle_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
+pub fn extract_podspec_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
     let base = manifest_dir(manifest);
-    let stripped = strip(Lang::Kotlin, raw, Strip::Comments);
     let mut out = Vec::new();
-    for (line, val, offset) in quoted_strings(&stripped) {
-        let before = stripped[..offset].trim_end();
-        let is_dep_call = [
-            "compileOnly(",
-            "implementation(",
-            "api(",
-            "runtimeOnly(",
-            "testImplementation(",
-            "testCompileOnly(",
-        ]
-        .iter()
-        .any(|c| before.ends_with(c));
-        if is_dep_call {
-            if HOST_GRADLE_ARTIFACTS.iter().any(|&a| val == a || val.starts_with(&format!("{a}:"))) {
-                let coord = val.split(':').take(2).collect::<Vec<_>>().join(":");
-                out.push(ManifestRef {
-                    line,
-                    target: coord,
-                    is_private: false,
-                    snippet: line_text(raw, line),
-                });
-                continue;
+    let mut seen: BTreeSet<(usize, String)> = BTreeSet::new();
+    for (idx, line) in raw.lines().enumerate() {
+        let code = strip_hash_comment(line);
+        for (_, val, _) in quoted_strings(code, true) {
+            for tok in val.split_whitespace() {
+                if let Some(target) = resolve_manifest_path(base, tok)
+                    && seen.insert((idx + 1, target.clone()))
+                {
+                    out.push(ManifestRef {
+                        line: idx + 1,
+                        target,
+                        is_private: false,
+                        snippet: line.trim().to_string(),
+                    });
+                }
             }
-            if val.starts_with("dev.nve:nve-module-") || val.starts_with("dev.nve:module-") {
-                let coord = val.split(':').take(2).collect::<Vec<_>>().join(":");
-                out.push(ManifestRef {
-                    line,
-                    target: format!("packages/modules/{coord}"),
-                    is_private: false,
-                    snippet: line_text(raw, line),
-                });
-                continue;
-            }
-        }
-        if let Some(target) = resolve_manifest_path(base, &val) {
-            out.push(ManifestRef {
-                line,
-                target,
-                is_private: false,
-                snippet: line_text(raw, line),
-            });
-        }
-    }
-    out
-}
-
-pub fn extract_gradle_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
-    let stripped = strip(Lang::Kotlin, raw, Strip::Comments);
-    let mut out = Vec::new();
-    for (line, val, offset) in quoted_strings(&stripped) {
-        let before = stripped[..offset].trim_end();
-        let is_lib_plugin = (before.ends_with("id(")
-            && matches!(val.as_str(), "com.android.library" | "java-library" | "org.jetbrains.kotlin.jvm"))
-            || (before.ends_with("kotlin(") && val == "jvm");
-        if is_lib_plugin {
-            let name = if before.ends_with("kotlin(") {
-                "org.jetbrains.kotlin.jvm".to_string()
-            } else {
-                val
-            };
-            out.push(HostLibraryTarget { line, name, snippet: line_text(raw, line) });
         }
     }
     out
@@ -313,21 +371,24 @@ pub fn extract_gradle_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
 
 // --- Dart / Flutter (pubspec.yaml) --------------------------------------------------------------
 
-fn strip_yaml_comment(line: &str) -> &str {
-    let mut in_single = false;
-    let mut in_double = false;
-    let bytes = line.as_bytes();
-    for (i, &b) in bytes.iter().enumerate() {
-        match b {
-            b'\'' if !in_double => in_single = !in_single,
-            b'"' if !in_single => in_double = !in_double,
-            b'#' if !in_single && !in_double && (i == 0 || bytes[i - 1].is_ascii_whitespace()) => {
-                return &line[..i];
+fn extract_yaml_path_values(trimmed: &str) -> Vec<&str> {
+    let mut vals = Vec::new();
+    if let Some(rest) = trimmed.strip_prefix("path:") {
+        vals.push(rest.trim().trim_matches(['"', '\'']));
+        return vals;
+    }
+    // Flow-style YAML mappings, e.g. `foo: { path: ../../modules/bar, version: ^1.0 }`.
+    if let Some(brace_start) = trimmed.find('{') {
+        let inner = &trimmed[brace_start + 1..];
+        let flow = inner.split('}').next().unwrap_or(inner);
+        for entry in flow.split(',') {
+            let entry = entry.trim();
+            if let Some(rest) = entry.strip_prefix("path:") {
+                vals.push(rest.trim().trim_matches(['"', '\'']));
             }
-            _ => {}
         }
     }
-    line
+    vals
 }
 
 pub fn extract_pubspec_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
@@ -335,7 +396,7 @@ pub fn extract_pubspec_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> 
     let mut section = String::new();
     let mut out = Vec::new();
     for (idx, line) in raw.lines().enumerate() {
-        let code = strip_yaml_comment(line);
+        let code = strip_hash_comment(line);
         let trimmed = code.trim();
         if trimmed.is_empty() {
             continue;
@@ -350,8 +411,7 @@ pub fn extract_pubspec_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> 
         if !matches!(section.as_str(), "dependencies" | "dev_dependencies" | "dependency_overrides") {
             continue;
         }
-        if let Some(rest) = trimmed.strip_prefix("path:") {
-            let val = rest.trim().trim_matches(['"', '\'']);
+        for val in extract_yaml_path_values(trimmed) {
             if let Some(target) = resolve_manifest_path(base, val) {
                 out.push(ManifestRef {
                     line: idx + 1,
@@ -365,12 +425,15 @@ pub fn extract_pubspec_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> 
     out
 }
 
-pub fn extract_pubspec_library_target(raw: &str, has_lib_dart: bool) -> Option<HostLibraryTarget> {
+pub fn extract_pubspec_library_target(
+    raw: &str,
+    has_non_main_lib_dart: bool,
+) -> Option<HostLibraryTarget> {
     let mut pkg_name: Option<(usize, String, String)> = None;
     let mut has_plugin_decl = false;
     let mut in_flutter = false;
     for (idx, line) in raw.lines().enumerate() {
-        let code = strip_yaml_comment(line);
+        let code = strip_hash_comment(line);
         let trimmed = code.trim();
         if trimmed.is_empty() {
             continue;
@@ -388,7 +451,7 @@ pub fn extract_pubspec_library_target(raw: &str, has_lib_dart: bool) -> Option<H
             has_plugin_decl = true;
         }
     }
-    if !has_plugin_decl && !has_lib_dart {
+    if !has_plugin_decl && !has_non_main_lib_dart {
         return None;
     }
     let (line, name, snippet) = pkg_name?;

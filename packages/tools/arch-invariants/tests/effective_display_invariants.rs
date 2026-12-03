@@ -3,8 +3,9 @@
 
 use nve_arch_invariants::{assert_no_violations, effective_display_guard, repo_index};
 
-/// Enforces [INV:host-effective-display]: no production source under `hosts/` or
-/// `packages/core/host-*` reads the raw layout display column.
+/// Enforces [INV:host-effective-display]: no production source under `hosts/`,
+/// `packages/core/host-*`, or `packages/backends/*` (outside `CSS_EMITTER_EXEMPT_FILES`) reads the
+/// raw layout display column.
 #[test]
 fn hosts_never_read_the_raw_layout_display_column() {
     assert_no_violations(

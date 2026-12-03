@@ -60,8 +60,8 @@ pub const SCENE_VIEW_POINTERS: [(&str, &str); 16] = [
     ("facts", "the scene-fact table itself"),
 ];
 
-/// Host source trees whose hand-written files must never spell a fact id.
-const HOST_TREES: [&str; 2] = ["hosts/", "packages/core/host-"];
+/// Host and backend source trees whose hand-written files must never spell a fact id.
+const HOST_TREES: [&str; 3] = ["hosts/", "packages/core/host-", "packages/backends/"];
 
 /// Host-language source extensions.
 const HOST_EXTS: [&str; 13] = ["rs", "c", "h", "hpp", "cpp", "cc", "m", "mm", "swift", "java", "kt", "dart", "ts"];
@@ -285,7 +285,8 @@ pub fn scene_view_violations(ast: &syn::File) -> Vec<String> {
     v
 }
 
-fn is_hand_written_host_source(rel: &str) -> bool {
+/// Whether `rel` is a hand-written host or backend source scanned for hardcoded fact ids.
+pub fn is_hand_written_host_source(rel: &str) -> bool {
     HOST_TREES.iter().any(|t| rel.starts_with(t))
         && rel.rsplit_once('.').is_some_and(|(_, ext)| HOST_EXTS.contains(&ext))
         && !rel.contains(".generated.")

@@ -1,8 +1,12 @@
 //! CMake (`CMakeLists.txt` and `*.cmake`) command parser and boundary extractors for
 //! `[INV:module-and-host-boundaries]`.
 
+use std::collections::BTreeSet;
+
+use crate::line_at;
+
 use super::baseline::CORE_CMAKE_NVE_TARGETS;
-use super::parsers::{line_text, manifest_dir, resolve_manifest_path, HostLibraryTarget, ManifestRef};
+use super::parsers::{manifest_dir, resolve_manifest_path, HostLibraryTarget, ManifestRef};
 
 /// Parsed CMake command invocation `(start_line, lowercase_name, args)`.
 #[derive(Debug)]
@@ -12,7 +16,39 @@ pub struct CmakeCommand {
     pub args: Vec<String>,
 }
 
-/// Parses CMake commands, stripping `#` line comments and `#[[...]]` bracket comments.
+/// Skips a CMake line comment (`#...`) or bracket comment (`#[[...]]`, `#[=[...]=]`).
+fn skip_cmake_comment(bytes: &[u8], i: &mut usize, line: &mut usize) {
+    if bytes.get(*i + 1) == Some(&b'[') {
+        let mut eq = 0usize;
+        while bytes.get(*i + 2 + eq) == Some(&b'=') {
+            eq += 1;
+        }
+        if bytes.get(*i + 2 + eq) == Some(&b'[') {
+            *i += 3 + eq;
+            while *i < bytes.len() {
+                if bytes[*i] == b']'
+                    && bytes.len() >= *i + 2 + eq
+                    && bytes[*i + 1..*i + 1 + eq].iter().all(|&b| b == b'=')
+                    && bytes[*i + 1 + eq] == b']'
+                {
+                    *i += 2 + eq;
+                    return;
+                }
+                if bytes[*i] == b'\n' {
+                    *line += 1;
+                }
+                *i += 1;
+            }
+            return;
+        }
+    }
+    while *i < bytes.len() && bytes[*i] != b'\n' {
+        *i += 1;
+    }
+}
+
+/// Parses CMake commands, stripping `#` line comments and `#[[...]]` / `#[=[...]=]` bracket
+/// comments both at top level and inside command argument lists.
 pub fn parse_cmake_commands(raw: &str) -> Vec<CmakeCommand> {
     let bytes = raw.as_bytes();
     let mut cmds = Vec::new();
@@ -25,20 +61,7 @@ pub fn parse_cmake_commands(raw: &str) -> Vec<CmakeCommand> {
             line += 1;
             i += 1;
         } else if b == b'#' {
-            if bytes[i..].starts_with(b"#[[") {
-                i += 3;
-                while i + 1 < bytes.len() && !(bytes[i] == b']' && bytes[i + 1] == b']') {
-                    if bytes[i] == b'\n' {
-                        line += 1;
-                    }
-                    i += 1;
-                }
-                i = (i + 2).min(bytes.len());
-            } else {
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
+            skip_cmake_comment(bytes, &mut i, &mut line);
         } else if b.is_ascii_alphabetic() || b == b'_' {
             let start = i;
             let cmd_line = line;
@@ -74,9 +97,7 @@ fn parse_cmake_args(raw: &str, i: &mut usize, line: &mut usize) -> Vec<String> {
         } else if b.is_ascii_whitespace() {
             *i += 1;
         } else if b == b'#' {
-            while *i < bytes.len() && bytes[*i] != b'\n' {
-                *i += 1;
-            }
+            skip_cmake_comment(bytes, i, line);
         } else if b == b')' {
             depth -= 1;
             *i += 1;
@@ -117,6 +138,137 @@ fn parse_cmake_args(raw: &str, i: &mut usize, line: &mut usize) -> Vec<String> {
     args
 }
 
+fn split_top_level(s: &str, sep: u8) -> Vec<&str> {
+    let bytes = s.as_bytes();
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut depth = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'<') {
+            depth += 1;
+            i += 2;
+            continue;
+        }
+        if bytes[i] == b'>' && depth > 0 {
+            depth -= 1;
+        } else if bytes[i] == sep && depth == 0 {
+            out.push(&s[start..i]);
+            start = i + 1;
+        }
+        i += 1;
+    }
+    out.push(&s[start..]);
+    out
+}
+
+/// Unwraps nested CMake generator expressions (`$<LINK_ONLY:nve::svg_cxx>`,
+/// `$<$<BOOL:ON>:nve::camera_apple>`, `$<IF:cond,a,b>`) and splits `;`-separated CMake lists.
+pub(super) fn unwrap_cmake_genex_tokens(arg: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut stack = vec![arg.trim()];
+    while let Some(cur) = stack.pop() {
+        if cur.is_empty() {
+            continue;
+        }
+        let parts = split_top_level(cur, b';');
+        if parts.len() > 1 {
+            for p in parts.into_iter().rev() {
+                stack.push(p.trim());
+            }
+            continue;
+        }
+        if let Some(inner) = cur.strip_prefix("$<").and_then(|s| s.strip_suffix('>')) {
+            let bytes = inner.as_bytes();
+            let mut depth = 0usize;
+            let mut colon = None;
+            let mut i = 0usize;
+            while i < bytes.len() {
+                if bytes[i] == b'$' && bytes.get(i + 1) == Some(&b'<') {
+                    depth += 1;
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'>' && depth > 0 {
+                    depth -= 1;
+                } else if bytes[i] == b':' && depth == 0 {
+                    colon = Some(i);
+                    break;
+                }
+                i += 1;
+            }
+            if let Some(pos) = colon {
+                let op = &inner[..pos];
+                let payload = &inner[pos + 1..];
+                if op == "IF" {
+                    for branch in split_top_level(payload, b',').into_iter().skip(1).rev() {
+                        stack.push(branch.trim());
+                    }
+                } else {
+                    stack.push(payload.trim());
+                }
+                continue;
+            }
+        }
+        out.push(cur);
+    }
+    out
+}
+
+/// Dynamically discovers CMake target names declared inside `packages/modules/**` manifests.
+pub fn extract_cmake_declared_module_targets(raw: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for cmd in parse_cmake_commands(raw) {
+        match cmd.name.as_str() {
+            "add_library" => {
+                if let Some(name) = cmd.args.first()
+                    && !name.contains('$')
+                    && !name.starts_with("nve_test_")
+                    && !name.starts_with("nve_mock_")
+                {
+                    out.insert(name.clone());
+                }
+            }
+            "nve_define_os_module" | "nve_define_cxx_abi_target" | "nve_define_apple_view_module" => {
+                if let Some(pos) = cmd.args.iter().position(|a| a == "NAME")
+                    && let Some(name) = cmd.args.get(pos + 1)
+                    && !name.contains('$')
+                {
+                    for suffix in ["cxx", "win", "linux", "gtk", "qt", "apple"] {
+                        out.insert(format!("nve_{name}_{suffix}"));
+                        out.insert(format!("nve::{name}_{suffix}"));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn is_core_unaliased_target(tok: &str) -> bool {
+    let Some(rest) = tok.strip_prefix("nve_") else {
+        return false;
+    };
+    CORE_CMAKE_NVE_TARGETS
+        .iter()
+        .any(|c| c.strip_prefix("nve::") == Some(rest))
+}
+
+fn is_cmake_module_wiring_helper(name: &str) -> bool {
+    (name.starts_with("nve_link_") && name.ends_with("_os_modules"))
+        || matches!(
+            name,
+            "nve_link_app_scene_module"
+                | "nve_configure_host_modules"
+                | "nve_add_apple_os_modules"
+                | "nve_add_os_module_specs"
+                | "nve_add_apple_optional_modules"
+                | "_nve_link_os_module_leaves"
+                | "_nve_ensure_apple_opt_module"
+        )
+}
+
 pub fn extract_cmake_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
     let base = manifest_dir(manifest);
     let mut out = Vec::new();
@@ -125,29 +277,45 @@ pub fn extract_cmake_path_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
             continue;
         }
         for arg in &cmd.args {
-            if let Some(target) = resolve_manifest_path(base, arg) {
-                out.push(ManifestRef {
-                    line: cmd.line,
-                    target,
-                    is_private: false,
-                    snippet: line_text(raw, cmd.line),
-                });
+            for tok in unwrap_cmake_genex_tokens(arg) {
+                if let Some(target) = resolve_manifest_path(base, tok) {
+                    out.push(ManifestRef {
+                        line: cmd.line,
+                        target,
+                        is_private: false,
+                        snippet: line_at(raw, cmd.line).trim().to_string(),
+                    });
+                }
             }
         }
     }
     out
 }
 
-pub fn extract_cmake_backend_module_refs(manifest: &str, raw: &str) -> Vec<ManifestRef> {
+pub fn extract_cmake_backend_module_refs(
+    manifest: &str,
+    raw: &str,
+    known_cmake_module_targets: &BTreeSet<String>,
+) -> Vec<ManifestRef> {
     let base = manifest_dir(manifest);
+    let cmds = parse_cmake_commands(raw);
+    let local_targets: BTreeSet<&str> = cmds
+        .iter()
+        .filter(|c| c.name == "add_library" && !c.args[1..].iter().any(|a| a == "IMPORTED"))
+        .filter_map(|c| c.args.first().map(String::as_str))
+        .collect();
+
     let mut out = Vec::new();
-    for cmd in parse_cmake_commands(raw) {
+    for cmd in &cmds {
         if cmd.name == "message" {
             continue;
         }
         if cmd.name == "target_link_libraries" {
-            let Some(linked_target) = cmd.args.first() else { continue };
-            let is_test_target = linked_target.ends_with("_test") || linked_target.ends_with("_tests");
+            let Some(linked_target) = cmd.args.first() else {
+                continue;
+            };
+            let is_test_target =
+                linked_target.ends_with("_test") || linked_target.ends_with("_tests");
             let mut is_private = false;
             for arg in cmd.args.iter().skip(1) {
                 match arg.as_str() {
@@ -161,45 +329,62 @@ pub fn extract_cmake_backend_module_refs(manifest: &str, raw: &str) -> Vec<Manif
                     }
                     _ => {}
                 }
-                if arg.starts_with("nve::") {
-                    if CORE_CMAKE_NVE_TARGETS.contains(&arg.as_str())
-                        || arg.starts_with("nve::backend_")
-                        || (is_test_target && arg.ends_with("_fixture"))
-                    {
+                for tok in unwrap_cmake_genex_tokens(arg) {
+                    let is_nve_alias = tok.starts_with("nve::");
+                    let is_nve_bare = tok.starts_with("nve_");
+                    let is_known_mod = known_cmake_module_targets.contains(tok);
+                    if !is_nve_alias && !is_nve_bare && !is_known_mod {
                         continue;
                     }
-                    out.push(ManifestRef {
-                        line: cmd.line,
-                        target: arg.clone(),
-                        is_private,
-                        snippet: line_text(raw, cmd.line),
-                    });
+                    let allowed = if is_nve_alias {
+                        CORE_CMAKE_NVE_TARGETS.contains(&tok)
+                            || tok.starts_with("nve::backend_")
+                            || (is_test_target && tok.ends_with("_fixture"))
+                            || (local_targets.contains(tok) && !is_known_mod)
+                    } else if is_nve_bare {
+                        is_core_unaliased_target(tok)
+                            || tok.starts_with("nve_backend_")
+                            || tok.starts_with("nve_test_")
+                            || tok.starts_with("nve_mock_")
+                            || (is_test_target && tok.ends_with("_fixture"))
+                            || (local_targets.contains(tok) && !is_known_mod)
+                    } else {
+                        is_test_target && tok.ends_with("_fixture")
+                    };
+                    if !allowed {
+                        out.push(ManifestRef {
+                            line: cmd.line,
+                            target: tok.to_string(),
+                            is_private,
+                            snippet: line_at(raw, cmd.line).trim().to_string(),
+                        });
+                    }
                 }
             }
-            continue;
+            // Do NOT `continue;`: fall through so direct library paths like
+            // `"../../modules/camera/libcam.a"` in `target_link_libraries` are also caught.
         }
-        if (cmd.name.starts_with("nve_link_") && cmd.name.ends_with("_os_modules"))
-            || cmd.name == "nve_link_app_scene_module"
-            || cmd.name == "nve_configure_host_modules"
-        {
+        if is_cmake_module_wiring_helper(&cmd.name) {
             out.push(ManifestRef {
                 line: cmd.line,
                 target: cmd.name.clone(),
                 is_private: false,
-                snippet: line_text(raw, cmd.line),
+                snippet: line_at(raw, cmd.line).trim().to_string(),
             });
             continue;
         }
         for arg in &cmd.args {
-            if let Some(target) = resolve_manifest_path(base, arg)
-                && target.starts_with("packages/modules/")
-            {
-                out.push(ManifestRef {
-                    line: cmd.line,
-                    target,
-                    is_private: false,
-                    snippet: line_text(raw, cmd.line),
-                });
+            for tok in unwrap_cmake_genex_tokens(arg) {
+                if let Some(target) = resolve_manifest_path(base, tok)
+                    && target.starts_with("packages/modules/")
+                {
+                    out.push(ManifestRef {
+                        line: cmd.line,
+                        target,
+                        is_private: false,
+                        snippet: line_at(raw, cmd.line).trim().to_string(),
+                    });
+                }
             }
         }
     }
@@ -226,7 +411,7 @@ pub fn extract_cmake_host_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
         out.push(HostLibraryTarget {
             line: cmd.line,
             name: name.clone(),
-            snippet: line_text(raw, cmd.line),
+            snippet: line_at(raw, cmd.line).trim().to_string(),
         });
     }
     out

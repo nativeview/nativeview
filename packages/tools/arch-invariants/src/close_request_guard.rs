@@ -17,6 +17,7 @@
 
 use syn::visit::{self, Visit};
 
+use crate::source_files::{is_generated_source, line_in_ranges, rust_cfg_test_ranges};
 use crate::{is_cfg_test_attr, line_at, RepoIndex, Violation};
 
 const AUDITED_DIR: &str = "packages/framework/ui/src";
@@ -179,13 +180,40 @@ pub const REMOVED_HOST_DERIVATIONS: [&str; 11] = [
 /// Lines (the send's own included) within which a `close` send must show its light-dismiss gate.
 const GATE_WINDOW: usize = 12;
 
+/// Path-only test/generated filter used when no [`RepoIndex`] is available.
+///
+/// For `.rs` files, file-name substring checks (`fname.contains("test")`) are intentionally
+/// avoided so production modules like `packages/backends/skia/src/hit_test.rs` and
+/// `packages/backends/headless/src/hit_test.rs` are never skipped; live scans use
+/// [`is_host_test_or_generated`] backed by `RepoIndex::is_test_tooling` (`rust_modules`).
 pub(crate) fn is_host_test_path(rel: &str) -> bool {
+    if is_generated_source(rel) || rel.contains("/generated/") {
+        return true;
+    }
+    let in_test_dir = ["/test/", "/tests/", "/testFixtures/", "/Tests/", "/e2e/", "/androidTest/", "/bench/", "/benches/"]
+        .iter()
+        .any(|d| rel.contains(d));
+    if in_test_dir {
+        return true;
+    }
+    if rel.ends_with(".rs") {
+        return false;
+    }
     let fname = rel.rsplit('/').next().unwrap_or(rel);
-    ["/test/", "/tests/", "/testFixtures/", "/Tests/", "/e2e/", "/androidTest/"].iter().any(|d| rel.contains(d))
-        || fname.contains("test")
-        || fname.contains("Test")
-        || fname.contains("probe")
-        || fname.contains(".generated.")
+    fname.contains("test") || fname.contains("Test") || fname.contains("probe")
+}
+
+/// Live-repository test/generated filter: uses `RepoIndex::is_test_tooling` (`rust_modules`) for
+/// `.rs` files so production files like `hit_test.rs` are scanned while `#[cfg(test)]` modules are
+/// skipped; uses [`is_host_test_path`] for non-Rust host sources.
+pub(crate) fn is_host_test_or_generated(idx: &RepoIndex, rel: &str) -> bool {
+    if is_generated_source(rel) || rel.contains("/generated/") {
+        return true;
+    }
+    if rel.ends_with(".rs") {
+        return idx.is_test_tooling(rel);
+    }
+    is_host_test_path(rel)
 }
 
 pub(crate) fn is_comment(line: &str) -> bool {
@@ -212,24 +240,6 @@ pub const HOST_CLOSE_SEND_ROOTS: &[&str] = &["hosts/", "packages/core/host-", "p
 /// key tables spell W3C physical `code` values and its close-key constants are generated).
 pub const HOST_CLOSE_KEY_LITERAL_ROOTS: &[&str] = &["hosts/", "packages/backends/"];
 
-fn rust_cfg_test_ranges(rel: &str, raw: &str) -> Vec<(usize, usize)> {
-    if !rel.ends_with(".rs") || !raw.contains("cfg(") {
-        return Vec::new();
-    }
-    let Ok(ast) = syn::parse_file(raw) else {
-        return Vec::new();
-    };
-    if is_cfg_test_attr(&ast.attrs) {
-        vec![(1, usize::MAX)]
-    } else {
-        crate::source_files::cfg_test_line_ranges(&ast.items)
-    }
-}
-
-fn in_ranges(line_1based: usize, ranges: &[(usize, usize)]) -> bool {
-    ranges.iter().any(|&(s, e)| (s..=e).contains(&line_1based))
-}
-
 /// Reports, in host source `raw`: a `close` event send that is neither gated by a light-dismiss
 /// outcome nor the body of the `dispatchClose` helper, a `dispatchClose(..)` call without that
 /// gate, and any [`REMOVED_HOST_DERIVATIONS`] name. Hosts never close an overlay for a key: they
@@ -243,7 +253,7 @@ pub fn scan_host_close_sends(rel: &str, raw: &str, out: &mut Vec<Violation>) {
             .any(|l| names_light_dismiss(l) || (helper_ok && defines_dispatch_close(l)))
     };
     for (i, line) in lines.iter().enumerate() {
-        if in_ranges(i + 1, &test_ranges) || is_comment(line) {
+        if line_in_ranges(i + 1, &test_ranges) || is_comment(line) {
             continue;
         }
         let mut flag = |why: String| out.push(Violation::new(rel, i + 1, *line, why));
@@ -264,6 +274,29 @@ pub fn scan_host_close_sends(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     }
 }
 
+fn scan_host_sources_with<'a>(
+    files: impl IntoIterator<Item = &'a str>,
+    roots: &[&str],
+    is_excluded: impl Fn(&str) -> bool,
+    read: impl Fn(&str) -> Option<String>,
+    scan: fn(&str, &str, &mut Vec<Violation>),
+) -> (Vec<Violation>, bool, bool) {
+    let mut violations = Vec::new();
+    let (mut saw_kt, mut saw_dart) = (false, false);
+    for rel in files.into_iter().filter(|p| {
+        roots.iter().any(|r| p.starts_with(r))
+            && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e))
+            && !is_excluded(p)
+    }) {
+        saw_kt |= rel.ends_with(".kt");
+        saw_dart |= rel.ends_with(".dart");
+        if let Some(raw) = read(rel) {
+            scan(rel, &raw, &mut violations);
+        }
+    }
+    (violations, saw_kt, saw_dart)
+}
+
 /// Runs `scan` over every non-test host source in `files` under `roots`, reading via `read`.
 pub fn scan_host_sources_in<'a>(
     files: impl IntoIterator<Item = &'a str>,
@@ -271,30 +304,21 @@ pub fn scan_host_sources_in<'a>(
     read: impl Fn(&str) -> Option<String>,
     scan: fn(&str, &str, &mut Vec<Violation>),
 ) -> Vec<Violation> {
-    let mut violations = Vec::new();
-    for rel in files.into_iter().filter(|p| {
-        roots.iter().any(|r| p.starts_with(r))
-            && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e))
-            && !is_host_test_path(p)
-    }) {
-        if let Some(raw) = read(rel) {
-            scan(rel, &raw, &mut violations);
-        }
-    }
-    violations
+    scan_host_sources_with(files, roots, is_host_test_path, read, scan).0
 }
 
 /// Runs `scan` over every tracked non-test host source under the `roots` prefixes (tracked files
 /// only, so the gitignored `.generated.` ones never count).
 fn scan_host_sources(idx: &RepoIndex, roots: &[&str], scan: fn(&str, &str, &mut Vec<Violation>)) -> Vec<Violation> {
-    let files: Vec<&str> = idx
-        .tracked
-        .iter()
-        .map(String::as_str)
-        .filter(|p| roots.iter().any(|r| p.starts_with(r)) && HOST_SOURCE_EXTS.iter().any(|e| p.ends_with(e)) && !is_host_test_path(p))
-        .collect();
-    assert!(files.iter().any(|p| p.ends_with(".kt")) && files.iter().any(|p| p.ends_with(".dart")), "host sources missing");
-    scan_host_sources_in(files, roots, |rel| idx.read_text(rel), scan)
+    let (violations, saw_kt, saw_dart) = scan_host_sources_with(
+        idx.tracked.iter().map(String::as_str),
+        roots,
+        |p| is_host_test_or_generated(idx, p),
+        |rel| idx.read_text(rel),
+        scan,
+    );
+    assert!(saw_kt && saw_dart, "host sources missing");
+    violations
 }
 
 /// Every tracked non-test host and backend source under [`HOST_CLOSE_SEND_ROOTS`] (see
@@ -326,7 +350,7 @@ fn is_physical_code_value(line: &str, at: usize) -> bool {
 pub fn scan_host_close_key_literals(rel: &str, raw: &str, out: &mut Vec<Violation>) {
     let test_ranges = rust_cfg_test_ranges(rel, raw);
     for (i, line) in raw.lines().enumerate() {
-        if in_ranges(i + 1, &test_ranges) || is_comment(line) {
+        if line_in_ranges(i + 1, &test_ranges) || is_comment(line) {
             continue;
         }
         for key in nve_abi::CLOSE_REQUEST_KEYS {
@@ -493,6 +517,10 @@ mod tests {
                 "fn prod() {}\n#[cfg(test)]\nmod tests { fn t() { let _ = (\"close\", \"Escape\"); } }\n",
             ),
             (
+                "packages/backends/skia/src/hit_test.rs",
+                "fn prod() { send(target, \"close\"); }\n",
+            ),
+            (
                 "packages/backends/qt/tests/qt_test.cpp",
                 "send(target, \"close\"); key = \"Escape\";\n",
             ),
@@ -505,6 +533,10 @@ mod tests {
         assert!(
             sends.iter().any(|v| v.path == "packages/backends/compose/src/main/kotlin/NveSurface.kt"),
             "{sends:?}"
+        );
+        assert!(
+            sends.iter().any(|v| v.path == "packages/backends/skia/src/hit_test.rs"),
+            "production Rust files named hit_test.rs must never be skipped: {sends:?}"
         );
         assert!(
             !sends.iter().any(|v| v.path == "packages/backends/web/src/native_events.rs"),

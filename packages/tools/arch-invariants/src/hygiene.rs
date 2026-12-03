@@ -9,9 +9,9 @@ pub use crate::persistence_guard::{
     check_banned_legacy_persistence_paths, check_banned_legacy_persistence_symbols,
     detect_banned_legacy_persistence_symbol, is_banned_legacy_persistence_path,
 };
-use crate::source_files::cfg_test_line_ranges;
+use crate::source_files::{line_in_ranges, rust_cfg_test_ranges};
 use crate::{
-    DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_cfg_test_attr, is_self_invariant_file,
+    DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_self_invariant_file,
 };
 
 pub const MAX_PROD_LINES: usize = 650;
@@ -102,7 +102,7 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
                 "Trace artifacts (`*.trace.json` / `*.perfetto.json`) must never be tracked",
             ));
         }
-        let is_host_build = rel.starts_with("hosts/")
+        let is_host_build = (rel.starts_with("hosts/") || rel.starts_with("packages/backends/"))
             && rel
                 .split('/')
                 .any(|seg| matches!(seg, "build" | ".build" | ".gradle" | ".dart_tool"));
@@ -111,7 +111,7 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
                 rel,
                 0,
                 rel,
-                "Build directories (`cxx/build*`, `hosts/**/{build,.build,.gradle,.dart_tool}`) must never be tracked",
+                "Build directories (`cxx/build*`, `{hosts,packages/backends}/**/{build,.build,.gradle,.dart_tool}`) must never be tracked",
             ));
         }
 
@@ -198,26 +198,13 @@ pub fn check_personal_endpoints_or_paths(idx: &RepoIndex) -> Vec<Violation> {
         let Some(content) = idx.read_text(rel) else {
             continue;
         };
-        let cfg_test_ranges = if !is_test_or_doc && rel.ends_with(".rs") && content.contains("test")
-        {
-            syn::parse_file(&content)
-                .map(|ast| {
-                    if is_cfg_test_attr(&ast.attrs) {
-                        vec![(1, usize::MAX)]
-                    } else {
-                        cfg_test_line_ranges(&ast.items)
-                    }
-                })
-                .unwrap_or_default()
-        } else {
+        let cfg_test_ranges = if is_test_or_doc {
             Vec::new()
+        } else {
+            rust_cfg_test_ranges(rel, &content)
         };
         for (i, line) in content.lines().enumerate() {
-            let line_1based = i + 1;
-            let in_cfg_test = is_test_or_doc
-                || cfg_test_ranges
-                    .iter()
-                    .any(|&(s, e)| line_1based >= s && line_1based <= e);
+            let in_cfg_test = is_test_or_doc || line_in_ranges(i + 1, &cfg_test_ranges);
             if let Some(reason) = detect_personal_endpoint_or_path(line, in_cfg_test) {
                 if let Some(&max_hits) = pending.get(rel.as_str()) {
                     let count = pending_counts.entry(rel.clone()).or_insert(0);

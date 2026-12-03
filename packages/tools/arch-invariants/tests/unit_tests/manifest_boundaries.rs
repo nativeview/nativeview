@@ -257,3 +257,260 @@ fn bans_host_sdk_library_targets_outside_approved_thin_shells() {
         "deleted host SDK must fail as stale: {stale:?}"
     );
 }
+
+#[test]
+fn catches_gradle_real_module_names_project_named_args_groovy_and_plugins() {
+    let entries = [
+        (
+            "packages/modules/nitro-bridge/android/settings.gradle.kts",
+            "rootProject.name = \"nve-nitro-android\"\n",
+        ),
+        (
+            "packages/modules/svg/android/settings.gradle.kts",
+            "rootProject.name = \"nve-svg-android\"\n",
+        ),
+        (
+            "packages/modules/camera/android/settings.gradle.kts",
+            "rootProject.name = \"nve-module-camera-android\"\n",
+        ),
+        (
+            "packages/backends/compose/build.gradle.kts",
+            concat!(
+                "dependencies {\n",
+                "    implementation(\"dev.nve:nve-host-java\")\n",
+                "    debugImplementation(\"dev.nve:nve-svg-android\")\n",
+                "    releaseApi(\"dev.nve:nve-nitro-android:0.1.0\")\n",
+                "    testRuntimeOnly(group = \"dev.nve\", name = \"nve-module-camera-android\")\n",
+                "    api(project(\":nve-svg-android\"))\n",
+                "}\n",
+            ),
+        ),
+        (
+            "packages/backends/android/build.gradle",
+            concat!(
+                "dependencies {\n",
+                "    debugCompileOnly 'dev.nve:nve-svg-android'\n",
+                "    implementation group: 'dev.nve', name: 'compose-kit'\n",
+                "    implementation project(':modules:camera')\n",
+                "}\n",
+            ),
+        ),
+        (
+            "packages/backends/android/settings.gradle.kts",
+            "includeBuild(\"../../modules/svg/android\")\nincludeBuild(\"../../../hosts/compose-kit\")\n",
+        ),
+    ];
+    let v = run(&entries, &[], &[], &[]);
+    assert_eq!(v.len(), 9, "every Gradle module/host edge (Kotlin & Groovy) must be caught: {v:?}");
+    assert!(
+        !v.iter().any(|x| x.reason.contains("nve-host-java")),
+        "core dev.nve:nve-host-java must never false-positive: {v:?}"
+    );
+
+    // Expanded Gradle library plugin detection in hosts/ (Kotlin, Groovy, apply, catalog aliases).
+    let host_plugins = run(
+        &[
+            ("hosts/a/build.gradle.kts", "plugins { id(\"java\") }\n"),
+            ("hosts/b/build.gradle.kts", "plugins { id(\"org.jetbrains.kotlin.multiplatform\") }\n"),
+            ("hosts/c/build.gradle.kts", "plugins { id(\"com.android.dynamic-feature\") }\n"),
+            ("hosts/d/build.gradle.kts", "apply(plugin = \"com.android.library\")\n"),
+            ("hosts/e/build.gradle", "apply plugin: 'java-library'\n"),
+            ("hosts/f/build.gradle.kts", "plugins { alias(libs.plugins.android.library) }\n"),
+            ("hosts/ok-app/build.gradle.kts", "plugins { id(\"com.android.application\")\n alias(libs.plugins.android.application) }\n"),
+        ],
+        &[],
+        &[],
+        &[],
+    );
+    assert_eq!(host_plugins.len(), 6, "all 6 host Gradle library plugin forms must fail and app shell pass: {host_plugins:?}");
+}
+
+#[test]
+fn catches_cmake_unaliased_genex_bracket_comments_interface_helpers_and_dot_cmake() {
+    let entries = [
+        (
+            "packages/modules/nitro-bridge/CMakeLists.txt",
+            "add_library(nve_nitro_bridge STATIC bridge.cpp)\n",
+        ),
+        (
+            "packages/backends/apple/CMakeLists.txt",
+            concat!(
+                "add_library(nve_backend_apple STATIC app.mm)\n",
+                "target_link_libraries(nve_backend_apple\n",
+                "  #[[ bracket comment with ) and nve::camera_apple ignored ]]\n",
+                "  #[=[ nested = bracket comment ) nve_svg_cxx ignored ]=]\n",
+                "  PRIVATE $<LINK_ONLY:nve::svg_cxx>\n",
+                "  PUBLIC nve::canvas_cxx\n",
+                "  INTERFACE nve::svg_cxx\n",
+                "  PRIVATE $<$<BOOL:ON>:nve::camera_apple>\n",
+                "  PRIVATE nve_svg_cxx\n",
+                "  PRIVATE nve_nitro_bridge\n",
+                "  PRIVATE \"../../modules/camera/libcam.a\"\n",
+                "  PRIVATE \"${CMAKE_CURRENT_LIST_DIR}/../../modules/blur/libblur.a\"\n",
+                "  PRIVATE nve::host_cxx nve_runtime\n",
+                ")\n",
+            ),
+        ),
+        (
+            "packages/backends/apple/AppleHelpers.cmake",
+            concat!(
+                "nve_add_apple_os_modules()\n",
+                "nve_add_os_module_specs()\n",
+                "nve_add_apple_optional_modules()\n",
+                "_nve_link_os_module_leaves(nve_backend_apple apple)\n",
+                "set(H \"${NVE_REPO_ROOT}/hosts;${PROJECT_SOURCE_DIR}/../../../hosts/swiftui-kit\")\n",
+            ),
+        ),
+        (
+            "hosts/qt-shell/ExtraLib.cmake",
+            "add_library(nve_sneaky_host_lib STATIC sneaky.cpp)\n",
+        ),
+    ];
+    let trans = [b_row(
+        "packages/backends/apple/CMakeLists.txt",
+        "nve::svg_cxx",
+        BoundarySlice::M4_1,
+    )];
+    let v = run(&entries, &[], &[], &trans);
+    // Expected:
+    // - PRIVATE $<LINK_ONLY:nve::svg_cxx> is allowed by `trans` (NOT a violation)
+    // - PUBLIC nve::canvas_cxx -> 1
+    // - INTERFACE nve::svg_cxx -> 1 (non-PRIVATE even though allowlisted!)
+    // - PRIVATE $<$<BOOL:ON>:nve::camera_apple> -> 1
+    // - PRIVATE nve_svg_cxx (un-aliased) -> 1
+    // - PRIVATE nve_nitro_bridge (un-aliased) -> 1
+    // - "../../modules/camera/libcam.a" -> 1
+    // - "${CMAKE_CURRENT_LIST_DIR}/../../modules/blur/libblur.a" -> 1
+    // - 4 NveOsModules helpers in AppleHelpers.cmake -> 4
+    // - 2 hosts refs in semicolon-separated CMake list -> 2
+    // - hosts/qt-shell/ExtraLib.cmake add_library -> 1
+    // Total = 14
+    assert_eq!(v.len(), 14, "exact CMake violations expected: {v:#?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nve_svg_cxx`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nve_nitro_bridge`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nve::camera_apple`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`packages/modules/camera`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`packages/modules/blur`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`hosts`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`hosts/swiftui-kit`")), "{v:?}");
+    assert!(v.iter().any(|x| x.reason.contains("`nve_sneaky_host_lib`")), "{v:?}");
+}
+
+#[test]
+fn catches_swift_long_comment_raw_string_bounded_library_and_podspec() {
+    let long_comment = "/* ".to_string() + &"x".repeat(96) + " */";
+    let swift_pkg = format!(
+        "let package = Package(\n\
+         dependencies: [\n\
+           .package({long_comment} path: #\"../../../hosts/apple-common\"#),\n\
+         ],\n\
+         targets: [\n\
+           .binaryTarget(name: \"B\", path: \"../../modules/camera/Cam.xcframework\"),\n\
+           .target(name: \"T\", cSettings: [.headerSearchPath(\"../../modules/blur/include\")]),\n\
+         ]\n)\n"
+    );
+    let host_swift = "let p = Package(\n\
+        products: [.library(targets: [\"Foo\"])],\n\
+        targets: [.target(name: \"ShouldNotLeak\")]\n)\n";
+    let podspec = "Pod::Spec.new do |s|\n\
+        s.homepage = 'https://github.com/org/hosts/not-a-path'\n\
+        s.pod_target_xcconfig = { 'HEADER_SEARCH_PATHS' => '$(PODS_TARGET_SRCROOT)/../../modules/camera/include $(PODS_TARGET_SRCROOT)/../../../hosts/apple-common' }\n\
+        end\n";
+
+    let v = run(
+        &[
+            ("packages/backends/apple/Package.swift", &swift_pkg),
+            ("hosts/sneaky/Package.swift", host_swift),
+            ("packages/backends/apple/NveApple.podspec", podspec),
+        ],
+        &[],
+        &[],
+        &[],
+    );
+    // Package.swift: hosts/apple-common + packages/modules/camera + packages/modules/blur = 3
+    // hosts/sneaky/Package.swift: <unnamed-swift-library> (NOT ShouldNotLeak) = 1
+    // NveApple.podspec: packages/modules/camera + hosts/apple-common (URL ignored) = 2
+    assert_eq!(v.len(), 6, "{v:#?}");
+    assert!(
+        v.iter().any(|x| x.path == "hosts/sneaky/Package.swift" && x.reason.contains("<unnamed-swift-library>")),
+        "unnamed .library(...) must not scan past `)` into `.target(name:)`: {v:?}"
+    );
+    assert!(
+        !v.iter().any(|x| x.reason.contains("ShouldNotLeak")),
+        "bounded .library(...) leaked into subsequent .target(name:): {v:?}"
+    );
+}
+
+#[test]
+fn handles_pubspec_flow_yaml_thin_flutter_shell_and_path_boundaries() {
+    // Clean cases: thin Flutter executable shell (`lib/main.dart` only), URLs, and non-boundary `my-hosts/`.
+    let clean = run(
+        &[
+            (
+                "hosts/flutter-shell/pubspec.yaml",
+                "name: nve_flutter_shell\ndependencies:\n  nve_flutter: { path: ../../packages/backends/flutter }\n",
+            ),
+            ("hosts/flutter-shell/lib/main.dart", "void main() {}\n"),
+            (
+                "packages/backends/qt/CMakeLists.txt",
+                "set(URL \"https://example.com/hosts/foo\")\nset(LOCAL \"my-hosts/bar\")\n",
+            ),
+        ],
+        &[],
+        &[],
+        &[],
+    );
+    assert!(clean.is_empty(), "thin Flutter shell, URLs, and non-boundary `my-hosts/` must pass: {clean:?}");
+
+    // Bad cases: flow-style YAML deps + host Flutter shell with extra library dart file.
+    let bad = run(
+        &[
+            (
+                "packages/backends/flutter/pubspec.yaml",
+                "name: nve_flutter\ndependencies:\n  cam: { version: '^0.1.0', path: '../../modules/camera/dart' }\n  host: { path: '../../../hosts/flutter-plugin' }\n",
+            ),
+            ("hosts/bad-shell/pubspec.yaml", "name: bad_shell\n"),
+            ("hosts/bad-shell/lib/main.dart", "void main() {}\n"),
+            ("hosts/bad-shell/lib/sdk.dart", "class Sdk {}\n"),
+        ],
+        &[],
+        &[],
+        &[],
+    );
+    assert_eq!(bad.len(), 3, "flow-style YAML refs + extra lib/*.dart host shell must fail: {bad:?}");
+}
+
+#[test]
+fn rejects_duplicate_baseline_rows_and_short_why() {
+    let dup_and_short = [
+        BoundaryBaselineRow {
+            manifest: "packages/modules/foo/Cargo.toml",
+            target: "hosts/web-shell",
+            retired_by: BoundarySlice::M3b5,
+            why: "too short",
+        },
+        BoundaryBaselineRow {
+            manifest: "packages/modules/foo/Cargo.toml",
+            target: "hosts/web-shell",
+            retired_by: BoundarySlice::M3b5,
+            why: "duplicate baseline entry with a sufficiently long explanation",
+        },
+    ];
+    let v = run(
+        &[(
+            "packages/modules/foo/Cargo.toml",
+            "[dependencies]\nh = { path = \"../../../hosts/web-shell\" }\n",
+        )],
+        &dup_and_short,
+        &[],
+        &[],
+    );
+    assert!(
+        v.iter().any(|x| x.reason.contains("duplicate PACKAGES_TO_HOSTS_BASELINE")),
+        "duplicate baseline row must fail: {v:?}"
+    );
+    assert!(
+        v.iter().any(|x| x.reason.contains("24") || x.reason.contains("why") || x.reason.contains("short")),
+        "short `why` must fail: {v:?}"
+    );
+}

@@ -4,8 +4,8 @@ use std::path::Path;
 use std::process::Command;
 
 use nve_arch_invariants::placement::growth::{
-    check_growth, growth_violations, scan_growth, table_array_len, table_growth, table_rows, trailer_justifications,
-    GrowthInputs, GrowthScan, RATCHET_TABLES,
+    check_growth, growth_violations, parse_table, scan_growth, table_growth, table_rows,
+    trailer_justifications, GrowthInputs, GrowthScan, RATCHET_TABLES,
 };
 use nve_arch_invariants::{assert_no_violations, repo_index};
 
@@ -28,16 +28,22 @@ fn placement_tables_only_shrink() {
 }
 
 /// Every ratcheted table exists in today's source (a renamed constant would silently skip), and
-/// every non-empty source array parses into at least one row (so a broken row parser fails).
+/// EVERY array element parses into a row (zero silent skips if a row parser breaks or an element
+/// uses an unsupported expression shape).
 #[test]
 fn every_ratcheted_table_parses() {
     for t in RATCHET_TABLES {
         let src = std::fs::read_to_string(repo_index().root.join(t.file)).expect("table file");
-        let len = table_array_len(&src, t.constant).unwrap_or_else(|| panic!("{} not found in {}", t.constant, t.file));
-        let rows = table_rows(&src, t).unwrap_or_else(|| panic!("{} not found in {}", t.constant, t.file));
-        if len > 0 {
-            assert!(!rows.is_empty(), "{} has {len} elements in source but parsed 0 rows", t.constant);
-        }
+        let parsed = parse_table(&src, t).unwrap_or_else(|| panic!("{} not found in {}", t.constant, t.file));
+        assert!(
+            parsed.unparsed_indices.is_empty() && parsed.parsed_elems == parsed.total_elems,
+            "{} in {} has {} array elements but only parsed {} (unparsed indices: {:?})",
+            t.constant,
+            t.file,
+            parsed.total_elems,
+            parsed.parsed_elems,
+            parsed.unparsed_indices
+        );
     }
 }
 
@@ -144,6 +150,33 @@ fn growth_is_detected_and_needs_a_justification() {
         ),
         ["TRANSITIONAL_BACKEND_MODULE_DEPS packages/backends/apple/CMakeLists.txt nve::svg_cxx (new row)"]
     );
+    let approved_cmake = |rows: &str| format!("pub const APPROVED_HOST_CMAKE_TARGETS: &[(&str, &str)] = &[{rows}];");
+    assert_eq!(
+        growth_keys(
+            "APPROVED_HOST_CMAKE_TARGETS",
+            &approved_cmake(r#"("hosts/android-shell/CMakeLists.txt", "nve_android_shell")"#),
+            &approved_cmake(r#"("hosts/android-shell/CMakeLists.txt", "nve_android_shell"), ("hosts/qt-shell/CMakeLists.txt", "nve_qt_lib")"#),
+        ),
+        ["APPROVED_HOST_CMAKE_TARGETS hosts/qt-shell/CMakeLists.txt nve_qt_lib (new row)"]
+    );
+    let core_cmake = |rows: &str| format!("pub const CORE_CMAKE_NVE_TARGETS: &[&str] = &[{rows}];");
+    assert_eq!(
+        growth_keys("CORE_CMAKE_NVE_TARGETS", &core_cmake(r#""nve::host_cxx""#), &core_cmake(r#""nve::host_cxx", "nve::camera_apple""#)),
+        ["CORE_CMAKE_NVE_TARGETS nve::camera_apple (new row)"]
+    );
+    let trans_allowed = |rows: &str| format!("pub const TRANSITIONAL_ALLOWED_TARGETS: &[&str] = &[{rows}];");
+    assert_eq!(
+        growth_keys("TRANSITIONAL_ALLOWED_TARGETS", &trans_allowed(r#""nve::svg_cxx""#), &trans_allowed(r#""nve::svg_cxx", "nve::camera_apple""#)),
+        ["TRANSITIONAL_ALLOWED_TARGETS nve::camera_apple (new row)"]
+    );
+
+    // An unparseable element inside a ratcheted table is reported instead of silently skipped.
+    let p2h_table = RATCHET_TABLES.iter().find(|t| t.constant == "PACKAGES_TO_HOSTS_BASELINE").expect("table");
+    let broken = p2h(r#"row("packages/a/CMakeLists.txt", "hosts/apple-common", BoundarySlice::M3b1, "why"), obfuscated_const_row"#);
+    let parsed = parse_table(&broken, p2h_table).expect("array exists");
+    assert_eq!(parsed.total_elems, 2);
+    assert_eq!(parsed.parsed_elems, 1);
+    assert_eq!(parsed.unparsed_indices, [1]);
 
     let dup_table = RATCHET_TABLES.iter().find(|t| t.constant == "BASELINE").expect("BASELINE table");
     let dup_growths = table_growth(dup_table, &table_rows(&dup_base, dup_table).expect("base"), &table_rows(&dup_added, dup_table).expect("head"));

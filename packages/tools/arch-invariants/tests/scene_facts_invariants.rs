@@ -124,6 +124,22 @@ fn scene_fact_guard_mutations() {
     assert_eq!(host(format!("val x = 0x{id:x}0")), 0, "a longer number");
     assert_eq!(host(format!("val x = f0x{id:x}")), 0, "inside an identifier");
     assert_eq!(host("val x = SceneFacts.alphaId".into()), 0, "a generated accessor");
+
+    // Extracted backends under `packages/backends/` are covered like `hosts/` (generated skipped).
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/apple/NveAppleHost.mm"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/skia-desktop/src/window.rs"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/compose/src/NveSurface.kt"));
+    assert!(!scene_facts_guard::is_hand_written_host_source("packages/backends/apple/SceneFacts.generated.swift"));
+    assert_eq!(
+        scene_facts_guard::host_fact_literal_violations(
+            "packages/backends/skia-desktop/src/window.rs",
+            &format!("const ID: u64 = 0x{id:x};"),
+            &entries,
+        )
+        .len(),
+        1,
+        "backend hardcoded fact id must be flagged"
+    );
 }
 
 /// Mutation test for [INV:scene-facts-registered]: a fact identity in a string literal is caught
