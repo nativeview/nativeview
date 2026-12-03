@@ -16,9 +16,10 @@ use nve_ui::{
 use crate::landing::SiteFooter;
 use data::{
     PROGRESS_CARGO_CRATES, PROGRESS_CROSS_VERIFIED_LEAVES, PROGRESS_DIRECT_SPEC_MODULES,
-    PROGRESS_HOST_COUNT, PROGRESS_LEVEL_COUNTS, PROGRESS_MODULE_COUNT, PROGRESS_TRACKED_DIRS,
-    PROGRESS_UPDATED, PROGRESS_VERIFIED_LEAVES, build_growth_trend_spec,
-    build_maturity_trend_spec, build_readiness_stacked_spec, readiness_percentages,
+    PROGRESS_HOST_COUNT, PROGRESS_LEVEL_COUNTS, PROGRESS_MODULE_COUNT, PROGRESS_TOTAL_LOC,
+    PROGRESS_TRACKED_DIRS, PROGRESS_UPDATED, PROGRESS_VERIFIED_LEAVES, build_growth_trend_spec,
+    build_maturity_trend_spec, build_readiness_stacked_spec, format_loc_u64,
+    readiness_percentages,
 };
 
 /// Full-bleed `/progress` Dashboard page rendered inside the unified `nve-docs` shell.
@@ -145,7 +146,7 @@ pub fn ProgressPage() -> Element {
                         KpiCard {
                             label: "Tracked Packages",
                             value: format!("{PROGRESS_TRACKED_DIRS}"),
-                            sub: format!("{PROGRESS_CARGO_CRATES} Cargo crates"),
+                            sub: format!("{PROGRESS_CARGO_CRATES} crates · {}", format_loc_u64(PROGRESS_TOTAL_LOC)),
                         }
                         KpiCard {
                             label: "Capability Modules",
@@ -285,17 +286,17 @@ pub fn ProgressPage() -> Element {
                                 .border(1.0, theme.border.default),
                             text {
                                 nve_style: TypedStyle::new().font_size(15.0).font_weight(700).color(theme.text.primary),
-                                "Codebase Growth (Crates, Packages & Modules)"
+                                "Codebase Growth (Source LOC)"
                             }
                             text {
                                 nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
-                                "Tracked Cargo crates, workspace directories, and standalone capability modules over time."
+                                "Non-generated, non-blank source lines of code across packages/, hosts/, and examples/ over time."
                             }
                             ChartView {
                                 test_id: Some("progress-growth-trend-chart".to_string()),
                                 spec: growth_spec,
-                                title: Some("Codebase Growth".to_string()),
-                                aria_label: Some("Line chart of Cargo crates, tracked packages, and capability modules over time".to_string()),
+                                title: Some("Codebase Growth (Source LOC)".to_string()),
+                                aria_label: Some("Area chart of non-generated source lines of code over time".to_string()),
                                 nve_style: Some(trend_chart_style),
                             }
                         }

@@ -90,15 +90,22 @@ pub fn readiness_percentages() -> (f64, f64, f64) {
     (l0, l1, l2_plus)
 }
 
-/// Formats a line count concisely (`12.4k LOC`, `840 LOC`).
-pub fn format_loc(loc: u32) -> String {
-    if loc >= 10_000 {
-        format!("{:.1}k LOC", f64::from(loc) / 1000.0)
+/// Formats a line count concisely (`1.0M LOC`, `12.4k LOC`, `840 LOC`).
+pub fn format_loc_u64(loc: u64) -> String {
+    if loc >= 1_000_000 {
+        format!("{:.2}M LOC", loc as f64 / 1_000_000.0)
+    } else if loc >= 10_000 {
+        format!("{:.1}k LOC", loc as f64 / 1000.0)
     } else if loc >= 1_000 {
-        format!("{:.2}k LOC", f64::from(loc) / 1000.0)
+        format!("{:.2}k LOC", loc as f64 / 1000.0)
     } else {
         format!("{loc} LOC")
     }
+}
+
+/// Formats a `u32` line count concisely (`12.4k LOC`, `840 LOC`).
+pub fn format_loc(loc: u32) -> String {
+    format_loc_u64(u64::from(loc))
 }
 
 /// Builds the horizontal segmented L0–L4 readiness `StackedBar` `ChartSpec`.
@@ -199,30 +206,20 @@ pub fn build_maturity_trend_spec() -> ChartSpec {
         )
 }
 
-/// Builds the **Codebase Growth (Packages & Modules)** line `ChartSpec` with explicit Y-axis
-/// count labels and clean dates.
+/// Builds the **Codebase Growth (Source LOC)** area `ChartSpec` from exact non-blank,
+/// non-generated source line counts across `packages/`, `hosts/`, and `examples/`.
 pub fn build_growth_trend_spec() -> ChartSpec {
     let x_labels: Vec<String> = PROGRESS_HISTORY
         .iter()
         .map(|h| h.short_date.to_owned())
         .collect();
-    let crates_pts: Vec<ChartPoint> = PROGRESS_HISTORY
+    let loc_pts: Vec<ChartPoint> = PROGRESS_HISTORY
         .iter()
         .enumerate()
-        .map(|(i, h)| ChartPoint::new(i as f32, h.crates as f32).with_label(h.short_date))
-        .collect();
-    let pkg_pts: Vec<ChartPoint> = PROGRESS_HISTORY
-        .iter()
-        .enumerate()
-        .map(|(i, h)| ChartPoint::new(i as f32, h.tracked_dirs as f32).with_label(h.short_date))
-        .collect();
-    let mod_pts: Vec<ChartPoint> = PROGRESS_HISTORY
-        .iter()
-        .enumerate()
-        .map(|(i, h)| ChartPoint::new(i as f32, h.modules as f32).with_label(h.short_date))
+        .map(|(i, h)| ChartPoint::new(i as f32, h.source_loc as f32).with_label(h.short_date))
         .collect();
 
-    ChartSpec::line()
+    ChartSpec::area()
         .show_axes(true)
         .show_grid(true)
         .show_legend(true)
@@ -231,12 +228,10 @@ pub fn build_growth_trend_spec() -> ChartSpec {
         .y_bounds(Some(0.0), None)
         .x_labels(x_labels)
         .series(
-            ChartSeries::new("Crates", ChartColorSlot::Series3)
-                .points(crates_pts)
+            ChartSeries::new("Source LOC", ChartColorSlot::Series3)
+                .points(loc_pts)
                 .area_fill(true),
         )
-        .series(ChartSeries::new("Packages", ChartColorSlot::Series0).points(pkg_pts))
-        .series(ChartSeries::new("Modules", ChartColorSlot::Series1).points(mod_pts))
 }
 
 /// Builds the hierarchical squarified treemap `ChartSpec` across all tracked packages (or one

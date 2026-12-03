@@ -235,6 +235,7 @@ pub fn build_history_entry(
     label: Option<String>,
     doc: &ProgressDoc,
     inv: &RepoInventory,
+    source_loc: u64,
 ) -> HistoryEntry {
     let rollup = doc.rollup();
     let t1 = rollup.ui_tier(1);
@@ -247,6 +248,7 @@ pub fn build_history_entry(
         crates: inv.crate_count(),
         modules: inv.area_dirs(AreaKind::Modules).len(),
         hosts: inv.area_dirs(AreaKind::Hosts).len(),
+        source_loc,
         audited_total: rollup.total.total(),
         l0: rollup.total.l0,
         l1: rollup.total.l1,

@@ -568,6 +568,8 @@ pub struct HistoryEntry {
     pub crates: usize,
     pub modules: usize,
     pub hosts: usize,
+    #[serde(default)]
+    pub source_loc: u64,
     pub audited_total: usize,
     pub l0: usize,
     pub l1: usize,

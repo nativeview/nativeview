@@ -3,6 +3,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 mod inventory;
+mod loc;
 mod model;
 mod rollup;
 mod validate;
@@ -11,6 +12,9 @@ mod validate_history;
 use std::fmt;
 
 pub use inventory::{RepoInventory, TrackedModuleInfo, extract_interface_id};
+pub use loc::{
+    COUNTED_SOURCE_ROOTS, count_dir_source_loc, count_repo_source_loc, is_counted_source_file,
+};
 pub use model::{
     ArchTrap, AreaEntry, AreaKind, Areas, DeferredModule, HistoryEntry, LeafStatus, Level,
     ModuleCategory, ModuleEntry, ProgressDisposition, ProgressDoc, RubricEntry, TrapPosition,

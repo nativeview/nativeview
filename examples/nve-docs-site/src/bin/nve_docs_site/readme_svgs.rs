@@ -22,8 +22,8 @@ use nve_docs_site::benchmarks::data::{
 };
 use nve_docs_site::progress::data::{
     PROGRESS_CARGO_CRATES, PROGRESS_HOST_COUNT, PROGRESS_LEVEL_COUNTS, PROGRESS_MODULE_COUNT,
-    PROGRESS_TRACKED_DIRS, PROGRESS_UPDATED, build_growth_trend_spec, build_maturity_trend_spec,
-    build_treemap_spec, readiness_percentages,
+    PROGRESS_TOTAL_LOC, PROGRESS_TRACKED_DIRS, PROGRESS_UPDATED, build_growth_trend_spec,
+    build_maturity_trend_spec, build_treemap_spec, format_loc_u64, readiness_percentages,
 };
 use nve_store::Rgba;
 
@@ -335,7 +335,7 @@ fn render_progress_svg(t: GithubSurfaceTheme) -> String {
     write_text(&mut body, SVG_WIDTH - 24.0, 34.0, 11, 600, true, t.muted, "end", &format!("docs/progress.json · Updated {PROGRESS_UPDATED}"));
 
     let kpis = [
-        ("TRACKED PACKAGES", format!("{PROGRESS_TRACKED_DIRS}"), format!("{PROGRESS_CARGO_CRATES} Cargo crates"), t.text),
+        ("TRACKED PACKAGES", format!("{PROGRESS_TRACKED_DIRS}"), format!("{PROGRESS_CARGO_CRATES} crates · {}", format_loc_u64(PROGRESS_TOTAL_LOC)), t.text),
         ("CAPABILITY MODULES", format!("{PROGRESS_MODULE_COUNT}"), "Standalone packages/modules/*".to_owned(), t.accent),
         ("PLATFORM HOSTS", format!("{PROGRESS_HOST_COUNT}"), "Native, GPU Skia & Web WASM".to_owned(), t.text),
         ("L2+ WORKING CORE", format!("{l2_plus_pct:.0}%"), format!("{l2} L2 · {l1} L1 · {l0} L0 · {l3_l4} L3–L4"), t.success),
@@ -367,7 +367,7 @@ fn render_progress_svg(t: GithubSurfaceTheme) -> String {
 
     let rx = 24.0 + panel_w + 16.0;
     write_card(&mut body, (rx, row_y, panel_w, panel_h), 10.0, t.card, t.border);
-    write_text(&mut body, rx + 12.0, row_y + 22.0, 12, 700, false, t.text, "start", "Codebase Growth (Crates, Packages & Modules)");
+    write_text(&mut body, rx + 12.0, row_y + 22.0, 12, 700, false, t.text, "start", "Codebase Growth (Source LOC)");
     compose_chart_panel(&build_growth_trend_spec(), &t.palette, rx + 6.0, row_y + 30.0, panel_w - 12.0, panel_h - 38.0, &mut defs, &mut body);
 
     finish_svg(total_h, "Native View Engine Progress & Maturity", &defs.raw, &body)

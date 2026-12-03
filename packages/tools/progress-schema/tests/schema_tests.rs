@@ -246,8 +246,8 @@ fn validation_catches_drift_and_generated_paths_are_ignored() {
 #[test]
 fn history_jsonl_validation_and_upsert() {
     let (doc, inv) = sample_doc_and_inv();
-    let e1 = build_history_entry("2026-12-01".into(), Some("aaaa1111".into()), Some("first".into()), &doc, &inv);
-    let e2 = build_history_entry("2026-12-03".into(), Some("bbbb2222".into()), None, &doc, &inv);
+    let e1 = build_history_entry("2026-12-01".into(), Some("aaaa1111".into()), Some("first".into()), &doc, &inv, 420_000);
+    let e2 = build_history_entry("2026-12-03".into(), Some("bbbb2222".into()), None, &doc, &inv, 980_000);
     let mut entries = vec![e1.clone()];
     upsert_history_entry(&mut entries, e2);
     upsert_history_entry(
@@ -405,7 +405,7 @@ fn negative_schema_inventory_and_validation_edge_cases() {
 
     // 6. `validate_history_entries` and corrupted `progress-history.jsonl` (unknown field / bad JSON).
     assert!(!validate_history_entries(&[]).is_empty());
-    let entry = build_history_entry("2026-12-03".into(), None, None, &doc, &inv);
+    let entry = build_history_entry("2026-12-03".into(), None, None, &doc, &inv, 980_000);
     assert!(validate_history_entries(std::slice::from_ref(&entry)).is_empty());
     let bad_jsonl = format!(
         "{}\n{{\"date\":\"2026-12-04\",\"bogus\":1}}\n",

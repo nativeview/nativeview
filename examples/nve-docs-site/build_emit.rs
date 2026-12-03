@@ -7,7 +7,9 @@ use std::fs;
 use std::path::Path;
 
 use nve_bench_schema::{BenchUnit, SnapshotKind};
-use nve_progress_schema::{AreaEntry, AreaKind, ModuleCategory, ProgressDoc};
+use nve_progress_schema::{
+    AreaEntry, AreaKind, ModuleCategory, ProgressDoc, count_dir_source_loc, count_repo_source_loc,
+};
 
 pub(crate) fn emit_embedded_benchmarks(
     manifest_dir: &Path,
@@ -195,6 +197,7 @@ pub(crate) fn emit_embedded_progress(
     };
 
     let latest_crates = history.last().map_or(rollup.total.total(), |h| h.crates);
+    let total_loc = count_repo_source_loc(&repo_root);
 
     // Precompute module LOC once so `packages/modules/*` is traversed only once.
     let module_locs: BTreeMap<&str, u32> = doc
@@ -204,7 +207,8 @@ pub(crate) fn emit_embedded_progress(
         .map(|m| {
             let loc = count_dir_source_loc(
                 &repo_root.join(AreaKind::Modules.repo_prefix()).join(&m.id),
-            );
+            )
+            .min(u32::MAX as u64) as u32;
             (m.id.as_str(), loc)
         })
         .collect();
@@ -214,6 +218,7 @@ pub(crate) fn emit_embedded_progress(
     let _ = writeln!(out, "pub const PROGRESS_UPDATED: &str = {:?};", doc.updated);
     let _ = writeln!(out, "pub const PROGRESS_TRACKED_DIRS: usize = {};", rollup.total.total());
     let _ = writeln!(out, "pub const PROGRESS_CARGO_CRATES: usize = {latest_crates};");
+    let _ = writeln!(out, "pub const PROGRESS_TOTAL_LOC: u64 = {total_loc};");
     let _ = writeln!(out, "pub const PROGRESS_MODULE_COUNT: usize = {};", doc.areas.modules.len());
     let _ = writeln!(out, "pub const PROGRESS_HOST_COUNT: usize = {};", doc.areas.hosts.len());
     let _ = writeln!(out, "pub const PROGRESS_DIRECT_SPEC_MODULES: usize = {};", rollup.direct_spec_modules);
@@ -265,7 +270,8 @@ fn emit_progress_packages(
     ];
     for (area, entries) in area_slices {
         for entry in entries {
-            let loc = count_dir_source_loc(&repo_root.join(area.repo_prefix()).join(&entry.id));
+            let loc = count_dir_source_loc(&repo_root.join(area.repo_prefix()).join(&entry.id))
+                .min(u32::MAX as u64) as u32;
             write_pkg_row(
                 out,
                 area.as_str(),
@@ -378,6 +384,7 @@ fn emit_progress_history(history: &[nve_progress_schema::HistoryEntry], out: &mu
              pub crates: usize,\n\
              pub modules: usize,\n\
              pub hosts: usize,\n\
+             pub source_loc: u64,\n\
              pub audited_total: usize,\n\
              pub l0: usize,\n\
              pub l1: usize,\n\
@@ -395,12 +402,13 @@ fn emit_progress_history(history: &[nve_progress_schema::HistoryEntry], out: &mu
         let short_date = format_short_date(&h.date);
         let _ = writeln!(
             out,
-            "    EmbeddedProgressHistoryPoint {{ date: {:?}, short_date: {short_date:?}, tracked_dirs: {}, crates: {}, modules: {}, hosts: {}, audited_total: {}, l0: {}, l1: {}, l2: {}, l3: {}, l4: {}, ui_t1_done: {}, ui_t1_total: {}, ui_t2_done: {}, ui_t2_total: {} }},",
+            "    EmbeddedProgressHistoryPoint {{ date: {:?}, short_date: {short_date:?}, tracked_dirs: {}, crates: {}, modules: {}, hosts: {}, source_loc: {}, audited_total: {}, l0: {}, l1: {}, l2: {}, l3: {}, l4: {}, ui_t1_done: {}, ui_t1_total: {}, ui_t2_done: {}, ui_t2_total: {} }},",
             h.date,
             h.tracked_dirs,
             h.crates,
             h.modules,
             h.hosts,
+            h.source_loc,
             h.audited_total,
             h.l0,
             h.l1,
@@ -547,67 +555,3 @@ fn format_short_date(iso: &str) -> String {
     format!("{month} {day}")
 }
 
-/// Counts non-empty lines across non-generated source files under `dir`, preserving true `0`.
-fn count_dir_source_loc(dir: &Path) -> u32 {
-    let mut total: u64 = 0;
-    let mut stack = vec![dir.to_path_buf()];
-    while let Some(cur) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&cur) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            if name.starts_with('.') {
-                continue;
-            }
-            if path.is_dir() {
-                if matches!(
-                    name,
-                    "target" | "node_modules" | "build" | "dist" | "pkg" | "generated"
-                ) {
-                    continue;
-                }
-                stack.push(path);
-            } else if is_counted_source_file(name)
-                && let Ok(bytes) = fs::read(&path)
-            {
-                let lines = bytes
-                    .split(|&b| b == b'\n')
-                    .filter(|line| line.iter().any(|b| !b.is_ascii_whitespace()))
-                    .count();
-                total = total.saturating_add(lines as u64);
-            }
-        }
-    }
-    total.min(u32::MAX as u64) as u32
-}
-
-fn is_counted_source_file(name: &str) -> bool {
-    if name.contains(".generated.") {
-        return false;
-    }
-    let Some((_, ext)) = name.rsplit_once('.') else {
-        return false;
-    };
-    matches!(
-        ext,
-        "rs" | "c"
-            | "h"
-            | "cc"
-            | "cpp"
-            | "hpp"
-            | "m"
-            | "mm"
-            | "swift"
-            | "kt"
-            | "java"
-            | "dart"
-            | "ts"
-            | "tsx"
-            | "js"
-            | "mjs"
-    )
-}

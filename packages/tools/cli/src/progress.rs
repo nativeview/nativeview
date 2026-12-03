@@ -357,7 +357,8 @@ fn run_snapshot(root: &Path, label: Option<String>, date: Option<String>) -> Res
         ));
     }
     let commit = git_head_short(root);
-    let entry = build_history_entry(date, commit, label, &doc, &inv);
+    let source_loc = nve_progress_schema::count_repo_source_loc(root);
+    let entry = build_history_entry(date, commit, label, &doc, &inv, source_loc);
 
     let history_path = root.join(PROGRESS_HISTORY_PATH);
     let mut entries = if history_path.is_file() {
@@ -379,11 +380,12 @@ fn run_snapshot(root: &Path, label: Option<String>, date: Option<String>) -> Res
     fs::write(&history_path, formatted)
         .map_err(|e| format!("write {}: {e}", history_path.display()))?;
     println!(
-        "recorded {} snapshot in {} (dirs={}, crates={}, L0={} L1={} L2={} L3={} L4={}, T1={}/{}, T2={}/{})",
+        "recorded {} snapshot in {} (dirs={}, crates={}, loc={}, L0={} L1={} L2={} L3={} L4={}, T1={}/{}, T2={}/{})",
         entry.date,
         PROGRESS_HISTORY_PATH,
         entry.tracked_dirs,
         entry.crates,
+        entry.source_loc,
         entry.l0,
         entry.l1,
         entry.l2,
