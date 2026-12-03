@@ -142,7 +142,15 @@ fn emit_host_view(out: &mut CodeWriter, name: &str) {
         out,
         "class {name}HostView(context: Context) : FrameLayout(context) {{"
     );
-    writeln!(out, "    val surface = NveAndroidViewSurface(context)");
+    writeln!(out, "    private var _surface: NveAndroidViewSurface? = null");
+    writeln!(out, "    val surface: NveAndroidViewSurface");
+    writeln!(out, "        get() = _surface ?: NveAndroidViewSurface(context).also {{");
+    writeln!(out, "            _surface = it");
+    writeln!(
+        out,
+        "            addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))"
+    );
+    writeln!(out, "        }}");
     writeln!(
         out,
         "    private val pendingProps = LinkedHashMap<String, ByteArray>()"
@@ -153,13 +161,6 @@ fn emit_host_view(out: &mut CodeWriter, name: &str) {
     writeln!(out, "    internal var pairUrl: String? = null");
     writeln!(out, "    internal var pairToken: String? = null");
     writeln!(out, "    private var pairDirty = false");
-    writeln!(out);
-    writeln!(out, "    init {{");
-    writeln!(
-        out,
-        "        addView(surface, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))"
-    );
-    writeln!(out, "    }}");
     writeln!(out);
     writeln!(out, "    internal fun beginPropValue(): BinWriter {{");
     writeln!(out, "        propValueWriter.clear()");
@@ -200,8 +201,9 @@ fn emit_host_view(out: &mut CodeWriter, name: &str) {
     writeln!(out, "        return true");
     writeln!(out, "    }}");
     writeln!(out);
-    writeln!(out, "    fun dispose() {{");
-    writeln!(out, "        surface.dispose()");
+    writeln!(out, "    fun destroy() {{");
+    writeln!(out, "        _surface?.destroy()");
+    writeln!(out, "        _surface = null");
     writeln!(out, "    }}");
     writeln!(out, "}}");
     writeln!(out);
@@ -260,7 +262,10 @@ fn emit_view_manager(
         out,
         "        val _libPath = _reactContext.applicationInfo.nativeLibraryDir + \"/\" + DEFAULT_LIBRARY"
     );
-    writeln!(out, "        _view.surface.attachApp(_libPath)");
+    writeln!(
+        out,
+        "        _view.surface.attachAppSymbol(_libPath, VTABLE_SYMBOL, false)"
+    );
     if !view.events.is_empty() {
         writeln!(out, "        _view.surface.setOnEmittedEvent {{ _name, _payload ->");
         writeln!(
@@ -284,7 +289,7 @@ fn emit_view_manager(
         out,
         "    override fun onDropViewInstance(_view: {name}HostView) {{"
     );
-    writeln!(out, "        _view.dispose()");
+    writeln!(out, "        _view.destroy()");
     writeln!(out, "        super.onDropViewInstance(_view)");
     writeln!(out, "    }}");
 
@@ -350,7 +355,10 @@ fn emit_receive_command(out: &mut CodeWriter, name: &str, methods: &[HybridMetho
             );
         }
         if m.params.is_empty() {
-            writeln!(out, "                _root.surface.dispatchCustom(\"{wire}\", ByteArray(0))");
+            writeln!(
+                out,
+                "                _root.surface.dispatchCustomEvent(\"{wire}\", ByteArray(0))"
+            );
         } else {
             let mut req_checks = Vec::new();
             for (idx, p) in m.params.iter().enumerate() {
@@ -403,7 +411,7 @@ fn emit_receive_command(out: &mut CodeWriter, name: &str, methods: &[HybridMetho
             writeln!(out, "                _w.end(_mark)");
             writeln!(
                 out,
-                "                _root.surface.dispatchCustom(\"{wire}\", _w.toByteArray())"
+                "                _root.surface.dispatchCustomEvent(\"{wire}\", _w.toByteArray())"
             );
         }
         writeln!(out, "            }}");

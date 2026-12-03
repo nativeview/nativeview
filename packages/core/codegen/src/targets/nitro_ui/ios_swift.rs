@@ -15,6 +15,7 @@ use super::nitro_event_payload_name;
 
 pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
+    let vtable_sym = view.vtable_symbol(file);
     let (_enums, structs) = view.referenced_types(file);
     let mut out = CodeWriter::with_capacity(4096);
 
@@ -35,6 +36,11 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out);
 
     writeln!(out, "final class HybridNative{name}: HybridNative{name}Spec {{");
+    writeln!(
+        out,
+        "  static let vtableSymbol = \"{}\"",
+        escape_c_like_string(&vtable_sym)
+    );
     writeln!(out, "  private let surfaceView: RCTNveComponentView");
     writeln!(out, "  let view: UIView");
     writeln!(out, "  let layoutNode = LayoutNode()");
@@ -78,16 +84,34 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "    super.init()");
     writeln!(
         out,
-        "    surface.onNveEventBytes = {{ [weak self] eventName, bytes, length in"
+        "    _ = surface.attachNveSymbol(Self.vtableSymbol, surfaceId: surface.nveSurfaceId)"
     );
     writeln!(
         out,
-        "      self?.handleEventBytes(eventName, bytes: bytes, length: length)"
+        "    surface.onNveEventBytes = {{ [weak self] eventName, payloadBytes in"
+    );
+    writeln!(
+        out,
+        "      self?.handleEventBytes(eventName, payloadBytes: payloadBytes)"
     );
     writeln!(out, "    }}");
     if !view.props.is_empty() {
         writeln!(out, "    syncProps()");
     }
+    writeln!(out, "  }}");
+    writeln!(out);
+    writeln!(out, "  deinit {{");
+    writeln!(out, "    surfaceView.teardownNveSession()");
+    writeln!(out, "  }}");
+    writeln!(out);
+    writeln!(
+        out,
+        "  func measureIntrinsicSize(maxWidth: CGFloat = .greatestFiniteMagnitude, maxHeight: CGFloat = .greatestFiniteMagnitude) -> CGSize {{"
+    );
+    writeln!(
+        out,
+        "    surfaceView.measureNveSurface(withMaxWidth: maxWidth, maxHeight: maxHeight)"
+    );
     writeln!(out, "  }}");
     writeln!(out);
 
@@ -109,13 +133,11 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
             emit_nitro_swift_write(&mut out, "    ", "_w", &pname, &p.ty, 0);
         }
         writeln!(out, "    try _w.end(_mark)");
-        writeln!(out, "    _w.bytes.withUnsafeBufferPointer {{ buf in");
         writeln!(
             out,
-            "      surfaceView.dispatchNveCustomEvent(\"{}\", bytes: buf.baseAddress, length: buf.count)",
+            "    surfaceView.dispatchNveCustomEvent(\"{}\", payloadBytes: Data(_w.bytes))",
             escape_c_like_string(&m.name)
         );
-        writeln!(out, "    }}");
         writeln!(out, "  }}");
         writeln!(out);
     }
@@ -124,7 +146,7 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "    guard let url = pairUrl, !url.isEmpty else {{ return }}");
     writeln!(
         out,
-        "    surfaceView.connectPairedEndpoint(url, token: pairToken ?? \"\", surfaceId: surfaceView.nveSurfaceId, error: nil)"
+        "    _ = try? surfaceView.connectPairedEndpoint(url, token: pairToken ?? \"\", surfaceId: surfaceView.nveSurfaceId)"
     );
     writeln!(out, "  }}");
     writeln!(out);
@@ -141,12 +163,7 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
             emit_nitro_swift_write(&mut out, "      ", "_w", &field, &prop.ty, 0);
         }
         writeln!(out, "      try _w.end(_mark)");
-        writeln!(out, "      _w.bytes.withUnsafeBufferPointer {{ buf in");
-        writeln!(
-            out,
-            "        surfaceView.applyNvePropsBytes(buf.baseAddress, length: buf.count)"
-        );
-        writeln!(out, "      }}");
+        writeln!(out, "      _ = surfaceView.applyNvePropsBytes(Data(_w.bytes))");
         writeln!(out, "    }} catch {{}}");
     }
     writeln!(out, "  }}");
@@ -154,13 +171,10 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
 
     writeln!(
         out,
-        "  private func handleEventBytes(_ eventName: String, bytes: UnsafePointer<UInt8>?, length: Int) {{"
+        "  private func handleEventBytes(_ eventName: String, payloadBytes: Data) {{"
     );
     if !view.events.is_empty() {
-        writeln!(
-            out,
-            "    let rawBytes: [UInt8] = (bytes != nil && length > 0) ? Array(UnsafeBufferPointer(start: bytes!, count: length)) : []"
-        );
+        writeln!(out, "    let rawBytes = [UInt8](payloadBytes)");
         writeln!(out, "    switch eventName {{");
         for ev in &view.events {
             let handler = swift_ident(&event_handler_name(&ev.name));

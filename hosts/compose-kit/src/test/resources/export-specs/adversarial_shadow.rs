@@ -36,7 +36,7 @@ pub mod adversarial_shadow {
         fn arr(&self) -> Option<Vec<String>>;
 
         #[prop]
-        fn m(&self) -> Option<Vec<NveHybridValue>>;
+        fn m(&self) -> Option<Vec<NveValue>>;
 
         #[prop(default = 1.5)]
         fn i(&self) -> f32;
@@ -45,7 +45,7 @@ pub mod adversarial_shadow {
         fn j(&self) -> f64;
 
         #[prop]
-        fn obj(&self) -> Option<NveHybridValue>;
+        fn obj(&self) -> NveValue;
 
         #[event]
         fn on_matrix(
@@ -58,7 +58,7 @@ pub mod adversarial_shadow {
             list: Vec<Vec<i32>>,
             view: Option<String>,
             arr: Vec<String>,
-            m: Option<NveHybridValue>,
+            m: NveValue,
             i: f32,
             j: f64,
         );
@@ -70,7 +70,7 @@ pub mod adversarial_shadow {
             mark: Option<bool>,
             view: Option<String>,
             list: Option<Vec<Vec<i32>>>,
-            obj: Option<NveHybridValue>,
+            obj: NveValue,
         );
     }
 }

@@ -39,7 +39,10 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
         "extern \"C\" const void* {vtable_sym}(uint32_t interface_id);"
     );
     writeln!(out);
+    writeln!(out, "@class {name}ComponentView;");
+    writeln!(out);
     writeln!(out, "#if defined(NVE_WITH_RN_FABRIC) && NVE_WITH_RN_FABRIC");
+    writeln!(out, "#include <mutex>");
     writeln!(out, "#import <React/RCTConversions.h>");
     writeln!(
         out,
@@ -73,17 +76,20 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out);
 
     writeln!(out, "- (instancetype)initWithFrame:(CGRect)frame {{");
-    writeln!(out, "  if (self = [super initWithFrame:frame]) {{");
-    writeln!(out, "    __weak typeof(self) weakSelf = self;");
+    writeln!(out, "  if ((self = [super initWithFrame:frame])) {{");
+    writeln!(out, "    __weak {name}ComponentView *weakSelf = self;");
     writeln!(
         out,
-        "    self.onNveEventBytes = ^(NSString *eventName, const uint8_t *bytes, size_t length) {{"
+        "    self.onNveEventBytes = ^(NSString *eventName, NSData *payloadBytes) {{"
     );
     writeln!(
         out,
-        "      [weakSelf dispatchNveEventBytes:eventName bytes:bytes length:length];"
+        "      [weakSelf dispatchNveEventBytes:eventName payloadBytes:payloadBytes];"
     );
     writeln!(out, "    }};");
+    writeln!(out, "#if defined(NVE_WITH_RN_FABRIC) && NVE_WITH_RN_FABRIC");
+    writeln!(out, "    nveRegisterActive{name}View(self);");
+    writeln!(out, "#endif");
     writeln!(out, "  }}");
     writeln!(out, "  return self;");
     writeln!(out, "}}");
@@ -91,6 +97,30 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
 
     writeln!(out, "- (nullable NveGetInterfaceFn)defaultNveGetInterface {{");
     writeln!(out, "  return &{vtable_sym};");
+    writeln!(out, "}}");
+    writeln!(out);
+
+    writeln!(out, "- (CGSize)sizeThatFits:(CGSize)size {{");
+    writeln!(
+        out,
+        "  const CGSize measured = [self measureNveSurfaceWithMaxWidth:size.width maxHeight:size.height];"
+    );
+    writeln!(
+        out,
+        "  return (measured.width > 0.0 || measured.height > 0.0) ? measured : [super sizeThatFits:size];"
+    );
+    writeln!(out, "}}");
+    writeln!(out);
+
+    writeln!(out, "- (CGSize)intrinsicContentSize {{");
+    writeln!(
+        out,
+        "  const CGSize measured = [self measureNveSurfaceWithMaxWidth:CGFLOAT_MAX maxHeight:CGFLOAT_MAX];"
+    );
+    writeln!(
+        out,
+        "  return (measured.width > 0.0 || measured.height > 0.0) ? measured : [super intrinsicContentSize];"
+    );
     writeln!(out, "}}");
     writeln!(out);
 
@@ -127,6 +157,42 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
 }
 
 fn emit_fabric_measure_descriptor(out: &mut CodeWriter, name: &str) {
+    writeln!(out, "static std::mutex &nveActive{name}Mutex(void) {{");
+    writeln!(out, "  static std::mutex m;");
+    writeln!(out, "  return m;");
+    writeln!(out, "}}");
+    writeln!(
+        out,
+        "static __weak NveAppleComponentViewBase *gActive{name}View = nil;"
+    );
+    writeln!(
+        out,
+        "static void nveRegisterActive{name}View(NveAppleComponentViewBase *view) {{"
+    );
+    writeln!(
+        out,
+        "  std::lock_guard<std::mutex> lock(nveActive{name}Mutex());"
+    );
+    writeln!(out, "  gActive{name}View = view;");
+    writeln!(out, "}}");
+    writeln!(
+        out,
+        "static CGSize nveMeasureActive{name}(CGFloat maxW, CGFloat maxH) {{"
+    );
+    writeln!(out, "  NveAppleComponentViewBase *view = nil;");
+    writeln!(out, "  {{");
+    writeln!(
+        out,
+        "    std::lock_guard<std::mutex> lock(nveActive{name}Mutex());"
+    );
+    writeln!(out, "    view = gActive{name}View;");
+    writeln!(out, "  }}");
+    writeln!(
+        out,
+        "  return view != nil ? [view measureNveSurfaceWithMaxWidth:maxW maxHeight:maxH] : CGSizeZero;"
+    );
+    writeln!(out, "}}");
+    writeln!(out);
     writeln!(
         out,
         "class {name}NveShadowNode final : public {name}ShadowNode {{"
@@ -149,7 +215,7 @@ fn emit_fabric_measure_descriptor(out: &mut CodeWriter, name: &str) {
     );
     writeln!(
         out,
-        "    CGSize measured = [RCTNveComponentView measureNveSurfaceWithMaxWidth:maxW maxHeight:maxH];"
+        "    const CGSize measured = nveMeasureActive{name}(maxW, maxH);"
     );
     writeln!(
         out,
@@ -212,8 +278,9 @@ fn emit_update_props(out: &mut CodeWriter, view: &HybridViewSpec) {
         writeln!(out, "  writer.end(_mark);");
         writeln!(
             out,
-            "  [self applyNvePropsBytes:writer.bytes().data() length:writer.bytes().size()];"
+            "  NSData *propsData = [NSData dataWithBytesNoCopy:(void *)writer.bytes().data() length:writer.bytes().size() freeWhenDone:NO];"
         );
+        writeln!(out, "  [self applyNvePropsBytes:propsData];");
     }
     writeln!(out, "  [self drainNveEmittedEvents];");
     writeln!(out, "  [super updateProps:props oldProps:oldProps];");
@@ -250,7 +317,11 @@ fn emit_handle_command(out: &mut CodeWriter, view: &HybridViewSpec) {
         writeln!(out, "    writer.end(_m);");
         writeln!(
             out,
-            "    [self dispatchNveCustomEvent:@\"{raw_name}\" bytes:writer.bytes().data() length:writer.bytes().size()];"
+            "    NSData *cmdData = [NSData dataWithBytesNoCopy:(void *)writer.bytes().data() length:writer.bytes().size() freeWhenDone:NO];"
+        );
+        writeln!(
+            out,
+            "    [self dispatchNveCustomEvent:@\"{raw_name}\" payloadBytes:cmdData];"
         );
         writeln!(out, "  }}");
     }
@@ -291,22 +362,39 @@ fn emit_objc_ns_arg_write(
 
 fn emit_dispatch_event_bytes(out: &mut CodeWriter, view: &HybridViewSpec) {
     let name = &view.name;
+    let has_event_payloads = view.events.iter().any(|e| !e.params.is_empty());
     writeln!(
         out,
-        "- (void)dispatchNveEventBytes:(NSString *)eventName bytes:(const uint8_t *)bytes length:(size_t)length {{"
+        "- (void)dispatchNveEventBytes:(NSString *)eventName payloadBytes:(NSData *)payloadBytes {{"
     );
     writeln!(out, "#if defined(NVE_WITH_RN_FABRIC) && NVE_WITH_RN_FABRIC");
-    writeln!(out, "  if (_eventEmitter != nullptr) {{");
-    writeln!(
-        out,
-        "    auto emitter = std::static_pointer_cast<const {name}EventEmitter>(_eventEmitter);"
-    );
-    for (idx, ev) in view.events.iter().enumerate() {
-        emit_event_branch(out, name, ev, idx == 0);
+    if has_event_payloads {
+        writeln!(
+            out,
+            "  const auto *bytes = static_cast<const uint8_t *>(payloadBytes.bytes);"
+        );
+        writeln!(
+            out,
+            "  const size_t length = static_cast<size_t>(payloadBytes.length);"
+        );
+    } else {
+        writeln!(out, "  (void)payloadBytes;");
     }
-    writeln!(out, "  }}");
+    if view.events.is_empty() {
+        writeln!(out, "  (void)eventName;");
+    } else {
+        writeln!(out, "  if (_eventEmitter != nullptr) {{");
+        writeln!(
+            out,
+            "    auto emitter = std::static_pointer_cast<const {name}EventEmitter>(_eventEmitter);"
+        );
+        for (idx, ev) in view.events.iter().enumerate() {
+            emit_event_branch(out, name, ev, idx == 0);
+        }
+        writeln!(out, "  }}");
+    }
     writeln!(out, "#else");
-    writeln!(out, "  (void)eventName; (void)bytes; (void)length;");
+    writeln!(out, "  (void)eventName; (void)payloadBytes;");
     writeln!(out, "#endif");
     writeln!(out, "}}");
     writeln!(out);

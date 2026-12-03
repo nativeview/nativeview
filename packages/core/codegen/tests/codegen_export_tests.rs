@@ -107,8 +107,12 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nswift.contains("let layoutNode = LayoutNode()"));
     assert!(nswift.contains("var parentReference: (any HybridViewSpec)?"));
     assert!(nswift.contains("var gestureRecognizers: [any HybridGestureRecognizerSpec] = []"));
-    assert!(nswift.contains("applyNvePropsBytes("));
-    assert!(nswift.contains("onNveEventBytes ="));
+    assert!(nswift.contains("attachNveSymbol(Self.vtableSymbol, surfaceId: surface.nveSurfaceId)"));
+    assert!(nswift.contains("applyNvePropsBytes(Data(_w.bytes))"));
+    assert!(nswift.contains("onNveEventBytes = { [weak self] eventName, payloadBytes in"));
+    assert!(nswift.contains("dispatchNveCustomEvent(\"set_count\", payloadBytes: Data(_w.bytes))"));
+    assert!(nswift.contains("measureNveSurface(withMaxWidth: maxWidth, maxHeight: maxHeight)"));
+    assert!(nswift.contains("teardownNveSession()"));
     assert!(!nswift.contains("NVE_WITH_RN_FABRIC"));
 
     let nkt = &nitro.android_hybrid_kt.content;
@@ -117,8 +121,11 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nkt.contains("override val nativeState: ViewState"));
     assert!(nkt.contains("ViewOperations by nativeState"));
     assert!(nkt.contains("NveAndroidViewSurface(AndroidHost.context)"));
+    assert!(nkt.contains("surfaceView.attachAppSymbol(_libPath, VTABLE_SYMBOL, false)"));
+    assert!(nkt.contains("surfaceView.dispatchCustomEvent(\"set_count\""));
     assert!(nkt.contains("surfaceView.setPropsBytes("));
     assert!(nkt.contains("surfaceView.setOnEmittedEvent"));
+    assert!(nkt.contains("surfaceView.destroy()"));
 
     let njson = &nitro.nitro_json.content;
     assert!(njson.contains("\"environment\": \"bare\""));

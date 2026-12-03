@@ -279,7 +279,7 @@ class GeneratedExportKotlinTest {
         assertNotNull(decodedRow)
         assertEquals(4, decodedRow!!.rowIndex)
         assertEquals("picked", decodedRow.note)
-        assertNull(decodedRow.extra)
+        assertEquals(HybridRuntime.DynamicValue.NULL, decodedRow.extra)
 
         val emptyComposeHost = FakeRuntimeHost(simpleScene())
         val gridComposeHost = FakeRuntimeHost(simpleScene())
@@ -299,6 +299,7 @@ class GeneratedExportKotlinTest {
                 list = listOf(listOf(10, 20), listOf(30)),
                 m = listOf(dynItem),
                 mark = ShadowMark.V2,
+                obj = HybridRuntime.DynamicValue.NULL,
                 controller = AdversarialShadowController(NveSurfaceController(advComposeHost)),
             )
         }

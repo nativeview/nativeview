@@ -319,8 +319,11 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert!(!mm.contains("NSMutableDictionary"));
     assert!(!mm.contains("Prop forwarded via binary bridge"));
     assert!(mm.contains("nve::host::BinWriter writer;"));
-    assert!(mm.contains("[self applyNvePropsBytes:writer.bytes().data() length:writer.bytes().size()];"));
-    assert!(mm.contains("self.onNveEventBytes ="));
+    assert!(mm.contains("[NSData dataWithBytesNoCopy:(void *)writer.bytes().data() length:writer.bytes().size() freeWhenDone:NO]"));
+    assert!(mm.contains("[self applyNvePropsBytes:propsData];"));
+    assert!(mm.contains("self.onNveEventBytes = ^(NSString *eventName, NSData *payloadBytes)"));
+    assert!(mm.contains("[self dispatchNveCustomEvent:@\"set_count\" payloadBytes:cmdData];"));
+    assert!(!mm.contains("[RCTNveComponentView measureNveSurfaceWithMaxWidth:"));
     assert!(mm.contains("nve::host::BinReader reader("));
     assert!(mm.contains("measureContent("));
     assert!(mm.contains("measureNveSurfaceWithMaxWidth:"));
@@ -339,10 +342,12 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert!(!kt.contains("ComposeView"), "RN Android ViewManager must not depend on Jetpack Compose");
     assert!(!kt.contains("dev.nve.compose"), "RN Android ViewManager must not import dev.nve.compose");
     assert!(!kt.contains("RCTEventEmitter"), "RN Android ViewManager must use modern Fabric EventDispatcher, not deprecated RCTEventEmitter");
-    assert!(kt.contains("surface.attachApp("));
+    assert!(kt.contains("surface.attachAppSymbol(_libPath, VTABLE_SYMBOL, false)"));
+    assert!(kt.contains("surface.dispatchCustomEvent(\"set_count\""));
     assert!(kt.contains("surface.setPropsBytes("));
     assert!(kt.contains("surface.setOnEmittedEvent"));
     assert!(kt.contains("surface.pair("));
+    assert!(kt.contains("_surface?.destroy()"));
     assert!(kt.contains("@ReactProp(name = \"initialCount\", defaultInt = 0)"));
     assert!(kt.contains("@ReactProp(name = \"pairUrl\")"));
     assert!(kt.contains("@ReactProp(name = \"pairToken\")"));

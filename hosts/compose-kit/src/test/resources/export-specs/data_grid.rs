@@ -20,10 +20,10 @@ pub mod data_grid {
         fn columns(&self) -> Vec<String>;
 
         #[prop]
-        fn meta(&self) -> Option<NveHybridValue>;
+        fn meta(&self) -> NveValue;
 
         #[event]
-        fn on_row_select(&self, row_index: i32, note: Option<String>, extra: Option<NveHybridValue>);
+        fn on_row_select(&self, row_index: i32, note: Option<String>, extra: NveValue);
 
         fn scroll_to_row(&self, index: i32, animated: Option<bool>);
     }

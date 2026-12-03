@@ -123,7 +123,10 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
         out,
         "        val _libPath = AndroidHost.context.applicationInfo.nativeLibraryDir + \"/\" + DEFAULT_LIBRARY"
     );
-    writeln!(out, "        surfaceView.attachApp(_libPath)");
+    writeln!(
+        out,
+        "        surfaceView.attachAppSymbol(_libPath, VTABLE_SYMBOL, false)"
+    );
     if !view.events.is_empty() {
         writeln!(out, "        surfaceView.setOnEmittedEvent {{ _name, _payload ->");
         writeln!(out, "            handleEmittedEvent(_name, _payload)");
@@ -132,6 +135,10 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
     if !view.props.is_empty() {
         writeln!(out, "        syncProps()");
     }
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    override fun dispose() {{");
+    writeln!(out, "        surfaceView.destroy()");
     writeln!(out, "    }}");
     writeln!(out);
 
@@ -154,7 +161,7 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
         writeln!(out, "        _w.end(_mark)");
         writeln!(
             out,
-            "        surfaceView.dispatchCustom(\"{}\", _w.toByteArray())",
+            "        surfaceView.dispatchCustomEvent(\"{}\", _w.toByteArray())",
             escape_kotlin_string(&m.name)
         );
         writeln!(out, "    }}");

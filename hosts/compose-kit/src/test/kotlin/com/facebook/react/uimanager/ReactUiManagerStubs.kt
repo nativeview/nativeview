@@ -32,15 +32,12 @@ class ThemedReactContext(base: Context) : ContextWrapper(base) {
 }
 
 object UIManagerHelper {
-    fun getEventDispatcherForReactTag(reactContext: ThemedReactContext, reactTag: Int): EventDispatcher? {
-        val _ = reactTag
-        return reactContext.eventDispatcher
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun getEventDispatcherForReactTag(reactContext: ThemedReactContext, reactTag: Int): EventDispatcher? =
+        reactContext.eventDispatcher
 
-    fun getSurfaceId(reactContext: ThemedReactContext): Int {
-        val _ = reactContext
-        return 1
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun getSurfaceId(reactContext: ThemedReactContext): Int = 1
 }
 
 abstract class ViewManager<T : View, C> {
