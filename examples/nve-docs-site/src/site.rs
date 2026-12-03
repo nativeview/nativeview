@@ -1,4 +1,5 @@
-//! Embedded build-time `docs/content/` loader and official `DocsSiteConfig` for `native-view-engine`.
+//! Embedded build-time `docs/content/` loader, shared `CUSTOM_ROUTES` registry, and official
+//! `DocsSiteConfig` for `native-view-engine`.
 
 use std::sync::{Arc, OnceLock};
 
@@ -32,6 +33,75 @@ pub const DOCS_ROUTE_PREFIX: &str = "/docs";
 pub const GITHUB_EDIT_BASE_URL: &str =
     "https://github.com/samuelscheit/native-view-engine/edit/main/docs/content";
 
+/// Single-source metadata for every custom (non-MDX) full-bleed page route in `nve-docs-site`.
+///
+/// Consumed by:
+/// - `landing::nve_site_custom_pages()` (Dioxus route registration)
+/// - `bin/nve_docs_site/build.rs` (static SSR page emission & `sitemap.xml`)
+/// - `wasm/chrome.rs` (browser `document.title` sync)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CustomRouteMeta {
+    pub route: &'static str,
+    pub title: &'static str,
+    pub description: &'static str,
+}
+
+/// All custom full-bleed routes rendered by `nve-docs-site`.
+pub const CUSTOM_ROUTES: &[CustomRouteMeta] = &[
+    CustomRouteMeta {
+        route: "/",
+        title: "Native View Engine — Native-speed UI in Rust",
+        description: "Write declarative UI once in Rust with binary FFI and one binary ABI across 12 native, GPU Skia, and Web WASM hosts.",
+    },
+    CustomRouteMeta {
+        route: "/progress",
+        title: "Project Progress & Maturity Matrix — Native View Engine",
+        description: "Live honest L0–L4 maturity dashboard, 100+ package squarified treemap, 30-module platform matrix, and UI Tiers 1–3 inventory from docs/progress.json.",
+    },
+    CustomRouteMeta {
+        route: "/benchmarks",
+        title: "Live Benchmarks & Performance — Native View Engine",
+        description: "Verified Criterion Rust, C++20 SceneReader, WASM Brotli budget, and deterministic NVE2 wire performance baselines from benchmarks/baseline.json.",
+    },
+    CustomRouteMeta {
+        route: "/examples",
+        title: "Interactive Examples & Live Playgrounds — Native View Engine",
+        description: "Launch lazy-loaded WebAssembly apps (Aether Workspace + NVE Studio, Kitchen Sink) and explore 5 live embedded docs playgrounds.",
+    },
+    CustomRouteMeta {
+        route: "/examples/studio",
+        title: "Aether Workspace + NVE Studio — Native View Engine",
+        description: "Multi-pane workspace, 100k Fenwick VirtualList, X-Ray inspector, and NveCrdtDelta CRDTs in WASM.",
+    },
+    CustomRouteMeta {
+        route: "/examples/kitchen-sink",
+        title: "NVE Kitchen Sink Gallery — Native View Engine",
+        description: "Interactive showcase of every nve-ui component, theme/density/i18n switching, Canvas draw lists, and ErrorBoundary recovery.",
+    },
+];
+
+/// Zero-alloc ASCII case-insensitive substring check used by `/progress` and `/benchmarks` filters.
+pub fn contains_ascii_ci(haystack: &str, needle: &str) -> bool {
+    let nb = needle.as_bytes();
+    if nb.is_empty() {
+        return true;
+    }
+    haystack
+        .as_bytes()
+        .windows(nb.len())
+        .any(|w| w.eq_ignore_ascii_case(nb))
+}
+
+/// Lookup metadata for a custom route (normalizing trailing slashes).
+pub fn custom_route_meta(route: &str) -> Option<&'static CustomRouteMeta> {
+    let norm = if route == "/" {
+        "/"
+    } else {
+        route.trim_end_matches('/')
+    };
+    CUSTOM_ROUTES.iter().find(|r| r.route == norm)
+}
+
 /// Build an in-memory [`SiteSource`] from all build-time embedded `docs/content/` files.
 ///
 /// Performs zero runtime filesystem I/O, working identically on WASM, iOS, Android, and desktop.
@@ -61,8 +131,8 @@ pub fn embedded_compiled_site() -> Arc<CompiledSite> {
         }
         let (nav, prev_next) = build_navigation(&source, &pages);
         #[cfg(not(target_arch = "wasm32"))]
-        let search_index = SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES)
-            .unwrap_or_default();
+        let search_index =
+            SearchIndex::decode(EMBEDDED_SEARCH_INDEX_BYTES).unwrap_or_default();
         #[cfg(target_arch = "wasm32")]
         let search_index = SearchIndex::default();
         Arc::new(CompiledSite {
@@ -94,11 +164,7 @@ pub fn nve_docs_site_config_with_theme(base_path: &str, default_dark: bool) -> D
         .with_sections(vec![
             DocsNavSection::new("docs", "Docs", "/docs", "/docs"),
             DocsNavSection::new("examples", "Examples", "/examples", "/examples"),
-            DocsNavSection::new(
-                "benchmarks",
-                "Benchmarks",
-                "/docs/reference/benchmarks",
-                "/docs/reference/benchmarks",
-            ),
+            DocsNavSection::new("progress", "Progress", "/progress", "/progress"),
+            DocsNavSection::new("benchmarks", "Benchmarks", "/benchmarks", "/benchmarks"),
         ])
 }

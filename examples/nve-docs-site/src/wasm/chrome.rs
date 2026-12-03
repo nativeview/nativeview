@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::JsValue;
 
 use crate::THEME_MODE_STORAGE_KEY;
 use crate::host::DocsHost;
-use crate::site::{embedded_compiled_site, nve_docs_site_config};
+use crate::site::{custom_route_meta, embedded_compiled_site, nve_docs_site_config};
 use crate::ssr::APPEARANCE_STYLE_ATTR;
 
 use super::{DocsWebSession, schedule_session_repaint};
@@ -108,13 +108,13 @@ pub(super) fn reset_scroll_containers() {
 pub(super) fn sync_document_title(route: &str, base_path: &str) {
     let site = embedded_compiled_site();
     let cfg = nve_docs_site_config(base_path);
-    let title = match route {
-        "/" => format!("{} — Native-speed UI in Rust", cfg.site_title),
-        "/examples" => format!("Examples & Live Playgrounds — {}", cfg.site_title),
-        other => match cfg.content_route_for(other).and_then(|cr| site.page(&cr)) {
+    let title = if let Some(meta) = custom_route_meta(route) {
+        meta.title.to_owned()
+    } else {
+        match cfg.content_route_for(route).and_then(|cr| site.page(&cr)) {
             Some(page) => format!("{} — {}", page.title, cfg.site_title),
             None => cfg.site_title,
-        },
+        }
     };
     if let Some(doc) = document() {
         doc.set_title(&title);

@@ -53,6 +53,7 @@ serde_json = { workspace = true }
 [build-dependencies]
 nve-bench-schema = { workspace = true }
 nve-mdx = { workspace = true }
+nve-progress-schema = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }

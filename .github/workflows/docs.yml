@@ -5,10 +5,19 @@ on:
     branches: [main]
     paths:
       - "docs/content/**"
+      - "docs/progress.json"
+      - "docs/progress-history.jsonl"
+      - "benchmarks/**"
       - "packages/framework/mdx/**"
       - "packages/framework/docs/**"
       - "packages/backends/web/**"
       - "packages/framework/router/**"
+      - "packages/modules/charts/**"
+      - "packages/modules/progress/**"
+      - "packages/modules/gauge/**"
+      - "packages/modules/svg/**"
+      - "packages/tools/progress-schema/**"
+      - "packages/tools/bench-schema/**"
       - "packages/tools/cli/src/docs/**"
       - "examples/nve-docs-site/**"
       - "examples/studio-workspace/**"
@@ -80,6 +89,29 @@ jobs:
 
       - name: Build lazy-loaded WASM example apps (Studio & Kitchen Sink)
         run: ./hosts/web-shell/build.sh studio kitchen-sink
+
+      - name: Overlay bench-data history before docs build if orphan branch exists
+        run: |
+          set +e
+          git ls-remote --exit-code --heads origin bench-data >/dev/null 2>&1
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            git fetch --no-tags --depth=1 origin bench-data
+            tmp="$(mktemp benchmarks/history.jsonl.XXXXXX)"
+            trap 'rm -f "$tmp"' EXIT
+            if git show FETCH_HEAD:history.jsonl > "$tmp" && [ -s "$tmp" ]; then
+              mv -f "$tmp" benchmarks/history.jsonl
+              echo "Staged origin/bench-data:history.jsonl into benchmarks/history.jsonl"
+            else
+              echo "origin/bench-data:history.jsonl missing or empty; keeping checked-in benchmarks/history.jsonl"
+            fi
+          elif [ "$rc" -eq 2 ]; then
+            echo "origin/bench-data not present yet; keeping checked-in benchmarks/history.jsonl"
+          else
+            echo "git ls-remote origin bench-data failed with exit code $rc" >&2
+            exit "$rc"
+          fi
 
       - name: Build static SSR Landing, Docs & Examples site
         run: |

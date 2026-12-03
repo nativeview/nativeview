@@ -33,7 +33,7 @@ pub fn BentoArchitectureGrid() -> Element {
         .flex_row()
         .gap(16.0)
         .at(MediaQuery::max_width(959), RowPatch::new().flex_col());
-    let bench_href = config.resolve_href("/docs/reference/benchmarks");
+    let bench_href = config.resolve_href("/benchmarks");
     let card_surface = |grow: f32| {
         TypedStyle::new()
             .flex_grow(grow).flex_shrink(1.0).flex_basis_pct(0.0).min_width_px(0.0)
@@ -75,11 +75,11 @@ pub fn BentoArchitectureGrid() -> Element {
                         false,
                     ),
                     onpress: move |_| {
-                        navigate_to(state, DocsRoute::new("/docs/reference/benchmarks"));
+                        navigate_to(state, DocsRoute::new("/benchmarks"));
                     },
                     text {
                         nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(theme.text.link),
-                        "Full Criterion Benchmarks →"
+                        "Live Benchmarks Dashboard →"
                     }
                 }
             }

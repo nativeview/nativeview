@@ -1,176 +1,183 @@
-//! Development Progression Timeline (Waves 1 → 14 from `docs/CHANGELOG.md`) paired with the
-//! interactive Purple-Garden-style `NVE_DRAW1` Benchmark Progression Dashboard.
+//! Live Progress & Benchmark Teaser Section on `/` driven directly from `docs/progress.json`,
+//! `docs/progress-history.jsonl`, and `benchmarks/baseline.json` via L4 `nve-charts` & `nve-ui`.
 
 use nve_dioxus::prelude::*;
-use nve_docs::use_docs_state;
+use nve_docs::{DocsRoute, navigate_to, use_docs_state};
+use nve_ui::{ChartView, Progress, with_pressable_states};
 
+use crate::benchmarks::BenchmarkExplorerPanel;
 use crate::landing::PillBadge;
-use crate::landing::benchmarks_chart::BenchmarkProgressionDashboard;
+use crate::progress::data::{
+    PROGRESS_CARGO_CRATES, PROGRESS_HOST_COUNT, PROGRESS_LEVEL_COUNTS, PROGRESS_MODULE_COUNT,
+    PROGRESS_TRACKED_DIRS, PROGRESS_UPDATED, build_maturity_trend_spec, readiness_percentages,
+};
 
-struct WaveMilestone {
-    wave: &'static str,
-    commit: &'static str,
-    hosts: &'static str,
-    title: &'static str,
-    summary: &'static str,
-}
-
-const WAVE_MILESTONES: [WaveMilestone; 8] = [
-    WaveMilestone {
-        wave: "Waves 1–2",
-        commit: "63b381e",
-        hosts: "1 → 4 hosts",
-        title: "Bootstrap & Modular C ABI",
-        summary: "Cargo workspace, single-symbol nve_get_interface(1..=4), safe NveApp + export_nve_app!, composable Taffy/Yoga layout, and Criterion/C++20 fuzz suites.",
-    },
-    WaveMilestone {
-        wave: "Waves 3–5",
-        commit: "7430122",
-        hosts: "4 → 9 hosts",
-        title: "Direct FFI NveBinValue & 10-Host Expansion",
-        summary: "Replaced JSON crossings with zero-copy NveBinValue, shipped Qt 6, GTK4, Windows RNW/D2D, iOS, Android Compose, Flutter RenderBox, and flagship Studio.",
-    },
-    WaveMilestone {
-        wave: "Waves 6–8",
-        commit: "d131b04",
-        hosts: "10 hosts",
-        title: "Hybrid Codegen, Skia GPU & Frame-0 Boot",
-        summary: "6-target Nitro-style Hybrid FFI codegen, Metal/Vulkan/D3D12 Skia swapchains, binary UDP/TCP/WS delta transport, and Frame-0 NVE2 + atomic StateFile cold start.",
-    },
-    WaveMilestone {
-        wave: "Wave 9",
-        commit: "cf1f3a7",
-        hosts: "10 hosts",
-        title: "Zero-Copy Scene View & Tier-1 RSX Hot-Patch",
-        summary: "O(changed) dirty-index scene reconciliation across all platforms, < 10 ms NVE_HOT_PATCH RSX live hot-patcher, and catch_unwind panic boundaries.",
-    },
-    WaveMilestone {
-        wave: "Waves 10–11",
-        commit: "2d1ceae",
-        hosts: "10 hosts",
-        title: "Universal NVE_DRAW1, Pairing & Perf Wave",
-        summary: "Binary NVE_DRAW1 canvas across hosts, NveWireFrame thin-client pairing, CommandBuffer -51.9%, GestureArbitrator -73.8%, and WASM release -47.6%.",
-    },
-    WaveMilestone {
-        wave: "Wave 12",
-        commit: "b3ecf8f",
-        hosts: "10 hosts",
-        title: "Binary CRDTs & Windows 11 Live Parity",
-        summary: "Local-first NveCrdtDelta binary CRDTs (HLC, LwwRegister, PnCounter, OrSet, RgaList), WinSock2 pairing client, and full live Windows 11 MSVC/D3D12/RNW verification.",
-    },
-    WaveMilestone {
-        wave: "Wave 13",
-        commit: "0aeee16",
-        hosts: "10 hosts",
-        title: "NVE_IFACE_HOST=5 SDK, nve-ui & nve-router",
-        summary: "Binary NveHostEventBatch Tier-1/2/3 native capabilities, 15 accessible nve-ui components + 100k Fenwick VirtualList, type-safe nve-router, and 7-host multi-window.",
-    },
-    WaveMilestone {
-        wave: "Wave 14",
-        commit: "36a6e5a",
-        hosts: "10/10 parity",
-        title: "Option 5 SSR (-77.2%), nve-docs & Zero-Copy",
-        summary: "Content-hashed Hybrid CSS + lossless hydration, nve-mdx + binary SearchIndex, reusable nve-docs, Swift/Flutter pairing parity, and zero-copy TypedStyle & HotAppInstance.",
-    },
-];
-
-/// Complete Development Progression Timeline + Interactive Benchmark Progression Dashboard on `/`.
+/// Live Progress & Verified Benchmarks Teaser rendered on `/`.
 #[component]
 pub fn DevAndBenchProgression() -> Element {
     let state = use_docs_state();
     let snap = state.read();
     let theme = snap.theme();
+    let config = snap.config.clone();
     drop(snap);
 
-    let milestone_rows: Vec<&[WaveMilestone]> = WAVE_MILESTONES.chunks(4).collect();
+    let (_, l1_pct, l2_plus_pct) = readiness_percentages();
+    let l0_count = PROGRESS_LEVEL_COUNTS[0];
+    let l1_count = PROGRESS_LEVEL_COUNTS[1];
+    let l2_count = PROGRESS_LEVEL_COUNTS[2];
+    let l3_l4_count = PROGRESS_LEVEL_COUNTS[3] + PROGRESS_LEVEL_COUNTS[4];
+    let l2_plus_count = l2_count + l3_l4_count;
+    let l3_l4_pct = (l3_l4_count as f64 / PROGRESS_TRACKED_DIRS.max(1) as f64) * 100.0;
+    let progress_href = config.resolve_href("/progress");
+    let benchmarks_href = config.resolve_href("/benchmarks");
+    let maturity_spec = build_maturity_trend_spec();
+
     let mobile_col_row = TypedStyle::new()
-        .width_pct(100.0).flex_row().gap(12.0)
+        .width_pct(100.0)
+        .flex_row()
+        .gap(16.0)
         .at(MediaQuery::max_width(959), RowPatch::new().flex_col());
 
     rsx! {
         view {
             test_id: "landing-progression-section",
-            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(28.0),
+            nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(24.0),
 
-            // Section Header + Growth Telemetry Pills
+            // Section Header + Live Telemetry Pills
             view {
-                nve_style: TypedStyle::new().width_pct(100.0).flex_row().justify_content(FlexJustify::SpaceBetween).align_items(FlexAlign::FlexEnd).flex_wrap(FlexWrap::Wrap).gap(14.0),
+                nve_style: TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_row()
+                    .justify_content(FlexJustify::SpaceBetween)
+                    .align_items(FlexAlign::FlexEnd)
+                    .flex_wrap(FlexWrap::Wrap)
+                    .gap(14.0),
                 view {
                     nve_style: TypedStyle::new().flex_col().gap(6.0).max_width_px(720.0),
                     text {
                         nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(theme.text.link),
-                        "DEVELOPMENT & BENCHMARK PROGRESSION"
+                        "LIVE PROGRESS & VERIFIED BENCHMARKS"
                     }
                     view {
                         accessibility_role: "heading",
                         "aria-level": "2",
                         text {
                             nve_style: TypedStyle::new().font_size(28.0).font_weight(800).color(theme.text.primary),
-                            "14 engineering waves, continuously measured."
+                            "Honestly audited & continuously benchmarked."
                         }
                     }
                     text {
                         nve_style: TypedStyle::new().font_size(14.0).color(theme.text.secondary).line_height_ratio(1.5),
-                        "Every latency and payload breakthrough below is tracked directly from benchmarks/baseline.json and rendered natively via binary NVE_DRAW1 vector canvases."
+                        "Every maturity badge and latency chart below is compiled directly from docs/progress.json and benchmarks/baseline.json and rendered natively with nve-charts."
                     }
                 }
 
                 view {
                     nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0).align_items(FlexAlign::Center),
-                    PillBadge { label: "1 → 10 Platform Hosts".to_string(), accent: true }
-                    PillBadge { label: "411+ Rust & 8 Host Suites".to_string(), secondary: true }
-                    PillBadge { label: "Waves 1 → 14".to_string() }
+                    PillBadge { label: format!("{PROGRESS_TRACKED_DIRS} Tracked Packages"), accent: true }
+                    PillBadge { label: format!("{PROGRESS_MODULE_COUNT} Modules · {PROGRESS_HOST_COUNT} Hosts"), secondary: true }
+                    PillBadge { label: format!("L2 Core: {l2_plus_pct:.0}% ({PROGRESS_UPDATED})") }
                 }
             }
 
-            // 1. Development Progression Timeline (explicit 4x2 grid on desktop, 1-column on mobile)
+            // 1. Live Progress Teaser Card (Honest L0–L4 Summary + Maturity Trend + CTA to /progress)
             view {
-                test_id: "dev-progression-timeline",
-                nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(12.0),
-                for (ridx, row) in milestone_rows.into_iter().enumerate() {
+                test_id: "landing-progress-teaser",
+                nve_style: TypedStyle::new()
+                    .width_pct(100.0)
+                    .flex_col()
+                    .gap(16.0)
+                    .padding(20.0)
+                    .radius(14.0)
+                    .bg(theme.surface.base)
+                    .border(1.0, theme.border.default),
+
+                view {
+                    nve_style: mobile_col_row,
                     view {
-                        key: "wave-row-{ridx}",
-                        nve_style: mobile_col_row.clone(),
-                        for m in row {
-                            view {
-                                key: "wave-{m.wave}",
-                                nve_style: TypedStyle::new()
-                                    .flex_1().min_width_px(0.0).flex_col().justify_content(FlexJustify::SpaceBetween)
-                                    .gap(10.0).padding(16.0).radius(12.0).bg(theme.surface.base).border(1.0, theme.border.default),
-                                view {
-                                    nve_style: TypedStyle::new().flex_col().gap(7.0),
-                                    view {
-                                        nve_style: TypedStyle::new().width_pct(100.0).flex_row().justify_content(FlexJustify::SpaceBetween).align_items(FlexAlign::Center).gap(6.0),
-                                        text {
-                                            nve_style: TypedStyle::new().font_size(11.0).font_weight(700).color(theme.text.link),
-                                            "{m.wave}"
-                                        }
-                                        text {
-                                            nve_style: TypedStyle::new().font_size(11.0).font_family("monospace").color(theme.text.secondary),
-                                            "{m.commit}"
-                                        }
-                                    }
-                                    text {
-                                        nve_style: TypedStyle::new().font_size(14.0).font_weight(700).color(theme.text.primary),
-                                        "{m.title}"
-                                    }
-                                    text {
-                                        nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary).line_height_ratio(1.45),
-                                        "{m.summary}"
-                                    }
-                                }
-                                view {
-                                    nve_style: TypedStyle::new().flex_row().align_items(FlexAlign::Center).justify_content(FlexJustify::SpaceBetween).padding_top(6.0),
-                                    PillBadge { label: m.hosts.to_string() }
+                        nve_style: TypedStyle::new().flex_1().min_width_px(0.0).flex_col().justify_content(FlexJustify::SpaceBetween).gap(14.0),
+                        view {
+                            nve_style: TypedStyle::new().flex_col().gap(8.0),
+                            text {
+                                nve_style: TypedStyle::new().font_size(16.0).font_weight(700).color(theme.text.primary),
+                                "{l2_plus_count} / {PROGRESS_TRACKED_DIRS} Packages at L2+ Working Core ({PROGRESS_CARGO_CRATES} Crates)"
+                            }
+                            text {
+                                nve_style: TypedStyle::new().font_size(13.0).color(theme.text.secondary).line_height_ratio(1.5),
+                                "Honest L0–L4 rubric: {l2_count} L2 Working Core ({l2_plus_pct:.0}% L2+), {l1_count} L1 Prototype ({l1_pct:.0}%), {l0_count} L0 stubs, and {l3_l4_count} ({l3_l4_pct:.0}%) at L3–L4 until full multi-OS hardware QA lands."
+                            }
+                            Progress {
+                                value: l2_plus_count as f32,
+                                total: PROGRESS_TRACKED_DIRS.max(1) as f32,
+                                tint: Some(theme.status.success.text),
+                                accessibility_label: Some("L2+ Working Core readiness".to_string()),
+                            }
+                        }
+                        view {
+                            nve_style: TypedStyle::new().flex_row().flex_wrap(FlexWrap::Wrap).gap(8.0),
+                            pressable {
+                                test_id: "landing-progress-cta",
+                                accessibility_role: "link",
+                                "href": "{progress_href}",
+                                nve_style: with_pressable_states(
+                                    TypedStyle::new().padding_xy(13.0, 8.0).radius(8.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
+                                    &theme,
+                                    theme.surface.subtle,
+                                    false,
+                                ),
+                                onpress: move |_| navigate_to(state, DocsRoute::new("/progress")),
+                                text {
+                                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(theme.text.link),
+                                    "Explore Progress & {PROGRESS_TRACKED_DIRS}-Package Treemap →"
                                 }
                             }
+                            pressable {
+                                test_id: "landing-benchmarks-cta",
+                                accessibility_role: "link",
+                                "href": "{benchmarks_href}",
+                                nve_style: with_pressable_states(
+                                    TypedStyle::new().padding_xy(13.0, 8.0).radius(8.0).bg(theme.surface.subtle).border(1.0, theme.border.default),
+                                    &theme,
+                                    theme.surface.subtle,
+                                    false,
+                                ),
+                                onpress: move |_| navigate_to(state, DocsRoute::new("/benchmarks")),
+                                text {
+                                    nve_style: TypedStyle::new().font_size(13.0).font_weight(600).color(theme.text.primary),
+                                    "Open Full Benchmarks →"
+                                }
+                            }
+                        }
+                    }
+
+                    view {
+                        nve_style: TypedStyle::new().flex_1().min_width_px(0.0).flex_col().gap(6.0),
+                        text {
+                            nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(theme.text.secondary),
+                            "L2+ Maturity Over Time (%)"
+                        }
+                        ChartView {
+                            test_id: Some("landing-maturity-chart".to_string()),
+                            spec: maturity_spec,
+                            title: Some("L2+ Maturity Over Time (%)".to_string()),
+                            aria_label: Some("Area chart of L2+ maturity percentage over time".to_string()),
+                            nve_style: Some(
+                                TypedStyle::new()
+                                    .width_px(520.0)
+                                    .max_width_pct(100.0)
+                                    .height_px(190.0)
+                                    .radius(10.0)
+                                    .border(1.0, theme.border.default)
+                                    .overflow_mode(Overflow::Hidden)
+                                    .at(MediaQuery::max_width(959), RowPatch::new().height_px(165.0)),
+                            ),
                         }
                     }
                 }
             }
 
-            // 2. Purple-Garden-Style Interactive Benchmark Progression Dashboard (100% NVE_DRAW1)
-            BenchmarkProgressionDashboard {}
+            // 2. Live Interactive Benchmark Comparison Panel (L4 nve-charts + nve_ui::Table)
+            BenchmarkExplorerPanel { show_trends: false }
         }
     }
 }

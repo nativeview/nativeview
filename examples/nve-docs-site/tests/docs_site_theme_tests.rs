@@ -278,7 +278,14 @@ fn native_module_routes_clipboard_and_theme_through_direct_host_with_memory_fall
 #[test]
 fn static_ssr_ships_overrides_for_every_appearance() {
     let site = embedded_compiled_site();
-    for route in ["/", "/examples", "/docs/guides/ui-components", "/docs/reference/benchmarks"] {
+    for route in [
+        "/",
+        "/progress",
+        "/benchmarks",
+        "/examples",
+        "/docs/guides/ui-components",
+        "/docs/reference/benchmarks",
+    ] {
         let ssr = render_docs_ssr(&site, route, "", DocsViewport::desktop_default()).expect("SSR");
         assert!(ssr.head.contains(THEME_MODE_BOOT_SCRIPT), "{route}");
         assert!(ssr.head.contains(&format!("<style {APPEARANCE_STYLE_ATTR}>")), "{route}");
@@ -314,6 +321,8 @@ fn every_rendered_text_run_on_site_pages_is_readable_in_all_four_polarities() {
     let mut failures = Vec::new();
     for route in [
         "/",
+        "/progress",
+        "/benchmarks",
         "/examples",
         "/docs/guides/ui-components",
         "/docs/guides/canvas-draw1",

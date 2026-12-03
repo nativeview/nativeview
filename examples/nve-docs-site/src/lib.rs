@@ -7,10 +7,12 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod benchmarks;
 pub mod host;
 pub mod landing;
 pub mod native_app;
 pub mod playgrounds;
+pub mod progress;
 pub mod site;
 pub mod ssr;
 #[cfg(target_arch = "wasm32")]
@@ -54,9 +56,9 @@ pub use ssr::{DocsSsr, render_docs_ssr, render_docs_ssr_with_island, render_nve_
 pub use native_app::DocsSiteModule;
 pub use playgrounds::{build_playground_registry, nve_docs_playground_registry};
 pub use site::{
-    DOCS_ROUTE_PREFIX, EMBEDDED_DOCS_FILES, GITHUB_EDIT_BASE_URL, GITHUB_REPO_URL,
-    embedded_compiled_site, embedded_site_source, nve_docs_site_config,
-    nve_docs_site_config_with_theme,
+    CUSTOM_ROUTES, CustomRouteMeta, DOCS_ROUTE_PREFIX, EMBEDDED_DOCS_FILES, GITHUB_EDIT_BASE_URL,
+    GITHUB_REPO_URL, custom_route_meta, embedded_compiled_site, embedded_site_source,
+    nve_docs_site_config, nve_docs_site_config_with_theme,
 };
 
 /// Return the shared playground registry for CLI validation and site mounting.
