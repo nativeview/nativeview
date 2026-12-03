@@ -37,24 +37,21 @@ ctest --test-dir hosts/macos-shell/build --output-on-failure
 
 ## iOS & iPadOS UIKit (`hosts/ios-shell`)
 
-- **Zero-Xcode-project Simulator launcher (`run-simulator.sh`)** — Cross-compiles the Rust crate for `aarch64-apple-ios-sim`, links `NveIosShell.app`, signs it, boots the Simulator, installs, and launches without `.xcodeproj` or `xcodebuild`.
+- **Zero-Xcode-project Simulator builder & launcher (`cargo nve build/run -t ios-sim`)** — Cross-compiles `libnve_runtime.a` and the app `cdylib` for `aarch64-apple-ios-sim`, builds the cached `hosts/ios-shell/CMakeLists.txt` Mach-O binary (`-DNVE_MODULES=...`), emits & lints `Info.plist`, ad-hoc signs `<Executable>.app`, boots the Simulator, installs, and launches without `.xcodeproj` or `xcodebuild`.
 - **Embeddable RN component view (`RCTNveComponentView.{h,mm}`)** — Subclasses `RCTViewComponentView` under `-DNVE_WITH_RN_FABRIC=1` to drop any NVE Rust surface inside an existing React Native iOS app.
-- **iPadOS multi-scene & iOS 27 `UIScene` lifecycle** — `hosts/ios-shell/Info.plist` declares `UIApplicationSceneManifest` (`NveIosSceneDelegate`) and `main.mm` creates `UIWindow` via `initWithWindowScene:` inside `scene:willConnectToSession:options:`.
+- **iPadOS multi-scene & iOS 27 `UIScene` lifecycle** — `nve-cli`'s `emit_ios_info_plist` declares `UIApplicationSceneManifest` (`NveIosSceneDelegate`) + `UILaunchScreen` from `nve.toml` and `main.mm` creates `UIWindow` via `initWithWindowScene:` inside `scene:willConnectToSession:options:`.
 
 <Callout kind="warning" title="Xcode 27 & iOS 27 Simulator SDK requirements">
-Apps linked against `iPhoneSimulator27.0.sdk` that create a `UIWindow` inside `UIApplicationDelegate` without `UIScene` lifecycle adoption crash immediately with `SIGTRAP` (`EXC_BREAKPOINT`). Additionally, Xcode 27 replaces `Simulator.app` with `DeviceHub.app`. Both are handled automatically by `hosts/ios-shell/Info.plist`, `main.mm`, and `run-simulator.sh` — see [Upstream Notes](/reference/upstream-notes).
+Apps linked against `iPhoneSimulator27.0.sdk` that create a `UIWindow` inside `UIApplicationDelegate` without `UIScene` lifecycle adoption crash immediately with `SIGTRAP` (`EXC_BREAKPOINT`). Additionally, Xcode 27 replaces `Simulator.app` with `DeviceHub.app`. Both are handled automatically by `emit_ios_info_plist`, `hosts/ios-shell/main.mm`, and `cargo nve run -t ios-sim` — see [Upstream Notes](/reference/upstream-notes).
 </Callout>
 
-```bash title="Build and launch on iOS Simulator or syntax-check Objective-C++"
-# One-command iOS Simulator build + launch (defaults to nve-studio-workspace)
-./hosts/ios-shell/run-simulator.sh nve-studio-workspace
+```bash title="Build and launch on iOS Simulator"
+# One-command iOS Simulator build + launch
+cargo nve run -p nve-studio-workspace -t ios-sim
 
-# Headless Simulator build + screenshot capture
-./hosts/ios-shell/run-simulator.sh nve-example-kitchen-sink \
-  --headless --device "iPhone 16 Pro" --screenshot /tmp/nve-ios.png
+# Headless Simulator build + launch on a specific Simulator
+cargo nve run -p nve-example-kitchen-sink -t ios-sim --headless --device "iPhone 16 Pro"
 
-# Fast iOS Simulator SDK Objective-C++ syntax check
-xcrun --sdk iphonesimulator clang++ -std=c++20 -fobjc-arc -fsyntax-only \
-  -Ipackages/core/host-cxx/include -Ihosts/apple-common -Ihosts/ios-shell \
-  hosts/ios-shell/RCTNveComponentView.mm
+# Fast paired dev loop (auto-discovers live `nve dev --pair` session)
+cargo nve run -t ios-sim --pair-dev
 ```

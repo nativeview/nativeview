@@ -105,7 +105,31 @@ pub(super) fn emit_macos_info_plist(
     out
 }
 
-pub(super) fn emit_ios_info_plist(manifest: &NveManifest, info: &ManifestAppInfo) -> String {
+pub(super) fn validate_apple_version(
+    field: &'static str,
+    raw: &str,
+) -> Result<String, ManifestError> {
+    let trimmed = raw.trim();
+    let parts: Vec<&str> = trimmed.split('.').collect();
+    if parts.is_empty()
+        || parts.len() > 3
+        || parts.iter().any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid Apple OS version '{raw}' (expected dotted numeric like '17.0' or '13.5.1')"
+            ),
+        });
+    }
+    Ok(trimmed.to_owned())
+}
+
+pub(super) fn emit_ios_info_plist(
+    manifest: &NveManifest,
+    info: &ManifestAppInfo,
+    include_pairing_defaults: bool,
+) -> String {
     let display_name = manifest.resolved_name(info);
     let bundle_id = manifest.resolved_id(info);
     let executable = manifest.resolved_executable(info);
@@ -163,7 +187,21 @@ pub(super) fn emit_ios_info_plist(manifest: &NveManifest, info: &ManifestAppInfo
          \x20   </dict>\n\
          \x20 </dict>\n",
     );
-    push_url_types(&mut out, &bundle_id, &manifest.apple.url_schemes);
+    let mut schemes = manifest.apple.url_schemes.clone();
+    if include_pairing_defaults && !schemes.iter().any(|s| s.eq_ignore_ascii_case("nve")) {
+        schemes.push("nve".to_owned());
+    }
+    push_url_types(&mut out, &bundle_id, &schemes);
+    if include_pairing_defaults
+        && !manifest.apple.usage_descriptions.contains_key("NSLocalNetworkUsageDescription")
+    {
+        push_plist_str(
+            &mut out,
+            "  ",
+            "NSLocalNetworkUsageDescription",
+            "NVE iOS Shell connects to a paired local NVE host over the local network for live UI streaming.",
+        );
+    }
     for (k, v) in &manifest.apple.usage_descriptions {
         push_plist_str(&mut out, "  ", k, v);
     }
@@ -171,8 +209,21 @@ pub(super) fn emit_ios_info_plist(manifest: &NveManifest, info: &ManifestAppInfo
     out
 }
 
-pub(super) fn emit_apple_entitlements_plist(manifest: &NveManifest) -> Option<String> {
-    if manifest.apple.entitlements.is_empty() {
+fn is_ios_compatible_entitlement(key: &str) -> bool {
+    !key.starts_with("com.apple.security.") || key == "com.apple.security.application-groups"
+}
+
+pub(super) fn emit_apple_entitlements_plist(
+    manifest: &NveManifest,
+    ios_only: bool,
+) -> Option<String> {
+    let entries: Vec<(&String, &EntitlementValue)> = manifest
+        .apple
+        .entitlements
+        .iter()
+        .filter(|(k, _)| !ios_only || is_ios_compatible_entitlement(k))
+        .collect();
+    if entries.is_empty() {
         return None;
     }
     let mut out = String::from(
@@ -181,7 +232,7 @@ pub(super) fn emit_apple_entitlements_plist(manifest: &NveManifest) -> Option<St
          <plist version=\"1.0\">\n\
          <dict>\n",
     );
-    for (k, v) in &manifest.apple.entitlements {
+    for (k, v) in entries {
         match v {
             EntitlementValue::Bool(b) => push_plist_bool(&mut out, "  ", k, *b),
             EntitlementValue::String(s) => push_plist_str(&mut out, "  ", k, s),

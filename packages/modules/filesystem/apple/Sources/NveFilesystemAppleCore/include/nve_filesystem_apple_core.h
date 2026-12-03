@@ -1,7 +1,7 @@
 /* Canonical Apple (macOS NSFileManager/NSOpenPanel/NSSavePanel & iOS NSFileManager/
  * UIDocumentPickerViewController) C-ABI filesystem core.
  * Compiled identically by SwiftPM (`NveFilesystemAppleCore`), CMake (`nve_filesystem_apple`),
- * `hosts/ios-shell/run-simulator.sh`, `scripts/check-suites.sh`, and Cargo (`nve-filesystem` `build.rs`). */
+ * `hosts/ios-shell/CMakeLists.txt`, `scripts/check-suites.sh`, and Cargo (`nve-filesystem` `build.rs`). */
 #ifndef NVE_FILESYSTEM_APPLE_CORE_H
 #define NVE_FILESYSTEM_APPLE_CORE_H
 

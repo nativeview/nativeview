@@ -247,10 +247,9 @@ impl Drop for DevSessionFiles {
     }
 }
 
-/// Fast filesystem resolution of `(workspace_root, target_dir)` without spawning `cargo metadata`.
-pub(crate) fn fast_workspace_and_target_dir() -> Option<(PathBuf, PathBuf)> {
-    let cwd = std::env::current_dir().ok()?;
-    let mut cur = cwd.as_path();
+/// Fast filesystem resolution of `(workspace_root, target_dir)` from `start_dir` without spawning `cargo metadata`.
+pub(crate) fn fast_workspace_and_target_dir_from(start_dir: &Path) -> Option<(PathBuf, PathBuf)> {
+    let mut cur = start_dir;
     let mut workspace_root = None;
     loop {
         let manifest = cur.join("Cargo.toml");
@@ -272,11 +271,17 @@ pub(crate) fn fast_workspace_and_target_dir() -> Option<(PathBuf, PathBuf)> {
     let root = workspace_root?;
     let target_dir = crate::cargo_env::resolve_target_dir_with_env(
         &root,
-        &cwd,
+        start_dir,
         None,
         std::env::var_os("CARGO_TARGET_DIR").as_deref(),
     );
     Some((root, target_dir))
+}
+
+/// Fast filesystem resolution of `(workspace_root, target_dir)` from current working directory.
+pub(crate) fn fast_workspace_and_target_dir() -> Option<(PathBuf, PathBuf)> {
+    let cwd = std::env::current_dir().ok()?;
+    fast_workspace_and_target_dir_from(&cwd)
 }
 
 /// Verifies that a session's loopback control socket is live AND belongs to `info.pid` +

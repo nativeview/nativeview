@@ -1,7 +1,7 @@
 /* Canonical Apple (macOS & iOS AVFoundation) C11/ObjC camera core directly implementing
  * codegen'd `NveModCameraHostOps`. Compiled identically by Cargo (`build.rs`), CMake
  * (`packages/modules/camera/CMakeLists.txt`), SwiftPM (`NveCameraAppleCore`), and
- * `hosts/ios-shell/run-simulator.sh`. */
+ * `hosts/ios-shell/CMakeLists.txt`. */
 #ifndef NVE_CAMERA_APPLE_CORE_H
 #define NVE_CAMERA_APPLE_CORE_H
 

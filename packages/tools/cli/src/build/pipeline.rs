@@ -505,9 +505,29 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
+    if target_pre != BuildTarget::IosSim {
+        let ios_only_used = opts.device.is_some()
+            || opts.headless
+            || opts.pair_only
+            || opts.pair_uri.is_some()
+            || opts.pair_dev;
+        if ios_only_used {
+            return Err(format!(
+                "--device, --headless, --pair-only, --pair-uri, and --pair-dev are only supported with --target ios-sim (got --target {})",
+                target_pre.as_str()
+            ));
+        }
+    }
     let mut resolved_pair_uri = opts.pair_uri.clone();
     if opts.pair_dev && !opts.dry_run {
-        let (ws_root, target_dir) = crate::dev_session::fast_workspace_and_target_dir()
+        let start_dir = match opts.app_path.as_deref() {
+            Some(p) => {
+                let abs = absolutize_path_from(p, cwd);
+                if abs.is_file() { abs.parent().unwrap_or(cwd).to_path_buf() } else { abs }
+            }
+            None => cwd.to_path_buf(),
+        };
+        let (ws_root, target_dir) = crate::dev_session::fast_workspace_and_target_dir_from(&start_dir)
             .ok_or_else(|| "could not locate workspace root for --pair-dev".to_owned())?;
         let session = crate::dev_session::discover_live_session(
             &target_dir,

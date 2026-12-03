@@ -1,7 +1,7 @@
 /* Canonical Apple (macOS AppKit/Foundation & iOS/tvOS/visionOS UIKit/Foundation) C-ABI
  * SystemEnv core: theme snapshot, locale snapshot, and generation-guarded OS change observers.
  * Compiled identically by SwiftPM (`NveSystemEnvAppleCore`), CMake (`nve_system_env_apple`),
- * `hosts/ios-shell/run-simulator.sh`, `scripts/check-suites.sh`, and Cargo (`nve-system-env`). */
+ * `hosts/ios-shell/CMakeLists.txt`, `scripts/check-suites.sh`, and Cargo (`nve-system-env`). */
 #ifndef NVE_SYSTEM_ENV_APPLE_CORE_H
 #define NVE_SYSTEM_ENV_APPLE_CORE_H
 

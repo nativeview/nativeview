@@ -105,12 +105,8 @@ void unregister_os_modules() noexcept {
 }
 
 void register_view_plugins(RCTNveComponentView *componentView) noexcept {
-  if (auto b = copy_active_bundle()) {
-    nve::host_modules::register_view_plugins(componentView, b->optional_modules);
-  } else {
-    nve::host_modules::OptionalDirectModules empty{};
-    nve::host_modules::register_view_plugins(componentView, empty);
-  }
+  auto b = copy_active_bundle();
+  nve::host_modules::register_view_plugins(componentView, b ? &b->optional_modules : nullptr);
 }
 
 void notify_incoming_url(NSString *url, NveSurfaceToken target) noexcept {

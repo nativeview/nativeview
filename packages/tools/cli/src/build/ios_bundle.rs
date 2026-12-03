@@ -15,8 +15,8 @@ use std::process::Command;
 use nve_cli::manifest::{ManifestAppInfo, NveManifest};
 
 use super::host_cache::{
-    cmake_build_args, cmake_build_type, expected_cmake_generator, locate_cmake_shell_binary,
-    modules_cache_key, reset_stale_cmake_cache,
+    cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
+    locate_cmake_shell_binary, modules_cache_key, push_apple_clang_pins, reset_stale_cmake_cache,
 };
 use super::macos_bundle::{run_checked, set_mode, sign_apple_bundle};
 use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, NveSdkRoot};
@@ -52,15 +52,16 @@ pub(crate) enum SimulatorGuiApp {
 }
 
 /// Shared iOS Simulator host CMake build directory:
-/// `<target_dir>/nve-hosts/ios-sim-shell-<profile>-<modules_key>/`.
+/// `<target_dir>/nve-hosts/ios-sim-shell-<profile>-ios<min_ios>-<modules_key>/`.
 pub(crate) fn ios_sim_host_cache_dir(
     target_dir: &Path,
     release: bool,
+    min_ios: &str,
     modules: &[String],
 ) -> PathBuf {
     let profile = if release { "release" } else { "debug" };
     let key = modules_cache_key(modules);
-    target_dir.join("nve-hosts").join(format!("ios-sim-shell-{profile}-{key}"))
+    target_dir.join("nve-hosts").join(format!("ios-sim-shell-{profile}-ios{min_ios}-{key}"))
 }
 
 fn ios_sim_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<String, String> {
@@ -156,6 +157,7 @@ pub(crate) fn ios_sim_cmake_configure_args(
     args.push(format!("-DNVE_RUNTIME_PREBUILT_LIB={}", prebuilt_runtime_lib.display()));
     args.push("-DNVE_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNVE_MODULES={}", modules.join(";")));
+    push_apple_clang_pins(&mut args);
     args
 }
 
@@ -168,11 +170,24 @@ fn contains_ignore_ascii_case(haystack: &str, needle: &str) -> bool {
     h.windows(n.len()).any(|w| w.eq_ignore_ascii_case(n))
 }
 
+fn parse_ios_runtime_version(runtime: &str) -> (u32, u32, u32) {
+    let Some(pos) = runtime.find("iOS-") else {
+        return (0, 0, 0);
+    };
+    let mut nums = runtime[pos + 4..]
+        .split('-')
+        .take_while(|seg| !seg.is_empty() && seg.bytes().all(|b| b.is_ascii_digit()))
+        .filter_map(|seg| seg.parse::<u32>().ok());
+    (nums.next().unwrap_or(0), nums.next().unwrap_or(0), nums.next().unwrap_or(0))
+}
+
 /// Parses `xcrun simctl list devices available -j` JSON and picks a target iOS Simulator device.
 ///
 /// Precedence:
-/// - With `query`: exact UDID or name match, then ASCII case-insensitive substring on name.
-/// - Without `query`: first `Booted` iPhone (or any booted iOS device), else newest available iPhone.
+/// - With `query`: exact UDID or name match, then ASCII case-insensitive substring on name; among
+///   matches, prefers `Booted` then newest numeric iOS runtime.
+/// - Without `query`: newest `Booted` iPhone -> newest `Booted` iOS device (e.g. iPad) ->
+///   newest available iPhone -> newest available iOS device.
 pub(crate) fn select_simulator_device(
     devices_json: &str,
     query: Option<&str>,
@@ -218,28 +233,42 @@ pub(crate) fn select_simulator_device(
     if candidates.is_empty() {
         return Err("no available iOS Simulator devices found (check Xcode Simulator runtimes)".to_owned());
     }
-    candidates.sort_by(|a, b| a.runtime.cmp(&b.runtime).then_with(|| a.name.cmp(&b.name)));
+    candidates.sort_by(|a, b| {
+        parse_ios_runtime_version(&a.runtime)
+            .cmp(&parse_ios_runtime_version(&b.runtime))
+            .then_with(|| a.runtime.cmp(&b.runtime))
+            .then_with(|| a.name.cmp(&b.name))
+    });
 
     if let Some(raw) = query.map(str::trim).filter(|s| !s.is_empty()) {
-        if let Some(exact) = candidates.iter().find(|d| d.udid == raw || d.name == raw) {
-            return Ok(exact.clone());
+        let exact: Vec<&SimDevice> =
+            candidates.iter().filter(|d| d.udid == raw || d.name == raw).collect();
+        let matches: Vec<&SimDevice> = if !exact.is_empty() {
+            exact
+        } else {
+            candidates.iter().filter(|d| contains_ignore_ascii_case(&d.name, raw)).collect()
+        };
+        if let Some(booted) = matches.iter().rev().find(|d| d.state == "Booted") {
+            return Ok((*booted).clone());
         }
-        if let Some(sub) = candidates.iter().find(|d| contains_ignore_ascii_case(&d.name, raw)) {
-            return Ok(sub.clone());
+        if let Some(newest) = matches.last() {
+            return Ok((*newest).clone());
         }
         return Err(format!("no available iOS Simulator matching '{raw}'"));
     }
 
-    let iphones: Vec<&SimDevice> = candidates.iter().filter(|d| d.name.contains("iPhone")).collect();
-    let pool: Vec<&SimDevice> = if iphones.is_empty() {
-        candidates.iter().collect()
-    } else {
-        iphones
-    };
-    if let Some(booted) = pool.iter().find(|d| d.state == "Booted") {
-        return Ok((*booted).clone());
+    if let Some(booted_iphone) =
+        candidates.iter().rev().find(|d| d.state == "Booted" && d.name.contains("iPhone"))
+    {
+        return Ok(booted_iphone.clone());
     }
-    Ok((*pool[pool.len() - 1]).clone())
+    if let Some(booted_any) = candidates.iter().rev().find(|d| d.state == "Booted") {
+        return Ok(booted_any.clone());
+    }
+    if let Some(newest_iphone) = candidates.iter().rev().find(|d| d.name.contains("iPhone")) {
+        return Ok(newest_iphone.clone());
+    }
+    Ok(candidates[candidates.len() - 1].clone())
 }
 
 /// Resolves the Simulator GUI app path, preserving the Xcode 27 `Simulator.app` -> `DeviceHub.app`
@@ -299,14 +328,6 @@ fn resolve_iphonesimulator_sdkroot() -> Result<String, String> {
     Ok(path)
 }
 
-fn has_ninja_on_path() -> bool {
-    Command::new("ninja")
-        .arg("--version")
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false)
-}
-
 fn ensure_ios_sim_host_shell(
     sdk_root: &NveSdkRoot,
     target_dir: &Path,
@@ -327,7 +348,7 @@ fn ensure_ios_sim_host_shell(
     let rt_spec = ios_sim_runtime_spec(sdk_root.path(), target_dir, release, Some(sdkroot), min_ios);
     let runtime_lib = build_artifact(&rt_spec)?;
 
-    let build_dir = ios_sim_host_cache_dir(target_dir, release, modules);
+    let build_dir = ios_sim_host_cache_dir(target_dir, release, min_ios, modules);
     let use_ninja = has_ninja_on_path();
     reset_stale_cmake_cache(&build_dir, &source_dir, expected_cmake_generator(use_ninja))?;
 
@@ -425,18 +446,19 @@ pub(crate) fn package_ios_sim_app_bundle(
     };
 
     let plist_path = app_bundle.join("Info.plist");
-    let plist_xml = manifest.emit_ios_info_plist(info);
+    let plist_xml = manifest.emit_ios_sim_info_plist(info);
     fs::write(&plist_path, plist_xml)
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
+    let ent_xml = manifest.emit_ios_entitlements_plist();
     sign_apple_bundle(
         out_dir,
         &app_bundle,
         &executable,
         &bundle_id,
         dylib_path.as_deref(),
-        manifest,
+        ent_xml.as_deref(),
     )?;
 
     Ok(IosSimBundleOutput { app_bundle, executable_path, dylib_path, plist_path, bundle_id })
@@ -500,7 +522,7 @@ pub(crate) fn launch_ios_sim_app(
     let device = select_simulator_device(&json, device_query)?;
     println!("==> Simulator: {} ({}, state={})", device.name, device.udid, device.state);
 
-    if device.state != "Booted" {
+    if device.state == "Shutdown" {
         run_checked("xcrun", &["simctl".to_owned(), "boot".to_owned(), device.udid.clone()])?;
     }
     run_checked(

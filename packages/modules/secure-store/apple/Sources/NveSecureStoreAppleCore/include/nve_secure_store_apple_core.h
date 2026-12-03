@@ -1,6 +1,6 @@
 /* Canonical Apple (macOS & iOS/tvOS/watchOS/visionOS Security.framework Keychain) C-ABI core.
  * Compiled identically by SwiftPM (`NveSecureStoreAppleCore`), CMake (`nve_secure_store_apple`),
- * `hosts/ios-shell/run-simulator.sh`, and Cargo (`nve-secure-store` `build.rs`). */
+ * `hosts/ios-shell/CMakeLists.txt`, and Cargo (`nve-secure-store` `build.rs`). */
 #ifndef NVE_SECURE_STORE_APPLE_CORE_H
 #define NVE_SECURE_STORE_APPLE_CORE_H
 

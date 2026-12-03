@@ -111,6 +111,14 @@ pub(crate) fn staticlib_suffix_for_windows_msvc(is_windows_msvc: bool) -> &'stat
     if is_windows_msvc { ".lib" } else { ".a" }
 }
 
+/// Appends Apple Clang compiler pins so CMake ignores Homebrew LLVM/GCC on macOS hosts.
+pub(crate) fn push_apple_clang_pins(args: &mut Vec<String>) {
+    args.push("-DCMAKE_C_COMPILER=/usr/bin/clang".to_owned());
+    args.push("-DCMAKE_CXX_COMPILER=/usr/bin/clang++".to_owned());
+    args.push("-DCMAKE_OBJC_COMPILER=/usr/bin/clang".to_owned());
+    args.push("-DCMAKE_OBJCXX_COMPILER=/usr/bin/clang++".to_owned());
+}
+
 /// Builds the deterministic `cmake` configure argument list (pure, unit-testable).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn cmake_configure_args(
@@ -140,10 +148,7 @@ pub(crate) fn cmake_configure_args(
     args.push("-DNVE_HOST_SANITIZE=OFF".to_owned());
     args.push(format!("-DNVE_MODULES={}", modules.join(";")));
     if is_macos_host {
-        args.push("-DCMAKE_C_COMPILER=/usr/bin/clang".to_owned());
-        args.push("-DCMAKE_CXX_COMPILER=/usr/bin/clang++".to_owned());
-        args.push("-DCMAKE_OBJC_COMPILER=/usr/bin/clang".to_owned());
-        args.push("-DCMAKE_OBJCXX_COMPILER=/usr/bin/clang++".to_owned());
+        push_apple_clang_pins(&mut args);
     }
     if shell == HostShell::Windows
         && let Some((dll, implib)) = win_a11y
@@ -215,7 +220,7 @@ fn has_tool_on_path(bin: &str, arg: &str) -> bool {
     Command::new(bin).arg(arg).output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-fn has_ninja_on_path() -> bool {
+pub(crate) fn has_ninja_on_path() -> bool {
     has_tool_on_path("ninja", "--version")
 }
 

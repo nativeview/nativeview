@@ -89,9 +89,9 @@ pub(crate) fn sign_apple_bundle(
     executable: &str,
     bundle_id: &str,
     dylib_path: Option<&Path>,
-    manifest: &NveManifest,
+    entitlements_xml: Option<&str>,
 ) -> Result<(), String> {
-    let ent_guard = match manifest.emit_apple_entitlements_plist() {
+    let ent_guard = match entitlements_xml {
         Some(ent_xml) => {
             let tmp_ent = out_dir.join(format!(
                 ".{executable}.entitlements-{}.plist",
@@ -208,13 +208,14 @@ pub(crate) fn package_macos_app_bundle(
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
     // 4. Ad-hoc sign bottom-up (dylib first, then `.app` bundle) and verify strictly.
+    let ent_xml = manifest.emit_apple_entitlements_plist();
     sign_apple_bundle(
         out_dir,
         &app_bundle,
         &executable,
         &bundle_id,
         Some(&dylib_path),
-        manifest,
+        ent_xml.as_deref(),
     )?;
 
     Ok(MacosBundleOutput { app_bundle, executable_path, dylib_path, plist_path, bundle_id })

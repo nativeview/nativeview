@@ -299,10 +299,84 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
     assert!(cam_ios.contains("--target aarch64-apple-ios-sim"));
     assert!(cam_ios.contains("-DCMAKE_SYSTEM_NAME=iOS"));
     assert!(cam_ios.contains("-DNVE_MODULES=camera"));
-    assert!(cam_ios.contains("ios-sim-shell-debug-camera"));
+    assert!(cam_ios.contains("ios-sim-shell-debug-ios17.0-camera"));
+    assert!(cam_ios.contains("-DCMAKE_C_COMPILER=/usr/bin/clang"));
     assert!(cam_ios.contains("NveCameraDemo.app/libnve_app.dylib"));
     assert!(cam_ios.contains("device   iPhone 16 Pro (headless=true)"));
     assert!(cam_ios.contains("xcrun simctl launch iPhone 16 Pro dev.nve.camera.demo"));
+
+    // `--pair-only` / `--pair-uri` / `--pair-dev` dry-run plans skip the app cdylib.
+    let cam_pair_uri = run_run_command(
+        AppRunOptions {
+            app_path: Some(scene_dir.clone()),
+            package: None,
+            target: Some("ios-sim".into()),
+            shell: None,
+            release: false,
+            sdk_root: Some(root.clone()),
+            http_port: 8090,
+            direct: false,
+            device: None,
+            headless: false,
+            pair_only: false,
+            pair_uri: Some("nve://pair?host=127.0.0.1:8092".into()),
+            pair_dev: false,
+            dry_run: true,
+            shell_args: Vec::new(),
+        },
+        &root,
+    )
+    .expect("ios-sim --pair-uri dry-run");
+    assert!(cam_pair_uri.contains("skip --pair-only"));
+    assert!(!cam_pair_uri.contains("libnve_app.dylib"));
+    assert!(cam_pair_uri.contains("SIMCTL_CHILD_NVE_PAIR_CONNECT=nve://pair?host=127.0.0.1:8092"));
+
+    let cam_pair_dev = run_run_command(
+        AppRunOptions {
+            app_path: Some(scene_dir.clone()),
+            package: None,
+            target: Some("ios-sim".into()),
+            shell: None,
+            release: false,
+            sdk_root: Some(root.clone()),
+            http_port: 8090,
+            direct: false,
+            device: None,
+            headless: true,
+            pair_only: false,
+            pair_uri: None,
+            pair_dev: true,
+            dry_run: true,
+            shell_args: Vec::new(),
+        },
+        &root,
+    )
+    .expect("ios-sim --pair-dev dry-run");
+    assert!(cam_pair_dev.contains("skip --pair-only"));
+
+    // iOS-only flags rejected on non-ios-sim targets.
+    let bad_flag = run_run_command(
+        AppRunOptions {
+            app_path: Some(scene_dir.clone()),
+            package: None,
+            target: Some("macos".into()),
+            shell: None,
+            release: false,
+            sdk_root: Some(root.clone()),
+            http_port: 8090,
+            direct: false,
+            device: None,
+            headless: true,
+            pair_only: false,
+            pair_uri: None,
+            pair_dev: false,
+            dry_run: true,
+            shell_args: Vec::new(),
+        },
+        &root,
+    )
+    .expect_err("must reject --headless on macos target");
+    assert!(bad_flag.contains("only supported with --target ios-sim"), "got: {bad_flag}");
 
     let scene_macos = run_build_command(
         AppBuildOptions {
@@ -361,7 +435,11 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
         ],
         "com.apple.CoreSimulator.SimRuntime.iOS-18-2": [
           {"udid": "OLD-IPAD", "name": "iPad Air", "state": "Shutdown", "isAvailable": true},
-          {"udid": "BOOT-IPHONE", "name": "iPhone 16 Pro", "state": "Booted", "isAvailable": true}
+          {"udid": "DUP-OLD", "name": "iPhone 16 Pro", "state": "Shutdown", "isAvailable": true}
+        ],
+        "com.apple.CoreSimulator.SimRuntime.iOS-18-10": [
+          {"udid": "DUP-NEW", "name": "iPhone 16 Pro", "state": "Shutdown", "isAvailable": true},
+          {"udid": "BOOT-IPAD", "name": "iPad Pro", "state": "Booted", "isAvailable": true}
         ],
         "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [
           {"udid": "NEW-IPHONE", "name": "iPhone 17 Pro", "state": "Shutdown", "isAvailable": true},
@@ -370,9 +448,26 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
       }
     }"#;
 
-    // Default picks already-booted iPhone over newer shutdown iPhone.
-    let auto = select_simulator_device(sample_json, None).unwrap();
-    assert_eq!(auto.udid, "BOOT-IPHONE");
+    // Booted iPad wins over shutdown iPhone when no iPhone is booted.
+    assert_eq!(select_simulator_device(sample_json, None).unwrap().udid, "BOOT-IPAD");
+
+    // Numeric runtime sort: iOS-18-10 > iOS-18-2 for duplicate `--device "iPhone 16 Pro"`.
+    assert_eq!(
+        select_simulator_device(sample_json, Some("iPhone 16 Pro")).unwrap().udid,
+        "DUP-NEW"
+    );
+
+    // Booted duplicate beats shutdown newer duplicate for explicit `--device`.
+    let dup_booted_old = sample_json.replace(
+        r#"{"udid": "DUP-OLD", "name": "iPhone 16 Pro", "state": "Shutdown""#,
+        r#"{"udid": "DUP-OLD", "name": "iPhone 16 Pro", "state": "Booted""#,
+    );
+    assert_eq!(
+        select_simulator_device(&dup_booted_old, Some("iPhone 16 Pro")).unwrap().udid,
+        "DUP-OLD"
+    );
+    // And default prefers booted iPhone over booted iPad.
+    assert_eq!(select_simulator_device(&dup_booted_old, None).unwrap().udid, "DUP-OLD");
 
     // Exact UDID and case-insensitive substring queries work.
     assert_eq!(select_simulator_device(sample_json, Some("NEW-IPHONE")).unwrap().name, "iPhone 17 Pro");
@@ -399,11 +494,15 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     assert_eq!(resolve_simulator_gui_app(Some(&dev_dir)), SimulatorGuiApp::SimulatorApp(sim));
     let _ = std::fs::remove_dir_all(&tmp);
 
-    // Cache dir + CMake configure args lock.
+    // Cache dir isolates `min_ios` + CMake configure args lock (including Apple Clang pins).
     let mods = vec!["camera".to_owned()];
     assert_eq!(
-        ios_sim_host_cache_dir(Path::new("/tmp/t"), false, &mods),
-        PathBuf::from("/tmp/t/nve-hosts/ios-sim-shell-debug-camera")
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), false, "17.0", &mods),
+        PathBuf::from("/tmp/t/nve-hosts/ios-sim-shell-debug-ios17.0-camera")
+    );
+    assert_ne!(
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), false, "17.0", &mods),
+        ios_sim_host_cache_dir(Path::new("/tmp/t"), false, "18.0", &mods)
     );
     let cfg = ios_sim_cmake_configure_args(
         Path::new("/sdk/hosts/ios-shell"),
@@ -418,8 +517,47 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
     assert!(cfg.contains(&"-DCMAKE_OSX_SYSROOT=iphonesimulator".to_owned()));
     assert!(cfg.contains(&"-DCMAKE_OSX_ARCHITECTURES=arm64".to_owned()));
     assert!(cfg.contains(&"-DCMAKE_OSX_DEPLOYMENT_TARGET=17.0".to_owned()));
+    assert!(cfg.contains(&"-DCMAKE_C_COMPILER=/usr/bin/clang".to_owned()));
+    assert!(cfg.contains(&"-DCMAKE_OBJCXX_COMPILER=/usr/bin/clang++".to_owned()));
     assert!(cfg.contains(&"-DNVE_SKIP_CODEGEN=ON".to_owned()));
     assert!(cfg.contains(&"-DNVE_MODULES=camera".to_owned()));
+
+    #[cfg(target_os = "macos")]
+    {
+        use super::ios_bundle::package_ios_sim_app_bundle;
+        use nve_cli::manifest::ManifestAppInfo;
+
+        let pkg_tmp =
+            std::env::temp_dir().join(format!("nve-ios-pkg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&pkg_tmp);
+        std::fs::create_dir_all(&pkg_tmp).unwrap();
+        let fake_bin = Path::new("/usr/bin/true");
+        let manifest = NveManifest::parse_toml(
+            r#"
+[app]
+name = "Pkg Test"
+id = "dev.nve.pkg.test"
+executable = "PkgTest"
+[apple.entitlements]
+"com.apple.security.device.camera" = true
+"#,
+        )
+        .unwrap();
+        let info = ManifestAppInfo {
+            package_name: "pkg-test".into(),
+            package_version: "0.1.0".into(),
+            lib_name: "pkg_test".into(),
+        };
+        let out = package_ios_sim_app_bundle(&pkg_tmp, &manifest, &info, fake_bin, None)
+            .expect("pair-only package_ios_sim_app_bundle must succeed on macOS");
+        assert!(out.dylib_path.is_none());
+        let plist = std::fs::read_to_string(&out.plist_path).unwrap();
+        assert!(plist.contains("<string>NveIosSceneDelegate</string>"));
+        assert!(plist.contains("<key>UILaunchScreen</key>"));
+        assert!(plist.contains("<string>nve</string>"));
+        assert!(plist.contains("<key>NSLocalNetworkUsageDescription</key>"));
+        let _ = std::fs::remove_dir_all(&pkg_tmp);
+    }
 }
 
 #[test]

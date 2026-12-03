@@ -428,16 +428,19 @@ has_ios_sim_target() {
 # Steps chain with `&&`: errexit is off when a caller is a condition.
 suite_ios_simulator_sdk() {
   cd "$REPO_ROOT" || return 1
-  local sdkroot
+  local sdkroot target_root rt_lib
   sdkroot="$(xcrun --sdk iphonesimulator --show-sdk-path)" || return 1
-  local rt_lib="$CARGO_TARGET_ROOT/aarch64-apple-ios-sim/debug/libnve_runtime.a"
-  local rt_prebuilt_args=()
+  target_root="${CARGO_TARGET_ROOT:-${CARGO_TARGET_DIR:-$REPO_ROOT/target}}"
+  rt_lib="$target_root/aarch64-apple-ios-sim/debug/libnve_runtime.a"
+  local rt_cmake_args=()
   local can_link=0
   if has_ios_sim_target; then
     SDKROOT="$sdkroot" IPHONEOS_DEPLOYMENT_TARGET=17.0 \
       cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch64-apple-ios-sim || return 1
-    rt_prebuilt_args=("-DNVE_RUNTIME_PREBUILT_LIB=$rt_lib")
+    rt_cmake_args=("-DNVE_RUNTIME_PREBUILT_LIB=$rt_lib")
     can_link=1
+  else
+    rt_cmake_args=("-DNVE_RUNTIME_SKIP_CARGO=ON")
   fi
 
   local base_dir="$BUILD_ROOT/ios-shell-base"
@@ -451,11 +454,11 @@ suite_ios_simulator_sdk() {
     -DCMAKE_BUILD_TYPE=Debug
     -DNVE_SKIP_CODEGEN=ON
     -DNVE_HOST_SANITIZE=OFF
-    ${rt_prebuilt_args[@]+"${rt_prebuilt_args[@]}"}
+    ${rt_cmake_args[@]+"${rt_cmake_args[@]}"}
   )
 
   # 1. Default iOS Simulator host (`-DNVE_MODULES=""`): proves zero optional module coupling.
-  cmake -S hosts/ios-shell -B "$base_dir" "${common_cmake[@]}" -DNVE_MODULES="" || return 1
+  cmake_configure hosts/ios-shell "$base_dir" "${common_cmake[@]}" -DNVE_MODULES="" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$base_dir" --target nve_ios_shell --parallel || return 1
     if otool -L "$base_dir/nve_ios_shell" | grep -E 'WebKit|AVFoundation|CoreMedia'; then
@@ -467,7 +470,7 @@ suite_ios_simulator_sdk() {
   fi
 
   # 2. Full iOS Simulator host (`-DNVE_MODULES="camera;blur;video;webview"`).
-  cmake -S hosts/ios-shell -B "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="camera;blur;video;webview" || return 1
+  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="camera;blur;video;webview" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$all_dir" --target nve_ios_shell --parallel || return 1
     otool -L "$all_dir/nve_ios_shell" | grep -q 'AVFoundation' || {

@@ -108,7 +108,8 @@ fn format_ios_sim_plan(
         ));
     }
 
-    let build_dir = ios_sim_host_cache_dir(&app.target_directory, plan.release, &app.host_modules);
+    let build_dir =
+        ios_sim_host_cache_dir(&app.target_directory, plan.release, min_ios, &app.host_modules);
     let rt_spec =
         ios_sim_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, None, min_ios);
     let rt_lib = app
