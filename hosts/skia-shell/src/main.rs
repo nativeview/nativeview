@@ -12,11 +12,12 @@
 //!     [--screenshot <out.ppm>] [--width W] [--height H] [--scale S] [--no-hud]
 
 mod host_services;
+mod macos_bundle;
 mod window;
 
 use std::path::PathBuf;
 
-use nve_app_scene::AppPresence;
+use macos_bundle::{BundleDefaults, detect_macos_bundle, parse_presence_str};
 use nve_backend_skia::gpu::GpuBackendKind;
 use nve_wire::NveWireTransportKind;
 use window::{
@@ -62,21 +63,6 @@ Options:
   --no-hud                  Hide the top-left hot-reload HUD banner
   -h, --help                Show this help message";
 
-fn parse_presence_arg(raw: &str) -> Result<AppPresence, String> {
-    let s = raw.trim();
-    if s.eq_ignore_ascii_case("standard") {
-        Ok(AppPresence::Standard)
-    } else if s.eq_ignore_ascii_case("accessory") {
-        Ok(AppPresence::Accessory)
-    } else if s.eq_ignore_ascii_case("adaptive") {
-        Ok(AppPresence::Adaptive)
-    } else {
-        Err(format!(
-            "invalid --presence '{s}' (expected one of: standard, accessory, adaptive)"
-        ))
-    }
-}
-
 fn parse_backend_arg(raw: &str) -> Result<GpuBackendKind, String> {
     let s = raw.trim();
     if s.eq_ignore_ascii_case("auto") {
@@ -118,149 +104,73 @@ fn infer_transport_from_addr(addr: &str) -> Option<NveWireTransportKind> {
     }
 }
 
-fn parse_args<I>(args: I) -> Result<Option<CliConfig>, String>
+fn parse_pos_f32(iter: &mut impl Iterator<Item = String>, flag: &str) -> Result<f32, String> {
+    let raw = iter.next().ok_or_else(|| format!("{flag} requires a positive number"))?;
+    let val = raw.parse::<f32>().map_err(|_| format!("invalid {flag} value: '{raw}'"))?;
+    if !val.is_finite() || val <= 0.0 { return Err(format!("{flag} must be positive, got '{raw}'")); }
+    Ok(val)
+}
+
+fn parse_args_with_bundle<I>(args: I, bundle: Option<BundleDefaults>) -> Result<Option<CliConfig>, String>
 where
     I: IntoIterator<Item = String>,
 {
     let mut iter = args.into_iter();
-    let mut dylib_path: Option<PathBuf> = None;
-    let mut pair_connect: Option<String> = None;
-    let mut pair_token: Option<String> = None;
-    let mut pair_transport: Option<NveWireTransportKind> = None;
-    let mut explicit_ws = false;
-    let mut options = DesktopPreviewOptions {
-        ws_url: Some(DEFAULT_WS_URL.to_string()),
-        ..Default::default()
-    };
+    let (mut dylib_path, mut pair_connect, mut pair_token, mut pair_transport) = (None, None, None, None);
+    let (mut explicit_ws, mut explicit_ws_url, mut explicit_w, mut explicit_h, mut explicit_pres) =
+        (false, false, false, false, false);
+    let mut options = DesktopPreviewOptions { ws_url: Some(DEFAULT_WS_URL.to_string()), ..Default::default() };
     let mut screenshot_path: Option<PathBuf> = None;
 
     while let Some(arg) = iter.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(None),
-            "--dylib" => {
-                let val = iter
-                    .next()
-                    .ok_or_else(|| "--dylib requires a path argument".to_string())?;
-                dylib_path = Some(PathBuf::from(val));
-            }
-            "--pair-connect" => {
-                let val = iter
-                    .next()
-                    .ok_or_else(|| "--pair-connect requires a host:port or URL argument".to_string())?;
-                pair_connect = Some(val);
-            }
-            "--pair-token" => {
-                let val = iter
-                    .next()
-                    .ok_or_else(|| "--pair-token requires a pairing token argument".to_string())?;
-                pair_token = Some(val);
-            }
+            arg if arg.starts_with("-psn_") => {}
+            "--dylib" => dylib_path = Some(PathBuf::from(iter.next().ok_or("--dylib requires a path argument")?)),
+            "--pair-connect" => pair_connect = Some(iter.next().ok_or("--pair-connect requires a host:port or URL argument")?),
+            "--pair-token" => pair_token = Some(iter.next().ok_or("--pair-token requires a pairing token argument")?),
             "--pair-transport" => {
-                let raw = iter
-                    .next()
-                    .ok_or_else(|| "--pair-transport requires one of: udp, tcp, ws".to_string())?;
+                let raw = iter.next().ok_or("--pair-transport requires one of: udp, tcp, ws")?;
                 pair_transport = Some(NveWireTransportKind::parse(&raw).map_err(|_| {
-                    format!(
-                        "invalid --pair-transport '{}' (expected one of: auto, quic, webtransport, wss, ws)",
-                        raw.trim()
-                    )
+                    format!("invalid --pair-transport '{}' (expected one of: auto, quic, webtransport, wss, ws)", raw.trim())
                 })?);
             }
             "--ws" => {
-                let url = iter
-                    .next()
-                    .ok_or_else(|| "--ws requires a WebSocket URL argument".to_string())?;
-                options.ws_url = Some(url);
+                options.ws_url = Some(iter.next().ok_or("--ws requires a WebSocket URL argument")?);
                 explicit_ws = true;
+                explicit_ws_url = true;
             }
-            "--no-ws" => {
-                options.ws_url = None;
-                explicit_ws = true;
-            }
-            "--frame0" => {
-                let path = iter
-                    .next()
-                    .ok_or_else(|| "--frame0 requires a file path argument".to_string())?;
-                options.frame0_path = Some(PathBuf::from(path));
-            }
-            "--screenshot" => {
-                let path = iter
-                    .next()
-                    .ok_or_else(|| "--screenshot requires an output PNG or PPM path".to_string())?;
-                screenshot_path = Some(PathBuf::from(path));
-            }
-            "--width" => {
-                let raw = iter
-                    .next()
-                    .ok_or_else(|| "--width requires a positive number".to_string())?;
-                let val = raw
-                    .parse::<f32>()
-                    .map_err(|_| format!("invalid --width value: '{raw}'"))?;
-                if !val.is_finite() || val <= 0.0 {
-                    return Err(format!("--width must be positive, got '{raw}'"));
-                }
-                options.width = val;
-            }
-            "--height" => {
-                let raw = iter
-                    .next()
-                    .ok_or_else(|| "--height requires a positive number".to_string())?;
-                let val = raw
-                    .parse::<f32>()
-                    .map_err(|_| format!("invalid --height value: '{raw}'"))?;
-                if !val.is_finite() || val <= 0.0 {
-                    return Err(format!("--height must be positive, got '{raw}'"));
-                }
-                options.height = val;
-            }
-            "--scale" => {
-                let raw = iter
-                    .next()
-                    .ok_or_else(|| "--scale requires a positive number".to_string())?;
-                let val = raw
-                    .parse::<f32>()
-                    .map_err(|_| format!("invalid --scale value: '{raw}'"))?;
-                if !val.is_finite() || val <= 0.0 {
-                    return Err(format!("--scale must be positive, got '{raw}'"));
-                }
-                options.scale_factor = val;
-            }
-            "--backend" => {
-                let raw = iter
-                    .next()
-                    .ok_or_else(|| {
-                        "--backend requires one of: auto, metal, vulkan, d3d, cpu".to_string()
-                    })?;
-                options.preferred_backend = parse_backend_arg(&raw)?;
-            }
-            "--layout" => {
-                let raw = iter
-                    .next()
-                    .ok_or_else(|| "--layout requires one of: taffy, yoga".to_string())?;
-                options.layout_engine = LayoutEngineChoice::parse(&raw)?;
-            }
+            "--no-ws" => { options.ws_url = None; explicit_ws = true; }
+            "--frame0" => options.frame0_path = Some(PathBuf::from(iter.next().ok_or("--frame0 requires a file path argument")?)),
+            "--screenshot" => screenshot_path = Some(PathBuf::from(iter.next().ok_or("--screenshot requires an output PNG or PPM path")?)),
+            "--width" => { options.width = parse_pos_f32(&mut iter, "--width")?; explicit_w = true; }
+            "--height" => { options.height = parse_pos_f32(&mut iter, "--height")?; explicit_h = true; }
+            "--scale" => options.scale_factor = parse_pos_f32(&mut iter, "--scale")?,
+            "--backend" => options.preferred_backend = parse_backend_arg(&iter.next().ok_or("--backend requires one of: auto, metal, vulkan, d3d, cpu")?)?,
+            "--layout" => options.layout_engine = LayoutEngineChoice::parse(&iter.next().ok_or("--layout requires one of: taffy, yoga")?)?,
             "--presence" => {
-                let raw = iter
-                    .next()
-                    .ok_or_else(|| "--presence requires one of: standard, accessory, adaptive".to_string())?;
-                options.presence = parse_presence_arg(&raw)?;
+                options.presence = parse_presence_str(&iter.next().ok_or("--presence requires one of: standard, accessory, adaptive")?)?;
+                explicit_pres = true;
             }
             arg if arg.starts_with("--presence=") => {
-                options.presence = parse_presence_arg(&arg["--presence=".len()..])?;
+                options.presence = parse_presence_str(&arg["--presence=".len()..])?;
+                explicit_pres = true;
             }
-            "--inspector" => {
-                options.inspector = true;
-            }
-            "--no-hud" => {
-                options.show_hud = false;
-            }
-            other if !other.starts_with('-') && dylib_path.is_none() => {
-                dylib_path = Some(PathBuf::from(other));
-            }
-            other => {
-                return Err(format!("unknown argument: '{other}'"));
-            }
+            "--inspector" => options.inspector = true,
+            "--no-hud" => options.show_hud = false,
+            other if !other.starts_with('-') && dylib_path.is_none() => dylib_path = Some(PathBuf::from(other)),
+            other => return Err(format!("unknown argument: '{other}'")),
         }
+    }
+
+    if let Some(b) = bundle {
+        if !explicit_ws { options.ws_url = None; }
+        if !explicit_ws_url { options.show_hud = false; }
+        if !explicit_pres && let Some(p) = b.presence { options.presence = p; }
+        if !explicit_w && let Some(w) = b.width { options.width = w; }
+        if !explicit_h && let Some(h) = b.height { options.height = h; }
+        if let Some(t) = b.title { options.title = t; }
+        if pair_connect.is_none() && dylib_path.is_none() { dylib_path = Some(b.dylib_path); }
     }
 
     let target = if let Some(addr) = pair_connect {
@@ -288,8 +198,16 @@ where
     }))
 }
 
+#[cfg(test)]
+fn parse_args<I>(args: I) -> Result<Option<CliConfig>, String>
+where
+    I: IntoIterator<Item = String>,
+{
+    parse_args_with_bundle(args, None)
+}
+
 fn main() {
-    let config = match parse_args(std::env::args().skip(1)) {
+    let config = match parse_args_with_bundle(std::env::args().skip(1), detect_macos_bundle()) {
         Ok(Some(cfg)) => cfg,
         Ok(None) => {
             println!("{USAGE}");
@@ -325,6 +243,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nve_app_scene::AppPresence;
 
     fn s(items: &[&str]) -> Vec<String> {
         items.iter().map(|v| (*v).to_string()).collect()
@@ -520,5 +439,60 @@ mod tests {
         );
         assert!(parse_args(s(&["libapp.dylib", "--backend"])).is_err());
         assert!(parse_args(s(&["libapp.dylib", "--backend", "opengl"])).is_err());
+    }
+
+    #[test]
+    fn ignores_macos_launchservices_psn_and_applies_bundle_defaults() {
+        let bundle = BundleDefaults {
+            dylib_path: PathBuf::from("/Applications/Demo.app/Contents/Frameworks/libnve_app.dylib"),
+            title: Some("Demo App".to_string()),
+            presence: Some(AppPresence::Adaptive),
+            width: Some(1024.0),
+            height: Some(720.0),
+        };
+
+        let cfg = parse_args_with_bundle(s(&["-psn_0_12345"]), Some(bundle.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(cfg.target, LaunchTarget::LocalDylib(bundle.dylib_path.clone()));
+        assert_eq!(cfg.options.ws_url, None);
+        assert!(!cfg.options.show_hud);
+        assert_eq!(cfg.options.title, "Demo App");
+        assert_eq!(cfg.options.presence, AppPresence::Adaptive);
+        assert_eq!(cfg.options.width, 1024.0);
+        assert_eq!(cfg.options.height, 720.0);
+
+        // Explicit CLI flags override Info.plist defaults and `--ws` keeps HUD enabled unless `--no-hud`.
+        let overridden = parse_args_with_bundle(
+            s(&[
+                "-psn_0_54321",
+                "--ws",
+                "ws://127.0.0.1:9001",
+                "--width",
+                "800",
+                "--height",
+                "600",
+                "--presence=standard",
+            ]),
+            Some(bundle.clone()),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(overridden.target, LaunchTarget::LocalDylib(bundle.dylib_path.clone()));
+        assert_eq!(overridden.options.ws_url.as_deref(), Some("ws://127.0.0.1:9001"));
+        assert!(overridden.options.show_hud);
+        assert_eq!(overridden.options.presence, AppPresence::Standard);
+        assert_eq!(overridden.options.width, 800.0);
+        assert_eq!(overridden.options.height, 600.0);
+
+        // Explicit `--pair-connect` overrides bundled dylib target.
+        let paired = parse_args_with_bundle(
+            s(&["--pair-connect", "127.0.0.1:8091", "--pair-token", "tok"]),
+            Some(bundle),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(matches!(paired.target, LaunchTarget::Pair(_)));
+        assert!(!paired.options.show_hud);
     }
 }

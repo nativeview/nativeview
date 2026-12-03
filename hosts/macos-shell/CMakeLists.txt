@@ -9,9 +9,6 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(NVE_ENABLE_NATIVE_VIEWS "Enable opt-in Apple native views (blur, video, webview)" OFF)
-option(NVE_ENABLE_CAMERA "Enable opt-in Apple VisionCamera adapter" OFF)
-
 # `nve::host_cxx` + `nve::runtime` + `nve::canvas_cxx` (libnve_runtime staticlib + generated ABI /
 # table headers + flat `nve.canvas` draw-list codec).
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
@@ -82,14 +79,7 @@ target_link_options(nve_macos_shell_lib INTERFACE -ObjC)
 add_executable(nve_macos_shell main.mm NveMacOsModules.mm)
 target_compile_options(nve_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
-if(NVE_ENABLE_NATIVE_VIEWS)
-  target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_NATIVE_VIEWS=1)
-  target_link_libraries(nve_macos_shell PRIVATE nve::blur_apple nve::video_view_apple nve::webview_view_apple)
-endif()
-if(NVE_ENABLE_CAMERA)
-  target_compile_definitions(nve_macos_shell PRIVATE NVE_ENABLE_CAMERA=1)
-  target_link_libraries(nve_macos_shell PRIVATE nve::camera_apple)
-endif()
+nve_configure_host_modules(TARGET nve_macos_shell HOST macos SCOPE PRIVATE)
 
 enable_testing()
 
@@ -162,9 +152,9 @@ add_executable(nve_macos_os_modules_test tests/macos_os_modules_test.mm NveMacOs
 target_compile_options(nve_macos_os_modules_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_compile_definitions(nve_macos_os_modules_test PRIVATE
   NVE_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nve_test_dylib_direct_ffi>"
-  NVE_ENABLE_CAMERA=1
 )
-target_link_libraries(nve_macos_os_modules_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS} nve::camera_apple_core)
+target_link_libraries(nve_macos_os_modules_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+nve_configure_host_modules(TARGET nve_macos_os_modules_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "camera")
 add_dependencies(nve_macos_os_modules_test nve_test_dylib_direct_ffi)
 add_test(NAME macos_os_modules_test COMMAND nve_macos_os_modules_test)
 
@@ -182,6 +172,7 @@ add_test(NAME macos_desktop_menu_test COMMAND nve_macos_desktop_menu_test)
 add_executable(nve_macos_app_scene_test tests/macos_app_scene_test.mm NveMacOsModules.mm)
 target_compile_options(nve_macos_app_scene_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_app_scene_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+nve_configure_host_modules(TARGET nve_macos_app_scene_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")
 add_test(NAME macos_app_scene_test COMMAND nve_macos_app_scene_test)
 
 add_executable(nve_apple_image_cache_test tests/apple_image_cache_test.mm)

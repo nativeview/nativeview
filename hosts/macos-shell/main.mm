@@ -6,16 +6,6 @@
 #import "NveMacWindowManager.h"
 #import "RCTNveMacComponentView.h"
 
-#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
-#import "NveAppleBlurSurfaceView.h"
-#import "NveAppleVideoPlayerView.h"
-#import "NveAppleWebView.h"
-#endif
-
-#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
-#import "NveAppleCamera.h"
-#endif
-
 #include "NveAppleDemoApp.hpp"
 
 #include <nve/host/launch_options.hpp>
@@ -25,7 +15,7 @@
 #include <csignal>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -33,16 +23,9 @@
 namespace {
 
 void register_opted_in_plugins(RCTNveMacComponentView *rootView, nve::macos::DirectOsModules *osModules) {
-  (void)rootView;
-  (void)osModules;
-#if defined(NVE_ENABLE_NATIVE_VIEWS) && NVE_ENABLE_NATIVE_VIEWS
-  [rootView registerTablePlugin:nve::blur::apple::make_blur_table_plugin()];
-  [rootView registerTablePlugin:nve::video::apple::make_video_table_plugin()];
-  [rootView registerTablePlugin:nve::webview::apple::make_webview_table_plugin()];
-#endif
-#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
-  [rootView registerTablePlugin:nve::apple::make_camera_table_plugin(osModules ? osModules->cameraCore() : nullptr)];
-#endif
+  if (rootView != nil && osModules != nullptr) {
+    nve::host_modules::register_view_plugins(rootView, osModules->optionalModules());
+  }
 }
 
 NSWindowStyleMask style_mask_for_spec(const nve::hybrid::SurfaceOpenSpec &spec) {
@@ -71,6 +54,9 @@ void headless_runtime_wake_cb(void *ctx) {
 @property (nonatomic, copy, nullable) NSString *pairToken;
 @property (nonatomic, copy, nullable) NSString *launchUrl;
 @property (nonatomic, copy, nullable) NSDictionary<NSString *, id> *launchProps;
+@property (nonatomic, copy, nullable) NSString *initialTitle;
+@property (nonatomic, assign) CGFloat initialWidth;
+@property (nonatomic, assign) CGFloat initialHeight;
 @property (nonatomic, assign) nve::hybrid::AppPresence initialPresence;
 @property (nonatomic, strong) NveMacWindowManager *windowManager;
 @property (nonatomic, assign) uint32_t primarySurfaceId;
@@ -491,12 +477,16 @@ void headless_runtime_wake_cb(void *ctx) {
     return;
   }
 
+  const CGFloat initW = self.initialWidth >= 1.0 ? self.initialWidth : 640.0;
+  const CGFloat initH = self.initialHeight >= 1.0 ? self.initialHeight : 420.0;
+  NSString *initTitle = self.initialTitle.length > 0 ? self.initialTitle : @"NVE macOS Host Shell";
   (void)_osModules->appScene().register_initial_surface(
-      self.primarySurfaceId, "main", NVE_WM_PRES_PRIMARY, nve::hybrid::AppPresence::Standard, 640.0f, 420.0f);
+      self.primarySurfaceId, "main", NVE_WM_PRES_PRIMARY, nve::hybrid::AppPresence::Standard,
+      static_cast<float>(initW), static_cast<float>(initH));
   RCTNveMacComponentView *rootView =
       [self.windowManager openWindowWithSurfaceId:self.primarySurfaceId
-                                            title:@"NVE macOS Host Shell"
-                                            frame:NSMakeRect(0, 0, 640, 420)
+                                            title:initTitle
+                                            frame:NSMakeRect(0, 0, initW, initH)
                                           present:NO];
   NSWindow *window = [self.windowManager windowForSurfaceId:self.primarySurfaceId];
   if (rootView == nil || window == nil) return;
@@ -541,88 +531,72 @@ void headless_runtime_wake_cb(void *ctx) {
 
 int main(int argc, const char *argv[]) {
   @autoreleasepool {
-    NSString *dylibPath = nil;
-    NSString *pairConnect = nil;
-    NSString *pairToken = nil;
-    NSString *launchUrl = nil;
-    NSMutableDictionary<NSString *, id> *launchProps = [NSMutableDictionary dictionary];
-    NSString *pairTransport = NSProcessInfo.processInfo.environment[@"NVE_PAIR_TRANSPORT"];
-    auto presence = nve::hybrid::AppPresence::Standard;
-    for (int i = 1; i < argc; ++i) {
-      if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
-        std::printf(
-            "Usage: %s [--dylib <path/to/libapp.dylib> [--prop <key=value>]...]"
-            " [--presence <standard|accessory|adaptive>]"
-            " [--pair-connect <nve://pair?...|ws(s)://...>] [--pair-token <token>]"
-            " [--pair-transport <auto|quic|wt|wss|ws>] [<deep-link-url>]\n",
-            argv[0]);
+    nve::host::LaunchOptions opts;
+    std::string parseError;
+    switch (nve::host::parse_launch_args(argc, argv, opts, &parseError)) {
+      case nve::host::LaunchParse::Help:
+        std::printf("Usage: %s %.*s\n", argv[0], static_cast<int>(nve::host::kLaunchUsage.size()),
+                    nve::host::kLaunchUsage.data());
         return 0;
-      } else if (std::strcmp(argv[i], "--dylib") == 0 && i + 1 < argc) {
-        dylibPath = [NSString stringWithUTF8String:argv[++i]];
-      } else if (std::strcmp(argv[i], "--presence") == 0 ||
-                 std::strncmp(argv[i], "--presence=", 11) == 0) {
-        const char *val = std::strncmp(argv[i], "--presence=", 11) == 0
-                              ? (argv[i] + 11)
-                              : (i + 1 < argc ? argv[++i] : nullptr);
-        const auto parsed = nve::app_scene::parse_presence_flag(val);
-        if (!parsed.has_value()) {
-          std::fprintf(stderr, "error: invalid --presence '%s' (expected standard|accessory|adaptive)\n",
-                       val != nullptr ? val : "");
+      case nve::host::LaunchParse::Error:
+        std::fprintf(stderr, "error: %s\n", parseError.c_str());
+        return 2;
+      case nve::host::LaunchParse::Run:
+        break;
+    }
+
+    if (opts.pair_transport.empty()) {
+      if (const char *env = std::getenv("NVE_PAIR_TRANSPORT"); env != nullptr && env[0] != '\0') {
+        const auto canonical = nve::host::canonical_pair_transport(env);
+        if (!canonical.has_value()) {
+          std::fprintf(stderr, "error: invalid --pair-transport '%s'\n", env);
           return 2;
         }
-        presence = *parsed;
-      } else if (std::strcmp(argv[i], "--prop") == 0) {
-        NSString *kv = i + 1 < argc ? [NSString stringWithUTF8String:argv[++i]] : nil;
-        const NSRange eq = kv != nil ? [kv rangeOfString:@"="] : NSMakeRange(NSNotFound, 0);
-        if (eq.location == NSNotFound || eq.location == 0) {
-          std::fprintf(stderr, "error: --prop requires a UTF-8 key=value\n");
-          return 2;
-        }
-        launchProps[[kv substringToIndex:eq.location]] = [kv substringFromIndex:NSMaxRange(eq)];
-      } else if (std::strcmp(argv[i], "--pair-connect") == 0 && i + 1 < argc) {
-        pairConnect = [NSString stringWithUTF8String:argv[++i]];
-      } else if (std::strcmp(argv[i], "--pair-token") == 0 && i + 1 < argc) {
-        pairToken = [NSString stringWithUTF8String:argv[++i]];
-      } else if (std::strcmp(argv[i], "--pair-transport") == 0 && i + 1 < argc) {
-        pairTransport = [NSString stringWithUTF8String:argv[++i]];
-      } else if (std::strncmp(argv[i], "--pair-transport=", 17) == 0) {
-        pairTransport = [NSString stringWithUTF8String:argv[i] + 17];
-      } else if (launchUrl == nil && argv[i] != nullptr) {
-        if (const auto parsed = nve::host::launch_detail::parse_positional_deep_link_url(argv[i]);
-            parsed.has_value()) {
-          launchUrl = [[NSString alloc] initWithBytes:parsed->data() length:parsed->size()
-                                             encoding:NSUTF8StringEncoding];
+        opts.pair_transport.assign(*canonical);
+        if (!opts.pair_uri.empty()) {
+          const auto rewritten = nve::host::apply_pair_transport(opts.pair_uri, opts.pair_transport);
+          if (!rewritten.has_value()) return 2;
+          opts.pair_uri = *rewritten;
         }
       }
     }
 
-    if (launchProps.count > 0 && dylibPath.length == 0) {
+    NSString *initialTitle = nil;
+    nve::macos::apply_main_bundle_defaults(opts, &initialTitle);
+
+    if (!opts.props.empty() && opts.dylib_path.empty()) {
       std::fprintf(stderr, "error: --prop applies to the app loaded with --dylib\n");
       return 2;
     }
-    if (pairTransport.length > 0) {
-      const char *rawTransport = pairTransport.UTF8String ?: "";
-      if (!nve::apple::canonical_pair_transport(rawTransport).has_value()) {
-        std::fprintf(stderr, "error: invalid --pair-transport '%s'\n", rawTransport);
+
+    NSMutableDictionary<NSString *, id> *launchProps = [NSMutableDictionary dictionary];
+    for (const auto &[k, v] : opts.props) {
+      NSString *key = [[NSString alloc] initWithBytes:k.data() length:k.size() encoding:NSUTF8StringEncoding];
+      NSString *val = [[NSString alloc] initWithBytes:v.data() length:v.size() encoding:NSUTF8StringEncoding];
+      if (key == nil || val == nil) {
+        std::fprintf(stderr, "error: --prop requires a UTF-8 key=value\n");
         return 2;
       }
-      if (pairConnect.length > 0) {
-        const auto rewritten = nve::apple::apply_pair_transport(pairConnect.UTF8String ?: "", rawTransport);
-        if (!rewritten.has_value()) return 2;
-        pairConnect = [NSString stringWithUTF8String:rewritten->c_str()];
-      }
+      launchProps[key] = val;
     }
 
+    const auto toNSString = [](const std::string &s) -> NSString * {
+      return s.empty() ? nil : [NSString stringWithUTF8String:s.c_str()];
+    };
+    const auto presence = static_cast<nve::hybrid::AppPresence>(opts.presence);
     NSApplication *app = [NSApplication sharedApplication];
     [app setActivationPolicy:(presence == nve::hybrid::AppPresence::Standard)
                                  ? NSApplicationActivationPolicyRegular
                                  : NSApplicationActivationPolicyAccessory];
     NveMacAppDelegate *delegate = [[NveMacAppDelegate alloc] init];
-    delegate.dylibPath = dylibPath;
-    delegate.pairConnect = pairConnect;
-    delegate.pairToken = pairToken;
-    delegate.launchUrl = launchUrl;
+    delegate.dylibPath = toNSString(opts.dylib_path);
+    delegate.pairConnect = toNSString(opts.pair_uri);
+    delegate.pairToken = toNSString(opts.pair_token);
+    delegate.launchUrl = toNSString(opts.launch_url);
     delegate.launchProps = launchProps;
+    delegate.initialTitle = initialTitle;
+    delegate.initialWidth = static_cast<CGFloat>(opts.width);
+    delegate.initialHeight = static_cast<CGFloat>(opts.height);
     delegate.initialPresence = presence;
     app.delegate = delegate;
     [app run];

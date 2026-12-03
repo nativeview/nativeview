@@ -1,7 +1,8 @@
 //! Unix unit tests for [`super::StagedDylib`], [`super::InPlaceClaim`], and private staging dirs.
 
 use super::{
-    InPlaceClaim, LoaderError, StagedDylib, open_private_dir, stage_private_copy, staging_dir_in,
+    InPlaceClaim, LoaderError, StagedDylib, is_macos_app_bundle_frameworks_path, open_private_dir,
+    stage_private_copy, staging_dir_in,
 };
 use std::os::unix::fs::PermissionsExt;
 
@@ -195,5 +196,82 @@ fn in_place_symlink_repoint_loads_new_target_via_canonical_path() {
         StagedDylib::load_with_root(&v1, None, "mods", "g3"),
         Err(LoaderError::AlreadyLoadedInPlace(_))
     ));
+    std::fs::remove_dir_all(&dir).expect("test fs op");
+}
+
+#[test]
+fn detects_macos_app_bundle_frameworks_dylib_paths() {
+    use std::path::Path;
+
+    assert!(is_macos_app_bundle_frameworks_path(Path::new(
+        "/Applications/MyApp.app/Contents/Frameworks/libnve_app.dylib"
+    )));
+    assert!(is_macos_app_bundle_frameworks_path(Path::new(
+        "/Applications/MyApp.app/Contents/MacOS/../Frameworks/libnve_app.dylib"
+    )));
+    assert!(is_macos_app_bundle_frameworks_path(Path::new(
+        "/tmp/Demo.APP/Contents/Frameworks/nested/libnve_app.dylib"
+    )));
+
+    assert!(!is_macos_app_bundle_frameworks_path(Path::new(
+        "target/debug/libfoo.dylib"
+    )));
+    assert!(!is_macos_app_bundle_frameworks_path(Path::new(
+        "/Applications/.app/Contents/Frameworks/libnve_app.dylib"
+    )));
+    assert!(!is_macos_app_bundle_frameworks_path(Path::new(
+        "/Applications/MyApp.app/Contents/MacOS/libnve_app.dylib"
+    )));
+    assert!(!is_macos_app_bundle_frameworks_path(Path::new(
+        "/Applications/MyApp.app/Contents/Frameworks"
+    )));
+    assert!(!is_macos_app_bundle_frameworks_path(Path::new(
+        "/Applications/MyApp.app/Contents/Frameworks/../MacOS/libnve_app.dylib"
+    )));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_app_bundle_frameworks_dylib_loads_in_place_while_dev_dylib_stages_copy() {
+    let dir = scratch("app-bundle");
+    let fw_dir = dir.join("Demo.app").join("Contents").join("Frameworks");
+    let dev_dir = dir.join("target").join("debug");
+    std::fs::create_dir_all(&fw_dir).expect("test fs op");
+    std::fs::create_dir_all(&dev_dir).expect("test fs op");
+
+    let build = |out_dir: &std::path::Path, name: &str, tag: usize| {
+        let src = dir.join(format!("{name}.rs"));
+        let out = out_dir.join(format!("lib{name}.dylib"));
+        let code = format!(
+            "#[unsafe(no_mangle)] pub extern \"C\" fn nve_get_interface(_: u32) -> *const core::ffi::c_void {{ {tag} as *const _ }}"
+        );
+        std::fs::write(&src, code).expect("test fs op");
+        let rustc = std::env::var("RUSTC").unwrap_or_else(|_| "rustc".into());
+        assert!(
+            std::process::Command::new(rustc)
+                .args(["--crate-type=cdylib", "--edition=2024", "-C", "opt-level=0", "-o"])
+                .arg(&out)
+                .arg(&src)
+                .status()
+                .expect("rustc")
+                .success()
+        );
+        out
+    };
+
+    let bundled = build(&fw_dir, "nve_app", 77);
+    let dev = build(&dev_dir, "dev_app", 88);
+
+    let d_bundled = StagedDylib::load(&bundled, "mods", "g1").expect("load bundled in-place");
+    assert_eq!(d_bundled.loaded_copy_path(), std::fs::canonicalize(&bundled).expect("canon"));
+    // SAFETY: Test fixture returns its integer tag without dereferencing.
+    assert_eq!(unsafe { (d_bundled.get_interface())(nve_abi::InterfaceId(0)) as usize }, 77);
+
+    let d_dev = StagedDylib::load(&dev, "mods", "g1").expect("load dev staged copy");
+    assert_ne!(d_dev.loaded_copy_path(), std::fs::canonicalize(&dev).expect("canon"));
+    // SAFETY: Test fixture returns its integer tag without dereferencing.
+    assert_eq!(unsafe { (d_dev.get_interface())(nve_abi::InterfaceId(0)) as usize }, 88);
+
+    drop((d_bundled, d_dev));
     std::fs::remove_dir_all(&dir).expect("test fs op");
 }

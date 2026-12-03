@@ -51,7 +51,7 @@ int main() {
     // Direct C++ leaf assertions before loading the cdylib.
     {
       const NveSurfaceToken root_tok{0u, 0u};
-#if defined(NVE_ENABLE_CAMERA) && NVE_ENABLE_CAMERA
+      static_assert(NVE_MOD_CAMERA == 1, "macos_os_modules_test expects camera enabled");
       CHECK(modules.cameraCore() != nullptr);
       const auto *cam_ops = static_cast<const NveModCameraHostOps *>(
           api->get_host_ops(NVE_MOD_CAMERA_SERVICE_ID, NVE_MOD_CAMERA_SCHEMA_HASH,
@@ -64,7 +64,6 @@ int main() {
         CHECK(caps.supports_video_recording == caps.has_camera);
         CHECK((caps.max_concurrent_sessions >= 1u) == caps.has_camera);
       }
-#endif
       modules.clipboard().clear(root_tok);
       CHECK(!modules.clipboard().hasText(root_tok));
       CHECK(!modules.clipboard().readText(root_tok).has_value());
@@ -325,6 +324,50 @@ int main() {
       wm = nil;
     }
     modules.unregisterAll();
+
+    // Verify `.app` bundle auto-discovery & Info.plist defaults + CLI override precedence.
+    {
+      NSString *tmpDir = [NSTemporaryDirectory()
+          stringByAppendingPathComponent:[NSString stringWithFormat:@"nve_bundle_test_%ld",
+                                                                    static_cast<long>(::getpid())]];
+      NSString *fwDir = [tmpDir stringByAppendingPathComponent:@"Demo.app/Contents/Frameworks"];
+      [[NSFileManager defaultManager] createDirectoryAtPath:fwDir
+                                withIntermediateDirectories:YES
+                                                 attributes:nil
+                                                      error:nil];
+      NSString *fakeDylib = [fwDir stringByAppendingPathComponent:@"libnve_app.dylib"];
+      [@"stub" writeToFile:fakeDylib atomically:YES encoding:NSUTF8StringEncoding error:nil];
+
+      NSDictionary<NSString *, id> *plist = @{
+        @"CFBundleDisplayName" : @"Camera Studio",
+        @"CFBundleName" : @"FallbackName",
+        @"NvePresence" : @"adaptive",
+        @"NveWindowWidth" : @1024,
+        @"NveWindowHeight" : @768,
+      };
+      nve::host::LaunchOptions bundleOpts;
+      NSString *title = nil;
+      nve::macos::apply_bundle_defaults(bundleOpts, plist, fwDir, true, &title);
+      CHECK(bundleOpts.dylib_path == std::string(fakeDylib.UTF8String));
+      CHECK(title != nil && [title isEqualToString:@"Camera Studio"]);
+      CHECK(bundleOpts.presence == 3u);
+      CHECK(bundleOpts.width == 1024 && bundleOpts.height == 768);
+
+      // Explicit CLI values override Info.plist defaults and `--dylib` / `--pair-connect`.
+      nve::host::LaunchOptions cliOpts;
+      const char *cliArgv[] = {"shell", "-psn_0_12345", "--dylib", "/custom/app.dylib",
+                               "--presence=standard", "--width", "900", "--height", "500"};
+      std::string cliErr;
+      CHECK(nve::host::parse_launch_args(9, cliArgv, cliOpts, &cliErr) == nve::host::LaunchParse::Run);
+      NSString *cliTitle = nil;
+      nve::macos::apply_bundle_defaults(cliOpts, plist, fwDir, false, &cliTitle);
+      CHECK(cliOpts.dylib_path == "/custom/app.dylib");
+      CHECK(cliTitle == nil);
+      CHECK(cliOpts.presence == 1u);
+      CHECK(cliOpts.width == 900 && cliOpts.height == 500);
+
+      [[NSFileManager defaultManager] removeItemAtPath:tmpDir error:nil];
+    }
   }
 
   if (g_failures > 0) {

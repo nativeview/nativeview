@@ -612,7 +612,7 @@ suite_windows_host() {
 suite_windows_mingw_cross() {
   cmake_build_host hosts/windows-shell windows-shell-mingw \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-    -DNVE_ENABLE_CAMERA=ON
+    -DNVE_MODULES=camera
 }
 
 suite_qt6_host() {

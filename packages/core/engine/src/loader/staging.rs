@@ -35,6 +35,60 @@ fn stage_root() -> Option<PathBuf> {
     }
 }
 
+/// Returns `true` when `path` points to a file inside a macOS `<Name>.app/Contents/Frameworks/`
+/// bundle directory (checked lexically after collapsing `.` and `..` components).
+pub(crate) fn is_macos_app_bundle_frameworks_path(path: &Path) -> bool {
+    use std::ffi::OsStr;
+    use std::path::Component;
+
+    let mut normals: Vec<&OsStr> = Vec::new();
+    let mut ends_with_normal = false;
+    for comp in path.components() {
+        match comp {
+            Component::Normal(s) => {
+                normals.push(s);
+                ends_with_normal = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normals.pop();
+                ends_with_normal = false;
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                normals.clear();
+                ends_with_normal = false;
+            }
+        }
+    }
+    if !ends_with_normal || normals.len() < 4 {
+        return false;
+    }
+    let parent = &normals[..normals.len() - 1];
+    parent.windows(3).any(|w| {
+        let app_ok = w[0].to_str().is_some_and(|s| {
+            s.len() > 4 && s.as_bytes()[s.len() - 4..].eq_ignore_ascii_case(b".app")
+        });
+        app_ok && w[1] == OsStr::new("Contents") && w[2] == OsStr::new("Frameworks")
+    })
+}
+
+/// Effective staging root for `dylib_path`: respects [`MODULE_STAGE_DIR_ENV`] first, loads
+/// immutable macOS `.app/Contents/Frameworks/` dylibs in place (preserving `@loader_path` and
+/// Hardened Runtime / Sandbox Library Validation with zero startup copy), and otherwise delegates
+/// to [`stage_root`].
+fn stage_root_for(dylib_path: &Path) -> Option<PathBuf> {
+    if let Some(root) = std::env::var_os(MODULE_STAGE_DIR_ENV).filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(root));
+    }
+    if cfg!(target_os = "macos") {
+        let resolved = std::fs::canonicalize(dylib_path).unwrap_or_else(|_| dylib_path.to_path_buf());
+        if is_macos_app_bundle_frameworks_path(&resolved) {
+            return None;
+        }
+    }
+    stage_root()
+}
+
 /// The private directory staged copies for `subdir` go to (`<root>/<subdir>-<euid>` on unix, so
 /// users sharing `/tmp` never collide; `temp_dir()` is already per user on Windows); `None` when
 /// loading in place.
@@ -206,7 +260,7 @@ pub struct StagedDylib {
 
 impl StagedDylib {
     pub fn load(dylib_path: &Path, subdir: &str, label: &str) -> Result<Self, LoaderError> {
-        let root = stage_root();
+        let root = stage_root_for(dylib_path);
         Self::load_with_root(dylib_path, root.as_deref(), subdir, label)
     }
 

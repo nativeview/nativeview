@@ -104,7 +104,33 @@ void test_launch_args() {
                "--reset-state"},
               o, &error) == LaunchParse::Run);
   CHECK(o.dylib_path == "app.so" && o.state_path == "s.nvestate" && o.schema_version == 3u && o.width == 800 &&
-        o.height == 600 && o.reset_state && !o.no_state);
+        o.height == 600 && o.has_width && o.has_height && !o.has_presence && o.reset_state && !o.no_state);
+  // `--pair-connect` alias, `--presence=<mode>`, `--pair-transport=<mode>`, repeatable `--prop`, and `-psn_*`.
+  {
+    LaunchOptions m;
+    CHECK(parse({"-psn_0_12345", "--pair-connect", "nve://pair?host=127.0.0.1&quic=8091&wss=8092",
+                 "--pair-transport=wss", "--presence=adaptive", "--width", "1024", "--height", "768"},
+                m, &error) == LaunchParse::Run);
+    CHECK(m.pair_uri == "nve://pair?host=127.0.0.1&quic=8091&wss=8092&transport=wss");
+    CHECK(m.pair_transport == "wss" && m.presence == 3u && m.has_presence && m.has_width && m.has_height &&
+          m.width == 1024 && m.height == 768);
+  }
+  {
+    LaunchOptions pr;
+    CHECK(parse({"--dylib", "app.dylib", "--prop", "theme=dark", "--prop", "empty=", "--prop", "eq=a=b",
+                 "-psn_0_99999"},
+                pr, &error) == LaunchParse::Run);
+    CHECK(pr.props.size() == 3u && pr.props[0].first == "theme" && pr.props[0].second == "dark" &&
+          pr.props[1].first == "empty" && pr.props[1].second.empty() && pr.props[2].first == "eq" &&
+          pr.props[2].second == "a=b");
+  }
+  for (const std::vector<const char*>& bad_opt : std::vector<std::vector<const char*>>{
+           {"--prop"}, {"--prop", "noequals"}, {"--prop", "=missingkey"}, {"--presence=bogus"},
+           {"--pair-transport=bogus"}, {"--dylib", "a", "--pair-connect", "nve://x"}}) {
+    LaunchOptions e;
+    error.clear();
+    CHECK(parse(bad_opt, e, &error) == LaunchParse::Error && !error.empty());
+  }
   LaunchOptions p;
   CHECK(parse({"--pair", "nve://h:1", "--pair-token", "t", "--no-state"}, p) == LaunchParse::Run);
   CHECK(p.pair_uri == "nve://h:1" && p.pair_token == "t" && p.no_state && p.pair_transport.empty());

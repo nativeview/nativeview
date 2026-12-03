@@ -33,17 +33,21 @@ struct LaunchOptions {
   std::string pair_transport;
   std::string state_path;
   std::string launch_url;
+  std::vector<std::pair<std::string, std::string>> props;
   uint32_t schema_version = 1u;
   uint8_t presence = 1u;  // 1=Standard, 2=Accessory, 3=Adaptive
   bool no_state = false;
   bool reset_state = false;
+  bool has_presence = false;
+  bool has_width = false;
+  bool has_height = false;
   int width = 640;
   int height = 420;
 };
 
 inline constexpr std::string_view kLaunchUsage =
-    "[--dylib <app cdylib>] [--pair <nve://|quic://|wt://|ws(s)://...>] [--pair-token <token>]"
-    " [--pair-transport <auto|quic|wt|wss|ws>]"
+    "[--dylib <app cdylib> [--prop <key=value>]...] [--pair|--pair-connect <nve://|quic://|wt://|ws(s)://...>]"
+    " [--pair-token <token>] [--pair-transport <auto|quic|wt|wss|ws>]"
     " [--presence <standard|accessory|adaptive>]"
     " [--state <file>] [--no-state] [--reset-state] [--schema <ver>] [--width W] [--height H]"
     " [<deep-link-url>]";
@@ -119,59 +123,41 @@ template <class T>
       ++i;
       return true;
     };
+    const auto parse_transport = [&](std::string_view raw) {
+      const auto canonical = canonical_pair_transport(raw);
+      if (!canonical) return false;
+      o.pair_transport.assign(*canonical);
+      return true;
+    };
+    const auto parse_presence = [&](std::string_view raw) {
+      o.presence = (raw == "standard") ? 1u : (raw == "accessory") ? 2u : (raw == "adaptive") ? 3u : 0u;
+      return o.has_presence = (o.presence != 0u);
+    };
     bool ok = true;
     if (flag == "--help" || flag == "-h") return LaunchParse::Help;
-    if (flag == "--no-state") {
-      o.no_state = true;
-    } else if (flag == "--reset-state") {
-      o.reset_state = true;
-    } else if (flag == "--dylib") {
-      ok = text(o.dylib_path);
-    } else if (flag == "--pair") {
-      ok = text(o.pair_uri);
-    } else if (flag == "--pair-token") {
-      ok = text(o.pair_token);
-    } else if (flag == "--pair-transport") {
-      std::string raw;
-      ok = text(raw);
-      if (ok) {
-        const std::optional<std::string_view> canonical = canonical_pair_transport(raw);
-        if (canonical) {
-          o.pair_transport.assign(*canonical);
-        } else {
-          ok = false;
-        }
-      }
-    } else if (flag == "--presence") {
-      std::string raw;
-      ok = text(raw);
-      if (ok) {
-        if (raw == "standard") {
-          o.presence = 1u;
-        } else if (raw == "accessory") {
-          o.presence = 2u;
-        } else if (raw == "adaptive") {
-          o.presence = 3u;
-        } else {
-          ok = false;
-        }
-      }
-    } else if (flag == "--state") {
-      ok = text(o.state_path);
-    } else if (flag == "--schema") {
-      ok = number(uint32_t{0}, o.schema_version);
-    } else if (flag == "--width") {
-      ok = number(1, o.width);
-    } else if (flag == "--height") {
-      ok = number(1, o.height);
-    } else if (const int used = extra ? extra(flag, value) : 0; used > 0) {
-      i += used - 1;
-    } else if (o.launch_url.empty()) {
-      if (const auto url = launch_detail::parse_positional_deep_link_url(flag); url.has_value()) {
-        o.launch_url.assign(*url);
-      } else {
-        return fail("unknown argument '" + std::string(flag) + "'");
-      }
+    if (flag.rfind("-psn_", 0u) == 0u) continue;
+    if (flag == "--no-state") o.no_state = true;
+    else if (flag == "--reset-state") o.reset_state = true;
+    else if (flag == "--dylib") ok = text(o.dylib_path);
+    else if (flag == "--pair" || flag == "--pair-connect") ok = text(o.pair_uri);
+    else if (flag == "--pair-token") ok = text(o.pair_token);
+    else if (flag == "--pair-transport") { std::string raw; ok = text(raw) && parse_transport(raw); }
+    else if (flag.rfind("--pair-transport=", 0u) == 0u) ok = parse_transport(flag.substr(17u));
+    else if (flag == "--presence") { std::string raw; ok = text(raw) && parse_presence(raw); }
+    else if (flag.rfind("--presence=", 0u) == 0u) ok = parse_presence(flag.substr(11u));
+    else if (flag == "--prop") {
+      std::string kv;
+      const size_t eq = (ok = text(kv)) ? kv.find('=') : std::string::npos;
+      ok = eq != std::string::npos && eq > 0u;
+      if (ok) o.props.emplace_back(kv.substr(0u, eq), kv.substr(eq + 1u));
+    } else if (flag == "--state") ok = text(o.state_path);
+    else if (flag == "--schema") ok = number(uint32_t{0}, o.schema_version);
+    else if (flag == "--width") ok = (o.has_width = number(1, o.width));
+    else if (flag == "--height") ok = (o.has_height = number(1, o.height));
+    else if (const int used = extra ? extra(flag, value) : 0; used > 0) i += used - 1;
+    else if (o.launch_url.empty()) {
+      if (const auto url = launch_detail::parse_positional_deep_link_url(flag)) o.launch_url.assign(*url);
+      else return fail("unknown argument '" + std::string(flag) + "'");
     } else {
       return fail("unknown argument '" + std::string(flag) + "'");
     }

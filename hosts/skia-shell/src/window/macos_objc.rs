@@ -4,8 +4,8 @@
 use std::ffi::{c_char, c_void};
 use std::sync::OnceLock;
 
-pub(super) type Id = *mut c_void;
-pub(super) type Sel = *mut c_void;
+pub(crate) type Id = *mut c_void;
+pub(crate) type Sel = *mut c_void;
 
 #[link(name = "objc")]
 unsafe extern "C" {
@@ -14,7 +14,7 @@ unsafe extern "C" {
     fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra_bytes: usize) -> Id;
     fn objc_registerClassPair(cls: Id);
     fn class_addMethod(cls: Id, name: Sel, imp: *const c_void, types: *const c_char) -> i8;
-    pub(super) fn objc_msgSend();
+    pub(crate) fn objc_msgSend();
     fn objc_autoreleasePoolPush() -> *mut c_void;
     fn objc_autoreleasePoolPop(pool: *mut c_void);
 }
@@ -31,26 +31,26 @@ impl Drop for AutoreleasePoolGuard {
     }
 }
 
-pub(super) fn with_autorelease_pool<T>(f: impl FnOnce() -> T) -> T {
+pub(crate) fn with_autorelease_pool<T>(f: impl FnOnce() -> T) -> T {
     // SAFETY: `objc_autoreleasePoolPush` pairs with `objc_autoreleasePoolPop` on drop.
     let _guard = AutoreleasePoolGuard(unsafe { objc_autoreleasePoolPush() });
     f()
 }
 
-pub(super) unsafe fn cls(name: &[u8]) -> Id {
+pub(crate) unsafe fn cls(name: &[u8]) -> Id {
     debug_assert_eq!(name.last(), Some(&0));
     // SAFETY: Caller guarantees `name` is NUL-terminated ASCII.
     unsafe { objc_getClass(name.as_ptr().cast()) }
 }
 
-pub(super) unsafe fn sel(name: &[u8]) -> Sel {
+pub(crate) unsafe fn sel(name: &[u8]) -> Sel {
     debug_assert_eq!(name.last(), Some(&0));
     // SAFETY: Caller guarantees `name` is NUL-terminated ASCII.
     unsafe { sel_registerName(name.as_ptr().cast()) }
 }
 
 #[inline]
-pub(super) unsafe fn msg_id0(obj: Id, s: Sel) -> Id {
+pub(crate) unsafe fn msg_id0(obj: Id, s: Sel) -> Id {
     // SAFETY: Caller guarantees `obj` and `s` match an `id ()` Objective-C selector.
     unsafe { std::mem::transmute::<*const (), unsafe extern "C" fn(Id, Sel) -> Id>(objc_msgSend as *const ())(obj, s) }
 }
@@ -97,7 +97,7 @@ pub(super) unsafe fn register_nsobject_subclass(
     raw as Id
 }
 
-pub(super) unsafe fn nsstring_from_str(s: &str) -> Id {
+pub(crate) unsafe fn nsstring_from_str(s: &str) -> Id {
     // SAFETY: Valid UTF-8 slice and static NUL-terminated selectors inside an autorelease pool.
     unsafe {
         let ns_string = cls(b"NSString\0");
@@ -111,8 +111,7 @@ pub(super) unsafe fn nsstring_from_str(s: &str) -> Id {
     }
 }
 
-#[cfg(test)]
-pub(super) unsafe fn nsstring_to_string(obj: Id) -> Option<String> {
+pub(crate) unsafe fn nsstring_to_string(obj: Id) -> Option<String> {
     if obj.is_null() {
         return None;
     }

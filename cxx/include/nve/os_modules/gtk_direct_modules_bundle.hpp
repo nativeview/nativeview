@@ -23,9 +23,9 @@
 
 #include <gtk/NveAppSceneGtk.hpp>
 #include <gtk/NveDesktopMenuGtk.hpp>
+#include <nve_host_modules.generated.h>
 #include <nve/generated/nve_runtime_abi.generated.h>
 #include <nve/os_modules/direct_module_bundle.hpp>
-#include <nve/os_modules/optional_camera_reg.hpp>
 #include <nve/os_modules/ui_dispatch_gate.hpp>
 
 #include <memory>
@@ -77,10 +77,10 @@ class GtkDirectModulesBundle {
     system_env_.start_watching(sink);
     desktop_menu_.set_event_sink(sink);
     app_scene_.set_event_sink(sink);
-    camera_reg_.set_event_sink(sink);
+    optional_modules_.set_event_sink(sink);
     const bool ok = register_direct_module_regs(
         api, wire_reg, clipboard_reg_, filesystem_reg_, secure_store_reg_, linking_reg_,
-        system_env_reg_, haptics_reg_, desktop_menu_reg_, app_scene_reg_, camera_reg_);
+        system_env_reg_, haptics_reg_, desktop_menu_reg_, app_scene_reg_, optional_modules_);
     if (!ok) unregister_all();
     return ok;
   }
@@ -91,9 +91,9 @@ class GtkDirectModulesBundle {
     linking_.set_event_sink({nullptr, nullptr});
     desktop_menu_.set_event_sink({nullptr, nullptr});
     app_scene_.set_event_sink({nullptr, nullptr});
-    camera_reg_.set_event_sink({nullptr, nullptr});
+    optional_modules_.set_event_sink({nullptr, nullptr});
     unregister_direct_module_regs(
-        camera_reg_, app_scene_reg_, desktop_menu_reg_, haptics_reg_, system_env_reg_,
+        optional_modules_, app_scene_reg_, desktop_menu_reg_, haptics_reg_, system_env_reg_,
         linking_reg_, secure_store_reg_, filesystem_reg_, clipboard_reg_);
   }
 
@@ -148,7 +148,7 @@ class GtkDirectModulesBundle {
   hybrid::HapticsHostRegistration haptics_reg_{haptics_};
   hybrid::DesktopMenuHostRegistration desktop_menu_reg_{desktop_menu_};
   hybrid::AppSceneHostRegistration app_scene_reg_{app_scene_};
-  OptionalCameraRegistration camera_reg_{};
+  nve::host_modules::OptionalDirectModules optional_modules_{};
 };
 
 }  // namespace nve::os_modules
