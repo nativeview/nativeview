@@ -98,7 +98,7 @@ fn emit_swiftui_view(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
         if m.params.is_empty() {
             writeln!(
                 out,
-                "        inner.dispatchCommand(name: \"{}\", value: .null)",
+                "        inner.dispatchCommand(name: \"{}\", value: .map([]))",
                 escape_c_like_string(&m.name)
             );
         } else {
@@ -277,7 +277,11 @@ fn emit_swift_enum(out: &mut CodeWriter, e: &HybridEnumSpec) {
 }
 
 fn emit_swift_struct(out: &mut CodeWriter, file: &HybridFileSpec, s: &HybridStructSpec) {
-    writeln!(out, "public struct {}: Sendable, Equatable {{", s.name);
+    writeln!(
+        out,
+        "public struct {}: NveDirectEncodable, Sendable, Equatable {{",
+        s.name
+    );
     for f in &s.fields {
         let field = swift_ident(&to_camel_case(&f.name));
         writeln!(out, "    public let {field}: {}", swift_type(&f.ty));
@@ -286,8 +290,9 @@ fn emit_swift_struct(out: &mut CodeWriter, file: &HybridFileSpec, s: &HybridStru
     writeln!(out, "    public init(");
     for (i, f) in s.fields.iter().enumerate() {
         let field = swift_ident(&to_camel_case(&f.name));
+        let def = swift_zero_default(file, &f.ty);
         let sep = if i + 1 == s.fields.len() { "" } else { "," };
-        writeln!(out, "        {field}: {}{sep}", swift_type(&f.ty));
+        writeln!(out, "        {field}: {} = {def}{sep}", swift_type(&f.ty));
     }
     writeln!(out, "    ) {{");
     for f in &s.fields {
@@ -305,6 +310,15 @@ fn emit_swift_struct(out: &mut CodeWriter, file: &HybridFileSpec, s: &HybridStru
             "        self.{field} = {}",
             swift_from_bin_view_expr(file, &key, &f.ty)
         );
+    }
+    writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(out, "    public var directPropCount: Int {{ {} }}", s.fields.len());
+    writeln!(out, "    public func encodeDirect(into builder: inout NveDirectPropsBuilder) throws {{");
+    for f in &s.fields {
+        let key = escape_c_like_string(&f.name);
+        let field = swift_ident(&to_camel_case(&f.name));
+        emit_swift_direct_write_stmt(out, "        ", &key, &field, &f.ty);
     }
     writeln!(out, "    }}");
     writeln!(out);
@@ -358,18 +372,7 @@ fn emit_swift_direct_props_struct(out: &mut CodeWriter, view: &HybridViewSpec) {
         }
         writeln!(out, "    }}");
         writeln!(out);
-        writeln!(out, "    public var directPropCount: Int {{");
-        writeln!(out, "        var count = 0");
-        for prop in &view.props {
-            let field = swift_ident(&to_camel_case(&prop.name));
-            if matches!(prop.ty, HybridType::Optional(_)) {
-                writeln!(out, "        if {field} != nil {{ count += 1 }}");
-            } else {
-                writeln!(out, "        count += 1");
-            }
-        }
-        writeln!(out, "        return count");
-        writeln!(out, "    }}");
+        writeln!(out, "    public var directPropCount: Int {{ {} }}", view.props.len());
         writeln!(out);
         writeln!(
             out,
@@ -378,13 +381,7 @@ fn emit_swift_direct_props_struct(out: &mut CodeWriter, view: &HybridViewSpec) {
         for prop in &view.props {
             let key = escape_c_like_string(&prop.name);
             let field = swift_ident(&to_camel_case(&prop.name));
-            if let HybridType::Optional(inner) = &prop.ty {
-                writeln!(out, "        if let val = {field} {{");
-                emit_swift_direct_write_stmt(out, "            ", &key, "val", inner);
-                writeln!(out, "        }}");
-            } else {
-                emit_swift_direct_write_stmt(out, "        ", &key, &field, &prop.ty);
-            }
+            emit_swift_direct_write_stmt(out, "        ", &key, &field, &prop.ty);
         }
         writeln!(out, "    }}");
     }
@@ -400,14 +397,29 @@ fn emit_swift_direct_write_stmt(
     ty: &HybridType,
 ) {
     match ty {
-        HybridType::Bool | HybridType::I32 | HybridType::F32 | HybridType::F64
-        | HybridType::String => writeln!(out, "{indent}builder.write(\"{key}\", {var})"),
-        HybridType::U8 | HybridType::U16 | HybridType::Usize | HybridType::U32
-        | HybridType::I64 | HybridType::U64 | HybridType::ModStatus => {
-            writeln!(out, "{indent}builder.write(\"{key}\", Int64({var}))");
+        HybridType::Optional(inner) => {
+            writeln!(out, "{indent}if let _val = {var} {{");
+            emit_swift_direct_write_stmt(out, &format!("{indent}    "), key, "_val", inner);
+            writeln!(out, "{indent}}} else {{ builder.writeNull(\"{key}\") }}");
         }
+        HybridType::Bool
+        | HybridType::U8
+        | HybridType::U16
+        | HybridType::U32
+        | HybridType::U64
+        | HybridType::Usize
+        | HybridType::I32
+        | HybridType::I64
+        | HybridType::F32
+        | HybridType::F64
+        | HybridType::String
+        | HybridType::Bytes
+        | HybridType::ModStatus => writeln!(out, "{indent}builder.write(\"{key}\", {var})"),
         HybridType::Enum(_) => {
             writeln!(out, "{indent}builder.write(\"{key}\", Int64({var}.rawValue))");
+        }
+        HybridType::Struct(_) => {
+            writeln!(out, "{indent}try builder.write(\"{key}\", nested: {var})");
         }
         _ => {
             let expr = swift_bin_value_expr(var, ty);
@@ -425,13 +437,12 @@ fn swift_bin_value_expr(var: &str, ty: &HybridType) -> String {
             format!("({var}.map {{ {} }} ?? .null)", swift_bin_value_expr("$0", inner))
         }
         HybridType::Bool => format!(".bool({var})"),
+        HybridType::U64 | HybridType::Usize => format!(".int64(Int64(bitPattern: UInt64({var})))"),
         HybridType::U8
         | HybridType::U16
-        | HybridType::Usize
         | HybridType::I32
         | HybridType::U32
         | HybridType::I64
-        | HybridType::U64
         | HybridType::ModStatus => format!(".int64(Int64({var}))"),
         HybridType::F32 => format!(".float64(Double({var}))"),
         HybridType::F64 => format!(".float64({var})"),
@@ -483,56 +494,98 @@ fn emit_swift_event_struct(
 }
 
 fn swift_from_bin_view_expr(file: &HybridFileSpec, key: &str, ty: &HybridType) -> String {
-    let opt = matches!(ty, HybridType::Optional(_));
-    let inner = match ty {
-        HybridType::Optional(i) => i.as_ref(),
-        o => o,
-    };
     let lookup = format!("binView.mapValue(forKey: \"{key}\")");
-    match inner {
-        HybridType::Bool => {
-            if opt { format!("{lookup}?.boolValue") } else { format!("{lookup}?.boolValue ?? false") }
+    if let HybridType::Optional(inner) = ty {
+        format!(
+            "{lookup}.flatMap {{ _bv0 in _bv0.isNull ? nil : {} }}",
+            swift_decode_bin_view_opt(file, "_bv0", inner, 1)
+        )
+    } else {
+        let fb = swift_zero_default(file, ty);
+        format!(
+            "{lookup}.flatMap {{ _bv0 in {} }} ?? {fb}",
+            swift_decode_bin_view_opt(file, "_bv0", ty, 1)
+        )
+    }
+}
+
+fn swift_decode_bin_view_opt(
+    file: &HybridFileSpec,
+    v: &str,
+    ty: &HybridType,
+    depth: usize,
+) -> String {
+    match ty {
+        HybridType::Optional(inner) => {
+            format!(
+                "({v}.isNull ? nil : {})",
+                swift_decode_bin_view_opt(file, v, inner, depth + 1)
+            )
         }
-        HybridType::U8 | HybridType::U16 | HybridType::Usize | HybridType::I32
-        | HybridType::U32 | HybridType::ModStatus => {
-            let base = format!("{lookup}?.int64Value.map(Int32.init(truncatingIfNeeded:))");
-            if opt { base } else { format!("{base} ?? 0") }
+        HybridType::Bool => format!("{v}.boolValue"),
+        HybridType::U8 => format!("{v}.int64Value.map(UInt8.init(truncatingIfNeeded:))"),
+        HybridType::U16 => format!("{v}.int64Value.map(UInt16.init(truncatingIfNeeded:))"),
+        HybridType::U32 => format!("{v}.int64Value.map(UInt32.init(truncatingIfNeeded:))"),
+        HybridType::U64 => format!("{v}.int64Value.map(UInt64.init(bitPattern:))"),
+        HybridType::Usize => format!("{v}.int64Value.map(UInt.init(truncatingIfNeeded:))"),
+        HybridType::I32 | HybridType::ModStatus => format!("{v}.int64Value.map(Int32.init(truncatingIfNeeded:))"),
+        HybridType::I64 => format!("{v}.int64Value"),
+        HybridType::F32 => format!("{v}.numberValue.map(Float.init)"),
+        HybridType::F64 => format!("{v}.numberValue"),
+        HybridType::String => format!("{v}.stringValue"),
+        HybridType::Bytes => format!("{v}.bytesValue.map {{ Data($0) }}"),
+        HybridType::Enum(e) => {
+            format!("{v}.int64Value.flatMap {{ {e}(rawValue: {e}.RawValue(truncatingIfNeeded: $0)) }}")
         }
-        HybridType::I64 | HybridType::U64 => {
-            if opt { format!("{lookup}?.int64Value") } else { format!("{lookup}?.int64Value ?? 0") }
+        HybridType::Struct(s) => format!("{s}(binView: {v})"),
+        HybridType::Value => format!("{v}.toOwned()"),
+        HybridType::Vec(item) | HybridType::FixedArray { elem: item, .. } => {
+            let item_ty = swift_type(item);
+            let el = format!("_el{depth}");
+            let n = format!("_n{depth}");
+            let a = format!("_a{depth}");
+            let i = format!("_i{depth}");
+            let elem_decode = if let HybridType::Optional(inner) = item.as_ref() {
+                format!(
+                    "{el}.isNull ? nil : {}",
+                    swift_decode_bin_view_opt(file, &el, inner, depth + 1)
+                )
+            } else {
+                let fb = swift_zero_default(file, item);
+                format!(
+                    "{} ?? {fb}",
+                    swift_decode_bin_view_opt(file, &el, item, depth + 1)
+                )
+            };
+            format!(
+                "({v}.arrayCount.map {{ {n} -> [{item_ty}] in var {a}: [{item_ty}] = []; {a}.reserveCapacity({n}); for {i} in 0..<{n} {{ if let {el} = {v}.arrayElement(at: {i}) {{ {a}.append({elem_decode}) }} }}; return {a} }})"
+            )
         }
-        HybridType::F32 => {
-            let base = format!("{lookup}?.numberValue.map(Float.init)");
-            if opt { base } else { format!("{base} ?? 0.0") }
-        }
-        HybridType::F64 => {
-            if opt { format!("{lookup}?.numberValue") } else { format!("{lookup}?.numberValue ?? 0.0") }
-        }
-        HybridType::String => {
-            if opt { format!("{lookup}?.stringValue") } else { format!("{lookup}?.stringValue ?? \"\"") }
-        }
-        HybridType::Bytes => {
-            if opt { format!("{lookup}?.bytesValue") } else { format!("{lookup}?.bytesValue ?? Data()") }
-        }
+        _ => format!("{v}.stringValue"),
+    }
+}
+
+fn swift_zero_default(file: &HybridFileSpec, ty: &HybridType) -> String {
+    match ty {
+        HybridType::Bool => "false".to_owned(),
+        HybridType::U8 | HybridType::U16 | HybridType::U32 | HybridType::U64 | HybridType::Usize
+        | HybridType::I32 | HybridType::I64 | HybridType::ModStatus => "0".to_owned(),
+        HybridType::F32 | HybridType::F64 => "0.0".to_owned(),
+        HybridType::String => "\"\"".to_owned(),
+        HybridType::Bytes => "Data()".to_owned(),
+        HybridType::Optional(_) => "nil".to_owned(),
+        HybridType::Vec(_) | HybridType::FixedArray { .. } => "[]".to_owned(),
         HybridType::Enum(e) => {
             let first = file
                 .find_enum(e)
                 .and_then(|en| en.variants.first())
                 .map(|v| swift_ident(&to_camel_case(&v.name)))
                 .unwrap_or_else(|| "init(rawValue: 0)!".to_owned());
-            let base = format!("{lookup}?.int64Value.flatMap {{ {e}(rawValue: {e}.RawValue(truncatingIfNeeded: $0)) }}");
-            if opt { base } else { format!("{base} ?? .{first}") }
+            format!(".{first}")
         }
-        HybridType::Struct(s) => {
-            let base = format!("{lookup}.map({s}.init(binView:))");
-            if opt { base } else { format!("{base} ?? {s}(binView: binView)") }
-        }
-        HybridType::Value => {
-            if opt { format!("{lookup}?.toOwned()") } else { format!("{lookup}?.toOwned() ?? .null") }
-        }
-        _ => {
-            if opt { format!("{lookup}?.stringValue") } else { format!("{lookup}?.stringValue ?? \"\"") }
-        }
+        HybridType::Struct(s) => format!("{s}()"),
+        HybridType::Value => ".null".to_owned(),
+        _ => "0".to_owned(),
     }
 }
 
@@ -547,9 +600,13 @@ fn swift_event_closure_type(comp_name: &str, ev: &HybridEventSpec) -> String {
 fn swift_type(ty: &HybridType) -> String {
     match ty {
         HybridType::Bool => "Bool".to_owned(),
-        HybridType::U8 | HybridType::U16 | HybridType::Usize | HybridType::I32
-        | HybridType::U32 | HybridType::ModStatus => "Int32".to_owned(),
-        HybridType::I64 | HybridType::U64 => "Int64".to_owned(),
+        HybridType::U8 => "UInt8".to_owned(),
+        HybridType::U16 => "UInt16".to_owned(),
+        HybridType::U32 => "UInt32".to_owned(),
+        HybridType::U64 => "UInt64".to_owned(),
+        HybridType::Usize => "UInt".to_owned(),
+        HybridType::I32 | HybridType::ModStatus => "Int32".to_owned(),
+        HybridType::I64 => "Int64".to_owned(),
         HybridType::F32 => "Float".to_owned(),
         HybridType::F64 => "Double".to_owned(),
         HybridType::String => "String".to_owned(),

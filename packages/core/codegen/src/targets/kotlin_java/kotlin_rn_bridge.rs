@@ -3,48 +3,35 @@
 
 use crate::naming::{escape_kotlin_string, format_float_literal, to_camel_case};
 use crate::schema::hybrid::{
-    HybridDefaultValue, HybridFileSpec, HybridPropSpec, HybridType, HybridViewSpec,
+    HybridDefaultValue, HybridFileSpec, HybridPropSpec, HybridStructSpec, HybridType,
+    HybridViewSpec,
 };
-use crate::targets::export_common::{resolve_enum_discriminant, type_matches};
+use crate::targets::export_common::{resolve_enum_discriminant, view_type_matches};
 use crate::writer::CodeWriter;
 
 use super::kotlin_bin_codec::unwrap_opt;
 
-fn is_rn_map_type(t: &HybridType) -> bool {
-    matches!(t, HybridType::Struct(_) | HybridType::Value)
+pub(super) fn view_uses_rn_dynamic_value(file: &HybridFileSpec, view: &HybridViewSpec) -> bool {
+    view_type_matches(file, view, |t| matches!(t, HybridType::Value))
 }
 
-pub(super) fn view_uses_rn_readable_map(view: &HybridViewSpec) -> bool {
-    view.props.iter().any(|p| type_matches(&p.ty, is_rn_map_type))
-        || view
-            .methods
-            .iter()
-            .any(|m| m.params.iter().any(|p| type_matches(&p.ty, is_rn_map_type)))
+pub(super) fn view_uses_rn_readable_map(file: &HybridFileSpec, view: &HybridViewSpec) -> bool {
+    view_type_matches(file, view, |t| matches!(t, HybridType::Struct(_) | HybridType::Value))
 }
 
-pub(super) fn view_uses_rn_readable_array(view: &HybridViewSpec) -> bool {
-    !view.methods.is_empty()
-        || view.props.iter().any(|p| {
-            matches!(
-                unwrap_opt(&p.ty),
-                HybridType::Vec(_) | HybridType::FixedArray { .. } | HybridType::Bytes
-            ) || type_matches(&p.ty, is_rn_map_type)
-        })
+fn is_rn_array_or_dynamic(t: &HybridType) -> bool {
+    matches!(
+        t,
+        HybridType::Vec(_) | HybridType::FixedArray { .. } | HybridType::Bytes | HybridType::Value
+    )
 }
 
-pub(super) fn view_uses_rn_writable_helpers(view: &HybridViewSpec) -> bool {
-    view.events.iter().any(|e| {
-        e.params.iter().any(|p| {
-            matches!(
-                unwrap_opt(&p.ty),
-                HybridType::Vec(_)
-                    | HybridType::FixedArray { .. }
-                    | HybridType::Struct(_)
-                    | HybridType::Value
-                    | HybridType::Bytes
-            )
-        })
-    })
+pub(super) fn view_uses_rn_readable_array(file: &HybridFileSpec, view: &HybridViewSpec) -> bool {
+    !view.methods.is_empty() || view_type_matches(file, view, is_rn_array_or_dynamic)
+}
+
+pub(super) fn view_uses_rn_writable_helpers(file: &HybridFileSpec, view: &HybridViewSpec) -> bool {
+    view_type_matches(file, view, is_rn_array_or_dynamic)
 }
 
 pub(super) fn rn_prop_signature(file: &HybridFileSpec, prop: &HybridPropSpec) -> (String, String) {
@@ -139,18 +126,21 @@ pub(super) fn emit_rn_write_prop_value(
 
     match ty {
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({val_expr})"),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
+        HybridType::U8 => writeln!(out, "{indent}{w}.writeI64(({val_expr} and 0xFF).toLong())"),
+        HybridType::U16 => writeln!(out, "{indent}{w}.writeI64(({val_expr} and 0xFFFF).toLong())"),
+        HybridType::U32 => writeln!(out, "{indent}{w}.writeI64({val_expr}.toLong() and 0xFFFFFFFFL)"),
+        HybridType::Usize
         | HybridType::I32
-        | HybridType::U32
         | HybridType::I64
         | HybridType::U64
         | HybridType::ModStatus
         | HybridType::Enum(_) => writeln!(out, "{indent}{w}.writeI64({val_expr}.toLong())"),
         HybridType::F32 => writeln!(out, "{indent}{w}.writeF64({val_expr}.toDouble())"),
         HybridType::F64 => writeln!(out, "{indent}{w}.writeF64({val_expr})"),
-        HybridType::Struct(_) | HybridType::Value => {
+        HybridType::Struct(s) => {
+            writeln!(out, "{indent}writeStruct{s}({w}, {val_expr}, {depth})");
+        }
+        HybridType::Value => {
             writeln!(out, "{indent}writeReadableMap({w}, {val_expr}, {depth})");
         }
         HybridType::Bytes => {
@@ -209,11 +199,11 @@ pub(super) fn emit_rn_write_readable_array_elem(
 ) {
     match unwrap_opt(ty) {
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({arr_expr}.getBoolean({idx_expr}))"),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
+        HybridType::U8 => writeln!(out, "{indent}{w}.writeI64(({arr_expr}.getInt({idx_expr}) and 0xFF).toLong())"),
+        HybridType::U16 => writeln!(out, "{indent}{w}.writeI64(({arr_expr}.getInt({idx_expr}) and 0xFFFF).toLong())"),
+        HybridType::U32 => writeln!(out, "{indent}{w}.writeI64({arr_expr}.getInt({idx_expr}).toLong() and 0xFFFFFFFFL)"),
+        HybridType::Usize
         | HybridType::I32
-        | HybridType::U32
         | HybridType::ModStatus
         | HybridType::Enum(_) => {
             writeln!(out, "{indent}{w}.writeI64({arr_expr}.getInt({idx_expr}).toLong())")
@@ -224,7 +214,10 @@ pub(super) fn emit_rn_write_readable_array_elem(
         HybridType::F32 | HybridType::F64 => {
             writeln!(out, "{indent}{w}.writeF64({arr_expr}.getDouble({idx_expr}))")
         }
-        HybridType::Struct(_) | HybridType::Value => {
+        HybridType::Struct(s) => {
+            writeln!(out, "{indent}writeStruct{s}({w}, {arr_expr}.getMap({idx_expr}), {depth})")
+        }
+        HybridType::Value => {
             writeln!(out, "{indent}writeReadableMap({w}, {arr_expr}.getMap({idx_expr}), {depth})")
         }
         HybridType::Vec(_) | HybridType::FixedArray { .. } | HybridType::Bytes => {
@@ -254,11 +247,14 @@ pub(super) fn emit_rn_read_event_field(
             out,
             "{indent}\"{wire_key}\" -> when ({r}.peekTag()) {{ BinTag.BOOL -> {event_map}.putBoolean(\"{js_key}\", {r}.readBool()); BinTag.NULL -> {{ {r}.readNull(); {event_map}.putNull(\"{js_key}\") }}; else -> {r}.skipValue() }}"
         ),
+        HybridType::U32 => writeln!(
+            out,
+            "{indent}\"{wire_key}\" -> when ({r}.peekTag()) {{ BinTag.I64 -> {{ val _v = {r}.readI64() and 0xFFFFFFFFL; if (_v <= Int.MAX_VALUE) {event_map}.putInt(\"{js_key}\", _v.toInt()) else {event_map}.putDouble(\"{js_key}\", _v.toDouble()) }}; BinTag.F64 -> {event_map}.putDouble(\"{js_key}\", {r}.readF64()); BinTag.NULL -> {{ {r}.readNull(); {event_map}.putNull(\"{js_key}\") }}; else -> {r}.skipValue() }}"
+        ),
         HybridType::U8
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
-        | HybridType::U32
         | HybridType::ModStatus
         | HybridType::Enum(_) => writeln!(
             out,
@@ -268,11 +264,24 @@ pub(super) fn emit_rn_read_event_field(
             out,
             "{indent}\"{wire_key}\" -> when ({r}.peekTag()) {{ BinTag.F64, BinTag.I64 -> {event_map}.putDouble(\"{js_key}\", {r}.readF64()); BinTag.NULL -> {{ {r}.readNull(); {event_map}.putNull(\"{js_key}\") }}; else -> {r}.skipValue() }}"
         ),
-        HybridType::Vec(_) | HybridType::FixedArray { .. } => writeln!(
+        HybridType::Struct(s) => writeln!(
             out,
-            "{indent}\"{wire_key}\" -> when ({r}.peekTag()) {{ BinTag.ARRAY -> {event_map}.putArray(\"{js_key}\", readBinToWritableArray({r}, 0)); BinTag.NULL -> {{ {r}.readNull(); {event_map}.putNull(\"{js_key}\") }}; else -> {r}.skipValue() }}"
+            "{indent}\"{wire_key}\" -> when ({r}.peekTag()) {{ BinTag.MAP -> {event_map}.putMap(\"{js_key}\", readStruct{s}({r}, 0)); BinTag.NULL -> {{ {r}.readNull(); {event_map}.putNull(\"{js_key}\") }}; else -> {r}.skipValue() }}"
         ),
-        HybridType::Struct(_) | HybridType::Value | HybridType::Bytes => writeln!(
+        HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
+            if let HybridType::Struct(s) = unwrap_opt(inner) {
+                writeln!(
+                    out,
+                    "{indent}\"{wire_key}\" -> when ({r}.peekTag()) {{ BinTag.ARRAY -> {{ val _arr = Arguments.createArray(); val _am = {r}.beginArray(); for (_j in 0 until _am.count) {{ if ({r}.peekTag() == BinTag.NULL) {{ {r}.readNull(); _arr.pushNull() }} else _arr.pushMap(readStruct{s}({r}, 1)) }}; {r}.end(_am); {event_map}.putArray(\"{js_key}\", _arr) }}; BinTag.NULL -> {{ {r}.readNull(); {event_map}.putNull(\"{js_key}\") }}; else -> {r}.skipValue() }}"
+                );
+            } else {
+                writeln!(
+                    out,
+                    "{indent}\"{wire_key}\" -> when ({r}.peekTag()) {{ BinTag.ARRAY -> {event_map}.putArray(\"{js_key}\", readBinToWritableArray({r}, 0)); BinTag.NULL -> {{ {r}.readNull(); {event_map}.putNull(\"{js_key}\") }}; else -> {r}.skipValue() }}"
+                );
+            }
+        }
+        HybridType::Value | HybridType::Bytes => writeln!(
             out,
             "{indent}\"{wire_key}\" -> putBinValue({event_map}, \"{js_key}\", {r}, 0)"
         ),
@@ -316,6 +325,107 @@ fn emit_rn_bin_tag_writer(out: &mut CodeWriter, target: &str, verb: &str, key_ar
     writeln!(out, "            BinTag.ARRAY -> {target}.{verb}Array({ka}readBinToWritableArray(_r, _depth))");
     writeln!(out, "            BinTag.MAP -> {target}.{verb}Map({ka}readBinToWritableMap(_r, _depth))");
     writeln!(out, "        }}");
+}
+
+pub(super) fn emit_rn_struct_codecs(out: &mut CodeWriter, structs: &[&HybridStructSpec]) {
+    for s in structs {
+        writeln!(out);
+        writeln!(
+            out,
+            "    private fun writeStruct{}(_w: BinWriter, _map: ReadableMap?, _depth: Int) {{",
+            s.name
+        );
+        writeln!(out, "        if (_map == null) {{ _w.writeNull(); return }}");
+        writeln!(
+            out,
+            "        if (_depth >= BinTag.MAX_DEPTH) throw BinCodecException(BinCodecException.Kind.MAX_DEPTH, \"depth $_depth\")"
+        );
+        writeln!(out, "        val _m = _w.beginMap({})", s.fields.len());
+        for f in &s.fields {
+            let wire_key = escape_kotlin_string(&f.name);
+            let js_key = escape_kotlin_string(&to_camel_case(&f.name));
+            writeln!(out, "        _w.writeMapKey(\"{wire_key}\")");
+            let lookup = if js_key == wire_key {
+                format!("\"{wire_key}\"")
+            } else {
+                format!("if (_map.hasKey(\"{js_key}\")) \"{js_key}\" else \"{wire_key}\"")
+            };
+            writeln!(out, "        run {{");
+            writeln!(out, "            val _fk = {lookup}");
+            writeln!(out, "            if (!_map.hasKey(_fk) || _map.isNull(_fk)) {{");
+            writeln!(out, "                _w.writeNull()");
+            writeln!(out, "            }} else {{");
+            emit_rn_write_map_field(out, "                ", "_w", "_map", "_fk", &f.ty);
+            writeln!(out, "            }}");
+            writeln!(out, "        }}");
+        }
+        writeln!(out, "        _w.end(_m)");
+        writeln!(out, "    }}");
+        writeln!(out);
+        writeln!(
+            out,
+            "    private fun readStruct{}(_r: BinReader, _depth: Int): WritableMap {{",
+            s.name
+        );
+        writeln!(
+            out,
+            "        if (_depth >= BinTag.MAX_DEPTH) throw BinCodecException(BinCodecException.Kind.MAX_DEPTH, \"depth $_depth\")"
+        );
+        writeln!(out, "        val _out = Arguments.createMap()");
+        writeln!(out, "        if (_r.peekTag() != BinTag.MAP) {{ _r.skipValue(); return _out }}");
+        writeln!(out, "        val _m = _r.beginMap()");
+        writeln!(out, "        for (_i in 0 until _m.count) {{");
+        writeln!(out, "            when (_r.readMapKey()) {{");
+        for f in &s.fields {
+            let wire_key = escape_kotlin_string(&f.name);
+            let js_key = escape_kotlin_string(&to_camel_case(&f.name));
+            emit_rn_read_event_field(out, "                ", "_r", "_out", &wire_key, &js_key, &f.ty);
+        }
+        writeln!(out, "                else -> _r.skipValue()");
+        writeln!(out, "            }}");
+        writeln!(out, "        }}");
+        writeln!(out, "        _r.end(_m)");
+        writeln!(out, "        return _out");
+        writeln!(out, "    }}");
+    }
+}
+
+fn emit_rn_write_map_field(
+    out: &mut CodeWriter,
+    indent: &str,
+    w: &str,
+    map: &str,
+    key: &str,
+    ty: &HybridType,
+) {
+    match unwrap_opt(ty) {
+        HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({map}.getBoolean({key}))"),
+        HybridType::U8 => writeln!(out, "{indent}{w}.writeI64(({map}.getInt({key}) and 0xFF).toLong())"),
+        HybridType::U16 => writeln!(out, "{indent}{w}.writeI64(({map}.getInt({key}) and 0xFFFF).toLong())"),
+        HybridType::U32 => writeln!(out, "{indent}{w}.writeI64({map}.getDouble({key}).toLong() and 0xFFFFFFFFL)"),
+        HybridType::Usize | HybridType::I32 | HybridType::ModStatus | HybridType::Enum(_) => {
+            writeln!(out, "{indent}{w}.writeI64({map}.getInt({key}).toLong())");
+        }
+        HybridType::I64 | HybridType::U64 => {
+            writeln!(out, "{indent}{w}.writeI64({map}.getDouble({key}).toLong())");
+        }
+        HybridType::F32 | HybridType::F64 => {
+            writeln!(out, "{indent}{w}.writeF64({map}.getDouble({key}))");
+        }
+        HybridType::Struct(s) => {
+            writeln!(out, "{indent}writeStruct{s}({w}, {map}.getMap({key}), _depth + 1)");
+        }
+        HybridType::Value => {
+            writeln!(out, "{indent}writeReadableMap({w}, {map}.getMap({key}), _depth + 1)");
+        }
+        HybridType::Vec(_) | HybridType::FixedArray { .. } | HybridType::Bytes => {
+            let sub = format!("{map}.getArray({key})");
+            emit_rn_write_prop_value(out, indent, w, &sub, unwrap_opt(ty), 1);
+        }
+        _ => {
+            writeln!(out, "{indent}{map}.getString({key})?.let {{ {w}.writeStr(it) }} ?: {w}.writeNull()");
+        }
+    }
 }
 
 pub(super) fn emit_rn_dynamic_helpers(

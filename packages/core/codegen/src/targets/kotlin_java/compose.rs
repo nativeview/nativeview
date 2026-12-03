@@ -9,7 +9,8 @@ use crate::naming::{
 use crate::schema::export::{ExportComposeOutput, GeneratedFile};
 use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec, HybridType, HybridViewSpec};
 use crate::targets::export_common::{
-    event_handler_name, event_stem_pascal, event_wire_aliases, validate_export_view,
+    android_package_kotlin, event_handler_name, event_stem_pascal, event_wire_aliases,
+    validate_export_view,
 };
 use crate::writer::CodeWriter;
 
@@ -38,7 +39,7 @@ pub fn generate_export_compose(
 fn emit_compose_kotlin(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
     let snake = to_snake_case(name);
-    let pkg = file.android_package();
+    let pkg = android_package_kotlin(file);
     let (enums, structs) = view.referenced_types(file);
     let has_props = !view.props.is_empty();
     let has_events = !view.events.is_empty();
@@ -46,8 +47,7 @@ fn emit_compose_kotlin(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let has_structs = !structs.is_empty();
     let has_dynamic = view_uses_dynamic_value(file, view);
     let needs_bin_reader = has_event_payloads || has_structs;
-    let needs_bin_writer =
-        has_props || has_structs || view.methods.iter().any(|m| !m.params.is_empty());
+    let needs_bin_writer = has_props || has_structs || !view.methods.is_empty();
 
     let mut out = CodeWriter::with_capacity(4096);
     writeln!(
@@ -108,7 +108,7 @@ fn emit_compose_kotlin(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
         emit_kotlin_direct_props_writer(&mut out, view);
     }
     emit_kotlin_controller(&mut out, view, &snake);
-    emit_kotlin_composable(&mut out, file, view);
+    emit_kotlin_composable(&mut out, view);
 
     out.into_string()
 }
@@ -157,7 +157,7 @@ fn emit_kotlin_controller(out: &mut CodeWriter, view: &HybridViewSpec, snake: &s
         if m.params.is_empty() {
             writeln!(
                 out,
-                "        inner.dispatchCustom(\"{}\")",
+                "        inner.dispatchCustom(\"{}\") {{ _w -> val _m = _w.beginMap(0); _w.end(_m) }}",
                 escape_kotlin_string(&m.name)
             );
         } else {
@@ -233,7 +233,7 @@ fn emit_kotlin_controller(out: &mut CodeWriter, view: &HybridViewSpec, snake: &s
     writeln!(out);
 }
 
-fn emit_kotlin_composable(out: &mut CodeWriter, file: &HybridFileSpec, view: &HybridViewSpec) {
+fn emit_kotlin_composable(out: &mut CodeWriter, view: &HybridViewSpec) {
     let name = &view.name;
     if let Some(doc) = &view.doc {
         writeln!(out, "/**");
@@ -250,7 +250,7 @@ fn emit_kotlin_composable(out: &mut CodeWriter, file: &HybridFileSpec, view: &Hy
         if let Some(def) = prop
             .default_value
             .as_ref()
-            .and_then(|d| kotlin_default_expr(file, &prop.ty, d))
+            .and_then(|d| kotlin_default_expr(&prop.ty, d))
         {
             writeln!(out, "    {param}: {ty} = {def},");
         } else if matches!(prop.ty, HybridType::Optional(_)) {
@@ -347,39 +347,12 @@ fn emit_kotlin_direct_props_writer(out: &mut CodeWriter, view: &HybridViewSpec) 
         .map(|p| kotlin_ident(&to_camel_case(&p.name)))
         .collect();
     writeln!(out, "    fun encodeTo(_w: BinWriter, {}) {{", params.join(", "));
-    let fixed = view
-        .props
-        .iter()
-        .filter(|p| !matches!(p.ty, HybridType::Optional(_)))
-        .count();
-    let has_nullable = fixed < view.props.len();
-    if has_nullable {
-        writeln!(out, "        var _count = {fixed}");
-        for prop in &view.props {
-            if matches!(prop.ty, HybridType::Optional(_)) {
-                writeln!(
-                    out,
-                    "        if ({} != null) _count++",
-                    kotlin_ident(&to_camel_case(&prop.name))
-                );
-            }
-        }
-        writeln!(out, "        val _mark = _w.beginMap(_count)");
-    } else {
-        writeln!(out, "        val _mark = _w.beginMap({fixed})");
-    }
+    writeln!(out, "        val _mark = _w.beginMap({})", view.props.len());
     for prop in &view.props {
         let key = escape_kotlin_string(&prop.name);
         let param = kotlin_ident(&to_camel_case(&prop.name));
-        if let HybridType::Optional(inner) = &prop.ty {
-            writeln!(out, "        if ({param} != null) {{");
-            writeln!(out, "            _w.writeMapKey(\"{key}\")");
-            emit_kotlin_bin_write_value(out, "            ", "_w", &param, inner, 0);
-            writeln!(out, "        }}");
-        } else {
-            writeln!(out, "        _w.writeMapKey(\"{key}\")");
-            emit_kotlin_bin_write_value(out, "        ", "_w", &param, &prop.ty, 0);
-        }
+        writeln!(out, "        _w.writeMapKey(\"{key}\")");
+        emit_kotlin_bin_write_value(out, "        ", "_w", &param, &prop.ty, 0);
     }
     writeln!(out, "        _w.end(_mark)");
     writeln!(out, "    }}");

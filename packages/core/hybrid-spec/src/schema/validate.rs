@@ -315,7 +315,13 @@ impl HybridFileSpec {
             validate_top_level_ident("view", &v.name)?;
             validate_ident("view trait", &v.trait_name)?;
             if let Some(sym) = &v.symbol {
-                validate_ident("view symbol", sym)?;
+                let ok = sym == "nve_get_interface"
+                    || sym.strip_prefix("nve_get_interface_").is_some_and(|s| {
+                        !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    });
+                if !ok {
+                    return Err(SpecError::validation(format!("view '{}' invalid symbol '{sym}'", v.name)));
+                }
             }
             let resolved_sym = v.vtable_symbol(self);
             if let Some(prev) = view_symbols.insert(resolved_sym.clone(), v.name.as_str()) {

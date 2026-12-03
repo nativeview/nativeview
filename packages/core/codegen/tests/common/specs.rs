@@ -151,7 +151,7 @@ pub mod counter_card {
     }
 
     /// Interactive counter card rendered natively by NVE.
-    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_counter_card_vtable")]
+    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_get_interface_counter_card")]
     pub trait NveCounterCardSpec {
         /// Initial counter value.
         #[prop(default = 0)]

@@ -1,7 +1,16 @@
 //! Shared helpers for exporting `#[nve_hybrid_view]` specs across all 6 target frameworks.
 
 use crate::error::CodegenError;
-use crate::naming::{strip_on_prefix, to_camel_case, to_pascal_case};
+use crate::naming::{kotlin_ident, strip_on_prefix, to_camel_case, to_pascal_case};
+
+/// Kotlin-safe `package` header name with every dotted segment escaped via `kotlin_ident`.
+pub(crate) fn android_package_kotlin(file: &HybridFileSpec) -> String {
+    file.android_package()
+        .split('.')
+        .map(kotlin_ident)
+        .collect::<Vec<_>>()
+        .join(".")
+}
 use crate::schema::hybrid::{HybridFileSpec, HybridType, HybridViewSpec};
 
 /// Validates a spec file for single-view export.

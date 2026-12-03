@@ -8,7 +8,9 @@ use crate::naming::{escape_kotlin_string, format_float_literal, kotlin_ident, to
 use crate::schema::hybrid::{
     HybridDefaultValue, HybridFileSpec, HybridStructSpec, HybridType, HybridViewSpec,
 };
-use crate::targets::export_common::{event_handler_name, event_wire_aliases, view_type_matches};
+use crate::targets::export_common::{
+    android_package_kotlin, event_handler_name, event_wire_aliases, view_type_matches,
+};
 use crate::writer::CodeWriter;
 
 use super::nitro_event_payload_name;
@@ -16,7 +18,7 @@ use super::nitro_event_payload_name;
 pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
     let snake = to_snake_case(name);
-    let pkg = file.android_package();
+    let pkg = android_package_kotlin(file);
     let vtable_sym = view.vtable_symbol(file);
     let (_enums, structs) = view.referenced_types(file);
     let has_array_buffer = view_type_matches(file, view, |t| {
@@ -46,8 +48,10 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
     writeln!(out, "import dev.nve.android.NveAndroidViewSurface");
     if has_event_payloads {
         writeln!(out, "import dev.nve.host.BinCodecException");
-        writeln!(out, "import dev.nve.host.BinReader");
         writeln!(out, "import dev.nve.host.BinTag");
+    }
+    if has_event_payloads || has_array_buffer {
+        writeln!(out, "import dev.nve.host.BinReader");
     }
     writeln!(out, "import dev.nve.host.BinWriter");
     writeln!(out);
@@ -94,6 +98,7 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
         writeln!(out, "            syncProps()");
         writeln!(out, "        }}");
     }
+    writeln!(out, "    private val propsWriter = BinWriter()");
     writeln!(out, "    override var pairUrl: String? = null");
     writeln!(out, "        set(value) {{");
     writeln!(out, "            field = value");
@@ -150,18 +155,18 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
             .map(|p| format!("{}: {}", kotlin_ident(&to_camel_case(&p.name)), nitro_kt_type(&p.ty)))
             .collect();
         writeln!(out, "    override fun {mname}({}) {{", params.join(", "));
-        writeln!(out, "        val _w = BinWriter()");
-        writeln!(out, "        val _mark = _w.beginMap({})", m.params.len());
+        writeln!(out, "        propsWriter.clear()");
+        writeln!(out, "        val _mark = propsWriter.beginMap({})", m.params.len());
         for p in &m.params {
             let key = escape_kotlin_string(&p.name);
             let pname = kotlin_ident(&to_camel_case(&p.name));
-            writeln!(out, "        _w.writeMapKey(\"{key}\")");
-            emit_nitro_kt_write(&mut out, "        ", "_w", &pname, &p.ty, 0);
+            writeln!(out, "        propsWriter.writeMapKey(\"{key}\")");
+            emit_nitro_kt_write(&mut out, "        ", "propsWriter", &pname, &p.ty, 0);
         }
-        writeln!(out, "        _w.end(_mark)");
+        writeln!(out, "        propsWriter.end(_mark)");
         writeln!(
             out,
-            "        surfaceView.dispatchCustomEvent(\"{}\", _w.toByteArray())",
+            "        surfaceView.dispatchCustomEvent(\"{}\", propsWriter.toByteArray())",
             escape_kotlin_string(&m.name)
         );
         writeln!(out, "    }}");
@@ -178,16 +183,16 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
 
     writeln!(out, "    private fun syncProps() {{");
     if !view.props.is_empty() {
-        writeln!(out, "        val _w = BinWriter()");
-        writeln!(out, "        val _mark = _w.beginMap({})", view.props.len());
+        writeln!(out, "        propsWriter.clear()");
+        writeln!(out, "        val _mark = propsWriter.beginMap({})", view.props.len());
         for prop in &view.props {
             let key = escape_kotlin_string(&prop.name);
             let field = kotlin_ident(&to_camel_case(&prop.name));
-            writeln!(out, "        _w.writeMapKey(\"{key}\")");
-            emit_nitro_kt_write(&mut out, "        ", "_w", &field, &prop.ty, 0);
+            writeln!(out, "        propsWriter.writeMapKey(\"{key}\")");
+            emit_nitro_kt_write(&mut out, "        ", "propsWriter", &field, &prop.ty, 0);
         }
-        writeln!(out, "        _w.end(_mark)");
-        writeln!(out, "        surfaceView.setPropsBytes(_w.toByteArray())");
+        writeln!(out, "        propsWriter.end(_mark)");
+        writeln!(out, "        surfaceView.setPropsBytes(propsWriter.toByteArray())");
     }
     writeln!(out, "    }}");
 
@@ -229,6 +234,7 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
                     writeln!(out, "                            \"{key}\" -> {{");
                     emit_nitro_kt_read(
                         &mut out,
+                        file,
                         "                                ",
                         "_r",
                         &format!("_f_{pname}"),
@@ -306,7 +312,7 @@ fn emit_nitro_kt_struct_codec(
         let key = escape_kotlin_string(&f.name);
         let field = kotlin_ident(&to_camel_case(&f.name));
         writeln!(out, "                    \"{key}\" -> {{");
-        emit_nitro_kt_read(out, "                        ", "_r", &format!("_f_{field}"), &f.ty, 0);
+        emit_nitro_kt_read(out, file, "                        ", "_r", &format!("_f_{field}"), &f.ty, 0);
         writeln!(out, "                    }}");
     }
     writeln!(out, "                    else -> _r.skipValue()");
@@ -339,49 +345,57 @@ fn emit_nitro_kt_write(
     match ty {
         HybridType::Optional(inner) => {
             let tmp = format!("_opt{depth}");
-            writeln!(out, "{indent}val {tmp} = {expr}");
-            writeln!(out, "{indent}if ({tmp} == null) {{");
-            writeln!(out, "{indent}    {w}.writeNull()");
-            writeln!(out, "{indent}}} else {{");
-            emit_nitro_kt_write(out, &format!("{indent}    "), w, &tmp, inner, depth + 1);
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val {tmp} = {expr}");
+            writeln!(out, "{indent}    if ({tmp} == null) {{");
+            writeln!(out, "{indent}        {w}.writeNull()");
+            writeln!(out, "{indent}    }} else {{");
+            emit_nitro_kt_write(out, &format!("{indent}        "), w, &tmp, inner, depth + 1);
+            writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}}}");
         }
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({expr})"),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
+        HybridType::U8 => writeln!(out, "{indent}{w}.writeI64(if ({expr}.isFinite()) ({expr}.toLong() and 0xFFL) else 0L)"),
+        HybridType::U16 => writeln!(out, "{indent}{w}.writeI64(if ({expr}.isFinite()) ({expr}.toLong() and 0xFFFFL) else 0L)"),
+        HybridType::U32 => writeln!(out, "{indent}{w}.writeI64(if ({expr}.isFinite()) ({expr}.toLong() and 0xFFFFFFFFL) else 0L)"),
+        HybridType::Usize
         | HybridType::I32
-        | HybridType::U32
-        | HybridType::ModStatus => writeln!(out, "{indent}{w}.writeI64({expr}.toLong())"),
+        | HybridType::ModStatus => writeln!(out, "{indent}{w}.writeI64(if ({expr}.isFinite()) {expr}.toLong() else 0L)"),
         HybridType::I64 | HybridType::U64 => writeln!(out, "{indent}{w}.writeI64({expr})"),
         HybridType::F32 | HybridType::F64 => writeln!(out, "{indent}{w}.writeF64({expr})"),
         HybridType::String => writeln!(out, "{indent}{w}.writeStr({expr})"),
         HybridType::Bytes => {
             let bb = format!("_bb{depth}");
             let ba = format!("_ba{depth}");
-            writeln!(out, "{indent}val {bb} = {expr}.getBuffer(false)");
-            writeln!(out, "{indent}val {ba} = ByteArray({bb}.remaining())");
-            writeln!(out, "{indent}{bb}.get({ba})");
-            writeln!(out, "{indent}{w}.writeBytes({ba})");
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val {bb} = {expr}.getBuffer(false)");
+            writeln!(out, "{indent}    val {ba} = ByteArray({bb}.remaining())");
+            writeln!(out, "{indent}    {bb}.get({ba})");
+            writeln!(out, "{indent}    {w}.writeBytes({ba})");
+            writeln!(out, "{indent}}}");
         }
         HybridType::Value => {
             let bb = format!("_bb{depth}");
             let ba = format!("_ba{depth}");
-            writeln!(out, "{indent}val {bb} = {expr}.getBuffer(false)");
-            writeln!(out, "{indent}val {ba} = ByteArray({bb}.remaining())");
-            writeln!(out, "{indent}{bb}.get({ba})");
-            writeln!(out, "{indent}{w}.raw({ba}, 0, {ba}.size)");
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val {bb} = {expr}.getBuffer(false)");
+            writeln!(out, "{indent}    val {ba} = ByteArray({bb}.remaining())");
+            writeln!(out, "{indent}    {bb}.get({ba})");
+            writeln!(out, "{indent}    if ({ba}.isEmpty()) {{ {w}.writeNull() }} else {{ BinReader.validate({ba}); {w}.raw({ba}, 0, {ba}.size) }}");
+            writeln!(out, "{indent}}}");
         }
         HybridType::Enum(_) => writeln!(out, "{indent}{w}.writeI64({expr}.value.toLong())"),
         HybridType::Struct(s) => writeln!(out, "{indent}encodeStruct{s}({w}, {expr})"),
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             let m = format!("_am{depth}");
             let el = format!("_el{depth}");
-            writeln!(out, "{indent}val {m} = {w}.beginArray({expr}.size)");
-            writeln!(out, "{indent}for ({el} in {expr}) {{");
-            emit_nitro_kt_write(out, &format!("{indent}    "), w, &el, inner, depth + 1);
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val {m} = {w}.beginArray({expr}.size)");
+            writeln!(out, "{indent}    for ({el} in {expr}) {{");
+            emit_nitro_kt_write(out, &format!("{indent}        "), w, &el, inner, depth + 1);
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {w}.end({m})");
             writeln!(out, "{indent}}}");
-            writeln!(out, "{indent}{w}.end({m})");
         }
         _ => writeln!(out, "{indent}{w}.writeNull()"),
     }
@@ -389,6 +403,7 @@ fn emit_nitro_kt_write(
 
 fn emit_nitro_kt_read(
     out: &mut CodeWriter,
+    file: &HybridFileSpec,
     indent: &str,
     r: &str,
     dst: &str,
@@ -401,7 +416,7 @@ fn emit_nitro_kt_read(
             writeln!(out, "{indent}    {r}.readNull()");
             writeln!(out, "{indent}    {dst} = null");
             writeln!(out, "{indent}}} else {{");
-            emit_nitro_kt_read(out, &format!("{indent}    "), r, dst, inner, depth + 1);
+            emit_nitro_kt_read(out, file, &format!("{indent}    "), r, dst, inner, depth + 1);
             writeln!(out, "{indent}}}");
         }
         HybridType::Bool => {
@@ -436,7 +451,10 @@ fn emit_nitro_kt_read(
             );
         }
         HybridType::Value => {
-            writeln!(out, "{indent}{r}.skipValue()");
+            writeln!(
+                out,
+                "{indent}{dst} = ArrayBuffer.copy(java.nio.ByteBuffer.wrap({r}.readRawValue()))"
+            );
         }
         HybridType::Enum(e) => {
             writeln!(
@@ -456,10 +474,11 @@ fn emit_nitro_kt_read(
             writeln!(out, "{indent}if ({r}.peekTag() == BinTag.ARRAY) {{");
             writeln!(out, "{indent}    val {am} = {r}.beginArray()");
             writeln!(out, "{indent}    val {list} = ArrayList<{elem_ty}>({am}.count)");
+            let el_def = nitro_kt_zero_default(file, inner);
             writeln!(out, "{indent}    for ({idx} in 0 until {am}.count) {{");
-            writeln!(out, "{indent}        var {el}: {elem_ty}? = null");
-            emit_nitro_kt_read(out, &format!("{indent}        "), r, &el, inner, depth + 1);
-            writeln!(out, "{indent}        {el}?.let {{ {list}.add(it) }}");
+            writeln!(out, "{indent}        var {el}: {elem_ty} = {el_def}");
+            emit_nitro_kt_read(out, file, &format!("{indent}        "), r, &el, inner, depth + 1);
+            writeln!(out, "{indent}        {list}.add({el})");
             writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}    {r}.end({am})");
             writeln!(out, "{indent}    {dst} = {list}.toTypedArray()");

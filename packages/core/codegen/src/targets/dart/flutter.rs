@@ -251,7 +251,19 @@ fn emit_flutter_dart(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     writeln!(out, "      oldWidget.controller?._canvas = null;");
     writeln!(out, "      widget.controller?._canvas = _canvas;");
     writeln!(out, "    }}");
-    writeln!(out, "    _syncProps();");
+    if !view.props.is_empty() {
+        let cmp: Vec<String> = view
+            .props
+            .iter()
+            .map(|p| {
+                let f = dart_ident(&to_camel_case(&p.name));
+                format!("oldWidget.{f} != widget.{f}")
+            })
+            .collect();
+        writeln!(out, "    if ({}) {{", cmp.join(" || "));
+        writeln!(out, "      _syncProps();");
+        writeln!(out, "    }}");
+    }
     writeln!(out, "  }}");
     writeln!(out);
     writeln!(out, "  @override");
@@ -268,22 +280,11 @@ fn emit_flutter_dart(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     for prop in &view.props {
         let key = escape_dart_single_quoted_string(&prop.name);
         let field = dart_ident(&to_camel_case(&prop.name));
-        if let HybridType::Optional(inner) = &prop.ty {
-            writeln!(out, "    final _{field} = widget.{field};");
-            writeln!(out, "    if (_{field} != null) {{");
-            writeln!(
-                out,
-                "      map['{key}'] = {};",
-                dart_encode_expr(&format!("_{field}"), inner)
-            );
-            writeln!(out, "    }}");
-        } else {
-            writeln!(
-                out,
-                "    map['{key}'] = {};",
-                dart_encode_expr(&format!("widget.{field}"), &prop.ty)
-            );
-        }
+        writeln!(
+            out,
+            "    map['{key}'] = {};",
+            dart_encode_expr(&format!("widget.{field}"), &prop.ty)
+        );
     }
     writeln!(out, "    return map;");
     writeln!(out, "  }}");
@@ -443,13 +444,23 @@ fn emit_dart_event_class(
 }
 
 fn dart_from_value_expr(file: &HybridFileSpec, key: &str, ty: &HybridType) -> String {
+    dart_decode_value(file, &format!("m['{key}']"), ty, 0)
+}
+
+fn dart_decode_value(
+    file: &HybridFileSpec,
+    expr: &str,
+    ty: &HybridType,
+    depth: usize,
+) -> String {
     let opt = matches!(ty, HybridType::Optional(_));
     let inner = match ty {
         HybridType::Optional(i) => i.as_ref(),
         o => o,
     };
+    let v = format!("v{depth}");
     let (pattern, fallback) = match inner {
-        HybridType::Bool => ("final bool v => v".to_owned(), "false".to_owned()),
+        HybridType::Bool => (format!("final bool {v} => {v}"), "false".to_owned()),
         HybridType::U8
         | HybridType::U16
         | HybridType::Usize
@@ -457,42 +468,44 @@ fn dart_from_value_expr(file: &HybridFileSpec, key: &str, ty: &HybridType) -> St
         | HybridType::U32
         | HybridType::I64
         | HybridType::U64
-        | HybridType::ModStatus => ("final num v => v.toInt()".to_owned(), "0".to_owned()),
+        | HybridType::ModStatus => (format!("final num {v} => {v}.toInt()"), "0".to_owned()),
         HybridType::F32 | HybridType::F64 => {
-            ("final num v => v.toDouble()".to_owned(), "0.0".to_owned())
+            (format!("final num {v} => {v}.toDouble()"), "0.0".to_owned())
         }
-        HybridType::String => ("final String v => v".to_owned(), "''".to_owned()),
+        HybridType::String => (format!("final String {v} => {v}"), "''".to_owned()),
         HybridType::Bytes => (
-            "final Uint8List v => v".to_owned(),
+            format!("final Uint8List {v} => {v}"),
             "Uint8List(0)".to_owned(),
         ),
         HybridType::Enum(e) => {
             let first = file
                 .find_enum(e)
                 .and_then(|en| en.variants.first())
-                .map(|v| dart_ident(&to_camel_case(&v.name)))
+                .map(|var| dart_ident(&to_camel_case(&var.name)))
                 .unwrap_or_else(|| "values.first".to_owned());
             (
-                format!("final num v => {e}.fromRaw(v.toInt())"),
+                format!("final num {v} => {e}.fromRaw({v}.toInt())"),
                 format!("{e}.{first}"),
             )
         }
         HybridType::Struct(s) => (
-            format!("final Map<Object?, Object?> v => {s}.fromValue(v)"),
+            format!("final Map<Object?, Object?> {v} => {s}.fromValue({v})"),
             format!("{s}.fromValue(null)"),
         ),
         HybridType::Vec(item) | HybridType::FixedArray { elem: item, .. } => {
             let item_ty = dart_type(item);
+            let el = format!("e{depth}");
+            let el_dec = dart_decode_value(file, &el, item, depth + 1);
             (
-                format!("final List<Object?> v => v.whereType<{item_ty}>().toList()"),
+                format!("final List<Object?> {v} => {v}.map(({el}) => {el_dec}).toList()"),
                 format!("const <{item_ty}>[]"),
             )
         }
-        HybridType::Value => ("final Object v => v".to_owned(), "null".to_owned()),
-        _ => ("final String v => v".to_owned(), "''".to_owned()),
+        HybridType::Value => (format!("final Object {v} => {v}"), "null".to_owned()),
+        _ => (format!("final String {v} => {v}"), "''".to_owned()),
     };
     let fb = if opt { "null" } else { &fallback };
-    format!("switch (m['{key}']) {{ {pattern}, _ => {fb} }}")
+    format!("switch ({expr}) {{ {pattern}, _ => {fb} }}")
 }
 
 fn dart_event_callback_type(comp_name: &str, ev: &HybridEventSpec) -> String {

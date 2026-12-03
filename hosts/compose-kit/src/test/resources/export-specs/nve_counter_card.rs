@@ -8,8 +8,15 @@ pub mod nve_counter_card {
         Ghost = 2,
     }
 
+    #[nve_hybrid_struct]
+    pub struct CounterBadge {
+        pub badge_label: String,
+        pub badge_color: u32,
+        pub variant: CounterVariant,
+    }
+
     /// Interactive counter card rendered natively by NVE.
-    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_counter_card_vtable")]
+    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_get_interface_counter_card")]
     pub trait NveCounterCardSpec {
         /// Initial counter value.
         #[prop(default = 0)]
@@ -29,8 +36,11 @@ pub mod nve_counter_card {
         #[prop(default = false)]
         fn disabled(&self) -> bool;
 
+        #[prop]
+        fn badge(&self) -> Option<CounterBadge>;
+
         #[event]
-        fn on_count_change(&self, count: i32, delta: i32);
+        fn on_count_change(&self, count: i32, delta: i32, badge: Option<CounterBadge>);
 
         #[event]
         fn on_reset(&self);

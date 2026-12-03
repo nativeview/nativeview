@@ -8,7 +8,7 @@ mod ios_swift;
 use crate::error::CodegenError;
 use crate::naming::{
     escape_c_like_string, escape_ts_single_quoted, sanitize_block_comment,
-    sanitize_single_line_comment, to_camel_case, to_snake_case,
+    sanitize_single_line_comment, to_camel_case,
 };
 use crate::schema::export::{ExportNitroUiOutput, GeneratedFile};
 use crate::schema::hybrid::{
@@ -76,12 +76,12 @@ pub(crate) fn emit_nitro_json(file: &HybridFileSpec, views: &[HybridViewSpec]) -
         escape_c_like_string(&stem_pascal)
     );
     writeln!(out, "  }},");
+    let ns_array: Vec<String> = pkg
+        .split('.')
+        .map(|seg| format!("\"{}\"", escape_c_like_string(seg)))
+        .collect();
     writeln!(out, "  \"android\": {{");
-    writeln!(
-        out,
-        "    \"namespace\": \"{}\",",
-        escape_c_like_string(&pkg)
-    );
+    writeln!(out, "    \"namespace\": [{}],", ns_array.join(", "));
     writeln!(
         out,
         "    \"cxxLibName\": \"nve_{}\"",
@@ -316,7 +316,6 @@ fn emit_nitro_view_ts(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     writeln!(out, "}});");
     writeln!(out);
     writeln!(out, "export {{ Native{name} }};");
-    let _ = to_snake_case(name);
 
     out.into_string()
 }

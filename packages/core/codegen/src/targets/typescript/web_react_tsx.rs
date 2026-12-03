@@ -124,10 +124,18 @@ pub(super) fn emit_web_react_tsx(
         writeln!(out, "  React.useEffect(() => {{");
         writeln!(out, "    const el = elRef.current;");
         writeln!(out, "    if (!el) return;");
+        writeln!(out, "    el.applyPropsBatch({{");
         for prop in &view.props {
             let camel = to_camel_case(&prop.name);
-            writeln!(out, "    if (props.{camel} !== undefined) {{ el.{camel} = props.{camel}; }}");
+            if matches!(prop.ty, crate::schema::hybrid::HybridType::Optional(_))
+                && prop.default_value.is_none()
+            {
+                writeln!(out, "      {camel}: props.{camel} === undefined ? null : props.{camel},");
+            } else {
+                writeln!(out, "      ...(props.{camel} !== undefined ? {{ {camel}: props.{camel} }} : {{}}),");
+            }
         }
+        writeln!(out, "    }});");
         writeln!(out, "  }}, [{}]);", deps.join(", "));
         writeln!(out);
     }

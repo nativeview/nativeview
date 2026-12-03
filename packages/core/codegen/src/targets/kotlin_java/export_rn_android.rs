@@ -10,18 +10,21 @@ use crate::naming::{escape_kotlin_string, kotlin_ident, to_camel_case, to_pascal
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridMethodSpec, HybridType, HybridViewSpec,
 };
-use crate::targets::export_common::{event_handler_name, event_stem_pascal, event_wire_aliases};
+use crate::targets::export_common::{
+    android_package_kotlin, event_handler_name, event_stem_pascal, event_wire_aliases,
+};
 use crate::writer::CodeWriter;
 
 use super::kotlin_rn_bridge::{
-    emit_rn_dynamic_helpers, emit_rn_read_event_field, emit_rn_write_prop_value,
-    emit_rn_write_readable_array_elem, rn_prop_signature, view_uses_rn_readable_array,
-    view_uses_rn_readable_map, view_uses_rn_writable_helpers,
+    emit_rn_dynamic_helpers, emit_rn_read_event_field, emit_rn_struct_codecs,
+    emit_rn_write_prop_value, emit_rn_write_readable_array_elem, rn_prop_signature,
+    view_uses_rn_dynamic_value, view_uses_rn_readable_array, view_uses_rn_readable_map,
+    view_uses_rn_writable_helpers,
 };
 
 pub(crate) fn emit_android_react_package_kt(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
-    let pkg = file.android_package();
+    let pkg = android_package_kotlin(file);
     let mut out = CodeWriter::with_capacity(512);
     writeln!(
         out,
@@ -55,16 +58,17 @@ pub(crate) fn emit_android_react_package_kt(file: &HybridFileSpec, view: &Hybrid
 
 pub(crate) fn emit_android_view_manager_kt(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
-    let snake = to_snake_case(name);
-    let pkg = file.android_package();
-    let vtable_sym = view.vtable_symbol(file);
+    let pkg = android_package_kotlin(file);
+    let (_enums, structs) = view.referenced_types(file);
     let has_events = !view.events.is_empty();
     let has_event_payloads = view.events.iter().any(|e| !e.params.is_empty());
-    let has_readable_array = view_uses_rn_readable_array(view);
-    let has_readable_map = view_uses_rn_readable_map(view);
-    let has_writable_helpers = view_uses_rn_writable_helpers(view);
-    let needs_bin_codec_ex = has_event_payloads || has_readable_map || has_writable_helpers;
-    let needs_bin_tag = has_event_payloads || has_readable_map || has_writable_helpers;
+    let has_structs = !structs.is_empty();
+    let has_dynamic_value = view_uses_rn_dynamic_value(file, view);
+    let has_readable_array = view_uses_rn_readable_array(file, view);
+    let has_readable_map = view_uses_rn_readable_map(file, view);
+    let has_writable_helpers = view_uses_rn_writable_helpers(file, view);
+    let needs_bin_codec_ex = has_event_payloads || has_readable_map || has_writable_helpers || has_structs;
+    let needs_bin_tag = has_event_payloads || has_readable_map || has_writable_helpers || has_structs;
 
     let mut out = CodeWriter::with_capacity(4096);
     writeln!(
@@ -80,7 +84,7 @@ pub(crate) fn emit_android_view_manager_kt(file: &HybridFileSpec, view: &HybridV
     writeln!(out);
     writeln!(out, "import android.content.Context");
     writeln!(out, "import android.widget.FrameLayout");
-    if has_events {
+    if has_events || has_structs {
         writeln!(out, "import com.facebook.react.bridge.Arguments");
     }
     if has_readable_array {
@@ -88,13 +92,17 @@ pub(crate) fn emit_android_view_manager_kt(file: &HybridFileSpec, view: &HybridV
     }
     if has_readable_map {
         writeln!(out, "import com.facebook.react.bridge.ReadableMap");
+    }
+    if has_dynamic_value {
         writeln!(out, "import com.facebook.react.bridge.ReadableType");
     }
-    if has_writable_helpers {
+    if has_writable_helpers || has_structs {
         writeln!(out, "import com.facebook.react.bridge.WritableArray");
     }
-    if has_events {
+    if has_events || has_structs {
         writeln!(out, "import com.facebook.react.bridge.WritableMap");
+    }
+    if has_events {
         writeln!(out, "import com.facebook.react.common.MapBuilder");
     }
     writeln!(out, "import com.facebook.react.module.annotations.ReactModule");
@@ -111,7 +119,7 @@ pub(crate) fn emit_android_view_manager_kt(file: &HybridFileSpec, view: &HybridV
     if needs_bin_codec_ex {
         writeln!(out, "import dev.nve.host.BinCodecException");
     }
-    if has_event_payloads {
+    if has_event_payloads || has_structs {
         writeln!(out, "import dev.nve.host.BinReader");
     }
     if needs_bin_tag {
@@ -128,9 +136,8 @@ pub(crate) fn emit_android_view_manager_kt(file: &HybridFileSpec, view: &HybridV
         &mut out,
         file,
         view,
-        &snake,
-        &vtable_sym,
-        has_readable_map,
+        &structs,
+        has_dynamic_value,
         has_writable_helpers,
     );
 
@@ -226,12 +233,13 @@ fn emit_view_manager(
     out: &mut CodeWriter,
     file: &HybridFileSpec,
     view: &HybridViewSpec,
-    snake: &str,
-    vtable_sym: &str,
-    has_readable_map: bool,
+    structs: &[&crate::schema::hybrid::HybridStructSpec],
+    has_dynamic_value: bool,
     has_writable_helpers: bool,
 ) {
     let name = &view.name;
+    let snake = to_snake_case(name);
+    let vtable_sym = view.vtable_symbol(file);
     writeln!(out, "@ReactModule(name = {name}ViewManager.REACT_CLASS)");
     writeln!(
         out,
@@ -247,7 +255,7 @@ fn emit_view_manager(
     writeln!(
         out,
         "        const val VTABLE_SYMBOL = \"{}\"",
-        escape_kotlin_string(vtable_sym)
+        escape_kotlin_string(&vtable_sym)
     );
     writeln!(out, "    }}");
     writeln!(out);
@@ -330,7 +338,8 @@ fn emit_view_manager(
     if !view.events.is_empty() {
         emit_event_dispatchers(out, name, &view.events);
     }
-    emit_rn_dynamic_helpers(out, has_readable_map, has_writable_helpers);
+    emit_rn_struct_codecs(out, structs);
+    emit_rn_dynamic_helpers(out, has_dynamic_value, has_writable_helpers || has_dynamic_value);
 
     writeln!(out, "}}");
 }
@@ -355,9 +364,12 @@ fn emit_receive_command(out: &mut CodeWriter, name: &str, methods: &[HybridMetho
             );
         }
         if m.params.is_empty() {
+            writeln!(out, "                val _w = BinWriter()");
+            writeln!(out, "                val _mark = _w.beginMap(0)");
+            writeln!(out, "                _w.end(_mark)");
             writeln!(
                 out,
-                "                _root.surface.dispatchCustomEvent(\"{wire}\", ByteArray(0))"
+                "                _root.surface.dispatchCustomEvent(\"{wire}\", _w.toByteArray())"
             );
         } else {
             let mut req_checks = Vec::new();

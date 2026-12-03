@@ -318,9 +318,11 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert!(!mm.contains("applyPropsDictionary"));
     assert!(!mm.contains("NSMutableDictionary"));
     assert!(!mm.contains("Prop forwarded via binary bridge"));
-    assert!(mm.contains("nve::host::BinWriter writer;"));
-    assert!(mm.contains("[NSData dataWithBytesNoCopy:(void *)writer.bytes().data() length:writer.bytes().size() freeWhenDone:NO]"));
+    assert!(mm.contains("nve::host::BinWriter _propsWriter;"));
+    assert!(mm.contains("[NSData dataWithBytesNoCopy:(void *)_propsWriter.bytes().data() length:_propsWriter.bytes().size() freeWhenDone:NO]"));
     assert!(mm.contains("[self applyNvePropsBytes:propsData];"));
+    assert!(mm.contains("ShadowNodeTraits::Trait::LeafYogaNode"));
+    assert!(mm.contains("ShadowNodeTraits::Trait::MeasurableYogaNode"));
     assert!(mm.contains("self.onNveEventBytes = ^(NSString *eventName, NSData *payloadBytes)"));
     assert!(mm.contains("[self dispatchNveCustomEvent:@\"set_count\" payloadBytes:cmdData];"));
     assert!(!mm.contains("[RCTNveComponentView measureNveSurfaceWithMaxWidth:"));
@@ -328,7 +330,7 @@ fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn(
     assert!(mm.contains("measureContent("));
     assert!(mm.contains("measureNveSurfaceWithMaxWidth:"));
     assert!(mm.contains("nveWriteStructCounterBadge"));
-    assert!(mm.contains("return &nve_counter_card_vtable;"));
+    assert!(mm.contains("return &nve_get_interface_counter_card;"));
     assert_balanced_delimiters("NveCounterCardComponentView.generated.mm", mm);
 
     // 3. Android Kotlin assertions: pure FrameLayout NveAndroidViewSurface (ZERO Jetpack Compose!) + Fabric Event + ReactPackage

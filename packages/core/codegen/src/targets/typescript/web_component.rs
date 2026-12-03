@@ -20,7 +20,8 @@ use crate::targets::export_common::{
 use crate::writer::CodeWriter;
 
 use super::web_component_dts::{
-    dom_event_name, emit_web_component_dts, js_default_literal, js_parse_attr_expr,
+    dom_event_name, emit_web_component_dts, is_attr_reflectable_prop, js_default_literal,
+    js_parse_attr_expr,
 };
 use super::web_react_tsx::emit_web_react_tsx;
 
@@ -79,8 +80,10 @@ fn emit_web_component_js(
     writeln!(out, "  BinReader,");
     writeln!(out, "  BinTag,");
     writeln!(out, "  BinWriter,");
+    writeln!(out, "  Key64,");
     writeln!(out, "  decodeJsValue,");
-    writeln!(out, "  encodeJsValue,");
+    writeln!(out, "  readJsValue,");
+    writeln!(out, "  writeJsValue,");
     writeln!(out, "}} from '@nve/host';");
     writeln!(out);
 
@@ -97,18 +100,38 @@ fn emit_web_component_js(
         emit_js_struct_codec(&mut out, s);
     }
 
-    writeln!(out, "let _wasmModulePromise = null;");
+    writeln!(out, "const _wasmModuleCache = new Map();");
+    writeln!(out);
+    writeln!(out, "function _parseIntAttr(raw, fallback) {{");
+    writeln!(out, "  if (raw === null) return fallback;");
+    writeln!(out, "  const n = Number.parseInt(raw, 10);");
+    writeln!(out, "  return Number.isNaN(n) ? fallback : n;");
+    writeln!(out, "}}");
+    writeln!(out, "function _parseFloatAttr(raw, fallback) {{");
+    writeln!(out, "  if (raw === null) return fallback;");
+    writeln!(out, "  const n = Number.parseFloat(raw);");
+    writeln!(out, "  return Number.isNaN(n) ? fallback : n;");
+    writeln!(out, "}}");
+    writeln!(out, "function _parseBigIntAttr(raw, fallback) {{");
+    writeln!(out, "  if (raw === null) return fallback;");
+    writeln!(out, "  try {{ return BigInt(raw); }} catch {{ return fallback; }}");
+    writeln!(out, "}}");
     writeln!(out);
     writeln!(out, "async function loadWasmModule(moduleUrl) {{");
-    writeln!(out, "  if (!_wasmModulePromise) {{");
-    writeln!(out, "    _wasmModulePromise = import(moduleUrl).then(async (mod) => {{");
-    writeln!(out, "      if (typeof mod.default === 'function') {{");
-    writeln!(out, "        await mod.default();");
-    writeln!(out, "      }}");
-    writeln!(out, "      return mod;");
-    writeln!(out, "    }});");
+    writeln!(out, "  let pending = _wasmModuleCache.get(moduleUrl);");
+    writeln!(out, "  if (!pending) {{");
+    writeln!(out, "    pending = import(moduleUrl)");
+    writeln!(out, "      .then(async (mod) => {{");
+    writeln!(out, "        if (typeof mod.default === 'function') {{ await mod.default(); }}");
+    writeln!(out, "        return mod;");
+    writeln!(out, "      }})");
+    writeln!(out, "      .catch((err) => {{");
+    writeln!(out, "        _wasmModuleCache.delete(moduleUrl);");
+    writeln!(out, "        throw err;");
+    writeln!(out, "      }});");
+    writeln!(out, "    _wasmModuleCache.set(moduleUrl, pending);");
     writeln!(out, "  }}");
-    writeln!(out, "  return _wasmModulePromise;");
+    writeln!(out, "  return pending;");
     writeln!(out, "}}");
     writeln!(out);
 
@@ -128,6 +151,7 @@ fn emit_web_component_js(
     let mut attrs: Vec<String> = view
         .props
         .iter()
+        .filter(|p| is_attr_reflectable_prop(&p.ty))
         .map(|p| format!("'{}'", escape_ts_single_quoted(&to_kebab_case(&p.name))))
         .collect();
     attrs.push("'wasm-url'".to_owned());
@@ -143,6 +167,8 @@ fn emit_web_component_js(
     writeln!(out, "    super();");
     writeln!(out, "    this._mountRoot = null;");
     writeln!(out, "    this._surface = null;");
+    writeln!(out, "    this._mountGen = 0;");
+    writeln!(out, "    this._writer = new BinWriter();");
     writeln!(out, "    this._props = {{");
     for prop in &view.props {
         if let Some(def) = js_default_literal(file, prop)? {
@@ -187,7 +213,39 @@ fn emit_web_component_js(
     writeln!(out, "  }}");
     writeln!(out);
 
+    writeln!(out, "  applyPropsBatch(patch) {{");
+    writeln!(out, "    if (!patch || typeof patch !== 'object') return;");
+    for prop in &view.props {
+        let camel = escape_ts_single_quoted(&to_camel_case(&prop.name));
+        let key = escape_ts_single_quoted(&prop.name);
+        writeln!(
+            out,
+            "    if (Object.prototype.hasOwnProperty.call(patch, '{camel}') && patch['{camel}'] !== undefined) {{ this._props['{key}'] = patch['{camel}']; }}"
+        );
+    }
+    writeln!(out, "    this._syncProps();");
+    writeln!(out, "  }}");
+    writeln!(out);
+
+    writeln!(out, "  _upgradeOwnProperty(prop) {{");
+    writeln!(out, "    if (Object.prototype.hasOwnProperty.call(this, prop)) {{");
+    writeln!(out, "      const val = this[prop];");
+    writeln!(out, "      delete this[prop];");
+    writeln!(out, "      this[prop] = val;");
+    writeln!(out, "    }}");
+    writeln!(out, "  }}");
+    writeln!(out);
+
     writeln!(out, "  async connectedCallback() {{");
+    for prop in &view.props {
+        writeln!(
+            out,
+            "    this._upgradeOwnProperty('{}');",
+            escape_ts_single_quoted(&to_camel_case(&prop.name))
+        );
+    }
+    writeln!(out, "    this._upgradeOwnProperty('pairUrl');");
+    writeln!(out, "    this._upgradeOwnProperty('pairToken');");
     writeln!(out, "    if (!this.style.display) this.style.display = 'block';");
     writeln!(out, "    if (!this._mountRoot) {{");
     writeln!(out, "      this._mountRoot = document.createElement('div');");
@@ -201,6 +259,7 @@ fn emit_web_component_js(
     writeln!(out, "    if (!this._mountRoot.parentNode) {{");
     writeln!(out, "      this.appendChild(this._mountRoot);");
     writeln!(out, "    }}");
+    writeln!(out, "    const _gen = ++this._mountGen;");
     writeln!(
         out,
         "    const wasmUrl = this.getAttribute('wasm-url') || {elem_class}.defaultWasmModuleUrl;"
@@ -210,7 +269,8 @@ fn emit_web_component_js(
         "    const hotReloadUrl = this.getAttribute('pair-url') || this.getAttribute('hot-reload-url') || undefined;"
     );
     writeln!(out, "    const mod = await loadWasmModule(wasmUrl);");
-    writeln!(out, "    if (!this.isConnected) return;");
+    writeln!(out, "    if (!this.isConnected || _gen !== this._mountGen) return;");
+    writeln!(out, "    this._teardownSurface();");
     writeln!(out, "    if (typeof mod.mount_nve_component === 'function') {{");
     writeln!(out, "      this._surface = mod.mount_nve_component(");
     writeln!(out, "        '{}',", escape_ts_single_quoted(name));
@@ -222,24 +282,34 @@ fn emit_web_component_js(
     );
     writeln!(out, "        hotReloadUrl,");
     writeln!(out, "      );");
-    writeln!(out, "    }} else if (typeof mod.start_kitchen_sink_app === 'function') {{");
-    writeln!(out, "      mod.start_kitchen_sink_app(this._mountRoot.id, hotReloadUrl);");
     writeln!(out, "    }}");
-    writeln!(out, "    this._syncProps();");
     writeln!(out, "  }}");
     writeln!(out);
 
-    writeln!(out, "  disconnectedCallback() {{");
+    writeln!(out, "  _teardownSurface() {{");
     writeln!(out, "    if (this._surface && typeof this._surface.free === 'function') {{");
     writeln!(out, "      this._surface.free();");
     writeln!(out, "    }}");
     writeln!(out, "    this._surface = null;");
+    writeln!(out, "    if (this._mountRoot && typeof this._mountRoot.replaceChildren === 'function') {{");
+    writeln!(out, "      this._mountRoot.replaceChildren();");
+    writeln!(out, "    }}");
     writeln!(out, "  }}");
     writeln!(out);
 
-    writeln!(out, "  attributeChangedCallback(name, _oldValue, newValue) {{");
+    writeln!(out, "  disconnectedCallback() {{");
+    writeln!(out, "    this._mountGen++;");
+    writeln!(out, "    this._teardownSurface();");
+    writeln!(out, "  }}");
+    writeln!(out);
+
+    writeln!(out, "  attributeChangedCallback(name, oldValue, newValue) {{");
+    writeln!(out, "    if (oldValue === newValue) return;");
     writeln!(out, "    switch (name) {{");
     for prop in &view.props {
+        if !is_attr_reflectable_prop(&prop.ty) {
+            continue;
+        }
         let attr = to_kebab_case(&prop.name);
         let key = escape_ts_single_quoted(&prop.name);
         let parse_expr = js_parse_attr_expr(file, prop)?;
@@ -248,6 +318,12 @@ fn emit_web_component_js(
         writeln!(out, "        this._syncProps();");
         writeln!(out, "        break;");
     }
+    writeln!(out, "      case 'wasm-url':");
+    writeln!(out, "      case 'pair-url':");
+    writeln!(out, "      case 'pair-token':");
+    writeln!(out, "      case 'hot-reload-url':");
+    writeln!(out, "        if (this.isConnected) {{ void this.connectedCallback(); }}");
+    writeln!(out, "        break;");
     writeln!(out, "      default:");
     writeln!(out, "        break;");
     writeln!(out, "    }}");
@@ -262,19 +338,16 @@ fn emit_web_component_js(
             out,
             "    if (this._surface && typeof this._surface.dispatch_command_binary === 'function') {{"
         );
-        writeln!(out, "      const _w = new BinWriter();");
-        if m.params.is_empty() {
-            writeln!(out, "      _w.writeNull();");
-        } else {
-            writeln!(out, "      const _m = _w.beginMap({});", m.params.len());
-            for p in &m.params {
-                let pkey = escape_ts_single_quoted(&p.name);
-                let pname = to_camel_case(&p.name);
-                writeln!(out, "      _w.writeMapKey('{pkey}');");
-                emit_js_bin_write(&mut out, "      ", "_w", &pname, &p.ty, 0);
-            }
-            writeln!(out, "      _w.end(_m);");
+        writeln!(out, "      const _w = this._writer;");
+        writeln!(out, "      _w.clear();");
+        writeln!(out, "      const _m = _w.beginMap({});", m.params.len());
+        for p in &m.params {
+            let pkey = escape_ts_single_quoted(&p.name);
+            let pname = to_camel_case(&p.name);
+            writeln!(out, "      _w.writeMapKey('{pkey}');");
+            emit_js_bin_write(&mut out, "      ", "_w", &pname, &p.ty, 0);
         }
+        writeln!(out, "      _w.end(_m);");
         writeln!(
             out,
             "      this._surface.dispatch_command_binary('{}', _w.toBytes());",
@@ -286,7 +359,8 @@ fn emit_web_component_js(
     }
 
     writeln!(out, "  _encodeProps() {{");
-    writeln!(out, "    const _w = new BinWriter();");
+    writeln!(out, "    const _w = this._writer;");
+    writeln!(out, "    _w.clear();");
     if view.props.is_empty() {
         writeln!(out, "    const _m = _w.beginMap(0);");
         writeln!(out, "    _w.end(_m);");
@@ -461,9 +535,11 @@ fn emit_js_bin_write(
     match ty {
         HybridType::Optional(inner) => {
             let v = format!("_opt{depth}");
-            writeln!(out, "{indent}const {v} = {expr};");
-            writeln!(out, "{indent}if ({v} === null || {v} === undefined) {{ {w}.writeNull(); }} else {{");
-            emit_js_bin_write(out, &format!("{indent}  "), w, &v, inner, depth + 1);
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  const {v} = {expr};");
+            writeln!(out, "{indent}  if ({v} === null || {v} === undefined) {{ {w}.writeNull(); }} else {{");
+            emit_js_bin_write(out, &format!("{indent}    "), w, &v, inner, depth + 1);
+            writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}}}");
         }
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool(Boolean({expr}));"),
@@ -471,10 +547,23 @@ fn emit_js_bin_write(
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
-        | HybridType::U32
         | HybridType::ModStatus
-        | HybridType::Enum(_) => writeln!(out, "{indent}{w}.writeI64(Math.trunc(Number({expr})));"),
-        HybridType::I64 | HybridType::U64 => writeln!(out, "{indent}{w}.writeI64(BigInt({expr}));"),
+        | HybridType::Enum(_) => {
+            writeln!(
+                out,
+                "{indent}{w}.writeI64Bits(Key64.fromSafeInteger(Math.trunc(Number({expr}))));"
+            );
+        }
+        HybridType::U32 => {
+            writeln!(
+                out,
+                "{indent}{w}.writeI64Bits(Key64.fromSafeInteger(Number({expr}) >>> 0));"
+            );
+        }
+        HybridType::I64 => writeln!(out, "{indent}{w}.writeI64(BigInt({expr}));"),
+        HybridType::U64 => {
+            writeln!(out, "{indent}{w}.writeI64Bits(Key64.fromBigInt(BigInt({expr})));");
+        }
         HybridType::F32 | HybridType::F64 => writeln!(out, "{indent}{w}.writeF64(Number({expr}));"),
         HybridType::String => writeln!(out, "{indent}{w}.writeStr(String({expr}));"),
         HybridType::Bytes => {
@@ -484,21 +573,19 @@ fn emit_js_bin_write(
             );
         }
         HybridType::Struct(s) => writeln!(out, "{indent}_encodeStruct{s}({w}, {expr});"),
-        HybridType::Value => {
-            let raw = format!("_raw{depth}");
-            writeln!(out, "{indent}const {raw} = encodeJsValue({expr});");
-            writeln!(out, "{indent}{w}.raw({raw});");
-        }
+        HybridType::Value => writeln!(out, "{indent}writeJsValue({w}, {expr});"),
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             let arr = format!("_arr{depth}");
             let m = format!("_am{depth}");
             let el = format!("_el{depth}");
-            writeln!(out, "{indent}const {arr} = Array.isArray({expr}) ? {expr} : [];");
-            writeln!(out, "{indent}const {m} = {w}.beginArray({arr}.length);");
-            writeln!(out, "{indent}for (const {el} of {arr}) {{");
-            emit_js_bin_write(out, &format!("{indent}  "), w, &el, inner, depth + 1);
+            writeln!(out, "{indent}{{");
+            writeln!(out, "{indent}  const {arr} = Array.isArray({expr}) ? {expr} : [];");
+            writeln!(out, "{indent}  const {m} = {w}.beginArray({arr}.length);");
+            writeln!(out, "{indent}  for (const {el} of {arr}) {{");
+            emit_js_bin_write(out, &format!("{indent}    "), w, &el, inner, depth + 1);
+            writeln!(out, "{indent}  }}");
+            writeln!(out, "{indent}  {w}.end({m});");
             writeln!(out, "{indent}}}");
-            writeln!(out, "{indent}{w}.end({m});");
         }
         _ => writeln!(out, "{indent}{w}.writeNull();"),
     }
@@ -523,10 +610,11 @@ fn emit_js_bin_read(
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
-        | HybridType::U32
         | HybridType::ModStatus
         | HybridType::Enum(_) => writeln!(out, "{indent}{dst} = Number({r}.readI64());"),
-        HybridType::I64 | HybridType::U64 => writeln!(out, "{indent}{dst} = {r}.readI64();"),
+        HybridType::U32 => writeln!(out, "{indent}{dst} = Number({r}.readI64()) >>> 0;"),
+        HybridType::I64 => writeln!(out, "{indent}{dst} = {r}.readI64();"),
+        HybridType::U64 => writeln!(out, "{indent}{dst} = BigInt.asUintN(64, {r}.readI64());"),
         HybridType::F32 | HybridType::F64 => {
             writeln!(
                 out,
@@ -536,9 +624,7 @@ fn emit_js_bin_read(
         HybridType::String => writeln!(out, "{indent}{dst} = {r}.readStr();"),
         HybridType::Bytes => writeln!(out, "{indent}{dst} = {r}.readBytes().slice();"),
         HybridType::Struct(s) => writeln!(out, "{indent}{dst} = _decodeStruct{s}({r});"),
-        HybridType::Value => {
-            writeln!(out, "{indent}{dst} = decodeJsValue({r}.readRawValue());");
-        }
+        HybridType::Value => writeln!(out, "{indent}{dst} = readJsValue({r});"),
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             let cnt = format!("_ac{depth}");
             let arr = format!("_arr{depth}");

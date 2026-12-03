@@ -20,7 +20,7 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(dart_s.contains("enum CounterVariant {"));
     assert!(dart_s.contains("class CounterBadge {"));
     assert!(dart_s.contains("class NveCounterCard extends StatefulWidget"));
-    assert!(dart_s.contains("static const String vtableSymbol = 'nve_counter_card_vtable';"));
+    assert!(dart_s.contains("static const String vtableSymbol = 'nve_get_interface_counter_card';"));
     assert!(dart_s.contains("_canvas?.sendCommand('set_count'"));
     assert_balanced_delimiters("nve_counter_card.generated.dart", dart_s);
 
@@ -31,12 +31,12 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(swift.contains("import SwiftUI"));
     assert!(swift.contains("import NveSwiftUI"));
     assert!(swift.contains("public enum CounterVariant: UInt32"));
-    assert!(swift.contains("public struct CounterBadge: Sendable, Equatable"));
+    assert!(swift.contains("public struct CounterBadge: NveDirectEncodable, Sendable, Equatable"));
     assert!(swift.contains("public struct NveCounterCardDirectProps: NveDirectEncodable, Equatable, Sendable"));
     assert!(swift.contains("public struct NveCounterCardView: View"));
     assert!(swift.contains("NveSurfaceRepresentable("));
     assert!(!swift.contains("backend:"));
-    assert!(swift.contains("vtableSymbol: \"nve_counter_card_vtable\""));
+    assert!(swift.contains("vtableSymbol: \"nve_get_interface_counter_card\""));
     assert_balanced_delimiters("NveCounterCardView.generated.swift", swift);
 
     // 3. Jetpack Compose
@@ -108,9 +108,9 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nswift.contains("var parentReference: (any HybridViewSpec)?"));
     assert!(nswift.contains("var gestureRecognizers: [any HybridGestureRecognizerSpec] = []"));
     assert!(nswift.contains("attachNveSymbol(Self.vtableSymbol, surfaceId: surface.nveSurfaceId)"));
-    assert!(nswift.contains("applyNvePropsBytes(Data(_w.bytes))"));
+    assert!(nswift.contains("applyNvePropsBytes(Data(propsWriter.bytes))"));
     assert!(nswift.contains("onNveEventBytes = { [weak self] eventName, payloadBytes in"));
-    assert!(nswift.contains("dispatchNveCustomEvent(\"set_count\", payloadBytes: Data(_w.bytes))"));
+    assert!(nswift.contains("dispatchNveCustomEvent(\"set_count\", payloadBytes: Data(propsWriter.bytes))"));
     assert!(nswift.contains("measureNveSurface(withMaxWidth: maxWidth, maxHeight: maxHeight)"));
     assert!(nswift.contains("teardownNveSession()"));
     assert!(!nswift.contains("NVE_WITH_RN_FABRIC"));
@@ -189,7 +189,7 @@ pub mod widgets {
     assert_eq!(json_files.len(), 1, "multi-view nitro export emits one merged nitro.json");
     assert!(json_files[0].content.contains("\"NativeSparkChart\""));
     assert!(json_files[0].content.contains("\"NativeMetricTile\""));
-    assert!(json_files[0].content.contains("\"namespace\": \"com.acme.widgets\""));
+    assert!(json_files[0].content.contains("\"namespace\": [\"com\", \"acme\", \"widgets\"]"));
 
     let rn_bundle = export_target(&multi, ExportTarget::ReactNative).expect("multi rn export");
     assert_eq!(rn_bundle.files.len(), 10, "5 files per view * 2 views");
@@ -209,14 +209,26 @@ pub mod mods {
     .expect("parse module-only spec");
     assert!(export_target(&module_only, ExportTarget::ReactNative).is_err());
 
+    // Non-conforming symbols (outside `nve_get_interface` / `nve_get_interface_*`) are refused
+    assert!(parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec]
+pub mod bad_sym {
+    #[nve_hybrid_view(name = "ViewA", symbol = "custom_vtable")]
+    pub trait ViewASpec {}
+}
+"#,
+    )
+    .is_err());
+
     // Duplicate explicit symbols across views are refused by validation
     let dup_sym = parse_hybrid_rust_spec(
         r#"
 #[nve_hybrid_spec]
 pub mod dup {
-    #[nve_hybrid_view(name = "ViewA", symbol = "same_sym")]
+    #[nve_hybrid_view(name = "ViewA", symbol = "nve_get_interface_same")]
     pub trait ViewASpec {}
-    #[nve_hybrid_view(name = "ViewB", symbol = "same_sym")]
+    #[nve_hybrid_view(name = "ViewB", symbol = "nve_get_interface_same")]
     pub trait ViewBSpec {}
 }
 "#,

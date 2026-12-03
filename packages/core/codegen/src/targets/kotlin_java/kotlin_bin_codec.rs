@@ -69,7 +69,6 @@ pub(crate) fn kotlin_zero_default(file: &HybridFileSpec, ty: &HybridType) -> Str
 }
 
 pub(crate) fn kotlin_default_expr(
-    file: &HybridFileSpec,
     ty: &HybridType,
     def: &HybridDefaultValue,
 ) -> Option<String> {
@@ -113,7 +112,6 @@ pub(crate) fn kotlin_default_expr(
         (HybridType::Enum(ename), HybridDefaultValue::EnumVariant { enum_name, variant })
             if ename == enum_name =>
         {
-            let _ = file;
             Some(format!("{ename}.{variant}"))
         }
         _ => None,
@@ -215,17 +213,21 @@ pub(crate) fn emit_kotlin_bin_write_value(
     match ty {
         HybridType::Optional(inner) => {
             let tmp = format!("_opt{depth}");
-            let sub = format!("{indent}    ");
-            writeln!(out, "{indent}val {tmp} = {var}");
-            writeln!(out, "{indent}if ({tmp} == null) {{");
+            let sub = format!("{indent}        ");
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val {tmp} = {var}");
+            writeln!(out, "{indent}    if ({tmp} == null) {{");
             writeln!(out, "{sub}{w}.writeNull()");
-            writeln!(out, "{indent}}} else {{");
+            writeln!(out, "{indent}    }} else {{");
             emit_kotlin_bin_write_value(out, &sub, w, &tmp, inner, depth + 1);
+            writeln!(out, "{indent}    }}");
             writeln!(out, "{indent}}}");
         }
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({var})"),
-        HybridType::U8 | HybridType::U16 | HybridType::Usize | HybridType::I32
-        | HybridType::U32 | HybridType::ModStatus => {
+        HybridType::U8 => writeln!(out, "{indent}{w}.writeI64(({var} and 0xFF).toLong())"),
+        HybridType::U16 => writeln!(out, "{indent}{w}.writeI64(({var} and 0xFFFF).toLong())"),
+        HybridType::U32 => writeln!(out, "{indent}{w}.writeI64({var}.toLong() and 0xFFFFFFFFL)"),
+        HybridType::Usize | HybridType::I32 | HybridType::ModStatus => {
             writeln!(out, "{indent}{w}.writeI64({var}.toLong())");
         }
         HybridType::I64 | HybridType::U64 => writeln!(out, "{indent}{w}.writeI64({var})"),
@@ -238,12 +240,14 @@ pub(crate) fn emit_kotlin_bin_write_value(
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             let mark = format!("_arrMark{depth}");
             let elem = format!("_item{depth}");
-            let sub = format!("{indent}    ");
-            writeln!(out, "{indent}val {mark} = {w}.beginArray({var}.size)");
-            writeln!(out, "{indent}for ({elem} in {var}) {{");
+            let sub = format!("{indent}        ");
+            writeln!(out, "{indent}run {{");
+            writeln!(out, "{indent}    val {mark} = {w}.beginArray({var}.size)");
+            writeln!(out, "{indent}    for ({elem} in {var}) {{");
             emit_kotlin_bin_write_value(out, &sub, w, &elem, inner, depth + 1);
+            writeln!(out, "{indent}    }}");
+            writeln!(out, "{indent}    {w}.end({mark})");
             writeln!(out, "{indent}}}");
-            writeln!(out, "{indent}{w}.end({mark})");
         }
         _ => writeln!(out, "{indent}{w}.writeNull()"),
     }

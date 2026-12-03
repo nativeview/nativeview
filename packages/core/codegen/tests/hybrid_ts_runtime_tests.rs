@@ -827,9 +827,17 @@ fn real_node_and_tsc_verify_web_component_53_bit_safe_codec() {
         r#"
 #[nve_hybrid_spec]
 pub mod ledger {
+    #[nve_hybrid_enum]
+    #[repr(u32)]
+    pub enum LedgerMode {
+        Live = 0,
+        Replay = 1,
+    }
+
     #[nve_hybrid_struct]
     pub struct LedgerMeta {
         pub tag: Option<String>,
+        pub color_rgba: u32,
     }
 
     #[nve_hybrid_view(name = "LedgerWidget")]
@@ -838,6 +846,14 @@ pub mod ledger {
         fn title(&self) -> String;
         #[prop(default = 1)]
         fn scale(&self) -> f64;
+        #[prop(default = 7)]
+        fn batch_size(&self) -> i32;
+        #[prop(default = 0xFF112233)]
+        fn accent_rgba(&self) -> u32;
+        #[prop(default = LedgerMode::Live)]
+        fn mode(&self) -> LedgerMode;
+        #[prop(default = 3)]
+        fn opt_count(&self) -> Option<i32>;
         #[prop(default = 9223372036854775807)]
         fn max_tx_id(&self) -> i64;
         #[prop(default = true)]
@@ -847,10 +863,22 @@ pub mod ledger {
         #[prop]
         fn subtitle(&self) -> Option<String>;
         #[prop]
+        fn tags(&self) -> Vec<String>;
+        #[prop]
+        fn raw_key(&self) -> Vec<u8>;
+        #[prop]
         fn meta(&self) -> LedgerMeta;
 
         #[event]
-        fn on_ledger_tick(&self, tx_id: i64, amount: f64, note: Option<String>, raw: Vec<u8>);
+        fn on_ledger_tick(
+            &self,
+            tx_id: i64,
+            u64_id: u64,
+            color_rgba: u32,
+            amount: f64,
+            note: Option<String>,
+            raw: Vec<u8>,
+        );
     }
 }
 "#,
@@ -902,7 +930,17 @@ export function checkProps(el: LedgerWidgetElement): LedgerWidgetProps {
   const tag: string | null | undefined = el.meta.tag;
   el.subtitle = undefined;
   el.note = null;
-  return { title: s, scale: sc, enabled: en, note: n, subtitle: sub, meta: { tag } };
+  el.applyPropsBatch({ optCount: null, batchSize: 12, accentRgba: 0xff112233 });
+  return {
+    title: s,
+    scale: sc,
+    enabled: en,
+    note: n,
+    subtitle: sub,
+    tags: el.tags,
+    rawKey: el.rawKey,
+    meta: { tag, colorRgba: el.meta.colorRgba },
+  };
 }
 "#,
     )
@@ -948,7 +986,13 @@ const registry = new Map();
 const dispatched = [];
 
 globalThis.document = {
-  createElement: () => ({ id: '', style: {}, parentNode: null }),
+  createElement: () => ({
+    id: '',
+    style: {},
+    parentNode: null,
+    cleared: 0,
+    replaceChildren() { this.cleared++; },
+  }),
 };
 globalThis.CustomEvent = class CustomEvent {
   constructor(type, init = {}) {
@@ -989,12 +1033,16 @@ const { LedgerWidgetElement } = await import('./nve-ledger-widget.generated.js')
 assert.equal(registry.get('nve-ledger-widget'), LedgerWidgetElement);
 
 const el = new LedgerWidgetElement();
-el.meta = { tag: 'live' };
+el.meta = { tag: 'live', colorRgba: 0xFF112233 };
+el.tags = ['alpha', 'beta'];
+el.rawKey = Uint8Array.of(9, 8, 7);
 let lastPropsBin = null;
 el._surface = {
+  freed: 0,
   set_props_binary(bytes) {
     lastPropsBin = bytes;
   },
+  free() { this.freed++; },
 };
 el._syncProps();
 assert.ok(lastPropsBin instanceof Uint8Array);
@@ -1002,9 +1050,28 @@ const decodedProps = decodeJsValue(lastPropsBin);
 assert.equal(decodedProps.title, 'Ledger');
 assert.equal(typeof decodedProps.scale, 'number');
 assert.equal(decodedProps.scale, 1);
+assert.equal(decodedProps.batch_size, 7);
+assert.equal(decodedProps.accent_rgba, 0xFF112233);
+assert.equal(decodedProps.mode, 0);
+assert.equal(decodedProps.opt_count, 3);
 assert.equal(decodedProps.max_tx_id, 9223372036854775807n);
 assert.equal(decodedProps.note, null);
-assert.deepEqual(decodedProps.meta, { tag: 'live' });
+assert.deepEqual(decodedProps.tags, ['alpha', 'beta']);
+assert.deepEqual(decodedProps.raw_key, Uint8Array.of(9, 8, 7));
+assert.deepEqual(decodedProps.meta, { tag: 'live', color_rgba: 0xFF112233 });
+
+// Resetting Optional<i32> with non-None default (`3`) to `null` via applyPropsBatch emits null!
+el.applyPropsBatch({ optCount: null, batchSize: 42, mode: 1 });
+const resetProps = decodeJsValue(lastPropsBin);
+assert.equal(resetProps.opt_count, null);
+assert.equal(resetProps.batch_size, 42);
+assert.equal(resetProps.mode, 1);
+
+// StrictMode double-mount / disconnect frees surface and clears Light DOM mount root
+el._mountRoot = globalThis.document.createElement('div');
+el.disconnectedCallback();
+assert.equal(el._surface, null);
+assert.equal(el._mountRoot.cleared, 1);
 
 // Removing a defaulted attribute restores its default instead of `undefined`
 el.attributeChangedCallback('title', 'Ledger', 'Custom');
@@ -1027,11 +1094,15 @@ assert.equal(el.subtitle, 'sub');
 el.attributeChangedCallback('subtitle', 'sub', null);
 assert.equal(el.subtitle, undefined);
 
-// Verify native event decoding preserves 64-bit integers beyond ±(2^53 - 1) without truncation!
+// Verify native event decoding preserves signed i64, unsigned u64 (>= 2^63), and u32 (>= 2^31)!
 const w = new BinWriter();
-const m = w.beginMap(4);
+const m = w.beginMap(6);
 w.writeMapKey('tx_id');
 w.writeI64(2n ** 63n - 1n);
+w.writeMapKey('u64_id');
+w.writeI64(-1n);
+w.writeMapKey('color_rgba');
+w.writeI64(BigInt(0xFF112233));
 w.writeMapKey('amount');
 w.writeF64(-0);
 w.writeMapKey('note');
@@ -1045,6 +1116,8 @@ const ev = dispatched[0];
 assert.equal(ev.type, 'ledger-tick');
 assert.equal(typeof ev.detail.txId, 'bigint');
 assert.equal(ev.detail.txId, 2n ** 63n - 1n);
+assert.equal(ev.detail.u64Id, 0xFFFF_FFFF_FFFF_FFFFn);
+assert.equal(ev.detail.colorRgba, 0xFF112233);
 assert.ok(Object.is(ev.detail.amount, -0));
 assert.equal(ev.detail.note, '🚀');
 assert.deepEqual(ev.detail.raw, Uint8Array.of(1, 2, 3));

@@ -5,11 +5,13 @@
 //! `nve::host::BinReader` into typed `{Name}EventEmitter::{Event}` structs.
 
 use crate::naming::{cpp_ident, escape_c_like_string, to_camel_case, to_pascal_case};
-use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec, HybridType, HybridViewSpec};
+use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec, HybridViewSpec};
 use crate::targets::export_common::{event_handler_name, event_wire_aliases};
 use crate::writer::CodeWriter;
 
-use super::export_rn_ios_codec::{emit_cpp_read_expr, emit_cpp_write_expr, emit_objc_codec_helpers};
+use super::export_rn_ios_codec::{
+    emit_cpp_read_expr, emit_cpp_write_expr, emit_objc_codec_helpers, emit_objc_ns_arg_write,
+};
 
 pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
@@ -28,10 +30,15 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out);
     writeln!(out, "#import \"RCTNveComponentView.h\"");
     writeln!(out, "#include <nve/host/bin_codec.hpp>");
+    writeln!(out, "#include <algorithm>");
+    writeln!(out, "#include <cmath>");
     writeln!(out, "#include <cstdint>");
+    writeln!(out, "#include <limits>");
+    writeln!(out, "#include <optional>");
     writeln!(out, "#include <span>");
     writeln!(out, "#include <string>");
     writeln!(out, "#include <string_view>");
+    writeln!(out, "#include <type_traits>");
     writeln!(out, "#include <vector>");
     writeln!(out);
     writeln!(
@@ -42,6 +49,8 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out, "@class {name}ComponentView;");
     writeln!(out);
     writeln!(out, "#if defined(NVE_WITH_RN_FABRIC) && NVE_WITH_RN_FABRIC");
+    writeln!(out, "#include <nve/host/runtime_session.hpp>");
+    writeln!(out, "#include <nve/host/value_tree.hpp>");
     writeln!(out, "#include <mutex>");
     writeln!(out, "#import <React/RCTConversions.h>");
     writeln!(
@@ -64,19 +73,28 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out, "using namespace facebook::react;");
     writeln!(out);
 
-    emit_fabric_measure_descriptor(&mut out, name);
     emit_objc_codec_helpers(&mut out, file, view, &structs);
+    emit_encode_props_helper(&mut out, view);
+    emit_fabric_measure_descriptor(&mut out, name, &vtable_sym, !view.props.is_empty());
     writeln!(out, "#endif");
     writeln!(out);
 
     writeln!(out, "@interface {name}ComponentView : RCTNveComponentView");
     writeln!(out, "@end");
     writeln!(out);
-    writeln!(out, "@implementation {name}ComponentView");
+    writeln!(out, "@implementation {name}ComponentView {{");
+    writeln!(out, "#if defined(NVE_WITH_RN_FABRIC) && NVE_WITH_RN_FABRIC");
+    writeln!(out, "  nve::host::BinWriter _propsWriter;");
+    writeln!(out, "#endif");
+    writeln!(out, "}}");
     writeln!(out);
 
     writeln!(out, "- (instancetype)initWithFrame:(CGRect)frame {{");
     writeln!(out, "  if ((self = [super initWithFrame:frame])) {{");
+    writeln!(out, "#if defined(NVE_WITH_RN_FABRIC) && NVE_WITH_RN_FABRIC");
+    writeln!(out, "    static const auto defaultProps = std::make_shared<const {name}Props>();");
+    writeln!(out, "    _props = defaultProps;");
+    writeln!(out, "#endif");
     writeln!(out, "    __weak {name}ComponentView *weakSelf = self;");
     writeln!(
         out,
@@ -87,9 +105,6 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
         "      [weakSelf dispatchNveEventBytes:eventName payloadBytes:payloadBytes];"
     );
     writeln!(out, "    }};");
-    writeln!(out, "#if defined(NVE_WITH_RN_FABRIC) && NVE_WITH_RN_FABRIC");
-    writeln!(out, "    nveRegisterActive{name}View(self);");
-    writeln!(out, "#endif");
     writeln!(out, "  }}");
     writeln!(out, "  return self;");
     writeln!(out, "}}");
@@ -151,44 +166,120 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     out.into_string()
 }
 
-fn emit_fabric_measure_descriptor(out: &mut CodeWriter, name: &str) {
-    writeln!(out, "static std::mutex &nveActive{name}Mutex(void) {{");
-    writeln!(out, "  static std::mutex m;");
-    writeln!(out, "  return m;");
+fn emit_encode_props_helper(out: &mut CodeWriter, view: &HybridViewSpec) {
+    let name = &view.name;
+    writeln!(
+        out,
+        "static void nveEncode{name}Props(nve::host::BinWriter &writer, const {name}Props &viewProps) {{"
+    );
+    writeln!(out, "  writer.clear();");
+    if view.props.is_empty() {
+        writeln!(out, "  (void)viewProps;");
+        writeln!(out, "  auto _mark = writer.begin_map(0u);");
+        writeln!(out, "  writer.end(_mark);");
+    } else {
+        writeln!(out, "  auto _mark = writer.begin_map({});", view.props.len());
+        for prop in &view.props {
+            let key = escape_c_like_string(&prop.name);
+            let field = cpp_ident(&to_camel_case(&prop.name));
+            writeln!(out, "  writer.write_map_key(\"{key}\");");
+            emit_cpp_write_expr(
+                out,
+                "  ",
+                "writer",
+                &format!("viewProps.{field}"),
+                &prop.ty,
+                0,
+            );
+        }
+        writeln!(out, "  writer.end(_mark);");
+    }
     writeln!(out, "}}");
+    writeln!(out);
+}
+
+fn emit_fabric_measure_descriptor(
+    out: &mut CodeWriter,
+    name: &str,
+    vtable_sym: &str,
+    has_props: bool,
+) {
+    writeln!(out, "struct {name}MeasureRuntime {{");
+    writeln!(out, "  std::mutex mu;");
+    writeln!(out, "  std::optional<nve::host::RuntimeSession> session;");
+    writeln!(out, "  nve::host::BinWriter propsWriter;");
+    writeln!(out, "  nve::host::NveValueTree propsTree;");
+    writeln!(out, "  bool initialized = false;");
+    writeln!(out);
     writeln!(
         out,
-        "static __weak NveAppleComponentViewBase *gActive{name}View = nil;"
+        "  facebook::react::Size measure(const {name}Props &props, const LayoutConstraints &constraints) {{"
+    );
+    writeln!(out, "    std::lock_guard<std::mutex> lock(mu);");
+    writeln!(out, "    if (!initialized) {{");
+    writeln!(out, "      initialized = true;");
+    writeln!(
+        out,
+        "      session = nve::host::RuntimeSession::create(nve_runtime_get_interface(NVE_RUNTIME_ABI_VERSION));"
+    );
+    writeln!(out, "      if (session.has_value()) {{");
+    writeln!(out, "        (void)session->attach_app_interface(&{vtable_sym});");
+    writeln!(out, "      }}");
+    writeln!(out, "    }}");
+    writeln!(out, "    if (!session.has_value()) return constraints.clamp({{0.0f, 0.0f}});");
+    if has_props {
+        writeln!(out, "    nveEncode{name}Props(propsWriter, props);");
+        writeln!(out, "    nve::host::BinReader reader(propsWriter.bytes());");
+        writeln!(out, "    propsTree.clear();");
+        writeln!(out, "    const NveValue root = propsTree.read_value(reader);");
+        writeln!(out, "    if (reader.ok() && reader.at_end() && root.tag == NVE_VAL_MAP) {{");
+        writeln!(
+            out,
+            "      (void)session->set_props(root.data.map_val.ptr, static_cast<uint32_t>(root.data.map_val.len));"
+        );
+        writeln!(out, "    }}");
+        writeln!(out, "    propsTree.clear();");
+    } else {
+        writeln!(out, "    (void)props;");
+    }
+    writeln!(
+        out,
+        "    const float minW = std::isfinite(constraints.minimumSize.width) ? std::max(0.0f, static_cast<float>(constraints.minimumSize.width)) : 0.0f;"
     );
     writeln!(
         out,
-        "static void nveRegisterActive{name}View(NveAppleComponentViewBase *view) {{"
+        "    const float minH = std::isfinite(constraints.minimumSize.height) ? std::max(0.0f, static_cast<float>(constraints.minimumSize.height)) : 0.0f;"
     );
     writeln!(
         out,
-        "  std::lock_guard<std::mutex> lock(nveActive{name}Mutex());"
+        "    const float maxW = std::isfinite(constraints.maximumSize.width) ? static_cast<float>(constraints.maximumSize.width) : std::numeric_limits<float>::infinity();"
     );
-    writeln!(out, "  gActive{name}View = view;");
-    writeln!(out, "}}");
     writeln!(
         out,
-        "static CGSize nveMeasureActive{name}(CGFloat maxW, CGFloat maxH) {{"
+        "    const float maxH = std::isfinite(constraints.maximumSize.height) ? static_cast<float>(constraints.maximumSize.height) : std::numeric_limits<float>::infinity();"
     );
-    writeln!(out, "  NveAppleComponentViewBase *view = nil;");
-    writeln!(out, "  {{");
+    writeln!(out, "    const NveSizeConstraints c{{minW, minH, maxW, maxH}};");
     writeln!(
         out,
-        "    std::lock_guard<std::mutex> lock(nveActive{name}Mutex());"
+        "    const uint32_t flags = NVE_MEASURE_FLAG_DRY_RUN | ((std::isinf(maxW) && std::isinf(maxH)) ? NVE_MEASURE_FLAG_IDEAL : 0u);"
     );
-    writeln!(out, "    view = gActive{name}View;");
+    writeln!(out, "    NveSurfaceMeasure out{{}};");
+    writeln!(
+        out,
+        "    if (session->measure_surface(c, flags, &out) != NVE_RUNTIME_OK || !std::isfinite(out.width) || !std::isfinite(out.height)) {{"
+    );
+    writeln!(out, "      return constraints.clamp({{0.0f, 0.0f}});");
+    writeln!(out, "    }}");
+    writeln!(
+        out,
+        "    return constraints.clamp({{static_cast<Float>(std::max(0.0f, out.width)), static_cast<Float>(std::max(0.0f, out.height))}});"
+    );
     writeln!(out, "  }}");
-    writeln!(out, "  CGSize measured = CGSizeZero;");
-    writeln!(
-        out,
-        "  return (view != nil && [view measureNveSurfaceWithMaxWidth:maxW maxHeight:maxH outSize:&measured])"
-    );
-    writeln!(out, "             ? measured");
-    writeln!(out, "             : CGSizeZero;");
+    writeln!(out, "}};");
+    writeln!(out);
+    writeln!(out, "static {name}MeasureRuntime &nve{name}MeasureRuntime(void) {{");
+    writeln!(out, "  static {name}MeasureRuntime rt;");
+    writeln!(out, "  return rt;");
     writeln!(out, "}}");
     writeln!(out);
     writeln!(
@@ -198,26 +289,21 @@ fn emit_fabric_measure_descriptor(out: &mut CodeWriter, name: &str) {
     writeln!(out, " public:");
     writeln!(out, "  using {name}ShadowNode::{name}ShadowNode;");
     writeln!(out);
+    writeln!(out, "  static ShadowNodeTraits BaseTraits() {{");
+    writeln!(out, "    auto traits = {name}ShadowNode::BaseTraits();");
+    writeln!(out, "    traits.set(ShadowNodeTraits::Trait::LeafYogaNode);");
+    writeln!(out, "    traits.set(ShadowNodeTraits::Trait::MeasurableYogaNode);");
+    writeln!(out, "    return traits;");
+    writeln!(out, "  }}");
+    writeln!(out);
     writeln!(
         out,
-        "  Size measureContent(const LayoutContext &layoutContext, const LayoutConstraints &layoutConstraints) const override {{"
+        "  facebook::react::Size measureContent(const LayoutContext &layoutContext, const LayoutConstraints &layoutConstraints) const override {{"
     );
     writeln!(out, "    (void)layoutContext;");
     writeln!(
         out,
-        "    const CGFloat maxW = std::isfinite(layoutConstraints.maximumSize.width) ? layoutConstraints.maximumSize.width : CGFLOAT_MAX;"
-    );
-    writeln!(
-        out,
-        "    const CGFloat maxH = std::isfinite(layoutConstraints.maximumSize.height) ? layoutConstraints.maximumSize.height : CGFLOAT_MAX;"
-    );
-    writeln!(
-        out,
-        "    const CGSize measured = nveMeasureActive{name}(maxW, maxH);"
-    );
-    writeln!(
-        out,
-        "    return layoutConstraints.clamp({{static_cast<Float>(measured.width), static_cast<Float>(measured.height)}});"
+        "    return nve{name}MeasureRuntime().measure(getConcreteProps(), layoutConstraints);"
     );
     writeln!(out, "  }}");
     writeln!(out, "}};");
@@ -258,25 +344,10 @@ fn emit_update_props(out: &mut CodeWriter, view: &HybridViewSpec) {
     );
     writeln!(out, "  }}");
     if !view.props.is_empty() {
-        writeln!(out, "  nve::host::BinWriter writer;");
-        writeln!(out, "  auto _mark = writer.begin_map({});", view.props.len());
-        for prop in &view.props {
-            let key = escape_c_like_string(&prop.name);
-            let field = cpp_ident(&to_camel_case(&prop.name));
-            writeln!(out, "  writer.write_map_key(\"{key}\");");
-            emit_cpp_write_expr(
-                out,
-                "  ",
-                "writer",
-                &format!("newViewProps.{field}"),
-                &prop.ty,
-                0,
-            );
-        }
-        writeln!(out, "  writer.end(_mark);");
+        writeln!(out, "  nveEncode{name}Props(_propsWriter, newViewProps);");
         writeln!(
             out,
-            "  NSData *propsData = [NSData dataWithBytesNoCopy:(void *)writer.bytes().data() length:writer.bytes().size() freeWhenDone:NO];"
+            "  NSData *propsData = [NSData dataWithBytesNoCopy:(void *)_propsWriter.bytes().data() length:_propsWriter.bytes().size() freeWhenDone:NO];"
         );
         writeln!(out, "  [self applyNvePropsBytes:propsData];");
     }
@@ -300,22 +371,22 @@ fn emit_handle_command(out: &mut CodeWriter, view: &HybridViewSpec) {
             "  {kw} ([commandName isEqualToString:@\"{}\"] || [commandName isEqualToString:@\"{raw_name}\"]) {{",
             escape_c_like_string(&cname)
         );
-        writeln!(out, "    nve::host::BinWriter writer;");
-        writeln!(out, "    auto _m = writer.begin_map({});", m.params.len());
+        writeln!(out, "    _propsWriter.clear();");
+        writeln!(out, "    auto _m = _propsWriter.begin_map({});", m.params.len());
         for (pidx, p) in m.params.iter().enumerate() {
             let pkey = escape_c_like_string(&p.name);
-            writeln!(out, "    writer.write_map_key(\"{pkey}\");");
+            writeln!(out, "    _propsWriter.write_map_key(\"{pkey}\");");
             writeln!(
                 out,
                 "    if (args.count > {pidx} && ![args[{pidx}] isKindOfClass:[NSNull class]]) {{"
             );
-            emit_objc_ns_arg_write(out, "      ", "writer", &format!("args[{pidx}]"), &p.ty);
-            writeln!(out, "    }} else {{ writer.write_null(); }}");
+            emit_objc_ns_arg_write(out, "      ", "_propsWriter", &format!("args[{pidx}]"), &p.ty, 0);
+            writeln!(out, "    }} else {{ _propsWriter.write_null(); }}");
         }
-        writeln!(out, "    writer.end(_m);");
+        writeln!(out, "    _propsWriter.end(_m);");
         writeln!(
             out,
-            "    NSData *cmdData = [NSData dataWithBytesNoCopy:(void *)writer.bytes().data() length:writer.bytes().size() freeWhenDone:NO];"
+            "    NSData *cmdData = [NSData dataWithBytesNoCopy:(void *)_propsWriter.bytes().data() length:_propsWriter.bytes().size() freeWhenDone:NO];"
         );
         writeln!(
             out,
@@ -325,37 +396,6 @@ fn emit_handle_command(out: &mut CodeWriter, view: &HybridViewSpec) {
     }
     writeln!(out, "}}");
     writeln!(out);
-}
-
-fn emit_objc_ns_arg_write(
-    out: &mut CodeWriter,
-    indent: &str,
-    w: &str,
-    expr: &str,
-    ty: &HybridType,
-) {
-    match ty {
-        HybridType::Optional(inner) => emit_objc_ns_arg_write(out, indent, w, expr, inner),
-        HybridType::Bool => writeln!(out, "{indent}{w}.write_bool([(NSNumber *){expr} boolValue]);"),
-        HybridType::U8
-        | HybridType::U16
-        | HybridType::Usize
-        | HybridType::I32
-        | HybridType::U32
-        | HybridType::I64
-        | HybridType::U64
-        | HybridType::Enum(_)
-        | HybridType::ModStatus => {
-            writeln!(out, "{indent}{w}.write_i64([(NSNumber *){expr} longLongValue]);");
-        }
-        HybridType::F32 | HybridType::F64 => {
-            writeln!(out, "{indent}{w}.write_f64([(NSNumber *){expr} doubleValue]);");
-        }
-        HybridType::String => {
-            writeln!(out, "{indent}{w}.write_str([(NSString *){expr} UTF8String] ?: \"\");");
-        }
-        _ => writeln!(out, "{indent}{w}.write_null();"),
-    }
 }
 
 fn emit_dispatch_event_bytes(out: &mut CodeWriter, view: &HybridViewSpec) {

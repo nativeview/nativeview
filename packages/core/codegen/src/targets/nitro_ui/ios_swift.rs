@@ -42,9 +42,10 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
         escape_c_like_string(&vtable_sym)
     );
     writeln!(out, "  private let surfaceView: RCTNveComponentView");
+    writeln!(out, "  private var propsWriter = BinWriter()");
     writeln!(out, "  let view: UIView");
     writeln!(out, "  let layoutNode = LayoutNode()");
-    writeln!(out, "  var parentReference: (any HybridViewSpec)?");
+    writeln!(out, "  weak var parentReference: (any HybridViewSpec)?");
     writeln!(out, "  var gestureRecognizers: [any HybridGestureRecognizerSpec] = []");
     writeln!(out);
 
@@ -95,6 +96,10 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
         "      self?.handleEventBytes(eventName, payloadBytes: payloadBytes)"
     );
     writeln!(out, "    }}");
+    writeln!(
+        out,
+        "    surface.onNveIntrinsicSizeInvalidated = {{ [weak self] in self?.layoutNode.markDirty() }}"
+    );
     if !view.props.is_empty() {
         writeln!(out, "    syncProps()");
     }
@@ -124,18 +129,18 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
             .map(|p| format!("{}: {}", swift_ident(&to_camel_case(&p.name)), nitro_swift_type(&p.ty)))
             .collect();
         writeln!(out, "  func {mname}({}) throws {{", params.join(", "));
-        writeln!(out, "    var _w = BinWriter()");
-        writeln!(out, "    let _mark = _w.beginMap({})", m.params.len());
+        writeln!(out, "    propsWriter.clear()");
+        writeln!(out, "    let _mark = propsWriter.beginMap({})", m.params.len());
         for p in &m.params {
             let key = escape_c_like_string(&p.name);
             let pname = swift_ident(&to_camel_case(&p.name));
-            writeln!(out, "    try _w.writeMapKey(\"{key}\")");
-            emit_nitro_swift_write(&mut out, "    ", "_w", &pname, &p.ty, 0);
+            writeln!(out, "    try propsWriter.writeMapKey(\"{key}\")");
+            emit_nitro_swift_write(&mut out, "    ", "propsWriter", &pname, &p.ty, 0);
         }
-        writeln!(out, "    try _w.end(_mark)");
+        writeln!(out, "    try propsWriter.end(_mark)");
         writeln!(
             out,
-            "    surfaceView.dispatchNveCustomEvent(\"{}\", payloadBytes: Data(_w.bytes))",
+            "    surfaceView.dispatchNveCustomEvent(\"{}\", payloadBytes: Data(propsWriter.bytes))",
             escape_c_like_string(&m.name)
         );
         writeln!(out, "  }}");
@@ -151,19 +156,31 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "  }}");
     writeln!(out);
 
+    writeln!(out, "  private static func safeInt64(_ v: Double) -> Int64 {{");
+    writeln!(out, "    guard v.isFinite else {{ return 0 }}");
+    writeln!(out, "    if v <= Double(Int64.min) {{ return Int64.min }}");
+    writeln!(out, "    if v >= 9223372036854774784.0 {{ return Int64.max }}");
+    writeln!(out, "    return Int64(v)");
+    writeln!(out, "  }}");
+    writeln!(out);
+    writeln!(out, "  private static func safeUInt32(_ v: Double) -> Int64 {{");
+    writeln!(out, "    guard v.isFinite else {{ return 0 }}");
+    writeln!(out, "    return Int64(UInt32(truncatingIfNeeded: safeInt64(v)))");
+    writeln!(out, "  }}");
+    writeln!(out);
     writeln!(out, "  private func syncProps() {{");
     if !view.props.is_empty() {
         writeln!(out, "    do {{");
-        writeln!(out, "      var _w = BinWriter()");
-        writeln!(out, "      let _mark = _w.beginMap({})", view.props.len());
+        writeln!(out, "      propsWriter.clear()");
+        writeln!(out, "      let _mark = propsWriter.beginMap({})", view.props.len());
         for prop in &view.props {
             let key = escape_c_like_string(&prop.name);
             let field = swift_ident(&to_camel_case(&prop.name));
-            writeln!(out, "      try _w.writeMapKey(\"{key}\")");
-            emit_nitro_swift_write(&mut out, "      ", "_w", &field, &prop.ty, 0);
+            writeln!(out, "      try propsWriter.writeMapKey(\"{key}\")");
+            emit_nitro_swift_write(&mut out, "      ", "propsWriter", &field, &prop.ty, 0);
         }
-        writeln!(out, "      try _w.end(_mark)");
-        writeln!(out, "      _ = surfaceView.applyNvePropsBytes(Data(_w.bytes))");
+        writeln!(out, "      try propsWriter.end(_mark)");
+        writeln!(out, "      _ = surfaceView.applyNvePropsBytes(Data(propsWriter.bytes))");
         writeln!(out, "    }} catch {{}}");
     }
     writeln!(out, "  }}");
@@ -204,7 +221,7 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
                     let key = escape_c_like_string(&p.name);
                     let pname = swift_ident(&to_camel_case(&p.name));
                     writeln!(out, "          case \"{key}\":");
-                    emit_nitro_swift_read(&mut out, "            ", "_r", &format!("_f_{pname}"), &p.ty, 0);
+                    emit_nitro_swift_read(&mut out, file, "            ", "_r", &format!("_f_{pname}"), &p.ty, 0);
                 }
                 writeln!(out, "          default:");
                 writeln!(out, "            try _r.skipValue()");
@@ -277,7 +294,7 @@ fn emit_nitro_swift_struct_codec(
         let key = escape_c_like_string(&f.name);
         let field = swift_ident(&to_camel_case(&f.name));
         writeln!(out, "        case \"{key}\":");
-        emit_nitro_swift_read(out, "          ", "_r", &format!("_f_{field}"), &f.ty, 0);
+        emit_nitro_swift_read(out, file, "          ", "_r", &format!("_f_{field}"), &f.ty, 0);
     }
     writeln!(out, "        default:");
     writeln!(out, "          try _r.skipValue()");
@@ -316,12 +333,12 @@ fn emit_nitro_swift_write(
             writeln!(out, "{indent}}}");
         }
         HybridType::Bool => writeln!(out, "{indent}{w}.writeBool({expr})"),
+        HybridType::U32 => writeln!(out, "{indent}{w}.writeI64(Self.safeUInt32({expr}))"),
         HybridType::U8
         | HybridType::U16
         | HybridType::Usize
         | HybridType::I32
-        | HybridType::U32
-        | HybridType::ModStatus => writeln!(out, "{indent}{w}.writeI64(Int64({expr}))"),
+        | HybridType::ModStatus => writeln!(out, "{indent}{w}.writeI64(Self.safeInt64({expr}))"),
         HybridType::I64 | HybridType::U64 => writeln!(out, "{indent}{w}.writeI64({expr})"),
         HybridType::F32 | HybridType::F64 => writeln!(out, "{indent}{w}.writeF64({expr})"),
         HybridType::String => writeln!(out, "{indent}try {w}.writeStr({expr})"),
@@ -329,7 +346,9 @@ fn emit_nitro_swift_write(
             writeln!(out, "{indent}try {w}.writeBytes(Array({expr}.toData(copyIfNeeded: false)))");
         }
         HybridType::Value => {
-            writeln!(out, "{indent}{w}.raw(Array({expr}.toData(copyIfNeeded: false)))");
+            let raw = format!("_raw{depth}");
+            writeln!(out, "{indent}let {raw} = Array({expr}.toData(copyIfNeeded: false))");
+            writeln!(out, "{indent}if {raw}.isEmpty {{ {w}.writeNull() }} else {{ try BinReader.validate({raw}); {w}.raw({raw}) }}");
         }
         HybridType::Enum(_) => writeln!(out, "{indent}{w}.writeI64(Int64({expr}.rawValue))"),
         HybridType::Struct(s) => {
@@ -350,6 +369,7 @@ fn emit_nitro_swift_write(
 
 fn emit_nitro_swift_read(
     out: &mut CodeWriter,
+    file: &HybridFileSpec,
     indent: &str,
     r: &str,
     dst: &str,
@@ -359,12 +379,13 @@ fn emit_nitro_swift_read(
     match ty {
         HybridType::Optional(inner) => {
             writeln!(out, "{indent}if try {r}.peekTag() == .null {{");
-            writeln!(out, "{indent}  try {r}.readNull()");
+            writeln!(out, "{indent}  _ = try {r}.readNull()");
             writeln!(out, "{indent}  {dst} = nil");
             writeln!(out, "{indent}}} else {{");
             let tmp = format!("_val{depth}");
-            writeln!(out, "{indent}  var {tmp}: {}", nitro_swift_type(inner));
-            emit_nitro_swift_read(out, &format!("{indent}  "), r, &tmp, inner, depth + 1);
+            let def = nitro_swift_zero_default(file, inner);
+            writeln!(out, "{indent}  var {tmp}: {} = {def}", nitro_swift_type(inner));
+            emit_nitro_swift_read(out, file, &format!("{indent}  "), r, &tmp, inner, depth + 1);
             writeln!(out, "{indent}  {dst} = {tmp}");
             writeln!(out, "{indent}}}");
         }
@@ -388,9 +409,7 @@ fn emit_nitro_swift_read(
             writeln!(out, "{indent}{dst} = ArrayBuffer.copy(data: Data(try {r}.readBytes()))");
         }
         HybridType::Value => {
-            writeln!(out, "{indent}let _start{depth} = {r}.position");
-            writeln!(out, "{indent}try {r}.skipValue()");
-            writeln!(out, "{indent}{dst} = ArrayBuffer.copy(data: Data(rawBytes[_start{depth}..<{r}.position]))");
+            writeln!(out, "{indent}{dst} = ArrayBuffer.copy(data: Data(try {r}.readRawValue()))");
         }
         HybridType::Enum(e) => {
             writeln!(
@@ -410,9 +429,10 @@ fn emit_nitro_swift_read(
             writeln!(out, "{indent}  let {n} = try {r}.beginArray()");
             writeln!(out, "{indent}  var {arr}: [{elem_ty}] = []");
             writeln!(out, "{indent}  {arr}.reserveCapacity({n})");
+            let el_def = nitro_swift_zero_default(file, inner);
             writeln!(out, "{indent}  for _ in 0..<{n} {{");
-            writeln!(out, "{indent}    var {el}: {elem_ty}");
-            emit_nitro_swift_read(out, &format!("{indent}    "), r, &el, inner, depth + 1);
+            writeln!(out, "{indent}    var {el}: {elem_ty} = {el_def}");
+            emit_nitro_swift_read(out, file, &format!("{indent}    "), r, &el, inner, depth + 1);
             writeln!(out, "{indent}    {arr}.append({el})");
             writeln!(out, "{indent}  }}");
             writeln!(out, "{indent}  {dst} = {arr}");

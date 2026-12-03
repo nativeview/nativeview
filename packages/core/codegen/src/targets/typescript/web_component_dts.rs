@@ -103,6 +103,7 @@ pub(super) fn emit_web_component_dts(
     }
     writeln!(out, "  pairUrl?: string | undefined;");
     writeln!(out, "  pairToken?: string | undefined;");
+    writeln!(out, "  applyPropsBatch(patch: Partial<{name}Props>): void;");
     for m in &view.methods {
         let mname = to_camel_case(&m.name);
         let params: Vec<String> = m
@@ -236,6 +237,29 @@ pub(super) fn js_default_literal(
     Ok(Some(lit))
 }
 
+pub(super) fn is_attr_reflectable_prop(ty: &HybridType) -> bool {
+    let inner = match ty {
+        HybridType::Optional(i) => i.as_ref(),
+        o => o,
+    };
+    matches!(
+        inner,
+        HybridType::Bool
+            | HybridType::U8
+            | HybridType::U16
+            | HybridType::Usize
+            | HybridType::I32
+            | HybridType::U32
+            | HybridType::I64
+            | HybridType::U64
+            | HybridType::F32
+            | HybridType::F64
+            | HybridType::String
+            | HybridType::ModStatus
+            | HybridType::Enum(_)
+    )
+}
+
 pub(super) fn js_parse_attr_expr(
     file: &HybridFileSpec,
     prop: &HybridPropSpec,
@@ -260,17 +284,14 @@ pub(super) fn js_parse_attr_expr(
         | HybridType::U32
         | HybridType::ModStatus
         | HybridType::Enum(_) => {
-            format!("newValue === null ? {fallback} : Number.parseInt(newValue, 10)")
+            format!("_parseIntAttr(newValue, {fallback})")
         }
         HybridType::I64 | HybridType::U64 => {
-            format!("newValue === null ? {fallback} : BigInt(newValue)")
+            format!("_parseBigIntAttr(newValue, {fallback})")
         }
         HybridType::F32 | HybridType::F64 => {
-            format!("newValue === null ? {fallback} : Number.parseFloat(newValue)")
+            format!("_parseFloatAttr(newValue, {fallback})")
         }
-        HybridType::Vec(_) | HybridType::FixedArray { .. } => format!(
-            "newValue === null ? {fallback} : newValue.split(',').map((s) => s.trim()).filter(Boolean)"
-        ),
         _ => format!("newValue === null ? {fallback} : newValue"),
     };
     Ok(expr)

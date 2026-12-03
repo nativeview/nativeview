@@ -16,6 +16,7 @@ import dev.nve.components.AdversarialShadowController
 import dev.nve.components.AdversarialShadowHostView
 import dev.nve.components.AdversarialShadowMatrixEvent
 import dev.nve.components.AdversarialShadowViewManager
+import dev.nve.components.CounterBadge
 import dev.nve.components.CounterVariant
 import dev.nve.components.DataGrid
 import dev.nve.components.DataGridController
@@ -130,12 +131,13 @@ class GeneratedExportKotlinTest {
 
         assertTrue("props encoded and pushed via setProps", host.propsHistory.isNotEmpty())
         val props = decodeBinMap(host.propsHistory.last())
-        assertEquals(5, props.size)
+        assertEquals(6, props.size)
         assertEquals(5L, props["initial_count"])
         assertEquals("#2563EB", props["accent_color"])
         assertEquals(1L, props["variant"])
         assertEquals(1.5, props["step_scale"] as Double, 1e-6)
         assertEquals(true, props["disabled"])
+        assertNull(props["badge"])
 
         controller.setCount(42)
         val cmdRing = host.rings.last { it.table(0) == NveAbi.TABLE_CUSTOM }
@@ -154,7 +156,7 @@ class GeneratedExportKotlinTest {
         }
         compose.runOnIdle { inner.render() }
         compose.waitForIdle()
-        assertEquals(listOf(NveCounterCardCountChangeEvent(count = 12, delta = 3)), received)
+        assertEquals(listOf(NveCounterCardCountChangeEvent(count = 12, delta = 3, badge = null)), received)
         assertEquals(1, resets)
 
         assertNull(NveCounterCardCountChangeEvent.fromBinBytes(ByteArray(0)))
@@ -216,17 +218,38 @@ class GeneratedExportKotlinTest {
         manager.setVariant(view, 2)
         manager.setStepScale(view, 2.5f)
         manager.setDisabled(view, false)
+        manager.setBadge(
+            view,
+            SimpleReadableMap(
+                mapOf(
+                    "badgeLabel" to "PRO",
+                    "badgeColor" to 0xFF112233L.toDouble(),
+                    "variant" to 1,
+                ),
+            ),
+        )
         val decoded = decodeBinMap(view.currentPropsBinary())
         assertEquals(9L, decoded["initial_count"])
         assertEquals("#112233", decoded["accent_color"])
         assertEquals(2L, decoded["variant"])
         assertEquals(2.5, decoded["step_scale"] as Double, 1e-6)
         assertEquals(false, decoded["disabled"])
+        @Suppress("UNCHECKED_CAST")
+        val decodedBadge = decoded["badge"] as Map<String, Any?>
+        assertEquals("PRO", decodedBadge["badge_label"])
+        assertEquals(0xFF112233L, decodedBadge["badge_color"])
+        assertEquals(1L, decodedBadge["variant"])
 
         val payload = BinWriter().apply {
-            val pm = beginMap(2)
+            val pm = beginMap(3)
             writeMapKey("count"); writeI64(21)
             writeMapKey("delta"); writeI64(-4)
+            writeMapKey("badge")
+            val bm = beginMap(3)
+            writeMapKey("badge_label"); writeStr("VIP")
+            writeMapKey("badge_color"); writeI64(0xFF112233L)
+            writeMapKey("variant"); writeI64(2)
+            end(bm)
             end(pm)
         }.toByteArray()
         manager.dispatchEmittedEvent(reactContext, view, "on_count_change", payload)
@@ -234,7 +257,13 @@ class GeneratedExportKotlinTest {
         assertEquals(2, reactContext.recordedEvents.size)
         assertEquals(77, reactContext.recordedEvents[0].targetTag)
         assertEquals("topCountChange", reactContext.recordedEvents[0].eventName)
-        assertEquals(mapOf("count" to 21, "delta" to -4), reactContext.recordedEvents[0].payload)
+        assertEquals(21, reactContext.recordedEvents[0].payload["count"])
+        assertEquals(-4, reactContext.recordedEvents[0].payload["delta"])
+        @Suppress("UNCHECKED_CAST")
+        val evBadge = reactContext.recordedEvents[0].payload["badge"] as Map<String, Any?>
+        assertEquals("VIP", evBadge["badgeLabel"])
+        assertEquals(0xFF112233L.toDouble(), evBadge["badgeColor"])
+        assertEquals(2, evBadge["variant"])
         assertEquals("topReset", reactContext.recordedEvents[1].eventName)
 
         // Corrupt binary event payload aborts cleanly and NEVER dispatches a partial WritableMap
@@ -307,7 +336,8 @@ class GeneratedExportKotlinTest {
         assertTrue(gridComposeHost.propsHistory.isNotEmpty())
         assertTrue("EmptyCanvas must not call setProps", emptyComposeHost.propsHistory.isEmpty())
         val advProps = decodeBinMap(advComposeHost.propsHistory.last())
-        assertFalse("null count omitted from Compose DirectPropsWriter", advProps.containsKey("count"))
+        assertTrue("null count explicitly written to reset Some(3) -> None", advProps.containsKey("count"))
+        assertNull(advProps["count"])
         assertEquals("\$price \"quoted\"", advProps["w"])
 
         val advManager = AdversarialShadowViewManager()

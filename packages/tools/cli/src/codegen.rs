@@ -589,7 +589,7 @@ mod tests {
             r#"
 #[nve_hybrid_spec(namespace = "dev.nve.components")]
 pub mod counter_card {
-    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_counter_card_vtable")]
+    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_get_interface_counter_card")]
     pub trait NveCounterCardSpec {
         #[prop(default = 0)]
         fn initial_count(&self) -> i32;
