@@ -14,7 +14,7 @@ use nve_runtime::direct::{
 };
 use nve_system_env::{
     box_system_env_backend_host_ops, emit_system_env_theme_changed, MemorySystemEnv,
-    RawThemeSnapshot, ThemeSnapshot,
+    NveModSystemEnvHostOps, RawThemeSnapshot, ThemeSnapshot,
 };
 use nve_tables::tables::{TextContent, Typography, Visual};
 use nve_tables::TestIdExt;
@@ -23,6 +23,22 @@ use nve_ui::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
 use nve_camera_demo::{create_camera_demo_app, CameraDemoNveApp};
 
 static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+struct RegisteredSysEnv(nve_abi::OwnedHostOps<NveModSystemEnvHostOps>);
+
+impl RegisteredSysEnv {
+    fn new(sys_env: Arc<MemorySystemEnv>) -> Self {
+        let ops = box_system_env_backend_host_ops(sys_env as _);
+        assert!(ops.register_global().is_ok());
+        Self(ops)
+    }
+}
+
+impl Drop for RegisteredSysEnv {
+    fn drop(&mut self) {
+        self.0.unregister_global();
+    }
+}
 
 fn drain_and_render(
     app: &mut CameraDemoNveApp,
@@ -85,6 +101,17 @@ fn title_color(app: &CameraDemoNveApp) -> ColorRgba {
         .into()
 }
 
+fn title_font_size(app: &CameraDemoNveApp) -> f32 {
+    let store = app.surface().store();
+    let node = store
+        .get_by_test_id("cam-app-title")
+        .expect("cam-app-title must exist");
+    store
+        .try_row::<Typography>(node)
+        .expect("cam-app-title Typography row must exist")
+        .font_size()
+}
+
 fn button_label(app: &CameraDemoNveApp, test_id: &str) -> String {
     let store = app.surface().store();
     let node = store.get_by_test_id(test_id).expect("button must exist");
@@ -116,8 +143,7 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
         },
         nve_system_env::LocaleSnapshot::default(),
     ));
-    let ops = box_system_env_backend_host_ops(Arc::clone(&sys_env) as _);
-    assert!(ops.register_global().is_ok());
+    let _ops = RegisteredSysEnv::new(Arc::clone(&sys_env));
 
     let surface_token = SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen());
     let (binding, _) = DirectSurfaceBinding::new(surface_token, Arc::new(WakeBridge::new()));
@@ -203,8 +229,44 @@ fn camera_demo_follows_os_light_dark_high_contrast_and_supports_manual_toggle() 
     assert_eq!(root_canvas_bg(&app), Theme::LIGHT.surface.canvas);
     assert_eq!(title_color(&app), Theme::LIGHT.text.primary);
 
+    // Dynamic Type (`font_scale_x1000 = 1500` => 1.5x) propagates through `TextScale` trait.
+    let base_title_size = title_font_size(&app);
+    let scaled_snap = ThemeSnapshot {
+        color_scheme: None, // Unspecified: must fall back to TraitStore rather than flipping to Light/Dark!
+        contrast: ContrastLevel::Standard,
+        font_scale_x1000: 1500,
+        ..ThemeSnapshot::default()
+    };
+    app.surface_mut()
+        .traits()
+        .set::<ColorScheme>(ColorScheme::Dark);
+    sys_env.set_theme(scaled_snap);
+    assert_eq!(
+        emit_system_env_theme_changed(sink, SurfaceToken::NULL, RawThemeSnapshot::from(scaled_snap)),
+        NveModStatus::Ok
+    );
+    drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
+    assert_eq!(
+        root_canvas_bg(&app),
+        Theme::DARK.surface.canvas,
+        "RawColorScheme::Unspecified must defer to live TraitStore<ColorScheme>"
+    );
+    assert!(
+        title_font_size(&app) > base_title_size * 1.25,
+        "expected scaled title size > {:.2}, got {:.2}",
+        base_title_size * 1.25,
+        title_font_size(&app)
+    );
+
+    // Unbinding the host resets `TextScale` and falls back to TraitStore<ColorScheme>.
+    app.surface_mut()
+        .traits()
+        .set::<ColorScheme>(ColorScheme::Light);
     app.bind_direct_host(None);
-    ops.unregister_global();
+    frame += 1;
+    let _ = app.render(FrameId(frame));
+    assert_eq!(root_canvas_bg(&app), Theme::LIGHT.surface.canvas);
+    assert!((title_font_size(&app) - base_title_size).abs() < 0.05);
 }
 
 #[test]

@@ -63,9 +63,22 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 @property (nonatomic, assign) uint8_t nveOverscrollBehaviorX;
 @property (nonatomic, assign) uint8_t nveOverscrollBehaviorY;
 @property (nonatomic, assign) BOOL nveLiveScrolling;
+@property (nonatomic, assign) uint32_t nveBackgroundRgba;
 @end
 
-@implementation NveMacScrollView
+@implementation NveMacScrollView {
+  NSColor *_nveBackgroundColor;
+}
+
+- (BOOL)wantsUpdateLayer { return YES; }
+- (void)updateLayer { [super updateLayer]; self.layer.backgroundColor = _nveBackgroundColor.CGColor; }
+- (void)setNveBackgroundRgba:(uint32_t)rgba {
+  if (_nveBackgroundRgba == rgba && ((rgba >> 24u) == 0u) == (_nveBackgroundColor == nil)) return;
+  _nveBackgroundRgba = rgba;
+  _nveBackgroundColor = (rgba >> 24u) != 0u ? nve::apple::color_from_rgba(rgba) : nil;
+  self.layer.backgroundColor = _nveBackgroundColor.CGColor;
+  [self setNeedsDisplay:YES];
+}
 
 - (void)scrollWheel:(NSEvent *)event {
   if (self.superview.enclosingScrollView != nil && self.documentView != nil) {
@@ -363,12 +376,9 @@ NSArray<NSString *> *file_paths_from_pasteboard(NSPasteboard *pb) {
 
   if (node.kind == NodeKind::Scroll && [view isKindOfClass:[NSScrollView class]]) {
     NSScrollView *scroll = (NSScrollView *)view;
-    const BOOL hasBg = (node.style.background_rgba >> 24u) != 0u;
-    scroll.drawsBackground = hasBg;
-    scroll.backgroundColor = hasBg ? nve::apple::color_from_rgba(node.style.background_rgba) : NSColor.clearColor;
-    if (hasBg) scroll.layer.backgroundColor = nil;
     if ([scroll isKindOfClass:[NveMacScrollView class]]) {
       NveMacScrollView *nveScroll = (NveMacScrollView *)scroll;
+      nveScroll.nveBackgroundRgba = node.style.background_rgba;
       nveScroll.nveScrollAxes = node.scroll_axes;
       nveScroll.nveOverscrollBehaviorX = node.overscroll_behavior_x;
       nveScroll.nveOverscrollBehaviorY = node.overscroll_behavior_y;

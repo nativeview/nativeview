@@ -14,7 +14,7 @@ use nve_camera::{
     EVENT_SESSION_STATE_CHANGED, EVENT_THERMAL_STATE_CHANGED, NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_dioxus::prelude::*;
-use nve_dioxus::traits::HighContrast;
+use nve_dioxus::traits::{use_trait_store, HighContrast, TextScale};
 use nve_dioxus::{table_attr_fn, use_direct_event, use_direct_session_event};
 use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nve_system_env::{
@@ -31,75 +31,82 @@ use crate::controls::{ProOpticsAndPreviewControls, SessionAndCaptureControls};
 use crate::devices::CapabilitiesAndDevicesCard;
 use crate::state::{
     cycle_in_ring, format_camera_error, interruption_label, permission_label, session_state_label,
-    thermal_label, CameraDemoSignals, CameraLifetime, THEME_MODE_RING,
+    thermal_label, CameraDemoSignals, CameraLifetime,
 };
 
-fn appearance_from_snapshot(snap: ThemeSnapshot, fallback_scheme: ColorScheme) -> Appearance {
-    Appearance {
-        scheme: snap.color_scheme.unwrap_or(fallback_scheme),
-        contrast: snap.contrast,
-    }
-}
-
-fn query_host_appearance(host: &DirectHostHandle, fallback_scheme: ColorScheme) -> Option<Appearance> {
+fn query_host_theme(host: &DirectHostHandle) -> Option<ThemeSnapshot> {
     let env = host.peek_env()?;
     let local_async = Arc::clone(host.local_async());
     // SAFETY: `env` stays valid while bound by the active host runtime.
     let client = unsafe { DirectSystemEnvClient::from_env(env, local_async) }?;
-    let raw = client.get_theme().ok()?;
-    Some(appearance_from_snapshot(ThemeSnapshot::from(raw), fallback_scheme))
+    client.get_theme().ok().map(ThemeSnapshot::from)
 }
 
 #[component]
 pub fn CameraDemoApp() -> Element {
     let host = use_direct_host();
+    let trait_store = use_trait_store();
     let trait_scheme = use_trait::<ColorScheme>();
     let trait_hc = use_trait::<HighContrast>();
-    let trait_appearance = Appearance {
-        scheme: trait_scheme,
-        contrast: if trait_hc {
-            ContrastLevel::High
-        } else {
-            ContrastLevel::Standard
-        },
+    let trait_contrast = if trait_hc {
+        ContrastLevel::High
+    } else {
+        ContrastLevel::Standard
     };
 
-    let theme_mode = dioxus_core::use_hook(|| Signal::<ThemeMode, SyncStorage>::new_maybe_sync(ThemeMode::System));
-    let mut host_appearance =
-        dioxus_core::use_hook(|| Signal::<Option<Appearance>, SyncStorage>::new_maybe_sync(None));
-    let theme_hydrated_rev = dioxus_core::use_hook(|| Rc::new(RefCell::new(0u64)));
+    let theme_mode =
+        dioxus_core::use_hook(|| Signal::<ThemeMode, SyncStorage>::new_maybe_sync(ThemeMode::System));
+    let (mut host_theme, theme_hydrated_rev) = dioxus_core::use_hook(|| {
+        let initial = query_host_theme(&host);
+        if let Some(snap) = initial
+            && let Some(store) = &trait_store
+        {
+            store.set::<TextScale>(TextScale::sanitize(snap.font_scale()));
+        }
+        (
+            Signal::<Option<ThemeSnapshot>, SyncStorage>::new_maybe_sync(initial),
+            Rc::new(RefCell::new(host.binding_revision())),
+        )
+    });
+
     let binding_rev = host.binding_revision();
+    let mut active_snap = *host_theme.read();
     if binding_rev != *theme_hydrated_rev.borrow() {
         *theme_hydrated_rev.borrow_mut() = binding_rev;
-        let next = query_host_appearance(&host, trait_scheme);
-        if *host_appearance.peek() != next {
-            let _ = host_appearance.try_write().map(|mut w| *w = next);
+        let next = query_host_theme(&host);
+        if let Some(store) = &trait_store {
+            let scale = next.map_or(TextScale::DEFAULT, |s| TextScale::sanitize(s.font_scale()));
+            store.set::<TextScale>(scale);
         }
+        if *host_theme.peek() != next {
+            let _ = host_theme.try_write().map(|mut w| *w = next);
+        }
+        active_snap = next;
     }
 
-    let mut theme_ev_sig = host_appearance;
+    let mut theme_ev_sig = host_theme;
+    let ev_trait_store = trait_store;
     use_direct_event(
         NVE_MOD_SYSTEM_ENV_SERVICE_ID,
         EVENT_THEME_CHANGED,
         move |payload| {
             if let Ok(ev) = decode_system_env_theme_changed(payload) {
-                let fallback = theme_ev_sig
-                    .try_read()
-                    .ok()
-                    .and_then(|g| *g)
-                    .map_or(ColorScheme::Light, |a| a.scheme);
-                let next = Some(appearance_from_snapshot(
-                    ThemeSnapshot::from(ev.snapshot),
-                    fallback,
-                ));
-                if theme_ev_sig.try_read().ok().is_none_or(|g| *g != next) {
+                let snap = ThemeSnapshot::from(ev.snapshot);
+                if let Some(store) = &ev_trait_store {
+                    store.set::<TextScale>(TextScale::sanitize(snap.font_scale()));
+                }
+                let next = Some(snap);
+                if *theme_ev_sig.peek() != next {
                     let _ = theme_ev_sig.try_write().map(|mut w| *w = next);
                 }
             }
         },
     );
 
-    let os_appearance = host_appearance.read().unwrap_or(trait_appearance);
+    let os_appearance = Appearance {
+        scheme: active_snap.and_then(|s| s.color_scheme).unwrap_or(trait_scheme),
+        contrast: active_snap.map_or(trait_contrast, |s| s.contrast),
+    };
     let theme = ThemeConfig {
         mode: *theme_mode.read(),
         ..ThemeConfig::new(AppBrand::Default)
@@ -377,7 +384,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                             variant: ButtonVariant::Outline,
                             size: ButtonSize::Sm,
                             on_press: move |_| {
-                                let next = cycle_in_ring(*theme_mode.read(), &THEME_MODE_RING);
+                                let next = cycle_in_ring(*theme_mode.read(), &ThemeMode::ALL);
                                 let _ = theme_mode.try_write().map(|mut w| *w = next);
                             },
                             text { "Theme: {theme_mode.read().label()}" }

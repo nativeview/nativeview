@@ -372,19 +372,78 @@ int main() {
       CFRelease(cgWheel);
       [innerSv scrollWheel:wheelUp];
       CHECK(near(outerSv.contentView.bounds.origin.y, 100.0));  // Contain blocked wheel-up leak to outer
-      // Verify `NodeKind::Scroll` syncs `NSScrollView.drawsBackground` / `backgroundColor` (and clears it).
-      NSScrollView *innerScroll = (NSScrollView *)innerSv;
-      CHECK(!innerScroll.drawsBackground);
-      scrollNode.style.background_rgba = 0xFF141820u;
-      [scene nveUpdateNativeView:innerSv forNode:scrollNode image:nil];
-      CHECK(innerScroll.drawsBackground);
-      CHECK(innerScroll.layer.backgroundColor == nil);
-      NSColor *bgSrgb = [innerScroll.backgroundColor colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
-      CHECK(bgSrgb != nil && near(bgSrgb.redComponent, 0x20 / 255.0) &&
-            near(bgSrgb.greenComponent, 0x18 / 255.0) && near(bgSrgb.blueComponent, 0x14 / 255.0));
-      scrollNode.style.background_rgba = 0u;
-      [scene nveUpdateNativeView:innerSv forNode:scrollNode image:nil];
-      CHECK(!innerScroll.drawsBackground);
+      // Verify `NveMacScrollView` paints opaque, semi-transparent (matching NSView without double-blending),
+      // and cleared backgrounds cleanly across real AppKit `updateLayer` display passes.
+      {
+        NSWindow *bgWin = [[NSWindow alloc] initWithContentRect:NSMakeRect(0.0, 0.0, 120.0, 60.0)
+                                                      styleMask:NSWindowStyleMaskBorderless
+                                                        backing:NSBackingStoreBuffered
+                                                          defer:NO];
+        bgWin.releasedWhenClosed = NO;
+        NSView *backdrop = [[NSView alloc] initWithFrame:NSMakeRect(0.0, 0.0, 120.0, 60.0)];
+        backdrop.wantsLayer = YES;
+        backdrop.layer.backgroundColor = NSColor.blackColor.CGColor;
+        bgWin.contentView = backdrop;
+
+        nve::apple::NodeView bgScrollNode{};
+        bgScrollNode.node_id = 101u;
+        bgScrollNode.kind = nve::apple::NodeKind::Scroll;
+        bgScrollNode.style.clips_children = true;
+        NSView *sv = [scene nveCreateNativeViewForNode:bgScrollNode];
+        sv.frame = NSMakeRect(0.0, 0.0, 60.0, 60.0);
+        [backdrop addSubview:sv];
+
+        nve::apple::NodeView bgBoxNode{};
+        bgBoxNode.node_id = 102u;
+        bgBoxNode.kind = nve::apple::NodeKind::Container;
+        NSView *box = [scene nveCreateNativeViewForNode:bgBoxNode];
+        box.frame = NSMakeRect(60.0, 0.0, 60.0, 60.0);
+        [backdrop addSubview:box];
+
+        auto samplePixel = [&](NSInteger x, NSInteger y) -> NSColor * {
+          [backdrop layoutSubtreeIfNeeded];
+          [backdrop displayIfNeeded];
+          NSBitmapImageRep *rep = [backdrop bitmapImageRepForCachingDisplayInRect:backdrop.bounds];
+          [backdrop cacheDisplayInRect:backdrop.bounds toBitmapImageRep:rep];
+          return [[rep colorAtX:x y:y] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        };
+
+        // 1. Opaque color persists through displayIfNeeded / updateLayer.
+        bgScrollNode.style.background_rgba = 0xFF141820u;
+        bgBoxNode.style.background_rgba = 0xFF141820u;
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
+        [scene nveUpdateNativeView:box forNode:bgBoxNode image:nil];
+        NSColor *svOpaque = samplePixel(30, 30);
+        NSColor *boxOpaque = samplePixel(90, 30);
+        CHECK(svOpaque != nil && boxOpaque != nil);
+        CHECK(std::abs(svOpaque.redComponent - boxOpaque.redComponent) < 0.02 &&
+              std::abs(svOpaque.greenComponent - boxOpaque.greenComponent) < 0.02 &&
+              std::abs(svOpaque.blueComponent - boxOpaque.blueComponent) < 0.02);
+        CHECK(svOpaque.redComponent > 0.05);  // not cleared to black/white
+
+        // 2. Semi-transparent color matches plain NSView (no double-blending with NSClipView).
+        bgScrollNode.style.background_rgba = 0x80FFFFFFu;
+        bgBoxNode.style.background_rgba = 0x80FFFFFFu;
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
+        [scene nveUpdateNativeView:box forNode:bgBoxNode image:nil];
+        NSColor *svSemi = samplePixel(30, 30);
+        NSColor *boxSemi = samplePixel(90, 30);
+        CHECK(svSemi != nil && boxSemi != nil);
+        CHECK(std::abs(svSemi.redComponent - boxSemi.redComponent) < 0.02 &&
+              std::abs(svSemi.greenComponent - boxSemi.greenComponent) < 0.02 &&
+              std::abs(svSemi.blueComponent - boxSemi.blueComponent) < 0.02);
+
+        // 3. Clearing background_rgba to 0u renders transparent over the black backdrop.
+        bgScrollNode.style.background_rgba = 0u;
+        [scene nveUpdateNativeView:sv forNode:bgScrollNode image:nil];
+        NSColor *svClear = samplePixel(30, 30);
+        CHECK(svClear != nil && svClear.redComponent < 0.02 &&
+              svClear.greenComponent < 0.02 && svClear.blueComponent < 0.02);
+
+        [scene nveWillDestroyNativeView:sv forNodeId:101u];
+        [scene nveWillDestroyNativeView:box forNodeId:102u];
+        [bgWin close];
+      }
       [scene nveWillDestroyNativeView:innerSv forNodeId:99u];
     }
 

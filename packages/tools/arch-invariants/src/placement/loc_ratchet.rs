@@ -33,7 +33,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/flutter-plugin", 3_674),
     ("hosts/gtk-shell", 4_026),
     ("hosts/ios-shell", 1_145),
-    ("hosts/macos-shell", 2_085),
+    ("hosts/macos-shell", 2_096),
     ("hosts/qt-shell", 6_493),
     ("hosts/skia-shell", 11_165),
     ("hosts/swiftui-kit", 6_835),
