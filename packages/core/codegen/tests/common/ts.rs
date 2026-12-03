@@ -39,7 +39,11 @@ pub fn prepare_offline_host_ts_pkg(dir: &Path) -> PathBuf {
     let abi_files = generate_all_abi_files(nve_tables::tables::CORE_TABLE_DESCS)
         .expect("generate host ABI files");
 
-    for dst in [dir.join("node_modules/@nativeview/host"), dir.join("host_ts_pkg")] {
+    for dst in [
+        dir.join("node_modules/@nativeview/host"),
+        dir.join("node_modules/@nve/web"),
+        dir.join("host_ts_pkg"),
+    ] {
         super::copy_tree(&src.join("src"), &dst.join("src"));
         std::fs::copy(src.join("package.json"), dst.join("package.json"))
             .expect("copy host-ts package.json");
@@ -61,7 +65,9 @@ pub fn prepare_offline_host_ts_pkg(dir: &Path) -> PathBuf {
 const target = new URL('./host_ts_pkg/src/index.ts', import.meta.url).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === '@nativeview/host') return { url: target, shortCircuit: true };
+    if (specifier === '@nativeview/host' || specifier === '@nve/web') {
+      return { url: target, shortCircuit: true };
+    }
     return nextResolve(specifier, context);
   },
 });

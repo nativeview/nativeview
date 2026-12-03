@@ -1,0 +1,7 @@
+ios/nve-host/
+ios/*.xcframework/
+android/src/main/jniLibs/
+example/node_modules/
+example/.nitro/
+example/android/build/
+example/ios/build/

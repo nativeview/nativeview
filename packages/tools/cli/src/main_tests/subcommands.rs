@@ -193,6 +193,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
             package,
             target,
             shell,
+            kit,
             platforms,
             release,
             out,
@@ -203,6 +204,7 @@ fn cli_parses_codegen_docs_prerender_build_run_progress_and_errors() {
             assert!(package.is_none());
             assert_eq!(target.as_deref(), Some("macos"));
             assert_eq!(shell.as_deref(), Some("skia"));
+            assert!(kit.is_none());
             assert!(platforms.is_none());
             assert!(release);
             assert_eq!(out, Some(PathBuf::from("/tmp/cam-out")));

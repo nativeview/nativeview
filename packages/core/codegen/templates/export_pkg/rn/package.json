@@ -1,0 +1,34 @@
+{
+  "name": {{ name }},
+  "version": {{ version }},
+  "description": {{ description }},
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": [
+    "src",
+    "ios",
+    "android",
+    {{ podspec_file }}
+  ],
+  "peerDependencies": {
+    "@nve/react-native": ">=0.1.0",
+    "react": ">=19.0.0",
+    "react-native": ">=0.87.0"
+  },
+  "codegenConfig": {
+    "name": {{ codegen_name }},
+    "type": "components",
+    "jsSrcsDir": "src",
+    "ios": {
+      "componentProvider": {
+{%- for entry in ios_component_providers %}
+        {{ entry.view_name }}: {{ entry.component_view }}{% if !loop.last %},{% endif %}
+{%- endfor %}
+      }
+    },
+    "android": {
+      "javaPackageName": {{ android_package }}
+    }
+  }
+}

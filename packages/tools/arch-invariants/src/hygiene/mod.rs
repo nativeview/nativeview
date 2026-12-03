@@ -80,11 +80,10 @@ pub fn check_backlog_open_only(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
-/// Askama template directories (`nve-codegen` & `nve-cli`): templates carry the `@generated`
+/// Askama template directories (`nve-codegen`): templates carry the `@generated`
 /// banner of the files they render; they are sources, not generated output.
 const ASKAMA_TEMPLATE_DIRS: &[&str] = &[
     "packages/core/codegen/templates/",
-    "packages/tools/cli/templates/",
 ];
 
 pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {

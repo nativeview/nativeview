@@ -112,6 +112,14 @@ pub const APPROVED_HOST_CMAKE_TARGETS: &[(&str, &str)] = &[
     ("hosts/windows-shell/CMakeLists.txt", "nve_rnw_component"),
 ];
 
+/// Approved thin host-kit autolinking wrapper targets in `hosts/{rn-kit,nitro-ui-kit}` (re-exporting
+/// `packages/backends/*` & `packages/core/host-*` with zero capability logic in `hosts/`).
+pub const APPROVED_HOST_KIT_TARGETS: &[(&str, &str)] = &[
+    ("hosts/nitro-ui-kit/Package.swift", "NveAppleHost"),
+    ("hosts/nitro-ui-kit/Package.swift", "NveHost"),
+    ("hosts/rn-kit/android/build.gradle", "com.android.library"),
+];
+
 /// Core CMake `nve::*` targets that backends are always allowed to link.
 pub const CORE_CMAKE_NVE_TARGETS: &[&str] = &[
     "nve::host_cxx",

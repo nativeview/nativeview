@@ -93,6 +93,7 @@ pub(crate) struct AppBuildOptions {
     pub package: Option<String>,
     pub target: Option<String>,
     pub shell: Option<String>,
+    pub kit: Option<String>,
     pub platforms: Option<String>,
     pub release: bool,
     pub out: Option<PathBuf>,
@@ -453,6 +454,28 @@ fn prepare_build_plan(
 }
 
 pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
+    if let Some(kit) = opts.kit.as_deref() {
+        if opts.app_path.is_some()
+            || opts.package.is_some()
+            || opts.target.is_some()
+            || opts.shell.is_some()
+        {
+            return Err(
+                "--kit cannot be combined with APP_PATH, --package, --target, or --shell"
+                    .to_owned(),
+            );
+        }
+        return super::export_pkg::kit_runtime::run_kit_runtime_build(
+            kit,
+            opts.platforms.as_deref(),
+            opts.release,
+            opts.out.as_deref(),
+            opts.sdk_root.as_deref(),
+            opts.dry_run,
+            cwd,
+        );
+    }
+
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
     let (app, sdk_root, manifest, plan) = prepare_build_plan(
         &selector,

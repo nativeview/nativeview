@@ -48,7 +48,21 @@ pub(crate) struct BuildArtifactSpec {
 impl BuildArtifactSpec {
     /// Builds the `cargo` argument list (excluding `cargo` itself and `--message-format=...`).
     pub(crate) fn cargo_args(&self) -> Vec<String> {
-        let use_rustc = self.crate_type_override.is_some();
+        self.cargo_base_args(false)
+    }
+
+    /// Builds the full `cargo rustc ... -- <rustc_args>` argument list for display or dry-run plans.
+    pub(crate) fn cargo_args_with_rustc(&self, rustc_args: &[String]) -> Vec<String> {
+        let mut args = self.cargo_base_args(!rustc_args.is_empty());
+        if !rustc_args.is_empty() {
+            args.push("--".to_owned());
+            args.extend(rustc_args.iter().cloned());
+        }
+        args
+    }
+
+    fn cargo_base_args(&self, force_rustc: bool) -> Vec<String> {
+        let use_rustc = force_rustc || self.crate_type_override.is_some();
         let mut args = vec![if use_rustc { "rustc" } else { "build" }.to_owned()];
         if let Some(mp) = &self.manifest_path {
             args.push("--manifest-path".to_owned());
@@ -221,10 +235,11 @@ pub(crate) fn run_cargo_json_command(
     Ok(out.stdout)
 }
 
-/// Executes [`BuildArtifactSpec`] and returns the matched artifact plus sibling `filenames` from
-/// Cargo JSON output.
-pub(crate) fn build_artifact_with_siblings(
+/// Executes [`BuildArtifactSpec`] with optional trailing `rustc` flags (after `--`) and returns
+/// the matched artifact plus sibling `filenames` from Cargo JSON output.
+pub(crate) fn build_artifact_with_siblings_and_rustc_args(
     spec: &BuildArtifactSpec,
+    rustc_args: &[String],
 ) -> Result<(PathBuf, Vec<PathBuf>), String> {
     let mut cmd = ProcessCommand::new("cargo");
     if spec.working_dir.is_dir() {
@@ -236,10 +251,23 @@ pub(crate) fn build_artifact_with_siblings(
         preserve_relative_cargo_target_dir(&mut cmd);
     }
     cmd.envs(&spec.env);
-    let args = spec.cargo_args();
-    cmd.args(&args);
-    let desc = format!("cargo {}", args.join(" "));
-    let stdout = run_cargo_json_command(&mut cmd, &desc)?;
+    let base_args = spec.cargo_base_args(!rustc_args.is_empty());
+    cmd.args(&base_args);
+    cmd.arg("--message-format=json-render-diagnostics");
+    if !rustc_args.is_empty() {
+        cmd.arg("--");
+        cmd.args(rustc_args);
+    }
+    let desc = format!("cargo {}", spec.cargo_args_with_rustc(rustc_args).join(" "));
+    let out = cmd
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("failed to invoke `{desc}`: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("`{desc}` failed with {}", out.status));
+    }
+    let stdout = out.stdout;
     let (path, siblings) = match spec.kind {
         ArtifactKind::Cdylib => parse_lib_artifact_with_siblings_from_json(
             &stdout,
@@ -268,6 +296,22 @@ pub(crate) fn build_artifact_with_siblings(
         ));
     }
     Ok((path, siblings))
+}
+
+/// Executes [`BuildArtifactSpec`] and returns the matched artifact plus sibling `filenames` from
+/// Cargo JSON output.
+pub(crate) fn build_artifact_with_siblings(
+    spec: &BuildArtifactSpec,
+) -> Result<(PathBuf, Vec<PathBuf>), String> {
+    build_artifact_with_siblings_and_rustc_args(spec, &[])
+}
+
+/// Executes [`BuildArtifactSpec`] with trailing `rustc` flags and returns the authoritative artifact path.
+pub(crate) fn build_artifact_with_rustc_args(
+    spec: &BuildArtifactSpec,
+    rustc_args: &[String],
+) -> Result<PathBuf, String> {
+    build_artifact_with_siblings_and_rustc_args(spec, rustc_args).map(|(p, _)| p)
 }
 
 /// Executes [`BuildArtifactSpec`] and returns the authoritative Cargo-reported artifact path.

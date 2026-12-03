@@ -166,7 +166,10 @@ pub(crate) enum Commands {
         /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nve.toml [app.shell]`).
         #[arg(long)]
         shell: Option<String>,
-        /// Comma-separated mobile native slices for `--target rn-pkg` / `nitro-ui-pkg` (`ios-sim`, `ios-device`, `ios`, `android`, `android-arm64`, `android-x86_64`, `all`, `none`).
+        /// Build a shared mobile host runtime kit (`rn` | `nitro-ui`) with `NveRuntime.xcframework` and `libnve_android_shell.so`.
+        #[arg(long)]
+        kit: Option<String>,
+        /// Comma-separated mobile native slices for `--target rn-pkg` / `nitro-ui-pkg` / `--kit` (`ios-sim`, `ios-device`, `ios`, `android`, `android-arm64`, `android-x86_64`, `all`, `none`).
         #[arg(long)]
         platforms: Option<String>,
         /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).
@@ -485,6 +488,7 @@ fn main() {
             package,
             target,
             shell,
+            kit,
             platforms,
             release,
             out,
@@ -495,6 +499,7 @@ fn main() {
             package,
             target,
             shell,
+            kit,
             platforms,
             release,
             out,

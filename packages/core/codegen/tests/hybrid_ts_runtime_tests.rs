@@ -91,7 +91,7 @@ pub mod ledger_defaults {
 
     assert!(js.contains("BinWriter"));
     assert!(js.contains("BinReader"));
-    assert!(js.contains("from '@nativeview/host';"));
+    assert!(js.contains("from '@nve/web';"));
     assert!(!js.contains("attachShadow"), "must mount in Light DOM");
     // `f64` with integer default emits a JS float number literal, never a BigInt `...n`.
     assert!(js.contains("'scale': 1.0,"));

@@ -132,6 +132,7 @@ pub const RATCHET_TABLES: &[RatchetTable] = &[
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "HOST_SDK_TARGETS_BASELINE", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_BACKEND_MODULE_DEPS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_CMAKE_TARGETS", Direction::ShrinkOnly, pair_row),
+    table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "APPROVED_HOST_KIT_TARGETS", Direction::ShrinkOnly, pair_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "CORE_CMAKE_NVE_TARGETS", Direction::ShrinkOnly, first_str_row),
     table("packages/tools/arch-invariants/src/manifest_boundaries/baseline.rs", "TRANSITIONAL_ALLOWED_TARGETS", Direction::ShrinkOnly, first_str_row),
 ];

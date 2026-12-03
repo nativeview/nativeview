@@ -3238,7 +3238,6 @@ dependencies = [
 name = "nve-cli"
 version = "0.1.0"
 dependencies = [
- "askama",
  "bytes",
  "clap",
  "criterion",

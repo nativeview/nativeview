@@ -495,7 +495,6 @@ public struct RichCardUpdateEvent {
     public let payload: ArrayBuffer
 }
 open class HybridNativeRichCardSpec { public init() throws {} }
-public func nve_export_interface_rich_card() -> (@convention(c) (UInt32) -> UnsafeRawPointer?)? { nil }
 public final class RCTNveComponentView: UIView {
     public var nveSurfaceId: UInt32 { 1 }
     public var onNveEventBytes: ((String, Data) -> Void)?
@@ -600,7 +599,6 @@ public struct KwCardPickEvent {
 public protocol HybridNativeKwCardSpec_protocol: HybridViewSpec_protocol {}
 open class HybridNativeKwCardSpec_base: HybridViewSpec_base {}
 public typealias HybridNativeKwCardSpec = HybridNativeKwCardSpec_protocol & HybridNativeKwCardSpec_base
-public func nve_export_interface_kw_card() -> (@convention(c) (UInt32) -> UnsafeRawPointer?)? { nil }
 public final class RCTNveComponentView: UIView {
     public var nveSurfaceId: UInt32 { 1 }
     public var onNveEventBytes: ((String, Data) -> Void)?

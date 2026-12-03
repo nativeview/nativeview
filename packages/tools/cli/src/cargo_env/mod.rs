@@ -12,9 +12,9 @@ use std::sync::OnceLock;
 
 pub(crate) use app_context::{resolve_app_and_sdk, AppContext, AppSelector, NveSdkRoot};
 pub(crate) use artifact::{
-    build_artifact, build_artifact_with_siblings, build_package_cdylib, build_package_cdylib_in,
-    build_workspace_bin_in, parse_cdylib_artifact_from_json, run_cargo_json_command, ArtifactKind,
-    BuildArtifactSpec,
+    build_artifact, build_artifact_with_rustc_args, build_artifact_with_siblings,
+    build_package_cdylib, build_package_cdylib_in, build_workspace_bin_in,
+    parse_cdylib_artifact_from_json, run_cargo_json_command, ArtifactKind, BuildArtifactSpec,
 };
 #[cfg(test)]
 pub(crate) use artifact::parse_bin_artifact_from_json;

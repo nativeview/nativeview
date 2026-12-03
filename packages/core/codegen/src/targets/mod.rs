@@ -5,6 +5,7 @@ pub use nve_hybrid_spec::model::{batch_model, direct_model};
 pub mod c_cpp;
 pub mod dart;
 pub(crate) mod export_common;
+pub mod export_pkg;
 pub mod kotlin_java;
 pub mod nitro_ui;
 pub mod rust;

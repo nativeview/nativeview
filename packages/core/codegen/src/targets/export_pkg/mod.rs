@@ -1,0 +1,492 @@
+//! Pure, deterministic package manifest, entrypoint, Apple export anchor, and dynamic iOS
+//! `.framework` `Info.plist` emitters for `web-pkg`, `rn-pkg`, and `nitro-ui-pkg`.
+//!
+//! Backed by compile-time checked Askama templates under `packages/core/codegen/templates/export_pkg/`.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+
+use askama::Template;
+
+use crate::error::CodegenError;
+use crate::naming::{to_pascal_case, web_component_tag};
+use crate::schema::hybrid::HybridFileSpec;
+use crate::targets::export_common::{nitro_ios_anchor_fn, rn_codegen_spec_name};
+
+fn render_template(template: &impl Template, label: &str) -> Result<String, CodegenError> {
+    let mut out = template
+        .render()
+        .map_err(|e| CodegenError::validation(format!("failed to render {label} template: {e}")))?;
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    if out.contains('\r') {
+        return Err(CodegenError::validation(format!(
+            "rendered {label} template contains a carriage return"
+        )));
+    }
+    Ok(out)
+}
+
+/// Encodes `value` as a valid RFC 8259 JSON string literal without depending on `serde_json`.
+fn json_str(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for ch in value.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0C}' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", c as u32);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn xml_escape(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Common metadata for rendering an embeddable package manifest.
+#[derive(Debug, Clone, Copy)]
+pub struct ExportPackageMeta<'a> {
+    pub npm_package_name: &'a str,
+    pub version: &'a str,
+    pub primary_view_name: &'a str,
+    pub ios_module_name: &'a str,
+    pub android_package: &'a str,
+}
+
+/// Metadata for rendering an iOS dynamic `.framework` `Info.plist`.
+#[derive(Debug, Clone, Copy)]
+pub struct IosFrameworkPlistMeta<'a> {
+    pub framework_name: &'a str,
+    pub bundle_id: &'a str,
+    pub version: &'a str,
+    pub min_ios: &'a str,
+    /// Apple `CFBundleSupportedPlatforms` entry: `"iPhoneSimulator"` or `"iPhoneOS"`.
+    pub platform_name: &'a str,
+}
+
+// ===========================================================================
+// `web-pkg` manifests (thin package; depends on peer `@nve/web`)
+// ===========================================================================
+
+struct WebViewEntry<'a> {
+    name: &'a str,
+    tag: String,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/web/index.ts", escape = "none")]
+struct WebIndexTsTemplate<'a> {
+    views: Vec<WebViewEntry<'a>>,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/web/package.json", escape = "none")]
+struct WebPackageJsonTemplate {
+    name: String,
+    version: String,
+    description: String,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/web/tsconfig.json", escape = "none")]
+struct WebTsconfigJsonTemplate;
+
+/// Emits `<pkg>/src/index.ts` re-exporting every custom element, React wrapper, and type.
+pub fn emit_web_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenError> {
+    let views = spec
+        .views
+        .iter()
+        .map(|v| WebViewEntry {
+            name: &v.name,
+            tag: web_component_tag(&v.name),
+        })
+        .collect();
+    render_template(&WebIndexTsTemplate { views }, "export_pkg/web/index.ts")
+}
+
+/// Emits `<pkg>/package.json` for `--target web-pkg` declaring `@nve/web` as a peerDependency.
+pub fn emit_web_pkg_package_json(meta: &ExportPackageMeta<'_>) -> Result<String, CodegenError> {
+    let description = format!(
+        "Embeddable NVE Web Component & React package for {}",
+        meta.primary_view_name
+    );
+    render_template(
+        &WebPackageJsonTemplate {
+            name: json_str(meta.npm_package_name),
+            version: json_str(meta.version),
+            description: json_str(&description),
+        },
+        "export_pkg/web/package.json",
+    )
+}
+
+/// Emits `<pkg>/tsconfig.json` for strict typechecking of the generated `web-pkg`.
+pub fn emit_web_pkg_tsconfig_json() -> Result<String, CodegenError> {
+    render_template(&WebTsconfigJsonTemplate, "export_pkg/web/tsconfig.json")
+}
+
+// ===========================================================================
+// `rn-pkg` manifests (thin Fabric package; depends on `@nve/react-native`)
+// ===========================================================================
+
+struct RnIndexViewEntry<'a> {
+    name: &'a str,
+    has_methods: bool,
+    event_types: Vec<String>,
+    shared_types: String,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/rn/index.ts", escape = "none")]
+struct RnIndexTsTemplate<'a> {
+    single_view: Option<&'a str>,
+    views: Vec<RnIndexViewEntry<'a>>,
+}
+
+struct RnComponentProviderEntry {
+    view_name: String,
+    component_view: String,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/rn/package.json", escape = "none")]
+struct RnPackageJsonTemplate {
+    name: String,
+    version: String,
+    description: String,
+    podspec_file: String,
+    codegen_name: String,
+    ios_component_providers: Vec<RnComponentProviderEntry>,
+    android_package: String,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/rn/podspec.rb", escape = "none")]
+struct RnPodspecTemplate<'a> {
+    mod_name: &'a str,
+    min_ios: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/rn/build.gradle", escape = "none")]
+struct RnAndroidBuildGradleTemplate<'a> {
+    ns: &'a str,
+    min_sdk: u32,
+    target_sdk: u32,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/rn/AndroidManifest.xml", escape = "none")]
+struct AndroidLibraryManifestXmlTemplate;
+
+/// Emits `<pkg>/src/index.ts` re-exporting every Fabric NativeComponent & Commands handle
+/// (aliased exports for multi-view specs avoid `TS2308` collisions on `NativeProps`/`Commands`).
+pub fn emit_rn_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenError> {
+    if spec.views.len() == 1 {
+        return render_template(
+            &RnIndexTsTemplate {
+                single_view: Some(&spec.views[0].name),
+                views: Vec::new(),
+            },
+            "export_pkg/rn/index.ts",
+        );
+    }
+    let mut exported_types = BTreeSet::new();
+    let mut views = Vec::with_capacity(spec.views.len());
+    for view in &spec.views {
+        let event_types: Vec<String> = view
+            .events
+            .iter()
+            .filter(|ev| !ev.params.is_empty())
+            .map(|ev| {
+                format!(
+                    "{}Event",
+                    to_pascal_case(ev.name.strip_prefix("on_").unwrap_or(&ev.name))
+                )
+            })
+            .collect();
+        let (enums, structs) = view.referenced_types(spec);
+        let shared: Vec<&str> = enums
+            .iter()
+            .map(|e| e.name.as_str())
+            .chain(structs.iter().map(|s| s.name.as_str()))
+            .filter(|t| exported_types.insert((*t).to_owned()))
+            .collect();
+        views.push(RnIndexViewEntry {
+            name: &view.name,
+            has_methods: !view.methods.is_empty(),
+            event_types,
+            shared_types: shared.join(", "),
+        });
+    }
+    render_template(
+        &RnIndexTsTemplate {
+            single_view: None,
+            views,
+        },
+        "export_pkg/rn/index.ts",
+    )
+}
+
+/// Emits `<pkg>/package.json` with React Native Fabric `codegenConfig` and `@nve/react-native` peer.
+pub fn emit_rn_pkg_package_json(
+    spec: &HybridFileSpec,
+    meta: &ExportPackageMeta<'_>,
+) -> Result<String, CodegenError> {
+    let codegen_name = rn_codegen_spec_name(spec);
+    let ios_component_providers = spec
+        .views
+        .iter()
+        .map(|view| RnComponentProviderEntry {
+            view_name: json_str(&view.name),
+            component_view: json_str(&format!("{}ComponentView", view.name)),
+        })
+        .collect();
+    let description = format!(
+        "Embeddable NVE React Native Fabric package for {}",
+        meta.primary_view_name
+    );
+    let podspec_file = format!("{}.podspec", meta.ios_module_name);
+    render_template(
+        &RnPackageJsonTemplate {
+            name: json_str(meta.npm_package_name),
+            version: json_str(meta.version),
+            description: json_str(&description),
+            podspec_file: json_str(&podspec_file),
+            codegen_name: json_str(&codegen_name),
+            ios_component_providers,
+            android_package: json_str(meta.android_package),
+        },
+        "export_pkg/rn/package.json",
+    )
+}
+
+/// Emits thin `<pkg>/<IosModuleName>.podspec` depending on `NveReactNative`.
+pub fn emit_rn_podspec(ios_module_name: &str, min_ios: &str) -> Result<String, CodegenError> {
+    render_template(
+        &RnPodspecTemplate {
+            mod_name: ios_module_name,
+            min_ios,
+        },
+        "export_pkg/rn/podspec.rb",
+    )
+}
+
+/// Emits thin `<pkg>/android/build.gradle` depending on `:nve_react-native` (zero Compose).
+pub fn emit_rn_android_build_gradle(
+    android_package: &str,
+    min_sdk: u32,
+    target_sdk: u32,
+) -> Result<String, CodegenError> {
+    render_template(
+        &RnAndroidBuildGradleTemplate {
+            ns: android_package,
+            min_sdk,
+            target_sdk,
+        },
+        "export_pkg/rn/build.gradle",
+    )
+}
+
+/// Emits AGP 8+ clean library `<pkg>/android/src/main/AndroidManifest.xml`.
+pub fn emit_android_library_manifest_xml() -> Result<String, CodegenError> {
+    render_template(
+        &AndroidLibraryManifestXmlTemplate,
+        "export_pkg/rn/AndroidManifest.xml",
+    )
+}
+
+// ===========================================================================
+// `nitro-ui-pkg` manifests (thin bare package; depends on `@nve/nitro-ui`)
+// ===========================================================================
+
+#[derive(Template)]
+#[template(path = "export_pkg/nitro_ui/index.ts", escape = "none")]
+struct NitroIndexTsTemplate<'a> {
+    views: Vec<&'a str>,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/nitro_ui/package.json", escape = "none")]
+struct NitroPackageJsonTemplate {
+    name: String,
+    version: String,
+    description: String,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/nitro_ui/Package.swift", escape = "none")]
+struct NitroPackageSwiftTemplate<'a> {
+    mod_name: &'a str,
+    ios_plat: String,
+    views: Vec<&'a str>,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/nitro_ui/build.gradle", escape = "none")]
+struct NitroAndroidBuildGradleTemplate;
+
+/// Emits `<pkg>/src/index.ts` re-exporting every Nitro UI view registration and typed spec.
+pub fn emit_nitro_pkg_index_ts(spec: &HybridFileSpec) -> Result<String, CodegenError> {
+    let views = spec.views.iter().map(|v| v.name.as_str()).collect();
+    render_template(&NitroIndexTsTemplate { views }, "export_pkg/nitro_ui/index.ts")
+}
+
+/// Emits `<pkg>/package.json` matching `margelo/nitro-ui` 0.3.0 bare packages with `@nve/nitro-ui` peer.
+pub fn emit_nitro_pkg_package_json(meta: &ExportPackageMeta<'_>) -> Result<String, CodegenError> {
+    let description = format!(
+        "Embeddable NVE Nitro UI bare package for {}",
+        meta.primary_view_name
+    );
+    render_template(
+        &NitroPackageJsonTemplate {
+            name: json_str(meta.npm_package_name),
+            version: json_str(meta.version),
+            description: json_str(&description),
+        },
+        "export_pkg/nitro_ui/package.json",
+    )
+}
+
+fn swift_ios_platform_spec(min_ios: &str) -> String {
+    // NitroUI 0.3.0 hardcodes `platforms: [.iOS(.v16)]` in `.nitro/app/Package.swift`;
+    // SwiftPM rejects any dependency whose minimum iOS platform exceeds the host app's.
+    let major = min_ios
+        .split('.')
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(16)
+        .min(16);
+    format!(".iOS(.v{major})")
+}
+
+/// Emits thin `<pkg>/Package.swift` depending on sibling `../nve-nitro-ui` (`NveHost`, `NveAppleHost`)
+/// plus this component's dynamic `<Mod>.xcframework` and `<Mod>Anchor` C target.
+pub fn emit_nitro_package_swift(
+    spec: &HybridFileSpec,
+    ios_module_name: &str,
+    min_ios: &str,
+) -> Result<String, CodegenError> {
+    let views = spec.views.iter().map(|v| v.name.as_str()).collect();
+    render_template(
+        &NitroPackageSwiftTemplate {
+            mod_name: ios_module_name,
+            ios_plat: swift_ios_platform_spec(min_ios),
+            views,
+        },
+        "export_pkg/nitro_ui/Package.swift",
+    )
+}
+
+/// Emits thin `<pkg>/android/build.gradle` registering ONLY this component's `src/main/jniLibs`.
+pub fn emit_nitro_android_build_gradle() -> Result<String, CodegenError> {
+    render_template(
+        &NitroAndroidBuildGradleTemplate,
+        "export_pkg/nitro_ui/build.gradle",
+    )
+}
+
+// ===========================================================================
+// Shared Apple export anchor & dynamic `.framework` `Info.plist`
+// ===========================================================================
+
+#[derive(Template)]
+#[template(path = "export_pkg/apple/NveExportAnchor.h", escape = "none")]
+struct AppleExportAnchorHTemplate {
+    anchors: Vec<String>,
+}
+
+struct ExportAnchorEntry {
+    anchor: String,
+    symbol: String,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/apple/NveExportAnchor.m", escape = "none")]
+struct AppleExportAnchorMTemplate {
+    extern_symbols: Vec<String>,
+    entries: Vec<ExportAnchorEntry>,
+}
+
+#[derive(Template)]
+#[template(path = "export_pkg/apple/Info.plist", escape = "none")]
+struct IosFrameworkInfoPlistTemplate {
+    framework_name: String,
+    bundle_id: String,
+    version: String,
+    min_ios: String,
+    platform_name: String,
+}
+
+/// Emits `NveExportAnchor.h` declaring C anchor functions returning each view's `nve_get_interface*`
+/// function pointer (prevents dead-stripping; never anchors `nve_runtime_get_interface`).
+pub fn emit_apple_export_anchor_h(spec: &HybridFileSpec) -> Result<String, CodegenError> {
+    let anchors = spec.views.iter().map(|v| nitro_ios_anchor_fn(&v.name)).collect();
+    render_template(
+        &AppleExportAnchorHTemplate { anchors },
+        "export_pkg/apple/NveExportAnchor.h",
+    )
+}
+
+/// Emits `NveExportAnchor.m` directly referencing `&<vtable_sym>` for each exported view so `ld`
+/// retains every view's `nve_get_interface*` symbol from `<Mod>.xcframework`.
+pub fn emit_apple_export_anchor_m(spec: &HybridFileSpec) -> Result<String, CodegenError> {
+    let mut extern_symbols = Vec::new();
+    let mut entries = Vec::with_capacity(spec.views.len());
+    for view in &spec.views {
+        let symbol = view.vtable_symbol(spec);
+        if !extern_symbols.contains(&symbol) {
+            extern_symbols.push(symbol.clone());
+        }
+        entries.push(ExportAnchorEntry {
+            anchor: nitro_ios_anchor_fn(&view.name),
+            symbol,
+        });
+    }
+    render_template(
+        &AppleExportAnchorMTemplate {
+            extern_symbols,
+            entries,
+        },
+        "export_pkg/apple/NveExportAnchor.m",
+    )
+}
+
+/// Emits a minimal valid `Info.plist` for a dynamic iOS `.framework` slice inside an `.xcframework`.
+pub fn emit_ios_framework_info_plist(
+    meta: &IosFrameworkPlistMeta<'_>,
+) -> Result<String, CodegenError> {
+    render_template(
+        &IosFrameworkInfoPlistTemplate {
+            framework_name: xml_escape(meta.framework_name),
+            bundle_id: xml_escape(meta.bundle_id),
+            version: xml_escape(meta.version),
+            min_ios: xml_escape(meta.min_ios),
+            platform_name: xml_escape(meta.platform_name),
+        },
+        "export_pkg/apple/Info.plist",
+    )
+}

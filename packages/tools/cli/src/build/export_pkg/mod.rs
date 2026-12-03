@@ -1,5 +1,6 @@
 //! Turnkey embeddable package builders (`nve build --target web-pkg | rn-pkg | nitro-ui-pkg`).
 
+pub(crate) mod kit_runtime;
 pub(crate) mod manifests;
 pub(crate) mod native_libs;
 pub(crate) mod native_pkg;

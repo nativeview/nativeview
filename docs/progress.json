@@ -1056,6 +1056,15 @@
         ]
       },
       {
+        "id": "nitro-ui-kit",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Shared bare margelo/nitro-ui 0.3.0 runtime kit (@nve/nitro-ui): exports NveHost + NveAppleHost SwiftPM products over dynamic NveRuntime.xcframework, :runtime Android Java/jniLibs wiring, and runnable example app.",
+        "gaps": [
+          "Automated NitroUI iOS Simulator and Android Emulator E2E runs pending."
+        ]
+      },
+      {
         "id": "qt-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -1065,12 +1074,30 @@
         ]
       },
       {
+        "id": "rn-kit",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Shared React Native Fabric runtime kit (@nve/react-native): NveReactNative CocoaPod over dynamic NveRuntime.xcframework, pure-ViewGroup :nve_react-native Android library (zero Compose), and runnable RN 0.88 example app.",
+        "gaps": [
+          "Automated React Native Fabric iOS Simulator and Android Emulator E2E runs pending."
+        ]
+      },
+      {
         "id": "skia-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
         "summary": "Binary-only winit multi-surface desktop host: shared NveAppModule, headless zero-GPU controller pumping, AppPresence residency, flyout hibernation, single-DirectContext GPU Skia + softbuffer fallback, drop-order-safe abandonment recovery, macOS wake/memory-pressure observers, full IME/text editing, accesskit_winit + nve-accessibility, Direct-FFI OS modules (incl. desktop-menu v2 and app-scene), Frame-0 boot, and MotionDriver.",
         "gaps": [
           "Live Linux/Windows Vulkan and D3D12 driver-reset tests remain open."
+        ]
+      },
+      {
+        "id": "web-kit",
+        "level": "L1",
+        "disposition": "keep-and-harden",
+        "summary": "Shared browser runtime kit (@nve/web): re-exports packages/core/host-ts binary codecs for thin web-pkg components and ships a runnable React 19 + Vite 6 multi-surface EmbedCard example app.",
+        "gaps": [
+          "Automated Vite build and browser E2E check for example/ pending."
         ]
       },
       {

@@ -1,0 +1,24 @@
+{
+  "name": "nve-nitro-ui-kit-example",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prepare": "nitro-ui prepare",
+    "ios": "nitro-ui run ios",
+    "android": "nitro-ui run android",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@nativeview/embed-card": "file:../../../target/embed-card-nitro-ui-pkg",
+    "@nve/nitro-ui": "file:..",
+    "nitro-core": "^1.0.0-alpha.0",
+    "nitro-ui-renderer": "^0.3.0",
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "nitro-ui": "^0.3.0",
+    "typescript": "^5.8.0"
+  }
+}

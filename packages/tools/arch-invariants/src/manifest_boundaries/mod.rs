@@ -29,8 +29,9 @@ use crate::placement::why_violations;
 use crate::{RepoIndex, Violation};
 
 use baseline::{
-    BoundaryBaselineRow, APPROVED_HOST_CMAKE_TARGETS, HOST_SDK_TARGETS_BASELINE,
-    PACKAGES_TO_HOSTS_BASELINE, TRANSITIONAL_ALLOWED_TARGETS, TRANSITIONAL_BACKEND_MODULE_DEPS,
+    BoundaryBaselineRow, APPROVED_HOST_CMAKE_TARGETS, APPROVED_HOST_KIT_TARGETS,
+    HOST_SDK_TARGETS_BASELINE, PACKAGES_TO_HOSTS_BASELINE, TRANSITIONAL_ALLOWED_TARGETS,
+    TRANSITIONAL_BACKEND_MODULE_DEPS,
 };
 use cmake::{
     extract_cmake_backend_module_refs, extract_cmake_declared_module_targets,
@@ -292,8 +293,18 @@ pub fn check_manifest_boundaries(
             }
             let lib_targets = if base == "Package.swift" {
                 extract_swift_library_targets(&raw)
+                    .into_iter()
+                    .filter(|t| {
+                        !APPROVED_HOST_KIT_TARGETS.contains(&(rel.as_str(), t.name.as_str()))
+                    })
+                    .collect()
             } else if is_gradle_build(rel) {
                 extract_gradle_library_targets(&raw)
+                    .into_iter()
+                    .filter(|t| {
+                        !APPROVED_HOST_KIT_TARGETS.contains(&(rel.as_str(), t.name.as_str()))
+                    })
+                    .collect()
             } else if is_cmake_manifest(rel) {
                 extract_cmake_host_library_targets(&raw)
                     .into_iter()

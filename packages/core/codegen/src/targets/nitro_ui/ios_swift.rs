@@ -37,6 +37,12 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "internal import NveAppleHost");
     writeln!(out, "internal import NveHost");
     writeln!(out);
+    writeln!(out, "@_silgen_name(\"{anchor_fn}\")");
+    writeln!(
+        out,
+        "private func {anchor_fn}() -> (@convention(c) (UInt32) -> UnsafeRawPointer?)"
+    );
+    writeln!(out);
 
     writeln!(out, "final class HybridNative{name}: HybridNative{name}Spec {{");
     writeln!(out, "  typealias AllowedChildrenType = Never");

@@ -1,0 +1,18 @@
+{
+  "name": "@nve/react-native",
+  "version": "0.1.0",
+  "description": "Shared Native View Engine React Native Fabric runtime kit (NveReactNative pod + Android ViewGroup runtime, zero Jetpack Compose).",
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "files": [
+    "src",
+    "ios",
+    "android",
+    "NveReactNative.podspec"
+  ],
+  "peerDependencies": {
+    "react": ">=19.0.0",
+    "react-native": ">=0.87.0"
+  }
+}

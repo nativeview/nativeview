@@ -442,6 +442,7 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
             package: None,
             target: Some("android".into()),
             shell: Some("view".into()),
+            kit: None,
             platforms: None,
             release: false,
             out: None,

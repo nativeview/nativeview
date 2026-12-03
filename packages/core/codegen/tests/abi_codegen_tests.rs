@@ -57,31 +57,41 @@ fn generation_is_deterministic_lf_only_and_lands_in_the_host_packages() {
     );
 }
 
+fn collect_template_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).expect("read template dir").flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with('.') {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            collect_template_files(&path, out);
+        } else {
+            out.push(path);
+        }
+    }
+}
+
 #[test]
 fn templates_are_lf_only_and_under_650_lines() {
     let dir = common::workspace_root().join("packages/core/codegen/templates");
-    let mut checked = 0;
-    for lang in std::fs::read_dir(&dir).expect("templates dir").flatten() {
-        for t in std::fs::read_dir(lang.path())
-            .expect("template language dir")
-            .flatten()
-        {
-            let text = std::fs::read_to_string(t.path()).expect("read template");
-            assert!(
-                !text.contains('\r'),
-                "{} contains a carriage return",
-                t.path().display()
-            );
-            assert!(
-                text.lines().count() < 650,
-                "{} has 650+ lines",
-                t.path().display()
-            );
-            checked += 1;
-        }
+    let mut files = Vec::new();
+    collect_template_files(&dir, &mut files);
+    for path in &files {
+        let text = std::fs::read_to_string(path).expect("read template");
+        assert!(
+            !text.contains('\r'),
+            "{} contains a carriage return",
+            path.display()
+        );
+        assert!(
+            text.lines().count() < 650,
+            "{} has 650+ lines",
+            path.display()
+        );
     }
-    // One template per generated file, plus the shared `c/records.h` macros.
-    assert_eq!(checked, 38, "one template per generated file");
+    // 38 host ABI/table/codec templates + 15 `export_pkg/` package/manifest/anchor templates.
+    assert_eq!(files.len(), 53, "one template per generated file");
 }
 
 #[test]

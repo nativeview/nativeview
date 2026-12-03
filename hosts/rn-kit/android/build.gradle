@@ -1,0 +1,27 @@
+// Pure-ViewGroup React Native Fabric shared runtime library (zero Jetpack Compose).
+apply plugin: "com.android.library"
+
+def nveRepoRoot = new File(projectDir, "../../..").canonicalFile
+
+android {
+  namespace "dev.nve.react_native"
+  compileSdk 36
+
+  defaultConfig {
+    minSdk 24
+    targetSdk 36
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+
+  sourceSets {
+    main {
+      java.srcDir(new File(nveRepoRoot, "packages/core/host-java/src/main/java"))
+      java.srcDir(new File(nveRepoRoot, "packages/backends/android/src/main/java"))
+      jniLibs.srcDir("src/main/jniLibs")
+    }
+  }
+}
