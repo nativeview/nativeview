@@ -293,14 +293,8 @@ pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpe
     }
 }
 
-/// Computes CLI launch arguments passed to a Linux/Windows host shell binary.
-pub(crate) fn desktop_shell_launch_args(
-    shell: HostShell,
-    dylib_path: &Path,
-    manifest: &NveManifest,
-    extra_args: &[String],
-) -> Vec<String> {
-    let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
+/// Appends manifest-configured desktop shell flags (`--presence`, `--width`, `--height`).
+pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NveManifest) {
     if manifest.app.presence != AppPresenceConfig::Standard {
         args.push("--presence".to_owned());
         args.push(manifest.app.presence.as_str().to_owned());
@@ -313,6 +307,17 @@ pub(crate) fn desktop_shell_launch_args(
         args.push("--height".to_owned());
         args.push(h.to_string());
     }
+}
+
+/// Computes CLI launch arguments passed to a Linux/Windows host shell binary.
+pub(crate) fn desktop_shell_launch_args(
+    shell: HostShell,
+    dylib_path: &Path,
+    manifest: &NveManifest,
+    extra_args: &[String],
+) -> Vec<String> {
+    let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
+    append_manifest_shell_args(&mut args, manifest);
     if shell == HostShell::Skia {
         args.push("--no-ws".to_owned());
     }

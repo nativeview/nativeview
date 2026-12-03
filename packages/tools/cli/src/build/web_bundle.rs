@@ -1,19 +1,80 @@
-//! Web (PWA + optional Manifest V3 browser extension) bundler for `nve build -t web`.
+//! Web (PWA + optional Manifest V3 browser extension) bundler for `nve build -t web` and
+//! `nve dev --web`, with lock-free sibling staging, atomic directory publish, and reusable
+//! toolchain validation.
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use nve_cli::manifest::NveManifest;
 
 use super::pipeline::{app_wasm_spec, WASM_TARGET};
 use crate::cargo_env::{build_artifact, AppContext, NveSdkRoot};
-use crate::web_shell;
+use crate::web_shell::{self, WebShellToolchain};
 
-/// Paths emitted by [`build_web_app`].
+static WEB_STAGE_SEQ: AtomicU64 = AtomicU64::new(1);
+
+/// Paths emitted by [`build_web_app`] / [`publish_staged_web_app`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct BuiltWebBundle {
     pub pwa_dir: PathBuf,
     pub extension_dir: Option<PathBuf>,
+}
+
+/// Lock-free staged standalone PWA (+ optional MV3 extension) ready for atomic swap into `out_dir`.
+/// Dropping an unpublished bundle automatically cleans up temporary staging directories so build
+/// failures never wipe or corrupt the live `pwa/` directory.
+#[derive(Debug)]
+pub(crate) struct StagedStandaloneWeb {
+    pwa_stage: Option<PathBuf>,
+    ext_stage: Option<PathBuf>,
+    hash: String,
+}
+
+impl StagedStandaloneWeb {
+    pub(crate) fn hash(&self) -> &str {
+        &self.hash
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_existing_stage(
+        pwa_stage: PathBuf,
+        ext_stage: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let hash = web_shell::hash_staged_bundle_dir(&pwa_stage)?;
+        Ok(Self { pwa_stage: Some(pwa_stage), ext_stage, hash })
+    }
+}
+
+impl Drop for StagedStandaloneWeb {
+    fn drop(&mut self) {
+        if let Some(dir) = self.pwa_stage.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+        if let Some(dir) = self.ext_stage.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
+}
+
+struct TempDirGuard(Option<PathBuf>);
+
+impl TempDirGuard {
+    fn path(&self) -> &Path {
+        self.0.as_deref().unwrap_or_else(|| Path::new(""))
+    }
+
+    fn disarm(mut self) -> Option<PathBuf> {
+        self.0.take()
+    }
+}
+
+impl Drop for TempDirGuard {
+    fn drop(&mut self) {
+        if let Some(dir) = self.0.take() {
+            let _ = fs::remove_dir_all(dir);
+        }
+    }
 }
 
 pub(crate) fn copy_file_ensuring_parent(src: &Path, dst: &Path) -> Result<(), String> {
@@ -48,6 +109,155 @@ fn copy_dir_contents(src: &Path, dst: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Performs one-time `wasm-bindgen` + `wasm32-unknown-unknown` toolchain validation for `app`.
+pub(crate) fn prepare_web_app_toolchain(
+    app: &AppContext,
+    sdk_root: &NveSdkRoot,
+) -> Result<WebShellToolchain, String> {
+    let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, sdk_root.path())?;
+    web_shell::ensure_wasm32_target(&app.manifest_dir)?;
+    Ok(WebShellToolchain { wasm_bindgen })
+}
+
+/// Lock-free staging phase: compiles `app` to `wasm32-unknown-unknown --features web`, runs
+/// `wasm-bindgen`, and populates unique sibling staging directories under `out_dir` without
+/// touching any existing live `pwa/` or `extension/` directory.
+pub(crate) fn stage_web_app_with_toolchain(
+    app: &AppContext,
+    manifest: &NveManifest,
+    out_dir: &Path,
+    release: bool,
+    toolchain: &WebShellToolchain,
+) -> Result<StagedStandaloneWeb, String> {
+    if !app.has_web_feature {
+        return Err(format!(
+            "package '{}' does not declare a `[features] web` feature in {}",
+            app.package_name,
+            app.manifest_path.display()
+        ));
+    }
+
+    println!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name);
+    let wasm_path = build_artifact(&app_wasm_spec(app, release))?;
+
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
+    let seq = WEB_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let pwa_stage_path = out_dir.join(format!(".pwa.staging-{pid}-{seq}"));
+    if pwa_stage_path.exists() {
+        fs::remove_dir_all(&pwa_stage_path)
+            .map_err(|e| format!("failed to clean '{}': {e}", pwa_stage_path.display()))?;
+    }
+    let pwa_pkg = pwa_stage_path.join("pkg");
+    fs::create_dir_all(&pwa_pkg)
+        .map_err(|e| format!("failed to create '{}': {e}", pwa_pkg.display()))?;
+    let pwa_guard = TempDirGuard(Some(pwa_stage_path));
+
+    println!("==> Generating JS/WASM bindings with wasm-bindgen...");
+    web_shell::run_wasm_bindgen(&toolchain.wasm_bindgen, &wasm_path, &pwa_pkg)?;
+
+    let web_src = app.manifest_dir.join(&manifest.web.root);
+    copy_file_ensuring_parent(
+        &web_src.join(&manifest.web.index),
+        &pwa_guard.path().join(&manifest.web.index),
+    )?;
+
+    let ext_guard = if let Some(ext) = &manifest.web.extension {
+        let ext_stage_path = out_dir.join(format!(".extension.staging-{pid}-{seq}"));
+        if ext_stage_path.exists() {
+            fs::remove_dir_all(&ext_stage_path)
+                .map_err(|e| format!("failed to clean '{}': {e}", ext_stage_path.display()))?;
+        }
+        fs::create_dir_all(&ext_stage_path)
+            .map_err(|e| format!("failed to create '{}': {e}", ext_stage_path.display()))?;
+        let guard = TempDirGuard(Some(ext_stage_path));
+        let info = app.manifest_app_info();
+        let mv3_json = manifest.emit_web_mv3_manifest_json(&info).map_err(|e| e.to_string())?;
+        fs::write(guard.path().join("manifest.json"), mv3_json)
+            .map_err(|e| format!("failed to write extension manifest.json: {e}"))?;
+        copy_file_ensuring_parent(&web_src.join(&ext.popup), &guard.path().join(&ext.popup))?;
+        copy_file_ensuring_parent(
+            &web_src.join(&ext.service_worker),
+            &guard.path().join(&ext.service_worker),
+        )?;
+        for asset in &ext.assets {
+            copy_file_ensuring_parent(&web_src.join(asset), &guard.path().join(asset))?;
+        }
+        copy_dir_contents(&pwa_pkg, &guard.path().join("pkg"))?;
+        Some(guard)
+    } else {
+        None
+    };
+
+    let hash = web_shell::hash_staged_bundle_dir(pwa_guard.path())?;
+    Ok(StagedStandaloneWeb {
+        pwa_stage: pwa_guard.disarm(),
+        ext_stage: ext_guard.and_then(TempDirGuard::disarm),
+        hash,
+    })
+}
+
+fn swap_staged_dir(stage: &Path, live: &Path) -> Result<(), String> {
+    let parent = live.parent().unwrap_or(live);
+    let seq = WEB_STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let backup = parent.join(format!(
+        ".{}.prev-{}-{seq}",
+        live.file_name().and_then(|n| n.to_str()).unwrap_or("dir"),
+        std::process::id()
+    ));
+    let had_live = live.exists();
+    if had_live {
+        fs::rename(live, &backup).map_err(|e| {
+            format!("failed to rotate '{}' -> '{}': {e}", live.display(), backup.display())
+        })?;
+    }
+    if let Err(err) = fs::rename(stage, live) {
+        if had_live {
+            let _ = fs::rename(&backup, live);
+        }
+        return Err(format!(
+            "failed to publish '{}' -> '{}': {err}",
+            stage.display(),
+            live.display()
+        ));
+    }
+    if had_live {
+        let _ = fs::remove_dir_all(&backup);
+    }
+    Ok(())
+}
+
+/// Atomic directory-swap publish phase (intended to run under the short HTTP `web_lock.write()`).
+pub(crate) fn publish_staged_web_app(
+    mut staged: StagedStandaloneWeb,
+    out_dir: &Path,
+) -> Result<BuiltWebBundle, String> {
+    let pwa_stage = staged
+        .pwa_stage
+        .take()
+        .ok_or_else(|| "staged standalone web bundle already consumed".to_owned())?;
+    let pwa_guard = TempDirGuard(Some(pwa_stage));
+    let ext_guard = staged.ext_stage.take().map(|p| TempDirGuard(Some(p)));
+
+    fs::create_dir_all(out_dir)
+        .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))?;
+    let pwa_dir = out_dir.join("pwa");
+    swap_staged_dir(pwa_guard.path(), &pwa_dir)?;
+    let _ = pwa_guard.disarm();
+
+    let extension_dir = if let Some(guard) = ext_guard {
+        let ext_dir = out_dir.join("extension");
+        swap_staged_dir(guard.path(), &ext_dir)?;
+        let _ = guard.disarm();
+        Some(ext_dir)
+    } else {
+        None
+    };
+
+    Ok(BuiltWebBundle { pwa_dir, extension_dir })
+}
+
 /// Compiles `app` to `wasm32-unknown-unknown --features web`, runs `wasm-bindgen`, and stages
 /// `<out_dir>/pwa/` (plus `<out_dir>/extension/` when `[web.extension]` is present).
 pub(crate) fn build_web_app(
@@ -64,57 +274,9 @@ pub(crate) fn build_web_app(
             app.manifest_path.display()
         ));
     }
-    let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, sdk_root.path())?;
-    web_shell::ensure_wasm32_target(&app.manifest_dir)?;
-
-    println!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name);
-    let wasm_path = build_artifact(&app_wasm_spec(app, release))?;
-
-    let pwa_dir = out_dir.join("pwa");
-    let pwa_pkg = pwa_dir.join("pkg");
-    if pwa_dir.exists() {
-        fs::remove_dir_all(&pwa_dir)
-            .map_err(|e| format!("failed to clean '{}': {e}", pwa_dir.display()))?;
-    }
-    fs::create_dir_all(&pwa_pkg)
-        .map_err(|e| format!("failed to create '{}': {e}", pwa_pkg.display()))?;
-
-    println!("==> Generating JS/WASM bindings with wasm-bindgen...");
-    web_shell::run_wasm_bindgen(&wasm_bindgen, &wasm_path, &pwa_pkg)?;
-
-    let web_src = app.manifest_dir.join(&manifest.web.root);
-    copy_file_ensuring_parent(
-        &web_src.join(&manifest.web.index),
-        &pwa_dir.join(&manifest.web.index),
-    )?;
-
-    let extension_dir = if let Some(ext) = &manifest.web.extension {
-        let ext_dir = out_dir.join("extension");
-        if ext_dir.exists() {
-            fs::remove_dir_all(&ext_dir)
-                .map_err(|e| format!("failed to clean '{}': {e}", ext_dir.display()))?;
-        }
-        fs::create_dir_all(&ext_dir)
-            .map_err(|e| format!("failed to create '{}': {e}", ext_dir.display()))?;
-        let info = app.manifest_app_info();
-        let mv3_json = manifest.emit_web_mv3_manifest_json(&info).map_err(|e| e.to_string())?;
-        fs::write(ext_dir.join("manifest.json"), mv3_json)
-            .map_err(|e| format!("failed to write extension manifest.json: {e}"))?;
-        copy_file_ensuring_parent(&web_src.join(&ext.popup), &ext_dir.join(&ext.popup))?;
-        copy_file_ensuring_parent(
-            &web_src.join(&ext.service_worker),
-            &ext_dir.join(&ext.service_worker),
-        )?;
-        for asset in &ext.assets {
-            copy_file_ensuring_parent(&web_src.join(asset), &ext_dir.join(asset))?;
-        }
-        copy_dir_contents(&pwa_pkg, &ext_dir.join("pkg"))?;
-        Some(ext_dir)
-    } else {
-        None
-    };
-
-    Ok(BuiltWebBundle { pwa_dir, extension_dir })
+    let toolchain = prepare_web_app_toolchain(app, sdk_root)?;
+    let staged = stage_web_app_with_toolchain(app, manifest, out_dir, release, &toolchain)?;
+    publish_staged_web_app(staged, out_dir)
 }
 
 /// Serves a built Web PWA bundle over `127.0.0.1:<http_port>`, redirecting `/` to
@@ -127,7 +289,6 @@ pub(crate) fn serve_web_bundle(
 ) -> Result<(), String> {
     use std::net::TcpListener;
     use std::sync::{Arc, RwLock};
-    use crate::static_http::Redirect;
 
     let listener = TcpListener::bind(("127.0.0.1", http_port))
         .map_err(|e| format!("failed to bind http://127.0.0.1:{http_port}: {e}"))?;
@@ -136,23 +297,7 @@ pub(crate) fn serve_web_bundle(
     if let Some(ext) = extension_dir {
         println!("    Extension (MV3): {}", ext.display());
     }
-    let redirect: Option<Redirect> = (index != "index.html").then(|| {
-        let target_index = format!("/{index}");
-        Arc::new(move |req_target: &str, _host: Option<&str>| {
-            let (path_only, query) = match req_target.split_once('?') {
-                Some((p, q)) => (p, Some(q)),
-                None => (req_target, None),
-            };
-            if path_only == "/" {
-                Some(match query {
-                    Some(q) => format!("{target_index}?{q}"),
-                    None => target_index.clone(),
-                })
-            } else {
-                None
-            }
-        }) as Redirect
-    });
+    let redirect = crate::static_http::custom_index_redirect(index);
     crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), redirect);
     Ok(())
 }

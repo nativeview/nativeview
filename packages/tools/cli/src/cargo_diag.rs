@@ -1,13 +1,10 @@
-//! Structured Cargo compiler diagnostics (`--message-format=json-render-diagnostics`) and
-//! transitive workspace path-dependency watch-root discovery for `nve dev`.
+//! Structured Cargo compiler diagnostics (`--message-format=json-render-diagnostics`) for `nve dev`.
 
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, Stdio};
 
 use crate::build::pipeline::app_cdylib_spec;
-#[cfg(test)]
-use crate::cargo_env::CargoMetadata;
 use crate::cargo_env::{self, AppContext};
 use crate::dev_session::CompilerDiagnostic;
 
@@ -173,6 +170,7 @@ pub(crate) fn build_package_cdylib_detailed(
     if let Some(td) = &spec.target_dir {
         cmd.env("CARGO_TARGET_DIR", td);
     }
+    cmd.envs(&spec.env);
     let args = spec.cargo_args();
     cmd.args(&args);
     let desc = format!("cargo {}", args.join(" "));
@@ -242,36 +240,4 @@ pub(crate) fn summarize_stderr_error(stderr_tail: &str) -> String {
         .find(|l| !l.is_empty() && !l.starts_with("note:") && !l.starts_with('|'))
         .unwrap_or(trimmed)
         .to_owned()
-}
-
-/// Walks the transitive non-dev workspace path-dependency closure of `package` directly from
-/// already-loaded [`CargoMetadata`] (zero extra `cargo metadata` subprocesses).
-#[cfg(test)]
-pub(crate) fn workspace_dep_watch_roots_from_meta(
-    meta: &CargoMetadata,
-    package: &str,
-) -> Vec<PathBuf> {
-    let Some(start_dir) = cargo_env::find_package(meta, package).and_then(|p| p.manifest_dir())
-    else {
-        return Vec::new();
-    };
-    let mut dirs = Vec::new();
-    dirs.push(std::fs::canonicalize(start_dir).unwrap_or_else(|_| start_dir.to_path_buf()));
-    dirs.extend(cargo_env::app_context::collect_transitive_path_deps(meta, start_dir));
-    let mut roots = Vec::new();
-    for dir in dirs {
-        let src = dir.join("src");
-        if src.is_dir() {
-            roots.push(std::fs::canonicalize(&src).unwrap_or(src));
-        }
-    }
-    roots
-}
-
-#[cfg(test)]
-pub(crate) fn parse_workspace_dep_watch_roots(metadata_json: &[u8], package: &str) -> Vec<PathBuf> {
-    let Ok(meta) = cargo_env::parse_cargo_metadata(metadata_json) else {
-        return Vec::new();
-    };
-    workspace_dep_watch_roots_from_meta(&meta, package)
 }

@@ -21,6 +21,10 @@ use super::dev_watch::{classify_watch_changes, collect_relevant_paths, drain_not
 /// Shared runtime handles consumed by [`run_watch_loop`].
 pub(crate) struct WatchLoopState {
     pub watch_roots: Vec<PathBuf>,
+    pub web_asset_paths: Vec<PathBuf>,
+    pub excluded_dirs: Vec<PathBuf>,
+    pub force_tier2_for_web: bool,
+    pub sync_standalone_web_on_tier1: bool,
     pub initial_ok: bool,
     pub initial_snapshot: RsxSnapshot,
     pub ws_hub: Arc<DevWsHub>,
@@ -32,16 +36,22 @@ pub(crate) struct WatchLoopState {
 
 /// Runs the blocking `notify` + `ForceScan` watch loop for `nve dev`, dispatching Tier-1 RSX
 /// hot-patches or Tier-2 incremental rebuilds.
-pub(crate) fn run_watch_loop<FBuild, FPair>(
+pub(crate) fn run_watch_loop<FBuild, FPair, FWebSync>(
     state: WatchLoopState,
     build_once: FBuild,
     start_pair_server: FPair,
+    sync_standalone_web: FWebSync,
 ) where
     FBuild: Fn(u64, &[PathBuf], &str, Option<&str>) -> bool,
     FPair: Fn(),
+    FWebSync: Fn(),
 {
     let WatchLoopState {
         watch_roots,
+        web_asset_paths,
+        excluded_dirs,
+        force_tier2_for_web,
+        sync_standalone_web_on_tier1,
         initial_ok,
         initial_snapshot,
         ws_hub,
@@ -86,19 +96,24 @@ pub(crate) fn run_watch_loop<FBuild, FPair>(
         select! {
             recv(notify_rx) -> ev => {
                 if let Ok(Ok(event)) = ev {
-                    collect_relevant_paths(&event, &mut changed_paths);
+                    collect_relevant_paths(&event, &watch_roots, &excluded_dirs, &mut changed_paths);
                     if changed_paths.is_empty() {
                         continue;
                     }
                     std::thread::sleep(Duration::from_millis(40));
-                    drain_notify_events(&notify_rx, &mut changed_paths);
+                    drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
                 }
             }
             recv(trigger_rx) -> trig => {
                 if let Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) = trig {
                     force_scan_epoch = Some(target_scan_epoch);
-                    drain_notify_events(&notify_rx, &mut changed_paths);
-                    for p in rsx_cache.disk_changed_paths(&watch_roots, &paths) {
+                    drain_notify_events(&notify_rx, &watch_roots, &excluded_dirs, &mut changed_paths);
+                    for p in rsx_cache.disk_changed_paths_with_assets(
+                        &watch_roots,
+                        &web_asset_paths,
+                        &excluded_dirs,
+                        &paths,
+                    ) {
                         if !changed_paths.contains(&p) {
                             changed_paths.push(p);
                         }
@@ -110,19 +125,22 @@ pub(crate) fn run_watch_loop<FBuild, FPair>(
         if !changed_paths.is_empty() {
             let next_gen = generation + 1;
             let t_diff = Instant::now();
-            let (tier1_patches, fallback_reason) = classify_watch_changes(
-                has_built_once,
-                &changed_paths,
-                &mut rsx_cache,
-                next_gen,
-            );
+            let (tier1_patches, fallback_reason) = if force_tier2_for_web {
+                (Vec::new(), Some("standalone web PWA requires WASM rebuild".to_owned()))
+            } else {
+                classify_watch_changes(has_built_once, &changed_paths, &mut rsx_cache, next_gen)
+            };
             if let Some(reason) = fallback_reason {
                 if let Some(first) = changed_paths.first() {
                     println!("[tier-2] {} ({reason}) — rebuilding...", first.display());
                 }
-                // Snapshot watched `.rs` files BEFORE invoking Cargo so any edit saved
-                // mid-build differs from the adopted baseline on the next scan.
-                let pre_build_snap = rsx_diff::RsxWatchCache::snapshot_roots(&watch_roots);
+                // Snapshot watched `.rs` files + web assets BEFORE invoking Cargo so any edit
+                // saved mid-build differs from the adopted baseline on the next scan.
+                let pre_build_snap = rsx_diff::RsxWatchCache::snapshot_roots_with_assets(
+                    &watch_roots,
+                    &web_asset_paths,
+                    &excluded_dirs,
+                );
                 generation = next_gen;
                 if build_once(generation, &changed_paths, "tier2", Some(&reason)) {
                     let first_success = !has_built_once;
@@ -213,6 +231,9 @@ pub(crate) fn run_watch_loop<FBuild, FPair>(
                         "[tier-1] patched {} in {elapsed_ms}ms (0 cargo build)",
                         path.display()
                     );
+                }
+                if sync_standalone_web_on_tier1 {
+                    sync_standalone_web();
                 }
             }
         }

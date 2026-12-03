@@ -16,9 +16,8 @@ use nve_engine::HotPatchMsg;
 use nve_wire::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
 use tungstenite::Message;
 
-use crate::cargo_diag::{
-    parse_compiler_diagnostics_from_json, parse_workspace_dep_watch_roots, summarize_stderr_error,
-};
+use crate::cargo_diag::{parse_compiler_diagnostics_from_json, summarize_stderr_error};
+use crate::cargo_env::{app_context::collect_transitive_path_deps, parse_cargo_metadata};
 use crate::dev_control::{ControlRequest, DevCoordinator, WaitForMode, WatchTrigger};
 use crate::dev_session::{discover_live_session, now_unix_ms, DevSessionFiles, DevSessionInfo};
 use crate::dev_wait::{run_dev_status, run_dev_wait, send_control_request, DevControlServer};
@@ -96,12 +95,13 @@ fn workspace_dep_watch_roots_walks_transitive_path_dependencies() {
             }
         ]
     });
-    let roots = parse_workspace_dep_watch_roots(&serde_json::to_vec(&meta).unwrap(), "my-app");
-    let expected: Vec<PathBuf> = [&app_src, &ui_src, &core_src]
+    let parsed = parse_cargo_metadata(&serde_json::to_vec(&meta).unwrap()).unwrap();
+    let deps = collect_transitive_path_deps(&parsed, &tmp.join("app"));
+    let expected: Vec<PathBuf> = [tmp.join("ui"), tmp.join("core")]
         .iter()
         .map(|p| fs::canonicalize(p).unwrap())
         .collect();
-    assert_eq!(roots, expected);
+    assert_eq!(deps, expected);
     let _ = fs::remove_dir_all(&tmp);
 }
 

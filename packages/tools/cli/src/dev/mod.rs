@@ -34,7 +34,8 @@ use dev_skia::{
 use dev_skia::{run_skia_shell_subprocess, wait_for_skia_launch_ready};
 #[cfg(test)]
 use dev_watch::{
-    classify_watch_changes, is_relevant_source_path, should_trigger_rebuild, web_dev_redirect,
+    classify_watch_changes, is_relevant_source_path, is_relevant_source_path_in,
+    should_trigger_rebuild, web_dev_redirect,
 };
 pub(crate) use dev_watch::{
     dylib_path_for_package_in, make_dylib_reload_msg, resolve_watch_roots, ws_bind_addr,
@@ -45,7 +46,10 @@ use std::process::Command as ProcessCommand;
 use std::time::Duration;
 use watch_loop::{run_watch_loop, spawn_shutdown_signal_cleaner, WatchLoopState};
 #[cfg(test)]
-use web::{resolve_dev_web_topology, DevWebTopology};
+use web::{
+    format_standalone_web_url, resolve_dev_web_topology, should_force_tier2_for_web,
+    web_asset_watch_paths, DevWebTopology,
+};
 
 pub(crate) struct DevOptions {
     pub app_path: Option<PathBuf>,
@@ -99,8 +103,17 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         std::process::exit(1);
     });
 
-    let extra_watch_dirs = web::extra_watch_dirs_for_web(&web_topology, &app, &manifest);
-    let watch_roots = resolve_watch_roots(&opts.watch, &app, &extra_watch_dirs);
+    let web_asset_paths = web::web_asset_watch_paths(&web_topology, &app, &manifest);
+    let watch_roots = resolve_watch_roots(&opts.watch, &app, &web_asset_paths);
+    let mut excluded_dirs = vec![rsx_diff::cache::canonicalize_preserving_missing(
+        &app.target_directory,
+    )];
+    if let Some(web_out) = web_topology.excluded_output_dir() {
+        let canon = rsx_diff::cache::canonicalize_preserving_missing(web_out);
+        if !excluded_dirs.contains(&canon) {
+            excluded_dirs.push(canon);
+        }
+    }
     let session_root = app.dev_session_root(&sdk_root);
 
     let ws_port_req = if opts.auto_ports { 0 } else { opts.port };
@@ -361,7 +374,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }
     };
 
-    let initial_snapshot = rsx_diff::RsxWatchCache::snapshot_roots(&watch_roots);
+    let initial_snapshot = rsx_diff::RsxWatchCache::snapshot_roots_with_assets(
+        &watch_roots,
+        &web_asset_paths,
+        &excluded_dirs,
+    );
     let initial_ok = build_once(1, &[], "initial", None);
     if initial_ok {
         start_pair_server();
@@ -383,8 +400,35 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         });
     }
 
+    let force_tier2_for_web = web::should_force_tier2_for_web(&web_topology, opts.skia, opts.pair);
+    let sync_standalone_web_on_tier1 = web_topology.is_standalone() && !force_tier2_for_web;
+    let sync_standalone_web = {
+        let app_for_sync = app.clone();
+        let sdk_for_sync = sdk_root.clone();
+        let manifest_for_sync = manifest.clone();
+        let web_topology_for_sync = web_topology.clone();
+        let web_toolchain_slot = Arc::clone(&web_toolchain_slot);
+        let web_lock = Arc::clone(&web_lock);
+        move || match web::rebuild_dev_web(
+            &web_topology_for_sync,
+            &app_for_sync,
+            &sdk_for_sync,
+            &manifest_for_sync,
+            &web_toolchain_slot,
+            &web_lock,
+        ) {
+            Ok(Some(hash)) => println!("[tier-1] synced standalone web PWA ({hash})"),
+            Ok(None) => {}
+            Err(err) => eprintln!("[dev] standalone web PWA sync failed after Tier-1 patch: {err}"),
+        }
+    };
+
     let watch_state = WatchLoopState {
         watch_roots,
+        web_asset_paths,
+        excluded_dirs,
+        force_tier2_for_web,
+        sync_standalone_web_on_tier1,
         initial_ok,
         initial_snapshot,
         ws_hub,
@@ -395,7 +439,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     };
 
     if opts.skia {
-        std::thread::spawn(move || run_watch_loop(watch_state, build_once, start_pair_server));
+        std::thread::spawn(move || {
+            run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web)
+        });
         if !initial_ok {
             eprintln!(
                 "[dev] initial build of '{}' failed; waiting for first successful rebuild to launch `--skia` desktop preview...",
@@ -424,7 +470,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             std::process::exit(1);
         }
     } else {
-        run_watch_loop(watch_state, build_once, start_pair_server);
+        run_watch_loop(watch_state, build_once, start_pair_server, sync_standalone_web);
     }
 }
 
@@ -434,3 +480,5 @@ mod tests;
 #[cfg(test)]
 #[path = "../dev_agent_tests.rs"]
 mod agent_tests;
+#[cfg(test)]
+mod review_tests;

@@ -326,3 +326,107 @@ fn print_human_wait_response(resp: &ControlResponse) {
         eprintln!("hint: {hint}");
     }
 }
+
+/// Rejects daemon-only `nve dev` flags when a client subcommand (`wait` / `status`) is invoked.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_dev_subcommand_flags(
+    action: &crate::DevAction,
+    sdk_root: Option<&PathBuf>,
+    watch: &[PathBuf],
+    host: &str,
+    port: u16,
+    web: bool,
+    web_port: u16,
+    no_web: bool,
+    skia: bool,
+    pair: bool,
+    pair_udp_port: u16,
+    pair_ws_port: u16,
+    pair_token: Option<&str>,
+    auto_ports: bool,
+) -> Result<(), String> {
+    let sub = match action {
+        crate::DevAction::Wait { .. } => "nve dev wait",
+        crate::DevAction::Status { .. } => "nve dev status",
+    };
+    let rejected: &[(&str, bool)] = &[
+        ("--sdk-root", sdk_root.is_some()),
+        ("--watch", !watch.is_empty()),
+        ("--host", host != "0.0.0.0"),
+        ("--port", port != 8089),
+        ("--web", web),
+        ("--web-port", web_port != 8088),
+        ("--no-web", no_web),
+        ("--skia", skia),
+        ("--pair", pair),
+        ("--pair-udp-port", pair_udp_port != 8091),
+        ("--pair-ws-port", pair_ws_port != 8092),
+        ("--pair-token", pair_token.is_some()),
+        ("--auto-ports", auto_ports),
+    ];
+    let bad: Vec<&str> = rejected
+        .iter()
+        .filter_map(|&(flag, set)| set.then_some(flag))
+        .collect();
+    if !bad.is_empty() {
+        return Err(format!(
+            "daemon-only flag(s) {} cannot be used with `{sub}`",
+            bad.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+fn nearest_existing_dir(path: &Path) -> Option<PathBuf> {
+    if path.is_dir() {
+        return Some(path.to_path_buf());
+    }
+    path.ancestors().skip(1).find(|a| a.is_dir()).map(Path::to_path_buf)
+}
+
+/// Resolves `(session_root, target_dir)` for `nve dev wait` / `nve dev status`, checking
+/// `app_path` and the first `wait_paths` entry before falling back to `cwd`.
+pub(crate) fn resolve_dev_client_workspace_dirs_from(
+    app_path: Option<&Path>,
+    wait_paths: &[PathBuf],
+    cwd: &Path,
+) -> Option<(PathBuf, PathBuf)> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(ap) = app_path {
+        let abs = crate::cargo_env::absolutize_path_from(ap, cwd);
+        if let Some(dir) = nearest_existing_dir(&abs) {
+            candidates.push(dir);
+        }
+    }
+    if let Some(first) = wait_paths.first() {
+        let abs = crate::cargo_env::absolutize_path_from(first, cwd);
+        if let Some(dir) = nearest_existing_dir(&abs) {
+            candidates.push(dir);
+        }
+    }
+    candidates.push(cwd.to_path_buf());
+
+    for dir in candidates {
+        if let Some(found) = crate::dev_session::fast_workspace_and_target_dir_from(&dir) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub(crate) fn resolve_dev_client_workspace_dirs(
+    app_path: Option<&Path>,
+    wait_paths: &[PathBuf],
+) -> (PathBuf, PathBuf) {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Some(fast) = resolve_dev_client_workspace_dirs_from(app_path, wait_paths, &cwd) {
+        return fast;
+    }
+    let meta = crate::cargo_env::load_cargo_metadata(None).ok();
+    let repo_root = crate::cargo_env::workspace_root_from_meta(meta.as_ref());
+    let target_dir = meta
+        .as_ref()
+        .map(|m| m.target_directory.clone())
+        .unwrap_or_else(|| crate::cargo_env::resolve_cargo_target_dir_or_fallback(&repo_root));
+    (repo_root, target_dir)
+}

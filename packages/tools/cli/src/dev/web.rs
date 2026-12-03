@@ -1,8 +1,8 @@
 //! Web topology resolution (`hosts/web-shell` vs standalone `[features] web` PWA), static HTTP
-//! server startup, and incremental web rebuilds for `nve dev`.
+//! server startup, and lock-free incremental web rebuilds for `nve dev`.
 
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use nve_cli::manifest::NveManifest;
@@ -15,14 +15,6 @@ use crate::web_shell::{self, WebShellToolchain};
 
 use super::dev_watch::{web_dev_redirect, ws_bind_addr};
 
-/// Workspace packages hosted by the multi-app `hosts/web-shell` (`nve-web-shell`) dev shell.
-const WEB_SHELL_HOSTED_PACKAGES: &[&str] = &[
-    "nve-studio-workspace",
-    "nve-example-kitchen-sink",
-    "nve-example-fullstack-issues",
-    "nve-example-issues-client",
-];
-
 /// Resolved Web dev topology for a `nve dev` session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum DevWebTopology {
@@ -32,9 +24,9 @@ pub(crate) enum DevWebTopology {
     WorkspaceWebShell {
         web_shell_dir: PathBuf,
         web_out_dir: PathBuf,
+        extra_features: Vec<String>,
     },
-    /// Standalone `[features] web` app built via `build::web_bundle::build_web_app` and served
-    /// from `<out_dir>/pwa/`.
+    /// Standalone `[features] web` app built via `build::web_bundle` and served from `<out_dir>/pwa/`.
     StandaloneApp {
         out_dir: PathBuf,
         pwa_dir: PathBuf,
@@ -46,21 +38,48 @@ impl DevWebTopology {
     pub(crate) fn is_enabled(&self) -> bool {
         !matches!(self, Self::Disabled)
     }
+
+    pub(crate) fn is_standalone(&self) -> bool {
+        matches!(self, Self::StandaloneApp { .. })
+    }
+
+    /// Output directory written by web builds (excluded from file-watcher events to prevent loops).
+    pub(crate) fn excluded_output_dir(&self) -> Option<&Path> {
+        match self {
+            Self::Disabled => None,
+            Self::WorkspaceWebShell { web_out_dir, .. } => Some(web_out_dir.as_path()),
+            Self::StandaloneApp { out_dir, .. } => Some(out_dir.as_path()),
+        }
+    }
 }
 
-/// Returns `true` when `package_name` is one of the workspace apps hosted by `hosts/web-shell`.
-pub(crate) fn is_web_shell_hosted_package(package_name: &str) -> bool {
-    WEB_SHELL_HOSTED_PACKAGES.contains(&package_name)
+/// Returns `Some(extra_features)` when `package_name` is hosted by `hosts/web-shell`.
+///
+/// - `nve-studio-workspace` and `nve-example-kitchen-sink` are included in `nve-web-shell`'s
+///   default feature set (`extra_features = &[]`).
+/// - `nve-example-issues-client` requires opt-in `--features app-issues`.
+pub(crate) fn web_shell_extra_features_for_package(
+    package_name: &str,
+) -> Option<&'static [&'static str]> {
+    match package_name {
+        "nve-studio-workspace" | "nve-example-kitchen-sink" => Some(&[]),
+        "nve-example-issues-client" => Some(&["app-issues"]),
+        _ => None,
+    }
+}
+
+/// Returns `true` when Tier-1 RSX edits should be promoted directly to Tier-2 so a pure standalone
+/// Web PWA dev session (no `--skia` / `--pair` native preview) rebuilds `<out_dir>/pwa/`
+/// atomically and reports accurate `web_bundle_hash` / build errors to `nve dev wait`.
+pub(crate) fn should_force_tier2_for_web(
+    topology: &DevWebTopology,
+    skia: bool,
+    pair: bool,
+) -> bool {
+    topology.is_standalone() && !skia && !pair
 }
 
 /// Resolves which Web topology `nve dev` should run (if any).
-///
-/// - Workspace `hosts/web-shell` apps (`nve-studio-workspace`, `nve-example-kitchen-sink`,
-///   `nve-example-fullstack-issues`, `nve-example-issues-client`) use the fast `web_shell.rs` path.
-/// - Standalone apps with `[features] web` use `build::web_bundle::build_web_app` and serve
-///   `<out_dir>/pwa/`.
-/// - Apps with neither never silently auto-rebuild `hosts/web-shell`; an explicit `--web` flag
-///   returns an actionable error, while implicit default mode cleanly disables web rebuilds.
 pub(crate) fn resolve_dev_web_topology(
     app: &AppContext,
     sdk_root: &NveSdkRoot,
@@ -75,11 +94,12 @@ pub(crate) fn resolve_dev_web_topology(
     }
 
     let web_shell_dir = sdk_root.path().join("hosts").join("web-shell");
-    if is_web_shell_hosted_package(&app.package_name) {
+    if let Some(extra) = web_shell_extra_features_for_package(&app.package_name) {
         if web_shell_dir.join("Cargo.toml").is_file() {
             return Ok(DevWebTopology::WorkspaceWebShell {
                 web_out_dir: web_shell_dir.join("pkg").join("dev"),
                 web_shell_dir,
+                extra_features: extra.iter().map(|s| (*s).to_owned()).collect(),
             });
         }
         if web {
@@ -120,21 +140,52 @@ pub(crate) fn resolve_dev_web_topology(
     Ok(DevWebTopology::Disabled)
 }
 
-/// Returns extra source/asset directories to watch for standalone Web apps (e.g. `<app>/web`).
-pub(crate) fn extra_watch_dirs_for_web(
+/// Returns watched non-`.rs` web asset paths for a standalone Web app:
+/// - `<app>/<manifest.web.root>` directory when `web.root != "."`, or
+/// - Explicit declared `web.index` + `web.extension.{popup,service_worker,assets}` files when
+///   `web.root == "."` (avoiding watching the entire crate root / `target/`).
+pub(crate) fn web_asset_watch_paths(
     topology: &DevWebTopology,
     app: &AppContext,
     manifest: &NveManifest,
 ) -> Vec<PathBuf> {
-    if let DevWebTopology::StandaloneApp { .. } = topology
-        && manifest.web.root != "."
-    {
+    if !topology.is_standalone() {
+        return Vec::new();
+    }
+    if manifest.web.root != "." {
         let web_dir = app.manifest_dir.join(&manifest.web.root);
-        if web_dir.is_dir() {
-            return vec![web_dir];
+        return if web_dir.is_dir() { vec![web_dir] } else { Vec::new() };
+    }
+    let mut files = Vec::new();
+    let mut push_unique = |rel: &str| {
+        let path = app.manifest_dir.join(rel);
+        if path.is_file() && !files.contains(&path) {
+            files.push(path);
+        }
+    };
+    push_unique(&manifest.web.index);
+    if let Some(ext) = &manifest.web.extension {
+        push_unique(&ext.popup);
+        push_unique(&ext.service_worker);
+        for asset in &ext.assets {
+            push_unique(asset);
         }
     }
-    Vec::new()
+    files
+}
+
+/// Formats the user-facing local HTTP URL for a standalone Web server bound to `host:port`.
+pub(crate) fn format_standalone_web_url(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    if trimmed.is_empty()
+        || matches!(trimmed, "127.0.0.1" | "0.0.0.0" | "::" | "::1" | "localhost")
+    {
+        format!("http://localhost:{port}/")
+    } else if trimmed.contains(':') && !trimmed.starts_with('[') {
+        format!("http://[{trimmed}]:{port}/")
+    } else {
+        format!("http://{trimmed}:{port}/")
+    }
 }
 
 /// Started static HTTP server details for `nve dev`.
@@ -172,8 +223,9 @@ pub(crate) fn start_dev_web_server(
             }))
         }
         DevWebTopology::StandaloneApp { pwa_dir, web_index, .. } => {
-            let listener = TcpListener::bind(("127.0.0.1", web_port_req))
-                .map_err(|e| format!("failed to bind http://127.0.0.1:{web_port_req}: {e}"))?;
+            let web_bind = ws_bind_addr(host, web_port_req);
+            let listener = TcpListener::bind(&web_bind)
+                .map_err(|e| format!("failed to bind standalone web HTTP {web_bind}: {e}"))?;
             let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(web_port_req);
             let redirect = static_http::custom_index_redirect(web_index);
             let serve_root = pwa_dir.clone();
@@ -182,15 +234,28 @@ pub(crate) fn start_dev_web_server(
             });
             Ok(Some(StartedDevWebServer {
                 port: actual_port,
-                url: format!("http://localhost:{actual_port}/"),
+                url: format_standalone_web_url(host, actual_port),
                 banner_detail: "standalone PWA, rebuilt on save; pass --no-web to skip",
             }))
         }
     }
 }
 
-/// Runs one incremental Web rebuild for the active [`DevWebTopology`], returning the bundle content
-/// hash on success.
+fn get_or_prepare_toolchain(
+    slot: &Mutex<Option<WebShellToolchain>>,
+    prepare: impl FnOnce() -> Result<WebShellToolchain, String>,
+) -> Result<WebShellToolchain, String> {
+    let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(tc) = guard.clone() {
+        return Ok(tc);
+    }
+    let tc = prepare()?;
+    *guard = Some(tc.clone());
+    Ok(tc)
+}
+
+/// Runs one lock-free incremental Web rebuild for the active [`DevWebTopology`], returning the
+/// bundle content hash on success. `web_lock.write()` is held ONLY during the atomic publish swap.
 pub(crate) fn rebuild_dev_web(
     topology: &DevWebTopology,
     app: &AppContext,
@@ -201,22 +266,20 @@ pub(crate) fn rebuild_dev_web(
 ) -> Result<Option<String>, String> {
     match topology {
         DevWebTopology::Disabled => Ok(None),
-        DevWebTopology::WorkspaceWebShell { web_out_dir, .. } => {
-            let toolchain = {
-                let mut guard = web_toolchain_slot.lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(tc) = guard.clone() {
-                    tc
-                } else {
-                    let tc = web_shell::prepare_web_shell_toolchain(sdk_root.path())?;
-                    *guard = Some(tc.clone());
-                    tc
-                }
-            };
+        DevWebTopology::WorkspaceWebShell {
+            web_out_dir,
+            extra_features,
+            ..
+        } => {
+            let toolchain = get_or_prepare_toolchain(web_toolchain_slot, || {
+                web_shell::prepare_web_shell_toolchain(sdk_root.path())
+            })?;
             let staged = web_shell::stage_web_shell_dev_bundle(
                 sdk_root.path(),
                 &app.target_directory,
                 web_out_dir,
                 &toolchain,
+                extra_features,
             )?;
             let hash = staged.hash().to_owned();
             let _serving_paused = web_lock.write();
@@ -224,9 +287,19 @@ pub(crate) fn rebuild_dev_web(
             Ok(Some(hash))
         }
         DevWebTopology::StandaloneApp { out_dir, .. } => {
+            let toolchain = get_or_prepare_toolchain(web_toolchain_slot, || {
+                web_bundle::prepare_web_app_toolchain(app, sdk_root)
+            })?;
+            let staged = web_bundle::stage_web_app_with_toolchain(
+                app,
+                manifest,
+                out_dir,
+                false,
+                &toolchain,
+            )?;
+            let hash = staged.hash().to_owned();
             let _serving_paused = web_lock.write();
-            let built = web_bundle::build_web_app(app, sdk_root, manifest, out_dir, false)?;
-            let hash = web_shell::hash_staged_bundle_dir(&built.pwa_dir)?;
+            web_bundle::publish_staged_web_app(staged, out_dir)?;
             Ok(Some(hash))
         }
     }

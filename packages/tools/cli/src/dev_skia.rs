@@ -1,16 +1,16 @@
 //! `nve-skia-shell` subprocess launch, `NveSdkRoot` binary resolution, `NveManifest` args,
-//! macOS `.app` TCC wrapping, and RAII child cleanup for `nve dev --skia`.
+//! cached macOS `.app` TCC wrapping, and RAII child cleanup for `nve dev --skia`.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command as ProcessCommand;
 
 use crossbeam_channel::Receiver;
-use nve_cli::manifest::{AppPresenceConfig, NveManifest};
+use nve_cli::manifest::NveManifest;
 
 use crate::build::host_cache::{ensure_host_shell, HostShell};
-use crate::build::macos_bundle::{macos_bundle_id, package_macos_app_bundle};
-use crate::build::pipeline::{resolved_out_dir, BuildTarget};
+use crate::build::macos_bundle::{macos_bundle_id, package_or_reuse_macos_dev_bundle};
+use crate::build::pipeline::append_manifest_shell_args;
 use crate::cargo_env::{AppContext, NveSdkRoot};
 
 /// How `nve dev --skia` executes `nve-skia-shell` for the active app.
@@ -18,10 +18,11 @@ use crate::cargo_env::{AppContext, NveSdkRoot};
 pub(crate) enum SkiaLaunchMode {
     /// Launch `nve-skia-shell` directly with `--dylib` + `--ws` + manifest flags.
     Direct,
-    /// Assemble a signed Mach-O macOS `.app` bundle (`<app.id>.skia`) for TCC usage descriptions,
-    /// entitlements, or non-standard `LSUIElement` presence, then exec `Contents/MacOS/<Executable>`
-    /// with explicit `--dylib <live_target_dylib>` and `--ws <ws_url>` so live hot-reload works
-    /// while TCC permissions stay satisfied.
+    /// Assemble (or reuse cached) a signed Mach-O macOS `.app` bundle under
+    /// `<target_dir>/nve-dev/bundles/<lib_name>/` (`<app.id>.skia`, isolated from `nve build`'s
+    /// `nve-apps/`) for TCC usage descriptions, entitlements, or non-standard `LSUIElement`
+    /// presence, then exec `Contents/MacOS/<Executable>` directly (retaining `ChildProcessGuard`
+    /// PID/stdio control) with explicit `--dylib <live_target_dylib>` and `--ws <ws_url>`.
     MacosAppBundle {
         out_dir: PathBuf,
         bundle_id: String,
@@ -73,8 +74,8 @@ fn resolve_skia_shell_binary(
     Ok(host.binary_path)
 }
 
-/// Computes CLI arguments for `nve-skia-shell` in `nve dev --skia`, honoring `NveManifest`
-/// (`presence`, `width`, `height`) while always passing explicit `--dylib` + `--ws`.
+/// Computes CLI arguments for `nve-skia-shell` in `nve dev --skia`, sharing manifest flag
+/// formatting (`--presence`, `--width`, `--height`) with `build::pipeline`.
 pub(crate) fn skia_shell_args(
     dylib_path: &Path,
     ws_url: &str,
@@ -86,18 +87,9 @@ pub(crate) fn skia_shell_args(
         OsString::from("--ws"),
         OsString::from(ws_url),
     ];
-    if manifest.app.presence != AppPresenceConfig::Standard {
-        args.push(OsString::from("--presence"));
-        args.push(OsString::from(manifest.app.presence.as_str()));
-    }
-    if let Some(w) = manifest.app.width {
-        args.push(OsString::from("--width"));
-        args.push(OsString::from(w.to_string()));
-    }
-    if let Some(h) = manifest.app.height {
-        args.push(OsString::from("--height"));
-        args.push(OsString::from(h.to_string()));
-    }
+    let mut manifest_args = Vec::new();
+    append_manifest_shell_args(&mut manifest_args, manifest);
+    args.extend(manifest_args.into_iter().map(OsString::from));
     args
 }
 
@@ -113,14 +105,11 @@ pub(crate) fn plan_skia_dev_launch(
     let mode = if is_macos && manifest.requires_macos_app_bundle() {
         let info = app.manifest_app_info();
         SkiaLaunchMode::MacosAppBundle {
-            out_dir: resolved_out_dir(
-                &app.target_directory,
-                &app.lib_name,
-                BuildTarget::Macos,
-                Some(HostShell::Skia),
-                None,
-                &app.manifest_dir,
-            ),
+            out_dir: app
+                .target_directory
+                .join("nve-dev")
+                .join("bundles")
+                .join(&app.lib_name),
             bundle_id: macos_bundle_id(manifest, &info, HostShell::Skia),
         }
     } else {
@@ -162,19 +151,25 @@ pub(crate) fn run_skia_shell_subprocess(
     let launch_bin = match &plan.mode {
         SkiaLaunchMode::Direct => shell_bin,
         SkiaLaunchMode::MacosAppBundle { out_dir, bundle_id } => {
-            println!("[dev] packaging signed macOS `.app` bundle ({bundle_id}) for TCC/presence...");
             let info = app.manifest_app_info();
-            let bundle = package_macos_app_bundle(
+            let (executable_path, reused) = package_or_reuse_macos_dev_bundle(
                 out_dir,
                 manifest,
                 &info,
                 HostShell::Skia,
                 &shell_bin,
-                dylib_path,
             )?;
-            bundle.executable_path
+            if reused {
+                println!("[dev] reusing cached macOS `.app` bundle ({bundle_id})");
+            } else {
+                println!("[dev] packaged signed macOS `.app` bundle ({bundle_id}) for TCC/presence");
+            }
+            executable_path
         }
     };
+    // Spawn `Contents/MacOS/<Executable>` directly so `ChildProcessGuard` kills the preview
+    // cleanly on exit and terminal stdio stays attached while inheriting `.app` Info.plist +
+    // entitlements.
     let child = ProcessCommand::new(&launch_bin)
         .args(&plan.args)
         .spawn()

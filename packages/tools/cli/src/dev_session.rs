@@ -286,12 +286,6 @@ pub(crate) fn fast_workspace_and_target_dir_from(start_dir: &Path) -> Option<(Pa
     Some((session_root, target_dir))
 }
 
-/// Fast filesystem resolution of `(session_root, target_dir)` from current working directory.
-pub(crate) fn fast_workspace_and_target_dir() -> Option<(PathBuf, PathBuf)> {
-    let cwd = std::env::current_dir().ok()?;
-    fast_workspace_and_target_dir_from(&cwd)
-}
-
 /// Verifies that a session's loopback control socket is live AND belongs to `info.pid` +
 /// `info.package` (preventing stale ephemeral-port reuse from spoofing a dead session).
 pub(crate) fn is_session_reachable(info: &DevSessionInfo) -> bool {

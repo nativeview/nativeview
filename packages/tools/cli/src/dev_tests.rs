@@ -282,10 +282,10 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
 
     // 1. Workspace hosts/web-shell apps keep the fast `web_shell.rs` path even though they also
     //    declare a `[features] web` feature.
-    for pkg in [
-        "nve-studio-workspace",
-        "nve-example-kitchen-sink",
-        "nve-example-fullstack-issues",
+    for (pkg, expected_features) in [
+        ("nve-studio-workspace", Vec::<String>::new()),
+        ("nve-example-kitchen-sink", Vec::<String>::new()),
+        ("nve-example-issues-client", vec!["app-issues".to_owned()]),
     ] {
         let app = synthetic_app(
             pkg,
@@ -301,6 +301,7 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
             DevWebTopology::WorkspaceWebShell {
                 web_shell_dir: sdk_root_path.join("hosts/web-shell"),
                 web_out_dir: sdk_root_path.join("hosts/web-shell/pkg/dev"),
+                extra_features: expected_features,
             }
         );
         // `--no-web` and `--skia` default cleanly disable web builds.
@@ -313,6 +314,20 @@ fn dev_web_topology_distinguishes_web_shell_standalone_and_unsupported_apps() {
             DevWebTopology::Disabled
         );
     }
+
+    // Fictional package name must NOT be mapped to `hosts/web-shell`.
+    let fictional = synthetic_app(
+        "nve-example-fullstack-issues",
+        "nve_example_fullstack_issues",
+        sdk_root_path.join("examples/fullstack-issues"),
+        target_dir.clone(),
+        false,
+    );
+    assert_eq!(
+        resolve_dev_web_topology(&fictional, &sdk_root, &default_manifest, false, false, false, false)
+            .unwrap(),
+        DevWebTopology::Disabled
+    );
 
     // 2. Standalone `[features] web` app uses `build_web_app` and serves `<out_dir>/pwa/`.
     let mut custom_web_manifest = NveManifest::default();
@@ -409,7 +424,7 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
     assert_eq!(
         cam_macos.mode,
         SkiaLaunchMode::MacosAppBundle {
-            out_dir: target_dir.join("nve-apps/nve_camera_demo/macos-skia"),
+            out_dir: target_dir.join("nve-dev/bundles/nve_camera_demo"),
             bundle_id: "dev.nve.camera.demo.skia".to_owned(),
         }
     );
@@ -445,7 +460,7 @@ fn dev_skia_launch_plan_handles_plain_camera_tcc_and_app_scene_adaptive_manifest
     assert_eq!(
         scene_macos.mode,
         SkiaLaunchMode::MacosAppBundle {
-            out_dir: target_dir.join("nve-apps/nve_app_scene_demo/macos-skia"),
+            out_dir: target_dir.join("nve-dev/bundles/nve_app_scene_demo"),
             bundle_id: "dev.nve.appscene.demo.skia".to_owned(),
         }
     );

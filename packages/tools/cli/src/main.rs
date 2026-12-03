@@ -386,60 +386,85 @@ fn main() {
             pair_ws_port,
             pair_token,
             auto_ports,
-        } => match action {
-            Some(DevAction::Wait {
-                paths,
-                package: wait_pkg,
-                timeout_ms,
-                wait_for,
-                require_host,
-                json,
-            }) => {
-                let (repo_root, target_dir) = resolve_dev_client_workspace_dirs();
-                let eff_pkg = wait_pkg.as_deref().or(package.as_deref());
-                let code = dev_wait::run_dev_wait(
-                    &target_dir,
-                    &repo_root,
-                    eff_pkg,
+        } => {
+            if let Some(ref act) = action
+                && let Err(err) = dev_wait::validate_dev_subcommand_flags(
+                    act,
+                    sdk_root.as_ref(),
+                    &watch,
+                    &host,
+                    port,
+                    web,
+                    web_port,
+                    no_web,
+                    skia,
+                    pair,
+                    pair_udp_port,
+                    pair_ws_port,
+                    pair_token.as_deref(),
+                    auto_ports,
+                )
+            {
+                eprintln!("error: {err}");
+                std::process::exit(2);
+            }
+            match action {
+                Some(DevAction::Wait {
                     paths,
+                    package: wait_pkg,
                     timeout_ms,
                     wait_for,
                     require_host,
                     json,
-                );
-                if code != 0 {
-                    std::process::exit(code);
+                }) => {
+                    let (repo_root, target_dir) =
+                        dev_wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &paths);
+                    let eff_pkg = wait_pkg.as_deref().or(package.as_deref());
+                    let code = dev_wait::run_dev_wait(
+                        &target_dir,
+                        &repo_root,
+                        eff_pkg,
+                        paths,
+                        timeout_ms,
+                        wait_for,
+                        require_host,
+                        json,
+                    );
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
                 }
-            }
-            Some(DevAction::Status {
-                package: status_pkg,
-                json,
-            }) => {
-                let (repo_root, target_dir) = resolve_dev_client_workspace_dirs();
-                let eff_pkg = status_pkg.as_deref().or(package.as_deref());
-                let code = dev_wait::run_dev_status(&target_dir, &repo_root, eff_pkg, json);
-                if code != 0 {
-                    std::process::exit(code);
+                Some(DevAction::Status {
+                    package: status_pkg,
+                    json,
+                }) => {
+                    let (repo_root, target_dir) =
+                        dev_wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &[]);
+                    let eff_pkg = status_pkg.as_deref().or(package.as_deref());
+                    let code = dev_wait::run_dev_status(&target_dir, &repo_root, eff_pkg, json);
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
                 }
+                None => dev::cmd_dev(DevOptions {
+                    app_path,
+                    package,
+                    sdk_root,
+                    watch,
+                    host,
+                    port,
+                    web,
+                    web_port,
+                    no_web,
+                    skia,
+                    pair,
+                    pair_udp_port,
+                    pair_ws_port,
+                    pair_token,
+                    auto_ports,
+                }),
             }
-            None => dev::cmd_dev(DevOptions {
-                app_path,
-                package,
-                sdk_root,
-                watch,
-                host,
-                port,
-                web,
-                web_port,
-                no_web,
-                skia,
-                pair,
-                pair_udp_port,
-                pair_ws_port,
-                pair_token,
-                auto_ports,
-            }),
-        },
+        }
         Commands::Pair {
             dylib,
             package,
@@ -562,19 +587,6 @@ fn main() {
             env_hash,
         }),
     }
-}
-
-fn resolve_dev_client_workspace_dirs() -> (PathBuf, PathBuf) {
-    if let Some(fast) = dev_session::fast_workspace_and_target_dir() {
-        return fast;
-    }
-    let meta = cargo_env::load_cargo_metadata(None).ok();
-    let repo_root = cargo_env::workspace_root_from_meta(meta.as_ref());
-    let target_dir = meta
-        .as_ref()
-        .map(|m| m.target_directory.clone())
-        .unwrap_or_else(|| cargo_env::resolve_cargo_target_dir_or_fallback(&repo_root));
-    (repo_root, target_dir)
 }
 
 #[cfg(test)]
