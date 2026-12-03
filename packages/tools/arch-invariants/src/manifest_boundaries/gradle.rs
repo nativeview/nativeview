@@ -278,9 +278,39 @@ fn is_id_call_context(before: &str) -> bool {
     lead.is_empty() || !lead.ends_with('.')
 }
 
+/// True when a Gradle `plugins { ... }` statement declares a plugin version without applying it
+/// (`... apply false` or `... apply(false)` on the comment-stripped statement tail).
+fn is_gradle_plugin_apply_false(stripped: &str, offset: usize) -> bool {
+    let tail = &stripped[offset..];
+    let stmt_end = tail.find(['\n', ';', '}']).unwrap_or(tail.len());
+    let stmt = tail[..stmt_end].trim_end();
+    if let Some(prefix) = stmt.strip_suffix("false") {
+        let prefix = prefix.trim_end();
+        if let Some(before_apply) = prefix.strip_suffix("apply") {
+            return before_apply.is_empty()
+                || !before_apply.as_bytes()[before_apply.len() - 1].is_ascii_alphanumeric();
+        }
+    }
+    if let Some(prefix) = stmt.strip_suffix(')') {
+        let prefix = prefix.trim_end();
+        if let Some(prefix) = prefix.strip_suffix("false") {
+            let prefix = prefix.trim_end();
+            if let Some(prefix) = prefix.strip_suffix('(') {
+                let prefix = prefix.trim_end();
+                if let Some(before_apply) = prefix.strip_suffix("apply") {
+                    return before_apply.is_empty()
+                        || !before_apply.as_bytes()[before_apply.len() - 1].is_ascii_alphanumeric();
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Detects library plugin declarations in Kotlin (`.gradle.kts`) and Groovy (`.gradle`) build
 /// scripts: `id(...)`, `kotlin(...)`, `apply(plugin = ...)` / `apply plugin: ...`, and
-/// recognizable version-catalog `alias(...)` library plugins.
+/// recognizable version-catalog `alias(...)` library plugins. Skips root plugin version
+/// declarations marked `apply false` / `apply(false)`.
 pub fn extract_gradle_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
     let stripped = strip(Lang::Kotlin, raw, Strip::Comments);
     let mut out = Vec::new();
@@ -288,10 +318,15 @@ pub fn extract_gradle_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
 
     for (line, val, offset) in quoted_strings(&stripped, true) {
         let before = stripped[..offset].trim_end();
-        let detected = if is_id_call_context(before) && GRADLE_LIB_PLUGIN_IDS.contains(&val.as_str())
+        let detected = if is_id_call_context(before)
+            && GRADLE_LIB_PLUGIN_IDS.contains(&val.as_str())
+            && !is_gradle_plugin_apply_false(&stripped, offset)
         {
             Some(val)
-        } else if before.ends_with("kotlin(") && matches!(val.as_str(), "jvm" | "multiplatform") {
+        } else if before.ends_with("kotlin(")
+            && matches!(val.as_str(), "jvm" | "multiplatform")
+            && !is_gradle_plugin_apply_false(&stripped, offset)
+        {
             Some(format!("org.jetbrains.kotlin.{val}"))
         } else if is_apply_plugin_context(before)
             && (GRADLE_LIB_PLUGIN_IDS.contains(&val.as_str()) || val == "kotlin")
@@ -325,7 +360,10 @@ pub fn extract_gradle_library_targets(raw: &str) -> Vec<HostLibraryTarget> {
                 && stripped.as_bytes()[start - 1] != b'.');
         let after = &stripped[start + "alias".len()..];
         let trimmed = after.trim_start_matches([' ', '\t']);
-        if prev_ok && let Some(inner) = trimmed.strip_prefix('(') {
+        if prev_ok
+            && let Some(inner) = trimmed.strip_prefix('(')
+            && !is_gradle_plugin_apply_false(&stripped, start)
+        {
             let arg = balanced_paren_slice(inner).trim();
             let norm: String = arg
                 .chars()
