@@ -203,8 +203,8 @@ fn version_sorting_prereleases_windows_ndk_clang_and_sdk_ninja() {
 
     // Java `.properties` escaping for Windows drive letters, backslashes, `=`, and leading spaces.
     assert_eq!(
-        escape_properties_path(Path::new(r" C:\Users\me\Android:Sdk=1")),
-        r"\ C\:\\Users\\me\\Android\:Sdk\=1"
+        escape_properties_path(Path::new(r" C:\opt\Android:Sdk=1")),
+        r"\ C\:\\opt\\Android\:Sdk\=1"
     );
 
     let _ = fs::remove_dir_all(&tmp);
