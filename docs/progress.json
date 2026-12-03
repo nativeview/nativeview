@@ -1091,6 +1091,15 @@
     ],
     "examples": [
       {
+        "id": "embed-card",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Embeddable card example exercising #[nve_hybrid_view] multi-target view export (SwiftUI, Jetpack Compose, Flutter, React Native, Web Component, TypeScript) across headless and web targets.",
+        "gaps": [
+          "Cross-platform native device embedding QA beyond Web/headless tests."
+        ]
+      },
+      {
         "id": "fullstack-issues",
         "level": "L2",
         "disposition": "keep-and-harden",
