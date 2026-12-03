@@ -1,13 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { Button, SafeAreaView, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Commands, EmbedCard, ThemeTone, type ComponentType } from '@nativeview/embed-card';
+import { Commands, EmbedCard, type ComponentType, type ThemeTone } from '@nativeview/embed-card';
 
 const TAGS = ['rust', 'fabric', 'binary-ffi', 'zero-compose'];
+const TONE: Record<'Ocean' | 'Sunset' | 'Forest', ThemeTone> = { Ocean: 0, Sunset: 1, Forest: 2 };
 
 export default function App() {
   const cardRef = useRef<React.ComponentRef<ComponentType> | null>(null);
   const [count, setCount] = useState(2);
-  const [tone, setTone] = useState<number>(ThemeTone.Ocean);
+  const [tone, setTone] = useState<ThemeTone>(TONE.Ocean);
   const [showBadge, setShowBadge] = useState(true);
   const [lastEvent, setLastEvent] = useState('Interact with EmbedCard below.');
 
@@ -16,9 +17,9 @@ export default function App() {
       <ScrollView contentContainerStyle={styles.content}>
         <Text style={styles.heading}>NVE React Native Fabric Example</Text>
         <View style={styles.row}>
-          <Button title="Ocean" onPress={() => setTone(ThemeTone.Ocean)} />
-          <Button title="Sunset" onPress={() => setTone(ThemeTone.Sunset)} />
-          <Button title="Forest" onPress={() => setTone(ThemeTone.Forest)} />
+          <Button title="Ocean" onPress={() => setTone(TONE.Ocean)} />
+          <Button title="Sunset" onPress={() => setTone(TONE.Sunset)} />
+          <Button title="Forest" onPress={() => setTone(TONE.Forest)} />
           <Button title="Reset" onPress={() => cardRef.current && Commands.resetCount(cardRef.current)} />
           <Button title={showBadge ? 'Hide Badge' : 'Show Badge'} onPress={() => setShowBadge((v) => !v)} />
         </View>

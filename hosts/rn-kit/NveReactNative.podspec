@@ -25,7 +25,6 @@ Pod::Spec.new do |s|
     "ios/nve-host/apple/NveAppleComponentViewBase.h",
   ]
   s.preserve_paths = [
-    "ios/nve-host/include/**/*",
     "ios/nve-host/apple/Sources/NveAppleCore/include/**/*",
   ]
   s.vendored_frameworks = "ios/NveRuntime.xcframework"
@@ -50,14 +49,11 @@ Pod::Spec.new do |s|
     "HEADER_SEARCH_PATHS" => shared_headers,
   }
 
-  s.xcconfig = {
-    "HEADER_SEARCH_PATHS" => [
-      "\"${PODS_ROOT}/../../hosts/rn-kit/ios/nve-host/include\"",
-      "\"${PODS_ROOT}/../../hosts/rn-kit/ios/nve-host/ios-shell\"",
-      "\"${PODS_ROOT}/../../hosts/rn-kit/ios/nve-host/apple\"",
-      "\"${PODS_ROOT}/../../hosts/rn-kit/ios/nve-host/apple/Sources/NveAppleCore/include\"",
-    ].join(" "),
-  }
+  s.subspec "CxxHeaders" do |cxx|
+    cxx.header_mappings_dir = "ios/nve-host/include"
+    cxx.source_files        = "ios/nve-host/include/**/*.{h,hpp}"
+    cxx.public_header_files = "ios/nve-host/include/**/*.{h,hpp}"
+  end
 
   install_modules_dependencies(s)
 end

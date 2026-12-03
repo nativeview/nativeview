@@ -32,7 +32,7 @@ pub const CODE_EXTS: &[&str] = &[
 pub const NON_CODE_EXTS: &[&str] = &[
     "md", "json", "txt", "toml", "lock", "gitignore", "yaml", "yml", "xml", "plist", "properties",
     "modulemap", "pro", "png", "jar", "html", "css", "svg", "sh", "bat", "py", "gradle", "cmake",
-    "podspec", "in", "entitlements", "xcconfig", "pbxproj", "storyboard", "xcscheme", "arb", "ttf",
+    "podspec", "in", "entitlements", "xcconfig", "pbxproj", "storyboard", "xcscheme", "xcprivacy", "arb", "ttf",
 ];
 
 /// Test tooling directories of the non-Rust languages.

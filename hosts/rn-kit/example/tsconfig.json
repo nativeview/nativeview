@@ -6,6 +6,7 @@
     "jsx": "react-native",
     "strict": true,
     "noEmit": true,
+    "preserveSymlinks": true,
     "skipLibCheck": true
   },
   "include": [

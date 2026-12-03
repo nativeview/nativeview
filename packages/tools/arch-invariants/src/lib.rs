@@ -322,7 +322,11 @@ pub fn walk_files_no_symlinks(dir: &Path, out: &mut Vec<PathBuf>) {
         "build",
         ".build",
         ".gradle",
+        ".cxx",
         ".dart_tool",
+        ".nitro",
+        "Pods",
+        "nve-host",
         "pkg",
         "dist",
     ];

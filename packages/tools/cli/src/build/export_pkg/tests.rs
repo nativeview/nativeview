@@ -510,3 +510,45 @@ pub mod widgets {
     assert_eq!(multi_rn_idx.matches("SharedTone").count(), 1);
     let _ = fs::remove_dir_all(&tmp);
 }
+
+#[test]
+fn rn_kit_podspec_and_android_autolinking_contracts() {
+    let root = cargo_env::find_workspace_root();
+    let rn_kit = root.join("hosts/rn-kit");
+
+    let podspec = fs::read_to_string(rn_kit.join("NveReactNative.podspec")).expect("podspec");
+    assert!(
+        podspec.contains(r#"header_mappings_dir = "ios/nve-host/include""#),
+        "NveReactNative.podspec must expose nested C++ headers via header_mappings_dir"
+    );
+    assert!(
+        !podspec.contains("hosts/rn-kit"),
+        "NveReactNative.podspec must not hardcode monorepo-relative hosts/rn-kit paths"
+    );
+
+    let rn_pkg_java = fs::read_to_string(
+        rn_kit.join("android/src/main/java/dev/nve/react_native/NveReactNativePackage.java"),
+    )
+    .expect("NveReactNativePackage.java for RN Android autolinking");
+    assert!(rn_pkg_java.contains("extends BaseReactPackage"));
+
+    let kit_gradle = fs::read_to_string(rn_kit.join("android/build.gradle")).expect("build.gradle");
+    assert!(
+        kit_gradle.contains("projectDir.canonicalFile"),
+        "hosts/rn-kit/android/build.gradle must canonicalize projectDir for symlinked file: deps"
+    );
+    assert!(kit_gradle.contains("com.facebook.react:react-android"));
+
+    let example = rn_kit.join("example");
+    assert!(example.join("ios/NveRnKitExample.xcodeproj/project.pbxproj").is_file());
+    assert!(example.join("ios/NveRnKitExample/AppDelegate.swift").is_file());
+    assert!(example.join("android/gradlew").is_file());
+    assert!(example.join("android/gradle.properties").is_file());
+    assert!(
+        example
+            .join("android/app/src/main/java/dev/nve/rn_kit_example/MainApplication.kt")
+            .is_file()
+    );
+    let tsconfig = fs::read_to_string(example.join("tsconfig.json")).expect("tsconfig.json");
+    assert!(tsconfig.contains(r#""preserveSymlinks": true"#));
+}
