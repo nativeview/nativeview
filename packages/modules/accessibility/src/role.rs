@@ -9,7 +9,7 @@ use nve_store::{NodeId, NodeStore};
 use nve_tables::semantics::{self, NativeRole, ResolvedRole};
 use nve_tables::tables::{AriaRole, TextInputRef};
 
-/// Exhaustive 49-variant mapping from [`AriaRole`] to [`accesskit::Role`].
+/// Exhaustive 50-variant mapping from [`AriaRole`] to [`accesskit::Role`].
 #[inline]
 pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
     match role {
@@ -60,6 +60,7 @@ pub const fn aria_role_to_accesskit(role: AriaRole) -> Role {
         AriaRole::Grid => Role::Grid,
         AriaRole::GridCell => Role::GridCell,
         AriaRole::RadioGroup => Role::RadioGroup,
+        AriaRole::Meter => Role::Meter,
         AriaRole::Presentation => Role::GenericContainer,
     }
 }

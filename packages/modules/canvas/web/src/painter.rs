@@ -82,6 +82,40 @@ impl CssColorBuf {
     }
 }
 
+/// Resolves a canvas's logical CSS pixel dimensions: prefers live positive finite
+/// `getBoundingClientRect()` layout bounds (respecting container CSS constraints such as
+/// `max-width: 100%`, flex/grid sizing, and responsive reflows), falling back to explicit
+/// `Layout` points and finally the HTML `<canvas>` default `300x150` when unlaid out.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) fn resolve_canvas_logical_size(
+    rect_w: f64,
+    rect_h: f64,
+    explicit_w: Option<f64>,
+    explicit_h: Option<f64>,
+) -> (f64, f64) {
+    let pick = |rect: f64, explicit: Option<f64>, fallback: f64| {
+        if rect.is_finite() && rect > 0.0 {
+            rect
+        } else if let Some(v) = explicit.filter(|v| v.is_finite() && *v > 0.0) {
+            v
+        } else {
+            fallback
+        }
+    };
+    (pick(rect_w, explicit_w, 300.0), pick(rect_h, explicit_h, 150.0))
+}
+
+/// Computes the DPR-scaled physical backing buffer size clamped to `[1, 8192]`.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) fn compute_canvas_backing_size(logical_w: f64, logical_h: f64, dpr: f64) -> (u32, u32) {
+    (
+        ((logical_w * dpr).round() as u32).clamp(1, 8192),
+        ((logical_h * dpr).round() as u32).clamp(1, 8192),
+    )
+}
+
 #[cfg(target_arch = "wasm32")]
 mod dom {
     use nve_abi::ColorRgba;
@@ -93,7 +127,7 @@ mod dom {
     use nve_tables::tables::Layout;
     use wasm_bindgen::JsCast;
 
-    use super::CssColorBuf;
+    use super::{compute_canvas_backing_size, resolve_canvas_logical_size, CssColorBuf};
 
     /// Post-sanitization HTML5 Canvas2D [`CanvasSink`] with zero heap allocations per draw op.
     pub struct WebCanvas2dSink<'a> {
@@ -346,39 +380,25 @@ mod dom {
         pub(crate) explicit_h: Option<f64>,
     }
 
-    pub(crate) fn paint_canvas_element(
+    #[inline]
+    pub(crate) fn current_clamped_dpr() -> f64 {
+        web_sys::window()
+            .map(|win| win.device_pixel_ratio())
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or(1.0)
+            .clamp(1.0, 4.0)
+    }
+
+    pub(crate) fn paint_canvas_element_with_size(
         canvas: &web_sys::HtmlCanvasElement,
-        geometry: MountedCanvasGeometry,
+        logical_w: f64,
+        logical_h: f64,
+        dpr: f64,
         node: NodeId,
         direct: Option<&DirectCanvasRegistry>,
         draw_list: Option<&DrawList>,
     ) {
-        let dpr = web_sys::window()
-            .map(|win| win.device_pixel_ratio())
-            .filter(|d| d.is_finite() && *d > 0.0)
-            .unwrap_or(1.0)
-            .clamp(1.0, 4.0);
-
-        let mut logical_w = geometry.explicit_w.unwrap_or(0.0);
-        let mut logical_h = geometry.explicit_h.unwrap_or(0.0);
-        if logical_w <= 0.0 || logical_h <= 0.0 {
-            let rect = canvas.get_bounding_client_rect();
-            if logical_w <= 0.0 && rect.width().is_finite() && rect.width() > 0.0 {
-                logical_w = rect.width();
-            }
-            if logical_h <= 0.0 && rect.height().is_finite() && rect.height() > 0.0 {
-                logical_h = rect.height();
-            }
-        }
-        if logical_w <= 0.0 {
-            logical_w = 300.0;
-        }
-        if logical_h <= 0.0 {
-            logical_h = 150.0;
-        }
-
-        let backing_w = ((logical_w * dpr).round() as u32).clamp(1, 8192);
-        let backing_h = ((logical_h * dpr).round() as u32).clamp(1, 8192);
+        let (backing_w, backing_h) = compute_canvas_backing_size(logical_w, logical_h, dpr);
         if canvas.width() != backing_w {
             canvas.set_width(backing_w);
         }
@@ -445,6 +465,14 @@ mod dom {
                 .resource::<DrawList>(row.draw_list())
                 .and_then(|view| DrawList::try_from_words(view.words()))
         };
+        let dpr = current_clamped_dpr();
+        let rect = canvas.get_bounding_client_rect();
+        let (logical_w, logical_h) = resolve_canvas_logical_size(
+            rect.width(),
+            rect.height(),
+            geometry.explicit_w,
+            geometry.explicit_h,
+        );
         crate::dpr_watcher::wasm::track_canvas(
             system_id,
             direct,
@@ -452,12 +480,25 @@ mod dom {
             canvas.clone(),
             geometry,
             draw_list.clone(),
+            logical_w,
+            logical_h,
+            dpr,
         );
-        paint_canvas_element(canvas, geometry, node, direct, draw_list.as_ref());
+        paint_canvas_element_with_size(
+            canvas,
+            logical_w,
+            logical_h,
+            dpr,
+            node,
+            direct,
+            draw_list.as_ref(),
+        );
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub use dom::{WebCanvas2dPainter, WebCanvas2dSink};
 #[cfg(target_arch = "wasm32")]
-pub(crate) use dom::{paint_canvas_dom, paint_canvas_element, MountedCanvasGeometry};
+pub(crate) use dom::{
+    current_clamped_dpr, paint_canvas_dom, paint_canvas_element_with_size, MountedCanvasGeometry,
+};

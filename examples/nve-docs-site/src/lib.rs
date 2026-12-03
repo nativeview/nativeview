@@ -29,7 +29,11 @@ pub fn register_web_systems_with_island(
     island: nve_island_web::IslandWebSystem,
 ) {
     nve_web_html_web::register_web_html_systems(registry);
-    registry.register(nve_canvas_web::CanvasWebSystem::new());
+    registry
+        .register(nve_canvas_web::CanvasWebSystem::new())
+        .register(nve_progress_web::ProgressWebSystem::new())
+        .register(nve_gauge_web::GaugeWebSystem)
+        .register(nve_svg_web::SvgWebSystem);
     nve_island_web::register_island_systems(registry, island);
 }
 

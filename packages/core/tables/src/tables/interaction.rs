@@ -121,6 +121,7 @@ pub enum AriaRole {
     Grid = 46,
     GridCell = 47,
     RadioGroup = 48,
+    Meter = 49,
 }
 
 impl AriaRole {
@@ -177,6 +178,7 @@ impl AriaRole {
             Self::Grid => "grid",
             Self::GridCell => "gridcell",
             Self::RadioGroup => "radiogroup",
+            Self::Meter => "meter",
         }
     }
 
@@ -241,6 +243,7 @@ impl AriaRole {
             ("grid", AriaRole::Grid),
             ("gridcell", AriaRole::GridCell),
             ("radiogroup", AriaRole::RadioGroup),
+            ("meter", AriaRole::Meter),
         ];
         TABLE
             .iter()

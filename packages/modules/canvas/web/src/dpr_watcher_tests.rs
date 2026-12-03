@@ -131,3 +131,35 @@ fn reentrant_clear_and_dispose_during_active_dpr_callback_defer_drop_until_unwin
     assert_eq!(dispose_drops.load(Ordering::SeqCst), 1);
     assert_eq!(core.slab_len(), 0);
 }
+
+#[test]
+fn responsive_resize_helpers_prefer_live_css_box_and_coalesce_subpixel_jitter() {
+    use super::needs_resize_repaint;
+    use crate::painter::{compute_canvas_backing_size, resolve_canvas_logical_size};
+
+    // Live CSS container constraint wins over explicit layout points.
+    assert_eq!(resolve_canvas_logical_size(240.0, 120.0, Some(400.0), Some(200.0)), (240.0, 120.0));
+    // Unlaid-out / display:none (0x0) falls back to explicit layout points, then 300x150.
+    assert_eq!(resolve_canvas_logical_size(0.0, 0.0, Some(400.0), Some(200.0)), (400.0, 200.0));
+    assert_eq!(resolve_canvas_logical_size(0.0, 0.0, None, None), (300.0, 150.0));
+    assert_eq!(resolve_canvas_logical_size(f64::NAN, -10.0, Some(180.0), None), (180.0, 150.0));
+
+    // DPR backing store scaling clamps cleanly to [1, 8192].
+    assert_eq!(compute_canvas_backing_size(240.0, 120.0, 2.0), (480, 240));
+    assert_eq!(compute_canvas_backing_size(5000.0, 5000.0, 2.0), (8192, 8192));
+
+    // Container resize triggers repaint even when DPR is unchanged; tiny jitter is ignored.
+    assert!(needs_resize_repaint(None, (240.0, 120.0, 2.0)));
+    assert!(!needs_resize_repaint(Some((240.0, 120.0, 2.0)), (240.1, 120.2, 2.0)));
+    assert!(needs_resize_repaint(Some((240.0, 120.0, 2.0)), (320.0, 120.0, 2.0)));
+    assert!(needs_resize_repaint(Some((240.0, 120.0, 2.0)), (240.0, 120.0, 1.5)));
+
+    // Replacing a node's element returns the previous entry for unobserve; untracking returns removed.
+    let mut core: DprWatcherCore<(), &'static str, ClosureToken> = DprWatcherCore::new();
+    let n1 = NodeId::new(20, 0);
+    assert_eq!(core.upsert_entry(3, |_| {}, n1, "el-v1"), (WatcherTransition::Arm, None));
+    assert_eq!(core.upsert_entry(3, |_| {}, n1, "el-v2"), (WatcherTransition::None, Some("el-v1")));
+    let (disarmed, _, removed) = core.untrack_entry(3, n1);
+    assert!(disarmed);
+    assert_eq!(removed, Some("el-v2"));
+}

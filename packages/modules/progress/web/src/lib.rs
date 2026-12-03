@@ -5,8 +5,9 @@
 use core::fmt::Write as _;
 
 use nve_abi::num::{format_f64, format_i64};
+use nve_backend_web::css::format_content_class;
 use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableSystem};
 use nve_progress::{Progress, ProgressRef};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
 
@@ -84,7 +85,13 @@ impl ProgressWebSystem {
     fn format_accent_css(tint: Option<Rgba>, out: &mut String) {
         if let Some(c) = tint {
             let a = f32::from(c.a()) / 255.0;
-            let _ = write!(out, "accent-color:rgba({},{},{},{a:.3});", c.r(), c.g(), c.b());
+            let _ = write!(
+                out,
+                "--nve-progress-tint:rgba({},{},{},{a:.3});accent-color:var(--nve-progress-tint);",
+                c.r(),
+                c.g(),
+                c.b()
+            );
         }
     }
 }
@@ -120,9 +127,15 @@ impl WebTableSystem for ProgressWebSystem {
         }
     }
 
-    fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
-        if let Some(row) = store.try_row::<Progress>(node) {
-            Self::format_accent_css(row.tint(), out);
+    fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+        let Some(row) = store.try_row::<Progress>(node) else {
+            return;
+        };
+        let mut decls = String::new();
+        Self::format_accent_css(row.tint(), &mut decls);
+        if !decls.is_empty() {
+            let cls = format_content_class("nve-p-", &[decls.as_bytes()]);
+            out.push_class_rule(cls, decls);
         }
     }
 
@@ -155,10 +168,6 @@ impl WebTableSystem for ProgressWebSystem {
             ctx.remove_attr(node, "data-nve-timer-start");
             ctx.remove_attr(node, "data-nve-timer-end");
         }
-
-        let mut css = String::new();
-        Self::format_accent_css(row.tint(), &mut css);
-        ctx.set_inline_css(node, css);
     }
 }
 
@@ -254,5 +263,37 @@ mod tests {
         }
         let nz_attrs = web.renderer().plugin_attrs(neg_zero);
         assert!(nz_attrs.iter().any(|(k, v)| k == "value" && v == "0"), "{nz_attrs:?}");
+    }
+
+    #[test]
+    fn progress_web_tint_uses_class_rule_and_diffs_across_polarities() {
+        use nve_backend_web::ssr_variants::ssr_style_overrides;
+        use nve_backend_web::WebTableRegistry;
+
+        let make = |tint: Option<Rgba>| {
+            let mut s = NodeStore::new();
+            let mut tx = s.tx();
+            let n = tx.create();
+            tx.set_children(NodeId::ROOT, &[n]);
+            tx.edit::<Progress>(n).value(50.0).total(100.0).tint(tint);
+            tx.commit_into(&mut ChangeSet::default());
+            s
+        };
+        let dark = make(Some(Rgba::rgb(56, 189, 248)));
+        let light = make(Some(Rgba::rgb(2, 132, 199)));
+
+        let mut web = WebBackend::new();
+        web.register_table_system(ProgressWebSystem::with_fixed_now(1050));
+        let ssr = web.render_ssr(&dark);
+        assert!(!ssr.html.contains("style=\""), "tint must live in CSS class, not inline style: {}", ssr.html);
+        assert!(ssr.style_css.contains("--nve-progress-tint:rgba(56,189,248,1.000);"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains("accent-color:var(--nve-progress-tint);"), "{}", ssr.style_css);
+
+        let mut reg = WebTableRegistry::new();
+        reg.register(ProgressWebSystem::with_fixed_now(1050));
+        let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
+        assert_eq!(overrides.len(), 1, "{overrides:?}");
+        assert!(overrides[0].selector.starts_with(".nve-p-"), "{overrides:?}");
+        assert_eq!(overrides[0].declarations, "--nve-progress-tint:rgba(2,132,199,1.000);");
     }
 }

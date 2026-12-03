@@ -2,9 +2,9 @@
 //! per node when a shared base class diverges, and refusing structurally different trees.
 
 use nve_backend_web::ssr_variants::{ssr_style_overrides, write_scoped_overrides, SsrVariantMismatch};
-use nve_backend_web::WebBackend;
-use nve_tables::tables::Visual;
-use nve_store::{ChangeSet, NodeId, NodeStore, Rgba};
+use nve_backend_web::{ResolvedNodeStyle, WebBackend, WebTableRegistry, WebTableSystem};
+use nve_tables::tables::{DebugId, Visual};
+use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, Rgba, TableSlot};
 
 /// Root with one child per background; equal colors share one SSR content class.
 fn tree(backgrounds: &[(u8, u8, u8)]) -> NodeStore {
@@ -27,13 +27,15 @@ const ACCENT: (u8, u8, u8) = (79, 70, 229);
 #[test]
 fn identical_appearances_need_no_overrides() {
     let base = tree(&[DARK, ACCENT]);
-    assert_eq!(ssr_style_overrides(&base, &tree(&[DARK, ACCENT])), Ok(Vec::new()));
+    let reg = WebTableRegistry::new();
+    assert_eq!(ssr_style_overrides(&base, &tree(&[DARK, ACCENT]), &reg), Ok(Vec::new()));
 }
 
 #[test]
 fn nodes_sharing_a_class_are_restyled_by_that_class_once() {
     let base = tree(&[DARK, DARK, ACCENT]);
-    let rules = ssr_style_overrides(&base, &tree(&[LIGHT, LIGHT, ACCENT])).expect("same tree");
+    let reg = WebTableRegistry::new();
+    let rules = ssr_style_overrides(&base, &tree(&[LIGHT, LIGHT, ACCENT]), &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert!(rules[0].selector.starts_with(".n"), "{rules:?}");
     assert!(rules[0].declarations.contains("background:#f6f6f8"), "{rules:?}");
@@ -47,7 +49,8 @@ fn nodes_sharing_a_class_are_restyled_by_that_class_once() {
 fn a_shared_base_class_that_diverges_falls_back_to_node_ids() {
     // Both nodes are DARK in the base, but only the first changes in the variant.
     let base = tree(&[DARK, DARK]);
-    let rules = ssr_style_overrides(&base, &tree(&[LIGHT, DARK])).expect("same tree");
+    let reg = WebTableRegistry::new();
+    let rules = ssr_style_overrides(&base, &tree(&[LIGHT, DARK]), &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert!(rules[0].selector.starts_with("[data-nve-id=\""), "{rules:?}");
     let html = WebBackend::new().render_ssr(&base).html;
@@ -57,6 +60,7 @@ fn a_shared_base_class_that_diverges_falls_back_to_node_ids() {
 
 #[test]
 fn properties_only_the_base_declares_are_unset() {
+    let reg = WebTableRegistry::new();
     let mut store = NodeStore::new();
     let mut changes = ChangeSet::default();
     let mut tx = store.tx();
@@ -64,7 +68,7 @@ fn properties_only_the_base_declares_are_unset() {
     tx.set_children(NodeId::ROOT, &[n]);
     tx.edit::<Visual>(n).background(Rgba::rgb(DARK.0, DARK.1, DARK.2)).border_radius(4.0);
     tx.commit_into(&mut changes);
-    let rules = ssr_style_overrides(&store, &tree(&[])).err();
+    let rules = ssr_style_overrides(&store, &tree(&[]), &reg).err();
     assert!(rules.is_some(), "different trees are rejected");
 
     // Same tree; the variant drops the radius.
@@ -74,7 +78,7 @@ fn properties_only_the_base_declares_are_unset() {
     tx.set_children(NodeId::ROOT, &[v]);
     tx.edit::<Visual>(v).background(Rgba::rgb(LIGHT.0, LIGHT.1, LIGHT.2));
     tx.commit_into(&mut changes);
-    let rules = ssr_style_overrides(&store, &variant).expect("same tree");
+    let rules = ssr_style_overrides(&store, &variant, &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert!(rules[0].declarations.contains("border-radius:unset;"), "{rules:?}");
     assert!(rules[0].declarations.contains("background:#f6f6f8"), "{rules:?}");
@@ -82,7 +86,8 @@ fn properties_only_the_base_declares_are_unset() {
 
 #[test]
 fn overrides_carry_only_the_changed_properties() {
-    let rules = ssr_style_overrides(&tree(&[DARK]), &tree(&[LIGHT])).expect("same tree");
+    let reg = WebTableRegistry::new();
+    let rules = ssr_style_overrides(&tree(&[DARK]), &tree(&[LIGHT]), &reg).expect("same tree");
     assert_eq!(rules.len(), 1, "{rules:?}");
     assert_eq!(rules[0].declarations, "background:#f6f6f8;", "the unchanged radius stays on the base class");
 }
@@ -90,18 +95,83 @@ fn overrides_carry_only_the_changed_properties() {
 #[test]
 fn structurally_different_variants_are_rejected() {
     let base = tree(&[DARK, DARK]);
-    assert_eq!(ssr_style_overrides(&base, &tree(&[DARK])), Err(SsrVariantMismatch { node: NodeId::ROOT }));
+    let reg = WebTableRegistry::new();
+    assert_eq!(ssr_style_overrides(&base, &tree(&[DARK]), &reg), Err(SsrVariantMismatch { node: NodeId::ROOT }));
 }
 
 #[test]
 fn scoped_output_prefixes_every_selector_and_merges_equal_declarations() {
     let base = tree(&[DARK, ACCENT]);
-    let rules = ssr_style_overrides(&base, &tree(&[LIGHT, LIGHT])).expect("same tree");
+    let reg = WebTableRegistry::new();
+    let rules = ssr_style_overrides(&base, &tree(&[LIGHT, LIGHT]), &reg).expect("same tree");
     assert_eq!(rules.len(), 2);
     let mut css = String::new();
     write_scoped_overrides(&rules, "html.x", &mut css);
     assert_eq!(css.matches('{').count(), 1, "equal declarations share one rule: {css}");
     assert_eq!(css.matches("html.x .n").count(), 2, "{css}");
+}
+
+#[test]
+fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
+    struct TintPlugin;
+    impl WebTableSystem for TintPlugin {
+        fn slot(&self) -> TableSlot {
+            DebugId::slot()
+        }
+        fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+            let Some(row) = store.try_row::<DebugId>(node) else { return };
+            let val = row.slot();
+            if !val.is_empty() {
+                let decls = format!("accent-color:{val};");
+                let cls = nve_backend_web::css::format_content_class("nve-plug-", &[decls.as_bytes()]);
+                out.push_class_rule(cls, decls);
+            }
+        }
+    }
+
+    let make = |tint_bare: &str, tint_styled: &str| {
+        let mut s = NodeStore::new();
+        let mut tx = s.tx();
+        let bare = tx.create();
+        let styled = tx.create();
+        tx.set_children(NodeId::ROOT, &[bare, styled]);
+        tx.edit::<DebugId>(bare).slot(tint_bare);
+        tx.edit::<DebugId>(styled).slot(tint_styled);
+        tx.edit::<Visual>(styled).border_radius(6.0);
+        tx.commit_into(&mut ChangeSet::default());
+        s
+    };
+
+    let mut reg = WebTableRegistry::new();
+    reg.register(TintPlugin);
+
+    // 1. Both bare (no structural_rule) and styled (unchanged structural_rule) diff plugin class_rules.
+    let dark = make("#38bdf8", "#4ade80");
+    let light = make("#0284c7", "#16a34a");
+    let rules = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
+    assert_eq!(rules.len(), 2, "{rules:?}");
+    assert!(
+        rules.iter().any(|r| r.selector.starts_with(".nve-plug-") && r.declarations == "accent-color:#0284c7;"),
+        "bare plugin node without structural_rule must emit class override: {rules:?}"
+    );
+    assert!(
+        rules.iter().any(|r| r.selector.contains(".nve-plug-") && r.declarations == "accent-color:#16a34a;"),
+        "styled node with unchanged structural_rule must emit plugin diff only: {rules:?}"
+    );
+
+    // 2. Plugin rule present in base, absent in variant -> `:unset;`.
+    let cleared = make("", "");
+    let unset_rules = ssr_style_overrides(&dark, &cleared, &reg).expect("same tree");
+    assert_eq!(unset_rules.len(), 2, "{unset_rules:?}");
+    assert!(unset_rules.iter().all(|r| r.declarations == "accent-color:unset;"), "{unset_rules:?}");
+
+    // 3. Plugin rule absent in base (no classes at all on `bare`), added in variant -> `[data-nve-id]`.
+    let added = ssr_style_overrides(&cleared, &light, &reg).expect("same tree");
+    assert_eq!(added.len(), 2, "{added:?}");
+    assert!(
+        added.iter().any(|r| r.selector.starts_with("[data-nve-id=\"") && r.declarations == "accent-color:#0284c7;"),
+        "classless base node gaining plugin class must fall back to [data-nve-id]: {added:?}"
+    );
 }
 
 #[test]

@@ -116,7 +116,8 @@ pub fn render_docs_ssr_with_island(
     write_chrome(&mut chrome, "html", BASE);
     for appearance in VARIANTS {
         let (variant, _) = render(&os_host(appearance), site, route, base_path, viewport, None)?;
-        let rules = ssr_style_overrides(surface.store(), variant.store()).map_err(|e| format!("docs SSR '{route}': {e}"))?;
+        let rules = ssr_style_overrides(surface.store(), variant.store(), backend.table_registry())
+            .map_err(|e| format!("docs SSR '{route}': {e}"))?;
         let scope = format!("html[data-nve-appearance=\"{}\"]", appearance_token(appearance));
         write_scoped_overrides(&rules, &scope, &mut nodes);
         write_variant(&mut chrome, appearance, |scope, out| write_chrome(out, scope, appearance));
@@ -183,7 +184,7 @@ fn theme_color_metas() -> String {
 pub fn appearance_overrides(route: &str, appearance: Appearance) -> Result<Vec<SsrStyleOverride>, String> {
     let site = embedded_compiled_site();
     let viewport = DocsViewport::desktop_default();
-    let (base, _) = render(&os_host(BASE), &site, route, "", viewport, None)?;
+    let (base, backend) = render(&os_host(BASE), &site, route, "", viewport, None)?;
     let (variant, _) = render(&os_host(appearance), &site, route, "", viewport, None)?;
-    ssr_style_overrides(base.store(), variant.store()).map_err(|e| e.to_string())
+    ssr_style_overrides(base.store(), variant.store(), backend.table_registry()).map_err(|e| e.to_string())
 }

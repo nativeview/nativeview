@@ -204,7 +204,7 @@ fn gauge_progress_and_date_text_attach_tables_and_compose_nve_table() {
     assert_eq!(g.tint(), expected_tint);
     assert_eq!(
         store.try_row::<Accessibility>(gauge_id).and_then(|a| a.role()),
-        Some(AriaRole::ProgressBar),
+        Some(AriaRole::Meter),
         "Gauge must expose a canonical accessibility_role"
     );
     assert_eq!(store.try_row::<Link>(gauge_id).expect("chained Link").href(), "nve://gauge");

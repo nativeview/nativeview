@@ -28,10 +28,12 @@ mod registry;
 #[path = "table_system_ssr.rs"]
 mod ssr;
 
+#[cfg(any(target_arch = "wasm32", feature = "ssr", test))]
+pub(crate) use ctx::INNER_HTML_HASH_ATTR;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use ctx::needs_connected_sync_on_place;
 #[cfg(test)]
-pub(crate) use ctx::RetagElementSink;
+pub(crate) use ctx::{should_write_inner_html, RetagElementSink};
 pub use ctx::WebSystemCommitCtx;
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) use ssr::effective_tab_index;

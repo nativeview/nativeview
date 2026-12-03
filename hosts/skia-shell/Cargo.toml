@@ -25,7 +25,9 @@ nve-store = { workspace = true }
 nve-tables = { workspace = true }
 nve-canvas = { workspace = true }
 nve-canvas-skia = { workspace = true }
+nve-gauge-skia = { workspace = true }
 nve-motion-skia = { workspace = true }
+nve-progress-skia = { workspace = true }
 nve-svg-skia = { workspace = true }
 nve-engine = { workspace = true }
 nve-runtime = { workspace = true }

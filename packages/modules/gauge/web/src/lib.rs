@@ -5,8 +5,9 @@
 use core::fmt::{self, Write as _};
 
 use nve_abi::num::format_f64;
+use nve_backend_web::css::format_content_class;
 use nve_backend_web::html::{push_text_escaped, write_attr};
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableSystem};
 use nve_gauge::{Gauge, GaugeRef};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_tables::tables::Accessibility;
@@ -102,19 +103,18 @@ impl GaugeWebSystem {
     fn write_ring_svg(row: &GaugeRef<'_>, out: &mut String) {
         let frac = row.normalized_fraction();
         let dash_offset = RING_CIRCUMFERENCE * (1.0 - frac);
-        let stroke = StrokeColor(row.tint());
         let _ = write!(
             out,
             "<svg viewBox=\"0 0 36 36\" width=\"100%\" height=\"100%\" aria-hidden=\"true\" style=\"display:block\">"
         );
         let _ = write!(
             out,
-            "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"{stroke}\" stroke-opacity=\"0.2\" stroke-width=\"3.5\"/>"
+            "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nve-gauge-tint,currentColor)\" stroke-opacity=\"0.2\" stroke-width=\"3.5\"/>"
         );
         if frac > 0.0 {
             let _ = write!(
                 out,
-                "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"{stroke}\" stroke-width=\"3.5\" stroke-linecap=\"round\" stroke-dasharray=\"{RING_CIRCUMFERENCE:.2}\" stroke-dashoffset=\"{dash_offset:.2}\" transform=\"rotate(-90 18 18)\"/>"
+                "<circle cx=\"18\" cy=\"18\" r=\"{RING_RADIUS}\" fill=\"none\" stroke=\"var(--nve-gauge-tint,currentColor)\" stroke-width=\"3.5\" stroke-linecap=\"round\" stroke-dasharray=\"{RING_CIRCUMFERENCE:.2}\" stroke-dashoffset=\"{dash_offset:.2}\" transform=\"rotate(-90 18 18)\"/>"
             );
         }
         let vt = row.value_text();
@@ -215,11 +215,16 @@ impl WebTableSystem for GaugeWebSystem {
         true
     }
 
-    fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
         let Some(row) = store.try_row::<Gauge>(node) else {
             return;
         };
-        Self::write_tint_css(row.tint(), row.style().is_linear(), out);
+        let mut decls = String::new();
+        Self::write_tint_css(row.tint(), row.style().is_linear(), &mut decls);
+        if !decls.is_empty() {
+            let cls = format_content_class("nve-g-", &[decls.as_bytes()]);
+            out.push_class_rule(cls, decls);
+        }
     }
 
     fn commit_node(
@@ -297,10 +302,6 @@ impl WebTableSystem for GaugeWebSystem {
             core.value_text,
             (!value_text.is_empty()).then_some(value_text),
         );
-
-        let mut css = String::new();
-        Self::write_tint_css(row.tint(), row.style().is_linear(), &mut css);
-        ctx.set_inline_css(node, css);
     }
 }
 
@@ -427,5 +428,56 @@ mod tests {
         let attrs3 = web.renderer().plugin_attrs(g);
         assert!(!attrs3.iter().any(|(k, _)| k == "role"), "plugin must relinquish role to core");
         assert!(attrs3.iter().any(|(k, v)| k == "aria-label" && v == "Plugin Battery"));
+    }
+
+    #[test]
+    fn gauge_web_ring_uses_css_var_and_diffs_across_polarities() {
+        use nve_backend_web::ssr_variants::ssr_style_overrides;
+        use nve_backend_web::WebTableRegistry;
+
+        let make = |tint: Option<Rgba>| {
+            let mut s = NodeStore::new();
+            let mut tx = s.tx();
+            let circ = tx.create();
+            let lin = tx.create();
+            tx.set_children(NodeId::ROOT, &[circ, lin]);
+            tx.edit::<Gauge>(circ)
+                .value(0.6)
+                .style(GaugeStyle::Circular)
+                .tint(tint);
+            tx.edit::<Gauge>(lin)
+                .value(0.6)
+                .style(GaugeStyle::Linear)
+                .tint(tint);
+            tx.commit_into(&mut ChangeSet::default());
+            s
+        };
+        let dark = make(Some(Rgba::rgb(56, 189, 248)));
+        let light = make(Some(Rgba::rgb(2, 132, 199)));
+
+        let mut web = WebBackend::new();
+        web.register_table_system(GaugeWebSystem);
+        let ssr = web.render_ssr(&dark);
+        assert!(
+            ssr.html.contains("stroke=\"var(--nve-gauge-tint,currentColor)\""),
+            "circular ring must read --nve-gauge-tint: {}",
+            ssr.html
+        );
+        assert!(!ssr.html.contains("stroke=\"rgba("), "must not bake literal rgba into SVG: {}", ssr.html);
+        assert!(ssr.style_css.contains("--nve-gauge-tint:rgba(56,189,248,1.000);"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains("accent-color:rgba(56,189,248,1.000);"), "{}", ssr.style_css);
+
+        let mut reg = WebTableRegistry::new();
+        reg.register(GaugeWebSystem);
+        let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
+        assert_eq!(overrides.len(), 2, "{overrides:?}");
+        assert!(
+            overrides.iter().any(|r| r.selector.starts_with(".nve-g-") && r.declarations == "--nve-gauge-tint:rgba(2,132,199,1.000);"),
+            "{overrides:?}"
+        );
+        assert!(
+            overrides.iter().any(|r| r.selector.starts_with(".nve-g-") && r.declarations == "accent-color:rgba(2,132,199,1.000);"),
+            "{overrides:?}"
+        );
     }
 }

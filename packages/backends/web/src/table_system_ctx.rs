@@ -7,6 +7,22 @@ use nve_store::{EventBatchBuf, NodeId, TableSlot};
 use crate::table_system::WebStoreRenderer;
 use crate::table_system::WebTableRegistry;
 
+/// SSR attribute carrying the 16-hex XXH64 digest of plugin-owned inner HTML so the first
+/// hydrated commit skips clobbering matching server-rendered DOM subtrees.
+#[cfg(any(target_arch = "wasm32", feature = "ssr", test))]
+pub(crate) const INNER_HTML_HASH_ATTR: &str = "data-nve-html-hash";
+
+/// Whether `set_inner_html` must write to the live DOM element: skips when non-retagged and
+/// either (a) the Rust `inner_html` mirror already equals `html`, or (b) an adopted SSR element's
+/// `data-nve-html-hash` matches `xxh64(html.as_bytes(), 0)`.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) fn should_write_inner_html(is_retagged: bool, mirror: Option<&str>, ssr_hash_attr: Option<&str>, html: &str) -> bool {
+    is_retagged
+        || (mirror != Some(html)
+            && !ssr_hash_attr.is_some_and(|hex| u64::from_str_radix(hex, 16).is_ok_and(|h| h == nve_abi::xxh64(html.as_bytes(), 0))))
+}
+
 /// Whether placing `cid` via a non-state-preserving insert into a connected parent needs a
 /// connected-sync subtree walk. Childless newly created leaves already committed in Step 4 (where
 /// plugins call `request_connected_sync` when needed) and have no pre-existing descendants.
@@ -346,11 +362,15 @@ impl WebSystemCommitCtx<'_> {
 
     pub fn set_inner_html(&mut self, node: NodeId, html: String) {
         let seq = self.next_seq();
+        let mirror = self.inner_html.get(&node).map(String::as_str);
+        let same = !self.is_retagged && mirror == Some(html.as_str());
         #[cfg(target_arch = "wasm32")]
-        if let Some(el) = self.live_element {
-            el.set_inner_html(&html);
+        if let Some(el) = self.live_element && !same {
+            let ssr_hash = el.get_attribute(INNER_HTML_HASH_ATTR);
+            if should_write_inner_html(self.is_retagged, mirror, ssr_hash.as_deref(), &html) { el.set_inner_html(&html); }
+            if ssr_hash.is_some() { let _ = el.remove_attribute(INNER_HTML_HASH_ATTR); }
         }
-        self.inner_html.insert(node, html);
+        if !same { self.inner_html.insert(node, html); }
         self.inner_html_owner.insert(node, (self.current_slot, seq));
     }
 
@@ -365,6 +385,7 @@ impl WebSystemCommitCtx<'_> {
             #[cfg(target_arch = "wasm32")]
             if let Some(el) = self.live_element {
                 el.set_inner_html("");
+                let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
             }
         }
     }

@@ -66,6 +66,8 @@ pub fn new_shell_skia_replica_with_layout(
     let _ = nve_camera::CameraPreviewTable::slot();
     let mut backend = SkiaBackend::with_layout(layout);
     backend.register_table_system(CanvasSkiaSystem::new());
+    backend.register_table_system(nve_progress_skia::ProgressSkiaSystem::new());
+    backend.register_table_system(nve_gauge_skia::GaugeSkiaSystem);
     backend.register_table_system(SvgSkiaSystem);
     backend.register_frame_hook(MotionDriver::new());
     backend.set_viewport(surface_id, viewport);

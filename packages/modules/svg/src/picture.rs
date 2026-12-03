@@ -213,11 +213,34 @@ pub(crate) fn write_view_box_into(view_box: (f32, f32, f32, f32), out: &mut Stri
     write_f32(out, vh);
 }
 
-/// Writes one `<path .../>` element (nothing for an empty path) with already tinted paints.
-pub(crate) fn write_shape_into(
+fn write_paint_attr(attr: &str, opacity_attr: &str, paint: Paint, out: &mut String) {
+    out.push(' ');
+    out.push_str(attr);
+    out.push_str("=\"");
+    match paint {
+        Paint::Color(c) => {
+            write_css_color(c, out);
+            out.push('"');
+        }
+        Paint::CurrentColor { alpha } => {
+            out.push_str("currentColor\"");
+            if alpha < 255 {
+                out.push(' ');
+                out.push_str(opacity_attr);
+                out.push_str("=\"");
+                write_f32(out, f32::from(alpha) / 255.0);
+                out.push('"');
+            }
+        }
+    }
+}
+
+/// Writes one `<path .../>` element (nothing for an empty path) preserving `Paint::CurrentColor`
+/// as CSS `currentColor` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
+pub(crate) fn write_shape_paints_into(
     cmds: impl IntoIterator<Item = VectorPathCmd>,
-    fill: Option<ColorRgba>,
-    stroke: Option<ColorRgba>,
+    fill: Option<Paint>,
+    stroke: Option<Paint>,
     stroke_width: f32,
     fill_rule: FillRule,
     out: &mut String,
@@ -237,27 +260,41 @@ pub(crate) fn write_shape_into(
     }
     out.push('"');
     match fill {
-        Some(c) => {
-            out.push_str(" fill=\"");
-            write_css_color(c, out);
-            out.push('"');
-        }
+        Some(paint) => write_paint_attr("fill", "fill-opacity", paint, out),
         None => out.push_str(" fill=\"none\""),
     }
     if fill_rule == FillRule::EvenOdd {
         out.push_str(" fill-rule=\"evenodd\"");
     }
-    if let Some(sc) = stroke
+    if let Some(paint) = stroke
         && stroke_width.is_finite()
         && stroke_width > 0.0
     {
-        out.push_str(" stroke=\"");
-        write_css_color(sc, out);
-        out.push_str("\" stroke-width=\"");
+        write_paint_attr("stroke", "stroke-opacity", paint, out);
+        out.push_str(" stroke-width=\"");
         write_f32(out, stroke_width);
         out.push_str("\" stroke-linecap=\"round\" stroke-linejoin=\"round\"");
     }
     out.push_str("/>");
+}
+
+/// Writes one `<path .../>` element (nothing for an empty path) with already tinted paints.
+pub(crate) fn write_shape_into(
+    cmds: impl IntoIterator<Item = VectorPathCmd>,
+    fill: Option<ColorRgba>,
+    stroke: Option<ColorRgba>,
+    stroke_width: f32,
+    fill_rule: FillRule,
+    out: &mut String,
+) {
+    write_shape_paints_into(
+        cmds,
+        fill.map(Paint::Color),
+        stroke.map(Paint::Color),
+        stroke_width,
+        fill_rule,
+        out,
+    );
 }
 
 /// Immutable, content-hashed typed vector picture ready for zero-serialization native Skia
@@ -337,6 +374,21 @@ impl SvgPicture {
                 shape.path.iter().copied(),
                 fill,
                 stroke,
+                shape.stroke_width,
+                shape.fill_rule,
+                out,
+            );
+        }
+    }
+
+    /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as CSS `currentColor`
+    /// (with `fill-opacity` / `stroke-opacity` when `alpha < 255`).
+    pub fn write_svg_children_current_color_into(&self, out: &mut String) {
+        for shape in self.shapes.iter() {
+            write_shape_paints_into(
+                shape.path.iter().copied(),
+                shape.fill,
+                shape.stroke,
                 shape.stroke_width,
                 shape.fill_rule,
                 out,

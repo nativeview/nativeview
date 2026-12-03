@@ -65,7 +65,7 @@ pub fn Gauge(
     rsx! {
         view {
             test_id: test_id,
-            accessibility_role: "progressbar",
+            accessibility_role: "meter",
             accessibility_label: label,
             nve_table: combined_table,
             nve_style: base_style,

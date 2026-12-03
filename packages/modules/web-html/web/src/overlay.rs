@@ -230,6 +230,15 @@ export function nve_toggle_event_closed(ev) {
             let emulated = light_dismiss && !(native_any && nve_supports_dialog_closedby());
             track(el, open.then_some(OpenMode { light_dismiss, modal, emulated }), "");
         } else if row.popover().is_some() {
+            if super::should_preserve_native_auto_popover(
+                overlay.is_some(),
+                row.popover(),
+                row.data_nve_open(),
+                el.has_attribute("data-nve-opened"),
+            ) {
+                track(el, None, "");
+                return;
+            }
             let anchor_id = overlay.as_ref().map(|ov| ov.anchor_id()).unwrap_or("");
             let want_open = overlay_open.unwrap_or(row.data_nve_open());
             let was_opened = popover_was_opened(el);
@@ -587,21 +596,34 @@ pub(crate) fn should_restore_focus_from_active(
     active_tag: Option<&str>,
     active_inside_dialog: bool,
 ) -> bool {
-    if active_inside_dialog {
-        return true;
-    }
-    match active_tag {
-        None => true,
-        Some(tag) => tag.eq_ignore_ascii_case("BODY") || tag.eq_ignore_ascii_case("HTML"),
-    }
+    active_inside_dialog
+        || active_tag
+            .is_none_or(|t| t.eq_ignore_ascii_case("BODY") || t.eq_ignore_ascii_case("HTML"))
+}
+
+/// Pure native HTML `popover="auto"` invoker (no `nve.overlay`, `!data_nve_open`, never opened by
+/// NVE): skip `hidePopover()` on connect so pre-hydration user-opened popovers stay open.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn should_preserve_native_auto_popover(
+    has_overlay: bool,
+    popover: Option<nve_web_html::PopoverMode>,
+    data_nve_open: bool,
+    had_nve_opened_attr: bool,
+) -> bool {
+    !has_overlay
+        && popover == Some(nve_web_html::PopoverMode::Auto)
+        && !data_nve_open
+        && !had_nve_opened_attr
 }
 
 #[cfg(test)]
 mod tests {
-    use super::should_restore_focus_from_active;
+    use nve_web_html::PopoverMode;
+
+    use super::{should_preserve_native_auto_popover, should_restore_focus_from_active};
 
     #[test]
-    fn restore_dialog_focus_never_clobbers_focus_moved_to_another_element() {
+    fn restore_dialog_focus_and_preserve_native_auto_popover() {
         assert!(should_restore_focus_from_active(None, false));
         assert!(should_restore_focus_from_active(Some("BODY"), false));
         assert!(should_restore_focus_from_active(Some("html"), false));
@@ -609,5 +631,11 @@ mod tests {
         assert!(!should_restore_focus_from_active(Some("INPUT"), false));
         assert!(!should_restore_focus_from_active(Some("BUTTON"), false));
         assert!(!should_restore_focus_from_active(Some("DIALOG"), false));
+        assert!(should_preserve_native_auto_popover(false, Some(PopoverMode::Auto), false, false));
+        assert!(!should_preserve_native_auto_popover(true, Some(PopoverMode::Auto), false, false));
+        assert!(!should_preserve_native_auto_popover(false, Some(PopoverMode::Auto), true, false));
+        assert!(!should_preserve_native_auto_popover(false, Some(PopoverMode::Auto), false, true));
+        assert!(!should_preserve_native_auto_popover(false, Some(PopoverMode::Manual), false, false));
+        assert!(!should_preserve_native_auto_popover(false, None, false, false));
     }
 }

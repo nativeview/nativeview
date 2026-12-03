@@ -24,6 +24,9 @@ nve-dioxus = { workspace = true }
 nve-docs = { workspace = true }
 nve-engine = { workspace = true }
 nve-canvas-web = { workspace = true }
+nve-gauge-web = { workspace = true }
+nve-progress-web = { workspace = true }
+nve-svg-web = { workspace = true }
 nve-store = { workspace = true }
 nve-web-html = { workspace = true }
 nve-web-html-web = { workspace = true }

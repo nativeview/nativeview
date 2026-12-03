@@ -167,12 +167,16 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
         for name in ICONS {
             assert_eq!(tint_of(&g, &format!("ks-svg-icon-{name}")), Some(want), "{tone}: {name}");
         }
-        let html = g.web.render_html(g.app.store());
+        let ssr = g.web.render_ssr(g.app.store());
         let ColorRgba { r, g: gr, b, .. } = want.into();
-        let stroke = format!("stroke=\"#{r:02x}{gr:02x}{b:02x}\"");
+        let color_decl = format!("color:#{r:02x}{gr:02x}{b:02x};");
+        assert!(ssr.style_css.contains(&color_decl), "{tone}: missing {color_decl} in {}", ssr.style_css);
         for name in ICONS {
-            let svg = inline_svg(&html, &format!("ks-svg-icon-{name}"));
-            assert!(svg.contains("<path") && svg.matches("stroke=\"#").count() == svg.matches(&stroke).count(), "{tone}: {name} web strokes: {svg}");
+            let svg = inline_svg(&ssr.html, &format!("ks-svg-icon-{name}"));
+            assert!(
+                svg.contains("<path") && svg.contains("stroke=\"currentColor\"") && !svg.contains("stroke=\"#"),
+                "{tone}: {name} web strokes should use currentColor: {svg}"
+            );
         }
     }
     // Theme toggle flips the theme-text tint (Dark <-> Light).
@@ -184,7 +188,8 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
 fn tint_reaches_only_current_color_paints() {
     let mut g = Gallery::new();
     g.press("ks-nav-vector");
-    let html = g.web.render_html(g.app.store());
+    let ssr = g.web.render_ssr(g.app.store());
+    let html = &ssr.html;
     let (pic, ..) = g.svg("ks-svg-mixed-accent");
     let paints: Vec<_> = pic.shapes.iter().map(|s| (s.fill, s.stroke)).collect();
     assert_eq!(
@@ -198,9 +203,11 @@ fn tint_reaches_only_current_color_paints() {
     for tone in ["text", "accent", "success"] {
         let (_, tint, _) = g.svg(&format!("ks-svg-mixed-{tone}"));
         let ColorRgba { r, g: gr, b, .. } = tint.expect("tinted").into();
-        let svg = inline_svg(&html, &format!("ks-svg-mixed-{tone}"));
-        assert_eq!(svg.matches(&format!("stroke=\"#{r:02x}{gr:02x}{b:02x}\"")).count(), 2, "{tone} outline: {svg}");
-        assert!(svg.contains(&format!("fill=\"rgba({r},{gr},{b},0.25")), "{tone} body keeps its opacity: {svg}");
+        let color_decl = format!("color:#{r:02x}{gr:02x}{b:02x};");
+        assert!(ssr.style_css.contains(&color_decl), "{tone}: missing {color_decl} in {}", ssr.style_css);
+        let svg = inline_svg(html, &format!("ks-svg-mixed-{tone}"));
+        assert_eq!(svg.matches("stroke=\"currentColor\"").count(), 2, "{tone} outline: {svg}");
+        assert!(svg.contains("fill=\"currentColor\" fill-opacity=\"0.25"), "{tone} body keeps its opacity: {svg}");
         assert!(svg.contains("fill=\"#ef4444\""), "{tone}: the fixed badge stays red: {svg}");
     }
     // A picture without currentColor ignores the tint: same web output as untinted.

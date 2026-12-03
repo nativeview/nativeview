@@ -134,8 +134,9 @@ fn all_48_aria_roles_map_exhaustively_and_deterministically() {
         (AriaRole::Grid, Role::Grid),
         (AriaRole::GridCell, Role::GridCell),
         (AriaRole::RadioGroup, Role::RadioGroup),
+        (AriaRole::Meter, Role::Meter),
     ];
-    assert_eq!(all_roles.len(), 49);
+    assert_eq!(all_roles.len(), 50);
     for (aria, expected) in all_roles {
         assert_eq!(aria_role_to_accesskit(aria), expected);
     }
@@ -146,7 +147,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
     use nve_tables::semantics::resolve_semantic_role;
 
     // Explicit expectations: (`accesskit::Role` emitted, ARIA role seen by semantic queries).
-    let explicit: [(AriaRole, Role, Option<AriaRole>); 49] = [
+    let explicit: [(AriaRole, Role, Option<AriaRole>); 50] = [
         (AriaRole::Button, Role::Button, Some(AriaRole::Button)),
         (AriaRole::Link, Role::Link, Some(AriaRole::Link)),
         (AriaRole::Heading, Role::Heading, Some(AriaRole::Heading)),
@@ -196,6 +197,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         (AriaRole::Grid, Role::Grid, Some(AriaRole::Grid)),
         (AriaRole::GridCell, Role::GridCell, Some(AriaRole::GridCell)),
         (AriaRole::RadioGroup, Role::RadioGroup, Some(AriaRole::RadioGroup)),
+        (AriaRole::Meter, Role::Meter, Some(AriaRole::Meter)),
     ];
     let text_box = Some(AriaRole::TextBox);
     let input_kinds = [
@@ -292,7 +294,7 @@ fn role_matrix_maps_every_aria_role_input_kind_and_implicit_table_to_expected_ro
         tx.set_children(NodeId::ROOT, &children);
         tx.commit_into(&mut changes);
     }
-    assert_eq!(cases.len(), 49 + 9 + 11);
+    assert_eq!(cases.len(), 50 + 9 + 11);
 
     assert_eq!(crate::resolve_node_role(&store, NodeId::ROOT), Role::Window);
     assert_eq!(resolve_semantic_role(&store, NodeId::ROOT), None);

@@ -164,20 +164,16 @@ impl WebBackend {
         doc.push_str("<title>");
         push_text_escaped(&opts.title, &mut doc);
         doc.push_str("</title>");
-        if let Some(ref desc) = opts.description {
-            doc.push_str("<meta name=\"description\" content=\"");
-            push_attr_escaped(desc, &mut doc);
-            doc.push_str("\">");
-        }
-        if let Some(ref canon) = opts.canonical_url {
-            doc.push_str("<link rel=\"canonical\" href=\"");
-            push_attr_escaped(canon, &mut doc);
-            doc.push_str("\">");
-        }
-        if let Some(ref og) = opts.og_image {
-            doc.push_str("<meta property=\"og:image\" content=\"");
-            push_attr_escaped(og, &mut doc);
-            doc.push_str("\">");
+        for (prefix, val) in [
+            ("<meta name=\"description\" content=\"", &opts.description),
+            ("<link rel=\"canonical\" href=\"", &opts.canonical_url),
+            ("<meta property=\"og:image\" content=\"", &opts.og_image),
+        ] {
+            if let Some(v) = val {
+                doc.push_str(prefix);
+                push_attr_escaped(v, &mut doc);
+                doc.push_str("\">");
+            }
         }
         push_base_style_tag(&ssr, nonce, &mut doc);
         push_ssr_style_tag(&ssr, nonce, &mut doc);
@@ -253,60 +249,42 @@ impl WebBackend {
 
         // Plugin attributes (`WebTableRegistry`)
         for sys in self.renderer.registry().iter() {
-            if store.has_slot(id, sys.slot()) {
-                sys.write_ssr_attrs(store, id, out);
+            if store.has_slot(id, sys.slot()) { sys.write_ssr_attrs(store, id, out); }
+        }
+        // Buffer plugin inner HTML before closing `>` so SSR stamps `data-nve-html-hash="<xxh64>"`.
+        let void_tag = is_void_html_tag(tag);
+        let mut plugin_inner = String::new();
+        let mut suppressed_children = false;
+        if !void_tag {
+            for sys in self.renderer.registry().iter() {
+                if store.has_slot(id, sys.slot()) && sys.write_ssr_inner(store, id, &mut plugin_inner) { suppressed_children = true; }
+            }
+            if suppressed_children {
+                let _ = write!(out, " {}=\"{:016x}\"", crate::table_system::INNER_HTML_HASH_ATTR, nve_abi::xxh64(plugin_inner.as_bytes(), 0));
             }
         }
-
         out.push('>');
-        if !is_void_html_tag(tag) {
+        if !void_tag {
             if let Some(state) = stream.as_deref_mut() {
                 state.ancestor_tags.push(AncestorTag {
                     tag,
-                    is_suspense_wrapper: store
-                        .try_row::<StreamBoundary>(id)
-                        .is_some_and(|b| !b.suspense().is_empty()),
+                    is_suspense_wrapper: store.try_row::<StreamBoundary>(id).is_some_and(|b| !b.suspense().is_empty()),
                 });
             }
-            // Plugin inner HTML (e.g. `<svg>` shapes) may override child traversal
-            let mut suppressed_children = false;
-            for sys in self.renderer.registry().iter() {
-                if store.has_slot(id, sys.slot()) && sys.write_ssr_inner(store, id, out) {
-                    suppressed_children = true;
+            if suppressed_children {
+                out.push_str(&plugin_inner);
+            } else if let Some(ti) = store.try_row::<TextInput>(id) && ti.multiline() {
+                if !ti.value().is_empty() { push_text_escaped(ti.value(), out); }
+            } else {
+                if let Some(tc) = store.try_row::<TextContent>(id) && !tc.text().is_empty() {
+                    push_text_escaped(tc.text(), out);
                 }
-            }
-
-            if !suppressed_children {
-                if let Some(ti) = store.try_row::<TextInput>(id)
-                    && ti.multiline()
-                {
-                    let v = ti.value();
-                    if !v.is_empty() {
-                        push_text_escaped(v, out);
-                    }
-                } else if store.children(id).is_empty()
-                    && let Some(tc) = store.try_row::<TextContent>(id)
-                {
-                    let txt = tc.text();
-                    if !txt.is_empty() {
-                        push_text_escaped(txt, out);
-                    }
-                } else {
-                    if let Some(tc) = store.try_row::<TextContent>(id) {
-                        let txt = tc.text();
-                        if !txt.is_empty() {
-                            push_text_escaped(txt, out);
-                        }
-                    }
-                    for &cid in store.children(id) {
-                        self.emit_ssr_node(store, cid, root_hash, sheet, out, stream.as_deref_mut())?;
-                    }
+                for &cid in store.children(id) {
+                    self.emit_ssr_node(store, cid, root_hash, sheet, out, stream.as_deref_mut())?;
                 }
             }
             close_html_element(tag, out);
-            if let Some(state) = stream.as_deref_mut() {
-                state.ancestor_tags.pop();
-            }
+            if let Some(state) = stream.as_deref_mut() { state.ancestor_tags.pop(); }
         }
         if wrapped_in_slot && let Some(state) = stream {
             state.close_slot(out);

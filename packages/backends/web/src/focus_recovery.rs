@@ -116,6 +116,18 @@ fn active_node_in_surface(
     None
 }
 
+/// Whether `id` is a live, visible, enabled, non-inert plugin host owning internal DOM children
+/// (e.g. `owns_children()` or plugin-owned inner HTML with internal focusable descendants), so
+/// focus inside its subtree must not be treated as orphaned during unrelated commits.
+#[inline]
+fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(r: &crate::table_system::WebStoreRenderer, store: &NodeStore, oracle: &O, id: NodeId) -> bool {
+    store.is_live(id)
+        && (r.registry().owns_children(store, id) || r.plugin_inner_html(id).is_some())
+        && !oracle.is_subtree_display_none(store, id) && !nve_engine::is_subtree_closed_overlay(store, id)
+        && !nve_engine::is_subtree_disabled(store, id) && !nve_tables::semantics::resolve_effective_visibility_hidden(store, oracle, id)
+        && !oracle.is_inert(store, id)
+}
+
 #[inline]
 fn is_dom_focusable(el: &web_sys::Element) -> bool {
     if el.has_attribute("hidden") || el.has_attribute("disabled") || !is_dom_rendered(el) {
@@ -304,7 +316,9 @@ impl WebBackend {
                 prev_modal,
             };
         };
-        if is_focusable_node(store, &StaticSemanticOracle, active_id) {
+        if is_focusable_node(store, &StaticSemanticOracle, active_id)
+            || is_plugin_owned_focus_host(&self.renderer, store, &StaticSemanticOracle, active_id)
+        {
             return PreCommitFocusState {
                 deferred_target: None,
                 had_active,
@@ -377,7 +391,8 @@ impl WebBackend {
             let active = active_node_in_surface(doc, mount_root);
             let active_valid = active.as_ref().is_some_and(|&(id, ref el)| {
                 el.is_connected()
-                    && is_focusable_node(store, &oracle, id)
+                    && (is_focusable_node(store, &oracle, id)
+                        || is_plugin_owned_focus_host(&self.renderer, store, &oracle, id))
                     && is_within_subtree(store, id, scope_root)
             });
 

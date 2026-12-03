@@ -22,8 +22,8 @@ use crate::desc::{
     PAINT_STROKE_CURRENT_COLOR, SVG_PICTURE_CODEC_DESC,
 };
 use crate::picture::{
-    view_box_transform, write_shape_into, write_view_box_into, FillRule, Paint, SvgPicture,
-    VectorPathCmd, VectorShape,
+    view_box_transform, write_shape_into, write_shape_paints_into, write_view_box_into, FillRule,
+    Paint, SvgPicture, VectorPathCmd, VectorShape,
 };
 use crate::{MAX_SVG_CMDS, MAX_SVG_OPS, MAX_SVG_SHAPES};
 
@@ -79,6 +79,22 @@ impl<'a> SvgPictureView<'a> {
                 shape.cmds(),
                 fill,
                 stroke,
+                shape.stroke_width(),
+                shape.fill_rule(),
+                out,
+            );
+        }
+    }
+
+    /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as CSS `currentColor`
+    /// (with `fill-opacity` / `stroke-opacity` when `alpha < 255`) so the enclosing `<svg>`'s CSS
+    /// `color` property controls tinting across theme polarities without rewriting inner HTML.
+    pub fn write_svg_children_current_color_into(self, out: &mut String) {
+        for shape in self.shapes() {
+            write_shape_paints_into(
+                shape.cmds(),
+                shape.fill(),
+                shape.stroke(),
                 shape.stroke_width(),
                 shape.fill_rule(),
                 out,

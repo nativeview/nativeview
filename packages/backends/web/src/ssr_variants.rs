@@ -40,42 +40,54 @@ impl std::fmt::Display for SsrVariantMismatch {
 
 impl std::error::Error for SsrVariantMismatch {}
 
-fn declarations(decls: &str) -> impl Iterator<Item = (&str, &str)> {
+fn declarations(decls: &str) -> impl DoubleEndedIterator<Item = (&str, &str)> {
     decls.split(';').filter_map(|d| d.split_once(':')).map(|(p, v)| (p.trim(), v))
 }
 
-/// Only what the variant changes: its properties whose value differs from `base` (the base class
-/// keeps applying the rest), plus `prop:unset` for every property only `base` declares.
+fn last_decl<'a>(decls: &'a str, prop: &str) -> Option<&'a str> {
+    declarations(decls).rev().find(|(p, _)| *p == prop).map(|(_, v)| v)
+}
+
+/// Only what the variant changes: its effective properties differing from `base` (last-wins when
+/// a plugin class rule overrides a structural declaration), plus `prop:unset` for properties only
+/// `base` declares.
 fn override_declarations(base: &str, variant: &str) -> String {
     let mut out = String::new();
-    for (prop, value) in declarations(variant) {
-        if !declarations(base).any(|(p, v)| p == prop && v == value) {
-            out.push_str(prop);
-            out.push(':');
-            out.push_str(value);
-            out.push(';');
+    let mut seen: Vec<&str> = Vec::new();
+    for (prop, _) in declarations(variant) {
+        if !seen.contains(&prop) {
+            seen.push(prop);
+            if let Some(value) = last_decl(variant, prop) && last_decl(base, prop) != Some(value) {
+                out.extend([prop, ":", value, ";"]);
+            }
         }
     }
+    seen.clear();
     for (prop, _) in declarations(base) {
-        if !declarations(variant).any(|(p, _)| p == prop) {
-            out.push_str(prop);
-            out.push_str(":unset;");
+        if !seen.contains(&prop) && last_decl(variant, prop).is_none() {
+            seen.push(prop);
+            out.extend([prop, ":unset;"]);
         }
     }
     out
 }
 
-fn structural_rule(store: &NodeStore, id: NodeId, systems: &WebTableRegistry) -> (Option<String>, String) {
-    resolve_store_node_style(store, id, systems, true, |_| true)
-        .structural_rule
-        .map_or((None, String::new()), |(cls, decls)| (Some(cls), decls))
+fn node_style_rules(store: &NodeStore, id: NodeId, systems: &WebTableRegistry) -> (Option<String>, String) {
+    let resolved = resolve_store_node_style(store, id, systems, true, |_| true);
+    let mut selector = String::new();
+    let mut decls = String::new();
+    for (cls, d) in resolved.structural_rule.into_iter().chain(resolved.class_rules) {
+        selector.extend([".", cls.as_str()]);
+        decls.push_str(&d);
+    }
+    ((!selector.is_empty()).then_some(selector), decls)
 }
 
-/// Override rules that restyle `base`'s SSR output into `variant`'s appearance. Both stores must
-/// hold the same tree (same node ids and children); only declarations may differ.
-pub fn ssr_style_overrides(base: &NodeStore, variant: &NodeStore) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
-    // Per base class: every node's (id, variant declarations, changed?).
-    let systems = WebTableRegistry::new();
+/// Override rules that restyle `base`'s SSR output into `variant`'s appearance across both core
+/// structural rules and `WebTableSystem::resolve_style` class rules. Both stores must hold the
+/// same tree (same node ids and children); only declarations may differ.
+pub fn ssr_style_overrides(base: &NodeStore, variant: &NodeStore, systems: &WebTableRegistry) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
+    // Per base class selector (`.nXXXX` or `.nXXXX.nve-p-YYYY`): every node's (id, variant decls, changed?).
     let mut by_class: BTreeMap<String, Vec<(NodeId, String, bool)>> = BTreeMap::new();
     let mut by_node: Vec<(NodeId, String)> = Vec::new();
     let mut stack = vec![NodeId::ROOT];
@@ -84,25 +96,25 @@ pub fn ssr_style_overrides(base: &NodeStore, variant: &NodeStore) -> Result<Vec<
             return Err(SsrVariantMismatch { node: id });
         }
         stack.extend_from_slice(base.children(id));
-        let (class, base_decls) = structural_rule(base, id, &systems);
-        let (_, variant_decls) = structural_rule(variant, id, &systems);
-        let changed = base_decls != variant_decls;
+        let (selector, base_decls) = node_style_rules(base, id, systems);
+        let (_, variant_decls) = node_style_rules(variant, id, systems);
         let variant_decls = override_declarations(&base_decls, &variant_decls);
-        match class {
-            Some(cls) => by_class.entry(cls).or_default().push((id, variant_decls, changed)),
+        let changed = !variant_decls.is_empty();
+        match selector {
+            Some(sel) => by_class.entry(sel).or_default().push((id, variant_decls, changed)),
             None if changed => by_node.push((id, variant_decls)),
             None => {}
         }
     }
 
     let mut out = Vec::new();
-    for (class, nodes) in by_class {
+    for (selector, nodes) in by_class {
         if !nodes.iter().any(|(_, _, changed)| *changed) {
             continue;
         }
         let first = &nodes[0].1;
         if nodes.iter().all(|(_, decls, _)| decls == first) {
-            out.push(SsrStyleOverride { selector: format!(".{class}"), declarations: first.clone() });
+            out.push(SsrStyleOverride { selector, declarations: first.clone() });
         } else {
             by_node.extend(nodes.into_iter().filter(|(_, _, changed)| *changed).map(|(id, decls, _)| (id, decls)));
         }
