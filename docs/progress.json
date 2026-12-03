@@ -418,7 +418,6 @@
         },
         "example_platforms": [
           "android",
-          "ios",
           "web"
         ],
         "disposition": "keep-and-harden",
@@ -462,7 +461,6 @@
           "windows": "cross-verified"
         },
         "example_platforms": [
-          "ios",
           "web"
         ],
         "disposition": "keep-and-harden",
