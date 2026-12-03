@@ -125,7 +125,7 @@ pub(crate) fn build_web_pkg(
             &generated.react_tsx.content,
         )?;
     }
-    write_text_file(&src_dir.join("index.ts"), &emit_web_pkg_index_ts(&ctx.spec))?;
+    write_text_file(&src_dir.join("index.ts"), &emit_web_pkg_index_ts(&ctx.spec)?)?;
 
     println!("==> Staging @nativeview/host erasable TypeScript runtime...");
     let host_ts_root = sdk_root.path().join("packages").join("core").join("host-ts");

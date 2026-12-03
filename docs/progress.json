@@ -77,15 +77,6 @@
         "summary": "no_std zero-dependency compile-time and streaming XXH64 (xxh64, const_id, Key64, Xxh64Hasher) locked against official reference vectors and mirrored across all static host packages."
       },
       {
-        "id": "host-android",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Shared Android image-cache Java bridge (NveBitmapCache and NveNativeImageCache) consumed by android-shell and compose-kit over the X9 NveImageCache C ABI.",
-        "gaps": [
-          "NveBitmapCache does not yet enforce failed-decode backoff from nve_policy! (tracked in backend slimming S7)."
-        ]
-      },
-      {
         "id": "host-cxx",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -205,6 +196,43 @@
     ],
     "backends": [
       {
+        "id": "android",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Module-free Android Views backend (dev.nve:nve-backend-android, Java 11) over dev.nve:nve-host-java: O(changed) NveSceneRenderer, NveAndroidViewSurface, NveBitmapCache / NveNativeImageCache (X9 NveImageCache C ABI), NveTextMeasurer, NveOverlayLayer, NveWindowInsetsBridge, and passing Robolectric suites.",
+        "gaps": [
+          "NveBitmapCache does not yet enforce failed-decode backoff from nve_policy! (tracked in backend slimming S7)."
+        ]
+      },
+      {
+        "id": "apple",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying image cache/decoder (with generated policy constants), CoreText measurement, TextInput hints, CoreGraphics DrawList/SvgPicture rendering, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility.",
+        "gaps": [
+          "Native view and camera host adapters remain opt-in build flags; transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-1."
+        ]
+      },
+      {
+        "id": "compose",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Module-free Jetpack Compose backend (dev.nve:nve-backend-compose) over dev.nve:nve-host-java and dev.nve:nve-backend-android: O(changed) immutable scene snapshots, NveSurfaceController, Compose TextMeasurer, pairing, hot reload, and passing JVM + Robolectric suites; 7 Direct-FFI Android OS modules + NveHostActivity live in packages/packs/standard-android.",
+        "gaps": [
+          "No on-device Android Emulator instrumentation run in CI yet."
+        ]
+      },
+      {
+        "id": "flutter",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Module-free Flutter backend (package:nve_flutter) over package:nve_host RuntimeSession (libnve_runtime v15): NveCanvasView RenderBox with generic NveTablePainter/NveTableLayerPainter/TextureLayer seams, pointer/wheel/drag input, Accessibility semantics, and live FFI tests; 6 Direct-FFI OS modules + libnve_os_modules dart:ffi loader live in packages/packs/standard-flutter.",
+        "gaps": [
+          "No interactive TextInput, keyboard, or IME support yet.",
+          "Box shadows and background-fill gradients are not painted yet; transforms are paint-only."
+        ]
+      },
+      {
         "id": "headless",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -217,6 +245,15 @@
         "summary": "Skia-only GPU and CPU rasterizer (ADR-014): retained local-space CompositorScene (0-alloc 120 Hz COMPOSITE fast path), CosmicText shaping with mmap emoji fonts and SlabLru caches, CPU/GPU inset and outer box-shadow, BorderRing, Metal/D3D12/Vulkan zero-copy external texture importers (BGRA8/NV12/10-bit P010 + CICP ColorSpace verified live on macOS Metal), drop-order-safe abandonment teardown, and live macOS Metal DirectContext::abandon() 3-round recovery tests.",
         "gaps": [
           "Hardware Vulkan and D3D12 external-texture import, golden parity, and live driver-reset tests remain to run on Linux/Windows GPUs."
+        ]
+      },
+      {
+        "id": "swiftui",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (optional Apple Direct-FFI OS modules live in packages/packs/standard-swift).",
+        "gaps": [
+          "Typed NveTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
         ]
       },
       {
@@ -987,34 +1024,6 @@
         ]
       },
       {
-        "id": "apple-common",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Shared AppKit/UIKit RetainedTree adapter plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying image cache/decoder (with generated policy constants), CoreText measurement, TextInput hints, CoreGraphics DrawList/SvgPicture rendering, atomic IME batching, ABI v14 Frame-0 boot, pairing, and accessibility.",
-        "gaps": [
-          "Native view and camera host adapters remain opt-in build flags."
-        ]
-      },
-      {
-        "id": "compose-kit",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Jetpack Compose host over dev.nve:nve-host-java RuntimeSurface + libnve_android_shell v14: O(changed) immutable scene snapshots, NveSurfaceController, Compose TextMeasurer, Android Kotlin Direct-FFI OS leaves (incl. AndroidAppSceneHost), pairing, hot reload, and passing JVM + Robolectric suites.",
-        "gaps": [
-          "No on-device Android Emulator instrumentation run in CI yet."
-        ]
-      },
-      {
-        "id": "flutter-plugin",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Thin Flutter host over package:nve_host RuntimeSession (libnve_runtime v14): NveCanvasView RenderBox with generic NveTableLayerPainter/TextureLayer seam, pointer/wheel/drag input, Accessibility semantics, libnve_os_modules direct dart:ffi C-ABI registration + Flutter SDK adapters for all 6 OS modules, passing 66/66 live FFI tests.",
-        "gaps": [
-          "No interactive TextInput, keyboard, or IME support yet.",
-          "Box shadows and background-fill gradients are not painted yet; transforms are paint-only."
-        ]
-      },
-      {
         "id": "gtk-shell",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -1058,15 +1067,6 @@
         "summary": "Binary-only winit multi-surface desktop host: shared NveAppModule, headless zero-GPU controller pumping, AppPresence residency, flyout hibernation, single-DirectContext GPU Skia + softbuffer fallback, drop-order-safe abandonment recovery, macOS wake/memory-pressure observers, full IME/text editing, accesskit_winit + nve-accessibility, Direct-FFI OS modules (incl. desktop-menu v2 and app-scene), Frame-0 boot, and MotionDriver.",
         "gaps": [
           "Live Linux/Windows Vulkan and D3D12 driver-reset tests remain open."
-        ]
-      },
-      {
-        "id": "swiftui-kit",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Direct Swift 6 C-ABI FFI + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, Swift 6 Direct-FFI OS packages (incl. NveAppSceneApple and NveDesktopMenuApple v2), and passing macOS Swift 6 + iOS Simulator xcodebuild -warnings-as-errors.",
-        "gaps": [
-          "Typed NveTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
         ]
       },
       {

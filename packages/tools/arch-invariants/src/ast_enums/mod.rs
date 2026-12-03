@@ -8,22 +8,15 @@
 mod baseline;
 mod converters;
 mod extract;
-mod extract_arms;
 mod fingerprint;
 mod free_vars;
 mod legacy_tables;
 mod normalize;
-mod normalize_helpers;
 mod patterns;
-mod repr_enum_body;
-mod repr_enum_guard;
+mod repr;
 mod scope;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod tests_pass3;
-#[cfg(test)]
-mod tests_regressions;
 
 use std::sync::OnceLock;
 
@@ -42,7 +35,7 @@ pub use fingerprint::{
     MatchDuplicate, MIN_DUPLICATE_ARMS,
 };
 pub use legacy_tables::scan_match_tables;
-pub use repr_enum_guard::{
+pub use repr::{
     scan_manual_repr_enum_converters, scan_manual_repr_enum_converters_with_crates,
 };
 

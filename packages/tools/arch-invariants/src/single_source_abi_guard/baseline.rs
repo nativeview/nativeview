@@ -8,7 +8,7 @@
 /// static `offsetof` / `__builtin_offsetof` assertions pending migration to `packages/core/abi`.
 pub const RULE_A_LEGACY_FILES: &[&str] = &[
     // Pre-existing ObjC layout parity locks comparing `NveAppleText*` to generated `NveText*`.
-    "hosts/apple-common/Sources/NveAppleCore/nve_apple_text_core.m",
+    "packages/backends/apple/Sources/NveAppleCore/nve_apple_text_core.m",
     // Pre-existing X9 inbound image-cache C ABI (`NveImageLookupResult`, paired with `packages/core/resources/src/c_api.rs`).
     "packages/core/host-cxx/include/nve/host/image_cache_abi.h",
     // Pre-existing ObjC layout parity locks comparing `NveDmAppleItem` to `NveDmCItemView`.

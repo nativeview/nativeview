@@ -1,7 +1,7 @@
 //! Bounded deterministic time-travel history scrubber and read-only derived queries
 //! for [`WorkspaceState`].
 
-use crate::ui_palette::fuzzy_score;
+use crate::ui::palette::fuzzy_score;
 
 use super::WorkspaceState;
 use super::models::{

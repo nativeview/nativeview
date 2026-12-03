@@ -308,7 +308,7 @@ internal extension View {
         #endif
     }
 
-    func applyViewAccentMode(_ mode: NveImageAccentMode) -> some View {
+    func applyViewAccentMode(_ mode: NveWidgetsTables.Values.ImageAccentMode) -> some View {
         #if canImport(WidgetKit)
         switch mode {
         case .accented, .accentedDesaturated:
@@ -333,7 +333,7 @@ internal extension Image {
     }
 
     @ViewBuilder
-    func applyImageAccentMode(_ mode: NveImageAccentMode) -> some View {
+    func applyImageAccentMode(_ mode: NveWidgetsTables.Values.ImageAccentMode) -> some View {
         #if canImport(WidgetKit)
         if #available(iOS 18.0, macOS 15.0, watchOS 11.0, visionOS 2.0, *) {
             switch mode {

@@ -4,10 +4,10 @@
 use nve_interop::traits::SizeClass;
 
 use crate::routes::StudioRoute;
-use crate::ui_islands::{
+use crate::ui::islands::{
     GestureSimMode, IslandSandboxRuntime, format_disposition, format_lifecycle,
 };
-use crate::ui_palette::{PaletteHostEffect, execute_palette_action, filter_palette_items};
+use crate::ui::palette::{PaletteHostEffect, execute_palette_action, filter_palette_items};
 
 use super::WorkspaceState;
 use super::models::{
@@ -498,7 +498,7 @@ impl WorkspaceState {
     pub fn move_palette_selection(&mut self, delta: isize) {
         let len = filter_palette_items(self)
             .len()
-            .min(crate::ui_palette::MAX_VISIBLE_PALETTE_ITEMS);
+            .min(crate::ui::palette::MAX_VISIBLE_PALETTE_ITEMS);
         if len == 0 {
             self.palette.selected = 0;
             return;

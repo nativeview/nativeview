@@ -409,7 +409,7 @@ impl DirectHostRegistry {
 
     /// Resolves the registered entry for `interface_id` (returning `(ops_ptr, schema_hash,
     /// keep_alive)`) so `nve pair` thin clients can pair `DirectHostRegistry` with
-    /// [`super::wire_bridge::DirectWireBridgeRegistry`] without linking module crates.
+    /// [`super::wire::bridge::DirectWireBridgeRegistry`] without linking module crates.
     #[must_use]
     pub fn acquire_by_interface_id(
         &self,

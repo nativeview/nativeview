@@ -8,8 +8,8 @@ pub mod audit;
 pub mod components;
 pub mod focus;
 pub mod form;
-pub mod form_controller;
-pub mod form_draft;
+pub use form::controller as form_controller;
+pub use form::draft as form_draft;
 pub mod history;
 #[cfg(feature = "overlays")]
 pub mod positioning;

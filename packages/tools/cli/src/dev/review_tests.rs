@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use nve_cli::manifest::NveManifest;
 
 use super::*;
-use crate::build::macos_bundle::compute_dev_bundle_stamp;
+use crate::build::apple::macos_bundle::compute_dev_bundle_stamp;
 use crate::build::web_bundle::{publish_staged_web_app, StagedStandaloneWeb};
-use crate::dev_session::now_unix_ms;
+use super::session::now_unix_ms;
 use crate::rsx_diff::RsxWatchCache;
 
 fn make_temp(label: &str) -> PathBuf {
@@ -260,19 +260,19 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
         paths: vec![PathBuf::from("src/lib.rs")],
         package: None,
         timeout_ms: 30_000,
-        wait_for: crate::dev_control::WaitForMode::Auto,
+        wait_for: super::control::WaitForMode::Auto,
         require_host: false,
         json: true,
     };
     let status_act = crate::DevAction::Status { package: None, json: true };
 
-    assert!(crate::dev_wait::validate_dev_subcommand_flags(
+    assert!(super::wait::validate_dev_subcommand_flags(
         &wait_act, None, &[], "0.0.0.0", 8089, false, 8088, false, false, false, 8091, 8092, None,
         false,
     )
     .is_ok());
 
-    let err = crate::dev_wait::validate_dev_subcommand_flags(
+    let err = super::wait::validate_dev_subcommand_flags(
         &status_act,
         Some(&PathBuf::from("/opt/nve")),
         &[],
@@ -305,7 +305,7 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
     let edited = ext_src.join("lib.rs");
     fs::write(&edited, "fn main() {}\n").unwrap();
 
-    let (ws_from_wait, target_from_wait) = crate::dev_wait::resolve_dev_client_workspace_dirs_from(
+    let (ws_from_wait, target_from_wait) = super::wait::resolve_dev_client_workspace_dirs_from(
         None,
         std::slice::from_ref(&edited),
         &other_cwd,
@@ -314,7 +314,7 @@ fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
     assert_eq!(ws_from_wait, ext_app);
     assert_eq!(target_from_wait, ext_app.join("target"));
 
-    let (ws_from_app, _) = crate::dev_wait::resolve_dev_client_workspace_dirs_from(
+    let (ws_from_app, _) = super::wait::resolve_dev_client_workspace_dirs_from(
         Some(&ext_app),
         &[],
         &other_cwd,

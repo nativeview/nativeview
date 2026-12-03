@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.nve.host.PackedSceneBuilder;
 import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.datetext.generated.NveDateTextTables;
 import org.junit.jupiter.api.Test;
 
 final class DateTextModelTest {
@@ -102,11 +102,11 @@ final class DateTextModelTest {
     void decodesDateTextRowFromSceneReader() {
         final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
         builder.node(2, 1, 0f, 0f, 80f, 20f);
-        final PackedTable t = builder.table(NveModuleTables.DateText.KEY, 0, NveModuleTables.DateText.WORDS, false);
-        t.set(2, NveModuleTables.DateText.START_EPOCH_S, 1_700_000_000L);
-        t.set(2, NveModuleTables.DateText.TARGET_EPOCH_S, 1_700_000_125L);
-        t.set(2, NveModuleTables.DateText.MODE, NveModuleTables.Values.DateTextMode.BOUNDED_COUNTDOWN);
-        t.set(2, NveModuleTables.DateText.FALLBACK, "0:00");
+        final PackedTable t = builder.table(NveDateTextTables.DateText.KEY, 0, NveDateTextTables.DateText.WORDS, false);
+        t.set(2, NveDateTextTables.DateText.START_EPOCH_S, 1_700_000_000L);
+        t.set(2, NveDateTextTables.DateText.TARGET_EPOCH_S, 1_700_000_125L);
+        t.set(2, NveDateTextTables.DateText.MODE, NveDateTextTables.Values.DateTextMode.BOUNDED_COUNTDOWN);
+        t.set(2, NveDateTextTables.DateText.FALLBACK, "0:00");
 
         final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
         final DateTextModel model = DateTextModel.decode(reader, 2);
@@ -122,10 +122,10 @@ final class DateTextModelTest {
 
     @Test
     void rejectsTruncatedTableWordsWithoutThrowing() {
-        for (int words : new int[] {1, NveModuleTables.DateText.WORDS - 1}) {
+        for (int words : new int[] {1, NveDateTextTables.DateText.WORDS - 1}) {
             final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
             builder.node(2, 1, 0f, 0f, 80f, 20f);
-            final PackedTable shortTable = builder.table(NveModuleTables.DateText.KEY, 0, words, false);
+            final PackedTable shortTable = builder.table(NveDateTextTables.DateText.KEY, 0, words, false);
             shortTable.row(2);
 
             final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());

@@ -74,7 +74,6 @@ templates! {
     DartAbiFfi: "dart/nve_abi_ffi.dart" => m: AbiModel<'a>;
     DartRuntimeAbi: "dart/nve_runtime_abi.dart" => m: RuntimeAbiModel<'a>;
     DartVectors: "dart/hash_vectors.dart" => vectors: [HashVector];
-    TsTables: "ts/nve_tables.ts" => tables: [TableModel<'a>];
     TsVectors: "ts/hash_vectors.ts" => vectors: [HashVector];
 }
 
@@ -243,21 +242,24 @@ impl<'a> CTables<'a> {
 }
 
 /// Swift table mirror: field specs plus one `Nve<Set>` enum (variants) or namespace (flags) per
-/// value set.
+/// value set (or nested under `Values` for per-module mirrors).
 #[derive(Template)]
 #[template(path = "swift/NveTables.swift", escape = "none")]
 struct SwiftTables<'a> {
     namespace: &'a str,
     core: bool,
+    import_host: bool,
+    nest_value_sets: bool,
     tables: &'a [TableModel<'a>],
     value_sets: &'a [&'static ValueSetDesc],
 }
 
-/// Java word-table mirror (`NveTables`, and `NveModuleTables` for capability modules): field
+/// Java word-table mirror (`NveTables`, `NveModuleTables`, or per-module `Nve<Mod>Tables`): field
 /// specs, default rows, `Info` / `all()`, and one `Values.<Set>` class per value set.
 #[derive(Template)]
 #[template(path = "java/NveTables.java", escape = "none")]
 pub(crate) struct JavaTables<'a> {
+    pub(crate) package: &'a str,
     pub(crate) class: &'a str,
     pub(crate) doc: &'a str,
     pub(crate) tables: &'a [TableModel<'a>],
@@ -269,8 +271,20 @@ pub(crate) struct JavaTables<'a> {
 #[template(path = "dart/nve_tables.dart", escape = "none")]
 struct DartTables<'a> {
     core: bool,
+    package_host_import: bool,
+    namespace: &'a str,
     list_name: &'a str,
     import_prefix: &'a str,
+    tables: &'a [TableModel<'a>],
+    value_sets: &'a [&'static ValueSetDesc],
+}
+
+/// TypeScript word-table mirror (core `host-ts` or per-module leaf importing `@nativeview/host`).
+#[derive(Template)]
+#[template(path = "ts/nve_tables.ts", escape = "none")]
+struct TsTables<'a> {
+    core: bool,
+    list_name: &'a str,
     tables: &'a [TableModel<'a>],
     value_sets: &'a [&'static ValueSetDesc],
 }
@@ -286,11 +300,19 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
             format!("{CXX}/include/nve/generated/nve_tables.generated.h"),
         )?,
         render(
-            &SwiftTables { namespace: "NveTables", core: true, tables, value_sets: &sets },
+            &SwiftTables {
+                namespace: "NveTables",
+                core: true,
+                import_host: false,
+                nest_value_sets: false,
+                tables,
+                value_sets: &sets,
+            },
             format!("{SWIFT}/Sources/NveHost/NveTables.generated.swift"),
         )?,
         render(
             &JavaTables {
+                package: "dev.nve.host.generated",
                 class: "NveTables",
                 doc: "Word-table keys, schema hashes, default rows, field specs, and value sets for {@code TableReader}.",
                 tables,
@@ -301,6 +323,8 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
         render(
             &DartTables {
                 core: true,
+                package_host_import: false,
+                namespace: "",
                 list_name: "nveTables",
                 import_prefix: "../",
                 tables,
@@ -309,7 +333,12 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
             format!("{DART}/lib/src/generated/nve_tables.generated.dart"),
         )?,
         render(
-            &TsTables { tables },
+            &TsTables {
+                core: true,
+                list_name: "NVE_TABLES",
+                tables,
+                value_sets: &[],
+            },
             format!("{TS}/src/generated/nve_tables.generated.ts"),
         )?,
     ])
@@ -340,9 +369,96 @@ pub fn generate_module_table_header(
     render(&CTables::new(&t, &sets, Some(module)), relative_path)
 }
 
-/// Swift mirror (`NveModuleTables.generated.swift`) of capability-module tables (`nve.canvas`, ...).
-/// Value sets already emitted in core `NveTables.generated.swift` are validated for exact equality
-/// and omitted so both files coexist cleanly in `NveHost`.
+/// Per-module Swift table mirror (`Nve<Mod>Tables.generated.swift`) living in the module's own
+/// Swift target (`import NveHost`, value sets nested under `Values` to avoid collisions).
+pub fn generate_swift_module_table_file(
+    namespace: &str,
+    tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
+    relative_path: String,
+) -> Result<GeneratedFile, CodegenError> {
+    let t = tables_model(tables)?;
+    let sets = module_value_sets(&t, core_tables, true)?;
+    render(
+        &SwiftTables {
+            namespace,
+            core: false,
+            import_host: true,
+            nest_value_sets: true,
+            tables: &t,
+            value_sets: &sets,
+        },
+        relative_path,
+    )
+}
+
+/// Per-module Java table mirror (`<package>.Nve<Mod>Tables`) living in the module's Android leaf.
+pub fn generate_java_module_table_file(
+    package: &str,
+    class: &str,
+    tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
+    relative_path: String,
+) -> Result<GeneratedFile, CodegenError> {
+    let t = tables_model(tables)?;
+    let sets = module_value_sets(&t, core_tables, true)?;
+    render(
+        &JavaTables {
+            package,
+            class,
+            doc: "Published capability-module word tables (same shape as {@code NveTables}).",
+            tables: &t,
+            value_sets: &sets,
+        },
+        relative_path,
+    )
+}
+
+/// Per-module Dart table mirror (`nve_<stem>_tables.generated.dart`) importing `package:nve_host`.
+pub fn generate_dart_module_table_file(
+    namespace: &str,
+    list_name: &str,
+    tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
+    relative_path: String,
+) -> Result<GeneratedFile, CodegenError> {
+    let t = tables_model(tables)?;
+    let sets = module_value_sets(&t, core_tables, true)?;
+    render(
+        &DartTables {
+            core: false,
+            package_host_import: true,
+            namespace,
+            list_name,
+            import_prefix: "",
+            tables: &t,
+            value_sets: &sets,
+        },
+        relative_path,
+    )
+}
+
+/// Per-module TypeScript table mirror (`nve_<stem>_tables.generated.ts`) importing `@nativeview/host`.
+pub fn generate_ts_module_table_file(
+    list_name: &str,
+    tables: &[&TableDesc],
+    core_tables: &[&TableDesc],
+    relative_path: String,
+) -> Result<GeneratedFile, CodegenError> {
+    let t = tables_model(tables)?;
+    let sets = module_value_sets(&t, core_tables, true)?;
+    render(
+        &TsTables {
+            core: false,
+            list_name,
+            tables: &t,
+            value_sets: &sets,
+        },
+        relative_path,
+    )
+}
+
+/// Transitional Swift mirror (`NveModuleTables.generated.swift`) in `host-swift` (deleted in M4).
 pub fn generate_swift_module_tables(
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
@@ -353,6 +469,8 @@ pub fn generate_swift_module_tables(
         &SwiftTables {
             namespace: "NveModuleTables",
             core: false,
+            import_host: false,
+            nest_value_sets: false,
             tables: &t,
             value_sets: &sets,
         },
@@ -360,9 +478,7 @@ pub fn generate_swift_module_tables(
     )
 }
 
-/// Dart mirror (`nve_module_tables.generated.dart`) of capability-module tables (`nve.canvas`, ...).
-/// Value sets already exported by `nve_tables.generated.dart` are validated for exact equality and
-/// omitted so `nve_host.dart` has zero ambiguous exports.
+/// Transitional Dart mirror (`nve_module_tables.generated.dart`) in `host-dart` (deleted in M4).
 pub fn generate_dart_module_tables(
     tables: &[&TableDesc],
     core_tables: &[&TableDesc],
@@ -372,6 +488,8 @@ pub fn generate_dart_module_tables(
     render(
         &DartTables {
             core: false,
+            package_host_import: false,
+            namespace: "NveModuleTables",
             list_name: "nveModuleTables",
             import_prefix: "../",
             tables: &t,

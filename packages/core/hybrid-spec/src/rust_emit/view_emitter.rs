@@ -9,7 +9,7 @@ use crate::schema::{
 };
 use crate::writer::CodeWriter;
 
-use super::direct_emitter::emit_direct_rust_module;
+use super::direct::emitter::emit_direct_rust_module;
 use super::emit_doc_comments;
 use super::type_map::{
     DEFAULT, RESULT, rust_owned_type, rust_param_type, rust_prop_default_expr,

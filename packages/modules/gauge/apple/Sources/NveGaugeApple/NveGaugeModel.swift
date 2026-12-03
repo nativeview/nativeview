@@ -6,7 +6,7 @@ public struct NveGaugeModel: Hashable, Sendable {
     public let value: Float
     public let min: Float
     public let max: Float
-    public let style: NveGaugeStyle
+    public let style: NveGaugeTables.Values.GaugeStyle
     public let label: String
     public let valueText: String
     public let tint: Rgba?
@@ -15,7 +15,7 @@ public struct NveGaugeModel: Hashable, Sendable {
         value: Float,
         min: Float = 0,
         max: Float = 1,
-        style: NveGaugeStyle = .circular,
+        style: NveGaugeTables.Values.GaugeStyle = .circular,
         label: String = "",
         valueText: String = "",
         tint: Rgba? = nil
@@ -50,7 +50,7 @@ public struct NveGaugeModel: Hashable, Sendable {
         reader: SceneReader<View>,
         node: Int
     ) -> NveGaugeModel? {
-        guard let table = reader.table(key: NveModuleTables.Gauge.key) else { return nil }
+        guard let table = reader.table(key: NveGaugeTables.Gauge.key) else { return nil }
         return decode(reader: reader, table: table, node: node)
     }
 
@@ -60,8 +60,8 @@ public struct NveGaugeModel: Hashable, Sendable {
         table: TableReader,
         node: Int
     ) -> NveGaugeModel? {
-        guard table.key == NveModuleTables.Gauge.key,
-              table.words >= NveModuleTables.Gauge.words,
+        guard table.key == NveGaugeTables.Gauge.key,
+              table.words >= NveGaugeTables.Gauge.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row) { reader.text($0) }
@@ -73,17 +73,17 @@ public struct NveGaugeModel: Hashable, Sendable {
         row: Int,
         resolveText: (StrSpan) -> String?
     ) -> NveGaugeModel? {
-        guard table.key == NveModuleTables.Gauge.key,
-              table.words >= NveModuleTables.Gauge.words,
-              let value = table.f32(row, NveModuleTables.Gauge.value),
-              let min = table.f32(row, NveModuleTables.Gauge.min),
-              let max = table.f32(row, NveModuleTables.Gauge.max),
-              let rawStyle = table.enumValue(row, NveModuleTables.Gauge.style)
+        guard table.key == NveGaugeTables.Gauge.key,
+              table.words >= NveGaugeTables.Gauge.words,
+              let value = table.f32(row, NveGaugeTables.Gauge.value),
+              let min = table.f32(row, NveGaugeTables.Gauge.min),
+              let max = table.f32(row, NveGaugeTables.Gauge.max),
+              let rawStyle = table.enumValue(row, NveGaugeTables.Gauge.style)
         else { return nil }
-        let style = NveGaugeStyle(rawValue: rawStyle) ?? .circular
-        let label = table.str(row, NveModuleTables.Gauge.label).flatMap(resolveText) ?? ""
-        let valueText = table.str(row, NveModuleTables.Gauge.valueText).flatMap(resolveText) ?? ""
-        let tint = table.color(row, NveModuleTables.Gauge.tint)
+        let style = NveGaugeTables.Values.GaugeStyle(rawValue: rawStyle) ?? .circular
+        let label = table.str(row, NveGaugeTables.Gauge.label).flatMap(resolveText) ?? ""
+        let valueText = table.str(row, NveGaugeTables.Gauge.valueText).flatMap(resolveText) ?? ""
+        let tint = table.color(row, NveGaugeTables.Gauge.tint)
         return NveGaugeModel(
             value: value,
             min: min,

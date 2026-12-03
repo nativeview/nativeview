@@ -20,7 +20,7 @@ import dev.nve.host.ImageSource;
 import dev.nve.host.Length;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.widgets.generated.NveWidgetsTables;
 import dev.nve.host.generated.NveTables;
 import java.io.File;
 import java.io.IOException;
@@ -62,12 +62,12 @@ final class WidgetPrimitiveLowering {
             Boolean toggleTargetValue) {
         final int aRow = reader.rowOf(actionTable, nodeIndex);
         if (aRow < 0) return null;
-        final long actionId = actionTable.u64(aRow, NveModuleTables.WidgetAction.ACTION_ID);
-        final long schemaHash = actionTable.u64(aRow, NveModuleTables.WidgetAction.ACTION_SCHEMA_HASH);
-        final int actionFlags = actionTable.u32(aRow, NveModuleTables.WidgetAction.ACTION_FLAGS);
-        final int codec = actionTable.u32(aRow, NveModuleTables.WidgetAction.CODEC);
-        final String route = reader.text(actionTable, aRow, NveModuleTables.WidgetAction.ROUTE);
-        final int payloadResId = actionTable.u32(aRow, NveModuleTables.WidgetAction.PAYLOAD);
+        final long actionId = actionTable.u64(aRow, NveWidgetsTables.WidgetAction.ACTION_ID);
+        final long schemaHash = actionTable.u64(aRow, NveWidgetsTables.WidgetAction.ACTION_SCHEMA_HASH);
+        final int actionFlags = actionTable.u32(aRow, NveWidgetsTables.WidgetAction.ACTION_FLAGS);
+        final int codec = actionTable.u32(aRow, NveWidgetsTables.WidgetAction.CODEC);
+        final String route = reader.text(actionTable, aRow, NveWidgetsTables.WidgetAction.ROUTE);
+        final int payloadResId = actionTable.u32(aRow, NveWidgetsTables.WidgetAction.PAYLOAD);
         byte[] payloadBytes = new byte[0];
         if (payloadResId != 0) {
             final byte[] raw = resources.fetch(payloadResId);

@@ -1,0 +1,391 @@
+//! Unified `NveWireClient` supporting raw QUIC (`nve-wire-2`), HTTP/3 WebTransport (`h3`),
+//! TLS WebSocket (`wss://`), and Happy-Eyeballs racing (QUIC first, 250ms WSS fallback).
+//!
+//! Connection setup lives in `client_quic` (QUIC / WebTransport) and `client_ws` (WSS / WS /
+//! URI dispatch); this module owns the transport-agnostic client handle.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use bytes::Bytes;
+use crossbeam_channel::Receiver;
+use tokio::sync::mpsc;
+use tokio::task::AbortHandle;
+
+use nve_wire_core::{
+    NveWireChannel, NveWireFrame, NveWireHello, NveWireHelloAck, NveWireKind, NveWireMetrics,
+    NveWireRejectReason, NveWireTransportKind, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
+    NVE_WIRE_FLAG_DATAGRAM,
+};
+
+pub(crate) mod inbound;
+mod quic;
+mod ws;
+
+use inbound::{
+    ClientInboundEvent, ClientOut, ClientStats, InboundRouter, WriterSignals,
+};
+use crate::rpc_lane::{RpcLane, RpcLaneEvent, RpcLaneSender};
+use crate::{NveWireClientConfig, NveWireTransportError};
+
+/// Connected `nve-wire` client (QUIC, WebTransport, WSS, or Happy-Eyeballs).
+pub struct NveWireClient {
+    session_id: u32,
+    transport_kind: NveWireTransportKind,
+    dedicated_rpc_stream: bool,
+    outbound_tx: mpsc::Sender<ClientOut>,
+    inbound_rx: Receiver<NveWireFrame>,
+    inbound_notify: Arc<tokio::sync::Notify>,
+    writer_done: Arc<tokio::sync::Notify>,
+    writer_exited: Arc<AtomicBool>,
+    stats: Arc<ClientStats>,
+    rpc_out_tx: mpsc::Sender<Bytes>,
+    router: InboundRouter,
+    runtime_handle: tokio::runtime::Handle,
+    next_sequence: AtomicU32,
+    closed: AtomicBool,
+    task_aborts: Mutex<Vec<AbortHandle>>,
+    _runtime: Option<Arc<tokio::runtime::Runtime>>,
+}
+
+/// Remaining [`ClientIo`] parts once the transport tasks own their receivers.
+pub(crate) struct ClientParts {
+    pub(crate) outbound_tx: mpsc::Sender<ClientOut>,
+    pub(crate) inbound_rx: Receiver<NveWireFrame>,
+    pub(crate) rpc_out_tx: mpsc::Sender<Bytes>,
+    pub(crate) router: InboundRouter,
+    pub(crate) signals: WriterSignals,
+}
+
+impl NveWireClient {
+    pub(crate) fn from_parts(
+        session_id: u32,
+        transport_kind: NveWireTransportKind,
+        dedicated_rpc_stream: bool,
+        parts: ClientParts,
+        task_aborts: Vec<AbortHandle>,
+    ) -> Self {
+        Self {
+            session_id,
+            transport_kind,
+            dedicated_rpc_stream,
+            outbound_tx: parts.outbound_tx,
+            inbound_rx: parts.inbound_rx,
+            inbound_notify: parts.router.notify.clone(),
+            writer_done: parts.signals.done.clone(),
+            writer_exited: parts.signals.exited.clone(),
+            stats: parts.router.stats.clone(),
+            rpc_out_tx: parts.rpc_out_tx,
+            router: parts.router,
+            runtime_handle: tokio::runtime::Handle::current(),
+            next_sequence: AtomicU32::new(2),
+            closed: AtomicBool::new(false),
+            task_aborts: Mutex::new(task_aborts),
+            _runtime: None,
+        }
+    }
+
+    pub(crate) fn set_runtime(&mut self, rt: Arc<tokio::runtime::Runtime>) {
+        self._runtime = Some(rt);
+    }
+
+    #[inline]
+    pub fn session_id(&self) -> u32 {
+        self.session_id
+    }
+
+    #[inline]
+    pub fn transport_kind(&self) -> NveWireTransportKind {
+        self.transport_kind
+    }
+
+    /// `true` when `Rpc | Push` frames ride a dedicated QUIC / WebTransport stream 1.
+    #[inline]
+    pub fn has_dedicated_rpc_stream(&self) -> bool {
+        self.dedicated_rpc_stream
+    }
+
+    #[inline]
+    pub fn is_connected(&self) -> bool {
+        self.stats.connected.load(Ordering::Acquire)
+    }
+
+    #[inline]
+    pub fn metrics(&self) -> NveWireMetrics {
+        self.stats.snapshot(self.session_id)
+    }
+
+    #[inline]
+    pub(crate) fn dropped_inbound(&self) -> u64 {
+        self.stats.dropped_inbound.load(Ordering::Acquire)
+    }
+
+    /// Takes (once) this connection's lossless `Rpc | Push` lane, lazily installing the inbound
+    /// demux channel so UI-only clients never block stream 0 on unread `Rpc | Push` frames.
+    pub fn take_rpc_lane(&self) -> Option<RpcLane> {
+        let (events, initial_epoch) = self.router.install_rpc_events()?;
+        Some(RpcLane {
+            sender: RpcLaneSender::direct(self.rpc_out_tx.clone()),
+            events,
+            initial_epoch,
+            runtime: self.runtime_handle.clone(),
+        })
+    }
+
+    pub(crate) fn take_rpc_events(&self) -> Option<mpsc::Receiver<RpcLaneEvent>> {
+        self.router.install_rpc_events().map(|(rx, _)| rx)
+    }
+
+    /// Lossless send of one pre-encoded `Rpc | Push` frame (awaits lane capacity).
+    pub(crate) async fn send_rpc_frame(&self, frame: Bytes) -> Result<(), NveWireTransportError> {
+        let len = frame.len() as u64;
+        self.rpc_out_tx
+            .send(frame)
+            .await
+            .map_err(|_| NveWireTransportError::Io("wire client RPC lane closed".to_owned()))?;
+        self.stats.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn alloc_seq(&self) -> u32 {
+        self.next_sequence.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn send_outbound(&self, cmd: ClientOut, byte_len: u64) -> Result<(), NveWireTransportError> {
+        self.outbound_tx.try_send(cmd).map_err(|e| match e {
+            mpsc::error::TrySendError::Full(_) => {
+                NveWireTransportError::Backpressure("wire client outbound queue full".to_owned())
+            }
+            mpsc::error::TrySendError::Closed(_) => {
+                NveWireTransportError::Io("wire client outbound closed".to_owned())
+            }
+        })?;
+        self.stats
+            .wire_bytes_tx
+            .fetch_add(byte_len, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn send_frame(&self, frame: &NveWireFrame) -> Result<(), NveWireTransportError> {
+        let bytes = Bytes::from(frame.encode()?);
+        let len = bytes.len() as u64;
+        self.send_outbound(ClientOut::Stream(bytes), len)
+    }
+
+    pub fn send_datagram(&self, frame: &NveWireFrame) -> Result<(), NveWireTransportError> {
+        let mut df = frame.clone();
+        df.flags |= NVE_WIRE_FLAG_DATAGRAM;
+        let bytes = Bytes::from(df.encode()?);
+        let len = bytes.len() as u64;
+        self.send_outbound(ClientOut::Datagram(bytes), len)
+    }
+
+    pub fn send_events(
+        &self,
+        event_ring_bytes: impl Into<Vec<u8>>,
+    ) -> Result<(), NveWireTransportError> {
+        let frame = NveWireFrame::new(
+            NveWireKind::EventBatch,
+            self.alloc_seq(),
+            event_ring_bytes.into(),
+        )
+        .with_channel(NveWireChannel::InputEvents);
+        self.send_frame(&frame)?;
+        self.stats.events_sent.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn request_keyframe(&self) -> Result<(), NveWireTransportError> {
+        let frame = NveWireFrame::new(NveWireKind::KeyframeRequest, self.alloc_seq(), Vec::new());
+        self.send_frame(&frame)
+    }
+
+    pub(crate) fn request_keyframe_reconnect_init(&self) -> Result<(), NveWireTransportError> {
+        let frame = NveWireFrame::new(
+            NveWireKind::KeyframeRequest,
+            self.alloc_seq(),
+            vec![crate::KEYFRAME_REQ_RECONNECT_INIT],
+        );
+        self.send_frame(&frame)
+    }
+
+    pub(crate) async fn send_keyframe_request_async(
+        &self,
+        reconnect_init: bool,
+    ) -> Result<(), NveWireTransportError> {
+        let payload = if reconnect_init {
+            vec![crate::KEYFRAME_REQ_RECONNECT_INIT]
+        } else {
+            Vec::new()
+        };
+        let frame = NveWireFrame::new(NveWireKind::KeyframeRequest, self.alloc_seq(), payload);
+        let bytes = Bytes::from(frame.encode()?);
+        let len = bytes.len() as u64;
+        self.outbound_tx
+            .send(ClientOut::Stream(bytes))
+            .await
+            .map_err(|_| NveWireTransportError::Io("wire client outbound closed".to_owned()))?;
+        self.stats.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Reliably sends a `FrameAck` control frame, awaiting outbound stream capacity so backpressure
+    /// from input bursts never drops a scene-commit acknowledgement.
+    pub(crate) async fn send_frame_ack_async(
+        &self,
+        acked_sequence: u32,
+        status: u8,
+    ) -> Result<(), NveWireTransportError> {
+        let stack = nve_wire_core::encode_frame_ack_frame(self.alloc_seq(), acked_sequence, status)?;
+        let bytes = Bytes::copy_from_slice(&stack);
+        let len = bytes.len() as u64;
+        self.outbound_tx
+            .send(ClientOut::Stream(bytes))
+            .await
+            .map_err(|_| NveWireTransportError::Io("wire client outbound closed".to_owned()))?;
+        self.stats.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
+        Ok(())
+    }
+
+    pub fn try_recv_frame(&self) -> Option<NveWireFrame> {
+        self.inbound_rx.try_recv().ok()
+    }
+
+    pub fn recv_frame_timeout(&self, timeout: Duration) -> Option<NveWireFrame> {
+        self.inbound_rx.recv_timeout(timeout).ok()
+    }
+
+    pub(crate) async fn next_inbound_event(&self) -> Option<ClientInboundEvent> {
+        loop {
+            let notified = self.inbound_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if self.stats.inbound_overflow.swap(false, Ordering::AcqRel) {
+                return Some(ClientInboundEvent::Overflowed);
+            }
+            if let Ok(frame) = self.inbound_rx.try_recv() {
+                return Some(ClientInboundEvent::Frame(frame));
+            }
+            if !self.stats.connected.load(Ordering::Acquire) {
+                if self.stats.inbound_overflow.swap(false, Ordering::AcqRel) {
+                    return Some(ClientInboundEvent::Overflowed);
+                }
+                return self.inbound_rx.try_recv().ok().map(ClientInboundEvent::Frame);
+            }
+            notified.await;
+        }
+    }
+
+    pub async fn next_frame(&self) -> Option<NveWireFrame> {
+        loop {
+            match self.next_inbound_event().await? {
+                ClientInboundEvent::Frame(f) => return Some(f),
+                ClientInboundEvent::Overflowed => continue,
+            }
+        }
+    }
+
+    pub async fn recv_frame_async(&self, timeout: Duration) -> Option<NveWireFrame> {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let notified = self.inbound_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if let Ok(frame) = self.inbound_rx.try_recv() {
+                return Some(frame);
+            }
+            if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                return self.inbound_rx.try_recv().ok();
+            }
+        }
+    }
+
+    fn abort_tasks(&self) {
+        let mut aborts = self.task_aborts.lock().unwrap_or_else(|e| e.into_inner());
+        for h in aborts.drain(..) {
+            h.abort();
+        }
+    }
+
+    /// Sends a single graceful `Bye` + `Close` and waits up to `flush_timeout` for the writer
+    /// task to flush before aborting all remaining transport tasks.
+    pub async fn close_graceful(&self, flush_timeout: Duration) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.stats.connected.store(false, Ordering::Release);
+        let done = self.writer_done.notified();
+        tokio::pin!(done);
+        done.as_mut().enable();
+        let deadline = tokio::time::Instant::now() + flush_timeout;
+        let bye = NveWireFrame::new(NveWireKind::Bye, self.alloc_seq(), Vec::new());
+        if let Ok(encoded) = bye.encode() {
+            let _ = tokio::time::timeout_at(
+                deadline,
+                self.outbound_tx.send(ClientOut::Stream(Bytes::from(encoded))),
+            )
+            .await;
+        }
+        let close_queued = matches!(
+            tokio::time::timeout_at(deadline, self.outbound_tx.send(ClientOut::Close)).await,
+            Ok(Ok(()))
+        );
+        if close_queued && !self.writer_exited.load(Ordering::Acquire) {
+            let _ = tokio::time::timeout_at(deadline, done).await;
+        }
+        self.abort_tasks();
+        self.router.on_disconnect_sync();
+    }
+
+    pub fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        self.stats.connected.store(false, Ordering::Release);
+        let bye = NveWireFrame::new(NveWireKind::Bye, self.alloc_seq(), Vec::new());
+        if let Ok(encoded) = bye.encode() {
+            let _ = self
+                .outbound_tx
+                .try_send(ClientOut::Stream(Bytes::from(encoded)));
+        }
+        let _ = self.outbound_tx.try_send(ClientOut::Close);
+        self.abort_tasks();
+        self.router.on_disconnect_sync();
+    }
+}
+
+impl Drop for NveWireClient {
+    fn drop(&mut self) {
+        self.close();
+    }
+}
+
+pub(crate) fn encode_hello(
+    config: &NveWireClientConfig,
+    dedicated_rpc_stream: bool,
+) -> Result<Vec<u8>, NveWireTransportError> {
+    let mut hello = NveWireHello::new(config.bearer_token.clone(), config.client_name.clone());
+    if dedicated_rpc_stream {
+        hello.capabilities |= NVE_WIRE_CAP_DEDICATED_RPC_STREAM;
+    }
+    let payload = hello.encode()?;
+    Ok(NveWireFrame::new(NveWireKind::Hello, 1, payload).encode()?)
+}
+
+pub(crate) fn decode_hello_response(
+    frame: NveWireFrame,
+) -> Result<NveWireHelloAck, NveWireTransportError> {
+    match frame.kind {
+        NveWireKind::HelloAck => Ok(NveWireHelloAck::decode(&frame.payload)?),
+        NveWireKind::Reject => {
+            let (reason, detail) = NveWireRejectReason::decode(&frame.payload)?;
+            Err(NveWireTransportError::Auth(format!(
+                "rejected ({reason:?}): {detail}"
+            )))
+        }
+        other => Err(NveWireTransportError::Connect(format!(
+            "unexpected handshake reply kind: {other:?}"
+        ))),
+    }
+}

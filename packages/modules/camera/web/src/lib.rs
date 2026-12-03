@@ -14,15 +14,9 @@ pub mod types;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(target_arch = "wasm32")]
-mod wasm_capture;
-#[cfg(target_arch = "wasm32")]
-mod wasm_js;
-#[cfg(target_arch = "wasm32")]
-mod wasm_js_capture;
-#[cfg(target_arch = "wasm32")]
-mod wasm_js_controls;
-#[cfg(target_arch = "wasm32")]
 pub(crate) use wasm as wasm_impl;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::capture as wasm_capture;
 
 pub use preview::CameraWebSystem;
 #[doc(hidden)]

@@ -9,27 +9,15 @@
 mod close_request;
 mod commit;
 mod focus_recovery;
-mod hit_test;
-mod hit_test_helpers;
-mod hit_test_walk;
+mod hit;
 mod interaction;
-mod light_dismiss;
-mod overlay_geometry;
-mod overlay_scene;
+mod light;
+mod overlay;
 mod pointer_geometry;
-mod resolved_overlay;
 pub mod top_layer_conformance;
 mod scroll;
-mod scroll_anchor;
-mod scroll_chain;
-mod scroll_extent;
-mod scroll_into_view;
-mod scroll_physics;
-mod scroll_physics_pool;
 mod snapshot;
 pub mod stacking;
-mod stacking_build;
-mod stacking_style;
 mod style_cascade;
 #[cfg(test)]
 mod style_cascade_tests;
@@ -55,19 +43,19 @@ pub use close_request::CloseRequestAction;
 pub use commit::{CommitHooks, CommitOutcome, NoCommitHooks};
 pub use pointer_geometry::SceneGeometry;
 pub use interaction::InteractionChange;
-pub use hit_test_helpers::paragraph_content_insets;
-pub use light_dismiss::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
-pub use overlay_scene::OverlayState;
-pub use resolved_overlay::{ResolvedOverlay, close_request_owner, topmost_modal_index};
+pub use hit::helpers::paragraph_content_insets;
+pub use light::{PressOutcome, PressedOverlay, TopLayerPress, hide_popovers_until, top_layer_press};
+pub use overlay::scene::OverlayState;
+pub use overlay::resolved::{ResolvedOverlay, close_request_owner, topmost_modal_index};
 pub use scroll::{ScrollChainOutcome, ScrollOffsets, scroll_axes_allow};
-pub use scroll_extent::{
+pub use scroll::extent::{
     compute_scroll_content_size, for_each_scrollbar_thumb_geom, intersect_rects, intersects_clip,
 };
-pub use scroll_physics::{
+pub use scroll::physics::{
     ActiveScrollAxis, AxisPhase, ScrollInputKind, ScrollPhysicsProfile, ScrollTouchPhase,
     normalize_shift_wheel, rubber_band_forward, rubber_band_inverse,
 };
-pub use scroll_physics_pool::{
+pub use scroll::physics_pool::{
     ActiveScrollEntry, MAX_ACTIVE_SCROLL_ENTRIES, ScrollPhysicsPool, ScrollTimestampMs,
 };
 pub use snapshot::{layout_snapshot_of, visual_snapshot_of};

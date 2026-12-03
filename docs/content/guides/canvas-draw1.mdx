@@ -70,7 +70,7 @@ Every platform host decodes the exact same `nve.res.draw_list` word stream via R
 | **Windows** | Direct2D (`ID2D1RenderTarget` / `ID2D1PathGeometry`) | `hosts/windows-shell/NveWinD2DRenderer.cpp` |
 | **Linux GTK4** | Cairo (`cairo_t` via `GtkDrawingArea` / `GtkSnapshot`) | `hosts/gtk-shell/NveGtkMedia.cpp` |
 | **Qt 6** | `QPainter` (Widgets & Quick texture) | `hosts/qt-shell/NveQtDrawList.cpp` |
-| **Android JNI** | `android.graphics.Canvas` (`NveCanvasView.java`) | `hosts/android-shell/android-app/src/dev/nve/android/NveCanvasView.java` |
-| **Jetpack Compose** | Compose `Canvas` (`DrawScope`) | `hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveDrawListPainter.kt` |
+| **Android JNI** | `android.graphics.Canvas` (`NveCanvasView.java`) | `packages/backends/android/src/main/java/dev/nve/android/NveCanvasView.java` |
+| **Jetpack Compose** | Compose `Canvas` (`DrawScope`) | `packages/backends/compose/src/main/kotlin/dev/nve/compose/NveDrawListPainter.kt` |
 | **SwiftUI** | SwiftUI `Canvas` / CoreGraphics | `hosts/swiftui-kit/Sources/NveSwiftUI/NveDrawListRenderer.swift` |
-| **Flutter** | Impeller / Skia `dart:ui.Canvas` (`NveCanvasTablePainter`) | `hosts/flutter-plugin/lib/src/draw_list_painter.dart` |
+| **Flutter** | Impeller / Skia `dart:ui.Canvas` (`NveCanvasTablePainter`) | `packages/backends/flutter/lib/src/draw_list_painter.dart` |

@@ -53,8 +53,8 @@ final class NveWidgetLoweringTests: XCTestCase {
         let row = b.addChild(to: b.rootNode)
         let iconNode = b.addChild(to: row)
         let svgRes = b.addSampleSvgResource()
-        b.setRow(node: iconNode, key: NveModuleTables.Svg.key, words: NveModuleTables.Svg.words, defaults: NveModuleTables.Svg.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.Svg.picture, raw: svgRes)
+        b.setRow(node: iconNode, key: NveSvgTables.Svg.key, words: NveSvgTables.Svg.words, defaults: NveSvgTables.Svg.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveSvgTables.Svg.picture, raw: svgRes)
         }
 
         let labelNode = b.addChild(to: row)
@@ -84,18 +84,18 @@ final class NveWidgetLoweringTests: XCTestCase {
             let b = TestWidgetSceneBuilder()
             let toggleNode = b.addChild(to: b.rootNode)
             let labelSpan = b.internText("Ship Slice 3B")
-            b.setRow(node: toggleNode, key: NveModuleTables.Toggle.key, words: NveModuleTables.Toggle.words, defaults: NveModuleTables.Toggle.defaults) { r in
-                TestWidgetSceneBuilder.setField(&r, NveModuleTables.Toggle.checked, raw: initialChecked ? 1 : 0)
-                TestWidgetSceneBuilder.setField(&r, NveModuleTables.Toggle.disabled, raw: 0)
-                TestWidgetSceneBuilder.setStr(&r, NveModuleTables.Toggle.label, span: labelSpan)
+            b.setRow(node: toggleNode, key: NveToggleTables.Toggle.key, words: NveToggleTables.Toggle.words, defaults: NveToggleTables.Toggle.defaults) { r in
+                TestWidgetSceneBuilder.setField(&r, NveToggleTables.Toggle.checked, raw: initialChecked ? 1 : 0)
+                TestWidgetSceneBuilder.setField(&r, NveToggleTables.Toggle.disabled, raw: 0)
+                TestWidgetSceneBuilder.setStr(&r, NveToggleTables.Toggle.label, span: labelSpan)
             }
             let payloadRes = b.addActionPayloadResource([0xAA, 0xBB, 0xCC])
-            b.setRow(node: toggleNode, key: NveModuleTables.WidgetAction.key, words: NveModuleTables.WidgetAction.words, defaults: NveModuleTables.WidgetAction.defaults) { r in
-                TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionId, value: 0x1234_5678)
-                TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionSchemaHash, value: 0x9ABC_DEF0)
-                TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetAction.actionFlags, raw: NveWidgetActionFlags.takesToggleBool)
-                TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetAction.codec, raw: NveWidgetActionCodec.rpcCbor.rawValue)
-                TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetAction.payload, raw: payloadRes)
+            b.setRow(node: toggleNode, key: NveWidgetsTables.WidgetAction.key, words: NveWidgetsTables.WidgetAction.words, defaults: NveWidgetsTables.WidgetAction.defaults) { r in
+                TestWidgetSceneBuilder.setU64(&r, NveWidgetsTables.WidgetAction.actionId, value: 0x1234_5678)
+                TestWidgetSceneBuilder.setU64(&r, NveWidgetsTables.WidgetAction.actionSchemaHash, value: 0x9ABC_DEF0)
+                TestWidgetSceneBuilder.setField(&r, NveWidgetsTables.WidgetAction.actionFlags, raw: NveWidgetActionFlags.takesToggleBool)
+                TestWidgetSceneBuilder.setField(&r, NveWidgetsTables.WidgetAction.codec, raw: NveWidgetsTables.Values.WidgetActionCodec.rpcCbor.rawValue)
+                TestWidgetSceneBuilder.setField(&r, NveWidgetsTables.WidgetAction.payload, raw: payloadRes)
             }
 
             // Fallback DOM track/thumb descendants that MUST be pruned unconditionally.
@@ -206,12 +206,12 @@ final class NveWidgetLoweringTests: XCTestCase {
         // Redundant single-child transparent wrapper -> MUST be elided!
         let redundantWrapper = b.addChild(to: b.rootNode)
         let styledBox = b.addChild(to: redundantWrapper)
-        b.setRow(node: styledBox, key: NveModuleTables.WidgetStyle.key, words: NveModuleTables.WidgetStyle.words, defaults: NveModuleTables.WidgetStyle.defaults) { r in
+        b.setRow(node: styledBox, key: NveWidgetsTables.WidgetStyle.key, words: NveWidgetsTables.WidgetStyle.words, defaults: NveWidgetsTables.WidgetStyle.defaults) { r in
             let flags = NveWidgetStyleFlags.accentable
                 | NveWidgetStyleFlags.privacySensitive
                 | NveWidgetStyleFlags.containerRelativeShape
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetStyle.styleFlags, raw: flags)
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetStyle.imageAccentMode, raw: NveImageAccentMode.accentedDesaturated.rawValue)
+            TestWidgetSceneBuilder.setField(&r, NveWidgetsTables.WidgetStyle.styleFlags, raw: flags)
+            TestWidgetSceneBuilder.setField(&r, NveWidgetsTables.WidgetStyle.imageAccentMode, raw: NveWidgetsTables.Values.ImageAccentMode.accentedDesaturated.rawValue)
         }
         let leafText = b.addChild(to: styledBox)
         let span = b.internText("Secret Balance")
@@ -319,16 +319,16 @@ final class NveWidgetLoweringTests: XCTestCase {
         }
 
         // 7. Typed `WidgetActionCodec` round-trip (`.nveCodec` vs `.rpcCbor`, rejecting unknown raw values).
-        XCTAssertNil(NveWidgetActionCodec(rawValue: 99))
+        XCTAssertNil(NveWidgetsTables.Values.WidgetActionCodec(rawValue: 99))
         let actionNode = b.addChild(to: b.rootNode)
         let actSpan = b.internText("TypedCodec")
         b.setRow(node: actionNode, key: NveTables.Text.key, words: NveTables.Text.words, defaults: NveTables.Text.defaults) { r in
             TestWidgetSceneBuilder.setStr(&r, NveTables.Text.text, span: actSpan)
         }
-        b.setRow(node: actionNode, key: NveModuleTables.WidgetAction.key, words: NveModuleTables.WidgetAction.words, defaults: NveModuleTables.WidgetAction.defaults) { r in
-            TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionId, value: 1)
-            TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionSchemaHash, value: 2)
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.WidgetAction.codec, raw: NveWidgetActionCodec.rpcCbor.rawValue)
+        b.setRow(node: actionNode, key: NveWidgetsTables.WidgetAction.key, words: NveWidgetsTables.WidgetAction.words, defaults: NveWidgetsTables.WidgetAction.defaults) { r in
+            TestWidgetSceneBuilder.setU64(&r, NveWidgetsTables.WidgetAction.actionId, value: 1)
+            TestWidgetSceneBuilder.setU64(&r, NveWidgetsTables.WidgetAction.actionSchemaHash, value: 2)
+            TestWidgetSceneBuilder.setField(&r, NveWidgetsTables.WidgetAction.codec, raw: NveWidgetsTables.Values.WidgetActionCodec.rpcCbor.rawValue)
         }
 
         let scene = try b.withSceneReader { reader, resources in
@@ -370,32 +370,32 @@ final class NveWidgetLoweringTests: XCTestCase {
         // 1. SVG
         let svgNode = b.addChild(to: b.rootNode)
         let svgRes = b.addSampleSvgResource()
-        b.setRow(node: svgNode, key: NveModuleTables.Svg.key, words: NveModuleTables.Svg.words, defaults: NveModuleTables.Svg.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.Svg.picture, raw: svgRes)
+        b.setRow(node: svgNode, key: NveSvgTables.Svg.key, words: NveSvgTables.Svg.words, defaults: NveSvgTables.Svg.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveSvgTables.Svg.picture, raw: svgRes)
         }
         // 2. Gauge
         let gaugeNode = b.addChild(to: b.rootNode)
         let gLabel = b.internText("Battery")
         let gVal = b.internText("75%")
-        b.setRow(node: gaugeNode, key: NveModuleTables.Gauge.key, words: NveModuleTables.Gauge.words, defaults: NveModuleTables.Gauge.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.Gauge.value, raw: Float(0.75).bitPattern)
-            TestWidgetSceneBuilder.setStr(&r, NveModuleTables.Gauge.label, span: gLabel)
-            TestWidgetSceneBuilder.setStr(&r, NveModuleTables.Gauge.valueText, span: gVal)
+        b.setRow(node: gaugeNode, key: NveGaugeTables.Gauge.key, words: NveGaugeTables.Gauge.words, defaults: NveGaugeTables.Gauge.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveGaugeTables.Gauge.value, raw: Float(0.75).bitPattern)
+            TestWidgetSceneBuilder.setStr(&r, NveGaugeTables.Gauge.label, span: gLabel)
+            TestWidgetSceneBuilder.setStr(&r, NveGaugeTables.Gauge.valueText, span: gVal)
         }
         // 3. Progress
         let progNode = b.addChild(to: b.rootNode)
-        b.setRow(node: progNode, key: NveModuleTables.Progress.key, words: NveModuleTables.Progress.words, defaults: NveModuleTables.Progress.defaults) { r in
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.Progress.value, raw: Float(40).bitPattern)
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.Progress.total, raw: Float(100).bitPattern)
+        b.setRow(node: progNode, key: NveProgressTables.Progress.key, words: NveProgressTables.Progress.words, defaults: NveProgressTables.Progress.defaults) { r in
+            TestWidgetSceneBuilder.setField(&r, NveProgressTables.Progress.value, raw: Float(40).bitPattern)
+            TestWidgetSceneBuilder.setField(&r, NveProgressTables.Progress.total, raw: Float(100).bitPattern)
         }
         // 4. DateText
         let dateNode = b.addChild(to: b.rootNode)
         let fbSpan = b.internText("0:00")
-        b.setRow(node: dateNode, key: NveModuleTables.DateText.key, words: NveModuleTables.DateText.words, defaults: NveModuleTables.DateText.defaults) { r in
-            TestWidgetSceneBuilder.setI64(&r, NveModuleTables.DateText.startEpochS, value: 1_700_000_000)
-            TestWidgetSceneBuilder.setI64(&r, NveModuleTables.DateText.targetEpochS, value: 1_700_000_300)
-            TestWidgetSceneBuilder.setField(&r, NveModuleTables.DateText.mode, raw: NveDateTextMode.boundedCountdown.rawValue)
-            TestWidgetSceneBuilder.setStr(&r, NveModuleTables.DateText.fallback, span: fbSpan)
+        b.setRow(node: dateNode, key: NveDateTextTables.DateText.key, words: NveDateTextTables.DateText.words, defaults: NveDateTextTables.DateText.defaults) { r in
+            TestWidgetSceneBuilder.setI64(&r, NveDateTextTables.DateText.startEpochS, value: 1_700_000_000)
+            TestWidgetSceneBuilder.setI64(&r, NveDateTextTables.DateText.targetEpochS, value: 1_700_000_300)
+            TestWidgetSceneBuilder.setField(&r, NveDateTextTables.DateText.mode, raw: NveDateTextTables.Values.DateTextMode.boundedCountdown.rawValue)
+            TestWidgetSceneBuilder.setStr(&r, NveDateTextTables.DateText.fallback, span: fbSpan)
         }
         // 5. Image with URL (accepted), inline bytes (rejected), and `data:` URI (rejected).
         let imgOk = b.addChild(to: b.rootNode)

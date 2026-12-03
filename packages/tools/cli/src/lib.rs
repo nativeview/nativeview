@@ -4,6 +4,8 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod manifest;
+#[path = "pair/host.rs"]
 pub mod pair_host;
+#[path = "pair/host_reg.rs"]
 mod pair_host_reg;
 pub mod policy_registry;

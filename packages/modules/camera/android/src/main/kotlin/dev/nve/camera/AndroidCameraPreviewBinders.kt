@@ -18,11 +18,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import dev.nve.host.SceneReader
-import dev.nve.host.generated.NveModuleTables
+import dev.nve.camera.generated.NveCameraTables
 import dev.nve.host.generated.NveTables
 
 /**
- * Decoded presentation row from `nve.camera.preview` (`NveModuleTables.CameraPreview`).
+ * Decoded presentation row from `nve.camera.preview` (`NveCameraTables.CameraPreview`).
  *
  * Note: `sampling` is preserved from `NveTables.Values.ImageSampling`; Android `PreviewView` /
  * `CameraXViewfinder` compositing runs through SurfaceFlinger / HWC whose resampling filter is
@@ -30,34 +30,34 @@ import dev.nve.host.generated.NveTables
  */
 data class CameraPreviewSpec(
     val sessionId: Int = 0,
-    val fit: Int = NveModuleTables.Values.CameraResizeMode.COVER,
-    val mirror: Int = NveModuleTables.Values.CameraMirrorMode.AUTO,
-    val orientationLock: Int = NveModuleTables.Values.CameraOrientationLock.AUTO,
+    val fit: Int = NveCameraTables.Values.CameraResizeMode.COVER,
+    val mirror: Int = NveCameraTables.Values.CameraMirrorMode.AUTO,
+    val orientationLock: Int = NveCameraTables.Values.CameraOrientationLock.AUTO,
     val sampling: Int = NveTables.Values.ImageSampling.AUTO,
 ) {
     fun toComposeContentScale(): ContentScale = when (fit) {
-        NveModuleTables.Values.CameraResizeMode.CONTAIN -> ContentScale.Fit
-        NveModuleTables.Values.CameraResizeMode.FILL -> ContentScale.FillBounds
+        NveCameraTables.Values.CameraResizeMode.CONTAIN -> ContentScale.Fit
+        NveCameraTables.Values.CameraResizeMode.FILL -> ContentScale.FillBounds
         else -> ContentScale.Crop
     }
 
     fun toPreviewViewScaleType(): PreviewView.ScaleType = when (fit) {
-        NveModuleTables.Values.CameraResizeMode.CONTAIN -> PreviewView.ScaleType.FIT_CENTER
+        NveCameraTables.Values.CameraResizeMode.CONTAIN -> PreviewView.ScaleType.FIT_CENTER
         else -> PreviewView.ScaleType.FILL_CENTER
     }
 
     companion object {
         /** Reads `CameraPreviewSpec` from a published `SceneReader` node (or `null` if absent). */
         fun fromScene(scene: SceneReader, nodeIndex: Int): CameraPreviewSpec? {
-            val table = scene.findTable(NveModuleTables.CameraPreview.KEY) ?: return null
+            val table = scene.findTable(NveCameraTables.CameraPreview.KEY) ?: return null
             val row = scene.rowOf(table, nodeIndex)
             if (row < 0) return null
             return CameraPreviewSpec(
-                sessionId = table.u32(row, NveModuleTables.CameraPreview.SESSION_ID),
-                fit = table.u32(row, NveModuleTables.CameraPreview.FIT),
-                mirror = table.u32(row, NveModuleTables.CameraPreview.MIRROR),
-                orientationLock = table.u32(row, NveModuleTables.CameraPreview.ORIENTATION_LOCK),
-                sampling = table.u32(row, NveModuleTables.CameraPreview.SAMPLING),
+                sessionId = table.u32(row, NveCameraTables.CameraPreview.SESSION_ID),
+                fit = table.u32(row, NveCameraTables.CameraPreview.FIT),
+                mirror = table.u32(row, NveCameraTables.CameraPreview.MIRROR),
+                orientationLock = table.u32(row, NveCameraTables.CameraPreview.ORIENTATION_LOCK),
+                sampling = table.u32(row, NveCameraTables.CameraPreview.SAMPLING),
             )
         }
     }
@@ -66,7 +66,7 @@ data class CameraPreviewSpec(
 /**
  * Opt-in Jetpack Compose camera preview binder using CameraX 1.5.3's [CameraXViewfinder].
  *
- * Lives strictly inside `packages/modules/camera/android/` so `hosts/compose-kit` stays free of
+ * Lives strictly inside `packages/modules/camera/android/` so `packages/backends/compose` stays free of
  * CameraX dependencies (`[INV:module-and-host-boundaries]`).
  */
 @Composable

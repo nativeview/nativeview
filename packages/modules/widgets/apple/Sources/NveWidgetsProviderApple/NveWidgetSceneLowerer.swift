@@ -67,11 +67,11 @@ public struct NveWidgetSceneLowerer: Sendable {
         self.adapters = adapters
         // Deterministic lookup order: toggle first (prunes children), then primitives, then custom keys.
         let builtIn: [UInt64] = [
-            NveModuleTables.Toggle.key.value,
-            NveModuleTables.Svg.key.value,
-            NveModuleTables.Gauge.key.value,
-            NveModuleTables.Progress.key.value,
-            NveModuleTables.DateText.key.value,
+            NveToggleTables.Toggle.key.value,
+            NveSvgTables.Svg.key.value,
+            NveGaugeTables.Gauge.key.value,
+            NveProgressTables.Progress.key.value,
+            NveDateTextTables.DateText.key.value,
         ]
         let extra = adapters.keys.filter { !builtIn.contains($0) }.sorted()
         self.orderedAdapterKeys = builtIn.filter { adapters[$0] != nil } + extra
@@ -80,7 +80,7 @@ public struct NveWidgetSceneLowerer: Sendable {
     /// Default immutable adapter map wiring all 5 Apple module leaves with zero-copy SVG decoding.
     public static func defaultAdapters() -> [UInt64: NveWidgetLeafAdapter] {
         [
-            NveModuleTables.Toggle.key.value: { ctx in
+            NveToggleTables.Toggle.key.value: { ctx in
                 guard let model = NveToggleModel.decode(table: ctx.table, row: ctx.row, resolveText: ctx.text) else {
                     return nil
                 }
@@ -91,27 +91,27 @@ public struct NveWidgetSceneLowerer: Sendable {
                 }
                 return .toggle(model, action: toggleAction, tintOverride: ctx.foregroundColor)
             },
-            NveModuleTables.Svg.key.value: { ctx in
+            NveSvgTables.Svg.key.value: { ctx in
                 guard let model = NveSvgModel.decode(table: ctx.table, row: ctx.row, resourcePayload: { rid, consume in
-                    ctx.withResourcePayload(id: rid, expectedKind: NveModuleTables.Svg.pictureResourceKind, consume)
+                    ctx.withResourcePayload(id: rid, expectedKind: NveSvgTables.Svg.pictureResourceKind, consume)
                 }) else {
                     return nil
                 }
                 return .svg(model, tintOverride: ctx.foregroundColor)
             },
-            NveModuleTables.Gauge.key.value: { ctx in
+            NveGaugeTables.Gauge.key.value: { ctx in
                 guard let model = NveGaugeModel.decode(table: ctx.table, row: ctx.row, resolveText: ctx.text) else {
                     return nil
                 }
                 return .gauge(model, tintOverride: ctx.foregroundColor)
             },
-            NveModuleTables.Progress.key.value: { ctx in
+            NveProgressTables.Progress.key.value: { ctx in
                 guard let model = NveProgressModel.decode(table: ctx.table, row: ctx.row) else {
                     return nil
                 }
                 return .progress(model, tintOverride: ctx.foregroundColor)
             },
-            NveModuleTables.DateText.key.value: { ctx in
+            NveDateTextTables.DateText.key.value: { ctx in
                 guard let model = NveDateTextModel.decode(table: ctx.table, row: ctx.row, resolveText: ctx.text) else {
                     return nil
                 }

@@ -23,6 +23,7 @@ pub mod direct_specs;
 pub mod embedded_templates;
 pub mod error;
 pub mod frontend;
+pub mod module_catalog;
 pub use nve_hybrid_spec::naming;
 pub mod schema;
 pub mod targets;
@@ -54,14 +55,18 @@ const _: () = {
 
 use std::path::Path;
 
+pub use nve_codec::FlatOpStreamDesc;
 pub use abi::{
     generate_abi_files, generate_all_abi_files, generate_c_abi_header,
-    generate_dart_module_tables, generate_flat_op_codec_files, generate_hash_vector_files,
-    generate_module_table_header, generate_swift_module_tables, generate_table_files,
+    generate_dart_module_table_file, generate_dart_module_tables, generate_flat_op_codec_files,
+    generate_hash_vector_files, generate_java_module_table_file, generate_module_table_header,
+    generate_swift_module_table_file, generate_swift_module_tables, generate_table_files,
+    generate_ts_module_table_file,
 };
 pub use abi::java_host::generate_java_host_files;
 pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};
 pub use direct_specs::{DirectSpec, ModuleLeaf, discover_direct_specs, discover_direct_specs_in, generate_direct_spec_host_files};
+pub use module_catalog::{CMAKE_CATALOG_PATH, ModuleCatalog, discover_module_catalog_in, generate_cmake_module_catalog};
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
 pub use targets::export_common::{export_lib_stem, nitro_ios_anchor_fn, rn_codegen_spec_name};
 pub use embedded_templates::{TemplateDrift, verify_embedded_templates};
@@ -179,8 +184,20 @@ pub fn export_target(
     match target {
         ExportTarget::ReactNative => {
             for view in &file.views {
-                files.extend(generate_export_rn(file, view)?.files().into_iter().cloned());
+                let out = generate_export_rn(file, view)?;
+                files.push(out.native_component_ts);
+                files.push(out.ios_component_view_mm);
+                files.push(out.android_view_manager_kt);
+                files.push(out.windows_component_view_hpp);
             }
+            let (pkg_file, pkg_content) =
+                targets::kotlin_java::export_rn_android::emit_android_combined_react_package_kt(
+                    file,
+                );
+            files.push(GeneratedFile {
+                relative_path: pkg_file,
+                content: pkg_content,
+            });
         }
         ExportTarget::NitroUi => {
             for view in &file.views {
@@ -190,7 +207,7 @@ pub fn export_target(
                 files.push(out.ios_hybrid_swift);
                 files.push(out.android_hybrid_kt);
             }
-            files.push(targets::nitro_ui::emit_nitro_json(file, &file.views));
+            files.push(targets::nitro_ui::emit_nitro_json(file));
         }
         ExportTarget::Flutter => {
             for view in &file.views {

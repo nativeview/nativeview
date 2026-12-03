@@ -12,7 +12,7 @@ import 'package:nve_flutter/nve_flutter.dart';
 
 import 'camera_texture_registry.dart';
 
-/// Paints `nve.camera.preview` nodes as composited [TextureLayer]s inside `hosts/flutter-plugin`'s
+/// Paints `nve.camera.preview` nodes as composited [TextureLayer]s inside `packages/backends/flutter`'s
 /// [NveScenePainter], preserving clips, rounded corners, transforms, opacity, and overlay Z-order.
 final class CameraTextureLayerPainter implements NveTableLayerPainter {
   CameraTextureLayerPainter({

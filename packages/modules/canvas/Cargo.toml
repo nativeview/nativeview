@@ -22,3 +22,7 @@ nve-test-support = { workspace = true }
 
 [lints]
 workspace = true
+
+[package.metadata.nve]
+tables = ["Canvas"]
+codecs = ["DRAW_LIST_CODEC_DESC"]

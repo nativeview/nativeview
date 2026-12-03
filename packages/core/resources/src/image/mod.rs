@@ -8,8 +8,6 @@ mod data_uri;
 mod lookup;
 mod lru;
 mod png;
-mod png_chunks;
-mod png_rows;
 #[cfg(test)]
 mod tests;
 mod worker;

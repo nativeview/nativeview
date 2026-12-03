@@ -29,3 +29,30 @@ workspace = true
 [package.metadata.nve]
 swift_target = "NveVideoApple"
 host_module = "video"
+tables = ["VideoPlayer"]
+
+[package.metadata.nve.direct_host]
+optional = true
+
+[package.metadata.nve.direct_host.apple]
+subdir = "video/apple"
+guard_target = "nve::video_view_apple"
+target = "nve::video_view_apple"
+raw_targets = ["nve_video_apple", "nve_video_view_apple"]
+include = "\"NveVideoApple.h\""
+members = "  nve::video::apple::AppleVideoHost video_;\n  nve::hybrid::VideoHostRegistration video_reg_{video_};\n"
+register = "    rc = video_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+activate = "    video_.setEventSink(sink);\n"
+unregister = "    video_.setEventSink(NveDirectEventSink{nullptr, nullptr});\n    video_reg_.unregister();\n"
+apple_host_only = true
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "video/apple"
+target = "nve::video_view_apple"
+raw_targets = ["nve_video_apple", "nve_video_view_apple"]
+header = "\"NveAppleVideoPlayerView.h\""
+objc = true
+factory = "nve::video::apple::make_video_table_plugin"

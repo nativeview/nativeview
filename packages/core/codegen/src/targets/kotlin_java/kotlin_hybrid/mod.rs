@@ -10,10 +10,7 @@
 //!    results, reusing the static `nve::host` C++ runtime (`nve/host/jni.hpp`).
 
 mod client_emitter;
-mod direct_batch;
-mod direct_jni_emitter;
-mod direct_kt_emitter;
-mod direct_codec;
+mod direct;
 mod jni_emitter;
 mod type_helpers;
 

@@ -1195,25 +1195,21 @@ pub mod counter_demo {
         rn_dir.join("ambient.d.ts"),
         r#"
 declare module 'react' {
-  export type ElementRef<T> = T;
+  export type ComponentRef<T> = T;
 }
 declare module 'react-native' {
   export interface ViewProps { style?: unknown; }
   export type HostComponent<P> = { readonly _props?: P };
-}
-declare module 'react-native/Libraries/Types/CodegenTypes' {
-  export type Int32 = number;
-  export type Float = number;
-  export type Double = number;
-  export type WithDefault<T, _V> = T | undefined;
-  export type DirectEventHandler<T> = ((ev: { nativeEvent: T }) => void) | undefined;
-}
-declare module 'react-native/Libraries/Utilities/codegenNativeComponent' {
-  import type { HostComponent } from 'react-native';
-  export default function codegenNativeComponent<P>(name: string): HostComponent<P>;
-}
-declare module 'react-native/Libraries/Utilities/codegenNativeCommands' {
-  export default function codegenNativeCommands<T>(options: { supportedCommands: readonly (keyof T)[] }): T;
+  export namespace CodegenTypes {
+    export type Int32 = number;
+    export type Float = number;
+    export type Double = number;
+    export type UnsafeMixed = unknown;
+    export type WithDefault<T, _V> = T | null | undefined;
+    export type DirectEventHandler<T> = ((ev: { nativeEvent: T }) => void) | undefined;
+  }
+  export function codegenNativeComponent<P>(name: string): HostComponent<P>;
+  export function codegenNativeCommands<T>(options: { supportedCommands: readonly (keyof T)[] }): T;
 }
 "#,
     )

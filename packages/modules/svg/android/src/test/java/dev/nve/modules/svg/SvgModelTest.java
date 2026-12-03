@@ -9,7 +9,7 @@ import dev.nve.host.SceneReader;
 import dev.nve.host.SvgPicture;
 import dev.nve.host.TableReader;
 import dev.nve.host.Xxh64;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.svg.generated.NveSvgTables;
 import dev.nve.host.generated.NveSvgPicture;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -171,10 +171,10 @@ final class SvgModelTest {
 
         final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
         builder.node(2, 1, 0f, 0f, 24f, 24f);
-        final PackedTable svgTable = builder.table(NveModuleTables.Svg.KEY, 0, NveModuleTables.Svg.WORDS, false);
-        svgTable.set(2, NveModuleTables.Svg.PICTURE, 42);
-        svgTable.set(2, NveModuleTables.Svg.TINT, tint);
-        svgTable.set(2, NveModuleTables.Svg.MIRROR_DIRECTIONAL, true);
+        final PackedTable svgTable = builder.table(NveSvgTables.Svg.KEY, 0, NveSvgTables.Svg.WORDS, false);
+        svgTable.set(2, NveSvgTables.Svg.PICTURE, 42);
+        svgTable.set(2, NveSvgTables.Svg.TINT, tint);
+        svgTable.set(2, NveSvgTables.Svg.MIRROR_DIRECTIONAL, true);
 
         final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
         final SvgModel model = SvgModel.decode(reader, 2, id -> id == 42 ? raw : null);
@@ -197,7 +197,7 @@ final class SvgModelTest {
         direct.limit(leadPad + raw.length);
         direct.order(ByteOrder.BIG_ENDIAN);
 
-        final TableReader table = reader.findTable(NveModuleTables.Svg.KEY);
+        final TableReader table = reader.findTable(NveSvgTables.Svg.KEY);
         final SvgModel zeroCopy = SvgModel.decode(reader, table, 2, id -> id == 42 ? direct : null);
         assertNotNull(zeroCopy);
         assertEquals(model.contentHash(), zeroCopy.contentHash());
@@ -219,14 +219,14 @@ final class SvgModelTest {
         };
         final byte[] raw = buildPicture(0f, 0f, 24f, 24f, 3, ops);
 
-        for (int words : new int[] {1, NveModuleTables.Svg.WORDS - 1}) {
+        for (int words : new int[] {1, NveSvgTables.Svg.WORDS - 1}) {
             final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
             builder.node(2, 1, 0f, 0f, 24f, 24f);
-            final PackedTable shortTable = builder.table(NveModuleTables.Svg.KEY, 0, words, false);
+            final PackedTable shortTable = builder.table(NveSvgTables.Svg.KEY, 0, words, false);
             shortTable.row(2);
 
             final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
-            final TableReader table = reader.findTable(NveModuleTables.Svg.KEY);
+            final TableReader table = reader.findTable(NveSvgTables.Svg.KEY);
             assertNotNull(table);
             assertNull(SvgModel.decode(reader, 2, id -> raw));
             assertNull(SvgModel.decode(reader, table, 2, id -> ByteBuffer.wrap(raw)));

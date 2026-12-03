@@ -17,22 +17,13 @@
 
 mod bench;
 mod build;
-mod cargo_diag;
 mod cargo_env;
 mod codegen;
-mod codegen_linking_contract;
-mod codegen_top_layer;
 mod dev;
-mod dev_control;
-mod dev_session;
-mod dev_settle;
-mod dev_wait;
-mod dev_ws;
 mod docs;
 mod doctor;
 mod new;
 mod pair;
-mod pair_app;
 mod prerender;
 mod progress;
 mod rsx_diff;
@@ -341,8 +332,8 @@ pub(crate) enum DevAction {
         #[arg(long, default_value_t = 30_000)]
         timeout_ms: u64,
         /// Settlement condition: `auto` (wait for connected hosts, else build), `build`, or `ack`.
-        #[arg(long, value_enum, default_value_t = dev_control::WaitForMode::Auto)]
-        wait_for: dev_control::WaitForMode,
+        #[arg(long, value_enum, default_value_t = dev::control::WaitForMode::Auto)]
+        wait_for: dev::control::WaitForMode,
         /// Fail fast with exit code 2 if zero hosts are connected.
         #[arg(long, default_value_t = false)]
         require_host: bool,
@@ -391,7 +382,7 @@ fn main() {
             auto_ports,
         } => {
             if let Some(ref act) = action
-                && let Err(err) = dev_wait::validate_dev_subcommand_flags(
+                && let Err(err) = dev::wait::validate_dev_subcommand_flags(
                     act,
                     sdk_root.as_ref(),
                     &watch,
@@ -421,9 +412,9 @@ fn main() {
                     json,
                 }) => {
                     let (repo_root, target_dir) =
-                        dev_wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &paths);
+                        dev::wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &paths);
                     let eff_pkg = wait_pkg.as_deref().or(package.as_deref());
-                    let code = dev_wait::run_dev_wait(
+                    let code = dev::wait::run_dev_wait(
                         &target_dir,
                         &repo_root,
                         eff_pkg,
@@ -442,9 +433,9 @@ fn main() {
                     json,
                 }) => {
                     let (repo_root, target_dir) =
-                        dev_wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &[]);
+                        dev::wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &[]);
                     let eff_pkg = status_pkg.as_deref().or(package.as_deref());
-                    let code = dev_wait::run_dev_status(&target_dir, &repo_root, eff_pkg, json);
+                    let code = dev::wait::run_dev_status(&target_dir, &repo_root, eff_pkg, json);
                     if code != 0 {
                         std::process::exit(code);
                     }
@@ -595,5 +586,4 @@ fn main() {
 }
 
 #[cfg(test)]
-#[path = "main_tests.rs"]
-mod tests;
+mod main_tests;

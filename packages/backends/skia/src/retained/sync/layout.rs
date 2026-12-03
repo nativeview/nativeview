@@ -1,0 +1,228 @@
+//! O(changed) subtree-scoped incremental `LAYOUT` delta sync for [`super::CompositorScene`].
+
+use nve_abi::NodeId;
+use nve_layout::{InspectorHeatTracker, StackingNodeRole, StoreLayoutEngine};
+use nve_store::ChangeSet;
+use nve_tables::semantics::is_subtree_closed_overlay;
+
+use super::SkiaStackingStyleSource;
+use crate::retained::{
+    chunks::NodeChunkMeta, emit::SceneSyncEnv, paragraph_arena::lift_inline_to_paragraph,
+    property_tree::TF_SHOW_SCROLLBARS, CompositorScene, SceneDirtyKind,
+};
+use crate::display_list::{is_node_display_contents_effective, is_subtree_display_none_effective};
+
+impl CompositorScene {
+    fn queue_touched_and_paragraphs<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        touched: impl IntoIterator<Item = NodeId>,
+    ) -> u64 {
+        self.begin_dirty_queue();
+        self.touched_epoch = self.touched_epoch.wrapping_add(1).max(1);
+        let cur_touched = self.touched_epoch;
+        let mark = |this: &mut Self, id: NodeId| {
+            let idx = id.index();
+            if idx >= this.touched_epoch_marks.len() {
+                this.touched_epoch_marks.resize(idx + 1, 0);
+            }
+            this.touched_epoch_marks[idx] = cur_touched;
+            this.enqueue_dirty(id);
+        };
+        for id in touched {
+            if env.store.is_live(id)
+                && let Some(target) = lift_inline_to_paragraph(env, id)
+            {
+                mark(self, target);
+            }
+        }
+        if let Some(paras) = env.layout_tree.scene().paragraphs() {
+            for &pid in paras
+                .dirty_layout_paragraphs()
+                .iter()
+                .chain(paras.dirty_paint_paragraphs())
+            {
+                if env.store.is_live(pid) {
+                    mark(self, pid);
+                }
+            }
+        }
+        cur_touched
+    }
+
+    /// Synchronizes an interaction-driven (`:hover`/`:focus`) relayout via the O(changed) fast
+    /// path when structural roles stay invariant, falling back to `sync_full_tree` without
+    /// clearing `ChunkArenas` otherwise.
+    pub(crate) fn sync_layout_delta<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        dirty_nodes: &[NodeId],
+        mut inspector_heat: Option<&mut InspectorHeatTracker>,
+    ) {
+        let resp_changed =
+            env.layout_tree.scene().responsive_epoch() != self.last_responsive_epoch;
+        let cur_touched = self.queue_touched_and_paragraphs(env, dirty_nodes.iter().copied());
+        let style_dirty_len = self.dirty_nodes_scratch.len();
+        if self.initialized
+            && !resp_changed
+            && self.try_sync_layout_delta_queued(
+                env,
+                cur_touched,
+                style_dirty_len,
+                inspector_heat.as_deref_mut(),
+            )
+        {
+            return;
+        }
+        self.dirty_nodes_scratch.truncate(style_dirty_len);
+        self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
+        self.stats.layout_tree_syncs += 1;
+        self.sync_full_tree(env, &ChangeSet::default(), &[], resp_changed, true, inspector_heat);
+        self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
+    }
+
+    /// Attempts O(changed) incremental layout sync for a `LayoutOrTree` commit without tree
+    /// structure or resource changes.
+    pub(crate) fn try_sync_layout_delta_commit<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        changes: &ChangeSet,
+        plugin_dirty_nodes: &[NodeId],
+        inspector_heat: Option<&mut InspectorHeatTracker>,
+    ) -> bool {
+        if env.layout_tree.scene().responsive_epoch() != self.last_responsive_epoch {
+            return false;
+        }
+        let touched = changes
+            .touched
+            .iter()
+            .copied()
+            .chain(plugin_dirty_nodes.iter().copied());
+        let cur_touched = self.queue_touched_and_paragraphs(env, touched);
+        let style_dirty_len = self.dirty_nodes_scratch.len();
+        self.try_sync_layout_delta_queued(env, cur_touched, style_dirty_len, inspector_heat)
+    }
+
+    fn try_sync_layout_delta_queued<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        cur_touched: u64,
+        style_dirty_len: usize,
+        mut inspector_heat: Option<&mut InspectorHeatTracker>,
+    ) -> bool {
+        let para_flip = env.layout_tree.scene().paragraphs().is_some_and(|p| {
+            !p.inline_to_box_transitions().is_empty() || !p.box_to_inline_transitions().is_empty()
+        });
+        let Some(changed_rects) = env.layout_tree.changed_rects() else {
+            return false;
+        };
+        if self.root.is_none()
+            || env.layout_tree.scene().top_layer().generation() != self.last_top_layer_gen
+            || para_flip
+        {
+            return false;
+        }
+        for &id in changed_rects {
+            if env.store.is_live(id) && !env.store.is_inline(id) {
+                self.enqueue_dirty(id);
+            }
+        }
+        let initial_len = self.dirty_nodes_scratch.len();
+        let style_src = SkiaStackingStyleSource::new(env.layout_tree, env.frame_hooks);
+        for i in 0..initial_len {
+            let id = self.dirty_nodes_scratch[i];
+            let Some(cidx) = self.live_chunk_idx(id) else {
+                let absent = is_subtree_display_none_effective(env.store, env.layout_tree, id)
+                    || is_subtree_closed_overlay(env.store, id)
+                    || env.layout_tree.layout_of(id).is_none();
+                if absent && !is_node_display_contents_effective(env.store, env.layout_tree, id) {
+                    continue;
+                }
+                return false;
+            };
+            if env.layout_tree.layout_of(id).is_none() {
+                return false;
+            }
+            if i >= style_dirty_len {
+                continue;
+            }
+            let is_top_layer = env.layout_tree.scene().resolved_overlay(id).is_some();
+            let meta = self.chunks[cidx.index()];
+            let tf = self.props.transforms[cidx.index()];
+            let clip = self.props.clips[cidx.index()];
+            let eff = self.props.effects[cidx.index()];
+            let (parent_hidden, _) = self.resolve_parent_inheritance(env, id, meta.parent_chunk);
+            let role =
+                StackingNodeRole::resolve(env.store, &style_src, id, is_top_layer, parent_hidden);
+            if role.absent
+                || is_top_layer != tf.is_top_layer()
+                || meta.pos_display_bits()
+                    != NodeChunkMeta::encode_pos_display(role.position, role.display)
+                || meta.is_real_sc() != role.is_real_sc
+                || meta.has_text_split() != role.has_text_split
+                || tf.has_transform() != role.has_transform
+                || (role.is_real_sc && self.stacking.sc_item_z_changed(id, role.sc_z))
+                || role.clips_children != clip.clips_children
+                || role.is_scrollable != tf.scroll_idx.is_some()
+                || role.has_scroll_table != ((tf.flags & TF_SHOW_SCROLLBARS) != 0)
+                || role.effective_hidden != eff.effective_hidden
+            {
+                return false;
+            }
+        }
+        self.reemit_dirty_nodes(
+            env,
+            Some((cur_touched, initial_len)),
+            inspector_heat.as_deref_mut(),
+        );
+        self.refresh_affected_scroll_containers(env, initial_len);
+        self.refresh_sticky_chunks(env);
+        if !self.props.top_layer_chunks.is_empty() {
+            let _ = self.refresh_top_layer_overlays(env, inspector_heat);
+        }
+        self.stacking_store_key = (env.store.instance_id(), env.store.commit_epoch());
+        self.stats.last_dirty_kind = Some(SceneDirtyKind::LayoutOrTree);
+        self.stats.layout_incremental_paths += 1;
+        true
+    }
+
+    fn refresh_affected_scroll_containers<L: StoreLayoutEngine>(
+        &mut self,
+        env: &SceneSyncEnv<'_, L>,
+        initial_len: usize,
+    ) {
+        if self.props.scrolls.is_empty() {
+            return;
+        }
+        self.live_epoch = self.live_epoch.wrapping_add(1).max(1);
+        let mark_epoch = self.live_epoch;
+        let reconciled = env.layout_tree.scene().last_reconciled_scroll_nodes();
+        for i in 0..initial_len + reconciled.len() {
+            let start = if i < initial_len {
+                self.dirty_nodes_scratch[i]
+            } else {
+                reconciled[i - initial_len]
+            };
+            let mut cur = Some(start);
+            while let Some(nid) = cur {
+                let nidx = nid.index();
+                if nidx >= self.live_epoch_marks.len() {
+                    self.live_epoch_marks.resize(nidx + 1, 0);
+                }
+                if self.live_epoch_marks[nidx] == mark_epoch {
+                    break;
+                }
+                self.live_epoch_marks[nidx] = mark_epoch;
+                if let Some(cidx) = self.live_chunk_idx(nid) {
+                    let tf = self.props.transforms[cidx.index()];
+                    if tf.scroll_idx.is_some()
+                        && let Some(sc) = self.props.scrolls.get_mut(tf.scroll_idx.index())
+                    {
+                        *sc = env.build_scroll_property_node(nid, tf.width, tf.height);
+                    }
+                }
+                cur = env.store.parent(nid).filter(|&p| p != nid);
+            }
+        }
+    }
+}

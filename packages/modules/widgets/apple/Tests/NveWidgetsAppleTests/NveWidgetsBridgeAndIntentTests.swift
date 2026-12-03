@@ -157,7 +157,7 @@ private final class MockCProviderState: @unchecked Sendable {
         let ptr = resourceBytesPtr
         let len = resourceBytesLen
         lock.unlock()
-        return (NveModuleTables.WidgetAction.payloadResourceKind.value, NveBufferSlice(ptr: UnsafePointer(ptr), len: len))
+        return (NveWidgetsTables.WidgetAction.payloadResourceKind.value, NveBufferSlice(ptr: UnsafePointer(ptr), len: len))
     }
 
     func recordBegin() -> OpaquePointer {
@@ -411,7 +411,7 @@ final class NveWidgetsBridgeAndIntentTests: XCTestCase {
         // Also explicitly borrow resource payload #7 inside `withBatch` and confirm `freeBuffer` is NEVER called on it.
         let resPayload = try bridge.withBatch(kind: "todos", family: .systemMedium) { scope in
             try scope.renderEntry(effectiveEpochS: 1_700_000_000) { _, lookup in
-                lookup.withPayload(resourceId: 7, expectedKind: NveModuleTables.WidgetAction.payloadResourceKind) { _, raw in
+                lookup.withPayload(resourceId: 7, expectedKind: NveWidgetsTables.WidgetAction.payloadResourceKind) { _, raw in
                     NveWidgetActionPayloadCodec.decodeCanonicalBytes(raw)
                 }
             }

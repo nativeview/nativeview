@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.nve.host.PackedSceneBuilder;
 import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.toggle.generated.NveToggleTables;
 import org.junit.jupiter.api.Test;
 
 final class ToggleModelTest {
@@ -16,11 +16,11 @@ final class ToggleModelTest {
         final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
         builder.node(2, 1, 0f, 0f, 120f, 40f);
         builder.node(3, 1, 0f, 40f, 120f, 40f);
-        final PackedTable t = builder.table(NveModuleTables.Toggle.KEY, 0, NveModuleTables.Toggle.WORDS, false);
-        t.set(2, NveModuleTables.Toggle.CHECKED, true);
-        t.set(2, NveModuleTables.Toggle.DISABLED, false);
-        t.set(2, NveModuleTables.Toggle.LABEL, "Airplane Mode");
-        t.set(2, NveModuleTables.Toggle.TINT, tint);
+        final PackedTable t = builder.table(NveToggleTables.Toggle.KEY, 0, NveToggleTables.Toggle.WORDS, false);
+        t.set(2, NveToggleTables.Toggle.CHECKED, true);
+        t.set(2, NveToggleTables.Toggle.DISABLED, false);
+        t.set(2, NveToggleTables.Toggle.LABEL, "Airplane Mode");
+        t.set(2, NveToggleTables.Toggle.TINT, tint);
         // Node 3 uses defaults (unchecked, enabled, empty label, no tint).
         t.row(3);
 
@@ -48,10 +48,10 @@ final class ToggleModelTest {
 
     @Test
     void rejectsTruncatedTableWordsWithoutThrowing() {
-        for (int words : new int[] {1, NveModuleTables.Toggle.WORDS - 1}) {
+        for (int words : new int[] {1, NveToggleTables.Toggle.WORDS - 1}) {
             final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
             builder.node(2, 1, 0f, 0f, 120f, 40f);
-            final PackedTable shortTable = builder.table(NveModuleTables.Toggle.KEY, 0, words, false);
+            final PackedTable shortTable = builder.table(NveToggleTables.Toggle.KEY, 0, words, false);
             shortTable.row(2);
 
             final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());

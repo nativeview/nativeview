@@ -13,12 +13,22 @@ spec = []
 # app dylibs so only the host process links the OS core.
 native = []
 {{/os_native}}
-{{#direct}}
+{{#has_nve_metadata}}
 
-# `nve codegen abi` discovers `src/spec.rs` and emits the Swift bindings into this target.
+# `nve codegen abi` and `packages/tools/cli/build.rs` discover specs, tables, and catalog metadata.
 [package.metadata.nve]
+{{#direct}}
 swift_target = "Nve{{pascal}}Apple"
 {{/direct}}
+{{#table}}
+tables = ["{{pascal}}"]
+{{/table}}
+{{#component}}
+
+[package.metadata.nve.component]
+optional = true
+{{/component}}
+{{/has_nve_metadata}}
 
 [dependencies]
 nve-abi = { workspace = true }

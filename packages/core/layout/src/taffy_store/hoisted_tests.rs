@@ -3,13 +3,13 @@ use nve_tables::tables::{Display, FlexDirection, Layout, Position, Visual};
 use nve_engine::Viewport;
 use nve_store::{ChangeSet, Length, NodeId, NodeStore};
 
-pub(super) const VP: Viewport = Viewport {
+pub(crate) const VP: Viewport = Viewport {
     width: 400.0,
     height: 300.0,
     scale_factor: 1.0,
 };
 
-pub(super) fn layout_once(
+pub(crate) fn layout_once(
     store: &mut NodeStore,
     changes: &ChangeSet,
     layout: &mut TaffyStoreLayout,
@@ -20,13 +20,13 @@ pub(super) fn layout_once(
 
 /// Incremental layout must match a from-scratch layout of the same store: every reachable rect and
 /// every hoisted list, with consistent pool accounting.
-pub(super) fn assert_matches_fresh_layout(store: &NodeStore, incremental: &TaffyStoreLayout) {
+pub(crate) fn assert_matches_fresh_layout(store: &NodeStore, incremental: &TaffyStoreLayout) {
     assert_matches_layout_of(store, incremental, TaffyStoreLayout::new());
 }
 
 /// [`assert_matches_fresh_layout`] against a caller-configured `fresh` engine (e.g. a custom
 /// text measurer) that has not laid out yet.
-pub(super) fn assert_matches_layout_of(
+pub(crate) fn assert_matches_layout_of(
     store: &NodeStore,
     incremental: &TaffyStoreLayout,
     mut fresh: TaffyStoreLayout,

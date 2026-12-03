@@ -1,0 +1,71 @@
+plugins {
+    id("com.android.library") version "8.8.2"
+    id("org.jetbrains.kotlin.android") version "2.1.10"
+}
+
+group = "dev.nve"
+version = "0.1.0"
+
+android {
+    namespace = "dev.nve.android"
+    compileSdk = 36
+
+    defaultConfig {
+        minSdk = 24
+        consumerProguardFiles("consumer-rules.pro")
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    kotlinOptions {
+        jvmTarget = "11"
+    }
+
+    buildFeatures {
+        buildConfig = false
+    }
+
+    testFixtures {
+        enable = true
+    }
+
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+            isIncludeAndroidResources = true
+            all { test ->
+                test.useJUnitPlatform()
+                test.testLogging {
+                    events("passed", "skipped", "failed")
+                    showStandardStreams = false
+                }
+            }
+        }
+    }
+}
+
+tasks.withType<JavaCompile>().configureEach {
+    if (!name.contains("Test")) {
+        options.compilerArgs.addAll(listOf("-Xlint:all", "-Xlint:-options", "-Werror"))
+    }
+}
+
+dependencies {
+    api("dev.nve:nve-host-java")
+
+    testFixturesApi(testFixtures("dev.nve:nve-host-java"))
+    testFixturesImplementation("junit:junit:4.13.2")
+    testFixturesImplementation("org.robolectric:robolectric:4.14.1")
+
+    // JUnit 5
+    testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher:1.11.4")
+
+    // JUnit 4 + Vintage Engine + Robolectric (Android View renderer & bitmap cache suites)
+    testImplementation("junit:junit:4.13.2")
+    testRuntimeOnly("org.junit.vintage:junit-vintage-engine:5.11.4")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+}

@@ -2,7 +2,7 @@ package dev.nve.modules.datetext;
 
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.datetext.generated.NveDateTextTables;
 import java.math.BigInteger;
 import java.util.Objects;
 
@@ -35,12 +35,12 @@ public final class DateTextModel {
 
     /** Formatting mode matching {@code nve_date_text::DateTextMode}. */
     public enum Mode {
-        TIMER(NveModuleTables.Values.DateTextMode.TIMER),
-        BOUNDED_COUNTDOWN(NveModuleTables.Values.DateTextMode.BOUNDED_COUNTDOWN),
-        RELATIVE(NveModuleTables.Values.DateTextMode.RELATIVE),
-        TIME(NveModuleTables.Values.DateTextMode.TIME),
-        DATE(NveModuleTables.Values.DateTextMode.DATE),
-        OFFSET(NveModuleTables.Values.DateTextMode.OFFSET);
+        TIMER(NveDateTextTables.Values.DateTextMode.TIMER),
+        BOUNDED_COUNTDOWN(NveDateTextTables.Values.DateTextMode.BOUNDED_COUNTDOWN),
+        RELATIVE(NveDateTextTables.Values.DateTextMode.RELATIVE),
+        TIME(NveDateTextTables.Values.DateTextMode.TIME),
+        DATE(NveDateTextTables.Values.DateTextMode.DATE),
+        OFFSET(NveDateTextTables.Values.DateTextMode.OFFSET);
 
         public final int wireValue;
 
@@ -50,17 +50,17 @@ public final class DateTextModel {
 
         public static Mode fromWire(int raw) {
             switch (raw) {
-                case NveModuleTables.Values.DateTextMode.BOUNDED_COUNTDOWN:
+                case NveDateTextTables.Values.DateTextMode.BOUNDED_COUNTDOWN:
                     return BOUNDED_COUNTDOWN;
-                case NveModuleTables.Values.DateTextMode.RELATIVE:
+                case NveDateTextTables.Values.DateTextMode.RELATIVE:
                     return RELATIVE;
-                case NveModuleTables.Values.DateTextMode.TIME:
+                case NveDateTextTables.Values.DateTextMode.TIME:
                     return TIME;
-                case NveModuleTables.Values.DateTextMode.DATE:
+                case NveDateTextTables.Values.DateTextMode.DATE:
                     return DATE;
-                case NveModuleTables.Values.DateTextMode.OFFSET:
+                case NveDateTextTables.Values.DateTextMode.OFFSET:
                     return OFFSET;
-                case NveModuleTables.Values.DateTextMode.TIMER:
+                case NveDateTextTables.Values.DateTextMode.TIMER:
                 default:
                     return TIMER;
             }
@@ -305,23 +305,23 @@ public final class DateTextModel {
     /** Decodes the {@code nve.date_text} row attached to {@code node} in {@code reader}. */
     public static DateTextModel decode(SceneReader reader, int node) {
         if (reader == null) return null;
-        return decode(reader, reader.findTable(NveModuleTables.DateText.KEY), node);
+        return decode(reader, reader.findTable(NveDateTextTables.DateText.KEY), node);
     }
 
     /** Decodes the {@code nve.date_text} row of {@code node} using an already-resolved {@link TableReader}. */
     public static DateTextModel decode(SceneReader reader, TableReader table, int node) {
         if (reader == null
                 || table == null
-                || !NveModuleTables.DateText.KEY.equals(table.key())
-                || table.words() < NveModuleTables.DateText.WORDS) {
+                || !NveDateTextTables.DateText.KEY.equals(table.key())
+                || table.words() < NveDateTextTables.DateText.WORDS) {
             return null;
         }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
-        final long startS = table.i64(row, NveModuleTables.DateText.START_EPOCH_S);
-        final long targetS = table.i64(row, NveModuleTables.DateText.TARGET_EPOCH_S);
-        final Mode mode = Mode.fromWire(table.u32(row, NveModuleTables.DateText.MODE));
-        final String fallback = reader.text(table, row, NveModuleTables.DateText.FALLBACK);
+        final long startS = table.i64(row, NveDateTextTables.DateText.START_EPOCH_S);
+        final long targetS = table.i64(row, NveDateTextTables.DateText.TARGET_EPOCH_S);
+        final Mode mode = Mode.fromWire(table.u32(row, NveDateTextTables.DateText.MODE));
+        final String fallback = reader.text(table, row, NveDateTextTables.DateText.FALLBACK);
         return new DateTextModel(startS, targetS, mode, fallback);
     }
 

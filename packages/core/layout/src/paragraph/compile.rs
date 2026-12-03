@@ -18,7 +18,7 @@ use nve_tables::tables::{
 
 use crate::measure::{ResolvedTextStyle, resolve_inherited_text};
 use crate::taffy_store::responsive::{is_node_show_on_hidden, visit_node_responsive_patches};
-use crate::taffy_store::responsive_text::{
+use crate::taffy_store::responsive::text::{
     ResponsiveTextEnv, apply_patch_to_resolved_text_style, responsive_inherited_text,
 };
 use crate::MAX_TREE_DEPTH;

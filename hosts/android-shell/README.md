@@ -9,7 +9,7 @@ The standalone zero-Gradle APK (`android-app/`) renders the runtime scene on nat
 | `NveAndroidRuntimeJni.cpp` | create / destroy (owner thread only), app attach via the runtime's `load_app_module` / `load_app_module_symbol` (hot reload, optional state carry; loaded in place on Android) / detach, `submitFrame`, viewport, tick, hit test, `scrollBy`, pairing |
 | `NveAndroidSceneJni.cpp` | packed scene frame in the generated `NveJniFrame` layout (`long[]` header + cached `DirectByteBuffer` slabs: deltas incl. `moved_indices` / `dirty_resources`, `scroll_offsets`, tables with their sparse row index), per-call resource views |
 | `NveAndroidEventsJni.cpp` | `NVEV` v2 `EventRing` (`EventRingWriter`; header, arena spans, framing flags, and UTF-8 validated) → 64-byte-aligned `NveEventBatch`, host text measurer and wake listener callbacks into Java (runtime threads attached once as daemons) |
-| `android-app/` | `NveMainActivity` (standalone zero-Gradle Activity hosting `dev.nve.android.NveAndroidViewSurface`, pairing intent, keys); reusable pure-Android Views (`NveAndroidViewSurface`, `NveSceneRenderer`, `NveViewStyle`, `NveTextMeasurer`, `NveCanvasView`, `NveSvgView`, `NveOverlayLayer`, `NveWindowInsetsBridge`, `NveBackCloseRequest`) live in `packages/core/host-android/` |
+| `android-app/` | `NveMainActivity` (standalone zero-Gradle Activity hosting `dev.nve.android.NveAndroidViewSurface`, pairing intent, keys); reusable pure-Android Views (`NveAndroidViewSurface`, `NveSceneRenderer`, `NveViewStyle`, `NveTextMeasurer`, `NveCanvasView`, `NveSvgView`, `NveOverlayLayer`, `NveWindowInsetsBridge`, `NveBackCloseRequest`) live in `packages/backends/android/` |
 
 Contracts locked at compile time: the packed frame layout is generated once (`nve codegen abi`:
 `NveJniFrame.java` + `nve_jni_frame.generated.hpp`), and CMake turns every `STATUS_*`, the
@@ -27,7 +27,7 @@ other gap reconciles all live nodes. Runtime `scroll_offsets` drive scroll-to / 
 honor `nve.interaction.disabled`, keep the caret when the app rewrites the value, repair lone
 surrogates, and submit once per Enter. Renderer-caused focus / scroll / text callbacks are
 suppressed while a frame is applied, and keys go to the focused View's node. Its unit suites run
-under Robolectric in `hosts/compose-kit`.
+under Robolectric in `packages/backends/android`.
 
 ## Standalone APK & Emulator Launcher (`cargo nve build/run -t android`)
 

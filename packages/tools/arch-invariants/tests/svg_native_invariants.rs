@@ -178,7 +178,7 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
 
 #[test]
 fn a_missing_file_fails() {
-    let file = "hosts/apple-common/NveAppleSvgView.mm";
+    let file = "packages/backends/apple/NveAppleSvgView.mm";
     let v = check_sources(|f| (f != file).then(|| all_tokens(f)), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == file), "{v:?}");
 }

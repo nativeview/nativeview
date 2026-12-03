@@ -1,0 +1,400 @@
+use serde_json::Value;
+
+use super::{
+    AndroidShell, AppPresenceConfig, EntitlementValue, ManifestAppInfo, ManifestError, NveManifest,
+};
+
+fn sample_info() -> ManifestAppInfo {
+    ManifestAppInfo::new("nve-example-camera-demo", "0.1.0", "nve_camera_demo")
+}
+
+#[test]
+fn parses_defaults_and_full_manifest_schema() {
+    let empty = NveManifest::parse_toml("").expect("empty nve.toml uses defaults");
+    assert_eq!(empty, NveManifest::default());
+    assert_eq!(empty.resolved_name(&sample_info()), "nve-example-camera-demo");
+    assert_eq!(empty.resolved_id(&sample_info()), "dev.nve.nve.camera.demo");
+    assert_eq!(empty.resolved_executable(&sample_info()), "nve_camera_demo");
+
+    let full = NveManifest::parse_toml(
+        r#"
+[app]
+name = "NVE Camera Demo"
+id = "dev.nve.camera.demo"
+presence = "adaptive"
+width = 920
+height = 860
+multi_scene = true
+pip = true
+
+[app.shell]
+macos = "skia"
+linux = "qt"
+windows = "windows"
+android = "compose"
+
+[apple]
+min_macos = "14.0"
+min_ios = "17.0"
+url_schemes = ["nvecam"]
+
+[apple.usage_descriptions]
+NSCameraUsageDescription = "Live preview & capture."
+NSMicrophoneUsageDescription = "Audio recording."
+
+[apple.entitlements]
+"com.apple.security.device.camera" = true
+"com.apple.security.app-sandbox" = false
+"com.apple.security.application-groups" = ["group.dev.nve.demo"]
+
+[android]
+min_sdk = 26
+target_sdk = 35
+permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
+
+[web]
+root = "web"
+index = "index.html"
+
+[web.extension]
+name = "Camera Companion"
+popup = "popup.html"
+service_worker = "background.js"
+assets = ["popup.js"]
+"#,
+    )
+    .expect("full manifest parses");
+
+    assert_eq!(full.app.presence, AppPresenceConfig::Adaptive);
+    assert_eq!(full.resolved_executable(&sample_info()), "NVECameraDemo");
+    assert_eq!(full.app.shell.macos.as_deref(), Some("skia"));
+    assert_eq!(full.app.shell.linux.as_deref(), Some("qt"));
+    assert_eq!(full.app.shell.windows.as_deref(), Some("windows"));
+    assert_eq!(full.app.shell.android, Some(AndroidShell::Compose));
+    assert_eq!(
+        full.apple.entitlements.get("com.apple.security.application-groups"),
+        Some(&EntitlementValue::Array(vec!["group.dev.nve.demo".to_owned()]))
+    );
+}
+
+#[test]
+fn emits_complete_macos_ios_entitlements_android_and_mv3_manifests() {
+    let manifest = NveManifest::parse_toml(
+        r#"
+[app]
+name = "NVE \"Demo\" <A&B>"
+id = "dev.nve.demo"
+executable = "NveDemo"
+presence = "adaptive"
+width = 920
+height = 860
+multi_scene = true
+pip = true
+
+[apple]
+url_schemes = ["nvedemo"]
+
+[apple.usage_descriptions]
+NSCameraUsageDescription = "Camera & video"
+
+[apple.entitlements]
+"com.apple.security.device.camera" = true
+"com.apple.developer.team-identifier" = "TEAM123"
+"com.apple.security.application-groups" = ["group.dev.nve"]
+
+[android]
+permissions = ["android.permission.CAMERA"]
+
+[web.extension]
+popup = "popup.html"
+service_worker = "background.js"
+assets = ["popup.js"]
+"#,
+    )
+    .unwrap();
+    let info = sample_info();
+
+    let mac_plist = manifest.emit_macos_info_plist(&info, Some("dev.nve.demo.skia"));
+    assert!(mac_plist.contains("<string>dev.nve.demo.skia</string>"));
+    assert!(mac_plist.contains("<string>NVE &quot;Demo&quot; &lt;A&amp;B&gt;</string>"));
+    assert!(mac_plist.contains("<key>LSUIElement</key>\n  <true/>"));
+    assert!(mac_plist.contains("<key>NSSupportsAutomaticTermination</key>\n  <false/>"));
+    assert!(mac_plist.contains("<key>NvePresence</key>\n  <string>adaptive</string>"));
+    assert!(mac_plist.contains("<key>NveWindowWidth</key>\n  <integer>920</integer>"));
+    assert!(mac_plist.contains("<key>NveWindowHeight</key>\n  <integer>860</integer>"));
+    assert!(mac_plist.contains("<key>NSCameraUsageDescription</key>\n  <string>Camera &amp; video</string>"));
+    assert!(mac_plist.contains("<string>nvedemo</string>"));
+
+    let ios_plist = manifest.emit_ios_info_plist(&info);
+    assert!(ios_plist.contains("<key>UILaunchScreen</key>\n  <dict/>"));
+    assert!(ios_plist.contains("<key>UIDeviceFamily</key>"));
+    assert!(ios_plist.contains("<key>UIApplicationSupportsIndirectInputEvents</key>\n  <true/>"));
+    assert!(ios_plist.contains("<key>UISupportedInterfaceOrientations</key>"));
+    assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n    <true/>"));
+    assert!(ios_plist.contains("<key>UISceneDelegateClassName</key>\n          <string>NveIosSceneDelegate</string>"));
+
+    let ent_plist = manifest.emit_apple_entitlements_plist().expect("entitlements");
+    assert!(ent_plist.contains("<key>com.apple.security.device.camera</key>\n  <true/>"));
+    assert!(ent_plist.contains("<key>com.apple.developer.team-identifier</key>\n  <string>TEAM123</string>"));
+    assert!(ent_plist.contains("<string>group.dev.nve</string>"));
+    assert!(NveManifest::default().emit_apple_entitlements_plist().is_none());
+
+    let android = manifest.emit_android_manifest_xml(&info);
+    assert!(android.contains("android.permission.INTERNET"));
+    assert!(android.contains("android.permission.CAMERA"));
+    assert!(android.contains("android:extractNativeLibs=\"true\""));
+    assert!(android.contains("android:enableOnBackInvokedCallback=\"true\""));
+    assert!(android.contains("android:windowSoftInputMode=\"adjustNothing|stateHidden\""));
+    assert!(android.contains("android:resizeableActivity=\"true\""));
+    assert!(android.contains("android:supportsPictureInPicture=\"true\""));
+    assert!(android.contains("android:scheme=\"https\""));
+    assert!(android.contains("android:name=\".MainActivity\""));
+    assert!(!android.contains("package=\""));
+
+    let android_view = manifest.emit_android_manifest_xml_for(&info, AndroidShell::View);
+    assert!(android_view.contains("package=\"dev.nve.demo\""));
+    assert!(android_view.contains("android:minSdkVersion=\"24\""));
+    assert!(android_view.contains("android:targetSdkVersion=\"35\""));
+    assert!(android_view.contains("android:name=\"dev.nve.android.NveMainActivity\""));
+    assert!(android_view.contains("android.permission.CAMERA"));
+
+    let mv3 = manifest.emit_web_mv3_manifest_json(&info).expect("mv3 json");
+    let parsed: Value = serde_json::from_str(&mv3).expect("valid json");
+    assert_eq!(parsed["manifest_version"], 3);
+    assert_eq!(parsed["version"], "0.1.0");
+    assert_eq!(parsed["action"]["default_popup"], "popup.html");
+    assert_eq!(parsed["background"]["service_worker"], "background.js");
+    assert_eq!(parsed["background"]["type"], "module");
+    assert_eq!(
+        parsed["content_security_policy"]["extension_pages"],
+        "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+    );
+}
+
+#[test]
+fn rejects_unknown_fields_and_invalid_values() {
+    assert!(matches!(
+        NveManifest::parse_toml("[app_scene]\npresence = \"adaptive\"\n"),
+        Err(ManifestError::TomlParse(_))
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[app]\npresence = \"menubar\"\n"),
+        Err(ManifestError::InvalidField { field: "app.presence", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[app.shell]\nmacos = \"gtk\"\n"),
+        Err(ManifestError::InvalidField { field: "app.shell.macos", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[app.shell]\nandroid = \"flutter\"\n"),
+        Err(ManifestError::InvalidField { field: "app.shell.android", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[web.extension]\npopup = \"../evil.html\"\n"),
+        Err(ManifestError::InvalidField { field: "web.extension.popup", .. })
+    ));
+    assert!(matches!(
+        NveManifest::default().emit_web_mv3_manifest_json(&sample_info()),
+        Err(ManifestError::InvalidField { field: "web.extension", .. })
+    ));
+
+    // Single-component executable, reverse-DNS app.id, android SDK bounds, entitlements, and `foo..bar.js`.
+    for bad_exe in ["sub/Exe", ".hidden", "My App", ".."] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[app]\nexecutable = \"{bad_exe}\"\n")),
+            Err(ManifestError::InvalidField { field: "app.executable", .. })
+        ));
+    }
+    for bad_id in ["bad id", ".leading", "trailing.", "a..b", "dev/nve"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[app]\nid = \"{bad_id}\"\n")),
+            Err(ManifestError::InvalidField { field: "app.id", .. })
+        ));
+    }
+    assert!(matches!(
+        NveManifest::parse_toml("[android]\nmin_sdk = 36\ntarget_sdk = 35\n"),
+        Err(ManifestError::InvalidField { field: "android.min_sdk", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[android]\nmin_sdk = 0\n"),
+        Err(ManifestError::InvalidField { field: "android.min_sdk", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[apple.entitlements]\n\"\" = true\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[apple.entitlements]\n\"com.example.key\" = \"\"\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[apple.entitlements]\n\"com.example.arr\" = [\"ok\", \"bad\\u0007\"]\n"),
+        Err(ManifestError::InvalidField { field: "apple.entitlements", .. })
+    ));
+    // `foo..bar.js` is a valid filename, and `web.root = "."` is allowed.
+    let dot_ok = NveManifest::parse_toml(
+        "[web]\nroot = \".\"\nindex = \"app..v2.html\"\n[web.extension]\nassets = [\"foo..bar.js\"]\n",
+    )
+    .expect("double-dot filenames and web.root='.' must be accepted");
+    assert_eq!(dot_ok.web.root, ".");
+    assert_eq!(dot_ok.web.index, "app..v2.html");
+    assert!(matches!(
+        NveManifest::parse_toml("[web]\nindex = \".\"\n"),
+        Err(ManifestError::InvalidField { field: "web.index", .. })
+    ));
+
+    // Apple OS version validation (`apple.min_ios` and `apple.min_macos`).
+    for bad_ver in ["", "17.0/../../bad", "17.0 beta", "17..0", "17.0.1.2", ".17", "17."] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[apple]\nmin_ios = \"{bad_ver}\"\n")),
+            Err(ManifestError::InvalidField { field: "apple.min_ios", .. })
+        ));
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[apple]\nmin_macos = \"{bad_ver}\"\n")),
+            Err(ManifestError::InvalidField { field: "apple.min_macos", .. })
+        ));
+    }
+    let ok_ver = NveManifest::parse_toml("[apple]\nmin_ios = \"17.5.1\"\nmin_macos = \"14.2\"\n")
+        .expect("dotted numeric Apple OS versions must be accepted");
+    assert_eq!(ok_ver.apple.min_ios, "17.5.1");
+    assert_eq!(ok_ver.apple.min_macos, "14.2");
+
+    // iOS Simulator Info.plist adds `nve` pairing URL scheme + default NSLocalNetworkUsageDescription,
+    // and iOS entitlements filter macOS App Sandbox-only `com.apple.security.*` keys while keeping app groups.
+    let sim_manifest = NveManifest::parse_toml(
+        r#"
+[apple]
+url_schemes = ["myapp"]
+[apple.entitlements]
+"com.apple.security.device.camera" = true
+"com.apple.security.device.audio-input" = true
+"com.apple.security.application-groups" = ["group.dev.nve.demo"]
+"aps-environment" = "development"
+"#,
+    )
+    .expect("parse sim manifest");
+    let sim_plist = sim_manifest.emit_ios_sim_info_plist(&sample_info());
+    assert!(sim_plist.contains("<string>myapp</string>"));
+    assert!(sim_plist.contains("<string>nve</string>"));
+    assert!(sim_plist.contains("<key>NSLocalNetworkUsageDescription</key>"));
+    assert!(sim_plist.contains("<key>UIViewControllerBasedStatusBarAppearance</key>"));
+
+    let ios_ent = sim_manifest
+        .emit_ios_entitlements_plist()
+        .expect("app-groups and aps-environment must remain for iOS");
+    assert!(!ios_ent.contains("com.apple.security.device.camera"));
+    assert!(!ios_ent.contains("com.apple.security.device.audio-input"));
+    assert!(ios_ent.contains("com.apple.security.application-groups"));
+    assert!(ios_ent.contains("aps-environment"));
+
+    let mac_only_ent = NveManifest::parse_toml(
+        "[apple.entitlements]\n\"com.apple.security.device.camera\" = true\n",
+    )
+    .unwrap();
+    assert!(mac_only_ent.emit_ios_entitlements_plist().is_none());
+    assert!(mac_only_ent.emit_apple_entitlements_plist().is_some());
+
+    // Strict Android package ID validation & fallback sanitization.
+    let valid_dash = NveManifest::parse_toml("[app]\nid = \"dev.nve.my-app\"\n").unwrap();
+    assert_eq!(valid_dash.resolved_android_id(&sample_info()).unwrap(), "dev.nve.my_app");
+
+    for bad_android_id in [
+        "singleword",
+        "dev.2d.app",
+        "dev.-bad.app",
+        "dev.nve.class",
+        "dev.nve.in",
+        "dev.nve.object",
+        "dev.nve.fun",
+        "dev.nve.val",
+        "dev.nve.package",
+    ] {
+        let m = NveManifest::parse_toml(&format!("[app]\nid = \"{bad_android_id}\"\n")).unwrap();
+        assert!(
+            m.resolved_android_id(&sample_info()).is_err(),
+            "expected invalid Android package id '{bad_android_id}' to be rejected"
+        );
+    }
+    assert!(super::validate_android_package_id("dev._bad.app").is_err());
+
+    let weird_info = ManifestAppInfo::new("2d-in-class", "0.1.0", "2d_in_class");
+    let auto_id = NveManifest::default().resolved_android_id(&weird_info).unwrap();
+    assert_eq!(auto_id, "dev.nve.a_2d.in_app.class_app");
+}
+
+#[test]
+fn parses_and_validates_export_section() {
+    let info = ManifestAppInfo::new("nve-embed-card", "0.2.3", "embed_card");
+
+    // Defaults when [export] is absent.
+    let empty = NveManifest::default();
+    assert!(empty.export.is_none());
+    assert_eq!(empty.resolved_export_spec(), "src/spec.rs");
+    assert_eq!(empty.resolved_export_package_name(&info), "nve-embed-card");
+    assert_eq!(empty.resolved_export_version(&info), "0.2.3");
+    assert_eq!(empty.resolved_export_android_package("dev.nve.embed_card"), "dev.nve.embed_card");
+    assert_eq!(empty.resolved_export_ios_module_name(Some("EmbedCard"), &info), "NveEmbedCard");
+    assert_eq!(empty.resolved_export_ios_module_name(Some("NveDemoCard"), &info), "NveDemoCard");
+
+    // Explicit [export] overrides.
+    let parsed = NveManifest::parse_toml(
+        r#"
+[export]
+spec = "src/my_spec.rs"
+package_name = "@nativeview/demo-card"
+version = "1.4.0-beta.1"
+android_package = "dev.nve.demo"
+ios_module_name = "NveDemoCard"
+"#,
+    )
+    .expect("valid [export] parses");
+    assert_eq!(parsed.resolved_export_spec(), "src/my_spec.rs");
+    assert_eq!(parsed.resolved_export_package_name(&info), "@nativeview/demo-card");
+    assert_eq!(parsed.resolved_export_version(&info), "1.4.0-beta.1");
+    assert_eq!(parsed.resolved_export_android_package("dev.nve.fallback"), "dev.nve.demo");
+    assert_eq!(parsed.resolved_export_ios_module_name(Some("Other"), &info), "NveDemoCard");
+
+    // Unknown field rejected (`#[serde(deny_unknown_fields)]`).
+    assert!(matches!(
+        NveManifest::parse_toml("[export]\nunknown_key = true\n"),
+        Err(ManifestError::TomlParse(_))
+    ));
+
+    // Invalid export field values rejected.
+    assert!(matches!(
+        NveManifest::parse_toml("[export]\nspec = \"../escape.rs\"\n"),
+        Err(ManifestError::InvalidField { field: "export.spec", .. })
+    ));
+    for bad_pkg in ["", "UpperCase", "@bad/pkg/extra", "has space", "../pkg"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[export]\npackage_name = \"{bad_pkg}\"\n")),
+            Err(ManifestError::InvalidField { field: "export.package_name", .. })
+        ));
+    }
+    for bad_ver in ["", "1.0", "v1.0.0", "1.0.0 beta"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[export]\nversion = \"{bad_ver}\"\n")),
+            Err(ManifestError::InvalidField { field: "export.version", .. })
+        ));
+    }
+    for bad_android in [
+        "",
+        "dev.nve-bad",
+        "123.pkg",
+        "dev..nve",
+        "com.default.app",
+        "dev.in.card",
+        "dev.class.widget",
+    ] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[export]\nandroid_package = \"{bad_android}\"\n")),
+            Err(ManifestError::InvalidField { field: "export.android_package", .. })
+        ));
+    }
+    for bad_ios in ["", "Nve-Card", "9Bad", "Nve Card"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[export]\nios_module_name = \"{bad_ios}\"\n")),
+            Err(ManifestError::InvalidField { field: "export.ios_module_name", .. })
+        ));
+    }
+}

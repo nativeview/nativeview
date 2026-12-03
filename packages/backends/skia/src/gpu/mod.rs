@@ -18,32 +18,27 @@
 pub(crate) mod async_retirement;
 pub mod cpu_surface;
 pub mod d3d12;
-pub(crate) mod external_texture;
-#[cfg(any(
-    all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")),
-    all(feature = "skia-d3d", target_os = "windows"),
-    feature = "skia-vulkan"
-))]
-mod external_texture_color;
+pub(crate) mod external;
+pub(crate) use external as external_texture;
 #[cfg(all(feature = "skia-d3d", target_os = "windows"))]
-mod external_texture_d3d12;
+pub(crate) use external::d3d12 as external_texture_d3d12;
 #[cfg(all(feature = "skia-metal", any(target_os = "macos", target_os = "ios")))]
-mod external_texture_metal;
+pub(crate) use external::metal as external_texture_metal;
 #[cfg(feature = "skia-vulkan")]
-mod external_texture_vulkan;
+pub(crate) use external::vulkan as external_texture_vulkan;
 #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
 pub mod ganesh;
 pub mod memory_pressure;
 pub mod metal;
 pub(crate) mod paragraph_blob;
-pub(crate) mod plugin_pictures;
+pub(crate) mod plugin;
+pub(crate) use plugin as plugin_pictures;
 pub(crate) mod renderer_cache;
 pub mod select;
 pub(crate) mod shadow_geometry;
-pub(crate) mod skia_graphics;
-pub(crate) mod skia_image;
-pub mod skia_primitives;
-pub mod skia_renderer;
+pub mod skia;
+pub(crate) use skia::{graphics as skia_graphics, image as skia_image};
+pub use skia::{primitives as skia_primitives, renderer as skia_renderer};
 pub mod surface;
 pub(crate) mod text_blob;
 pub mod vulkan;
@@ -565,8 +560,6 @@ pub trait GpuFramePresenter {
 
 #[cfg(test)]
 mod context_loss_unit_tests;
-#[cfg(test)]
-mod external_texture_tests;
 #[cfg(test)]
 mod shadow_nine_slice_tests;
 #[cfg(test)]

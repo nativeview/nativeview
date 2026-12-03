@@ -4,16 +4,30 @@
 /cxx/build
 packages/core/host-cxx/build/
 hosts/*/build/
-hosts/swiftui-kit/.build/
-hosts/flutter-plugin/.dart_tool/
-hosts/flutter-plugin/pubspec.lock
-packages/modules/native-views/flutter/.dart_tool/
-packages/modules/native-views/flutter/pubspec.lock
-packages/modules/native-views/flutter/build/
+packages/backends/*/.build/
+packages/packs/*/.build/
+packages/backends/android/.gradle/
+packages/backends/android/.kotlin/
+packages/backends/android/build/
+packages/backends/compose/.gradle/
+packages/backends/compose/.kotlin/
+packages/backends/compose/build/
+packages/backends/flutter/.dart_tool/
+packages/backends/flutter/pubspec.lock
+packages/backends/flutter/build/
+packages/packs/*/.dart_tool/
+packages/packs/*/.gradle/
+packages/packs/*/.kotlin/
+packages/packs/*/pubspec.lock
+packages/packs/*/build/
+packages/modules/*/flutter/.dart_tool/
+packages/modules/*/flutter/pubspec.lock
+packages/modules/*/flutter/build/
 packages/modules/*/dart/.dart_tool/
 packages/modules/*/dart/pubspec.lock
 packages/modules/*/dart/build/
 packages/modules/*/android/.gradle/
+packages/modules/*/android/.kotlin/
 packages/modules/*/android/build/
 **/*.o
 **/*.a
@@ -44,8 +58,6 @@ hosts/ios-shell/*.xcworkspace
 hosts/android-shell/.gradle/
 hosts/android-shell/build-host/
 hosts/android-shell/local.properties
-hosts/compose-kit/.gradle/
-hosts/compose-kit/build/
 
 # JVM / OpenJ9 crash dumps
 core.*.dmp

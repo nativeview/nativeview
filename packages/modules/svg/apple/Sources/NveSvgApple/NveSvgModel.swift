@@ -186,7 +186,7 @@ public struct NveSvgModel: Hashable, Sendable {
         node: Int,
         resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> NveSvgModel?) -> NveSvgModel?
     ) -> NveSvgModel? {
-        guard let table = reader.table(key: NveModuleTables.Svg.key) else { return nil }
+        guard let table = reader.table(key: NveSvgTables.Svg.key) else { return nil }
         return decode(reader: reader, table: table, node: node, resourcePayload: resourcePayload)
     }
 
@@ -198,8 +198,8 @@ public struct NveSvgModel: Hashable, Sendable {
         node: Int,
         resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> NveSvgModel?) -> NveSvgModel?
     ) -> NveSvgModel? {
-        guard table.key == NveModuleTables.Svg.key,
-              table.words >= NveModuleTables.Svg.words,
+        guard table.key == NveSvgTables.Svg.key,
+              table.words >= NveSvgTables.Svg.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row, resourcePayload: resourcePayload)
@@ -212,13 +212,13 @@ public struct NveSvgModel: Hashable, Sendable {
         row: Int,
         resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> NveSvgModel?) -> NveSvgModel?
     ) -> NveSvgModel? {
-        guard table.key == NveModuleTables.Svg.key,
-              table.words >= NveModuleTables.Svg.words,
-              let pictureId = table.resource(row, NveModuleTables.Svg.picture),
+        guard table.key == NveSvgTables.Svg.key,
+              table.words >= NveSvgTables.Svg.words,
+              let pictureId = table.resource(row, NveSvgTables.Svg.picture),
               pictureId != 0,
-              let mirror = table.bool(row, NveModuleTables.Svg.mirrorDirectional)
+              let mirror = table.bool(row, NveSvgTables.Svg.mirrorDirectional)
         else { return nil }
-        let tint = table.color(row, NveModuleTables.Svg.tint)
+        let tint = table.color(row, NveSvgTables.Svg.tint)
         return resourcePayload(pictureId) { raw in
             decode(pictureBytes: raw, tint: tint, mirrorDirectional: mirror)
         }

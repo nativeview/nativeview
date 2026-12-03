@@ -5,7 +5,7 @@ use nve_tables::tables::ImageFit;
 use nve_engine::LayoutRect;
 
 use super::png::{decode_pass, PngHeader};
-use super::png_rows::{paeth_predictor, unfilter_scanline};
+use super::png::rows::{paeth_predictor, unfilter_scanline};
 use super::*;
 
 const AVATAR_MAYA: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAYAAADED76LAAAAJElEQVR42mOQ07T+jw8zgAgerzysGEWBxd4fKHggFOB1JD4MAKjRfBnTmv6zAAAAAElFTkSuQmCC";
@@ -339,7 +339,7 @@ fn async_completion_wakes_only_for_resident_or_clampable_results() {
 
 #[test]
 fn adam7_point_sample_inverse_covers_every_destination_exactly_once() {
-    use super::png_rows::point_sample_dst_index;
+    use super::png::rows::point_sample_dst_index;
     for nat in 1..=300u32 {
         for dst in 1..=nat {
             let mut hits = vec![0u8; dst as usize];
@@ -362,7 +362,7 @@ fn adam7_point_sample_inverse_covers_every_destination_exactly_once() {
 
 #[test]
 fn box_filter_accumulator_width_never_overflows() {
-    use super::png_rows::{box_filter_fits_u32, flush_box_filter_row};
+    use super::png::rows::{box_filter_fits_u32, flush_box_filter_row};
     assert!(box_filter_fits_u32(4000, 3000, 128, 96));
     assert!(box_filter_fits_u32(4104, 4104, 1, 1));
     assert!(!box_filter_fits_u32(4105, 4105, 1, 1));

@@ -2,7 +2,7 @@
 
 use std::marker::PhantomData;
 
-use super::bin_view::BinValueView;
+use super::bin::view::BinValueView;
 use super::ffi_types::{
     NveMapEntry, NveValue, NveValueArray, NveValueData, NveValueMap, NveValueTag,
 };

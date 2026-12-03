@@ -88,7 +88,7 @@ mkdir -p "$JNI_LIBS_DIR/arm64-v8a"
 cp "$CMAKE_BUILD/libnve_widgets_demo.so" "$JNI_LIBS_DIR/arm64-v8a/libnve_widgets_demo.so"
 
 echo "==> [4/4] Assembling zero-AndroidX Android APK via Gradle..."
-GRADLEW="$REPO_ROOT/hosts/compose-kit/gradlew"
+GRADLEW="$REPO_ROOT/packages/backends/compose/gradlew"
 "$GRADLEW" -p "$SCRIPT_DIR" \
   -Pandroid.useAndroidX=false \
   "-PnveJniLibsDir=$JNI_LIBS_DIR" \

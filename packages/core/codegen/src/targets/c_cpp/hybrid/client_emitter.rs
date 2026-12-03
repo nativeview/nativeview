@@ -1,8 +1,8 @@
 use crate::writer::CodeWriter;
 
 use super::bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write, emit_cpp_struct_codec};
-use super::direct_cpp_emitter::emit_cpp_direct_module;
-use super::direct_codec::emit_cpp_struct_wire_methods;
+use super::direct::cpp::emitter::emit_cpp_direct_module;
+use super::direct::codec::emit_cpp_struct_wire_methods;
 use super::type_helpers::*;
 use super::*;
 

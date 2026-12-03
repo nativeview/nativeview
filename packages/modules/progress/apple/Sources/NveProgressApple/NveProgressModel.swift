@@ -106,7 +106,7 @@ public struct NveProgressModel: Hashable, Sendable {
         reader: SceneReader<View>,
         node: Int
     ) -> NveProgressModel? {
-        guard let table = reader.table(key: NveModuleTables.Progress.key) else { return nil }
+        guard let table = reader.table(key: NveProgressTables.Progress.key) else { return nil }
         return decode(reader: reader, table: table, node: node)
     }
 
@@ -116,8 +116,8 @@ public struct NveProgressModel: Hashable, Sendable {
         table: TableReader,
         node: Int
     ) -> NveProgressModel? {
-        guard table.key == NveModuleTables.Progress.key,
-              table.words >= NveModuleTables.Progress.words,
+        guard table.key == NveProgressTables.Progress.key,
+              table.words >= NveProgressTables.Progress.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row)
@@ -125,16 +125,16 @@ public struct NveProgressModel: Hashable, Sendable {
 
     /// Decodes row `row` from a validated `nve.progress` `TableReader`.
     public static func decode(table: TableReader, row: Int) -> NveProgressModel? {
-        guard table.key == NveModuleTables.Progress.key,
-              table.words >= NveModuleTables.Progress.words,
-              let value = table.f32(row, NveModuleTables.Progress.value),
-              let total = table.f32(row, NveModuleTables.Progress.total),
-              let indeterminate = table.bool(row, NveModuleTables.Progress.indeterminate),
-              let countsDown = table.bool(row, NveModuleTables.Progress.countsDown),
-              let timerStart = table.i64(row, NveModuleTables.Progress.timerStartS),
-              let timerEnd = table.i64(row, NveModuleTables.Progress.timerEndS)
+        guard table.key == NveProgressTables.Progress.key,
+              table.words >= NveProgressTables.Progress.words,
+              let value = table.f32(row, NveProgressTables.Progress.value),
+              let total = table.f32(row, NveProgressTables.Progress.total),
+              let indeterminate = table.bool(row, NveProgressTables.Progress.indeterminate),
+              let countsDown = table.bool(row, NveProgressTables.Progress.countsDown),
+              let timerStart = table.i64(row, NveProgressTables.Progress.timerStartS),
+              let timerEnd = table.i64(row, NveProgressTables.Progress.timerEndS)
         else { return nil }
-        let tint = table.color(row, NveModuleTables.Progress.tint)
+        let tint = table.color(row, NveProgressTables.Progress.tint)
         return NveProgressModel(
             value: value,
             total: total,

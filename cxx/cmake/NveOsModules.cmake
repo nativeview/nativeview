@@ -1,23 +1,29 @@
-# Shared CMake helper orchestrating the 7 Direct-First Hybrid FFI OS capability module leaves
-# (`clipboard`, `filesystem`, `secure-store`, `linking`, `system-env`, `haptics`, `desktop-menu`)
-# for native hosts (`macos-shell`, `gtk-shell`, `qt-shell`, `windows-shell`).
+# Shared CMake helper orchestrating Direct-First Hybrid FFI OS capability modules and optional
+# component plugins for native hosts (`ios-shell`, `macos-shell`, `gtk-shell`, `qt-shell`,
+# `windows-shell`).
+#
+# Per-module metadata is single-sourced in `packages/modules/*/Cargo.toml`
+# (`[package.metadata.nve.{direct_host,component}]`) and emitted by `nve codegen abi` into
+# `cxx/cmake/NveModuleCatalog.generated.cmake` — zero hand-maintained per-module tables here.
 #
 # Boundary & single-source invariants ([INV:module-and-host-boundaries], [INV:os-module-single-source]):
 #   - Included ONLY by host shells (`hosts/*`), NEVER by `packages/core/*`.
 #   - Routing is OS-first (`APPLE -> _apple`, `WIN32 -> _win`, `LINUX -> _linux` for Pure-OS modules;
-#     header-only `_cxx` for `haptics` on non-Apple; toolkit `_{gtk,qt}` strictly for explicitly
+#     header-only `_cxx` for non-Apple fallbacks; toolkit `_{gtk,qt}` strictly for explicitly
 #     documented Linux display-server-coupled exceptions and GTK/Qt window-attached menu bars).
-#   - Targets are named `nve::<snake>_{cxx,apple,win,linux,gtk,qt}`.
-#
-# Usage (after `NveHostStack.cmake` and toolkit `find_package` / `pkg_check_modules`):
-#   include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
-#   nve_add_apple_os_modules()                     # defines nve::*_apple and NVE_APPLE_OS_MODULE_TARGETS
-#   nve_link_apple_os_modules(my_apple_host_lib)   # links OS-first Apple leaves + nve_host_sanitize
-#   nve_link_gtk_os_modules(my_gtk_host_lib)       # links OS-first leaves (Linux GTK4 exceptions) + sanitize
-#   nve_link_qt_os_modules(my_qt_host_lib)         # links OS-first leaves (Linux Qt6 exceptions) + sanitize
-#   nve_link_windows_os_modules(my_win_host_lib)   # links OS-first Win32 leaves + nve_host_sanitize
+#   - Per-target `${CMAKE_CURRENT_BINARY_DIR}/generated/${TARGET}/nve_host_modules.generated.h`
+#     preserves `-DNVE_MODULES=...` filtering and `-DNVE_MODULES=""` clean-binary guarantees.
 
 include_guard(GLOBAL)
+
+set(_nve_module_catalog "${CMAKE_CURRENT_LIST_DIR}/NveModuleCatalog.generated.cmake")
+if(NOT EXISTS "${_nve_module_catalog}")
+  message(FATAL_ERROR
+    "Missing ${_nve_module_catalog}: run `cargo run --locked -p nve-cli -- codegen abi` from the repository root."
+  )
+endif()
+include("${_nve_module_catalog}")
+unset(_nve_module_catalog)
 
 set(NVE_MODULES "" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. camera;blur;video;webview)")
 
@@ -58,16 +64,17 @@ macro(_nve_enable_apple_objc_langs)
   endif()
 endmacro()
 
-# Adds all OS module subdirectories (7 core + opt-in `webview`, idempotent).
+# Adds all cataloged OS module spec subdirectories (idempotent).
 function(nve_add_os_module_specs)
   get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
-  set(_caps clipboard filesystem secure-store linking system-env haptics desktop-menu webview app-scene)
-  set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu webview app_scene)
-  list(LENGTH _caps _count)
+  list(LENGTH NVE_CATALOG_OS_SPEC_CAPS _count)
+  if(_count EQUAL 0)
+    return()
+  endif()
   math(EXPR _last "${_count} - 1")
   foreach(_i RANGE 0 ${_last})
-    list(GET _caps ${_i} _cap)
-    list(GET _snakes ${_i} _snake)
+    list(GET NVE_CATALOG_OS_SPEC_CAPS ${_i} _cap)
+    list(GET NVE_CATALOG_OS_SPEC_SNAKES ${_i} _snake)
     if(NOT TARGET nve_${_snake}_cxx)
       add_subdirectory(
         "${_repo_root}/packages/modules/${_cap}"
@@ -81,39 +88,29 @@ function(nve_add_apple_os_modules)
   _nve_enable_apple_objc_langs()
   nve_add_os_module_specs()
   get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
-  if(NOT TARGET nve_camera_apple_core)
-    add_subdirectory(
-      "${_repo_root}/packages/modules/camera"
-      "${CMAKE_BINARY_DIR}/nve_os_modules/camera"
-    )
+  list(LENGTH NVE_CATALOG_APPLE_EXTRA_SPEC_CAPS _extra_count)
+  if(_extra_count GREATER 0)
+    math(EXPR _extra_last "${_extra_count} - 1")
+    foreach(_i RANGE 0 ${_extra_last})
+      list(GET NVE_CATALOG_APPLE_EXTRA_SPEC_CAPS ${_i} _cap)
+      list(GET NVE_CATALOG_APPLE_EXTRA_SPEC_GUARDS ${_i} _guard)
+      if(NOT TARGET ${_guard})
+        add_subdirectory(
+          "${_repo_root}/packages/modules/${_cap}"
+          "${CMAKE_BINARY_DIR}/nve_os_modules/${_cap}"
+        )
+      endif()
+    endforeach()
   endif()
-  set(_apple_os_targets
-    nve::clipboard_apple
-    nve::filesystem_apple
-    nve::secure_store_apple
-    nve::linking_apple
-    nve::system_env_apple
-    nve::haptics_apple
-    nve::app_scene_apple
-  )
+  set(_apple_os_targets ${NVE_CATALOG_APPLE_OS_TARGETS})
   if(NOT IOS)
-    list(APPEND _apple_os_targets nve::desktop_menu_apple)
+    list(APPEND _apple_os_targets ${NVE_CATALOG_APPLE_MACOS_ONLY_OS_TARGETS})
   endif()
   set(NVE_APPLE_OS_MODULE_TARGETS ${_apple_os_targets} PARENT_SCOPE)
 endfunction()
 
-# Declarative OS-first leaf resolver for a single OS capability module.
-#
-# Categories:
-#   1. Pure-OS (`secure_store`, `linking`): always `_apple` / `_win` / `_linux`.
-#   2. Apple-only native + header-only fallback (`haptics`): `_apple` on Apple, `_cxx` elsewhere.
-#   3. Linux display-server-coupled exceptions (`clipboard`, `filesystem`, `system_env`):
-#      `_apple` on Apple, `_win` on Windows, toolkit (`_gtk` / `_qt`) on Linux.
-#   4. Window-attached menu-bar toolkit exception (`desktop_menu`):
-#      `_gtk` / `_qt` when hosted inside GTK4 / Qt6 windows, else `_apple` / `_win` / `_linux`.
+# Declarative OS-first leaf resolver driven by `NveModuleCatalog.generated.cmake`.
 function(nve_resolve_os_module_leaf_suffix out_var snake host_suffix)
-  # Effective target OS: explicit `win` hosts (including portable macOS/Linux builds of
-  # `hosts/windows-shell`) always target Windows leaves; otherwise route by host OS.
   if(host_suffix STREQUAL "win" OR WIN32)
     set(_target_os "win")
   elseif(APPLE)
@@ -122,26 +119,21 @@ function(nve_resolve_os_module_leaf_suffix out_var snake host_suffix)
     set(_target_os "linux")
   endif()
 
-  set(_pure_os_modules secure_store linking)
-  set(_header_fallback_non_apple_modules haptics webview)
-  set(_linux_toolkit_exceptions clipboard filesystem system_env)
-  set(_window_toolkit_exceptions desktop_menu)
-
-  if(snake IN_LIST _pure_os_modules)
+  if(snake IN_LIST NVE_CATALOG_ROUTING_PURE_OS)
     set(_resolved "${_target_os}")
-  elseif(snake IN_LIST _header_fallback_non_apple_modules)
+  elseif(snake IN_LIST NVE_CATALOG_ROUTING_HEADER_FALLBACK_NON_APPLE)
     if(_target_os STREQUAL "apple")
       set(_resolved "apple")
     else()
       set(_resolved "cxx")
     endif()
-  elseif(snake IN_LIST _linux_toolkit_exceptions)
+  elseif(snake IN_LIST NVE_CATALOG_ROUTING_LINUX_TOOLKIT_EXCEPTIONS)
     if(_target_os STREQUAL "linux" AND (host_suffix STREQUAL "gtk" OR host_suffix STREQUAL "qt"))
       set(_resolved "${host_suffix}")
     else()
       set(_resolved "${_target_os}")
     endif()
-  elseif(snake IN_LIST _window_toolkit_exceptions)
+  elseif(snake IN_LIST NVE_CATALOG_ROUTING_WINDOW_TOOLKIT_EXCEPTIONS)
     if(host_suffix STREQUAL "gtk")
       set(_resolved "gtk")
     elseif(host_suffix STREQUAL "qt" AND _target_os STREQUAL "linux")
@@ -156,11 +148,25 @@ function(nve_resolve_os_module_leaf_suffix out_var snake host_suffix)
   set(${out_var} "${_resolved}" PARENT_SCOPE)
 endfunction()
 
+# Applies `nve_host_sanitize` at most once per target across component and direct_host bindings.
+function(_nve_sanitize_targets)
+  if(NOT COMMAND nve_host_sanitize)
+    return()
+  endif()
+  get_property(_sanitized_targets GLOBAL PROPERTY _NVE_HOST_SANITIZED_TARGETS)
+  foreach(_raw IN LISTS ARGN)
+    if(TARGET ${_raw} AND NOT "${_raw}" IN_LIST _sanitized_targets)
+      nve_host_sanitize(${_raw})
+      list(APPEND _sanitized_targets "${_raw}")
+      set_property(GLOBAL APPEND PROPERTY _NVE_HOST_SANITIZED_TARGETS "${_raw}")
+    endif()
+  endforeach()
+endfunction()
+
 function(_nve_link_os_module_leaves target suffix)
   nve_add_os_module_specs()
-  set(_snakes clipboard filesystem secure_store linking system_env haptics desktop_menu)
   set(_leaf_targets)
-  foreach(_snake IN LISTS _snakes)
+  foreach(_snake IN LISTS NVE_CATALOG_DEFAULT_OS_LINK_SNAKES)
     nve_resolve_os_module_leaf_suffix(_leaf_suffix "${_snake}" "${suffix}")
     set(_raw "nve_${_snake}_${_leaf_suffix}")
     set(_alias "nve::${_snake}_${_leaf_suffix}")
@@ -175,8 +181,8 @@ function(_nve_link_os_module_leaves target suffix)
       list(APPEND _leaf_targets ${_raw})
     endif()
   endforeach()
-  if(COMMAND nve_host_sanitize AND _leaf_targets)
-    nve_host_sanitize(${_leaf_targets})
+  if(_leaf_targets)
+    _nve_sanitize_targets(${_leaf_targets})
   endif()
 endfunction()
 
@@ -185,35 +191,36 @@ function(nve_link_apple_os_modules target)
   _nve_link_os_module_leaves(${target} apple)
 endfunction()
 
-# Ensures an optional Apple module subdirectory is added once and sanitized if `nve_host_sanitize` exists.
-function(_nve_ensure_apple_opt_module rel_dir target_alias)
+# Ensures an optional module subdirectory is added once and sanitized if `nve_host_sanitize` exists.
+function(_nve_ensure_opt_module rel_dir guard_target)
   get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
   string(REPLACE "/" "_" _bin_name "${rel_dir}")
-  if(NOT TARGET ${target_alias})
+  if(NOT TARGET ${guard_target})
     add_subdirectory("${_repo_root}/packages/modules/${rel_dir}" "${CMAKE_BINARY_DIR}/nve_opt_modules/${_bin_name}")
-    if(COMMAND nve_host_sanitize)
-      foreach(_raw IN LISTS ARGN)
-        if(TARGET ${_raw})
-          nve_host_sanitize(${_raw})
-        endif()
-      endforeach()
-    endif()
+  endif()
+  if(ARGN)
+    _nve_sanitize_targets(${ARGN})
   endif()
 endfunction()
 
-# Registers all optional Apple module targets (used by `macos-shell` test targets that exercise
-# every optional plugin without forcing them onto the default `nve_macos_shell` binary).
+# Registers all cataloged optional Apple component-plugin targets (used by `macos-shell` test
+# targets without forcing them onto the default `nve_macos_shell` executable).
 function(nve_add_apple_optional_modules)
-  _nve_ensure_apple_opt_module("blur/apple" nve::blur_apple nve_blur_apple)
-  _nve_ensure_apple_opt_module("video/apple" nve::video_view_apple nve_video_apple nve_video_view_apple)
-  _nve_ensure_apple_opt_module("webview/apple" nve::webview_view_apple nve_webview_apple nve_webview_view_apple)
-  _nve_ensure_apple_opt_module("camera/apple" nve::camera_apple nve_camera_apple_core nve_camera_apple)
+  foreach(_m IN LISTS NVE_CATALOG_COMPONENT_PLUGINS)
+    string(TOUPPER "${_m}" _up)
+    if("apple" IN_LIST NVE_CATALOG_COMPONENT_${_up}_BACKENDS)
+      _nve_ensure_opt_module(
+        "${NVE_CATALOG_COMPONENT_${_up}_APPLE_SUBDIR}"
+        "${NVE_CATALOG_COMPONENT_${_up}_APPLE_TARGET}"
+        ${NVE_CATALOG_COMPONENT_${_up}_APPLE_RAW_TARGETS}
+      )
+    endif()
+  endforeach()
 endfunction()
 
 # Links the platform-supported subset of optional NVE modules (from `${NVE_MODULES}` or an
 # explicit `EXPLICIT_MODULES MODULES <list>` override) onto `TARGET` and generates
-# `nve_host_modules.generated.h` inside the build directory so host code needs zero
-# `#if defined(NVE_ENABLE_*)` ladders.
+# `${OUTPUT_DIR}/nve_host_modules.generated.h` from `NveModuleCatalog.generated.cmake`.
 function(nve_configure_host_modules)
   cmake_parse_arguments(PARSE_ARGV 0 _arg "EXPLICIT_MODULES" "TARGET;HOST;SCOPE;OUTPUT_DIR" "MODULES")
   if(_arg_UNPARSED_ARGUMENTS)
@@ -235,22 +242,46 @@ function(nve_configure_host_modules)
   endif()
 
   nve_normalize_modules(_mods "${_raw_mods}")
-  set(_known_modules camera blur video webview)
   foreach(_m IN LISTS _mods)
-    if(NOT _m IN_LIST _known_modules)
+    if(NOT _m IN_LIST NVE_CATALOG_OPTIONAL_MODULES)
+      string(JOIN ";" _known_str ${NVE_CATALOG_OPTIONAL_MODULES})
       message(FATAL_ERROR
-        "nve_configure_host_modules: unknown module '${_m}' (known modules: camera;blur;video;webview)"
+        "nve_configure_host_modules: unknown module '${_m}' (known modules: ${_known_str})"
       )
     endif()
   endforeach()
 
-  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
-  set(_modules_dir "${_repo_root}/packages/modules")
+  set(_is_apple_host FALSE)
+  if(_arg_HOST STREQUAL "macos" OR _arg_HOST STREQUAL "ios")
+    set(_is_apple_host TRUE)
+    set(_backend "apple")
+    set(_direct_os "apple")
+  elseif(_arg_HOST STREQUAL "gtk" OR _arg_HOST STREQUAL "qt")
+    set(_backend "${_arg_HOST}")
+    if(APPLE)
+      set(_direct_os "apple")
+    elseif(UNIX)
+      set(_direct_os "linux")
+    elseif(WIN32)
+      set(_direct_os "windows")
+    else()
+      set(_direct_os "")
+    endif()
+  elseif(_arg_HOST STREQUAL "windows")
+    set(_backend "windows")
+    if(WIN32)
+      set(_direct_os "windows")
+    else()
+      set(_direct_os "")
+    endif()
+  else()
+    message(FATAL_ERROR "nve_configure_host_modules: unsupported HOST '${_arg_HOST}'")
+  endif()
 
-  set(_nve_mod_camera 0)
-  set(_nve_mod_blur 0)
-  set(_nve_mod_video 0)
-  set(_nve_mod_webview 0)
+  string(TOUPPER "${_backend}" _backend_up)
+  string(TOUPPER "${_direct_os}" _direct_os_up)
+  get_filename_component(_repo_root "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../.." ABSOLUTE)
+
   set(_includes "")
   set(_objc_includes "")
   set(_members "")
@@ -258,135 +289,96 @@ function(nve_configure_host_modules)
   set(_reg_body "")
   set(_activate_body "")
   set(_unreg_body "")
-  set(_camera_accessor "  [[nodiscard]] void* camera_core() noexcept { return nullptr; }")
-  set(_view_plugins_fn "")
+  set(_vp_body "  (void)root_view;\n  (void)mods;\n")
+  set(_defines "")
+  set(_accessors "")
+  set(_enabled_accessors "")
+  set(_linked_targets "")
 
-  if(_arg_HOST STREQUAL "macos" OR _arg_HOST STREQUAL "ios")
-    if("blur" IN_LIST _mods)
-      _nve_ensure_apple_opt_module("blur/apple" nve::blur_apple nve_blur_apple)
-      target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::blur_apple)
-      set(_nve_mod_blur 1)
-      string(APPEND _objc_includes "#import \"NveAppleBlurSurfaceView.h\"\n")
-    endif()
-    if("video" IN_LIST _mods)
-      _nve_ensure_apple_opt_module("video/apple" nve::video_view_apple nve_video_apple nve_video_view_apple)
-      target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::video_view_apple)
-      set(_nve_mod_video 1)
-      string(APPEND _includes "#include \"NveVideoApple.h\"\n")
-      string(APPEND _objc_includes "#import \"NveAppleVideoPlayerView.h\"\n")
-      string(APPEND _members "  nve::video::apple::AppleVideoHost video_;\n  nve::hybrid::VideoHostRegistration video_reg_{video_};\n")
-      string(APPEND _reg_body "    rc = video_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n")
-      string(APPEND _activate_body "    video_.setEventSink(sink);\n")
-      string(APPEND _unreg_body "    video_.setEventSink(NveDirectEventSink{nullptr, nullptr});\n    video_reg_.unregister();\n")
-    endif()
-    if("webview" IN_LIST _mods)
-      _nve_ensure_apple_opt_module("webview/apple" nve::webview_view_apple nve_webview_apple nve_webview_view_apple)
-      target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::webview_view_apple)
-      set(_nve_mod_webview 1)
-      string(APPEND _includes "#include \"NveWebViewApple.h\"\n")
-      string(APPEND _objc_includes "#import \"NveAppleWebView.h\"\n")
-      string(APPEND _members "  nve::webview::apple::AppleWebViewHost webview_;\n  nve::hybrid::WebViewHostRegistration webview_reg_{webview_};\n")
-      string(APPEND _reg_body "    rc = webview_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n")
-      string(APPEND _activate_body "    webview_.setEventSink(sink);\n")
-      string(APPEND _unreg_body "    webview_.setEventSink(NveDirectEventSink{nullptr, nullptr});\n    webview_reg_.unregister();\n")
-    endif()
-    if("camera" IN_LIST _mods)
-      _nve_ensure_apple_opt_module("camera/apple" nve::camera_apple nve_camera_apple_core nve_camera_apple)
-      target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::camera_apple)
-      set(_nve_mod_camera 1)
-      string(APPEND _includes "#include \"NveAppleCameraHost.hpp\"\n")
-      string(APPEND _objc_includes "#import \"NveAppleCamera.h\"\n")
-      string(APPEND _members "  nve::camera::apple::AppleCameraRegistration camera_reg_;\n")
-      string(APPEND _set_sink_body "    camera_reg_.setEventSink(sink);\n")
-      string(APPEND _reg_body "    rc = camera_reg_.registerWith(reg, unreg, wire);\n    if (rc < 0) return rc;\n")
-      string(APPEND _unreg_body "    camera_reg_.unregister();\n")
-      set(_camera_accessor "  [[nodiscard]] NveCameraAppleCore* camera_core() noexcept { return camera_reg_.core(); }")
-    endif()
+  foreach(_m IN LISTS NVE_CATALOG_OPTIONAL_MODULES)
+    string(TOUPPER "${_m}" _up)
+    set(_mod_enabled 0)
 
-    if(NOT _objc_includes STREQUAL "")
-      string(APPEND _includes "#ifdef __OBJC__\n${_objc_includes}#endif\n")
-    endif()
-
-    set(_vp_body "  (void)root_view;\n  (void)mods;\n")
-    if(_nve_mod_blur)
-      string(APPEND _vp_body "  [root_view registerTablePlugin:nve::blur::apple::make_blur_table_plugin()];\n")
-    endif()
-    if(_nve_mod_video)
-      string(APPEND _vp_body "  [root_view registerTablePlugin:nve::video::apple::make_video_table_plugin()];\n")
-    endif()
-    if(_nve_mod_webview)
-      string(APPEND _vp_body "  [root_view registerTablePlugin:nve::webview::apple::make_webview_table_plugin()];\n")
-    endif()
-    if(_nve_mod_camera)
-      string(APPEND _vp_body "  [root_view registerTablePlugin:nve::apple::make_camera_table_plugin(mods ? mods->camera_core() : nullptr)];\n")
-    endif()
-    set(_view_plugins_fn "\n#ifdef __OBJC__\ntemplate <class View>\ninline void register_view_plugins(View* root_view, OptionalDirectModules* mods) {\n${_vp_body}}\n\ntemplate <class View>\ninline void register_view_plugins(View* root_view, OptionalDirectModules& mods) {\n  register_view_plugins(root_view, &mods);\n}\n#endif\n")
-  elseif(_arg_HOST STREQUAL "gtk" OR _arg_HOST STREQUAL "qt" OR _arg_HOST STREQUAL "windows")
-    if("camera" IN_LIST _mods)
-      if(_arg_HOST STREQUAL "windows")
-        if(WIN32)
-          if(NOT TARGET nve_camera_cxx)
-            add_subdirectory("${_modules_dir}/camera" "${CMAKE_BINARY_DIR}/nve_os_modules/camera")
+    if(_m IN_LIST _mods)
+      # 1) Component-plugin binding for this host backend (if declared in catalog).
+      if(_m IN_LIST NVE_CATALOG_COMPONENT_PLUGINS AND _backend IN_LIST NVE_CATALOG_COMPONENT_${_up}_BACKENDS)
+        set(_cp "NVE_CATALOG_COMPONENT_${_up}_${_backend_up}")
+        _nve_ensure_opt_module("${${_cp}_SUBDIR}" "${${_cp}_TARGET}" ${${_cp}_RAW_TARGETS})
+        if(TARGET ${${_cp}_TARGET})
+          target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} ${${_cp}_TARGET})
+          list(APPEND _linked_targets "${${_cp}_TARGET}")
+          set(_mod_enabled 1)
+          if(${_cp}_OBJC)
+            string(APPEND _objc_includes "#import ${${_cp}_HEADER}\n")
+          else()
+            string(APPEND _includes "#include ${${_cp}_HEADER}\n")
           endif()
-          if(TARGET nve::camera_win_core)
-            target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::camera_win_core)
-            if(COMMAND nve_host_sanitize)
-              nve_host_sanitize(nve_camera_win_core)
+          set(_arg_expr "")
+          if(NOT "${${_cp}_DIRECT_HOST_ARG}" STREQUAL "")
+            set(_arg_expr "mods ? mods->${${_cp}_DIRECT_HOST_ARG}() : nullptr")
+          endif()
+          if(_is_apple_host)
+            string(APPEND _vp_body "  [root_view registerTablePlugin:${${_cp}_FACTORY}(${_arg_expr})];\n")
+          endif()
+        endif()
+      endif()
+
+      # 2) Direct-FFI host binding for this target OS (if declared in catalog).
+      if(_m IN_LIST NVE_CATALOG_OPTIONAL_DIRECT_HOSTS AND NOT _direct_os STREQUAL "" AND _direct_os IN_LIST NVE_CATALOG_DIRECT_HOST_${_up}_OS_LIST)
+        set(_dp "NVE_CATALOG_DIRECT_HOST_${_up}_${_direct_os_up}")
+        set(_skip_dh FALSE)
+        if(${_dp}_APPLE_HOST_ONLY AND NOT _is_apple_host)
+          set(_skip_dh TRUE)
+        endif()
+        if(NOT _skip_dh)
+          if(NOT TARGET ${${_dp}_GUARD_TARGET})
+            string(REPLACE "/" "_" _dh_bin "${${_dp}_SUBDIR}")
+            add_subdirectory(
+              "${_repo_root}/packages/modules/${${_dp}_SUBDIR}"
+              "${CMAKE_BINARY_DIR}/nve_os_modules/${_dh_bin}"
+            )
+          endif()
+          if(TARGET ${${_dp}_TARGET})
+            if(NOT "${${_dp}_TARGET}" IN_LIST _linked_targets)
+              target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} ${${_dp}_TARGET})
+              list(APPEND _linked_targets "${${_dp}_TARGET}")
             endif()
-            set(_nve_mod_camera 1)
-            string(APPEND _includes "#include <nve/camera/NveWinCameraHost.hpp>\n")
-            string(APPEND _members "  nve::camera::win::WinCameraRegistration camera_reg_;\n")
-            string(APPEND _set_sink_body "    camera_reg_.set_event_sink(sink);\n")
-            string(APPEND _reg_body "    rc = camera_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n")
-            string(APPEND _unreg_body "    camera_reg_.unregister();\n")
-            set(_camera_accessor "  [[nodiscard]] NveCameraWinCore* camera_core() noexcept { return camera_reg_.core(); }")
+            if(${_dp}_RAW_TARGETS)
+              _nve_sanitize_targets(${${_dp}_RAW_TARGETS})
+            endif()
+            set(_mod_enabled 1)
+            string(APPEND _includes "#include ${${_dp}_INCLUDE}\n")
+            string(APPEND _members "${${_dp}_MEMBERS}")
+            string(APPEND _set_sink_body "${${_dp}_SET_SINK}")
+            string(APPEND _reg_body "${${_dp}_REGISTER}")
+            string(APPEND _activate_body "${${_dp}_ACTIVATE}")
+            string(APPEND _unreg_body "${${_dp}_UNREGISTER}")
+            if(DEFINED NVE_CATALOG_DIRECT_HOST_${_up}_CORE_ACCESSOR AND NOT "${${_dp}_CORE_ACCESSOR_TYPE}" STREQUAL "")
+              set(_acc_name "${NVE_CATALOG_DIRECT_HOST_${_up}_CORE_ACCESSOR}")
+              string(APPEND _accessors "  [[nodiscard]] ${${_dp}_CORE_ACCESSOR_TYPE} ${_acc_name}() noexcept { return ${${_dp}_CORE_ACCESSOR_EXPR}; }\n")
+              list(APPEND _enabled_accessors "${_acc_name}")
+            endif()
           endif()
-        endif()
-      else()
-        if(NOT TARGET nve_camera_cxx)
-          add_subdirectory("${_modules_dir}/camera" "${CMAKE_BINARY_DIR}/nve_os_modules/camera")
-        endif()
-        if(APPLE AND TARGET nve::camera_apple_core)
-          target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::camera_apple_core)
-          if(COMMAND nve_host_sanitize)
-            nve_host_sanitize(nve_camera_apple_core)
-          endif()
-          set(_nve_mod_camera 1)
-          string(APPEND _includes "#include <apple/NveAppleCameraHost.hpp>\n")
-          string(APPEND _members "  nve::camera::apple::AppleCameraRegistration camera_reg_;\n")
-          string(APPEND _set_sink_body "    camera_reg_.setEventSink(sink);\n")
-          string(APPEND _reg_body "    rc = camera_reg_.registerWith(reg, unreg, wire);\n    if (rc < 0) return rc;\n")
-          string(APPEND _unreg_body "    camera_reg_.unregister();\n")
-          set(_camera_accessor "  [[nodiscard]] NveCameraAppleCore* camera_core() noexcept { return camera_reg_.core(); }")
-        elseif(UNIX AND NOT APPLE AND TARGET nve::camera_linux_core)
-          target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::camera_linux_core)
-          if(COMMAND nve_host_sanitize)
-            nve_host_sanitize(nve_camera_linux_core)
-          endif()
-          set(_nve_mod_camera 1)
-          string(APPEND _includes "#include <linux/NveLinuxCameraHost.hpp>\n")
-          string(APPEND _members "  nve::camera::linux_cam::LinuxCameraRegistration camera_reg_;\n")
-          string(APPEND _set_sink_body "    camera_reg_.set_event_sink(sink);\n")
-          string(APPEND _reg_body "    rc = camera_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n")
-          string(APPEND _unreg_body "    camera_reg_.unregister();\n")
-          set(_camera_accessor "  [[nodiscard]] NveCameraLinuxCore* camera_core() noexcept { return camera_reg_.core(); }")
-        elseif(WIN32 AND TARGET nve::camera_win_core)
-          target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::camera_win_core)
-          if(COMMAND nve_host_sanitize)
-            nve_host_sanitize(nve_camera_win_core)
-          endif()
-          set(_nve_mod_camera 1)
-          string(APPEND _includes "#include <nve/camera/NveWinCameraHost.hpp>\n")
-          string(APPEND _members "  nve::camera::win::WinCameraRegistration camera_reg_;\n")
-          string(APPEND _set_sink_body "    camera_reg_.set_event_sink(sink);\n")
-          string(APPEND _reg_body "    rc = camera_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n")
-          string(APPEND _unreg_body "    camera_reg_.unregister();\n")
-          set(_camera_accessor "  [[nodiscard]] NveCameraWinCore* camera_core() noexcept { return camera_reg_.core(); }")
         endif()
       endif()
     endif()
-  else()
-    message(FATAL_ERROR "nve_configure_host_modules: unsupported HOST '${_arg_HOST}'")
+
+    string(APPEND _defines "#define NVE_MOD_${_up} ${_mod_enabled}\n")
+  endforeach()
+
+  foreach(_acc IN LISTS NVE_CATALOG_CORE_ACCESSORS)
+    if(NOT _acc IN_LIST _enabled_accessors)
+      string(APPEND _accessors "  [[nodiscard]] void* ${_acc}() noexcept { return nullptr; }\n")
+    endif()
+  endforeach()
+
+  if(NOT _objc_includes STREQUAL "")
+    string(APPEND _includes "#ifdef __OBJC__\n${_objc_includes}#endif\n")
+  endif()
+
+  set(_view_plugins_fn "")
+  if(_is_apple_host)
+    set(_view_plugins_fn "\n#ifdef __OBJC__\ntemplate <class View>\ninline void register_view_plugins(View* root_view, OptionalDirectModules* mods) {\n${_vp_body}}\n\ntemplate <class View>\ninline void register_view_plugins(View* root_view, OptionalDirectModules& mods) {\n  register_view_plugins(root_view, &mods);\n}\n#endif\n")
   endif()
 
   if(_set_sink_body STREQUAL "")
@@ -404,16 +396,12 @@ function(nve_configure_host_modules)
   set(_hdr_path "${_arg_OUTPUT_DIR}/nve_host_modules.generated.h")
   file(MAKE_DIRECTORY "${_arg_OUTPUT_DIR}")
   file(CONFIGURE OUTPUT "${_hdr_path}" CONTENT
-"// Auto-generated by NveOsModules.cmake from -DNVE_MODULES. Do not edit or commit.
+"// Auto-generated by NveOsModules.cmake from NveModuleCatalog.generated.cmake + -DNVE_MODULES. Do not edit or commit.
 #pragma once
 
 #include <nve/generated/nve_runtime_abi.generated.h>
 @_includes@
-#define NVE_MOD_CAMERA @_nve_mod_camera@
-#define NVE_MOD_BLUR @_nve_mod_blur@
-#define NVE_MOD_VIDEO @_nve_mod_video@
-#define NVE_MOD_WEBVIEW @_nve_mod_webview@
-
+@_defines@
 namespace nve::host_modules {
 
 class OptionalDirectModules final {
@@ -432,8 +420,7 @@ class OptionalDirectModules final {
   void unregister() noexcept {
 @_unreg_body@  }
 
-@_camera_accessor@
-
+@_accessors@
  private:
 @_members@};
 @_view_plugins_fn@
@@ -474,11 +461,9 @@ function(nve_link_app_scene_module target leaf_suffix)
     message(FATAL_ERROR "NveOsModules.cmake: expected target '${_alias}' was not created.")
   endif()
   target_link_libraries(${target} PUBLIC ${_alias})
-  if(COMMAND nve_host_sanitize)
-    nve_host_sanitize(${_raw})
-    if(TARGET nve_app_scene_linux AND (leaf_suffix STREQUAL "gtk" OR leaf_suffix STREQUAL "qt"))
-      nve_host_sanitize(nve_app_scene_linux)
-    endif()
+  _nve_sanitize_targets(${_raw})
+  if(TARGET nve_app_scene_linux AND (leaf_suffix STREQUAL "gtk" OR leaf_suffix STREQUAL "qt"))
+    _nve_sanitize_targets(nve_app_scene_linux)
   endif()
 endfunction()
 

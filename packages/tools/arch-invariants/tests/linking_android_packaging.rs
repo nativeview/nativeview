@@ -63,16 +63,19 @@ fn linking_keep_rules_cover_every_jni_bound_member() {
         assert!(java.contains(&format!("static int {name}(byte[] ")), "LinkingNative lacks callback {name}");
     }
 
-    let gradle = read("hosts/compose-kit/build.gradle.kts");
+    let gradle = read("packages/modules/linking/android/build.gradle.kts");
     assert!(
-        gradle.contains("packages/modules/linking/android/consumer-rules.pro"),
-        "compose-kit must ship the linking leaf's consumer-rules.pro"
+        gradle.contains("consumerProguardFiles(\"consumer-rules.pro\")"),
+        "packages/modules/linking/android must ship its own consumer-rules.pro"
     );
 }
 
 #[test]
 fn android_hosts_declare_browsable_http_queries_for_can_open_url() {
-    for manifest in ["hosts/compose-kit/src/main/AndroidManifest.xml", "hosts/android-shell/android-app/AndroidManifest.xml"] {
+    for manifest in [
+        "packages/modules/linking/android/src/main/AndroidManifest.xml",
+        "hosts/android-shell/android-app/AndroidManifest.xml",
+    ] {
         let xml = read(manifest);
         let queries = xml
             .split_once("<queries>")

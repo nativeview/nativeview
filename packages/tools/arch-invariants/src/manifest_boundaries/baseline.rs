@@ -57,72 +57,11 @@ const fn row(
 
 /// Pre-M3b `packages/**` (and shared `cxx/cmake/**`) references back into `hosts/**`.
 /// Shrink-only; must reach empty by M3b-5.
-pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[
-    row(
-        "cxx/cmake/NveModuleCxx.cmake",
-        "hosts/apple-common",
-        BoundarySlice::M3b1,
-        "nve_define_apple_view_module includes hosts/apple-common until M3b-1 moves it to packages/backends/apple",
-    ),
-    row(
-        "packages/modules/camera/apple/CMakeLists.txt",
-        "hosts/apple-common",
-        BoundarySlice::M3b1,
-        "camera Apple CMake test compiles hosts/apple-common bridge until M3b-1 extracts packages/backends/apple",
-    ),
-    row(
-        "packages/modules/camera/android/build.gradle.kts",
-        "dev.nve:compose-kit",
-        BoundarySlice::M3b2,
-        "camera Android Gradle depends on compose-kit until M3b-2 extracts packages/backends/compose",
-    ),
-    row(
-        "packages/modules/camera/flutter/pubspec.yaml",
-        "hosts/flutter-plugin",
-        BoundarySlice::M3b3,
-        "camera Flutter plugin path-depends on hosts/flutter-plugin until M3b-3 extracts packages/backends/flutter",
-    ),
-];
+pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[];
 
 /// Pre-M3b reusable host SDK library targets living in `hosts/**` prior to M3b-1..4 extraction.
 /// Shrink-only; must reach empty by M3b-5.
 pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[
-    row(
-        "hosts/apple-common/Package.swift",
-        "NveAppleCore",
-        BoundarySlice::M3b1,
-        "Apple Core ObjC library moves to packages/backends/apple in M3b-1",
-    ),
-    row(
-        "hosts/swiftui-kit/Package.swift",
-        "NveSwiftUI",
-        BoundarySlice::M3b1,
-        "SwiftUI toolkit library moves to packages/backends/swiftui and packs/standard-swift in M3b-1",
-    ),
-    row(
-        "hosts/ios-shell/CMakeLists.txt",
-        "nve_ios_shell_lib",
-        BoundarySlice::M3b1,
-        "UIKit surface view library extracts into packages/backends/apple in M3b-1",
-    ),
-    row(
-        "hosts/macos-shell/CMakeLists.txt",
-        "nve_macos_shell_lib",
-        BoundarySlice::M3b1,
-        "AppKit surface view library extracts into packages/backends/apple in M3b-1",
-    ),
-    row(
-        "hosts/compose-kit/build.gradle.kts",
-        "com.android.library",
-        BoundarySlice::M3b2,
-        "Compose Android library moves to packages/backends/compose and packs/standard-android in M3b-2",
-    ),
-    row(
-        "hosts/flutter-plugin/pubspec.yaml",
-        "nve_flutter",
-        BoundarySlice::M3b3,
-        "Flutter toolkit plugin moves to packages/backends/flutter and packs/standard-flutter in M3b-3",
-    ),
     row(
         "hosts/gtk-shell/CMakeLists.txt",
         "nve_gtk_shell_lib",
@@ -152,7 +91,20 @@ pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[
 /// Transitional M3b `PRIVATE` `nve::svg_cxx` / `nve::canvas_cxx` links permitted in extracted CMake
 /// backends (`packages/backends/{apple,qt,gtk,windows}/CMakeLists.txt`) strictly between M3b and
 /// M4 eviction. `PUBLIC` / `INTERFACE` links and any other module target are always rejected.
-pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[];
+pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[
+    row(
+        "packages/backends/apple/CMakeLists.txt",
+        "nve::canvas_cxx",
+        BoundarySlice::M4_1,
+        "NveAppleCanvasView and NveAppleSceneReconciler link nve::canvas_cxx privately until M4-1 evicts canvas",
+    ),
+    row(
+        "packages/backends/apple/CMakeLists.txt",
+        "nve::svg_cxx",
+        BoundarySlice::M4_1,
+        "NveAppleSvgView and NveAppleSceneReconciler link nve::svg_cxx privately until M4-1 evicts svg",
+    ),
+];
 
 /// Approved thin-shell CMake library targets in `hosts/**` (JNI entrypoint & RN-Windows bridge).
 pub const APPROVED_HOST_CMAKE_TARGETS: &[(&str, &str)] = &[

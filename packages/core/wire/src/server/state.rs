@@ -1,0 +1,625 @@
+//! Shared per-server state for [`crate::NveWireServer`]: peer table with bounded reliable queues,
+//! direct QUIC/WebTransport datagrams + 1-slot coalesced WSS presence mailboxes, slow-peer
+//! eviction tracking, cached keyframe, handshake verification, and lifecycle + inbound routing.
+
+use std::any::Any;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use crossbeam_channel::Sender;
+use tokio::sync::{mpsc, Notify};
+
+use nve_wire_core::{
+    NveWireFrame, NveWireHello, NveWireHelloAck, NveWireKind, NveWireRejectReason,
+    NveWireTransportKind, NVE_WIRE_CAP_DATAGRAMS, NVE_WIRE_CAP_DEDICATED_RPC_STREAM,
+    NVE_WIRE_CAP_PUSH, NVE_WIRE_CAP_RPC, NVE_WIRE_CAP_SCENE_ARCHIVE,
+};
+
+use crate::auth::verify_bearer_token;
+use super::policy::{LatestBytesSlot, WsUpgradePolicy};
+use crate::{
+    NveWireInboundMessage, NveWirePeerEvent, NveWireServerEvent, TokenVerifier,
+    KEYFRAME_REQ_RECONNECT_INIT,
+};
+
+/// Default bounded per-peer reliable outbound channel capacity (`256` frames).
+pub const DEFAULT_PEER_OUTBOUND_CAP: usize = 256;
+/// Default deadline before evicting a peer whose outbound lane stays stalled (`10s`).
+pub const DEFAULT_SLOW_PEER_TIMEOUT: Duration = Duration::from_secs(10);
+/// Bounded per-peer outbound `Rpc | Push` queue (`try_send` reports `Backpressure` when full).
+pub const PEER_RPC_OUTBOUND_CAP: usize = 512;
+/// Bounded server-wide lossless `NveWirePeerEvent` (`Rpc | Push`) lane.
+pub const PEER_EVENTS_CAP: usize = 4096;
+/// Bounded server-wide `NveWireServerEvent` (lifecycle + UI/Sync/Presence) lane.
+pub const SERVER_EVENTS_CAP: usize = 4096;
+
+/// Capabilities advertised in every server `HelloAck`.
+pub(crate) const SERVER_CAPABILITIES: u32 = NVE_WIRE_CAP_SCENE_ARCHIVE
+    | NVE_WIRE_CAP_DATAGRAMS
+    | NVE_WIRE_CAP_RPC
+    | NVE_WIRE_CAP_PUSH
+    | NVE_WIRE_CAP_DEDICATED_RPC_STREAM;
+
+/// Per-peer datagram delivery sink: direct RFC 9221 datagram send on QUIC/WebTransport, or a
+/// 1-slot overwrite-latest coalescing mailbox on WSS/WS fallback peers.
+#[derive(Clone)]
+pub(crate) enum PeerDatagramSink {
+    Quic(quinn::Connection),
+    WebTransport(Arc<web_transport_quinn::Session>),
+    WsMailbox(Arc<LatestBytesSlot>),
+}
+
+impl PeerDatagramSink {
+    /// Delivers one pre-encoded presence datagram. Returns `true` when an unread WSS mailbox slot
+    /// was overwritten (coalesced).
+    pub(crate) fn send_datagram(&self, bytes: Bytes) -> bool {
+        match self {
+            Self::Quic(conn) => {
+                let _ = conn.send_datagram(bytes);
+                false
+            }
+            Self::WebTransport(session) => {
+                let _ = session.send_datagram(bytes);
+                false
+            }
+            Self::WsMailbox(slot) => slot.set(bytes),
+        }
+    }
+
+    pub(crate) fn ws_mailbox(&self) -> Option<Arc<LatestBytesSlot>> {
+        match self {
+            Self::WsMailbox(slot) => Some(Arc::clone(slot)),
+            Self::Quic(_) | Self::WebTransport(_) => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct CachedKeyframe {
+    pub(crate) seq: u64,
+    pub(crate) bytes: Bytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PeerSendStatus {
+    Sent,
+    DroppedNeedsKeyframe { emit_kf_request: bool },
+    DroppedNeedsDigest,
+    DroppedBackpressure,
+    EvictedSlowPeer { newly_evicted: bool },
+    PeerGone,
+}
+
+#[derive(Default)]
+pub(crate) struct PeerTable {
+    pub(crate) active: HashMap<u32, PeerEntry>,
+    pub(crate) reserved: HashSet<u32>,
+}
+
+pub(crate) struct PeerEntry {
+    pub(crate) transport: NveWireTransportKind,
+    /// Bounded reliable outbound lane (default cap `256`).
+    pub(crate) reliable_tx: mpsc::Sender<Bytes>,
+    /// Bounded lossless `Rpc | Push` lane (dedicated stream 1 or biased-first on stream 0).
+    pub(crate) rpc_tx: mpsc::Sender<Bytes>,
+    /// Direct QUIC/WT datagram handle or 1-slot coalesced WSS presence mailbox.
+    pub(crate) datagram_sink: PeerDatagramSink,
+    /// Wakes the peer task immediately on slow-peer eviction or explicit disconnect.
+    pub(crate) evict_notify: Arc<Notify>,
+    /// Ensures `slow_peers_evicted` is incremented at most once across producer & writer tasks.
+    pub(crate) evicted: Arc<AtomicBool>,
+    /// First instant `reliable_tx` returned `Full` since the last successful send.
+    pub(crate) stalled_since: Option<Instant>,
+    /// Set when an intermediate `CommandDelta` (or `SceneKeyframe`) was shed under backpressure.
+    pub(crate) needs_keyframe: bool,
+    /// Set when an intermediate `StateSync` (`CrdtDelta`) frame was shed under backpressure.
+    pub(crate) needs_digest: bool,
+    /// Keyframe sequence pushed specifically by `activate_peer` on connect (NEVER set by
+    /// `broadcast_frame`) so only duplicate reconnect-init requests are deduplicated.
+    pub(crate) join_sent_kf_seq: u64,
+    pub(crate) pending_kf_request: bool,
+}
+
+impl PeerEntry {
+    #[inline]
+    pub(crate) fn mark_evicted(&self) -> bool {
+        self.evict_notify.notify_one();
+        !self.evicted.swap(true, Ordering::AcqRel)
+    }
+
+    /// Non-blocking bounded send onto `reliable_tx` with frame-aware backpressure recovery and
+    /// `slow_peer_timeout` eviction.
+    pub(crate) fn try_enqueue_reliable(
+        &mut self,
+        kind: NveWireKind,
+        encoded: Bytes,
+        slow_peer_timeout: Duration,
+        now: Instant,
+    ) -> PeerSendStatus {
+        if kind == NveWireKind::CommandDelta && self.needs_keyframe {
+            if self.reliable_tx.capacity() == 0 {
+                let since = *self.stalled_since.get_or_insert(now);
+                if now.duration_since(since) >= slow_peer_timeout {
+                    return PeerSendStatus::EvictedSlowPeer {
+                        newly_evicted: self.mark_evicted(),
+                    };
+                }
+            }
+            let emit_kf_request = !self.pending_kf_request;
+            if emit_kf_request {
+                self.pending_kf_request = true;
+            }
+            return PeerSendStatus::DroppedNeedsKeyframe { emit_kf_request };
+        }
+
+        match self.reliable_tx.try_send(encoded) {
+            Ok(()) => {
+                self.stalled_since = None;
+                if kind == NveWireKind::SceneKeyframe {
+                    self.needs_keyframe = false;
+                    self.pending_kf_request = false;
+                    self.join_sent_kf_seq = 0;
+                } else if kind == NveWireKind::CommandDelta {
+                    self.join_sent_kf_seq = 0;
+                }
+                PeerSendStatus::Sent
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => PeerSendStatus::PeerGone,
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                let since = *self.stalled_since.get_or_insert(now);
+                if now.duration_since(since) >= slow_peer_timeout {
+                    return PeerSendStatus::EvictedSlowPeer {
+                        newly_evicted: self.mark_evicted(),
+                    };
+                }
+                match kind {
+                    NveWireKind::CommandDelta => {
+                        self.needs_keyframe = true;
+                        let emit_kf_request = !self.pending_kf_request;
+                        if emit_kf_request {
+                            self.pending_kf_request = true;
+                        }
+                        PeerSendStatus::DroppedNeedsKeyframe { emit_kf_request }
+                    }
+                    // Never immediately re-trigger a `KeyframeRequest` in response to a dropped
+                    // `SceneKeyframe` itself (prevents 100% CPU resync spin loops while full).
+                    NveWireKind::SceneKeyframe => {
+                        self.needs_keyframe = true;
+                        PeerSendStatus::DroppedNeedsKeyframe {
+                            emit_kf_request: false,
+                        }
+                    }
+                    NveWireKind::CrdtDelta => {
+                        self.needs_digest = true;
+                        PeerSendStatus::DroppedNeedsDigest
+                    }
+                    _ => PeerSendStatus::DroppedBackpressure,
+                }
+            }
+        }
+    }
+}
+
+/// Channels handed to a freshly activated peer task.
+pub(crate) struct RegisteredPeer {
+    pub(crate) session_id: u32,
+    pub(crate) reliable_rx: mpsc::Receiver<Bytes>,
+    pub(crate) rpc_rx: mpsc::Receiver<Bytes>,
+    pub(crate) reply_tx: mpsc::Sender<Bytes>,
+    pub(crate) latest_presence: Option<Arc<LatestBytesSlot>>,
+    pub(crate) evict_notify: Arc<Notify>,
+    pub(crate) evicted: Arc<AtomicBool>,
+    pub(crate) emit_join_kf_req: bool,
+}
+
+pub(crate) struct SharedServerState {
+    pub(crate) bearer_token: String,
+    pub(crate) token_verifier: Option<TokenVerifier>,
+    pub(crate) ws_upgrade_policy: Option<Arc<dyn WsUpgradePolicy>>,
+    pub(crate) schema_version: u16,
+    pub(crate) max_frame_bytes: usize,
+    pub(crate) peer_outbound_cap: usize,
+    pub(crate) slow_peer_timeout: Duration,
+    pub(crate) next_session_id: AtomicU32,
+    pub(crate) next_kf_seq: AtomicU64,
+    pub(crate) had_scene_frame: AtomicBool,
+    // Lock ordering invariant: ALWAYS acquire `latest_keyframe` BEFORE `peers`.
+    pub(crate) latest_keyframe: Mutex<Option<CachedKeyframe>>,
+    pub(crate) peers: Mutex<PeerTable>,
+    pub(crate) inbound_tx: Sender<NveWireInboundMessage>,
+    pub(crate) inbound_notify: Arc<Notify>,
+    /// Lossless lifecycle + `Rpc | Push` event lane (`take_peer_events`).
+    pub(crate) peer_events: OnceLock<mpsc::Sender<NveWirePeerEvent>>,
+    /// Unified lifecycle + non-RPC frame event lane (`take_server_events`).
+    pub(crate) server_events: OnceLock<mpsc::Sender<NveWireServerEvent>>,
+    pub(crate) frames_sent: AtomicU64,
+    pub(crate) datagrams_sent: AtomicU64,
+    pub(crate) frames_received: AtomicU64,
+    pub(crate) wire_bytes_tx: AtomicU64,
+    pub(crate) wire_bytes_rx: AtomicU64,
+    pub(crate) rejected_handshakes: AtomicU64,
+    pub(crate) dropped_outbound: AtomicU64,
+    pub(crate) coalesced_presence: AtomicU64,
+    pub(crate) slow_peers_evicted: AtomicU64,
+    pub(crate) shutdown: AtomicBool,
+    pub(crate) shutdown_notify: Arc<Notify>,
+}
+
+impl SharedServerState {
+    pub(crate) fn verify_hello(
+        &self,
+        hello: &NveWireHello,
+        ws_upgrade_authenticated: bool,
+    ) -> Result<(), (NveWireRejectReason, &'static str)> {
+        let authorized = if let Some(verify) = &self.token_verifier {
+            verify(&hello.bearer_token)
+        } else if !self.bearer_token.trim().is_empty() {
+            verify_bearer_token(&self.bearer_token, &hello.bearer_token)
+        } else {
+            ws_upgrade_authenticated
+        };
+        if !authorized {
+            self.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
+            return Err((NveWireRejectReason::Unauthorized, "invalid bearer token"));
+        }
+        if hello.schema_version != self.schema_version {
+            self.rejected_handshakes.fetch_add(1, Ordering::Relaxed);
+            return Err((
+                NveWireRejectReason::SchemaVersionMismatch,
+                "wire schema version mismatch",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn make_hello_ack(&self, session_id: u32, transport: NveWireTransportKind) -> Bytes {
+        let mut caps = SERVER_CAPABILITIES;
+        if !matches!(
+            transport,
+            NveWireTransportKind::Quic | NveWireTransportKind::WebTransport
+        ) {
+            caps &= !NVE_WIRE_CAP_DEDICATED_RPC_STREAM;
+        }
+        let ack = NveWireHelloAck {
+            session_id,
+            schema_version: self.schema_version,
+            server_capabilities: caps,
+        };
+        let bytes = NveWireFrame::new(NveWireKind::HelloAck, 1, ack.encode().to_vec())
+            .encode()
+            .unwrap_or_default();
+        Bytes::from(bytes)
+    }
+
+    pub(crate) fn make_reject(reason: NveWireRejectReason, detail: &str) -> Bytes {
+        let bytes = NveWireFrame::new(NveWireKind::Reject, 1, reason.encode(detail))
+            .encode()
+            .unwrap_or_default();
+        Bytes::from(bytes)
+    }
+
+    /// Reserves a unique, non-zero `session_id` before sending `HelloAck` and emitting
+    /// `PeerConnected`, skipping `0` and any active or reserved ID across `u32` wraparound.
+    pub(crate) fn reserve_session_id(&self) -> u32 {
+        let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let sid = self.next_session_id.fetch_add(1, Ordering::Relaxed);
+            if sid == 0 {
+                continue;
+            }
+            if !table.active.contains_key(&sid) && table.reserved.insert(sid) {
+                return sid;
+            }
+        }
+    }
+
+    pub(crate) fn release_reserved_session(&self, session_id: u32) {
+        self.peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .reserved
+            .remove(&session_id);
+    }
+
+    /// Inserts a previously reserved peer into the active broadcast/routing table AFTER
+    /// `PeerConnected` has been emitted, guaranteeing no `Frame` ever precedes `PeerConnected`.
+    pub(crate) fn activate_peer(
+        &self,
+        session_id: u32,
+        transport: NveWireTransportKind,
+        datagram_sink: PeerDatagramSink,
+    ) -> RegisteredPeer {
+        let (reliable_tx, reliable_rx) = mpsc::channel(self.peer_outbound_cap.max(1));
+        let (rpc_tx, rpc_rx) = mpsc::channel(PEER_RPC_OUTBOUND_CAP);
+        let reply_tx = reliable_tx.clone();
+        let latest_presence = datagram_sink.ws_mailbox();
+        let evict_notify = Arc::new(Notify::new());
+        let evicted = Arc::new(AtomicBool::new(false));
+        let mut emit_join_kf_req = false;
+        {
+            let kf_guard = self
+                .latest_keyframe
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            table.reserved.remove(&session_id);
+            let (join_sent_kf_seq, pending_kf_request) = if let Some(cached) = kf_guard.as_ref() {
+                if reliable_tx.try_send(cached.bytes.clone()).is_ok() {
+                    self.frames_sent.fetch_add(1, Ordering::Relaxed);
+                    self.wire_bytes_tx
+                        .fetch_add(cached.bytes.len() as u64, Ordering::Relaxed);
+                    (cached.seq, false)
+                } else {
+                    (0, false)
+                }
+            } else if self.had_scene_frame.load(Ordering::Acquire) {
+                emit_join_kf_req = true;
+                (0, true)
+            } else {
+                (0, false)
+            };
+            table.active.insert(
+                session_id,
+                PeerEntry {
+                    transport,
+                    reliable_tx,
+                    rpc_tx,
+                    datagram_sink,
+                    evict_notify: Arc::clone(&evict_notify),
+                    evicted: Arc::clone(&evicted),
+                    stalled_since: None,
+                    needs_keyframe: false,
+                    needs_digest: false,
+                    join_sent_kf_seq,
+                    pending_kf_request,
+                },
+            );
+        }
+        RegisteredPeer {
+            session_id,
+            reliable_rx,
+            rpc_rx,
+            reply_tx,
+            latest_presence,
+            evict_notify,
+            evicted,
+            emit_join_kf_req,
+        }
+    }
+
+    pub(crate) fn evict_stalled_peers_if_expired(&self) -> u64 {
+        let now = Instant::now();
+        let mut newly = 0u64;
+        {
+            let table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+            for peer in table.active.values() {
+                if let Some(since) = peer.stalled_since
+                    && peer.reliable_tx.capacity() == 0
+                    && now.duration_since(since) >= self.slow_peer_timeout
+                    && peer.mark_evicted()
+                {
+                    newly += 1;
+                }
+            }
+        }
+        if newly > 0 {
+            self.slow_peers_evicted.fetch_add(newly, Ordering::Relaxed);
+        }
+        newly
+    }
+
+    pub(crate) fn unregister_peer(&self, session_id: u32) {
+        let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        table.active.remove(&session_id);
+        table.reserved.remove(&session_id);
+    }
+
+    /// Clones the bounded `Rpc | Push` sender for `session_id` (never held across `.await`).
+    pub(crate) fn peer_rpc_sender(&self, session_id: u32) -> Option<mpsc::Sender<Bytes>> {
+        self.peers
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .active
+            .get(&session_id)
+            .map(|p| p.rpc_tx.clone())
+    }
+
+    /// Emits `PeerConnected` on both `peer_events` and `server_events` (whichever are installed).
+    pub(crate) async fn emit_peer_connected(
+        &self,
+        session_id: u32,
+        transport: NveWireTransportKind,
+        bearer_token: String,
+        client_capabilities: u32,
+        upgrade_context: Option<Arc<dyn Any + Send + Sync>>,
+    ) {
+        if let Some(tx) = self.peer_events.get() {
+            let _ = tx
+                .send(NveWirePeerEvent::PeerConnected {
+                    session_id,
+                    transport,
+                    bearer_token: bearer_token.clone(),
+                    client_capabilities,
+                })
+                .await;
+        }
+        if let Some(tx) = self.server_events.get() {
+            let _ = tx
+                .send(NveWireServerEvent::PeerConnected {
+                    session_id,
+                    transport,
+                    bearer_token,
+                    client_capabilities,
+                    upgrade_context,
+                })
+                .await;
+        }
+    }
+
+    /// Emits `PeerDisconnected` on both `peer_events` and `server_events` (whichever are installed).
+    pub(crate) async fn emit_peer_disconnected(&self, session_id: u32) {
+        if let Some(tx) = self.peer_events.get() {
+            let _ = tx
+                .send(NveWirePeerEvent::PeerDisconnected { session_id })
+                .await;
+        }
+        if let Some(tx) = self.server_events.get() {
+            let _ = tx
+                .send(NveWireServerEvent::PeerDisconnected { session_id })
+                .await;
+        }
+    }
+
+    /// Emits a non-RPC inbound frame from a synchronous caller (e.g. synthetic `KeyframeRequest`).
+    pub(crate) fn forward_inbound_sync(
+        &self,
+        session_id: u32,
+        transport: NveWireTransportKind,
+        frame: NveWireFrame,
+    ) {
+        if let Some(tx) = self.server_events.get() {
+            let _ = tx.try_send(NveWireServerEvent::Frame {
+                session_id,
+                transport,
+                frame,
+            });
+            return;
+        }
+        let _ = self.inbound_tx.send(NveWireInboundMessage {
+            session_id,
+            transport,
+            frame,
+        });
+        self.inbound_notify.notify_waiters();
+    }
+
+    async fn forward_inbound_async(
+        &self,
+        session_id: u32,
+        transport: NveWireTransportKind,
+        frame: NveWireFrame,
+    ) {
+        if let Some(tx) = self.server_events.get() {
+            let is_ephemeral_presence =
+                frame.kind == NveWireKind::Presence && frame.header().is_ok_and(|h| h.is_datagram());
+            let ev = NveWireServerEvent::Frame {
+                session_id,
+                transport,
+                frame,
+            };
+            if is_ephemeral_presence {
+                let _ = tx.try_send(ev);
+            } else {
+                let _ = tx.send(ev).await;
+            }
+            return;
+        }
+        let _ = self.inbound_tx.send(NveWireInboundMessage {
+            session_id,
+            transport,
+            frame,
+        });
+        self.inbound_notify.notify_waiters();
+    }
+
+    /// Routes one authenticated inbound frame: `Rpc | Push` channels go to the lossless peer-event
+    /// lane, everything else to `server_events` (or legacy `inbound_tx`). Returns `false` on `Bye`.
+    pub(crate) async fn route_inbound(
+        &self,
+        session_id: u32,
+        transport: NveWireTransportKind,
+        frame: NveWireFrame,
+        reply_tx: &mpsc::Sender<Bytes>,
+    ) -> bool {
+        self.frames_received.fetch_add(1, Ordering::Relaxed);
+        self.wire_bytes_rx
+            .fetch_add((frame.payload.len() + 16) as u64, Ordering::Relaxed);
+
+        if frame.channel.is_rpc_lane() {
+            if let Some(tx) = self.peer_events.get() {
+                let _ = tx
+                    .send(NveWirePeerEvent::Frame { session_id, frame })
+                    .await;
+            }
+            return true;
+        }
+
+        match frame.kind {
+            NveWireKind::Ping => {
+                if let Ok(pong) =
+                    NveWireFrame::new(NveWireKind::Pong, frame.sequence, frame.payload).encode()
+                {
+                    let _ = reply_tx.try_send(Bytes::from(pong));
+                }
+                true
+            }
+            NveWireKind::Bye => false,
+            NveWireKind::KeyframeRequest => {
+                if self.serve_keyframe_request(session_id, &frame, reply_tx) {
+                    self.forward_inbound_async(session_id, transport, frame)
+                        .await;
+                }
+                true
+            }
+            _ => {
+                self.forward_inbound_async(session_id, transport, frame)
+                    .await;
+                true
+            }
+        }
+    }
+
+    /// Serves a `KeyframeRequest` from the cache when possible. Returns `true` when the request
+    /// must be forwarded to the producer.
+    fn serve_keyframe_request(
+        &self,
+        session_id: u32,
+        frame: &NveWireFrame,
+        reply_tx: &mpsc::Sender<Bytes>,
+    ) -> bool {
+        let is_reconnect_init = frame.payload.as_slice() == [KEYFRAME_REQ_RECONNECT_INIT];
+        // Lock ordering: `latest_keyframe` -> `peers`.
+        let kf_guard = self
+            .latest_keyframe
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut table = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let peers = &mut table.active;
+        let Some(cached) = kf_guard.as_ref() else {
+            return match peers.get_mut(&session_id) {
+                Some(p) if is_reconnect_init && p.pending_kf_request => false,
+                Some(p) => {
+                    p.pending_kf_request = true;
+                    true
+                }
+                None => true,
+            };
+        };
+        let suppress_dup = is_reconnect_init
+            && peers.get_mut(&session_id).is_some_and(|p| {
+                let dup = p.join_sent_kf_seq == cached.seq;
+                if dup {
+                    p.join_sent_kf_seq = 0;
+                }
+                dup
+            });
+        if !suppress_dup {
+            if let Some(p) = peers.get_mut(&session_id) {
+                p.join_sent_kf_seq = 0;
+                p.pending_kf_request = false;
+                p.needs_keyframe = false;
+            }
+            if reply_tx.try_send(cached.bytes.clone()).is_ok() {
+                self.frames_sent.fetch_add(1, Ordering::Relaxed);
+                self.wire_bytes_tx
+                    .fetch_add(cached.bytes.len() as u64, Ordering::Relaxed);
+            } else {
+                self.dropped_outbound.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+        false
+    }
+}

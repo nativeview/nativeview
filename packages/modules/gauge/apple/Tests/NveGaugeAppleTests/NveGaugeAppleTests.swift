@@ -26,10 +26,6 @@ private struct GaugeTestParagraphSpan: ParagraphSpanABI {
     var text_align: UInt8 = 0; var white_space: UInt8 = 0; var word_break: UInt8 = 0
     var overflow_wrap: UInt8 = 0; var base_direction: UInt8 = 0; var flags: UInt8 = 0
 }
-private struct GaugeTestTableCommand: TableCommandABI {
-    var table_key_lo: UInt32 = 0; var table_key_hi: UInt32 = 0; var node: UInt32 = 0
-    var op: UInt32 = 0; var payload_off: UInt32 = 0; var payload_len: UInt32 = 0
-}
 private struct GaugeTestOverlayItem: OverlayItemABI {
     var node_id: UInt32 = 0; var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0
     var flags: UInt16 = 0; var layer: UInt8 = 0; var _pad: UInt8 = 0
@@ -49,7 +45,7 @@ private struct GaugeTestTableView: TableViewABI {
 private struct GaugeTestSceneView: SceneViewABI {
     typealias Row = GaugeTestNodeRow; typealias Rect = GaugeTestLayoutRect; typealias Table = GaugeTestTableView
     typealias Scroll = GaugeTestScrollOffset; typealias ParagraphSpan = GaugeTestParagraphSpan
-    typealias TextRun = GaugeTestTextRun; typealias TableCommand = GaugeTestTableCommand
+    typealias TextRun = GaugeTestTextRun
     typealias OverlayItem = GaugeTestOverlayItem; typealias Fact = GaugeTestSceneFact
 
     var schema_hash: UInt64; var frame_id: UInt64 = 1; var node_capacity: UInt32
@@ -57,7 +53,7 @@ private struct GaugeTestSceneView: SceneViewABI {
     var children_slab_len: UInt32 = 0; var table_count: UInt32; var scroll_count: UInt32 = 0
     var scene_epoch: UInt32 = 1; var dirty_resource_count: UInt32 = 0; var moved_count: UInt32 = 0
     var paragraph_count: UInt32 = 0; var paragraph_run_count: UInt32 = 0; var paragraph_text_len: UInt32 = 0
-    var command_count: UInt32 = 0; var command_bytes_len: UInt32 = 0; var overlay_count: UInt32 = 0
+    var overlay_count: UInt32 = 0
     var rows: UnsafePointer<Row>!; var rects: UnsafePointer<Rect>!
     var text_slab: UnsafePointer<UInt8>!; var children_slab: UnsafePointer<UInt32>! = nil
     var dirty_indices: UnsafePointer<UInt32>! = nil; var removed_ids: UnsafePointer<UInt32>! = nil
@@ -65,7 +61,6 @@ private struct GaugeTestSceneView: SceneViewABI {
     var dirty_resources: UnsafePointer<UInt32>! = nil; var moved_indices: UnsafePointer<UInt32>! = nil
     var node_to_paragraph: UnsafePointer<UInt32>! = nil; var paragraphs: UnsafePointer<ParagraphSpan>! = nil
     var paragraph_runs: UnsafePointer<TextRun>! = nil; var paragraph_text: UnsafePointer<UInt8>! = nil
-    var commands: UnsafePointer<TableCommand>! = nil; var command_bytes: UnsafePointer<UInt8>! = nil
     var overlays: UnsafePointer<OverlayItem>! = nil; var facts: UnsafePointer<Fact>!; var fact_count: UInt32
 }
 
@@ -119,7 +114,7 @@ final class NveGaugeAppleTests: XCTestCase {
         let rects = [GaugeTestLayoutRect](repeating: GaugeTestLayoutRect(), count: nodeRows.count)
 
         func encodeRow(
-            value: Float, min: Float, max: Float, style: NveGaugeStyle,
+            value: Float, min: Float, max: Float, style: NveGaugeTables.Values.GaugeStyle,
             label: (UInt32, UInt32), valueText: (UInt32, UInt32), tint: Rgba?
         ) -> [UInt32] {
             let word3 = style.rawValue | (tint != nil ? (1 << 2) : 0)
@@ -130,7 +125,7 @@ final class NveGaugeAppleTests: XCTestCase {
         }
 
         var tableWords: [UInt32] = []
-        tableWords.append(contentsOf: NveModuleTables.Gauge.defaults)
+        tableWords.append(contentsOf: NveGaugeTables.Gauge.defaults)
         tableWords.append(contentsOf: encodeRow(value: 0.25, min: 0, max: 1, style: .circular, label: (0, 7), valueText: (7, 3), tint: nil))
         tableWords.append(contentsOf: encodeRow(value: 72, min: 0, max: 100, style: .circularCapacity, label: (0, 7), valueText: (7, 3), tint: tint))
         tableWords.append(contentsOf: encodeRow(value: .nan, min: 10, max: 5, style: .linear, label: (0, 0), valueText: (0, 0), tint: nil))
@@ -152,10 +147,10 @@ final class NveGaugeAppleTests: XCTestCase {
                             try dir.withUnsafeBufferPointer { dp in
                                 try pages.withUnsafeBufferPointer { pp in
                                     var tv = GaugeTestTableView(
-                                        key_lo: NveModuleTables.Gauge.key.lo,
-                                        key_hi: NveModuleTables.Gauge.key.hi,
+                                        key_lo: NveGaugeTables.Gauge.key.lo,
+                                        key_hi: NveGaugeTables.Gauge.key.hi,
                                         slot: slot,
-                                        words: UInt32(NveModuleTables.Gauge.words),
+                                        words: UInt32(NveGaugeTables.Gauge.words),
                                         row_count: 5,
                                         row_index_dir_len: UInt32(dir.count),
                                         row_index_page_count: 1,
@@ -215,12 +210,12 @@ final class NveGaugeAppleTests: XCTestCase {
     }
 
     func testRejectsTruncatedTableWords() {
-        let shortWords = [UInt32](repeating: 0, count: NveModuleTables.Gauge.words - 1)
+        let shortWords = [UInt32](repeating: 0, count: NveGaugeTables.Gauge.words - 1)
         shortWords.withUnsafeBufferPointer { swp in
             guard let shortTable = TableReader(
-                key: NveModuleTables.Gauge.key,
+                key: NveGaugeTables.Gauge.key,
                 slot: 2,
-                words: NveModuleTables.Gauge.words - 1,
+                words: NveGaugeTables.Gauge.words - 1,
                 rowCount: 1,
                 rows: swp
             ) else {

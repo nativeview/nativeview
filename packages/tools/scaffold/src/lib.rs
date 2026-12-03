@@ -79,18 +79,26 @@ pub struct ModuleRequest {
     pub leaves: Vec<Leaf>,
     /// `--spec direct`: a Direct-FFI host capability spec (`src/spec.rs`).
     pub direct_spec: bool,
+    /// `--component`: a realizing native/Rust component module (`realization_priority = 100` +
+    /// `[package.metadata.nve.component]` catalog metadata).
+    pub component: bool,
 }
 
 impl ModuleRequest {
     pub fn new(cap: &str, summary: &str, mut leaves: Vec<Leaf>, direct_spec: bool) -> Self {
         leaves.sort_unstable();
         leaves.dedup();
-        Self { cap: cap.to_string(), summary: summary.trim().to_string(), leaves, direct_spec }
+        Self { cap: cap.to_string(), summary: summary.trim().to_string(), leaves, direct_spec, component: false }
     }
 
-    /// The module declares a node table (its Rust leaves render it).
+    pub fn with_component(mut self, component: bool) -> Self {
+        self.component = component;
+        self
+    }
+
+    /// The module declares a node table (its Rust leaves or component leaves render it).
     pub fn has_table(&self) -> bool {
-        self.leaves.iter().any(|l| l.is_rust())
+        self.component || self.leaves.iter().any(|l| l.is_rust())
     }
 }
 
@@ -142,8 +150,8 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
     let name = CapName::parse(&request.cap)?;
     names::check_available(repo_root, &name)?;
     names::check_summary(&request.summary)?;
-    if request.leaves.is_empty() && !request.direct_spec {
-        return Err(ScaffoldError("nothing to scaffold: pass --leaves and/or --spec direct".into()));
+    if request.leaves.is_empty() && !request.direct_spec && !request.component {
+        return Err(ScaffoldError("nothing to scaffold: pass --leaves, --component, and/or --spec direct".into()));
     }
     if let Some(host) = request.leaves.iter().find(|l| !l.is_rust())
         && !request.direct_spec
@@ -155,6 +163,9 @@ pub fn plan_module(repo_root: &Path, request: &ModuleRequest) -> Result<ModulePl
     let interface_id = if request.direct_spec { Some(workspace::next_interface_id(repo_root)?) } else { None };
     let mut files = templates::render_module(&name, request, interface_id)?;
     files.push(workspace::edit_root_manifest(repo_root, &name, request)?);
+    if request.has_table() {
+        files.push(workspace::edit_cli_manifest(repo_root, &name)?);
+    }
     files.push(workspace::edit_progress_json(repo_root, &name, request, interface_id)?);
     Ok(ModulePlan { name, request: request.clone(), files })
 }

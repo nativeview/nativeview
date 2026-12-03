@@ -7,7 +7,11 @@ import android.widget.RemoteViews;
 import dev.nve.host.FieldSpec;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.datetext.generated.NveDateTextTables;
+import dev.nve.modules.gauge.generated.NveGaugeTables;
+import dev.nve.modules.progress.generated.NveProgressTables;
+import dev.nve.modules.svg.generated.NveSvgTables;
+import dev.nve.modules.toggle.generated.NveToggleTables;
 import dev.nve.host.generated.NveTables;
 import dev.nve.modules.datetext.DateTextModel;
 import dev.nve.modules.datetext.DateTextRemoteViews;
@@ -86,7 +90,7 @@ public interface WidgetTableAdapter {
     static Map<Long, WidgetTableAdapter> defaultAdapters() {
         final Map<Long, WidgetTableAdapter> map = new HashMap<>(8);
 
-        map.put(NveModuleTables.Svg.KEY.value(), (ctx, reader, table, node) -> {
+        map.put(NveSvgTables.Svg.KEY.value(), (ctx, reader, table, node) -> {
             final SvgModel model = SvgModel.decode(
                     reader, table, node, ctx.resources()::fetch, SvgModel.MAX_SVG_OP_BYTES);
             if (model == null) return null;
@@ -97,7 +101,7 @@ public interface WidgetTableAdapter {
             return rv == null ? null : new AdaptedView(rv, dev.nve.modules.svg.R.id.nve_w_svg_image, 0, false);
         });
 
-        map.put(NveModuleTables.Gauge.KEY.value(), (ctx, reader, table, node) -> {
+        map.put(NveGaugeTables.Gauge.KEY.value(), (ctx, reader, table, node) -> {
             final GaugeModel model = GaugeModel.decode(reader, table, node);
             if (model == null) return null;
             final int sizePx = ctx.layoutDimPx(node, NveTables.Layout.WIDTH, 48f);
@@ -114,14 +118,14 @@ public interface WidgetTableAdapter {
             return new AdaptedView(rv, rootId, 2, false);
         });
 
-        map.put(NveModuleTables.Progress.KEY.value(), (ctx, reader, table, node) -> {
+        map.put(NveProgressTables.Progress.KEY.value(), (ctx, reader, table, node) -> {
             final ProgressModel model = ProgressModel.decode(reader, table, node);
             if (model == null) return null;
             final RemoteViews rv = ProgressRemoteViews.build(ctx.context(), model, ctx.effectiveEpochS());
             return rv == null ? null : new AdaptedView(rv, dev.nve.modules.progress.R.id.nve_w_progress_bar, 0, false);
         });
 
-        map.put(NveModuleTables.DateText.KEY.value(), (ctx, reader, table, node) -> {
+        map.put(NveDateTextTables.DateText.KEY.value(), (ctx, reader, table, node) -> {
             final DateTextModel model = DateTextModel.decode(reader, table, node);
             if (model == null) return null;
             final RemoteViews rv = DateTextRemoteViews.build(
@@ -137,7 +141,7 @@ public interface WidgetTableAdapter {
             return new AdaptedView(rv, rootId, 0, false);
         });
 
-        map.put(NveModuleTables.Toggle.KEY.value(), (ctx, reader, table, node) -> {
+        map.put(NveToggleTables.Toggle.KEY.value(), (ctx, reader, table, node) -> {
             final ToggleModel model = ToggleModel.decode(reader, table, node);
             if (model == null) return null;
             final boolean isCompoundButton = Build.VERSION.SDK_INT >= 31;

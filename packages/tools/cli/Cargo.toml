@@ -13,6 +13,8 @@ name = "nve"
 path = "src/main.rs"
 
 [dependencies]
+# Compile-time checked templates for `export_pkg` manifests and bridge crates (matches `nve-codegen`).
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
 bytes = { workspace = true }
 clap = { workspace = true }
 crossbeam-channel = { workspace = true }
@@ -30,26 +32,28 @@ nve-runtime = { workspace = true }
 nve-dioxus = { workspace = true }
 dioxus-core = { workspace = true }
 nve-codegen = { workspace = true }
+# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nve]`)
+nve-app-scene = { workspace = true }
+nve-blur = { workspace = true }
+nve-camera = { workspace = true }
 nve-canvas = { workspace = true }
 nve-charts = { workspace = true }
-nve-svg = { workspace = true }
-nve-blur = { workspace = true }
-nve-video = { workspace = true }
-nve-webview = { workspace = true }
-nve-camera = { workspace = true }
-nve-app-scene = { workspace = true }
-nve-gauge = { workspace = true }
-nve-progress = { workspace = true }
-nve-date-text = { workspace = true }
-nve-toggle = { workspace = true }
-nve-widgets = { workspace = true }
 nve-clipboard = { workspace = true }
+nve-date-text = { workspace = true }
 nve-desktop-menu = { workspace = true }
 nve-filesystem = { workspace = true }
-nve-secure-store = { workspace = true }
-nve-linking = { workspace = true }
-nve-system-env = { workspace = true }
+nve-gauge = { workspace = true }
 nve-haptics = { workspace = true }
+nve-linking = { workspace = true }
+nve-progress = { workspace = true }
+nve-secure-store = { workspace = true }
+nve-svg = { workspace = true }
+nve-system-env = { workspace = true }
+nve-toggle = { workspace = true }
+nve-video = { workspace = true }
+nve-webview = { workspace = true }
+nve-widgets = { workspace = true }
+# end capability modules
 nve-wire = { workspace = true, features = ["client", "server"] }
 nve-backend-headless = { workspace = true }
 nve-layout = { workspace = true }
@@ -59,6 +63,9 @@ nve-mdx = { workspace = true }
 nve-bench-schema = { workspace = true }
 nve-progress-schema = { workspace = true }
 nve-scaffold = { workspace = true }
+
+[build-dependencies]
+toml = { workspace = true }
 
 [dev-dependencies]
 nve-test-support = { workspace = true }

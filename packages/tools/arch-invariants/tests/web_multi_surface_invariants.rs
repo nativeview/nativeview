@@ -139,19 +139,19 @@ fn web_key_arbitration_is_child_first_and_reentrancy_safe() {
     );
     require_contains(
         idx,
-        "packages/backends/web/src/key_events.rs",
+        "packages/backends/web/src/events/keys.rs",
         &[
             "routed_key_disposition",
             "KEY_CONSUMED",
             "KEY_UNCONSUMED",
         ],
-        "[INV:web-key-arbitration-child-first] key_events.rs must return KEY_CONSUMED / KEY_UNCONSUMED from routed_key_disposition",
+        "[INV:web-key-arbitration-child-first] events/keys.rs must return KEY_CONSUMED / KEY_UNCONSUMED from routed_key_disposition",
         &mut violations,
     );
     for rel in [
         "packages/backends/web/src/document_host/mod.rs",
         "packages/backends/web/src/document_host/keys.rs",
-        "packages/backends/web/src/key_events.rs",
+        "packages/backends/web/src/events/keys.rs",
     ] {
         forbid_contains(
             idx,
@@ -181,11 +181,11 @@ fn web_surface_event_ownership_enforces_mount_root_boundaries() {
         &mut violations,
     );
     for rel in [
-        "packages/backends/web/src/focus_recovery.rs",
-        "packages/backends/web/src/pointer_dom.rs",
-        "packages/backends/web/src/drag_dom.rs",
-        "packages/backends/web/src/drag_dom_targets.rs",
-        "packages/backends/web/src/events_dom.rs",
+        "packages/backends/web/src/wasm/focus_recovery.rs",
+        "packages/backends/web/src/events/pointer.rs",
+        "packages/backends/web/src/events/drag.rs",
+        "packages/backends/web/src/events/drag_targets.rs",
+        "packages/backends/web/src/events/dom.rs",
     ] {
         require_contains(
             idx,
@@ -248,14 +248,14 @@ fn web_multi_surface_isolation_scopes_ids_anchors_and_persistence() {
     );
     require_contains(
         idx,
-        "packages/backends/web/src/wasm_dom.rs",
+        "packages/backends/web/src/wasm/dom.rs",
         &["MOUNT_ROOT_SCOPE_ATTR", "scope_dom_id", "pub fn detach_dom("],
-        "[INV:web-multi-surface-isolation] wasm_dom.rs must read MOUNT_ROOT_SCOPE_ATTR, scope ids, and detach DOM listeners cleanly",
+        "[INV:web-multi-surface-isolation] wasm/dom.rs must read MOUNT_ROOT_SCOPE_ATTR, scope ids, and detach DOM listeners cleanly",
         &mut violations,
     );
     require_contains(
         idx,
-        "packages/backends/web/src/wasm_dom_inline.rs",
+        "packages/backends/web/src/wasm/inline.rs",
         &["owns_children(store, id)"],
         "[INV:web-multi-surface-isolation] sync_own_text_node must skip owns_children nodes so host style updates never wipe nested islands",
         &mut violations,

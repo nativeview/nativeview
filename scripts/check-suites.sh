@@ -566,23 +566,41 @@ suite_android_jni_host() {
 }
 
 suite_android_compose_kit() {
+  local gradlew="$REPO_ROOT/packages/backends/compose/gradlew"
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/hosts/compose-kit/run-tests.sh" testDebugUnitTest --console=plain
+    "$gradlew" -p "$REPO_ROOT/packages/backends/android" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --console=plain
+    "$REPO_ROOT/packages/backends/compose/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
   JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
     ANDROID_HOME="$DETECTED_ANDROID_SDK" \
-    "$REPO_ROOT/hosts/compose-kit/gradlew" -p "$REPO_ROOT/packages/modules/charts/android" testDebugUnitTest --console=plain
+    "$gradlew" -p "$REPO_ROOT/packages/packs/standard-android" testDebugUnitTest --no-daemon --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$gradlew" -p "$REPO_ROOT/packages/modules/linking/android" testDebugUnitTest --no-daemon --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$REPO_ROOT/packages/modules/camera/android/run-tests.sh" testDebugUnitTest --no-daemon --console=plain
+  JAVA_HOME="$DETECTED_HOTSPOT_JAVA_HOME" \
+    ANDROID_HOME="$DETECTED_ANDROID_SDK" \
+    "$gradlew" -p "$REPO_ROOT/packages/modules/charts/android" testDebugUnitTest --no-daemon --console=plain
 }
 
 # The live runtime tests (`NveLiveRuntimeTests`) need libnve_runtime + the host fixture app.
 suite_swiftui_kit() {
   host_runtime_ffi_libs || return 1
   swift test \
-    --package-path "$REPO_ROOT/hosts/swiftui-kit" \
-    --scratch-path "$BUILD_ROOT/swiftui-kit" \
+    --package-path "$REPO_ROOT/packages/backends/apple" \
+    --scratch-path "$BUILD_ROOT/backend-apple" \
+    -Xswiftc -warnings-as-errors
+  swift test \
+    --package-path "$REPO_ROOT/packages/backends/swiftui" \
+    --scratch-path "$BUILD_ROOT/backend-swiftui" \
+    -Xswiftc -warnings-as-errors
+  swift test \
+    --package-path "$REPO_ROOT/packages/packs/standard-swift" \
+    --scratch-path "$BUILD_ROOT/pack-standard-swift" \
     -Xswiftc -warnings-as-errors
   swift test \
     --package-path "$REPO_ROOT/packages/modules/charts" \
@@ -593,16 +611,28 @@ suite_swiftui_kit() {
 # Live runtime widget tests need libnve_runtime + the kitchen sink; the export fixture's generated
 # widget (gitignored `test/generated/`) is analyzed against the plugin API, then removed.
 suite_flutter_plugin() {
-  local generated="$REPO_ROOT/hosts/flutter-plugin/test/generated"
+  local generated="$REPO_ROOT/packages/backends/flutter/test/generated"
   host_runtime_ffi_libs || return 1
+  local os_mod_lib=""
+  case "$OS_NAME" in
+    Darwin) os_mod_lib="$BUILD_ROOT/os-modules/libnve_os_modules.dylib" ;;
+    MINGW*|MSYS*|CYGWIN*) os_mod_lib="$BUILD_ROOT/os-modules/nve_os_modules.dll" ;;
+    *) os_mod_lib="$BUILD_ROOT/os-modules/libnve_os_modules.so" ;;
+  esac
+  if [ ! -f "$os_mod_lib" ]; then
+    build_os_modules || return 1
+  fi
   rm -rf "$BUILD_ROOT/flutter-export" "$generated"
-  cargo run --locked -q -p nve-cli -- codegen export "$REPO_ROOT/hosts/flutter-plugin/test/fixtures/export_spec.json" \
+  cargo run --locked -q -p nve-cli -- codegen export "$REPO_ROOT/packages/backends/flutter/test/fixtures/export_spec.rs" \
     --target flutter --out "$BUILD_ROOT/flutter-export" || return 1
   mkdir -p "$generated"
   cp "$BUILD_ROOT"/flutter-export/flutter/*.generated.dart "$generated/"
   local status=0
   # `&&`, not `set -e`: errexit is ignored inside a subshell that is the left side of `||`.
-  (cd "$REPO_ROOT/hosts/flutter-plugin" && flutter pub get && flutter analyze --fatal-infos && flutter test) || status=1
+  (cd "$REPO_ROOT/packages/backends/flutter" && flutter pub get && flutter analyze --fatal-infos && flutter test) || status=1
+  if [ "$status" -eq 0 ]; then
+    (cd "$REPO_ROOT/packages/packs/standard-flutter" && NVE_OS_MODULES_LIB="$os_mod_lib" flutter pub get && flutter analyze --fatal-infos && NVE_OS_MODULES_LIB="$os_mod_lib" flutter test) || status=1
+  fi
   if [ "$status" -eq 0 ] && command -v dart >/dev/null 2>&1; then
     local cap
     for cap in camera clipboard filesystem haptics linking secure-store system-env; do
@@ -615,6 +645,9 @@ suite_flutter_plugin() {
   rm -rf "$generated"
   if [ "$FLUTTER_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_BUILD_DIR" ]; then
     rm -rf "$FLUTTER_BUILD_DIR"
+  fi
+  if [ "$FLUTTER_PACK_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_PACK_BUILD_DIR" ]; then
+    rm -rf "$FLUTTER_PACK_BUILD_DIR"
   fi
   return "$status"
 }

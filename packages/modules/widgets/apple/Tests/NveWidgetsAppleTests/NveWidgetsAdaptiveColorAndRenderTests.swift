@@ -272,9 +272,9 @@ final class NveWidgetsAdaptiveColorAndRenderTests: XCTestCase {
         }
         // Depth 8 interactive leaf with vivid magenta fill `(235, 30, 180)` + depth 5 link sibling.
         let leaf = b.addChild(to: current)
-        b.setRow(node: leaf, key: NveModuleTables.WidgetAction.key, words: NveModuleTables.WidgetAction.words, defaults: NveModuleTables.WidgetAction.defaults) { r in
-            TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionId, value: 8)
-            TestWidgetSceneBuilder.setU64(&r, NveModuleTables.WidgetAction.actionSchemaHash, value: 8)
+        b.setRow(node: leaf, key: NveWidgetsTables.WidgetAction.key, words: NveWidgetsTables.WidgetAction.words, defaults: NveWidgetsTables.WidgetAction.defaults) { r in
+            TestWidgetSceneBuilder.setU64(&r, NveWidgetsTables.WidgetAction.actionId, value: 8)
+            TestWidgetSceneBuilder.setU64(&r, NveWidgetsTables.WidgetAction.actionSchemaHash, value: 8)
         }
         b.setRow(node: leaf, key: NveTables.Visual.key, words: NveTables.Visual.words, defaults: NveTables.Visual.defaults) { r in
             TestWidgetSceneBuilder.setField(&r, NveTables.Visual.background, raw: Rgba(r: 235, g: 30, b: 180, a: 255).packed)

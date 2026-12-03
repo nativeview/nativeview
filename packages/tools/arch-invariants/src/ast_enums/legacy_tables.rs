@@ -12,7 +12,7 @@ use syn::Item;
 use crate::ast_layout::last_type_ident;
 use crate::{is_cfg_test_attr, line_at, Violation};
 
-use super::normalize_helpers::extract_body_mirror_atom;
+use super::normalize::helpers::extract_body_mirror_atom;
 use super::patterns::{
     extract_arm_patterns_checked, is_compact_discriminant_set, MirrorAtom, PatternExpansion,
 };

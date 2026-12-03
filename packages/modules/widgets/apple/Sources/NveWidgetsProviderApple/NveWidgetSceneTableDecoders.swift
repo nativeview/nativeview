@@ -29,8 +29,8 @@ extension NveWidgetSceneLowerer {
             self.interaction = reader.table(key: NveTables.Interaction.key)
             self.accessibility = reader.table(key: NveTables.Accessibility.key)
             self.adaptivePaint = reader.table(key: NveTables.AdaptivePaint.key)
-            self.widgetStyle = reader.table(key: NveModuleTables.WidgetStyle.key)
-            self.widgetAction = reader.table(key: NveModuleTables.WidgetAction.key)
+            self.widgetStyle = reader.table(key: NveWidgetsTables.WidgetStyle.key)
+            self.widgetAction = reader.table(key: NveWidgetsTables.WidgetAction.key)
             var resolved: [UInt64: TableReader] = [:]
             for k in adapterKeys {
                 if let t = reader.table(key: Key64(k)) {
@@ -304,12 +304,12 @@ extension NveWidgetSceneLowerer {
         }
 
         if let ws = tables.widgetStyle, let row = reader.tableRow(ws, forNode: node) {
-            let flags = ws.u32(row, NveModuleTables.WidgetStyle.styleFlags) ?? 0
+            let flags = ws.u32(row, NveWidgetsTables.WidgetStyle.styleFlags) ?? 0
             style.accentable = (flags & NveWidgetStyleFlags.accentable) != 0
             style.privacySensitive = (flags & NveWidgetStyleFlags.privacySensitive) != 0
             style.containerRelativeShape = (flags & NveWidgetStyleFlags.containerRelativeShape) != 0
-            if let rawMode = ws.enumValue(row, NveModuleTables.WidgetStyle.imageAccentMode),
-               let mode = NveImageAccentMode(rawValue: rawMode)
+            if let rawMode = ws.enumValue(row, NveWidgetsTables.WidgetStyle.imageAccentMode),
+               let mode = NveWidgetsTables.Values.ImageAccentMode(rawValue: rawMode)
             {
                 style.imageAccentMode = mode
             }
@@ -423,20 +423,20 @@ extension NveWidgetSceneLowerer {
     ) -> NveWidgetActionDescriptor? {
         guard let actionTable = tables.widgetAction,
               let row = reader.tableRow(actionTable, forNode: node),
-              let actionId = actionTable.u64(row, NveModuleTables.WidgetAction.actionId),
-              let schemaHash = actionTable.u64(row, NveModuleTables.WidgetAction.actionSchemaHash)
+              let actionId = actionTable.u64(row, NveWidgetsTables.WidgetAction.actionId),
+              let schemaHash = actionTable.u64(row, NveWidgetsTables.WidgetAction.actionSchemaHash)
         else { return nil }
-        guard let rawCodec = actionTable.enumValue(row, NveModuleTables.WidgetAction.codec),
-              let codec = NveWidgetActionCodec(rawValue: rawCodec)
+        guard let rawCodec = actionTable.enumValue(row, NveWidgetsTables.WidgetAction.codec),
+              let codec = NveWidgetsTables.Values.WidgetActionCodec(rawValue: rawCodec)
         else { return nil }
-        let flags = actionTable.u32(row, NveModuleTables.WidgetAction.actionFlags) ?? 0
-        let route = actionTable.str(row, NveModuleTables.WidgetAction.route).flatMap { reader.text($0) } ?? ""
-        let payloadId = actionTable.resource(row, NveModuleTables.WidgetAction.payload) ?? 0
+        let flags = actionTable.u32(row, NveWidgetsTables.WidgetAction.actionFlags) ?? 0
+        let route = actionTable.str(row, NveWidgetsTables.WidgetAction.route).flatMap { reader.text($0) } ?? ""
+        let payloadId = actionTable.resource(row, NveWidgetsTables.WidgetAction.payload) ?? 0
         let payloadB64: String
         if payloadId != 0 {
             guard let encoded = resources.withPayload(
                 resourceId: payloadId,
-                expectedKind: NveModuleTables.WidgetAction.payloadResourceKind,
+                expectedKind: NveWidgetsTables.WidgetAction.payloadResourceKind,
                 { _, raw in NveWidgetActionPayloadCodec.decodeCanonicalBase64(raw) }
             ) else {
                 return nil

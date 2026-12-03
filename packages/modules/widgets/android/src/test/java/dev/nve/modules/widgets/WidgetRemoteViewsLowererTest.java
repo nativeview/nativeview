@@ -24,7 +24,11 @@ import android.widget.TextView;
 import dev.nve.host.PackedSceneBuilder;
 import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.datetext.generated.NveDateTextTables;
+import dev.nve.modules.gauge.generated.NveGaugeTables;
+import dev.nve.modules.progress.generated.NveProgressTables;
+import dev.nve.modules.toggle.generated.NveToggleTables;
+import dev.nve.modules.widgets.generated.NveWidgetsTables;
 import dev.nve.host.generated.NveTables;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -214,16 +218,16 @@ public final class WidgetRemoteViewsLowererTest {
         // Attach a fallback child under toggle that MUST be skipped unconditionally.
         b.node(3, 2, 0f, 0f, 80f, 20f);
 
-        final PackedTable toggle = b.table(NveModuleTables.Toggle.KEY, 0, NveModuleTables.Toggle.WORDS, false);
-        toggle.set(2, NveModuleTables.Toggle.CHECKED, true);
-        toggle.set(2, NveModuleTables.Toggle.DISABLED, false);
-        toggle.set(2, NveModuleTables.Toggle.LABEL, "Sync Now");
+        final PackedTable toggle = b.table(NveToggleTables.Toggle.KEY, 0, NveToggleTables.Toggle.WORDS, false);
+        toggle.set(2, NveToggleTables.Toggle.CHECKED, true);
+        toggle.set(2, NveToggleTables.Toggle.DISABLED, false);
+        toggle.set(2, NveToggleTables.Toggle.LABEL, "Sync Now");
 
-        final PackedTable action = b.table(NveModuleTables.WidgetAction.KEY, 1, NveModuleTables.WidgetAction.WORDS, false);
-        action.set(2, NveModuleTables.WidgetAction.ACTION_ID, 0x11L);
-        action.set(2, NveModuleTables.WidgetAction.ACTION_SCHEMA_HASH, 0x22L);
-        action.set(2, NveModuleTables.WidgetAction.ACTION_FLAGS, WidgetTypes.WIDGET_ACTION_TAKES_TOGGLE_BOOL);
-        action.set(2, NveModuleTables.WidgetAction.ROUTE, "");
+        final PackedTable action = b.table(NveWidgetsTables.WidgetAction.KEY, 1, NveWidgetsTables.WidgetAction.WORDS, false);
+        action.set(2, NveWidgetsTables.WidgetAction.ACTION_ID, 0x11L);
+        action.set(2, NveWidgetsTables.WidgetAction.ACTION_SCHEMA_HASH, 0x22L);
+        action.set(2, NveWidgetsTables.WidgetAction.ACTION_FLAGS, WidgetTypes.WIDGET_ACTION_TAKES_TOGGLE_BOOL);
+        action.set(2, NveWidgetsTables.WidgetAction.ROUTE, "");
 
         final PackedTable text = b.table(NveTables.Text.KEY, 2, NveTables.Text.WORDS, false);
         text.set(3, NveTables.Text.TEXT, "FALLBACK_MUST_NOT_APPEAR");
@@ -291,16 +295,16 @@ public final class WidgetRemoteViewsLowererTest {
         text.set(2, NveTables.Text.TEXT, "Btn A");
         text.set(3, NveTables.Text.TEXT, "Btn B");
 
-        final PackedTable action = b.table(NveModuleTables.WidgetAction.KEY, 1, NveModuleTables.WidgetAction.WORDS, false);
-        action.set(2, NveModuleTables.WidgetAction.ACTION_ID, 99L);
-        action.set(2, NveModuleTables.WidgetAction.ACTION_SCHEMA_HASH, 123L);
-        action.set(2, NveModuleTables.WidgetAction.ROUTE, "");
-        action.set(2, NveModuleTables.WidgetAction.PAYLOAD, 1);
+        final PackedTable action = b.table(NveWidgetsTables.WidgetAction.KEY, 1, NveWidgetsTables.WidgetAction.WORDS, false);
+        action.set(2, NveWidgetsTables.WidgetAction.ACTION_ID, 99L);
+        action.set(2, NveWidgetsTables.WidgetAction.ACTION_SCHEMA_HASH, 123L);
+        action.set(2, NveWidgetsTables.WidgetAction.ROUTE, "");
+        action.set(2, NveWidgetsTables.WidgetAction.PAYLOAD, 1);
 
-        action.set(3, NveModuleTables.WidgetAction.ACTION_ID, 99L);
-        action.set(3, NveModuleTables.WidgetAction.ACTION_SCHEMA_HASH, 123L);
-        action.set(3, NveModuleTables.WidgetAction.ROUTE, "");
-        action.set(3, NveModuleTables.WidgetAction.PAYLOAD, 2);
+        action.set(3, NveWidgetsTables.WidgetAction.ACTION_ID, 99L);
+        action.set(3, NveWidgetsTables.WidgetAction.ACTION_SCHEMA_HASH, 123L);
+        action.set(3, NveWidgetsTables.WidgetAction.ROUTE, "");
+        action.set(3, NveWidgetsTables.WidgetAction.PAYLOAD, 2);
 
         final Map<Integer, byte[]> resMap = new HashMap<>();
         resMap.put(1, WidgetWireCodec.encodeCanonicalActionPayload(new byte[] {0x0A}));
@@ -403,8 +407,8 @@ public final class WidgetRemoteViewsLowererTest {
         text.set(2, NveTables.Text.TEXT, "Secret 1234");
         text.set(3, NveTables.Text.TEXT, "Public");
 
-        final PackedTable style = b.table(NveModuleTables.WidgetStyle.KEY, 2, NveModuleTables.WidgetStyle.WORDS, false);
-        style.set(2, NveModuleTables.WidgetStyle.STYLE_FLAGS, WidgetTypes.WIDGET_STYLE_PRIVACY_SENSITIVE);
+        final PackedTable style = b.table(NveWidgetsTables.WidgetStyle.KEY, 2, NveWidgetsTables.WidgetStyle.WORDS, false);
+        style.set(2, NveWidgetsTables.WidgetStyle.STYLE_FLAGS, WidgetTypes.WIDGET_STYLE_PRIVACY_SENSITIVE);
 
         final SceneReader reader = new SceneReader().attach(b.header(), b.slabs());
         final View lockedRoot = new WidgetRemoteViewsLowerer()
@@ -431,9 +435,9 @@ public final class WidgetRemoteViewsLowererTest {
         visual.set(2, NveTables.Visual.BORDER_COLOR, rgba(200, 200, 200, 255));
         visual.set(2, NveTables.Visual.BORDER_WIDTH, 2f);
 
-        final PackedTable progress = b.table(NveModuleTables.Progress.KEY, 1, NveModuleTables.Progress.WORDS, false);
-        progress.set(3, NveModuleTables.Progress.VALUE, 0.6f);
-        progress.set(3, NveModuleTables.Progress.TOTAL, 1.0f);
+        final PackedTable progress = b.table(NveProgressTables.Progress.KEY, 1, NveProgressTables.Progress.WORDS, false);
+        progress.set(3, NveProgressTables.Progress.VALUE, 0.6f);
+        progress.set(3, NveProgressTables.Progress.TOTAL, 1.0f);
 
         final SceneReader reader = new SceneReader().attach(b.header(), b.slabs());
         final View root = new WidgetRemoteViewsLowerer()
@@ -524,14 +528,14 @@ public final class WidgetRemoteViewsLowererTest {
         final PackedTable text = b.table(NveTables.Text.KEY, 1, NveTables.Text.WORDS, false);
         text.set(2, NveTables.Text.TEXT, "First");
         text.set(3, NveTables.Text.TEXT, "Second");
-        final PackedTable dt = b.table(NveModuleTables.DateText.KEY, 2, NveModuleTables.DateText.WORDS, false);
-        dt.set(4, NveModuleTables.DateText.TARGET_EPOCH_S, 1700000300L);
-        dt.set(4, NveModuleTables.DateText.MODE, NveModuleTables.Values.DateTextMode.TIMER);
-        final PackedTable gauge = b.table(NveModuleTables.Gauge.KEY, 3, NveModuleTables.Gauge.WORDS, false);
-        gauge.set(5, NveModuleTables.Gauge.VALUE, 0.5f);
-        gauge.set(5, NveModuleTables.Gauge.MIN, 0f);
-        gauge.set(5, NveModuleTables.Gauge.MAX, 1f);
-        gauge.set(5, NveModuleTables.Gauge.LABEL, "CPU");
+        final PackedTable dt = b.table(NveDateTextTables.DateText.KEY, 2, NveDateTextTables.DateText.WORDS, false);
+        dt.set(4, NveDateTextTables.DateText.TARGET_EPOCH_S, 1700000300L);
+        dt.set(4, NveDateTextTables.DateText.MODE, NveDateTextTables.Values.DateTextMode.TIMER);
+        final PackedTable gauge = b.table(NveGaugeTables.Gauge.KEY, 3, NveGaugeTables.Gauge.WORDS, false);
+        gauge.set(5, NveGaugeTables.Gauge.VALUE, 0.5f);
+        gauge.set(5, NveGaugeTables.Gauge.MIN, 0f);
+        gauge.set(5, NveGaugeTables.Gauge.MAX, 1f);
+        gauge.set(5, NveGaugeTables.Gauge.LABEL, "CPU");
 
         final SceneReader reader = new SceneReader().attach(b.header(), b.slabs());
         final RemoteViews rvSmall = parcelRoundTrip(new WidgetRemoteViewsLowerer()

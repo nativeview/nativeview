@@ -43,16 +43,24 @@ done
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OS_NAME="$(uname -s)"
 BUILD_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/nve-check-all.XXXXXX")"
-FLUTTER_BUILD_DIR="$REPO_ROOT/hosts/flutter-plugin/build"
+FLUTTER_BUILD_DIR="$REPO_ROOT/packages/backends/flutter/build"
+FLUTTER_PACK_BUILD_DIR="$REPO_ROOT/packages/packs/standard-flutter/build"
 FLUTTER_BUILD_EXISTED=0
+FLUTTER_PACK_BUILD_EXISTED=0
 if [ -d "$FLUTTER_BUILD_DIR" ]; then
   FLUTTER_BUILD_EXISTED=1
+fi
+if [ -d "$FLUTTER_PACK_BUILD_DIR" ]; then
+  FLUTTER_PACK_BUILD_EXISTED=1
 fi
 
 cleanup() {
   rm -rf "$BUILD_ROOT"
   if [ "$FLUTTER_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_BUILD_DIR" ]; then
     rm -rf "$FLUTTER_BUILD_DIR"
+  fi
+  if [ "$FLUTTER_PACK_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_PACK_BUILD_DIR" ]; then
+    rm -rf "$FLUTTER_PACK_BUILD_DIR"
   fi
 }
 trap cleanup EXIT
@@ -375,11 +383,11 @@ else
   skip_suite "Android JNI host" "JDK / JNI headers not found"
 fi
 
-# 6b. Android Compose kit (Gradle unit tests)
+# 6b. Android & Compose backends + standard-android pack (Gradle unit tests)
 DETECTED_ANDROID_SDK=""
 DETECTED_HOTSPOT_JAVA_HOME=""
-if [ ! -x "$REPO_ROOT/hosts/compose-kit/run-tests.sh" ]; then
-  skip_suite "Android Compose kit" "hosts/compose-kit/run-tests.sh not found"
+if [ ! -x "$REPO_ROOT/packages/backends/compose/run-tests.sh" ]; then
+  skip_suite "Android Compose kit" "packages/backends/compose/run-tests.sh not found"
 elif ! DETECTED_ANDROID_SDK="$(detect_android_sdk)"; then
   skip_suite "Android Compose kit" "Android SDK not found"
 elif ! DETECTED_HOTSPOT_JAVA_HOME="$(detect_hotspot_java_home)"; then

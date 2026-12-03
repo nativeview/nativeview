@@ -3,7 +3,7 @@ package dev.nve.modules.widgets.jni;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveJniFrame;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.widgets.generated.NveWidgetsTables;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
 import dev.nve.modules.widgets.NveWidgetsNativeBridge;
@@ -97,23 +97,23 @@ public final class WidgetsJniTest {
                 final int tRow = reader.rowOf(textTable, 2);
                 checkEq("Hello JNI Widget", reader.text(textTable, tRow, NveTables.Text.TEXT), "text content");
 
-                final TableReader styleTable = reader.findTable(NveModuleTables.WidgetStyle.KEY);
+                final TableReader styleTable = reader.findTable(NveWidgetsTables.WidgetStyle.KEY);
                 final int sRow = reader.rowOf(styleTable, 2);
                 checkEq(WidgetTypes.WIDGET_STYLE_ACCENTABLE,
-                        styleTable.u32(sRow, NveModuleTables.WidgetStyle.STYLE_FLAGS), "widget style flags");
+                        styleTable.u32(sRow, NveWidgetsTables.WidgetStyle.STYLE_FLAGS), "widget style flags");
 
-                final TableReader actionTable = reader.findTable(NveModuleTables.WidgetAction.KEY);
+                final TableReader actionTable = reader.findTable(NveWidgetsTables.WidgetAction.KEY);
                 final int aRow = reader.rowOf(actionTable, 2);
-                checkEq(0x1122334455667788L, actionTable.u64(aRow, NveModuleTables.WidgetAction.ACTION_ID), "action id");
-                checkEq("/items/42", reader.text(actionTable, aRow, NveModuleTables.WidgetAction.ROUTE), "action route");
-                final int resId = actionTable.u32(aRow, NveModuleTables.WidgetAction.PAYLOAD);
+                checkEq(0x1122334455667788L, actionTable.u64(aRow, NveWidgetsTables.WidgetAction.ACTION_ID), "action id");
+                checkEq("/items/42", reader.text(actionTable, aRow, NveWidgetsTables.WidgetAction.ROUTE), "action route");
+                final int resId = actionTable.u32(aRow, NveWidgetsTables.WidgetAction.PAYLOAD);
                 checkEq(7, resId, "payload res id");
 
                 // Borrowed resource payload copy (must NEVER trigger nve_widget_free_buffer!)
                 final long[] outKind = new long[1];
                 final byte[] rawRes = NveWidgetsNativeBridge.nativeBatchResourcePayload(batch, resId, outKind, status);
                 checkEq(NveRuntimeAbi.STATUS_OK, status[0], "batchResourcePayload status");
-                checkEq(NveModuleTables.WidgetAction.PAYLOAD_RESOURCE_KIND.value(), outKind[0], "payload resource kind");
+                checkEq(NveWidgetsTables.WidgetAction.PAYLOAD_RESOURCE_KIND.value(), outKind[0], "payload resource kind");
                 final byte[] payload = WidgetWireCodec.decodeCanonicalActionPayload(rawRes);
                 final byte[] expectedPayload = new byte[] {(byte) 0xAA, (byte) 0xBB, (byte) 0xCC, (byte) 0xDD, (byte) 0xEE};
                 if (!Arrays.equals(expectedPayload, payload)) {

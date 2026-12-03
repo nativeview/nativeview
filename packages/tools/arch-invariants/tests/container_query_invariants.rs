@@ -136,7 +136,7 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         // Inline paragraph runs compile responsive patches first, then state, per run.
         "packages/core/layout/src/paragraph/compile.rs",
         // Emits state rules as CSS; the browser runs the cascade.
-        "packages/backends/web/src/stylesheet.rs",
+        "packages/backends/web/src/css/stylesheet.rs",
     ];
     /// Scene consumers: base-only `display` reads are forbidden here.
     const SCENE_CONSUMERS: &[&str] = &[
@@ -173,16 +173,16 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         // Background fill: cascade visit first, base row only when no patch set it.
         ("packages/backends/skia/src/display_list.rs", 1),
         // Resource-change invalidation (which chunks reference a changed resource), not styling.
-        ("packages/backends/skia/src/retained/sync_dirty.rs", 1),
+        ("packages/backends/skia/src/retained/sync/dirty.rs", 1),
         // BACKLOG (base-row style bypasses): box shadows, paragraph insets, overlay insets,
         // scroll-axis overflow, text-input padding.
-        ("packages/backends/skia/src/retained/oracle_display_list.rs", 1),
-        ("packages/backends/skia/src/retained/emit.rs", 1),
+        ("packages/backends/skia/src/retained/oracle/display_list.rs", 1),
+        ("packages/backends/skia/src/retained/emit/mod.rs", 1),
         ("packages/backends/skia/src/retained/paragraph_arena.rs", 1),
         ("packages/core/layout/src/scene/hit_test_helpers.rs", 2),
         ("packages/core/layout/src/scene/overlay_scene.rs", 1),
         ("packages/core/layout/src/scene/scroll.rs", 1),
-        ("packages/backends/skia/src/text_input.rs", 1),
+        ("packages/backends/skia/src/text/input.rs", 1),
     ];
     const BASE_ROW_READS: &[&str] = &[
         "try_row::<Layout>",

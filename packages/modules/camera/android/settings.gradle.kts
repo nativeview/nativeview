@@ -15,3 +15,7 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "nve-module-camera-android"
+
+if (gradle.parent == null) {
+    includeBuild("../../../core/host-java")
+}

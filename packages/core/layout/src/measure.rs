@@ -11,7 +11,7 @@ use nve_tables::tables::{
     WordBreak,
 };
 
-use crate::paragraph_measure::{
+use crate::paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
 };
 

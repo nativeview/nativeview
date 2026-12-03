@@ -9,7 +9,7 @@ use super::host_cache::{
     cmake_configure_args, host_cache_dir, locate_cmake_shell_binary, modules_cache_key,
     reset_stale_cmake_cache, select_windows_implib, should_use_ninja_for_host, HostShell,
 };
-use super::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
+use super::apple::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
 use super::pipeline::{
     resolve_target_and_shell, resolved_out_dir, run_build_command, run_run_command,
     AppBuildOptions, AppRunOptions, BuildTarget,
@@ -426,7 +426,7 @@ fn dry_run_plans_for_real_examples_cover_all_desktop_and_web_targets() {
 
 #[test]
 fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
-    use super::ios_bundle::{
+    use super::apple::ios_bundle::{
         ios_sim_cmake_configure_args, ios_sim_host_cache_dir, resolve_simulator_gui_app,
         select_simulator_device, SimulatorGuiApp,
     };
@@ -527,7 +527,7 @@ fn ios_sim_device_selection_and_gui_fallback_cover_all_modes() {
 
     #[cfg(target_os = "macos")]
     {
-        use super::ios_bundle::package_ios_sim_app_bundle;
+        use super::apple::ios_bundle::package_ios_sim_app_bundle;
         use nve_cli::manifest::ManifestAppInfo;
 
         let pkg_tmp =

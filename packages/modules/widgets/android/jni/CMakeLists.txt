@@ -62,6 +62,7 @@ if(NOT ANDROID)
     file(GLOB_RECURSE _nve_host_java_sources CONFIGURE_DEPENDS "${NVE_HOST_JAVA_SRC}/*.java")
     set(_nve_widgets_jvm_sources
       ${_nve_host_java_sources}
+      "${NVE_WIDGETS_JAVA_SRC}/dev/nve/modules/widgets/generated/NveWidgetsTables.java"
       "${NVE_WIDGETS_JAVA_SRC}/dev/nve/modules/widgets/WidgetTypes.java"
       "${NVE_WIDGETS_JAVA_SRC}/dev/nve/modules/widgets/WidgetWireCodec.java"
       "${NVE_WIDGETS_JAVA_SRC}/dev/nve/modules/widgets/NveWidgetsNativeBridge.java"

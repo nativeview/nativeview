@@ -10,78 +10,43 @@
 
 pub mod aria;
 pub mod css;
-#[cfg(target_arch = "wasm32")]
-mod dom_move;
-#[cfg(target_arch = "wasm32")]
-pub(crate) mod drag_dom;
-#[cfg(target_arch = "wasm32")]
-mod drag_dom_targets;
 pub mod document_host;
-pub mod event_replay;
 pub mod events;
-#[cfg(target_arch = "wasm32")]
-mod events_dom;
-#[cfg(target_arch = "wasm32")]
-mod focus_recovery;
 pub mod html;
 #[cfg(feature = "hydrate")]
 pub mod hydrate;
-#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
-mod hydrate_native;
-#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
-mod hydrate_native_parse;
-#[cfg(all(target_arch = "wasm32", feature = "hydrate"))]
-mod hydrate_wasm;
 pub mod input_attrs;
-pub mod key_events;
-pub mod layout_ext_css;
-pub mod media_css;
 pub mod overlay_anchor;
-#[cfg(target_arch = "wasm32")]
-pub mod microtask;
-#[cfg(target_arch = "wasm32")]
-pub mod native_events;
-#[cfg(all(not(target_arch = "wasm32"), test))]
-mod native_events;
-pub mod patch_css;
-#[cfg(target_arch = "wasm32")]
-mod pointer_dom;
-#[cfg(target_arch = "wasm32")]
-mod scroll_dom;
 pub mod sanitize;
 #[cfg(feature = "ssr")]
 pub mod snapshot;
 #[cfg(feature = "ssr")]
-pub mod ssg;
-#[cfg(feature = "ssr")]
 pub mod ssr;
-#[cfg(feature = "ssr")]
-pub mod ssr_stream;
-#[cfg(feature = "ssr")]
-pub mod ssr_variants;
-pub mod state_css;
-#[cfg(feature = "ssr")]
-pub mod streaming;
-pub mod stylesheet;
-#[cfg(target_arch = "wasm32")]
-mod stylesheet_wasm;
-pub mod table_system;
+pub mod table;
 pub mod visual_viewport;
 #[cfg(target_arch = "wasm32")]
-mod wasm_dom;
-#[cfg(target_arch = "wasm32")]
-mod wasm_dom_anchors;
-#[cfg(target_arch = "wasm32")]
-mod wasm_dom_inline;
+pub mod wasm;
 
-#[cfg(test)]
-mod key_events_tests;
+pub use css::{layout_ext as layout_ext_css, media as media_css, patch as patch_css, state as state_css, stylesheet};
+pub use events::{keys as key_events, replay as event_replay};
+#[cfg(target_arch = "wasm32")]
+pub use events::native as native_events;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use events::{dom as events_dom, drag as drag_dom, drag_targets as drag_dom_targets, pointer as pointer_dom};
+#[cfg(all(not(target_arch = "wasm32"), feature = "hydrate"))]
+pub(crate) use hydrate::{native as hydrate_native, native_parse as hydrate_native_parse};
+#[cfg(feature = "ssr")]
+pub use ssr::{ssg, stream as ssr_stream, streaming, variants as ssr_variants};
+pub use table as table_system;
+#[cfg(target_arch = "wasm32")]
+pub use wasm::microtask;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::{dom as wasm_dom, dom_move, focus_recovery, inline as wasm_dom_inline, scroll_dom};
+
 #[cfg(test)]
 mod retag_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, feature = "hydrate"))]
-mod hydrate_tests;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

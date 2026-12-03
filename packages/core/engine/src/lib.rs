@@ -5,7 +5,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod app;
-pub mod app_module;
+pub use app::module as app_module;
 pub mod drag;
 pub mod editing;
 pub mod ext;

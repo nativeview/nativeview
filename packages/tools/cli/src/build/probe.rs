@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use super::apple_tier3::{AppleTier3Target, NVE_ABI_HEADER_FILE, NVE_MODULE_MAP_FILE, NVE_TABLES_HEADER_FILE};
+use super::apple::tier3::{AppleTier3Target, NVE_ABI_HEADER_FILE, NVE_MODULE_MAP_FILE, NVE_TABLES_HEADER_FILE};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MissingPrerequisite {

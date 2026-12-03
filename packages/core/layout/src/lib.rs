@@ -15,11 +15,9 @@ pub mod interaction;
 mod measure;
 pub mod overlay;
 mod paragraph;
-mod paragraph_measure;
 pub mod scene;
 mod taffy_store;
-mod top_layer;
-mod top_layer_display;
+mod top;
 
 pub use engine::{DynLayoutEngine, SizeConstraints, StoreLayoutEngine, SurfaceMeasure};
 pub use inspector::{
@@ -33,7 +31,7 @@ pub use measure::{
     resolve_inherited_text,
 };
 pub use paragraph::{InheritedText, ParagraphStore};
-pub use paragraph_measure::{
+pub use paragraph::measure::{
     default_measure_paragraph, heuristic_hit_test_paragraph, heuristic_measure_paragraph,
     paragraph_runs, paragraph_text_str, paragraph_wraps, run_font_family, run_line_height_points,
     run_text_slice, sanitize_run_font_size, single_run_text_style,
@@ -55,9 +53,9 @@ pub use scene::{
     rubber_band_forward, rubber_band_inverse, scroll_axes_allow, visual_snapshot_of,
 };
 pub use taffy_store::TaffyStoreLayout;
-pub use taffy_store::responsive_text::ResponsiveTextEnv;
-pub use top_layer::TopLayerIndex;
+pub use taffy_store::responsive::text::ResponsiveTextEnv;
+pub use top::TopLayerIndex;
 pub use scene::state_rules_patch_box;
-pub use top_layer_display::DisplayEnv;
+pub use top::display::DisplayEnv;
 
 pub use nve_store::MAX_TREE_DEPTH;

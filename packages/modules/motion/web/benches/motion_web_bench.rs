@@ -48,7 +48,7 @@ mod native {
         };
         let system = MotionWebSystem::new();
         let mut warm_out = ResolvedNodeStyle::default();
-        system.resolve_style(&store, node, &mut warm_out);
+        system.resolve_style(&store, node, None, &mut warm_out);
 
         c.bench_function("motion_web_resolve_style_cached", |b| {
             let mut out = ResolvedNodeStyle::default();
@@ -56,7 +56,7 @@ mod native {
                 out.classes.clear();
                 out.class_rules.clear();
                 out.media_rules.clear();
-                system.resolve_style(black_box(&store), black_box(node), &mut out);
+                system.resolve_style(black_box(&store), black_box(node), None, &mut out);
                 black_box(out.class_rules.len())
             });
         });

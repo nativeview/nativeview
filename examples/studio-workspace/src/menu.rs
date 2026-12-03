@@ -11,7 +11,7 @@ use nve_desktop_menu::{
 
 use crate::direct_host::STUDIO_EXTERNAL_DOCS_URL;
 use crate::state::{ActiveView, WorkspaceState};
-use crate::ui_palette::PaletteHostEffect;
+use crate::ui::palette::PaletteHostEffect;
 
 /// Top-level submenu IDs.
 pub const MENU_ROOT_APP: u32 = 5;

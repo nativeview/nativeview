@@ -15,7 +15,12 @@ pub use spec::{
 
 /// `nve.{{snake}}` node table: the per-node state the `{{cap}}` leaves render.
 #[derive(nve_store::NveTable)]
+{{#component}}
+#[nve_table(name = "nve.{{snake}}", storage = "sparse", realization_priority = 100)]
+{{/component}}
+{{^component}}
 #[nve_table(name = "nve.{{snake}}", storage = "sparse")]
+{{/component}}
 pub struct {{pascal}} {
     #[effect(paint)]
     pub value: u32,

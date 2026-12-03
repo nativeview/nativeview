@@ -95,7 +95,7 @@ internal final class TestWidgetSceneBuilder {
     @discardableResult
     func addActionPayloadResource(_ payload: [UInt8]) -> UInt32 {
         let encoded = NveWidgetActionPayloadCodec.encodeCanonicalBytes(payload) ?? []
-        return addResource(kind: NveModuleTables.WidgetAction.payloadResourceKind, bytes: encoded)
+        return addResource(kind: NveWidgetsTables.WidgetAction.payloadResourceKind, bytes: encoded)
     }
 
     @discardableResult
@@ -127,7 +127,7 @@ internal final class TestWidgetSceneBuilder {
         for w in words {
             withUnsafeBytes(of: w.littleEndian) { bytes.append(contentsOf: $0) }
         }
-        return addResource(kind: NveModuleTables.Svg.pictureResourceKind, bytes: bytes)
+        return addResource(kind: NveSvgTables.Svg.pictureResourceKind, bytes: bytes)
     }
 
     /// Writes a sparse table row for `node`, starting from `defaults` and applying field mutations.

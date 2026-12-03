@@ -1,67 +1,41 @@
 //! Complete accessible component catalog built on `nve-dioxus`.
 
-pub mod actions;
-#[cfg(feature = "overlays")]
-pub mod bottom_sheet;
-#[cfg(feature = "overlays")]
-pub mod bottom_sheet_state;
-#[cfg(feature = "overlays")]
-pub mod combobox;
-#[cfg(feature = "overlays")]
-pub mod combobox_state;
 pub(crate) mod control_chrome;
 #[cfg(feature = "overlays")]
-pub mod date_picker;
-#[cfg(feature = "overlays")]
-pub mod date_picker_calendar;
-#[cfg(feature = "overlays")]
-pub mod date_picker_grid;
-#[cfg(feature = "overlays")]
-pub mod date_picker_input;
-#[cfg(feature = "overlays")]
-pub mod date_picker_range_state;
-#[cfg(feature = "overlays")]
-pub mod date_picker_state;
-#[cfg(feature = "motion")]
-pub mod disclosure;
-pub mod drag_drop;
-#[cfg(feature = "overlays")]
-pub mod dropdown;
-pub mod error_boundary;
-pub mod form_view;
-pub mod forms;
+pub mod date;
+pub mod feedback;
 pub(crate) mod html_tables;
+pub mod inputs;
 pub mod interactive;
-pub mod keyboard_avoiding;
 pub mod layout;
-pub mod listbox;
-#[cfg(feature = "overlays")]
-pub(crate) mod overlay_close;
 #[cfg(feature = "overlays")]
 pub mod overlays;
 pub mod primitives;
-pub mod radio;
-pub mod range_slider;
 pub mod roles;
-#[cfg(feature = "overlays")]
-pub mod select;
-#[cfg(feature = "overlays")]
-pub mod select_state;
-#[cfg(feature = "overlays")]
-pub mod sheet;
-pub mod slider;
-pub mod slider_state;
-pub mod split_pane;
-pub mod split_pane_state;
+pub mod selection;
 pub mod table;
-pub mod tabs;
-#[cfg(feature = "overlays")]
-pub mod toast;
-pub mod tooltip;
-#[cfg(feature = "overlays")]
-pub mod tooltip_state;
 #[cfg(feature = "virtual-list")]
 pub mod virtual_list;
+
+pub use inputs::{actions, drag_drop, form_view, forms, radio, range_slider, slider, slider_state};
+pub use selection::listbox;
+#[cfg(feature = "overlays")]
+pub use selection::{combobox, combobox_state, select, select_state};
+#[cfg(feature = "overlays")]
+pub use date::{
+    calendar as date_picker_calendar, grid as date_picker_grid, input as date_picker_input,
+    picker as date_picker, range_state as date_picker_range_state, state as date_picker_state,
+};
+#[cfg(feature = "overlays")]
+pub use overlays::{bottom_sheet, bottom_sheet_state, dropdown, sheet};
+#[cfg(feature = "overlays")]
+pub(crate) use overlays::overlay_close;
+pub use feedback::{error_boundary, tooltip};
+#[cfg(feature = "overlays")]
+pub use feedback::{toast, tooltip_state};
+#[cfg(feature = "motion")]
+pub use layout::disclosure;
+pub use layout::{keyboard_avoiding, split_pane, split_pane_state, tabs};
 
 pub use actions::{Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, IconButton};
 #[cfg(feature = "overlays")]

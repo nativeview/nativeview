@@ -1,0 +1,151 @@
+//! `wasm_bindgen` [`WebAppController`] handle returned to browser callers and island hosts.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use nve_abi::SurfaceId;
+use nve_engine::Viewport;
+use wasm_bindgen::prelude::*;
+
+use crate::session::{WebAppSession, DEFAULT_SURFACE_ID};
+use super::api::{
+    active_shell_count, remove_active_shell_if_generation, set_hud_status, teardown_active_shell,
+};
+use super::hydrate::SsrRenderResult;
+#[cfg(feature = "multi-window")]
+use super::popup::unregister_surface_window;
+use super::snapshot::SnapshotTrigger;
+use super::wake::AsyncWakeHandle;
+
+#[wasm_bindgen]
+pub struct WebAppController {
+    pub(crate) app_name: &'static str,
+    pub(crate) mount_id: String,
+    pub(crate) surface_id: SurfaceId,
+    pub(crate) generation: u64,
+    pub(crate) restored_from_snapshot: bool,
+    pub(crate) suspended: Rc<Cell<bool>>,
+    pub(crate) async_wake: AsyncWakeHandle,
+    pub(crate) session: Rc<RefCell<WebAppSession>>,
+    pub(crate) snapshot_trigger: Option<SnapshotTrigger>,
+    #[cfg(feature = "app-kitchen-sink")]
+    pub(crate) tv_state: Option<super::tv::TvHandle>,
+}
+
+#[wasm_bindgen]
+impl WebAppController {
+    #[wasm_bindgen(getter)]
+    pub fn app_name(&self) -> String { self.app_name.to_string() }
+    #[wasm_bindgen(getter)]
+    pub fn mount_id(&self) -> String { self.mount_id.clone() }
+    #[wasm_bindgen(getter)]
+    pub fn surface_id(&self) -> u32 { self.surface_id.raw() }
+    pub fn node_count(&self) -> usize { self.session.borrow().node_count() }
+    pub fn render_html(&self) -> String { self.session.borrow().render_html() }
+    pub fn render_ssr_bundle(&self) -> SsrRenderResult {
+        SsrRenderResult::from_output(self.session.borrow().render_ssr())
+    }
+    pub fn is_hydrated(&self) -> bool { self.session.borrow().backend().hydration_report().hydrated }
+    pub fn hydration_mismatch_count(&self) -> usize {
+        self.session.borrow().backend().hydration_report().mismatches.len()
+    }
+
+    /// `node:expected->actual` per mismatch (`<missing>` = no SSR element, empty expected =
+    /// excess SSR element under `node`), for diagnosing a failed hydration.
+    pub fn hydration_mismatch_details(&self) -> String {
+        let session = self.session.borrow();
+        let mut out = String::new();
+        for m in &session.backend().hydration_report().mismatches {
+            let _ = std::fmt::Write::write_fmt(
+                &mut out,
+                format_args!("{}:{}->{} ", m.node_id.raw(), m.expected_tag, m.actual_tag),
+            );
+        }
+        out
+    }
+
+    pub fn hydration_adopted_count(&self) -> usize {
+        self.session.borrow().backend().hydration_report().adopted_nodes as usize
+    }
+    pub fn hydration_replaced_count(&self) -> usize {
+        self.session.borrow().backend().hydration_report().replaced_nodes as usize
+    }
+    pub fn hydration_seeded_rules(&self) -> usize {
+        self.session.borrow().backend().hydration_report().reused_css_rules as usize
+    }
+    pub fn stylesheet_rule_count(&self) -> usize {
+        self.session.borrow().backend().stylesheet().rule_count()
+    }
+    pub fn hydration_replayed_events(&self) -> usize {
+        self.session.borrow().backend().hydration_report().replayed_events as usize
+    }
+    pub fn hydration_reconciled_dirty_controls(&self) -> usize {
+        self.session.borrow().backend().hydration_report().reconciled_dirty_controls as usize
+    }
+    pub fn restored_from_snapshot(&self) -> bool { self.restored_from_snapshot }
+    pub fn save_snapshot_now(&self) -> bool {
+        self.snapshot_trigger.as_ref().is_some_and(|t| t.flush_now(true))
+    }
+    pub fn clear_snapshot(&self) {
+        if let Some(t) = self.snapshot_trigger.as_ref() { t.clear(); }
+    }
+    pub fn keyboard_inset_height(&self) -> f32 { self.session.borrow().backend().keyboard_insets().height }
+    pub fn keyboard_visible(&self) -> bool { self.session.borrow().backend().keyboard_insets().visible() }
+
+    pub fn dispatch_viewport_resize(&self, width: f32, height: f32) -> Result<bool, JsValue> {
+        let scale_factor = web_sys::window()
+            .map(|w| w.device_pixel_ratio() as f32)
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or(1.0);
+        self.session
+            .borrow_mut()
+            .resize_viewport(Viewport { width, height, scale_factor })
+            .map(|timing| timing.is_some())
+            .map_err(|e| JsValue::from_str(&format!("viewport resize failed: {e}")))
+    }
+
+    pub fn dispatch_keydown(&self, key: &str, meta: bool, ctrl: bool) -> Result<bool, JsValue> {
+        let changed = self
+            .session
+            .borrow_mut()
+            .dispatch_keydown(key, meta, ctrl)
+            .map(|timing| timing.is_some())
+            .map_err(|e| JsValue::from_str(&format!("keydown dispatch failed: {e}")))?;
+        if changed && let Some(t) = self.snapshot_trigger.as_ref() {
+            t.schedule_debounced();
+        }
+        Ok(changed)
+    }
+
+    pub fn set_suspended(&self, paused: bool) {
+        let was = self.suspended.replace(paused);
+        if let Ok(mut guard) = self.session.try_borrow_mut() {
+            guard.backend_mut().set_suspended(paused);
+            if was && !paused {
+                self.async_wake.wake();
+                let _ = self.async_wake.run_event_pump(&mut guard);
+            }
+        } else if was && !paused {
+            self.async_wake.wake();
+        }
+    }
+
+    pub fn unmount(&self) {
+        if let Some(shell) = remove_active_shell_if_generation(self.surface_id, self.generation) {
+            #[cfg(feature = "multi-window")]
+            if let Some(handle) = shell.window_handle {
+                unregister_surface_window(handle);
+            }
+            teardown_active_shell(shell);
+            if let Some(el) = web_sys::window()
+                .and_then(|w| w.document())
+                .and_then(|d| d.get_element_by_id(&self.mount_id))
+            {
+                el.set_text_content(None);
+            }
+            if self.surface_id == DEFAULT_SURFACE_ID && active_shell_count() == 0 {
+                set_hud_status("offline", "Unmounted");
+            }
+        }
+    }
+}

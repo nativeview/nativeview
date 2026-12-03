@@ -4,6 +4,21 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Embedded Typed Views for Web (React 19), React Native Fabric & NitroUI 0.3.0
+
+- **Pure-View Android `NveAndroidViewSurface` & Apple Binary Host Seam (Slice 1A — `981fd1a2a`, `0061c3139`)**:
+  - Extracted 12 pure-Android View/renderer classes from `hosts/android-shell` into `packages/core/host-android/src/main/java/dev/nve/android/` and introduced `NveAndroidViewSurface extends FrameLayout` (zero Jetpack Compose, zero AndroidX) with `attachApp`, `attachAppSymbol`, `pair`, `detachApp`, `unpair`, `setPropsBytes`, `dispatchCustomEvent`, `setOnEmittedEvent`, Model A `onMeasure` via `measureSurface`, and `destroy()`.
+  - Lifted validated custom symbol loading (`load_app_module_symbol`, `nve_get_interface` / `nve_get_interface_[A-Za-z0-9_]+`) into `packages/core/engine` (`StagedDylib`) and `packages/core/runtime`, eliminating hand-rolled JNI `dlopen`.
+  - Added Apple zero-boxing binary seam on `NveAppleComponentViewBase` / `NveAppleComponentHost` (`applyNvePropsBytes:`, `dispatchNveCustomEvent:payloadBytes:`, `onNveEventBytes`, dry-run `measureNveSurfaceWithMaxWidth:maxHeight:outSize:`, coalesced `onNveIntrinsicSizeInvalidated`, `attachNveSymbol:surfaceId:error:`).
+- **Unified `#[nve_hybrid_view]` Codegen Across 6 Export Targets & First-Class NitroUI 0.3.0 Target (Slice 1B — `165859cb6`, `441bf9eb1`, `2744f7c1d`, `c5afbec06`)**:
+  - Unified `rn`, `web`, `nitro-ui`, `swiftui`, `compose`, and `flutter` view export codegen onto `#[nve_hybrid_spec]` / `#[nve_hybrid_view]` (extended with `symbol = "..."`, dotted `namespace`, and `referenced_types`) and deleted the legacy JSON `NveExportSpec` path + `serde_json` dependency from `packages/core/codegen`.
+  - Upgraded `rn` (Fabric TS + iOS ObjC++ binary `BinWriter`/`BinReader` + `MeasureRuntime` + pure `NveAndroidViewSurface` Kotlin `ViewManager`/`ReactPackage`), `web` (Light DOM Custom Element + React `.generated.tsx` wrapper with StrictMode `_mountGen` and 53-bit-safe `Key64`), and added first-class `ExportTarget::NitroUi` (`margelo/nitro-ui` 0.3.0 bare Swift/Kotlin/TS/`nitro.json`).
+- **Turnkey `nve.toml` `[export]` Packaging & Shared `examples/embed-card` (Slice 3 & Track 4A/4B/4C — `0ab2852ab`, `9be6889ba`, `d0f43bea5`, `008fc900a`, `e74682cad`, `1d8b90f1c`, `8f3e3f9f6`, `9a2c94a22`)**:
+  - Added `nve.toml` `[export]` manifest config (`packages/tools/cli/src/manifest_export.rs`), `nve build --target web-pkg | rn-pkg | nitro-ui-pkg` (`packages/tools/cli/src/build/export_pkg/`), single combined iOS Rust staticlib (`lib<Mod>Core.a` inside `<Mod>.xcframework`, universal `arm64 + x86_64` simulator slices via `lipo`), `nve-dioxus` binary `HostProps`/`HostCommands` bridge, and shared `examples/embed-card` (`#[nve_hybrid_view(name = "EmbedCard")]`, `nve-svg`, `TypedStyle`, re-entrancy-safe `web_mount.rs`).
+  - Verified end-to-end across all three downstream host ecosystems: React 19.3 + Vite 6 + live headless Chrome CDP E2E (10/10 checks), React Native 0.79.7 Fabric (`pod install`, universal iOS Simulator `xcodebuild`, Android `assembleDebug` with zero Compose), and NitroUI 0.3.0 (`nitro-ui prepare`, `nitrogen`, `tsc --noEmit`, iOS Simulator `xcodebuild`, Android `assembleDebug`), plus `NveViewStyle.java` API 36 `setChecked(int)` reflection fallback (guarded on `SDK_INT >= 36`) and standalone `hosts/apple-common` SwiftPM header include path.
+
+---
+
 ## Live Progress SSoT, Benchmarks v2, Semantic Tables, Cross-Platform `nve-charts` & Modernized README
 
 - **4-Polarity Plugin SSR Theming, Zero-Clobber Hydration & Responsive Canvas (Slice 1 — `292a3f94e`, `4925be382`)**:

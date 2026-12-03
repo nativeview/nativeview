@@ -112,6 +112,8 @@ pub fn render_module(name: &CapName, req: &ModuleRequest, interface_id: Option<u
     let base_flags = [
         ("table", req.has_table()),
         ("direct", req.direct_spec),
+        ("component", req.component),
+        ("has_nve_metadata", req.direct_spec || req.has_table()),
         ("web", has(Leaf::Web)),
         ("skia", has(Leaf::Skia)),
         ("apple", has(Leaf::Apple)),

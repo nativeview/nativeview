@@ -2,7 +2,7 @@ package dev.nve.modules.gauge;
 
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.gauge.generated.NveGaugeTables;
 import java.util.Objects;
 
 /**
@@ -13,10 +13,10 @@ public final class GaugeModel {
 
     /** Visual presentation style matching {@code nve_gauge::GaugeStyle}. */
     public enum Style {
-        CIRCULAR(NveModuleTables.Values.GaugeStyle.CIRCULAR),
-        CIRCULAR_CAPACITY(NveModuleTables.Values.GaugeStyle.CIRCULAR_CAPACITY),
-        LINEAR(NveModuleTables.Values.GaugeStyle.LINEAR),
-        LINEAR_CAPACITY(NveModuleTables.Values.GaugeStyle.LINEAR_CAPACITY);
+        CIRCULAR(NveGaugeTables.Values.GaugeStyle.CIRCULAR),
+        CIRCULAR_CAPACITY(NveGaugeTables.Values.GaugeStyle.CIRCULAR_CAPACITY),
+        LINEAR(NveGaugeTables.Values.GaugeStyle.LINEAR),
+        LINEAR_CAPACITY(NveGaugeTables.Values.GaugeStyle.LINEAR_CAPACITY);
 
         public final int wireValue;
 
@@ -38,13 +38,13 @@ public final class GaugeModel {
 
         public static Style fromWire(int raw) {
             switch (raw) {
-                case NveModuleTables.Values.GaugeStyle.CIRCULAR_CAPACITY:
+                case NveGaugeTables.Values.GaugeStyle.CIRCULAR_CAPACITY:
                     return CIRCULAR_CAPACITY;
-                case NveModuleTables.Values.GaugeStyle.LINEAR:
+                case NveGaugeTables.Values.GaugeStyle.LINEAR:
                     return LINEAR;
-                case NveModuleTables.Values.GaugeStyle.LINEAR_CAPACITY:
+                case NveGaugeTables.Values.GaugeStyle.LINEAR_CAPACITY:
                     return LINEAR_CAPACITY;
-                case NveModuleTables.Values.GaugeStyle.CIRCULAR:
+                case NveGaugeTables.Values.GaugeStyle.CIRCULAR:
                 default:
                     return CIRCULAR;
             }
@@ -149,27 +149,27 @@ public final class GaugeModel {
     /** Decodes the {@code nve.gauge} row attached to {@code node} in {@code reader}. */
     public static GaugeModel decode(SceneReader reader, int node) {
         if (reader == null) return null;
-        return decode(reader, reader.findTable(NveModuleTables.Gauge.KEY), node);
+        return decode(reader, reader.findTable(NveGaugeTables.Gauge.KEY), node);
     }
 
     /** Decodes the {@code nve.gauge} row of {@code node} using an already-resolved {@link TableReader}. */
     public static GaugeModel decode(SceneReader reader, TableReader table, int node) {
         if (reader == null
                 || table == null
-                || !NveModuleTables.Gauge.KEY.equals(table.key())
-                || table.words() < NveModuleTables.Gauge.WORDS) {
+                || !NveGaugeTables.Gauge.KEY.equals(table.key())
+                || table.words() < NveGaugeTables.Gauge.WORDS) {
             return null;
         }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
-        final float value = table.f32(row, NveModuleTables.Gauge.VALUE);
-        final float min = table.f32(row, NveModuleTables.Gauge.MIN);
-        final float max = table.f32(row, NveModuleTables.Gauge.MAX);
-        final Style style = Style.fromWire(table.u32(row, NveModuleTables.Gauge.STYLE));
-        final String label = reader.text(table, row, NveModuleTables.Gauge.LABEL);
-        final String valueText = reader.text(table, row, NveModuleTables.Gauge.VALUE_TEXT);
-        final boolean hasTint = table.isPresent(row, NveModuleTables.Gauge.TINT);
-        final int tintRgba = hasTint ? table.color(row, NveModuleTables.Gauge.TINT) : 0;
+        final float value = table.f32(row, NveGaugeTables.Gauge.VALUE);
+        final float min = table.f32(row, NveGaugeTables.Gauge.MIN);
+        final float max = table.f32(row, NveGaugeTables.Gauge.MAX);
+        final Style style = Style.fromWire(table.u32(row, NveGaugeTables.Gauge.STYLE));
+        final String label = reader.text(table, row, NveGaugeTables.Gauge.LABEL);
+        final String valueText = reader.text(table, row, NveGaugeTables.Gauge.VALUE_TEXT);
+        final boolean hasTint = table.isPresent(row, NveGaugeTables.Gauge.TINT);
+        final int tintRgba = hasTint ? table.color(row, NveGaugeTables.Gauge.TINT) : 0;
         return new GaugeModel(value, min, max, style, label, valueText, hasTint, tintRgba);
     }
 }

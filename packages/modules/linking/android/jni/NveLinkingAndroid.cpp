@@ -1,5 +1,5 @@
 // The one Android Linking leaf (JNI half of `dev.nve.linking.LinkingNative`, linked into
-// `libnve_android_shell.so` and shared by `hosts/android-shell` and `hosts/compose-kit`): the
+// `libnve_android_shell.so` and shared by `hosts/android-shell` and `packages/packs/standard-android`): the
 // shared `IncomingUrls` contract queue for incoming deep links, and `Intent.ACTION_VIEW` /
 // `PackageManager` (via `LinkingNative.Opener` callbacks) for outgoing ones.
 #include <jni.h>

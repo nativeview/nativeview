@@ -3,7 +3,7 @@
 
 use nve_ui::Accent;
 
-use crate::ui_islands::IslandsSnapshot;
+use crate::ui::islands::IslandsSnapshot;
 
 use super::docs::{DocBlockKind, WorkspaceDoc, default_seed_docs};
 use super::shared::Shared;

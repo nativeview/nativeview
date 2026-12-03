@@ -20,3 +20,15 @@ workspace = true
 
 [package.metadata.nve]
 host_module = "blur"
+tables = ["BlurSurface"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "blur/apple"
+target = "nve::blur_apple"
+raw_targets = ["nve_blur_apple"]
+header = "\"NveAppleBlurSurfaceView.h\""
+objc = true
+factory = "nve::blur::apple::make_blur_table_plugin"

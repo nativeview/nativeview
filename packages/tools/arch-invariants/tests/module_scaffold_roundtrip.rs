@@ -25,6 +25,8 @@ use nve_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModulePlan, Mo
 fn probe_plans() -> Vec<ModulePlan> {
     let requests = [
         ModuleRequest::new("scaffold-probe-table", "Scaffold probe of a table module", vec![Leaf::Web, Leaf::Skia], false),
+        ModuleRequest::new("scaffold-probe-component", "Scaffold probe of a component module", vec![Leaf::Web, Leaf::Skia], false)
+            .with_component(true),
         ModuleRequest::new("scaffold-probe-direct", "Scaffold probe of a Direct-FFI module", Leaf::ALL.to_vec(), true),
         ModuleRequest::new("scaffold-probe-spec-only", "Scaffold probe of a spec-only Direct-FFI module", vec![], true),
     ];
@@ -174,9 +176,52 @@ fn scaffolded_modules_pass_every_repository_guard() {
         assert_eq!(entry.interface_id.is_some(), plan.request.direct_spec);
 
         let module_toml: toml::Table = plan.files.iter().find(|f| f.rel == format!("packages/modules/{}/Cargo.toml", plan.name.kebab)).expect("root crate").content.parse().expect("toml");
-        let swift_target = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nve")?.get("swift_target")?.as_str());
+        let nve_meta = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nve"));
+        let swift_target = nve_meta.and_then(|n| n.get("swift_target")?.as_str());
         let expected = plan.request.direct_spec.then(|| format!("Nve{}Apple", plan.name.pascal));
         assert_eq!(swift_target, expected.as_deref(), "[INV:module-scaffold-roundtrip] [package.metadata.nve] swift_target");
+        if plan.request.has_table() {
+            let tables: Vec<&str> = nve_meta
+                .and_then(|n| n.get("tables")?.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            assert_eq!(tables, vec![plan.name.pascal.as_str()], "[INV:module-scaffold-roundtrip] [package.metadata.nve] tables");
+            let cli_file = plan.files.iter().find(|f| f.rel == "packages/tools/cli/Cargo.toml").expect("cli Cargo.toml edit");
+            let cli_toml: toml::Table = cli_file.content.parse().expect("edited cli Cargo.toml parses");
+            let cli_deps = cli_toml["dependencies"].as_table().expect("cli dependencies");
+            let root_pkg = format!("nve-{}", plan.name.kebab);
+            assert!(cli_deps.contains_key(&root_pkg), "[INV:module-scaffold-roundtrip] cli/Cargo.toml missing {root_pkg}");
+        }
+        if plan.request.component {
+            let opt = nve_meta
+                .and_then(|n| n.get("component")?.get("optional")?.as_bool());
+            assert_eq!(opt, Some(true), "[INV:module-scaffold-roundtrip] [package.metadata.nve.component] optional");
+            let lib_rs = plan
+                .files
+                .iter()
+                .find(|f| f.rel == format!("packages/modules/{}/src/lib.rs", plan.name.kebab))
+                .expect("component src/lib.rs");
+            assert!(
+                lib_rs.content.contains("realization_priority = 100"),
+                "[INV:module-scaffold-roundtrip] --component must set realization_priority = 100 in {}",
+                lib_rs.rel
+            );
+            let ws = probe_dir(&format!("catalog-{}", plan.name.kebab));
+            for f in module_files(&plan) {
+                let p = ws.join(&f.rel);
+                fs::create_dir_all(p.parent().expect("parent")).expect("mkdir");
+                fs::write(p, &f.content).expect("write");
+            }
+            let catalog = nve_codegen::discover_module_catalog_in(&[ws.as_path(), &repo_root()])
+                .expect("[INV:module-scaffold-roundtrip] discover catalog with scaffolded --component");
+            let cmake = nve_codegen::generate_cmake_module_catalog(&catalog)
+                .expect("[INV:module-scaffold-roundtrip] emit catalog with scaffolded --component");
+            assert!(
+                cmake.content.contains(&plan.name.snake),
+                "[INV:module-scaffold-roundtrip] generated CMake catalog missing scaffolded component `{}`",
+                plan.name.snake
+            );
+        }
         if plan.request.direct_spec && plan.request.leaves.is_empty() {
             let rels: Vec<&str> = module_files(&plan).map(|f| f.rel.as_str()).collect();
             let spec = format!("packages/modules/{}/src/spec.rs", plan.name.kebab);
@@ -398,7 +443,7 @@ fn scaffolded_modules_build_lint_test_and_codegen() {
         };
         run(&format!("{} clippy", plan.name.kebab), cargo(&["clippy", "--offline", "--all-targets"]).args(["--", "-D", "warnings"]));
         run(&format!("{} test", plan.name.kebab), &mut cargo(&["test", "--offline", "--all-targets"]));
-        if plan.request.direct_spec {
+        if plan.request.direct_spec || plan.request.component {
             for check in [false, true] {
                 let mut cmd = Command::new(env!("CARGO"));
                 cmd.current_dir(&root).args(["run", "--locked", "--offline", "-q", "-p", "nve-cli", "--", "codegen", "abi", "--out"]).arg(&ws);
@@ -407,12 +452,24 @@ fn scaffolded_modules_build_lint_test_and_codegen() {
                 }
                 run(&format!("{} codegen abi{}", plan.name.kebab, if check { " --check" } else { "" }), &mut cmd);
             }
-            let swift = ws.join(format!(
-                "packages/modules/{}/apple/Sources/Nve{p}Apple/{p}HybridSpec.generated.swift",
-                plan.name.kebab,
-                p = plan.name.pascal
-            ));
-            assert!(swift.is_file(), "[INV:module-scaffold-roundtrip] codegen did not discover the scaffolded spec: no {}", swift.display());
+            if plan.request.direct_spec {
+                let swift = ws.join(format!(
+                    "packages/modules/{}/apple/Sources/Nve{p}Apple/{p}HybridSpec.generated.swift",
+                    plan.name.kebab,
+                    p = plan.name.pascal
+                ));
+                assert!(swift.is_file(), "[INV:module-scaffold-roundtrip] codegen did not discover the scaffolded spec: no {}", swift.display());
+            }
+            if plan.request.component {
+                let catalog_path = ws.join(nve_codegen::CMAKE_CATALOG_PATH);
+                let catalog_txt = fs::read_to_string(&catalog_path)
+                    .expect("[INV:module-scaffold-roundtrip] codegen did not emit NveModuleCatalog.generated.cmake");
+                assert!(
+                    catalog_txt.contains(&plan.name.snake),
+                    "[INV:module-scaffold-roundtrip] codegen catalog missing scaffolded component `{}`",
+                    plan.name.snake
+                );
+            }
         }
     }
 }

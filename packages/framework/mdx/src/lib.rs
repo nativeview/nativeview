@@ -9,17 +9,12 @@ pub mod codegen;
 mod directive;
 pub mod frontmatter;
 pub mod highlight;
-mod highlight_langs;
-mod highlight_scan;
 pub mod inline;
 mod mdx_tag;
 mod meta_toml;
 pub mod nav;
 pub mod parser;
-mod parser_blocks;
 pub mod search;
-mod search_codec;
-mod search_query;
 pub mod validate;
 
 pub use ast::{

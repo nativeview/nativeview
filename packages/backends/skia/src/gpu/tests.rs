@@ -470,27 +470,27 @@ fn cpu_skia_surface_plugin_preserves_transparent_background() {
     assert_eq!(out.get_rgb(12, 12), Some((0, 200, 100)));
 }
 
-#[path = "cache_invalidation_tests.rs"]
+#[path = "cache/invalidation_tests.rs"]
 mod cache_invalidation_tests;
 
-#[path = "cache_plugin_invalidation_tests.rs"]
+#[path = "cache/plugin_invalidation_tests.rs"]
 mod cache_plugin_invalidation_tests;
 
-#[path = "cache_pass2_tests.rs"]
+#[path = "cache/pass2_tests.rs"]
 mod cache_pass2_tests;
 
-#[path = "cache_pass3_tests.rs"]
+#[path = "cache/pass3_tests.rs"]
 mod cache_pass3_tests;
 
-#[path = "cache_parity_tests.rs"]
+#[path = "cache/parity_tests.rs"]
 mod cache_parity_tests;
 
 #[path = "parity_tests.rs"]
 mod parity_tests;
 
-#[path = "plugin_pictures_tests.rs"]
+#[path = "plugin/tests.rs"]
 mod plugin_pictures_tests;
 
 #[cfg(all(feature = "skia-metal", target_os = "macos"))]
-#[path = "plugin_pictures_metal_tests.rs"]
+#[path = "plugin/metal_tests.rs"]
 mod plugin_pictures_metal_tests;

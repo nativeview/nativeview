@@ -273,7 +273,7 @@ public struct NveChartModel: Hashable, Sendable {
         node: Int,
         resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> Bool) -> Bool
     ) -> NveChartModel? {
-        guard let table = reader.table(key: NveModuleTables.Chart.key) else { return nil }
+        guard let table = reader.table(key: NveChartsTables.Chart.key) else { return nil }
         return decode(reader: reader, table: table, node: node, resourcePayload: resourcePayload)
     }
 
@@ -284,8 +284,8 @@ public struct NveChartModel: Hashable, Sendable {
         node: Int,
         resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> Bool) -> Bool
     ) -> NveChartModel? {
-        guard table.key == NveModuleTables.Chart.key,
-              table.words >= NveModuleTables.Chart.words,
+        guard table.key == NveChartsTables.Chart.key,
+              table.words >= NveChartsTables.Chart.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row, resolveText: { reader.text($0) }, resourcePayload: resourcePayload)
@@ -298,9 +298,9 @@ public struct NveChartModel: Hashable, Sendable {
         resolveText: (StrSpan) -> String?,
         resourcePayload: (UInt32, (UnsafeRawBufferPointer) -> Bool) -> Bool
     ) -> NveChartModel? {
-        guard table.key == NveModuleTables.Chart.key,
-              table.words >= NveModuleTables.Chart.words,
-              let specId = table.resource(row, NveModuleTables.Chart.spec),
+        guard table.key == NveChartsTables.Chart.key,
+              table.words >= NveChartsTables.Chart.words,
+              let specId = table.resource(row, NveChartsTables.Chart.spec),
               specId != 0
         else { return nil }
 
@@ -312,7 +312,7 @@ public struct NveChartModel: Hashable, Sendable {
         guard specFound, let spec = decodedSpec else { return nil }
 
         var palette = NveChartPalette.defaultDark
-        if let paletteId = table.resource(row, NveModuleTables.Chart.palette), paletteId != 0 {
+        if let paletteId = table.resource(row, NveChartsTables.Chart.palette), paletteId != 0 {
             var parsedPalette: NveChartPalette?
             let palFound = resourcePayload(paletteId) { raw in
                 parsedPalette = NveChartPalette.decode(bytes: raw)
@@ -323,8 +323,8 @@ public struct NveChartModel: Hashable, Sendable {
             }
         }
 
-        let title = table.str(row, NveModuleTables.Chart.title).flatMap(resolveText) ?? ""
-        let ariaLabel = table.str(row, NveModuleTables.Chart.ariaLabel).flatMap(resolveText) ?? ""
+        let title = table.str(row, NveChartsTables.Chart.title).flatMap(resolveText) ?? ""
+        let ariaLabel = table.str(row, NveChartsTables.Chart.ariaLabel).flatMap(resolveText) ?? ""
         return NveChartModel(spec: spec, palette: palette, title: title, ariaLabel: ariaLabel)
     }
 

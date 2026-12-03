@@ -114,7 +114,7 @@ public struct NveWidgetActionDescriptor: Hashable, Sendable {
     public var actionId: UInt64
     public var schemaHash: UInt64
     public var flags: UInt32
-    public var codec: NveWidgetActionCodec
+    public var codec: NveWidgetsTables.Values.WidgetActionCodec
     public var route: String
     /// Canonical Base64 encoding of the unpadded `WidgetActionPayload` bytes.
     public var payloadB64: String
@@ -125,7 +125,7 @@ public struct NveWidgetActionDescriptor: Hashable, Sendable {
         actionId: UInt64,
         schemaHash: UInt64,
         flags: UInt32 = 0,
-        codec: NveWidgetActionCodec = .nveCodec,
+        codec: NveWidgetsTables.Values.WidgetActionCodec = .nveCodec,
         route: String = "",
         payloadB64: String = "",
         toggleTargetValue: Bool? = nil
@@ -156,7 +156,7 @@ public struct NveWidgetNodeStyle: Hashable, Sendable {
     public var accentable: Bool
     public var privacySensitive: Bool
     public var containerRelativeShape: Bool
-    public var imageAccentMode: NveImageAccentMode
+    public var imageAccentMode: NveWidgetsTables.Values.ImageAccentMode
     public var accessibilityLabel: String?
     public var action: NveWidgetActionDescriptor?
     public var disabled: Bool
@@ -176,7 +176,7 @@ public struct NveWidgetNodeStyle: Hashable, Sendable {
         accentable: Bool = false,
         privacySensitive: Bool = false,
         containerRelativeShape: Bool = false,
-        imageAccentMode: NveImageAccentMode = .auto,
+        imageAccentMode: NveWidgetsTables.Values.ImageAccentMode = .auto,
         accessibilityLabel: String? = nil,
         action: NveWidgetActionDescriptor? = nil,
         disabled: Bool = false,

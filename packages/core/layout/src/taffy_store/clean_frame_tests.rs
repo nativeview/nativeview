@@ -518,8 +518,8 @@ fn style_view_fits_in_64_bytes_and_state_box_patch_flag_is_exact() {
     use nve_tables::interaction::{InteractionState, StateStyleRule};
     use nve_tables::tables::{ContainerType, Display, Interaction, Position, StateRules, Visual};
 
-    use super::responsive_sync::NodeStyleFlags;
-    use super::style_view::StyleView;
+    use super::responsive::sync::NodeStyleFlags;
+    use super::style::StyleView;
 
     assert!(
         core::mem::size_of::<StyleView<'_>>() <= 64,

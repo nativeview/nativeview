@@ -16,3 +16,8 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nve]
+swift_target = "NveToggleApple"
+java_package = "dev.nve.modules.toggle"
+tables = ["Toggle"]

@@ -441,10 +441,10 @@ final class NveChartsAppleTests: XCTestCase {
                             try pages.withUnsafeBufferPointer { pp in
                                 try textBytes.withUnsafeBufferPointer { tbp in
                                     var tv = ChartTestTableView(
-                                        key_lo: NveModuleTables.Chart.key.lo,
-                                        key_hi: NveModuleTables.Chart.key.hi,
+                                        key_lo: NveChartsTables.Chart.key.lo,
+                                        key_hi: NveChartsTables.Chart.key.hi,
                                         slot: slot,
-                                        words: UInt32(NveModuleTables.Chart.words),
+                                        words: UInt32(NveChartsTables.Chart.words),
                                         row_count: 1,
                                         row_index_dir_len: 1,
                                         row_index_page_count: 1,

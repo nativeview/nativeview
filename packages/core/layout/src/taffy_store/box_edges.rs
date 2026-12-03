@@ -15,7 +15,7 @@ use crate::{
     SurfaceMeasure, TextMeasurer, TopLayerIndex,
 };
 
-use super::container_scope::committed_container_env;
+use super::container::scope::committed_container_env;
 use super::dry_run::InheritView;
 use super::{TaffyStoreLayout, gen_tag};
 use nve_tables::container::ContainerEnv;
