@@ -1286,7 +1286,7 @@ dependencies = [
 [[package]]
 name = "dioxus-core"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
+source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "anyhow",
  "const_format",
@@ -1306,7 +1306,7 @@ dependencies = [
 [[package]]
 name = "dioxus-core-macro"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
+source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "convert_case",
  "dioxus-rsx",
@@ -1318,12 +1318,12 @@ dependencies = [
 [[package]]
 name = "dioxus-core-types"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
+source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 
 [[package]]
 name = "dioxus-rsx"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
+source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "proc-macro2",
  "proc-macro2-diagnostics",
@@ -1335,7 +1335,7 @@ dependencies = [
 [[package]]
 name = "dioxus-signals"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
+source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "dioxus-core",
  "futures-channel",
@@ -1775,7 +1775,7 @@ dependencies = [
 [[package]]
 name = "generational-box"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
+source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "parking_lot",
  "tracing",
@@ -6506,7 +6506,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 [[package]]
 name = "subsecond"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
+source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "libc",
  "libloading 0.8.9",
@@ -6520,7 +6520,7 @@ dependencies = [
 [[package]]
 name = "subsecond-types"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
+source = "git+https://github.com/nativeview/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "serde",
 ]

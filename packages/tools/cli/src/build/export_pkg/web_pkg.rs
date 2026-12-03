@@ -1,5 +1,5 @@
 //! Turnkey `--target web-pkg` builder: WASM cdylib + `wasm-bindgen --target web` +
-//! `generate_export_web_component` + vendored `@nve/host` erasable TS runtime + npm manifests.
+//! `generate_export_web_component` + vendored `@nativeview/host` erasable TS runtime + npm manifests.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -66,7 +66,7 @@ pub(crate) fn format_web_pkg_plan(
         plan.out_dir.display()
     ));
     out.push_str(&format!(
-        "[4/4] Stage @nve/host & package manifests\n  host {}/vendor/nve-host\n  pkg  {}/package.json\n  tsc  {}/tsconfig.json\n",
+        "[4/4] Stage @nativeview/host & package manifests\n  host {}/vendor/nve-host\n  pkg  {}/package.json\n  tsc  {}/tsconfig.json\n",
         plan.out_dir.display(),
         plan.out_dir.display(),
         plan.out_dir.display(),
@@ -92,7 +92,7 @@ pub(crate) fn build_web_pkg(
     let wasm_bindgen = web_shell::verify_wasm_bindgen_for(&app.workspace_root, sdk_root.path())?;
     web_shell::ensure_wasm32_target(&app.manifest_dir)?;
 
-    println!("==> Ensuring generated @nve/host ABI TypeScript files...");
+    println!("==> Ensuring generated @nativeview/host ABI TypeScript files...");
     crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
 
     println!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name);
@@ -114,7 +114,7 @@ pub(crate) fn build_web_pkg(
     for view in &ctx.spec.views {
         let generated = nve_codegen::generate_export_web_component(&ctx.spec, view)
             .map_err(|e| format!("export_web_component failed for '{}': {e}", view.name))?;
-        let element_js = generated.element_js.content.replace("from '@nve/host';", "from '#nve-host';");
+        let element_js = generated.element_js.content.replace("from '@nativeview/host';", "from '#nve-host';");
         write_text_file(&src_dir.join(&generated.element_js.relative_path), &element_js)?;
         write_text_file(
             &src_dir.join(&generated.types_dts.relative_path),
@@ -127,7 +127,7 @@ pub(crate) fn build_web_pkg(
     }
     write_text_file(&src_dir.join("index.ts"), &emit_web_pkg_index_ts(&ctx.spec))?;
 
-    println!("==> Staging @nve/host erasable TypeScript runtime...");
+    println!("==> Staging @nativeview/host erasable TypeScript runtime...");
     let host_ts_root = sdk_root.path().join("packages").join("core").join("host-ts");
     let vendor_host = out_dir.join("vendor").join("nve-host");
     stage_nve_host_ts(&host_ts_root, &vendor_host)?;
@@ -148,7 +148,7 @@ pub(crate) fn build_web_pkg(
 fn stage_nve_host_ts(host_ts_root: &Path, dst: &Path) -> Result<(), String> {
     let pkg_json = host_ts_root.join("package.json");
     if !pkg_json.is_file() {
-        return Err(format!("@nve/host package.json not found at '{}'", pkg_json.display()));
+        return Err(format!("@nativeview/host package.json not found at '{}'", pkg_json.display()));
     }
     fs::create_dir_all(dst).map_err(|e| format!("failed to create '{}': {e}", dst.display()))?;
     fs::copy(&pkg_json, dst.join("package.json")).map_err(|e| {

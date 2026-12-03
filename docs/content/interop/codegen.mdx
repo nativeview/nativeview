@@ -25,7 +25,7 @@ Generated files follow the `.generated.<ext>` convention (and the Java `dev.nve.
 | Swift | `CNveAbi` (imports the host-cxx header in place), `NveAbiConsts.generated.swift` + `NveTables.generated.swift` (pure Swift) | `NveHost` (SwiftPM) |
 | Java / Kotlin | `dev.nve.host.generated.{NveAbi,NveTables}` | `dev.nve.host` |
 | Dart | `nve_abi_const.generated.dart` + `nve_tables.generated.dart` (web-safe), `nve_abi_ffi.generated.dart` (`dart:ffi`) | `package:nve_host` |
-| TypeScript | `nve_abi.generated.ts`, `nve_tables.generated.ts` | `@nve/host` |
+| TypeScript | `nve_abi.generated.ts`, `nve_tables.generated.ts` | `@nativeview/host` |
 
 Every 64-bit value in Dart and TypeScript is a `Key64` of two `u32` halves, so no literal above 2^53 reaches a JavaScript number.
 
@@ -58,7 +58,7 @@ Take a Rust `#[nve_hybrid_spec]` file declaring one or more `#[nve_hybrid_view]`
 | :--- | :--- | :--- |
 | `rn` | `<Name>NativeComponent.generated.ts`, `<Name>ComponentView.generated.mm`, `<Name>ViewManager.generated.kt`, `<Name>ReactPackage.generated.kt`, `<Name>RnwComponentView.generated.hpp` | Binary `RCTNveComponentView` (iOS), pure-`FrameLayout` `NveAndroidViewSurface` (Android, zero Compose), and `hosts/windows-shell` (RNW) |
 | `nitro-ui` | `src/specs/Native<Name>.nitro.ts`, `src/<Name>.ts`, `ios/HybridNative<Name>.swift`, `android/.../HybridNative<Name>.kt`, `nitro.json` | `margelo/nitro-ui` 0.3.0 bare view module over `RCTNveComponentView` (iOS) and `NveAndroidViewSurface` (Android) |
-| `web` | Light-DOM Custom Element `<nve-...>.generated.js` + `.generated.d.ts` + typed React `<Name>.generated.tsx` | `wasm-bindgen` `nve-web-shell` + `@nve/host` binary codecs |
+| `web` | Light-DOM Custom Element `<nve-...>.generated.js` + `.generated.d.ts` + typed React `<Name>.generated.tsx` | `wasm-bindgen` `nve-web-shell` + `@nativeview/host` binary codecs |
 | `swiftui` | Typed SwiftUI `View` + `NveDirectEncodable` props struct | `NveSwiftUI.NveSurfaceRepresentable` |
 | `compose` | Typed Kotlin `@Composable` wrapper | `dev.nve.compose.NveSurface` |
 | `flutter` | Typed Dart `StatefulWidget` + `dart:ffi` wrapper | `package:nve_flutter/nve_flutter.dart` (`NveCanvasView` + `NveCanvasController`) |

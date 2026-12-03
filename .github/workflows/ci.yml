@@ -168,7 +168,7 @@ jobs:
             --content docs/content \
             --out dist/docs \
             --base-path /native-view-engine \
-            --site-url https://samuelscheit.github.io/native-view-engine \
+            --site-url https://nativeview.github.io/native-view-engine \
             --web-shell-dist hosts/web-shell
           node examples/nve-docs-site/e2e/run_docs_e2e.mjs dist/docs --base-path /native-view-engine --shots-dir /tmp/nve-landing-shots
 

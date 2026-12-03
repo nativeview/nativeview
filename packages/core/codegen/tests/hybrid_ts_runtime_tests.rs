@@ -1,6 +1,6 @@
 //! Real `tsc` + Node runtime verification tests for TypeScript Hybrid FFI codegen
 //! (`targets/typescript/hybrid`) and Web Component codegen (`targets/typescript/web_component`)
-//! backed by the static `@nve/host` runtime (`packages/core/host-ts`).
+//! backed by the static `@nativeview/host` runtime (`packages/core/host-ts`).
 
 mod common;
 
@@ -34,7 +34,7 @@ fn generated_ts_hybrid_reuses_host_ts_with_erasable_syntax_and_zero_duplication(
     assert_eq!(ts_out.files.len(), 1);
     let src = &ts_out.files[0].content;
 
-    assert!(src.contains("import * as _nve from '@nve/host';"));
+    assert!(src.contains("import * as _nve from '@nativeview/host';"));
     assert!(src.contains("new _nve.Key64("));
     assert!(src.contains("DynamicValue"));
     assert!(src.contains("_nve.wasmCallBin("));
@@ -91,7 +91,7 @@ pub mod ledger_defaults {
 
     assert!(js.contains("BinWriter"));
     assert!(js.contains("BinReader"));
-    assert!(js.contains("from '@nve/host';"));
+    assert!(js.contains("from '@nativeview/host';"));
     assert!(!js.contains("attachShadow"), "must mount in Light DOM");
     // `f64` with integer default emits a JS float number literal, never a BigInt `...n`.
     assert!(js.contains("'scale': 1.0,"));
@@ -212,7 +212,7 @@ import {
   HybridError,
   HybridStatus,
   encodeJsValue,
-} from '@nve/host';
+} from '@nativeview/host';
 import {
   CryptoHybridClient,
   HashAlgorithm,
@@ -980,7 +980,7 @@ export function checkProps(el: LedgerWidgetElement): LedgerWidgetProps {
         &runner,
         r#"
 import assert from 'node:assert/strict';
-import { BinCodecError, BinWriter, decodeJsValue } from '@nve/host';
+import { BinCodecError, BinWriter, decodeJsValue } from '@nativeview/host';
 
 const registry = new Map();
 const dispatched = [];

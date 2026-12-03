@@ -1,4 +1,4 @@
-//! TypeScript `NveBinValue` encoders, decoders, and type helpers over `@nve/host`'s
+//! TypeScript `NveBinValue` encoders, decoders, and type helpers over `@nativeview/host`'s
 //! `BinWriter` / `BinReader` / `DynamicValue`.
 
 use crate::writer::CodeWriter;

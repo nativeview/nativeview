@@ -354,7 +354,7 @@ fun main() {
 "#;
 
 const TS_PARITY_TS: &str = r#"
-import * as _nve from '@nve/host';
+import * as _nve from '@nativeview/host';
 import {
   BatchKvBatch,
   DesktopMenuBatch,
@@ -961,7 +961,7 @@ fun main(args: Array<String>) {
         std::fs::write(
             &ts_bench,
             r#"
-import * as _nve from '@nve/host';
+import * as _nve from '@nativeview/host';
 import { W } from './bench_wasm.ts';
 import { BatchKvBatch, BatchKvDirectWasmClient, type BatchKvDirectWasmExports } from './batch_services_hybrid.generated.ts';
 

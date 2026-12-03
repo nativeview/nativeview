@@ -137,6 +137,7 @@ members = [
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+repository = "https://github.com/nativeview/native-view-engine"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -371,11 +372,11 @@ strip = "debuginfo"
 # and subsecond's wasm32 loader behind `wasm-patching`.
 # Every crate of the dioxus workspace that we link is patched so `cargo tree -d` shows one copy.
 [patch.crates-io]
-dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-types = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-rsx = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-signals = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-generational-box = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-subsecond = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-subsecond-types = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-macro = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-rsx = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-signals = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+generational-box = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+subsecond = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+subsecond-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }

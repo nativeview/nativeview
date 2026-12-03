@@ -442,12 +442,12 @@ pub fn run_ts_driver(dir: &Path, vec_dir: &Path, ts_code: &str) {
     let gen_path = tdir.join("host_ts_pkg/src/generated/nve_text_scene.generated.ts");
     std::fs::write(&gen_path, ts_code).expect("write ts gen");
     std::fs::write(
-        tdir.join("node_modules/@nve/host/src/generated/nve_text_scene.generated.ts"),
+        tdir.join("node_modules/@nativeview/host/src/generated/nve_text_scene.generated.ts"),
         ts_code,
     )
     .expect("write ts gen mirror");
 
-    // Strict `tsc --noEmit` over the generated TypeScript file and `@nve/host` runtime modules.
+    // Strict `tsc --noEmit` over the generated TypeScript file and `@nativeview/host` runtime modules.
     let tsconfig = tdir.join("tsconfig.json");
     std::fs::write(
         &tsconfig,

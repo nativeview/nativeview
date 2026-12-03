@@ -73,7 +73,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     )
     .expect("web-pkg dry-run");
     assert!(web_plan.contains("Export Package Plan (web-pkg)"));
-    assert!(web_plan.contains("@nve/embed-card@0.1.0"));
+    assert!(web_plan.contains("@nativeview/embed-card@0.1.0"));
     assert!(web_plan.contains("views:    EmbedCard"));
     assert!(web_plan.contains("wasm-bindgen --target web --out-name embed_card_web"));
     assert!(web_plan.contains("vendor/nve-host"));
@@ -185,7 +185,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     // 1. web-pkg manifests
     let web_pkg_json: Value =
         serde_json::from_str(&emit_web_pkg_package_json(&ctx).unwrap()).expect("web package.json");
-    assert_eq!(web_pkg_json["name"], "@nve/embed-card");
+    assert_eq!(web_pkg_json["name"], "@nativeview/embed-card");
     assert_eq!(web_pkg_json["type"], "module");
     assert_eq!(web_pkg_json["imports"]["#nve-host"], "./vendor/nve-host/src/index.ts");
     assert!(web_pkg_json.get("dependencies").is_none());

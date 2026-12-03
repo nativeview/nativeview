@@ -2,7 +2,7 @@
 
 **Native View Engine (`nve`)** is a native-speed, multi-backend cross-platform UI engine written in Rust and C++20. Write declarative UI once in Rust (Dioxus 0.7 `rsx!` + fine-grained signals, or any custom frontend) and drive **real platform-native views**, **GPU/Skia canvases**, and **Web WASM + Semantic HTML5 SSR** from one zero-copy binary ABI — with sub-second agentic hot reload and zero JS VM overhead.
 
-[Documentation](https://samuelscheit.github.io/native-view-engine/docs) · [Live Progress](https://samuelscheit.github.io/native-view-engine/progress) · [Live Benchmarks](https://samuelscheit.github.io/native-view-engine/benchmarks) · [Examples](https://samuelscheit.github.io/native-view-engine/examples) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/BACKLOG.md)
+[Documentation](https://nativeview.github.io/native-view-engine/docs) · [Live Progress](https://nativeview.github.io/native-view-engine/progress) · [Live Benchmarks](https://nativeview.github.io/native-view-engine/benchmarks) · [Examples](https://nativeview.github.io/native-view-engine/examples) · [Changelog](docs/CHANGELOG.md) · [Roadmap](docs/BACKLOG.md)
 
 > [!WARNING]
 > This project is actively under construction. Everything is tracked honestly on an L0–L4 rubric in [`docs/progress.json`](docs/progress.json): **89 / 103 tracked packages are at L2 Working Core (86%)**, **14 at L1 Prototype**, **0 L0 stubs**, and **0% at L3–L4** (pending multi-OS hardware QA).
@@ -14,11 +14,11 @@
 
 ## Live Project Progress & L0–L4 Maturity
 
-<a href="https://samuelscheit.github.io/native-view-engine/progress">
+<a href="https://nativeview.github.io/native-view-engine/progress">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://samuelscheit.github.io/native-view-engine/assets/readme-progress-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://samuelscheit.github.io/native-view-engine/assets/readme-progress-light.svg">
-    <img alt="Native View Engine live progress dashboard: L0-L4 readiness, 103-package treemap, and maturity trends" src="https://samuelscheit.github.io/native-view-engine/assets/readme-progress-light.svg" width="920">
+    <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.github.io/native-view-engine/assets/readme-progress-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://nativeview.github.io/native-view-engine/assets/readme-progress-light.svg">
+    <img alt="Native View Engine live progress dashboard: L0-L4 readiness, 103-package treemap, and maturity trends" src="https://nativeview.github.io/native-view-engine/assets/readme-progress-light.svg" width="920">
   </picture>
 </a>
 
@@ -28,11 +28,11 @@
 
 Real measured medians from [`benchmarks/baseline.json`](benchmarks/baseline.json) (`cargo nve bench` on Apple M1 Ultra + C++20 `nve_host_cxx_bench --json`) and deterministic `NVE2` wire sizes in [`benchmarks/history.jsonl`](benchmarks/history.jsonl):
 
-<a href="https://samuelscheit.github.io/native-view-engine/benchmarks">
+<a href="https://nativeview.github.io/native-view-engine/benchmarks">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://samuelscheit.github.io/native-view-engine/assets/readme-benchmarks-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="https://samuelscheit.github.io/native-view-engine/assets/readme-benchmarks-light.svg">
-    <img alt="Native View Engine live cross-layer benchmarks, WASM Brotli budget gauge, and trend chart" src="https://samuelscheit.github.io/native-view-engine/assets/readme-benchmarks-light.svg" width="920">
+    <source media="(prefers-color-scheme: dark)" srcset="https://nativeview.github.io/native-view-engine/assets/readme-benchmarks-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="https://nativeview.github.io/native-view-engine/assets/readme-benchmarks-light.svg">
+    <img alt="Native View Engine live cross-layer benchmarks, WASM Brotli budget gauge, and trend chart" src="https://nativeview.github.io/native-view-engine/assets/readme-benchmarks-light.svg" width="920">
   </picture>
 </a>
 
@@ -150,8 +150,8 @@ cargo run --locked -p nve-docs-site --bin nve-docs-site -- build --out dist/docs
 
 ## Documentation, Progress & Roadmap
 
-- [Live Progress Dashboard](https://samuelscheit.github.io/native-view-engine/progress) · Machine-readable SSoT: [`docs/progress.json`](docs/progress.json) & [`docs/progress-history.jsonl`](docs/progress-history.jsonl)
-- [Live Benchmarks Dashboard](https://samuelscheit.github.io/native-view-engine/benchmarks) · Baselines: [`benchmarks/baseline.json`](benchmarks/baseline.json) & [`benchmarks/history.jsonl`](benchmarks/history.jsonl)
+- [Live Progress Dashboard](https://nativeview.github.io/native-view-engine/progress) · Machine-readable SSoT: [`docs/progress.json`](docs/progress.json) & [`docs/progress-history.jsonl`](docs/progress-history.jsonl)
+- [Live Benchmarks Dashboard](https://nativeview.github.io/native-view-engine/benchmarks) · Baselines: [`benchmarks/baseline.json`](benchmarks/baseline.json) & [`benchmarks/history.jsonl`](benchmarks/history.jsonl)
 - [Architecture & Multi-Backend Design](docs/architecture.md)
 - [Iteration Speed & Hot-Reload Playbook](docs/iteration-speed.md)
 - [Open Prioritized Backlog](docs/BACKLOG.md) & [Shipped Changelog](docs/CHANGELOG.md)

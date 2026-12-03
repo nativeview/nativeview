@@ -120,7 +120,7 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
             "--base-path",
             "/native-view-engine",
             "--site-url",
-            "https://samuelscheit.github.io/native-view-engine",
+            "https://nativeview.github.io/native-view-engine",
             "--out",
         ])
         .arg(&out_dir)
@@ -150,13 +150,13 @@ fn docs_build_skip_wasm_emits_all_30_semantic_html_pages_sitemap_and_search_inde
 
     // Verify sitemap contains canonical URLs for Landing, Examples, and /docs/**
     let sitemap = fs::read_to_string(out_dir.join("sitemap.xml")).expect("read sitemap.xml");
-    assert!(sitemap.contains("https://samuelscheit.github.io/native-view-engine/</loc>"));
-    assert!(sitemap.contains("https://samuelscheit.github.io/native-view-engine/examples/</loc>"));
+    assert!(sitemap.contains("https://nativeview.github.io/native-view-engine/</loc>"));
+    assert!(sitemap.contains("https://nativeview.github.io/native-view-engine/examples/</loc>"));
     assert!(
-        sitemap.contains("https://samuelscheit.github.io/native-view-engine/examples/studio/</loc>")
+        sitemap.contains("https://nativeview.github.io/native-view-engine/examples/studio/</loc>")
     );
     assert!(
-        sitemap.contains("https://samuelscheit.github.io/native-view-engine/docs/guides/ui-components/</loc>")
+        sitemap.contains("https://nativeview.github.io/native-view-engine/docs/guides/ui-components/</loc>")
     );
 
     // Verify all 35 HTML files exist:
