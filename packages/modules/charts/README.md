@@ -12,3 +12,6 @@ Defines:
 
 - `packages/modules/charts/web` (`nve-charts-web`) — `WebTableSystem` with deduplicated CSS variables, nested hover/focus crosshair rules, and 4-polarity SSR style diffing.
 - `packages/modules/charts/skia` (`nve-charts-skia`) — `SkiaTableSystem` painting all chart kinds natively onto `PluginCanvas` + `PluginPictureCache`.
+- `packages/modules/charts/apple` (`NveChartsApple`, `Package.swift`) — Swift 6 native **Swift Charts** leaf (`NveChartModel`, `NveChartLayout`, `NveChartView`, VoiceOver `AXChartDescriptorRepresentable`) consuming generated `NveChartSpec` and `NveModuleTables.Chart`.
+- `packages/modules/charts/android` (`dev.nve.modules.charts`) — Zero-AndroidX Java 11 Android library (`ChartModel`, `ChartLayout`, `ChartCanvasView` reusable from classic `View` and Jetpack Compose `Canvas`) consuming generated `NveChartSpec` and `NveModuleTables.Chart`.
+- `packages/modules/charts/cxx` (`nve_charts_cxx`) — Header-only C++20 leaf (`nve/charts/chart_model.hpp`: `ChartTable`, `ChartPalette`, zero-copy `std::string_view` visitor & model wrapper) consuming generated `nve_chart_spec.generated.hpp` and `nve_charts_tables.generated.h`.

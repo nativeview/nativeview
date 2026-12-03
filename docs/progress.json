@@ -491,13 +491,16 @@
         "level": "L2",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
+          "apple": "verified",
+          "cxx": "verified",
           "skia": "verified",
           "web": "verified"
         },
         "disposition": "keep-and-harden",
-        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, and 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text.",
+        "summary": "Standalone pure-spec nve.chart NveTable + ChartSpec (CHART_SPEC_CODEC_DESC with StrSlice generating C++20/Swift/Java/Dart/TS decoders) + ChartPalette, linear/log10 nice-tick axes, Bruls-Huizing-van Wijk nested squarified treemaps, dual-mode GitHub-safe standalone & CSP-safe Web SVG emitter, 4-polarity SSR diffed nve-charts-web leaf, 0-alloc warm-frame nve-charts-skia leaf over PluginCanvas text, plus native Apple Swift Charts (NveChartsApple), Android Canvas/Compose (dev.nve.modules.charts), and zero-copy C++20 (nve_charts_cxx) host leaves.",
         "gaps": [
-          "Native apple (Swift Charts), android (Compose), and cxx host leaves remain open for Slice 5B."
+          "End-to-end host integration wiring (iOS/macOS SwiftUI host, Android Compose host, and cross-host pixel parity goldens) remain open for L3-L4."
         ]
       },
       {

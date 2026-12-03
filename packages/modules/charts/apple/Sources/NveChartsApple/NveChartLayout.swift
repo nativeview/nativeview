@@ -1,0 +1,338 @@
+import Foundation
+
+/// Normalized `[0..1]×[0..1]` rectangle matching `nve_charts::NormRect`.
+public struct NveNormRect: Hashable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let w: Double
+    public let h: Double
+
+    public static let unit = NveNormRect(x: 0, y: 0, w: 1, h: 1)
+    public static let zero = NveNormRect(x: 0, y: 0, w: 0, h: 0)
+
+    public init(x: Double, y: Double, w: Double, h: Double) {
+        self.x = x
+        self.y = y
+        self.w = w
+        self.h = h
+    }
+
+    public func inset(dx: Double, dy: Double) -> NveNormRect {
+        NveNormRect(
+            x: x + dx,
+            y: y + dy,
+            w: Swift.max(0, w - dx * 2),
+            h: Swift.max(0, h - dy * 2)
+        )
+    }
+}
+
+/// Computed normalized `[0..1]×[0..1]` layout for one treemap group.
+public struct NveTreemapGroupLayout: Hashable, Sendable, Identifiable {
+    public var id: Int { groupIdx }
+    public let groupIdx: Int
+    public let label: String
+    public let colorSlot: NveChartColorSlot
+    public let rect: NveNormRect
+    public let headerRect: NveNormRect
+    public let contentRect: NveNormRect
+    public let showHeader: Bool
+}
+
+/// Computed normalized `[0..1]×[0..1]` layout for one treemap leaf tile.
+public struct NveTreemapTileLayout: Hashable, Sendable, Identifiable {
+    public var id: String { "\(groupIdx):\(itemIdx)" }
+    public let groupIdx: Int
+    public let itemIdx: Int
+    public let label: String
+    public let detail: String
+    public let weight: Float
+    public let colorSlot: NveChartColorSlot
+    public let hatched: Bool
+    public let rect: NveNormRect
+    public let showLabel: Bool
+    public let showDetail: Bool
+}
+
+/// Complete 2-level nested Bruls–Huizing–van Wijk squarified treemap layout.
+public struct NveTreemapLayout: Hashable, Sendable {
+    public let groups: [NveTreemapGroupLayout]
+    public let tiles: [NveTreemapTileLayout]
+
+    public static let empty = NveTreemapLayout(groups: [], tiles: [])
+}
+
+extension NveTreemapWeighting {
+    public func effectiveWeight(_ raw: Float) -> Double {
+        guard raw.isFinite, raw > 0 else { return 0 }
+        switch self {
+        case .raw: return Double(raw)
+        case .sqrt: return Double(raw).squareRoot()
+        case .equal: return 1.0
+        }
+    }
+}
+
+extension NveAxisFormat {
+    /// Formats `value` identically to `nve_charts::format_axis_value`.
+    public func format(_ value: Double) -> String {
+        guard value.isFinite else { return "0" }
+        let v = abs(value) < 1e-9 ? 0.0 : value
+        switch self {
+        case .percent:
+            return Self.compactDecimal(v, maxDecimals: 1) + "%"
+        case .durationNs:
+            let av = abs(v)
+            if av < 1_000 { return Self.compactDecimal(v, maxDecimals: 0) + "ns" }
+            if av < 1_000_000 { return Self.compactDecimal(v / 1_000, maxDecimals: 1) + "µs" }
+            if av < 1_000_000_000 { return Self.compactDecimal(v / 1_000_000, maxDecimals: 1) + "ms" }
+            return Self.compactDecimal(v / 1_000_000_000, maxDecimals: 2) + "s"
+        case .bytes:
+            let av = abs(v)
+            if av < 1_024 { return Self.compactDecimal(v, maxDecimals: 0) + "B" }
+            if av < 1_048_576 { return Self.compactDecimal(v / 1_024, maxDecimals: 1) + "KB" }
+            if av < 1_073_741_824 { return Self.compactDecimal(v / 1_048_576, maxDecimals: 1) + "MB" }
+            return Self.compactDecimal(v / 1_073_741_824, maxDecimals: 2) + "GB"
+        case .number, .auto:
+            let av = abs(v)
+            if av >= 1_000_000 { return Self.compactDecimal(v / 1_000_000, maxDecimals: 1) + "M" }
+            if av >= 10_000 { return Self.compactDecimal(v / 1_000, maxDecimals: 1) + "k" }
+            return Self.compactDecimal(v, maxDecimals: 2)
+        }
+    }
+
+    private static func compactDecimal(_ value: Double, maxDecimals: Int) -> String {
+        let v = abs(value) < 1e-9 ? 0.0 : value
+        if maxDecimals == 0 || abs(v - v.rounded()) < 1e-6 {
+            return String(Int64(v.rounded()))
+        }
+        var out = String(format: "%.\(maxDecimals)f", v)
+        while out.hasSuffix("0") { out.removeLast() }
+        if out.hasSuffix(".") { out.removeLast() }
+        return out
+    }
+}
+
+public enum NveChartLayout {
+    /// Computes deterministic 2-level nested squarified treemap rects in `[0..1]×[0..1]`.
+    public static func computeTreemap(
+        spec: NveChartSpecModel,
+        refWidth: Double = 640,
+        refHeight: Double = 360
+    ) -> NveTreemapLayout {
+        let wPx = (refWidth.isFinite && refWidth > 1) ? refWidth : 640
+        let hPx = (refHeight.isFinite && refHeight > 1) ? refHeight : 360
+
+        var entries: [(groupIdx: Int, total: Double, items: [(itemIdx: Int, item: NveChartTreemapItem, eff: Double)])] = []
+        for (gi, group) in spec.treemapGroups.enumerated() {
+            var validItems: [(Int, NveChartTreemapItem, Double)] = []
+            var total = 0.0
+            for (ii, item) in group.items.enumerated() {
+                let eff = spec.weighting.effectiveWeight(item.weight)
+                if eff > 0 {
+                    total += eff
+                    validItems.append((ii, item, eff))
+                }
+            }
+            if total > 0 {
+                entries.append((gi, total, validItems))
+            }
+        }
+        guard !entries.isEmpty else { return .empty }
+
+        entries.sort { lhs, rhs in
+            if lhs.total != rhs.total { return lhs.total > rhs.total }
+            return lhs.groupIdx < rhs.groupIdx
+        }
+
+        let groupRects = squarify(weights: entries.map(\.total), bounds: .unit, wPx: wPx, hPx: hPx)
+        let groupGapX = Swift.min(3.0 / wPx, 0.02)
+        let groupGapY = Swift.min(3.0 / hPx, 0.02)
+        let tileGapX = Swift.min(1.5 / wPx, 0.01)
+        let tileGapY = Swift.min(1.5 / hPx, 0.01)
+        let headerHNorm = Swift.min(22.0 / hPx, 0.18)
+
+        var outGroups: [NveTreemapGroupLayout] = []
+        var outTiles: [NveTreemapTileLayout] = []
+        outGroups.reserveCapacity(entries.count)
+
+        for (entry, rawRect) in zip(entries, groupRects) {
+            let group = spec.treemapGroups[entry.groupIdx]
+            let rect = entries.count > 1 ? rawRect.inset(dx: groupGapX, dy: groupGapY) : rawRect
+            let showHeader = !group.label.isEmpty && (rect.w * wPx) >= 54 && (rect.h * hPx) >= 44
+            let headerRect: NveNormRect
+            let contentRect: NveNormRect
+            if showHeader {
+                let hh = Swift.min(headerHNorm, rect.h * 0.35)
+                headerRect = NveNormRect(x: rect.x, y: rect.y, w: rect.w, h: hh)
+                contentRect = NveNormRect(x: rect.x, y: rect.y + hh, w: rect.w, h: Swift.max(0, rect.h - hh))
+                    .inset(dx: tileGapX, dy: tileGapY)
+            } else {
+                headerRect = .zero
+                contentRect = rect.inset(dx: tileGapX, dy: tileGapY)
+            }
+
+            let sortedItems = entry.items.sorted { lhs, rhs in
+                if lhs.eff != rhs.eff { return lhs.eff > rhs.eff }
+                return lhs.itemIdx < rhs.itemIdx
+            }
+            let tileRects = squarify(weights: sortedItems.map(\.eff), bounds: contentRect, wPx: wPx, hPx: hPx)
+
+            for (itemEntry, tr) in zip(sortedItems, tileRects) {
+                let inset = tr.inset(dx: tileGapX, dy: tileGapY)
+                let pxW = inset.w * wPx
+                let pxH = inset.h * hPx
+                let showLabel = pxW >= 46 && pxH >= 22
+                let showDetail = showLabel && !itemEntry.item.detail.isEmpty && pxW >= 68 && pxH >= 40
+                outTiles.append(NveTreemapTileLayout(
+                    groupIdx: entry.groupIdx,
+                    itemIdx: itemEntry.itemIdx,
+                    label: itemEntry.item.label,
+                    detail: itemEntry.item.detail,
+                    weight: itemEntry.item.weight,
+                    colorSlot: itemEntry.item.colorSlot,
+                    hatched: itemEntry.item.hatched,
+                    rect: inset,
+                    showLabel: showLabel,
+                    showDetail: showDetail
+                ))
+            }
+
+            outGroups.append(NveTreemapGroupLayout(
+                groupIdx: entry.groupIdx,
+                label: group.label,
+                colorSlot: group.colorSlot,
+                rect: rect,
+                headerRect: headerRect,
+                contentRect: contentRect,
+                showHeader: showHeader
+            ))
+        }
+        return NveTreemapLayout(groups: outGroups, tiles: outTiles)
+    }
+
+    /// Computes a clean numeric Y-axis domain `(min, max)` covering data, stacked sums, and reference lines.
+    public static func valueDomain(for spec: NveChartSpecModel) -> ClosedRange<Double> {
+        var lo = Double.infinity
+        var hi = -Double.infinity
+        if spec.kind == .stackedBar {
+            let count = Swift.max(spec.xLabels.count, spec.series.map(\.points.count).max() ?? 0)
+            for i in 0..<count {
+                var pos = 0.0
+                var neg = 0.0
+                for s in spec.series where i < s.points.count {
+                    let y = Double(s.points[i].y)
+                    if y.isFinite {
+                        if y >= 0 { pos += y } else { neg += y }
+                    }
+                }
+                lo = Swift.min(lo, neg)
+                hi = Swift.max(hi, pos)
+            }
+        } else {
+            for s in spec.series {
+                for pt in s.points where pt.y.isFinite {
+                    lo = Swift.min(lo, Double(pt.y))
+                    hi = Swift.max(hi, Double(pt.y))
+                }
+            }
+        }
+        for ref in spec.referenceLines where ref.axis == NveChartSpecModel.axisY && ref.value.isFinite {
+            lo = Swift.min(lo, Double(ref.value))
+            hi = Swift.max(hi, Double(ref.value))
+        }
+        if !lo.isFinite || !hi.isFinite {
+            lo = 0
+            hi = spec.yFormat == .percent ? 100 : 1
+        }
+        if let forcedMin = spec.yMin, forcedMin.isFinite {
+            lo = Double(forcedMin)
+        } else if spec.yScale == .linear && lo > 0 {
+            lo = 0
+        }
+        if let forcedMax = spec.yMax, forcedMax.isFinite {
+            hi = Double(forcedMax)
+        }
+        if spec.yScale == .log10 {
+            lo = Swift.max(lo, 1.0)
+            hi = Swift.max(hi, lo * 10.0)
+        }
+        if hi <= lo {
+            hi = lo + (spec.yFormat == .percent ? 100.0 : 1.0)
+        }
+        return lo...hi
+    }
+
+    private static func squarify(weights: [Double], bounds: NveNormRect, wPx: Double, hPx: Double) -> [NveNormRect] {
+        let n = weights.count
+        var out = [NveNormRect](repeating: .zero, count: n)
+        guard n > 0, bounds.w > 0, bounds.h > 0 else { return out }
+        let totalWeight = weights.reduce(0.0) { $0 + Swift.max(0, $1) }
+        guard totalWeight > 0 else { return out }
+
+        var rx = bounds.x * wPx
+        var ry = bounds.y * hPx
+        var rw = bounds.w * wPx
+        var rh = bounds.h * hPx
+        let totalArea = rw * rh
+        let areas = weights.map { (Swift.max(0, $0) / totalWeight) * totalArea }
+
+        var i = 0
+        while i < n && rw > 1e-6 && rh > 1e-6 {
+            let shortSide = Swift.min(rw, rh)
+            var rowEnd = i + 1
+            var rowSum = areas[i]
+            var bestWorst = worstAspect(areas[i..<rowEnd], sum: rowSum, shortSide: shortSide)
+
+            while rowEnd < n {
+                let candidateSum = rowSum + areas[rowEnd]
+                let candidateWorst = worstAspect(areas[i...rowEnd], sum: candidateSum, shortSide: shortSide)
+                if candidateWorst <= bestWorst {
+                    rowSum = candidateSum
+                    bestWorst = candidateWorst
+                    rowEnd += 1
+                } else {
+                    break
+                }
+            }
+
+            if rw >= rh {
+                let colW = Swift.min(rowSum / rh, rw)
+                var cy = ry
+                for k in i..<rowEnd {
+                    let ch = colW > 1e-9 ? Swift.min(areas[k] / colW, ry + rh - cy) : 0
+                    out[k] = NveNormRect(x: rx / wPx, y: cy / hPx, w: colW / wPx, h: ch / hPx)
+                    cy += ch
+                }
+                rx += colW
+                rw = Swift.max(0, rw - colW)
+            } else {
+                let rowH = Swift.min(rowSum / rw, rh)
+                var cx = rx
+                for k in i..<rowEnd {
+                    let cw = rowH > 1e-9 ? Swift.min(areas[k] / rowH, rx + rw - cx) : 0
+                    out[k] = NveNormRect(x: cx / wPx, y: ry / hPx, w: cw / wPx, h: rowH / hPx)
+                    cx += cw
+                }
+                ry += rowH
+                rh = Swift.max(0, rh - rowH)
+            }
+            i = rowEnd
+        }
+        return out
+    }
+
+    private static func worstAspect(_ slice: ArraySlice<Double>, sum: Double, shortSide: Double) -> Double {
+        guard !slice.isEmpty, sum > 0, shortSide > 0 else { return .infinity }
+        let s2 = sum * sum
+        let w2 = shortSide * shortSide
+        var minA = Double.infinity
+        var maxA = 0.0
+        for a in slice where a > 0 {
+            minA = Swift.min(minA, a)
+            maxA = Swift.max(maxA, a)
+        }
+        guard minA.isFinite, minA > 0 else { return .infinity }
+        return Swift.max((w2 * maxA) / s2, s2 / (w2 * minA))
+    }
+}
