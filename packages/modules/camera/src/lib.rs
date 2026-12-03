@@ -24,6 +24,7 @@ pub mod lifecycle;
 pub mod linux;
 pub mod memory;
 mod memory_fixtures;
+mod memory_session;
 #[cfg(feature = "native")]
 pub mod native;
 #[cfg(all(
@@ -60,9 +61,10 @@ pub use spec::{
     emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed, register_camera_wire_bridge, CameraCapabilities,
     CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraDeviceListChangedEvent,
-    CameraErrorCode, CameraErrorEvent, CameraFlashMode, CameraFormatInfo, CameraInterruptedEvent,
-    CameraInterruptionReason, CameraLensKind, CameraPermissionState, CameraPixelFormatKind,
-    CameraPosition, CameraRecordingProgressEvent, CameraSessionConfig, CameraSessionState,
+    CameraDimensions, CameraErrorCode, CameraErrorEvent, CameraFlashMode, CameraFormatInfo,
+    CameraInterruptedEvent, CameraInterruptionReason, CameraLensKind, CameraPermissionState,
+    CameraPhotoQualityPrioritization, CameraPixelFormatKind, CameraPosition,
+    CameraRecordingProgressEvent, CameraSessionConfig, CameraSessionState,
     CameraSessionStateChangedEvent, CameraStabilizationMode, CameraThermalState,
     CameraThermalStateChangedEvent, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
     DirectCameraClient, NveModCameraHostOps, PhotoCaptureFormat, PhotoCaptureOptions,
@@ -88,8 +90,8 @@ pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
 pub use native::{CameraFrameHandler, CameraSessionClosedHandler, NativeCamera};
 pub use negotiate::{
     clamp_controls_for_device, clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format,
-    negotiate_format_with_sink, select_device, NegotiatedFormat, NegotiatedSummary,
-    UnsatisfiedConstraint,
+    negotiate_format_with_sink, resolve_max_photo_dimensions, select_device, NegotiatedFormat,
+    NegotiatedSummary, UnsatisfiedConstraint,
 };
 pub use orientation::{
     map_sensor_point_to_view, map_sensor_rect_to_view, map_view_point_to_sensor,

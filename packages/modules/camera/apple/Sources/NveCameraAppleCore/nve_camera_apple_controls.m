@@ -352,6 +352,10 @@ int32_t nve_cam_apple_take_photo_impl(
   if (!nve_hybrid_camera_decode_photo_capture_options_exact(opts_ptr, opts_len, &opts)) {
     return NVE_MOD_CODEC;
   }
+  if (opts.quality > 100u) {
+    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    return NVE_MOD_OK;
+  }
   NveCameraAppleSessionObj* session =
       nve_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);
   if (session == nil) {
@@ -387,6 +391,9 @@ int32_t nve_cam_apple_take_photo_impl(
       }
       os_unfair_lock_lock(&session->_stateLock);
       const bool front = session.isFrontCamera;
+      const NveHybridCameraPhotoQualityPrioritization prio = session.photoQualityPrioritization;
+      const uint32_t maxPhotoW = session.maxPhotoWidth;
+      const uint32_t maxPhotoH = session.maxPhotoHeight;
       os_unfair_lock_unlock(&session->_stateLock);
 #if TARGET_OS_IOS
       const uint16_t fallbackOrient = front ? 270u : 90u;
@@ -395,7 +402,8 @@ int32_t nve_cam_apple_take_photo_impl(
 #endif
       __weak NveCameraAppleSessionObj* weakSess = session;
       (void)nve_cam_apple_photo_begin(
-          photoOut, request_id, &localOpts, front, fallbackOrient, on_done, done_ctx,
+          photoOut, request_id, &localOpts, prio, maxPhotoW, maxPhotoH, front, fallbackOrient,
+          on_done, done_ctx,
           ^bool(NveCameraApplePhotoOp* newOp) {
             os_unfair_lock_lock(&session->_stateLock);
             if (nve_session_is_closed(session)) {
@@ -449,6 +457,7 @@ int32_t nve_cam_apple_start_recording_impl(
       const uint32_t w = session.activeWidth;
       const uint32_t h = session.activeHeight;
       const bool hdr = session.hdrEnabled;
+      const OSType pixFmt = session.activePixelFormat;
       os_unfair_lock_unlock(&session->_stateLock);
       if (already) {
         nve_mod_camera_start_recording_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
@@ -465,7 +474,7 @@ int32_t nve_cam_apple_start_recording_impl(
       bool diskFull = false;
       NveCameraAppleRecorderObj* rec = nve_cam_apple_recorder_obj_start_ex(
           outPath.UTF8String, w, h, localOpts.video_bitrate_bps,
-          localOpts.enable_audio && session.audioOutput != nil, hdr, &st, &diskFull);
+          localOpts.enable_audio && session.audioOutput != nil, hdr, pixFmt, &st, &diskFull);
       if (rec == nil) {
         if (diskFull) {
           const NveDirectEventSink sink = nve_cam_apple_get_sink(strongCore);

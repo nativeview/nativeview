@@ -15,7 +15,7 @@ use crate::types::{map_web_camera_error_name, PendingCameraCallback, WebCameraSh
 use crate::wasm::{
     reap_settled, schedule_deferred_reap, ActiveOpGuard, PendingOpSlot, StrClosure, PENDING_OPS,
 };
-use crate::wasm_js;
+use crate::{wasm_js, wasm_js_capture};
 
 type ProgressClosure = Closure<dyn FnMut(u32, f64, f64)>;
 
@@ -186,8 +186,13 @@ pub(crate) fn start_recording(
         )
     });
     drop(evicted);
-    let rc = wasm_js::nve_web_cam_start_recording(
-        instance_id as f64,
+    let entry = wasm_js::nve_web_cam_session_entry(instance_id as f64, session_id);
+    if entry.is_null() || entry.is_undefined() {
+        remove_recording_closure(session_id);
+        return Err(NveModStatus::NotFound);
+    }
+    let rc = wasm_js_capture::nve_web_cam_start_recording_entry(
+        &entry,
         session_id,
         opts.enable_audio,
         opts.video_bitrate_bps,
@@ -203,7 +208,11 @@ pub(crate) fn start_recording(
 }
 
 pub(crate) fn pause_recording(instance_id: u64, session_id: u32) -> Result<(), NveModStatus> {
-    let rc = wasm_js::nve_web_cam_pause_recording(instance_id as f64, session_id);
+    let entry = wasm_js::nve_web_cam_session_entry(instance_id as f64, session_id);
+    if entry.is_null() || entry.is_undefined() {
+        return Err(NveModStatus::NotFound);
+    }
+    let rc = wasm_js_capture::nve_web_cam_pause_recording_entry(&entry);
     if rc == 0 {
         Ok(())
     } else {
@@ -212,7 +221,11 @@ pub(crate) fn pause_recording(instance_id: u64, session_id: u32) -> Result<(), N
 }
 
 pub(crate) fn resume_recording(instance_id: u64, session_id: u32) -> Result<(), NveModStatus> {
-    let rc = wasm_js::nve_web_cam_resume_recording(instance_id as f64, session_id);
+    let entry = wasm_js::nve_web_cam_session_entry(instance_id as f64, session_id);
+    if entry.is_null() || entry.is_undefined() {
+        return Err(NveModStatus::NotFound);
+    }
+    let rc = wasm_js_capture::nve_web_cam_resume_recording_entry(&entry);
     if rc == 0 {
         Ok(())
     } else {
@@ -300,7 +313,15 @@ pub(crate) fn stop_recording(
 }
 
 pub(crate) fn read_frame_rgba(instance_id: u64, session_id: u32) -> Option<(u32, u32, Vec<u8>)> {
-    let arr = wasm_js::nve_web_cam_read_frame_rgba(instance_id as f64, session_id);
+    let entry = wasm_js::nve_web_cam_session_entry(instance_id as f64, session_id);
+    if entry.is_null() || entry.is_undefined() {
+        return None;
+    }
+    let video = wasm_js::nve_web_cam_ready_video(session_id);
+    if video.is_null() || video.is_undefined() {
+        return None;
+    }
+    let arr = wasm_js_capture::nve_web_cam_read_frame_rgba_entry(&entry, &video);
     let len = arr.length() as usize;
     if len <= 8 {
         return None;

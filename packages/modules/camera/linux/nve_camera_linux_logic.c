@@ -178,13 +178,17 @@ static int compare_format_candidates(
     const NveHybridCameraConstraintView* constraints,
     size_t constraint_count,
     float target_fps,
-    bool want_hdr) {
+    bool want_hdr,
+    uint32_t max_photo_width,
+    uint32_t max_photo_height) {
+  bool has_res_constraint = false;
   for (size_t i = 0u; i < constraint_count; ++i) {
     const NveHybridCameraConstraintView* c = &constraints[i];
     int cmp = 0;
     switch (c->kind) {
       case NVE_HYBRID_CAMERA_CONSTRAINT_KIND_PHOTO_RESOLUTION:
       case NVE_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_RESOLUTION:
+        has_res_constraint = true;
         cmp = compare_resolution_match(a->width, a->height, b->width, b->height,
                                        c->target_width, c->target_height);
         break;
@@ -209,6 +213,11 @@ static int compare_format_candidates(
     const int fcmp = compare_fps_match(a, b, target_fps);
     if (fcmp != 0) return fcmp;
   }
+  if (!has_res_constraint && max_photo_width > 0u && max_photo_height > 0u) {
+    const bool a_fits = a->width <= max_photo_width && a->height <= max_photo_height;
+    const bool b_fits = b->width <= max_photo_width && b->height <= max_photo_height;
+    if (a_fits != b_fits) return a_fits ? 1 : -1;
+  }
   if (a->zero_copy_tier != b->zero_copy_tier) return a->zero_copy_tier > b->zero_copy_tier ? 1 : -1;
   const uint64_t a_area = (uint64_t)a->width * (uint64_t)a->height;
   const uint64_t b_area = (uint64_t)b->width * (uint64_t)b->height;
@@ -218,6 +227,26 @@ static int compare_format_candidates(
   return a_max == b_max ? 0 : (a_max > b_max ? 1 : -1);
 }
 
+size_t nve_cam_linux_select_best_format_ex(
+    const NveCamLinuxFormatCandidate* candidates,
+    size_t count,
+    const NveHybridCameraConstraintView* constraints,
+    size_t constraint_count,
+    float target_fps,
+    bool want_hdr,
+    uint32_t max_photo_width,
+    uint32_t max_photo_height) {
+  if (candidates == NULL || count == 0u) return SIZE_MAX;
+  size_t best = 0u;
+  for (size_t i = 1u; i < count; ++i) {
+    if (compare_format_candidates(&candidates[i], &candidates[best], constraints, constraint_count,
+                                  target_fps, want_hdr, max_photo_width, max_photo_height) > 0) {
+      best = i;
+    }
+  }
+  return best;
+}
+
 size_t nve_cam_linux_select_best_format(
     const NveCamLinuxFormatCandidate* candidates,
     size_t count,
@@ -225,15 +254,8 @@ size_t nve_cam_linux_select_best_format(
     size_t constraint_count,
     float target_fps,
     bool want_hdr) {
-  if (candidates == NULL || count == 0u) return SIZE_MAX;
-  size_t best = 0u;
-  for (size_t i = 1u; i < count; ++i) {
-    if (compare_format_candidates(&candidates[i], &candidates[best],
-                                  constraints, constraint_count, target_fps, want_hdr) > 0) {
-      best = i;
-    }
-  }
-  return best;
+  return nve_cam_linux_select_best_format_ex(
+      candidates, count, constraints, constraint_count, target_fps, want_hdr, 0u, 0u);
 }
 
 uint32_t nve_cam_linux_min_plane_stride(uint8_t pixel_format, uint8_t plane_idx, uint32_t width) {

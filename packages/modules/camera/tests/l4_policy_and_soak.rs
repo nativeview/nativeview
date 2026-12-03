@@ -9,12 +9,12 @@ use std::thread;
 use nve_camera::{
     negotiate_format, validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
     validate_and_clamp_zoom_ramp, CameraConstraint, CameraConstraintKind, CameraDeviceInfo,
-    CameraErrorCode, CameraFormatInfo, CameraFrameProcessor, CameraInterruptionReason,
-    CameraLensKind, CameraPixelFormatKind, CameraPosition, CameraSessionState,
-    CameraStabilizationMode, CameraThermalState, CameraWhiteBalanceMode, CpuFrameDesc,
-    DiskSpacePolicy, DiskStopDecision, FrameBackpressureGate, FrameColorRange, FrameColorSpace,
-    FrameLease, FramePixelFormat, FrameTransfer, InterruptionStateMachine, NativeCamera,
-    NveFramePlane, ThermalDegradationPolicy, MAX_WB_TEMPERATURE_K, MAX_WB_TINT,
+    CameraDimensions, CameraErrorCode, CameraFormatInfo, CameraFrameProcessor,
+    CameraInterruptionReason, CameraLensKind, CameraPixelFormatKind, CameraPosition,
+    CameraSessionState, CameraStabilizationMode, CameraThermalState, CameraWhiteBalanceMode,
+    CpuFrameDesc, DiskSpacePolicy, DiskStopDecision, FrameBackpressureGate, FrameColorRange,
+    FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer, InterruptionStateMachine,
+    NativeCamera, NveFramePlane, ThermalDegradationPolicy, MAX_WB_TEMPERATURE_K, MAX_WB_TINT,
     MAX_ZOOM_RAMP_RATE, MIN_WB_TEMPERATURE_K, MIN_WB_TINT, MIN_ZOOM_RAMP_RATE,
 };
 use nve_host_services::ServiceError;
@@ -124,10 +124,17 @@ fn property_negotiate_format_randomized_1200_cases_never_panics_and_stays_determ
             for _ in 0..stab_len {
                 sup_stab.push(stabs[rng.range_u32(0, 3) as usize]);
             }
+            let pw = rng.range_u32(0, 8064);
+            let ph = rng.range_u32(0, 6048);
             formats.push(CameraFormatInfo {
                 format_id: (i as u32) + 1,
-                photo_width: rng.range_u32(0, 8064),
-                photo_height: rng.range_u32(0, 6048),
+                photo_width: pw,
+                photo_height: ph,
+                supported_photo_dimensions: if pw > 0 && ph > 0 {
+                    vec![CameraDimensions { width: pw, height: ph }]
+                } else {
+                    Vec::new()
+                },
                 video_width: rng.range_u32(0, 3840),
                 video_height: rng.range_u32(0, 2160),
                 min_fps,

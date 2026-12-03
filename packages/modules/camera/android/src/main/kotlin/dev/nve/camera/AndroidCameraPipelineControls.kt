@@ -15,6 +15,7 @@ import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageCapture
 import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
@@ -24,6 +25,7 @@ import androidx.camera.video.Quality
 import androidx.camera.video.QualitySelector
 import dev.nve.hybrid.CameraDeviceInfo
 import dev.nve.hybrid.CameraFormatInfo
+import dev.nve.hybrid.CameraPhotoQualityPrioritization
 import dev.nve.hybrid.CameraPosition
 import dev.nve.hybrid.CameraWhiteBalanceMode
 import kotlin.math.abs
@@ -165,6 +167,54 @@ internal object CameraXUseCaseHelpers {
             else -> Quality.HIGHEST
         }
         return QualitySelector.from(preferred, FallbackStrategy.higherQualityOrLowerThan(preferred))
+    }
+
+    fun resolveCaptureMode(
+        prioritization: CameraPhotoQualityPrioritization,
+        isZslSupported: Boolean,
+        isSdr: Boolean,
+        enableMultiCam: Boolean,
+    ): Int = when (prioritization) {
+        CameraPhotoQualityPrioritization.Speed -> ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+        CameraPhotoQualityPrioritization.Quality -> ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+        CameraPhotoQualityPrioritization.Balanced -> {
+            if (isZslSupported && isSdr && !enableMultiCam) {
+                ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG
+            } else {
+                ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+            }
+        }
+    }
+
+    fun buildImageCapture(
+        provider: androidx.camera.lifecycle.ProcessCameraProvider,
+        selector: CameraSelector,
+        config: dev.nve.hybrid.CameraSessionConfig,
+        format: CameraFormatInfo?,
+        isSdr: Boolean,
+        jpegQuality: Int,
+    ): ImageCapture {
+        val zslSupported = runCatching { provider.getCameraInfo(selector).isZslSupported }.getOrDefault(false)
+        val captureMode = resolveCaptureMode(
+            prioritization = config.photoQualityPrioritization,
+            isZslSupported = zslSupported,
+            isSdr = isSdr,
+            enableMultiCam = config.enableMultiCam,
+        )
+        val resolvedPhoto = CameraPolicySupport.resolveMaxPhotoDimensions(
+            format,
+            config.maxPhotoDimensions,
+            config.constraints,
+        )
+        val photoSelector = buildResolutionSelector(
+            resolvedPhoto?.first ?: format?.photoWidth ?: format?.videoWidth,
+            resolvedPhoto?.second ?: format?.photoHeight ?: format?.videoHeight,
+        )
+        return ImageCapture.Builder()
+            .setCaptureMode(captureMode)
+            .setJpegQuality(jpegQuality.coerceIn(1, 100))
+            .setResolutionSelector(photoSelector)
+            .build()
     }
 
     fun buildCameraSelector(device: CameraDeviceInfo): CameraSelector {

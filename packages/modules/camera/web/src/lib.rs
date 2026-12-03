@@ -18,6 +18,8 @@ mod wasm_capture;
 #[cfg(target_arch = "wasm32")]
 mod wasm_js;
 #[cfg(target_arch = "wasm32")]
+mod wasm_js_capture;
+#[cfg(target_arch = "wasm32")]
 mod wasm_js_controls;
 #[cfg(target_arch = "wasm32")]
 pub(crate) use wasm as wasm_impl;
@@ -26,8 +28,9 @@ pub use preview::CameraWebSystem;
 #[doc(hidden)]
 pub use types::CancelFilter;
 pub use types::{
-    default_browser_formats, map_web_camera_error_name, parse_enumerated_devices, CameraFrameStats,
-    CameraSlabCounts, FrameStatsObserver, WebSessionMeta,
+    default_browser_formats, map_web_camera_error_name, parse_enumerated_devices,
+    resolve_web_session_targets, validate_web_session_config, CameraFrameStats, CameraSlabCounts,
+    FrameStatsObserver, WebSessionMeta, WebSessionTargets,
 };
 
 use std::sync::atomic::{AtomicU64, Ordering};

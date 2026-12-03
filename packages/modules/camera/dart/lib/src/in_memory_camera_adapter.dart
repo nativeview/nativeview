@@ -25,6 +25,10 @@ final class InMemoryCameraSession implements SurfaceOwnedSession {
     required this.exposureBias,
     required this.width,
     required this.height,
+    required this.photoWidth,
+    required this.photoHeight,
+    required this.photoQualityPrioritization,
+    this.maxPhotoDimensions,
   });
 
   final int sessionId;
@@ -56,6 +60,10 @@ final class InMemoryCameraSession implements SurfaceOwnedSession {
   bool recordingAudio = false;
   int width;
   int height;
+  int photoWidth;
+  int photoHeight;
+  CameraPhotoQualityPrioritization photoQualityPrioritization;
+  CameraDimensions? maxPhotoDimensions;
 
   NveSurfaceToken get ownerToken => nveSurfaceToken(surfaceId: ownerSurfaceId, reloadGen: ownerReloadGen);
 }
@@ -145,6 +153,11 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
         formatId: 1,
         photoWidth: 4032,
         photoHeight: 3024,
+        supportedPhotoDimensions: <CameraDimensions>[
+          CameraDimensions(width: 1920, height: 1080),
+          CameraDimensions(width: 3024, height: 2268),
+          CameraDimensions(width: 4032, height: 3024),
+        ],
         videoWidth: 1920,
         videoHeight: 1080,
         minFps: 15.0,
@@ -163,6 +176,11 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
         formatId: 2,
         photoWidth: 4032,
         photoHeight: 3024,
+        supportedPhotoDimensions: <CameraDimensions>[
+          CameraDimensions(width: 1920, height: 1080),
+          CameraDimensions(width: 3840, height: 2160),
+          CameraDimensions(width: 4032, height: 3024),
+        ],
         videoWidth: 3840,
         videoHeight: 2160,
         minFps: 24.0,
@@ -182,6 +200,10 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
         formatId: 10,
         photoWidth: 3088,
         photoHeight: 2316,
+        supportedPhotoDimensions: <CameraDimensions>[
+          CameraDimensions(width: 1920, height: 1080),
+          CameraDimensions(width: 3088, height: 2316),
+        ],
         videoWidth: 1920,
         videoHeight: 1080,
         minFps: 15.0,
@@ -242,6 +264,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
 
   @override
   Future<int> openSession(NveSurfaceToken surface, CameraSessionConfig config, {int requestId = 0}) async {
+    CameraPolicyHelpers.validateSessionConfig(config);
     if (cameraPermission != CameraPermissionState.granted) {
       throw DirectException(ModStatus.permissionDenied.code, 'camera permission not granted');
     }
@@ -253,6 +276,7 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     }
     final dev = _selectDevice(config);
     final fmt = _selectFormat(dev.id, config);
+    final photoDims = CameraPolicyHelpers.resolveMaxPhotoDimensions(fmt, config.maxPhotoDimensions, config.constraints);
     final id = _nextSessionId++;
     final state = config.active ? CameraSessionState.active : CameraSessionState.ready;
     final sess = InMemoryCameraSession(
@@ -270,6 +294,10 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
       exposureBias: 0.0,
       width: fmt.videoWidth,
       height: fmt.videoHeight,
+      photoWidth: photoDims.width,
+      photoHeight: photoDims.height,
+      photoQualityPrioritization: config.photoQualityPrioritization,
+      maxPhotoDimensions: config.maxPhotoDimensions,
     );
     _sessions[id] = sess;
     _events?.emitSessionStateChanged(sess.ownerToken, id, state);
@@ -283,12 +311,14 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     CameraSessionConfig config, {
     int requestId = 0,
   }) async {
+    CameraPolicyHelpers.validateSessionConfig(config);
     final sess = _requireSession(surface, sessionId);
     if (sess.recordingPath != null) {
       throw DirectException(ModStatus.invalidArg.code, 'cannot reconfigure while recording');
     }
     final dev = _selectDevice(config);
     final fmt = _selectFormat(dev.id, config);
+    final photoDims = CameraPolicyHelpers.resolveMaxPhotoDimensions(fmt, config.maxPhotoDimensions, config.constraints);
     sess
       ..deviceId = dev.id
       ..formatId = fmt.formatId
@@ -301,7 +331,11 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
       ..torch = dev.hasTorch ? config.torch : CameraTorchMode.off
       ..exposureBias = CameraPolicyHelpers.clampExposureBias(sess.exposureBias, dev)
       ..width = fmt.videoWidth
-      ..height = fmt.videoHeight;
+      ..height = fmt.videoHeight
+      ..photoWidth = photoDims.width
+      ..photoHeight = photoDims.height
+      ..photoQualityPrioritization = config.photoQualityPrioritization
+      ..maxPhotoDimensions = config.maxPhotoDimensions;
   }
 
   @override
@@ -434,8 +468,8 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     final durNs = sess.manualExposureDurationNs ?? 8333333;
     return CapturedPhoto(
       filePath: paths.primaryPath,
-      width: sess.width,
-      height: sess.height,
+      width: sess.photoWidth,
+      height: sess.photoHeight,
       orientationDeg: 0,
       isMirrored: dev.position == CameraPosition.front,
       timestampNs: _photoSeq * 1000000,
@@ -563,50 +597,6 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
     return _devices.first;
   }
 
-  CameraFormatInfo _selectFormat(String deviceId, CameraSessionConfig cfg) {
-    final fmts = _formats[deviceId]!;
-    if (cfg.formatId case final fid?) {
-      for (final f in fmts) {
-        if (f.formatId == fid) return f;
-      }
-      throw DirectException(ModStatus.notFound.code, 'format $fid not found');
-    }
-    if (cfg.constraints.isEmpty) return fmts.first;
-    var best = fmts.first;
-    for (var i = 1; i < fmts.length; i++) {
-      if (_compareFormats(fmts[i], best, cfg.constraints) > 0) best = fmts[i];
-    }
-    return best;
-  }
-
-  static int _compareFormats(CameraFormatInfo a, CameraFormatInfo b, List<CameraConstraint> constraints) {
-    for (final c in constraints) {
-      final cmp = switch (c.kind) {
-        CameraConstraintKind.photoResolution => _cmpRes(a.photoWidth, a.photoHeight, b.photoWidth, b.photoHeight, c.targetWidth, c.targetHeight),
-        CameraConstraintKind.videoResolution => _cmpRes(a.videoWidth, a.videoHeight, b.videoWidth, b.videoHeight, c.targetWidth, c.targetHeight),
-        CameraConstraintKind.fps => _cmpBool(a.minFps <= c.targetFps && c.targetFps <= a.maxFps, b.minFps <= c.targetFps && c.targetFps <= b.maxFps),
-        CameraConstraintKind.videoHdr => _cmpBool(a.supportsVideoHdr == c.targetBool, b.supportsVideoHdr == c.targetBool),
-        CameraConstraintKind.photoHdr => _cmpBool(a.supportsPhotoHdr == c.targetBool, b.supportsPhotoHdr == c.targetBool),
-        CameraConstraintKind.lowLightBoost => _cmpBool(a.supportsLowLightBoost == c.targetBool, b.supportsLowLightBoost == c.targetBool),
-        CameraConstraintKind.stabilization => _cmpBool(
-            c.stabilization == CameraStabilizationMode.off || c.stabilization == CameraStabilizationMode.auto || a.supportedStabilization.contains(c.stabilization),
-            c.stabilization == CameraStabilizationMode.off || c.stabilization == CameraStabilizationMode.auto || b.supportedStabilization.contains(c.stabilization),
-          ),
-      };
-      if (cmp != 0) return cmp;
-    }
-    return (a.videoWidth * a.videoHeight).compareTo(b.videoWidth * b.videoHeight);
-  }
-
-  static int _cmpBool(bool a, bool b) => a == b ? 0 : (a ? 1 : -1);
-
-  static int _cmpRes(int aw, int ah, int bw, int bh, int tw, int th) {
-    if (tw <= 0 || th <= 0) return 0;
-    final exact = _cmpBool(aw == tw && ah == th, bw == tw && bh == th);
-    if (exact != 0) return exact;
-    final area = tw * th;
-    final ad = (aw * ah - area).abs() + (aw - tw).abs() + (ah - th).abs();
-    final bd = (bw * bh - area).abs() + (bw - tw).abs() + (bh - th).abs();
-    return bd.compareTo(ad);
-  }
+  CameraFormatInfo _selectFormat(String deviceId, CameraSessionConfig cfg) =>
+      CameraPolicyHelpers.selectBestFormat(_formats[deviceId]!, cfg);
 }

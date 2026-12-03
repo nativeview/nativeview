@@ -323,6 +323,11 @@ fn sample_session_config() -> CameraSessionConfig {
         active: true,
         enable_hdr: true,
         enable_multi_cam: true,
+        photo_quality_prioritization: CameraPhotoQualityPrioritization::Quality,
+        max_photo_dimensions: Some(CameraDimensions {
+            width: 3024,
+            height: 2268,
+        }),
     }
 }
 
@@ -357,6 +362,16 @@ fn sample_formats() -> Vec<CameraFormatInfo> {
         format_id: 11,
         photo_width: 4032,
         photo_height: 3024,
+        supported_photo_dimensions: vec![
+            CameraDimensions {
+                width: 1920,
+                height: 1080,
+            },
+            CameraDimensions {
+                width: 4032,
+                height: 3024,
+            },
+        ],
         video_width: 3840,
         video_height: 2160,
         min_fps: 24.0,
@@ -589,6 +604,9 @@ int main(void) {
   cfg.active = true;
   cfg.enable_hdr = true;
   cfg.enable_multi_cam = true;
+  cfg.photo_quality_prioritization = NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY;
+  cfg.has_max_photo_dimensions = true;
+  cfg.max_photo_dimensions = (NveHybridCameraDimensionsView){3024u, 2268u};
   CHECK(nve_hybrid_camera_encode_camera_session_config(&w, &cfg));
   assert_parity(0u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
   /* Also decode Rust bytes in C11 + iterate constraints */
@@ -608,13 +626,14 @@ int main(void) {
   assert_parity(1u, buf.data, buf.len);
 
   /* 2: Vec<CameraFormatInfo> */
+  const NveHybridCameraDimensionsView photo_dims[2] = {{1920u, 1080u}, {4032u, 3024u}};
   const NveHybridCameraStabilizationMode stabs[3] = {
       NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF,
       NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD,
       NVE_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC};
   const NveHybridCameraFormatInfoEncodeView fmt = {
       11u, 4032u, 3024u, 3840u, 2160u, 24.0f, 60.0f, true, true, false,
-      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, stabs, 3u};
+      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, stabs, 3u, photo_dims, 2u};
   CHECK(nve_mod_camera_list_formats_reply(&sink_cb, &buf, &fmt, 1u) == NVE_MOD_OK);
   assert_parity(2u, buf.data, buf.len);
 

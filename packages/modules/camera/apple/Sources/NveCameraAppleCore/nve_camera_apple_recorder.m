@@ -229,6 +229,7 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
     uint32_t bitrate_bps,
     bool enable_audio,
     bool enable_hdr,
+    OSType pixel_format,
     int32_t* out_status,
     bool* out_disk_full) {
   if (out_status != NULL) *out_status = NVE_MOD_INVALID_ARG;
@@ -273,7 +274,7 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
       comp[AVVideoAverageBitRateKey] = @(bitrate_bps);
     }
     NSMutableDictionary<NSString*, id>* videoSettings = nil;
-    OSType srcPixFmt = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
+    OSType srcPixFmt = pixel_format != 0u ? pixel_format : kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
     bool actualHdr = false;
     if (enable_hdr) {
       NSMutableDictionary<NSString*, id>* hdrComp = [comp mutableCopy];
@@ -291,7 +292,9 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
       } mutableCopy];
       if ([writer canApplyOutputSettings:hdrSettings forMediaType:AVMediaTypeVideo]) {
         videoSettings = hdrSettings;
-        srcPixFmt = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
+        srcPixFmt = (pixel_format == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange)
+                        ? kCVPixelFormatType_420YpCbCr10BiPlanarFullRange
+                        : kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
         actualHdr = true;
       }
     }
@@ -381,7 +384,7 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start(
     bool enable_audio,
     int32_t* out_status) {
   return nve_cam_apple_recorder_obj_start_ex(
-      output_path_utf8, width, height, bitrate_bps, enable_audio, false, out_status, NULL);
+      output_path_utf8, width, height, bitrate_bps, enable_audio, false, 0u, out_status, NULL);
 }
 
 void nve_cam_apple_recorder_obj_set_min_disk_bytes(

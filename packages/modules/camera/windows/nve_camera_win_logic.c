@@ -4,6 +4,7 @@
 #include "include/nve_camera_win_core.h"
 
 #include <nve/camera/CameraHybridWire.generated.h>
+#include <nve/host/xxh64.h>
 
 #ifdef __has_include
 #if __has_include(<nve/camera/nve_camera_policy.generated.h>)
@@ -71,8 +72,81 @@ uint32_t nve_camera_win_fourcc_native_rank(uint32_t fourcc, bool want_hdr) {
   }
 }
 
+uint32_t nve_camera_win_make_format_id(
+    uint32_t width,
+    uint32_t height,
+    uint32_t fourcc,
+    float fps) {
+  const uint32_t fps_centis =
+      (isfinite(fps) && fps > 0.0f && fps < 10000.0f) ? (uint32_t)lroundf(fps * 100.0f) : 3000u;
+  const uint32_t words[4] = {width, height, fourcc, fps_centis};
+  uint8_t buf[16];
+  for (size_t i = 0u; i < 4u; ++i) {
+    buf[i * 4u + 0u] = (uint8_t)(words[i] & 0xFFu);
+    buf[i * 4u + 1u] = (uint8_t)((words[i] >> 8u) & 0xFFu);
+    buf[i * 4u + 2u] = (uint8_t)((words[i] >> 16u) & 0xFFu);
+    buf[i * 4u + 3u] = (uint8_t)((words[i] >> 24u) & 0xFFu);
+  }
+  const uint64_t digest = nve_xxh64(buf, sizeof(buf), 0u);
+  const uint32_t folded = (uint32_t)(digest ^ (digest >> 32u));
+  return folded != 0u ? folded : 1u;
+}
+
 static uint64_t nve_win_abs_diff_u64(uint64_t a, uint64_t b) {
   return a >= b ? (a - b) : (b - a);
+}
+
+static int nve_win_compare_fps(
+    const NveCamWinFormatCandidate* a, const NveCamWinFormatCandidate* b, float tfps) {
+  const bool a_valid = isfinite(a->max_fps) && a->max_fps > 0.0f;
+  const bool b_valid = isfinite(b->max_fps) && b->max_fps > 0.0f;
+  const float a_lo = (isfinite(a->min_fps) && a->min_fps > 0.0f) ? a->min_fps : a->max_fps;
+  const float b_lo = (isfinite(b->min_fps) && b->min_fps > 0.0f) ? b->min_fps : b->max_fps;
+  const bool a_ok = a_valid && tfps >= a_lo - 0.5f && tfps <= a->max_fps + 0.5f;
+  const bool b_ok = b_valid && tfps >= b_lo - 0.5f && tfps <= b->max_fps + 0.5f;
+  if (a_ok != b_ok) return a_ok ? 1 : -1;
+  if (!a_ok && a_valid && b_valid) {
+    const float a_diff = fabsf(a->max_fps - tfps);
+    const float b_diff = fabsf(b->max_fps - tfps);
+    if (a_diff != b_diff) return a_diff < b_diff ? 1 : -1;
+  }
+  return 0;
+}
+
+static int nve_win_compare_unconstrained(
+    const NveCamWinFormatCandidate* a,
+    const NveCamWinFormatCandidate* b,
+    bool want_hdr,
+    float tfps,
+    bool has_max_photo,
+    uint32_t max_pw,
+    uint32_t max_ph) {
+  if (want_hdr) {
+    const bool a_hdr = a->is_hdr || a->fourcc == NVE_WIN_CAM_FCC_P010;
+    const bool b_hdr = b->is_hdr || b->fourcc == NVE_WIN_CAM_FCC_P010;
+    if (a_hdr != b_hdr) return a_hdr ? 1 : -1;
+  }
+  const int fcmp = nve_win_compare_fps(a, b, tfps);
+  if (fcmp != 0) return fcmp;
+
+  if (has_max_photo && max_pw > 0u && max_ph > 0u) {
+    const bool a_fit = a->width <= max_pw && a->height <= max_ph;
+    const bool b_fit = b->width <= max_pw && b->height <= max_ph;
+    if (a_fit != b_fit) return a_fit ? 1 : -1;
+  }
+
+  const uint32_t a_rank = nve_camera_win_fourcc_native_rank(a->fourcc, want_hdr);
+  const uint32_t b_rank = nve_camera_win_fourcc_native_rank(b->fourcc, want_hdr);
+  if (a_rank != b_rank) return a_rank > b_rank ? 1 : -1;
+
+  const uint64_t a_area = (uint64_t)a->width * (uint64_t)a->height;
+  const uint64_t b_area = (uint64_t)b->width * (uint64_t)b->height;
+  if (a_area != b_area) return a_area > b_area ? 1 : -1;
+
+  const float a_max = isfinite(a->max_fps) ? a->max_fps : 0.0f;
+  const float b_max = isfinite(b->max_fps) ? b->max_fps : 0.0f;
+  if (a_max != b_max) return a_max > b_max ? 1 : -1;
+  return 0;
 }
 
 size_t nve_camera_win_select_best_format(
@@ -80,19 +154,34 @@ size_t nve_camera_win_select_best_format(
     size_t count,
     const NveCamWinFormatRequest* req) {
   if (candidates == NULL || count == 0u) return SIZE_MAX;
-  if (req != NULL && req->has_format_id && req->format_id > 0u) {
+  if (req != NULL && req->has_format_id) {
     for (size_t i = 0u; i < count; ++i) {
       if (candidates[i].format_id == req->format_id) return i;
     }
+    return SIZE_MAX;
   }
 
   const bool want_hdr = req != NULL && req->want_hdr;
-  const uint32_t tw = (req != NULL && req->target_width > 0u) ? req->target_width : 1280u;
-  const uint32_t th = (req != NULL && req->target_height > 0u) ? req->target_height : 720u;
-  const uint64_t target_area = (uint64_t)tw * (uint64_t)th;
   const float tfps =
       (req != NULL && isfinite(req->target_fps) && req->target_fps > 0.0f) ? req->target_fps : 30.0f;
+  const bool has_target_res = (req != NULL && req->target_width > 0u && req->target_height > 0u);
+  if (!has_target_res) {
+    const bool has_max_photo = (req != NULL && req->has_max_photo_dims);
+    const uint32_t max_pw = req != NULL ? req->max_photo_width : 0u;
+    const uint32_t max_ph = req != NULL ? req->max_photo_height : 0u;
+    size_t best = 0u;
+    for (size_t i = 1u; i < count; ++i) {
+      if (nve_win_compare_unconstrained(
+              &candidates[i], &candidates[best], want_hdr, tfps, has_max_photo, max_pw, max_ph) > 0) {
+        best = i;
+      }
+    }
+    return best;
+  }
 
+  const uint32_t tw = req->target_width;
+  const uint32_t th = req->target_height;
+  const uint64_t target_area = (uint64_t)tw * (uint64_t)th;
   size_t best_idx = 0u;
   int64_t best_score = INT64_MIN;
   for (size_t i = 0u; i < count; ++i) {

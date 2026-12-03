@@ -11,11 +11,12 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_camera::{
-        map_view_point_to_sensor, negotiate_format, resolve_preview_transform, CameraConstraint,
-        CameraConstraintKind, CameraFormatInfo, CameraMirrorMode, CameraOrientationLock,
-        CameraPixelFormatKind, CameraPreviewTable, CameraResizeMode, CameraStabilizationMode,
-        CpuFrameDesc, FrameBackpressureGate, FrameColorRange, FrameColorSpace, FrameLease,
-        FramePixelFormat, FrameTransfer, LatestFrameSlot, NveFramePlane,
+        map_view_point_to_sensor, negotiate_format, resolve_max_photo_dimensions,
+        resolve_preview_transform, CameraConstraint, CameraConstraintKind, CameraDimensions,
+        CameraFormatInfo, CameraMirrorMode, CameraOrientationLock, CameraPixelFormatKind,
+        CameraPreviewTable, CameraResizeMode, CameraStabilizationMode, CpuFrameDesc,
+        FrameBackpressureGate, FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat,
+        FrameTransfer, LatestFrameSlot, NveFramePlane,
     };
     use nve_store::{ChangeSet, NodeId, NodeStore};
 
@@ -64,23 +65,30 @@ mod native {
         });
 
         let formats: Vec<CameraFormatInfo> = (0..16u32)
-            .map(|i| CameraFormatInfo {
-                format_id: i + 1,
-                photo_width: if i % 2 == 0 { 4032 } else { 8064 },
-                photo_height: if i % 2 == 0 { 3024 } else { 6048 },
-                video_width: if i < 8 { 1920 } else { 3840 },
-                video_height: if i < 8 { 1080 } else { 2160 },
-                min_fps: 15.0,
-                max_fps: if i % 3 == 0 { 120.0 } else { 60.0 },
-                supports_video_hdr: i % 4 == 0,
-                supports_photo_hdr: true,
-                supports_low_light_boost: i % 2 == 0,
-                pixel_format: CameraPixelFormatKind::Nv12,
-                supported_stabilization: vec![
-                    CameraStabilizationMode::Off,
-                    CameraStabilizationMode::Standard,
-                    CameraStabilizationMode::Cinematic,
-                ],
+            .map(|i| {
+                let (pw, ph) = if i % 2 == 0 { (4032, 3024) } else { (8064, 6048) };
+                CameraFormatInfo {
+                    format_id: i + 1,
+                    photo_width: pw,
+                    photo_height: ph,
+                    supported_photo_dimensions: vec![
+                        CameraDimensions { width: 1920, height: 1080 },
+                        CameraDimensions { width: pw, height: ph },
+                    ],
+                    video_width: if i < 8 { 1920 } else { 3840 },
+                    video_height: if i < 8 { 1080 } else { 2160 },
+                    min_fps: 15.0,
+                    max_fps: if i % 3 == 0 { 120.0 } else { 60.0 },
+                    supports_video_hdr: i % 4 == 0,
+                    supports_photo_hdr: true,
+                    supports_low_light_boost: i % 2 == 0,
+                    pixel_format: CameraPixelFormatKind::Nv12,
+                    supported_stabilization: vec![
+                        CameraStabilizationMode::Off,
+                        CameraStabilizationMode::Standard,
+                        CameraStabilizationMode::Cinematic,
+                    ],
+                }
             })
             .collect();
         let constraints = [
@@ -114,6 +122,17 @@ mod native {
             b.iter(|| {
                 let res = negotiate_format(black_box(&formats), black_box(&constraints));
                 black_box(res.format_id)
+            });
+        });
+
+        c.bench_function("camera_resolve_max_photo_dimensions", |b| {
+            let req = Some(CameraDimensions { width: 4032, height: 3024 });
+            b.iter(|| {
+                black_box(resolve_max_photo_dimensions(
+                    black_box(&formats[1]),
+                    black_box(req),
+                    black_box(&constraints),
+                ))
             });
         });
 

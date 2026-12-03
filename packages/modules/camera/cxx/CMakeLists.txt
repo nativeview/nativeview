@@ -82,6 +82,7 @@ if(PROJECT_IS_TOP_LEVEL)
       "${_nve_cam_linux_dir}/nve_camera_linux_policy.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_discovery.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_ops.c"
+      "${_nve_cam_linux_dir}/nve_camera_linux_session.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_frame.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_controls.c"
       "${_nve_cam_linux_dir}/nve_camera_linux_portal.c"

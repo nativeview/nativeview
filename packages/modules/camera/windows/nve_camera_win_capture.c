@@ -141,6 +141,10 @@ int32_t nve_win_cam_take_photo_impl(
     nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
     return NVE_MOD_OK;
   }
+  if (opts.quality > 100u) {
+    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    return NVE_MOD_OK;
+  }
   /* Windows MF/WIC core supports JPEG still capture; RAW/ProRAW/RAW+JPEG/HEIF are unsupported. */
   if (opts.format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG) {
     nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_UNSUPPORTED);

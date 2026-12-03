@@ -13,6 +13,7 @@ import android.util.Size
 import dev.nve.host.WireCodec
 import dev.nve.hybrid.CameraCapabilities
 import dev.nve.hybrid.CameraDeviceInfo
+import dev.nve.hybrid.CameraDimensions
 import dev.nve.hybrid.CameraFormatInfo
 import dev.nve.hybrid.CameraLensKind
 import dev.nve.hybrid.CameraPixelFormatKind
@@ -108,6 +109,7 @@ class Camera2DiscoveryBackend(context: Context) : CameraDiscoveryBackend {
                 ?: map.getOutputSizes(ImageFormat.YUV_420_888)?.toList()
             ).orEmpty()
         val maxPhoto = photoSizes.maxByOrNull { it.width.toLong() * it.height.toLong() } ?: Size(1920, 1080)
+        val supportedPhotoDims = buildDiscretePhotoDimensions(photoSizes, maxPhoto)
 
         val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)?.toList().orEmpty()
         val baseMinFps = fpsRanges.minOfOrNull { it.lower }?.toFloat() ?: 15f
@@ -137,6 +139,7 @@ class Camera2DiscoveryBackend(context: Context) : CameraDiscoveryBackend {
                     supportsLowLightBoost = lowLight,
                     pixelFormat = if (hdr10Supported) CameraPixelFormatKind.P010 else CameraPixelFormatKind.Yuv420_888,
                     supportedStabilization = stabilizationModes,
+                    supportedPhotoDimensions = supportedPhotoDims,
                 ),
             )
             if (out.size >= 24) break
@@ -164,10 +167,37 @@ class Camera2DiscoveryBackend(context: Context) : CameraDiscoveryBackend {
                     supportsLowLightBoost = false,
                     pixelFormat = CameraPixelFormatKind.Yuv420_888,
                     supportedStabilization = stabilizationModes,
+                    supportedPhotoDimensions = supportedPhotoDims,
                 ),
             )
         }
         return out
+    }
+
+    internal fun buildDiscretePhotoDimensions(photoSizes: List<Size>, fallback: Size): List<CameraDimensions> {
+        val seen = LinkedHashSet<Long>()
+        val all = ArrayList<CameraDimensions>()
+        val sorted = photoSizes
+            .filter { it.width > 0 && it.height > 0 }
+            .sortedWith(compareBy<Size>({ it.width.toLong() * it.height.toLong() }, { it.width }, { it.height }))
+        for (sz in sorted) {
+            val key = (sz.width.toLong() shl 32) or (sz.height.toLong() and 0xFFFF_FFFFL)
+            if (seen.add(key)) {
+                all.add(CameraDimensions(width = sz.width, height = sz.height))
+            }
+        }
+        val filtered = all.filter { it.width.toLong() * it.height.toLong() >= 640L * 480L }.ifEmpty { all }
+        val capped = if (filtered.size <= 12) {
+            filtered
+        } else {
+            val step = (filtered.size - 1).toDouble() / 11.0
+            (0 until 12).map { i -> filtered[(i * step).toInt().coerceIn(0, filtered.lastIndex)] }.distinct()
+        }
+        if (capped.isNotEmpty()) return capped
+        if (fallback.width > 0 && fallback.height > 0) {
+            return listOf(CameraDimensions(width = fallback.width, height = fallback.height))
+        }
+        return emptyList()
     }
 
     private fun queryMaxConcurrentSessions(deviceCount: Int): Int {

@@ -259,6 +259,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
 
   @override
   Future<int> openSession(NveSurfaceToken surface, CameraSessionConfig config, {int requestId = 0}) async {
+    CameraPolicyHelpers.validateSessionConfig(config);
     final w = WireWriter();
     config.encodeWire(w);
     final resp = await _invokeMap(
@@ -294,6 +295,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     CameraSessionConfig config, {
     int requestId = 0,
   }) async {
+    CameraPolicyHelpers.validateSessionConfig(config);
     final meta = _requireSession(surface, sessionId);
     final w = WireWriter();
     config.encodeWire(w);
@@ -426,6 +428,9 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     PhotoCaptureOptions opts, {
     int requestId = 0,
   }) async {
+    if (opts.quality < 0 || opts.quality > 100) {
+      throw DirectException(ModStatus.invalidArg.code, 'photo quality must be 0..=100');
+    }
     _requireSession(surface, sessionId);
     final w = WireWriter();
     opts.encodeWire(w);

@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::spec::{
-    CameraDeviceInfo, CameraFormatInfo, CameraLensKind, CameraPixelFormatKind, CameraPosition,
-    CameraStabilizationMode,
+    CameraDeviceInfo, CameraDimensions, CameraFormatInfo, CameraLensKind, CameraPixelFormatKind,
+    CameraPosition, CameraStabilizationMode,
 };
 
 pub(crate) fn default_devices_and_formats(
@@ -78,6 +78,20 @@ pub(crate) fn default_devices_and_formats(
                     CameraStabilizationMode::Standard,
                     CameraStabilizationMode::Cinematic,
                 ],
+                supported_photo_dimensions: vec![
+                    CameraDimensions {
+                        width: 1920,
+                        height: 1080,
+                    },
+                    CameraDimensions {
+                        width: 3024,
+                        height: 2268,
+                    },
+                    CameraDimensions {
+                        width: 4032,
+                        height: 3024,
+                    },
+                ],
             },
             CameraFormatInfo {
                 format_id: 2,
@@ -94,6 +108,20 @@ pub(crate) fn default_devices_and_formats(
                 supported_stabilization: vec![
                     CameraStabilizationMode::Off,
                     CameraStabilizationMode::Standard,
+                ],
+                supported_photo_dimensions: vec![
+                    CameraDimensions {
+                        width: 1920,
+                        height: 1080,
+                    },
+                    CameraDimensions {
+                        width: 3840,
+                        height: 2160,
+                    },
+                    CameraDimensions {
+                        width: 4032,
+                        height: 3024,
+                    },
                 ],
             },
         ],
@@ -115,6 +143,16 @@ pub(crate) fn default_devices_and_formats(
             supported_stabilization: vec![
                 CameraStabilizationMode::Off,
                 CameraStabilizationMode::Standard,
+            ],
+            supported_photo_dimensions: vec![
+                CameraDimensions {
+                    width: 1920,
+                    height: 1080,
+                },
+                CameraDimensions {
+                    width: 3088,
+                    height: 2316,
+                },
             ],
         }],
     );

@@ -19,6 +19,7 @@ extern "C" {
 #define nve_cam_linux_v4l2_fourcc_info nve_cam_linux_rs_v4l2_fourcc_info
 #define nve_cam_linux_spa_format_info nve_cam_linux_rs_spa_format_info
 #define nve_cam_linux_select_best_format nve_cam_linux_rs_select_best_format
+#define nve_cam_linux_select_best_format_ex nve_cam_linux_rs_select_best_format_ex
 #define nve_cam_linux_convert_yuyv_to_rgba nve_cam_linux_rs_convert_yuyv_to_rgba
 #define nve_cam_linux_min_plane_stride nve_cam_linux_rs_min_plane_stride
 #define nve_cam_linux_validate_dmabuf nve_cam_linux_rs_validate_dmabuf
@@ -140,7 +141,18 @@ bool nve_cam_linux_convert_yuyv_to_rgba(
     size_t dst_len);
 
 /* Selects the best format index (`SIZE_MAX` if `count == 0`) respecting priority-ordered soft
- * constraints, target FPS, HDR preference, resolution area, and zero-copy Vulkan format tier. */
+ * constraints, optional `max_photo_width`/`max_photo_height` cap, target FPS, HDR preference,
+ * resolution area, and zero-copy Vulkan format tier. */
+size_t nve_cam_linux_select_best_format_ex(
+    const NveCamLinuxFormatCandidate* candidates,
+    size_t count,
+    const NveHybridCameraConstraintView* constraints,
+    size_t constraint_count,
+    float target_fps,
+    bool want_hdr,
+    uint32_t max_photo_width,
+    uint32_t max_photo_height);
+
 size_t nve_cam_linux_select_best_format(
     const NveCamLinuxFormatCandidate* candidates,
     size_t count,

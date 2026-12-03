@@ -1,19 +1,23 @@
 package dev.nve.camera
 
+import androidx.camera.core.ImageCapture
 import dev.nve.host.WireCodec
 import dev.nve.host.generated.NveAbi
 import dev.nve.hybrid.CameraCapabilities
 import dev.nve.hybrid.CameraConstraint
 import dev.nve.hybrid.CameraConstraintKind
 import dev.nve.hybrid.CameraDeviceInfo
+import dev.nve.hybrid.CameraDimensions
 import dev.nve.hybrid.CameraDirectConstants
 import dev.nve.hybrid.CameraErrorCode
 import dev.nve.hybrid.CameraFormatInfo
 import dev.nve.hybrid.CameraHybridSchema
 import dev.nve.hybrid.CameraLensKind
 import dev.nve.hybrid.CameraPermissionState
+import dev.nve.hybrid.CameraPhotoQualityPrioritization
 import dev.nve.hybrid.CameraPixelFormatKind
 import dev.nve.hybrid.CameraPosition
+import dev.nve.hybrid.CameraSessionConfig
 import dev.nve.hybrid.CameraSessionState
 import dev.nve.hybrid.CameraSessionStateChangedEvent
 import dev.nve.hybrid.CameraStabilizationMode
@@ -138,5 +142,67 @@ class NveCameraBackendTest {
             listOf(CameraConstraint(kind = CameraConstraintKind.VideoHdr, targetBool = true)),
         )
         assertEquals(2, chosen?.formatId)
+
+        // PhotoResolution matches discrete supportedPhotoDimensions and resolves max photo dims cleanly.
+        val fWithTiers = f1080.copy(
+            supportedPhotoDimensions = listOf(
+                CameraDimensions(1920, 1080),
+                CameraDimensions(3024, 2268),
+                CameraDimensions(4032, 3024),
+            ),
+        )
+        val photoMatch = CameraPolicySupport.negotiateFormat(
+            listOf(f4kHdr, fWithTiers),
+            null,
+            listOf(CameraConstraint(kind = CameraConstraintKind.PhotoResolution, targetWidth = 3024, targetHeight = 2268)),
+        )
+        assertEquals(1, photoMatch?.formatId)
+        assertEquals(
+            3024 to 2268,
+            CameraPolicySupport.resolveMaxPhotoDimensions(fWithTiers, CameraDimensions(3500, 2500), emptyList()),
+        )
+
+        // Empty supportedPhotoDimensions falls back to format photoWidth x photoHeight (matching Rust & Dart).
+        assertEquals(
+            4032 to 3024,
+            CameraPolicySupport.resolveMaxPhotoDimensions(f1080, CameraDimensions(2000, 1500), emptyList()),
+        )
+
+        // CameraX capture mode resolution: ZSL only for Balanced + ZSL + SDR + !multiCam.
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+            CameraXUseCaseHelpers.resolveCaptureMode(CameraPhotoQualityPrioritization.Speed, true, true, false),
+        )
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY,
+            CameraXUseCaseHelpers.resolveCaptureMode(CameraPhotoQualityPrioritization.Quality, true, true, false),
+        )
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_ZERO_SHUTTER_LAG,
+            CameraXUseCaseHelpers.resolveCaptureMode(CameraPhotoQualityPrioritization.Balanced, true, true, false),
+        )
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+            CameraXUseCaseHelpers.resolveCaptureMode(CameraPhotoQualityPrioritization.Balanced, true, false, false),
+        )
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+            CameraXUseCaseHelpers.resolveCaptureMode(CameraPhotoQualityPrioritization.Balanced, true, true, true),
+        )
+        assertEquals(
+            ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+            CameraXUseCaseHelpers.resolveCaptureMode(CameraPhotoQualityPrioritization.Balanced, false, true, false),
+        )
+
+        // Zero maxPhotoDimensions rejected with INVALID_ARG.
+        val ex = assertThrows(WireCodec.DirectException::class.java) {
+            CameraPolicySupport.validateSessionConfig(
+                CameraSessionConfig(
+                    photoQualityPrioritization = CameraPhotoQualityPrioritization.Quality,
+                    maxPhotoDimensions = CameraDimensions(0, 1080),
+                ),
+            )
+        }
+        assertEquals(WireCodec.ModStatus.INVALID_ARG.code, ex.statusCode())
     }
 }

@@ -295,6 +295,10 @@ int32_t nve_cam_linux_op_take_photo(
     nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
     return NVE_MOD_OK;
   }
+  if (opts.quality > 100u) {
+    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    return NVE_MOD_OK;
+  }
   NveCamLinuxSession* s = nve_cam_linux_core_find_session(core, surface, session_id);
   if (s == NULL) {
     nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);

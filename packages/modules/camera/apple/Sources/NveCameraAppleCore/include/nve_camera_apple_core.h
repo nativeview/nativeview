@@ -60,6 +60,10 @@ extern "C" {
 #define nve_camera_apple_strip_exif_preserving_orientation nve_camera_apple_rs_strip_exif_preserving_orientation
 #define nve_camera_apple_free_bytes nve_camera_apple_rs_free_bytes
 #define nve_camera_apple_resolve_photo_paths nve_camera_apple_rs_resolve_photo_paths
+#define nve_camera_apple_pick_video_pixel_format nve_camera_apple_rs_pick_video_pixel_format
+#define nve_camera_apple_resolve_max_photo_dims nve_camera_apple_rs_resolve_max_photo_dims
+#define nve_camera_apple_select_format_candidate nve_camera_apple_rs_select_format_candidate
+#define nve_camera_apple_clamp_frame_duration nve_camera_apple_rs_clamp_frame_duration
 #endif
 
 typedef struct NveCameraAppleCore NveCameraAppleCore;
@@ -226,6 +230,55 @@ void nve_camera_apple_resolve_photo_paths(
     size_t out_main_cap,
     char* out_raw_buf,
     size_t out_raw_cap);
+
+/* Pure Apple format/pixel-format/maxPhotoDimensions policy helpers (used in production and tests). */
+typedef struct NveCameraAppleFormatCandidate {
+  uint32_t video_width;
+  uint32_t video_height;
+  uint32_t photo_width;
+  uint32_t photo_height;
+  float min_fps;
+  float max_fps;
+  uint32_t fourcc;
+  bool is_video_hdr;
+  bool is_multi_cam_supported;
+  const NveHybridCameraDimensions* supported_photo_dims;
+  size_t supported_photo_dims_len;
+} NveCameraAppleFormatCandidate;
+
+uint32_t nve_camera_apple_pick_video_pixel_format(
+    uint32_t active_fourcc,
+    bool hdr_active,
+    const uint32_t* available,
+    size_t avail_len);
+
+NveHybridCameraDimensions nve_camera_apple_resolve_max_photo_dims(
+    const NveHybridCameraDimensions* supported,
+    size_t supported_len,
+    bool has_requested,
+    NveHybridCameraDimensions requested,
+    uint32_t constraint_w,
+    uint32_t constraint_h);
+
+size_t nve_camera_apple_select_format_candidate(
+    const NveCameraAppleFormatCandidate* cands,
+    size_t count,
+    bool want_multi_cam,
+    bool want_hdr,
+    float target_fps,
+    const NveHybridCameraConstraint* constraints,
+    size_t constraint_count);
+
+/* Clamps `CMTimeMake(1, round(target_fps))` strictly into `[min_val/min_scale, max_val/max_scale]`
+ * via `CMTimeCompare` so fractional UVC/Continuity rates (e.g. 29.97 vs 30.0) never throw. */
+void nve_camera_apple_clamp_frame_duration(
+    float target_fps,
+    int64_t min_val,
+    int32_t min_scale,
+    int64_t max_val,
+    int32_t max_scale,
+    int64_t* out_val,
+    int32_t* out_scale);
 
 #ifdef __cplusplus
 }

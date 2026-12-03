@@ -8,10 +8,11 @@ use nve_camera::{
     clamp_zoom, emit_camera_device_list_changed, emit_camera_error, emit_camera_interrupted,
     emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed, map_sensor_point_to_view, map_sensor_rect_to_view,
-    map_view_point_to_sensor, negotiate_format, resolve_preview_transform, select_device,
-    CameraBackend, CameraCapabilities, CameraConstraint, CameraConstraintKind, CameraDeviceInfo,
-    CameraEvent, CameraFlashMode, CameraFormatInfo, CameraInterruptionReason, CameraLensKind,
-    CameraMirrorMode, CameraPermissionState, CameraPixelFormatKind, CameraPosition,
+    map_view_point_to_sensor, negotiate_format, resolve_max_photo_dimensions,
+    resolve_preview_transform, select_device, CameraBackend, CameraCapabilities, CameraConstraint,
+    CameraConstraintKind, CameraDeviceInfo, CameraDimensions, CameraEvent, CameraFlashMode,
+    CameraFormatInfo, CameraInterruptionReason, CameraLensKind, CameraMirrorMode,
+    CameraPermissionState, CameraPhotoQualityPrioritization, CameraPixelFormatKind, CameraPosition,
     CameraResizeMode, CameraSessionConfig, CameraSessionState, CameraStabilizationMode,
     CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, DirectCameraClient,
     FramePixelFormat, MemoryCameraBackend, NormalizedRect, PhotoCaptureFormat, PhotoCaptureOptions,
@@ -30,6 +31,10 @@ fn fmt(
         format_id: id,
         photo_width: photo.0,
         photo_height: photo.1,
+        supported_photo_dimensions: vec![CameraDimensions {
+            width: photo.0,
+            height: photo.1,
+        }],
         video_width: video.0,
         video_height: video.1,
         min_fps: fps.0,
@@ -455,6 +460,8 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
             active: true,
             enable_hdr: true,
             enable_multi_cam: false,
+            photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
+            max_photo_dimensions: None,
         })
         .unwrap();
     assert_eq!(sid, 1);
@@ -508,7 +515,8 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
         .unwrap();
     assert_eq!(photo.file_path, "/tmp/test_photo.jpg");
     assert_eq!(photo.raw_file_path.as_deref(), Some("/tmp/test_photo.dng"));
-    assert_eq!(photo.width, 3840);
+    assert_eq!(photo.width, 4032);
+    assert_eq!(photo.height, 3024);
     assert_eq!(photo.iso, 400.0);
     assert_eq!(photo.exposure_duration_ns, 12_500_000);
     assert!(photo.aperture_f_number > 0.0 && photo.focal_length_mm > 0.0);
@@ -682,6 +690,8 @@ fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
         active: true,
         enable_hdr: false,
         enable_multi_cam: false,
+        photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
+        max_photo_dimensions: None,
     };
     let sid = call_async(|cb| client.open_session(base_cfg.clone(), cb)).unwrap();
     assert_eq!(sid, 1);
@@ -719,8 +729,8 @@ fn direct_camera_client_async_wire_roundtrip_all_six_methods() {
     })
     .unwrap();
     assert_eq!(photo.file_path, "/tmp/direct_async_photo.jpg");
-    assert_eq!(photo.width, 1920);
-    assert_eq!(photo.height, 1080);
+    assert_eq!(photo.width, 4032);
+    assert_eq!(photo.height, 3024);
 
     // 5. start_recording (and verify configure_session rejects while recording is active)
     call_async(|cb| {
@@ -791,6 +801,8 @@ fn memory_backend_session_semantics_and_pixel_format_parity() {
         active: true,
         enable_hdr: false,
         enable_multi_cam: false,
+        photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
+        max_photo_dimensions: None,
     };
     assert_eq!(mem.open_session(missing_fmt_cfg), Err(ServiceError::NotFound));
     assert_eq!(mem.session_count(), 0);
@@ -814,6 +826,8 @@ fn memory_backend_session_semantics_and_pixel_format_parity() {
             active: true,
             enable_hdr: false,
             enable_multi_cam: false,
+            photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
+            max_photo_dimensions: None,
         })
         .unwrap();
     assert_eq!(mem.session(sid).unwrap().effective_fps, 50.0);
@@ -1094,4 +1108,82 @@ fn memory_camera_rejects_raw_photo_on_front_camera_without_raw_support() {
         )
         .expect("back camera must allow RAW+JPEG");
     assert!(raw_photo.raw_file_path.as_deref().is_some_and(|p| p.ends_with(".dng")));
+}
+
+#[test]
+fn supported_photo_dimensions_negotiation_max_photo_dims_and_prioritization() {
+    // 1. PhotoResolution matches discrete supported_photo_dimensions tiers (not just max photo_width/height).
+    let f1 = CameraFormatInfo {
+        supported_photo_dimensions: vec![
+            CameraDimensions { width: 1920, height: 1080 },
+            CameraDimensions { width: 3024, height: 2268 },
+            CameraDimensions { width: 4032, height: 3024 },
+        ],
+        ..fmt(1, (4032, 3024), (1920, 1080), (15.0, 60.0), CameraPixelFormatKind::Nv12)
+    };
+    let f2 = CameraFormatInfo {
+        supported_photo_dimensions: vec![
+            CameraDimensions { width: 1920, height: 1080 },
+            CameraDimensions { width: 4032, height: 3024 },
+        ],
+        ..fmt(2, (4032, 3024), (3840, 2160), (24.0, 60.0), CameraPixelFormatKind::P010)
+    };
+    let neg = negotiate_format(&[f2.clone(), f1.clone()], &[c_photo(3024, 2268)]);
+    assert_eq!(neg.format_id, Some(1));
+    assert!(neg.warnings.is_empty(), "exact tier match must emit 0 warnings");
+
+    // 2. resolve_max_photo_dimensions snaps down to largest fitting tier, falls back to min tier, or max tier.
+    assert_eq!(
+        resolve_max_photo_dimensions(&f1, Some(CameraDimensions { width: 3500, height: 2500 }), &[]),
+        Some(CameraDimensions { width: 3024, height: 2268 })
+    );
+    assert_eq!(
+        resolve_max_photo_dimensions(&f1, Some(CameraDimensions { width: 640, height: 480 }), &[]),
+        Some(CameraDimensions { width: 1920, height: 1080 })
+    );
+    assert_eq!(
+        resolve_max_photo_dimensions(&f1, None, &[c_photo(3024, 2268)]),
+        Some(CameraDimensions { width: 3024, height: 2268 })
+    );
+    assert_eq!(
+        resolve_max_photo_dimensions(&f1, None, &[]),
+        Some(CameraDimensions { width: 4032, height: 3024 })
+    );
+
+    // 3. MemoryCameraBackend rejects zero max_photo_dimensions and applies prioritization + snapped still dims.
+    let mem = MemoryCameraBackend::new();
+    let bad = CameraSessionConfig {
+        max_photo_dimensions: Some(CameraDimensions { width: 0, height: 1080 }),
+        ..CameraSessionConfig::default()
+    };
+    assert!(matches!(mem.open_session(bad), Err(ServiceError::InvalidArg(_))));
+
+    let sid = mem
+        .open_session(CameraSessionConfig {
+            device_id: "mem-back-wide".into(),
+            format_id: Some(1),
+            photo_quality_prioritization: CameraPhotoQualityPrioritization::Quality,
+            max_photo_dimensions: Some(CameraDimensions { width: 3024, height: 2268 }),
+            ..CameraSessionConfig::default()
+        })
+        .expect("open session");
+    let snap = mem.session(sid).unwrap();
+    assert_eq!(snap.photo_quality_prioritization, CameraPhotoQualityPrioritization::Quality);
+    assert_eq!(snap.photo_width, 3024);
+    assert_eq!(snap.photo_height, 2268);
+    let shot = mem.take_photo(sid, PhotoCaptureOptions::default()).unwrap();
+    assert_eq!((shot.width, shot.height), (3024, 2268));
+
+    // configure_session also rejects zero max_photo_dimensions without mutating active session.
+    let bad_reconf = CameraSessionConfig {
+        device_id: "mem-back-wide".into(),
+        max_photo_dimensions: Some(CameraDimensions { width: 1920, height: 0 }),
+        ..CameraSessionConfig::default()
+    };
+    assert!(matches!(
+        mem.configure_session(sid, bad_reconf),
+        Err(ServiceError::InvalidArg(_))
+    ));
+    let still_snap = mem.session(sid).unwrap();
+    assert_eq!((still_snap.photo_width, still_snap.photo_height), (3024, 2268));
 }

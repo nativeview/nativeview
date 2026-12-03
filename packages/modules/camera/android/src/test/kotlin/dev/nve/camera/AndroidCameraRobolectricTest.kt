@@ -10,6 +10,7 @@ import androidx.lifecycle.LifecycleOwner
 import dev.nve.host.WireCodec
 import dev.nve.hybrid.CameraCapabilities
 import dev.nve.hybrid.CameraDeviceInfo
+import dev.nve.hybrid.CameraDimensions
 import dev.nve.hybrid.CameraErrorCode
 import dev.nve.hybrid.CameraFlashMode
 import dev.nve.hybrid.CameraFormatInfo
@@ -348,6 +349,45 @@ class AndroidCameraRobolectricTest {
             assertTrue(exWb is WireCodec.DirectException && exWb.statusCode() == WireCodec.ModStatus.UNSUPPORTED.code)
             val exTorch = runCatching { host.setTorch(101L, frontSid, CameraTorchMode.On) }.exceptionOrNull()
             assertTrue(exTorch is WireCodec.DirectException && exTorch.statusCode() == WireCodec.ModStatus.UNSUPPORTED.code)
+
+            // quality = 101 rejected with INVALID_ARG; zero maxPhotoDimensions in configureSession rejected too.
+            var badPhotoSt = 0
+            host.takePhoto(101L, 10L, frontSid, PhotoCaptureOptions(quality = 101)) { st, _ -> badPhotoSt = st }
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, badPhotoSt)
+
+            var badReconfSt = 0
+            host.configureSession(
+                101L,
+                11L,
+                frontSid,
+                CameraSessionConfig(deviceId = "1", maxPhotoDimensions = CameraDimensions(0, 1080)),
+            ) { st -> badReconfSt = st }
+            assertEquals(WireCodec.ModStatus.INVALID_ARG.code, badReconfSt)
+
+            // Discovery filters sub-VGA thumbnails and caps still tiers <= 12 preserving min/max.
+            val discovery = Camera2DiscoveryBackend(RuntimeEnvironment.getApplication())
+            val rawSizes = listOf(
+                android.util.Size(176, 144),
+                android.util.Size(320, 240),
+                android.util.Size(640, 480),
+                android.util.Size(800, 600),
+                android.util.Size(1024, 768),
+                android.util.Size(1280, 720),
+                android.util.Size(1280, 960),
+                android.util.Size(1600, 1200),
+                android.util.Size(1920, 1080),
+                android.util.Size(2048, 1536),
+                android.util.Size(2560, 1440),
+                android.util.Size(3024, 2268),
+                android.util.Size(3264, 2448),
+                android.util.Size(3840, 2160),
+                android.util.Size(4032, 3024),
+            )
+            val tiers = discovery.buildDiscretePhotoDimensions(rawSizes, android.util.Size(4032, 3024))
+            assertTrue(tiers.size <= 12)
+            assertTrue(tiers.all { it.width.toLong() * it.height.toLong() >= 640L * 480L })
+            assertEquals(CameraDimensions(640, 480), tiers.first())
+            assertEquals(CameraDimensions(4032, 3024), tiers.last())
         }
     }
 

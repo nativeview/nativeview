@@ -69,7 +69,7 @@ function refreshDevicesForInstance(instId) {
   if (w?.onDevices) enumerateVideoInputs(w.onDevices);
 }
 
-function buildConstraints(deviceId, pos, w, h, fps, audio) {
+function buildVideoConstraints(deviceId, pos, w, h, fps) {
   const v = {};
   if (deviceId) v.deviceId = { ideal: deviceId };
   else if (pos === 1) v.facingMode = { ideal: 'user' };
@@ -77,7 +77,32 @@ function buildConstraints(deviceId, pos, w, h, fps, audio) {
   if (w > 0) v.width = { ideal: w };
   if (h > 0) v.height = { ideal: h };
   if (fps > 0) v.frameRate = { ideal: fps };
+  return v;
+}
+
+function buildConstraints(deviceId, pos, w, h, fps, audio) {
+  const v = buildVideoConstraints(deviceId, pos, w, h, fps);
   return { video: Object.keys(v).length ? v : true, audio: Boolean(audio) };
+}
+
+function formatSessionMeta(vt, deviceId, pos) {
+  const st = vt?.getSettings?.() || {}, caps = vt?.getCapabilities?.() || {};
+  const rw = Number(st.width) || 640, rh = Number(st.height) || 480, rfps = Number(st.frameRate) || 30;
+  const facing = String(st.facingMode || ''), isFront = facing === 'user' || (facing === '' && pos === 1);
+  const minZ = Number.isFinite(caps?.zoom?.min) ? caps.zoom.min : 1, maxZ = Number.isFinite(caps?.zoom?.max) ? caps.zoom.max : 1;
+  const minE = Number.isFinite(caps?.exposureCompensation?.min) ? caps.exposureCompensation.min : 0, maxE = Number.isFinite(caps?.exposureCompensation?.max) ? caps.exposureCompensation.max : 0;
+  const resolvedId = cleanStr(st.deviceId || deviceId || '');
+  return { rw, rh, rfps, isFront, resolvedId, meta: `${rw}\\t${rh}\\t${rfps}\\t${isFront ? 1 : 0}\\t${caps?.torch ? 1 : 0}\\t${minZ}\\t${maxZ}\\t${minE}\\t${maxE}\\t${resolvedId}` };
+}
+
+function clampPhotoDim(val, range) {
+  if (!range || !Number.isFinite(range.min) || !Number.isFinite(range.max) || range.max < range.min) return undefined;
+  let v = Math.max(range.min, Math.min(range.max, val));
+  if (Number.isFinite(range.step) && range.step > 0) {
+    v = range.min + Math.floor((v - range.min) / range.step) * range.step;
+    v = Math.max(range.min, Math.min(range.max, v));
+  }
+  return v;
 }
 
 function startRvfcLoop(entry, el) {
@@ -226,7 +251,12 @@ async function captureCanvasBlob(entry, quality) {
       });
       video = tmp;
     }
-    const w = video.videoWidth || entry.width || 640, h = video.videoHeight || entry.height || 480;
+    let w = video.videoWidth || entry.width || 640, h = video.videoHeight || entry.height || 480;
+    if (entry.maxPhotoW > 0 && entry.maxPhotoH > 0 && (w > entry.maxPhotoW || h > entry.maxPhotoH)) {
+      const s = Math.min(entry.maxPhotoW / w, entry.maxPhotoH / h);
+      w = Math.max(1, Math.round(w * s));
+      h = Math.max(1, Math.round(h * s));
+    }
     const c = document.createElement('canvas'); c.width = w; c.height = h;
     const ctx = c.getContext('2d');
     if (!ctx) throw new DOMException('', 'NotSupportedError');
@@ -238,15 +268,6 @@ async function captureCanvasBlob(entry, quality) {
   } finally {
     if (tmp) { try { tmp.pause(); } catch (_) {} tmp.srcObject = null; }
   }
-}
-
-function pickMime(hasAudio) {
-  if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
-  const list = hasAudio
-    ? ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/webm', 'video/mp4']
-    : ['video/webm;codecs=vp9', 'video/webm;codecs=vp8', 'video/mp4;codecs=avc1.42E01E', 'video/mp4;codecs=h264', 'video/webm', 'video/mp4'];
-  for (const m of list) try { if (MediaRecorder.isTypeSupported(m)) return m; } catch (_) {}
-  return '';
 }
 
 export function nve_web_cam_capabilities(instId) {
@@ -333,38 +354,72 @@ export function nve_web_cam_detach_watcher(instId) {
   if (typeof window !== 'undefined') try { window.removeEventListener?.('pagehide', w.onPageHide); } catch (_) {}
 }
 
-export function nve_web_cam_open_session(token, instId, sessionId, isConfigure, deviceId, pos, w, h, fps, audio, frameProc, active, onOk, onErr, onTrack, onFrame) {
+export function nve_web_cam_open_session(token, instId, sessionId, isConfigure, deviceId, pos, w, h, fps, maxPhotoW, maxPhotoH, audio, frameProc, active, onOk, onErr, onTrack, onFrame) {
   try {
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return false;
     pendingOps.set(token, { cancelled: false, instId, sessionId, onOk, onErr });
-    Promise.resolve(navigator.mediaDevices.getUserMedia(buildConstraints(deviceId, pos, w, h, fps, audio))).then(
-      (stream) => {
+    (async () => {
+      try {
+        const prev = sessions.get(sessionId);
+        let toreDownPrev = false;
+        if ((isConfigure && (!prev || prev.instanceId !== instId)) || (prev && prev.instanceId !== instId)) {
+          const cur = pendingOps.get(token);
+          if (cur && !cur.cancelled) { pendingOps.delete(token); cur.onErr('NotFoundError'); }
+          return;
+        }
+        const sameFacing = (pos === 0 && !prev?.isFront) || (pos === 1 && Boolean(prev?.isFront)) || (pos !== 0 && pos !== 1);
+        const sameDevice = Boolean(isConfigure && prev && (deviceId ? deviceId === prev.deviceId : sameFacing));
+        const sameAudio = Boolean(isConfigure && prev && Boolean(audio) === Boolean(prev.audioEnabled));
+        if (sameDevice && sameAudio && prev.videoTrack?.readyState === 'live' && typeof prev.videoTrack.applyConstraints === 'function') {
+          try {
+            const vc = buildVideoConstraints('', pos, w, h, fps);
+            if (Object.keys(vc).length) await prev.videoTrack.applyConstraints(vc);
+            const cur = pendingOps.get(token);
+            if (!cur || cur.cancelled || sessions.get(sessionId) !== prev) { pendingOps.delete(token); return; }
+            pendingOps.delete(token);
+            const info = formatSessionMeta(prev.videoTrack, prev.deviceId, pos);
+            prev.width = info.rw; prev.height = info.rh; prev.fps = info.rfps; prev.isFront = info.isFront;
+            prev.maxPhotoW = maxPhotoW; prev.maxPhotoH = maxPhotoH;
+            prev.active = Boolean(active); prev.enableFrameProc = Boolean(frameProc);
+            prev.onTrackCb = onTrack; prev.onFrame = onFrame;
+            for (const t of prev.stream?.getTracks?.() || []) try { t.enabled = prev.active; } catch (_) {}
+            if (!prev.enableFrameProc && prev.frameLoopCancel) { try { prev.frameLoopCancel(); } catch (_) {} prev.frameLoopCancel = null; }
+            reattachPreviews(sessionId);
+            if (prev.enableFrameProc) startFrameLoop(prev);
+            cur.onOk(info.meta);
+            return;
+          } catch (_) { /* Fall back to full reopen after stopping old tracks below. */ }
+        }
+        // Stop existing tracks BEFORE getUserMedia so exclusive-access cameras don't fail with NotReadableError.
+        if (prev) { teardownEntry(prev); toreDownPrev = true; }
+        const stream = await navigator.mediaDevices.getUserMedia(buildConstraints(deviceId, pos, w, h, fps, audio));
         const cur = pendingOps.get(token);
         if (!cur || cur.cancelled) { stopTracks(stream); pendingOps.delete(token); return; }
-        const prev = sessions.get(sessionId);
-        if ((isConfigure && (!prev || prev.instanceId !== instId)) || (prev && prev.instanceId !== instId)) {
+        const livePrev = sessions.get(sessionId);
+        if ((isConfigure && (!livePrev || livePrev.instanceId !== instId)) || (livePrev && livePrev.instanceId !== instId)) {
           stopTracks(stream); pendingOps.delete(token); cur.onErr('NotFoundError'); return;
         }
         pendingOps.delete(token);
         cachedCamPerm = 1; if (audio) cachedMicPerm = 1;
-        if (prev) teardownEntry(prev);
+        if (livePrev && livePrev !== prev) teardownEntry(livePrev);
         const vt = stream.getVideoTracks?.()[0] || null, at = stream.getAudioTracks?.()[0] || null;
-        const st = vt?.getSettings?.() || {}, caps = vt?.getCapabilities?.() || {};
-        const rw = Number(st.width) || 640, rh = Number(st.height) || 480, rfps = Number(st.frameRate) || 30;
-        const facing = String(st.facingMode || ''), isFront = facing === 'user' || (facing === '' && pos === 1);
+        const info = formatSessionMeta(vt, deviceId, pos);
         if (!active) for (const t of stream.getTracks()) try { t.enabled = false; } catch (_) {}
         const entry = {
           instanceId: instId, sessionId, stream, videoTrack: vt, audioTrack: at,
-          width: rw, height: rh, fps: rfps, isFront, active: Boolean(active), enableFrameProc: Boolean(frameProc),
-          frameLoopCancel: null, frameLoopEl: null, frameSeq: 0, lastFrameW: rw, lastFrameH: rh, onFrame,
+          deviceId: info.resolvedId, audioEnabled: Boolean(audio),
+          width: info.rw, height: info.rh, fps: info.rfps, isFront: info.isFront,
+          maxPhotoW, maxPhotoH, active: Boolean(active), enableFrameProc: Boolean(frameProc),
+          frameLoopCancel: null, frameLoopEl: null, frameSeq: 0, lastFrameW: info.rw, lastFrameH: info.rh,
+          onTrackCb: onTrack, onFrame,
           recorder: null, recorderMime: '', stopping: false, chunks: [], bytesWritten: 0,
           recordingStartMs: 0, recordingPausedMs: 0, recordingPauseStart: 0, recordingHasAudio: false,
           onEnded: null, onMute: null, onUnmute: null, frameCanvas: null, zoomRampCancel: null,
         };
         if (vt?.addEventListener) {
-          entry.onEnded = () => { if (sessions.get(sessionId) === entry) try { onTrack(sessionId, 1); } catch (_) {} };
-          entry.onMute = () => { if (sessions.get(sessionId) === entry) try { onTrack(sessionId, 2); } catch (_) {} };
-          entry.onUnmute = () => { if (sessions.get(sessionId) === entry) try { onTrack(sessionId, 3); } catch (_) {} };
+          entry.onEnded = () => { if (sessions.get(sessionId) === entry) try { entry.onTrackCb?.(sessionId, 1); } catch (_) {} };
+          entry.onMute = () => { if (sessions.get(sessionId) === entry) try { entry.onTrackCb?.(sessionId, 2); } catch (_) {} };
+          entry.onUnmute = () => { if (sessions.get(sessionId) === entry) try { entry.onTrackCb?.(sessionId, 3); } catch (_) {} };
           vt.addEventListener('ended', entry.onEnded);
           vt.addEventListener('mute', entry.onMute);
           vt.addEventListener('unmute', entry.onUnmute);
@@ -373,11 +428,13 @@ export function nve_web_cam_open_session(token, instId, sessionId, isConfigure, 
         reattachPreviews(sessionId);
         startFrameLoop(entry);
         refreshDevicesForInstance(instId);
-        const minZ = Number.isFinite(caps?.zoom?.min) ? caps.zoom.min : 1, maxZ = Number.isFinite(caps?.zoom?.max) ? caps.zoom.max : 1;
-        const minE = Number.isFinite(caps?.exposureCompensation?.min) ? caps.exposureCompensation.min : 0, maxE = Number.isFinite(caps?.exposureCompensation?.max) ? caps.exposureCompensation.max : 0;
-        cur.onOk(`${rw}\\t${rh}\\t${rfps}\\t${isFront ? 1 : 0}\\t${caps?.torch ? 1 : 0}\\t${minZ}\\t${maxZ}\\t${minE}\\t${maxE}\\t${cleanStr(st.deviceId || deviceId || '')}`);
-      },
-      (err) => {
+        cur.onOk(info.meta);
+      } catch (err) {
+        if (toreDownPrev && prev && sessions.get(sessionId) === prev) {
+          sessions.delete(sessionId);
+          reattachPreviews(sessionId);
+          try { prev.onTrackCb?.(sessionId, 1); } catch (_) {}
+        }
         const cur = pendingOps.get(token);
         if (cur && !cur.cancelled) {
           pendingOps.delete(token);
@@ -386,7 +443,7 @@ export function nve_web_cam_open_session(token, instId, sessionId, isConfigure, 
           cur.onErr(name);
         }
       }
-    );
+    })();
     return true;
   } catch (_) { pendingOps.delete(token); return false; }
 }
@@ -417,6 +474,10 @@ export function nve_web_cam_session_entry(instId, sessionId) {
   return e && e.instanceId === instId ? e : null;
 }
 
+export function nve_web_cam_ready_video(sessionId) {
+  return findReadyVideo(sessionId);
+}
+
 export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, onErr) {
   const entry = sessions.get(sessionId);
   if (!entry || entry.instanceId !== instId || !entry.videoTrack) return false;
@@ -426,13 +487,48 @@ export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, 
       let blob = null, width = entry.width || 640, height = entry.height || 480;
       if (typeof ImageCapture === 'function' && entry.videoTrack.readyState === 'live') {
         try {
-          const b = await new ImageCapture(entry.videoTrack).takePhoto();
+          const ic = new ImageCapture(entry.videoTrack);
+          let settings = null;
+          if (entry.maxPhotoW > 0 && entry.maxPhotoH > 0 && typeof ic.getPhotoCapabilities === 'function') {
+            try {
+              const caps = await ic.getPhotoCapabilities();
+              const cw = clampPhotoDim(entry.maxPhotoW, caps?.imageWidth);
+              const ch = clampPhotoDim(entry.maxPhotoH, caps?.imageHeight);
+              if (cw !== undefined || ch !== undefined) {
+                settings = {};
+                if (cw !== undefined) settings.imageWidth = cw;
+                if (ch !== undefined) settings.imageHeight = ch;
+              }
+            } catch (_) {}
+          }
+          let b = null;
+          if (settings) {
+            try { b = await ic.takePhoto(settings); } catch (_) { b = await ic.takePhoto(); }
+          } else {
+            b = await ic.takePhoto();
+          }
           if (b?.size > 0) {
             blob = b;
             if (typeof createImageBitmap === 'function') {
               try {
                 const bmp = await createImageBitmap(b);
-                try { if (bmp.width > 0 && bmp.height > 0) { width = bmp.width; height = bmp.height; } } finally { bmp.close(); }
+                try {
+                  if (bmp.width > 0 && bmp.height > 0) {
+                    width = bmp.width; height = bmp.height;
+                    if (entry.maxPhotoW > 0 && entry.maxPhotoH > 0 && (width > entry.maxPhotoW || height > entry.maxPhotoH) && typeof document !== 'undefined') {
+                      const s = Math.min(entry.maxPhotoW / width, entry.maxPhotoH / height);
+                      const dw = Math.max(1, Math.round(width * s)), dh = Math.max(1, Math.round(height * s));
+                      const c = document.createElement('canvas'); c.width = dw; c.height = dh;
+                      const ctx = c.getContext('2d');
+                      if (ctx) {
+                        ctx.drawImage(bmp, 0, 0, dw, dh);
+                        const q = Math.max(0.1, Math.min(1.0, (quality || 90) / 100));
+                        const scaled = await new Promise((res) => c.toBlob((sb) => (sb?.size ? res(sb) : c.toBlob(res, 'image/png')), 'image/jpeg', q));
+                        if (scaled?.size > 0) { blob = scaled; width = dw; height = dh; }
+                      }
+                    }
+                  }
+                } finally { bmp.close(); }
               } catch (_) {}
             }
           }
@@ -456,57 +552,6 @@ export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, 
     }
   })();
   return true;
-}
-
-export function nve_web_cam_start_recording(instId, sessionId, enableAudio, bitrateBps, onProgress, onRecErr) {
-  const entry = sessions.get(sessionId);
-  if (!entry || entry.instanceId !== instId || !entry.videoTrack) return -5;
-  if (typeof MediaRecorder !== 'function') return -2;
-  if (entry.recorder || entry.stopping) return -4;
-  try {
-    const hasAudio = Boolean(enableAudio && entry.audioTrack);
-    const stream = hasAudio ? entry.stream : new MediaStream([entry.videoTrack]);
-    const mime = pickMime(hasAudio);
-    const opts = {};
-    if (mime) opts.mimeType = mime;
-    if (bitrateBps > 0) opts.videoBitsPerSecond = bitrateBps;
-    const rec = new MediaRecorder(stream, opts);
-    entry.recorder = rec; entry.recorderMime = mime || rec.mimeType || 'video/webm'; entry.stopping = false;
-    entry.chunks = []; entry.bytesWritten = 0; entry.recordingStartMs = performance.now();
-    entry.recordingPausedMs = 0; entry.recordingPauseStart = 0; entry.recordingHasAudio = hasAudio;
-    rec.ondataavailable = (ev) => {
-      if (ev?.data?.size > 0 && entry.recorder === rec) {
-        entry.chunks.push(ev.data); entry.bytesWritten += ev.data.size;
-        const paused = entry.recordingPausedMs + (entry.recordingPauseStart ? performance.now() - entry.recordingPauseStart : 0);
-        try { onProgress(sessionId, Math.max(1, Math.round(performance.now() - entry.recordingStartMs - paused)), entry.bytesWritten); } catch (_) {}
-      }
-    };
-    rec.onerror = (ev) => {
-      if (entry.recorder !== rec) return;
-      entry.recorder = null; entry.chunks = []; entry.stopping = false; entry.recordingPauseStart = 0;
-      try { onRecErr(ev?.error?.name ? String(ev.error.name) : 'IoError'); } catch (_) {}
-    };
-    rec.start(250);
-    return 0;
-  } catch (_) { entry.recorder = null; entry.stopping = false; return -2; }
-}
-
-export function nve_web_cam_pause_recording(instId, sessionId) {
-  const e = sessions.get(sessionId);
-  if (!e || e.instanceId !== instId) return -5;
-  if (e.recorder?.state !== 'recording') return -4;
-  try { e.recorder.pause(); e.recordingPauseStart = performance.now(); return 0; } catch (_) { return -2; }
-}
-
-export function nve_web_cam_resume_recording(instId, sessionId) {
-  const e = sessions.get(sessionId);
-  if (!e || e.instanceId !== instId) return -5;
-  if (e.recorder?.state !== 'paused') return -4;
-  try {
-    e.recorder.resume();
-    if (e.recordingPauseStart > 0) { e.recordingPausedMs += performance.now() - e.recordingPauseStart; e.recordingPauseStart = 0; }
-    return 0;
-  } catch (_) { return -2; }
 }
 
 export function nve_web_cam_stop_recording(token, instId, sessionId, onOk, onErr) {
@@ -558,21 +603,6 @@ export function nve_web_cam_detach_preview(key) {
 export function nve_web_cam_detach_previews_for_prefix(prefix) { for (const key of Array.from(previews.keys())) if (key.startsWith(prefix)) nve_web_cam_detach_preview(key); }
 export function nve_web_cam_is_session_front(sessionId) { return Boolean(sessions.get(sessionId)?.isFront); }
 
-export function nve_web_cam_read_frame_rgba(instId, sessionId) {
-  const e = sessions.get(sessionId), v = findReadyVideo(sessionId);
-  if (!e || e.instanceId !== instId || !v) return new Uint8Array(0);
-  const w = v.videoWidth || e.width || 0, h = v.videoHeight || e.height || 0;
-  if (w <= 0 || h <= 0) return new Uint8Array(0);
-  if (!e.frameCanvas) e.frameCanvas = document.createElement('canvas');
-  e.frameCanvas.width = w; e.frameCanvas.height = h;
-  const ctx = e.frameCanvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return new Uint8Array(0);
-  ctx.drawImage(v, 0, 0, w, h);
-  const img = ctx.getImageData(0, 0, w, h), out = new Uint8Array(8 + img.data.length);
-  const dv = new DataView(out.buffer); dv.setUint32(0, w, true); dv.setUint32(4, h, true);
-  out.set(img.data, 8); return out;
-}
-
 export function nve_web_cam_revoke_url(url) {
   if (!url || typeof url !== 'string') return;
   for (const [id, set] of blobUrls.entries()) if (set.delete(url)) { if (!set.size) blobUrls.delete(id); break; }
@@ -598,20 +628,17 @@ extern "C" {
     pub(crate) fn nve_web_cam_attach_watcher(inst_id: f64, on_device_change: &JsValue, on_devices: &JsValue, on_interrupted: &JsValue, on_page_hide: &JsValue);
     pub(crate) fn nve_web_cam_detach_watcher(inst_id: f64);
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn nve_web_cam_open_session(token: f64, inst_id: f64, session_id: u32, is_configure: bool, device_id: &str, pos: u8, w: u32, h: u32, fps: f32, audio: bool, frame_proc: bool, active: bool, on_ok: &JsValue, on_err: &JsValue, on_track: &JsValue, on_frame: &JsValue) -> bool;
+    pub(crate) fn nve_web_cam_open_session(token: f64, inst_id: f64, session_id: u32, is_configure: bool, device_id: &str, pos: u8, w: u32, h: u32, fps: f32, max_photo_w: u32, max_photo_h: u32, audio: bool, frame_proc: bool, active: bool, on_ok: &JsValue, on_err: &JsValue, on_track: &JsValue, on_frame: &JsValue) -> bool;
     pub(crate) fn nve_web_cam_set_active(inst_id: f64, session_id: u32, active: bool) -> bool;
     pub(crate) fn nve_web_cam_close_session(inst_id: f64, session_id: u32) -> bool;
     pub(crate) fn nve_web_cam_session_entry(inst_id: f64, session_id: u32) -> JsValue;
+    pub(crate) fn nve_web_cam_ready_video(session_id: u32) -> JsValue;
     pub(crate) fn nve_web_cam_take_photo(token: f64, inst_id: f64, session_id: u32, quality: u8, on_ok: &JsValue, on_err: &JsValue) -> bool;
-    pub(crate) fn nve_web_cam_start_recording(inst_id: f64, session_id: u32, enable_audio: bool, bitrate_bps: u32, on_progress: &JsValue, on_rec_err: &JsValue) -> i32;
-    pub(crate) fn nve_web_cam_pause_recording(inst_id: f64, session_id: u32) -> i32;
-    pub(crate) fn nve_web_cam_resume_recording(inst_id: f64, session_id: u32) -> i32;
     pub(crate) fn nve_web_cam_stop_recording(token: f64, inst_id: f64, session_id: u32, on_ok: &JsValue, on_err: &JsValue) -> i32;
     pub(crate) fn nve_web_cam_sync_preview(key: &str, el: &JsValue, session_id: u32, fit: &str, mirror: u8);
     pub(crate) fn nve_web_cam_detach_preview(key: &str);
     pub(crate) fn nve_web_cam_detach_previews_for_prefix(prefix: &str);
     pub(crate) fn nve_web_cam_is_session_front(session_id: u32) -> bool;
-    pub(crate) fn nve_web_cam_read_frame_rgba(inst_id: f64, session_id: u32) -> js_sys::Uint8Array;
     pub(crate) fn nve_web_cam_revoke_url(url: &str);
     pub(crate) fn nve_web_cam_revoke_urls_for_instance(inst_id: f64);
     pub(crate) fn nve_web_cam_cancel(token: f64);

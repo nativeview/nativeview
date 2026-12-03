@@ -15,6 +15,7 @@ if(APPLE AND "OBJC" IN_LIST _nve_cam_langs AND NOT TARGET nve_camera_apple_core)
     apple/Sources/NveCameraAppleCore/nve_camera_apple_controls.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_preview.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_photo.m
+    apple/Sources/NveCameraAppleCore/nve_camera_apple_photo_exif.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder_api.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_frame.m
@@ -59,6 +60,7 @@ if(WIN32 AND NOT TARGET nve_camera_win_core)
     windows/nve_camera_win_discovery.c
     windows/nve_camera_win_d3d11.c
     windows/nve_camera_win_frame.c
+    windows/nve_camera_win_format.c
     windows/nve_camera_win_session.c
     windows/nve_camera_win_controls.c
     windows/nve_camera_win_capture.c
@@ -108,6 +110,7 @@ if(UNIX AND NOT APPLE AND NOT TARGET nve_camera_linux_core)
     linux/nve_camera_linux_policy.c
     linux/nve_camera_linux_discovery.c
     linux/nve_camera_linux_ops.c
+    linux/nve_camera_linux_session.c
     linux/nve_camera_linux_frame.c
     linux/nve_camera_linux_controls.c
     linux/nve_camera_linux_portal.c

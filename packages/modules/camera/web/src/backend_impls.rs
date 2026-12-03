@@ -16,7 +16,10 @@ use nve_host_services::ServiceError;
 
 #[cfg(target_arch = "wasm32")]
 use crate::types::PendingCameraCallback;
-use crate::types::{AsyncOpenDone, AsyncPermDone, AsyncPhotoDone, AsyncUnitDone, AsyncVideoDone};
+use crate::types::{
+    resolve_web_session_targets, validate_web_session_config, AsyncOpenDone, AsyncPermDone,
+    AsyncPhotoDone, AsyncUnitDone, AsyncVideoDone,
+};
 #[cfg(target_arch = "wasm32")]
 use crate::{wasm_capture, wasm_impl};
 use crate::WebCamera;
@@ -85,6 +88,13 @@ impl CameraAsyncBackend for WebCamera {
         config: CameraSessionConfig,
         on_done: AsyncOpenDone,
     ) -> Option<u64> {
+        let targets = match resolve_web_session_targets(&config, None) {
+            Ok(t) => t,
+            Err(status) => {
+                on_done(Err(status));
+                return None;
+            }
+        };
         #[cfg(target_arch = "wasm32")]
         {
             let token = NEXT_OP_TOKEN.fetch_add(1, Ordering::Relaxed);
@@ -96,6 +106,7 @@ impl CameraAsyncBackend for WebCamera {
                 sid,
                 false,
                 &config,
+                targets,
                 Arc::clone(&self.shared),
                 PendingCameraCallback::OpenSession(on_done),
             ) {
@@ -109,7 +120,7 @@ impl CameraAsyncBackend for WebCamera {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = (surface, config);
+            let _ = (surface, targets);
             on_done(Err(NveModStatus::Unsupported));
             None
         }
@@ -122,10 +133,28 @@ impl CameraAsyncBackend for WebCamera {
         config: CameraSessionConfig,
         on_done: AsyncUnitDone,
     ) -> Option<u64> {
+        if let Err(status) = validate_web_session_config(&config) {
+            on_done(Err(status));
+            return None;
+        }
         if !self.shared.owns_session_for_surface(surface, session_id) {
             on_done(Err(NveModStatus::NotFound));
             return None;
         }
+        let active_meta = self
+            .shared
+            .sessions
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&session_id)
+            .cloned();
+        let targets = match resolve_web_session_targets(&config, active_meta.as_ref()) {
+            Ok(t) => t,
+            Err(status) => {
+                on_done(Err(status));
+                return None;
+            }
+        };
         #[cfg(target_arch = "wasm32")]
         {
             let token = NEXT_OP_TOKEN.fetch_add(1, Ordering::Relaxed);
@@ -137,6 +166,7 @@ impl CameraAsyncBackend for WebCamera {
                 session_id,
                 true,
                 &config,
+                targets,
                 Arc::clone(&self.shared),
                 PendingCameraCallback::ConfigureSession(on_done),
             ) {
@@ -150,7 +180,7 @@ impl CameraAsyncBackend for WebCamera {
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let _ = (surface, config);
+            let _ = (surface, targets);
             on_done(Err(NveModStatus::Unsupported));
             None
         }

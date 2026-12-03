@@ -1,14 +1,11 @@
-/* Windows Media Foundation `IMFCaptureEngine` session lifecycle, format negotiation,
- * `IMFCapturePreviewSink_AddStream` + `SetSampleCallback` wiring, async `StopPreview` drain,
- * pure-C11 COM event/sample callbacks, and DXGI HWND preview binding (never `SetRenderHandle`). */
+/* Windows Media Foundation `IMFCaptureEngine` session lifecycle, async `StopPreview` drain,
+ * pure-C11 COM event/sample callbacks, and session open/configure/close ops. */
 #include "nve_camera_win_internal.h"
 
 #ifdef _WIN32
 
 #include <stdlib.h>
 #include <string.h>
-
-enum { NVE_WIN_CAM_MAX_NEGOTIATE_FORMATS = 128u };
 
 typedef struct NveWinEventCallback {
   IMFCaptureEngineOnEventCallback iface;
@@ -116,116 +113,6 @@ static HRESULT STDMETHODCALLTYPE nve_smp_on_sample(
 static const IMFCaptureEngineOnSampleCallbackVtbl g_smp_vtbl = {
     nve_smp_qi, nve_smp_addref, nve_smp_release, nve_smp_on_sample};
 
-static void nve_win_build_format_request(
-    const NveHybridCameraSessionConfigDecodeView* cfg, NveCamWinFormatRequest* out_req) {
-  memset(out_req, 0, sizeof(*out_req));
-  if (cfg == NULL) return;
-  out_req->has_format_id = cfg->has_format_id;
-  out_req->format_id = cfg->format_id;
-  out_req->target_fps = cfg->target_fps;
-  out_req->want_hdr = cfg->enable_hdr;
-
-  NveC11WireReader r;
-  uint32_t count = 0u;
-  if (nve_hybrid_camera_camera_session_config_constraints_iter_init(cfg, &r, &count)) {
-    for (uint32_t i = 0u; i < count; ++i) {
-      NveHybridCameraConstraintView c;
-      if (!nve_hybrid_camera_camera_session_config_constraints_iter_next(&r, &c)) break;
-      if ((c.kind == NVE_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_RESOLUTION ||
-           c.kind == NVE_HYBRID_CAMERA_CONSTRAINT_KIND_PHOTO_RESOLUTION) &&
-          c.target_width > 0u && c.target_height > 0u && out_req->target_width == 0u) {
-        out_req->target_width = c.target_width;
-        out_req->target_height = c.target_height;
-      } else if (c.kind == NVE_HYBRID_CAMERA_CONSTRAINT_KIND_FPS && c.target_fps > 0.0f &&
-                 out_req->target_fps <= 0.0f) {
-        out_req->target_fps = c.target_fps;
-      } else if (c.kind == NVE_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_HDR && c.target_bool) {
-        out_req->want_hdr = true;
-      }
-    }
-  }
-}
-
-static IMFMediaType* nve_win_negotiate_preview_media_type(
-    NveWinCameraSession* s,
-    IMFCaptureSource* cap_src,
-    const NveHybridCameraSessionConfigDecodeView* cfg) {
-  if (cap_src == NULL) return NULL;
-  NveCamWinFormatCandidate cands[NVE_WIN_CAM_MAX_NEGOTIATE_FORMATS];
-  IMFMediaType* types[NVE_WIN_CAM_MAX_NEGOTIATE_FORMATS];
-  size_t count = 0u;
-
-  for (DWORD idx = 0u; count < NVE_WIN_CAM_MAX_NEGOTIATE_FORMATS; ++idx) {
-    IMFMediaType* mt = NULL;
-    const HRESULT hr = IMFCaptureSource_GetAvailableDeviceMediaType(
-        cap_src, (DWORD)MF_CAPTURE_ENGINE_PREFERRED_SOURCE_STREAM_FOR_VIDEO_PREVIEW, idx, &mt);
-    if (FAILED(hr) || mt == NULL) break;
-
-    GUID sub;
-    UINT64 sz_packed = 0u;
-    const uint32_t fcc =
-        SUCCEEDED(IMFMediaType_GetGUID(mt, &MF_MT_SUBTYPE, &sub))
-            ? nve_win_cam_mf_subtype_to_fourcc(&sub)
-            : 0u;
-    NveHybridCameraPixelFormatKind pf = NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12;
-    if (nve_camera_win_fourcc_to_pixel_format(fcc, &pf) &&
-        SUCCEEDED(IMFMediaType_GetUINT64(mt, &MF_MT_FRAME_SIZE, &sz_packed))) {
-      const uint32_t fw = (uint32_t)(sz_packed >> 32u);
-      const uint32_t fh = (uint32_t)(sz_packed & 0xFFFFFFFFu);
-      if (fw > 0u && fh > 0u) {
-        UINT64 fps_packed = 0u;
-        float fps = 30.0f;
-        if (SUCCEEDED(IMFMediaType_GetUINT64(mt, &MF_MT_FRAME_RATE, &fps_packed))) {
-          const uint32_t num = (uint32_t)(fps_packed >> 32u);
-          const uint32_t den = (uint32_t)(fps_packed & 0xFFFFFFFFu);
-          if (den > 0u && num > 0u) fps = (float)num / (float)den;
-        }
-        cands[count].format_id = (uint32_t)(idx + 1u);
-        cands[count].width = fw;
-        cands[count].height = fh;
-        cands[count].min_fps = fps;
-        cands[count].max_fps = fps;
-        cands[count].fourcc = fcc;
-        cands[count].is_hdr = (fcc == NVE_WIN_CAM_FCC_P010);
-        types[count] = mt;
-        count += 1u;
-        continue;
-      }
-    }
-    IUnknown_Release((IUnknown*)mt);
-  }
-
-  if (count == 0u) return NULL;
-  NveCamWinFormatRequest req;
-  nve_win_build_format_request(cfg, &req);
-  const size_t best = nve_camera_win_select_best_format(cands, count, &req);
-  const size_t pick = best < count ? best : 0u;
-  IMFMediaType* chosen = types[pick];
-  IUnknown_AddRef((IUnknown*)chosen);
-  for (size_t i = 0u; i < count; ++i) {
-    IUnknown_Release((IUnknown*)types[i]);
-  }
-
-  (void)IMFCaptureSource_SetCurrentDeviceMediaType(
-      cap_src, (DWORD)MF_CAPTURE_ENGINE_PREFERRED_SOURCE_STREAM_FOR_VIDEO_PREVIEW, chosen);
-  s->width = cands[pick].width;
-  s->height = cands[pick].height;
-  UINT64 fps_packed = 0u;
-  if (SUCCEEDED(IMFMediaType_GetUINT64(chosen, &MF_MT_FRAME_RATE, &fps_packed)) &&
-      (uint32_t)(fps_packed >> 32u) > 0u && (uint32_t)(fps_packed & 0xFFFFFFFFu) > 0u) {
-    s->fps_num = (uint32_t)(fps_packed >> 32u);
-    s->fps_den = (uint32_t)(fps_packed & 0xFFFFFFFFu);
-  } else {
-    s->fps_num = 30u;
-    s->fps_den = 1u;
-  }
-  GUID sub = MFVideoFormat_NV12;
-  if (SUCCEEDED(IMFMediaType_GetGUID(chosen, &MF_MT_SUBTYPE, &sub))) {
-    s->video_subtype = sub;
-  }
-  return chosen;
-}
-
 static int32_t nve_win_init_engine_for_session(
     NveWinCameraSession* s, const NveHybridCameraSessionConfigDecodeView* cfg) {
   IMFActivate* act = nve_win_cam_activate_for_config(cfg, s->device_id_w, 512u, &s->is_front);
@@ -290,7 +177,6 @@ static int32_t nve_win_init_engine_for_session(
       (void)IMFAttributes_SetUnknown(
           init_attrs, &MF_CAPTURE_ENGINE_D3D_MANAGER, (IUnknown*)s->ring.dxgi_mgr);
     }
-    /* Always video-only on IMFCaptureEngine; audio recording opens its own AUDCAP IMFSourceReader. */
     (void)IMFAttributes_SetUINT32(init_attrs, &MF_CAPTURE_ENGINE_USE_VIDEO_DEVICE_ONLY, 1u);
   }
 
@@ -303,50 +189,7 @@ static int32_t nve_win_init_engine_for_session(
     return NVE_MOD_IO_ERROR;
   }
 
-  IMFCaptureSource* cap_src = NULL;
-  IMFMediaType* chosen_mt = NULL;
-  if (SUCCEEDED(IMFCaptureEngine_GetSource(s->engine, &cap_src)) && cap_src != NULL) {
-    chosen_mt = nve_win_negotiate_preview_media_type(s, cap_src, cfg);
-    IUnknown_Release((IUnknown*)cap_src);
-    if (s->width > 0u && s->height > 0u) {
-      (void)nve_win_cam_d3d_ring_resize(&s->ring, s->width, s->height);
-    }
-  }
-
-  IMFCaptureSink* sink = NULL;
-  if (FAILED(IMFCaptureEngine_GetSink(s->engine, MF_CAPTURE_ENGINE_SINK_TYPE_PREVIEW, &sink)) ||
-      sink == NULL) {
-    NVE_COM_SAFE_RELEASE(chosen_mt);
-    return NVE_MOD_IO_ERROR;
-  }
-  hr = IMFCaptureSink_QueryInterface(sink, &IID_IMFCapturePreviewSink, (void**)&s->preview_sink);
-  IUnknown_Release((IUnknown*)sink);
-  if (FAILED(hr) || s->preview_sink == NULL) {
-    NVE_COM_SAFE_RELEASE(chosen_mt);
-    return NVE_MOD_IO_ERROR;
-  }
-
-  (void)IMFCapturePreviewSink_RemoveAllStreams(s->preview_sink);
-  IMFMediaType* preview_mt = chosen_mt;
-  if (preview_mt == NULL && SUCCEEDED(MFCreateMediaType(&preview_mt)) && preview_mt != NULL) {
-    (void)IMFMediaType_SetGUID(preview_mt, &MF_MT_MAJOR_TYPE, &MFMediaType_Video);
-    (void)IMFMediaType_SetGUID(preview_mt, &MF_MT_SUBTYPE, &MFVideoFormat_NV12);
-    (void)IMFMediaType_SetUINT64(
-        preview_mt, &MF_MT_FRAME_SIZE, ((UINT64)s->width << 32u) | (UINT64)s->height);
-    (void)IMFMediaType_SetUINT64(
-        preview_mt, &MF_MT_FRAME_RATE, ((UINT64)s->fps_num << 32u) | (UINT64)s->fps_den);
-  }
-  DWORD stream_sink_idx = 0u;
-  hr = IMFCapturePreviewSink_AddStream(
-      s->preview_sink, (DWORD)MF_CAPTURE_ENGINE_PREFERRED_SOURCE_STREAM_FOR_VIDEO_PREVIEW,
-      preview_mt, NULL, &stream_sink_idx);
-  NVE_COM_SAFE_RELEASE(preview_mt);
-  if (FAILED(hr)) return NVE_MOD_IO_ERROR;
-
-  s->preview_stream_idx = stream_sink_idx;
-  hr = IMFCapturePreviewSink_SetSampleCallback(s->preview_sink, stream_sink_idx, s->sample_cb);
-  if (FAILED(hr)) return NVE_MOD_IO_ERROR;
-  return NVE_MOD_OK;
+  return nve_win_cam_apply_preview_format(s, cfg, false);
 }
 
 int32_t nve_win_cam_open_session_impl(
@@ -356,6 +199,11 @@ int32_t nve_win_cam_open_session_impl(
   NveHybridCameraSessionConfigDecodeView cfg;
   if (!nve_hybrid_camera_decode_camera_session_config_exact(config_ptr, config_len, &cfg)) {
     return NVE_MOD_CODEC;
+  }
+  if (cfg.has_max_photo_dimensions &&
+      (cfg.max_photo_dimensions.width == 0u || cfg.max_photo_dimensions.height == 0u)) {
+    nve_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    return NVE_MOD_OK;
   }
   if (nve_win_cam_cancel_is_recorded(core, request_id)) {
     nve_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
@@ -436,6 +284,11 @@ int32_t nve_win_cam_configure_session_impl(
   if (!nve_hybrid_camera_decode_camera_session_config_exact(config_ptr, config_len, &cfg)) {
     return NVE_MOD_CODEC;
   }
+  if (cfg.has_max_photo_dimensions &&
+      (cfg.max_photo_dimensions.width == 0u || cfg.max_photo_dimensions.height == 0u)) {
+    nve_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    return NVE_MOD_OK;
+  }
   if (nve_win_cam_cancel_is_recorded(core, request_id)) {
     nve_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
     return NVE_MOD_OK;
@@ -446,7 +299,16 @@ int32_t nve_win_cam_configure_session_impl(
     return NVE_MOD_OK;
   }
   int32_t rc = NVE_MOD_OK;
-  if (cfg.zoom > 0.0f && cfg.zoom != 1.0f) {
+  if (!s->headless) {
+    bool com_inited = false;
+    if (nve_win_cam_thread_com_enter(&com_inited)) {
+      rc = nve_win_cam_apply_preview_format(s, &cfg, true);
+      nve_win_cam_thread_com_leave(com_inited);
+    } else {
+      rc = NVE_MOD_INTERNAL_ERROR;
+    }
+  }
+  if (rc == NVE_MOD_OK && cfg.zoom > 0.0f && cfg.zoom != 1.0f) {
     const int32_t zrc = nve_win_cam_set_zoom_impl(core, surface, session_id, cfg.zoom);
     if (zrc != NVE_MOD_OK && zrc != NVE_MOD_UNSUPPORTED) rc = zrc;
   }
@@ -535,16 +397,11 @@ void nve_win_cam_session_close_sync(NveWinCameraSession* s) {
   IMFMediaSource* vsrc = NULL;
   AcquireSRWLockExclusive(&s->state_lock);
   s->active = false;
-  ps = s->preview_sink;
-  s->preview_sink = NULL;
-  eng_owned = s->engine;
-  s->engine = NULL;
-  smp = s->sample_cb;
-  s->sample_cb = NULL;
-  ev = s->event_cb;
-  s->event_cb = NULL;
-  vsrc = s->video_source;
-  s->video_source = NULL;
+  ps = s->preview_sink; s->preview_sink = NULL;
+  eng_owned = s->engine; s->engine = NULL;
+  smp = s->sample_cb; s->sample_cb = NULL;
+  ev = s->event_cb; s->event_cb = NULL;
+  vsrc = s->video_source; s->video_source = NULL;
   ReleaseSRWLockExclusive(&s->state_lock);
 
   NVE_COM_SAFE_RELEASE(ps);
@@ -575,48 +432,6 @@ int32_t nve_win_cam_close_session_impl(
   nve_win_cam_session_close_sync(s);
   nve_win_cam_session_release(s);
   return NVE_MOD_OK;
-}
-
-int32_t nve_win_cam_session_attach_preview(
-    NveWinCameraSession* s, HWND hwnd, uint8_t resize_mode,
-    uint8_t mirror_mode, uint8_t orientation_lock) {
-  if (s == NULL || hwnd == NULL) return NVE_MOD_INVALID_ARG;
-  /* Never call `IMFCapturePreviewSink_SetRenderHandle` (it conflicts with `SetSampleCallback`
-   * and disables frame emission, still capture, and video recording). Render preview from the
-   * D3D11 ring onto `hwnd` via our DXGI swapchain instead. */
-  AcquireSRWLockExclusive(&s->state_lock);
-  s->preview_hwnd = hwnd;
-  s->preview_resize_mode = resize_mode;
-  s->preview_mirror_mode = mirror_mode;
-  s->preview_orientation_lock = orientation_lock;
-  ReleaseSRWLockExclusive(&s->state_lock);
-  nve_win_cam_d3d_ring_set_preview_hwnd(&s->ring, hwnd);
-  return NVE_MOD_OK;
-}
-
-void nve_win_cam_session_detach_preview(NveWinCameraSession* s, HWND hwnd) {
-  if (s == NULL || hwnd == NULL) return;
-  bool detached = false;
-  AcquireSRWLockExclusive(&s->state_lock);
-  if (s->preview_hwnd == hwnd) {
-    s->preview_hwnd = NULL;
-    detached = true;
-  }
-  ReleaseSRWLockExclusive(&s->state_lock);
-  if (detached) nve_win_cam_d3d_ring_set_preview_hwnd(&s->ring, NULL);
-}
-
-void nve_win_cam_session_update_preview(
-    NveWinCameraSession* s, HWND hwnd, uint8_t resize_mode,
-    uint8_t mirror_mode, uint8_t orientation_lock) {
-  if (s == NULL || hwnd == NULL) return;
-  AcquireSRWLockExclusive(&s->state_lock);
-  if (s->preview_hwnd == hwnd) {
-    s->preview_resize_mode = resize_mode;
-    s->preview_mirror_mode = mirror_mode;
-    s->preview_orientation_lock = orientation_lock;
-  }
-  ReleaseSRWLockExclusive(&s->state_lock);
 }
 
 #endif /* _WIN32 */

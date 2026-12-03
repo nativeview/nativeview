@@ -217,6 +217,11 @@ class AndroidCameraHost(
         config: CameraSessionConfig,
         onDone: (Int, Int?) -> Unit,
     ) {
+        try {
+            CameraPolicySupport.validateSessionConfig(config)
+        } catch (e: WireCodec.DirectException) {
+            return onDone(e.statusCode(), null)
+        }
         if (checkPermission(surfaceToken, config.enableAudio) != CameraPermissionState.Granted) {
             onDone(WireCodec.ModStatus.PERMISSION_DENIED.code, null)
             return
@@ -287,6 +292,11 @@ class AndroidCameraHost(
         config: CameraSessionConfig,
         onDone: (Int) -> Unit,
     ) {
+        try {
+            CameraPolicySupport.validateSessionConfig(config)
+        } catch (e: WireCodec.DirectException) {
+            return onDone(e.statusCode())
+        }
         val device = CameraPolicySupport.selectDevice(discovery.listDevices(), config.deviceId, config.position, config.lensKind)
             ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code)
         val format = try {

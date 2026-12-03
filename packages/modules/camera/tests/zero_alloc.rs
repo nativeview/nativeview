@@ -12,16 +12,16 @@ use std::sync::Arc;
 use nve_abi::SurfaceToken;
 use nve_camera::{
     box_camera_backend_host_ops, map_sensor_rect_to_view, map_view_point_to_sensor,
-    negotiate_format, negotiate_format_with_sink, resolve_preview_transform, select_device,
-    validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
-    validate_and_clamp_zoom_ramp, CameraBackend, CameraConstraint, CameraConstraintKind,
-    CameraDeviceInfo, CameraFormatInfo, CameraInterruptionReason, CameraLensKind,
-    CameraMirrorMode, CameraPixelFormatKind, CameraPosition, CameraResizeMode,
-    CameraSessionConfig, CameraStabilizationMode, CameraThermalState, CameraTorchMode,
-    CameraWhiteBalanceMode, CpuFrameDesc, DirectCameraClient, DiskSpacePolicy,
-    FrameBackpressureGate, FrameColorRange, FrameColorSpace, FrameLease, FramePixelFormat,
-    FrameTransfer, InterruptionStateMachine, LatestFrameSlot, MemoryCameraBackend, NormalizedRect,
-    NveFramePlane, ThermalDegradationPolicy,
+    negotiate_format, negotiate_format_with_sink, resolve_max_photo_dimensions,
+    resolve_preview_transform, select_device, validate_and_clamp_manual_exposure,
+    validate_and_clamp_white_balance, validate_and_clamp_zoom_ramp, CameraBackend,
+    CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
+    CameraInterruptionReason, CameraLensKind, CameraMirrorMode, CameraPhotoQualityPrioritization,
+    CameraPixelFormatKind, CameraPosition, CameraResizeMode, CameraSessionConfig,
+    CameraStabilizationMode, CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode,
+    CpuFrameDesc, DirectCameraClient, DiskSpacePolicy, FrameBackpressureGate, FrameColorRange,
+    FrameColorSpace, FrameLease, FramePixelFormat, FrameTransfer, InterruptionStateMachine,
+    LatestFrameSlot, MemoryCameraBackend, NormalizedRect, NveFramePlane, ThermalDegradationPolicy,
 };
 use nve_test_support::{assert_counts_only_this_thread, count_allocs};
 
@@ -121,6 +121,10 @@ fn negotiate_and_orientation_hot_paths_allocate_zero_bytes() {
             format_id: 1,
             photo_width: 4032,
             photo_height: 3024,
+            supported_photo_dimensions: vec![
+                CameraDimensions { width: 1920, height: 1080 },
+                CameraDimensions { width: 4032, height: 3024 },
+            ],
             video_width: 1920,
             video_height: 1080,
             min_fps: 15.0,
@@ -138,6 +142,11 @@ fn negotiate_and_orientation_hot_paths_allocate_zero_bytes() {
             format_id: 2,
             photo_width: 4032,
             photo_height: 3024,
+            supported_photo_dimensions: vec![
+                CameraDimensions { width: 1920, height: 1080 },
+                CameraDimensions { width: 3840, height: 2160 },
+                CameraDimensions { width: 4032, height: 3024 },
+            ],
             video_width: 3840,
             video_height: 2160,
             min_fps: 24.0,
@@ -203,6 +212,13 @@ fn negotiate_and_orientation_hot_paths_allocate_zero_bytes() {
             assert_eq!(sum.format_index, Some(1));
             assert_eq!(warn_count, 1);
 
+            let resolved_dims = resolve_max_photo_dimensions(
+                &formats[1],
+                Some(CameraDimensions { width: 3900, height: 2200 }),
+                &satisfied,
+            );
+            assert_eq!(resolved_dims, Some(CameraDimensions { width: 3840, height: 2160 }));
+
             let xform = resolve_preview_transform(90, 0, false, CameraMirrorMode::Auto);
             let sp = map_view_point_to_sensor(
                 (0.5, 0.5),
@@ -250,6 +266,8 @@ fn direct_camera_pod_controls_allocate_zero_bytes() {
             active: true,
             enable_hdr: false,
             enable_multi_cam: false,
+            photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
+            max_photo_dimensions: None,
         })
         .unwrap();
     let ops = box_camera_backend_host_ops(Arc::clone(&mem));

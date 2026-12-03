@@ -6,11 +6,12 @@ use std::sync::{Arc, Mutex};
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
 use nve_abi::{LocalAsyncTable, NveDirectHostEnv};
 use nve_camera::{
-    CameraCapabilities, CameraDeviceInfo, CameraErrorCode, CameraFlashMode,
-    CameraInterruptionReason, CameraLensKind, CameraMirrorMode, CameraOrientationLock,
-    CameraPermissionState, CameraPosition, CameraResizeMode, CameraSessionConfig,
-    CameraSessionState, CameraStabilizationMode, CameraThermalState, CameraTorchMode,
-    CameraWhiteBalanceMode, CapturedPhoto, DirectCameraClient, PhotoCaptureFormat, RecordedVideo,
+    CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraErrorCode, CameraFlashMode,
+    CameraFormatInfo, CameraInterruptionReason, CameraLensKind, CameraMirrorMode,
+    CameraOrientationLock, CameraPermissionState, CameraPhotoQualityPrioritization,
+    CameraPosition, CameraResizeMode, CameraSessionConfig, CameraSessionState,
+    CameraStabilizationMode, CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode,
+    CapturedPhoto, DirectCameraClient, ImageSampling, PhotoCaptureFormat, RecordedVideo,
 };
 use nve_dioxus::DirectHostHandle;
 
@@ -33,6 +34,22 @@ pub const ORIENTATION_RING: [CameraOrientationLock; 3] = [
     CameraOrientationLock::Portrait,
     CameraOrientationLock::LandscapeLeft,
 ];
+
+pub const SAMPLING_RING: [ImageSampling; 4] = [
+    ImageSampling::Auto,
+    ImageSampling::High,
+    ImageSampling::Linear,
+    ImageSampling::Nearest,
+];
+
+pub const fn sampling_label(mode: ImageSampling) -> &'static str {
+    match mode {
+        ImageSampling::Auto => "Auto",
+        ImageSampling::Nearest => "Nearest",
+        ImageSampling::Linear => "Linear",
+        ImageSampling::High => "High",
+    }
+}
 
 pub const PHOTO_FORMAT_RING: [PhotoCaptureFormat; 5] = [
     PhotoCaptureFormat::Jpeg,
@@ -186,7 +203,12 @@ pub struct CameraDemoSignals {
     pub capabilities: Signal<Option<CameraCapabilities>, SyncStorage>,
     pub permission: Signal<CameraPermissionState, SyncStorage>,
     pub devices: Signal<Vec<CameraDeviceInfo>, SyncStorage>,
+    pub formats: Signal<Vec<CameraFormatInfo>, SyncStorage>,
     pub selected_device_idx: Signal<usize, SyncStorage>,
+    pub selected_format_id: Signal<Option<u32>, SyncStorage>,
+    pub selected_max_photo_dims: Signal<Option<CameraDimensions>, SyncStorage>,
+    pub photo_quality_prioritization: Signal<CameraPhotoQualityPrioritization, SyncStorage>,
+    pub photo_quality: Signal<u8, SyncStorage>,
     pub session_id: Signal<u32, SyncStorage>,
     pub session_state: Signal<CameraSessionState, SyncStorage>,
     pub stream_paused: Signal<bool, SyncStorage>,
@@ -209,6 +231,7 @@ pub struct CameraDemoSignals {
     pub fit_mode: Signal<CameraResizeMode, SyncStorage>,
     pub mirror_mode: Signal<CameraMirrorMode, SyncStorage>,
     pub orientation_lock: Signal<CameraOrientationLock, SyncStorage>,
+    pub sampling_mode: Signal<ImageSampling, SyncStorage>,
     pub thermal_state: Signal<CameraThermalState, SyncStorage>,
     pub status_line: Signal<String, SyncStorage>,
     pub event_line: Signal<String, SyncStorage>,
@@ -226,7 +249,12 @@ impl CameraDemoSignals {
             capabilities: new_sync(None),
             permission: new_sync(CameraPermissionState::NotDetermined),
             devices: new_sync(Vec::new()),
+            formats: new_sync(Vec::new()),
             selected_device_idx: new_sync(0),
+            selected_format_id: new_sync(None),
+            selected_max_photo_dims: new_sync(None),
+            photo_quality_prioritization: new_sync(CameraPhotoQualityPrioritization::Balanced),
+            photo_quality: new_sync(92),
             session_id: new_sync(0),
             session_state: new_sync(CameraSessionState::Idle),
             stream_paused: new_sync(false),
@@ -249,6 +277,7 @@ impl CameraDemoSignals {
             fit_mode: new_sync(CameraResizeMode::Cover),
             mirror_mode: new_sync(CameraMirrorMode::Auto),
             orientation_lock: new_sync(CameraOrientationLock::Auto),
+            sampling_mode: new_sync(ImageSampling::Auto),
             thermal_state: new_sync(CameraThermalState::Nominal),
             status_line: new_sync("Idle — press Start Camera to begin live preview".to_owned()),
             event_line: new_sync(
@@ -517,22 +546,35 @@ pub fn build_session_config(
     device: Option<&CameraDeviceInfo>,
     signals: CameraDemoSignals,
 ) -> CameraSessionConfig {
+    let selected_fmt_id = *signals.selected_format_id.read();
+    let target_fps = selected_fmt_id
+        .and_then(|id| {
+            signals
+                .formats
+                .read()
+                .iter()
+                .find(|f| f.format_id == id)
+                .map(|f| f.max_fps)
+        })
+        .unwrap_or(30.0);
     CameraSessionConfig {
         device_id: device.map(|d| d.id.clone()).unwrap_or_default(),
         position: device.map_or(CameraPosition::Front, |d| d.position),
         lens_kind: device.map_or(CameraLensKind::Wide, |d| d.lens_kind),
-        format_id: None,
+        format_id: selected_fmt_id,
         constraints: Vec::new(),
         enable_photo: true,
         enable_video: true,
         enable_audio: *signals.recording_audio.read(),
         enable_frame_processor: true,
-        target_fps: 30.0,
+        target_fps,
         zoom: *signals.zoom_factor.read(),
         torch: *signals.torch_mode.read(),
         stabilization: CameraStabilizationMode::Auto,
         active: true,
         enable_hdr: *signals.recording_hdr.read(),
         enable_multi_cam: false,
+        photo_quality_prioritization: *signals.photo_quality_prioritization.read(),
+        max_photo_dimensions: *signals.selected_max_photo_dims.read(),
     }
 }

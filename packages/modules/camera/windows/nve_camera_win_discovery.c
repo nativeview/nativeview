@@ -475,37 +475,21 @@ int32_t nve_win_cam_list_formats_impl(
     const size_t total =
         mtc < (DWORD)NVE_C11_WIRE_MAX_ITEMS ? (size_t)mtc : (size_t)NVE_C11_WIRE_MAX_ITEMS;
 
+    struct {
+      uint32_t fid, fw, fh, fcc;
+      float fps;
+      NveHybridCameraPixelFormatKind pf;
+    } entries[256];
     size_t valid_count = 0u;
-    for (size_t i = 0u; i < total; ++i) {
+    for (size_t i = 0u; i < total && valid_count < 256u; ++i) {
       IMFMediaType* mt = NULL;
-      if (SUCCEEDED(IMFMediaTypeHandler_GetMediaTypeByIndex(video_mth, (DWORD)i, &mt)) &&
-          mt != NULL) {
-        GUID sub;
-        UINT64 sz_packed = 0u;
-        NveHybridCameraPixelFormatKind pf = NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12;
-        if (SUCCEEDED(IMFMediaType_GetGUID(mt, &MF_MT_SUBTYPE, &sub)) &&
-            nve_camera_win_fourcc_to_pixel_format(nve_win_cam_mf_subtype_to_fourcc(&sub), &pf) &&
-            SUCCEEDED(IMFMediaType_GetUINT64(mt, &MF_MT_FRAME_SIZE, &sz_packed)) &&
-            (uint32_t)(sz_packed >> 32u) > 0u && (uint32_t)(sz_packed & 0xFFFFFFFFu) > 0u) {
-          valid_count += 1u;
-        }
-        IUnknown_Release((IUnknown*)mt);
-      }
-    }
-
-    bool ok = nve_c11_writer_write_len_max(&w, valid_count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
-    const NveHybridCameraStabilizationMode stab_off[1] = {NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF};
-    for (size_t i = 0u; ok && i < total; ++i) {
-      IMFMediaType* mt = NULL;
-      if (SUCCEEDED(IMFMediaTypeHandler_GetMediaTypeByIndex(video_mth, (DWORD)i, &mt)) &&
-          mt != NULL) {
+      if (SUCCEEDED(IMFMediaTypeHandler_GetMediaTypeByIndex(video_mth, (DWORD)i, &mt)) && mt != NULL) {
         GUID sub;
         UINT64 sz_packed = 0u;
         NveHybridCameraPixelFormatKind pf = NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12;
         const uint32_t fcc =
             SUCCEEDED(IMFMediaType_GetGUID(mt, &MF_MT_SUBTYPE, &sub))
-                ? nve_win_cam_mf_subtype_to_fourcc(&sub)
-                : 0u;
+                ? nve_win_cam_mf_subtype_to_fourcc(&sub) : 0u;
         if (nve_camera_win_fourcc_to_pixel_format(fcc, &pf) &&
             SUCCEEDED(IMFMediaType_GetUINT64(mt, &MF_MT_FRAME_SIZE, &sz_packed))) {
           const uint32_t fw = (uint32_t)(sz_packed >> 32u);
@@ -518,24 +502,46 @@ int32_t nve_win_cam_list_formats_impl(
               const uint32_t den = (uint32_t)(fps_packed & 0xFFFFFFFFu);
               if (den > 0u && num > 0u) fps = (float)num / (float)den;
             }
-            NveHybridCameraFormatInfoEncodeView fv;
-            memset(&fv, 0, sizeof(fv));
-            fv.format_id = (uint32_t)(i + 1u);
-            fv.photo_width = fw;
-            fv.photo_height = fh;
-            fv.video_width = fw;
-            fv.video_height = fh;
-            fv.min_fps = fps;
-            fv.max_fps = fps;
-            fv.supports_video_hdr = (fcc == NVE_WIN_CAM_FCC_P010);
-            fv.pixel_format = pf;
-            fv.supported_stabilization_ptr = stab_off;
-            fv.supported_stabilization_len = 1u;
-            ok = nve_hybrid_camera_encode_camera_format_info(&w, &fv);
+            const uint32_t fid = nve_camera_win_make_format_id(fw, fh, fcc, fps);
+            bool dup = false;
+            for (size_t k = 0u; k < valid_count; ++k) {
+              if (entries[k].fid == fid) { dup = true; break; }
+            }
+            if (!dup) {
+              entries[valid_count].fid = fid;
+              entries[valid_count].fw = fw;
+              entries[valid_count].fh = fh;
+              entries[valid_count].fcc = fcc;
+              entries[valid_count].fps = fps;
+              entries[valid_count].pf = pf;
+              valid_count += 1u;
+            }
           }
         }
         IUnknown_Release((IUnknown*)mt);
       }
+    }
+
+    bool ok = nve_c11_writer_write_len_max(&w, valid_count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
+    const NveHybridCameraStabilizationMode stab_off[1] = {NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF};
+    for (size_t i = 0u; ok && i < valid_count; ++i) {
+      const NveHybridCameraDimensionsView photo_dim[1] = {{entries[i].fw, entries[i].fh}};
+      NveHybridCameraFormatInfoEncodeView fv;
+      memset(&fv, 0, sizeof(fv));
+      fv.format_id = entries[i].fid;
+      fv.photo_width = entries[i].fw;
+      fv.photo_height = entries[i].fh;
+      fv.video_width = entries[i].fw;
+      fv.video_height = entries[i].fh;
+      fv.min_fps = entries[i].fps;
+      fv.max_fps = entries[i].fps;
+      fv.supports_video_hdr = (entries[i].fcc == NVE_WIN_CAM_FCC_P010);
+      fv.pixel_format = entries[i].pf;
+      fv.supported_stabilization_ptr = stab_off;
+      fv.supported_stabilization_len = 1u;
+      fv.supported_photo_dimensions_ptr = photo_dim;
+      fv.supported_photo_dimensions_len = 1u;
+      ok = nve_hybrid_camera_encode_camera_format_info(&w, &fv);
     }
     NVE_COM_SAFE_RELEASE(video_mth);
     IUnknown_Release((IUnknown*)pd);

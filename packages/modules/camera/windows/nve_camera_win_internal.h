@@ -100,6 +100,7 @@
 #define nve_win_cam_session_attach_preview nve_win_cam_rs_session_attach_preview
 #define nve_win_cam_session_detach_preview nve_win_cam_rs_session_detach_preview
 #define nve_win_cam_session_update_preview nve_win_cam_rs_session_update_preview
+#define nve_win_cam_apply_preview_format nve_win_cam_rs_apply_preview_format
 #define nve_win_cam_d3d_ring_init nve_win_cam_rs_d3d_ring_init
 #define nve_win_cam_d3d_ring_destroy nve_win_cam_rs_d3d_ring_destroy
 #define NVE_IID_IKsControl nve_win_rs_iid_iks_control
@@ -537,7 +538,11 @@ IMFActivate* nve_win_cam_activate_for_config(
 void nve_win_cam_probe_device_controls(
     IMFMediaSource* source, NveWinDeviceRanges* out_ranges);
 
-/* Session & preview ops (`nve_camera_win_session.c`). */
+/* Session & preview ops (`nve_camera_win_session.c`, `nve_camera_win_format.c`). */
+int32_t nve_win_cam_apply_preview_format(
+    NveWinCameraSession* session,
+    const NveHybridCameraSessionConfigDecodeView* cfg,
+    bool stop_preview_first);
 int32_t nve_win_cam_open_session_impl(
     NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id,
     const uint8_t* config_ptr, size_t config_len, NveAsyncBytesDone on_done, void* done_ctx);

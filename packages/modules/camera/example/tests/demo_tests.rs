@@ -20,10 +20,10 @@ use nve_camera::{
     emit_camera_interrupted, emit_camera_recording_progress, emit_camera_session_state_changed,
     emit_camera_thermal_state_changed, CameraBackend, CameraCapabilities, CameraDeviceInfo,
     CameraErrorCode, CameraFormatInfo, CameraInterruptionReason, CameraMirrorMode,
-    CameraOrientationLock, CameraPermissionState, CameraPreviewTable, CameraResizeMode,
-    CameraSessionConfig, CameraSessionState, CameraThermalState, CameraTorchMode,
-    CameraWhiteBalanceMode, CapturedPhoto, MemoryCameraBackend, PhotoCaptureOptions,
-    RecordedVideo, RecordingOptions,
+    CameraOrientationLock, CameraPermissionState, CameraPhotoQualityPrioritization,
+    CameraPreviewTable, CameraResizeMode, CameraSessionConfig, CameraSessionState,
+    CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
+    MemoryCameraBackend, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
 };
 use nve_engine::{NveApp, WakeBridge};
 use nve_host_services::ServiceError;
@@ -159,6 +159,45 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     assert_eq!(orient, CameraOrientationLock::Auto);
     assert!(text_of(&app, "cam-hud-badge").contains("LIVE"));
 
+    // Session-level Format, Max Photo Dims, Prioritization & Photo Quality controls.
+    assert!(text_of(&app, "cam-btn-stream-format").contains("Auto"));
+    assert!(text_of(&app, "cam-btn-max-photo-dims").contains("Auto (4032x3024)"));
+    assert!(text_of(&app, "cam-btn-photo-prio").contains("Balanced"));
+    assert!(text_of(&app, "cam-btn-photo-quality").contains("92%"));
+
+    // Cycle Stream Format: Auto -> 1920x1080 @ 60fps (format_id 1).
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-stream-format");
+    assert!(text_of(&app, "cam-btn-stream-format").contains("1920x1080"));
+    assert_eq!(backend.session(sid).expect("sess").format_id, 1);
+
+    // Cycle Max Photo Dims on format 1: Auto -> 1920x1080 -> 3024x2268.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-max-photo-dims");
+    assert!(text_of(&app, "cam-btn-max-photo-dims").contains("1920x1080"));
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-max-photo-dims");
+    assert!(text_of(&app, "cam-btn-max-photo-dims").contains("3024x2268"));
+    let snapped = backend.session(sid).expect("sess");
+    assert_eq!((snapped.photo_width, snapped.photo_height), (3024, 2268));
+
+    // Cycle Prioritization: Balanced -> Speed -> Quality, and Quality: 92% -> 100% -> Auto.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-prio");
+    assert_eq!(
+        backend.session(sid).expect("sess").photo_quality_prioritization,
+        CameraPhotoQualityPrioritization::Speed
+    );
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-prio");
+    assert_eq!(
+        backend.session(sid).expect("sess").photo_quality_prioritization,
+        CameraPhotoQualityPrioritization::Quality
+    );
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-quality");
+    assert!(text_of(&app, "cam-btn-photo-quality").contains("100%"));
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-quality");
+    assert!(text_of(&app, "cam-btn-photo-quality").contains("Auto"));
+
+    // Photo capture respects the active max_photo_dimensions (3024x2268).
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo");
+    assert!(text_of(&app, "cam-photo-readout").contains("3024x2268"));
+
     // Pause and resume stream (`set_active`).
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-pause-stream");
     assert!(!backend.session(sid).expect("session active").active);
@@ -167,11 +206,27 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     assert!(backend.session(sid).expect("session resumed").active);
     assert!(text_of(&app, "cam-hud-badge").contains("LIVE"));
 
-    // Photo capture: cycle JPEG -> HEIF -> RAW DNG -> ProRAW -> RAW+JPEG, flash, EXIF.
-    for _ in 0..4 {
-        press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
-    }
+    // Photo capture: cycle JPEG -> HEIF -> RAW DNG (quality disabled w/ tooltip) -> ProRAW -> RAW+JPEG.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    assert!(text_of(&app, "cam-btn-photo-format").contains("RAW DNG"));
+    assert!(
+        app.surface()
+            .store()
+            .get_by_test_id("cam-btn-photo-quality-tooltip")
+            .is_ok(),
+        "quality button must be disabled with explanatory tooltip in RAW-only mode"
+    );
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
     assert!(text_of(&app, "cam-btn-photo-format").contains("RAW+JPEG"));
+    assert!(
+        app.surface()
+            .store()
+            .get_by_test_id("cam-btn-photo-quality-tooltip")
+            .is_err(),
+        "quality button must re-enable for RAW+JPEG processed companion"
+    );
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-flash");
     assert!(text_of(&app, "cam-btn-flash").contains("On"));
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo");
@@ -189,6 +244,17 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-start");
     assert!(backend.session(sid).expect("sess").recording_path.is_some());
     assert!(text_of(&app, "cam-hud-badge").contains("REC"));
+    for tip_id in [
+        "cam-btn-stream-format-tooltip",
+        "cam-btn-max-photo-dims-tooltip",
+        "cam-btn-photo-prio-tooltip",
+        "cam-btn-toggle-hdr-tooltip",
+    ] {
+        assert!(
+            app.surface().store().get_by_test_id(tip_id).is_ok(),
+            "session-reconfiguring control '{tip_id}' must disable with tooltip during recording"
+        );
+    }
 
     let _ = emit_camera_recording_progress(sink, surface_token, sid, 2_500, 131_072);
     drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
@@ -202,6 +268,33 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-stop");
     let rec_done = text_of(&app, "cam-record-readout");
     assert!(rec_done.contains("1000ms") && rec_done.contains("65536 B"));
+    assert!(
+        app.surface()
+            .store()
+            .get_by_test_id("cam-btn-stream-format-tooltip")
+            .is_err(),
+        "stream format control must re-enable after recording stops"
+    );
+
+    // Honest platform photo format filtering: Android/non-Apple hosts exclude HEIF & AppleProRaw.
+    let non_apple_raw = nve_camera_demo::capture_options::available_photo_formats_for_platform(
+        Some(&CameraCapabilities {
+            supports_photo: true,
+            supports_raw: true,
+            ..CameraCapabilities::default()
+        }),
+        None,
+        false,
+        false,
+    );
+    assert_eq!(
+        non_apple_raw,
+        vec![
+            nve_camera::PhotoCaptureFormat::Jpeg,
+            nve_camera::PhotoCaptureFormat::RawDng,
+            nve_camera::PhotoCaptureFormat::RawPlusJpeg,
+        ]
+    );
 
     // L4 Pro optics: zoom, ramp, cancel ramp, torch, EV bias, manual exposure, WB, 3A lock, focus.
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-zoom-2x");
@@ -231,16 +324,47 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-fit");
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-mirror");
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-orientation");
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-sampling");
     let (_, fit2, mirror2, orient2) = preview_row(&app);
     assert_eq!(fit2, CameraResizeMode::Contain);
     assert_eq!(mirror2, CameraMirrorMode::Always);
     assert_eq!(orient2, CameraOrientationLock::Portrait);
+    let preview_node = app
+        .surface()
+        .store()
+        .get_by_test_id("cam-preview-surface")
+        .expect("cam-preview-surface");
+    assert_eq!(
+        app.surface()
+            .store()
+            .try_row::<CameraPreviewTable>(preview_node)
+            .expect("CameraPreviewTable")
+            .sampling(),
+        nve_camera::ImageSampling::High
+    );
 
     // Switch camera device (`configure_session` switches from Back Wide -> Front TrueDepth).
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-switch");
     assert_eq!(
         backend.session(sid).expect("switched session").device_id,
         "mem-front-truedepth"
+    );
+    // Front TrueDepth has only 1 format (disabling Stream Format with tooltip) and no RAW support
+    // (resetting Photo Format back to JPEG and restricting cycle to JPEG <-> HEIF).
+    assert!(
+        app.surface()
+            .store()
+            .get_by_test_id("cam-btn-stream-format-tooltip")
+            .is_ok(),
+        "single-format front camera must disable stream format button with tooltip"
+    );
+    assert!(text_of(&app, "cam-btn-photo-format").contains("JPEG"));
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    assert!(text_of(&app, "cam-btn-photo-format").contains("HEIF"));
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    assert!(
+        text_of(&app, "cam-btn-photo-format").contains("JPEG"),
+        "front camera without RAW must not expose RAW photo formats"
     );
 
     // Live OS telemetry events: Interrupted, Thermal, DiskFull(1001), SessionStateChanged, DeviceListChanged.
@@ -392,6 +516,19 @@ fn simulator_no_hardware_renders_explanatory_banner_and_web_empty_devices_does_n
     assert!(banner.contains("iOS Simulator"));
     assert!(banner.contains("AVFoundation"));
     assert!(text_of(&app, "cam-devices-empty").contains("0 camera devices"));
+    for tip_id in [
+        "cam-btn-stream-format-tooltip",
+        "cam-btn-max-photo-dims-tooltip",
+        "cam-btn-photo-prio-tooltip",
+        "cam-btn-photo-quality-tooltip",
+        "cam-btn-photo-format-tooltip",
+        "cam-btn-toggle-hdr-tooltip",
+    ] {
+        assert!(
+            app.surface().store().get_by_test_id(tip_id).is_ok(),
+            "expected unavailable control tooltip '{tip_id}' when host reports no camera/photo/HDR"
+        );
+    }
 
     // Root container must be a real ScrollView (`Scroll` table present for UIScrollView / NSScrollView).
     let root_node = app

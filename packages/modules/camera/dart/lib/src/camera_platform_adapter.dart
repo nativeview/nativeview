@@ -288,6 +288,121 @@ abstract final class CameraPolicyHelpers {
   static bool hasDiskSpaceToStart(int availableBytes) => availableBytes >= minStartDiskBytes;
   static bool shouldStopForLowDisk(int availableBytes) => availableBytes < minStopDiskBytes;
 
+  static void validateSessionConfig(CameraSessionConfig config) {
+    final dims = config.maxPhotoDimensions;
+    if (dims != null && (dims.width <= 0 || dims.height <= 0)) {
+      throw DirectException(ModStatus.invalidArg.code, 'maxPhotoDimensions width and height must be > 0');
+    }
+  }
+
+  static CameraDimensions resolveMaxPhotoDimensions(
+    CameraFormatInfo fmt,
+    CameraDimensions? requested,
+    List<CameraConstraint> constraints,
+  ) {
+    final supported = fmt.supportedPhotoDimensions;
+    final fallback = CameraDimensions(
+      width: fmt.photoWidth > 0 ? fmt.photoWidth : fmt.videoWidth,
+      height: fmt.photoHeight > 0 ? fmt.photoHeight : fmt.videoHeight,
+    );
+    if (supported.isEmpty) return fallback;
+    if (requested != null) {
+      CameraDimensions? bestFit;
+      for (final d in supported) {
+        if (d.width <= requested.width && d.height <= requested.height) {
+          if (bestFit == null || d.width * d.height > bestFit.width * bestFit.height) bestFit = d;
+        }
+      }
+      if (bestFit != null) return bestFit;
+      var minD = supported.first;
+      for (final d in supported.skip(1)) {
+        if (d.width * d.height < minD.width * minD.height) minD = d;
+      }
+      return minD;
+    }
+    for (final c in constraints) {
+      if (c.kind == CameraConstraintKind.photoResolution && c.targetWidth > 0 && c.targetHeight > 0) {
+        var best = supported.first;
+        for (final d in supported.skip(1)) {
+          if (_cmpRes(d.width, d.height, best.width, best.height, c.targetWidth, c.targetHeight) > 0) {
+            best = d;
+          }
+        }
+        return best;
+      }
+    }
+    var maxD = supported.first;
+    for (final d in supported.skip(1)) {
+      if (d.width * d.height > maxD.width * maxD.height) maxD = d;
+    }
+    return maxD;
+  }
+
+  static CameraFormatInfo selectBestFormat(List<CameraFormatInfo> fmts, CameraSessionConfig cfg) {
+    if (cfg.formatId case final fid?) {
+      for (final f in fmts) {
+        if (f.formatId == fid) return f;
+      }
+      throw DirectException(ModStatus.notFound.code, 'format $fid not found');
+    }
+    var best = fmts.first;
+    for (var i = 1; i < fmts.length; i++) {
+      if (_compareFormats(fmts[i], best, cfg.constraints) > 0) best = fmts[i];
+    }
+    return best;
+  }
+
+  static int _compareFormats(CameraFormatInfo a, CameraFormatInfo b, List<CameraConstraint> constraints) {
+    for (final c in constraints) {
+      final cmp = switch (c.kind) {
+        CameraConstraintKind.photoResolution => _cmpPhotoRes(a, b, c.targetWidth, c.targetHeight),
+        CameraConstraintKind.videoResolution => _cmpRes(a.videoWidth, a.videoHeight, b.videoWidth, b.videoHeight, c.targetWidth, c.targetHeight),
+        CameraConstraintKind.fps => _cmpBool(a.minFps <= c.targetFps && c.targetFps <= a.maxFps, b.minFps <= c.targetFps && c.targetFps <= b.maxFps),
+        CameraConstraintKind.videoHdr => _cmpBool(a.supportsVideoHdr == c.targetBool, b.supportsVideoHdr == c.targetBool),
+        CameraConstraintKind.photoHdr => _cmpBool(a.supportsPhotoHdr == c.targetBool, b.supportsPhotoHdr == c.targetBool),
+        CameraConstraintKind.lowLightBoost => _cmpBool(a.supportsLowLightBoost == c.targetBool, b.supportsLowLightBoost == c.targetBool),
+        CameraConstraintKind.stabilization => _cmpBool(
+            c.stabilization == CameraStabilizationMode.off || c.stabilization == CameraStabilizationMode.auto || a.supportedStabilization.contains(c.stabilization),
+            c.stabilization == CameraStabilizationMode.off || c.stabilization == CameraStabilizationMode.auto || b.supportedStabilization.contains(c.stabilization),
+          ),
+      };
+      if (cmp != 0) return cmp;
+    }
+    final areaCmp = (a.videoWidth * a.videoHeight).compareTo(b.videoWidth * b.videoHeight);
+    if (areaCmp != 0) return areaCmp;
+    return a.maxFps.compareTo(b.maxFps);
+  }
+
+  static int _cmpBool(bool a, bool b) => a == b ? 0 : (a ? 1 : -1);
+
+  static int _cmpPhotoRes(CameraFormatInfo a, CameraFormatInfo b, int tw, int th) {
+    if (tw <= 0 || th <= 0) return 0;
+    final ad = _bestPhotoDist(a, tw, th);
+    final bd = _bestPhotoDist(b, tw, th);
+    final exact = _cmpBool(ad.$1, bd.$1);
+    return exact != 0 ? exact : bd.$2.compareTo(ad.$2);
+  }
+
+  static (bool, int) _bestPhotoDist(CameraFormatInfo f, int tw, int th) {
+    final area = tw * th;
+    var best = (f.photoWidth == tw && f.photoHeight == th, (f.photoWidth * f.photoHeight - area).abs() + (f.photoWidth - tw).abs() + (f.photoHeight - th).abs());
+    for (final d in f.supportedPhotoDimensions) {
+      final cand = (d.width == tw && d.height == th, (d.width * d.height - area).abs() + (d.width - tw).abs() + (d.height - th).abs());
+      if ((cand.$1 && !best.$1) || (cand.$1 == best.$1 && cand.$2 < best.$2)) best = cand;
+    }
+    return best;
+  }
+
+  static int _cmpRes(int aw, int ah, int bw, int bh, int tw, int th) {
+    if (tw <= 0 || th <= 0) return 0;
+    final exact = _cmpBool(aw == tw && ah == th, bw == tw && bh == th);
+    if (exact != 0) return exact;
+    final area = tw * th;
+    final ad = (aw * ah - area).abs() + (aw - tw).abs() + (ah - th).abs();
+    final bd = (bw * bh - area).abs() + (bw - tw).abs() + (bh - th).abs();
+    return bd.compareTo(ad);
+  }
+
   static ({String primaryPath, String? rawPath}) resolvePhotoPaths(
     PhotoCaptureFormat format,
     String? requestedPath,

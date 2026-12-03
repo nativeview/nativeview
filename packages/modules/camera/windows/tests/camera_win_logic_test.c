@@ -51,16 +51,32 @@ static void test_fourcc_and_format_negotiation(void) {
   CHECK(nve_camera_win_select_best_format(cands, 0u, NULL) == SIZE_MAX);
 
   /* SDR 1080p60 prefers NV12 over MJPG and P010. */
-  NveCamWinFormatRequest sdr_req = {false, 0u, 1920u, 1080u, 60.0f, false};
+  NveCamWinFormatRequest sdr_req = {false, 0u, 1920u, 1080u, 60.0f, false, false, 0u, 0u};
   CHECK(nve_camera_win_select_best_format(cands, 4u, &sdr_req) == 1u);
 
   /* HDR 1080p prefers P010. */
-  NveCamWinFormatRequest hdr_req = {false, 0u, 1920u, 1080u, 30.0f, true};
+  NveCamWinFormatRequest hdr_req = {false, 0u, 1920u, 1080u, 30.0f, true, false, 0u, 0u};
   CHECK(nve_camera_win_select_best_format(cands, 4u, &hdr_req) == 2u);
 
-  /* Explicit format_id wins unconditionally. */
-  NveCamWinFormatRequest id_req = {true, 4u, 1920u, 1080u, 60.0f, true};
+  /* Explicit format_id wins unconditionally; unknown explicit format_id returns SIZE_MAX. */
+  NveCamWinFormatRequest id_req = {true, 4u, 1920u, 1080u, 60.0f, true, false, 0u, 0u};
   CHECK(nve_camera_win_select_best_format(cands, 4u, &id_req) == 3u);
+  NveCamWinFormatRequest missing_id_req = {true, 999u, 0u, 0u, 0.0f, false, false, 0u, 0u};
+  CHECK(nve_camera_win_select_best_format(cands, 4u, &missing_id_req) == SIZE_MAX);
+
+  /* Unconstrained selection maximizes area (prefers 1080p NV12 over 720p, never hardcoded 720p). */
+  NveCamWinFormatRequest open_req = {false, 0u, 0u, 0u, 0.0f, false, false, 0u, 0u};
+  CHECK(nve_camera_win_select_best_format(cands, 4u, &open_req) == 1u);
+
+  /* Unconstrained with max_photo_dimensions = 1280x720 prefers fitting 720p candidate. */
+  NveCamWinFormatRequest capped_req = {false, 0u, 0u, 0u, 0.0f, false, true, 1280u, 720u};
+  CHECK(nve_camera_win_select_best_format(cands, 4u, &capped_req) == 3u);
+
+  /* Deterministic non-zero format_id hash stays consistent between list_formats and open_session. */
+  const uint32_t fid_a = nve_camera_win_make_format_id(1920u, 1080u, NVE_WIN_CAM_FCC_NV12, 60.0f);
+  const uint32_t fid_b = nve_camera_win_make_format_id(1920u, 1080u, NVE_WIN_CAM_FCC_NV12, 60.0f);
+  const uint32_t fid_c = nve_camera_win_make_format_id(1280u, 720u, NVE_WIN_CAM_FCC_NV12, 60.0f);
+  CHECK(fid_a != 0u && fid_a == fid_b && fid_a != fid_c);
 }
 
 static void test_exponential_zoom_ramp(void) {

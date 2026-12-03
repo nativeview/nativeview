@@ -174,6 +174,7 @@ fn CameraDemoContent() -> Element {
     let fit = *signals.fit_mode.read();
     let mirror = *signals.mirror_mode.read();
     let orient = *signals.orientation_lock.read();
+    let sampling = *signals.sampling_mode.read();
     let recording = *signals.is_recording.read();
     let paused = *signals.stream_paused.read();
     let thermal = *signals.thermal_state.read();
@@ -210,7 +211,8 @@ fn CameraDemoContent() -> Element {
             .session_id(cur_sid)
             .fit(fit)
             .mirror(mirror)
-            .orientation_lock(orient);
+            .orientation_lock(orient)
+            .sampling(sampling);
     });
 
     let perm_variant = match perm {

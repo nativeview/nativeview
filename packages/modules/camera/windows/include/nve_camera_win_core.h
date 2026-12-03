@@ -29,6 +29,7 @@ extern "C" {
 #define nve_camera_win_core_insert_headless_session nve_camera_win_rs_core_insert_headless_session
 #define nve_camera_win_fourcc_to_pixel_format nve_camera_win_rs_fourcc_to_pixel_format
 #define nve_camera_win_fourcc_native_rank nve_camera_win_rs_fourcc_native_rank
+#define nve_camera_win_make_format_id nve_camera_win_rs_make_format_id
 #define nve_camera_win_select_best_format nve_camera_win_rs_select_best_format
 #define nve_camera_win_zoom_ramp_step nve_camera_win_rs_zoom_ramp_step
 #define nve_camera_win_clamp_manual_exposure nve_camera_win_rs_clamp_manual_exposure
@@ -136,6 +137,9 @@ typedef struct NveCamWinFormatRequest {
   uint32_t target_height;
   float target_fps;
   bool want_hdr;
+  bool has_max_photo_dims;
+  uint32_t max_photo_width;
+  uint32_t max_photo_height;
 } NveCamWinFormatRequest;
 
 typedef struct NveCamWinPtsState {
@@ -166,7 +170,16 @@ bool nve_camera_win_fourcc_to_pixel_format(
 /* Returns preference score (higher = preferred: NV12 > P010 > BGRA > YUY2 > MJPG, 0 = unsupported). */
 uint32_t nve_camera_win_fourcc_native_rank(uint32_t fourcc, bool want_hdr);
 
-/* Selects the best format index in `candidates[0..count)`. Returns `SIZE_MAX` when `count == 0`. */
+/* Computes a stable non-zero format ID shared identically between `list_formats` and session
+ * media-type negotiation regardless of MF stream index ordering. */
+uint32_t nve_camera_win_make_format_id(
+    uint32_t width,
+    uint32_t height,
+    uint32_t fourcc,
+    float fps);
+
+/* Selects the best format index in `candidates[0..count)`. Returns `SIZE_MAX` when `count == 0`
+ * or when `req->has_format_id` does not match any candidate. */
 size_t nve_camera_win_select_best_format(
     const NveCamWinFormatCandidate* candidates,
     size_t count,

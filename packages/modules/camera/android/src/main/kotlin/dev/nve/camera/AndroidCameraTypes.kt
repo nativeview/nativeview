@@ -13,11 +13,13 @@ import dev.nve.host.WireCodec
 import dev.nve.hybrid.CameraConstraint
 import dev.nve.hybrid.CameraConstraintKind
 import dev.nve.hybrid.CameraDeviceInfo
+import dev.nve.hybrid.CameraDimensions
 import dev.nve.hybrid.CameraFormatInfo
 import dev.nve.hybrid.CameraHostBridge
 import dev.nve.hybrid.CameraInterruptionReason
 import dev.nve.hybrid.CameraLensKind
 import dev.nve.hybrid.CameraPosition
+import dev.nve.hybrid.CameraSessionConfig
 import dev.nve.hybrid.CameraSessionState
 import dev.nve.hybrid.CameraStabilizationMode
 import dev.nve.hybrid.CameraThermalState
@@ -190,6 +192,7 @@ data class ClampedZoomRamp(val zoom: Float, val rate: Float)
  * orientation-preserving `ExifInterface` extraction/stripping.
  */
 object CameraPolicySupport {
+    const val DEFAULT_JPEG_QUALITY: Int = 92
     val minStartDiskBytes: Long get() = NveCameraPolicy.CAMERA_MIN_START_DISK_BYTES
     val minStopDiskBytes: Long get() = NveCameraPolicy.CAMERA_MIN_STOP_DISK_BYTES
     val minZoomRampRate: Float get() = NveCameraPolicy.CAMERA_MIN_ZOOM_RAMP_RATE_TENTHS / 10.0f
@@ -442,13 +445,80 @@ object CameraPolicySupport {
         }
     }
 
+    fun validateSessionConfig(config: CameraSessionConfig) {
+        val dim = config.maxPhotoDimensions
+        if (dim != null && (dim.width <= 0 || dim.height <= 0)) {
+            throw WireCodec.DirectException(
+                WireCodec.ModStatus.INVALID_ARG.code,
+                "max_photo_dimensions width and height must be > 0",
+            )
+        }
+    }
+
+    fun resolveMaxPhotoDimensions(
+        format: CameraFormatInfo?,
+        requested: CameraDimensions?,
+        constraints: List<CameraConstraint>,
+    ): Pair<Int, Int>? {
+        val validDims = format?.supportedPhotoDimensions?.filter { it.width > 0 && it.height > 0 }.orEmpty()
+        if (requested != null) {
+            if (requested.width <= 0 || requested.height <= 0) return null
+            if (validDims.isNotEmpty()) {
+                val fit = validDims
+                    .filter { it.width <= requested.width && it.height <= requested.height }
+                    .maxWithOrNull(compareBy<CameraDimensions>({ it.width.toLong() * it.height.toLong() }, { it.width }, { it.height }))
+                val chosen = fit ?: validDims.minWithOrNull(
+                    compareBy<CameraDimensions>({ it.width.toLong() * it.height.toLong() }, { it.width }, { it.height }),
+                )
+                if (chosen != null) return chosen.width to chosen.height
+            }
+            if (format != null) {
+                val fw = format.photoWidth.takeIf { it > 0 } ?: format.videoWidth.takeIf { it > 0 }
+                val fh = format.photoHeight.takeIf { it > 0 } ?: format.videoHeight.takeIf { it > 0 }
+                if (fw != null && fh != null) return fw to fh
+            }
+            return requested.width to requested.height
+        }
+        val photoConstraint = constraints.firstOrNull {
+            it.kind == CameraConstraintKind.PhotoResolution && it.targetWidth > 0 && it.targetHeight > 0
+        }
+        if (photoConstraint != null && validDims.isNotEmpty()) {
+            val best = validDims.maxWithOrNull { a, b ->
+                compareResolution(a.width, a.height, b.width, b.height, photoConstraint.targetWidth, photoConstraint.targetHeight)
+            }
+            if (best != null) return best.width to best.height
+        }
+        if (format != null) {
+            val w = format.photoWidth.takeIf { it > 0 } ?: format.videoWidth.takeIf { it > 0 }
+            val h = format.photoHeight.takeIf { it > 0 } ?: format.videoHeight.takeIf { it > 0 }
+            if (w != null && h != null) return w to h
+        }
+        return null
+    }
+
+    private fun bestPhotoDimForTarget(fmt: CameraFormatInfo, tw: Int, th: Int): Pair<Int, Int> {
+        var bw = fmt.photoWidth
+        var bh = fmt.photoHeight
+        for (d in fmt.supportedPhotoDimensions) {
+            if (d.width <= 0 || d.height <= 0) continue
+            if (compareResolution(d.width, d.height, bw, bh, tw, th) > 0) {
+                bw = d.width
+                bh = d.height
+            }
+        }
+        return bw to bh
+    }
+
     private fun compareFormatsForConstraint(
         a: CameraFormatInfo,
         b: CameraFormatInfo,
         c: CameraConstraint,
     ): Int = when (c.kind) {
-        CameraConstraintKind.PhotoResolution ->
-            compareResolution(a.photoWidth, a.photoHeight, b.photoWidth, b.photoHeight, c.targetWidth, c.targetHeight)
+        CameraConstraintKind.PhotoResolution -> {
+            val (aw, ah) = bestPhotoDimForTarget(a, c.targetWidth, c.targetHeight)
+            val (bw, bh) = bestPhotoDimForTarget(b, c.targetWidth, c.targetHeight)
+            compareResolution(aw, ah, bw, bh, c.targetWidth, c.targetHeight)
+        }
         CameraConstraintKind.VideoResolution ->
             compareResolution(a.videoWidth, a.videoHeight, b.videoWidth, b.videoHeight, c.targetWidth, c.targetHeight)
         CameraConstraintKind.Fps -> {

@@ -116,13 +116,23 @@ bool nve_cam_linux_select_device_and_format(
           break;
         }
       }
-    }
-    if (chosen == SIZE_MAX) {
-      chosen = nve_cam_linux_select_best_format(
-          fmts->items, fmts->count, constraints, c_len, cfg->target_fps, cfg->enable_hdr);
+      if (chosen == SIZE_MAX) {
+        free(fmts);
+        return false;
+      }
+    } else {
+      const uint32_t max_pw = cfg->has_max_photo_dimensions ? cfg->max_photo_dimensions.width : 0u;
+      const uint32_t max_ph = cfg->has_max_photo_dimensions ? cfg->max_photo_dimensions.height : 0u;
+      chosen = nve_cam_linux_select_best_format_ex(
+          fmts->items, fmts->count, constraints, c_len, cfg->target_fps, cfg->enable_hdr,
+          max_pw, max_ph);
     }
     *out_fmt = fmts->items[chosen < fmts->count ? chosen : 0u];
   } else {
+    if (cfg->has_format_id) {
+      free(fmts);
+      return false;
+    }
     memset(out_fmt, 0, sizeof(*out_fmt));
     out_fmt->format_id = 1u;
     out_fmt->native_code = NVE_CAM_FOURCC_NV12;
@@ -291,9 +301,24 @@ int32_t nve_cam_linux_op_list_formats(
   bool ok = nve_c11_writer_write_len_max(&w, fmts->count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
   for (size_t i = 0u; ok && i < fmts->count; ++i) {
     const NveCamLinuxFormatCandidate* f = &fmts->items[i];
-    NveHybridCameraFormatInfoEncodeView fv = {
-        f->format_id, f->width, f->height, f->width, f->height, f->min_fps, f->max_fps,
-        f->supports_hdr, f->supports_hdr, false, f->pixel_format, stab_off, 1u};
+    const NveHybridCameraDimensionsView photo_dim = {f->width, f->height};
+    NveHybridCameraFormatInfoEncodeView fv;
+    memset(&fv, 0, sizeof(fv));
+    fv.format_id = f->format_id;
+    fv.video_width = f->width;
+    fv.video_height = f->height;
+    fv.photo_width = f->width;
+    fv.photo_height = f->height;
+    fv.supported_photo_dimensions_ptr = &photo_dim;
+    fv.supported_photo_dimensions_len = 1u;
+    fv.min_fps = f->min_fps;
+    fv.max_fps = f->max_fps;
+    fv.supports_video_hdr = f->supports_hdr;
+    fv.supports_photo_hdr = f->supports_hdr;
+    fv.supports_low_light_boost = false;
+    fv.pixel_format = f->pixel_format;
+    fv.supported_stabilization_ptr = stab_off;
+    fv.supported_stabilization_len = 1u;
     ok = nve_hybrid_camera_encode_camera_format_info(&w, &fv);
   }
   const int32_t rc = ok ? nve_mod_camera_list_formats_reply_writer(on_ok, ok_ctx, &w) : NVE_MOD_CODEC;

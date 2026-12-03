@@ -84,6 +84,16 @@
 #define nve_cam_linux_op_request_permission nve_cam_linux_rs_op_request_permission
 #define nve_cam_linux_op_list_devices nve_cam_linux_rs_op_list_devices
 #define nve_cam_linux_op_list_formats nve_cam_linux_rs_op_list_formats
+#define nve_cam_linux_core_notify_session_closed nve_cam_linux_rs_core_notify_session_closed
+#define nve_cam_linux_session_begin_close nve_cam_linux_rs_session_begin_close
+#define nve_cam_linux_op_on_surface_teardown nve_cam_linux_rs_op_on_surface_teardown
+#define nve_cam_linux_op_open_session nve_cam_linux_rs_op_open_session
+#define nve_cam_linux_op_configure_session nve_cam_linux_rs_op_configure_session
+#define nve_cam_linux_op_set_active nve_cam_linux_rs_op_set_active
+#define nve_cam_linux_op_close_session nve_cam_linux_rs_op_close_session
+#ifndef nve_camera_linux_core_insert_headless_session
+#define nve_camera_linux_core_insert_headless_session nve_camera_linux_rs_core_insert_headless_session
+#endif
 #endif
 
 enum {
@@ -254,9 +264,21 @@ void nve_cam_linux_cond_init_monotonic(pthread_cond_t* cond, bool* out_monotonic
 int nve_cam_linux_cond_timedwait_ms(
     pthread_cond_t* cond, pthread_mutex_t* lock, bool is_monotonic, uint32_t delay_ms);
 
-/* Session refcounting (`nve_camera_linux_ops.c`). */
+/* Session refcounting & lifecycle (`nve_camera_linux_session.c`). */
 void nve_cam_linux_session_retain(NveCamLinuxSession* s);
 void nve_cam_linux_session_release(NveCamLinuxSession* s);
+void nve_cam_linux_session_begin_close(NveCamLinuxSession* s);
+void nve_cam_linux_core_notify_session_closed(NveCameraLinuxCore* core, uint32_t session_id);
+void nve_cam_linux_op_on_surface_teardown(void* host_ctx, NveSurfaceToken surface);
+int32_t nve_cam_linux_op_open_session(
+    void* host_ctx, NveSurfaceToken surface, uint64_t request_id,
+    const uint8_t* config_ptr, size_t config_len, NveAsyncBytesDone on_done, void* done_ctx);
+int32_t nve_cam_linux_op_configure_session(
+    void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
+    const uint8_t* config_ptr, size_t config_len, NveAsyncBytesDone on_done, void* done_ctx);
+int32_t nve_cam_linux_op_set_active(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, uint8_t active);
+int32_t nve_cam_linux_op_close_session(void* host_ctx, NveSurfaceToken surface, uint32_t session_id);
 
 /* XDG Portal (`org.freedesktop.portal.Camera`) helpers (`nve_camera_linux_portal.c`). */
 bool nve_cam_linux_portal_is_sandboxed(void);

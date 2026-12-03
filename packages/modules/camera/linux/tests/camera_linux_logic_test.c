@@ -160,6 +160,9 @@ static void test_fourcc_spa_and_format_scoring(void) {
       NVE_HYBRID_CAMERA_CONSTRAINT_KIND_VIDEO_HDR, 0u, 0u, 0.0f, true,
       NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF};
   CHECK(nve_cam_linux_select_best_format(cands, 3u, &hdr_c, 1u, 30.0f, true) == 2u);
+
+  /* Unconstrained max_photo_dimensions cap prefers fitting 720p over 1080p. */
+  CHECK(nve_cam_linux_select_best_format_ex(cands, 3u, NULL, 0u, 30.0f, false, 1280u, 720u) == 2u);
 }
 
 static void dummy_retain(void* ctx) { (void)ctx; }
@@ -564,7 +567,7 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
   fclose(pf);
   (void)unlink(photo_path);
 
-  /* Honest NVE_MOD_UNSUPPORTED for RAW_DNG. */
+  /* Honest NVE_MOD_UNSUPPORTED for RAW_DNG and NVE_MOD_INVALID_ARG for quality > 100. */
   nve_c11_writer_reset(&w);
   popts.format = NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_DNG;
   CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &popts));
@@ -574,7 +577,38 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
                         &on_async_done, &cap) == NVE_MOD_OK);
   CHECK(cap.status == NVE_MOD_UNSUPPORTED);
 
+  nve_c11_writer_reset(&w);
+  popts.format = NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG;
+  popts.quality = 101u;
+  CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &popts));
+  async_reset(&cap);
+  CHECK(ops->take_photo(ops->host_ctx, surf_a, 21ull, sid_a,
+                        nve_c11_writer_data(&w), nve_c11_writer_len(&w),
+                        &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.status == NVE_MOD_INVALID_ARG);
+
+  /* Zero max_photo_dimensions rejected with NVE_MOD_INVALID_ARG in open_session & configure_session. */
+  nve_c11_writer_reset(&w);
+  NveHybridCameraSessionConfigEncodeView bad_cfg;
+  memset(&bad_cfg, 0, sizeof(bad_cfg));
+  bad_cfg.has_max_photo_dimensions = true;
+  bad_cfg.max_photo_dimensions.width = 0u;
+  bad_cfg.max_photo_dimensions.height = 1080u;
+  CHECK(nve_hybrid_camera_encode_camera_session_config(&w, &bad_cfg));
+  async_reset(&cap);
+  CHECK(ops->open_session(ops->host_ctx, surf_a, 22ull,
+                          nve_c11_writer_data(&w), nve_c11_writer_len(&w),
+                          &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.status == NVE_MOD_INVALID_ARG);
+  async_reset(&cap);
+  CHECK(ops->configure_session(ops->host_ctx, surf_a, 23ull, sid_a,
+                               nve_c11_writer_data(&w), nve_c11_writer_len(&w),
+                               &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.status == NVE_MOD_INVALID_ARG);
+
   /* Cancel tombstone rejects pre-cancelled async request with NVE_MOD_CANCELLED. */
+  nve_c11_writer_reset(&w);
+  CHECK(nve_hybrid_camera_encode_photo_capture_options(&w, &popts));
   ops->cancel(ops->host_ctx, surf_a, 99ull);
   async_reset(&cap);
   CHECK(ops->take_photo(ops->host_ctx, surf_a, 99ull, sid_a,

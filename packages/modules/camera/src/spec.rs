@@ -140,6 +140,22 @@ pub mod ffi {
         RawPlusJpeg = 4,
     }
 
+    /// Quality vs. latency prioritization policy for session still-photo capture.
+    #[repr(u8)]
+    #[nve_hybrid_enum]
+    pub enum CameraPhotoQualityPrioritization {
+        Balanced = 0,
+        Speed = 1,
+        Quality = 2,
+    }
+
+    /// Discrete pixel dimensions (`width` x `height`).
+    #[nve_hybrid_struct]
+    pub struct CameraDimensions {
+        pub width: u32,
+        pub height: u32,
+    }
+
     /// Stable structured error codes emitted on `CameraEvent::Error { code, .. }`.
     #[repr(u32)]
     #[nve_hybrid_enum]
@@ -214,6 +230,7 @@ pub mod ffi {
         pub supports_low_light_boost: bool,
         pub pixel_format: CameraPixelFormatKind,
         pub supported_stabilization: Vec<CameraStabilizationMode>,
+        pub supported_photo_dimensions: Vec<CameraDimensions>,
     }
 
     /// One priority-ordered soft constraint for [`CameraSessionConfig`].
@@ -246,6 +263,8 @@ pub mod ffi {
         pub active: bool,
         pub enable_hdr: bool,
         pub enable_multi_cam: bool,
+        pub photo_quality_prioritization: CameraPhotoQualityPrioritization,
+        pub max_photo_dimensions: Option<CameraDimensions>,
     }
 
     /// Still-photo capture parameters.

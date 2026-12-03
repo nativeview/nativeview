@@ -125,6 +125,11 @@ NveHybridCameraPixelFormatKind nve_cam_apple_pixel_format_from_fourcc(FourCharCo
     case kCVPixelFormatType_420YpCbCr10BiPlanarFullRange:
     case kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange:
       return NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_P010;
+    case kCVPixelFormatType_420YpCbCr8Planar:
+    case kCVPixelFormatType_420YpCbCr8PlanarFullRange:
+      return NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_YUV420_888;
+    case kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange:
+    case kCVPixelFormatType_420YpCbCr8BiPlanarFullRange:
     default:
       return NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12;
   }
@@ -405,14 +410,60 @@ int32_t nve_cam_apple_list_formats_impl(
       uint32_t vh = vdim.height > 0 ? (uint32_t)vdim.height : 0u;
       uint32_t pw = vw;
       uint32_t ph = vh;
-      for (NSValue* val in fmt.supportedMaxPhotoDimensions) {
-        CMVideoDimensions pdim = {0, 0};
-        [val getValue:&pdim];
-        if (pdim.width > 0 && pdim.height > 0 &&
-            (uint64_t)pdim.width * (uint64_t)pdim.height > (uint64_t)pw * (uint64_t)ph) {
-          pw = (uint32_t)pdim.width;
-          ph = (uint32_t)pdim.height;
+      NveHybridCameraDimensionsView photo_dims[64];
+      uint32_t photo_dim_count = 0u;
+      if (@available(macOS 13.0, iOS 16.0, *)) {
+        for (NSValue* val in fmt.supportedMaxPhotoDimensions) {
+          CMVideoDimensions pdim = {0, 0};
+          [val getValue:&pdim];
+          if (pdim.width <= 0 || pdim.height <= 0) continue;
+          const uint32_t dw = (uint32_t)pdim.width;
+          const uint32_t dh = (uint32_t)pdim.height;
+          if ((uint64_t)dw * (uint64_t)dh > (uint64_t)pw * (uint64_t)ph) {
+            pw = dw;
+            ph = dh;
+          }
+          bool dup = false;
+          for (uint32_t k = 0u; k < photo_dim_count; ++k) {
+            if (photo_dims[k].width == dw && photo_dims[k].height == dh) {
+              dup = true;
+              break;
+            }
+          }
+          if (!dup && photo_dim_count < 64u) {
+            photo_dims[photo_dim_count].width = dw;
+            photo_dims[photo_dim_count].height = dh;
+            photo_dim_count += 1u;
+          }
         }
+      }
+      if (photo_dim_count == 0u && vw > 0u && vh > 0u) {
+        photo_dims[0].width = vw;
+        photo_dims[0].height = vh;
+        photo_dim_count = 1u;
+      }
+      /* Sort ascending by (area, width, height) for deterministic tier ordering. */
+      for (uint32_t a = 1u; a < photo_dim_count; ++a) {
+        const NveHybridCameraDimensionsView key = photo_dims[a];
+        const uint64_t key_area = (uint64_t)key.width * (uint64_t)key.height;
+        uint32_t b = a;
+        while (b > 0u) {
+          const uint64_t prev_area =
+              (uint64_t)photo_dims[b - 1u].width * (uint64_t)photo_dims[b - 1u].height;
+          const bool prev_gt =
+              (prev_area > key_area) ||
+              (prev_area == key_area &&
+               (photo_dims[b - 1u].width > key.width ||
+                (photo_dims[b - 1u].width == key.width && photo_dims[b - 1u].height > key.height)));
+          if (!prev_gt) break;
+          photo_dims[b] = photo_dims[b - 1u];
+          b -= 1u;
+        }
+        photo_dims[b] = key;
+      }
+      if (photo_dim_count > 0u) {
+        pw = photo_dims[photo_dim_count - 1u].width;
+        ph = photo_dims[photo_dim_count - 1u].height;
       }
       float min_fps = 0.0f;
       float max_fps = 0.0f;
@@ -437,6 +488,8 @@ int32_t nve_cam_apple_list_formats_impl(
       }
 #endif
       const FourCharCode sub = CMFormatDescriptionGetMediaSubType(fmt.formatDescription);
+      const bool is_10bit = (sub == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+                             sub == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
       NveHybridCameraFormatInfoEncodeView fv;
       memset(&fv, 0, sizeof(fv));
       fv.format_id = (uint32_t)(i + 1u);
@@ -447,16 +500,18 @@ int32_t nve_cam_apple_list_formats_impl(
       fv.min_fps = min_fps;
       fv.max_fps = max_fps;
 #if TARGET_OS_IOS
-      fv.supports_video_hdr = fmt.isVideoHDRSupported ? true : false;
+      fv.supports_video_hdr = (fmt.isVideoHDRSupported || is_10bit) ? true : false;
       fv.supports_photo_hdr = fmt.isVideoHDRSupported ? true : false;
 #else
-      fv.supports_video_hdr = false;
+      fv.supports_video_hdr = is_10bit;
       fv.supports_photo_hdr = false;
 #endif
       fv.supports_low_light_boost = false;
       fv.pixel_format = nve_cam_apple_pixel_format_from_fourcc(sub);
       fv.supported_stabilization_ptr = stabs;
       fv.supported_stabilization_len = stab_count;
+      fv.supported_photo_dimensions_ptr = photo_dim_count > 0u ? photo_dims : NULL;
+      fv.supported_photo_dimensions_len = photo_dim_count;
       ok = nve_hybrid_camera_encode_camera_format_info(&w, &fv);
     }
     const int32_t rc = ok ? nve_mod_camera_list_formats_reply_writer(on_ok, ok_ctx, &w)

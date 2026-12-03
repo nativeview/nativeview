@@ -1,243 +1,14 @@
 /* Still-photo capture delegate (`AVCapturePhotoOutput`) supporting JPEG/HEIF/RAW/ProRAW/RAW+JPEG,
- * `CGImageSourceCopyPropertiesAtIndex` EXIF & orientation extraction, orientation-preserving EXIF
- * stripping, deterministic paired `RAW+JPEG` path resolution, partial-file cleanup, and guaranteed
- * single-shot completion on normal capture, session close, error, or cancellation. */
+ * `AVVideoQualityKey` compression quality, session-level `photoQualityPrioritization` &
+ * `maxPhotoDimensions`, partial-file cleanup, and guaranteed single-shot completion. */
 #import "nve_camera_apple_internal.h"
 
-#import <ImageIO/ImageIO.h>
-#include <math.h>
-#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
 #ifdef NVE_CAMERA_APPLE_RUST_BUILD
 #define NveCameraApplePhotoOp NveCameraAppleRustPhotoOp
 #endif
-
-static uint16_t nve_exif_orientation_to_deg(int exif_orient) {
-  switch (exif_orient) {
-    case 3:
-    case 4:
-      return 180u;
-    case 5:
-    case 6:
-      return 90u;
-    case 7:
-    case 8:
-      return 270u;
-    default:
-      return 0u;
-  }
-}
-
-static NSNumber* nve_read_orientation_prop(NSDictionary* props) {
-  if (props == nil) return nil;
-  NSNumber* orient = props[(__bridge NSString*)kCGImagePropertyOrientation];
-  if ([orient isKindOfClass:[NSNumber class]]) return orient;
-  NSDictionary* tiff = props[(__bridge NSString*)kCGImagePropertyTIFFDictionary];
-  if ([tiff isKindOfClass:[NSDictionary class]]) {
-    NSNumber* tiffOrient = tiff[(__bridge NSString*)kCGImagePropertyTIFFOrientation];
-    if ([tiffOrient isKindOfClass:[NSNumber class]]) return tiffOrient;
-  }
-  return nil;
-}
-
-static void nve_extract_photo_exif_ns(NSData* data, NveCameraApplePhotoExif* out) {
-  memset(out, 0, sizeof(*out));
-  if (data == nil || data.length == 0u) return;
-  CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-  if (src == NULL) return;
-  NSDictionary* props =
-      (__bridge_transfer NSDictionary*)CGImageSourceCopyPropertiesAtIndex(src, 0, NULL);
-  if (props != nil) {
-    NSNumber* pw = props[(__bridge NSString*)kCGImagePropertyPixelWidth];
-    NSNumber* ph = props[(__bridge NSString*)kCGImagePropertyPixelHeight];
-    if (pw != nil && ph != nil) {
-      out->width = pw.unsignedIntValue;
-      out->height = ph.unsignedIntValue;
-    }
-    NSNumber* orient = nve_read_orientation_prop(props);
-    if (orient != nil && orient.intValue >= 1 && orient.intValue <= 8) {
-      out->has_orientation = true;
-      out->orientation_deg = nve_exif_orientation_to_deg(orient.intValue);
-    }
-    NSDictionary* exif = props[(__bridge NSString*)kCGImagePropertyExifDictionary];
-    if ([exif isKindOfClass:[NSDictionary class]]) {
-      id isoRatings = exif[(__bridge NSString*)kCGImagePropertyExifISOSpeedRatings];
-      if ([isoRatings isKindOfClass:[NSArray class]] && [(NSArray*)isoRatings count] > 0u) {
-        NSNumber* firstIso = ((NSArray*)isoRatings)[0];
-        if ([firstIso isKindOfClass:[NSNumber class]]) out->iso = firstIso.floatValue;
-      } else if ([isoRatings isKindOfClass:[NSNumber class]]) {
-        out->iso = ((NSNumber*)isoRatings).floatValue;
-      }
-      NSNumber* expSec = exif[(__bridge NSString*)kCGImagePropertyExifExposureTime];
-      if ([expSec isKindOfClass:[NSNumber class]] && isfinite(expSec.doubleValue) &&
-          expSec.doubleValue > 0.0 && expSec.doubleValue < 3600.0) {
-        out->exposure_duration_ns = (uint64_t)llround(expSec.doubleValue * 1e9);
-      }
-      NSNumber* fnum = exif[(__bridge NSString*)kCGImagePropertyExifFNumber];
-      if ([fnum isKindOfClass:[NSNumber class]]) out->aperture_f_number = fnum.floatValue;
-      NSNumber* focal = exif[(__bridge NSString*)kCGImagePropertyExifFocalLength];
-      if ([focal isKindOfClass:[NSNumber class]]) out->focal_length_mm = focal.floatValue;
-    }
-  }
-  CFRelease(src);
-}
-
-static NSData* nve_strip_exif_if_needed(NSData* data, bool preserve_exif) {
-  if (preserve_exif || data == nil || data.length == 0u) return data;
-  CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
-  if (src == NULL) return data;
-  CFStringRef uti = CGImageSourceGetType(src);
-  if (uti == NULL) {
-    CFRelease(src);
-    return data;
-  }
-  NSDictionary* props =
-      (__bridge_transfer NSDictionary*)CGImageSourceCopyPropertiesAtIndex(src, 0, NULL);
-  NSNumber* orient = nve_read_orientation_prop(props);
-
-  NSMutableData* stripped = [NSMutableData dataWithCapacity:data.length];
-  CGImageDestinationRef dst =
-      CGImageDestinationCreateWithData((__bridge CFMutableDataRef)stripped, uti, 1, NULL);
-  if (dst == NULL) {
-    CFRelease(src);
-    return data;
-  }
-  NSMutableDictionary* cleanProps = [@{
-    (__bridge NSString*)kCGImagePropertyExifDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyExifAuxDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyGPSDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyIPTCDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyMakerAppleDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyTIFFDictionary : (id)kCFNull,
-  } mutableCopy];
-  /* Preserve upright portrait orientation while stripping all camera/device/location metadata. */
-  if (orient != nil && orient.intValue >= 1 && orient.intValue <= 8) {
-    cleanProps[(__bridge NSString*)kCGImagePropertyOrientation] = orient;
-  }
-  CGImageDestinationAddImageFromSource(dst, src, 0, (__bridge CFDictionaryRef)cleanProps);
-  const bool ok = CGImageDestinationFinalize(dst);
-  CFRelease(dst);
-  CFRelease(src);
-  return (ok && stripped.length > 0u) ? stripped : data;
-}
-
-static void nve_resolve_photo_paths_ns(
-    NSString* requestedPath,
-    NveHybridPhotoCaptureFormat format,
-    bool actualIsHeif,
-    NSString** outMainPath,
-    NSString** outRawPath) {
-  NSString* mainExt = actualIsHeif ? @"heic" : @"jpg";
-  const bool isRawOnly =
-      (format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_DNG ||
-       format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_APPLE_PRO_RAW);
-  const bool isRawPlusJpeg = (format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG);
-
-  if (requestedPath.length == 0u) {
-    NSString* stem = [NSTemporaryDirectory()
-        stringByAppendingPathComponent:[NSString stringWithFormat:@"nve-photo-%@",
-                                                                  [NSUUID UUID].UUIDString]];
-    if (isRawOnly) {
-      NSString* dng = [stem stringByAppendingPathExtension:@"dng"];
-      *outMainPath = dng;
-      *outRawPath = dng;
-    } else if (isRawPlusJpeg) {
-      *outMainPath = [stem stringByAppendingPathExtension:@"jpg"];
-      *outRawPath = [stem stringByAppendingPathExtension:@"dng"];
-    } else {
-      *outMainPath = [stem stringByAppendingPathExtension:mainExt];
-      *outRawPath = @"";
-    }
-    return;
-  }
-
-  if (isRawOnly) {
-    *outMainPath = requestedPath;
-    *outRawPath = requestedPath;
-    return;
-  }
-  if (isRawPlusJpeg) {
-    NSString* ext = requestedPath.pathExtension.lowercaseString;
-    if ([ext isEqualToString:@"dng"]) {
-      *outRawPath = requestedPath;
-      *outMainPath =
-          [requestedPath.stringByDeletingPathExtension stringByAppendingPathExtension:@"jpg"];
-    } else if (ext.length == 0u) {
-      *outMainPath = [requestedPath stringByAppendingPathExtension:@"jpg"];
-      *outRawPath = [requestedPath stringByAppendingPathExtension:@"dng"];
-    } else {
-      *outMainPath = requestedPath;
-      *outRawPath =
-          [requestedPath.stringByDeletingPathExtension stringByAppendingPathExtension:@"dng"];
-    }
-    return;
-  }
-  *outMainPath = requestedPath;
-  *outRawPath = @"";
-}
-
-void nve_camera_apple_extract_photo_exif(
-    const uint8_t* data_ptr, size_t data_len, NveCameraApplePhotoExif* out_exif) {
-  if (out_exif == NULL) return;
-  memset(out_exif, 0, sizeof(*out_exif));
-  if (data_ptr == NULL || data_len == 0u) return;
-  @autoreleasepool {
-    NSData* data = [NSData dataWithBytesNoCopy:(void*)data_ptr length:data_len freeWhenDone:NO];
-    nve_extract_photo_exif_ns(data, out_exif);
-  }
-}
-
-size_t nve_camera_apple_strip_exif_preserving_orientation(
-    const uint8_t* data_ptr, size_t data_len, uint8_t** out_ptr) {
-  if (out_ptr != NULL) *out_ptr = NULL;
-  if (data_ptr == NULL || data_len == 0u || out_ptr == NULL) return 0u;
-  @autoreleasepool {
-    NSData* input = [NSData dataWithBytesNoCopy:(void*)data_ptr length:data_len freeWhenDone:NO];
-    NSData* stripped = nve_strip_exif_if_needed(input, false);
-    if (stripped == nil || stripped.length == 0u) return 0u;
-    uint8_t* buf = (uint8_t*)malloc(stripped.length);
-    if (buf == NULL) return 0u;
-    memcpy(buf, stripped.bytes, stripped.length);
-    *out_ptr = buf;
-    return stripped.length;
-  }
-}
-
-void nve_camera_apple_free_bytes(uint8_t* ptr) {
-  free(ptr);
-}
-
-void nve_camera_apple_resolve_photo_paths(
-    const char* requested_path_utf8,
-    uint8_t format,
-    bool actual_is_heif,
-    char* out_main_buf,
-    size_t out_main_cap,
-    char* out_raw_buf,
-    size_t out_raw_cap) {
-  if (out_main_buf != NULL && out_main_cap > 0u) out_main_buf[0] = '\0';
-  if (out_raw_buf != NULL && out_raw_cap > 0u) out_raw_buf[0] = '\0';
-  @autoreleasepool {
-    NSString* req =
-        (requested_path_utf8 != NULL && requested_path_utf8[0] != '\0')
-            ? [NSString stringWithUTF8String:requested_path_utf8]
-            : nil;
-    NSString* mainPath = @"";
-    NSString* rawPath = @"";
-    nve_resolve_photo_paths_ns(
-        req, (NveHybridPhotoCaptureFormat)format, actual_is_heif, &mainPath, &rawPath);
-    if (out_main_buf != NULL && out_main_cap > 0u) {
-      const char* m = mainPath.UTF8String ?: "";
-      snprintf(out_main_buf, out_main_cap, "%s", m);
-    }
-    if (out_raw_buf != NULL && out_raw_cap > 0u) {
-      const char* r = rawPath.UTF8String ?: "";
-      snprintf(out_raw_buf, out_raw_cap, "%s", r);
-    }
-  }
-}
 
 @interface NveCameraApplePhotoOp : NSObject <AVCapturePhotoCaptureDelegate> {
  @public
@@ -364,8 +135,8 @@ void nve_camera_apple_resolve_photo_paths(
     const bool isRaw = false;
 #endif
     NveCameraApplePhotoExif exif;
-    nve_extract_photo_exif_ns(rawData, &exif);
-    NSData* writeData = isRaw ? rawData : nve_strip_exif_if_needed(rawData, self.preserveExif);
+    nve_cam_apple_extract_photo_exif_ns(rawData, &exif);
+    NSData* writeData = isRaw ? rawData : nve_cam_apple_strip_exif_if_needed(rawData, self.preserveExif);
 
     NSString* outPath = isRaw ? self.targetRawPath : self.targetMainPath;
     if (outPath.length == 0u) {
@@ -466,6 +237,19 @@ static AVCaptureFlashMode nve_map_flash_mode(NveHybridCameraFlashMode mode) {
   }
 }
 
+static NSDictionary<NSString*, id>* nve_processed_format_dict(
+    AVVideoCodecType codec, uint8_t quality) {
+  if (quality >= 1u && quality <= 100u) {
+    return @{
+      AVVideoCodecKey : codec,
+      AVVideoCompressionPropertiesKey : @{
+        AVVideoQualityKey : @((double)quality / 100.0),
+      },
+    };
+  }
+  return @{AVVideoCodecKey : codec};
+}
+
 static AVCapturePhotoSettings* nve_build_photo_settings(
     AVCapturePhotoOutput* photoOutput,
     const NveHybridPhotoCaptureOptionsView* opts,
@@ -508,7 +292,8 @@ static AVCapturePhotoSettings* nve_build_photo_settings(
       return nil;
     }
     if (fmt == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG) {
-      NSDictionary* proc = @{AVVideoCodecKey : AVVideoCodecTypeJPEG};
+      NSDictionary<NSString*, id>* proc =
+          nve_processed_format_dict(AVVideoCodecTypeJPEG, opts->quality);
       return [AVCapturePhotoSettings photoSettingsWithRawPixelFormatType:rawType
                                                          processedFormat:proc];
     }
@@ -530,10 +315,12 @@ static AVCapturePhotoSettings* nve_build_photo_settings(
   }
   if (wantHeif && [photoOutput.availablePhotoCodecTypes containsObject:AVVideoCodecTypeHEVC]) {
     if (out_actual_heif != NULL) *out_actual_heif = true;
-    return [AVCapturePhotoSettings photoSettingsWithFormat:@{AVVideoCodecKey : AVVideoCodecTypeHEVC}];
+    return [AVCapturePhotoSettings
+        photoSettingsWithFormat:nve_processed_format_dict(AVVideoCodecTypeHEVC, opts->quality)];
   }
   if ([photoOutput.availablePhotoCodecTypes containsObject:AVVideoCodecTypeJPEG]) {
-    return [AVCapturePhotoSettings photoSettingsWithFormat:@{AVVideoCodecKey : AVVideoCodecTypeJPEG}];
+    return [AVCapturePhotoSettings
+        photoSettingsWithFormat:nve_processed_format_dict(AVVideoCodecTypeJPEG, opts->quality)];
   }
   return [AVCapturePhotoSettings photoSettings];
 }
@@ -542,14 +329,19 @@ NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
     AVCapturePhotoOutput* photoOutput,
     uint64_t request_id,
     const NveHybridPhotoCaptureOptionsView* opts,
+    NveHybridCameraPhotoQualityPrioritization prioritization,
+    uint32_t max_photo_width,
+    uint32_t max_photo_height,
     bool is_mirrored,
     uint16_t orientation_deg,
     NveAsyncBytesDone on_done,
     void* done_ctx,
     bool (^register_op)(NveCameraApplePhotoOp* op),
     void (^on_release)(NveCameraApplePhotoOp* op)) {
-  if (photoOutput == nil || opts == NULL || on_done == NULL) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+  if (photoOutput == nil || opts == NULL || on_done == NULL || opts->quality > 100u) {
+    if (on_done != NULL) {
+      nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    }
     return nil;
   }
 
@@ -570,25 +362,50 @@ NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
     settings.flashMode = desiredFlash;
   }
 
-  AVCapturePhotoQualityPrioritization prio = AVCapturePhotoQualityPrioritizationBalanced;
-  if (opts->quality >= 90u) {
-    prio = AVCapturePhotoQualityPrioritizationQuality;
-  } else if (opts->quality > 0u && opts->quality <= 50u) {
-    prio = AVCapturePhotoQualityPrioritizationSpeed;
+  if (@available(macOS 13.0, iOS 13.0, *)) {
+    AVCapturePhotoQualityPrioritization prio = AVCapturePhotoQualityPrioritizationBalanced;
+    if (prioritization == NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED) {
+      prio = AVCapturePhotoQualityPrioritizationSpeed;
+    } else if (prioritization == NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY) {
+      prio = AVCapturePhotoQualityPrioritizationQuality;
+    }
+    /* iOS Bayer RAW rejects Balanced/Quality with a fatal NSInvalidArgumentException. */
+    if (opts->format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_DNG ||
+        opts->format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG) {
+      prio = AVCapturePhotoQualityPrioritizationSpeed;
+    }
+    if (prio > photoOutput.maxPhotoQualityPrioritization) {
+      prio = photoOutput.maxPhotoQualityPrioritization;
+    }
+    settings.photoQualityPrioritization = prio;
   }
-  /* iOS Bayer RAW rejects Balanced/Quality with a fatal NSInvalidArgumentException. */
-  if (opts->format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_DNG ||
-      opts->format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG) {
-    prio = AVCapturePhotoQualityPrioritizationSpeed;
+
+  if (@available(macOS 13.0, iOS 16.0, *)) {
+    /* Pure Bayer RAW uses native sensor dimensions (assigning 48MP ProRAW maxPhotoDimensions onto
+     * Bayer RAW throws NSInvalidArgumentException on iPhone Pro). For processed/ProRAW captures,
+     * copy `photoOutput.maxPhotoDimensions` directly so settings never exceed output capability. */
+    const bool is_bayer_raw =
+#if TARGET_OS_IOS
+        (opts->format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_DNG ||
+         opts->format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_PLUS_JPEG) &&
+        settings.rawPhotoPixelFormatType != 0u;
+#else
+        false;
+#endif
+    if (!is_bayer_raw) {
+      const CMVideoDimensions outMax = photoOutput.maxPhotoDimensions;
+      if (outMax.width > 0 && outMax.height > 0) {
+        settings.maxPhotoDimensions = outMax;
+      } else if (max_photo_width > 0u && max_photo_height > 0u) {
+        CMVideoDimensions dim = {(int32_t)max_photo_width, (int32_t)max_photo_height};
+        settings.maxPhotoDimensions = dim;
+      }
+    }
   }
-  if (prio > photoOutput.maxPhotoQualityPrioritization) {
-    prio = photoOutput.maxPhotoQualityPrioritization;
-  }
-  settings.photoQualityPrioritization = prio;
 
   NSString* targetMain = @"";
   NSString* targetRaw = @"";
-  nve_resolve_photo_paths_ns(reqPath, opts->format, actualHeif, &targetMain, &targetRaw);
+  nve_cam_apple_resolve_photo_paths_ns(reqPath, opts->format, actualHeif, &targetMain, &targetRaw);
 
   NveCameraApplePhotoOp* op = [[NveCameraApplePhotoOp alloc] init];
   op.requestId = request_id;

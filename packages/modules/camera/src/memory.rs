@@ -17,54 +17,11 @@ use crate::lifecycle::{
     validate_and_clamp_zoom_ramp,
 };
 use crate::memory_fixtures::default_devices_and_formats;
-use crate::negotiate::{
-    clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format, select_device,
-};
+use crate::memory_session::{resolve_session_snapshot, MemoryCameraState};
+use crate::negotiate::{clamp_exposure_bias, clamp_zoom};
 use crate::CameraBackend;
 
-#[derive(Debug, Clone)]
-pub struct MemorySessionSnapshot {
-    pub session_id: u32,
-    pub owner_surface: SurfaceToken,
-    pub device_id: String,
-    pub format_id: u32,
-    pub state: CameraSessionState,
-    pub active: bool,
-    pub enable_hdr: bool,
-    pub enable_multi_cam: bool,
-    pub zoom: f32,
-    pub zoom_ramp_rate: Option<f32>,
-    pub torch: CameraTorchMode,
-    pub exposure_bias: f32,
-    pub manual_iso: Option<f32>,
-    pub manual_exposure_duration_ns: Option<u64>,
-    pub white_balance_mode: CameraWhiteBalanceMode,
-    pub white_balance_temperature_k: f32,
-    pub white_balance_tint: f32,
-    pub lock_af: bool,
-    pub lock_ae: bool,
-    pub lock_awb: bool,
-    pub last_focus_point: Option<(f32, f32)>,
-    pub recording_path: Option<String>,
-    pub recording_paused: bool,
-    pub recording_audio: bool,
-    pub effective_fps: f32,
-    pub width: u32,
-    pub height: u32,
-}
-
-#[derive(Debug)]
-struct MemoryCameraState {
-    capabilities: CameraCapabilities,
-    permission: CameraPermissionState,
-    audio_permission: CameraPermissionState,
-    devices: Vec<CameraDeviceInfo>,
-    formats: BTreeMap<String, Vec<CameraFormatInfo>>,
-    sessions: BTreeMap<u32, MemorySessionSnapshot>,
-    event_sink: Option<NveDirectEventSink>,
-    next_session_id: u32,
-    photo_seq: u64,
-}
+pub use crate::memory_session::MemorySessionSnapshot;
 
 /// Deterministic in-memory [`CameraBackend`] with realistic virtual Back/Front devices & formats.
 #[derive(Debug)]
@@ -141,87 +98,6 @@ impl MemoryCameraBackend {
         sess.recording_paused = paused;
         Ok(())
     }
-
-    fn resolve_session_snapshot(
-        st: &MemoryCameraState,
-        session_id: u32,
-        owner_surface: SurfaceToken,
-        config: &CameraSessionConfig,
-        preserved_exposure_bias: f32,
-    ) -> Result<MemorySessionSnapshot, ServiceError> {
-        let dev_idx = select_device(&st.devices, &config.device_id, config.position, config.lens_kind)
-            .ok_or(ServiceError::NotFound)?;
-        let dev = &st.devices[dev_idx];
-        let fmts = st
-            .formats
-            .get(&dev.id)
-            .map(Vec::as_slice)
-            .unwrap_or(&[]);
-        let (chosen_fmt, negotiated_fps) = if let Some(fid) = config.format_id {
-            let f = fmts
-                .iter()
-                .find(|f| f.format_id == fid)
-                .ok_or(ServiceError::NotFound)?;
-            (Some(f), None)
-        } else {
-            let neg = negotiate_format(fmts, &config.constraints);
-            (
-                neg.format_index.and_then(|i| fmts.get(i)),
-                Some(neg.effective_fps),
-            )
-        };
-        let (format_id, width, height, effective_fps) = match chosen_fmt {
-            Some(f) => {
-                let fps = if config.target_fps.is_finite() && config.target_fps > 0.0 {
-                    clamp_fps(config.target_fps, f)
-                } else if let Some(neg_fps) = negotiated_fps {
-                    neg_fps
-                } else {
-                    clamp_fps(config.target_fps, f)
-                };
-                (f.format_id, f.video_width, f.video_height, fps)
-            }
-            None => (0, 1280, 720, 30.0),
-        };
-        let torch = if dev.has_torch {
-            config.torch
-        } else {
-            CameraTorchMode::Off
-        };
-        Ok(MemorySessionSnapshot {
-            session_id,
-            owner_surface: owner_surface.canonicalize(),
-            device_id: dev.id.clone(),
-            format_id,
-            state: if config.active {
-                CameraSessionState::Active
-            } else {
-                CameraSessionState::Ready
-            },
-            active: config.active,
-            enable_hdr: config.enable_hdr && chosen_fmt.is_some_and(|f| f.supports_video_hdr),
-            enable_multi_cam: config.enable_multi_cam && st.capabilities.supports_multi_cam,
-            zoom: clamp_zoom(config.zoom, dev),
-            zoom_ramp_rate: None,
-            torch,
-            exposure_bias: clamp_exposure_bias(preserved_exposure_bias, dev),
-            manual_iso: None,
-            manual_exposure_duration_ns: None,
-            white_balance_mode: CameraWhiteBalanceMode::Auto,
-            white_balance_temperature_k: 5500.0,
-            white_balance_tint: 0.0,
-            lock_af: false,
-            lock_ae: false,
-            lock_awb: false,
-            last_focus_point: None,
-            recording_path: None,
-            recording_paused: false,
-            recording_audio: false,
-            effective_fps,
-            width,
-            height,
-        })
-    }
 }
 
 impl CameraBackend for MemoryCameraBackend {
@@ -294,7 +170,7 @@ impl CameraBackend for MemoryCameraBackend {
                 return Err(ServiceError::InvalidArg("max concurrent sessions reached".into()));
             }
             let id = st.next_session_id;
-            let snap = Self::resolve_session_snapshot(&st, id, owner_surface, &config, 0.0)?;
+            let snap = resolve_session_snapshot(&st, id, owner_surface, &config, 0.0)?;
             let state = snap.state;
             st.next_session_id = st.next_session_id.wrapping_add(1).max(1);
             st.sessions.insert(id, snap);
@@ -320,8 +196,7 @@ impl CameraBackend for MemoryCameraBackend {
         }
         let owner_surface = prev.owner_surface;
         let preserved_ev = prev.exposure_bias;
-        let snap =
-            Self::resolve_session_snapshot(&st, session_id, owner_surface, &config, preserved_ev)?;
+        let snap = resolve_session_snapshot(&st, session_id, owner_surface, &config, preserved_ev)?;
         st.sessions.insert(session_id, snap);
         Ok(())
     }
@@ -550,16 +425,22 @@ impl CameraBackend for MemoryCameraBackend {
         }
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let sess = st.sessions.get(&session_id).ok_or(ServiceError::NotFound)?;
-        let dev_raw = st.devices.iter().find(|d| d.id == sess.device_id).is_some_and(|d| d.supports_raw);
+        let dev_raw = st
+            .devices
+            .iter()
+            .find(|d| d.id == sess.device_id)
+            .is_some_and(|d| d.supports_raw);
         if matches!(
             opts.format,
-            PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw | PhotoCaptureFormat::RawPlusJpeg
+            PhotoCaptureFormat::RawDng
+                | PhotoCaptureFormat::AppleProRaw
+                | PhotoCaptureFormat::RawPlusJpeg
         ) && !(st.capabilities.supports_raw && dev_raw)
         {
             return Err(ServiceError::Unsupported);
         }
-        let width = sess.width;
-        let height = sess.height;
+        let width = sess.photo_width;
+        let height = sess.photo_height;
         let iso = sess.manual_iso.unwrap_or(100.0);
         let exposure_duration_ns = sess.manual_exposure_duration_ns.unwrap_or(8_333_333);
         st.photo_seq += 1;
@@ -593,7 +474,11 @@ impl CameraBackend for MemoryCameraBackend {
             timestamp_ns: seq * 1_000_000,
             raw_file_path,
             iso: if opts.preserve_exif { iso } else { 0.0 },
-            exposure_duration_ns: if opts.preserve_exif { exposure_duration_ns } else { 0 },
+            exposure_duration_ns: if opts.preserve_exif {
+                exposure_duration_ns
+            } else {
+                0
+            },
             aperture_f_number: if opts.preserve_exif { 1.8 } else { 0.0 },
             focal_length_mm: if opts.preserve_exif { 26.0 } else { 0.0 },
         })

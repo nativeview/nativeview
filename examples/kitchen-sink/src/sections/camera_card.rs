@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use dioxus_signals::{ReadableExt, Signal, SyncStorage, WritableExt};
 use nve_abi::{ColorRgba, FlexAlign, FlexJustify};
 use nve_camera::{
-    CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock, CameraPosition,
-    CameraPreviewTable, CameraResizeMode, CameraSessionConfig, CameraStabilizationMode,
-    CameraTorchMode, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions, RecordingOptions,
-    EVENT_RECORDING_PROGRESS, NVE_MOD_CAMERA_SERVICE_ID,
+    CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock,
+    CameraPhotoQualityPrioritization, CameraPosition, CameraPreviewTable, CameraResizeMode,
+    CameraSessionConfig, CameraStabilizationMode, CameraTorchMode, DirectCameraClient,
+    PhotoCaptureFormat, PhotoCaptureOptions, RecordingOptions, EVENT_RECORDING_PROGRESS,
+    NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_dioxus::prelude::*;
 use nve_dioxus::{table_attr_fn, use_direct_session_event};
@@ -282,6 +283,9 @@ pub fn CameraShowcaseCard() -> Element {
                                 active: true,
                                 enable_hdr: false,
                                 enable_multi_cam: false,
+                                photo_quality_prioritization:
+                                    CameraPhotoQualityPrioritization::Balanced,
+                                max_photo_dimensions: None,
                             };
                             Some(client.open_session(
                                 cfg,

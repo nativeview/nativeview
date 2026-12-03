@@ -124,10 +124,14 @@
 #define nve_cam_apple_volume_available_statvfs_ns nve_cam_apple_rs_volume_available_statvfs_ns
 #define nve_cam_apple_select_device nve_cam_apple_rs_select_device
 #define nve_cam_apple_apply_device_format_and_controls nve_cam_apple_rs_apply_device_format_and_controls
+#define nve_cam_apple_configure_photo_output nve_cam_apple_rs_configure_photo_output
 #define nve_cam_apple_apply_preview_props nve_cam_apple_rs_apply_preview_props
 #define nve_cam_apple_photo_begin nve_cam_apple_rs_photo_begin
 #define nve_cam_apple_photo_cancel_op nve_cam_apple_rs_photo_cancel_op
 #define nve_cam_apple_photo_op_req_id nve_cam_apple_rs_photo_op_req_id
+#define nve_cam_apple_extract_photo_exif_ns nve_cam_apple_rs_extract_photo_exif_ns
+#define nve_cam_apple_strip_exif_if_needed nve_cam_apple_rs_strip_exif_if_needed
+#define nve_cam_apple_resolve_photo_paths_ns nve_cam_apple_rs_resolve_photo_paths_ns
 #endif
 
 @class NveCameraAppleCoreObj;
@@ -175,6 +179,10 @@ struct NveCameraAppleRecorder {
 @property(nonatomic, strong) NSMutableArray<id<NSObject>>* observers;
 @property(nonatomic, assign) uint32_t activeWidth;
 @property(nonatomic, assign) uint32_t activeHeight;
+@property(nonatomic, assign) OSType activePixelFormat;
+@property(nonatomic, assign) NveHybridCameraPhotoQualityPrioritization photoQualityPrioritization;
+@property(nonatomic, assign) uint32_t maxPhotoWidth;
+@property(nonatomic, assign) uint32_t maxPhotoHeight;
 @property(nonatomic, assign) bool isFrontCamera;
 @property(nonatomic, assign) bool hdrEnabled;
 @property(nonatomic, assign) bool multiCamEnabled;
@@ -381,9 +389,21 @@ void nve_cam_apple_session_cancel_photo_req(NveCameraAppleSessionObj* session, u
 void nve_cam_apple_session_cancel_rec_sync(NveCameraAppleSessionObj* session);
 
 /* Photo & ARC-managed recorder internals. */
+void nve_cam_apple_extract_photo_exif_ns(NSData* data, NveCameraApplePhotoExif* out);
+NSData* nve_cam_apple_strip_exif_if_needed(NSData* data, bool preserve_exif);
+void nve_cam_apple_resolve_photo_paths_ns(
+    NSString* requestedPath,
+    NveHybridPhotoCaptureFormat format,
+    bool actualIsHeif,
+    NSString** outMainPath,
+    NSString** outRawPath);
+
 NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
     AVCapturePhotoOutput* photoOutput, uint64_t request_id,
-    const NveHybridPhotoCaptureOptionsView* opts, bool is_mirrored, uint16_t orientation_deg,
+    const NveHybridPhotoCaptureOptionsView* opts,
+    NveHybridCameraPhotoQualityPrioritization prioritization,
+    uint32_t max_photo_width, uint32_t max_photo_height,
+    bool is_mirrored, uint16_t orientation_deg,
     NveAsyncBytesDone on_done, void* done_ctx,
     bool (^register_op)(NveCameraApplePhotoOp* op),
     void (^on_release)(NveCameraApplePhotoOp* op));
@@ -396,7 +416,7 @@ NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start(
 NveCameraAppleRecorderObj* nve_cam_apple_recorder_obj_start_ex(
     const char* output_path_utf8, uint32_t width, uint32_t height,
     uint32_t bitrate_bps, bool enable_audio, bool enable_hdr,
-    int32_t* out_status, bool* out_disk_full);
+    OSType pixel_format, int32_t* out_status, bool* out_disk_full);
 void nve_cam_apple_recorder_obj_set_min_disk_bytes(
     NveCameraAppleRecorderObj* obj, uint64_t min_stop_bytes);
 int32_t nve_cam_apple_recorder_obj_append_video_dispatch(
@@ -427,6 +447,13 @@ AVCaptureDevice* nve_cam_apple_select_device(const NveHybridCameraSessionConfigD
 int32_t nve_cam_apple_apply_device_format_and_controls(
     AVCaptureDevice* dev, const NveHybridCameraSessionConfigDecodeView* cfg,
     uint32_t* out_w, uint32_t* out_h, bool* out_hdr_active);
+void nve_cam_apple_configure_photo_output(
+    AVCapturePhotoOutput* photoOutput,
+    AVCaptureDevice* dev,
+    const NveHybridCameraSessionConfigDecodeView* cfg,
+    NveHybridCameraPhotoQualityPrioritization* out_prio,
+    uint32_t* out_max_pw,
+    uint32_t* out_max_ph);
 void nve_cam_apple_apply_preview_props(
     AVCaptureVideoPreviewLayer* layer, uint8_t resize_mode, uint8_t mirror_mode,
     uint8_t orientation_lock, bool is_front_camera);

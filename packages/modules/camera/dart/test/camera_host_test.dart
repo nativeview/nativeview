@@ -13,7 +13,13 @@ typedef _SetManualExpDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken,
 typedef _SetWbDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int, int, double, double);
 typedef _Set3aLockDart = int Function(ffi.Pointer<ffi.Void>, NveSurfaceToken, int, int, int, int);
 
-CameraSessionConfig _defaultConfig({String deviceId = 'mem-back-wide', bool active = true}) => CameraSessionConfig(
+CameraSessionConfig _defaultConfig({
+  String deviceId = 'mem-back-wide',
+  bool active = true,
+  CameraPhotoQualityPrioritization photoQualityPrioritization = CameraPhotoQualityPrioritization.balanced,
+  CameraDimensions? maxPhotoDimensions,
+}) =>
+    CameraSessionConfig(
       deviceId: deviceId,
       position: CameraPosition.back,
       lensKind: CameraLensKind.wide,
@@ -30,6 +36,8 @@ CameraSessionConfig _defaultConfig({String deviceId = 'mem-back-wide', bool acti
       active: active,
       enableHdr: true,
       enableMultiCam: false,
+      photoQualityPrioritization: photoQualityPrioritization,
+      maxPhotoDimensions: maxPhotoDimensions,
     );
 
 void main() {
@@ -234,6 +242,8 @@ void main() {
           active: true,
           enableHdr: false,
           enableMultiCam: false,
+          photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
+          maxPhotoDimensions: null,
         ),
       ),
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.permissionDenied.code)),
@@ -267,11 +277,52 @@ void main() {
         active: true,
         enableHdr: true,
         enableMultiCam: false,
+        photoQualityPrioritization: CameraPhotoQualityPrioritization.quality,
+        maxPhotoDimensions: CameraDimensions(width: 2000, height: 1200),
       ),
     );
     expect(adapter.session(sid)!.formatId, 2);
     expect(adapter.session(sid)!.width, 3840);
     expect(adapter.session(sid)!.height, 2160);
+    expect(adapter.session(sid)!.photoWidth, 1920);
+    expect(adapter.session(sid)!.photoHeight, 1080);
+
+    await expectLater(
+      host.openSession(surf, _defaultConfig(maxPhotoDimensions: const CameraDimensions(width: 0, height: 1080))),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    await expectLater(
+      host.takePhoto(
+        surf,
+        sid,
+        const PhotoCaptureOptions(
+          flash: CameraFlashMode.off,
+          quality: 101,
+          enableHdr: false,
+          enableShutterSound: false,
+          outputPath: null,
+          format: PhotoCaptureFormat.jpeg,
+          preserveExif: true,
+        ),
+      ),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.invalidArg.code)),
+    );
+    final fmt0 = host.listFormats(surf, 'mem-back-wide').first;
+    final closest = CameraPolicyHelpers.resolveMaxPhotoDimensions(
+      fmt0,
+      null,
+      const <CameraConstraint>[
+        CameraConstraint(
+          kind: CameraConstraintKind.photoResolution,
+          targetWidth: 2800,
+          targetHeight: 2100,
+          targetFps: 0,
+          targetBool: false,
+          stabilization: CameraStabilizationMode.off,
+        ),
+      ],
+    );
+    expect((closest.width, closest.height), (3024, 2268));
   });
 
   test('CameraHostRegistration direct FFI vtable dispatches POD L4 controls cleanly', () async {

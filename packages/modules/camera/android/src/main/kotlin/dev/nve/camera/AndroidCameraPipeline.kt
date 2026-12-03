@@ -51,57 +51,6 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
 /**
- * Hardware capture pipeline abstraction owned by one active camera session.
- *
- * Production uses [CameraXSessionPipeline] (CameraX 1.5.3 + Camera2Interop). Unit tests can inject
- * a lightweight fake factory to test every L4 control, ramp, disk-full guard, and lifecycle path.
- */
-interface CameraSessionPipeline {
-    fun bind(
-        sessionId: Int,
-        config: CameraSessionConfig,
-        device: CameraDeviceInfo,
-        format: CameraFormatInfo?,
-        lifecycleOwner: LifecycleOwner?,
-        surfaceProvider: Preview.SurfaceProvider?,
-        frameCallback: CameraFrameCallback?,
-        onDone: (Int) -> Unit,
-    )
-
-    fun setSurfaceProvider(provider: Preview.SurfaceProvider?)
-    fun setFrameCallback(callback: CameraFrameCallback?) {}
-    fun setActive(active: Boolean)
-    fun setZoom(zoom: Float)
-    fun setTorch(mode: CameraTorchMode)
-    fun focusPoint(x: Float, y: Float)
-    fun setExposureBias(ev: Float)
-    fun setManualExposure(iso: Float, durationNs: Long)
-    fun setWhiteBalance(mode: CameraWhiteBalanceMode, temperatureK: Float, tint: Float)
-    fun set3aLock(lockAf: Boolean, lockAe: Boolean, lockAwb: Boolean)
-    fun takePhoto(opts: PhotoCaptureOptions, onDone: (Int, CapturedPhoto?) -> Unit)
-    fun startRecording(
-        opts: RecordingOptions,
-        onProgress: (durationMs: Long, bytesWritten: Long) -> Unit,
-        onAutoStoppedDiskFull: (RecordedVideo?) -> Unit,
-        onRecordingFinalized: () -> Unit,
-        onStarted: (Int) -> Unit,
-    )
-
-    fun pauseRecording()
-    fun resumeRecording()
-    fun stopRecording(onDone: (Int, RecordedVideo?) -> Unit)
-    fun release()
-}
-
-fun interface CameraSessionPipelineFactory {
-    fun create(
-        context: Context,
-        diskSpaceProvider: CameraDiskSpaceProvider,
-        mainExecutor: Executor,
-    ): CameraSessionPipeline
-}
-
-/**
  * Production CameraX 1.5.3 + Camera2Interop capture pipeline.
  */
 @OptIn(ExperimentalCamera2Interop::class)
@@ -141,7 +90,7 @@ class CameraXSessionPipeline(
     private var lastSurfaceProvider: Preview.SurfaceProvider? = null
     private var lastFrameCallback: CameraFrameCallback? = null
     private var boundDevice: CameraDeviceInfo? = null
-    private var photoJpegQuality: Int = 95
+    private var photoJpegQuality: Int = CameraPolicySupport.DEFAULT_JPEG_QUALITY
     private var videoBitrateBps: Int = 0
     private var recordingOutputPath: String = ""
     private var recordingHasAudio: Boolean = false
@@ -223,12 +172,9 @@ class CameraXSessionPipeline(
         } else {
             DynamicRange.SDR
         }
+        val selector = CameraXUseCaseHelpers.buildCameraSelector(device)
         val fpsRange = CameraXUseCaseHelpers.validatedFpsRange(appContext, device.id, config.targetFps)
         val previewSelector = CameraXUseCaseHelpers.buildResolutionSelector(format?.videoWidth, format?.videoHeight)
-        val photoSelector = CameraXUseCaseHelpers.buildResolutionSelector(
-            format?.photoWidth ?: format?.videoWidth,
-            format?.photoHeight ?: format?.videoHeight,
-        )
 
         val previewBuilder = Preview.Builder()
             .setDynamicRange(dynamicRange)
@@ -244,12 +190,14 @@ class CameraXSessionPipeline(
         useCases.add(newPreview)
 
         val newPhoto = if (config.enablePhoto) {
-            ImageCapture.Builder()
-                .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                .setJpegQuality(jpegQuality.coerceIn(1, 100))
-                .setResolutionSelector(photoSelector)
-                .build()
-                .also { useCases.add(it) }
+            CameraXUseCaseHelpers.buildImageCapture(
+                provider = provider,
+                selector = selector,
+                config = config,
+                format = format,
+                isSdr = dynamicRange == DynamicRange.SDR,
+                jpegQuality = jpegQuality,
+            ).also { useCases.add(it) }
         } else {
             null
         }
@@ -273,7 +221,6 @@ class CameraXSessionPipeline(
             null
         }
 
-        val selector = CameraXUseCaseHelpers.buildCameraSelector(device)
         val boundCam = bindSingleOrConcurrent(provider, spec.owner, selector, device.id, config.enableMultiCam, useCases)
         synchronized(stateLock) {
             camera = boundCam
@@ -410,11 +357,12 @@ class CameraXSessionPipeline(
     }
 
     override fun takePhoto(opts: PhotoCaptureOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
+        if (opts.quality !in 0..100) return onDone(WireCodec.ModStatus.INVALID_ARG.code, null)
         if (opts.format != PhotoCaptureFormat.Jpeg) return onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
         val capture = imageCapture
         if (capture == null || released.get()) return onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
         val curQuality = synchronized(stateLock) { photoJpegQuality }
-        val reqQuality = if (opts.quality in 1..100) opts.quality else curQuality
+        val reqQuality = if (opts.quality in 1..100) opts.quality else CameraPolicySupport.DEFAULT_JPEG_QUALITY
         val execCapture: (ImageCapture) -> Unit = { cap ->
             cap.flashMode = when (opts.flash) {
                 CameraFlashMode.Off -> ImageCapture.FLASH_MODE_OFF
@@ -458,12 +406,45 @@ class CameraXSessionPipeline(
                 },
             )
         }
-        if (reqQuality != curQuality) {
+        val isRecording = synchronized(stateLock) { activeRecording != null }
+        if (reqQuality != curQuality && !isRecording) {
             mainExecutor.execute {
                 val provider = cameraProvider
-                val (spec, bitrate) = synchronized(stateLock) { lastBindSpec to videoBitrateBps }
-                if (provider != null && spec != null && !released.get()) {
-                    runCatching { bindUseCasesOnMain(provider, spec, reqQuality, bitrate) }
+                val (spec, oldPhoto, recordingNow) = synchronized(stateLock) {
+                    Triple(lastBindSpec, imageCapture, activeRecording != null)
+                }
+                if (provider != null && spec != null && !released.get() && !recordingNow &&
+                    !spec.config.enableMultiCam && oldPhoto != null
+                ) {
+                    val selector = CameraXUseCaseHelpers.buildCameraSelector(spec.device)
+                    val isSdr = !(spec.config.enableHdr && spec.format?.supportsVideoHdr == true)
+                    val nextPhoto = runCatching {
+                        CameraXUseCaseHelpers.buildImageCapture(
+                            provider = provider,
+                            selector = selector,
+                            config = spec.config,
+                            format = spec.format,
+                            isSdr = isSdr,
+                            jpegQuality = reqQuality,
+                        )
+                    }.getOrNull()
+                    if (nextPhoto != null) {
+                        var unbound = false
+                        try {
+                            provider.unbind(oldPhoto)
+                            unbound = true
+                            provider.bindToLifecycle(spec.owner, selector, nextPhoto)
+                            synchronized(stateLock) {
+                                imageCapture = nextPhoto
+                                photoJpegQuality = reqQuality
+                                boundUseCases = boundUseCases.filter { it !== oldPhoto } + nextPhoto
+                            }
+                        } catch (_: Throwable) {
+                            if (unbound) {
+                                runCatching { provider.bindToLifecycle(spec.owner, selector, oldPhoto) }
+                            }
+                        }
+                    }
                 }
                 val updated = imageCapture
                 if (updated == null) onDone(WireCodec.ModStatus.UNSUPPORTED.code, null) else execCapture(updated)

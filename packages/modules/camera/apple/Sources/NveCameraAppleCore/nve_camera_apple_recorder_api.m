@@ -71,7 +71,7 @@ NveCameraAppleRecorder* nve_camera_apple_recorder_start_ex(
     bool enable_hdr,
     int32_t* out_status) {
   NveCameraAppleRecorderObj* obj = nve_cam_apple_recorder_obj_start_ex(
-      output_path_utf8, width, height, bitrate_bps, enable_audio, enable_hdr, out_status, NULL);
+      output_path_utf8, width, height, bitrate_bps, enable_audio, enable_hdr, 0u, out_status, NULL);
   if (obj == nil) return NULL;
   NveCameraAppleRecorder* rec = (NveCameraAppleRecorder*)calloc(1u, sizeof(NveCameraAppleRecorder));
   if (rec == NULL) {

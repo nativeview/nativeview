@@ -6,8 +6,7 @@ use std::sync::{Arc, Mutex};
 use nve_abi::{NveModStatus, SurfaceToken};
 use nve_camera::{
     emit_camera_device_list_changed, emit_camera_session_state_changed, CameraCapabilities,
-    CameraConstraintKind, CameraPermissionState, CameraPosition, CameraSessionConfig,
-    CameraSessionState,
+    CameraPermissionState, CameraPosition, CameraSessionConfig, CameraSessionState,
 };
 use nve_host_services::ReentrantSlotSlab;
 use wasm_bindgen::closure::Closure;
@@ -15,7 +14,7 @@ use wasm_bindgen::JsValue;
 
 use crate::types::{
     map_web_camera_error_name, parse_enumerated_devices, CameraSlabCounts, CancelFilter,
-    PendingCameraCallback, WebCameraShared, WebSessionMeta,
+    PendingCameraCallback, WebCameraShared, WebSessionMeta, WebSessionTargets,
 };
 use crate::{wasm_capture, wasm_js, wasm_js_controls};
 
@@ -253,27 +252,6 @@ pub(crate) fn start_request_permission(
     }
 }
 
-fn extract_requested_dims(config: &CameraSessionConfig) -> (u32, u32, f32) {
-    let mut w = 0u32;
-    let mut h = 0u32;
-    let mut fps = if config.target_fps.is_finite() && config.target_fps > 0.0 {
-        config.target_fps
-    } else {
-        0.0
-    };
-    for c in &config.constraints {
-        match c.kind {
-            CameraConstraintKind::VideoResolution if w == 0 && c.target_width > 0 => {
-                w = c.target_width;
-                h = c.target_height;
-            }
-            CameraConstraintKind::Fps if fps == 0.0 && c.target_fps > 0.0 => fps = c.target_fps,
-            _ => {}
-        }
-    }
-    (w, h, fps)
-}
-
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn start_open_or_configure_session(
     token: u64,
@@ -282,12 +260,12 @@ pub(crate) fn start_open_or_configure_session(
     session_id: u32,
     is_configure: bool,
     config: &CameraSessionConfig,
+    targets: WebSessionTargets,
     shared: Arc<WebCameraShared>,
     cb: PendingCameraCallback,
 ) -> Result<u64, PendingCameraCallback> {
     reap_settled();
     let shared_done = Arc::new(Mutex::new(Some(cb)));
-    let (req_w, req_h, req_fps) = extract_requested_dims(config);
     let active = config.active;
     let enable_frame_proc = config.enable_frame_processor;
     let requested_pos = config.position;
@@ -408,9 +386,11 @@ pub(crate) fn start_open_or_configure_session(
         is_configure,
         &config.device_id,
         config.position as u8,
-        req_w,
-        req_h,
-        req_fps,
+        targets.video_w,
+        targets.video_h,
+        targets.fps,
+        targets.max_photo_w,
+        targets.max_photo_h,
         config.enable_audio,
         enable_frame_proc,
         active,

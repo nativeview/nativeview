@@ -5,10 +5,11 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 use nve_camera::{
-    emit_camera_interrupted, emit_camera_session_state_changed, CameraDeviceInfo,
-    CameraFormatInfo, CameraInterruptionReason, CameraLensKind, CameraPermissionState,
-    CameraPixelFormatKind, CameraPosition, CameraSessionState, CameraStabilizationMode,
-    CapturedPhoto, FrameBackpressureGate, RecordedVideo,
+    emit_camera_interrupted, emit_camera_session_state_changed, CameraConstraintKind,
+    CameraDeviceInfo, CameraDimensions, CameraFormatInfo, CameraInterruptionReason,
+    CameraLensKind, CameraPermissionState, CameraPixelFormatKind, CameraPosition,
+    CameraSessionConfig, CameraSessionState, CameraStabilizationMode, CapturedPhoto,
+    FrameBackpressureGate, RecordedVideo,
 };
 
 /// Filter selecting pending browser camera operations to cancel.
@@ -457,13 +458,35 @@ pub fn parse_enumerated_devices(encoded: &str) -> Vec<CameraDeviceInfo> {
     out
 }
 
-/// Standard browser format presets derived from active session capabilities or webcam defaults.
+/// Resolved video stream & still-photo dimension targets for browser `getUserMedia` / `ImageCapture`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WebSessionTargets {
+    pub video_w: u32,
+    pub video_h: u32,
+    pub fps: f32,
+    pub max_photo_w: u32,
+    pub max_photo_h: u32,
+}
+
+/// Validates cross-platform session configuration invariants before opening or reconfiguring a session.
+pub fn validate_web_session_config(config: &CameraSessionConfig) -> Result<(), NveModStatus> {
+    if let Some(dims) = config.max_photo_dimensions
+        && (dims.width == 0 || dims.height == 0)
+    {
+        return Err(NveModStatus::InvalidArg);
+    }
+    Ok(())
+}
+
+/// Standard browser format presets with stable IDs (`10` = 1080p, `11` = 720p, `12` = 480p),
+/// optionally augmented with ID `1` when an active session negotiated a non-preset resolution.
 pub fn default_browser_formats(active_meta: Option<&WebSessionMeta>) -> Vec<CameraFormatInfo> {
     let mut formats = Vec::with_capacity(4);
     let mk = |format_id, w, h, max_fps| CameraFormatInfo {
         format_id,
         photo_width: w,
         photo_height: h,
+        supported_photo_dimensions: vec![CameraDimensions { width: w, height: h }],
         video_width: w,
         video_height: h,
         min_fps: 15.0,
@@ -474,14 +497,100 @@ pub fn default_browser_formats(active_meta: Option<&WebSessionMeta>) -> Vec<Came
         pixel_format: CameraPixelFormatKind::Rgba8,
         supported_stabilization: vec![CameraStabilizationMode::Off],
     };
-    if let Some(m) = active_meta {
+    const PRESETS: [(u32, u32, u32); 3] = [(10, 1920, 1080), (11, 1280, 720), (12, 640, 480)];
+    if let Some(m) = active_meta
+        && m.width > 0
+        && m.height > 0
+        && !PRESETS.iter().any(|&(_, w, h)| m.width == w && m.height == h)
+    {
         formats.push(mk(1, m.width, m.height, m.fps.max(30.0)));
     }
-    for (id, w, h) in [(10, 1920, 1080), (11, 1280, 720), (12, 640, 480)] {
-        if active_meta.is_some_and(|m| m.width == w && m.height == h) {
-            continue;
-        }
-        formats.push(mk(id, w, h, 30.0));
+    for (id, w, h) in PRESETS {
+        let max_fps = active_meta
+            .filter(|m| m.width == w && m.height == h)
+            .map_or(30.0, |m| m.fps.max(30.0));
+        formats.push(mk(id, w, h, max_fps));
     }
     formats
+}
+
+/// Resolves browser `getUserMedia` ideal dimensions/FPS and `ImageCapture` still targets from
+/// `format_id`, `constraints`, and `max_photo_dimensions`. Returns `Err(NveModStatus::NotFound)`
+/// when an explicit `format_id` does not exist in `default_browser_formats(active_meta)`.
+pub fn resolve_web_session_targets(
+    config: &CameraSessionConfig,
+    active_meta: Option<&WebSessionMeta>,
+) -> Result<WebSessionTargets, NveModStatus> {
+    validate_web_session_config(config)?;
+    let mut video_w = 0u32;
+    let mut video_h = 0u32;
+    let mut photo_w = 0u32;
+    let mut photo_h = 0u32;
+    let mut fps = if config.target_fps.is_finite() && config.target_fps > 0.0 {
+        config.target_fps
+    } else {
+        0.0
+    };
+
+    if let Some(fid) = config.format_id {
+        let fmts = default_browser_formats(active_meta);
+        let Some(matched) = fmts.into_iter().find(|f| f.format_id == fid) else {
+            return Err(NveModStatus::NotFound);
+        };
+        video_w = matched.video_width;
+        video_h = matched.video_height;
+        if fps == 0.0 {
+            fps = matched.max_fps;
+        }
+    } else {
+        for c in &config.constraints {
+            match c.kind {
+                CameraConstraintKind::VideoResolution
+                    if video_w == 0 && c.target_width > 0 && c.target_height > 0 =>
+                {
+                    video_w = c.target_width;
+                    video_h = c.target_height;
+                }
+                CameraConstraintKind::PhotoResolution
+                    if photo_w == 0 && c.target_width > 0 && c.target_height > 0 =>
+                {
+                    photo_w = c.target_width;
+                    photo_h = c.target_height;
+                }
+                CameraConstraintKind::Fps
+                    if fps == 0.0 && c.target_fps.is_finite() && c.target_fps > 0.0 =>
+                {
+                    fps = c.target_fps;
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let (max_photo_w, max_photo_h) = if let Some(d) = config.max_photo_dimensions {
+        (d.width, d.height)
+    } else {
+        (photo_w, photo_h)
+    };
+
+    if video_w == 0 || video_h == 0 {
+        if photo_w > 0 && photo_h > 0 {
+            video_w = photo_w;
+            video_h = photo_h;
+        } else if let Some(d) = config.max_photo_dimensions {
+            video_w = d.width;
+            video_h = d.height;
+        } else {
+            video_w = 1920;
+            video_h = 1080;
+        }
+    }
+
+    Ok(WebSessionTargets {
+        video_w,
+        video_h,
+        fps,
+        max_photo_w,
+        max_photo_h,
+    })
 }

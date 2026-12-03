@@ -132,6 +132,9 @@ static void test_structs_roundtrip(void) {
   cfg.active = true;
   cfg.enable_hdr = true;
   cfg.enable_multi_cam = true;
+  cfg.photo_quality_prioritization = NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED;
+  cfg.has_max_photo_dimensions = true;
+  cfg.max_photo_dimensions = (NveHybridCameraDimensionsView){3024u, 2268u};
   CHECK(nve_hybrid_camera_encode_camera_session_config(&w, &cfg));
   CHECK(!w.heap);
 
@@ -146,6 +149,9 @@ static void test_structs_roundtrip(void) {
   CHECK(cfg_out.target_fps == 60.0f && cfg_out.zoom == 1.5f);
   CHECK(cfg_out.torch == NVE_HYBRID_CAMERA_TORCH_MODE_AUTO);
   CHECK(cfg_out.stabilization == NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD);
+  CHECK(cfg_out.photo_quality_prioritization == NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED);
+  CHECK(cfg_out.has_max_photo_dimensions && cfg_out.max_photo_dimensions.width == 3024u &&
+        cfg_out.max_photo_dimensions.height == 2268u);
 
   NveC11WireReader cr;
   uint32_t c_count = 0u;
@@ -188,6 +194,9 @@ static void test_structs_roundtrip(void) {
   CHECK(!nve_hybrid_camera_is_valid_camera_white_balance_mode(3u));
   CHECK(nve_hybrid_camera_is_valid_photo_capture_format(NVE_HYBRID_PHOTO_CAPTURE_FORMAT_APPLE_PRO_RAW));
   CHECK(!nve_hybrid_camera_is_valid_photo_capture_format(5u));
+  CHECK(nve_hybrid_camera_is_valid_camera_photo_quality_prioritization(NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_BALANCED));
+  CHECK(nve_hybrid_camera_is_valid_camera_photo_quality_prioritization(NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY));
+  CHECK(!nve_hybrid_camera_is_valid_camera_photo_quality_prioritization(3u));
 
   /* RecordingOptions */
   nve_c11_writer_reset(&w);
@@ -237,13 +246,14 @@ static void test_host_helpers_and_events(void) {
   CHECK(nve_c11_reader_finish(&zr));
 
   /* list_formats_reply */
+  const NveHybridCameraDimensionsView photo_dims[2] = {{1920u, 1080u}, {4032u, 3024u}};
   const NveHybridCameraStabilizationMode stabs[2] = {
       NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD,
       NVE_HYBRID_CAMERA_STABILIZATION_MODE_CINEMATIC,
   };
   const NveHybridCameraFormatInfoEncodeView fmts[1] = {
       {7u, 4032u, 3024u, 3840u, 2160u, 24.0f, 60.0f, true, true, false,
-       NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, stabs, 2u},
+       NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, stabs, 2u, photo_dims, 2u},
   };
   CHECK(nve_mod_camera_list_formats_reply(&sink_capture, &cap, fmts, 1u) == NVE_MOD_OK);
   CHECK(nve_c11_reader_init(&r, cap.data, cap.len));
@@ -252,6 +262,13 @@ static void test_host_helpers_and_events(void) {
   CHECK(nve_hybrid_camera_decode_camera_format_info(&r, &f0));
   CHECK(nve_c11_reader_finish(&r));
   CHECK(f0.format_id == 7u && f0.pixel_format == NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12);
+  NveC11WireReader pdr;
+  uint32_t pdc = 0u;
+  CHECK(nve_hybrid_camera_camera_format_info_supported_photo_dimensions_iter_init(&f0, &pdr, &pdc) && pdc == 2u);
+  NveHybridCameraDimensionsView pd0 = {0}, pd1 = {0};
+  CHECK(nve_hybrid_camera_camera_format_info_supported_photo_dimensions_iter_next(&pdr, &pd0) && pd0.width == 1920u);
+  CHECK(nve_hybrid_camera_camera_format_info_supported_photo_dimensions_iter_next(&pdr, &pd1) && pd1.width == 4032u);
+  CHECK(nve_c11_reader_finish(&pdr));
   NveC11WireReader sr;
   uint32_t sc = 0u;
   CHECK(nve_hybrid_camera_camera_format_info_supported_stabilization_iter_init(&f0, &sr, &sc));
@@ -483,12 +500,12 @@ static void test_utf8_float_mod_status_and_16mib_boundaries(void) {
   const NveHybridCameraStabilizationMode one_stab[1] = {NVE_HYBRID_CAMERA_STABILIZATION_MODE_STANDARD};
   const NveHybridCameraFormatInfoEncodeView ok_fmt = {
       1u, 640u, 480u, 640u, 480u, 30.0f, 30.0f, false, false, false,
-      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, one_stab, 1u};
+      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_NV12, one_stab, 1u, NULL, 0u};
   CHECK(nve_hybrid_camera_encode_camera_format_info(&w, &ok_fmt));
   uint8_t* bad_vec_buf = (uint8_t*)malloc(nve_c11_writer_len(&w));
   CHECK(bad_vec_buf != NULL);
   memcpy(bad_vec_buf, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
-  bad_vec_buf[nve_c11_writer_len(&w) - 1u] = 99u; /* invalid stabilization enum inside Vec */
+  bad_vec_buf[nve_c11_writer_len(&w) - 5u] = 99u; /* invalid stabilization enum before trailing empty Vec len */
   NveHybridCameraFormatInfoDecodeView fmt_err_out;
   CHECK(nve_c11_reader_init(&r, bad_vec_buf, nve_c11_writer_len(&w)));
   CHECK(!nve_hybrid_camera_decode_camera_format_info(&r, &fmt_err_out));
@@ -594,11 +611,11 @@ static void test_adversarial_and_heap_spill(void) {
   const uint8_t huge_str[8] = {0xFFu, 0xFFu, 0xFFu, 0xFFu, 0u, 0u, 0u, 0u};
   CHECK(!nve_hybrid_camera_decode_captured_photo_exact(huge_str, sizeof(huge_str), &out));
 
-  /* Nested Vec bounds: CameraFormatInfo with supported_stabilization count = 0xFFFFFFFF */
+  /* Nested Vec bounds: CameraFormatInfo with supported_photo_dimensions count = 0xFFFFFFFF */
   nve_c11_writer_reset(&w);
   const NveHybridCameraFormatInfoEncodeView fmt = {
       1u, 640u, 480u, 640u, 480u, 30.0f, 30.0f, false, false, false,
-      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_BGRA8, NULL, 0u};
+      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_BGRA8, NULL, 0u, NULL, 0u};
   CHECK(nve_hybrid_camera_encode_camera_format_info(&w, &fmt));
   uint8_t* corrupt_fmt = (uint8_t*)malloc(nve_c11_writer_len(&w));
   CHECK(corrupt_fmt != NULL);

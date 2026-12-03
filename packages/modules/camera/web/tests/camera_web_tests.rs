@@ -11,15 +11,16 @@ use nve_camera::spec::{
     CameraAsyncBackend as GeneratedCameraAsyncBackend, CameraBackend as GeneratedCameraBackend,
 };
 use nve_camera::{
-    box_camera_host_ops, CameraFlashMode, CameraLensKind, CameraMirrorMode,
-    CameraOrientationLock, CameraPosition, CameraPreviewEvent, CameraPreviewTable,
+    box_camera_host_ops, CameraConstraint, CameraConstraintKind, CameraDimensions,
+    CameraFlashMode, CameraLensKind, CameraMirrorMode, CameraOrientationLock,
+    CameraPhotoQualityPrioritization, CameraPosition, CameraPreviewEvent, CameraPreviewTable,
     CameraResizeMode, CameraSessionConfig, CameraSessionState, CameraStabilizationMode,
     CameraTorchMode, CameraWhiteBalanceMode, DirectCameraClient, PhotoCaptureFormat,
     PhotoCaptureOptions, RecordingOptions,
 };
 use nve_camera_web::{
-    default_browser_formats, map_web_camera_error_name, parse_enumerated_devices, CameraWebSystem,
-    WebCamera, WebSessionMeta,
+    default_browser_formats, map_web_camera_error_name, parse_enumerated_devices,
+    resolve_web_session_targets, CameraWebSystem, WebCamera, WebSessionMeta,
 };
 use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore};
@@ -70,6 +71,8 @@ fn sample_config() -> CameraSessionConfig {
         active: true,
         enable_hdr: false,
         enable_multi_cam: false,
+        photo_quality_prioritization: CameraPhotoQualityPrioritization::Balanced,
+        max_photo_dimensions: None,
     }
 }
 
@@ -244,8 +247,52 @@ fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
     let meta = sample_meta(1);
     let fmts = default_browser_formats(Some(&meta));
     assert_eq!(fmts.len(), 3);
-    assert_eq!(fmts[0].video_width, 1280);
-    assert_eq!(fmts[0].max_fps, 60.0);
+    assert_eq!(fmts[0].format_id, 10);
+    assert_eq!(fmts[1].format_id, 11);
+    assert_eq!(fmts[1].video_width, 1280);
+    assert_eq!(fmts[1].max_fps, 60.0);
+    assert_eq!(
+        fmts[1].supported_photo_dimensions,
+        vec![CameraDimensions {
+            width: 1280,
+            height: 720
+        }]
+    );
+
+    // Unconstrained web targets default to 1080p ideal, explicit format_id resolves or fails with
+    // NotFound, and zero max_photo_dimensions is rejected with InvalidArg.
+    let def_targets = resolve_web_session_targets(&sample_config(), None).unwrap();
+    assert_eq!((def_targets.video_w, def_targets.video_h), (1920, 1080));
+    let mut cfg_720 = sample_config();
+    cfg_720.format_id = Some(11);
+    let t720 = resolve_web_session_targets(&cfg_720, Some(&meta)).unwrap();
+    assert_eq!((t720.video_w, t720.video_h), (1280, 720));
+    let mut cfg_missing = sample_config();
+    cfg_missing.format_id = Some(999);
+    assert_eq!(
+        resolve_web_session_targets(&cfg_missing, Some(&meta)),
+        Err(NveModStatus::NotFound)
+    );
+    let mut cfg_zero = sample_config();
+    cfg_zero.max_photo_dimensions = Some(CameraDimensions {
+        width: 0,
+        height: 1080,
+    });
+    assert_eq!(
+        resolve_web_session_targets(&cfg_zero, None),
+        Err(NveModStatus::InvalidArg)
+    );
+    let mut cfg_photo_constraint = sample_config();
+    cfg_photo_constraint.constraints.push(CameraConstraint {
+        kind: CameraConstraintKind::PhotoResolution,
+        target_width: 2560,
+        target_height: 1440,
+        target_fps: 0.0,
+        target_bool: false,
+        stabilization: nve_camera::CameraStabilizationMode::Off,
+    });
+    let tphoto = resolve_web_session_targets(&cfg_photo_constraint, None).unwrap();
+    assert_eq!((tphoto.max_photo_w, tphoto.max_photo_h), (2560, 1440));
 
     // Direct-FFI boxing + validation checks + frame observer delivery.
     let cam = Arc::new(WebCamera::headless());
@@ -286,6 +333,23 @@ fn error_mapping_device_parsing_observer_and_direct_ops_roundtrip() {
         client.set_manual_exposure(1, 0.0, 1_000_000),
         Err(NveModStatus::InvalidArg)
     );
+    let q_status = Arc::new(std::sync::atomic::AtomicI32::new(0));
+    let q_status_c = Arc::clone(&q_status);
+    let _ = client.take_photo(
+        1,
+        PhotoCaptureOptions {
+            quality: 101,
+            ..PhotoCaptureOptions::default()
+        },
+        Box::new(move |res| {
+            let code = match res {
+                Ok(_) => NveModStatus::Ok as i32,
+                Err(e) => e as i32,
+            };
+            q_status_c.store(code, Ordering::Relaxed);
+        }),
+    );
+    assert_eq!(q_status.load(Ordering::Relaxed), NveModStatus::InvalidArg as i32);
     assert_eq!(
         client.set_manual_exposure(1, 100.0, 0),
         Err(NveModStatus::InvalidArg)

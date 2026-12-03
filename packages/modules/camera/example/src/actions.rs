@@ -9,6 +9,7 @@ use nve_camera::{
 };
 use nve_dioxus::DirectHostHandle;
 
+use crate::capture_options::hydrate_formats_for_active_device;
 use crate::state::{
     build_session_config, format_captured_photo, format_recorded_video, invoke_camera,
     next_photo_output_path, next_video_output_path, permission_label, photo_format_label,
@@ -34,6 +35,7 @@ fn apply_inventory(
             let _ = signals.selected_device_idx.try_write().map(|mut w| *w = 0);
         }
     }
+    hydrate_formats_for_active_device(client, signals);
 }
 
 pub fn refresh_host_inventory(host: &DirectHostHandle, signals: CameraDemoSignals) -> bool {
@@ -181,6 +183,9 @@ pub fn switch_camera_device(
         .selected_device_idx
         .try_write()
         .map(|mut w| *w = next_idx);
+    let _ = invoke_camera(host, |client| {
+        hydrate_formats_for_active_device(client, signals);
+    });
     let next_dev = signals.active_device();
     let dev_name = next_dev
         .as_ref()
@@ -305,7 +310,7 @@ pub fn trigger_take_photo(
     let fmt = *signals.photo_format.read();
     let opts = PhotoCaptureOptions {
         flash: *signals.photo_flash.read(),
-        quality: 92,
+        quality: *signals.photo_quality.read(),
         enable_hdr: *signals.recording_hdr.read(),
         enable_shutter_sound: true,
         output_path: next_photo_output_path(fmt),

@@ -805,4 +805,149 @@ final class NveCameraAppleTests: XCTestCase {
         })
         XCTAssertEqual(emptyBytes, 0)
     }
+
+    func testApplePixelFormatRangePreservationMaxPhotoDimsAndFormatNegotiation() throws {
+        // 1. Native YUV pixel format selection preserves 420v vs 420f and 10-bit HDR (never forces 420f).
+        let f420v = UInt32(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange)
+        let f420f = UInt32(kCVPixelFormatType_420YpCbCr8BiPlanarFullRange)
+        let fx420 = UInt32(kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)
+        let f2vuy = UInt32(kCVPixelFormatType_422YpCbCr8)
+        let fBgra = UInt32(kCVPixelFormatType_32BGRA)
+        let availAll: [UInt32] = [fBgra, f420v, f420f, fx420]
+        availAll.withUnsafeBufferPointer { buf in
+            XCTAssertEqual(nve_camera_apple_pick_video_pixel_format(f420v, false, buf.baseAddress, buf.count), f420v)
+            XCTAssertEqual(nve_camera_apple_pick_video_pixel_format(f420f, false, buf.baseAddress, buf.count), f420f)
+            XCTAssertEqual(nve_camera_apple_pick_video_pixel_format(fx420, true, buf.baseAddress, buf.count), fx420)
+            XCTAssertEqual(nve_camera_apple_pick_video_pixel_format(f2vuy, false, buf.baseAddress, buf.count), f420v)
+        }
+        let availBgraOnly: [UInt32] = [fBgra]
+        availBgraOnly.withUnsafeBufferPointer { buf in
+            XCTAssertEqual(nve_camera_apple_pick_video_pixel_format(f420v, false, buf.baseAddress, buf.count), fBgra)
+        }
+
+        // 2. Max photo dimensions snap to largest supported tier <= requested (or smallest if all exceed).
+        let tiers: [NveHybridCameraDimensions] = [
+            NveHybridCameraDimensions(width: 1920, height: 1080),
+            NveHybridCameraDimensions(width: 3024, height: 2268),
+            NveHybridCameraDimensions(width: 4032, height: 3024),
+        ]
+        tiers.withUnsafeBufferPointer { buf in
+            let r1 = nve_camera_apple_resolve_max_photo_dims(
+                buf.baseAddress, buf.count, true, NveHybridCameraDimensions(width: 3500, height: 2500), 0, 0
+            )
+            XCTAssertEqual(r1.width, 3024)
+            XCTAssertEqual(r1.height, 2268)
+            let r2 = nve_camera_apple_resolve_max_photo_dims(
+                buf.baseAddress, buf.count, false, NveHybridCameraDimensions(width: 0, height: 0), 0, 0
+            )
+            XCTAssertEqual(r2.width, 4032)
+            XCTAssertEqual(r2.height, 3024)
+            let r3 = nve_camera_apple_resolve_max_photo_dims(
+                buf.baseAddress, buf.count, true, NveHybridCameraDimensions(width: 640, height: 480), 0, 0
+            )
+            XCTAssertEqual(r3.width, 1920)
+            XCTAssertEqual(r3.height, 1080)
+        }
+
+        // 3. Format candidate ranking prefers native YUV420 (420v/420f) > 2vuy > dmb1 and maximizes area.
+        let cands: [NveCameraAppleFormatCandidate] = [
+            NveCameraAppleFormatCandidate(
+                video_width: 1920, video_height: 1080, photo_width: 1920, photo_height: 1080,
+                min_fps: 15, max_fps: 30, fourcc: f2vuy,
+                is_video_hdr: false, is_multi_cam_supported: true,
+                supported_photo_dims: nil, supported_photo_dims_len: 0
+            ),
+            NveCameraAppleFormatCandidate(
+                video_width: 1920, video_height: 1080, photo_width: 4032, photo_height: 3024,
+                min_fps: 15, max_fps: 30, fourcc: f420v,
+                is_video_hdr: false, is_multi_cam_supported: true,
+                supported_photo_dims: nil, supported_photo_dims_len: 0
+            ),
+            NveCameraAppleFormatCandidate(
+                video_width: 3840, video_height: 2160, photo_width: 4032, photo_height: 3024,
+                min_fps: 24, max_fps: 60, fourcc: fx420,
+                is_video_hdr: true, is_multi_cam_supported: false,
+                supported_photo_dims: nil, supported_photo_dims_len: 0
+            ),
+        ]
+        cands.withUnsafeBufferPointer { buf in
+            // Unconstrained SDR prefers 8-bit native 420v (index 1) over 10-bit x420 (index 2) and 2vuy (index 0).
+            XCTAssertEqual(
+                nve_camera_apple_select_format_candidate(buf.baseAddress, buf.count, false, false, 0, nil, 0),
+                1
+            )
+            // HDR selects 10-bit x420 4K60 (index 2).
+            XCTAssertEqual(
+                nve_camera_apple_select_format_candidate(buf.baseAddress, buf.count, false, true, 0, nil, 0),
+                2
+            )
+            // Multi-cam hard filter excludes index 2 and picks native 420v (index 1) over 2vuy (index 0).
+            XCTAssertEqual(
+                nve_camera_apple_select_format_candidate(buf.baseAddress, buf.count, true, false, 0, nil, 0),
+                1
+            )
+        }
+
+        // 4. Fractional FPS clamping (29.97 UVC/Continuity camera: 30.0 -> 1001/30000, never crashes).
+        var dv: Int64 = 0
+        var ds: Int32 = 0
+        nve_camera_apple_clamp_frame_duration(30.0, 1001, 30000, 1001, 15000, &dv, &ds)
+        XCTAssertEqual(dv, 1001)
+        XCTAssertEqual(ds, 30000)
+        nve_camera_apple_clamp_frame_duration(12.0, 1001, 30000, 1001, 15000, &dv, &ds)
+        XCTAssertEqual(dv, 1001)
+        XCTAssertEqual(ds, 15000)
+        nve_camera_apple_clamp_frame_duration(24.0, 1001, 30000, 1001, 15000, &dv, &ds)
+        XCTAssertEqual(dv, 1)
+        XCTAssertEqual(ds, 24)
+
+        // 5. Zero max_photo_dimensions in open_session & configure_session, and quality > 100 -> InvalidArg.
+        let host = AppleCameraHost()
+        let ops = host.opsPointer.pointee
+        let badCfg = CameraSessionConfig(
+            deviceId: "", position: .back, lensKind: .wide, formatId: nil, constraints: [],
+            enablePhoto: true, enableVideo: true, enableAudio: false, enableFrameProcessor: false,
+            targetFps: 30, zoom: 1, torch: .off, stabilization: .off, active: true,
+            enableHdr: false, enableMultiCam: false,
+            photoQualityPrioritization: .balanced,
+            maxPhotoDimensions: CameraDimensions(width: 0, height: 1080)
+        )
+        var cw = WireWriter()
+        try badCfg.encodeWire(into: &cw)
+        let openReply = AsyncReplyBox()
+        let openRc = cw.bytes.withUnsafeBufferPointer { buf in
+            ops.open_session(
+                ops.host_ctx, rootSurface, 901, buf.baseAddress, buf.count,
+                collectAsync, Unmanaged.passUnretained(openReply).toOpaque()
+            )
+        }
+        XCTAssertEqual(openRc, ModStatus.ok.rawValue)
+        XCTAssertEqual(openReply.status, ModStatus.invalidArg.rawValue)
+
+        let reconfReply = AsyncReplyBox()
+        let reconfRc = cw.bytes.withUnsafeBufferPointer { buf in
+            ops.configure_session(
+                ops.host_ctx, rootSurface, 903, 1, buf.baseAddress, buf.count,
+                collectAsync, Unmanaged.passUnretained(reconfReply).toOpaque()
+            )
+        }
+        XCTAssertEqual(reconfRc, ModStatus.ok.rawValue)
+        XCTAssertEqual(reconfReply.status, ModStatus.invalidArg.rawValue)
+
+        let badPhoto = PhotoCaptureOptions(
+            flash: .off, quality: 101, enableHdr: false, enableShutterSound: false,
+            outputPath: nil, format: .jpeg, preserveExif: true
+        )
+        var pw = WireWriter()
+        try badPhoto.encodeWire(into: &pw)
+        let photoReply = AsyncReplyBox()
+        let photoRc = pw.bytes.withUnsafeBufferPointer { buf in
+            ops.take_photo(
+                ops.host_ctx, rootSurface, 902, 1, buf.baseAddress, buf.count,
+                collectAsync, Unmanaged.passUnretained(photoReply).toOpaque()
+            )
+        }
+        XCTAssertEqual(photoRc, ModStatus.ok.rawValue)
+        XCTAssertEqual(photoReply.status, ModStatus.invalidArg.rawValue)
+    }
 }

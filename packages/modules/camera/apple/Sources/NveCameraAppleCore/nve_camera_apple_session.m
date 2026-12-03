@@ -25,6 +25,10 @@
     _observers = [NSMutableArray array];
     _activeWidth = 1280u;
     _activeHeight = 720u;
+    _activePixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
+    _photoQualityPrioritization = NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_BALANCED;
+    _maxPhotoWidth = 0u;
+    _maxPhotoHeight = 0u;
   }
   return self;
 }
@@ -214,6 +218,27 @@ static int32_t nve_configure_session_on_queue(
   if (cfg->enable_multi_cam && !AVCaptureMultiCamSession.isMultiCamSupported) {
     return NVE_MOD_UNSUPPORTED;
   }
+#else
+  if (cfg->enable_multi_cam) {
+    return NVE_MOD_UNSUPPORTED;
+  }
+#endif
+  /* Validate target device, explicit `format_id`, and input creation BEFORE touching the live
+   * `AVCaptureSession` so invalid configurations leave an active stream intact. */
+  AVCaptureDevice* dev = nve_cam_apple_select_device(cfg);
+  if (dev == nil) return NVE_MOD_NOT_FOUND;
+  if (cfg->has_format_id) {
+    NSArray<AVCaptureDeviceFormat*>* fmts = dev.formats;
+    if (cfg->format_id == 0u || (NSUInteger)(cfg->format_id - 1u) >= fmts.count) {
+      return NVE_MOD_NOT_FOUND;
+    }
+  }
+
+  NSError* inErr = nil;
+  AVCaptureDeviceInput* videoIn = [AVCaptureDeviceInput deviceInputWithDevice:dev error:&inErr];
+  if (videoIn == nil || inErr != nil) return NVE_MOD_PERMISSION_DENIED;
+
+#if TARGET_OS_IOS
   AVCaptureSession* curCs = nve_session_capture_session(session);
   const bool isMulti = [curCs isKindOfClass:[AVCaptureMultiCamSession class]];
   if (cfg->enable_multi_cam != isMulti) {
@@ -244,17 +269,7 @@ static int32_t nve_configure_session_on_queue(
     }
     nve_rebind_previews_to_session(session);
   }
-#else
-  if (cfg->enable_multi_cam) {
-    return NVE_MOD_UNSUPPORTED;
-  }
 #endif
-  AVCaptureDevice* dev = nve_cam_apple_select_device(cfg);
-  if (dev == nil) return NVE_MOD_NOT_FOUND;
-
-  NSError* inErr = nil;
-  AVCaptureDeviceInput* videoIn = [AVCaptureDeviceInput deviceInputWithDevice:dev error:&inErr];
-  if (videoIn == nil || inErr != nil) return NVE_MOD_PERMISSION_DENIED;
 
   AVCaptureSession* cs = nve_session_capture_session(session);
   AVCaptureDeviceInput* prevVideoIn = session.videoInput;
@@ -345,16 +360,23 @@ static int32_t nve_configure_session_on_queue(
   }
 
   bool vout10Bit = false;
+  OSType activePixFmt = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange;
   if (vout != nil) {
-    OSType pixFmt = kCVPixelFormatType_420YpCbCr8BiPlanarFullRange;
-    if (cfg->enable_hdr && deviceHdrActive &&
-        [vout.availableVideoCVPixelFormatTypes
-            containsObject:@(kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange)]) {
-      pixFmt = kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange;
-      vout10Bit = true;
+    const FourCharCode nativeFourcc =
+        CMFormatDescriptionGetMediaSubType(dev.activeFormat.formatDescription);
+    NSArray<NSNumber*>* availObjs = vout.availableVideoCVPixelFormatTypes;
+    uint32_t avail[32];
+    size_t availLen = 0u;
+    for (NSNumber* num in availObjs) {
+      if (availLen >= 32u) break;
+      avail[availLen++] = num.unsignedIntValue;
     }
+    activePixFmt = (OSType)nve_camera_apple_pick_video_pixel_format(
+        (uint32_t)nativeFourcc, cfg->enable_hdr && deviceHdrActive, avail, availLen);
+    vout10Bit = (activePixFmt == kCVPixelFormatType_420YpCbCr10BiPlanarVideoRange ||
+                 activePixFmt == kCVPixelFormatType_420YpCbCr10BiPlanarFullRange);
     vout.videoSettings = @{
-      (NSString*)kCVPixelBufferPixelFormatTypeKey : @(pixFmt),
+      (NSString*)kCVPixelBufferPixelFormatTypeKey : @(activePixFmt),
     };
   }
 
@@ -367,6 +389,14 @@ static int32_t nve_configure_session_on_queue(
     }
   }
 #endif
+
+  NveHybridCameraPhotoQualityPrioritization resolvedPrio = cfg->photo_quality_prioritization;
+  uint32_t resolvedMaxPhotoW = 0u;
+  uint32_t resolvedMaxPhotoH = 0u;
+  if (newPhoto != nil) {
+    nve_cam_apple_configure_photo_output(
+        newPhoto, dev, cfg, &resolvedPrio, &resolvedMaxPhotoW, &resolvedMaxPhotoH);
+  }
 
   [cs commitConfiguration];
 
@@ -381,6 +411,10 @@ static int32_t nve_configure_session_on_queue(
   session.isFrontCamera = isFront;
   session.activeWidth = w;
   session.activeHeight = h;
+  session.activePixelFormat = activePixFmt;
+  session.photoQualityPrioritization = resolvedPrio;
+  session.maxPhotoWidth = resolvedMaxPhotoW;
+  session.maxPhotoHeight = resolvedMaxPhotoH;
   session.hdrEnabled = hdrNegotiated;
   session.multiCamEnabled = cfg->enable_multi_cam;
   os_unfair_lock_unlock(&session->_stateLock);
@@ -402,6 +436,11 @@ int32_t nve_cam_apple_open_session_impl(
   NveHybridCameraSessionConfigDecodeView cfg;
   if (!nve_hybrid_camera_decode_camera_session_config_exact(config_ptr, config_len, &cfg)) {
     return NVE_MOD_CODEC;
+  }
+  if (cfg.has_max_photo_dimensions &&
+      (cfg.max_photo_dimensions.width == 0u || cfg.max_photo_dimensions.height == 0u)) {
+    nve_mod_camera_open_session_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    return NVE_MOD_OK;
   }
   if (nve_cam_apple_core_is_destroyed(coreObj) ||
       nve_cam_apple_cancel_is_recorded(coreObj, request_id)) {
@@ -472,6 +511,11 @@ int32_t nve_cam_apple_configure_session_impl(
   NveHybridCameraSessionConfigDecodeView cfg;
   if (!nve_hybrid_camera_decode_camera_session_config_exact(config_ptr, config_len, &cfg)) {
     return NVE_MOD_CODEC;
+  }
+  if (cfg.has_max_photo_dimensions &&
+      (cfg.max_photo_dimensions.width == 0u || cfg.max_photo_dimensions.height == 0u)) {
+    nve_mod_camera_configure_session_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    return NVE_MOD_OK;
   }
   NveCameraAppleSessionObj* session =
       nve_cam_apple_session_lookup_for_surface(coreObj, surface, session_id);

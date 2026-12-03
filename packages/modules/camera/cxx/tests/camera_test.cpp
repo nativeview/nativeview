@@ -157,6 +157,8 @@ void test_c11_cpp20_wire_byte_parity() {
   cpp_cfg.active = true;
   cpp_cfg.enableHdr = true;
   cpp_cfg.enableMultiCam = true;
+  cpp_cfg.photoQualityPrioritization = H::CameraPhotoQualityPrioritization::Quality;
+  cpp_cfg.maxPhotoDimensions = H::CameraDimensions{3024u, 2268u};
 
   WireWriter cw;
   cpp_cfg.encode_wire(cw);
@@ -184,6 +186,9 @@ void test_c11_cpp20_wire_byte_parity() {
   c11_cfg.active = true;
   c11_cfg.enable_hdr = true;
   c11_cfg.enable_multi_cam = true;
+  c11_cfg.photo_quality_prioritization = NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY;
+  c11_cfg.has_max_photo_dimensions = true;
+  c11_cfg.max_photo_dimensions = NveHybridCameraDimensionsView{3024u, 2268u};
 
   NveC11WireWriter w;
   nve_c11_writer_init(&w);
@@ -195,6 +200,10 @@ void test_c11_cpp20_wire_byte_parity() {
   const auto round_cfg = H::CameraSessionConfig::decode_wire(cr);
   NVE_CHECK(cr.require_end() && round_cfg.deviceId == "back-wide" && round_cfg.formatId == 17u);
   NVE_CHECK(round_cfg.constraints.size() == 1u && round_cfg.constraints[0].targetFps == 60.0f);
+  NVE_CHECK(round_cfg.photoQualityPrioritization == H::CameraPhotoQualityPrioritization::Quality);
+  NVE_CHECK(round_cfg.maxPhotoDimensions.has_value() &&
+            round_cfg.maxPhotoDimensions->width == 3024u &&
+            round_cfg.maxPhotoDimensions->height == 2268u);
 
   /* 2. Vec<CameraDeviceInfo> via list_devices_reply */
   std::vector<uint8_t> sink_out;
@@ -217,17 +226,20 @@ void test_c11_cpp20_wire_byte_parity() {
   assert_bytes_eq(sink_out.data(), sink_out.size(), cw.bytes());
 
   /* 3. Vec<CameraFormatInfo> via list_formats_reply */
+  const NveHybridCameraDimensionsView c11_pdims[2] = {{1920u, 1080u}, {4032u, 3024u}};
   const NveHybridCameraStabilizationMode c11_stabs[2] = {
       NVE_HYBRID_CAMERA_STABILIZATION_MODE_OFF, NVE_HYBRID_CAMERA_STABILIZATION_MODE_AUTO};
   const NveHybridCameraFormatInfoEncodeView c11_fmt = {
       9u, 4032u, 3024u, 3840u, 2160u, 15.0f, 60.0f, true, false, true,
-      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_P010, c11_stabs, 2u};
+      NVE_HYBRID_CAMERA_PIXEL_FORMAT_KIND_P010, c11_stabs, 2u, c11_pdims, 2u};
   NVE_CHECK(nve_mod_camera_list_formats_reply(sink_fn, &sink_out, &c11_fmt, 1u) == NVE_MOD_OK);
   cw.clear();
   cw.put_len(1u);
-  H::CameraFormatInfo cpp_fmt{9u, 4032u, 3024u, 3840u, 2160u, 15.0f, 60.0f, true, false, true,
+  H::CameraFormatInfo cpp_fmt{9u, 4032u, 3024u,
+                              3840u, 2160u, 15.0f, 60.0f, true, false, true,
                               H::CameraPixelFormatKind::P010,
-                              {H::CameraStabilizationMode::Off, H::CameraStabilizationMode::Auto}};
+                              {H::CameraStabilizationMode::Off, H::CameraStabilizationMode::Auto},
+                              {H::CameraDimensions{1920u, 1080u}, H::CameraDimensions{4032u, 3024u}}};
   cpp_fmt.encode_wire(cw);
   assert_bytes_eq(sink_out.data(), sink_out.size(), cw.bytes());
 

@@ -30,6 +30,7 @@ int32_t nve_cam_linux_session_take_photo(
   if (core == NULL || session == NULL || opts == NULL || out_path == NULL || out_path_cap < 16u) {
     return NVE_MOD_INVALID_ARG;
   }
+  if (opts->quality > 100u) return NVE_MOD_INVALID_ARG;
   if (opts->format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG) return NVE_MOD_UNSUPPORTED;
 
   uint8_t* frame_copy = NULL;

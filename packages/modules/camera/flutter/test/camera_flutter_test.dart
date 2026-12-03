@@ -257,6 +257,8 @@ void main() {
         active: true,
         enableHdr: false,
         enableMultiCam: false,
+        photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
+        maxPhotoDimensions: null,
       ),
     );
     expect(sid, 5);
@@ -362,6 +364,8 @@ void main() {
         active: true,
         enableHdr: false,
         enableMultiCam: false,
+        photoQualityPrioritization: CameraPhotoQualityPrioritization.balanced,
+        maxPhotoDimensions: null,
       ),
       requestId: 4003,
     );

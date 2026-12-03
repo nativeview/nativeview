@@ -8,8 +8,10 @@
 
 pub mod actions;
 pub mod app;
+pub mod capture_options;
 pub mod controls;
 pub mod devices;
+pub mod optics_controls;
 pub mod state;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod web_mount;
