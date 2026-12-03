@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.nve.host.PackedSceneBuilder;
 import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.progress.generated.NveProgressTables;
 import org.junit.jupiter.api.Test;
 
 final class ProgressModelTest {
@@ -61,14 +61,14 @@ final class ProgressModelTest {
         final int tint = 0 | (122 << 8) | (255 << 16) | (255 << 24);
         final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
         builder.node(2, 1, 0f, 0f, 120f, 12f);
-        final PackedTable t = builder.table(NveModuleTables.Progress.KEY, 0, NveModuleTables.Progress.WORDS, false);
-        t.set(2, NveModuleTables.Progress.VALUE, 0f);
-        t.set(2, NveModuleTables.Progress.TOTAL, 1f);
-        t.set(2, NveModuleTables.Progress.INDETERMINATE, false);
-        t.set(2, NveModuleTables.Progress.COUNTS_DOWN, true);
-        t.set(2, NveModuleTables.Progress.TIMER_START_S, 1_700_000_000L);
-        t.set(2, NveModuleTables.Progress.TIMER_END_S, 1_700_000_600L);
-        t.set(2, NveModuleTables.Progress.TINT, tint);
+        final PackedTable t = builder.table(NveProgressTables.Progress.KEY, 0, NveProgressTables.Progress.WORDS, false);
+        t.set(2, NveProgressTables.Progress.VALUE, 0f);
+        t.set(2, NveProgressTables.Progress.TOTAL, 1f);
+        t.set(2, NveProgressTables.Progress.INDETERMINATE, false);
+        t.set(2, NveProgressTables.Progress.COUNTS_DOWN, true);
+        t.set(2, NveProgressTables.Progress.TIMER_START_S, 1_700_000_000L);
+        t.set(2, NveProgressTables.Progress.TIMER_END_S, 1_700_000_600L);
+        t.set(2, NveProgressTables.Progress.TINT, tint);
 
         final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
         final ProgressModel model = ProgressModel.decode(reader, 2);
@@ -85,10 +85,10 @@ final class ProgressModelTest {
 
     @Test
     void rejectsTruncatedTableWordsWithoutThrowing() {
-        for (int words : new int[] {1, NveModuleTables.Progress.WORDS - 1}) {
+        for (int words : new int[] {1, NveProgressTables.Progress.WORDS - 1}) {
             final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
             builder.node(2, 1, 0f, 0f, 120f, 12f);
-            final PackedTable shortTable = builder.table(NveModuleTables.Progress.KEY, 0, words, false);
+            final PackedTable shortTable = builder.table(NveProgressTables.Progress.KEY, 0, words, false);
             shortTable.row(2);
 
             final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());

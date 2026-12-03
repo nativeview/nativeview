@@ -29,13 +29,13 @@ public struct NveDateTextModel: Hashable, Sendable {
 
     public let startEpochS: Int64
     public let targetEpochS: Int64
-    public let mode: NveDateTextMode
+    public let mode: NveDateTextTables.Values.DateTextMode
     public let fallback: String
 
     public init(
         startEpochS: Int64 = 0,
         targetEpochS: Int64 = 0,
-        mode: NveDateTextMode = .timer,
+        mode: NveDateTextTables.Values.DateTextMode = .timer,
         fallback: String = ""
     ) {
         self.startEpochS = startEpochS
@@ -122,7 +122,7 @@ public struct NveDateTextModel: Hashable, Sendable {
         reader: SceneReader<View>,
         node: Int
     ) -> NveDateTextModel? {
-        guard let table = reader.table(key: NveModuleTables.DateText.key) else { return nil }
+        guard let table = reader.table(key: NveDateTextTables.DateText.key) else { return nil }
         return decode(reader: reader, table: table, node: node)
     }
 
@@ -132,8 +132,8 @@ public struct NveDateTextModel: Hashable, Sendable {
         table: TableReader,
         node: Int
     ) -> NveDateTextModel? {
-        guard table.key == NveModuleTables.DateText.key,
-              table.words >= NveModuleTables.DateText.words,
+        guard table.key == NveDateTextTables.DateText.key,
+              table.words >= NveDateTextTables.DateText.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row) { reader.text($0) }
@@ -145,14 +145,14 @@ public struct NveDateTextModel: Hashable, Sendable {
         row: Int,
         resolveText: (StrSpan) -> String?
     ) -> NveDateTextModel? {
-        guard table.key == NveModuleTables.DateText.key,
-              table.words >= NveModuleTables.DateText.words,
-              let startEpochS = table.i64(row, NveModuleTables.DateText.startEpochS),
-              let targetEpochS = table.i64(row, NveModuleTables.DateText.targetEpochS),
-              let rawMode = table.enumValue(row, NveModuleTables.DateText.mode)
+        guard table.key == NveDateTextTables.DateText.key,
+              table.words >= NveDateTextTables.DateText.words,
+              let startEpochS = table.i64(row, NveDateTextTables.DateText.startEpochS),
+              let targetEpochS = table.i64(row, NveDateTextTables.DateText.targetEpochS),
+              let rawMode = table.enumValue(row, NveDateTextTables.DateText.mode)
         else { return nil }
-        let mode = NveDateTextMode(rawValue: rawMode) ?? .timer
-        let fallback = table.str(row, NveModuleTables.DateText.fallback).flatMap(resolveText) ?? ""
+        let mode = NveDateTextTables.Values.DateTextMode(rawValue: rawMode) ?? .timer
+        let fallback = table.str(row, NveDateTextTables.DateText.fallback).flatMap(resolveText) ?? ""
         return NveDateTextModel(
             startEpochS: startEpochS,
             targetEpochS: targetEpochS,

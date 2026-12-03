@@ -28,7 +28,7 @@ public struct NveToggleModel: Hashable, Sendable {
         reader: SceneReader<View>,
         node: Int
     ) -> NveToggleModel? {
-        guard let table = reader.table(key: NveModuleTables.Toggle.key) else { return nil }
+        guard let table = reader.table(key: NveToggleTables.Toggle.key) else { return nil }
         return decode(reader: reader, table: table, node: node)
     }
 
@@ -38,8 +38,8 @@ public struct NveToggleModel: Hashable, Sendable {
         table: TableReader,
         node: Int
     ) -> NveToggleModel? {
-        guard table.key == NveModuleTables.Toggle.key,
-              table.words >= NveModuleTables.Toggle.words,
+        guard table.key == NveToggleTables.Toggle.key,
+              table.words >= NveToggleTables.Toggle.words,
               let row = reader.tableRow(table, forNode: node)
         else { return nil }
         return decode(table: table, row: row) { reader.text($0) }
@@ -51,13 +51,13 @@ public struct NveToggleModel: Hashable, Sendable {
         row: Int,
         resolveText: (StrSpan) -> String?
     ) -> NveToggleModel? {
-        guard table.key == NveModuleTables.Toggle.key,
-              table.words >= NveModuleTables.Toggle.words,
-              let checked = table.bool(row, NveModuleTables.Toggle.checked),
-              let disabled = table.bool(row, NveModuleTables.Toggle.disabled)
+        guard table.key == NveToggleTables.Toggle.key,
+              table.words >= NveToggleTables.Toggle.words,
+              let checked = table.bool(row, NveToggleTables.Toggle.checked),
+              let disabled = table.bool(row, NveToggleTables.Toggle.disabled)
         else { return nil }
-        let label = table.str(row, NveModuleTables.Toggle.label).flatMap(resolveText) ?? ""
-        let tint = table.color(row, NveModuleTables.Toggle.tint)
+        let label = table.str(row, NveToggleTables.Toggle.label).flatMap(resolveText) ?? ""
+        let tint = table.color(row, NveToggleTables.Toggle.tint)
         return NveToggleModel(
             checked: checked,
             disabled: disabled,

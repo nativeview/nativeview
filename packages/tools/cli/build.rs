@@ -1,0 +1,189 @@
+//! Auto-generates `nve-cli`'s capability-module table and flat-op codec registry from
+//! `packages/modules/*/Cargo.toml` (`[package.metadata.nve]`: `tables`, `codecs`,
+//! `swift_target`/`swift_tables_target`, `java_package`).
+//!
+//! Compile-time vs `--out` overlay semantics:
+//!   - `TableDesc` and `FlatOpStreamDesc` are Rust `const` values evaluated by `rustc` when
+//!     compiling `nve-cli`. Therefore `REGISTERED_MODULE_TABLES` and `REGISTERED_FLAT_OP_CODECS`
+//!     are discovered here at build time from this checkout's `packages/modules/*/Cargo.toml`
+//!     (re-run automatically via `cargo:rerun-if-changed`).
+//!   - Adding `[package.metadata.nve.{tables,codecs}]` to a module without linking its crate in
+//!     `packages/tools/cli/Cargo.toml` fails this build script immediately with the exact fix.
+//!   - Source-parsed metadata (`src/spec.rs` Direct-FFI specs and CMake catalog metadata) is
+//!     discovered dynamically at `nve codegen abi` runtime so `--out <dir>` overlays work on
+//!     scaffolded workspaces without recompiling `nve-cli`.
+
+use std::collections::BTreeSet;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+fn to_pascal(kebab: &str) -> String {
+    let mut out = String::with_capacity(kebab.len());
+    for part in kebab.split(['-', '_']) {
+        let mut chars = part.chars();
+        if let Some(first) = chars.next() {
+            out.push(first.to_ascii_uppercase());
+            out.push_str(chars.as_str());
+        }
+    }
+    out
+}
+
+fn str_list(tbl: &toml::Table, key: &str, path: &Path) -> Result<Vec<String>, String> {
+    let Some(val) = tbl.get(key) else {
+        return Ok(Vec::new());
+    };
+    let arr = val
+        .as_array()
+        .ok_or_else(|| format!("{}: `[package.metadata.nve].{key}` must be an array of strings", path.display()))?;
+    arr.iter()
+        .map(|v| {
+            v.as_str()
+                .map(str::to_owned)
+                .ok_or_else(|| format!("{}: `[package.metadata.nve].{key}` entries must be strings", path.display()))
+        })
+        .collect()
+}
+
+fn main() -> Result<(), String> {
+    println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=../../modules");
+
+    let cli_manifest =
+        std::fs::read_to_string("Cargo.toml").map_err(|e| format!("read packages/tools/cli/Cargo.toml: {e}"))?;
+    let cli_toml: toml::Table =
+        cli_manifest.parse().map_err(|e| format!("parse packages/tools/cli/Cargo.toml: {e}"))?;
+    let linked_deps: BTreeSet<String> = cli_toml
+        .get("dependencies")
+        .and_then(toml::Value::as_table)
+        .map(|t| t.keys().cloned().collect())
+        .unwrap_or_default();
+
+    let modules_dir = Path::new("../../modules");
+    let mut module_dirs: Vec<PathBuf> = std::fs::read_dir(modules_dir)
+        .map_err(|e| format!("read packages/modules: {e}"))?
+        .filter_map(|e| e.ok().map(|x| x.path()))
+        .filter(|p| p.is_dir())
+        .collect();
+    module_dirs.sort();
+
+    let mut module_entries = String::new();
+    let mut all_tables = String::new();
+    let mut all_codecs = String::new();
+
+    for dir in &module_dirs {
+        let Some(cap_dir) = dir.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let manifest_path = dir.join("Cargo.toml");
+        if !manifest_path.is_file() {
+            continue;
+        }
+        println!("cargo:rerun-if-changed=../../modules/{cap_dir}/Cargo.toml");
+
+        let text = std::fs::read_to_string(&manifest_path)
+            .map_err(|e| format!("read {}: {e}", manifest_path.display()))?;
+        let parsed: toml::Table = text
+            .parse()
+            .map_err(|e| format!("parse {}: {e}", manifest_path.display()))?;
+        let Some(pkg_name) = parsed
+            .get("package")
+            .and_then(|p| p.get("name"))
+            .and_then(toml::Value::as_str)
+        else {
+            continue;
+        };
+        let Some(nve) = parsed
+            .get("package")
+            .and_then(|p| p.get("metadata"))
+            .and_then(|m| m.get("nve"))
+            .and_then(toml::Value::as_table)
+        else {
+            continue;
+        };
+
+        let tables = str_list(nve, "tables", &manifest_path)?;
+        let codecs = str_list(nve, "codecs", &manifest_path)?;
+        if tables.is_empty() && codecs.is_empty() {
+            continue;
+        }
+
+        if !linked_deps.contains(pkg_name) {
+            return Err(format!(
+                "packages/modules/{cap_dir}/Cargo.toml declares [package.metadata.nve].tables/codecs, \
+                 but `{pkg_name}` is missing from packages/tools/cli/Cargo.toml [dependencies]. \
+                 Add `{pkg_name} = {{ workspace = true }}` to packages/tools/cli/Cargo.toml."
+            ));
+        }
+
+        let crate_ident = pkg_name.replace('-', "_");
+        let stem = cap_dir.replace('-', "_");
+        let pascal = to_pascal(cap_dir);
+        let swift_tables_target = nve
+            .get("swift_tables_target")
+            .or_else(|| nve.get("swift_target"))
+            .and_then(toml::Value::as_str);
+        let java_package = nve.get("java_package").and_then(toml::Value::as_str);
+
+        if !tables.is_empty() {
+            let mut desc_refs = String::new();
+            for ty in &tables {
+                let expr = format!("&<{crate_ident}::{ty} as nve_store::NveTable>::DESC");
+                let _ = writeln!(desc_refs, "            {expr},");
+                let _ = writeln!(all_tables, "    {expr},");
+            }
+            let swift_lit = match swift_tables_target {
+                Some(t) => format!("Some({t:?})"),
+                None => "None".to_owned(),
+            };
+            let java_lit = match java_package {
+                Some(p) => format!("Some({p:?})"),
+                None => "None".to_owned(),
+            };
+            let _ = write!(
+                module_entries,
+                "    RegisteredModuleTables {{\n\
+                 \x20       cap_dir: {cap_dir:?},\n\
+                 \x20       stem: {stem:?},\n\
+                 \x20       pascal: {pascal:?},\n\
+                 \x20       swift_tables_target: {swift_lit},\n\
+                 \x20       java_package: {java_lit},\n\
+                 \x20       tables: &[\n\
+                 {desc_refs}\
+                 \x20       ],\n\
+                 \x20   }},\n"
+            );
+        }
+
+        for codec in &codecs {
+            let label = format!("{cap_dir}::{codec}");
+            let _ = writeln!(all_codecs, "    ({label:?}, &{crate_ident}::{codec}),");
+        }
+    }
+
+    let out = format!(
+        "// @generated by packages/tools/cli/build.rs from packages/modules/*/Cargo.toml. DO NOT EDIT.\n\
+         pub(crate) struct RegisteredModuleTables {{\n\
+         \x20   pub cap_dir: &'static str,\n\
+         \x20   pub stem: &'static str,\n\
+         \x20   pub pascal: &'static str,\n\
+         \x20   pub swift_tables_target: Option<&'static str>,\n\
+         \x20   pub java_package: Option<&'static str>,\n\
+         \x20   pub tables: &'static [&'static nve_store::TableDesc],\n\
+         }}\n\n\
+         pub(crate) const REGISTERED_MODULE_TABLES: &[RegisteredModuleTables] = &[\n\
+         {module_entries}\
+         ];\n\n\
+         pub(crate) const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[\n\
+         {all_tables}\
+         ];\n\n\
+         pub(crate) const REGISTERED_FLAT_OP_CODECS: &[(&str, &nve_codegen::FlatOpStreamDesc)] = &[\n\
+         {all_codecs}\
+         ];\n"
+    );
+
+    let out_dir = std::env::var("OUT_DIR").map_err(|e| format!("OUT_DIR: {e}"))?;
+    let dest = PathBuf::from(out_dir).join("module_registry.generated.rs");
+    std::fs::write(&dest, out).map_err(|e| format!("write {}: {e}", dest.display()))?;
+    Ok(())
+}

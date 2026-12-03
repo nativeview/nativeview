@@ -88,11 +88,153 @@ void test_memory_is_bounded_by_referenced_ids_not_id_values() {
   CHECK(u.referenced() == 0u && users_of(u, 0xFFFFFFF0u).empty());
 }
 
+std::vector<std::pair<uint32_t, uint16_t>> bindings_of(const ResourceUsers& u, uint32_t id) {
+  std::vector<std::pair<uint32_t, uint16_t>> out;
+  u.for_each_binding(id, [&](uint32_t v, uint16_t slot) { out.emplace_back(v, slot); });
+  std::sort(out.begin(), out.end());
+  return out;
+}
+
+void test_overflow_slots_removal_and_reuse() {
+  ResourceUsers u;
+  u.reserve_views(4u);
+  // 4 core slots + 6 overflow slots across 2 plugin slots on view 1.
+  u.set(1u, {10u, 20u, 30u, 40u});
+  const uint32_t plugin_a[] = {100u, 101u, 102u, 103u};
+  const uint32_t plugin_b[] = {200u, 201u};
+  u.set_extra(1u, plugin_a, 7u);
+  u.set_extra(1u, plugin_b, 9u);
+  CHECK(u.overflow_live() == 6u);
+  CHECK(u.referenced() == 10u);
+  CHECK((bindings_of(u, 10u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, ResourceUsers::kCoreSlot}}));
+  CHECK((bindings_of(u, 103u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 7u}}));
+  CHECK((bindings_of(u, 201u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 9u}}));
+
+  // Updating core slots preserves overflow bindings.
+  u.set(1u, {11u, 20u, 0u, 40u});
+  CHECK(users_of(u, 10u).empty() && users_of(u, 30u).empty());
+  CHECK((users_of(u, 11u) == std::vector<uint32_t>{1u}));
+  CHECK((bindings_of(u, 103u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 7u}}));
+  CHECK(u.overflow_live() == 6u);
+
+  // Re-setting plugin_a with same values is steady-state (pool does not grow).
+  const size_t pool_before = u.overflow_pool_size();
+  u.set_extra(1u, plugin_a, 7u);
+  CHECK(u.overflow_pool_size() == pool_before && u.overflow_live() == 6u);
+
+  // Shrinking plugin_a frees excess slots; clearing plugin_b drops only slot 9.
+  const uint32_t plugin_a_small[] = {100u, 109u};
+  u.set_extra(1u, plugin_a_small, 7u);
+  CHECK(u.overflow_live() == 4u);
+  CHECK(users_of(u, 102u).empty() && users_of(u, 103u).empty());
+  CHECK((bindings_of(u, 109u) == std::vector<std::pair<uint32_t, uint16_t>>{{1u, 7u}}));
+  u.clear_slot(1u, 9u);
+  CHECK(u.overflow_live() == 2u && users_of(u, 200u).empty() && users_of(u, 201u).empty());
+
+  // Node removal + reuse recycles overflow pool entries with zero pool growth.
+  u.clear(1u);
+  CHECK(u.overflow_live() == 0u && u.referenced() == 0u);
+  const uint32_t reused[] = {301u, 302u, 303u, 304u, 305u, 306u};
+  u.set_extra(2u, reused, 12u);
+  CHECK(u.overflow_live() == 6u);
+  CHECK(u.overflow_pool_size() == pool_before);
+  for (uint32_t r : reused) CHECK((bindings_of(u, r) == std::vector<std::pair<uint32_t, uint16_t>>{{2u, 12u}}));
+
+  // Shared resource across core + overflow on different views reports both owners and slots.
+  u.set(3u, {301u, 0u, 0u, 0u});
+  CHECK((bindings_of(u, 301u) ==
+         std::vector<std::pair<uint32_t, uint16_t>>{{2u, 12u}, {3u, ResourceUsers::kCoreSlot}}));
+  u.reset();
+  CHECK(u.referenced() == 0u && u.overflow_live() == 0u && u.overflow_pool_size() == 0u);
+}
+
+void test_random_overflow_ops_match_an_oracle() {
+  constexpr uint32_t kViews = 32u;
+  const std::vector<uint32_t> ids = {1u, 2u, 3u, 17u, 33u, 0x00FFFFFFu, 0xFFFFFFFEu, 977u};
+  const std::vector<uint16_t> tag_slots = {3u, 7u, 42u, ResourceUsers::kLegacyModuleSlot};
+  ResourceUsers u;
+  u.reserve_views(kViews);
+  std::vector<ResourceUsers::Ids> core_oracle(kViews, ResourceUsers::Ids{});
+  std::vector<std::map<uint16_t, std::vector<uint32_t>>> extra_oracle(kViews);
+  std::mt19937 rng(99u);
+  for (int step = 0; step < 12000; ++step) {
+    const uint32_t view = rng() % kViews;
+    switch (rng() % 9u) {
+      case 0:
+        u.clear(view);
+        core_oracle[view] = {};
+        extra_oracle[view].clear();
+        break;
+      case 1: {
+        const uint16_t s = tag_slots[rng() % tag_slots.size()];
+        u.clear_slot(view, s);
+        extra_oracle[view].erase(s);
+        break;
+      }
+      case 2:
+        if (step % 1500 == 1499) {
+          u.reset();
+          std::fill(core_oracle.begin(), core_oracle.end(), ResourceUsers::Ids{});
+          for (auto& m : extra_oracle) m.clear();
+        }
+        break;
+      case 3:
+      case 4: {
+        ResourceUsers::Ids next{};
+        for (uint32_t& id : next) id = rng() % 3u == 0u ? 0u : ids[rng() % ids.size()];
+        u.set(view, next);
+        core_oracle[view] = next;
+        break;
+      }
+      default: {
+        const uint16_t s = tag_slots[rng() % tag_slots.size()];
+        const size_t n = rng() % 9u;  // 0..8 overflow bindings (>4 core slots)
+        std::vector<uint32_t> next(n);
+        std::vector<uint32_t> nonzero;
+        for (size_t k = 0u; k < n; ++k) {
+          next[k] = rng() % 4u == 0u ? 0u : ids[rng() % ids.size()];
+          if (next[k] != 0u) nonzero.push_back(next[k]);
+        }
+        u.set_extra(view, next, s);
+        if (nonzero.empty()) {
+          extra_oracle[view].erase(s);
+        } else {
+          extra_oracle[view][s] = std::move(nonzero);
+        }
+        break;
+      }
+    }
+    if (step % 113 != 0) continue;
+    size_t expected_overflow = 0u;
+    for (const auto& m : extra_oracle) {
+      for (const auto& [_, vec] : m) expected_overflow += vec.size();
+    }
+    CHECK(u.overflow_live() == expected_overflow);
+    for (const uint32_t id : ids) {
+      std::vector<std::pair<uint32_t, uint16_t>> expected;
+      for (uint32_t v = 0u; v < kViews; ++v) {
+        for (const uint32_t r : core_oracle[v]) {
+          if (r == id) expected.emplace_back(v, ResourceUsers::kCoreSlot);
+        }
+        for (const auto& [s, vec] : extra_oracle[v]) {
+          for (const uint32_t r : vec) {
+            if (r == id) expected.emplace_back(v, s);
+          }
+        }
+      }
+      std::sort(expected.begin(), expected.end());
+      CHECK(bindings_of(u, id) == expected);
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
   test_random_ops_match_an_oracle();
   test_memory_is_bounded_by_referenced_ids_not_id_values();
+  test_overflow_slots_removal_and_reuse();
+  test_random_overflow_ops_match_an_oracle();
   if (g_failures != 0) {
     fprintf(stderr, "nve_host_resource_users_test: %d failure(s)\n", g_failures);
     return 1;

@@ -11,7 +11,8 @@ import android.view.View;
 import android.widget.RemoteViews;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.toggle.generated.NveToggleTables;
+import dev.nve.modules.widgets.generated.NveWidgetsTables;
 import dev.nve.host.generated.NveTables;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -217,9 +218,9 @@ public final class WidgetRemoteViewsLowerer {
             this.linkTable = reader.findTable(NveTables.Link.KEY);
             this.a11yTable = reader.findTable(NveTables.Accessibility.KEY);
             this.adaptiveTable = reader.findTable(NveTables.AdaptivePaint.KEY);
-            this.styleTable = reader.findTable(NveModuleTables.WidgetStyle.KEY);
-            this.actionTable = reader.findTable(NveModuleTables.WidgetAction.KEY);
-            this.toggleTable = reader.findTable(NveModuleTables.Toggle.KEY);
+            this.styleTable = reader.findTable(NveWidgetsTables.WidgetStyle.KEY);
+            this.actionTable = reader.findTable(NveWidgetsTables.WidgetAction.KEY);
+            this.toggleTable = reader.findTable(NveToggleTables.Toggle.KEY);
         }
 
         @Override public Context context() { return context; }
@@ -306,7 +307,7 @@ public final class WidgetRemoteViewsLowerer {
             WidgetTableAdapter.AdaptedView adapted = null;
             // Prioritize nve.toggle so its fallback children are unconditionally skipped.
             if (toggleTable != null && reader.rowOf(toggleTable, node) >= 0) {
-                final WidgetTableAdapter toggleAdapter = adapters.get(NveModuleTables.Toggle.KEY.value());
+                final WidgetTableAdapter toggleAdapter = adapters.get(NveToggleTables.Toggle.KEY.value());
                 if (toggleAdapter != null) {
                     adapted = toggleAdapter.lower(this, reader, toggleTable, node);
                 }
@@ -638,7 +639,7 @@ public final class WidgetRemoteViewsLowerer {
 
         private int widgetStyleFlags(int node) {
             final int row = reader.rowOf(styleTable, node);
-            return row >= 0 ? styleTable.u32(row, NveModuleTables.WidgetStyle.STYLE_FLAGS) : 0;
+            return row >= 0 ? styleTable.u32(row, NveWidgetsTables.WidgetStyle.STYLE_FLAGS) : 0;
         }
     }
 }

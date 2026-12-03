@@ -13,7 +13,7 @@ import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
 import dev.nve.host.SvgPicture;
 import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.svg.generated.NveSvgTables;
 import dev.nve.host.generated.NveSvgPicture;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -336,10 +336,10 @@ public final class SvgRemoteViewsTest {
 
         final PackedSceneBuilder sb = new PackedSceneBuilder(4, 1L, 1);
         sb.node(2, 1, 0f, 0f, 24f, 24f);
-        final PackedTable svgTable = sb.table(NveModuleTables.Svg.KEY, 0, NveModuleTables.Svg.WORDS, false);
-        svgTable.set(2, NveModuleTables.Svg.PICTURE, 7);
+        final PackedTable svgTable = sb.table(NveSvgTables.Svg.KEY, 0, NveSvgTables.Svg.WORDS, false);
+        svgTable.set(2, NveSvgTables.Svg.PICTURE, 7);
         final SceneReader reader = new SceneReader().attach(sb.header(), sb.slabs());
-        final TableReader table = reader.findTable(NveModuleTables.Svg.KEY);
+        final TableReader table = reader.findTable(NveSvgTables.Svg.KEY);
 
         final SvgModel decoded = SvgModel.decode(reader, table, 2, id -> id == 7 ? direct : null);
         assertNotNull(decoded);

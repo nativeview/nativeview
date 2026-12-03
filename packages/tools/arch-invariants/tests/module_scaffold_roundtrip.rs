@@ -25,6 +25,8 @@ use nve_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModulePlan, Mo
 fn probe_plans() -> Vec<ModulePlan> {
     let requests = [
         ModuleRequest::new("scaffold-probe-table", "Scaffold probe of a table module", vec![Leaf::Web, Leaf::Skia], false),
+        ModuleRequest::new("scaffold-probe-component", "Scaffold probe of a component module", vec![Leaf::Web, Leaf::Skia], false)
+            .with_component(true),
         ModuleRequest::new("scaffold-probe-direct", "Scaffold probe of a Direct-FFI module", Leaf::ALL.to_vec(), true),
         ModuleRequest::new("scaffold-probe-spec-only", "Scaffold probe of a spec-only Direct-FFI module", vec![], true),
     ];
@@ -174,9 +176,27 @@ fn scaffolded_modules_pass_every_repository_guard() {
         assert_eq!(entry.interface_id.is_some(), plan.request.direct_spec);
 
         let module_toml: toml::Table = plan.files.iter().find(|f| f.rel == format!("packages/modules/{}/Cargo.toml", plan.name.kebab)).expect("root crate").content.parse().expect("toml");
-        let swift_target = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nve")?.get("swift_target")?.as_str());
+        let nve_meta = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nve"));
+        let swift_target = nve_meta.and_then(|n| n.get("swift_target")?.as_str());
         let expected = plan.request.direct_spec.then(|| format!("Nve{}Apple", plan.name.pascal));
         assert_eq!(swift_target, expected.as_deref(), "[INV:module-scaffold-roundtrip] [package.metadata.nve] swift_target");
+        if plan.request.has_table() {
+            let tables: Vec<&str> = nve_meta
+                .and_then(|n| n.get("tables")?.as_array())
+                .map(|a| a.iter().filter_map(|v| v.as_str()).collect())
+                .unwrap_or_default();
+            assert_eq!(tables, vec![plan.name.pascal.as_str()], "[INV:module-scaffold-roundtrip] [package.metadata.nve] tables");
+            let cli_file = plan.files.iter().find(|f| f.rel == "packages/tools/cli/Cargo.toml").expect("cli Cargo.toml edit");
+            let cli_toml: toml::Table = cli_file.content.parse().expect("edited cli Cargo.toml parses");
+            let cli_deps = cli_toml["dependencies"].as_table().expect("cli dependencies");
+            let root_pkg = format!("nve-{}", plan.name.kebab);
+            assert!(cli_deps.contains_key(&root_pkg), "[INV:module-scaffold-roundtrip] cli/Cargo.toml missing {root_pkg}");
+        }
+        if plan.request.component {
+            let opt = nve_meta
+                .and_then(|n| n.get("component")?.get("optional")?.as_bool());
+            assert_eq!(opt, Some(true), "[INV:module-scaffold-roundtrip] [package.metadata.nve.component] optional");
+        }
         if plan.request.direct_spec && plan.request.leaves.is_empty() {
             let rels: Vec<&str> = module_files(&plan).map(|f| f.rel.as_str()).collect();
             let spec = format!("packages/modules/{}/src/spec.rs", plan.name.kebab);

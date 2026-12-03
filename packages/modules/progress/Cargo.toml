@@ -16,3 +16,8 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nve]
+swift_target = "NveProgressApple"
+java_package = "dev.nve.modules.progress"
+tables = ["Progress"]

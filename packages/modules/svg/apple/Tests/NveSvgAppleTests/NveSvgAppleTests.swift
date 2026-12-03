@@ -31,10 +31,6 @@ private struct SvgTestParagraphSpan: ParagraphSpanABI {
     var text_align: UInt8 = 0; var white_space: UInt8 = 0; var word_break: UInt8 = 0
     var overflow_wrap: UInt8 = 0; var base_direction: UInt8 = 0; var flags: UInt8 = 0
 }
-private struct SvgTestTableCommand: TableCommandABI {
-    var table_key_lo: UInt32 = 0; var table_key_hi: UInt32 = 0; var node: UInt32 = 0
-    var op: UInt32 = 0; var payload_off: UInt32 = 0; var payload_len: UInt32 = 0
-}
 private struct SvgTestOverlayItem: OverlayItemABI {
     var node_id: UInt32 = 0; var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0
     var flags: UInt16 = 0; var layer: UInt8 = 0; var _pad: UInt8 = 0
@@ -54,7 +50,7 @@ private struct SvgTestTableView: TableViewABI {
 private struct SvgTestSceneView: SceneViewABI {
     typealias Row = SvgTestNodeRow; typealias Rect = SvgTestLayoutRect; typealias Table = SvgTestTableView
     typealias Scroll = SvgTestScrollOffset; typealias ParagraphSpan = SvgTestParagraphSpan
-    typealias TextRun = SvgTestTextRun; typealias TableCommand = SvgTestTableCommand
+    typealias TextRun = SvgTestTextRun
     typealias OverlayItem = SvgTestOverlayItem; typealias Fact = SvgTestSceneFact
 
     var schema_hash: UInt64; var frame_id: UInt64 = 1; var node_capacity: UInt32
@@ -62,7 +58,7 @@ private struct SvgTestSceneView: SceneViewABI {
     var children_slab_len: UInt32 = 0; var table_count: UInt32; var scroll_count: UInt32 = 0
     var scene_epoch: UInt32 = 1; var dirty_resource_count: UInt32 = 0; var moved_count: UInt32 = 0
     var paragraph_count: UInt32 = 0; var paragraph_run_count: UInt32 = 0; var paragraph_text_len: UInt32 = 0
-    var command_count: UInt32 = 0; var command_bytes_len: UInt32 = 0; var overlay_count: UInt32 = 0
+    var overlay_count: UInt32 = 0
     var rows: UnsafePointer<Row>!; var rects: UnsafePointer<Rect>!
     var text_slab: UnsafePointer<UInt8>! = nil; var children_slab: UnsafePointer<UInt32>! = nil
     var dirty_indices: UnsafePointer<UInt32>! = nil; var removed_ids: UnsafePointer<UInt32>! = nil
@@ -70,7 +66,6 @@ private struct SvgTestSceneView: SceneViewABI {
     var dirty_resources: UnsafePointer<UInt32>! = nil; var moved_indices: UnsafePointer<UInt32>! = nil
     var node_to_paragraph: UnsafePointer<UInt32>! = nil; var paragraphs: UnsafePointer<ParagraphSpan>! = nil
     var paragraph_runs: UnsafePointer<TextRun>! = nil; var paragraph_text: UnsafePointer<UInt8>! = nil
-    var commands: UnsafePointer<TableCommand>! = nil; var command_bytes: UnsafePointer<UInt8>! = nil
     var overlays: UnsafePointer<OverlayItem>! = nil; var facts: UnsafePointer<Fact>!; var fact_count: UInt32
 }
 
@@ -378,10 +373,10 @@ final class NveSvgAppleTests: XCTestCase {
                         try dir.withUnsafeBufferPointer { dp in
                             try pages.withUnsafeBufferPointer { pp in
                                 var tv = SvgTestTableView(
-                                    key_lo: NveModuleTables.Svg.key.lo,
-                                    key_hi: NveModuleTables.Svg.key.hi,
+                                    key_lo: NveSvgTables.Svg.key.lo,
+                                    key_hi: NveSvgTables.Svg.key.hi,
                                     slot: slot,
-                                    words: UInt32(NveModuleTables.Svg.words),
+                                    words: UInt32(NveSvgTables.Svg.words),
                                     row_count: 2,
                                     row_index_dir_len: UInt32(dir.count),
                                     row_index_page_count: 1,
@@ -417,7 +412,7 @@ final class NveSvgAppleTests: XCTestCase {
                                     XCTAssertEqual(zeroCopy, decoded)
 
                                     // Direct TableReader(table:row:) overloads (zero-copy and Data).
-                                    let table = try XCTUnwrap(reader.table(key: NveModuleTables.Svg.key))
+                                    let table = try XCTUnwrap(reader.table(key: NveSvgTables.Svg.key))
                                     let byRowZeroCopy = try XCTUnwrap(NveSvgModel.decode(table: table, row: 0) { rid, consume in
                                         guard rid == 42 else { return nil }
                                         return pictureBytes.withUnsafeBytes(consume)
@@ -446,13 +441,13 @@ final class NveSvgAppleTests: XCTestCase {
             }
         }
 
-        // Truncated TableReader.words (< NveModuleTables.Svg.words) must be rejected.
+        // Truncated TableReader.words (< NveSvgTables.Svg.words) must be rejected.
         let shortWords: [UInt32] = [42, 0b10]
         shortWords.withUnsafeBufferPointer { swp in
             guard let shortTable = TableReader(
-                key: NveModuleTables.Svg.key,
+                key: NveSvgTables.Svg.key,
                 slot: slot,
-                words: NveModuleTables.Svg.words - 1,
+                words: NveSvgTables.Svg.words - 1,
                 rowCount: 1,
                 rows: swp
             ) else {

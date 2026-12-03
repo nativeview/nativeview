@@ -36,3 +36,6 @@ workspace = true
 # `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nve]
 swift_target = "NveWidgetsHostApple"
+swift_tables_target = "NveWidgetsProviderApple"
+java_package = "dev.nve.modules.widgets"
+tables = ["WidgetStyle", "WidgetAction"]

@@ -29,3 +29,9 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nve]
+swift_target = "NveSvgApple"
+java_package = "dev.nve.modules.svg"
+tables = ["Svg"]
+codecs = ["SVG_PICTURE_CODEC_DESC"]

@@ -90,6 +90,7 @@ pub fn java_module_tables(
     let sets = module_value_sets(&t, core_tables, true)?;
     render(
         &JavaTables {
+            package: "dev.nve.host.generated",
             class: "NveModuleTables",
             doc: "Published capability-module word tables (same shape as {@code NveTables}).",
             tables: &t,

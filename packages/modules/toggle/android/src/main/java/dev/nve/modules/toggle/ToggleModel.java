@@ -2,7 +2,7 @@ package dev.nve.modules.toggle;
 
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.toggle.generated.NveToggleTables;
 
 /**
  * Pure-JVM decoded model for an {@code nve.toggle} table row.
@@ -55,24 +55,24 @@ public final class ToggleModel {
     /** Decodes the {@code nve.toggle} row attached to {@code node} in {@code reader}. */
     public static ToggleModel decode(SceneReader reader, int node) {
         if (reader == null) return null;
-        return decode(reader, reader.findTable(NveModuleTables.Toggle.KEY), node);
+        return decode(reader, reader.findTable(NveToggleTables.Toggle.KEY), node);
     }
 
     /** Decodes the {@code nve.toggle} row of {@code node} using an already-resolved {@link TableReader}. */
     public static ToggleModel decode(SceneReader reader, TableReader table, int node) {
         if (reader == null
                 || table == null
-                || !NveModuleTables.Toggle.KEY.equals(table.key())
-                || table.words() < NveModuleTables.Toggle.WORDS) {
+                || !NveToggleTables.Toggle.KEY.equals(table.key())
+                || table.words() < NveToggleTables.Toggle.WORDS) {
             return null;
         }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
-        final boolean checked = table.bool(row, NveModuleTables.Toggle.CHECKED);
-        final boolean disabled = table.bool(row, NveModuleTables.Toggle.DISABLED);
-        final String label = reader.text(table, row, NveModuleTables.Toggle.LABEL);
-        final boolean hasTint = table.isPresent(row, NveModuleTables.Toggle.TINT);
-        final int tintRgba = hasTint ? table.color(row, NveModuleTables.Toggle.TINT) : 0;
+        final boolean checked = table.bool(row, NveToggleTables.Toggle.CHECKED);
+        final boolean disabled = table.bool(row, NveToggleTables.Toggle.DISABLED);
+        final String label = reader.text(table, row, NveToggleTables.Toggle.LABEL);
+        final boolean hasTint = table.isPresent(row, NveToggleTables.Toggle.TINT);
+        final int tintRgba = hasTint ? table.color(row, NveToggleTables.Toggle.TINT) : 0;
         return new ToggleModel(checked, disabled, label, hasTint, tintRgba);
     }
 }

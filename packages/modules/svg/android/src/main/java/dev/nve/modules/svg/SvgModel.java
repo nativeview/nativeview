@@ -5,7 +5,7 @@ import dev.nve.host.SceneReader;
 import dev.nve.host.SvgPicture;
 import dev.nve.host.TableReader;
 import dev.nve.host.Xxh64;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.svg.generated.NveSvgTables;
 import dev.nve.host.generated.NveSvgPicture;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
@@ -410,7 +410,7 @@ public final class SvgModel {
     /** Decodes the {@code nve.svg} row attached to {@code node} in {@code reader} under {@link #MAX_SVG_OP_BYTES}. */
     public static SvgModel decode(SceneReader reader, int node, ResourceLookup resources) {
         if (reader == null) return null;
-        return decode(reader, reader.findTable(NveModuleTables.Svg.KEY), node, resources, MAX_SVG_OP_BYTES);
+        return decode(reader, reader.findTable(NveSvgTables.Svg.KEY), node, resources, MAX_SVG_OP_BYTES);
     }
 
     /** Decodes the {@code nve.svg} row of {@code node} using an already-resolved {@link TableReader}. */
@@ -455,16 +455,16 @@ public final class SvgModel {
             BufferResourceLookup resources,
             int maxOpBytes) {
         if (reader == null || table == null || resources == null) return null;
-        if (!NveModuleTables.Svg.KEY.equals(table.key()) || table.words() < NveModuleTables.Svg.WORDS) return null;
+        if (!NveSvgTables.Svg.KEY.equals(table.key()) || table.words() < NveSvgTables.Svg.WORDS) return null;
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
-        final int pictureId = table.u32(row, NveModuleTables.Svg.PICTURE);
+        final int pictureId = table.u32(row, NveSvgTables.Svg.PICTURE);
         if (pictureId == 0) return null;
         final ByteBuffer payload = resources.fetch(pictureId);
         if (payload == null) return null;
-        final boolean hasTint = table.isPresent(row, NveModuleTables.Svg.TINT);
-        final int tintRgba = hasTint ? table.color(row, NveModuleTables.Svg.TINT) : 0;
-        final boolean mirror = table.bool(row, NveModuleTables.Svg.MIRROR_DIRECTIONAL);
+        final boolean hasTint = table.isPresent(row, NveSvgTables.Svg.TINT);
+        final int tintRgba = hasTint ? table.color(row, NveSvgTables.Svg.TINT) : 0;
+        final boolean mirror = table.bool(row, NveSvgTables.Svg.MIRROR_DIRECTIONAL);
         return decode(payload, payload.position(), payload.remaining(), hasTint, tintRgba, mirror, maxOpBytes);
     }
 

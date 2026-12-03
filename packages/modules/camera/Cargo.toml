@@ -44,3 +44,62 @@ workspace = true
 [package.metadata.nve]
 swift_target = "NveCameraApple"
 host_module = "camera"
+tables = ["CameraPreviewTable"]
+java_package = "dev.nve.camera"
+
+[package.metadata.nve.direct_host]
+apple_extra_subdir = true
+apple_extra_guard = "nve_camera_apple_core"
+optional = true
+core_accessor_name = "camera_core"
+
+[package.metadata.nve.direct_host.apple]
+subdir = "camera"
+guard_target = "nve_camera_cxx"
+target = "nve::camera_apple_core"
+raw_targets = ["nve_camera_apple_core"]
+include = "\"NveAppleCameraHost.hpp\""
+members = "  nve::camera::apple::AppleCameraRegistration camera_reg_;\n"
+set_sink = "    camera_reg_.setEventSink(sink);\n"
+register = "    rc = camera_reg_.registerWith(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    camera_reg_.unregister();\n"
+core_accessor_type = "NveCameraAppleCore*"
+core_accessor_expr = "camera_reg_.core()"
+
+[package.metadata.nve.direct_host.linux]
+subdir = "camera"
+guard_target = "nve_camera_cxx"
+target = "nve::camera_linux_core"
+raw_targets = ["nve_camera_linux_core"]
+include = "<linux/NveLinuxCameraHost.hpp>"
+members = "  nve::camera::linux_cam::LinuxCameraRegistration camera_reg_;\n"
+set_sink = "    camera_reg_.set_event_sink(sink);\n"
+register = "    rc = camera_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    camera_reg_.unregister();\n"
+core_accessor_type = "NveCameraLinuxCore*"
+core_accessor_expr = "camera_reg_.core()"
+
+[package.metadata.nve.direct_host.windows]
+subdir = "camera"
+guard_target = "nve_camera_cxx"
+target = "nve::camera_win_core"
+raw_targets = ["nve_camera_win_core"]
+include = "<nve/camera/NveWinCameraHost.hpp>"
+members = "  nve::camera::win::WinCameraRegistration camera_reg_;\n"
+set_sink = "    camera_reg_.set_event_sink(sink);\n"
+register = "    rc = camera_reg_.register_with(reg, unreg, wire);\n    if (rc < 0) return rc;\n"
+unregister = "    camera_reg_.unregister();\n"
+core_accessor_type = "NveCameraWinCore*"
+core_accessor_expr = "camera_reg_.core()"
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "camera/apple"
+target = "nve::camera_apple"
+raw_targets = ["nve_camera_apple_core", "nve_camera_apple"]
+header = "\"NveAppleCamera.h\""
+objc = true
+factory = "nve::apple::make_camera_table_plugin"
+direct_host_arg = "camera_core"

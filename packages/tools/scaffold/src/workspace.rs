@@ -121,6 +121,56 @@ pub fn edit_root_manifest(
     })
 }
 
+const CLI_MANIFEST_REL: &str = "packages/tools/cli/Cargo.toml";
+const CLI_MODULES_MARKER: &str = "# Capability modules (sorted; scanned by `build.rs` via `[package.metadata.nve]`)";
+
+/// Adds a table-declaring module root crate to `packages/tools/cli/Cargo.toml` in sorted order so
+/// `packages/tools/cli/build.rs` auto-registers its `[package.metadata.nve].tables`.
+pub fn edit_cli_manifest(repo_root: &Path, name: &CapName) -> Result<PlannedFile, ScaffoldError> {
+    let text = read(repo_root, CLI_MANIFEST_REL)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let Some(start) = lines.iter().position(|l| l.trim() == CLI_MODULES_MARKER) else {
+        return Err(ScaffoldError(format!(
+            "{CLI_MANIFEST_REL} is missing capability-module anchor `{CLI_MODULES_MARKER}`"
+        )));
+    };
+    let mut end = start + 1;
+    while end < lines.len()
+        && lines[end].starts_with("nve-")
+        && lines[end].ends_with("= { workspace = true }")
+        && !lines[end].starts_with("nve-wire ")
+        && !lines[end].starts_with("nve-backend-")
+        && !lines[end].starts_with("nve-layout ")
+        && !lines[end].starts_with("nve-mdx ")
+        && !lines[end].starts_with("nve-bench-")
+        && !lines[end].starts_with("nve-progress-")
+        && !lines[end].starts_with("nve-scaffold ")
+    {
+        end += 1;
+    }
+    let pkg = format!("nve-{}", name.kebab);
+    let new_line = format!("{pkg} = {{ workspace = true }}");
+    let slice = &lines[start + 1..end];
+    if slice.windows(2).any(|w| w[0] >= w[1]) {
+        return Err(ScaffoldError(format!(
+            "{CLI_MANIFEST_REL} capability-module block must stay sorted"
+        )));
+    }
+    if !slice.iter().any(|l| l == &new_line) {
+        let offset = slice.iter().position(|l| l > &new_line).unwrap_or(slice.len());
+        lines.insert(start + 1 + offset, new_line);
+    }
+    let mut content = lines.join("\n");
+    if text.ends_with('\n') {
+        content.push('\n');
+    }
+    Ok(PlannedFile {
+        rel: CLI_MANIFEST_REL.into(),
+        content,
+        edits_existing: true,
+    })
+}
+
 /// Expands requested scaffold leaves into the exact tracked leaf subdirectories emitted by
 /// `templates.rs` (`Leaf::Apple` emits `apple/` + `cxx/` via `Part::OsNative`, `Leaf::Cxx` emits
 /// `cxx/`, `linux/`, and `windows/`).

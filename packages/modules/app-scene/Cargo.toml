@@ -40,3 +40,8 @@ workspace = true
 # `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
 [package.metadata.nve]
 swift_target = "NveAppSceneApple"
+
+[package.metadata.nve.direct_host]
+os_spec = true
+apple_os_target = true
+routing = "os_only"

@@ -7,7 +7,7 @@ import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
 import dev.nve.host.Xxh64;
 import dev.nve.host.generated.NveChartSpec;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.charts.generated.NveChartsTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
@@ -185,11 +185,11 @@ final class ChartModelTest {
 
         final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
         builder.node(2, 1, 0f, 0f, 320f, 200f);
-        final PackedTable chartTable = builder.table(NveModuleTables.Chart.KEY, 0, NveModuleTables.Chart.WORDS, false);
-        chartTable.set(2, NveModuleTables.Chart.SPEC, 101);
-        chartTable.set(2, NveModuleTables.Chart.PALETTE, 102);
-        chartTable.set(2, NveModuleTables.Chart.TITLE, "Latency");
-        chartTable.set(2, NveModuleTables.Chart.ARIA_LABEL, "Frame latency");
+        final PackedTable chartTable = builder.table(NveChartsTables.Chart.KEY, 0, NveChartsTables.Chart.WORDS, false);
+        chartTable.set(2, NveChartsTables.Chart.SPEC, 101);
+        chartTable.set(2, NveChartsTables.Chart.PALETTE, 102);
+        chartTable.set(2, NveChartsTables.Chart.TITLE, "Latency");
+        chartTable.set(2, NveChartsTables.Chart.ARIA_LABEL, "Frame latency");
 
         final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
         final ChartModel model = ChartModel.decode(reader, 2, id -> id == 101 ? valid : (id == 102 ? palBytes : null));

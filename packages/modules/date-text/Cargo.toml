@@ -19,3 +19,8 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nve]
+swift_target = "NveDateTextApple"
+java_package = "dev.nve.modules.datetext"
+tables = ["DateText"]

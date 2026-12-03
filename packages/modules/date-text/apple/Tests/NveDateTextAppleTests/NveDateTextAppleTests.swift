@@ -26,10 +26,6 @@ private struct DateTextTestParagraphSpan: ParagraphSpanABI {
     var text_align: UInt8 = 0; var white_space: UInt8 = 0; var word_break: UInt8 = 0
     var overflow_wrap: UInt8 = 0; var base_direction: UInt8 = 0; var flags: UInt8 = 0
 }
-private struct DateTextTestTableCommand: TableCommandABI {
-    var table_key_lo: UInt32 = 0; var table_key_hi: UInt32 = 0; var node: UInt32 = 0
-    var op: UInt32 = 0; var payload_off: UInt32 = 0; var payload_len: UInt32 = 0
-}
 private struct DateTextTestOverlayItem: OverlayItemABI {
     var node_id: UInt32 = 0; var x: Float = 0; var y: Float = 0; var width: Float = 0; var height: Float = 0
     var flags: UInt16 = 0; var layer: UInt8 = 0; var _pad: UInt8 = 0
@@ -49,7 +45,7 @@ private struct DateTextTestTableView: TableViewABI {
 private struct DateTextTestSceneView: SceneViewABI {
     typealias Row = DateTextTestNodeRow; typealias Rect = DateTextTestLayoutRect; typealias Table = DateTextTestTableView
     typealias Scroll = DateTextTestScrollOffset; typealias ParagraphSpan = DateTextTestParagraphSpan
-    typealias TextRun = DateTextTestTextRun; typealias TableCommand = DateTextTestTableCommand
+    typealias TextRun = DateTextTestTextRun
     typealias OverlayItem = DateTextTestOverlayItem; typealias Fact = DateTextTestSceneFact
 
     var schema_hash: UInt64; var frame_id: UInt64 = 1; var node_capacity: UInt32
@@ -57,7 +53,7 @@ private struct DateTextTestSceneView: SceneViewABI {
     var children_slab_len: UInt32 = 0; var table_count: UInt32; var scroll_count: UInt32 = 0
     var scene_epoch: UInt32 = 1; var dirty_resource_count: UInt32 = 0; var moved_count: UInt32 = 0
     var paragraph_count: UInt32 = 0; var paragraph_run_count: UInt32 = 0; var paragraph_text_len: UInt32 = 0
-    var command_count: UInt32 = 0; var command_bytes_len: UInt32 = 0; var overlay_count: UInt32 = 0
+    var overlay_count: UInt32 = 0
     var rows: UnsafePointer<Row>!; var rects: UnsafePointer<Rect>!
     var text_slab: UnsafePointer<UInt8>!; var children_slab: UnsafePointer<UInt32>! = nil
     var dirty_indices: UnsafePointer<UInt32>! = nil; var removed_ids: UnsafePointer<UInt32>! = nil
@@ -65,7 +61,6 @@ private struct DateTextTestSceneView: SceneViewABI {
     var dirty_resources: UnsafePointer<UInt32>! = nil; var moved_indices: UnsafePointer<UInt32>! = nil
     var node_to_paragraph: UnsafePointer<UInt32>! = nil; var paragraphs: UnsafePointer<ParagraphSpan>! = nil
     var paragraph_runs: UnsafePointer<TextRun>! = nil; var paragraph_text: UnsafePointer<UInt8>! = nil
-    var commands: UnsafePointer<TableCommand>! = nil; var command_bytes: UnsafePointer<UInt8>! = nil
     var overlays: UnsafePointer<OverlayItem>! = nil; var facts: UnsafePointer<Fact>!; var fact_count: UInt32
 }
 
@@ -204,7 +199,7 @@ final class NveDateTextAppleTests: XCTestCase {
         }
         let rects = [DateTextTestLayoutRect](repeating: DateTextTestLayoutRect(), count: nodeRows.count)
 
-        func encodeRow(start: Int64, target: Int64, mode: NveDateTextMode, fb: (UInt32, UInt32)) -> [UInt32] {
+        func encodeRow(start: Int64, target: Int64, mode: NveDateTextTables.Values.DateTextMode, fb: (UInt32, UInt32)) -> [UInt32] {
             let s = UInt64(bitPattern: start)
             let t = UInt64(bitPattern: target)
             return [
@@ -241,10 +236,10 @@ final class NveDateTextAppleTests: XCTestCase {
                             try dir.withUnsafeBufferPointer { dp in
                                 try pages.withUnsafeBufferPointer { pp in
                                     var tv = DateTextTestTableView(
-                                        key_lo: NveModuleTables.DateText.key.lo,
-                                        key_hi: NveModuleTables.DateText.key.hi,
+                                        key_lo: NveDateTextTables.DateText.key.lo,
+                                        key_hi: NveDateTextTables.DateText.key.hi,
                                         slot: slot,
-                                        words: UInt32(NveModuleTables.DateText.words),
+                                        words: UInt32(NveDateTextTables.DateText.words),
                                         row_count: 7,
                                         row_index_dir_len: UInt32(dir.count),
                                         row_index_page_count: 1,
@@ -268,7 +263,7 @@ final class NveDateTextAppleTests: XCTestCase {
                                         )
                                         let reader = try SceneReader.open(view, expectedSchema: schema)
 
-                                        let modes: [NveDateTextMode] = [.timer, .boundedCountdown, .relative, .time, .date, .offset]
+                                        let modes: [NveDateTextTables.Values.DateTextMode] = [.timer, .boundedCountdown, .relative, .time, .date, .offset]
                                         for (offset, expectedMode) in modes.enumerated() {
                                             let decoded = try XCTUnwrap(NveDateTextModel.decode(reader: reader, node: offset + 1))
                                             XCTAssertEqual(decoded.mode, expectedMode)
@@ -307,9 +302,9 @@ final class NveDateTextAppleTests: XCTestCase {
             let rowWords: [UInt32] = [0, 0, 100, 0, rawMode, 0, 0]
             try rowWords.withUnsafeBufferPointer { rwp in
                 let table = try XCTUnwrap(TableReader(
-                    key: NveModuleTables.DateText.key,
+                    key: NveDateTextTables.DateText.key,
                     slot: 5,
-                    words: NveModuleTables.DateText.words,
+                    words: NveDateTextTables.DateText.words,
                     rowCount: 1,
                     rows: rwp
                 ))
@@ -319,13 +314,13 @@ final class NveDateTextAppleTests: XCTestCase {
             }
         }
 
-        // Truncated TableReader.words (< NveModuleTables.DateText.words) must be rejected.
-        let shortWords = [UInt32](repeating: 0, count: NveModuleTables.DateText.words - 1)
+        // Truncated TableReader.words (< NveDateTextTables.DateText.words) must be rejected.
+        let shortWords = [UInt32](repeating: 0, count: NveDateTextTables.DateText.words - 1)
         shortWords.withUnsafeBufferPointer { swp in
             guard let shortTable = TableReader(
-                key: NveModuleTables.DateText.key,
+                key: NveDateTextTables.DateText.key,
                 slot: 5,
-                words: NveModuleTables.DateText.words - 1,
+                words: NveDateTextTables.DateText.words - 1,
                 rowCount: 1,
                 rows: swp
             ) else {

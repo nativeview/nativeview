@@ -23,6 +23,10 @@ pub(crate) enum NewAction {
         /// Add a Direct-FFI host interface spec (`src/spec.rs`).
         #[arg(long)]
         spec: Option<SpecKind>,
+        /// Mark the module as a realizing component plugin (`realization_priority = 100` +
+        /// `[package.metadata.nve.component]` catalog metadata).
+        #[arg(long, default_value_t = false)]
+        component: bool,
         /// Repository root to scaffold into.
         #[arg(long, default_value = ".")]
         root: PathBuf,
@@ -53,7 +57,9 @@ pub(crate) enum SpecKind {
 
 pub(crate) fn cmd_new(action: NewAction) {
     match action {
-        NewAction::Module { cap, summary, leaves, spec, root } => new_module(cap, summary, leaves, spec, root),
+        NewAction::Module { cap, summary, leaves, spec, component, root } => {
+            new_module(cap, summary, leaves, spec, component, root)
+        }
         NewAction::SceneFact { name, shape, doc, root } => new_scene_fact(SceneFactRequest { name, shape, doc }, root),
     }
 }
@@ -78,8 +84,16 @@ fn new_scene_fact(request: SceneFactRequest, root: PathBuf) {
     println!("      cargo run -p nve-cli -- codegen abi   # accessors in every host SceneReader");
 }
 
-fn new_module(cap: String, summary: String, leaves: Vec<Leaf>, spec: Option<SpecKind>, root: PathBuf) {
-    let request = ModuleRequest::new(&cap, &summary, leaves, matches!(spec, Some(SpecKind::Direct)));
+fn new_module(
+    cap: String,
+    summary: String,
+    leaves: Vec<Leaf>,
+    spec: Option<SpecKind>,
+    component: bool,
+    root: PathBuf,
+) {
+    let request = ModuleRequest::new(&cap, &summary, leaves, matches!(spec, Some(SpecKind::Direct)))
+        .with_component(component);
     let plan = match nve_scaffold::plan_module(&root, &request) {
         Ok(plan) => plan,
         Err(e) => {

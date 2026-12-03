@@ -5,7 +5,7 @@ import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.host.Xxh64;
 import dev.nve.host.generated.NveChartSpec;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.charts.generated.NveChartsTables;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -370,7 +370,7 @@ public final class ChartModel {
 
     public static ChartModel decode(SceneReader reader, int node, ResourceLookup resources) {
         if (reader == null || resources == null) return null;
-        return decodeBuffer(reader, reader.findTable(NveModuleTables.Chart.KEY), node, id -> {
+        return decodeBuffer(reader, reader.findTable(NveChartsTables.Chart.KEY), node, id -> {
             final byte[] raw = resources.fetch(id);
             return raw == null ? null : ByteBuffer.wrap(raw);
         });
@@ -378,10 +378,10 @@ public final class ChartModel {
 
     public static ChartModel decodeBuffer(SceneReader reader, TableReader table, int node, BufferResourceLookup resources) {
         if (reader == null || table == null || resources == null) return null;
-        if (!NveModuleTables.Chart.KEY.equals(table.key()) || table.words() < NveModuleTables.Chart.WORDS) return null;
+        if (!NveChartsTables.Chart.KEY.equals(table.key()) || table.words() < NveChartsTables.Chart.WORDS) return null;
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
-        final int specId = table.u32(row, NveModuleTables.Chart.SPEC);
+        final int specId = table.u32(row, NveChartsTables.Chart.SPEC);
         if (specId == 0) return null;
         final ByteBuffer specBuf = resources.fetch(specId);
         if (specBuf == null) return null;
@@ -389,7 +389,7 @@ public final class ChartModel {
         if (spec == null) return null;
 
         Palette palette = Palette.DEFAULT_DARK;
-        final int paletteId = table.u32(row, NveModuleTables.Chart.PALETTE);
+        final int paletteId = table.u32(row, NveChartsTables.Chart.PALETTE);
         if (paletteId != 0) {
             final ByteBuffer palBuf = resources.fetch(paletteId);
             if (palBuf != null) {
@@ -398,8 +398,8 @@ public final class ChartModel {
             }
         }
 
-        final String title = reader.text(table, row, NveModuleTables.Chart.TITLE);
-        final String ariaLabel = reader.text(table, row, NveModuleTables.Chart.ARIA_LABEL);
+        final String title = reader.text(table, row, NveChartsTables.Chart.TITLE);
+        final String ariaLabel = reader.text(table, row, NveChartsTables.Chart.ARIA_LABEL);
         return new ChartModel(spec, palette, title, ariaLabel);
     }
 

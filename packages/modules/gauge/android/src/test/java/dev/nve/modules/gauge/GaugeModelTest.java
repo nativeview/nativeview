@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import dev.nve.host.PackedSceneBuilder;
 import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.gauge.generated.NveGaugeTables;
 import org.junit.jupiter.api.Test;
 
 final class GaugeModelTest {
@@ -47,14 +47,14 @@ final class GaugeModelTest {
         final int tint = 52 | (199 << 8) | (89 << 16) | (255 << 24);
         final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
         builder.node(2, 1, 0f, 0f, 100f, 32f);
-        final PackedTable t = builder.table(NveModuleTables.Gauge.KEY, 0, NveModuleTables.Gauge.WORDS, false);
-        t.set(2, NveModuleTables.Gauge.VALUE, 72f);
-        t.set(2, NveModuleTables.Gauge.MIN, 0f);
-        t.set(2, NveModuleTables.Gauge.MAX, 100f);
-        t.set(2, NveModuleTables.Gauge.STYLE, NveModuleTables.Values.GaugeStyle.LINEAR_CAPACITY);
-        t.set(2, NveModuleTables.Gauge.LABEL, "Battery");
-        t.set(2, NveModuleTables.Gauge.VALUE_TEXT, "72%");
-        t.set(2, NveModuleTables.Gauge.TINT, tint);
+        final PackedTable t = builder.table(NveGaugeTables.Gauge.KEY, 0, NveGaugeTables.Gauge.WORDS, false);
+        t.set(2, NveGaugeTables.Gauge.VALUE, 72f);
+        t.set(2, NveGaugeTables.Gauge.MIN, 0f);
+        t.set(2, NveGaugeTables.Gauge.MAX, 100f);
+        t.set(2, NveGaugeTables.Gauge.STYLE, NveGaugeTables.Values.GaugeStyle.LINEAR_CAPACITY);
+        t.set(2, NveGaugeTables.Gauge.LABEL, "Battery");
+        t.set(2, NveGaugeTables.Gauge.VALUE_TEXT, "72%");
+        t.set(2, NveGaugeTables.Gauge.TINT, tint);
 
         final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());
         final GaugeModel model = GaugeModel.decode(reader, 2);
@@ -77,10 +77,10 @@ final class GaugeModelTest {
 
     @Test
     void rejectsTruncatedTableWordsWithoutThrowing() {
-        for (int words : new int[] {1, NveModuleTables.Gauge.WORDS - 1}) {
+        for (int words : new int[] {1, NveGaugeTables.Gauge.WORDS - 1}) {
             final PackedSceneBuilder builder = new PackedSceneBuilder(4, 1L, 1);
             builder.node(2, 1, 0f, 0f, 100f, 32f);
-            final PackedTable shortTable = builder.table(NveModuleTables.Gauge.KEY, 0, words, false);
+            final PackedTable shortTable = builder.table(NveGaugeTables.Gauge.KEY, 0, words, false);
             shortTable.row(2);
 
             final SceneReader reader = new SceneReader().attach(builder.header(), builder.slabs());

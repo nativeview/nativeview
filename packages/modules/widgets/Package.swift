@@ -7,6 +7,7 @@ let packageDir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
 for generated in [
     "cxx/include/nve/widgets/WidgetsHybridAbi.generated.h",
     "apple/Sources/NveWidgetsHostApple/WidgetsHybridSpec.generated.swift",
+    "apple/Sources/NveWidgetsProviderApple/NveWidgetsTables.generated.swift",
 ] where !FileManager.default.fileExists(atPath: packageDir.appendingPathComponent(generated).path) {
     fatalError("\(generated) is missing: run `cargo run --locked -p nve-cli -- codegen abi` from the repository root")
 }

@@ -21,3 +21,9 @@ harness = false
 
 [lints]
 workspace = true
+
+[package.metadata.nve]
+swift_target = "NveChartsApple"
+java_package = "dev.nve.modules.charts"
+tables = ["Chart"]
+codecs = ["CHART_SPEC_CODEC_DESC"]

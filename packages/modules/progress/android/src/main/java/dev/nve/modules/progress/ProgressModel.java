@@ -2,7 +2,7 @@ package dev.nve.modules.progress;
 
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
-import dev.nve.host.generated.NveModuleTables;
+import dev.nve.modules.progress.generated.NveProgressTables;
 
 /**
  * Pure-JVM decoded model for an {@code nve.progress} table row with exact overflow-safe fraction
@@ -138,27 +138,27 @@ public final class ProgressModel {
     /** Decodes the {@code nve.progress} row attached to {@code node} in {@code reader}. */
     public static ProgressModel decode(SceneReader reader, int node) {
         if (reader == null) return null;
-        return decode(reader, reader.findTable(NveModuleTables.Progress.KEY), node);
+        return decode(reader, reader.findTable(NveProgressTables.Progress.KEY), node);
     }
 
     /** Decodes the {@code nve.progress} row of {@code node} using an already-resolved {@link TableReader}. */
     public static ProgressModel decode(SceneReader reader, TableReader table, int node) {
         if (reader == null
                 || table == null
-                || !NveModuleTables.Progress.KEY.equals(table.key())
-                || table.words() < NveModuleTables.Progress.WORDS) {
+                || !NveProgressTables.Progress.KEY.equals(table.key())
+                || table.words() < NveProgressTables.Progress.WORDS) {
             return null;
         }
         final int row = reader.rowOf(table, node);
         if (row < 0) return null;
-        final float value = table.f32(row, NveModuleTables.Progress.VALUE);
-        final float total = table.f32(row, NveModuleTables.Progress.TOTAL);
-        final boolean indeterminate = table.bool(row, NveModuleTables.Progress.INDETERMINATE);
-        final boolean countsDown = table.bool(row, NveModuleTables.Progress.COUNTS_DOWN);
-        final long startS = table.i64(row, NveModuleTables.Progress.TIMER_START_S);
-        final long endS = table.i64(row, NveModuleTables.Progress.TIMER_END_S);
-        final boolean hasTint = table.isPresent(row, NveModuleTables.Progress.TINT);
-        final int tintRgba = hasTint ? table.color(row, NveModuleTables.Progress.TINT) : 0;
+        final float value = table.f32(row, NveProgressTables.Progress.VALUE);
+        final float total = table.f32(row, NveProgressTables.Progress.TOTAL);
+        final boolean indeterminate = table.bool(row, NveProgressTables.Progress.INDETERMINATE);
+        final boolean countsDown = table.bool(row, NveProgressTables.Progress.COUNTS_DOWN);
+        final long startS = table.i64(row, NveProgressTables.Progress.TIMER_START_S);
+        final long endS = table.i64(row, NveProgressTables.Progress.TIMER_END_S);
+        final boolean hasTint = table.isPresent(row, NveProgressTables.Progress.TINT);
+        final int tintRgba = hasTint ? table.color(row, NveProgressTables.Progress.TINT) : 0;
         return new ProgressModel(value, total, indeterminate, countsDown, startS, endS, hasTint, tintRgba);
     }
 

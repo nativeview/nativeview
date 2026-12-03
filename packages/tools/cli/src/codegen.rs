@@ -133,123 +133,89 @@ fn write_or_check_generated(
     Ok(touched)
 }
 
-/// Published capability-module tables (core tables come from `nve-tables`).
-const CANVAS_TABLES: &[&nve_store::TableDesc] = &[&<nve_canvas::Canvas as nve_store::NveTable>::DESC];
-const CHARTS_TABLES: &[&nve_store::TableDesc] = &[&<nve_charts::Chart as nve_store::NveTable>::DESC];
-const SVG_TABLES: &[&nve_store::TableDesc] = &[&<nve_svg::Svg as nve_store::NveTable>::DESC];
-const BLUR_TABLES: &[&nve_store::TableDesc] = &[&<nve_blur::BlurSurface as nve_store::NveTable>::DESC];
-const VIDEO_TABLES: &[&nve_store::TableDesc] = &[&<nve_video::VideoPlayer as nve_store::NveTable>::DESC];
-const WEBVIEW_TABLES: &[&nve_store::TableDesc] = &[&<nve_webview::WebView as nve_store::NveTable>::DESC];
-const CAMERA_TABLES: &[&nve_store::TableDesc] =
-    &[&<nve_camera::CameraPreviewTable as nve_store::NveTable>::DESC];
-const GAUGE_TABLES: &[&nve_store::TableDesc] = &[&<nve_gauge::Gauge as nve_store::NveTable>::DESC];
-const PROGRESS_TABLES: &[&nve_store::TableDesc] =
-    &[&<nve_progress::Progress as nve_store::NveTable>::DESC];
-const DATE_TEXT_TABLES: &[&nve_store::TableDesc] =
-    &[&<nve_date_text::DateText as nve_store::NveTable>::DESC];
-const TOGGLE_TABLES: &[&nve_store::TableDesc] =
-    &[&<nve_toggle::Toggle as nve_store::NveTable>::DESC];
-const WIDGETS_TABLES: &[&nve_store::TableDesc] = &[
-    &<nve_widgets::WidgetStyle as nve_store::NveTable>::DESC,
-    &<nve_widgets::WidgetAction as nve_store::NveTable>::DESC,
-];
-const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
-    &<nve_canvas::Canvas as nve_store::NveTable>::DESC,
-    &<nve_charts::Chart as nve_store::NveTable>::DESC,
-    &<nve_svg::Svg as nve_store::NveTable>::DESC,
-    &<nve_blur::BlurSurface as nve_store::NveTable>::DESC,
-    &<nve_video::VideoPlayer as nve_store::NveTable>::DESC,
-    &<nve_webview::WebView as nve_store::NveTable>::DESC,
-    &<nve_camera::CameraPreviewTable as nve_store::NveTable>::DESC,
-    &<nve_gauge::Gauge as nve_store::NveTable>::DESC,
-    &<nve_progress::Progress as nve_store::NveTable>::DESC,
-    &<nve_date_text::DateText as nve_store::NveTable>::DESC,
-    &<nve_toggle::Toggle as nve_store::NveTable>::DESC,
-    &<nve_widgets::WidgetStyle as nve_store::NveTable>::DESC,
-    &<nve_widgets::WidgetAction as nve_store::NveTable>::DESC,
-];
+// Auto-generated module table & flat-op codec registry from `packages/tools/cli/build.rs`.
+//
+// Compile-time vs `--out` overlay semantics:
+//   - `TableDesc` and `FlatOpStreamDesc` are Rust `const` values compiled into `nve-cli` from the
+//     checkout it was built in (`build.rs` scans `packages/modules/*/Cargo.toml` for
+//     `[package.metadata.nve.{tables,codecs}]`). `nve codegen abi --out <dir>` writes all compiled
+//     table/codec mirrors under `<dir>`.
+//   - Source-parsed inputs (`src/spec.rs` Direct-FFI specs and `Cargo.toml` CMake catalog metadata)
+//     overlay `<out>` on top of the checkout at runtime so scaffold probes work without rebuilding.
+include!(concat!(env!("OUT_DIR"), "/module_registry.generated.rs"));
 
-/// Capability-module table mirrors for C/C++ and Swift hosts. They are generated here (tools may
-/// link pure-spec modules) because core `nve-codegen` stays module-free.
-fn module_table_headers(
+/// Capability-module table mirrors (C++, Swift, Java, Dart, TypeScript) emitted into each module's
+/// own language leaves, plus transitional `NveModuleTables` mirrors in `host-{swift,dart}` until
+/// M4 deletes them atomically.
+fn module_table_files(
     core_tables: &[&nve_store::TableDesc],
 ) -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
-    Ok(vec![
-        nve_codegen::generate_module_table_header(
-            "canvas",
-            CANVAS_TABLES,
+    let mut out = Vec::with_capacity(REGISTERED_MODULE_TABLES.len() * 5 + 2);
+    for m in REGISTERED_MODULE_TABLES {
+        // C/C++ per-module table header.
+        out.push(nve_codegen::generate_module_table_header(
+            m.stem,
+            m.tables,
             core_tables,
-            "packages/modules/canvas/cxx/include/nve/canvas/nve_canvas_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "charts",
-            CHARTS_TABLES,
+            format!("packages/modules/{}/cxx/include/nve/{}/nve_{}_tables.generated.h", m.cap_dir, m.stem, m.stem),
+        )?);
+        // Swift per-module table mirror (for modules with a Swift target linking `NveHost`).
+        if let Some(swift_target) = m.swift_tables_target {
+            out.push(nve_codegen::generate_swift_module_table_file(
+                &format!("Nve{}Tables", m.pascal),
+                m.tables,
+                core_tables,
+                format!(
+                    "packages/modules/{}/apple/Sources/{}/Nve{}Tables.generated.swift",
+                    m.cap_dir, swift_target, m.pascal
+                ),
+            )?);
+        }
+        // Java per-module table mirror (for modules with an Android/JVM leaf).
+        if let Some(java_pkg) = m.java_package {
+            let pkg_path = java_pkg.replace('.', "/");
+            out.push(nve_codegen::generate_java_module_table_file(
+                &format!("{java_pkg}.generated"),
+                &format!("Nve{}Tables", m.pascal),
+                m.tables,
+                core_tables,
+                format!(
+                    "packages/modules/{}/android/src/main/java/{pkg_path}/generated/Nve{}Tables.java",
+                    m.cap_dir, m.pascal
+                ),
+            )?);
+        }
+        // Dart per-module table mirror.
+        out.push(nve_codegen::generate_dart_module_table_file(
+            &format!("Nve{}Tables", m.pascal),
+            &format!("nve{}Tables", m.pascal),
+            m.tables,
             core_tables,
-            "packages/modules/charts/cxx/include/nve/charts/nve_charts_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "svg",
-            SVG_TABLES,
+            format!("packages/modules/{}/dart/lib/src/nve_{}_tables.generated.dart", m.cap_dir, m.stem),
+        )?);
+        // TypeScript per-module table mirror.
+        out.push(nve_codegen::generate_ts_module_table_file(
+            &format!("NVE_{}_TABLES", m.stem.to_ascii_uppercase()),
+            m.tables,
             core_tables,
-            "packages/modules/svg/cxx/include/nve/svg/nve_svg_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "blur",
-            BLUR_TABLES,
-            core_tables,
-            "packages/modules/blur/cxx/include/nve/blur/nve_blur_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "video",
-            VIDEO_TABLES,
-            core_tables,
-            "packages/modules/video/cxx/include/nve/video/nve_video_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "webview",
-            WEBVIEW_TABLES,
-            core_tables,
-            "packages/modules/webview/cxx/include/nve/webview/nve_webview_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "camera",
-            CAMERA_TABLES,
-            core_tables,
-            "packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "gauge",
-            GAUGE_TABLES,
-            core_tables,
-            "packages/modules/gauge/cxx/include/nve/gauge/nve_gauge_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "progress",
-            PROGRESS_TABLES,
-            core_tables,
-            "packages/modules/progress/cxx/include/nve/progress/nve_progress_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "date_text",
-            DATE_TEXT_TABLES,
-            core_tables,
-            "packages/modules/date-text/cxx/include/nve/date_text/nve_date_text_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "toggle",
-            TOGGLE_TABLES,
-            core_tables,
-            "packages/modules/toggle/cxx/include/nve/toggle/nve_toggle_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_module_table_header(
-            "widgets",
-            WIDGETS_TABLES,
-            core_tables,
-            "packages/modules/widgets/cxx/include/nve/widgets/nve_widgets_tables.generated.h".to_owned(),
-        )?,
-        nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES, core_tables)?,
-        nve_codegen::generate_dart_module_tables(ALL_MODULE_TABLES, core_tables)?,
-    ])
+            format!("packages/modules/{}/ts/nve_{}_tables.generated.ts", m.cap_dir, m.stem),
+        )?);
+    }
+    // Transitional monolithic mirrors kept intact for M3b hosts (`swiftui-kit`, `flutter-plugin`)
+    // until M4 deletes them atomically.
+    out.push(nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES, core_tables)?);
+    out.push(nve_codegen::generate_dart_module_tables(ALL_MODULE_TABLES, core_tables)?);
+    Ok(out)
+}
+
+/// Overlay root list for source-parsed discovery (`--out` Cargo workspace overlaid on checkout).
+fn discovery_roots<'a>(out_root: &'a Path, checkout: &'a Path) -> Vec<&'a Path> {
+    let mut roots = Vec::with_capacity(2);
+    if out_root.join("Cargo.toml").is_file() {
+        roots.push(out_root);
+    }
+    roots.push(checkout);
+    roots
 }
 
 /// The module specs `nve codegen abi` renders: the [`nve_checkout`]'s, overlaid by `out_root`'s
@@ -257,12 +223,15 @@ fn module_table_headers(
 /// new module).
 fn discovered_specs(out_root: &Path) -> Result<Vec<nve_codegen::DirectSpec>, String> {
     let checkout = nve_checkout(out_root)?;
-    let mut roots = Vec::with_capacity(2);
-    if out_root.join("Cargo.toml").is_file() {
-        roots.push(out_root);
-    }
-    roots.push(checkout.as_path());
+    let roots = discovery_roots(out_root, checkout.as_path());
     nve_codegen::discover_direct_specs_in(&roots).map_err(|e| format!("Direct-FFI spec discovery failed: {e}"))
+}
+
+fn discovered_catalog(out_root: &Path) -> Result<nve_codegen::ModuleCatalog, String> {
+    let checkout = nve_checkout(out_root)?;
+    let roots = discovery_roots(out_root, checkout.as_path());
+    nve_codegen::discover_module_catalog_in(&roots)
+        .map_err(|e| format!("CMake module catalog discovery failed: {e}"))
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
@@ -303,25 +272,19 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
     files.extend(
-        module_table_headers(CORE_TABLE_DESCS)
+        module_table_files(CORE_TABLE_DESCS)
             .map_err(|e| format!("module table codegen failed: {e}"))?,
     );
     files.extend(
         nve_codegen::generate_java_host_files(ALL_MODULE_TABLES, CORE_TABLE_DESCS)
             .map_err(|e| format!("Java host codegen failed: {e}"))?,
     );
-    files.extend(
-        nve_codegen::generate_flat_op_codec_files(&nve_canvas::DRAW_LIST_CODEC_DESC)
-            .map_err(|e| format!("DrawList flat-op codec codegen failed: {e}"))?,
-    );
-    files.extend(
-        nve_codegen::generate_flat_op_codec_files(&nve_svg::SVG_PICTURE_CODEC_DESC)
-            .map_err(|e| format!("SvgPicture flat-op codec codegen failed: {e}"))?,
-    );
-    files.extend(
-        nve_codegen::generate_flat_op_codec_files(&nve_charts::CHART_SPEC_CODEC_DESC)
-            .map_err(|e| format!("ChartSpec flat-op codec codegen failed: {e}"))?,
-    );
+    for &(label, desc) in REGISTERED_FLAT_OP_CODECS {
+        files.extend(
+            nve_codegen::generate_flat_op_codec_files(desc)
+                .map_err(|e| format!("{label} flat-op codec codegen failed: {e}"))?,
+        );
+    }
     files.extend(
         nve_codegen::generate_top_layer_vector_files(&crate::codegen_top_layer::top_layer_vectors())
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
@@ -334,6 +297,11 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
     files.extend(
         nve_codegen::generate_direct_spec_host_files(&specs)
             .map_err(|e| format!("Direct-FFI spec codegen failed: {e}"))?,
+    );
+    let catalog = discovered_catalog(out_root)?;
+    files.push(
+        nve_codegen::generate_cmake_module_catalog(&catalog)
+            .map_err(|e| format!("CMake module catalog codegen failed: {e}"))?,
     );
     files.extend(crate::codegen_linking_contract::linking_contract_files());
     Ok(files)
@@ -556,6 +524,13 @@ mod tests {
         }
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
         assert!(tmp.join("packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart").exists());
+        assert!(tmp.join("packages/modules/charts/apple/Sources/NveChartsApple/NveChartsTables.generated.swift").exists());
+        assert!(tmp.join("packages/modules/charts/android/src/main/java/dev/nve/modules/charts/generated/NveChartsTables.java").exists());
+        assert!(tmp.join("packages/modules/charts/dart/lib/src/nve_charts_tables.generated.dart").exists());
+        assert!(tmp.join("packages/modules/charts/ts/nve_charts_tables.generated.ts").exists());
+        assert!(tmp.join("packages/modules/widgets/apple/Sources/NveWidgetsProviderApple/NveWidgetsTables.generated.swift").exists());
+        assert!(tmp.join("packages/modules/camera/android/src/main/java/dev/nve/camera/generated/NveCameraTables.java").exists());
+        assert!(tmp.join("cxx/cmake/NveModuleCatalog.generated.cmake").exists());
         assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
         assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h").exists());
         assert!(tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java").exists());
