@@ -1,4 +1,4 @@
-//! The source guards of the landing gate (`scripts/land-check.sh`): placement growth over
+//! Standalone source-guard binary: checks placement growth over
 //! `NVE_PLACEMENT_BASE..NVE_PLACEMENT_HEAD` and the backend / host production LOC ratchets.
 //!
 //! The `placement` tests assert the same library checks. A test target links every

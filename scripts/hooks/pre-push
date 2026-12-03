@@ -1,6 +1,0 @@
-#!/bin/sh
-# Pre-push gate for pushes to `main`. Enable once per clone: scripts/land-check.sh install
-# (core.hooksPath = scripts/hooks). `scripts/land-check.sh hook` checks the exact pushed commit in
-# its snapshot worktree: `cargo check --workspace --all-targets`, the placement growth guard against
-# the remote `main` it replaces, and the consumer suites of changed shared host paths.
-exec "$(git rev-parse --show-toplevel)/scripts/land-check.sh" hook "$@"

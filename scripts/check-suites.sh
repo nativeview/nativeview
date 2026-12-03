@@ -399,8 +399,7 @@ suite_os_modules() {
 }
 
 # Configures and builds the CMake project `$REPO_ROOT/$1` in `$BUILD_ROOT/$2`; further args go to the
-# configure step. Shared by the test suites here and the build-only consumer checks of
-# `scripts/land-check.sh`. Steps chain with `&&`: errexit is off when a caller is a condition.
+# configure step. Steps chain with `&&`: errexit is off when a caller is a condition.
 cmake_build_host() {
   local src="$REPO_ROOT/$1" build_dir="$BUILD_ROOT/$2"
   shift 2

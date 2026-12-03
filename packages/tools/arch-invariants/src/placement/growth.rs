@@ -21,9 +21,6 @@
 //! **Where it runs.** Every change lands directly on `main`, after which `merge-base HEAD
 //! origin/main == HEAD`, so a plain local run sees only uncommitted edits (and says so). The
 //! committed range is checked by:
-//! - the landing gate `scripts/land-check.sh` (the tracked `pre-push` hook runs it for pushes to
-//!   `main`): in its snapshot of the pushed commit, base = the remote `main` it replaces
-//!   (`NVE_PLACEMENT_BASE` / `NVE_PLACEMENT_HEAD`);
 //! - `.github/workflows/placement-growth.yml` on every push to `main`: base = the push's
 //!   `before` commit (fetched when missing; the merge-base or `HEAD~1` with a warning otherwise);
 //! - the CI Linux job on pull requests: base = the PR base commit.
@@ -400,7 +397,7 @@ pub fn scan_growth(root: &Path, inputs: GrowthInputs) -> GrowthScan {
     let mut justifications = trailer_justifications(root, &format!("{base}..{head_commit}"));
     justifications.extend(inputs.extra_justifications);
     let note = (base == head_commit).then(|| {
-        format!("base {base} is the head commit: only uncommitted edits were compared; committed growth is checked by scripts/hooks/pre-push and CI")
+        format!("base {base} is the head commit: only uncommitted edits were compared; committed growth is checked by CI")
     });
     GrowthScan::Checked { base, note, growths, justifications }
 }
