@@ -277,7 +277,12 @@ static int32_t nve_configure_session_on_queue(
   /* Add outputs BEFORE applying format & querying `availableVideoCVPixelFormatTypes` /
    * `isAppleProRAWSupported` so AVFoundation evaluates capabilities against the live graph. */
   AVCaptureVideoDataOutput* vout = nil;
-  if (cfg->enable_video || cfg->enable_frame_processor) {
+  NveCameraAppleFrameFn frame_cb = NULL;
+  void* frame_ctx = NULL;
+  if (session.coreObj != nil) {
+    nve_cam_apple_get_frame_cb(session.coreObj, &frame_cb, &frame_ctx);
+  }
+  if (cfg->enable_video || cfg->enable_frame_processor || frame_cb != NULL) {
     AVCaptureVideoDataOutput* candidate = [[AVCaptureVideoDataOutput alloc] init];
     candidate.alwaysDiscardsLateVideoFrames = YES;
     if ([cs canAddOutput:candidate]) {

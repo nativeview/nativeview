@@ -19,7 +19,7 @@ use nve_engine::{
     Frame0File, Frame0Footer, Frame0Meta, LayoutRect, StoreBackend, StoreWireReplica, Viewport,
 };
 use nve_layout::DynLayoutEngine;
-use nve_store::ChangeSet;
+use nve_store::{ChangeSet, NveTable};
 #[cfg(test)]
 use nve_store::NodeStore;
 use nve_motion_skia::MotionDriver;
@@ -63,6 +63,7 @@ pub fn new_shell_skia_replica_with_layout(
     layout: DynLayoutEngine,
 ) -> StoreWireReplica<ShellSkiaBackend> {
     register_core_tables();
+    let _ = nve_camera::CameraPreviewTable::slot();
     let mut backend = SkiaBackend::with_layout(layout);
     backend.register_table_system(CanvasSkiaSystem::new());
     backend.register_table_system(SvgSkiaSystem);
@@ -117,7 +118,7 @@ pub struct DesktopSession<A: DesktopApp> {
     pub(super) key_interceptors: super::key_routing::ShellKeyInterceptors<A>,
     pub(super) key_route: super::key_routing::KeyRouteResult,
     pub(super) gpu_surface: Option<GpuSurface>,
-    camera_hub_registered: bool,
+    pub(super) camera_hub: Option<std::sync::Arc<nve_camera_skia::CameraFrameHub>>,
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
@@ -228,20 +229,7 @@ impl<A: DesktopApp> DesktopSession<A> {
             key_interceptors: Self::shell_key_interceptors(),
             key_route: Ok(true),
             gpu_surface: None,
-            camera_hub_registered: false,
-        }
-    }
-
-    pub(crate) fn register_camera_preview_hub(
-        &mut self,
-        hub: std::sync::Arc<nve_camera_skia::CameraFrameHub>,
-    ) {
-        if !self.camera_hub_registered {
-            let _ = nve_camera_skia::register_camera_skia(
-                self.replica.backend_mut().table_registry_mut(),
-                hub,
-            );
-            self.camera_hub_registered = true;
+            camera_hub: None,
         }
     }
 

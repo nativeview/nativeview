@@ -44,6 +44,8 @@ mod a11y_tests;
 #[cfg(test)]
 mod app_scene_tests;
 #[cfg(test)]
+mod camera_preview_tests;
+#[cfg(test)]
 mod dioxus_app_tests;
 #[cfg(test)]
 mod drag_tests;

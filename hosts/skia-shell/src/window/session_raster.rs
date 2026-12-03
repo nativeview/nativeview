@@ -40,6 +40,35 @@ pub(crate) fn prewarm_frame0_into_replica(
 }
 
 impl<A: DesktopApp> DesktopSession<A> {
+    pub(crate) fn register_camera_preview_hub(
+        &mut self,
+        hub: std::sync::Arc<nve_camera_skia::CameraFrameHub>,
+    ) {
+        if self.camera_hub.as_ref().is_some_and(|cur| std::sync::Arc::ptr_eq(cur, &hub)) {
+            return;
+        }
+        self.camera_hub = Some(hub);
+        self.rebind_camera_preview_hub();
+    }
+
+    pub(super) fn rebind_camera_preview_hub(&mut self) {
+        if let Some(hub) = self.camera_hub.clone() {
+            let _ = nve_camera_skia::register_camera_skia(
+                self.replica.backend_mut().table_registry_mut(),
+                hub,
+            );
+            if self.replica.store().frame() > 0 {
+                let (store, backend) = self.replica.store_and_backend_mut();
+                let _ = nve_engine::StoreBackend::commit(
+                    backend,
+                    store,
+                    &nve_store::ChangeSet::default(),
+                );
+                self.pixel_buffer_dirty = true;
+            }
+        }
+    }
+
     /// Writes the current rasterized [`PixelBuffer`] to a binary `P6` PPM file.
     #[cfg(test)]
     pub fn write_screenshot_ppm(&self, path: &Path) -> Result<(), DesktopHostError> {

@@ -162,6 +162,7 @@ impl<A: super::DesktopApp> super::session::DesktopSession<A> {
                             self.viewport,
                             layout,
                         );
+                        self.rebind_camera_preview_hub();
                         if prev_inspector.is_enabled() {
                             self.inspector
                                 .set_flags(self.replica.backend_mut(), prev_inspector);
@@ -217,6 +218,7 @@ impl<A: super::DesktopApp> super::session::DesktopSession<A> {
         let new_gen = self.app.reload_from_module(new_module)?;
         self.replica =
             super::session::new_shell_skia_replica_with_layout(self.surface_id, self.viewport, layout);
+        self.rebind_camera_preview_hub();
         if prev_inspector.is_enabled() {
             self.inspector
                 .set_flags(self.replica.backend_mut(), prev_inspector);

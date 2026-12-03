@@ -238,6 +238,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         return;
                     }
                 };
+                session.register_camera_preview_hub(self.host_services.camera_frame_hub());
                 let _ = session.notify_viewport_resize();
                 let _ = session.ingest_frame();
                 if matches!(presentation, SurfacePresentation::Headless) {
