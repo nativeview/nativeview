@@ -1,0 +1,515 @@
+//! Unified `nve build` and `nve run` pipeline for desktop (macOS, Linux, Windows) and Web apps.
+
+use std::collections::BTreeMap;
+use std::env;
+use std::fs;
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, RwLock};
+
+use nve_cli::manifest::{AppPresenceConfig, NveManifest};
+
+use super::host_cache::{ensure_host_shell, HostShell};
+use super::macos_bundle::package_macos_app_bundle;
+use super::plan_format::format_app_plan;
+use super::web_bundle::{build_web_app, copy_file_ensuring_parent};
+use crate::cargo_env::{
+    absolutize_path, build_artifact, resolve_app_and_sdk, AppContext, AppSelector, ArtifactKind,
+    BuildArtifactSpec, NveSdkRoot,
+};
+
+pub(crate) const WASM_TARGET: &str = "wasm32-unknown-unknown";
+
+/// First-class `nve build` / `nve run` target platforms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BuildTarget {
+    Macos,
+    Linux,
+    Windows,
+    Web,
+    IosSim,
+    Android,
+}
+
+impl BuildTarget {
+    pub(crate) fn parse(raw: &str) -> Result<Self, String> {
+        let s = raw.trim();
+        if s.eq_ignore_ascii_case("macos") {
+            Ok(Self::Macos)
+        } else if s.eq_ignore_ascii_case("linux") {
+            Ok(Self::Linux)
+        } else if s.eq_ignore_ascii_case("windows") {
+            Ok(Self::Windows)
+        } else if s.eq_ignore_ascii_case("web") {
+            Ok(Self::Web)
+        } else if s.eq_ignore_ascii_case("ios-sim") {
+            Ok(Self::IosSim)
+        } else if s.eq_ignore_ascii_case("android") {
+            Ok(Self::Android)
+        } else {
+            Err(format!(
+                "unknown --target '{s}' (expected one of: macos, linux, windows, web, ios-sim, android)"
+            ))
+        }
+    }
+
+    pub(crate) fn host_default() -> Result<Self, String> {
+        match env::consts::OS {
+            "macos" => Ok(Self::Macos),
+            "linux" => Ok(Self::Linux),
+            "windows" => Ok(Self::Windows),
+            other => Err(format!(
+                "unsupported host OS '{other}' for default target; pass --target <macos|linux|windows|web>"
+            )),
+        }
+    }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Macos => "macos",
+            Self::Linux => "linux",
+            Self::Windows => "windows",
+            Self::Web => "web",
+            Self::IosSim => "ios-sim",
+            Self::Android => "android",
+        }
+    }
+}
+
+/// CLI options for `nve build`.
+#[derive(Debug, Clone)]
+pub(crate) struct AppBuildOptions {
+    pub app_path: Option<PathBuf>,
+    pub package: Option<String>,
+    pub target: Option<String>,
+    pub shell: Option<String>,
+    pub release: bool,
+    pub out: Option<PathBuf>,
+    pub sdk_root: Option<PathBuf>,
+    pub dry_run: bool,
+}
+
+/// CLI options for `nve run`.
+#[derive(Debug, Clone)]
+pub(crate) struct AppRunOptions {
+    pub app_path: Option<PathBuf>,
+    pub package: Option<String>,
+    pub target: Option<String>,
+    pub shell: Option<String>,
+    pub release: bool,
+    pub sdk_root: Option<PathBuf>,
+    pub http_port: u16,
+    pub dry_run: bool,
+    pub shell_args: Vec<String>,
+}
+
+/// Resolved target + shell + output directory for a build or run invocation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedBuildPlan {
+    pub target: BuildTarget,
+    pub shell: Option<HostShell>,
+    pub out_dir: PathBuf,
+    pub release: bool,
+}
+
+/// Concrete artifacts emitted by a live `nve build`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum BuiltAppArtifact {
+    MacosApp { app_bundle: PathBuf, executable: PathBuf, dylib: PathBuf, bundle_id: String },
+    DesktopStaged { shell_binary: PathBuf, app_dylib: PathBuf, shell: HostShell },
+    WebBundle { pwa_dir: PathBuf, extension_dir: Option<PathBuf> },
+}
+
+/// Resolves the target shell (explicit CLI `--shell` > `nve.toml [app.shell]` > OS default) and
+/// validates target/shell compatibility.
+pub(crate) fn resolve_target_and_shell(
+    target_opt: Option<&str>,
+    shell_opt: Option<&str>,
+    manifest: &NveManifest,
+) -> Result<(BuildTarget, Option<HostShell>), String> {
+    let target = match target_opt {
+        Some(raw) => BuildTarget::parse(raw)?,
+        None => BuildTarget::host_default()?,
+    };
+    let explicit_shell = shell_opt.map(HostShell::parse).transpose()?;
+
+    let shell = match target {
+        BuildTarget::Macos => {
+            let chosen = match explicit_shell {
+                Some(s) => s,
+                None => match manifest.app.shell.macos.as_deref() {
+                    Some(raw) => HostShell::parse(raw)?,
+                    None => HostShell::Macos,
+                },
+            };
+            if !matches!(chosen, HostShell::Macos | HostShell::Skia) {
+                return Err(format!(
+                    "--shell '{}' is not valid for --target macos (expected: macos, skia)",
+                    chosen.as_str()
+                ));
+            }
+            Some(chosen)
+        }
+        BuildTarget::Linux => {
+            let chosen = match explicit_shell {
+                Some(s) => s,
+                None => match manifest.app.shell.linux.as_deref() {
+                    Some(raw) => HostShell::parse(raw)?,
+                    None => HostShell::Gtk,
+                },
+            };
+            if !matches!(chosen, HostShell::Gtk | HostShell::Qt | HostShell::Skia) {
+                return Err(format!(
+                    "--shell '{}' is not valid for --target linux (expected: gtk, qt, skia)",
+                    chosen.as_str()
+                ));
+            }
+            Some(chosen)
+        }
+        BuildTarget::Windows => {
+            let chosen = match explicit_shell {
+                Some(s) => s,
+                None => match manifest.app.shell.windows.as_deref() {
+                    Some(raw) => HostShell::parse(raw)?,
+                    None => HostShell::Windows,
+                },
+            };
+            if !matches!(chosen, HostShell::Windows | HostShell::Skia) {
+                return Err(format!(
+                    "--shell '{}' is not valid for --target windows (expected: windows, skia)",
+                    chosen.as_str()
+                ));
+            }
+            Some(chosen)
+        }
+        BuildTarget::Web | BuildTarget::IosSim | BuildTarget::Android => {
+            if let Some(s) = explicit_shell {
+                return Err(format!(
+                    "--shell '{}' is not applicable for --target {}",
+                    s.as_str(),
+                    target.as_str()
+                ));
+            }
+            None
+        }
+    };
+    Ok((target, shell))
+}
+
+/// Computes the per-app output directory (`--out` or `<target_dir>/nve-apps/<lib_name>/<seg>/`).
+pub(crate) fn resolved_out_dir(
+    target_dir: &Path,
+    lib_name: &str,
+    target: BuildTarget,
+    shell: Option<HostShell>,
+    out_override: Option<&Path>,
+) -> Result<PathBuf, String> {
+    if let Some(custom) = out_override {
+        return absolutize_path(custom);
+    }
+    let seg = match shell {
+        Some(s) => format!("{}-{}", target.as_str(), s.as_str()),
+        None => target.as_str().to_owned(),
+    };
+    Ok(target_dir.join("nve-apps").join(lib_name).join(seg))
+}
+
+pub(crate) fn app_cdylib_spec(app: &AppContext, release: bool, suffix: &str) -> BuildArtifactSpec {
+    BuildArtifactSpec {
+        manifest_path: Some(app.manifest_path.clone()),
+        working_dir: app.manifest_dir.clone(),
+        package: app.package_name.clone(),
+        package_id: app.package_id.clone(),
+        artifact_name: app.lib_name.clone(),
+        kind: ArtifactKind::Cdylib,
+        crate_type_override: None,
+        target_triple: None,
+        no_default_features: false,
+        features: Vec::new(),
+        release,
+        locked: app.has_lockfile,
+        target_dir: Some(app.target_directory.clone()),
+        env: BTreeMap::new(),
+        expected_suffix: suffix.to_owned(),
+    }
+}
+
+pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpec {
+    BuildArtifactSpec {
+        manifest_path: Some(app.manifest_path.clone()),
+        working_dir: app.manifest_dir.clone(),
+        package: app.package_name.clone(),
+        package_id: app.package_id.clone(),
+        artifact_name: app.lib_name.clone(),
+        kind: ArtifactKind::Cdylib,
+        crate_type_override: None,
+        target_triple: Some(WASM_TARGET.to_owned()),
+        no_default_features: true,
+        features: vec!["web".to_owned()],
+        release,
+        locked: app.has_lockfile,
+        target_dir: Some(app.target_directory.clone()),
+        env: BTreeMap::new(),
+        expected_suffix: ".wasm".to_owned(),
+    }
+}
+
+/// Computes CLI launch arguments passed to a Linux/Windows host shell binary.
+pub(crate) fn desktop_shell_launch_args(
+    shell: HostShell,
+    dylib_path: &Path,
+    manifest: &NveManifest,
+    extra_args: &[String],
+) -> Vec<String> {
+    let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
+    if manifest.app.presence != AppPresenceConfig::Standard {
+        args.push("--presence".to_owned());
+        args.push(manifest.app.presence.as_str().to_owned());
+    }
+    if let Some(w) = manifest.app.width {
+        args.push("--width".to_owned());
+        args.push(w.to_string());
+    }
+    if let Some(h) = manifest.app.height {
+        args.push("--height".to_owned());
+        args.push(h.to_string());
+    }
+    if shell == HostShell::Skia {
+        args.push("--no-ws".to_owned());
+    }
+    args.extend(extra_args.iter().cloned());
+    args
+}
+
+fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
+    let required = match target {
+        BuildTarget::Macos => "macos",
+        BuildTarget::Linux => "linux",
+        BuildTarget::Windows => "windows",
+        _ => return Ok(()),
+    };
+    if env::consts::OS != required {
+        return Err(format!(
+            "cannot build native --target {} on host OS '{}' (use --dry-run to inspect the plan)",
+            target.as_str(),
+            env::consts::OS
+        ));
+    }
+    Ok(())
+}
+
+fn execute_build(
+    app: &AppContext,
+    sdk_root: &NveSdkRoot,
+    manifest: &NveManifest,
+    plan: &ResolvedBuildPlan,
+) -> Result<BuiltAppArtifact, String> {
+    match plan.target {
+        BuildTarget::IosSim => Err(
+            "--target ios-sim is not implemented yet (planned for Slice 2); use `nve xcframework` for Apple Tier-3 staticlibs".to_owned(),
+        ),
+        BuildTarget::Android => {
+            Err("--target android is not implemented yet (planned for Slice 3)".to_owned())
+        }
+        BuildTarget::Web => {
+            let web = build_web_app(app, sdk_root, manifest, &plan.out_dir, plan.release)?;
+            Ok(BuiltAppArtifact::WebBundle {
+                pwa_dir: web.pwa_dir,
+                extension_dir: web.extension_dir,
+            })
+        }
+        BuildTarget::Macos => {
+            ensure_matching_host_os(BuildTarget::Macos)?;
+            let shell = plan.shell.ok_or_else(|| "missing macOS host shell".to_owned())?;
+            println!("==> Building app cdylib '{}'...", app.package_name);
+            let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
+            let host = ensure_host_shell(
+                sdk_root,
+                &app.target_directory,
+                shell,
+                plan.release,
+                &app.host_modules,
+            )?;
+            let info = app.manifest_app_info();
+            println!("==> Packaging macOS .app bundle...");
+            let bundle = package_macos_app_bundle(
+                &plan.out_dir,
+                manifest,
+                &info,
+                shell,
+                &host.binary_path,
+                &dylib,
+            )?;
+            Ok(BuiltAppArtifact::MacosApp {
+                app_bundle: bundle.app_bundle,
+                executable: bundle.executable_path,
+                dylib: bundle.dylib_path,
+                bundle_id: bundle.bundle_id,
+            })
+        }
+        BuildTarget::Linux | BuildTarget::Windows => {
+            ensure_matching_host_os(plan.target)?;
+            let shell = plan.shell.ok_or_else(|| "missing desktop host shell".to_owned())?;
+            println!("==> Building app cdylib '{}'...", app.package_name);
+            let dylib = build_artifact(&app_cdylib_spec(app, plan.release, env::consts::DLL_SUFFIX))?;
+            let host = ensure_host_shell(
+                sdk_root,
+                &app.target_directory,
+                shell,
+                plan.release,
+                &app.host_modules,
+            )?;
+            fs::create_dir_all(&plan.out_dir)
+                .map_err(|e| format!("failed to create '{}': {e}", plan.out_dir.display()))?;
+            let shell_name = host
+                .binary_path
+                .file_name()
+                .ok_or_else(|| format!("invalid shell path '{}'", host.binary_path.display()))?;
+            let dylib_name = dylib
+                .file_name()
+                .ok_or_else(|| format!("invalid dylib path '{}'", dylib.display()))?;
+            let staged_shell = plan.out_dir.join(shell_name);
+            let staged_dylib = plan.out_dir.join(dylib_name);
+            copy_file_ensuring_parent(&host.binary_path, &staged_shell)?;
+            copy_file_ensuring_parent(&dylib, &staged_dylib)?;
+            if let Some(a11y_dll) = &host.a11y_dll_path
+                && let Some(name) = a11y_dll.file_name()
+            {
+                copy_file_ensuring_parent(a11y_dll, &plan.out_dir.join(name))?;
+            }
+            Ok(BuiltAppArtifact::DesktopStaged {
+                shell_binary: staged_shell,
+                app_dylib: staged_dylib,
+                shell,
+            })
+        }
+    }
+}
+
+pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
+    let selector = AppSelector { app_path: opts.app_path, package: opts.package };
+    let (app, sdk_root) = resolve_app_and_sdk(&selector, opts.sdk_root.as_deref(), cwd)?;
+    let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
+    let (target, shell) =
+        resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
+    let out_dir =
+        resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, opts.out.as_deref())?;
+    let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
+
+    if opts.dry_run {
+        return Ok(format_app_plan(&app, &sdk_root, &manifest, &plan, None, &[]));
+    }
+
+    let built = execute_build(&app, &sdk_root, &manifest, &plan)?;
+    let mut summary = String::from("==> Build complete:\n");
+    match built {
+        BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id } => {
+            summary.push_str(&format!(
+                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n    dylib:     {}\n",
+                app_bundle.display(),
+                executable.display(),
+                dylib.display(),
+            ));
+        }
+        BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
+            summary.push_str(&format!(
+                "    shell: {}\n    dylib: {}\n",
+                shell_binary.display(),
+                app_dylib.display(),
+            ));
+        }
+        BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
+            summary.push_str(&format!("    pwa: {}\n", pwa_dir.display()));
+            if let Some(ext) = extension_dir {
+                summary.push_str(&format!("    ext: {}\n", ext.display()));
+            }
+        }
+    }
+    Ok(summary)
+}
+
+pub(crate) fn run_run_command(opts: AppRunOptions, cwd: &Path) -> Result<String, String> {
+    let selector = AppSelector { app_path: opts.app_path, package: opts.package };
+    let (app, sdk_root) = resolve_app_and_sdk(&selector, opts.sdk_root.as_deref(), cwd)?;
+    let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
+    let (target, shell) =
+        resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
+    let out_dir = resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, None)?;
+    let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
+
+    if opts.dry_run {
+        return Ok(format_app_plan(
+            &app,
+            &sdk_root,
+            &manifest,
+            &plan,
+            Some(opts.http_port),
+            &opts.shell_args,
+        ));
+    }
+
+    let built = execute_build(&app, &sdk_root, &manifest, &plan)?;
+    match built {
+        BuiltAppArtifact::MacosApp { app_bundle, .. } => {
+            let mut cmd = Command::new("open");
+            cmd.args(["-W", "-n"]).arg(&app_bundle);
+            if !opts.shell_args.is_empty() {
+                cmd.arg("--args").args(&opts.shell_args);
+            }
+            println!("==> Launching {}...", app_bundle.display());
+            let status = cmd.status().map_err(|e| format!("failed to spawn `open`: {e}"))?;
+            if !status.success() {
+                return Err(format!("app exited with {status}"));
+            }
+            Ok(String::new())
+        }
+        BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, shell } => {
+            let args = desktop_shell_launch_args(shell, &app_dylib, &manifest, &opts.shell_args);
+            println!("==> Launching {}...", shell_binary.display());
+            let status = Command::new(&shell_binary)
+                .args(&args)
+                .status()
+                .map_err(|e| format!("failed to spawn '{}': {e}", shell_binary.display()))?;
+            if !status.success() {
+                return Err(format!("app exited with {status}"));
+            }
+            Ok(String::new())
+        }
+        BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
+            let addr = ("127.0.0.1", opts.http_port);
+            let listener = TcpListener::bind(addr).map_err(|e| {
+                format!("failed to bind http://127.0.0.1:{}: {e}", opts.http_port)
+            })?;
+            let bound_port = listener.local_addr().map(|a| a.port()).unwrap_or(opts.http_port);
+            println!("==> Serving {} at http://localhost:{bound_port}/", pwa_dir.display());
+            if let Some(ext) = extension_dir {
+                println!("    Extension (MV3): {}", ext.display());
+            }
+            crate::static_http::serve(listener, pwa_dir, Arc::new(RwLock::new(())), None);
+            Ok(String::new())
+        }
+    }
+}
+
+pub(crate) fn cmd_build(opts: AppBuildOptions) {
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match run_build_command(opts, &cwd) {
+        Ok(report) => print!("{report}"),
+        Err(err) => {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+    }
+}
+
+pub(crate) fn cmd_run(opts: AppRunOptions) {
+    let cwd = env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match run_run_command(opts, &cwd) {
+        Ok(report) => print!("{report}"),
+        Err(err) => {
+            eprintln!("error: {err}");
+            std::process::exit(1);
+        }
+    }
+}

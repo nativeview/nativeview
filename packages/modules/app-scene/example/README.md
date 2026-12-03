@@ -19,53 +19,54 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo clippy --manifest-path packages/modules
 
 ## Platform Builds & Run Commands
 
+Desktop and Web builds are driven directly from `Cargo.toml` + `nve.toml` via `cargo nve build` / `cargo nve run`:
+
 ### macOS (AppKit `.app` bundle + Skia Shell)
 
 ```bash
-# Build & verify macos/build/NveAppSceneDemo.app (pass --run to launch):
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 ./packages/modules/app-scene/example/macos/build-macos.sh --debug
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 ./packages/modules/app-scene/example/macos/build-macos.sh --debug --run
+# Build & verify real Mach-O NveAppSceneDemo.app (AppKit shell or Skia shell):
+cargo nve build packages/modules/app-scene/example --shell macos
+cargo nve build packages/modules/app-scene/example --shell skia
 
-# Run directly in nve-skia-shell with adaptive presence:
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 ./packages/modules/app-scene/example/macos/run-skia.sh --debug
+# Build & launch directly:
+cargo nve run packages/modules/app-scene/example --shell macos
+cargo nve run packages/modules/app-scene/example --shell skia
 ```
 
 ### iOS / iPadOS Simulator
 
 ```bash
 # Build & verify ios/build/NveAppSceneDemo.app (UIApplicationSupportsMultipleScenes = YES):
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 ./packages/modules/app-scene/example/ios/build-simulator.sh --debug
+./packages/modules/app-scene/example/ios/build-simulator.sh --debug
 ```
 
 ### Android (Jetpack Compose + `AndroidAppSceneHost`)
 
 ```bash
 # Cross-compile arm64-v8a libraries and assemble debug APK:
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 ./packages/modules/app-scene/example/android/build-apk.sh --debug
+./packages/modules/app-scene/example/android/build-apk.sh --debug
 ```
 
 ### Web (Browser Extension MV3 + PWA)
 
 ```bash
-# Build wasm32-unknown-unknown + emit web/dist/extension/ and web/dist/pwa/:
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 ./packages/modules/app-scene/example/web/build-web.sh --debug
+# Build wasm32-unknown-unknown + emit pwa/ and MV3 extension/:
+cargo nve build packages/modules/app-scene/example -t web
 
-# Serve the PWA locally:
-python3 -m http.server 8091 -d packages/modules/app-scene/example/web/dist/pwa
+# Build and serve the PWA locally on http://localhost:8091/:
+cargo nve run packages/modules/app-scene/example -t web --http-port 8091
 ```
 
 ### Windows (Win32 Native Shell or Skia Shell)
 
 ```powershell
-# Build & stage windows/build/app/ (add -Run to launch; -Shell windows|skia):
-.\packages\modules\app-scene\example\windows\build-windows.ps1 -DebugBuild -Shell windows
-.\packages\modules\app-scene\example\windows\build-windows.ps1 -DebugBuild -Shell skia -Run
+cargo nve build packages/modules/app-scene/example -t windows --shell windows
+cargo nve run packages/modules/app-scene/example -t windows --shell skia
 ```
 
 ### Linux (GTK4 / Qt6 / Skia Shell)
 
 ```bash
-# Build & run with selected shell (--shell gtk|qt|skia, --build-only to skip launch):
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 ./packages/modules/app-scene/example/linux/run-linux.sh --debug --shell gtk --build-only
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 ./packages/modules/app-scene/example/linux/run-linux.sh --debug --shell skia
+cargo nve build packages/modules/app-scene/example -t linux --shell gtk
+cargo nve run packages/modules/app-scene/example -t linux --shell skia
 ```

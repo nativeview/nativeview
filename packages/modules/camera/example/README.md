@@ -20,25 +20,24 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo check --manifest-path packages/modules/
 
 ## Platform Builds & Run Instructions
 
+Desktop and Web builds auto-detect `nve-camera` via `[package.metadata.nve] host_module = "camera"` and read usage descriptions, entitlements, and default shell settings from `nve.toml`:
+
 ### 1. macOS AppKit `.app` (Live `AVCaptureVideoPreviewLayer` Webcam)
 
-Builds `libnve_camera_demo.dylib` + `nve_macos_shell` (`-DNVE_ENABLE_CAMERA=ON`), embeds `NSCameraUsageDescription` / `NSMicrophoneUsageDescription`, and ad-hoc signs with camera & microphone entitlements:
+Builds `libnve_camera_demo.dylib` + cached `nve_macos_shell` (`-DNVE_MODULES=camera`), embeds `NSCameraUsageDescription` / `NSMicrophoneUsageDescription`, and ad-hoc signs with camera & microphone entitlements:
 
 ```bash
-./packages/modules/camera/example/macos/build-macos.sh --debug
-./packages/modules/camera/example/macos/build-macos.sh --debug --run
+cargo nve build packages/modules/camera/example --shell macos
+cargo nve run packages/modules/camera/example --shell macos
 ```
 
 ### 2. macOS Skia Metal `.app` (Live Zero-Copy `CVPixelBuffer` → Metal Texture Webcam)
 
-Packages `nve-skia-shell` + `libnve_camera_demo.dylib` into `macos/build/NveCameraDemoSkia.app` with `NSCameraUsageDescription` / `NSMicrophoneUsageDescription` and TCC camera/audio entitlements so macOS grants live hardware capture without aborting:
+Packages `nve-skia-shell` + `libnve_camera_demo.dylib` into a signed `.app` bundle (`dev.nve.camera.demo.skia`) with `NSCameraUsageDescription` / `NSMicrophoneUsageDescription` and TCC camera/audio entitlements:
 
 ```bash
-# Build & validate bundle only:
-./packages/modules/camera/example/macos/run-skia.sh --debug --build-only
-
-# Build & launch:
-./packages/modules/camera/example/macos/run-skia.sh --debug
+cargo nve build packages/modules/camera/example --shell skia
+cargo nve run packages/modules/camera/example --shell skia
 ```
 
 ### 3. iOS Simulator `.app` (Full UI + Live AVFoundation Capabilities & Permissions)
@@ -60,8 +59,8 @@ To test real iPhone/iPad lenses (`Wide` / `Ultra-Wide` / `Telephoto` / `TrueDept
 ```bash
 # 1. Cross-compile the Rust staticlib & runtime for physical arm64 iOS:
 rustup target add aarch64-apple-ios
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo build --manifest-path packages/modules/camera/example/Cargo.toml --lib --target aarch64-apple-ios --release
-RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch64-apple-ios --release
+cargo build --manifest-path packages/modules/camera/example/Cargo.toml --lib --target aarch64-apple-ios --release
+cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch64-apple-ios --release
 
 # 2. Link with `xcrun --sdk iphoneos clang++ -target arm64-apple-ios17.0` using the same
 #    `-DNVE_ENABLE_CAMERA=1` sources and frameworks as `ios/build-simulator.sh`, embed your
@@ -75,24 +74,24 @@ RUSTC_WRAPPER= CARGO_INCREMENTAL=0 cargo rustc --locked -p nve-runtime --lib --c
 ### 5. Web (`getUserMedia` + `CameraWebSystem`)
 
 ```bash
-./packages/modules/camera/example/web/build-web.sh --debug
+cargo nve build packages/modules/camera/example -t web
 # Serve over localhost (browsers require a secure context for navigator.mediaDevices.getUserMedia):
-python3 -m http.server 8092 -d packages/modules/camera/example/web/dist
+cargo nve run packages/modules/camera/example -t web --http-port 8092
 ```
 
 ### 6. Windows (Media Foundation + Win32 Native Shell or Skia Shell)
 
 ```powershell
-.\packages\modules\camera\example\windows\build-windows.ps1 -DebugBuild -Shell windows
-.\packages\modules\camera\example\windows\build-windows.ps1 -DebugBuild -Shell skia -Run
+cargo nve build packages/modules/camera/example -t windows --shell windows
+cargo nve run packages/modules/camera/example -t windows --shell skia
 ```
 
-### 7. Linux (V4L2 / PipeWire + Skia Shell)
+### 7. Linux (V4L2 / PipeWire + Skia / GTK4 / Qt6 Shell)
 
-`--shell skia` (default) is the full Linux camera runner with live preview and capture (`nve-camera-skia`). `--shell gtk` and `--shell qt` pass `-DNVE_ENABLE_CAMERA=ON` via `NveOsModules.cmake` for Direct-FFI camera control-plane builds.
+`nve.toml` sets `[app.shell] linux = "skia"` as the default Linux runner with live preview and capture (`nve-camera-skia`). Override with `--shell gtk` or `--shell qt` to build CMake hosts with `-DNVE_MODULES=camera`.
 
 ```bash
-./packages/modules/camera/example/linux/run-linux.sh --debug --shell skia
-./packages/modules/camera/example/linux/run-linux.sh --debug --shell gtk --build-only
-./packages/modules/camera/example/linux/run-linux.sh --debug --shell qt --build-only
+cargo nve run packages/modules/camera/example -t linux
+cargo nve build packages/modules/camera/example -t linux --shell gtk
+cargo nve build packages/modules/camera/example -t linux --shell qt
 ```

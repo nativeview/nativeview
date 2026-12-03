@@ -396,6 +396,80 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         _ => panic!("expected Prerender --manifest-path"),
     }
 
+    // `nve build` and `nve run`
+    match Cli::try_parse_from([
+        "nve",
+        "build",
+        "packages/modules/camera/example",
+        "-t",
+        "macos",
+        "--shell",
+        "skia",
+        "--release",
+        "--out",
+        "/tmp/cam-out",
+        "--sdk-root",
+        "/opt/nve",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Build {
+            app_path,
+            package,
+            target,
+            shell,
+            release,
+            out,
+            sdk_root,
+            dry_run,
+        } => {
+            assert_eq!(app_path, Some(PathBuf::from("packages/modules/camera/example")));
+            assert!(package.is_none());
+            assert_eq!(target.as_deref(), Some("macos"));
+            assert_eq!(shell.as_deref(), Some("skia"));
+            assert!(release);
+            assert_eq!(out, Some(PathBuf::from("/tmp/cam-out")));
+            assert_eq!(sdk_root, Some(PathBuf::from("/opt/nve")));
+            assert!(dry_run);
+        }
+        _ => panic!("expected Build"),
+    }
+
+    match Cli::try_parse_from([
+        "nve",
+        "run",
+        "packages/modules/app-scene/example",
+        "--target",
+        "web",
+        "--http-port",
+        "8095",
+        "--dry-run",
+        "--",
+        "--width",
+        "1200",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Run {
+            app_path,
+            target,
+            http_port,
+            dry_run,
+            shell_args,
+            ..
+        } => {
+            assert_eq!(app_path, Some(PathBuf::from("packages/modules/app-scene/example")));
+            assert_eq!(target.as_deref(), Some("web"));
+            assert_eq!(http_port, 8095);
+            assert!(dry_run);
+            assert_eq!(shell_args, vec!["--width", "1200"]);
+        }
+        _ => panic!("expected Run"),
+    }
+
     // Invalid invocations must be rejected cleanly.
     assert!(Cli::try_parse_from(["nve"]).is_err());
     assert!(Cli::try_parse_from(["nve", "unknown"]).is_err());

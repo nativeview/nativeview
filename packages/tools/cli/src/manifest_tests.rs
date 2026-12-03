@@ -1,0 +1,181 @@
+use serde_json::Value;
+
+use super::{
+    AppPresenceConfig, EntitlementValue, ManifestAppInfo, ManifestError, NveManifest,
+};
+
+fn sample_info() -> ManifestAppInfo {
+    ManifestAppInfo::new("nve-example-camera-demo", "0.1.0", "nve_camera_demo")
+}
+
+#[test]
+fn parses_defaults_and_full_manifest_schema() {
+    let empty = NveManifest::parse_toml("").expect("empty nve.toml uses defaults");
+    assert_eq!(empty, NveManifest::default());
+    assert_eq!(empty.resolved_name(&sample_info()), "nve-example-camera-demo");
+    assert_eq!(empty.resolved_id(&sample_info()), "dev.nve.nve.camera.demo");
+    assert_eq!(empty.resolved_executable(&sample_info()), "nve_camera_demo");
+
+    let full = NveManifest::parse_toml(
+        r#"
+[app]
+name = "NVE Camera Demo"
+id = "dev.nve.camera.demo"
+presence = "adaptive"
+width = 920
+height = 860
+multi_scene = true
+pip = true
+
+[app.shell]
+macos = "skia"
+linux = "qt"
+windows = "windows"
+
+[apple]
+min_macos = "14.0"
+min_ios = "17.0"
+url_schemes = ["nvecam"]
+
+[apple.usage_descriptions]
+NSCameraUsageDescription = "Live preview & capture."
+NSMicrophoneUsageDescription = "Audio recording."
+
+[apple.entitlements]
+"com.apple.security.device.camera" = true
+"com.apple.security.app-sandbox" = false
+"com.apple.security.application-groups" = ["group.dev.nve.demo"]
+
+[android]
+min_sdk = 26
+target_sdk = 35
+permissions = ["android.permission.CAMERA", "android.permission.RECORD_AUDIO"]
+
+[web]
+root = "web"
+index = "index.html"
+
+[web.extension]
+name = "Camera Companion"
+popup = "popup.html"
+service_worker = "background.js"
+assets = ["popup.js"]
+"#,
+    )
+    .expect("full manifest parses");
+
+    assert_eq!(full.app.presence, AppPresenceConfig::Adaptive);
+    assert_eq!(full.resolved_executable(&sample_info()), "NVECameraDemo");
+    assert_eq!(full.app.shell.macos.as_deref(), Some("skia"));
+    assert_eq!(full.app.shell.linux.as_deref(), Some("qt"));
+    assert_eq!(full.app.shell.windows.as_deref(), Some("windows"));
+    assert_eq!(
+        full.apple.entitlements.get("com.apple.security.application-groups"),
+        Some(&EntitlementValue::Array(vec!["group.dev.nve.demo".to_owned()]))
+    );
+}
+
+#[test]
+fn emits_complete_macos_ios_entitlements_android_and_mv3_manifests() {
+    let manifest = NveManifest::parse_toml(
+        r#"
+[app]
+name = "NVE \"Demo\" <A&B>"
+id = "dev.nve.demo"
+executable = "NveDemo"
+presence = "adaptive"
+width = 920
+height = 860
+multi_scene = true
+pip = true
+
+[apple]
+url_schemes = ["nvedemo"]
+
+[apple.usage_descriptions]
+NSCameraUsageDescription = "Camera & video"
+
+[apple.entitlements]
+"com.apple.security.device.camera" = true
+"com.apple.developer.team-identifier" = "TEAM123"
+"com.apple.security.application-groups" = ["group.dev.nve"]
+
+[android]
+permissions = ["android.permission.CAMERA"]
+
+[web.extension]
+popup = "popup.html"
+service_worker = "background.js"
+assets = ["popup.js"]
+"#,
+    )
+    .unwrap();
+    let info = sample_info();
+
+    let mac_plist = manifest.emit_macos_info_plist(&info, Some("dev.nve.demo.skia"));
+    assert!(mac_plist.contains("<string>dev.nve.demo.skia</string>"));
+    assert!(mac_plist.contains("<string>NVE &quot;Demo&quot; &lt;A&amp;B&gt;</string>"));
+    assert!(mac_plist.contains("<key>LSUIElement</key>\n  <true/>"));
+    assert!(mac_plist.contains("<key>NSSupportsAutomaticTermination</key>\n  <false/>"));
+    assert!(mac_plist.contains("<key>NvePresence</key>\n  <string>adaptive</string>"));
+    assert!(mac_plist.contains("<key>NveWindowWidth</key>\n  <integer>920</integer>"));
+    assert!(mac_plist.contains("<key>NveWindowHeight</key>\n  <integer>860</integer>"));
+    assert!(mac_plist.contains("<key>NSCameraUsageDescription</key>\n  <string>Camera &amp; video</string>"));
+    assert!(mac_plist.contains("<string>nvedemo</string>"));
+
+    let ios_plist = manifest.emit_ios_info_plist(&info);
+    assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n    <true/>"));
+    assert!(ios_plist.contains("<key>UISceneDelegateClassName</key>\n          <string>NveIosSceneDelegate</string>"));
+
+    let ent_plist = manifest.emit_apple_entitlements_plist().expect("entitlements");
+    assert!(ent_plist.contains("<key>com.apple.security.device.camera</key>\n  <true/>"));
+    assert!(ent_plist.contains("<key>com.apple.developer.team-identifier</key>\n  <string>TEAM123</string>"));
+    assert!(ent_plist.contains("<string>group.dev.nve</string>"));
+    assert!(NveManifest::default().emit_apple_entitlements_plist().is_none());
+
+    let android = manifest.emit_android_manifest_xml(&info);
+    assert!(android.contains("android.permission.INTERNET"));
+    assert!(android.contains("android.permission.CAMERA"));
+    assert!(android.contains("android:extractNativeLibs=\"true\""));
+    assert!(android.contains("android:enableOnBackInvokedCallback=\"true\""));
+    assert!(android.contains("android:windowSoftInputMode=\"adjustNothing|stateHidden\""));
+    assert!(android.contains("android:resizeableActivity=\"true\""));
+    assert!(android.contains("android:supportsPictureInPicture=\"true\""));
+    assert!(android.contains("android:scheme=\"https\""));
+
+    let mv3 = manifest.emit_web_mv3_manifest_json(&info).expect("mv3 json");
+    let parsed: Value = serde_json::from_str(&mv3).expect("valid json");
+    assert_eq!(parsed["manifest_version"], 3);
+    assert_eq!(parsed["version"], "0.1.0");
+    assert_eq!(parsed["action"]["default_popup"], "popup.html");
+    assert_eq!(parsed["background"]["service_worker"], "background.js");
+    assert_eq!(parsed["background"]["type"], "module");
+    assert_eq!(
+        parsed["content_security_policy"]["extension_pages"],
+        "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+    );
+}
+
+#[test]
+fn rejects_unknown_fields_and_invalid_values() {
+    assert!(matches!(
+        NveManifest::parse_toml("[app_scene]\npresence = \"adaptive\"\n"),
+        Err(ManifestError::TomlParse(_))
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[app]\npresence = \"menubar\"\n"),
+        Err(ManifestError::InvalidField { field: "app.presence", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[app.shell]\nmacos = \"gtk\"\n"),
+        Err(ManifestError::InvalidField { field: "app.shell.macos", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[web.extension]\npopup = \"../evil.html\"\n"),
+        Err(ManifestError::InvalidField { field: "web.extension.popup", .. })
+    ));
+    assert!(matches!(
+        NveManifest::default().emit_web_mv3_manifest_json(&sample_info()),
+        Err(ManifestError::InvalidField { field: "web.extension", .. })
+    ));
+}

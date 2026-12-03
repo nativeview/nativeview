@@ -65,6 +65,11 @@ debug = 1
 opt-level = 2
 debug = 0
 
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "unwind"
+
 [patch.crates-io]
 dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
 dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }

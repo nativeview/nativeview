@@ -588,37 +588,60 @@ fn lifetime_session_guard_rejects_stale_callbacks_after_stop_or_epoch_bump() {
 }
 
 #[test]
-fn apple_manifests_and_scripts_declare_camera_and_microphone_usage_descriptions() {
+fn nve_toml_and_ios_manifests_declare_camera_and_microphone_usage_descriptions() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+
+    let raw = std::fs::read_to_string(root.join("nve.toml"))
+        .expect("camera nve.toml must be readable");
+    let doc: toml::Value = toml::from_str(&raw).expect("camera nve.toml must parse as TOML");
+    let app = doc
+        .get("app")
+        .and_then(toml::Value::as_table)
+        .expect("camera nve.toml must define [app]");
+    assert_eq!(app.get("id").and_then(toml::Value::as_str), Some("dev.nve.camera.demo"));
+    assert_eq!(app.get("executable").and_then(toml::Value::as_str), Some("NveCameraDemo"));
+    assert_eq!(app.get("width").and_then(toml::Value::as_integer), Some(920));
+    assert_eq!(app.get("height").and_then(toml::Value::as_integer), Some(860));
+    assert_eq!(
+        app.get("shell").and_then(|s| s.get("linux")).and_then(toml::Value::as_str),
+        Some("skia")
+    );
+
+    let usage = doc
+        .get("apple")
+        .and_then(|a| a.get("usage_descriptions"))
+        .and_then(toml::Value::as_table)
+        .expect("camera nve.toml must define [apple.usage_descriptions]");
+    assert!(usage.contains_key("NSCameraUsageDescription"));
+    assert!(usage.contains_key("NSMicrophoneUsageDescription"));
+
+    let entitlements = doc
+        .get("apple")
+        .and_then(|a| a.get("entitlements"))
+        .and_then(toml::Value::as_table)
+        .expect("camera nve.toml must define [apple.entitlements]");
+    assert_eq!(
+        entitlements
+            .get("com.apple.security.device.camera")
+            .and_then(toml::Value::as_bool),
+        Some(true)
+    );
+    assert_eq!(
+        entitlements
+            .get("com.apple.security.device.audio-input")
+            .and_then(toml::Value::as_bool),
+        Some(true)
+    );
 
     let ios_plist = std::fs::read_to_string(root.join("ios/Info.plist"))
         .expect("ios/Info.plist must be readable");
     assert!(ios_plist.contains("<key>NSCameraUsageDescription</key>"));
     assert!(ios_plist.contains("<key>NSMicrophoneUsageDescription</key>"));
 
-    let macos_build = std::fs::read_to_string(root.join("macos/build-macos.sh"))
-        .expect("macos/build-macos.sh must be readable");
-    assert!(macos_build.contains("<key>NSCameraUsageDescription</key>"));
-    assert!(macos_build.contains("<key>NSMicrophoneUsageDescription</key>"));
-    assert!(macos_build.contains("-DNVE_ENABLE_CAMERA=ON"));
-    assert!(macos_build.contains("-DNVE_HOST_SANITIZE=OFF"));
-    assert!(macos_build.contains("--identifier dev.nve.camera.demo"));
-
-    let skia_script = std::fs::read_to_string(root.join("macos/run-skia.sh"))
-        .expect("macos/run-skia.sh must be readable");
-    assert!(skia_script.contains("<key>NSCameraUsageDescription</key>"));
-    assert!(skia_script.contains("<key>NSMicrophoneUsageDescription</key>"));
-    assert!(skia_script.contains("--identifier dev.nve.camera.demo.skia"));
-    assert!(skia_script.contains("-psn_*"));
-
-    let entitlements = std::fs::read_to_string(root.join("macos/entitlements.plist"))
-        .expect("macos/entitlements.plist must be readable");
-    assert!(entitlements.contains("<key>com.apple.security.device.camera</key>"));
-    assert!(entitlements.contains("<key>com.apple.security.device.audio-input</key>"));
-
     let ios_script = std::fs::read_to_string(root.join("ios/build-simulator.sh"))
         .expect("ios/build-simulator.sh must be readable");
     assert!(ios_script.contains("-DNVE_ENABLE_CAMERA=1"));
     assert!(ios_script.contains("NveAppleCamera.mm"));
     assert!(ios_script.contains("needs_rebuild"));
+    assert!(root.join("web/index.html").is_file());
 }

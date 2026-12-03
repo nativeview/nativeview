@@ -1,23 +1,22 @@
 //! Unit and CLI parsing tests for Apple Tier-3 build recipes (`tvos`, `visionos`, `watchos`).
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
-use nve_cli::app_scene_manifest::{load_app_scene_config, write_app_scene_manifests};
 
 use super::apple_tier3::{
     parse_targets, plan_tier3_build, plan_xcframework, ApplePlatformFamily, AppleTier3Target,
-    Tier3BuildRequest, Tier3Error, XcframeworkSlice, NVE_ABI_HEADER_FILE, NVE_INTERFACE_SYMBOL, NVE_MODULE_MAP_FILE, NVE_TABLES_HEADER_FILE,
+    Tier3BuildRequest, Tier3Error, XcframeworkSlice, NVE_ABI_HEADER_FILE, NVE_INTERFACE_SYMBOL,
+    NVE_MODULE_MAP_FILE, NVE_TABLES_HEADER_FILE,
 };
 use super::probe::{
     check_prerequisites, format_tier3_doctor_section, probe_all_tier3_sdks, EnvironmentProbe,
     MissingPrerequisite,
 };
-use super::{
-    build_request_from_options_with_env, format_build_plan, run_build_with_probe,
-    run_build_with_probe_and_cwd, BuildOptions,
+use super::xcframework::{
+    build_request_from_options_with_env, format_xcframework_plan, run_xcframework_with_probe,
+    XcframeworkOptions,
 };
 use crate::{Cli, Commands};
 
@@ -404,8 +403,8 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
 
     // 3. Dry-run succeeds with warning summary even when prerequisites are missing,
     // while non-dry-run fails with the actionable error text.
-    let dry_out = run_build_with_probe(
-        BuildOptions {
+    let dry_out = run_xcframework_with_probe(
+        XcframeworkOptions {
             targets: vec!["visionos".into(), "visionos-sim".into()],
             package: "nve-studio-workspace".into(),
             lib_name: None,
@@ -426,8 +425,8 @@ fn reports_actionable_diagnostics_for_missing_nightly_rust_src_sdks_and_headers(
     assert!(dry_out.contains("xcodebuild -create-xcframework"));
     assert!(dry_out.contains("Prerequisite warnings:"));
 
-    let real_err = run_build_with_probe(
-        BuildOptions {
+    let real_err = run_xcframework_with_probe(
+        XcframeworkOptions {
             targets: vec!["tvos".into()],
             package: "nve-studio-workspace".into(),
             lib_name: None,
@@ -473,10 +472,10 @@ fn doctor_tier3_report_lists_all_six_sdks_and_std_readiness() {
 }
 
 #[test]
-fn cli_parses_nve_build_flags_and_rejects_missing_target() {
+fn cli_parses_nve_xcframework_flags_and_rejects_missing_target() {
     match Cli::try_parse_from([
         "nve",
-        "build",
+        "xcframework",
         "--target",
         "tvos,tvos-sim",
         "--package",
@@ -489,7 +488,7 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
     .unwrap()
     .command
     {
-        Commands::Build {
+        Commands::Xcframework {
             targets,
             package,
             lib_name,
@@ -513,13 +512,13 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
             assert!(target_dir.is_none());
             assert!(dry_run);
         }
-        _ => panic!("expected Build command"),
+        _ => panic!("expected Xcframework command"),
     }
 
     // Bare `--xcframework` flag resolves to default `<target_dir>/xcframework/<lib>.xcframework`.
     match Cli::try_parse_from([
         "nve",
-        "build",
+        "xcframework",
         "--target",
         "watchos",
         "--target",
@@ -530,7 +529,7 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
     .unwrap()
     .command
     {
-        Commands::Build {
+        Commands::Xcframework {
             targets,
             package,
             lib_name,
@@ -541,7 +540,7 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
             target_dir,
             dry_run,
         } => {
-            let opts = BuildOptions {
+            let opts = XcframeworkOptions {
                 targets,
                 package,
                 lib_name,
@@ -597,18 +596,18 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
                 ))
             );
             let plan = plan_tier3_build(&req, &FakeProbe::all_ready(&req.headers_dir)).unwrap();
-            let rendered = format_build_plan(&plan, &[]);
+            let rendered = format_xcframework_plan(&plan, &[]);
             assert!(rendered.contains("NveStaticInterfaceTable"));
         }
-        _ => panic!("expected Build command"),
+        _ => panic!("expected Xcframework command"),
     }
 
     // Missing `--target` must fail CLI parsing.
-    assert!(Cli::try_parse_from(["nve", "build"]).is_err());
+    assert!(Cli::try_parse_from(["nve", "xcframework"]).is_err());
 
     // Single-slice xcframework emits a pairing tip for its counterpart slice.
-    let single_dry = run_build_with_probe(
-        BuildOptions {
+    let single_dry = run_xcframework_with_probe(
+        XcframeworkOptions {
             targets: vec!["tvos".into()],
             package: "nve-studio-workspace".into(),
             lib_name: None,
@@ -624,61 +623,4 @@ fn cli_parses_nve_build_flags_and_rejects_missing_target() {
     )
     .expect("single-slice dry-run plan");
     assert!(single_dry.contains("--target tvos,tvos-sim"));
-}
-
-#[test]
-fn build_resolves_cwd_nve_toml_for_dry_run_and_writes_manifest_artifacts() {
-    let tmp = std::env::temp_dir().join(format!(
-        "nve-build-manifest-test-{}",
-        std::process::id()
-    ));
-    let _ = fs::remove_dir_all(&tmp);
-    let pkg_dir = tmp.join("pkg");
-    let target_dir = tmp.join("target");
-    let headers_dir = tmp.join("headers");
-    fs::create_dir_all(&pkg_dir).unwrap();
-    fs::create_dir_all(&headers_dir).unwrap();
-    fs::write(
-        pkg_dir.join("nve.toml"),
-        "[app_scene]\npresence = \"adaptive\"\nsupports_multi_scene = true\nsupports_pip = true\nextension_name = \"Demo \\\"Ext\\\"\"\n",
-    )
-    .unwrap();
-
-    let rendered = run_build_with_probe_and_cwd(
-        BuildOptions {
-            targets: vec!["visionos-sim".into()],
-            package: "demo-app".into(),
-            lib_name: None,
-            release: false,
-            toolchain: "nightly".into(),
-            xcframework: None,
-            headers: Some(headers_dir.clone()),
-            target_dir: Some(target_dir.clone()),
-            dry_run: true,
-        },
-        &tmp,
-        &pkg_dir,
-        &FakeProbe::all_ready(&headers_dir),
-    )
-    .expect("dry-run with cwd nve.toml");
-    assert!(rendered.contains("[app_scene manifests -> "));
-    assert!(rendered.contains("<key>LSUIElement</key>"));
-    assert!(rendered.contains("<key>NSSupportsAutomaticTermination</key>"));
-    assert!(rendered.contains("<key>UISceneConfigurations</key>"));
-    assert!(rendered.contains("android:resizeableActivity=\"true\""));
-    assert!(rendered.contains("\"manifest_version\": 3"));
-
-    // Real manifest artifact writer writes all 4 files cleanly on non-dry-run builds.
-    let cfg = load_app_scene_config(&pkg_dir.join("nve.toml")).unwrap();
-    let out_dir = target_dir.join("app-scene-manifests").join("demo_app");
-    let written = write_app_scene_manifests(&out_dir, &cfg, "demo-app").unwrap();
-    assert_eq!(written.len(), 4);
-    for p in &written {
-        assert!(p.is_file(), "expected manifest artifact {}", p.display());
-    }
-    let ext_raw = fs::read_to_string(out_dir.join("web-extension-manifest.json")).unwrap();
-    let parsed: serde_json::Value = serde_json::from_str(&ext_raw).unwrap();
-    assert_eq!(parsed["name"], "Demo \"Ext\"");
-
-    let _ = fs::remove_dir_all(&tmp);
 }

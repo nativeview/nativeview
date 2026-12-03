@@ -155,7 +155,7 @@ pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
 
 /// Ensures the `wasm32-unknown-unknown` rustc target is installed for `repo_root`'s active
 /// toolchain (sets `.current_dir(repo_root)` so `rust-toolchain.toml` is honored).
-fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
+pub(crate) fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
     let Ok(out) = ProcessCommand::new("rustup")
         .current_dir(repo_root)
         .args(["target", "list", "--installed"])
@@ -182,6 +182,20 @@ fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
         return Err(format!(
             "`rustup target add {WASM_TARGET}` failed with {status}; install the target manually"
         ));
+    }
+    Ok(())
+}
+
+/// Runs `wasm-bindgen --target web --no-typescript --out-dir <out_dir> <wasm_input>`.
+pub(crate) fn run_wasm_bindgen(wasm_bindgen_bin: &str, wasm_input: &Path, out_dir: &Path) -> Result<(), String> {
+    let status = ProcessCommand::new(wasm_bindgen_bin)
+        .args(["--target", "web", "--no-typescript", "--out-dir"])
+        .arg(out_dir)
+        .arg(wasm_input)
+        .status()
+        .map_err(|e| format!("failed to run '{wasm_bindgen_bin}': {e}"))?;
+    if !status.success() {
+        return Err(format!("'{wasm_bindgen_bin}' failed with {status}"));
     }
     Ok(())
 }
@@ -299,18 +313,7 @@ pub(crate) fn stage_web_shell_dev_bundle(
         .map_err(|e| format!("failed to create '{}': {e}", stage_dir.display()))?;
     let stage_guard = StageDirGuard(Some(stage_dir));
 
-    let bg_status = ProcessCommand::new(&toolchain.wasm_bindgen)
-        .args(["--target", "web", "--no-typescript", "--out-dir"])
-        .arg(stage_guard.path())
-        .arg(&wasm_input)
-        .status()
-        .map_err(|e| format!("failed to run '{}': {e}", toolchain.wasm_bindgen))?;
-    if !bg_status.success() {
-        return Err(format!(
-            "'{}' failed with {bg_status}",
-            toolchain.wasm_bindgen
-        ));
-    }
+    run_wasm_bindgen(&toolchain.wasm_bindgen, &wasm_input, stage_guard.path())?;
 
     let hash = hash_staged_bundle_dir(stage_guard.path())?;
     Ok(StagedWebShellBundle {

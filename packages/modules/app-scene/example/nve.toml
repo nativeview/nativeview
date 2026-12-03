@@ -1,11 +1,17 @@
-[package]
-name = "nve-example-app-scene-demo"
-
-[app_scene]
+[app]
+name = "NVE App Scene Demo"
+id = "dev.nve.appscene.demo"
+executable = "NveAppSceneDemo"
 presence = "adaptive"
-supports_multi_scene = true
-supports_pip = true
-extension_name = "NVE App Scene Demo"
-extension_version = "0.1.0"
-extension_popup = "popup.html"
-extension_service_worker = "background.js"
+multi_scene = true
+pip = true
+
+[web]
+root = "web"
+index = "index.html"
+
+[web.extension]
+name = "NVE App Scene Demo"
+popup = "popup.html"
+service_worker = "background.js"
+assets = ["popup.js"]

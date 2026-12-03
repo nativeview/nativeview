@@ -166,11 +166,13 @@ mod tests {
         CargoPackageInfo {
             id: format!("path+file:///repo/{name}#0.1.0"),
             name: name.to_owned(),
+            version: "0.1.0".to_owned(),
             manifest_path: PathBuf::from(format!("/repo/{name}/Cargo.toml")),
             cdylib_name: None,
             bin_names: bins.iter().map(|s| (*s).to_owned()).collect(),
             features: features.iter().map(|s| (*s).to_owned()).collect(),
             path_deps: Vec::new(),
+            host_module: None,
         }
     }
 

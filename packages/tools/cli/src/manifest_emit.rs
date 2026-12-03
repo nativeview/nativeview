@@ -1,0 +1,298 @@
+//! Deterministic XML & JSON platform manifest emitters for [`super::NveManifest`].
+
+use std::collections::BTreeSet;
+
+use serde_json::{json, Value};
+
+use super::{
+    validate_non_empty_label, validate_rel_asset_path, EntitlementValue, ManifestAppInfo,
+    ManifestError, NveManifest,
+};
+
+fn xml_escape(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for ch in raw.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+fn push_plist_str(out: &mut String, indent: &str, key: &str, val: &str) {
+    out.push_str(&format!(
+        "{indent}<key>{}</key>\n{indent}<string>{}</string>\n",
+        xml_escape(key),
+        xml_escape(val)
+    ));
+}
+
+fn push_plist_bool(out: &mut String, indent: &str, key: &str, val: bool) {
+    out.push_str(&format!(
+        "{indent}<key>{}</key>\n{indent}<{}/>\n",
+        xml_escape(key),
+        if val { "true" } else { "false" }
+    ));
+}
+
+fn push_plist_int(out: &mut String, indent: &str, key: &str, val: u32) {
+    out.push_str(&format!("{indent}<key>{}</key>\n{indent}<integer>{val}</integer>\n", xml_escape(key)));
+}
+
+fn push_url_types(out: &mut String, bundle_id: &str, schemes: &[String]) {
+    if schemes.is_empty() {
+        return;
+    }
+    out.push_str("  <key>CFBundleURLTypes</key>\n  <array>\n    <dict>\n");
+    push_plist_str(out, "      ", "CFBundleTypeRole", "Editor");
+    push_plist_str(out, "      ", "CFBundleURLName", bundle_id);
+    out.push_str("      <key>CFBundleURLSchemes</key>\n      <array>\n");
+    for s in schemes {
+        out.push_str(&format!("        <string>{}</string>\n", xml_escape(s)));
+    }
+    out.push_str("      </array>\n    </dict>\n  </array>\n");
+}
+
+pub(super) fn emit_macos_info_plist(
+    manifest: &NveManifest,
+    info: &ManifestAppInfo,
+    bundle_id_override: Option<&str>,
+) -> String {
+    let display_name = manifest.resolved_name(info);
+    let bundle_id = bundle_id_override
+        .map(str::to_owned)
+        .unwrap_or_else(|| manifest.resolved_id(info));
+    let executable = manifest.resolved_executable(info);
+
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n",
+    );
+    push_plist_str(&mut out, "  ", "CFBundleDevelopmentRegion", "en");
+    push_plist_str(&mut out, "  ", "CFBundleDisplayName", &display_name);
+    push_plist_str(&mut out, "  ", "CFBundleExecutable", &executable);
+    push_plist_str(&mut out, "  ", "CFBundleIdentifier", &bundle_id);
+    push_plist_str(&mut out, "  ", "CFBundleInfoDictionaryVersion", "6.0");
+    push_plist_str(&mut out, "  ", "CFBundleName", &display_name);
+    push_plist_str(&mut out, "  ", "CFBundlePackageType", "APPL");
+    push_plist_str(&mut out, "  ", "CFBundleShortVersionString", &info.package_version);
+    push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
+    push_plist_str(&mut out, "  ", "LSMinimumSystemVersion", &manifest.apple.min_macos);
+    push_plist_bool(&mut out, "  ", "NSHighResolutionCapable", true);
+    if manifest.app.presence.requires_macos_ls_ui_element() {
+        push_plist_bool(&mut out, "  ", "LSUIElement", true);
+        push_plist_bool(&mut out, "  ", "NSSupportsAutomaticTermination", false);
+    }
+    push_plist_str(&mut out, "  ", "NvePresence", manifest.app.presence.as_str());
+    if let Some(w) = manifest.app.width {
+        push_plist_int(&mut out, "  ", "NveWindowWidth", w);
+    }
+    if let Some(h) = manifest.app.height {
+        push_plist_int(&mut out, "  ", "NveWindowHeight", h);
+    }
+    push_url_types(&mut out, &bundle_id, &manifest.apple.url_schemes);
+    for (k, v) in &manifest.apple.usage_descriptions {
+        push_plist_str(&mut out, "  ", k, v);
+    }
+    out.push_str("</dict>\n</plist>\n");
+    out
+}
+
+pub(super) fn emit_ios_info_plist(manifest: &NveManifest, info: &ManifestAppInfo) -> String {
+    let display_name = manifest.resolved_name(info);
+    let bundle_id = manifest.resolved_id(info);
+    let executable = manifest.resolved_executable(info);
+
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n",
+    );
+    push_plist_str(&mut out, "  ", "CFBundleDevelopmentRegion", "en");
+    push_plist_str(&mut out, "  ", "CFBundleDisplayName", &display_name);
+    push_plist_str(&mut out, "  ", "CFBundleExecutable", &executable);
+    push_plist_str(&mut out, "  ", "CFBundleIdentifier", &bundle_id);
+    push_plist_str(&mut out, "  ", "CFBundleInfoDictionaryVersion", "6.0");
+    push_plist_str(&mut out, "  ", "CFBundleName", &display_name);
+    push_plist_str(&mut out, "  ", "CFBundlePackageType", "APPL");
+    push_plist_str(&mut out, "  ", "CFBundleShortVersionString", &info.package_version);
+    push_plist_str(&mut out, "  ", "CFBundleVersion", &info.package_version);
+    push_plist_bool(&mut out, "  ", "LSRequiresIPhoneOS", true);
+    push_plist_str(&mut out, "  ", "MinimumOSVersion", &manifest.apple.min_ios);
+    out.push_str("  <key>UIApplicationSceneManifest</key>\n  <dict>\n");
+    push_plist_bool(&mut out, "    ", "UIApplicationSupportsMultipleScenes", manifest.app.multi_scene);
+    out.push_str(
+        "    <key>UISceneConfigurations</key>\n\
+         \x20   <dict>\n\
+         \x20     <key>UIWindowSceneSessionRoleApplication</key>\n\
+         \x20     <array>\n\
+         \x20       <dict>\n\
+         \x20         <key>UISceneConfigurationName</key>\n\
+         \x20         <string>Default Configuration</string>\n\
+         \x20         <key>UISceneDelegateClassName</key>\n\
+         \x20         <string>NveIosSceneDelegate</string>\n\
+         \x20       </dict>\n\
+         \x20     </array>\n\
+         \x20   </dict>\n\
+         \x20 </dict>\n",
+    );
+    push_url_types(&mut out, &bundle_id, &manifest.apple.url_schemes);
+    for (k, v) in &manifest.apple.usage_descriptions {
+        push_plist_str(&mut out, "  ", k, v);
+    }
+    out.push_str("</dict>\n</plist>\n");
+    out
+}
+
+pub(super) fn emit_apple_entitlements_plist(manifest: &NveManifest) -> Option<String> {
+    if manifest.apple.entitlements.is_empty() {
+        return None;
+    }
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+         <plist version=\"1.0\">\n\
+         <dict>\n",
+    );
+    for (k, v) in &manifest.apple.entitlements {
+        match v {
+            EntitlementValue::Bool(b) => push_plist_bool(&mut out, "  ", k, *b),
+            EntitlementValue::String(s) => push_plist_str(&mut out, "  ", k, s),
+            EntitlementValue::Array(items) => {
+                out.push_str(&format!("  <key>{}</key>\n  <array>\n", xml_escape(k)));
+                for item in items {
+                    out.push_str(&format!("    <string>{}</string>\n", xml_escape(item)));
+                }
+                out.push_str("  </array>\n");
+            }
+        }
+    }
+    out.push_str("</dict>\n</plist>\n");
+    Some(out)
+}
+
+pub(super) fn emit_android_manifest_xml(manifest: &NveManifest, info: &ManifestAppInfo) -> String {
+    let app_label = xml_escape(&manifest.resolved_name(info));
+    let resizeable = manifest.app.multi_scene || manifest.app.pip;
+    let mut perms = BTreeSet::new();
+    perms.insert("android.permission.INTERNET");
+    for p in &manifest.android.permissions {
+        perms.insert(p.as_str());
+    }
+
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
+         <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n",
+    );
+    for perm in perms {
+        out.push_str(&format!(
+            "    <uses-permission android:name=\"{}\" />\n",
+            xml_escape(perm)
+        ));
+    }
+    out.push_str(
+        "    <queries>\n\
+         \x20       <intent>\n\
+         \x20           <action android:name=\"android.intent.action.VIEW\" />\n\
+         \x20           <data android:scheme=\"https\" />\n\
+         \x20       </intent>\n\
+         \x20       <intent>\n\
+         \x20           <action android:name=\"android.intent.action.VIEW\" />\n\
+         \x20           <data android:scheme=\"http\" />\n\
+         \x20       </intent>\n\
+         \x20   </queries>\n",
+    );
+    out.push_str(&format!(
+        "    <application\n\
+         \x20       android:label=\"{app_label}\"\n\
+         \x20       android:extractNativeLibs=\"true\"\n\
+         \x20       android:enableOnBackInvokedCallback=\"true\">\n\
+         \x20       <activity\n\
+         \x20           android:name=\".MainActivity\"\n\
+         \x20           android:exported=\"true\"\n\
+         \x20           android:windowSoftInputMode=\"adjustNothing|stateHidden\"\n\
+         \x20           android:resizeableActivity=\"{}\"\n\
+         \x20           android:supportsPictureInPicture=\"{}\"",
+        if resizeable { "true" } else { "false" },
+        if manifest.app.pip { "true" } else { "false" },
+    ));
+    if manifest.app.pip {
+        out.push_str(
+            "\n            android:configChanges=\"screenSize|smallestScreenSize|screenLayout|orientation\"",
+        );
+    }
+    out.push_str(
+        ">\n\
+         \x20           <intent-filter>\n\
+         \x20               <action android:name=\"android.intent.action.MAIN\" />\n\
+         \x20               <category android:name=\"android.intent.category.LAUNCHER\" />\n\
+         \x20           </intent-filter>\n\
+         \x20       </activity>\n\
+         \x20   </application>\n\
+         </manifest>\n",
+    );
+    out
+}
+
+fn sanitize_mv3_version(raw: &str) -> Result<String, ManifestError> {
+    let base = raw.trim().split(['-', '+']).next().unwrap_or("");
+    let parts: Vec<&str> = base.split('.').collect();
+    if parts.is_empty() || parts.len() > 4 {
+        return Err(ManifestError::InvalidField {
+            field: "package.version",
+            reason: "MV3 version must have 1 to 4 numeric segments (0..=65535)".to_owned(),
+        });
+    }
+    for part in &parts {
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) || part.parse::<u16>().is_err() {
+            return Err(ManifestError::InvalidField {
+                field: "package.version",
+                reason: format!("invalid MV3 version segment '{part}' in '{raw}'"),
+            });
+        }
+    }
+    Ok(base.to_owned())
+}
+
+pub(super) fn emit_web_mv3_manifest_json(
+    manifest: &NveManifest,
+    info: &ManifestAppInfo,
+) -> Result<String, ManifestError> {
+    let ext = manifest.web.extension.as_ref().ok_or_else(|| ManifestError::InvalidField {
+        field: "web.extension",
+        reason: "cannot emit MV3 manifest.json without [web.extension]".to_owned(),
+    })?;
+    let name = match ext.name.as_deref() {
+        Some(n) => validate_non_empty_label("web.extension.name", n)?,
+        None => validate_non_empty_label("app.name", &manifest.resolved_name(info))?,
+    };
+    let version = sanitize_mv3_version(&info.package_version)?;
+    let popup = validate_rel_asset_path("web.extension.popup", &ext.popup)?;
+    let service_worker = validate_rel_asset_path("web.extension.service_worker", &ext.service_worker)?;
+    let doc: Value = json!({
+        "manifest_version": 3,
+        "name": name,
+        "version": version,
+        "action": {
+            "default_popup": popup,
+        },
+        "background": {
+            "service_worker": service_worker,
+            "type": "module",
+        },
+        "content_security_policy": {
+            "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'",
+        },
+    });
+    serde_json::to_string_pretty(&doc)
+        .map(|s| s + "\n")
+        .map_err(|e| ManifestError::InvalidField { field: "manifest.json", reason: e.to_string() })
+}

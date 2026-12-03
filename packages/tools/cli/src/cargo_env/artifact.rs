@@ -1,0 +1,344 @@
+//! Cargo build/rustc invocation and `--message-format=json-render-diagnostics` artifact extraction.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::process::{Command as ProcessCommand, Stdio};
+
+use super::{
+    absolutize_path, find_package, load_cargo_metadata, preserve_relative_cargo_target_dir,
+    select_cdylib_package, CargoMetadata,
+};
+
+/// Result of resolving and building a Cargo package's `cdylib`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct BuiltCdylib {
+    pub package_name: String,
+    pub lib_name: String,
+    pub dylib_path: PathBuf,
+}
+
+/// Artifact kind built by [`build_artifact`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArtifactKind {
+    Cdylib,
+    Staticlib,
+    Bin,
+}
+
+/// Declarative specification for building any Cargo `cdylib`, `staticlib`, or `bin` artifact.
+#[derive(Debug, Clone)]
+pub(crate) struct BuildArtifactSpec {
+    pub manifest_path: Option<PathBuf>,
+    pub working_dir: PathBuf,
+    pub package: String,
+    pub package_id: String,
+    pub artifact_name: String,
+    pub kind: ArtifactKind,
+    pub crate_type_override: Option<&'static str>,
+    pub target_triple: Option<String>,
+    pub no_default_features: bool,
+    pub features: Vec<String>,
+    pub release: bool,
+    pub locked: bool,
+    pub target_dir: Option<PathBuf>,
+    pub env: BTreeMap<String, String>,
+    pub expected_suffix: String,
+}
+
+impl BuildArtifactSpec {
+    /// Builds the `cargo` argument list (excluding `cargo` itself and `--message-format=...`).
+    pub(crate) fn cargo_args(&self) -> Vec<String> {
+        let use_rustc = self.crate_type_override.is_some();
+        let mut args = vec![if use_rustc { "rustc" } else { "build" }.to_owned()];
+        if let Some(mp) = &self.manifest_path {
+            args.push("--manifest-path".to_owned());
+            args.push(mp.display().to_string());
+        }
+        if self.locked {
+            args.push("--locked".to_owned());
+        }
+        if self.release {
+            args.push("--release".to_owned());
+        }
+        args.push("-p".to_owned());
+        args.push(self.package.clone());
+        match self.kind {
+            ArtifactKind::Cdylib | ArtifactKind::Staticlib => {
+                args.push("--lib".to_owned());
+                if let Some(ct) = self.crate_type_override {
+                    args.push("--crate-type".to_owned());
+                    args.push(ct.to_owned());
+                }
+            }
+            ArtifactKind::Bin => {
+                args.push("--bin".to_owned());
+                args.push(self.artifact_name.clone());
+            }
+        }
+        if self.no_default_features {
+            args.push("--no-default-features".to_owned());
+        }
+        if !self.features.is_empty() {
+            args.push("--features".to_owned());
+            args.push(self.features.join(","));
+        }
+        if let Some(triple) = &self.target_triple {
+            args.push("--target".to_owned());
+            args.push(triple.clone());
+        }
+        args
+    }
+}
+
+fn artifact_matches_package(msg: &serde_json::Value, package_id: &str, target_name: &str) -> bool {
+    if !package_id.is_empty() {
+        return msg.get("package_id").and_then(serde_json::Value::as_str) == Some(package_id);
+    }
+    msg.pointer("/target/name")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|n| n.replace('-', "_") == target_name.replace('-', "_"))
+}
+
+fn array_contains_str(val: Option<&serde_json::Value>, needle: &str) -> bool {
+    val.and_then(serde_json::Value::as_array)
+        .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some(needle)))
+}
+
+/// Extracts the authoritative compiled library artifact (`cdylib` or `staticlib`) from Cargo JSON.
+pub(crate) fn parse_lib_artifact_from_json(
+    stdout: &[u8],
+    package_id: &str,
+    lib_name: &str,
+    crate_type: &str,
+    suffix: &str,
+) -> Result<PathBuf, String> {
+    let mut found: Option<PathBuf> = None;
+    for line in stdout.split(|&b| b == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(line) else { continue };
+        if msg.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
+            continue;
+        }
+        if !artifact_matches_package(&msg, package_id, lib_name) {
+            continue;
+        }
+        let matches_type = array_contains_str(msg.pointer("/target/crate_types"), crate_type)
+            || array_contains_str(msg.pointer("/target/kind"), crate_type);
+        if !matches_type {
+            continue;
+        }
+        if let Some(files) = msg.get("filenames").and_then(serde_json::Value::as_array) {
+            for f in files.iter().filter_map(serde_json::Value::as_str) {
+                if f.ends_with(suffix) {
+                    found = Some(PathBuf::from(f));
+                }
+            }
+        }
+    }
+    found.ok_or_else(|| {
+        format!("cargo JSON output contained no `{crate_type}` artifact ending with '{suffix}' for '{lib_name}'")
+    })
+}
+
+/// Extracts the authoritative compiled `cdylib` artifact path from Cargo JSON output.
+pub(crate) fn parse_cdylib_artifact_from_json(
+    stdout: &[u8],
+    package_id: &str,
+    lib_name: &str,
+    suffix: &str,
+) -> Result<PathBuf, String> {
+    parse_lib_artifact_from_json(stdout, package_id, lib_name, "cdylib", suffix)
+}
+
+/// Extracts the authoritative compiled binary executable path from Cargo JSON output.
+pub(crate) fn parse_bin_artifact_from_json(
+    stdout: &[u8],
+    package_id: &str,
+    bin_name: &str,
+) -> Result<PathBuf, String> {
+    let mut found: Option<PathBuf> = None;
+    for line in stdout.split(|&b| b == b'\n') {
+        if line.is_empty() {
+            continue;
+        }
+        let Ok(msg) = serde_json::from_slice::<serde_json::Value>(line) else { continue };
+        if msg.get("reason").and_then(serde_json::Value::as_str) != Some("compiler-artifact") {
+            continue;
+        }
+        if !package_id.is_empty()
+            && msg.get("package_id").and_then(serde_json::Value::as_str) != Some(package_id)
+        {
+            continue;
+        }
+        if !array_contains_str(msg.pointer("/target/kind"), "bin") {
+            continue;
+        }
+        if msg.pointer("/target/name").and_then(serde_json::Value::as_str) != Some(bin_name) {
+            continue;
+        }
+        if let Some(exe) = msg
+            .get("executable")
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            found = Some(PathBuf::from(exe));
+        }
+    }
+    found.ok_or_else(|| format!("cargo JSON output contained no `bin` executable artifact for '{bin_name}'"))
+}
+
+/// Runs a configured Cargo build command with `--message-format=json-render-diagnostics`,
+/// streaming human-readable diagnostics to stderr and returning stdout JSON lines.
+pub(crate) fn run_cargo_json_command(
+    cmd: &mut ProcessCommand,
+    description: &str,
+) -> Result<Vec<u8>, String> {
+    let out = cmd
+        .arg("--message-format=json-render-diagnostics")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("failed to invoke `{description}`: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("`{description}` failed with {}", out.status));
+    }
+    Ok(out.stdout)
+}
+
+/// Executes [`BuildArtifactSpec`] and returns the authoritative Cargo-reported artifact path.
+pub(crate) fn build_artifact(spec: &BuildArtifactSpec) -> Result<PathBuf, String> {
+    let mut cmd = ProcessCommand::new("cargo");
+    if spec.working_dir.is_dir() {
+        cmd.current_dir(&spec.working_dir);
+    }
+    if let Some(td) = &spec.target_dir {
+        cmd.env("CARGO_TARGET_DIR", td);
+    } else {
+        preserve_relative_cargo_target_dir(&mut cmd);
+    }
+    cmd.envs(&spec.env);
+    let args = spec.cargo_args();
+    cmd.args(&args);
+    let desc = format!("cargo {}", args.join(" "));
+    let stdout = run_cargo_json_command(&mut cmd, &desc)?;
+    let path = match spec.kind {
+        ArtifactKind::Cdylib => parse_lib_artifact_from_json(
+            &stdout,
+            &spec.package_id,
+            &spec.artifact_name,
+            "cdylib",
+            &spec.expected_suffix,
+        )?,
+        ArtifactKind::Staticlib => parse_lib_artifact_from_json(
+            &stdout,
+            &spec.package_id,
+            &spec.artifact_name,
+            "staticlib",
+            &spec.expected_suffix,
+        )?,
+        ArtifactKind::Bin => parse_bin_artifact_from_json(&stdout, &spec.package_id, &spec.artifact_name)?,
+    };
+    if !path.is_file() {
+        return Err(format!(
+            "built '{}' but Cargo-reported artifact '{}' does not exist",
+            spec.package,
+            path.display()
+        ));
+    }
+    Ok(path)
+}
+
+/// Builds a package's `cdylib` using already-loaded `CargoMetadata`.
+pub(crate) fn build_package_cdylib_in(
+    meta: &CargoMetadata,
+    package: Option<&str>,
+    manifest_path: Option<&Path>,
+    release: bool,
+    locked: bool,
+) -> Result<BuiltCdylib, String> {
+    let abs_manifest = match manifest_path {
+        Some(mp) => {
+            let abs = absolutize_path(mp)?;
+            if !abs.is_file() {
+                return Err(format!("manifest path does not exist: {}", mp.display()));
+            }
+            Some(abs)
+        }
+        None => None,
+    };
+    let pkg = select_cdylib_package(meta, package, abs_manifest.as_deref())?;
+    let lib_name = pkg
+        .cdylib_name
+        .clone()
+        .ok_or_else(|| format!("package '{}' has no `cdylib` target", pkg.name))?;
+    let working_dir = abs_manifest
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| meta.workspace_root.clone());
+    let dylib_path = build_artifact(&BuildArtifactSpec {
+        manifest_path: abs_manifest,
+        working_dir,
+        package: pkg.name.clone(),
+        package_id: pkg.id.clone(),
+        artifact_name: lib_name.clone(),
+        kind: ArtifactKind::Cdylib,
+        crate_type_override: None,
+        target_triple: None,
+        no_default_features: false,
+        features: Vec::new(),
+        release,
+        locked: locked && meta.workspace_root.join("Cargo.lock").is_file(),
+        target_dir: None,
+        env: BTreeMap::new(),
+        expected_suffix: std::env::consts::DLL_SUFFIX.to_owned(),
+    })?;
+    Ok(BuiltCdylib { package_name: pkg.name.clone(), lib_name, dylib_path })
+}
+
+/// Resolves and builds a Cargo package's `cdylib` (loads metadata once).
+pub(crate) fn build_package_cdylib(
+    package: Option<&str>,
+    manifest_path: Option<&Path>,
+    release: bool,
+    locked: bool,
+) -> Result<BuiltCdylib, String> {
+    if let Some(mp) = manifest_path && !mp.is_file() {
+        return Err(format!("manifest path does not exist: {}", mp.display()));
+    }
+    let meta = load_cargo_metadata(manifest_path)?;
+    build_package_cdylib_in(&meta, package, manifest_path, release, locked)
+}
+
+/// Builds a binary target of a workspace package using already-loaded `CargoMetadata`.
+pub(crate) fn build_workspace_bin_in(
+    meta: &CargoMetadata,
+    package: &str,
+    bin_name: &str,
+    no_default_features: bool,
+) -> Result<PathBuf, String> {
+    let pkg = find_package(meta, package)
+        .ok_or_else(|| format!("workspace package '{package}' not found in `cargo metadata`"))?;
+    if !pkg.bin_names.iter().any(|b| b == bin_name) {
+        return Err(format!("package '{package}' does not declare binary target '{bin_name}'"));
+    }
+    build_artifact(&BuildArtifactSpec {
+        manifest_path: None,
+        working_dir: meta.workspace_root.clone(),
+        package: package.to_owned(),
+        package_id: pkg.id.clone(),
+        artifact_name: bin_name.to_owned(),
+        kind: ArtifactKind::Bin,
+        crate_type_override: None,
+        target_triple: None,
+        no_default_features,
+        features: Vec::new(),
+        release: false,
+        locked: meta.workspace_root.join("Cargo.lock").is_file(),
+        target_dir: None,
+        env: BTreeMap::new(),
+        expected_suffix: std::env::consts::EXE_SUFFIX.to_owned(),
+    })
+}

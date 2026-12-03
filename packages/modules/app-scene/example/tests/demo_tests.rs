@@ -10,7 +10,7 @@
 //! - `MonitorMetrics::reset_user_settings` preserving runtime metadata.
 //! - Tray-unavailable fallback (`!has_system_tray` and `TrayAvailabilityChanged(false)`) + recovery.
 //! - `nve.toml` parity against real platform manifests (`ios/Info.plist`, `AndroidManifest.xml`,
-//!   `macos/build-macos.sh`, `web/build-web.sh`, `web/popup.html` MV3 CSP compliance).
+//!   and `web/popup.html` MV3 CSP compliance).
 
 #![cfg(not(target_arch = "wasm32"))]
 
@@ -684,69 +684,47 @@ fn nve_toml_matches_real_platform_manifests_and_mv3_csp() {
     let raw = std::fs::read_to_string(example_dir.join("nve.toml"))
         .expect("demo nve.toml must exist");
     let doc: toml::Value = toml::from_str(&raw).expect("demo nve.toml must parse as TOML");
-    let section = doc
-        .get("app_scene")
+    let app = doc
+        .get("app")
         .and_then(toml::Value::as_table)
-        .expect("demo nve.toml must define [app_scene]");
+        .expect("demo nve.toml must define [app]");
+    assert_eq!(app.get("name").and_then(toml::Value::as_str), Some("NVE App Scene Demo"));
+    assert_eq!(app.get("id").and_then(toml::Value::as_str), Some("dev.nve.appscene.demo"));
+    assert_eq!(app.get("executable").and_then(toml::Value::as_str), Some("NveAppSceneDemo"));
+    assert_eq!(app.get("presence").and_then(toml::Value::as_str), Some("adaptive"));
+    assert_eq!(app.get("multi_scene").and_then(toml::Value::as_bool), Some(true));
+    assert_eq!(app.get("pip").and_then(toml::Value::as_bool), Some(true));
 
+    let ext = doc
+        .get("web")
+        .and_then(|v| v.get("extension"))
+        .and_then(toml::Value::as_table)
+        .expect("demo nve.toml must define [web.extension]");
+    assert_eq!(ext.get("name").and_then(toml::Value::as_str), Some("NVE App Scene Demo"));
+    assert_eq!(ext.get("popup").and_then(toml::Value::as_str), Some("popup.html"));
+    assert_eq!(ext.get("service_worker").and_then(toml::Value::as_str), Some("background.js"));
     assert_eq!(
-        section.get("presence").and_then(toml::Value::as_str),
-        Some("adaptive")
-    );
-    assert_eq!(
-        section
-            .get("supports_multi_scene")
-            .and_then(toml::Value::as_bool),
-        Some(true)
-    );
-    assert_eq!(
-        section.get("supports_pip").and_then(toml::Value::as_bool),
-        Some(true)
-    );
-    assert_eq!(
-        section.get("extension_name").and_then(toml::Value::as_str),
-        Some("NVE App Scene Demo")
-    );
-    assert_eq!(
-        section
-            .get("extension_version")
-            .and_then(toml::Value::as_str),
-        Some("0.1.0")
-    );
-    assert_eq!(
-        section.get("extension_popup").and_then(toml::Value::as_str),
-        Some("popup.html")
-    );
-    assert_eq!(
-        section
-            .get("extension_service_worker")
-            .and_then(toml::Value::as_str),
-        Some("background.js")
+        ext.get("assets")
+            .and_then(toml::Value::as_array)
+            .map(|arr| arr.iter().filter_map(toml::Value::as_str).collect::<Vec<_>>()),
+        Some(vec!["popup.js"])
     );
 
-    // macOS build script emits LSUIElement=true and NSSupportsAutomaticTermination=false for adaptive.
-    let macos_script = std::fs::read_to_string(example_dir.join("macos/build-macos.sh"))
-        .expect("macos/build-macos.sh must exist")
-        .replace("\r\n", "\n");
-    assert!(macos_script.contains("<key>LSUIElement</key>\n  <true/>"));
-    assert!(macos_script.contains("<key>NSSupportsAutomaticTermination</key>\n  <false/>"));
-
-    // iOS Info.plist enables multi-scene matching supports_multi_scene = true.
+    // iOS Info.plist enables multi-scene matching [app].multi_scene = true.
     let ios_plist = std::fs::read_to_string(example_dir.join("ios/Info.plist"))
         .expect("ios/Info.plist must exist")
         .replace("\r\n", "\n");
     assert!(ios_plist.contains("<key>UIApplicationSupportsMultipleScenes</key>\n    <true/>"));
     assert!(ios_plist.contains("<key>UISceneConfigurations</key>"));
 
-    // Android manifest enables PiP & resizeableActivity matching supports_pip = true.
+    // Android manifest enables PiP & resizeableActivity matching [app].pip = true.
     let android_manifest =
         std::fs::read_to_string(example_dir.join("android/src/main/AndroidManifest.xml"))
             .expect("AndroidManifest.xml must exist");
     assert!(android_manifest.contains("android:resizeableActivity=\"true\""));
     assert!(android_manifest.contains("android:supportsPictureInPicture=\"true\""));
 
-    // Web MV3 extension files: popup.html must have zero inline script body (external popup.js)
-    // and build-web.sh must emit MV3 wasm-unsafe-eval CSP.
+    // Web MV3 extension files: popup.html must have zero inline script body (external popup.js).
     let popup_html = std::fs::read_to_string(example_dir.join("web/popup.html"))
         .expect("web/popup.html must exist");
     assert!(popup_html.contains("src=\"./popup.js\""));
@@ -756,9 +734,5 @@ fn nve_toml_matches_real_platform_manifests_and_mv3_csp() {
     );
     assert!(example_dir.join("web/popup.js").is_file());
     assert!(example_dir.join("web/background.js").is_file());
-
-    let web_script = std::fs::read_to_string(example_dir.join("web/build-web.sh"))
-        .expect("web/build-web.sh must exist");
-    assert!(web_script.contains("wasm-unsafe-eval"));
-    assert!(web_script.contains("content_security_policy"));
+    assert!(example_dir.join("web/index.html").is_file());
 }

@@ -5,9 +5,11 @@
 //! - `nve inspect`   — runs a Dioxus `rsx!` app headlessly, simulates native press events, and dumps ShadowTrees + Flexbox rects.
 //! - `nve bench`     — runs 1,000-node initial + incremental multi-backend benchmarks and exports Perfetto/Chrome JSON traces.
 //! - `nve dev`       — starts the 2-tier hot-reload daemon (`--skia` desktop preview, `--web` portable WASM rebuilds, `--pair` live `NveWireFrame` device pairing).
-//! - `nve pair`      — streams live `NveWireFrame` binary deltas over UDP + TCP/WS and ingests remote `InputEvents`.
-//! - `nve build`     — builds Apple Tier-3 staticlib targets (`tvos`, `visionos`, `watchos`) and `.xcframework` bundles.
-//! - `nve codegen`   — bi-directional RN <-> NVE + Flutter/SwiftUI/Compose/Web component code generation.
+//! - `nve pair`        — streams live `NveWireFrame` binary deltas over UDP + TCP/WS and ingests remote `InputEvents`.
+//! - `nve build`       — builds any NVE app (desktop `.app`/staged shell or Web PWA + MV3 extension) from `Cargo.toml` + `nve.toml`.
+//! - `nve run`         — builds and launches an NVE app on desktop or serves its Web PWA over localhost.
+//! - `nve xcframework` — builds Apple Tier-3 staticlib targets (`tvos`, `visionos`, `watchos`) and `.xcframework` bundles.
+//! - `nve codegen`     — bi-directional RN <-> NVE + Flutter/SwiftUI/Compose/Web component code generation.
 //! - `nve docs`      — validates, statically builds (SSR + WASM), and serves NVE documentation sites.
 //! - `nve new`       — scaffolds a capability module (`nve new module <cap>`).
 //! - `nve prerender` — pre-bakes a Frame-0 `frame0.nve2` keyframe for any native NVE `cdylib` app (`--dylib`, `--package`, or `--manifest-path`).
@@ -39,7 +41,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
-use crate::build::BuildOptions;
+use crate::build::{AppBuildOptions, AppRunOptions, XcframeworkOptions};
 use crate::codegen::CodegenAction;
 use crate::dev::DevOptions;
 use crate::docs::DocsAction;
@@ -147,8 +149,65 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = 60)]
         fps: u32,
     },
-    /// Build Apple Tier-3 staticlib targets (`tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim`) and `.xcframework` bundles.
+    /// Build an NVE app for desktop (macOS `.app`, Linux, Windows) or Web (PWA + optional MV3 extension).
     Build {
+        /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
+        #[arg(value_name = "APP_PATH")]
+        app_path: Option<PathBuf>,
+        /// Cargo package name of the `cdylib` app to build.
+        #[arg(long, short = 'p')]
+        package: Option<String>,
+        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`; defaults to host OS).
+        #[arg(long, short = 't')]
+        target: Option<String>,
+        /// Desktop host shell (`macos`, `skia`, `gtk`, `qt`, `windows`; overrides `nve.toml [app.shell]`).
+        #[arg(long)]
+        shell: Option<String>,
+        /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).
+        #[arg(long, default_value_t = false)]
+        release: bool,
+        /// Output directory override (defaults to `<target_dir>/nve-apps/<lib_name>/<target[-shell]>/`).
+        #[arg(long)]
+        out: Option<PathBuf>,
+        /// Override NVE SDK checkout root (defaults to `$NVE_SDK_ROOT` or dependency/ancestor discovery).
+        #[arg(long)]
+        sdk_root: Option<PathBuf>,
+        /// Print the deterministic build plan without invoking Cargo, CMake, or packagers.
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+    },
+    /// Build and launch an NVE app on desktop or serve its Web PWA over localhost.
+    Run {
+        /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
+        #[arg(value_name = "APP_PATH")]
+        app_path: Option<PathBuf>,
+        /// Cargo package name of the `cdylib` app to run.
+        #[arg(long, short = 'p')]
+        package: Option<String>,
+        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`; defaults to host OS).
+        #[arg(long, short = 't')]
+        target: Option<String>,
+        /// Desktop host shell (`macos`, `skia`, `gtk`, `qt`, `windows`; overrides `nve.toml [app.shell]`).
+        #[arg(long)]
+        shell: Option<String>,
+        /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).
+        #[arg(long, default_value_t = false)]
+        release: bool,
+        /// Override NVE SDK checkout root (defaults to `$NVE_SDK_ROOT` or dependency/ancestor discovery).
+        #[arg(long)]
+        sdk_root: Option<PathBuf>,
+        /// Local HTTP port when running `--target web` (`http://localhost:<port>/`).
+        #[arg(long, default_value_t = 8090)]
+        http_port: u16,
+        /// Print the deterministic build + launch plan without executing.
+        #[arg(long, default_value_t = false)]
+        dry_run: bool,
+        /// Extra arguments passed through to the launched host shell (after `--`).
+        #[arg(last = true, value_name = "SHELL_ARGS")]
+        shell_args: Vec<String>,
+    },
+    /// Build Apple Tier-3 staticlib targets (`tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim`) and `.xcframework` bundles.
+    Xcframework {
         /// Target(s) to compile (repeatable or comma-separated): `tvos`, `tvos-sim`, `visionos`, `visionos-sim`, `watchos`, `watchos-sim`.
         #[arg(long = "target", short = 't', required = true, value_delimiter = ',')]
         targets: Vec<String>,
@@ -363,6 +422,46 @@ fn main() {
             fps,
         }),
         Commands::Build {
+            app_path,
+            package,
+            target,
+            shell,
+            release,
+            out,
+            sdk_root,
+            dry_run,
+        } => build::cmd_build(AppBuildOptions {
+            app_path,
+            package,
+            target,
+            shell,
+            release,
+            out,
+            sdk_root,
+            dry_run,
+        }),
+        Commands::Run {
+            app_path,
+            package,
+            target,
+            shell,
+            release,
+            sdk_root,
+            http_port,
+            dry_run,
+            shell_args,
+        } => build::cmd_run(AppRunOptions {
+            app_path,
+            package,
+            target,
+            shell,
+            release,
+            sdk_root,
+            http_port,
+            dry_run,
+            shell_args,
+        }),
+        Commands::Xcframework {
             targets,
             package,
             lib_name,
@@ -372,7 +471,7 @@ fn main() {
             headers,
             target_dir,
             dry_run,
-        } => build::cmd_build(BuildOptions {
+        } => build::cmd_xcframework(XcframeworkOptions {
             targets,
             package,
             lib_name,

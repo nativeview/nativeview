@@ -176,3 +176,142 @@ fn dylib_and_exe_paths_cover_profiles_and_hyphens() {
         format!("nve-skia-shell{}", std::env::consts::EXE_SUFFIX)
     );
 }
+
+#[test]
+fn collects_transitive_host_modules_deduped_and_sorted() {
+    let raw = br#"{
+        "target_directory": "/opt/nve/target",
+        "workspace_root": "/opt/nve",
+        "workspace_members": ["app@0.1.0"],
+        "packages": [
+            {
+                "id": "app@0.1.0",
+                "name": "my-app",
+                "version": "0.2.0",
+                "manifest_path": "/opt/app/Cargo.toml",
+                "features": { "web": [] },
+                "targets": [{ "name": "my_app", "kind": ["cdylib"] }]
+            },
+            {
+                "id": "mid@0.1.0",
+                "name": "mid-kit",
+                "version": "0.1.0",
+                "manifest_path": "/opt/nve/mid/Cargo.toml",
+                "features": {},
+                "targets": [{ "name": "mid_kit", "kind": ["rlib"] }]
+            },
+            {
+                "id": "cam@0.1.0",
+                "name": "nve-camera",
+                "version": "0.1.0",
+                "manifest_path": "/opt/nve/packages/modules/camera/Cargo.toml",
+                "metadata": { "nve": { "host_module": "camera" } },
+                "features": {},
+                "targets": [{ "name": "nve_camera", "kind": ["rlib"] }]
+            },
+            {
+                "id": "blur@0.1.0",
+                "name": "nve-blur",
+                "version": "0.1.0",
+                "manifest_path": "/opt/nve/packages/modules/blur/Cargo.toml",
+                "metadata": { "nve": { "host_module": "Blur" } },
+                "features": {},
+                "targets": [{ "name": "nve_blur", "kind": ["rlib"] }]
+            },
+            {
+                "id": "unused-vid@0.1.0",
+                "name": "nve-video",
+                "version": "0.1.0",
+                "manifest_path": "/opt/nve/packages/modules/video/Cargo.toml",
+                "metadata": { "nve": { "host_module": "video" } },
+                "features": {},
+                "targets": [{ "name": "nve_video", "kind": ["rlib"] }]
+            }
+        ],
+        "resolve": {
+            "nodes": [
+                { "id": "app@0.1.0", "dependencies": ["mid@0.1.0", "cam@0.1.0"] },
+                { "id": "mid@0.1.0", "dependencies": ["blur@0.1.0", "cam@0.1.0"] },
+                { "id": "cam@0.1.0", "dependencies": [] },
+                { "id": "blur@0.1.0", "dependencies": [] },
+                { "id": "unused-vid@0.1.0", "dependencies": [] }
+            ]
+        }
+    }"#;
+
+    let meta = parse_cargo_metadata(raw).expect("parse full graph");
+    assert_eq!(meta.packages[0].version, "0.2.0");
+    assert_eq!(meta.packages[2].host_module.as_deref(), Some("camera"));
+    let mods = app_context::collect_host_modules(&meta, "app@0.1.0");
+    assert_eq!(mods, vec!["blur", "camera"]);
+}
+
+#[test]
+fn build_artifact_spec_formats_cargo_args_for_cdylib_staticlib_and_wasm() {
+    let staticlib = BuildArtifactSpec {
+        manifest_path: Some(PathBuf::from("/opt/nve/Cargo.toml")),
+        working_dir: PathBuf::from("/opt/nve"),
+        package: "nve-runtime".into(),
+        package_id: String::new(),
+        artifact_name: "nve_runtime".into(),
+        kind: ArtifactKind::Staticlib,
+        crate_type_override: Some("staticlib"),
+        target_triple: None,
+        no_default_features: false,
+        features: Vec::new(),
+        release: true,
+        locked: true,
+        target_dir: Some(PathBuf::from("/opt/nve/target")),
+        env: std::collections::BTreeMap::new(),
+        expected_suffix: ".a".into(),
+    };
+    assert_eq!(
+        staticlib.cargo_args(),
+        vec![
+            "rustc",
+            "--manifest-path",
+            "/opt/nve/Cargo.toml",
+            "--locked",
+            "--release",
+            "-p",
+            "nve-runtime",
+            "--lib",
+            "--crate-type",
+            "staticlib",
+        ]
+    );
+
+    let wasm = BuildArtifactSpec {
+        manifest_path: Some(PathBuf::from("/opt/app/Cargo.toml")),
+        working_dir: PathBuf::from("/opt/app"),
+        package: "my-app".into(),
+        package_id: "my-app@0.1.0".into(),
+        artifact_name: "my_app".into(),
+        kind: ArtifactKind::Cdylib,
+        crate_type_override: None,
+        target_triple: Some("wasm32-unknown-unknown".into()),
+        no_default_features: true,
+        features: vec!["web".into()],
+        release: false,
+        locked: false,
+        target_dir: None,
+        env: std::collections::BTreeMap::new(),
+        expected_suffix: ".wasm".into(),
+    };
+    assert_eq!(
+        wasm.cargo_args(),
+        vec![
+            "build",
+            "--manifest-path",
+            "/opt/app/Cargo.toml",
+            "-p",
+            "my-app",
+            "--lib",
+            "--no-default-features",
+            "--features",
+            "web",
+            "--target",
+            "wasm32-unknown-unknown",
+        ]
+    );
+}

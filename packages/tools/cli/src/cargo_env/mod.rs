@@ -1,0 +1,425 @@
+//! Shared Cargo metadata, `AppContext`, `NveSdkRoot`, target-directory, and artifact build helpers.
+
+pub(crate) mod app_context;
+pub(crate) mod artifact;
+
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::Command as ProcessCommand;
+
+pub(crate) use app_context::{resolve_app_and_sdk, AppContext, AppSelector, NveSdkRoot};
+pub(crate) use artifact::{
+    build_artifact, build_package_cdylib, build_package_cdylib_in, build_workspace_bin_in,
+    parse_cdylib_artifact_from_json, run_cargo_json_command, ArtifactKind, BuildArtifactSpec,
+};
+#[cfg(test)]
+pub(crate) use artifact::parse_bin_artifact_from_json;
+
+/// Parsed subset of `cargo metadata --format-version 1` (with or without `--no-deps`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CargoMetadata {
+    pub target_directory: PathBuf,
+    pub workspace_root: PathBuf,
+    pub workspace_members: Vec<String>,
+    pub packages: Vec<CargoPackageInfo>,
+    /// Resolved dependency graph (`package_id -> direct dep package_ids`), populated when loaded
+    /// without `--no-deps`.
+    pub resolve_deps: HashMap<String, Vec<String>>,
+}
+
+/// Package metadata relevant to `nve` (`cdylib` / `bin` targets, features, `[package.metadata.nve]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CargoPackageInfo {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub manifest_path: PathBuf,
+    pub cdylib_name: Option<String>,
+    pub bin_names: Vec<String>,
+    pub features: Vec<String>,
+    pub path_deps: Vec<PathBuf>,
+    pub host_module: Option<String>,
+}
+
+impl CargoPackageInfo {
+    /// Directory containing this package's `Cargo.toml`.
+    pub(crate) fn manifest_dir(&self) -> Option<&Path> {
+        self.manifest_path.parent()
+    }
+
+    /// Returns `true` when this package declares `feature` under `[features]`.
+    pub(crate) fn has_feature(&self, feature: &str) -> bool {
+        self.features.iter().any(|f| f == feature)
+    }
+}
+
+/// Platform-specific dynamic library filename for a Rust library crate name (`foo_bar`).
+pub(crate) fn dylib_filename(lib_name: &str) -> String {
+    let normalized = lib_name.replace('-', "_");
+    format!("{}{normalized}{}", std::env::consts::DLL_PREFIX, std::env::consts::DLL_SUFFIX)
+}
+
+/// Platform-specific executable filename for a Cargo binary name.
+pub(crate) fn exe_filename(bin_name: &str) -> String {
+    format!("{bin_name}{}", std::env::consts::EXE_SUFFIX)
+}
+
+/// Cargo profile directory name (`"release"` or `"debug"`).
+pub(crate) fn profile_dir_name(release: bool) -> &'static str {
+    if release { "release" } else { "debug" }
+}
+
+/// Expected compiled `cdylib` path under `target_dir/<profile>/` (used for pure path helpers).
+pub(crate) fn dylib_path_in(target_dir: &Path, lib_or_pkg_name: &str, release: bool) -> PathBuf {
+    target_dir.join(profile_dir_name(release)).join(dylib_filename(lib_or_pkg_name))
+}
+
+/// Pure target-directory resolver:
+/// 1. Explicit `override_dir` (relative paths resolved against `workspace_root`)
+/// 2. `CARGO_TARGET_DIR` (relative paths resolved against `cwd`, matching Cargo's exact rule)
+/// 3. Fallback `<workspace_root>/target`
+pub(crate) fn resolve_target_dir_with_env(
+    workspace_root: &Path,
+    cwd: &Path,
+    override_dir: Option<PathBuf>,
+    env_target_dir: Option<&OsStr>,
+) -> PathBuf {
+    if let Some(dir) = override_dir {
+        return if dir.is_absolute() { dir } else { workspace_root.join(dir) };
+    }
+    if let Some(raw) = env_target_dir {
+        if let Some(trimmed) = raw.to_str().map(str::trim) {
+            if !trimmed.is_empty() {
+                let p = PathBuf::from(trimmed);
+                return if p.is_absolute() { p } else { cwd.join(p) };
+            }
+        } else if !raw.is_empty() {
+            let p = PathBuf::from(raw);
+            return if p.is_absolute() { p } else { cwd.join(p) };
+        }
+    }
+    workspace_root.join("target")
+}
+
+/// Preserves Cargo's `cwd`-relative `CARGO_TARGET_DIR` semantics when spawning a Cargo subprocess
+/// in a different working directory.
+pub(crate) fn preserve_relative_cargo_target_dir(cmd: &mut ProcessCommand) {
+    let Some(raw) = std::env::var_os("CARGO_TARGET_DIR") else { return };
+    let path = match raw.to_str() {
+        Some(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() { return; }
+            PathBuf::from(trimmed)
+        }
+        None if raw.is_empty() => return,
+        None => PathBuf::from(&raw),
+    };
+    if !path.is_absolute()
+        && let Ok(cwd) = std::env::current_dir()
+    {
+        cmd.env("CARGO_TARGET_DIR", cwd.join(path));
+    }
+}
+
+pub(crate) fn absolutize_path(path: &Path) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(path))
+        .map_err(|e| format!("failed to read current working directory: {e}"))
+}
+
+/// Parses `cargo metadata --format-version 1` JSON output (both `--no-deps` and full graphs).
+pub(crate) fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, String> {
+    let meta: serde_json::Value = serde_json::from_slice(stdout)
+        .map_err(|e| format!("failed to parse `cargo metadata` JSON: {e}"))?;
+    let target_directory = meta
+        .get("target_directory")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .ok_or_else(|| "`cargo metadata` output missing `target_directory`".to_owned())?;
+    let workspace_root = meta
+        .get("workspace_root")
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
+    let workspace_members: Vec<String> = meta
+        .get("workspace_members")
+        .and_then(serde_json::Value::as_array)
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+        .unwrap_or_default();
+
+    let mut packages = Vec::new();
+    if let Some(arr) = meta.get("packages").and_then(serde_json::Value::as_array) {
+        for pkg in arr {
+            let Some(name) = pkg.get("name").and_then(serde_json::Value::as_str) else { continue };
+            let id = pkg.get("id").and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
+            let version = pkg
+                .get("version")
+                .and_then(serde_json::Value::as_str)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("0.1.0")
+                .to_owned();
+            let manifest_path = pkg
+                .get("manifest_path")
+                .and_then(serde_json::Value::as_str)
+                .map(PathBuf::from)
+                .unwrap_or_default();
+            let mut features: Vec<String> = pkg
+                .get("features")
+                .and_then(serde_json::Value::as_object)
+                .map(|obj| obj.keys().cloned().collect())
+                .unwrap_or_default();
+            features.sort();
+            let path_deps: Vec<PathBuf> = pkg
+                .get("dependencies")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|d| d.get("kind").and_then(serde_json::Value::as_str) != Some("dev"))
+                .filter_map(|d| d.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from))
+                .collect();
+            let host_module = pkg
+                .pointer("/metadata/nve/host_module")
+                .and_then(serde_json::Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+
+            let mut cdylib_name = None;
+            let mut bin_names = Vec::new();
+            if let Some(targets) = pkg.get("targets").and_then(serde_json::Value::as_array) {
+                for target in targets {
+                    let Some(tname) = target.get("name").and_then(serde_json::Value::as_str) else { continue };
+                    let Some(kinds) = target.get("kind").and_then(serde_json::Value::as_array) else { continue };
+                    for kind in kinds.iter().filter_map(serde_json::Value::as_str) {
+                        if kind == "cdylib" && cdylib_name.is_none() {
+                            cdylib_name = Some(tname.replace('-', "_"));
+                        } else if kind == "bin" {
+                            bin_names.push(tname.to_owned());
+                        }
+                    }
+                }
+            }
+            packages.push(CargoPackageInfo {
+                id,
+                name: name.to_owned(),
+                version,
+                manifest_path,
+                cdylib_name,
+                bin_names,
+                features,
+                path_deps,
+                host_module,
+            });
+        }
+    }
+
+    let mut resolve_deps = HashMap::new();
+    if let Some(nodes) = meta.pointer("/resolve/nodes").and_then(serde_json::Value::as_array) {
+        for node in nodes {
+            let Some(id) = node.get("id").and_then(serde_json::Value::as_str) else { continue };
+            let deps: Vec<String> = node
+                .get("dependencies")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                .unwrap_or_default();
+            resolve_deps.insert(id.to_owned(), deps);
+        }
+    }
+
+    Ok(CargoMetadata { target_directory, workspace_root, workspace_members, packages, resolve_deps })
+}
+
+#[cfg(test)]
+pub(crate) fn parse_cargo_target_dir(stdout: &[u8]) -> Result<PathBuf, String> {
+    parse_cargo_metadata(stdout).map(|m| m.target_directory)
+}
+
+fn run_cargo_metadata(manifest_path: Option<&Path>, no_deps: bool) -> Result<CargoMetadata, String> {
+    let mut cmd = ProcessCommand::new("cargo");
+    cmd.arg("metadata");
+    if no_deps {
+        cmd.arg("--no-deps");
+    }
+    cmd.args(["--format-version", "1"]);
+    if let Some(mp) = manifest_path {
+        let abs_mp = absolutize_path(mp)?;
+        preserve_relative_cargo_target_dir(&mut cmd);
+        if let Some(dir) = abs_mp.parent() {
+            cmd.current_dir(dir);
+        }
+        cmd.arg("--manifest-path").arg(&abs_mp);
+    }
+    let out = cmd.output().map_err(|e| format!("failed to run `cargo metadata`: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let detail = stderr.trim();
+        let label = if no_deps {
+            "cargo metadata --no-deps --format-version 1"
+        } else {
+            "cargo metadata --format-version 1"
+        };
+        return Err(if detail.is_empty() {
+            format!("`{label}` failed with {}", out.status)
+        } else {
+            format!("`{label}` failed with {}: {detail}", out.status)
+        });
+    }
+    parse_cargo_metadata(&out.stdout)
+}
+
+/// Runs `cargo metadata --no-deps --format-version 1`.
+pub(crate) fn load_cargo_metadata(manifest_path: Option<&Path>) -> Result<CargoMetadata, String> {
+    run_cargo_metadata(manifest_path, true)
+}
+
+/// Runs full `cargo metadata --format-version 1` (including resolved dependency graph).
+pub(crate) fn load_full_cargo_metadata(manifest_path: Option<&Path>) -> Result<CargoMetadata, String> {
+    run_cargo_metadata(manifest_path, false)
+}
+
+/// Resolves the active Cargo target directory, falling back cleanly when outside a workspace.
+pub(crate) fn resolve_cargo_target_dir_or_fallback(workspace_root: &Path) -> PathBuf {
+    load_cargo_metadata(None)
+        .map(|m| m.target_directory)
+        .unwrap_or_else(|_| {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| workspace_root.to_path_buf());
+            resolve_target_dir_with_env(
+                workspace_root,
+                &cwd,
+                None,
+                std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+            )
+        })
+}
+
+/// Resolves the enclosing Cargo workspace root using preloaded metadata when available.
+pub(crate) fn workspace_root_from_meta(meta: Option<&CargoMetadata>) -> PathBuf {
+    if let Some(m) = meta && m.workspace_root.is_dir() {
+        return m.workspace_root.clone();
+    }
+    if let Ok(mut cur) = std::env::current_dir() {
+        loop {
+            let candidate = cur.join("Cargo.toml");
+            if candidate.is_file()
+                && std::fs::read_to_string(&candidate).map(|s| s.contains("[workspace]")).unwrap_or(false)
+            {
+                return cur;
+            }
+            if !cur.pop() {
+                break;
+            }
+        }
+    }
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("..")
+}
+
+/// Resolves the enclosing Cargo workspace root.
+pub(crate) fn find_workspace_root() -> PathBuf {
+    workspace_root_from_meta(load_cargo_metadata(None).ok().as_ref())
+}
+
+/// Finds a package in `meta` by name (preferring workspace members when duplicate names exist).
+pub(crate) fn find_package<'a>(meta: &'a CargoMetadata, package_name: &str) -> Option<&'a CargoPackageInfo> {
+    if !meta.workspace_members.is_empty()
+        && let Some(pkg) = meta
+            .packages
+            .iter()
+            .find(|p| p.name == package_name && meta.workspace_members.iter().any(|m| m == &p.id))
+    {
+        return Some(pkg);
+    }
+    meta.packages.iter().find(|p| p.name == package_name)
+}
+
+/// Resolves a workspace package's `src/` directory from already-loaded `CargoMetadata`.
+pub(crate) fn package_src_dir_in(meta: &CargoMetadata, package: &str) -> Option<PathBuf> {
+    let src = find_package(meta, package)?.manifest_dir()?.join("src");
+    src.is_dir().then_some(src)
+}
+
+/// Selects the target `cdylib` package from `meta` given optional `--package` and `--manifest-path`.
+pub(crate) fn select_cdylib_package<'a>(
+    meta: &'a CargoMetadata,
+    package: Option<&str>,
+    manifest_path: Option<&Path>,
+) -> Result<&'a CargoPackageInfo, String> {
+    if let Some(pkg_name) = package {
+        let Some(pkg) = find_package(meta, pkg_name) else {
+            let available: Vec<&str> = meta
+                .packages
+                .iter()
+                .filter(|p| p.cdylib_name.is_some())
+                .map(|p| p.name.as_str())
+                .collect();
+            return Err(if available.is_empty() {
+                format!("package '{pkg_name}' not found in Cargo metadata")
+            } else {
+                format!(
+                    "package '{pkg_name}' not found in Cargo metadata (available cdylib packages: {})",
+                    available.join(", ")
+                )
+            });
+        };
+        if pkg.cdylib_name.is_none() {
+            return Err(format!(
+                "package '{}' has no `cdylib` library target (add `crate-type = [\"cdylib\"]` under `[lib]` in {})",
+                pkg.name,
+                pkg.manifest_path.display()
+            ));
+        }
+        return Ok(pkg);
+    }
+
+    if let Some(mp) = manifest_path {
+        let canonical_req = std::fs::canonicalize(mp).ok();
+        if let Some(exact) = meta.packages.iter().find(|p| {
+            p.manifest_path == mp
+                || canonical_req
+                    .as_ref()
+                    .is_some_and(|c| std::fs::canonicalize(&p.manifest_path).ok().as_ref() == Some(c))
+        }) {
+            if exact.cdylib_name.is_none() {
+                return Err(format!(
+                    "package '{}' at {} has no `cdylib` library target (add `crate-type = [\"cdylib\"]` under `[lib]`)",
+                    exact.name,
+                    exact.manifest_path.display()
+                ));
+            }
+            return Ok(exact);
+        }
+
+        let cdylibs: Vec<&CargoPackageInfo> = meta
+            .packages
+            .iter()
+            .filter(|p| {
+                p.cdylib_name.is_some()
+                    && (meta.workspace_members.is_empty()
+                        || meta.workspace_members.iter().any(|m| m == &p.id))
+            })
+            .collect();
+        return match cdylibs.as_slice() {
+            [only] => Ok(*only),
+            [] => Err(format!("no package with a `cdylib` library target found for manifest '{}'", mp.display())),
+            many => {
+                let names: Vec<&str> = many.iter().map(|p| p.name.as_str()).collect();
+                Err(format!(
+                    "multiple `cdylib` packages found for manifest '{}'; pass --package <name> (candidates: {})",
+                    mp.display(),
+                    names.join(", ")
+                ))
+            }
+        };
+    }
+
+    Err("specify --dylib <path>, --package <name>, or --manifest-path <Cargo.toml>".to_owned())
+}
+
+#[cfg(test)]
+#[path = "../cargo_env_tests.rs"]
+mod tests;
