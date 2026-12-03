@@ -8,7 +8,7 @@ use nve_codegen::ExportTarget;
 
 use super::manifests::{
     emit_android_library_manifest_xml, emit_nitro_android_build_gradle,
-    emit_nitro_android_cmake_lists, emit_nitro_apple_umbrella_h, emit_nitro_export_anchor_h,
+    emit_nitro_apple_umbrella_h, emit_nitro_export_anchor_h,
     emit_nitro_export_anchor_m, emit_nitro_package_swift, emit_nitro_pkg_index_ts,
     emit_nitro_pkg_package_json, emit_rn_android_build_gradle, emit_rn_pkg_index_ts,
     emit_rn_pkg_package_json, emit_rn_podspec, patch_nitro_json_module_name,
@@ -347,14 +347,6 @@ pub(crate) fn build_nitro_ui_pkg(
     write_text_file(
         &out_dir.join("android/build.gradle"),
         &emit_nitro_android_build_gradle(ctx, manifest),
-    )?;
-    write_text_file(
-        &out_dir.join("android/CMakeLists.txt"),
-        &emit_nitro_android_cmake_lists(ctx),
-    )?;
-    write_text_file(
-        &out_dir.join("android/src/main/AndroidManifest.xml"),
-        emit_android_library_manifest_xml(),
     )?;
 
     stage_shared_mobile_hosts(sdk_root.path(), out_dir, ctx, true)?;

@@ -83,7 +83,7 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert_eq!(nitro.ios_hybrid_swift.relative_path, "ios/HybridNativeNveCounterCard.swift");
     assert_eq!(
         nitro.android_hybrid_kt.relative_path,
-        "android/src/main/java/dev/nve/components/HybridNativeNveCounterCard.kt"
+        "android/src/main/java/com/margelo/nitro/dev/nve/components/HybridNativeNveCounterCard.kt"
     );
     assert_eq!(nitro.nitro_json.relative_path, "nitro.json");
 
@@ -100,15 +100,25 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nview.contains("import { registerView, viewPropsSetters, type SharedViewProps } from 'nitro-ui-renderer';"));
     assert!(nview.contains("declare module 'nitro-ui-renderer'"));
     assert!(nview.contains("export const NveCounterCard = registerView('NveCounterCard', () => new NativeNveCounterCard()"));
+    assert!(!nview.contains("| undefined | undefined"), "optional props must not duplicate `| undefined`");
+    assert!(!nview.contains("export { NativeNveCounterCard }"), "index.ts re-exports Native* from .nitro.ts; avoid TS2308");
 
     let nswift = &nitro.ios_hybrid_swift.content;
     assert!(nswift.contains("final class HybridNativeNveCounterCard: HybridNativeNveCounterCardSpec"));
+    assert!(nswift.contains("typealias AllowedChildrenType = Never"));
     assert!(nswift.contains("let view: UIView"));
     assert!(nswift.contains("let layoutNode = LayoutNode()"));
     assert!(nswift.contains("var parentReference: (any HybridViewSpec)?"));
     assert!(nswift.contains("var gestureRecognizers: [any HybridGestureRecognizerSpec] = []"));
-    assert!(nswift.contains("import NitroUIRenderer"));
-    assert!(nswift.contains("import NveAppleHost"));
+    assert!(nswift.contains("internal import NitroLayout"));
+    assert!(nswift.contains("internal import NitroUIRenderer"));
+    assert!(nswift.contains("internal import NveAppleHost"));
+    assert!(nswift.contains("override init() throws"));
+    assert!(nswift.contains("try super.init()"));
+    assert!(nswift.contains("NLMarkDirty(self.layoutNode.ref)"));
+    assert!(!nswift.contains("layoutNode.markDirty()"));
+    assert!(nswift.contains("(any Callback<"));
+    assert!(nswift.contains(".callAndForget("));
     assert!(nswift.contains("attachNveInterface(nve_export_interface_nve_counter_card(), surfaceId: surface.nveSurfaceId)"));
     assert!(nswift.contains("applyNvePropsBytes(Data(propsWriter.bytes))"));
     assert!(nswift.contains("onNveEventBytes = { [weak self] eventName, payloadBytes in"));
@@ -118,21 +128,33 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(!nswift.contains("NVE_WITH_RN_FABRIC"));
 
     let nkt = &nitro.android_hybrid_kt.content;
-    assert!(nkt.contains("package dev.nve.components"));
+    assert!(nkt.contains("package com.margelo.nitro.dev.nve.components"));
+    assert!(nkt.contains("import com.margelo.nitro.renderer.AndroidHost"));
+    assert!(!nkt.contains("import com.margelo.nitro.ui."));
+    assert!(nkt.contains("import com.margelo.nitro.core.Callback"));
+    assert!(nkt.contains("import com.margelo.nitro.core.callAndForget"));
     assert!(nkt.contains("class HybridNativeNveCounterCard private constructor("));
     assert!(nkt.contains("override val nativeState: ViewState"));
     assert!(nkt.contains("ViewOperations by nativeState"));
+    assert!(nkt.contains("nativeState.bind(this)"));
+    assert!(nkt.contains("nativeState.layoutNode.markDirty()"));
+    assert!(nkt.contains("CounterVariant.SOLID"));
+    assert!(nkt.contains("Callback<(payload: "));
+    assert!(nkt.contains(".callAndForget("));
     assert!(nkt.contains("NveAndroidViewSurface(AndroidHost.context)"));
     assert!(nkt.contains("surfaceView.attachAppSymbol(_libPath, VTABLE_SYMBOL, false)"));
     assert!(nkt.contains("surfaceView.dispatchCustomEvent(\"set_count\""));
     assert!(nkt.contains("surfaceView.setPropsBytes("));
     assert!(nkt.contains("surfaceView.setOnEmittedEvent"));
     assert!(nkt.contains("surfaceView.destroy()"));
+    assert!(nkt.contains("super.dispose()"));
 
     let njson = &nitro.nitro_json.content;
     assert!(njson.contains("\"environment\": \"bare\""));
     assert!(njson.contains("\"cxxNamespace\""));
-    assert!(njson.contains("\"NativeNveCounterCard\""));
+    assert!(njson.contains("\"moduleName\": \"NveComponents\""));
+    assert!(njson.contains("\"cxxLibName\": \"NveComponents\""));
+    assert!(!njson.contains("\"autolinking\""), "Nitrogen v1 rejects legacy nitro.json autolinking key");
     for f in nitro.files() {
         assert_balanced_delimiters(&f.relative_path, &f.content);
     }
@@ -189,9 +211,11 @@ pub mod widgets {
         .filter(|f| f.relative_path == "nitro.json")
         .collect();
     assert_eq!(json_files.len(), 1, "multi-view nitro export emits one merged nitro.json");
-    assert!(json_files[0].content.contains("\"NativeSparkChart\""));
-    assert!(json_files[0].content.contains("\"NativeMetricTile\""));
+    assert!(json_files[0].content.contains("\"environment\": \"bare\""));
+    assert!(json_files[0].content.contains("\"moduleName\": \"NveWidgets\""));
+    assert!(json_files[0].content.contains("\"cxxLibName\": \"NveWidgets\""));
     assert!(json_files[0].content.contains("\"namespace\": [\"com\", \"acme\", \"widgets\"]"));
+    assert!(!json_files[0].content.contains("\"autolinking\""));
 
     let rn_bundle = export_target(&multi, ExportTarget::ReactNative).expect("multi rn export");
     assert_eq!(rn_bundle.files.len(), 10, "5 files per view * 2 views");

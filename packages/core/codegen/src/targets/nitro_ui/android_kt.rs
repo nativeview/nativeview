@@ -9,22 +9,22 @@ use crate::schema::hybrid::{
     HybridDefaultValue, HybridFileSpec, HybridStructSpec, HybridType, HybridViewSpec,
 };
 use crate::targets::export_common::{
-    android_package_kotlin, event_handler_name, event_wire_aliases, export_lib_stem,
-    view_type_matches,
+    event_handler_name, event_wire_aliases, export_lib_stem, view_type_matches,
 };
 use crate::writer::CodeWriter;
 
-use super::nitro_event_payload_name;
+use super::{nitro_android_kotlin_package, nitro_event_payload_name};
 
 pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
     let snake = export_lib_stem(file);
-    let pkg = android_package_kotlin(file);
+    let pkg = nitro_android_kotlin_package(file);
     let vtable_sym = view.vtable_symbol(file);
     let (_enums, structs) = view.referenced_types(file);
     let has_array_buffer = view_type_matches(file, view, |t| {
         matches!(t, HybridType::Bytes | HybridType::Value)
     });
+    let has_events = !view.events.is_empty();
     let has_event_payloads = view.events.iter().any(|e| !e.params.is_empty());
 
     let mut out = CodeWriter::with_capacity(4096);
@@ -42,10 +42,14 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
     if has_array_buffer {
         writeln!(out, "import com.margelo.nitro.core.ArrayBuffer");
     }
-    writeln!(out, "import com.margelo.nitro.ui.AndroidHost");
-    writeln!(out, "import com.margelo.nitro.ui.NativeView");
-    writeln!(out, "import com.margelo.nitro.ui.ViewOperations");
-    writeln!(out, "import com.margelo.nitro.ui.ViewState");
+    if has_events {
+        writeln!(out, "import com.margelo.nitro.core.Callback");
+        writeln!(out, "import com.margelo.nitro.core.callAndForget");
+    }
+    writeln!(out, "import com.margelo.nitro.renderer.AndroidHost");
+    writeln!(out, "import com.margelo.nitro.renderer.NativeView");
+    writeln!(out, "import com.margelo.nitro.renderer.ViewOperations");
+    writeln!(out, "import com.margelo.nitro.renderer.ViewState");
     writeln!(out, "import dev.nve.android.NveAndroidViewSurface");
     if has_event_payloads {
         writeln!(out, "import dev.nve.host.BinCodecException");
@@ -113,18 +117,22 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
     for ev in &view.events {
         let handler = kotlin_ident(&event_handler_name(&ev.name));
         if ev.params.is_empty() {
-            writeln!(out, "    override var {handler}: (() -> Unit)? = null");
+            writeln!(out, "    override var {handler}: Callback<() -> Unit>? = null");
         } else {
             let payload_ty = nitro_event_payload_name(name, ev);
             writeln!(
                 out,
-                "    override var {handler}: ((payload: {payload_ty}) -> Unit)? = null"
+                "    override var {handler}: Callback<(payload: {payload_ty}) -> Unit>? = null"
             );
         }
     }
     writeln!(out);
 
     writeln!(out, "    init {{");
+    writeln!(out, "        nativeState.bind(this)");
+    writeln!(out, "        surfaceView.setOnIntrinsicSizeInvalidated {{");
+    writeln!(out, "            nativeState.layoutNode.markDirty()");
+    writeln!(out, "        }}");
     writeln!(
         out,
         "        val _libPath = AndroidHost.context.applicationInfo.nativeLibraryDir + \"/\" + DEFAULT_LIBRARY"
@@ -145,6 +153,7 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
     writeln!(out);
     writeln!(out, "    override fun dispose() {{");
     writeln!(out, "        surfaceView.destroy()");
+    writeln!(out, "        super.dispose()");
     writeln!(out, "    }}");
     writeln!(out);
 
@@ -212,7 +221,7 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
                 .collect();
             writeln!(out, "            {} -> {{", aliases.join(", "));
             if ev.params.is_empty() {
-                writeln!(out, "                {handler}?.invoke()");
+                writeln!(out, "                {handler}?.callAndForget()");
             } else {
                 let payload_ty = nitro_event_payload_name(name, ev);
                 writeln!(out, "                val _cb = {handler} ?: return");
@@ -256,7 +265,7 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
                         format!("{pname} = _f_{pname}")
                     })
                     .collect();
-                writeln!(out, "                    _cb({payload_ty}({}))", args.join(", "));
+                writeln!(out, "                    _cb.callAndForget({payload_ty}({}))", args.join(", "));
                 writeln!(out, "                }} catch (_: BinCodecException) {{}}");
             }
             writeln!(out, "            }}");
@@ -536,8 +545,8 @@ fn nitro_kt_zero_default(file: &HybridFileSpec, ty: &HybridType) -> String {
             let first = file
                 .find_enum(name)
                 .and_then(|e| e.variants.first())
-                .map(|v| v.name.as_str())
-                .unwrap_or("entries.first()");
+                .map(|v| v.name.to_ascii_uppercase())
+                .unwrap_or_else(|| "entries.first()".to_owned());
             format!("{name}.{first}")
         }
         HybridType::Struct(name) => {
@@ -605,7 +614,7 @@ fn nitro_kt_default_expr(ty: &HybridType, def: &HybridDefaultValue) -> Option<St
         (HybridType::Enum(e), HybridDefaultValue::EnumVariant { enum_name, variant })
             if e == enum_name =>
         {
-            Some(format!("{e}.{variant}"))
+            Some(format!("{e}.{}", variant.to_ascii_uppercase()))
         }
         _ => None,
     }
