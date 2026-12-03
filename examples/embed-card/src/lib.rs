@@ -8,14 +8,27 @@ mod ui;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod web_mount;
 
-use nve_abi::{NveIntrinsicSize, NveSizeConstraints, SurfaceId};
-use nve_dioxus::{DioxusAppSpec, DioxusSurface, DioxusSurfaceApp, HostProps};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicI32, Ordering};
+
+use dioxus_core::ScopeId;
+use dioxus_signals::{Signal, WritableExt};
+use nve_abi::{NodeId, NveIntrinsicSize, NveSizeConstraints, SurfaceId, TimestampUs};
+use nve_dioxus::{DioxusAppSpec, DioxusSurface, DioxusSurfaceApp, HostEventEmitter, HostProps};
 use nve_engine::NveApp;
 
 pub use spec::{
     CardBadge, EmbedCardOnIncrementEvent, EmbedCardOnTagSelectEvent, EmbedCardProps, ThemeTone,
+    emit_embed_card_on_increment,
 };
 pub use ui::EmbedCardView;
+
+/// Root-scoped reactive counter state updated outside render by [`EmbedCardAppSpec`].
+#[derive(Clone)]
+pub(crate) struct EmbedCardState {
+    pub count: Signal<i32>,
+    last_host_count: Arc<AtomicI32>,
+}
 
 const INTRINSIC_CARD_WIDTH: f32 = 340.0;
 const BASE_CARD_HEIGHT: f32 = 136.0;
@@ -32,13 +45,58 @@ pub struct EmbedCardAppSpec;
 
 impl DioxusAppSpec for EmbedCardAppSpec {
     fn create_surface(surface_id: SurfaceId) -> DioxusSurface {
-        DioxusSurface::new(surface_id, EmbedCardView)
+        let mut surface = DioxusSurface::new(surface_id, EmbedCardView);
+        surface.in_root_scope(|| {
+            dioxus_core::provide_context(EmbedCardState {
+                count: Signal::new_in_scope(0, ScopeId::ROOT),
+                last_host_count: Arc::new(AtomicI32::new(0)),
+            });
+        });
+        surface
+    }
+
+    fn on_props_changed(surface: &mut DioxusSurface, host_props: &HostProps) {
+        let next_count = host_props
+            .decode_bin(EmbedCardProps::decode_props_bin)
+            .map(|p| p.count)
+            .unwrap_or(0);
+        surface.in_root_scope(|| {
+            if let Some(mut state) = dioxus_core::try_consume_context::<EmbedCardState>()
+                && state.last_host_count.swap(next_count, Ordering::AcqRel) != next_count
+            {
+                state.count.set(next_count);
+            }
+        });
+    }
+
+    fn on_command(surface: &mut DioxusSurface, name: &str, _payload: &[u8]) -> bool {
+        if name != "reset_count" && name != "resetCount" {
+            return false;
+        }
+        surface.in_root_scope(|| {
+            if let Some(mut state) = dioxus_core::try_consume_context::<EmbedCardState>() {
+                state.count.set(0);
+            }
+            if let Some(em) = dioxus_core::try_consume_context::<HostEventEmitter>() {
+                em.with_batch(|buf| {
+                    let _ = emit_embed_card_on_increment(
+                        SurfaceId::ROOT,
+                        NodeId::ROOT,
+                        TimestampUs(0),
+                        0,
+                        "reset".to_owned(),
+                        buf,
+                    );
+                });
+            }
+        });
+        true
     }
 
     fn measure(surface: &mut DioxusSurface, constraints: NveSizeConstraints) -> NveIntrinsicSize {
         let props = surface
             .in_root_scope(dioxus_core::try_consume_context::<HostProps>)
-            .and_then(|hp| hp.decode_view_props(EmbedCardProps::decode_props).ok())
+            .and_then(|hp| hp.decode_bin(EmbedCardProps::decode_props_bin).ok())
             .unwrap_or_default();
         let rows = if props.tags.is_empty() { 0.0 } else { 1.0 + ((props.tags.len() - 1) / 3) as f32 };
         let pref_h = BASE_CARD_HEIGHT + rows * TAGS_ROW_HEIGHT;

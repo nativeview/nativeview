@@ -371,9 +371,10 @@ fn execute_build(
                 bundle_id: bundle.bundle_id,
             })
         }
-        BuildTarget::Android => {
-            Err("--target android is not implemented yet (planned for Slice 3)".to_owned())
-        }
+        BuildTarget::Android => Err(
+            "--target android standalone APK packaging is not implemented yet (for embeddable Android libraries, use --target rn-pkg or --target nitro-ui-pkg)"
+                .to_owned(),
+        ),
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
             Err("export package targets are dispatched directly by run_build_command".to_owned())
         }

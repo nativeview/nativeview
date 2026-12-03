@@ -3,178 +3,22 @@
 //! ([`HostProps`]), outbound event emission ([`HostEventEmitter`]), `NVE_SIG1` state snapshots,
 //! and `NVE_IFACE_HOST = 5` host services ([`FfiHostServices`]).
 
-use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::Arc;
 
 use dioxus_core::ScopeId;
-use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::{
-    encode_bin_value_to_vec, BinValueView, BinWriter, DecodeError, EventBatchBuf, FrameId,
-    HostServiceId, NodeId, NveDirectHostEnv, NveHostCallbacks, NvePropsRef, NveValueTree,
-    SurfaceId, TimestampUs, ValidatedEvents,
+    EventBatchBuf, FrameId, HostServiceId, NveDirectHostEnv, NveHostCallbacks, NvePropsRef,
+    ValidatedEvents,
 };
 use nve_engine::{AppFrame, AppWake, CapabilityUnsupported, HotPatchMsg, RuntimeApp, WakeBridge};
 use nve_host_services::FfiHostServices;
 use nve_store::NodeStore;
 
 use crate::direct_host::{DirectEventBus, DirectHostHandle};
+pub use crate::host_bridge::{HostEventEmitter, HostProps};
 use crate::signal_archive::SignalArchiveError;
 use crate::traits::ReactiveTraitStore;
 use crate::DioxusSurface;
-
-#[inline]
-pub(crate) fn track_rev_signal(rev_signal: Option<Signal<u64>>) {
-    if let Some(sig) = rev_signal
-        && dioxus_core::Runtime::try_current().is_some()
-    {
-        let _ = *sig.read();
-    }
-}
-
-/// Embedding-host props snapshot provided in `ScopeId::ROOT` context by [`DioxusRuntimeApp`].
-///
-/// Each prop value is stored as compact binary `NveBinValue` bytes decoded zero-copy via
-/// [`BinValueView`].
-#[derive(Clone, Default)]
-pub struct HostProps {
-    entries: Arc<RwLock<BTreeMap<String, Vec<u8>>>>,
-    raw_map: Arc<RwLock<Vec<u8>>>,
-    revision: Arc<AtomicU64>,
-    rev_signal: Option<Signal<u64>>,
-}
-
-impl HostProps {
-    pub(crate) fn new_reactive(owner_scope: ScopeId) -> Self {
-        Self {
-            entries: Arc::new(RwLock::new(BTreeMap::new())),
-            raw_map: Arc::new(RwLock::new(Vec::new())),
-            revision: Arc::new(AtomicU64::new(0)),
-            rev_signal: Some(Signal::new_in_scope(0, owner_scope)),
-        }
-    }
-
-    pub fn revision(&self) -> u64 {
-        track_rev_signal(self.rev_signal);
-        self.revision.load(Ordering::Acquire)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        track_rev_signal(self.rev_signal);
-        self.entries.read().unwrap_or_else(|e| e.into_inner()).is_empty()
-    }
-
-    pub fn len(&self) -> usize {
-        track_rev_signal(self.rev_signal);
-        self.entries.read().unwrap_or_else(|e| e.into_inner()).len()
-    }
-
-    pub fn get_with<R>(&self, key: &str, f: impl FnOnce(BinValueView<'_>) -> R) -> Option<R> {
-        track_rev_signal(self.rev_signal);
-        let guard = self.entries.read().unwrap_or_else(|e| e.into_inner());
-        let bytes = guard.get(key)?;
-        let view = BinValueView::parse(bytes).ok()?;
-        Some(f(view))
-    }
-
-    pub fn get_str(&self, key: &str) -> Option<String> {
-        self.get_with(key, |v| v.as_str().map(str::to_owned)).flatten()
-    }
-
-    pub fn get_i64(&self, key: &str) -> Option<i64> {
-        self.get_with(key, |v| v.as_i64()).flatten()
-    }
-
-    pub fn get_f64(&self, key: &str) -> Option<f64> {
-        self.get_with(key, |v| v.as_f64()).flatten()
-    }
-
-    pub fn get_bool(&self, key: &str) -> Option<bool> {
-        self.get_with(key, |v| v.as_bool()).flatten()
-    }
-
-    pub fn get_hybrid<T: nve_abi::hybrid::HybridCodec>(&self, key: &str) -> Option<T> {
-        self.get_with(key, |v| T::decode_bin(v).ok()).flatten()
-    }
-
-    pub fn decode_view_props<P>(
-        &self,
-        decode: impl FnOnce(NvePropsRef<'_>) -> Result<P, DecodeError>,
-    ) -> Result<P, DecodeError> {
-        track_rev_signal(self.rev_signal);
-        let raw = self.raw_map.read().unwrap_or_else(|e| e.into_inner());
-        if raw.is_empty() {
-            return decode(NvePropsRef::EMPTY);
-        }
-        let tree = NveValueTree::new(BinValueView::parse(&raw)?);
-        decode(tree.as_value_ref().as_map().unwrap_or(NvePropsRef::EMPTY))
-    }
-
-    pub(crate) fn replace_from_props(&self, props: NvePropsRef<'_>) -> bool {
-        let mut next = BTreeMap::new();
-        for (key, value) in props.iter() {
-            if let Ok(encoded) = encode_bin_value_to_vec(value) {
-                next.insert(key.to_owned(), encoded);
-            }
-        }
-        let mut guard = self.entries.write().unwrap_or_else(|e| e.into_inner());
-        if *guard == next {
-            return false;
-        }
-        let mut w = BinWriter::with_capacity(64);
-        w.map(|m| {
-            for (k, raw_val) in &next {
-                if let Ok(v) = BinValueView::parse(raw_val) {
-                    m.key(k).value(v);
-                }
-            }
-        });
-        let encoded_map = w.finish().unwrap_or_default();
-        *guard = next;
-        *self.raw_map.write().unwrap_or_else(|e| e.into_inner()) = encoded_map;
-        let rev = self.revision.fetch_add(1, Ordering::Release) + 1;
-        drop(guard);
-        if let Some(mut sig) = self.rev_signal {
-            sig.set(rev);
-        }
-        true
-    }
-}
-
-/// Outbound component event queue provided in `ScopeId::ROOT` context by [`DioxusRuntimeApp`],
-/// drained by embedding hosts via `NveComponentApi::drain_emitted_events` / `RuntimeApp::drain_emitted_events`.
-#[derive(Clone, Default)]
-pub struct HostEventEmitter {
-    surface_id: SurfaceId,
-    buf: Arc<Mutex<EventBatchBuf>>,
-}
-
-impl HostEventEmitter {
-    pub fn new(surface_id: SurfaceId) -> Self {
-        Self {
-            surface_id,
-            buf: Arc::new(Mutex::new(EventBatchBuf::new())),
-        }
-    }
-
-    /// Appends a custom named outbound event for the embedding host.
-    pub fn emit_custom(&self, node: NodeId, name: &str, data: &[u8]) {
-        let mut guard = self.buf.lock().unwrap_or_else(|e| e.into_inner());
-        guard.push_custom(self.surface_id, node, TimestampUs(0), name, data);
-    }
-
-    /// Runs `f` directly against the underlying outbound [`EventBatchBuf`].
-    pub fn with_batch(&self, f: impl FnOnce(&mut EventBatchBuf)) {
-        let mut guard = self.buf.lock().unwrap_or_else(|e| e.into_inner());
-        f(&mut guard);
-    }
-
-    pub(crate) fn drain_into(&self, dst: &mut EventBatchBuf) {
-        dst.clear();
-        let mut guard = self.buf.lock().unwrap_or_else(|e| e.into_inner());
-        std::mem::swap(&mut *guard, dst);
-    }
-}
 
 /// Hosts an in-process [`DioxusSurface`] directly inside any `SurfaceRuntime` with zero `NVE2`
 /// wire serialization, single-bridge coalesced cross-thread async task wakeups, host props,

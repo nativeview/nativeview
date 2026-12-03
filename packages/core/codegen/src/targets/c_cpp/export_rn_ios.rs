@@ -6,7 +6,7 @@
 
 use crate::naming::{cpp_ident, escape_c_like_string, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{HybridEventSpec, HybridFileSpec, HybridViewSpec};
-use crate::targets::export_common::{event_handler_name, event_wire_aliases};
+use crate::targets::export_common::{event_handler_name, event_wire_aliases, rn_codegen_spec_name};
 use crate::writer::CodeWriter;
 
 use super::export_rn_ios_codec::{
@@ -15,6 +15,7 @@ use super::export_rn_ios_codec::{
 
 pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
+    let codegen_spec = rn_codegen_spec_name(file);
     let vtable_sym = view.vtable_symbol(file);
     let (_enums, structs) = view.referenced_types(file);
     let mut out = CodeWriter::with_capacity(4096);
@@ -55,20 +56,20 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out, "#import <React/RCTConversions.h>");
     writeln!(
         out,
-        "#import <react/renderer/components/{name}/ComponentDescriptors.h>"
+        "#import <react/renderer/components/{codegen_spec}/ComponentDescriptors.h>"
     );
     writeln!(
         out,
-        "#import <react/renderer/components/{name}/EventEmitters.h>"
+        "#import <react/renderer/components/{codegen_spec}/EventEmitters.h>"
     );
-    writeln!(out, "#import <react/renderer/components/{name}/Props.h>");
+    writeln!(out, "#import <react/renderer/components/{codegen_spec}/Props.h>");
     writeln!(
         out,
-        "#import <react/renderer/components/{name}/RCTComponentViewHelpers.h>"
+        "#import <react/renderer/components/{codegen_spec}/RCTComponentViewHelpers.h>"
     );
     writeln!(
         out,
-        "#import <react/renderer/components/{name}/ShadowNodes.h>"
+        "#import <react/renderer/components/{codegen_spec}/ShadowNodes.h>"
     );
     writeln!(out, "using namespace facebook::react;");
     writeln!(out);

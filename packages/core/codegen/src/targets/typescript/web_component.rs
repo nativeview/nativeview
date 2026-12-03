@@ -8,14 +8,14 @@
 use crate::error::CodegenError;
 use crate::naming::{
     escape_ts_single_quoted, sanitize_single_line_comment, to_camel_case, to_kebab_case,
-    to_snake_case, web_component_tag,
+    web_component_tag,
 };
 use crate::schema::export::{ExportWebComponentOutput, GeneratedFile};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridStructSpec, HybridType, HybridViewSpec,
 };
 use crate::targets::export_common::{
-    event_stem_pascal, event_wire_aliases, validate_export_view,
+    event_stem_pascal, event_wire_aliases, export_lib_stem, validate_export_view,
 };
 use crate::writer::CodeWriter;
 
@@ -62,7 +62,7 @@ fn emit_web_component_js(
 ) -> Result<String, CodegenError> {
     let name = &view.name;
     let elem_class = format!("{name}Element");
-    let wasm_pkg = format!("../pkg/{}_web.js", to_snake_case(name));
+    let wasm_pkg = format!("../pkg/{}_web.js", export_lib_stem(file));
     let (enums, structs) = view.referenced_types(file);
     let mut out = CodeWriter::with_capacity(4096);
 
@@ -117,18 +117,16 @@ fn emit_web_component_js(
     writeln!(out, "  try {{ return BigInt(raw); }} catch {{ return fallback; }}");
     writeln!(out, "}}");
     writeln!(out);
+    let escaped_wasm_pkg = escape_ts_single_quoted(&wasm_pkg);
+    writeln!(out, "const _defaultWasmModuleUrl = new URL('{escaped_wasm_pkg}', import.meta.url).href;");
     writeln!(out, "async function loadWasmModule(moduleUrl) {{");
     writeln!(out, "  let pending = _wasmModuleCache.get(moduleUrl);");
     writeln!(out, "  if (!pending) {{");
-    writeln!(out, "    pending = import(moduleUrl)");
-    writeln!(out, "      .then(async (mod) => {{");
-    writeln!(out, "        if (typeof mod.default === 'function') {{ await mod.default(); }}");
-    writeln!(out, "        return mod;");
-    writeln!(out, "      }})");
-    writeln!(out, "      .catch((err) => {{");
-    writeln!(out, "        _wasmModuleCache.delete(moduleUrl);");
-    writeln!(out, "        throw err;");
-    writeln!(out, "      }});");
+    writeln!(out, "    const modPromise = moduleUrl === _defaultWasmModuleUrl ? import('{escaped_wasm_pkg}') : import(/* @vite-ignore */ moduleUrl);");
+    writeln!(out, "    pending = modPromise.then(async (mod) => {{");
+    writeln!(out, "      if (typeof mod.default === 'function') {{ await mod.default(); }}");
+    writeln!(out, "      return mod;");
+    writeln!(out, "    }}).catch((err) => {{ _wasmModuleCache.delete(moduleUrl); throw err; }});");
     writeln!(out, "    _wasmModuleCache.set(moduleUrl, pending);");
     writeln!(out, "  }}");
     writeln!(out, "  return pending;");
@@ -136,16 +134,8 @@ fn emit_web_component_js(
     writeln!(out);
 
     writeln!(out, "export class {elem_class} extends HTMLElement {{");
-    writeln!(
-        out,
-        "  static tagName = '{}';",
-        escape_ts_single_quoted(tag_name)
-    );
-    writeln!(
-        out,
-        "  static defaultWasmModuleUrl = new URL('{}', import.meta.url).href;",
-        escape_ts_single_quoted(&wasm_pkg)
-    );
+    writeln!(out, "  static tagName = '{}';", escape_ts_single_quoted(tag_name));
+    writeln!(out, "  static defaultWasmModuleUrl = _defaultWasmModuleUrl;");
     writeln!(out);
 
     let mut attrs: Vec<String> = view

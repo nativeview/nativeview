@@ -3,9 +3,10 @@
 
 use nve_abi::{NodeId, SurfaceId, TimestampUs};
 use nve_dioxus::prelude::*;
-use nve_dioxus::{HostCommands, HostEventEmitter, HostProps};
+use nve_dioxus::{HostEventEmitter, HostProps};
 use nve_svg::{FillRule, Paint, Svg, SvgPicture, SvgRow, VectorShape, parse_svg_path_data};
 
+use crate::EmbedCardState;
 use crate::spec::{
     EmbedCardProps, ThemeTone, emit_embed_card_on_increment, emit_embed_card_on_tag_select,
 };
@@ -74,42 +75,17 @@ fn spark_icon_picture() -> SvgPicture {
 pub fn EmbedCardView() -> Element {
     let host_props = try_consume_context::<HostProps>();
     let emitter = try_consume_context::<HostEventEmitter>();
-    let commands = try_consume_context::<HostCommands>();
+    let fallback_count = use_signal(|| 0i32);
+    let mut count = try_consume_context::<EmbedCardState>()
+        .map(|s| s.count)
+        .unwrap_or(fallback_count);
 
     let props = host_props
         .as_ref()
-        .and_then(|hp| hp.decode_view_props(EmbedCardProps::decode_props).ok())
+        .and_then(|hp| hp.decode_bin(EmbedCardProps::decode_props_bin).ok())
         .unwrap_or_default();
 
-    let mut count = use_signal(|| props.count);
-    let mut last_host_count = use_signal(|| props.count);
-    if *last_host_count.read() != props.count {
-        last_host_count.set(props.count);
-        count.set(props.count);
-    }
-
     let mut selected_tag = use_signal(|| Option::<String>::None);
-
-    if let Some(cmds) = &commands {
-        for (cmd_name, _payload) in cmds.drain() {
-            if cmd_name == "reset_count" || cmd_name == "resetCount" {
-                count.set(0);
-                if let Some(em) = &emitter {
-                    em.with_batch(|buf| {
-                        let _ = emit_embed_card_on_increment(
-                            SurfaceId::ROOT,
-                            NodeId::ROOT,
-                            TimestampUs(0),
-                            0,
-                            "reset".to_owned(),
-                            buf,
-                        );
-                    });
-                }
-            }
-        }
-    }
-
     let pal = palette_for(props.tone);
     let current_count = *count.read();
     let active_tag_text = selected_tag

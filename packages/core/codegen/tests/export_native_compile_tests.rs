@@ -114,7 +114,7 @@ fn real_clang_compiles_rn_ios_with_fabric_enabled() {
     let stubs_react = dir.join("stubs_react");
     let stubs_fabric = dir.join("stubs_fabric");
     let react_dir = stubs_react.join("React");
-    let comp_dir = stubs_fabric.join("react/renderer/components/RichCard");
+    let comp_dir = stubs_fabric.join("react/renderer/components").join(nve_codegen::rn_codegen_spec_name(&file));
     let folly_dir = stubs_fabric.join("folly");
     std::fs::create_dir_all(&react_dir).unwrap();
     std::fs::create_dir_all(&comp_dir).unwrap();
@@ -437,7 +437,8 @@ public struct NveSurfaceRepresentable<P: NveDirectEncodable>: View {
         .content
         .replace("import UIKit\n", "")
         .replace("import NitroModules\n", "")
-        .replace("import NitroUI\n", "")
+        .replace("import NitroUIRenderer\n", "")
+        .replace("import NveAppleHost\n", "")
         .replace("import NveHost\n", "");
     std::fs::write(&nitro_gen, &nitro_src).unwrap();
     let nitro_stubs = nitro_dir.join("NitroStubs.swift");
@@ -473,11 +474,12 @@ public struct RichCardUpdateEvent {
     public let payload: ArrayBuffer
 }
 open class HybridNativeRichCardSpec { public init() {} }
+public func nve_export_interface_rich_card() -> (@convention(c) (UInt32) -> UnsafeRawPointer?)? { nil }
 public final class RCTNveComponentView: UIView {
     public var nveSurfaceId: UInt32 { 1 }
     public var onNveEventBytes: ((String, Data) -> Void)?
     public var onNveIntrinsicSizeInvalidated: (() -> Void)?
-    public func attachNveSymbol(_ symbol: String, surfaceId: UInt32) -> Bool { true }
+    public func attachNveInterface(_ getInterface: (@convention(c) (UInt32) -> UnsafeRawPointer?)?, surfaceId: UInt32) -> Bool { true }
     public func teardownNveSession() {}
     public func measureNveSurface(withMaxWidth maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize { .zero }
     public func dispatchNveCustomEvent(_ eventName: String, payloadBytes: Data?) {}

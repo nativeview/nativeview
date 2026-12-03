@@ -1,5 +1,7 @@
 #import "RCTNveComponentView.h"
+#if defined(NVE_ENABLE_OS_MODULES) && NVE_ENABLE_OS_MODULES
 #import "NveIosOsModules.h"
+#endif
 #import "NveAppleCanvasView.h"
 #import "NveAppleSvgView.h"
 #import "NveAppleComponentHost.h"

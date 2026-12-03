@@ -64,7 +64,7 @@ pub(crate) fn ios_sim_host_cache_dir(
     target_dir.join("nve-hosts").join(format!("ios-sim-shell-{profile}-ios{min_ios}-{key}"))
 }
 
-fn ios_sim_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<String, String> {
+pub(crate) fn ios_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
     if let Some(root) = sdkroot
         && !root.trim().is_empty()
@@ -75,10 +75,11 @@ fn ios_sim_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<String, S
     env
 }
 
-/// Cargo spec to prebuild `libnve_runtime.a` for `aarch64-apple-ios-sim`.
-pub(crate) fn ios_sim_runtime_spec(
+/// Cargo spec to prebuild `libnve_runtime.a` for an iOS Rust target triple.
+pub(crate) fn ios_runtime_staticlib_spec(
     sdk_root: &Path,
     target_dir: &Path,
+    rust_triple: &str,
     release: bool,
     sdkroot: Option<&str>,
     min_ios: &str,
@@ -91,15 +92,26 @@ pub(crate) fn ios_sim_runtime_spec(
         artifact_name: "nve_runtime".to_owned(),
         kind: ArtifactKind::Staticlib,
         crate_type_override: Some("staticlib"),
-        target_triple: Some(IOS_SIM_RUST_TARGET.to_owned()),
+        target_triple: Some(rust_triple.to_owned()),
         no_default_features: false,
         features: Vec::new(),
         release,
         locked: sdk_root.join("Cargo.lock").is_file(),
         target_dir: Some(target_dir.to_path_buf()),
-        env: ios_sim_cargo_env(sdkroot, min_ios),
+        env: ios_cargo_env(sdkroot, min_ios),
         expected_suffix: ".a".to_owned(),
     }
+}
+
+/// Cargo spec to prebuild `libnve_runtime.a` for `aarch64-apple-ios-sim`.
+pub(crate) fn ios_sim_runtime_spec(
+    sdk_root: &Path,
+    target_dir: &Path,
+    release: bool,
+    sdkroot: Option<&str>,
+    min_ios: &str,
+) -> BuildArtifactSpec {
+    ios_runtime_staticlib_spec(sdk_root, target_dir, IOS_SIM_RUST_TARGET, release, sdkroot, min_ios)
 }
 
 /// Cargo spec to cross-compile the app's `cdylib` for `aarch64-apple-ios-sim`.
@@ -123,7 +135,7 @@ pub(crate) fn ios_sim_app_cdylib_spec(
         release,
         locked: app.has_lockfile,
         target_dir: Some(app.target_directory.clone()),
-        env: ios_sim_cargo_env(sdkroot, min_ios),
+        env: ios_cargo_env(sdkroot, min_ios),
         expected_suffix: ".dylib".to_owned(),
     }
 }
@@ -309,23 +321,27 @@ fn ensure_ios_sim_target_installed() -> Result<(), String> {
     Ok(())
 }
 
-fn resolve_iphonesimulator_sdkroot() -> Result<String, String> {
+pub(crate) fn resolve_apple_sdk(sdk_name: &str) -> Result<String, String> {
     let out = Command::new("xcrun")
-        .args(["--sdk", "iphonesimulator", "--show-sdk-path"])
+        .args(["--sdk", sdk_name, "--show-sdk-path"])
         .output()
-        .map_err(|e| format!("failed to run `xcrun --sdk iphonesimulator --show-sdk-path`: {e}"))?;
+        .map_err(|e| format!("failed to run `xcrun --sdk {sdk_name} --show-sdk-path`: {e}"))?;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         return Err(format!(
-            "iOS Simulator SDK not available (`xcrun --sdk iphonesimulator --show-sdk-path` failed): {}",
+            "Apple SDK '{sdk_name}' not available (`xcrun --sdk {sdk_name} --show-sdk-path` failed): {}",
             stderr.trim()
         ));
     }
     let path = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     if path.is_empty() {
-        return Err("`xcrun --sdk iphonesimulator --show-sdk-path` returned an empty path".to_owned());
+        return Err(format!("`xcrun --sdk {sdk_name} --show-sdk-path` returned an empty path"));
     }
     Ok(path)
+}
+
+fn resolve_iphonesimulator_sdkroot() -> Result<String, String> {
+    resolve_apple_sdk("iphonesimulator")
 }
 
 fn ensure_ios_sim_host_shell(

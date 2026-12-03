@@ -6,12 +6,13 @@
 //! and dispatches modern RN Fabric events via `UIManagerHelper.getEventDispatcherForReactTag`
 //! + `Event<...>`.
 
-use crate::naming::{escape_kotlin_string, kotlin_ident, to_camel_case, to_pascal_case, to_snake_case};
+use crate::naming::{escape_kotlin_string, kotlin_ident, to_camel_case, to_pascal_case};
 use crate::schema::hybrid::{
     HybridEventSpec, HybridFileSpec, HybridMethodSpec, HybridType, HybridViewSpec,
 };
 use crate::targets::export_common::{
     android_package_kotlin, event_handler_name, event_stem_pascal, event_wire_aliases,
+    export_lib_stem,
 };
 use crate::writer::CodeWriter;
 
@@ -238,7 +239,7 @@ fn emit_view_manager(
     has_writable_helpers: bool,
 ) {
     let name = &view.name;
-    let snake = to_snake_case(name);
+    let snake = export_lib_stem(file);
     let vtable_sym = view.vtable_symbol(file);
     writeln!(out, "@ReactModule(name = {name}ViewManager.REACT_CLASS)");
     writeln!(

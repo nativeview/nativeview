@@ -107,7 +107,9 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nswift.contains("let layoutNode = LayoutNode()"));
     assert!(nswift.contains("var parentReference: (any HybridViewSpec)?"));
     assert!(nswift.contains("var gestureRecognizers: [any HybridGestureRecognizerSpec] = []"));
-    assert!(nswift.contains("attachNveSymbol(Self.vtableSymbol, surfaceId: surface.nveSurfaceId)"));
+    assert!(nswift.contains("import NitroUIRenderer"));
+    assert!(nswift.contains("import NveAppleHost"));
+    assert!(nswift.contains("attachNveInterface(nve_export_interface_nve_counter_card(), surfaceId: surface.nveSurfaceId)"));
     assert!(nswift.contains("applyNvePropsBytes(Data(propsWriter.bytes))"));
     assert!(nswift.contains("onNveEventBytes = { [weak self] eventName, payloadBytes in"));
     assert!(nswift.contains("dispatchNveCustomEvent(\"set_count\", payloadBytes: Data(propsWriter.bytes))"));

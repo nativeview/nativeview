@@ -9,7 +9,7 @@ use super::manifests::{
     emit_web_pkg_index_ts, emit_web_pkg_package_json, emit_web_pkg_tsconfig_json,
 };
 use super::{
-    copy_tree_filtered, write_text_file, BuiltExportPackage, ExportContext,
+    copy_tree_filtered, prepare_clean_out_dir, write_text_file, BuiltExportPackage, ExportContext,
 };
 use crate::build::pipeline::{app_wasm_spec, BuildTarget, ResolvedBuildPlan, WASM_TARGET};
 use crate::cargo_env::{build_artifact, AppContext, NveSdkRoot};
@@ -44,7 +44,7 @@ pub(crate) fn format_web_pkg_plan(
 ) -> String {
     let profile = if plan.release { "release" } else { "debug" };
     let wasm_cmd = app_wasm_spec(app, plan.release).cargo_args().join(" ");
-    let out_name = format!("{}_web", ctx.primary_view_snake);
+    let out_name = format!("{}_web", ctx.crate_lib_stem);
     let mut out = format!(
         "Native View Engine — Export Package Plan (web-pkg)\n  app:      {} (lib={})\n  spec:     {}\n  views:    {}\n  package:  {}@{}\n  sdk_root: {}\n  profile:  {profile}\n  out_dir:  {}\n\n",
         app.package_name,
@@ -98,10 +98,7 @@ pub(crate) fn build_web_pkg(
     println!("==> Building '{}' for {WASM_TARGET} (--features web)...", app.package_name);
     let wasm_path = build_artifact(&app_wasm_spec(app, release))?;
 
-    if out_dir.exists() {
-        fs::remove_dir_all(out_dir)
-            .map_err(|e| format!("failed to clean '{}': {e}", out_dir.display()))?;
-    }
+    prepare_clean_out_dir(out_dir, app, sdk_root)?;
     let pkg_dir = out_dir.join("pkg");
     let src_dir = out_dir.join("src");
     fs::create_dir_all(&pkg_dir)
@@ -109,7 +106,7 @@ pub(crate) fn build_web_pkg(
     fs::create_dir_all(&src_dir)
         .map_err(|e| format!("failed to create '{}': {e}", src_dir.display()))?;
 
-    let wasm_out_name = format!("{}_web", ctx.primary_view_snake);
+    let wasm_out_name = format!("{}_web", ctx.crate_lib_stem);
     println!("==> Generating JS/WASM bindings ({wasm_out_name}.js)...");
     run_wasm_bindgen_web_pkg(&wasm_bindgen, &wasm_path, &pkg_dir, &wasm_out_name)?;
 
@@ -117,9 +114,16 @@ pub(crate) fn build_web_pkg(
     for view in &ctx.spec.views {
         let generated = nve_codegen::generate_export_web_component(&ctx.spec, view)
             .map_err(|e| format!("export_web_component failed for '{}': {e}", view.name))?;
-        generated
-            .write_to_dir(&src_dir)
-            .map_err(|e| format!("failed to write web-component files for '{}': {e}", view.name))?;
+        let element_js = generated.element_js.content.replace("from '@nve/host';", "from '#nve-host';");
+        write_text_file(&src_dir.join(&generated.element_js.relative_path), &element_js)?;
+        write_text_file(
+            &src_dir.join(&generated.types_dts.relative_path),
+            &generated.types_dts.content,
+        )?;
+        write_text_file(
+            &src_dir.join(&generated.react_tsx.relative_path),
+            &generated.react_tsx.content,
+        )?;
     }
     write_text_file(&src_dir.join("index.ts"), &emit_web_pkg_index_ts(&ctx.spec))?;
 

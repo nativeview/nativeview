@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use nve_cli::manifest::NveManifest;
-use nve_codegen::{naming, HybridFileSpec};
+use nve_codegen::{export_lib_stem, HybridFileSpec};
 
 use super::pipeline::{BuildTarget, ResolvedBuildPlan};
 use crate::cargo_env::{AppContext, NveSdkRoot};
@@ -190,7 +190,7 @@ pub(crate) struct ExportContext {
     pub android_package: String,
     pub ios_module_name: String,
     pub primary_view_name: String,
-    pub primary_view_snake: String,
+    pub crate_lib_stem: String,
 }
 
 impl ExportContext {
@@ -220,7 +220,7 @@ impl ExportContext {
         }
         let info = app.manifest_app_info();
         let primary_view_name = spec.views[0].name.clone();
-        let primary_view_snake = naming::to_snake_case(&primary_view_name);
+        let crate_lib_stem = export_lib_stem(&spec);
         let npm_package_name = manifest.resolved_export_package_name(&info);
         let version = manifest.resolved_export_version(&info);
         let ios_module_name =
@@ -233,7 +233,7 @@ impl ExportContext {
             android_package,
             ios_module_name,
             primary_view_name,
-            primary_view_snake,
+            crate_lib_stem,
         })
     }
 
@@ -278,6 +278,70 @@ pub(crate) fn write_text_file(path: &Path, content: &str) -> Result<(), String> 
     fs::write(path, content).map_err(|e| format!("failed to write '{}': {e}", path.display()))
 }
 
+fn normalize_for_safety(path: &Path) -> Result<PathBuf, String> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        env::current_dir()
+            .map_err(|e| format!("failed to read current working directory: {e}"))?
+            .join(path)
+    };
+    if abs.exists() {
+        return abs
+            .canonicalize()
+            .map_err(|e| format!("failed to canonicalize '{}': {e}", abs.display()));
+    }
+    let mut normalized = PathBuf::new();
+    for comp in abs.components() {
+        match comp {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            other => normalized.push(other.as_os_str()),
+        }
+    }
+    Ok(normalized)
+}
+
+/// Validates `out_dir` is safe to wipe and recreate (refuses filesystem roots, `.`, `..`,
+/// `manifest_dir`, `workspace_root`, `sdk_root`, or any ancestor of them).
+pub(crate) fn prepare_clean_out_dir(
+    out_dir: &Path,
+    app: &AppContext,
+    sdk_root: &NveSdkRoot,
+) -> Result<(), String> {
+    let raw_str = out_dir.as_os_str();
+    if raw_str.is_empty() || raw_str == "." || raw_str == ".." {
+        return Err(format!(
+            "refusing to wipe unsafe --out directory '{}'; choose a dedicated output subdirectory",
+            out_dir.display()
+        ));
+    }
+    let target = normalize_for_safety(out_dir)?;
+    if target.parent().is_none() {
+        return Err(format!("refusing to wipe filesystem root '{}'", target.display()));
+    }
+    for protected in [&app.manifest_dir, &app.workspace_root, sdk_root.path()] {
+        let prot = normalize_for_safety(protected)?;
+        if target == prot || prot.starts_with(&target) {
+            return Err(format!(
+                "refusing to wipe --out '{}' because it equals or contains protected workspace directory '{}'",
+                target.display(),
+                prot.display()
+            ));
+        }
+    }
+    if target.exists() {
+        fs::remove_dir_all(&target)
+            .map_err(|e| format!("failed to clean '{}': {e}", target.display()))?;
+    }
+    fs::create_dir_all(&target)
+        .map_err(|e| format!("failed to create '{}': {e}", target.display()))
+}
+
+const SKIP_COPY_DIRS: &[&str] = &[".git", "target", "node_modules", ".build", "build"];
+
 pub(crate) fn copy_tree_filtered(
     src: &Path,
     dst: &Path,
@@ -286,7 +350,6 @@ pub(crate) fn copy_tree_filtered(
     if !src.is_dir() {
         return Err(format!("required source directory not found: '{}'", src.display()));
     }
-    fs::create_dir_all(dst).map_err(|e| format!("failed to create '{}': {e}", dst.display()))?;
     let mut entries: Vec<PathBuf> = fs::read_dir(src)
         .map_err(|e| format!("failed to read '{}': {e}", src.display()))?
         .collect::<Result<Vec<_>, _>>()
@@ -301,11 +364,16 @@ pub(crate) fn copy_tree_filtered(
         };
         let to = dst.join(name);
         if from.is_dir() {
-            if !accept(&from) {
+            let name_str = name.to_str().unwrap_or("");
+            if SKIP_COPY_DIRS.contains(&name_str) || !accept(&from) {
                 continue;
             }
             copy_tree_filtered(&from, &to, accept)?;
         } else if accept(&from) {
+            if let Some(parent) = to.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("failed to create '{}': {e}", parent.display()))?;
+            }
             fs::copy(&from, &to).map_err(|e| {
                 format!("failed to copy '{}' -> '{}': {e}", from.display(), to.display())
             })?;

@@ -1,23 +1,29 @@
 //! Browser `wasm32` mount entrypoint matching `export_web_component`'s generated
 //! `mod.mount_nve_component(componentName, mountRoot, propsBytes, onEvent, hotReloadUrl)` contract.
+//!
+//! Uses interior mutability (`&self` methods + `RefCell` borrow release before invoking JS
+//! callbacks) so synchronous JS/React event handlers that update props or dispatch commands never
+//! trigger a `wasm-bindgen` aliasing trap or drop updates.
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use js_sys::{Function, Uint8Array};
+use js_sys::{Array, Function, Uint8Array};
 use nve_abi::{EventBatchBuf, FrameId, SurfaceId};
 use nve_backend_web::WebBackend;
 use nve_engine::{NveApp, StoreBackend, Viewport};
 use nve_svg_web::SvgWebSystem;
+use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
-use crate::{create_embed_card_app, EmbedCardNveApp};
+use crate::{EmbedCardNveApp, create_embed_card_app};
 
 struct WebCardSession {
     frame_id: FrameId,
     app: EmbedCardNveApp,
     backend: WebBackend,
     on_event: Function,
+    last_viewport: Viewport,
 }
 
 impl Drop for WebCardSession {
@@ -27,28 +33,49 @@ impl Drop for WebCardSession {
 }
 
 impl WebCardSession {
-    fn commit_and_flush(&mut self) {
+    fn commit_and_take_events(&mut self) -> (Function, Vec<(String, Vec<u8>)>) {
         self.frame_id = self.frame_id.next();
         let _ = self.app.commit_to(self.frame_id, &mut self.backend);
-        self.flush_emitted_events();
+        self.take_emitted_events()
     }
 
-    fn flush_emitted_events(&mut self) {
-        let on_event = self.on_event.clone();
+    fn take_emitted_events(&mut self) -> (Function, Vec<(String, Vec<u8>)>) {
+        let mut out = Vec::new();
         self.app.drain_emitted_custom_events(|name, payload| {
-            let bytes = Uint8Array::from(payload);
-            let _ = on_event.call2(&JsValue::NULL, &JsValue::from_str(name), &bytes.into());
+            out.push((name.to_owned(), payload.to_vec()));
         });
+        (self.on_event.clone(), out)
     }
 
-    fn pump_dom_events(&mut self) {
+    fn pump_dom_events(&mut self) -> (Function, Vec<(String, Vec<u8>)>) {
         let mut batch = EventBatchBuf::new();
         self.backend.drain_events(&mut batch);
         if !batch.is_empty() && self.app.dispatch_events(batch.as_validated()) {
-            self.commit_and_flush();
+            self.commit_and_take_events()
         } else {
-            self.flush_emitted_events();
+            self.take_emitted_events()
         }
+    }
+
+    fn apply_viewport_if_changed(&mut self, next: Viewport) -> Option<(Function, Vec<(String, Vec<u8>)>)> {
+        if (next.width - self.last_viewport.width).abs() < 0.5
+            && (next.height - self.last_viewport.height).abs() < 0.5
+            && (next.scale_factor - self.last_viewport.scale_factor).abs() < 0.01
+        {
+            return None;
+        }
+        self.last_viewport = next;
+        self.backend.set_viewport(SurfaceId::ROOT, next);
+        Some(self.commit_and_take_events())
+    }
+}
+
+/// Invokes JS `onEvent(name, Uint8Array)` strictly AFTER any `RefCell<WebCardSession>` borrow has
+/// been dropped, allowing re-entrant `set_props_binary` / `dispatch_command_binary` calls.
+fn deliver_events(on_event: &Function, events: Vec<(String, Vec<u8>)>) {
+    for (name, payload) in events {
+        let bytes = Uint8Array::from(payload.as_slice());
+        let _ = on_event.call2(&JsValue::NULL, &JsValue::from_str(&name), &bytes.into());
     }
 }
 
@@ -56,25 +83,51 @@ impl WebCardSession {
 #[wasm_bindgen]
 pub struct EmbedCardWebHandle {
     session: Rc<RefCell<WebCardSession>>,
+    resize_observer: Option<web_sys::ResizeObserver>,
+    _resize_callback: Option<Closure<dyn FnMut(Array)>>,
+}
+
+impl Drop for EmbedCardWebHandle {
+    fn drop(&mut self) {
+        if let Some(observer) = self.resize_observer.take() {
+            observer.disconnect();
+        }
+    }
 }
 
 #[wasm_bindgen]
 impl EmbedCardWebHandle {
     /// Applies updated binary `NveBinValue` map props from the Light-DOM Custom Element.
-    pub fn set_props_binary(&mut self, props_bin: &[u8]) {
-        if let Ok(mut guard) = self.session.try_borrow_mut()
-            && guard.app.set_props_binary(props_bin).unwrap_or(false)
-        {
-            guard.commit_and_flush();
+    pub fn set_props_binary(&self, props_bin: &[u8]) {
+        let pending = {
+            let Ok(mut guard) = self.session.try_borrow_mut() else {
+                return;
+            };
+            if guard.app.set_props_binary(props_bin).unwrap_or(false) {
+                Some(guard.commit_and_take_events())
+            } else {
+                None
+            }
+        };
+        if let Some((on_event, events)) = pending {
+            deliver_events(&on_event, events);
         }
     }
 
     /// Dispatches a named imperative command with optional `NveBinValue` payload bytes.
-    pub fn dispatch_command_binary(&mut self, command_name: &str, payload_bin: &[u8]) {
-        if let Ok(mut guard) = self.session.try_borrow_mut()
-            && guard.app.dispatch_command_binary(command_name, payload_bin)
-        {
-            guard.commit_and_flush();
+    pub fn dispatch_command_binary(&self, command_name: &str, payload_bin: &[u8]) {
+        let pending = {
+            let Ok(mut guard) = self.session.try_borrow_mut() else {
+                return;
+            };
+            if guard.app.dispatch_command_binary(command_name, payload_bin) {
+                Some(guard.commit_and_take_events())
+            } else {
+                None
+            }
+        };
+        if let Some((on_event, events)) = pending {
+            deliver_events(&on_event, events);
         }
     }
 }
@@ -85,9 +138,11 @@ fn measure_element_viewport(el: &web_sys::Element) -> Viewport {
         .map(|w| w.device_pixel_ratio() as f32)
         .unwrap_or(1.0)
         .max(1.0);
+    let raw_w = rect.width() as f32;
+    let raw_h = rect.height() as f32;
     Viewport {
-        width: (rect.width() as f32).max(320.0),
-        height: (rect.height() as f32).max(160.0),
+        width: if raw_w.is_finite() && raw_w > 0.0 { raw_w } else { 1.0 },
+        height: if raw_h.is_finite() && raw_h > 0.0 { raw_h } else { 1.0 },
         scale_factor: dpr,
     }
 }
@@ -102,6 +157,7 @@ pub fn mount_nve_component(
     _hot_reload_url: Option<String>,
 ) -> Result<EmbedCardWebHandle, JsValue> {
     let viewport = measure_element_viewport(&mount_root);
+    let observe_el = mount_root.clone();
     let mut backend = WebBackend::mount_into(mount_root);
     backend.table_registry_mut().register(SvgWebSystem);
     backend.set_viewport(SurfaceId::ROOT, viewport);
@@ -117,17 +173,51 @@ pub fn mount_nve_component(
         app,
         backend,
         on_event,
+        last_viewport: viewport,
     }));
-    session.borrow_mut().flush_emitted_events();
 
-    let weak = Rc::downgrade(&session);
+    let (init_cb, init_events) = session.borrow_mut().take_emitted_events();
+    deliver_events(&init_cb, init_events);
+
+    let weak_events = Rc::downgrade(&session);
     session.borrow_mut().backend.set_on_event(move || {
-        if let Some(rc) = weak.upgrade()
-            && let Ok(mut guard) = rc.try_borrow_mut()
-        {
-            guard.pump_dom_events();
-        }
+        let Some(rc) = weak_events.upgrade() else {
+            return;
+        };
+        let pending = {
+            let Ok(mut guard) = rc.try_borrow_mut() else {
+                return;
+            };
+            guard.pump_dom_events()
+        };
+        deliver_events(&pending.0, pending.1);
     });
 
-    Ok(EmbedCardWebHandle { session })
+    let weak_resize = Rc::downgrade(&session);
+    let resize_el = observe_el.clone();
+    let resize_cb = Closure::<dyn FnMut(Array)>::new(move |_entries: Array| {
+        let Some(rc) = weak_resize.upgrade() else {
+            return;
+        };
+        let next_vp = measure_element_viewport(&resize_el);
+        let pending = {
+            let Ok(mut guard) = rc.try_borrow_mut() else {
+                return;
+            };
+            guard.apply_viewport_if_changed(next_vp)
+        };
+        if let Some((cb, events)) = pending {
+            deliver_events(&cb, events);
+        }
+    });
+    let resize_observer = web_sys::ResizeObserver::new(resize_cb.as_ref().unchecked_ref()).ok();
+    if let Some(observer) = resize_observer.as_ref() {
+        observer.observe(&observe_el);
+    }
+
+    Ok(EmbedCardWebHandle {
+        session,
+        resize_observer,
+        _resize_callback: Some(resize_cb),
+    })
 }

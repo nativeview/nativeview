@@ -1,7 +1,26 @@
 //! Shared helpers for exporting `#[nve_hybrid_view]` specs across all 6 target frameworks.
 
 use crate::error::CodegenError;
-use crate::naming::{kotlin_ident, strip_on_prefix, to_camel_case, to_pascal_case};
+use crate::naming::{kotlin_ident, strip_on_prefix, to_camel_case, to_pascal_case, to_snake_case};
+
+/// Crate-level snake_case library stem shared by all views in `file` (`lib<stem>.so`,
+/// `<stem>_web.js`), ensuring multi-view specs load from one compiled crate binary while
+/// differentiating views by `vtable_symbol` / `componentName`.
+pub fn export_lib_stem(file: &HybridFileSpec) -> String {
+    file.stem_snake()
+}
+
+/// Canonical React Native `codegenConfig.name` and `<react/renderer/components/<name>/*.h>`
+/// header directory shared across `package.json` and generated ObjC++ Fabric ComponentViews.
+pub fn rn_codegen_spec_name(file: &HybridFileSpec) -> String {
+    format!("{}Spec", file.stem_pascal())
+}
+
+/// C anchor function exported by `NveExportAnchor.m` in `NveAppleHost` so iOS static linking
+/// directly references `&<vtable_symbol>` without `dlsym` dead-stripping.
+pub fn nitro_ios_anchor_fn(view_name: &str) -> String {
+    format!("nve_export_interface_{}", to_snake_case(view_name))
+}
 
 /// Kotlin-safe `package` header name with every dotted segment escaped via `kotlin_ident`.
 pub(crate) fn android_package_kotlin(file: &HybridFileSpec) -> String {

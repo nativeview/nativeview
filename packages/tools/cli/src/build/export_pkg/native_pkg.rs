@@ -1,24 +1,24 @@
 //! Shared mobile package builders & `--dry-run` planners for `--target rn-pkg` (React Native
 //! Fabric) and `--target nitro-ui-pkg` (`margelo/nitro-ui` 0.3.0 `"environment": "bare"`).
 
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use nve_cli::manifest::NveManifest;
 use nve_codegen::ExportTarget;
 
 use super::manifests::{
-    emit_android_library_manifest_xml, emit_nitro_android_build_gradle, emit_nitro_package_swift,
-    emit_nitro_pkg_index_ts, emit_nitro_pkg_package_json, emit_rn_android_build_gradle,
-    emit_rn_pkg_index_ts, emit_rn_pkg_package_json, emit_rn_podspec, patch_nitro_json_module_name,
+    emit_android_library_manifest_xml, emit_nitro_android_build_gradle,
+    emit_nitro_android_cmake_lists, emit_nitro_apple_umbrella_h, emit_nitro_export_anchor_h,
+    emit_nitro_export_anchor_m, emit_nitro_package_swift, emit_nitro_pkg_index_ts,
+    emit_nitro_pkg_package_json, emit_rn_android_build_gradle, emit_rn_pkg_index_ts,
+    emit_rn_pkg_package_json, emit_rn_podspec, patch_nitro_json_module_name,
 };
 use super::native_libs::{
     android_cmake_configure_args, android_host_cache_dir, build_mobile_native_libs,
-    discover_android_ndk, ios_app_staticlib_spec, ios_runtime_staticlib_spec,
-    IOS_DEVICE_RUST_TARGET,
+    discover_android_ndk, ios_combined_staticlib_spec, ios_xcf_bridge_dir, IOS_DEVICE_RUST_TARGET,
 };
 use super::{
-    copy_tree_filtered, write_text_file, BuiltExportPackage, ExportContext,
+    copy_tree_filtered, prepare_clean_out_dir, write_text_file, BuiltExportPackage, ExportContext,
     ExportPlatformSelection,
 };
 use crate::build::host_cache::modules_cache_key;
@@ -26,6 +26,27 @@ use crate::build::ios_bundle::IOS_SIM_RUST_TARGET;
 use crate::build::pipeline::{BuildTarget, ResolvedBuildPlan};
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{AppContext, NveSdkRoot};
+
+/// Optional host modules bundled by staged Apple/Android export packages out of the box.
+const SUPPORTED_EXPORT_HOST_MODULES: &[&str] = &["canvas", "svg"];
+
+fn validate_export_host_modules(app: &AppContext, target: BuildTarget) -> Result<(), String> {
+    let unsupported: Vec<&str> = app
+        .host_modules
+        .iter()
+        .map(String::as_str)
+        .filter(|m| !SUPPORTED_EXPORT_HOST_MODULES.contains(m))
+        .collect();
+    if !unsupported.is_empty() {
+        return Err(format!(
+            "--target {} does not yet bundle optional native host module(s): {} (supported: {})",
+            target.as_str(),
+            unsupported.join(", "),
+            SUPPORTED_EXPORT_HOST_MODULES.join(", ")
+        ));
+    }
+    Ok(())
+}
 
 /// Formats the deterministic `--dry-run` plan for `--target rn-pkg`.
 pub(crate) fn format_rn_pkg_plan(
@@ -45,7 +66,7 @@ pub(crate) fn format_rn_pkg_plan(
         plan,
         platforms,
         &[
-            "src/<Name>NativeComponent.generated.ts + src/index.ts".to_owned(),
+            "src/<Name>NativeComponent.ts + src/index.ts".to_owned(),
             format!(
                 "ios/<Name>ComponentView.generated.mm + {}.podspec (NVE_WITH_RN_FABRIC=1)",
                 ctx.ios_module_name
@@ -54,7 +75,10 @@ pub(crate) fn format_rn_pkg_plan(
                 "android/src/main/java/{}/<Name>{{ViewManager,ReactPackage}}.generated.kt + android/build.gradle",
                 ctx.android_package.replace('.', "/")
             ),
-            "package.json (with RN codegenConfig)".to_owned(),
+            format!(
+                "package.json (with RN codegenConfig name={})",
+                nve_codegen::rn_codegen_spec_name(&ctx.spec)
+            ),
         ],
     )
 }
@@ -80,7 +104,7 @@ pub(crate) fn format_nitro_ui_pkg_plan(
             "src/specs/Native<Name>.nitro.ts + src/<Name>.ts + src/index.ts".to_owned(),
             "ios/HybridNative<Name>.swift + Package.swift (plain UIView, no NVE_WITH_RN_FABRIC)".to_owned(),
             format!(
-                "android/src/main/java/{}/HybridNative<Name>.kt + android/build.gradle",
+                "android/src/main/java/{}/HybridNative<Name>.kt + android/{{build.gradle,CMakeLists.txt}}",
                 ctx.android_package.replace('.', "/")
             ),
             "nitro.json (environment: bare) + package.json (#nitro/* imports)".to_owned(),
@@ -124,7 +148,7 @@ fn format_mobile_pkg_plan(
 
     out.push_str("[2/4] Stage shared native host sources\n");
     out.push_str(&format!(
-        "  ios     {}/ios/nve-host (apple-common, ios-shell/RCTNveComponentView, host-cxx/include)\n",
+        "  ios     {}/ios/nve-host (apple-common, ios-shell/RCTNveComponentView, host-cxx + canvas/svg headers)\n",
         plan.out_dir.display()
     ));
     out.push_str(&format!(
@@ -132,9 +156,10 @@ fn format_mobile_pkg_plan(
         plan.out_dir.display()
     ));
 
-    out.push_str("[3/4] iOS XCFramework\n");
+    out.push_str("[3/4] iOS XCFramework (single combined staticlib shim)\n");
     if platforms.has_ios() {
         let min_ios = manifest.apple.min_ios.as_str();
+        let bridge_dir = ios_xcf_bridge_dir(&app.target_directory, app);
         for (enabled, triple) in [
             (platforms.ios_sim, IOS_SIM_RUST_TARGET),
             (platforms.ios_device, IOS_DEVICE_RUST_TARGET),
@@ -142,10 +167,9 @@ fn format_mobile_pkg_plan(
             if !enabled {
                 continue;
             }
-            let app_cmd =
-                ios_app_staticlib_spec(app, triple, plan.release, None, min_ios).cargo_args().join(" ");
-            let rt_cmd = ios_runtime_staticlib_spec(
-                sdk_root.path(),
+            let combined_cmd = ios_combined_staticlib_spec(
+                &bridge_dir,
+                &ctx.ios_module_name,
                 &app.target_directory,
                 triple,
                 plan.release,
@@ -154,12 +178,7 @@ fn format_mobile_pkg_plan(
             )
             .cargo_args()
             .join(" ");
-            out.push_str(&format!("  cmd  cargo {app_cmd}\n"));
-            out.push_str(&format!("  cmd  cargo {rt_cmd}\n"));
-            out.push_str(&format!(
-                "  cmd  libtool -static -o <slice>/lib{}.a <app.a> <nve_runtime.a>\n",
-                ctx.ios_module_name
-            ));
+            out.push_str(&format!("  cmd  cargo {combined_cmd}\n"));
         }
         out.push_str(&format!(
             "  cmd  xcodebuild -create-xcframework ... -output {}/ios/{}.xcframework\n\n",
@@ -206,7 +225,7 @@ fn format_mobile_pkg_plan(
                 "  out  {}/android/src/main/jniLibs/{}/{{libnve_android_shell.so,lib{}.so}}\n",
                 plan.out_dir.display(),
                 abi.jni_dir(),
-                ctx.primary_view_snake
+                ctx.crate_lib_stem
             ));
         }
     }
@@ -223,7 +242,8 @@ pub(crate) fn build_rn_pkg(
     release: bool,
     platforms: &ExportPlatformSelection,
 ) -> Result<BuiltExportPackage, String> {
-    prepare_clean_out_dir(out_dir)?;
+    validate_export_host_modules(app, BuildTarget::RnPkg)?;
+    prepare_clean_out_dir(out_dir, app, sdk_root)?;
     println!("==> Ensuring generated ABI headers and Java/Swift host files...");
     crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
 
@@ -232,8 +252,9 @@ pub(crate) fn build_rn_pkg(
     for view in &ctx.spec.views {
         let out = nve_codegen::generate_export_rn(&ctx.spec, view)
             .map_err(|e| format!("export_rn failed for '{}': {e}", view.name))?;
+        // `react-native-codegen` matches strictly `^.*NativeComponent\.(ts|tsx|js|jsx)$`.
         write_text_file(
-            &out_dir.join("src").join(&out.native_component_ts.relative_path),
+            &out_dir.join("src").join(format!("{}NativeComponent.ts", view.name)),
             &out.native_component_ts.content,
         )?;
         write_text_file(
@@ -263,10 +284,10 @@ pub(crate) fn build_rn_pkg(
     )?;
     write_text_file(
         &out_dir.join("android/src/main/AndroidManifest.xml"),
-        &emit_android_library_manifest_xml(ctx),
+        emit_android_library_manifest_xml(),
     )?;
 
-    stage_shared_mobile_hosts(sdk_root.path(), out_dir, false)?;
+    stage_shared_mobile_hosts(sdk_root.path(), out_dir, ctx, false)?;
     let notes = build_mobile_native_libs(app, sdk_root, manifest, ctx, out_dir, release, platforms)?;
 
     Ok(BuiltExportPackage {
@@ -289,7 +310,8 @@ pub(crate) fn build_nitro_ui_pkg(
     release: bool,
     platforms: &ExportPlatformSelection,
 ) -> Result<BuiltExportPackage, String> {
-    prepare_clean_out_dir(out_dir)?;
+    validate_export_host_modules(app, BuildTarget::NitroUiPkg)?;
+    prepare_clean_out_dir(out_dir, app, sdk_root)?;
     println!("==> Ensuring generated ABI headers and Java/Swift host files...");
     crate::codegen::run_codegen_abi(sdk_root.path(), false)?;
 
@@ -316,11 +338,15 @@ pub(crate) fn build_nitro_ui_pkg(
         &emit_nitro_android_build_gradle(ctx, manifest),
     )?;
     write_text_file(
+        &out_dir.join("android/CMakeLists.txt"),
+        &emit_nitro_android_cmake_lists(ctx),
+    )?;
+    write_text_file(
         &out_dir.join("android/src/main/AndroidManifest.xml"),
-        &emit_android_library_manifest_xml(ctx),
+        emit_android_library_manifest_xml(),
     )?;
 
-    stage_shared_mobile_hosts(sdk_root.path(), out_dir, true)?;
+    stage_shared_mobile_hosts(sdk_root.path(), out_dir, ctx, true)?;
     let notes = build_mobile_native_libs(app, sdk_root, manifest, ctx, out_dir, release, platforms)?;
 
     Ok(BuiltExportPackage {
@@ -333,50 +359,71 @@ pub(crate) fn build_nitro_ui_pkg(
     })
 }
 
-fn prepare_clean_out_dir(out_dir: &Path) -> Result<(), String> {
-    if out_dir.exists() {
-        fs::remove_dir_all(out_dir)
-            .map_err(|e| format!("failed to clean '{}': {e}", out_dir.display()))?;
-    }
-    fs::create_dir_all(out_dir)
-        .map_err(|e| format!("failed to create '{}': {e}", out_dir.display()))
-}
-
 fn stage_shared_mobile_hosts(
     sdk_root: &Path,
     out_dir: &Path,
-    include_swift_host: bool,
+    ctx: &ExportContext,
+    nitro_swiftpm: bool,
 ) -> Result<(), String> {
     println!("==> Staging shared Apple & pure-Android host runtime sources...");
     let ios_host = out_dir.join("ios/nve-host");
     copy_tree_filtered(&sdk_root.join("hosts/apple-common"), &ios_host.join("apple-common"), &|p| {
         if p.is_dir() {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            return !matches!(name, "Tests" | "tests" | "build" | ".build");
+            return !matches!(name, "Tests" | "tests");
         }
-        matches!(
-            p.extension().and_then(|e| e.to_str()),
-            Some("h" | "hpp" | "m" | "mm" | "modulemap")
-        )
+        // In SwiftPM (`nitro-ui-pkg`), public ObjC headers are unified under `public-headers/`.
+        if nitro_swiftpm
+            && p.file_name().and_then(|n| n.to_str()) == Some("NveAppleComponentViewBase.h")
+        {
+            return false;
+        }
+        matches!(p.extension().and_then(|e| e.to_str()), Some("h" | "hpp" | "m" | "mm"))
     })?;
-    for f in ["RCTNveComponentView.h", "RCTNveComponentView.mm"] {
+
+    if nitro_swiftpm {
+        let pub_headers = ios_host.join("public-headers");
         copy_file_ensuring_parent(
-            &sdk_root.join("hosts/ios-shell").join(f),
-            &ios_host.join("ios-shell").join(f),
+            &sdk_root.join("hosts/ios-shell/RCTNveComponentView.h"),
+            &pub_headers.join("RCTNveComponentView.h"),
         )?;
+        copy_file_ensuring_parent(
+            &sdk_root.join("hosts/apple-common/NveAppleComponentViewBase.h"),
+            &pub_headers.join("NveAppleComponentViewBase.h"),
+        )?;
+        copy_file_ensuring_parent(
+            &sdk_root.join("hosts/ios-shell/RCTNveComponentView.mm"),
+            &ios_host.join("ios-shell/RCTNveComponentView.mm"),
+        )?;
+        write_text_file(&pub_headers.join("NveAppleHost.h"), emit_nitro_apple_umbrella_h())?;
+        write_text_file(&pub_headers.join("NveExportAnchor.h"), &emit_nitro_export_anchor_h(ctx))?;
+        write_text_file(
+            &ios_host.join("ios-shell/NveExportAnchor.m"),
+            &emit_nitro_export_anchor_m(ctx),
+        )?;
+    } else {
+        for f in ["RCTNveComponentView.h", "RCTNveComponentView.mm"] {
+            copy_file_ensuring_parent(
+                &sdk_root.join("hosts/ios-shell").join(f),
+                &ios_host.join("ios-shell").join(f),
+            )?;
+        }
     }
-    copy_tree_filtered(
-        &sdk_root.join("packages/core/host-cxx/include"),
-        &ios_host.join("include"),
-        &|p| {
-            p.is_dir()
-                || matches!(
-                    p.extension().and_then(|e| e.to_str()),
-                    Some("h" | "hpp" | "modulemap")
-                )
-        },
-    )?;
-    if include_swift_host {
+
+    // Stage C/C++ host + canvas + svg headers WITHOUT `module.modulemap` so `module CNveAbi` is
+    // defined strictly once (inside `<IosModuleName>.xcframework/.../Headers/module.modulemap`).
+    let include_dst = ios_host.join("include");
+    for hdr_root in [
+        sdk_root.join("packages/core/host-cxx/include"),
+        sdk_root.join("packages/modules/canvas/cxx/include"),
+        sdk_root.join("packages/modules/svg/cxx/include"),
+    ] {
+        copy_tree_filtered(&hdr_root, &include_dst, &|p| {
+            p.is_dir() || matches!(p.extension().and_then(|e| e.to_str()), Some("h" | "hpp"))
+        })?;
+    }
+
+    if nitro_swiftpm {
         copy_tree_filtered(
             &sdk_root.join("packages/core/host-swift/Sources/NveHost"),
             &ios_host.join("host-swift"),

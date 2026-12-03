@@ -8,7 +8,7 @@ use crate::naming::{escape_c_like_string, format_float_literal, swift_ident, to_
 use crate::schema::hybrid::{
     HybridDefaultValue, HybridFileSpec, HybridStructSpec, HybridType, HybridViewSpec,
 };
-use crate::targets::export_common::{event_handler_name, event_wire_aliases};
+use crate::targets::export_common::{event_handler_name, event_wire_aliases, nitro_ios_anchor_fn};
 use crate::writer::CodeWriter;
 
 use super::nitro_event_payload_name;
@@ -16,6 +16,7 @@ use super::nitro_event_payload_name;
 pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
     let vtable_sym = view.vtable_symbol(file);
+    let anchor_fn = nitro_ios_anchor_fn(name);
     let (_enums, structs) = view.referenced_types(file);
     let mut out = CodeWriter::with_capacity(4096);
 
@@ -31,7 +32,8 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "import Foundation");
     writeln!(out, "import UIKit");
     writeln!(out, "import NitroModules");
-    writeln!(out, "import NitroUI");
+    writeln!(out, "import NitroUIRenderer");
+    writeln!(out, "import NveAppleHost");
     writeln!(out, "import NveHost");
     writeln!(out);
 
@@ -85,7 +87,7 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "    super.init()");
     writeln!(
         out,
-        "    _ = surface.attachNveSymbol(Self.vtableSymbol, surfaceId: surface.nveSurfaceId)"
+        "    _ = surface.attachNveInterface({anchor_fn}(), surfaceId: surface.nveSurfaceId)"
     );
     writeln!(
         out,

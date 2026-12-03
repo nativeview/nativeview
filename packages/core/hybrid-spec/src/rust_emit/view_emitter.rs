@@ -157,6 +157,44 @@ fn emit_props(out: &mut CodeWriter, pascal: &str, v: &HybridViewSpec) {
     writeln!(out, "        }}");
     writeln!(out, "        Ok(props)");
     writeln!(out, "    }}");
+    writeln!(out);
+    writeln!(
+        out,
+        "    /// Zero-copy decodes props directly from a binary `NveBinValue` map view."
+    );
+    writeln!(
+        out,
+        "    pub fn decode_props_bin(view: nve_abi::BinValueView<'_>) -> {RESULT}<Self, nve_abi::DecodeError> {{"
+    );
+    writeln!(
+        out,
+        "        let Some(entries) = view.as_map() else {{"
+    );
+    writeln!(
+        out,
+        "            return Err(nve_abi::DecodeError::UnexpectedTag {{ expected: nve_abi::NveValueTag::Map, found: view.tag() as u32 }});"
+    );
+    writeln!(out, "        }};");
+    writeln!(out, "        let {binding} = Self::default();");
+    if v.props.is_empty() {
+        writeln!(out, "        let _ = entries;");
+    } else {
+        writeln!(out, "        for (key, value) in entries {{");
+        writeln!(out, "            match key {{");
+        for p in &v.props {
+            writeln!(
+                out,
+                "                \"{}\" => props.{} = nve_abi::hybrid::HybridCodec::decode_bin(value)?,",
+                escape_c_like_string(&p.name),
+                rust_ident(&p.name)
+            );
+        }
+        writeln!(out, "                _ => {{}}");
+        writeln!(out, "            }}");
+        writeln!(out, "        }}");
+    }
+    writeln!(out, "        Ok(props)");
+    writeln!(out, "    }}");
     writeln!(out, "}}");
     writeln!(out);
 }

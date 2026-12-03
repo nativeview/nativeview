@@ -4,67 +4,19 @@
 //! `DirectEventBus`), `NVE_SIG1` signal snapshots/hydration, and Tier-1 hot-patching wired out of
 //! the box.
 
-use std::collections::VecDeque;
 use std::marker::PhantomData;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 
 use dioxus_core::ScopeId;
-use dioxus_signals::{Signal, WritableExt};
 use nve_abi::{
-    BinValueView, DecodeError, EventBatchBuf, FrameId, HostServiceId, NodeId, NveDirectHostEnv,
+    DecodeError, EventBatchBuf, FrameId, HostServiceId, NodeId, NveDirectHostEnv,
     NveGestureDisposition, NveHostCallbacks, NveIntrinsicSize, NvePropsRef, NveSizeConstraints,
-    NveValueTree, SurfaceId, TimestampUs, ValidatedEvents,
+    SurfaceId, TimestampUs, ValidatedEvents,
 };
 use nve_engine::{BackendApplyStats, BackendError, HotPatchMsg, NveApp, StoreBackend};
 
-use crate::runtime_app::{HostEventEmitter, HostProps, track_rev_signal};
+pub use crate::host_bridge::HostCommands;
+use crate::host_bridge::{HostEventEmitter, HostProps};
 use crate::surface::DioxusSurface;
-
-type CommandQueue = Arc<Mutex<VecDeque<(String, Vec<u8>)>>>;
-
-/// Reactive queue of host-dispatched imperative component commands (surface-level `nve.custom`
-/// events targeting `NodeId(0)`), provided in `ScopeId::ROOT` by [`DioxusSurfaceApp`].
-#[derive(Clone, Default)]
-pub struct HostCommands {
-    queue: CommandQueue,
-    revision: Arc<AtomicU64>,
-    rev_signal: Option<Signal<u64>>,
-}
-
-impl HostCommands {
-    pub(crate) fn new_reactive(owner_scope: ScopeId) -> Self {
-        Self {
-            queue: Arc::new(Mutex::new(VecDeque::new())),
-            revision: Arc::new(AtomicU64::new(0)),
-            rev_signal: Some(Signal::new_in_scope(0, owner_scope)),
-        }
-    }
-
-    pub fn revision(&self) -> u64 {
-        track_rev_signal(self.rev_signal);
-        self.revision.load(Ordering::Acquire)
-    }
-
-    pub(crate) fn push(&self, name: &str, payload: &[u8]) {
-        {
-            let mut guard = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-            guard.push_back((name.to_owned(), payload.to_vec()));
-        }
-        let rev = self.revision.fetch_add(1, Ordering::Release) + 1;
-        if let Some(mut sig) = self.rev_signal {
-            sig.set(rev);
-        }
-    }
-
-    /// Drains all pending host-dispatched commands in FIFO order and subscribes the active scope
-    /// to future command arrivals.
-    pub fn drain(&self) -> Vec<(String, Vec<u8>)> {
-        track_rev_signal(self.rev_signal);
-        let mut guard = self.queue.lock().unwrap_or_else(|e| e.into_inner());
-        guard.drain(..).collect()
-    }
-}
 
 /// Default intrinsic size calculation shared by [`DioxusAppSpec`] and [`crate::DioxusMultiSurfaceApp`].
 #[inline]
@@ -116,10 +68,14 @@ pub trait DioxusAppSpec: Sized + 'static {
     }
 
     /// Optional imperative host command hook invoked for surface-level `nve.custom` events
-    /// (`node == NodeId(0)`). Return `true` to mark the surface dirty for re-render.
+    /// (`node == NodeId::NULL`). Return `true` when handled directly (skips queuing in
+    /// [`HostCommands`] and marks the surface dirty); return `false` to enqueue in [`HostCommands`].
     fn on_command(_surface: &mut DioxusSurface, _name: &str, _payload: &[u8]) -> bool {
         false
     }
+
+    /// Optional hook invoked outside render whenever [`HostProps`] changes.
+    fn on_props_changed(_surface: &mut DioxusSurface, _props: &HostProps) {}
 }
 
 /// Reusable [`NveApp`] wrapper around [`DioxusSurface`] forwarding every lifecycle hook
@@ -164,16 +120,20 @@ impl<S: DioxusAppSpec> DioxusSurfaceApp<S> {
         &self.host_commands
     }
 
-    /// Decodes a compact binary `NveBinValue` map (`props_bin`) and applies it through
-    /// [`NveApp::set_props`]. Empty slices are treated as an empty props map.
+    /// Applies a validated compact binary `NveBinValue` map (`props_bin`) directly to
+    /// [`HostProps`] with zero intermediate `NveValueTree` allocation. Empty slices clear props.
     pub fn set_props_binary(&mut self, props_bin: &[u8]) -> Result<bool, DecodeError> {
-        if props_bin.is_empty() {
-            return Ok(self.set_props(NvePropsRef::EMPTY));
+        let host_props = &self.host_props;
+        let changed = self
+            .surface
+            .in_root_scope(|| host_props.replace_from_binary(props_bin))?;
+        if changed {
+            S::on_props_changed(&mut self.surface, &self.host_props);
+            if self.mounted {
+                self.surface.vdom.mark_dirty(ScopeId::APP);
+            }
         }
-        let view = BinValueView::parse(props_bin)?;
-        let tree = NveValueTree::new(view);
-        let map = tree.as_value_ref().as_map().unwrap_or(NvePropsRef::EMPTY);
-        Ok(self.set_props(map))
+        Ok(changed)
     }
 
     /// Dispatches a named host imperative command with optional `NveBinValue` payload bytes.
@@ -246,9 +206,11 @@ impl<S: DioxusAppSpec> NveApp for DioxusSurfaceApp<S> {
             if ev.is_custom() && ev.node().raw() == 0 {
                 let name = ev.custom_name();
                 let data = ev.custom_data();
-                let cmds = &self.host_commands;
-                self.surface.in_root_scope(|| cmds.push(name, data));
-                let _ = S::on_command(&mut self.surface, name, data);
+                let handled = S::on_command(&mut self.surface, name, data);
+                if !handled {
+                    let cmds = &self.host_commands;
+                    self.surface.in_root_scope(|| cmds.push(name, data));
+                }
                 if self.mounted {
                     self.surface.vdom.mark_dirty(ScopeId::APP);
                 }
@@ -264,8 +226,11 @@ impl<S: DioxusAppSpec> NveApp for DioxusSurfaceApp<S> {
         let changed = self
             .surface
             .in_root_scope(|| host_props.replace_from_props(props));
-        if changed && self.mounted {
-            self.surface.vdom.mark_dirty(ScopeId::APP);
+        if changed {
+            S::on_props_changed(&mut self.surface, &self.host_props);
+            if self.mounted {
+                self.surface.vdom.mark_dirty(ScopeId::APP);
+            }
         }
         changed
     }

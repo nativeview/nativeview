@@ -1,86 +1,186 @@
-//! iOS `.xcframework` and Android NDK `.so` native library builders shared by `rn-pkg` and
-//! `nitro-ui-pkg`.
+//! iOS `.xcframework` (single combined Rust `staticlib` shim crate) and Android NDK `.so` native
+//! library builders shared by `rn-pkg` and `nitro-ui-pkg`.
 
 use std::collections::BTreeMap;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use nve_cli::manifest::NveManifest;
 
-use super::{AndroidAbi, ExportContext, ExportPlatformSelection};
+use super::{write_text_file, AndroidAbi, ExportContext, ExportPlatformSelection};
 use crate::build::host_cache::{
     cmake_build_args, cmake_build_type, expected_cmake_generator, has_ninja_on_path,
-    modules_cache_key, reset_stale_cmake_cache,
+    locate_cmake_shell_binary, modules_cache_key, reset_stale_cmake_cache,
 };
-use crate::build::ios_bundle::IOS_SIM_RUST_TARGET;
+use crate::build::ios_bundle::{ios_cargo_env, resolve_apple_sdk, IOS_SIM_RUST_TARGET};
 use crate::build::macos_bundle::run_checked;
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{build_artifact, AppContext, ArtifactKind, BuildArtifactSpec, NveSdkRoot};
 
 pub(super) const IOS_DEVICE_RUST_TARGET: &str = "aarch64-apple-ios";
 
-fn ios_cargo_env(sdkroot: Option<&str>, min_ios: &str) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    if let Some(root) = sdkroot.map(str::trim).filter(|s| !s.is_empty()) {
-        map.insert("SDKROOT".to_owned(), root.to_owned());
-    }
-    map.insert("IPHONEOS_DEPLOYMENT_TARGET".to_owned(), min_ios.to_owned());
-    map
+/// Location of the generated combined `staticlib` bridge crate linking both the app crate (`rlib`)
+/// and `nve-runtime` (`rlib`) into one `.a` per iOS slice (zero duplicate Rust `std` symbols).
+pub(super) fn ios_xcf_bridge_dir(target_dir: &Path, app: &AppContext) -> PathBuf {
+    target_dir.join("nve-hosts").join("xcf-bridge").join(&app.lib_name)
 }
 
-pub(super) fn ios_app_staticlib_spec(
-    app: &AppContext,
-    rust_triple: &str,
-    release: bool,
-    sdkroot: Option<&str>,
-    min_ios: &str,
-) -> BuildArtifactSpec {
-    BuildArtifactSpec {
-        manifest_path: Some(app.manifest_path.clone()),
-        working_dir: app.manifest_dir.clone(),
-        package: app.package_name.clone(),
-        package_id: app.package_id.clone(),
-        artifact_name: app.lib_name.clone(),
-        kind: ArtifactKind::Staticlib,
-        crate_type_override: Some("staticlib"),
-        target_triple: Some(rust_triple.to_owned()),
-        no_default_features: false,
-        features: Vec::new(),
-        release,
-        locked: app.has_lockfile,
-        target_dir: Some(app.target_directory.clone()),
-        env: ios_cargo_env(sdkroot, min_ios),
-        expected_suffix: ".a".to_owned(),
-    }
-}
-
-pub(super) fn ios_runtime_staticlib_spec(
-    sdk_root: &Path,
+pub(super) fn ios_combined_staticlib_spec(
+    bridge_dir: &Path,
+    ios_module_name: &str,
     target_dir: &Path,
     rust_triple: &str,
     release: bool,
     sdkroot: Option<&str>,
     min_ios: &str,
 ) -> BuildArtifactSpec {
+    let pkg_name = format!("nve_xcf_bridge_{}", bridge_dir.file_name().and_then(|n| n.to_str()).unwrap_or("app"));
     BuildArtifactSpec {
-        manifest_path: Some(sdk_root.join("Cargo.toml")),
-        working_dir: sdk_root.to_path_buf(),
-        package: "nve-runtime".to_owned(),
+        manifest_path: Some(bridge_dir.join("Cargo.toml")),
+        working_dir: bridge_dir.to_path_buf(),
+        package: pkg_name,
         package_id: String::new(),
-        artifact_name: "nve_runtime".to_owned(),
+        artifact_name: ios_module_name.to_owned(),
         kind: ArtifactKind::Staticlib,
-        crate_type_override: Some("staticlib"),
+        crate_type_override: None,
         target_triple: Some(rust_triple.to_owned()),
         no_default_features: false,
         features: Vec::new(),
         release,
-        locked: sdk_root.join("Cargo.lock").is_file(),
+        locked: false,
         target_dir: Some(target_dir.to_path_buf()),
         env: ios_cargo_env(sdkroot, min_ios),
         expected_suffix: ".a".to_owned(),
     }
+}
+
+fn escape_toml_str(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"")
+}
+
+/// Extracts any `[patch]` tables from the workspace root `Cargo.toml` so the standalone combined
+/// bridge crate resolves identical git/path overrides as the app workspace.
+fn extract_workspace_patch_toml(workspace_root: &Path) -> Result<String, String> {
+    let manifest_path = workspace_root.join("Cargo.toml");
+    let raw = match fs::read_to_string(&manifest_path) {
+        Ok(s) => s,
+        Err(_) => return Ok(String::new()),
+    };
+    let parsed: toml::Value = toml::from_str(&raw)
+        .map_err(|e| format!("failed to parse '{}': {e}", manifest_path.display()))?;
+    let Some(patch_table) = parsed.get("patch") else {
+        return Ok(String::new());
+    };
+    let mut wrapper = toml::map::Map::new();
+    wrapper.insert("patch".to_owned(), patch_table.clone());
+    toml::to_string_pretty(&toml::Value::Table(wrapper))
+        .map_err(|e| format!("failed to serialize [patch] table: {e}"))
+}
+
+/// Generates `<target_dir>/nve-hosts/xcf-bridge/<crate>/` linking both the app crate (`rlib`) and
+/// `nve-runtime` (`rlib`) into a single `staticlib` exporting `nve_runtime_get_interface` and every
+/// view's `nve_get_interface*` symbol.
+fn materialize_ios_xcf_bridge_crate(
+    app: &AppContext,
+    sdk_root: &NveSdkRoot,
+    ctx: &ExportContext,
+) -> Result<PathBuf, String> {
+    let bridge_dir = ios_xcf_bridge_dir(&app.target_directory, app);
+    fs::create_dir_all(bridge_dir.join("src"))
+        .map_err(|e| format!("failed to create '{}': {e}", bridge_dir.display()))?;
+
+    let pkg_name = format!("nve_xcf_bridge_{}", app.lib_name);
+    let app_dir = escape_toml_str(&app.manifest_dir.display().to_string());
+    let runtime_dir = escape_toml_str(&sdk_root.path().join("packages/core/runtime").display().to_string());
+    let patch_section = extract_workspace_patch_toml(&app.workspace_root)?;
+
+    let mut cargo_toml = format!(
+        r#"# @generated by `nve build` (single combined staticlib for iOS .xcframework) — DO NOT EDIT.
+[package]
+name = "{pkg_name}"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[lib]
+name = "{lib_name}"
+crate-type = ["staticlib"]
+
+[dependencies]
+nve_app_crate = {{ package = "{app_pkg}", path = "{app_dir}" }}
+nve_runtime_crate = {{ package = "nve-runtime", path = "{runtime_dir}" }}
+"#,
+        lib_name = escape_toml_str(&ctx.ios_module_name),
+        app_pkg = escape_toml_str(&app.package_name),
+    );
+    if !patch_section.trim().is_empty() {
+        cargo_toml.push('\n');
+        cargo_toml.push_str(&patch_section);
+    }
+
+    let mut lib_rs = String::from(
+        "// @generated by `nve build` — combines app rlib + nve-runtime rlib into one iOS staticlib.\n\
+         extern crate nve_app_crate;\n\
+         extern crate nve_runtime_crate;\n\n\
+         pub use nve_runtime_crate::nve_runtime_get_interface;\n\n\
+         mod _nve_anchors {\n\
+             unsafe extern \"C\" {\n\
+                 fn nve_runtime_get_interface(abi_version: u32) -> *const core::ffi::c_void;\n",
+    );
+    let mut seen_syms = Vec::new();
+    for view in &ctx.spec.views {
+        let sym = view.vtable_symbol(&ctx.spec);
+        if seen_syms.contains(&sym) {
+            continue;
+        }
+        seen_syms.push(sym.clone());
+        lib_rs.push_str(&format!(
+            "        fn {sym}(interface_id: u32) -> *const core::ffi::c_void;\n"
+        ));
+    }
+    lib_rs.push_str(
+        "    }\n\
+             #[used]\n\
+             static KEEP_RUNTIME: unsafe extern \"C\" fn(u32) -> *const core::ffi::c_void = nve_runtime_get_interface;\n",
+    );
+    for (idx, sym) in seen_syms.iter().enumerate() {
+        lib_rs.push_str(&format!(
+            "    #[used]\n\
+             static KEEP_VIEW_{idx}: unsafe extern \"C\" fn(u32) -> *const core::ffi::c_void = {sym};\n"
+        ));
+    }
+    lib_rs.push_str("}\n");
+
+    write_if_changed(&bridge_dir.join("Cargo.toml"), &cargo_toml)?;
+    write_if_changed(&bridge_dir.join("src/lib.rs"), &lib_rs)?;
+
+    // Seed Cargo.lock from the workspace once so all crate versions match offline/cached deps.
+    let dst_lock = bridge_dir.join("Cargo.lock");
+    if !dst_lock.is_file() {
+        let src_lock = if app.workspace_root.join("Cargo.lock").is_file() {
+            Some(app.workspace_root.join("Cargo.lock"))
+        } else if sdk_root.path().join("Cargo.lock").is_file() {
+            Some(sdk_root.path().join("Cargo.lock"))
+        } else {
+            None
+        };
+        if let Some(lock) = src_lock {
+            let _ = fs::copy(&lock, &dst_lock);
+        }
+    }
+    Ok(bridge_dir)
+}
+
+fn write_if_changed(path: &Path, content: &str) -> Result<(), String> {
+    if let Ok(existing) = fs::read_to_string(path)
+        && existing == content
+    {
+        return Ok(());
+    }
+    write_text_file(path, content)
 }
 
 pub(super) fn android_host_cache_dir(
@@ -177,17 +277,6 @@ pub(super) fn build_mobile_native_libs(
     Ok(notes)
 }
 
-fn resolve_apple_sdk(sdk_name: &str) -> Result<String, String> {
-    let out = Command::new("xcrun")
-        .args(["--sdk", sdk_name, "--show-sdk-path"])
-        .output()
-        .map_err(|e| format!("failed to run `xcrun --sdk {sdk_name} --show-sdk-path`: {e}"))?;
-    if !out.status.success() {
-        return Err(format!("`xcrun --sdk {sdk_name} --show-sdk-path` failed"));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
 fn build_ios_xcframework(
     app: &AppContext,
     sdk_root: &NveSdkRoot,
@@ -198,19 +287,10 @@ fn build_ios_xcframework(
     platforms: &ExportPlatformSelection,
 ) -> Result<PathBuf, String> {
     let min_ios = manifest.apple.min_ios.as_str();
-    let stage_root = app
-        .target_directory
-        .join("nve-hosts")
-        .join(format!("xcf-stage-{}", ctx.ios_module_name));
-    if stage_root.exists() {
-        fs::remove_dir_all(&stage_root)
-            .map_err(|e| format!("failed to clean '{}': {e}", stage_root.display()))?;
-    }
-    fs::create_dir_all(&stage_root)
-        .map_err(|e| format!("failed to create '{}': {e}", stage_root.display()))?;
-
-    let mut xcf_args = vec!["-create-xcframework".to_owned()];
+    let bridge_dir = materialize_ios_xcf_bridge_crate(app, sdk_root, ctx)?;
     let headers_dir = sdk_root.path().join("packages/core/host-cxx/include");
+    let mut xcf_args = vec!["-create-xcframework".to_owned()];
+
     for (enabled, triple, sdk_name) in [
         (platforms.ios_sim, IOS_SIM_RUST_TARGET, "iphonesimulator"),
         (platforms.ios_device, IOS_DEVICE_RUST_TARGET, "iphoneos"),
@@ -219,45 +299,32 @@ fn build_ios_xcframework(
             continue;
         }
         let sdkroot = resolve_apple_sdk(sdk_name)?;
-        println!("==> Building '{}' + nve-runtime staticlibs ({triple})...", app.package_name);
-        let app_lib = build_artifact(&ios_app_staticlib_spec(
-            app,
-            triple,
-            release,
-            Some(&sdkroot),
-            min_ios,
-        ))?;
-        let rt_lib = build_artifact(&ios_runtime_staticlib_spec(
-            sdk_root.path(),
+        println!(
+            "==> Building single combined '{}' + nve-runtime staticlib ({triple})...",
+            app.package_name
+        );
+        let combined_lib = build_artifact(&ios_combined_staticlib_spec(
+            &bridge_dir,
+            &ctx.ios_module_name,
             &app.target_directory,
             triple,
             release,
             Some(&sdkroot),
             min_ios,
         ))?;
-        let slice_dir = stage_root.join(triple);
-        fs::create_dir_all(&slice_dir)
-            .map_err(|e| format!("failed to create '{}': {e}", slice_dir.display()))?;
-        let merged = slice_dir.join(format!("lib{}.a", ctx.ios_module_name));
-        run_checked(
-            "libtool",
-            &[
-                "-static".to_owned(),
-                "-o".to_owned(),
-                merged.display().to_string(),
-                app_lib.display().to_string(),
-                rt_lib.display().to_string(),
-            ],
-        )?;
         xcf_args.extend([
             "-library".to_owned(),
-            merged.display().to_string(),
+            combined_lib.display().to_string(),
             "-headers".to_owned(),
             headers_dir.display().to_string(),
         ]);
     }
 
     let xcf_out = out_dir.join("ios").join(format!("{}.xcframework", ctx.ios_module_name));
+    if xcf_out.exists() {
+        fs::remove_dir_all(&xcf_out)
+            .map_err(|e| format!("failed to replace '{}': {e}", xcf_out.display()))?;
+    }
     xcf_args.extend(["-output".to_owned(), xcf_out.display().to_string()]);
     println!("==> Bundling {}...", xcf_out.display());
     run_checked("xcodebuild", &xcf_args)?;
@@ -364,7 +431,7 @@ fn build_android_abi_libs(
         package_id: app.package_id.clone(),
         artifact_name: app.lib_name.clone(),
         kind: ArtifactKind::Cdylib,
-        crate_type_override: None,
+        crate_type_override: Some("cdylib"),
         target_triple: Some(abi.rust_triple().to_owned()),
         no_default_features: false,
         features: Vec::new(),
@@ -394,12 +461,12 @@ fn build_android_abi_libs(
     let bld_args = cmake_build_args(&build_dir, "nve_android_shell", release, false);
     run_checked("cmake", &bld_args)?;
 
-    let shell_so = build_dir.join("libnve_android_shell.so");
+    let shell_so = locate_cmake_shell_binary(&build_dir, "libnve_android_shell.so", release)?;
     let jni_dir = out_dir.join("android/src/main/jniLibs").join(abi.jni_dir());
     copy_file_ensuring_parent(&shell_so, &jni_dir.join("libnve_android_shell.so"))?;
     copy_file_ensuring_parent(
         &app_so,
-        &jni_dir.join(format!("lib{}.so", ctx.primary_view_snake)),
+        &jni_dir.join(format!("lib{}.so", ctx.crate_lib_stem)),
     )?;
     Ok(jni_dir)
 }

@@ -4,12 +4,13 @@
 //! encoding props via `dev.nve.host.BinWriter` -> `setPropsBytes` and decoding outbound events
 //! from `setOnEmittedEvent` via `dev.nve.host.BinReader`.
 
-use crate::naming::{escape_kotlin_string, format_float_literal, kotlin_ident, to_camel_case, to_snake_case};
+use crate::naming::{escape_kotlin_string, format_float_literal, kotlin_ident, to_camel_case};
 use crate::schema::hybrid::{
     HybridDefaultValue, HybridFileSpec, HybridStructSpec, HybridType, HybridViewSpec,
 };
 use crate::targets::export_common::{
-    android_package_kotlin, event_handler_name, event_wire_aliases, view_type_matches,
+    android_package_kotlin, event_handler_name, event_wire_aliases, export_lib_stem,
+    view_type_matches,
 };
 use crate::writer::CodeWriter;
 
@@ -17,7 +18,7 @@ use super::nitro_event_payload_name;
 
 pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let name = &view.name;
-    let snake = to_snake_case(name);
+    let snake = export_lib_stem(file);
     let pkg = android_package_kotlin(file);
     let vtable_sym = view.vtable_symbol(file);
     let (_enums, structs) = view.referenced_types(file);
