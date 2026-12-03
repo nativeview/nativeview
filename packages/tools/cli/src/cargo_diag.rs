@@ -1,12 +1,11 @@
-//! Structured Cargo compiler diagnostics (`--message-format=json-render-diagnostics`) and
-//! transitive workspace path-dependency watch-root discovery for `nve dev`.
+//! Structured Cargo compiler diagnostics (`--message-format=json-render-diagnostics`) for `nve dev`.
 
-use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, Stdio};
 
-use crate::cargo_env::{self, CargoMetadata};
+use crate::build::pipeline::app_cdylib_spec;
+use crate::cargo_env::{self, AppContext};
 use crate::dev_session::CompilerDiagnostic;
 
 const MAX_STDERR_TAIL_BYTES: usize = 16 * 1024;
@@ -156,33 +155,25 @@ pub(crate) fn parse_compiler_diagnostics_from_json(stdout: &[u8]) -> Vec<Compile
     if errors.is_empty() { others } else { errors }
 }
 
-/// Builds a workspace package's `cdylib`, returning either its authoritative path or
-/// `(summary_message, structured_diagnostics)` (falling back to stderr tail for linker/manifest errors).
+/// Builds an NVE app's `cdylib` using its resolved [`AppContext`] (`manifest_path`,
+/// `has_lockfile`, `target_directory`, `package_name`, `package_id`, `lib_name`), returning either
+/// its authoritative path or `(summary_message, structured_diagnostics)` (falling back to stderr
+/// tail for linker/manifest errors).
 pub(crate) fn build_package_cdylib_detailed(
-    meta: Option<&CargoMetadata>,
-    repo_root: &Path,
-    target_dir: &Path,
-    package: &str,
+    app: &AppContext,
 ) -> Result<PathBuf, (String, Vec<CompilerDiagnostic>)> {
-    let (pkg_id, lib_name) = match meta.and_then(|m| cargo_env::find_package(m, package)) {
-        Some(pkg) => (
-            pkg.id.clone(),
-            pkg.cdylib_name
-                .clone()
-                .unwrap_or_else(|| package.replace('-', "_")),
-        ),
-        None => (String::new(), package.replace('-', "_")),
-    };
-
+    let spec = app_cdylib_spec(app, false, std::env::consts::DLL_SUFFIX);
     let mut cmd = ProcessCommand::new("cargo");
-    cmd.current_dir(repo_root)
-        .env("CARGO_TARGET_DIR", target_dir)
-        .arg("build");
-    if repo_root.join("Cargo.lock").is_file() {
-        cmd.arg("--locked");
+    if spec.working_dir.is_dir() {
+        cmd.current_dir(&spec.working_dir);
     }
-    cmd.args(["-p", package, "--lib"]);
-    let desc = format!("cargo build -p {package} --lib");
+    if let Some(td) = &spec.target_dir {
+        cmd.env("CARGO_TARGET_DIR", td);
+    }
+    cmd.envs(&spec.env);
+    let args = spec.cargo_args();
+    cmd.args(&args);
+    let desc = format!("cargo {}", args.join(" "));
     let out = run_cargo_json_command_detailed(&mut cmd, &desc)
         .map_err(|e| (e, Vec::new()))?;
     if !out.success {
@@ -218,8 +209,8 @@ pub(crate) fn build_package_cdylib_detailed(
 
     let dylib_path = cargo_env::parse_cdylib_artifact_from_json(
         &out.stdout,
-        &pkg_id,
-        &lib_name,
+        &app.package_id,
+        &app.lib_name,
         std::env::consts::DLL_SUFFIX,
     )
     .map_err(|e| (e, Vec::new()))?;
@@ -249,61 +240,4 @@ pub(crate) fn summarize_stderr_error(stderr_tail: &str) -> String {
         .find(|l| !l.is_empty() && !l.starts_with("note:") && !l.starts_with('|'))
         .unwrap_or(trimmed)
         .to_owned()
-}
-
-/// Walks the transitive non-dev workspace path-dependency closure of `package` directly from
-/// already-loaded [`CargoMetadata`] (zero extra `cargo metadata` subprocesses).
-pub(crate) fn workspace_dep_watch_roots_from_meta(
-    meta: &CargoMetadata,
-    package: &str,
-) -> Vec<PathBuf> {
-    let mut by_manifest_dir: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    let mut start_dir: Option<PathBuf> = None;
-    for pkg in &meta.packages {
-        let Some(dir) = pkg.manifest_dir() else {
-            continue;
-        };
-        let canon_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-        let dep_dirs: Vec<PathBuf> = pkg
-            .path_deps
-            .iter()
-            .map(|dp| std::fs::canonicalize(dp).unwrap_or_else(|_| dp.clone()))
-            .collect();
-        if pkg.name == package {
-            start_dir = Some(canon_dir.clone());
-        }
-        by_manifest_dir.insert(canon_dir, dep_dirs);
-    }
-
-    let Some(start) = start_dir else {
-        return Vec::new();
-    };
-    let mut visited = HashSet::new();
-    let mut queue = VecDeque::new();
-    visited.insert(start.clone());
-    queue.push_back(start);
-
-    let mut roots = Vec::new();
-    while let Some(dir) = queue.pop_front() {
-        if let Some(deps) = by_manifest_dir.get(&dir) {
-            let src = dir.join("src");
-            if src.is_dir() {
-                roots.push(std::fs::canonicalize(&src).unwrap_or(src));
-            }
-            for dep_dir in deps {
-                if visited.insert(dep_dir.clone()) {
-                    queue.push_back(dep_dir.clone());
-                }
-            }
-        }
-    }
-    roots
-}
-
-#[cfg(test)]
-pub(crate) fn parse_workspace_dep_watch_roots(metadata_json: &[u8], package: &str) -> Vec<PathBuf> {
-    let Ok(meta) = cargo_env::parse_cargo_metadata(metadata_json) else {
-        return Vec::new();
-    };
-    workspace_dep_watch_roots_from_meta(&meta, package)
 }

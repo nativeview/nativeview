@@ -162,7 +162,7 @@ class NveCanvasController extends ChangeNotifier {
   }
 
   /// Sends imperative command [name] to the attached app as a `Custom` event on the root node,
-  /// with [args] as its structured value (codegen `NveExportSpec.commands`).
+  /// with [args] as its structured value (codegen `#[nve_hybrid_view]` `#[method]` commands).
   void sendCommand(String name, [Map<String, Object?> args = const <String, Object?>{}]) =>
       dispatch([RuntimeEvent.custom(rootNodeId, name, value: args, timestampUs: _nowUs())]);
 

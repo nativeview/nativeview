@@ -11,10 +11,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::UNIX_EPOCH;
 
+use nve_abi::xxh64;
 use nve_cli::manifest::{ManifestAppInfo, NveManifest};
 
 use super::host_cache::HostShell;
+
+const DEV_BUNDLE_STAMP_SEED: u64 = 0x4E56_4544_4556_4231;
 
 /// Resolved paths inside a packaged macOS `.app` bundle.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -153,6 +157,96 @@ pub(crate) fn package_macos_app_bundle(
     shell_binary: &Path,
     app_dylib: &Path,
 ) -> Result<MacosBundleOutput, String> {
+    package_macos_app_bundle_inner(out_dir, manifest, info, shell, shell_binary, Some(app_dylib))
+}
+
+/// Computes a deterministic 16-hex cache stamp for a dev macOS `.app` bundle from `shell_binary`
+/// size/mtime, `executable`, `bundle_id`, `Info.plist`, and optional entitlements plist.
+pub(crate) fn compute_dev_bundle_stamp(
+    executable: &str,
+    bundle_id: &str,
+    shell_binary: &Path,
+    plist_xml: &str,
+    ent_xml: Option<&str>,
+) -> Result<String, String> {
+    let meta = fs::metadata(shell_binary).map_err(|e| {
+        format!("failed to stat shell binary '{}': {e}", shell_binary.display())
+    })?;
+    let mtime_nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map_or(0u128, |d| d.as_nanos());
+    let mut buf = Vec::with_capacity(
+        64 + executable.len() + bundle_id.len() + plist_xml.len() + ent_xml.map_or(0, str::len),
+    );
+    buf.extend_from_slice(&meta.len().to_le_bytes());
+    buf.extend_from_slice(&mtime_nanos.to_le_bytes());
+    buf.extend_from_slice(&(executable.len() as u64).to_le_bytes());
+    buf.extend_from_slice(executable.as_bytes());
+    buf.extend_from_slice(&(bundle_id.len() as u64).to_le_bytes());
+    buf.extend_from_slice(bundle_id.as_bytes());
+    buf.extend_from_slice(&(plist_xml.len() as u64).to_le_bytes());
+    buf.extend_from_slice(plist_xml.as_bytes());
+    if let Some(ent) = ent_xml {
+        buf.push(1);
+        buf.extend_from_slice(&(ent.len() as u64).to_le_bytes());
+        buf.extend_from_slice(ent.as_bytes());
+    } else {
+        buf.push(0);
+    }
+    Ok(format!("{:016x}", xxh64(&buf, DEV_BUNDLE_STAMP_SEED)))
+}
+
+/// Packages or reuses a cached dev-only macOS `.app` bundle (without copying `libnve_app.dylib`,
+/// since `nve dev --skia` always passes `--dylib <live_target_dylib>`).
+/// Returns `(executable_path, reused_from_cache)`.
+pub(crate) fn package_or_reuse_macos_dev_bundle(
+    out_dir: &Path,
+    manifest: &NveManifest,
+    info: &ManifestAppInfo,
+    shell: HostShell,
+    shell_binary: &Path,
+) -> Result<(PathBuf, bool), String> {
+    let executable = manifest.resolved_executable(info);
+    let bundle_id = macos_bundle_id(manifest, info, shell);
+    let plist_xml = manifest.emit_macos_info_plist(info, Some(&bundle_id));
+    let ent_xml = manifest.emit_apple_entitlements_plist();
+    let stamp = compute_dev_bundle_stamp(
+        &executable,
+        &bundle_id,
+        shell_binary,
+        &plist_xml,
+        ent_xml.as_deref(),
+    )?;
+
+    let app_bundle = out_dir.join(format!("{executable}.app"));
+    let executable_path = app_bundle.join("Contents").join("MacOS").join(&executable);
+    let plist_path = app_bundle.join("Contents").join("Info.plist");
+    let stamp_path = out_dir.join(".bundle-stamp");
+    if executable_path.is_file()
+        && plist_path.is_file()
+        && fs::read_to_string(&stamp_path)
+            .ok()
+            .is_some_and(|cached| cached.trim() == stamp)
+    {
+        return Ok((executable_path, true));
+    }
+
+    let bundle = package_macos_app_bundle_inner(out_dir, manifest, info, shell, shell_binary, None)?;
+    fs::write(&stamp_path, format!("{stamp}\n"))
+        .map_err(|e| format!("failed to write '{}': {e}", stamp_path.display()))?;
+    Ok((bundle.executable_path, false))
+}
+
+fn package_macos_app_bundle_inner(
+    out_dir: &Path,
+    manifest: &NveManifest,
+    info: &ManifestAppInfo,
+    shell: HostShell,
+    shell_binary: &Path,
+    app_dylib: Option<&Path>,
+) -> Result<MacosBundleOutput, String> {
     let executable = manifest.resolved_executable(info);
     let bundle_id = macos_bundle_id(manifest, info, shell);
     let app_bundle = out_dir.join(format!("{executable}.app"));
@@ -167,8 +261,10 @@ pub(crate) fn package_macos_app_bundle(
     }
     fs::create_dir_all(&macos_dir)
         .map_err(|e| format!("failed to create '{}': {e}", macos_dir.display()))?;
-    fs::create_dir_all(&frameworks_dir)
-        .map_err(|e| format!("failed to create '{}': {e}", frameworks_dir.display()))?;
+    if app_dylib.is_some() {
+        fs::create_dir_all(&frameworks_dir)
+            .map_err(|e| format!("failed to create '{}': {e}", frameworks_dir.display()))?;
+    }
 
     // 1. Copy real Mach-O host binary to Contents/MacOS/<Executable>.
     let executable_path = macos_dir.join(&executable);
@@ -181,24 +277,27 @@ pub(crate) fn package_macos_app_bundle(
     })?;
     set_mode(&executable_path, 0o755)?;
 
-    // 2. Copy app cdylib to Contents/Frameworks/libnve_app.dylib and rewrite its install_name.
+    // 2. Optionally copy app cdylib to Contents/Frameworks/libnve_app.dylib (omitted for `nve dev`
+    //    bundles because `--dylib <live_target_dylib>` overrides it at launch).
     let dylib_path = frameworks_dir.join("libnve_app.dylib");
-    fs::copy(app_dylib, &dylib_path).map_err(|e| {
-        format!(
-            "failed to copy app dylib '{}' -> '{}': {e}",
-            app_dylib.display(),
-            dylib_path.display()
-        )
-    })?;
-    set_mode(&dylib_path, 0o755)?;
-    run_checked(
-        "install_name_tool",
-        &[
-            "-id".to_owned(),
-            "@rpath/libnve_app.dylib".to_owned(),
-            dylib_path.display().to_string(),
-        ],
-    )?;
+    if let Some(src_dylib) = app_dylib {
+        fs::copy(src_dylib, &dylib_path).map_err(|e| {
+            format!(
+                "failed to copy app dylib '{}' -> '{}': {e}",
+                src_dylib.display(),
+                dylib_path.display()
+            )
+        })?;
+        set_mode(&dylib_path, 0o755)?;
+        run_checked(
+            "install_name_tool",
+            &[
+                "-id".to_owned(),
+                "@rpath/libnve_app.dylib".to_owned(),
+                dylib_path.display().to_string(),
+            ],
+        )?;
+    }
 
     // 3. Emit and lint Contents/Info.plist.
     let plist_path = contents_dir.join("Info.plist");
@@ -207,14 +306,14 @@ pub(crate) fn package_macos_app_bundle(
         .map_err(|e| format!("failed to write '{}': {e}", plist_path.display()))?;
     run_checked("plutil", &["-lint".to_owned(), plist_path.display().to_string()])?;
 
-    // 4. Ad-hoc sign bottom-up (dylib first, then `.app` bundle) and verify strictly.
+    // 4. Ad-hoc sign bottom-up (dylib first when present, then `.app` bundle) and verify strictly.
     let ent_xml = manifest.emit_apple_entitlements_plist();
     sign_apple_bundle(
         out_dir,
         &app_bundle,
         &executable,
         &bundle_id,
-        Some(&dylib_path),
+        app_dylib.map(|_| dylib_path.as_path()),
         ent_xml.as_deref(),
     )?;
 

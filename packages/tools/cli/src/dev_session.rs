@@ -247,7 +247,10 @@ impl Drop for DevSessionFiles {
     }
 }
 
-/// Fast filesystem resolution of `(workspace_root, target_dir)` from `start_dir` without spawning `cargo metadata`.
+/// Fast filesystem resolution of `(session_root, target_dir)` from `start_dir` without spawning
+/// `cargo metadata`. For in-SDK standalone `[workspace]` examples, walks up to the enclosing NVE
+/// SDK root so `nve dev wait`, `nve dev status`, and `nve run --pair-dev` resolve the same session
+/// directory from either the repo root or the example directory.
 pub(crate) fn fast_workspace_and_target_dir_from(start_dir: &Path) -> Option<(PathBuf, PathBuf)> {
     let mut cur = start_dir;
     let mut workspace_root = None;
@@ -268,20 +271,19 @@ pub(crate) fn fast_workspace_and_target_dir_from(start_dir: &Path) -> Option<(Pa
         };
         cur = parent;
     }
-    let root = workspace_root?;
+    let ws_root = workspace_root?;
+    let session_root = ws_root
+        .ancestors()
+        .find(|d| crate::cargo_env::app_context::is_nve_sdk_root(d))
+        .map(Path::to_path_buf)
+        .unwrap_or(ws_root);
     let target_dir = crate::cargo_env::resolve_target_dir_with_env(
-        &root,
+        &session_root,
         start_dir,
         None,
         std::env::var_os("CARGO_TARGET_DIR").as_deref(),
     );
-    Some((root, target_dir))
-}
-
-/// Fast filesystem resolution of `(workspace_root, target_dir)` from current working directory.
-pub(crate) fn fast_workspace_and_target_dir() -> Option<(PathBuf, PathBuf)> {
-    let cwd = std::env::current_dir().ok()?;
-    fast_workspace_and_target_dir_from(&cwd)
+    Some((session_root, target_dir))
 }
 
 /// Verifies that a session's loopback control socket is live AND belongs to `info.pid` +

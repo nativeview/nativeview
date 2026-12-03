@@ -2,6 +2,7 @@
 //! interface (`import_rn`), and the React Native iOS / Windows component exports.
 
 pub mod export_rn_ios;
+mod export_rn_ios_codec;
 pub mod export_rn_windows;
 pub mod hybrid;
 pub mod import_rn;

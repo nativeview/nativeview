@@ -274,6 +274,7 @@ pub(crate) fn stage_web_shell_dev_bundle(
     target_dir: &Path,
     out_dir: &Path,
     toolchain: &WebShellToolchain,
+    extra_features: &[String],
 ) -> Result<StagedWebShellBundle, String> {
     let web_shell_dir = repo_root.join("hosts").join("web-shell");
     if !web_shell_dir.join("Cargo.toml").is_file() {
@@ -299,6 +300,9 @@ pub(crate) fn stage_web_shell_dev_bundle(
         "--target",
         WASM_TARGET,
     ]);
+    if !extra_features.is_empty() {
+        cmd.args(["--features", &extra_features.join(",")]);
+    }
 
     let stdout = cargo_env::run_cargo_json_command(&mut cmd, "cargo rustc -p nve-web-shell")?;
     let wasm_input =

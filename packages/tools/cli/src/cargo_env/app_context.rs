@@ -1,4 +1,4 @@
-//! `AppContext` & `NveSdkRoot` resolution for `nve build` / `nve run`.
+//! `AppContext` & `NveSdkRoot` resolution for `nve build` / `nve run` / `nve dev`.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::env;
@@ -12,7 +12,7 @@ use super::{
 
 const DEFAULT_ROOT_WORKSPACE_APP: &str = "nve-studio-workspace";
 
-/// Selector identifying which NVE app crate to build or run.
+/// Selector identifying which NVE app crate to build, run, or watch.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct AppSelector {
     pub app_path: Option<PathBuf>,
@@ -29,7 +29,8 @@ impl NveSdkRoot {
     }
 }
 
-/// Resolved NVE app crate metadata including transitive `[package.metadata.nve] host_module` names.
+/// Resolved NVE app crate metadata including transitive `[package.metadata.nve] host_module` names
+/// and transitive non-dev path-dependency package directories.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AppContext {
     pub manifest_path: PathBuf,
@@ -43,6 +44,7 @@ pub(crate) struct AppContext {
     pub has_web_feature: bool,
     pub has_lockfile: bool,
     pub host_modules: Vec<String>,
+    pub path_deps: Vec<PathBuf>,
 }
 
 impl AppContext {
@@ -53,6 +55,61 @@ impl AppContext {
             lib_name: self.lib_name.clone(),
         }
     }
+
+    /// Root directory used for worktree-scoped `nve dev` session discovery (`session.json`):
+    /// shares `sdk_root` for in-SDK apps (including standalone `[workspace]` examples) so
+    /// `nve dev wait` / `nve dev status` find the session from either the repo root or example dir,
+    /// while external user projects stay scoped to their own `workspace_root`.
+    pub(crate) fn dev_session_root(&self, sdk_root: &NveSdkRoot) -> PathBuf {
+        if path_starts_with_or_canonical(&self.manifest_dir, sdk_root.path()) {
+            sdk_root.path().to_path_buf()
+        } else {
+            self.workspace_root.clone()
+        }
+    }
+}
+
+/// Walks non-dev `path_deps` transitively from `root_manifest_dir` across `meta.packages` and
+/// returns canonicalized dependency package directories (excluding `root_manifest_dir` itself).
+pub(crate) fn collect_transitive_path_deps(
+    meta: &CargoMetadata,
+    root_manifest_dir: &Path,
+) -> Vec<PathBuf> {
+    let mut by_manifest_dir: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    for pkg in &meta.packages {
+        let Some(dir) = pkg.manifest_dir() else {
+            continue;
+        };
+        let canon_dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let dep_dirs: Vec<PathBuf> = pkg
+            .path_deps
+            .iter()
+            .map(|dp| std::fs::canonicalize(dp).unwrap_or_else(|_| dp.clone()))
+            .collect();
+        by_manifest_dir.insert(canon_dir, dep_dirs);
+    }
+
+    let start = std::fs::canonicalize(root_manifest_dir)
+        .unwrap_or_else(|_| root_manifest_dir.to_path_buf());
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    visited.insert(start.clone());
+    queue.push_back(start.clone());
+
+    let mut deps = Vec::new();
+    while let Some(dir) = queue.pop_front() {
+        if dir != start {
+            deps.push(dir.clone());
+        }
+        if let Some(children) = by_manifest_dir.get(&dir) {
+            for child in children {
+                if visited.insert(child.clone()) {
+                    queue.push_back(child.clone());
+                }
+            }
+        }
+    }
+    deps
 }
 
 /// Returns `true` when `dir` looks like a valid NVE SDK checkout root.
@@ -245,6 +302,7 @@ pub(crate) fn resolve_app_and_sdk(
         env_target.as_deref(),
     );
     let host_modules = collect_host_modules(&meta, &pkg.id);
+    let path_deps = collect_transitive_path_deps(&meta, &manifest_dir);
     let has_lockfile = meta.workspace_root.join("Cargo.lock").is_file();
 
     let ctx = AppContext {
@@ -259,6 +317,7 @@ pub(crate) fn resolve_app_and_sdk(
         has_web_feature: pkg.has_feature("web"),
         has_lockfile,
         host_modules,
+        path_deps,
     };
     Ok((ctx, sdk_root))
 }

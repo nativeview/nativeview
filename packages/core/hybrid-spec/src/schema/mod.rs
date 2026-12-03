@@ -538,52 +538,9 @@ pub struct HybridViewSpec {
     /// Optional explicit fixed interface ID override. Defaults to deterministic XXH64 ID
     /// `>= 0x1000_0000` when `None`.
     pub explicit_interface_id: Option<InterfaceId>,
+    /// Optional explicit C entry-point symbol (`#[nve_hybrid_view(symbol = "...")]`).
+    /// Defaults to `"nve_get_interface"` for single-view specs or `"nve_get_interface_<snake>"`
+    /// when a spec file exports multiple views.
+    pub symbol: Option<String>,
 }
 
-impl HybridViewSpec {
-    /// Interface ID: returns `explicit_interface_id` when set, otherwise a deterministic ID
-    /// in the reserved hybrid range (`>= 0x1000_0000`).
-    pub fn interface_id(&self) -> InterfaceId {
-        self.explicit_interface_id
-            .unwrap_or_else(|| compute_hybrid_interface_id("view", &self.name))
-    }
-
-    /// Deterministic XXH64 schema hash covering this view's props, events, methods,
-    /// and all transitively referenced structs and enums.
-    pub fn schema_hash(&self, file: &HybridFileSpec) -> u64 {
-        let mut h = Xxh64Hasher::new(0);
-        hash_str(&mut h, "nve.hybrid.view.v2");
-        hash_str(&mut h, &self.name);
-        hash_str(&mut h, self.binding.as_str());
-        if let Some(id) = self.explicit_interface_id {
-            hash_str(&mut h, "iface_id");
-            h.update(&id.raw().to_le_bytes());
-        }
-        let mut ref_structs = BTreeSet::new();
-        let mut ref_enums = BTreeSet::new();
-        for p in &self.props {
-            hash_str(&mut h, "prop");
-            hash_str(&mut h, &p.name);
-            hash_str(&mut h, &p.ty.canonical_signature());
-            if let Some(def) = &p.default_value {
-                hash_str(&mut h, &def.canonical_signature());
-            }
-            p.ty.collect_refs(&mut ref_structs, &mut ref_enums);
-        }
-        for ev in &self.events {
-            hash_str(&mut h, "event");
-            hash_str(&mut h, &ev.name);
-            h.update(&[u8::from(ev.retained)]);
-            for param in &ev.params {
-                hash_str(&mut h, &param.name);
-                hash_str(&mut h, &param.ty.canonical_signature());
-                param.ty.collect_refs(&mut ref_structs, &mut ref_enums);
-            }
-        }
-        for m in &self.methods {
-            hash_method(&mut h, m, &mut ref_structs, &mut ref_enums);
-        }
-        hash_transitive_types(&mut h, file, ref_structs, ref_enums);
-        h.digest()
-    }
-}

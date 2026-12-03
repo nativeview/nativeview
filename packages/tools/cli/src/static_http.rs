@@ -19,6 +19,28 @@ use nve_tables::client_hints::{
 pub(crate) type RedirectFn = dyn Fn(&str, Option<&str>) -> Option<String> + Send + Sync;
 pub(crate) type Redirect = Arc<RedirectFn>;
 
+/// Redirects `/` (preserving query parameters) to `/<web_index>` when an app uses a custom index
+/// filename (e.g. `app.html` instead of `index.html`).
+pub(crate) fn custom_index_redirect(web_index: &str) -> Option<Redirect> {
+    (web_index != "index.html").then(|| {
+        let target_index = format!("/{web_index}");
+        Arc::new(move |req_target: &str, _host: Option<&str>| {
+            let (path_only, query) = match req_target.split_once('?') {
+                Some((p, q)) => (p, Some(q)),
+                None => (req_target, None),
+            };
+            if path_only == "/" {
+                Some(match query {
+                    Some(q) => format!("{target_index}?{q}"),
+                    None => target_index.clone(),
+                })
+            } else {
+                None
+            }
+        }) as Redirect
+    })
+}
+
 /// Serves `root` on `listener` forever, one thread per connection. Requests hold a read lock on
 /// `rebuild_lock` so a writer can swap files atomically.
 pub(crate) fn serve(

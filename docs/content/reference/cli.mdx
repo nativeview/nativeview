@@ -40,17 +40,19 @@ cargo nve bench --rows 1000 --frames 50 --trace /tmp/nve-bench.trace.json
 
 ## `cargo nve dev`
 
-Starts the 2-tier hot-reload daemon (`NVE_HOT_PATCH` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`), with optional Skia desktop preview, portable Rust Web WASM dev rebuilds (`cargo rustc --target wasm32-unknown-unknown` + `wasm-bindgen` into `hosts/web-shell/pkg/dev/`), and live `NveWireFrame` device pairing. Target directories and watch roots resolve dynamically via `cargo metadata` (honoring `CARGO_TARGET_DIR`).
+Starts the 2-tier hot-reload daemon (`NVE_HOT_PATCH` Tier-1 RSX/style patching `< 50 ms` + Tier-2 incremental `cdylib` hot-swap `150–400 ms`) for any workspace app or standalone `[workspace]` example (such as `packages/modules/camera/example` or `packages/modules/app-scene/example`), sharing `AppSelector`, `AppContext`, `NveSdkRoot`, and `nve.toml` with `nve build`/`nve run`. Supports `--skia` desktop preview (auto-packaging a signed macOS `.app` bundle when `nve.toml` declares TCC usage descriptions, entitlements, or non-standard `presence`), dual-mode `--web` rebuilds (`hosts/web-shell` for workspace apps or standalone `[features] web` PWA serving on `http://localhost:<web_port>/`), and live `NveWireFrame` device pairing.
 
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--package <NAME>` | `nve-studio-workspace` | Cargo package name of the `cdylib` app to watch and hot-rebuild |
-| `--watch <DIR>` | *(transitive workspace path deps)* | Repeatable directory override(s) to watch for `.rs` edits |
+| `[APP_PATH]` | *(cwd / workspace)* | Optional path to an app directory or `Cargo.toml` (supports standalone `[workspace]` examples and external apps) |
+| `--package <NAME>` (`-p`) | *(cwd / `nve-studio-workspace`)* | Cargo package name of the `cdylib` app to watch and hot-rebuild |
+| `--sdk-root <DIR>` | `$NVE_SDK_ROOT` / auto | Override NVE SDK checkout root for resolving `nve-skia-shell` and `hosts/web-shell` |
+| `--watch <DIR>` | *(app + transitive path deps)* | Repeatable directory override(s) to watch for `.rs` edits |
 | `--host <ADDR>` | `0.0.0.0` | Bind address for the WebSocket server (`0.0.0.0` allows LAN/phone clients) |
 | `--port <PORT>` | `8089` | WebSocket port for Tier-1/Tier-2 hot-reload clients (`0` selects an ephemeral port) |
-| `--web` / `--no-web` | `false` | Enable or skip rebuilding the `nve-web-shell` WASM dev bundle on save and serving `hosts/web-shell` |
-| `--web-port <PORT>` | `8088` | HTTP port serving `hosts/web-shell` while the Web WASM dev bundle is rebuilt |
-| `--skia` | `false` | Launch live `nve-skia-shell` desktop window connected to the daemon |
+| `--web` / `--no-web` | `false` | Enable or skip rebuilding and serving the Web WASM dev bundle (`hosts/web-shell` or standalone `[features] web` PWA) |
+| `--web-port <PORT>` | `8088` | HTTP port serving the Web dev bundle while rebuilt on save |
+| `--skia` | `false` | Launch live `nve-skia-shell` desktop window connected to the daemon (honoring `nve.toml` presence/size and macOS `.app` TCC wrapping) |
 | `--pair` | `false` | Enable live `NveWireFrame` delta pairing (QUIC/UDP + TCP/WS + remote `EventBatch`) |
 | `--pair-udp-port <PORT>` | `8091` | UDP/QUIC port for live `NveWireFrame` pairing when `--pair` is active |
 | `--pair-ws-port <PORT>` | `8092` | TCP/WebSocket port for live `NveWireFrame` pairing when `--pair` is active |
@@ -76,8 +78,10 @@ cargo nve dev wait examples/studio-workspace/src/lib.rs --package nve-studio-wor
 
 Exit codes for `nve dev wait`: `0` = `applied` / `built` / `noop`, `1` = compiler/host error (with structured `file:line:column` diagnostics), `2` = `not_running`, `timeout`, `--require-host` / `--wait-for ack` with 0 hosts (`no_hosts_connected`), or edited path outside watched roots (`outside_watch_roots`, Tier-3 host rebuild needed).
 
-```bash title="Start hot-reload daemon with Skia preview and LAN pairing"
+```bash title="Start hot-reload daemon for workspace apps or standalone examples"
 cargo nve dev --package nve-studio-workspace --skia --pair --pair-token dev-secret
+cargo nve dev packages/modules/camera/example --skia
+cargo nve dev packages/modules/app-scene/example --web
 ```
 
 ## `cargo nve pair`
@@ -196,7 +200,7 @@ Unified code generator with four subcommands (see [Bi-Directional Codegen](/inte
 - `cargo nve codegen abi [--check] [--out <DIR>]` — Generate or verify every host file in `packages/core/host-*` (`nve_abi.generated.h`, `nve_tables.generated.h`, `NveAbiConsts.generated.swift`, `NveTables.generated.swift`, `dev.nve.host.generated.{NveAbi,NveTables}`, `nve_abi_{const,ffi}.generated.dart`, `nve_abi.generated.ts`, and the golden XXH64 vectors).
 - `cargo nve codegen hybrid <SPEC> [--target rust,cpp,swift,kotlin,dart,ts|all] [--out generated/hybrid]` — Emit binary hybrid FFI bindings from a `#[nve_hybrid_spec]` Rust spec file (`src/spec.rs`).
 - `cargo nve codegen import-rn <SPEC> [--out generated/import-rn]` — Parse a React Native `*NativeComponent.{ts,js}` or `Native*.{ts,js}` spec into Rust + C++20 adapters.
-- `cargo nve codegen export <SPEC_JSON> [--target rn,flutter,swiftui,compose,web|all] [--out generated/export]` — Export one `NveExportSpec` to 5 native host targets.
+- `cargo nve codegen export <SPEC_RS> [--target rn,nitro-ui,flutter,swiftui,compose,web|all] [--out generated/export]` — Export `#[nve_hybrid_view]` traits from a Rust spec to 6 native host targets.
 
 ## `cargo nve docs`
 

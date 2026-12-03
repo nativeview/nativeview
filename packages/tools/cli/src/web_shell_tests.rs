@@ -148,7 +148,7 @@ fn real_build_web_shell_dev_bundle_stages_and_publishes_into_temp_out_dir() {
     fs::create_dir_all(&stale_dir).expect("seed stale hash dir");
     fs::write(stale_dir.join("old.js"), "// stale").expect("write stale marker");
 
-    let staged = stage_web_shell_dev_bundle(&repo_root, &meta.target_directory, &out_dir, &toolchain)
+    let staged = stage_web_shell_dev_bundle(&repo_root, &meta.target_directory, &out_dir, &toolchain, &[])
         .expect("real stage_web_shell_dev_bundle must succeed");
     let expected_hash = staged.hash().to_owned();
     assert_eq!(expected_hash.len(), 16);

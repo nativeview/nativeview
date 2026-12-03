@@ -144,7 +144,9 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     {
         Commands::Dev {
             action,
+            app_path,
             package,
+            sdk_root,
             watch,
             host,
             port,
@@ -159,7 +161,9 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             auto_ports,
         } => {
             assert!(action.is_none());
+            assert!(app_path.is_none());
             assert_eq!(package.as_deref(), Some("my-app"));
+            assert!(sdk_root.is_none());
             assert_eq!(watch, vec![PathBuf::from("src")]);
             assert_eq!(host, "0.0.0.0");
             assert_eq!(port, 9001);
@@ -174,6 +178,70 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             assert!(!auto_ports);
         }
         _ => panic!("expected Dev"),
+    }
+
+    match Cli::try_parse_from([
+        "nve",
+        "dev",
+        "packages/modules/camera/example",
+        "-p",
+        "nve-example-camera-demo",
+        "--sdk-root",
+        "/opt/nve",
+        "--skia",
+        "--auto-ports",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Dev {
+            action,
+            app_path,
+            package,
+            sdk_root,
+            skia,
+            auto_ports,
+            ..
+        } => {
+            assert!(action.is_none());
+            assert_eq!(
+                app_path,
+                Some(PathBuf::from("packages/modules/camera/example"))
+            );
+            assert_eq!(package.as_deref(), Some("nve-example-camera-demo"));
+            assert_eq!(sdk_root, Some(PathBuf::from("/opt/nve")));
+            assert!(skia);
+            assert!(auto_ports);
+        }
+        _ => panic!("expected Dev with positional APP_PATH + -p + --sdk-root"),
+    }
+
+    match Cli::try_parse_from([
+        "nve",
+        "dev",
+        "wait",
+        "packages/modules/camera/example/src/lib.rs",
+        "-p",
+        "nve-example-camera-demo",
+        "--json",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Dev {
+            action: Some(crate::DevAction::Wait { paths, package, json, .. }),
+            app_path,
+            ..
+        } => {
+            assert!(app_path.is_none());
+            assert_eq!(
+                paths,
+                vec![PathBuf::from("packages/modules/camera/example/src/lib.rs")]
+            );
+            assert_eq!(package.as_deref(), Some("nve-example-camera-demo"));
+            assert!(json);
+        }
+        _ => panic!("expected Dev::Wait with -p"),
     }
 
     match Cli::try_parse_from([
