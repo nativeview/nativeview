@@ -7,7 +7,7 @@ use std::path::Path;
 
 use nve_progress_schema::{
     LeafStatus, Level, ModuleCategory, ModuleEntry, PROGRESS_JSON_PATH, ProgressDisposition,
-    parse_progress_json,
+    extract_interface_id, parse_progress_json,
 };
 
 use crate::names::CapName;
@@ -30,14 +30,8 @@ pub fn next_interface_id(repo_root: &Path) -> Result<u16, ScaffoldError> {
         let Ok(text) = fs::read_to_string(module.path().join("src/spec.rs")) else {
             continue;
         };
-        for (at, marker) in text.match_indices("interface_id = 0x") {
-            let hex: String = text[at + marker.len()..]
-                .chars()
-                .take_while(char::is_ascii_hexdigit)
-                .collect();
-            if let Ok(id) = u16::from_str_radix(&hex, 16) {
-                max = max.max(id);
-            }
+        if let Some(id) = extract_interface_id(&text) {
+            max = max.max(id);
         }
     }
     max.checked_add(1)
@@ -163,6 +157,7 @@ pub fn edit_progress_json(
             name.kebab
         )));
     }
+    doc.deferred_modules.retain(|d| d.id != name.kebab);
     let spec_note = if req.direct_spec {
         " and a Direct-FFI `src/spec.rs` host interface"
     } else {

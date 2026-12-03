@@ -2,10 +2,9 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use core::fmt::Write as _;
-
 use nve_abi::num::{format_f64, format_i64};
-use nve_backend_web::css::format_content_class;
+use nve_abi::ColorRgba;
+use nve_backend_web::css::{format_content_class, WriteCss};
 use nve_backend_web::html::write_attr;
 use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableSystem};
 use nve_progress::{Progress, ProgressRef};
@@ -83,16 +82,12 @@ impl ProgressWebSystem {
     }
 
     fn format_accent_css(tint: Option<Rgba>, out: &mut String) {
-        if let Some(c) = tint {
-            let a = f32::from(c.a()) / 255.0;
-            let _ = write!(
-                out,
-                "--nve-progress-tint:rgba({},{},{},{a:.3});accent-color:var(--nve-progress-tint);",
-                c.r(),
-                c.g(),
-                c.b()
-            );
-        }
+        let Some(c) = tint else {
+            return;
+        };
+        out.push_str("--nve-progress-tint:");
+        ColorRgba::from(c).write_css(out);
+        out.push_str(";accent-color:var(--nve-progress-tint);");
     }
 }
 
@@ -286,7 +281,7 @@ mod tests {
         web.register_table_system(ProgressWebSystem::with_fixed_now(1050));
         let ssr = web.render_ssr(&dark);
         assert!(!ssr.html.contains("style=\""), "tint must live in CSS class, not inline style: {}", ssr.html);
-        assert!(ssr.style_css.contains("--nve-progress-tint:rgba(56,189,248,1.000);"), "{}", ssr.style_css);
+        assert!(ssr.style_css.contains("--nve-progress-tint:#38bdf8;"), "{}", ssr.style_css);
         assert!(ssr.style_css.contains("accent-color:var(--nve-progress-tint);"), "{}", ssr.style_css);
 
         let mut reg = WebTableRegistry::new();
@@ -294,6 +289,6 @@ mod tests {
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
         assert_eq!(overrides.len(), 1, "{overrides:?}");
         assert!(overrides[0].selector.starts_with(".nve-p-"), "{overrides:?}");
-        assert_eq!(overrides[0].declarations, "--nve-progress-tint:rgba(2,132,199,1.000);");
+        assert_eq!(overrides[0].declarations, "--nve-progress-tint:#0284c7;");
     }
 }

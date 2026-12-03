@@ -6,10 +6,11 @@ mod inventory;
 mod model;
 mod rollup;
 mod validate;
+mod validate_history;
 
 use std::fmt;
 
-pub use inventory::{RepoInventory, TrackedModuleInfo};
+pub use inventory::{RepoInventory, TrackedModuleInfo, extract_interface_id};
 pub use model::{
     ArchTrap, AreaEntry, AreaKind, Areas, DeferredModule, HistoryEntry, LeafStatus, Level,
     ModuleCategory, ModuleEntry, ProgressDisposition, ProgressDoc, RubricEntry, TrapPosition,
@@ -19,9 +20,8 @@ pub use rollup::{
     AreaStats, LevelCounts, ProgressRollup, UiTierStats, build_history_entry, format_history_jsonl,
     parse_history_jsonl, parse_progress_json, upsert_history_entry,
 };
-pub use validate::{
-    ValidationIssue, is_valid_iso_date, validate_history_jsonl, validate_progress_doc,
-};
+pub use validate::{ValidationIssue, is_valid_iso_date, validate_progress_doc};
+pub use validate_history::{validate_history_entries, validate_history_jsonl};
 
 /// Repository-relative path to the machine-readable progress single source of truth.
 pub const PROGRESS_JSON_PATH: &str = "docs/progress.json";

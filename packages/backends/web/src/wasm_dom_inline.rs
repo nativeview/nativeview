@@ -39,6 +39,7 @@ impl WebBackend {
             || store.has::<TextInput>(id)
             || self.renderer.plugin_inner_html(id).is_some()
             || self.renderer.registry().owns_children(store, id)
+            || el.has_attribute(crate::table_system::INNER_HTML_HASH_ATTR)
         {
             return;
         }

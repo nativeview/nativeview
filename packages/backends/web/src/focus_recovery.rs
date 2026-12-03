@@ -44,15 +44,6 @@ struct CommittedDomOracle<'a> {
     live_elements: &'a nve_abi::hash::HashMap<NodeId, web_sys::Element>,
 }
 
-impl<'a> CommittedDomOracle<'a> {
-    fn new(live_elements: &'a nve_abi::hash::HashMap<NodeId, web_sys::Element>) -> Self {
-        Self {
-            window: web_sys::window(),
-            live_elements,
-        }
-    }
-}
-
 impl SemanticStyleOracle for CommittedDomOracle<'_> {
     fn is_display_none(&self, store: &NodeStore, id: NodeId) -> bool {
         StaticSemanticOracle.is_display_none(store, id)
@@ -88,10 +79,15 @@ fn is_dom_text_entry(el: &web_sys::Element) -> bool {
         .is_some_and(|h| h.is_content_editable())
 }
 
+#[inline]
+fn dom_node_id(el: &web_sys::Element) -> Option<NodeId> {
+    el.get_attribute("data-nve-id").and_then(|raw| parse_dom_node_id(&raw))
+}
+
 fn active_node_in_surface(
     doc: &web_sys::Document,
     mount_root: &web_sys::Element,
-) -> Option<(NodeId, web_sys::Element)> {
+) -> Option<(NodeId, web_sys::Element, web_sys::Element)> {
     let active = doc.active_element()?;
     if is_body_or_html(&active) || !crate::events::owned_target(&active, mount_root) {
         return None;
@@ -102,11 +98,8 @@ fn active_node_in_surface(
         if !is_root && el.has_attribute(crate::document_host::MOUNT_ROOT_ATTR) {
             return None;
         }
-        if let Some(id) = el
-            .get_attribute("data-nve-id")
-            .and_then(|raw| parse_dom_node_id(&raw))
-        {
-            return Some((id, el));
+        if let Some(id) = dom_node_id(&el) {
+            return Some((id, el, active));
         }
         if is_root {
             break;
@@ -116,15 +109,28 @@ fn active_node_in_surface(
     None
 }
 
-/// Whether `id` is a live, visible, enabled, non-inert plugin host owning internal DOM children
-/// (e.g. `owns_children()` or plugin-owned inner HTML with internal focusable descendants), so
-/// focus inside its subtree must not be treated as orphaned during unrelated commits.
+/// Whether `active_el` is a focusable strict descendant of a live, visible, enabled, non-inert
+/// plugin host (`owns_children()`, plugin-owned inner HTML, or pre-hydration SSR `data-nve-html-hash`),
+/// so focus inside its subtree is preserved across unrelated commits.
 #[inline]
-fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(r: &crate::table_system::WebStoreRenderer, store: &NodeStore, oracle: &O, id: NodeId) -> bool {
-    store.is_live(id)
-        && (r.registry().owns_children(store, id) || r.plugin_inner_html(id).is_some())
-        && !oracle.is_subtree_display_none(store, id) && !nve_engine::is_subtree_closed_overlay(store, id)
-        && !nve_engine::is_subtree_disabled(store, id) && !nve_tables::semantics::resolve_effective_visibility_hidden(store, oracle, id)
+fn is_plugin_owned_focus_host<O: SemanticStyleOracle + ?Sized>(
+    r: &crate::table_system::WebStoreRenderer,
+    store: &NodeStore,
+    oracle: &O,
+    id: NodeId,
+    host_el: &web_sys::Element,
+    active_el: &web_sys::Element,
+) -> bool {
+    !active_el.is_same_node(Some(host_el))
+        && is_dom_focusable(active_el)
+        && store.is_live(id)
+        && (r.registry().owns_children(store, id)
+            || r.plugin_inner_html(id).is_some()
+            || host_el.has_attribute(crate::table_system::INNER_HTML_HASH_ATTR))
+        && !oracle.is_subtree_display_none(store, id)
+        && !nve_engine::is_subtree_closed_overlay(store, id)
+        && !nve_engine::is_subtree_disabled(store, id)
+        && !nve_tables::semantics::resolve_effective_visibility_hidden(store, oracle, id)
         && !oracle.is_inert(store, id)
 }
 
@@ -134,12 +140,12 @@ fn is_dom_focusable(el: &web_sys::Element) -> bool {
         return false;
     }
     let tag = el.tag_name();
-    tag.eq_ignore_ascii_case("BUTTON")
-        || tag.eq_ignore_ascii_case("INPUT")
-        || tag.eq_ignore_ascii_case("TEXTAREA")
-        || tag.eq_ignore_ascii_case("SELECT")
+    ["BUTTON", "INPUT", "TEXTAREA", "SELECT"]
+        .iter()
+        .any(|t| tag.eq_ignore_ascii_case(t))
         || (tag.eq_ignore_ascii_case("A") && el.has_attribute("href"))
         || el.has_attribute("tabindex")
+        || el.dyn_ref::<web_sys::HtmlElement>().is_some_and(|h| h.is_content_editable())
 }
 
 #[inline]
@@ -156,7 +162,8 @@ fn is_sibling_candidate_focusable(store: &NodeStore, sid: NodeId, el: &web_sys::
 /// Tab or click without an intervening Rust commit.
 fn snapshot_pre_removal_dom_anchor(
     store: &NodeStore,
-    active_el: &web_sys::Element,
+    host_el: &web_sys::Element,
+    was_text_entry: bool,
     mount_root: &web_sys::Element,
     active_id: NodeId,
     anchor: &mut FocusAnchor,
@@ -167,9 +174,9 @@ fn snapshot_pre_removal_dom_anchor(
     anchor.prev_sibling = None;
     anchor.next_sibling = None;
     anchor.trail.clear();
-    anchor.was_text_entry = is_dom_text_entry(active_el);
+    anchor.was_text_entry = was_text_entry;
 
-    let mut cur = active_el.clone();
+    let mut cur = host_el.clone();
     for depth in 0..nve_layout::MAX_TREE_DEPTH {
         if cur.is_same_node(Some(mount_root)) {
             break;
@@ -181,10 +188,7 @@ fn snapshot_pre_removal_dom_anchor(
         let mut idx = 0usize;
         let mut prev_sib = cur.previous_element_sibling();
         while let Some(s) = prev_sib {
-            if let Some(sid) = s
-                .get_attribute("data-nve-id")
-                .and_then(|r| parse_dom_node_id(&r))
-            {
+            if let Some(sid) = dom_node_id(&s) {
                 if depth == 0
                     && anchor.prev_sibling.is_none()
                     && is_sibling_candidate_focusable(store, sid, &s)
@@ -198,10 +202,7 @@ fn snapshot_pre_removal_dom_anchor(
         if depth == 0 {
             let mut next_sib = cur.next_element_sibling();
             while let Some(s) = next_sib {
-                if let Some(sid) = s
-                    .get_attribute("data-nve-id")
-                    .and_then(|r| parse_dom_node_id(&r))
-                    && is_sibling_candidate_focusable(store, sid, &s)
+                if let Some(sid) = dom_node_id(&s) && is_sibling_candidate_focusable(store, sid, &s)
                 {
                     anchor.next_sibling = Some(sid);
                     break;
@@ -209,10 +210,7 @@ fn snapshot_pre_removal_dom_anchor(
                 next_sib = s.next_element_sibling();
             }
         }
-        if let Some(pid) = parent_el
-            .get_attribute("data-nve-id")
-            .and_then(|r| parse_dom_node_id(&r))
-        {
+        if let Some(pid) = dom_node_id(&parent_el) {
             anchor.trail.push((pid, idx));
         }
         cur = parent_el;
@@ -271,10 +269,10 @@ impl WebBackend {
         let active = active_node_in_surface(doc, mount_root);
         let had_active = active.is_some();
 
-        if let Some((active_id, ref active_el)) = active {
-            if !is_dom_text_entry(active_el) {
-                let fv = active_el.matches(":focus-visible").unwrap_or(false);
-                self.last_input_modality = if fv {
+        if let Some((active_id, ref host_el, ref active_el)) = active {
+            let was_text_entry = is_dom_text_entry(active_el);
+            if !was_text_entry {
+                self.last_input_modality = if active_el.matches(":focus-visible").unwrap_or(false) {
                     FocusModality::Keyboard
                 } else {
                     FocusModality::Pointer
@@ -282,7 +280,8 @@ impl WebBackend {
             }
             snapshot_pre_removal_dom_anchor(
                 store,
-                active_el,
+                host_el,
+                was_text_entry,
                 mount_root,
                 active_id,
                 &mut self.focus_anchor,
@@ -298,35 +297,32 @@ impl WebBackend {
             self.focus_anchor.trail.clear();
         }
 
+        let mut state = PreCommitFocusState {
+            deferred_target: None,
+            had_active,
+            prev_modal,
+        };
         // Modal open/close transitions wait for Step 8 (`showModal()` / `close()` / `autofocus`);
         // `resolve_focus_recovery` exclusively owns `modal_stack` push/unwind so there is zero
         // double-push or nested-modal close stack corruption.
-        if new_modal != prev_modal {
-            return PreCommitFocusState {
-                deferred_target: None,
-                had_active,
-                prev_modal,
-            };
-        }
-
-        let Some((active_id, _)) = active else {
-            return PreCommitFocusState {
-                deferred_target: None,
-                had_active,
-                prev_modal,
-            };
+        let Some((active_id, ref host_el, ref active_el)) = active else {
+            return state;
         };
-        if is_focusable_node(store, &StaticSemanticOracle, active_id)
-            || is_plugin_owned_focus_host(&self.renderer, store, &StaticSemanticOracle, active_id)
+        if new_modal != prev_modal
+            || is_focusable_node(store, &StaticSemanticOracle, active_id)
+            || is_plugin_owned_focus_host(
+                &self.renderer,
+                store,
+                &StaticSemanticOracle,
+                active_id,
+                host_el,
+                active_el,
+            )
         {
-            return PreCommitFocusState {
-                deferred_target: None,
-                had_active,
-                prev_modal,
-            };
+            return state;
         }
 
-        let deferred_target = match resolve_focus_recovery(
+        state.deferred_target = match resolve_focus_recovery(
             store,
             &StaticSemanticOracle,
             &mut self.focus_anchor,
@@ -338,19 +334,13 @@ impl WebBackend {
             FocusRecoveryResult::Moved { next, .. } => {
                 let can_focus_now = store.is_live(next)
                     && !StaticSemanticOracle.is_subtree_display_none(store, next)
-                    && !store
-                        .try_row::<Interaction>(next)
-                        .is_some_and(|i| i.disabled())
+                    && !store.try_row::<Interaction>(next).is_some_and(|i| i.disabled())
                     && focus_dom_node(doc, &self.live_elements, next, true);
                 if can_focus_now { None } else { Some(next) }
             }
             _ => None,
         };
-        PreCommitFocusState {
-            deferred_target,
-            had_active,
-            prev_modal,
-        }
+        state
     }
 
     /// Runs AFTER Step 8 (`sync_connected_plugins`, `sync_roving_tabindex_focus`, `autofocus`):
@@ -364,7 +354,10 @@ impl WebBackend {
         autofocus_moved: bool,
     ) {
         // The DOM is committed: judge display with the browser's cascade.
-        let oracle = CommittedDomOracle::new(&self.live_elements);
+        let oracle = CommittedDomOracle {
+            window: web_sys::window(),
+            live_elements: &self.live_elements,
+        };
         let new_modal = topmost_open_modal(store, &oracle, &mut self.focus_dfs_scratch);
         let scope_root = new_modal.unwrap_or(NodeId::ROOT);
         let modal_changed = pre.prev_modal != new_modal;
@@ -374,25 +367,21 @@ impl WebBackend {
             // records/unwinds return targets even when `autofocus` or native `showModal()` already
             // placed DOM focus inside the new modal.
             let active = active_node_in_surface(doc, mount_root);
-            let cur_id = active.as_ref().map(|&(id, _)| id);
+            let cur_id = active.as_ref().map(|&(id, ..)| id);
             if let FocusRecoveryResult::Moved { next, .. } = resolve_focus_recovery(
-                store,
-                &oracle,
-                &mut self.focus_anchor,
-                self.last_input_modality,
-                cur_id,
-                None,
-                &mut self.focus_dfs_scratch,
+                store, &oracle, &mut self.focus_anchor, self.last_input_modality,
+                cur_id, None, &mut self.focus_dfs_scratch,
             ) && !autofocus_moved
             {
                 let _ = focus_dom_node(doc, &self.live_elements, next, true);
             }
         } else if !autofocus_moved && pre.had_active {
             let active = active_node_in_surface(doc, mount_root);
-            let active_valid = active.as_ref().is_some_and(|&(id, ref el)| {
-                el.is_connected()
+            let active_valid = active.as_ref().is_some_and(|&(id, ref host_el, ref active_el)| {
+                active_el.is_connected()
+                    && host_el.is_connected()
                     && (is_focusable_node(store, &oracle, id)
-                        || is_plugin_owned_focus_host(&self.renderer, store, &oracle, id))
+                        || is_plugin_owned_focus_host(&self.renderer, store, &oracle, id, host_el, active_el))
                     && is_within_subtree(store, id, scope_root)
             });
 
@@ -404,15 +393,10 @@ impl WebBackend {
                 {
                     // Deferred target focused successfully.
                 } else if self.focus_anchor.focused.is_some() {
-                    let cur_id = active.as_ref().map(|&(id, _)| id);
+                    let cur_id = active.as_ref().map(|&(id, ..)| id);
                     match resolve_focus_recovery(
-                        store,
-                        &oracle,
-                        &mut self.focus_anchor,
-                        self.last_input_modality,
-                        cur_id,
-                        None,
-                        &mut self.focus_dfs_scratch,
+                        store, &oracle, &mut self.focus_anchor, self.last_input_modality,
+                        cur_id, None, &mut self.focus_dfs_scratch,
                     ) {
                         FocusRecoveryResult::Moved { next, .. } => {
                             let _ = focus_dom_node(doc, &self.live_elements, next, true);
@@ -434,14 +418,10 @@ impl WebBackend {
             }
         }
 
-        let final_active = active_node_in_surface(doc, mount_root).map(|(id, _)| id);
+        let final_active = active_node_in_surface(doc, mount_root).map(|(id, ..)| id);
         snapshot_focus_anchor(
-            store,
-            &oracle,
-            &mut self.focus_anchor,
-            final_active,
-            self.last_input_modality,
-            &mut self.focus_dfs_scratch,
+            store, &oracle, &mut self.focus_anchor, final_active,
+            self.last_input_modality, &mut self.focus_dfs_scratch,
         );
     }
 }

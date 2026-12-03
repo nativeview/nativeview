@@ -135,7 +135,10 @@ fn reentrant_clear_and_dispose_during_active_dpr_callback_defer_drop_until_unwin
 #[test]
 fn responsive_resize_helpers_prefer_live_css_box_and_coalesce_subpixel_jitter() {
     use super::needs_resize_repaint;
-    use crate::painter::{compute_canvas_backing_size, resolve_canvas_logical_size};
+    use crate::painter::{
+        auto_axis_needs_css_lock, compute_canvas_backing_size, resolve_canvas_logical_size,
+        should_skip_hidden_resize_repaint,
+    };
 
     // Live CSS container constraint wins over explicit layout points.
     assert_eq!(resolve_canvas_logical_size(240.0, 120.0, Some(400.0), Some(200.0)), (240.0, 120.0));
@@ -143,6 +146,25 @@ fn responsive_resize_helpers_prefer_live_css_box_and_coalesce_subpixel_jitter() 
     assert_eq!(resolve_canvas_logical_size(0.0, 0.0, Some(400.0), Some(200.0)), (400.0, 200.0));
     assert_eq!(resolve_canvas_logical_size(0.0, 0.0, None, None), (300.0, 150.0));
     assert_eq!(resolve_canvas_logical_size(f64::NAN, -10.0, Some(180.0), None), (180.0, 150.0));
+
+    // Hidden 0x0 canvases are skipped on ResizeObserver ticks (!force_all), never reallocating
+    // fallback 300x150 buffers during sibling resizes; DPR transitions (force_all) or visible
+    // canvases still proceed.
+    assert!(should_skip_hidden_resize_repaint(false, 0.0, 0.0));
+    assert!(should_skip_hidden_resize_repaint(false, 200.0, 0.0));
+    assert!(should_skip_hidden_resize_repaint(false, 0.0, 100.0));
+    assert!(should_skip_hidden_resize_repaint(false, f64::NAN, 100.0));
+    assert!(!should_skip_hidden_resize_repaint(false, 240.0, 120.0));
+    assert!(!should_skip_hidden_resize_repaint(true, 0.0, 0.0));
+
+    // DPR > 1 auto-size stability: raising backing store from 300 -> 600 on an unconstrained
+    // CSS-auto axis expands clientWidth to 600 and triggers the CSS lock; CSS-constrained axes
+    // (clientWidth stays 300) and DPR == 1 (backing == 300) are never locked.
+    assert!(auto_axis_needs_css_lock(300.0, 600.0, 600));
+    assert!(!auto_axis_needs_css_lock(300.0, 300.0, 600));
+    assert!(!auto_axis_needs_css_lock(300.0, 300.0, 300));
+    assert!(!auto_axis_needs_css_lock(240.0, 240.0, 480));
+    assert!(!auto_axis_needs_css_lock(300.0, f64::NAN, 600));
 
     // DPR backing store scaling clamps cleanly to [1, 8192].
     assert_eq!(compute_canvas_backing_size(240.0, 120.0, 2.0), (480, 240));

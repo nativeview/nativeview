@@ -642,7 +642,7 @@
         "direct_spec": true,
         "interface_id": "0x0013",
         "leaves": {
-          "android": "verified",
+          "android": "cross-verified",
           "apple": "verified",
           "cxx": "verified",
           "dart": "verified",

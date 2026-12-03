@@ -2,12 +2,10 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use core::fmt::Write as _;
-
-use nve_backend_web::css::format_content_class;
+use nve_backend_web::css::{format_content_class, WriteCss};
 use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
-use nve_svg::{Svg, SvgPicture};
+use nve_svg::{ColorRgba, Svg, SvgPicture};
 
 /// `WebTableSystem` plugin for [`Svg`] (`nve.svg`).
 #[derive(Debug, Default, Clone, Copy)]
@@ -33,24 +31,13 @@ impl SvgWebSystem {
         true
     }
 
-    fn write_color_decl(tint: Option<Rgba>, out: &mut String) {
-        out.push_str("color:");
-        match tint {
-            Some(c) if c.a() == 255 => {
-                let _ = write!(out, "#{:02x}{:02x}{:02x};", c.r(), c.g(), c.b());
-            }
-            Some(c) => {
-                let _ = write!(
-                    out,
-                    "rgba({},{},{},{});",
-                    c.r(),
-                    c.g(),
-                    c.b(),
-                    f32::from(c.a()) / 255.0
-                );
-            }
-            None => out.push_str("#000;"),
-        }
+    fn write_tint_decl(tint: Option<Rgba>, out: &mut String) {
+        let Some(c) = tint else {
+            return;
+        };
+        out.push_str("--nve-svg-tint:");
+        ColorRgba::from(c).write_css(out);
+        out.push(';');
     }
 }
 
@@ -75,10 +62,12 @@ impl WebTableSystem for SvgWebSystem {
         let Some(row) = store.try_row::<Svg>(node) else {
             return;
         };
-        let mut decls = String::with_capacity(32);
-        Self::write_color_decl(row.tint(), &mut decls);
-        let cls = format_content_class("nve-svg-", &[decls.as_bytes()]);
-        out.push_class_rule(cls, decls);
+        let mut decls = String::new();
+        Self::write_tint_decl(row.tint(), &mut decls);
+        if !decls.is_empty() {
+            let cls = format_content_class("nve-svg-", &[decls.as_bytes()]);
+            out.push_class_rule(cls, decls);
+        }
     }
 
     fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
@@ -128,7 +117,8 @@ mod tests {
     use nve_backend_web::ssr_variants::ssr_style_overrides;
     use nve_backend_web::{WebBackend, WebTableRegistry};
     use nve_store::ChangeSet;
-    use nve_svg::{ColorRgba, Paint, VectorPathCmd, VectorShape};
+    use nve_svg::{Paint, VectorPathCmd, VectorShape};
+    use nve_tables::tables::Typography;
 
     fn svg_store(pic: &SvgPicture, tint: Option<Rgba>) -> NodeStore {
         let mut store = NodeStore::new();
@@ -141,7 +131,7 @@ mod tests {
     }
 
     #[test]
-    fn svg_web_uses_current_color_and_diffs_across_polarities() {
+    fn svg_web_uses_tint_css_var_and_diffs_across_polarities_without_typography_collision() {
         let pic = SvgPicture::new(
             (0.0, 0.0, 24.0, 24.0),
             vec![
@@ -168,16 +158,16 @@ mod tests {
         let light_ssr = web.render_ssr(&light);
         let untinted_ssr = web.render_ssr(&untinted);
 
-        // Inner `<path>` markup uses `currentColor` + `fill-opacity`, keeping fixed colors literal.
-        assert!(dark_ssr.html.contains("fill=\"currentColor\""), "{}", dark_ssr.html);
+        // Inner `<path>` markup reads `--nve-svg-tint` (default `#000`) + `fill-opacity`, keeping fixed colors literal.
+        assert!(dark_ssr.html.contains("fill=\"var(--nve-svg-tint,#000)\""), "{}", dark_ssr.html);
         assert!(dark_ssr.html.contains("fill-opacity=\"0.502\""), "{}", dark_ssr.html);
-        assert!(dark_ssr.html.contains("stroke=\"currentColor\""), "{}", dark_ssr.html);
+        assert!(dark_ssr.html.contains("stroke=\"var(--nve-svg-tint,#000)\""), "{}", dark_ssr.html);
         assert!(dark_ssr.html.contains("fill=\"#ef4444\""), "{}", dark_ssr.html);
 
-        // Class CSS drives `color`, including explicit `#000` for untinted (`Paint::CurrentColor::resolve(None) == BLACK`).
-        assert!(dark_ssr.style_css.contains("color:#f8fafc;"), "{}", dark_ssr.style_css);
-        assert!(light_ssr.style_css.contains("color:#0f172a;"), "{}", light_ssr.style_css);
-        assert!(untinted_ssr.style_css.contains("color:#000;"), "{}", untinted_ssr.style_css);
+        // Class CSS drives `--nve-svg-tint` only when tinted; untinted omits the rule and falls back to `#000`.
+        assert!(dark_ssr.style_css.contains("--nve-svg-tint:#f8fafc;"), "{}", dark_ssr.style_css);
+        assert!(light_ssr.style_css.contains("--nve-svg-tint:#0f172a;"), "{}", light_ssr.style_css);
+        assert!(!untinted_ssr.style_css.contains("--nve-svg-tint:"), "{}", untinted_ssr.style_css);
 
         // 4-polarity SSR diffing recolors via class rule override without changing HTML.
         let mut reg = WebTableRegistry::new();
@@ -185,10 +175,24 @@ mod tests {
         let overrides = ssr_style_overrides(&dark, &light, &reg).expect("same tree");
         assert_eq!(overrides.len(), 1, "{overrides:?}");
         assert!(overrides[0].selector.starts_with(".nve-svg-"), "{overrides:?}");
-        assert_eq!(overrides[0].declarations, "color:#0f172a;");
+        assert_eq!(overrides[0].declarations, "--nve-svg-tint:#0f172a;");
 
         let to_untinted = ssr_style_overrides(&dark, &untinted, &reg).expect("same tree");
         assert_eq!(to_untinted.len(), 1, "{to_untinted:?}");
-        assert_eq!(to_untinted[0].declarations, "color:#000;");
+        assert_eq!(to_untinted[0].declarations, "--nve-svg-tint:unset;");
+
+        // Co-attached Typography::color never collides with `--nve-svg-tint`.
+        let mut typo_svg = NodeStore::new();
+        let mut tx = typo_svg.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<Typography>(n).color(Rgba::rgb(255, 0, 0));
+        tx.edit::<Svg>(n)
+            .picture(Some(pic))
+            .tint(Some(Rgba::rgb(15, 23, 42)));
+        tx.commit_into(&mut ChangeSet::default());
+        let co_ssr = web.render_ssr(&typo_svg);
+        assert!(co_ssr.style_css.contains("color:#ff0000;"), "{}", co_ssr.style_css);
+        assert!(co_ssr.style_css.contains("--nve-svg-tint:#0f172a;"), "{}", co_ssr.style_css);
     }
 }

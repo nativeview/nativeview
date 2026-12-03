@@ -1,14 +1,11 @@
 //! Validation for `docs/progress.json` against [`RepoInventory`] and internal validity checks
 //! for `docs/progress-history.jsonl`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::inventory::RepoInventory;
-use crate::model::{AreaKind, HistoryEntry, Level, ModuleEntry, ProgressDoc};
-use crate::{
-    EXAMPLE_PLATFORM_ALLOWLIST, LEAF_ALLOWLIST, PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH,
-    SCHEMA_VERSION,
-};
+use crate::model::{AreaKind, Level, ModuleEntry, ProgressDoc};
+use crate::{EXAMPLE_PLATFORM_ALLOWLIST, LEAF_ALLOWLIST, PROGRESS_JSON_PATH, SCHEMA_VERSION};
 
 /// One validation issue reported against `docs/progress.json` or `docs/progress-history.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,7 +35,13 @@ impl ValidationIssue {
 /// Returns `true` iff `s` is a valid calendar date formatted as `YYYY-MM-DD`.
 pub fn is_valid_iso_date(s: &str) -> bool {
     let bytes = s.as_bytes();
-    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+    if bytes.len() != 10
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !bytes[0..4].iter().all(u8::is_ascii_digit)
+        || !bytes[5..7].iter().all(u8::is_ascii_digit)
+        || !bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
         return false;
     }
     let Ok(year) = s[0..4].parse::<u32>() else { return false };
@@ -146,6 +149,14 @@ fn validate_area_entries(
                 format!("`areas.{area}.{}` must have a non-empty `summary`", entry.id),
             ));
         }
+        if entry.gaps.iter().any(|g| g.trim().is_empty()) {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("{area}/{}", entry.id),
+                format!("`areas.{area}.{}.gaps` must not contain empty strings", entry.id),
+            ));
+        }
     }
 
     let tracked = inv.area_dirs(area);
@@ -185,6 +196,7 @@ fn validate_module_entries(
     let p = PROGRESS_JSON_PATH;
     let mut prev: Option<&str> = None;
     let mut doc_ids = BTreeSet::new();
+    let mut seen_interface_ids: BTreeMap<&str, &str> = BTreeMap::new();
 
     for m in modules {
         if let Some(prev_id) = prev
@@ -211,6 +223,53 @@ fn validate_module_entries(
                 format!("`areas.modules.{}` must have a non-empty `summary`", m.id),
             ));
         }
+        if m.gaps.iter().any(|g| g.trim().is_empty()) {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("modules/{}", m.id),
+                format!("`areas.modules.{}.gaps` must not contain empty strings", m.id),
+            ));
+        }
+
+        if m.direct_spec {
+            match m.interface_id.as_deref() {
+                None => out.push(ValidationIssue::new(
+                    p,
+                    0,
+                    format!("modules/{}", m.id),
+                    format!(
+                        "`modules.{}.interface_id` is required when `direct_spec` is true",
+                        m.id
+                    ),
+                )),
+                Some(iface) => {
+                    if let Some(&prev_mod) = seen_interface_ids.get(iface) {
+                        out.push(ValidationIssue::new(
+                            p,
+                            0,
+                            format!("modules/{}", m.id),
+                            format!(
+                                "Duplicate `interface_id` `{iface}` shared by `modules.{prev_mod}` and `modules.{}`",
+                                m.id
+                            ),
+                        ));
+                    } else {
+                        seen_interface_ids.insert(iface, m.id.as_str());
+                    }
+                }
+            }
+        } else if m.interface_id.is_some() {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("modules/{}", m.id),
+                format!(
+                    "`modules.{}.interface_id` must be omitted when `direct_spec` is false",
+                    m.id
+                ),
+            ));
+        }
 
         if let Some(info) = inv.module_info(&m.id) {
             if m.direct_spec != info.direct_spec {
@@ -224,26 +283,14 @@ fn validate_module_entries(
                     ),
                 ));
             }
-            if m.direct_spec {
-                if m.interface_id != info.interface_id {
-                    out.push(ValidationIssue::new(
-                        p,
-                        0,
-                        format!("modules/{}", m.id),
-                        format!(
-                            "`modules.{}.interface_id` is {:?} but `src/spec.rs` declares {:?}",
-                            m.id, m.interface_id, info.interface_id
-                        ),
-                    ));
-                }
-            } else if m.interface_id.is_some() {
+            if m.direct_spec && m.interface_id != info.interface_id {
                 out.push(ValidationIssue::new(
                     p,
                     0,
                     format!("modules/{}", m.id),
                     format!(
-                        "`modules.{}.interface_id` must be omitted when `direct_spec` is false",
-                        m.id
+                        "`modules.{}.interface_id` is {:?} but `src/spec.rs` declares {:?}",
+                        m.id, m.interface_id, info.interface_id
                     ),
                 ));
             }
@@ -374,6 +421,14 @@ fn validate_deferred_modules(
             ));
         }
         prev = Some(&d.id);
+        if d.id.trim().is_empty() || d.reason.trim().is_empty() {
+            out.push(ValidationIssue::new(
+                p,
+                0,
+                format!("deferred_modules/{}", d.id),
+                format!("`deferred_modules.{}` must have non-empty `id` and `reason`", d.id),
+            ));
+        }
         if tracked_mods.contains(&d.id) {
             out.push(ValidationIssue::new(
                 p,
@@ -400,6 +455,7 @@ fn validate_ui_maturity(doc: &ProgressDoc, out: &mut Vec<ValidationIssue>) {
         ));
     }
 
+    let mut seen_section_ids = BTreeSet::new();
     let mut seen_ids = BTreeSet::new();
     for tier in &doc.ui_maturity.tiers {
         if tier.sections.is_empty() {
@@ -411,6 +467,14 @@ fn validate_ui_maturity(doc: &ProgressDoc, out: &mut Vec<ValidationIssue>) {
             ));
         }
         for section in &tier.sections {
+            if section.id.trim().is_empty() || !seen_section_ids.insert(section.id.as_str()) {
+                out.push(ValidationIssue::new(
+                    p,
+                    0,
+                    format!("tier {}.{}", tier.tier, section.id),
+                    format!("`ui_maturity` section id `{}` is empty or duplicated", section.id),
+                ));
+            }
             if section.items.is_empty() {
                 out.push(ValidationIssue::new(
                     p,
@@ -459,111 +523,4 @@ fn validate_ui_maturity(doc: &ProgressDoc, out: &mut Vec<ValidationIssue>) {
             ));
         }
     }
-}
-
-/// Validates `docs/progress-history.jsonl` for internal validity only (valid JSONL, strictly
-/// ascending ISO dates, consistent level sums and bounds). Intentionally does NOT require exact
-/// equality against working-tree `docs/progress.json` counts so synthetic module-scaffold overlays
-/// remain valid.
-pub fn validate_history_jsonl(raw: &str) -> Vec<ValidationIssue> {
-    let p = PROGRESS_HISTORY_PATH;
-    let mut out = Vec::new();
-    let mut count = 0usize;
-    let mut prev_date: Option<String> = None;
-
-    for (idx, line) in raw.lines().enumerate() {
-        let line_no = idx + 1;
-        if line.trim().is_empty() {
-            out.push(ValidationIssue::new(
-                p,
-                line_no,
-                line,
-                "Blank line inside `docs/progress-history.jsonl` is not allowed",
-            ));
-            continue;
-        }
-        count += 1;
-        let entry: HistoryEntry = match serde_json::from_str(line) {
-            Ok(e) => e,
-            Err(e) => {
-                out.push(ValidationIssue::new(
-                    p,
-                    line_no,
-                    line,
-                    format!("Invalid JSONL object in `docs/progress-history.jsonl`: {e}"),
-                ));
-                continue;
-            }
-        };
-        if !is_valid_iso_date(&entry.date) {
-            out.push(ValidationIssue::new(
-                p,
-                line_no,
-                &entry.date,
-                format!("History entry date `{}` is not a valid `YYYY-MM-DD` date", entry.date),
-            ));
-        }
-        if let Some(prev) = &prev_date
-            && prev.as_str() >= entry.date.as_str()
-        {
-            out.push(ValidationIssue::new(
-                p,
-                line_no,
-                &entry.date,
-                format!(
-                    "`docs/progress-history.jsonl` dates must be strictly ascending (`{prev}` >= `{}`)",
-                    entry.date
-                ),
-            ));
-        }
-        prev_date = Some(entry.date.clone());
-
-        let sum = entry.l0 + entry.l1 + entry.l2 + entry.l3 + entry.l4;
-        if sum != entry.audited_total {
-            out.push(ValidationIssue::new(
-                p,
-                line_no,
-                &entry.date,
-                format!(
-                    "Level counts sum to {sum} (L0={}..L4={}), expected audited_total={}",
-                    entry.l0, entry.l4, entry.audited_total
-                ),
-            ));
-        }
-        if entry.ui_t1_done > entry.ui_t1_total {
-            out.push(ValidationIssue::new(
-                p,
-                line_no,
-                &entry.date,
-                format!("`ui_t1_done` ({}) exceeds `ui_t1_total` ({})", entry.ui_t1_done, entry.ui_t1_total),
-            ));
-        }
-        if entry.ui_t2_done > entry.ui_t2_total {
-            out.push(ValidationIssue::new(
-                p,
-                line_no,
-                &entry.date,
-                format!("`ui_t2_done` ({}) exceeds `ui_t2_total` ({})", entry.ui_t2_done, entry.ui_t2_total),
-            ));
-        }
-        if entry.tracked_dirs == 0 || entry.crates == 0 || entry.modules == 0 || entry.hosts == 0 {
-            out.push(ValidationIssue::new(
-                p,
-                line_no,
-                &entry.date,
-                "History entry repo counts (`tracked_dirs`, `crates`, `modules`, `hosts`) must be > 0",
-            ));
-        }
-    }
-
-    if count == 0 {
-        out.push(ValidationIssue::new(
-            p,
-            1,
-            "",
-            "`docs/progress-history.jsonl` must contain at least one snapshot entry",
-        ));
-    }
-
-    out
 }

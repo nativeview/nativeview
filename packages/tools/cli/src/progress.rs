@@ -8,9 +8,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Subcommand;
 use nve_progress_schema::{
-    AreaKind, Level, PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH, ProgressDoc, RepoInventory,
-    UiStatus, build_history_entry, format_history_jsonl, is_valid_iso_date, parse_history_jsonl,
-    parse_progress_json, upsert_history_entry, validate_history_jsonl, validate_progress_doc,
+    AreaKind, LeafStatus, Level, PROGRESS_HISTORY_PATH, PROGRESS_JSON_PATH, ProgressDisposition,
+    ProgressDoc, RepoInventory, UiStatus, ValidationIssue, build_history_entry,
+    format_history_jsonl, is_valid_iso_date, parse_history_jsonl, parse_progress_json,
+    upsert_history_entry, validate_history_entries, validate_history_jsonl, validate_progress_doc,
 };
 
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
@@ -29,6 +30,9 @@ pub(crate) enum ProgressAction {
         /// New maturity level (`L0`..`L4`).
         #[arg(long)]
         level: Option<Level>,
+        /// New architectural disposition (`keep`, `keep-and-harden`, `keep-and-wire`, `implement`, `defer`).
+        #[arg(long)]
+        disposition: Option<ProgressDisposition>,
         /// Replace the entry's factual summary.
         #[arg(long)]
         summary: Option<String>,
@@ -38,6 +42,9 @@ pub(crate) enum ProgressAction {
         /// Clear all existing gaps on the entry before applying `--add-gap`.
         #[arg(long, default_value_t = false)]
         clear_gaps: bool,
+        /// Update one or more module leaf statuses (`<leaf>=<verified|cross-verified|stub>`).
+        #[arg(long = "leaf", value_name = "NAME=STATUS")]
+        leaves: Vec<String>,
         /// Target UI maturity item id to update instead of `<area>/<id>`.
         #[arg(long, value_name = "ITEM_ID")]
         ui: Option<String>,
@@ -80,9 +87,11 @@ pub(crate) fn cmd_progress(action: ProgressAction) {
         ProgressAction::Set {
             target,
             level,
+            disposition,
             summary,
             add_gaps,
             clear_gaps,
+            leaves,
             ui,
             status,
             evidence,
@@ -92,9 +101,11 @@ pub(crate) fn cmd_progress(action: ProgressAction) {
             &root,
             target.as_deref(),
             level,
+            disposition,
             summary,
             &add_gaps,
             clear_gaps,
+            &leaves,
             ui.as_deref(),
             status,
             evidence,
@@ -212,6 +223,38 @@ fn run_status(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn format_issues(issues: &[ValidationIssue]) -> String {
+    issues
+        .iter()
+        .map(|i| {
+            if i.line > 0 {
+                format!("{}:{}: {} [{}]", i.path, i.line, i.reason, i.snippet)
+            } else {
+                format!("{}: {} [{}]", i.path, i.reason, i.snippet)
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n  ")
+}
+
+fn parse_leaf_updates(raw: &[String]) -> Result<Vec<(String, LeafStatus)>, String> {
+    let mut parsed = Vec::with_capacity(raw.len());
+    for spec in raw {
+        let (name, status_raw) = spec.split_once('=').ok_or_else(|| {
+            format!("`--leaf {spec}` must use `<name>=<verified|cross-verified|stub>`")
+        })?;
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(format!("`--leaf {spec}` is missing a leaf name"));
+        }
+        let status: LeafStatus = status_raw
+            .parse()
+            .map_err(|e: nve_progress_schema::SchemaError| e.0)?;
+        parsed.push((name.to_owned(), status));
+    }
+    Ok(parsed)
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "maps CLI flags of `nve progress set` directly into one atomic write"
@@ -220,9 +263,11 @@ fn run_set(
     root: &Path,
     target: Option<&str>,
     level: Option<Level>,
+    disposition: Option<ProgressDisposition>,
     summary: Option<String>,
     add_gaps: &[String],
     clear_gaps: bool,
+    leaves: &[String],
     ui: Option<&str>,
     status: Option<UiStatus>,
     evidence: Option<String>,
@@ -231,29 +276,69 @@ fn run_set(
     if target.is_none() && ui.is_none() {
         return Err("provide `<area>/<id>` or `--ui <item-id> --status <status>`".into());
     }
+    let has_entry_flags = level.is_some()
+        || disposition.is_some()
+        || summary.is_some()
+        || !add_gaps.is_empty()
+        || clear_gaps
+        || !leaves.is_empty();
+    if target.is_none() && has_entry_flags {
+        return Err(
+            "`--level`, `--disposition`, `--summary`, `--add-gap`, `--clear-gaps`, and `--leaf` require an `<area>/<id>` target".into(),
+        );
+    }
+    if ui.is_none() && (status.is_some() || evidence.is_some()) {
+        return Err("`--status` and `--evidence` require `--ui <item-id>`".into());
+    }
+
     let updated_date = resolve_iso_date(date)?;
+    let leaf_updates = parse_leaf_updates(leaves)?;
     let mut doc = read_progress_doc(root)?;
 
     if let Some(target_str) = target {
         let (area_raw, id) = target_str.split_once('/').ok_or_else(|| {
             format!("target `{target_str}` must be `<area>/<id>` (e.g. `modules/camera`)")
         })?;
-        let area: AreaKind = area_raw.parse().map_err(|e: nve_progress_schema::SchemaError| e.0)?;
-        if level.is_none() && summary.is_none() && add_gaps.is_empty() && !clear_gaps {
-            return Err("nothing to update: pass --level, --summary, --add-gap, or --clear-gaps".into());
+        let area: AreaKind = area_raw
+            .parse()
+            .map_err(|e: nve_progress_schema::SchemaError| e.0)?;
+        if !has_entry_flags {
+            return Err(
+                "nothing to update: pass --level, --disposition, --summary, --add-gap, --clear-gaps, or --leaf".into(),
+            );
         }
-        doc.update_entry(area, id, level, summary, add_gaps, clear_gaps)
-            .map_err(|e| e.0)?;
+        doc.update_entry(
+            area,
+            id,
+            level,
+            disposition,
+            summary,
+            add_gaps,
+            clear_gaps,
+            &leaf_updates,
+        )
+        .map_err(|e| e.0)?;
         println!("updated {area}/{id} in {PROGRESS_JSON_PATH}");
     }
 
     if let Some(item_id) = ui {
-        let st = status.ok_or_else(|| "`--ui <item-id>` requires `--status <done|partial|missing|planned>`".to_owned())?;
+        let st = status.ok_or_else(|| {
+            "`--ui <item-id>` requires `--status <done|partial|missing|planned>`".to_owned()
+        })?;
         doc.update_ui_item(item_id, st, evidence).map_err(|e| e.0)?;
         println!("updated UI item `{item_id}` -> {st} in {PROGRESS_JSON_PATH}");
     }
 
     doc.updated = updated_date;
+    doc.canonicalize();
+    let inv = live_repo_inventory(root)?;
+    let issues = validate_progress_doc(&doc, &inv);
+    if !issues.is_empty() {
+        return Err(format!(
+            "refusing to write invalid {PROGRESS_JSON_PATH}:\n  {}",
+            format_issues(&issues)
+        ));
+    }
     let content = doc.to_canonical_json_pretty().map_err(|e| e.0)?;
     let path = root.join(PROGRESS_JSON_PATH);
     fs::write(&path, content).map_err(|e| format!("write {}: {e}", path.display()))?;
@@ -264,6 +349,13 @@ fn run_snapshot(root: &Path, label: Option<String>, date: Option<String>) -> Res
     let date = resolve_iso_date(date)?;
     let doc = read_progress_doc(root)?;
     let inv = live_repo_inventory(root)?;
+    let doc_issues = validate_progress_doc(&doc, &inv);
+    if !doc_issues.is_empty() {
+        return Err(format!(
+            "refusing to snapshot out-of-sync {PROGRESS_JSON_PATH}:\n  {}",
+            format_issues(&doc_issues)
+        ));
+    }
     let commit = git_head_short(root);
     let entry = build_history_entry(date, commit, label, &doc, &inv);
 
@@ -276,26 +368,27 @@ fn run_snapshot(root: &Path, label: Option<String>, date: Option<String>) -> Res
         Vec::new()
     };
     upsert_history_entry(&mut entries, entry.clone());
-    let formatted = format_history_jsonl(&entries).map_err(|e| e.0)?;
-    let issues = validate_history_jsonl(&formatted);
+    let issues = validate_history_entries(&entries);
     if !issues.is_empty() {
-        let joined = issues
-            .iter()
-            .map(|i| format!("{}:{}: {}", i.path, i.line, i.reason))
-            .collect::<Vec<_>>()
-            .join("\n  ");
-        return Err(format!("snapshot produced invalid history:\n  {joined}"));
+        return Err(format!(
+            "snapshot produced invalid history:\n  {}",
+            format_issues(&issues)
+        ));
     }
+    let formatted = format_history_jsonl(&entries).map_err(|e| e.0)?;
     fs::write(&history_path, formatted)
         .map_err(|e| format!("write {}: {e}", history_path.display()))?;
     println!(
-        "recorded {} snapshot in {} (dirs={}, crates={}, L1={}, L2={}, T1={}/{}, T2={}/{})",
+        "recorded {} snapshot in {} (dirs={}, crates={}, L0={} L1={} L2={} L3={} L4={}, T1={}/{}, T2={}/{})",
         entry.date,
         PROGRESS_HISTORY_PATH,
         entry.tracked_dirs,
         entry.crates,
+        entry.l0,
         entry.l1,
         entry.l2,
+        entry.l3,
+        entry.l4,
         entry.ui_t1_done,
         entry.ui_t1_total,
         entry.ui_t2_done,
@@ -366,6 +459,7 @@ fn live_repo_inventory(root: &Path) -> Result<RepoInventory, String> {
         .filter(|s| !s.is_empty())
         .map(|s| String::from_utf8_lossy(s).replace('\\', "/"))
         .collect();
+    tracked.retain(|rel| root.join(rel).is_file());
     tracked.sort();
     tracked.dedup();
     Ok(RepoInventory::from_tracked_paths(
@@ -415,3 +509,7 @@ fn today_utc_iso() -> String {
     let year = y + i64::from(m <= 2);
     format!("{year:04}-{m:02}-{d:02}")
 }
+
+#[cfg(test)]
+#[path = "progress_tests.rs"]
+mod tests;

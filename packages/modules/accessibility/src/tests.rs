@@ -83,7 +83,7 @@ impl A11yGeometryProvider for MapGeo {
 }
 
 #[test]
-fn all_48_aria_roles_map_exhaustively_and_deterministically() {
+fn all_aria_roles_map_exhaustively_and_deterministically() {
     let all_roles = [
         (AriaRole::Button, Role::Button),
         (AriaRole::Link, Role::Link),

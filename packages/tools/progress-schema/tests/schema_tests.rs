@@ -8,8 +8,9 @@ use nve_progress_schema::{
     ArchTrap, AreaEntry, AreaKind, Areas, DeferredModule, HistoryEntry, LeafStatus, Level,
     ModuleCategory, ModuleEntry, ProgressDisposition, ProgressDoc, RepoInventory, RubricEntry,
     TrapPosition, UiItem, UiMaturity, UiSection, UiStatus, UiTier, build_history_entry,
-    format_history_jsonl, is_valid_iso_date, parse_history_jsonl, parse_progress_json,
-    upsert_history_entry, validate_history_jsonl, validate_progress_doc, SCHEMA_VERSION,
+    extract_interface_id, format_history_jsonl, is_valid_iso_date, parse_history_jsonl,
+    parse_progress_json, upsert_history_entry, validate_history_entries, validate_history_jsonl,
+    validate_progress_doc, SCHEMA_VERSION,
 };
 
 fn sample_rubric() -> BTreeMap<Level, RubricEntry> {
@@ -285,17 +286,134 @@ fn mutations_update_area_and_ui_items() {
         AreaKind::Backends,
         "skia",
         Some(Level::L3),
+        Some(ProgressDisposition::Keep),
         Some("Hardened".into()),
         &["New gap".into()],
         true,
+        &[],
     )
     .expect("update backend");
     assert_eq!(doc.areas.backends[0].level, Level::L3);
+    assert_eq!(doc.areas.backends[0].disposition, ProgressDisposition::Keep);
     assert_eq!(doc.areas.backends[0].gaps, ["New gap"]);
+
+    doc.update_entry(
+        AreaKind::Modules,
+        "camera",
+        None,
+        None,
+        None,
+        &[],
+        false,
+        &[("web".to_owned(), LeafStatus::CrossVerified)],
+    )
+    .expect("update module leaf");
+    assert_eq!(
+        doc.areas.modules[0].leaves.get("web"),
+        Some(&LeafStatus::CrossVerified)
+    );
+    assert!(
+        doc.update_entry(
+            AreaKind::Core,
+            "abi",
+            None,
+            None,
+            None,
+            &[],
+            false,
+            &[("web".to_owned(), LeafStatus::Verified)],
+        )
+        .is_err()
+    );
 
     doc.update_ui_item("unicode", UiStatus::Done, Some("All scripts".into()))
         .expect("update ui");
     assert_eq!(doc.ui_maturity.tiers[0].sections[0].items[1].status, UiStatus::Done);
-    assert!(doc.update_entry(AreaKind::Core, "missing", None, None, &[], false).is_err());
+    assert!(doc.update_entry(AreaKind::Core, "missing", None, None, None, &[], false, &[]).is_err());
     assert!(doc.update_ui_item("missing", UiStatus::Done, None).is_err());
+}
+
+#[test]
+fn negative_schema_inventory_and_validation_edge_cases() {
+    // 1. Strict ISO date digit validation rejects signed integers like `2026-+1-+2`.
+    assert!(!is_valid_iso_date("2026-+1-+2"));
+    assert!(!is_valid_iso_date("+026-01-02"));
+    assert!(!is_valid_iso_date("2026-01- 2"));
+
+    // 2. Unknown fields are rejected via `#[serde(deny_unknown_fields)]`.
+    let (doc, inv) = sample_doc_and_inv();
+    let json = doc.to_canonical_json_pretty().expect("serialize");
+    let with_unknown = json.replacen(
+        "\"schema_version\": 1,",
+        "\"schema_version\": 1,\n  \"unexpected_field\": true,",
+        1,
+    );
+    assert!(parse_progress_json(&with_unknown).is_err(), "unknown top-level field must fail");
+
+    // 3. Direct files under `packages/<area>/<file>` are never misclassified as directories.
+    let direct_file_inv = RepoInventory::from_tracked_paths(
+        [
+            "packages/core/README.md",
+            "packages/modules/README.md",
+            "packages/core/abi/Cargo.toml",
+        ],
+        |_| None,
+    );
+    assert!(!direct_file_inv.area_dirs(AreaKind::Core).contains("README.md"));
+    assert!(!direct_file_inv.area_dirs(AreaKind::Modules).contains("README.md"));
+    assert!(direct_file_inv.area_dirs(AreaKind::Core).contains("abi"));
+
+    // 4. Hardened `extract_interface_id` skips comments/strings and parses whitespace + underscores.
+    let spec_src = r#"
+        // interface_id = 0x9999
+        /* outer /* nested interface_id = 0x8888 */ interface_id = 0x7777 */
+        const DOC: &str = "interface_id = 0x6666";
+        const my_interface_id: u16 = 0x5555;
+        #[nve_hybrid_spec(interface_id  =  0x00_1E)]
+        mod demo {}
+    "#;
+    assert_eq!(extract_interface_id(spec_src), Some(0x001E));
+    assert_eq!(extract_interface_id("// interface_id = 0x0010"), None);
+
+    // 5. Validation catches missing `interface_id` when `direct_spec: true`, duplicate `interface_id`,
+    //    empty strings in `gaps`, empty `deferred_modules.reason`, and duplicate `section.id`.
+    let mut bad = doc.clone();
+    bad.areas.core[0].gaps.push("   ".to_owned());
+    bad.areas.modules[0].gaps.push(String::new());
+    bad.areas.modules[0].interface_id = None;
+    bad.deferred_modules[0].reason = "  ".to_owned();
+    bad.ui_maturity.tiers[1].sections[0].id = "text".to_owned(); // duplicates tier 1's `text`
+
+    let issues = validate_progress_doc(&bad, &inv);
+    let reasons: Vec<&str> = issues.iter().map(|i| i.reason.as_str()).collect();
+    assert!(reasons.iter().any(|r| r.contains("core.abi.gaps")), "{reasons:#?}");
+    assert!(reasons.iter().any(|r| r.contains("modules.camera.gaps")), "{reasons:#?}");
+    assert!(reasons.iter().any(|r| r.contains("interface_id` is required")), "{reasons:#?}");
+    assert!(reasons.iter().any(|r| r.contains("deferred_modules.audio")), "{reasons:#?}");
+    assert!(reasons.iter().any(|r| r.contains("section id `text`")), "{reasons:#?}");
+
+    // Duplicate `interface_id` across two Direct-FFI modules.
+    let mut dup = doc.clone();
+    let mut clone_mod = dup.areas.modules[0].clone();
+    clone_mod.id = "camera2".to_owned();
+    dup.areas.modules.push(clone_mod);
+    let dup_issues = validate_progress_doc(&dup, &inv);
+    assert!(
+        dup_issues.iter().any(|i| i.reason.contains("Duplicate `interface_id` `0x0019`")),
+        "{dup_issues:#?}"
+    );
+
+    // 6. `validate_history_entries` and corrupted `progress-history.jsonl` (unknown field / bad JSON).
+    assert!(!validate_history_entries(&[]).is_empty());
+    let entry = build_history_entry("2026-12-03".into(), None, None, &doc, &inv);
+    assert!(validate_history_entries(std::slice::from_ref(&entry)).is_empty());
+    let bad_jsonl = format!(
+        "{}\n{{\"date\":\"2026-12-04\",\"bogus\":1}}\n",
+        serde_json::to_string(&entry).expect("ser")
+    );
+    let hist_issues = validate_history_jsonl(&bad_jsonl);
+    assert!(
+        hist_issues.iter().any(|i| i.reason.contains("Invalid JSONL object")),
+        "{hist_issues:#?}"
+    );
 }

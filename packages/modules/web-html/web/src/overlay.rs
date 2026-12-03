@@ -601,8 +601,9 @@ pub(crate) fn should_restore_focus_from_active(
             .is_none_or(|t| t.eq_ignore_ascii_case("BODY") || t.eq_ignore_ascii_case("HTML"))
 }
 
-/// Pure native HTML `popover="auto"` invoker (no `nve.overlay`, `!data_nve_open`, never opened by
-/// NVE): skip `hidePopover()` on connect so pre-hydration user-opened popovers stay open.
+/// Pure native HTML `[popover]` invoker (`auto`, `manual`, or `hint`, with no `nve.overlay`,
+/// `!data_nve_open`, never opened by NVE): skip `hidePopover()` on connect so pre-hydration
+/// user-opened popovers stay open.
 #[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn should_preserve_native_auto_popover(
     has_overlay: bool,
@@ -610,10 +611,7 @@ pub(crate) fn should_preserve_native_auto_popover(
     data_nve_open: bool,
     had_nve_opened_attr: bool,
 ) -> bool {
-    !has_overlay
-        && popover == Some(nve_web_html::PopoverMode::Auto)
-        && !data_nve_open
-        && !had_nve_opened_attr
+    !has_overlay && popover.is_some() && !data_nve_open && !had_nve_opened_attr
 }
 
 #[cfg(test)]
@@ -632,10 +630,11 @@ mod tests {
         assert!(!should_restore_focus_from_active(Some("BUTTON"), false));
         assert!(!should_restore_focus_from_active(Some("DIALOG"), false));
         assert!(should_preserve_native_auto_popover(false, Some(PopoverMode::Auto), false, false));
+        assert!(should_preserve_native_auto_popover(false, Some(PopoverMode::Manual), false, false));
+        assert!(should_preserve_native_auto_popover(false, Some(PopoverMode::Hint), false, false));
         assert!(!should_preserve_native_auto_popover(true, Some(PopoverMode::Auto), false, false));
         assert!(!should_preserve_native_auto_popover(false, Some(PopoverMode::Auto), true, false));
         assert!(!should_preserve_native_auto_popover(false, Some(PopoverMode::Auto), false, true));
-        assert!(!should_preserve_native_auto_popover(false, Some(PopoverMode::Manual), false, false));
         assert!(!should_preserve_native_auto_popover(false, None, false, false));
     }
 }

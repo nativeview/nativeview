@@ -66,6 +66,14 @@ pub enum ProgressDisposition {
 }
 
 impl ProgressDisposition {
+    pub const ALL: [Self; 5] = [
+        Self::Keep,
+        Self::KeepAndHarden,
+        Self::KeepAndWire,
+        Self::Implement,
+        Self::Defer,
+    ];
+
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Keep => "keep",
@@ -83,6 +91,22 @@ impl fmt::Display for ProgressDisposition {
     }
 }
 
+impl FromStr for ProgressDisposition {
+    type Err = SchemaError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let trimmed = s.trim();
+        Self::ALL
+            .into_iter()
+            .find(|v| v.as_str().eq_ignore_ascii_case(trimmed))
+            .ok_or_else(|| {
+                SchemaError(format!(
+                    "unknown disposition `{trimmed}` (expected keep, keep-and-harden, keep-and-wire, implement, or defer)"
+                ))
+            })
+    }
+}
+
 /// Verification maturity of one platform leaf under `packages/modules/<id>/<leaf>/`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -93,6 +117,40 @@ pub enum LeafStatus {
     CrossVerified,
     /// Scaffolded or stubbed without real OS/renderer implementation yet.
     Stub,
+}
+
+impl LeafStatus {
+    pub const ALL: [Self; 3] = [Self::Verified, Self::CrossVerified, Self::Stub];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Verified => "verified",
+            Self::CrossVerified => "cross-verified",
+            Self::Stub => "stub",
+        }
+    }
+}
+
+impl fmt::Display for LeafStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for LeafStatus {
+    type Err = SchemaError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let trimmed = s.trim();
+        Self::ALL
+            .into_iter()
+            .find(|v| v.as_str().eq_ignore_ascii_case(trimmed))
+            .ok_or_else(|| {
+                SchemaError(format!(
+                    "unknown leaf status `{trimmed}` (expected verified, cross-verified, or stub)"
+                ))
+            })
+    }
 }
 
 /// High-level functional category of a capability module.
@@ -182,6 +240,7 @@ impl FromStr for AreaKind {
 
 /// Definition of one L0–L4 rubric tier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RubricEntry {
     pub name: String,
     pub definition: String,
@@ -190,6 +249,7 @@ pub struct RubricEntry {
 /// Quality entry for a non-module tracked directory (`core`, `backends`, `framework`, `tools`,
 /// `hosts`, `examples`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AreaEntry {
     pub id: String,
     pub level: Level,
@@ -201,6 +261,7 @@ pub struct AreaEntry {
 
 /// Quality entry for one capability module under `packages/modules/<id>/`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModuleEntry {
     pub id: String,
     pub category: ModuleCategory,
@@ -220,6 +281,7 @@ pub struct ModuleEntry {
 
 /// All seven tracked directory areas.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Areas {
     pub core: Vec<AreaEntry>,
     pub backends: Vec<AreaEntry>,
@@ -232,6 +294,7 @@ pub struct Areas {
 
 /// A deleted pure-L0 module deferred to the backlog until backed by real OS APIs.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct DeferredModule {
     pub id: String,
     pub reason: String,
@@ -284,6 +347,7 @@ impl FromStr for UiStatus {
 
 /// One UI capability item in the Tier 1–3 maturity inventory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UiItem {
     pub id: String,
     pub name: String,
@@ -295,6 +359,7 @@ pub struct UiItem {
 
 /// Grouped section inside a UI maturity tier.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UiSection {
     pub id: String,
     pub name: String,
@@ -303,6 +368,7 @@ pub struct UiSection {
 
 /// Tier 1, 2, or 3 of the clean-slate UI maturity inventory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UiTier {
     pub tier: u8,
     pub name: String,
@@ -321,6 +387,7 @@ pub enum TrapPosition {
 
 /// One entry in the 5-trap architectural scorecard.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ArchTrap {
     pub id: u8,
     pub name: String,
@@ -330,6 +397,7 @@ pub struct ArchTrap {
 
 /// Structured Tier 1–3 UI maturity inventory and 5-trap scorecard.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct UiMaturity {
     pub tiers: Vec<UiTier>,
     pub traps: Vec<ArchTrap>,
@@ -337,6 +405,7 @@ pub struct UiMaturity {
 
 /// Root document stored in `docs/progress.json`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProgressDoc {
     pub schema_version: u32,
     pub updated: String,
@@ -375,21 +444,32 @@ impl ProgressDoc {
         Ok(out)
     }
 
-    /// Updates a tracked entry in `<area>/<id>`. Returns an error if not found.
+    /// Updates a tracked entry in `<area>/<id>`. Returns an error if not found or if `leaf_updates`
+    /// is passed for a non-module area.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "mirrors the atomic fields of one `nve progress set` mutation"
+    )]
     pub fn update_entry(
         &mut self,
         area: AreaKind,
         id: &str,
         level: Option<Level>,
+        disposition: Option<ProgressDisposition>,
         summary: Option<String>,
         add_gaps: &[String],
         clear_gaps: bool,
+        leaf_updates: &[(String, LeafStatus)],
     ) -> Result<(), SchemaError> {
         let apply = |entry_level: &mut Level,
+                     entry_disposition: &mut ProgressDisposition,
                      entry_summary: &mut String,
                      entry_gaps: &mut Vec<String>| {
             if let Some(lvl) = level {
                 *entry_level = lvl;
+            }
+            if let Some(disp) = disposition {
+                *entry_disposition = disp;
             }
             if let Some(sum) = summary {
                 *entry_summary = sum;
@@ -411,8 +491,22 @@ impl ProgressDoc {
                 .iter_mut()
                 .find(|m| m.id == id)
                 .ok_or_else(|| SchemaError(format!("module `{id}` not found in docs/progress.json")))?;
-            apply(&mut entry.level, &mut entry.summary, &mut entry.gaps);
+            apply(
+                &mut entry.level,
+                &mut entry.disposition,
+                &mut entry.summary,
+                &mut entry.gaps,
+            );
+            for (leaf, status) in leaf_updates {
+                entry.leaves.insert(leaf.clone(), *status);
+            }
             return Ok(());
+        }
+
+        if !leaf_updates.is_empty() {
+            return Err(SchemaError(format!(
+                "`--leaf` is only valid for `modules/<id>`, not `{area}/{id}`"
+            )));
         }
 
         let entries = match area {
@@ -428,7 +522,12 @@ impl ProgressDoc {
             .iter_mut()
             .find(|e| e.id == id)
             .ok_or_else(|| SchemaError(format!("`{area}/{id}` not found in docs/progress.json")))?;
-        apply(&mut entry.level, &mut entry.summary, &mut entry.gaps);
+        apply(
+            &mut entry.level,
+            &mut entry.disposition,
+            &mut entry.summary,
+            &mut entry.gaps,
+        );
         Ok(())
     }
 
@@ -458,6 +557,7 @@ impl ProgressDoc {
 
 /// One append-only snapshot line in `docs/progress-history.jsonl`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryEntry {
     pub date: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

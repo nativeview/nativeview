@@ -286,6 +286,53 @@ fn overlay_guards_catch_a_broken_scaffold() {
     assert!(caught("progress_guard::check_progress_ssot_synced", "docs/progress.json"), "progress guard: {v:#?}");
 }
 
+/// `[INV:module-scaffold-roundtrip]` + `[INV:progress-ssot-synced]`: scaffolding a previously
+/// deferred module (e.g. `audio`) removes it from `deferred_modules` so every repo guard stays
+/// green, and corrupting `docs/progress-history.jsonl` is caught by `progress_guard`.
+#[test]
+fn scaffold_reintroducing_deferred_module_passes_and_corrupted_history_fails() {
+    let req = ModuleRequest::new(
+        "audio",
+        "Re-introduced deferred audio module probe",
+        vec![Leaf::Web],
+        false,
+    );
+    let plan = plan_module(&repo_root(), &req).expect("plan deferred module audio");
+    let progress_file = plan
+        .files
+        .iter()
+        .find(|f| f.rel == "docs/progress.json")
+        .expect("docs/progress.json edit");
+    let doc = nve_progress_schema::parse_progress_json(&progress_file.content).expect("parse");
+    assert!(
+        !doc.deferred_modules.iter().any(|d| d.id == "audio"),
+        "scaffolding `audio` must drop it from deferred_modules"
+    );
+    let idx = plan_overlay(&plan, "reintroduce-audio");
+    let violations = added_violations(&idx);
+    assert!(
+        violations.is_empty(),
+        "re-introducing deferred module must pass every guard:\n  {}",
+        violations.join("\n  ")
+    );
+
+    let bad_hist_idx = overlay(
+        "corrupted-progress-history",
+        [(
+            "docs/progress-history.jsonl".to_owned(),
+            "{\"date\":\"2026-+1-+2\",\"bogus\":true}\n".to_owned(),
+        )],
+    );
+    let hist_v = added_violations(&bad_hist_idx);
+    assert!(
+        hist_v.iter().any(|x| {
+            x.starts_with("progress_guard::check_progress_ssot_synced")
+                && x.contains("docs/progress-history.jsonl")
+        }),
+        "corrupted progress-history.jsonl must be caught: {hist_v:#?}"
+    );
+}
+
 /// A workspace holding only the probe crates, whose `workspace.dependencies` point at the real
 /// crates: the shared target directory then reuses every real crate's build.
 fn probe_workspace(plan: &ModulePlan) -> PathBuf {

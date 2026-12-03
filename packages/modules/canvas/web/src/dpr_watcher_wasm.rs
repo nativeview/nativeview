@@ -12,8 +12,9 @@ use super::{
     needs_resize_repaint, CanvasDprWatcherCounts, DprWatcherCore, WatcherTransition,
 };
 use crate::painter::{
-    compute_canvas_backing_size, current_clamped_dpr, paint_canvas_element_with_size,
-    resolve_canvas_logical_size, MountedCanvasGeometry,
+    compute_canvas_backing_size, current_clamped_dpr, measure_canvas_css_box,
+    paint_canvas_element_with_size, resolve_canvas_logical_size, should_skip_hidden_resize_repaint,
+    MountedCanvasGeometry,
 };
 
 #[wasm_bindgen(inline_js = "
@@ -97,9 +98,11 @@ export function nve_web_canvas_watch_dpr(id, onChange) {
           const item = entries[i];
           const target = item.target;
           if (!target || !target.isConnected) continue;
-          const box = item.borderBoxSize && item.borderBoxSize[0];
-          const w = box ? box.inlineSize : item.contentRect.width;
-          const h = box ? box.blockSize : item.contentRect.height;
+          const cw = Number(target.clientWidth);
+          const ch = Number(target.clientHeight);
+          const box = item.contentBoxSize && item.contentBoxSize[0];
+          const w = cw > 0 ? cw : (box ? box.inlineSize : item.contentRect.width);
+          const h = ch > 0 ? ch : (box ? box.blockSize : item.contentRect.height);
           if (!(w > 0 && h > 0)) continue;
           const prev = entry.observed.get(target);
           if (!prev || Math.abs(prev[0] - w) > 0.25 || Math.abs(prev[1] - h) > 0.25) {
@@ -238,16 +241,14 @@ pub(crate) fn track_canvas(
     canvas: web_sys::HtmlCanvasElement,
     geometry: MountedCanvasGeometry,
     draw_list: Option<DrawList>,
-    logical_w: f64,
-    logical_h: f64,
-    dpr: f64,
+    last_paint: Option<(f64, f64, f64)>,
 ) {
     reap_deferred_closures();
     let entry = MountedCanvasEntry {
         canvas: canvas.clone(),
         geometry,
         draw_list,
-        last_paint: Some((logical_w, logical_h, dpr)),
+        last_paint,
     };
     let (transition, replaced) = CORE.with(|core| {
         core.borrow_mut().upsert_entry(
@@ -278,7 +279,8 @@ pub(crate) fn track_canvas(
         }
         drop(evicted);
     }
-    nve_web_canvas_observe_element(system_id as f64, canvas.as_ref(), logical_w, logical_h);
+    let (obs_w, obs_h) = last_paint.map_or((0.0, 0.0), |(w, h, _)| (w, h));
+    nve_web_canvas_observe_element(system_id as f64, canvas.as_ref(), obs_w, obs_h);
 }
 
 pub(crate) fn untrack_canvas(system_id: u64, node: NodeId) {
@@ -334,10 +336,13 @@ fn repaint_on_change(system_id: u64, force_all: bool) {
         if !canvas.is_connected() {
             continue;
         }
-        let rect = canvas.get_bounding_client_rect();
+        let (css_w, css_h) = measure_canvas_css_box(&canvas);
+        if should_skip_hidden_resize_repaint(force_all, css_w, css_h) {
+            continue;
+        }
         let (logical_w, logical_h) = resolve_canvas_logical_size(
-            rect.width(),
-            rect.height(),
+            css_w,
+            css_h,
             geometry.explicit_w,
             geometry.explicit_h,
         );

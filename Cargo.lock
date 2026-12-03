@@ -4363,6 +4363,7 @@ dependencies = [
  "nve-backend-web",
  "nve-store",
  "nve-svg",
+ "nve-tables",
 ]
 
 [[package]]

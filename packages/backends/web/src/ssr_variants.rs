@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use nve_abi::hash::HashMap;
 use nve_store::{NodeId, NodeStore};
 
 use crate::stylesheet::resolve_store_node_style;
@@ -52,6 +53,9 @@ fn last_decl<'a>(decls: &'a str, prop: &str) -> Option<&'a str> {
 /// a plugin class rule overrides a structural declaration), plus `prop:unset` for properties only
 /// `base` declares.
 fn override_declarations(base: &str, variant: &str) -> String {
+    if base == variant {
+        return String::new();
+    }
     let mut out = String::new();
     let mut seen: Vec<&str> = Vec::new();
     for (prop, _) in declarations(variant) {
@@ -72,23 +76,33 @@ fn override_declarations(base: &str, variant: &str) -> String {
     out
 }
 
-fn node_style_rules(store: &NodeStore, id: NodeId, systems: &WebTableRegistry) -> (Option<String>, String) {
+fn node_style_rules(store: &NodeStore, id: NodeId, systems: &WebTableRegistry) -> (Vec<String>, String) {
     let resolved = resolve_store_node_style(store, id, systems, true, |_| true);
-    let mut selector = String::new();
+    let mut classes = Vec::new();
     let mut decls = String::new();
     for (cls, d) in resolved.structural_rule.into_iter().chain(resolved.class_rules) {
-        selector.extend([".", cls.as_str()]);
-        decls.push_str(&d);
+        if !classes.contains(&cls) {
+            classes.push(cls);
+        }
+        if !d.is_empty() {
+            if !decls.is_empty() && !decls.ends_with(';') {
+                decls.push(';');
+            }
+            decls.push_str(&d);
+        }
     }
-    ((!selector.is_empty()).then_some(selector), decls)
+    (classes, decls)
 }
 
 /// Override rules that restyle `base`'s SSR output into `variant`'s appearance across both core
 /// structural rules and `WebTableSystem::resolve_style` class rules. Both stores must hold the
 /// same tree (same node ids and children); only declarations may differ.
-pub fn ssr_style_overrides(base: &NodeStore, variant: &NodeStore, systems: &WebTableRegistry) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
-    // Per base class selector (`.nXXXX` or `.nXXXX.nve-p-YYYY`): every node's (id, variant decls, changed?).
-    let mut by_class: BTreeMap<String, Vec<(NodeId, String, bool)>> = BTreeMap::new();
+pub fn ssr_style_overrides(
+    base: &NodeStore,
+    variant: &NodeStore,
+    systems: &WebTableRegistry,
+) -> Result<Vec<SsrStyleOverride>, SsrVariantMismatch> {
+    let mut by_classes: BTreeMap<Vec<String>, Vec<(NodeId, String)>> = BTreeMap::new();
     let mut by_node: Vec<(NodeId, String)> = Vec::new();
     let mut stack = vec![NodeId::ROOT];
     while let Some(id) = stack.pop() {
@@ -96,27 +110,48 @@ pub fn ssr_style_overrides(base: &NodeStore, variant: &NodeStore, systems: &WebT
             return Err(SsrVariantMismatch { node: id });
         }
         stack.extend_from_slice(base.children(id));
-        let (selector, base_decls) = node_style_rules(base, id, systems);
+        let (classes, base_decls) = node_style_rules(base, id, systems);
         let (_, variant_decls) = node_style_rules(variant, id, systems);
-        let variant_decls = override_declarations(&base_decls, &variant_decls);
-        let changed = !variant_decls.is_empty();
-        match selector {
-            Some(sel) => by_class.entry(sel).or_default().push((id, variant_decls, changed)),
-            None if changed => by_node.push((id, variant_decls)),
-            None => {}
+        let diff = override_declarations(&base_decls, &variant_decls);
+        if !classes.is_empty() {
+            by_classes.entry(classes).or_default().push((id, diff));
+        } else if !diff.is_empty() {
+            by_node.push((id, diff));
+        }
+    }
+
+    let buckets: Vec<_> = by_classes.into_iter().collect();
+    let mut class_to_buckets: HashMap<&str, Vec<usize>> = HashMap::default();
+    for (idx, (classes, _)) in buckets.iter().enumerate() {
+        for cls in classes {
+            class_to_buckets.entry(cls.as_str()).or_default().push(idx);
         }
     }
 
     let mut out = Vec::new();
-    for (selector, nodes) in by_class {
-        if !nodes.iter().any(|(_, _, changed)| *changed) {
+    for (idx, (classes, nodes)) in buckets.iter().enumerate() {
+        if !nodes.iter().any(|(_, d)| !d.is_empty()) {
             continue;
         }
         let first = &nodes[0].1;
-        if nodes.iter().all(|(_, decls, _)| decls == first) {
-            out.push(SsrStyleOverride { selector, declarations: first.clone() });
+        let same = !first.is_empty() && nodes.iter().all(|(_, d)| d == first);
+        let safe = same
+            && class_to_buckets.get(classes[0].as_str()).into_iter().flatten().all(|&other| {
+                let (oc, on) = &buckets[other];
+                other == idx
+                    || oc.len() < classes.len()
+                    || !classes.iter().all(|c| oc.contains(c))
+                    || on.iter().all(|(_, nd)| {
+                        declarations(first).all(|(p, v)| last_decl(nd, p) == Some(v))
+                    })
+            });
+        if safe {
+            out.push(SsrStyleOverride {
+                selector: format!(".{}", classes.join(".")),
+                declarations: first.clone(),
+            });
         } else {
-            by_node.extend(nodes.into_iter().filter(|(_, _, changed)| *changed).map(|(id, decls, _)| (id, decls)));
+            by_node.extend(nodes.iter().filter(|(_, d)| !d.is_empty()).cloned());
         }
     }
     by_node.sort_by_key(|(id, _)| id.raw());
@@ -128,23 +163,20 @@ pub fn ssr_style_overrides(base: &NodeStore, variant: &NodeStore, systems: &WebT
 }
 
 /// Writes `rules` as CSS with every selector prefixed by `scope` (e.g. `html[data-theme-mode="light"]`),
-/// merging rules with identical declarations into one selector list.
+/// merging identical declarations while emitting `[data-nve-id]` fallbacks strictly after class rules.
 pub fn write_scoped_overrides(rules: &[SsrStyleOverride], scope: &str, out: &mut String) {
-    let mut by_decls: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut by_decls: BTreeMap<(bool, &str), Vec<&str>> = BTreeMap::new();
     for rule in rules {
-        by_decls.entry(&rule.declarations).or_default().push(&rule.selector);
+        let is_id = rule.selector.starts_with("[data-nve-id=");
+        by_decls.entry((is_id, &rule.declarations)).or_default().push(&rule.selector);
     }
-    for (decls, selectors) in by_decls {
+    for ((_, decls), selectors) in by_decls {
         for (i, sel) in selectors.iter().enumerate() {
             if i > 0 {
                 out.push(',');
             }
-            out.push_str(scope);
-            out.push(' ');
-            out.push_str(sel);
+            out.extend([scope, " ", sel]);
         }
-        out.push('{');
-        out.push_str(decls);
-        out.push('}');
+        out.extend(["{", decls, "}"]);
     }
 }

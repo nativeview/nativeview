@@ -169,13 +169,13 @@ fn theme_tones_drive_icon_tints_and_untinted_pictures_keep_their_colors() {
         }
         let ssr = g.web.render_ssr(g.app.store());
         let ColorRgba { r, g: gr, b, .. } = want.into();
-        let color_decl = format!("color:#{r:02x}{gr:02x}{b:02x};");
+        let color_decl = format!("--nve-svg-tint:#{r:02x}{gr:02x}{b:02x};");
         assert!(ssr.style_css.contains(&color_decl), "{tone}: missing {color_decl} in {}", ssr.style_css);
         for name in ICONS {
             let svg = inline_svg(&ssr.html, &format!("ks-svg-icon-{name}"));
             assert!(
-                svg.contains("<path") && svg.contains("stroke=\"currentColor\"") && !svg.contains("stroke=\"#"),
-                "{tone}: {name} web strokes should use currentColor: {svg}"
+                svg.contains("<path") && svg.contains("stroke=\"var(--nve-svg-tint,#000)\"") && !svg.contains("stroke=\"#"),
+                "{tone}: {name} web strokes should use var(--nve-svg-tint,#000): {svg}"
             );
         }
     }
@@ -203,11 +203,11 @@ fn tint_reaches_only_current_color_paints() {
     for tone in ["text", "accent", "success"] {
         let (_, tint, _) = g.svg(&format!("ks-svg-mixed-{tone}"));
         let ColorRgba { r, g: gr, b, .. } = tint.expect("tinted").into();
-        let color_decl = format!("color:#{r:02x}{gr:02x}{b:02x};");
+        let color_decl = format!("--nve-svg-tint:#{r:02x}{gr:02x}{b:02x};");
         assert!(ssr.style_css.contains(&color_decl), "{tone}: missing {color_decl} in {}", ssr.style_css);
         let svg = inline_svg(html, &format!("ks-svg-mixed-{tone}"));
-        assert_eq!(svg.matches("stroke=\"currentColor\"").count(), 2, "{tone} outline: {svg}");
-        assert!(svg.contains("fill=\"currentColor\" fill-opacity=\"0.25"), "{tone} body keeps its opacity: {svg}");
+        assert_eq!(svg.matches("stroke=\"var(--nve-svg-tint,#000)\"").count(), 2, "{tone} outline: {svg}");
+        assert!(svg.contains("fill=\"var(--nve-svg-tint,#000)\" fill-opacity=\"0.25"), "{tone} body keeps its opacity: {svg}");
         assert!(svg.contains("fill=\"#ef4444\""), "{tone}: the fixed badge stays red: {svg}");
     }
     // A picture without currentColor ignores the tint: same web output as untinted.

@@ -175,6 +175,76 @@ fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
 }
 
 #[test]
+fn subset_class_collisions_fall_back_to_node_ids_and_order_after_class_rules() {
+    struct TintPlugin;
+    impl WebTableSystem for TintPlugin {
+        fn slot(&self) -> TableSlot {
+            DebugId::slot()
+        }
+        fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+            let Some(row) = store.try_row::<DebugId>(node) else { return };
+            let val = row.slot();
+            if !val.is_empty() {
+                // Intentionally omit trailing `;` to exercise `;` separator hardening.
+                let decls = format!("--nve-plug-tint:{val}");
+                let cls = nve_backend_web::css::format_content_class("nve-plug-", &[decls.as_bytes()]);
+                out.push_class_rule(cls, decls);
+            }
+        }
+    }
+
+    let make = |bg1: (u8, u8, u8), bg2: (u8, u8, u8), tint2: &str| {
+        let mut s = NodeStore::new();
+        let mut tx = s.tx();
+        let plain = tx.create();
+        let with_plug = tx.create();
+        tx.set_children(NodeId::ROOT, &[plain, with_plug]);
+        tx.edit::<Visual>(plain).background(Rgba::rgb(bg1.0, bg1.1, bg1.2));
+        tx.edit::<Visual>(with_plug).background(Rgba::rgb(bg2.0, bg2.1, bg2.2));
+        tx.edit::<DebugId>(with_plug).slot(tint2);
+        tx.commit_into(&mut ChangeSet::default());
+        s
+    };
+
+    let mut reg = WebTableRegistry::new();
+    reg.register(TintPlugin);
+
+    // 1. Plain node has `.n111`, plugin node has `.n111.nve-plug-xxx`. Only plain changes bg:
+    //    emitting `.n111 { background:#f6f6f8; }` would clobber `with_plug`, so plain must fall back to `[data-nve-id]`.
+    let base = make(DARK, DARK, "#38bdf8");
+    let variant_only_plain = make(LIGHT, DARK, "#38bdf8");
+    let rules = ssr_style_overrides(&base, &variant_only_plain, &reg).expect("same tree");
+    assert_eq!(rules.len(), 1, "{rules:?}");
+    assert!(rules[0].selector.starts_with("[data-nve-id=\""), "must not clobber superset node: {rules:?}");
+    assert_eq!(rules[0].declarations, "background:#f6f6f8;");
+
+    // 2. Plain changes bg to LIGHT; plugin node keeps DARK bg and changes tint -> plain falls back to `[data-nve-id]`,
+    //    plugin node keeps its compound `.n111.nve-plug-xxx`, and `write_scoped_overrides` emits `[data-nve-id]` AFTER class rules.
+    let variant_diverge = make(LIGHT, DARK, "#0284c7");
+    let rules2 = ssr_style_overrides(&base, &variant_diverge, &reg).expect("same tree");
+    assert_eq!(rules2.len(), 2, "{rules2:?}");
+    assert!(rules2[0].selector.contains(".nve-plug-"), "class rule first: {rules2:?}");
+    assert_eq!(rules2[0].declarations, "--nve-plug-tint:#0284c7;");
+    assert!(rules2[1].selector.starts_with("[data-nve-id=\""), "node id fallback second: {rules2:?}");
+    assert_eq!(rules2[1].declarations, "background:#f6f6f8;");
+
+    let mut css = String::new();
+    write_scoped_overrides(&rules2, "html.x", &mut css);
+    let class_pos = css.find(".nve-plug-").expect("class selector");
+    let id_pos = css.find("[data-nve-id=").expect("id selector");
+    assert!(class_pos < id_pos, "write_scoped_overrides must emit class rules before [data-nve-id]: {css}");
+
+    // 3. Compatible shared override: BOTH change bg to LIGHT, plugin node also changes tint ->
+    //    plain `.n111` stays a class rule (zero clobber) and `.n111.nve-plug-xxx` updates tint+bg.
+    let variant_compat = make(LIGHT, LIGHT, "#0284c7");
+    let rules3 = ssr_style_overrides(&base, &variant_compat, &reg).expect("same tree");
+    assert!(
+        rules3.iter().all(|r| r.selector.starts_with('.')),
+        "compatible shared bg override keeps compact class selectors: {rules3:?}"
+    );
+}
+
+#[test]
 fn web_ssr_emits_user_select_and_webkit_prefix_only_when_non_auto() {
     use nve_tables::tables::{TextContent, Typography, UserSelect};
     let mut store = NodeStore::new();

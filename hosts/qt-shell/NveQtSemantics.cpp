@@ -74,7 +74,8 @@ QAccessible::Role qt_role(std::optional<uint8_t> role) noexcept {
     case NVE_ARIA_ROLE_GRID_CELL: return QAccessible::Cell;
     case NVE_ARIA_ROLE_COLUMN_HEADER: return QAccessible::ColumnHeader;
     case NVE_ARIA_ROLE_ROW_HEADER: return QAccessible::RowHeader;
-    case NVE_ARIA_ROLE_PROGRESS_BAR: return QAccessible::ProgressBar;
+    case NVE_ARIA_ROLE_PROGRESS_BAR:
+    case NVE_ARIA_ROLE_METER: return QAccessible::ProgressBar;
     case NVE_ARIA_ROLE_COMBO_BOX: return QAccessible::ComboBox;
     default: return QAccessible::Grouping;  // `NONE` and future roles
   }

@@ -86,9 +86,10 @@ impl<'a> SvgPictureView<'a> {
         }
     }
 
-    /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as CSS `currentColor`
-    /// (with `fill-opacity` / `stroke-opacity` when `alpha < 255`) so the enclosing `<svg>`'s CSS
-    /// `color` property controls tinting across theme polarities without rewriting inner HTML.
+    /// Writes `<path .../>` child elements preserving `Paint::CurrentColor` as
+    /// `var(--nve-svg-tint,#000)` (with `fill-opacity` / `stroke-opacity` when `alpha < 255`) so
+    /// the enclosing `<svg>`'s `--nve-svg-tint` custom property controls tinting across theme
+    /// polarities without rewriting inner HTML or colliding with `Typography::color`.
     pub fn write_svg_children_current_color_into(self, out: &mut String) {
         for shape in self.shapes() {
             write_shape_paints_into(

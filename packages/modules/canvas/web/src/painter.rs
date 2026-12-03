@@ -83,9 +83,9 @@ impl CssColorBuf {
 }
 
 /// Resolves a canvas's logical CSS pixel dimensions: prefers live positive finite
-/// `getBoundingClientRect()` layout bounds (respecting container CSS constraints such as
-/// `max-width: 100%`, flex/grid sizing, and responsive reflows), falling back to explicit
-/// `Layout` points and finally the HTML `<canvas>` default `300x150` when unlaid out.
+/// transform-invariant layout bounds (`clientWidth`/`clientHeight`, respecting container CSS
+/// constraints such as `max-width: 100%`, flex/grid sizing, and responsive reflows), falling back
+/// to explicit `Layout` points and finally the HTML `<canvas>` default `300x150` when unlaid out.
 #[cfg(any(target_arch = "wasm32", test))]
 #[inline]
 pub(crate) fn resolve_canvas_logical_size(
@@ -104,6 +104,26 @@ pub(crate) fn resolve_canvas_logical_size(
         }
     };
     (pick(rect_w, explicit_w, 300.0), pick(rect_h, explicit_h, 150.0))
+}
+
+/// Whether a resize-observer repaint (`!force_all`) should skip a canvas because it is currently
+/// hidden (`0x0` layout box), avoiding spurious `300x150` fallback backing reallocations when a
+/// sibling canvas resizes.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) fn should_skip_hidden_resize_repaint(force_all: bool, css_w: f64, css_h: f64) -> bool {
+    !force_all && !(css_w.is_finite() && css_h.is_finite() && css_w > 0.0 && css_h > 0.0)
+}
+
+/// Whether raising a `<canvas>`'s backing attribute to `backing` (at `dpr > 1`) expanded its CSS
+/// layout box (`after_backing_css`) past `logical`, proving the axis is CSS-unconstrained (`auto`)
+/// and must lock inline CSS to `logical`px to prevent a `ResizeObserver` growth loop.
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) fn auto_axis_needs_css_lock(logical: f64, after_backing_css: f64, backing: u32) -> bool {
+    f64::from(backing) > logical + 0.5
+        && after_backing_css.is_finite()
+        && after_backing_css > logical + 0.5
 }
 
 /// Computes the DPR-scaled physical backing buffer size clamped to `[1, 8192]`.
@@ -127,7 +147,10 @@ mod dom {
     use nve_tables::tables::Layout;
     use wasm_bindgen::JsCast;
 
-    use super::{compute_canvas_backing_size, resolve_canvas_logical_size, CssColorBuf};
+    use super::{
+        auto_axis_needs_css_lock, compute_canvas_backing_size, resolve_canvas_logical_size,
+        CssColorBuf,
+    };
 
     /// Post-sanitization HTML5 Canvas2D [`CanvasSink`] with zero heap allocations per draw op.
     pub struct WebCanvas2dSink<'a> {
@@ -389,6 +412,12 @@ mod dom {
             .clamp(1.0, 4.0)
     }
 
+    /// Transform-invariant CSS layout box dimensions (`clientWidth`/`clientHeight`).
+    #[inline]
+    pub(crate) fn measure_canvas_css_box(canvas: &web_sys::HtmlCanvasElement) -> (f64, f64) {
+        (f64::from(canvas.client_width()), f64::from(canvas.client_height()))
+    }
+
     pub(crate) fn paint_canvas_element_with_size(
         canvas: &web_sys::HtmlCanvasElement,
         logical_w: f64,
@@ -401,9 +430,17 @@ mod dom {
         let (backing_w, backing_h) = compute_canvas_backing_size(logical_w, logical_h, dpr);
         if canvas.width() != backing_w {
             canvas.set_width(backing_w);
+            if auto_axis_needs_css_lock(logical_w, f64::from(canvas.client_width()), backing_w) {
+                let _ = canvas.style().set_property("width", &format!("{logical_w}px"));
+                let _ = canvas.set_attribute("data-nve-canvas-lock-w", "1");
+            }
         }
         if canvas.height() != backing_h {
             canvas.set_height(backing_h);
+            if auto_axis_needs_css_lock(logical_h, f64::from(canvas.client_height()), backing_h) {
+                let _ = canvas.style().set_property("height", &format!("{logical_h}px"));
+                let _ = canvas.set_attribute("data-nve-canvas-lock-h", "1");
+            }
         }
 
         let Ok(Some(ctx_obj)) = canvas.get_context("2d") else {
@@ -456,6 +493,15 @@ mod dom {
             {
                 geometry.explicit_h = Some(f64::from(l.height().value()));
             }
+            // Release any auto-axis inline CSS lock once `Layout` supplies an explicit CSS size.
+            if !l.width().is_auto() && canvas.has_attribute("data-nve-canvas-lock-w") {
+                let _ = canvas.style().remove_property("width");
+                let _ = canvas.remove_attribute("data-nve-canvas-lock-w");
+            }
+            if !l.height().is_auto() && canvas.has_attribute("data-nve-canvas-lock-h") {
+                let _ = canvas.style().remove_property("height");
+                let _ = canvas.remove_attribute("data-nve-canvas-lock-h");
+            }
         }
         let has_direct = direct.is_some_and(|reg| reg.contains(node));
         let draw_list = if has_direct {
@@ -466,10 +512,27 @@ mod dom {
                 .and_then(|view| DrawList::try_from_words(view.words()))
         };
         let dpr = current_clamped_dpr();
-        let rect = canvas.get_bounding_client_rect();
+        let (css_w, css_h) = measure_canvas_css_box(canvas);
+        if !(css_w > 0.0 && css_h > 0.0)
+            && geometry.explicit_w.is_none()
+            && geometry.explicit_h.is_none()
+        {
+            // Hidden auto-sized canvas: arm ResizeObserver without allocating fallback 300x150*dpr
+            // backing store (which would double its CSS auto size once revealed).
+            crate::dpr_watcher::wasm::track_canvas(
+                system_id,
+                direct,
+                node,
+                canvas.clone(),
+                geometry,
+                draw_list,
+                None,
+            );
+            return;
+        }
         let (logical_w, logical_h) = resolve_canvas_logical_size(
-            rect.width(),
-            rect.height(),
+            css_w,
+            css_h,
             geometry.explicit_w,
             geometry.explicit_h,
         );
@@ -480,9 +543,7 @@ mod dom {
             canvas.clone(),
             geometry,
             draw_list.clone(),
-            logical_w,
-            logical_h,
-            dpr,
+            Some((logical_w, logical_h, dpr)),
         );
         paint_canvas_element_with_size(
             canvas,
@@ -500,5 +561,6 @@ mod dom {
 pub use dom::{WebCanvas2dPainter, WebCanvas2dSink};
 #[cfg(target_arch = "wasm32")]
 pub(crate) use dom::{
-    current_clamped_dpr, paint_canvas_dom, paint_canvas_element_with_size, MountedCanvasGeometry,
+    current_clamped_dpr, measure_canvas_css_box, paint_canvas_dom, paint_canvas_element_with_size,
+    MountedCanvasGeometry,
 };

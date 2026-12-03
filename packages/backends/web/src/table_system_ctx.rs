@@ -160,55 +160,37 @@ impl WebSystemCommitCtx<'_> {
     }
 
     #[inline]
+    fn other_slots(&self) -> impl Iterator<Item = TableSlot> + '_ {
+        self.registry
+            .iter()
+            .iter()
+            .map(|sys| sys.slot())
+            .filter(|&slot| slot != self.current_slot)
+    }
+
+    #[inline]
     fn find_latest_other_slot_attr(&self, node: NodeId, name: &str) -> Option<(String, u64)> {
-        let mut best: Option<(&str, u64)> = None;
-        for sys in self.registry.iter() {
-            let slot = sys.slot();
-            if slot == self.current_slot {
-                continue;
-            }
-            if let Some(list) = self.slot_attrs.get(&(node, slot))
-                && let Some(entry) = list.iter().find(|e| e.name == name)
-                && best.is_none_or(|(_, best_seq)| entry.seq > best_seq)
-            {
-                best = Some((entry.value.as_str(), entry.seq));
-            }
-        }
-        best.map(|(v, seq)| (v.to_owned(), seq))
+        self.other_slots()
+            .filter_map(|slot| self.slot_attrs.get(&(node, slot)))
+            .filter_map(|list| list.iter().find(|e| e.name == name))
+            .max_by_key(|e| e.seq)
+            .map(|e| (e.value.clone(), e.seq))
     }
 
     #[inline]
     fn has_newer_other_slot_attr(&self, node: NodeId, name: &str, owned_seq: u64) -> bool {
-        for sys in self.registry.iter() {
-            let slot = sys.slot();
-            if slot == self.current_slot {
-                continue;
-            }
-            if let Some(list) = self.slot_attrs.get(&(node, slot))
-                && list.iter().any(|e| e.name == name && e.seq > owned_seq)
-            {
-                return true;
-            }
-        }
-        false
+        self.other_slots()
+            .filter_map(|slot| self.slot_attrs.get(&(node, slot)))
+            .any(|list| list.iter().any(|e| e.name == name && e.seq > owned_seq))
     }
 
     #[inline]
     fn find_latest_other_slot_inline_css(&self, node: NodeId) -> Option<(String, u64)> {
-        let mut best: Option<(&str, u64)> = None;
-        for sys in self.registry.iter() {
-            let slot = sys.slot();
-            if slot == self.current_slot {
-                continue;
-            }
-            if let Some(entry) = self.slot_inline_css.get(&(node, slot))
-                && !entry.css.is_empty()
-                && best.is_none_or(|(_, best_seq)| entry.seq > best_seq)
-            {
-                best = Some((entry.css.as_str(), entry.seq));
-            }
-        }
-        best.map(|(css, seq)| (css.to_owned(), seq))
+        self.other_slots()
+            .filter_map(|slot| self.slot_inline_css.get(&(node, slot)))
+            .filter(|entry| !entry.css.is_empty())
+            .max_by_key(|entry| entry.seq)
+            .map(|entry| (entry.css.clone(), entry.seq))
     }
 
     #[inline]
@@ -232,21 +214,22 @@ impl WebSystemCommitCtx<'_> {
     }
 
     #[inline]
+    fn remove_mirror_attr(&mut self, node: NodeId, name: &str) {
+        if let Some(list) = self.attrs.get_mut(&node) {
+            list.retain(|(k, _)| k != name);
+            if list.is_empty() {
+                self.attrs.remove(&node);
+            }
+        }
+    }
+
+    #[inline]
     fn restore_or_remove_attr(&mut self, node: NodeId, name: &str, removed_seq: u64) {
         match self.find_latest_other_slot_attr(node, name) {
-            Some((_, max_seq)) if max_seq > removed_seq => {
-                // Another plugin wrote this attribute more recently; leave live DOM & mirror intact.
-            }
-            Some((fallback, _)) => {
-                self.write_effective_attr(node, name, &fallback);
-            }
+            Some((_, max_seq)) if max_seq > removed_seq => {}
+            Some((fallback, _)) => self.write_effective_attr(node, name, &fallback),
             None => {
-                if let Some(list) = self.attrs.get_mut(&node) {
-                    list.retain(|(k, _)| k != name);
-                    if list.is_empty() {
-                        self.attrs.remove(&node);
-                    }
-                }
+                self.remove_mirror_attr(node, name);
                 #[cfg(target_arch = "wasm32")]
                 if let Some(el) = self.live_element {
                     let _ = el.remove_attribute(name);
@@ -258,9 +241,7 @@ impl WebSystemCommitCtx<'_> {
     #[inline]
     fn restore_or_remove_inline_css(&mut self, node: NodeId, removed_seq: u64) {
         match self.find_latest_other_slot_inline_css(node) {
-            Some((_, max_seq)) if max_seq > removed_seq => {
-                // Another plugin wrote inline CSS more recently; leave live DOM & mirror intact.
-            }
+            Some((_, max_seq)) if max_seq > removed_seq => {}
             Some((fallback, _)) => {
                 #[cfg(target_arch = "wasm32")]
                 if let Some(el) = self.live_element {
@@ -288,16 +269,9 @@ impl WebSystemCommitCtx<'_> {
             && let Some(owned_seq) = self
                 .slot_attrs
                 .get(&(node, self.current_slot))
-                .and_then(|owned| {
-                    owned
-                        .iter()
-                        .find(|e| e.name == name && e.value == value)
-                        .map(|e| e.seq)
-                })
-            && self
-                .attrs
-                .get(&node)
-                .is_some_and(|list| list.iter().any(|(k, v)| k == name && v == value))
+                .and_then(|o| o.iter().find(|e| e.name == name && e.value == value))
+                .map(|e| e.seq)
+            && self.attrs.get(&node).is_some_and(|l| l.iter().any(|(k, v)| k == name && v == value))
             && !self.has_newer_other_slot_attr(node, name, owned_seq)
         {
             return;
@@ -310,11 +284,7 @@ impl WebSystemCommitCtx<'_> {
             entry.value.push_str(value);
             entry.seq = seq;
         } else {
-            owned.push(OwnedAttr {
-                name: name.to_owned(),
-                value: value.to_owned(),
-                seq,
-            });
+            owned.push(OwnedAttr { name: name.to_owned(), value: value.to_owned(), seq });
         }
     }
 
@@ -365,28 +335,40 @@ impl WebSystemCommitCtx<'_> {
         let mirror = self.inner_html.get(&node).map(String::as_str);
         let same = !self.is_retagged && mirror == Some(html.as_str());
         #[cfg(target_arch = "wasm32")]
-        if let Some(el) = self.live_element && !same {
+        if let Some(el) = self.live_element
+            && !same
+        {
             let ssr_hash = el.get_attribute(INNER_HTML_HASH_ATTR);
-            if should_write_inner_html(self.is_retagged, mirror, ssr_hash.as_deref(), &html) { el.set_inner_html(&html); }
-            if ssr_hash.is_some() { let _ = el.remove_attribute(INNER_HTML_HASH_ATTR); }
+            if should_write_inner_html(self.is_retagged, mirror, ssr_hash.as_deref(), &html) {
+                el.set_inner_html(&html);
+            }
+            if ssr_hash.is_some() {
+                let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
+            }
         }
-        if !same { self.inner_html.insert(node, html); }
+        if !same {
+            self.inner_html.insert(node, html);
+        }
         self.inner_html_owner.insert(node, (self.current_slot, seq));
     }
 
     pub fn clear_inner_html(&mut self, node: NodeId) {
-        if self
+        let owned = self
             .inner_html_owner
             .get(&node)
-            .is_some_and(|&(slot, _)| slot == self.current_slot)
-        {
+            .is_some_and(|&(slot, _)| slot == self.current_slot);
+        if owned {
             self.inner_html_owner.remove(&node);
             self.inner_html.remove(&node);
-            #[cfg(target_arch = "wasm32")]
-            if let Some(el) = self.live_element {
-                el.set_inner_html("");
-                let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
-            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let Some(el) = self.live_element
+            && (owned
+                || (!self.inner_html_owner.contains_key(&node)
+                    && el.has_attribute(INNER_HTML_HASH_ATTR)))
+        {
+            el.set_inner_html("");
+            let _ = el.remove_attribute(INNER_HTML_HASH_ATTR);
         }
     }
 
@@ -440,14 +422,7 @@ impl WebSystemCommitCtx<'_> {
             }
         }
         match self.find_latest_other_slot_attr(node, name) {
-            None => {
-                if let Some(list) = self.attrs.get_mut(&node) {
-                    list.retain(|(k, _)| k != name);
-                    if list.is_empty() {
-                        self.attrs.remove(&node);
-                    }
-                }
-            }
+            None => self.remove_mirror_attr(node, name),
             Some((fallback, max_seq)) if removed_seq.is_some_and(|seq| max_seq < seq) => {
                 self.write_mirror_attr(node, name, &fallback);
             }
@@ -460,7 +435,11 @@ impl WebSystemCommitCtx<'_> {
     /// for `Some(value)` or [`Self::remove_attr`] for `None`.
     #[inline]
     pub fn sync_fallback_attr(&mut self, node: NodeId, name: &str, core_owned: bool, value: Option<&str>) {
-        if core_owned { self.forget_attr(node, name); } else if let Some(v) = value { self.set_attr(node, name, v); } else { self.remove_attr(node, name); }
+        match (core_owned, value) {
+            (true, _) => self.forget_attr(node, name),
+            (false, Some(v)) => self.set_attr(node, name, v),
+            (false, None) => self.remove_attr(node, name),
+        }
     }
 
     /// Element tag `node` resolves to across every registered plugin and the core tables.
@@ -579,7 +558,9 @@ pub(crate) fn dispatch_retagged_sync<E>(
     mut on_sync: impl FnMut(&dyn crate::table_system::WebTableSystem, NodeId, &E),
 ) {
     for &nid in retagged {
-        let Some(el) = live.get(&nid) else { continue };
+        let Some(el) = live.get(&nid) else {
+            continue;
+        };
         for sys in registry.iter() {
             let slot = sys.slot();
             if store.has_slot(nid, slot) && !committed.contains(&(slot, nid)) {

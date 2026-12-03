@@ -30,7 +30,7 @@ pub fn check_progress_ssot_synced(idx: &RepoIndex) -> Vec<Violation> {
             )),
             Ok(doc) => {
                 let inv = RepoInventory::from_tracked_paths(
-                    idx.tracked.iter().map(String::as_str),
+                    idx.tracked.iter().filter(|rel| idx.is_file(rel)).map(String::as_str),
                     |rel| idx.read_text(rel),
                 );
                 for issue in validate_progress_doc(&doc, &inv) {

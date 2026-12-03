@@ -257,10 +257,16 @@ impl WebBackend {
         let mut suppressed_children = false;
         if !void_tag {
             for sys in self.renderer.registry().iter() {
-                if store.has_slot(id, sys.slot()) && sys.write_ssr_inner(store, id, &mut plugin_inner) { suppressed_children = true; }
+                if store.has_slot(id, sys.slot())
+                    && sys.write_ssr_inner(store, id, &mut plugin_inner)
+                {
+                    suppressed_children = true;
+                    break;
+                }
             }
             if suppressed_children {
-                let _ = write!(out, " {}=\"{:016x}\"", crate::table_system::INNER_HTML_HASH_ATTR, nve_abi::xxh64(plugin_inner.as_bytes(), 0));
+                let hash = nve_abi::xxh64(plugin_inner.as_bytes(), 0);
+                let _ = write!(out, " {}=\"{hash:016x}\"", crate::table_system::INNER_HTML_HASH_ATTR);
             }
         }
         out.push('>');
