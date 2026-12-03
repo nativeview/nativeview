@@ -298,6 +298,7 @@ fn sdk_root_precedence_and_external_app_target_directory_preservation() {
             cdylib_name: None,
             bin_names: Vec::new(),
             features: Vec::new(),
+            path_deps: Vec::new(),
             host_module: None,
         }],
         resolve_deps: std::collections::HashMap::new(),
