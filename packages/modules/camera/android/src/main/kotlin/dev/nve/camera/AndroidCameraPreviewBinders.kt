@@ -133,7 +133,7 @@ class NveCameraPreviewView @JvmOverloads constructor(
         if (spec.sessionId > 0) {
             boundHost = host
             boundSessionId = spec.sessionId
-            host.setPreviewSurfaceProvider(spec.sessionId, previewView.surfaceProvider)
+            host.setPreviewSurfaceProvider(spec.sessionId, previewView.surfaceProvider, previewView)
         }
     }
 
@@ -143,7 +143,7 @@ class NveCameraPreviewView @JvmOverloads constructor(
         boundHost = null
         boundSessionId = 0
         if (h != null && sid > 0) {
-            h.setPreviewSurfaceProvider(sid, null)
+            h.setPreviewSurfaceProvider(sid, null, null)
         }
     }
 

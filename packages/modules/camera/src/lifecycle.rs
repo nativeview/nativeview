@@ -13,9 +13,9 @@ use crate::spec::{
 };
 use crate::negotiate::clamp_zoom;
 use crate::policy::{
-    CAMERA_MAX_WB_TEMPERATURE_K, CAMERA_MAX_WB_TINT_ABS, CAMERA_MAX_ZOOM_RAMP_RATE_TENTHS,
-    CAMERA_MIN_START_DISK_BYTES, CAMERA_MIN_STOP_DISK_BYTES, CAMERA_MIN_WB_TEMPERATURE_K,
-    CAMERA_MIN_ZOOM_RAMP_RATE_TENTHS,
+    CAMERA_DEFAULT_SNAPSHOT_QUALITY, CAMERA_MAX_WB_TEMPERATURE_K, CAMERA_MAX_WB_TINT_ABS,
+    CAMERA_MAX_ZOOM_RAMP_RATE_TENTHS, CAMERA_MIN_START_DISK_BYTES, CAMERA_MIN_STOP_DISK_BYTES,
+    CAMERA_MIN_WB_TEMPERATURE_K, CAMERA_MIN_ZOOM_RAMP_RATE_TENTHS,
 };
 
 /// Recommended session adjustments for a given [`CameraThermalState`].
@@ -521,4 +521,20 @@ pub fn validate_and_clamp_zoom_ramp(
         zoom: clamp_zoom(zoom, device),
         rate: rate.clamp(MIN_ZOOM_RAMP_RATE, MAX_ZOOM_RAMP_RATE),
     })
+}
+
+/// Default lossy compression quality (`1..=100`) when [`crate::SnapshotOptions::quality`] is `0`.
+pub const DEFAULT_SNAPSHOT_QUALITY: u8 = CAMERA_DEFAULT_SNAPSHOT_QUALITY;
+
+/// Normalizes a requested snapshot quality (`0` -> [`DEFAULT_SNAPSHOT_QUALITY`], `> 100` -> `100`).
+#[must_use]
+#[inline]
+pub const fn normalize_snapshot_quality(quality: u8) -> u8 {
+    if quality == 0 {
+        DEFAULT_SNAPSHOT_QUALITY
+    } else if quality > 100 {
+        100
+    } else {
+        quality
+    }
 }

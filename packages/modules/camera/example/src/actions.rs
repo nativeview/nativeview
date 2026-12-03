@@ -5,15 +5,17 @@ use std::sync::{Arc, Mutex};
 
 use dioxus_signals::{ReadableExt, WritableExt};
 use nve_camera::{
-    CameraSessionState, DirectCameraClient, PhotoCaptureOptions, RecordingOptions,
+    CameraSessionState, DirectCameraClient, PhotoCaptureFormat, PhotoCaptureOptions,
+    RecordingOptions, SnapshotOptions, DEFAULT_SNAPSHOT_QUALITY,
 };
 use nve_dioxus::DirectHostHandle;
 
 use crate::capture_options::hydrate_formats_for_active_device;
 use crate::state::{
-    build_session_config, format_captured_photo, format_recorded_video, invoke_camera,
-    next_photo_output_path, next_video_output_path, permission_label, photo_format_label,
-    release_web_url, swap_blob_slot, CameraDemoSignals, CameraLifetime,
+    build_session_config, format_captured_photo, format_captured_snapshot, format_recorded_video,
+    invoke_camera, next_photo_output_path, next_snapshot_output_path, next_video_output_path,
+    permission_label, photo_format_label, release_web_url, swap_blob_slot, CameraDemoSignals,
+    CameraLifetime, SnapshotTimer,
 };
 
 fn apply_inventory(
@@ -294,6 +296,64 @@ pub fn toggle_stream_active(host: &DirectHostHandle, mut signals: CameraDemoSign
     }
 }
 
+fn dispatch_photo_like(
+    host: &DirectHostHandle,
+    mut signals: CameraDemoSignals,
+    life: &CameraLifetime,
+    sid: u32,
+    pending_msg: String,
+    format_result: impl FnOnce(Result<&nve_camera::CapturedPhoto, nve_abi::NveModStatus>) -> String
+        + Send
+        + 'static,
+    start: impl FnOnce(
+        &DirectCameraClient,
+        u32,
+        Box<dyn FnOnce(Result<nve_camera::CapturedPhoto, nve_abi::NveModStatus>) + Send>,
+    ) -> Option<u64>,
+) {
+    let _ = signals.photo_summary.try_write().map(|mut w| *w = pending_msg);
+    let req_epoch = life.epoch.load(Ordering::Acquire);
+    let life_cb = life.clone();
+    let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
+    let req_slot_cb = Arc::clone(&req_slot);
+    let started = invoke_camera(host, |client| {
+        start(
+            client,
+            sid,
+            Box::new(move |res| {
+                if let Some(id) = req_slot_cb.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    life_cb.untrack_request(id);
+                }
+                let still_current = life_cb.is_session_current(req_epoch, sid);
+                match res {
+                    Ok(photo) => {
+                        if !still_current {
+                            release_web_url(&photo.file_path);
+                            return;
+                        }
+                        let summary = format_result(Ok(&photo));
+                        if signals.photo_summary.try_write().map(|mut w| *w = summary).is_err() {
+                            release_web_url(&photo.file_path);
+                            return;
+                        }
+                        swap_blob_slot(&life_cb.last_photo_url, Some(photo.file_path));
+                    }
+                    Err(err) => {
+                        if still_current {
+                            let msg = format_result(Err(err));
+                            let _ = signals.photo_summary.try_write().map(|mut w| *w = msg);
+                        }
+                    }
+                }
+            }),
+        )
+    });
+    if let Some(Some(id)) = started {
+        *req_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+        life.track_request(Some(id));
+    }
+}
+
 pub fn trigger_take_photo(
     host: &DirectHostHandle,
     mut signals: CameraDemoSignals,
@@ -317,55 +377,59 @@ pub fn trigger_take_photo(
         format: fmt,
         preserve_exif: *signals.preserve_exif.read(),
     };
-    let _ = signals.photo_summary.try_write().map(|mut w| {
-        *w = format!("Photo: capturing {}…", photo_format_label(fmt));
-    });
-    let req_epoch = life.epoch.load(Ordering::Acquire);
-    let life_cb = life.clone();
-    let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
-    let req_slot_cb = Arc::clone(&req_slot);
-    let started = invoke_camera(host, |client| {
-        client.take_photo(
-            sid,
-            opts,
-            Box::new(move |res| {
-                if let Some(id) = req_slot_cb.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    life_cb.untrack_request(id);
-                }
-                let still_current = life_cb.is_session_current(req_epoch, sid);
-                match res {
-                    Ok(photo) => {
-                        if !still_current {
-                            release_web_url(&photo.file_path);
-                            return;
-                        }
-                        let summary = format_captured_photo(&photo);
-                        if signals
-                            .photo_summary
-                            .try_write()
-                            .map(|mut w| *w = summary)
-                            .is_err()
-                        {
-                            release_web_url(&photo.file_path);
-                            return;
-                        }
-                        swap_blob_slot(&life_cb.last_photo_url, Some(photo.file_path));
-                    }
-                    Err(err) => {
-                        if still_current {
-                            let _ = signals.photo_summary.try_write().map(|mut w| {
-                                *w = format!("Photo capture failed: {err:?}");
-                            });
-                        }
-                    }
-                }
-            }),
-        )
-    });
-    if let Some(Some(id)) = started {
-        *req_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
-        life.track_request(Some(id));
+    dispatch_photo_like(
+        host,
+        signals,
+        life,
+        sid,
+        format!("Photo: capturing {}…", photo_format_label(fmt)),
+        |res| match res {
+            Ok(photo) => format_captured_photo(photo),
+            Err(err) => format!("Photo capture failed: {err:?}"),
+        },
+        |client, sid, cb| client.take_photo(sid, opts, cb),
+    );
+}
+
+pub fn trigger_take_snapshot(
+    host: &DirectHostHandle,
+    mut signals: CameraDemoSignals,
+    life: &CameraLifetime,
+) {
+    let sid = *signals.session_id.read();
+    if sid == 0 {
+        let _ = signals
+            .photo_summary
+            .try_write()
+            .map(|mut w| *w = "Snapshot: start camera first".to_owned());
+        return;
     }
+    let fmt = match *signals.photo_format.read() {
+        #[cfg(not(target_arch = "wasm32"))]
+        PhotoCaptureFormat::Heif => PhotoCaptureFormat::Heif,
+        _ => PhotoCaptureFormat::Jpeg,
+    };
+    let opts = SnapshotOptions {
+        quality: DEFAULT_SNAPSHOT_QUALITY,
+        output_path: next_snapshot_output_path(fmt),
+        format: fmt,
+    };
+    let timer = SnapshotTimer::start();
+    dispatch_photo_like(
+        host,
+        signals,
+        life,
+        sid,
+        format!("Snapshot: grabbing {} preview frame…", photo_format_label(fmt)),
+        move |res| {
+            let ms = timer.elapsed_ms();
+            match res {
+                Ok(photo) => format_captured_snapshot(photo, ms),
+                Err(err) => format!("Snapshot failed ({ms:.1} ms): {err:?}"),
+            }
+        },
+        |client, sid, cb| client.take_snapshot(sid, opts, cb),
+    );
 }
 
 pub fn trigger_start_recording(

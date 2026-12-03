@@ -10,7 +10,7 @@ use nve_ui::{
 
 use crate::actions::{
     open_camera_session, stop_camera_session, switch_camera_device, toggle_stream_active,
-    trigger_start_recording, trigger_stop_recording, trigger_take_photo,
+    trigger_start_recording, trigger_stop_recording, trigger_take_photo, trigger_take_snapshot,
     trigger_toggle_pause_recording,
 };
 use crate::capture_options::{
@@ -132,6 +132,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
     let h_prio = host.clone();
     let h_photo = host.clone();
     let h_hdr = host.clone();
+    let h_snap = host.clone();
     let h_rec = host.clone();
     let h_rec_pause = host.clone();
     let h_rec_stop = host;
@@ -144,6 +145,7 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
     let l_prio = life.clone();
     let l_photo = life.clone();
     let l_hdr = life.clone();
+    let l_snap = life.clone();
     let l_rec = life.clone();
     let l_rec_stop = life;
 
@@ -300,6 +302,13 @@ pub fn SessionAndCaptureControls(signals: CameraDemoSignals, life: CameraLifetim
                     size: ButtonSize::Sm,
                     on_press: move |_| trigger_take_photo(&h_photo, signals, &l_photo),
                     text { "Take Photo" }
+                }
+                Button {
+                    test_id: Some("cam-btn-snapshot".to_owned()),
+                    variant: ButtonVariant::Secondary,
+                    size: ButtonSize::Sm,
+                    on_press: move |_| trigger_take_snapshot(&h_snap, signals, &l_snap),
+                    text { "Quick Snapshot" }
                 }
                 GatedActionButton {
                     test_id: "cam-btn-photo-format".to_owned(),

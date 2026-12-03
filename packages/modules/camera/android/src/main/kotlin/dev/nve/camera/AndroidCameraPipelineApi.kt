@@ -2,6 +2,7 @@ package dev.nve.camera
 
 import android.content.Context
 import androidx.camera.core.Preview
+import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
 import dev.nve.hybrid.CameraDeviceInfo
 import dev.nve.hybrid.CameraFormatInfo
@@ -12,6 +13,7 @@ import dev.nve.hybrid.CapturedPhoto
 import dev.nve.hybrid.PhotoCaptureOptions
 import dev.nve.hybrid.RecordedVideo
 import dev.nve.hybrid.RecordingOptions
+import dev.nve.hybrid.SnapshotOptions
 import java.util.concurrent.Executor
 
 /**
@@ -33,6 +35,7 @@ interface CameraSessionPipeline {
     )
 
     fun setSurfaceProvider(provider: Preview.SurfaceProvider?)
+    fun setPreviewView(view: PreviewView?) {}
     fun setFrameCallback(callback: CameraFrameCallback?) {}
     fun setActive(active: Boolean)
     fun setZoom(zoom: Float)
@@ -43,6 +46,7 @@ interface CameraSessionPipeline {
     fun setWhiteBalance(mode: CameraWhiteBalanceMode, temperatureK: Float, tint: Float)
     fun set3aLock(lockAf: Boolean, lockAe: Boolean, lockAwb: Boolean)
     fun takePhoto(opts: PhotoCaptureOptions, onDone: (Int, CapturedPhoto?) -> Unit)
+    fun takeSnapshot(opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit)
     fun startRecording(
         opts: RecordingOptions,
         onProgress: (durationMs: Long, bytesWritten: Long) -> Unit,

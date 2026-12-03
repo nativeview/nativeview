@@ -34,7 +34,7 @@ dioxus-signals = "0.7.10"
 nve-camera-web = { path = "../web", optional = true }
 nve-backend-web = { path = "../../../backends/web", optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
-web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "EventTarget", "Window"], optional = true }
+web-sys = { version = "0.3.107", features = ["Document", "Element", "Event", "EventTarget", "Performance", "Window"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 nve-host-services = { path = "../../../core/host-services" }

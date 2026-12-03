@@ -47,6 +47,10 @@ class NveCameraBackendTest {
         assertEquals(1001, CameraErrorCode.DiskFull.rawValue)
         assertEquals(104_857_600L, NveCameraPolicy.CAMERA_MIN_START_DISK_BYTES)
         assertEquals(52_428_800L, NveCameraPolicy.CAMERA_MIN_STOP_DISK_BYTES)
+        assertEquals(85, NveCameraPolicy.CAMERA_DEFAULT_SNAPSHOT_QUALITY)
+        assertEquals(85, CameraPolicySupport.normalizeSnapshotQuality(0))
+        assertEquals(100, CameraPolicySupport.normalizeSnapshotQuality(200))
+        assertEquals(70, CameraPolicySupport.normalizeSnapshotQuality(70))
     }
 
     @Test

@@ -23,6 +23,7 @@ import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 import androidx.camera.core.UseCase
 import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.camera.video.FileOutputOptions
 import androidx.camera.video.Recorder
 import androidx.camera.video.Recording
@@ -43,6 +44,7 @@ import dev.nve.hybrid.PhotoCaptureFormat
 import dev.nve.hybrid.PhotoCaptureOptions
 import dev.nve.hybrid.RecordedVideo
 import dev.nve.hybrid.RecordingOptions
+import dev.nve.hybrid.SnapshotOptions
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.ExecutorService
@@ -75,6 +77,7 @@ class CameraXSessionPipeline(
     private val stateLock = Any()
     private val released = AtomicBoolean(false)
     private val controls3a = CameraX3aController()
+    private val snapshotHelper = CameraXSnapshotHelper(appContext, mainExecutor, ioExecutor, released)
 
     @Volatile private var cameraProvider: ProcessCameraProvider? = null
     @Volatile private var camera: Camera? = null
@@ -215,7 +218,7 @@ class CameraXSessionPipeline(
                 .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                 .setResolutionSelector(previewSelector)
                 .build()
-                .apply { if (frameCb != null) attachAnalyzer(this, spec.sessionId, frameCb) }
+                .apply { attachAnalyzer(this, spec.sessionId, frameCb) }
                 .also { useCases.add(it) }
         } else {
             null
@@ -270,10 +273,11 @@ class CameraXSessionPipeline(
         return provider.bindToLifecycle(owner, primarySelector, *useCases.toTypedArray())
     }
 
-    private fun attachAnalyzer(analysis: ImageAnalysis, sessionId: Int, callback: CameraFrameCallback) {
+    private fun attachAnalyzer(analysis: ImageAnalysis, sessionId: Int, callback: CameraFrameCallback?) {
         analysis.setAnalyzer(ioExecutor) { image ->
             try {
-                callback.onFrame(sessionId, image)
+                snapshotHelper.updateFromImageProxy(image)
+                callback?.onFrame(sessionId, image)
             } finally {
                 image.close()
             }
@@ -287,13 +291,15 @@ class CameraXSessionPipeline(
         }
     }
 
+    override fun setPreviewView(view: PreviewView?) = snapshotHelper.setPreviewView(view)
+
     override fun setFrameCallback(callback: CameraFrameCallback?) {
         val (analysis, sid) = synchronized(stateLock) {
             lastFrameCallback = callback
             imageAnalysis to (lastBindSpec?.sessionId ?: 0)
         }
         if (analysis == null) return
-        if (callback != null && !released.get()) attachAnalyzer(analysis, sid, callback) else analysis.clearAnalyzer()
+        if (!released.get()) attachAnalyzer(analysis, sid, callback) else analysis.clearAnalyzer()
     }
 
     override fun setActive(active: Boolean) {
@@ -301,6 +307,7 @@ class CameraXSessionPipeline(
             if (released.get()) return@execute
             val provider = cameraProvider ?: return@execute
             if (!active) {
+                snapshotHelper.clearCachedFrame()
                 val toUnbind = synchronized(stateLock) {
                     val prev = boundUseCases
                     boundUseCases = emptyList()
@@ -454,6 +461,11 @@ class CameraXSessionPipeline(
         }
     }
 
+    override fun takeSnapshot(opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
+        val isFront = synchronized(stateLock) { boundDevice?.position == CameraPosition.Front }
+        snapshotHelper.takeSnapshot(opts, isFront, onDone)
+    }
+
     @SuppressLint("MissingPermission")
     override fun startRecording(
         opts: RecordingOptions,
@@ -575,6 +587,7 @@ class CameraXSessionPipeline(
 
     override fun release() {
         if (!released.compareAndSet(false, true)) return
+        snapshotHelper.release()
         val rec: Recording?
         val analysis: ImageAnalysis?
         val stopCb: ((Int, RecordedVideo?) -> Unit)?

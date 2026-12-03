@@ -23,7 +23,7 @@ use nve_camera::{
     CameraOrientationLock, CameraPermissionState, CameraPhotoQualityPrioritization,
     CameraPreviewTable, CameraResizeMode, CameraSessionConfig, CameraSessionState,
     CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
-    MemoryCameraBackend, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
+    MemoryCameraBackend, PhotoCaptureOptions, RecordedVideo, RecordingOptions, SnapshotOptions,
 };
 use nve_engine::{NveApp, WakeBridge};
 use nve_host_services::ServiceError;
@@ -238,6 +238,18 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-exif");
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo");
     assert!(text_of(&app, "cam-photo-readout").contains("EXIF stripped"));
+
+    // Quick Snapshot captures preview frame instantly with elapsed latency readout in ms.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-snapshot");
+    let snap_out = text_of(&app, "cam-photo-readout");
+    assert!(
+        snap_out.contains("Snapshot (") && snap_out.contains(" ms):"),
+        "expected snapshot latency readout in '{snap_out}'"
+    );
+    assert!(
+        snap_out.contains("1920x1080") || snap_out.contains("3840x2160"),
+        "expected active preview dimensions in '{snap_out}'"
+    );
 
     // Video recording: toggle HDR + Audio, start, live progress event, pause, resume, stop.
     press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-toggle-hdr");
@@ -481,6 +493,9 @@ impl CameraBackend for ConfigurableCameraBackend {
         Err(ServiceError::Unsupported)
     }
     fn take_photo(&self, _: u32, _: PhotoCaptureOptions) -> Result<CapturedPhoto, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn take_snapshot(&self, _: u32, _: SnapshotOptions) -> Result<CapturedPhoto, ServiceError> {
         Err(ServiceError::Unsupported)
     }
     fn start_recording(&self, _: u32, _: RecordingOptions) -> Result<(), ServiceError> {

@@ -47,6 +47,7 @@
 #define nve_cam_linux_session_wants_snapshot nve_cam_linux_rs_session_wants_snapshot
 #define nve_cam_linux_session_update_latest_frame nve_cam_linux_rs_session_update_latest_frame
 #define nve_cam_linux_session_take_photo nve_cam_linux_rs_session_take_photo
+#define nve_cam_linux_session_take_snapshot nve_cam_linux_rs_session_take_snapshot
 #define nve_cam_linux_recorder_start nve_cam_linux_rs_recorder_start
 #define nve_cam_linux_recorder_retain nve_cam_linux_rs_recorder_retain
 #define nve_cam_linux_recorder_release nve_cam_linux_rs_recorder_release
@@ -73,6 +74,7 @@
 #define nve_cam_linux_op_set_white_balance nve_cam_linux_rs_op_set_white_balance
 #define nve_cam_linux_op_set_3a_lock nve_cam_linux_rs_op_set_3a_lock
 #define nve_cam_linux_op_take_photo nve_cam_linux_rs_op_take_photo
+#define nve_cam_linux_op_take_snapshot nve_cam_linux_rs_op_take_snapshot
 #define nve_cam_linux_op_start_recording nve_cam_linux_rs_op_start_recording
 #define nve_cam_linux_op_pause_recording nve_cam_linux_rs_op_pause_recording
 #define nve_cam_linux_op_resume_recording nve_cam_linux_rs_op_resume_recording
@@ -358,6 +360,10 @@ int32_t nve_cam_linux_session_take_photo(
     NveCameraLinuxCore* core, NveCamLinuxSession* session,
     const NveHybridPhotoCaptureOptionsView* opts, char* out_path, size_t out_path_cap,
     uint32_t* out_w, uint32_t* out_h, uint64_t* out_ts_ns);
+int32_t nve_cam_linux_session_take_snapshot(
+    NveCameraLinuxCore* core, NveCamLinuxSession* session,
+    const NveHybridSnapshotOptionsView* opts, char* out_path, size_t out_path_cap,
+    uint32_t* out_w, uint32_t* out_h, uint64_t* out_ts_ns);
 
 NveCamLinuxRecorder* nve_cam_linux_recorder_start(
     NveCameraLinuxCore* core, NveSurfaceToken surface, uint32_t session_id,
@@ -432,6 +438,9 @@ int32_t nve_cam_linux_op_set_3a_lock(
     void* host_ctx, NveSurfaceToken surface, uint32_t session_id,
     uint8_t lock_af, uint8_t lock_ae, uint8_t lock_awb);
 int32_t nve_cam_linux_op_take_photo(
+    void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
+    const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx);
+int32_t nve_cam_linux_op_take_snapshot(
     void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx);
 int32_t nve_cam_linux_op_start_recording(

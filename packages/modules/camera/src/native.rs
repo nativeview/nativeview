@@ -34,6 +34,7 @@ use crate::{
     box_camera_backend_host_ops, CameraBackend, CameraCapabilities, CameraDeviceInfo,
     CameraFormatInfo, CameraPermissionState, CameraSessionConfig, CameraTorchMode,
     CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
+    SnapshotOptions,
 };
 
 #[derive(Default)]
@@ -365,6 +366,13 @@ impl CameraBackend for UnsupportedCameraBackend {
         &self,
         _session_id: u32,
         _opts: PhotoCaptureOptions,
+    ) -> Result<CapturedPhoto, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn take_snapshot(
+        &self,
+        _session_id: u32,
+        _opts: SnapshotOptions,
     ) -> Result<CapturedPhoto, ServiceError> {
         Err(ServiceError::Unsupported)
     }

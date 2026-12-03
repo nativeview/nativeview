@@ -18,20 +18,25 @@ static const uint64_t kNveLinuxDiskCheckCadence = 15u;
 /* Leave generous headroom below 32-bit RIFF/AVI 4 GiB offset ceiling (for `idx1` + headers). */
 static const uint64_t kNveLinuxAviMaxBytes = UINT64_C(0xF0000000);
 
-int32_t nve_cam_linux_session_take_photo(
+static int32_t nve_cam_linux_capture_jpeg_common(
     NveCameraLinuxCore* core,
     NveCamLinuxSession* session,
-    const NveHybridPhotoCaptureOptionsView* opts,
+    NveHybridPhotoCaptureFormat format,
+    uint8_t quality,
+    bool has_output_path,
+    NveC11StrView output_path,
+    bool wait_for_next_frame,
+    const char* default_fmt,
     char* out_path,
     size_t out_path_cap,
     uint32_t* out_w,
     uint32_t* out_h,
     uint64_t* out_ts_ns) {
-  if (core == NULL || session == NULL || opts == NULL || out_path == NULL || out_path_cap < 16u) {
+  if (core == NULL || session == NULL || out_path == NULL || out_path_cap < 16u) {
     return NVE_MOD_INVALID_ARG;
   }
-  if (opts->quality > 100u) return NVE_MOD_INVALID_ARG;
-  if (opts->format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG) return NVE_MOD_UNSUPPORTED;
+  if (wait_for_next_frame && quality > 100u) return NVE_MOD_INVALID_ARG;
+  if (format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG) return NVE_MOD_UNSUPPORTED;
 
   uint8_t* frame_copy = NULL;
   size_t frame_len = 0u;
@@ -41,7 +46,8 @@ int32_t nve_cam_linux_session_take_photo(
   uint64_t ts_ns = 0u;
 
   pthread_mutex_lock(&session->state_lock);
-  if (!session->headless && !atomic_load_explicit(&session->closed, memory_order_acquire)) {
+  if (wait_for_next_frame && !session->headless &&
+      !atomic_load_explicit(&session->closed, memory_order_acquire)) {
     const uint64_t prev_gen = session->latest.generation;
     atomic_fetch_add_explicit(&session->photo_waiters, 1u, memory_order_acq_rel);
     const uint64_t deadline_ns = nve_cam_linux_monotonic_ns() + UINT64_C(2000000000);
@@ -78,18 +84,18 @@ int32_t nve_cam_linux_session_take_photo(
     return NVE_MOD_NOT_FOUND;
   }
 
-  if (opts->has_output_path && opts->output_path.len > 0u) {
-    if (opts->output_path.len >= out_path_cap) {
+  if (has_output_path && output_path.len > 0u) {
+    if (output_path.len >= out_path_cap) {
       free(frame_copy);
       return NVE_MOD_INVALID_ARG;
     }
-    memcpy(out_path, opts->output_path.ptr, opts->output_path.len);
-    out_path[opts->output_path.len] = '\0';
+    memcpy(out_path, output_path.ptr, output_path.len);
+    out_path[output_path.len] = '\0';
   } else {
     pthread_mutex_lock(&core->lock);
     const uint32_t seq = ++core->photo_seq;
     pthread_mutex_unlock(&core->lock);
-    (void)snprintf(out_path, out_path_cap, "/tmp/nve_camera_photo_%u.jpg", seq);
+    (void)snprintf(out_path, out_path_cap, default_fmt, seq);
   }
 
   const uint8_t* write_ptr = frame_copy;
@@ -97,7 +103,7 @@ int32_t nve_cam_linux_session_take_photo(
   uint8_t* encoded = NULL;
   if (!is_mjpeg) {
     if (!nve_cam_linux_encode_baseline_jpeg(
-            frame_copy, frame_len, w, h, stride, pf, is_yuyv, opts->quality, &encoded, &write_len)) {
+            frame_copy, frame_len, w, h, stride, pf, is_yuyv, quality, &encoded, &write_len)) {
       free(frame_copy);
       return NVE_MOD_INTERNAL_ERROR;
     }
@@ -122,6 +128,40 @@ int32_t nve_cam_linux_session_take_photo(
   if (out_h != NULL) *out_h = h;
   if (out_ts_ns != NULL) *out_ts_ns = ts_ns;
   return NVE_MOD_OK;
+}
+
+int32_t nve_cam_linux_session_take_photo(
+    NveCameraLinuxCore* core,
+    NveCamLinuxSession* session,
+    const NveHybridPhotoCaptureOptionsView* opts,
+    char* out_path,
+    size_t out_path_cap,
+    uint32_t* out_w,
+    uint32_t* out_h,
+    uint64_t* out_ts_ns) {
+  if (opts == NULL) return NVE_MOD_INVALID_ARG;
+  return nve_cam_linux_capture_jpeg_common(
+      core, session, opts->format, opts->quality, opts->has_output_path, opts->output_path,
+      true, "/tmp/nve_camera_photo_%u.jpg", out_path, out_path_cap, out_w, out_h, out_ts_ns);
+}
+
+int32_t nve_cam_linux_session_take_snapshot(
+    NveCameraLinuxCore* core,
+    NveCamLinuxSession* session,
+    const NveHybridSnapshotOptionsView* opts,
+    char* out_path,
+    size_t out_path_cap,
+    uint32_t* out_w,
+    uint32_t* out_h,
+    uint64_t* out_ts_ns) {
+  if (opts == NULL) return NVE_MOD_INVALID_ARG;
+  const uint8_t quality =
+      opts->quality == 0u
+          ? (uint8_t)NVE_CAMERA_DEFAULT_SNAPSHOT_QUALITY
+          : (opts->quality > 100u ? 100u : opts->quality);
+  return nve_cam_linux_capture_jpeg_common(
+      core, session, opts->format, quality, opts->has_output_path, opts->output_path,
+      false, "/tmp/nve_camera_snapshot_%u.jpg", out_path, out_path_cap, out_w, out_h, out_ts_ns);
 }
 
 /* ---------------- RIFF MJPEG-AVI Video Recorder ---------------- */

@@ -1,6 +1,7 @@
 package dev.nve.camera
 
 import androidx.camera.core.Preview
+import androidx.camera.view.PreviewView
 import dev.nve.hybrid.CameraDeviceInfo
 import dev.nve.hybrid.CameraFormatInfo
 import dev.nve.hybrid.CameraSessionConfig
@@ -30,6 +31,7 @@ internal data class ManagedCameraSession(
     var recordingActive: Boolean = false,
     var recordingPaused: Boolean = false,
     var surfaceProvider: Preview.SurfaceProvider? = null,
+    var previewView: PreviewView? = null,
     var frameCallback: CameraFrameCallback? = null,
 ) {
     fun cancelRamp() {

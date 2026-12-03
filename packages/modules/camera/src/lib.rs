@@ -68,7 +68,8 @@ pub use spec::{
     CameraSessionStateChangedEvent, CameraStabilizationMode, CameraThermalState,
     CameraThermalStateChangedEvent, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
     DirectCameraClient, NveModCameraHostOps, PhotoCaptureFormat, PhotoCaptureOptions,
-    RecordedVideo, RecordingOptions, NVE_MOD_CAMERA_SCHEMA_HASH, NVE_MOD_CAMERA_SERVICE_ID,
+    RecordedVideo, RecordingOptions, SnapshotOptions, NVE_MOD_CAMERA_SCHEMA_HASH,
+    NVE_MOD_CAMERA_SERVICE_ID,
 };
 #[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
@@ -77,12 +78,13 @@ pub use windows::WinCameraCore;
 #[cfg(all(feature = "native", target_os = "linux"))]
 pub use linux::LinuxCameraCore;
 pub use lifecycle::{
-    validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
-    validate_and_clamp_zoom_ramp, ClampedManualExposure, ClampedWhiteBalance, ClampedZoomRamp,
-    DiskSpacePolicy, DiskStopDecision, InterruptionAction, InterruptionStateMachine,
-    ThermalDegradationAction, ThermalDegradationPolicy, DEFAULT_MIN_START_DISK_BYTES,
-    DEFAULT_MIN_STOP_DISK_BYTES, MAX_WB_TEMPERATURE_K, MAX_WB_TINT, MAX_ZOOM_RAMP_RATE,
-    MIN_WB_TEMPERATURE_K, MIN_WB_TINT, MIN_ZOOM_RAMP_RATE,
+    normalize_snapshot_quality, validate_and_clamp_manual_exposure,
+    validate_and_clamp_white_balance, validate_and_clamp_zoom_ramp, ClampedManualExposure,
+    ClampedWhiteBalance, ClampedZoomRamp, DiskSpacePolicy, DiskStopDecision, InterruptionAction,
+    InterruptionStateMachine, ThermalDegradationAction, ThermalDegradationPolicy,
+    DEFAULT_MIN_START_DISK_BYTES, DEFAULT_MIN_STOP_DISK_BYTES, DEFAULT_SNAPSHOT_QUALITY,
+    MAX_WB_TEMPERATURE_K, MAX_WB_TINT, MAX_ZOOM_RAMP_RATE, MIN_WB_TEMPERATURE_K, MIN_WB_TINT,
+    MIN_ZOOM_RAMP_RATE,
 };
 pub use policy::CAMERA_POLICY;
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
@@ -299,6 +301,11 @@ pub trait CameraBackend: Send + Sync {
         &self,
         session_id: u32,
         opts: PhotoCaptureOptions,
+    ) -> Result<CapturedPhoto, ServiceError>;
+    fn take_snapshot(
+        &self,
+        session_id: u32,
+        opts: SnapshotOptions,
     ) -> Result<CapturedPhoto, ServiceError>;
     fn start_recording(
         &self,
@@ -560,6 +567,22 @@ impl<B: CameraBackend + ?Sized> spec::CameraAsyncBackend for OwnedBackendAdapter
         on_done(
             self.0
                 .take_photo(session_id, opts)
+                .map_err(NveModStatus::from),
+        );
+        None
+    }
+
+    #[inline]
+    fn take_snapshot(
+        &self,
+        _surface: SurfaceToken,
+        session_id: u32,
+        opts: SnapshotOptions,
+        on_done: Box<dyn FnOnce(Result<CapturedPhoto, NveModStatus>) + Send>,
+    ) -> Option<u64> {
+        on_done(
+            self.0
+                .take_snapshot(session_id, opts)
                 .map_err(NveModStatus::from),
         );
         None

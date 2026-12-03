@@ -814,6 +814,47 @@ fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
     );
     assert_eq!(status.load(Ordering::SeqCst), NveModStatus::Unsupported as i32);
 
+    // `take_snapshot` enforces surface isolation & rejects non-JPEG formats with `Unsupported`.
+    let snap_status = Arc::new(AtomicI32::new(0));
+    let st_foreign = Arc::clone(&snap_status);
+    let _ = CameraAsyncBackend::take_snapshot(
+        &cam,
+        surf_b,
+        77,
+        nve_camera::SnapshotOptions {
+            quality: 85,
+            output_path: None,
+            format: PhotoCaptureFormat::Jpeg,
+        },
+        Box::new(move |res| {
+            st_foreign.store(res.err().map_or(0, |e| e as i32), Ordering::SeqCst);
+        }),
+    );
+    assert_eq!(snap_status.load(Ordering::SeqCst), NveModStatus::NotFound as i32);
+
+    for fmt in [
+        PhotoCaptureFormat::Heif,
+        PhotoCaptureFormat::RawDng,
+        PhotoCaptureFormat::AppleProRaw,
+        PhotoCaptureFormat::RawPlusJpeg,
+    ] {
+        let st_fmt = Arc::clone(&snap_status);
+        let _ = CameraAsyncBackend::take_snapshot(
+            &cam,
+            surf_a,
+            77,
+            nve_camera::SnapshotOptions {
+                quality: 0,
+                output_path: None,
+                format: fmt,
+            },
+            Box::new(move |res| {
+                st_fmt.store(res.err().map_or(0, |e| e as i32), Ordering::SeqCst);
+            }),
+        );
+        assert_eq!(snap_status.load(Ordering::SeqCst), NveModStatus::Unsupported as i32);
+    }
+
     // Owning surface `surf_a` can mutate and close session 77.
     assert_eq!(GeneratedCameraBackend::set_active(&cam, surf_a, 77, false), Ok(()));
     assert_eq!(GeneratedCameraBackend::close_session(&cam, surf_a, 77), Ok(()));

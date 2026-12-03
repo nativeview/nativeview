@@ -950,4 +950,76 @@ final class NveCameraAppleTests: XCTestCase {
         XCTAssertEqual(photoRc, ModStatus.ok.rawValue)
         XCTAssertEqual(photoReply.status, ModStatus.invalidArg.rawValue)
     }
+
+    func testHeadlessTakeSnapshotCapturesLatestPixelBufferAndRejectsRaw() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nve-cam-snap-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let host = AppleCameraHost()
+        let ops = host.opsPointer.pointee
+        let surf = NveSurfaceToken(surface_id: 701, reload_gen: 1)
+        let sid = nve_camera_apple_core_insert_headless_session(host.rawCore, surf)
+        XCTAssertNotEqual(sid, 0)
+
+        final class SnapReply: @unchecked Sendable {
+            let sem = DispatchSemaphore(value: 0)
+            var status: Int32 = -999
+            var payload = Data()
+        }
+        let onDone: NveAsyncBytesDone = { ctx, _, s, ptr, len in
+            guard let ctx else { return }
+            let box = Unmanaged<SnapReply>.fromOpaque(ctx).takeUnretainedValue()
+            box.status = s
+            if let ptr, len > 0 { box.payload = Data(bytes: ptr, count: len) }
+            box.sem.signal()
+        }
+        func invokeSnap(_ reqId: UInt64, _ opts: SnapshotOptions) throws -> SnapReply {
+            var enc = WireWriter()
+            try opts.encodeWire(into: &enc)
+            let reply = SnapReply()
+            let rc = enc.bytes.withUnsafeBufferPointer { buf in
+                ops.take_snapshot(
+                    ops.host_ctx, surf, reqId, sid, buf.baseAddress, buf.count, onDone,
+                    Unmanaged.passUnretained(reply).toOpaque()
+                )
+            }
+            XCTAssertEqual(rc, ModStatus.ok.rawValue)
+            XCTAssertEqual(reply.sem.wait(timeout: .now() + 5), .success)
+            return reply
+        }
+
+        // 1. Before first frame -> NOT_FOUND.
+        let r0 = try invokeSnap(1, SnapshotOptions(quality: 0, outputPath: nil, format: .jpeg))
+        XCTAssertEqual(r0.status, ModStatus.notFound.rawValue)
+
+        // 2. RAW rejected with UNSUPPORTED.
+        let rRaw = try invokeSnap(2, SnapshotOptions(quality: 85, outputPath: nil, format: .rawDng))
+        XCTAssertEqual(rRaw.status, ModStatus.unsupported.rawValue)
+
+        // 3. Emit NV12 frame -> JPEG snapshot succeeds with zero EXIF and valid SOI marker.
+        let pb = try makeNv12PixelBuffer(width: 64, height: 48, luma: 180, cb: 110, cr: 145)
+        XCTAssertEqual(host.emitPixelBuffer(sessionId: sid, pixelBuffer: pb, timestampNs: 55_000_000, rotationDeg: 90, mirrored: true), ModStatus.ok.rawValue)
+
+        let jpgUrl = tmpDir.appendingPathComponent("swift_snap.jpg")
+        let rOk = try invokeSnap(3, SnapshotOptions(quality: 85, outputPath: jpgUrl.path, format: .jpeg))
+        XCTAssertEqual(rOk.status, ModStatus.ok.rawValue)
+        var reader = WireReader([UInt8](rOk.payload))
+        let photo = try CapturedPhoto.decodeWire(from: &reader)
+        XCTAssertEqual(photo.filePath, jpgUrl.path)
+        XCTAssertEqual(photo.width, 64)
+        XCTAssertEqual(photo.height, 48)
+        XCTAssertEqual(photo.orientationDeg, 90)
+        XCTAssertTrue(photo.isMirrored)
+        XCTAssertNil(photo.rawFilePath)
+        XCTAssertEqual(photo.iso, 0)
+        XCTAssertEqual(photo.exposureDurationNs, 0)
+        let bytes = try Data(contentsOf: jpgUrl)
+        XCTAssertGreaterThan(bytes.count, 100)
+        XCTAssertEqual(bytes[0], 0xFF)
+        XCTAssertEqual(bytes[1], 0xD8)
+
+        XCTAssertEqual(ops.close_session(ops.host_ctx, surf, sid), ModStatus.ok.rawValue)
+    }
 }

@@ -89,6 +89,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_preview.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_photo.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_photo_exif.m",
+            "apple/Sources/NveCameraAppleCore/nve_camera_apple_snapshot.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_recorder_api.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_frame.m",

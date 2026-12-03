@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.Looper
 import androidx.camera.core.Preview
+import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import dev.nve.host.WireCodec
 import dev.nve.hybrid.CameraCapabilities
@@ -25,6 +26,7 @@ import dev.nve.hybrid.HybridCameraHost
 import dev.nve.hybrid.PhotoCaptureOptions
 import dev.nve.hybrid.RecordedVideo
 import dev.nve.hybrid.RecordingOptions
+import dev.nve.hybrid.SnapshotOptions
 import java.io.File
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
@@ -106,11 +108,12 @@ class AndroidCameraHost(
     fun detachEventSink() = events.detachSink()
 
     /** Attaches or detaches a `Preview.SurfaceProvider` (PreviewView, CameraXViewfinder, or Flutter SurfaceProducer). */
-    fun setPreviewSurfaceProvider(sessionId: Int, provider: Preview.SurfaceProvider?) {
+    fun setPreviewSurfaceProvider(sessionId: Int, provider: Preview.SurfaceProvider?, previewView: PreviewView? = null) {
         val sess = synchronized(lock) {
             if (provider != null) pendingSurfaceProviders[sessionId] = provider else pendingSurfaceProviders.remove(sessionId)
-            sessions[sessionId]?.also { it.surfaceProvider = provider }
+            sessions[sessionId]?.also { it.surfaceProvider = provider; it.previewView = previewView }
         }
+        sess?.pipeline?.setPreviewView(previewView)
         sess?.pipeline?.setSurfaceProvider(provider)
     }
 
@@ -458,6 +461,19 @@ class AndroidCameraHost(
             sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
         } ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
         sess.pipeline.takePhoto(opts, onDone)
+    }
+
+    override fun takeSnapshot(
+        surfaceToken: Long,
+        requestId: Long,
+        sessionId: Int,
+        opts: SnapshotOptions,
+        onDone: (Int, CapturedPhoto?) -> Unit,
+    ) {
+        val sess = synchronized(lock) {
+            sessions[sessionId]?.takeIf { it.ownerSurfaceToken == surfaceToken }
+        } ?: return onDone(WireCodec.ModStatus.NOT_FOUND.code, null)
+        sess.pipeline.takeSnapshot(opts, onDone)
     }
 
     override fun startRecording(

@@ -156,6 +156,27 @@ void main() {
       throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
     );
 
+    // Instant preview-frame snapshot (`takeSnapshot`): zero EXIF, active dimensions, RAW rejected
+    expect(CameraPolicyHelpers.normalizeSnapshotQuality(0), NveCameraPolicy.cameraDefaultSnapshotQuality);
+    expect(CameraPolicyHelpers.normalizeSnapshotQuality(200), 100);
+    final snap = await host.takeSnapshot(
+      s1,
+      sid1,
+      const SnapshotOptions(quality: 0, outputPath: '/tmp/snap_1.jpg', format: PhotoCaptureFormat.jpeg),
+    );
+    expect(snap.filePath, '/tmp/snap_1.jpg');
+    expect(snap.rawFilePath, isNull);
+    expect(snap.iso, 0.0);
+    expect(snap.exposureDurationNs, 0);
+    await expectLater(
+      host.takeSnapshot(
+        s1,
+        sid1,
+        const SnapshotOptions(quality: 85, outputPath: null, format: PhotoCaptureFormat.rawDng),
+      ),
+      throwsA(isA<DirectException>().having((e) => e.statusCode, 'statusCode', ModStatus.unsupported.code)),
+    );
+
     // Disk-full preflight + runtime auto-stop
     adapter.availableDiskBytes = NveCameraPolicy.cameraMinStartDiskBytes - 1;
     await expectLater(

@@ -279,6 +279,14 @@ pub mod ffi {
         pub preserve_exif: bool,
     }
 
+    /// Fast preview-frame snapshot parameters (zero shutter lag, silent, no flash/RAW/EXIF).
+    #[nve_hybrid_struct]
+    pub struct SnapshotOptions {
+        pub quality: u8,
+        pub output_path: Option<String>,
+        pub format: PhotoCaptureFormat,
+    }
+
     /// Metadata returned when a still photo capture completes.
     #[nve_hybrid_struct]
     pub struct CapturedPhoto {
@@ -385,6 +393,12 @@ pub mod ffi {
             &self,
             session_id: u32,
             opts: PhotoCaptureOptions,
+        ) -> Result<CapturedPhoto, NveModStatus>;
+        /// Captures an instant snapshot from the live preview frame buffer (zero shutter lag).
+        async fn take_snapshot(
+            &self,
+            session_id: u32,
+            opts: SnapshotOptions,
         ) -> Result<CapturedPhoto, NveModStatus>;
         /// Starts asynchronous video recording to `opts.output_path`.
         async fn start_recording(

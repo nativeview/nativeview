@@ -51,6 +51,7 @@ import dev.nve.hybrid.SaveFileOptions
 import dev.nve.hybrid.SceneState
 import dev.nve.hybrid.ScreenRect
 import dev.nve.hybrid.SecureStoreHostBridge
+import dev.nve.hybrid.SnapshotOptions
 import dev.nve.hybrid.StandardPathKind
 import dev.nve.hybrid.SurfaceLifecycleKind
 import dev.nve.hybrid.SurfaceOpenSpec
@@ -290,6 +291,24 @@ fun main(args: Array<String>) {
                     exposureDurationNs = 8_000_000L,
                     apertureFNumber = 1.8f,
                     focalLengthMm = 26f,
+                ),
+            )
+        }
+        override fun takeSnapshot(surfaceToken: Long, requestId: Long, sessionId: Int, opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
+            onDone(
+                WireCodec.ModStatus.OK.code,
+                CapturedPhoto(
+                    filePath = opts.outputPath ?: "/tmp/jni_snapshot.jpg",
+                    width = 1920,
+                    height = 1080,
+                    orientationDeg = 0,
+                    isMirrored = false,
+                    timestampNs = 12346L,
+                    rawFilePath = null,
+                    iso = 0f,
+                    exposureDurationNs = 0L,
+                    apertureFNumber = 0f,
+                    focalLengthMm = 0f,
                 ),
             )
         }

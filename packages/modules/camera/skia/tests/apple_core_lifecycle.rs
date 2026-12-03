@@ -277,10 +277,10 @@ fn session_close_evicts_frame_hub_and_skia_reset_preserves_sibling_sessions() {
             NveModStatus::Ok
         );
     }
-    // SAFETY: `CameraFrameHub` holds one retain on `pb_a`.
-    assert_eq!(unsafe { CFGetRetainCount(pb_a.cast()) }, 2);
-    // SAFETY: `CameraFrameHub` holds one retain on `pb_b`.
-    assert_eq!(unsafe { CFGetRetainCount(pb_b.cast()) }, 2);
+    // SAFETY: `CameraFrameHub` + `NveCameraAppleSessionObj._latestPixelBuffer` hold 2 retains on `pb_a`.
+    assert_eq!(unsafe { CFGetRetainCount(pb_a.cast()) }, 3);
+    // SAFETY: `CameraFrameHub` + `NveCameraAppleSessionObj._latestPixelBuffer` hold 2 retains on `pb_b`.
+    assert_eq!(unsafe { CFGetRetainCount(pb_b.cast()) }, 3);
 
     // Resetting a window's `CameraSkiaSystem` MUST NOT wipe live frames in the shared hub!
     let sys = CameraSkiaSystem::with_hub(Arc::clone(&hub));
@@ -295,8 +295,8 @@ fn session_close_evicts_frame_hub_and_skia_reset_preserves_sibling_sessions() {
     // SAFETY: `pb_a` is held only by this test now.
     assert_eq!(unsafe { CFGetRetainCount(pb_a.cast()) }, 1);
     assert!(hub.acquire_latest(camera_session_texture_id(sid_b)).is_some());
-    // SAFETY: `pb_b` is still held by `hub` + test.
-    assert_eq!(unsafe { CFGetRetainCount(pb_b.cast()) }, 2);
+    // SAFETY: `pb_b` is still held by `hub` + session `_latestPixelBuffer` + test.
+    assert_eq!(unsafe { CFGetRetainCount(pb_b.cast()) }, 3);
 
     // Surface teardown on `surf_b` evicts `sid_b` as well.
     owned_ops.notify_surface_teardown(surf_b);

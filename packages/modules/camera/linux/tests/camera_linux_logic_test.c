@@ -491,7 +491,7 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
         ops->set_zoom != NULL && ops->ramp_zoom != NULL && ops->cancel_zoom_ramp != NULL &&
         ops->set_torch != NULL && ops->focus_point != NULL && ops->set_exposure_bias != NULL &&
         ops->set_manual_exposure != NULL && ops->set_white_balance != NULL &&
-        ops->set_3a_lock != NULL && ops->take_photo != NULL &&
+        ops->set_3a_lock != NULL && ops->take_photo != NULL && ops->take_snapshot != NULL &&
         ops->start_recording != NULL && ops->pause_recording != NULL &&
         ops->resume_recording != NULL && ops->stop_recording != NULL && ops->cancel != NULL);
 
@@ -586,6 +586,7 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
                         nve_c11_writer_data(&w), nve_c11_writer_len(&w),
                         &on_async_done, &cap) == NVE_MOD_OK);
   CHECK(cap.status == NVE_MOD_INVALID_ARG);
+  popts.quality = 85u;
 
   /* Zero max_photo_dimensions rejected with NVE_MOD_INVALID_ARG in open_session & configure_session. */
   nve_c11_writer_reset(&w);
@@ -605,6 +606,50 @@ static void test_core_ops_lifecycle_photo_and_recording(void) {
                                nve_c11_writer_data(&w), nve_c11_writer_len(&w),
                                &on_async_done, &cap) == NVE_MOD_OK);
   CHECK(cap.status == NVE_MOD_INVALID_ARG);
+
+  /* Instant preview-frame snapshot (`take_snapshot`): NOT_FOUND before first frame on sid_b,
+   * valid JPEG + zero EXIF on sid_a, UNSUPPORTED on RAW/HEIF, and foreign-surface isolation. */
+  char snap_path[128];
+  (void)snprintf(snap_path, sizeof(snap_path), "/tmp/nve_cam_linux_snap_%ld.jpg", (long)getpid());
+  NveC11WireWriter sw;
+  nve_c11_writer_init(&sw);
+  NveHybridSnapshotOptionsView sopts = {
+      0u, true, nve_c11_str_view(snap_path), NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG};
+  CHECK(nve_hybrid_camera_encode_snapshot_options(&sw, &sopts));
+  async_reset(&cap);
+  CHECK(ops->take_snapshot(ops->host_ctx, surf_b, 10ull, sid_b,
+                           nve_c11_writer_data(&sw), nve_c11_writer_len(&sw),
+                           &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.calls == 1u && cap.status == NVE_MOD_NOT_FOUND);
+  async_reset(&cap);
+  CHECK(ops->take_snapshot(ops->host_ctx, surf_b, 11ull, sid_a,
+                           nve_c11_writer_data(&sw), nve_c11_writer_len(&sw),
+                           &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.calls == 1u && cap.status == NVE_MOD_NOT_FOUND);
+  async_reset(&cap);
+  CHECK(ops->take_snapshot(ops->host_ctx, surf_a, 12ull, sid_a,
+                           nve_c11_writer_data(&sw), nve_c11_writer_len(&sw),
+                           &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.calls == 1u && cap.status == NVE_MOD_OK);
+  NveHybridCapturedPhotoView snap_out;
+  CHECK(nve_hybrid_camera_decode_captured_photo_exact(cap.data, cap.len, &snap_out));
+  CHECK(snap_out.width == 32u && snap_out.height == 32u && !snap_out.has_raw_file_path &&
+        snap_out.iso == 0.0f && snap_out.exposure_duration_ns == 0ull);
+  FILE* sf = fopen(snap_path, "rb");
+  CHECK(sf != NULL);
+  uint8_t s_head[2] = {0u, 0u};
+  CHECK(fread(s_head, 1u, 2u, sf) == 2u && s_head[0] == 0xFFu && s_head[1] == 0xD8u);
+  fclose(sf);
+  (void)unlink(snap_path);
+  nve_c11_writer_reset(&sw);
+  sopts.format = NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_DNG;
+  CHECK(nve_hybrid_camera_encode_snapshot_options(&sw, &sopts));
+  async_reset(&cap);
+  CHECK(ops->take_snapshot(ops->host_ctx, surf_a, 13ull, sid_a,
+                           nve_c11_writer_data(&sw), nve_c11_writer_len(&sw),
+                           &on_async_done, &cap) == NVE_MOD_OK);
+  CHECK(cap.calls == 1u && cap.status == NVE_MOD_UNSUPPORTED);
+  nve_c11_writer_free(&sw);
 
   /* Cancel tombstone rejects pre-cancelled async request with NVE_MOD_CANCELLED. */
   nve_c11_writer_reset(&w);

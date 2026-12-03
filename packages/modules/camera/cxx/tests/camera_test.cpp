@@ -350,6 +350,8 @@ class SpyCameraHost final : public nve::hybrid::HybridCameraHost {
   void set3aLock(NveSurfaceToken, uint32_t, bool, bool, bool) override {}
   void takePhoto(NveSurfaceToken, uint64_t, uint32_t, const nve::hybrid::PhotoCaptureOptions&,
                  std::function<void(int32_t, nve::hybrid::CapturedPhoto)>) override {}
+  void takeSnapshot(NveSurfaceToken, uint64_t, uint32_t, const nve::hybrid::SnapshotOptions&,
+                    std::function<void(int32_t, nve::hybrid::CapturedPhoto)>) override {}
   void startRecording(NveSurfaceToken, uint64_t, uint32_t, const nve::hybrid::RecordingOptions&,
                       std::function<void(int32_t)>) override {}
   void pauseRecording(NveSurfaceToken, uint32_t) override {}

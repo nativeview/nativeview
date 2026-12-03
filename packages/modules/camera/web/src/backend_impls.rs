@@ -8,9 +8,10 @@ use std::sync::Arc;
 use nve_abi::{NveModStatus, SurfaceToken};
 use nve_camera::spec::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
 use nve_camera::{
-    CameraBackend, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo, CameraPermissionState,
-    CameraSessionConfig, CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto,
-    PhotoCaptureFormat, PhotoCaptureOptions, RecordedVideo, RecordingOptions,
+    normalize_snapshot_quality, CameraBackend, CameraCapabilities, CameraDeviceInfo,
+    CameraFormatInfo, CameraPermissionState, CameraSessionConfig, CameraTorchMode,
+    CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat, PhotoCaptureOptions, RecordedVideo,
+    RecordingOptions, SnapshotOptions,
 };
 use nve_host_services::ServiceError;
 
@@ -239,6 +240,50 @@ impl CameraAsyncBackend for WebCamera {
         }
     }
 
+    fn take_snapshot(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+        opts: SnapshotOptions,
+        on_done: AsyncPhotoDone,
+    ) -> Option<u64> {
+        if !self.shared.owns_session_for_surface(surface, session_id) {
+            on_done(Err(NveModStatus::NotFound));
+            return None;
+        }
+        if opts.format != PhotoCaptureFormat::Jpeg {
+            on_done(Err(NveModStatus::Unsupported));
+            return None;
+        }
+        let quality = normalize_snapshot_quality(opts.quality);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let token = NEXT_OP_TOKEN.fetch_add(1, Ordering::Relaxed);
+            let owner = self.resolve_session_owner(session_id, surface);
+            match wasm_capture::start_take_snapshot(
+                token,
+                self.instance_id,
+                owner,
+                session_id,
+                quality,
+                PendingCameraCallback::TakePhoto(on_done),
+            ) {
+                Ok(tok) => Some(tok),
+                Err(PendingCameraCallback::TakePhoto(cb)) => {
+                    cb(Err(NveModStatus::NotFound));
+                    None
+                }
+                Err(_) => None,
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let _ = (surface, quality);
+            on_done(Err(NveModStatus::Unsupported));
+            None
+        }
+    }
+
     fn start_recording(
         &self,
         surface: SurfaceToken,
@@ -426,6 +471,9 @@ impl CameraBackend for WebCamera {
         .map_err(ServiceError::from)
     }
     fn take_photo(&self, _: u32, _: PhotoCaptureOptions) -> Result<CapturedPhoto, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn take_snapshot(&self, _: u32, _: SnapshotOptions) -> Result<CapturedPhoto, ServiceError> {
         Err(ServiceError::Unsupported)
     }
     fn start_recording(&self, session_id: u32, opts: RecordingOptions) -> Result<(), ServiceError> {

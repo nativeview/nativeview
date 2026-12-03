@@ -176,6 +176,7 @@ NveCameraLinuxCore* nve_camera_linux_core_create(void) {
   core->ops.set_white_balance = &nve_cam_linux_op_set_white_balance;
   core->ops.set_3a_lock = &nve_cam_linux_op_set_3a_lock;
   core->ops.take_photo = &nve_cam_linux_op_take_photo;
+  core->ops.take_snapshot = &nve_cam_linux_op_take_snapshot;
   core->ops.start_recording = &nve_cam_linux_op_start_recording;
   core->ops.pause_recording = &nve_cam_linux_op_pause_recording;
   core->ops.resume_recording = &nve_cam_linux_op_resume_recording;

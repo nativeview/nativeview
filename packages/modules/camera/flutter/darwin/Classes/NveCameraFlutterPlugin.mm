@@ -522,6 +522,14 @@ static NSData* _Nullable typedDataBytes(id _Nullable value) {
             ops->host_ctx, tok, reqId, [args[@"sessionId"] unsignedIntValue],
             static_cast<const uint8_t*>(opts.bytes), opts.length, &onAsyncDone, ctx);
         if (rc < 0) { delete ctx; result(errorForStatus(rc)); }
+    } else if ([m isEqualToString:@"takeSnapshot"]) {
+        NSData* opts = typedDataBytes(args[@"optsWire"]);
+        uint64_t reqId = resolveRequestId(args, _nextReqId);
+        auto* ctx = new AsyncFlutterCtx{result, self, AsyncReplyKind::RawBytes};
+        int32_t rc = ops->take_snapshot(
+            ops->host_ctx, tok, reqId, [args[@"sessionId"] unsignedIntValue],
+            static_cast<const uint8_t*>(opts.bytes), opts.length, &onAsyncDone, ctx);
+        if (rc < 0) { delete ctx; result(errorForStatus(rc)); }
     } else if ([m isEqualToString:@"startRecording"]) {
         NSData* opts = typedDataBytes(args[@"optsWire"]);
         uint64_t reqId = resolveRequestId(args, _nextReqId);

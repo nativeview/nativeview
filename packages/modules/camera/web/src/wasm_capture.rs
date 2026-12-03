@@ -50,12 +50,13 @@ pub(crate) fn recording_progress_count() -> usize {
     RECORDING_PROGRESS.with(|s| s.borrow().len())
 }
 
-pub(crate) fn start_take_photo(
+fn start_capture_image(
     token: u64,
     instance_id: u64,
     owner_surface: SurfaceToken,
     session_id: u32,
-    opts: &PhotoCaptureOptions,
+    quality: u8,
+    snapshot_only: bool,
     cb: PendingCameraCallback,
 ) -> Result<u64, PendingCameraCallback> {
     reap_settled();
@@ -113,14 +114,26 @@ pub(crate) fn start_take_photo(
         )
     });
     drop(evicted);
-    if wasm_js::nve_web_cam_take_photo(
-        token as f64,
-        instance_id as f64,
-        session_id,
-        opts.quality,
-        &on_ok_js,
-        &on_err_js,
-    ) {
+    let started = if snapshot_only {
+        wasm_js::nve_web_cam_take_snapshot(
+            token as f64,
+            instance_id as f64,
+            session_id,
+            quality,
+            &on_ok_js,
+            &on_err_js,
+        )
+    } else {
+        wasm_js::nve_web_cam_take_photo(
+            token as f64,
+            instance_id as f64,
+            session_id,
+            quality,
+            &on_ok_js,
+            &on_err_js,
+        )
+    };
+    if started {
         Ok(token)
     } else {
         drop(PENDING_OPS.with(|s| s.borrow_mut().remove_or_defer(token)));
@@ -128,8 +141,30 @@ pub(crate) fn start_take_photo(
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take()
-            .expect("unstarted take_photo callback must exist"))
+            .expect("unstarted capture callback must exist"))
     }
+}
+
+pub(crate) fn start_take_photo(
+    token: u64,
+    instance_id: u64,
+    owner_surface: SurfaceToken,
+    session_id: u32,
+    opts: &PhotoCaptureOptions,
+    cb: PendingCameraCallback,
+) -> Result<u64, PendingCameraCallback> {
+    start_capture_image(token, instance_id, owner_surface, session_id, opts.quality, false, cb)
+}
+
+pub(crate) fn start_take_snapshot(
+    token: u64,
+    instance_id: u64,
+    owner_surface: SurfaceToken,
+    session_id: u32,
+    quality: u8,
+    cb: PendingCameraCallback,
+) -> Result<u64, PendingCameraCallback> {
+    start_capture_image(token, instance_id, owner_surface, session_id, quality, true, cb)
 }
 
 pub(crate) fn start_recording(

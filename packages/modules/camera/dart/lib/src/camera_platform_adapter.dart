@@ -67,6 +67,7 @@ abstract interface class CameraPlatformAdapter {
   );
   void set3aLock(NveSurfaceToken surface, int sessionId, bool lockAf, bool lockAe, bool lockAwb);
   Future<CapturedPhoto> takePhoto(NveSurfaceToken surface, int sessionId, PhotoCaptureOptions opts, {int requestId = 0});
+  Future<CapturedPhoto> takeSnapshot(NveSurfaceToken surface, int sessionId, SnapshotOptions opts, {int requestId = 0});
   Future<void> startRecording(NveSurfaceToken surface, int sessionId, RecordingOptions opts, {int requestId = 0});
   void pauseRecording(NveSurfaceToken surface, int sessionId);
   void resumeRecording(NveSurfaceToken surface, int sessionId);
@@ -179,6 +180,15 @@ final class UnsupportedCameraAdapter implements CameraPlatformAdapter {
       Future<CapturedPhoto>.error(DirectException(ModStatus.unsupported.code, 'no OS camera adapter bound (takePhoto)'));
 
   @override
+  Future<CapturedPhoto> takeSnapshot(
+    NveSurfaceToken surface,
+    int sessionId,
+    SnapshotOptions opts, {
+    int requestId = 0,
+  }) =>
+      Future<CapturedPhoto>.error(DirectException(ModStatus.unsupported.code, 'no OS camera adapter bound (takeSnapshot)'));
+
+  @override
   Future<void> startRecording(
     NveSurfaceToken surface,
     int sessionId,
@@ -218,6 +228,10 @@ abstract final class CameraPolicyHelpers {
   static const double minWbTemperatureK = NveCameraPolicy.cameraMinWbTemperatureK * 1.0;
   static const double maxWbTemperatureK = NveCameraPolicy.cameraMaxWbTemperatureK * 1.0;
   static const double maxWbTintAbs = NveCameraPolicy.cameraMaxWbTintAbs * 1.0;
+  static const int defaultSnapshotQuality = NveCameraPolicy.cameraDefaultSnapshotQuality;
+
+  static int normalizeSnapshotQuality(int quality) =>
+      quality <= 0 ? defaultSnapshotQuality : (quality > 100 ? 100 : quality);
 
   static double clampZoom(double requested, CameraDeviceInfo device) {
     final minZ = device.minZoom.isFinite && device.minZoom > 0 ? device.minZoom : 1.0;

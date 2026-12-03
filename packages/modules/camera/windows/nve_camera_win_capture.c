@@ -129,50 +129,64 @@ static bool nve_win_encode_bgra_jpeg_wic(
   return ok;
 }
 
-int32_t nve_win_cam_take_photo_impl(
-    NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
-    const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
-  if (core == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
-  NveHybridPhotoCaptureOptionsView opts;
-  if (!nve_hybrid_camera_decode_photo_capture_options_exact(opts_ptr, opts_len, &opts)) {
-    return NVE_MOD_CODEC;
+static void nve_win_complete_capture_err(
+    bool is_snapshot, NveAsyncBytesDone on_done, void* done_ctx, uint64_t request_id, int32_t err) {
+  if (is_snapshot) {
+    nve_mod_camera_take_snapshot_complete_err(on_done, done_ctx, request_id, err);
+  } else {
+    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, err);
   }
+}
+
+static int32_t nve_win_cam_capture_jpeg_common(
+    NveCameraWinCore* core,
+    NveSurfaceToken surface,
+    uint64_t request_id,
+    uint32_t session_id,
+    NveHybridPhotoCaptureFormat format,
+    uint8_t quality,
+    bool preserve_exif,
+    bool has_output_path,
+    NveC11StrView output_path,
+    bool is_snapshot,
+    NveAsyncBytesDone on_done,
+    void* done_ctx) {
   if (nve_win_cam_cancel_is_recorded(core, request_id)) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
+    nve_win_complete_capture_err(is_snapshot, on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
     return NVE_MOD_OK;
   }
-  if (opts.quality > 100u) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+  if (!is_snapshot && quality > 100u) {
+    nve_win_complete_capture_err(is_snapshot, on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
     return NVE_MOD_OK;
   }
-  /* Windows MF/WIC core supports JPEG still capture; RAW/ProRAW/RAW+JPEG/HEIF are unsupported. */
-  if (opts.format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_UNSUPPORTED);
+  /* Windows MF/WIC core supports JPEG capture; RAW/ProRAW/RAW+JPEG/HEIF are unsupported. */
+  if (format != NVE_HYBRID_PHOTO_CAPTURE_FORMAT_JPEG) {
+    nve_win_complete_capture_err(is_snapshot, on_done, done_ctx, request_id, NVE_MOD_UNSUPPORTED);
     return NVE_MOD_OK;
   }
 
   char req_path[1024];
   req_path[0] = '\0';
-  if (opts.has_output_path && opts.output_path.ptr != NULL && opts.output_path.len > 0u) {
-    if (opts.output_path.len >= sizeof(req_path) ||
-        memchr(opts.output_path.ptr, '\0', opts.output_path.len) != NULL) {
-      nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+  if (has_output_path && output_path.ptr != NULL && output_path.len > 0u) {
+    if (output_path.len >= sizeof(req_path) ||
+        memchr(output_path.ptr, '\0', output_path.len) != NULL) {
+      nve_win_complete_capture_err(is_snapshot, on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
       return NVE_MOD_OK;
     }
-    memcpy(req_path, opts.output_path.ptr, opts.output_path.len);
-    req_path[opts.output_path.len] = '\0';
+    memcpy(req_path, output_path.ptr, output_path.len);
+    req_path[output_path.len] = '\0';
   }
 
   NveWinCameraSession* s = nve_win_cam_session_lookup_for_surface(core, surface, session_id);
   if (s == NULL) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
+    nve_win_complete_capture_err(is_snapshot, on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
     return NVE_MOD_OK;
   }
 
   bool com_inited = false;
   if (!nve_win_cam_thread_com_enter(&com_inited)) {
     nve_win_cam_session_release(s);
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INTERNAL_ERROR);
+    nve_win_complete_capture_err(is_snapshot, on_done, done_ctx, request_id, NVE_MOD_INTERNAL_ERROR);
     return NVE_MOD_OK;
   }
 
@@ -184,19 +198,20 @@ int32_t nve_win_cam_take_photo_impl(
   }
   char stem[80];
   (void)snprintf(
-      stem, sizeof(stem), "nve-photo-%llu-%llu",
+      stem, sizeof(stem), "%s-%llu-%llu",
+      is_snapshot ? "nve-snapshot" : "nve-photo",
       (unsigned long long)GetTickCount64(),
       (unsigned long long)nve_win_cam_next_photo_seq(core));
   char out_main[1024];
   char out_raw[16];
   nve_camera_win_resolve_photo_paths(
-      req_path, tmp_utf8, stem, opts.format, out_main, sizeof(out_main), out_raw, sizeof(out_raw));
+      req_path, tmp_utf8, stem, format, out_main, sizeof(out_main), out_raw, sizeof(out_raw));
 
   wchar_t out_w[512];
   if (!nve_win_cam_utf8_to_wide(out_main, strlen(out_main), out_w, 512u)) {
     nve_win_cam_thread_com_leave(com_inited);
     nve_win_cam_session_release(s);
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
+    nve_win_complete_capture_err(is_snapshot, on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
     return NVE_MOD_OK;
   }
 
@@ -207,21 +222,28 @@ int32_t nve_win_cam_take_photo_impl(
 
   uint8_t* pixels = NULL;
   uint32_t pw = 0u, ph = 0u;
+  const bool has_frame = nve_win_cam_session_copy_latest_bgra(s, &pixels, &pw, &ph) && pixels != NULL;
   bool captured = false;
   bool file_created = false;
-  if (nve_win_cam_session_copy_latest_bgra(s, &pixels, &pw, &ph) && pixels != NULL) {
+  if (has_frame) {
     captured = nve_win_encode_bgra_jpeg_wic(
-        out_w, pixels, pw, ph, opts.quality, opts.preserve_exif, exif_tag, &file_created);
+        out_w, pixels, pw, ph, quality, preserve_exif, exif_tag, &file_created);
     free(pixels);
   }
 
   nve_win_cam_thread_com_leave(com_inited);
   nve_win_cam_session_release(s);
 
+  if (!has_frame) {
+    nve_win_complete_capture_err(
+        is_snapshot, on_done, done_ctx, request_id,
+        is_snapshot ? NVE_MOD_NOT_FOUND : NVE_MOD_IO_ERROR);
+    return NVE_MOD_OK;
+  }
   if (!captured) {
     /* Only remove the destination file if WIC actually opened/created it! */
     if (file_created) DeleteFileW(out_w);
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_IO_ERROR);
+    nve_win_complete_capture_err(is_snapshot, on_done, done_ctx, request_id, NVE_MOD_IO_ERROR);
     return NVE_MOD_OK;
   }
 
@@ -235,8 +257,42 @@ int32_t nve_win_cam_take_photo_impl(
   view.timestamp_ns = (uint64_t)GetTickCount64() * 1000000ULL;
   view.has_raw_file_path = false;
   view.raw_file_path = nve_c11_str_view("");
-  nve_mod_camera_take_photo_complete_ok(on_done, done_ctx, request_id, &view);
+  if (is_snapshot) {
+    nve_mod_camera_take_snapshot_complete_ok(on_done, done_ctx, request_id, &view);
+  } else {
+    nve_mod_camera_take_photo_complete_ok(on_done, done_ctx, request_id, &view);
+  }
   return NVE_MOD_OK;
+}
+
+int32_t nve_win_cam_take_photo_impl(
+    NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
+    const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
+  if (core == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
+  NveHybridPhotoCaptureOptionsView opts;
+  if (!nve_hybrid_camera_decode_photo_capture_options_exact(opts_ptr, opts_len, &opts)) {
+    return NVE_MOD_CODEC;
+  }
+  return nve_win_cam_capture_jpeg_common(
+      core, surface, request_id, session_id, opts.format, opts.quality, opts.preserve_exif,
+      opts.has_output_path, opts.output_path, false, on_done, done_ctx);
+}
+
+int32_t nve_win_cam_take_snapshot_impl(
+    NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
+    const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
+  if (core == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
+  NveHybridSnapshotOptionsView opts;
+  if (!nve_hybrid_camera_decode_snapshot_options_exact(opts_ptr, opts_len, &opts)) {
+    return NVE_MOD_CODEC;
+  }
+  const uint8_t quality =
+      opts.quality == 0u
+          ? (uint8_t)NVE_CAMERA_DEFAULT_SNAPSHOT_QUALITY
+          : (opts.quality > 100u ? 100u : opts.quality);
+  return nve_win_cam_capture_jpeg_common(
+      core, surface, request_id, session_id, opts.format, quality, false,
+      opts.has_output_path, opts.output_path, true, on_done, done_ctx);
 }
 
 #endif /* _WIN32 */

@@ -138,6 +138,7 @@
 #define nve_win_cam_set_3a_lock_impl nve_win_cam_rs_set_3a_lock_impl
 #define nve_win_cam_stop_zoom_ramp_sync nve_win_cam_rs_stop_zoom_ramp_sync
 #define nve_win_cam_take_photo_impl nve_win_cam_rs_take_photo_impl
+#define nve_win_cam_take_snapshot_impl nve_win_cam_rs_take_snapshot_impl
 #define nve_win_cam_start_recording_impl nve_win_cam_rs_start_recording_impl
 #define nve_win_cam_pause_recording_impl nve_win_cam_rs_pause_recording_impl
 #define nve_win_cam_resume_recording_impl nve_win_cam_rs_resume_recording_impl
@@ -608,6 +609,9 @@ void nve_win_cam_stop_zoom_ramp_sync(NveWinCameraSession* session);
 
 /* Still photo capture & disk volume helper (`nve_camera_win_capture.c`). */
 int32_t nve_win_cam_take_photo_impl(
+    NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
+    const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx);
+int32_t nve_win_cam_take_snapshot_impl(
     NveCameraWinCore* core, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx);
 bool nve_win_cam_volume_available_bytes_w(const wchar_t* path_w, uint64_t* out_bytes);

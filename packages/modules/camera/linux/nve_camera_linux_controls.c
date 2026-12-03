@@ -282,6 +282,53 @@ int32_t nve_cam_linux_op_set_3a_lock(
   return rc;
 }
 
+static int32_t nve_cam_linux_op_capture_common(
+    NveCameraLinuxCore* core,
+    NveSurfaceToken surface,
+    uint64_t request_id,
+    uint32_t session_id,
+    const NveHybridPhotoCaptureOptionsView* photo_opts,
+    const NveHybridSnapshotOptionsView* snap_opts,
+    NveAsyncBytesDone on_done,
+    void* done_ctx) {
+  const bool is_snap = snap_opts != NULL;
+  if (nve_cam_linux_core_cancel_is_recorded(core, request_id)) {
+    if (is_snap) nve_mod_camera_take_snapshot_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
+    else nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
+    return NVE_MOD_OK;
+  }
+  NveCamLinuxSession* s = nve_cam_linux_core_find_session(core, surface, session_id);
+  if (s == NULL) {
+    if (is_snap) nve_mod_camera_take_snapshot_complete_err(on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
+    else nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
+    return NVE_MOD_OK;
+  }
+  char path[NVE_CAM_LINUX_PATH_CAP];
+  uint32_t w = 0u, h = 0u;
+  uint64_t ts_ns = 0u;
+  const int32_t rc = is_snap
+      ? nve_cam_linux_session_take_snapshot(core, s, snap_opts, path, sizeof(path), &w, &h, &ts_ns)
+      : nve_cam_linux_session_take_photo(core, s, photo_opts, path, sizeof(path), &w, &h, &ts_ns);
+  pthread_mutex_lock(&s->state_lock);
+  const uint16_t orient = s->device.sensor_orientation_deg;
+  const bool mirrored = (s->device.position == NVE_HYBRID_CAMERA_POSITION_FRONT);
+  pthread_mutex_unlock(&s->state_lock);
+  nve_cam_linux_session_release(s);
+  if (rc != NVE_MOD_OK) {
+    if (is_snap) nve_mod_camera_take_snapshot_complete_err(on_done, done_ctx, request_id, rc);
+    else nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, rc);
+    return NVE_MOD_OK;
+  }
+  NveHybridCapturedPhotoView out;
+  memset(&out, 0, sizeof(out));
+  out.file_path = nve_c11_str_view(path);
+  out.width = w; out.height = h;
+  out.orientation_deg = orient; out.is_mirrored = mirrored; out.timestamp_ns = ts_ns;
+  if (is_snap) nve_mod_camera_take_snapshot_complete_ok(on_done, done_ctx, request_id, &out);
+  else nve_mod_camera_take_photo_complete_ok(on_done, done_ctx, request_id, &out);
+  return NVE_MOD_OK;
+}
+
 int32_t nve_cam_linux_op_take_photo(
     void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
@@ -291,40 +338,19 @@ int32_t nve_cam_linux_op_take_photo(
   if (!nve_hybrid_camera_decode_photo_capture_options_exact(opts_ptr, opts_len, &opts)) {
     return NVE_MOD_CODEC;
   }
-  if (nve_cam_linux_core_cancel_is_recorded(core, request_id)) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
-    return NVE_MOD_OK;
+  return nve_cam_linux_op_capture_common(core, surface, request_id, session_id, &opts, NULL, on_done, done_ctx);
+}
+
+int32_t nve_cam_linux_op_take_snapshot(
+    void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
+    const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
+  NveCameraLinuxCore* core = (NveCameraLinuxCore*)host_ctx;
+  if (core == NULL || on_done == NULL) return NVE_MOD_INVALID_ARG;
+  NveHybridSnapshotOptionsView opts;
+  if (!nve_hybrid_camera_decode_snapshot_options_exact(opts_ptr, opts_len, &opts)) {
+    return NVE_MOD_CODEC;
   }
-  if (opts.quality > 100u) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_INVALID_ARG);
-    return NVE_MOD_OK;
-  }
-  NveCamLinuxSession* s = nve_cam_linux_core_find_session(core, surface, session_id);
-  if (s == NULL) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_NOT_FOUND);
-    return NVE_MOD_OK;
-  }
-  char path[NVE_CAM_LINUX_PATH_CAP];
-  uint32_t w = 0u, h = 0u;
-  uint64_t ts_ns = 0u;
-  const int32_t rc = nve_cam_linux_session_take_photo(
-      core, s, &opts, path, sizeof(path), &w, &h, &ts_ns);
-  pthread_mutex_lock(&s->state_lock);
-  const uint16_t orient = s->device.sensor_orientation_deg;
-  const bool mirrored = (s->device.position == NVE_HYBRID_CAMERA_POSITION_FRONT);
-  pthread_mutex_unlock(&s->state_lock);
-  nve_cam_linux_session_release(s);
-  if (rc != NVE_MOD_OK) {
-    nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, rc);
-    return NVE_MOD_OK;
-  }
-  NveHybridCapturedPhotoView out;
-  memset(&out, 0, sizeof(out));
-  out.file_path = nve_c11_str_view(path);
-  out.width = w; out.height = h;
-  out.orientation_deg = orient; out.is_mirrored = mirrored; out.timestamp_ns = ts_ns;
-  nve_mod_camera_take_photo_complete_ok(on_done, done_ctx, request_id, &out);
-  return NVE_MOD_OK;
+  return nve_cam_linux_op_capture_common(core, surface, request_id, session_id, NULL, &opts, on_done, done_ctx);
 }
 
 int32_t nve_cam_linux_op_start_recording(

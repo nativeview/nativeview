@@ -2,10 +2,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::lifecycle::normalize_snapshot_quality;
 use crate::spec::{
     CameraDeviceInfo, CameraDimensions, CameraFormatInfo, CameraLensKind, CameraPixelFormatKind,
-    CameraPosition, CameraStabilizationMode,
+    CameraPosition, CameraStabilizationMode, CapturedPhoto, PhotoCaptureFormat,
+    PhotoCaptureOptions, SnapshotOptions,
 };
+use nve_host_services::ServiceError;
 
 pub(crate) fn default_devices_and_formats(
 ) -> (Vec<CameraDeviceInfo>, BTreeMap<String, Vec<CameraFormatInfo>>) {
@@ -157,4 +160,85 @@ pub(crate) fn default_devices_and_formats(
         }],
     );
     (devices, formats)
+}
+
+pub(crate) fn build_memory_photo(
+    opts: PhotoCaptureOptions,
+    width: u32,
+    height: u32,
+    iso: f32,
+    exposure_duration_ns: u64,
+    seq: u64,
+) -> CapturedPhoto {
+    let ext = match opts.format {
+        PhotoCaptureFormat::Heif => "heic",
+        PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => "dng",
+        PhotoCaptureFormat::Jpeg | PhotoCaptureFormat::RawPlusJpeg => "jpg",
+    };
+    let mut file_path = opts
+        .output_path
+        .unwrap_or_else(|| format!("/tmp/nve_camera_photo_{seq}.{ext}"));
+    let raw_file_path = match opts.format {
+        PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => Some(file_path.clone()),
+        PhotoCaptureFormat::RawPlusJpeg => {
+            let p = std::path::Path::new(&file_path);
+            let raw = p.with_extension("dng").to_string_lossy().into_owned();
+            if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dng")) {
+                file_path = p.with_extension("jpg").to_string_lossy().into_owned();
+            }
+            Some(raw)
+        }
+        PhotoCaptureFormat::Jpeg | PhotoCaptureFormat::Heif => None,
+    };
+    CapturedPhoto {
+        file_path,
+        width,
+        height,
+        orientation_deg: 0,
+        is_mirrored: false,
+        timestamp_ns: seq * 1_000_000,
+        raw_file_path,
+        iso: if opts.preserve_exif { iso } else { 0.0 },
+        exposure_duration_ns: if opts.preserve_exif { exposure_duration_ns } else { 0 },
+        aperture_f_number: if opts.preserve_exif { 1.8 } else { 0.0 },
+        focal_length_mm: if opts.preserve_exif { 26.0 } else { 0.0 },
+    }
+}
+
+pub(crate) fn build_memory_snapshot(
+    opts: SnapshotOptions,
+    width: u32,
+    height: u32,
+    orientation_deg: u16,
+    is_mirrored: bool,
+    seq: u64,
+) -> Result<CapturedPhoto, ServiceError> {
+    if matches!(
+        opts.format,
+        PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw | PhotoCaptureFormat::RawPlusJpeg
+    ) {
+        return Err(ServiceError::Unsupported);
+    }
+    let _quality = normalize_snapshot_quality(opts.quality);
+    let ext = match opts.format {
+        PhotoCaptureFormat::Heif => "heic",
+        _ => "jpg",
+    };
+    let file_path = opts
+        .output_path
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| format!("/tmp/nve_camera_snapshot_{seq}.{ext}"));
+    Ok(CapturedPhoto {
+        file_path,
+        width,
+        height,
+        orientation_deg,
+        is_mirrored,
+        timestamp_ns: seq * 1_000_000,
+        raw_file_path: None,
+        iso: 0.0,
+        exposure_duration_ns: 0,
+        aperture_f_number: 0.0,
+        focal_length_mm: 0.0,
+    })
 }

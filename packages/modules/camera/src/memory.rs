@@ -8,15 +8,17 @@ use nve_host_services::ServiceError;
 
 use crate::spec::{
     emit_camera_session_state_changed, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo,
-    CameraPermissionState, CameraSessionConfig, CameraSessionState, CameraTorchMode,
-    CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat, PhotoCaptureOptions, RecordedVideo,
-    RecordingOptions,
+    CameraPermissionState, CameraPosition, CameraSessionConfig, CameraSessionState,
+    CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat,
+    PhotoCaptureOptions, RecordedVideo, RecordingOptions, SnapshotOptions,
 };
 use crate::lifecycle::{
     validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
     validate_and_clamp_zoom_ramp,
 };
-use crate::memory_fixtures::default_devices_and_formats;
+use crate::memory_fixtures::{
+    build_memory_photo, build_memory_snapshot, default_devices_and_formats,
+};
 use crate::memory_session::{resolve_session_snapshot, MemoryCameraState};
 use crate::negotiate::{clamp_exposure_bias, clamp_zoom};
 use crate::CameraBackend;
@@ -445,43 +447,36 @@ impl CameraBackend for MemoryCameraBackend {
         let exposure_duration_ns = sess.manual_exposure_duration_ns.unwrap_or(8_333_333);
         st.photo_seq += 1;
         let seq = st.photo_seq;
-        let ext = match opts.format {
-            PhotoCaptureFormat::Heif => "heic",
-            PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => "dng",
-            PhotoCaptureFormat::Jpeg | PhotoCaptureFormat::RawPlusJpeg => "jpg",
-        };
-        let mut file_path = opts
-            .output_path
-            .unwrap_or_else(|| format!("/tmp/nve_camera_photo_{seq}.{ext}"));
-        let raw_file_path = match opts.format {
-            PhotoCaptureFormat::RawDng | PhotoCaptureFormat::AppleProRaw => Some(file_path.clone()),
-            PhotoCaptureFormat::RawPlusJpeg => {
-                let p = std::path::Path::new(&file_path);
-                let raw = p.with_extension("dng").to_string_lossy().into_owned();
-                if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("dng")) {
-                    file_path = p.with_extension("jpg").to_string_lossy().into_owned();
-                }
-                Some(raw)
-            }
-            PhotoCaptureFormat::Jpeg | PhotoCaptureFormat::Heif => None,
-        };
-        Ok(CapturedPhoto {
-            file_path,
+        Ok(build_memory_photo(
+            opts,
             width,
             height,
-            orientation_deg: 0,
-            is_mirrored: false,
-            timestamp_ns: seq * 1_000_000,
-            raw_file_path,
-            iso: if opts.preserve_exif { iso } else { 0.0 },
-            exposure_duration_ns: if opts.preserve_exif {
-                exposure_duration_ns
-            } else {
-                0
-            },
-            aperture_f_number: if opts.preserve_exif { 1.8 } else { 0.0 },
-            focal_length_mm: if opts.preserve_exif { 26.0 } else { 0.0 },
-        })
+            iso,
+            exposure_duration_ns,
+            seq,
+        ))
+    }
+
+    fn take_snapshot(
+        &self,
+        session_id: u32,
+        opts: SnapshotOptions,
+    ) -> Result<CapturedPhoto, ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let sess = st.sessions.get(&session_id).ok_or(ServiceError::NotFound)?;
+        if !sess.active {
+            return Err(ServiceError::InvalidArg(
+                "camera session is not active".into(),
+            ));
+        }
+        let width = sess.width;
+        let height = sess.height;
+        let dev = st.devices.iter().find(|d| d.id == sess.device_id);
+        let orientation_deg = dev.map_or(0, |d| d.sensor_orientation_deg);
+        let is_mirrored = dev.is_some_and(|d| d.position == CameraPosition::Front);
+        st.photo_seq += 1;
+        let seq = st.photo_seq;
+        build_memory_snapshot(opts, width, height, orientation_deg, is_mirrored, seq)
     }
 
     fn start_recording(

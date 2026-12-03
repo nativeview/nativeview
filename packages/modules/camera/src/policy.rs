@@ -43,4 +43,6 @@ nve_abi::nve_policy! {
     pub const CAMERA_MAX_WB_TEMPERATURE_K: u32 = 10_000;
     /// Maximum symmetric white-balance green/magenta tint magnitude (`±150`).
     pub const CAMERA_MAX_WB_TINT_ABS: u32 = 150;
+    /// Default JPEG/HEIF lossy compression quality (`1..=100`) used when `SnapshotOptions.quality == 0`.
+    pub const CAMERA_DEFAULT_SNAPSHOT_QUALITY: u8 = 85;
 }

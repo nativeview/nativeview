@@ -296,7 +296,8 @@ bool nve_cam_linux_encode_baseline_jpeg(
       out_bytes == NULL || out_len == NULL) {
     return false;
   }
-  const int q = quality == 0u ? 85 : (quality > 100u ? 100 : (int)quality);
+  const int q = quality == 0u ? (int)NVE_CAMERA_DEFAULT_SNAPSHOT_QUALITY
+                              : (quality > 100u ? 100 : (int)quality);
   const int scale = q < 50 ? (5000 / q) : (200 - q * 2);
   uint8_t qy[64], qc[64];
   for (int i = 0; i < 64; ++i) {

@@ -421,6 +421,29 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     });
   }
 
+  Future<CapturedPhoto> _invokePhotoChannel(
+    String method,
+    NveSurfaceToken surface,
+    int sessionId,
+    Uint8List optsWire,
+    int requestId,
+  ) async {
+    _requireSession(surface, sessionId);
+    final bytes = await _invoke<Uint8List>(
+      method,
+      _surfaceArgs(surface, <String, Object?>{
+        'sessionId': sessionId,
+        'optsWire': optsWire,
+        'requestId': requestId,
+      }),
+    );
+    if (bytes == null) throw DirectException(ModStatus.ioError.code, '$method returned null');
+    final r = WireReader(bytes);
+    final photo = CapturedPhoto.decodeWire(r);
+    r.requireEnd();
+    return photo;
+  }
+
   @override
   Future<CapturedPhoto> takePhoto(
     NveSurfaceToken surface,
@@ -431,22 +454,21 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
     if (opts.quality < 0 || opts.quality > 100) {
       throw DirectException(ModStatus.invalidArg.code, 'photo quality must be 0..=100');
     }
-    _requireSession(surface, sessionId);
     final w = WireWriter();
     opts.encodeWire(w);
-    final bytes = await _invoke<Uint8List>(
-      'takePhoto',
-      _surfaceArgs(surface, <String, Object?>{
-        'sessionId': sessionId,
-        'optsWire': w.toBytes(),
-        'requestId': requestId,
-      }),
-    );
-    if (bytes == null) throw DirectException(ModStatus.ioError.code, 'takePhoto returned null');
-    final r = WireReader(bytes);
-    final photo = CapturedPhoto.decodeWire(r);
-    r.requireEnd();
-    return photo;
+    return _invokePhotoChannel('takePhoto', surface, sessionId, w.toBytes(), requestId);
+  }
+
+  @override
+  Future<CapturedPhoto> takeSnapshot(
+    NveSurfaceToken surface,
+    int sessionId,
+    SnapshotOptions opts, {
+    int requestId = 0,
+  }) {
+    final w = WireWriter();
+    opts.encodeWire(w);
+    return _invokePhotoChannel('takeSnapshot', surface, sessionId, w.toBytes(), requestId);
   }
 
   @override

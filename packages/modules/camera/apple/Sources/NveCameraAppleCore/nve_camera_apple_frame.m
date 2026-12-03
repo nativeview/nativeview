@@ -198,6 +198,7 @@ int32_t nve_cam_apple_emit_pb_internal(
   if (coreObj == nil || pb == NULL || session_id == 0u) {
     return NVE_MOD_INVALID_ARG;
   }
+  const uint16_t norm_rot = (uint16_t)(((rotation_deg / 90u) % 4u) * 90u);
   NveCameraAppleFrameFn cb = NULL;
   void* cb_ctx = NULL;
   nve_cam_apple_get_frame_cb(coreObj, &cb, &cb_ctx);
@@ -219,7 +220,6 @@ int32_t nve_cam_apple_emit_pb_internal(
     return NVE_MOD_UNSUPPORTED;
   }
 
-  const uint16_t norm_rot = (uint16_t)(((rotation_deg / 90u) % 4u) * 90u);
   NveVideoFrame frame;
   memset(&frame, 0, sizeof(frame));
   frame.version = (uint8_t)NVE_VIDEO_FRAME_VERSION;
@@ -296,10 +296,18 @@ int32_t nve_camera_apple_core_emit_pixel_buffer(
     uint64_t timestamp_ns,
     uint16_t rotation_deg,
     bool mirrored) {
+  NveCameraAppleCoreObj* coreObj = nve_cam_apple_core_obj(core);
+  CVPixelBufferRef pb = (CVPixelBufferRef)cv_pixel_buffer;
+  if (coreObj != nil && pb != NULL && session_id != 0u) {
+    NveCameraAppleSessionObj* session = nve_cam_apple_session_lookup(coreObj, session_id);
+    if (session != nil) {
+      nve_session_update_latest_pb(session, pb, timestamp_ns, rotation_deg, mirrored);
+    }
+  }
   return nve_cam_apple_emit_pb_internal(
-      nve_cam_apple_core_obj(core),
+      coreObj,
       session_id,
-      (CVPixelBufferRef)cv_pixel_buffer,
+      pb,
       timestamp_ns,
       rotation_deg,
       mirrored);

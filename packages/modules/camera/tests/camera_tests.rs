@@ -1187,3 +1187,121 @@ fn supported_photo_dimensions_negotiation_max_photo_dims_and_prioritization() {
     let still_snap = mem.session(sid).unwrap();
     assert_eq!((still_snap.photo_width, still_snap.photo_height), (3024, 2268));
 }
+
+#[test]
+fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
+    assert_eq!(nve_camera::normalize_snapshot_quality(0), nve_camera::DEFAULT_SNAPSHOT_QUALITY);
+    assert_eq!(nve_camera::normalize_snapshot_quality(85), 85);
+    assert_eq!(nve_camera::normalize_snapshot_quality(255), 100);
+
+    let mem = Arc::new(MemoryCameraBackend::new());
+    let front_sid = mem
+        .open_session(CameraSessionConfig {
+            device_id: "mem-front-truedepth".into(),
+            position: CameraPosition::Front,
+            lens_kind: CameraLensKind::TrueDepth,
+            active: true,
+            ..CameraSessionConfig::default()
+        })
+        .expect("open active front session");
+
+    // Active front session returns zero-EXIF snapshot preserving dimensions, orientation, mirroring.
+    let snap = mem
+        .take_snapshot(
+            front_sid,
+            nve_camera::SnapshotOptions {
+                quality: 0,
+                output_path: Some("/tmp/mem_snap.jpg".into()),
+                format: PhotoCaptureFormat::Jpeg,
+            },
+        )
+        .expect("take_snapshot must succeed on active session");
+    assert_eq!(snap.file_path, "/tmp/mem_snap.jpg");
+    assert_eq!(snap.width, 1920);
+    assert_eq!(snap.height, 1080);
+    assert_eq!(snap.orientation_deg, 270);
+    assert!(snap.is_mirrored);
+    assert!(snap.raw_file_path.is_none());
+    assert_eq!(snap.iso, 0.0);
+    assert_eq!(snap.exposure_duration_ns, 0);
+    assert_eq!(snap.aperture_f_number, 0.0);
+    assert_eq!(snap.focal_length_mm, 0.0);
+
+    // HEIF snapshot auto-path uses `.heic`.
+    let heif_snap = mem
+        .take_snapshot(
+            front_sid,
+            nve_camera::SnapshotOptions {
+                quality: 90,
+                output_path: None,
+                format: PhotoCaptureFormat::Heif,
+            },
+        )
+        .expect("HEIF snapshot must succeed");
+    assert!(heif_snap.file_path.ends_with(".heic"));
+
+    // RAW / ProRAW / RAW+JPEG are rejected with Unsupported.
+    for fmt in [
+        PhotoCaptureFormat::RawDng,
+        PhotoCaptureFormat::AppleProRaw,
+        PhotoCaptureFormat::RawPlusJpeg,
+    ] {
+        assert_eq!(
+            mem.take_snapshot(
+                front_sid,
+                nve_camera::SnapshotOptions {
+                    quality: 85,
+                    output_path: None,
+                    format: fmt,
+                },
+            ),
+            Err(ServiceError::Unsupported)
+        );
+    }
+
+    // Direct-FFI client roundtrip succeeds on active session.
+    let owned = nve_camera::box_camera_backend_host_ops(Arc::clone(&mem) as _);
+    let client = nve_camera::DirectCameraClient::from_owned_ops(&owned, nve_abi::SurfaceToken::NULL)
+        .expect("direct camera client");
+    let direct_out = Arc::new(std::sync::Mutex::new(None));
+    let direct_cb = Arc::clone(&direct_out);
+    let _ = client.take_snapshot(
+        front_sid,
+        nve_camera::SnapshotOptions {
+            quality: 80,
+            output_path: Some("/tmp/direct_snap.jpg".into()),
+            format: PhotoCaptureFormat::Jpeg,
+        },
+        Box::new(move |res| {
+            *direct_cb.lock().unwrap() = Some(res);
+        }),
+    );
+    let direct_photo = direct_out.lock().unwrap().take().unwrap().unwrap();
+    assert_eq!(direct_photo.file_path, "/tmp/direct_snap.jpg");
+    assert_eq!(direct_photo.iso, 0.0);
+
+    // Paused session -> InvalidArg; unknown session -> NotFound.
+    mem.set_active(front_sid, false).expect("pause session");
+    assert!(matches!(
+        mem.take_snapshot(
+            front_sid,
+            nve_camera::SnapshotOptions {
+                quality: 85,
+                output_path: None,
+                format: PhotoCaptureFormat::Jpeg,
+            },
+        ),
+        Err(ServiceError::InvalidArg(_))
+    ));
+    assert_eq!(
+        mem.take_snapshot(
+            9999,
+            nve_camera::SnapshotOptions {
+                quality: 85,
+                output_path: None,
+                format: PhotoCaptureFormat::Jpeg,
+            },
+        ),
+        Err(ServiceError::NotFound)
+    );
+}

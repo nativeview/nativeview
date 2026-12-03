@@ -200,6 +200,10 @@ object CameraPolicySupport {
     val minWbTemperatureK: Float get() = NveCameraPolicy.CAMERA_MIN_WB_TEMPERATURE_K.toFloat()
     val maxWbTemperatureK: Float get() = NveCameraPolicy.CAMERA_MAX_WB_TEMPERATURE_K.toFloat()
     val maxWbTintAbs: Float get() = NveCameraPolicy.CAMERA_MAX_WB_TINT_ABS.toFloat()
+    val defaultSnapshotQuality: Int get() = NveCameraPolicy.CAMERA_DEFAULT_SNAPSHOT_QUALITY
+
+    fun normalizeSnapshotQuality(quality: Int): Int =
+        if (quality <= 0) defaultSnapshotQuality else quality.coerceAtMost(100)
 
     private val exifStripTags = arrayOf(
         ExifInterface.TAG_GPS_LATITUDE,

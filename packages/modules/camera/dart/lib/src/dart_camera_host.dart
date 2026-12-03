@@ -133,6 +133,15 @@ final class DartCameraHost extends HybridCameraHost implements CameraEventCallba
       _adapter.takePhoto(surface, sessionId, opts, requestId: requestId);
 
   @override
+  Future<CapturedPhoto> takeSnapshot(
+    NveSurfaceToken surface,
+    int sessionId,
+    SnapshotOptions opts, {
+    int requestId = 0,
+  }) =>
+      _adapter.takeSnapshot(surface, sessionId, opts, requestId: requestId);
+
+  @override
   Future<void> startRecording(
     NveSurfaceToken surface,
     int sessionId,

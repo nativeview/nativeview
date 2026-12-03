@@ -31,6 +31,7 @@ import dev.nve.hybrid.PhotoCaptureFormat
 import dev.nve.hybrid.PhotoCaptureOptions
 import dev.nve.hybrid.RecordedVideo
 import dev.nve.hybrid.RecordingOptions
+import dev.nve.hybrid.SnapshotOptions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -230,6 +231,29 @@ class AndroidCameraRobolectricTest {
                     exposureDurationNs = if (opts.preserveExif) 10_000_000L else 0L,
                     apertureFNumber = if (opts.preserveExif) 1.8f else 0f,
                     focalLengthMm = if (opts.preserveExif) 26f else 0f,
+                ),
+            )
+        }
+
+        override fun takeSnapshot(opts: SnapshotOptions, onDone: (Int, CapturedPhoto?) -> Unit) {
+            if (opts.format != PhotoCaptureFormat.Jpeg) {
+                onDone(WireCodec.ModStatus.UNSUPPORTED.code, null)
+                return
+            }
+            onDone(
+                WireCodec.ModStatus.OK.code,
+                CapturedPhoto(
+                    filePath = opts.outputPath ?: "/tmp/fake_snapshot.jpg",
+                    width = 1920,
+                    height = 1080,
+                    orientationDeg = 0,
+                    isMirrored = false,
+                    timestampNs = 1235L,
+                    rawFilePath = null,
+                    iso = 0f,
+                    exposureDurationNs = 0L,
+                    apertureFNumber = 0f,
+                    focalLengthMm = 0f,
                 ),
             )
         }

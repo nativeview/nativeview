@@ -482,6 +482,42 @@ final class InMemoryCameraAdapter implements CameraPlatformAdapter {
   }
 
   @override
+  Future<CapturedPhoto> takeSnapshot(
+    NveSurfaceToken surface,
+    int sessionId,
+    SnapshotOptions opts, {
+    int requestId = 0,
+  }) async {
+    final sess = _requireSession(surface, sessionId);
+    if (!sess.active) {
+      throw DirectException(ModStatus.invalidArg.code, 'camera session $sessionId is not active');
+    }
+    if (opts.format != PhotoCaptureFormat.jpeg && opts.format != PhotoCaptureFormat.heif) {
+      throw DirectException(ModStatus.unsupported.code, 'RAW snapshot is unsupported');
+    }
+    CameraPolicyHelpers.normalizeSnapshotQuality(opts.quality);
+    final dev = _deviceOf(sess);
+    _photoSeq++;
+    final ext = opts.format == PhotoCaptureFormat.heif ? 'heic' : 'jpg';
+    final path = (opts.outputPath != null && opts.outputPath!.isNotEmpty)
+        ? opts.outputPath!
+        : '/tmp/nve_camera_snapshot_$_photoSeq.$ext';
+    return CapturedPhoto(
+      filePath: path,
+      width: sess.width,
+      height: sess.height,
+      orientationDeg: dev.sensorOrientationDeg,
+      isMirrored: dev.position == CameraPosition.front,
+      timestampNs: _photoSeq * 1000000,
+      rawFilePath: null,
+      iso: 0.0,
+      exposureDurationNs: 0,
+      apertureFNumber: 0.0,
+      focalLengthMm: 0.0,
+    );
+  }
+
+  @override
   Future<void> startRecording(
     NveSurfaceToken surface,
     int sessionId,

@@ -428,6 +428,14 @@ static int32_t op_take_photo(
       opts_ptr, opts_len, on_done, done_ctx);
 }
 
+static int32_t op_take_snapshot(
+    void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
+    const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
+  return nve_cam_apple_take_snapshot_impl(
+      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, request_id, session_id,
+      opts_ptr, opts_len, on_done, done_ctx);
+}
+
 static int32_t op_start_recording(
     void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
@@ -495,6 +503,7 @@ NveCameraAppleCore* nve_camera_apple_core_create(void) {
     core->ops.set_white_balance = &op_set_white_balance;
     core->ops.set_3a_lock = &op_set_3a_lock;
     core->ops.take_photo = &op_take_photo;
+    core->ops.take_snapshot = &op_take_snapshot;
     core->ops.start_recording = &op_start_recording;
     core->ops.pause_recording = &op_pause_recording;
     core->ops.resume_recording = &op_resume_recording;

@@ -478,14 +478,14 @@ export function nve_web_cam_ready_video(sessionId) {
   return findReadyVideo(sessionId);
 }
 
-export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, onErr) {
+function runPhotoOrSnapshot(token, instId, sessionId, useImageCapture, quality, onOk, onErr) {
   const entry = sessions.get(sessionId);
   if (!entry || entry.instanceId !== instId || !entry.videoTrack) return false;
   pendingOps.set(token, { cancelled: false, instId, sessionId, onOk, onErr });
   (async () => {
     try {
       let blob = null, width = entry.width || 640, height = entry.height || 480;
-      if (typeof ImageCapture === 'function' && entry.videoTrack.readyState === 'live') {
+      if (useImageCapture && typeof ImageCapture === 'function' && entry.videoTrack.readyState === 'live') {
         try {
           const ic = new ImageCapture(entry.videoTrack);
           let settings = null;
@@ -552,6 +552,12 @@ export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, 
     }
   })();
   return true;
+}
+export function nve_web_cam_take_photo(token, instId, sessionId, quality, onOk, onErr) {
+  return runPhotoOrSnapshot(token, instId, sessionId, true, quality, onOk, onErr);
+}
+export function nve_web_cam_take_snapshot(token, instId, sessionId, quality, onOk, onErr) {
+  return runPhotoOrSnapshot(token, instId, sessionId, false, quality, onOk, onErr);
 }
 
 export function nve_web_cam_stop_recording(token, instId, sessionId, onOk, onErr) {
@@ -634,6 +640,7 @@ extern "C" {
     pub(crate) fn nve_web_cam_session_entry(inst_id: f64, session_id: u32) -> JsValue;
     pub(crate) fn nve_web_cam_ready_video(session_id: u32) -> JsValue;
     pub(crate) fn nve_web_cam_take_photo(token: f64, inst_id: f64, session_id: u32, quality: u8, on_ok: &JsValue, on_err: &JsValue) -> bool;
+    pub(crate) fn nve_web_cam_take_snapshot(token: f64, inst_id: f64, session_id: u32, quality: u8, on_ok: &JsValue, on_err: &JsValue) -> bool;
     pub(crate) fn nve_web_cam_stop_recording(token: f64, inst_id: f64, session_id: u32, on_ok: &JsValue, on_err: &JsValue) -> i32;
     pub(crate) fn nve_web_cam_sync_preview(key: &str, el: &JsValue, session_id: u32, fit: &str, mirror: u8);
     pub(crate) fn nve_web_cam_detach_preview(key: &str);

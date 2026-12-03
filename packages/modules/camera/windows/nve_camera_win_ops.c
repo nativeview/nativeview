@@ -115,6 +115,14 @@ static int32_t win_op_take_photo(
       on_done, done_ctx);
 }
 
+static int32_t win_op_take_snapshot(
+    void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
+    const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
+  return nve_win_cam_take_snapshot_impl(
+      (NveCameraWinCore*)host_ctx, surface, request_id, session_id, opts_ptr, opts_len,
+      on_done, done_ctx);
+}
+
 static int32_t win_op_start_recording(
     void* host_ctx, NveSurfaceToken surface, uint64_t request_id, uint32_t session_id,
     const uint8_t* opts_ptr, size_t opts_len, NveAsyncBytesDone on_done, void* done_ctx) {
@@ -179,6 +187,7 @@ NveCameraWinCore* nve_camera_win_core_create(void) {
   core->ops.set_white_balance = &win_op_set_white_balance;
   core->ops.set_3a_lock = &win_op_set_3a_lock;
   core->ops.take_photo = &win_op_take_photo;
+  core->ops.take_snapshot = &win_op_take_snapshot;
   core->ops.start_recording = &win_op_start_recording;
   core->ops.pause_recording = &win_op_pause_recording;
   core->ops.resume_recording = &win_op_resume_recording;

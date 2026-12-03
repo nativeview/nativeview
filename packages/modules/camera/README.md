@@ -4,7 +4,7 @@ Standalone opt-in cross-platform camera module (`packages/modules/camera`, `NVE_
 
 ## Key Public API
 
-- **Control plane (`src/spec.rs`, `0x0019`)**: `DirectCameraClient`, `NveModCameraHostOps`, `CameraBackend`, `MemoryCameraBackend`, `CameraEvent`
+- **Control plane (`src/spec.rs`, `0x0019`)**: `DirectCameraClient`, `NveModCameraHostOps`, `CameraBackend`, `MemoryCameraBackend`, `CameraEvent`, `SnapshotOptions` (`take_snapshot` zero-shutter-lag preview-frame capture)
 - **Render plane (`table`)**: slim 0-command `CameraPreviewTable` (`session_id`, `fit`, `mirror`, `orientation_lock`)
 - **Single-source policy**: `negotiate_format`, `select_device`, `resolve_preview_transform`, `map_view_point_to_sensor`, `map_sensor_rect_to_view`
 - **Zero-copy frames (`frame`)**: `NveVideoFrame`, `FrameLease`, `FrameBackpressureGate`, `LatestFrameSlot`, `CameraFrameProcessor`

@@ -22,6 +22,7 @@ import dev.nve.hybrid.CameraTorchMode
 import dev.nve.hybrid.CameraWhiteBalanceMode
 import dev.nve.hybrid.PhotoCaptureOptions
 import dev.nve.hybrid.RecordingOptions
+import dev.nve.hybrid.SnapshotOptions
 import io.flutter.embedding.engine.plugins.FlutterPlugin
 import io.flutter.embedding.engine.plugins.activity.ActivityAware
 import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding
@@ -455,6 +456,19 @@ class NveCameraFlutterPlugin : FlutterPlugin, ActivityAware, MethodChannel.Metho
                     h.takePhoto(tok, resolveRequestId(call), sid, opts) { st, photo ->
                         if (st < 0 || photo == null) {
                             replyError(result, st, "takePhoto failed")
+                        } else {
+                            val w = WireCodec.Writer()
+                            photo.encodeWire(w)
+                            replySuccess(result, w.toByteArray())
+                        }
+                    }
+                }
+                "takeSnapshot" -> {
+                    val sid = call.argument<Int>("sessionId") ?: 0
+                    val opts = SnapshotOptions.decodeWire(WireCodec.Reader(call.argument<ByteArray>("optsWire") ?: ByteArray(0)))
+                    h.takeSnapshot(tok, resolveRequestId(call), sid, opts) { st, photo ->
+                        if (st < 0 || photo == null) {
+                            replyError(result, st, "takeSnapshot failed")
                         } else {
                             val w = WireCodec.Writer()
                             photo.encodeWire(w)
