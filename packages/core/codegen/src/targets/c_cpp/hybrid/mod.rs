@@ -12,21 +12,14 @@
 mod bin_emitter;
 mod client_emitter;
 mod codec_emitter;
-mod direct_batch;
-mod direct_c11_host_helpers;
-mod direct_c11_wire;
-mod direct_c_emitter;
-mod direct_codec;
-mod direct_cpp_emitter;
-mod direct_cpp_host;
-mod direct_cpp_wire_bridge;
+mod direct;
 mod type_helpers;
 
 // The JNI glue includes the C++ client, so it reuses its codec emitters.
 pub(crate) use bin_emitter::{emit_cpp_bin_read, emit_cpp_bin_write};
-pub(crate) use direct_c_emitter::push_c11_direct_params;
-pub(crate) use direct_cpp_emitter::{c11_pod_type, cpp_to_c11_scalar};
-pub(crate) use direct_codec::{emit_cpp_wire_read, emit_cpp_wire_write};
+pub(crate) use direct::c_emitter::push_c11_direct_params;
+pub(crate) use direct::cpp::emitter::{c11_pod_type, cpp_to_c11_scalar};
+pub(crate) use direct::codec::{emit_cpp_wire_read, emit_cpp_wire_write};
 pub(crate) use type_helpers::cpp_owned_type;
 
 use std::collections::BTreeSet;
@@ -34,7 +27,7 @@ use std::collections::BTreeSet;
 use crate::targets::direct_model::{enum_repr_c_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 use codec_emitter::emit_cpp20_spec;
-use direct_c_emitter::emit_c11_direct_module;
+use direct::c_emitter::emit_c11_direct_module;
 use type_helpers::{
     c_abi_struct_fields, c_fn_type, c_param_type, c_return_type, require_c_value_type,
 };
@@ -62,7 +55,7 @@ pub fn generate_hybrid_cpp(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, 
 
     let c_header = emit_c11_header(spec)?;
     let cpp_header = emit_cpp20_spec(spec, &header_name);
-    let c11_wire_header = direct_c11_wire::emit_c11_wire_header(spec, &header_name);
+    let c11_wire_header = direct::c11_wire::emit_c11_wire_header(spec, &header_name);
 
     Ok(vec![
         GeneratedFile {

@@ -6,7 +6,7 @@ use nve_engine::InteractionTracker;
 use nve_store::{ChangeSet, NodeStore};
 
 use crate::measure::ResolvedTextStyle;
-use crate::taffy_store::responsive_text::ResponsiveTextEnv;
+use crate::taffy_store::responsive::text::ResponsiveTextEnv;
 
 use super::InheritedText;
 use crate::MAX_TREE_DEPTH;

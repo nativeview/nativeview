@@ -9,23 +9,12 @@
 //! Generated code names every `nve_abi` item by its path and imports nothing, so no spec can make
 //! it emit an unused (or shadowed) import.
 
-mod direct_batch;
-mod direct_batch_exec;
-mod direct_batch_transport;
-mod direct_batch_wire_emitter;
-mod direct_common;
-mod direct_emitter;
-mod direct_host_box;
-mod direct_host_emitter;
-mod direct_host_ops;
-mod direct_wasm_emitter;
-mod direct_wire_bridge;
+mod direct;
 mod type_map;
 mod types_emitter;
 mod view_emitter;
 mod vtable_emitter;
-mod wire_codec_gen;
-mod wire_emitter;
+mod wire;
 
 use crate::error::SpecError;
 use crate::model::direct_model::{spec_has_direct_modules, spec_uses_legacy_hybrid_runtime};
@@ -36,7 +25,7 @@ use crate::writer::CodeWriter;
 use type_map::CodecSupport;
 use types_emitter::{emit_pod_option_structs, emit_rust_enum, emit_rust_struct};
 use view_emitter::{emit_rust_module, emit_rust_view};
-use wire_emitter::emit_wire_module;
+use wire::emitter::emit_wire_module;
 
 /// Generated Rust source file produced by [`generate_hybrid_rust`].
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -8,19 +8,15 @@
 mod display_env;
 mod boundary;
 mod box_edges;
-mod container_layout;
-pub(crate) mod container_scope;
+pub(crate) mod container;
 mod contents;
 mod dry_run;
 mod inherit;
 mod layout_view;
-mod node_lists;
+mod node;
 pub(crate) mod responsive;
-pub(crate) mod responsive_text;
-mod responsive_sync;
 mod round;
-mod style_view;
-mod style_view_grid;
+mod style;
 mod sync;
 mod transform_cb;
 
@@ -43,14 +39,14 @@ use taffy::style::AvailableSpace;
 use taffy::tree::Cache;
 
 use boundary::BoundaryRecord;
-use container_scope::{ActiveContainer, ContainerRecord, GenSlots};
+use container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use contents::BoxChildren;
 use dry_run::DryRunScratch;
 use layout_view::LayoutView;
-use node_lists::NodeLists;
+use node::NodeLists;
 use responsive::{MediaBreakpoints, SyncOnlyMut};
-use responsive_sync::NodeStyleFlags;
-use responsive_text::MeasureParagraphs;
+use responsive::sync::NodeStyleFlags;
+use responsive::text::MeasureParagraphs;
 
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct UnroundedBox {
@@ -602,9 +598,6 @@ mod tests;
 
 #[cfg(test)]
 mod hoisted_tests;
-
-#[cfg(test)]
-mod contents_tests;
 
 #[cfg(test)]
 mod clean_frame_tests;

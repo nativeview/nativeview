@@ -21,21 +21,21 @@ pub mod error_boundary;
 mod events;
 pub mod host_bridge;
 pub mod hot_patch;
+pub mod app;
 pub mod multi_surface;
-pub mod nve_app;
-pub mod runtime_app;
+pub use app::nve_app;
+pub use app::runtime_app;
 pub mod shared_atom;
 pub mod signal_archive;
 pub mod stream_slot;
 mod surface;
-mod surface_query;
 pub mod render_probe;
 pub mod table_attr;
 #[cfg(test)]
 mod tests;
 pub mod traits;
 pub mod typed_style;
-pub mod window_traits;
+pub use traits::window as window_traits;
 mod writer;
 
 pub use elements::{

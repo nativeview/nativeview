@@ -3,6 +3,7 @@
 //! UTF-8 text slabs with O(1) `owner_paragraph` lift and split `layout_hash` / `paint_hash`.
 
 mod compile;
+pub mod measure;
 mod sync;
 
 use nve_abi::{
@@ -12,7 +13,7 @@ use nve_abi::{
 use nve_store::{NodeStore, Rgba, Span, SpanPool};
 
 use crate::measure::ResolvedTextStyle;
-use crate::taffy_store::responsive_text::ResponsiveTextEnv;
+use crate::taffy_store::responsive::text::ResponsiveTextEnv;
 
 /// Resolved inheritance paragraphs compile against: every box's resolved text style and
 /// direction (indexed by node slot; empty = defaults), plus the active responsive environment

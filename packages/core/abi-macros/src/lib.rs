@@ -6,18 +6,17 @@
 
 extern crate proc_macro;
 
-mod abi_items;
+mod abi;
 mod codec;
 mod emit;
 mod event_enum;
 mod fn_sig;
 mod lit;
 mod parse;
-mod parse_attrs;
-mod repr_enum;
+mod repr;
 mod table;
 mod tok;
-mod word_enum;
+mod word;
 
 use proc_macro::{Group, LexError, Span, TokenStream, TokenTree};
 
@@ -113,7 +112,7 @@ pub fn derive_nve_abi(input: TokenStream) -> TokenStream {
 /// Declares ABI constants verbatim alongside a `const` `&[AbiConstDescriptor]` slice.
 #[proc_macro]
 pub fn abi_consts(input: TokenStream) -> TokenStream {
-    match abi_items::expand_consts(input) {
+    match abi::expand_consts(input) {
         Ok(code) => parse_at_call_site(&code)
             .unwrap_or_else(|e| compile_error(&format!("abi_consts! emit error: {e}"))),
         Err(msg) => compile_error(&msg),
@@ -123,7 +122,7 @@ pub fn abi_consts(input: TokenStream) -> TokenStream {
 /// Declares ABI `pub type` aliases verbatim alongside a `const` `&[AbiAliasDescriptor]` slice.
 #[proc_macro]
 pub fn abi_aliases(input: TokenStream) -> TokenStream {
-    match abi_items::expand_aliases(input) {
+    match abi::expand_aliases(input) {
         Ok(code) => parse_at_call_site(&code)
             .unwrap_or_else(|e| compile_error(&format!("abi_aliases! emit error: {e}"))),
         Err(msg) => compile_error(&msg),
@@ -134,7 +133,7 @@ pub fn abi_aliases(input: TokenStream) -> TokenStream {
 /// `&[AbiCallbackDescriptor]` slice.
 #[proc_macro]
 pub fn abi_callbacks(input: TokenStream) -> TokenStream {
-    match abi_items::expand_callbacks(input) {
+    match abi::expand_callbacks(input) {
         Ok(code) => parse_at_call_site(&code)
             .unwrap_or_else(|e| compile_error(&format!("abi_callbacks! emit error: {e}"))),
         Err(msg) => compile_error(&msg),
@@ -146,7 +145,7 @@ pub fn abi_callbacks(input: TokenStream) -> TokenStream {
 /// `from_<repr>`.
 #[proc_macro_derive(ReprEnum, attributes(repr_enum))]
 pub fn derive_repr_enum(input: TokenStream) -> TokenStream {
-    match repr_enum::derive(input) {
+    match repr::derive(input) {
         Ok(code) => parse_at_call_site(&code)
             .unwrap_or_else(|e| compile_error(&format!("ReprEnum emit error: {e}"))),
         Err(msg) => compile_error(&msg),
@@ -205,7 +204,7 @@ pub fn derive_nve_codec(input: TokenStream) -> TokenStream {
 /// for fieldless `#[repr(u8)]` contiguous `0..N` enums.
 #[proc_macro_derive(WordEnum, attributes(word_enum))]
 pub fn derive_word_enum(input: TokenStream) -> TokenStream {
-    match word_enum::derive(input) {
+    match word::derive(input) {
         Ok(code) => parse_at_call_site(&code)
             .unwrap_or_else(|e| compile_error(&format!("WordEnum emit error: {e}"))),
         Err(msg) => compile_error(&msg),

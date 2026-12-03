@@ -18,7 +18,7 @@ use taffy::geometry::{Line, Size};
 use taffy::style::AvailableSpace;
 use taffy::tree::{LayoutInput, RunMode, SizingMode};
 
-use super::container_scope::{ActiveContainer, ContainerScope, scope_of};
+use super::container::scope::{ActiveContainer, ContainerScope, scope_of};
 use super::layout_view::LayoutView;
 use super::{TaffyStoreLayout, gen_tag};
 

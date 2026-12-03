@@ -14,9 +14,9 @@ use nve_tables::tables::{Direction as NveDirection, Layout as NveLayout};
 
 use crate::{ResolvedTextStyle, resolve_inherited_text};
 
-use super::container_scope::committed_container_env;
+use super::container::scope::committed_container_env;
 use super::{TaffyStoreLayout, gen_tag};
-use super::responsive_text::ResponsiveTextEnv;
+use super::responsive::text::ResponsiveTextEnv;
 use super::transform_cb::has_store_transform;
 
 /// Cap on distinct localized inheritance roots per frame; overflowing falls back to a full walk.

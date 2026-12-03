@@ -99,4 +99,6 @@ pub(crate) const fn pad4_checked(n: usize) -> Option<usize> {
 }
 
 #[cfg(test)]
+mod resource_tests;
+#[cfg(test)]
 mod tests;

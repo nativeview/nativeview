@@ -21,13 +21,13 @@ use crate::{ParagraphStore, ResolvedBoxEdges, ResolvedTextStyle, TextMeasurer, T
 
 use super::UnroundedBox;
 use super::boundary::BoundaryRecord;
-use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
+use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
-use super::node_lists::NodeLists;
+use super::node::NodeLists;
 use super::responsive::{RespMemo, RespMemoSlot};
-use super::responsive_sync::NodeStyleFlags;
-use super::responsive_text::{MeasureParagraphs, ResponsiveTextEnv};
-use super::style_view::{DEFAULT_LAYOUT_WORDS, LayoutSource, StyleView, StyleViewFlags};
+use super::responsive::sync::NodeStyleFlags;
+use super::responsive::text::{MeasureParagraphs, ResponsiveTextEnv};
+use super::style::{DEFAULT_LAYOUT_WORDS, LayoutSource, StyleView, StyleViewFlags};
 
 pub(super) struct LayoutView<'s> {
     pub(super) store: &'s NodeStore,

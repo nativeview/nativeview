@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use nve_codec::{CodecError, NveDecode, StackWriter};
 
 use super::direct::{NveAsyncBytesDone, NveBytesSink, NveModStatus};
-use super::direct_async::DirectAsyncSender;
+use super::direct::async_call::DirectAsyncSender;
 use super::protocol::{direct_bytes_arg, direct_str_arg};
 use super::{invoke_bytes_sink, SurfaceToken};
 

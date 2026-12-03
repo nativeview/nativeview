@@ -1,8 +1,8 @@
 use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 
-use super::direct_kt_emitter::emit_kotlin_direct_module;
-use super::direct_codec::{emit_kotlin_wire_read, emit_kotlin_wire_write};
+use super::direct::kt_emitter::emit_kotlin_direct_module;
+use super::direct::codec::{emit_kotlin_wire_read, emit_kotlin_wire_write};
 use super::*;
 use super::type_helpers::*;
 

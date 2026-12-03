@@ -9,20 +9,13 @@
 
 mod async_guard;
 mod batch;
-mod batch_builder;
-mod batch_call;
-mod batch_replies;
 mod boxed_host;
 mod bridges;
 mod direct;
-mod direct_async;
-mod direct_client;
-mod direct_event;
 mod owned_ops;
 mod protocol;
 mod registry;
-mod wire_bridge;
-mod wire_client;
+mod wire;
 
 use core::any::Any;
 use core::cell::{Cell, UnsafeCell};
@@ -52,9 +45,9 @@ pub use batch::{
     NVE_DIRECT_BATCH_MAX_BYTES, NVE_DIRECT_BATCH_MAX_OPS, NVE_DIRECT_BATCH_NO_OP_INDEX,
     NVE_DIRECT_BATCH_VERSION, NVE_DIRECT_METHOD_SUBMIT_BATCH,
 };
-pub use batch_replies::{BatchReplyTable, BatchReplyWriter, OwnedBatchReplies};
-pub use batch_builder::{BatchOpDecode, DirectBatchBuf, DirectBatchIter};
-pub use batch_call::{
+pub use batch::replies::{BatchReplyTable, BatchReplyWriter, OwnedBatchReplies};
+pub use batch::builder::{BatchOpDecode, DirectBatchBuf, DirectBatchIter};
+pub use batch::call::{
     batch_err_to_ffi_status, decode_wire_batch_reply, direct_call_batch_raw_replies,
     direct_call_batch_raw_replies_string_err, direct_call_batch_replies,
     direct_call_batch_replies_string_err, direct_call_batch_void,
@@ -80,16 +73,16 @@ pub use direct::{
     NveDirectWakeFn, NveDirectWireBridgeFn, NveModStatus, NVE_DIRECT_ABI_VERSION,
     NVE_DIRECT_EVENT_FLAG_RETAINED, NVE_DIRECT_OPS_FLAG_SURFACE_SCOPED, NVE_IFACE_DIRECT_HOST,
 };
-pub use direct_async::{
+pub use direct::async_call::{
     direct_static_async_done, DirectAsyncSender, DirectAsyncStartScope, DirectStaticAsyncHub,
     StaticAsyncCallback,
 };
-pub use direct_client::{
+pub use direct::client::{
     decode_async_opt_string_err_payload, decode_async_string_err_payload,
     direct_call_string_err_status, AsyncRouteSlot, DirectAsyncRoute, DirectClientCore,
     DirectHostOps,
 };
-pub use direct_event::{
+pub use direct::event::{
     decode_event, decode_opt_raw_bytes_event, decode_raw_str_event, emit_encoded_event, emit_event,
     emit_opt_raw_event, DirectEvent,
 };
@@ -104,13 +97,13 @@ pub use registry::{
     get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,
     HostOpsLease,
 };
-pub use wire_bridge::{
+pub use wire::bridge::{
     decode_opt_raw_bytes_ref, decode_opt_raw_str_ref, read_validated_wire_slice,
     register_direct_wire_bridge, register_wire_bridge_for, run_wire_to_direct,
     validate_wire_exact, wire_option_async_done_trampoline, wire_to_direct_call_async,
     wire_to_direct_reply_ok, wire_to_direct_sync_status, DirectWireBridgeRegistry,
 };
-pub use wire_client::{
+pub use wire::client::{
     wire_decode_empty, wire_decode_exact, wire_decode_opt_raw_bytes, wire_decode_raw_str,
     wire_dispatch_async_opt_raw, wire_dispatch_async_raw, wire_dispatch_async_reply,
     wire_dispatch_async_void, wire_dispatch_batch_replies, wire_dispatch_batch_void,

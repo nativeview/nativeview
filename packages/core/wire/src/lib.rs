@@ -16,12 +16,6 @@ pub mod auth;
 #[cfg(feature = "client")]
 pub mod client;
 #[cfg(feature = "client")]
-mod client_inbound;
-#[cfg(feature = "client")]
-mod client_quic;
-#[cfg(feature = "client")]
-mod client_ws;
-#[cfg(feature = "client")]
 mod frame_ack;
 pub mod framing;
 #[cfg(feature = "client")]
@@ -30,21 +24,13 @@ mod io;
 #[cfg(feature = "client")]
 pub mod reconnect;
 #[cfg(feature = "client")]
-mod reconnect_loop;
-#[cfg(feature = "client")]
 pub mod resync;
 #[cfg(feature = "client")]
 pub mod rpc_lane;
 #[cfg(feature = "server")]
 pub mod server;
 #[cfg(feature = "server")]
-mod server_peers;
-#[cfg(feature = "server")]
-pub mod server_policy;
-#[cfg(feature = "server")]
-mod server_rpc;
-#[cfg(feature = "server")]
-mod server_state;
+pub use server::policy as server_policy;
 pub mod tls;
 
 use std::fmt;
@@ -77,7 +63,7 @@ pub use server_policy::{
     ws_http, LatestBytesSlot, WsUpgradeDecision, WsUpgradePolicy, WsUpgradeVerifyFuture,
 };
 #[cfg(feature = "server")]
-pub use server_state::{
+pub use server::state::{
     DEFAULT_PEER_OUTBOUND_CAP, DEFAULT_SLOW_PEER_TIMEOUT, PEER_EVENTS_CAP, PEER_RPC_OUTBOUND_CAP,
     SERVER_EVENTS_CAP,
 };

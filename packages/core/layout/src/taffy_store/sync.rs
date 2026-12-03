@@ -12,11 +12,11 @@ use taffy::tree::ClearState;
 
 use crate::{InheritedText, ResolvedBoxEdges, ResolvedTextStyle};
 
-use super::container_scope::committed_container_env;
-use super::responsive_text::ResponsiveTextEnv;
+use super::container::scope::committed_container_env;
+use super::responsive::text::ResponsiveTextEnv;
 use super::transform_cb::{has_store_transform, subtree_has_out_of_flow};
 use crate::scene::state_rules_patch_box;
-use super::responsive_sync::NodeStyleFlags;
+use super::responsive::sync::NodeStyleFlags;
 use super::{TaffyStoreLayout, UnroundedBox};
 
 impl TaffyStoreLayout {

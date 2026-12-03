@@ -2,6 +2,10 @@
 //! process-global table slot registry.
 
 mod field;
+#[cfg(test)]
+mod packing_tests;
+#[cfg(test)]
+mod wire_tests;
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};

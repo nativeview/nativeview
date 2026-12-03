@@ -3,8 +3,8 @@ use crate::writer::CodeWriter;
 use super::bin_emitter::{
     emit_ts_bin_read, emit_ts_bin_write, ts_method_sig, ts_param_ident, ts_type,
 };
-use super::direct_emitter::emit_ts_direct_module;
-use super::direct_codec::{emit_ts_wire_read, emit_ts_wire_write};
+use super::direct::emitter::emit_ts_direct_module;
+use super::direct::codec::{emit_ts_wire_read, emit_ts_wire_write};
 use super::*;
 
 pub(super) fn emit_ts_enum(

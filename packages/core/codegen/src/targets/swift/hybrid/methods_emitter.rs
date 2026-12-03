@@ -190,7 +190,7 @@ fn return_throws(ty: &HybridType, spec: &HybridFileSpec) -> bool {
         | HybridType::String
         | HybridType::Bytes => false,
         HybridType::Optional(inner) if ty.optional_pod_suffix(spec).is_some() => {
-            direct_emitter::swift_from_c_scalar_throws(inner)
+            direct::emitter::swift_from_c_scalar_throws(inner)
         }
         _ => true,
     }

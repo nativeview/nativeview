@@ -10,9 +10,9 @@ use nve_tables::tables::{ContainerType, Display as NveDisplay, Layout as NveLayo
 use crate::ResolvedBoxEdges;
 use crate::scene::{EffectiveBox, NoResponsivePatches, StyleCascade};
 
-use super::container_scope::{ContainerRecord, ContainerScope, PaddingBorder, scope_of};
+use super::container::scope::{ContainerRecord, ContainerScope, PaddingBorder, scope_of};
 use super::responsive::PassPatches;
-use super::responsive_sync::NodeStyleFlags;
+use super::responsive::sync::NodeStyleFlags;
 use super::{TaffyStoreLayout, UnroundedBox, gen_tag};
 
 #[inline(always)]

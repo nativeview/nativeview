@@ -10,7 +10,7 @@ use crate::schema::hybrid::HybridPropSpec;
 use crate::targets::direct_model::{enum_repr, enum_repr_c_type, spec_has_direct_modules};
 use crate::writer::CodeWriter;
 
-use super::direct_jni_emitter::emit_jni_cpp_direct_module;
+use super::direct::jni_emitter::emit_jni_cpp_direct_module;
 use super::type_helpers::*;
 use super::*;
 use crate::targets::c_cpp::hybrid::{

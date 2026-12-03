@@ -19,12 +19,12 @@ use crate::{
     TopLayerIndex, resolve_inherited_text,
 };
 
-use super::container_scope::{ActiveContainer, ContainerRecord, GenSlots};
+use super::container::scope::{ActiveContainer, ContainerRecord, GenSlots};
 use super::contents::BoxChildren;
 use super::layout_view::{LayoutView, tid_from_nve};
 use super::responsive::{MediaBreakpoints, RespMemo, RespMemoSlot, SyncOnlyMut};
-use super::responsive_sync::NodeStyleFlags;
-use super::responsive_text::{
+use super::responsive::sync::NodeStyleFlags;
+use super::responsive::text::{
     MeasureParagraphs, node_has_own_responsive_typo, paragraph_has_inline_responsive_typo,
 };
 

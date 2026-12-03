@@ -2,13 +2,7 @@
 //! plus optional compact binary `NveBinValue` codec (`feature = "wire"`).
 
 #[cfg(feature = "wire")]
-mod bin_codec;
-#[cfg(feature = "wire")]
-mod bin_view;
-#[cfg(feature = "wire")]
-mod bin_writer;
-#[cfg(all(test, feature = "wire"))]
-mod bin_writer_tests;
+mod bin;
 mod ffi_types;
 mod ffi_views;
 #[cfg(test)]
@@ -24,11 +18,11 @@ nve_abi_macros::abi_consts! {
 }
 
 #[cfg(feature = "wire")]
-pub use bin_codec::{encode_bin_value, encode_bin_value_to_vec};
+pub use bin::codec::{encode_bin_value, encode_bin_value_to_vec};
 #[cfg(feature = "wire")]
-pub use bin_view::{BinArrayIter, BinMapIter, BinValueView};
+pub use bin::view::{BinArrayIter, BinMapIter, BinValueView};
 #[cfg(feature = "wire")]
-pub use bin_writer::{BinArrayWriter, BinMapWriter, BinWriter};
+pub use bin::writer::{BinArrayWriter, BinMapWriter, BinWriter};
 #[cfg(feature = "wire")]
 pub use value_tree::NveValueTree;
 pub(crate) use ffi_types::guarded_slice;

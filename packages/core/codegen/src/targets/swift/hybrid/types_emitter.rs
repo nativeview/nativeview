@@ -7,8 +7,8 @@ use super::codec_emitter::{
     emit_swift_bin_read, emit_swift_bin_write, emit_swift_nve_value, swift_default_value,
     swift_type,
 };
-use super::direct_emitter::emit_swift_direct_module;
-use super::direct_codec::emit_swift_struct_wire_methods;
+use super::direct::emitter::emit_swift_direct_module;
+use super::direct::codec::emit_swift_struct_wire_methods;
 use super::methods_emitter::{emit_swift_client_method, swift_method_sig};
 use super::*;
 
