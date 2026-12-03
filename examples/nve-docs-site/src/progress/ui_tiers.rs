@@ -202,68 +202,6 @@ pub fn UiMaturitySection() -> Element {
                 }
             }
 
-            // 5 Architectural Traps Scorecard
-            view {
-                test_id: "progress-traps-section",
-                nve_style: TypedStyle::new()
-                    .width_pct(100.0)
-                    .flex_col()
-                    .gap(12.0)
-                    .padding(20.0)
-                    .radius(14.0)
-                    .bg(theme.surface.base)
-                    .border(1.0, theme.border.default),
-                text {
-                    nve_style: TypedStyle::new().font_size(16.0).font_weight(700).color(theme.text.primary),
-                    "5 Classic Cross-Platform UI Traps"
-                }
-                Table {
-                    dense: true,
-                    striped: true,
-                    aria_label: Some("5 architectural traps scorecard".to_string()),
-                    TableHead {
-                        TableRow {
-                            TableHeaderCell { "#" }
-                            TableHeaderCell { "Architectural Trap" }
-                            TableHeaderCell { align: TableAlign::Center, "Position" }
-                            TableHeaderCell { "Honest Assessment" }
-                        }
-                    }
-                    TableBody {
-                        for trap in PROGRESS_TRAPS {
-                            TableRow {
-                                key: "trap-{trap.id}",
-                                TableCell {
-                                    text {
-                                        nve_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).font_weight(700).color(theme.text.secondary),
-                                        "{trap.id}"
-                                    }
-                                }
-                                TableCell {
-                                    text {
-                                        nve_style: TypedStyle::new().font_size(12.0).font_weight(700).color(theme.text.primary),
-                                        "{trap.name}"
-                                    }
-                                }
-                                TableCell {
-                                    align: Some(TableAlign::Center),
-                                    Badge {
-                                        label: status_label(trap.position).to_string(),
-                                        variant: status_badge_variant(trap.position),
-                                    }
-                                }
-                                TableCell {
-                                    text {
-                                        nve_style: TypedStyle::new().font_size(11.0).color(theme.text.secondary).line_height_ratio(1.45),
-                                        "{trap.summary}"
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
             // Deferred Pure-L0 Modules (deleted stubs)
             Disclosure {
                 test_id: Some("progress-deferred-disclosure".to_string()),

@@ -299,14 +299,10 @@ pub(crate) fn SiteFooter() -> Element {
                 nve_style: TypedStyle::new().width_pct(100.0).flex_col().gap(16.0),
                 Separator {}
                 view {
-                    nve_style: TypedStyle::new().width_pct(100.0).flex_row().justify_content(FlexJustify::SpaceBetween).align_items(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(8.0),
+                    nve_style: TypedStyle::new().width_pct(100.0).flex_row().justify_content(FlexJustify::Center).align_items(FlexAlign::Center).flex_wrap(FlexWrap::Wrap).gap(8.0),
                     text {
                         nve_style: TypedStyle::new().font_size(12.0).color(theme.text.secondary),
                         "Rendered 100% with Native View Engine · Semantic HTML5 SSR + Zero-Flicker WASM Hydration"
-                    }
-                    text {
-                        nve_style: TypedStyle::new().font_size(12.0).font_family(theme.typography.code.family.css()).color(theme.text.link),
-                        "nve_get_interface(1..=6) · Binary ABI"
                     }
                 }
             }
