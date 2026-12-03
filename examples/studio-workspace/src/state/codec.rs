@@ -7,7 +7,7 @@ use nve_system_env::{ColorScheme, ContrastLevel, LocaleSnapshot, TextDirection, 
 
 use crate::routes::{StudioRoute, StudioRouter};
 use crate::sdk::StudioSystemEnv;
-use crate::ui_palette::CommandPaletteState;
+use crate::ui::palette::CommandPaletteState;
 
 use super::WorkspaceState;
 use super::codec_io::{

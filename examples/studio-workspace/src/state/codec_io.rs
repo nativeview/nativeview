@@ -3,7 +3,7 @@
 
 use nve_abi::SurfaceId;
 
-use crate::ui_islands::{IslandCardState, IslandHostKind, IslandsSnapshot};
+use crate::ui::islands::{IslandCardState, IslandHostKind, IslandsSnapshot};
 
 use super::docs::{DocBlock, DocBlockKind, WorkspaceDoc};
 use super::models::{ChatMessage, Priority, TaskItem, TaskStatus};

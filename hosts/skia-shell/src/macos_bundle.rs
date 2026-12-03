@@ -58,7 +58,7 @@ unsafe extern "C" {
 
 #[cfg(target_os = "macos")]
 fn read_info_plist_defaults(out: &mut BundleDefaults) {
-    use crate::window::macos_objc::{cls, msg_id0, sel, with_autorelease_pool};
+    use crate::window::surface::macos_objc::{cls, msg_id0, sel, with_autorelease_pool};
     with_autorelease_pool(|| {
         // SAFETY: Standard Foundation calls on `NSBundle.mainBundle.infoDictionary` inside an
         // autorelease pool.
@@ -74,8 +74,11 @@ fn read_info_plist_defaults(out: &mut BundleDefaults) {
 }
 
 #[cfg(target_os = "macos")]
-unsafe fn read_info_dict_defaults(info: crate::window::macos_objc::Id, out: &mut BundleDefaults) {
-    use crate::window::macos_objc::{
+unsafe fn read_info_dict_defaults(
+    info: crate::window::surface::macos_objc::Id,
+    out: &mut BundleDefaults,
+) {
+    use crate::window::surface::macos_objc::{
         Id, Sel, cls, nsstring_from_str, nsstring_to_string, objc_msgSend, sel,
     };
     // SAFETY: Caller passes a valid `NSDictionary*` inside an autorelease pool; every value is
@@ -139,7 +142,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn rejects_malformed_info_plist_values_and_reads_valid_ones() {
-        use crate::window::macos_objc::{
+        use crate::window::surface::macos_objc::{
             Id, Sel, cls, msg_id0, nsstring_from_str, objc_msgSend, sel, with_autorelease_pool,
         };
         with_autorelease_pool(|| {

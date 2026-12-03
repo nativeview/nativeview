@@ -46,7 +46,7 @@ use crate::menu::{apply_studio_menu_action, menu_item_host_effect};
 use crate::sdk::{StudioHostServices, StudioSystemEnv};
 use crate::state::WorkspaceState;
 use crate::ui::store::{StudioStore, use_studio};
-use crate::ui_palette::PaletteHostEffect;
+use crate::ui::palette::PaletteHostEffect;
 
 /// Canonical external documentation URL opened via `nve-linking` (`Open NVE Docs`).
 pub const STUDIO_EXTERNAL_DOCS_URL: &str = "https://github.com/samuelscheit/native-view-engine";

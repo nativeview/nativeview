@@ -31,18 +31,6 @@ pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
     registry.register(nve_canvas_web::CanvasWebSystem::new());
 }
 pub mod ui;
-mod ui_board;
-mod ui_channels;
-mod ui_chrome;
-mod ui_collab;
-pub mod ui_docs;
-pub mod ui_islands;
-mod ui_islands_view;
-mod ui_metrics;
-pub mod ui_palette;
-pub mod ui_stream;
-pub mod ui_studio;
-pub mod ui_workbench;
 pub mod virtual_list;
 
 use std::sync::{Arc, Mutex};
@@ -84,11 +72,11 @@ pub use traits::{
     studio_compact_override, studio_density_to_trait,
 };
 pub use ui::StudioWorkspaceApp;
-pub use ui_islands::{
+pub use ui::islands::{
     GestureSimMode, IslandCardState, IslandHostKind, IslandSandboxRuntime, IslandsSnapshot,
     TOPIC_WORKSPACE_SYNC,
 };
-pub use ui_palette::{
+pub use ui::palette::{
     CommandPaletteAction, CommandPaletteItem, CommandPaletteState, PaletteHostEffect,
     build_palette_items, filter_palette_items, fuzzy_score,
 };

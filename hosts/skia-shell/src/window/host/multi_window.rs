@@ -1,0 +1,461 @@
+//! Multi-window helper primitives for `hosts/skia-shell`:
+//! - [`HostWakeEvent`] (including `WindowCommand`, OS wake, and memory pressure)
+//! - [`SurfaceWindow`] owning per-window `presenter`, `a11y_adapter`, `winit::Window`,
+//!   `DesktopSession`, and bounded GPU recovery state in strict drop order
+//!   (`[INV:gpu-context-loss-drop-order]`).
+
+use std::num::NonZeroU32;
+use std::sync::Arc;
+use std::time::Instant;
+
+use accesskit_winit::Adapter as AccessKitAdapter;
+use nve_abi::SurfaceId;
+use nve_accessibility::AccessKitTreeBridge;
+use nve_app_scene::AppSceneCommand;
+use nve_backend_skia::gpu::{
+    FrameTelemetry, GpuBackendKind, GpuContextLossReason, GpuFramePresenter, GpuSurfaceConfig,
+    GpuSurfaceError, GpuSwapchain, MemoryPressureLevel, SkiaCanvasRenderer,
+};
+use nve_backend_skia::CursorKind;
+use nve_engine::LayoutRect;
+use nve_interop::{WindowDescriptor, WindowFlags, WindowState};
+use softbuffer::{Context, Surface};
+use winit::dpi::{LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize};
+use winit::keyboard::ModifiersState;
+use winit::window::{Cursor, Fullscreen, Window, WindowAttributes, WindowId, WindowLevel};
+
+pub use crate::window::input::text_edit::cursor_kind_to_winit;
+
+use crate::window::session::DesktopSession;
+use crate::window::surface::recovery::PresenterRecoveryState;
+use crate::window::surface::vsync::WindowVsyncPacer;
+use crate::window::{DesktopApp, DesktopHostError};
+
+#[cfg(test)]
+pub use super::headless_multi_window_tests::HeadlessMultiWindowHost;
+
+/// Cross-thread event loop wake signals for [`super::DesktopWindowHost`].
+#[derive(Debug)]
+pub enum HostWakeEvent {
+    HotReload,
+    RemoteFrame,
+    AppWake,
+    AppScene(Box<AppSceneCommand>),
+    SetInspector { owner_tag: u64, flags: Option<u8> },
+    AccessKit(accesskit_winit::Event),
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    SystemWake,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    MemoryPressure(MemoryPressureLevel),
+    ImageDecoded,
+    ExternalFrame,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    VsyncTick(WindowId),
+}
+
+impl From<accesskit_winit::Event> for HostWakeEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        Self::AccessKit(event)
+    }
+}
+
+pub(crate) type CloseVetoHandler = Box<dyn FnMut(SurfaceId) -> bool>;
+pub(crate) type SecondaryAppFactory<A> =
+    Box<dyn FnMut(SurfaceId, &str, &[u8]) -> Result<A, DesktopHostError>>;
+
+pub(crate) enum WindowPresenter {
+    Hardware(GpuSwapchain),
+    #[cfg(target_os = "macos")]
+    IoSurface {
+        presenter: Box<crate::window::surface::iosurface_presenter::IoSurfacePresenter>,
+        renderer: Box<SkiaCanvasRenderer>,
+        fallback_reason: Option<String>,
+    },
+    Softbuffer {
+        _context: Context<Arc<Window>>,
+        surface: Surface<Arc<Window>, Arc<Window>>,
+        renderer: Box<SkiaCanvasRenderer>,
+        fallback_reason: Option<String>,
+    },
+    /// No active presenter (suspended on backgrounding or awaiting bounded GPU recovery backoff).
+    Vacant,
+}
+
+/// Per-OS-window state managed by [`super::DesktopWindowHost`].
+pub struct SurfaceWindow<A: DesktopApp> {
+    // Drop order invariant [INV:gpu-context-loss-drop-order]: GPU swapchain (`presenter`),
+    // accessibility adapter (`a11y_adapter`), and per-window display link (`vsync_pacer`) MUST
+    // drop strictly BEFORE `window` so Metal `CAMetalLayer`, Vulkan `VkSurfaceKHR`, DXGI
+    // `IDXGISwapChain3`, AccessKit hooks, and `NSWindow`-bound `CADisplayLink` are always torn
+    // down while the native OS window handle is still alive.
+    pub(crate) presenter: WindowPresenter,
+    pub(crate) a11y_adapter: AccessKitAdapter,
+    pub(crate) vsync_pacer: Option<WindowVsyncPacer>,
+    pub(crate) window: Arc<Window>,
+    pub(crate) session: DesktopSession<A>,
+    pub(crate) recovery: PresenterRecoveryState,
+    pub(crate) occluded: bool,
+    pub(crate) hibernated: bool,
+    pub(crate) scale_reconcile: crate::window::surface::physical_size::ScaleReconcile,
+    pub(crate) surface_id: SurfaceId,
+    pub(crate) base_title: String,
+    pub(crate) modifiers: ModifiersState,
+    pub(crate) ime_allowed: bool,
+    pub(crate) last_ime_cursor_rect: Option<LayoutRect>,
+    pub(crate) last_cursor: CursorKind,
+    pub(crate) last_telemetry: Option<FrameTelemetry>,
+    pub(crate) a11y_bridge: AccessKitTreeBridge,
+    pub(crate) a11y_synced_store_gen: u32,
+    pub(crate) redraw_pending: bool,
+    pub(crate) animating: bool,
+    pub(crate) last_frame_time: Option<Instant>,
+    pub(crate) pending_input: crate::window::scroll::input::PendingWindowInput,
+    pub(crate) transient_flyout: bool,
+}
+
+impl<A: DesktopApp> SurfaceWindow<A> {
+    /// Requests an OS redraw at most once per frame while visible until `RedrawRequested` clears
+    /// `redraw_pending`.
+    #[inline]
+    pub(crate) fn request_redraw(&mut self) {
+        if !self.hibernated
+            && crate::window::surface::vsync::claim_redraw(&mut self.redraw_pending, self.occluded)
+        {
+            self.window.request_redraw();
+        }
+    }
+
+    pub fn active_backend(&self) -> GpuBackendKind {
+        match &self.presenter {
+            WindowPresenter::Hardware(sw) => sw.kind(),
+            #[cfg(target_os = "macos")]
+            WindowPresenter::IoSurface { .. } => self.session.active_backend(),
+            WindowPresenter::Softbuffer { .. } => self.session.active_backend(),
+            WindowPresenter::Vacant => self.recovery.preferred_backend,
+        }
+    }
+
+    pub(crate) fn sync_ime_state(&mut self) {
+        let next_area = self.session.ime_cursor_rect_physical();
+        let next_allowed = next_area.is_some();
+        if self.ime_allowed != next_allowed {
+            self.ime_allowed = next_allowed;
+            self.window.set_ime_allowed(next_allowed);
+        }
+        if self.last_ime_cursor_rect != next_area {
+            self.last_ime_cursor_rect = next_area;
+            if let Some(r) = next_area {
+                self.window.set_ime_cursor_area(
+                    PhysicalPosition::new(r.x as f64, r.y as f64),
+                    PhysicalSize::new(r.width as f64, r.height as f64),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn sync_cursor_state(&mut self) {
+        let next = self.session.active_cursor();
+        if self.last_cursor != next {
+            self.last_cursor = next;
+            self.window.set_cursor(Cursor::Icon(cursor_kind_to_winit(next)));
+        }
+    }
+
+    pub(crate) fn sync_title(&self) {
+        let gen_num = self.session.app().generation();
+        let backend_label = self.active_backend().as_str();
+        let title = match self.session.status_banner() {
+            Some(banner) => format!("{} [{backend_label}] — {banner}", self.base_title),
+            None => format!("{} [{backend_label}] — gen #{gen_num}", self.base_title),
+        };
+        self.window.set_title(&title);
+    }
+
+    pub(crate) fn present_pixels(&mut self) -> bool {
+        if self.occluded || self.hibernated {
+            return false;
+        }
+        let mut presented = false;
+        let mut lost_reason: Option<GpuContextLossReason> = None;
+        match &mut self.presenter {
+            WindowPresenter::Hardware(swapchain) => {
+                if swapchain.is_context_lost() {
+                    lost_reason = Some(
+                        self.recovery
+                            .last_loss_reason
+                            .unwrap_or(GpuContextLossReason::ContextAbandoned),
+                    );
+                } else {
+                    match self.session.present_to_swapchain(swapchain) {
+                        Ok(telemetry) => {
+                            self.last_telemetry = Some(telemetry);
+                            presented = true;
+                        }
+                        Err(GpuSurfaceError::SwapchainOutOfDate(_)) => {
+                            let (pw, ph) = self.session.physical_size();
+                            let scale = self.session.viewport().scale_factor;
+                            match swapchain.resize(pw, ph, scale) {
+                                Ok(()) => match self.session.present_to_swapchain(swapchain) {
+                                    Ok(telemetry) => {
+                                        self.last_telemetry = Some(telemetry);
+                                        presented = true;
+                                    }
+                                    Err(err) => {
+                                        if let Some(reason) = err.context_loss_reason() {
+                                            lost_reason = Some(reason);
+                                        } else {
+                                            eprintln!(
+                                                "[nve-skia-shell] hardware swapchain post-resize present error: {err}"
+                                            );
+                                        }
+                                    }
+                                },
+                                Err(err) => {
+                                    if let Some(reason) = err.context_loss_reason() {
+                                        lost_reason = Some(reason);
+                                    } else {
+                                        eprintln!(
+                                            "[nve-skia-shell] hardware swapchain resize error: {err}"
+                                        );
+                                    }
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            if let Some(reason) = err.context_loss_reason() {
+                                lost_reason = Some(reason);
+                            } else {
+                                eprintln!("[nve-skia-shell] hardware swapchain present error: {err}");
+                            }
+                        }
+                    }
+                }
+            }
+            #[cfg(target_os = "macos")]
+            WindowPresenter::IoSurface { presenter, renderer, fallback_reason } => {
+                let (pw, ph) = self.session.physical_size();
+                if pw == 0 || ph == 0 {
+                    return false;
+                }
+                let scale = f64::from(self.session.viewport().scale_factor);
+                let clear_color = self.session.clear_color;
+                match presenter.present_with(pw, ph, scale, clear_color, |bytes, row_bytes| {
+                    self.session.present_to_bgra8888_bytes(
+                        renderer,
+                        bytes,
+                        pw,
+                        ph,
+                        row_bytes,
+                        fallback_reason.as_deref(),
+                    )
+                }) {
+                    Ok(Ok((mut tel, present_us))) => {
+                        tel.present_us = present_us;
+                        tel.total_us = tel.total_us.saturating_add(present_us);
+                        self.last_telemetry = Some(tel);
+                        presented = true;
+                    }
+                    Ok(Err(err)) => {
+                        eprintln!("[nve-skia-shell] IOSurface render error: {err}");
+                    }
+                    Err(err) => {
+                        eprintln!("[nve-skia-shell] IOSurface present error: {err}");
+                    }
+                }
+            }
+            WindowPresenter::Softbuffer { surface, renderer, fallback_reason, .. } => {
+                let (pw, ph) = self.session.physical_size();
+                let (Some(w), Some(h)) = (NonZeroU32::new(pw), NonZeroU32::new(ph)) else {
+                    return false;
+                };
+                if surface.resize(w, h).is_err() {
+                    return false;
+                }
+                if let Ok(mut frame) = surface.buffer_mut() {
+                    let telemetry = match self.session.present_to_softbuffer_pixels(
+                        renderer,
+                        &mut frame,
+                        pw,
+                        ph,
+                        fallback_reason.as_deref(),
+                    ) {
+                        Ok(tel) => Some(tel),
+                        Err(err) => {
+                            eprintln!("[nve-skia-shell] softbuffer render error: {err}");
+                            None
+                        }
+                    };
+                    let t_present = Instant::now();
+                    if frame.present().is_ok() {
+                        presented = true;
+                    }
+                    let present_us = t_present.elapsed().as_micros() as u64;
+                    if let Some(mut tel) = telemetry {
+                        tel.present_us = present_us;
+                        tel.total_us = tel.total_us.saturating_add(present_us);
+                        self.last_telemetry = Some(tel);
+                    }
+                }
+            }
+            WindowPresenter::Vacant => {}
+        }
+        if let Some(reason) = lost_reason {
+            self.handle_context_loss(reason, Instant::now());
+        }
+        presented
+    }
+}
+
+pub(crate) fn build_window_attributes(desc: &WindowDescriptor) -> WindowAttributes {
+    // Windows start hidden so `accesskit_winit::Adapter` attaches before first presentation.
+    let mut attrs = Window::default_attributes()
+        .with_visible(false)
+        .with_title(desc.title.clone())
+        .with_inner_size(LogicalSize::new(desc.bounds.width as f64, desc.bounds.height as f64))
+        .with_resizable(desc.flags.contains(WindowFlags::RESIZABLE))
+        .with_decorations(desc.flags.contains(WindowFlags::DECORATED))
+        .with_transparent(desc.flags.contains(WindowFlags::TRANSPARENT));
+    if desc.bounds.x != 0.0 || desc.bounds.y != 0.0 {
+        attrs = attrs.with_position(LogicalPosition::new(desc.bounds.x as f64, desc.bounds.y as f64));
+    }
+    if let Some((min_w, min_h)) = desc.min_size {
+        attrs = attrs.with_min_inner_size(LogicalSize::new(min_w as f64, min_h as f64));
+    }
+    if let Some((max_w, max_h)) = desc.max_size {
+        attrs = attrs.with_max_inner_size(LogicalSize::new(max_w as f64, max_h as f64));
+    }
+    if desc.flags.contains(WindowFlags::ALWAYS_ON_TOP) {
+        attrs = attrs.with_window_level(WindowLevel::AlwaysOnTop);
+    }
+    attrs
+}
+
+pub(crate) fn apply_window_state(window: &Window, state: WindowState) {
+    match state {
+        WindowState::Normal => {
+            window.set_fullscreen(None);
+            window.set_maximized(false);
+            window.set_minimized(false);
+        }
+        WindowState::Minimized => {
+            window.set_fullscreen(None);
+            window.set_minimized(true);
+        }
+        WindowState::Maximized => {
+            window.set_fullscreen(None);
+            window.set_maximized(true);
+        }
+        WindowState::Fullscreen => {
+            window.set_fullscreen(Some(Fullscreen::Borderless(None)));
+        }
+        WindowState::Hibernated => {
+            window.set_visible(false);
+        }
+    }
+}
+
+pub(crate) fn attach_hardware_presenter(
+    window: &Arc<Window>,
+    preferred_backend: GpuBackendKind,
+    vsync: bool,
+) -> Result<GpuSwapchain, GpuSurfaceError> {
+    if !preferred_backend.is_hardware()
+        || !GpuBackendKind::selection_priority(preferred_backend, true)
+            .iter()
+            .any(|k| k.is_hardware() && k.is_compiled())
+    {
+        return Err(GpuSurfaceError::UnsupportedBackend(preferred_backend));
+    }
+    let size = window.inner_size();
+    let scale = window.scale_factor() as f32;
+    let gpu_cfg = GpuSurfaceConfig {
+        width: size.width.max(1),
+        height: size.height.max(1),
+        scale_factor: scale,
+        preferred_backend,
+        allow_cpu_fallback: false,
+        vsync,
+        ..Default::default()
+    };
+    let sw = GpuSwapchain::attach_window(window.as_ref(), gpu_cfg)?;
+    if sw.presents_directly() {
+        Ok(sw)
+    } else {
+        Err(GpuSurfaceError::DeviceUnavailable(
+            sw.fallback_reason()
+                .unwrap_or("hardware swapchain does not present directly")
+                .to_string(),
+        ))
+    }
+}
+
+pub(crate) fn create_softbuffer_presenter(
+    window: &Arc<Window>,
+    fallback_reason: Option<String>,
+) -> Result<WindowPresenter, DesktopHostError> {
+    let context = Context::new(window.clone())
+        .map_err(|e| DesktopHostError::Surface(format!("softbuffer context: {e}")))?;
+    let surface = Surface::new(&context, window.clone())
+        .map_err(|e| DesktopHostError::Surface(format!("softbuffer surface: {e}")))?;
+    Ok(WindowPresenter::Softbuffer {
+        _context: context,
+        surface,
+        renderer: Box::new(SkiaCanvasRenderer::new()),
+        fallback_reason,
+    })
+}
+
+pub(crate) fn create_cpu_presenter(
+    window: &Arc<Window>,
+    fallback_reason: Option<String>,
+) -> Result<WindowPresenter, DesktopHostError> {
+    #[cfg(target_os = "macos")]
+    {
+        match crate::window::surface::iosurface_presenter::IoSurfacePresenter::new(window.as_ref())
+        {
+            Ok(presenter) => {
+                return Ok(WindowPresenter::IoSurface {
+                    presenter: Box::new(presenter),
+                    renderer: Box::new(SkiaCanvasRenderer::new()),
+                    fallback_reason,
+                });
+            }
+            Err(err) => {
+                eprintln!(
+                    "[nve-skia-shell] warning: IOSurface CPU presenter unavailable ({err}); \
+                     falling back to softbuffer"
+                );
+            }
+        }
+    }
+    create_softbuffer_presenter(window, fallback_reason)
+}
+
+pub(crate) fn create_presenter(
+    window: &Arc<Window>,
+    preferred_backend: GpuBackendKind,
+    vsync: bool,
+) -> Result<WindowPresenter, DesktopHostError> {
+    let fallback_reason = match attach_hardware_presenter(window, preferred_backend, vsync) {
+        Ok(sw) => return Ok(WindowPresenter::Hardware(sw)),
+        Err(GpuSurfaceError::UnsupportedBackend(kind)) => {
+            if preferred_backend.is_hardware() {
+                eprintln!(
+                    "[nve-skia-shell] warning: hardware GPU backend '{kind}' is not compiled in; \
+                     falling back to CPU presenter (rebuild with `--features skia-metal|skia-vulkan|skia-d3d`)"
+                );
+                Some(format!("{kind} backend not compiled"))
+            } else {
+                None
+            }
+        }
+        Err(err) => {
+            eprintln!(
+                "[nve-skia-shell] warning: hardware GPU swapchain unavailable ({err}); \
+                 falling back to CPU presenter"
+            );
+            Some(err.to_string())
+        }
+    };
+    create_cpu_presenter(window, fallback_reason)
+}

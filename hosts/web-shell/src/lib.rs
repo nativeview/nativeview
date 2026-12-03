@@ -13,11 +13,7 @@ compile_error!(
 static ALLOC: talc::wasm::WasmDynamicTalc = talc::wasm::new_wasm_dynamic_allocator();
 
 #[cfg(feature = "web-host-services")]
-mod host_direct;
-#[cfg(feature = "web-host-services")]
-pub mod host_services;
-#[cfg(all(test, feature = "web-host-services"))]
-mod host_services_tests;
+pub mod host;
 pub mod hydrate;
 #[cfg(feature = "multi-window")]
 pub mod multi_window;
@@ -30,8 +26,6 @@ pub mod session;
 pub use nve_example_issues_client::register_web_systems as register_issues_web_systems;
 #[cfg(test)]
 pub(crate) mod tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
-mod close_bridge_session_tests;
 #[cfg(any(
     all(test, not(target_arch = "wasm32")),
     all(target_arch = "wasm32", feature = "app-issues")
@@ -41,50 +35,12 @@ pub(crate) mod query_stream_state;
     all(test, not(target_arch = "wasm32")),
     target_arch = "wasm32"
 ))]
-pub(crate) mod wake_sched;
+pub(crate) mod wake;
 #[cfg(target_arch = "wasm32")]
-pub mod wasm_api;
-#[cfg(target_arch = "wasm32")]
-mod wasm_controller;
-#[cfg(all(target_arch = "wasm32", any(feature = "app-studio", feature = "app-kitchen-sink")))]
-pub mod wasm_island;
-#[cfg(target_arch = "wasm32")]
-mod wasm_drag;
-#[cfg(all(target_arch = "wasm32", feature = "dev"))]
-mod wasm_hotreload;
-#[cfg(target_arch = "wasm32")]
-pub mod wasm_hydrate;
-#[cfg(target_arch = "wasm32")]
-mod wasm_inspector;
-#[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
-pub mod wasm_issues;
-#[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub mod wasm_close_bridge_probe;
-#[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub mod wasm_dom_probe;
-#[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub mod wasm_overlay_probe;
-#[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub mod wasm_tv_probe;
-#[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
-mod wasm_query_stream;
-#[cfg(all(target_arch = "wasm32", feature = "dev"))]
-pub mod wasm_pair;
-#[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
-pub mod wasm_popup;
-#[cfg(all(target_arch = "wasm32", feature = "dev"))]
-pub mod wasm_probe;
-#[cfg(target_arch = "wasm32")]
-mod wasm_snapshot;
-#[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-mod wasm_tv;
-#[cfg(target_arch = "wasm32")]
-mod wasm_wake;
-#[cfg(target_arch = "wasm32")]
-mod wasm_appearance;
+pub mod wasm;
 
 #[cfg(feature = "web-host-services")]
-pub use host_services::WebHostServices;
+pub use host::WebHostServices;
 pub use hydrate::{CapturedInteraction, IslandHydrationScheduler, IslandSpec, IslandTrigger};
 
 /// Plugin set for dev sessions rendering arbitrary remote apps (pairing, probes). App sessions
@@ -114,33 +70,33 @@ pub use pairing::{
 pub use session::HotReloadAction;
 pub use session::{WebAppSession, DEFAULT_SURFACE_ID};
 #[cfg(target_arch = "wasm32")]
-pub use wasm_api::{active_shell_count, active_surface_ids, WebAppController};
+pub use wasm::api::{active_shell_count, active_surface_ids, WebAppController};
 #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-pub use wasm_api::{start_kitchen_sink_app, start_kitchen_sink_app_on_surface};
+pub use wasm::api::{start_kitchen_sink_app, start_kitchen_sink_app_on_surface};
 #[cfg(all(target_arch = "wasm32", feature = "app-studio"))]
-pub use wasm_api::{start_studio_workspace_app, start_studio_workspace_app_on_surface};
+pub use wasm::api::{start_studio_workspace_app, start_studio_workspace_app_on_surface};
 #[cfg(all(target_arch = "wasm32", feature = "app-issues"))]
-pub use wasm_issues::start_issues_app;
+pub use wasm::issues::start_issues_app;
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub use wasm_dom_probe::{nve_probe_container_root_hydration, nve_probe_native_overlays};
+pub use wasm::probes::dom::{nve_probe_container_root_hydration, nve_probe_native_overlays};
 #[cfg(all(target_arch = "wasm32", feature = "issues-probes"))]
-pub use wasm_issues::{nve_probe_cross_origin_cors, nve_probe_fetch_transport};
+pub use wasm::issues::{nve_probe_cross_origin_cors, nve_probe_fetch_transport};
 #[cfg(target_arch = "wasm32")]
-pub use wasm_hydrate::{ProgressiveIslandHost, SsrRenderResult};
+pub use wasm::hydrate::{ProgressiveIslandHost, SsrRenderResult};
 #[cfg(all(target_arch = "wasm32", feature = "app-kitchen-sink"))]
-pub use wasm_hydrate::{
+pub use wasm::hydrate::{
     hydrate_kitchen_sink_app, hydrate_kitchen_sink_app_on_surface, render_kitchen_sink_ssr_bundle,
 };
 #[cfg(all(target_arch = "wasm32", feature = "app-studio"))]
-pub use wasm_hydrate::{
+pub use wasm::hydrate::{
     hydrate_studio_workspace_app, hydrate_studio_workspace_app_on_surface,
     render_studio_ssr_bundle, render_studio_ssr_document,
 };
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
-pub use wasm_pair::NveWebHost;
+pub use wasm::dev::pair::NveWebHost;
 #[cfg(all(target_arch = "wasm32", feature = "multi-window"))]
-pub use wasm_popup::{
+pub use wasm::popup::{
     broadcast_window_commands, close_popup_window, open_popup_window, WebPopupController,
 };
 #[cfg(all(target_arch = "wasm32", feature = "dev"))]
-pub use wasm_probe::run_semantic_style_hydration_probe;
+pub use wasm::probes::semantic_style::run_semantic_style_hydration_probe;

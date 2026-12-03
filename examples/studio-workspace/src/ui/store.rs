@@ -21,8 +21,8 @@ use crate::state::{
     SyncTelemetryState, TaskItem, WorkbenchState, WorkspaceDoc, WorkspaceState,
 };
 use crate::traits::{StudioCompactModeTrait, sync_reactive_trait_store};
-use crate::ui_islands::IslandsSnapshot;
-use crate::ui_palette::CommandPaletteState;
+use super::islands::IslandsSnapshot;
+use super::palette::CommandPaletteState;
 
 /// The authoritative workspace state shared with `StudioWorkspaceModule`.
 pub type SharedWorkspace = Arc<Mutex<WorkspaceState>>;

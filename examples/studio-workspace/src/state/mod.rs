@@ -26,7 +26,7 @@ pub use workbench::{HOST_SURFACES, HostSurfaceSpec, WorkbenchPreset, WorkbenchSt
 use crate::routes::StudioRouter;
 use crate::sdk::StudioSystemEnv;
 use crate::traits::{StudioTraitBox, build_studio_trait_store};
-use crate::ui_palette::CommandPaletteState;
+use crate::ui::palette::CommandPaletteState;
 
 /// Top-level runtime state persisted across Tier-2 `cdylib` hot-swaps and time-travel scrubs.
 #[derive(Debug, Clone, PartialEq, Eq)]
