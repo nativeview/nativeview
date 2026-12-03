@@ -1,44 +1,13 @@
 //! Shared FFI callback bridge used by canonical native camera cores (`AppleCameraCore`,
 //! `LinuxCameraCore`) to avoid duplicating frame/lifecycle trampolines across OS wrappers.
 
-#[cfg(all(
-    feature = "native-core",
-    any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-))]
 use std::ffi::c_void;
-#[cfg(all(
-    feature = "native-core",
-    any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-))]
 use std::ptr;
-use std::sync::Arc;
-#[cfg(all(
-    feature = "native-core",
-    any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-))]
 use std::sync::RwLock;
 
-use nve_resources::external_frame::ExternalFrameLease;
-#[cfg(all(
-    feature = "native-core",
-    any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-))]
-use nve_resources::external_frame::NveVideoFrame;
+use nve_resources::external_frame::{ExternalFrameLease, NveVideoFrame};
 
-/// Callback receiving ownership of every zero-copy [`ExternalFrameLease`] emitted by a live
-/// native camera session (or deterministic test emitter).
-pub type CameraFrameHandler = Arc<dyn Fn(u32, ExternalFrameLease) + Send + Sync>;
-
-/// Callback invoked whenever a camera session closes (`close_session` or `on_surface_teardown`)
-/// so consumers such as `CameraFrameHub` can evict stale retained frames.
-pub type CameraSessionClosedHandler = Arc<dyn Fn(u32) + Send + Sync>;
-
-#[cfg(all(
-    feature = "native-core",
-    any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-))]
-mod bridge_impl {
-use super::*;
+use crate::native::{CameraFrameHandler, CameraSessionClosedHandler};
 
 /// Raw C frame callback signature shared by canonical OS cores.
 pub type RawFrameCallback =
@@ -153,15 +122,3 @@ pub(crate) unsafe extern "C" fn on_native_session_closed(ctx: *mut c_void, sessi
         cb(session_id);
     }
 }
-}
-
-#[cfg(all(
-    feature = "native-core",
-    any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-))]
-pub use bridge_impl::{RawFrameCallback, RawSessionClosedCallback};
-#[cfg(all(
-    feature = "native-core",
-    any(target_os = "macos", target_os = "ios", target_os = "windows", target_os = "linux")
-))]
-pub(crate) use bridge_impl::NativeFrameBridge;

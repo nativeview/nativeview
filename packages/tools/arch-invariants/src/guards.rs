@@ -91,6 +91,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx bench::check_single_counting_allocator,
     idx bench::check_crate_benchmarks_and_alloc_guards,
     idx ast_enums::check_duplicate_enum_match_arms,
+    idx dag::check_camera_native_feature_opt_in,
     idx dag::check_web_backend_new_auto_reg,
     idx close_request_guard::check_close_request_single_path,
     idx close_request_guard::check_close_request_forwarding,

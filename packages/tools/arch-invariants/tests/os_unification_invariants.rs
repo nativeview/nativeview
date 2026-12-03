@@ -1,6 +1,9 @@
 //! Enforces `[INV:os-module-single-source]` across the live repository plus synthetic
 //! positive and negative unit tests covering every rule.
 
+use nve_arch_invariants::dag::{
+    check_camera_native_feature_opt_in, check_camera_native_manifest_and_build,
+};
 use nve_arch_invariants::os_unification_guard::{
     check_os_module_single_source, check_os_module_single_source_files,
 };
@@ -260,4 +263,125 @@ fn main() {
     let v = check_os_module_single_source_files(&files);
     assert_eq!(v.len(), 1, "expected only decl-missing violation: {v:#?}");
     assert!(v[0].path.contains("decl-missing/build.rs"));
+}
+
+/// Ensures `nve-camera` keeps `native` strictly opt-in (default = `spec`), pure-spec workspace
+/// crates and `packages/modules/camera/example` never enable `nve-camera/native`, and
+/// `packages/modules/camera/build.rs` gates native core compilation on `CARGO_FEATURE_NATIVE`.
+#[test]
+fn camera_native_feature_stays_opt_in_and_isolated_from_app_dylibs() {
+    let violations = check_camera_native_feature_opt_in(repo_index());
+    assert_no_violations(
+        "nve-camera `native` feature opt-in isolation (zero native ObjC/C core in pure-spec crates and app dylibs)",
+        &violations,
+    );
+}
+
+#[test]
+fn unit_camera_native_manifest_and_build_guard_positive_and_negative() {
+    let good_build = r#"
+fn main() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+    if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() { return; }
+}
+"#;
+    let good_example = r#"
+[dependencies]
+nve-camera = { path = ".." }
+
+[dev-dependencies]
+nve-camera = { path = "..", features = ["native"] }
+"#;
+    assert!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            good_example,
+        )
+        .is_empty()
+    );
+
+    // Comment-only or rerun-only build.rs must still fail the env-read gate.
+    let rerun_only_build = r#"
+fn main() {
+    // if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() { return; }
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+}
+"#;
+    let v_rerun_only = check_camera_native_manifest_and_build(
+        "packages/modules/camera/build.rs",
+        rerun_only_build,
+        "packages/modules/camera/example/Cargo.toml",
+        good_example,
+    );
+    assert_eq!(v_rerun_only.len(), 1, "rerun-only build.rs must fail: {v_rerun_only:#?}");
+
+    // Single-quoted feature, weak dep feature, renamed alias, and multiline table must all fail.
+    let bad_single_quote = r#"
+[dependencies]
+nve-camera = { path = "..", features = ['native'] }
+"#;
+    assert_eq!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            bad_single_quote,
+        )
+        .len(),
+        1
+    );
+
+    let bad_weak_feature = r#"
+[features]
+default = ["nve-camera?/native"]
+[dependencies]
+nve-camera = { path = ".." }
+"#;
+    assert_eq!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            bad_weak_feature,
+        )
+        .len(),
+        1
+    );
+
+    let bad_renamed = r#"
+[features]
+extra = ["cam?/native"]
+[dependencies]
+cam = { package = "nve-camera", path = "..", features = ["native"] }
+"#;
+    assert_eq!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            bad_renamed,
+        )
+        .len(),
+        2
+    );
+
+    let bad_multiline_table = r#"
+[dependencies.nve-camera]
+path = ".."
+features = [
+    "native",
+]
+"#;
+    assert_eq!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            bad_multiline_table,
+        )
+        .len(),
+        1
+    );
 }
