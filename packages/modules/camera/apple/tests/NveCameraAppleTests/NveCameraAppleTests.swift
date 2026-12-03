@@ -743,6 +743,95 @@ final class NveCameraAppleTests: XCTestCase {
         XCTAssertEqual(postExif.orientation_deg, 90)
         XCTAssertEqual(postExif.iso, 0.0)
         XCTAssertEqual(postExif.exposure_duration_ns, 0)
+
+        // 3. Plain JPEG without an HDR gain map takes the zero-copy fast path when preserve_exif=true.
+        var passthroughPtr: UnsafeMutablePointer<UInt8>?
+        let passthroughLen = bytes.withUnsafeBytes { raw in
+            nve_camera_apple_sanitize_photo_data(
+                raw.bindMemory(to: UInt8.self).baseAddress, bytes.count, true, true, 90, &passthroughPtr
+            )
+        }
+        defer { nve_camera_apple_free_bytes(passthroughPtr) }
+        XCTAssertEqual(passthroughLen, bytes.count)
+        XCTAssertEqual(Data(bytes: try XCTUnwrap(passthroughPtr), count: passthroughLen), bytes)
+
+        // 4. JPEG with an embedded HDRGainMap: verify stripping drops the gain map while preserving EXIF,
+        //    and keeping it (strip_hdr_gain_map=false) preserves the gain map even when EXIF is stripped.
+        let gainJpeg = NSMutableData()
+        let gainDst = try XCTUnwrap(CGImageDestinationCreateWithData(gainJpeg, "public.jpeg" as CFString, 1, nil))
+        CGImageDestinationAddImage(gainDst, cgImg, props as CFDictionary)
+        let gainPixels = Data(repeating: 0xC0, count: 8 * 6)
+        let gainMeta = CGImageMetadataCreateMutable()
+        CGImageMetadataRegisterNamespaceForPrefix(
+            gainMeta, "http://ns.apple.com/HDRGainMap/1.0/" as CFString, "HDRGainMap" as CFString, nil
+        )
+        let verTag = try XCTUnwrap(CGImageMetadataTagCreate(
+            "http://ns.apple.com/HDRGainMap/1.0/" as CFString, "HDRGainMap" as CFString,
+            "HDRGainMapVersion" as CFString, .default, NSNumber(value: 131072)
+        ))
+        CGImageMetadataSetTagWithPath(gainMeta, nil, "HDRGainMap:HDRGainMapVersion" as CFString, verTag)
+        let gainAux: [CFString: Any] = [
+            kCGImageAuxiliaryDataInfoData: gainPixels as CFData,
+            kCGImageAuxiliaryDataInfoDataDescription: [
+                kCGImagePropertyWidth: 8,
+                kCGImagePropertyHeight: 6,
+                kCGImagePropertyBytesPerRow: 8,
+                kCGImagePropertyPixelFormat: kCVPixelFormatType_OneComponent8,
+            ] as [CFString: Any],
+            kCGImageAuxiliaryDataInfoMetadata: gainMeta,
+        ]
+        CGImageDestinationAddAuxiliaryDataInfo(gainDst, kCGImageAuxiliaryDataTypeHDRGainMap, gainAux as CFDictionary)
+        XCTAssertTrue(CGImageDestinationFinalize(gainDst))
+        let gainBytes = gainJpeg as Data
+        let gainCheckSrc = try XCTUnwrap(CGImageSourceCreateWithData(gainBytes as CFData, nil))
+        XCTAssertNotNil(
+            CGImageSourceCopyAuxiliaryDataInfoAtIndex(gainCheckSrc, 0, kCGImageAuxiliaryDataTypeHDRGainMap),
+            "test fixture must contain an embedded HDRGainMap"
+        )
+
+        // 4a. strip_hdr_gain_map=true, preserve_exif=true -> removes HDRGainMap, preserves EXIF & orientation.
+        var noGainPtr: UnsafeMutablePointer<UInt8>?
+        let noGainLen = gainBytes.withUnsafeBytes { raw in
+            nve_camera_apple_sanitize_photo_data(
+                raw.bindMemory(to: UInt8.self).baseAddress, gainBytes.count, true, true, 95, &noGainPtr
+            )
+        }
+        defer { nve_camera_apple_free_bytes(noGainPtr) }
+        XCTAssertGreaterThan(noGainLen, 0)
+        let noGainData = Data(bytes: try XCTUnwrap(noGainPtr), count: noGainLen)
+        let noGainSrc = try XCTUnwrap(CGImageSourceCreateWithData(noGainData as CFData, nil))
+        XCTAssertNil(
+            CGImageSourceCopyAuxiliaryDataInfoAtIndex(noGainSrc, 0, kCGImageAuxiliaryDataTypeHDRGainMap),
+            "HDRGainMap must be stripped when strip_hdr_gain_map=true"
+        )
+        var noGainExif = NveCameraApplePhotoExif()
+        noGainData.withUnsafeBytes { raw in
+            nve_camera_apple_extract_photo_exif(raw.bindMemory(to: UInt8.self).baseAddress, noGainData.count, &noGainExif)
+        }
+        XCTAssertEqual(noGainExif.orientation_deg, 90)
+        XCTAssertEqual(noGainExif.iso, 400.0, accuracy: 0.5)
+
+        // 4b. strip_hdr_gain_map=false, preserve_exif=false -> strips EXIF while preserving HDRGainMap.
+        var keepGainPtr: UnsafeMutablePointer<UInt8>?
+        let keepGainLen = gainBytes.withUnsafeBytes { raw in
+            nve_camera_apple_sanitize_photo_data(
+                raw.bindMemory(to: UInt8.self).baseAddress, gainBytes.count, false, false, 95, &keepGainPtr
+            )
+        }
+        defer { nve_camera_apple_free_bytes(keepGainPtr) }
+        XCTAssertGreaterThan(keepGainLen, 0)
+        let keepGainData = Data(bytes: try XCTUnwrap(keepGainPtr), count: keepGainLen)
+        let keepGainSrc = try XCTUnwrap(CGImageSourceCreateWithData(keepGainData as CFData, nil))
+        XCTAssertNotNil(
+            CGImageSourceCopyAuxiliaryDataInfoAtIndex(keepGainSrc, 0, kCGImageAuxiliaryDataTypeHDRGainMap),
+            "HDRGainMap must survive EXIF stripping when strip_hdr_gain_map=false"
+        )
+        var keepGainExif = NveCameraApplePhotoExif()
+        keepGainData.withUnsafeBytes { raw in
+            nve_camera_apple_extract_photo_exif(raw.bindMemory(to: UInt8.self).baseAddress, keepGainData.count, &keepGainExif)
+        }
+        XCTAssertEqual(keepGainExif.iso, 0.0)
+        XCTAssertEqual(keepGainExif.orientation_deg, 90)
     }
 
     func testRawPlusJpegSiblingPathResolutionAndHeifFallbackExtension() throws {

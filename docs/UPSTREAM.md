@@ -269,6 +269,12 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Observed**: Enabling `hyper/http2` + `hyper-util/server-auto` in `packages/framework/http-hyper` (required for production HTTP/2 live Declarative Shadow DOM streaming in `nve-sync-server` without HTTP/1.1 6-connection browser deadlocks) pulls `h2 0.4.21`, which unconditionally depends on `fnv 1.0.7` for internal HTTP/2 stream-ID `HashMap`s with no Cargo feature to swap hashers.
   - **Mitigation**: `packages/tools/arch-invariants/src/rpc_dag.rs` (`check_zero_fnv_crate_dep`) narrows the exemption strictly to the upstream `h2 -> fnv` edge on optional HTTP/2 server transport crates (`packages/framework/http-hyper`, `packages/framework/sync-server`, `packages/framework/ssr`, and `examples/*/server`) ONLY when every active non-dev incoming edge into `fnv` comes exclusively from `h2`. Direct `fnv` dependencies, all other transitive `fnv` edges, all core/backend/module/client/sans-I/O crates, and source-level non-`xxh64` hash implementations remain strictly forbidden.
 
+### macOS Continuity Camera (`AVCapturePhotoOutput`, macOS 27 + iOS 27.2.1 iPhone 15 Pro Max)
+
+- **Embedded `kCGImageAuxiliaryDataTypeHDRGainMap` is unrotated and uncropped relative to the primary JPEG**
+  - **Observed**: Capturing a still photo via `AVCapturePhotoOutput` (`[photo fileDataRepresentation]`) from Continuity Camera (which reports `deviceType == AVCaptureDeviceTypeExternal`, not `.continuityCamera`) produces an upright, cropped primary JPEG (`1920×1440`, `Orientation: 1`), while the appended MPF `kCGImageAuxiliaryDataTypeHDRGainMap` (`960×720`, `HDRGainMapHeadroom ≈ 4.7×`) retains the raw 90°-rotated, uncropped sensor frame. On HDR/XDR displays, Preview/Finder/Chromium composite the rotated gain map over the upright image, producing a sideways "burn-in" ghost.
+  - **Mitigation**: `packages/modules/camera/apple/Sources/NveCameraAppleCore/nve_camera_apple_photo_exif.m` (`nve_cam_apple_sanitize_photo_data_ns`) strips `kCGImageAuxiliaryDataTypeHDRGainMap` (preserving EXIF when `preserve_exif` is enabled and taking a zero-copy fast path when no gain map is present) unconditionally on macOS (`TARGET_OS_OSX`) and whenever `!opts->enable_hdr` on iOS; covered by `testExifExtractionAndOrientationPreservingStripping` in `NveCameraAppleTests.swift`.
+
 ### Chromium / Blink (`@container` size queries)
 
 - **Lower range bounds match up to 1/64px early**

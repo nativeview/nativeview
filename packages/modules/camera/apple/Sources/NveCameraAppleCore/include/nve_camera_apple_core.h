@@ -58,6 +58,7 @@ extern "C" {
 #define nve_camera_apple_volume_available_bytes_checked nve_camera_apple_rs_volume_available_bytes_checked
 #define nve_camera_apple_extract_photo_exif nve_camera_apple_rs_extract_photo_exif
 #define nve_camera_apple_strip_exif_preserving_orientation nve_camera_apple_rs_strip_exif_preserving_orientation
+#define nve_camera_apple_sanitize_photo_data nve_camera_apple_rs_sanitize_photo_data
 #define nve_camera_apple_free_bytes nve_camera_apple_rs_free_bytes
 #define nve_camera_apple_resolve_photo_paths nve_camera_apple_rs_resolve_photo_paths
 #define nve_camera_apple_pick_video_pixel_format nve_camera_apple_rs_pick_video_pixel_format
@@ -221,6 +222,13 @@ void nve_camera_apple_extract_photo_exif(
 size_t nve_camera_apple_strip_exif_preserving_orientation(
     const uint8_t* data_ptr,
     size_t data_len,
+    uint8_t** out_ptr);
+size_t nve_camera_apple_sanitize_photo_data(
+    const uint8_t* data_ptr,
+    size_t data_len,
+    bool preserve_exif,
+    bool strip_hdr_gain_map,
+    uint8_t quality,
     uint8_t** out_ptr);
 void nve_camera_apple_free_bytes(uint8_t* ptr);
 void nve_camera_apple_resolve_photo_paths(

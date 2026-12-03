@@ -78,42 +78,71 @@ void nve_cam_apple_extract_photo_exif_ns(NSData* data, NveCameraApplePhotoExif* 
   CFRelease(src);
 }
 
-NSData* nve_cam_apple_strip_exif_if_needed(NSData* data, bool preserve_exif) {
-  if (preserve_exif || data == nil || data.length == 0u) return data;
+NSData* nve_cam_apple_sanitize_photo_data_ns(
+    NSData* data, bool preserve_exif, bool strip_hdr_gain_map, uint8_t quality) {
+  if (data == nil || data.length == 0u || (preserve_exif && !strip_hdr_gain_map)) {
+    return data;
+  }
   CGImageSourceRef src = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
   if (src == NULL) return data;
+
+  CFDictionaryRef gainInfo = NULL;
+  if (@available(macOS 11.0, iOS 14.1, *)) {
+    gainInfo = CGImageSourceCopyAuxiliaryDataInfoAtIndex(
+        src, 0, kCGImageAuxiliaryDataTypeHDRGainMap);
+  }
+  /* Fast path: when EXIF is kept and no HDR gain map is present, return original bytes verbatim
+   * without decoding or re-encoding. */
+  if (preserve_exif && gainInfo == NULL) {
+    CFRelease(src);
+    return data;
+  }
+
   CFStringRef uti = CGImageSourceGetType(src);
   if (uti == NULL) {
+    if (gainInfo != NULL) CFRelease(gainInfo);
     CFRelease(src);
     return data;
   }
-  NSDictionary* props =
-      (__bridge_transfer NSDictionary*)CGImageSourceCopyPropertiesAtIndex(src, 0, NULL);
-  NSNumber* orient = nve_read_orientation_prop(props);
 
-  NSMutableData* stripped = [NSMutableData dataWithCapacity:data.length];
+  NSMutableData* outData = [NSMutableData dataWithCapacity:data.length];
   CGImageDestinationRef dst =
-      CGImageDestinationCreateWithData((__bridge CFMutableDataRef)stripped, uti, 1, NULL);
+      CGImageDestinationCreateWithData((__bridge CFMutableDataRef)outData, uti, 1, NULL);
   if (dst == NULL) {
+    if (gainInfo != NULL) CFRelease(gainInfo);
     CFRelease(src);
     return data;
   }
-  NSMutableDictionary* cleanProps = [@{
-    (__bridge NSString*)kCGImagePropertyExifDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyExifAuxDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyGPSDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyIPTCDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyMakerAppleDictionary : (id)kCFNull,
-    (__bridge NSString*)kCGImagePropertyTIFFDictionary : (id)kCFNull,
-  } mutableCopy];
-  if (orient != nil && orient.intValue >= 1 && orient.intValue <= 8) {
-    cleanProps[(__bridge NSString*)kCGImagePropertyOrientation] = orient;
+
+  NSMutableDictionary* dstProps = [NSMutableDictionary dictionary];
+  const double q = (quality >= 1u && quality <= 100u) ? ((double)quality / 100.0) : 0.92;
+  dstProps[(__bridge NSString*)kCGImageDestinationLossyCompressionQuality] = @(q);
+  if (!preserve_exif) {
+    NSDictionary* props =
+        (__bridge_transfer NSDictionary*)CGImageSourceCopyPropertiesAtIndex(src, 0, NULL);
+    NSNumber* orient = nve_read_orientation_prop(props);
+    dstProps[(__bridge NSString*)kCGImagePropertyExifDictionary] = (id)kCFNull;
+    dstProps[(__bridge NSString*)kCGImagePropertyExifAuxDictionary] = (id)kCFNull;
+    dstProps[(__bridge NSString*)kCGImagePropertyGPSDictionary] = (id)kCFNull;
+    dstProps[(__bridge NSString*)kCGImagePropertyIPTCDictionary] = (id)kCFNull;
+    dstProps[(__bridge NSString*)kCGImagePropertyMakerAppleDictionary] = (id)kCFNull;
+    dstProps[(__bridge NSString*)kCGImagePropertyTIFFDictionary] = (id)kCFNull;
+    if (orient != nil && orient.intValue >= 1 && orient.intValue <= 8) {
+      dstProps[(__bridge NSString*)kCGImagePropertyOrientation] = orient;
+    }
   }
-  CGImageDestinationAddImageFromSource(dst, src, 0, (__bridge CFDictionaryRef)cleanProps);
+  CGImageDestinationAddImageFromSource(dst, src, 0, (__bridge CFDictionaryRef)dstProps);
+  if (!strip_hdr_gain_map && gainInfo != NULL) {
+    if (@available(macOS 11.0, iOS 14.1, *)) {
+      CGImageDestinationAddAuxiliaryDataInfo(
+          dst, kCGImageAuxiliaryDataTypeHDRGainMap, gainInfo);
+    }
+  }
   const bool ok = CGImageDestinationFinalize(dst);
+  if (gainInfo != NULL) CFRelease(gainInfo);
   CFRelease(dst);
   CFRelease(src);
-  return (ok && stripped.length > 0u) ? stripped : data;
+  return (ok && outData.length > 0u) ? outData : data;
 }
 
 void nve_cam_apple_resolve_photo_paths_ns(
@@ -182,20 +211,31 @@ void nve_camera_apple_extract_photo_exif(
   }
 }
 
-size_t nve_camera_apple_strip_exif_preserving_orientation(
-    const uint8_t* data_ptr, size_t data_len, uint8_t** out_ptr) {
+size_t nve_camera_apple_sanitize_photo_data(
+    const uint8_t* data_ptr,
+    size_t data_len,
+    bool preserve_exif,
+    bool strip_hdr_gain_map,
+    uint8_t quality,
+    uint8_t** out_ptr) {
   if (out_ptr != NULL) *out_ptr = NULL;
   if (data_ptr == NULL || data_len == 0u || out_ptr == NULL) return 0u;
   @autoreleasepool {
     NSData* input = [NSData dataWithBytesNoCopy:(void*)data_ptr length:data_len freeWhenDone:NO];
-    NSData* stripped = nve_cam_apple_strip_exif_if_needed(input, false);
-    if (stripped == nil || stripped.length == 0u) return 0u;
-    uint8_t* buf = (uint8_t*)malloc(stripped.length);
+    NSData* out =
+        nve_cam_apple_sanitize_photo_data_ns(input, preserve_exif, strip_hdr_gain_map, quality);
+    if (out == nil || out.length == 0u) return 0u;
+    uint8_t* buf = (uint8_t*)malloc(out.length);
     if (buf == NULL) return 0u;
-    memcpy(buf, stripped.bytes, stripped.length);
+    memcpy(buf, out.bytes, out.length);
     *out_ptr = buf;
-    return stripped.length;
+    return out.length;
   }
+}
+
+size_t nve_camera_apple_strip_exif_preserving_orientation(
+    const uint8_t* data_ptr, size_t data_len, uint8_t** out_ptr) {
+  return nve_camera_apple_sanitize_photo_data(data_ptr, data_len, false, true, 92u, out_ptr);
 }
 
 void nve_camera_apple_free_bytes(uint8_t* ptr) {

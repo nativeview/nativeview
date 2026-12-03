@@ -22,6 +22,8 @@
 @property(nonatomic, copy) NSString* targetRawPath;
 @property(nonatomic, assign) NveHybridPhotoCaptureFormat format;
 @property(nonatomic, assign) bool preserveExif;
+@property(nonatomic, assign) bool stripHdrGainMap;
+@property(nonatomic, assign) uint8_t captureQuality;
 @property(nonatomic, assign) bool isMirrored;
 @property(nonatomic, assign) uint16_t orientationDeg;
 @property(nonatomic, copy) NSString* savedMainPath;
@@ -136,7 +138,9 @@
 #endif
     NveCameraApplePhotoExif exif;
     nve_cam_apple_extract_photo_exif_ns(rawData, &exif);
-    NSData* writeData = isRaw ? rawData : nve_cam_apple_strip_exif_if_needed(rawData, self.preserveExif);
+    NSData* writeData = isRaw ? rawData
+                              : nve_cam_apple_sanitize_photo_data_ns(
+                                    rawData, self.preserveExif, self.stripHdrGainMap, self.captureQuality);
 
     NSString* outPath = isRaw ? self.targetRawPath : self.targetMainPath;
     if (outPath.length == 0u) {
@@ -565,6 +569,15 @@ NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
   op.targetRawPath = targetRaw;
   op.format = opts->format;
   op.preserveExif = opts->preserve_exif;
+#if TARGET_OS_OSX
+  /* macOS Continuity Camera (iPhone `AVCaptureDeviceTypeExternal`) embeds a 90°-rotated,
+   * uncropped `kCGImageAuxiliaryDataTypeHDRGainMap` mismatched to the upright primary JPEG
+   * (docs/UPSTREAM.md). Strip gain maps on macOS; cameras without one take the zero-copy fast path. */
+  op.stripHdrGainMap = true;
+#else
+  op.stripHdrGainMap = !opts->enable_hdr;
+#endif
+  op.captureQuality = opts->quality;
   op.isMirrored = is_mirrored;
   op.orientationDeg = orientation_deg;
   op.onRelease = on_release;

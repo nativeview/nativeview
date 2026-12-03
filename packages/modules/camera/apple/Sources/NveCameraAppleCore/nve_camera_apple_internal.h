@@ -139,7 +139,7 @@
 #define nve_cam_apple_photo_cancel_op nve_cam_apple_rs_photo_cancel_op
 #define nve_cam_apple_photo_op_req_id nve_cam_apple_rs_photo_op_req_id
 #define nve_cam_apple_extract_photo_exif_ns nve_cam_apple_rs_extract_photo_exif_ns
-#define nve_cam_apple_strip_exif_if_needed nve_cam_apple_rs_strip_exif_if_needed
+#define nve_cam_apple_sanitize_photo_data_ns nve_cam_apple_rs_sanitize_photo_data_ns
 #define nve_cam_apple_resolve_photo_paths_ns nve_cam_apple_rs_resolve_photo_paths_ns
 #endif
 
@@ -434,7 +434,8 @@ void nve_cam_apple_session_cancel_rec_sync(NveCameraAppleSessionObj* session);
 
 /* Photo & ARC-managed recorder internals. */
 void nve_cam_apple_extract_photo_exif_ns(NSData* data, NveCameraApplePhotoExif* out);
-NSData* nve_cam_apple_strip_exif_if_needed(NSData* data, bool preserve_exif);
+NSData* nve_cam_apple_sanitize_photo_data_ns(
+    NSData* data, bool preserve_exif, bool strip_hdr_gain_map, uint8_t quality);
 void nve_cam_apple_resolve_photo_paths_ns(
     NSString* requestedPath,
     NveHybridPhotoCaptureFormat format,
