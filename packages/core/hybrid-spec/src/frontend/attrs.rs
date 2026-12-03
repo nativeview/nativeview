@@ -47,7 +47,7 @@ pub(super) mod keys {
         "interface_id",
         "c_name",
     ];
-    pub const VIEW: &[&str] = &["name", "binding", "interface_id"];
+    pub const VIEW: &[&str] = &["name", "binding", "interface_id", "symbol"];
     pub const PROP: &[&str] = &["default"];
     pub const NONE: &[&str] = &[];
 }

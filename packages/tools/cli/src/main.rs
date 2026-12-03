@@ -81,13 +81,20 @@ pub(crate) enum Commands {
         trace: Option<PathBuf>,
     },
     /// Run the 2-tier hot-reload daemon (`nve dev`) or query/wait on a running session (`nve dev wait`, `nve dev status`).
+    #[command(subcommand_precedence_over_arg = true)]
     Dev {
         #[command(subcommand)]
         action: Option<DevAction>,
-        /// Crate/package name of the cdylib app to watch and hot-rebuild (defaults to `nve-studio-workspace`).
-        #[arg(long)]
+        /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or `nve-studio-workspace`).
+        #[arg(value_name = "APP_PATH")]
+        app_path: Option<PathBuf>,
+        /// Crate/package name of the cdylib app to watch and hot-rebuild (defaults to cwd or `nve-studio-workspace`).
+        #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Directory(ies) to watch for Rust source changes (repeatable; defaults to transitive workspace path deps of `--package`).
+        /// Override NVE SDK checkout root (defaults to `$NVE_SDK_ROOT` or dependency/ancestor discovery).
+        #[arg(long)]
+        sdk_root: Option<PathBuf>,
+        /// Directory(ies) to watch for Rust source changes (repeatable; defaults to app + transitive path deps).
         #[arg(long)]
         watch: Vec<PathBuf>,
         /// Bind address for the hot-reload WebSocket server (`0.0.0.0` allows LAN/phone clients).
@@ -96,14 +103,13 @@ pub(crate) enum Commands {
         /// WebSocket port for Tier-1/Tier-2 hot-reload clients (`0` selects an ephemeral port).
         #[arg(long, default_value_t = 8089)]
         port: u16,
-        /// Rebuild the `nve-web-shell` WASM dev bundle (`hosts/web-shell/pkg/dev/`) on save and
-        /// serve `hosts/web-shell` on `--web-port` (bare URLs open the dev bundle wired to `--port`).
+        /// Rebuild and serve the app's Web WASM bundle on save (`hosts/web-shell` for workspace apps or standalone `[features] web` PWA).
         #[arg(long, default_value_t = false)]
         web: bool,
-        /// HTTP port serving `hosts/web-shell` while the Web WASM dev bundle is rebuilt.
+        /// HTTP port serving the Web dev bundle while rebuilt on save.
         #[arg(long, default_value_t = 8088)]
         web_port: u16,
-        /// Skip rebuilding the `nve-web-shell` WASM dev bundle (`hosts/web-shell/pkg/dev/`) on save.
+        /// Skip rebuilding and serving the Web WASM dev bundle on save.
         #[arg(long, default_value_t = false)]
         no_web: bool,
         /// Launch the live cross-platform desktop preview window (`nve-skia-shell`) connected to this daemon.
@@ -326,7 +332,7 @@ pub(crate) enum DevAction {
         /// Optional edited file path(s) to verify against watched roots and force-scan immediately.
         paths: Vec<PathBuf>,
         /// Target a specific package session when multiple `nve dev` daemons run in this worktree.
-        #[arg(long)]
+        #[arg(long, short = 'p')]
         package: Option<String>,
         /// Maximum time to wait in milliseconds before returning exit code 2.
         #[arg(long, default_value_t = 30_000)]
@@ -344,7 +350,7 @@ pub(crate) enum DevAction {
     /// Show the live worktree-scoped `nve dev` session endpoints, pair URI, and connected hosts.
     Status {
         /// Target a specific package session when multiple `nve dev` daemons run in this worktree.
-        #[arg(long)]
+        #[arg(long, short = 'p')]
         package: Option<String>,
         /// Emit machine-readable JSON output.
         #[arg(long, default_value_t = false)]
@@ -365,7 +371,9 @@ fn main() {
         } => bench::cmd_bench(action, rows, frames, trace),
         Commands::Dev {
             action,
+            app_path,
             package,
+            sdk_root,
             watch,
             host,
             port,
@@ -378,58 +386,85 @@ fn main() {
             pair_ws_port,
             pair_token,
             auto_ports,
-        } => match action {
-            Some(DevAction::Wait {
-                paths,
-                package: wait_pkg,
-                timeout_ms,
-                wait_for,
-                require_host,
-                json,
-            }) => {
-                let (repo_root, target_dir) = resolve_dev_client_workspace_dirs();
-                let eff_pkg = wait_pkg.as_deref().or(package.as_deref());
-                let code = dev_wait::run_dev_wait(
-                    &target_dir,
-                    &repo_root,
-                    eff_pkg,
+        } => {
+            if let Some(ref act) = action
+                && let Err(err) = dev_wait::validate_dev_subcommand_flags(
+                    act,
+                    sdk_root.as_ref(),
+                    &watch,
+                    &host,
+                    port,
+                    web,
+                    web_port,
+                    no_web,
+                    skia,
+                    pair,
+                    pair_udp_port,
+                    pair_ws_port,
+                    pair_token.as_deref(),
+                    auto_ports,
+                )
+            {
+                eprintln!("error: {err}");
+                std::process::exit(2);
+            }
+            match action {
+                Some(DevAction::Wait {
                     paths,
+                    package: wait_pkg,
                     timeout_ms,
                     wait_for,
                     require_host,
                     json,
-                );
-                if code != 0 {
-                    std::process::exit(code);
+                }) => {
+                    let (repo_root, target_dir) =
+                        dev_wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &paths);
+                    let eff_pkg = wait_pkg.as_deref().or(package.as_deref());
+                    let code = dev_wait::run_dev_wait(
+                        &target_dir,
+                        &repo_root,
+                        eff_pkg,
+                        paths,
+                        timeout_ms,
+                        wait_for,
+                        require_host,
+                        json,
+                    );
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
                 }
-            }
-            Some(DevAction::Status {
-                package: status_pkg,
-                json,
-            }) => {
-                let (repo_root, target_dir) = resolve_dev_client_workspace_dirs();
-                let eff_pkg = status_pkg.as_deref().or(package.as_deref());
-                let code = dev_wait::run_dev_status(&target_dir, &repo_root, eff_pkg, json);
-                if code != 0 {
-                    std::process::exit(code);
+                Some(DevAction::Status {
+                    package: status_pkg,
+                    json,
+                }) => {
+                    let (repo_root, target_dir) =
+                        dev_wait::resolve_dev_client_workspace_dirs(app_path.as_deref(), &[]);
+                    let eff_pkg = status_pkg.as_deref().or(package.as_deref());
+                    let code = dev_wait::run_dev_status(&target_dir, &repo_root, eff_pkg, json);
+                    if code != 0 {
+                        std::process::exit(code);
+                    }
                 }
+                None => dev::cmd_dev(DevOptions {
+                    app_path,
+                    package,
+                    sdk_root,
+                    watch,
+                    host,
+                    port,
+                    web,
+                    web_port,
+                    no_web,
+                    skia,
+                    pair,
+                    pair_udp_port,
+                    pair_ws_port,
+                    pair_token,
+                    auto_ports,
+                }),
             }
-            None => dev::cmd_dev(DevOptions {
-                package: package.unwrap_or_else(|| "nve-studio-workspace".to_owned()),
-                watch,
-                host,
-                port,
-                web,
-                web_port,
-                no_web,
-                skia,
-                pair,
-                pair_udp_port,
-                pair_ws_port,
-                pair_token,
-                auto_ports,
-            }),
-        },
+        }
         Commands::Pair {
             dylib,
             package,
@@ -552,19 +587,6 @@ fn main() {
             env_hash,
         }),
     }
-}
-
-fn resolve_dev_client_workspace_dirs() -> (PathBuf, PathBuf) {
-    if let Some(fast) = dev_session::fast_workspace_and_target_dir() {
-        return fast;
-    }
-    let meta = cargo_env::load_cargo_metadata(None).ok();
-    let repo_root = cargo_env::workspace_root_from_meta(meta.as_ref());
-    let target_dir = meta
-        .as_ref()
-        .map(|m| m.target_directory.clone())
-        .unwrap_or_else(|| cargo_env::resolve_cargo_target_dir_or_fallback(&repo_root));
-    (repo_root, target_dir)
 }
 
 #[cfg(test)]

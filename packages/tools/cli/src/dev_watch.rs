@@ -1,74 +1,58 @@
 //! Source-watch helper utilities and RSX change classification for `nve dev`.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crossbeam_channel::Receiver;
 use nve_engine::HotPatchMsg;
 
-use crate::cargo_diag;
-use crate::cargo_env::{self, CargoMetadata};
+use crate::cargo_env::{self, AppContext};
 use crate::rsx_diff;
 
 pub(crate) fn dylib_path_for_package_in(target_dir: &Path, package: &str) -> PathBuf {
     cargo_env::dylib_path_in(target_dir, package, false)
 }
 
-pub(crate) fn default_watch_dir_for_package_in(
-    meta: Option<&CargoMetadata>,
-    package: &str,
-) -> PathBuf {
-    if let Some(m) = meta
-        && let Some(src) = cargo_env::package_src_dir_in(m, package)
-    {
-        return src;
-    }
-    match package {
-        "nve-studio-workspace" => PathBuf::from("examples/studio-workspace/src"),
-        "nve-example-kitchen-sink" => PathBuf::from("examples/kitchen-sink/src"),
-        other => {
-            let stripped = other
-                .strip_prefix("nve-example-")
-                .or_else(|| other.strip_prefix("nve-"))
-                .unwrap_or(other);
-            let backend_stripped = stripped.strip_prefix("backend-").unwrap_or(stripped);
-            for candidate in [
-                format!("examples/{stripped}/src"),
-                format!("packages/core/{stripped}/src"),
-                format!("packages/backends/{backend_stripped}/src"),
-                format!("packages/framework/{stripped}/src"),
-                format!("packages/tools/{stripped}/src"),
-                format!("packages/modules/{stripped}/src"),
-            ] {
-                let path = PathBuf::from(candidate);
-                if path.exists() {
-                    return path;
-                }
-            }
-            PathBuf::from("examples")
-        }
-    }
-}
-
+/// Resolves canonicalized, deduplicated watch roots for `nve dev`:
+/// - Uses explicit `--watch` directories when provided.
+/// - Otherwise watches `app.manifest_dir/src` (falling back to `app.manifest_dir` if `src/` does
+///   not exist), every transitive non-dev `app.path_deps` crate's `src/` directory, and any
+///   optional `extra_paths` (standalone web asset directory or explicit `web.root = "."` files).
 pub(crate) fn resolve_watch_roots(
     explicit: &[PathBuf],
-    meta: Option<&CargoMetadata>,
-    package: &str,
+    app: &AppContext,
+    extra_paths: &[PathBuf],
 ) -> Vec<PathBuf> {
-    let raw = if !explicit.is_empty() {
-        explicit.to_vec()
-    } else if let Some(m) = meta {
-        let dep_roots = cargo_diag::workspace_dep_watch_roots_from_meta(m, package);
-        if !dep_roots.is_empty() {
-            dep_roots
-        } else {
-            vec![default_watch_dir_for_package_in(Some(m), package)]
-        }
+    let mut raw = Vec::new();
+    if !explicit.is_empty() {
+        raw.extend(explicit.iter().cloned());
     } else {
-        vec![default_watch_dir_for_package_in(None, package)]
-    };
-    raw.into_iter()
-        .map(|p| rsx_diff::cache::canonicalize_preserving_missing(&p))
-        .collect()
+        let app_src = app.manifest_dir.join("src");
+        if app_src.is_dir() {
+            raw.push(app_src);
+        } else {
+            raw.push(app.manifest_dir.clone());
+        }
+        for dep_dir in &app.path_deps {
+            let dep_src = dep_dir.join("src");
+            if dep_src.is_dir() {
+                raw.push(dep_src);
+            }
+        }
+        for extra in extra_paths {
+            if extra.is_dir() || extra.is_file() {
+                raw.push(extra.clone());
+            }
+        }
+    }
+
+    let mut roots = Vec::with_capacity(raw.len());
+    for p in raw {
+        let canon = rsx_diff::cache::canonicalize_preserving_missing(&p);
+        if !roots.contains(&canon) {
+            roots.push(canon);
+        }
+    }
+    roots
 }
 
 pub(crate) fn ws_bind_addr(host: &str, port: u16) -> String {
@@ -113,14 +97,57 @@ pub(crate) fn should_trigger_rebuild(kind: &notify::EventKind) -> bool {
         || kind.is_remove()
 }
 
-pub(crate) fn is_relevant_source_path(path: &Path) -> bool {
+/// Returns `true` for build-output / VCS / hidden directory components that must never trigger
+/// `nve dev` rebuild loops.
+pub(crate) fn is_ignored_dir_component(name: &str) -> bool {
+    matches!(name, "target" | ".git" | "dist" | "node_modules" | "pkg") || name.starts_with('.')
+}
+
+fn has_ignored_ancestor_dir(path: &Path) -> bool {
+    let Some(parent) = path.parent() else {
+        return false;
+    };
+    parent.components().any(|c| match c {
+        Component::Normal(os) => os.to_str().is_some_and(is_ignored_dir_component),
+        _ => false,
+    })
+}
+
+/// Returns `true` when `path` is a relevant source/asset file that should trigger a watch event,
+/// rejecting temp/hidden files, ignored subdirectories (`target`, `.git`, `dist`, `node_modules`,
+/// `pkg`, `.*`) relative to the enclosing watch root, and anything under `excluded_dirs` (such as
+/// `app.target_directory` or the active web output directory).
+pub(crate) fn is_relevant_source_path_in(
+    path: &Path,
+    watch_roots: &[PathBuf],
+    excluded_dirs: &[PathBuf],
+) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
-    !(name.starts_with('.')
+    if name.starts_with('.')
         || name.ends_with('~')
         || name.ends_with(".swp")
-        || name.ends_with(".tmp"))
+        || name.ends_with(".tmp")
+    {
+        return false;
+    }
+    if excluded_dirs.iter().any(|ex| path.starts_with(ex)) {
+        return false;
+    }
+    // Check directory components relative to the deepest matching watch root so dot-prefixed
+    // worktree ancestors (e.g. `~/.t3/worktrees/...`) do not reject watched files.
+    let best_rel = watch_roots
+        .iter()
+        .filter_map(|root| path.strip_prefix(root).ok())
+        .min_by_key(|rel| rel.components().count());
+    let inspect = best_rel.unwrap_or(path);
+    !has_ignored_ancestor_dir(inspect)
+}
+
+#[cfg(test)]
+pub(crate) fn is_relevant_source_path(path: &Path) -> bool {
+    is_relevant_source_path_in(path, &[], &[])
 }
 
 pub(crate) fn make_dylib_reload_msg(
@@ -135,23 +162,31 @@ pub(crate) fn make_dylib_reload_msg(
     }
 }
 
-pub(crate) fn collect_relevant_paths(event: &notify::Event, out: &mut Vec<PathBuf>) {
+pub(crate) fn collect_relevant_paths(
+    event: &notify::Event,
+    watch_roots: &[PathBuf],
+    excluded_dirs: &[PathBuf],
+    out: &mut Vec<PathBuf>,
+) {
     if !should_trigger_rebuild(&event.kind) {
         return;
     }
     for p in &event.paths {
-        if is_relevant_source_path(p) {
-            let canon = rsx_diff::cache::canonicalize_preserving_missing(p);
-            if !out.contains(&canon) {
-                out.push(canon);
-            }
+        let canon = rsx_diff::cache::canonicalize_preserving_missing(p);
+        if is_relevant_source_path_in(&canon, watch_roots, excluded_dirs) && !out.contains(&canon) {
+            out.push(canon);
         }
     }
 }
 
-pub(crate) fn drain_notify_events(rx: &Receiver<notify::Result<notify::Event>>, out: &mut Vec<PathBuf>) {
+pub(crate) fn drain_notify_events(
+    rx: &Receiver<notify::Result<notify::Event>>,
+    watch_roots: &[PathBuf],
+    excluded_dirs: &[PathBuf],
+    out: &mut Vec<PathBuf>,
+) {
     while let Ok(Ok(extra)) = rx.try_recv() {
-        collect_relevant_paths(&extra, out);
+        collect_relevant_paths(&extra, watch_roots, excluded_dirs, out);
     }
 }
 

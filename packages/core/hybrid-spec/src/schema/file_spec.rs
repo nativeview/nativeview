@@ -80,7 +80,8 @@ impl HybridFileSpec {
         if let Some(ns) = &self.namespace
             && !ns.trim().is_empty()
         {
-            return to_pascal_case(ns);
+            let tail = ns.rsplit('.').next().unwrap_or(ns);
+            return to_pascal_case(tail);
         }
         if let Some(m) = self.modules.first() {
             return to_pascal_case(&m.name);
@@ -100,6 +101,18 @@ impl HybridFileSpec {
     /// snake_case stem used for Rust/Dart/TS generated filenames (`<stem>_hybrid.rs`, etc.).
     pub fn stem_snake(&self) -> String {
         to_snake_case(&self.stem_pascal())
+    }
+
+    /// Java/Kotlin package name derived from `namespace`.
+    /// Dotted namespaces (e.g. `"dev.nve.components"`) are kept verbatim; single-segment
+    /// namespaces (e.g. `"acme_media"`) are scoped under `"dev.nve.<snake>"`; omitted namespaces
+    /// default to `"dev.nve.components"`.
+    pub fn android_package(&self) -> String {
+        match self.namespace.as_deref().map(str::trim) {
+            Some(ns) if !ns.is_empty() && ns.contains('.') => ns.to_owned(),
+            Some(ns) if !ns.is_empty() => format!("dev.nve.{}", to_snake_case(ns)),
+            _ => "dev.nve.components".to_owned(),
+        }
     }
 
     /// Deterministic file-wide 64-bit schema hash covering all items in order.
@@ -285,12 +298,116 @@ fn hash_struct(h: &mut Xxh64Hasher, s: &HybridStructSpec) {
     }
 }
 
-pub(super) fn hash_transitive_types(
-    h: &mut Xxh64Hasher,
+impl HybridViewSpec {
+    /// Interface ID: returns `explicit_interface_id` when set, otherwise a deterministic ID
+    /// in the reserved hybrid range (`>= 0x1000_0000`).
+    pub fn interface_id(&self) -> InterfaceId {
+        self.explicit_interface_id
+            .unwrap_or_else(|| compute_hybrid_interface_id("view", &self.name))
+    }
+
+    /// Deterministic, collision-free C vtable entry-point symbol for exporting this view.
+    ///
+    /// Uses `symbol` if explicitly provided; otherwise `"nve_get_interface"` when `file` declares
+    /// at most one view, or `"nve_get_interface_<snake_name>"` when `file` declares multiple views.
+    pub fn vtable_symbol(&self, file: &HybridFileSpec) -> String {
+        if let Some(sym) = self.symbol.as_deref().filter(|s| !s.is_empty()) {
+            return sym.to_owned();
+        }
+        if file.views.len() <= 1 {
+            "nve_get_interface".to_owned()
+        } else {
+            format!("nve_get_interface_{}", to_snake_case(&self.name))
+        }
+    }
+
+    /// Collects all transitively referenced enums (in declaration order) and structs (in
+    /// topological dependency order) reachable from this view's props, events, and methods.
+    pub fn referenced_types<'a>(
+        &self,
+        file: &'a HybridFileSpec,
+    ) -> (Vec<&'a HybridEnumSpec>, Vec<&'a HybridStructSpec>) {
+        let mut pending_structs = BTreeSet::new();
+        let mut seen_enums = BTreeSet::new();
+        for p in &self.props {
+            p.ty.collect_refs(&mut pending_structs, &mut seen_enums);
+        }
+        for ev in &self.events {
+            for param in &ev.params {
+                param.ty.collect_refs(&mut pending_structs, &mut seen_enums);
+            }
+        }
+        for m in &self.methods {
+            for param in &m.params {
+                param.ty.collect_refs(&mut pending_structs, &mut seen_enums);
+            }
+            m.return_type
+                .collect_refs(&mut pending_structs, &mut seen_enums);
+        }
+        let (seen_structs, seen_enums) =
+            expand_transitive_refs(file, pending_structs, seen_enums);
+        let enums = file
+            .enums
+            .iter()
+            .filter(|e| seen_enums.contains(e.name.as_str()))
+            .collect();
+        let structs = file
+            .structs_topological()
+            .into_iter()
+            .filter(|s| seen_structs.contains(s.name.as_str()))
+            .collect();
+        (enums, structs)
+    }
+
+    /// Deterministic XXH64 schema hash covering this view's props, events, methods,
+    /// and all transitively referenced structs and enums.
+    pub fn schema_hash(&self, file: &HybridFileSpec) -> u64 {
+        let mut h = Xxh64Hasher::new(0);
+        hash_str(&mut h, "nve.hybrid.view.v2");
+        hash_str(&mut h, &self.name);
+        hash_str(&mut h, self.binding.as_str());
+        if let Some(id) = self.explicit_interface_id {
+            hash_str(&mut h, "iface_id");
+            h.update(&id.raw().to_le_bytes());
+        }
+        if let Some(sym) = &self.symbol {
+            hash_str(&mut h, "symbol");
+            hash_str(&mut h, sym);
+        }
+        let mut ref_structs = BTreeSet::new();
+        let mut ref_enums = BTreeSet::new();
+        for p in &self.props {
+            hash_str(&mut h, "prop");
+            hash_str(&mut h, &p.name);
+            hash_str(&mut h, &p.ty.canonical_signature());
+            if let Some(def) = &p.default_value {
+                hash_str(&mut h, &def.canonical_signature());
+            }
+            p.ty.collect_refs(&mut ref_structs, &mut ref_enums);
+        }
+        for ev in &self.events {
+            hash_str(&mut h, "event");
+            hash_str(&mut h, &ev.name);
+            h.update(&[u8::from(ev.retained)]);
+            for param in &ev.params {
+                hash_str(&mut h, &param.name);
+                hash_str(&mut h, &param.ty.canonical_signature());
+                param.ty.collect_refs(&mut ref_structs, &mut ref_enums);
+            }
+        }
+        for m in &self.methods {
+            hash_method(&mut h, m, &mut ref_structs, &mut ref_enums);
+        }
+        hash_transitive_types(&mut h, file, ref_structs, ref_enums);
+        h.digest()
+    }
+}
+
+fn expand_transitive_refs(
     file: &HybridFileSpec,
     mut pending_structs: BTreeSet<String>,
     mut seen_enums: BTreeSet<String>,
-) {
+) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut seen_structs = BTreeSet::new();
     while let Some(name) = pending_structs.pop_first() {
         if !seen_structs.insert(name.clone()) {
@@ -308,6 +425,16 @@ pub(super) fn hash_transitive_types(
             }
         }
     }
+    (seen_structs, seen_enums)
+}
+
+pub(super) fn hash_transitive_types(
+    h: &mut Xxh64Hasher,
+    file: &HybridFileSpec,
+    pending_structs: BTreeSet<String>,
+    seen_enums: BTreeSet<String>,
+) {
+    let (seen_structs, seen_enums) = expand_transitive_refs(file, pending_structs, seen_enums);
     for e_name in seen_enums {
         if let Some(e) = file.find_enum(&e_name) {
             hash_enum(h, e);

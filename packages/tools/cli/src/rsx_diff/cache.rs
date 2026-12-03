@@ -101,9 +101,14 @@ impl Baseline {
     }
 }
 
-/// Pre-build snapshot of watched `.rs` file contents so adopting baselines after a Tier-2 build
-/// never swallows edits saved while Cargo was compiling.
-pub type RsxSnapshot = HashMap<PathBuf, String>;
+/// Pre-build snapshot of watched `.rs` file contents and non-`.rs` web asset content hashes so
+/// adopting baselines after a Tier-2 build never swallows mid-build edits and never redundantly
+/// rebuilds unchanged non-`.rs` web assets on `ForceScan`.
+#[derive(Debug, Default)]
+pub struct RsxSnapshot {
+    rs_files: HashMap<PathBuf, String>,
+    asset_hashes: HashMap<PathBuf, u64>,
+}
 
 /// Canonicalizes `path`, falling back to canonicalizing the nearest existing ancestor when
 /// `path` was deleted (fixes macOS `/var` vs `/private/var` mismatches on deleted files).
@@ -129,7 +134,29 @@ pub fn canonicalize_preserving_missing(path: &Path) -> PathBuf {
     path.to_path_buf()
 }
 
-fn visit_rs_files(dir: &Path, f: &mut impl FnMut(PathBuf)) {
+fn is_ignored_dir_name(name: &str) -> bool {
+    matches!(name, "target" | ".git" | "dist" | "node_modules" | "pkg") || name.starts_with('.')
+}
+
+fn is_ignored_file_name(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+        return true;
+    };
+    name.starts_with('.') || name.ends_with('~') || name.ends_with(".swp") || name.ends_with(".tmp")
+}
+
+fn is_excluded_dir(path: &Path, excluded_dirs: &[PathBuf]) -> bool {
+    if excluded_dirs.is_empty() {
+        return false;
+    }
+    let canon = canonicalize_preserving_missing(path);
+    excluded_dirs.iter().any(|ex| canon.starts_with(ex))
+}
+
+fn visit_rs_files(dir: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(PathBuf)) {
+    if is_excluded_dir(dir, excluded_dirs) {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -137,22 +164,57 @@ fn visit_rs_files(dir: &Path, f: &mut impl FnMut(PathBuf)) {
         let path = entry.path();
         if path.is_dir() {
             if let Some(name) = path.file_name().and_then(|n| n.to_str())
-                && (name == "target" || name.starts_with('.'))
+                && is_ignored_dir_name(name)
             {
                 continue;
             }
-            visit_rs_files(&path, f);
+            visit_rs_files(&path, excluded_dirs, f);
         } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
             f(path);
         }
     }
 }
 
-/// Baselines of every watched `.rs` file plus per-path hashes of the last attempted build so
-/// failed Tier-2 builds don't loop on unchanged broken files.
+fn visit_asset_files(path: &Path, excluded_dirs: &[PathBuf], f: &mut impl FnMut(PathBuf)) {
+    if path.is_file() {
+        if path.extension().and_then(|e| e.to_str()) != Some("rs")
+            && !is_ignored_file_name(path)
+            && !is_excluded_dir(path, excluded_dirs)
+        {
+            f(path.to_path_buf());
+        }
+        return;
+    }
+    if !path.is_dir() || is_excluded_dir(path, excluded_dirs) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(path) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let child = entry.path();
+        if child.is_dir() {
+            if let Some(name) = child.file_name().and_then(|n| n.to_str())
+                && is_ignored_dir_name(name)
+            {
+                continue;
+            }
+            visit_asset_files(&child, excluded_dirs, f);
+        } else if child.extension().and_then(|e| e.to_str()) != Some("rs")
+            && !is_ignored_file_name(&child)
+        {
+            f(child);
+        }
+    }
+}
+
+/// Baselines of every watched `.rs` file, content hashes of watched non-`.rs` web assets, and
+/// per-path hashes of the last attempted build so failed Tier-2 builds and repeated `ForceScan`
+/// calls don't loop on unchanged files.
 #[derive(Debug, Default)]
 pub struct RsxWatchCache {
     files: HashMap<PathBuf, Baseline>,
+    asset_hashes: HashMap<PathBuf, u64>,
     last_attempted_hashes: HashMap<PathBuf, Option<u64>>,
 }
 
@@ -162,12 +224,31 @@ impl RsxWatchCache {
     }
 
     /// Reads all `.rs` files under `roots` into an in-memory snapshot BEFORE starting `cargo build`.
+    #[cfg(test)]
     pub fn snapshot_roots(roots: &[PathBuf]) -> RsxSnapshot {
-        let mut snap = HashMap::new();
+        Self::snapshot_roots_with_assets(roots, &[], &[])
+    }
+
+    /// Reads all `.rs` files under `roots` and hashes all non-`.rs` asset files under
+    /// `asset_paths` (skipping ignored dirs and `excluded_dirs`) BEFORE starting a build.
+    pub fn snapshot_roots_with_assets(
+        roots: &[PathBuf],
+        asset_paths: &[PathBuf],
+        excluded_dirs: &[PathBuf],
+    ) -> RsxSnapshot {
+        let mut snap = RsxSnapshot::default();
         for root in roots {
-            visit_rs_files(root, &mut |path| {
+            visit_rs_files(root, excluded_dirs, &mut |path| {
                 if let Ok(src) = std::fs::read_to_string(&path) {
-                    snap.insert(normalize_cache_key(&path), src);
+                    snap.rs_files.insert(normalize_cache_key(&path), src);
+                }
+            });
+        }
+        for asset in asset_paths {
+            visit_asset_files(asset, excluded_dirs, &mut |path| {
+                if let Ok(bytes) = std::fs::read(&path) {
+                    snap.asset_hashes
+                        .insert(normalize_cache_key(&path), xxh64(&bytes, 0));
                 }
             });
         }
@@ -177,11 +258,16 @@ impl RsxWatchCache {
     /// Adopts a pre-build snapshot as the new Tier-1 good baseline after a successful Tier-2 build.
     pub fn adopt_snapshot(&mut self, snap: RsxSnapshot) {
         self.files.clear();
+        self.asset_hashes.clear();
         self.last_attempted_hashes.clear();
-        for (key, src) in snap {
+        for (key, src) in snap.rs_files {
             let hash = xxh64(src.as_bytes(), 0);
             self.last_attempted_hashes.insert(key.clone(), Some(hash));
             self.files.insert(key, Baseline::new(src));
+        }
+        for (key, hash) in snap.asset_hashes {
+            self.last_attempted_hashes.insert(key.clone(), Some(hash));
+            self.asset_hashes.insert(key, hash);
         }
     }
 
@@ -189,9 +275,12 @@ impl RsxWatchCache {
     /// last good Tier-1 RSX baselines) so repeated `nve dev wait` calls don't re-run Cargo on the
     /// same unchanged broken file.
     pub fn record_attempted_snapshot(&mut self, snap: &RsxSnapshot, extra_paths: &[PathBuf]) {
-        for (key, src) in snap {
+        for (key, src) in &snap.rs_files {
             self.last_attempted_hashes
                 .insert(key.clone(), Some(xxh64(src.as_bytes(), 0)));
+        }
+        for (key, &hash) in &snap.asset_hashes {
+            self.last_attempted_hashes.insert(key.clone(), Some(hash));
         }
         for p in extra_paths {
             let key = normalize_cache_key(p);
@@ -203,7 +292,7 @@ impl RsxWatchCache {
     /// Recursively loads all `.rs` files under `dir` as Tier-1 diff baselines (lexed lazily).
     #[cfg(test)]
     pub fn seed_dir(&mut self, dir: &Path) {
-        visit_rs_files(dir, &mut |path| {
+        visit_rs_files(dir, &[], &mut |path| {
             if let Ok(src) = std::fs::read_to_string(&path) {
                 let key = normalize_cache_key(&path);
                 let hash = xxh64(src.as_bytes(), 0);
@@ -240,6 +329,9 @@ impl RsxWatchCache {
         if let Some(attempted) = self.last_attempted_hashes.get(key) {
             return *attempted != disk_hash;
         }
+        if let Some(&asset_hash) = self.asset_hashes.get(key) {
+            return Some(asset_hash) != disk_hash;
+        }
         match (self.files.get(key), disk_bytes) {
             (Some(b), Some(bytes)) => b.src.as_bytes() != bytes,
             (Some(_), None) => true,
@@ -250,13 +342,27 @@ impl RsxWatchCache {
 
     /// Scans `roots` (or `filter` paths/directories when non-empty) on disk and returns every
     /// watched file whose content changed (or was deleted) since the last attempted cycle.
+    #[cfg(test)]
     pub fn disk_changed_paths(&self, roots: &[PathBuf], filter: &[PathBuf]) -> Vec<PathBuf> {
+        self.disk_changed_paths_with_assets(roots, &[], &[], filter)
+    }
+
+    /// Scans `.rs` files under `roots` and non-`.rs` web assets under `asset_paths` (or `filter`
+    /// paths/directories when non-empty) on disk and returns every changed/deleted file.
+    pub fn disk_changed_paths_with_assets(
+        &self,
+        roots: &[PathBuf],
+        asset_paths: &[PathBuf],
+        excluded_dirs: &[PathBuf],
+        filter: &[PathBuf],
+    ) -> Vec<PathBuf> {
         let mut changed = Vec::new();
         let mut check_single = |path: &Path| {
             let key = normalize_cache_key(path);
-            let is_rs = key.extension().and_then(|e| e.to_str()) == Some("rs");
             if !key.exists() {
-                if (self.files.contains_key(&key) || self.last_attempted_hashes.contains_key(&key))
+                if (self.files.contains_key(&key)
+                    || self.asset_hashes.contains_key(&key)
+                    || self.last_attempted_hashes.contains_key(&key))
                     && self.disk_differs_from_attempted(&key, None)
                     && !changed.contains(&key)
                 {
@@ -264,10 +370,7 @@ impl RsxWatchCache {
                 }
                 return;
             }
-            if !key.is_file() {
-                return;
-            }
-            if !is_rs && filter.is_empty() {
+            if !key.is_file() || is_excluded_dir(&key, excluded_dirs) {
                 return;
             }
             let Ok(bytes) = std::fs::read(&key) else {
@@ -282,8 +385,9 @@ impl RsxWatchCache {
             for p in filter {
                 if p.is_dir() {
                     let dir_key = normalize_cache_key(p);
-                    visit_rs_files(&dir_key, &mut |f| check_single(&f));
-                    for cached_key in self.files.keys() {
+                    visit_rs_files(&dir_key, excluded_dirs, &mut |f| check_single(&f));
+                    visit_asset_files(&dir_key, excluded_dirs, &mut |f| check_single(&f));
+                    for cached_key in self.files.keys().chain(self.asset_hashes.keys()) {
                         if cached_key.starts_with(&dir_key) && !cached_key.exists() {
                             check_single(cached_key);
                         }
@@ -296,9 +400,12 @@ impl RsxWatchCache {
         }
 
         for root in roots {
-            visit_rs_files(root, &mut |f| check_single(&f));
+            visit_rs_files(root, excluded_dirs, &mut |f| check_single(&f));
         }
-        for cached_key in self.files.keys() {
+        for asset in asset_paths {
+            visit_asset_files(asset, excluded_dirs, &mut |f| check_single(&f));
+        }
+        for cached_key in self.files.keys().chain(self.asset_hashes.keys()) {
             if !cached_key.exists() {
                 check_single(cached_key);
             }

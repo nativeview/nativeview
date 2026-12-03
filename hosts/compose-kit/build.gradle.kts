@@ -130,8 +130,8 @@ val generateExportKotlinFixtures by tasks.registering {
         val outRoot = nveExportKotlinOutDir.get().asFile
         outRoot.deleteRecursively()
         outRoot.mkdirs()
-        val specs = nveExportSpecDir.listFiles { f -> f.isFile && f.extension == "json" }?.sortedBy { it.name }.orEmpty()
-        check(specs.isNotEmpty()) { "No export spec JSON fixtures found in $nveExportSpecDir" }
+        val specs = nveExportSpecDir.listFiles { f -> f.isFile && f.extension == "rs" }?.sortedBy { it.name }.orEmpty()
+        check(specs.isNotEmpty()) { "No export spec Rust fixtures found in $nveExportSpecDir" }
 
         // Build `nve` once and invoke the compiled binary directly for each spec fixture.
         val buildProc = ProcessBuilder("cargo", "build", "--locked", "-q", "-p", "nve-cli", "--bin", "nve")

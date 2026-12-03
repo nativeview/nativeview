@@ -138,6 +138,11 @@ pub fn screaming_snake_to_camel_case(input: &str) -> String {
 /// Strips a leading `on` prefix from an event name if followed by an uppercase letter
 /// (e.g. `onCountChange` -> `countChange`, `onChange` -> `change`).
 pub fn strip_on_prefix(event_name: &str) -> String {
+    if let Some(rest) = event_name.strip_prefix("on_")
+        && !rest.is_empty()
+    {
+        return to_camel_case(rest);
+    }
     if let Some(rest) = event_name.strip_prefix("on") {
         let mut chars = rest.chars();
         if let Some(first) = chars.next()

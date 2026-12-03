@@ -4,7 +4,9 @@
 pub use nve_hybrid_spec::model::{batch_model, direct_model};
 pub mod c_cpp;
 pub mod dart;
+pub(crate) mod export_common;
 pub mod kotlin_java;
+pub mod nitro_ui;
 pub mod rust;
 pub mod swift;
 pub mod typescript;
@@ -14,14 +16,15 @@ use std::path::{Path, PathBuf};
 use crate::error::CodegenError;
 use crate::naming::to_snake_case;
 use crate::schema::export::{
-    write_generated_files, ExportRnOutput, GeneratedFile, ImportRnOutput, NveExportSpec,
-    ParsedRnSpec, RnComponentSpec, TurboModuleSpec,
+    write_generated_files, ExportRnOutput, GeneratedFile, ImportRnOutput, ParsedRnSpec,
+    RnComponentSpec, TurboModuleSpec,
 };
-use crate::schema::hybrid::{HybridFileSpec, HybridTarget};
+use crate::schema::hybrid::{HybridFileSpec, HybridTarget, HybridViewSpec};
 
 pub use c_cpp::generate_hybrid_cpp;
 pub use dart::{generate_export_flutter, generate_hybrid_dart};
 pub use kotlin_java::{generate_export_compose, generate_hybrid_kotlin};
+pub use nitro_ui::generate_export_nitro_ui;
 pub use rust::generate_hybrid_rust;
 pub use swift::{generate_export_swiftui, generate_hybrid_swift};
 pub use typescript::{generate_export_web_component, generate_hybrid_ts};
@@ -121,33 +124,41 @@ fn generate_turbomodule_import(spec: &TurboModuleSpec) -> Result<ImportRnOutput,
     })
 }
 
-/// Generates a complete drop-in binary React Native Fabric NativeComponent package for an NVE component.
-pub fn generate_export_rn(spec: &NveExportSpec) -> Result<ExportRnOutput, CodegenError> {
-    spec.validate()?;
+/// Generates a complete drop-in binary React Native Fabric NativeComponent package for an NVE view.
+pub fn generate_export_rn(
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
+) -> Result<ExportRnOutput, CodegenError> {
+    export_common::validate_export_view(file, view)?;
 
-    let name = &spec.name;
+    let name = &view.name;
     let native_component_ts = GeneratedFile {
         relative_path: format!("{name}NativeComponent.generated.ts"),
-        content: typescript::export_rn_ts::emit_native_component_ts(spec),
+        content: typescript::export_rn_ts::emit_native_component_ts(file, view),
     };
     let ios_component_view_mm = GeneratedFile {
         relative_path: format!("{name}ComponentView.generated.mm"),
-        content: c_cpp::export_rn_ios::emit_ios_component_view_mm(spec),
+        content: c_cpp::export_rn_ios::emit_ios_component_view_mm(file, view),
     };
     let android_view_manager_kt = GeneratedFile {
         relative_path: format!("{name}ViewManager.generated.kt"),
-        content: kotlin_java::export_rn_android::emit_android_view_manager_kt(spec),
+        content: kotlin_java::export_rn_android::emit_android_view_manager_kt(file, view),
+    };
+    let android_react_package_kt = GeneratedFile {
+        relative_path: format!("{name}ReactPackage.generated.kt"),
+        content: kotlin_java::export_rn_android::emit_android_react_package_kt(file, view),
     };
     let windows_component_view_hpp = GeneratedFile {
         relative_path: format!("{name}RnwComponentView.generated.hpp"),
-        content: c_cpp::export_rn_windows::emit_windows_rnw_component_view_hpp(spec),
+        content: c_cpp::export_rn_windows::emit_windows_rnw_component_view_hpp(file, view),
     };
 
     Ok(ExportRnOutput {
-        spec: spec.clone(),
+        view_name: name.clone(),
         native_component_ts,
         ios_component_view_mm,
         android_view_manager_kt,
+        android_react_package_kt,
         windows_component_view_hpp,
     })
 }

@@ -2,9 +2,8 @@ mod common;
 
 use common::specs::{assert_balanced_delimiters, EMBEDDED_SWITCH_SPEC};
 use nve_codegen::{
-    export_compose, export_flutter, export_rn_spec, export_swiftui, export_web_component,
-    import_rn_source, parse_rn_spec, DefaultValue, EventBubbling, EventSpec, ExportBackend,
-    NveExportSpec, ObjectField, PropSpec, PropType,
+    export_compose, export_flutter, export_nitro_ui, export_rn, export_swiftui,
+    export_web_component, import_rn_source, parse_hybrid_rust_spec, parse_rn_spec,
 };
 
 #[test]
@@ -49,50 +48,38 @@ fn naming_escapers_neutralize_interpolation_quotes_and_comment_breakout() {
 
 #[test]
 fn export_and_import_neutralize_string_interpolation_and_comment_breakout() {
-    let mut spec = NveExportSpec::new("AdversarialWidget", ExportBackend::Skia);
-    spec.doc = Some("Top doc */ evil();\nsecond line\r\nthird".to_owned());
-    spec.props = vec![
-        PropSpec {
-            name: "templateText".to_owned(),
-            prop_type: PropType::String,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::String(
-                "$HOME/${System.exit(1)} it's \\ \"quoted\" \\(swift)\nnext\r\tline".to_owned(),
-            )),
-            doc: Some("Prop doc line1\n*/ evil();\n// breakout".to_owned()),
-        },
-        PropSpec {
-            name: "mode".to_owned(),
-            prop_type: PropType::StringEnum {
-                variants: vec![
-                    "$HOME".to_owned(),
-                    "${expr}".to_owned(),
-                    "it's\\quoted\"mode\nbreak".to_owned(),
-                ],
-            },
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::String("$HOME".to_owned())),
-            doc: None,
-        },
-    ];
-    spec.events = vec![EventSpec {
-        name: "onPayload".to_owned(),
-        bubbling: EventBubbling::Direct,
-        optional: true,
-        paper_top_level_name: Some("top$HOME'\"\\".to_owned()),
-        payload: vec![ObjectField {
-            name: "detail".to_owned(),
-            field_type: PropType::String,
-            optional: false,
-            nullable: false,
-        }],
-        payload_type_name: None,
-        doc: Some("Event doc */ breakout\nnext".to_owned()),
-    }];
+    let mut file = parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec(namespace = "dev.nve.components")]
+pub mod adversarial {
+    #[nve_hybrid_enum]
+    #[repr(u32)]
+    pub enum Mode {
+        Alpha = 0,
+        Beta = 1,
+    }
 
-    let compose = export_compose(&spec).expect("export_compose");
+    #[nve_hybrid_view(name = "AdversarialWidget")]
+    pub trait AdversarialWidgetSpec {
+        #[prop(default = "$HOME/${System.exit(1)} it's \\ \"quoted\" \\(swift)\nnext\r\tline")]
+        fn template_text(&self) -> String;
+
+        #[prop(default = Mode::Alpha)]
+        fn mode(&self) -> Mode;
+
+        #[event]
+        fn on_payload(&self, detail: String);
+    }
+}
+"#,
+    )
+    .expect("parse adversarial spec");
+    file.views[0].doc = Some("Top doc */ evil();\nsecond line\r\nthird".to_owned());
+    file.views[0].props[0].doc = Some("Prop doc line1\n*/ evil();\n// breakout".to_owned());
+    file.views[0].events[0].doc = Some("Event doc */ breakout\nnext".to_owned());
+    let view = &file.views[0];
+
+    let compose = export_compose(&file, view).expect("export_compose");
     let kt = &compose.compose_kt.content;
     assert!(kt.contains("\\$HOME/\\${System.exit(1)}"));
     assert!(!kt.replace("\\$", "").contains("$HOME"));
@@ -100,17 +87,24 @@ fn export_and_import_neutralize_string_interpolation_and_comment_breakout() {
     assert!(!kt.contains("*/ evil();"));
     assert_balanced_delimiters(&compose.compose_kt.relative_path, kt);
 
-    let rn = export_rn_spec(&spec).expect("export_rn_spec");
+    let rn = export_rn(&file, view).expect("export_rn");
     let rn_kt = &rn.android_view_manager_kt.content;
-    assert!(rn_kt.contains("top\\$HOME"));
-    assert!(!rn_kt.replace("\\$", "").contains("top$HOME"));
     assert!(!rn.native_component_ts.content.contains("*/ evil();"));
     assert_balanced_delimiters(&rn.native_component_ts.relative_path, &rn.native_component_ts.content);
     assert_balanced_delimiters(&rn.ios_component_view_mm.relative_path, &rn.ios_component_view_mm.content);
     assert_balanced_delimiters(&rn.android_view_manager_kt.relative_path, rn_kt);
+    assert_balanced_delimiters(&rn.android_react_package_kt.relative_path, &rn.android_react_package_kt.content);
     assert_balanced_delimiters(&rn.windows_component_view_hpp.relative_path, &rn.windows_component_view_hpp.content);
 
-    let flutter = export_flutter(&spec).expect("export_flutter");
+    let nitro = export_nitro_ui(&file, view).expect("export_nitro_ui");
+    assert!(!nitro.nitro_spec_ts.content.contains("*/ evil();"));
+    assert!(nitro.ios_hybrid_swift.content.contains("\\\\(swift)"));
+    assert!(nitro.android_hybrid_kt.content.contains("\\$HOME/\\${System.exit(1)}"));
+    for f in nitro.files() {
+        assert_balanced_delimiters(&f.relative_path, &f.content);
+    }
+
+    let flutter = export_flutter(&file, view).expect("export_flutter");
     let dart = &flutter.dart_widget.content;
     assert!(dart.contains("\\$HOME/\\${System.exit(1)} it\\'s \\\\ \"quoted\""));
     assert!(!dart.replace("\\$", "").contains("'$HOME"));
@@ -120,7 +114,7 @@ fn export_and_import_neutralize_string_interpolation_and_comment_breakout() {
     }
     assert_balanced_delimiters(&flutter.dart_widget.relative_path, dart);
 
-    let swiftui = export_swiftui(&spec).expect("export_swiftui");
+    let swiftui = export_swiftui(&file, view).expect("export_swiftui");
     let swift = &swiftui.swift_view.content;
     assert!(swift.contains("\\\\(swift)"));
     for line in swift.lines() {
@@ -128,11 +122,12 @@ fn export_and_import_neutralize_string_interpolation_and_comment_breakout() {
     }
     assert_balanced_delimiters(&swiftui.swift_view.relative_path, swift);
 
-    let web = export_web_component(&spec).expect("export_web_component");
+    let web = export_web_component(&file, view).expect("export_web_component");
     assert!(web.element_js.content.contains("it\\'s"));
     assert!(web.element_js.content.contains("\\nnext\\r\\tline"));
     assert_balanced_delimiters(&web.element_js.relative_path, &web.element_js.content);
     assert_balanced_delimiters(&web.types_dts.relative_path, &web.types_dts.content);
+    assert_balanced_delimiters(&web.react_tsx.relative_path, &web.react_tsx.content);
 
     let adversarial_rn_spec = r#"
     import type { ViewProps } from 'react-native';

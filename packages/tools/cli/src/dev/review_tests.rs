@@ -1,0 +1,326 @@
+//! Focused regression tests for Slice 4 review fixes: watch-loop exclusions, standalone Tier-1
+//! PWA sync, atomic web publish, non-`.rs` web asset ForceScan hashing (`web.root = "."`),
+//! standalone URL formatting, and cached dev macOS `.app` bundle stamps.
+
+use std::fs;
+use std::path::PathBuf;
+
+use nve_cli::manifest::NveManifest;
+
+use super::*;
+use crate::build::macos_bundle::compute_dev_bundle_stamp;
+use crate::build::web_bundle::{publish_staged_web_app, StagedStandaloneWeb};
+use crate::dev_session::now_unix_ms;
+use crate::rsx_diff::RsxWatchCache;
+
+fn make_temp(label: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "nve-dev-review-{label}-{}-{}",
+        std::process::id(),
+        now_unix_ms()
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn watch_filter_rejects_ignored_dirs_and_excluded_outputs_while_allowing_dot_worktree_ancestors() {
+    let watch_root = PathBuf::from("/Users/user/.t3/worktrees/nve/wt1/packages/app");
+    let target_dir = PathBuf::from("/Users/user/.t3/worktrees/nve/wt1/target");
+    let web_out = PathBuf::from("/Users/user/.t3/worktrees/nve/wt1/hosts/web-shell/pkg/dev");
+    let roots = vec![watch_root.clone()];
+    let excluded = vec![target_dir.clone(), web_out.clone()];
+
+    // Normal source file under a dot-prefixed worktree ancestor (`.t3`) MUST be accepted.
+    assert!(is_relevant_source_path_in(
+        &watch_root.join("src/ui.rs"),
+        &roots,
+        &excluded,
+    ));
+
+    // Ignored subdirectories inside the watch root MUST be rejected.
+    for rel in [
+        "target/debug/libapp.dylib",
+        ".git/COMMIT_EDITMSG",
+        "dist/index.html",
+        "node_modules/pkg/index.js",
+        "pkg/dev/manifest.json",
+        ".cache/state.json",
+        "src/.hidden.rs",
+        "src/ui.rs.swp",
+        "src/ui.rs~",
+    ] {
+        assert!(
+            !is_relevant_source_path_in(&watch_root.join(rel), &roots, &excluded),
+            "expected '{rel}' to be rejected"
+        );
+    }
+
+    // Paths under explicit `excluded_dirs` (target_dir / web_out_dir) MUST be rejected.
+    assert!(!is_relevant_source_path_in(
+        &target_dir.join("nve-apps/app/web/pwa/index.html"),
+        &roots,
+        &excluded,
+    ));
+    assert!(!is_relevant_source_path_in(
+        &web_out.join("manifest.json"),
+        &roots,
+        &excluded,
+    ));
+}
+
+#[test]
+fn standalone_web_tier2_promotion_and_url_formatting_match_flags() {
+    let standalone = DevWebTopology::StandaloneApp {
+        out_dir: PathBuf::from("/t/web"),
+        pwa_dir: PathBuf::from("/t/web/pwa"),
+        web_index: "index.html".to_owned(),
+    };
+    let web_shell = DevWebTopology::WorkspaceWebShell {
+        web_shell_dir: PathBuf::from("/repo/hosts/web-shell"),
+        web_out_dir: PathBuf::from("/repo/hosts/web-shell/pkg/dev"),
+        extra_features: Vec::new(),
+    };
+
+    // Pure standalone web dev forces Tier-2 so `<out_dir>/pwa` always rebuilds on RSX edits.
+    assert!(should_force_tier2_for_web(&standalone, false, false));
+    // Hybrid `--web --skia` / `--web --pair` preserves Tier-1 for native hosts + syncs PWA.
+    assert!(!should_force_tier2_for_web(&standalone, true, false));
+    assert!(!should_force_tier2_for_web(&standalone, false, true));
+    // `hosts/web-shell` connects to `DevWsHub` directly, so Tier-1 works without forcing Tier-2.
+    assert!(!should_force_tier2_for_web(&web_shell, false, false));
+    assert!(!should_force_tier2_for_web(&DevWebTopology::Disabled, false, false));
+
+    assert_eq!(format_standalone_web_url("0.0.0.0", 8088), "http://localhost:8088/");
+    assert_eq!(format_standalone_web_url("127.0.0.1", 8088), "http://localhost:8088/");
+    assert_eq!(format_standalone_web_url("::1", 8088), "http://localhost:8088/");
+    assert_eq!(format_standalone_web_url("192.168.1.42", 8088), "http://192.168.1.42:8088/");
+    assert_eq!(format_standalone_web_url("fe80::1", 8088), "http://[fe80::1]:8088/");
+}
+
+#[test]
+fn standalone_web_atomic_publish_swaps_and_unpublished_drop_preserves_live_pwa() {
+    let tmp = make_temp("web-publish");
+    let out_dir = tmp.join("out");
+    let live_pwa = out_dir.join("pwa");
+    fs::create_dir_all(&live_pwa).unwrap();
+    fs::write(live_pwa.join("index.html"), "<h1>v1</h1>").unwrap();
+
+    // Dropping an unpublished staged bundle cleans staging without touching live `pwa/`.
+    let abandoned_stage = out_dir.join(".pwa.staging-abandoned");
+    fs::create_dir_all(&abandoned_stage).unwrap();
+    fs::write(abandoned_stage.join("index.html"), "<h1>broken</h1>").unwrap();
+    let abandoned = StagedStandaloneWeb::from_existing_stage(abandoned_stage.clone(), None).unwrap();
+    drop(abandoned);
+    assert!(!abandoned_stage.exists(), "dropped staging dir must be removed");
+    assert_eq!(fs::read_to_string(live_pwa.join("index.html")).unwrap(), "<h1>v1</h1>");
+
+    // Publishing atomically swaps v2 into `pwa/` and removes staging/backup dirs.
+    let v2_stage = out_dir.join(".pwa.staging-v2");
+    fs::create_dir_all(&v2_stage).unwrap();
+    fs::write(v2_stage.join("index.html"), "<h1>v2</h1>").unwrap();
+    let staged = StagedStandaloneWeb::from_existing_stage(v2_stage.clone(), None).unwrap();
+    let built = publish_staged_web_app(staged, &out_dir).unwrap();
+    assert_eq!(built.pwa_dir, live_pwa);
+    assert!(!v2_stage.exists());
+    assert_eq!(fs::read_to_string(live_pwa.join("index.html")).unwrap(), "<h1>v2</h1>");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn non_rs_web_assets_and_dot_web_root_are_hashed_and_deduped_across_force_scans() {
+    let tmp = make_temp("web-assets");
+    let app_dir = tmp.join("app");
+    let src_dir = app_dir.join("src");
+    fs::create_dir_all(&src_dir).unwrap();
+    fs::write(src_dir.join("lib.rs"), "pub fn demo() {}\n").unwrap();
+    let index_html = app_dir.join("app.html");
+    let popup_html = app_dir.join("popup.html");
+    let bg_js = app_dir.join("background.js");
+    fs::write(&index_html, "<html/>").unwrap();
+    fs::write(&popup_html, "<popup/>").unwrap();
+    fs::write(&bg_js, "console.log(1);").unwrap();
+
+    let manifest = NveManifest::parse_toml(
+        r#"
+[web]
+root = "."
+index = "app.html"
+
+[web.extension]
+popup = "popup.html"
+service_worker = "background.js"
+"#,
+    )
+    .unwrap();
+    let app = cargo_env::AppContext {
+        manifest_path: app_dir.join("Cargo.toml"),
+        manifest_dir: app_dir.clone(),
+        workspace_root: app_dir.clone(),
+        target_directory: app_dir.join("target"),
+        package_id: "demo@0.1.0".into(),
+        package_name: "demo".into(),
+        package_version: "0.1.0".into(),
+        lib_name: "demo".into(),
+        has_web_feature: true,
+        has_lockfile: false,
+        host_modules: Vec::new(),
+        path_deps: Vec::new(),
+    };
+    let topo = DevWebTopology::StandaloneApp {
+        out_dir: app_dir.join("target/nve-apps/demo/web"),
+        pwa_dir: app_dir.join("target/nve-apps/demo/web/pwa"),
+        web_index: "app.html".into(),
+    };
+
+    let assets = web_asset_watch_paths(&topo, &app, &manifest);
+    assert_eq!(assets, vec![index_html.clone(), popup_html.clone(), bg_js.clone()]);
+    assert!(!assets.contains(&app_dir), "web.root = '.' must watch declared assets, not crate root");
+
+    let watch_roots = resolve_watch_roots(&[], &app, &assets);
+    let excluded = vec![rsx_diff::cache::canonicalize_preserving_missing(&app.target_directory)];
+    let snap = RsxWatchCache::snapshot_roots_with_assets(&watch_roots, &assets, &excluded);
+    let mut cache = RsxWatchCache::new();
+    cache.adopt_snapshot(snap);
+
+    // Repeated ForceScans on unchanged web asset (both explicit filter & empty filter) return empty!
+    assert!(cache
+        .disk_changed_paths_with_assets(
+            &watch_roots,
+            &assets,
+            &excluded,
+            std::slice::from_ref(&index_html),
+        )
+        .is_empty());
+    assert!(cache
+        .disk_changed_paths_with_assets(&watch_roots, &assets, &excluded, &[])
+        .is_empty());
+
+    // Editing `app.html` IS detected even on an empty-filter ForceScan.
+    fs::write(&index_html, "<html>v2</html>").unwrap();
+    let changed = cache.disk_changed_paths_with_assets(&watch_roots, &assets, &excluded, &[]);
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0], fs::canonicalize(&index_html).unwrap());
+
+    // Adopting the new snapshot clears it cleanly again.
+    let snap2 = RsxWatchCache::snapshot_roots_with_assets(&watch_roots, &assets, &excluded);
+    cache.adopt_snapshot(snap2);
+    assert!(cache
+        .disk_changed_paths_with_assets(
+            &watch_roots,
+            &assets,
+            &excluded,
+            std::slice::from_ref(&index_html),
+        )
+        .is_empty());
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn dev_bundle_cache_stamp_tracks_binary_plist_and_entitlements() {
+    let tmp = make_temp("bundle-stamp");
+    let bin = tmp.join("nve-skia-shell");
+    fs::write(&bin, b"macho-v1").unwrap();
+
+    let s1 = compute_dev_bundle_stamp("Demo", "dev.nve.demo.skia", &bin, "<plist>1</plist>", None)
+        .unwrap();
+    let s2 = compute_dev_bundle_stamp("Demo", "dev.nve.demo.skia", &bin, "<plist>1</plist>", None)
+        .unwrap();
+    assert_eq!(s1, s2, "identical inputs must produce identical bundle stamp");
+
+    let s_plist =
+        compute_dev_bundle_stamp("Demo", "dev.nve.demo.skia", &bin, "<plist>2</plist>", None)
+            .unwrap();
+    assert_ne!(s1, s_plist, "plist change must invalidate bundle stamp");
+
+    let s_ent = compute_dev_bundle_stamp(
+        "Demo",
+        "dev.nve.demo.skia",
+        &bin,
+        "<plist>1</plist>",
+        Some("<ent/>"),
+    )
+    .unwrap();
+    assert_ne!(s1, s_ent, "entitlements change must invalidate bundle stamp");
+
+    fs::write(&bin, b"macho-v2-longer").unwrap();
+    let s_bin = compute_dev_bundle_stamp("Demo", "dev.nve.demo.skia", &bin, "<plist>1</plist>", None)
+        .unwrap();
+    assert_ne!(s1, s_bin, "shell binary change must invalidate bundle stamp");
+
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn dev_subcommand_flag_validation_and_external_workspace_resolution() {
+    let wait_act = crate::DevAction::Wait {
+        paths: vec![PathBuf::from("src/lib.rs")],
+        package: None,
+        timeout_ms: 30_000,
+        wait_for: crate::dev_control::WaitForMode::Auto,
+        require_host: false,
+        json: true,
+    };
+    let status_act = crate::DevAction::Status { package: None, json: true };
+
+    assert!(crate::dev_wait::validate_dev_subcommand_flags(
+        &wait_act, None, &[], "0.0.0.0", 8089, false, 8088, false, false, false, 8091, 8092, None,
+        false,
+    )
+    .is_ok());
+
+    let err = crate::dev_wait::validate_dev_subcommand_flags(
+        &status_act,
+        Some(&PathBuf::from("/opt/nve")),
+        &[],
+        "0.0.0.0",
+        9001,
+        false,
+        8088,
+        false,
+        true,
+        false,
+        8091,
+        8092,
+        None,
+        true,
+    )
+    .expect_err("daemon-only flags must be rejected on `nve dev status`");
+    assert!(err.contains("--sdk-root"), "got: {err}");
+    assert!(err.contains("--port"), "got: {err}");
+    assert!(err.contains("--skia"), "got: {err}");
+    assert!(err.contains("--auto-ports"), "got: {err}");
+    assert!(err.contains("nve dev status"), "got: {err}");
+
+    let tmp = make_temp("dev-client-ws");
+    let ext_app = tmp.join("ext-app");
+    let ext_src = ext_app.join("src");
+    let other_cwd = tmp.join("other-cwd");
+    fs::create_dir_all(&ext_src).unwrap();
+    fs::create_dir_all(&other_cwd).unwrap();
+    fs::write(ext_app.join("Cargo.toml"), "[workspace]\n[package]\nname=\"ext\"\n").unwrap();
+    let edited = ext_src.join("lib.rs");
+    fs::write(&edited, "fn main() {}\n").unwrap();
+
+    let (ws_from_wait, target_from_wait) = crate::dev_wait::resolve_dev_client_workspace_dirs_from(
+        None,
+        std::slice::from_ref(&edited),
+        &other_cwd,
+    )
+    .expect("must resolve external app workspace from first wait path");
+    assert_eq!(ws_from_wait, ext_app);
+    assert_eq!(target_from_wait, ext_app.join("target"));
+
+    let (ws_from_app, _) = crate::dev_wait::resolve_dev_client_workspace_dirs_from(
+        Some(&ext_app),
+        &[],
+        &other_cwd,
+    )
+    .expect("must resolve external app workspace from app_path");
+    assert_eq!(ws_from_app, ext_app);
+
+    let _ = fs::remove_dir_all(&tmp);
+}
