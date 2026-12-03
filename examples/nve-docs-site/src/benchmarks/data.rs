@@ -307,10 +307,11 @@ pub fn build_wall_clock_trend_spec(log_scale: bool) -> ChartSpec {
         .filter(|s| s.kind == "wall_clock" && s.machine_id == BASELINE_MACHINE_ID)
         .collect();
     let x_labels: Vec<String> = snaps.iter().map(|s| s.short_date.to_owned()).collect();
-    let tracked: [(&str, &str, ChartColorSlot); 3] = [
-        ("C++ all 1k", "cxx::scene_read_all_1000", ChartColorSlot::Series4),
-        ("SSR 100 rows", "rust::backend_web/render_html_100_rows", ChartColorSlot::Series1),
-        ("NVE2 enc 1k", "rust::abi/nve2_wire_encode/1000", ChartColorSlot::Series0),
+    let tracked: [(&str, &str, ChartColorSlot); 4] = [
+        ("Taffy 1k", "rust::backend_headless/taffy_layout/initial_rows/1000", ChartColorSlot::Series0),
+        ("SSR 100", "rust::backend_web/render_html_100_rows", ChartColorSlot::Series1),
+        ("Hit 1k", "rust::backend_headless/hit_test/rows/1000", ChartColorSlot::Series4),
+        ("EventRing", "rust::abi/event_ring/decode/256", ChartColorSlot::Series3),
     ];
 
     let mut spec = ChartSpec::line()

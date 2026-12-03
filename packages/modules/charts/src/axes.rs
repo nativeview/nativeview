@@ -404,7 +404,7 @@ pub fn select_x_tick_indices(count: usize, available_width: f32, min_slot_px: f3
     {
         // Replace the penultimate tick if keeping both would crowd the right edge.
         let gap = (count - 1 - last) as f32 * (width / (count - 1) as f32);
-        if gap < min_slot * 0.7 && out.len() > 1 {
+        if gap < min_slot * 0.9 && out.len() > 1 {
             out.pop();
         }
         out.push(count - 1);
