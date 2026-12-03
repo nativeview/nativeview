@@ -67,7 +67,8 @@ public final class NveSurfaceController: ObservableObject {
         dylibPath: String? = nil,
         staticTable: NveStaticInterfaceTable = .shared,
         runtimeApi: UnsafePointer<NveRuntimeApi>? = NveRuntimeSession.linkedApi(),
-        textMeasurer: NveTextMeasuring? = NveCoreTextMeasurer()
+        textMeasurer: NveTextMeasuring? = NveCoreTextMeasurer(),
+        components: NveSwiftUIComponentRegistry = NveSwiftUIComponentRegistry()
     ) throws {
         if let surfaceId {
             self.surfaceId = surfaceId
@@ -78,7 +79,7 @@ public final class NveSurfaceController: ObservableObject {
             Self.idLock.unlock()
         }
         session = try NveRuntimeSession(api: runtimeApi, surfaceId: self.surfaceId)
-        store = NveSceneStore(session: session)
+        store = NveSceneStore(session: session, components: components)
         try session.setParagraphMeasurer(textMeasurer)
         let weakSelf = WeakController(self)
         try session.setWakeHandler { DispatchQueue.main.async { weakSelf.value?.schedulePump() } }

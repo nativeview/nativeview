@@ -1,11 +1,14 @@
 cmake_minimum_required(VERSION 3.24)
 project(nve_backend_apple LANGUAGES C CXX OBJC OBJCXX)
 
+if(NOT TARGET nve::runtime)
+  include("${CMAKE_CURRENT_SOURCE_DIR}/../../../cxx/cmake/NveHostStack.cmake")
+endif()
+
 if(NOT TARGET nve_backend_apple)
   set(_nve_apple_core_dir "${CMAKE_CURRENT_SOURCE_DIR}/Sources/NveAppleCore")
 
   set(_nve_apple_sources
-    "${_nve_apple_core_dir}/nve_apple_cg_draw_core.m"
     "${_nve_apple_core_dir}/nve_apple_image_decoder.m"
     "${_nve_apple_core_dir}/nve_apple_image_core.m"
     "${_nve_apple_core_dir}/nve_apple_text_core.m"
@@ -16,8 +19,7 @@ if(NOT TARGET nve_backend_apple)
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleTextLayout.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleTextInputHints.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleKeyboardObserver.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleCanvasView.mm"
-    "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleSvgView.mm"
+    "${CMAKE_CURRENT_SOURCE_DIR}/NveApplePaintHostView.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleSceneNodes.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleSceneReconciler.mm"
     "${CMAKE_CURRENT_SOURCE_DIR}/NveAppleTopLayer.mm"
@@ -70,12 +72,6 @@ if(NOT TARGET nve_backend_apple)
   else()
     target_link_libraries(nve_backend_apple PUBLIC "-framework Cocoa")
   endif()
-
-  # Transitional M3b PRIVATE links until M4-1 evicts svg/canvas into component plugins.
-  target_link_libraries(nve_backend_apple PRIVATE
-    nve::canvas_cxx
-    nve::svg_cxx
-  )
 
   # Keep Objective-C categories (e.g. `NveAppleComponentHost (Session)`, `NveAppKitSurfaceView (DragDrop)`).
   target_link_options(nve_backend_apple INTERFACE -ObjC)

@@ -104,8 +104,9 @@ extern NSErrorUserInfoKey const NveAppleRuntimeStatusErrorKey;
 - (void)forceResync;
 - (void)syncNativeViewsFromHost;
 #ifdef __cplusplus
-/// Registers (or replaces by `table_key()`) an opt-in `TablePlugin` on this host's reconciler.
-- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin;
+/// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
+/// `NativeViewComponent`) on this host's reconciler.
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::ComponentPlugin>)plugin;
 #endif
 /// Returns the canonical payload of resource `resourceId` matching `expectedKind`, or `nil`.
 - (nullable NSData *)resourceBytesForId:(uint32_t)resourceId expectedKind:(uint64_t)expectedKind;

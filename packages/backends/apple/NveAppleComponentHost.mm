@@ -583,7 +583,7 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   }
 }
 
-- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin {
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::ComponentPlugin>)plugin {
   if (_reconciling) {
     [self _deferToNextTurn:^(NveAppleComponentHost *host) { [host registerTablePlugin:plugin]; }];
     return;

@@ -5,7 +5,8 @@
 // dylibs (the kitchen-sink `section` deep link mounts every `nve.svg` demo as `NveAppleSvgView`).
 #include "macos_test_support.hpp"
 #import "NveAppleKeyboardObserver.h"
-#import "NveAppleSvgView.h"
+#import "NveApplePaintHostView.h"
+#import "NveAppleSvgPlugin.h"
 
 extern "C" __attribute__((visibility("default"))) const void *nve_get_interface_test_demo(uint32_t id) {
   return DemoApp::get_interface(id);
@@ -745,6 +746,7 @@ int main() {
       const char *dylib = std::getenv(env);
       if (dylib == nullptr || *dylib == '\0') continue;
       RCTNveMacComponentView *real = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 1024, 768)];
+      [real registerTablePlugin:nve::svg::apple::make_svg_paint_component()];
       CHECK([real loadNveDylibAtPath:@(dylib) surfaceId:11u error:&err]);
       // Async apps (Dioxus tasks) render after a runtime wake, delivered through the main queue.
       for (int i = 0; i < 200 && real.nveNodeCount <= 10u; ++i) {
@@ -771,12 +773,12 @@ int main() {
         NSArray *svgs = @[];
         for (int i = 0; i < 200 && svgs.count < 36u; ++i) {
           [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
-          svgs = views_of_class(real, [NveAppleSvgView class]);
+          svgs = views_of_class(real, [NveApplePaintHostView class]);
         }
         CHECK(svgs.count == 36u);
         NSUInteger icons = 0, meetWide = 0;
-        for (NveAppleSvgView *svg in svgs) {
-          CHECK(svg.hasDrawList && svg.drawListData.length > 16u && svg.redrawCount >= 1u);
+        for (NveApplePaintHostView *svg in svgs) {
+          CHECK(svg.hasPaintPayload && svg.paintPayloadLength > 16u && svg.redrawCount >= 1u);
           icons += NSEqualSizes(svg.bounds.size, NSMakeSize(24, 24)) ? 1u : 0u;
           meetWide += NSEqualSizes(svg.bounds.size, NSMakeSize(168, 56)) ? 1u : 0u;
         }
@@ -789,7 +791,7 @@ int main() {
           NSData *png = [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
           CHECK([png writeToFile:[@(qa) stringByAppendingPathComponent:@"macos-vector.png"] atomically:YES]);
         }
-        std::printf("  kitchen-sink vector section: %lu NveAppleSvgView\n", static_cast<unsigned long>(svgs.count));
+        std::printf("  kitchen-sink vector section: %lu NveApplePaintHostView\n", static_cast<unsigned long>(svgs.count));
         // Edge-to-edge hosts (iOS) report the system bars as safe-area insets; the shell keeps its
         // text out of them (its toolbar's background still bleeds under the status bar).
         const NSEdgeInsets unsafe = NSEdgeInsetsMake(59.0, 44.0, 34.0, 44.0);

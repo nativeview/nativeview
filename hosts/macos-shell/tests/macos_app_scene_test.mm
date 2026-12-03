@@ -354,7 +354,6 @@ int main() {
 
     // 8. Canonical Apple A11yRole precedence: TextInput > Link > Image > Scroll > TextContent.
     {
-      const nve::apple::ModuleRows noMods{};
       for (uint32_t mask = 0u; mask < 32u; ++mask) {
         nve::host::NodeData n;
         n.has_text_input = (mask & 1u) != 0u;
@@ -368,7 +367,7 @@ int main() {
         else if (n.has_text) n.kind = nve::host::NodeKind::Text;
         else if (n.has_scroll) n.kind = nve::host::NodeKind::Scroll;
         else if (n.has_link) n.kind = nve::host::NodeKind::Link;
-        const nve::apple::NodeView v = nve::apple::node_view(n, noMods);
+        const nve::apple::NodeView v = nve::apple::node_view(n);
         nve::apple::A11yRole expected = nve::apple::A11yRole::Group;
         if (n.has_text_input) expected = nve::apple::A11yRole::TextBox;
         else if (n.has_link) expected = nve::apple::A11yRole::Link;

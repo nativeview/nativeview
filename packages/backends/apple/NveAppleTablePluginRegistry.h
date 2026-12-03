@@ -1,65 +1,125 @@
 #pragma once
 
-// The reconciler's opt-in `TablePlugin`s: one per table key, each with a unique non-zero tag id
-// (the high half of the view tag, so a node changing plugins recreates its view), ordered by
-// descending `priority()` and stable by registration.
+// Slot-indexed 128-slot O(1) registry of Apple component plugins (`PaintComponent` and
+// `NativeViewComponent`).
+//
+// Each registered plugin resolves its `table_key()` -> `slot` (`0..127`) once per
+// `(scene_epoch, table_count, revision)` into a dense 128-slot LUT and 128-bit bitmasks,
+// eliminating all per-node linear `plugin->matches(node)` loops.
 
 #import "NveAppleTablePlugin.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstdint>
 #include <memory>
 #include <vector>
 
 namespace nve::apple {
 
-struct RegisteredPlugin {
+struct RegisteredComponent {
   uint64_t key = 0u;
   uint16_t tag_id = 0u;
   uint64_t order = 0u;
-  std::shared_ptr<TablePlugin> plugin;
+  std::shared_ptr<ComponentPlugin> plugin;
 };
 
 class TablePluginRegistry {
  public:
-  /// Registers `plugin`, replacing the one with its `table_key()`; `false` (unchanged) for a null
-  /// plugin or when every tag id is taken.
-  bool add(std::shared_ptr<TablePlugin> plugin) {
+  static constexpr size_t kMaxSlots = 128u;
+
+  bool add(std::shared_ptr<ComponentPlugin> plugin) {
     if (!plugin) return false;
     const uint64_t key = plugin->table_key();
     uint16_t tag_id = 0u;
-    for (uint32_t tries = 0u; tries < 0xFFFFu && tag_id == 0u; ++tries) {
-      if (next_tag_id_ == 0u) next_tag_id_ = 1u;
+    for (uint32_t tries = 0u; tries < 0xFFu && tag_id == 0u; ++tries) {
+      if (next_tag_id_ == 0u || next_tag_id_ > 0xFFu) next_tag_id_ = 1u;
       const uint16_t cand = next_tag_id_++;
-      const bool in_use =
-          std::any_of(entries_.begin(), entries_.end(), [cand](const RegisteredPlugin &e) { return e.tag_id == cand; });
-      if (!in_use) tag_id = cand;
+      if (std::none_of(entries_.begin(), entries_.end(),
+                       [cand](const RegisteredComponent &e) { return e.tag_id == cand; })) tag_id = cand;
     }
     if (tag_id == 0u) return false;
-    std::erase_if(entries_, [key](const RegisteredPlugin &e) { return e.key == key; });
-    entries_.push_back(RegisteredPlugin{key, tag_id, next_order_++, std::move(plugin)});
-    std::stable_sort(entries_.begin(), entries_.end(), [](const RegisteredPlugin &a, const RegisteredPlugin &b) {
-      if (a.plugin->priority() != b.plugin->priority()) return a.plugin->priority() > b.plugin->priority();
-      return a.order < b.order;
+    std::erase_if(entries_, [key](const RegisteredComponent &e) { return e.key == key; });
+    entries_.push_back(RegisteredComponent{key, tag_id, next_order_++, std::move(plugin)});
+    std::stable_sort(entries_.begin(), entries_.end(), [](const RegisteredComponent &a, const RegisteredComponent &b) {
+      return a.plugin->priority() != b.plugin->priority() ? a.plugin->priority() > b.plugin->priority()
+                                                          : a.order < b.order;
     });
+    ++revision_;
     return true;
   }
 
-  /// The highest-priority plugin claiming `node_index`, if any.
-  [[nodiscard]] const RegisteredPlugin *match(uint32_t node_index) const noexcept {
-    for (const RegisteredPlugin &e : entries_) {
-      if (e.plugin->matches(node_index)) return &e;
+  void bind(const nve::host::SceneReader &scene) noexcept {
+    const bool rebuild = !bound_ || bound_epoch_ != scene.scene_epoch() ||
+                         bound_table_count_ != scene.table_count() || bound_revision_ != revision_;
+    if (rebuild) {
+      by_slot_.fill(nullptr);
+      view_mask_.fill(0u);
+      priority_count_ = 0u;
+    }
+    for (RegisteredComponent &entry : entries_) {
+      entry.plugin->bind(scene);
+      if (!rebuild) continue;
+      const auto tbl = scene.find_table(nve::host::Key64{entry.key});
+      if (!tbl || tbl->slot() >= kMaxSlots) continue;
+      const uint8_t s = static_cast<uint8_t>(tbl->slot());
+      by_slot_[s] = &entry;
+      if (entry.plugin->kind() == ComponentKind::NativeView) view_mask_[s >> 5u] |= uint32_t{1} << (s & 31u);
+      priority_order_[priority_count_++] = s;
+    }
+    bound_ = true;
+    bound_epoch_ = scene.scene_epoch();
+    bound_table_count_ = scene.table_count();
+    bound_revision_ = revision_;
+  }
+
+  [[nodiscard]] const RegisteredComponent *at_slot(uint8_t slot) const noexcept {
+    return slot < kMaxSlots ? by_slot_[slot] : nullptr;
+  }
+  [[nodiscard]] bool has_slot(uint8_t slot) const noexcept { return at_slot(slot) != nullptr; }
+  [[nodiscard]] PaintComponent *paint_at(uint8_t slot) const noexcept {
+    const RegisteredComponent *e = at_slot(slot);
+    return e && e->plugin->kind() == ComponentKind::Paint ? static_cast<PaintComponent *>(e->plugin.get()) : nullptr;
+  }
+  [[nodiscard]] NativeViewComponent *native_view_at(uint8_t slot) const noexcept {
+    const RegisteredComponent *e = at_slot(slot);
+    return e && e->plugin->kind() == ComponentKind::NativeView ? static_cast<NativeViewComponent *>(e->plugin.get()) : nullptr;
+  }
+
+  [[nodiscard]] const RegisteredComponent *match_view_bitset(const uint32_t (&ts)[4]) const noexcept {
+    const uint32_t m[4]{ts[0] & view_mask_[0], ts[1] & view_mask_[1], ts[2] & view_mask_[2], ts[3] & view_mask_[3]};
+    if ((m[0] | m[1] | m[2] | m[3]) == 0u) return nullptr;
+    if (std::popcount(m[0]) + std::popcount(m[1]) + std::popcount(m[2]) + std::popcount(m[3]) == 1) {
+      const uint32_t slot = m[0] ? std::countr_zero(m[0])
+                          : m[1] ? 32u + std::countr_zero(m[1])
+                          : m[2] ? 64u + std::countr_zero(m[2])
+                                 : 96u + std::countr_zero(m[3]);
+      return by_slot_[slot];
+    }
+    for (uint8_t i = 0u; i < priority_count_; ++i) {
+      const uint8_t s = priority_order_[i];
+      if ((m[s >> 5u] & (uint32_t{1} << (s & 31u))) != 0u) return by_slot_[s];
     }
     return nullptr;
   }
 
-  [[nodiscard]] const std::vector<RegisteredPlugin> &entries() const noexcept { return entries_; }
-  [[nodiscard]] bool empty() const noexcept { return entries_.empty(); }
+  void clear_paint_state() noexcept {
+    for (const RegisteredComponent &e : entries_) {
+      if (e.plugin->kind() == ComponentKind::Paint) static_cast<PaintComponent *>(e.plugin.get())->clear();
+    }
+  }
 
  private:
-  std::vector<RegisteredPlugin> entries_;
+  std::vector<RegisteredComponent> entries_;
+  std::array<const RegisteredComponent *, kMaxSlots> by_slot_{};
+  std::array<uint32_t, 4> view_mask_{};
+  std::array<uint8_t, kMaxSlots> priority_order_{};
+  uint8_t priority_count_ = 0u;
   uint16_t next_tag_id_ = 1u;
-  uint64_t next_order_ = 1u;
+  uint64_t next_order_ = 1u, revision_ = 0u, bound_revision_ = 0u;
+  uint32_t bound_epoch_ = 0u, bound_table_count_ = 0u;
+  bool bound_ = false;
 };
 
 }  // namespace nve::apple

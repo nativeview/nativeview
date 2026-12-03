@@ -3,13 +3,7 @@
 #import <AppKit/AppKit.h>
 #import "NveAppKitSurfaceView.h"
 
-#define NVE_MAC_COMPONENT_BASE_CLASS NVE_APPLE_COMPONENT_BASE_CLASS
-
 NS_ASSUME_NONNULL_BEGIN
-
-/// Callback block fired whenever the embedded NVE component emits an outbound event
-/// via `NveComponentApi::drain_emitted_events`.
-typedef NveAppleEventHandler RCTNveMacEventHandler;
 
 @protocol RCTNveMacComponentViewDelegate <NSObject>
 @optional

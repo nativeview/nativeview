@@ -62,14 +62,18 @@ public enum NveSceneRenderer {
         let hasArea = rect.width > 0 && rect.height > 0
         let radius = min(t.borderRadius(i), min(rect.width, rect.height) / 2)
         let shape = radius > 0 ? Path(roundedRect: rect, cornerRadius: radius) : Path(rect)
+        let component = t.registeredPaintComponent(at: i)
 
         if visible && hasArea {
             if let bg = color(t.background(i)) { ctx.fill(shape, with: .color(bg)) }
-            if let canvas = t.canvasDrawList(i) {
-                drawCanvas(store: store, scene: t.scene, resource: canvas.resource, in: rect, cornerRadius: radius, into: &ctx)
-            } else if let svg = t.svgPicture(i) {
-                if let bytes = store.svgPicture(resource: svg.resource, in: t.scene) {
-                    NveSvgPictureRenderer.draw(bytes, into: ctx, in: rect, tint: svg.tint)
+            if let comp = component {
+                if comp.component.phase == .beforeBorders {
+                    let paintCtx = NveSwiftUIPaintContext(
+                        tables: t, table: comp.table, rowIndex: comp.row,
+                        nodeIndex: i, nodeId: id, rect: rect, cornerRadius: radius,
+                        store: store, phase: .beforeBorders
+                    )
+                    comp.component.paint(paintCtx, into: &ctx)
                 }
             } else if let image = t.imageSource(i) {
                 drawImage(
@@ -99,35 +103,29 @@ public enum NveSceneRenderer {
         }
 
         let children = t.paintOrderedChildren(i)
-        guard !children.isEmpty else { return }
-        var childCtx = ctx
-        if t.clipsChildren(i) && hasArea { childCtx.clip(to: shape) }
-        if t.isScroll(i) {
-            let offset = store.scrollOffset(for: id)
-            if offset != .zero { childCtx.translateBy(x: -offset.x, y: -offset.y) }
-        }
-        for c in children {
-            drawNode(
-                t, c, store: store, inheritedVisible: visible,
-                skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
-                displayScale: displayScale, asyncImages: asyncImages, into: &childCtx
-            )
-        }
-    }
-
-    private static func drawCanvas(
-        store: NveSceneStore,
-        scene: NveScene,
-        resource: UInt32,
-        in rect: CGRect,
-        cornerRadius: CGFloat,
-        into ctx: inout GraphicsContext
-    ) {
-        guard let bytes = store.drawList(resource: resource, in: scene), !bytes.isEmpty else { return }
-        ctx.drawLayer { layerCtx in
-            _ = bytes.withUnsafeBytes { raw in
-                try? NveDrawListRenderer.draw(raw, into: &layerCtx, in: rect, cornerRadius: cornerRadius)
+        if !children.isEmpty {
+            var childCtx = ctx
+            if t.clipsChildren(i) && hasArea { childCtx.clip(to: shape) }
+            if t.isScroll(i) {
+                let offset = store.scrollOffset(for: id)
+                if offset != .zero { childCtx.translateBy(x: -offset.x, y: -offset.y) }
             }
+            for c in children {
+                drawNode(
+                    t, c, store: store, inheritedVisible: visible,
+                    skipTextInputIds: skipTextInputIds, skipTextIds: skipTextIds,
+                    displayScale: displayScale, asyncImages: asyncImages, into: &childCtx
+                )
+            }
+        }
+
+        if visible && hasArea, let comp = component, comp.component.phase == .foreground {
+            let paintCtx = NveSwiftUIPaintContext(
+                tables: t, table: comp.table, rowIndex: comp.row,
+                nodeIndex: i, nodeId: id, rect: rect, cornerRadius: radius,
+                store: store, phase: .foreground
+            )
+            comp.component.paint(paintCtx, into: &ctx)
         }
     }
 

@@ -148,12 +148,11 @@ fn write_or_check_generated(
 include!(concat!(env!("OUT_DIR"), "/module_registry.generated.rs"));
 
 /// Capability-module table mirrors (C++, Swift, Java, Dart, TypeScript) emitted into each module's
-/// own language leaves, plus transitional `NveModuleTables.generated.swift` in `host-swift` until
-/// M4-1 deletes it.
+/// own language leaves.
 fn module_table_files(
     core_tables: &[&nve_store::TableDesc],
 ) -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
-    let mut out = Vec::with_capacity(REGISTERED_MODULE_TABLES.len() * 5 + 1);
+    let mut out = Vec::with_capacity(REGISTERED_MODULE_TABLES.len() * 5);
     for m in REGISTERED_MODULE_TABLES {
         // C/C++ per-module table header.
         out.push(nve_codegen::generate_module_table_header(
@@ -204,8 +203,6 @@ fn module_table_files(
             format!("packages/modules/{}/ts/nve_{}_tables.generated.ts", m.cap_dir, m.stem),
         )?);
     }
-    // Transitional monolithic Swift mirror kept intact for `backends/swiftui` until M4-1 deletes it.
-    out.push(nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES, core_tables)?);
     Ok(out)
 }
 

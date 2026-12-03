@@ -348,7 +348,7 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 
 - (nullable NveAppleBasePlatformView *)nativeViewForNodeId:(uint32_t)nodeId { return [_nveHost nativeViewForNodeId:nodeId]; }
 
-- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin {
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::ComponentPlugin>)plugin {
   [_nveHost registerTablePlugin:std::move(plugin)];
 }
 

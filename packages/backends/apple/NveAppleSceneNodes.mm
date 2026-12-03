@@ -41,20 +41,19 @@ static uint8_t line_height_unit_from_length(uint8_t unit) noexcept {
   return NVE_LINE_HEIGHT_AUTO;
 }
 
-NodeKind node_kind(const NodeData &n, NodeKind module_kind) noexcept {
+NodeKind node_kind(const NodeData &n) noexcept {
   switch (n.kind) {
     case nve::host::NodeKind::TextInput: return NodeKind::TextInput;
     case nve::host::NodeKind::Image: return NodeKind::Image;
     case nve::host::NodeKind::Scroll: return NodeKind::Scroll;
     case nve::host::NodeKind::Text: return NodeKind::Text;
-    case nve::host::NodeKind::View:
-      return module_kind;
+    case nve::host::NodeKind::View: return NodeKind::Container;
     case nve::host::NodeKind::Link: return n.paragraph.has_value() ? NodeKind::Text : NodeKind::Container;
   }
   return NodeKind::Container;
 }
 
-NodeView node_view(const NodeData &n, const ModuleRows &modules) {
+NodeView node_view(const NodeData &n) {
   NodeView v;
   v.node_id = n.id;
   v.frame = CGRectMake(n.rect.x, n.rect.y, n.rect.width, n.rect.height);
@@ -128,15 +127,6 @@ NodeView node_view(const NodeData &n, const ModuleRows &modules) {
       a.label = v.text;
       break;
     case nve::host::NodeKind::View:
-      if (modules.canvas) {
-        v.kind = NodeKind::Canvas;
-        v.canvas_draw_list = modules.canvas->draw_list;
-        v.canvas_generation = modules.canvas->generation;
-      } else if (modules.svg) {
-        v.kind = NodeKind::Svg;
-        v.svg_picture = modules.svg->picture;
-        v.svg_tint = modules.svg->tint;
-      }
       break;
     case nve::host::NodeKind::Link:
       if (n.paragraph.has_value()) {
@@ -172,6 +162,60 @@ NodeView node_view(const NodeData &n, const ModuleRows &modules) {
     a.modal = n.a11y.modal;
   }
   return v;
+}
+
+namespace {
+
+uint8_t resolved_user_select(const nve::host::SceneReader &scene,
+                             const nve::host::SceneTables &tables,
+                             uint32_t index) noexcept {
+  uint32_t cur = index;
+  const uint32_t cap = scene.node_capacity();
+  for (uint32_t hops = 0u; hops < cap && scene.is_live(cur); ++hops) {
+    const nve::host::RowRef r = tables.typography.at(cur);
+    if (r.present() && r.is_explicit(NVE_TABLE_TYPOGRAPHY_USER_SELECT)) {
+      return static_cast<uint8_t>(r.bits(NVE_TABLE_TYPOGRAPHY_USER_SELECT));
+    }
+    const NveNodeRow *row = scene.row(cur);
+    if (row == nullptr || cur == nve::host::kRootIndex) break;
+    const uint32_t parent = nve::host::node_index(row->parent);
+    if (parent == cur) break;
+    cur = parent;
+  }
+  return NVE_USER_SELECT_AUTO;
+}
+
+}  // namespace
+
+uint16_t core_node_subtag(const nve::host::SceneReader &scene,
+                          const nve::host::SceneTables &tables,
+                          uint32_t index) noexcept {
+  const NveNodeRow *row = scene.row(index);
+  if (row == nullptr) return 0u;
+  NodeKind kind = NodeKind::Container;
+  switch (tables.kind_of(*row, index)) {
+    case nve::host::NodeKind::TextInput: kind = NodeKind::TextInput; break;
+    case nve::host::NodeKind::Image: kind = NodeKind::Image; break;
+    case nve::host::NodeKind::Scroll: kind = NodeKind::Scroll; break;
+    case nve::host::NodeKind::Text: kind = NodeKind::Text; break;
+    case nve::host::NodeKind::Link:
+      kind = scene.paragraph_of(index) != nullptr ? NodeKind::Text : NodeKind::Container;
+      break;
+    case nve::host::NodeKind::View: kind = NodeKind::Container; break;
+  }
+  bool secure = false, multiline = false, selectable = false;
+  if (kind == NodeKind::TextInput) {
+    const nve::host::RowRef ir = tables.text_input.at(index, *row);
+    secure = ir.boolean(NVE_TABLE_TEXT_INPUT_SECURE);
+    multiline = ir.boolean(NVE_TABLE_TEXT_INPUT_MULTILINE);
+  } else if (kind == NodeKind::Text) {
+    const uint8_t us = resolved_user_select(scene, tables, index);
+    selectable = (us == NVE_USER_SELECT_TEXT || us == NVE_USER_SELECT_ALL);
+  }
+  return static_cast<uint16_t>(static_cast<uint16_t>(kind) |
+                               (secure ? 0x100u : 0u) |
+                               (multiline ? 0x200u : 0u) |
+                               (selectable ? 0x400u : 0u));
 }
 
 }  // namespace nve::apple

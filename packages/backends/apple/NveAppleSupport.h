@@ -36,17 +36,14 @@ typedef UIFont NvePlatformFont;
 
 namespace nve::apple {
 
-/// Native view class realized for a runtime node, derived from its attached core & module tables
-/// (`nve.text_input` > `nve.image` > `nve.scroll` > leaf `nve.text` > `nve.canvas` > `nve.svg` >
-/// container).
+/// Native view class realized for a core runtime node, derived from its attached core tables
+/// (`nve.text_input` > `nve.image` > `nve.scroll` > leaf `nve.text` > container).
 enum class NodeKind : uint8_t {
   Container = 0,
   Text,
   TextInput,
   Image,
   Scroll,
-  Canvas,
-  Svg,
 };
 
 /// Canonical cross-platform accessibility roles (`nve.accessibility.role` or inferred).
@@ -148,10 +145,6 @@ struct NodeView {
   uint32_t image_resource{0u};
   ImageResizeMode image_fit{ImageResizeMode::Cover};
   uint32_t image_tint_rgba{0u};
-  uint32_t canvas_draw_list{0u};
-  uint32_t canvas_generation{0u};
-  uint32_t svg_picture{0u};               // `nve.svg` picture resource id
-  std::optional<uint32_t> svg_tint;       // packed RGBA: the CSS `color` of `currentColor` paints
   uint8_t scroll_axes{NVE_SCROLL_AXES_VERTICAL};
   uint8_t scrollbars{NVE_SCROLLBARS_AUTO};
   uint8_t overscroll_behavior_x{NVE_OVERSCROLL_BEHAVIOR_AUTO};

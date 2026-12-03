@@ -103,19 +103,17 @@ public struct NveTextInputProps: Equatable, Sendable {
     }
 }
 
-/// Generated capability-module table descriptor for `nve.canvas` (`NveModuleTables.generated.swift`).
-public typealias NveCanvasTable = NveModuleTables.Canvas
-
-/// Generated capability-module table descriptor for `nve.svg` (`NveModuleTables.generated.swift`).
-public typealias NveSvgTable = NveModuleTables.Svg
-
-/// The published core and built-in module tables of one borrowed scene, read through `NveTables`.
+/// The published core tables of one borrowed scene, read through `NveTables`, plus an optional
+/// 128-slot `NveSwiftUIComponentRegistry` for modular `PaintComponent` leaves.
 public struct NveRuntimeTables {
     public let scene: NveScene
-    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction, canvas, svg: TableReader?
+    public let layout, visual, typography, text, image, scroll, accessibility, textInput, link, interaction: TableReader?
+    public let components: NveSwiftUIComponentRegistry?
 
-    public init(scene: NveScene) {
+    public init(scene: NveScene, components: NveSwiftUIComponentRegistry? = nil) {
         self.scene = scene
+        self.components = components
+        components?.bindIfNeeded(scene: scene)
         layout = scene.table(key: NveTables.Layout.key)
         visual = scene.table(key: NveTables.Visual.key)
         typography = scene.table(key: NveTables.Typography.key)
@@ -126,8 +124,29 @@ public struct NveRuntimeTables {
         textInput = scene.table(key: NveTables.TextInput.key)
         link = scene.table(key: NveTables.Link.key)
         interaction = scene.table(key: NveTables.Interaction.key)
-        canvas = scene.table(key: NveCanvasTable.key)
-        svg = scene.table(key: NveSvgTable.key)
+    }
+
+    /// Single bitmask check whether node `index` is realized by a registered `PaintComponent`.
+    @inline(__always)
+    public func hasRegisteredPaintComponent(_ index: Int) -> Bool {
+        guard let components, let row = scene.row(index) else { return false }
+        return components.hasSlot(row.primary_slot)
+    }
+
+    /// O(1) `primary_slot` lookup returning the registered `PaintComponent`, its `TableReader`,
+    /// and its row index for node `index` (1 bitmask test on plain nodes, zero linear scans).
+    @inline(__always)
+    public func registeredPaintComponent(
+        at index: Int
+    ) -> (component: any NveSwiftUIPaintComponent, table: TableReader, row: Int)? {
+        guard let components, let nodeRow = scene.row(index) else { return nil }
+        let slot = nodeRow.primary_slot
+        guard components.hasSlot(slot),
+              let entry = components.entry(forSlot: slot),
+              let table = scene.table(entry.tableIndex),
+              let row = scene.tableRow(table, forNode: index)
+        else { return nil }
+        return (entry.component, table, row)
     }
 
     /// Row of node slot `index` in `table`, O(1): only when the node's `table_set` holds the table
@@ -215,7 +234,6 @@ public struct NveRuntimeTables {
     public func isTextInput(_ i: Int) -> Bool { row(textInput, i) != nil }
     public func isImage(_ i: Int) -> Bool { row(image, i) != nil }
     public func isLink(_ i: Int) -> Bool { row(link, i) != nil }
-    public func isCanvas(_ i: Int) -> Bool { row(canvas, i) != nil }
     /// In the top layer this frame (`top_layer_states == HOISTED`): the portal paints it, so it
     /// leaves its parent's children. A closed or non-hoisted overlay root stays nested (hidden
     /// through `box_kinds`); the runtime dirties the node and its parent when hoisting flips.
@@ -242,23 +260,6 @@ public struct NveRuntimeTables {
         let fit = NveImageFit(rawValue: image.enumValue(r, NveTables.Image.fit) ?? 0) ?? .cover
         let tint = NveColor(image.color(r, NveTables.Image.tint))
         return (src, fit, tint)
-    }
-
-    /// `nve.svg` picture resource id (`!= 0`) and optional tint (packed RGBA) for node slot `i`.
-    public func svgPicture(_ i: Int) -> (resource: UInt32, tint: UInt32?)? {
-        guard let svg, let r = row(svg, i),
-              let res = svg.resource(r, NveSvgTable.picture), res != 0
-        else { return nil }
-        return (res, svg.color(r, NveSvgTable.tint)?.packed)
-    }
-
-    /// `nve.canvas` draw-list resource id (`!= 0`) and redraw generation for node slot `i`.
-    public func canvasDrawList(_ i: Int) -> (resource: UInt32, generation: UInt32)? {
-        guard let canvas, let r = row(canvas, i),
-              let res = canvas.resource(r, NveCanvasTable.drawList), res != 0
-        else { return nil }
-        let gen = canvas.u32(r, NveCanvasTable.generation) ?? 0
-        return (res, gen)
     }
 
     public func textInput(_ i: Int) -> NveTextInputProps? {

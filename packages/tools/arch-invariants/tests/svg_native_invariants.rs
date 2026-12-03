@@ -233,7 +233,7 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
 
 #[test]
 fn a_missing_file_fails() {
-    let file = "packages/backends/apple/NveAppleSvgView.mm";
+    let file = "packages/modules/svg/apple/NveAppleSvgPlugin.mm";
     let v = check_sources(|f| (f != file).then(|| all_tokens(f)), &hosts(), &backends());
     assert!(v.iter().any(|v| v.path == file), "{v:?}");
 }

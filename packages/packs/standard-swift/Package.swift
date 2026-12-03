@@ -30,6 +30,8 @@ let package = Package(
         .package(path: "../../modules/camera"),
         .package(path: "../../modules/video"),
         .package(path: "../../modules/app-scene"),
+        .package(path: "../../modules/svg"),
+        .package(path: "../../modules/canvas"),
     ],
     targets: [
         .target(
@@ -55,6 +57,8 @@ let package = Package(
                 .product(name: "NveVideoApple", package: "video"),
                 .product(name: "AppSceneHybridAbi", package: "app-scene"),
                 .product(name: "NveAppSceneApple", package: "app-scene"),
+                .product(name: "NveSvgSwiftUI", package: "svg"),
+                .product(name: "NveCanvasSwiftUI", package: "canvas"),
             ],
             path: "Sources/NveStandardSwift"
         ),
@@ -82,6 +86,8 @@ let package = Package(
                 .product(name: "NveVideoApple", package: "video"),
                 .product(name: "AppSceneHybridAbi", package: "app-scene"),
                 .product(name: "NveAppSceneApple", package: "app-scene"),
+                .product(name: "NveSvgSwiftUI", package: "svg"),
+                .product(name: "NveCanvasSwiftUI", package: "canvas"),
             ],
             path: "Tests/NveStandardSwiftTests"
         ),

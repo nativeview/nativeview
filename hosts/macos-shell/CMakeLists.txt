@@ -9,7 +9,9 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# `nve::host_cxx` + `nve::runtime` + `nve::canvas_cxx` + `nve::svg_cxx`.
+set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. svg;canvas;camera;blur;video;webview)")
+
+# `nve::host_cxx` + `nve::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 nve_add_apple_os_modules()
@@ -50,8 +52,6 @@ target_compile_options(nve_test_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -We
 target_link_libraries(nve_test_macos_shell PUBLIC
   nve::backend_apple
   nve::app_scene_apple
-  nve::canvas_cxx
-  nve::svg_cxx
 )
 
 foreach(_fixture NO_ENTRY NO_SURFACE STATEFUL CREATE_FAIL)
@@ -72,7 +72,7 @@ target_compile_definitions(nve_macos_shell_test PRIVATE
   NVE_TEST_STATEFUL_DYLIB="$<TARGET_FILE:nve_test_dylib_stateful>"
   NVE_TEST_CREATE_FAIL_DYLIB="$<TARGET_FILE:nve_test_dylib_create_fail>"
 )
-target_link_libraries(nve_macos_shell_test PRIVATE nve_test_macos_shell)
+target_link_libraries(nve_macos_shell_test PRIVATE nve_test_macos_shell nve::svg_apple)
 add_dependencies(nve_macos_shell_test
   nve_test_dylib_no_entry nve_test_dylib_no_surface nve_test_dylib_stateful nve_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
@@ -84,7 +84,8 @@ foreach(_suite parity hit_test svg top_layer external_drag text_fit)
   add_test(NAME macos_${_suite}_test COMMAND nve_macos_${_suite}_test)
   nve_host_sanitize(nve_macos_${_suite}_test)  # every suite of this loop, so a new one cannot miss it
 endforeach()
-target_link_libraries(nve_macos_svg_test PRIVATE nve::svg_cxx_fixture)
+target_link_libraries(nve_macos_parity_test PRIVATE nve::canvas_apple nve::canvas_cxx)
+target_link_libraries(nve_macos_svg_test PRIVATE nve::svg_apple nve::svg_cxx_fixture)
 
 add_executable(nve_macos_window_manager_test tests/window_manager_test.mm)
 target_compile_options(nve_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
@@ -160,6 +161,8 @@ nve_host_sanitize(
   nve_linking_apple
   nve_system_env_apple
   nve_haptics_apple
+  nve_svg_apple
+  nve_canvas_apple
   nve_blur_apple
   nve_video_apple
   nve_video_view_apple

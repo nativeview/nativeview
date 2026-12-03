@@ -452,26 +452,6 @@ pub fn generate_ts_module_table_file(
     )
 }
 
-/// Transitional Swift mirror (`NveModuleTables.generated.swift`) in `host-swift` (deleted in M4).
-pub fn generate_swift_module_tables(
-    tables: &[&TableDesc],
-    core_tables: &[&TableDesc],
-) -> Result<GeneratedFile, CodegenError> {
-    let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
-    render(
-        &SwiftTables {
-            namespace: "NveModuleTables",
-            core: false,
-            import_host: false,
-            nest_value_sets: false,
-            tables: &t,
-            value_sets: &sets,
-        },
-        format!("{SWIFT}/Sources/NveHost/NveModuleTables.generated.swift"),
-    )
-}
-
 
 /// The golden XXH64 vectors for every host runtime's test suite.
 pub fn generate_hash_vector_files() -> Result<Vec<GeneratedFile>, CodegenError> {

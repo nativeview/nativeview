@@ -537,6 +537,7 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "apple": "verified",
           "cxx": "verified",
           "dart": "verified",
           "flutter": "verified",

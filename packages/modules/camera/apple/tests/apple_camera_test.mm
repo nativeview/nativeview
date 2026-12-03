@@ -44,8 +44,11 @@ struct SyntheticCameraScene {
                               uint32_t event_mask) {
     rows = {};
     rows[1].flags = NVE_NODE_ROW_FLAG_LIVE;
+    rows[1].primary_slot = 0xFFu;
     rows[2].flags = NVE_NODE_ROW_FLAG_LIVE;
     rows[2].parent = 1u;
+    rows[2].table_set[0] = 1u;
+    rows[2].primary_slot = 0u;
 
     std::memcpy(table_words.data(), NVE_TABLE_CAMERA_PREVIEW_DEFAULTS, sizeof(table_words));
     table_words[NVE_TABLE_CAMERA_PREVIEW_EVENTS_WORD] = event_mask;
@@ -137,8 +140,6 @@ int main() {
                                   NVE_CAMERA_ORIENTATION_LOCK_LANDSCAPE_LEFT,
                                   NVE_CAMERA_PREVIEW_EVENT_SET_READY | NVE_CAMERA_PREVIEW_EVENT_SET_ERROR);
     plugin->bind(scene);
-    NVE_CHECK(plugin->matches(2u));
-    NVE_CHECK(!plugin->matches(1u));
 
     nve::apple::TablePluginContext ctx{&scene, nullptr, nullptr, nil, nil, 2u, 2u};
     NSView *rawView = plugin->create_view(ctx);

@@ -1,9 +1,7 @@
 #import "NveUiKitSurfaceView.h"
-#import "NveAppleCanvasView.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleKeyboardObserver.h"
 #import "NveAppleNodePress.h"
-#import "NveAppleSvgView.h"
 #import "NveAppleTextInputHints.h"
 #import "NveAppleTextLayout.h"
 
@@ -254,12 +252,6 @@ using nve::apple::NodeView;
       }
       break;
     }
-    case NodeKind::Canvas:
-      view = [[NveAppleCanvasView alloc] initWithFrame:CGRectZero];
-      break;
-    case NodeKind::Svg:
-      view = [[NveAppleSvgView alloc] initWithFrame:CGRectZero];
-      break;
     case NodeKind::Container:
       view = [[NveAppleContainerView alloc] initWithFrame:CGRectZero];
       break;

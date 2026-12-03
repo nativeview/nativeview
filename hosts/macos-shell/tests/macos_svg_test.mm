@@ -5,7 +5,8 @@
 // tint changes, dirty-resource redraws, and no redraw on unrelated frames.
 #import <AppKit/AppKit.h>
 #import "NveAppleComponentHost.h"
-#import "NveAppleSvgView.h"
+#import "NveApplePaintHostView.h"
+#import "NveAppleSvgPlugin.h"
 #import "RCTNveMacComponentView.h"
 
 #include <nve/host/nve2_builder.hpp>
@@ -60,7 +61,7 @@ struct Bitmap {
 };
 
 bool render(Bitmap &b, const std::vector<uint8_t> &bytes, std::optional<uint32_t> tint) {
-  return nve::apple::render_svg_to_cgcontext(b.ctx, CGRectMake(0, 0, b.w, b.h), bytes, tint);
+  return nve::svg::apple::render_svg_to_cgcontext(b.ctx, CGRectMake(0, 0, b.w, b.h), bytes, tint);
 }
 
 void test_fixture_pixels() {
@@ -96,9 +97,9 @@ void test_hostile_payloads() {
   std::vector<uint8_t> bad = bytes;
   bad[28] = 77u;
   CHECK(!render(b, bad, std::nullopt));
-  CHECK(!nve::apple::render_svg_to_cgcontext(nullptr, CGRectMake(0, 0, 10, 10), bytes, std::nullopt));
-  CHECK(!nve::apple::render_svg_to_cgcontext(b.ctx, CGRectMake(0, 0, 0, 10), bytes, std::nullopt));
-  CHECK(!nve::apple::render_svg_to_cgcontext(
+  CHECK(!nve::svg::apple::render_svg_to_cgcontext(nullptr, CGRectMake(0, 0, 10, 10), bytes, std::nullopt));
+  CHECK(!nve::svg::apple::render_svg_to_cgcontext(b.ctx, CGRectMake(0, 0, 0, 10), bytes, std::nullopt));
+  CHECK(!nve::svg::apple::render_svg_to_cgcontext(
       b.ctx, CGRectMake(std::numeric_limits<CGFloat>::quiet_NaN(), 0, 10, 10), bytes, std::nullopt));
   for (uint8_t v : b.px) CHECK(v == 0u);
 }
@@ -140,7 +141,8 @@ void test_live_mount() {
   f1.declare_core_tables();
   f1.declare({Key64{NVE_TABLE_SVG_KEY}, Key64{NVE_TABLE_SVG_SCHEMA_HASH}, kSvgSlot, true,
               static_cast<uint8_t>(NVE_TABLE_SVG_FLAGS), def, fx, NVE_TABLE_SVG_STR_WORDS,
-              NVE_TABLE_SVG_RESOURCE_WORDS, NVE_TABLE_SVG_NAME});
+              NVE_TABLE_SVG_RESOURCE_WORDS, NVE_TABLE_SVG_NAME,
+              static_cast<uint8_t>(NVE_TABLE_SVG_REALIZATION_PRIORITY)});
   f1.create_nodes({1u, 2u});
   f1.define_resource(kPicture, nve::svg::kSvgPictureKind, bytes);
   std::array<uint32_t, NVE_TABLE_SVG_WORDS> row = def;
@@ -154,12 +156,15 @@ void test_live_mount() {
   const std::vector<uint8_t> raw1 = f1.finish();
 
   RCTNveMacComponentView *host = [[RCTNveMacComponentView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+  [host registerTablePlugin:nve::svg::apple::make_svg_paint_component()];
   CHECK([host.nveHost submitNve2Frame:[NSData dataWithBytes:raw1.data() length:raw1.size()]]);
   NSView *mounted = [host nativeViewForNodeId:2u];
-  CHECK([mounted isKindOfClass:[NveAppleSvgView class]]);
-  if (![mounted isKindOfClass:[NveAppleSvgView class]]) return;
-  NveAppleSvgView *view = (NveAppleSvgView *)mounted;
-  CHECK(view.hasDrawList && view.redrawCount == 1u && view.drawListData.length == bytes.size());
+  CHECK([mounted isKindOfClass:[NveApplePaintHostView class]]);
+  CHECK([mounted isKindOfClass:[NveAppleContainerView class]]);
+  if (![mounted isKindOfClass:[NveApplePaintHostView class]]) return;
+  NveApplePaintHostView *view = (NveApplePaintHostView *)mounted;
+  CHECK(!view.hasForegroundOverlay);
+  CHECK(view.hasPaintPayload && view.redrawCount == 1u && view.paintPayloadLength == bytes.size());
   CHECK(NSEqualSizes(view.bounds.size, NSMakeSize(100, 100)));
   NSBitmapImageRep *rep = render_view(view);
   CHECK(fixture::check_pixels([&](int x, int y) { return rep_at(rep, x, y); }, 0, false, "appkit") == 0);
@@ -201,6 +206,57 @@ void test_live_mount() {
   CHECK(rep_at(empty, 15, 15).a == 0u);
 }
 
+class ForegroundPaintTestComponent final : public nve::apple::PaintComponent {
+ public:
+  uint64_t table_key() const noexcept override { return NVE_TABLE_SVG_KEY; }
+  nve::apple::PaintPhase phase() const noexcept override { return nve::apple::PaintPhase::Foreground; }
+  void bind(const nve::host::SceneReader &) noexcept override {}
+  void prepare_batch(const nve::host::SceneReader &, const nve::host::SceneTables &,
+                     const nve::host::TableReader &, std::span<const uint32_t> dirty,
+                     std::span<const uint32_t>, std::span<const uint32_t>,
+                     nve::host::ResourceBinder &, NveAppleResourceProvider,
+                     NveAppleInvalidateNode invalidate) override {
+    for (const uint32_t nid : dirty) {
+      if (invalidate) invalidate(nid);
+    }
+  }
+  void paint(uint32_t, CGContextRef ctx, CGRect bounds, nve::apple::PaintPhase p) const noexcept override {
+    if (ctx == nullptr || p != nve::apple::PaintPhase::Foreground) return;
+    CGContextSetRGBFillColor(ctx, 0.0, 0.0, 1.0, 1.0);
+    CGContextFillRect(ctx, CGRectMake(bounds.origin.x, bounds.origin.y, 20.0, 20.0));
+  }
+  bool has_payload(uint32_t) const noexcept override { return true; }
+};
+
+void test_paint_host_container_hit_test_and_foreground_overlay() {
+  NveAppleContainerView *parent = [[NveAppleContainerView alloc] initWithFrame:NSMakeRect(0, 0, 200, 200)];
+  NveApplePaintHostView *host = [[NveApplePaintHostView alloc] initWithFrame:NSMakeRect(10, 10, 80, 80)];
+  [parent addSubview:host];
+
+  // Non-interactive paint host gates self-hit to nil, yet still hits its child (including overflowing child).
+  CHECK([host hitTest:NSMakePoint(20, 20)] == nil);
+  NveAppleContainerView *child = [[NveAppleContainerView alloc] initWithFrame:NSMakeRect(60, 10, 40, 40)];
+  [host addSubview:child];
+  CHECK([host hitTest:NSMakePoint(75, 25)] == child);
+  CHECK([host hitTest:NSMakePoint(95, 25)] == child);  // overflows host's 80pt width while !masksToBounds
+
+  // Lazy Foreground overlay only attaches when component requests Foreground, stays above children,
+  // and passes hit-tests through to underlying children.
+  CHECK(!host.hasForegroundOverlay);
+  auto fg = std::make_shared<ForegroundPaintTestComponent>();
+  [host setPaintComponent:fg forNodeId:2u];
+  CHECK(host.hasForegroundOverlay);
+  CHECK([host hitTest:NSMakePoint(75, 25)] == child);
+  CHECK([host hitTest:NSMakePoint(20, 20)] == nil);
+  NSBitmapImageRep *rep = render_view(host);
+  const fixture::Rgba8 px = rep_at(rep, 5, 5);
+  CHECK(px.b > 240u && px.r < 10u && px.a > 240u);
+
+  // Switching back to BeforeBorders detaches the lazy foreground overlay.
+  [host setPaintComponent:nve::svg::apple::make_svg_paint_component() forNodeId:2u];
+  CHECK(!host.hasForegroundOverlay);
+}
+
 }  // namespace
 
 int main() {
@@ -208,6 +264,7 @@ int main() {
     test_fixture_pixels();
     test_hostile_payloads();
     test_live_mount();
+    test_paint_host_container_hit_test_and_foreground_overlay();
   }
   if (g_failures != 0) {
     std::fprintf(stderr, "%d failure(s)\n", g_failures);

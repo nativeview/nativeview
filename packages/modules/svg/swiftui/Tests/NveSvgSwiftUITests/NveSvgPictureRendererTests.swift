@@ -1,16 +1,21 @@
 import CoreGraphics
 import NveHost
+import NveSvgApple
+import NveSvgSwiftUI
+import NveSwiftUI
 import SwiftUI
 import XCTest
-@testable import NveSwiftUI
 
-/// `nve.svg` on SwiftUI: the shared cross-host fixture (`packages/modules/svg/tests/fixtures`)
-/// painted through `GraphicsContext` paths and checked pixel by pixel.
+/// `nve.svg` on SwiftUI (`NveSvgSwiftUI`): the shared cross-host fixture
+/// (`packages/modules/svg/tests/fixtures`) painted through `NveSvgPictureRenderer` and
+/// `NveSvgPaintComponent` (`NveSwiftUIComponentRegistry`).
 final class NveSvgPictureRendererTests: XCTestCase {
     private static let fixtures = URL(fileURLWithPath: #filePath)
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .appendingPathComponent("packages/modules/svg/tests/fixtures")
+        .deletingLastPathComponent() // NveSvgSwiftUITests
+        .deletingLastPathComponent() // Tests
+        .deletingLastPathComponent() // swiftui
+        .deletingLastPathComponent() // svg
+        .appendingPathComponent("tests/fixtures")
 
     private typealias Rgba8 = (UInt8, UInt8, UInt8, UInt8)
     private struct Expect { let x, y: Int; let untinted, tinted: Rgba8 }
@@ -19,7 +24,6 @@ final class NveSvgPictureRendererTests: XCTestCase {
         [UInt8](try Data(contentsOf: Self.fixtures.appendingPathComponent("native_paint.svgpic")))
     }
 
-    /// `native_paint.expect`: the fixture tint (packed like `nve.svg`'s `tint` word) and pixels.
     private func expectations() throws -> (tint: UInt32, pixels: [Expect]) {
         let text = try String(contentsOf: Self.fixtures.appendingPathComponent("native_paint.expect"), encoding: .utf8)
         let rgba = { (hex: Substring) -> Rgba8? in
@@ -41,7 +45,6 @@ final class NveSvgPictureRendererTests: XCTestCase {
         return (try XCTUnwrap(tint), pixels)
     }
 
-    /// Straight sRGB RGBA8 pixels of `bytes` drawn into a `width x height` SwiftUI `Canvas`.
     @MainActor
     private func render(_ bytes: [UInt8], width: Int, height: Int, tint: UInt32? = nil) throws -> (Int, Int) -> (UInt8, UInt8, UInt8, UInt8) {
         var drawn = false
@@ -104,7 +107,6 @@ final class NveSvgPictureRendererTests: XCTestCase {
     }
 
     func testResolvePaintMatchesRust() {
-        // `nve_svg::Paint::resolve`: `(tint.a * alpha + 127) / 255`, exact at both ends.
         for (tintA, alpha, want) in [(204, 153, 122), (255, 153, 153), (204, 255, 204), (255, 0, 0), (0, 255, 0), (128, 128, 64), (128, 129, 65), (3, 128, 2), (254, 1, 1)] as [(UInt32, UInt32, UInt32)] {
             let tint = 0x00C0_6020 | tintA << 24
             XCTAssertEqual(NveSvgPictureRenderer.resolvePaint(alpha << 24, currentColor: true, tint: tint), 0x00C0_6020 | want << 24)
@@ -114,7 +116,6 @@ final class NveSvgPictureRendererTests: XCTestCase {
     }
 
     func testViewBoxTransformMatchesRust() {
-        // `nve_svg::view_box_transform((10, -4, 20, 10), 0, 0, w, h)`.
         let vb: (Float, Float, Float, Float) = (10, -4, 20, 10)
         let wide = NveSvgPictureRenderer.viewBoxTransform(viewBox: vb, width: 100, height: 30)
         XCTAssertEqual(wide?.scale, 3)
@@ -127,22 +128,19 @@ final class NveSvgPictureRendererTests: XCTestCase {
         XCTAssertNil(NveSvgPictureRenderer.viewBoxTransform(viewBox: vb, width: .nan, height: 10))
     }
 
-    /// Hand-built (validator-legal, never parser-produced) stream in a `0 0 10 10` viewBox: a
-    /// segment at path start and one after `Close` each start an implicit figure at the figure start
-    /// `(0, 0)`, so the two triangles cover the whole square; a bare `Close` paints nothing.
     @MainActor
     func testImplicitFiguresStartAtTheCurrentPoint() throws {
         var b: [UInt8] = []
         func u32(_ v: UInt32) { b += withUnsafeBytes(of: v.littleEndian, Array.init) }
         func f32(_ v: Float) { u32(v.bitPattern) }
         u32(8); u32(0); u32(0); [0, 0, 10, 10].forEach(f32)
-        u32(2); f32(10); f32(0)   // LineTo at path start: implicit MoveTo (0, 0)
+        u32(2); f32(10); f32(0)
         u32(2); f32(10); f32(10)
-        u32(5)                    // Close: current point back to (0, 0)
-        u32(2); f32(10); f32(10)  // LineTo after Close: implicit MoveTo (0, 0), not (10, 10)
+        u32(5)
+        u32(2); f32(10); f32(10)
         u32(2); f32(0); f32(10)
         u32(6); u32(1); u32(0xFF00_00FF); u32(0); f32(0)
-        u32(5)                    // bare Close
+        u32(5)
         u32(6); u32(1); u32(0xFF00_FF00); u32(0); f32(0)
         XCTAssertNil(NveSvgPicture.validate(b))
         let px = try render(b, width: 100, height: 100)
@@ -178,5 +176,13 @@ final class NveSvgPictureRendererTests: XCTestCase {
             _ = renderer.cgImage
             XCTAssertFalse(drawn, "\(bad.count)-byte hostile payload must draw nothing")
         }
+    }
+
+    func testSvgPaintComponentRegistersTableKeyAndPhase() {
+        let comp = NveSvgPaintComponent()
+        XCTAssertEqual(comp.tableKey, NveSvgTables.Svg.key)
+        XCTAssertEqual(comp.phase, .beforeBorders)
+        let registry = NveSwiftUIComponentRegistry([comp])
+        XCTAssertEqual(registry.count, 1)
     }
 }

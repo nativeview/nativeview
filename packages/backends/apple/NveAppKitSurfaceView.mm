@@ -1,8 +1,6 @@
 #import "NveAppKitSurfaceViewInternal.h"
-#import "NveAppleCanvasView.h"
 #import "NveAppleComponentHost.h"
 #import "NveAppleNodePress.h"
-#import "NveAppleSvgView.h"
 #import "NveMacInputField.h"
 #import "NveMacLabelField.h"
 
@@ -142,13 +140,6 @@ using nve::apple::NodeView;
                object:scroll];
       return scroll;
     }
-    case NodeKind::Canvas: {
-      NveAppleCanvasView *canvas = [[NveAppleCanvasView alloc] initWithFrame:NSZeroRect];
-      canvas.wantsLayer = YES;
-      return canvas;
-    }
-    case NodeKind::Svg:
-      return [[NveAppleSvgView alloc] initWithFrame:NSZeroRect];
     case NodeKind::Container: {
       NveAppleContainerView *container = [[NveAppleContainerView alloc] initWithFrame:NSZeroRect];
       container.nveNodeId = node.node_id;

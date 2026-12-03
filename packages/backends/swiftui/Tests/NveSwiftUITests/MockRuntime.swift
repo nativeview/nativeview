@@ -122,7 +122,7 @@ struct SceneBuilder {
     }
 
     /// Row words for `id` in table `key` (created dense-or-sparse on first use, filled with defaults).
-    mutating func edit(_ key: Key64, words: Int, sparse: Bool, defaults: [UInt32], _ id: NodeId, _ body: (inout [UInt32]) -> Void) {
+    mutating func edit(_ key: Key64, words: Int, sparse: Bool, defaults: [UInt32], _ id: NodeId, primary: Bool = false, _ body: (inout [UInt32]) -> Void) {
         let t: Int
         if let found = tables.firstIndex(where: { $0.key == key }) {
             t = found
@@ -138,6 +138,9 @@ struct SceneBuilder {
         case 1: rows[id.index].table_set.1 |= bit
         case 2: rows[id.index].table_set.2 |= bit
         default: rows[id.index].table_set.3 |= bit
+        }
+        if primary && slot < 128 {
+            rows[id.index].primary_slot = UInt8(slot)
         }
         var row = defaults
         body(&row)
@@ -222,8 +225,8 @@ struct SceneBuilder {
         edit(NveTables.Typography.key, words: NveTables.Typography.words, sparse: true, defaults: NveTables.Typography.defaults, id, body)
     }
 
-    mutating func sparse(_ key: Key64, words: Int, defaults: [UInt32], _ id: NodeId, _ body: (inout [UInt32]) -> Void = { _ in }) {
-        edit(key, words: words, sparse: true, defaults: defaults, id, body)
+    mutating func sparse(_ key: Key64, words: Int, defaults: [UInt32], _ id: NodeId, primary: Bool = false, _ body: (inout [UInt32]) -> Void = { _ in }) {
+        edit(key, words: words, sparse: true, defaults: defaults, id, primary: primary, body)
     }
 }
 

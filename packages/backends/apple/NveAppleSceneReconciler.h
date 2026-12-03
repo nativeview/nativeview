@@ -79,8 +79,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)forceResync;
 
 #ifdef __cplusplus
-/// Registers (or replaces by `table_key()`) an opt-in `TablePlugin` and marks the tree for resync.
-- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin;
+/// Registers (or replaces by `table_key()`) an opt-in `ComponentPlugin` (`PaintComponent` or
+/// `NativeViewComponent`) and marks the tree for resync.
+- (void)registerTablePlugin:(std::shared_ptr<nve::apple::ComponentPlugin>)plugin;
 /// Reconciles the published scene held by `guard`.
 - (void)syncFromScene:(const nve::host::SceneReader &)scene;
 /// The shared top-layer policy over the open overlays of the last sync.

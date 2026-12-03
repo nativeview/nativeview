@@ -12,8 +12,9 @@
 // - `TextInput` parity: decoupled `read_only` vs `disabled`, `ControlledText` echo suppression +
 //   `A -> B -> A` race + IME `Composition*` + blur composition end.
 #import <AppKit/AppKit.h>
-#import "NveAppleCanvasView.h"
+#import "NveAppleCanvasPlugin.h"
 #import "NveAppleComponentHost.h"
+#import "NveApplePaintHostView.h"
 #import "NveMacLabelField.h"
 #import "RCTNveMacComponentView.h"
 
@@ -135,7 +136,7 @@ void test_canvas_parity() {
       .fill_rect(32.0f, 32.0f, 24.0f, 24.0f, DrawColorRgba::rgb(255, 0, 255))
       .restore_clip();
   const std::vector<uint8_t> dl = enc.finish();
-  const DrawListDecodeResult r_ok = nve::apple::render_draw_list_to_cgcontext(ctx, CGRectMake(0, 0, kW, kH), dl);
+  const DrawListDecodeResult r_ok = nve::canvas::apple::render_draw_list_to_cgcontext(ctx, CGRectMake(0, 0, kW, kH), dl);
   CGContextRelease(ctx);
   CHECK(r_ok.ok() && r_ok.ops_decoded == 10u);
   CHECK(pixel(pixels, 0, 0)[0] == 10 && pixel(pixels, 0, 0)[1] == 20 && pixel(pixels, 0, 0)[2] == 30);
@@ -157,7 +158,7 @@ void test_canvas_parity() {
     for (uint32_t i = 0u; i < kMaxClipDepth + 2u; ++i) deep.clip_rect(10.0f, 10.0f, 10.0f, 10.0f);
     deep.restore_clip().restore_clip();
     deep.fill_rect(0.0f, 0.0f, 64.0f, 64.0f, DrawColorRgba::rgb(255, 255, 255));
-    CHECK(nve::apple::render_draw_list_to_cgcontext(cctx, CGRectMake(0, 0, kW, kH), deep.finish()).ok());
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(cctx, CGRectMake(0, 0, kW, kH), deep.finish()).ok());
     CGContextSetRGBFillColor(cctx, 1.0, 0.0, 0.0, 1.0);
     CGContextFillRect(cctx, CGRectMake(0.0, 0.0, 4.0, 4.0));
     CGContextRelease(cctx);
@@ -169,30 +170,30 @@ void test_canvas_parity() {
   {
     std::vector<uint8_t> badBuf;
     CGContextRef bctx = make_bitmap(badBuf);
-    CHECK(nve::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), std::vector<uint8_t>{1, 0, 0, 0, 1, 0, 0, 0})
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), std::vector<uint8_t>{1, 0, 0, 0, 1, 0, 0, 0})
               .error == DrawListError::Truncated);
-    CHECK(nve::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), std::vector<uint8_t>{0, 0, 0, 0, 1})
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), std::vector<uint8_t>{0, 0, 0, 0, 1})
               .error == DrawListError::Unaligned);
-    CHECK(nve::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0})
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), std::vector<uint8_t>{0, 0, 0, 0, 0, 0, 0, 0})
               .error == DrawListError::TrailingBytes);
 
     DrawListEncoder rectEnc;
     rectEnc.fill_rect(1.0f, 2.0f, 10.0f, 10.0f, DrawColorRgba::rgb(255, 0, 0));
     std::vector<uint8_t> nanRect = rectEnc.finish();
     patch_f32(nanRect, 2u, std::numeric_limits<float>::quiet_NaN());
-    CHECK(nve::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), nanRect).error == DrawListError::NonFiniteFloat);
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), nanRect).error == DrawListError::NonFiniteFloat);
     std::vector<uint8_t> infRect = rectEnc.finish();
     patch_f32(infRect, 4u, std::numeric_limits<float>::infinity());
-    CHECK(nve::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), infRect).error == DrawListError::NonFiniteFloat);
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), infRect).error == DrawListError::NonFiniteFloat);
     DrawListEncoder circleEnc;
     circleEnc.fill_circle(10.0f, 10.0f, 5.0f, DrawColorRgba::rgb(255, 0, 0));
     std::vector<uint8_t> negCircle = circleEnc.finish();
     patch_f32(negCircle, 4u, -5.0f);
-    CHECK(nve::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), negCircle).error == DrawListError::NegativeFloat);
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, kW, kH), negCircle).error == DrawListError::NegativeFloat);
 
     // Non-finite bounds guard: returns Ok validation but performs zero CG drawing.
-    CHECK(nve::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, INFINITY, kH), dl).ok());
-    CHECK(nve::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(NAN, 0, kW, kH), dl).ok());
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(0, 0, INFINITY, kH), dl).ok());
+    CHECK(nve::canvas::apple::render_draw_list_to_cgcontext(bctx, CGRectMake(NAN, 0, kW, kH), dl).ok());
     CGContextRelease(bctx);
     CHECK(pixel(badBuf, 8, 8)[3] == 0u);
   }
@@ -211,7 +212,8 @@ void test_canvas_parity() {
     f1.declare_core_tables();
     f1.declare({Key64{NVE_TABLE_CANVAS_KEY}, Key64{NVE_TABLE_CANVAS_SCHEMA_HASH}, kCanvasSlot, true,
                 static_cast<uint8_t>(NVE_TABLE_CANVAS_FLAGS), cdef, cfx,
-                NVE_TABLE_CANVAS_STR_WORDS, NVE_TABLE_CANVAS_RESOURCE_WORDS, NVE_TABLE_CANVAS_NAME});
+                NVE_TABLE_CANVAS_STR_WORDS, NVE_TABLE_CANVAS_RESOURCE_WORDS, NVE_TABLE_CANVAS_NAME,
+                static_cast<uint8_t>(NVE_TABLE_CANVAS_REALIZATION_PRIORITY)});
     f1.create_nodes({1u, 2u});
     f1.define_resource(42u, kDrawListKind, bytes1);
     std::array<uint32_t, NVE_TABLE_CANVAS_WORDS> crow = cdef;
@@ -224,12 +226,14 @@ void test_canvas_parity() {
     const std::vector<uint8_t> raw1 = f1.finish();
 
     RCTNveMacComponentView *cvHost = make_view();
+    [cvHost registerTablePlugin:nve::canvas::apple::make_canvas_paint_component()];
     CHECK([cvHost.nveHost submitNve2Frame:[NSData dataWithBytes:raw1.data() length:raw1.size()]]);
     NSView *mounted = [cvHost nativeViewForNodeId:2u];
-    CHECK([mounted isKindOfClass:[NveAppleCanvasView class]]);
-    if ([mounted isKindOfClass:[NveAppleCanvasView class]]) {
-      NveAppleCanvasView *canvasView = (NveAppleCanvasView *)mounted;
-      CHECK(canvasView.hasDrawList && canvasView.redrawCount == 1u && canvasView.drawListData.length == bytes1.size());
+    CHECK([mounted isKindOfClass:[NveApplePaintHostView class]]);
+    if ([mounted isKindOfClass:[NveApplePaintHostView class]]) {
+      NveApplePaintHostView *canvasView = (NveApplePaintHostView *)mounted;
+      CHECK(!canvasView.hasForegroundOverlay);
+      CHECK(canvasView.hasPaintPayload && canvasView.redrawCount == 1u && canvasView.paintPayloadLength == bytes1.size());
 
       // Exercise real AppKit `drawRect:` onto an NSBitmapImageRep.
       NSBitmapImageRep *rep = render_view(canvasView, 1);

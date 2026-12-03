@@ -1,10 +1,10 @@
 import Foundation
-import NveAppleCore
 import NveHost
+import NveSvgAppleCore
 import SwiftUI
 
 /// SwiftUI renderer for flat `nve.res.svg_picture` bytes (`nve.svg`), delegating directly to the
-/// shared `NveAppleCore` CoreGraphics SVG renderer (`nve_apple_cg_svg_render_bytes`) via
+/// shared `NveSvgAppleCore` CoreGraphics SVG renderer (`nve_apple_cg_svg_render_bytes`) via
 /// `GraphicsContext.withCGContext`.
 public enum NveSvgPictureRenderer {
     /// `PaintPath.flags` bits (`nve_svg::PAINT_*`).

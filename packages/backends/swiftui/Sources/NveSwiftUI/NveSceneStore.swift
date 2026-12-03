@@ -57,6 +57,8 @@ public final class NveSceneStore: ObservableObject {
 
     public let session: NveRuntimeSession
     public let imageCache: NveImageCache
+    /// Slot-indexed `PaintComponent` registry (`NveSvgPaintComponent`, `NveCanvasPaintComponent`, …).
+    public let components: NveSwiftUIComponentRegistry
     /// Decoded `ImageSrc` per resource id, valid while the id's bytes are (see `sync()`).
     private var imageSources: [UInt32: CachedImageSource] = [:]
     /// Cached flat `nve.res.draw_list` bytes per resource id, invalidated alongside `imageSources`.
@@ -73,16 +75,21 @@ public final class NveSceneStore: ObservableObject {
         let encodedKey: String?
     }
 
-    public init(session: NveRuntimeSession, imageCache: NveImageCache = .shared) {
+    public init(
+        session: NveRuntimeSession,
+        imageCache: NveImageCache = .shared,
+        components: NveSwiftUIComponentRegistry = NveSwiftUIComponentRegistry()
+    ) {
         self.session = session
         self.imageCache = imageCache
+        self.components = components
         self.imageWakeBox.store = self
     }
 
     /// Runs `body` over the published scene; `nil` when no scene is published yet.
     public func withTables<R>(_ body: (NveRuntimeTables) -> R) -> R? {
         let result: R?? = try? session.withScene { scene in
-            scene.nodeCapacity > 1 ? body(NveRuntimeTables(scene: scene)) : nil
+            scene.nodeCapacity > 1 ? body(NveRuntimeTables(scene: scene, components: components)) : nil
         }
         return result ?? nil
     }
@@ -238,17 +245,9 @@ public final class NveSceneStore: ObservableObject {
         }
     }
 
-    /// Flat `nve.res.draw_list` bytes for an `nve.canvas` resource (strictly kind-checked and cached).
-    public func drawList(resource id: UInt32, in scene: NveScene? = nil) -> [UInt8]? {
-        flatResource(id, kind: NveDrawList.kind, in: scene)
-    }
-
-    /// Flat `nve.res.svg_picture` bytes for an `nve.svg` resource (strictly kind-checked and cached).
-    public func svgPicture(resource id: UInt32, in scene: NveScene? = nil) -> [UInt8]? {
-        flatResource(id, kind: NveSvgPicture.kind, in: scene)
-    }
-
-    private func flatResource(_ id: UInt32, kind: Key64, in scene: NveScene?) -> [UInt8]? {
+    /// Kind-checked, bounded-cache lookup for flat module resource bytes (e.g. `nve.res.draw_list`,
+    /// `nve.res.svg_picture`), invalidated automatically on `dirtyResources` / epoch changes.
+    public func flatResource(_ id: UInt32, kind: Key64, in scene: NveScene? = nil) -> [UInt8]? {
         if let cached = flatResources[id] { return cached.kind == kind ? cached.bytes : nil }
         guard let res = fetchResource(id, in: scene), res.kind == kind, !res.bytes.isEmpty else {
             return nil
@@ -375,7 +374,7 @@ public final class NveSceneStore: ObservableObject {
                         ))
                     }
                 }
-            } else if includeSelectable, !t.isImage(i), !t.isCanvas(i) {
+            } else if includeSelectable, !t.isImage(i), !t.hasRegisteredPaintComponent(i) {
                 let style = t.textStyle(i)
                 if style.userSelect == .text || style.userSelect == .all {
                     if let span = t.scene.paragraphSpan(forNode: i), span.text_len > 0,

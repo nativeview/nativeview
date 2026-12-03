@@ -35,3 +35,14 @@ swift_target = "NveSvgApple"
 java_package = "dev.nve.modules.svg"
 tables = ["Svg"]
 codecs = ["SVG_PICTURE_CODEC_DESC"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "svg/apple"
+target = "nve::svg_apple"
+raw_targets = ["nve_svg_apple"]
+header = "\"NveAppleSvgPlugin.h\""
+objc = true
+factory = "nve::svg::apple::make_svg_paint_component"

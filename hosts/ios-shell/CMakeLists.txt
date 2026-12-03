@@ -9,7 +9,9 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# `nve::host_cxx` + `nve::runtime` + `nve::canvas_cxx` + `nve::svg_cxx`.
+set(NVE_MODULES "svg;canvas" CACHE STRING "Semicolon-separated optional NVE modules to link into host shells (e.g. svg;canvas;camera;blur;video;webview)")
+
+# `nve::host_cxx` + `nve::runtime`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 nve_add_apple_os_modules()

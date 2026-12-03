@@ -473,11 +473,11 @@ suite_ios_simulator_sdk() {
       return 1
     fi
   else
-    cmake --build "$base_dir" --target nve_ios_shell_lib --parallel || return 1
+    cmake --build "$base_dir" --target nve_backend_apple --parallel || return 1
   fi
 
-  # 2. Full iOS Simulator host (`-DNVE_MODULES="camera;blur;video;webview"`).
-  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="camera;blur;video;webview" || return 1
+  # 2. Full iOS Simulator host (`-DNVE_MODULES="svg;canvas;camera;blur;video;webview"`).
+  cmake_configure hosts/ios-shell "$all_dir" "${common_cmake[@]}" -DNVE_MODULES="svg;canvas;camera;blur;video;webview" || return 1
   if [ "$can_link" -eq 1 ]; then
     cmake --build "$all_dir" --target nve_ios_shell --parallel || return 1
     otool -L "$all_dir/nve_ios_shell" | grep -q 'AVFoundation' || {
@@ -489,7 +489,7 @@ suite_ios_simulator_sdk() {
       return 1
     }
   else
-    cmake --build "$all_dir" --target nve_ios_shell_lib nve_blur_apple nve_video_view_apple nve_webview_view_apple nve_camera_apple --parallel || return 1
+    cmake --build "$all_dir" --target nve_backend_apple nve_svg_apple nve_canvas_apple nve_blur_apple nve_video_view_apple nve_webview_view_apple nve_camera_apple --parallel || return 1
   fi
 
   # 3. visionOS Simulator syntax check on UIKit app-scene core (when xrsimulator SDK is installed).

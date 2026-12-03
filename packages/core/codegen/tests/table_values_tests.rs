@@ -299,15 +299,20 @@ static MOD_CONFLICTING_CORE_SET: TableDesc = table(
 
 #[test]
 fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
-    // 1. Swift: `NveTables.generated.swift` defines `NveImageSampling`; `NveModuleTables.generated.swift` omits it.
-    let swift_mod = nve_codegen::generate_swift_module_tables(&[&MOD_USING_CORE_SET], CORE_TABLE_DESCS)
-        .expect("swift module tables");
+    // 1. Swift: `NveTables.generated.swift` defines `NveImageSampling`; per-module Swift table file omits it.
+    let swift_mod = nve_codegen::generate_swift_module_table_file(
+        "NveDemoTables",
+        &[&MOD_USING_CORE_SET],
+        CORE_TABLE_DESCS,
+        "demo/NveDemoTables.generated.swift".into(),
+    )
+    .expect("swift module tables");
     assert!(
-        !swift_mod.content.contains("enum NveImageSampling"),
-        "Swift module tables must omit core-shared NveImageSampling"
+        !swift_mod.content.contains("enum ImageSampling") && !swift_mod.content.contains("enum NveImageSampling"),
+        "Swift module tables must omit core-shared ImageSampling"
     );
     assert!(
-        swift_mod.content.contains("public enum NveModOnlyMode: UInt32"),
+        swift_mod.content.contains("public enum ModOnlyMode: UInt32"),
         "Swift module tables must keep module-only value sets"
     );
 
@@ -367,7 +372,16 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
     // 5. Conflicting definition against core must be rejected across every target!
     for (label, res) in [
         ("c", generate_module_table_header("bad", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, "bad.h".into()).map(|_| ())),
-        ("swift", nve_codegen::generate_swift_module_tables(&[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS).map(|_| ())),
+        (
+            "swift",
+            nve_codegen::generate_swift_module_table_file(
+                "NveBadTables",
+                &[&MOD_CONFLICTING_CORE_SET],
+                CORE_TABLE_DESCS,
+                "bad/NveBadTables.generated.swift".into(),
+            )
+            .map(|_| ()),
+        ),
         (
             "dart",
             nve_codegen::generate_dart_module_table_file(

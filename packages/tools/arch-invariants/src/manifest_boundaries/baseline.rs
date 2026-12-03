@@ -68,18 +68,6 @@ pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[];
 /// M4 eviction. `PUBLIC` / `INTERFACE` links and any other module target are always rejected.
 pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[
     row(
-        "packages/backends/apple/CMakeLists.txt",
-        "nve::canvas_cxx",
-        BoundarySlice::M4_1,
-        "NveAppleCanvasView and NveAppleSceneReconciler link nve::canvas_cxx privately until M4-1 evicts canvas",
-    ),
-    row(
-        "packages/backends/apple/CMakeLists.txt",
-        "nve::svg_cxx",
-        BoundarySlice::M4_1,
-        "NveAppleSvgView and NveAppleSceneReconciler link nve::svg_cxx privately until M4-1 evicts svg",
-    ),
-    row(
         "packages/backends/gtk/CMakeLists.txt",
         "nve::canvas_cxx",
         BoundarySlice::M4_4,

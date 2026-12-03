@@ -13,15 +13,6 @@ import AppKit
 
 private func noApp(_ id: UInt32) -> UnsafeRawPointer? { nil }
 
-private func encodeWords(_ words: [UInt32]) -> [UInt8] {
-    var out: [UInt8] = []
-    out.reserveCapacity(words.count * 4)
-    for w in words {
-        withUnsafeBytes(of: w.littleEndian) { out.append(contentsOf: $0) }
-    }
-    return out
-}
-
 private func rgbaPixel(_ image: CGImage, x: Int, y: Int) -> (UInt8, UInt8, UInt8, UInt8) {
     var px = [UInt8](repeating: 0, count: 4)
     let ctx = CGContext(
@@ -709,79 +700,24 @@ final class NveAppleReviewParityTests: XCTestCase {
         XCTAssertEqual(style.fontSize, 24, accuracy: 0.01)
     }
 
-    // MARK: 5. Canvas All-8 Opcodes, 1-Point Polyline, Transparent Clear & Bounded Cache Eviction (P1 #9, P2 #13)
+    // MARK: 5. Bounded FlatResource Cache Eviction in NveSceneStore
 
-    @MainActor
-    func testCanvasAll8OpcodesOnePointPolylineTransparentClearAndBoundedCacheEviction() throws {
-        // 1. Transparent Clear(0) uses .copy blend mode to erase prior red background to alpha 0.
-        let clearBytes = Data(encodeWords([1, NveDrawListOpcode.clear.rawValue, Rgba.pack(0, 0, 0, 0)]))
-        let clearView = Canvas { ctx, size in
-            ctx.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.red))
-            _ = try? NveDrawListRenderer.draw(clearBytes, into: &ctx, in: CGRect(x: 5, y: 5, width: 20, height: 20))
-        }.frame(width: 30, height: 30)
-        let rClear = ImageRenderer(content: clearView)
-        rClear.scale = 1
-        let clearCg = try XCTUnwrap(rClear.cgImage)
-        XCTAssertEqual(rgbaPixel(clearCg, x: 15, y: 15).3, 0, "Clear(0) erases destination alpha via .copy")
-        XCTAssertGreaterThan(rgbaPixel(clearCg, x: 2, y: 2).0, 200, "outside canvas stays red")
-
-        // 2. All 8 opcodes + 1-point polyline dot + non-finite bounds guard.
-        let white = Rgba.pack(255, 255, 255)
-        let green = Rgba.pack(20, 220, 40)
-        let blue = Rgba.pack(20, 60, 240)
-        let red = Rgba.pack(240, 30, 30)
-        let yellow = Rgba.pack(240, 220, 20)
-        let cyan = Rgba.pack(20, 220, 220)
-        let magenta = Rgba.pack(220, 20, 220)
-        let allOps = Data(encodeWords([
-            10,
-            NveDrawListOpcode.clear.rawValue, white,
-            NveDrawListOpcode.fillRect.rawValue, Float(2).bitPattern, Float(2).bitPattern, Float(16).bitPattern, Float(16).bitPattern, red,
-            NveDrawListOpcode.fillRoundedRect.rawValue, Float(22).bitPattern, Float(2).bitPattern, Float(16).bitPattern, Float(16).bitPattern, Float(4).bitPattern, green,
-            NveDrawListOpcode.fillCircle.rawValue, Float(50).bitPattern, Float(10).bitPattern, Float(7).bitPattern, blue,
-            NveDrawListOpcode.strokeLine.rawValue, Float(4).bitPattern, Float(28).bitPattern, Float(30).bitPattern, Float(28).bitPattern, Float(4).bitPattern, yellow,
-            NveDrawListOpcode.strokePolyline.rawValue, Float(4).bitPattern, cyan, 2,
-            Float(4).bitPattern, Float(42).bitPattern, Float(30).bitPattern, Float(42).bitPattern,
-            NveDrawListOpcode.strokePolyline.rawValue, Float(8).bitPattern, magenta, 1,
-            Float(50).bitPattern, Float(42).bitPattern,
-            NveDrawListOpcode.clipRect.rawValue, Float(64).bitPattern, Float(2).bitPattern, Float(10).bitPattern, Float(10).bitPattern,
-            NveDrawListOpcode.fillRect.rawValue, Float(60).bitPattern, Float(0).bitPattern, Float(20).bitPattern, Float(20).bitPattern, red,
-            NveDrawListOpcode.restoreClip.rawValue,
-        ]))
-        let opsView = Canvas { ctx, _ in
-            _ = try? NveDrawListRenderer.draw(allOps, into: &ctx, in: CGRect(x: 0, y: 0, width: CGFloat.nan, height: 40))
-            _ = try? NveDrawListRenderer.draw(allOps, into: &ctx, in: CGRect(x: 0, y: 0, width: 80, height: 60))
-        }.frame(width: 80, height: 60)
-        let rOps = ImageRenderer(content: opsView)
-        rOps.scale = 1
-        let opsCg = try XCTUnwrap(rOps.cgImage)
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 10, y: 10).0, 200, "FillRect painted red")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 30, y: 10).1, 180, "FillRoundedRect painted green")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 50, y: 10).2, 200, "FillCircle painted blue")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 16, y: 28).0, 200, "StrokeLine painted yellow")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 16, y: 42).1, 180, "2-pt StrokePolyline painted cyan")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 50, y: 42).0, 180, "1-pt StrokePolyline painted magenta dot")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 50, y: 42).2, 180, "1-pt StrokePolyline painted magenta dot")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 68, y: 6).0, 200, "FillRect inside ClipRect paints red")
-        XCTAssertLessThan(rgbaPixel(opsCg, x: 68, y: 6).1, 60, "FillRect inside ClipRect paints red")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 61, y: 6).1, 200, "FillRect outside ClipRect stays clipped white")
-        XCTAssertGreaterThan(rgbaPixel(opsCg, x: 76, y: 6).1, 200, "FillRect right of ClipRect stays clipped white")
-
-        // 3. Bounded cache eviction in NveSceneStore (> 256 resource IDs).
+    func testSceneStoreFlatResourceBoundedCacheEviction() throws {
+        let testKind = Key64.of("nve.test.flat_blob")
         var s = SceneBuilder()
         _ = s.node(rect: CGRect(x: 0, y: 0, width: 40, height: 40))
         m.scene = s
-        let oneClear = encodeWords([1, NveDrawListOpcode.clear.rawValue, white])
+        let payload: [UInt8] = [1, 2, 3, 4]
         for id: UInt32 in 1...300 {
-            m.resources[id] = oneClear
-            m.resourceKinds[id] = NveDrawList.kind.value
+            m.resources[id] = payload
+            m.resourceKinds[id] = testKind.value
         }
         let controller = try NveSurfaceController(surfaceId: 47, getInterface: noApp, runtimeApi: MockRuntime.api)
         controller.store.sync()
         for id: UInt32 in 1...300 {
-            XCTAssertNotNil(controller.store.drawList(resource: id))
+            XCTAssertEqual(controller.store.flatResource(id, kind: testKind), payload)
             XCTAssertLessThanOrEqual(controller.store.cachedFlatResourceCount, NveSceneStore.maxCachedResources)
         }
-        XCTAssertNotNil(controller.store.drawList(resource: 1), "evicted IDs re-fetch cleanly on demand")
+        XCTAssertEqual(controller.store.flatResource(1, kind: testKind), payload, "evicted IDs re-fetch cleanly on demand")
     }
 }

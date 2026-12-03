@@ -39,8 +39,6 @@ class VideoTablePlugin final : public nve::apple::TablePlugin {
     table_.bind(scene, NVE_TABLE_VIDEO_PLAYER_DESC);
   }
 
-  bool matches(uint32_t node_index) const noexcept override { return table_.has(node_index); }
-
   NvePlatformView *_Nullable create_view(const nve::apple::TablePluginContext &ctx) override {
     (void)ctx;
     return [[NveAppleVideoPlayerView alloc] initWithFrame:CGRectZero registry:registry_];

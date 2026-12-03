@@ -24,5 +24,17 @@ nve-test-support = { workspace = true }
 workspace = true
 
 [package.metadata.nve]
+swift_target = "NveCanvasApple"
 tables = ["Canvas"]
 codecs = ["DRAW_LIST_CODEC_DESC"]
+
+[package.metadata.nve.component]
+optional = true
+
+[package.metadata.nve.component.apple]
+subdir = "canvas/apple"
+target = "nve::canvas_apple"
+raw_targets = ["nve_canvas_apple"]
+header = "\"NveAppleCanvasPlugin.h\""
+objc = true
+factory = "nve::canvas::apple::make_canvas_paint_component"

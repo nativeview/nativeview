@@ -19,7 +19,7 @@ pub struct Required {
 /// Native renderers: platform path API, fill rule, and generated-reader tokens.
 pub const RENDERERS: &[Required] = &[
     Required {
-        file: "packages/backends/apple/Sources/NveAppleCore/nve_apple_cg_draw_core.m",
+        file: "packages/modules/svg/apple/Sources/NveSvgAppleCore/nve_svg_apple_core.m",
         tokens: &[
             "CGContextAddQuadCurveToPoint",
             "CGContextAddCurveToPoint",
@@ -29,11 +29,11 @@ pub const RENDERERS: &[Required] = &[
         ],
     },
     Required {
-        file: "packages/backends/apple/NveAppleSvgView.mm",
+        file: "packages/modules/svg/apple/NveAppleSvgPlugin.mm",
         tokens: &["svg::validated_header", "nve_apple_cg_svg_render_bytes"],
     },
     Required {
-        file: "packages/backends/swiftui/Sources/NveSwiftUI/NveSvgPictureRenderer.swift",
+        file: "packages/modules/svg/swiftui/Sources/NveSvgSwiftUI/NveSvgPictureRenderer.swift",
         tokens: &["NveSvgPicture.validate", "withCGContext", "nve_apple_cg_svg_render_bytes"],
     },
     Required {
@@ -77,14 +77,23 @@ pub const DRIVERS: &[Required] = &[
 /// Real call sites: the reconciler binds / dispatches `nve.svg` rows and the paint pass calls the
 /// renderer.
 pub const CALL_SITES: &[Required] = &[
-    Required { file: "packages/backends/apple/NveAppleSceneReconciler.mm", tokens: &["svg.bind("] },
-    Required { file: "packages/backends/apple/NveUiKitSurfaceView.mm", tokens: &["[NveAppleSvgView alloc]"] },
-    Required { file: "packages/backends/apple/NveAppKitSurfaceView.mm", tokens: &["[NveAppleSvgView alloc]"] },
+    Required { file: "packages/backends/apple/NveAppleSceneReconciler.mm", tokens: &["NveApplePaintHostView"] },
+    Required { file: "packages/modules/svg/apple/NveAppleSvgPlugin.mm", tokens: &["svg_.bind("] },
     Required { file: "hosts/ios-shell/RCTNveComponentView.h", tokens: &["NveUiKitSurfaceView"] },
+    Required { file: "hosts/ios-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required { file: "hosts/macos-shell/RCTNveMacComponentView.h", tokens: &["NveAppKitSurfaceView"] },
+    Required { file: "hosts/macos-shell/CMakeLists.txt", tokens: &["svg;canvas"] },
     Required {
         file: "packages/backends/swiftui/Sources/NveSwiftUI/NveSceneCanvasView.swift",
+        tokens: &["comp.component.paint("],
+    },
+    Required {
+        file: "packages/modules/svg/swiftui/Sources/NveSvgSwiftUI/NveSvgPaintComponent.swift",
         tokens: &["NveSvgPictureRenderer.draw("],
+    },
+    Required {
+        file: "packages/packs/standard-swift/Sources/NveStandardSwift/NveStandardComponents.swift",
+        tokens: &["NveSvgPaintComponent()"],
     },
     Required { file: "packages/core/host-java/src/main/java/dev/nve/host/SceneSemantics.java", tokens: &["return Kind.SVG"] },
     Required { file: "packages/backends/android/src/main/java/dev/nve/android/NveSceneRenderer.java", tokens: &["case SVG"] },

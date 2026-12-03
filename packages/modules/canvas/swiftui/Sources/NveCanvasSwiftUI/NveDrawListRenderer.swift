@@ -1,5 +1,5 @@
 import Foundation
-import NveAppleCore
+import NveCanvasAppleCore
 import NveHost
 import SwiftUI
 
@@ -23,7 +23,7 @@ public struct NveDrawListHeader: Equatable, Sendable {
 }
 
 /// Zero-copy `FlatResource` (`nve.res.draw_list`) SwiftUI `GraphicsContext` renderer backed by
-/// the shared `NveAppleCore` CoreGraphics draw-list core (`nve_apple_cg_draw_list_render_bytes`).
+/// the shared `NveCanvasAppleCore` CoreGraphics draw-list core (`nve_apple_cg_draw_list_render_bytes`).
 public enum NveDrawListRenderer {
     public static let opClear: UInt32 = NveDrawListOpcode.clear.rawValue
     public static let opFillRect: UInt32 = NveDrawListOpcode.fillRect.rawValue

@@ -1,72 +1,60 @@
 #import "NveAppleSceneReconciler.h"
-#import "NveAppleCanvasView.h"
-#import "NveAppleSvgView.h"
-#import "NveAppleImageCache.h"
 #import "NveAppleComponentHost.h"
+#import "NveAppleImageCache.h"
+#import "NveApplePaintHostView.h"
 #import "NveAppleSceneNodes.h"
 #import "NveAppleTablePluginRegistry.h"
 #import "NveAppleTopLayer.h"
 
-#include <nve/canvas/canvas.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/retained_tree.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <exception>
 #include <memory>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
-using nve::apple::NodeKind;
-using nve::apple::NodeView;
-using nve::apple::TablePlugin;
-using nve::apple::TablePluginContext;
-using nve::host::NodeData;
-using nve::host::NodeGeometry;
+namespace apple = nve::apple;
+namespace host = nve::host;
+using apple::ComponentKind; using apple::ComponentPlugin; using apple::NativeViewComponent;
+using apple::NodeKind; using apple::NodeView; using apple::PaintComponent;
+using apple::RegisteredComponent; using apple::TablePluginContext;
+using host::MountItem; using host::NodeData; using host::NodeGeometry; using host::ResourceBinder;
+using host::SceneReader; using host::SceneTables; using host::SyncItem;
+using host::TableReader; using host::UnmountItem;
 
 @interface NveAppleSceneReconciler ()
-- (BOOL)_deliverImage:(nullable NvePlatformImage *)image
-            forNodeId:(uint32_t)nodeId
-                 view:(NvePlatformView *)view
-                epoch:(uint32_t)epoch
-             resource:(uint32_t)resource
-                  seq:(uint64_t)seq;
+- (BOOL)_deliverImage:(nullable NvePlatformImage *)image forNodeId:(uint32_t)nodeId
+                 view:(NvePlatformView *)view epoch:(uint32_t)epoch
+             resource:(uint32_t)resource seq:(uint64_t)seq;
+- (void)_invalidatePaintForNodeId:(uint32_t)nodeId;
 @end
 
 namespace {
 
-/// Decoded inline (`EncodedBytes`) images kept across syncs; past this many distinct resources the
-/// cache restarts instead of growing without bound.
 constexpr size_t kInlineImageCacheLimit = 256u;
-
 CGRect cg_rect(const NveLayoutRect &r) { return CGRectMake(r.x, r.y, r.width, r.height); }
 
-/// One realized node.
 struct AppleView {
   NvePlatformView *view = nil;
   NodeKind kind = NodeKind::Container;
   uint32_t node_id = 0u;
   int32_t z_index = 0;
-  /// Decoded `nve.image` source, resource id, resize metadata, and async request fence.
   id image = nil;
   uint32_t image_resource = 0u;
   uint32_t image_epoch = 0u;
   uint64_t image_request_seq = 0u;
-  nve::apple::ImageResizeMode image_fit = nve::apple::ImageResizeMode::Cover;
+  apple::ImageResizeMode image_fit = apple::ImageResizeMode::Cover;
   float image_border_radius = 0.0f;
-  /// CSS `border-radius`, re-clamped to the frame on every resize (`apply_corner_radius`).
   float border_radius = 0.0f;
-  /// Last `nve.canvas` draw-list resource id and generation applied to `NveAppleCanvasView`.
-  uint32_t canvas_draw_list = 0u;
-  uint32_t canvas_generation = 0u;
-  /// Last `nve.svg` picture resource id applied to `NveAppleSvgView`.
-  uint32_t svg_picture = 0u;
-  /// Plugin instance that created `view` (`nullptr` for built-in core/canvas views).
-  std::shared_ptr<TablePlugin> plugin;
-  /// Queued for one content-size pass in `finish_sync` (scroll views only).
+  std::shared_ptr<NativeViewComponent> native_plugin;
+  std::shared_ptr<PaintComponent> paint_plugin;
+  bool batch_mounted = false;
   bool scroll_queued = false;
-  /// Last runtime scroll offset pushed to this view and `requested_scroll_seq` gating state.
   bool has_applied_scroll = false;
   float last_applied_scroll_x = 0.0f;
   float last_applied_scroll_y = 0.0f;
@@ -74,13 +62,8 @@ struct AppleView {
   bool scroll_seek_pending = false;
 };
 
-/// `RetainedTree` adapter over the UIKit / AppKit view adapter: frames are parent-relative
-/// (`NodeGeometry::local`), children follow scene order stably sorted by `z_index` (children the
-/// scene no longer lists leave their container), scroll content spans the container and its
-/// children, and images are re-decoded only when their resource id or bytes changed
-/// (`resource_unchanged`); inline images are decoded once per resource and shared by every node
-/// reading it. Re-sorts after a `z_index` change and scroll content sizing are deduplicated per
-/// container during a sync and run once in `finish_sync`.
+/// `RetainedTree` adapter over the UIKit / AppKit view adapter with O(1) 128-slot component
+/// dispatch (`PaintComponent` + `NativeViewComponent`) and M2 batch reconciliation.
 struct NveAppleAdapter {
   using Handle = AppleView;
 
@@ -88,49 +71,42 @@ struct NveAppleAdapter {
   __weak NveAppleComponentHost *host;
   __weak NveAppleSceneReconciler *reconciler;
   NveAppleResourceProvider resources;
+  NveAppleInvalidateNode invalidate_node;
   nve::host::RetainedTree<NveAppleAdapter> *tree = nullptr;
-  /// The scene being synced (set for the duration of `RetainedTree::sync`).
-  const nve::host::SceneReader *scene = nullptr;
-  /// `nve.canvas` module table bound for the duration of the active sync.
-  nve::canvas::CanvasTable canvas;
-  /// `nve.svg` module table bound for the duration of the active sync.
-  nve::svg::SvgTable svg;
+  const SceneReader *scene = nullptr;
   nve::apple::TablePluginRegistry plugins;
-  /// Node id of every realized view.
+  uint32_t last_paint_epoch = 0u;
+  bool has_paint_epoch = false;
   std::unordered_map<const void *, uint32_t> ids;
-  /// Decoded tiny inline image of every resource id read since the last eviction (`begin_sync`).
   std::unordered_map<uint32_t, id> inline_images;
-  /// Larger inline `EncodedBytes`: bounded, deduplicated, fenced decodes (trimmed with every cache).
   std::shared_ptr<nve::apple::AppleImageCache> encoded_images =
       std::make_shared<nve::apple::AppleImageCache>(64u, 32u * 1024u * 1024u);
-  /// Containers whose realized subviews need a z-order pass, and scroll views (node ids) whose
-  /// content size needs re-measuring: collected during a sync, flushed once in `finish_sync`.
   NSMutableSet<NvePlatformView *> *restack = [NSMutableSet set];
   std::vector<uint32_t> scroll_queue;
   std::vector<uint32_t> scrolled_nodes;
   std::vector<uint32_t> pending_scroll_seeks;
-  /// Scratch: the realized children `set_children` keeps, and views stacked by `order`.
   std::unordered_set<const void *> keep;
   std::vector<NvePlatformView *> stack;
-  /// Content and top-layer roots inside `[views nveHostRootView]`; `top_views[i]` scratch: the view
-  /// of open overlay `i` (nil: not realized).
   nve::apple::TopLayerHost top_layer;
   std::vector<NvePlatformView *> top_views;
 
   void ensure_containers() { top_layer.ensure([views nveHostRootView]); }
 
-  void register_plugin(std::shared_ptr<TablePlugin> plugin) {
+  void register_plugin(std::shared_ptr<ComponentPlugin> plugin) {
     if (plugins.add(std::move(plugin)) && tree != nullptr) tree->force_resync();
   }
 
-  void begin_sync(const nve::host::SceneReader &s, bool incremental) {
+  void begin_sync(const SceneReader &s, bool incremental) {
     ensure_containers();
     scene = &s;
-    canvas.bind(s);
-    svg.bind(s);
-    for (const auto &entry : plugins.entries()) entry.plugin->bind(s);
+    if (!has_paint_epoch || last_paint_epoch != s.scene_epoch()) {
+      plugins.clear_paint_state();
+      last_paint_epoch = s.scene_epoch();
+      has_paint_epoch = true;
+    }
+    plugins.bind(s);
     if (!incremental) {
-      inline_images.clear();  // a new epoch or frame gap: ids may name other bytes now
+      inline_images.clear();
       return;
     }
     for (const uint32_t id : s.dirty_resources()) inline_images.erase(id);
@@ -147,7 +123,7 @@ struct NveAppleAdapter {
     }
     scroll_queue.clear();
 
-    const nve::host::SceneReader *active_scene = scene;
+    const SceneReader *active_scene = scene;
     if (active_scene != nullptr &&
         [views respondsToSelector:@selector(nveUpdateScrollView:contentOffset:explicitSeek:)]) {
       std::unordered_set<uint32_t> visited;
@@ -175,9 +151,7 @@ struct NveAppleAdapter {
       for (const uint32_t nid : pending_scroll_seeks) sync_scroll_offset(nid);
       pending_scroll_seeks.clear();
       for (const uint32_t prev_id : scrolled_nodes) sync_scroll_offset(prev_id);
-      for (const NveScrollOffset &off : active_scene->scroll_offsets()) {
-        sync_scroll_offset(off.node_id);
-      }
+      for (const NveScrollOffset &off : active_scene->scroll_offsets()) sync_scroll_offset(off.node_id);
       scrolled_nodes = std::move(next_scrolled);
     } else {
       pending_scroll_seeks.clear();
@@ -185,46 +159,192 @@ struct NveAppleAdapter {
     scene = nullptr;
   }
 
-  uint32_t module_resource(const NodeData &n) const noexcept {
-    if (const nve::apple::RegisteredPlugin *p = plugins.match(n.index)) {
-      return p->plugin->resource_id(n.index);
-    }
-    if (canvas.has(n.index)) return canvas.at(n.index).draw_list;
-    return svg.has(n.index) ? svg.at(n.index).picture : 0u;
+  // MARK: M2 SlotTagAdapter / BatchMountAdapter / BatchChromeAdapter / TablePrepareAdapter / TableSyncAdapter
+
+  [[nodiscard]] bool handles_slot_batch(uint8_t primary_slot) const noexcept {
+    return plugins.has_slot(primary_slot);
   }
 
-  uint32_t tag(const NodeData &n) noexcept {
-    if (const nve::apple::RegisteredPlugin *p = plugins.match(n.index)) {
-      return (static_cast<uint32_t>(p->tag_id) << 16u) |
-             static_cast<uint32_t>(p->plugin->subtag(n.index));
+  [[nodiscard]] uint16_t subtag(const SceneReader &s, const SceneTables &tables, uint32_t index) const noexcept {
+    const NveNodeRow *row = s.row(index);
+    if (row == nullptr) return 0u;
+    if (const RegisteredComponent *rc = plugins.at_slot(row->primary_slot)) {
+      if (rc->plugin->kind() == ComponentKind::Paint) {
+        return static_cast<uint16_t>((rc->tag_id & 0xFFu) << 8u);
+      }
+      const uint16_t sub = static_cast<const NativeViewComponent *>(rc->plugin.get())->subtag(index);
+      return static_cast<uint16_t>(((rc->tag_id & 0xFFu) << 8u) | (sub & 0xFFu));
     }
-    // AppKit realizes secure inputs as `NSSecureTextField`, UIKit realizes multiline inputs as
-    // `UITextView` vs `UITextField`, and UIKit realizes selectable non-editable text
-    // (`user-select: text | all`) as a read-only `UITextView` vs `UILabel`: toggling any recreates
-    // the native view cleanly.
-    const NodeKind kind = nve::apple::node_kind(n, module_kind(n));
-    const bool selectable_text =
-        (kind == NodeKind::Text) &&
-        (n.text_style.user_select == NVE_USER_SELECT_TEXT || n.text_style.user_select == NVE_USER_SELECT_ALL);
-    return static_cast<uint32_t>(kind) |
-           (n.input.secure ? 0x100u : 0u) |
-           (n.input.multiline ? 0x200u : 0u) |
-           (selectable_text ? 0x400u : 0u);
+    if (const RegisteredComponent *mod = plugins.match_view_bitset(row->table_set)) {
+      const uint16_t sub = static_cast<const NativeViewComponent *>(mod->plugin.get())->subtag(index);
+      return static_cast<uint16_t>(0x8000u | ((mod->tag_id & 0x7Fu) << 8u) | (sub & 0xFFu));
+    }
+    return apple::core_node_subtag(s, tables, index);
+  }
+
+  void mount_batch(const SceneReader &s, const SceneTables &tables, uint8_t primary_slot,
+                   std::span<MountItem<AppleView>> mounts) {
+    const RegisteredComponent *rc = plugins.at_slot(primary_slot);
+    if (rc == nullptr) {
+      for (MountItem<AppleView> &m : mounts) {
+        AppleView h;
+        h.view = [[NvePlatformView alloc] initWithFrame:CGRectZero];
+        h.node_id = m.id;
+        h.batch_mounted = true;
+        ids[(__bridge const void *)h.view] = m.id;
+        *m.handle = std::move(h);
+      }
+      return;
+    }
+    if (rc->plugin->kind() == ComponentKind::Paint) {
+      auto pc = std::static_pointer_cast<PaintComponent>(rc->plugin);
+      for (MountItem<AppleView> &m : mounts) {
+        NveApplePaintHostView *hostView = [[NveApplePaintHostView alloc] initWithFrame:CGRectZero];
+        [hostView setPaintComponent:pc forNodeId:m.id];
+        AppleView h;
+        h.view = hostView;
+        h.kind = NodeKind::Container;
+        h.node_id = m.id;
+        h.paint_plugin = pc;
+        h.batch_mounted = true;
+        ids[(__bridge const void *)hostView] = m.id;
+        *m.handle = std::move(h);
+        sync_node_chrome(s, tables, *m.handle, m.index);
+      }
+      return;
+    }
+    auto nv = std::static_pointer_cast<NativeViewComponent>(rc->plugin);
+    for (MountItem<AppleView> &m : mounts) {
+      const NodeData d = host::read_node(s, tables, m.index, host::TextStyle{});
+      const NodeView v = apple::node_view(d);
+      const TablePluginContext ctx{&s, &d, &v, host, resources, m.id, m.index};
+      AppleView h;
+      h.view = nv->create_view(ctx) ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
+      h.kind = NodeKind::Container;
+      h.node_id = m.id;
+      h.native_plugin = nv;
+      h.batch_mounted = true;
+      ids[(__bridge const void *)h.view] = m.id;
+      *m.handle = std::move(h);
+      apply_plugin_chrome(*m.handle, v);
+      apply_z_and_place(*m.handle, v.style.z_index, d);
+    }
+  }
+
+  void unmount_batch(uint8_t primary_slot, std::span<UnmountItem<AppleView>> unmounts) {
+    (void)primary_slot;
+    id<NveAppleComponentViewAdapter> adapter = views;
+    const BOOL notifyDestroy = [adapter respondsToSelector:@selector(nveWillDestroyNativeView:forNodeId:)];
+    for (UnmountItem<AppleView> &u : unmounts) {
+      AppleView &h = u.handle;
+      if (h.native_plugin != nullptr) {
+        h.native_plugin->destroy_view(h.view, u.id);
+      } else {
+        if ([h.view isKindOfClass:[NveApplePaintHostView class]]) {
+          [(NveApplePaintHostView *)h.view setPaintComponent:nullptr forNodeId:0u];
+        }
+        if (notifyDestroy) [adapter nveWillDestroyNativeView:h.view forNodeId:u.id];
+      }
+      ids.erase((__bridge const void *)h.view);
+      [h.view removeFromSuperview];
+      h = AppleView{};
+    }
+  }
+
+  void apply_plugin_chrome(AppleView &h, const NodeView &v) {
+#if TARGET_OS_OSX
+    h.view.wantsLayer = YES;
+#endif
+    h.border_radius = v.style.border_radius;
+    apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size);
+    apple::apply_node_accessibility(h.view, v.kind, v.semantics);
+  }
+
+  void apply_z_and_place(AppleView &h, int32_t z, const NodeGeometry &g) {
+    const bool restacked = h.z_index != z;
+    h.z_index = z;
+    place(h, g);
+    if (restacked && h.view.superview != nil) [restack addObject:h.view.superview];
+  }
+
+  void sync_node_chrome(const SceneReader &s, const SceneTables &tables, AppleView &h, uint32_t index) {
+    const NodeData d = host::read_node(s, tables, index, host::TextStyle{});
+    const NodeView v = apple::node_view(d);
+    if (h.native_plugin != nullptr) {
+      apply_plugin_chrome(h, v);
+    } else {
+      [views nveUpdateNativeView:h.view forNode:v image:nil];
+      h.border_radius = v.style.border_radius;
+    }
+    apply_z_and_place(h, v.style.z_index, d);
+  }
+
+  [[nodiscard]] bool wants_table_prepare(uint8_t slot) const noexcept {
+    return plugins.has_slot(slot);
+  }
+
+  void prepare_batch(const SceneReader &s, const SceneTables &tables, const TableReader &table,
+                     std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
+                     std::span<const uint32_t> resource_dirty_owners, ResourceBinder &binder) {
+    const uint8_t slot = static_cast<uint8_t>(table.slot());
+    if (PaintComponent *pc = plugins.paint_at(slot)) {
+      pc->prepare_batch(s, tables, table, dirty_owners, detached_owners, resource_dirty_owners,
+                        binder, resources, invalidate_node);
+      return;
+    }
+    if (NativeViewComponent *nv = plugins.native_view_at(slot)) {
+      for (const uint32_t nid : dirty_owners) {
+        binder.set_one(nid, nv->resource_id(nve::host::node_index(nid)));
+      }
+    }
+  }
+
+  [[nodiscard]] bool wants_table_sync(uint8_t slot) const noexcept {
+    return plugins.native_view_at(slot) != nullptr;
+  }
+
+  void sync_batch(const SceneReader &s, const SceneTables &tables, const TableReader &table,
+                  std::span<const SyncItem<AppleView>> items, std::span<const uint32_t> detached_owners) {
+    (void)detached_owners;
+    NativeViewComponent *nv = plugins.native_view_at(static_cast<uint8_t>(table.slot()));
+    if (nv == nullptr) return;
+    for (const SyncItem<AppleView> &it : items) {
+      if (it.handle == nullptr || !it.handle->batch_mounted || it.handle->native_plugin.get() != nv) continue;
+      const NodeData d = host::read_node(s, tables, it.index, host::TextStyle{});
+      const NodeView v = apple::node_view(d);
+      const TablePluginContext ctx{&s, &d, &v, host, resources, it.id, it.index};
+      nv->update_view(it.handle->view, ctx);
+    }
+  }
+
+  // MARK: Core node & priority-0 modifier (`nve.blur_surface`) callbacks
+
+  uint32_t module_resource(const NodeData &n) const noexcept {
+    const NveNodeRow *row = scene != nullptr ? scene->row(n.index) : nullptr;
+    if (row == nullptr) return 0u;
+    if (const RegisteredComponent *mod = plugins.match_view_bitset(row->table_set)) {
+      return static_cast<const NativeViewComponent *>(mod->plugin.get())->resource_id(n.index);
+    }
+    return 0u;
   }
 
   Handle create(const NodeData &n) {
-    if (const nve::apple::RegisteredPlugin *p = plugins.match(n.index)) {
-      const NodeView v = nve::apple::node_view(n);
-      const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index};
-      AppleView h;
-      h.view = p->plugin->create_view(ctx) ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
-      h.kind = NodeKind::Container;
-      h.node_id = n.id;
-      h.plugin = p->plugin;
-      ids[(__bridge const void *)h.view] = n.id;
-      return h;
+    const NveNodeRow *row = scene != nullptr ? scene->row(n.index) : nullptr;
+    if (row != nullptr) {
+      if (const RegisteredComponent *mod = plugins.match_view_bitset(row->table_set)) {
+        auto nv = std::static_pointer_cast<NativeViewComponent>(mod->plugin);
+        const NodeView v = nve::apple::node_view(n);
+        const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index};
+        AppleView h;
+        h.view = nv->create_view(ctx) ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
+        h.kind = NodeKind::Container;
+        h.node_id = n.id;
+        h.native_plugin = std::move(nv);
+        ids[(__bridge const void *)h.view] = n.id;
+        return h;
+      }
     }
-    const NodeView v = nve::apple::node_view(n, module_rows(n));
+    const NodeView v = nve::apple::node_view(n);
     AppleView h;
     h.view = [views nveCreateNativeViewForNode:v] ?: [[NvePlatformView alloc] initWithFrame:CGRectZero];
     h.kind = v.kind;
@@ -234,25 +354,14 @@ struct NveAppleAdapter {
   }
 
   void update(Handle &h, const NodeData &n) {
-    if (h.plugin != nullptr) {
-      const NodeView v = nve::apple::node_view(n);
-#if TARGET_OS_OSX
-      h.view.wantsLayer = YES;
-#endif
-      // Apply shared layer style & accessibility directly, bypassing `[views nveUpdateNativeView:]`
-      // so UIKit does not overwrite `userInteractionEnabled` on interactive plugin views (`WKWebView`, etc.).
-      h.border_radius = v.style.border_radius;
-      nve::apple::apply_common_layer_style(h.view.layer, v.style, v.frame.size);
-      nve::apple::apply_node_accessibility(h.view, v.kind, v.semantics);
+    const NodeView v = apple::node_view(n);
+    if (h.native_plugin != nullptr) {
+      apply_plugin_chrome(h, v);
       const TablePluginContext ctx{scene, &n, &v, host, resources, n.id, n.index};
-      h.plugin->update_view(h.view, ctx);
-      const bool restacked = h.z_index != v.style.z_index;
-      h.z_index = v.style.z_index;
-      place(h, n);
-      if (restacked && h.view.superview != nil) [restack addObject:h.view.superview];
+      h.native_plugin->update_view(h.view, ctx);
+      apply_z_and_place(h, v.style.z_index, n);
       return;
     }
-    const NodeView v = nve::apple::node_view(n, module_rows(n));
     if (v.image_resource == 0u) {
       h.image = nil;
       h.image_request_seq += 1u;
@@ -261,7 +370,7 @@ struct NveAppleAdapter {
       h.image_border_radius = v.style.border_radius;
       h.image_epoch = scene->scene_epoch();
       h.image_resource = v.image_resource;
-      h.image = image_for(h, v);  // nil or placeholder while off-main thumbnail decodes
+      h.image = image_for(h, v);
     }
     h.image_resource = v.image_resource;
     if (h.kind == NodeKind::Scroll) {
@@ -274,34 +383,8 @@ struct NveAppleAdapter {
       }
     }
     [views nveUpdateNativeView:h.view forNode:v image:h.image];
-    if ([h.view isKindOfClass:[NveAppleSvgView class]]) {
-      NveAppleSvgView *svgView = (NveAppleSvgView *)h.view;
-      [svgView setTintRgba:v.svg_tint.value_or(0u) hasTint:v.svg_tint.has_value()];
-      if (v.svg_picture == 0u) {
-        [svgView setDrawListBytes:nil];
-        h.svg_picture = 0u;
-      } else if (!tree->resource_unchanged(*scene, v.svg_picture, h.svg_picture) || !svgView.hasDrawList) {
-        [svgView setDrawListBytes:resources ? resources(v.svg_picture, nve::svg::kSvgPictureKind.value) : nil];
-        h.svg_picture = v.svg_picture;
-      }
-    } else if ([h.view isKindOfClass:[NveAppleCanvasView class]]) {
-      NveAppleCanvasView *canvasView = (NveAppleCanvasView *)h.view;
-      if (v.canvas_draw_list == 0u) {
-        [canvasView setDrawListBytes:nil];
-        h.canvas_draw_list = 0u;
-      } else if (!tree->resource_unchanged(*scene, v.canvas_draw_list, h.canvas_draw_list) ||
-                 h.canvas_generation != v.canvas_generation || !canvasView.hasDrawList) {
-        NSData *bytes = resources ? resources(v.canvas_draw_list, nve::canvas::kDrawListKind.value) : nil;
-        [canvasView setDrawListBytes:bytes];
-        h.canvas_draw_list = v.canvas_draw_list;
-      }
-      h.canvas_generation = v.canvas_generation;
-    }
-    const bool restacked = h.z_index != v.style.z_index;
-    h.z_index = v.style.z_index;
     h.border_radius = v.style.border_radius;
-    place(h, n);
-    if (restacked && h.view.superview != nil) [restack addObject:h.view.superview];
+    apply_z_and_place(h, v.style.z_index, n);
   }
 
   void move(Handle &h, const NodeGeometry &g) { place(h, g); }
@@ -315,8 +398,8 @@ struct NveAppleAdapter {
   }
 
   void destroy(uint32_t node_id, Handle &h) {
-    if (h.plugin != nullptr) {
-      h.plugin->destroy_view(h.view, node_id);
+    if (h.native_plugin != nullptr) {
+      h.native_plugin->destroy_view(h.view, node_id);
     } else {
       id<NveAppleComponentViewAdapter> adapter = views;
       if ([adapter respondsToSelector:@selector(nveWillDestroyNativeView:forNodeId:)]) {
@@ -336,7 +419,6 @@ struct NveAppleAdapter {
     std::vector<const AppleView *> sorted(kids.begin(), kids.end());
     std::stable_sort(sorted.begin(), sorted.end(),
                      [](const AppleView *a, const AppleView *b) { return a->z_index < b->z_index; });
-    // Still-live children the scene detached (or moved under a parent synced later) leave.
     keep.clear();
     for (const AppleView *k : sorted) keep.insert((__bridge const void *)k->view);
     NSMutableArray<NvePlatformView *> *dropped = nil;
@@ -354,8 +436,6 @@ struct NveAppleAdapter {
     if (parent != nullptr) queue_scroll(*parent);
   }
 
-  /// Open overlays back to front (`entries[i].item == tree->top_layer().overlays()[i]`); focus moves
-  /// in / back after the sync (`-[NveAppleComponentHost _settleOverlayFocusFrom:]`).
   void set_top_layers(std::span<const nve::host::TopLayerEntry<AppleView>> entries) {
     ensure_containers();
     top_views.clear();
@@ -364,21 +444,6 @@ struct NveAppleAdapter {
   }
 
  private:
-  nve::apple::ModuleRows module_rows(const NodeData &n) const noexcept {
-    nve::apple::ModuleRows rows;
-    if (canvas.has(n.index)) rows.canvas = canvas.at(n.index);
-    if (svg.has(n.index)) rows.svg = svg.at(n.index);
-    return rows;
-  }
-
-  NodeKind module_kind(const NodeData &n) const noexcept {
-    if (canvas.has(n.index)) return NodeKind::Canvas;
-    return svg.has(n.index) ? NodeKind::Svg : NodeKind::Container;
-  }
-
-  /// Resolves `nve.res.image_src` (URL or `EncodedBytes`) at quantized physical target pixels.
-  /// Tiny inline payloads (`<= 4 KiB`) and cached buckets return immediately; large sources decode
-  /// off-main via `CGImageSourceCreateThumbnailAtIndex` fenced by `__weak` view + `(epoch, seq)`.
   id image_for(AppleView &h, const NodeView &v) {
     const uint32_t resource = v.image_resource;
     if (const auto hit = inline_images.find(resource); hit != inline_images.end()) return hit->second;
@@ -413,7 +478,6 @@ struct NveAppleAdapter {
     }
     if (src->encoded.empty()) return nil;
     NSData *encData = [NSData dataWithBytes:src->encoded.data() length:src->encoded.size()];
-    // Tiny inline bytes stay in `inline_images`; larger ones use the per-reconciler cache.
     if (nve::apple::is_tiny_encoded(encData)) {
       id image = nve::apple::decode_image_data_scaled(encData, targetPx, v.image_fit);
       if (image != nil) {
@@ -429,8 +493,8 @@ struct NveAppleAdapter {
   }
 
   NvePlatformView *container_of(const AppleView &h) {
-    if (h.plugin != nullptr) {
-      return h.plugin->child_container(h.view) ?: h.view;
+    if (h.native_plugin != nullptr) {
+      return h.native_plugin->child_container(h.view) ?: h.view;
     }
     id<NveAppleComponentViewAdapter> adapter = views;
     if ([adapter respondsToSelector:@selector(nveChildContainerForParentView:)]) {
@@ -439,7 +503,6 @@ struct NveAppleAdapter {
     return h.view;
   }
 
-  /// Frame relative to the parent's content; a moved / resized child re-sizes its scroll parent.
   void place(AppleView &h, const NodeGeometry &g) {
     const CGRect local = cg_rect(g.local);
     if (!CGRectEqualToRect(h.view.frame, local)) {
@@ -474,8 +537,6 @@ struct NveAppleAdapter {
     [adapter nveUpdateScrollView:h.view contentSize:content];
   }
 
-  /// Re-sorts `container`'s realized subviews by their current `z_index` (stable: equal z keep the
-  /// scene order the last `set_children` applied).
   void restack_managed(NvePlatformView *container) {
     std::vector<const AppleView *> sorted;
     for (NvePlatformView *kv in container.subviews) {
@@ -488,8 +549,6 @@ struct NveAppleAdapter {
     order(container, sorted);
   }
 
-  /// Stacks `sorted` bottom to top in `container`, touching UIKit / AppKit only when the
-  /// realized subviews are out of order.
   void order(NvePlatformView *container, const std::vector<const AppleView *> &sorted) {
     stack.clear();
     for (const AppleView *h : sorted) stack.push_back(h->view);
@@ -502,7 +561,7 @@ struct NveAppleAdapter {
 @implementation NveAppleSceneReconciler {
   NveAppleAdapter _adapter;
   nve::host::RetainedTree<NveAppleAdapter> _tree;
-  nve::host::SceneTables _tables;
+  SceneTables _tables;
 }
 
 - (instancetype)initWithAdapter:(id<NveAppleComponentViewAdapter>)adapter resources:(NveAppleResourceProvider)resources {
@@ -510,46 +569,41 @@ struct NveAppleAdapter {
     _adapter.views = adapter;
     _adapter.reconciler = self;
     _adapter.resources = [resources copy];
+    __weak NveAppleSceneReconciler *weakSelf = self;
+    _adapter.invalidate_node = ^(uint32_t nodeId) {
+      if (NSThread.isMainThread) [weakSelf _invalidatePaintForNodeId:nodeId];
+      else dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf _invalidatePaintForNodeId:nodeId]; });
+    };
     _adapter.tree = &_tree;
   }
   return self;
 }
 
-/// Applies an async `image` if the request is still the view's current one (`nil` only asks);
-/// returns whether it is.
-- (BOOL)_deliverImage:(nullable NvePlatformImage *)image
-            forNodeId:(uint32_t)nodeId
-                 view:(NvePlatformView *)view
-                epoch:(uint32_t)epoch
-             resource:(uint32_t)resource
-                  seq:(uint64_t)seq {
+- (void)_invalidatePaintForNodeId:(uint32_t)nodeId {
+  if (AppleView *h = _tree.find(nodeId); h != nullptr && [h->view isKindOfClass:[NveApplePaintHostView class]]) {
+    [(NveApplePaintHostView *)h->view nveScheduleRedraw];
+  }
+}
+
+- (BOOL)_deliverImage:(nullable NvePlatformImage *)image forNodeId:(uint32_t)nodeId
+                 view:(NvePlatformView *)view epoch:(uint32_t)epoch
+             resource:(uint32_t)resource seq:(uint64_t)seq {
   AppleView *h = _tree.find(nodeId);
   if (h == nullptr || h->view != view || h->image_epoch != epoch ||
-      h->image_resource != resource || h->image_request_seq != seq) {
-    return NO;
-  }
+      h->image_resource != resource || h->image_request_seq != seq) return NO;
   if (image == nil) return YES;
-  h->image = image;  // sized per view: never shared through resource-id-keyed `inline_images`
+  h->image = image;
   if ([h->view isKindOfClass:[NvePlatformImageView class]]) {
     NvePlatformImageView *iv = (NvePlatformImageView *)h->view;
     iv.image = image;
-    nve::apple::apply_image_resize_mode(iv, h->image_fit, h->image_border_radius);
+    apple::apply_image_resize_mode(iv, h->image_fit, h->image_border_radius);
   }
   return YES;
 }
 
-- (nullable NveAppleComponentHost *)componentHost {
-  return _adapter.host;
-}
-
-- (void)setComponentHost:(nullable NveAppleComponentHost *)componentHost {
-  _adapter.host = componentHost;
-}
-
-- (NSUInteger)mountedViewCount {
-  return _tree.size();
-}
-
+- (nullable NveAppleComponentHost *)componentHost { return _adapter.host; }
+- (void)setComponentHost:(nullable NveAppleComponentHost *)componentHost { _adapter.host = componentHost; }
+- (NSUInteger)mountedViewCount { return _tree.size(); }
 - (nullable NvePlatformView *)contentContainerView { return _adapter.top_layer.content; }
 - (nullable NveAppleOverlayContainerView *)overlayContainerView { return _adapter.top_layer.overlay; }
 - (nve::host::TopLayerPolicy)topLayer { return _tree.top_layer(); }
@@ -566,6 +620,8 @@ struct NveAppleAdapter {
 
 - (void)clearNativeNodeViews {
   _tree.clear(_adapter);
+  _adapter.plugins.clear_paint_state();
+  _adapter.has_paint_epoch = false;
   _adapter.top_layer.clear();
   _adapter.inline_images.clear();
   _adapter.encoded_images->clear();
@@ -576,15 +632,13 @@ struct NveAppleAdapter {
   _adapter.encoded_images->clear();
 }
 
-- (void)forceResync {
-  _tree.force_resync();
-}
+- (void)forceResync { _tree.force_resync(); }
 
-- (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin {
+- (void)registerTablePlugin:(std::shared_ptr<ComponentPlugin>)plugin {
   _adapter.register_plugin(std::move(plugin));
 }
 
-- (void)syncFromScene:(const nve::host::SceneReader &)scene {
+- (void)syncFromScene:(const SceneReader &)scene {
   if (_adapter.views == nil) return;
   const size_t updated = _tree.sync(scene, _tables, _adapter);
   _lastReconciledDirtyCount = static_cast<uint32_t>(updated);

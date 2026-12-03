@@ -23,13 +23,44 @@ private struct SampleParityProps: Equatable, NveDirectEncodable {
     }
 }
 
-private func encodeDrawListWords(_ words: [UInt32]) -> [UInt8] {
-    var out: [UInt8] = []
-    out.reserveCapacity(words.count * 4)
-    for w in words {
-        withUnsafeBytes(of: w.littleEndian) { out.append(contentsOf: $0) }
+private final class MockPaintComponent: NveSwiftUIPaintComponent, @unchecked Sendable {
+    let tableKey: Key64
+    let phase: NveSwiftUIPaintPhase
+    let resourceKind: Key64
+    let resourceField: FieldSpec
+
+    init(tableKey: Key64, phase: NveSwiftUIPaintPhase, resourceKind: Key64) {
+        self.tableKey = tableKey
+        self.phase = phase
+        self.resourceKind = resourceKind
+        self.resourceField = try! FieldSpec(word: 0, shift: 0, bits: 32, kind: .u32, opt: .required)
     }
-    return out
+
+    func paint(_ paintContext: NveSwiftUIPaintContext, into context: inout GraphicsContext) {
+        guard let resId = paintContext.table.u32(paintContext.rowIndex, resourceField),
+              resId != 0,
+              let bytes = paintContext.store.flatResource(resId, kind: resourceKind),
+              bytes.count >= 4
+        else { return }
+        let color = Color(
+            .sRGB,
+            red: Double(bytes[0]) / 255.0,
+            green: Double(bytes[1]) / 255.0,
+            blue: Double(bytes[2]) / 255.0,
+            opacity: Double(bytes[3]) / 255.0
+        )
+        context.drawLayer { layer in
+            layer.clip(to: Path(paintContext.rect))
+            // Paint an oversized rect to prove clipping and phase ordering.
+            let oversized = CGRect(
+                x: paintContext.rect.minX - 10,
+                y: paintContext.rect.minY - 10,
+                width: paintContext.rect.width + 20,
+                height: paintContext.rect.height + 20
+            )
+            layer.fill(Path(oversized), with: .color(color))
+        }
+    }
 }
 
 private func pixelAt(_ image: CGImage, x: Int, y: Int) -> (UInt8, UInt8, UInt8, UInt8) {
@@ -169,46 +200,52 @@ final class NveAppleParityTests: XCTestCase {
         XCTAssertNotEqual(d1.propsToken, d3.propsToken, "changed direct props produce unequal tokens")
     }
 
-    // MARK: 4. `nve.canvas` Scene Table + `NveDrawListRenderer` Integration
+    // MARK: 4. 128-Slot `NveSwiftUIComponentRegistry` Dispatch + Phase Ordering + `flatResource` Validation
 
     @MainActor
-    func testSceneRendererDrawsNveCanvasNodeWithClipOriginAndKindValidation() throws {
+    func testSceneRendererDispatchesPaintComponentWithPhaseClipAndFlatResourceValidation() throws {
+        let beforeKey = Key64.of("nve.test.paint_before")
+        let fgKey = Key64.of("nve.test.paint_fg")
+        let blobKind = Key64.of("nve.test.paint_blob")
+
         var s = SceneBuilder()
         let root = s.node(rect: CGRect(x: 0, y: 0, width: 100, height: 100))
-        let canvasNode = s.node(parent: root, rect: CGRect(x: 20, y: 20, width: 40, height: 40))
-        let badCanvasNode = s.node(parent: root, rect: CGRect(x: 65, y: 20, width: 20, height: 20))
-        s.setChildren(root, [canvasNode, badCanvasNode])
+        let beforeNode = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 40, height: 40))
+        let beforeChild = s.node(parent: beforeNode, rect: CGRect(x: 20, y: 20, width: 20, height: 20))
+        let badNode = s.node(parent: root, rect: CGRect(x: 60, y: 10, width: 20, height: 20))
+        let fgNode = s.node(parent: root, rect: CGRect(x: 10, y: 55, width: 40, height: 35))
+        let fgChild = s.node(parent: fgNode, rect: CGRect(x: 15, y: 60, width: 30, height: 25))
+        s.setChildren(root, [beforeNode, badNode, fgNode])
+        s.setChildren(beforeNode, [beforeChild])
+        s.setChildren(fgNode, [fgChild])
+
         s.visual(root) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(0, 0, 0)) }
-        s.sparse(NveCanvasTable.key, words: 2, defaults: [0, 0], canvasNode) {
-            SceneBuilder.put(&$0, NveCanvasTable.drawList, UInt32(7))
-            SceneBuilder.put(&$0, NveCanvasTable.generation, UInt32(1))
-        }
-        s.sparse(NveCanvasTable.key, words: 2, defaults: [0, 0], badCanvasNode) {
-            SceneBuilder.put(&$0, NveCanvasTable.drawList, UInt32(8))
-            SceneBuilder.put(&$0, NveCanvasTable.generation, UInt32(1))
-        }
+        s.visual(beforeChild) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(20, 80, 240)) }
+        s.visual(fgChild) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(20, 80, 240)) }
+
+        s.sparse(beforeKey, words: 1, defaults: [0], beforeNode, primary: true) { $0[0] = 7 }
+        s.sparse(beforeKey, words: 1, defaults: [0], badNode, primary: true) { $0[0] = 8 }
+        s.sparse(fgKey, words: 1, defaults: [0], fgNode, primary: true) { $0[0] = 9 }
         m.scene = s
 
-        // DrawList: clear green, plus an oversized blue rect extending past canvas bounds (must be clipped!).
-        let green = Rgba.pack(16, 200, 64)
-        let blue = Rgba.pack(20, 80, 240)
-        let drawBytes = encodeDrawListWords([
-            2,
-            NveDrawListOpcode.clear.rawValue, green,
-            NveDrawListOpcode.fillRect.rawValue,
-            Float(10).bitPattern, Float(10).bitPattern, Float(80).bitPattern, Float(80).bitPattern, blue,
-        ])
-        m.resources[7] = drawBytes
-        m.resourceKinds[7] = NveDrawList.kind.value
-        // Resource 8 has identical bytes but wrong FlatResource kind (`image_src`) -> MUST be rejected!
-        m.resources[8] = drawBytes
-        m.resourceKinds[8] = Key64.of("nve.res.image_src").value
+        let greenBlob: [UInt8] = [16, 200, 64, 255]
+        let redBlob: [UInt8] = [240, 30, 30, 255]
+        m.resources[7] = greenBlob
+        m.resourceKinds[7] = blobKind.value
+        m.resources[8] = greenBlob
+        m.resourceKinds[8] = Key64.of("nve.res.image_src").value // wrong kind -> rejected
+        m.resources[9] = redBlob
+        m.resourceKinds[9] = blobKind.value
 
-        let controller = try NveSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api)
+        let registry = NveSwiftUIComponentRegistry([
+            MockPaintComponent(tableKey: beforeKey, phase: .beforeBorders, resourceKind: blobKind),
+            MockPaintComponent(tableKey: fgKey, phase: .foreground, resourceKind: blobKind),
+        ])
+        let controller = try NveSurfaceController(getInterface: noApp, runtimeApi: MockRuntime.api, components: registry)
         controller.store.sync()
 
-        XCTAssertEqual(controller.store.drawList(resource: 7), drawBytes)
-        XCTAssertNil(controller.store.drawList(resource: 8), "wrong FlatResource kind must be rejected")
+        XCTAssertEqual(controller.store.flatResource(7, kind: blobKind), greenBlob)
+        XCTAssertNil(controller.store.flatResource(8, kind: blobKind), "wrong FlatResource kind must be rejected")
 
         let view = Canvas { ctx, _ in NveSceneRenderer.draw(store: controller.store, into: &ctx) }
             .frame(width: 100, height: 100)
@@ -216,26 +253,24 @@ final class NveAppleParityTests: XCTestCase {
         renderer.scale = 1
         let cg = try XCTUnwrap(renderer.cgImage)
 
-        // Inside canvas (20,20)-(60,60), at local (4,4) -> global (24,24): green clear
-        let clearPx = pixelAt(cg, x: 24, y: 24)
-        XCTAssertEqual(clearPx.1, 200, accuracy: 3)
-        // Inside canvas at local (20,20) -> global (40,40): blue fillRect
-        let rectPx = pixelAt(cg, x: 40, y: 40)
-        XCTAssertEqual(rectPx.2, 240, accuracy: 3)
-        // Outside canvas at global (62,40): clipped, stays black root background!
-        let outsidePx = pixelAt(cg, x: 62, y: 40)
-        XCTAssertEqual(outsidePx.2, 0, accuracy: 2)
-        // Bad-kind canvas at (75,30): stays black root background!
-        let badPx = pixelAt(cg, x: 75, y: 30)
-        XCTAssertEqual(badPx.1, 0, accuracy: 2)
+        // beforeBorders paints green inside (10,10)-(50,50) behind blue child at (20,20)-(40,40).
+        XCTAssertEqual(pixelAt(cg, x: 14, y: 14).1, 200, accuracy: 3)
+        XCTAssertEqual(pixelAt(cg, x: 30, y: 30).2, 240, accuracy: 3)
+        // Clipped outside (10,10)-(50,50): stays black root background.
+        XCTAssertEqual(pixelAt(cg, x: 54, y: 30).1, 0, accuracy: 2)
+        // Bad-kind resource stays black.
+        XCTAssertEqual(pixelAt(cg, x: 70, y: 20).1, 0, accuracy: 2)
+        // foreground paints red OVER the blue child at (25,70).
+        let fgPx = pixelAt(cg, x: 25, y: 70)
+        XCTAssertEqual(fgPx.0, 240, accuracy: 3)
+        XCTAssertLessThan(fgPx.2, 60)
 
-        // In-place resource rewrite listed in `dirtyResources` invalidates cached draw list.
-        let redBytes = encodeDrawListWords([1, NveDrawListOpcode.clear.rawValue, Rgba.pack(240, 20, 20)])
-        m.resources[7] = redBytes
+        // In-place resource rewrite listed in `dirtyResources` invalidates cached blob.
+        m.resources[7] = redBlob
         m.frameId = 2
         m.dirtyResources = [7]
         controller.store.sync()
-        XCTAssertEqual(controller.store.drawList(resource: 7), redBytes)
+        XCTAssertEqual(controller.store.flatResource(7, kind: blobKind), redBlob)
     }
 
     // MARK: 5. Typography Parity (`font_family`, `letter_spacing`, `line_height`, `max_lines`, wrapping, decorations)
@@ -471,52 +506,7 @@ final class NveAppleParityTests: XCTestCase {
         XCTAssertEqual(try countDarkPixels(skip: [input]), 0, "mounted input skips passive canvas drawTextInput")
     }
 
-    // MARK: 7. Scene-Level Canvas Layer Isolation, Deferred Silent IME Snap-Back & Unmount Race
-
-    @MainActor
-    func testSceneRendererCanvasTransparentClearPreservesVisualBackgroundAndParentScene() throws {
-        var s = SceneBuilder()
-        let root = s.node(rect: CGRect(x: 0, y: 0, width: 80, height: 80))
-        let canvasNode = s.node(parent: root, rect: CGRect(x: 10, y: 10, width: 60, height: 60))
-        s.setChildren(root, [canvasNode])
-        s.visual(root) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(20, 200, 40)) }
-        s.visual(canvasNode) { SceneBuilder.put(&$0, NveTables.Visual.background, SceneBuilder.rgba(240, 220, 20)) }
-        s.sparse(NveCanvasTable.key, words: 2, defaults: [0, 0], canvasNode) {
-            SceneBuilder.put(&$0, NveCanvasTable.drawList, UInt32(19))
-            SceneBuilder.put(&$0, NveCanvasTable.generation, UInt32(1))
-        }
-        m.scene = s
-
-        let blue = Rgba.pack(20, 60, 240)
-        m.resources[19] = encodeDrawListWords([
-            2,
-            NveDrawListOpcode.clear.rawValue, Rgba.pack(0, 0, 0, 0),
-            NveDrawListOpcode.fillRect.rawValue, Float(20).bitPattern, Float(20).bitPattern, Float(20).bitPattern, Float(20).bitPattern, blue,
-        ])
-        m.resourceKinds[19] = NveDrawList.kind.value
-
-        let controller = try NveSurfaceController(surfaceId: 51, getInterface: noApp, runtimeApi: MockRuntime.api)
-        controller.store.sync()
-        let view = Canvas { ctx, _ in NveSceneRenderer.draw(store: controller.store, into: &ctx) }
-            .frame(width: 80, height: 80)
-        let r = ImageRenderer(content: view)
-        r.scale = 1
-        let cg = try XCTUnwrap(r.cgImage)
-
-        // Cleared transparent area inside canvas preserves yellow visual.background (layer isolated!).
-        let clearedBg = pixelAt(cg, x: 15, y: 15)
-        XCTAssertEqual(clearedBg.3, 255, "transparent canvas Clear(0) must not punch a hole through visual.background")
-        XCTAssertGreaterThan(clearedBg.0, 200)
-        XCTAssertGreaterThan(clearedBg.1, 180)
-        XCTAssertLessThan(clearedBg.2, 50)
-        // Blue fillRect at canvas-local (20,20)-(40,40) -> global (30,30)-(50,50) renders cleanly over background.
-        let rectPx = pixelAt(cg, x: 40, y: 40)
-        XCTAssertGreaterThan(rectPx.2, 200)
-        XCTAssertLessThan(rectPx.0, 50)
-        // Parent root outside canvas remains green.
-        let rootPx = pixelAt(cg, x: 4, y: 4)
-        XCTAssertGreaterThan(rootPx.1, 180)
-    }
+    // MARK: 7. Deferred Silent IME Snap-Back & Unmount Race
 
     #if os(macOS)
     @MainActor
