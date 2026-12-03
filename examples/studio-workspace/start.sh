@@ -121,8 +121,8 @@ fi
 if [[ "${NVE_START_IOS:-1}" == "1" ]] && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
   launch "iOS Simulator" cargo run --locked -p nve-cli -- run -p "$APP_PKG" -t ios-sim
 fi
-if [[ -x "$ROOT_DIR/hosts/android-shell/run-emulator.sh" && "${NVE_START_ANDROID:-1}" == "1" ]]; then
-  launch "Android Emulator" "$ROOT_DIR/hosts/android-shell/run-emulator.sh" "$APP_PKG"
+if [[ "${NVE_START_ANDROID:-1}" == "1" ]] && { [[ -n "${ANDROID_HOME:-}" ]] || [[ -n "${ANDROID_SDK_ROOT:-}" ]] || [[ -d "$HOME/Library/Android/sdk" ]] || [[ -d "$HOME/Android/Sdk" ]]; }; then
+  launch "Android Emulator" cargo run --locked -p nve-cli -- run -p "$APP_PKG" -t android
 fi
 
 echo ""

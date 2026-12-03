@@ -1,5 +1,16 @@
 //! Deterministic `--dry-run` plan formatter for `nve build` and `nve run`.
 
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use nve_cli::manifest::{AndroidShell, NveManifest};
+
+use super::android_bundle::{
+    android_apk_output_path, android_app_cdylib_spec, android_cmake_configure_args,
+    android_debug_keystore, android_launch_component, android_runtime_spec,
+    android_shell_cache_dir, ANDROID_RUST_TARGET,
+};
+use super::android_compose::compose_project_dir;
 use super::host_cache::{
     cmake_build_args, cmake_configure_args, host_cache_dir, modules_cache_key,
     prebuild_runtime_spec, prebuild_win_a11y_spec, HostShell,
@@ -14,7 +25,6 @@ use super::pipeline::{
     BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
 };
 use crate::cargo_env::{AppContext, NveSdkRoot};
-use nve_cli::manifest::NveManifest;
 
 /// Launch-specific options rendered in `[run]` sections of `nve run --dry-run`.
 #[derive(Debug, Clone, Copy)]
@@ -80,7 +90,7 @@ pub(crate) fn format_app_plan(
             format_ios_sim_plan(&mut out, app, sdk_root, manifest, plan, profile, run_opts);
         }
         BuildTarget::Android => {
-            out.push_str("[pending] --target android is planned for Slice 3.\n");
+            format_android_plan(&mut out, app, sdk_root, manifest, plan, profile, run_opts);
         }
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
             out.push_str("[export] handled by export_pkg::format_export_plan.\n");
@@ -166,6 +176,103 @@ fn format_ios_sim_plan(
             "\n[run]\n  device   {dev} (headless={})\n  cmd  xcrun simctl install {dev} {}\n  cmd  {env_prefix}xcrun simctl launch {dev} {bundle_id}{extra}\n",
             run.headless,
             bundle.display(),
+        ));
+    }
+}
+
+fn format_android_plan(
+    out: &mut String,
+    app: &AppContext,
+    sdk_root: &NveSdkRoot,
+    manifest: &NveManifest,
+    plan: &ResolvedBuildPlan,
+    profile: &str,
+    run_opts: Option<PlanRunOptions<'_>>,
+) {
+    let info = app.manifest_app_info();
+    let app_id = manifest.resolved_android_id(&info);
+    let shell = match plan.shell {
+        Some(HostShell::Compose) => AndroidShell::Compose,
+        _ => AndroidShell::View,
+    };
+    let min_sdk = manifest.android.min_sdk;
+    let target_sdk = manifest.android.target_sdk;
+    let rt_cmd = android_runtime_spec(sdk_root.path(), &app.target_directory, plan.release, BTreeMap::new())
+        .cargo_args()
+        .join(" ");
+    let app_cmd = android_app_cdylib_spec(app, plan.release, BTreeMap::new()).cargo_args().join(" ");
+    let cache_dir = android_shell_cache_dir(&app.target_directory, plan.release);
+    let rt_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnve_runtime.a");
+    let cfg = android_cmake_configure_args(
+        &sdk_root.path().join("hosts/android-shell"),
+        &cache_dir,
+        Path::new("<ndk>/build/cmake/android.toolchain.cmake"),
+        min_sdk,
+        plan.release,
+        &rt_lib,
+        true,
+    );
+    let apk_path = android_apk_output_path(&plan.out_dir, &app.lib_name, plan.release);
+
+    out.push_str(&format!(
+        "[1/3] Native arm64-v8a libraries ({ANDROID_RUST_TARGET}, min_sdk={min_sdk})\n\
+         \x20 abi   nve codegen abi (in-process)\n\
+         \x20 cmd   cargo {rt_cmd}\n\
+         \x20 cmd   cargo {app_cmd}\n\
+         \x20 cache {}\n\
+         \x20 cmd   cmake {}\n\
+         \x20 cmd   cmake --build {} --target nve_android_shell --parallel\n\n",
+        cache_dir.display(),
+        cfg.join(" "),
+        cache_dir.display(),
+    ));
+
+    match shell {
+        AndroidShell::View => {
+            let ks = android_debug_keystore(&app.target_directory);
+            out.push_str(&format!(
+                "[2/3] Android View host Java + DEX (HotSpot JDK)\n\
+                 \x20 cmd   javac --release 11 -Xlint:all -Werror -cp <android.jar> <host-java,host-android,linking,android-app>\n\
+                 \x20 cmd   d8 --min-api {min_sdk} --lib <android.jar> <classes>\n\n\
+                 [3/3] Signed zero-Gradle APK\n\
+                 \x20 cmd   aapt2 link --min-sdk-version {min_sdk} --target-sdk-version {target_sdk}\n\
+                 \x20 libs  lib/arm64-v8a/{{libnve_android_shell.so,libnve_app.so,libc++_shared.so}} (uncompressed)\n\
+                 \x20 ks    {}\n\
+                 \x20 apk   {}\n\
+                 \x20 id    {app_id}\n",
+                ks.display(),
+                apk_path.display(),
+            ));
+        }
+        AndroidShell::Compose => {
+            let proj = compose_project_dir(&app.target_directory, &app.lib_name);
+            let gradlew = sdk_root.path().join("hosts/compose-kit/gradlew");
+            let task = if plan.release { "assembleRelease" } else { "assembleDebug" };
+            let has_camera = app.host_modules.iter().any(|m| m == "camera");
+            let deps = if has_camera { "dev.nve:compose-kit, dev.nve:camera" } else { "dev.nve:compose-kit" };
+            out.push_str(&format!(
+                "[2/3] Synthesize cached Android Compose project\n\
+                 \x20 dir   {}\n\
+                 \x20 deps  {deps}\n\
+                 \x20 libs  src/main/jniLibs/arm64-v8a/{{libnve_android_shell.so,libnve_app.so,libc++_shared.so}}\n\n\
+                 [3/3] Assemble Compose APK (HotSpot JDK 17..23)\n\
+                 \x20 cmd   {} -p {} -PnveSkipCodegen {task} --no-daemon\n\
+                 \x20 apk   {}\n\
+                 \x20 id    {app_id}\n",
+                proj.display(),
+                gradlew.display(),
+                proj.display(),
+                apk_path.display(),
+            ));
+        }
+    }
+
+    if let Some(run) = run_opts {
+        let serial = run.device.unwrap_or("<first-online-adb-device>");
+        let component = android_launch_component(&app_id, shell);
+        out.push_str(&format!(
+            "\n[run]\n  cmd  adb -s {serial} install -r {}\n  cmd  adb -s {serial} shell am start -W -n {component}\n",
+            apk_path.display(),
         ));
     }
 }
@@ -326,6 +433,13 @@ pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
             if let Some(ext) = extension_dir {
                 summary.push_str(&format!("    ext: {}\n", ext.display()));
             }
+        }
+        BuiltAppArtifact::AndroidApk { apk_path, app_id, shell } => {
+            summary.push_str(&format!(
+                "    apk:    {}\n    app_id: {app_id}\n    shell:  {}\n",
+                apk_path.display(),
+                shell.as_str(),
+            ));
         }
     }
     summary

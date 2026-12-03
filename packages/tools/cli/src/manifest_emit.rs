@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use super::{
-    validate_non_empty_label, validate_rel_asset_path, EntitlementValue, ManifestAppInfo,
-    ManifestError, NveManifest,
+    validate_non_empty_label, validate_rel_asset_path, AndroidShell, EntitlementValue,
+    ManifestAppInfo, ManifestError, NveManifest,
 };
 
 fn xml_escape(raw: &str) -> String {
@@ -249,7 +249,11 @@ pub(super) fn emit_apple_entitlements_plist(
     Some(out)
 }
 
-pub(super) fn emit_android_manifest_xml(manifest: &NveManifest, info: &ManifestAppInfo) -> String {
+pub(super) fn emit_android_manifest_xml(
+    manifest: &NveManifest,
+    info: &ManifestAppInfo,
+    shell: AndroidShell,
+) -> String {
     let app_label = xml_escape(&manifest.resolved_name(info));
     let resizeable = manifest.app.multi_scene || manifest.app.pip;
     let mut perms = BTreeSet::new();
@@ -258,10 +262,26 @@ pub(super) fn emit_android_manifest_xml(manifest: &NveManifest, info: &ManifestA
         perms.insert(p.as_str());
     }
 
-    let mut out = String::from(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n\
-         <manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n",
-    );
+    let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-8\"?>\n");
+    match shell {
+        AndroidShell::Compose => {
+            out.push_str("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n");
+        }
+        AndroidShell::View => {
+            let pkg = xml_escape(&manifest.resolved_android_id(info));
+            let ver = xml_escape(&info.package_version);
+            out.push_str(&format!(
+                "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n\
+                 \x20   package=\"{pkg}\"\n\
+                 \x20   android:versionCode=\"1\"\n\
+                 \x20   android:versionName=\"{ver}\">\n\
+                 \x20   <uses-sdk\n\
+                 \x20       android:minSdkVersion=\"{}\"\n\
+                 \x20       android:targetSdkVersion=\"{}\" />\n",
+                manifest.android.min_sdk, manifest.android.target_sdk,
+            ));
+        }
+    }
     for perm in perms {
         out.push_str(&format!(
             "    <uses-permission android:name=\"{}\" />\n",
@@ -272,21 +292,30 @@ pub(super) fn emit_android_manifest_xml(manifest: &NveManifest, info: &ManifestA
         "    <queries>\n\
          \x20       <intent>\n\
          \x20           <action android:name=\"android.intent.action.VIEW\" />\n\
+         \x20           <category android:name=\"android.intent.category.BROWSABLE\" />\n\
          \x20           <data android:scheme=\"https\" />\n\
          \x20       </intent>\n\
          \x20       <intent>\n\
          \x20           <action android:name=\"android.intent.action.VIEW\" />\n\
+         \x20           <category android:name=\"android.intent.category.BROWSABLE\" />\n\
          \x20           <data android:scheme=\"http\" />\n\
          \x20       </intent>\n\
          \x20   </queries>\n",
     );
+    let activity_name = match shell {
+        AndroidShell::Compose => ".MainActivity",
+        AndroidShell::View => "dev.nve.android.NveMainActivity",
+    };
     out.push_str(&format!(
         "    <application\n\
+         \x20       android:allowBackup=\"false\"\n\
          \x20       android:label=\"{app_label}\"\n\
          \x20       android:extractNativeLibs=\"true\"\n\
-         \x20       android:enableOnBackInvokedCallback=\"true\">\n\
+         \x20       android:hardwareAccelerated=\"true\"\n\
+         \x20       android:enableOnBackInvokedCallback=\"true\"\n\
+         \x20       android:theme=\"@android:style/Theme.Material.NoActionBar\">\n\
          \x20       <activity\n\
-         \x20           android:name=\".MainActivity\"\n\
+         \x20           android:name=\"{activity_name}\"\n\
          \x20           android:exported=\"true\"\n\
          \x20           android:windowSoftInputMode=\"adjustNothing|stateHidden\"\n\
          \x20           android:resizeableActivity=\"{}\"\n\
@@ -294,10 +323,18 @@ pub(super) fn emit_android_manifest_xml(manifest: &NveManifest, info: &ManifestA
         if resizeable { "true" } else { "false" },
         if manifest.app.pip { "true" } else { "false" },
     ));
-    if manifest.app.pip {
-        out.push_str(
-            "\n            android:configChanges=\"screenSize|smallestScreenSize|screenLayout|orientation\"",
-        );
+    match shell {
+        AndroidShell::View => {
+            out.push_str(
+                "\n            android:configChanges=\"orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density\"",
+            );
+        }
+        AndroidShell::Compose if manifest.app.pip => {
+            out.push_str(
+                "\n            android:configChanges=\"screenSize|smallestScreenSize|screenLayout|orientation\"",
+            );
+        }
+        AndroidShell::Compose => {}
     }
     out.push_str(
         ">\n\

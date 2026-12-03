@@ -642,6 +642,8 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         "web",
         "--http-port",
         "8095",
+        "--device",
+        "emulator-5554",
         "--direct",
         "--dry-run",
         "--",
@@ -655,6 +657,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             app_path,
             target,
             http_port,
+            device,
             direct,
             dry_run,
             shell_args,
@@ -663,6 +666,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             assert_eq!(app_path, Some(PathBuf::from("packages/modules/app-scene/example")));
             assert_eq!(target.as_deref(), Some("web"));
             assert_eq!(http_port, 8095);
+            assert_eq!(device.as_deref(), Some("emulator-5554"));
             assert!(direct);
             assert!(dry_run);
             assert_eq!(shell_args, vec!["--width", "1200"]);

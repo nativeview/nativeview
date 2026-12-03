@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::{
-    AppPresenceConfig, EntitlementValue, ManifestAppInfo, ManifestError, NveManifest,
+    AndroidShell, AppPresenceConfig, EntitlementValue, ManifestAppInfo, ManifestError, NveManifest,
 };
 
 fn sample_info() -> ManifestAppInfo {
@@ -31,6 +31,7 @@ pip = true
 macos = "skia"
 linux = "qt"
 windows = "windows"
+android = "compose"
 
 [apple]
 min_macos = "14.0"
@@ -69,6 +70,7 @@ assets = ["popup.js"]
     assert_eq!(full.app.shell.macos.as_deref(), Some("skia"));
     assert_eq!(full.app.shell.linux.as_deref(), Some("qt"));
     assert_eq!(full.app.shell.windows.as_deref(), Some("windows"));
+    assert_eq!(full.app.shell.android, Some(AndroidShell::Compose));
     assert_eq!(
         full.apple.entitlements.get("com.apple.security.application-groups"),
         Some(&EntitlementValue::Array(vec!["group.dev.nve.demo".to_owned()]))
@@ -146,6 +148,15 @@ assets = ["popup.js"]
     assert!(android.contains("android:resizeableActivity=\"true\""));
     assert!(android.contains("android:supportsPictureInPicture=\"true\""));
     assert!(android.contains("android:scheme=\"https\""));
+    assert!(android.contains("android:name=\".MainActivity\""));
+    assert!(!android.contains("package=\""));
+
+    let android_view = manifest.emit_android_manifest_xml_for(&info, AndroidShell::View);
+    assert!(android_view.contains("package=\"dev.nve.demo\""));
+    assert!(android_view.contains("android:minSdkVersion=\"24\""));
+    assert!(android_view.contains("android:targetSdkVersion=\"35\""));
+    assert!(android_view.contains("android:name=\"dev.nve.android.NveMainActivity\""));
+    assert!(android_view.contains("android.permission.CAMERA"));
 
     let mv3 = manifest.emit_web_mv3_manifest_json(&info).expect("mv3 json");
     let parsed: Value = serde_json::from_str(&mv3).expect("valid json");
@@ -173,6 +184,10 @@ fn rejects_unknown_fields_and_invalid_values() {
     assert!(matches!(
         NveManifest::parse_toml("[app.shell]\nmacos = \"gtk\"\n"),
         Err(ManifestError::InvalidField { field: "app.shell.macos", .. })
+    ));
+    assert!(matches!(
+        NveManifest::parse_toml("[app.shell]\nandroid = \"flutter\"\n"),
+        Err(ManifestError::InvalidField { field: "app.shell.android", .. })
     ));
     assert!(matches!(
         NveManifest::parse_toml("[web.extension]\npopup = \"../evil.html\"\n"),

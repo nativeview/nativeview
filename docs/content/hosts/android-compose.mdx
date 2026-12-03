@@ -22,14 +22,14 @@ Android hosts read the `NveSceneView` that `libnve_runtime` publishes (32-byte `
 
 ### Standalone Zero-Gradle APK & Emulator Launcher
 
-`hosts/android-shell/run-emulator.sh` builds a signed `arm64-v8a` APK (`dev.nve.android`) directly using `$ANDROID_HOME` (`javac`, `d8`, `aapt2`, `zipalign`, `apksigner` — zero Gradle downloads) and installs/launches it on an Android Emulator:
+`cargo nve build/run -t android --shell view` builds a signed `arm64-v8a` APK directly using `$ANDROID_HOME` (`javac`, `d8`, `aapt2`, `zipalign`, `apksigner` — zero Gradle downloads) and installs/launches it via `adb` (pass `--shell compose` for a cached Jetpack Compose APK):
 
 ```bash title="Build APK, launch on emulator, and run host-side JNI CTest"
-# Build + verify signed APK only
-./hosts/android-shell/run-emulator.sh nve-example-kitchen-sink --build-only
+# Build + verify signed zero-Gradle APK only
+cargo nve build -p nve-example-kitchen-sink -t android --shell view
 
-# Build and launch NVE Studio on Pixel_10 (or first available AVD)
-./hosts/android-shell/run-emulator.sh nve-studio-workspace --screenshot /tmp/nve-android.png
+# Build and launch NVE Studio on an online Android emulator/device
+cargo nve run -p nve-studio-workspace -t android --shell view
 
 # Host-side JNI CTest (runs natively without an emulator)
 cmake -S hosts/android-shell -B hosts/android-shell/build -G Ninja \
@@ -38,7 +38,7 @@ cmake -S hosts/android-shell -B hosts/android-shell/build -G Ninja \
 ```
 
 <Callout kind="warning" title="Avoid Eclipse OpenJ9 with Android build-tools d8">
-On macOS arm64, running Android `build-tools/36.0.0/d8` under Eclipse OpenJ9 triggers a Scavenger GC assertion crash. `run-emulator.sh` automatically detects OpenJ9 and switches `JAVA_HOME` to a HotSpot/JBR JDK (e.g., Android Studio JBR or Temurin 21).
+On macOS arm64, running Android `build-tools/36.0.0/d8` under Eclipse OpenJ9 triggers a Scavenger GC assertion crash. `cargo nve build/run -t android` automatically detects OpenJ9 and switches `JAVA_HOME` to a HotSpot/JBR JDK (e.g., Android Studio JBR or Temurin 21).
 </Callout>
 
 ## Jetpack Compose Kit (`hosts/compose-kit`)

@@ -9,7 +9,7 @@
 //!   `"settings"` is mounted.
 //! - `MonitorMetrics::reset_user_settings` preserving runtime metadata.
 //! - Tray-unavailable fallback (`!has_system_tray` and `TrayAvailabilityChanged(false)`) + recovery.
-//! - `nve.toml` parity against real platform manifests (`ios/Info.plist`, `AndroidManifest.xml`,
+//! - `nve.toml` parity against real platform manifests (`ios/Info.plist`, `[app.shell].android`,
 //!   and `web/popup.html` MV3 CSP compliance).
 
 #![cfg(not(target_arch = "wasm32"))]
@@ -710,12 +710,14 @@ fn nve_toml_matches_real_platform_manifests_and_mv3_csp() {
         Some(vec!["popup.js"])
     );
 
-    // Android manifest enables PiP & resizeableActivity matching [app].pip = true.
-    let android_manifest =
-        std::fs::read_to_string(example_dir.join("android/src/main/AndroidManifest.xml"))
-            .expect("AndroidManifest.xml must exist");
-    assert!(android_manifest.contains("android:resizeableActivity=\"true\""));
-    assert!(android_manifest.contains("android:supportsPictureInPicture=\"true\""));
+    // Android target defaults to Jetpack Compose shell (`nve build -t android` emits
+    // resizeableActivity + supportsPictureInPicture from `[app].multi_scene` and `[app].pip`).
+    assert_eq!(
+        app.get("shell")
+            .and_then(|s| s.get("android"))
+            .and_then(toml::Value::as_str),
+        Some("compose")
+    );
 
     // Web MV3 extension files: popup.html must have zero inline script body (external popup.js).
     let popup_html = std::fs::read_to_string(example_dir.join("web/popup.html"))

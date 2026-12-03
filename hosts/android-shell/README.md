@@ -29,20 +29,20 @@ surrogates, and submit once per Enter. Renderer-caused focus / scroll / text cal
 suppressed while a frame is applied, and keys go to the focused View's node. Its unit suites run
 under Robolectric in `hosts/compose-kit`.
 
-## Standalone APK & Emulator Launcher (`run-emulator.sh`)
+## Standalone APK & Emulator Launcher (`cargo nve build/run -t android`)
 
 ```bash
-# Build + verify the signed APK only (the app crate defaults to nve-example-kitchen-sink)
-./hosts/android-shell/run-emulator.sh nve-example-kitchen-sink --build-only
+# Build + verify the signed zero-Gradle APK (`--shell view`, the Android default)
+cargo nve build -p nve-example-kitchen-sink -t android --shell view
 
-# Build and launch on Pixel_10 (or the first AVD), with a screenshot
-./hosts/android-shell/run-emulator.sh nve-example-kitchen-sink --avd Pixel_10 --screenshot /tmp/nve-android.png
+# Build, install, and launch on an online Android emulator/device (optionally pass `--device <SERIAL>`)
+cargo nve run -p nve-example-kitchen-sink -t android --shell view
 ```
 
-1. Cross-compiles the app crate for `aarch64-linux-android` (NDK Clang).
-2. Builds `libnve_android_shell.so` and the `libnve_runtime` staticlib (`-DNVE_RUNTIME_CARGO_TARGET=aarch64-linux-android`).
-3. Compiles `dev.nve.host` (with its generated `dev.nve.host.generated` ABI / tables) and the Activity against `android.jar`, dexes via `d8`, packages, aligns, and signs `build/nve-android-shell.apk`.
-4. Unless `--build-only`, boots an AVD, installs, and launches `dev.nve.android/.NveMainActivity`.
+1. Cross-compiles `libnve_runtime.a` and the app crate for `aarch64-linux-android` (NDK Clang).
+2. Builds `libnve_android_shell.so` in the shared cache (`<target_dir>/nve-hosts/android-shell-arm64-v8a-<profile>/`) via NDK CMake (`-DNVE_SKIP_CODEGEN=ON -DNVE_RUNTIME_PREBUILT_LIB=...`).
+3. Compiles `dev.nve.host` (with its generated `dev.nve.host.generated` ABI / tables) and the Activity against `android.jar`, dexes via `d8` (automatically switching off OpenJ9 onto a HotSpot/JBR JDK), packages, aligns, and signs `<target_dir>/nve-apps/<lib>/android-view/<lib>-<profile>.apk`.
+4. `cargo nve run` installs via `adb install -r` and launches `<app_id>/dev.nve.android.NveMainActivity`.
 
 Pairing: launch with `--es pair_connect ws://host:port/nve-wire --es pair_token <token>` or an
 `nve://pair?endpoint=...&token=...` link (TLS transports need `cert_sha256` in the URI).

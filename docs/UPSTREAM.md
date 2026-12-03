@@ -155,7 +155,7 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
 - **GC stack-slot assertion (`ScavengerRootScanner.hpp:105`) during `d8` dexing**
   - **Observed**: When Eclipse OpenJ9 0.59.0 is the default `java` on `PATH` on macOS arm64, Android `build-tools/36.0.0/d8` crashes inside `ForkJoinPool` (`com/android/tools/r8/internal/n30.<init>(I)V`) with `Misaligned object` / `j9mm.479 ** ASSERTION FAILED ** at .../openj9/runtime/gc_glue_java/ScavengerRootScanner.hpp:105` and hangs for ~70s writing multi-GB core/javacore/snap dumps.
   - **Cause**: `j9localmap_LocalBitsForPC` (`runtime/stackmap/localmap.c`) always marks slot 0 of every `<init>` as an object, even after R8's `n30.<init>(I)V` legally `istore_0`s an int there; any GC in that frame scans the int. Every GC policy and `-Xint` fail; 0.59.0–0.63.0 and master affected. Reported: eclipse-openj9/openj9#25271 (repro: `docs/research/upstream-repros/openj9-d8-scavenger-assert`).
-  - **Mitigation**: `hosts/android-shell/run-emulator.sh` detects OpenJ9 and switches `JAVA_HOME`/`PATH` to an installed HotSpot/JBR JDK (e.g., Android Studio JBR or Adoptium Temurin) before invoking `javac`/`d8`/`apksigner`, and fails with a clear error when none is installed (no OpenJ9 option avoids the crash).
+  - **Mitigation**: `cargo nve build/run -t android` (`packages/tools/cli/src/build/android_tools.rs`) detects OpenJ9 and switches `JAVA_HOME`/`PATH` to an installed HotSpot/JBR JDK (e.g., Android Studio JBR or Adoptium Temurin) before invoking `javac`/`d8`/`apksigner`/`gradlew`, and fails with a clear error when none is installed (no OpenJ9 option avoids the crash).
 
 ### iOS 27 Simulator SDK (`iPhoneSimulator27.0.sdk`, iOS 27.0 `24A434`)
 

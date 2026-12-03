@@ -1,4 +1,4 @@
-//! Unified `nve build` and `nve run` pipeline for desktop (macOS, Linux, Windows) and Web apps.
+//! Unified `nve build` and `nve run` pipeline for desktop (macOS, Linux, Windows), iOS Simulator, Android, and Web apps.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -6,8 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_cli::manifest::{AppPresenceConfig, NveManifest};
+use nve_cli::manifest::{AndroidShell, AppPresenceConfig, NveManifest};
 
+use super::android_bundle::{build_android_apk, run_android_apk};
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
 use super::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
@@ -161,6 +162,7 @@ pub(crate) enum BuiltAppArtifact {
     },
     DesktopStaged { shell_binary: PathBuf, app_dylib: PathBuf, shell: HostShell },
     WebBundle { pwa_dir: PathBuf, extension_dir: Option<PathBuf> },
+    AndroidApk { apk_path: PathBuf, app_id: String, shell: AndroidShell },
 }
 
 /// Resolves the target shell (explicit CLI `--shell` > `nve.toml [app.shell]` > OS default) and
@@ -225,9 +227,24 @@ pub(crate) fn resolve_target_and_shell(
             }
             Some(chosen)
         }
+        BuildTarget::Android => {
+            let chosen = match explicit_shell {
+                Some(s) => s,
+                None => match manifest.app.shell.android.unwrap_or(AndroidShell::View) {
+                    AndroidShell::View => HostShell::View,
+                    AndroidShell::Compose => HostShell::Compose,
+                },
+            };
+            if !matches!(chosen, HostShell::View | HostShell::Compose) {
+                return Err(format!(
+                    "--shell '{}' is not valid for --target android (expected: view, compose)",
+                    chosen.as_str()
+                ));
+            }
+            Some(chosen)
+        }
         BuildTarget::Web
         | BuildTarget::IosSim
-        | BuildTarget::Android
         | BuildTarget::WebPkg
         | BuildTarget::RnPkg
         | BuildTarget::NitroUiPkg => {
@@ -371,10 +388,18 @@ fn execute_build(
                 bundle_id: bundle.bundle_id,
             })
         }
-        BuildTarget::Android => Err(
-            "--target android standalone APK packaging is not implemented yet (for embeddable Android libraries, use --target rn-pkg or --target nitro-ui-pkg)"
-                .to_owned(),
-        ),
+        BuildTarget::Android => {
+            let shell = match plan.shell {
+                Some(HostShell::Compose) => AndroidShell::Compose,
+                _ => AndroidShell::View,
+            };
+            let built = build_android_apk(app, sdk_root, manifest, shell, &plan.out_dir, plan.release)?;
+            Ok(BuiltAppArtifact::AndroidApk {
+                apk_path: built.apk_path,
+                app_id: built.app_id,
+                shell: built.shell,
+            })
+        }
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
             Err("export package targets are dispatched directly by run_build_command".to_owned())
         }
@@ -516,15 +541,18 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             target_pre.as_str()
         ));
     }
+    if opts.device.is_some() && !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Android) {
+        return Err(format!(
+            "--device is only supported with --target ios-sim or --target android (got --target {})",
+            target_pre.as_str()
+        ));
+    }
     if target_pre != BuildTarget::IosSim {
-        let ios_only_used = opts.device.is_some()
-            || opts.headless
-            || opts.pair_only
-            || opts.pair_uri.is_some()
-            || opts.pair_dev;
+        let ios_only_used =
+            opts.headless || opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev;
         if ios_only_used {
             return Err(format!(
-                "--device, --headless, --pair-only, --pair-uri, and --pair-dev are only supported with --target ios-sim (got --target {})",
+                "--headless, --pair-only, --pair-uri, and --pair-dev are only supported with --target ios-sim (got --target {})",
                 target_pre.as_str()
             ));
         }
@@ -622,6 +650,10 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         }
         BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
             serve_web_bundle(pwa_dir, extension_dir, &manifest.web.index, opts.http_port)?;
+            Ok(String::new())
+        }
+        BuiltAppArtifact::AndroidApk { apk_path, app_id, shell } => {
+            run_android_apk(&apk_path, &app_id, shell, opts.device.as_deref())?;
             Ok(String::new())
         }
     }
