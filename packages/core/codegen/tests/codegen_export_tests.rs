@@ -308,7 +308,18 @@ pub mod embed_card_spec {
     );
 
     let nitro = export_nitro_ui(&spec, &spec.views[0]).expect("export_nitro_ui");
-    assert!(nitro.android_hybrid_kt.content.contains("package dev.`in`.embed_card\n"));
+    assert!(
+        nitro
+            .android_hybrid_kt
+            .content
+            .contains("package com.margelo.nitro.dev.`in`.embed_card\n"),
+        "expected NitroUI package prefix with preserved underscores and escaped keyword, got:\n{}",
+        &nitro.android_hybrid_kt.content[..220]
+    );
+    assert_eq!(
+        nitro.android_hybrid_kt.relative_path,
+        "android/src/main/java/com/margelo/nitro/dev/in/embed_card/HybridNativeEmbedCard.kt"
+    );
 
     let compose = export_compose(&spec, &spec.views[0]).expect("export_compose");
     assert!(compose.compose_kt.content.contains("package dev.`in`.embed_card\n"));
