@@ -9,16 +9,18 @@ EXAMPLE_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 REPO_ROOT="$(cd "$EXAMPLE_DIR/../../../.." && pwd)"
 
 DEBUG=0
-SHELL_KIND="gtk"
+SHELL_KIND="skia"
 BUILD_ONLY=0
 EXTRA_ARGS=()
 
 usage() {
   cat <<'EOF'
-Usage: ./packages/modules/camera/example/linux/run-linux.sh [--debug] [--shell gtk|qt|skia] [--build-only]
+Usage: ./packages/modules/camera/example/linux/run-linux.sh [--debug] [--shell skia|gtk|qt] [--build-only]
 
-Builds libnve_camera_demo.so and the selected Linux host shell (gtk-shell or qt-shell with
--DNVE_ENABLE_CAMERA=ON, or nve-skia-shell) and launches it (unless --build-only).
+Builds libnve_camera_demo.so and the selected Linux host shell and launches it (unless --build-only).
+--shell skia (default) is the full Linux camera runner (live preview + V4L2/PipeWire capture via
+nve-camera-skia); --shell gtk and --shell qt pass -DNVE_ENABLE_CAMERA=ON via NveOsModules.cmake
+for Direct-FFI camera control-plane builds.
 EOF
 }
 

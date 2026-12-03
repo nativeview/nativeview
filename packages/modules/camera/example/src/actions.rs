@@ -105,7 +105,7 @@ fn open_camera_with_env(
         let _ = client.close_session(existing);
         life.set_active_session(0);
         let _ = signals.session_id.try_write().map(|mut w| *w = 0);
-    life.set_active_session(0);
+        signals.reset_transient_session_flags();
     }
     let cfg = build_session_config(signals.active_device().as_ref(), signals);
     signals.set_status("Opening camera session…");
@@ -137,9 +137,7 @@ fn open_camera_with_env(
                         .session_state
                         .try_write()
                         .map(|mut w| *w = CameraSessionState::Active);
-                    let _ = signals.stream_paused.try_write().map(|mut w| *w = false);
-                    let _ = signals.is_recording.try_write().map(|mut w| *w = false);
-                    let _ = signals.recording_paused.try_write().map(|mut w| *w = false);
+                    signals.reset_transient_session_flags();
                     signals.set_status(format!("Live · session #{sid}"));
                 }
                 Err(err) => {
@@ -187,11 +185,12 @@ pub fn switch_camera_device(
     let dev_name = next_dev
         .as_ref()
         .map_or_else(|| "default".to_owned(), |d| d.name.clone());
-    let sid = *signals.session_id.read();
-    if sid == 0 {
+    let target_sid = *signals.session_id.read();
+    if target_sid == 0 {
         signals.set_status(format!("Selected camera: {dev_name}"));
         return;
     }
+    let req_epoch = life.epoch.load(Ordering::Acquire);
     let cfg = build_session_config(next_dev.as_ref(), signals);
     signals.set_status(format!("Switching to {dev_name}…"));
     let life_cb = life.clone();
@@ -203,13 +202,13 @@ pub fn switch_camera_device(
         // SAFETY: `env` stays valid while bound by the active host runtime.
         let client = unsafe { DirectCameraClient::from_env(env, local_async) }?;
         Some(client.configure_session(
-            sid,
+            target_sid,
             cfg,
             Box::new(move |res| {
                 if let Some(id) = req_slot_cb.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     life_cb.untrack_request(id);
                 }
-                if !life_cb.mounted.load(Ordering::Acquire) {
+                if !life_cb.is_session_current(req_epoch, target_sid) {
                     return;
                 }
                 match res {
@@ -253,14 +252,7 @@ pub fn stop_camera_session(
         .session_state
         .try_write()
         .map(|mut w| *w = CameraSessionState::Closed);
-    let _ = signals.stream_paused.try_write().map(|mut w| *w = false);
-    let _ = signals.is_recording.try_write().map(|mut w| *w = false);
-    let _ = signals.recording_paused.try_write().map(|mut w| *w = false);
-    let _ = signals
-        .recording_stopping
-        .try_write()
-        .map(|mut w| *w = false);
-    let _ = signals.zoom_ramping.try_write().map(|mut w| *w = false);
+    signals.reset_transient_session_flags();
     signals.set_status("Camera stopped · session released");
 }
 
@@ -323,6 +315,7 @@ pub fn trigger_take_photo(
     let _ = signals.photo_summary.try_write().map(|mut w| {
         *w = format!("Photo: capturing {}…", photo_format_label(fmt));
     });
+    let req_epoch = life.epoch.load(Ordering::Acquire);
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     let req_slot_cb = Arc::clone(&req_slot);
@@ -334,9 +327,10 @@ pub fn trigger_take_photo(
                 if let Some(id) = req_slot_cb.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     life_cb.untrack_request(id);
                 }
+                let still_current = life_cb.is_session_current(req_epoch, sid);
                 match res {
                     Ok(photo) => {
-                        if !life_cb.mounted.load(Ordering::Acquire) {
+                        if !still_current {
                             release_web_url(&photo.file_path);
                             return;
                         }
@@ -353,9 +347,11 @@ pub fn trigger_take_photo(
                         swap_blob_slot(&life_cb.last_photo_url, Some(photo.file_path));
                     }
                     Err(err) => {
-                        let _ = signals.photo_summary.try_write().map(|mut w| {
-                            *w = format!("Photo capture failed: {err:?}");
-                        });
+                        if still_current {
+                            let _ = signals.photo_summary.try_write().map(|mut w| {
+                                *w = format!("Photo capture failed: {err:?}");
+                            });
+                        }
                     }
                 }
             }),
@@ -380,9 +376,13 @@ pub fn trigger_start_recording(
             .map(|mut w| *w = "Video: start camera first".to_owned());
         return;
     }
-    if *signals.is_recording.read() {
+    if *signals.is_recording.read() || *signals.recording_starting.read() {
         return;
     }
+    let _ = signals
+        .recording_starting
+        .try_write()
+        .map(|mut w| *w = true);
     let opts = RecordingOptions {
         output_path: next_video_output_path(),
         enable_audio: *signals.recording_audio.read(),
@@ -394,6 +394,7 @@ pub fn trigger_start_recording(
         .recording_summary
         .try_write()
         .map(|mut w| *w = "Video: starting recording…".to_owned());
+    let req_epoch = life.epoch.load(Ordering::Acquire);
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     let req_slot_cb = Arc::clone(&req_slot);
@@ -405,9 +406,13 @@ pub fn trigger_start_recording(
                 if let Some(id) = req_slot_cb.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     life_cb.untrack_request(id);
                 }
-                if !life_cb.mounted.load(Ordering::Acquire) {
+                if !life_cb.is_session_current(req_epoch, sid) {
                     return;
                 }
+                let _ = signals
+                    .recording_starting
+                    .try_write()
+                    .map(|mut w| *w = false);
                 match res {
                     Ok(()) => {
                         let _ = signals.is_recording.try_write().map(|mut w| *w = true);
@@ -425,9 +430,18 @@ pub fn trigger_start_recording(
             }),
         )
     });
-    if let Some(Some(id)) = started {
-        *req_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
-        life.track_request(Some(id));
+    match started {
+        Some(Some(id)) => {
+            *req_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
+            life.track_request(Some(id));
+        }
+        Some(None) => {}
+        None => {
+            let _ = signals
+                .recording_starting
+                .try_write()
+                .map(|mut w| *w = false);
+        }
     }
 }
 
@@ -484,6 +498,7 @@ pub fn trigger_stop_recording(
         .recording_summary
         .try_write()
         .map(|mut w| *w = "Video: finalizing recording…".to_owned());
+    let req_epoch = life.epoch.load(Ordering::Acquire);
     let life_cb = life.clone();
     let req_slot: Arc<Mutex<Option<u64>>> = Arc::new(Mutex::new(None));
     let req_slot_cb = Arc::clone(&req_slot);
@@ -494,6 +509,13 @@ pub fn trigger_stop_recording(
                 if let Some(id) = req_slot_cb.lock().unwrap_or_else(|e| e.into_inner()).take() {
                     life_cb.untrack_request(id);
                 }
+                let still_current = life_cb.is_session_current(req_epoch, sid);
+                if !still_current {
+                    if let Ok(video) = res {
+                        release_web_url(&video.file_path);
+                    }
+                    return;
+                }
                 let _ = signals
                     .recording_stopping
                     .try_write()
@@ -502,10 +524,6 @@ pub fn trigger_stop_recording(
                 let _ = signals.recording_paused.try_write().map(|mut w| *w = false);
                 match res {
                     Ok(video) => {
-                        if !life_cb.mounted.load(Ordering::Acquire) {
-                            release_web_url(&video.file_path);
-                            return;
-                        }
                         let summary = format_recorded_video(&video);
                         if signals
                             .recording_summary

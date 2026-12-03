@@ -288,11 +288,16 @@ fn full_camera_lifecycle_controls_capture_events_and_drop() {
     ops.unregister_global();
 }
 
-struct SimulatorNoCameraBackend;
+struct ConfigurableCameraBackend {
+    has_camera: bool,
+}
 
-impl CameraBackend for SimulatorNoCameraBackend {
+impl CameraBackend for ConfigurableCameraBackend {
     fn capabilities(&self) -> Result<CameraCapabilities, ServiceError> {
-        Ok(CameraCapabilities::default())
+        Ok(CameraCapabilities {
+            has_camera: self.has_camera,
+            ..CameraCapabilities::default()
+        })
     }
     fn check_permission(&self, _: bool) -> Result<CameraPermissionState, ServiceError> {
         Ok(CameraPermissionState::NotDetermined)
@@ -369,9 +374,9 @@ impl CameraBackend for SimulatorNoCameraBackend {
 }
 
 #[test]
-fn simulator_no_hardware_renders_explanatory_banner() {
+fn simulator_no_hardware_renders_explanatory_banner_and_web_empty_devices_does_not() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let backend = Arc::new(SimulatorNoCameraBackend);
+    let backend = Arc::new(ConfigurableCameraBackend { has_camera: false });
     let ops = box_camera_backend_host_ops(backend as _);
     assert!(ops.register_global().is_ok());
 
@@ -388,9 +393,61 @@ fn simulator_no_hardware_renders_explanatory_banner() {
     assert!(banner.contains("AVFoundation"));
     assert!(text_of(&app, "cam-devices-empty").contains("0 camera devices"));
 
+    // Root container must be a real ScrollView (`Scroll` table present for UIScrollView / NSScrollView).
+    let root_node = app
+        .surface()
+        .store()
+        .get_by_test_id("cam-demo-root")
+        .expect("cam-demo-root must exist");
+    assert!(
+        app.surface()
+            .store()
+            .try_row::<nve_tables::tables::Scroll>(root_node)
+            .is_some(),
+        "cam-demo-root must render as a native scrollview"
+    );
+
     drop(app);
     binding.deactivate_and_invalidate();
     ops.unregister_global();
+
+    // Web initial load: `has_camera == true` while async device enumeration still has 0 devices.
+    let web_backend = Arc::new(ConfigurableCameraBackend { has_camera: true });
+    let web_ops = box_camera_backend_host_ops(web_backend as _);
+    assert!(web_ops.register_global().is_ok());
+    let (web_binding, _) = DirectSurfaceBinding::new(
+        SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),
+        Arc::new(WakeBridge::new()),
+    );
+    let mut web_app = create_camera_demo_app(SurfaceId::ROOT);
+    web_app.bind_direct_host(Some(web_binding.env()));
+    let _ = web_app.render(FrameId(1));
+    assert!(
+        web_app
+            .surface()
+            .store()
+            .get_by_test_id("cam-no-hardware-banner")
+            .is_err(),
+        "must not show No Camera Hardware banner when caps.has_camera is true"
+    );
+    drop(web_app);
+    web_binding.deactivate_and_invalidate();
+    web_ops.unregister_global();
+}
+
+#[test]
+fn lifetime_session_guard_rejects_stale_callbacks_after_stop_or_epoch_bump() {
+    use std::sync::atomic::Ordering;
+    let life = nve_camera_demo::state::CameraLifetime::new();
+    life.set_active_session(7);
+    let epoch = life.epoch.load(Ordering::Acquire);
+    assert!(life.is_session_current(epoch, 7));
+    assert!(!life.is_session_current(epoch, 8));
+
+    // Simulating Stop Camera bumping epoch and clearing session_id invalidates stale Switch callbacks.
+    life.epoch.fetch_add(1, Ordering::AcqRel);
+    life.set_active_session(0);
+    assert!(!life.is_session_current(epoch, 7));
 }
 
 #[test]
@@ -407,11 +464,15 @@ fn apple_manifests_and_scripts_declare_camera_and_microphone_usage_descriptions(
     assert!(macos_build.contains("<key>NSCameraUsageDescription</key>"));
     assert!(macos_build.contains("<key>NSMicrophoneUsageDescription</key>"));
     assert!(macos_build.contains("-DNVE_ENABLE_CAMERA=ON"));
+    assert!(macos_build.contains("-DNVE_HOST_SANITIZE=OFF"));
+    assert!(macos_build.contains("--identifier dev.nve.camera.demo"));
 
     let skia_script = std::fs::read_to_string(root.join("macos/run-skia.sh"))
         .expect("macos/run-skia.sh must be readable");
     assert!(skia_script.contains("<key>NSCameraUsageDescription</key>"));
     assert!(skia_script.contains("<key>NSMicrophoneUsageDescription</key>"));
+    assert!(skia_script.contains("--identifier dev.nve.camera.demo.skia"));
+    assert!(skia_script.contains("-psn_*"));
 
     let entitlements = std::fs::read_to_string(root.join("macos/entitlements.plist"))
         .expect("macos/entitlements.plist must be readable");
@@ -422,4 +483,5 @@ fn apple_manifests_and_scripts_declare_camera_and_microphone_usage_descriptions(
         .expect("ios/build-simulator.sh must be readable");
     assert!(ios_script.contains("-DNVE_ENABLE_CAMERA=1"));
     assert!(ios_script.contains("NveAppleCamera.mm"));
+    assert!(ios_script.contains("needs_rebuild"));
 }

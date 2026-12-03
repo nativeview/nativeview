@@ -118,12 +118,19 @@ cat > "$MACOS_DIR/NveCameraDemoSkia" <<'LAUNCHER'
 #!/usr/bin/env bash
 set -euo pipefail
 MACOS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FILTERED_ARGS=()
+for arg in "$@"; do
+  case "$arg" in
+    -psn_*) ;;
+    *) FILTERED_ARGS+=("$arg") ;;
+  esac
+done
 exec "$MACOS_DIR/nve-skia-shell" \
   --dylib "$MACOS_DIR/../Frameworks/libnve_camera_demo.dylib" \
   --no-ws \
   --width 920 \
   --height 860 \
-  "$@"
+  ${FILTERED_ARGS[@]+"${FILTERED_ARGS[@]}"}
 LAUNCHER
 chmod +x "$MACOS_DIR/NveCameraDemoSkia"
 
@@ -131,8 +138,8 @@ echo "==> [4/4] Ad-hoc signing & validating $APP_BUNDLE..."
 plutil -lint "$CONTENTS_DIR/Info.plist"
 plutil -lint "$ENTITLEMENTS"
 codesign --force --sign - "$FRAMEWORKS_DIR/libnve_camera_demo.dylib"
-codesign --force --sign - --entitlements "$ENTITLEMENTS" "$MACOS_DIR/nve-skia-shell"
-codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
+codesign --force --sign - --identifier dev.nve.camera.demo.skia --entitlements "$ENTITLEMENTS" "$MACOS_DIR/nve-skia-shell"
+codesign --force --sign - --identifier dev.nve.camera.demo.skia --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "==> Ready: $APP_BUNDLE"

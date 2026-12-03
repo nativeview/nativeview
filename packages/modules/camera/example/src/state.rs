@@ -106,6 +106,16 @@ impl CameraLifetime {
         self.active_session_id.store(sid, Ordering::Release);
     }
 
+    pub fn active_session(&self) -> u32 {
+        self.active_session_id.load(Ordering::Acquire)
+    }
+
+    pub fn is_session_current(&self, expected_epoch: u64, expected_sid: u32) -> bool {
+        self.mounted.load(Ordering::Acquire)
+            && self.epoch.load(Ordering::Acquire) == expected_epoch
+            && self.active_session() == expected_sid
+    }
+
     pub fn track_request(&self, req_id: Option<u64>) {
         if let Some(id) = req_id {
             self.pending_requests
@@ -182,6 +192,7 @@ pub struct CameraDemoSignals {
     pub stream_paused: Signal<bool, SyncStorage>,
     pub is_recording: Signal<bool, SyncStorage>,
     pub recording_paused: Signal<bool, SyncStorage>,
+    pub recording_starting: Signal<bool, SyncStorage>,
     pub recording_stopping: Signal<bool, SyncStorage>,
     pub recording_hdr: Signal<bool, SyncStorage>,
     pub recording_audio: Signal<bool, SyncStorage>,
@@ -221,6 +232,7 @@ impl CameraDemoSignals {
             stream_paused: new_sync(false),
             is_recording: new_sync(false),
             recording_paused: new_sync(false),
+            recording_starting: new_sync(false),
             recording_stopping: new_sync(false),
             recording_hdr: new_sync(false),
             recording_audio: new_sync(true),
@@ -262,6 +274,15 @@ impl CameraDemoSignals {
 
     pub fn set_event(&mut self, msg: impl Into<String>) {
         let _ = self.event_line.try_write().map(|mut w| *w = msg.into());
+    }
+
+    pub fn reset_transient_session_flags(&mut self) {
+        let _ = self.stream_paused.try_write().map(|mut w| *w = false);
+        let _ = self.is_recording.try_write().map(|mut w| *w = false);
+        let _ = self.recording_paused.try_write().map(|mut w| *w = false);
+        let _ = self.recording_starting.try_write().map(|mut w| *w = false);
+        let _ = self.recording_stopping.try_write().map(|mut w| *w = false);
+        let _ = self.zoom_ramping.try_write().map(|mut w| *w = false);
     }
 }
 

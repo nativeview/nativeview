@@ -117,6 +117,20 @@ SRC_FILES=(
   "$REPO_ROOT/hosts/ios-shell/main.mm"
 )
 
+HEADER_DEPS=(
+  "$REPO_ROOT"/packages/core/host-cxx/include/nve/host/*.h
+  "$REPO_ROOT"/packages/core/host-cxx/include/nve/host/*.hpp
+  "$REPO_ROOT"/packages/modules/camera/cxx/include/nve/camera/*.h
+  "$REPO_ROOT"/packages/modules/camera/cxx/include/nve/camera/*.hpp
+  "$REPO_ROOT"/packages/modules/camera/apple/*.h
+  "$REPO_ROOT"/packages/modules/camera/apple/Sources/NveCameraAppleCore/include/*.h
+  "$REPO_ROOT"/packages/modules/camera/apple/Sources/NveCameraAppleCore/*.h
+  "$REPO_ROOT"/hosts/apple-common/*.h
+  "$REPO_ROOT"/hosts/apple-common/*.hpp
+  "$REPO_ROOT"/hosts/apple-common/Sources/NveAppleCore/include/*.h
+  "$REPO_ROOT"/hosts/ios-shell/*.h
+)
+
 shopt -s nullglob
 for _mod in app-scene clipboard filesystem secure-store linking system-env haptics; do
   COMMON_FLAGS+=(
@@ -125,7 +139,13 @@ for _mod in app-scene clipboard filesystem secure-store linking system-env hapti
   )
   for _core_inc in "$REPO_ROOT/packages/modules/$_mod/apple/Sources/"*Core/include; do
     COMMON_FLAGS+=(-I"$_core_inc")
+    HEADER_DEPS+=("$_core_inc"/*.h)
   done
+  HEADER_DEPS+=(
+    "$REPO_ROOT/packages/modules/$_mod/cxx/include/nve/"*/*.h
+    "$REPO_ROOT/packages/modules/$_mod/cxx/include/nve/"*/*.hpp
+    "$REPO_ROOT/packages/modules/$_mod/apple/"*.h
+  )
   SRC_FILES+=(
     "$REPO_ROOT/packages/modules/$_mod/apple/Sources/"*Core/*.m
     "$REPO_ROOT/packages/modules/$_mod/apple/"*.mm
@@ -133,12 +153,26 @@ for _mod in app-scene clipboard filesystem secure-store linking system-env hapti
 done
 shopt -u nullglob
 
+needs_rebuild() {
+  local obj="$1"
+  local src="$2"
+  if [[ ! -f "$obj" || "$src" -nt "$obj" ]]; then
+    return 0
+  fi
+  for hdr in "${HEADER_DEPS[@]}"; do
+    if [[ -f "$hdr" && "$hdr" -nt "$obj" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 OBJ_FILES=()
 for src in "${SRC_FILES[@]}"; do
   rel="${src#"$REPO_ROOT/"}"
   obj="$OBJ_DIR/$(printf '%s' "$rel" | tr '/: ' '___').o"
   OBJ_FILES+=("$obj")
-  if [[ ! -f "$obj" || "$src" -nt "$obj" ]]; then
+  if needs_rebuild "$obj" "$src"; then
     if [[ "$src" == *.m ]]; then
       "${CLANG[@]}" -std=c11 "${COMMON_FLAGS[@]}" -Werror -fobjc-arc -c "$src" -o "$obj"
     else

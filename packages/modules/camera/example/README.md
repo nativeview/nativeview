@@ -87,10 +87,12 @@ python3 -m http.server 8092 -d packages/modules/camera/example/web/dist
 .\packages\modules\camera\example\windows\build-windows.ps1 -DebugBuild -Shell skia -Run
 ```
 
-### 7. Linux (V4L2 / PipeWire + GTK4 / Qt6 / Skia Shell)
+### 7. Linux (V4L2 / PipeWire + Skia Shell)
+
+`--shell skia` (default) is the full Linux camera runner with live preview and capture (`nve-camera-skia`). `--shell gtk` and `--shell qt` pass `-DNVE_ENABLE_CAMERA=ON` via `NveOsModules.cmake` for Direct-FFI camera control-plane builds.
 
 ```bash
+./packages/modules/camera/example/linux/run-linux.sh --debug --shell skia
 ./packages/modules/camera/example/linux/run-linux.sh --debug --shell gtk --build-only
 ./packages/modules/camera/example/linux/run-linux.sh --debug --shell qt --build-only
-./packages/modules/camera/example/linux/run-linux.sh --debug --shell skia
 ```

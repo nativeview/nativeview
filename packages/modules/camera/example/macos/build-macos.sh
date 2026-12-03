@@ -71,6 +71,7 @@ fi
 
 cmake -S "$REPO_ROOT/hosts/macos-shell" -B "$CMAKE_BUILD_DIR" "${CMAKE_GEN_ARGS[@]}" \
   -DCMAKE_BUILD_TYPE="$CMAKE_BUILD_TYPE" \
+  -DNVE_HOST_SANITIZE=OFF \
   -DNVE_ENABLE_CAMERA=ON
 cmake --build "$CMAKE_BUILD_DIR" --target nve_macos_shell
 
@@ -141,8 +142,8 @@ echo "==> [4/4] Ad-hoc signing & validating $APP_BUNDLE..."
 plutil -lint "$CONTENTS_DIR/Info.plist"
 plutil -lint "$ENTITLEMENTS"
 codesign --force --sign - "$FRAMEWORKS_DIR/libnve_camera_demo.dylib"
-codesign --force --sign - --entitlements "$ENTITLEMENTS" "$MACOS_DIR/nve_macos_shell"
-codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
+codesign --force --sign - --identifier dev.nve.camera.demo --entitlements "$ENTITLEMENTS" "$MACOS_DIR/nve_macos_shell"
+codesign --force --sign - --identifier dev.nve.camera.demo --entitlements "$ENTITLEMENTS" "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 
 echo "==> Ready: $APP_BUNDLE"

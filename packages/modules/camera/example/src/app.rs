@@ -74,6 +74,7 @@ fn CameraDemoContent() -> Element {
 
     // Subscribe to session lifecycle transitions.
     let mut state_sig = signals;
+    let state_life = life.clone();
     use_direct_session_event(
         NVE_MOD_CAMERA_SERVICE_ID,
         EVENT_SESSION_STATE_CHANGED,
@@ -86,9 +87,9 @@ fn CameraDemoContent() -> Element {
                     .try_write()
                     .map(|mut w| *w = ev.state == CameraSessionState::Ready);
                 if ev.state == CameraSessionState::Closed {
+                    state_life.set_active_session(0);
                     let _ = state_sig.session_id.try_write().map(|mut w| *w = 0);
-                    let _ = state_sig.is_recording.try_write().map(|mut w| *w = false);
-                    let _ = state_sig.recording_paused.try_write().map(|mut w| *w = false);
+                    state_sig.reset_transient_session_flags();
                 }
                 state_sig.set_event(format!(
                     "Session #{} state → {}",
@@ -166,7 +167,6 @@ fn CameraDemoContent() -> Element {
 
     let caps = *signals.capabilities.read();
     let perm = *signals.permission.read();
-    let devs = signals.devices.read().clone();
     let active_dev_name = signals
         .active_device()
         .map_or_else(|| "No Device".to_owned(), |d| d.name);
@@ -181,7 +181,14 @@ fn CameraDemoContent() -> Element {
     let event_text = signals.event_line.read().clone();
     let rec_text = signals.recording_summary.read().clone();
 
-    let no_camera_hardware = caps.is_some_and(|c| !c.has_camera) || (caps.is_some() && devs.is_empty());
+    let no_camera_hardware = caps.is_some_and(|c| !c.has_camera);
+    let safe = use_trait::<SafeAreaInsets>();
+    let content_insets = EdgeInsets {
+        top: 16.0 + safe.top,
+        right: 14.0 + safe.right,
+        bottom: 24.0 + safe.bottom,
+        left: 14.0 + safe.left,
+    };
 
     let hud_state = if cur_sid == 0 {
         "IDLE"
@@ -223,23 +230,28 @@ fn CameraDemoContent() -> Element {
     let mut sig_refresh = signals;
 
     rsx! {
-        view {
+        scrollview {
             test_id: "cam-demo-root",
             nve_style: TypedStyle::new()
                 .width_pct(100.0)
                 .height_pct(100.0)
-                .overflow_y(Overflow::Scroll)
-                .flex_col()
-                .align_items(FlexAlign::Center)
-                .bg(theme.surface.canvas)
-                .padding_xy(14.0, 16.0),
+                .bg(theme.surface.canvas),
 
             view {
                 nve_style: TypedStyle::new()
                     .width_pct(100.0)
-                    .max_width_px(920.0)
                     .flex_col()
-                    .gap(14.0),
+                    .align_items(FlexAlign::Center)
+                    .flex_shrink(0.0)
+                    .padding_insets(content_insets),
+
+                view {
+                    nve_style: TypedStyle::new()
+                        .width_pct(100.0)
+                        .max_width_px(920.0)
+                        .flex_col()
+                        .flex_shrink(0.0)
+                        .gap(14.0),
 
                 // Header bar
                 view {
@@ -427,6 +439,7 @@ fn CameraDemoContent() -> Element {
                 SessionAndCaptureControls { signals, life }
                 ProOpticsAndPreviewControls { signals }
                 CapabilitiesAndDevicesCard { signals }
+                }
             }
         }
     }
