@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use serde_json::{json, Value};
 
 use super::{
-    validate_non_empty_label, validate_rel_asset_path, AndroidShell, EntitlementValue,
-    ManifestAppInfo, ManifestError, NveManifest,
+    sanitize_android_package_id, validate_non_empty_label, validate_rel_asset_path, AndroidShell,
+    EntitlementValue, ManifestAppInfo, ManifestError, NveManifest,
 };
 
 fn xml_escape(raw: &str) -> String {
@@ -268,7 +268,10 @@ pub(super) fn emit_android_manifest_xml(
             out.push_str("<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n");
         }
         AndroidShell::View => {
-            let pkg = xml_escape(&manifest.resolved_android_id(info));
+            let android_id = manifest
+                .resolved_android_id(info)
+                .unwrap_or_else(|_| sanitize_android_package_id(&manifest.resolved_id(info)));
+            let pkg = xml_escape(&android_id);
             let ver = xml_escape(&info.package_version);
             out.push_str(&format!(
                 "<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"\n\

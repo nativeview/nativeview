@@ -121,8 +121,16 @@ fi
 if [[ "${NVE_START_IOS:-1}" == "1" ]] && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
   launch "iOS Simulator" cargo run --locked -p nve-cli -- run -p "$APP_PKG" -t ios-sim
 fi
-if [[ "${NVE_START_ANDROID:-1}" == "1" ]] && { [[ -n "${ANDROID_HOME:-}" ]] || [[ -n "${ANDROID_SDK_ROOT:-}" ]] || [[ -d "$HOME/Library/Android/sdk" ]] || [[ -d "$HOME/Android/Sdk" ]]; }; then
-  launch "Android Emulator" cargo run --locked -p nve-cli -- run -p "$APP_PKG" -t android
+if [[ "${NVE_START_ANDROID:-1}" == "1" ]]; then
+  ADB_BIN="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}}/platform-tools/adb"
+  if [[ ! -x "$ADB_BIN" ]]; then
+    ADB_BIN="$(command -v adb || true)"
+  fi
+  if [[ -n "$ADB_BIN" && -x "$ADB_BIN" ]] && "$ADB_BIN" devices 2>/dev/null | awk 'NR>1 && $2=="device" {found=1} END {exit !found}'; then
+    launch "Android Emulator" cargo run --locked -p nve-cli -- run -p "$APP_PKG" -t android
+  else
+    echo "==> Skipping [Android Emulator] (no online adb device detected)"
+  fi
 fi
 
 echo ""

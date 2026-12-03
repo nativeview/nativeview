@@ -43,7 +43,11 @@ android {
 }
 
 val nveRepoRoot = rootProject.projectDir.resolve("../../../..").canonicalFile
-val nveCompositeBuild = gradle.parent != null
+val nveCompositeBuild =
+    project.hasProperty("nveComposeKitIncluded") ||
+        gradle.parent?.includedBuilds?.any {
+            it.name == "compose-kit" || it.name == "nve-compose-kit"
+        } == true
 if (!nveCompositeBuild) {
     android.sourceSets.getByName("main").java.srcDir(nveRepoRoot.resolve("packages/core/host-java/src/main/java"))
 }

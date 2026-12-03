@@ -7,10 +7,11 @@ use nve_cli::manifest::{AndroidShell, NveManifest};
 
 use super::android_bundle::{
     android_apk_output_path, android_app_cdylib_spec, android_cmake_configure_args,
-    android_debug_keystore, android_launch_component, android_runtime_spec,
-    android_shell_cache_dir, ANDROID_RUST_TARGET,
+    android_debug_keystore, android_runtime_spec, android_shell_cache_dir, ANDROID_RUST_TARGET,
 };
 use super::android_compose::compose_project_dir;
+use super::android_run::android_launch_component;
+use super::android_tools::NinjaLocation;
 use super::host_cache::{
     cmake_build_args, cmake_configure_args, host_cache_dir, modules_cache_key,
     prebuild_runtime_spec, prebuild_win_a11y_spec, HostShell,
@@ -190,7 +191,9 @@ fn format_android_plan(
     run_opts: Option<PlanRunOptions<'_>>,
 ) {
     let info = app.manifest_app_info();
-    let app_id = manifest.resolved_android_id(&info);
+    let app_id = manifest
+        .resolved_android_id(&info)
+        .unwrap_or_else(|_| manifest.resolved_id(&info));
     let shell = match plan.shell {
         Some(HostShell::Compose) => AndroidShell::Compose,
         _ => AndroidShell::View,
@@ -201,7 +204,7 @@ fn format_android_plan(
         .cargo_args()
         .join(" ");
     let app_cmd = android_app_cdylib_spec(app, plan.release, BTreeMap::new()).cargo_args().join(" ");
-    let cache_dir = android_shell_cache_dir(&app.target_directory, plan.release);
+    let cache_dir = android_shell_cache_dir(&app.target_directory, min_sdk, plan.release);
     let rt_lib = app.target_directory.join(ANDROID_RUST_TARGET).join(profile).join("libnve_runtime.a");
     let cfg = android_cmake_configure_args(
         &sdk_root.path().join("hosts/android-shell"),
@@ -210,7 +213,7 @@ fn format_android_plan(
         min_sdk,
         plan.release,
         &rt_lib,
-        true,
+        &NinjaLocation::OnPath,
     );
     let apk_path = android_apk_output_path(&plan.out_dir, &app.lib_name, plan.release);
 
@@ -255,8 +258,8 @@ fn format_android_plan(
                  \x20 dir   {}\n\
                  \x20 deps  {deps}\n\
                  \x20 libs  src/main/jniLibs/arm64-v8a/{{libnve_android_shell.so,libnve_app.so,libc++_shared.so}}\n\n\
-                 [3/3] Assemble Compose APK (HotSpot JDK 17..23)\n\
-                 \x20 cmd   {} -p {} -PnveSkipCodegen {task} --no-daemon\n\
+                 [3/3] Assemble Compose APK (HotSpot JDK 17–23)\n\
+                 \x20 cmd   {} -p {} -PnveSkipCodegen -PnveComposeKitIncluded=true {task} --no-daemon\n\
                  \x20 apk   {}\n\
                  \x20 id    {app_id}\n",
                 proj.display(),

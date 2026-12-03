@@ -293,6 +293,33 @@ url_schemes = ["myapp"]
     .unwrap();
     assert!(mac_only_ent.emit_ios_entitlements_plist().is_none());
     assert!(mac_only_ent.emit_apple_entitlements_plist().is_some());
+
+    // Strict Android package ID validation & fallback sanitization.
+    let valid_dash = NveManifest::parse_toml("[app]\nid = \"dev.nve.my-app\"\n").unwrap();
+    assert_eq!(valid_dash.resolved_android_id(&sample_info()).unwrap(), "dev.nve.my_app");
+
+    for bad_android_id in [
+        "singleword",
+        "dev.2d.app",
+        "dev.-bad.app",
+        "dev.nve.class",
+        "dev.nve.in",
+        "dev.nve.object",
+        "dev.nve.fun",
+        "dev.nve.val",
+        "dev.nve.package",
+    ] {
+        let m = NveManifest::parse_toml(&format!("[app]\nid = \"{bad_android_id}\"\n")).unwrap();
+        assert!(
+            m.resolved_android_id(&sample_info()).is_err(),
+            "expected invalid Android package id '{bad_android_id}' to be rejected"
+        );
+    }
+    assert!(super::validate_android_package_id("dev._bad.app").is_err());
+
+    let weird_info = ManifestAppInfo::new("2d-in-class", "0.1.0", "2d_in_class");
+    let auto_id = NveManifest::default().resolved_android_id(&weird_info).unwrap();
+    assert_eq!(auto_id, "dev.nve.a_2d.in_app.class_app");
 }
 
 #[test]

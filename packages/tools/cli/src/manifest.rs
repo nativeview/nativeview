@@ -22,8 +22,9 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub(crate) use validate::{
-    to_pascal_case, validate_app_id, validate_non_empty_label, validate_rel_asset_path,
-    validate_rel_path_inner, validate_shell_choice, validate_single_filename,
+    sanitize_android_package_id, to_pascal_case, validate_android_package_id, validate_app_id,
+    validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
+    validate_shell_choice, validate_single_filename,
 };
 
 /// Cargo package metadata passed to platform manifest emitters.
@@ -564,10 +565,16 @@ impl NveManifest {
         emit::emit_apple_entitlements_plist(self, true)
     }
 
-    /// Resolved Android `applicationId` / Java package (replaces `-` with `_`).
-    #[must_use]
-    pub fn resolved_android_id(&self, info: &ManifestAppInfo) -> String {
-        self.resolved_id(info).replace('-', "_")
+    /// Resolved Android `applicationId` / Java & Kotlin package identifier.
+    ///
+    /// Strictly validates explicit `[app].id` (requires `>= 2` dot-separated segments, each starting
+    /// with `[A-Za-z]` and avoiding Java/Kotlin keywords) and sanitizes fallback `lib_name` segments.
+    pub fn resolved_android_id(&self, info: &ManifestAppInfo) -> Result<String, ManifestError> {
+        if let Some(explicit) = &self.app.id {
+            return validate_android_package_id(explicit);
+        }
+        let fallback = sanitize_android_package_id(&self.resolved_id(info));
+        validate_android_package_id(&fallback)
     }
 
     /// Emits a complete Android `AndroidManifest.xml` (Compose / AGP form).

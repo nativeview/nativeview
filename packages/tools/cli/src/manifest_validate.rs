@@ -135,3 +135,92 @@ pub(crate) fn to_pascal_case(raw: &str) -> String {
     }
     out
 }
+
+/// Returns `true` if `seg` is a Java or Kotlin hard keyword forbidden as a package segment.
+pub(crate) fn is_java_or_kotlin_keyword(seg: &str) -> bool {
+    matches!(
+        seg,
+        "abstract" | "as" | "assert" | "boolean" | "break" | "byte" | "case" | "catch" | "char"
+            | "class" | "const" | "continue" | "default" | "do" | "double" | "else" | "enum"
+            | "extends" | "false" | "final" | "finally" | "float" | "for" | "fun" | "goto" | "if"
+            | "implements" | "import" | "in" | "instanceof" | "int" | "interface" | "is" | "long"
+            | "native" | "new" | "null" | "object" | "package" | "private" | "protected"
+            | "public" | "return" | "short" | "static" | "strictfp" | "super" | "switch"
+            | "synchronized" | "this" | "throw" | "throws" | "transient" | "true" | "try"
+            | "typealias" | "typeof" | "val" | "var" | "void" | "volatile" | "when" | "while"
+    )
+}
+
+/// Validates an explicit Android `applicationId` / Java & Kotlin package identifier:
+/// replaces `-` with `_`, requires `>= 2` dot-separated segments, each starting with `[A-Za-z]`,
+/// containing only `[A-Za-z0-9_]`, and avoiding Java/Kotlin hard keywords.
+pub(crate) fn validate_android_package_id(raw: &str) -> Result<String, ManifestError> {
+    let normalized = raw.trim().replace('-', "_");
+    let segments: Vec<&str> = normalized.split('.').collect();
+    if segments.len() < 2 {
+        return Err(ManifestError::InvalidField {
+            field: "app.id",
+            reason: format!(
+                "Android package id '{raw}' must have at least two dot-separated segments (e.g. 'dev.nve.myapp')"
+            ),
+        });
+    }
+    for seg in &segments {
+        let first = seg.as_bytes().first().copied();
+        if !first.is_some_and(|b| b.is_ascii_alphabetic())
+            || !seg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(ManifestError::InvalidField {
+                field: "app.id",
+                reason: format!(
+                    "Android package id '{raw}' has invalid segment '{seg}' (each segment must start with [A-Za-z] and contain only [A-Za-z0-9_])"
+                ),
+            });
+        }
+        if is_java_or_kotlin_keyword(seg) {
+            return Err(ManifestError::InvalidField {
+                field: "app.id",
+                reason: format!(
+                    "Android package id '{raw}' contains reserved Java/Kotlin keyword segment '{seg}'"
+                ),
+            });
+        }
+    }
+    Ok(normalized)
+}
+
+/// Sanitizes an auto-derived fallback package id (from `lib_name`) into a valid Android/Kotlin package id.
+pub(crate) fn sanitize_android_package_id(raw: &str) -> String {
+    let mut clean: Vec<String> = Vec::new();
+    for raw_seg in raw.split('.') {
+        let seg: String = raw_seg
+            .chars()
+            .filter_map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    Some(c.to_ascii_lowercase())
+                } else if c == '_' || c == '-' {
+                    Some('_')
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if seg.is_empty() {
+            continue;
+        }
+        let mut s = if seg.as_bytes()[0].is_ascii_alphabetic() {
+            seg
+        } else {
+            format!("a_{seg}")
+        };
+        if is_java_or_kotlin_keyword(&s) {
+            s.push_str("_app");
+        }
+        clean.push(s);
+    }
+    match clean.len() {
+        0 => "dev.nve.app".to_owned(),
+        1 => format!("dev.nve.{}", clean[0]),
+        _ => clean.join("."),
+    }
+}

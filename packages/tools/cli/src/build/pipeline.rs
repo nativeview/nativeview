@@ -8,7 +8,8 @@ use std::process::Command;
 
 use nve_cli::manifest::{AndroidShell, AppPresenceConfig, NveManifest};
 
-use super::android_bundle::{build_android_apk, run_android_apk};
+use super::android_bundle::build_android_apk;
+use super::android_run::run_android_apk;
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
 use super::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
@@ -502,6 +503,9 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
         cwd,
     );
     let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
+    if target == BuildTarget::Android {
+        manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
+    }
 
     if target.is_export_package() {
         if target == BuildTarget::WebPkg && opts.platforms.is_some() {
@@ -595,6 +599,9 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
     let out_dir = resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, None, cwd);
     let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
+    if target == BuildTarget::Android {
+        manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
+    }
 
     if opts.dry_run {
         return Ok(format_app_plan(

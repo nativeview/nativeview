@@ -23,8 +23,36 @@ fn escape_kotlin_str(raw: &str) -> String {
     raw.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$")
 }
 
-fn escape_properties_path(path: &Path) -> String {
-    path.display().to_string().replace('\\', "\\\\")
+/// Escapes a filesystem path for a Java `.properties` value (`\`, `:`, `=`, and leading whitespace).
+pub(crate) fn escape_properties_path(path: &Path) -> String {
+    let raw = path.display().to_string();
+    let mut out = String::with_capacity(raw.len() + 8);
+    let mut leading_ws = true;
+    for ch in raw.chars() {
+        match ch {
+            '\\' => {
+                leading_ws = false;
+                out.push_str("\\\\");
+            }
+            ':' => {
+                leading_ws = false;
+                out.push_str("\\:");
+            }
+            '=' => {
+                leading_ws = false;
+                out.push_str("\\=");
+            }
+            ' ' | '\t' if leading_ws => {
+                out.push('\\');
+                out.push(ch);
+            }
+            other => {
+                leading_ws = false;
+                out.push(other);
+            }
+        }
+    }
+    out
 }
 
 /// Returns the cached Gradle project directory (`<target_dir>/nve-apps/<lib_name>/android-compose/`).
@@ -83,11 +111,12 @@ pub(crate) fn render_compose_settings_gradle(
 
 /// Renders `build.gradle.kts` for the synthesized `com.android.application` project.
 pub(crate) fn render_compose_build_gradle(
+    android_id: &str,
     manifest: &NveManifest,
     info: &ManifestAppInfo,
     has_camera: bool,
 ) -> String {
-    let app_id = escape_kotlin_str(&manifest.resolved_android_id(info));
+    let app_id = escape_kotlin_str(android_id);
     let version_name = escape_kotlin_str(&info.package_version);
     let min_sdk = manifest.android.min_sdk;
     let target_sdk = manifest.android.target_sdk;
@@ -164,9 +193,10 @@ pub(crate) fn render_compose_gradle_properties(compile_sdk: u32) -> String {
     )
 }
 
-/// Renders `MainActivity.kt` extending `NveHostActivity()`, loading `libnve_app.so`, forwarding
-/// `EXTRA_NVE_SURFACE_KEY` / `EXTRA_NVE_SURFACE_TITLE` into `controller?.setProps`, and registering
-/// `AndroidCameraHost` via `CameraHostBridge.register(...)` when `"camera"` is in `host_modules`.
+/// Renders `MainActivity.kt` extending `NveHostActivity()` (which loads bundled `libnve_app.so`
+/// by default), forwarding `EXTRA_NVE_SURFACE_KEY` / `EXTRA_NVE_SURFACE_TITLE` into
+/// `controller?.setProps`, and registering `AndroidCameraHost` via `CameraHostBridge.register(...)`
+/// when `"camera"` is in `host_modules`.
 pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -> String {
     let camera_imports = if has_camera {
         "import androidx.activity.ComponentActivity\n\
@@ -282,16 +312,10 @@ pub(crate) fn render_compose_main_activity(android_id: &str, has_camera: bool) -
          \n\
          class MainActivity : NveHostActivity() {{\n\
          \x20   override fun onCreate(savedInstanceState: Bundle?) {{\n\
-         \x20       if (intent.getStringExtra(EXTRA_APP_PATH).isNullOrBlank()) {{\n\
-         \x20           intent.putExtra(\n\
-         \x20               EXTRA_APP_PATH,\n\
-         \x20               applicationInfo.nativeLibraryDir + \"/libnve_app.so\",\n\
-         \x20           )\n\
-         \x20       }}\n\
          {camera_on_create}\
-         \x20       applySurfaceIntentMetadata(intent)\n\
+         \x20       intent?.let {{ applySurfaceIntentMetadata(it) }}\n\
          \x20       super.onCreate(savedInstanceState)\n\
-         \x20       applySurfaceKeyProp(intent)\n\
+         \x20       intent?.let {{ applySurfaceKeyProp(it) }}\n\
          \x20   }}\n\
          \n\
          \x20   override fun onNewIntent(intent: Intent) {{\n\
@@ -367,7 +391,7 @@ pub(crate) fn synthesize_compose_project(
     host_modules: &[String],
 ) -> Result<SynthesizedComposeProject, String> {
     let has_camera = host_modules.iter().any(|m| m == "camera");
-    let android_id = manifest.resolved_android_id(info);
+    let android_id = manifest.resolved_android_id(info).map_err(|e| e.to_string())?;
     let compile_sdk = manifest.android.target_sdk.max(36);
 
     let settings_gradle = project_dir.join("settings.gradle.kts");
@@ -387,7 +411,10 @@ pub(crate) fn synthesize_compose_project(
         &settings_gradle,
         &render_compose_settings_gradle(sdk_root, &info.lib_name, has_camera),
     )?;
-    write_if_changed(&build_gradle, &render_compose_build_gradle(manifest, info, has_camera))?;
+    write_if_changed(
+        &build_gradle,
+        &render_compose_build_gradle(&android_id, manifest, info, has_camera),
+    )?;
     write_if_changed(&gradle_properties, &render_compose_gradle_properties(compile_sdk))?;
     write_if_changed(
         &local_properties,

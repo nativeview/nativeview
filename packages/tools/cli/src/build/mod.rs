@@ -2,7 +2,10 @@
 
 pub(crate) mod android_bundle;
 pub(crate) mod android_compose;
+pub(crate) mod android_jdk;
+pub(crate) mod android_run;
 pub(crate) mod android_tools;
+pub(crate) mod android_view;
 pub(crate) mod apple_tier3;
 pub(crate) mod export_pkg;
 pub(crate) mod host_cache;
