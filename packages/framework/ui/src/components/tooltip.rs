@@ -4,24 +4,36 @@
 //! [`nve_timer`] on every target, keyboard focus/blur, `Escape` dismissal without moving focus,
 //! and top-layer `popover="hint"` + `OverlayLayer::Tooltip` anchoring.
 
-use dioxus_core::{
-    provide_context, spawn, try_consume_context, use_drop, use_hook, Callback, EventHandler, Task,
-};
+use dioxus_core::{try_consume_context, EventHandler};
+#[cfg(feature = "overlays")]
+use dioxus_core::{provide_context, spawn, use_drop, use_hook, Callback, Task};
+#[cfg(feature = "overlays")]
 use dioxus_core_macro::Props;
+#[cfg(feature = "overlays")]
 use dioxus_signals::CopyValue;
+#[cfg(feature = "overlays")]
 use nve_abi::ColorRgba;
 use nve_dioxus::prelude::*;
-use nve_tables::tables::{OverlayLayer, PointerEvents};
+use nve_tables::tables::PointerEvents;
+#[cfg(feature = "overlays")]
+use nve_tables::tables::OverlayLayer;
 
+#[cfg(feature = "overlays")]
 use crate::components::html_tables::OverlaySpec;
+#[cfg(feature = "overlays")]
 use crate::components::interactive::{monotonic_now_ms, use_instance_id};
+#[cfg(feature = "overlays")]
 use crate::components::overlays::resolve_anchored_position;
+#[cfg(feature = "overlays")]
 use crate::components::tooltip_state::{
     last_tooltip_close_ms, record_tooltip_close_ms, TooltipDelayAction, TooltipDelayState,
     DEFAULT_OPEN_DELAY_MS, HOVER_GRACE_MS,
 };
+#[cfg(feature = "overlays")]
 use crate::positioning::{Placement, PositionOptions, Rect, Size, Viewport};
+#[cfg(feature = "overlays")]
 use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
+#[cfg(feature = "overlays")]
 use crate::theme::{use_theme, Layer};
 
 /// Reactive context provided by [`Tooltip`] to its wrapped interactive trigger control.
@@ -126,6 +138,7 @@ pub enum TooltipTrigger {
 /// Accessible tooltip (`accessibilityRole="tooltip"`, `aria-describedby` on the real focusable
 /// control, hover open delay with warm-group skip & hover-grace bridge, keyboard focus + `Escape`
 /// dismiss) anchored in the top layer (`popover="hint"` + `OverlayLayer::Tooltip`).
+#[cfg(feature = "overlays")]
 #[component]
 pub fn Tooltip(
     content: String,

@@ -1,14 +1,15 @@
 //! The `syn`-based hybrid `.rs` spec frontend: every declaration form it accepts (pinned by a
 //! golden snapshot), every Rust form it rejects (each with its location), and its nesting bound.
 
-use nve_abi::InterfaceId;
+use nve_codegen::schema::hybrid::InterfaceId;
 use nve_codegen::{CodegenError, HybridDefaultValue, HybridType, parse_hybrid_rust_spec};
 
 const EVERY_FORM: &str = r#"
 //! Inner docs are ignored.
 use nve_abi::NveValue;
 
-#[nve_hybrid_namespace(name = "acme_media")]
+#[nve_hybrid_spec(namespace = "acme_media")]
+pub mod ffi {
 /// Max frames.
 #[nve_hybrid_const]
 pub const MAX_FRAMES: u32 = 0x40;
@@ -47,9 +48,6 @@ pub struct Packet {
 #[repr(C, align(8))]
 pub union Num { pub i: i64, pub f: f64 }
 
-/// Unannotated declarations are ignored.
-pub struct Ignored { pub x: u8 }
-
 #[nve_hybrid_c_fn]
 pub extern "C" fn nve_cam_open(handle: CameraHandle, mode: Mode, out: *mut Packet) -> i32;
 
@@ -79,6 +77,7 @@ pub trait PreviewSpec {
     #[event] fn on_frame(&self, ts: u64, size: u32);
     #[method] fn snap(&self) -> Result<Vec<u8>, String>;
     fn implicit_method(&mut self, x: f32);
+}
 }
 "#;
 
@@ -117,7 +116,7 @@ fn parses_every_declaration_form() {
     assert_eq!(values, [("Off", 0), ("On", 7), ("Auto", 8)]);
     assert_eq!(mode.variants[0].doc.as_deref(), Some("Off doc."));
 
-    assert_eq!(spec.structs.len(), 2, "the unannotated struct is ignored");
+    assert_eq!(spec.structs.len(), 2);
     let packet = &spec.structs[0];
     assert_eq!(
         (packet.expected_size, packet.expected_size_64, packet.align),
@@ -229,19 +228,22 @@ fn try_location(source: &str) -> Result<(usize, usize, String), String> {
 
 #[test]
 fn reports_parse_errors_at_their_source_location() {
-    let location = |source: &str| try_location(source).expect("parse error");
+    let location = |source: &str| {
+        let wrapped = format!("#[nve_hybrid_spec] pub mod ffi {{\n{source}\n}}");
+        try_location(&wrapped).expect("parse error")
+    };
     let (line, col, message) =
         location("#[nve_hybrid_struct]\npub struct S {\n    pub x: HashMap<u8, u8>,\n}\n");
-    assert_eq!((line, col), (3, 12), "{message}");
+    assert_eq!((line, col), (4, 12), "{message}");
     assert!(message.contains("unsupported generic type 'HashMap<...>'"));
 
     let (line, _, message) = location("\n\nimpl Foo {}\n");
-    assert_eq!(line, 3, "{message}");
+    assert_eq!(line, 4, "{message}");
     assert!(message.contains("unexpected item at top level"));
 
     let (line, _, message) =
         location("#[nve_hybrid_module]\npub trait T {\n    #[prop] fn x(&self) -> i32;\n}\n");
-    assert_eq!(line, 3);
+    assert_eq!(line, 4);
     assert!(message.contains("only valid inside #[nve_hybrid_view]"));
 
     let (_, _, message) = location("#[nve_hybrid_c_fn]\npub extern \"C\" fn f(&self) -> i32;\n");
@@ -291,8 +293,8 @@ fn every_form_matches_its_golden_snapshot() {
 }
 
 const EXTRAS: &str = r#"
-#![nve_hybrid_namespace(name = "acme")]
-
+#[nve_hybrid_spec(namespace = "acme")]
+pub mod ffi {
 /** Block doc. */
 #[nve_hybrid_enum]
 #[repr(C)]
@@ -310,7 +312,6 @@ extern "C" {
     pub fn nve_block_fn(a: u32) -> Edge;
 }
 
-#[nve_hybrid_namespace(name = "acme")]
 #[nve_hybrid_c_fn]
 pub unsafe extern "C" fn nve_free_fn(e: *mut Aligned);
 
@@ -318,12 +319,12 @@ pub unsafe extern "C" fn nve_free_fn(e: *mut Aligned);
 pub trait PathSpec {
     fn ping(&self);
 }
+}
 "#;
 
 #[test]
 fn extern_blocks_path_attributes_multi_repr_and_file_input() {
     let spec = parse_hybrid_rust_spec(EXTRAS).expect("extras parse");
-    // The file-level namespace and the same one repeated on an `extern fn` agree.
     assert_eq!(spec.namespace.as_deref(), Some("acme"));
     let edge = &spec.enums[0];
     assert_eq!(edge.doc.as_deref(), Some("Block doc."));
@@ -350,7 +351,7 @@ fn extern_blocks_path_attributes_multi_repr_and_file_input() {
 
     let dir = std::env::temp_dir().join(format!("nve_hybrid_spec_file_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
-    let file = dir.join("extras.nve.rs");
+    let file = dir.join("extras.rs");
     std::fs::write(&file, format!("\u{feff}{EXTRAS}")).expect("write spec");
     assert_eq!(
         nve_codegen::parse_hybrid_rust_spec_file(&file).expect("file parses"),
@@ -358,7 +359,7 @@ fn extern_blocks_path_attributes_multi_repr_and_file_input() {
         "BOM is skipped"
     );
     assert!(matches!(
-        nve_codegen::parse_hybrid_rust_spec_file(&dir.join("missing.nve.rs")),
+        nve_codegen::parse_hybrid_rust_spec_file(&dir.join("missing.rs")),
         Err(CodegenError::Io { .. })
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -527,20 +528,16 @@ fn unsupported_forms_are_located_errors() {
         ),
         (
             "#[nve_hybrid_namespace]\n#[nve_hybrid_const]\npub const X: u32 = 1;".into(),
-            "needs `name = \"...\"`",
+            "unknown hybrid spec attribute",
         ),
         (
             "#[nve_hybrid_struc]\npub struct S { pub x: u8 }".into(),
             "unknown hybrid spec attribute",
         ),
-        ("#[nve_hybrid_module]\npub trait T {".into(), "unbalanced delimiter"),
-        ("#[nve_hybrid_struct]\npub struct".into(), "unexpected end of input"),
-        // Markers: wrong item kind, duplicates, file scope, namespaces.
+        // Markers: wrong item kind, duplicates, namespaces.
         ("#[nve_hybrid_struct]\npub enum E { A }".into(), "`#[nve_hybrid_struct]` is not valid on an enum"),
         ("#[nve_hybrid_c_fn]\npub const X: u32 = 1;".into(), "`#[nve_hybrid_c_fn]` is not valid on a const"),
         ("#[nve_hybrid_struct]\n#[nve_hybrid_struct]\npub struct S { pub x: u8 }".into(), "is given twice"),
-        ("#![nve_hybrid_struct]\n#[nve_hybrid_const]\npub const X: u32 = 1;".into(), "not valid on the file"),
-        ("#![nve_hybrid_namespace(name = \"a\")]\n#[nve_hybrid_namespace(name = \"b\")]\n#[nve_hybrid_const]\npub const X: u32 = 1;".into(), "namespace `b` conflicts with `a`"),
         // Member and field attributes.
         (view("    #[porp] fn x(&self) -> i32;"), "unexpected attribute `#[porp]`"),
         (view("    #[optional] fn x(&self);"), "#[optional] is only valid inside #[nve_hybrid_module]"),
@@ -598,8 +595,9 @@ fn unsupported_forms_are_located_errors() {
         ("#[nve_hybrid_enum]\n#[repr(u8)]\n#[repr(u16)]\npub enum E { A }".into(), "conflicting integer reprs"),
     ];
     for (source, expected) in &cases {
+        let wrapped = format!("#[nve_hybrid_spec] pub mod ffi {{\n{source}\n}}");
         let (line, col, message) =
-            try_location(source).unwrap_or_else(|e| panic!("{source}\n=> {e}"));
+            try_location(&wrapped).unwrap_or_else(|e| panic!("{source}\n=> {e}"));
         assert!(
             message.contains(expected),
             "{source}\n=> {line}:{col} {message}"
@@ -609,6 +607,18 @@ fn unsupported_forms_are_located_errors() {
             "{source}\n=> unlocated error {line}:{col} {message}"
         );
     }
+    // File-level inner marker and malformed syntax errors are located cleanly.
+    let (_, _, file_marker_msg) = try_location(
+        "#![nve_hybrid_struct]\n#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_const] pub const X: u32 = 1; }",
+    )
+    .expect("file inner marker error");
+    assert!(file_marker_msg.contains("not valid on the file"), "{file_marker_msg}");
+    assert!(
+        try_location("#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_module]\npub trait T {")
+            .expect("unbalanced delimiter")
+            .2
+            .contains("unbalanced delimiter")
+    );
     // An unclosed brace and an early end of input are located at the open brace / end of input.
     assert_eq!(
         try_location("#[nve_hybrid_module]\npub trait T {")
@@ -629,7 +639,7 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
     use nve_codegen::{HybridBinding, HybridImpl};
 
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/direct_services.nve.rs");
+        .join("tests/fixtures/direct_services.rs");
     let spec = nve_codegen::parse_hybrid_rust_spec_file(&path).expect("direct_services parses");
     assert_eq!(spec.namespace.as_deref(), Some("direct_services"));
     assert_eq!(spec.enums.len(), 3);
@@ -667,9 +677,12 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
     // Host module method MUST return Result<T, E> (Delta 2.1).
     let err = parse_hybrid_rust_spec(
         r#"
-        #[nve_hybrid_module(name = "BadHost", impl = "host")]
-        pub trait BadHostSpec {
-            fn bare(&self) -> u32;
+        #[nve_hybrid_spec]
+        pub mod ffi {
+            #[nve_hybrid_module(name = "BadHost", impl = "host")]
+            pub trait BadHostSpec {
+                fn bare(&self) -> u32;
+            }
         }
         "#,
     )
@@ -679,12 +692,15 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
     // Non-negative error enum rejected in Result<T, E>.
     let err = parse_hybrid_rust_spec(
         r#"
-        #[nve_hybrid_enum]
-        #[repr(i32)]
-        pub enum BadErr { Ok = 0, Fail = -1 }
-        #[nve_hybrid_module(name = "BadErrMod", impl = "host")]
-        pub trait BadErrModSpec {
-            fn f(&self) -> Result<(), BadErr>;
+        #[nve_hybrid_spec]
+        pub mod ffi {
+            #[nve_hybrid_enum]
+            #[repr(i32)]
+            pub enum BadErr { Ok = 0, Fail = -1 }
+            #[nve_hybrid_module(name = "BadErrMod", impl = "host")]
+            pub trait BadErrModSpec {
+                fn f(&self) -> Result<(), BadErr>;
+            }
         }
         "#,
     )
@@ -700,7 +716,8 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
         r#"#[nve_hybrid_module(name = "A", binding = "direct", impl = "rust")] pub trait ASpec { #[optional] fn f(&self); }"#,
         r#"#[nve_hybrid_union(default = false)] pub union BadUnion { a: u32, b: f32 }"#,
     ] {
-        assert!(parse_hybrid_rust_spec(bad).is_err(), "expected error for: {bad}");
+        let wrapped = format!("#[nve_hybrid_spec] pub mod ffi {{ {bad} }}");
+        assert!(parse_hybrid_rust_spec(&wrapped).is_err(), "expected error for: {bad}");
     }
 }
 
@@ -708,49 +725,52 @@ fn parses_direct_services_fixture_and_validates_direct_rules() {
 fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
     let spec = parse_hybrid_rust_spec(
         r#"
-        #[nve_hybrid_struct(default = false)]
-        pub struct LocaleCfg {
-            pub tag: String,
-            pub tz: String,
-        }
+        #[nve_hybrid_spec]
+        pub mod ffi {
+            #[nve_hybrid_struct(default = false)]
+            pub struct LocaleCfg {
+                pub tag: String,
+                pub tz: String,
+            }
 
-        #[nve_hybrid_struct]
-        pub struct FilterCfg {
-            pub label: String,
-            pub exts: Vec<String>,
-        }
+            #[nve_hybrid_struct]
+            pub struct FilterCfg {
+                pub label: String,
+                pub exts: Vec<String>,
+            }
 
-        #[nve_hybrid_struct]
-        pub struct ThemeMetrics {
-            pub scale: f32,
-            pub dark: bool,
-        }
+            #[nve_hybrid_struct]
+            pub struct ThemeMetrics {
+                pub scale: f32,
+                pub dark: bool,
+            }
 
-        #[nve_hybrid_struct]
-        pub struct LocaleEnvelope {
-            pub active: LocaleCfg,
-            pub revision: u32,
-        }
+            #[nve_hybrid_struct]
+            pub struct LocaleEnvelope {
+                pub active: LocaleCfg,
+                pub revision: u32,
+            }
 
-        #[nve_hybrid_struct]
-        pub struct OptionalLocaleHolder {
-            pub maybe: Option<LocaleCfg>,
-            pub history: Vec<LocaleCfg>,
-        }
+            #[nve_hybrid_struct]
+            pub struct OptionalLocaleHolder {
+                pub maybe: Option<LocaleCfg>,
+                pub history: Vec<LocaleCfg>,
+            }
 
-        #[nve_hybrid_module(name = "Sample", binding = "direct", impl = "host", interface_id = 0x0099)]
-        pub trait SampleSpec {
-            fn get_locale(&self) -> Result<LocaleCfg, NveModStatus>;
-            fn get_filter(&self) -> Result<FilterCfg, NveModStatus>;
-            fn get_theme(&self) -> Result<ThemeMetrics, NveModStatus>;
-            fn get_envelope(&self) -> Result<LocaleEnvelope, NveModStatus>;
-            fn get_holder(&self) -> Result<OptionalLocaleHolder, NveModStatus>;
-            #[event(retained)]
-            fn locale_changed(locale: LocaleCfg);
-            #[event]
-            fn envelope_changed(envelope: LocaleEnvelope);
-            #[event]
-            fn filter_changed(filter: FilterCfg);
+            #[nve_hybrid_module(name = "Sample", binding = "direct", impl = "host", interface_id = 0x0099)]
+            pub trait SampleSpec {
+                fn get_locale(&self) -> Result<LocaleCfg, NveModStatus>;
+                fn get_filter(&self) -> Result<FilterCfg, NveModStatus>;
+                fn get_theme(&self) -> Result<ThemeMetrics, NveModStatus>;
+                fn get_envelope(&self) -> Result<LocaleEnvelope, NveModStatus>;
+                fn get_holder(&self) -> Result<OptionalLocaleHolder, NveModStatus>;
+                #[event(retained)]
+                fn locale_changed(locale: LocaleCfg);
+                #[event]
+                fn envelope_changed(envelope: LocaleEnvelope);
+                #[event]
+                fn filter_changed(filter: FilterCfg);
+            }
         }
         "#,
     )
@@ -766,35 +786,35 @@ fn struct_derives_eq_hash_when_supported_and_respects_default_false() {
     let files = nve_codegen::generate_hybrid_rust(&spec).expect("generate rust");
     let generated = &files[0].content;
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct LocaleCfg"),
-        "LocaleCfg must derive Eq+Hash and omit Default:\n{generated}"
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct LocaleCfg"),
+        "LocaleCfg must derive Eq+Hash+NveCodec and omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct LocaleEnvelope"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct LocaleEnvelope"),
         "Enclosing LocaleEnvelope holding default=false LocaleCfg must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct OptionalLocaleHolder"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct OptionalLocaleHolder"),
         "Option<LocaleCfg> and Vec<LocaleCfg> still implement Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct SampleLocaleChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleLocaleChangedEvent"),
         "Event payload holding default=false LocaleCfg must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash)]\npub struct SampleEnvelopeChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleEnvelopeChangedEvent"),
         "Event payload holding transitively non-default LocaleEnvelope must omit Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct SampleFilterChangedEvent"),
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct SampleFilterChangedEvent"),
         "Event payload with default-supporting FilterCfg must retain Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]\npub struct FilterCfg"),
-        "FilterCfg must derive Eq+Hash+Default:\n{generated}"
+        generated.contains("#[derive(Debug, Clone, PartialEq, Eq, Hash, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct FilterCfg"),
+        "FilterCfg must derive Eq+Hash+NveCodec+Default:\n{generated}"
     );
     assert!(
-        generated.contains("#[derive(Debug, Clone, Copy, PartialEq, Default)]\npub struct ThemeMetrics"),
+        generated.contains("#[derive(Debug, Clone, Copy, PartialEq, nve_abi::NveCodec, Default)]\n#[nve_codec(crate_path = \"nve_abi::codec\")]\npub struct ThemeMetrics"),
         "ThemeMetrics (contains f32) must omit Eq+Hash:\n{generated}"
     );
 }

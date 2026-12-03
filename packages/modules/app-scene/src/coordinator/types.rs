@@ -6,7 +6,7 @@ use std::sync::Arc;
 use nve_abi::SurfaceId;
 use nve_interop::{BarEdge, SurfacePresentation};
 
-use crate::generated::{AppPresence, SceneState, ScreenRect, SurfaceOpenSpec};
+use crate::spec::{AppPresence, SceneState, ScreenRect, SurfaceOpenSpec};
 
 /// Resolved status-item anchor (`rect` in top-left logical coords, `bar_edge`, `display_id`).
 #[derive(Debug, Clone, Copy, PartialEq)]

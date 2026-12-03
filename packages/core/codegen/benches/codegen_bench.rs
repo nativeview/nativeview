@@ -18,7 +18,7 @@ mod native {
     use nve_tables::tables::CORE_TABLE_DESCS;
 
     /// Modules, views (props, events, methods), structs, enums, and C functions.
-    const REALISTIC_HYBRID_SPEC: &str = include_str!("../tests/fixtures/realistic_hybrid.nve.rs");
+    const REALISTIC_HYBRID_SPEC: &str = include_str!("../tests/fixtures/realistic_hybrid.rs");
 
     fn bytes(files: &[GeneratedFile]) -> usize {
         files.iter().map(|f| f.content.len()).sum()

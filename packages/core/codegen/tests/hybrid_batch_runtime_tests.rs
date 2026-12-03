@@ -10,7 +10,7 @@ use std::process::Command;
 use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.nve.rs");
+const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(

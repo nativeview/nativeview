@@ -31,7 +31,7 @@ impl ShadowHybrid for Shadow {
         tones.into_iter().rev().collect()
     }
     fn strict(&mut self, tone: Tone) -> u32 {
-        tone.to_u32() + 1
+        tone.as_u32() + 1
     }
     fn fail_always(&mut self, nodes: Vec<Node>) -> Result<(), String> {
         Err(format!("{} nodes", nodes.len()))

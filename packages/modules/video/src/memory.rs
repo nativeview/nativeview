@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 
-use crate::generated::{
+use crate::spec::{
     emit_video_ended, emit_video_error, emit_video_progress, emit_video_ready,
     emit_video_state_changed, VideoBackend, VideoCapabilities, VideoPlaybackSnapshot,
     VideoPlaybackState, VideoPlayerConfig,

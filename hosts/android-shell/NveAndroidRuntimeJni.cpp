@@ -24,7 +24,7 @@ void release_scene(AndroidSurface& s) noexcept { s.scene.reset(); }
 
 void release_buffers(AndroidSurface& s, JNIEnv* env) noexcept {
   release_scene(s);
-  for (CachedDirectBuffer& b : s.slabs) b.release(env);
+  s.frame_packer.release(env);
 }
 
 jint status_of(AndroidSurface& s, NveRuntimeStatus status) {

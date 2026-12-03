@@ -3,26 +3,35 @@
 use nve_codegen::{generate_hybrid_all, parse_hybrid_rust_spec, HybridTarget};
 
 const SPEC_PLAIN: &str = r#"
-#[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501)]
-pub trait Probe {
-    fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
-    async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+#[nve_hybrid_macros::nve_hybrid_spec]
+pub mod probe {
+    #[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501)]
+    pub trait Probe {
+        fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
+        async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+    }
 }
 "#;
 
 const SPEC_EXPLICIT_FALSE: &str = r#"
-#[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = false)]
-pub trait Probe {
-    fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
-    async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+#[nve_hybrid_macros::nve_hybrid_spec]
+pub mod probe {
+    #[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = false)]
+    pub trait Probe {
+        fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
+        async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+    }
 }
 "#;
 
 const SPEC_SURFACE_SCOPED: &str = r#"
-#[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = true)]
-pub trait Probe {
-    fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
-    async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+#[nve_hybrid_macros::nve_hybrid_spec]
+pub mod probe {
+    #[nve_hybrid_module(name = "Probe", binding = "direct", impl = "host", interface_id = 0x5501, surface_scoped = true)]
+    pub trait Probe {
+        fn ping(&self, x: u32) -> Result<u32, NveModStatus>;
+        async fn fetch(&self, key: &str) -> Result<String, NveModStatus>;
+    }
 }
 "#;
 
@@ -134,9 +143,12 @@ fn surface_scoped_true_emits_teardown_and_surface_forwarding_across_targets() {
 #[test]
 fn surface_scoped_true_rejected_on_rust_impl_or_vtable_binding() {
     let rust_impl = r#"
-#[nve_hybrid_module(name = "BadRust", binding = "direct", impl = "rust", surface_scoped = true)]
-pub trait BadRust {
-    fn ping(&self) -> u32;
+#[nve_hybrid_macros::nve_hybrid_spec]
+pub mod bad_rust {
+    #[nve_hybrid_module(name = "BadRust", binding = "direct", impl = "rust", surface_scoped = true)]
+    pub trait BadRust {
+        fn ping(&self) -> u32;
+    }
 }
 "#;
     assert!(
@@ -145,9 +157,12 @@ pub trait BadRust {
     );
 
     let vtable_binding = r#"
-#[nve_hybrid_module(name = "BadVtable", binding = "vtable", impl = "host", surface_scoped = true)]
-pub trait BadVtable {
-    fn ping(&self) -> u32;
+#[nve_hybrid_macros::nve_hybrid_spec]
+pub mod bad_vtable {
+    #[nve_hybrid_module(name = "BadVtable", binding = "vtable", impl = "host", surface_scoped = true)]
+    pub trait BadVtable {
+        fn ping(&self) -> u32;
+    }
 }
 "#;
     assert!(
@@ -159,11 +174,14 @@ pub trait BadVtable {
 #[test]
 fn surface_scoped_true_supports_batchable_modules_across_all_targets() {
     let spec_src = r#"
-#[nve_hybrid_module(name = "BatchScoped", binding = "direct", impl = "host", interface_id = 0x5502, surface_scoped = true)]
-#[batchable]
-pub trait BatchScoped {
-    fn set_flag(&self, id: u32, on: bool) -> Result<(), NveModStatus>;
-    fn get_flag(&self, id: u32) -> Result<bool, NveModStatus>;
+#[nve_hybrid_macros::nve_hybrid_spec]
+pub mod batch_scoped {
+    #[nve_hybrid_module(name = "BatchScoped", binding = "direct", impl = "host", interface_id = 0x5502, surface_scoped = true)]
+    #[batchable]
+    pub trait BatchScoped {
+        fn set_flag(&self, id: u32, on: bool) -> Result<(), NveModStatus>;
+        fn get_flag(&self, id: u32) -> Result<bool, NveModStatus>;
+    }
 }
 "#;
     let spec = parse_hybrid_rust_spec(spec_src).expect("parse batchable surface_scoped");
@@ -207,9 +225,12 @@ pub trait BatchScoped {
 #[test]
 fn surface_scoped_true_supports_async_only_modules_across_all_targets() {
     let spec_src = r#"
-#[nve_hybrid_module(name = "AsyncScoped", binding = "direct", impl = "host", interface_id = 0x5503, surface_scoped = true)]
-pub trait AsyncScoped {
-    async fn open(&self, name: &str) -> Result<u32, NveModStatus>;
+#[nve_hybrid_macros::nve_hybrid_spec]
+pub mod async_scoped {
+    #[nve_hybrid_module(name = "AsyncScoped", binding = "direct", impl = "host", interface_id = 0x5503, surface_scoped = true)]
+    pub trait AsyncScoped {
+        async fn open(&self, name: &str) -> Result<u32, NveModStatus>;
+    }
 }
 "#;
     let spec = parse_hybrid_rust_spec(spec_src).expect("parse async-only surface_scoped");

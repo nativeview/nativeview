@@ -9,11 +9,11 @@ use std::process::Command;
 
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.nve.rs");
+const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 
 /// Every codec shape, raw C-ABI carriers, and names that shadow generated bindings (see the
 /// fixture's header).
-const EDGE_HYBRID_SPEC: &str = include_str!("fixtures/hybrid_rust/edge_hybrid.nve.rs");
+const EDGE_HYBRID_SPEC: &str = include_str!("fixtures/hybrid_rust/edge_hybrid.rs");
 const EDGE_MAIN_RS: &str = include_str!("fixtures/hybrid_rust/edge_main.rs");
 const REALISTIC_MAIN_RS: &str = include_str!("fixtures/hybrid_rust/realistic_main.rs");
 
@@ -137,6 +137,8 @@ fn generated_rust_reuses_the_static_runtime_instead_of_embedding_it() {
 #[test]
 fn rust_target_rejects_members_that_cannot_cross_a_vtable() {
     let spec_src = r#"
+#[nve_hybrid_spec]
+pub mod ffi {
 #[nve_hybrid_struct]
 pub struct Packet {
     pub data: *const u8,
@@ -146,6 +148,7 @@ pub struct Packet {
 #[nve_hybrid_module(name = "Net")]
 pub trait NetSpec {
     fn send(&self, packets: Vec<Packet>);
+}
 }
 "#;
     let spec = parse_hybrid_rust_spec(spec_src).expect("spec parses");
@@ -167,39 +170,39 @@ fn minimal_and_unusual_specs_compile_cleanly() {
     let specs = [
         (
             "enum_only",
-            "#[nve_hybrid_enum]\n#[repr(u32)]\npub enum Mode { A = 0, B = 1 }\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_enum]\n#[repr(u32)]\npub enum Mode { A = 0, B = 1 }\n}\n",
         ),
         (
             "pod_struct_only",
-            "#[nve_hybrid_struct]\npub struct P { pub x: f32 }\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_struct]\npub struct P { pub x: f32 }\n}\n",
         ),
         (
             "scalar_module",
-            "#[nve_hybrid_module(name = \"Calc\")]\npub trait CalcSpec { fn add(&self, a: i64, b: i64) -> i64; fn ping(&self); }\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_module(name = \"Calc\")]\npub trait CalcSpec { fn add(&self, a: i64, b: i64) -> i64; fn ping(&self); }\n}\n",
         ),
         (
             "string_module",
-            "#[nve_hybrid_module(name = \"Echo\")]\npub trait EchoSpec { fn echo(&self, s: &str) -> Result<String, String>; }\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_module(name = \"Echo\")]\npub trait EchoSpec { fn echo(&self, s: &str) -> Result<String, String>; }\n}\n",
         ),
         (
             "eventless_view",
-            "#[nve_hybrid_view(name = \"Label\")]\npub trait LabelSpec {\n    #[prop]\n    fn text(&self) -> String;\n    #[prop(default = 1.0)]\n    fn scale(&self) -> f32;\n}\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_view(name = \"Label\")]\npub trait LabelSpec {\n    #[prop]\n    fn text(&self) -> String;\n    #[prop(default = 1.0)]\n    fn scale(&self) -> f32;\n}\n}\n",
         ),
         (
             "empty_view",
-            "#[nve_hybrid_view(name = \"Spacer\")]\npub trait SpacerSpec {\n    #[method]\n    fn reset(&mut self);\n}\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_view(name = \"Spacer\")]\npub trait SpacerSpec {\n    #[method]\n    fn reset(&mut self);\n}\n}\n",
         ),
         (
             "runtime_names_in_strings",
-            "#[nve_hybrid_view(name = \"Note\")]\npub trait NoteSpec {\n    #[prop(default = \"mentions NveValue, DecodeError and NveMapRef\")]\n    fn text(&self) -> String;\n}\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_view(name = \"Note\")]\npub trait NoteSpec {\n    #[prop(default = \"mentions NveValue, DecodeError and NveMapRef\")]\n    fn text(&self) -> String;\n}\n}\n",
         ),
         (
             "c_only_records",
-            "#[nve_hybrid_alias]\npub type Cam = u64;\n#[nve_hybrid_union]\n#[repr(C)]\npub union Num { pub i: i64, pub f: f64 }\n#[nve_hybrid_struct]\npub struct Packet { pub data: *const u8, pub len: usize }\n#[nve_hybrid_module(name = \"Tick\")]\npub trait TickSpec { fn now(&self) -> u64; }\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_alias]\npub type Cam = u64;\n#[nve_hybrid_union]\n#[repr(C)]\npub union Num { pub i: i64, pub f: f64 }\n#[nve_hybrid_struct]\npub struct Packet { pub data: *const u8, pub len: usize }\n#[nve_hybrid_module(name = \"Tick\")]\npub trait TickSpec { fn now(&self) -> u64; }\n}\n",
         ),
         (
             "default_method_and_wide_arrays",
-            "#[nve_hybrid_struct]\npub struct Big { pub on: [bool; 33], pub names: [String; 2] }\n#[nve_hybrid_module(name = \"Wide\")]\npub trait WideSpec { fn default(&self) -> [u8; 64]; fn take(&self, big: Big) -> Big; }\n",
+            "#[nve_hybrid_spec]\npub mod ffi {\n#[nve_hybrid_struct]\npub struct Big { pub on: [bool; 33], pub names: [String; 2] }\n#[nve_hybrid_module(name = \"Wide\")]\npub trait WideSpec { fn default(&self) -> [u8; 64]; fn take(&self, big: Big) -> Big; }\n}\n",
         ),
     ];
     let rustc = common::rustc::Rustc::locate();

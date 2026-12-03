@@ -20,7 +20,7 @@ use nve_clipboard::{ClipboardBackend, box_clipboard_host_ops};
 use nve_clipboard_web::WebClipboard;
 use nve_desktop_menu::{DesktopMenuBackend, box_desktop_menu_backend_host_ops};
 use nve_desktop_menu_web::WebDesktopMenu;
-use nve_haptics::{HapticsBackend, box_haptics_backend_host_ops};
+use nve_haptics::{HapticsBackend, box_haptics_host_ops};
 use nve_haptics_web::WebHaptics;
 use nve_host_services::{
     CompletionSink, HostCallbackBridge, HostEvent, HostServiceProvider, HostServiceRegistry,
@@ -95,7 +95,7 @@ impl WebHostServices {
             Box::new(box_clipboard_host_ops(Arc::clone(&clipboard))),
             Box::new(box_system_env_backend_host_ops(Arc::clone(&system_env))),
             Box::new(box_linking_backend_host_ops(Arc::clone(&linking))),
-            Box::new(box_haptics_backend_host_ops(Arc::clone(&haptics))),
+            Box::new(box_haptics_host_ops(Arc::clone(&haptics))),
             Box::new(box_desktop_menu_backend_host_ops(Arc::clone(&desktop_menu))),
             Box::new(box_web_view_host_ops(Arc::clone(&webview))),
             Box::new(box_video_host_ops(Arc::clone(&video))),

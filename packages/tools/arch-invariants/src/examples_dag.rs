@@ -21,7 +21,7 @@ use crate::Violation;
 
 /// Target-agnostic BFS across all resolved links from `root_id` with `include_dev = true` at the
 /// root and all non-dev-only links (`normal` + `build`) on transitive hops.
-fn target_agnostic_chains<'g>(
+pub(crate) fn target_agnostic_chains<'g>(
     graph: &'g PackageGraph,
     root_id: &'g PackageId,
 ) -> BTreeMap<&'g PackageId, Vec<String>> {

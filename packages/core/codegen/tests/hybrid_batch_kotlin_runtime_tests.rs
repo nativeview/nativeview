@@ -13,7 +13,7 @@ use std::process::Command;
 use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.nve.rs");
+const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 const FAKE_JNI_H: &str = include_str!("fixtures/fake_jni.h");
 
 fn workspace_root() -> PathBuf {
@@ -733,12 +733,13 @@ fn kotlin_jni_signed_opindex_bad_utf8_and_empty_err_regression() {
         return;
     };
     const HOSTILE_SPEC: &str = r#"
-#![nve_hybrid_namespace(name = "hostile_kv")]
-
-#[nve_hybrid_module(name = "HostileKv", binding = "direct", impl = "rust", interface_id = 0x7713)]
-#[batchable]
-pub trait HostileKv {
-    fn op(&mut self, mode: u32) -> Result<(), String>;
+#[nve_hybrid_spec(namespace = "hostile_kv")]
+pub mod ffi {
+    #[nve_hybrid_module(name = "HostileKv", binding = "direct", impl = "rust", interface_id = 0x7713)]
+    #[batchable]
+    pub trait HostileKv {
+        fn op(&mut self, mode: u32) -> Result<(), String>;
+    }
 }
 "#;
     let dir = temp_test_dir("p1_2_3_6");

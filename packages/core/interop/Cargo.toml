@@ -18,7 +18,7 @@ default = [
 crdt = []
 traits = []
 window = []
-plugin-host = []
+plugin-host = ["nve-engine/dynamic-loader"]
 gesture = []
 channel = []
 layout = []
@@ -28,7 +28,7 @@ reconcile = []
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
 nve-tables = { workspace = true }
-nve-engine = { workspace = true }
+nve-engine = { version = "0.1.0", path = "../engine", default-features = false }
 serde = { workspace = true }
 
 [dev-dependencies]

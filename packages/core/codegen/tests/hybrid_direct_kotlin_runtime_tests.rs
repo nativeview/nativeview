@@ -1,6 +1,6 @@
 //! Real Kotlin (`kotlinc -Werror` + JVM + real `System.load` JNI `.dylib`/`.so`) & C++20 CheckJNI
 //! (`-std=c++20 -Werror -fsanitize=address,undefined`) tests for Direct-First Hybrid FFI
-//! (`direct_services.nve.rs`):
+//! (`direct_services.rs`):
 //! - Compiles `DirectServicesHybridSpec.generated.kt` under `kotlinc -Werror` against `host-java`
 //!   (`javac --release 11 -Xlint:all -Werror`), testing `WireCodec`, `ClipboardOnTextChangedEvent`
 //!   (`Option<String>` `[0]`/`[1]`/`[1, raw...]`), lone-surrogate rejection, `FixedArray` wire
@@ -20,7 +20,7 @@ use std::process::Command;
 use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
+const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 const FAKE_JNI_H: &str = include_str!("fixtures/fake_jni.h");
 
 fn workspace_root() -> PathBuf {
@@ -230,17 +230,18 @@ fun main(args: Array<String>) {
 "#;
 
 const FIXED_ARRAY_SPEC: &str = r#"
-#![nve_hybrid_namespace(name = "fixed_kotlin")]
+#[nve_hybrid_spec(namespace = "fixed_kotlin")]
+pub mod ffi {
+    #[nve_hybrid_struct]
+    #[repr(C)]
+    pub struct FixedVec4 {
+        pub values: [i32; 4],
+    }
 
-#[nve_hybrid_struct]
-#[repr(C)]
-pub struct FixedVec4 {
-    pub values: [i32; 4],
-}
-
-#[nve_hybrid_module(name = "FixedEcho", binding = "direct", impl = "rust", stateless = true)]
-pub trait FixedEchoSpec {
-    fn sum(v: FixedVec4) -> i32;
+    #[nve_hybrid_module(name = "FixedEcho", binding = "direct", impl = "rust", stateless = true)]
+    pub trait FixedEchoSpec {
+        fn sum(v: FixedVec4) -> i32;
+    }
 }
 "#;
 

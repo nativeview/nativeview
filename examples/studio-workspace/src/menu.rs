@@ -277,8 +277,8 @@ mod tests {
         NVE_DIRECT_ABI_VERSION,
     };
     use nve_desktop_menu::{
-        box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuCapabilities,
-        MemoryDesktopMenu, MenuEventSource, NveModDesktopMenuHostOps, EVENT_MENU_ACTION,
+        box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuCapabilities, MemoryDesktopMenu,
+        MenuEventSource, NveModDesktopMenuHostOps, EVENT_MENU_ACTION,
         NVE_MOD_DESKTOP_MENU_SERVICE_ID,
     };
     use nve_engine::NveApp;

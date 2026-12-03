@@ -9,15 +9,20 @@
 
 mod async_guard;
 mod batch;
+mod batch_builder;
 mod batch_call;
 mod batch_replies;
+mod boxed_host;
 mod bridges;
 mod direct;
 mod direct_async;
+mod direct_client;
+mod direct_event;
 mod owned_ops;
 mod protocol;
 mod registry;
 mod wire_bridge;
+mod wire_client;
 
 use core::any::Any;
 use core::cell::{Cell, UnsafeCell};
@@ -48,10 +53,23 @@ pub use batch::{
     NVE_DIRECT_BATCH_VERSION, NVE_DIRECT_METHOD_SUBMIT_BATCH,
 };
 pub use batch_replies::{BatchReplyTable, BatchReplyWriter, OwnedBatchReplies};
+pub use batch_builder::{BatchOpDecode, DirectBatchBuf, DirectBatchIter};
 pub use batch_call::{
-    decode_wire_batch_reply, direct_call_batch_replies, direct_call_batch_replies_string_err,
-    direct_call_batch_void, direct_call_batch_void_string_err, run_direct_batch_ffi,
+    batch_err_to_ffi_status, decode_wire_batch_reply, direct_call_batch_raw_replies,
+    direct_call_batch_raw_replies_string_err, direct_call_batch_replies,
+    direct_call_batch_replies_string_err, direct_call_batch_void,
+    direct_call_batch_void_string_err, finish_direct_batch_replies, run_direct_batch_ffi,
     set_current_batch_op, write_wire_batch_err,
+};
+pub use boxed_host::{
+    deliver_sync_bytes, deliver_sync_err_string, deliver_sync_opt_bytes, deliver_sync_opt_pod,
+    deliver_sync_opt_wire, deliver_sync_pod, deliver_sync_result, deliver_sync_wire,
+    direct_opt_bytes_arg, direct_opt_str_arg, direct_wire_arg, drop_boxed_arc,
+    drop_boxed_async_ctx, into_boxed_async_ctx, into_boxed_sync_ctx, run_boxed_async_batch_op,
+    run_boxed_async_op, run_boxed_async_sync_op, run_boxed_cancel, run_boxed_sync_batch_op,
+    run_boxed_async_teardown, run_boxed_sync_op, run_boxed_sync_teardown, send_async_err_code,
+    send_async_opt_bytes, send_async_opt_wire,
+    send_async_result, send_async_wire, BoxedAsyncHost,
 };
 pub(crate) use direct::{SINK_ABI_CALLBACKS, SINK_ABI_CONSTS};
 pub use direct::{
@@ -66,19 +84,38 @@ pub use direct_async::{
     direct_static_async_done, DirectAsyncSender, DirectAsyncStartScope, DirectStaticAsyncHub,
     StaticAsyncCallback,
 };
+pub use direct_client::{
+    decode_async_opt_string_err_payload, decode_async_string_err_payload,
+    direct_call_string_err_status, AsyncRouteSlot, DirectAsyncRoute, DirectClientCore,
+    DirectHostOps,
+};
+pub use direct_event::{
+    decode_event, decode_opt_raw_bytes_event, decode_raw_str_event, emit_encoded_event, emit_event,
+    emit_opt_raw_event, DirectEvent,
+};
 pub use owned_ops::OwnedHostOps;
 pub use protocol::{
     decode_async_opt_payload, decode_async_payload, direct_bool_arg, direct_bytes_arg,
     direct_call_bytes_sink, direct_call_opt_bytes_sink, direct_call_opt_string_err_bytes_sink,
     direct_call_string_err_bytes_sink, direct_check_opt_status, direct_check_status,
-    direct_str_arg, read_fixed_array, LocalAsyncCallback, LocalAsyncTable,
+    direct_str_arg, LocalAsyncCallback, LocalAsyncTable,
 };
 pub use registry::{
     get_direct_host_ops, register_direct_host_ops, DirectHostRegistry, HostOpsKeepAlive,
     HostOpsLease,
 };
 pub use wire_bridge::{
-    register_direct_wire_bridge, wire_option_async_done_trampoline, DirectWireBridgeRegistry,
+    decode_opt_raw_bytes_ref, decode_opt_raw_str_ref, read_validated_wire_slice,
+    register_direct_wire_bridge, register_wire_bridge_for, run_wire_to_direct,
+    validate_wire_exact, wire_option_async_done_trampoline, wire_to_direct_call_async,
+    wire_to_direct_reply_ok, wire_to_direct_sync_status, DirectWireBridgeRegistry,
+};
+pub use wire_client::{
+    wire_decode_empty, wire_decode_exact, wire_decode_opt_raw_bytes, wire_decode_raw_str,
+    wire_dispatch_async_opt_raw, wire_dispatch_async_raw, wire_dispatch_async_reply,
+    wire_dispatch_async_void, wire_dispatch_batch_replies, wire_dispatch_batch_void,
+    wire_map_transport_err_string, wire_reply_encoded, wire_reply_fixed, wire_reply_opt_bytes,
+    WireClientCore,
 };
 
 /// Reload-safe 8-byte C-ABI POD token binding a [`SurfaceId`] to its monotonic `reload_gen`.

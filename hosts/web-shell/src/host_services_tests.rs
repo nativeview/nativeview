@@ -14,18 +14,18 @@ mod suite {
         NveHostStatus, NveModStatus, NVE_DIRECT_EVENT_FLAG_RETAINED,
     };
     use nve_backend_web::WebBackend;
-    use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
+    use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
     use nve_clipboard::DirectClipboardClient;
     use nve_clipboard_web::WebClipboard;
     use nve_engine::{NveApp, Viewport};
     use nve_example_kitchen_sink::KitchenSinkModule;
-    use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
+    use nve_haptics::spec::HapticsBackend as DirectHapticsOps;
     use nve_haptics::DirectHapticsClient;
     use nve_host_services::{
         FfiHostServices, HostCallbackBridge, HostEvent, HostPushEvent, HostServiceProvider,
         InvokeResult, MemoryHostServices, ServiceError,
     };
-    use nve_linking::generated::LinkingBackend as DirectLinkingOps;
+    use nve_linking::spec::LinkingBackend as DirectLinkingOps;
     use nve_linking::DirectLinkingClient;
     use nve_studio_workspace::StudioWorkspaceModule;
     use nve_system_env::{
@@ -185,7 +185,7 @@ mod suite {
         assert_eq!(haptics.selection(), Err(NveModStatus::Unsupported));
 
         // Desktop menu resolves over Direct-FFI and honestly reports all-false Web capabilities.
-        use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+        use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
         use nve_desktop_menu::{DesktopMenuCapabilities, DirectDesktopMenuClient};
         // SAFETY: `web_host` stays alive for the duration of these client calls.
         let desktop_menu = unsafe {
@@ -341,8 +341,14 @@ mod suite {
                 false, false, false, false, 2.0, 1.0,
             )),
         };
-        let dark = nve_abi::codec::try_write_fixed::<12>(|w| dark_ev.encode_wire(w)).unwrap();
-        let light = nve_abi::codec::try_write_fixed::<12>(|w| light_ev.encode_wire(w)).unwrap();
+        let dark = nve_abi::codec::try_write_fixed::<12>(|w| {
+            nve_abi::codec::NveEncode::encode(&dark_ev, w)
+        })
+        .unwrap();
+        let light = nve_abi::codec::try_write_fixed::<12>(|w| {
+            nve_abi::codec::NveEncode::encode(&light_ev, w)
+        })
+        .unwrap();
 
         for i in 0..1_000usize {
             let payload = if i % 2 == 0 { &dark } else { &light };
@@ -762,12 +768,18 @@ mod suite {
         };
         services_a.notify_surface_teardown();
         assert_eq!(cam_client.set_active(1, false), Err(NveModStatus::NotFound));
-        assert_eq!(cam_client.set_active(2, false), Ok(()));
+        // Surface isolation: `surf_a`'s client cannot mutate `surf_b`'s surviving session,
+        // while `surf_b` itself still owns session 2 after `surf_a` tore down.
+        assert_eq!(cam_client.set_active(2, false), Err(NveModStatus::NotFound));
+        assert_eq!(
+            nve_camera::spec::CameraBackend::set_active(&cam_client, surf_b, 2, false),
+            Ok(())
+        );
     }
 
     #[test]
     fn web_host_services_wires_app_scene_slot_and_direct_ops() {
-        use nve_app_scene::generated::AppSceneBackend as GeneratedAppSceneBackend;
+        use nve_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
         use nve_app_scene::{AppPresence, AppSceneBackend, DirectAppSceneClient};
 
         let services = WebHostServices::new();

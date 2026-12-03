@@ -3,10 +3,10 @@
 //! POD struct, and `read_text()` returning owned `Option<String>`):
 //! 1. **Direct Rust (`ServiceHandle<dyn Backend>`)** — single-binary lock-free `ServiceSlots`
 //! 2. **Direct C-ABI (REAL generated `Direct*Client` + `box_*_host_ops`)** — compiled `-C opt-level=3`
-//!    from `direct_services.nve.rs` with full `catch_unwind`, `DirectOpsHeader`, `sink_bytes`, and
+//!    from `direct_services.rs` with full `catch_unwind`, `DirectOpsHeader`, `sink_bytes`, and
 //!    enum/bool validation!
 //! 3. **Zero-Waste `wire` (REAL generated `wire::Wire*Client` + `dispatch_*_wire`)** — compiled
-//!    `-C opt-level=3` from `direct_services.nve.rs` over `ByteTransport`!
+//!    `-C opt-level=3` from `direct_services.rs` over `ByteTransport`!
 //! 4. **Legacy `NveBinValue` / `NveHostCallbacks`** — framed `BinWriter` + `BinValueView` + `NveHostCallbacks::invoke`
 
 #[cfg(target_arch = "wasm32")]
@@ -29,7 +29,7 @@ mod native {
         SLOT_CLIPBOARD, ServiceHandle, ServiceSlot, ServiceSlotId, ServiceSlots,
     };
 
-    const DIRECT_SERVICES_SPEC: &str = include_str!("../tests/fixtures/direct_services.nve.rs");
+    const DIRECT_SERVICES_SPEC: &str = include_str!("../tests/fixtures/direct_services.rs");
 
     const SVC_ID: u32 = 0x10BB_0001;
     const METHOD_CLEAR: u32 = 1;

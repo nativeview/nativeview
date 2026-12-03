@@ -22,7 +22,7 @@ use nve_codegen::{
 ///   nested structs, enums, and `NveValue`
 /// - `#[nve_hybrid_view(name = "VideoSurface")]` covering typed `#[prop]` with defaults,
 ///   typed `#[event]`, and imperative `#[method]`
-const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.nve.rs");
+const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 /// A functional fake `<jni.h>` (`JNIEnv` records thrown exceptions), so JNI glue compiles and runs.
 const FAKE_JNI_H: &str = include_str!("fixtures/fake_jni.h");
 
@@ -371,20 +371,26 @@ fn programmatic_rust_dsl_spec_matches_parsed_spec() {
 
 #[test]
 fn rejects_negative_and_malformed_specs() {
-    // 1. Empty spec
+    let wrap = |body: &str| format!("#[nve_hybrid_spec]\npub mod ffi {{\n{body}\n}}\n");
+
+    // 1. Empty spec (both bare file and empty `#[nve_hybrid_spec]` module)
     assert!(matches!(
         parse_hybrid_rust_spec("   // nothing here "),
+        Err(CodegenError::Parse { .. })
+    ));
+    assert!(matches!(
+        parse_hybrid_rust_spec(&wrap("   // nothing here ")),
         Err(CodegenError::Validation(_))
     ));
 
     // 2. Unterminated string literal
     assert!(matches!(
-        parse_hybrid_rust_spec(
+        parse_hybrid_rust_spec(&wrap(
             r#"
             #[nve_hybrid_module(name = "Broken)]
             pub trait BrokenSpec {}
             "#
-        ),
+        )),
         Err(CodegenError::Parse { .. })
     ));
 
@@ -396,58 +402,58 @@ fn rejects_negative_and_malformed_specs() {
 
     // 4. Duplicate struct / enum names
     assert!(matches!(
-        parse_hybrid_rust_spec(
+        parse_hybrid_rust_spec(&wrap(
             r#"
             #[nve_hybrid_enum]
             pub enum Dup { A = 0 }
             #[nve_hybrid_struct]
             pub struct Dup { pub x: i32 }
             "#
-        ),
+        )),
         Err(CodegenError::Validation(_))
     ));
 
     // 5. Unknown type reference
     assert!(matches!(
-        parse_hybrid_rust_spec(
+        parse_hybrid_rust_spec(&wrap(
             r#"
             #[nve_hybrid_module(name = "BadRef")]
             pub trait BadRefSpec {
                 fn go(&self, x: DoesNotExist) -> i32;
             }
             "#
-        ),
+        )),
         Err(CodegenError::Validation(_))
     ));
 
     // 6. Recursive infinite-size value struct (direct cycle A -> B -> A)
-    let cyc = parse_hybrid_rust_spec(
+    let cyc = parse_hybrid_rust_spec(&wrap(
         r#"
         #[nve_hybrid_struct]
         pub struct NodeA { pub b: NodeB }
         #[nve_hybrid_struct]
         pub struct NodeB { pub a: NodeA }
         "#,
-    );
+    ));
     assert!(
         matches!(cyc, Err(CodegenError::Validation(ref m)) if m.contains("cycle")),
         "expected cycle validation error, got {cyc:?}"
     );
 
     // 7. Recursive infinite-size value struct through Option<Self>
-    let opt_cyc = parse_hybrid_rust_spec(
+    let opt_cyc = parse_hybrid_rust_spec(&wrap(
         r#"
         #[nve_hybrid_struct]
         pub struct SelfOpt { pub next: Option<SelfOpt> }
         "#,
-    );
+    ));
     assert!(
         matches!(opt_cyc, Err(CodegenError::Validation(ref m)) if m.contains("cycle")),
         "expected Option<Self> cycle validation error, got {opt_cyc:?}"
     );
 
     // 8. Heap-indirected Vec<Self> breaks value-size cycle and IS allowed
-    let tree_ok = parse_hybrid_rust_spec(
+    let tree_ok = parse_hybrid_rust_spec(&wrap(
         r#"
         #[nve_hybrid_struct]
         pub struct TreeNode {
@@ -455,7 +461,7 @@ fn rejects_negative_and_malformed_specs() {
             pub children: Vec<TreeNode>,
         }
         "#,
-    );
+    ));
     assert!(
         tree_ok.is_ok(),
         "Vec<Self> should be valid, got {tree_ok:?}"
@@ -463,7 +469,7 @@ fn rejects_negative_and_malformed_specs() {
 
     // 9. Invalid prop default type mismatch
     assert!(matches!(
-        parse_hybrid_rust_spec(
+        parse_hybrid_rust_spec(&wrap(
             r#"
             #[nve_hybrid_view(name = "BadView")]
             pub trait BadViewSpec {
@@ -471,7 +477,7 @@ fn rejects_negative_and_malformed_specs() {
                 fn count(&self) -> i32;
             }
             "#
-        ),
+        )),
         Err(CodegenError::Validation(_))
     ));
 
@@ -488,7 +494,7 @@ fn rejects_negative_and_malformed_specs() {
         ..Default::default()
     });
     assert!(matches!(
-        bad_ident.validate(),
+        bad_ident.validate().map_err(CodegenError::from),
         Err(CodegenError::Validation(_))
     ));
 
@@ -500,14 +506,14 @@ fn rejects_negative_and_malformed_specs() {
         "NveValueTree",
         "OwnedBytes",
     ] {
-        let src = format!("#[nve_hybrid_struct]\npub struct {reserved} {{ pub x: u32 }}");
+        let src = wrap(&format!("#[nve_hybrid_struct]\npub struct {reserved} {{ pub x: u32 }}"));
         assert!(
             matches!(parse_hybrid_rust_spec(&src), Err(CodegenError::Validation(ref m)) if m.contains("reserved")),
             "expected reserved error for struct {reserved}"
         );
     }
     for reserved in ["checked_bytes", "to_slice", "require_done"] {
-        let src = format!("#[nve_hybrid_c_fn]\npub extern \"C\" fn {reserved}() -> u32;");
+        let src = wrap(&format!("#[nve_hybrid_c_fn]\npub extern \"C\" fn {reserved}() -> u32;"));
         assert!(
             matches!(parse_hybrid_rust_spec(&src), Err(CodegenError::Validation(ref m)) if m.contains("reserved")),
             "expected reserved error for c_fn {reserved}"
@@ -633,22 +639,25 @@ void _check_instantiation(const NveHybridCryptoVTable* cvt, const NveHybridVideo
     //    `vtable_`/`handle_`/`own`/`take_string`/`take_bytes` as method parameters).
     let shadow_spec = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_struct]
-pub struct RawPod {
-    pub raw: u32,
-}
+#[nve_hybrid_spec]
+pub mod ffi {
+    #[nve_hybrid_struct]
+    pub struct RawPod {
+        pub raw: u32,
+    }
 
-#[nve_hybrid_module(name = "Shadow", binding = "vtable")]
-pub trait ShadowSpec {
-    fn collide(
-        &self,
-        vtable: RawPod,
-        handle: String,
-        own: Vec<u8>,
-        take_string: Vec<i32>,
-        take_bytes: NveValue,
-    ) -> Result<String, String>;
-    fn echo_val(&self, own: Vec<u8>) -> NveValue;
+    #[nve_hybrid_module(name = "Shadow", binding = "vtable")]
+    pub trait ShadowSpec {
+        fn collide(
+            &self,
+            vtable: RawPod,
+            handle: String,
+            own: Vec<u8>,
+            take_string: Vec<i32>,
+            take_bytes: NveValue,
+        ) -> Result<String, String>;
+        fn echo_val(&self, own: Vec<u8>) -> NveValue;
+    }
 }
 "#,
     )
@@ -1316,32 +1325,35 @@ const JNI_TEST_SUPPORT_H: &str = include_str!("fixtures/jni_test_support.h");
 #[test]
 fn explicit_interface_id_and_fixed_layout_static_asserts_work_in_hybrid_pipeline() {
     let spec_src = r#"
-#[repr(C, align(16))]
-#[nve_hybrid_struct(size = 16)]
-pub struct AlignedRect {
-    #[offset(0)]
-    pub x: f32,
-    #[offset(4)]
-    pub y: f32,
-    #[offset(8)]
-    pub w: f32,
-    #[offset(12)]
-    pub h: f32,
-}
+#[nve_hybrid_spec]
+pub mod ffi {
+    #[repr(C, align(16))]
+    #[nve_hybrid_struct(size = 16)]
+    pub struct AlignedRect {
+        #[offset(0)]
+        pub x: f32,
+        #[offset(4)]
+        pub y: f32,
+        #[offset(8)]
+        pub w: f32,
+        #[offset(12)]
+        pub h: f32,
+    }
 
-#[nve_hybrid_module(name = "FixedSurface", binding = "vtable", interface_id = 1)]
-pub trait FixedSurfaceSpec {
-    fn bounds(&self) -> AlignedRect;
-}
+    #[nve_hybrid_module(name = "FixedSurface", binding = "vtable", interface_id = 1)]
+    pub trait FixedSurfaceSpec {
+        fn bounds(&self) -> AlignedRect;
+    }
 
-#[nve_hybrid_module(name = "UserAnalytics")]
-pub trait UserAnalyticsSpec {
-    fn track(&self, code: u32) -> bool;
+    #[nve_hybrid_module(name = "UserAnalytics")]
+    pub trait UserAnalyticsSpec {
+        fn track(&self, code: u32) -> bool;
+    }
 }
 "#;
 
     let spec = parse_hybrid_rust_spec(spec_src).expect("parse fixed interface_id + layout spec");
-    assert_eq!(spec.modules[0].interface_id(), nve_abi::InterfaceId(1));
+    assert_eq!(spec.modules[0].interface_id(), nve_codegen::schema::hybrid::InterfaceId(1));
     assert!(spec.modules[1].interface_id().raw() >= NVE_HYBRID_INTERFACE_ID_BASE);
     assert_eq!(spec.structs[0].align, Some(16));
     assert_eq!(spec.structs[0].expected_size, Some(16));
@@ -1356,9 +1368,12 @@ pub trait UserAnalyticsSpec {
     // Explicit interface_id = 0 must be rejected.
     let zero_id = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_module(name = "InvalidZero", interface_id = 0)]
-pub trait InvalidZeroSpec {
-    fn ping(&self) -> u32;
+#[nve_hybrid_spec]
+pub mod ffi {
+    #[nve_hybrid_module(name = "InvalidZero", interface_id = 0)]
+    pub trait InvalidZeroSpec {
+        fn ping(&self) -> u32;
+    }
 }
 "#,
     );
@@ -1367,13 +1382,16 @@ pub trait InvalidZeroSpec {
     // Duplicate explicit interface_id must be rejected.
     let dup_id = parse_hybrid_rust_spec(
         r#"
-#[nve_hybrid_module(name = "ModA", interface_id = 7)]
-pub trait ModASpec {
-    fn a(&self) -> u32;
-}
-#[nve_hybrid_module(name = "ModB", interface_id = 7)]
-pub trait ModBSpec {
-    fn b(&self) -> u32;
+#[nve_hybrid_spec]
+pub mod ffi {
+    #[nve_hybrid_module(name = "ModA", interface_id = 7)]
+    pub trait ModASpec {
+        fn a(&self) -> u32;
+    }
+    #[nve_hybrid_module(name = "ModB", interface_id = 7)]
+    pub trait ModBSpec {
+        fn b(&self) -> u32;
+    }
 }
 "#,
     );
@@ -1383,24 +1401,27 @@ pub trait ModBSpec {
 #[test]
 fn hybrid_emitters_escape_interpolation_quotes_and_newlines_across_all_6_targets() {
     let adversarial_spec = r#"
-/// Doc line 1
-/// Doc line 2
-#[nve_hybrid_view(name = "SafeBanner")]
-pub trait SafeBannerSpec {
-    #[prop(default = "$HOME/${USER}")]
-    fn env_template(&self) -> String;
+#[nve_hybrid_spec]
+pub mod ffi {
+    /// Doc line 1
+    /// Doc line 2
+    #[nve_hybrid_view(name = "SafeBanner")]
+    pub trait SafeBannerSpec {
+        #[prop(default = "$HOME/${USER}")]
+        fn env_template(&self) -> String;
 
-    #[prop(default = "it's a \\ \"quoted\" \\(swift)\nline2\r\t$price")]
-    fn rich_literal(&self) -> String;
+        #[prop(default = "it's a \\ \"quoted\" \\(swift)\nline2\r\t$price")]
+        fn rich_literal(&self) -> String;
 
-    #[prop(default = -9223372036854775808)]
-    fn min_i64(&self) -> i64;
+        #[prop(default = -9223372036854775808)]
+        fn min_i64(&self) -> i64;
 
-    #[event]
-    fn on_banner(&self, text: String);
+        #[event]
+        fn on_banner(&self, text: String);
 
-    #[method]
-    fn echo(&self, input: &str) -> String;
+        #[method]
+        fn echo(&self, input: &str) -> String;
+    }
 }
 "#;
 

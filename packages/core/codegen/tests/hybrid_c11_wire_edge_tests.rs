@@ -86,7 +86,7 @@ fn multi_module_c11_rust_runtime_parity() {
     ];
     let mut rlibs = Vec::new();
     for (cap_dir, stem, crate_name) in modules {
-        let spec_path = ws.join(format!("packages/modules/{cap_dir}/spec/{stem}.nve.rs"));
+        let spec_path = ws.join(format!("packages/modules/{cap_dir}/src/spec.rs"));
         let spec = parse_hybrid_rust_spec_file(&spec_path).expect("parse module spec");
         let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("rust codegen");
         let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).expect("cpp codegen");
@@ -163,7 +163,7 @@ fn synthetic_edge_cases_c11_rust_runtime_parity() {
 const MULTI_MOD_RUST_BRIDGE: &str = r#"
 use desktop_menu_hybrid as dm;
 use filesystem_hybrid as fs;
-use nve_abi::codec::{ByteReader, ByteSink, ByteWriter};
+use nve_abi::codec::{ByteReader, ByteSink, ByteWriter, NveDecode, NveEncode};
 use system_env_hybrid as se;
 
 fn write_out(src: &[u8], out_ptr: *mut u8, cap: usize) -> usize {
@@ -188,11 +188,18 @@ fn sample_menu_items() -> Vec<dm::MenuItemSpec> {
 fn sample_tray_icon() -> dm::TrayIconSpec {
     dm::TrayIconSpec {
         tray_id: 7,
+        title: "NVE".to_owned(),
         tooltip: "NVE Status".to_owned(),
-        icon_width: 1,
-        icon_height: 1,
-        icon_rgba: vec![0xFF, 0x00, 0x80, 0xFF],
+        accessible_label: "NVE Status Icon".to_owned(),
+        icon_frames: vec![dm::TrayIconFrame {
+            width: 1,
+            height: 1,
+            scale_x100: 200,
+            rgba: vec![0xFF, 0x00, 0x80, 0xFF],
+        }],
         is_template: true,
+        visible: true,
+        menu_on_left_click: false,
         menu_items: sample_menu_items(),
     }
 }
@@ -240,16 +247,16 @@ pub extern "C" fn rust_multi_encode(case_id: u32, out_ptr: *mut u8, cap: usize) 
         0 => {
             let items = sample_menu_items();
             w.put_len(items.len()).unwrap();
-            for it in &items { it.encode_wire(&mut w).unwrap(); }
+            for it in &items { it.encode(&mut w).unwrap(); }
         }
-        1 => sample_tray_icon().encode_wire(&mut w).unwrap(),
-        2 => sample_picker_opts().encode_wire(&mut w).unwrap(),
+        1 => sample_tray_icon().encode(&mut w).unwrap(),
+        2 => sample_picker_opts().encode(&mut w).unwrap(),
         3 => {
             let paths = vec!["/a/one.rs".to_owned(), "/b/two.png".to_owned()];
             w.put_len(paths.len()).unwrap();
             for p in &paths { w.put_str(p).unwrap(); }
         }
-        4 => sample_locale().encode_wire(&mut w).unwrap(),
+        4 => sample_locale().encode(&mut w).unwrap(),
         5 | 6 => {
             let mut captured = Vec::<u8>::new();
             unsafe extern "C" fn cap_fn(
@@ -280,11 +287,11 @@ pub extern "C" fn rust_multi_verify(case_id: u32, ptr: *const u8, len: usize) ->
     let ok = match case_id {
         1 => {
             let mut r = ByteReader::new(bytes);
-            dm::TrayIconSpec::decode_wire(&mut r).ok().filter(|v| *v == sample_tray_icon() && r.finish().is_ok()).is_some()
+            dm::TrayIconSpec::decode(&mut r).ok().filter(|v| *v == sample_tray_icon() && r.finish().is_ok()).is_some()
         }
         2 => {
             let mut r = ByteReader::new(bytes);
-            fs::FilePickerOptions::decode_wire(&mut r).ok().filter(|v| *v == sample_picker_opts() && r.finish().is_ok()).is_some()
+            fs::FilePickerOptions::decode(&mut r).ok().filter(|v| *v == sample_picker_opts() && r.finish().is_ok()).is_some()
         }
         3 => {
             let mut r = ByteReader::new(bytes);
@@ -295,7 +302,7 @@ pub extern "C" fn rust_multi_verify(case_id: u32, ptr: *const u8, len: usize) ->
         }
         4 => {
             let mut r = ByteReader::new(bytes);
-            se::LocaleSnapshot::decode_wire(&mut r).ok().filter(|v| *v == sample_locale() && r.finish().is_ok()).is_some()
+            se::LocaleSnapshot::decode(&mut r).ok().filter(|v| *v == sample_locale() && r.finish().is_ok()).is_some()
         }
         5 => se::decode_system_env_theme_changed(bytes).ok().is_some_and(|e| e.snapshot == sample_theme()),
         6 => se::decode_system_env_locale_changed(bytes).ok().is_some_and(|e| e.locale == sample_locale()),
@@ -379,14 +386,25 @@ int main(void) {
   CHECK(it0.id == 1u && str_eq(it0.label, "File") && it1.id == 2u && str_eq(it1.accelerator, "CmdOrCtrl+S"));
 
   const uint8_t rgba[4] = {0xFFu, 0x00u, 0x80u, 0xFFu};
+  const NveHybridTrayIconFrameView frames[1] = {{1u, 1u, 200u, nve_c11_bytes_view(rgba, sizeof(rgba))}};
   const NveHybridMenuItemSpecView items[2] = {it0, it1};
   const NveHybridTrayIconSpecEncodeView tray = {
-      7u, nve_c11_str_view("NVE Status"), 1u, 1u, nve_c11_bytes_view(rgba, sizeof(rgba)), true, items, 2u};
+      7u,
+      nve_c11_str_view("NVE"),
+      nve_c11_str_view("NVE Status"),
+      nve_c11_str_view("NVE Status Icon"),
+      frames,
+      1u,
+      true,
+      true,
+      false,
+      items,
+      2u};
   CHECK(nve_hybrid_desktop_menu_encode_tray_icon_spec(&w, &tray));
   assert_parity(1u, nve_c11_writer_data(&w), nve_c11_writer_len(&w));
   NveHybridTrayIconSpecDecodeView tray_dec;
   CHECK(nve_hybrid_desktop_menu_decode_tray_icon_spec_exact(nve_c11_writer_data(&w), nve_c11_writer_len(&w), &tray_dec));
-  CHECK(tray_dec.icon_rgba.len == 4u && memcmp(tray_dec.icon_rgba.ptr, rgba, 4u) == 0);
+  CHECK(tray_dec.tray_id == 7u && str_eq(tray_dec.title, "NVE") && tray_dec.visible && !tray_dec.menu_on_left_click);
 
   /* 2. clipboard & secure_store: OptStr / OptBytes _reply, _reply_none, _complete_ok */
   CHECK(nve_mod_clipboard_read_text_reply(&sink_cb, &cap, nve_c11_str_view("hello")) == NVE_MOD_OK);
@@ -460,36 +478,37 @@ int main(void) {
 "#;
 
 const SYNTHETIC_EDGE_SPEC: &str = r#"
-#![nve_hybrid_namespace(name = "edge_case")]
+#[nve_hybrid_macros::nve_hybrid_spec(namespace = "edge_case")]
+pub mod edge_case {
+    #[nve_hybrid_struct]
+    pub struct InnerItem {
+        pub flag: bool,
+        pub label: String,
+    }
 
-#[nve_hybrid_struct]
-pub struct InnerItem {
-    pub flag: bool,
-    pub label: String,
-}
+    #[nve_hybrid_struct]
+    pub struct StatusBox {
+        pub status: NveModStatus,
+        pub opt_val: Option<InnerItem>,
+        pub items: Vec<InnerItem>,
+    }
 
-#[nve_hybrid_struct]
-pub struct StatusBox {
-    pub status: NveModStatus,
-    pub opt_val: Option<InnerItem>,
-    pub items: Vec<InnerItem>,
-}
+    #[nve_hybrid_module(
+        name = "EdgeCase",
+        binding = "direct",
+        impl = "host",
+        interface_id = 0x0055
+    )]
+    pub trait EdgeCaseSpec {
+        fn sync_str_err(&self, items: Vec<InnerItem>) -> Result<String, String>;
+        async fn async_str_err(&self) -> Result<String, String>;
 
-#[nve_hybrid_module(
-    name = "EdgeCase",
-    binding = "direct",
-    impl = "host",
-    interface_id = 0x0055
-)]
-pub trait EdgeCaseSpec {
-    fn sync_str_err(&self, items: Vec<InnerItem>) -> Result<String, String>;
-    async fn async_str_err(&self) -> Result<String, String>;
+        #[event]
+        fn shadowed_event(&self, w: u32, ok: bool, rc: i32, sink: String, target: u64);
 
-    #[event]
-    fn shadowed_event(&self, w: u32, ok: bool, rc: i32, sink: String, target: u64);
-
-    #[event]
-    fn opt_fixed_event(&self, coords: Option<[u32; 4]>);
+        #[event]
+        fn opt_fixed_event(&self, coords: Option<[u32; 4]>);
+    }
 }
 "#;
 

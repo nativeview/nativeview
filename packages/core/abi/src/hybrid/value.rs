@@ -76,3 +76,32 @@ impl NveHybridValue {
         NveValueTree::new(self.as_view())
     }
 }
+
+impl crate::codec::NveEncode for NveHybridValue {
+    #[inline]
+    fn encode<W: crate::codec::ByteSink + ?Sized>(
+        &self,
+        w: &mut W,
+    ) -> Result<(), crate::codec::CodecError> {
+        w.put_bytes_max(&self.bytes, crate::codec::DEFAULT_MAX_BYTES)
+    }
+}
+
+impl crate::codec::NveDecode for NveHybridValue {
+    const MIN_ENCODED_BYTES: usize = 5;
+
+    #[inline]
+    fn decode(r: &mut crate::codec::ByteReader<'_>) -> Result<Self, crate::codec::CodecError> {
+        let raw = r.read_bytes(crate::codec::DEFAULT_MAX_BYTES)?;
+        Self::from_bin(raw.to_vec()).map_err(|err| match err {
+            DecodeError::Truncated => crate::codec::CodecError::Truncated {
+                needed: 1,
+                remaining: 0,
+            },
+            DecodeError::InvalidUtf8 => crate::codec::CodecError::InvalidUtf8,
+            DecodeError::TrailingBytes(n) => crate::codec::CodecError::TrailingBytes(n),
+            DecodeError::MaxDepthExceeded => crate::codec::CodecError::DepthExceeded { max: 64 },
+            _ => crate::codec::CodecError::BadMagic,
+        })
+    }
+}

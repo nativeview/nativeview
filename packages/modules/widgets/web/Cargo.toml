@@ -1,0 +1,25 @@
+[package]
+name = "nve-widgets-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Web DOM & SSR Studio preview adapter for nve-widgets (WidgetWebSystem, WidgetPreviewSurface, WidgetPreviewConfig)"
+
+[dependencies]
+nve-backend-web = { workspace = true }
+nve-engine = { version = "0.1.0", path = "../../../core/engine", default-features = false }
+nve-store = { workspace = true }
+nve-widgets = { workspace = true }
+
+[dev-dependencies]
+nve-tables = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "widgets_web_bench"
+harness = false
+
+[lints]
+workspace = true

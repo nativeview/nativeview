@@ -11,8 +11,7 @@ pub use crate::persistence_guard::{
 };
 use crate::source_files::cfg_test_line_ranges;
 use crate::{
-    DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_cfg_test_attr, is_nve_spec_rs,
-    is_self_invariant_file,
+    DOC_EXCLUDES, RepoIndex, Violation, is_binary_ext, is_cfg_test_attr, is_self_invariant_file,
 };
 
 pub const MAX_PROD_LINES: usize = 650;
@@ -131,30 +130,6 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
         }
     }
     violations
-}
-
-/// True if `rel` is a `*.nve.rs` file placed outside the approved `*/spec/` and
-/// `packages/core/codegen/tests/fixtures/` directories (e.g. under `src/`).
-pub fn is_misplaced_nve_spec_rs(rel: &str) -> bool {
-    rel.ends_with(".nve.rs") && !is_nve_spec_rs(rel)
-}
-
-/// Rejects any tracked `*.nve.rs` file outside `*/spec/` or
-/// `packages/core/codegen/tests/fixtures/` so production `src/*.nve.rs` files can never bypass
-/// workspace AST/size/hygiene invariants.
-pub fn check_nve_spec_rs_locations(idx: &RepoIndex) -> Vec<Violation> {
-    idx.tracked
-        .iter()
-        .filter(|rel| is_misplaced_nve_spec_rs(rel))
-        .map(|rel| {
-            Violation::new(
-                rel,
-                0,
-                rel,
-                "Declarative `.nve.rs` specs must live under `spec/` or `packages/core/codegen/tests/fixtures/` (never under `src/`)",
-            )
-        })
-        .collect()
 }
 
 /// The `@generated` banner line (1-based) of a file that carries one but is not named as generated

@@ -2,7 +2,7 @@
 //! (`packages/modules/video`, `NVE_MOD_VIDEO_SERVICE_ID = 0x001C`, `SLOT_VIDEO = 11`).
 //!
 //! Splits video playback into:
-//! - **Control plane** (`spec/video.nve.rs`, `0x001C`, `surface_scoped = true`): synchronous
+//! - **Control plane** (`src/spec.rs`, `0x001C`, `surface_scoped = true`): synchronous
 //!   Direct-FFI OS service (`DirectVideoClient`, `NveModVideoHostOps`, [`VideoBackend`],
 //!   [`MemoryVideo`]).
 //! - **Presentation & SSR-bootstrap plane** ([`VideoPlayer`], `"nve.video_player"`, 0 commands,
@@ -12,9 +12,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/video_hybrid.generated.rs"));
-}
+pub mod spec;
 
 pub mod memory;
 pub mod policy;
@@ -24,7 +22,7 @@ use std::mem::size_of;
 
 use nve_host_services::{ServiceSlot, ServiceSlotId, SLOT_VIDEO};
 
-pub use generated::{
+pub use spec::{
     box_video_host_ops, decode_video_ended, decode_video_error, decode_video_progress,
     decode_video_ready, decode_video_state_changed, emit_video_ended, emit_video_error,
     emit_video_progress, emit_video_ready, emit_video_state_changed, register_video_wire_bridge,
@@ -40,11 +38,11 @@ pub use policy::{
 };
 pub use table::{VideoPlayer, VideoResizeMode};
 
-pub const EVENT_READY: u32 = generated::NVE_MOD_VIDEO_EVENT_READY;
-pub const EVENT_STATE_CHANGED: u32 = generated::NVE_MOD_VIDEO_EVENT_STATE_CHANGED;
-pub const EVENT_PROGRESS: u32 = generated::NVE_MOD_VIDEO_EVENT_PROGRESS;
-pub const EVENT_ENDED: u32 = generated::NVE_MOD_VIDEO_EVENT_ENDED;
-pub const EVENT_ERROR: u32 = generated::NVE_MOD_VIDEO_EVENT_ERROR;
+pub const EVENT_READY: u32 = spec::NVE_MOD_VIDEO_EVENT_READY;
+pub const EVENT_STATE_CHANGED: u32 = spec::NVE_MOD_VIDEO_EVENT_STATE_CHANGED;
+pub const EVENT_PROGRESS: u32 = spec::NVE_MOD_VIDEO_EVENT_PROGRESS;
+pub const EVENT_ENDED: u32 = spec::NVE_MOD_VIDEO_EVENT_ENDED;
+pub const EVENT_ERROR: u32 = spec::NVE_MOD_VIDEO_EVENT_ERROR;
 
 /// Exact C-ABI POD size in bytes of [`VideoCapabilities`].
 pub const VIDEO_CAPABILITIES_REPR_C_LEN: usize = 8;

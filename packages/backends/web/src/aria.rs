@@ -214,27 +214,44 @@ pub fn visit_aria_attrs_scoped(
     }
 }
 
+/// Returns `true` when stale core ARIA/interaction attribute `attr` may be removed from a live
+/// DOM element (`false` while a registered `WebTableSystem` owns `attr` in `plugin_attrs`).
+#[cfg(any(target_arch = "wasm32", test))]
+#[inline]
+pub(crate) fn should_remove_core_attr(attr: &str, plugin_attrs: &[(String, String)]) -> bool { !plugin_attrs.iter().any(|(k, _)| k == attr) }
+
 /// Synchronizes all 25 WAI-ARIA attributes on a live `wasm32` DOM element, setting every active
-/// attribute via [`visit_accessibility_attrs`] and removing any stale attributes.
+/// attribute via [`visit_accessibility_attrs`] and removing stale attributes not owned by plugins.
 #[cfg(target_arch = "wasm32")]
-pub(crate) fn sync_accessibility_dom_attrs(
-    store: &NodeStore,
-    id: NodeId,
-    el: &web_sys::Element,
-    id_scope: Option<&str>,
-) {
+pub(crate) fn sync_accessibility_dom_attrs(store: &NodeStore, id: NodeId, el: &web_sys::Element, id_scope: Option<&str>, plugin_attrs: &[(String, String)]) {
     let mut present_mask: u32 = 0;
     visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
-        if let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) {
-            present_mask |= 1u32 << idx;
-        }
-        if el.get_attribute(name).as_deref() != Some(val) {
-            let _ = el.set_attribute(name, val);
-        }
+        if let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) { present_mask |= 1u32 << idx; }
+        if el.get_attribute(name).as_deref() != Some(val) { let _ = el.set_attribute(name, val); }
     });
     for (idx, &attr) in ALL_ACCESSIBILITY_ATTRS.iter().enumerate() {
-        if (present_mask & (1u32 << idx)) == 0 && el.has_attribute(attr) {
+        if (present_mask & (1u32 << idx)) == 0 && el.has_attribute(attr) && should_remove_core_attr(attr, plugin_attrs) {
             let _ = el.remove_attribute(attr);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_core_attr_removal_preserves_plugin_owned_aria_and_interaction_attrs() {
+        let plugin_attrs = vec![
+            ("role".to_owned(), "switch".to_owned()),
+            ("aria-checked".to_owned(), "true".to_owned()),
+            ("aria-disabled".to_owned(), "true".to_owned()),
+        ];
+        assert!(!should_remove_core_attr("role", &plugin_attrs));
+        assert!(!should_remove_core_attr("aria-checked", &plugin_attrs));
+        assert!(!should_remove_core_attr("aria-disabled", &plugin_attrs));
+        assert!(should_remove_core_attr("aria-label", &plugin_attrs));
+        assert!(should_remove_core_attr("aria-expanded", &plugin_attrs));
+        assert!(should_remove_core_attr("role", &[]));
     }
 }

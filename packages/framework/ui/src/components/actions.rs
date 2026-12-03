@@ -1,8 +1,9 @@
 //! Action and display components: [`Button`], [`IconButton`], and [`Badge`].
 
-use dioxus_core::EventHandler;
+use dioxus_core::{Attribute, EventHandler};
 use dioxus_core_macro::Props;
 use nve_abi::{FlexAlign, FlexJustify};
+use nve_dioxus::dioxus_elements::events as nve_events;
 use nve_dioxus::prelude::*;
 
 use crate::components::interactive::with_pressable_states;
@@ -76,7 +77,7 @@ fn button_metrics(theme: &Theme, size: ButtonSize) -> (f32, f32, f32, f32, f32) 
 }
 
 /// Accessible button supporting 5 variants, 3 sizes, loading/disabled guards, focus ring,
-/// and `Enter`/`Space` keyboard activation.
+/// declarative [`PressAction`] / `nve_table` composition, and `Enter`/`Space` keyboard activation.
 #[component]
 pub fn Button(
     #[props(default)] variant: ButtonVariant,
@@ -84,6 +85,7 @@ pub fn Button(
     #[props(default)] loading: bool,
     #[props(default)] disabled: bool,
     #[props(default)] on_press: Option<EventHandler<()>>,
+    #[props(default)] action: Option<PressAction>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] accessibility_hint: Option<String>,
     #[props(default)] aria_expanded: Option<String>,
@@ -99,6 +101,7 @@ pub fn Button(
     #[props(default)] popovertargetaction: Option<String>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
     children: Element,
 ) -> Element {
     let theme = use_theme();
@@ -145,20 +148,22 @@ pub fn Button(
 
     let tab_index = if blocked { -1 } else { 0 };
     let html_attr = super::html_tables::html_invoker_table(
-        button_type.clone(),
-        name.clone(),
-        value.clone(),
+        button_type,
+        name,
+        value,
         command,
         commandfor,
         popovertarget,
         popovertargetaction,
     );
+    let action_table = action.as_ref().map(|a| a.table_attr.clone());
+    let merged_table = TableAttr::chain_all([html_attr, action_table, nve_table]);
 
     rsx! {
         ButtonPressable {
             id: id,
             test_id: test_id,
-            html_attr: html_attr,
+            nve_table: merged_table,
             accessibility_label: accessibility_label,
             accessibility_hint: accessibility_hint,
             aria_expanded: aria_expanded,
@@ -168,6 +173,7 @@ pub fn Button(
             tab_index: tab_index,
             nve_style: btn_style,
             on_press: on_press,
+            action: action,
             if loading {
                 text {
                     nve_style: text_style.clone(),
@@ -182,14 +188,36 @@ pub fn Button(
     }
 }
 
-/// Shared button `pressable` primitive: attaches `onkeydown` (`Enter`/`Space` + `stop_propagation`)
-/// strictly on non-WASM targets so `wasm32` relies on native `<button>` activation and keeps zero
-/// idle `InteractionEvent::KeyDown` listeners on pages without shortcuts.
+#[inline]
+fn fire_press(on_press: Option<EventHandler<()>>, action: &Option<PressAction>) {
+    if let Some(handler) = on_press {
+        handler.call(());
+    }
+    if let Some(act) = action {
+        act.call();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[inline]
+fn is_button_activation_key(ev: &KeyEvent) -> bool {
+    let data = ev.data();
+    !data.is_composing
+        && !data.meta
+        && !data.ctrl
+        && !data.alt
+        && matches!(data.key.as_str(), "Enter" | " " | "Space")
+}
+
+/// Shared button `pressable` primitive: attaches `onpress`/`onkeydown` only when an in-process
+/// handler (`on_press` or `action.invoke`) exists so inert / declarative-action buttons keep
+/// `EVENT_CLICK == false`, and attaches `onkeydown` (`Enter`/`Space` + `stop_propagation`) strictly
+/// on non-WASM targets so `wasm32` relies on native `<button>` activation.
 #[component]
 pub(crate) fn ButtonPressable(
     #[props(default)] id: Option<String>,
     #[props(default)] test_id: Option<String>,
-    #[props(default)] html_attr: Option<nve_dioxus::TableAttr>,
+    #[props(default)] nve_table: Option<TableAttr>,
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] accessibility_hint: Option<String>,
     #[props(default)] aria_expanded: Option<String>,
@@ -199,145 +227,55 @@ pub(crate) fn ButtonPressable(
     tab_index: i32,
     nve_style: TypedStyle,
     #[props(default)] on_press: Option<EventHandler<()>>,
+    #[props(default)] action: Option<PressAction>,
     children: Element,
 ) -> Element {
     let tip_ctx = use_tooltip_trigger();
     let merged_desc = merge_aria_describedby(aria_describedby, tip_ctx);
     let styled = apply_tooltip_disabled_pointer_events(nve_style, blocked, tip_ctx);
-    let on_press_click = on_press;
+    let has_handler = on_press.is_some() || action.as_ref().is_some_and(|a| a.invoke.is_some());
 
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let on_press_key = on_press;
-        if let Some(tip) = tip_ctx.filter(|_| !blocked) {
-            return rsx! {
-                pressable {
-                    id: id,
-                    test_id: test_id,
-                    nve_table: html_attr,
-                    accessibility_role: "button",
-                    accessibility_label: accessibility_label,
-                    accessibility_hint: accessibility_hint,
-                    aria_expanded: aria_expanded,
-                    aria_controls: aria_controls,
-                    aria_describedby: merged_desc,
-                    disabled: blocked,
-                    tab_index: tab_index,
-                    nve_style: styled,
-                    onfocus: move |_| tip.on_focus.call(()),
-                    onblur: move |_| tip.on_blur.call(()),
-                    onpress: move |_| {
-                        if let Some(handler) = on_press_click {
-                            handler.call(());
-                        }
-                    },
-                    onkeydown: move |ev: KeyEvent| {
-                        let data = ev.data();
-                        let key = data.key.as_str();
-                        if !data.is_composing
-                            && !data.meta
-                            && !data.ctrl
-                            && !data.alt
-                            && matches!(key, "Enter" | " " | "Space")
-                        {
-                            ev.stop_propagation();
-                            if let Some(handler) = on_press_key {
-                                handler.call(());
-                            }
-                        }
-                    },
-                    {children}
-                }
-            };
-        }
-        rsx! {
-            pressable {
-                id: id,
-                test_id: test_id,
-                nve_table: html_attr,
-                accessibility_role: "button",
-                accessibility_label: accessibility_label,
-                accessibility_hint: accessibility_hint,
-                aria_expanded: aria_expanded,
-                aria_controls: aria_controls,
-                aria_describedby: merged_desc,
-                disabled: blocked,
-                tab_index: tab_index,
-                nve_style: styled,
-                onpress: move |_| {
-                    if !blocked && let Some(handler) = on_press_click {
-                        handler.call(());
-                    }
-                },
-                onkeydown: move |ev: KeyEvent| {
-                    let data = ev.data();
-                    let key = data.key.as_str();
-                    if !blocked
-                        && !data.is_composing
-                        && !data.meta
-                        && !data.ctrl
-                        && !data.alt
-                        && matches!(key, "Enter" | " " | "Space")
-                    {
-                        ev.stop_propagation();
-                        if let Some(handler) = on_press_key {
-                            handler.call(());
-                        }
-                    }
-                },
-                {children}
-            }
+    let mut listeners: Vec<Attribute> = Vec::new();
+    if let Some(tip) = tip_ctx {
+        // Push `onblur` first so `[onblur]`, `[onblur, onfocus]`, and `[onblur, onfocus, onpress,
+        // onkeydown]` form strict prefixes — Dioxus diffs `..listeners` positionally, so keeping
+        // `onblur` at index 0 prevents a trailing remove from clobbering it when `blocked` toggles.
+        listeners.push(nve_events::onblur(move |_| tip.on_blur.call(())));
+        if !blocked {
+            listeners.push(nve_events::onfocus(move |_| tip.on_focus.call(())));
         }
     }
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(tip) = tip_ctx.filter(|_| !blocked) {
-            return rsx! {
-                pressable {
-                    id: id,
-                    test_id: test_id,
-                    nve_table: html_attr,
-                    accessibility_role: "button",
-                    accessibility_label: accessibility_label,
-                    accessibility_hint: accessibility_hint,
-                    aria_expanded: aria_expanded,
-                    aria_controls: aria_controls,
-                    aria_describedby: merged_desc,
-                    disabled: blocked,
-                    tab_index: tab_index,
-                    nve_style: styled,
-                    onfocus: move |_| tip.on_focus.call(()),
-                    onblur: move |_| tip.on_blur.call(()),
-                    onpress: move |_| {
-                        if let Some(handler) = on_press_click {
-                            handler.call(());
-                        }
-                    },
-                    {children}
+    if has_handler && !blocked {
+        let action_click = action.clone();
+        listeners.push(nve_events::onpress(move |_| fire_press(on_press, &action_click)));
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let action_key = action;
+            listeners.push(nve_events::onkeydown(move |ev: KeyEvent| {
+                if is_button_activation_key(&ev) {
+                    ev.stop_propagation();
+                    fire_press(on_press, &action_key);
                 }
-            };
+            }));
         }
-        rsx! {
-            pressable {
-                id: id,
-                test_id: test_id,
-                nve_table: html_attr,
-                accessibility_role: "button",
-                accessibility_label: accessibility_label,
-                accessibility_hint: accessibility_hint,
-                aria_expanded: aria_expanded,
-                aria_controls: aria_controls,
-                aria_describedby: merged_desc,
-                disabled: blocked,
-                tab_index: tab_index,
-                nve_style: styled,
-                onpress: move |_| {
-                    if !blocked && let Some(handler) = on_press_click {
-                        handler.call(());
-                    }
-                },
-                {children}
-            }
+    }
+
+    rsx! {
+        pressable {
+            id: id,
+            test_id: test_id,
+            nve_table: nve_table,
+            accessibility_role: "button",
+            accessibility_label: accessibility_label,
+            accessibility_hint: accessibility_hint,
+            aria_expanded: aria_expanded,
+            aria_controls: aria_controls,
+            aria_describedby: merged_desc,
+            disabled: blocked,
+            tab_index: tab_index,
+            nve_style: styled,
+            ..listeners,
+            {children}
         }
     }
 }
@@ -352,6 +290,7 @@ pub fn IconButton(
     #[props(default)] loading: bool,
     #[props(default)] disabled: bool,
     #[props(default)] on_press: Option<EventHandler<()>>,
+    #[props(default)] action: Option<PressAction>,
     #[props(default)] accessibility_hint: Option<String>,
     #[props(default)] aria_expanded: Option<String>,
     #[props(default)] aria_controls: Option<String>,
@@ -366,6 +305,7 @@ pub fn IconButton(
     #[props(default)] popovertargetaction: Option<String>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
     #[props(default)] children: Option<Element>,
 ) -> Element {
     let theme = use_theme();
@@ -421,20 +361,22 @@ pub fn IconButton(
 
     let tab_index = if blocked { -1 } else { 0 };
     let html_attr = super::html_tables::html_invoker_table(
-        button_type.clone(),
-        name.clone(),
-        value.clone(),
+        button_type,
+        name,
+        value,
         command,
         commandfor,
         popovertarget,
         popovertargetaction,
     );
+    let action_table = action.as_ref().map(|a| a.table_attr.clone());
+    let merged_table = TableAttr::chain_all([html_attr, action_table, nve_table]);
 
     rsx! {
         ButtonPressable {
             id: id,
             test_id: test_id,
-            html_attr: html_attr,
+            nve_table: merged_table,
             accessibility_label: Some(accessibility_label),
             accessibility_hint: accessibility_hint,
             aria_expanded: aria_expanded,
@@ -444,6 +386,7 @@ pub fn IconButton(
             tab_index: tab_index,
             nve_style: btn_style,
             on_press: on_press,
+            action: action,
             if loading {
                 text { nve_style: text_style, "..." }
             } else if let Some(child) = children {
@@ -463,6 +406,7 @@ pub fn Badge(
     #[props(default)] accessibility_label: Option<String>,
     #[props(default)] test_id: Option<String>,
     #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
 ) -> Element {
     let theme = use_theme();
     let ControlColors { bg, fg, border: border_color, .. } = badge_colors(&theme, variant);
@@ -499,6 +443,7 @@ pub fn Badge(
     rsx! {
         view {
             test_id: test_id,
+            nve_table: nve_table,
             accessibility_role: "status",
             accessibility_label: accessibility_label,
             nve_style: pill_style,

@@ -13,8 +13,13 @@ use dioxus_core::{
 use dioxus_core_macro::{component, Props};
 use nve_dioxus::rsx;
 use dioxus_signals::{ReadableExt, Signal, WritableExt};
-use nve_query::{Clock, QueryClient, QueryClientConfig, QueryHandle, QuerySlotId, Shared};
-use nve_rpc::{BoxFuture, CborCodec, RawCall, RawReply, Transport, TransportError};
+use nve_query::{
+    Clock, OptimisticHandle, OptimisticTx, QueryClient, QueryClientConfig, QueryHandle,
+    QuerySlotId, Shared,
+};
+use nve_rpc::{
+    Action, BoxFuture, CborCodec, Procedure, RawCall, RawReply, RpcCodec, Transport, TransportError,
+};
 
 use crate::sleep::{default_sleep_callback, SleepHandle};
 use crate::suspense::SuspenseIdAllocator;
@@ -41,6 +46,23 @@ impl Transport for DynTransport {
 
 /// Concrete transport-erased [`QueryClient`] used inside [`QueryClientProvider`] and UI hooks.
 pub type ErasedQueryClient = QueryClient<DynTransport, CborCodec>;
+
+/// Pre-spawn RAII guard rolling back an optimistic layer if its provider-scoped task is dropped
+/// before first poll (e.g. provider unmount).
+pub(crate) struct OptimisticDropGuard {
+    pub(crate) client: ErasedQueryClient,
+    pub(crate) handle: Option<OptimisticHandle>,
+}
+
+impl Drop for OptimisticDropGuard {
+    fn drop(&mut self) {
+        if let Some(handle) = self.handle.take()
+            && handle.touched_count() > 0
+        {
+            self.client.rollback_optimistic(&handle);
+        }
+    }
+}
 
 /// Creates an interactive [`ErasedQueryClient`] backed by any native [`Transport`] and
 /// [`nve_query::SystemClock`].
@@ -230,6 +252,38 @@ impl DioxusQueryBridge {
     #[inline]
     pub(crate) fn sleep_ms(&self, ms: u32) -> BoxFuture<'static, ()> {
         self.sleep.sleep_ms(ms)
+    }
+
+    /// Applies `optimistic` synchronously on the caller's click frame, arms a pre-spawn rollback
+    /// guard, and spawns `execute_action_with_handle::<P>` inside [`QueryClientProvider`]'s scope
+    /// so unmounting the triggering leaf control never cancels the in-flight RPC.
+    ///
+    /// Returns `false` (without applying optimistic state) if the provider is already unmounted.
+    pub fn run_optimistic_action<P, Opt>(&self, args: P::Args, optimistic: Opt) -> bool
+    where
+        P: Procedure<Effect = Action>,
+        CborCodec: RpcCodec<P::Args> + RpcCodec<P::Output> + RpcCodec<P::Error>,
+        Opt: FnOnce(&mut OptimisticTx<'_, CborCodec>),
+    {
+        if !self.slots.borrow().alive {
+            return false;
+        }
+        let client = self.client.clone();
+        let opt_handle = client.apply_optimistic(optimistic);
+        if opt_handle.touched_count() > 0 {
+            self.flush_dirty_slots();
+        }
+        let mut opt_guard = OptimisticDropGuard {
+            client: client.clone(),
+            handle: Some(opt_handle),
+        };
+        self.spawn_in_provider(async move {
+            let Some(handle) = opt_guard.handle.take() else {
+                return;
+            };
+            let _ = client.execute_action_with_handle::<P>(&args, handle).await;
+        })
+        .is_some()
     }
 
     /// Spawns a future inside [`QueryClientProvider`]'s scope (registered in `spawned_tasks`) so

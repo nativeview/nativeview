@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{NveDirectEventSink, NveModStatus, SurfaceToken};
 
-use crate::generated::{
+use crate::spec::{
     emit_web_view_error, emit_web_view_load_end, emit_web_view_load_start, emit_web_view_message,
     WebViewAsyncBackend, WebViewBackend, WebViewCapabilities, WebViewConfig,
     WebViewNavigationState,

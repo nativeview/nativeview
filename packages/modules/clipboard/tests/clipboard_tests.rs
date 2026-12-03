@@ -2,10 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_clipboard::generated::wire::{
+use nve_clipboard::spec::wire::{
     dispatch_clipboard_wire, dispatch_clipboard_wire_async, WireClipboardClient,
 };
-use nve_clipboard::generated::{
+use nve_clipboard::spec::{
     ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend,
 };
 use nve_clipboard::{

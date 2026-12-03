@@ -117,13 +117,14 @@ fn no_oversized_retry_cache() {
     );
 }
 
-/// Enforces [INV:direct-ffi-specs-discovered]: every `.nve.rs` capability spec under
-/// `packages/modules` is found by `nve codegen abi`'s discovery, with its Swift target metadata.
+/// Enforces [INV:direct-ffi-specs-discovered]: zero legacy `.nve.rs` files, every
+/// `#[nve_hybrid_spec]` under `packages/modules` lives at `packages/modules/<cap>/src/spec.rs`
+/// with its Swift target metadata, and zero capability modules depend on `nve-codegen`.
 #[test]
 fn direct_ffi_specs_discovered() {
     let idx = repo_index();
     assert_no_violations(
-        "Every module `.nve.rs` spec is discovered by `nve codegen abi`",
+        "Every module `src/spec.rs` Direct-FFI spec is discovered by `nve codegen abi` with zero `nve-codegen` deps",
         &direct_ffi_guard::check_direct_ffi_specs_discovered(idx),
     );
 }

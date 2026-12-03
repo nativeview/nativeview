@@ -2,6 +2,7 @@
 // Consumers: `includeBuild("../../packages/core/host-java")` + `implementation("dev.nve:nve-host-java")`.
 plugins {
     `java-library`
+    `java-test-fixtures`
 }
 
 group = "dev.nve"

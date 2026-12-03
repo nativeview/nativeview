@@ -9,7 +9,7 @@
 
 use std::cmp::Ordering;
 
-use crate::generated::{
+use crate::spec::{
     CameraConstraint, CameraConstraintKind, CameraDeviceInfo, CameraFormatInfo, CameraLensKind,
     CameraPosition, CameraStabilizationMode,
 };

@@ -196,14 +196,14 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         _ => panic!("expected Codegen Abi --check"),
     }
 
-    match Cli::try_parse_from(["nve", "codegen", "hybrid", "specs/crypto.nve.rs"])
+    match Cli::try_parse_from(["nve", "codegen", "hybrid", "specs/crypto.rs"])
         .unwrap()
         .command
     {
         Commands::Codegen {
             action: CodegenAction::Hybrid { spec, target, out },
         } => {
-            assert_eq!(spec, PathBuf::from("specs/crypto.nve.rs"));
+            assert_eq!(spec, PathBuf::from("specs/crypto.rs"));
             assert_eq!(target, "all");
             assert_eq!(out, PathBuf::from("generated/hybrid"));
         }

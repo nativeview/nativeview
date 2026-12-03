@@ -4,16 +4,16 @@
 //! - [`abi`]: Askama-rendered host ABI data (Core + Scene ABI, word-table field specs, golden
 //!   XXH64 vectors) for the static `packages/core/host-*` runtimes.
 //! - [`schema`]: Intermediate representations and validation (`export`, `hybrid`).
-//! - [`frontend`]: Input specification parsers (`rn_spec`, and `hybrid_spec` on `syn` 2).
+//! - [`frontend`]: Input specification parsers (`rn_spec`, and `hybrid_spec` via `nve-hybrid-spec`).
 //! - [`targets`]: Output-language code emitters (`c_cpp`, `rust`, `swift`, `kotlin_java`, `dart`,
 //!   `typescript`) plus unified multi-target dispatchers.
 //!
-//! - [`direct_specs`]: discovery of the `packages/modules/*/spec/*.nve.rs` Direct-FFI specs and
+//! - [`direct_specs`]: discovery of the `packages/modules/*/src/spec.rs` Direct-FFI specs and
 //!   their module-leaf layout.
 //!
-//! Dependencies: `nve-abi` / `nve-hash` (ABI descriptors, XXH64), `serde` derives on the IR,
-//! `askama` (templates), `syn` / `proc-macro2` (the hybrid spec frontend) and `toml` (module
-//! `[package.metadata.nve]` for spec discovery). Reading specs
+//! Dependencies: `nve-abi` / `nve-hash` (ABI descriptors, XXH64), `nve-hybrid-spec` (the hybrid
+//! spec IR, `syn` 2 frontend, and Rust emitter), `serde` derives on the IR, `askama` (templates),
+//! and `toml` (module `[package.metadata.nve]` for spec discovery). Reading specs
 //! from JSON files is the CLI's job (`nve-cli`), so this crate never links `serde_json`.
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
@@ -23,10 +23,34 @@ pub mod direct_specs;
 pub mod embedded_templates;
 pub mod error;
 pub mod frontend;
-pub mod naming;
+pub use nve_hybrid_spec::naming;
 pub mod schema;
 pub mod targets;
-pub(crate) mod writer;
+pub(crate) use nve_hybrid_spec::writer;
+
+// Compile-time locks keeping `nve-hybrid-spec`'s self-contained ABI constants identical to `nve-abi`.
+const _: () = {
+    assert!(nve_hybrid_spec::NVE_HYBRID_ABI_VERSION == nve_abi::hybrid::NVE_HYBRID_ABI_VERSION);
+
+    let all = nve_abi::NveModStatus::ALL;
+    let reserved = nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES;
+    let mut reserved_idx = 0;
+    let mut i = 0;
+    while i < all.len() {
+        let status = all[i];
+        let code = status.as_i32();
+        if nve_abi::is_batch_protocol_status(status) {
+            assert!(reserved_idx < reserved.len());
+            assert!(reserved[reserved_idx].0 == code);
+            assert!(nve_hybrid_spec::reserved_batch_protocol_status_name(code).is_some());
+            reserved_idx += 1;
+        } else {
+            assert!(nve_hybrid_spec::reserved_batch_protocol_status_name(code).is_none());
+        }
+        i += 1;
+    }
+    assert!(reserved_idx == reserved.len());
+};
 
 use std::path::Path;
 
@@ -169,19 +193,37 @@ pub fn export_all_targets(
     Ok(outputs)
 }
 
-/// Queries `pkg-config --cflags` and `--libs` for `pkg` when building native OS module cores in
-/// `build.rs`. Returns `None` if `pkg-config` or the package is absent.
-pub fn probe_pkg_config(pkg: &str) -> Option<(Vec<String>, Vec<String>)> {
-    let run = |flag: &str| -> Option<Vec<String>> {
-        let out = std::process::Command::new("pkg-config")
-            .args([flag, pkg])
-            .output()
-            .ok()?;
-        out.status.success().then_some(out.stdout).and_then(|b| {
-            String::from_utf8(b)
-                .ok()
-                .map(|s| s.split_whitespace().map(str::to_owned).collect())
-        })
-    };
-    Some((run("--cflags")?, run("--libs")?))
+#[cfg(test)]
+mod hybrid_spec_parity_tests {
+    #[test]
+    fn reserved_batch_protocol_statuses_match_nve_abi() {
+        let mut expected = Vec::new();
+        for status in nve_abi::NveModStatus::ALL {
+            if nve_abi::is_batch_protocol_status(status) {
+                expected.push((status.as_i32(), format!("{status:?}")));
+            }
+        }
+        let actual: Vec<(i32, String)> = nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES
+            .iter()
+            .map(|&(code, name)| (code, name.to_owned()))
+            .collect();
+        assert_eq!(
+            actual, expected,
+            "nve-hybrid-spec RESERVED_BATCH_PROTOCOL_STATUSES drifted from nve_abi::is_batch_protocol_status"
+        );
+        for &(code, name) in nve_hybrid_spec::RESERVED_BATCH_PROTOCOL_STATUSES {
+            assert_eq!(
+                nve_hybrid_spec::reserved_batch_protocol_status_name(code),
+                Some(name)
+            );
+        }
+        for status in nve_abi::NveModStatus::ALL {
+            if !nve_abi::is_batch_protocol_status(status) {
+                assert_eq!(
+                    nve_hybrid_spec::reserved_batch_protocol_status_name(status.as_i32()),
+                    None
+                );
+            }
+        }
+    }
 }

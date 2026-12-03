@@ -20,7 +20,7 @@ pub(crate) enum NewAction {
         /// `android`, `cxx`, `dart` (Direct-FFI host leaves, need `--spec direct`).
         #[arg(long, value_delimiter = ',')]
         leaves: Vec<Leaf>,
-        /// Add a Direct-FFI host interface spec (`spec/<cap>.nve.rs`).
+        /// Add a Direct-FFI host interface spec (`src/spec.rs`).
         #[arg(long)]
         spec: Option<SpecKind>,
         /// Repository root to scaffold into.
@@ -95,6 +95,6 @@ fn new_module(cap: String, summary: String, leaves: Vec<Leaf>, spec: Option<Spec
     let packages: Vec<String> = plan.crate_names().iter().map(|c| format!("-p {c}")).collect();
     println!("\nnext: cargo test {}", packages.join(" "));
     if request.direct_spec {
-        println!("      cargo run -p nve-cli -- codegen abi   # host bindings of spec/{}.nve.rs", plan.name.snake);
+        println!("      cargo run -p nve-cli -- codegen abi   # host bindings of packages/modules/{}/src/spec.rs", plan.name.kebab);
     }
 }

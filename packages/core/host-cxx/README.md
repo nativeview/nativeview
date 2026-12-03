@@ -32,6 +32,7 @@ keys, and field specs.
 | `tests/support/nve/host/testing/scripted_app.hpp` | C++20 (tests) | `ScriptedApp`: a C ABI app whose frames a test writes, recording dispatched events (shared by every host suite) |
 | `tests/support/nve/host/testing/loopback_pair_server.hpp` | C++20 (tests) | `LoopbackPairServer`: in-process `ws://` pairing server (handshake, HelloAck, queued `NVE2` keyframes) for live paired round trips (POSIX + Winsock) |
 | `nve/host/jni.hpp` | C++20 (+ `<jni.h>`) | CheckJNI-clean helpers of the generated JNI glue: `throw_java_exception`, strict `direct_buffer_span`, `to_jbyte_array`, and UTF-16 (never Modified UTF-8) `utf8_of` / `java_string` |
+| `nve/host/jni_frame_packer.hpp` | C++20 (+ `<jni.h>`) | Shared `CachedDirectBuffer` and `JniFramePacker` packing validated `(SceneReader, NveSceneView)` frames into the generated `NveJniFrame` layout (`hosts/android-shell` and `NveWidgetsAndroid`) |
 
 `BinWriter` records `InvalidUtf8` for strings that are not well-formed UTF-8, and `TooLarge` for a
 length above `u32`; a rejected write leaves no bytes at all. `end(mark)` records `InvalidMark`

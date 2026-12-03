@@ -37,7 +37,22 @@ pub fn build_host_swift(dir: &Path, extra: &[&str]) -> SwiftHost {
     let include = dir.join("include");
     write_generated_c_abi_headers(&include);
     let host_cxx = workspace_root().join("packages/core/host-cxx/include/module.modulemap");
-    std::fs::copy(host_cxx, include.join("module.modulemap")).expect("copy CNveAbi module map");
+    let raw_map = std::fs::read_to_string(&host_cxx).expect("read CNveAbi module map");
+    let filtered_map: String = raw_map
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("header \"")
+                && let Some(rel) = rest.strip_suffix('"')
+            {
+                return include.join(rel).is_file();
+            }
+            true
+        })
+        .map(|line| format!("{line}\n"))
+        .collect();
+    std::fs::write(include.join("module.modulemap"), filtered_map)
+        .expect("write CNveAbi module map");
 
     let sources = dir.join("host-swift");
     let pkg = workspace_root().join("packages/core/host-swift/Sources");

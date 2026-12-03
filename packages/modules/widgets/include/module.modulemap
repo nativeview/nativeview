@@ -1,0 +1,4 @@
+module CNveWidgetsScene [system] {
+  header "nve_widgets_scene.h"
+  export *
+}

@@ -322,17 +322,24 @@ pub(crate) fn use_choice_form_value(
 
 /// Native checkable form field (checkbox, switch): submits `value` (default `"on"`, like HTML)
 /// while checked and is omitted from the submission while unchecked; a restored draft re-applies
-/// the checked state through `on_change`.
+/// the checked state through `on_change` (or `action.invoke` when `on_change` is unset).
 #[component]
 pub(crate) fn CheckedFormField(
     name: String,
     checked: bool,
     #[props(default)] value: Option<String>,
     #[props(default)] on_change: Option<EventHandler<bool>>,
+    #[props(default)] action: Option<ToggleAction>,
 ) -> Element {
     let submitted = if checked { value.as_deref().unwrap_or("on") } else { "" };
     let draft = use_form_value(Some(&name), submitted, true);
-    apply_restored_draft(draft.map(|d| !d.is_empty()), on_change);
+    if let Some(restored) = draft.map(|d| !d.is_empty()) {
+        if let Some(handler) = on_change {
+            dioxus_core::queue_effect(move || handler.call(restored));
+        } else if let Some(invoke) = action.and_then(|a| a.invoke) {
+            dioxus_core::queue_effect(move || invoke(restored));
+        }
+    }
     rsx! {
         if checked {
             HiddenInput { name, value: submitted.to_owned() }

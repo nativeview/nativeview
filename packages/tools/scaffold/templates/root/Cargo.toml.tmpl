@@ -6,24 +6,24 @@ license.workspace = true
 description = "{{summary}}"
 {{#direct}}
 
-# `nve codegen abi` discovers `spec/{{snake}}.nve.rs` and emits the Swift bindings into this target.
+# `nve codegen abi` discovers `src/spec.rs` and emits the Swift bindings into this target.
 [package.metadata.nve]
 swift_target = "Nve{{pascal}}Apple"
 {{/direct}}
 
 [dependencies]
 nve-abi = { workspace = true }
+{{#direct}}
+nve-hybrid-macros = { workspace = true }
+{{/direct}}
 {{#table}}
 nve-store = { workspace = true }
 {{/table}}
-{{#direct}}
+{{#os_native}}
 
 [build-dependencies]
-{{#os_native}}
-cc = { workspace = true }
+nve-module-build = { workspace = true }
 {{/os_native}}
-nve-codegen = { workspace = true }
-{{/direct}}
 
 [dev-dependencies]
 nve-test-support = { workspace = true }

@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use dioxus_core::{Element, provide_root_context, try_consume_context, use_hook};
 use nve_abi::HostServiceId;
-use nve_clipboard::generated::ClipboardBackend as DirectClipboardOps;
+use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
 use nve_clipboard::{ClipboardBackend, DirectClipboardClient};
-use nve_desktop_menu::generated::DesktopMenuBackend as DirectDesktopMenuOps;
+use nve_desktop_menu::spec::DesktopMenuBackend as DirectDesktopMenuOps;
 use nve_desktop_menu::{
     ContextMenuRequest, DesktopMenuBackend, DesktopMenuCapabilities, DesktopMenuEvent,
     DirectDesktopMenuClient, EVENT_MENU_ACTION, MenuItemPatch, MenuItemSpec,
@@ -17,19 +17,18 @@ use nve_desktop_menu::{
 };
 use nve_dioxus::prelude::*;
 use nve_dioxus::{DirectHostHandle, use_direct_event, use_direct_host};
-use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
 use nve_haptics::{DirectHapticsClient, HapticsBackend, ImpactStyle, NotificationHaptic};
 use nve_host_services::{ServiceError, ServiceSlots};
-use nve_linking::generated::LinkingBackend as DirectLinkingOps;
+use nve_linking::spec::LinkingBackend as DirectLinkingOps;
 use nve_linking::{
     DirectLinkingClient, EVENT_URL_RECEIVED, LinkingBackend, MAX_PENDING_URLS,
     NVE_MOD_LINKING_SERVICE_ID, validate_linking_url,
 };
 #[cfg(feature = "secure-store")]
-use nve_secure_store::generated::SecureStoreBackend as DirectSecureStoreOps;
+use nve_secure_store::spec::SecureStoreBackend as DirectSecureStoreOps;
 #[cfg(feature = "secure-store")]
 use nve_secure_store::{DirectSecureStoreClient, SecureStoreBackend};
-use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
+use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nve_system_env::{
     DirectSystemEnvClient, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
     NVE_MOD_SYSTEM_ENV_SERVICE_ID, SystemEnvBackend, ThemeSnapshot,

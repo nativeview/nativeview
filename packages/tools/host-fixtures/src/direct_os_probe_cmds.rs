@@ -4,20 +4,20 @@
 use std::sync::Arc;
 
 use nve_abi::{BinWriter, NveModStatus, NvePropsRef};
-use nve_clipboard::generated::ClipboardBackend as _;
+use nve_clipboard::spec::ClipboardBackend as _;
 use nve_clipboard::{ClipboardAsyncBackend as _, DirectClipboardClient};
-use nve_filesystem::generated::FilesystemBackend as _;
+use nve_filesystem::spec::FilesystemBackend as _;
 use nve_filesystem::{
     DirectFilesystemClient, FileFilter, FilePickerOptions, FilesystemAsyncBackend as _,
     SaveFileOptions, StandardPathKind,
 };
-use nve_haptics::generated::HapticsBackend as _;
+use nve_haptics::spec::HapticsBackend as _;
 use nve_haptics::{DirectHapticsClient, ImpactStyle, NotificationHaptic};
-use nve_linking::generated::LinkingBackend as _;
+use nve_linking::spec::LinkingBackend as _;
 use nve_linking::DirectLinkingClient;
-use nve_secure_store::generated::SecureStoreBackend as _;
+use nve_secure_store::spec::SecureStoreBackend as _;
 use nve_secure_store::DirectSecureStoreClient;
-use nve_system_env::generated::SystemEnvBackend as _;
+use nve_system_env::spec::SystemEnvBackend as _;
 use nve_system_env::DirectSystemEnvClient;
 
 use super::{status_code, status_code_val, text_direction_u8, AsyncModuleKind, DirectOsProbeApp};
@@ -159,7 +159,7 @@ impl DirectOsProbeApp {
             return;
         };
         let raw_kind = props.get("kind").and_then(|v| v.as_i64()).unwrap_or(3) as u8;
-        let kind = StandardPathKind::from_u8(raw_kind).unwrap_or(StandardPathKind::Temp);
+        let kind = StandardPathKind::try_from_u8(raw_kind).unwrap_or(StandardPathKind::Temp);
         let res = client.standard_path(kind);
         let mut w = BinWriter::with_capacity(128);
         w.map(|m| match &res {
@@ -458,8 +458,8 @@ impl DirectOsProbeApp {
             m.key("theme_status")
                 .i64(i64::from(status_code_val(&theme_res)));
             if let Ok(t) = theme_res {
-                m.key("color_scheme").i64(i64::from(t.color_scheme.to_u8()));
-                m.key("contrast").i64(i64::from(t.contrast.to_u8()));
+                m.key("color_scheme").i64(i64::from(t.color_scheme.as_u8()));
+                m.key("contrast").i64(i64::from(t.contrast.as_u8()));
                 m.key("reduced_motion").bool(t.reduced_motion);
                 m.key("reduced_transparency").bool(t.reduced_transparency);
                 m.key("accent_rgba").i64(i64::from(t.accent_rgba));

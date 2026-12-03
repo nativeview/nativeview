@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use nve_abi::{NveDirectEventSink, SurfaceToken};
 use nve_host_services::ServiceError;
 
-use crate::generated::{
+use crate::spec::{
     emit_camera_session_state_changed, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo,
     CameraPermissionState, CameraSessionConfig, CameraSessionState, CameraTorchMode,
     CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat, PhotoCaptureOptions, RecordedVideo,

@@ -1,6 +1,6 @@
 //! Platform-universal multi-surface lifecycle, process presence, anchored flyout, and display
 //! capability module (`NVE_MOD_APP_SCENE_SERVICE_ID = 0x001A`, `SLOT_APP_SCENE = 9`) backed by
-//! `spec/app_scene.nve.rs`.
+//! `src/spec.rs`.
 //!
 //! Provides:
 //! - Wire-free Direct-FFI ops ([`NveModAppSceneHostOps`] / [`DirectAppSceneClient`]).
@@ -13,9 +13,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/app_scene_hybrid.generated.rs"));
-}
+pub mod spec;
 
 pub mod convert;
 pub mod coordinator;
@@ -26,7 +24,7 @@ pub mod validate;
 
 use std::sync::Arc;
 
-pub use generated::{
+pub use spec::{
     box_app_scene_host_ops, decode_app_scene_displays_changed, decode_app_scene_presence_changed,
     decode_app_scene_surface_bounds_changed, decode_app_scene_surface_lifecycle,
     decode_app_scene_surface_state_changed, emit_app_scene_displays_changed,
@@ -60,29 +58,29 @@ use nve_abi::{NveModStatus, OwnedHostOps, SurfaceId};
 use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_APP_SCENE};
 use nve_interop::WindowFlags;
 
-pub const METHOD_CAPABILITIES: u32 = generated::NVE_MOD_APP_SCENE_METHOD_CAPABILITIES;
-pub const METHOD_SET_APP_PRESENCE: u32 = generated::NVE_MOD_APP_SCENE_METHOD_SET_APP_PRESENCE;
-pub const METHOD_SET_APP_BADGE: u32 = generated::NVE_MOD_APP_SCENE_METHOD_SET_APP_BADGE;
-pub const METHOD_REQUEST_APP_QUIT: u32 = generated::NVE_MOD_APP_SCENE_METHOD_REQUEST_APP_QUIT;
-pub const METHOD_OPEN_SURFACE: u32 = generated::NVE_MOD_APP_SCENE_METHOD_OPEN_SURFACE;
-pub const METHOD_TOGGLE_SURFACE: u32 = generated::NVE_MOD_APP_SCENE_METHOD_TOGGLE_SURFACE;
-pub const METHOD_CLOSE_SURFACE: u32 = generated::NVE_MOD_APP_SCENE_METHOD_CLOSE_SURFACE;
-pub const METHOD_FOCUS_SURFACE: u32 = generated::NVE_MOD_APP_SCENE_METHOD_FOCUS_SURFACE;
-pub const METHOD_SET_SURFACE_TITLE: u32 = generated::NVE_MOD_APP_SCENE_METHOD_SET_SURFACE_TITLE;
-pub const METHOD_SET_SURFACE_BOUNDS: u32 = generated::NVE_MOD_APP_SCENE_METHOD_SET_SURFACE_BOUNDS;
-pub const METHOD_SET_SURFACE_STATE: u32 = generated::NVE_MOD_APP_SCENE_METHOD_SET_SURFACE_STATE;
-pub const METHOD_REANCHOR_FLYOUT: u32 = generated::NVE_MOD_APP_SCENE_METHOD_REANCHOR_FLYOUT;
+pub const METHOD_CAPABILITIES: u32 = spec::NVE_MOD_APP_SCENE_METHOD_CAPABILITIES;
+pub const METHOD_SET_APP_PRESENCE: u32 = spec::NVE_MOD_APP_SCENE_METHOD_SET_APP_PRESENCE;
+pub const METHOD_SET_APP_BADGE: u32 = spec::NVE_MOD_APP_SCENE_METHOD_SET_APP_BADGE;
+pub const METHOD_REQUEST_APP_QUIT: u32 = spec::NVE_MOD_APP_SCENE_METHOD_REQUEST_APP_QUIT;
+pub const METHOD_OPEN_SURFACE: u32 = spec::NVE_MOD_APP_SCENE_METHOD_OPEN_SURFACE;
+pub const METHOD_TOGGLE_SURFACE: u32 = spec::NVE_MOD_APP_SCENE_METHOD_TOGGLE_SURFACE;
+pub const METHOD_CLOSE_SURFACE: u32 = spec::NVE_MOD_APP_SCENE_METHOD_CLOSE_SURFACE;
+pub const METHOD_FOCUS_SURFACE: u32 = spec::NVE_MOD_APP_SCENE_METHOD_FOCUS_SURFACE;
+pub const METHOD_SET_SURFACE_TITLE: u32 = spec::NVE_MOD_APP_SCENE_METHOD_SET_SURFACE_TITLE;
+pub const METHOD_SET_SURFACE_BOUNDS: u32 = spec::NVE_MOD_APP_SCENE_METHOD_SET_SURFACE_BOUNDS;
+pub const METHOD_SET_SURFACE_STATE: u32 = spec::NVE_MOD_APP_SCENE_METHOD_SET_SURFACE_STATE;
+pub const METHOD_REANCHOR_FLYOUT: u32 = spec::NVE_MOD_APP_SCENE_METHOD_REANCHOR_FLYOUT;
 pub const METHOD_RESPOND_CLOSE_REQUEST: u32 =
-    generated::NVE_MOD_APP_SCENE_METHOD_RESPOND_CLOSE_REQUEST;
-pub const METHOD_LIST_DISPLAYS: u32 = generated::NVE_MOD_APP_SCENE_METHOD_LIST_DISPLAYS;
+    spec::NVE_MOD_APP_SCENE_METHOD_RESPOND_CLOSE_REQUEST;
+pub const METHOD_LIST_DISPLAYS: u32 = spec::NVE_MOD_APP_SCENE_METHOD_LIST_DISPLAYS;
 
-pub const EVENT_SURFACE_LIFECYCLE: u32 = generated::NVE_MOD_APP_SCENE_EVENT_SURFACE_LIFECYCLE;
+pub const EVENT_SURFACE_LIFECYCLE: u32 = spec::NVE_MOD_APP_SCENE_EVENT_SURFACE_LIFECYCLE;
 pub const EVENT_SURFACE_BOUNDS_CHANGED: u32 =
-    generated::NVE_MOD_APP_SCENE_EVENT_SURFACE_BOUNDS_CHANGED;
+    spec::NVE_MOD_APP_SCENE_EVENT_SURFACE_BOUNDS_CHANGED;
 pub const EVENT_SURFACE_STATE_CHANGED: u32 =
-    generated::NVE_MOD_APP_SCENE_EVENT_SURFACE_STATE_CHANGED;
-pub const EVENT_DISPLAYS_CHANGED: u32 = generated::NVE_MOD_APP_SCENE_EVENT_DISPLAYS_CHANGED;
-pub const EVENT_PRESENCE_CHANGED: u32 = generated::NVE_MOD_APP_SCENE_EVENT_PRESENCE_CHANGED;
+    spec::NVE_MOD_APP_SCENE_EVENT_SURFACE_STATE_CHANGED;
+pub const EVENT_DISPLAYS_CHANGED: u32 = spec::NVE_MOD_APP_SCENE_EVENT_DISPLAYS_CHANGED;
+pub const EVENT_PRESENCE_CHANGED: u32 = spec::NVE_MOD_APP_SCENE_EVENT_PRESENCE_CHANGED;
 
 const _: () = {
     assert!(NVE_MOD_APP_SCENE_SERVICE_ID.raw() == 0x001A);
@@ -411,7 +409,7 @@ impl ServiceSlot for dyn AppSceneBackend {
 
 struct OwnedBackendAdapter<B: AppSceneBackend + ?Sized>(Arc<B>);
 
-impl<B: AppSceneBackend + ?Sized> generated::AppSceneBackend for OwnedBackendAdapter<B> {
+impl<B: AppSceneBackend + ?Sized> spec::AppSceneBackend for OwnedBackendAdapter<B> {
     fn capabilities(&self) -> Result<AppSceneCapabilities, NveModStatus> {
         self.0.capabilities().map_err(NveModStatus::from)
     }

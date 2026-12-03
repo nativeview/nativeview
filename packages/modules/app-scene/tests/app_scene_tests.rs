@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use nve_abi::{NveDirectEventSink, SurfaceId, SurfaceToken};
-use nve_app_scene::generated::AppSceneBackend as GeneratedAppSceneBackend;
+use nve_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
 use nve_app_scene::{
     box_app_scene_backend_host_ops, decode_app_scene_presence_changed,
     decode_app_scene_surface_lifecycle, validate_badge, validate_flyout_reanchor_spec,

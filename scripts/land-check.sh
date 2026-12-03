@@ -35,8 +35,8 @@ LAND_SWIFT_SUITES="host-swift swiftui-kit"
 # Consumer suites of one repo-relative path (space-separated; empty when it has none).
 land_consumers_of_path() {
   case "$1" in
-    # The ABI crates, codegen and Direct-FFI specs generate the headers / sources every host compiles.
-    packages/core/abi/* | packages/core/abi-macros/* | packages/core/codegen/* | packages/modules/*/spec/*)
+    # The ABI crates, hybrid-spec, codegen and Direct-FFI specs generate the headers / sources every host compiles.
+    packages/core/abi/* | packages/core/abi-macros/* | packages/core/hybrid-spec/* | packages/core/codegen/* | packages/modules/*/src/spec.rs)
       echo "$LAND_CXX_SUITES $LAND_SWIFT_SUITES" ;;
     cxx/os-modules/*)
       echo "os-modules" ;;
@@ -353,11 +353,9 @@ land_run() {
   land_source_suites
   cd "$REPO_ROOT" || return 1
 
+  land_phase codegen-abi land_codegen_abi
   land_phase cargo-check cargo check --locked --workspace --all-targets
   land_phase source-guards land_source_guards
-  if [ -n "$LAND_RUN" ]; then
-    land_phase codegen-abi land_codegen_abi
-  fi
   for suite in $LAND_RUN; do
     land_phase "$suite" land_strict_suite "$suite"
   done

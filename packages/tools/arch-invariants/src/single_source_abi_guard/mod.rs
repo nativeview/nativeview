@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::rust_modules::RustFileKinds;
 use crate::source_files::is_production_source;
-use crate::{is_nve_spec_rs, is_self_invariant_file, line_at, RepoIndex, Violation};
+use crate::{is_self_invariant_file, line_at, RepoIndex, Violation};
 
 pub use baseline::{RULE_A_LEGACY_FILES, RULE_B_LEGACY_MIRRORS, RULE_C_ALLOWED_OFFSET_OF};
 pub use c_rules::{extract_header_nve_definitions, scan_c_offsetof_asserts};
@@ -112,7 +112,7 @@ pub fn evaluate_single_source_abi(
                         line,
                         line_at(raw, line),
                         format!(
-                            "Hand-locked `offset_of!({ty}, ...)` outside `packages/core/abi` ([INV:single-source-generated-abi]); move FFI structs to `packages/core/abi` with `#[derive(NveAbi)]` or `packages/modules/<cap>/spec/*.nve.rs`"
+                            "Hand-locked `offset_of!({ty}, ...)` outside `packages/core/abi` ([INV:single-source-generated-abi]); move FFI structs to `packages/core/abi` with `#[derive(NveAbi)]` or `packages/modules/<cap>/src/spec.rs`"
                         ),
                     ));
                 }
@@ -223,8 +223,7 @@ pub fn check_single_source_generated_abi(idx: &RepoIndex) -> Vec<Violation> {
     let mut rust_files = Vec::new();
     for root in ["packages", "hosts"] {
         for rel in idx.rs_files_under(root) {
-            if is_nve_spec_rs(&rel)
-                || is_self_invariant_file(&rel)
+            if is_self_invariant_file(&rel)
                 || !idx.is_production_source(&rel)
             {
                 continue;

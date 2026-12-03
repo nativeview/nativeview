@@ -96,7 +96,7 @@ nve_abi_macros::abi_consts! {
 
 /// Core runtime control service IDs on `NVE_IFACE_HOST = 5` (`0x0001..=0x000F`).
 /// Built-in OS capability interface IDs (`0x0010..=0x00FF`) are owned exclusively by Direct-First
-/// `.nve.rs` specs (`NVE_IFACE_DIRECT_HOST = 6`) and never routed through `NVE_IFACE_HOST = 5`.
+/// `src/spec.rs` specs (`NVE_IFACE_DIRECT_HOST = 6`) and never routed through `NVE_IFACE_HOST = 5`.
 pub const SERVICE_CHANNEL: u32 = 0x0001;
 pub const SERVICE_WINDOW: u32 = NVE_SERVICE_WINDOW;
 /// `SERVICE_WINDOW` method requesting an asynchronous frame redraw from a background task or

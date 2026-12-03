@@ -1,21 +1,33 @@
 //! Reusable `nve-web-html` [`TableAttr`] builders for HTML5 semantic components
 //! (`<dialog>`, `<details>`, `<summary>`, `<form>`, `[popover]`, invoker commands, `data-*`).
 
-use nve_dioxus::{table_attr_fn, TableAttr};
+#[cfg(feature = "web-html")]
+use nve_dioxus::table_attr;
+#[cfg(any(feature = "overlays", feature = "web-html"))]
+use nve_dioxus::table_attr_fn;
+use nve_dioxus::TableAttr;
+#[cfg(feature = "overlays")]
 use nve_abi::ColorRgba;
+#[cfg(feature = "overlays")]
 use nve_store::Rgba;
+#[cfg(feature = "overlays")]
 use nve_tables::tables::{
     Overlay, OverlayFlags, OverlayLayer, OverlayPlacement, DEFAULT_OVERLAY_BACKDROP,
 };
+#[cfg(feature = "web-html")]
 use nve_web_html::{
-    ButtonType, ClosedBy, DataAttrList, FormMethod, HtmlDataAttrs, HtmlForm, HtmlFormControl,
-    HtmlInvoker, HtmlSemantics, PopoverAction, PopoverMode, SemanticElement,
+    ButtonType, DataAttrList, FormMethod, HtmlDataAttrs, HtmlForm, HtmlFormControl, HtmlInvoker,
+    HtmlSemantics, PopoverAction, SemanticElement,
 };
+#[cfg(all(feature = "overlays", feature = "web-html"))]
+use nve_web_html::{ClosedBy, PopoverMode};
 
+#[cfg(feature = "overlays")]
 use crate::positioning::PositionOptions;
 
 /// Typed `nve.overlay` configuration paired with native HTML5 `<dialog>` / `[popover]` tables so
 /// both Web CSS Anchor Positioning / Top-Layer and Skia `LaidOutScene::overlays` stay in sync.
+#[cfg(feature = "overlays")]
 #[derive(Clone)]
 pub(crate) struct OverlaySpec {
     pub layer: OverlayLayer,
@@ -27,6 +39,7 @@ pub(crate) struct OverlaySpec {
     pub backdrop_color: Rgba,
 }
 
+#[cfg(feature = "overlays")]
 impl OverlaySpec {
     /// Modal dialog / sheet painting the theme `scrim` behind it. `close_on_escape: false` keeps
     /// the modal the owner of close requests without closing (`closedby="none"` semantics).
@@ -116,6 +129,7 @@ impl OverlaySpec {
     /// it to the overlay beneath, exactly as `LaidOutScene::close_request_target` skips it). A
     /// `manual` overlay that still light-dismisses (a non-escapable popover) gets its outside
     /// press from the Web overlay runtime (`data-nve-light-dismiss`).
+    #[cfg(feature = "web-html")]
     pub(crate) fn html_popover_mode(&self) -> PopoverMode {
         let light_dismiss = self.options.light_dismiss_on(self.layer);
         match (self.options.closes_on_escape(), self.layer) {
@@ -131,6 +145,7 @@ impl OverlaySpec {
     /// request never closes it (it still owns the request, so nothing beneath closes). `none` +
     /// light dismiss (backdrop but not Escape) gets its backdrop press from the Web overlay
     /// runtime's emulation (`data-nve-light-dismiss`), as a non-escapable popover does.
+    #[cfg(feature = "web-html")]
     pub(crate) fn html_closed_by(&self) -> ClosedBy {
         match (self.options.closes_on_escape(), self.options.light_dismiss_on(self.layer)) {
             (true, true) => ClosedBy::Any,
@@ -151,6 +166,56 @@ impl OverlaySpec {
     }
 }
 
+#[cfg(feature = "web-html")]
+#[derive(PartialEq, Eq)]
+struct HtmlInvokerValue {
+    command: String,
+    command_for: String,
+    popover_target: String,
+}
+
+#[cfg(feature = "web-html")]
+fn write_html_invoker(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    val: &HtmlInvokerValue,
+) {
+    tx.edit::<HtmlInvoker>(node)
+        .command(&val.command)
+        .command_for(&val.command_for)
+        .popover_target(&val.popover_target);
+}
+
+#[cfg(feature = "web-html")]
+fn write_popover_action(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    action: &PopoverAction,
+) {
+    tx.edit::<HtmlSemantics>(node).popover_action(Some(*action));
+}
+
+#[cfg(feature = "web-html")]
+#[derive(PartialEq, Eq)]
+struct HtmlFormControlValue {
+    button_type: Option<ButtonType>,
+    name: String,
+    value: String,
+}
+
+#[cfg(feature = "web-html")]
+fn write_html_form_control(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    val: &HtmlFormControlValue,
+) {
+    tx.edit::<HtmlFormControl>(node)
+        .button_type(val.button_type)
+        .name(&val.name)
+        .value(&val.value);
+}
+
+#[cfg(feature = "web-html")]
 pub(crate) fn html_invoker_table(
     button_type: Option<String>,
     name: Option<String>,
@@ -159,89 +224,122 @@ pub(crate) fn html_invoker_table(
     commandfor: Option<String>,
     popovertarget: Option<String>,
     popovertargetaction: Option<String>,
-) -> TableAttr {
-    table_attr_fn(move |tx, node| {
-        if command.is_some() || commandfor.is_some() || popovertarget.is_some() {
-            let mut inv = tx.edit::<HtmlInvoker>(node);
-            if let Some(ref c) = command {
-                inv = inv.command(c);
-            }
-            if let Some(ref cf) = commandfor {
-                inv = inv.command_for(cf);
-            }
-            if let Some(ref pt) = popovertarget {
-                inv = inv.popover_target(pt);
-            }
-            let _ = inv;
-        }
-        if let Some(ref action) = popovertargetaction {
-            let pa = match action.trim() {
-                "show" => PopoverAction::Show,
-                "hide" => PopoverAction::Hide,
-                _ => PopoverAction::Toggle,
-            };
-            tx.edit::<HtmlSemantics>(node).popover_action(Some(pa));
-        }
-        if button_type.is_some() || name.is_some() || value.is_some() {
-            let mut fc = tx.edit::<HtmlFormControl>(node);
-            if let Some(ref bt) = button_type {
-                let parsed = match bt.trim() {
-                    "button" => Some(ButtonType::Button),
-                    "submit" => Some(ButtonType::Submit),
-                    "reset" => Some(ButtonType::Reset),
-                    _ => None,
-                };
-                fc = fc.button_type(parsed);
-            }
-            if let Some(ref n) = name {
-                fc = fc.name(n);
-            }
-            if let Some(ref v) = value {
-                fc = fc.value(v);
-            }
-            let _ = fc;
-        }
-    })
+) -> Option<TableAttr> {
+    let invoker = (command.is_some() || commandfor.is_some() || popovertarget.is_some()).then(
+        || {
+            table_attr::<HtmlInvoker, _>(
+                HtmlInvokerValue {
+                    command: command.unwrap_or_default(),
+                    command_for: commandfor.unwrap_or_default(),
+                    popover_target: popovertarget.unwrap_or_default(),
+                },
+                write_html_invoker,
+            )
+        },
+    );
+    let popover_action = popovertargetaction.map(|action| {
+        let pa = match action.trim() {
+            "show" => PopoverAction::Show,
+            "hide" => PopoverAction::Hide,
+            _ => PopoverAction::Toggle,
+        };
+        table_attr::<HtmlSemantics, _>(pa, write_popover_action)
+    });
+    let form_control = (button_type.is_some() || name.is_some() || value.is_some()).then(|| {
+        let parsed = button_type.as_deref().and_then(|bt| match bt.trim() {
+            "button" => Some(ButtonType::Button),
+            "submit" => Some(ButtonType::Submit),
+            "reset" => Some(ButtonType::Reset),
+            _ => None,
+        });
+        table_attr::<HtmlFormControl, _>(
+            HtmlFormControlValue {
+                button_type: parsed,
+                name: name.unwrap_or_default(),
+                value: value.unwrap_or_default(),
+            },
+            write_html_form_control,
+        )
+    });
+    TableAttr::chain_all([invoker, popover_action, form_control])
 }
 
-pub(crate) fn html_details_table(open: bool, group_name: Option<String>) -> TableAttr {
-    table_attr_fn(move |tx, node| {
+#[cfg(not(feature = "web-html"))]
+#[inline]
+pub(crate) fn html_invoker_table(
+    _button_type: Option<String>,
+    _name: Option<String>,
+    _value: Option<String>,
+    _command: Option<String>,
+    _commandfor: Option<String>,
+    _popovertarget: Option<String>,
+    _popovertargetaction: Option<String>,
+) -> Option<TableAttr> {
+    None
+}
+
+#[cfg(all(feature = "motion", feature = "web-html"))]
+pub(crate) fn html_details_table(open: bool, group_name: Option<String>) -> Option<TableAttr> {
+    Some(table_attr_fn(move |tx, node| {
         tx.edit::<HtmlSemantics>(node)
             .element(Some(SemanticElement::Details))
             .open(open);
         if let Some(ref name) = group_name {
             tx.edit::<HtmlFormControl>(node).name(name);
         }
-    })
+    }))
 }
 
-pub(crate) fn html_summary_table() -> TableAttr {
-    table_attr_fn(move |tx, node| {
+#[cfg(all(feature = "motion", not(feature = "web-html")))]
+#[inline]
+pub(crate) fn html_details_table(_open: bool, _group_name: Option<String>) -> Option<TableAttr> {
+    None
+}
+
+#[cfg(all(feature = "motion", feature = "web-html"))]
+pub(crate) fn html_summary_table() -> Option<TableAttr> {
+    Some(table_attr_fn(move |tx, node| {
         tx.edit::<HtmlSemantics>(node)
             .element(Some(SemanticElement::Summary));
-    })
+    }))
 }
 
+#[cfg(all(feature = "motion", not(feature = "web-html")))]
+#[inline]
+pub(crate) fn html_summary_table() -> Option<TableAttr> {
+    None
+}
+
+#[cfg(feature = "overlays")]
 pub(crate) fn html_dialog_table(
     open: bool,
     overlay: OverlaySpec,
     data_pairs: Vec<(String, String)>,
 ) -> TableAttr {
+    #[cfg(not(feature = "web-html"))]
+    let _ = (open, data_pairs);
     table_attr_fn(move |tx, node| {
-        tx.edit::<HtmlSemantics>(node)
-            .element(Some(SemanticElement::Dialog))
-            .open(open)
-            .closed_by(Some(overlay.html_closed_by()));
+        #[cfg(feature = "web-html")]
+        {
+            tx.edit::<HtmlSemantics>(node)
+                .element(Some(SemanticElement::Dialog))
+                .open(open)
+                .closed_by(Some(overlay.html_closed_by()));
+        }
         overlay.apply(tx, node);
-        if !data_pairs.is_empty() {
-            tx.edit::<HtmlDataAttrs>(node)
-                .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
-        } else {
-            tx.detach::<HtmlDataAttrs>(node);
+        #[cfg(feature = "web-html")]
+        {
+            if !data_pairs.is_empty() {
+                tx.edit::<HtmlDataAttrs>(node)
+                    .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
+            } else {
+                tx.detach::<HtmlDataAttrs>(node);
+            }
         }
     })
 }
 
+#[cfg(feature = "web-html")]
 pub(crate) fn html_form_table(
     method: String,
     action: Option<String>,
@@ -249,8 +347,8 @@ pub(crate) fn html_form_table(
     novalidate: bool,
     dirty: bool,
     restored: bool,
-) -> TableAttr {
-    table_attr_fn(move |tx, node| {
+) -> Option<TableAttr> {
+    Some(table_attr_fn(move |tx, node| {
         tx.edit::<HtmlSemantics>(node)
             .element(Some(SemanticElement::Form));
         let m = match method.trim() {
@@ -278,47 +376,107 @@ pub(crate) fn html_form_table(
             ),
         ]);
         tx.edit::<HtmlDataAttrs>(node).entries(Some(attrs));
-    })
+    }))
 }
 
-pub(crate) fn html_form_control_name(name: Option<String>) -> TableAttr {
-    table_attr_fn(move |tx, node| {
-        if let Some(ref n) = name {
-            tx.edit::<HtmlFormControl>(node).name(n);
-        }
-    })
+#[cfg(not(feature = "web-html"))]
+#[inline]
+pub(crate) fn html_form_table(
+    _method: String,
+    _action: Option<String>,
+    _target: Option<String>,
+    _novalidate: bool,
+    _dirty: bool,
+    _restored: bool,
+) -> Option<TableAttr> {
+    None
 }
 
-pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> TableAttr {
-    table_attr_fn(move |tx, node| {
-        if !pairs.is_empty() {
-            tx.edit::<HtmlDataAttrs>(node)
-                .entries(Some(DataAttrList::from_pairs(pairs.clone())));
-        }
-    })
+#[cfg(feature = "web-html")]
+#[derive(PartialEq, Eq)]
+struct HtmlFormControlName(String);
+
+#[cfg(feature = "web-html")]
+fn write_form_control_name(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    name: &HtmlFormControlName,
+) {
+    tx.edit::<HtmlFormControl>(node).name(&name.0);
+}
+
+#[cfg(feature = "web-html")]
+pub(crate) fn html_form_control_name(name: Option<String>) -> Option<TableAttr> {
+    let name = name?;
+    Some(table_attr::<HtmlFormControl, _>(
+        HtmlFormControlName(name),
+        write_form_control_name,
+    ))
+}
+
+#[cfg(not(feature = "web-html"))]
+#[inline]
+pub(crate) fn html_form_control_name(_name: Option<String>) -> Option<TableAttr> {
+    None
+}
+
+#[cfg(feature = "web-html")]
+fn write_html_data_attrs(
+    tx: &mut nve_store::Transaction<'_>,
+    node: nve_store::NodeId,
+    list: &DataAttrList,
+) {
+    tx.edit::<HtmlDataAttrs>(node).entries(Some(list.clone()));
+}
+
+#[cfg(feature = "web-html")]
+pub(crate) fn html_data_attrs(pairs: Vec<(String, String)>) -> Option<TableAttr> {
+    if pairs.is_empty() {
+        return None;
+    }
+    Some(table_attr::<HtmlDataAttrs, _>(
+        DataAttrList::from_pairs(pairs),
+        write_html_data_attrs,
+    ))
+}
+
+#[cfg(not(feature = "web-html"))]
+#[inline]
+pub(crate) fn html_data_attrs(_pairs: Vec<(String, String)>) -> Option<TableAttr> {
+    None
 }
 
 /// `[popover]` overlay table: the popover mode derives from `overlay`'s flags
 /// ([`OverlaySpec::html_popover_mode`]), never from a separate prop.
+#[cfg(feature = "overlays")]
 pub(crate) fn html_popover_table(
     open: bool,
     overlay: OverlaySpec,
     data_pairs: Vec<(String, String)>,
 ) -> TableAttr {
+    #[cfg(feature = "web-html")]
     let mode = overlay.html_popover_mode();
+    #[cfg(not(feature = "web-html"))]
+    let _ = (open, data_pairs);
     table_attr_fn(move |tx, node| {
-        tx.edit::<HtmlSemantics>(node)
-            .popover(Some(mode))
-            .data_nve_open(open);
+        #[cfg(feature = "web-html")]
+        {
+            tx.edit::<HtmlSemantics>(node)
+                .popover(Some(mode))
+                .data_nve_open(open);
+        }
         overlay.apply(tx, node);
-        if !data_pairs.is_empty() {
-            tx.edit::<HtmlDataAttrs>(node)
-                .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
+        #[cfg(feature = "web-html")]
+        {
+            if !data_pairs.is_empty() {
+                tx.edit::<HtmlDataAttrs>(node)
+                    .entries(Some(DataAttrList::from_pairs(data_pairs.clone())));
+            }
         }
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "overlays", feature = "web-html"))]
 mod tests {
     use nve_tables::tables::OverlayLayer;
     use nve_web_html::{ClosedBy, PopoverMode};

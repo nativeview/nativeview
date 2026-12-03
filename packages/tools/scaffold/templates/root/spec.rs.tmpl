@@ -1,0 +1,18 @@
+//! Direct-FFI host interface spec for `nve-{{cap}}`.
+
+#[nve_hybrid_macros::nve_hybrid_spec(namespace = "{{snake}}")]
+pub mod ffi {
+    /// {{summary}} (`interface_id = {{iid}}`).
+    #[nve_hybrid_module(
+        name = "{{pascal}}",
+        binding = "direct",
+        impl = "host",
+        interface_id = {{iid}}
+    )]
+    pub trait {{pascal}}Spec {
+        /// Returns whether the host platform supports this capability.
+        fn is_supported(&self) -> Result<bool, NveModStatus>;
+    }
+}
+
+pub use ffi::*;

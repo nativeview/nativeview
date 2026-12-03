@@ -6,9 +6,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/storage_hybrid.generated.rs"));
-}
+pub mod spec;
 
 pub mod backend;
 pub mod direct;
@@ -22,7 +20,7 @@ use nve_codec::{CodecError, DEFAULT_MAX_ITEMS};
 pub use backend::{MemoryStorage, NativeStorage, StorageBackend};
 pub use direct::{storage_error_to_status, DirectStorageEngine};
 pub use engine::{KvStore, KvStoreManager};
-pub use generated::{
+pub use spec::{
     default_execute_storage_batch, StorageBatch, StorageBatchIter, StorageBatchOpRef,
     StorageHybrid, NVE_MOD_STORAGE_METHOD_DELETE, NVE_MOD_STORAGE_METHOD_GET,
     NVE_MOD_STORAGE_METHOD_PUT, NVE_MOD_STORAGE_SCHEMA_HASH, NVE_MOD_STORAGE_SERVICE_ID,

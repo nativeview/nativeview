@@ -8,7 +8,7 @@ use crate::convert::{
     map_wm_error, presence_from_interop, presence_to_interop, reanchor_to_interop, rect_to_interop,
     scene_state_to_interop, spec_to_presentation,
 };
-use crate::generated::{
+use crate::spec::{
     AppPresence, AppSceneCapabilities, DisplayInfo, FlyoutAnchorKind, FlyoutReanchorSpec,
     SceneState, ScreenRect, SurfaceBoundsUpdate, SurfaceLifecycleKind, SurfaceOpenSpec,
     SurfaceRole,

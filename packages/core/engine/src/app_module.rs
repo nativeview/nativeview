@@ -4,18 +4,19 @@
 //! generation** (`staged_loads == 1`) so every surface shares the exact same Rust `static`s,
 //! `SharedAtom<T>`s, and allocator while unloading cleanly once the last surface detaches.
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 use std::path::Path;
+#[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 use std::sync::Arc;
 
 use nve_abi::NveGetInterfaceFn;
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
 use crate::loader::{LoaderError, StagedDylib};
 
 #[derive(Clone)]
 enum ModuleBacking {
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
     Dylib(Arc<StagedDylib>),
     Static(NveGetInterfaceFn),
 }
@@ -34,7 +35,7 @@ pub struct NveAppModule {
 
 impl NveAppModule {
     /// Stages and `dlopen`s `dylib_path` **once** (generation 1) into a shared [`NveAppModule`].
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
     pub fn load(dylib_path: &Path, subdir: &str, label: &str) -> Result<Self, LoaderError> {
         let staged = StagedDylib::load(dylib_path, subdir, label)?;
         Ok(Self::from_staged_dylib(Arc::new(staged), 1))
@@ -42,7 +43,7 @@ impl NveAppModule {
 
     /// Stages and `dlopen`s `dylib_path` **once** for reload `generation` into a shared
     /// [`NveAppModule`].
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
     pub fn load_generation(
         dylib_path: &Path,
         subdir: &str,
@@ -53,7 +54,7 @@ impl NveAppModule {
     }
 
     /// Wraps an already-loaded [`StagedDylib`] as generation `generation` (`staged_loads == 1`).
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
     pub fn from_staged_dylib(staged: Arc<StagedDylib>, generation: u64) -> Self {
         Self {
             backing: ModuleBacking::Dylib(staged),
@@ -86,7 +87,7 @@ impl NveAppModule {
     #[inline]
     pub fn get_interface(&self) -> NveGetInterfaceFn {
         match &self.backing {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
             ModuleBacking::Dylib(staged) => staged.get_interface(),
             ModuleBacking::Static(f) => *f,
         }
@@ -107,7 +108,7 @@ impl NveAppModule {
 
     /// Path of the private staged copy (or resolved in-place file on mobile), or `None` for
     /// statically linked modules.
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
     pub fn loaded_copy_path(&self) -> Option<&Path> {
         match &self.backing {
             ModuleBacking::Dylib(staged) => Some(staged.loaded_copy_path()),
@@ -119,7 +120,7 @@ impl NveAppModule {
     #[inline]
     pub fn strong_count(&self) -> usize {
         match &self.backing {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
             ModuleBacking::Dylib(staged) => Arc::strong_count(staged),
             ModuleBacking::Static(_) => 1,
         }
@@ -130,12 +131,12 @@ impl NveAppModule {
     #[inline]
     pub fn same_backing(&self, other: &Self) -> bool {
         match (&self.backing, &other.backing) {
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
             (ModuleBacking::Dylib(a), ModuleBacking::Dylib(b)) => Arc::ptr_eq(a, b),
             (ModuleBacking::Static(a), ModuleBacking::Static(b)) => {
                 std::ptr::fn_addr_eq(*a, *b)
             }
-            #[cfg(not(target_arch = "wasm32"))]
+            #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
             _ => false,
         }
     }
@@ -147,7 +148,7 @@ impl std::fmt::Debug for NveAppModule {
         s.field("generation", &self.generation)
             .field("staged_loads", &self.staged_loads)
             .field("strong_count", &self.strong_count());
-        #[cfg(not(target_arch = "wasm32"))]
+        #[cfg(all(not(target_arch = "wasm32"), feature = "dynamic-loader"))]
         s.field("loaded_copy_path", &self.loaded_copy_path());
         s.finish()
     }

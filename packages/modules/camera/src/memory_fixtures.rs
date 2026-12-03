@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::generated::{
+use crate::spec::{
     CameraDeviceInfo, CameraFormatInfo, CameraLensKind, CameraPixelFormatKind, CameraPosition,
     CameraStabilizationMode,
 };

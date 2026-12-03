@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_desktop_menu::generated::DesktopMenuBackend as _;
+use nve_desktop_menu::spec::DesktopMenuBackend as _;
 use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, ContextMenuRequest, DesktopMenuBackend,
     DesktopMenuCapabilities, DirectDesktopMenuClient, MenuBuilder, MenuItemPatch, TrayIconPatch,

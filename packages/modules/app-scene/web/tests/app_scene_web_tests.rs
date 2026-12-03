@@ -8,7 +8,7 @@
 use std::sync::{Arc, Mutex};
 
 use nve_abi::{NveModStatus, SurfaceId, SurfaceToken};
-use nve_app_scene::generated::AppSceneBackend as GeneratedAppSceneBackend;
+use nve_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
 use nve_app_scene::{
     AppPresence, AppSceneBackend, DirectAppSceneClient, DismissPolicy, DisplayInfo,
     FlyoutAnchorKind, FlyoutEdge, FlyoutReanchorSpec, SceneState, ScreenRect, Size2f,

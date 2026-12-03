@@ -2,7 +2,7 @@
 //! `NVE_MOD_WEB_VIEW_SERVICE_ID = 0x001B`, `SLOT_WEBVIEW`).
 //!
 //! Splits the WebView into:
-//! - **Control plane** (`spec/webview.nve.rs`, `0x001B`, `surface_scoped = true`): Synchronous-Handle
+//! - **Control plane** (`src/spec.rs`, `0x001B`, `surface_scoped = true`): Synchronous-Handle
 //!   Direct-FFI OS service (`DirectWebViewClient`, `NveModWebViewHostOps`, [`WebViewBackend`],
 //!   [`WebViewAsyncBackend`], [`MemoryWebView`]).
 //! - **Presentation / SSR-bootstrap table** ([`WebView`], `"nve.web_view"`, 0 commands, 0 table
@@ -12,9 +12,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/webview_hybrid.generated.rs"));
-}
+pub mod spec;
 
 pub mod memory;
 pub mod policy;
@@ -24,7 +22,7 @@ use core::mem::{align_of, size_of};
 
 use nve_host_services::{ServiceSlot, ServiceSlotId, SLOT_WEBVIEW};
 
-pub use generated::{
+pub use spec::{
     box_web_view_host_ops, decode_web_view_error, decode_web_view_load_end,
     decode_web_view_load_start, decode_web_view_message, emit_web_view_error,
     emit_web_view_load_end, emit_web_view_load_start, emit_web_view_message,

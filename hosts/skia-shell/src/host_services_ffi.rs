@@ -19,14 +19,8 @@ use nve_clipboard::{box_clipboard_backend_host_ops, ClipboardBackend, NveModClip
 use nve_desktop_menu::{
     box_desktop_menu_backend_host_ops, DesktopMenuBackend, NveModDesktopMenuHostOps,
 };
-use nve_filesystem::{
-    box_filesystem_backend_host_ops, FilePickerOptions, FilesystemBackend, NveModFilesystemHostOps,
-    SaveFileOptions, StandardPathKind,
-};
-use nve_haptics::{
-    box_haptics_backend_host_ops, HapticsBackend, ImpactStyle, NotificationHaptic,
-    NveModHapticsHostOps,
-};
+use nve_filesystem::{box_filesystem_backend_host_ops, FilesystemBackend, NveModFilesystemHostOps};
+use nve_haptics::{box_haptics_host_ops, HapticsBackend, NveModHapticsHostOps};
 use nve_host_services::{
     dispatch_ffi_channel_publish, dispatch_ffi_invoke, CompletionSink, HostEvent,
     HostServiceProvider, InvokeResult, ServiceError, ServiceSlots, TypedEventBus,
@@ -85,57 +79,6 @@ impl SystemEnvBackend for SkiaSystemEnvBackend {
     }
 }
 
-struct DynFilesystem(Arc<dyn FilesystemBackend>);
-impl FilesystemBackend for DynFilesystem {
-    fn pick_files(&self, opts: &FilePickerOptions) -> Result<Vec<String>, ServiceError> {
-        self.0.pick_files(opts)
-    }
-    fn save_file(&self, opts: &SaveFileOptions) -> Result<Option<String>, ServiceError> {
-        self.0.save_file(opts)
-    }
-    fn standard_path(&self, kind: StandardPathKind) -> Result<String, ServiceError> {
-        self.0.standard_path(kind)
-    }
-}
-
-struct DynSecureStore(Arc<dyn SecureStoreBackend>);
-impl SecureStoreBackend for DynSecureStore {
-    fn get(&self, service: &str, key: &str) -> Result<Option<Vec<u8>>, ServiceError> {
-        self.0.get(service, key)
-    }
-    fn set(&self, service: &str, key: &str, value: &[u8]) -> Result<(), ServiceError> {
-        self.0.set(service, key, value)
-    }
-    fn delete(&self, service: &str, key: &str) -> Result<bool, ServiceError> {
-        self.0.delete(service, key)
-    }
-}
-
-struct DynLinking(Arc<dyn LinkingBackend>);
-impl LinkingBackend for DynLinking {
-    fn open_url(&self, url: &str) -> Result<(), ServiceError> { self.0.open_url(url) }
-    fn can_open_url(&self, url: &str) -> Result<bool, ServiceError> { self.0.can_open_url(url) }
-    fn take_pending_url(&self) -> Result<Option<String>, ServiceError> { self.0.take_pending_url() }
-}
-
-struct DynSystemEnv(Arc<dyn SystemEnvBackend>);
-impl SystemEnvBackend for DynSystemEnv {
-    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> { self.0.get_theme() }
-    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> { self.0.get_locale() }
-}
-
-struct DynHaptics(Arc<dyn HapticsBackend>);
-impl HapticsBackend for DynHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), ServiceError> { self.0.impact(style) }
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), ServiceError> {
-        self.0.notification(kind)
-    }
-    fn selection(&self) -> Result<(), ServiceError> { self.0.selection() }
-    fn execute_batch(&self, cmds: &[u8]) -> Result<(), nve_abi::BatchError<ServiceError>> {
-        self.0.execute_batch(cmds)
-    }
-}
-
 fn register_owned<T>(ops: OwnedHostOps<T>) -> OwnedHostOps<T> {
     let _ = ops.register_global();
     ops
@@ -180,19 +123,19 @@ impl DirectOpsRegistrations {
             .map(|b| register_owned(box_clipboard_backend_host_ops(b)));
         let filesystem = slots
             .get_arc::<dyn FilesystemBackend>()
-            .map(|b| register_owned(box_filesystem_backend_host_ops(Arc::new(DynFilesystem(b)))));
+            .map(|b| register_owned(box_filesystem_backend_host_ops(b)));
         let secure_store = slots
             .get_arc::<dyn SecureStoreBackend>()
-            .map(|b| register_owned(box_secure_store_backend_host_ops(Arc::new(DynSecureStore(b)))));
+            .map(|b| register_owned(box_secure_store_backend_host_ops(b)));
         let linking = slots
             .get_arc::<dyn LinkingBackend>()
-            .map(|b| register_owned(box_linking_backend_host_ops(Arc::new(DynLinking(b)))));
+            .map(|b| register_owned(box_linking_backend_host_ops(b)));
         let system_env = slots
             .get_arc::<dyn SystemEnvBackend>()
-            .map(|b| register_owned(box_system_env_backend_host_ops(Arc::new(DynSystemEnv(b)))));
+            .map(|b| register_owned(box_system_env_backend_host_ops(b)));
         let haptics = slots
             .get_arc::<dyn HapticsBackend>()
-            .map(|b| register_owned(box_haptics_backend_host_ops(Arc::new(DynHaptics(b)))));
+            .map(|b| register_owned(box_haptics_host_ops(b)));
         let desktop_menu = slots
             .get_arc::<dyn DesktopMenuBackend>()
             .map(|b| register_owned(box_desktop_menu_backend_host_ops(b)));

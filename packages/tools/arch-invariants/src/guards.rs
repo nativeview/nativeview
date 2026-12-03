@@ -12,7 +12,7 @@ use crate::{
     ast_enums, bench, close_request_guard, core_controls_guard, dag, direct_ffi_guard, drag_drop_guard, dup_functions,
     dynamic_type_guard, effective_display_guard, examples_dag, extension_points, gpu_drop_order_guard, host_runtimes, hot_path,
     hygiene, inline_style_keys, native_build, os_unification_guard, persistence_guard, placement, purity, rpc_dag, scene_abi_guard, scene_facts_guard,
-    skia_native_guard, spec_registry, state_border_guard, svg_native_guard, theme_hygiene, ui_focus_guard, RepoIndex, Violation,
+    single_source_abi_guard, skia_native_guard, spec_registry, state_border_guard, svg_native_guard, theme_hygiene, ui_focus_guard, widgets_guard, RepoIndex, Violation,
 };
 
 /// Registry inputs the guard crate cannot name itself (the `nve_policy!` registry lives in
@@ -116,7 +116,6 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hot_path::check_zero_per_node_downcast_ref,
     idx hygiene::check_backlog_open_only,
     idx hygiene::check_generated_files_and_artifacts,
-    idx hygiene::check_nve_spec_rs_locations,
     idx hygiene::check_zero_json_buzzword,
     idx hygiene::check_personal_endpoints_or_paths,
     idx hygiene::check_crate_readmes_and_doctest_hooks,
@@ -131,6 +130,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx scene_abi_guard::check_no_legacy_single_run_text_abi,
     idx scene_facts_guard::check_scene_facts_registered,
     idx scene_abi_guard::check_single_scene_abi,
+    idx single_source_abi_guard::check_single_source_generated_abi,
     idx skia_native_guard::check_plugins_native_skia,
     idx skia_native_guard::check_skia_only_rasterizer,
     idx spec_registry::check_repo_spec_invariants,
@@ -140,6 +140,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx theme_hygiene::check_solid_only_as_fill,
     idx theme_hygiene::check_no_theme_tree_scraping,
     idx ui_focus_guard::check_ui_controls_no_focus_signal_hack,
+    idx widgets_guard::check_widgets_no_static_init_registry,
     idx placement::live::check_backend_allowlist,
     idx placement::live::check_backend_capability_names,
     idx placement::live::check_backend_prod_loc,
@@ -159,6 +160,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     graph native_build::check_core_zero_native_cxx_graph,
     graph rpc_dag::check_framework_rpc_server_purity,
     graph rpc_dag::check_zero_fnv_crate_dep,
+    graph widgets_guard::check_widgets_appex_lean_dag,
 ];
 
 /// Every registered guard's violations on `idx`, tagged with the guard's name. Guards run in

@@ -21,19 +21,18 @@ use nve_abi::{
     NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
 use nve_cli::pair_host::{PairByteTransport, PairHostRegistration};
-use nve_clipboard::generated::{
+use nve_clipboard::spec::{
     ClipboardAsyncBackend, ClipboardBackend as DirectClipboardOps,
 };
 use nve_clipboard::{box_clipboard_host_ops, DirectClipboardClient, MemoryClipboard};
-use nve_haptics::generated::HapticsBackend as DirectHapticsOps;
-use nve_haptics::{box_haptics_backend_host_ops, DirectHapticsClient, MemoryHaptics};
-use nve_linking::generated::LinkingBackend as DirectLinkingOps;
+use nve_haptics::{box_haptics_host_ops, DirectHapticsClient, HapticsBackend, MemoryHaptics};
+use nve_linking::spec::LinkingBackend as DirectLinkingOps;
 use nve_linking::{box_linking_backend_host_ops, DirectLinkingClient, MemoryLinking};
 use nve_runtime::{
     nve_runtime_direct_event_sink, DirectDrainScratch, DirectEventHub, DirectSurfaceQueue,
     RuntimeBuilder, WakeBridge,
 };
-use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
+use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nve_system_env::{
     box_system_env_backend_host_ops, decode_system_env_theme_changed,
     emit_system_env_theme_changed, DirectSystemEnvClient, LocaleSnapshot, MemorySystemEnv,
@@ -166,7 +165,7 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
     assert!(device_linking_ops.register_global().is_ok());
 
     let device_haptics = Arc::new(MemoryHaptics::new());
-    let device_haptics_ops = box_haptics_backend_host_ops(Arc::clone(&device_haptics));
+    let device_haptics_ops = box_haptics_host_ops(Arc::clone(&device_haptics));
     assert!(device_haptics_ops.register_global().is_ok());
 
     // 2. Start dev-machine `NveWireServer` + `PairByteTransport` + `PairHostRegistration`.
@@ -412,14 +411,14 @@ fn pair_loopback_forwards_32kib_clipboard_system_env_linking_cancel_and_theme_ev
 
 #[test]
 fn pair_loopback_tunnels_desktop_menu_and_app_scene_v1_single_surface_rpc() {
-    use nve_app_scene::generated::AppSceneBackend as GeneratedAppSceneBackend;
+    use nve_app_scene::spec::AppSceneBackend as GeneratedAppSceneBackend;
     use nve_app_scene::{
         box_app_scene_backend_host_ops, decode_app_scene_presence_changed,
         decode_app_scene_surface_lifecycle, emit_app_scene_presence_changed,
         emit_app_scene_surface_lifecycle, AppPresence, DirectAppSceneClient, MemoryAppScene,
         SurfaceLifecycleKind, SurfaceOpenSpec, NVE_MOD_APP_SCENE_SERVICE_ID,
     };
-    use nve_desktop_menu::generated::DesktopMenuBackend as GeneratedDesktopMenuBackend;
+    use nve_desktop_menu::spec::DesktopMenuBackend as GeneratedDesktopMenuBackend;
     use nve_desktop_menu::{
         box_desktop_menu_backend_host_ops, decode_desktop_menu_tray_activated,
         emit_desktop_menu_tray_activated, DirectDesktopMenuClient, MemoryDesktopMenu,

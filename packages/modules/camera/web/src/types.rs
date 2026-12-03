@@ -221,7 +221,7 @@ impl WebCameraShared {
         if let Some(sink) = self.event_sink() {
             let r = u8::try_from(reason)
                 .ok()
-                .and_then(CameraInterruptionReason::from_u8)
+                .and_then(CameraInterruptionReason::try_from_u8)
                 .unwrap_or(CameraInterruptionReason::Unknown);
             let _ = emit_camera_interrupted(sink, owner, session_id, r);
             let _ = emit_camera_session_state_changed(
@@ -421,7 +421,7 @@ pub fn parse_enumerated_devices(encoded: &str) -> Vec<CameraDeviceInfo> {
         if id.is_empty() {
             continue;
         }
-        let position = CameraPosition::from_u8(hint).unwrap_or(CameraPosition::Unknown);
+        let position = CameraPosition::try_from_u8(hint).unwrap_or(CameraPosition::Unknown);
         out.push(CameraDeviceInfo {
             id: id.to_owned(),
             name: if name.is_empty() {

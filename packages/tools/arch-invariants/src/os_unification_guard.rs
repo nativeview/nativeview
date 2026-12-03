@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use proc_macro2::TokenTree;
 use syn::visit::Visit;
 
-use crate::{is_nve_spec_rs, RepoIndex, Violation};
+use crate::{RepoIndex, Violation};
 
 const MODULES_PREFIX: &str = "packages/modules/";
 const PURE_OS_MODULES: &[&str] = &["secure-store", "haptics"];
@@ -173,7 +173,7 @@ fn is_module_rust_src(rel: &str) -> bool {
     let Some((_, rest)) = module_name_and_rest(rel) else {
         return false;
     };
-    rest.starts_with("src/") && rel.ends_with(".rs") && !is_nve_spec_rs(rel)
+    rest.starts_with("src/") && rel.ends_with(".rs")
 }
 
 fn is_apple_core_m(rel: &str) -> bool {
@@ -442,6 +442,17 @@ fn extract_rust_build_macros(build_rs: &str) -> BTreeSet<String> {
     macros
 }
 
+fn push_rust_build_lit(stream: proc_macro2::TokenStream, out: &mut BTreeSet<String>) {
+    if let Some(TokenTree::Literal(lit)) = stream.into_iter().next()
+        && let Ok(parsed) = syn::parse_str::<syn::LitStr>(&lit.to_string())
+    {
+        let name = parsed.value();
+        if name.ends_with("_RUST_BUILD") {
+            out.insert(name);
+        }
+    }
+}
+
 fn collect_rust_build_macros_from_tokens(
     stream: proc_macro2::TokenStream,
     out: &mut BTreeSet<String>,
@@ -450,13 +461,19 @@ fn collect_rust_build_macros_from_tokens(
     for (idx, tt) in trees.iter().enumerate() {
         match tt {
             TokenTree::Ident(id) if id == "define" => {
-                if let Some(TokenTree::Group(g)) = trees.get(idx + 1)
-                    && let Some(TokenTree::Literal(lit)) = g.stream().into_iter().next()
-                    && let Ok(parsed) = syn::parse_str::<syn::LitStr>(&lit.to_string())
+                if let Some(TokenTree::Group(g)) = trees.get(idx + 1) {
+                    push_rust_build_lit(g.stream(), out);
+                }
+            }
+            TokenTree::Ident(id) if id == "defines" => {
+                if let Some(TokenTree::Group(arr)) = trees[idx + 1..trees.len().min(idx + 4)]
+                    .iter()
+                    .find(|t| matches!(t, TokenTree::Group(g) if g.delimiter() == proc_macro2::Delimiter::Bracket))
                 {
-                    let name = parsed.value();
-                    if name.ends_with("_RUST_BUILD") {
-                        out.insert(name);
+                    for item in arr.stream() {
+                        if let TokenTree::Group(tuple) = item {
+                            push_rust_build_lit(tuple.stream(), out);
+                        }
                     }
                 }
             }

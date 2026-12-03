@@ -32,50 +32,230 @@ pub trait TableWriter: Any {
     }
 }
 
-/// Dioxus `IntoAttributeValue` payload carrying an arbitrary [`TableWriter`] into RSX.
 #[derive(Clone)]
-pub struct TableAttr {
+pub(crate) struct TableLeaf {
     writer: Rc<dyn TableWriter>,
     kind_id: core::any::TypeId,
+}
+
+impl PartialEq for TableLeaf {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.writer, &other.writer)
+            || (self.kind_id == other.kind_id && self.writer.writes_same(&*other.writer))
+    }
+}
+
+#[derive(Clone)]
+enum TableAttrRepr {
+    Single(TableLeaf),
+    Many(Rc<[TableLeaf]>),
+}
+
+/// Dioxus `IntoAttributeValue` payload carrying one or more composed [`TableWriter`] leaves into
+/// RSX (`nve_table`).
+#[derive(Clone)]
+pub struct TableAttr {
+    inner: TableAttrRepr,
 }
 
 impl TableAttr {
     #[inline]
     pub fn new<W: TableWriter>(writer: W) -> Self {
         Self {
-            writer: Rc::new(writer),
-            kind_id: core::any::TypeId::of::<W>(),
+            inner: TableAttrRepr::Single(TableLeaf {
+                writer: Rc::new(writer),
+                kind_id: core::any::TypeId::of::<W>(),
+            }),
         }
     }
 
-    /// Returns `true` when `other` wraps the same concrete [`TableWriter`] type.
+    /// Composes two [`TableAttr`] values into one flat leaf sequence (flattening nested `Many`s).
+    ///
+    /// Composed leaves with distinct concrete [`TableWriter`] types must target disjoint
+    /// `NveTable`s so leaf-by-leaf diffing can retain unchanged leaves without overwriting or
+    /// detaching a sibling leaf's table.
+    pub fn chain(a: Self, b: Self) -> Self {
+        Self::chain_non_empty(a, b, core::iter::empty())
+    }
+
+    /// Composes two optional [`TableAttr`] values, returning `None` when both are `None`, the
+    /// present side unchanged when only one is `Some`, or [`Self::chain`] when both are `Some`.
     #[inline]
-    pub fn same_writer_kind(&self, other: &Self) -> bool {
-        self.kind_id == other.kind_id
+    pub fn chain_opt(a: Option<Self>, b: Option<Self>) -> Option<Self> {
+        match (a, b) {
+            (Some(a), Some(b)) => Some(Self::chain(a, b)),
+            (Some(a), None) => Some(a),
+            (None, Some(b)) => Some(b),
+            (None, None) => None,
+        }
+    }
+
+    /// Composes zero or more optional [`TableAttr`] values into one flat [`TableAttr`] (flattening
+    /// nested `Many`s).
+    ///
+    /// Returns `None` when all items are `None` and returns the sole present item unchanged with
+    /// zero allocations when only one item is `Some`. When two or more items are `Some` (with up
+    /// to 8 total leaves), builds a single `Rc<[TableLeaf]>` directly with one heap allocation.
+    pub fn chain_all(attrs: impl IntoIterator<Item = Option<Self>>) -> Option<Self> {
+        let mut iter = attrs.into_iter().flatten();
+        let first = iter.next()?;
+        let Some(second) = iter.next() else {
+            return Some(first);
+        };
+        Some(Self::chain_non_empty(first, second, iter))
+    }
+
+    fn chain_non_empty(
+        first: Self,
+        second: Self,
+        rest: impl Iterator<Item = Self>,
+    ) -> Self {
+        const STACK_CAP: usize = 8;
+        let mut stack: [Option<TableLeaf>; STACK_CAP] = [const { None }; STACK_CAP];
+        let mut stack_len = 0usize;
+        let mut spill: Vec<TableLeaf> = Vec::new();
+
+        let mut push_attr = |attr: Self| match attr.inner {
+            TableAttrRepr::Single(leaf) => {
+                if spill.is_empty() && stack_len < STACK_CAP {
+                    stack[stack_len] = Some(leaf);
+                    stack_len += 1;
+                } else {
+                    if spill.is_empty() {
+                        spill.reserve(STACK_CAP + 2);
+                        for slot in &mut stack[..stack_len] {
+                            if let Some(prev) = slot.take() {
+                                spill.push(prev);
+                            }
+                        }
+                    }
+                    spill.push(leaf);
+                }
+            }
+            TableAttrRepr::Many(leaves) => {
+                if spill.is_empty() && stack_len + leaves.len() <= STACK_CAP {
+                    for leaf in leaves.iter() {
+                        stack[stack_len] = Some(leaf.clone());
+                        stack_len += 1;
+                    }
+                } else {
+                    if spill.is_empty() {
+                        spill.reserve(stack_len + leaves.len() + 2);
+                        for slot in &mut stack[..stack_len] {
+                            if let Some(prev) = slot.take() {
+                                spill.push(prev);
+                            }
+                        }
+                    }
+                    spill.extend(leaves.iter().cloned());
+                }
+            }
+        };
+
+        push_attr(first);
+        push_attr(second);
+        for attr in rest {
+            push_attr(attr);
+        }
+
+        let rc_leaves: Rc<[TableLeaf]> = if spill.is_empty() {
+            Rc::from_iter(
+                stack
+                    .into_iter()
+                    .take(stack_len)
+                    .map(|slot| slot.unwrap_or_else(|| unreachable!())),
+            )
+        } else {
+            Rc::from(spill)
+        };
+        Self {
+            inner: TableAttrRepr::Many(rc_leaves),
+        }
+    }
+
+    #[inline]
+    pub(crate) fn leaves(&self) -> &[TableLeaf] {
+        match &self.inner {
+            TableAttrRepr::Single(leaf) => core::slice::from_ref(leaf),
+            TableAttrRepr::Many(leaves) => leaves,
+        }
     }
 
     #[inline]
     pub fn write_to(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.writer.write_to(tx, node);
+        for leaf in self.leaves() {
+            leaf.writer.write_to(tx, node);
+        }
     }
 
     #[inline]
     pub fn clear_from(&self, tx: &mut Transaction<'_>, node: NodeId) {
-        self.writer.clear_from(tx, node);
+        for leaf in self.leaves().iter().rev() {
+            leaf.writer.clear_from(tx, node);
+        }
+    }
+
+    /// Diffs `prev` against `next` leaf-by-leaf by concrete writer `TypeId`:
+    /// - Calls `clear_from` on every `prev` leaf whose `kind_id` is absent in `next` (no stale
+    ///   table leaks; zero spurious detach churn on retained leaves).
+    /// - Skips `write_to` on unique `next` leaves equal to their matching `prev` leaf.
+    ///
+    /// Returns `true` when `next` differed from `prev` and was applied.
+    pub(crate) fn apply_diff(
+        prev: Option<&Self>,
+        next: &Self,
+        tx: &mut Transaction<'_>,
+        node: NodeId,
+    ) -> bool {
+        let Some(prev) = prev else {
+            next.write_to(tx, node);
+            return true;
+        };
+        if prev == next {
+            return false;
+        }
+        let prev_leaves = prev.leaves();
+        let next_leaves = next.leaves();
+
+        for old in prev_leaves.iter().rev() {
+            if !next_leaves.iter().any(|n| n.kind_id == old.kind_id) {
+                old.writer.clear_from(tx, node);
+            }
+        }
+
+        for new in next_leaves {
+            let unique_in_next = next_leaves.iter().filter(|n| n.kind_id == new.kind_id).count() == 1;
+            let unique_equal_in_prev = unique_in_next
+                && prev_leaves.iter().filter(|o| o.kind_id == new.kind_id).count() == 1
+                && prev_leaves
+                    .iter()
+                    .find(|o| o.kind_id == new.kind_id)
+                    .is_some_and(|o| o == new);
+            if !unique_equal_in_prev {
+                new.writer.write_to(tx, node);
+            }
+        }
+        true
     }
 }
 
 impl std::fmt::Debug for TableAttr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TableAttr(..)")
+        match &self.inner {
+            TableAttrRepr::Single(_) => f.write_str("TableAttr(..)"),
+            TableAttrRepr::Many(leaves) => write!(f, "TableAttr(Many({}))", leaves.len()),
+        }
     }
 }
 
 impl PartialEq for TableAttr {
     #[inline]
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.writer, &other.writer)
-            || (self.same_writer_kind(other) && self.writer.writes_same(&*other.writer))
+        match (&self.inner, &other.inner) {
+            (TableAttrRepr::Many(a), TableAttrRepr::Many(b)) if Rc::ptr_eq(a, b) => true,
+            _ => self.leaves() == other.leaves(),
+        }
     }
 }
 
@@ -178,4 +358,45 @@ where
     C: Fn(&mut Transaction<'_>, NodeId) + 'static,
 {
     TableAttr::new(FnClearTableWriter { write, clear })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    #[test]
+    fn chain_all_handles_empty_single_nested_and_spill_above_stack_cap() {
+        assert!(TableAttr::chain_all([None, None]).is_none());
+
+        let single = TableAttr::chain_all([None, Some(table_attr_fn(|_, _| {})), None])
+            .expect("sole Some");
+        assert_eq!(single.leaves().len(), 1);
+
+        let a = table_attr_fn(|_, _| {});
+        let b = table_attr_fn(|_, _| {});
+        let c = table_attr_fn(|_, _| {});
+        let flat = TableAttr::chain_all([Some(a), None, Some(b), Some(c)]).expect("3 leaves");
+        assert_eq!(flat.leaves().len(), 3);
+
+        // Nested Many + spill beyond 8 leaves preserves exact order and fires every leaf.
+        let calls = Rc::new(Cell::new(0usize));
+        let make = |c: &Rc<Cell<usize>>| {
+            let c = Rc::clone(c);
+            table_attr_fn(move |_, _| c.set(c.get() + 1))
+        };
+        let nested = TableAttr::chain(make(&calls), make(&calls));
+        let many: Vec<Option<TableAttr>> = core::iter::once(Some(nested))
+            .chain((0..9).map(|_| Some(make(&calls))))
+            .collect();
+        let spilled = TableAttr::chain_all(many).expect("11 leaves");
+        assert_eq!(spilled.leaves().len(), 11);
+
+        let mut store = nve_store::NodeStore::new();
+        let mut tx = store.tx();
+        let n = tx.create();
+        spilled.write_to(&mut tx, n);
+        assert_eq!(calls.get(), 11);
+    }
 }

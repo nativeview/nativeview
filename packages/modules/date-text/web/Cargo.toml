@@ -1,0 +1,26 @@
+[package]
+name = "nve-date-text-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+nve-backend-web = { workspace = true }
+nve-date-text = { workspace = true }
+nve-store = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+
+[dev-dependencies]
+nve-engine = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "date_text_web_bench"
+harness = false
+
+[lints]
+workspace = true

@@ -207,8 +207,8 @@ fn camera_c11_rust_byte_identical_roundtrip_and_adversarial() {
     let inc = dir.join("include");
     common::write_generated_c_abi_headers(&inc);
 
-    let spec_path = common::workspace_root().join("packages/modules/camera/spec/camera.nve.rs");
-    let spec = parse_hybrid_rust_spec_file(&spec_path).expect("parse camera.nve.rs");
+    let spec_path = common::workspace_root().join("packages/modules/camera/src/spec.rs");
+    let spec = parse_hybrid_rust_spec_file(&spec_path).expect("parse camera/src/spec.rs");
     let rust_out = generate_hybrid_target(&spec, HybridTarget::Rust).expect("rust codegen");
     let cpp_out = generate_hybrid_target(&spec, HybridTarget::Cpp).expect("cpp codegen");
     rust_out.write_to_dir(&dir).expect("write rust");
@@ -280,7 +280,7 @@ fn camera_c11_rust_byte_identical_roundtrip_and_adversarial() {
 
 const RUST_BRIDGE_SRC: &str = r#"
 use camera_hybrid::*;
-use nve_abi::codec::{ByteReader, ByteSink, ByteWriter};
+use nve_abi::codec::{ByteReader, ByteSink, ByteWriter, NveDecode, NveEncode};
 
 fn write_out(src: &[u8], out_ptr: *mut u8, cap: usize) -> usize {
     assert!(src.len() <= cap, "buffer too small: {} > {cap}", src.len());
@@ -426,21 +426,21 @@ fn sample_recorded_video() -> RecordedVideo {
 pub extern "C" fn rust_encode_case(case_id: u32, out_ptr: *mut u8, cap: usize) -> usize {
     let mut w = ByteWriter::new();
     match case_id {
-        0 => sample_session_config().encode_wire(&mut w).unwrap(),
+        0 => sample_session_config().encode(&mut w).unwrap(),
         1 => {
             let devs = sample_devices();
             w.put_len(devs.len()).unwrap();
-            for d in &devs { d.encode_wire(&mut w).unwrap(); }
+            for d in &devs { d.encode(&mut w).unwrap(); }
         }
         2 => {
             let fmts = sample_formats();
             w.put_len(fmts.len()).unwrap();
-            for f in &fmts { f.encode_wire(&mut w).unwrap(); }
+            for f in &fmts { f.encode(&mut w).unwrap(); }
         }
-        3 => sample_photo_opts().encode_wire(&mut w).unwrap(),
-        4 => sample_captured_photo().encode_wire(&mut w).unwrap(),
-        5 => sample_recording_opts().encode_wire(&mut w).unwrap(),
-        6 => sample_recorded_video().encode_wire(&mut w).unwrap(),
+        3 => sample_photo_opts().encode(&mut w).unwrap(),
+        4 => sample_captured_photo().encode(&mut w).unwrap(),
+        5 => sample_recording_opts().encode(&mut w).unwrap(),
+        6 => sample_recorded_video().encode(&mut w).unwrap(),
         10..=15 => {
             let mut captured = Vec::<u8>::new();
             unsafe extern "C" fn cap_fn(
@@ -485,31 +485,31 @@ pub extern "C" fn rust_verify_c11_bytes(case_id: u32, ptr: *const u8, len: usize
     let ok = match case_id {
         0 => {
             let mut r = ByteReader::new(bytes);
-            CameraSessionConfig::decode_wire(&mut r).ok().filter(|v| *v == sample_session_config() && r.finish().is_ok()).is_some()
+            CameraSessionConfig::decode(&mut r).ok().filter(|v| *v == sample_session_config() && r.finish().is_ok()).is_some()
         }
         1 => {
             let mut r = ByteReader::new(bytes);
-            r.read_vec(65536, 1, CameraDeviceInfo::decode_wire).ok().filter(|v| *v == sample_devices() && r.finish().is_ok()).is_some()
+            r.read_vec(65536, 1, CameraDeviceInfo::decode).ok().filter(|v| *v == sample_devices() && r.finish().is_ok()).is_some()
         }
         2 => {
             let mut r = ByteReader::new(bytes);
-            r.read_vec(65536, 1, CameraFormatInfo::decode_wire).ok().filter(|v| *v == sample_formats() && r.finish().is_ok()).is_some()
+            r.read_vec(65536, 1, CameraFormatInfo::decode).ok().filter(|v| *v == sample_formats() && r.finish().is_ok()).is_some()
         }
         3 => {
             let mut r = ByteReader::new(bytes);
-            PhotoCaptureOptions::decode_wire(&mut r).ok().filter(|v| *v == sample_photo_opts() && r.finish().is_ok()).is_some()
+            PhotoCaptureOptions::decode(&mut r).ok().filter(|v| *v == sample_photo_opts() && r.finish().is_ok()).is_some()
         }
         4 => {
             let mut r = ByteReader::new(bytes);
-            CapturedPhoto::decode_wire(&mut r).ok().filter(|v| *v == sample_captured_photo() && r.finish().is_ok()).is_some()
+            CapturedPhoto::decode(&mut r).ok().filter(|v| *v == sample_captured_photo() && r.finish().is_ok()).is_some()
         }
         5 => {
             let mut r = ByteReader::new(bytes);
-            RecordingOptions::decode_wire(&mut r).ok().filter(|v| *v == sample_recording_opts() && r.finish().is_ok()).is_some()
+            RecordingOptions::decode(&mut r).ok().filter(|v| *v == sample_recording_opts() && r.finish().is_ok()).is_some()
         }
         6 => {
             let mut r = ByteReader::new(bytes);
-            RecordedVideo::decode_wire(&mut r).ok().filter(|v| *v == sample_recorded_video() && r.finish().is_ok()).is_some()
+            RecordedVideo::decode(&mut r).ok().filter(|v| *v == sample_recorded_video() && r.finish().is_ok()).is_some()
         }
         10 => decode_camera_device_list_changed(bytes).is_ok(),
         11 => decode_camera_session_state_changed(bytes).ok().is_some_and(|e| e.session_id == 9 && e.state == CameraSessionState::Active),

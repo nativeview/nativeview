@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::{EventSet, NveModStatus, SurfaceToken};
 use nve_backend_web::{WebBackend, WebStoreRenderer};
-use nve_camera::generated::{
+use nve_camera::spec::{
     CameraAsyncBackend as GeneratedCameraAsyncBackend, CameraBackend as GeneratedCameraBackend,
 };
 use nve_camera::{
@@ -656,7 +656,7 @@ fn late_closed_session_callbacks_emit_zero_events_and_cancel_filter_scopes_surfa
 #[test]
 fn web_camera_surface_isolation_heif_unsupported_and_wb_finite_guards() {
     use nve_abi::SurfaceId;
-    use nve_camera::generated::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
+    use nve_camera::spec::{CameraAsyncBackend, CameraBackend as GeneratedCameraBackend};
     use nve_camera::{CameraWhiteBalanceMode, PhotoCaptureFormat, PhotoCaptureOptions};
     use std::sync::atomic::{AtomicI32, Ordering};
 

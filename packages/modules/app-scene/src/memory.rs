@@ -13,7 +13,7 @@ use crate::convert::{
     presence_to_interop, reanchor_to_interop, record_flyout_dismissal_in, rect_to_interop,
     scene_state_to_interop, spec_to_presentation, surface_bounds_in,
 };
-use crate::generated::{
+use crate::spec::{
     AppPresence, AppSceneCapabilities, DisplayInfo, FlyoutAnchorKind, FlyoutReanchorSpec,
     SceneState, ScreenRect, SurfaceBoundsUpdate, SurfaceLifecycleKind, SurfaceOpenSpec,
     SurfaceRole,

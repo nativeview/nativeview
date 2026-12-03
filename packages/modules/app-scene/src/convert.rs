@@ -12,7 +12,7 @@ use nve_interop::{
     DEFAULT_FLYOUT_ANCHOR_GAP_PX, DEFAULT_FLYOUT_SCREEN_MARGIN_PX,
 };
 
-use crate::generated::{
+use crate::spec::{
     AppPresence, DismissPolicy, FlyoutAnchorKind, FlyoutChrome, FlyoutEdge, FlyoutReanchorSpec,
     FlyoutSizing, SceneState, ScreenRect, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,
 };

@@ -286,8 +286,9 @@ fn recursion_depth_limit_and_encode_caps_prevent_dos_and_divergence() {
     let mut r_opt = ByteReader::new(&opt_chain).with_max_depth(8);
     assert_eq!(parse_opt_chain(&mut r_opt), Err(CodecError::DepthExceeded { max: 8 }));
 
-    // 3. Encoder enforces decoder caps (DEFAULT_MAX_ITEMS + 1 and DEFAULT_MAX_BYTES + 1).
-    let too_many_items = vec![0u8; DEFAULT_MAX_ITEMS + 1];
+    // 3. Encoder enforces decoder caps (DEFAULT_MAX_ITEMS + 1 for generic Vec<T> and
+    //    DEFAULT_MAX_BYTES + 1 for bulk byte payloads Vec<u8> / &[u8] / [u8] / ByteBuf).
+    let too_many_items = vec![0u16; DEFAULT_MAX_ITEMS + 1];
     assert_eq!(
         too_many_items.encode_to_vec(),
         Err(CodecError::LenOverflow {
@@ -295,6 +296,10 @@ fn recursion_depth_limit_and_encode_caps_prevent_dos_and_divergence() {
             max: DEFAULT_MAX_ITEMS,
         })
     );
+    let big_vec_u8 = vec![0x5Au8; DEFAULT_MAX_ITEMS + 64];
+    let big_vec_encoded = big_vec_u8.encode_to_vec().unwrap();
+    assert_eq!(Vec::<u8>::decode_exact(&big_vec_encoded).unwrap(), big_vec_u8);
+
     let big_bytes = ByteBuf(vec![0x5Au8; DEFAULT_MAX_BYTES]);
     let big_encoded = big_bytes.encode_to_vec().unwrap();
     let big_decoded = ByteBuf::decode_exact(&big_encoded).unwrap();
@@ -320,7 +325,14 @@ fn recursion_depth_limit_and_encode_caps_prevent_dos_and_divergence() {
         oversized_slice.encode_to_vec(),
         Err(CodecError::LenOverflow {
             len: DEFAULT_MAX_BYTES + 1,
-            max: DEFAULT_MAX_ITEMS,
+            max: DEFAULT_MAX_BYTES,
+        })
+    );
+    assert_eq!(
+        too_many_bytes.0.encode_to_vec(),
+        Err(CodecError::LenOverflow {
+            len: DEFAULT_MAX_BYTES + 1,
+            max: DEFAULT_MAX_BYTES,
         })
     );
     let oversized_str = "a".repeat(DEFAULT_MAX_BYTES + 1);
@@ -734,4 +746,110 @@ fn slice_writer_and_stack_writer_patch_u32_and_reset() {
     st.patch_u32(4, 0xCAFE_BABE).unwrap();
     assert_eq!(&st.as_slice()[0..4], &0xAAAA_BBBBu32.to_le_bytes());
     assert_eq!(&st.as_slice()[4..8], &0xCAFE_BABEu32.to_le_bytes());
+}
+
+#[test]
+fn nve_encode_targets_any_byte_sink_plus_generic_arrays_and_usize() {
+    #[derive(Debug, PartialEq, NveCodec)]
+    #[nve_codec(crate_path = "crate")]
+    struct ComplexFixed {
+        bounds: [f32; 4],
+        labels: [String; 2],
+        digest: [u8; 33],
+        count: usize,
+        raw: Vec<u8>,
+    }
+
+    let sample = ComplexFixed {
+        bounds: [1.0, -0.0, 3.5, 4.25],
+        labels: ["alpha".into(), "beta".into()],
+        digest: [0xAB; 33],
+        count: 123_456,
+        raw: vec![1, 2, 3, 4, 5],
+    };
+
+    // ByteWriter, StackWriter (stack & spilled), and SliceWriter must produce byte-identical output.
+    let via_bw = sample.encode_to_vec().unwrap();
+    let via_stack = with_stack_writer::<256, _>(|w| sample.encode(w), |b| b.to_vec()).unwrap();
+    let via_spill = with_stack_writer::<8, _>(|w| sample.encode(w), |b| b.to_vec()).unwrap();
+    assert_eq!(via_bw, via_stack);
+    assert_eq!(via_bw, via_spill);
+
+    let mut exact = vec![0u8; via_bw.len()];
+    let mut sw = SliceWriter::new(&mut exact);
+    sample.encode(&mut sw).unwrap();
+    sw.finish().unwrap();
+    assert_eq!(exact, via_bw);
+
+    // SliceWriter truncation propagates cleanly from NveEncode.
+    let mut short = vec![0u8; via_bw.len() - 1];
+    let mut sw_short = SliceWriter::new(&mut short);
+    assert!(matches!(sample.encode(&mut sw_short), Err(CodecError::Truncated { .. })));
+
+    // Exact roundtrip + every strict prefix fails without leaking or panicking.
+    let expected = ComplexFixed {
+        bounds: [1.0, 0.0, 3.5, 4.25],
+        ..sample
+    };
+    assert_eq!(ComplexFixed::decode_exact(&via_bw).unwrap(), expected);
+    for cut in 0..via_bw.len() {
+        assert!(ComplexFixed::decode_exact(&via_bw[..cut]).is_err());
+    }
+
+    // try_write_fixed works directly with NveEncode on fixed-layout derived types.
+    let w_val = Wrapper(0x0102_0304, Mode::Accurate);
+    let fixed = try_write_fixed::<5>(|w| w_val.encode(w)).unwrap();
+    assert_eq!(fixed, [0x04, 0x03, 0x02, 0x01, 4]);
+    assert_eq!(Wrapper::decode_exact(&fixed).unwrap(), w_val);
+}
+
+#[test]
+fn signed_repr_enum_with_nve_codec_and_array_error_boundaries() {
+    #[repr(i32)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, nve_abi_macros::ReprEnum, NveCodec)]
+    #[nve_codec(crate_path = "crate")]
+    enum SignedStatus {
+        Ok = 0,
+        Failed = -7,
+        Min = -2147483648,
+    }
+
+    for v in [SignedStatus::Ok, SignedStatus::Failed, SignedStatus::Min] {
+        assert_eq!(SignedStatus::try_from_i32(v.as_i32()), Some(v));
+        let mut buf = [0u8; 4];
+        let mut sw = SliceWriter::new(&mut buf);
+        v.encode(&mut sw).unwrap();
+        sw.finish().unwrap();
+        assert_eq!(SignedStatus::decode_exact(&buf).unwrap(), v);
+
+        let via_stack = with_stack_writer::<16, _>(|w| v.encode(w), |b| b.to_vec()).unwrap();
+        assert_eq!(via_stack.as_slice(), &buf);
+    }
+
+    // SliceWriter overflow on signed enum.
+    let mut short = [0u8; 3];
+    let mut sw_short = SliceWriter::new(&mut short);
+    assert!(matches!(
+        SignedStatus::Failed.encode(&mut sw_short),
+        Err(CodecError::Truncated { needed: 4, remaining: 3 })
+    ));
+
+    // StackWriter LenOverflow propagates cleanly without spilling.
+    let too_many_u16 = vec![0u16; DEFAULT_MAX_ITEMS + 1];
+    let overflow = with_stack_writer::<16, _>(|w| too_many_u16.encode(w), |b| b.len());
+    assert!(matches!(
+        overflow,
+        Err(CodecError::LenOverflow { max: DEFAULT_MAX_ITEMS, .. })
+    ));
+
+    // Mid-array semantic UTF-8 failure on [String; 3] stops before reading element 2.
+    let mut w = ByteWriter::new();
+    w.write_str("good").unwrap();
+    w.write_bytes(&[0xFF, 0xFE]).unwrap(); // invalid UTF-8 at element 1
+    w.write_str("never-read").unwrap();
+    let bytes = w.into_bytes();
+    let mut r = ByteReader::new(&bytes);
+    assert_eq!(<[String; 3]>::decode(&mut r), Err(CodecError::InvalidUtf8));
+    // Element 2 ("never-read") remains unread.
+    assert!(r.remaining() >= 4 + "never-read".len());
 }

@@ -14,7 +14,7 @@ use std::process::Command;
 
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
+const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -105,20 +105,23 @@ fn direct_services_rust_is_wire_free_and_hygienic() {
     // zero manual `Default` impls.
     let no_def_spec = parse_hybrid_rust_spec(
         r#"
-        #[nve_hybrid_struct(default = false)]
-        pub struct CustomLocale { pub tag: String }
-        #[nve_hybrid_struct]
-        pub struct WrappedLocale { pub inner: CustomLocale, pub seq: u32 }
-        #[nve_hybrid_struct]
-        pub struct OptionalLocale { pub maybe: Option<CustomLocale>, pub list: Vec<CustomLocale> }
-        #[nve_hybrid_module(name = "NoDefCheck", binding = "direct", impl = "host", interface_id = 0x0088)]
-        pub trait NoDefCheckSpec {
-            fn current(&self) -> Result<WrappedLocale, NveModStatus>;
-            fn optional(&self) -> Result<OptionalLocale, NveModStatus>;
-            #[event(retained)]
-            fn changed(locale: CustomLocale);
-            #[event]
-            fn wrapped_changed(w: WrappedLocale);
+        #[nve_hybrid_spec]
+        pub mod ffi {
+            #[nve_hybrid_struct(default = false)]
+            pub struct CustomLocale { pub tag: String }
+            #[nve_hybrid_struct]
+            pub struct WrappedLocale { pub inner: CustomLocale, pub seq: u32 }
+            #[nve_hybrid_struct]
+            pub struct OptionalLocale { pub maybe: Option<CustomLocale>, pub list: Vec<CustomLocale> }
+            #[nve_hybrid_module(name = "NoDefCheck", binding = "direct", impl = "host", interface_id = 0x0088)]
+            pub trait NoDefCheckSpec {
+                fn current(&self) -> Result<WrappedLocale, NveModStatus>;
+                fn optional(&self) -> Result<OptionalLocale, NveModStatus>;
+                #[event(retained)]
+                fn changed(locale: CustomLocale);
+                #[event]
+                fn wrapped_changed(w: WrappedLocale);
+            }
         }
         "#,
     )
@@ -983,41 +986,42 @@ fn main() {
 #[test]
 fn direct_codegen_preserves_substring_overlapping_type_names_across_all_targets() {
     let spec_src = r#"
-#![nve_hybrid_namespace(name = "mode_collision")]
+#[nve_hybrid_spec(namespace = "mode_collision")]
+pub mod ffi {
+    #[nve_hybrid_enum]
+    #[repr(u8)]
+    pub enum Mode {
+        Auto = 1,
+        Manual = 2,
+    }
 
-#[nve_hybrid_enum]
-#[repr(u8)]
-pub enum Mode {
-    Auto = 1,
-    Manual = 2,
-}
+    #[nve_hybrid_enum]
+    #[repr(u8)]
+    pub enum ColorMode {
+        Light = 1,
+        Dark = 2,
+    }
 
-#[nve_hybrid_enum]
-#[repr(u8)]
-pub enum ColorMode {
-    Light = 1,
-    Dark = 2,
-}
+    #[nve_hybrid_struct]
+    #[repr(C)]
+    pub struct ModePair {
+        pub mode: Mode,
+        pub color_mode: ColorMode,
+    }
 
-#[nve_hybrid_struct]
-#[repr(C)]
-pub struct ModePair {
-    pub mode: Mode,
-    pub color_mode: ColorMode,
-}
+    #[nve_hybrid_module(name = "ModeRust", binding = "direct", impl = "rust", stateless = true)]
+    pub trait ModeRustSpec {
+        fn flip(pair: ModePair, extra: Option<ColorMode>) -> Result<ModePair, NveModStatus>;
+        async fn resolve_mode(mode: Mode, color: ColorMode) -> Result<ColorMode, NveModStatus>;
+    }
 
-#[nve_hybrid_module(name = "ModeRust", binding = "direct", impl = "rust", stateless = true)]
-pub trait ModeRustSpec {
-    fn flip(pair: ModePair, extra: Option<ColorMode>) -> Result<ModePair, NveModStatus>;
-    async fn resolve_mode(mode: Mode, color: ColorMode) -> Result<ColorMode, NveModStatus>;
-}
-
-#[nve_hybrid_module(name = "ModeHost", binding = "direct", impl = "host")]
-pub trait ModeHostSpec {
-    fn query(&self, mode: Mode) -> Result<ColorMode, NveModStatus>;
-    async fn watch(&self, pair: ModePair) -> Result<Option<ModePair>, NveModStatus>;
-    #[event]
-    fn on_mode(&self, pair: ModePair);
+    #[nve_hybrid_module(name = "ModeHost", binding = "direct", impl = "host")]
+    pub trait ModeHostSpec {
+        fn query(&self, mode: Mode) -> Result<ColorMode, NveModStatus>;
+        async fn watch(&self, pair: ModePair) -> Result<Option<ModePair>, NveModStatus>;
+        #[event]
+        fn on_mode(&self, pair: ModePair);
+    }
 }
 "#;
     let spec = parse_hybrid_rust_spec(spec_src).expect("parse overlapping mode spec");

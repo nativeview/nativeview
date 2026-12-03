@@ -531,7 +531,9 @@ impl WebBackend {
         }
         if let Some(inter) = store.try_row::<Interaction>(id) {
             set_bool_attr(el, "disabled", inter.disabled());
-            set_or_remove_attr(el, "aria-disabled", if inter.disabled() { "true" } else { "" });
+            if inter.disabled() || crate::aria::should_remove_core_attr("aria-disabled", self.renderer.plugin_attrs(id)) {
+                set_or_remove_attr(el, "aria-disabled", if inter.disabled() { "true" } else { "" });
+            }
             let ti_str = crate::table_system::effective_tab_index(
                 &el.tag_name(),
                 el.get_attribute("href").is_some_and(|h| !h.is_empty()),
@@ -544,11 +546,7 @@ impl WebBackend {
             set_or_remove_attr(el, "tabindex", ti_str.as_deref().unwrap_or(""));
             let cap = if !inter.disabled() && inter.capture_mode() == PointerCaptureMode::OnPrimaryDown { "primary" } else { "" };
             set_or_remove_attr(el, "data-nve-capture", cap);
-            if inter.keep_focus_on_press() {
-                let _ = el.set_attribute("data-nve-keep-focus", "");
-            } else {
-                let _ = el.remove_attribute("data-nve-keep-focus");
-            }
+            set_bool_attr(el, "data-nve-keep-focus", inter.keep_focus_on_press());
             let want_autofocus = inter.autofocus() && !inter.disabled();
             if want_autofocus && !el.has_attribute("autofocus") {
                 let _ = el.set_attribute("autofocus", "");
@@ -557,25 +555,15 @@ impl WebBackend {
                 let _ = el.remove_attribute("autofocus");
             }
         } else {
-            for attr in [
-                "disabled",
-                "aria-disabled",
-                "tabindex",
-                "data-nve-capture",
-                "data-nve-keep-focus",
-                "autofocus",
-            ] {
-                let _ = el.remove_attribute(attr);
+            let pa = self.renderer.plugin_attrs(id);
+            for attr in ["disabled", "aria-disabled", "tabindex", "data-nve-capture", "data-nve-keep-focus", "autofocus"] {
+                if crate::aria::should_remove_core_attr(attr, pa) { let _ = el.remove_attribute(attr); }
             }
         }
         let node_disabled = store.try_row::<Interaction>(id).is_some_and(|i| i.disabled());
-        if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) {
-            let _ = el.set_attribute("draggable", "true");
-        } else {
-            let _ = el.remove_attribute("draggable");
-        }
+        set_or_remove_attr(el, "draggable", if !node_disabled && store.try_row::<DragDrop>(id).is_some_and(|d| d.draggable()) { "true" } else { "" });
         if id != NodeId::ROOT {
-            crate::aria::sync_accessibility_dom_attrs(store, id, el, self.id_scope());
+            crate::aria::sync_accessibility_dom_attrs(store, id, el, self.id_scope(), self.renderer.plugin_attrs(id));
         }
         self.sync_requested_scroll(store, id, el, true);
         if let Some(doc) = el.owner_document() {

@@ -124,7 +124,7 @@ Calling `[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]` in 
 
 ## 4. Direct-FFI Specifications (`nve-codegen` Validated)
 
-Both specs conform strictly to `packages/core/codegen/src/frontend/hybrid_spec/` rules:
+Both specs conform strictly to `packages/core/hybrid-spec/src/frontend/` rules:
 
 - Unit `#[repr(u8)]` enums only (no payload variants); no tuples; `u32` IDs (JS 53-bit safe, `[INV:codegen-53bit]`-clean); `#[repr(C)] #[nve_hybrid_struct(size = N)]` with exact natural-aligned `#[offset(K)]` for every POD struct; every `impl = "host"` method returns `Result<T, NveModStatus>` (using `Result<Option<T>, NveModStatus>` for `OkNone` fast path).
 

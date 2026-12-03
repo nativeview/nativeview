@@ -201,56 +201,16 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         self
     }
 
-    #[inline]
-    pub fn table_registry(&self) -> &SkiaTableRegistry {
-        &self.table_registry
-    }
-
-    #[inline]
-    pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry {
-        self.base_plugin_epoch = next_plugin_epoch();
-        self.plugin_base_epoch_dirty = true;
-        &mut self.table_registry
-    }
-
-    #[inline]
-    pub fn external_frames(&self) -> &Arc<nve_resources::external_frame::ExternalFrameRegistry> {
-        self.table_registry.external_frames()
-    }
-
-    #[inline]
-    pub fn register_external_frame_source(
-        &self,
-        source: Arc<dyn nve_resources::external_frame::ExternalFrameSource>,
-    ) -> nve_resources::external_frame::ExternalSourceHandle {
-        self.table_registry.register_external_frame_source(source)
-    }
-
-    #[inline]
-    pub fn table_events(&self) -> &EventBatchBuf {
-        &self.table_events
-    }
-
-    #[inline]
-    pub fn table_events_mut(&mut self) -> &mut EventBatchBuf {
-        &mut self.table_events
-    }
-
-    pub fn text_engine(&self) -> &Arc<CosmicTextEngine> {
-        &self.text_engine
-    }
-
-    pub fn layout_engine(&self) -> &L {
-        self.layout_tree.layout_engine()
-    }
-
-    pub fn layout_engine_mut(&mut self) -> &mut L {
-        self.layout_tree.layout_engine_mut()
-    }
-
-    pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) {
-        self.layout_tree.set_text_measurer(measurer);
-    }
+    #[inline] pub fn table_registry(&self) -> &SkiaTableRegistry { &self.table_registry }
+    #[inline] pub fn table_registry_mut(&mut self) -> &mut SkiaTableRegistry { self.base_plugin_epoch = next_plugin_epoch(); self.plugin_base_epoch_dirty = true; &mut self.table_registry }
+    #[inline] pub fn external_frames(&self) -> &Arc<nve_resources::external_frame::ExternalFrameRegistry> { self.table_registry.external_frames() }
+    #[inline] pub fn register_external_frame_source(&self, source: Arc<dyn nve_resources::external_frame::ExternalFrameSource>) -> nve_resources::external_frame::ExternalSourceHandle { self.table_registry.register_external_frame_source(source) }
+    #[inline] pub fn table_events(&self) -> &EventBatchBuf { &self.table_events }
+    #[inline] pub fn table_events_mut(&mut self) -> &mut EventBatchBuf { &mut self.table_events }
+    pub fn text_engine(&self) -> &Arc<CosmicTextEngine> { &self.text_engine }
+    pub fn layout_engine(&self) -> &L { self.layout_tree.layout_engine() }
+    pub fn layout_engine_mut(&mut self) -> &mut L { self.layout_tree.layout_engine_mut() }
+    pub fn set_text_measurer(&mut self, measurer: Arc<dyn TextMeasurer>) { self.layout_tree.set_text_measurer(measurer); }
 
     pub fn swap_layout_engine<NewL: StoreLayoutEngine>(self, next: NewL) -> SkiaBackend<NewL> {
         let capture_edges = self.layout_tree.layout_engine().capture_box_edges();
@@ -506,6 +466,24 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                         changed_res_set.as_ref(),
                         &mut plugin_dirty,
                     );
+                }
+            }
+            for tc in changes.tables() {
+                for i in 0..slots_len {
+                    let (own, watch) = { let s = &self.table_registry.iter()[i]; (s.slot(), s.slot() != tc.slot && s.watches_slot(tc.slot)) };
+                    if watch {
+                        for &id in tc.nodes.iter().chain(tc.detached.iter()) {
+                            if store.is_live(id) && store.has_slot(id, own) { self.bump_plugin_epoch(id); plugin_dirty.push(id); }
+                        }
+                    }
+                }
+            }
+            for i in 0..slots_len {
+                let (own, watch) = { let s = &self.table_registry.iter()[i]; (s.slot(), !changes.children.is_empty() && s.invalidates_on_children()) };
+                if watch {
+                    for &id in &changes.children {
+                        if store.is_live(id) && store.has_slot(id, own) { self.bump_plugin_epoch(id); plugin_dirty.push(id); }
+                    }
                 }
             }
         }

@@ -19,7 +19,7 @@ use common::rustc::Rustc;
 use common::swift::{SWIFT_STRICT, build_host_swift};
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.nve.rs");
+const BATCH_SERVICES_SPEC: &str = include_str!("fixtures/batch_services.rs");
 
 fn workspace_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")

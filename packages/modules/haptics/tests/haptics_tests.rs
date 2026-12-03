@@ -2,35 +2,15 @@ use std::sync::Arc;
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{BatchError, NveModStatus, SurfaceToken};
-use nve_haptics::generated::wire::{dispatch_haptics_wire, WireHapticsClient};
-use nve_haptics::generated::HapticsBackend as GeneratedHapticsBackend;
+use nve_haptics::spec::wire::{dispatch_haptics_wire, WireHapticsClient};
 use nve_haptics::{
-    box_haptics_backend_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
+    box_haptics_host_ops, DirectHapticsClient, HapticsBackend, HapticsBatch, ImpactStyle,
     MemoryHaptics, NotificationHaptic, RecordedHaptic, METHOD_IMPACT, METHOD_NOTIFICATION,
     METHOD_SELECTION, NVE_MOD_HAPTICS_SERVICE_ID,
 };
 use nve_host_services::ServiceSlotsBuilder;
 
-struct GenAdapter(Arc<MemoryHaptics>);
-
-impl GeneratedHapticsBackend for GenAdapter {
-    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
-        self.0.impact(style).map_err(NveModStatus::from)
-    }
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
-        self.0.notification(kind).map_err(NveModStatus::from)
-    }
-    fn selection(&self) -> Result<(), NveModStatus> {
-        self.0.selection().map_err(NveModStatus::from)
-    }
-    fn execute_batch(&self, cmds: &[u8]) -> Result<(), BatchError<NveModStatus>> {
-        self.0
-            .execute_batch(cmds)
-            .map_err(|e| e.map_op_err(NveModStatus::from))
-    }
-}
-
-struct DirectWireLoopback(GenAdapter);
+struct DirectWireLoopback(Arc<MemoryHaptics>);
 
 impl ByteTransport for DirectWireLoopback {
     fn call_sync(
@@ -78,8 +58,9 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
         ]
     );
 
-    // Direct C-ABI host ops.
-    let owned_ops = box_haptics_backend_host_ops(haptics_mem.clone());
+    // Direct C-ABI host ops (also exercises `?Sized` boxing of `Arc<dyn HapticsBackend>`).
+    let dyn_backend: Arc<dyn HapticsBackend> = haptics_mem.clone();
+    let owned_ops = box_haptics_host_ops(dyn_backend);
     let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
     direct.impact(ImpactStyle::Rigid).unwrap();
@@ -87,13 +68,12 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
     direct.selection().unwrap();
 
     // Wire ByteTransport loopback.
-    let wire = WireHapticsClient::new(DirectWireLoopback(GenAdapter(haptics_mem.clone())));
+    let wire = WireHapticsClient::new(DirectWireLoopback(haptics_mem.clone()));
     wire.impact(ImpactStyle::Light).unwrap();
     wire.notification(NotificationHaptic::Warning).unwrap();
     wire.selection().unwrap();
     assert_eq!(haptics_mem.log().len(), 9);
 
-    let adapter = GenAdapter(haptics_mem);
     let mut seed: u64 = 0x4A97_1C50_5EED_0007;
     let mut next_u8 = || {
         seed ^= seed << 13;
@@ -105,7 +85,7 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
         let len = i % 16;
         let buf: Vec<u8> = (0..len).map(|_| next_u8()).collect();
         for method in [METHOD_IMPACT, METHOD_NOTIFICATION, METHOD_SELECTION, 99] {
-            let _ = dispatch_haptics_wire(&adapter, method, &buf, |_| {});
+            let _ = dispatch_haptics_wire(&haptics_mem, method, &buf, |_| {});
         }
     }
 }
@@ -113,10 +93,10 @@ fn haptics_memory_recording_direct_c_abi_and_wire_fuzz() {
 #[test]
 fn haptics_batch_single_lock_direct_wire_and_adversarial() {
     let mem = Arc::new(MemoryHaptics::new());
-    let owned_ops = box_haptics_backend_host_ops(mem.clone());
+    let owned_ops = box_haptics_host_ops(mem.clone());
     let direct = DirectHapticsClient::from_owned_ops(&owned_ops, SurfaceToken::NULL)
         .expect("valid host ops");
-    let wire = WireHapticsClient::new(DirectWireLoopback(GenAdapter(mem.clone())));
+    let wire = WireHapticsClient::new(DirectWireLoopback(mem.clone()));
 
     // Direct 1-shot stack batch
     direct

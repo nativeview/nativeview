@@ -12,7 +12,7 @@ mod native {
 
     use criterion::{criterion_group, BatchSize, BenchmarkId, Criterion};
     use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
-    use nve_storage::generated::wire::{dispatch_storage_wire, WireStorageClient};
+    use nve_storage::spec::wire::{dispatch_storage_wire, WireStorageClient};
     use nve_storage::{DirectStorageEngine, KvStore, StorageBatch, StorageHybrid, StorageWriteOp};
 
     struct InlineBenchTransport(Mutex<DirectStorageEngine>);

@@ -14,8 +14,8 @@ mod native {
     use criterion::{criterion_group, Criterion};
     use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nve_abi::{NveModStatus, SurfaceToken};
-    use nve_clipboard::generated::wire::{dispatch_clipboard_wire, WireClipboardClient};
-    use nve_clipboard::generated::ClipboardBackend as GeneratedClipboardBackend;
+    use nve_clipboard::spec::wire::{dispatch_clipboard_wire, WireClipboardClient};
+    use nve_clipboard::spec::ClipboardBackend as GeneratedClipboardBackend;
     use nve_clipboard::{
         box_clipboard_backend_host_ops, ClipboardBackend, DirectClipboardClient,
     };

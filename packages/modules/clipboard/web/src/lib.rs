@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use nve_abi::NveModStatus;
-use nve_clipboard::generated::{
+use nve_clipboard::spec::{
     ClipboardAsyncBackend, ClipboardBackend as GeneratedClipboardBackend,
 };
 use nve_clipboard::{has_non_empty_text, validate_clipboard_text, ClipboardBackend};
@@ -347,7 +347,7 @@ mod native_test_slab {
     use std::sync::{Arc, Mutex};
 
     use nve_abi::NveModStatus;
-    use nve_clipboard::generated::ClipboardAsyncBackend;
+    use nve_clipboard::spec::ClipboardAsyncBackend;
     use nve_host_services::ReentrantSlotSlab;
 
     use super::{

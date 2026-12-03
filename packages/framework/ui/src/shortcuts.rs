@@ -7,7 +7,9 @@ use std::rc::Rc;
 
 use dioxus_core::{provide_context, try_consume_context, use_drop, use_hook, Element};
 use dioxus_core_macro::{component, Props};
-use dioxus_signals::{CopyValue, ReadableExt, Signal, WritableExt};
+#[cfg(feature = "overlays")]
+use dioxus_signals::CopyValue;
+use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::hash::HashMap;
 use nve_dioxus::prelude::*;
 use nve_dioxus::table_attr_fn;
@@ -281,6 +283,7 @@ pub fn use_shortcut(spec: ShortcutSpec, handler: impl FnMut() + 'static) {
 }
 
 /// Dispatch priority of a [`ModalShortcutBarrier`], above app scopes.
+#[cfg(feature = "overlays")]
 const MODAL_BARRIER_PRIORITY: i16 = 100;
 
 /// Modal shortcut barrier of [`crate::Dialog`], [`crate::Sheet`] and [`crate::BottomSheet`],
@@ -288,15 +291,18 @@ const MODAL_BARRIER_PRIORITY: i16 = 100;
 /// shortcuts while the modal is open (never while closed with `keep_mounted: true`). It binds no
 /// `Escape`: an unconsumed `Escape` is a runtime close request delivered to the modal's `onclose`
 /// ([INV:close-request-single-path]).
+#[cfg(feature = "overlays")]
 #[derive(Clone, Copy)]
 pub(crate) struct ModalShortcutBarrier(CopyValue<Option<RegisteredScope>>);
 
 /// Mounts the calling modal's [`ModalShortcutBarrier`], active while `open`.
+#[cfg(feature = "overlays")]
 pub(crate) fn use_modal_shortcut_barrier(open: bool) -> ModalShortcutBarrier {
     let scope = use_registered_scope(MODAL_BARRIER_PRIORITY, open, true);
     ModalShortcutBarrier(use_hook(|| CopyValue::new(scope)))
 }
 
+#[cfg(feature = "overlays")]
 impl ModalShortcutBarrier {
     /// Releases the barrier the moment the modal reports its close, so input dispatched before
     /// the next render (later in the same host batch, or in a host dispatch not rendered yet)

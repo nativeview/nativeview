@@ -20,11 +20,13 @@ use nve_cli::policy_registry::POLICIES;
 use nve_arch_invariants::scene_facts_guard;
 use nve_scaffold::{plan_module, plan_scene_fact, FactShape, Leaf, ModulePlan, ModuleRequest, SceneFactRequest};
 
-/// The two shapes: a table module rendered by Rust leaves, and a Direct-FFI module with every leaf.
+/// The three shapes: a table module rendered by Rust leaves, a Direct-FFI module with every leaf,
+/// and a spec-only Direct-FFI module (`direct_spec = true, leaves = []`, `src/spec.rs` with no `build.rs`).
 fn probe_plans() -> Vec<ModulePlan> {
     let requests = [
         ModuleRequest::new("scaffold-probe-table", "Scaffold probe of a table module", vec![Leaf::Web, Leaf::Skia], false),
         ModuleRequest::new("scaffold-probe-direct", "Scaffold probe of a Direct-FFI module", Leaf::ALL.to_vec(), true),
+        ModuleRequest::new("scaffold-probe-spec-only", "Scaffold probe of a spec-only Direct-FFI module", vec![], true),
     ];
     requests
         .iter()
@@ -98,7 +100,6 @@ fn scaffold_violations(plan: &ModulePlan, idx: &RepoIndex) -> Vec<String> {
             v.push(format!("{}: unrendered template syntax", f.rel));
         }
         if f.rel.ends_with(".rs")
-            && !f.rel.ends_with(".nve.rs")
             && let Err(e) = syn::parse_file(&f.content)
         {
             v.push(format!("{}: does not parse: {e}", f.rel));
@@ -110,7 +111,7 @@ fn scaffold_violations(plan: &ModulePlan, idx: &RepoIndex) -> Vec<String> {
         }
     }
     let kinds = idx.rust_file_kinds();
-    for f in files.iter().filter(|f| f.rel.ends_with(".rs") && !f.rel.ends_with(".nve.rs")) {
+    for f in files.iter().filter(|f| f.rel.ends_with(".rs")) {
         if kinds.kind(&f.rel) == RustFileKind::Unreached {
             v.push(format!("{}: no crate root reaches it", f.rel));
         }
@@ -163,8 +164,14 @@ fn scaffolded_modules_pass_every_repository_guard() {
         let swift_target = module_toml.get("package").and_then(|p| p.get("metadata")?.get("nve")?.get("swift_target")?.as_str());
         let expected = plan.request.direct_spec.then(|| format!("Nve{}Apple", plan.name.pascal));
         assert_eq!(swift_target, expected.as_deref(), "[INV:module-scaffold-roundtrip] [package.metadata.nve] swift_target");
+        if plan.request.direct_spec && plan.request.leaves.is_empty() {
+            let rels: Vec<&str> = module_files(&plan).map(|f| f.rel.as_str()).collect();
+            let spec = format!("packages/modules/{}/src/spec.rs", plan.name.kebab);
+            assert!(rels.contains(&spec.as_str()), "[INV:module-scaffold-roundtrip] spec-only probe missing {spec}");
+            assert!(!rels.iter().any(|r| r.ends_with("/build.rs")), "[INV:module-scaffold-roundtrip] spec-only probe must not emit build.rs: {rels:?}");
+        }
     }
-    eprintln!("[INV:module-scaffold-roundtrip] {} guards on both shapes: {:.2?}", REPO_GUARDS.len(), start.elapsed());
+    eprintln!("[INV:module-scaffold-roundtrip] {} guards on all {} shapes: {:.2?}", REPO_GUARDS.len(), probe_plans().len(), start.elapsed());
 }
 
 /// Enforces [INV:module-scaffold-roundtrip] and [INV:scene-facts-registered] for

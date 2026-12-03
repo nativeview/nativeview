@@ -149,6 +149,13 @@ impl PluginPictureCache {
         {
             return;
         }
+        let key = node.index();
+        if registry.attached(store, node).any(|sys| sys.is_time_varying(store, node)) {
+            self.entries.remove(&key);
+            self.recordings = self.recordings.saturating_add(1);
+            if let (Some(p), _) = self.record(node, rect, inherited_text_color, store, registry) { draw_at(canvas, &p, rect); }
+            return;
+        }
         let inputs = PictureInputs {
             node,
             plugin_epoch,
@@ -157,7 +164,6 @@ impl PluginPictureCache {
             height_bits: canonical_f32(rect.height).to_bits(),
             inherited_text_color: inherited_text_color.0,
         };
-        let key = node.index();
         if let Some(entry) = self.entries.get_mut(&key)
             && entry.inputs == inputs
         {

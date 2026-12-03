@@ -1,5 +1,5 @@
 //! Real `-C opt-level=3 -C lto=thin` `dlopen`'d `cdylib` Criterion benchmark suite for Phase 5
-//! `#[batchable]` command buffers generated from `batch_services.nve.rs`.
+//! `#[batchable]` command buffers generated from `batch_services.rs`.
 //!
 //! Feeds `black_box`ed runtime op slices into two benchmark groups sweeping `N ∈ {1, 16, 64, 256}`:
 //! 1. **`batch_void_burst`** (`DesktopMenu` — both lock-free and `Mutex`-backed `execute_batch`):
@@ -25,7 +25,7 @@ mod native {
     use criterion::{BenchmarkId, Criterion, Throughput, criterion_group};
     use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-    const BATCH_SERVICES_SPEC: &str = include_str!("../tests/fixtures/batch_services.nve.rs");
+    const BATCH_SERVICES_SPEC: &str = include_str!("../tests/fixtures/batch_services.rs");
 
     const GENERATED_BATCH_CDYLIB_SRC: &str = r#"
 use core::ffi::c_void;

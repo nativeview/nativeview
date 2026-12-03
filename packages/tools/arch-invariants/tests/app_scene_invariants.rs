@@ -237,7 +237,7 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
     let mut check = GuardCheck::new(idx, "tray-popover-coord-contract");
 
     check.require_tokens(
-        "packages/modules/desktop-menu/spec/desktop_menu.nve.rs",
+        "packages/modules/desktop-menu/src/spec.rs",
         &[
             "pub struct TrayAnchorRect",
             "pub menu_on_left_click: bool",
@@ -245,7 +245,7 @@ fn desktop_menu_enforces_tray_popover_coordinate_and_click_contract() {
             "fn tray_availability_changed(",
             "pub icon_frames: Vec<TrayIconFrame>",
         ],
-        "desktop_menu.nve.rs must declare the v2 tray anchor, split-click, availability, and multi-DPI spec",
+        "desktop-menu/src/spec.rs must declare the v2 tray anchor, split-click, availability, and multi-DPI spec",
     );
     check.require_tokens(
         "packages/modules/desktop-menu/apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m",
@@ -306,9 +306,9 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "nve-interop must define AppPresence::{Standard,Accessory,Adaptive} and SurfacePresentation::Headless",
     );
     check.require_tokens(
-        "packages/modules/app-scene/spec/app_scene.nve.rs",
+        "packages/modules/app-scene/src/spec.rs",
         &["pub enum AppPresence", "Standard = 1", "Accessory = 2", "Adaptive = 3"],
-        "app_scene.nve.rs must expose AppPresence::{Standard,Accessory,Adaptive}",
+        "app-scene/src/spec.rs must expose AppPresence::{Standard,Accessory,Adaptive}",
     );
     check.require_tokens(
         "packages/core/abi/src/runtime/mod.rs",

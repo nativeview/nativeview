@@ -162,11 +162,14 @@ fn derive_nve_codec_rejects_every_invalid_shape_with_exact_diagnostics() {
 fn derive_nve_codec_emits_hygienic_locals_and_i64_raw_discriminant() {
     let code = derive_tokens(&lex("#[repr(i32)] enum Signed { Neg = -1i32, Pos = 1 }"))
         .expect("signed enum should derive");
+    assert!(code.contains("fn encode<__NveW: ::nve_codec::ByteSink + ?Sized>(&self, __nve_w: &mut __NveW)"));
+    assert!(code.contains("::nve_codec::ByteSink::put_i32(__nve_w, self.to_repr())"));
     assert!(code.contains("let __nve_raw = __nve_r.read_i32()?;"));
     assert!(code.contains("raw: ::core::primitive::i64::from(__nve_raw)"));
 
     let data_code = derive_tokens(&lex("enum Data { #[nve_codec(tag = 1)] V { raw: u8, other: u8 } }"))
         .expect("data enum with raw/other fields should derive");
+    assert!(data_code.contains("::nve_codec::ByteSink::put_u8(__nve_w, 1_u8)?;"));
     assert!(data_code.contains("__nve_other =>"));
     assert!(data_code.contains("__f_raw"));
     assert!(data_code.contains("__f_other"));

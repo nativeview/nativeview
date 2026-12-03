@@ -2,7 +2,7 @@
 //! `NVE_MOD_CAMERA_SERVICE_ID = 0x0019`, `SLOT_CAMERA`).
 //!
 //! Splits the camera into:
-//! - **Control plane** (`spec/camera.nve.rs`, `0x0019`): Direct-FFI OS service (`DirectCameraClient`,
+//! - **Control plane** (`src/spec.rs`, `0x0019`): Direct-FFI OS service (`DirectCameraClient`,
 //!   `NveModCameraHostOps`, [`CameraBackend`], [`MemoryCameraBackend`]).
 //! - **Render plane** (`table::CameraPreviewTable`, `"nve.camera.preview"`, 0 commands): lean
 //!   presentation table (`session_id`, `fit`, `mirror`, `orientation_lock`).
@@ -12,17 +12,15 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/camera_hybrid.generated.rs"));
-}
+pub mod spec;
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(all(feature = "native-core", any(target_os = "macos", target_os = "ios")))]
 pub mod apple;
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "native-core", target_os = "windows"))]
 pub mod windows;
 pub mod frame;
 pub mod lifecycle;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "native-core", target_os = "linux"))]
 pub mod linux;
 pub mod memory;
 mod memory_fixtures;
@@ -49,7 +47,7 @@ pub use frame::{
     NVE_FRAME_FLAG_MIRRORED, NVE_VIDEO_FRAME_MAX_PLANES, NVE_VIDEO_FRAME_SIZE,
     NVE_VIDEO_FRAME_VERSION,
 };
-pub use generated::{
+pub use spec::{
     box_camera_host_ops, decode_camera_device_list_changed, decode_camera_error,
     decode_camera_interrupted, decode_camera_recording_progress,
     decode_camera_session_state_changed, decode_camera_thermal_state_changed,
@@ -65,11 +63,11 @@ pub use generated::{
     DirectCameraClient, NveModCameraHostOps, PhotoCaptureFormat, PhotoCaptureOptions,
     RecordedVideo, RecordingOptions, NVE_MOD_CAMERA_SCHEMA_HASH, NVE_MOD_CAMERA_SERVICE_ID,
 };
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(all(feature = "native-core", any(target_os = "macos", target_os = "ios")))]
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "native-core", target_os = "windows"))]
 pub use windows::WinCameraCore;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "native-core", target_os = "linux"))]
 pub use linux::LinuxCameraCore;
 pub use lifecycle::{
     validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
@@ -96,12 +94,12 @@ pub use table::{
     CameraResizeMode,
 };
 
-pub const EVENT_DEVICE_LIST_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED;
-pub const EVENT_SESSION_STATE_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_SESSION_STATE_CHANGED;
-pub const EVENT_INTERRUPTED: u32 = generated::NVE_MOD_CAMERA_EVENT_INTERRUPTED;
-pub const EVENT_THERMAL_STATE_CHANGED: u32 = generated::NVE_MOD_CAMERA_EVENT_THERMAL_STATE_CHANGED;
-pub const EVENT_RECORDING_PROGRESS: u32 = generated::NVE_MOD_CAMERA_EVENT_RECORDING_PROGRESS;
-pub const EVENT_ERROR: u32 = generated::NVE_MOD_CAMERA_EVENT_ERROR;
+pub const EVENT_DEVICE_LIST_CHANGED: u32 = spec::NVE_MOD_CAMERA_EVENT_DEVICE_LIST_CHANGED;
+pub const EVENT_SESSION_STATE_CHANGED: u32 = spec::NVE_MOD_CAMERA_EVENT_SESSION_STATE_CHANGED;
+pub const EVENT_INTERRUPTED: u32 = spec::NVE_MOD_CAMERA_EVENT_INTERRUPTED;
+pub const EVENT_THERMAL_STATE_CHANGED: u32 = spec::NVE_MOD_CAMERA_EVENT_THERMAL_STATE_CHANGED;
+pub const EVENT_RECORDING_PROGRESS: u32 = spec::NVE_MOD_CAMERA_EVENT_RECORDING_PROGRESS;
+pub const EVENT_ERROR: u32 = spec::NVE_MOD_CAMERA_EVENT_ERROR;
 
 const _: () = {
     assert!(CameraPixelFormatKind::Bgra8 as u8 == FramePixelFormat::Bgra8 as u8);
@@ -310,7 +308,7 @@ impl ServiceSlot for dyn CameraBackend {
 
 struct OwnedBackendAdapter<B: CameraBackend + ?Sized>(Arc<B>);
 
-impl<B: CameraBackend + ?Sized> generated::CameraBackend for OwnedBackendAdapter<B> {
+impl<B: CameraBackend + ?Sized> spec::CameraBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn capabilities(&self, _surface: SurfaceToken) -> Result<CameraCapabilities, NveModStatus> {
         self.0.capabilities().map_err(NveModStatus::from)
@@ -496,7 +494,7 @@ impl<B: CameraBackend + ?Sized> generated::CameraBackend for OwnedBackendAdapter
     }
 }
 
-impl<B: CameraBackend + ?Sized> generated::CameraAsyncBackend for OwnedBackendAdapter<B> {
+impl<B: CameraBackend + ?Sized> spec::CameraAsyncBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn request_permission(
         &self,

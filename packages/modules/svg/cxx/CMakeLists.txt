@@ -8,12 +8,14 @@ nve_define_cxx_abi_target(NAME svg INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/incl
 
 # Shared cross-host fixture (`native_paint.svgpic` + `.expect`) and its pixel checker, for host
 # suites that render it natively (`#include <nve_svg_native_fixture.hpp>`).
-add_library(nve_svg_cxx_fixture INTERFACE)
-add_library(nve::svg_cxx_fixture ALIAS nve_svg_cxx_fixture)
-target_include_directories(nve_svg_cxx_fixture INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
-target_compile_definitions(nve_svg_cxx_fixture INTERFACE
-  NVE_SVG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures")
-target_link_libraries(nve_svg_cxx_fixture INTERFACE nve_svg_cxx)
+if(NOT TARGET nve_svg_cxx_fixture)
+  add_library(nve_svg_cxx_fixture INTERFACE)
+  add_library(nve::svg_cxx_fixture ALIAS nve_svg_cxx_fixture)
+  target_include_directories(nve_svg_cxx_fixture INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+  target_compile_definitions(nve_svg_cxx_fixture INTERFACE
+    NVE_SVG_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures")
+  target_link_libraries(nve_svg_cxx_fixture INTERFACE nve_svg_cxx)
+endif()
 
 option(NVE_SVG_CXX_BUILD_TESTS "Build the nve_svg_cxx test suite" ${PROJECT_IS_TOP_LEVEL})
 if(NVE_SVG_CXX_BUILD_TESTS)

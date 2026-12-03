@@ -2,10 +2,10 @@ use std::sync::{Arc, Mutex};
 
 use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
 use nve_abi::{NveModStatus, SurfaceToken};
-use nve_filesystem::generated::wire::{
+use nve_filesystem::spec::wire::{
     dispatch_filesystem_wire, dispatch_filesystem_wire_async, WireFilesystemClient,
 };
-use nve_filesystem::generated::{
+use nve_filesystem::spec::{
     FilesystemAsyncBackend, FilesystemBackend as GeneratedFilesystemBackend,
 };
 use nve_filesystem::{
@@ -205,12 +205,14 @@ fn filesystem_memory_native_direct_c_abi_async_and_truncation_fuzz() {
     }
 
     // Prefix truncation + PRNG fuzz on generated wire codecs and dispatchers.
-    let valid_picker =
-        nve_abi::codec::with_stack_writer::<512, _>(|w| pick_opts.encode_wire(w), |b| b.to_vec())
-            .unwrap();
+    let valid_picker = nve_abi::codec::with_stack_writer::<512, _>(
+        |w| nve_abi::codec::NveEncode::encode(&pick_opts, w),
+        |b| b.to_vec(),
+    )
+    .unwrap();
     for len in 0..valid_picker.len() {
         let mut r = nve_abi::codec::ByteReader::new(&valid_picker[..len]);
-        assert!(FilePickerOptions::decode_wire(&mut r).is_err());
+        assert!(<FilePickerOptions as nve_abi::codec::NveDecode>::decode(&mut r).is_err());
     }
     let adapter = GenAdapter(fs_mem);
     let mut seed: u64 = 0xF11E_5757_5EED_0002;

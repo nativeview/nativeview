@@ -6,24 +6,11 @@ use crate::value::{BinMapWriter, BinValueView, BinWriter, NveMapEntry, NveValue,
 use super::*;
 
 #[repr(u32)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, crate::ReprEnum)]
 enum Mode {
     #[default]
     Idle = 0,
     Busy = 7,
-}
-
-impl Mode {
-    const fn to_u32(self) -> u32 {
-        self as u32
-    }
-    const fn from_u32(raw: u32) -> Option<Self> {
-        match raw {
-            0 => Some(Self::Idle),
-            7 => Some(Self::Busy),
-            _ => None,
-        }
-    }
 }
 crate::hybrid_enum_codec!(Mode);
 
@@ -424,7 +411,7 @@ fn raw_carriers_validate_before_becoming_rust_values() {
     assert_eq!(decode_bool(1), Ok(true));
     assert_eq!(decode_bool(2), Err(DecodeError::OutOfRange("bool")));
 
-    let mode = |raw: u32| decode_enum(i64::from(raw), "Mode", Mode::from_u32);
+    let mode = |raw: u32| decode_enum(i64::from(raw), "Mode", Mode::try_from_u32);
     // A `None` may carry an undeclared discriminant (zeroed `std::nullopt`): never decoded.
     assert_eq!(decode_opt(0, 99u32, mode), Ok(None));
     assert_eq!(decode_opt(1, 7u32, mode), Ok(Some(Mode::Busy)));
@@ -528,4 +515,78 @@ fn hybrid_reexports_direct_sink_types() {
     );
     assert_eq!(res, Ok(true));
     assert_eq!(got, b"hybrid-reexport");
+}
+
+#[test]
+fn hybrid_enum_codec_handles_u8_u16_and_negative_i32_discriminants() {
+    #[repr(u8)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, crate::ReprEnum)]
+    enum SmallU8 {
+        Zero = 0,
+        Max = 255,
+    }
+    crate::hybrid_enum_codec!(SmallU8, u8, as_u8, try_from_u8);
+
+    #[repr(i32)]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, crate::ReprEnum)]
+    enum MixedI32 {
+        Ok = 0,
+        Cancelled = -1,
+        Min = -2147483648,
+    }
+    crate::hybrid_enum_codec!(MixedI32, i32, as_i32, try_from_i32);
+
+    for v in [SmallU8::Zero, SmallU8::Max] {
+        let bytes = encode_to_vec(&v).unwrap();
+        assert_eq!(SmallU8::decode_bin(BinValueView::parse(&bytes).unwrap()), Ok(v));
+    }
+    let oob_u8 = encode_to_vec(&256i64).unwrap();
+    assert_eq!(
+        SmallU8::decode_bin(BinValueView::parse(&oob_u8).unwrap()),
+        Err(DecodeError::OutOfRange("SmallU8"))
+    );
+
+    for v in [MixedI32::Ok, MixedI32::Cancelled, MixedI32::Min] {
+        let bytes = encode_to_vec(&v).unwrap();
+        assert_eq!(MixedI32::decode_bin(BinValueView::parse(&bytes).unwrap()), Ok(v));
+        let ffi_val = NveValue::i64(i64::from(v.as_i32()));
+        // SAFETY: `ffi_val` is an inline integer `NveValue` with no borrowed pointers.
+        assert_eq!(MixedI32::decode_value_ref(unsafe { ffi_val.as_ref() }), Ok(v));
+    }
+    let unknown_i32 = encode_to_vec(&-42i64).unwrap();
+    assert!(matches!(
+        MixedI32::decode_bin(BinValueView::parse(&unknown_i32).unwrap()),
+        Err(DecodeError::InvalidEnum("MixedI32", _))
+    ));
+}
+
+#[test]
+fn nve_hybrid_value_and_mod_status_nve_codec_roundtrip() {
+    use crate::codec::{CodecError, NveDecode, NveEncode};
+
+    let val = NveHybridValue::encode(&vec![1i32, -2, 3]).unwrap();
+    let encoded = val.encode_to_vec().unwrap();
+    assert_eq!(NveHybridValue::decode_exact(&encoded).unwrap(), val);
+
+    // Corrupt NveBinValue payload inside a valid length-prefixed slice must fail decode.
+    let bad = vec![2u8, 0, 0, 0, 0xFF, 0xFF];
+    assert!(NveHybridValue::decode_exact(&bad).is_err());
+
+    // NveModStatus round-trips and strictly rejects unknown discriminants (no fallback).
+    for status in [
+        crate::NveModStatus::Ok,
+        crate::NveModStatus::NotFound,
+        crate::NveModStatus::InternalError,
+    ] {
+        let wire = status.encode_to_vec().unwrap();
+        assert_eq!(crate::NveModStatus::decode_exact(&wire).unwrap(), status);
+    }
+    let unknown = (-99i32).to_le_bytes();
+    assert_eq!(
+        crate::NveModStatus::decode_exact(&unknown),
+        Err(CodecError::BadEnum {
+            ty: "NveModStatus",
+            raw: -99,
+        })
+    );
 }

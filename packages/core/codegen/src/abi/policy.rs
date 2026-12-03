@@ -154,7 +154,7 @@ fn path(policy: &Policy, lang: PolicyLang, specs: &[DirectSpec]) -> Result<Strin
         },
         PolicyHome::Module(cap) => {
             let spec = specs.iter().find(|s| s.cap_dir == cap).ok_or_else(|| {
-                CodegenError::validation(format!("nve_policy `{}`: module `{cap}` has no discovered `spec/*.nve.rs` to locate its leaves", policy.family))
+                CodegenError::validation(format!("nve_policy `{}`: module `{cap}` has no discovered `src/spec.rs` to locate its leaves", policy.family))
             })?;
             let leaf = match lang {
                 PolicyLang::C => ModuleLeaf::CxxInclude,

@@ -1,5 +1,5 @@
 //! Live System Theme ([`ThemeSnapshot`]) and Locale ([`LocaleSnapshot`]) capability
-//! (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`) backed by `spec/system_env.nve.rs`.
+//! (`NVE_MOD_SYSTEM_ENV_SERVICE_ID`) backed by `src/spec.rs`.
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_SYSTEM_ENV`), wire-free Direct-First C-ABI ops ([`NveModSystemEnvHostOps`] /
@@ -8,15 +8,13 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-pub mod generated {
-    include!(concat!(env!("OUT_DIR"), "/system_env_hybrid.generated.rs"));
-}
+pub mod spec;
 pub mod native;
 
 use std::mem::{offset_of, size_of};
 use std::sync::{Arc, Mutex};
 
-pub use generated::{
+pub use spec::{
     box_system_env_host_ops, decode_system_env_locale_changed, decode_system_env_theme_changed,
     emit_system_env_locale_changed, emit_system_env_theme_changed, DirectSystemEnvClient,
     LocaleSnapshot, NveModSystemEnvHostOps, RawColorScheme, RawContrastLevel, RawThemeSnapshot,
@@ -49,11 +47,11 @@ pub fn clamp_font_scale_x1000(factor: f64) -> u16 {
     (factor.clamp(0.5, 3.5) * 1000.0).round() as u16
 }
 
-pub const METHOD_GET_THEME: u32 = generated::NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME;
-pub const METHOD_GET_LOCALE: u32 = generated::NVE_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
+pub const METHOD_GET_THEME: u32 = spec::NVE_MOD_SYSTEM_ENV_METHOD_GET_THEME;
+pub const METHOD_GET_LOCALE: u32 = spec::NVE_MOD_SYSTEM_ENV_METHOD_GET_LOCALE;
 
-pub const EVENT_THEME_CHANGED: u32 = generated::NVE_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED;
-pub const EVENT_LOCALE_CHANGED: u32 = generated::NVE_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED;
+pub const EVENT_THEME_CHANGED: u32 = spec::NVE_MOD_SYSTEM_ENV_EVENT_THEME_CHANGED;
+pub const EVENT_LOCALE_CHANGED: u32 = spec::NVE_MOD_SYSTEM_ENV_EVENT_LOCALE_CHANGED;
 
 /// Exact C-ABI POD size in bytes of [`ThemeSnapshot`] and [`RawThemeSnapshot`].
 pub const THEME_SNAPSHOT_REPR_C_LEN: usize = 12;
@@ -174,7 +172,7 @@ impl ThemeSnapshot {
     }
 
     /// Encodes this 12-byte POD snapshot into its canonical little-endian byte layout
-    /// (byte-identical to [`RawThemeSnapshot::encode_wire`]) with zero heap allocation.
+    /// (byte-identical to `<RawThemeSnapshot as nve_abi::codec::NveEncode>::encode`) with zero heap allocation.
     #[inline]
     pub const fn to_repr_c_bytes(&self) -> [u8; THEME_SNAPSHOT_REPR_C_LEN] {
         let raw = RawThemeSnapshot::from_theme(*self);
@@ -182,8 +180,8 @@ impl ThemeSnapshot {
         let [f0, f1] = raw.font_scale_x1000.to_le_bytes();
         let [s0, s1] = raw.scale_factor_x100.to_le_bytes();
         [
-            raw.color_scheme.to_u8(),
-            raw.contrast.to_u8(),
+            raw.color_scheme.as_u8(),
+            raw.contrast.as_u8(),
             raw.reduced_motion as u8,
             raw.reduced_transparency as u8,
             a0,
@@ -225,8 +223,11 @@ impl Default for LocaleSnapshot {
 /// Encodes a [`LocaleSnapshot`] push-event payload via the generated wire codec (stack-first).
 #[inline]
 pub fn encode_locale_changed_event(locale: &LocaleSnapshot) -> Result<Vec<u8>, ServiceError> {
-    nve_abi::codec::with_stack_writer::<512, _>(|w| locale.encode_wire(w), |b| b.to_vec())
-        .map_err(ServiceError::from)
+    nve_abi::codec::with_stack_writer::<512, _>(
+        |w| nve_abi::codec::NveEncode::encode(locale, w),
+        |b| b.to_vec(),
+    )
+    .map_err(ServiceError::from)
 }
 
 /// Decodes a [`LocaleSnapshot`] push-event payload via [`decode_system_env_locale_changed`].
@@ -254,7 +255,7 @@ impl ServiceSlot for dyn SystemEnvBackend {
 
 struct OwnedBackendAdapter<B: SystemEnvBackend + ?Sized>(Arc<B>);
 
-impl<B: SystemEnvBackend + ?Sized> generated::SystemEnvBackend for OwnedBackendAdapter<B> {
+impl<B: SystemEnvBackend + ?Sized> spec::SystemEnvBackend for OwnedBackendAdapter<B> {
     #[inline]
     fn get_theme(&self) -> Result<RawThemeSnapshot, NveModStatus> {
         self.0
@@ -270,7 +271,7 @@ impl<B: SystemEnvBackend + ?Sized> generated::SystemEnvBackend for OwnedBackendA
 }
 
 /// Boxes any [`SystemEnvBackend`] into a Direct-First C-ABI [`NveModSystemEnvHostOps`] table.
-pub fn box_system_env_backend_host_ops<B: SystemEnvBackend + 'static>(
+pub fn box_system_env_backend_host_ops<B: SystemEnvBackend + ?Sized + 'static>(
     backend: Arc<B>,
 ) -> OwnedHostOps<NveModSystemEnvHostOps> {
     box_system_env_host_ops(Arc::new(OwnedBackendAdapter(backend)))

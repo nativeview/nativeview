@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["dynamic-loader"]
+dynamic-loader = ["dep:libloading"]
+
 [dependencies]
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
@@ -13,7 +17,7 @@ serde = { workspace = true }
 unicode-segmentation = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-libloading = { workspace = true }
+libloading = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
@@ -24,6 +28,14 @@ serde_json = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+
+[[test]]
+name = "engine_loader_tests"
+required-features = ["dynamic-loader"]
+
+[[test]]
+name = "engine_loader_host_tests"
+required-features = ["dynamic-loader"]
 
 [[bench]]
 name = "engine_bench"

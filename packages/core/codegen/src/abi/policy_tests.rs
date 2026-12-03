@@ -23,8 +23,8 @@ nve_abi::nve_policy! {
 
 fn spec() -> DirectSpec {
     DirectSpec {
-        spec_rel: "packages/modules/sample/spec/sample.nve.rs".into(),
-        path: "packages/modules/sample/spec/sample.nve.rs".into(),
+        spec_rel: "packages/modules/sample/src/spec.rs".into(),
+        path: "packages/modules/sample/src/spec.rs".into(),
         cap_dir: "sample".into(),
         stem: "sample".into(),
         swift_target: "NveSampleApple".into(),

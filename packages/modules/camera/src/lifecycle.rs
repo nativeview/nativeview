@@ -7,7 +7,7 @@
 
 use nve_host_services::ServiceError;
 
-use crate::generated::{
+use crate::spec::{
     CameraDeviceInfo, CameraErrorCode, CameraInterruptionReason, CameraSessionState,
     CameraThermalState, CameraWhiteBalanceMode,
 };

@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use nve_abi::{LocalAsyncTable, SurfaceId, SurfaceToken};
-use nve_app_scene::generated::AppSceneBackend as DirectAppSceneOps;
+use nve_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
 use nve_app_scene::{
     AppPresence, AppSceneCommand, DirectAppSceneClient, FlyoutAnchorKind, FlyoutChrome,
     FlyoutEdge, FlyoutSizing, ScreenRect, Size2f, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,

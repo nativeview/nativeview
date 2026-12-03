@@ -1286,7 +1286,7 @@ dependencies = [
 [[package]]
 name = "dioxus-core"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=e617997a169b9c5f77cea932ec75201cc28d40c9#e617997a169b9c5f77cea932ec75201cc28d40c9"
+source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "anyhow",
  "const_format",
@@ -1306,7 +1306,7 @@ dependencies = [
 [[package]]
 name = "dioxus-core-macro"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=e617997a169b9c5f77cea932ec75201cc28d40c9#e617997a169b9c5f77cea932ec75201cc28d40c9"
+source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "convert_case",
  "dioxus-rsx",
@@ -1318,12 +1318,12 @@ dependencies = [
 [[package]]
 name = "dioxus-core-types"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=e617997a169b9c5f77cea932ec75201cc28d40c9#e617997a169b9c5f77cea932ec75201cc28d40c9"
+source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 
 [[package]]
 name = "dioxus-rsx"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=e617997a169b9c5f77cea932ec75201cc28d40c9#e617997a169b9c5f77cea932ec75201cc28d40c9"
+source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "proc-macro2",
  "proc-macro2-diagnostics",
@@ -1335,7 +1335,7 @@ dependencies = [
 [[package]]
 name = "dioxus-signals"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=e617997a169b9c5f77cea932ec75201cc28d40c9#e617997a169b9c5f77cea932ec75201cc28d40c9"
+source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "dioxus-core",
  "futures-channel",
@@ -1775,7 +1775,7 @@ dependencies = [
 [[package]]
 name = "generational-box"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=e617997a169b9c5f77cea932ec75201cc28d40c9#e617997a169b9c5f77cea932ec75201cc28d40c9"
+source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "parking_lot",
  "tracing",
@@ -2925,13 +2925,13 @@ dependencies = [
 name = "nve-app-scene"
 version = "0.1.0"
 dependencies = [
- "cc",
  "criterion",
  "nve-abi",
  "nve-codec",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
  "nve-interop",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -3098,8 +3098,9 @@ dependencies = [
  "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-resources",
  "nve-store",
  "nve-test-support",
@@ -3201,14 +3202,17 @@ dependencies = [
  "nve-canvas",
  "nve-clipboard",
  "nve-codegen",
+ "nve-date-text",
  "nve-desktop-menu",
  "nve-dioxus",
  "nve-engine",
  "nve-filesystem",
+ "nve-gauge",
  "nve-haptics",
  "nve-layout",
  "nve-linking",
  "nve-mdx",
+ "nve-progress",
  "nve-runtime",
  "nve-scaffold",
  "nve-secure-store",
@@ -3217,8 +3221,10 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-test-support",
+ "nve-toggle",
  "nve-video",
  "nve-webview",
+ "nve-widgets",
  "nve-wire",
  "serde",
  "serde_json",
@@ -3231,12 +3237,12 @@ dependencies = [
 name = "nve-clipboard"
 version = "0.1.0"
 dependencies = [
- "cc",
  "criterion",
  "libc",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
  "wayland-backend",
  "wayland-client",
@@ -3274,9 +3280,9 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-host-services",
+ "nve-hybrid-spec",
  "nve-tables",
  "nve-test-support",
- "proc-macro2",
  "serde",
  "serde_json",
  "syn 2.0.119",
@@ -3284,14 +3290,50 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-date-text"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-store",
+ "nve-test-support",
+]
+
+[[package]]
+name = "nve-date-text-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-date-text",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-date-text-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nve-backend-web",
+ "nve-date-text",
+ "nve-engine",
+ "nve-store",
+]
+
+[[package]]
 name = "nve-desktop-menu"
 version = "0.1.0"
 dependencies = [
- "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -3524,12 +3566,45 @@ dependencies = [
 name = "nve-filesystem"
 version = "0.1.0"
 dependencies = [
- "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
+]
+
+[[package]]
+name = "nve-gauge"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-gauge-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-skia",
+ "nve-gauge",
+ "nve-store",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-gauge-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-gauge",
+ "nve-store",
+ "nve-tables",
 ]
 
 [[package]]
@@ -3545,11 +3620,11 @@ dependencies = [
 name = "nve-haptics"
 version = "0.1.0"
 dependencies = [
- "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -3645,6 +3720,27 @@ dependencies = [
  "nve-rpc",
  "nve-test-support",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "nve-hybrid-macros"
+version = "0.1.0"
+dependencies = [
+ "nve-abi",
+ "nve-hybrid-spec",
+ "proc-macro2",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nve-hybrid-spec"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-hash",
+ "nve-test-support",
+ "proc-macro2",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3767,11 +3863,11 @@ dependencies = [
 name = "nve-linking"
 version = "0.1.0"
 dependencies = [
- "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -3795,6 +3891,15 @@ dependencies = [
  "nve-codec",
  "nve-hash",
  "nve-island",
+ "nve-test-support",
+]
+
+[[package]]
+name = "nve-module-build"
+version = "0.1.0"
+dependencies = [
+ "cc",
+ "criterion",
  "nve-test-support",
 ]
 
@@ -3833,6 +3938,39 @@ dependencies = [
  "nve-backend-web",
  "nve-engine",
  "nve-motion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-progress"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-progress-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-skia",
+ "nve-progress",
+ "nve-store",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-progress-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-progress",
  "nve-store",
 ]
 
@@ -3969,11 +4107,11 @@ version = "0.1.0"
 name = "nve-secure-store"
 version = "0.1.0"
 dependencies = [
- "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -4067,8 +4205,8 @@ dependencies = [
  "criterion",
  "nve-abi",
  "nve-codec",
- "nve-codegen",
  "nve-hash",
+ "nve-hybrid-macros",
  "nve-test-support",
 ]
 
@@ -4289,11 +4427,11 @@ dependencies = [
 name = "nve-system-env"
 version = "0.1.0"
 dependencies = [
- "cc",
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-module-build",
  "nve-test-support",
 ]
 
@@ -4335,6 +4473,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-toggle"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-store",
+]
+
+[[package]]
+name = "nve-toggle-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-skia",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-toggle",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-toggle-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-toggle",
+]
+
+[[package]]
 name = "nve-tv"
 version = "0.1.0"
 dependencies = [
@@ -4372,17 +4543,21 @@ dependencies = [
  "nve-backend-headless",
  "nve-backend-web",
  "nve-codec",
+ "nve-date-text",
  "nve-dioxus",
  "nve-engine",
+ "nve-gauge",
  "nve-i18n",
  "nve-interop",
  "nve-layout",
  "nve-motion",
+ "nve-progress",
  "nve-rpc",
  "nve-store",
  "nve-tables",
  "nve-test-support",
  "nve-timer",
+ "nve-toggle",
  "nve-tv",
  "nve-web-html",
  "nve-web-html-web",
@@ -4396,8 +4571,8 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "nve-abi",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
  "nve-store",
  "nve-test-support",
 ]
@@ -4550,8 +4725,8 @@ dependencies = [
  "criterion",
  "nve-abi",
  "nve-codec",
- "nve-codegen",
  "nve-host-services",
+ "nve-hybrid-macros",
  "nve-store",
  "nve-test-support",
 ]
@@ -4571,6 +4746,74 @@ dependencies = [
  "nve-webview",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "nve-widgets"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "minicbor",
+ "nve-abi",
+ "nve-codec",
+ "nve-engine",
+ "nve-hash",
+ "nve-host-services",
+ "nve-hybrid-macros",
+ "nve-rpc",
+ "nve-store",
+ "nve-svg",
+ "nve-tables",
+ "nve-test-support",
+ "nve-toggle",
+ "nve-widgets-macros",
+]
+
+[[package]]
+name = "nve-widgets-dioxus"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "minicbor",
+ "nve-abi",
+ "nve-codec",
+ "nve-dioxus",
+ "nve-engine",
+ "nve-query",
+ "nve-query-dioxus",
+ "nve-rpc",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-toggle",
+ "nve-ui",
+ "nve-widgets",
+ "nve-widgets-macros",
+]
+
+[[package]]
+name = "nve-widgets-macros"
+version = "0.1.0"
+dependencies = [
+ "nve-hash",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "nve-widgets-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-backend-web",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+ "nve-widgets",
 ]
 
 [[package]]
@@ -6145,7 +6388,7 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 [[package]]
 name = "subsecond"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=e617997a169b9c5f77cea932ec75201cc28d40c9#e617997a169b9c5f77cea932ec75201cc28d40c9"
+source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "libc",
  "libloading 0.8.9",
@@ -6159,7 +6402,7 @@ dependencies = [
 [[package]]
 name = "subsecond-types"
 version = "0.7.10"
-source = "git+https://github.com/samuelscheit/dioxus?rev=e617997a169b9c5f77cea932ec75201cc28d40c9#e617997a169b9c5f77cea932ec75201cc28d40c9"
+source = "git+https://github.com/samuelscheit/dioxus?rev=482fc36a17352c2a7e40694b5d8c0f2ea9f746f8#482fc36a17352c2a7e40694b5d8c0f2ea9f746f8"
 dependencies = [
  "serde",
 ]

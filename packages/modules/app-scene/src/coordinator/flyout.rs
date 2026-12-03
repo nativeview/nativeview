@@ -6,7 +6,7 @@ use nve_abi::SurfaceId;
 use nve_interop::{compute_flyout_rect, snap_rect_to_scale, BarEdge, WindowRect};
 
 use crate::convert::{edge_to_interop, rect_to_interop};
-use crate::generated::{DisplayInfo, FlyoutAnchorKind, ScreenRect, SurfaceOpenSpec, SurfaceRole};
+use crate::spec::{DisplayInfo, FlyoutAnchorKind, ScreenRect, SurfaceOpenSpec, SurfaceRole};
 use crate::policy::{FLYOUT_ANCHOR_GAP_PX, FLYOUT_SCREEN_MARGIN_PX};
 
 use super::HostAppScene;

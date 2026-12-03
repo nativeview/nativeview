@@ -4,21 +4,21 @@
 use std::sync::Arc;
 
 use nve_abi::OwnedHostOps;
-use nve_app_scene::generated::wire::WireAppSceneClient;
+use nve_app_scene::spec::wire::WireAppSceneClient;
 use nve_app_scene::{box_app_scene_host_ops, NveModAppSceneHostOps};
-use nve_clipboard::generated::wire::WireClipboardClient;
+use nve_clipboard::spec::wire::WireClipboardClient;
 use nve_clipboard::{box_clipboard_host_ops, NveModClipboardHostOps};
-use nve_desktop_menu::generated::wire::WireDesktopMenuClient;
+use nve_desktop_menu::spec::wire::WireDesktopMenuClient;
 use nve_desktop_menu::{box_desktop_menu_host_ops, NveModDesktopMenuHostOps};
-use nve_filesystem::generated::wire::WireFilesystemClient;
+use nve_filesystem::spec::wire::WireFilesystemClient;
 use nve_filesystem::{box_filesystem_host_ops, NveModFilesystemHostOps};
-use nve_haptics::generated::wire::WireHapticsClient;
+use nve_haptics::spec::wire::WireHapticsClient;
 use nve_haptics::{box_haptics_host_ops, NveModHapticsHostOps};
-use nve_linking::generated::wire::WireLinkingClient;
+use nve_linking::spec::wire::WireLinkingClient;
 use nve_linking::{box_linking_host_ops, NveModLinkingHostOps};
-use nve_secure_store::generated::wire::WireSecureStoreClient;
+use nve_secure_store::spec::wire::WireSecureStoreClient;
 use nve_secure_store::{box_secure_store_host_ops, NveModSecureStoreHostOps};
-use nve_system_env::generated::wire::WireSystemEnvClient;
+use nve_system_env::spec::wire::WireSystemEnvClient;
 use nve_system_env::{box_system_env_host_ops, NveModSystemEnvHostOps};
 
 use crate::pair_host::PairByteTransport;

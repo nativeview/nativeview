@@ -13,11 +13,13 @@ use std::path::PathBuf;
 
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.nve.rs");
+const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 
 const MULTI_OPTION_SHADOW_SPEC: &str = r#"
 use nve_abi::NveValue;
 
+#[nve_hybrid_spec]
+pub mod ffi {
 #[nve_hybrid_struct]
 pub struct RawPod {
     pub raw: u32,
@@ -62,6 +64,7 @@ pub trait ShadowViewSpec {
     fn current_meta(&self) -> NveValue;
     #[method]
     fn summary(&self) -> String;
+}
 }
 "#;
 
@@ -128,7 +131,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
 
     // Enum-only spec must omit unused `dart:ffi` / `nve_host_ffi.dart` imports.
     let enum_only = parse_hybrid_rust_spec(
-        "#[nve_hybrid_enum]\npub enum OnlyEnum { Alpha = 0, Beta = 1 }",
+        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_enum]\npub enum OnlyEnum { Alpha = 0, Beta = 1 } }",
     )
     .expect("parse enum-only spec");
     let enum_src = &generate_hybrid_target(&enum_only, HybridTarget::Dart)
@@ -142,7 +145,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
     // Spec-driven import gating: a non-POD struct named `NveValueHolder` with a String field must
     // NOT trigger unused `dart:ffi`, `dart:typed_data`, or `nve_host_ffi.dart` imports.
     let deceptive_names = parse_hybrid_rust_spec(
-        "#[nve_hybrid_struct]\npub struct NveValueHolder { pub ffi_uint8_list: String }",
+        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct NveValueHolder { pub ffi_uint8_list: String } }",
     )
     .expect("parse deceptive-names spec");
     let deceptive_src = &generate_hybrid_target(&deceptive_names, HybridTarget::Dart)
@@ -156,7 +159,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
 
     // `*const Vec<u8>` maps to `ffi.Pointer<ffi.Void>` and must NOT import unused `dart:typed_data`.
     let raw_buf_ptr = parse_hybrid_rust_spec(
-        "#[nve_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> }",
+        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> } }",
     )
     .expect("parse RawBufPtr spec");
     let raw_buf_src = &generate_hybrid_target(&raw_buf_ptr, HybridTarget::Dart)
@@ -186,7 +189,7 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
 
     // 2D `[[u8; 2]; 2]` in a POD struct is a nested `ffi.Array` (`@ffi.Array.multi`).
     let nested_fixed = parse_hybrid_rust_spec(
-        "#[nve_hybrid_struct]\npub struct Matrix2x2 { pub cells: [[u8; 2]; 2] }",
+        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct Matrix2x2 { pub cells: [[u8; 2]; 2] } }",
     )
     .expect("parse 2D FixedArray spec");
     let nested_src = &generate_hybrid_target(&nested_fixed, HybridTarget::Dart)
@@ -198,6 +201,8 @@ fn generated_dart_uses_static_host_dart_runtime_without_double_wrapping() {
 }
 
 const FIXED_ARRAY_POD_SPEC: &str = r#"
+#[nve_hybrid_spec]
+pub mod ffi {
 #[nve_hybrid_enum]
 pub enum FixedKind {
     Alpha = 0,
@@ -232,6 +237,7 @@ pub trait FixedViewSpec {
     #[prop]
     fn mask(&self) -> [u8; 4];
 }
+}
 "#;
 
 #[test]
@@ -248,11 +254,11 @@ fn strict_dart_analyzer_accepts_realistic_enum_only_and_multi_option_shadowing_s
     for spec_src in [
         REALISTIC_HYBRID_SPEC,
         MULTI_OPTION_SHADOW_SPEC,
-        "#[nve_hybrid_enum]\npub enum SoloKind { First = 0, Second = 2 }",
-        "#[nve_hybrid_struct]\npub struct NveValueHolder { pub ffi_uint8_list: String }",
-        "#[nve_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> }",
+        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_enum]\npub enum SoloKind { First = 0, Second = 2 } }",
+        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct NveValueHolder { pub ffi_uint8_list: String } }",
+        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_struct]\npub struct RawBufPtr { pub raw: *const Vec<u8> } }",
         FIXED_ARRAY_POD_SPEC,
-        "#[nve_hybrid_module(name = \"HandleShadow\", binding = \"vtable\")]\npub trait HandleShadowSpec { fn ping(&self, handle: String, vtable: i32, arena: Option<String>, builder: Option<i64>) -> i32; }",
+        "#[nve_hybrid_spec] pub mod ffi { #[nve_hybrid_module(name = \"HandleShadow\", binding = \"vtable\")]\npub trait HandleShadowSpec { fn ping(&self, handle: String, vtable: i32, arena: Option<String>, builder: Option<i64>) -> i32; } }",
     ] {
         let spec = parse_hybrid_rust_spec(spec_src).expect("parse spec");
         generate_hybrid_target(&spec, HybridTarget::Dart)

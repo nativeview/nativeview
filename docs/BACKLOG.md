@@ -6,6 +6,11 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [quality-audit.md](./quality-audit.md))
 
+- [ ] **Examples + Runnable Example Apps for Every Module Across Every Platform**
+  - Every capability module under `packages/modules/*` MUST ship colocated runnable examples and platform-native example apps (`packages/modules/<cap>/example/`) covering every platform it supports (Web/WASM, Desktop Skia/macOS/Windows/Linux, iOS Simulator `.app`/`.appex`, Android Emulator APK, Windows 11, Flutter/RN where applicable) so anyone can test each module end-to-end on real OS runtimes.
+  - **First reference app (`packages/modules/widgets/example/`)**: shared Dioxus widget provider (`todos`, `focus`, `status` exercising `widgets`, `gauge`, `progress`, `date-text`, `toggle`, `svg`) with runnable iOS Simulator `.app` + WidgetKit `.appex`, Android Emulator zero-AndroidX APK (`arm64-v8a` JNI + `NveAppWidgetProvider`), and Windows 11 Adaptive Cards 1.5 / MSIX `IWidgetProvider`.
+  - **Remaining modules needing dedicated per-platform example apps or live host-app showcase screens**: `svg`, `canvas`, `blur`, `motion`, `tv` (Android TV / tvOS / Tizen / webOS), `desktop-menu` (macOS / Windows / Linux GTK4+Qt6+Skia), `filesystem`, `clipboard`, `linking`, `secure-store`, `system-env`, `haptics`, `storage`, `accessibility`, `video`, `webview`, and `camera` (when L4 standalone camera lands).
+
 - [ ] **Landed without gates (2026-11-29): verify, review, finish**. At the user's request the top-layer round-2 host commits (`feaa68e7f`…`3e2fd0d53`: Apple/AppKit/UIKit + SwiftUI on the shared policy, `anchor_node_id` exclusion, one overlay focus outcome for every native host, per-language `OverlaySlab`, WIP Flutter adoption) landed with **no builds or tests**.
   - **Verify first**: workspace `cargo check --all-targets`, `cargo clippy --workspace --all-targets -D warnings`, `codegen abi --check` (last green on `c3773fc1e`), macOS shell CMake + ctests, iOS suite, every host-cxx consumer (GTK, Qt Widgets/Quick, Windows on `samuel-pc`), host-swift / swiftui-kit, Flutter, then the Web E2E.
   - **Pending fresh-eyes reviews**: top-layer R3 (the commits above), Core Controls C R2 (`6b76f52b3`, `9ea6afb1e`), `@container` R4 (`b6b008be5`).

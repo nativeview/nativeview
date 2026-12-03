@@ -78,10 +78,10 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Mitigation**: Keep `endIndex` as a stored `let endIndex: Int` property (`packages/core/host-swift/Tests/NveHostTests/BinCodecTests.swift`, `HugeBytes(endIndex: Int(UInt32.max) + 1)`), which drops peak `swift-frontend` RSS from ~32 GB to ~155 MB and compile time to ~1.2 s.
 - **Synthesized `Equatable` warns on a `Double` field named `nan`**
   - **Observed**: For `struct S: Equatable { var nan: Double }`, the compiler-synthesized `==` compares `lhs.nan == rhs.nan`, and the comparison lint misreads it as the static `.nan` (`<unknown>:0: warning: '.nan' == '.nan' is always false`), so `-warnings-as-errors` fails the build. Generated hybrid structs synthesize `Equatable`, so a spec field `nan: f64` hits it.
-  - **Mitigation**: Avoid a `Double` / `Float` field named `nan` (the Swift e2e fixture `packages/core/codegen/tests/fixtures/swift_edge_hybrid.nve.rs` uses `not_a_number`).
+  - **Mitigation**: Avoid a `Double` / `Float` field named `nan` (the Swift e2e fixture `packages/core/codegen/tests/fixtures/swift_edge_hybrid.rs` uses `not_a_number`).
 - **Clang importer drops C arrays of more than 4,096 elements**
   - **Observed**: `lib/ClangImporter/ImportType.cpp` imports a C array `T a[N]` as an `N`-tuple and returns no type when `N > 4096` (SR-4548, swiftlang/swift#47125), so such a struct field silently vanishes from Swift; `T a[1]` imports as a plain `T` (a 1-tuple), and nested arrays as nested tuples that compile slowly well below the cap.
-  - **Mitigation**: hybrid validation caps every `[T; N]` at 4,096 elements with all dimensions multiplied (`MAX_FIXED_ARRAY_ELEMENTS`, `packages/core/codegen/src/schema/hybrid/validate/types.rs`); the generated Swift copies C arrays through `withUnsafe(Mutable)Bytes(of:)`, so the `N = 1` scalar import needs no special case.
+  - **Mitigation**: hybrid validation caps every `[T; N]` at 4,096 elements with all dimensions multiplied (`MAX_FIXED_ARRAY_ELEMENTS`, `packages/core/hybrid-spec/src/schema/validate/types.rs`); the generated Swift copies C arrays through `withUnsafe(Mutable)Bytes(of:)`, so the `N = 1` scalar import needs no special case.
 
 ### macOS 27 SkyLight under AddressSanitizer
 
@@ -157,11 +157,14 @@ Known bugs, quirks, and footguns discovered in upstream dependencies or platform
   - **Cause**: `j9localmap_LocalBitsForPC` (`runtime/stackmap/localmap.c`) always marks slot 0 of every `<init>` as an object, even after R8's `n30.<init>(I)V` legally `istore_0`s an int there; any GC in that frame scans the int. Every GC policy and `-Xint` fail; 0.59.0–0.63.0 and master affected. Reported: eclipse-openj9/openj9#25271 (repro: `docs/research/upstream-repros/openj9-d8-scavenger-assert`).
   - **Mitigation**: `hosts/android-shell/run-emulator.sh` detects OpenJ9 and switches `JAVA_HOME`/`PATH` to an installed HotSpot/JBR JDK (e.g., Android Studio JBR or Adoptium Temurin) before invoking `javac`/`d8`/`apksigner`, and fails with a clear error when none is installed (no OpenJ9 option avoids the crash).
 
-### iOS 27 Simulator SDK (`iPhoneSimulator27.0.sdk`)
+### iOS 27 Simulator SDK (`iPhoneSimulator27.0.sdk`, iOS 27.0 `24A434`)
 
 - **Fatal `SIGTRAP` at launch without `UIScene` lifecycle adoption**
   - **Observed**: Apps linked against `iPhoneSimulator27.0.sdk` that still create a `UIWindow` in `UIApplicationDelegate` without `UIApplicationSceneManifest` / `UIWindowSceneDelegate` trap immediately on launch inside `UIKitCore`'s `___UIApplicationEvaluateRuntimeIssueForNoSceneLifecycleAdoption_block_invoke` (`EXC_BREAKPOINT` / `SIGTRAP`).
   - **Mitigation**: `hosts/ios-shell/Info.plist` declares `UIApplicationSceneManifest` (`NveIosSceneDelegate`) and `hosts/ios-shell/main.mm` creates the `UIWindow` via `initWithWindowScene:` inside `UIWindowSceneDelegate`'s `scene:willConnectToSession:options:`.
+- **`WidgetRenderer_Default` interactive widget transition freezes on deep `_ConditionalContent` generic trees and `ProgressView(timerInterval:countsDown:)`**
+  - **Observed**: On iOS 27.0 (`24A434`), two separate `WidgetRenderer_Default` interactive transition bugs leave tapped `Toggle(isOn:intent:)` / `Button(intent:)` controls visually dimmed or lagging 1 tap behind mid-blur even though `AppIntent.perform()` and `chronod` archive reloads succeed in ~120 ms: (1) recursive compile-time generic `switch` trees (`NveWidgetDepthStep` depth ≥ 4, expanding `4^N` `_ConditionalContent` branches) break transition diffing; (2) any interactive widget containing `ProgressView(timerInterval:countsDown:)` freezes/lags 1 tap behind on reload (reproduced with a single widget instance and a minimal Apple `StaticConfiguration` widget).
+  - **Mitigation**: `NveWidgetNodeView` (`packages/modules/widgets/apple/Sources/NveWidgetsProviderApple/NveWidgetViews.swift`) uses O(1) static-type `AnyView` recursion at container boundaries while keeping `.containerBackground(for: .widget)` and `.widgetURL(_:)` concretely hoisted on `NveWidgetRootView`, attaches `.overlay` / `.privacySensitive(true)` / `.widgetAccentable(true)` only when active (`NveWidgetViewModifiers.swift`), and passes `snapshotEpochS: scene.effectiveEpochS` to `NveProgressView` (`packages/modules/progress/apple/Sources/NveProgressApple/NveProgressView.swift`) when `scene.root.hasInteractiveControls` is `true` so interactive widgets render determinate `ProgressView(value:total:)` while non-interactive widgets and standard apps retain `ProgressView(timerInterval:countsDown:)`.
 
 ### UIKit / Core Animation (`CAAnimation`)
 

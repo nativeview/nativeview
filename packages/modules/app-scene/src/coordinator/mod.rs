@@ -28,7 +28,7 @@ use nve_interop::{
 use crate::convert::{
     map_wm_error, presence_from_interop, presence_to_interop, rect_to_interop,
 };
-use crate::generated::{
+use crate::spec::{
     emit_app_scene_presence_changed, emit_app_scene_surface_bounds_changed,
     emit_app_scene_surface_lifecycle, emit_app_scene_surface_state_changed, AppPresence,
     SceneState, ScreenRect, SurfaceBoundsUpdate, SurfaceLifecycleKind, SurfaceOpenSpec,

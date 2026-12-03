@@ -1,8 +1,8 @@
 //! Native OS haptics backends delegating to:
 //! - Apple (macOS `NSHapticFeedbackManager` / iOS `UIFeedbackGenerator`): canonical `nve_haptics_apple_core.m`
-//! - Other targets (Linux / Windows / WASM): honest [`ServiceError::Unsupported`].
+//! - Other targets (Linux / Windows / WASM): honest [`NveModStatus::Unsupported`].
 
-use nve_host_services::ServiceError;
+use nve_abi::NveModStatus;
 
 use crate::{HapticsBackend, ImpactStyle, NotificationHaptic};
 
@@ -17,15 +17,15 @@ impl NativeHaptics {
 }
 
 impl HapticsBackend for NativeHaptics {
-    fn impact(&self, style: ImpactStyle) -> Result<(), ServiceError> {
+    fn impact(&self, style: ImpactStyle) -> Result<(), NveModStatus> {
         platform::impact(style)
     }
 
-    fn notification(&self, kind: NotificationHaptic) -> Result<(), ServiceError> {
+    fn notification(&self, kind: NotificationHaptic) -> Result<(), NveModStatus> {
         platform::notification(kind)
     }
 
-    fn selection(&self) -> Result<(), ServiceError> {
+    fn selection(&self) -> Result<(), NveModStatus> {
         platform::selection()
     }
 }
@@ -33,7 +33,6 @@ impl HapticsBackend for NativeHaptics {
 #[cfg(any(target_os = "macos", target_os = "ios"))]
 mod platform {
     use nve_abi::NveModStatus;
-    use nve_host_services::ServiceError;
 
     use crate::{ImpactStyle, NotificationHaptic};
 
@@ -57,30 +56,30 @@ mod platform {
         fn nve_haptics_apple_rs_selection() -> i32;
     }
 
-    fn map_haptics_status(rc: i32) -> Result<(), ServiceError> {
+    fn map_haptics_status(rc: i32) -> Result<(), NveModStatus> {
         if rc == STATUS_OK {
             return Ok(());
         }
         if rc == NveModStatus::Unsupported.as_i32() {
-            return Err(ServiceError::Unsupported);
+            return Err(NveModStatus::Unsupported);
         }
         if rc == NveModStatus::InvalidArg.as_i32() {
-            return Err(ServiceError::InvalidArg("invalid haptic discriminant".into()));
+            return Err(NveModStatus::InvalidArg);
         }
-        Err(ServiceError::IoError(format!("Apple haptics failed (status {rc})")))
+        Err(NveModStatus::IoError)
     }
 
-    pub fn impact(style: ImpactStyle) -> Result<(), ServiceError> {
+    pub fn impact(style: ImpactStyle) -> Result<(), NveModStatus> {
         // SAFETY: Pure C-ABI call into `NveHapticsAppleCore` with validated `ImpactStyle` byte.
         map_haptics_status(unsafe { nve_haptics_apple_rs_impact(style as u8) })
     }
 
-    pub fn notification(kind: NotificationHaptic) -> Result<(), ServiceError> {
+    pub fn notification(kind: NotificationHaptic) -> Result<(), NveModStatus> {
         // SAFETY: Pure C-ABI call into `NveHapticsAppleCore` with validated `NotificationHaptic` byte.
         map_haptics_status(unsafe { nve_haptics_apple_rs_notification(kind as u8) })
     }
 
-    pub fn selection() -> Result<(), ServiceError> {
+    pub fn selection() -> Result<(), NveModStatus> {
         // SAFETY: Pure C-ABI call into `NveHapticsAppleCore`.
         map_haptics_status(unsafe { nve_haptics_apple_rs_selection() })
     }
@@ -88,20 +87,20 @@ mod platform {
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 mod platform {
-    use nve_host_services::ServiceError;
+    use nve_abi::NveModStatus;
 
     use crate::{ImpactStyle, NotificationHaptic};
 
-    pub fn impact(_style: ImpactStyle) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    pub fn impact(_style: ImpactStyle) -> Result<(), NveModStatus> {
+        Err(NveModStatus::Unsupported)
     }
 
-    pub fn notification(_kind: NotificationHaptic) -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    pub fn notification(_kind: NotificationHaptic) -> Result<(), NveModStatus> {
+        Err(NveModStatus::Unsupported)
     }
 
-    pub fn selection() -> Result<(), ServiceError> {
-        Err(ServiceError::Unsupported)
+    pub fn selection() -> Result<(), NveModStatus> {
+        Err(NveModStatus::Unsupported)
     }
 }
 

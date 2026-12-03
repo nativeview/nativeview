@@ -7,6 +7,7 @@
 use nve_abi::ColorRgba;
 
 use crate::components::actions::{BadgeVariant, ButtonVariant};
+#[cfg(feature = "overlays")]
 use crate::components::toast::ToastVariant;
 use crate::theme::{wcag_contrast, Theme, Tone};
 
@@ -170,6 +171,7 @@ pub const fn calendar_day_colors(theme: &Theme, endpoint: bool, in_range: bool, 
 
 /// [`crate::ToastViewport`] severity tone. The toast's status edge paints the tone's `text`
 /// color, which also clears the 3:1 non-text bar on `surface.overlay`.
+#[cfg(feature = "overlays")]
 pub const fn toast_tone(theme: &Theme, variant: ToastVariant) -> Tone {
     match variant {
         ToastVariant::Info => theme.status.info,

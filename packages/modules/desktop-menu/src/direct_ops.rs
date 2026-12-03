@@ -6,14 +6,14 @@ use std::mem::size_of;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
-use nve_abi::codec::{ByteReader, CodecError, DEFAULT_MAX_ITEMS};
+use nve_abi::codec::{ByteReader, CodecError, NveDecode, DEFAULT_MAX_ITEMS};
 use nve_abi::{
     direct_bytes_arg, InterfaceId, NveModStatus, OwnedHostOps, SurfaceToken,
     NVE_DIRECT_ABI_VERSION,
 };
 use nve_host_services::ServiceError;
 
-use crate::generated::{
+use crate::spec::{
     ContextMenuRequest, MenuItemPatch, MenuItemSpec, NveHybridRawDesktopMenuCapabilities,
     NveHybridRawTrayAnchorRect, NveModDesktopMenuHostOps, TrayIconPatch, TrayIconSpec,
     NVE_MOD_DESKTOP_MENU_SCHEMA_HASH, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
@@ -23,7 +23,7 @@ use crate::DesktopMenuBackend;
 fn decode_items_wire(bytes: &[u8]) -> Result<Vec<MenuItemSpec>, NveModStatus> {
     let mut r = ByteReader::new(bytes);
     let items = r
-        .read_vec(DEFAULT_MAX_ITEMS, 22, MenuItemSpec::decode_wire)
+        .read_vec(DEFAULT_MAX_ITEMS, 22, MenuItemSpec::decode)
         .map_err(|_| NveModStatus::InvalidArg)?;
     r.finish().map_err(|_| NveModStatus::InvalidArg)?;
     Ok(items)
@@ -155,7 +155,7 @@ pub fn box_desktop_menu_backend_host_ops<B: DesktopMenuBackend + ?Sized + 'stati
                 ctx,
                 ptr,
                 len,
-                |raw| decode_exact(raw, MenuItemPatch::decode_wire),
+                |raw| decode_exact(raw, MenuItemPatch::decode),
                 |b, v| b.update_item(v),
             )
         }
@@ -173,7 +173,7 @@ pub fn box_desktop_menu_backend_host_ops<B: DesktopMenuBackend + ?Sized + 'stati
                 ctx,
                 ptr,
                 len,
-                |raw| decode_exact(raw, ContextMenuRequest::decode_wire),
+                |raw| decode_exact(raw, ContextMenuRequest::decode),
                 |b, req| b.show_context_menu_for_surface(surface.canonicalize(), req),
             )
         }
@@ -191,7 +191,7 @@ pub fn box_desktop_menu_backend_host_ops<B: DesktopMenuBackend + ?Sized + 'stati
                 ctx,
                 ptr,
                 len,
-                |raw| decode_exact(raw, TrayIconSpec::decode_wire),
+                |raw| decode_exact(raw, TrayIconSpec::decode),
                 |b, spec| b.set_tray_icon(spec),
             )
         }
@@ -209,7 +209,7 @@ pub fn box_desktop_menu_backend_host_ops<B: DesktopMenuBackend + ?Sized + 'stati
                 ctx,
                 ptr,
                 len,
-                |raw| decode_exact(raw, TrayIconPatch::decode_wire),
+                |raw| decode_exact(raw, TrayIconPatch::decode),
                 |b, patch| b.update_tray_icon(patch),
             )
         }

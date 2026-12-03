@@ -542,9 +542,9 @@ fn desktop_menu_direct_ffi_syncs_caps_and_dispatches_menu_and_tray_events() {
         DirectOpsHeader, InterfaceId, NveDirectHostEnv, SurfaceToken, NVE_DIRECT_ABI_VERSION,
     };
     use nve_desktop_menu::{
-        box_desktop_menu_backend_host_ops, DesktopMenuCapabilities, MemoryDesktopMenu,
-        MenuEventSource, NveModDesktopMenuHostOps, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED,
-        EVENT_MENU_ACTION, EVENT_TRAY_ACTIVATED, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
+        box_desktop_menu_backend_host_ops, DesktopMenuCapabilities, MemoryDesktopMenu, MenuEventSource,
+        NveModDesktopMenuHostOps, TrayTrigger, EVENT_CONTEXT_MENU_CLOSED, EVENT_MENU_ACTION,
+        EVENT_TRAY_ACTIVATED, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
     };
     use nve_example_kitchen_sink::{KS_MENU_INCREMENT, KS_MENU_RESET};
 

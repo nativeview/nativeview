@@ -123,7 +123,7 @@ pub(crate) fn query_capabilities(instance_id: u64, shared: &WebCameraShared) -> 
 }
 
 pub(crate) fn check_permission(include_audio: bool) -> CameraPermissionState {
-    CameraPermissionState::from_u8(wasm_js::nve_web_cam_check_permission(include_audio))
+    CameraPermissionState::try_from_u8(wasm_js::nve_web_cam_check_permission(include_audio))
         .unwrap_or(CameraPermissionState::NotDetermined)
 }
 
@@ -199,7 +199,7 @@ pub(crate) fn start_request_permission(
             .trim()
             .parse::<u8>()
             .ok()
-            .and_then(CameraPermissionState::from_u8)
+            .and_then(CameraPermissionState::try_from_u8)
             .unwrap_or(CameraPermissionState::NotDetermined);
         if let Some(PendingCameraCallback::Permission(f)) =
             done_ok.lock().unwrap_or_else(|e| e.into_inner()).take()

@@ -13,7 +13,7 @@ use nve_codegen::{
     generate_hybrid_target, parse_hybrid_rust_spec,
 };
 
-const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.nve.rs");
+const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
 
 
 fn temp_test_dir(tag: &str) -> PathBuf {
@@ -249,7 +249,8 @@ pub trait BatcherSpec {
 "#,
     ];
     for src in edge_specs {
-        let parsed = parse_hybrid_rust_spec(src).expect("parse edge spec");
+        let wrapped = format!("#[nve_hybrid_spec]\npub mod ffi {{\n{src}\n}}\n");
+        let parsed = parse_hybrid_rust_spec(&wrapped).expect("parse edge spec");
         generate_hybrid_target(&parsed, HybridTarget::TypeScript)
             .expect("generate edge TS")
             .write_to_dir(&dir)

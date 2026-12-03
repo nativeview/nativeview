@@ -15,8 +15,8 @@ mod native {
     use nve_abi::codec::{ByteTransport, TransportDoneFn, TransportError};
     use nve_abi::{NveModStatus, SurfaceToken};
     use nve_host_services::{ServiceError, ServiceSlotsBuilder};
-    use nve_secure_store::generated::wire::{dispatch_secure_store_wire, WireSecureStoreClient};
-    use nve_secure_store::generated::SecureStoreBackend as GeneratedSecureStoreBackend;
+    use nve_secure_store::spec::wire::{dispatch_secure_store_wire, WireSecureStoreClient};
+    use nve_secure_store::spec::SecureStoreBackend as GeneratedSecureStoreBackend;
     use nve_secure_store::{
         box_secure_store_backend_host_ops, validate_key, DirectSecureStoreClient,
         SecureStoreBackend,

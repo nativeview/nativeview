@@ -1,6 +1,6 @@
 //! Real `rustc --target wasm32-unknown-unknown --crate-type=cdylib`, `tsc --strict --erasableSyntaxOnly`,
 //! and Node `WebAssembly.instantiate` E2E verification for TypeScript/WASM Direct-First Hybrid FFI
-//! (`direct_services.nve.rs`).
+//! (`direct_services.rs`).
 //!
 //! - Compiles real Rust `MathImpl` + `CounterImpl` using `export_direct_*_direct!` +
 //!   `nve_abi::export_wasm_direct_alloc!()` into a genuine `.wasm` binary and instantiates it with
@@ -19,7 +19,7 @@ use std::path::PathBuf;
 use common::rustc::Rustc;
 use nve_codegen::{HybridTarget, generate_hybrid_target, parse_hybrid_rust_spec};
 
-const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.nve.rs");
+const DIRECT_SERVICES_SPEC: &str = include_str!("fixtures/direct_services.rs");
 
 fn temp_test_dir(tag: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
@@ -441,15 +441,16 @@ fn ts_wasm_fallible_usize_avoids_4byte_uninit_read_and_normalizes_unsigned() {
         panic!("wasm32-unknown-unknown target must be installed to run WASM usize regression test");
     };
     const USIZE_SPEC: &str = r#"
-#![nve_hybrid_namespace(name = "usize_edge")]
-
-#[nve_hybrid_module(name = "UsizeEdge", binding = "direct", impl = "rust", stateless = true)]
-pub trait UsizeEdgeSpec {
-    fn ok_usize(v: usize) -> Result<usize, NveModStatus>;
-    fn opt_usize(v: Option<usize>) -> Result<Option<usize>, String>;
-    fn raw_usize(v: usize) -> usize;
-    fn raw_u32(v: u32) -> u32;
-    fn raw_u64(v: u64) -> u64;
+#[nve_hybrid_spec(namespace = "usize_edge")]
+pub mod ffi {
+    #[nve_hybrid_module(name = "UsizeEdge", binding = "direct", impl = "rust", stateless = true)]
+    pub trait UsizeEdgeSpec {
+        fn ok_usize(v: usize) -> Result<usize, NveModStatus>;
+        fn opt_usize(v: Option<usize>) -> Result<Option<usize>, String>;
+        fn raw_usize(v: usize) -> usize;
+        fn raw_u32(v: u32) -> u32;
+        fn raw_u64(v: u64) -> u64;
+    }
 }
 "#;
     const USIZE_PROVIDER_RS: &str = r#"

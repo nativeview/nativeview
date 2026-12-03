@@ -136,7 +136,7 @@ pub(crate) struct RootEventDelegator {
 }
 
 /// Attaches `$make` on `false -> true` of `$want`, drops (detaches) it on `true -> false`.
-macro_rules! toggle_slot {
+macro_rules! sync_listener_slot {
     ($slot:expr, $want:expr, $make:expr) => {
         if !$want {
             $slot = None;
@@ -256,12 +256,12 @@ impl RootEventDelegator {
             st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerEnter)
                 || st.tracker.has_active_of::<Interaction>(InteractionEvent::PointerLeave);
 
-        toggle_slot!(
+        sync_listener_slot!(
             self.click,
             want_click,
             [self.attach_click(), self.attach_keep_focus_mousedown()]
         );
-        toggle_slot!(
+        sync_listener_slot!(
             self.input,
             want_input,
             [
@@ -271,9 +271,9 @@ impl RootEventDelegator {
                 self.attach_comp_end(),
             ]
         );
-        toggle_slot!(self.focusin, want_focusin, self.attach_focusin());
-        toggle_slot!(self.focusout, want_focusout, self.attach_focusout());
-        toggle_slot!(self.scroll, want_scroll, self.attach_scroll());
+        sync_listener_slot!(self.focusin, want_focusin, self.attach_focusin());
+        sync_listener_slot!(self.focusout, want_focusout, self.attach_focusout());
+        sync_listener_slot!(self.scroll, want_scroll, self.attach_scroll());
         if !want_keydown {
             self.keydown = None;
         } else if self.keydown.is_none() {
@@ -284,7 +284,7 @@ impl RootEventDelegator {
                 &self.key_hooks,
             );
         }
-        toggle_slot!(self.submit, want_submit, self.attach_submit());
+        sync_listener_slot!(self.submit, want_submit, self.attach_submit());
         if !want_pointer_core {
             let active = self.active_capture.borrow_mut().take();
             self.pointer_core = None;
@@ -293,12 +293,12 @@ impl RootEventDelegator {
                 let _ = target.release_pointer_capture(c.pointer_id);
             }
         }
-        toggle_slot!(
+        sync_listener_slot!(
             self.pointer_core,
             want_pointer_core,
             crate::pointer_dom::attach_pointer_core(&self.root, &self.sinks, &self.active_capture)
         );
-        toggle_slot!(
+        sync_listener_slot!(
             self.pointer_move,
             want_pointer_move,
             crate::pointer_dom::attach_pointer_move(&self.root, &self.sinks, &self.active_capture)
@@ -306,7 +306,7 @@ impl RootEventDelegator {
         if !want_pointer_hover {
             self.entered_chain.borrow_mut().clear();
         }
-        toggle_slot!(
+        sync_listener_slot!(
             self.pointer_hover,
             want_pointer_hover,
             crate::pointer_dom::attach_pointer_hover(&self.root, &self.sinks, &self.entered_chain)
@@ -320,17 +320,17 @@ impl RootEventDelegator {
         if !want_drop_target {
             self.drag_state.clear_entered_attrs();
         }
-        toggle_slot!(
+        sync_listener_slot!(
             self.drag_source,
             want_drag_source,
             crate::drag_dom::attach_drag_source(&self.root, &self.sinks, &self.drag_state)
         );
-        toggle_slot!(
+        sync_listener_slot!(
             self.drag_move,
             want_drag_move,
             crate::drag_dom::attach_drag_move(&self.root, &self.sinks, &self.drag_state)
         );
-        toggle_slot!(
+        sync_listener_slot!(
             self.drop_target,
             want_drop_target,
             crate::drag_dom::attach_drop_targets(&self.root, &self.sinks, &self.drag_state)

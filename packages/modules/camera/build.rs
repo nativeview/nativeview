@@ -1,83 +1,29 @@
 use std::env;
 use std::error::Error;
-use std::fs;
 use std::path::{Path, PathBuf};
 
-#[allow(dead_code)]
-#[path = "src/policy.rs"]
-mod camera_policy;
-
-fn write_if_changed(path: &Path, content: &str) -> Result<(), Box<dyn Error>> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    if fs::read_to_string(path).ok().as_deref() != Some(content) {
-        fs::write(path, content)?;
-    }
-    Ok(())
-}
-
-/// Emits the 5 pure-C11 ABI/wire/policy headers into `out_dir/nve_inc/` so Cargo builds of
-/// Apple, Windows, and Linux camera cores are self-contained even before `nve codegen abi` runs.
-fn emit_c11_headers(
-    out_dir: &Path,
-    spec_path: &Path,
-    spec: &nve_codegen::HybridFileSpec,
-) -> Result<PathBuf, Box<dyn Error>> {
-    let inc_dir = out_dir.join("nve_inc");
-    let host_api_h = PathBuf::from("../../core/host-cxx/include/nve/host/api.h");
-    println!("cargo:rerun-if-changed={}", host_api_h.display());
-    write_if_changed(
-        &inc_dir.join("nve/host/api.h"),
-        &fs::read_to_string(&host_api_h)?,
-    )?;
-    let mut wrote = 0usize;
-    for abi_file in nve_codegen::generate_abi_files()? {
-        let name = Path::new(&abi_file.relative_path)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if matches!(name, "nve_abi.generated.h" | "nve_wire_c11.generated.h") {
-            write_if_changed(&inc_dir.join("nve/generated").join(name), &abi_file.content)?;
-            wrote += 1;
+fn require_generated_headers() -> Result<(PathBuf, PathBuf), Box<dyn Error>> {
+    let host_cxx_inc = PathBuf::from("../../core/host-cxx/include");
+    let camera_cxx_inc = PathBuf::from("cxx/include");
+    let required = [
+        host_cxx_inc.join("nve/host/api.h"),
+        host_cxx_inc.join("nve/generated/nve_abi.generated.h"),
+        host_cxx_inc.join("nve/generated/nve_wire_c11.generated.h"),
+        camera_cxx_inc.join("nve/camera/CameraHybridAbi.generated.h"),
+        camera_cxx_inc.join("nve/camera/CameraHybridWire.generated.h"),
+        camera_cxx_inc.join("nve/camera/nve_camera_policy.generated.h"),
+    ];
+    for hdr in &required {
+        println!("cargo:rerun-if-changed={}", hdr.display());
+        if !Path::new(hdr).is_file() {
+            return Err(format!(
+                "missing generated C11 header `{}`; run `cargo run --locked -p nve-cli -- codegen abi` first",
+                hdr.display()
+            )
+            .into());
         }
     }
-    for hdr in nve_codegen::generate_hybrid_cpp(spec)? {
-        let name = Path::new(&hdr.relative_path)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if matches!(
-            name,
-            "CameraHybridAbi.generated.h" | "CameraHybridWire.generated.h"
-        ) {
-            write_if_changed(&inc_dir.join("nve/camera").join(name), &hdr.content)?;
-            wrote += 1;
-        }
-    }
-    let direct_spec = nve_codegen::DirectSpec {
-        spec_rel: "packages/modules/camera/spec/camera.nve.rs".to_owned(),
-        path: spec_path.to_path_buf(),
-        cap_dir: "camera".to_owned(),
-        stem: "camera".to_owned(),
-        swift_target: "NveCameraApple".to_owned(),
-    };
-    for pol in
-        nve_codegen::generate_policy_files(&[&camera_policy::CAMERA_POLICY], &[direct_spec])?
-    {
-        let name = Path::new(&pol.relative_path)
-            .file_name()
-            .and_then(|s| s.to_str())
-            .unwrap_or_default();
-        if name == "nve_camera_policy.generated.h" {
-            write_if_changed(&inc_dir.join("nve/camera").join(name), &pol.content)?;
-            wrote += 1;
-        }
-    }
-    if wrote != 5 {
-        return Err(format!("expected 5 generated C11 headers for camera core, wrote {wrote}").into());
-    }
-    Ok(inc_dir)
+    Ok((host_cxx_inc, camera_cxx_inc))
 }
 
 fn apply_pkg_config(
@@ -86,7 +32,7 @@ fn apply_pkg_config(
     define_name: &str,
     link_tokens: &mut Vec<String>,
 ) {
-    if let Some((cflags, libs)) = nve_codegen::probe_pkg_config(pkg) {
+    if let Some((cflags, libs)) = nve_module_build::probe_pkg_config(pkg) {
         build.define(define_name, "1");
         let mut iter = cflags.into_iter();
         while let Some(token) = iter.next() {
@@ -115,23 +61,16 @@ fn apply_pkg_config(
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
-    let spec_path = PathBuf::from("spec/camera.nve.rs");
-    println!("cargo:rerun-if-changed={}", spec_path.display());
+    println!("cargo:rerun-if-changed=src/spec.rs");
     println!("cargo:rerun-if-changed=src/policy.rs");
 
-    let spec = nve_codegen::parse_hybrid_rust_spec_file(&spec_path)?;
-    let files = nve_codegen::generate_hybrid_rust(&spec)?;
-    let [file] = files.as_slice() else {
-        return Err(format!("expected 1 generated Rust file, got {}", files.len()).into());
-    };
-
-    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
-    let out_path = out_dir.join("camera_hybrid.generated.rs");
-    write_if_changed(&out_path, &file.content)?;
+    if env::var_os("CARGO_FEATURE_NATIVE_CORE").is_none() {
+        return Ok(());
+    }
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "macos" || target_os == "ios" {
-        let inc_dir = emit_c11_headers(&out_dir, &spec_path, &spec)?;
+        let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
         let core_dir = PathBuf::from("apple/Sources/NveCameraAppleCore");
         for h in [
             "apple/Sources/NveCameraAppleCore/include/nve_camera_apple_core.h",
@@ -161,7 +100,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         build
             .include(core_dir.join("include"))
             .include(&core_dir)
-            .include(&inc_dir)
+            .include(&host_cxx_inc)
+            .include(&camera_cxx_inc)
             .define("NVE_CAMERA_APPLE_RUST_BUILD", "1")
             .flag("-std=c11")
             .flag("-fobjc-arc")
@@ -187,7 +127,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("cargo:rustc-link-lib=framework=UIKit");
         }
     } else if target_os == "windows" {
-        let inc_dir = emit_c11_headers(&out_dir, &spec_path, &spec)?;
+        let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
         let core_dir = PathBuf::from("windows");
         for h in [
             "windows/include/nve_camera_win_core.h",
@@ -217,7 +157,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         build
             .include(core_dir.join("include"))
             .include(&core_dir)
-            .include(&inc_dir)
+            .include(&host_cxx_inc)
+            .include(&camera_cxx_inc)
             .define("NVE_CAMERA_WIN_RUST_BUILD", "1");
         if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             build
@@ -255,7 +196,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             println!("cargo:rustc-link-lib={lib}");
         }
     } else if target_os == "linux" {
-        let inc_dir = emit_c11_headers(&out_dir, &spec_path, &spec)?;
+        let (host_cxx_inc, camera_cxx_inc) = require_generated_headers()?;
         let core_dir = PathBuf::from("linux");
         for h in [
             "linux/include/nve_camera_linux_core.h",
@@ -288,7 +229,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         build
             .include(core_dir.join("include"))
             .include(&core_dir)
-            .include(&inc_dir)
+            .include(&host_cxx_inc)
+            .include(&camera_cxx_inc)
             .define("NVE_CAMERA_LINUX_RUST_BUILD", "1")
             .flag("-std=gnu11")
             .flag("-Wall")

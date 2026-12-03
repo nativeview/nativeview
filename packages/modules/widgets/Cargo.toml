@@ -1,0 +1,38 @@
+[package]
+name = "nve-widgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure-spec, Dioxus-free NVE cross-platform widgets core: WidgetsHost Direct-FFI (0x001D), stateless NveWidgetBatch scene ABI, WidgetStyle/WidgetAction tables, zero-Taffy WidgetScenePublisher, sorted-slice WidgetActionRouter, and crash-safe HLC outbox"
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-codec = { workspace = true }
+nve-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
+nve-hash = { workspace = true }
+nve-host-services = { workspace = true }
+nve-hybrid-macros = { workspace = true }
+nve-rpc = { workspace = true }
+nve-store = { workspace = true }
+nve-tables = { workspace = true }
+nve-widgets-macros = { workspace = true }
+
+[dev-dependencies]
+minicbor = { workspace = true }
+nve-svg = { workspace = true }
+nve-test-support = { workspace = true }
+nve-toggle = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "widgets_bench"
+harness = false
+
+[lints]
+workspace = true
+
+# `nve codegen abi` writes the Swift bindings of `src/spec.rs` into `apple/Sources/<swift_target>`.
+[package.metadata.nve]
+swift_target = "NveWidgetsHostApple"

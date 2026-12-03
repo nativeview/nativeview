@@ -1,6 +1,21 @@
 //! Rust target emitters (`import_rn` Dioxus bindings and Hybrid FFI vtables/types).
 
-pub mod hybrid;
 pub mod import_rn;
+
+/// Hybrid FFI Rust emitter (delegated to [`nve_hybrid_spec::rust_emit`]).
+pub mod hybrid {
+    use crate::error::CodegenError;
+    use crate::schema::export::GeneratedFile;
+    use crate::schema::hybrid::HybridFileSpec;
+
+    /// Emits the Rust hybrid bindings of `spec` via [`nve_hybrid_spec::generate_hybrid_rust`].
+    pub fn generate_hybrid_rust(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
+        let generated = nve_hybrid_spec::generate_hybrid_rust(spec)?;
+        Ok(vec![GeneratedFile {
+            relative_path: generated.relative_path,
+            content: generated.content,
+        }])
+    }
+}
 
 pub use hybrid::generate_hybrid_rust;

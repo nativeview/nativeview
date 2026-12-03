@@ -20,10 +20,6 @@ fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_
         "Generated-file naming & zero tracked generated/build/trace artifacts",
         &hygiene::check_generated_files_and_artifacts(idx),
     );
-    assert_no_violations(
-        "Declarative `.nve.rs` specs live strictly under `spec/` or `packages/core/codegen/tests/fixtures/`",
-        &hygiene::check_nve_spec_rs_locations(idx),
-    );
     assert_no_violations("Zero marketing buzzword `Zero-JSON`", &hygiene::check_zero_json_buzzword(idx));
     assert_no_violations(
         "No hardcoded personal endpoints, hosts, or home paths",
@@ -52,7 +48,7 @@ fn repo_hygiene_backlog_artifacts_buzzwords_personal_paths_readmes_and_650_line_
         if is_self_invariant_file(rel) {
             continue;
         }
-        if rel.ends_with(".rs") && !nve_arch_invariants::is_nve_spec_rs(rel) {
+        if rel.ends_with(".rs") {
             if let Some(parsed) = idx.parse_rust_if_contains(rel, "SCHEMA_HASH") {
                 ast_layout::scan_hardcoded_schema_hashes(rel, &parsed.raw, &parsed.ast, &mut v_hashes);
             }

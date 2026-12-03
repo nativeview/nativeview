@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use nve_abi::SurfaceId;
-use nve_app_scene::generated::AppSceneBackend as DirectAppSceneOps;
+use nve_app_scene::spec::AppSceneBackend as DirectAppSceneOps;
 use nve_app_scene::{
     AppPresence, AppSceneEvent, FlyoutChrome, SurfaceLifecycleKind, EVENT_DISPLAYS_CHANGED,
     EVENT_PRESENCE_CHANGED, EVENT_SURFACE_LIFECYCLE, NVE_MOD_APP_SCENE_SERVICE_ID,

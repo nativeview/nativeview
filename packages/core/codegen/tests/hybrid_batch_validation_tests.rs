@@ -6,8 +6,12 @@ use nve_codegen::schema::hybrid::{HybridMethodSpec, HybridModuleSpec, HybridType
 use nve_codegen::targets::batch_model::DirectBatchSpec;
 use nve_codegen::targets::direct_model::DirectErrKind;
 
+fn wrap_spec(src: &str) -> String {
+    format!("#[nve_hybrid_spec]\npub mod ffi {{\n{src}\n}}\n")
+}
+
 fn parse_err(src: &str) -> String {
-    parse_hybrid_spec(src)
+    parse_hybrid_spec(&wrap_spec(src))
         .expect_err("expected spec to be rejected")
         .to_string()
 }
@@ -17,15 +21,17 @@ fn valid_trait_and_method_batchable_specs_parse_and_lower() {
     // 1. Trait-level #[batchable] expands onto all sync methods while skipping #[event]
     let trait_level = parse_hybrid_spec(
         r#"
-        #![nve_hybrid_namespace(name = "haptics")]
-        #[nve_hybrid_module(name = "Haptics", interface_id = 0x0016, binding = "direct", impl = "host")]
-        #[batchable]
-        pub trait HapticsSpec {
-            fn impact(&self, style: u8) -> Result<(), NveModStatus>;
-            #[optional]
-            fn selection(&self) -> Result<(), NveModStatus>;
-            #[event]
-            fn fired(code: u32);
+        #[nve_hybrid_spec(namespace = "haptics")]
+        pub mod ffi {
+            #[nve_hybrid_module(name = "Haptics", interface_id = 0x0016, binding = "direct", impl = "host")]
+            #[batchable]
+            pub trait HapticsSpec {
+                fn impact(&self, style: u8) -> Result<(), NveModStatus>;
+                #[optional]
+                fn selection(&self) -> Result<(), NveModStatus>;
+                #[event]
+                fn fired(code: u32);
+            }
         }
         "#,
     )
@@ -42,16 +48,18 @@ fn valid_trait_and_method_batchable_specs_parse_and_lower() {
     // 2. Method-level #[batchable] mixed with async + infallible + replies + String error
     let method_level = parse_hybrid_spec(
         r#"
-        #![nve_hybrid_namespace(name = "kv")]
-        #[nve_hybrid_module(name = "Kv", interface_id = 0x0099, binding = "direct", impl = "rust")]
-        pub trait KvSpec {
-            #[batchable]
-            fn put(&self, key: String, val: Vec<u8>) -> Result<(), String>;
-            #[batchable]
-            fn get(&self, key: String) -> Result<Option<Vec<u8>>, String>;
-            #[batchable]
-            fn ping(&self) -> u32;
-            async fn flush(&self) -> Result<(), String>;
+        #[nve_hybrid_spec(namespace = "kv")]
+        pub mod ffi {
+            #[nve_hybrid_module(name = "Kv", interface_id = 0x0099, binding = "direct", impl = "rust")]
+            pub trait KvSpec {
+                #[batchable]
+                fn put(&self, key: String, val: Vec<u8>) -> Result<(), String>;
+                #[batchable]
+                fn get(&self, key: String) -> Result<Option<Vec<u8>>, String>;
+                #[batchable]
+                fn ping(&self) -> u32;
+                async fn flush(&self) -> Result<(), String>;
+            }
         }
         "#,
     )
@@ -296,7 +304,7 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
     assert!(two_enums.contains("error type"), "{two_enums}");
 
     // Infallible + custom enum -> allowed (normalizes to custom enum)
-    let ok = parse_hybrid_spec(
+    let ok = parse_hybrid_spec(&wrap_spec(
         r#"
         #[repr(i32)] #[nve_hybrid_enum] pub enum ErrA { Fail = -1 }
         #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "rust")]
@@ -306,7 +314,7 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
             fn b(&self) -> u32;
         }
         "#,
-    )
+    ))
     .expect("infallible + ErrA must normalize");
     let batch = DirectBatchSpec::from_module(&ok.modules[0], &ok).unwrap();
     assert_eq!(batch.err_kind, DirectErrKind::CustomEnum("ErrA".to_owned()));
@@ -341,7 +349,7 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
     }
 
     // Non-colliding custom error codes (-1, -12, -100) remain valid
-    let ok_custom = parse_hybrid_spec(
+    let ok_custom = parse_hybrid_spec(&wrap_spec(
         r#"
         #[repr(i32)]
         #[nve_hybrid_enum]
@@ -356,13 +364,13 @@ fn r9_enforces_unified_error_type_across_batchable_methods() {
             fn a(&self) -> Result<(), GoodErr>;
         }
         "#,
-    );
+    ));
     assert!(ok_custom.is_ok(), "non-colliding custom error enum must pass: {ok_custom:?}");
 }
 
 #[test]
 fn r10_rejects_more_than_65535_methods_on_batchable_module() {
-    let mut spec = parse_hybrid_spec(
+    let mut spec = parse_hybrid_spec(&wrap_spec(
         r#"
         #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
@@ -370,7 +378,7 @@ fn r10_rejects_more_than_65535_methods_on_batchable_module() {
             fn op0(&self) -> Result<(), NveModStatus>;
         }
         "#,
-    )
+    ))
     .unwrap();
     let m: &mut HybridModuleSpec = &mut spec.modules[0];
     // Synthetic 65_536-method module to hit R10 directly without parsing 65k lines
@@ -396,7 +404,7 @@ fn r10_rejects_more_than_65535_methods_on_batchable_module() {
 #[test]
 fn r11_and_r12_enforce_reserved_names_only_on_batchable_modules() {
     // Non-batchable module CAN still declare a method named `batch` or struct `MBatch`!
-    let non_batch = parse_hybrid_spec(
+    let non_batch = parse_hybrid_spec(&wrap_spec(
         r#"
         #[nve_hybrid_struct]
         pub struct MBatch { pub x: u32 }
@@ -406,7 +414,7 @@ fn r11_and_r12_enforce_reserved_names_only_on_batchable_modules() {
             fn execute_batch(&self) -> Result<(), NveModStatus>;
         }
         "#,
-    );
+    ));
     assert!(
         non_batch.is_ok(),
         "non-batchable module must not reserve batch names: {non_batch:?}"
@@ -462,7 +470,7 @@ fn r11_and_r12_enforce_reserved_names_only_on_batchable_modules() {
 
 #[test]
 fn r13_schema_hash_invariant_for_non_batchable_and_changes_on_batchable() {
-    let base = parse_hybrid_spec(
+    let base = parse_hybrid_spec(&wrap_spec(
         r#"
         #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
@@ -470,9 +478,9 @@ fn r13_schema_hash_invariant_for_non_batchable_and_changes_on_batchable() {
             fn read(&self, x: u32) -> Result<u32, NveModStatus>;
         }
         "#,
-    )
+    ))
     .unwrap();
-    let void_batch = parse_hybrid_spec(
+    let void_batch = parse_hybrid_spec(&wrap_spec(
         r#"
         #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
@@ -481,9 +489,9 @@ fn r13_schema_hash_invariant_for_non_batchable_and_changes_on_batchable() {
             fn read(&self, x: u32) -> Result<u32, NveModStatus>;
         }
         "#,
-    )
+    ))
     .unwrap();
-    let reply_batch = parse_hybrid_spec(
+    let reply_batch = parse_hybrid_spec(&wrap_spec(
         r#"
         #[nve_hybrid_module(name = "M", interface_id = 0x100, binding = "direct", impl = "host")]
         pub trait MSpec {
@@ -493,7 +501,7 @@ fn r13_schema_hash_invariant_for_non_batchable_and_changes_on_batchable() {
             fn read(&self, x: u32) -> Result<u32, NveModStatus>;
         }
         "#,
-    )
+    ))
     .unwrap();
 
     let h_base = base.modules[0].schema_hash(&base);
@@ -508,7 +516,7 @@ fn r13_schema_hash_invariant_for_non_batchable_and_changes_on_batchable() {
     assert_ne!(h_base, h_reply);
 
     // Verify existing non-batchable modules stay byte-for-byte invariant against their checked-in schema
-    let clip_src = include_str!("../../../modules/clipboard/spec/clipboard.nve.rs");
+    let clip_src = include_str!("../../../modules/clipboard/src/spec.rs");
     let clip = parse_hybrid_spec(clip_src).unwrap();
     assert!(!clip.modules[0].has_batchable());
     assert!(!clip.modules[0].has_batch_replies());

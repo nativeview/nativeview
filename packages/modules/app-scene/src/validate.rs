@@ -4,7 +4,7 @@ use nve_abi::SurfaceId;
 use nve_host_services::ServiceError;
 use nve_interop::WindowFlags;
 
-use crate::generated::{
+use crate::spec::{
     FlyoutAnchorKind, FlyoutReanchorSpec, ScreenRect, Size2f, SurfaceOpenSpec, SurfaceRole,
 };
 pub use crate::policy::{MAX_APP_BADGE_BYTES, MAX_INITIAL_PROPS_BYTES};

@@ -11,7 +11,7 @@ use nve_abi::{
 use nve_dioxus::DioxusSurface;
 use nve_docs::DocsViewport;
 use nve_engine::{HotPatchMsg, NveApp};
-use nve_system_env::generated::SystemEnvBackend as DirectSystemEnvOps;
+use nve_system_env::spec::SystemEnvBackend as DirectSystemEnvOps;
 use nve_system_env::{
     decode_system_env_theme_changed, DirectSystemEnvClient, ThemeSnapshot, EVENT_THEME_CHANGED,
     NVE_MOD_SYSTEM_ENV_SERVICE_ID,

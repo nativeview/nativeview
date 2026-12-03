@@ -1,0 +1,130 @@
+import CNveAbi
+import Foundation
+import NveHost
+import NveWidgetsHostApple
+import XCTest
+
+private final class MockWidgetCenterBridge: NveWidgetCenterBridge, @unchecked Sendable {
+    private let lock = NSLock()
+    var reloadedKinds: [String] = []
+    var reloadedAllCount = 0
+    var widgets: [ActiveWidgetInfo] = []
+
+    func reloadTimelines(ofKind kind: String) {
+        lock.lock()
+        reloadedKinds.append(kind)
+        lock.unlock()
+    }
+
+    func reloadAllTimelines() {
+        lock.lock()
+        reloadedAllCount += 1
+        lock.unlock()
+    }
+
+    func currentConfigurations() throws -> [ActiveWidgetInfo] {
+        lock.lock()
+        let copy = widgets
+        lock.unlock()
+        return copy
+    }
+}
+
+final class NveWidgetsHostAppleTests: XCTestCase {
+    func testAppleWidgetsHostControlPlaneContainerLookupAnd2400ByteBudget() throws {
+        let mockCenter = MockWidgetCenterBridge()
+        mockCenter.widgets = [
+            ActiveWidgetInfo(kind: "todos", family: 1, instanceId: "todos:0", configId: "inbox"),
+        ]
+        let tmpGroup = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nve-group-\(UUID().uuidString)", isDirectory: true)
+        let tmpFallback = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nve-fallback-\(UUID().uuidString)", isDirectory: true)
+        defer {
+            try? FileManager.default.removeItem(at: tmpGroup)
+            try? FileManager.default.removeItem(at: tmpFallback)
+        }
+
+        let surface = NveSurfaceToken(surface_id: 1, reload_gen: 1)
+
+        // 1. App Group hit + reloadTimelines + activeWidgets.
+        let hostWithGroup = AppleWidgetsHost(
+            config: NveWidgetsHostConfig(appGroupIdentifier: "group.dev.nve.test", subdirectory: "widgets"),
+            widgetCenter: mockCenter,
+            appGroupResolver: { id in id == "group.dev.nve.test" ? tmpGroup : nil },
+            fallbackBaseDir: { tmpFallback }
+        )
+        try hostWithGroup.reloadTimelines(surface: surface, kind: "todos")
+        try hostWithGroup.reloadTimelines(surface: surface, kind: nil)
+        XCTAssertEqual(mockCenter.reloadedKinds, ["todos"])
+        XCTAssertEqual(mockCenter.reloadedAllCount, 1)
+        XCTAssertEqual(try hostWithGroup.activeWidgets(surface: surface), mockCenter.widgets)
+
+        let groupDir = try hostWithGroup.sharedContainerDir(surface: surface)
+        XCTAssertEqual(groupDir, tmpGroup.appendingPathComponent("widgets").path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: groupDir))
+
+        // 2. Fallback to Application Support when App Group is unset/unavailable.
+        let hostFallback = AppleWidgetsHost(
+            config: NveWidgetsHostConfig(appGroupIdentifier: nil, subdirectory: "widgets"),
+            widgetCenter: mockCenter,
+            appGroupResolver: { _ in nil },
+            fallbackBaseDir: { tmpFallback }
+        )
+        let fallbackDir = try hostFallback.sharedContainerDir(surface: surface)
+        XCTAssertEqual(fallbackDir, tmpFallback.appendingPathComponent("widgets").path)
+
+        // 3. Live Activity 2,400 B exact boundary enforcement.
+        let exact2400 = [UInt8](repeating: 0x5A, count: 2_400)
+        let encoded2400 = try NveLiveActivityPayload.encodeStateB64(exact2400)
+        XCTAssertEqual(encoded2400.utf8.count, 3_200)
+        XCTAssertEqual(NveLiveActivityPayload.decodeStateB64(encoded2400), exact2400)
+
+        let over2400 = [UInt8](repeating: 0x5A, count: 2_401)
+        XCTAssertThrowsError(try NveLiveActivityPayload.encodeStateB64(over2400)) { err in
+            XCTAssertEqual(err as? DirectError, .status(ModStatus.invalidArg.rawValue))
+        }
+        XCTAssertThrowsError(
+            try hostWithGroup.startLiveActivity(
+                surface: surface,
+                req: LiveActivityStartRequest(kind: "delivery", instanceId: "d1", rev: 1, stateBytes: over2400)
+            )
+        ) { err in
+            XCTAssertEqual(err as? DirectError, .status(ModStatus.invalidArg.rawValue))
+        }
+        XCTAssertThrowsError(
+            try hostWithGroup.updateLiveActivity(
+                surface: surface,
+                req: LiveActivityUpdateRequest(activityId: "a1", rev: 2, stateBytes: over2400)
+            )
+        ) { err in
+            XCTAssertEqual(err as? DirectError, .status(ModStatus.invalidArg.rawValue))
+        }
+        XCTAssertThrowsError(
+            try hostWithGroup.endLiveActivity(
+                surface: surface,
+                req: LiveActivityEndRequest(activityId: "a1", finalRev: 3, finalStateBytes: over2400)
+            )
+        ) { err in
+            XCTAssertEqual(err as? DirectError, .status(ModStatus.invalidArg.rawValue))
+        }
+
+        // 4. Honest UNSUPPORTED on non-iOS platforms when payload fits <= 2,400 B.
+        #if !os(iOS)
+        XCTAssertThrowsError(
+            try hostWithGroup.startLiveActivity(
+                surface: surface,
+                req: LiveActivityStartRequest(kind: "delivery", instanceId: "d1", rev: 1, stateBytes: exact2400)
+            )
+        ) { err in
+            XCTAssertEqual(err as? DirectError, .status(ModStatus.unsupported.rawValue))
+        }
+        #endif
+
+        // 5. Direct-FFI vtable registration & token formatting check.
+        let reg = WidgetsHostHostRegistration(hostWithGroup)
+        XCTAssertEqual(reg.opsPointer.pointee.interface_id, WidgetsHostDirectConstants.serviceId)
+        XCTAssertEqual(reg.opsPointer.pointee.schema_hash, WidgetsHostDirectConstants.schemaHash)
+        XCTAssertEqual(NveLiveActivityPayload.hexToken(Data([0x0A, 0xFE, 0x01])), "0afe01")
+    }
+}

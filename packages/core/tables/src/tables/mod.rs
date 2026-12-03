@@ -5,6 +5,7 @@
 //! (SVG, Canvas, Blur, WebView, Video, Camera, WebElement, WebHtml, 3P plugins) define their own
 //! tables in standalone crates under `packages/modules/<cap>/`.
 
+pub mod adaptive_paint;
 pub mod box_shadow;
 pub mod drag_drop;
 pub mod interaction;
@@ -18,6 +19,9 @@ pub mod visual;
 #[cfg(test)]
 mod tests;
 
+pub use adaptive_paint::{
+    AdaptivePaint, AdaptivePaintMut, AdaptivePaintRef, SemanticTone, SystemColor,
+};
 pub use box_shadow::BoxShadow;
 pub use drag_drop::{DragAcceptMask, DragDrop, DragDropMut, DragDropRef, DropEffect};
 pub use interaction::{
@@ -104,6 +108,7 @@ define_core_tables!(
     TextInput,
     Overlay,
     Shortcuts,
+    AdaptivePaint,
 );
 
 /// Deterministic 64-bit XXH64 schema digest over [`CORE_TABLE_DESCS`].

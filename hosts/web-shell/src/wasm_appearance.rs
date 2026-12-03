@@ -120,7 +120,7 @@ pub(crate) fn dispatch_appearance(session: &mut WebAppSession, theme: ThemeSnaps
     let ev = SystemEnvThemeChangedEvent {
         snapshot: RawThemeSnapshot::from(theme),
     };
-    let Ok(payload) = nve_abi::codec::try_write_fixed::<12>(|w| ev.encode_wire(w)) else {
+    let Ok(payload) = nve_abi::codec::try_write_fixed::<12>(|w| nve_abi::codec::NveEncode::encode(&ev, w)) else {
         return;
     };
     if let Err(err) = session.dispatch_direct_event(

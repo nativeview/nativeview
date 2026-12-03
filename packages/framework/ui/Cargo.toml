@@ -5,28 +5,36 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["virtual-list"]
+default = ["virtual-list", "overlays", "motion", "web-html", "subsecond"]
 virtual-list = []
+overlays = ["dep:nve-layout", "dep:nve-i18n", "dep:nve-timer"]
+motion = ["dep:nve-motion"]
+web-html = ["dep:nve-web-html"]
+subsecond = ["nve-dioxus/subsecond", "dioxus-core/subsecond"]
 spatial-focus = ["dep:nve-tv"]
 
 [dependencies]
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
-nve-layout = { workspace = true }
+nve-date-text = { workspace = true }
+nve-gauge = { workspace = true }
+nve-layout = { workspace = true, optional = true }
+nve-progress = { workspace = true }
 nve-tables = { workspace = true }
-nve-dioxus = { workspace = true }
-nve-engine = { workspace = true }
+nve-toggle = { workspace = true }
+nve-dioxus = { version = "0.1.0", path = "../../core/dioxus", default-features = false }
+nve-engine = { version = "0.1.0", path = "../../core/engine", default-features = false }
 nve-store = { workspace = true }
-nve-i18n = { workspace = true }
+nve-i18n = { workspace = true, optional = true }
 nve-interop = { version = "0.1.0", path = "../../core/interop", default-features = false }
-nve-motion = { workspace = true }
+nve-motion = { workspace = true, optional = true }
 nve-tv = { workspace = true, optional = true }
-nve-web-html = { workspace = true }
+nve-web-html = { workspace = true, optional = true }
 base64 = { workspace = true }
-dioxus-core = { workspace = true }
+dioxus-core = { version = "0.7.10", default-features = false }
 dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
-nve-timer = { workspace = true }
+nve-timer = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
@@ -45,8 +53,72 @@ nve-web-html-web = { workspace = true }
 criterion = { workspace = true }
 
 [[test]]
+name = "close_request_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "core_controls_alloc_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "date_picker_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "dynamic_type_reflow_tests"
+required-features = ["overlays", "motion"]
+
+[[test]]
+name = "modal_shortcut_barrier_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "overlay_key_parity_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "overlay_native_close_tests"
+required-features = ["overlays", "web-html"]
+
+[[test]]
+name = "positioning_form_history_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "production_controls_tests"
+required-features = ["overlays", "web-html"]
+
+[[test]]
+name = "select_tooltip_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "shortcuts_and_focus_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "slice2c_regression_tests"
+required-features = ["overlays", "motion", "virtual-list"]
+
+[[test]]
 name = "spatial_focus_tests"
 required-features = ["spatial-focus"]
+
+[[test]]
+name = "theme_audit_tests"
+required-features = ["overlays", "motion"]
+
+[[test]]
+name = "theme_contrast_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "theme_toast_style_tests"
+required-features = ["overlays"]
+
+[[test]]
+name = "ui_components_tests"
+required-features = ["overlays", "virtual-list", "web-html"]
 
 [[test]]
 name = "virtual_list_geometry_tests"
@@ -55,6 +127,14 @@ required-features = ["virtual-list"]
 [[test]]
 name = "virtual_list_perf_tests"
 required-features = ["virtual-list"]
+
+[[test]]
+name = "virtual_list_prepend_tests"
+required-features = ["virtual-list"]
+
+[[test]]
+name = "wave_s1_native_web_form_tests"
+required-features = ["overlays", "motion", "web-html"]
 
 [[bench]]
 name = "virtual_list_bench"

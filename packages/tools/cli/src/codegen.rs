@@ -19,7 +19,7 @@ pub(crate) enum CodegenAction {
     },
     /// Parse a declarative Rust `#[nve_hybrid_*]` spec file and emit binary FFI bindings.
     Hybrid {
-        /// Path to the declarative Rust hybrid spec file (`.rs` or `.nve.rs`).
+        /// Path to the declarative Rust `#[nve_hybrid_spec]` spec file (`.rs`).
         spec: PathBuf,
         /// Target language(s): `rust`, `cpp`, `swift`, `kotlin`, `dart`, `ts`, or `all` (comma-separated allowed).
         #[arg(long, default_value = "all")]
@@ -141,6 +141,17 @@ const VIDEO_TABLES: &[&nve_store::TableDesc] = &[&<nve_video::VideoPlayer as nve
 const WEBVIEW_TABLES: &[&nve_store::TableDesc] = &[&<nve_webview::WebView as nve_store::NveTable>::DESC];
 const CAMERA_TABLES: &[&nve_store::TableDesc] =
     &[&<nve_camera::CameraPreviewTable as nve_store::NveTable>::DESC];
+const GAUGE_TABLES: &[&nve_store::TableDesc] = &[&<nve_gauge::Gauge as nve_store::NveTable>::DESC];
+const PROGRESS_TABLES: &[&nve_store::TableDesc] =
+    &[&<nve_progress::Progress as nve_store::NveTable>::DESC];
+const DATE_TEXT_TABLES: &[&nve_store::TableDesc] =
+    &[&<nve_date_text::DateText as nve_store::NveTable>::DESC];
+const TOGGLE_TABLES: &[&nve_store::TableDesc] =
+    &[&<nve_toggle::Toggle as nve_store::NveTable>::DESC];
+const WIDGETS_TABLES: &[&nve_store::TableDesc] = &[
+    &<nve_widgets::WidgetStyle as nve_store::NveTable>::DESC,
+    &<nve_widgets::WidgetAction as nve_store::NveTable>::DESC,
+];
 const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
     &<nve_canvas::Canvas as nve_store::NveTable>::DESC,
     &<nve_svg::Svg as nve_store::NveTable>::DESC,
@@ -148,6 +159,12 @@ const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
     &<nve_video::VideoPlayer as nve_store::NveTable>::DESC,
     &<nve_webview::WebView as nve_store::NveTable>::DESC,
     &<nve_camera::CameraPreviewTable as nve_store::NveTable>::DESC,
+    &<nve_gauge::Gauge as nve_store::NveTable>::DESC,
+    &<nve_progress::Progress as nve_store::NveTable>::DESC,
+    &<nve_date_text::DateText as nve_store::NveTable>::DESC,
+    &<nve_toggle::Toggle as nve_store::NveTable>::DESC,
+    &<nve_widgets::WidgetStyle as nve_store::NveTable>::DESC,
+    &<nve_widgets::WidgetAction as nve_store::NveTable>::DESC,
 ];
 
 /// Capability-module table mirrors for C/C++ and Swift hosts. They are generated here (tools may
@@ -183,6 +200,31 @@ fn module_table_headers() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen
             "camera",
             CAMERA_TABLES,
             "packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "gauge",
+            GAUGE_TABLES,
+            "packages/modules/gauge/cxx/include/nve/gauge/nve_gauge_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "progress",
+            PROGRESS_TABLES,
+            "packages/modules/progress/cxx/include/nve/progress/nve_progress_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "date_text",
+            DATE_TEXT_TABLES,
+            "packages/modules/date-text/cxx/include/nve/date_text/nve_date_text_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "toggle",
+            TOGGLE_TABLES,
+            "packages/modules/toggle/cxx/include/nve/toggle/nve_toggle_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "widgets",
+            WIDGETS_TABLES,
+            "packages/modules/widgets/cxx/include/nve/widgets/nve_widgets_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_swift_module_tables(ALL_MODULE_TABLES)?,
         nve_codegen::generate_dart_module_tables(ALL_MODULE_TABLES)?,
@@ -234,7 +276,7 @@ fn find_nve_checkout<'a>(starts: impl IntoIterator<Item = &'a PathBuf>) -> Optio
 
 /// The registry of every file `nve codegen abi` owns: core/runtime ABI, tables, JNI, codecs,
 /// vectors, every registered `nve_policy!` family, the host bindings of every discovered
-/// `packages/modules/*/spec/*.nve.rs` and the linking contract vectors.
+/// `packages/modules/*/src/spec.rs` and the linking contract vectors.
 pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::GeneratedFile>, String> {
     use nve_tables::tables::CORE_TABLE_DESCS;
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
@@ -518,13 +560,16 @@ mod tests {
         assert!(load_export_spec(&export_json).unwrap_err().contains("invalid NveExportSpec in"));
         assert!(load_export_spec(&tmp.join("missing.json")).unwrap_err().contains("read "));
 
-        let spec_file = tmp.join("greeter.nve.rs");
+        let spec_file = tmp.join("greeter.rs");
         std::fs::write(
             &spec_file,
             r#"
-#[nve_hybrid_module(name = "Greeter")]
-pub trait GreeterSpec {
-    fn hello(&self, name: &str) -> String;
+#[nve_hybrid_spec]
+pub mod ffi {
+    #[nve_hybrid_module(name = "Greeter")]
+    pub trait GreeterSpec {
+        fn hello(&self, name: &str) -> String;
+    }
 }
 "#,
         )

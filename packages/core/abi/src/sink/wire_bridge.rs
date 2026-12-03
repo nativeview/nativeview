@@ -3,10 +3,15 @@
 //! `NveMod<Name>HostOps` table without linking optional module crates.
 
 use core::ffi::c_void;
+use core::mem::size_of;
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Mutex, OnceLock, RwLock};
 
-use super::direct::{NveAsyncBytesDone, NveDirectWireBridgeFn, NveModStatus};
+use nve_codec::{ByteReader, CodecError, NveDecode, TransportError};
+
+use super::direct::{DirectOpsHeader, NveAsyncBytesDone, NveDirectWireBridgeFn, NveModStatus};
+use super::direct_client::DirectHostOps;
 use super::{sink_bytes, SurfaceToken};
 use crate::id::InterfaceId;
 
@@ -280,4 +285,202 @@ pub unsafe extern "C" fn register_direct_wire_bridge(
     DirectWireBridgeRegistry::global()
         .register_wire_bridge(interface_id, schema_hash, bridge_fn)
         .as_i32()
+}
+
+/// Registers `bridge_fn` for `Ops` in [`DirectWireBridgeRegistry::global`].
+#[inline]
+pub fn register_wire_bridge_for<Ops: DirectHostOps>(bridge_fn: NveDirectWireBridgeFn) {
+    let _ = DirectWireBridgeRegistry::global().register_wire_bridge(
+        InterfaceId(Ops::SERVICE_ID.0),
+        Ops::SCHEMA_HASH,
+        bridge_fn,
+    );
+}
+
+/// Shared envelope for generated `wire_to_direct_<snake>` functions: null-handle guard,
+/// `catch_unwind`, `sink_bytes`, `DirectOpsHeader::validate_prefix`, `surface.canonicalize()`,
+/// and `method_id == 0` cancellation handling.
+///
+/// # Safety
+/// `ops`, `req_ptr`, `req_len`, `on_done`, and `done_ctx` must satisfy the [`NveDirectWireBridgeFn`] contract.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub unsafe fn run_wire_to_direct<Ops: DirectHostOps>(
+    ops: *const c_void,
+    surface: SurfaceToken,
+    request_id: u64,
+    method_id: u32,
+    req_ptr: *const u8,
+    req_len: usize,
+    on_done: NveAsyncBytesDone,
+    done_ctx: *mut c_void,
+    dispatch: impl FnOnce(*const Ops, &Ops, SurfaceToken, u64, u32, &[u8], NveAsyncBytesDone, *mut c_void) -> i32,
+) -> i32 {
+    if ops.is_null() {
+        return NveModStatus::NullHandle.as_i32();
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        // SAFETY: Forwarded caller contract for `(req_ptr, req_len)`.
+        let Some(req) = (unsafe { sink_bytes(req_ptr, req_len) }) else {
+            return NveModStatus::InvalidArg.as_i32();
+        };
+        let ops_ptr = ops.cast::<Ops>();
+        // SAFETY: `ops` is non-null; `validate_prefix` checks alignment and header fields.
+        let header_ok = unsafe {
+            DirectOpsHeader::validate_prefix(
+                ops,
+                InterfaceId(Ops::SERVICE_ID.0),
+                Ops::SCHEMA_HASH,
+                size_of::<Ops>(),
+            ) && (*ops.cast::<DirectOpsHeader>()).reserved == Ops::EXPECTED_RESERVED
+        };
+        if !ops_ptr.is_aligned() || !header_ok {
+            return NveModStatus::SchemaMismatch.as_i32();
+        }
+        // SAFETY: Header validation confirmed `ops_ptr` is aligned and at least `size_of::<Ops>()`.
+        let ops_ref = unsafe { &*ops_ptr };
+        let canon_surface = surface.canonicalize();
+        if method_id == 0 {
+            if req.len() != 8 {
+                return NveModStatus::InvalidArg.as_i32();
+            }
+            let cancel_id = u64::from_le_bytes([
+                req[0], req[1], req[2], req[3], req[4], req[5], req[6], req[7],
+            ]);
+            let _ = DirectWireBridgeRegistry::global().cancel_async_adapter(cancel_id);
+            if let Some(cancel) = ops_ref.cancel_fn() {
+                // SAFETY: Validated `ops_ref` and canonical `canon_surface`.
+                unsafe { cancel(ops_ref.host_ctx(), canon_surface, cancel_id) };
+            }
+            return NveModStatus::Ok.as_i32();
+        }
+        dispatch(
+            ops_ptr,
+            ops_ref,
+            canon_surface,
+            request_id,
+            method_id,
+            req,
+            on_done,
+            done_ctx,
+        )
+    }))
+    .unwrap_or(NveModStatus::InternalError.as_i32())
+}
+
+/// Invokes `on_done` with `Ok` status and `reply` bytes on a synchronous `wire_to_direct` path.
+///
+/// # Safety
+/// `on_done` and `done_ctx` must satisfy the [`NveAsyncBytesDone`] C ABI contract.
+#[inline]
+pub unsafe fn wire_to_direct_reply_ok(
+    on_done: NveAsyncBytesDone,
+    done_ctx: *mut c_void,
+    request_id: u64,
+    reply: &[u8],
+) {
+    // SAFETY: Forwarded caller contract; empty slices normalize to `(NULL, 0)`.
+    unsafe {
+        on_done(
+            done_ctx,
+            request_id,
+            NveModStatus::Ok.as_i32(),
+            crate::slab_ptr(reply),
+            reply.len(),
+        );
+    }
+}
+
+/// Converts a synchronous `dispatch_<snake>_wire` result into a C-ABI `NveModStatus` `i32`.
+#[inline]
+pub fn wire_to_direct_sync_status(res: Result<(), TransportError>) -> i32 {
+    match res {
+        Ok(()) => NveModStatus::Ok.as_i32(),
+        Err(te) => NveModStatus::from(te).as_i32(),
+    }
+}
+
+/// Starts an asynchronous `wire_to_direct` op, registering and rolling back the `Option<T>`
+/// wire-framing adapter automatically when `is_option_ok` is `true`.
+#[inline]
+pub fn wire_to_direct_call_async(
+    request_id: u64,
+    is_option_ok: bool,
+    on_done: NveAsyncBytesDone,
+    done_ctx: *mut c_void,
+    start: impl FnOnce(Option<NveAsyncBytesDone>, *mut c_void) -> i32,
+) -> i32 {
+    if is_option_ok {
+        DirectWireBridgeRegistry::global()
+            .register_async_option_adapter(request_id, on_done, done_ctx);
+        let rc = start(
+            Some(wire_option_async_done_trampoline),
+            core::ptr::null_mut(),
+        );
+        if rc != 0 {
+            let _ = DirectWireBridgeRegistry::global().cancel_async_adapter(request_id);
+            return if rc < 0 {
+                rc
+            } else {
+                NveModStatus::Codec.as_i32()
+            };
+        }
+        NveModStatus::Ok.as_i32()
+    } else {
+        let rc = start(Some(on_done), done_ctx);
+        if rc == 0 {
+            NveModStatus::Ok.as_i32()
+        } else if rc < 0 {
+            rc
+        } else {
+            NveModStatus::Codec.as_i32()
+        }
+    }
+}
+
+/// Validates one `T: NveDecode` value from `r` and returns its exact borrowed wire slice
+/// without re-encoding into a temporary buffer.
+#[inline]
+pub fn read_validated_wire_slice<'a, T: NveDecode>(
+    r: &mut ByteReader<'a>,
+) -> Result<&'a [u8], CodecError> {
+    let remaining = r.remaining_slice();
+    let start = r.pos();
+    let _ = T::decode(r)?;
+    let consumed = r.pos().checked_sub(start).ok_or(CodecError::BadMagic)?;
+    remaining.get(..consumed).ok_or(CodecError::BadMagic)
+}
+
+/// Validates an entire wire request slice as `T: NveDecode` (asserting zero trailing bytes) and
+/// returns `req` unchanged for zero-reencode forwarding to a direct host op.
+#[inline]
+pub fn validate_wire_exact<T: NveDecode>(req: &[u8]) -> Result<&[u8], TransportError> {
+    let _ = T::decode_exact(req)?;
+    Ok(req)
+}
+
+/// Zero-copy decoder for NVE's `OptRawBytes` wire framing (`[0]` -> `None`, `[1, bytes...]` -> `Some`).
+#[inline]
+pub fn decode_opt_raw_bytes_ref(bytes: &[u8]) -> Result<Option<&[u8]>, CodecError> {
+    match bytes.split_first() {
+        None => Err(CodecError::Truncated {
+            needed: 1,
+            remaining: 0,
+        }),
+        Some((0, &[])) => Ok(None),
+        Some((0, rest)) => Err(CodecError::TrailingBytes(rest.len())),
+        Some((1, rest)) => Ok(Some(rest)),
+        Some((&b, _)) => Err(CodecError::BadBool(b)),
+    }
+}
+
+/// Zero-copy decoder for NVE's `OptRawStr` wire framing (`[0]` -> `None`, `[1, utf8...]` -> `Some`).
+#[inline]
+pub fn decode_opt_raw_str_ref(bytes: &[u8]) -> Result<Option<&str>, CodecError> {
+    match decode_opt_raw_bytes_ref(bytes)? {
+        None => Ok(None),
+        Some(rest) => core::str::from_utf8(rest)
+            .map(Some)
+            .map_err(|_| CodecError::InvalidUtf8),
+    }
 }

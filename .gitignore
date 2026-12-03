@@ -52,3 +52,5 @@ core.*.dmp
 javacore.*.txt
 Snap.*.trc
 hs_err_pid*.log
+
+.build/

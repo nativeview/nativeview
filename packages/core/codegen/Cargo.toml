@@ -12,10 +12,8 @@ askama = { version = "0.16.1", default-features = false, features = ["derive", "
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
 nve-hash = { workspace = true }
+nve-hybrid-spec = { workspace = true }
 serde = { workspace = true }
-# Hybrid `.rs` spec frontend (`frontend/hybrid_spec`).
-proc-macro2 = { workspace = true }
-syn = { workspace = true }
 # `[package.metadata.nve]` of module manifests (Direct-FFI spec discovery).
 toml = { workspace = true }
 
@@ -25,6 +23,8 @@ nve-test-support = { workspace = true }
 nve-tables = { workspace = true }
 # Round-trip tests of the `NveExportSpec` serde derives (JSON loading itself lives in `nve-cli`).
 serde_json = { workspace = true }
+# Parser stack-bound probe tests (`tests/hybrid_spec_parser_limits_tests.rs`).
+syn = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
