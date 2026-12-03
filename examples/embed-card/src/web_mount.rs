@@ -18,6 +18,8 @@ use wasm_bindgen::prelude::*;
 
 use crate::{EmbedCardNveApp, create_embed_card_app};
 
+type PendingEvents = (Function, Vec<(String, Vec<u8>)>);
+
 struct WebCardSession {
     frame_id: FrameId,
     app: EmbedCardNveApp,
@@ -33,13 +35,13 @@ impl Drop for WebCardSession {
 }
 
 impl WebCardSession {
-    fn commit_and_take_events(&mut self) -> (Function, Vec<(String, Vec<u8>)>) {
+    fn commit_and_take_events(&mut self) -> PendingEvents {
         self.frame_id = self.frame_id.next();
         let _ = self.app.commit_to(self.frame_id, &mut self.backend);
         self.take_emitted_events()
     }
 
-    fn take_emitted_events(&mut self) -> (Function, Vec<(String, Vec<u8>)>) {
+    fn take_emitted_events(&mut self) -> PendingEvents {
         let mut out = Vec::new();
         self.app.drain_emitted_custom_events(|name, payload| {
             out.push((name.to_owned(), payload.to_vec()));
@@ -47,7 +49,7 @@ impl WebCardSession {
         (self.on_event.clone(), out)
     }
 
-    fn pump_dom_events(&mut self) -> (Function, Vec<(String, Vec<u8>)>) {
+    fn pump_dom_events(&mut self) -> PendingEvents {
         let mut batch = EventBatchBuf::new();
         self.backend.drain_events(&mut batch);
         if !batch.is_empty() && self.app.dispatch_events(batch.as_validated()) {
@@ -57,7 +59,7 @@ impl WebCardSession {
         }
     }
 
-    fn apply_viewport_if_changed(&mut self, next: Viewport) -> Option<(Function, Vec<(String, Vec<u8>)>)> {
+    fn apply_viewport_if_changed(&mut self, next: Viewport) -> Option<PendingEvents> {
         if (next.width - self.last_viewport.width).abs() < 0.5
             && (next.height - self.last_viewport.height).abs() < 0.5
             && (next.scale_factor - self.last_viewport.scale_factor).abs() < 0.01
