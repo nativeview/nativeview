@@ -11,6 +11,9 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
+mod scheduler;
+pub use scheduler::{CapturedInteraction, IslandHydrationScheduler, IslandSpec};
+
 use nve_store::{NodeId, NveTable, Str, Transaction, WordEnum};
 
 /// When the host loads and mounts (or hydrates) an island (Astro-style client directives).

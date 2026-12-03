@@ -1,20 +1,10 @@
-pub mod api;
+//! Browser `wasm32` shell entrypoints, appearance watchers, islands, and E2E probes.
+
 pub(crate) mod appearance;
-mod controller;
-#[cfg(feature = "dev")]
-pub mod dev;
-mod drag;
-pub mod hydrate;
-mod inspector;
 #[cfg(any(feature = "app-studio", feature = "app-kitchen-sink"))]
 pub mod island;
-#[cfg(feature = "app-issues")]
+#[cfg(any(feature = "app-issues", feature = "issues-probes"))]
 pub mod issues;
-#[cfg(feature = "multi-window")]
-pub mod popup;
-#[cfg(any(feature = "dev", feature = "issues-probes"))]
+#[cfg(any(feature = "issues-probes", feature = "dev-probes"))]
 pub mod probes;
-mod snapshot;
-#[cfg(feature = "app-kitchen-sink")]
-mod tv;
-mod wake;
+pub mod shell;

@@ -27,7 +27,6 @@ web-host-services = [
     "dep:nve-haptics-web",
     "dep:nve-linking",
     "dep:nve-linking-web",
-    "dep:nve-system-env-web",
     "dep:nve-video",
     "dep:nve-video-web",
     "dep:nve-webview",
@@ -37,30 +36,37 @@ app-studio = ["dep:nve-studio-workspace", "nve-studio-workspace/web", "web-host-
 app-kitchen-sink = [
     "dep:nve-example-kitchen-sink",
     "nve-example-kitchen-sink/web",
-    "dep:nve-tv",
-    "dep:nve-tv-web",
+    "nve-example-kitchen-sink/tv-web",
     "web-host-services",
 ]
 app-issues = [
-    "nve-example-issues-client/web",
-    "dep:base64",
-    "dep:bytes",
-    "dep:nve-rpc",
-    "dep:nve-query",
-    "dep:nve-http-web",
-    "dep:nve-query-dioxus",
-    "dep:nve-timer",
+    "dep:dioxus-core",
     "dep:nve-example-issues-api",
     "dep:nve-example-issues-client",
-    "dep:dioxus-core",
+    "nve-example-issues-client/web",
+    "nve-example-issues-client/browser",
 ]
 # Opt-in browser E2E probes for `FetchTransport`, cross-origin CORS, native overlays (a real
 # `nve-ui` `Dialog`), hydration parity, and a live `nve-tv-web` D-Pad controller (excluded from
 # production `app-issues`).
-issues-probes = ["app-issues", "dep:nve-ui", "dep:dioxus-core-macro", "dep:nve-tv-web", "dep:nve-test-support"]
-# `nve dev` Tier-1/2 hot-reload WebSocket (binary NVE_HOT_PATCH), the `NveWebHost` NveWireFrame pairing client
-# and the semantic-style hydration probe used by the E2E suite.
+issues-probes = [
+    "app-issues",
+    "dep:bytes",
+    "dep:dioxus-core-macro",
+    "dep:nve-http-web",
+    "dep:nve-rpc",
+    "dep:nve-test-support",
+    "dep:nve-timer",
+    "dep:nve-tv-web",
+    "dep:nve-ui",
+]
+# E2E-only dev probes (`wasm_probe.rs`), enabled by `dev`.
+dev-probes = ["web-host-services", "dep:nve-canvas", "dep:nve-canvas-web"]
+# `nve dev` Tier-1/2 hot-reload WebSocket (binary NVE_HOT_PATCH), the `NveWebHost` NveWireFrame
+# pairing client, and the dev E2E probes.
 dev = [
+    "dev-probes",
+    "nve-backend-web-runtime/dev",
     "dep:nve-blur-web",
     "dep:nve-canvas",
     "dep:nve-canvas-web",
@@ -69,7 +75,7 @@ dev = [
     "web-host-services",
 ]
 # Popup windows + `BroadcastChannel` window sync (`nve-interop` WindowManager).
-multi-window = []
+multi-window = ["nve-backend-web-runtime/multi-window"]
 
 [dependencies]
 nve-abi = { workspace = true }
@@ -87,6 +93,7 @@ nve-web-html-web = { workspace = true }
 nve-engine = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-backend-web = { workspace = true }
+nve-backend-web-runtime = { workspace = true }
 nve-inspector-web = { workspace = true }
 nve-app-scene = { workspace = true, optional = true }
 nve-app-scene-web = { workspace = true, optional = true }
@@ -101,28 +108,24 @@ nve-haptics-web = { workspace = true, optional = true }
 nve-host-services = { workspace = true }
 nve-interop = { workspace = true }
 nve-island = { workspace = true }
+nve-island-web = { workspace = true }
 nve-linking = { workspace = true, optional = true }
 nve-linking-web = { workspace = true, optional = true }
-nve-system-env-web = { workspace = true, optional = true }
+nve-system-env-web = { workspace = true }
 nve-video = { workspace = true, optional = true }
 nve-video-web = { workspace = true, optional = true }
 nve-webview = { workspace = true, optional = true }
 nve-webview-web = { workspace = true, optional = true }
-nve-wire-core = { workspace = true }
 nve-example-kitchen-sink = { workspace = true, optional = true }
 nve-studio-workspace = { workspace = true, optional = true }
-base64 = { workspace = true, optional = true }
 bytes = { workspace = true, optional = true }
 dioxus-core = { workspace = true, optional = true }
 dioxus-core-macro = { workspace = true, optional = true }
 nve-ui = { workspace = true, optional = true }
-nve-tv = { workspace = true, optional = true }
 nve-tv-web = { workspace = true, optional = true }
 nve-test-support = { workspace = true, optional = true }
 nve-rpc = { workspace = true, optional = true }
-nve-query = { workspace = true, optional = true }
 nve-http-web = { workspace = true, optional = true }
-nve-query-dioxus = { workspace = true, optional = true }
 nve-timer = { workspace = true, optional = true }
 nve-example-issues-api = { workspace = true, optional = true }
 nve-example-issues-client = { workspace = true, optional = true }
@@ -134,7 +137,7 @@ tungstenite = { workspace = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "ErrorEvent", "History", "Location", "MediaQueryList", "MutationObserver", "MutationObserverInit", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState"] }
+web-sys = { workspace = true, features = ["Location"] }
 # Global allocator on wasm32: smaller (-2.5 KB brotli) and faster than std's dlmalloc
 # (docs/research/wasm-size/runtime.md).
 talc = "5.1.1"

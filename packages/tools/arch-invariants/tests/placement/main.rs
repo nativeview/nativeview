@@ -46,7 +46,17 @@ pub fn reasons(v: &[Violation]) -> Vec<String> {
 /// module tree; Pending entries stay within their LOC ceilings; stale entries fail.
 #[test]
 fn backend_submodules_are_allowlisted() {
-    assert_eq!(live_tree().crates, BTreeSet::from(["headless".into(), "skia".into(), "web".into()]), "backend crates come from the directories");
+    assert_eq!(
+        live_tree().crates,
+        BTreeSet::from([
+            "headless".into(),
+            "skia".into(),
+            "skia-desktop".into(),
+            "web".into(),
+            "web-runtime".into(),
+        ]),
+        "backend crates come from the directories"
+    );
     assert_no_violations("[INV:backend-submodule-allowlist]", &live::check_backend_allowlist(repo_index()));
 }
 

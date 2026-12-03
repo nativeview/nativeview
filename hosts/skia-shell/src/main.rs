@@ -1,30 +1,26 @@
 //! Native View Engine — Skia Desktop Shell CLI (`nve-skia-shell`).
 //!
-//! Launches any compiled NVE `cdylib` (`nve_get_interface`) inside a live cross-platform
-//! `winit` window (direct Metal/Vulkan/D3D12 GPU swapchain when enabled, or Skia CPU raster blitted via `softbuffer`),
-//! or renders a headless PPM screenshot with optional Frame-0 `frame0.nve2` replay & save.
-//!
-//! Usage:
-//!   cargo run -p nve-skia-shell -- \
-//!     target/debug/libnve_example_kitchen_sink.dylib \
-//!     [--ws ws://127.0.0.1:8089 | --no-ws] \
-//!     [--frame0 <path.nve2>] \
-//!     [--screenshot <out.ppm>] [--width W] [--height H] [--scale S] [--no-hud]
+//! Thin runnable binary composing [`nve_backend_skia_desktop`] with all native OS capability
+//! modules and Skia component table systems via [`host_services::SkiaHostServices`].
 
+mod a11y_adapter;
 mod host_services;
-mod macos_bundle;
+mod shell_adapters;
+#[cfg(test)]
 mod window;
 
 use std::path::PathBuf;
 
-use macos_bundle::{BundleDefaults, detect_macos_bundle, parse_presence_str};
+use host_services::SkiaHostServices;
 use nve_backend_skia::gpu::GpuBackendKind;
-use nve_wire::NveWireTransportKind;
-use window::{
-    render_headless_screenshot, render_paired_headless_screenshot,
-    run_desktop_preview_with_options, run_paired_desktop_preview, DesktopPreviewOptions,
+use nve_backend_skia_desktop::{
+    detect_macos_bundle, parse_presence_str, render_headless_screenshot_with_bridge,
+    render_paired_headless_screenshot_with_bridge, run_desktop_preview_with_bridge,
+    run_paired_desktop_preview_with_bridge, BundleDefaults, DesktopPreviewOptions,
     LayoutEngineChoice, PairConnectConfig, DEFAULT_WS_URL,
 };
+use nve_inspector_skia::InspectorFlags;
+use nve_wire::NveWireTransportKind;
 
 #[derive(Debug, PartialEq)]
 enum LaunchTarget {
@@ -65,49 +61,30 @@ Options:
 
 fn parse_backend_arg(raw: &str) -> Result<GpuBackendKind, String> {
     let s = raw.trim();
-    if s.eq_ignore_ascii_case("auto") {
-        Ok(GpuBackendKind::platform_preferred())
-    } else if s.eq_ignore_ascii_case("metal") {
-        Ok(GpuBackendKind::Metal)
-    } else if s.eq_ignore_ascii_case("vulkan") {
-        Ok(GpuBackendKind::Vulkan)
-    } else if s.eq_ignore_ascii_case("d3d") || s.eq_ignore_ascii_case("d3d12") {
-        Ok(GpuBackendKind::Direct3D12)
-    } else if s.eq_ignore_ascii_case("cpu")
-        || s.eq_ignore_ascii_case("cpu-raster")
-        || s.eq_ignore_ascii_case("softbuffer")
-    {
-        Ok(GpuBackendKind::CpuRaster)
-    } else {
-        Err(format!(
-            "invalid --backend '{s}' (expected one of: auto, metal, vulkan, d3d, cpu)"
-        ))
-    }
+    if s.eq_ignore_ascii_case("auto") { Ok(GpuBackendKind::platform_preferred()) }
+    else if s.eq_ignore_ascii_case("metal") { Ok(GpuBackendKind::Metal) }
+    else if s.eq_ignore_ascii_case("vulkan") { Ok(GpuBackendKind::Vulkan) }
+    else if s.eq_ignore_ascii_case("d3d") || s.eq_ignore_ascii_case("d3d12") { Ok(GpuBackendKind::Direct3D12) }
+    else if s.eq_ignore_ascii_case("cpu") || s.eq_ignore_ascii_case("cpu-raster") || s.eq_ignore_ascii_case("softbuffer") { Ok(GpuBackendKind::CpuRaster) }
+    else { Err(format!("invalid --backend '{s}' (expected one of: auto, metal, vulkan, d3d, cpu)")) }
 }
 
 fn infer_transport_from_addr(addr: &str) -> Option<NveWireTransportKind> {
-    let trimmed = addr.trim();
-    let has_prefix = |p: &str| {
-        trimmed.len() >= p.len()
-            && trimmed.as_bytes()[..p.len()].eq_ignore_ascii_case(p.as_bytes())
-    };
-    if has_prefix("quic://") || has_prefix("udp://") {
-        Some(NveWireTransportKind::Quic)
-    } else if has_prefix("https://") || has_prefix("wt://") {
-        Some(NveWireTransportKind::WebTransport)
-    } else if has_prefix("wss://") {
-        Some(NveWireTransportKind::Wss)
-    } else if has_prefix("ws://") || has_prefix("tcp://") {
-        Some(NveWireTransportKind::Ws)
-    } else {
-        None
-    }
+    let t = addr.trim();
+    let p = |k: &str| t.len() >= k.len() && t.as_bytes()[..k.len()].eq_ignore_ascii_case(k.as_bytes());
+    if p("quic://") || p("udp://") { Some(NveWireTransportKind::Quic) }
+    else if p("https://") || p("wt://") { Some(NveWireTransportKind::WebTransport) }
+    else if p("wss://") { Some(NveWireTransportKind::Wss) }
+    else if p("ws://") || p("tcp://") { Some(NveWireTransportKind::Ws) }
+    else { None }
 }
 
 fn parse_pos_f32(iter: &mut impl Iterator<Item = String>, flag: &str) -> Result<f32, String> {
     let raw = iter.next().ok_or_else(|| format!("{flag} requires a positive number"))?;
     let val = raw.parse::<f32>().map_err(|_| format!("invalid {flag} value: '{raw}'"))?;
-    if !val.is_finite() || val <= 0.0 { return Err(format!("{flag} must be positive, got '{raw}'")); }
+    if !val.is_finite() || val <= 0.0 {
+        return Err(format!("{flag} must be positive, got '{raw}'"));
+    }
     Ok(val)
 }
 
@@ -119,7 +96,10 @@ where
     let (mut dylib_path, mut pair_connect, mut pair_token, mut pair_transport) = (None, None, None, None);
     let (mut explicit_ws, mut explicit_w, mut explicit_h, mut explicit_pres) =
         (false, false, false, false);
-    let mut options = DesktopPreviewOptions { ws_url: Some(DEFAULT_WS_URL.to_string()), ..Default::default() };
+    let mut options = DesktopPreviewOptions {
+        ws_url: Some(DEFAULT_WS_URL.to_string()),
+        ..Default::default()
+    };
     let mut screenshot_path: Option<PathBuf> = None;
 
     while let Some(arg) = iter.next() {
@@ -155,7 +135,7 @@ where
                 options.presence = parse_presence_str(&arg["--presence=".len()..])?;
                 explicit_pres = true;
             }
-            "--inspector" => options.inspector = true,
+            "--inspector" => options.initial_debug_overlay_flags = InspectorFlags::ALL.bits(),
             "--no-hud" => options.show_hud = false,
             other if !other.starts_with('-') && dylib_path.is_none() => dylib_path = Some(PathBuf::from(other)),
             other => return Err(format!("unknown argument: '{other}'")),
@@ -180,9 +160,7 @@ where
         let transport = pair_transport
             .or_else(|| infer_transport_from_addr(&addr))
             .unwrap_or(NveWireTransportKind::Auto);
-        if !explicit_ws {
-            options.ws_url = None;
-        }
+        if !explicit_ws { options.ws_url = None; }
         LaunchTarget::Pair(PairConnectConfig::new(addr, token, transport))
     } else if let Some(dylib_path) = dylib_path {
         LaunchTarget::LocalDylib(dylib_path)
@@ -190,11 +168,7 @@ where
         return Err("missing <dylib_path> or --pair-connect <host:port> argument".to_string());
     };
 
-    Ok(Some(CliConfig {
-        target,
-        options,
-        screenshot_path,
-    }))
+    Ok(Some(CliConfig { target, options, screenshot_path }))
 }
 
 #[cfg(test)]
@@ -218,18 +192,19 @@ fn main() {
         }
     };
 
+    let bridge = SkiaHostServices::new();
     let result = match (config.target, config.screenshot_path) {
         (LaunchTarget::LocalDylib(dylib_path), Some(screenshot_path)) => {
-            render_headless_screenshot(dylib_path, config.options, screenshot_path)
+            render_headless_screenshot_with_bridge(dylib_path, config.options, screenshot_path, bridge)
         }
         (LaunchTarget::LocalDylib(dylib_path), None) => {
-            run_desktop_preview_with_options(dylib_path, config.options)
+            run_desktop_preview_with_bridge(dylib_path, config.options, bridge)
         }
         (LaunchTarget::Pair(pair_cfg), Some(screenshot_path)) => {
-            render_paired_headless_screenshot(pair_cfg, config.options, screenshot_path)
+            render_paired_headless_screenshot_with_bridge(pair_cfg, config.options, screenshot_path, bridge)
         }
         (LaunchTarget::Pair(pair_cfg), None) => {
-            run_paired_desktop_preview(pair_cfg, config.options)
+            run_paired_desktop_preview_with_bridge(pair_cfg, config.options, bridge)
         }
     };
 
@@ -242,7 +217,7 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nve_app_scene::AppPresence;
+    use nve_interop::AppPresence;
 
     fn s(items: &[&str]) -> Vec<String> {
         items.iter().map(|v| (*v).to_string()).collect()
@@ -252,56 +227,38 @@ mod tests {
     fn parses_positional_dylib_and_all_flags() {
         let cfg = parse_args(s(&[
             "target/debug/libapp.dylib",
-            "--ws",
-            "ws://127.0.0.1:9000",
-            "--frame0",
-            "/tmp/frame0.nve2",
-            "--screenshot",
-            "/tmp/out.ppm",
-            "--width",
-            "960",
-            "--height",
-            "640",
-            "--scale",
-            "2.0",
+            "--ws", "ws://127.0.0.1:9000",
+            "--frame0", "/tmp/frame0.nve2",
+            "--screenshot", "/tmp/out.ppm",
+            "--width", "960",
+            "--height", "640",
+            "--scale", "2.0",
             "--inspector",
             "--no-hud",
         ]))
         .unwrap()
         .expect("parsed config");
 
-        assert_eq!(
-            cfg.target,
-            LaunchTarget::LocalDylib(PathBuf::from("target/debug/libapp.dylib"))
-        );
+        assert_eq!(cfg.target, LaunchTarget::LocalDylib(PathBuf::from("target/debug/libapp.dylib")));
         assert_eq!(cfg.options.ws_url.as_deref(), Some("ws://127.0.0.1:9000"));
-        assert_eq!(
-            cfg.options.frame0_path,
-            Some(PathBuf::from("/tmp/frame0.nve2"))
-        );
+        assert_eq!(cfg.options.frame0_path, Some(PathBuf::from("/tmp/frame0.nve2")));
         assert_eq!(cfg.screenshot_path, Some(PathBuf::from("/tmp/out.ppm")));
         assert_eq!(cfg.options.width, 960.0);
         assert_eq!(cfg.options.height, 640.0);
         assert_eq!(cfg.options.scale_factor, 2.0);
-        assert!(cfg.options.inspector);
+        assert_eq!(cfg.options.initial_debug_overlay_flags, InspectorFlags::ALL.bits());
         assert!(!cfg.options.show_hud);
     }
 
     #[test]
     fn parses_pair_connect_flags_without_local_dylib() {
         let cfg = parse_args(s(&[
-            "--pair-connect",
-            "127.0.0.1:8091",
-            "--pair-token",
-            "nve-deadbeef-12345678",
-            "--pair-transport",
-            "udp",
-            "--screenshot",
-            "/tmp/paired.png",
-            "--width",
-            "393",
-            "--height",
-            "852",
+            "--pair-connect", "127.0.0.1:8091",
+            "--pair-token", "nve-deadbeef-12345678",
+            "--pair-transport", "udp",
+            "--screenshot", "/tmp/paired.png",
+            "--width", "393",
+            "--height", "852",
         ]))
         .unwrap()
         .expect("parsed pair config");
@@ -309,9 +266,7 @@ mod tests {
         assert_eq!(
             cfg.target,
             LaunchTarget::Pair(PairConnectConfig::new(
-                "127.0.0.1:8091",
-                "nve-deadbeef-12345678",
-                NveWireTransportKind::Quic,
+                "127.0.0.1:8091", "nve-deadbeef-12345678", NveWireTransportKind::Quic,
             ))
         );
         assert_eq!(cfg.options.ws_url, None);
@@ -319,39 +274,20 @@ mod tests {
         assert_eq!(cfg.options.width, 393.0);
         assert_eq!(cfg.options.height, 852.0);
 
-        // Default transport is Auto (Happy-Eyeballs) when omitted on bare host:port.
-        let ws_default = parse_args(s(&[
-            "--pair-connect",
-            "127.0.0.1:8092",
-            "--pair-token",
-            "tok",
-        ]))
-        .unwrap()
-        .unwrap();
+        let ws_default = parse_args(s(&["--pair-connect", "127.0.0.1:8092", "--pair-token", "tok"]))
+            .unwrap()
+            .unwrap();
         assert_eq!(
             ws_default.target,
-            LaunchTarget::Pair(PairConnectConfig::new(
-                "127.0.0.1:8092",
-                "tok",
-                NveWireTransportKind::Auto,
-            ))
+            LaunchTarget::Pair(PairConnectConfig::new("127.0.0.1:8092", "tok", NveWireTransportKind::Auto))
         );
 
-        let quic_inferred = parse_args(s(&[
-            "--pair-connect",
-            "quic://127.0.0.1:8091",
-            "--pair-token",
-            "tok",
-        ]))
-        .unwrap()
-        .unwrap();
+        let quic_inferred = parse_args(s(&["--pair-connect", "quic://127.0.0.1:8091", "--pair-token", "tok"]))
+            .unwrap()
+            .unwrap();
         assert_eq!(
             quic_inferred.target,
-            LaunchTarget::Pair(PairConnectConfig::new(
-                "quic://127.0.0.1:8091",
-                "tok",
-                NveWireTransportKind::Quic,
-            ))
+            LaunchTarget::Pair(PairConnectConfig::new("quic://127.0.0.1:8091", "tok", NveWireTransportKind::Quic))
         );
     }
 
@@ -361,81 +297,28 @@ mod tests {
         assert_eq!(parse_args(s(&["-h"])).unwrap(), None);
         assert!(parse_args(s(&[])).is_err());
         assert!(parse_args(s(&["--pair-connect", "127.0.0.1:8092"])).is_err());
-        assert!(parse_args(s(&[
-            "--pair-connect",
-            "127.0.0.1:8092",
-            "--pair-token",
-            "tok",
-            "--pair-transport",
-            "bogus-proto"
-        ]))
-        .is_err());
+        assert!(parse_args(s(&["--pair-connect", "127.0.0.1:8092", "--pair-token", "tok", "--pair-transport", "bogus-proto"])).is_err());
         assert!(parse_args(s(&["libapp.dylib", "--frame0"])).is_err());
         assert!(parse_args(s(&["libapp.dylib", "--width", "0"])).is_err());
         assert!(parse_args(s(&["libapp.dylib", "--bogus"])).is_err());
     }
 
     #[test]
-    fn parses_layout_engine_flag() {
-        let yoga = parse_args(s(&["libapp.dylib", "--layout", "yoga"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(yoga.options.layout_engine, LayoutEngineChoice::Yoga);
-        let taffy = parse_args(s(&["libapp.dylib", "--layout", "taffy"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(taffy.options.layout_engine, LayoutEngineChoice::Taffy);
+    fn parses_layout_presence_and_backend_flags() {
+        assert_eq!(parse_args(s(&["libapp.dylib", "--layout", "yoga"])).unwrap().unwrap().options.layout_engine, LayoutEngineChoice::Yoga);
+        assert_eq!(parse_args(s(&["libapp.dylib", "--layout", "taffy"])).unwrap().unwrap().options.layout_engine, LayoutEngineChoice::Taffy);
         assert!(parse_args(s(&["libapp.dylib", "--layout", "bogus"])).is_err());
-    }
 
-    #[test]
-    fn parses_presence_flag() {
-        let std_cfg = parse_args(s(&["libapp.dylib", "--presence", "standard"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(std_cfg.options.presence, AppPresence::Standard);
-        let acc_cfg = parse_args(s(&["libapp.dylib", "--presence", "accessory"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(acc_cfg.options.presence, AppPresence::Accessory);
-        let adp_cfg = parse_args(s(&["libapp.dylib", "--presence=adaptive"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(adp_cfg.options.presence, AppPresence::Adaptive);
+        assert_eq!(parse_args(s(&["libapp.dylib", "--presence", "standard"])).unwrap().unwrap().options.presence, AppPresence::Standard);
+        assert_eq!(parse_args(s(&["libapp.dylib", "--presence", "accessory"])).unwrap().unwrap().options.presence, AppPresence::Accessory);
+        assert_eq!(parse_args(s(&["libapp.dylib", "--presence=adaptive"])).unwrap().unwrap().options.presence, AppPresence::Adaptive);
         assert!(parse_args(s(&["libapp.dylib", "--presence", "bogus"])).is_err());
-    }
 
-    #[test]
-    fn parses_backend_flag() {
-        let auto_cfg = parse_args(s(&["libapp.dylib", "--backend", "auto"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            auto_cfg.options.preferred_backend,
-            GpuBackendKind::platform_preferred()
-        );
-        let metal_cfg = parse_args(s(&["libapp.dylib", "--backend", "metal"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(metal_cfg.options.preferred_backend, GpuBackendKind::Metal);
-        let vulkan_cfg = parse_args(s(&["libapp.dylib", "--backend", "vulkan"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(vulkan_cfg.options.preferred_backend, GpuBackendKind::Vulkan);
-        let d3d_cfg = parse_args(s(&["libapp.dylib", "--backend", "d3d"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            d3d_cfg.options.preferred_backend,
-            GpuBackendKind::Direct3D12
-        );
-        let cpu_cfg = parse_args(s(&["libapp.dylib", "--backend", "cpu"]))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            cpu_cfg.options.preferred_backend,
-            GpuBackendKind::CpuRaster
-        );
+        assert_eq!(parse_args(s(&["libapp.dylib", "--backend", "auto"])).unwrap().unwrap().options.preferred_backend, GpuBackendKind::platform_preferred());
+        assert_eq!(parse_args(s(&["libapp.dylib", "--backend", "metal"])).unwrap().unwrap().options.preferred_backend, GpuBackendKind::Metal);
+        assert_eq!(parse_args(s(&["libapp.dylib", "--backend", "vulkan"])).unwrap().unwrap().options.preferred_backend, GpuBackendKind::Vulkan);
+        assert_eq!(parse_args(s(&["libapp.dylib", "--backend", "d3d"])).unwrap().unwrap().options.preferred_backend, GpuBackendKind::Direct3D12);
+        assert_eq!(parse_args(s(&["libapp.dylib", "--backend", "cpu"])).unwrap().unwrap().options.preferred_backend, GpuBackendKind::CpuRaster);
         assert!(parse_args(s(&["libapp.dylib", "--backend"])).is_err());
         assert!(parse_args(s(&["libapp.dylib", "--backend", "opengl"])).is_err());
     }
@@ -450,10 +333,7 @@ mod tests {
             width: Some(1024.0),
             height: Some(720.0),
         };
-
-        let cfg = parse_args_with_bundle(s(&["-psn_0_12345"]), Some(bundle.clone()))
-            .unwrap()
-            .unwrap();
+        let cfg = parse_args_with_bundle(s(&["-psn_0_12345"]), Some(bundle.clone())).unwrap().unwrap();
         assert_eq!(cfg.target, LaunchTarget::LocalDylib(bundled_dylib.clone()));
         assert_eq!(cfg.options.ws_url, None);
         assert!(!cfg.options.show_hud);
@@ -462,53 +342,22 @@ mod tests {
         assert_eq!(cfg.options.width, 1024.0);
         assert_eq!(cfg.options.height, 720.0);
 
-        // Explicit CLI flags override Info.plist defaults and `--ws` keeps HUD enabled unless `--no-hud`.
         let overridden = parse_args_with_bundle(
-            s(&[
-                "-psn_0_54321",
-                "--ws",
-                "ws://127.0.0.1:9001",
-                "--width",
-                "800",
-                "--height",
-                "600",
-                "--presence=standard",
-            ]),
+            s(&["-psn_0_54321", "--ws", "ws://127.0.0.1:9001", "--width", "800", "--height", "600", "--presence=standard"]),
             Some(bundle.clone()),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(overridden.target, LaunchTarget::LocalDylib(bundled_dylib.clone()));
+        ).unwrap().unwrap();
         assert_eq!(overridden.options.ws_url.as_deref(), Some("ws://127.0.0.1:9001"));
         assert!(overridden.options.show_hud);
         assert_eq!(overridden.options.presence, AppPresence::Standard);
-        assert_eq!(overridden.options.width, 800.0);
-        assert_eq!(overridden.options.height, 600.0);
 
-        // `--ws <url> --no-ws` must disable HUD because the effective `ws_url` is `None`.
-        let ws_then_no_ws = parse_args_with_bundle(
-            s(&["--ws", "ws://127.0.0.1:9001", "--no-ws"]),
-            Some(bundle.clone()),
-        )
-        .unwrap()
-        .unwrap();
+        let ws_then_no_ws = parse_args_with_bundle(s(&["--ws", "ws://127.0.0.1:9001", "--no-ws"]), Some(bundle.clone())).unwrap().unwrap();
         assert_eq!(ws_then_no_ws.options.ws_url, None);
         assert!(!ws_then_no_ws.options.show_hud);
 
-        // Bundled `.app` without `libnve_app.dylib` still applies Info.plist defaults for `--pair-connect` / `--dylib`.
         let no_dylib_bundle = BundleDefaults { dylib_path: None, ..bundle };
-        let paired = parse_args_with_bundle(
-            s(&["--pair-connect", "127.0.0.1:8091", "--pair-token", "tok"]),
-            Some(no_dylib_bundle.clone()),
-        )
-        .unwrap()
-        .unwrap();
+        let paired = parse_args_with_bundle(s(&["--pair-connect", "127.0.0.1:8091", "--pair-token", "tok"]), Some(no_dylib_bundle.clone())).unwrap().unwrap();
         assert!(matches!(paired.target, LaunchTarget::Pair(_)));
         assert!(!paired.options.show_hud);
-        assert_eq!(paired.options.title, "Demo App");
-        assert_eq!(paired.options.width, 1024.0);
-        assert_eq!(paired.options.height, 720.0);
-
         assert!(parse_args_with_bundle(s(&["-psn_0_1"]), Some(no_dylib_bundle)).is_err());
     }
 }

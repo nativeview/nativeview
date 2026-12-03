@@ -1,0 +1,204 @@
+//! Thin module-to-backend adapters for `hosts/skia-shell`:
+//! `SkiaInspector` -> [`DebugOverlayHost`], `FallbackClipboard` -> [`TextExchange`], and
+//! `AppSceneCommand` -> [`DesktopSceneCommand`].
+
+use std::any::Any;
+use std::sync::Arc;
+
+use nve_abi::{EventFlags, NodeId};
+use nve_app_scene::{
+    AppPresence as ModAppPresence, AppSceneCommand, DismissPolicy as ModDismissPolicy,
+    FlyoutSizing as ModFlyoutSizing, SceneState, ScreenRect, SurfaceMaterial as ModSurfaceMaterial,
+    SurfaceOpenSpec, SurfaceRole,
+};
+use nve_backend_skia::PaintLayer;
+use nve_backend_skia_desktop::{
+    DebugOverlayHost, DesktopSceneCommand, DesktopSurfaceRole, ShellSkiaBackend,
+    SurfaceOpenRequest, TextExchange,
+};
+use nve_clipboard::{ClipboardBackend, FallbackClipboard, NativeClipboard};
+use nve_inspector_skia::{InspectorFlags, SkiaInspector};
+use nve_interop::{
+    AppPresence, BarEdge, DismissPolicy, FlyoutSizing, SurfaceMaterial, WindowRect, WindowState,
+};
+use nve_store::{ChangeSet, NodeStore};
+
+pub(crate) fn screen_to_window_rect(r: ScreenRect) -> WindowRect { WindowRect::new(r.x, r.y, r.width, r.height) }
+
+pub(crate) fn map_presence_from_mod(p: ModAppPresence) -> AppPresence {
+    match p { ModAppPresence::Standard => AppPresence::Standard, ModAppPresence::Accessory => AppPresence::Accessory, ModAppPresence::Adaptive => AppPresence::Adaptive }
+}
+
+pub(crate) fn map_presence_to_mod(p: AppPresence) -> ModAppPresence {
+    match p { AppPresence::Standard => ModAppPresence::Standard, AppPresence::Accessory => ModAppPresence::Accessory, AppPresence::Adaptive => ModAppPresence::Adaptive }
+}
+
+const MATERIAL_PAIRS: [(ModSurfaceMaterial, SurfaceMaterial); 4] = [
+    (ModSurfaceMaterial::Opaque, SurfaceMaterial::Opaque),
+    (ModSurfaceMaterial::Transparent, SurfaceMaterial::Transparent),
+    (ModSurfaceMaterial::PopoverVibrancy, SurfaceMaterial::PopoverVibrancy),
+    (ModSurfaceMaterial::WindowBackdrop, SurfaceMaterial::WindowBackdrop),
+];
+
+#[cfg(target_os = "macos")]
+pub(crate) fn map_material_to_mod(m: SurfaceMaterial) -> ModSurfaceMaterial {
+    MATERIAL_PAIRS.iter().find(|&&(_, s)| s == m).map_or(ModSurfaceMaterial::Opaque, |&(mm, _)| mm)
+}
+
+fn map_material_from_mod(m: ModSurfaceMaterial) -> SurfaceMaterial {
+    MATERIAL_PAIRS.iter().find(|&&(mm, _)| mm == m).map_or(SurfaceMaterial::Opaque, |&(_, s)| s)
+}
+
+pub(crate) fn map_bar_edge(edge: nve_desktop_menu::BarEdge) -> BarEdge {
+    match edge {
+        nve_desktop_menu::BarEdge::Unknown => BarEdge::Unknown, nve_desktop_menu::BarEdge::Top => BarEdge::Top,
+        nve_desktop_menu::BarEdge::Bottom => BarEdge::Bottom, nve_desktop_menu::BarEdge::Left => BarEdge::Left,
+        nve_desktop_menu::BarEdge::Right => BarEdge::Right,
+    }
+}
+
+fn map_open_spec(spec: SurfaceOpenSpec) -> SurfaceOpenRequest {
+    SurfaceOpenRequest {
+        surface_key: spec.surface_key,
+        initial_props: spec.initial_props,
+        role: match spec.role {
+            SurfaceRole::Primary | SurfaceRole::Secondary => DesktopSurfaceRole::Standard,
+            SurfaceRole::AnchoredFlyout => DesktopSurfaceRole::AnchoredFlyout,
+            SurfaceRole::FloatingPanel => DesktopSurfaceRole::FloatingPanel,
+            SurfaceRole::PictureInPicture => DesktopSurfaceRole::PictureInPicture,
+            SurfaceRole::Sheet => DesktopSurfaceRole::Other,
+        },
+        sizing: match spec.sizing { ModFlyoutSizing::Fixed => FlyoutSizing::Fixed, ModFlyoutSizing::Intrinsic => FlyoutSizing::Intrinsic },
+        dismiss: match spec.dismiss { ModDismissPolicy::Manual => DismissPolicy::Manual, ModDismissPolicy::Transient => DismissPolicy::Transient },
+        material: map_material_from_mod(spec.material),
+        follow_active_space: spec.follow_active_space,
+        initial_bounds: screen_to_window_rect(spec.initial_bounds),
+        min_size: spec.min_size.map(|s| (s.width, s.height)),
+        max_size: spec.max_size.map(|s| (s.width, s.height)),
+    }
+}
+
+pub(crate) fn map_app_scene_command(cmd: AppSceneCommand) -> DesktopSceneCommand {
+    match cmd {
+        AppSceneCommand::SetPresence { effective, .. } => {
+            DesktopSceneCommand::SetPresence(map_presence_from_mod(effective))
+        }
+        AppSceneCommand::RequestAppQuit => DesktopSceneCommand::RequestAppQuit,
+        AppSceneCommand::OpenSurface { surface_id, spec, presentation, computed_bounds } => {
+            DesktopSceneCommand::OpenSurface {
+                surface_id,
+                spec: map_open_spec(spec),
+                presentation,
+                computed_bounds: screen_to_window_rect(computed_bounds),
+            }
+        }
+        AppSceneCommand::ShowSurface { surface_id, spec, computed_bounds } => {
+            DesktopSceneCommand::ShowSurface {
+                surface_id,
+                spec: map_open_spec(spec),
+                computed_bounds: computed_bounds.map(screen_to_window_rect),
+            }
+        }
+        AppSceneCommand::HibernateSurface { surface_id } => DesktopSceneCommand::HibernateSurface { surface_id },
+        AppSceneCommand::CloseSurface { closed_ids, .. } => DesktopSceneCommand::CloseSurface { closed_ids },
+        AppSceneCommand::FocusSurface { surface_id } => DesktopSceneCommand::FocusSurface { surface_id },
+        AppSceneCommand::SetTitle { surface_id, title } => DesktopSceneCommand::SetTitle { surface_id, title },
+        AppSceneCommand::SetBounds { surface_id, bounds } => {
+            DesktopSceneCommand::SetBounds { surface_id, bounds: screen_to_window_rect(bounds) }
+        }
+        AppSceneCommand::SetSceneState { surface_id, state } => DesktopSceneCommand::SetSceneState {
+            surface_id,
+            state: match state {
+                SceneState::Normal => WindowState::Normal,
+                SceneState::Minimized => WindowState::Minimized,
+                SceneState::Maximized => WindowState::Maximized,
+                SceneState::Fullscreen => WindowState::Fullscreen,
+                SceneState::Hibernated => WindowState::Hibernated,
+            },
+        },
+        AppSceneCommand::ReanchorFlyout { surface_id, bounds } => {
+            DesktopSceneCommand::ReanchorFlyout { surface_id, bounds: screen_to_window_rect(bounds) }
+        }
+        AppSceneCommand::RespondCloseRequest { allow, closed_ids, .. } => {
+            DesktopSceneCommand::RespondCloseRequest { allow, closed_ids }
+        }
+    }
+}
+
+pub(crate) struct SkiaInspectorOverlay(pub(crate) SkiaInspector);
+
+impl SkiaInspectorOverlay {
+    pub(crate) fn new() -> Self { Self(SkiaInspector::new()) }
+}
+
+impl DebugOverlayHost for SkiaInspectorOverlay {
+    fn flags_bits(&self) -> u8 { self.0.flags().bits() }
+    fn is_pick_mode(&self) -> bool { self.0.flags().contains(InspectorFlags::PICKER_MODE) }
+    fn is_shortcut(&self, key: &str, code: &str, modifiers: EventFlags) -> bool {
+        InspectorFlags::is_toggle_shortcut(key, code, modifiers)
+    }
+    fn set_flags_bits(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, bits: u8) {
+        self.0.set_flags_with_store(backend, store, InspectorFlags::from_bits_truncate(bits));
+    }
+    fn set_flags_bits_no_store(&mut self, backend: &mut ShellSkiaBackend, bits: u8) {
+        self.0.set_flags(backend, InspectorFlags::from_bits_truncate(bits));
+    }
+    fn flip_enabled(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore) -> u8 {
+        let next = if self.0.flags().is_enabled() { InspectorFlags::NONE } else { InspectorFlags::ALL };
+        self.0.set_flags_with_store(backend, store, next);
+        next.bits()
+    }
+    fn reset(&mut self) { self.0.reset(); }
+    fn record_commit(&mut self, backend: &ShellSkiaBackend, store: &NodeStore, changes: &ChangeSet) {
+        self.0.record_commit(backend, store, changes);
+    }
+    fn hover_at(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        self.0.hover_at(backend, store, x, y)
+    }
+    fn hovered_node(&self) -> Option<NodeId> { self.0.state().and_then(|s| s.hovered_node) }
+    fn pin_at(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, x: f32, y: f32) -> Option<NodeId> {
+        let hit = self.0.pin_at(backend, store, x, y);
+        let next = self.0.flags().without(InspectorFlags::PICKER_MODE);
+        self.0.set_flags_with_store(backend, store, next);
+        hit
+    }
+    fn handle_escape(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore) -> bool {
+        let flags = self.0.flags();
+        if !flags.is_enabled() { return false; }
+        if flags.contains(InspectorFlags::PICKER_MODE) {
+            self.0.set_flags_with_store(backend, store, flags.without(InspectorFlags::PICKER_MODE));
+            self.0.set_hovered_node(None);
+            return true;
+        }
+        if self.0.state().is_some_and(|s| s.pinned_node.is_some()) {
+            self.0.clear_pin();
+            self.0.set_hovered_node(None);
+            return true;
+        }
+        false
+    }
+    fn clear_hover(&mut self) -> bool {
+        let Some(state) = self.0.state() else { return false; };
+        if state.hovered_node.is_none() { return false; }
+        let had_pin = state.pinned_node.is_some();
+        self.0.set_hovered_node(None);
+        !had_pin
+    }
+    fn clear_pin(&mut self) { self.0.clear_pin(); }
+    fn set_selected_node(&mut self, id: Option<NodeId>) { self.0.set_inspected_node(id); }
+    fn needs_next_frame(&self) -> bool { self.0.needs_next_frame() }
+    fn advance_frame(&mut self) -> bool { self.0.advance_frame() }
+    fn prepare_overlays(&mut self, backend: &mut ShellSkiaBackend, store: &NodeStore, last_record_us: u64) {
+        let _ = self.0.build_overlays(backend, store, last_record_us);
+    }
+    fn overlay_layer(&self) -> Option<&dyn PaintLayer> { self.0.overlays().map(|o| o as &dyn PaintLayer) }
+    fn as_any(&self) -> &dyn Any { self }
+    fn as_any_mut(&mut self) -> &mut dyn Any { self }
+}
+
+pub(crate) struct ClipboardTextExchange(pub(crate) FallbackClipboard<Arc<NativeClipboard>>);
+
+impl TextExchange for ClipboardTextExchange {
+    fn get_text(&mut self) -> Option<String> { self.0.read_text().ok().flatten() }
+    fn set_text(&mut self, text: &str) -> bool { self.0.write_text(text).is_ok() }
+}

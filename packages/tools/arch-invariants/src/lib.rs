@@ -155,6 +155,8 @@ pub fn is_cfg_test_attr_tokens(tokens: proc_macro2::TokenStream) -> bool {
 pub const TEST_ONLY_FEATURES: &[&str] = &[
     // `hosts/web-shell`: the `wasm_*_probe` modules `examples/fullstack-issues/e2e` calls.
     "issues-probes",
+    // `hosts/web-shell`: E2E-only dev probes (`wasm_probe.rs`) driven by `hosts/web-shell/e2e`.
+    "dev-probes",
 ];
 
 fn cfg_meta_is_test_only(meta: &syn::Meta) -> bool {

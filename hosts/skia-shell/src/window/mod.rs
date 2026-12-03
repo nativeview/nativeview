@@ -1,405 +1,389 @@
-//! Cross-platform desktop preview window (`winit` + `softbuffer` / hardware GPU swapchains)
-//! with live hit-testing, interactive `TextInput` focus/IME/caret editing, 2-tier WebSocket
-//! hot reload (`HotPatchMsg` from `ws://127.0.0.1:8089`), and optional Frame-0 `frame0.nve2`
-//! keyframe pre-warm & atomic refresh.
+//! Test-only harness re-exporting [`nve_backend_skia_desktop`] + [`crate::host_services`]
+//! helpers for `hosts/skia-shell`'s end-to-end capability integration tests.
 
-pub mod a11y;
-pub(crate) mod app;
-pub(crate) mod drag;
-pub mod host;
-pub mod input;
-pub(crate) mod key;
-pub(crate) mod pointer;
-pub(crate) mod scroll;
-pub mod session;
-pub mod surface;
+#![allow(unused_imports, dead_code)]
 
-use std::fmt;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 
+use accesskit::TreeUpdate;
 use nve_abi::{
-    ColorRgba, FrameId, NveIntrinsicSize, NveSizeConstraints, SurfaceId, ValidatedEvents,
+    NodeId, NveHostCallbacks, SurfaceId, SurfaceToken, NVE_DIRECT_EVENT_FLAG_RETAINED,
 };
-use nve_app_scene::AppPresence;
-use nve_backend_skia::encode_rgb_png;
-use nve_backend_skia::gpu::GpuBackendKind;
-use nve_backend_skia::PixelBuffer;
-use nve_engine::loader::LoaderError;
-use nve_engine::{BackendError, Frame0Miss, PersistenceError};
-use nve_layout::{DynLayoutEngine, TaffyStoreLayout};
+use nve_accessibility::{AccessKitTreeBridge, ResolvedA11yAction as ModResolvedA11yAction};
+use nve_app_scene::{AppSceneBackend, HostAppScene, ResolvedStatusAnchor, ScreenRect};
+pub(crate) use nve_backend_skia_desktop::{
+    physical_size, window_host, write_pixel_buffer_png, write_pixel_buffer_ppm,
+    write_pixel_buffer_screenshot, CoreHostServices, DesktopApp, DesktopHostBridge,
+    DesktopHostError, DesktopHostEvent, DesktopPreviewOptions, DesktopSession, DesktopWindowHost,
+    HostWakeEvent, HotAppSlot, HotReloadClient, LayoutEngineChoice, OffscreenMode,
+    PairConnectConfig, RuntimeAppDesktopBridge, ShellSkiaBackend, DEFAULT_WS_URL,
+};
+use nve_camera_skia::CameraFrameHub;
+use nve_desktop_menu::DesktopMenuBackend;
+use nve_host_services::{HostServiceProvider, ServiceSlots, TypedEventBus};
+use nve_inspector_skia::{InspectorFlags, InspectorNodeSnapshot};
+use nve_runtime::direct::nve_runtime_direct_event_sink;
+use nve_store::NveTable;
+use nve_system_env::{
+    emit_system_env_locale_changed, encode_locale_changed_event, LocaleSnapshot, SystemEnvBackend,
+    SystemEnvBridge, ThemeSnapshot, EVENT_LOCALE_CHANGED, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+};
 
-use crate::host_services::{SkiaHostEvent, SkiaHostServices};
+use crate::a11y_adapter::SkiaA11yGeometry;
+use crate::host_services::{theme_to_host_event, SkiaHostServices, SkiaSystemEnvBackend};
+use crate::shell_adapters::{map_bar_edge, SkiaInspectorOverlay};
 
-#[cfg(test)]
-pub use app::adapters::RuntimeAppDesktopBridge;
-#[cfg(test)]
-pub use app::hot_reload_client::HotReloadClient;
-pub use app::hot_slot::HotAppSlot;
-pub use host::multi_window::HostWakeEvent;
-pub use host::window_host::DesktopWindowHost;
-pub use nve_wire::PairConnectConfig;
-#[cfg(test)]
-pub use session::DesktopSession;
-
-pub const DEFAULT_WS_URL: &str = "ws://127.0.0.1:8089";
-
-#[derive(Debug)]
-pub enum DesktopHostError {
-    Loader(LoaderError),
-    Backend(BackendError),
-    Frame0(Frame0Miss),
-    Persistence(PersistenceError),
-    Io(std::io::Error),
-    Pairing(String),
-    EventLoop(String),
-    Window(String),
-    Surface(String),
-    Reload(String),
-    Layout(String),
+pub(crate) mod multi_window {
+    pub(crate) use super::headless_multi_window_tests::HeadlessMultiWindowHost;
+    pub(crate) use nve_backend_skia_desktop::multi_window::{
+        CloseVetoHandler, SecondaryAppFactory,
+    };
 }
 
-impl fmt::Display for DesktopHostError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Loader(err) => write!(f, "failed to load NVE app cdylib: {err}"),
-            Self::Backend(err) => write!(f, "render backend error: {err}"),
-            Self::Frame0(err) => write!(f, "frame0.nve2 error: {err}"),
-            Self::Persistence(err) => write!(f, "persistence error: {err}"),
-            Self::Io(err) => write!(f, "I/O error: {err}"),
-            Self::Pairing(msg) => write!(f, "live pairing error: {msg}"),
-            Self::EventLoop(msg) => write!(f, "event loop error: {msg}"),
-            Self::Window(msg) => write!(f, "window error: {msg}"),
-            Self::Surface(msg) => write!(f, "surface error: {msg}"),
-            Self::Reload(msg) => write!(f, "hot reload error: {msg}"),
-            Self::Layout(msg) => write!(f, "layout engine error: {msg}"),
-        }
-    }
-}
+pub(crate) mod session {
+    use std::path::Path;
+    use nve_abi::{ColorRgba, SurfaceId};
+    use nve_engine::{Frame0Footer, Frame0Meta, StoreWireReplica, Viewport};
+    use nve_layout::DynLayoutEngine;
+    pub(crate) use nve_backend_skia_desktop::session::{
+        DesktopSession, OffscreenMode, ShellSkiaBackend,
+    };
+    use nve_backend_skia_desktop::{DesktopHostBridge, DesktopHostError, LayoutEngineChoice};
+    use nve_store::NveTable;
 
-impl std::error::Error for DesktopHostError {}
-
-impl From<LoaderError> for DesktopHostError {
-    fn from(value: LoaderError) -> Self {
-        Self::Loader(value)
-    }
-}
-
-impl From<BackendError> for DesktopHostError {
-    fn from(value: BackendError) -> Self {
-        Self::Backend(value)
-    }
-}
-
-impl From<Frame0Miss> for DesktopHostError {
-    fn from(value: Frame0Miss) -> Self {
-        Self::Frame0(value)
-    }
-}
-
-impl From<PersistenceError> for DesktopHostError {
-    fn from(value: PersistenceError) -> Self {
-        Self::Persistence(value)
-    }
-}
-
-impl From<std::io::Error> for DesktopHostError {
-    fn from(value: std::io::Error) -> Self {
-        Self::Io(value)
-    }
-}
-
-/// Pluggable layout engine selected by `--layout <taffy|yoga>`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum LayoutEngineChoice {
-    #[default]
-    Taffy,
-    Yoga,
-}
-
-impl LayoutEngineChoice {
-    pub fn parse(raw: &str) -> Result<Self, String> {
-        let s = raw.trim();
-        if s.eq_ignore_ascii_case("taffy") {
-            Ok(Self::Taffy)
-        } else if s.eq_ignore_ascii_case("yoga") {
-            Ok(Self::Yoga)
-        } else {
-            Err(format!("invalid --layout '{s}' (expected 'taffy' or 'yoga')"))
-        }
-    }
-
-    pub fn build_layout_engine(self) -> Result<DynLayoutEngine, DesktopHostError> {
-        match self {
-            Self::Taffy => Ok(Box::new(TaffyStoreLayout::new())),
-            Self::Yoga => {
-                #[cfg(feature = "yoga")]
-                {
-                    nve_layout_yoga::YogaLayoutEngine::new()
-                        .map(|engine| Box::new(engine) as DynLayoutEngine)
-                        .map_err(|err| DesktopHostError::Layout(err.to_string()))
-                }
-                #[cfg(not(feature = "yoga"))]
-                {
-                    Err(DesktopHostError::Layout(
-                        "layout engine 'yoga' requires building nve-skia-shell with `--features yoga`"
-                            .to_string(),
-                    ))
-                }
-            }
-        }
-    }
-}
-
-/// Configuration for the live desktop preview window and optional Frame-0 `frame0.nve2` cache.
-#[derive(Debug, Clone, PartialEq)]
-pub struct DesktopPreviewOptions {
-    pub title: String,
-    pub width: f32,
-    pub height: f32,
-    pub scale_factor: f32,
-    pub clear_color: ColorRgba,
-    pub ws_url: Option<String>,
-    pub surface_id: SurfaceId,
-    pub show_hud: bool,
-    pub inspector: bool,
-    pub preferred_backend: GpuBackendKind,
-    pub layout_engine: LayoutEngineChoice,
-    pub vsync: bool,
-    pub frame0_path: Option<PathBuf>,
-    pub presence: AppPresence,
-}
-
-impl Default for DesktopPreviewOptions {
-    fn default() -> Self {
-        Self {
-            title: "Native View Engine — Skia Desktop Shell".to_string(),
-            width: 420.0,
-            height: 780.0,
-            scale_factor: 1.0,
-            clear_color: ColorRgba::rgb(15, 23, 42),
-            ws_url: Some(DEFAULT_WS_URL.to_string()),
-            surface_id: SurfaceId::ROOT,
-            show_hud: true,
-            inspector: false,
-            preferred_backend: GpuBackendKind::platform_preferred(),
-            layout_engine: LayoutEngineChoice::Taffy,
-            vsync: true,
-            frame0_path: None,
-            presence: AppPresence::Standard,
-        }
-    }
-}
-
-/// Runtime interface for an NVE app hosted inside [`DesktopSession`].
-///
-/// Implemented for [`HotAppSlot`] (backed by `HotAppInstance` cdylib hot-swapping) and mockable
-/// in unit tests without spawning an OS window.
-pub trait DesktopApp {
-    fn generation(&self) -> u64;
-    fn render(&mut self, frame_id: FrameId) -> &[u8];
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool;
-    /// Takes the close request of the last [`Self::dispatch_events`] (an unconsumed `Escape` /
-    /// `GoBack` key down); [`DesktopSession`] routes it ([INV:close-request-single-path]).
-    fn take_close_request(&mut self) -> bool {
-        false
-    }
-    /// Forwards one binary `NVE_HOT_PATCH` frame to the app's `NveDevApi::apply_hot_patch`.
-    fn apply_hot_patch(&mut self, patch: &[u8]) -> bool;
-    fn reload(
-        &mut self,
-        new_dylib_path: &Path,
+    pub(crate) fn new_shell_skia_replica_with_layout(
         surface_id: SurfaceId,
-    ) -> Result<u64, DesktopHostError>;
-
-    /// Measures intrinsic content size via `NVE_IFACE_LAYOUT = 2` (`measure_surface`), when supported.
-    fn measure_surface(&mut self, _constraints: NveSizeConstraints) -> Option<NveIntrinsicSize> {
-        None
+        viewport: Viewport,
+        layout: DynLayoutEngine,
+    ) -> StoreWireReplica<ShellSkiaBackend> {
+        let mut replica = nve_backend_skia_desktop::session::new_shell_skia_replica_with_layout(
+            surface_id,
+            viewport,
+            layout,
+        );
+        let backend = replica.backend_mut();
+        let _ = nve_camera::CameraPreviewTable::slot();
+        backend.register_table_system(nve_canvas_skia::CanvasSkiaSystem::new());
+        backend.register_table_system(nve_charts_skia::ChartSkiaSystem);
+        backend.register_table_system(nve_progress_skia::ProgressSkiaSystem::new());
+        backend.register_table_system(nve_gauge_skia::GaugeSkiaSystem);
+        backend.register_table_system(nve_svg_skia::SvgSkiaSystem);
+        backend.register_frame_hook(nve_motion_skia::MotionDriver::new());
+        replica
     }
 
-    /// Transactionally reloads this slot onto a pre-loaded shared [`nve_engine::NveAppModule`]
-    /// (zero duplicate `dlopen` across sibling surfaces). Defaults to [`Self::reload`] when overridden.
-    fn reload_from_module(
+    struct TablesOnlyBridge {
+        core: std::sync::Arc<nve_backend_skia_desktop::CoreHostServices>,
+    }
+
+    impl DesktopHostBridge for TablesOnlyBridge {
+        fn core_services(&self) -> &std::sync::Arc<nve_backend_skia_desktop::CoreHostServices> {
+            &self.core
+        }
+        fn configure_backend(&self, backend: &mut ShellSkiaBackend) {
+            let _ = nve_camera::CameraPreviewTable::slot();
+            backend.register_table_system(nve_canvas_skia::CanvasSkiaSystem::new());
+            backend.register_table_system(nve_charts_skia::ChartSkiaSystem);
+            backend.register_table_system(nve_progress_skia::ProgressSkiaSystem::new());
+            backend.register_table_system(nve_gauge_skia::GaugeSkiaSystem);
+            backend.register_table_system(nve_svg_skia::SvgSkiaSystem);
+            backend.register_frame_hook(nve_motion_skia::MotionDriver::new());
+        }
+    }
+
+    pub(crate) fn prewarm_frame0_into_replica(
+        path: &Path,
+        expected: Frame0Meta,
+        surface_id: SurfaceId,
+        viewport: Viewport,
+        clear_color: ColorRgba,
+        layout_choice: LayoutEngineChoice,
+    ) -> Result<
+        (StoreWireReplica<ShellSkiaBackend>, nve_backend_skia::PixelBuffer, Frame0Footer),
+        DesktopHostError,
+    > {
+        let bridge = TablesOnlyBridge {
+            core: nve_backend_skia_desktop::CoreHostServices::new(),
+        };
+        nve_backend_skia_desktop::session::prewarm_frame0_into_replica(
+            path,
+            expected,
+            surface_id,
+            viewport,
+            clear_color,
+            layout_choice,
+            Some(&bridge),
+        )
+    }
+}
+
+pub(crate) fn locale_to_host_event(locale: &LocaleSnapshot) -> DesktopHostEvent {
+    let payload = encode_locale_changed_event(locale).unwrap_or_default();
+    DesktopHostEvent::DirectEvent {
+        service_id: NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+        event_id: EVENT_LOCALE_CHANGED,
+        flags: NVE_DIRECT_EVENT_FLAG_RETAINED,
+        payload,
+        reduce_animations: None,
+    }
+}
+
+pub(crate) trait DesktopSessionTestExt {
+    fn attach_shell_capabilities(&mut self);
+    fn inspector_flags(&self) -> InspectorFlags;
+    fn set_inspector_flags(&mut self, flags: InspectorFlags);
+    fn inspector_set_node(&mut self, id: Option<NodeId>);
+    fn inspector_snapshot_of(&self, id: NodeId) -> Option<InspectorNodeSnapshot>;
+    fn inspector_state(&self) -> Option<&nve_inspector_skia::InspectorState>;
+    fn register_camera_preview_hub(&mut self, hub: Arc<CameraFrameHub>);
+    fn build_a11y_full_tree(&mut self, bridge: &mut AccessKitTreeBridge, title: &str) -> TreeUpdate;
+    fn sync_a11y_incremental(
         &mut self,
-        _new_module: &nve_engine::NveAppModule,
-    ) -> Result<u64, DesktopHostError> {
-        Ok(self.generation())
-    }
-
-    /// Notifies paired clients that the latest applied remote frame has been presented.
-    fn ack_presented_frame(&mut self) {}
-
-    /// Returns `true` when this app exposes `NVE_IFACE_HOST = 5`.
-    #[cfg(test)]
-    fn has_host_interface(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this app exposes `NVE_IFACE_DIRECT_HOST = 6`.
-    #[cfg(test)]
-    fn has_direct_host_interface(&self) -> bool {
-        false
-    }
-
-    /// Binds (or unbinds when `None`) the host's [`SkiaHostServices`] callbacks onto this app
-    /// via `NveHostApi::bind_host` and `NveDirectHostApi::bind_direct_host`.
-    fn bind_host_services(&mut self, _services: Option<Arc<SkiaHostServices>>) -> bool {
-        false
-    }
-
-    /// Dispatches a direct typed [`SkiaHostEvent`] (theme, locale, or window lifecycle) with
-    /// zero in-process serialization.
-    fn dispatch_host_event(&mut self, _event: &SkiaHostEvent) -> bool {
-        false
-    }
-
-    /// Dispatches a canonical `NveHostEventBatch` (`NVHB` v1) drained from `CompletionSink`
-    /// into the mounted app's `NveHostApi::dispatch_host_events`.
-    fn dispatch_host_batch(&mut self, _batch: &[u8]) -> bool {
-        false
-    }
-
-    /// Drains queued Direct-First (`NVE_IFACE_DIRECT_HOST = 6`) async completions and push events.
-    fn drain_direct_host_events(&mut self) -> bool {
-        false
-    }
-
-    /// Returns this app slot's active host owner tag (non-zero for bound [`HotAppSlot`]s) so
-    /// [`DesktopWindowHost`] drains only this slot's async `Response` records.
-    fn host_owner_tag(&self) -> u64 {
-        0
-    }
-
-    /// Returns this app slot's live Direct-First [`nve_abi::SurfaceToken`] when bound
-    /// (`SurfaceToken::NULL` when unbound or for non-direct apps).
-    fn direct_surface_token(&self) -> nve_abi::SurfaceToken {
-        nve_abi::SurfaceToken::NULL
-    }
-
-    /// Registers an optional event-loop wake callback invoked when asynchronous remote frames
-    /// arrive (used by [`PairedRemoteApp`]).
-    fn install_wake_callback(&mut self, _wake: Arc<dyn Fn() + Send + Sync>) {}
-
-    /// Polls any in-process asynchronous tasks (such as `DioxusSurface::poll_work`) and returns
-    /// `true` when dirty state requires rendering a fresh frame.
-    fn poll_async_work(&mut self) -> bool {
-        false
-    }
-
-    /// Returns `true` when an asynchronous remote frame is queued and ready to be rendered.
-    fn has_pending_remote_frame(&self) -> bool {
-        false
-    }
-
-    /// Returns `true` when this app delivers frames exclusively via [`Self::take_queued_wire_frame`]
-    /// rather than synchronous [`Self::render`] calls (e.g. [`PairedRemoteApp`]).
-    fn uses_queued_wire_frames(&self) -> bool {
-        false
-    }
-
-    /// Takes the next queued `(is_keyframe, wire_bytes)` frame in delivery order for paired/remote
-    /// apps so incremental `CommandDelta` batches are never overwritten before rendering.
-    fn take_queued_wire_frame(&mut self) -> Option<(bool, Vec<u8>)> {
-        None
-    }
-
-    /// Invoked after the most recently dequeued wire frame applied cleanly into `StoreWireReplica`.
-    fn on_queued_wire_frame_applied(&mut self, _is_keyframe: bool) {}
-
-    /// Invoked when the most recently dequeued wire frame failed to decode/apply, allowing paired
-    /// remote apps to enter `waiting_for_keyframe` and request a rate-limited `SceneKeyframe`.
-    fn on_queued_wire_frame_error(&mut self) {}
-
-    /// Optional live status banner for remote/paired sessions (shown in HUD & window title).
-    fn remote_status_banner(&self) -> Option<String> {
-        None
-    }
+        bridge: &mut AccessKitTreeBridge,
+        title: &str,
+        force: bool,
+    ) -> Option<TreeUpdate>;
+    fn dispatch_mod_a11y_action(&mut self, resolved: ModResolvedA11yAction) -> Result<bool, DesktopHostError>;
 }
 
-/// Writes a [`PixelBuffer`] to disk as a binary `P6` PPM image.
-pub fn write_pixel_buffer_ppm(buf: &PixelBuffer, path: &Path) -> std::io::Result<()> {
-    let mut out = Vec::with_capacity((buf.width() * buf.height() * 3) as usize + 32);
-    out.extend_from_slice(format!("P6\n{} {}\n255\n", buf.width(), buf.height()).as_bytes());
-    for y in 0..buf.height() {
-        for x in 0..buf.width() {
-            let (r, g, b) = buf.get_rgb(x, y).unwrap_or((0, 0, 0));
-            out.push(r);
-            out.push(g);
-            out.push(b);
+impl<A: DesktopApp> DesktopSessionTestExt for DesktopSession<A> {
+    fn attach_shell_capabilities(&mut self) {
+        let backend = self.backend_mut();
+        let _ = nve_camera::CameraPreviewTable::slot();
+        backend.register_table_system(nve_canvas_skia::CanvasSkiaSystem::new());
+        backend.register_table_system(nve_charts_skia::ChartSkiaSystem);
+        backend.register_table_system(nve_progress_skia::ProgressSkiaSystem::new());
+        backend.register_table_system(nve_gauge_skia::GaugeSkiaSystem);
+        backend.register_table_system(nve_svg_skia::SvgSkiaSystem);
+        backend.register_frame_hook(nve_motion_skia::MotionDriver::new());
+        self.set_debug_overlay(Box::new(SkiaInspectorOverlay::new()));
+    }
+
+    fn inspector_flags(&self) -> InspectorFlags {
+        InspectorFlags::from_bits_truncate(self.debug_overlay_flags_bits())
+    }
+
+    fn set_inspector_flags(&mut self, flags: InspectorFlags) {
+        self.set_debug_overlay_flags_bits(flags.bits());
+    }
+
+    fn inspector_set_node(&mut self, id: Option<NodeId>) {
+        self.debug_overlay_set_node(id);
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "test-only type-erased DebugOverlayHost boundary")]
+    fn inspector_snapshot_of(&self, id: NodeId) -> Option<InspectorNodeSnapshot> {
+        let overlay = self.debug_overlay().as_any().downcast_ref::<SkiaInspectorOverlay>()?;
+        overlay.0.node_snapshot(self.backend(), self.store(), id)
+    }
+
+    #[expect(clippy::disallowed_methods, reason = "test-only type-erased DebugOverlayHost boundary")]
+    fn inspector_state(&self) -> Option<&nve_inspector_skia::InspectorState> {
+        let overlay = self.debug_overlay().as_any().downcast_ref::<SkiaInspectorOverlay>()?;
+        overlay.0.state()
+    }
+
+    fn register_camera_preview_hub(&mut self, hub: Arc<CameraFrameHub>) {
+        let _ = nve_camera_skia::register_camera_skia(self.backend_mut().table_registry_mut(), hub);
+        if self.store().frame() > 0 {
+            let (store, backend) = self.replica_mut().store_and_backend_mut();
+            let _ = nve_engine::StoreBackend::commit(backend, store, &nve_store::ChangeSet::default());
+            self.mark_pixel_buffer_dirty();
         }
     }
-    std::fs::write(path, out)
+
+    fn build_a11y_full_tree(&mut self, bridge: &mut AccessKitTreeBridge, title: &str) -> TreeUpdate {
+        let geo = SkiaA11yGeometry::new(self.store(), self.backend(), self.viewport().scale_factor);
+        let update = bridge.build_full_tree_update(self.store(), &geo, title);
+        self.mark_a11y_full_synced();
+        update
+    }
+
+    fn sync_a11y_incremental(
+        &mut self,
+        bridge: &mut AccessKitTreeBridge,
+        title: &str,
+        force: bool,
+    ) -> Option<TreeUpdate> {
+        let active = bridge.is_active();
+        self.sync_a11y_with(active, force, |store, changes, backend, scale, dirty, f| {
+            let geo = SkiaA11yGeometry::new(store, backend, scale);
+            bridge.sync_changes_with_dirty(store, changes, &geo, title, dirty, f)
+        })
+        .flatten()
+    }
+
+    fn dispatch_mod_a11y_action(
+        &mut self,
+        resolved: ModResolvedA11yAction,
+    ) -> Result<bool, DesktopHostError> {
+        self.dispatch_a11y_action(resolved)
+    }
 }
 
-/// Writes a [`PixelBuffer`] to disk as a standard RGB PNG image.
-pub fn write_pixel_buffer_png(buf: &PixelBuffer, path: &Path) -> std::io::Result<()> {
-    let mut rgb = Vec::with_capacity((buf.width() * buf.height() * 3) as usize);
-    for y in 0..buf.height() {
-        for x in 0..buf.width() {
-            let (r, g, b) = buf.get_rgb(x, y).unwrap_or((0, 0, 0));
-            rgb.push(r);
-            rgb.push(g);
-            rgb.push(b);
+impl SkiaHostServices {
+    pub(crate) fn with_slots_and_provider(
+        slots: ServiceSlots,
+        inner: Arc<dyn HostServiceProvider>,
+    ) -> Arc<Self> {
+        let live_source = slots.get_arc::<dyn SystemEnvBackend>();
+        let initial_theme = live_source.as_ref().and_then(|e| e.get_theme().ok()).unwrap_or_default();
+        let initial_locale = live_source.as_ref().and_then(|e| e.get_locale().ok()).unwrap_or_default();
+        let cached_env = Arc::new(SkiaSystemEnvBackend {
+            theme: Mutex::new(initial_theme),
+            surface_scales: Mutex::new(BTreeMap::new()),
+            locale: Mutex::new(initial_locale),
+            live_source,
+        });
+        let app_scene = HostAppScene::new(nve_runtime_direct_event_sink());
+        if let Some(menu) = slots.get_arc::<dyn DesktopMenuBackend>() {
+            app_scene.set_anchor_resolver(Some(Arc::new(move |tray_id| {
+                let anchor = menu.get_tray_anchor_rect(tray_id).ok().flatten()?;
+                Some(ResolvedStatusAnchor {
+                    rect: ScreenRect { x: anchor.x, y: anchor.y, width: anchor.width, height: anchor.height },
+                    bar_edge: map_bar_edge(anchor.bar_edge),
+                    display_id: anchor.display_id,
+                })
+            })));
         }
+        let mut slots = slots.with_override::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _);
+        if slots.get_arc::<dyn AppSceneBackend>().is_none() {
+            slots = slots.with_override::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _);
+        }
+        Self::assemble(
+            CoreHostServices::with_provider(inner),
+            slots, app_scene, cached_env, None, None, None, Arc::new(CameraFrameHub::new()), true,
+        )
     }
-    let png = encode_rgb_png(buf.width(), buf.height(), &rgb)?;
-    std::fs::write(path, png)
+
+    pub(crate) fn with_provider(inner: Arc<dyn HostServiceProvider>) -> Arc<Self> {
+        let cached_env = Arc::new(SkiaSystemEnvBackend {
+            theme: Mutex::new(ThemeSnapshot::default()),
+            surface_scales: Mutex::new(BTreeMap::new()),
+            locale: Mutex::new(LocaleSnapshot::default()),
+            live_source: None,
+        });
+        let app_scene = HostAppScene::new(nve_runtime_direct_event_sink());
+        let slots = ServiceSlots::builder()
+            .set::<dyn SystemEnvBackend>(Arc::clone(&cached_env) as _)
+            .set::<dyn AppSceneBackend>(Arc::clone(&app_scene) as _)
+            .build();
+        Self::assemble(
+            CoreHostServices::with_provider(inner),
+            slots, app_scene, cached_env, None, None, None, Arc::new(CameraFrameHub::new()), false,
+        )
+    }
+
+    pub(crate) fn slots(&self) -> &ServiceSlots { &self.slots }
+    pub(crate) fn typed_events(&self) -> &Arc<TypedEventBus> { self.core.typed_events() }
+    pub(crate) fn app_scene(&self) -> &Arc<HostAppScene> { &self.app_scene }
+    pub(crate) fn callbacks(&self) -> NveHostCallbacks { self.core.callbacks() }
+    pub(crate) fn take_pending_inspector(&self) -> Option<(u64, Option<u8>)> { self.core.take_pending_overlay() }
+    pub(crate) fn current_locale(&self) -> LocaleSnapshot {
+        self.cached_env.locale.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+    pub(crate) fn update_locale(&self, locale: LocaleSnapshot) -> LocaleSnapshot {
+        *self.cached_env.locale.lock().unwrap_or_else(|e| e.into_inner()) = locale.clone();
+        SystemEnvBridge::publish_locale_snapshot(self.core.typed_events(), locale.clone());
+        let _ = emit_system_env_locale_changed(nve_runtime_direct_event_sink(), SurfaceToken::NULL, locale.clone());
+        locale
+    }
+    pub(crate) fn publish_theme_snapshot_for_surface(
+        &self,
+        sid: SurfaceId,
+        tok: SurfaceToken,
+        scale: f32,
+    ) -> ThemeSnapshot {
+        let _ = DesktopHostBridge::publish_theme_for_surface(self, sid, tok, scale);
+        self.theme_for_surface(sid, scale)
+    }
+    pub(crate) fn cancel_pending(&self) -> usize { self.core.cancel_pending() }
 }
 
-/// Writes a [`PixelBuffer`] as PNG when `path` has a `.png` extension, or binary `P6` PPM otherwise.
-pub fn write_pixel_buffer_screenshot(buf: &PixelBuffer, path: &Path) -> std::io::Result<()> {
-    let is_png = path
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("png"));
-    if is_png {
-        write_pixel_buffer_png(buf, path)
-    } else {
-        write_pixel_buffer_ppm(buf, path)
+impl HostServiceProvider for SkiaHostServices {
+    fn invoke_raw_with_id(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<nve_host_services::InvokeResult, nve_host_services::ServiceError> {
+        self.core.invoke_raw_with_id(service_id, method_id, request_id, request)
+    }
+
+    fn invoke_raw_with_id_for_owner(
+        &self,
+        owner_tag: u64,
+        service_id: u32,
+        method_id: u32,
+        request_id: u64,
+        request: &[u8],
+    ) -> Result<nve_host_services::InvokeResult, nve_host_services::ServiceError> {
+        self.core
+            .invoke_raw_with_id_for_owner(owner_tag, service_id, method_id, request_id, request)
+    }
+
+    fn channel_publish(
+        &self,
+        channel_id: u32,
+        retain: bool,
+        payload: &[u8],
+    ) -> Result<(), nve_host_services::ServiceError> {
+        self.core.channel_publish(channel_id, retain, payload)
+    }
+
+    fn poll_host_events(&self) -> Vec<nve_host_services::HostEvent> {
+        self.core.poll_host_events()
+    }
+
+    fn typed_event_bus(&self) -> Option<&TypedEventBus> {
+        self.core.typed_event_bus()
+    }
+
+    fn host_completion_sink(&self) -> Option<&nve_host_services::CompletionSink> {
+        self.core.host_completion_sink()
+    }
+
+    fn typed_service(
+        &self,
+        service_id: u32,
+        method_id: u32,
+        type_id: std::any::TypeId,
+    ) -> Option<Arc<dyn std::any::Any + Send + Sync>> {
+        self.core.typed_service(service_id, method_id, type_id)
+    }
+
+    fn take_async_response(
+        &self,
+        request_id: u64,
+    ) -> Option<Result<Vec<u8>, nve_host_services::ServiceError>> {
+        self.core.take_async_response(request_id)
+    }
+
+    fn cancel_pending(&self) -> usize {
+        self.core.cancel_pending()
+    }
+
+    fn discard_pending(&self) -> usize {
+        self.core.discard_pending()
+    }
+
+    fn discard_pending_for_owner(&self, owner_tag: u64) -> usize {
+        self.core.discard_pending_for_owner(owner_tag)
     }
 }
 
-/// Opens a live cross-platform desktop preview window with custom window, snapshot, and HUD options.
-pub fn run_desktop_preview_with_options(
-    dylib_path: PathBuf,
-    options: DesktopPreviewOptions,
-) -> Result<(), DesktopHostError> {
-    let host = DesktopWindowHost::new(dylib_path, options)?;
-    host.run()
-}
-
-/// Headlessly renders one frame of `dylib_path` (with optional Frame-0 `frame0.nve2` pre-warm
-/// before load and atomic refresh on exit) and writes the result as PNG or `P6` PPM.
-pub fn render_headless_screenshot(
-    dylib_path: PathBuf,
-    options: DesktopPreviewOptions,
-    screenshot_path: PathBuf,
-) -> Result<(), DesktopHostError> {
-    let mut host = DesktopWindowHost::new(dylib_path, options)?;
-    host.session_mut().write_screenshot(&screenshot_path)?;
-    host.save_frame0_if_configured();
-    Ok(())
-}
-
-/// Opens a live thin-client desktop preview window paired directly to a remote `nve pair` server
-/// over QUIC, WebTransport, or WebSocket (`NveWireFrame`), with zero local `cdylib` required.
-pub fn run_paired_desktop_preview(
-    pair_config: PairConnectConfig,
-    options: DesktopPreviewOptions,
-) -> Result<(), DesktopHostError> {
-    let host = DesktopWindowHost::new_paired(pair_config, options)?;
-    host.run()
-}
-
-/// Headlessly connects to a remote `nve pair` server, receives Frame 1 over `NveWireFrame`,
-/// rasterizes it to PNG or `P6` PPM, and disconnects cleanly.
-pub fn render_paired_headless_screenshot(
-    pair_config: PairConnectConfig,
-    options: DesktopPreviewOptions,
-    screenshot_path: PathBuf,
-) -> Result<(), DesktopHostError> {
-    let mut host = DesktopWindowHost::new_paired(pair_config, options)?;
-    host.session_mut().write_screenshot(&screenshot_path)?;
-    host.session_mut().app_mut().disconnect();
-    Ok(())
-}
+mod a11y_tests;
+mod app_scene_tests;
+mod camera_preview_tests;
+mod dioxus_app_tests;
+mod headless_multi_window_tests;
+mod hidpi_isolation_tests;
+mod host_reload_tests;
+mod host_services_tests;
+mod inspector_e2e_tests;
+mod key_routing_tests;
+mod kitchen_sink_e2e_tests;
+mod multi_window_tests;
+mod tests;

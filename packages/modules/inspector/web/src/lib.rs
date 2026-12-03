@@ -6,8 +6,12 @@ pub mod state;
 pub mod dom;
 #[cfg(target_arch = "wasm32")]
 pub mod dom_view;
+#[cfg(target_arch = "wasm32")]
+pub mod shortcut;
 
 pub use nve_inspector::{
     InspectorFlags, InspectorHeatTracker, NodeHeat, DEFAULT_FLASH_TTL, MAX_FLASH_RECTS,
 };
+#[cfg(target_arch = "wasm32")]
+pub use shortcut::{InspectorShortcutGuard, install_inspector_shortcut};
 pub use state::{SceneDirtyKind, WebBackendInspectorExt, WebInspectorState};

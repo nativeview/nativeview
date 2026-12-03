@@ -12,7 +12,7 @@ use nve_abi::{InteractionEvent, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::WebBackend;
 use nve_tables::tables::Interaction;
 use nve_engine::{FrameTiming, HotPatchMsg, Viewport};
-use nve_web_shell::{HotReloadAction, WebAppSession};
+use nve_web_shell::{HotReloadAction, WebAppSession, WebAppSessionExt};
 
 fn press_test_id(session: &mut WebAppSession, test_id: &str, timestamp_us: u64) -> FrameTiming {
     let node_id = session.store().find_by_test_id(test_id);

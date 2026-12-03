@@ -16,8 +16,8 @@ use syn::visit::Visit;
 
 use crate::{line_at, RepoIndex, Violation};
 
-const MULTI_WINDOW_PATH: &str = "hosts/skia-shell/src/window/host/multi_window.rs";
-const SESSION_PATH: &str = "hosts/skia-shell/src/window/session/core.rs";
+const MULTI_WINDOW_PATH: &str = "packages/backends/skia-desktop/src/host/multi_window.rs";
+const SESSION_PATH: &str = "packages/backends/skia-desktop/src/session/mod.rs";
 const GANESH_PATH: &str = "packages/backends/skia/src/gpu/ganesh.rs";
 const METAL_PATH: &str = "packages/backends/skia/src/gpu/metal/mod.rs";
 const D3D12_PATH: &str = "packages/backends/skia/src/gpu/d3d12/mod.rs";

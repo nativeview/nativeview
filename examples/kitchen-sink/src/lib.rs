@@ -11,6 +11,8 @@ mod sections;
 mod shell;
 mod sidebar;
 pub mod state;
+#[cfg(all(target_arch = "wasm32", feature = "tv-web"))]
+pub mod tv_web;
 
 /// The Kitchen Sink's web table plugins (`nve-web-html`, canvas, svg), shared by every web host
 /// and prerenderer.

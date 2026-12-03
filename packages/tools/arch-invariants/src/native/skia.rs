@@ -12,14 +12,15 @@ use crate::{RepoIndex, Violation};
 /// Crates whose manifests must depend on `skia-safe` unconditionally.
 const SKIA_MANIFESTS: &[&str] = &[
     "packages/backends/skia/Cargo.toml",
+    "packages/backends/skia-desktop/Cargo.toml",
     "packages/modules/canvas/skia/Cargo.toml",
     "packages/modules/svg/skia/Cargo.toml",
-    "hosts/skia-shell/Cargo.toml",
 ];
 
 /// Source roots of the Skia renderer, its plugin leaves and its desktop host.
 const SKIA_SOURCE_ROOTS: &[&str] = &[
     "packages/backends/skia",
+    "packages/backends/skia-desktop",
     "packages/modules/canvas/skia",
     "packages/modules/svg/skia",
     "packages/modules/motion/skia",

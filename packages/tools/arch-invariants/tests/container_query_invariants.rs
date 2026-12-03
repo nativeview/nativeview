@@ -144,6 +144,7 @@ fn scene_consumers_read_style_only_through_the_cascade() {
         "packages/core/engine/src/",
         "packages/backends/headless/src/",
         "packages/backends/skia/src/",
+        "packages/backends/skia-desktop/src/",
         "hosts/skia-shell/src/",
     ];
     const BASE_DISPLAY_READS: &[&str] =

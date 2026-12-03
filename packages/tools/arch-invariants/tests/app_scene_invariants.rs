@@ -109,14 +109,14 @@ fn multi_surface_shares_one_staged_dylib_module() {
         "host-cxx must provide one unified AppModule RAII wrapper",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/app/hot_slot.rs",
+        "packages/backends/skia-desktop/src/app/hot_slot.rs",
         &["pub fn from_module(", "HotAppInstance::from_module("],
-        "skia-shell HotAppSlot must instantiate surfaces from shared NveAppModule",
+        "skia-desktop HotAppSlot must instantiate surfaces from shared NveAppModule",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/host/window_host.rs",
+        "packages/backends/skia-desktop/src/host/window_host.rs",
         &["HotAppSlot::from_module("],
-        "skia-shell DesktopWindowHost must mount surfaces via HotAppSlot::from_module",
+        "skia-desktop DesktopWindowHost must mount surfaces via HotAppSlot::from_module",
     );
 
     let app_scene_rs = idx.rs_files_under("packages/modules/app-scene/src");
@@ -213,12 +213,14 @@ fn window_manager_is_single_sourced_across_core_and_hosts() {
         &["QtWindowManagerMixin"],
         "qt backend window manager must inherit QtWindowManagerMixin over WindowManagerHost",
     );
-    for rel in idx.rs_files_under("hosts/skia-shell/src") {
-        check.forbid_tokens(
-            &rel,
-            &["struct WindowServiceBackend"],
-            "skia-shell must not re-introduce a standalone WindowServiceBackend duplicate",
-        );
+    for root in ["hosts/skia-shell/src", "packages/backends/skia-desktop/src"] {
+        for rel in idx.rs_files_under(root) {
+            check.forbid_tokens(
+                &rel,
+                &["struct WindowServiceBackend"],
+                "skia-shell/skia-desktop must not re-introduce a standalone WindowServiceBackend duplicate",
+            );
+        }
     }
 
     assert_no_violations(
@@ -316,12 +318,12 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "nve-abi must define NVE_RUNTIME_FLAG_HEADLESS for zero-GPU controller surfaces",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/host/pump.rs",
+        "packages/backends/skia-desktop/src/host/pump.rs",
         &[
             "self.headless_surfaces",
             "self.windows.is_empty() && self.headless_surfaces.is_empty()",
         ],
-        "skia-shell host_pump must pump headless_surfaces and keep the event loop alive while resident",
+        "skia-desktop host_pump must pump headless_surfaces and keep the event loop alive while resident",
     );
     check.require_tokens(
         "hosts/macos-shell/main.mm",
@@ -385,12 +387,12 @@ fn flyout_hibernation_vacates_gpu_presenter_and_isolates_wake_paths() {
     let mut check = GuardCheck::new(idx, "flyout-hibernation-drop-order");
 
     check.require_tokens(
-        "hosts/skia-shell/src/window/host/multi_window.rs",
+        "packages/backends/skia-desktop/src/host/multi_window.rs",
         &["pub(crate) hibernated: bool", "if self.occluded || self.hibernated"],
         "SurfaceWindow must track hibernated state and suppress presents while hibernated",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/surface/recovery.rs",
+        "packages/backends/skia-desktop/src/surface/recovery.rs",
         &[
             "fn vacate_hardware_presenter(&mut self)",
             "fn hibernate(&mut self)",
@@ -402,7 +404,7 @@ fn flyout_hibernation_vacates_gpu_presenter_and_isolates_wake_paths() {
     );
 
     // AST check: ensure each wake/resume handler in recovery.rs explicitly guards on `hibernated`.
-    let recovery_rel = "hosts/skia-shell/src/window/surface/recovery.rs";
+    let recovery_rel = "packages/backends/skia-desktop/src/surface/recovery.rs";
     let parsed = idx
         .parse_rust(recovery_rel)
         .expect("recovery.rs must parse as valid Rust");
@@ -482,9 +484,9 @@ fn popover_geometry_debounce_and_escape_dismiss_are_deterministic() {
         "macos-shell must route unconsumed Escape through handle_transient_dismiss",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/host/events.rs",
+        "packages/backends/skia-desktop/src/host/events.rs",
         &["is_fresh_escape", "handle_transient_dismiss(sid, true, None)"],
-        "skia-shell must route unconsumed Escape through handle_transient_dismiss",
+        "skia-desktop must route unconsumed Escape through handle_transient_dismiss",
     );
 
     assert_no_violations(

@@ -1,7 +1,6 @@
 //! Translation from platform [`accesskit::ActionRequest`]s into epoch-validated host actions.
 
 use accesskit::{Action, ActionData, ActionRequest, ScrollUnit, TreeId};
-use nve_store::NodeId;
 
 use crate::id::{decode_a11y_id, StoreEpoch};
 
@@ -10,42 +9,7 @@ pub const DEFAULT_SCROLL_STEP_ITEM: f32 = 40.0;
 /// Default logical-pixel step for `ScrollUnit::Page` scroll actions.
 pub const DEFAULT_SCROLL_STEP_PAGE: f32 = 240.0;
 
-/// Platform-independent semantic action resolved from an [`accesskit::ActionRequest`].
-#[derive(Debug, Clone, PartialEq)]
-pub enum A11yAction {
-    Click,
-    Focus,
-    Blur,
-    SetValue(String),
-    SetNumericValue(f64),
-    ReplaceSelectedText(String),
-    /// Selection endpoints expressed as Unicode scalar (`char`) indices within the node's text.
-    SetTextSelection {
-        anchor_char: usize,
-        focus_char: usize,
-    },
-    ScrollIntoView,
-    ScrollBy {
-        dx: f32,
-        dy: f32,
-    },
-    SetScrollOffset {
-        x: f32,
-        y: f32,
-    },
-    Increment,
-    Decrement,
-    Expand,
-    Collapse,
-    ShowContextMenu,
-}
-
-/// Epoch-validated target [`NodeId`] paired with its translated [`A11yAction`].
-#[derive(Debug, Clone, PartialEq)]
-pub struct ResolvedA11yAction {
-    pub target: NodeId,
-    pub action: A11yAction,
-}
+pub use nve_tables::{A11yAction, ResolvedA11yAction};
 
 /// Translates an incoming [`ActionRequest`] against `current_epoch`, rejecting stale epochs,
 /// non-root tree IDs, null IDs, non-finite coordinates, and mismatched `SetTextSelection` targets.
@@ -160,10 +124,4 @@ pub fn byte_offset_to_char_index(text: &str, byte_offset: usize) -> usize {
     count
 }
 
-/// Converts a Unicode scalar (`char`) index within `text` back to a valid UTF-8 byte offset.
-#[inline]
-pub fn char_index_to_byte_offset(text: &str, char_index: usize) -> usize {
-    text.char_indices()
-        .nth(char_index)
-        .map_or(text.len(), |(byte_idx, _)| byte_idx)
-}
+pub use nve_tables::char_index_to_byte_offset;

@@ -15,7 +15,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 
-use super::dom::report;
+use crate::wasm_dom_probe::report;
 
 /// Rows (two focus groups, one explicit `data-nve-next-down`, a disabled and an invisible
 /// button), an ARIA tablist, a native `<select>` beside a button, a modal `<dialog>` with

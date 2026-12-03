@@ -46,7 +46,9 @@ pub struct BackendSubmodule {
 
 const HEADLESS: &str = "headless";
 const SKIA: &str = "skia";
+const SKIA_DESKTOP: &str = "skia-desktop";
 const WEB: &str = "web";
+const WEB_RUNTIME: &str = "web-runtime";
 
 const fn render(krate: &'static str, path: &'static str, why: &'static str) -> BackendSubmodule {
     BackendSubmodule { krate, path, kind: SubmoduleKind::Rendering, why }
@@ -80,6 +82,20 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     glue(SKIA, "scroll_physics.rs", "momentum and overscroll stepping for the Skia scroll containers"),
     infra(SKIA, "table_system.rs", "SkiaTableSystem: the paint seam module leaves register into"),
     render(SKIA, "text/", "text shaping, paragraph layout, caching and TextInput display-list emission"),
+    glue(SKIA_DESKTOP, "a11y.rs", "injectable semantic tree bridge trait for desktop hosts"),
+    glue(SKIA_DESKTOP, "app/", "desktop app adapters, frame/event dispatch and staged hot-reload slots"),
+    infra(SKIA_DESKTOP, "debug_overlay.rs", "injectable debug overlay hook seam for desktop sessions"),
+    glue(SKIA_DESKTOP, "drag/", "desktop pointer drag-and-drop hit routing and OS file-drop glue"),
+    glue(SKIA_DESKTOP, "host/", "DesktopWindowHost, SurfaceWindow lifecycle, event loop and host bridge seams"),
+    glue(SKIA_DESKTOP, "input/", "desktop pointer/focus coordination, IME sync and text-input editing"),
+    glue(SKIA_DESKTOP, "key/", "desktop keycode translation, shortcut dispatch and keydown routing"),
+    infra(SKIA_DESKTOP, "lib.rs", "crate root: DesktopSession, DesktopWindowHost and host bridge seams"),
+    glue(SKIA_DESKTOP, "macos_bundle.rs", "macOS app bundle activation and main-menu bootstrap glue"),
+    glue(SKIA_DESKTOP, "pointer/", "winit pointer press, move, hover, capture and cursor dispatch"),
+    glue(SKIA_DESKTOP, "scroll/", "winit scroll input translation and vsync momentum scroll stepping"),
+    render(SKIA_DESKTOP, "session/", "DesktopSession lifecycle, viewport sizing, GPU binding and rasterization"),
+    render(SKIA_DESKTOP, "surface/", "swapchain presentation, HiDPI sizing, vsync, recovery and macOS observers"),
+    infra(SKIA_DESKTOP, "text_exchange.rs", "injectable text cut/copy/paste exchange seam for desktop text editing"),
     glue(WEB, "aria.rs", "emits ARIA attributes for SSR and the live DOM without optional modules"),
     render(WEB, "css/", "CSS emission, stylesheets, responsive rules and state rule builders for SSR and live DOM"),
     glue(WEB, "document_host/", "per-document stylesheet cascade, key routing, id scoping and typed byte channels"),
@@ -95,6 +111,13 @@ pub const BACKEND_SUBMODULES: &[BackendSubmodule] = &[
     infra(WEB, "table/", "WebTableSystem registry, commit context and SSR seam module leaves register into"),
     glue(WEB, "visual_viewport.rs", "visualViewport soft-keyboard inset tracking"),
     glue(WEB, "wasm/", "wasm32 live DOM reconciliation, moves, focus recovery, microtasks and scroll sync"),
+    infra(WEB_RUNTIME, "host/", "Direct-FFI host environment state, async slot slab and wasm32 event drain"),
+    infra(WEB_RUNTIME, "lib.rs", "crate root: WebAppSession, WebSurfaceController and web runtime seams"),
+    glue(WEB_RUNTIME, "multi_window.rs", "multi-surface browser popup specification and WindowManager host"),
+    glue(WEB_RUNTIME, "pairing.rs", "NveWireFrame v2 pairing state machine and remote frame session"),
+    infra(WEB_RUNTIME, "session/", "cross-target WebAppSession, WebSessionApp seam, host bridge and hot reload"),
+    glue(WEB_RUNTIME, "wake/", "bounded async task wake scheduler with microtask/macrotask yielding"),
+    glue(WEB_RUNTIME, "wasm/", "wasm32 multi-surface registry, controllers, popups, snapshots, pairing and SSR"),
 ];
 
 fn display(krate: &str, path: &str) -> String {

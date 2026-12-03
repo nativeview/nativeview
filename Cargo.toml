@@ -24,7 +24,9 @@ members = [
     "packages/core/wire",
     "packages/backends/headless",
     "packages/backends/skia",
+    "packages/backends/skia-desktop",
     "packages/backends/web",
+    "packages/backends/web-runtime",
     "packages/framework/ui",
     "packages/framework/router",
     "packages/framework/rpc",
@@ -197,7 +199,9 @@ nve-mdx = { version = "0.1.0", path = "packages/framework/mdx" }
 nve-docs = { version = "0.1.0", path = "packages/framework/docs" }
 nve-backend-headless = { version = "0.1.0", path = "packages/backends/headless" }
 nve-backend-skia = { version = "0.1.0", path = "packages/backends/skia" }
+nve-backend-skia-desktop = { version = "0.1.0", path = "packages/backends/skia-desktop" }
 nve-backend-web = { version = "0.1.0", path = "packages/backends/web" }
+nve-backend-web-runtime = { version = "0.1.0", path = "packages/backends/web-runtime" }
 nve-accessibility = { version = "0.1.0", path = "packages/modules/accessibility" }
 nve-accessibility-windows = { version = "0.1.0", path = "packages/modules/accessibility/windows" }
 nve-app-scene = { version = "0.1.0", path = "packages/modules/app-scene" }

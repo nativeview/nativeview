@@ -1,0 +1,179 @@
+//! Owned host-callback bridge slot & `NVE_IFACE_HOST = 5` / `NVE_IFACE_DIRECT_HOST = 6`
+//! binding methods for [`WebAppSession`].
+//!
+//! Enforces strict teardown ordering: `WebSessionApp::bind_host(None)` ALWAYS runs before the
+//! pinned [`HostCallbackBridge`] is dropped, preventing any dangling `host_ctx` window.
+
+use nve_abi::{HostServiceId, NveDirectHostEnv, NveHostCallbacks};
+use nve_backend_web::WebBackend;
+use nve_engine::{BackendError, FrameTiming};
+use nve_host_services::{HostCallbackBridge, HostServiceProvider};
+
+use crate::host_direct::{WebDirectCompletion, WebDirectEvent};
+use crate::session::WebAppSession;
+
+/// Defers `WebAppSession::unbind_host()` across microtask/macrotask boundaries when teardown
+/// happens re-entrantly while `session` is mutably borrowed on the call stack.
+#[cfg(target_arch = "wasm32")]
+pub fn defer_session_unbind_host(
+    session: std::rc::Rc<std::cell::RefCell<WebAppSession>>,
+    attempt: u8,
+) {
+    const MAX_ATTEMPTS: u8 = 16;
+    if attempt >= MAX_ATTEMPTS {
+        return;
+    }
+    let owner_key = std::rc::Rc::as_ptr(&session) as usize;
+    let task = move || {
+        let unbound = if let Ok(mut guard) = session.try_borrow_mut() {
+            guard.backend_mut().detach_dom();
+            guard.unbind_host();
+            true
+        } else {
+            false
+        };
+        if !unbound {
+            defer_session_unbind_host(session, attempt.saturating_add(1));
+        }
+    };
+    if attempt < 4 {
+        nve_backend_web::microtask::enqueue_microtask(owner_key, task);
+    } else {
+        nve_backend_web::microtask::enqueue_macrotask(owner_key, task);
+    }
+}
+
+/// Type-erased pinned host-bridge owner held by [`WebAppSession`] so `Drop` unbinds the app
+/// before releasing the underlying `HostCallbackBridge<P>` allocation.
+pub trait OwnedHostBridge: 'static {
+    fn cancel_before_drop(&mut self) {}
+    fn register_web_systems(&self, _backend: &mut WebBackend) {}
+}
+
+struct GenericBridgeOwner<P: HostServiceProvider> {
+    _bridge: HostCallbackBridge<P>,
+}
+
+impl<P: HostServiceProvider + 'static> OwnedHostBridge for GenericBridgeOwner<P> {}
+
+impl WebAppSession {
+    /// Binds or unbinds raw `NVE_IFACE_HOST = 5` C-ABI callbacks onto the active app.
+    pub fn bind_host(&mut self, callbacks: Option<NveHostCallbacks>) -> bool {
+        let _ = self.app.bind_direct_host(None);
+        let dirty = self.app.bind_host(callbacks);
+        if let Some(mut bridge) = self.host_bridge.take() {
+            bridge.cancel_before_drop();
+        }
+        dirty
+    }
+
+    /// Binds or unbinds raw `NVE_IFACE_DIRECT_HOST = 6` onto the active app.
+    pub fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) -> bool {
+        self.app.bind_direct_host(env)
+    }
+
+    /// Binds an owned [`HostCallbackBridge`] onto this session via `NVE_IFACE_HOST = 5`,
+    /// guaranteeing the app is unbound before the bridge drops.
+    pub fn bind_host_bridge<P: HostServiceProvider + 'static>(
+        &mut self,
+        bridge: HostCallbackBridge<P>,
+    ) -> bool {
+        let callbacks = bridge.callbacks();
+        let _ = self.app.bind_direct_host(None);
+        let dirty = self.app.bind_host(Some(callbacks));
+        if let Some(mut old) = self
+            .host_bridge
+            .replace(Box::new(GenericBridgeOwner { _bridge: bridge }))
+        {
+            old.cancel_before_drop();
+        }
+        dirty
+    }
+
+    /// Binds both `NVE_IFACE_HOST = 5` callbacks and `NVE_IFACE_DIRECT_HOST = 6` env backed by
+    /// a custom [`OwnedHostBridge`], registering its web table systems onto `self.backend`.
+    pub fn bind_owned_host_bridge(
+        &mut self,
+        callbacks: NveHostCallbacks,
+        direct_env: NveDirectHostEnv,
+        owner: Box<dyn OwnedHostBridge>,
+    ) -> bool {
+        owner.register_web_systems(&mut self.backend);
+        let dirty_host = self.app.bind_host(Some(callbacks));
+        let dirty_direct = self.app.bind_direct_host(Some(direct_env));
+        if let Some(mut old) = self.host_bridge.replace(owner) {
+            old.cancel_before_drop();
+        }
+        dirty_host || dirty_direct
+    }
+
+    /// Unbinds `NVE_IFACE_DIRECT_HOST = 6` and `NVE_IFACE_HOST = 5` from the app, runs any
+    /// installed cleanup hook, cancels pending async host calls, and drops the owned bridge.
+    pub fn unbind_host(&mut self) {
+        if let Some(hook) = self.on_unbind.as_mut() {
+            hook(&mut self.backend);
+        }
+        let _ = self.app.bind_direct_host(None);
+        let _ = self.app.bind_host(None);
+        if let Some(mut bridge) = self.host_bridge.take() {
+            bridge.cancel_before_drop();
+        }
+    }
+
+    /// Dispatches a canonical `NveHostEventBatch` (`NVHB` v1) byte buffer to the app via
+    /// `NVE_IFACE_HOST = 5`, rendering an incremental frame if the app updated state.
+    pub fn dispatch_host_events(
+        &mut self,
+        batch: &[u8],
+    ) -> Result<Option<FrameTiming>, BackendError> {
+        if !self.app.dispatch_host_events(batch) {
+            return Ok(None);
+        }
+        self.render_and_submit().map(Some)
+    }
+
+    /// Delivers one Direct-FFI push event (`NVE_IFACE_DIRECT_HOST = 6`) to the app, rendering an
+    /// incremental frame if the app updated state.
+    pub fn dispatch_direct_event(
+        &mut self,
+        service_id: HostServiceId,
+        event_id: u32,
+        flags: u32,
+        payload: &[u8],
+    ) -> Result<Option<FrameTiming>, BackendError> {
+        if !self
+            .app
+            .dispatch_direct_event(service_id, event_id, flags, payload)
+        {
+            return Ok(None);
+        }
+        self.render_and_submit().map(Some)
+    }
+
+    /// Dispatches drained Direct-FFI completions and push events, committing at most one
+    /// incremental frame if any item dirtied app state.
+    pub fn dispatch_direct_items(
+        &mut self,
+        completions: &[WebDirectCompletion],
+        events: &[WebDirectEvent],
+    ) -> Result<Option<FrameTiming>, BackendError> {
+        let mut dirty = false;
+        for c in completions {
+            dirty |= self
+                .app
+                .dispatch_direct_completion(c.local_req_id, c.status, &c.payload);
+        }
+        for ev in events {
+            dirty |= self.app.dispatch_direct_event(
+                ev.service_id,
+                ev.event_id,
+                ev.flags,
+                &ev.payload,
+            );
+        }
+        if !dirty {
+            return Ok(None);
+        }
+        self.render_and_submit().map(Some)
+    }
+}

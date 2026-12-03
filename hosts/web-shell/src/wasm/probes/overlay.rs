@@ -17,7 +17,7 @@ use nve_ui::prelude::*;
 use wasm_bindgen::prelude::*;
 
 use crate::session::WebAppSession;
-use super::dom::{check, query, report};
+use crate::wasm_dom_probe::{check, query, report};
 
 #[wasm_bindgen(inline_js = "
 export function nve_probe_overlay_click(el, x, y) {

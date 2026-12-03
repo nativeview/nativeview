@@ -14,6 +14,11 @@ pub fn register_web_systems(registry: &mut nve_backend_web::WebTableRegistry) {
 
 mod detail;
 mod panels;
+pub mod query_stream_state;
+#[cfg(all(target_arch = "wasm32", feature = "browser"))]
+pub mod wasm_query_stream;
+#[cfg(all(target_arch = "wasm32", feature = "browser"))]
+pub mod browser;
 
 use dioxus_core::EventHandler;
 use nve_dioxus::prelude::*;

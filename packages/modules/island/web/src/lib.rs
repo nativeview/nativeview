@@ -20,7 +20,15 @@ use nve_island::Island;
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
 #[cfg(target_arch = "wasm32")]
+mod controller;
+#[cfg(target_arch = "wasm32")]
 mod loader;
+#[cfg(target_arch = "wasm32")]
+mod progressive;
+#[cfg(target_arch = "wasm32")]
+pub use controller::{ClearIslandStorageFn, IslandController, IslandMountHandle, MountIslandFn};
+#[cfg(target_arch = "wasm32")]
+pub use progressive::ProgressiveIslandHost;
 
 #[cfg(target_arch = "wasm32")]
 static NEXT_OWNER_ID: AtomicU32 = AtomicU32::new(1);

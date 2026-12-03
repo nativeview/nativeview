@@ -204,9 +204,9 @@ fn web_surface_event_ownership_enforces_mount_root_boundaries() {
     );
     require_contains(
         idx,
-        "hosts/web-shell/src/wasm/inspector.rs",
+        "packages/modules/inspector/web/src/shortcut.rs",
         &["MOUNT_ROOT_SELECTOR"],
-        "[INV:web-surface-event-ownership] wasm_inspector.rs must match MOUNT_ROOT_SELECTOR",
+        "[INV:web-surface-event-ownership] inspector/web shortcut.rs must match MOUNT_ROOT_SELECTOR",
         &mut violations,
     );
     assert_no_violations(

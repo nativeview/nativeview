@@ -3024,6 +3024,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-backend-skia-desktop"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "crossbeam-channel",
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-dioxus",
+ "nve-engine",
+ "nve-host-services",
+ "nve-interop",
+ "nve-layout",
+ "nve-runtime",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-wire",
+ "skia-safe",
+ "softbuffer",
+ "tungstenite",
+ "winit",
+]
+
+[[package]]
 name = "nve-backend-web"
 version = "0.1.0"
 dependencies = [
@@ -3040,6 +3064,26 @@ dependencies = [
  "nve-store",
  "nve-tables",
  "nve-test-support",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
+name = "nve-backend-web-runtime"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "js-sys",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-dioxus",
+ "nve-engine",
+ "nve-host-services",
+ "nve-interop",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "nve-wire-core",
  "wasm-bindgen",
  "web-sys",
 ]
@@ -3551,17 +3595,21 @@ dependencies = [
 name = "nve-example-issues-client"
 version = "0.1.0"
 dependencies = [
+ "base64",
  "dioxus-core",
  "dioxus-core-macro",
  "dioxus-signals",
  "nve-backend-web",
  "nve-dioxus",
  "nve-example-issues-api",
+ "nve-http-web",
  "nve-query",
  "nve-query-dioxus",
  "nve-rpc",
  "nve-ui",
  "nve-web-html-web",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -3642,9 +3690,13 @@ dependencies = [
  "nve-svg-web",
  "nve-system-env",
  "nve-tables",
+ "nve-tv",
+ "nve-tv-web",
  "nve-ui",
  "nve-web-html",
  "nve-web-html-web",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -3913,6 +3965,7 @@ version = "0.1.0"
 dependencies = [
  "criterion",
  "js-sys",
+ "nve-abi",
  "nve-backend-web",
  "nve-island",
  "nve-store",
@@ -4236,11 +4289,11 @@ version = "0.1.0"
 dependencies = [
  "accesskit",
  "accesskit_winit",
- "crossbeam-channel",
  "nve-abi",
  "nve-accessibility",
  "nve-app-scene",
  "nve-backend-skia",
+ "nve-backend-skia-desktop",
  "nve-camera",
  "nve-camera-skia",
  "nve-canvas",
@@ -4269,7 +4322,6 @@ dependencies = [
  "nve-system-env",
  "nve-tables",
  "nve-wire",
- "softbuffer",
  "tungstenite",
  "winit",
 ]
@@ -4774,7 +4826,6 @@ dependencies = [
 name = "nve-web-shell"
 version = "0.1.0"
 dependencies = [
- "base64",
  "bytes",
  "dioxus-core",
  "dioxus-core-macro",
@@ -4783,6 +4834,7 @@ dependencies = [
  "nve-app-scene",
  "nve-app-scene-web",
  "nve-backend-web",
+ "nve-backend-web-runtime",
  "nve-blur-web",
  "nve-camera",
  "nve-camera-web",
@@ -4805,11 +4857,10 @@ dependencies = [
  "nve-inspector-web",
  "nve-interop",
  "nve-island",
+ "nve-island-web",
  "nve-linking",
  "nve-linking-web",
  "nve-motion-web",
- "nve-query",
- "nve-query-dioxus",
  "nve-rpc",
  "nve-store",
  "nve-studio-workspace",
@@ -4819,7 +4870,6 @@ dependencies = [
  "nve-tables",
  "nve-test-support",
  "nve-timer",
- "nve-tv",
  "nve-tv-web",
  "nve-ui",
  "nve-video",
@@ -4829,7 +4879,6 @@ dependencies = [
  "nve-webview",
  "nve-webview-web",
  "nve-wire",
- "nve-wire-core",
  "talc",
  "tungstenite",
  "wasm-bindgen",

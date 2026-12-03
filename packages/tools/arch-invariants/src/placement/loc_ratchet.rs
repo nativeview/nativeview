@@ -30,8 +30,10 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/headless", 501),
     ("packages/backends/qt", 6_370),
     ("packages/backends/skia", 19_450),
+    ("packages/backends/skia-desktop", 10_850),
     ("packages/backends/swiftui", 6_538),
     ("packages/backends/web", 14_985),
+    ("packages/backends/web-runtime", 4_000),
     ("packages/backends/windows", 4_887),
 ];
 
@@ -43,9 +45,9 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/nitro-ui-kit", 130),
     ("hosts/qt-shell", 268),
     ("hosts/rn-kit", 120),
-    ("hosts/skia-shell", 11_165),
+    ("hosts/skia-shell", 985),
     ("hosts/web-kit", 150),
-    ("hosts/web-shell", 7_350),
+    ("hosts/web-shell", 995),
     ("hosts/windows-shell", 678),
     ("packages/core/host-cxx", 9_382),
     ("packages/core/host-dart", 5_249),

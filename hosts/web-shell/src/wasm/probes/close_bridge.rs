@@ -32,7 +32,7 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 
 use crate::session::WebAppSession;
-use super::dom::{
+use crate::wasm_dom_probe::{
     ProbeResult, body, check, commit, document, matches, new_store, query, report,
 };
 

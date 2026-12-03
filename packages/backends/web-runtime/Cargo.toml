@@ -1,0 +1,40 @@
+[package]
+name = "nve-backend-web-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Module-free browser & mirror-DOM web session, multi-window, pairing, snapshot, and async wake runtime for Native View Engine."
+
+[features]
+default = []
+# Dev hot-reload WebSocket (`HotPatchMsg`) and `NveWireFrame` pairing client.
+dev = []
+# Popup windows + `BroadcastChannel` window sync (`nve-interop` WindowManager).
+multi-window = []
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-backend-web = { workspace = true }
+nve-dioxus = { workspace = true }
+nve-engine = { workspace = true }
+nve-host-services = { workspace = true }
+nve-interop = { workspace = true }
+nve-store = { workspace = true }
+nve-tables = { workspace = true }
+nve-wire-core = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+wasm-bindgen = { workspace = true }
+web-sys = { workspace = true, features = ["BinaryType", "BroadcastChannel", "CloseEvent", "Document", "Element", "ErrorEvent", "Event", "History", "Location", "MessageEvent", "NodeList", "Performance", "ResizeObserver", "Storage", "VisibilityState", "WebSocket", "Window", "console"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+criterion = { workspace = true }
+nve-test-support = { workspace = true }
+
+[[bench]]
+name = "web_runtime_bench"
+harness = false
+
+[lints]
+workspace = true

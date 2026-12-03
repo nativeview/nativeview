@@ -23,7 +23,6 @@ yoga = ["dep:nve-layout-yoga"]
 nve-abi = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
-nve-canvas = { workspace = true }
 nve-canvas-skia = { workspace = true }
 nve-charts-skia = { workspace = true }
 nve-gauge-skia = { workspace = true }
@@ -35,6 +34,7 @@ nve-runtime = { workspace = true }
 nve-layout = { workspace = true }
 nve-layout-yoga = { workspace = true, optional = true }
 nve-backend-skia = { workspace = true }
+nve-backend-skia-desktop = { workspace = true }
 nve-inspector-skia = { workspace = true }
 nve-interop = { workspace = true }
 nve-wire = { workspace = true, features = ["client"] }
@@ -53,9 +53,6 @@ nve-accessibility = { workspace = true }
 accesskit = { workspace = true }
 accesskit_winit = { workspace = true }
 winit = { workspace = true }
-softbuffer = { workspace = true }
-tungstenite = { workspace = true }
-crossbeam-channel = { workspace = true }
 
 # Enable each host OS's native hardware GPU backend by default (use `--backend cpu` at runtime
 # for CPU/softbuffer; `nve-backend-skia` itself stays pure-CPU by default).
@@ -69,9 +66,11 @@ nve-backend-skia = { workspace = true, features = ["skia-d3d"] }
 nve-backend-skia = { workspace = true, features = ["skia-vulkan"] }
 
 [dev-dependencies]
+nve-canvas = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-example-kitchen-sink = { path = "../../examples/kitchen-sink" }
 nve-wire = { workspace = true, features = ["client", "server"] }
+tungstenite = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,0 +1,340 @@
+//! Cross-target Web shell session ([`WebAppSession`]), hot-reload dispatch (`HotReloadAction`,
+//! feature `dev`), and canonical 0ms snapshot capture.
+
+use nve_abi::{xxh64, EventBatchBuf, EventFlags, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
+use nve_backend_web::{SsrDocumentOptions, SsrOutput, WebBackend, WebSnapshotPayload, WebTableRegistry};
+use nve_dioxus::DioxusSurface;
+use nve_engine::{BackendError, FrameTiming, StoreBackend, Viewport};
+use nve_store::NodeStore;
+
+use crate::session_app::{DioxusWebApp, WebSessionApp};
+use crate::session_host::OwnedHostBridge;
+
+pub mod app;
+pub mod host_bridge;
+#[cfg(feature = "dev")]
+pub mod hot_reload;
+
+/// Surface ID of the first (primary) app mounted into the page.
+pub const DEFAULT_SURFACE_ID: SurfaceId = SurfaceId::ROOT;
+
+/// Result of one bounded [`WebAppSession::pump_async_work_with`] tick.
+#[derive(Debug, Clone, Copy)]
+pub struct AsyncPumpOutcome {
+    /// Timing of the last rendered frame during this pump tick, if any work rendered.
+    pub timing: Option<FrameTiming>,
+    /// `true` when the per-tick pump cap (`MAX_PUMPS`) was reached while async work may still be
+    /// pending; browser hosts must yield to paint and continue via a macrotask (`setTimeout(0)`).
+    pub hit_cap: bool,
+}
+
+/// Optional host cleanup hook invoked before unbinding/dropping a [`WebAppSession`].
+pub type SessionCleanupHook = Box<dyn FnMut(&mut WebBackend)>;
+
+/// Cross-target session binding any [`WebSessionApp`] directly to a [`WebBackend`].
+///
+/// Runs identically in browser WASM (`web-dom-wasm`) and in host unit tests (`web-dom-mirror`).
+pub struct WebAppSession {
+    surface_id: SurfaceId,
+    frame_id: FrameId,
+    // Field order is load-bearing: `app` MUST drop before `host_bridge` (and `Drop` explicitly
+    // unbinds `app` first) so the app never observes a dangling `host_ctx` pointer.
+    pub(crate) app: Box<dyn WebSessionApp>,
+    pub(crate) host_bridge: Option<Box<dyn OwnedHostBridge>>,
+    pub(crate) on_unbind: Option<SessionCleanupHook>,
+    pub(crate) backend: WebBackend,
+}
+
+impl Drop for WebAppSession {
+    fn drop(&mut self) {
+        self.unbind_host();
+    }
+}
+
+impl WebAppSession {
+    /// Hosts a Dioxus `surface`; `register` installs its app family's web plugins (the same
+    /// function its SSR server calls), so client and server resolve identical tags.
+    pub fn new(
+        surface_id: SurfaceId,
+        surface: DioxusSurface,
+        register: fn(&mut WebTableRegistry),
+        backend: WebBackend,
+        viewport: Viewport,
+    ) -> Self {
+        Self::with_app(
+            surface_id,
+            Box::new(DioxusWebApp::new(surface, register)),
+            backend,
+            viewport,
+        )
+    }
+
+    /// Hosts any [`WebSessionApp`] implementation on `backend`.
+    pub fn with_app(
+        surface_id: SurfaceId,
+        app: Box<dyn WebSessionApp>,
+        mut backend: WebBackend,
+        viewport: Viewport,
+    ) -> Self {
+        app.register_web_systems(&mut backend);
+        backend.set_viewport(surface_id, viewport);
+        Self {
+            surface_id,
+            frame_id: FrameId::ZERO,
+            app,
+            host_bridge: None,
+            on_unbind: None,
+            backend,
+        }
+    }
+
+    /// Installs an optional host-side cleanup hook invoked on [`Self::unbind_host`] and [`Drop`].
+    pub fn set_on_unbind(&mut self, hook: Option<SessionCleanupHook>) {
+        self.on_unbind = hook;
+    }
+
+    pub fn surface_id(&self) -> SurfaceId {
+        self.surface_id
+    }
+
+    pub fn app(&self) -> &dyn WebSessionApp {
+        self.app.as_ref()
+    }
+
+    pub fn app_mut(&mut self) -> &mut dyn WebSessionApp {
+        self.app.as_mut()
+    }
+
+    pub fn app_slug(&self) -> Option<&'static str> {
+        self.app.app_slug()
+    }
+
+    pub fn schema_version(&self) -> u32 {
+        self.app.schema_version()
+    }
+
+    /// Applies the active backend viewport layout event before Frame 0 for apps that consume it.
+    pub fn apply_initial_viewport(&mut self) {
+        let vp = self.backend.viewport();
+        self.app.apply_initial_viewport(self.surface_id, vp);
+    }
+
+    /// Replaces the pre-frame backend and installs the live browser viewport once hydration vs.
+    /// clean mount has been decided.
+    pub fn replace_backend_with_viewport(&mut self, mut backend: WebBackend, viewport: Viewport) {
+        self.app.register_web_systems(&mut backend);
+        if let Some(bridge) = &self.host_bridge {
+            bridge.register_web_systems(&mut backend);
+        }
+        backend.set_viewport(self.surface_id, viewport);
+        self.backend = backend;
+    }
+
+    pub fn backend(&self) -> &WebBackend {
+        &self.backend
+    }
+
+    pub fn backend_mut(&mut self) -> &mut WebBackend {
+        &mut self.backend
+    }
+
+    pub fn store(&self) -> &NodeStore {
+        self.app.store()
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.app.store().live_nodes().count()
+    }
+
+    pub fn render_html(&self) -> String {
+        self.backend.render_html(self.app.store())
+    }
+
+    pub fn render_ssr(&self) -> SsrOutput {
+        self.backend.render_ssr(self.app.store())
+    }
+
+    pub fn render_ssr_document(&self, opts: &SsrDocumentOptions) -> String {
+        self.backend.render_ssr_document(self.app.store(), opts)
+    }
+
+    /// Captures the app's binary state payload, if supported.
+    pub fn snapshot_state(&mut self) -> Option<Vec<u8>> {
+        self.app.snapshot_state()
+    }
+
+    /// Restores the app's binary state payload, returning `true` on success.
+    pub fn try_restore_state(&mut self, bytes: &[u8]) -> bool {
+        self.app.try_restore_state(bytes)
+    }
+
+    /// Computes a fast XXH64 fingerprint of `(state_bytes, viewport, scroll_offsets)` so
+    /// debounced & lifecycle snapshot hooks skip redundant work when state has not changed.
+    pub fn snapshot_fingerprint(&mut self, scroll_offsets: &[(u32, u32)]) -> Option<(Vec<u8>, u64)> {
+        let state_bytes = self.snapshot_state()?;
+        let vp = self.backend.viewport();
+        let mut buf = Vec::with_capacity(state_bytes.len() + 12 + scroll_offsets.len() * 8);
+        buf.extend_from_slice(&state_bytes);
+        buf.extend_from_slice(&vp.width.to_bits().to_le_bytes());
+        buf.extend_from_slice(&vp.height.to_bits().to_le_bytes());
+        for &(idx, top) in scroll_offsets {
+            buf.extend_from_slice(&idx.to_le_bytes());
+            buf.extend_from_slice(&top.to_le_bytes());
+        }
+        let hash = xxh64(&buf, 0);
+        Some((state_bytes, hash))
+    }
+
+    /// Captures binary state + a **canonical Frame-0 SSR snapshot** whose `data-nve-id`s,
+    /// `data-nve-ssr-hash`, and `rule_hashes` match fresh restored Frame-0 WASM boot bit-for-bit.
+    pub fn capture_canonical_snapshot(
+        &mut self,
+        scroll_offsets: Vec<(u32, u32)>,
+    ) -> Option<(Vec<u8>, WebSnapshotPayload)> {
+        let state_bytes = self.snapshot_state()?;
+        let payload = self.render_canonical_snapshot_for_state(&state_bytes, scroll_offsets)?;
+        Some((state_bytes, payload))
+    }
+
+    /// Renders a canonical Frame-0 [`WebSnapshotPayload`] from pre-captured `state_bytes`.
+    pub fn render_canonical_snapshot_for_state(
+        &self,
+        state_bytes: &[u8],
+        scroll_offsets: Vec<(u32, u32)>,
+    ) -> Option<WebSnapshotPayload> {
+        let surface_id = self.surface_id;
+        let viewport = self.backend.viewport();
+        let schema_version = self.schema_version();
+        let canonical_app = self
+            .app
+            .build_canonical_for_state(surface_id, viewport, state_bytes)?;
+        let mut canonical = Self::with_app(surface_id, canonical_app, WebBackend::new(), viewport);
+        canonical.render_initial().ok()?;
+        let ssr = canonical.render_ssr();
+        Some(WebSnapshotPayload::from_ssr(&ssr, schema_version, scroll_offsets))
+    }
+
+    /// Renders and mounts the initial frame.
+    pub fn render_initial(&mut self) -> Result<FrameTiming, BackendError> {
+        self.render_and_submit()
+    }
+
+    /// Updates `WebBackend`'s viewport and dispatches `LayoutEvent::Layout` on `ROOT_NODE_ID`,
+    /// re-rendering immediately if the application changed responsive layout.
+    pub fn resize_viewport(
+        &mut self,
+        viewport: Viewport,
+    ) -> Result<Option<FrameTiming>, BackendError> {
+        let surface_id = self.surface_id;
+        self.backend.set_viewport(surface_id, viewport);
+        if !(viewport.width.is_finite()
+            && viewport.height.is_finite()
+            && viewport.width > 0.0
+            && viewport.height > 0.0)
+        {
+            return Ok(None);
+        }
+        let mut batch = EventBatchBuf::with_capacity(1, 0);
+        batch.push_layout(
+            surface_id,
+            ROOT_NODE_ID,
+            TimestampUs::ZERO,
+            0.0,
+            0.0,
+            viewport.width,
+            viewport.height,
+        );
+        let timing = if self.dispatch_app_events(batch.as_validated()) {
+            Some(self.render_and_submit()?)
+        } else {
+            None
+        };
+        Ok(timing)
+    }
+
+    /// Dispatches a `keydown` event on `ROOT_NODE_ID` and commits an incremental frame if handled.
+    pub fn dispatch_keydown(
+        &mut self,
+        key: &str,
+        meta: bool,
+        ctrl: bool,
+    ) -> Result<Option<FrameTiming>, BackendError> {
+        let surface_id = self.surface_id;
+        let mut batch = EventBatchBuf::with_capacity(1, 0);
+        batch.push_key_down(
+            surface_id,
+            ROOT_NODE_ID,
+            TimestampUs::ZERO,
+            key,
+            "",
+            EventFlags::from_modifiers(meta, ctrl, false, false, false),
+            0,
+        );
+        if !self.dispatch_app_events(batch.as_validated()) {
+            return Ok(None);
+        }
+        self.render_and_submit().map(Some)
+    }
+
+    /// Drains pending DOM events, dispatches them to the app, and commits an incremental frame if handled.
+    pub fn pump_events(&mut self) -> Result<Option<FrameTiming>, BackendError> {
+        let mut events = EventBatchBuf::new();
+        self.backend.drain_events(&mut events);
+        if events.is_empty() {
+            return Ok(None);
+        }
+        let changed = self.dispatch_app_events(events.as_validated());
+        if !changed {
+            return Ok(None);
+        }
+        self.render_and_submit().map(Some)
+    }
+
+    /// Polls ready Dioxus async tasks/effects and renders incremental frames until the scheduler
+    /// rests with `waker` armed, bounded to avoid starving browser painting.
+    pub fn pump_async_work_with<F: FnMut()>(
+        &mut self,
+        waker: &core::task::Waker,
+        mut on_before_poll: F,
+    ) -> Result<AsyncPumpOutcome, BackendError> {
+        const MAX_PUMPS: usize = 8;
+        let mut last = None;
+        let mut hit_cap = true;
+        for _ in 0..MAX_PUMPS {
+            on_before_poll();
+            if !self.app.poll_work(waker) {
+                hit_cap = false;
+                break;
+            }
+            last = Some(self.render_and_submit()?);
+        }
+        Ok(AsyncPumpOutcome {
+            timing: last,
+            hit_cap,
+        })
+    }
+
+    fn dispatch_app_events(&mut self, events: nve_abi::ValidatedEvents<'_>) -> bool {
+        let changed = self.app.dispatch_events(events);
+        self.backend
+            .report_key_unconsumed(self.app.take_unconsumed_key());
+        changed
+    }
+
+    pub fn render_and_submit(&mut self) -> Result<FrameTiming, BackendError> {
+        self.frame_id = self.frame_id.next();
+        let frame_id = self.frame_id;
+        let (reconcile_us, stats) = self.app.commit_to_timed(frame_id, &mut self.backend)?;
+        Ok(FrameTiming {
+            frame_id,
+            op_count: stats.op_count,
+            mutation_count: stats.mutation_count,
+            reconcile_us,
+            encode_us: 0,
+            decode_us: stats.decode_us,
+            layout_us: stats.layout_us,
+            diff_us: stats.diff_us,
+            mount_us: stats.mount_us,
+        })
+    }
+}

@@ -654,3 +654,118 @@ fn host_appearance_events_reach_both_apps_and_rerender_only_on_change() {
         .expect("re-dispatch")
         .is_none());
 }
+
+#[cfg(all(
+    feature = "app-studio",
+    feature = "app-kitchen-sink",
+    feature = "multi-window"
+))]
+#[test]
+fn multi_surface_web_host_isolates_sessions_cascades_popovers_and_applies_typed_commands() {
+    use nve_interop::{
+        SurfacePresentation, WindowCommand, WindowDescriptor, WindowLifecycleEvent, WindowRect,
+    };
+    use crate::{PopupWindowError, PopupWindowSpec, WebMultiWindowHost};
+
+    let mut host = WebMultiWindowHost::new();
+
+    let s1 = SurfaceId::ROOT;
+    let s2 = SurfaceId::new(2, 0);
+    let s3 = SurfaceId::new(3, 0);
+
+    assert!(matches!(
+        host.mount_surface(
+            SurfaceId::new(0, 1),
+            WebAppSession::new_kitchen_sink(s1, WebBackend::new(), Viewport::default()),
+            SurfacePresentation::PrimaryWindow(WindowDescriptor::default()),
+        ),
+        Err(PopupWindowError::InvalidSurfaceId)
+    ));
+
+    let mut studio = WebAppSession::new_studio_workspace(s1, WebBackend::new(), Viewport::default());
+    studio.render_initial().unwrap();
+    let mut kitchen_sink =
+        WebAppSession::new_kitchen_sink(s2, WebBackend::new(), Viewport::default());
+    kitchen_sink.render_initial().unwrap();
+
+    let h1 = host
+        .mount_surface(
+            s1,
+            studio,
+            SurfacePresentation::PrimaryWindow(WindowDescriptor::new("Studio", 1280.0, 800.0)),
+        )
+        .unwrap();
+    let spec2 = PopupWindowSpec::new(s2, "Kitchen Sink Popup", 420, 360).unwrap();
+    let h2 = host
+        .mount_surface(s2, kitchen_sink, spec2.to_presentation(Some(s1)))
+        .unwrap();
+
+    let mut popover =
+        WebAppSession::new_kitchen_sink(s3, WebBackend::new(), Viewport::default());
+    popover.render_initial().unwrap();
+    let _h3 = host
+        .mount_surface(
+            s3,
+            popover,
+            SurfacePresentation::AnchoredFlyout {
+                anchor: nve_interop::FlyoutAnchor::SurfaceRect {
+                    surface_id: s1,
+                    rect: WindowRect::new(10.0, 10.0, 80.0, 24.0),
+                },
+                sizing: nve_interop::FlyoutSizing::Fixed,
+                preferred_edge: nve_interop::FlyoutEdge::Auto,
+                chrome: nve_interop::FlyoutChrome::FloatingPanel,
+                dismiss: nve_interop::DismissPolicy::Transient,
+                material: nve_interop::SurfaceMaterial::PopoverVibrancy,
+                descriptor: WindowDescriptor::new("Quick Menu", 200.0, 140.0),
+            },
+        )
+        .unwrap();
+
+    assert_eq!(host.active_surface_ids(), vec![s1, s2, s3]);
+    assert!(matches!(
+        host.mount_surface(
+            s1,
+            WebAppSession::new_kitchen_sink(s1, WebBackend::new(), Viewport::default()),
+            SurfacePresentation::PrimaryWindow(WindowDescriptor::default()),
+        ),
+        Err(PopupWindowError::DuplicateSurface(sid)) if sid == s1
+    ));
+
+    let inc_node = host
+        .session(s2)
+        .unwrap()
+        .store()
+        .get_by_test_id("ks-counter-inc")
+        .unwrap_or_else(|e| panic!("{e}"));
+    host.session_mut(s2).unwrap().backend_mut().with_pending_events(|evs| {
+        evs.push_press(s2, inc_node, TimestampUs(1000), 20.0, 20.0);
+    });
+    host.session_mut(s2).unwrap().pump_events().unwrap().unwrap();
+    assert!(host.session(s2).unwrap().render_html().contains("Count: 1"));
+    assert!(host.session(s3).unwrap().render_html().contains("Count: 0"));
+
+    assert_eq!(
+        host.apply_window_commands(&[
+            WindowCommand::SetTitle {
+                surface_id: h2,
+                title: "Counter Synced".into(),
+            },
+            WindowCommand::FocusWindow { surface_id: h1 },
+        ])
+        .unwrap(),
+        2
+    );
+    assert_eq!(host.window_manager().get(h2).unwrap().descriptor.title, "Counter Synced");
+    assert_eq!(host.window_manager().focused_window(), Some(h1));
+
+    let events = host.drain_lifecycle_events();
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, WindowLifecycleEvent::Opened { surface_id, .. } if *surface_id == s2)));
+
+    let removed = host.unmount_surface(s1);
+    assert_eq!(removed, vec![s3, s1]);
+    assert_eq!(host.active_surface_ids(), vec![s2]);
+    assert_eq!(host.surface_count(), 1);
+}

@@ -9,9 +9,13 @@ description = "Cross-platform Dioxus issue-tracker UI shared across Web WASM, Na
 # The issues family's web table plugins (`register_web_systems`), shared by the SSR server and
 # the browser shell so both resolve identical tags.
 web = ["dep:nve-backend-web", "dep:nve-web-html-web"]
+# Browser wasm32 streaming query hydration & `BrowserIssuesRoot` entrypoint.
+browser = ["web", "dep:base64", "dep:nve-http-web", "dep:wasm-bindgen", "dep:web-sys"]
 
 [dependencies]
+base64 = { workspace = true, optional = true }
 nve-backend-web = { workspace = true, optional = true }
+nve-http-web = { workspace = true, optional = true }
 nve-web-html-web = { workspace = true, optional = true }
 nve-example-issues-api = { workspace = true }
 nve-rpc = { workspace = true }
@@ -22,6 +26,10 @@ nve-ui = { workspace = true }
 dioxus-core = { workspace = true }
 dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["Document", "Element", "Event", "Location", "MutationObserver", "MutationObserverInit", "Node", "NodeList", "Window", "console"] }
 
 [lints]
 workspace = true

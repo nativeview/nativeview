@@ -336,8 +336,8 @@ fn web_prevent_default_guard_bans_legacy_hacks_and_preserves_native_browser_keys
     );
 
     let skia_kb_src = idx
-        .read_text("hosts/skia-shell/src/window/key/mod.rs")
-        .expect("read skia-shell keyboard.rs");
+        .read_text("packages/backends/skia-desktop/src/key/mod.rs")
+        .expect("read skia-desktop key/mod.rs");
     assert!(
         !skia_kb_src.contains("fn find_keydown_target("),
         "[INV:web-prevent-default-guard] legacy downward DFS find_keydown_target guess must stay deleted in skia-shell"

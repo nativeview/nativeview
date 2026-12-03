@@ -1,0 +1,542 @@
+//! Internal drag-and-drop (`DragStart`..=`Drop`, 4px slop, `:active` cancellation, ghost pill
+//! overlay, `Escape`/blur abort) and shared [`DragSession`] state for [`DesktopSession`].
+//! External OS file drop handling lives in [`crate::drag_os`].
+
+use std::path::PathBuf;
+
+use nve_abi::{
+    DragDropEvent, DragEventMeta, DragOutcomeFlags, DragPayload, DragSessionId, DragSourceKind,
+    EventBatchBuf, EventFlags, NodeId, TimestampUs,
+};
+use nve_backend_skia::{CursorKind, PaintLayer};
+use nve_store::NodeStore;
+use nve_tables::tables::{DragAcceptMask, DragDrop, DropEffect, TextContent};
+use winit::keyboard::ModifiersState;
+
+use crate::drag_os::{write_ghost_overlay, DragGhostLayer};
+use nve_engine::focus_query::is_subtree_disabled;
+use crate::session::{now_us, DesktopSession};
+use crate::{DesktopApp, DesktopHostError};
+
+pub(crate) mod os;
+#[cfg(test)]
+mod tests;
+
+/// Squared logical-pixel drag activation slop threshold (`4.0 px` Euclidean distance).
+const DRAG_SLOP_SQ: f32 = 16.0;
+
+#[derive(Debug, Clone)]
+pub(crate) enum DragPhase {
+    Idle,
+    Pending {
+        source: NodeId,
+        start_xy: (f32, f32),
+    },
+    ActiveInternal {
+        session_id: DragSessionId,
+        source: NodeId,
+        payload: DragPayload,
+        payload_bytes: Vec<u8>,
+        allowed_effects: u8,
+        active_target: Option<NodeId>,
+        active_effect: DropEffect,
+        ghost_label: String,
+    },
+    ActiveExternal {
+        session_id: DragSessionId,
+        payload: DragPayload,
+        active_target: Option<NodeId>,
+        active_effect: DropEffect,
+    },
+}
+
+/// Per-session drag-and-drop state machine owned by [`DesktopSession`].
+pub(crate) struct DragSession {
+    pub(crate) phase: DragPhase,
+    next_session_id: u32,
+    pub(crate) pending_hovered_files: Vec<PathBuf>,
+    pub(crate) pending_dropped_files: Vec<PathBuf>,
+    pub(crate) events_scratch: EventBatchBuf,
+    ghost_overlay: DragGhostLayer,
+}
+
+impl Default for DragSession {
+    fn default() -> Self {
+        Self {
+            phase: DragPhase::Idle,
+            next_session_id: 0,
+            pending_hovered_files: Vec::new(),
+            pending_dropped_files: Vec::new(),
+            events_scratch: EventBatchBuf::with_capacity(8, 256),
+            ghost_overlay: DragGhostLayer::default(),
+        }
+    }
+}
+
+impl DragSession {
+    pub(crate) fn alloc_session_id(&mut self) -> DragSessionId {
+        self.next_session_id = self.next_session_id.wrapping_add(1).max(1);
+        DragSessionId(self.next_session_id)
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        matches!(
+            self.phase,
+            DragPhase::ActiveInternal { .. } | DragPhase::ActiveExternal { .. }
+        )
+    }
+
+    pub(crate) fn has_pending_os_files(&self) -> bool {
+        !self.pending_hovered_files.is_empty() || !self.pending_dropped_files.is_empty()
+    }
+
+    pub(crate) fn active_cursor(&self) -> Option<CursorKind> {
+        let (target, effect) = match &self.phase {
+            DragPhase::ActiveInternal { active_target, active_effect, .. }
+            | DragPhase::ActiveExternal { active_target, active_effect, .. } => {
+                (*active_target, *active_effect)
+            }
+            DragPhase::Idle | DragPhase::Pending { .. } => return None,
+        };
+        if target.is_none() {
+            return Some(CursorKind::NotAllowed);
+        }
+        Some(match effect {
+            DropEffect::Copy => CursorKind::Copy,
+            DropEffect::Move => CursorKind::Move,
+            DropEffect::Link => CursorKind::Alias,
+            DropEffect::None => CursorKind::NotAllowed,
+        })
+    }
+
+    pub(crate) fn ghost_layer(&self) -> Option<&dyn PaintLayer> {
+        self.ghost_overlay.as_paint_layer()
+    }
+
+    pub(crate) fn clear_ghost(&mut self) {
+        self.ghost_overlay.clear();
+    }
+}
+
+#[inline]
+fn internal_drag_meta(
+    session_id: DragSessionId,
+    source: NodeId,
+    drop_effect: DropEffect,
+    allowed_effects: u8,
+    outcome_flags: DragOutcomeFlags,
+) -> DragEventMeta {
+    DragEventMeta {
+        session_id,
+        source_kind: DragSourceKind::Internal,
+        drop_effect: drop_effect.as_u8(),
+        allowed_effects,
+        outcome_flags,
+        source_node: source,
+        item_count: 1,
+    }
+}
+
+#[inline]
+pub(crate) fn drag_flags(mods: ModifiersState, extra: EventFlags) -> EventFlags {
+    EventFlags::from_modifiers(
+        mods.super_key(),
+        mods.control_key(),
+        mods.shift_key(),
+        mods.alt_key(),
+        false,
+    ) | extra
+}
+
+#[inline]
+pub(crate) fn has_drag_listener(store: &NodeStore, id: NodeId, ev: DragDropEvent) -> bool {
+    store
+        .try_row::<DragDrop>(id)
+        .is_some_and(|d| d.listeners().contains(ev))
+}
+
+pub(crate) fn find_drag_listener_ancestor(
+    store: &NodeStore,
+    start: NodeId,
+    ev: DragDropEvent,
+) -> Option<NodeId> {
+    let mut cur = start;
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+        if store.is_live(cur) && has_drag_listener(store, cur, ev) {
+            return Some(cur);
+        }
+        let parent = store.parent(cur)?;
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    None
+}
+
+pub(crate) fn drag_node_accepts(
+    store: &NodeStore,
+    target: NodeId,
+    source_kind: DragSourceKind,
+    payload: &DragPayload,
+) -> Option<DropEffect> {
+    if !store.is_live(target) || is_subtree_disabled(store, target) {
+        return None;
+    }
+    let row = store.try_row::<DragDrop>(target)?;
+    let accept = row.accept();
+    if accept.is_empty() {
+        return None;
+    }
+    let ok = match source_kind {
+        DragSourceKind::Internal => {
+            accept.contains(DragAcceptMask::INTERNAL)
+                || (accept.contains(DragAcceptMask::TEXT) && payload.text.is_some())
+                || (accept.contains(DragAcceptMask::URI_LIST) && !payload.uris.is_empty())
+                || (accept.contains(DragAcceptMask::CUSTOM) && !payload.custom.is_empty())
+        }
+        DragSourceKind::ExternalOs => {
+            (accept.contains(DragAcceptMask::FILES) && !payload.files.is_empty())
+                || (accept.contains(DragAcceptMask::URI_LIST) && !payload.uris.is_empty())
+                || (accept.contains(DragAcceptMask::TEXT) && payload.text.is_some())
+        }
+    };
+    if !ok {
+        return None;
+    }
+    Some(match row.drop_effect() {
+        DropEffect::None => DropEffect::Copy,
+        other => other,
+    })
+}
+
+pub(crate) fn resolve_drop_target(
+    store: &NodeStore,
+    hit: Option<NodeId>,
+    source_kind: DragSourceKind,
+    payload: &DragPayload,
+) -> (Option<NodeId>, DropEffect) {
+    let Some(mut cur) = hit else {
+        return (None, DropEffect::None);
+    };
+    for _ in 0..nve_layout::MAX_TREE_DEPTH {
+        if let Some(effect) = drag_node_accepts(store, cur, source_kind, payload) {
+            return (Some(cur), effect);
+        }
+        let Some(parent) = store.parent(cur) else {
+            break;
+        };
+        if parent == cur {
+            break;
+        }
+        cur = parent;
+    }
+    (None, DropEffect::None)
+}
+
+fn infer_ghost_label(store: &NodeStore, source: NodeId, drag_data: &str) -> String {
+    let mut stack = vec![source];
+    while let Some(id) = stack.pop() {
+        if let Some(t) = store.try_row::<TextContent>(id) {
+            let s = t.text().trim();
+            if !s.is_empty() {
+                return s.chars().take(28).collect();
+            }
+        }
+        for &cid in store.children(id).iter().rev() {
+            stack.push(cid);
+        }
+    }
+    let trimmed = drag_data.trim();
+    if !trimmed.is_empty() {
+        trimmed.chars().take(28).collect()
+    } else {
+        "Dragging".to_owned()
+    }
+}
+
+fn build_internal_payload(store: &NodeStore, source: NodeId) -> (DragPayload, Vec<u8>, u8, String) {
+    let (raw_mime, raw_data, raw_effect) = store
+        .try_row::<DragDrop>(source)
+        .map(|d| (d.drag_mime(), d.drag_data(), d.drop_effect()))
+        .unwrap_or(("", "", DropEffect::Copy));
+    let payload = nve_engine::drag::build_internal_drag_payload(raw_mime, raw_data);
+    let bytes = payload.encode_to_vec_bounded().unwrap_or_default();
+    let allowed = match raw_effect {
+        DropEffect::None => DropEffect::Copy.as_u8(),
+        other => other.as_u8(),
+    };
+    let label = infer_ghost_label(store, source, raw_data);
+    (payload, bytes, allowed, label)
+}
+
+impl<A: DesktopApp> DesktopSession<A> {
+    pub(crate) fn maybe_begin_pending_drag(&mut self, x: f32, y: f32) {
+        if self.drag.is_active() {
+            return;
+        }
+        if let Some(source) = self.replica.backend().hit_test_draggable(self.replica.store(), x, y) {
+            self.drag.phase = DragPhase::Pending { source, start_xy: (x, y) };
+        }
+    }
+
+    /// Handles pointer motion for pending or active internal drags.
+    pub(crate) fn handle_drag_pointer_move(
+        &mut self,
+        x: f32,
+        y: f32,
+        modifiers: ModifiersState,
+    ) -> Result<Option<bool>, DesktopHostError> {
+        let ts = TimestampUs(now_us());
+        let mut events = std::mem::take(&mut self.drag.events_scratch);
+        events.clear();
+
+        if let DragPhase::Pending { source, start_xy } = self.drag.phase {
+            let dx = x - start_xy.0;
+            let dy = y - start_xy.1;
+            if dx * dx + dy * dy < DRAG_SLOP_SQ {
+                self.drag.events_scratch = events;
+                return Ok(None);
+            }
+            if !self.replica.store().is_live(source) || is_subtree_disabled(self.replica.store(), source) {
+                self.drag.phase = DragPhase::Idle;
+                self.drag.events_scratch = events;
+                return Ok(None);
+            }
+            // Cancel `:active` press so `PointerUp` NEVER synthesizes a stray `Press`.
+            {
+                let (store, backend) = self.replica.store_and_backend_mut();
+                let _ = backend.clear_active_press(store);
+            }
+            let session_id = self.drag.alloc_session_id();
+            let (payload, payload_bytes, allowed_effects, ghost_label) =
+                build_internal_payload(self.replica.store(), source);
+            let meta = internal_drag_meta(
+                session_id,
+                source,
+                DropEffect::None,
+                allowed_effects,
+                DragOutcomeFlags::EMPTY,
+            );
+            if let Some(target) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragStart) {
+                events.push_drag_start(
+                    self.surface_id,
+                    target,
+                    ts,
+                    start_xy.0,
+                    start_xy.1,
+                    meta,
+                    drag_flags(modifiers, EventFlags::EMPTY),
+                    &payload_bytes,
+                );
+            }
+            self.drag.phase = DragPhase::ActiveInternal {
+                session_id,
+                source,
+                payload,
+                payload_bytes,
+                allowed_effects,
+                active_target: None,
+                active_effect: DropEffect::None,
+                ghost_label,
+            };
+        }
+
+        if let DragPhase::ActiveInternal { source, .. } = self.drag.phase
+            && (!self.replica.store().is_live(source)
+                || is_subtree_disabled(self.replica.store(), source))
+        {
+            self.drag.events_scratch = events;
+            return Ok(Some(self.cancel_active_drag()?));
+        }
+
+        let DragPhase::ActiveInternal {
+            session_id,
+            source,
+            ref payload,
+            ref payload_bytes,
+            allowed_effects,
+            ref mut active_target,
+            ref mut active_effect,
+            ref ghost_label,
+        } = self.drag.phase
+        else {
+            self.drag.events_scratch = events;
+            return Ok(None);
+        };
+
+        let hit = self.replica.backend().hit_test_drop_zone(self.replica.store(), x, y);
+        let (next_target, next_effect) =
+            resolve_drop_target(self.replica.store(), hit, DragSourceKind::Internal, payload);
+        let prev_target = *active_target;
+        *active_target = next_target;
+        *active_effect = next_effect;
+
+        if prev_target != next_target {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            let _ = backend.set_drag_over(store, next_target);
+            if let Some(old_id) = prev_target
+                && has_drag_listener(self.replica.store(), old_id, DragDropEvent::DragLeave)
+            {
+                let leave_meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::EMPTY);
+                events.push_drag_leave(self.surface_id, old_id, ts, x, y, leave_meta, drag_flags(modifiers, EventFlags::NO_BUBBLE));
+            }
+            if let Some(new_id) = next_target
+                && has_drag_listener(self.replica.store(), new_id, DragDropEvent::DragEnter)
+            {
+                let enter_meta = internal_drag_meta(session_id, source, next_effect, allowed_effects, DragOutcomeFlags::EMPTY);
+                events.push_drag_enter(self.surface_id, new_id, ts, x, y, enter_meta, drag_flags(modifiers, EventFlags::NO_BUBBLE), payload_bytes);
+            }
+        }
+
+        let move_meta = internal_drag_meta(session_id, source, next_effect, allowed_effects, DragOutcomeFlags::EMPTY);
+        if let Some(src_target) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragMove) {
+            events.push_drag_move(self.surface_id, src_target, ts, x, y, move_meta, drag_flags(modifiers, EventFlags::EMPTY));
+        }
+        if let Some(drop_id) = next_target
+            && has_drag_listener(self.replica.store(), drop_id, DragDropEvent::DragOver)
+        {
+            events.push_drag_over(self.surface_id, drop_id, ts, x, y, move_meta, drag_flags(modifiers, EventFlags::EMPTY));
+        }
+
+        write_ghost_overlay(&mut self.drag.ghost_overlay, x, y, ghost_label.as_str(), next_target.is_some());
+        let res = self.finalize_input_turn(&mut events, true);
+        self.drag.events_scratch = events;
+        Ok(Some(res?))
+    }
+
+    /// Handles primary pointer release for pending or active internal drags.
+    pub(crate) fn handle_drag_pointer_up(
+        &mut self,
+        x: f32,
+        y: f32,
+        modifiers: ModifiersState,
+    ) -> Result<Option<bool>, DesktopHostError> {
+        match self.drag.phase {
+            DragPhase::Idle | DragPhase::ActiveExternal { .. } => return Ok(None),
+            DragPhase::Pending { .. } => {
+                self.drag.phase = DragPhase::Idle;
+                return Ok(None);
+            }
+            DragPhase::ActiveInternal { .. } => {}
+        }
+
+        let DragPhase::ActiveInternal {
+            session_id,
+            source,
+            payload,
+            payload_bytes,
+            allowed_effects,
+            active_target,
+            ..
+        } = std::mem::replace(&mut self.drag.phase, DragPhase::Idle)
+        else {
+            unreachable!();
+        };
+
+        self.drag.clear_ghost();
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            let _ = backend.set_drag_over(store, None);
+        }
+
+        let ts = TimestampUs(now_us());
+        let mut events = std::mem::take(&mut self.drag.events_scratch);
+        events.clear();
+        let hit = self.replica.backend().hit_test_drop_zone(self.replica.store(), x, y);
+        let (final_target, final_effect) =
+            resolve_drop_target(self.replica.store(), hit, DragSourceKind::Internal, &payload);
+        let drop_node = final_target.and_then(|tid| {
+            find_drag_listener_ancestor(self.replica.store(), tid, DragDropEvent::Drop)
+        });
+        if let Some(old_id) = active_target
+            && (final_target != Some(old_id) || drop_node.is_none())
+            && self.replica.store().is_live(old_id)
+            && has_drag_listener(self.replica.store(), old_id, DragDropEvent::DragLeave)
+        {
+            let leave_meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::EMPTY);
+            events.push_drag_leave(self.surface_id, old_id, ts, x, y, leave_meta, drag_flags(modifiers, EventFlags::NO_BUBBLE));
+        }
+        let dropped = drop_node.is_some();
+        if let Some(dn) = drop_node {
+            let drop_meta = internal_drag_meta(session_id, source, final_effect, allowed_effects, DragOutcomeFlags::DROPPED);
+            events.push_drop(self.surface_id, dn, ts, x, y, drop_meta, drag_flags(modifiers, EventFlags::EMPTY), &payload_bytes);
+        }
+
+        if self.replica.store().is_live(source)
+            && let Some(end_node) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragEnd)
+        {
+            let end_effect = if dropped { final_effect } else { DropEffect::None };
+            let end_flags = if dropped { DragOutcomeFlags::DROPPED } else { DragOutcomeFlags::EMPTY };
+            let end_meta = internal_drag_meta(session_id, source, end_effect, allowed_effects, end_flags);
+            events.push_drag_end(self.surface_id, end_node, ts, x, y, end_meta, drag_flags(modifiers, EventFlags::EMPTY));
+        }
+        let res = self.finalize_input_turn(&mut events, true);
+        self.drag.events_scratch = events;
+        Ok(Some(res?))
+    }
+
+    /// Cancels any active or pending drag (`Escape`, blur, picker mode, or OS cancel).
+    pub fn cancel_active_drag(&mut self) -> Result<bool, DesktopHostError> {
+        self.drag.pending_hovered_files.clear();
+        self.drag.pending_dropped_files.clear();
+        match self.drag.phase {
+            DragPhase::Idle => return Ok(false),
+            DragPhase::Pending { .. } => {
+                self.drag.phase = DragPhase::Idle;
+                return Ok(false);
+            }
+            DragPhase::ActiveInternal { .. } | DragPhase::ActiveExternal { .. } => {}
+        }
+
+        let prev = std::mem::replace(&mut self.drag.phase, DragPhase::Idle);
+        self.drag.clear_ghost();
+        let (x, y) = self.cursor_logical;
+        let ts = TimestampUs(now_us());
+        let mut events = std::mem::take(&mut self.drag.events_scratch);
+        events.clear();
+        {
+            let (store, backend) = self.replica.store_and_backend_mut();
+            let _ = backend.set_drag_over(store, None);
+        }
+
+        match prev {
+            DragPhase::ActiveInternal { session_id, source, allowed_effects, active_target, .. } => {
+                let meta = internal_drag_meta(session_id, source, DropEffect::None, allowed_effects, DragOutcomeFlags::CANCELLED);
+                if let Some(target_id) = active_target
+                    && self.replica.store().is_live(target_id)
+                    && has_drag_listener(self.replica.store(), target_id, DragDropEvent::DragLeave)
+                {
+                    events.push_drag_leave(self.surface_id, target_id, ts, x, y, meta, drag_flags(self.modifiers, EventFlags::NO_BUBBLE));
+                }
+                if self.replica.store().is_live(source)
+                    && let Some(end_node) = find_drag_listener_ancestor(self.replica.store(), source, DragDropEvent::DragEnd)
+                {
+                    events.push_drag_end(self.surface_id, end_node, ts, x, y, meta, drag_flags(self.modifiers, EventFlags::EMPTY));
+                }
+            }
+            DragPhase::ActiveExternal { session_id, payload, active_target, .. } => {
+                if let Some(target_id) = active_target
+                    && self.replica.store().is_live(target_id)
+                    && has_drag_listener(self.replica.store(), target_id, DragDropEvent::DragLeave)
+                {
+                    let meta = DragEventMeta {
+                        session_id,
+                        source_kind: DragSourceKind::ExternalOs,
+                        drop_effect: DropEffect::None.as_u8(),
+                        allowed_effects: DropEffect::Copy.as_u8(),
+                        outcome_flags: DragOutcomeFlags::CANCELLED,
+                        source_node: NodeId::NULL,
+                        item_count: payload.files.len() as u32,
+                    };
+                    events.push_drag_leave(self.surface_id, target_id, ts, x, y, meta, drag_flags(self.modifiers, EventFlags::NO_BUBBLE));
+                }
+            }
+            DragPhase::Idle | DragPhase::Pending { .. } => {}
+        }
+
+        let res = self.finalize_input_turn(&mut events, true);
+        self.drag.events_scratch = events;
+        res
+    }
+}
