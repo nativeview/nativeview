@@ -19,7 +19,10 @@ import dev.nve.hybrid.CameraPermissionState
 import dev.nve.hybrid.CameraSessionConfig
 import dev.nve.hybrid.CameraSessionState
 import dev.nve.hybrid.CameraThermalState
+import dev.nve.hybrid.CameraReactionKind
 import dev.nve.hybrid.CameraTorchMode
+import dev.nve.hybrid.CameraVideoEffectKind
+import dev.nve.hybrid.CameraVideoEffectsState
 import dev.nve.hybrid.CameraWhiteBalanceMode
 import dev.nve.hybrid.CapturedPhoto
 import dev.nve.hybrid.HybridCameraHost
@@ -29,7 +32,6 @@ import dev.nve.hybrid.RecordingOptions
 import dev.nve.hybrid.SnapshotOptions
 import java.io.File
 import java.util.concurrent.Executor
-import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import kotlin.math.abs
 
@@ -46,7 +48,7 @@ class AndroidCameraHost(
     private val discovery: CameraDiscoveryBackend = Camera2DiscoveryBackend(context),
     private val pipelineFactory: CameraSessionPipelineFactory = CameraXSessionPipeline.DEFAULT_FACTORY,
     private val diskSpaceProvider: CameraDiskSpaceProvider = StatFsDiskSpaceProvider,
-    private val mainExecutor: Executor = defaultMainExecutor(),
+    private val mainExecutor: Executor = defaultCameraMainExecutor(),
     rampScheduler: ScheduledExecutorService? = null,
     private val permissionChecker: (String) -> Int = { perm ->
         ContextCompat.checkSelfPermission(context.applicationContext ?: context, perm)
@@ -57,7 +59,7 @@ class AndroidCameraHost(
     private data class PendingPermission(val surfaceToken: Long, val cancel: () -> Unit)
 
     private val ownsRampScheduler: Boolean = rampScheduler == null
-    private val rampScheduler: ScheduledExecutorService = rampScheduler ?: defaultRampScheduler()
+    private val rampScheduler: ScheduledExecutorService = rampScheduler ?: defaultCameraRampScheduler()
     private val appContext: Context = context.applicationContext ?: context
     private val lock = Any()
     private val sessions = LinkedHashMap<Int, ManagedCameraSession>()
@@ -589,6 +591,18 @@ class AndroidCameraHost(
         }
     }
 
+    private fun unsupportedVideoEffects(): Nothing =
+        throw WireCodec.DirectException(WireCodec.ModStatus.UNSUPPORTED.code, "video effects unsupported on Android")
+    override fun getVideoEffects(surfaceToken: Long, sessionId: Int): CameraVideoEffectsState {
+        if (sessionId != 0) synchronized(lock) { requireSessionLocked(surfaceToken, sessionId) }
+        return CameraVideoEffectsState()
+    }
+    override fun setVideoEffectEnabled(surfaceToken: Long, sessionId: Int, effect: CameraVideoEffectKind, enabled: Boolean): Unit = unsupportedVideoEffects()
+    override fun setVideoEffectIntensity(surfaceToken: Long, sessionId: Int, effect: CameraVideoEffectKind, value: Float): Unit = unsupportedVideoEffects()
+    override fun setBackgroundReplacementUrl(surfaceToken: Long, sessionId: Int, url: String): Unit = unsupportedVideoEffects()
+    override fun performReaction(surfaceToken: Long, sessionId: Int, reaction: CameraReactionKind): Unit = unsupportedVideoEffects()
+    override fun showSystemVideoEffectsUi(surfaceToken: Long): Unit = unsupportedVideoEffects()
+
     override fun cancel(surfaceToken: Long, requestId: Long) {
         synchronized(lock) { activePermissionCancels.remove(requestId)?.cancel }?.invoke()
     }
@@ -630,16 +644,4 @@ class AndroidCameraHost(
         return s
     }
 
-    companion object {
-        private fun defaultMainExecutor(): Executor {
-            val looper = Looper.getMainLooper()
-            val handler = Handler(looper)
-            return Executor { r -> if (Looper.myLooper() == looper) r.run() else handler.post(r) }
-        }
-
-        private fun defaultRampScheduler(): ScheduledExecutorService =
-            Executors.newSingleThreadScheduledExecutor { r ->
-                Thread(r, "nve-camera-zoom-ramp").apply { isDaemon = true }
-            }
-    }
 }

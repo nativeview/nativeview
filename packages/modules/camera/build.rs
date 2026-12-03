@@ -83,6 +83,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         let sources = [
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_ops.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_continuity.m",
+            "apple/Sources/NveCameraAppleCore/nve_camera_apple_effects.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_discovery.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_format.m",
             "apple/Sources/NveCameraAppleCore/nve_camera_apple_session.m",

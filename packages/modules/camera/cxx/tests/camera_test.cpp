@@ -278,7 +278,7 @@ void test_c11_cpp20_wire_byte_parity() {
   H::RecordedVideo{"/tmp/r.mp4", 4321ull, 987654ull, 1280u, 720u, true}.encode_wire(cw);
   assert_bytes_eq(nve_c11_writer_data(&w), nve_c11_writer_len(&w), cw.bytes());
 
-  /* 5. All 6 Camera events: C11 push_* vs C++20 CameraHostRegistration::push* */
+  /* 5. All 7 Camera events: C11 push_* vs C++20 CameraHostRegistration::push* */
   std::vector<uint8_t> c11_ev, cpp_ev;
   auto ev_sink_fn = [](void* ctx, NveSurfaceToken, NveHostServiceId, uint32_t, uint32_t,
                        const uint8_t* ptr, size_t len) -> int32_t {
@@ -312,6 +312,41 @@ void test_c11_cpp20_wire_byte_parity() {
 
   NVE_CHECK(nve_mod_camera_push_error(s_c11, tok, 3u, 12u, nve_c11_str_view("capture failed")) == NVE_MOD_OK);
   NVE_CHECK(H::CameraHostRegistration::pushError(s_cpp, tok, 3u, 12u, "capture failed") == NVE_MOD_OK);
+  assert_bytes_eq(c11_ev.data(), c11_ev.size(), cpp_ev);
+
+  const NveHybridCameraReactionKind c11_rx[2] = {
+      NVE_HYBRID_CAMERA_REACTION_KIND_HEART, NVE_HYBRID_CAMERA_REACTION_KIND_CONFETTI};
+  NveHybridCameraVideoEffectsStateEncodeView c11_vfx{};
+  c11_vfx.center_stage_supported = true;
+  c11_vfx.portrait_supported = true;
+  c11_vfx.portrait_enabled = true;
+  c11_vfx.portrait_aperture = 2.8f;
+  c11_vfx.portrait_aperture_min = 2.0f;
+  c11_vfx.portrait_aperture_max = 4.0f;
+  c11_vfx.studio_light_intensity = 0.75f;
+  c11_vfx.background_replacement_url = nve_c11_str_view("file:///tmp/bg.png");
+  c11_vfx.reactions_enabled = true;
+  c11_vfx.can_perform_reactions = true;
+  c11_vfx.can_control_effects_in_app = true;
+  c11_vfx.supports_system_effects_ui = true;
+  c11_vfx.available_reactions_ptr = c11_rx;
+  c11_vfx.available_reactions_len = 2u;
+  H::CameraVideoEffectsState cpp_vfx{};
+  cpp_vfx.centerStageSupported = true;
+  cpp_vfx.portraitSupported = true;
+  cpp_vfx.portraitEnabled = true;
+  cpp_vfx.portraitAperture = 2.8f;
+  cpp_vfx.portraitApertureMin = 2.0f;
+  cpp_vfx.portraitApertureMax = 4.0f;
+  cpp_vfx.studioLightIntensity = 0.75f;
+  cpp_vfx.backgroundReplacementUrl = "file:///tmp/bg.png";
+  cpp_vfx.reactionsEnabled = true;
+  cpp_vfx.canPerformReactions = true;
+  cpp_vfx.canControlEffectsInApp = true;
+  cpp_vfx.supportsSystemEffectsUi = true;
+  cpp_vfx.availableReactions = {H::CameraReactionKind::Heart, H::CameraReactionKind::Confetti};
+  NVE_CHECK(nve_mod_camera_push_video_effects_changed(s_c11, tok, 3u, &c11_vfx) == NVE_MOD_OK);
+  NVE_CHECK(H::CameraHostRegistration::pushVideoEffectsChanged(s_cpp, tok, 3u, cpp_vfx) == NVE_MOD_OK);
   assert_bytes_eq(c11_ev.data(), c11_ev.size(), cpp_ev);
 
   nve_c11_writer_free(&w);
@@ -358,6 +393,16 @@ class SpyCameraHost final : public nve::hybrid::HybridCameraHost {
   void resumeRecording(NveSurfaceToken, uint32_t) override {}
   void stopRecording(NveSurfaceToken, uint64_t, uint32_t,
                      std::function<void(int32_t, nve::hybrid::RecordedVideo)>) override {}
+  nve::hybrid::CameraVideoEffectsState getVideoEffects(NveSurfaceToken, uint32_t) override {
+    return {};
+  }
+  void setVideoEffectEnabled(NveSurfaceToken, uint32_t, nve::hybrid::CameraVideoEffectKind,
+                             bool) override {}
+  void setVideoEffectIntensity(NveSurfaceToken, uint32_t, nve::hybrid::CameraVideoEffectKind,
+                               float) override {}
+  void setBackgroundReplacementUrl(NveSurfaceToken, uint32_t, std::string_view) override {}
+  void performReaction(NveSurfaceToken, uint32_t, nve::hybrid::CameraReactionKind) override {}
+  void showSystemVideoEffectsUi(NveSurfaceToken) override {}
 
   void onSurfaceTeardown(NveSurfaceToken surface) noexcept override {
     torn_down.push_back(surface);

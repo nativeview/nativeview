@@ -7,9 +7,10 @@ use nve_abi::{NveDirectEventSink, SurfaceToken};
 use nve_host_services::ServiceError;
 
 use crate::spec::{
-    emit_camera_session_state_changed, CameraCapabilities, CameraDeviceInfo, CameraFormatInfo,
-    CameraPermissionState, CameraPosition, CameraSessionConfig, CameraSessionState,
-    CameraTorchMode, CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat,
+    emit_camera_session_state_changed, emit_camera_video_effects_changed, CameraCapabilities,
+    CameraDeviceInfo, CameraFormatInfo, CameraPermissionState, CameraPosition, CameraReactionKind,
+    CameraSessionConfig, CameraSessionState, CameraTorchMode, CameraVideoEffectKind,
+    CameraVideoEffectsState, CameraWhiteBalanceMode, CapturedPhoto, PhotoCaptureFormat,
     PhotoCaptureOptions, RecordedVideo, RecordingOptions, SnapshotOptions,
 };
 use crate::lifecycle::{
@@ -19,7 +20,10 @@ use crate::lifecycle::{
 use crate::memory_fixtures::{
     build_memory_photo, build_memory_snapshot, default_devices_and_formats,
 };
-use crate::memory_session::{resolve_session_snapshot, MemoryCameraState};
+use crate::memory_session::{
+    default_memory_video_effects, resolve_session_snapshot, snapshot_memory_video_effects,
+    MemoryCameraState,
+};
 use crate::negotiate::{clamp_exposure_bias, clamp_zoom};
 use crate::CameraBackend;
 
@@ -57,11 +61,21 @@ impl MemoryCameraBackend {
                 devices,
                 formats,
                 sessions: BTreeMap::new(),
+                video_effects: default_memory_video_effects(),
+                last_reaction: None,
+                system_effects_ui_opens: 0,
                 event_sink: None,
                 next_session_id: 1,
                 photo_seq: 0,
             }),
         }
+    }
+
+    pub fn last_reaction(&self) -> Option<CameraReactionKind> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).last_reaction
+    }
+    pub fn system_effects_ui_opens(&self) -> u32 {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).system_effects_ui_opens
     }
 
     pub fn set_event_sink(&self, sink: Option<NveDirectEventSink>) {
@@ -89,6 +103,24 @@ impl MemoryCameraBackend {
 
     pub fn session_count(&self) -> usize {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).sessions.len()
+    }
+
+    fn mutate_video_effects(
+        &self,
+        session_id: u32,
+        f: impl FnOnce(&mut CameraVideoEffectsState) -> Result<(), ServiceError>,
+    ) -> Result<(), ServiceError> {
+        let (sink, target, snap) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = snapshot_memory_video_effects(&st, session_id)?;
+            f(&mut st.video_effects)?;
+            let (target, snap) = snapshot_memory_video_effects(&st, session_id)?;
+            (st.event_sink, target, snap)
+        };
+        if let Some(s) = sink {
+            let _ = emit_camera_video_effects_changed(s, target, session_id, snap);
+        }
+        Ok(())
     }
 
     fn set_recording_paused(&self, session_id: u32, paused: bool) -> Result<(), ServiceError> {
@@ -522,5 +554,84 @@ impl CameraBackend for MemoryCameraBackend {
             height: sess.height,
             has_audio: sess.recording_audio,
         })
+    }
+
+    fn get_video_effects(&self, session_id: u32) -> Result<CameraVideoEffectsState, ServiceError> {
+        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(snapshot_memory_video_effects(&st, session_id)?.1)
+    }
+
+    fn set_video_effect_enabled(
+        &self,
+        session_id: u32,
+        effect: CameraVideoEffectKind,
+        enabled: bool,
+    ) -> Result<(), ServiceError> {
+        self.mutate_video_effects(session_id, |fx| {
+            match effect {
+                CameraVideoEffectKind::CenterStage => fx.center_stage_enabled = enabled,
+                CameraVideoEffectKind::Portrait => fx.portrait_enabled = enabled,
+                CameraVideoEffectKind::StudioLight => fx.studio_light_enabled = enabled,
+                CameraVideoEffectKind::BackgroundReplacement => fx.background_replacement_enabled = enabled,
+                CameraVideoEffectKind::Reactions => fx.reactions_enabled = enabled,
+                CameraVideoEffectKind::ReactionGestures => fx.reaction_gestures_enabled = enabled,
+            }
+            Ok(())
+        })
+    }
+
+    fn set_video_effect_intensity(
+        &self,
+        session_id: u32,
+        effect: CameraVideoEffectKind,
+        value: f32,
+    ) -> Result<(), ServiceError> {
+        if !value.is_finite() {
+            return Err(ServiceError::InvalidArg("intensity must be finite".into()));
+        }
+        self.mutate_video_effects(session_id, |fx| match effect {
+            CameraVideoEffectKind::Portrait => {
+                fx.portrait_aperture = value.clamp(fx.portrait_aperture_min, fx.portrait_aperture_max);
+                Ok(())
+            }
+            CameraVideoEffectKind::StudioLight => {
+                fx.studio_light_intensity = value.clamp(0.0, 1.0);
+                Ok(())
+            }
+            _ => Err(ServiceError::Unsupported),
+        })
+    }
+
+    fn set_background_replacement_url(&self, session_id: u32, url: &str) -> Result<(), ServiceError> {
+        self.mutate_video_effects(session_id, |fx| {
+            fx.background_replacement_url = url.to_owned();
+            Ok(())
+        })
+    }
+
+    fn perform_reaction(
+        &self,
+        session_id: u32,
+        reaction: CameraReactionKind,
+    ) -> Result<(), ServiceError> {
+        if session_id == 0 {
+            return Err(ServiceError::InvalidArg("session_id must be non-zero".into()));
+        }
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let sess = st.sessions.get(&session_id).ok_or(ServiceError::NotFound)?;
+        if !sess.active {
+            return Err(ServiceError::InvalidArg("camera session is not active".into()));
+        }
+        if !st.video_effects.reactions_enabled {
+            return Err(ServiceError::Unsupported);
+        }
+        st.last_reaction = Some(reaction);
+        Ok(())
+    }
+
+    fn show_system_video_effects_ui(&self) -> Result<(), ServiceError> {
+        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        st.system_effects_ui_opens += 1;
+        Ok(())
     }
 }

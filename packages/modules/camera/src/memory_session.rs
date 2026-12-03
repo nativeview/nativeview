@@ -7,8 +7,9 @@ use nve_host_services::ServiceError;
 
 use crate::spec::{
     CameraCapabilities, CameraDeviceInfo, CameraDimensions, CameraFormatInfo,
-    CameraPermissionState, CameraPhotoQualityPrioritization, CameraSessionConfig,
-    CameraSessionState, CameraTorchMode, CameraWhiteBalanceMode,
+    CameraPermissionState, CameraPhotoQualityPrioritization, CameraReactionKind,
+    CameraSessionConfig, CameraSessionState, CameraTorchMode, CameraVideoEffectsState,
+    CameraWhiteBalanceMode,
 };
 use crate::negotiate::{
     clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format, resolve_max_photo_dimensions,
@@ -58,9 +59,69 @@ pub(crate) struct MemoryCameraState {
     pub(crate) devices: Vec<CameraDeviceInfo>,
     pub(crate) formats: BTreeMap<String, Vec<CameraFormatInfo>>,
     pub(crate) sessions: BTreeMap<u32, MemorySessionSnapshot>,
+    pub(crate) video_effects: CameraVideoEffectsState,
+    pub(crate) last_reaction: Option<CameraReactionKind>,
+    pub(crate) system_effects_ui_opens: u32,
     pub(crate) event_sink: Option<NveDirectEventSink>,
     pub(crate) next_session_id: u32,
     pub(crate) photo_seq: u64,
+}
+
+pub(crate) fn snapshot_memory_video_effects(
+    st: &MemoryCameraState,
+    session_id: u32,
+) -> Result<(SurfaceToken, CameraVideoEffectsState), ServiceError> {
+    let (target, active) = if session_id != 0 {
+        let sess = st.sessions.get(&session_id).ok_or(ServiceError::NotFound)?;
+        (sess.owner_surface, sess.active)
+    } else {
+        (SurfaceToken::NULL, false)
+    };
+    let mut snap = st.video_effects.clone();
+    snap.center_stage_active = active && snap.center_stage_enabled;
+    snap.portrait_active = active && snap.portrait_enabled;
+    snap.studio_light_active = active && snap.studio_light_enabled;
+    snap.background_replacement_active = active && snap.background_replacement_enabled;
+    snap.can_perform_reactions = active && snap.reactions_enabled;
+    Ok((target, snap))
+}
+
+pub(crate) fn default_memory_video_effects() -> CameraVideoEffectsState {
+    CameraVideoEffectsState {
+        center_stage_supported: true,
+        center_stage_enabled: false,
+        center_stage_active: false,
+        portrait_supported: true,
+        portrait_enabled: false,
+        portrait_active: false,
+        portrait_aperture: 3.0,
+        portrait_aperture_min: 2.0,
+        portrait_aperture_max: 4.0,
+        studio_light_supported: true,
+        studio_light_enabled: false,
+        studio_light_active: false,
+        studio_light_intensity: 0.5,
+        background_replacement_supported: true,
+        background_replacement_enabled: false,
+        background_replacement_active: false,
+        background_replacement_url: String::new(),
+        reactions_supported: true,
+        reactions_enabled: true,
+        reaction_gestures_enabled: false,
+        can_perform_reactions: false,
+        can_control_effects_in_app: true,
+        supports_system_effects_ui: true,
+        available_reactions: vec![
+            CameraReactionKind::Heart,
+            CameraReactionKind::ThumbsUp,
+            CameraReactionKind::ThumbsDown,
+            CameraReactionKind::Balloons,
+            CameraReactionKind::Rain,
+            CameraReactionKind::Confetti,
+            CameraReactionKind::Lasers,
+            CameraReactionKind::Fireworks,
+        ],
+    }
 }
 
 pub(crate) fn resolve_session_snapshot(

@@ -9,9 +9,10 @@ use nve_abi::{ColorScheme, ContrastLevel};
 use nve_camera::{
     decode_camera_error, decode_camera_interrupted, decode_camera_recording_progress,
     decode_camera_session_state_changed, decode_camera_thermal_state_changed,
-    CameraPermissionState, CameraPreviewTable, CameraSessionState, CameraThermalState,
-    EVENT_DEVICE_LIST_CHANGED, EVENT_ERROR, EVENT_INTERRUPTED, EVENT_RECORDING_PROGRESS,
-    EVENT_SESSION_STATE_CHANGED, EVENT_THERMAL_STATE_CHANGED, NVE_MOD_CAMERA_SERVICE_ID,
+    decode_camera_video_effects_changed, CameraPermissionState, CameraPreviewTable,
+    CameraSessionState, CameraThermalState, EVENT_DEVICE_LIST_CHANGED, EVENT_ERROR,
+    EVENT_INTERRUPTED, EVENT_RECORDING_PROGRESS, EVENT_SESSION_STATE_CHANGED,
+    EVENT_THERMAL_STATE_CHANGED, EVENT_VIDEO_EFFECTS_CHANGED, NVE_MOD_CAMERA_SERVICE_ID,
 };
 use nve_dioxus::prelude::*;
 use nve_dioxus::traits::{use_trait_store, HighContrast, TextScale};
@@ -29,9 +30,10 @@ use nve_ui::{
 use crate::actions::{refresh_host_inventory, request_camera_permission};
 use crate::controls::{ProOpticsAndPreviewControls, SessionAndCaptureControls};
 use crate::devices::CapabilitiesAndDevicesCard;
+use crate::video_effects::VideoEffectsCard;
 use crate::state::{
-    cycle_in_ring, format_camera_error, interruption_label, permission_label, session_state_label,
-    thermal_label, CameraDemoSignals, CameraLifetime,
+    cycle_in_ring, format_camera_error, interruption_label, invoke_camera, permission_label,
+    session_state_label, thermal_label, CameraDemoSignals, CameraLifetime,
 };
 
 fn query_host_theme(host: &DirectHostHandle) -> Option<ThemeSnapshot> {
@@ -160,6 +162,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
     // Subscribe to session lifecycle transitions.
     let mut state_sig = signals;
     let state_life = life.clone();
+    let state_host = host.clone();
     use_direct_session_event(
         NVE_MOD_CAMERA_SERVICE_ID,
         EVENT_SESSION_STATE_CHANGED,
@@ -175,6 +178,11 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                     state_life.set_active_session(0);
                     let _ = state_sig.session_id.try_write().map(|mut w| *w = 0);
                     state_sig.reset_transient_session_flags();
+                    let _ = invoke_camera(&state_host, |c| {
+                        if let Ok(fx) = c.get_video_effects(0) {
+                            let _ = state_sig.video_effects.try_write().map(|mut w| *w = fx);
+                        }
+                    });
                 }
                 state_sig.set_event(format!(
                     "Session #{} state → {}",
@@ -228,6 +236,23 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
             err_sig.set_status(formatted);
         }
     });
+
+    // Subscribe to live OS / Control Center Video Effects state changes.
+    let mut fx_sig = signals;
+    use_direct_event(
+        NVE_MOD_CAMERA_SERVICE_ID,
+        EVENT_VIDEO_EFFECTS_CHANGED,
+        move |payload| {
+            if let Ok(ev) = decode_camera_video_effects_changed(payload) {
+                let active_sid = *fx_sig.session_id.peek();
+                if (active_sid == 0 && ev.session_id == 0)
+                    || (active_sid != 0 && ev.session_id == active_sid)
+                {
+                    let _ = fx_sig.video_effects.try_write().map(|mut w| *w = ev.state);
+                }
+            }
+        },
+    );
 
     // Refresh hardware list when external cameras attach/detach.
     let dev_host = host.clone();
@@ -535,6 +560,7 @@ fn CameraDemoContent(mut theme_mode: Signal<ThemeMode, SyncStorage>) -> Element 
                 }
 
                 SessionAndCaptureControls { signals, life }
+                VideoEffectsCard { signals }
                 ProOpticsAndPreviewControls { signals }
                 CapabilitiesAndDevicesCard { signals }
                 }

@@ -93,6 +93,21 @@ static int32_t win_op_set_manual_exposure(
       (NveCameraWinCore*)host_ctx, surface, session_id, iso, duration_ns);
 }
 
+static int32_t win_op_get_video_effects(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, NveBytesSink on_ok, void* ok_ctx) {
+  if (on_ok == NULL) return NVE_MOD_INVALID_ARG;
+  NveCameraWinCore* core = (NveCameraWinCore*)host_ctx;
+  if (core == NULL) return NVE_MOD_NOT_FOUND;
+  if (session_id != 0u) {
+    NveWinCameraSession* s = nve_win_cam_session_lookup_for_surface(core, surface, session_id);
+    if (s == NULL) return NVE_MOD_NOT_FOUND;
+    nve_win_cam_session_release(s);
+  }
+  NveHybridCameraVideoEffectsStateEncodeView zero;
+  memset(&zero, 0, sizeof(zero));
+  return nve_mod_camera_get_video_effects_reply(on_ok, ok_ctx, &zero);
+}
+
 static int32_t win_op_set_white_balance(
     void* host_ctx, NveSurfaceToken surface, uint32_t session_id,
     NveHybridCameraWhiteBalanceMode mode, float temperature_k, float tint) {
@@ -192,6 +207,7 @@ NveCameraWinCore* nve_camera_win_core_create(void) {
   core->ops.pause_recording = &win_op_pause_recording;
   core->ops.resume_recording = &win_op_resume_recording;
   core->ops.stop_recording = &win_op_stop_recording;
+  core->ops.get_video_effects = &win_op_get_video_effects;
   core->ops.cancel = &win_op_cancel;
   return core;
 }

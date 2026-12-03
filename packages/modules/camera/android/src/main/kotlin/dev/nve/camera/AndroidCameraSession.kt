@@ -6,6 +6,10 @@ import dev.nve.hybrid.CameraDeviceInfo
 import dev.nve.hybrid.CameraFormatInfo
 import dev.nve.hybrid.CameraSessionConfig
 import dev.nve.hybrid.CameraSessionState
+import android.os.Handler
+import android.os.Looper
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -81,3 +85,14 @@ internal data class ManagedCameraSession(
         return next
     }
 }
+
+internal fun defaultCameraMainExecutor(): Executor {
+    val looper = Looper.getMainLooper()
+    val handler = Handler(looper)
+    return Executor { r -> if (Looper.myLooper() == looper) r.run() else handler.post(r) }
+}
+
+internal fun defaultCameraRampScheduler(): ScheduledExecutorService =
+    Executors.newSingleThreadScheduledExecutor { r ->
+        Thread(r, "nve-camera-zoom-ramp").apply { isDaemon = true }
+    }

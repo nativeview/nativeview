@@ -139,6 +139,21 @@ bool nve_cam_linux_core_cancel_is_recorded(NveCameraLinuxCore* core, uint64_t re
   return found;
 }
 
+static int32_t op_get_video_effects(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, NveBytesSink on_ok, void* ok_ctx) {
+  if (on_ok == NULL) return NVE_MOD_INVALID_ARG;
+  NveCameraLinuxCore* core = (NveCameraLinuxCore*)host_ctx;
+  if (core == NULL) return NVE_MOD_NOT_FOUND;
+  if (session_id != 0u) {
+    NveCamLinuxSession* s = nve_cam_linux_core_find_session(core, surface, session_id);
+    if (s == NULL) return NVE_MOD_NOT_FOUND;
+    nve_cam_linux_session_release(s);
+  }
+  NveHybridCameraVideoEffectsStateEncodeView zero;
+  memset(&zero, 0, sizeof(zero));
+  return nve_mod_camera_get_video_effects_reply(on_ok, ok_ctx, &zero);
+}
+
 static void op_cancel(void* host_ctx, NveSurfaceToken surface, uint64_t request_id) {
   (void)surface;
   core_cancel_record((NveCameraLinuxCore*)host_ctx, request_id);
@@ -181,6 +196,7 @@ NveCameraLinuxCore* nve_camera_linux_core_create(void) {
   core->ops.pause_recording = &nve_cam_linux_op_pause_recording;
   core->ops.resume_recording = &nve_cam_linux_op_resume_recording;
   core->ops.stop_recording = &nve_cam_linux_op_stop_recording;
+  core->ops.get_video_effects = &op_get_video_effects;
   core->ops.cancel = &op_cancel;
   return core;
 }

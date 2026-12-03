@@ -13,6 +13,7 @@ pub mod controls;
 pub mod devices;
 pub mod optics_controls;
 pub mod state;
+pub mod video_effects;
 #[cfg(all(target_arch = "wasm32", feature = "web"))]
 pub mod web_mount;
 

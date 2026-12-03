@@ -510,6 +510,59 @@ impl GeneratedCameraBackend for WebCamera {
         Err(NveModStatus::Unsupported)
     }
 
+    fn get_video_effects(
+        &self,
+        surface: SurfaceToken,
+        session_id: u32,
+    ) -> Result<nve_camera::CameraVideoEffectsState, NveModStatus> {
+        if session_id != 0 && !self.shared.owns_session_for_surface(surface, session_id) {
+            return Err(NveModStatus::NotFound);
+        }
+        Ok(nve_camera::CameraVideoEffectsState::default())
+    }
+
+    fn set_video_effect_enabled(
+        &self,
+        _surface: SurfaceToken,
+        _session_id: u32,
+        _effect: nve_camera::CameraVideoEffectKind,
+        _enabled: bool,
+    ) -> Result<(), NveModStatus> {
+        Err(NveModStatus::Unsupported)
+    }
+
+    fn set_video_effect_intensity(
+        &self,
+        _surface: SurfaceToken,
+        _session_id: u32,
+        _effect: nve_camera::CameraVideoEffectKind,
+        _value: f32,
+    ) -> Result<(), NveModStatus> {
+        Err(NveModStatus::Unsupported)
+    }
+
+    fn set_background_replacement_url(
+        &self,
+        _surface: SurfaceToken,
+        _session_id: u32,
+        _url: &str,
+    ) -> Result<(), NveModStatus> {
+        Err(NveModStatus::Unsupported)
+    }
+
+    fn perform_reaction(
+        &self,
+        _surface: SurfaceToken,
+        _session_id: u32,
+        _reaction: nve_camera::CameraReactionKind,
+    ) -> Result<(), NveModStatus> {
+        Err(NveModStatus::Unsupported)
+    }
+
+    fn show_system_video_effects_ui(&self, _surface: SurfaceToken) -> Result<(), NveModStatus> {
+        Err(NveModStatus::Unsupported)
+    }
+
     fn on_surface_teardown(&self, surface: SurfaceToken) {
         let _ = self.close_sessions_for_surface(surface);
     }

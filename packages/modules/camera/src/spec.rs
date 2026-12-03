@@ -149,6 +149,62 @@ pub mod ffi {
         Quality = 2,
     }
 
+    /// OS camera video effect toggle / intensity target.
+    #[repr(u8)]
+    #[nve_hybrid_enum]
+    pub enum CameraVideoEffectKind {
+        CenterStage = 0,
+        Portrait = 1,
+        StudioLight = 2,
+        BackgroundReplacement = 3,
+        Reactions = 4,
+        ReactionGestures = 5,
+    }
+
+    /// Live OS camera reaction effect overlay trigger.
+    #[repr(u8)]
+    #[nve_hybrid_enum]
+    pub enum CameraReactionKind {
+        Heart = 0,
+        ThumbsUp = 1,
+        ThumbsDown = 2,
+        Balloons = 3,
+        Rain = 4,
+        Confetti = 5,
+        Lasers = 6,
+        Fireworks = 7,
+    }
+
+    /// Snapshot of OS camera video effects state (Center Stage, Portrait, Studio Light,
+    /// Background Replacement, Reactions, and Hand Gestures).
+    #[nve_hybrid_struct]
+    pub struct CameraVideoEffectsState {
+        pub center_stage_supported: bool,
+        pub center_stage_enabled: bool,
+        pub center_stage_active: bool,
+        pub portrait_supported: bool,
+        pub portrait_enabled: bool,
+        pub portrait_active: bool,
+        pub portrait_aperture: f32,
+        pub portrait_aperture_min: f32,
+        pub portrait_aperture_max: f32,
+        pub studio_light_supported: bool,
+        pub studio_light_enabled: bool,
+        pub studio_light_active: bool,
+        pub studio_light_intensity: f32,
+        pub background_replacement_supported: bool,
+        pub background_replacement_enabled: bool,
+        pub background_replacement_active: bool,
+        pub background_replacement_url: String,
+        pub reactions_supported: bool,
+        pub reactions_enabled: bool,
+        pub reaction_gestures_enabled: bool,
+        pub can_perform_reactions: bool,
+        pub can_control_effects_in_app: bool,
+        pub supports_system_effects_ui: bool,
+        pub available_reactions: Vec<CameraReactionKind>,
+    }
+
     /// Discrete pixel dimensions (`width` x `height`).
     #[nve_hybrid_struct]
     pub struct CameraDimensions {
@@ -412,6 +468,36 @@ pub mod ffi {
         fn resume_recording(&self, session_id: u32) -> Result<(), NveModStatus>;
         /// Stops recording and finalizes the container asynchronously.
         async fn stop_recording(&self, session_id: u32) -> Result<RecordedVideo, NveModStatus>;
+        /// Queries live OS video-effects state (pass `session_id = 0` for host-level state).
+        fn get_video_effects(&self, session_id: u32) -> Result<CameraVideoEffectsState, NveModStatus>;
+        /// Enables or disables a video effect (`CenterStage` publicly; macOS Control Center effects in-app).
+        fn set_video_effect_enabled(
+            &self,
+            session_id: u32,
+            effect: CameraVideoEffectKind,
+            enabled: bool,
+        ) -> Result<(), NveModStatus>;
+        /// Adjusts continuous effect intensity (`Portrait` aperture f-stop or `StudioLight` `0.0..=1.0`).
+        fn set_video_effect_intensity(
+            &self,
+            session_id: u32,
+            effect: CameraVideoEffectKind,
+            value: f32,
+        ) -> Result<(), NveModStatus>;
+        /// Sets the background replacement image URL/path (empty string resets to the OS default preset).
+        fn set_background_replacement_url(
+            &self,
+            session_id: u32,
+            url: String,
+        ) -> Result<(), NveModStatus>;
+        /// Triggers a live reaction effect overlay (`Heart`, `ThumbsUp`, `Fireworks`, etc.) on `session_id`.
+        fn perform_reaction(
+            &self,
+            session_id: u32,
+            reaction: CameraReactionKind,
+        ) -> Result<(), NveModStatus>;
+        /// Opens the native OS Video Effects system UI popover (macOS 12+ / iOS 15+).
+        fn show_system_video_effects_ui(&self) -> Result<(), NveModStatus>;
 
         /// Fired when physical/external camera devices are connected or disconnected.
         #[event]
@@ -431,6 +517,9 @@ pub mod ffi {
         /// Fired when an asynchronous session or pipeline error occurs.
         #[event]
         fn error(&self, session_id: u32, code: u32, message: String);
+        /// Fired whenever OS or in-app Video Effects state changes.
+        #[event]
+        fn video_effects_changed(&self, session_id: u32, state: CameraVideoEffectsState);
     }
 }
 pub use ffi::*;

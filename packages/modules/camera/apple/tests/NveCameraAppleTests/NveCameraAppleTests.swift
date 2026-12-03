@@ -1531,4 +1531,172 @@ final class NveCameraAppleTests: XCTestCase {
             )
         }
     }
+
+    func testVideoEffectsProtocolAndDefaultCenterStageOff() throws {
+        let host = AppleCameraHost()
+        let eventBox = EventBox()
+        let sink = NveDirectEventSink(
+            sink_ctx: Unmanaged.passUnretained(eventBox).toOpaque(),
+            emit_fn: captureEvent
+        )
+        host.setEventSink(sink)
+        let ops = host.opsPointer.pointee
+        let rootSurface = NveSurfaceToken(surface_id: 1, reload_gen: 1)
+
+        func queryEffects(_ sid: UInt32 = 0) throws -> CameraVideoEffectsState {
+            let box = BytesBox()
+            let rc = ops.get_video_effects(
+                ops.host_ctx, rootSurface, sid, collectBytes, Unmanaged.passUnretained(box).toOpaque()
+            )
+            XCTAssertEqual(rc, ModStatus.ok.rawValue)
+            var r = WireReader([UInt8](box.data))
+            return try CameraVideoEffectsState.decodeWire(from: &r)
+        }
+
+        // 1. Center Stage starts OFF by default in Cooperative mode; macOS advertises in-app control.
+        let initial = try queryEffects(0)
+        XCTAssertFalse(initial.centerStageEnabled, "Center Stage must start OFF by default")
+        #if os(macOS)
+        XCTAssertTrue(initial.canControlEffectsInApp)
+        XCTAssertTrue(initial.supportsSystemEffectsUi)
+        XCTAssertGreaterThan(initial.portraitApertureMax, initial.portraitApertureMin)
+        #endif
+
+        // 2. Toggle Center Stage ON -> verify state & VIDEO_EFFECTS_CHANGED event -> restore OFF.
+        XCTAssertEqual(
+            ops.set_video_effect_enabled(
+                ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.centerStage.rawValue, 1
+            ),
+            ModStatus.ok.rawValue
+        )
+        let csOn = try queryEffects(0)
+        XCTAssertTrue(csOn.centerStageEnabled)
+        XCTAssertEqual(
+            ops.set_video_effect_enabled(
+                ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.centerStage.rawValue, 0
+            ),
+            ModStatus.ok.rawValue
+        )
+        let csOff = try queryEffects(0)
+        XCTAssertFalse(csOff.centerStageEnabled)
+        let fxEvents = eventBox.snapshot().filter { _, svc, evId, _ in
+            svc == CameraDirectConstants.serviceId && evId == CameraDirectConstants.event_videoEffectsChanged
+        }
+        XCTAssertGreaterThanOrEqual(fxEvents.count, 2, "toggling Center Stage must emit video_effects_changed")
+
+        // 3. macOS Control Center effects (Portrait, Studio Light, BG Replacement, Reactions, Gestures)
+        //    plus intensity & URL controls round-trip cleanly and restore original state.
+        #if os(macOS)
+        defer {
+            _ = ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.centerStage.rawValue, initial.centerStageEnabled ? 1 : 0)
+            _ = ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.portrait.rawValue, initial.portraitEnabled ? 1 : 0)
+            _ = ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.studioLight.rawValue, initial.studioLightEnabled ? 1 : 0)
+            _ = ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.backgroundReplacement.rawValue, initial.backgroundReplacementEnabled ? 1 : 0)
+            _ = ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.reactions.rawValue, initial.reactionsEnabled ? 1 : 0)
+            _ = ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.reactionGestures.rawValue, initial.reactionGesturesEnabled ? 1 : 0)
+            _ = ops.set_video_effect_intensity(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.portrait.rawValue, initial.portraitAperture)
+            _ = ops.set_video_effect_intensity(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.studioLight.rawValue, initial.studioLightIntensity)
+            if initial.backgroundReplacementUrl.isEmpty {
+                _ = ops.set_background_replacement_url(ops.host_ctx, rootSurface, 0, nil, 0)
+            } else {
+                let restoreBytes = Array(initial.backgroundReplacementUrl.utf8)
+                restoreBytes.withUnsafeBufferPointer { buf in
+                    _ = ops.set_background_replacement_url(ops.host_ctx, rootSurface, 0, buf.baseAddress, buf.count)
+                }
+            }
+        }
+        for kind in [
+            CameraVideoEffectKind.portrait,
+            .studioLight,
+            .backgroundReplacement,
+            .reactions,
+            .reactionGestures,
+        ] {
+            XCTAssertEqual(
+                ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, kind.rawValue, 1),
+                ModStatus.ok.rawValue,
+                "macOS in-app toggle must succeed for \(kind)"
+            )
+        }
+        XCTAssertEqual(
+            ops.set_video_effect_intensity(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.portrait.rawValue, 2.8),
+            ModStatus.ok.rawValue
+        )
+        XCTAssertEqual(
+            ops.set_video_effect_intensity(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.studioLight.rawValue, 0.75),
+            ModStatus.ok.rawValue
+        )
+        let darkBg = "file:///System/Library/PrivateFrameworks/Portrait.framework/Versions/A/Resources/backgrounds/gradient/9_dark.png"
+        let darkBgBytes = Array(darkBg.utf8)
+        let bgSetRc = darkBgBytes.withUnsafeBufferPointer { buf in
+            ops.set_background_replacement_url(ops.host_ctx, rootSurface, 0, buf.baseAddress, buf.count)
+        }
+        XCTAssertEqual(bgSetRc, ModStatus.ok.rawValue)
+        let afterAll = try queryEffects(0)
+        XCTAssertTrue(afterAll.backgroundReplacementEnabled)
+        XCTAssertTrue(afterAll.reactionsEnabled)
+        XCTAssertTrue(afterAll.reactionGesturesEnabled)
+        XCTAssertGreaterThanOrEqual(afterAll.portraitAperture, afterAll.portraitApertureMin)
+        XCTAssertLessThanOrEqual(afterAll.portraitAperture, afterAll.portraitApertureMax)
+        XCTAssertGreaterThanOrEqual(afterAll.studioLightIntensity, 0.0)
+        XCTAssertLessThanOrEqual(afterAll.studioLightIntensity, 1.0)
+        XCTAssertEqual(
+            ops.set_background_replacement_url(ops.host_ctx, rootSurface, 0, nil, 0),
+            ModStatus.ok.rawValue
+        )
+        #endif
+
+        // 4. Negative & edge-case guards: invalid enums, NaN/Inf, unknown sessions, invalid URLs, KVO teardown.
+        let unknownBox = BytesBox()
+        XCTAssertEqual(
+            ops.get_video_effects(ops.host_ctx, rootSurface, 9999, collectBytes, Unmanaged.passUnretained(unknownBox).toOpaque()),
+            ModStatus.notFound.rawValue
+        )
+        XCTAssertEqual(ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, 99, 1), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(ops.set_video_effect_intensity(ops.host_ctx, rootSurface, 0, 99, 0.5), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(
+            ops.set_video_effect_intensity(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.centerStage.rawValue, 0.5),
+            ModStatus.unsupported.rawValue
+        )
+        XCTAssertEqual(
+            ops.set_video_effect_intensity(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.portrait.rawValue, .nan),
+            ModStatus.invalidArg.rawValue
+        )
+        XCTAssertEqual(
+            ops.set_video_effect_intensity(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.portrait.rawValue, .infinity),
+            ModStatus.invalidArg.rawValue
+        )
+        XCTAssertEqual(
+            ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 9999, CameraVideoEffectKind.centerStage.rawValue, 1),
+            ModStatus.notFound.rawValue
+        )
+        XCTAssertEqual(ops.set_background_replacement_url(ops.host_ctx, rootSurface, 0, nil, 5), ModStatus.invalidArg.rawValue)
+        #if os(macOS)
+        for badUrl in ["https://example.com/bg.png", "javascript:alert(1)", "data:image/png;base64,AA==", "file://remote-host/bg.png", "relative/bg.png", "/tmp/a\0b.png"] {
+            let bytes = Array(badUrl.utf8)
+            let rc = bytes.withUnsafeBufferPointer { buf in
+                ops.set_background_replacement_url(ops.host_ctx, rootSurface, 0, buf.baseAddress, buf.count)
+            }
+            XCTAssertEqual(rc, ModStatus.invalidArg.rawValue, "bad URL must be rejected: \(badUrl)")
+        }
+        #endif
+        XCTAssertEqual(ops.perform_reaction(ops.host_ctx, rootSurface, 0, CameraReactionKind.heart.rawValue), ModStatus.invalidArg.rawValue)
+        XCTAssertEqual(ops.perform_reaction(ops.host_ctx, rootSurface, 1, 99), ModStatus.invalidArg.rawValue)
+
+        // KVO teardown safety: destroying a second host must cleanly uninstall observers and never fire into a dead sink.
+        do {
+            let tempEvents = EventBox()
+            do {
+                let tempHost = AppleCameraHost()
+                tempHost.setEventSink(NveDirectEventSink(
+                    sink_ctx: Unmanaged.passUnretained(tempEvents).toOpaque(),
+                    emit_fn: captureEvent
+                ))
+            }
+            let countAfterDestroy = tempEvents.snapshot().count
+            _ = ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.centerStage.rawValue, 1)
+            _ = ops.set_video_effect_enabled(ops.host_ctx, rootSurface, 0, CameraVideoEffectKind.centerStage.rawValue, 0)
+            XCTAssertEqual(tempEvents.snapshot().count, countAfterDestroy, "destroyed host KVO observer must never emit")
+        }
+    }
 }

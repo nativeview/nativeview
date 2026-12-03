@@ -4,6 +4,7 @@ library;
 
 import 'dart:ffi' as ffi;
 
+import 'package:nve_host/nve_host.dart';
 import 'package:nve_host/nve_host_ffi.dart';
 
 import 'camera_hybrid.generated.dart';
@@ -108,6 +109,66 @@ final class DartCameraHost extends HybridCameraHost implements CameraEventCallba
   @override
   void setManualExposure(NveSurfaceToken surface, int sessionId, double iso, int durationNs) =>
       _adapter.setManualExposure(surface, sessionId, iso, durationNs);
+
+  @override
+  CameraVideoEffectsState getVideoEffects(NveSurfaceToken surface, int sessionId) => const CameraVideoEffectsState(
+        centerStageSupported: false,
+        centerStageEnabled: false,
+        centerStageActive: false,
+        portraitSupported: false,
+        portraitEnabled: false,
+        portraitActive: false,
+        portraitAperture: 0.0,
+        portraitApertureMin: 0.0,
+        portraitApertureMax: 0.0,
+        studioLightSupported: false,
+        studioLightEnabled: false,
+        studioLightActive: false,
+        studioLightIntensity: 0.0,
+        backgroundReplacementSupported: false,
+        backgroundReplacementEnabled: false,
+        backgroundReplacementActive: false,
+        backgroundReplacementUrl: '',
+        reactionsSupported: false,
+        reactionsEnabled: false,
+        reactionGesturesEnabled: false,
+        canPerformReactions: false,
+        canControlEffectsInApp: false,
+        supportsSystemEffectsUi: false,
+        availableReactions: <CameraReactionKind>[],
+      );
+
+  Never _unsupportedVideoEffects() =>
+      throw DirectException(ModStatus.unsupported.code, 'video effects unsupported in Dart adapter');
+
+  @override
+  void setVideoEffectEnabled(
+    NveSurfaceToken surface,
+    int sessionId,
+    CameraVideoEffectKind effect,
+    bool enabled,
+  ) =>
+      _unsupportedVideoEffects();
+
+  @override
+  void setVideoEffectIntensity(
+    NveSurfaceToken surface,
+    int sessionId,
+    CameraVideoEffectKind effect,
+    double value,
+  ) =>
+      _unsupportedVideoEffects();
+
+  @override
+  void setBackgroundReplacementUrl(NveSurfaceToken surface, int sessionId, String url) =>
+      _unsupportedVideoEffects();
+
+  @override
+  void performReaction(NveSurfaceToken surface, int sessionId, CameraReactionKind reaction) =>
+      _unsupportedVideoEffects();
+
+  @override
+  void showSystemVideoEffectsUi(NveSurfaceToken surface) => _unsupportedVideoEffects();
 
   @override
   void setWhiteBalance(

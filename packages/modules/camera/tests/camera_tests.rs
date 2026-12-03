@@ -612,6 +612,13 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
     emit_camera_thermal_state_changed(sink, tok, CameraThermalState::Serious);
     emit_camera_recording_progress(sink, tok, 1, 2500, 128_000);
     emit_camera_error(sink, tok, 1, 500, "device lost");
+    let vfx = nve_camera::CameraVideoEffectsState {
+        portrait_enabled: true,
+        portrait_aperture: 2.8,
+        available_reactions: vec![nve_camera::CameraReactionKind::Heart],
+        ..Default::default()
+    };
+    nve_camera::emit_camera_video_effects_changed(sink, tok, 1, vfx.clone());
 
     let events = received.lock().unwrap().clone();
     assert_eq!(
@@ -638,6 +645,10 @@ fn direct_camera_client_and_memory_backend_full_roundtrip_and_events() {
                 session_id: 1,
                 code: 500,
                 message: "device lost".into(),
+            },
+            CameraEvent::VideoEffectsChanged {
+                session_id: 1,
+                state: vfx,
             },
         ]
     );
@@ -1304,4 +1315,72 @@ fn memory_camera_take_snapshot_validates_state_rejects_raw_and_strips_exif() {
         ),
         Err(ServiceError::NotFound)
     );
+}
+
+#[test]
+fn memory_camera_video_effects_roundtrip_clamping_and_errors() {
+    use nve_camera::{CameraReactionKind, CameraVideoEffectKind};
+    let mem = MemoryCameraBackend::new();
+
+    // Default state: Center Stage off, unknown session fails with NotFound.
+    let initial = mem.get_video_effects(0).unwrap();
+    assert!(!initial.center_stage_enabled);
+    assert_eq!(mem.get_video_effects(9999), Err(ServiceError::NotFound));
+    assert!(matches!(
+        mem.perform_reaction(0, CameraReactionKind::Heart),
+        Err(ServiceError::InvalidArg(_))
+    ));
+    assert_eq!(
+        mem.perform_reaction(9999, CameraReactionKind::Heart),
+        Err(ServiceError::NotFound)
+    );
+
+    // Toggle all 6 effects and check intensity clamping + NaN/Inf/unsupported errors.
+    for eff in [
+        CameraVideoEffectKind::CenterStage,
+        CameraVideoEffectKind::Portrait,
+        CameraVideoEffectKind::StudioLight,
+        CameraVideoEffectKind::BackgroundReplacement,
+        CameraVideoEffectKind::Reactions,
+        CameraVideoEffectKind::ReactionGestures,
+    ] {
+        mem.set_video_effect_enabled(0, eff, true).unwrap();
+    }
+    mem.set_video_effect_intensity(0, CameraVideoEffectKind::Portrait, 0.5).unwrap();
+    assert_eq!(mem.get_video_effects(0).unwrap().portrait_aperture, 2.0);
+    mem.set_video_effect_intensity(0, CameraVideoEffectKind::Portrait, 9.0).unwrap();
+    assert_eq!(mem.get_video_effects(0).unwrap().portrait_aperture, 4.0);
+    mem.set_video_effect_intensity(0, CameraVideoEffectKind::StudioLight, 1.5).unwrap();
+    assert_eq!(mem.get_video_effects(0).unwrap().studio_light_intensity, 1.0);
+    assert!(matches!(
+        mem.set_video_effect_intensity(0, CameraVideoEffectKind::Portrait, f32::NAN),
+        Err(ServiceError::InvalidArg(_))
+    ));
+    assert!(matches!(
+        mem.set_video_effect_intensity(0, CameraVideoEffectKind::StudioLight, f32::INFINITY),
+        Err(ServiceError::InvalidArg(_))
+    ));
+    assert_eq!(
+        mem.set_video_effect_intensity(0, CameraVideoEffectKind::CenterStage, 0.5),
+        Err(ServiceError::Unsupported)
+    );
+
+    mem.set_background_replacement_url(0, "file:///tmp/studio.png").unwrap();
+    assert_eq!(mem.get_video_effects(0).unwrap().background_replacement_url, "file:///tmp/studio.png");
+
+    // Live session reactions: paused -> InvalidArg, reactions disabled -> Unsupported, active -> Ok.
+    let sid = mem.open_session(CameraSessionConfig { active: true, ..Default::default() }).unwrap();
+    mem.perform_reaction(sid, CameraReactionKind::Fireworks).unwrap();
+    assert_eq!(mem.last_reaction(), Some(CameraReactionKind::Fireworks));
+    mem.set_video_effect_enabled(sid, CameraVideoEffectKind::Reactions, false).unwrap();
+    assert_eq!(mem.perform_reaction(sid, CameraReactionKind::Heart), Err(ServiceError::Unsupported));
+    mem.set_video_effect_enabled(sid, CameraVideoEffectKind::Reactions, true).unwrap();
+    mem.set_active(sid, false).unwrap();
+    assert!(matches!(
+        mem.perform_reaction(sid, CameraReactionKind::Heart),
+        Err(ServiceError::InvalidArg(_))
+    ));
+
+    mem.show_system_video_effects_ui().unwrap();
+    assert_eq!(mem.system_effects_ui_opens(), 1);
 }

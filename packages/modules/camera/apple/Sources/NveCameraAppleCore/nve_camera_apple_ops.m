@@ -2,6 +2,7 @@
  * and direct `NveModCameraHostOps` dispatch table wiring. */
 #import "nve_camera_apple_internal.h"
 
+#include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,6 +15,9 @@ enum { kNveCamMaxCancelTombstones = 256u };
 @interface NveCameraAppleCoreObj : NSObject {
  @public
   os_unfair_lock _lock;
+  pthread_mutex_t _sinkLock;
+  pthread_cond_t _sinkCv;
+  uint32_t _sinkInflight;
   NveDirectEventSink _sink;
   NveCameraAppleFrameFn _frameCb;
   void* _frameCtx;
@@ -29,6 +33,7 @@ enum { kNveCamMaxCancelTombstones = 256u };
 @property(nonatomic, strong) NSMutableDictionary<NSNumber*, NveCameraAppleSessionObj*>* sessions;
 @property(nonatomic, strong) NSMutableArray<NveCameraAppleSessionObj*>* pendingOpens;
 @property(nonatomic, strong) NSMutableArray<id<NSObject>>* observers;
+@property(nonatomic, strong) id effectsObserver;
 @end
 
 @implementation NveCameraAppleCoreObj
@@ -37,6 +42,9 @@ enum { kNveCamMaxCancelTombstones = 256u };
   self = [super init];
   if (self != nil) {
     _lock = OS_UNFAIR_LOCK_INIT;
+    pthread_mutex_init(&_sinkLock, NULL);
+    pthread_cond_init(&_sinkCv, NULL);
+    _sinkInflight = 0u;
     _sink.sink_ctx = NULL;
     _sink.emit_fn = NULL;
     _frameCb = NULL;
@@ -53,6 +61,11 @@ enum { kNveCamMaxCancelTombstones = 256u };
     _observers = [NSMutableArray array];
   }
   return self;
+}
+
+- (void)dealloc {
+  pthread_cond_destroy(&_sinkCv);
+  pthread_mutex_destroy(&_sinkLock);
 }
 
 - (void)installGlobalObservers {
@@ -121,15 +134,38 @@ bool nve_cam_apple_core_is_destroyed(NveCameraAppleCoreObj* obj) {
   return dead;
 }
 
+static _Thread_local uint32_t tl_nve_cam_apple_sink_depth = 0u;
+
 NveDirectEventSink nve_cam_apple_get_sink(NveCameraAppleCoreObj* obj) {
   NveDirectEventSink out = {NULL, NULL};
   if (obj == nil) return out;
-  os_unfair_lock_lock(&obj->_lock);
-  if (!obj->_destroyed) {
-    out = obj->_sink;
-  }
-  os_unfair_lock_unlock(&obj->_lock);
+  pthread_mutex_lock(&obj->_sinkLock);
+  if (!obj->_destroyed) out = obj->_sink;
+  pthread_mutex_unlock(&obj->_sinkLock);
   return out;
+}
+
+bool nve_cam_apple_begin_sink_cb(NveCameraAppleCoreObj* obj, NveDirectEventSink* out_sink) {
+  if (obj == nil || out_sink == NULL) return false;
+  pthread_mutex_lock(&obj->_sinkLock);
+  if (obj->_destroyed || obj->_sink.emit_fn == NULL) {
+    pthread_mutex_unlock(&obj->_sinkLock);
+    return false;
+  }
+  *out_sink = obj->_sink;
+  obj->_sinkInflight += 1u;
+  pthread_mutex_unlock(&obj->_sinkLock);
+  tl_nve_cam_apple_sink_depth += 1u;
+  return true;
+}
+
+void nve_cam_apple_end_sink_cb(NveCameraAppleCoreObj* obj) {
+  if (tl_nve_cam_apple_sink_depth > 0u) tl_nve_cam_apple_sink_depth -= 1u;
+  if (obj == nil) return;
+  pthread_mutex_lock(&obj->_sinkLock);
+  if (obj->_sinkInflight > 0u) obj->_sinkInflight -= 1u;
+  if (obj->_sinkInflight == 0u) pthread_cond_broadcast(&obj->_sinkCv);
+  pthread_mutex_unlock(&obj->_sinkLock);
 }
 
 void nve_cam_apple_get_frame_cb(
@@ -352,49 +388,30 @@ static int32_t op_configure_session(
       config_ptr, config_len, on_done, done_ctx);
 }
 
-static int32_t op_set_active(
-    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, uint8_t active) {
-  return nve_cam_apple_set_active_impl(
-      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, active);
+#define NVE_APPLE_CORE_OBJ(ctx) nve_cam_apple_core_obj((const NveCameraAppleCore*)(ctx))
+static int32_t op_set_active(void* h, NveSurfaceToken s, uint32_t sid, uint8_t a) {
+  return nve_cam_apple_set_active_impl(NVE_APPLE_CORE_OBJ(h), s, sid, a);
 }
-
-static int32_t op_close_session(void* host_ctx, NveSurfaceToken surface, uint32_t session_id) {
-  return nve_cam_apple_close_session_impl(
-      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id);
+static int32_t op_close_session(void* h, NveSurfaceToken s, uint32_t sid) {
+  return nve_cam_apple_close_session_impl(NVE_APPLE_CORE_OBJ(h), s, sid);
 }
-
-static int32_t op_set_zoom(void* host_ctx, NveSurfaceToken surface, uint32_t session_id, float zoom) {
-  return nve_cam_apple_set_zoom_impl(
-      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, zoom);
+static int32_t op_set_zoom(void* h, NveSurfaceToken s, uint32_t sid, float z) {
+  return nve_cam_apple_set_zoom_impl(NVE_APPLE_CORE_OBJ(h), s, sid, z);
 }
-
-static int32_t op_set_torch(
-    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, NveHybridCameraTorchMode mode) {
-  return nve_cam_apple_set_torch_impl(
-      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, mode);
+static int32_t op_set_torch(void* h, NveSurfaceToken s, uint32_t sid, NveHybridCameraTorchMode m) {
+  return nve_cam_apple_set_torch_impl(NVE_APPLE_CORE_OBJ(h), s, sid, m);
 }
-
-static int32_t op_focus_point(
-    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, float x, float y) {
-  return nve_cam_apple_focus_point_impl(
-      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, x, y);
+static int32_t op_focus_point(void* h, NveSurfaceToken s, uint32_t sid, float x, float y) {
+  return nve_cam_apple_focus_point_impl(NVE_APPLE_CORE_OBJ(h), s, sid, x, y);
 }
-
-static int32_t op_set_exposure_bias(
-    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, float ev) {
-  return nve_cam_apple_set_exposure_bias_impl(
-      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, ev);
+static int32_t op_set_exposure_bias(void* h, NveSurfaceToken s, uint32_t sid, float ev) {
+  return nve_cam_apple_set_exposure_bias_impl(NVE_APPLE_CORE_OBJ(h), s, sid, ev);
 }
-
-static int32_t op_ramp_zoom(
-    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, float zoom, float rate) {
-  return nve_cam_apple_ramp_zoom_impl(
-      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id, zoom, rate);
+static int32_t op_ramp_zoom(void* h, NveSurfaceToken s, uint32_t sid, float z, float r) {
+  return nve_cam_apple_ramp_zoom_impl(NVE_APPLE_CORE_OBJ(h), s, sid, z, r);
 }
-
-static int32_t op_cancel_zoom_ramp(void* host_ctx, NveSurfaceToken surface, uint32_t session_id) {
-  return nve_cam_apple_cancel_zoom_ramp_impl(
-      nve_cam_apple_core_obj((const NveCameraAppleCore*)host_ctx), surface, session_id);
+static int32_t op_cancel_zoom_ramp(void* h, NveSurfaceToken s, uint32_t sid) {
+  return nve_cam_apple_cancel_zoom_ramp_impl(NVE_APPLE_CORE_OBJ(h), s, sid);
 }
 
 static int32_t op_set_manual_exposure(
@@ -479,7 +496,9 @@ NveCameraAppleCore* nve_camera_apple_core_create(void) {
       free(core);
       return NULL;
     }
+    nve_cam_apple_init_default_video_effects();
     [obj installGlobalObservers];
+    obj.effectsObserver = nve_cam_apple_install_effects_observer(obj);
     core->retained_obj = (__bridge_retained void*)obj;
 
     nve_mod_camera_init_host_ops(&core->ops, core);
@@ -508,6 +527,12 @@ NveCameraAppleCore* nve_camera_apple_core_create(void) {
     core->ops.pause_recording = &op_pause_recording;
     core->ops.resume_recording = &op_resume_recording;
     core->ops.stop_recording = &op_stop_recording;
+    core->ops.get_video_effects = &nve_cam_apple_get_video_effects_impl;
+    core->ops.set_video_effect_enabled = &nve_cam_apple_set_video_effect_enabled_impl;
+    core->ops.set_video_effect_intensity = &nve_cam_apple_set_video_effect_intensity_impl;
+    core->ops.set_background_replacement_url = &nve_cam_apple_set_background_replacement_url_impl;
+    core->ops.perform_reaction = &nve_cam_apple_perform_reaction_impl;
+    core->ops.show_system_video_effects_ui = &nve_cam_apple_show_system_video_effects_ui_impl;
     core->ops.cancel = &op_cancel;
     return core;
   }
@@ -521,6 +546,7 @@ void nve_camera_apple_core_destroy(NveCameraAppleCore* core) {
           (__bridge_transfer NveCameraAppleCoreObj*)core->retained_obj;
       core->retained_obj = NULL;
 
+      pthread_mutex_lock(&obj->_sinkLock);
       os_unfair_lock_lock(&obj->_lock);
       obj->_destroyed = true;
       obj->_sink.sink_ctx = NULL;
@@ -537,7 +563,13 @@ void nve_camera_apple_core_destroy(NveCameraAppleCore* core) {
         atomic_store_explicit(&pending->_closed, true, memory_order_release);
       }
       os_unfair_lock_unlock(&obj->_lock);
+      while (obj->_sinkInflight > tl_nve_cam_apple_sink_depth) {
+        pthread_cond_wait(&obj->_sinkCv, &obj->_sinkLock);
+      }
+      pthread_mutex_unlock(&obj->_sinkLock);
 
+      nve_cam_apple_uninstall_effects_observer(obj.effectsObserver);
+      obj.effectsObserver = nil;
       nve_cam_apple_remove_observers(obj.observers);
       for (NveCameraAppleSessionObj* pending in pendingOpens) {
         dispatch_sync(pending.sessionQueue, ^{});
@@ -562,9 +594,14 @@ void* nve_camera_apple_core_objc_handle(const NveCameraAppleCore* core) {
 void nve_camera_apple_core_set_event_sink(NveCameraAppleCore* core, NveDirectEventSink sink) {
   NveCameraAppleCoreObj* obj = nve_cam_apple_core_obj(core);
   if (obj == nil) return;
-  os_unfair_lock_lock(&obj->_lock);
-  if (!obj->_destroyed) obj->_sink = sink;
-  os_unfair_lock_unlock(&obj->_lock);
+  pthread_mutex_lock(&obj->_sinkLock);
+  if (!obj->_destroyed) {
+    obj->_sink = sink;
+    while (obj->_sinkInflight > tl_nve_cam_apple_sink_depth) {
+      pthread_cond_wait(&obj->_sinkCv, &obj->_sinkLock);
+    }
+  }
+  pthread_mutex_unlock(&obj->_sinkLock);
 }
 
 void nve_camera_apple_core_set_frame_callback(

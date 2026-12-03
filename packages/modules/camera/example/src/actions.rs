@@ -40,6 +40,10 @@ fn apply_inventory(
         }
     }
     hydrate_formats_for_active_device(client, signals);
+    let sid = *signals.session_id.peek();
+    if let Ok(fx) = client.get_video_effects(sid) {
+        let _ = signals.video_effects.try_write().map(|mut w| *w = fx);
+    }
 }
 
 pub fn refresh_host_inventory(host: &DirectHostHandle, signals: CameraDemoSignals) -> bool {
@@ -143,6 +147,7 @@ fn open_camera_with_env(
                         .session_state
                         .try_write()
                         .map(|mut w| *w = CameraSessionState::Active);
+                    hydrate_video_effects_from_env(env, cb_async, sid, signals);
                     signals.reset_transient_session_flags();
                     signals.set_status(format!("Live · session #{sid}"));
                 }
@@ -157,6 +162,20 @@ fn open_camera_with_env(
     if let Some(id) = started {
         *req_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(id);
         life.track_request(Some(id));
+    }
+}
+
+fn hydrate_video_effects_from_env(
+    env: nve_abi::NveDirectHostEnv,
+    local_async: Arc<nve_abi::LocalAsyncTable>,
+    sid: u32,
+    mut signals: CameraDemoSignals,
+) {
+    // SAFETY: `env` resolves through generation-safe target lookup.
+    if let Some(c) = unsafe { DirectCameraClient::from_env(env, local_async) }
+        && let Ok(fx) = c.get_video_effects(sid)
+    {
+        let _ = signals.video_effects.try_write().map(|mut w| *w = fx);
     }
 }
 
@@ -221,7 +240,10 @@ pub fn switch_camera_device(
                     return;
                 }
                 match res {
-                    Ok(()) => signals.set_status(format!("Switched camera to {dev_name}")),
+                    Ok(()) => {
+                        hydrate_video_effects_from_env(env, cb_async, target_sid, signals);
+                        signals.set_status(format!("Switched camera to {dev_name}"));
+                    }
                     Err(_) => open_camera_with_env(env, cb_async, signals, &life_cb),
                 }
             }),
@@ -248,19 +270,15 @@ pub fn stop_camera_session(
     };
     let sid = *signals.session_id.read();
     let _ = invoke_camera(host, |client| {
-        for req_id in pending {
-            client.cancel(req_id);
-        }
-        if sid != 0 {
-            let _ = client.close_session(sid);
+        for req_id in pending { client.cancel(req_id); }
+        if sid != 0 { let _ = client.close_session(sid); }
+        if let Ok(fx) = client.get_video_effects(0) {
+            let _ = signals.video_effects.try_write().map(|mut w| *w = fx);
         }
     });
     let _ = signals.session_id.try_write().map(|mut w| *w = 0);
     life.set_active_session(0);
-    let _ = signals
-        .session_state
-        .try_write()
-        .map(|mut w| *w = CameraSessionState::Closed);
+    let _ = signals.session_state.try_write().map(|mut w| *w = CameraSessionState::Closed);
     signals.reset_transient_session_flags();
     signals.set_status("Camera stopped · session released");
 }
@@ -272,21 +290,15 @@ pub fn toggle_stream_active(host: &DirectHostHandle, mut signals: CameraDemoSign
         return;
     }
     let next_active = *signals.stream_paused.read();
-    match invoke_camera(host, |c| c.set_active(sid, next_active)) {
-        Some(Ok(())) => {
-            let _ = signals
-                .stream_paused
-                .try_write()
-                .map(|mut w| *w = !next_active);
-            let next_state = if next_active {
-                CameraSessionState::Active
-            } else {
-                CameraSessionState::Ready
-            };
-            let _ = signals
-                .session_state
-                .try_write()
-                .map(|mut w| *w = next_state);
+    match invoke_camera(host, |c| -> Result<_, nve_abi::NveModStatus> {
+        c.set_active(sid, next_active)?;
+        Ok(c.get_video_effects(sid).ok())
+    }) {
+        Some(Ok(fx_opt)) => {
+            if let Some(fx) = fx_opt { let _ = signals.video_effects.try_write().map(|mut w| *w = fx); }
+            let _ = signals.stream_paused.try_write().map(|mut w| *w = !next_active);
+            let next_state = if next_active { CameraSessionState::Active } else { CameraSessionState::Ready };
+            let _ = signals.session_state.try_write().map(|mut w| *w = next_state);
             signals.set_status(if next_active {
                 format!("Stream resumed · session #{sid}")
             } else {

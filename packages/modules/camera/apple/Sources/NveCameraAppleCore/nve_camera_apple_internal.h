@@ -49,6 +49,7 @@
 #ifdef NVE_CAMERA_APPLE_RUST_BUILD
 /* Keep both ObjC class names and internal C helper symbols distinct in Cargo builds. */
 #define NveCameraAppleCoreObj NveCameraAppleRustCoreObj
+#define NveCameraAppleEffectsObserver NveCameraAppleRustEffectsObserver
 #define NveCameraAppleSessionObj NveCameraAppleRustSessionObj
 #define NveCameraApplePhotoOp NveCameraAppleRustPhotoOp
 #define NveCameraAppleRecorderObj NveCameraAppleRustRecorderObj
@@ -62,6 +63,8 @@
 #define nve_cam_apple_core_obj nve_cam_apple_rs_core_obj
 #define nve_cam_apple_core_is_destroyed nve_cam_apple_rs_core_is_destroyed
 #define nve_cam_apple_get_sink nve_cam_apple_rs_get_sink
+#define nve_cam_apple_begin_sink_cb nve_cam_apple_rs_begin_sink_cb
+#define nve_cam_apple_end_sink_cb nve_cam_apple_rs_end_sink_cb
 #define nve_cam_apple_get_frame_cb nve_cam_apple_rs_get_frame_cb
 #define nve_cam_apple_notify_session_closed nve_cam_apple_rs_notify_session_closed
 #define nve_cam_apple_emit_pb_internal nve_cam_apple_rs_emit_pb_internal
@@ -147,6 +150,15 @@
 #define nve_cam_apple_continuity_get_lens_ns nve_cam_apple_rs_continuity_get_lens_ns
 #define nve_cam_apple_record_session_topology_locked nve_cam_apple_rs_record_session_topology_locked
 #define nve_cam_apple_try_fast_continuity_lens_switch nve_cam_apple_rs_try_fast_continuity_lens_switch
+#define nve_cam_apple_init_default_video_effects nve_cam_apple_rs_init_default_video_effects
+#define nve_cam_apple_install_effects_observer nve_cam_apple_rs_install_effects_observer
+#define nve_cam_apple_uninstall_effects_observer nve_cam_apple_rs_uninstall_effects_observer
+#define nve_cam_apple_get_video_effects_impl nve_cam_apple_rs_get_video_effects_impl
+#define nve_cam_apple_set_video_effect_enabled_impl nve_cam_apple_rs_set_video_effect_enabled_impl
+#define nve_cam_apple_set_video_effect_intensity_impl nve_cam_apple_rs_set_video_effect_intensity_impl
+#define nve_cam_apple_set_background_replacement_url_impl nve_cam_apple_rs_set_background_replacement_url_impl
+#define nve_cam_apple_perform_reaction_impl nve_cam_apple_rs_perform_reaction_impl
+#define nve_cam_apple_show_system_video_effects_ui_impl nve_cam_apple_rs_show_system_video_effects_ui_impl
 #endif
 
 @class NveCameraAppleCoreObj;
@@ -349,6 +361,8 @@ NveHybridCameraThermalState nve_cam_apple_thermal_state_now(void);
 NveCameraAppleCoreObj* nve_cam_apple_core_obj(const NveCameraAppleCore* core);
 bool nve_cam_apple_core_is_destroyed(NveCameraAppleCoreObj* coreObj);
 NveDirectEventSink nve_cam_apple_get_sink(NveCameraAppleCoreObj* coreObj);
+bool nve_cam_apple_begin_sink_cb(NveCameraAppleCoreObj* coreObj, NveDirectEventSink* out_sink);
+void nve_cam_apple_end_sink_cb(NveCameraAppleCoreObj* coreObj);
 void nve_cam_apple_get_frame_cb(
     NveCameraAppleCoreObj* coreObj, NveCameraAppleFrameFn* out_cb, void** out_ctx);
 void nve_cam_apple_notify_session_closed(NveCameraAppleCoreObj* coreObj, uint32_t session_id);
@@ -523,6 +537,25 @@ bool nve_cam_apple_try_fast_continuity_lens_switch(
     const NveHybridCameraSessionConfigDecodeView* cfg,
     NveCameraAppleContinuityLens target_lens,
     bool start_if_active);
+void nve_cam_apple_init_default_video_effects(void);
+id nve_cam_apple_install_effects_observer(NveCameraAppleCoreObj* obj);
+void nve_cam_apple_uninstall_effects_observer(id observer);
+int32_t nve_cam_apple_get_video_effects_impl(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id, NveBytesSink on_ok, void* ok_ctx);
+int32_t nve_cam_apple_set_video_effect_enabled_impl(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id,
+    NveHybridCameraVideoEffectKind effect, uint8_t enabled);
+int32_t nve_cam_apple_set_video_effect_intensity_impl(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id,
+    NveHybridCameraVideoEffectKind effect, float value);
+int32_t nve_cam_apple_set_background_replacement_url_impl(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id,
+    const uint8_t* url_ptr, size_t url_len);
+int32_t nve_cam_apple_perform_reaction_impl(
+    void* host_ctx, NveSurfaceToken surface, uint32_t session_id,
+    NveHybridCameraReactionKind reaction);
+int32_t nve_cam_apple_show_system_video_effects_ui_impl(
+    void* host_ctx, NveSurfaceToken surface);
 size_t nve_cam_apple_collect_supported_photo_dims(
     AVCaptureDeviceFormat* fmt, NveHybridCameraDimensions* out_dims, size_t cap,
     uint32_t* out_max_w, uint32_t* out_max_h);

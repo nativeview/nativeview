@@ -10,8 +10,9 @@ use nve_camera::{
     CameraFormatInfo, CameraInterruptionReason, CameraLensKind, CameraMirrorMode,
     CameraOrientationLock, CameraPermissionState, CameraPhotoQualityPrioritization,
     CameraPosition, CameraResizeMode, CameraSessionConfig, CameraSessionState,
-    CameraStabilizationMode, CameraThermalState, CameraTorchMode, CameraWhiteBalanceMode,
-    CapturedPhoto, DirectCameraClient, ImageSampling, PhotoCaptureFormat, RecordedVideo,
+    CameraStabilizationMode, CameraThermalState, CameraTorchMode, CameraVideoEffectsState,
+    CameraWhiteBalanceMode, CapturedPhoto, DirectCameraClient, ImageSampling, PhotoCaptureFormat,
+    RecordedVideo,
 };
 use nve_dioxus::DirectHostHandle;
 
@@ -233,6 +234,7 @@ pub struct CameraDemoSignals {
     pub orientation_lock: Signal<CameraOrientationLock, SyncStorage>,
     pub sampling_mode: Signal<ImageSampling, SyncStorage>,
     pub thermal_state: Signal<CameraThermalState, SyncStorage>,
+    pub video_effects: Signal<CameraVideoEffectsState, SyncStorage>,
     pub status_line: Signal<String, SyncStorage>,
     pub event_line: Signal<String, SyncStorage>,
     pub photo_summary: Signal<String, SyncStorage>,
@@ -279,6 +281,7 @@ impl CameraDemoSignals {
             orientation_lock: new_sync(CameraOrientationLock::Auto),
             sampling_mode: new_sync(ImageSampling::Auto),
             thermal_state: new_sync(CameraThermalState::Nominal),
+            video_effects: new_sync(CameraVideoEffectsState::default()),
             status_line: new_sync("Idle — press Start Camera to begin live preview".to_owned()),
             event_line: new_sync(
                 "Events: listening for session, thermal, interruption & error telemetry".to_owned(),
