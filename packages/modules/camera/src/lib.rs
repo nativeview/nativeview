@@ -16,17 +16,19 @@ pub mod generated {
     include!(concat!(env!("OUT_DIR"), "/camera_hybrid.generated.rs"));
 }
 
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 pub mod apple;
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "native", target_os = "windows"))]
 pub mod windows;
 pub mod frame;
 pub mod lifecycle;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "native", target_os = "linux"))]
 pub mod linux;
 pub mod memory;
 mod memory_fixtures;
+#[cfg(feature = "native")]
 pub mod native;
+#[cfg(feature = "native")]
 mod native_bridge;
 pub mod negotiate;
 pub mod orientation;
@@ -65,11 +67,11 @@ pub use generated::{
     DirectCameraClient, NveModCameraHostOps, PhotoCaptureFormat, PhotoCaptureOptions,
     RecordedVideo, RecordingOptions, NVE_MOD_CAMERA_SCHEMA_HASH, NVE_MOD_CAMERA_SERVICE_ID,
 };
-#[cfg(any(target_os = "macos", target_os = "ios"))]
+#[cfg(all(feature = "native", any(target_os = "macos", target_os = "ios")))]
 pub use apple::{AppleCameraCore, AppleCameraRecorder, AppleRecordedMeta};
-#[cfg(target_os = "windows")]
+#[cfg(all(feature = "native", target_os = "windows"))]
 pub use windows::WinCameraCore;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "native", target_os = "linux"))]
 pub use linux::LinuxCameraCore;
 pub use lifecycle::{
     validate_and_clamp_manual_exposure, validate_and_clamp_white_balance,
@@ -81,6 +83,7 @@ pub use lifecycle::{
 };
 pub use policy::CAMERA_POLICY;
 pub use memory::{MemoryCameraBackend, MemorySessionSnapshot};
+#[cfg(feature = "native")]
 pub use native::{CameraFrameHandler, CameraSessionClosedHandler, NativeCamera};
 pub use negotiate::{
     clamp_controls_for_device, clamp_exposure_bias, clamp_fps, clamp_zoom, negotiate_format,

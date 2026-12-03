@@ -118,6 +118,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let spec_path = PathBuf::from("spec/camera.nve.rs");
     println!("cargo:rerun-if-changed={}", spec_path.display());
     println!("cargo:rerun-if-changed=src/policy.rs");
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
 
     let spec = nve_codegen::parse_hybrid_rust_spec_file(&spec_path)?;
     let files = nve_codegen::generate_hybrid_rust(&spec)?;
@@ -128,6 +129,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let out_dir = PathBuf::from(env::var("OUT_DIR")?);
     let out_path = out_dir.join("camera_hybrid.generated.rs");
     write_if_changed(&out_path, &file.content)?;
+
+    if env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+        return Ok(());
+    }
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os == "macos" || target_os == "ios" {

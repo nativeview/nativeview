@@ -11,9 +11,14 @@ use guppy::PackageId;
 
 use crate::Violation;
 
+#[path = "dag_camera_native.rs"]
+mod camera_native;
 #[path = "dag_web_backend.rs"]
 mod web_backend;
 
+pub use camera_native::{
+    check_camera_native_feature_opt_in, check_camera_native_manifest_and_build,
+};
 pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
 
 pub const BANNED_PLATFORM_CRATES: &[&str] = &["web-sys", "js-sys", "wasm-bindgen", "skia-safe"];

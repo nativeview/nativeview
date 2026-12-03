@@ -17,6 +17,7 @@ nve-tables = { workspace = true }
 
 [dev-dependencies]
 nve-abi = { workspace = true }
+nve-camera = { workspace = true, features = ["native"] }
 nve-engine = { workspace = true }
 nve-test-support = { workspace = true }
 

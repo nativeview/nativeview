@@ -1,6 +1,9 @@
 //! Enforces `[INV:os-module-single-source]` across the live repository plus synthetic
 //! positive and negative unit tests covering every rule.
 
+use nve_arch_invariants::dag::{
+    check_camera_native_feature_opt_in, check_camera_native_manifest_and_build,
+};
 use nve_arch_invariants::os_unification_guard::{
     check_os_module_single_source, check_os_module_single_source_files,
 };
@@ -193,4 +196,67 @@ fn main() {
     assert!(v.iter().any(|x| x.reason.contains("NveBadElseClass")));
     assert!(v.iter().any(|x| x.reason.contains("NveBadLeakyClass")));
     assert!(v.iter().all(|x| !x.path.contains("good-mod") && !x.path.contains("blur")));
+}
+
+/// Ensures `nve-camera` keeps `native` strictly opt-in (default = `spec`), pure-spec workspace
+/// crates and `packages/modules/camera/example` never enable `nve-camera/native`, and
+/// `packages/modules/camera/build.rs` gates native core compilation on `CARGO_FEATURE_NATIVE`.
+#[test]
+fn camera_native_feature_stays_opt_in_and_isolated_from_app_dylibs() {
+    let violations = check_camera_native_feature_opt_in(repo_index());
+    assert_no_violations(
+        "nve-camera `native` feature opt-in isolation (zero native ObjC/C core in pure-spec crates and app dylibs)",
+        &violations,
+    );
+}
+
+#[test]
+fn unit_camera_native_manifest_and_build_guard_positive_and_negative() {
+    let good_build = r#"
+fn main() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+    if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() { return; }
+}
+"#;
+    let good_example = r#"
+[dependencies]
+nve-camera = { path = ".." }
+"#;
+    assert!(
+        check_camera_native_manifest_and_build(
+            "packages/modules/camera/build.rs",
+            good_build,
+            "packages/modules/camera/example/Cargo.toml",
+            good_example,
+        )
+        .is_empty()
+    );
+
+    let bad_build = "fn main() { cc::Build::new().compile(\"x\"); }\n";
+    let bad_example_inline = r#"
+[dependencies]
+nve-camera = { path = "..", features = ["native"] }
+"#;
+    let bad_example_feature = r#"
+[features]
+default = ["nve-camera/native"]
+[dependencies]
+nve-camera = { path = ".." }
+"#;
+
+    let v1 = check_camera_native_manifest_and_build(
+        "packages/modules/camera/build.rs",
+        bad_build,
+        "packages/modules/camera/example/Cargo.toml",
+        bad_example_inline,
+    );
+    assert_eq!(v1.len(), 3, "expected 2 build.rs + 1 inline dep violation: {v1:#?}");
+
+    let v2 = check_camera_native_manifest_and_build(
+        "packages/modules/camera/build.rs",
+        good_build,
+        "packages/modules/camera/example/Cargo.toml",
+        bad_example_feature,
+    );
+    assert_eq!(v2.len(), 1, "expected feature-forwarding violation: {v2:#?}");
 }

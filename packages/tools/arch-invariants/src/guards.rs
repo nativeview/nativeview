@@ -12,7 +12,7 @@ use crate::{
     ast_enums, bench, close_request_guard, core_controls_guard, dag, direct_ffi_guard, drag_drop_guard, dup_functions,
     dynamic_type_guard, effective_display_guard, examples_dag, extension_points, gpu_drop_order_guard, host_runtimes, hot_path,
     hygiene, inline_style_keys, native_build, os_unification_guard, persistence_guard, placement, purity, rpc_dag, scene_abi_guard, scene_facts_guard,
-    skia_native_guard, spec_registry, state_border_guard, svg_native_guard, theme_hygiene, ui_focus_guard, RepoIndex, Violation,
+    single_source_abi_guard, skia_native_guard, spec_registry, state_border_guard, svg_native_guard, theme_hygiene, ui_focus_guard, RepoIndex, Violation,
 };
 
 /// Registry inputs the guard crate cannot name itself (the `nve_policy!` registry lives in
@@ -91,6 +91,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx bench::check_single_counting_allocator,
     idx bench::check_crate_benchmarks_and_alloc_guards,
     idx ast_enums::check_duplicate_enum_match_arms,
+    idx dag::check_camera_native_feature_opt_in,
     idx dag::check_web_backend_new_auto_reg,
     idx close_request_guard::check_close_request_single_path,
     idx close_request_guard::check_close_request_forwarding,
@@ -131,6 +132,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx scene_abi_guard::check_no_legacy_single_run_text_abi,
     idx scene_facts_guard::check_scene_facts_registered,
     idx scene_abi_guard::check_single_scene_abi,
+    idx single_source_abi_guard::check_single_source_generated_abi,
     idx skia_native_guard::check_plugins_native_skia,
     idx skia_native_guard::check_skia_only_rasterizer,
     idx spec_registry::check_repo_spec_invariants,

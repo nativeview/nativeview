@@ -8,6 +8,10 @@ description = "Standalone opt-in NVE cross-platform camera module: Direct-FFI co
 [features]
 default = ["spec"]
 spec = []
+# Opt-in native OS camera cores (AVFoundation / Media Foundation / PipeWire+V4L2) and Rust FFI
+# wrappers (`NativeCamera`, `AppleCameraCore`, `WinCameraCore`, `LinuxCameraCore`). Leave disabled
+# on pure-spec clients and dynamically loaded app dylibs so only the host process links the OS core.
+native = []
 serde = ["dep:serde"]
 
 [dependencies]
@@ -23,6 +27,7 @@ nve-abi = { workspace = true }
 nve-codegen = { workspace = true }
 
 [dev-dependencies]
+nve-camera = { workspace = true, features = ["native"] }
 nve-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
