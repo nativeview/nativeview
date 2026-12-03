@@ -1,0 +1,246 @@
+//! Bi-directional WebSocket hub for `nve dev` (`NVE_HOT_PATCH` v2 binary frames).
+//!
+//! Replaces the write-only `Vec<WebSocket>` in `dev.rs` so `nve dev` receives `ClientHello`,
+//! `ReloadAck`, and clean disconnect events from `nve-skia-shell` and `hosts/web-shell` without
+//! blocking broadcasts or accumulating dead sockets.
+
+use std::collections::HashMap;
+use std::io::ErrorKind;
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use crossbeam_channel::{bounded, Sender};
+use nve_engine::HotPatchMsg;
+use tungstenite::Message;
+
+const PEER_OUTBOUND_CAP: usize = 64;
+
+type PeerMap = Arc<Mutex<HashMap<u64, Sender<Vec<u8>>>>>;
+
+/// Events delivered from the WebSocket hub to the `nve dev` coordinator.
+#[derive(Debug, Clone)]
+pub(crate) enum WsHubEvent {
+    Connected {
+        peer_id: u64,
+    },
+    Hello {
+        peer_id: u64,
+        client_kind: String,
+        bundle_hash: String,
+        reloaded_generation: u64,
+    },
+    ReloadAck {
+        peer_id: u64,
+        generation: u64,
+        ok: bool,
+        applied: bool,
+        applied_ms: u64,
+        detail: String,
+    },
+    Disconnected {
+        peer_id: u64,
+    },
+}
+
+/// Bi-directional WebSocket server hub for `nve dev`.
+pub(crate) struct DevWsHub {
+    local_addr: SocketAddr,
+    peers: PeerMap,
+    stop: Arc<AtomicBool>,
+}
+
+impl DevWsHub {
+    /// Binds `bind_addr` (`port = 0` chooses an ephemeral port) and spawns the accept loop.
+    pub(crate) fn bind(bind_addr: &str, event_tx: Sender<WsHubEvent>) -> Result<Self, String> {
+        let listener = TcpListener::bind(bind_addr)
+            .map_err(|e| format!("failed to bind hot-reload WS {bind_addr}: {e}"))?;
+        let local_addr = listener
+            .local_addr()
+            .map_err(|e| format!("failed to read hot-reload WS local_addr: {e}"))?;
+        let _ = listener.set_nonblocking(true);
+
+        let peers: Arc<Mutex<HashMap<u64, Sender<Vec<u8>>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let stop = Arc::new(AtomicBool::new(false));
+
+        let peers_accept = Arc::clone(&peers);
+        let stop_accept = Arc::clone(&stop);
+        let next_peer_id = Arc::new(AtomicU64::new(1));
+
+        let _ = std::thread::Builder::new()
+            .name("nve-dev-ws-accept".to_owned())
+            .spawn(move || {
+                while !stop_accept.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            let peer_id = next_peer_id.fetch_add(1, Ordering::Relaxed);
+                            let peers_ref = Arc::clone(&peers_accept);
+                            let stop_ref = Arc::clone(&stop_accept);
+                            let ev_tx = event_tx.clone();
+                            let _ = std::thread::Builder::new()
+                                .name(format!("nve-dev-ws-peer-{peer_id}"))
+                                .spawn(move || {
+                                    run_ws_peer(peer_id, stream, peers_ref, stop_ref, ev_tx);
+                                });
+                        }
+                        Err(ref err) if err.kind() == ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => {
+                            std::thread::sleep(Duration::from_millis(20));
+                        }
+                    }
+                }
+            });
+
+        Ok(Self {
+            local_addr,
+            peers,
+            stop,
+        })
+    }
+
+    pub(crate) fn local_addr(&self) -> SocketAddr {
+        self.local_addr
+    }
+
+    /// Broadcasts one encoded `HotPatchMsg` to all connected peers, returning how many received it.
+    pub(crate) fn broadcast(&self, msg: &HotPatchMsg) -> usize {
+        let bytes = match msg.to_bytes() {
+            Ok(b) => b,
+            Err(err) => {
+                eprintln!("[dev] failed to encode HotPatchMsg: {err}");
+                return 0;
+            }
+        };
+        let mut guard = self.peers.lock().unwrap_or_else(|e| e.into_inner());
+        let mut delivered = 0usize;
+        guard.retain(|_, tx| {
+            if tx.try_send(bytes.clone()).is_ok() {
+                delivered += 1;
+                true
+            } else {
+                // Keep live peers with transient full buffers unless channel is disconnected.
+                !matches!(
+                    tx.try_send(bytes.clone()),
+                    Err(crossbeam_channel::TrySendError::Disconnected(_))
+                )
+            }
+        });
+        delivered
+    }
+
+}
+
+impl Drop for DevWsHub {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        self.peers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+}
+
+fn run_ws_peer(
+    peer_id: u64,
+    stream: TcpStream,
+    peers: PeerMap,
+    stop: Arc<AtomicBool>,
+    event_tx: Sender<WsHubEvent>,
+) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+
+    let Ok(mut ws) = tungstenite::accept(stream) else {
+        return;
+    };
+    let _ = ws
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(5)));
+
+    let (out_tx, out_rx) = bounded::<Vec<u8>>(PEER_OUTBOUND_CAP);
+    peers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(peer_id, out_tx);
+    let _ = event_tx.send(WsHubEvent::Connected { peer_id });
+
+    // Send initial connection banner to preserve existing client HUD UX.
+    let status = HotPatchMsg::DevStatus {
+        message: "Hot reload: connected".into(),
+        latency_ms: 0,
+    };
+    if let Ok(bytes) = status.to_bytes() {
+        let _ = ws.send(Message::Binary(bytes.into()));
+    }
+
+    while !stop.load(Ordering::Acquire) {
+        while let Ok(payload) = out_rx.try_recv() {
+            if ws.send(Message::Binary(payload.into())).is_err() {
+                cleanup_peer(peer_id, &peers, &event_tx);
+                return;
+            }
+        }
+        match ws.read() {
+            Ok(Message::Binary(bytes)) => {
+                if let Ok(msg) = HotPatchMsg::from_bytes(&bytes) {
+                    match msg {
+                        HotPatchMsg::ClientHello {
+                            client_kind,
+                            bundle_hash,
+                            reloaded_generation,
+                        } => {
+                            let _ = event_tx.send(WsHubEvent::Hello {
+                                peer_id,
+                                client_kind,
+                                bundle_hash,
+                                reloaded_generation,
+                            });
+                        }
+                        HotPatchMsg::ReloadAck {
+                            generation,
+                            ok,
+                            applied,
+                            applied_ms,
+                            detail,
+                        } => {
+                            let _ = event_tx.send(WsHubEvent::ReloadAck {
+                                peer_id,
+                                generation,
+                                ok,
+                                applied,
+                                applied_ms,
+                                detail,
+                            });
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Ok(Message::Ping(p)) => {
+                if ws.send(Message::Pong(p)).is_err() {
+                    break;
+                }
+            }
+            Ok(Message::Close(_)) => break,
+            Ok(_) => {}
+            Err(tungstenite::Error::Io(ref err))
+                if err.kind() == ErrorKind::WouldBlock || err.kind() == ErrorKind::TimedOut =>
+            {
+                continue;
+            }
+            Err(_) => break,
+        }
+    }
+
+    let _ = ws.close(None);
+    cleanup_peer(peer_id, &peers, &event_tx);
+}
+
+fn cleanup_peer(peer_id: u64, peers: &PeerMap, event_tx: &Sender<WsHubEvent>) {
+    peers
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&peer_id);
+    let _ = event_tx.send(WsHubEvent::Disconnected { peer_id });
+}

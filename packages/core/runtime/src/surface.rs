@@ -56,7 +56,7 @@ impl<'a> SceneReadGuard<'a> {
 
 impl Drop for SceneReadGuard<'_> {
     fn drop(&mut self) {
-        let _ = self.runtime.core.lock.release_read();
+        let _ = self.runtime.release_scene_read();
     }
 }
 
@@ -330,6 +330,19 @@ impl SurfaceRuntime {
             let changed = scene.set_viewport(viewport);
             if changed {
                 inner.state.needs_publish = true;
+                if let Some(ref pair) = inner.pair {
+                    let mut batch = nve_abi::EventBatchBuf::with_capacity(1, 0);
+                    batch.push_layout(
+                        self.core.surface_id,
+                        nve_abi::ROOT_NODE_ID,
+                        nve_abi::TimestampUs::ZERO,
+                        0.0,
+                        0.0,
+                        viewport.width,
+                        viewport.height,
+                    );
+                    let _ = pair.send_events(batch.as_validated());
+                }
             }
             Ok(changed)
         })
@@ -528,6 +541,22 @@ impl SurfaceRuntime {
             }
             (x, y)
         })
+    }
+
+    /// Releases one scene reader lock and, when it was the final reader, flushes any armed paired
+    /// `FrameAck` while still excluding writers via a short internal `ReadGuard`.
+    pub(crate) fn release_scene_read(&self) -> bool {
+        match self.core.lock.release_read_for_ack() {
+            crate::lock::SceneReleaseOutcome::Invalid => false,
+            crate::lock::SceneReleaseOutcome::Released => true,
+            crate::lock::SceneReleaseOutcome::LastReader(_guard) => {
+                // SAFETY: `_guard` holds an internal reader lock excluding all writers.
+                if let Some(pair) = unsafe { &*self.core.inner.get() }.pair.as_ref() {
+                    pair.flush_pending_ack();
+                }
+                true
+            }
+        }
     }
 
     /// Acquires a zero-copy [`NveSceneView`] guarded by the surface's reader lock.

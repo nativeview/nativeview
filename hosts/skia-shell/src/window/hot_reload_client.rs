@@ -1,17 +1,15 @@
-//! Background WebSocket client subscribing to `nve dev` (`HotPatchMsg` JSON frames) and waking
-//! the `winit` event loop whenever a hot-reload patch arrives.
+//! Background full-duplex WebSocket client subscribing to `nve dev` (`HotPatchMsg` binary v2
+//! frames), waking the `winit` event loop on incoming patches, and sending `ClientHello` /
+//! `ReloadAck` frames back with `<1 ms` latency via [`nve_wire::BinaryWsClient`].
 
-use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-use crossbeam_channel::{unbounded, Receiver};
+#[cfg(test)]
+use crossbeam_channel::Receiver;
 use nve_engine::HotPatchMsg;
-use tungstenite::stream::MaybeTlsStream;
-use tungstenite::Message;
+use nve_wire::BinaryWsClient;
 
 pub(crate) fn resolve_dylib_path(raw_path: &str) -> PathBuf {
     let p = PathBuf::from(raw_path);
@@ -27,12 +25,9 @@ pub(crate) fn resolve_dylib_path(raw_path: &str) -> PathBuf {
     p
 }
 
-/// Background WebSocket client subscribing to `nve dev` (`HotPatchMsg` JSON frames) and waking
-/// the UI event loop whenever a patch arrives.
+/// Full-duplex background WebSocket client for `nve dev` binary `HotPatchMsg` frames.
 pub struct HotReloadClient {
-    rx: Receiver<HotPatchMsg>,
-    stop: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
+    inner: BinaryWsClient<HotPatchMsg>,
 }
 
 impl HotReloadClient {
@@ -40,83 +35,40 @@ impl HotReloadClient {
     where
         F: Fn() + Send + 'static,
     {
-        let (tx, rx) = unbounded();
-        let stop = Arc::new(AtomicBool::new(false));
-        let stop_flag = Arc::clone(&stop);
-
-        let worker = thread::Builder::new()
-            .name("nve-hot-reload-ws".to_string())
-            .spawn(move || {
-                let mut backoff = Duration::from_millis(150);
-                let max_backoff = Duration::from_secs(2);
-
-                while !stop_flag.load(Ordering::Relaxed) {
-                    match tungstenite::connect(ws_url.as_str()) {
-                        Ok((mut ws, _response)) => {
-                            backoff = Duration::from_millis(150);
-                            if let MaybeTlsStream::Plain(stream) = ws.get_ref() {
-                                let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
-                            }
-                            while !stop_flag.load(Ordering::Relaxed) {
-                                match ws.read() {
-                                    Ok(Message::Binary(bytes)) => {
-                                        if let Ok(msg) = HotPatchMsg::from_bytes(&bytes) {
-                                            if tx.send(msg).is_err() {
-                                                return;
-                                            }
-                                            on_wake();
-                                        }
-                                    }
-                                    Ok(Message::Ping(payload)) => {
-                                        let _ = ws.send(Message::Pong(payload));
-                                    }
-                                    Ok(Message::Close(_)) => break,
-                                    Ok(_) => {}
-                                    Err(tungstenite::Error::Io(ref err))
-                                        if err.kind() == ErrorKind::WouldBlock
-                                            || err.kind() == ErrorKind::TimedOut =>
-                                    {
-                                        continue;
-                                    }
-                                    Err(_) => break,
-                                }
-                            }
-                        }
-                        Err(_) => {
-                            let deadline = Instant::now() + backoff;
-                            while Instant::now() < deadline && !stop_flag.load(Ordering::Relaxed) {
-                                thread::sleep(Duration::from_millis(50));
-                            }
-                            backoff = (backoff * 2).min(max_backoff);
-                        }
-                    }
-                }
-            })
-            .ok();
-
-        Self { rx, stop, worker }
+        let on_connect = Arc::new(|| {
+            HotPatchMsg::ClientHello {
+                client_kind: "skia".into(),
+                bundle_hash: String::new(),
+                reloaded_generation: 0,
+            }
+            .to_bytes()
+            .into_iter()
+            .collect()
+        });
+        Self {
+            inner: BinaryWsClient::spawn_decoded(
+                ws_url,
+                |raw| HotPatchMsg::from_bytes(raw).ok(),
+                on_wake,
+                Some(on_connect),
+            ),
+        }
     }
 
+    #[inline]
     pub fn try_drain(&self) -> Vec<HotPatchMsg> {
-        let mut out = Vec::new();
-        while let Ok(msg) = self.rx.try_recv() {
-            out.push(msg);
-        }
-        out
+        self.inner.try_drain()
+    }
+
+    /// Non-blocking send of a `HotPatchMsg::ReloadAck` frame back to `nve dev`.
+    #[inline]
+    pub fn send_ack(&self, msg: &HotPatchMsg) -> bool {
+        msg.to_bytes().is_ok_and(|b| self.inner.send_binary(b))
     }
 
     #[cfg(test)]
     pub fn receiver(&self) -> &Receiver<HotPatchMsg> {
-        &self.rx
-    }
-}
-
-impl Drop for HotReloadClient {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(handle) = self.worker.take() {
-            let _ = handle.join();
-        }
+        self.inner.receiver()
     }
 }
 
@@ -200,6 +152,7 @@ impl<A: super::DesktopApp> super::session::DesktopSession<A> {
                 self.rasterize_current();
                 Ok(true)
             }
+            HotPatchMsg::ReloadAck { .. } | HotPatchMsg::ClientHello { .. } => Ok(false),
         }
     }
 

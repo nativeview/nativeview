@@ -21,7 +21,11 @@ mod client_inbound;
 mod client_quic;
 #[cfg(feature = "client")]
 mod client_ws;
+#[cfg(feature = "client")]
+mod frame_ack;
 pub mod framing;
+#[cfg(feature = "client")]
+pub mod hot_ws;
 mod io;
 #[cfg(feature = "client")]
 pub mod reconnect;
@@ -55,6 +59,8 @@ pub use auth::generate_bearer_token;
 pub use auth::verify_bearer_token;
 #[cfg(feature = "client")]
 pub use client::NveWireClient;
+#[cfg(feature = "client")]
+pub use hot_ws::{BinaryWsClient, BinaryWsConnectHook, PendingReloadAckTracker};
 pub use nve_wire_core::*;
 #[cfg(feature = "client")]
 pub use reconnect::{

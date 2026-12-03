@@ -1,0 +1,281 @@
+//! Loopback `127.0.0.1:0` JSON-line control server and CLI handlers for `nve dev wait` and
+//! `nve dev status`.
+
+use std::io::{BufRead, BufReader, Write as _};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::dev_control::{ControlRequest, ControlResponse, DevCoordinator, WaitForMode};
+use crate::dev_session::{discover_live_session, DevSessionInfo};
+
+/// Loopback-only JSON-line TCP control server bound to `127.0.0.1:0`.
+pub(crate) struct DevControlServer {
+    local_addr: SocketAddr,
+    stop: Arc<AtomicBool>,
+}
+
+impl DevControlServer {
+    pub(crate) fn bind(coord: Arc<DevCoordinator>) -> Result<Self, String> {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .map_err(|e| format!("failed to bind dev control socket: {e}"))?;
+        let local_addr = listener
+            .local_addr()
+            .map_err(|e| format!("failed to read dev control local_addr: {e}"))?;
+        let _ = listener.set_nonblocking(true);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_ref = Arc::clone(&stop);
+
+        let _ = std::thread::Builder::new()
+            .name("nve-dev-control".to_owned())
+            .spawn(move || {
+                while !stop_ref.load(Ordering::Acquire) {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            let c = Arc::clone(&coord);
+                            let _ = std::thread::Builder::new()
+                                .name("nve-dev-control-req".to_owned())
+                                .spawn(move || handle_control_conn(stream, &c));
+                        }
+                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => std::thread::sleep(Duration::from_millis(20)),
+                    }
+                }
+            });
+
+        Ok(Self { local_addr, stop })
+    }
+
+    pub(crate) fn local_addr(&self) -> SocketAddr {
+        self.local_addr
+    }
+}
+
+impl Drop for DevControlServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+    }
+}
+
+fn handle_control_conn(stream: TcpStream, coord: &DevCoordinator) {
+    let _ = stream.set_nonblocking(false);
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let Ok(mut writer) = stream.try_clone() else {
+        return;
+    };
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return;
+    }
+    let resp = match serde_json::from_str::<ControlRequest>(line.trim()) {
+        Ok(req) => coord.handle_request(req),
+        Err(err) => ControlResponse {
+            ok: false,
+            status: "bad_request".to_owned(),
+            seq: 0,
+            generation: 0,
+            tier: String::new(),
+            build_ms: 0,
+            ack_ms: 0,
+            connected_hosts: 0,
+            acked_hosts: 0,
+            hosts: Vec::new(),
+            watched_roots: Vec::new(),
+            diagnostics: Vec::new(),
+            error: Some(format!("invalid control request: {err}")),
+            hint: None,
+        },
+    };
+    if let Ok(mut out) = serde_json::to_vec(&resp) {
+        out.push(b'\n');
+        let _ = writer.write_all(&out);
+        let _ = writer.flush();
+    }
+}
+
+/// Sends one [`ControlRequest`] to a live `nve dev` session over its loopback control socket.
+pub(crate) fn send_control_request(
+    session: &DevSessionInfo,
+    req: &ControlRequest,
+    read_timeout: Duration,
+) -> Result<ControlResponse, String> {
+    let addr: SocketAddr = session
+        .control_addr
+        .parse()
+        .map_err(|e| format!("invalid control_addr '{}': {e}", session.control_addr))?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(2))
+        .map_err(|e| format!("failed to connect to `nve dev` control socket {addr}: {e}"))?;
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(read_timeout));
+    let mut payload =
+        serde_json::to_vec(req).map_err(|e| format!("serialize control request: {e}"))?;
+    payload.push(b'\n');
+    stream
+        .write_all(&payload)
+        .map_err(|e| format!("write control request: {e}"))?;
+    stream.flush().map_err(|e| format!("flush control request: {e}"))?;
+
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    reader
+        .read_line(&mut line)
+        .map_err(|e| format!("read control response: {e}"))?;
+    serde_json::from_str(line.trim()).map_err(|e| format!("decode control response: {e}"))
+}
+
+/// Executes `nve dev wait` and returns the exit code (`0` = ok, `1` = build/host error, `2` = timeout/unavailable).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_dev_wait(
+    target_dir: &Path,
+    repo_root: &Path,
+    package: Option<&str>,
+    paths: Vec<PathBuf>,
+    timeout_ms: u64,
+    wait_for: WaitForMode,
+    require_host: bool,
+    json_output: bool,
+) -> i32 {
+    let session = match discover_live_session(target_dir, repo_root, package) {
+        Ok(s) => s,
+        Err(err) => {
+            if json_output {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": false, "status": "not_running", "error": err })
+                );
+            } else {
+                eprintln!("nve dev wait: {err}");
+            }
+            return 2;
+        }
+    };
+    let abs_paths: Vec<PathBuf> = paths
+        .into_iter()
+        .map(|p| {
+            if p.is_absolute() {
+                p
+            } else {
+                std::env::current_dir().map(|cwd| cwd.join(&p)).unwrap_or(p)
+            }
+        })
+        .collect();
+    let req = ControlRequest::Settle {
+        paths: abs_paths,
+        timeout_ms,
+        wait_for,
+        require_host,
+    };
+    let read_timeout = Duration::from_millis(timeout_ms.saturating_add(5_000));
+    match send_control_request(&session, &req, read_timeout) {
+        Ok(resp) => {
+            if json_output {
+                if let Ok(text) = serde_json::to_string_pretty(&resp) {
+                    println!("{text}");
+                }
+            } else {
+                print_human_wait_response(&resp);
+            }
+            if resp.ok {
+                0
+            } else if matches!(
+                resp.status.as_str(),
+                "timeout" | "outside_watch_roots" | "no_hosts_connected"
+            ) {
+                2
+            } else {
+                1
+            }
+        }
+        Err(err) => {
+            if json_output {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": false, "status": "control_error", "error": err })
+                );
+            } else {
+                eprintln!("nve dev wait: {err}");
+            }
+            2
+        }
+    }
+}
+
+/// Executes `nve dev status` and returns the exit code (`0` = live, `2` = not running).
+pub(crate) fn run_dev_status(
+    target_dir: &Path,
+    repo_root: &Path,
+    package: Option<&str>,
+    json_output: bool,
+) -> i32 {
+    let session = match discover_live_session(target_dir, repo_root, package) {
+        Ok(s) => s,
+        Err(err) => {
+            if json_output {
+                println!(
+                    "{}",
+                    serde_json::json!({ "ok": false, "status": "not_running", "error": err })
+                );
+            } else {
+                eprintln!("nve dev status: {err}");
+            }
+            return 2;
+        }
+    };
+    let resp = send_control_request(&session, &ControlRequest::Status, Duration::from_secs(3));
+    if json_output {
+        let payload = serde_json::json!({ "session": session, "state": resp.ok() });
+        if let Ok(text) = serde_json::to_string_pretty(&payload) {
+            println!("{text}");
+        }
+    } else {
+        println!("nve dev session '{}' (pid {}):", session.package, session.pid);
+        println!("  ws:      {}", session.ws_url);
+        if let Some(ref web) = session.web_url {
+            println!("  web:     {web}");
+        }
+        if let Some(ref uri) = session.pair_uri {
+            println!("  pair:    {uri}");
+        }
+        println!("  events:  {}", session.events_path.display());
+        if let Ok(st) = resp {
+            println!(
+                "  state:   {} (gen #{}, tier {}, hosts={})",
+                st.status, st.generation, st.tier, st.connected_hosts
+            );
+        }
+    }
+    0
+}
+
+fn print_human_wait_response(resp: &ControlResponse) {
+    if resp.ok {
+        println!(
+            "[{}] gen #{} ({}) build={}ms ack={}ms hosts={}/{}",
+            resp.status,
+            resp.generation,
+            resp.tier,
+            resp.build_ms,
+            resp.ack_ms,
+            resp.acked_hosts,
+            resp.connected_hosts
+        );
+        return;
+    }
+    eprintln!(
+        "[{}] {}",
+        resp.status,
+        resp.error.as_deref().unwrap_or("reload failed")
+    );
+    for d in &resp.diagnostics {
+        eprintln!("  {}:{}:{}: {}: {}", d.file, d.line, d.column, d.level, d.message);
+    }
+    if let Some(ref hint) = resp.hint {
+        eprintln!("hint: {hint}");
+    }
+}

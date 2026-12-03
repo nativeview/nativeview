@@ -84,6 +84,7 @@ pub(crate) struct SharedState {
     base_metrics: Mutex<NveWireMetrics>,
     wake: RwLock<Option<WireWakeCallback>>,
     rpc_lane: Mutex<RpcLaneState>,
+    pub(crate) frame_ack: crate::frame_ack::FrameAckCoalescer,
     pub(crate) stop: AtomicBool,
     pub(crate) stop_notify: Notify,
 }
@@ -109,6 +110,7 @@ impl SharedState {
             base_metrics: Mutex::new(NveWireMetrics::default()),
             wake: RwLock::new(wake),
             rpc_lane: Mutex::new(RpcLaneState::default()),
+            frame_ack: crate::frame_ack::FrameAckCoalescer::new(),
             stop: AtomicBool::new(false),
             stop_notify: Notify::new(),
         }
@@ -591,6 +593,11 @@ impl ReconnectingWireClient {
         self.try_enqueue_outbound(false, |session_id| OutboundCmd::RequestKeyframe { session_id })
     }
 
+    /// Records a coalesced, lock-free `FrameAck` for `session_id` (0 allocs, never dropped).
+    pub fn send_frame_ack(&self, session_id: u64, acked_sequence: u32, status: u8) {
+        self.shared.frame_ack.record(session_id, acked_sequence, status);
+    }
+
     /// Installs or clears the wake callback, firing immediately if items or auth errors are pending.
     pub fn set_wake_callback(&self, cb: Option<WireWakeCallback>) {
         let (old, should_fire) = {
@@ -610,9 +617,7 @@ impl ReconnectingWireClient {
     /// Flushes already-queued outbound frames in FIFO order, closes gracefully, and joins worker.
     pub fn flush_and_shutdown(&mut self) {
         self.set_wake_callback(None);
-        let flush_queued = self
-            .try_enqueue_outbound(false, |_| OutboundCmd::FlushAndClose)
-            .is_ok();
+        let flush_queued = self.try_enqueue_outbound(false, |_| OutboundCmd::FlushAndClose).is_ok();
         self.outbound_tx.take();
         self.rpc_out_tx.take();
         if !flush_queued {
@@ -639,7 +644,4 @@ impl ReconnectingWireClient {
         self.shared.dedicated_rpc_stream.store(false, Ordering::Release);
     }
 }
-
-impl Drop for ReconnectingWireClient {
-    fn drop(&mut self) { self.shutdown(); }
-}
+impl Drop for ReconnectingWireClient { fn drop(&mut self) { self.shutdown(); } }

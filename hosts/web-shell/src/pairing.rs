@@ -118,8 +118,11 @@ impl PairClientMachine {
             NveWireIngestOutcome::Rejected { reason, detail } => {
                 return Err(format!("pairing rejected ({reason:?}): {detail}"));
             }
-            NveWireIngestOutcome::CommandDelta(payload)
-            | NveWireIngestOutcome::SceneKeyframe(payload) => {
+            NveWireIngestOutcome::CommandDelta(payload) => {
+                self.raw_bytes_rx = self.raw_bytes_rx.saturating_add(payload.len() as u64);
+                out.frames.push((seq, payload));
+            }
+            NveWireIngestOutcome::SceneKeyframe(payload) => {
                 self.raw_bytes_rx = self.raw_bytes_rx.saturating_add(payload.len() as u64);
                 out.frames.push((seq, payload));
             }
@@ -252,14 +255,21 @@ impl PairedWebSession {
 
     pub fn on_pair_binary_message(&mut self, raw: &[u8]) -> Result<Vec<u8>, String> {
         let outcome = self.client.on_binary_message(raw)?;
+        let mut last_seq = None;
         for (seq, cmd_bytes) in outcome.frames {
             self.apply_remote_frame(&cmd_bytes)
                 .map_err(|e| format!("WebBackend submit_nve2_frame failed for seq {seq}: {e}"))?;
+            last_seq = Some(seq);
         }
         for msg in outcome.outbound {
             if !msg.is_empty() {
                 self.outbound_queue.push_back(msg);
             }
+        }
+        if let Some(seq) = last_seq
+            && let Ok(ack) = self.client.session.build_frame_ack(seq, nve_wire_core::FRAME_ACK_STATUS_APPLIED)
+        {
+            self.outbound_queue.push_back(ack);
         }
         if outcome.handshake_completed
             && self.viewport.width.is_finite()

@@ -44,8 +44,24 @@ pub enum HotPatchMsg {
         message: String,
         latency_ms: u64,
     },
+    /// Client -> daemon frame-commit acknowledgement (`skia-shell`, `web-shell`).
+    ReloadAck {
+        generation: u64,
+        ok: bool,
+        applied: bool,
+        applied_ms: u64,
+        detail: String,
+    },
+    /// Client -> daemon connect greeting (carries `web` bundle hash / reloaded generation).
+    ClientHello {
+        client_kind: String,
+        bundle_hash: String,
+        reloaded_generation: u64,
+    },
 }
 ```
+
+Paired native hosts (`iOS`, `macOS`, `SwiftUI`, `Android`, `Windows`, `GTK`, `Qt`, `Flutter`, and paired Web) acknowledge remote frames over `NveWireFrame` v2 via `NveWireKind::FrameAck` emitted from `nve-runtime`'s `scene_release` (after native view reconciliation completes), while `nve dev` logs every cycle to `<target_dir>/nve-dev/<worktree_hash>-<package>/events.jsonl` and serves a race-free `cargo nve dev wait [PATH]... --json` barrier.
 
 ## How Tier-1 RSX Diffing Works
 

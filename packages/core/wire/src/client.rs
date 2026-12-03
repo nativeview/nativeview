@@ -226,6 +226,35 @@ impl NveWireClient {
         Ok(())
     }
 
+    /// Reliably sends a `FrameAck` control frame, awaiting outbound stream capacity so backpressure
+    /// from input bursts never drops a scene-commit acknowledgement.
+    pub(crate) async fn send_frame_ack_async(
+        &self,
+        acked_sequence: u32,
+        status: u8,
+    ) -> Result<(), NveWireTransportError> {
+        let payload = nve_wire_core::encode_frame_ack_payload(acked_sequence, status);
+        let header = nve_wire_core::NveWireHeader {
+            channel: nve_wire_core::NveWireChannel::Control,
+            kind: NveWireKind::FrameAck,
+            flags: nve_wire_core::NVE_WIRE_FLAG_XXH64,
+            sequence: self.alloc_seq(),
+            payload_len: payload.len() as u32,
+        };
+        let mut stack = [0u8; nve_wire_core::NVE_WIRE_HEADER_SIZE
+            + nve_wire_core::FRAME_ACK_PAYLOAD_LEN
+            + nve_wire_core::NVE_WIRE_TRAILER_SIZE];
+        let written = nve_wire_core::encode_wire_frame_into_slice(header, &payload, &mut stack)?;
+        let bytes = Bytes::copy_from_slice(&stack[..written]);
+        let len = bytes.len() as u64;
+        self.outbound_tx
+            .send(ClientOut::Stream(bytes))
+            .await
+            .map_err(|_| NveWireTransportError::Io("wire client outbound closed".to_owned()))?;
+        self.stats.wire_bytes_tx.fetch_add(len, Ordering::Relaxed);
+        Ok(())
+    }
+
     pub fn try_recv_frame(&self) -> Option<NveWireFrame> {
         self.inbound_rx.try_recv().ok()
     }

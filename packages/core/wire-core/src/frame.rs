@@ -78,6 +78,36 @@ pub enum NveWireKind {
     Rpc = 16,
     /// Opaque server-push payload (sub-protocol owned by framework adapters).
     Push = 17,
+    /// Client -> host scene-commit acknowledgement carrying `(acked_sequence: u32, status: u8)`.
+    FrameAck = 18,
+}
+
+/// Fixed payload length of [`NveWireKind::FrameAck`] (`u32 LE acked_sequence` + `u8 status`).
+pub const FRAME_ACK_PAYLOAD_LEN: usize = 5;
+
+/// [`NveWireKind::FrameAck`] status: remote frame decoded, laid out, and reconciled by host.
+pub const FRAME_ACK_STATUS_APPLIED: u8 = 0;
+
+/// [`NveWireKind::FrameAck`] status: remote frame failed decode and triggered keyframe resync.
+pub const FRAME_ACK_STATUS_DECODE_ERROR: u8 = 1;
+
+/// Encodes a [`NveWireKind::FrameAck`] payload into a fixed 5-byte array (zero heap allocs).
+#[inline]
+pub const fn encode_frame_ack_payload(acked_sequence: u32, status: u8) -> [u8; FRAME_ACK_PAYLOAD_LEN] {
+    let seq = acked_sequence.to_le_bytes();
+    [seq[0], seq[1], seq[2], seq[3], status]
+}
+
+/// Decodes a [`NveWireKind::FrameAck`] payload into `(acked_sequence, status)`.
+#[inline]
+pub fn decode_frame_ack_payload(payload: &[u8]) -> Result<(u32, u8), NveWireError> {
+    if payload.len() != FRAME_ACK_PAYLOAD_LEN {
+        return Err(NveWireError::InvalidPayload(
+            "FrameAck payload must be exactly 5 bytes",
+        ));
+    }
+    let seq = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
+    Ok((seq, payload[4]))
 }
 
 impl NveWireKind {
@@ -92,7 +122,8 @@ impl NveWireKind {
             | Self::Pong
             | Self::KeyframeRequest
             | Self::Bye
-            | Self::HotPatch => NveWireChannel::Control,
+            | Self::HotPatch
+            | Self::FrameAck => NveWireChannel::Control,
             Self::SceneKeyframe | Self::CommandDelta => NveWireChannel::UiScene,
             Self::EventBatch => NveWireChannel::InputEvents,
             Self::CrdtDelta => NveWireChannel::StateSync,

@@ -4,6 +4,20 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Agentic Hot-Reload Loop: Host Frame-Commit Acks, Worktree-Scoped `nve dev wait` & Paired iOS Simulator DX
+
+- **Protocol & Zero-Alloc Wire Acks (`nve-engine`, `nve-wire-core`, `nve-wire`)**:
+  - Extended `HotPatchMsg` (`NVE_HOT_PATCH` v2) with `ReloadAck` (tag `4`) and `ClientHello` (tag `5`) (`packages/core/engine/src/hotreload.rs`).
+  - Added `NveWireKind::FrameAck = 18` (`NveWireChannel::Control`, 5-byte stack-encoded `(acked_seq: u32, status: u8)` payload, `0` heap allocations verified via `nve-wire-core::tests::zero_alloc::frame_ack_encode_decode_is_zero_alloc`), coalescing `FrameAckCoalescer`, full-duplex `BinaryWsClient<T>`, and generic `PendingReloadAckTracker<K>` in `packages/core/wire`.
+- **Present-Gated Host Acks Across All Targets (`nve-runtime`, `skia-shell`, `web-shell`)**:
+  - Added atomic `SceneLock::release_read_for_ack` (`LastReader(ReadGuard)` handoff) in `packages/core/runtime` so every native paired host (iOS, macOS, SwiftUI, Android, Windows, GTK, Qt, Flutter) emits `FrameAck` strictly on final `scene_release` (or immediately on `headless` / newly-drained `!changed` ticks and decode errors) with zero C ABI changes and zero host LOC growth; wired `PairReplicaClient::ack_presented_frame` and paired viewport `Layout` forwarding.
+  - Replaced `hosts/skia-shell`'s blocking WS client with full-duplex `BinaryWsClient<HotPatchMsg>` + present-gated `PendingReloadAckTracker<WindowId>` (deferred until `resumed()`, flushed immediately on occluded/hibernated/headless/errors) and wired `hosts/web-shell` to emit `FrameAck` after remote DOM commit plus `ClientHello`/`ReloadAck` strictly under `#[cfg(feature = "dev")]` (zero prod bundle contamination; both `hosts/skia-shell` and `hosts/web-shell` pass `[INV:host-prod-loc-ratchet]`).
+- **Worktree-Scoped `nve dev` Control Plane, `nve dev wait` / `status` & Structured Diagnostics (`nve-cli`)**:
+  - Added worktree-scoped session state `<target_dir>/nve-dev/<xxh64(repo_root)>-<package>/{session.json,events.jsonl}`, loopback `127.0.0.1:0` JSON-line control socket with synchronous `Settle` barrier (disk vs `RsxWatchCache`, eliminating FSEvents lag, debounce races, and `NoOp` hangs), `nve dev wait <paths...> [--require-host] [--wait-for any|all] --json` (exit `0` applied/built/noop, `1` build/host error with structured `file:line:col` Cargo diagnostics, `2` timeout/`not_running`/`no_hosts_connected`/`outside_watch_roots` -> Tier-3 rebuild), `nve dev status --json`, repeatable `--watch`, transitive workspace path-dep watch roots, and `--auto-ports` / `--port 0`.
+  - Replaced `dev.rs`'s write-only WS list with bi-directional `DevWsHub` (`dev_ws.rs`) and bridged `NveWireServerEvent` + `FrameAck` through `PairDaemonEvent` (`pair.rs`).
+- **One-Command Paired iOS Simulator Workflow & Agent Docs**:
+  - Added `--pair-only`, `--pair-uri <uri>`, `--pair-dev [pkg]`, and `--reuse-shell` to `hosts/ios-shell/run-simulator.sh` (skips `aarch64-apple-ios-sim` Rust app cross-compile and strips stale `libnve_app.dylib`) and documented the agentic loop in `AGENTS.md`, `docs/iteration-speed.md`, `docs/content/architecture/hot-reload.mdx`, and `docs/content/reference/cli.mdx`.
+
 ## Cross-Platform OS Widgets (Slices 1A–5B): Pure-Spec Core, Dioxus/Web Preview, Apple WidgetKit/ActivityKit, Zero-AndroidX Android RemoteViews, and Windows Adaptive Cards 1.5
 
 - **Spec & Core Foundations (Slice 1A — `550707440`, `671e90ea5`, `9ffab6373`)**:

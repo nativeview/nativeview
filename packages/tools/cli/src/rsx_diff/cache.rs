@@ -148,6 +148,67 @@ impl RsxWatchCache {
         self.files.len()
     }
 
+    /// Scans `roots` (or `filter` paths when non-empty) on disk and returns every `.rs` path
+    /// whose content differs from the cached baseline or is not yet cached. Used by the `nve dev`
+    /// `Settle` barrier so `nve dev wait` never stalls on FSEvents delivery lag.
+    pub fn disk_changed_paths(&self, roots: &[PathBuf], filter: &[PathBuf]) -> Vec<PathBuf> {
+        let mut changed = Vec::new();
+        let check_file = |path: &Path, out: &mut Vec<PathBuf>| {
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") || !path.is_file() {
+                return;
+            }
+            let key = normalize_cache_key(path);
+            let Ok(disk_src) = std::fs::read_to_string(&key) else {
+                return;
+            };
+            let differs = self
+                .files
+                .get(&key)
+                .is_none_or(|baseline| baseline.src != disk_src);
+            if differs && !out.contains(&key) {
+                out.push(key);
+            }
+        };
+        if !filter.is_empty() {
+            for p in filter {
+                check_file(p, &mut changed);
+            }
+            return changed;
+        }
+        fn walk_check(
+            dir: &Path,
+            cache: &HashMap<PathBuf, Baseline>,
+            out: &mut Vec<PathBuf>,
+        ) {
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                        && (name == "target" || name.starts_with('.'))
+                    {
+                        continue;
+                    }
+                    walk_check(&path, cache, out);
+                } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+                    let key = normalize_cache_key(&path);
+                    if let Ok(disk_src) = std::fs::read_to_string(&key)
+                        && cache.get(&key).is_none_or(|b| b.src != disk_src)
+                        && !out.contains(&key)
+                    {
+                        out.push(key);
+                    }
+                }
+            }
+        }
+        for root in roots {
+            walk_check(root, &self.files, &mut changed);
+        }
+        changed
+    }
+
     /// Diffs a saved file against its cached baseline (see [`Baseline::diff`]); callers update
     /// the baseline after a successful Tier-2 build by re-seeding.
     pub fn diff_file(&mut self, path: &Path, new_source: &str, generation: u64) -> DiffOutcome {

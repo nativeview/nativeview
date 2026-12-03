@@ -133,6 +133,22 @@ pub enum HotPatchMsg {
         message: String,
         latency_ms: u64,
     },
+    /// Client -> daemon acknowledgement emitted after a `TemplatePatch` or `DylibReload`
+    /// has been applied (and presented, when a visible surface exists) or failed.
+    ReloadAck {
+        generation: u64,
+        ok: bool,
+        applied: bool,
+        applied_ms: u64,
+        detail: String,
+    },
+    /// Client -> daemon greeting sent immediately on WebSocket open (including after a Web
+    /// Tier-2 `location.reload()`) so `nve dev` knows the host type and booted bundle hash.
+    ClientHello {
+        client_kind: String,
+        bundle_hash: String,
+        reloaded_generation: u64,
+    },
 }
 
 impl HotPatchMsg {
@@ -199,6 +215,30 @@ impl HotPatchMsg {
                 w.write_str_max(message, DEFAULT_MAX_BYTES)?;
                 w.write_u64(*latency_ms);
             }
+            Self::ReloadAck {
+                generation,
+                ok,
+                applied,
+                applied_ms,
+                detail,
+            } => {
+                w.write_u8(4);
+                w.write_u64(*generation);
+                w.write_bool(*ok);
+                w.write_bool(*applied);
+                w.write_u64(*applied_ms);
+                w.write_str_max(detail, DEFAULT_MAX_BYTES)?;
+            }
+            Self::ClientHello {
+                client_kind,
+                bundle_hash,
+                reloaded_generation,
+            } => {
+                w.write_u8(5);
+                w.write_str_max(client_kind, DEFAULT_MAX_BYTES)?;
+                w.write_str_max(bundle_hash, DEFAULT_MAX_BYTES)?;
+                w.write_u64(*reloaded_generation);
+            }
         }
         Ok(w.into_bytes())
     }
@@ -254,6 +294,18 @@ impl HotPatchMsg {
                 message: r.read_string(DEFAULT_MAX_BYTES)?,
                 latency_ms: r.read_u64()?,
             },
+            4 => Self::ReloadAck {
+                generation: r.read_u64()?,
+                ok: r.read_bool()?,
+                applied: r.read_bool()?,
+                applied_ms: r.read_u64()?,
+                detail: r.read_string(DEFAULT_MAX_BYTES)?,
+            },
+            5 => Self::ClientHello {
+                client_kind: r.read_string(DEFAULT_MAX_BYTES)?,
+                bundle_hash: r.read_string(DEFAULT_MAX_BYTES)?,
+                reloaded_generation: r.read_u64()?,
+            },
             other => return Err(HotPatchDecodeError::UnknownVariant(other)),
         };
         r.finish()?;
@@ -307,6 +359,25 @@ mod tests {
             HotPatchMsg::DevStatus {
                 message: "watching 4 crates".into(),
                 latency_ms: 8,
+            },
+            HotPatchMsg::ReloadAck {
+                generation: 99,
+                ok: true,
+                applied: true,
+                applied_ms: 14,
+                detail: String::new(),
+            },
+            HotPatchMsg::ReloadAck {
+                generation: 100,
+                ok: false,
+                applied: false,
+                applied_ms: 3,
+                detail: "dlopen failed".into(),
+            },
+            HotPatchMsg::ClientHello {
+                client_kind: "web".into(),
+                bundle_hash: "a1b2c3d4e5f60718".into(),
+                reloaded_generation: 99,
             },
         ];
 

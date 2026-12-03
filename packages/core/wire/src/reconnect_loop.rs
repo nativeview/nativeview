@@ -480,6 +480,21 @@ async fn drive_session(
                     None => return true,
                 }
             }
+            _ = shared.frame_ack.notified() => {
+                while let Some((acked_seq, status)) = shared.frame_ack.take_for_session(session_id) {
+                    let send_res = tokio::select! {
+                        biased;
+                        _ = &mut stop_fut => return true,
+                        res = client.send_frame_ack_async(acked_seq, status) => res,
+                    };
+                    match send_res {
+                        Ok(()) => shared.update_metrics_from(client),
+                        Err(_) => {
+                            return drain_buffered_client_rpc(client, &mut client_rpc_rx, shared).await;
+                        }
+                    }
+                }
+            }
             ev = client.next_inbound_event() => {
                 match ev {
                     Some(ClientInboundEvent::Frame(frame)) => {

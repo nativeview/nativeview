@@ -456,10 +456,14 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                         if let WindowPresenter::Hardware(ref mut hw) = sw.presenter {
                             hw.trim_gpu_memory(MemoryPressureLevel::Moderate);
                         }
+                        sw.session.app_mut().ack_presented_frame();
                     } else if !sw.hibernated {
                         sw.request_redraw();
                     }
                     sw.sync_vsync_pacer();
+                }
+                if occluded {
+                    self.complete_reload_ack_for_window(window_id);
                 }
             }
             WindowEvent::RedrawRequested => {
@@ -471,6 +475,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.process_pending_remote_frames();
                 self.process_app_wakes();
                 self.reconcile_pending_scale(window_id);
+                let mut presented = false;
                 if let Some(sw) = self.windows.get_mut(&window_id) {
                     let animating = sw.session.tick_animations_for_a11y(sw.a11y_bridge.is_active());
                     if sw.session.has_pending_a11y_dirty() {
@@ -478,8 +483,13 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     }
                     sw.last_frame_time = Some(Instant::now());
                     sw.present_pixels();
+                    sw.session.app_mut().ack_presented_frame();
+                    presented = true;
                     sw.animating = animating;
                     sw.sync_vsync_pacer();
+                }
+                if presented {
+                    self.complete_reload_ack_for_window(window_id);
                 }
             }
             _ => {}

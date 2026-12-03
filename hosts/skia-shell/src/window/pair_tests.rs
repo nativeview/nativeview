@@ -245,6 +245,8 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
         ws.send(Message::Binary(status_msg.to_bytes().unwrap().into()))
             .unwrap();
         let _ = ws.close(None);
+        let _ = ws.get_ref().set_read_timeout(Some(Duration::from_millis(200)));
+        while ws.read().is_ok() {}
     });
 
     let wakes = Arc::new(AtomicUsize::new(0));
@@ -286,6 +288,62 @@ fn hot_reload_client_decodes_hot_patch_and_ignores_text_frames() {
         thread::sleep(Duration::from_millis(2));
     }
     assert!(wakes.load(Ordering::SeqCst) >= 2);
+
+    drop(client);
+    server.join().unwrap();
+}
+
+#[test]
+fn hot_reload_client_sends_client_hello_and_reload_ack_full_duplex() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral ws port");
+    let addr = listener.local_addr().unwrap();
+
+    let (srv_tx, srv_rx) = crossbeam_channel::unbounded::<HotPatchMsg>();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().expect("accept client");
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let mut ws = tungstenite::accept(stream).expect("ws handshake");
+        for _ in 0..2 {
+            if let Ok(Message::Binary(bytes)) = ws.read()
+                && let Ok(msg) = HotPatchMsg::from_bytes(&bytes)
+            {
+                let _ = srv_tx.send(msg);
+            }
+        }
+        let _ = ws.close(None);
+    });
+
+    let client = HotReloadClient::spawn(format!("ws://{addr}"), || {});
+    let hello = srv_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("server must receive ClientHello on connect");
+    assert_eq!(
+        hello,
+        HotPatchMsg::ClientHello {
+            client_kind: "skia".into(),
+            bundle_hash: String::new(),
+            reloaded_generation: 0,
+        }
+    );
+
+    let ack_msg = HotPatchMsg::ReloadAck {
+        generation: 12,
+        ok: true,
+        applied: true,
+        applied_ms: 4,
+        detail: String::new(),
+    };
+    let t0 = Instant::now();
+    assert!(client.send_ack(&ack_msg));
+    let received_ack = srv_rx
+        .recv_timeout(Duration::from_secs(3))
+        .expect("server must receive ReloadAck immediately");
+    assert_eq!(received_ack, ack_msg);
+    assert!(
+        t0.elapsed() < Duration::from_millis(500),
+        "full-duplex ReloadAck must arrive without read-timeout stall (took {:?})",
+        t0.elapsed()
+    );
 
     drop(client);
     server.join().unwrap();

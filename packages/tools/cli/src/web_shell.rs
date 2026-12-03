@@ -38,7 +38,6 @@ pub(crate) struct StagedWebShellBundle {
 
 impl StagedWebShellBundle {
     /// Deterministic 16-hex content hash of the staged bundle.
-    #[cfg(test)]
     pub(crate) fn hash(&self) -> &str {
         &self.hash
     }

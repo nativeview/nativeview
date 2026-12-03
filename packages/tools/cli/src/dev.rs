@@ -1,31 +1,47 @@
 //! `nve dev` — 2-tier hot-reload daemon with optional `--skia` desktop preview, portable Rust
-//! `--web` WASM dev builds, and `--pair` live `NveWireFrame` streaming.
+//! `--web` WASM dev builds, `--pair` live `NveWireFrame` streaming, worktree-scoped `session.json`
+//! + `events.jsonl`, bi-directional host `ReloadAck`/`FrameAck`, and `nve dev wait` barrier.
 
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
-use std::process::Command as ProcessCommand;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{bounded, unbounded, Sender};
+use crossbeam_channel::{bounded, select, unbounded, Sender};
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use nve_engine::HotPatchMsg;
 
 #[path = "dev_skia.rs"]
 mod dev_skia;
+#[path = "dev_watch.rs"]
+mod dev_watch;
 
-use crate::cargo_env::{self, CargoMetadata};
-use crate::pair::{self, PairControlMsg};
+use crate::cargo_diag;
+use crate::cargo_env;
+use crate::dev_control::{DevCoordinator, WatchTrigger};
+use crate::dev_session::{now_unix_ms, DevEvent, DevSessionFiles, DevSessionInfo};
+use crate::dev_wait::DevControlServer;
+use crate::dev_ws::{DevWsHub, WsHubEvent};
+use crate::pair::{self, PairControlMsg, PairDaemonEvent};
 use crate::rsx_diff;
 use crate::static_http;
 use crate::web_shell::{self, WebShellToolchain};
 #[cfg(test)]
 use dev_skia::{resolve_explicit_skia_shell_bin, skia_shell_args, ChildProcessGuard};
 use dev_skia::{run_skia_shell_subprocess, wait_for_skia_launch_ready};
+pub(crate) use dev_watch::{
+    classify_watch_changes, collect_relevant_paths, drain_notify_events, dylib_path_for_package_in,
+    make_dylib_reload_msg, resolve_watch_roots, should_trigger_rebuild, web_dev_redirect,
+    ws_bind_addr, ws_url_for_port,
+};
+#[cfg(test)]
+use dev_watch::{default_watch_dir_for_package_in, is_relevant_source_path};
+#[cfg(test)]
+use std::process::Command as ProcessCommand;
 
 pub(crate) struct DevOptions {
     pub package: String,
-    pub watch: Option<PathBuf>,
+    pub watch: Vec<PathBuf>,
     pub host: String,
     pub port: u16,
     pub web: bool,
@@ -36,46 +52,7 @@ pub(crate) struct DevOptions {
     pub pair_udp_port: u16,
     pub pair_ws_port: u16,
     pub pair_token: Option<String>,
-}
-
-pub(crate) fn dylib_path_for_package_in(target_dir: &Path, package: &str) -> PathBuf {
-    cargo_env::dylib_path_in(target_dir, package, false)
-}
-
-pub(crate) fn default_watch_dir_for_package_in(
-    meta: Option<&CargoMetadata>,
-    package: &str,
-) -> PathBuf {
-    if let Some(m) = meta
-        && let Some(src) = cargo_env::package_src_dir_in(m, package)
-    {
-        return src;
-    }
-    match package {
-        "nve-studio-workspace" => PathBuf::from("examples/studio-workspace/src"),
-        "nve-example-kitchen-sink" => PathBuf::from("examples/kitchen-sink/src"),
-        other => {
-            let stripped = other
-                .strip_prefix("nve-example-")
-                .or_else(|| other.strip_prefix("nve-"))
-                .unwrap_or(other);
-            let backend_stripped = stripped.strip_prefix("backend-").unwrap_or(stripped);
-            for candidate in [
-                format!("examples/{stripped}/src"),
-                format!("packages/core/{stripped}/src"),
-                format!("packages/backends/{backend_stripped}/src"),
-                format!("packages/framework/{stripped}/src"),
-                format!("packages/tools/{stripped}/src"),
-                format!("packages/modules/{stripped}/src"),
-            ] {
-                let path = PathBuf::from(candidate);
-                if path.exists() {
-                    return path;
-                }
-            }
-            PathBuf::from("examples")
-        }
-    }
+    pub auto_ports: bool,
 }
 
 #[cfg(test)]
@@ -84,172 +61,19 @@ pub(crate) fn default_watch_dir_for_package(package: &str) -> PathBuf {
     default_watch_dir_for_package_in(meta.as_ref(), package)
 }
 
-pub(crate) fn ws_url_for_port(port: u16) -> String {
-    format!("ws://127.0.0.1:{port}")
-}
-
-pub(crate) fn ws_bind_addr(host: &str, port: u16) -> String {
-    format!("{host}:{port}")
-}
-
-/// `nve dev` serves `hosts/web-shell`. A bare `/` or `/index.html` (no `ws`, `dev`, `pair` or
-/// `bundle` parameter) redirects to itself plus `ws=ws://<request host>:<ws_port>`, which makes
-/// `index.html` load the dev bundle connected to this daemon: the dev loop needs no URL flags,
-/// and production bundles stay free of hot-reload code.
-pub(crate) fn web_dev_redirect(target: &str, host: Option<&str>, ws_port: u16) -> Option<String> {
-    let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    if path != "/" && path != "/index.html" {
-        return None;
-    }
-    let selects_mode = query.split('&').any(|kv| {
-        let key = kv.split_once('=').map_or(kv, |(k, _)| k);
-        matches!(key, "ws" | "dev" | "pair" | "bundle")
-    });
-    if selects_mode {
-        return None;
-    }
-    let hostname = host
-        .map(host_without_port)
-        .filter(|h| !h.is_empty())
-        .unwrap_or("127.0.0.1");
-    let sep = if query.is_empty() { "" } else { "&" };
-    Some(format!("{path}?{query}{sep}ws=ws://{hostname}:{ws_port}"))
-}
-
-/// `example.com:8088` -> `example.com`, `[::1]:8088` -> `[::1]`, `host` -> `host`.
-fn host_without_port(host: &str) -> &str {
-    if host.starts_with('[') {
-        return host.find(']').map_or(host, |end| &host[..=end]);
-    }
-    host.rsplit_once(':').map_or(host, |(h, _)| h)
-}
-
-pub(crate) fn should_trigger_rebuild(kind: &notify::EventKind) -> bool {
-    matches!(kind, notify::EventKind::Any) || kind.is_modify() || kind.is_create()
-}
-
-pub(crate) fn is_relevant_source_path(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    !(name.starts_with('.')
-        || name.ends_with('~')
-        || name.ends_with(".swp")
-        || name.ends_with(".tmp"))
-}
-
-pub(crate) fn make_dylib_reload_msg(
-    generation: u64,
-    dylib_path: &Path,
-    build_ms: u64,
-) -> HotPatchMsg {
-    HotPatchMsg::DylibReload {
-        generation,
-        dylib_path: dylib_path.to_string_lossy().into_owned(),
-        build_ms,
-    }
-}
-
 pub(crate) fn cmd_dev(opts: DevOptions) {
     let meta = cargo_env::load_cargo_metadata(None).ok();
     let repo_root = cargo_env::workspace_root_from_meta(meta.as_ref());
     let web_shell_dir = repo_root.join("hosts").join("web-shell");
-    let watch_dir = opts
-        .watch
-        .unwrap_or_else(|| default_watch_dir_for_package_in(meta.as_ref(), &opts.package));
-    let rebuild_web = !opts.no_web && (opts.web || web_shell_dir.join("Cargo.toml").is_file());
-    let bind_addr = ws_bind_addr(&opts.host, opts.port);
-    let client_ws_url = if opts.host == "0.0.0.0" || opts.host == "::" {
-        ws_url_for_port(opts.port)
-    } else {
-        format!("ws://{}:{}", opts.host, opts.port)
-    };
+    let watch_roots = resolve_watch_roots(&opts.watch, meta.as_ref(), &repo_root, &opts.package);
+    let rebuild_web = !opts.no_web
+        && (opts.web
+            || (!opts.skia && !opts.pair && web_shell_dir.join("Cargo.toml").is_file()));
 
-    println!("nve dev — 2-Tier Hot Reload Daemon");
-    println!("  package: {}", opts.package);
-    println!("  watch:   {}", watch_dir.display());
-    println!("  ws:      ws://{bind_addr} (local: {client_ws_url})");
-    let web_lock = Arc::new(RwLock::new(()));
-    if rebuild_web {
-        let web_bind = ws_bind_addr(&opts.host, opts.web_port);
-        let listener = match TcpListener::bind(&web_bind) {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!("error: failed to bind web-shell HTTP {web_bind}: {e}");
-                std::process::exit(1);
-            }
-        };
-        let ws_port = opts.port;
-        let redirect: static_http::Redirect =
-            Arc::new(move |target, host| web_dev_redirect(target, host, ws_port));
-        let lock = Arc::clone(&web_lock);
-        let serve_root = web_shell_dir.clone();
-        std::thread::spawn(move || {
-            static_http::serve(listener, serve_root, lock, Some(redirect));
-        });
-        println!(
-            "  web:     http://127.0.0.1:{}/ (dev bundle, rebuilt on save; pass --no-web to skip)",
-            opts.web_port
-        );
-    }
-    if opts.skia {
-        println!("  preview: live desktop window enabled (--skia)");
-    }
-    if opts.pair {
-        println!(
-            "  pair:    enabled (udp:{}, tcp/ws:{})",
-            opts.pair_udp_port, opts.pair_ws_port
-        );
-    }
-    println!();
-
-    let clients: Arc<Mutex<Vec<tungstenite::WebSocket<std::net::TcpStream>>>> =
-        Arc::new(Mutex::new(Vec::new()));
-    let ws_clients = Arc::clone(&clients);
-    let bind_addr_thread = bind_addr.clone();
-
-    let ws_listener = match TcpListener::bind(&bind_addr_thread) {
-        Ok(l) => l,
-        Err(e) => {
-            eprintln!("error: failed to bind hot-reload WS {bind_addr_thread}: {e}");
-            std::process::exit(1);
-        }
-    };
-    std::thread::spawn(move || {
-        for stream in ws_listener.incoming().flatten() {
-            let _ = stream.set_nodelay(true);
-            if let Ok(mut ws) = tungstenite::accept(stream) {
-                let status = HotPatchMsg::DevStatus {
-                    message: "Hot reload: connected".into(),
-                    latency_ms: 0,
-                };
-                match status.to_bytes() {
-                    Ok(bytes) => {
-                        let _ = ws.send(tungstenite::Message::Binary(bytes.into()));
-                    }
-                    Err(err) => eprintln!("[dev] failed to encode DevStatus: {err}"),
-                }
-                ws_clients
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .push(ws);
-            }
-        }
-    });
-
-    let broadcast_msg = |clients: &Arc<Mutex<Vec<tungstenite::WebSocket<std::net::TcpStream>>>>,
-                         msg: &HotPatchMsg| {
-        let bytes = match msg.to_bytes() {
-            Ok(b) => b,
-            Err(err) => {
-                eprintln!("[dev] failed to encode HotPatchMsg: {err}");
-                return;
-            }
-        };
-        let payload = tungstenite::Message::Binary(bytes.into());
-        let mut guard = clients.lock().unwrap_or_else(|e| e.into_inner());
-        guard.retain_mut(|ws| ws.send(payload.clone()).is_ok());
-    };
+    let ws_port_req = if opts.auto_ports { 0 } else { opts.port };
+    let web_port_req = if opts.auto_ports { 0 } else { opts.web_port };
+    let pair_udp_req = if opts.auto_ports { 0 } else { opts.pair_udp_port };
+    let pair_ws_req = if opts.auto_ports { 0 } else { opts.pair_ws_port };
 
     let (target_dir, dylib_lib_name) = match meta.as_ref() {
         Some(m) => {
@@ -263,6 +87,103 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             opts.package.replace('-', "_"),
         ),
     };
+
+    let session_files = Arc::new(
+        DevSessionFiles::create(&target_dir, &repo_root, &opts.package).unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }),
+    );
+
+    let (trigger_tx, trigger_rx) = unbounded::<WatchTrigger>();
+    let coord = DevCoordinator::new(watch_roots.clone(), Arc::clone(&session_files), trigger_tx);
+    let control_server = DevControlServer::bind(Arc::clone(&coord)).unwrap_or_else(|e| {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    });
+
+    // Bind WS hub FIRST so ephemeral `--port 0` / `--auto-ports` resolves before web redirects and skia args.
+    let (ws_ev_tx, ws_ev_rx) = unbounded::<WsHubEvent>();
+    let ws_hub = Arc::new(
+        DevWsHub::bind(&ws_bind_addr(&opts.host, ws_port_req), ws_ev_tx).unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            std::process::exit(1);
+        }),
+    );
+    let ws_port = ws_hub.local_addr().port();
+    let client_ws_url = if opts.host == "0.0.0.0" || opts.host == "::" {
+        ws_url_for_port(ws_port)
+    } else {
+        format!("ws://{}:{ws_port}", opts.host)
+    };
+    let coord_ws = Arc::clone(&coord);
+    std::thread::Builder::new()
+        .name("nve-dev-ws-events".to_owned())
+        .spawn(move || {
+            while let Ok(ev) = ws_ev_rx.recv() {
+                coord_ws.on_ws_event(ev);
+            }
+        })
+        .ok();
+
+    let web_lock = Arc::new(RwLock::new(()));
+    let mut resolved_web_port: Option<u16> = None;
+    if rebuild_web {
+        let web_bind = ws_bind_addr(&opts.host, web_port_req);
+        let listener = match TcpListener::bind(&web_bind) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("error: failed to bind web-shell HTTP {web_bind}: {e}");
+                std::process::exit(1);
+            }
+        };
+        let actual_web_port = listener.local_addr().map(|a| a.port()).unwrap_or(web_port_req);
+        resolved_web_port = Some(actual_web_port);
+        let redirect: static_http::Redirect =
+            Arc::new(move |target, host| web_dev_redirect(target, host, ws_port));
+        let lock = Arc::clone(&web_lock);
+        let serve_root = web_shell_dir.clone();
+        std::thread::spawn(move || {
+            static_http::serve(listener, serve_root, lock, Some(redirect));
+        });
+    }
+
+    println!("nve dev — 2-Tier Hot Reload Daemon");
+    println!("  package: {}", opts.package);
+    println!("  watch:   {} root(s) (primary: {})", watch_roots.len(), watch_roots[0].display());
+    println!("  ws:      ws://{}:{ws_port} (local: {client_ws_url})", opts.host);
+    println!("  control: {} (events: {})", control_server.local_addr(), session_files.events_path().display());
+    if let Some(wp) = resolved_web_port {
+        println!("  web:     http://127.0.0.1:{wp}/ (dev bundle, rebuilt on save; pass --no-web to skip)");
+    }
+    if opts.skia {
+        println!("  preview: live desktop window enabled (--skia)");
+    }
+    if opts.pair {
+        println!("  pair:    enabled (udp:{pair_udp_req}, tcp/ws:{pair_ws_req})");
+    }
+    println!();
+
+    let session_info = Arc::new(Mutex::new(DevSessionInfo {
+        pid: std::process::id(),
+        started_ts_ms: now_unix_ms(),
+        repo_root: repo_root.clone(),
+        package: opts.package.clone(),
+        watched_roots: watch_roots.clone(),
+        ws_url: client_ws_url.clone(),
+        ws_port,
+        web_url: resolved_web_port.map(|p| format!("http://127.0.0.1:{p}/")),
+        web_port: resolved_web_port,
+        pair_ws_url: None,
+        pair_udp_addr: None,
+        pair_token: None,
+        pair_uri: None,
+        pair_cert_hash: None,
+        control_addr: control_server.local_addr().to_string(),
+        events_path: session_files.events_path().to_path_buf(),
+    }));
+    let _ = session_files.write_session_info(&session_info.lock().unwrap_or_else(|e| e.into_inner()));
+
     let dylib_path = Arc::new(Mutex::new(dylib_path_for_package_in(
         &target_dir,
         &dylib_lib_name,
@@ -280,45 +201,39 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let target_dir_for_build = target_dir.clone();
         let web_out_for_build = web_out_dir.clone();
         let web_toolchain_slot = Arc::clone(&web_toolchain_slot);
-        let clients = Arc::clone(&clients);
+        let ws_hub = Arc::clone(&ws_hub);
         let pair_tx_slot = Arc::clone(&pair_tx_slot);
         let web_lock = Arc::clone(&web_lock);
-        move |generation: u64| -> bool {
+        let coord = Arc::clone(&coord);
+        move |generation: u64, files: &[PathBuf], tier: &str, reason: Option<&str>| -> bool {
+            let seq = coord.begin_cycle(generation, tier, files, reason);
             let t0 = Instant::now();
-            let build_res: Result<PathBuf, String> = match meta_for_build.as_ref() {
-                Some(m) => cargo_env::build_package_cdylib_in(m, Some(&package), None, false, false)
-                    .map(|b| b.dylib_path),
-                None => {
-                    let mut cmd = ProcessCommand::new("cargo");
-                    cmd.current_dir(&repo_root_for_build)
-                        .env("CARGO_TARGET_DIR", &target_dir_for_build)
-                        .args(["build", "-p", &package, "--lib"]);
-                    cargo_env::run_cargo_json_command(&mut cmd, &format!("cargo build -p {package} --lib"))
-                        .and_then(|out| {
-                            cargo_env::parse_cdylib_artifact_from_json(
-                                &out,
-                                "",
-                                &package,
-                                std::env::consts::DLL_SUFFIX,
-                            )
-                        })
-                }
-            };
+            let build_res = cargo_diag::build_package_cdylib_detailed(
+                meta_for_build.as_ref(),
+                &repo_root_for_build,
+                &target_dir_for_build,
+                &package,
+            );
             let built_dylib = match build_res {
                 Ok(path) => {
                     *dylib_for_build.lock().unwrap_or_else(|e| e.into_inner()) = path.clone();
-                    Some(path)
+                    path
                 }
-                Err(err) => {
-                    eprintln!("[dev] {err}");
-                    None
+                Err((err_msg, diags)) => {
+                    let elapsed_ms = t0.elapsed().as_millis() as u64;
+                    eprintln!("[gen {generation}] build failed after {elapsed_ms}ms: {err_msg}");
+                    coord.record_error(seq, generation, tier, files, elapsed_ms, err_msg, diags);
+                    return false;
                 }
             };
-            let web_ok = if rebuild_web && built_dylib.is_some() {
+
+            // Decouple optional web WASM rebuild from native `DylibReload` so a wasm-bindgen
+            // mismatch never blocks Skia/iOS Simulator hot reload.
+            let mut web_hash: Option<String> = None;
+            let mut web_err: Option<String> = None;
+            if rebuild_web {
                 let toolchain_res = {
-                    let mut guard = web_toolchain_slot
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
+                    let mut guard = web_toolchain_slot.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(tc) = guard.clone() {
                         Ok(tc)
                     } else {
@@ -332,220 +247,282 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     }
                 };
                 match toolchain_res.and_then(|tc| {
-                    // Lock-free build + wasm-bindgen staging; HTTP readers remain unblocked.
                     let staged = web_shell::stage_web_shell_dev_bundle(
                         &repo_root_for_build,
                         &target_dir_for_build,
                         &web_out_for_build,
                         &tc,
                     )?;
-                    // Hold `web_lock.write()` strictly around atomic publish.
+                    let hash = staged.hash().to_owned();
                     let _serving_paused = web_lock.write();
-                    web_shell::publish_staged_bundle(staged, &web_out_for_build)
+                    web_shell::publish_staged_bundle(staged, &web_out_for_build)?;
+                    Ok(hash)
                 }) {
-                    Ok(_) => true,
+                    Ok(hash) => web_hash = Some(hash),
                     Err(err) => {
                         eprintln!("[dev] web-shell WASM dev build failed: {err}");
-                        false
+                        web_err = Some(err);
                     }
-                }
-            } else {
-                true
-            };
-            let elapsed_ms = t0.elapsed().as_millis() as u64;
-            match built_dylib {
-                Some(ref built_path) if web_ok => {
-                    let msg = make_dylib_reload_msg(generation, built_path, elapsed_ms);
-                    println!(
-                        "[gen {generation}] rebuilt {package}{} in {elapsed_ms}ms -> {}",
-                        if rebuild_web { " + web-wasm" } else { "" },
-                        built_path.display()
-                    );
-                    broadcast_msg(&clients, &msg);
-                    if let Some(tx) = pair_tx_slot
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .as_ref()
-                    {
-                        let _ = tx.send(PairControlMsg::DylibReload(built_path.clone()));
-                    }
-                    true
-                }
-                _ => {
-                    eprintln!("[gen {generation}] build failed after {elapsed_ms}ms");
-                    false
                 }
             }
+
+            let elapsed_ms = t0.elapsed().as_millis() as u64;
+            if let Some(err) = web_err
+                && opts.web
+                && !opts.skia
+                && !opts.pair
+            {
+                coord.record_error(seq, generation, tier, files, elapsed_ms, err, Vec::new());
+                return false;
+            }
+            let msg = make_dylib_reload_msg(generation, &built_dylib, elapsed_ms);
+            println!(
+                "[gen {generation}] rebuilt {package}{} in {elapsed_ms}ms -> {}",
+                if web_hash.is_some() { " + web-wasm" } else { "" },
+                built_dylib.display()
+            );
+            let notified = ws_hub.broadcast(&msg);
+            let mut sent_to_pair = false;
+            if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+                sent_to_pair = tx
+                    .send(PairControlMsg::DylibReload {
+                        generation,
+                        path: built_dylib.clone(),
+                    })
+                    .is_ok();
+            }
+            coord.record_built(
+                seq,
+                generation,
+                tier,
+                files,
+                elapsed_ms,
+                Some(&built_dylib),
+                web_hash,
+                notified,
+                sent_to_pair,
+            );
+            true
         }
     };
 
     let start_pair_server = {
         let pair_enabled = opts.pair;
         let pair_host = opts.host.clone();
-        let pair_udp_port = opts.pair_udp_port;
-        let pair_ws_port = opts.pair_ws_port;
         let pair_token = opts.pair_token.clone();
         let dylib_for_pair = Arc::clone(&dylib_path);
         let pair_tx_slot = Arc::clone(&pair_tx_slot);
+        let coord = Arc::clone(&coord);
+        let session_info = Arc::clone(&session_info);
+        let session_files = Arc::clone(&session_files);
         move || {
             if !pair_enabled
-                || pair_tx_slot
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .is_some()
+                || pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).is_some()
             {
                 return;
             }
             let token = pair::resolve_or_generate_token(pair_token.clone());
             let live_dylib = dylib_for_pair.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            let (pair_ev_tx, pair_ev_rx) = unbounded::<PairDaemonEvent>();
+            let coord_pair = Arc::clone(&coord);
+            let _ = std::thread::Builder::new()
+                .name("nve-dev-pair-events".to_owned())
+                .spawn(move || {
+                    while let Ok(ev) = pair_ev_rx.recv() {
+                        coord_pair.on_pair_event(ev);
+                    }
+                });
             match pair::spawn_dylib_pair_thread(
                 live_dylib,
                 pair_host.clone(),
-                pair_udp_port,
-                pair_ws_port,
+                pair_udp_req,
+                pair_ws_req,
                 token,
                 393.0,
                 852.0,
                 60,
+                Some(pair_ev_tx),
             ) {
-                Ok((tx, banner)) => {
-                    println!("{banner}");
-                    *pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+                Ok(started) => {
+                    println!("{}", started.banner);
+                    *pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some(started.control_tx);
+                    let mut info = session_info.lock().unwrap_or_else(|e| e.into_inner());
+                    info.pair_ws_url = Some(started.ws_url);
+                    info.pair_udp_addr = Some(started.udp_addr.to_string());
+                    info.pair_token = Some(started.token);
+                    info.pair_uri = Some(started.uri);
+                    info.pair_cert_hash = Some(started.cert_hash_hex);
+                    let _ = session_files.write_session_info(&info);
                 }
-                Err(err) => {
-                    eprintln!("[pair] failed to start live pairing server: {err}");
-                }
+                Err(err) => eprintln!("[pair] failed to start live pairing server: {err}"),
             }
         }
     };
 
-    let initial_ok = build_once(1);
+    let initial_ok = build_once(1, &[], "initial", None);
     if initial_ok {
         start_pair_server();
     }
+    {
+        let info = session_info.lock().unwrap_or_else(|e| e.into_inner());
+        session_files.append_event(&DevEvent::Ready {
+            ts_ms: now_unix_ms(),
+            pid: info.pid,
+            package: info.package.clone(),
+            ws_url: info.ws_url.clone(),
+            web_url: info.web_url.clone(),
+            pair_uri: info.pair_uri.clone(),
+            watched_roots: info
+                .watched_roots
+                .iter()
+                .map(|r| r.display().to_string())
+                .collect(),
+        });
+    }
 
-    let watch_owned = watch_dir.clone();
-    let clients_for_watch = Arc::clone(&clients);
+    let watch_roots_owned = watch_roots.clone();
+    let ws_hub_for_watch = Arc::clone(&ws_hub);
     let pair_tx_for_watch = Arc::clone(&pair_tx_slot);
+    let coord_for_watch = Arc::clone(&coord);
     let run_watch_loop = move || {
         let mut has_built_once = initial_ok;
         let mut rsx_cache = rsx_diff::RsxWatchCache::new();
         if has_built_once {
-            rsx_cache.seed_dir(&watch_owned);
+            for root in &watch_roots_owned {
+                rsx_cache.seed_dir(root);
+            }
         }
 
-        let (tx, rx) = unbounded();
+        let (notify_tx, notify_rx) = unbounded();
         let mut watcher = RecommendedWatcher::new(
             move |res| {
-                let _ = tx.send(res);
+                let _ = notify_tx.send(res);
             },
             Config::default(),
         )
         .expect("create file watcher");
-        watcher
-            .watch(&watch_owned, RecursiveMode::Recursive)
-            .expect("watch directory");
+        for root in &watch_roots_owned {
+            if root.exists() {
+                let _ = watcher.watch(root, RecursiveMode::Recursive);
+            }
+        }
 
         let mut generation = 1u64;
         println!(
-            "Watching for changes ({} cached .rs file(s) for Tier-1 hot-patch; Ctrl-C to stop)...",
+            "Watching {} root(s) ({} cached .rs file(s) for Tier-1 hot-patch; Ctrl-C to stop)...",
+            watch_roots_owned.len(),
             rsx_cache.len()
         );
         loop {
-            let Ok(Ok(event)) = rx.recv() else { continue };
-            let mut changed_paths: Vec<PathBuf> = event
-                .paths
-                .iter()
-                .filter(|p| is_relevant_source_path(p))
-                .cloned()
-                .collect();
-            if !(should_trigger_rebuild(&event.kind)
-                && (event.paths.is_empty() || !changed_paths.is_empty()))
-            {
-                continue;
-            }
-            std::thread::sleep(Duration::from_millis(40));
-            while let Ok(Ok(extra)) = rx.try_recv() {
-                if should_trigger_rebuild(&extra.kind) {
-                    for p in extra.paths {
-                        if is_relevant_source_path(&p) && !changed_paths.contains(&p) {
-                            changed_paths.push(p);
+            let mut changed_paths: Vec<PathBuf> = Vec::new();
+            let mut force_scan_epoch: Option<u64> = None;
+
+            select! {
+                recv(notify_rx) -> ev => {
+                    if let Ok(Ok(event)) = ev {
+                        collect_relevant_paths(&event, &mut changed_paths);
+                        if changed_paths.is_empty() && !should_trigger_rebuild(&event.kind) {
+                            continue;
                         }
+                        std::thread::sleep(Duration::from_millis(40));
+                        drain_notify_events(&notify_rx, &mut changed_paths);
                     }
                 }
-            }
-
-            let t_diff = Instant::now();
-            let (tier1_patches, fallback_reason) = classify_watch_changes(
-                has_built_once,
-                &changed_paths,
-                &mut rsx_cache,
-                generation + 1,
-            );
-
-            if let Some(reason) = fallback_reason {
-                if let Some(first) = changed_paths.first() {
-                    println!("[tier-2] {} ({reason}) — rebuilding...", first.display());
-                }
-                generation += 1;
-                if build_once(generation) {
-                    let first_success = !has_built_once;
-                    has_built_once = true;
-                    rsx_cache.seed_dir(&watch_owned);
-                    if first_success {
-                        start_pair_server();
-                        let _ = skia_ready_tx.try_send(());
-                    }
-                }
-            } else if tier1_patches.is_empty() {
-                if let Some(first) = changed_paths.first() {
-                    println!(
-                        "[watch] {} — comment/whitespace-only edit (no-op)",
-                        first.display()
-                    );
-                }
-            } else {
-                let elapsed_ms = t_diff.elapsed().as_millis() as u64;
-                for (path, messages) in tier1_patches {
-                    for mut msg in messages {
-                        generation += 1;
-                        if let HotPatchMsg::TemplatePatch {
-                            generation: ref mut g,
-                            ..
-                        } = msg
-                        {
-                            *g = generation;
-                        }
-                        broadcast_msg(&clients_for_watch, &msg);
-                        if let Some(tx) = pair_tx_for_watch
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .as_ref()
-                        {
-                            match msg.to_bytes() {
-                                Ok(bytes) => {
-                                    let _ = tx.send(PairControlMsg::Tier1Patch(bytes));
-                                }
-                                Err(err) => {
-                                    eprintln!("[dev] failed to encode Tier-1 HotPatchMsg: {err}");
-                                }
+                recv(trigger_rx) -> trig => {
+                    if let Ok(WatchTrigger::ForceScan { paths, target_scan_epoch }) = trig {
+                        force_scan_epoch = Some(target_scan_epoch);
+                        drain_notify_events(&notify_rx, &mut changed_paths);
+                        for p in rsx_cache.disk_changed_paths(&watch_roots_owned, &paths) {
+                            if !changed_paths.contains(&p) {
+                                changed_paths.push(p);
                             }
                         }
                     }
-                    let status = HotPatchMsg::DevStatus {
-                        message: format!(
-                            "[tier-1] patched {} in {}ms (0 cargo build)",
-                            path.display(),
-                            elapsed_ms
-                        ),
-                        latency_ms: elapsed_ms,
-                    };
-                    broadcast_msg(&clients_for_watch, &status);
-                    println!(
-                        "[tier-1] patched {} in {elapsed_ms}ms (0 cargo build)",
-                        path.display()
+                }
+            }
+
+            if !changed_paths.is_empty() {
+                let next_gen = generation + 1;
+                let t_diff = Instant::now();
+                let (tier1_patches, fallback_reason) = classify_watch_changes(
+                    has_built_once,
+                    &changed_paths,
+                    &mut rsx_cache,
+                    next_gen,
+                );
+                if let Some(reason) = fallback_reason {
+                    if let Some(first) = changed_paths.first() {
+                        println!("[tier-2] {} ({reason}) — rebuilding...", first.display());
+                    }
+                    generation = next_gen;
+                    if build_once(generation, &changed_paths, "tier2", Some(&reason)) {
+                        let first_success = !has_built_once;
+                        has_built_once = true;
+                        for root in &watch_roots_owned {
+                            rsx_cache.seed_dir(root);
+                        }
+                        if first_success {
+                            start_pair_server();
+                            let _ = skia_ready_tx.try_send(());
+                        }
+                    }
+                } else if tier1_patches.is_empty() {
+                    if let Some(first) = changed_paths.first() {
+                        println!(
+                            "[watch] {} — comment/whitespace-only edit (no-op)",
+                            first.display()
+                        );
+                    }
+                    coord_for_watch.record_noop(generation, &changed_paths);
+                } else {
+                    // Single generation for the entire save batch so multi-element Tier-1 patches
+                    // never drift ahead of `ReloadAck`.
+                    generation = next_gen;
+                    let seq = coord_for_watch.begin_cycle(generation, "tier1", &changed_paths, None);
+                    let elapsed_ms = t_diff.elapsed().as_millis() as u64;
+                    let mut total_notified = 0usize;
+                    let mut sent_to_pair = false;
+                    for (path, messages) in tier1_patches {
+                        for mut msg in messages {
+                            if let HotPatchMsg::TemplatePatch { generation: ref mut g, .. } = msg {
+                                *g = generation;
+                            }
+                            total_notified = total_notified.max(ws_hub_for_watch.broadcast(&msg));
+                            if let Some(tx) = pair_tx_for_watch
+                                .lock()
+                                .unwrap_or_else(|e| e.into_inner())
+                                .as_ref()
+                                && let Ok(bytes) = msg.to_bytes()
+                            {
+                                sent_to_pair |= tx
+                                    .send(PairControlMsg::Tier1Patch { generation, bytes })
+                                    .is_ok();
+                            }
+                        }
+                        let status = HotPatchMsg::DevStatus {
+                            message: format!("[tier-1] patched {} in {}ms (0 cargo build)", path.display(), elapsed_ms),
+                            latency_ms: elapsed_ms,
+                        };
+                        let _ = ws_hub_for_watch.broadcast(&status);
+                        println!("[tier-1] patched {} in {elapsed_ms}ms (0 cargo build)", path.display());
+                    }
+                    coord_for_watch.record_built(
+                        seq,
+                        generation,
+                        "tier1",
+                        &changed_paths,
+                        elapsed_ms,
+                        None,
+                        None,
+                        total_notified,
+                        sent_to_pair,
                     );
                 }
+            }
+
+            if let Some(epoch) = force_scan_epoch {
+                coord_for_watch.mark_scan_completed(epoch);
             }
         }
     };
@@ -564,13 +541,11 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }
         let live_dylib = dylib_path.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let preview_res = run_skia_shell_subprocess(meta.as_ref(), &live_dylib, &client_ws_url);
-        if let Some(tx) = pair_tx_slot
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_ref()
-        {
+        if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
             let _ = tx.send(PairControlMsg::Shutdown);
         }
+        drop(control_server);
+        drop(session_files);
         if let Err(err) = preview_res {
             eprintln!("Desktop preview exited with error: {err}");
             std::process::exit(1);
@@ -580,48 +555,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     }
 }
 
-fn classify_watch_changes(
-    has_built_once: bool,
-    changed_paths: &[PathBuf],
-    rsx_cache: &mut rsx_diff::RsxWatchCache,
-    next_generation: u64,
-) -> (Vec<(PathBuf, Vec<HotPatchMsg>)>, Option<String>) {
-    if !has_built_once {
-        return (Vec::new(), Some("awaiting first successful build".into()));
-    }
-    if changed_paths.is_empty() {
-        return (Vec::new(), Some("unspecified path event".into()));
-    }
-    let mut tier1_patches = Vec::new();
-    let mut typed_changes = Vec::new();
-    for path in changed_paths {
-        match std::fs::read_to_string(path) {
-            Ok(new_src) => match rsx_cache.diff_file(path, &new_src, next_generation) {
-                rsx_diff::DiffOutcome::NoOp => {}
-                rsx_diff::DiffOutcome::Tier1Patch { patch, messages } => {
-                    let file = path.display();
-                    typed_changes.extend(patch.attr_changes.iter().map(|c| format!("{file}: {c}")));
-                    typed_changes.extend(patch.text_changes.iter().map(|c| format!("{file}: {c}")));
-                    tier1_patches.push((path.clone(), messages));
-                }
-                rsx_diff::DiffOutcome::RequireTier2Rebuild { reason } => {
-                    return (Vec::new(), Some(reason));
-                }
-            },
-            Err(err) => {
-                return (
-                    Vec::new(),
-                    Some(format!("could not read {}: {err}", path.display())),
-                );
-            }
-        }
-    }
-    for change in typed_changes {
-        println!("[tier-1] {change}");
-    }
-    (tier1_patches, None)
-}
-
 #[cfg(test)]
 #[path = "dev_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "dev_agent_tests.rs"]
+mod agent_tests;

@@ -37,6 +37,21 @@ fn build_mid_frame_corrupt_nve2(frame_num: u32) -> Vec<u8> {
     out
 }
 
+fn recv_non_ack_inbound(
+    server: &NveWireServer,
+    timeout: Duration,
+) -> Option<nve_wire::NveWireInboundMessage> {
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match server.recv_inbound_timeout(remaining) {
+            Some(msg) if msg.frame.kind == NveWireKind::FrameAck => continue,
+            other => return other,
+        }
+    }
+    None
+}
+
 #[test]
 fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyframe_request() {
     let token = "corrupt-recovery-tok";
@@ -71,8 +86,7 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
     assert!(wait_until(Duration::from_secs(2), || {
         rt.tick(0.016).expect("tick must not abort on corrupt remote wire")
     }));
-    let req1 = server
-        .recv_inbound_timeout(Duration::from_secs(2))
+    let req1 = recv_non_ack_inbound(&server, Duration::from_secs(2))
         .expect("server receives single KeyframeRequest");
     assert_eq!(req1.frame.kind, NveWireKind::KeyframeRequest);
     // Because `broadcast_command_delta` invalidated the server's stale Frame-1 keyframe, the
@@ -133,8 +147,7 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
         assert_eq!(rt.metrics().unwrap().live_nodes, 0);
     }
 
-    let req_batch = server_nocache
-        .recv_inbound_timeout(Duration::from_secs(2))
+    let req_batch = recv_non_ack_inbound(&server_nocache, Duration::from_secs(2))
         .expect("server receives KeyframeRequest after corrupt batch");
     assert_eq!(req_batch.frame.kind, NveWireKind::KeyframeRequest);
 
@@ -150,9 +163,7 @@ fn corrupt_nve2_mid_frame_and_multi_frame_batch_recovers_with_rate_limited_keyfr
     }));
     let _ = rt.tick(0.016).expect("still no abort on broken keyframe");
     assert!(
-        server_nocache
-            .recv_inbound_timeout(Duration::from_millis(150))
-            .is_none(),
+        recv_non_ack_inbound(&server_nocache, Duration::from_millis(150)).is_none(),
         "must not spam duplicate KeyframeRequests in same resync epoch"
     );
 
@@ -216,7 +227,7 @@ fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
     let req_deadline = Instant::now() + Duration::from_secs(4);
     let req = loop {
         let _ = rt.tick(0.016).expect("overflow tick must not error");
-        if let Some(m) = server.recv_inbound_timeout(Duration::from_millis(50)) {
+        if let Some(m) = recv_non_ack_inbound(&server, Duration::from_millis(50)) {
             break m;
         }
         assert!(
@@ -226,9 +237,7 @@ fn pair_inbound_overflow_recovers_with_single_keyframe_request() {
     };
     assert_eq!(req.frame.kind, NveWireKind::KeyframeRequest);
     assert!(
-        server
-            .recv_inbound_timeout(Duration::from_millis(150))
-            .is_none(),
+        recv_non_ack_inbound(&server, Duration::from_millis(150)).is_none(),
         "overflow recovery must emit at most ONE KeyframeRequest"
     );
 
@@ -323,9 +332,7 @@ fn pair_non_delta_overflow_recovers_from_single_keyframe_request_when_server_cac
         "server must answer single explicit recovery KeyframeRequest from cached latest_keyframe"
     );
     assert!(
-        server
-            .recv_inbound_timeout(Duration::from_millis(100))
-            .is_none(),
+        recv_non_ack_inbound(&server, Duration::from_millis(100)).is_none(),
         "cached server reply must not forward KeyframeRequest to producer"
     );
 

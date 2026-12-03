@@ -8,6 +8,11 @@ APP_PKG="nve-studio-workspace"
 BUILD_ONLY=0
 HEADLESS=0
 RELEASE=0
+PAIR_ONLY=0
+REUSE_SHELL=0
+PAIR_URI=""
+PAIR_DEV=0
+PAIR_DEV_PKG=""
 ENABLE_OS_MODULES="${NVE_ENABLE_OS_MODULES:-1}"
 ENABLE_NATIVE_VIEWS="${NVE_ENABLE_NATIVE_VIEWS:-0}"
 ENABLE_CAMERA="${NVE_ENABLE_CAMERA:-0}"
@@ -36,6 +41,16 @@ Options:
   --device <udid-or-name> Target a specific iOS Simulator UDID or device name.
   --screenshot <out.png>  Wait ~2s after launch and capture a Simulator PNG.
   --release               Build the Rust crate in release profile.
+  --pair-only             Build/launch NveIosShell.app without bundling a local iOS Rust
+                          cdylib (skips aarch64-apple-ios-sim app cross-compile; connect via
+                          --pair-uri, --pair-dev, or an nve://pair?... deep link).
+  --pair-uri <uri>        Connect the launched Simulator shell to a live `nve dev --pair` or
+                          `nve pair` URI (implies --pair-only; preserves state across edits).
+  --pair-dev [pkg]        Auto-discover the active worktree's `nve dev --pair` URI from
+                          `session.json` and connect without bundling an iOS app cdylib
+                          (implies --pair-only).
+  --reuse-shell           Skip rebuilding libnve_runtime.a and ObjC++ when NveIosShell.app
+                          already exists (fast reconnect/launch for hot-reload loops).
   --enable-native-views   Opt-in native blur, AVPlayer video, and WKWebView adapters
                           (or set NVE_ENABLE_NATIVE_VIEWS=1).
   --enable-camera         Opt-in VisionCamera bridge adapter
@@ -57,6 +72,30 @@ while [[ $# -gt 0 ]]; do
     --release)
       RELEASE=1
       shift
+      ;;
+    --pair-only)
+      PAIR_ONLY=1
+      shift
+      ;;
+    --reuse-shell)
+      REUSE_SHELL=1
+      shift
+      ;;
+    --pair-uri)
+      [[ $# -ge 2 ]] || { echo "error: --pair-uri requires an argument" >&2; exit 2; }
+      PAIR_URI="$2"
+      PAIR_ONLY=1
+      shift 2
+      ;;
+    --pair-dev)
+      PAIR_DEV=1
+      PAIR_ONLY=1
+      if [[ $# -ge 2 && "$2" != -* ]]; then
+        PAIR_DEV_PKG="$2"
+        shift 2
+      else
+        shift
+      fi
       ;;
     --enable-native-views)
       ENABLE_NATIVE_VIEWS=1
@@ -108,36 +147,58 @@ APP_BUNDLE="$BUILD_DIR/NveIosShell.app"
 APP_BIN="$APP_BUNDLE/NveIosShell"
 
 mkdir -p "$OBJ_DIR" "$APP_BUNDLE"
-
-echo "==> [1/4] Building Rust crate '$APP_PKG' for $RUST_TARGET ($PROFILE_DIR)..."
-if ! rustup target list --installed | grep -qx "$RUST_TARGET"; then
-  echo "error: Rust target '$RUST_TARGET' is not installed. Run: rustup target add $RUST_TARGET" >&2
-  exit 1
-fi
-
-(
-  cd "$REPO_ROOT"
-  cargo build -p "$APP_PKG" --lib --target "$RUST_TARGET" "${CARGO_PROFILE_ARGS[@]}"
-)
-
 CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$REPO_ROOT/target}"
-RUST_DYLIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE_DIR/lib${APP_LIB}.dylib"
-if [[ ! -f "$RUST_DYLIB" ]]; then
-  echo "error: expected Rust cdylib not found at $RUST_DYLIB" >&2
-  exit 1
+
+if [[ "$PAIR_DEV" -eq 1 ]]; then
+  echo "==> Discovering live worktree \`nve dev --pair\` session..."
+  STATUS_ARGS=(dev status --json)
+  if [[ -n "$PAIR_DEV_PKG" ]]; then
+    STATUS_ARGS+=(--package "$PAIR_DEV_PKG")
+  fi
+  STATUS_JSON="$(cd "$REPO_ROOT" && cargo run --locked -q -p nve-cli -- "${STATUS_ARGS[@]}")"
+  PAIR_URI="$(python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("session") or {}).get("pair_uri") or "")' <<<"$STATUS_JSON")"
+  if [[ -z "$PAIR_URI" ]]; then
+    echo "error: live \`nve dev\` session has no pair_uri; start it with \`--pair\`." >&2
+    exit 1
+  fi
+  echo "    Paired URI: $PAIR_URI"
 fi
 
-echo "==> [2/4] Building libnve_runtime + compiling the iOS Simulator host binary..."
-(
-  cd "$REPO_ROOT"
-  cargo run --locked -q -p nve-cli -- codegen abi >/dev/null
-  cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target "$RUST_TARGET" "${CARGO_PROFILE_ARGS[@]}"
-)
-RUNTIME_LIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE_DIR/libnve_runtime.a"
-if [[ ! -f "$RUNTIME_LIB" ]]; then
-  echo "error: expected libnve_runtime staticlib not found at $RUNTIME_LIB" >&2
-  exit 1
+if [[ "$PAIR_ONLY" -eq 1 ]]; then
+  echo "==> [1/4] Skipping Rust app cdylib cross-compile (--pair-only)."
+else
+  echo "==> [1/4] Building Rust crate '$APP_PKG' for $RUST_TARGET ($PROFILE_DIR)..."
+  if ! rustup target list --installed | grep -qx "$RUST_TARGET"; then
+    echo "error: Rust target '$RUST_TARGET' is not installed. Run: rustup target add $RUST_TARGET" >&2
+    exit 1
+  fi
+
+  (
+    cd "$REPO_ROOT"
+    cargo build -p "$APP_PKG" --lib --target "$RUST_TARGET" "${CARGO_PROFILE_ARGS[@]}"
+  )
+
+  RUST_DYLIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE_DIR/lib${APP_LIB}.dylib"
+  if [[ ! -f "$RUST_DYLIB" ]]; then
+    echo "error: expected Rust cdylib not found at $RUST_DYLIB" >&2
+    exit 1
+  fi
 fi
+
+if [[ "$REUSE_SHELL" -eq 1 && -x "$APP_BIN" ]]; then
+  echo "==> [2/4] Reusing existing iOS Simulator host binary (--reuse-shell): $APP_BIN"
+else
+  echo "==> [2/4] Building libnve_runtime + compiling the iOS Simulator host binary..."
+  (
+    cd "$REPO_ROOT"
+    cargo run --locked -q -p nve-cli -- codegen abi >/dev/null
+    cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target "$RUST_TARGET" "${CARGO_PROFILE_ARGS[@]}"
+  )
+  RUNTIME_LIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE_DIR/libnve_runtime.a"
+  if [[ ! -f "$RUNTIME_LIB" ]]; then
+    echo "error: expected libnve_runtime staticlib not found at $RUNTIME_LIB" >&2
+    exit 1
+  fi
 
 CLANG=(xcrun --sdk iphonesimulator clang)
 CLANGXX=(xcrun --sdk iphonesimulator clang++)
@@ -337,13 +398,18 @@ done
   ${EXTRA_FRAMEWORKS[@]+"${EXTRA_FRAMEWORKS[@]}"} \
   -liconv \
   -o "$APP_BIN"
+fi
 
 echo "==> [3/4] Assembling and ad-hoc signing $APP_BUNDLE..."
 cp -f "$SCRIPT_DIR/Info.plist" "$APP_BUNDLE/Info.plist"
-cp -f "$RUST_DYLIB" "$APP_BUNDLE/libnve_app.dylib"
-chmod u+w "$APP_BUNDLE/libnve_app.dylib"
-install_name_tool -id "@executable_path/libnve_app.dylib" "$APP_BUNDLE/libnve_app.dylib"
-codesign --force --sign - "$APP_BUNDLE/libnve_app.dylib"
+if [[ "$PAIR_ONLY" -eq 1 ]]; then
+  rm -f "$APP_BUNDLE/libnve_app.dylib"
+else
+  cp -f "$RUST_DYLIB" "$APP_BUNDLE/libnve_app.dylib"
+  chmod u+w "$APP_BUNDLE/libnve_app.dylib"
+  install_name_tool -id "@executable_path/libnve_app.dylib" "$APP_BUNDLE/libnve_app.dylib"
+  codesign --force --sign - "$APP_BUNDLE/libnve_app.dylib"
+fi
 codesign --force --sign - "$APP_BUNDLE"
 
 if [[ "$BUILD_ONLY" -eq 1 ]]; then
@@ -426,7 +492,11 @@ fi
 
 xcrun simctl terminate "$SIM_UDID" "$BUNDLE_ID" >/dev/null 2>&1 || true
 xcrun simctl install "$SIM_UDID" "$APP_BUNDLE"
-xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
+if [[ -n "$PAIR_URI" ]]; then
+  SIMCTL_CHILD_NVE_PAIR_CONNECT="$PAIR_URI" xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
+else
+  xcrun simctl launch "$SIM_UDID" "$BUNDLE_ID"
+fi
 
 if [[ -n "$SCREENSHOT_PATH" ]]; then
   sleep 2

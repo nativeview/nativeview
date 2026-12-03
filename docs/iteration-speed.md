@@ -11,6 +11,31 @@ Iteration speed is a hard architectural invariant of `native-view-engine`, not a
 | **Tier 2: Rust Logic Hot Swap** | Edit Rust component logic / state / handlers while `nve dev` runs | **150–400 ms** | Native Host Shell (iOS Simulator / Android Emulator / macOS Skia) is compiled **once**. `nve dev` rebuilds only the thin app `cdylib` (`examples/<app>`) with `kache` + `split-debuginfo=unpacked`, stamps a versioned `.dylib`/`.so`, and pushes `HotPatchMsg::DylibReload`. Host snapshots app state, `dlopen`s the new generation via `nve_get_interface` (`NveSurfaceApi` + `NveDevApi`), and restores state. (Compatible with `subsecond` in-place jump-table patching.) |
 | **Tier 3: C++ Host Readers / Native Views** | Edit `packages/core/host-cxx` or `hosts/*` | **1–3 s** | `libnve_runtime` is built once; the C++ `host-cxx` readers are header-only, so Ninja + `kache`/`ccache` recompiles only the touched host sources. |
 
+## Agentic Hot-Reload Loop (`nve dev wait` & Paired iOS Simulator)
+
+Coding agents iterating on NVE Rust UI (`examples/*`, `packages/ui`, workspace path deps) should keep one worktree-scoped `nve dev` daemon running instead of rebuilding/relaunching host shells on every edit:
+
+```bash
+# Start a worktree-isolated daemon (ephemeral ports, auto-watches transitive workspace path deps)
+cargo nve dev --package nve-studio-workspace --pair --auto-ports   # or add --skia / --web
+
+# One-time Simulator shell boot (skips aarch64-apple-ios-sim app cross-compile, auto-reads session.json)
+./hosts/ios-shell/run-simulator.sh --pair-dev
+
+# Inspect live endpoints, pair URI, events.jsonl path, and connected hosts
+cargo nve dev status --json
+
+# After saving an edit, block until compiled AND acknowledged by connected hosts (exit 0=applied, 1=error, 2=timeout/outside-watch)
+cargo nve dev wait examples/studio-workspace/src/lib.rs --json
+```
+
+**When hot reload covers an edit vs when to rebuild:**
+- **Tier 1 (`< 50 ms`, zero recompile):** static text literals, `TypedStyle::...` literal chains, standalone numeric layout props.
+- **Tier 2 (`150–400 ms`, automatic `cdylib` swap + state preserved):** Rust logic, signals, event handlers, new structs/fields/enums, edits in transitive workspace crates (`packages/ui/src`, etc.).
+- **Tier 3 (host rebuild required — `nve dev wait` fails fast with `outside_watch_roots`):** `hosts/*`, `packages/core/host-*`, `packages/core/runtime`, `packages/core/abi`, native module leaves (`.m`/`.mm`/`.swift`/`.cpp`/`.kt`), `Cargo.toml` feature changes, and final PR verification.
+
+Every `nve dev` session writes `<target_dir>/nve-dev/<xxh64(repo_root)>-<package>/{session.json,events.jsonl}` so parallel worktrees never collide, and connected hosts emit frame-commit acknowledgements (`HotPatchMsg::ReloadAck` on Skia/Web, `NveWireKind::FrameAck` on `nve-runtime`'s `scene_release` across all paired native hosts) so screenshots never race the render.
+
 ## Local Acceleration Configuration
 
 1. **Compilation Caching:** Inherits global `rustc-wrapper = "kache"` and `HOST_CC/HOST_CXX = "kache cc/c++"`; every CMake suite configures through `cmake_configure`, which sets `ccache` as the C/C++/ObjC/ObjC++ compiler launcher when installed.

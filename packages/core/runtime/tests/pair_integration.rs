@@ -5,6 +5,8 @@
 
 #![cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 
+#[path = "pair_integration/frame_ack.rs"]
+mod frame_ack;
 #[path = "pair_integration/lifecycle.rs"]
 mod lifecycle;
 #[path = "pair_integration/recovery.rs"]

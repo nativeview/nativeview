@@ -9,8 +9,8 @@ use nve_abi::{
 use nve_backend_web::WebBackend;
 use nve_engine::Viewport;
 use nve_wire::{
-    NveWireFrame, NveWireKind, NveWireRejectReason, NveWireServer, NveWireServerConfig,
-    NVE_WIRE_MAGIC,
+    decode_frame_ack_payload, NveWireFrame, NveWireKind, NveWireRejectReason, NveWireServer,
+    NveWireServerConfig, FRAME_ACK_STATUS_APPLIED, NVE_WIRE_MAGIC,
 };
 use tungstenite::Message;
 
@@ -68,7 +68,7 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     assert_eq!(web_session.frames_received(), 1);
     assert!(web_session.render_html().contains("Count: 0"));
 
-    // Server receives initial Layout EventBatch automatically on handshake.
+    // Server receives initial Layout EventBatch and FrameAck(1) after keyframe commit.
     let layout_msg = server
         .recv_inbound_timeout(Duration::from_secs(2))
         .expect("server received initial Layout EventBatch");
@@ -78,6 +78,14 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
     assert_eq!(
         layout_evs.as_validated().get(0).unwrap().layout_event(),
         Some(LayoutEvent::Layout)
+    );
+    let ack1_msg = server
+        .recv_inbound_timeout(Duration::from_secs(2))
+        .expect("server received FrameAck(1)");
+    assert_eq!(ack1_msg.frame.kind, NveWireKind::FrameAck);
+    assert_eq!(
+        decode_frame_ack_payload(&ack1_msg.frame.payload),
+        Ok((1, FRAME_ACK_STATUS_APPLIED))
     );
 
     // Local DOM click -> EventBatch -> server mutates KitchenSinkApp -> CommandDelta -> Count: 1.
@@ -115,6 +123,15 @@ fn web_pair_client_full_wire_v2_ws_handshake_delta_dom_render_and_event_batch() 
         }
     }
     assert!(web_session.render_html().contains("Count: 1"));
+
+    let ack2_msg = server
+        .recv_inbound_timeout(Duration::from_secs(2))
+        .expect("server received FrameAck(2)");
+    assert_eq!(ack2_msg.frame.kind, NveWireKind::FrameAck);
+    assert_eq!(
+        decode_frame_ack_payload(&ack2_msg.frame.payload),
+        Ok((2, FRAME_ACK_STATUS_APPLIED))
+    );
 
     // Synthetic keydown -> EventBatch -> decoded by server.
     let kd_frame = web_session

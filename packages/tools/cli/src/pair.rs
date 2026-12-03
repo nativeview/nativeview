@@ -5,29 +5,32 @@
 #[path = "pair_format.rs"]
 mod pair_format;
 
-use std::borrow::Cow;
 use std::io::Write as _;
 use std::net::{SocketAddr, ToSocketAddrs};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{bounded, unbounded, Receiver, Sender};
-use nve_abi::{
-    DispatchResult, EventBatchBuf, FrameId, NveMapEntry, SurfaceId, SurfaceToken, TimestampUs, ValidatedEvents,
-    ROOT_NODE_ID,
-};
-use nve_tables::tables::{core_realization_order, register_core_tables};
+use nve_abi::{EventBatchBuf, FrameId, SurfaceId, TimestampUs, ROOT_NODE_ID};
 use nve_cli::pair_host::{PairByteTransport, PairHostRegistration};
-use nve_dioxus::DioxusSurface;
-use nve_engine::loader::HotAppInstance;
-use nve_runtime::{
-    next_global_reload_gen, DirectDrainScratch, DirectSurfaceBinding, WakeBridge,
-};
 use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_store::NodeStore;
-use nve_wire::{NveWireKind, NveWireServer, NveWireServerConfig};
+use nve_tables::tables::{core_realization_order, register_core_tables};
+use nve_wire::{
+    decode_frame_ack_payload, NveWireKind, NveWireServer, NveWireServerConfig, NveWireServerEvent,
+};
 
+#[cfg(test)]
+use std::borrow::Cow;
+#[cfg(test)]
+use std::path::Path;
+#[cfg(test)]
+use nve_abi::{DispatchResult, NveMapEntry};
+#[cfg(test)]
+use nve_dioxus::DioxusSurface;
+
+pub(crate) use crate::pair_app::{PairedApp, PairedHotApp};
 pub(crate) use pair_format::*;
 
 pub(crate) struct PairOptions {
@@ -44,119 +47,30 @@ pub(crate) struct PairOptions {
 
 #[derive(Debug, Clone)]
 pub(crate) enum PairControlMsg {
-    Tier1Patch(Vec<u8>),
-    DylibReload(PathBuf),
+    Tier1Patch { generation: u64, bytes: Vec<u8> },
+    DylibReload { generation: u64, path: PathBuf },
     Shutdown,
 }
 
-/// Runtime abstraction over a live NVE app hosted by [`PairSession`].
-pub(crate) trait PairedApp {
-    fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]>;
-    /// The app's full dispatch outcome. [`PairSession`] renders on [`DispatchResult::is_dirty`]
-    /// and never routes the close request: the paired host owns the scene, and the Web pair
-    /// client's browser close watchers close the overlay natively, reporting the bridged `close`
-    /// upstream ([INV:close-request-single-path]).
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult;
-    fn set_props(&mut self, _entries: &[NveMapEntry]) -> bool {
-        false
-    }
-    fn apply_hot_patch(&mut self, _patch: &[u8]) -> bool {
-        false
-    }
-    fn reload(&mut self, _dylib_path: &Path) -> Result<u64, String> {
-        Ok(1)
-    }
-    fn drain_direct_events(&mut self) -> bool {
-        false
-    }
+/// Events emitted by a live [`PairSession`] back to `nve dev` for race-free `nve dev wait`.
+#[derive(Debug, Clone)]
+pub(crate) enum PairDaemonEvent {
+    PeerConnected { session_id: u32 },
+    PeerDisconnected { session_id: u32 },
+    ReloadApplied { generation: u64, wire_seq: Option<u32> },
+    ReloadFailed { generation: u64, error: String },
+    PeerFrameAck { session_id: u32, acked_seq: u32, status: u8 },
 }
 
-pub(crate) struct PairedHotApp {
-    instance: HotAppInstance,
-    direct_binding: DirectSurfaceBinding,
-    direct_scratch: DirectDrainScratch,
-}
-
-impl PairedHotApp {
-    pub(crate) fn load(dylib_path: &Path, surface_id: SurfaceId) -> Result<Self, String> {
-        let mut instance = HotAppInstance::load(dylib_path, surface_id, 1, None)
-            .map_err(|e| format!("load {}: {e}", dylib_path.display()))?;
-        let wake = std::sync::Arc::new(WakeBridge::new());
-        let token = SurfaceToken::new(surface_id, next_global_reload_gen());
-        let (direct_binding, _) = DirectSurfaceBinding::new(token, wake);
-        instance.bind_direct_host(Some(direct_binding.env()));
-        Ok(Self {
-            instance,
-            direct_binding,
-            direct_scratch: DirectDrainScratch::default(),
-        })
-    }
-}
-
-impl Drop for PairedHotApp {
-    fn drop(&mut self) {
-        self.direct_binding.deactivate_and_invalidate();
-        self.instance.bind_direct_host(None);
-    }
-}
-
-impl PairedApp for PairedHotApp {
-    fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]> {
-        Cow::Borrowed(self.instance.render(frame_id))
-    }
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
-        let dirty = self.instance.dispatch_events(events);
-        DispatchResult::new(dirty, self.instance.take_close_request())
-    }
-    fn set_props(&mut self, entries: &[NveMapEntry]) -> bool {
-        self.instance.set_props(entries)
-    }
-    fn apply_hot_patch(&mut self, patch: &[u8]) -> bool {
-        self.instance.apply_hot_patch(patch)
-    }
-    fn reload(&mut self, dylib_path: &Path) -> Result<u64, String> {
-        let prior = self.instance.snapshot_state().to_vec();
-        let prior_slice = (!prior.is_empty()).then_some(prior.as_slice());
-        let next_token = SurfaceToken::new(self.instance.surface_id(), next_global_reload_gen());
-        let (next_binding, _) =
-            DirectSurfaceBinding::new(next_token, std::sync::Arc::new(WakeBridge::new()));
-        let next_env = next_binding.env();
-        let old_binding = &mut self.direct_binding;
-        let outcome = self
-            .instance
-            .reload_with_hosts_and_state(
-                dylib_path,
-                None,
-                Some(next_env),
-                prior_slice,
-                || {
-                    old_binding.deactivate_and_invalidate();
-                },
-                || {},
-            )
-            .map_err(|e| format!("cdylib hot-swap failed: {e}"))?;
-        self.direct_binding = next_binding;
-        Ok(outcome.generation)
-    }
-    fn drain_direct_events(&mut self) -> bool {
-        let (dirty, _) = self.direct_binding.queue().drain_with(
-            &mut self.direct_scratch,
-            &mut self.instance,
-            |app, req_id, st, payload| app.dispatch_direct_completion(req_id, st, payload),
-            |app, svc, ev_id, flags, payload| app.dispatch_direct_event(svc, ev_id, flags, payload),
-        );
-        dirty
-    }
-}
-
-impl PairedApp for DioxusSurface {
-    fn render(&mut self, frame_id: FrameId) -> Cow<'_, [u8]> {
-        Cow::Borrowed(self.render_nve2_slice(frame_id))
-    }
-    fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> DispatchResult {
-        let dirty = DioxusSurface::dispatch_events(self, events);
-        DispatchResult::new(dirty, self.take_close_request())
-    }
+/// Startup metadata returned by [`spawn_dylib_pair_thread`].
+pub(crate) struct StartedPairServer {
+    pub control_tx: Sender<PairControlMsg>,
+    pub banner: String,
+    pub udp_addr: SocketAddr,
+    pub ws_url: String,
+    pub uri: String,
+    pub cert_hash_hex: String,
+    pub token: String,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -173,6 +87,8 @@ pub(crate) struct PairSession<A: PairedApp> {
     app: A,
     _host_reg: Option<PairHostRegistration>,
     server: NveWireServer,
+    server_events: Option<tokio::sync::mpsc::Receiver<NveWireServerEvent>>,
+    daemon_tx: Option<Sender<PairDaemonEvent>>,
     frame_id: FrameId,
     last_frame: Vec<u8>,
     mirror_store: NodeStore,
@@ -211,6 +127,7 @@ impl<A: PairedApp> PairSession<A> {
         cfg.cert_sans.push(host.to_owned());
         let server = NveWireServer::bind_sync(cfg)
             .map_err(|e| format!("bind NveWireServer on quic={quic_bind} wss={wss_bind}: {e}"))?;
+        let server_events = server.take_server_events();
         let host_reg = PairByteTransport::attach(&server).map(|transport| {
             let reg = PairHostRegistration::new(transport);
             if let Err(errs) = reg.register_global() {
@@ -241,6 +158,8 @@ impl<A: PairedApp> PairSession<A> {
             app,
             _host_reg: host_reg,
             server,
+            server_events,
+            daemon_tx: None,
             frame_id: FrameId::ZERO,
             last_frame: Vec::new(),
             mirror_store,
@@ -379,6 +298,10 @@ impl<A: PairedApp> PairSession<A> {
         Ok(true)
     }
 
+    pub(crate) fn set_daemon_event_tx(&mut self, tx: Option<Sender<PairDaemonEvent>>) {
+        self.daemon_tx = tx;
+    }
+
     pub(crate) fn poll_once(
         &mut self,
         control_rx: Option<&Receiver<PairControlMsg>>,
@@ -387,19 +310,46 @@ impl<A: PairedApp> PairSession<A> {
         if let Some(rx) = control_rx {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    PairControlMsg::Tier1Patch(patch) => {
-                        if self.app.apply_hot_patch(&patch)
-                            && self.render_and_broadcast(true).unwrap_or(false)
+                    PairControlMsg::Tier1Patch { generation, bytes } => {
+                        let applied = self.app.apply_hot_patch(&bytes);
+                        let wire_seq = if applied && self.render_and_broadcast(true).unwrap_or(false)
                         {
                             outcome.frames_broadcast += 1;
+                            Some(self.frame_id.raw() as u32)
+                        } else {
+                            None
+                        };
+                        if let Some(ref tx) = self.daemon_tx {
+                            let _ = tx.send(PairDaemonEvent::ReloadApplied { generation, wire_seq });
                         }
                     }
-                    PairControlMsg::DylibReload(path) => match self.app.reload(&path) {
-                        Ok(_) if self.render_and_broadcast_with_kind(true, true).unwrap_or(false) => {
-                            outcome.frames_broadcast += 1;
+                    PairControlMsg::DylibReload { generation, path } => match self.app.reload(&path) {
+                        Ok(_) => {
+                            let wire_seq = if self
+                                .render_and_broadcast_with_kind(true, true)
+                                .unwrap_or(false)
+                            {
+                                outcome.frames_broadcast += 1;
+                                Some(self.frame_id.raw() as u32)
+                            } else {
+                                None
+                            };
+                            if let Some(ref tx) = self.daemon_tx {
+                                let _ = tx.send(PairDaemonEvent::ReloadApplied {
+                                    generation,
+                                    wire_seq,
+                                });
+                            }
                         }
-                        Ok(_) => {}
-                        Err(err) => eprintln!("[pair] reload error: {err}"),
+                        Err(err) => {
+                            eprintln!("[pair] reload error: {err}");
+                            if let Some(ref tx) = self.daemon_tx {
+                                let _ = tx.send(PairDaemonEvent::ReloadFailed {
+                                    generation,
+                                    error: err,
+                                });
+                            }
+                        }
                     },
                     PairControlMsg::Shutdown => {
                         outcome.shutdown_requested = true;
@@ -408,22 +358,51 @@ impl<A: PairedApp> PairSession<A> {
                 }
             }
         }
-        while let Some(msg) = self.server.try_recv_inbound() {
-            match msg.frame.kind {
-                NveWireKind::EventBatch => {
-                    let handled = EventBatchBuf::decode_wire(&msg.frame.payload)
-                        .is_ok_and(|decoded| {
-                            self.app.dispatch_events(decoded.as_validated()).is_dirty()
-                        });
-                    outcome.events_dispatched += 1;
-                    if self.render_and_broadcast(handled).unwrap_or(false) {
-                        outcome.frames_broadcast += 1;
+        let mut pending_events = Vec::new();
+        if let Some(ref mut ev_rx) = self.server_events {
+            while let Ok(ev) = ev_rx.try_recv() {
+                pending_events.push(ev);
+            }
+        }
+        for ev in pending_events {
+            match ev {
+                NveWireServerEvent::PeerConnected { session_id, .. } => {
+                    if let Some(ref tx) = self.daemon_tx {
+                        let _ = tx.send(PairDaemonEvent::PeerConnected { session_id });
                     }
                 }
-                NveWireKind::KeyframeRequest => {
-                    self.send_fresh_keyframe_to_peer(msg.session_id);
+                NveWireServerEvent::PeerDisconnected { session_id } => {
+                    if let Some(ref tx) = self.daemon_tx {
+                        let _ = tx.send(PairDaemonEvent::PeerDisconnected { session_id });
+                    }
                 }
-                _ => {}
+                NveWireServerEvent::Frame { session_id, frame, .. } => match frame.kind {
+                    NveWireKind::EventBatch => {
+                        let handled = EventBatchBuf::decode_wire(&frame.payload)
+                            .is_ok_and(|decoded| {
+                                self.app.dispatch_events(decoded.as_validated()).is_dirty()
+                            });
+                        outcome.events_dispatched += 1;
+                        if self.render_and_broadcast(handled).unwrap_or(false) {
+                            outcome.frames_broadcast += 1;
+                        }
+                    }
+                    NveWireKind::KeyframeRequest => {
+                        self.send_fresh_keyframe_to_peer(session_id);
+                    }
+                    NveWireKind::FrameAck => {
+                        if let Ok((acked_seq, status)) = decode_frame_ack_payload(&frame.payload)
+                            && let Some(ref tx) = self.daemon_tx
+                        {
+                            let _ = tx.send(PairDaemonEvent::PeerFrameAck {
+                                session_id,
+                                acked_seq,
+                                status,
+                            });
+                        }
+                    }
+                    _ => {}
+                },
             }
         }
         if self.app.drain_direct_events() && self.render_and_broadcast(true).unwrap_or(false) {
@@ -468,10 +447,12 @@ pub(crate) fn spawn_dylib_pair_thread(
     width: f32,
     height: f32,
     fps: u32,
-) -> Result<(Sender<PairControlMsg>, String), String> {
+    daemon_tx: Option<Sender<PairDaemonEvent>>,
+) -> Result<StartedPairServer, String> {
     let (ctrl_tx, ctrl_rx) = unbounded();
-    let (ready_tx, ready_rx) = bounded::<Result<String, String>>(1);
+    let (ready_tx, ready_rx) = bounded::<Result<StartedPairServer, String>>(1);
 
+    let ctrl_tx_ret = ctrl_tx.clone();
     std::thread::Builder::new()
         .name("nve-cli-pair-session".into())
         .spawn(move || {
@@ -497,26 +478,48 @@ pub(crate) fn spawn_dylib_pair_thread(
                     return;
                 }
             };
+            session.set_daemon_event_tx(daemon_tx);
+            let udp_addr = session.udp_addr();
+            let ws_addr = session.ws_addr();
+            let cert_sha256 = session.cert_sha256();
+            let cert_hash_hex = session.cert_sha256_hex();
             let banner = format_pair_banner(
                 &dylib_path,
                 &host,
-                session.udp_addr(),
-                session.ws_addr(),
+                udp_addr,
+                ws_addr,
                 &token,
-                &session.cert_sha256(),
-                &session.cert_sha256_hex(),
+                &cert_sha256,
+                &cert_hash_hex,
                 width,
                 height,
             );
-            let _ = ready_tx.send(Ok(banner));
+            let ws_url = format_ws_url(&host, ws_addr.port());
+            let uri = format_pairing_uri(
+                &host,
+                udp_addr.port(),
+                ws_addr.port(),
+                &token,
+                Some(&cert_sha256),
+                width,
+                height,
+            );
+            let _ = ready_tx.send(Ok(StartedPairServer {
+                control_tx: ctrl_tx_ret,
+                banner,
+                udp_addr,
+                ws_url,
+                uri,
+                cert_hash_hex,
+                token,
+            }));
             session.run_until(fps, &AtomicBool::new(false), Some(&ctrl_rx));
         })
         .map_err(|e| format!("spawn pairing thread: {e}"))?;
 
-    let banner = ready_rx
+    ready_rx
         .recv()
-        .map_err(|_| "pairing thread exited before startup".to_owned())??;
-    Ok((ctrl_tx, banner))
+        .map_err(|_| "pairing thread exited before startup".to_owned())?
 }
 
 pub(crate) fn cmd_pair(opts: PairOptions) {

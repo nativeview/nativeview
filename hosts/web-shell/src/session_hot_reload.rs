@@ -68,6 +68,12 @@ impl WebAppSession {
                 message,
                 latency_ms,
             }),
+            HotPatchMsg::ReloadAck { .. } | HotPatchMsg::ClientHello { .. } => {
+                Ok(HotReloadAction::DevStatus {
+                    message: String::new(),
+                    latency_ms: 0,
+                })
+            }
         }
     }
 }

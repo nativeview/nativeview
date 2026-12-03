@@ -61,17 +61,23 @@ impl SceneLock {
         true
     }
 
-    /// Releases one scene reader lock (`scene_release`); returns `false` if none was held.
-    pub fn release_read(&self) -> bool {
+    /// Releases one scene reader lock; when it was the final scene reader, atomically hands off to
+    /// an internal `ReadGuard` so callers can flush a paired `FrameAck` without holding the mutex
+    /// and while still excluding writers (`tick`, `pair_disconnect`, `destroy`).
+    pub fn release_read_for_ack(&self) -> SceneReleaseOutcome<'_> {
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if g.scene_readers == 0 {
-            return false;
+            return SceneReleaseOutcome::Invalid;
         }
         g.scene_readers -= 1;
+        if g.scene_readers == 0 && !g.writer && g.internal_readers < u32::MAX {
+            g.internal_readers += 1;
+            return SceneReleaseOutcome::LastReader(ReadGuard(self));
+        }
         if !g.has_any_reader() {
             self.cv.notify_all();
         }
-        true
+        SceneReleaseOutcome::Released
     }
 
     /// Attempts to acquire an internal RAII reader lock (`metrics`, `layout_engine_name`).
@@ -182,6 +188,12 @@ impl SceneLock {
     pub fn hit_read_guard(&self) -> Option<HitReadGuard<'_>> {
         self.try_acquire_hit_read().then_some(HitReadGuard(self))
     }
+}
+
+pub enum SceneReleaseOutcome<'a> {
+    Invalid,
+    Released,
+    LastReader(ReadGuard<'a>),
 }
 
 pub struct WriteGuard<'a>(&'a SceneLock);

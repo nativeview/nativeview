@@ -53,6 +53,7 @@ pub struct DesktopWindowHost<A: DesktopApp = HotAppSlot> {
     pub(crate) close_veto_handler: Option<CloseVetoHandler>,
     pub(crate) secondary_app_factory: Option<SecondaryAppFactory<A>>,
     pub(crate) hot_reload: Option<HotReloadClient>,
+    pub(crate) pending_reload_acks: nve_wire::PendingReloadAckTracker<WindowId>,
     pub(crate) macos_observers: Option<MacOsSystemObservers>,
     pub(crate) wheel_scratch: Vec<CoalescedWheel>,
     pub(crate) proxy: Option<EventLoopProxy<HostWakeEvent>>,
@@ -236,6 +237,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             close_veto_handler: None,
             secondary_app_factory: None,
             hot_reload: None,
+            pending_reload_acks: nve_wire::PendingReloadAckTracker::default(),
             macos_observers: None,
             wheel_scratch: Vec::new(),
             proxy: None,
@@ -504,6 +506,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             self.surface_to_window.remove(&sid);
             self.flyout_specs.remove(&sid);
             self.host_services.remove_surface_scale(sid);
+            self.complete_reload_ack_for_window(wid);
         }
         for &sid in closed {
             self.headless_surfaces.remove(&sid);
@@ -543,6 +546,7 @@ impl<A: DesktopApp> Drop for DesktopWindowHost<A> {
 
 impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.flush_all_pending_reload_acks();
         self.handle_suspended();
     }
 
@@ -563,6 +567,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
                 self.options.presence,
             );
             self.headless_surfaces.insert(self.options.surface_id, session);
+            self.process_pending_hot_patches();
             self.process_app_wakes();
             return;
         }
@@ -582,6 +587,7 @@ impl<A: DesktopApp> ApplicationHandler<HostWakeEvent> for DesktopWindowHost<A> {
             event_loop.exit();
             return;
         }
+        self.process_pending_hot_patches();
         self.process_app_wakes();
     }
 

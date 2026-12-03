@@ -19,6 +19,8 @@ mod lock;
 pub mod module;
 mod pair;
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
+mod pair_replica;
+#[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
 mod pair_rpc;
 pub mod linking_c_api;
 mod publish;
@@ -47,7 +49,7 @@ pub use hooks::IntrinsicSizeCallback;
 pub use host_router::RuntimeHostRouter;
 pub use module::{RuntimeModule, INITIAL_PROPS_PROP, SURFACE_KEY_PROP};
 #[cfg(all(feature = "wire", not(target_arch = "wasm32")))]
-pub use pair::PairReplicaClient;
+pub use pair_replica::PairReplicaClient;
 pub use scene_fact_reader::{SceneFactError, SceneFacts};
 pub use surface::{SceneReadGuard, SurfaceRuntime};
 pub use wake::{WakeBridge, WakeCallback, WakeToken};

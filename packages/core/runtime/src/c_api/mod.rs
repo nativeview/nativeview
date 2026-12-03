@@ -350,7 +350,7 @@ unsafe extern "C" fn rt_scene_acquire(
 
 unsafe extern "C" fn rt_scene_release(handle: NveRuntimeHandle) -> i32 {
     with_runtime("nve_runtime::scene_release", handle, |rt| {
-        if rt.core.lock.release_read() {
+        if rt.release_scene_read() {
             Ok(())
         } else {
             Err(RuntimeError::InvalidArg(

@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Weak;
 
+use nve_engine::HotPatchMsg;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
@@ -29,10 +30,13 @@ impl Drop for HotReloadSocket {
 }
 
 fn browser_now_ms() -> f64 {
-    web_sys::window()
-        .and_then(|w| w.performance())
-        .map(|p| p.now())
-        .unwrap_or(0.0)
+    web_sys::window().and_then(|w| w.performance()).map_or(0.0, |p| p.now())
+}
+
+fn send_msg(ws: &web_sys::WebSocket, msg: &HotPatchMsg) {
+    if ws.ready_state() == web_sys::WebSocket::OPEN && let Ok(b) = msg.to_bytes() {
+        let _ = ws.send_with_u8_array(&b);
+    }
 }
 
 pub(crate) fn connect_hot_reload(
@@ -43,74 +47,65 @@ pub(crate) fn connect_hot_reload(
     socket.set_binary_type(web_sys::BinaryType::Arraybuffer);
     set_hud_status("connecting", &format!("Hot reload: connecting ({ws_url})"));
 
-    let url_open = ws_url.to_string();
+    let gen_key = format!("nve:dev:pending_gen:{ws_url}");
+    let (url_open, ws_open, key_open) = (ws_url.to_string(), socket.clone(), gen_key.clone());
     let on_open = Closure::<dyn FnMut(web_sys::Event)>::new(move |_| {
         web_sys::console::log_1(&JsValue::from_str(&format!("[NVE Web] Connected: {url_open}")));
         set_hud_status("connected", "Hot reload: connected");
+        let win = web_sys::window();
+        let reloaded_generation = win
+            .as_ref()
+            .and_then(|w| w.session_storage().ok().flatten())
+            .and_then(|s| {
+                let g = s.get_item(&key_open).ok().flatten().and_then(|v| v.parse().ok());
+                let _ = s.remove_item(&key_open);
+                g
+            })
+            .unwrap_or(0);
+        let bundle_hash = win
+            .and_then(|w| js_sys::Reflect::get(&w, &JsValue::from_str("__nveBundleHash")).ok())
+            .and_then(|v| v.as_string())
+            .unwrap_or_default();
+        send_msg(&ws_open, &HotPatchMsg::ClientHello { client_kind: "web".into(), bundle_hash, reloaded_generation });
     });
 
-    let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(
-        move |ev: web_sys::MessageEvent| {
-            let t0 = browser_now_ms();
-            let bytes = nve_extract_binary_message(&ev.data());
-            if bytes.is_empty() {
-                return;
+    let ws_msg = socket.clone();
+    let on_message = Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |ev: web_sys::MessageEvent| {
+        let t0 = browser_now_ms();
+        let bytes = nve_extract_binary_message(&ev.data());
+        let Some(session) = (!bytes.is_empty()).then(|| session.upgrade()).flatten() else { return };
+        let res = session.borrow_mut().handle_hot_patch_frame(&bytes);
+        let applied_ms = (browser_now_ms() - t0).max(0.0).round() as u64;
+        match res {
+            Ok(HotReloadAction::TemplatePatched { generation, mutations, .. }) => {
+                let mut ms = String::new();
+                nve_abi::num::write_f64(&mut ms, (browser_now_ms() - t0).max(0.0));
+                set_hud_status("patched", &format!("Patched gen {generation} ({ms}ms)"));
+                send_msg(&ws_msg, &HotPatchMsg::ReloadAck { generation, ok: true, applied: mutations > 0, applied_ms, detail: String::new() });
             }
-            let Some(session) = session.upgrade() else {
-                return;
-            };
-            let result = session.borrow_mut().handle_hot_patch_frame(&bytes);
-            match result {
-                Ok(HotReloadAction::TemplatePatched { generation, .. }) => {
-                    let mut ms = String::new();
-                    nve_abi::num::write_f64(&mut ms, (browser_now_ms() - t0).max(0.0));
-                    set_hud_status("patched", &format!("Patched gen {generation} ({ms}ms)"));
-                }
-                Ok(HotReloadAction::ReloadPage {
-                    generation,
-                    build_ms,
-                    ..
-                }) => {
-                    set_hud_status(
-                        "reloading",
-                        &format!("Reloading gen {generation} ({build_ms}ms)..."),
-                    );
-                    if let Some(w) = web_sys::window() {
-                        let _ = w.location().reload();
-                    }
-                }
-                Ok(HotReloadAction::DevStatus {
-                    message,
-                    latency_ms,
-                }) => {
-                    set_hud_status("connected", &format!("{message} ({latency_ms}ms)"));
-                }
-                Err(err) => {
-                    web_sys::console::warn_1(&JsValue::from_str(&format!(
-                        "[NVE HotReload] {err}"
-                    )));
+            Ok(HotReloadAction::ReloadPage { generation, build_ms, .. }) => {
+                set_hud_status("reloading", &format!("Reloading gen {generation} ({build_ms}ms)..."));
+                if let Some(w) = web_sys::window() {
+                    if let Ok(Some(s)) = w.session_storage() { let _ = s.set_item(&gen_key, &generation.to_string()); }
+                    let _ = w.location().reload();
                 }
             }
-        },
-    );
-
-    let on_error = Closure::<dyn FnMut(web_sys::ErrorEvent)>::new(move |_| {
-        set_hud_status("offline", "Hot reload: offline");
+            Ok(HotReloadAction::DevStatus { message, latency_ms }) if !message.is_empty() => {
+                set_hud_status("connected", &format!("{message} ({latency_ms}ms)"));
+            }
+            Ok(HotReloadAction::DevStatus { .. }) => {}
+            Err(detail) => {
+                web_sys::console::warn_1(&JsValue::from_str(&format!("[NVE HotReload] {detail}")));
+                send_msg(&ws_msg, &HotPatchMsg::ReloadAck { generation: 0, ok: false, applied: false, applied_ms, detail });
+            }
+        }
     });
-    let on_close = Closure::<dyn FnMut(web_sys::CloseEvent)>::new(move |_| {
-        set_hud_status("offline", "Hot reload: disconnected");
-    });
 
+    let on_error = Closure::<dyn FnMut(web_sys::ErrorEvent)>::new(move |_| set_hud_status("offline", "Hot reload: offline"));
+    let on_close = Closure::<dyn FnMut(web_sys::CloseEvent)>::new(move |_| set_hud_status("offline", "Hot reload: disconnected"));
     socket.set_onopen(Some(on_open.as_ref().unchecked_ref()));
     socket.set_onmessage(Some(on_message.as_ref().unchecked_ref()));
     socket.set_onerror(Some(on_error.as_ref().unchecked_ref()));
     socket.set_onclose(Some(on_close.as_ref().unchecked_ref()));
-
-    Ok(HotReloadSocket {
-        socket,
-        _on_open: on_open,
-        _on_message: on_message,
-        _on_error: on_error,
-        _on_close: on_close,
-    })
+    Ok(HotReloadSocket { socket, _on_open: on_open, _on_message: on_message, _on_error: on_error, _on_close: on_close })
 }

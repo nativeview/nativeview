@@ -1,9 +1,12 @@
 //! Async frame, hot-patch, and host-service batch pumping helpers for [`DesktopWindowHost`].
 
+use std::time::Instant;
+
 use nve_engine::{HotPatchMsg, NveAppModule};
+use winit::window::WindowId;
 
 use super::hot_reload_client::{resolve_reload_dylib_path, HotReloadClient};
-use super::multi_window::SurfaceWindow;
+use super::multi_window::{SurfaceWindow, WindowPresenter};
 use super::session::DesktopSession;
 use super::window_host::DesktopWindowHost;
 use super::DesktopApp;
@@ -63,7 +66,41 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         true
     }
 
+    fn emit_reload_ack(hr: Option<&HotReloadClient>, generation: u64, ok: bool, applied: bool, applied_ms: u64, detail: String) {
+        if let Some(hr) = hr {
+            let _ = hr.send_ack(&HotPatchMsg::ReloadAck { generation, ok, applied, applied_ms, detail });
+        }
+    }
+
+    fn queue_or_flush_reload_ack(&mut self, generation: u64, applied: bool, started: Instant) {
+        let visible: Vec<WindowId> = self.windows.iter()
+            .filter(|(_, sw)| !sw.hibernated && !sw.occluded && !matches!(sw.presenter, WindowPresenter::Vacant))
+            .map(|(&wid, _)| wid)
+            .collect();
+        let hr = self.hot_reload.as_ref();
+        self.pending_reload_acks.queue_or_emit(generation, applied, started, visible, |g, a, ms| {
+            Self::emit_reload_ack(hr, g, true, a, ms, String::new());
+        });
+    }
+
+    pub(crate) fn complete_reload_ack_for_window(&mut self, window_id: WindowId) {
+        let hr = self.hot_reload.as_ref();
+        self.pending_reload_acks.complete_window(window_id, |g, a, ms| {
+            Self::emit_reload_ack(hr, g, true, a, ms, String::new());
+        });
+    }
+
+    pub(crate) fn flush_all_pending_reload_acks(&mut self) {
+        let hr = self.hot_reload.as_ref();
+        self.pending_reload_acks.flush_all(|g, a, ms| {
+            Self::emit_reload_ack(hr, g, true, a, ms, String::new());
+        });
+    }
+
     pub(crate) fn process_pending_hot_patches(&mut self) {
+        if self.primary_session.is_some() {
+            return;
+        }
         let msgs = self
             .hot_reload
             .as_ref()
@@ -73,6 +110,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             return;
         }
         for msg in &msgs {
+            let t0 = Instant::now();
             if let HotPatchMsg::DylibReload {
                 generation,
                 dylib_path,
@@ -88,7 +126,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                     .saturating_add(1);
                 match NveAppModule::load_generation(&resolved, "nve-hotswap", next_gen) {
                     Ok(new_mod) => {
-                        let mut all_ok = true;
+                        let mut first_err: Option<String> = None;
                         for session in self.headless_surfaces.values_mut() {
                             if let Err(err) = session.handle_shared_module_reload(
                                 &new_mod,
@@ -96,8 +134,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 *build_ms,
                                 false,
                             ) {
-                                all_ok = false;
                                 eprintln!("[nve-skia-shell] headless reload error: {err}");
+                                if first_err.is_none() {
+                                    first_err = Some(err.to_string());
+                                }
                             }
                         }
                         for sw in self.windows.values_mut() {
@@ -107,8 +147,10 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 *build_ms,
                                 !sw.hibernated,
                             ) {
-                                all_ok = false;
                                 eprintln!("[nve-skia-shell] {err}");
+                                if first_err.is_none() {
+                                    first_err = Some(err.to_string());
+                                }
                             }
                             if !sw.hibernated {
                                 sw.sync_title();
@@ -117,33 +159,54 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                                 sw.request_redraw();
                             }
                         }
-                        if all_ok {
+                        if let Some(detail) = first_err {
+                            Self::emit_reload_ack(self.hot_reload.as_ref(), *generation, false, false, t0.elapsed().as_millis() as u64, detail);
+                        } else {
                             *shared.lock().unwrap_or_else(|e| e.into_inner()) = new_mod;
+                            self.queue_or_flush_reload_ack(*generation, true, t0);
                         }
                         continue;
                     }
                     Err(err) => {
                         eprintln!("[nve-skia-shell] shared module load failed: {err}");
+                        Self::emit_reload_ack(self.hot_reload.as_ref(), *generation, false, false, t0.elapsed().as_millis() as u64, err.to_string());
                         continue;
                     }
                 }
             }
+            let ack_gen = match msg {
+                HotPatchMsg::TemplatePatch { generation, .. } | HotPatchMsg::DylibReload { generation, .. } => Some(*generation),
+                _ => None,
+            };
+            let mut first_err: Option<String> = None;
+            let mut any_updated = false;
             for session in self.headless_surfaces.values_mut() {
-                let _ = session.handle_hot_patch(msg.clone());
+                match session.handle_hot_patch(msg.clone()) {
+                    Ok(u) => any_updated |= u,
+                    Err(err) if first_err.is_none() => first_err = Some(err.to_string()),
+                    Err(_) => {}
+                }
             }
             for sw in self.windows.values_mut() {
                 let updated = match sw.session.handle_hot_patch(msg.clone()) {
                     Ok(updated) => updated,
                     Err(err) => {
                         eprintln!("[nve-skia-shell] {err}");
+                        if first_err.is_none() { first_err = Some(err.to_string()); }
                         true
                     }
                 };
+                any_updated |= updated;
                 sw.sync_title();
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                if updated {
-                    sw.request_redraw();
+                if updated { sw.request_redraw(); }
+            }
+            if let Some(generation) = ack_gen {
+                if let Some(detail) = first_err {
+                    Self::emit_reload_ack(self.hot_reload.as_ref(), generation, false, false, t0.elapsed().as_millis() as u64, detail);
+                } else {
+                    self.queue_or_flush_reload_ack(generation, any_updated, t0);
                 }
             }
         }
@@ -258,11 +321,13 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
         for session in self.headless_surfaces.values_mut() {
             let has_remote = session.app().has_pending_remote_frame();
             reschedule |= Self::pump_headless_session(session, has_remote);
+            session.app_mut().ack_presented_frame();
         }
         for sw in self.windows.values_mut() {
             let has_remote = sw.session.app().has_pending_remote_frame();
             if sw.hibernated {
                 reschedule |= Self::pump_headless_session(&mut sw.session, has_remote);
+                sw.session.app_mut().ack_presented_frame();
                 continue;
             }
             let mut banner_changed = false;
@@ -278,7 +343,11 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.sync_title();
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                sw.request_redraw();
+                if sw.occluded {
+                    sw.session.app_mut().ack_presented_frame();
+                } else {
+                    sw.request_redraw();
+                }
             } else if banner_changed {
                 sw.sync_title();
                 sw.request_redraw();

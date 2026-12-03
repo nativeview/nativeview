@@ -36,6 +36,10 @@ impl DesktopApp for PairReplicaClient {
         PairReplicaClient::on_queued_wire_frame_error(self);
     }
 
+    fn ack_presented_frame(&mut self) {
+        PairReplicaClient::ack_presented_frame(self);
+    }
+
     fn dispatch_events(&mut self, events: ValidatedEvents<'_>) -> bool {
         self.send_events(events)
     }

@@ -300,6 +300,9 @@ pub trait DesktopApp {
         Ok(self.generation())
     }
 
+    /// Notifies paired clients that the latest applied remote frame has been presented.
+    fn ack_presented_frame(&mut self) {}
+
     /// Returns `true` when this app exposes `NVE_IFACE_HOST = 5`.
     #[cfg(test)]
     fn has_host_interface(&self) -> bool {

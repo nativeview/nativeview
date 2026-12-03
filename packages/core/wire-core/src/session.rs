@@ -324,6 +324,29 @@ impl NveWireClientSession {
         Ok(bytes)
     }
 
+    /// Encodes a `FrameAck` control frame acknowledging `acked_sequence` with `status`.
+    pub fn build_frame_ack(
+        &mut self,
+        acked_sequence: u32,
+        status: u8,
+    ) -> Result<Vec<u8>, NveWireError> {
+        let payload = crate::frame::encode_frame_ack_payload(acked_sequence, status);
+        let mut out = Vec::with_capacity(
+            crate::frame::NVE_WIRE_HEADER_SIZE
+                + crate::frame::FRAME_ACK_PAYLOAD_LEN
+                + crate::frame::NVE_WIRE_TRAILER_SIZE,
+        );
+        let header = self.build_header(
+            NveWireChannel::Control,
+            NveWireKind::FrameAck,
+            NVE_WIRE_FLAG_XXH64,
+            payload.len(),
+        )?;
+        let written = encode_wire_frame_into_vec(header, &payload, &mut out)?;
+        self.metrics.wire_bytes_tx += written as u64;
+        Ok(out)
+    }
+
     /// Encodes a graceful `Bye` control frame and transitions to `Closed`.
     pub fn build_bye(&mut self) -> Result<Vec<u8>, NveWireError> {
         self.state = NveWireClientState::Closed;
@@ -412,7 +435,10 @@ impl NveWireClientSession {
                 self.state = NveWireClientState::Closed;
                 Ok(NveWireIngestEvent::Bye)
             }
-            NveWireKind::Hello | NveWireKind::EventBatch | NveWireKind::KeyframeRequest => {
+            NveWireKind::Hello
+            | NveWireKind::EventBatch
+            | NveWireKind::KeyframeRequest
+            | NveWireKind::FrameAck => {
                 Err(NveWireError::InvalidPayload(
                     "client received server-bound frame kind",
                 ))

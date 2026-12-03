@@ -45,9 +45,9 @@ Starts the 2-tier hot-reload daemon (`NVE_HOT_PATCH` Tier-1 RSX/style patching `
 | Flag | Default | Description |
 | :--- | :--- | :--- |
 | `--package <NAME>` | `nve-studio-workspace` | Cargo package name of the `cdylib` app to watch and hot-rebuild |
-| `--watch <DIR>` | `<pkg>/src` | Directory to watch for `.rs` edits |
+| `--watch <DIR>` | *(transitive workspace path deps)* | Repeatable directory override(s) to watch for `.rs` edits |
 | `--host <ADDR>` | `0.0.0.0` | Bind address for the WebSocket server (`0.0.0.0` allows LAN/phone clients) |
-| `--port <PORT>` | `8089` | WebSocket port for Tier-1/Tier-2 hot-reload clients |
+| `--port <PORT>` | `8089` | WebSocket port for Tier-1/Tier-2 hot-reload clients (`0` selects an ephemeral port) |
 | `--web` / `--no-web` | `false` | Enable or skip rebuilding the `nve-web-shell` WASM dev bundle on save and serving `hosts/web-shell` |
 | `--web-port <PORT>` | `8088` | HTTP port serving `hosts/web-shell` while the Web WASM dev bundle is rebuilt |
 | `--skia` | `false` | Launch live `nve-skia-shell` desktop window connected to the daemon |
@@ -55,6 +55,24 @@ Starts the 2-tier hot-reload daemon (`NVE_HOT_PATCH` Tier-1 RSX/style patching `
 | `--pair-udp-port <PORT>` | `8091` | UDP/QUIC port for live `NveWireFrame` pairing when `--pair` is active |
 | `--pair-ws-port <PORT>` | `8092` | TCP/WebSocket port for live `NveWireFrame` pairing when `--pair` is active |
 | `--pair-token <SECRET>` | *(auto)* | Explicit pairing token (auto-generated when omitted) |
+| `--auto-ports` | `false` | Bind ephemeral `:0` ports across WS, HTTP, and Pair so parallel worktrees never collide |
+
+### `cargo nve dev wait` & `cargo nve dev status`
+
+`nve dev` writes worktree-scoped metadata to `<target_dir>/nve-dev/<worktree_hash>-<package>/{session.json,events.jsonl}` and exposes a loopback control socket for deterministic, race-free verification:
+
+```bash title="Agentic hot-reload wait & status"
+# Start with ephemeral ports and live pairing
+cargo nve dev --package nve-studio-workspace --pair --auto-ports
+
+# Inspect live ports, pair URI, and connected hosts
+cargo nve dev status --json
+
+# Block until edited file(s) compile/patch AND connected hosts acknowledge the new frame
+cargo nve dev wait examples/studio-workspace/src/lib.rs --timeout-ms 30000 --json
+```
+
+Exit codes for `nve dev wait`: `0` = applied/settled (or `noop`), `1` = compiler/host error (with structured `file:line:column` diagnostics), `2` = daemon not running, timeout, `--require-host` with 0 hosts, or edited path outside watched roots (Tier-3 host rebuild needed).
 
 ```bash title="Start hot-reload daemon with Skia preview and LAN pairing"
 cargo nve dev --package nve-studio-workspace --skia --pair --pair-token dev-secret

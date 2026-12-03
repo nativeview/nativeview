@@ -460,7 +460,11 @@ impl RuntimeInner {
         } else {
             false
         };
-
+        if (self.state.headless || !changed)
+            && let Some(ref pair) = self.pair
+        {
+            pair.flush_pending_ack();
+        }
         Ok((changed, needs_follow_up_wake, layout_invalidated))
     }
 
@@ -504,53 +508,41 @@ impl RuntimeInner {
                         pair.on_overflowed(session_id);
                     }
                 }
-                PairInboundEvent::Keyframe {
-                    session_id,
-                    payload,
-                } => {
-                    if payload.is_empty() {
-                        continue;
-                    }
+                PairInboundEvent::Keyframe { session_id, sequence, payload } => {
+                    if payload.is_empty() { continue; }
                     match self.apply_wire_bytes(&payload, true, false, has_changes) {
                         Ok(()) => {
                             if let Some(ref mut pair) = self.pair {
                                 pair.mark_keyframe_applied();
+                                pair.arm_frame_ack(session_id, sequence);
                             }
                         }
                         Err(_) => {
                             self.reset_pair_replica(has_changes);
                             if let Some(ref mut pair) = self.pair {
-                                pair.on_decode_error(session_id);
+                                pair.on_decode_error(session_id, sequence);
                             }
                         }
                     }
                 }
-                PairInboundEvent::Delta {
-                    session_id,
-                    payload,
-                } => {
-                    if payload.is_empty() {
-                        continue;
-                    }
+                PairInboundEvent::Delta { session_id, sequence, payload } => {
+                    if payload.is_empty() { continue; }
                     let is_frame1 = WireDecoder::validate_header(&payload)
                         .is_ok_and(|(frame_num, _)| frame_num == 1);
-                    let admit = self
-                        .pair
-                        .as_ref()
-                        .is_none_or(|p| p.should_apply(false, is_frame1));
-                    if !admit {
+                    if !self.pair.as_ref().is_none_or(|p| p.should_apply(false, is_frame1)) {
                         continue;
                     }
                     match self.apply_wire_bytes(&payload, false, false, has_changes) {
                         Ok(()) => {
-                            if is_frame1 && let Some(ref mut pair) = self.pair {
-                                pair.mark_keyframe_applied();
+                            if let Some(ref mut pair) = self.pair {
+                                if is_frame1 { pair.mark_keyframe_applied(); }
+                                pair.arm_frame_ack(session_id, sequence);
                             }
                         }
                         Err(_) => {
                             self.reset_pair_replica(has_changes);
                             if let Some(ref mut pair) = self.pair {
-                                pair.on_decode_error(session_id);
+                                pair.on_decode_error(session_id, sequence);
                             }
                         }
                     }

@@ -77,6 +77,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .command
     {
         Commands::Dev {
+            action,
             package,
             watch,
             host,
@@ -89,9 +90,11 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             pair_udp_port,
             pair_ws_port,
             pair_token,
+            auto_ports,
         } => {
+            assert!(action.is_none());
             assert_eq!(package, "my-app");
-            assert_eq!(watch, Some(PathBuf::from("src")));
+            assert_eq!(watch, vec![PathBuf::from("src")]);
             assert_eq!(host, "0.0.0.0");
             assert_eq!(port, 9001);
             assert!(!web);
@@ -102,8 +105,57 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             assert_eq!(pair_udp_port, 9101);
             assert_eq!(pair_ws_port, 9102);
             assert_eq!(pair_token.as_deref(), Some("secret-dev-token"));
+            assert!(!auto_ports);
         }
         _ => panic!("expected Dev"),
+    }
+
+    match Cli::try_parse_from([
+        "nve",
+        "dev",
+        "wait",
+        "examples/studio-workspace/src/lib.rs",
+        "--timeout-ms",
+        "15000",
+        "--wait-for",
+        "ack",
+        "--require-host",
+        "--json",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Dev {
+            action:
+                Some(crate::DevAction::Wait {
+                    paths,
+                    package,
+                    timeout_ms,
+                    wait_for,
+                    require_host,
+                    json,
+                }),
+            ..
+        } => {
+            assert_eq!(paths, vec![PathBuf::from("examples/studio-workspace/src/lib.rs")]);
+            assert!(package.is_none());
+            assert_eq!(timeout_ms, 15_000);
+            assert_eq!(wait_for, "ack");
+            assert!(require_host);
+            assert!(json);
+        }
+        _ => panic!("expected Dev::Wait"),
+    }
+
+    match Cli::try_parse_from(["nve", "dev", "status", "--json"]).unwrap().command {
+        Commands::Dev {
+            action: Some(crate::DevAction::Status { package, json }),
+            ..
+        } => {
+            assert!(package.is_none());
+            assert!(json);
+        }
+        _ => panic!("expected Dev::Status"),
     }
 
     match Cli::try_parse_from(["nve", "pair"]).unwrap().command {
