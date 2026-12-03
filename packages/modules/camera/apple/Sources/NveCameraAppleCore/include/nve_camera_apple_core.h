@@ -62,6 +62,7 @@ extern "C" {
 #define nve_camera_apple_resolve_photo_paths nve_camera_apple_rs_resolve_photo_paths
 #define nve_camera_apple_pick_video_pixel_format nve_camera_apple_rs_pick_video_pixel_format
 #define nve_camera_apple_resolve_max_photo_dims nve_camera_apple_rs_resolve_max_photo_dims
+#define nve_camera_apple_match_live_photo_dims nve_camera_apple_rs_match_live_photo_dims
 #define nve_camera_apple_select_format_candidate nve_camera_apple_rs_select_format_candidate
 #define nve_camera_apple_clamp_frame_duration nve_camera_apple_rs_clamp_frame_duration
 #endif
@@ -259,6 +260,16 @@ NveHybridCameraDimensions nve_camera_apple_resolve_max_photo_dims(
     NveHybridCameraDimensions requested,
     uint32_t constraint_w,
     uint32_t constraint_h);
+
+/* Validates capture-time photo dimensions against BOTH the live `activeFormat`'s
+ * `supportedMaxPhotoDimensions` and `photoOutput.maxPhotoDimensions`, returning an exact member of
+ * `live_supported` with `width <= output_max.width && height <= output_max.height`, or `{0, 0}`
+ * when none fits (caller leaves `settings.maxPhotoDimensions` unset so AVFoundation never throws). */
+NveHybridCameraDimensions nve_camera_apple_match_live_photo_dims(
+    const NveHybridCameraDimensions* live_supported,
+    size_t live_supported_len,
+    NveHybridCameraDimensions output_max,
+    NveHybridCameraDimensions desired_max);
 
 size_t nve_camera_apple_select_format_candidate(
     const NveCameraAppleFormatCandidate* cands,

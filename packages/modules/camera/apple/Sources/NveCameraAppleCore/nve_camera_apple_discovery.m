@@ -411,32 +411,8 @@ int32_t nve_cam_apple_list_formats_impl(
       uint32_t pw = vw;
       uint32_t ph = vh;
       NveHybridCameraDimensionsView photo_dims[64];
-      uint32_t photo_dim_count = 0u;
-      if (@available(macOS 13.0, iOS 16.0, *)) {
-        for (NSValue* val in fmt.supportedMaxPhotoDimensions) {
-          CMVideoDimensions pdim = {0, 0};
-          [val getValue:&pdim];
-          if (pdim.width <= 0 || pdim.height <= 0) continue;
-          const uint32_t dw = (uint32_t)pdim.width;
-          const uint32_t dh = (uint32_t)pdim.height;
-          if ((uint64_t)dw * (uint64_t)dh > (uint64_t)pw * (uint64_t)ph) {
-            pw = dw;
-            ph = dh;
-          }
-          bool dup = false;
-          for (uint32_t k = 0u; k < photo_dim_count; ++k) {
-            if (photo_dims[k].width == dw && photo_dims[k].height == dh) {
-              dup = true;
-              break;
-            }
-          }
-          if (!dup && photo_dim_count < 64u) {
-            photo_dims[photo_dim_count].width = dw;
-            photo_dims[photo_dim_count].height = dh;
-            photo_dim_count += 1u;
-          }
-        }
-      }
+      uint32_t photo_dim_count = (uint32_t)nve_cam_apple_collect_supported_photo_dims(
+          fmt, photo_dims, 64u, &pw, &ph);
       if (photo_dim_count == 0u && vw > 0u && vh > 0u) {
         photo_dims[0].width = vw;
         photo_dims[0].height = vh;

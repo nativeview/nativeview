@@ -127,7 +127,12 @@
 #define nve_cam_apple_volume_available_ns nve_cam_apple_rs_volume_available_ns
 #define nve_cam_apple_volume_available_statvfs_ns nve_cam_apple_rs_volume_available_statvfs_ns
 #define nve_cam_apple_select_device nve_cam_apple_rs_select_device
+#define nve_cam_apple_collect_supported_photo_dims nve_cam_apple_rs_collect_supported_photo_dims
 #define nve_cam_apple_apply_device_format_and_controls nve_cam_apple_rs_apply_device_format_and_controls
+#define nve_cam_apple_commit_config_preserving_format nve_cam_apple_rs_commit_config_preserving_format
+#define nve_cam_apple_commit_and_reconcile_config nve_cam_apple_rs_commit_and_reconcile_config
+#define nve_cam_apple_reconcile_photo_output_dims nve_cam_apple_rs_reconcile_photo_output_dims
+#define nve_cam_apple_start_running_preserving_format nve_cam_apple_rs_start_running_preserving_format
 #define nve_cam_apple_configure_photo_output nve_cam_apple_rs_configure_photo_output
 #define nve_cam_apple_apply_preview_props nve_cam_apple_rs_apply_preview_props
 #define nve_cam_apple_photo_begin nve_cam_apple_rs_photo_begin
@@ -190,6 +195,9 @@ struct NveCameraAppleRecorder {
 @property(nonatomic, assign) uint32_t activeWidth;
 @property(nonatomic, assign) uint32_t activeHeight;
 @property(nonatomic, assign) OSType activePixelFormat;
+@property(nonatomic, strong) AVCaptureDeviceFormat* desiredFormat;
+@property(nonatomic, assign) bool hasDesiredFrameDuration;
+@property(nonatomic, assign) CMTime desiredFrameDuration;
 @property(nonatomic, assign) NveHybridCameraPhotoQualityPrioritization photoQualityPrioritization;
 @property(nonatomic, assign) uint32_t maxPhotoWidth;
 @property(nonatomic, assign) uint32_t maxPhotoHeight;
@@ -291,6 +299,24 @@ static inline bool nve_cam_surface_allows_session(NveSurfaceToken caller, NveSur
     return true;
   }
   return caller.surface_id == owner.surface_id && caller.reload_gen == owner.reload_gen;
+}
+
+static inline size_t nve_cam_apple_decode_constraints(
+    const NveHybridCameraSessionConfigDecodeView* cfg,
+    NveHybridCameraConstraint* out_buf,
+    size_t cap) {
+  size_t len = 0u;
+  NveC11WireReader r;
+  uint32_t total = 0u;
+  if (nve_hybrid_camera_camera_session_config_constraints_iter_init(cfg, &r, &total)) {
+    for (uint32_t i = 0u; i < total && len < cap; ++i) {
+      NveHybridCameraConstraintView c;
+      if (nve_hybrid_camera_camera_session_config_constraints_iter_next(&r, &c)) {
+        out_buf[len++] = c;
+      }
+    }
+  }
+  return len;
 }
 
 /* Discovery & core helpers (all operate on ARC-managed `NveCameraAppleCoreObj*`). */
@@ -417,7 +443,7 @@ void nve_cam_apple_resolve_photo_paths_ns(
     NSString** outRawPath);
 
 NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
-    AVCapturePhotoOutput* photoOutput, uint64_t request_id,
+    AVCapturePhotoOutput* photoOutput, AVCaptureDevice* videoDevice, uint64_t request_id,
     const NveHybridPhotoCaptureOptionsView* opts,
     NveHybridCameraPhotoQualityPrioritization prioritization,
     uint32_t max_photo_width, uint32_t max_photo_height,
@@ -462,9 +488,26 @@ CMSampleBufferRef nve_cam_apple_recorder_copy_sample_with_offset(
 bool nve_cam_apple_volume_available_ns(NSString* path, uint64_t* out_bytes);
 bool nve_cam_apple_volume_available_statvfs_ns(NSString* path, uint64_t* out_bytes);
 AVCaptureDevice* nve_cam_apple_select_device(const NveHybridCameraSessionConfigDecodeView* cfg);
+size_t nve_cam_apple_collect_supported_photo_dims(
+    AVCaptureDeviceFormat* fmt, NveHybridCameraDimensions* out_dims, size_t cap,
+    uint32_t* out_max_w, uint32_t* out_max_h);
 int32_t nve_cam_apple_apply_device_format_and_controls(
     AVCaptureDevice* dev, const NveHybridCameraSessionConfigDecodeView* cfg,
-    uint32_t* out_w, uint32_t* out_h, bool* out_hdr_active);
+    uint32_t* out_w, uint32_t* out_h, bool* out_hdr_active,
+    AVCaptureDeviceFormat* __strong* out_desired_format,
+    bool* out_has_frame_dur, CMTime* out_frame_dur);
+void nve_cam_apple_commit_config_preserving_format(
+    AVCaptureSession* cs, AVCaptureDevice* dev,
+    AVCaptureDeviceFormat* desired_format, bool has_frame_dur, CMTime frame_dur);
+void nve_cam_apple_commit_and_reconcile_config(
+    AVCaptureSession* cs, AVCaptureDevice* dev,
+    AVCaptureDeviceFormat* desired_format, bool has_frame_dur, CMTime frame_dur,
+    AVCapturePhotoOutput* photoOutput, uint32_t desired_max_w, uint32_t desired_max_h,
+    uint32_t* out_w, uint32_t* out_h);
+void nve_cam_apple_reconcile_photo_output_dims(
+    AVCaptureSession* cs, AVCaptureDevice* dev, AVCapturePhotoOutput* photoOutput,
+    uint32_t desired_max_w, uint32_t desired_max_h);
+void nve_cam_apple_start_running_preserving_format(NveCameraAppleSessionObj* session);
 void nve_cam_apple_configure_photo_output(
     AVCapturePhotoOutput* photoOutput,
     AVCaptureDevice* dev,

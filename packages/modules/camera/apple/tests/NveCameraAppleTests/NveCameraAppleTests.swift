@@ -847,6 +847,97 @@ final class NveCameraAppleTests: XCTestCase {
             )
             XCTAssertEqual(r3.width, 1920)
             XCTAssertEqual(r3.height, 1080)
+
+            // 2b. Live capture-time photo dim validation against activeFormat + photoOutput.maxPhotoDimensions.
+            let mExact = nve_camera_apple_match_live_photo_dims(
+                buf.baseAddress, buf.count,
+                NveHybridCameraDimensions(width: 4032, height: 3024),
+                NveHybridCameraDimensions(width: 3024, height: 2268)
+            )
+            XCTAssertEqual(mExact.width, 3024)
+            XCTAssertEqual(mExact.height, 2268)
+
+            // Smaller desired than all tiers clamps to smallest tier <= outputMax.
+            let mSmall = nve_camera_apple_match_live_photo_dims(
+                buf.baseAddress, buf.count,
+                NveHybridCameraDimensions(width: 4032, height: 3024),
+                NveHybridCameraDimensions(width: 640, height: 480)
+            )
+            XCTAssertEqual(mSmall.width, 1920)
+            XCTAssertEqual(mSmall.height, 1080)
+
+            // Unconfigured outputMax (0x0) must return 0x0 (never exceed photoOutput.maxPhotoDimensions).
+            let mZeroOut = nve_camera_apple_match_live_photo_dims(
+                buf.baseAddress, buf.count,
+                NveHybridCameraDimensions(width: 0, height: 0),
+                NveHybridCameraDimensions(width: 1920, height: 1080)
+            )
+            XCTAssertEqual(mZeroOut.width, 0)
+            XCTAssertEqual(mZeroOut.height, 0)
+
+            // Unspecified desiredMax (0x0) picks largest live tier <= outputMax.
+            let mNoDesired = nve_camera_apple_match_live_photo_dims(
+                buf.baseAddress, buf.count,
+                NveHybridCameraDimensions(width: 3024, height: 2268),
+                NveHybridCameraDimensions(width: 0, height: 0)
+            )
+            XCTAssertEqual(mNoDesired.width, 3024)
+            XCTAssertEqual(mNoDesired.height, 2268)
+
+            // Non-monotonic aspect-ratio intersection (cap = min(1920,2560) x min(1440,1080) = 1920x1080).
+            let mIntersect = nve_camera_apple_match_live_photo_dims(
+                buf.baseAddress, buf.count,
+                NveHybridCameraDimensions(width: 1920, height: 1440),
+                NveHybridCameraDimensions(width: 2560, height: 1080)
+            )
+            XCTAssertEqual(mIntersect.width, 1920)
+            XCTAssertEqual(mIntersect.height, 1080)
+        }
+        // Nil / empty / all-zero live_supported return 0x0.
+        let mNil = nve_camera_apple_match_live_photo_dims(
+            nil, 0,
+            NveHybridCameraDimensions(width: 1920, height: 1080),
+            NveHybridCameraDimensions(width: 1920, height: 1080)
+        )
+        XCTAssertEqual(mNil.width, 0)
+        XCTAssertEqual(mNil.height, 0)
+        let allZero: [NveHybridCameraDimensions] = [NveHybridCameraDimensions(width: 0, height: 0)]
+        allZero.withUnsafeBufferPointer { buf in
+            let mZeroEntry = nve_camera_apple_match_live_photo_dims(
+                buf.baseAddress, buf.count,
+                NveHybridCameraDimensions(width: 1920, height: 1080),
+                NveHybridCameraDimensions(width: 1920, height: 1080)
+            )
+            XCTAssertEqual(mZeroEntry.width, 0)
+            XCTAssertEqual(mZeroEntry.height, 0)
+        }
+        // Stale larger photoOutput.maxPhotoDimensions (1920x1440) after macOS format drift to 1920x1080
+        // must snap to the live supported member (1920x1080) instead of crashing AVFoundation.
+        let driftedDown: [NveHybridCameraDimensions] = [
+            NveHybridCameraDimensions(width: 1920, height: 1080),
+        ]
+        driftedDown.withUnsafeBufferPointer { buf in
+            let mDown = nve_camera_apple_match_live_photo_dims(
+                buf.baseAddress, buf.count,
+                NveHybridCameraDimensions(width: 1920, height: 1440),
+                NveHybridCameraDimensions(width: 1920, height: 1440)
+            )
+            XCTAssertEqual(mDown.width, 1920)
+            XCTAssertEqual(mDown.height, 1080)
+        }
+        // Reverse drift (live format 1920x1440 exceeds stale photoOutput.maxPhotoDimensions 1920x1080)
+        // must return 0x0 so caller leaves settings.maxPhotoDimensions unset.
+        let driftedUp: [NveHybridCameraDimensions] = [
+            NveHybridCameraDimensions(width: 1920, height: 1440),
+        ]
+        driftedUp.withUnsafeBufferPointer { buf in
+            let mUp = nve_camera_apple_match_live_photo_dims(
+                buf.baseAddress, buf.count,
+                NveHybridCameraDimensions(width: 1920, height: 1080),
+                NveHybridCameraDimensions(width: 1920, height: 1080)
+            )
+            XCTAssertEqual(mUp.width, 0)
+            XCTAssertEqual(mUp.height, 0)
         }
 
         // 3. Format candidate ranking prefers native YUV420 (420v/420f) > 2vuy > dmb1 and maximizes area.

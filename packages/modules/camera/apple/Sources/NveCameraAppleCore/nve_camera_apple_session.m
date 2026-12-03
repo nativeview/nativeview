@@ -366,8 +366,11 @@ static int32_t nve_configure_session_on_queue(
   uint32_t w = 1280u;
   uint32_t h = 720u;
   bool deviceHdrActive = false;
-  const int32_t fmtRc =
-      nve_cam_apple_apply_device_format_and_controls(dev, cfg, &w, &h, &deviceHdrActive);
+  AVCaptureDeviceFormat* desiredFmt = nil;
+  bool hasDesiredDur = false;
+  CMTime desiredDur = kCMTimeInvalid;
+  const int32_t fmtRc = nve_cam_apple_apply_device_format_and_controls(
+      dev, cfg, &w, &h, &deviceHdrActive, &desiredFmt, &hasDesiredDur, &desiredDur);
   if (fmtRc != NVE_MOD_OK) {
     if (vout != nil) {
       [vout setSampleBufferDelegate:nil queue:NULL];
@@ -427,7 +430,8 @@ static int32_t nve_configure_session_on_queue(
         newPhoto, dev, cfg, &resolvedPrio, &resolvedMaxPhotoW, &resolvedMaxPhotoH);
   }
 
-  [cs commitConfiguration];
+  nve_cam_apple_commit_and_reconcile_config(
+      cs, dev, desiredFmt, hasDesiredDur, desiredDur, newPhoto, resolvedMaxPhotoW, resolvedMaxPhotoH, &w, &h);
 
   const bool isFront = (nve_cam_apple_device_position(dev) == NVE_HYBRID_CAMERA_POSITION_FRONT);
   const bool hdrNegotiated = deviceHdrActive && (vout == nil || vout10Bit);
@@ -437,6 +441,9 @@ static int32_t nve_configure_session_on_queue(
   session.audioOutput = newAudioOut;
   session.photoOutput = newPhoto;
   session.videoDevice = dev;
+  session.desiredFormat = desiredFmt;
+  session.hasDesiredFrameDuration = hasDesiredDur;
+  session.desiredFrameDuration = desiredDur;
   session.isFrontCamera = isFront;
   session.activeWidth = w;
   session.activeHeight = h;
@@ -451,7 +458,7 @@ static int32_t nve_configure_session_on_queue(
 
   if (start_if_active) {
     if (cfg->active && !cs.isRunning) {
-      [cs startRunning];
+      nve_cam_apple_start_running_preserving_format(session);
     } else if (!cfg->active && cs.isRunning) {
       [cs stopRunning];
     }
@@ -520,7 +527,7 @@ int32_t nve_cam_apple_open_session_impl(
       if (!nve_session_is_closed(session)) {
         [session installSessionObservers];
         if (localCfg.active && !session.captureSession.isRunning) {
-          [session.captureSession startRunning];
+          nve_cam_apple_start_running_preserving_format(session);
         }
         [session emitSessionState:localCfg.active ? NVE_HYBRID_CAMERA_SESSION_STATE_ACTIVE
                                                   : NVE_HYBRID_CAMERA_SESSION_STATE_READY];

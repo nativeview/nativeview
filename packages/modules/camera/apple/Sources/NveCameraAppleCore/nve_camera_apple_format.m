@@ -110,28 +110,8 @@ NveHybridCameraDimensions nve_camera_apple_resolve_max_photo_dims(
 
   if (has_requested) {
     if (requested.width == 0u || requested.height == 0u) return zero;
-    bool has_fit = false;
-    NveHybridCameraDimensions best_fit = {0u, 0u};
-    bool has_small = false;
-    NveHybridCameraDimensions smallest = {0u, 0u};
-    for (size_t i = 0u; i < supported_len; ++i) {
-      const NveHybridCameraDimensions d = supported[i];
-      if (d.width == 0u || d.height == 0u) continue;
-      const uint64_t area = (uint64_t)d.width * (uint64_t)d.height;
-      if (d.width <= requested.width && d.height <= requested.height) {
-        const uint64_t b_area = (uint64_t)best_fit.width * (uint64_t)best_fit.height;
-        if (!has_fit || area > b_area || (area == b_area && d.width > best_fit.width)) {
-          best_fit = d;
-          has_fit = true;
-        }
-      }
-      const uint64_t s_area = (uint64_t)smallest.width * (uint64_t)smallest.height;
-      if (!has_small || area < s_area || (area == s_area && d.width < smallest.width)) {
-        smallest = d;
-        has_small = true;
-      }
-    }
-    return has_fit ? best_fit : (has_small ? smallest : zero);
+    const NveHybridCameraDimensions unbounded = {UINT32_MAX, UINT32_MAX};
+    return nve_camera_apple_match_live_photo_dims(supported, supported_len, unbounded, requested);
   }
 
   if (constraint_w > 0u && constraint_h > 0u) {
@@ -298,24 +278,6 @@ AVCaptureDevice* nve_cam_apple_select_device(const NveHybridCameraSessionConfigD
   return devices.firstObject;
 }
 
-static size_t nve_decode_constraints(
-    const NveHybridCameraSessionConfigDecodeView* cfg,
-    NveHybridCameraConstraint* out_buf,
-    size_t cap) {
-  size_t len = 0u;
-  NveC11WireReader r;
-  uint32_t total = 0u;
-  if (nve_hybrid_camera_camera_session_config_constraints_iter_init(cfg, &r, &total)) {
-    for (uint32_t i = 0u; i < total && len < cap; ++i) {
-      NveHybridCameraConstraintView c;
-      if (nve_hybrid_camera_camera_session_config_constraints_iter_next(&r, &c)) {
-        out_buf[len++] = c;
-      }
-    }
-  }
-  return len;
-}
-
 void nve_camera_apple_clamp_frame_duration(
     float target_fps,
     int64_t min_val,
@@ -348,7 +310,7 @@ static AVCaptureDeviceFormat* nve_select_ranked_format(
   if (n == 0u) return nil;
 
   NveHybridCameraConstraint constraints[16];
-  const size_t c_len = nve_decode_constraints(cfg, constraints, 16u);
+  const size_t c_len = nve_cam_apple_decode_constraints(cfg, constraints, 16u);
 
   /* Stack-only 1-pass tournament with 64-tier `supportedMaxPhotoDimensions` parity and 0 allocs. */
   NveHybridCameraDimensions best_dims[64];
@@ -363,24 +325,7 @@ static AVCaptureDeviceFormat* nve_select_ranked_format(
     const uint32_t vw = vdim.width > 0 ? (uint32_t)vdim.width : 0u;
     const uint32_t vh = vdim.height > 0 ? (uint32_t)vdim.height : 0u;
     uint32_t pw = vw, ph = vh;
-    size_t pcount = 0u;
-    if (@available(macOS 13.0, iOS 16.0, *)) {
-      for (NSValue* val in fmt.supportedMaxPhotoDimensions) {
-        CMVideoDimensions pdim = {0, 0};
-        [val getValue:&pdim];
-        if (pdim.width <= 0 || pdim.height <= 0) continue;
-        const uint32_t dw = (uint32_t)pdim.width, dh = (uint32_t)pdim.height;
-        if ((uint64_t)dw * (uint64_t)dh > (uint64_t)pw * (uint64_t)ph) {
-          pw = dw;
-          ph = dh;
-        }
-        if (pcount < 64u) {
-          cur_dims[pcount].width = dw;
-          cur_dims[pcount].height = dh;
-          pcount += 1u;
-        }
-      }
-    }
+    const size_t pcount = nve_cam_apple_collect_supported_photo_dims(fmt, cur_dims, 64u, &pw, &ph);
     float min_fps = 0.0f, max_fps = 0.0f;
     for (AVFrameRateRange* range in fmt.videoSupportedFrameRateRanges) {
       const float rmin = (float)range.minFrameRate, rmax = (float)range.maxFrameRate;
@@ -428,13 +373,168 @@ static AVCaptureDeviceFormat* nve_select_ranked_format(
   return best_idx != NSNotFound ? fmts[best_idx] : nil;
 }
 
+#if TARGET_OS_OSX
+static void nve_reapply_desired_format_locked(
+    AVCaptureDevice* dev,
+    AVCaptureDeviceFormat* desired_format,
+    bool has_frame_dur,
+    CMTime frame_dur) {
+  if (desired_format != nil && dev.activeFormat != desired_format &&
+      [dev.formats containsObject:desired_format]) {
+    dev.activeFormat = desired_format;
+  }
+  AVCaptureDeviceFormat* liveFmt = dev.activeFormat;
+  if (has_frame_dur && CMTIME_IS_VALID(frame_dur) && liveFmt != nil &&
+      (desired_format == nil || [liveFmt isEqual:desired_format])) {
+    for (AVFrameRateRange* range in liveFmt.videoSupportedFrameRateRanges) {
+      if (CMTimeCompare(frame_dur, range.minFrameDuration) >= 0 &&
+          CMTimeCompare(frame_dur, range.maxFrameDuration) <= 0) {
+        dev.activeVideoMinFrameDuration = frame_dur;
+        dev.activeVideoMaxFrameDuration = frame_dur;
+        break;
+      }
+    }
+  }
+}
+#endif
+
+void nve_cam_apple_commit_config_preserving_format(
+    AVCaptureSession* cs,
+    AVCaptureDevice* dev,
+    AVCaptureDeviceFormat* desired_format,
+    bool has_frame_dur,
+    CMTime frame_dur) {
+#if TARGET_OS_OSX
+  /* macOS lacks `AVCaptureSessionPresetInputPriority`: holding `[dev lockForConfiguration:]` across
+   * `commitConfiguration` prevents `AVCaptureSession` from resetting `activeFormat` to the preset. */
+  const bool locked = (dev != nil && [dev lockForConfiguration:nil]);
+  if (locked) {
+    nve_reapply_desired_format_locked(dev, desired_format, has_frame_dur, frame_dur);
+  }
+  [cs commitConfiguration];
+  if (locked) {
+    [dev unlockForConfiguration];
+  }
+#else
+  (void)dev;
+  (void)desired_format;
+  (void)has_frame_dur;
+  (void)frame_dur;
+  [cs commitConfiguration];
+#endif
+}
+
+void nve_cam_apple_commit_and_reconcile_config(
+    AVCaptureSession* cs,
+    AVCaptureDevice* dev,
+    AVCaptureDeviceFormat* desired_format,
+    bool has_frame_dur,
+    CMTime frame_dur,
+    AVCapturePhotoOutput* photoOutput,
+    uint32_t desired_max_w,
+    uint32_t desired_max_h,
+    uint32_t* out_w,
+    uint32_t* out_h) {
+  nve_cam_apple_commit_config_preserving_format(cs, dev, desired_format, has_frame_dur, frame_dur);
+  AVCaptureDeviceFormat* liveFmt = (dev != nil) ? dev.activeFormat : nil;
+  if (liveFmt != nil) {
+    const CMVideoDimensions adim = CMVideoFormatDescriptionGetDimensions(liveFmt.formatDescription);
+    if (adim.width > 0 && adim.height > 0) {
+      if (out_w != NULL) *out_w = (uint32_t)adim.width;
+      if (out_h != NULL) *out_h = (uint32_t)adim.height;
+    }
+  }
+  if (cs != nil && cs.isRunning && photoOutput != nil) {
+    nve_cam_apple_reconcile_photo_output_dims(cs, dev, photoOutput, desired_max_w, desired_max_h);
+  }
+}
+
+void nve_cam_apple_reconcile_photo_output_dims(
+    AVCaptureSession* cs,
+    AVCaptureDevice* dev,
+    AVCapturePhotoOutput* photoOutput,
+    uint32_t desired_max_w,
+    uint32_t desired_max_h) {
+  if (cs == nil || dev == nil || photoOutput == nil) return;
+  AVCaptureDeviceFormat* liveFmt = dev.activeFormat;
+  if (liveFmt == nil) return;
+  if (@available(macOS 13.0, iOS 16.0, *)) {
+    NveHybridCameraDimensions live[64];
+    const size_t n = nve_cam_apple_collect_supported_photo_dims(liveFmt, live, 64u, NULL, NULL);
+    if (n == 0u) return;
+    const CMVideoDimensions curOut = photoOutput.maxPhotoDimensions;
+    for (size_t i = 0u; i < n; ++i) {
+      if ((int32_t)live[i].width == curOut.width && (int32_t)live[i].height == curOut.height) {
+        return;
+      }
+    }
+    const NveHybridCameraDimensions req = {desired_max_w, desired_max_h};
+    const NveHybridCameraDimensions resolved = nve_camera_apple_resolve_max_photo_dims(
+        live, n, desired_max_w > 0u && desired_max_h > 0u, req, 0u, 0u);
+    if (resolved.width > 0u && resolved.height > 0u) {
+      [cs beginConfiguration];
+      CMVideoDimensions cmDim = {(int32_t)resolved.width, (int32_t)resolved.height};
+      photoOutput.maxPhotoDimensions = cmDim;
+      nve_cam_apple_commit_config_preserving_format(cs, dev, liveFmt, false, kCMTimeInvalid);
+    }
+  }
+}
+
+void nve_cam_apple_start_running_preserving_format(NveCameraAppleSessionObj* session) {
+  if (session == nil) return;
+  os_unfair_lock_lock(&session->_stateLock);
+  AVCaptureSession* cs = session.captureSession;
+  AVCaptureDevice* dev = session.videoDevice;
+  AVCaptureDeviceFormat* desiredFmt = session.desiredFormat;
+  const bool hasDur = session.hasDesiredFrameDuration;
+  const CMTime dur = session.desiredFrameDuration;
+  AVCapturePhotoOutput* photoOut = session.photoOutput;
+  const uint32_t desiredMaxW = session.maxPhotoWidth;
+  const uint32_t desiredMaxH = session.maxPhotoHeight;
+  os_unfair_lock_unlock(&session->_stateLock);
+  if (cs == nil || cs.isRunning) return;
+
+#if TARGET_OS_OSX
+  const bool locked = (dev != nil && [dev lockForConfiguration:nil]);
+  if (locked) {
+    nve_reapply_desired_format_locked(dev, desiredFmt, hasDur, dur);
+  }
+  [cs startRunning];
+  if (locked) {
+    [dev unlockForConfiguration];
+  }
+#else
+  (void)desiredFmt;
+  (void)hasDur;
+  (void)dur;
+  [cs startRunning];
+#endif
+
+  AVCaptureDeviceFormat* liveFmt = (dev != nil) ? dev.activeFormat : nil;
+  if (liveFmt == nil) return;
+  const CMVideoDimensions adim = CMVideoFormatDescriptionGetDimensions(liveFmt.formatDescription);
+  if (adim.width > 0 && adim.height > 0) {
+    os_unfair_lock_lock(&session->_stateLock);
+    session.activeWidth = (uint32_t)adim.width;
+    session.activeHeight = (uint32_t)adim.height;
+    os_unfair_lock_unlock(&session->_stateLock);
+  }
+  nve_cam_apple_reconcile_photo_output_dims(cs, dev, photoOut, desiredMaxW, desiredMaxH);
+}
+
 int32_t nve_cam_apple_apply_device_format_and_controls(
     AVCaptureDevice* dev,
     const NveHybridCameraSessionConfigDecodeView* cfg,
     uint32_t* out_w,
     uint32_t* out_h,
-    bool* out_hdr_active) {
+    bool* out_hdr_active,
+    AVCaptureDeviceFormat* __strong* out_desired_format,
+    bool* out_has_frame_dur,
+    CMTime* out_frame_dur) {
   if (out_hdr_active != NULL) *out_hdr_active = false;
+  if (out_desired_format != NULL) *out_desired_format = nil;
+  if (out_has_frame_dur != NULL) *out_has_frame_dur = false;
+  if (out_frame_dur != NULL) *out_frame_dur = kCMTimeInvalid;
   NSError* lockErr = nil;
   if (![dev lockForConfiguration:&lockErr]) {
     return NVE_MOD_IO_ERROR;
@@ -452,6 +552,7 @@ int32_t nve_cam_apple_apply_device_format_and_controls(
       dev.activeFormat = ranked;
     }
   }
+  if (out_desired_format != NULL) *out_desired_format = dev.activeFormat;
 #if TARGET_OS_IOS
   if (dev.activeFormat.isVideoHDRSupported) {
     dev.automaticallyAdjustsVideoHDREnabled = NO;
@@ -480,6 +581,8 @@ int32_t nve_cam_apple_apply_device_format_and_controls(
         const CMTime dur = CMTimeMake(dv, ds);
         dev.activeVideoMinFrameDuration = dur;
         dev.activeVideoMaxFrameDuration = dur;
+        if (out_has_frame_dur != NULL) *out_has_frame_dur = true;
+        if (out_frame_dur != NULL) *out_frame_dur = dur;
         break;
       }
     }
@@ -502,71 +605,4 @@ int32_t nve_cam_apple_apply_device_format_and_controls(
   *out_w = dim.width > 0 ? (uint32_t)dim.width : 1280u;
   *out_h = dim.height > 0 ? (uint32_t)dim.height : 720u;
   return NVE_MOD_OK;
-}
-
-void nve_cam_apple_configure_photo_output(
-    AVCapturePhotoOutput* photoOutput,
-    AVCaptureDevice* dev,
-    const NveHybridCameraSessionConfigDecodeView* cfg,
-    NveHybridCameraPhotoQualityPrioritization* out_prio,
-    uint32_t* out_max_pw,
-    uint32_t* out_max_ph) {
-  if (out_prio != NULL) *out_prio = cfg->photo_quality_prioritization;
-  if (out_max_pw != NULL) *out_max_pw = 0u;
-  if (out_max_ph != NULL) *out_max_ph = 0u;
-  if (photoOutput == nil || dev == nil || cfg == NULL) return;
-
-  if (!cfg->enable_multi_cam) {
-    if (@available(macOS 13.0, iOS 13.0, *)) {
-      AVCapturePhotoQualityPrioritization prio = AVCapturePhotoQualityPrioritizationBalanced;
-      if (cfg->photo_quality_prioritization == NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED) {
-        prio = AVCapturePhotoQualityPrioritizationSpeed;
-      } else if (cfg->photo_quality_prioritization ==
-                 NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY) {
-        prio = AVCapturePhotoQualityPrioritizationQuality;
-      }
-      photoOutput.maxPhotoQualityPrioritization = prio;
-    }
-  }
-
-  if (@available(macOS 13.0, iOS 16.0, *)) {
-    NSArray<NSValue*>* rawDims = dev.activeFormat.supportedMaxPhotoDimensions;
-    if (rawDims.count > 0u) {
-      NveHybridCameraDimensions supported[64];
-      size_t slen = 0u;
-      for (NSValue* val in rawDims) {
-        if (slen >= 64u) break;
-        CMVideoDimensions d = {0, 0};
-        [val getValue:&d];
-        if (d.width > 0 && d.height > 0) {
-          supported[slen].width = (uint32_t)d.width;
-          supported[slen].height = (uint32_t)d.height;
-          slen += 1u;
-        }
-      }
-      if (slen > 0u) {
-        uint32_t cw = 0u, ch = 0u;
-        if (!cfg->has_max_photo_dimensions) {
-          NveHybridCameraConstraint constraints[16];
-          const size_t c_len = nve_decode_constraints(cfg, constraints, 16u);
-          for (size_t i = 0u; i < c_len; ++i) {
-            if (constraints[i].kind == NVE_HYBRID_CAMERA_CONSTRAINT_KIND_PHOTO_RESOLUTION &&
-                constraints[i].target_width > 0u && constraints[i].target_height > 0u) {
-              cw = constraints[i].target_width;
-              ch = constraints[i].target_height;
-              break;
-            }
-          }
-        }
-        const NveHybridCameraDimensions resolved = nve_camera_apple_resolve_max_photo_dims(
-            supported, slen, cfg->has_max_photo_dimensions, cfg->max_photo_dimensions, cw, ch);
-        if (resolved.width > 0u && resolved.height > 0u) {
-          CMVideoDimensions cmDim = {(int32_t)resolved.width, (int32_t)resolved.height};
-          photoOutput.maxPhotoDimensions = cmDim;
-          if (out_max_pw != NULL) *out_max_pw = resolved.width;
-          if (out_max_ph != NULL) *out_max_ph = resolved.height;
-        }
-      }
-    }
-  }
 }

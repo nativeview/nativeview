@@ -378,7 +378,15 @@ int32_t nve_cam_apple_take_photo_impl(
         nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_CANCELLED);
         return;
       }
-      AVCapturePhotoOutput* photoOut = nve_session_photo_output(session);
+      os_unfair_lock_lock(&session->_stateLock);
+      AVCaptureSession* cs = session.captureSession;
+      AVCapturePhotoOutput* photoOut = session.photoOutput;
+      AVCaptureDevice* videoDev = session.videoDevice;
+      const bool front = session.isFrontCamera;
+      const NveHybridCameraPhotoQualityPrioritization prio = session.photoQualityPrioritization;
+      const uint32_t maxPhotoW = session.maxPhotoWidth;
+      const uint32_t maxPhotoH = session.maxPhotoHeight;
+      os_unfair_lock_unlock(&session->_stateLock);
       if (photoOut == nil) {
         nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_UNSUPPORTED);
         return;
@@ -389,12 +397,9 @@ int32_t nve_cam_apple_take_photo_impl(
         nve_mod_camera_take_photo_complete_err(on_done, done_ctx, request_id, NVE_MOD_CODEC);
         return;
       }
-      os_unfair_lock_lock(&session->_stateLock);
-      const bool front = session.isFrontCamera;
-      const NveHybridCameraPhotoQualityPrioritization prio = session.photoQualityPrioritization;
-      const uint32_t maxPhotoW = session.maxPhotoWidth;
-      const uint32_t maxPhotoH = session.maxPhotoHeight;
-      os_unfair_lock_unlock(&session->_stateLock);
+      /* Self-heal `photoOutput.maxPhotoDimensions` if an external OS/Continuity event drifted
+       * `videoDev.activeFormat` since start/reconfigure (zero-cost no-op when already valid). */
+      nve_cam_apple_reconcile_photo_output_dims(cs, videoDev, photoOut, maxPhotoW, maxPhotoH);
 #if TARGET_OS_IOS
       const uint16_t fallbackOrient = front ? 270u : 90u;
 #else
@@ -402,7 +407,7 @@ int32_t nve_cam_apple_take_photo_impl(
 #endif
       __weak NveCameraAppleSessionObj* weakSess = session;
       (void)nve_cam_apple_photo_begin(
-          photoOut, request_id, &localOpts, prio, maxPhotoW, maxPhotoH, front, fallbackOrient,
+          photoOut, videoDev, request_id, &localOpts, prio, maxPhotoW, maxPhotoH, front, fallbackOrient,
           on_done, done_ctx,
           ^bool(NveCameraApplePhotoOp* newOp) {
             os_unfair_lock_lock(&session->_stateLock);

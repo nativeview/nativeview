@@ -325,8 +325,144 @@ static AVCapturePhotoSettings* nve_build_photo_settings(
   return [AVCapturePhotoSettings photoSettings];
 }
 
+size_t nve_cam_apple_collect_supported_photo_dims(
+    AVCaptureDeviceFormat* fmt,
+    NveHybridCameraDimensions* out_dims,
+    size_t cap,
+    uint32_t* out_max_w,
+    uint32_t* out_max_h) {
+  size_t count = 0u;
+  if (fmt == nil) return 0u;
+  if (@available(macOS 13.0, iOS 16.0, *)) {
+    for (NSValue* val in fmt.supportedMaxPhotoDimensions) {
+      CMVideoDimensions d = {0, 0};
+      [val getValue:&d];
+      if (d.width <= 0 || d.height <= 0) continue;
+      const uint32_t dw = (uint32_t)d.width;
+      const uint32_t dh = (uint32_t)d.height;
+      if (out_max_w != NULL && out_max_h != NULL &&
+          (uint64_t)dw * (uint64_t)dh > (uint64_t)(*out_max_w) * (uint64_t)(*out_max_h)) {
+        *out_max_w = dw;
+        *out_max_h = dh;
+      }
+      if (out_dims != NULL && count < cap) {
+        bool dup = false;
+        for (size_t k = 0u; k < count; ++k) {
+          if (out_dims[k].width == dw && out_dims[k].height == dh) {
+            dup = true;
+            break;
+          }
+        }
+        if (!dup) {
+          out_dims[count].width = dw;
+          out_dims[count].height = dh;
+          count += 1u;
+        }
+      }
+    }
+  }
+  return count;
+}
+
+void nve_cam_apple_configure_photo_output(
+    AVCapturePhotoOutput* photoOutput,
+    AVCaptureDevice* dev,
+    const NveHybridCameraSessionConfigDecodeView* cfg,
+    NveHybridCameraPhotoQualityPrioritization* out_prio,
+    uint32_t* out_max_pw,
+    uint32_t* out_max_ph) {
+  if (out_prio != NULL) *out_prio = cfg->photo_quality_prioritization;
+  if (out_max_pw != NULL) *out_max_pw = 0u;
+  if (out_max_ph != NULL) *out_max_ph = 0u;
+  if (photoOutput == nil || dev == nil || cfg == NULL) return;
+
+  if (!cfg->enable_multi_cam) {
+    if (@available(macOS 13.0, iOS 13.0, *)) {
+      AVCapturePhotoQualityPrioritization prio = AVCapturePhotoQualityPrioritizationBalanced;
+      if (cfg->photo_quality_prioritization == NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_SPEED) {
+        prio = AVCapturePhotoQualityPrioritizationSpeed;
+      } else if (cfg->photo_quality_prioritization ==
+                 NVE_HYBRID_CAMERA_PHOTO_QUALITY_PRIORITIZATION_QUALITY) {
+        prio = AVCapturePhotoQualityPrioritizationQuality;
+      }
+      photoOutput.maxPhotoQualityPrioritization = prio;
+    }
+  }
+
+  if (@available(macOS 13.0, iOS 16.0, *)) {
+    NveHybridCameraDimensions supported[64];
+    const size_t slen =
+        nve_cam_apple_collect_supported_photo_dims(dev.activeFormat, supported, 64u, NULL, NULL);
+    if (slen > 0u) {
+      uint32_t cw = 0u, ch = 0u;
+      if (!cfg->has_max_photo_dimensions) {
+        NveHybridCameraConstraint constraints[16];
+        const size_t c_len = nve_cam_apple_decode_constraints(cfg, constraints, 16u);
+        for (size_t i = 0u; i < c_len; ++i) {
+          if (constraints[i].kind == NVE_HYBRID_CAMERA_CONSTRAINT_KIND_PHOTO_RESOLUTION &&
+              constraints[i].target_width > 0u && constraints[i].target_height > 0u) {
+            cw = constraints[i].target_width;
+            ch = constraints[i].target_height;
+            break;
+          }
+        }
+      }
+      const NveHybridCameraDimensions resolved = nve_camera_apple_resolve_max_photo_dims(
+          supported, slen, cfg->has_max_photo_dimensions, cfg->max_photo_dimensions, cw, ch);
+      if (resolved.width > 0u && resolved.height > 0u) {
+        CMVideoDimensions cmDim = {(int32_t)resolved.width, (int32_t)resolved.height};
+        photoOutput.maxPhotoDimensions = cmDim;
+        if (out_max_pw != NULL) *out_max_pw = resolved.width;
+        if (out_max_ph != NULL) *out_max_ph = resolved.height;
+      }
+    }
+  }
+}
+
+NveHybridCameraDimensions nve_camera_apple_match_live_photo_dims(
+    const NveHybridCameraDimensions* live_supported,
+    size_t live_supported_len,
+    NveHybridCameraDimensions output_max,
+    NveHybridCameraDimensions desired_max) {
+  NveHybridCameraDimensions zero = {0u, 0u};
+  if (live_supported == NULL || live_supported_len == 0u ||
+      output_max.width == 0u || output_max.height == 0u) {
+    return zero;
+  }
+  uint32_t cap_w = output_max.width;
+  uint32_t cap_h = output_max.height;
+  if (desired_max.width > 0u && desired_max.height > 0u) {
+    if (desired_max.width < cap_w) cap_w = desired_max.width;
+    if (desired_max.height < cap_h) cap_h = desired_max.height;
+  }
+  bool has_cap_fit = false;
+  NveHybridCameraDimensions best_cap = {0u, 0u};
+  bool has_out_fit = false;
+  NveHybridCameraDimensions smallest_out = {0u, 0u};
+  for (size_t i = 0u; i < live_supported_len; ++i) {
+    const NveHybridCameraDimensions d = live_supported[i];
+    if (d.width == 0u || d.height == 0u) continue;
+    if (d.width > output_max.width || d.height > output_max.height) continue;
+    const uint64_t area = (uint64_t)d.width * (uint64_t)d.height;
+    if (d.width <= cap_w && d.height <= cap_h) {
+      const uint64_t b_area = (uint64_t)best_cap.width * (uint64_t)best_cap.height;
+      if (!has_cap_fit || area > b_area || (area == b_area && d.width > best_cap.width)) {
+        best_cap = d;
+        has_cap_fit = true;
+      }
+    }
+    const uint64_t s_area = (uint64_t)smallest_out.width * (uint64_t)smallest_out.height;
+    if (!has_out_fit || area < s_area || (area == s_area && d.width < smallest_out.width)) {
+      smallest_out = d;
+      has_out_fit = true;
+    }
+  }
+  return has_cap_fit ? best_cap : (has_out_fit ? smallest_out : zero);
+}
+
 NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
     AVCapturePhotoOutput* photoOutput,
+    AVCaptureDevice* videoDevice,
     uint64_t request_id,
     const NveHybridPhotoCaptureOptionsView* opts,
     NveHybridCameraPhotoQualityPrioritization prioritization,
@@ -383,7 +519,8 @@ NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
   if (@available(macOS 13.0, iOS 16.0, *)) {
     /* Pure Bayer RAW uses native sensor dimensions (assigning 48MP ProRAW maxPhotoDimensions onto
      * Bayer RAW throws NSInvalidArgumentException on iPhone Pro). For processed/ProRAW captures,
-     * copy `photoOutput.maxPhotoDimensions` directly so settings never exceed output capability. */
+     * intersect live `activeFormat.supportedMaxPhotoDimensions` with `photoOutput.maxPhotoDimensions`
+     * so `capturePhotoWithSettings:` never throws `NSInvalidArgumentException` on format drift. */
     const bool is_bayer_raw =
 #if TARGET_OS_IOS
         (opts->format == NVE_HYBRID_PHOTO_CAPTURE_FORMAT_RAW_DNG ||
@@ -393,12 +530,25 @@ NveCameraApplePhotoOp* nve_cam_apple_photo_begin(
         false;
 #endif
     if (!is_bayer_raw) {
+      /* Validate against BOTH live `activeFormat.supportedMaxPhotoDimensions` and
+       * `photoOutput.maxPhotoDimensions` so an OS/Continuity format drift never throws
+       * `NSInvalidArgumentException`. */
+      NveHybridCameraDimensions liveSupported[64];
+      const size_t liveLen = (videoDevice != nil)
+          ? nve_cam_apple_collect_supported_photo_dims(
+                videoDevice.activeFormat, liveSupported, 64u, NULL, NULL)
+          : 0u;
       const CMVideoDimensions outMax = photoOutput.maxPhotoDimensions;
-      if (outMax.width > 0 && outMax.height > 0) {
-        settings.maxPhotoDimensions = outMax;
-      } else if (max_photo_width > 0u && max_photo_height > 0u) {
-        CMVideoDimensions dim = {(int32_t)max_photo_width, (int32_t)max_photo_height};
-        settings.maxPhotoDimensions = dim;
+      const NveHybridCameraDimensions outMaxDim = {
+          outMax.width > 0 ? (uint32_t)outMax.width : 0u,
+          outMax.height > 0 ? (uint32_t)outMax.height : 0u,
+      };
+      const NveHybridCameraDimensions desiredDim = {max_photo_width, max_photo_height};
+      const NveHybridCameraDimensions matched =
+          nve_camera_apple_match_live_photo_dims(liveSupported, liveLen, outMaxDim, desiredDim);
+      if (matched.width > 0u && matched.height > 0u) {
+        CMVideoDimensions cmDim = {(int32_t)matched.width, (int32_t)matched.height};
+        settings.maxPhotoDimensions = cmDim;
       }
     }
   }

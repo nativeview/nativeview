@@ -82,7 +82,7 @@ int32_t nve_cam_apple_set_active_impl(
         return;
       }
       if (want && !session.captureSession.isRunning) {
-        [session.captureSession startRunning];
+        nve_cam_apple_start_running_preserving_format(session);
       } else if (!want) {
         if (session.captureSession.isRunning) {
           [session.captureSession stopRunning];
