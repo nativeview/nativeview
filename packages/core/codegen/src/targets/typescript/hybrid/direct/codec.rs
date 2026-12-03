@@ -1,4 +1,4 @@
-//! Positional `nve-codec` wire encoder/decoder codegen for TypeScript (`@nve/host` `WireWriter` / `WireReader`).
+//! Positional `nve-codec` wire encoder/decoder codegen for TypeScript (`@nativeview/host` `WireWriter` / `WireReader`).
 
 use crate::schema::hybrid::{HybridFileSpec, HybridParamSpec, HybridType};
 use crate::targets::direct_model::{

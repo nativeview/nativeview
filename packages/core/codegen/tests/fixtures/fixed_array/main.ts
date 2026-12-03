@@ -2,8 +2,8 @@
 // `N = 1` dimensions, absent options), `RangeError` on encoding a wrong length, and
 // `truncated` / `tooLarge` on decoding one, inner rows included.
 import assert from 'node:assert/strict';
-import { BinCodecError, BinReader, BinWriter } from '@nve/host';
-import type { BinErrorKind } from '@nve/host';
+import { BinCodecError, BinReader, BinWriter } from '@nativeview/host';
+import type { BinErrorKind } from '@nativeview/host';
 import {
   FixedKind,
   decodeFixedBundle,

@@ -73,7 +73,7 @@ fn emit_web_component_js(
     );
     writeln!(
         out,
-        "// Light-DOM Custom Element wrapping a `wasm-bindgen` NVE surface via `@nve/host` binary codecs."
+        "// Light-DOM Custom Element wrapping a `wasm-bindgen` NVE surface via `@nativeview/host` binary codecs."
     );
     writeln!(out);
     writeln!(out, "import {{");
@@ -84,7 +84,7 @@ fn emit_web_component_js(
     writeln!(out, "  decodeJsValue,");
     writeln!(out, "  readJsValue,");
     writeln!(out, "  writeJsValue,");
-    writeln!(out, "}} from '@nve/host';");
+    writeln!(out, "}} from '@nativeview/host';");
     writeln!(out);
 
     for e in &enums {

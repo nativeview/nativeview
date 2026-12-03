@@ -1,4 +1,4 @@
-//! Offline `@nve/host` TypeScript package for generated bindings, strict `tsc --noEmit`, and Node.
+//! Offline `@nativeview/host` TypeScript package for generated bindings, strict `tsc --noEmit`, and Node.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,16 +30,16 @@ pub const STRICT_TSCONFIG: &str = r#"{
   "include": ["./*.ts"]
 }"#;
 
-/// Materializes a self-contained offline `@nve/host` package under `dir/host_ts_pkg` (for Node's
+/// Materializes a self-contained offline `@nativeview/host` package under `dir/host_ts_pkg` (for Node's
 /// native TypeScript type-stripping, which refuses `.ts` paths under `node_modules/`) AND under
-/// `dir/node_modules/@nve/host` (for `tsc` `NodeNext` module resolution), plus a tiny ESM resolve
-/// hook (`dir/resolve_host.mjs`) mapping `'@nve/host'` to `dir/host_ts_pkg/src/index.ts`.
+/// `dir/node_modules/@nativeview/host` (for `tsc` `NodeNext` module resolution), plus a tiny ESM resolve
+/// hook (`dir/resolve_host.mjs`) mapping `'@nativeview/host'` to `dir/host_ts_pkg/src/index.ts`.
 pub fn prepare_offline_host_ts_pkg(dir: &Path) -> PathBuf {
     let src = super::workspace_root().join("packages/core/host-ts");
     let abi_files = generate_all_abi_files(nve_tables::tables::CORE_TABLE_DESCS)
         .expect("generate host ABI files");
 
-    for dst in [dir.join("node_modules/@nve/host"), dir.join("host_ts_pkg")] {
+    for dst in [dir.join("node_modules/@nativeview/host"), dir.join("host_ts_pkg")] {
         super::copy_tree(&src.join("src"), &dst.join("src"));
         std::fs::copy(src.join("package.json"), dst.join("package.json"))
             .expect("copy host-ts package.json");
@@ -61,7 +61,7 @@ pub fn prepare_offline_host_ts_pkg(dir: &Path) -> PathBuf {
 const target = new URL('./host_ts_pkg/src/index.ts', import.meta.url).href;
 registerHooks({
   resolve(specifier, context, nextResolve) {
-    if (specifier === '@nve/host') return { url: target, shortCircuit: true };
+    if (specifier === '@nativeview/host') return { url: target, shortCircuit: true };
     return nextResolve(specifier, context);
   },
 });
@@ -99,7 +99,7 @@ pub fn run_tsc_no_emit(tsconfig: &Path) {
     );
 }
 
-/// Runs the TypeScript `driver` on Node with `@nve/host` resolved through `hook`, returning stdout.
+/// Runs the TypeScript `driver` on Node with `@nativeview/host` resolved through `hook`, returning stdout.
 pub fn run_node(hook: &Path, driver: &Path) -> String {
     let out = Command::new("node").arg("--import").arg(hook).arg(driver).output().expect("run node");
     assert!(

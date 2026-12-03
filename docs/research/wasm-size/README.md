@@ -137,7 +137,7 @@ channel payloads, the counter's JSON props and snapshots) and `anyhow`'s error c
 JSON is stage 4.
 
 The snip step is gone. dioxus-core's `anyhow` lost `std` in the fork
-`samuelscheit/dioxus@nve/v0.7.10-wasm-size`, which is the root fix, so nothing has to be trapped.
+`nativeview/dioxus@nve/v0.7.10-wasm-size`, which is the root fix, so nothing has to be trapped.
 
 Panic messages and caching (branch `t3/web-host-fixes`, on `main` `851eb4b`): release bundles keep
 panic messages and `file:line` again. `-Cpanic=immediate-abort -Zfmt-debug=shallow

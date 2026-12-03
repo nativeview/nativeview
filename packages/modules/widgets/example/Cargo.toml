@@ -30,9 +30,9 @@ nve-widgets = { path = ".." }
 nve-widgets-dioxus = { path = "../dioxus" }
 
 [patch.crates-io]
-dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-core-types = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-rsx = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-dioxus-signals = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
-generational-box = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-macro = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-types = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-rsx = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-signals = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+generational-box = { git = "https://github.com/nativeview/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }

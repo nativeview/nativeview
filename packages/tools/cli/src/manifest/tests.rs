@@ -341,7 +341,7 @@ fn parses_and_validates_export_section() {
         r#"
 [export]
 spec = "src/my_spec.rs"
-package_name = "@nve/demo-card"
+package_name = "@nativeview/demo-card"
 version = "1.4.0-beta.1"
 android_package = "dev.nve.demo"
 ios_module_name = "NveDemoCard"
@@ -349,7 +349,7 @@ ios_module_name = "NveDemoCard"
     )
     .expect("valid [export] parses");
     assert_eq!(parsed.resolved_export_spec(), "src/my_spec.rs");
-    assert_eq!(parsed.resolved_export_package_name(&info), "@nve/demo-card");
+    assert_eq!(parsed.resolved_export_package_name(&info), "@nativeview/demo-card");
     assert_eq!(parsed.resolved_export_version(&info), "1.4.0-beta.1");
     assert_eq!(parsed.resolved_export_android_package("dev.nve.fallback"), "dev.nve.demo");
     assert_eq!(parsed.resolved_export_ios_module_name(Some("Other"), &info), "NveDemoCard");

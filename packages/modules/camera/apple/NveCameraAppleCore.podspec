@@ -2,7 +2,7 @@ Pod::Spec.new do |s|
   s.name             = 'NveCameraAppleCore'
   s.version          = '0.1.0'
   s.summary          = 'Canonical Apple (iOS & macOS AVFoundation) C11/ObjC camera core for NVE.'
-  s.homepage         = 'https://github.com/native-view-engine/native-view-engine'
+  s.homepage         = 'https://github.com/nativeview/native-view-engine'
   s.license          = { :type => 'MIT' }
   s.author           = { 'NVE' => 'dev@nve.dev' }
   s.source           = { :path => '.' }

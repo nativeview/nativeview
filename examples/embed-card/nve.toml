@@ -6,6 +6,6 @@ height = 240
 
 [export]
 spec = "src/spec.rs"
-package_name = "@nve/embed-card"
+package_name = "@nativeview/embed-card"
 android_package = "dev.nve.embed_card"
 ios_module_name = "NveEmbedCard"

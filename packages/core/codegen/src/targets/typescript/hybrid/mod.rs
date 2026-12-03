@@ -1,6 +1,6 @@
 //! TypeScript / WASM target emitter for NVE Hybrid FFI codegen.
 //!
-//! Emits `<stem>_hybrid.generated.ts` built on the static `@nve/host` runtime
+//! Emits `<stem>_hybrid.generated.ts` built on the static `@nativeview/host` runtime
 //! (`packages/core/host-ts`):
 //! - Erasable TypeScript (`as const` enum objects + union types, explicit class fields)
 //! - Exact `INTERFACE_ID` and `SCHEMA_HASH` (`Key64`) constants
@@ -26,8 +26,8 @@ use crate::targets::direct_model::spec_has_direct_modules;
 use crate::writer::CodeWriter;
 use client_emitter::{emit_ts_enum, emit_ts_module, emit_ts_struct, emit_ts_view};
 
-/// Collects `@nve/host` type-only imports; all runtime helpers are accessed through the
-/// `import * as _nve from '@nve/host'` namespace so user parameter names never shadow them.
+/// Collects `@nativeview/host` type-only imports; all runtime helpers are accessed through the
+/// `import * as _nve from '@nativeview/host'` namespace so user parameter names never shadow them.
 #[derive(Default)]
 pub(super) struct TsImports {
     types: BTreeSet<&'static str>,
@@ -39,12 +39,12 @@ impl TsImports {
     }
 
     fn emit(&self, out: &mut CodeWriter) {
-        writeln!(out, "import * as _nve from '@nve/host';");
+        writeln!(out, "import * as _nve from '@nativeview/host';");
         if !self.types.is_empty() {
             let type_names: Vec<&str> = self.types.iter().copied().collect();
             writeln!(
                 out,
-                "import type {{ {} }} from '@nve/host';",
+                "import type {{ {} }} from '@nativeview/host';",
                 type_names.join(", ")
             );
         }
@@ -59,7 +59,7 @@ pub(super) fn format_key64(hash: u64) -> String {
 }
 
 /// Emits `<stem>_hybrid.generated.ts` with typed interfaces and direct WASM linear-memory clients
-/// backed by `@nve/host`.
+/// backed by `@nativeview/host`.
 pub fn generate_hybrid_ts(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, CodegenError> {
     spec.validate()?;
     let stem = spec.stem_snake();
@@ -101,7 +101,7 @@ pub fn generate_hybrid_ts(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, C
     );
     writeln!(
         out,
-        "// Binary direct DataView / Uint8Array WASM linear-memory bridge backed by `@nve/host`."
+        "// Binary direct DataView / Uint8Array WASM linear-memory bridge backed by `@nativeview/host`."
     );
     writeln!(out);
     imports.emit(&mut out);

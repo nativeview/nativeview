@@ -128,7 +128,7 @@ direct_services::export_direct_counter_direct!(CounterImpl);
 "#;
 
 const TS_DIRECT_DRIVER: &str = r#"
-import * as _nve from '@nve/host';
+import * as _nve from '@nativeview/host';
 import { WASM_BYTES } from './wasm_bytes.ts';
 import {
   ColorScheme,
@@ -478,7 +478,7 @@ impl UsizeEdgeHybrid for Impl {
 usize_edge::export_usize_edge_direct!(Impl);
 "#;
     const USIZE_DRIVER_TS: &str = r#"
-import * as _nve from '@nve/host';
+import * as _nve from '@nativeview/host';
 import { WASM_BYTES } from './wasm_bytes.ts';
 import {
   UsizeEdgeDirectWasmClient,

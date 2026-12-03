@@ -88,7 +88,7 @@ batch_services::export_batch_kv_direct!(KvWasmImpl);
 "#;
 
 const TS_BATCH_DRIVER: &str = r#"
-import * as _nve from '@nve/host';
+import * as _nve from '@nativeview/host';
 import { WASM_BYTES } from './wasm_bytes.ts';
 import {
   BatchKvBatch,
