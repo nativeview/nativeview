@@ -140,13 +140,19 @@ pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect
         }
 
         if tile.show_label {
-            let max_c = ((tw - 10.0) / 6.5).floor().max(1.0) as usize;
+            let compact = tw < 46.0;
+            let (pad_x, font_sz, char_w, baseline_dy) = if compact {
+                (4.0, "9.5", 5.4, 13.0)
+            } else {
+                (6.0, "11", 6.5, 15.0)
+            };
+            let max_c = ((tw - pad_x * 2.0) / char_w).floor().max(1.0) as usize;
             let short = truncate_label(&item.label, max_c);
             let _ = write!(
                 out,
-                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nve-ch-{hash:016x}-t{ti})\" font-family=\"{SANS_FONT}\" font-size=\"11\" font-weight=\"600\" fill=\"",
-                tx + 6.0,
-                ty + 15.0
+                "<text x=\"{:.1}\" y=\"{:.1}\" clip-path=\"url(#nve-ch-{hash:016x}-t{ti})\" font-family=\"{SANS_FONT}\" font-size=\"{font_sz}\" font-weight=\"600\" fill=\"",
+                tx + pad_x,
+                ty + baseline_dy
             );
             mode.write_color(ChartColorSlot::Text, out);
             out.push_str("\">");

@@ -232,12 +232,19 @@ pub fn compute_bar_rects(spec: &ChartSpec, plot: PlotRect, axis: &AxisLayout) ->
                     let Some(pt) = s.points.get(ci) else { continue };
                     if !pt.y.is_finite() { continue; }
                     let vx = plot.x + axis.map(pt.y) * plot.w;
+                    let min_w = if pt.y == 0.0 { 0.0 } else { 3.0 };
+                    let w = (vx - zero_x).abs().max(min_w);
+                    let x = if pt.y >= 0.0 {
+                        zero_x
+                    } else {
+                        (zero_x - w).max(plot.x)
+                    };
                     out.push(BarRect {
                         series_idx: si,
                         point_idx: ci,
-                        x: zero_x.min(vx),
+                        x,
                         y: base_y + si as f32 * (bar_h + inner_gap),
-                        w: (vx - zero_x).abs().max(if pt.y == 0.0 { 0.0 } else { 1.0 }),
+                        w,
                         h: bar_h,
                         color_slot: s.color_slot,
                         value: pt.y,
@@ -288,13 +295,20 @@ pub fn compute_bar_rects(spec: &ChartSpec, plot: PlotRect, axis: &AxisLayout) ->
                     let Some(pt) = s.points.get(ci) else { continue };
                     if !pt.y.is_finite() { continue; }
                     let vy = plot.bottom() - axis.map(pt.y) * plot.h;
+                    let min_h = if pt.y == 0.0 { 0.0 } else { 3.0 };
+                    let h = (vy - zero_y).abs().max(min_h);
+                    let y = if pt.y >= 0.0 {
+                        (zero_y - h).max(plot.y)
+                    } else {
+                        zero_y
+                    };
                     out.push(BarRect {
                         series_idx: si,
                         point_idx: ci,
                         x: base_x + si as f32 * (bar_w + inner_gap),
-                        y: zero_y.min(vy),
+                        y,
                         w: bar_w,
-                        h: (vy - zero_y).abs().max(if pt.y == 0.0 { 0.0 } else { 1.0 }),
+                        h,
                         color_slot: s.color_slot,
                         value: pt.y,
                     });

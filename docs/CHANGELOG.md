@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Live Progress SSoT, Benchmarks v2, Semantic Tables, Cross-Platform `nve-charts` & Modernized README
+
+- **4-Polarity Plugin SSR Theming, Zero-Clobber Hydration & Responsive Canvas (Slice 1 — `292a3f94e`, `4925be382`)**:
+  - Updated `ssr_style_overrides` in `packages/backends/web` to accept `&WebTableRegistry` and diff per-polarity plugin CSS rules (`--nve-progress-tint`, `--nve-gauge-tint`, `--nve-svg-tint`), added zero-clobber XXH64 `data-nve-html-hash` hydration for plugin inner HTML, added `AriaRole::Meter = 49` across `nve-tables`, `nve-accessibility`, `nve-backend-web`, GTK, Qt, and `nve_ui::Gauge`, and wired `ResizeObserver` onto `nve-canvas-web`.
+- **Machine-Readable Progress SSoT (`docs/progress.json`, `docs/progress-history.jsonl`, `nve progress`) (Slice 2 — `a038113e2`, `73eda79bf`)**:
+  - Added `packages/tools/progress-schema` (`nve-progress-schema`, `#[serde(deny_unknown_fields)]`, canonical JSON, rollups, `RepoInventory::from_tracked_paths`) and `cargo nve progress status|set|snapshot|check`.
+  - Replaced `docs/quality-audit.md` and `docs/ui-maturity-audit.md` (deleted) with `docs/progress.json` (103 tracked dirs, all 30 capability modules individually tracked, UI Tiers 1–3, traps) and append-only `docs/progress-history.jsonl`, updated `nve-scaffold` (`nve new module`), and enforced sync mechanically via `[INV:progress-ssot-synced]`.
+- **Semantic Tables (`nve_ui::Table`, `HtmlTableCell`, `TableSemantics`) (Slice 3 — `a21cb510d`, `82686f690`)**:
+  - Added `Caption`/`Colgroup`/`Col` and sparse `HtmlTableCell` (`scope`, `colspan`, `rowspan`, `headers`, `abbr`) in `nve-web-html`, sparse `TableSemantics` (`AriaSortDirection`) across `nve-tables`, `nve-accessibility`, and `nve-backend-web`, full reactive sortable/keyboard `nve_ui::Table` (`packages/framework/ui/src/components/table/`), and fixed the `nve-docs` `TableView` `width: 0px` Web cascade bug.
+- **Benchmarks v2 & Deterministic `bench-data` CI History (Slice 4A — `3aa1e37d2`, `ab25ccbfa`)**:
+  - Added `packages/tools/bench-schema` (`schema_version = 2`, `machine_id`-scoped comparisons, budget checks, JSONL history), evolved `cargo nve bench` (`profile`, `capture`, `compare`, `record`, `check`), deleted `scripts/bench-regress.py`, migrated `benchmarks/baseline.json` (48 live measured metrics) + `benchmarks/history.jsonl`, and added a `deterministic-history` job in `.github/workflows/benchmarks.yml` appending to orphan branch `bench-data`.
+- **`FlatOpFieldType::StrSlice`, `PluginCanvas` Text Seam & L4 `packages/modules/charts` (Slices 4B, 5A & 5B — `8af7046e7`, `fc3d8a395`, `616556b93`, `557558e22`, `b0aa7ec6b`)**:
+  - Extended `nve-codec` and all 5 `nve-codegen` targets (C++20, Swift 6, Java 11, Dart 3, TypeScript) with zero-alloc `FlatOpFieldType::StrSlice` and compiled 5-language runtime parity tests.
+  - Added `PluginCanvas::{measure_text, draw_text}` in `packages/backends/skia` (2 consumers: `nve-gauge-skia` `value_text` parity and `nve-charts-skia`).
+  - Shipped standalone `packages/modules/charts` (`nve-charts` pure-spec + `CHART_SPEC_CODEC_DESC` + Bruls squarified treemap + linear/`log10` axes + heatmap + dual standalone/Web SVG emitters, `nve-charts-web`, `nve-charts-skia`, `apple/` Swift 6 Swift Charts + `AXChartDescriptorRepresentable`, `android/` zero-alloc `ChartCanvasView` + Compose, `cxx/` header-only C++20 `std::string_view` model), `Theme::charts` contrast-verified across 4 polarities × 3 brands, and `nve_ui::ChartView`.
+- **Interactive `/progress` & `/benchmarks` Dashboards, Option 1A Dark/Light README SVGs & Modernized `README.md` (Slice 4C — `5c2104a46`, `703abe9cc`, `959205d0b`)**:
+  - Shipped `/progress` (103-package hierarchical treemap, maturity/growth `ChartView` trends, 30-module searchable platform matrix `Table`, UI Tiers 1–3) and `/benchmarks` (Log10/Linear `ChartView`, WASM budget `Gauge`, sortable 48-metric `Table`) in `examples/nve-docs-site` with zero `serde_json` in `wasm32`, consolidated `CUSTOM_ROUTES`, retired legacy `NVE_DRAW1` canvas chart code & fabricated `W2..W14` progression strings, generated GitHub-safe dark/light README SVGs in `dist/docs/assets/` via `nve_charts::svg::render_standalone_svg`, wired `origin/bench-data` pre-build fetch in `.github/workflows/docs.yml`, and overhauled `README.md` with `<picture>` SVGs and all 30 modules.
+
 ## Unified `-DNVE_MODULES`, Real macOS `.app` Launch & `nve.toml` App Build/Run Pipeline
 
 - **Unified `-DNVE_MODULES` Host Registration (`cxx/cmake`, `macos-shell`, `gtk-shell`, `qt-shell`, `windows-shell`)**:

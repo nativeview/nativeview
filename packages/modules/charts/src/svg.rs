@@ -272,9 +272,9 @@ fn emit_cartesian_grid_and_axes(
             } else {
                 line_x_at(i, cats, plot)
             };
-            let anchor = if !is_bar && i == 0 {
+            let anchor = if !is_bar && cats > 1 && i == 0 {
                 "start"
-            } else if !is_bar && i + 1 == cats {
+            } else if !is_bar && cats > 1 && i + 1 == cats {
                 "end"
             } else {
                 "middle"

@@ -124,7 +124,7 @@ pub struct TreemapLayout {
 /// Determines whether a tile of pixel size `(px_w, px_h)` can legibly display its title and detail.
 #[inline]
 pub fn tile_label_visibility(px_w: f32, px_h: f32, has_detail: bool) -> (bool, bool) {
-    let show_label = px_w >= 46.0 && px_h >= 22.0;
+    let show_label = px_w >= 34.0 && px_h >= 20.0;
     let show_detail = show_label && has_detail && px_w >= 68.0 && px_h >= 40.0;
     (show_label, show_detail)
 }

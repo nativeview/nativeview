@@ -146,7 +146,10 @@ pub fn format_axis_value(value: f64, format: AxisFormat) -> String {
         }
         AxisFormat::DurationNs => {
             let av = v.abs();
-            if av < 1_000.0 {
+            if av > 0.0 && av < 1.0 {
+                format_compact_decimal(v, 2, &mut out);
+                out.push_str("ns");
+            } else if av < 1_000.0 {
                 format_compact_decimal(v, 0, &mut out);
                 out.push_str("ns");
             } else if av < 1_000_000.0 {
