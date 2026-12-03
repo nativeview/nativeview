@@ -36,14 +36,14 @@ nve-inspector-skia = { workspace = true }
 nve-interop = { workspace = true }
 nve-wire = { workspace = true, features = ["client"] }
 nve-host-services = { workspace = true }
-nve-clipboard = { workspace = true }
-nve-filesystem = { workspace = true }
-nve-secure-store = { workspace = true }
-nve-linking = { workspace = true }
-nve-system-env = { workspace = true }
-nve-haptics = { workspace = true }
-nve-desktop-menu = { workspace = true }
-nve-app-scene = { workspace = true }
+nve-clipboard = { workspace = true, features = ["native"] }
+nve-filesystem = { workspace = true, features = ["native"] }
+nve-secure-store = { workspace = true, features = ["native"] }
+nve-linking = { workspace = true, features = ["native"] }
+nve-system-env = { workspace = true, features = ["native"] }
+nve-haptics = { workspace = true, features = ["native"] }
+nve-desktop-menu = { workspace = true, features = ["native"] }
+nve-app-scene = { workspace = true, features = ["native"] }
 nve-camera = { workspace = true, features = ["native"] }
 nve-camera-skia = { workspace = true }
 nve-accessibility = { workspace = true }

@@ -6,7 +6,8 @@
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch,
 //! wire-free Direct-First C-ABI ops ([`NveModDesktopMenuHostOps`] / [`DirectDesktopMenuClient`]),
 //! deterministic [`MemoryDesktopMenu`] for tests & SSR, strict ingress DAG validation ([`validate`]),
-//! zero-allocation shortcut parsing/matching ([`accelerator`]), and OS [`NativeDesktopMenu`].
+//! zero-allocation shortcut parsing/matching ([`accelerator`]), and opt-in OS `NativeDesktopMenu`
+//! (behind feature `native`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
@@ -15,6 +16,7 @@ pub mod spec;
 pub mod accelerator;
 mod direct_ops;
 mod memory;
+#[cfg(feature = "native")]
 pub mod native;
 pub mod tree;
 pub mod validate;
@@ -37,6 +39,7 @@ pub use spec::{
     NVE_MOD_DESKTOP_MENU_SCHEMA_HASH, NVE_MOD_DESKTOP_MENU_SERVICE_ID,
 };
 pub use memory::MemoryDesktopMenu;
+#[cfg(feature = "native")]
 pub use native::NativeDesktopMenu;
 pub use tree::{MenuBuilder, MenuItemId, MenuTree};
 pub use validate::{

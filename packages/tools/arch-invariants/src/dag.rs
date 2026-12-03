@@ -11,13 +11,14 @@ use guppy::PackageId;
 
 use crate::Violation;
 
-#[path = "dag_camera_native.rs"]
-mod camera_native;
+#[path = "dag_os_native.rs"]
+mod os_native;
 #[path = "dag_web_backend.rs"]
 mod web_backend;
 
-pub use camera_native::{
-    check_camera_native_feature_opt_in, check_camera_native_manifest_and_build,
+pub use os_native::{
+    check_os_native_build_script, check_os_native_example_manifest,
+    check_os_native_features_opt_in, is_os_native_module_build_script,
 };
 pub use web_backend::{scan_web_backend_ast, check_web_backend_new_auto_reg};
 

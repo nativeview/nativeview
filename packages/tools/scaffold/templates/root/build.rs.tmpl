@@ -1,6 +1,10 @@
 //! Compiles the canonical OS-native capability core(s) for `nve-{{cap}}`.
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+    if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+        return;
+    }
 {{#apple}}
     nve_module_build::compile_apple_core(&nve_module_build::AppleCoreConfig {
         source: "apple/Sources/Nve{{pascal}}AppleCore/nve_{{snake}}_apple_core.m",

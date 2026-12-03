@@ -9,7 +9,9 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod spec;
+#[cfg(feature = "native")]
 pub mod native;
+mod parse;
 
 use std::mem::{offset_of, size_of};
 use std::sync::{Arc, Mutex};
@@ -28,7 +30,9 @@ use nve_host_services::{
     SLOT_SYSTEM_ENV,
 };
 
-pub use native::{parse_linux_text_scale, parse_locale_tag, NativeSystemEnv};
+#[cfg(feature = "native")]
+pub use native::NativeSystemEnv;
+pub use parse::{parse_linux_text_scale, parse_locale_tag};
 
 /// Minimum sanitized `font_scale_x1000` (`0.5×`).
 pub const FONT_SCALE_MIN_X1000: u16 = 500;

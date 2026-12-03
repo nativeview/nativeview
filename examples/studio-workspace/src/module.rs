@@ -61,7 +61,7 @@ impl StudioWorkspaceModule {
         let persist = WorkspaceStore::open_with_config(dir, config)?;
         Ok(Self::assemble(
             surface_id,
-            Arc::new(StudioHostServices::native()),
+            Arc::new(StudioHostServices::new()),
             Some(persist),
             None,
         ))
@@ -391,9 +391,10 @@ impl StudioWorkspaceModule {
 }
 
 impl NveApp for StudioWorkspaceModule {
-    /// The native entry point: seeded from the OS appearance and locale until a host binds.
+    /// Pure-spec entry point: starts with deterministic Studio defaults; real OS theme and locale
+    /// sync immediately when the host binds `NVE_IFACE_DIRECT_HOST = 6` before Frame 1.
     fn create(surface_id: SurfaceId) -> Self {
-        Self::with_services(surface_id, Arc::new(StudioHostServices::native()))
+        Self::with_services(surface_id, Arc::new(StudioHostServices::new()))
     }
 
     fn render(&mut self, frame_id: FrameId) -> &[u8] {

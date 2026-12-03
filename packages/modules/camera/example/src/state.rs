@@ -420,7 +420,7 @@ pub const fn thermal_label(state: CameraThermalState) -> &'static str {
 
 /// Decodes structured `CameraErrorCode` values (`DiskFull = 1001`, etc.) for status banners.
 pub fn format_camera_error(session_id: u32, code: u32, message: &str) -> String {
-    let kind = match CameraErrorCode::from_u32(code) {
+    let kind = match CameraErrorCode::try_from_u32(code) {
         Some(CameraErrorCode::DiskFull) => "DiskFull(1001)".to_owned(),
         Some(CameraErrorCode::ThermalShutdown) => "ThermalShutdown(1002)".to_owned(),
         Some(CameraErrorCode::HardwareDisconnected) => "HardwareDisconnected(1003)".to_owned(),

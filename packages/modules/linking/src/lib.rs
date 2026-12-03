@@ -4,12 +4,13 @@
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_LINKING`), wire-free Direct-First C-ABI ops ([`NveModLinkingHostOps`] /
 //! [`DirectLinkingClient`]), generated `url_received` push event framing, deterministic
-//! [`MemoryLinking`], and OS [`NativeLinking`].
+//! [`MemoryLinking`], and opt-in OS `NativeLinking` (behind feature `native`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod spec;
 pub mod contract;
+#[cfg(feature = "native")]
 pub mod native;
 
 use std::sync::{Arc, Mutex};
@@ -26,6 +27,7 @@ use nve_host_services::{
     HostPushEvent, ServiceError, ServiceSlot, ServiceSlotId, SLOT_LINKING,
 };
 
+#[cfg(feature = "native")]
 pub use native::{MacOsGetUrlHookGuard, NativeLinking};
 
 pub const METHOD_OPEN_URL: u32 = spec::NVE_MOD_LINKING_METHOD_OPEN_URL;

@@ -22,9 +22,9 @@ use nve_interop::traits::{ColorScheme, HighContrast, ReducedMotion};
 use nve_studio_workspace::StudioWorkspaceModule;
 use nve_system_env::{
     box_system_env_backend_host_ops, encode_locale_changed_event, ContrastLevel, LocaleSnapshot,
-    MemorySystemEnv, NativeSystemEnv, NveModSystemEnvHostOps, SystemEnvBackend, SystemEnvEvent,
-    TextDirection, ThemeSnapshot, EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED,
-    NVE_MOD_SYSTEM_ENV_SCHEMA_HASH, NVE_MOD_SYSTEM_ENV_SERVICE_ID,
+    MemorySystemEnv, NveModSystemEnvHostOps, SystemEnvEvent, TextDirection, ThemeSnapshot,
+    EVENT_LOCALE_CHANGED, EVENT_THEME_CHANGED, NVE_MOD_SYSTEM_ENV_SCHEMA_HASH,
+    NVE_MOD_SYSTEM_ENV_SERVICE_ID,
 };
 
 struct LocalDirectEnv {
@@ -73,14 +73,38 @@ fn make_direct_env(ctx: &LocalDirectEnv) -> NveDirectHostEnv {
 }
 
 #[test]
-fn native_entry_point_paints_the_os_appearance_before_a_host_binds() {
-    let os = NativeSystemEnv::new();
-    let (theme, locale) = (os.get_theme().expect("OS theme"), os.get_locale().expect("OS locale"));
+fn pure_spec_entry_point_uses_defaults_pre_bind_and_syncs_host_env_on_frame_1() {
     let mut module = StudioWorkspaceModule::create(SurfaceId::ROOT);
+    let pre_bind = module.state_snapshot().system_env;
+    assert_eq!(pre_bind.theme.color_scheme, Some(ColorScheme::Dark));
+    assert_eq!(pre_bind.locale.tag, "en-US");
+
+    let host_clip = Arc::new(MemoryClipboard::new());
+    let host_theme = ThemeSnapshot {
+        color_scheme: Some(ColorScheme::Light),
+        contrast: ContrastLevel::High,
+        reduced_motion: true,
+        ..ThemeSnapshot::default()
+    };
+    let host_locale = LocaleSnapshot {
+        tag: "fr-FR".into(),
+        language: "fr".into(),
+        region: "FR".into(),
+        text_direction: TextDirection::Ltr,
+        uses_24h_clock: true,
+        timezone: "Europe/Paris".into(),
+    };
+    let host_env = Arc::new(MemorySystemEnv::with_initial(host_theme, host_locale.clone()));
+    let direct_ctx = Box::new(LocalDirectEnv {
+        clip_ops: box_clipboard_backend_host_ops(host_clip),
+        env_ops: box_system_env_backend_host_ops(host_env),
+    });
+
+    module.bind_direct_host(Some(make_direct_env(&direct_ctx)));
     let _ = module.render(FrameId(1));
-    let env = module.state_snapshot().system_env;
-    assert_eq!(env.theme, theme, "the first frame resolves the OS appearance, not the Studio default");
-    assert_eq!(env.locale.tag, locale.tag);
+    let synced = module.state_snapshot().system_env;
+    assert_eq!(synced.theme, host_theme, "Frame 1 must paint the host-bound OS theme");
+    assert_eq!(synced.locale.tag, host_locale.tag);
 }
 
 #[test]

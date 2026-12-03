@@ -3,11 +3,13 @@
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_FILESYSTEM`), wire-free Direct-First C-ABI ops ([`NveModFilesystemHostOps`] /
-//! [`DirectFilesystemClient`]), deterministic [`MemoryFilesystem`], and OS [`NativeFilesystem`].
+//! [`DirectFilesystemClient`]), deterministic [`MemoryFilesystem`], and opt-in OS `NativeFilesystem`
+//! (behind feature `native`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod spec;
+#[cfg(feature = "native")]
 pub mod native;
 
 use std::collections::BTreeMap;
@@ -21,6 +23,7 @@ pub use spec::{
 use nve_abi::{NveModStatus, OwnedHostOps};
 use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_FILESYSTEM};
 
+#[cfg(feature = "native")]
 pub use native::{native_standard_path, NativeFilesystem};
 
 pub const METHOD_STANDARD_PATH: u32 = spec::NVE_MOD_FILESYSTEM_METHOD_STANDARD_PATH;

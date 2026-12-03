@@ -1,9 +1,15 @@
+use std::env;
+
 use nve_module_build::{
     AppleCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
     compile_linux_pkg_core, compile_win_core, rerun_if_changed,
 };
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+    if env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+        return;
+    }
     rerun_if_changed(&["cxx/include/nve/system_env/theme_helpers_c.h"]);
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NveSystemEnvAppleCore/nve_system_env_apple_core.m",

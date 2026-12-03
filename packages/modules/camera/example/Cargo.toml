@@ -63,11 +63,11 @@ opt-level = 2
 debug = 0
 
 [patch.crates-io]
-dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-dioxus-core-types = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-dioxus-rsx = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-dioxus-signals = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-generational-box = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-subsecond = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
-subsecond-types = { git = "https://github.com/samuelscheit/dioxus", rev = "e617997a169b9c5f77cea932ec75201cc28d40c9" }
+dioxus-core = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-macro = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-core-types = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-rsx = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+dioxus-signals = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+generational-box = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+subsecond = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }
+subsecond-types = { git = "https://github.com/samuelscheit/dioxus", rev = "482fc36a17352c2a7e40694b5d8c0f2ea9f746f8" }

@@ -5,6 +5,14 @@ edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NVE multi-surface app lifecycle, presence, anchored flyout, and display capability module (NVE_MOD_APP_SCENE_SERVICE_ID = 0x001A, SLOT_APP_SCENE = 9)"
 
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS app-scene core (AppKit/QuartzCore) and host coordinator (`HostAppScene`,
+# `NativeAppScenePlatform`). Leave disabled on pure-spec clients and dynamically loaded app dylibs
+# so only the host process links the OS core.
+native = []
+
 [dependencies]
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
@@ -15,6 +23,7 @@ nve-interop = { workspace = true }
 nve-module-build = { workspace = true }
 
 [dev-dependencies]
+nve-app-scene = { workspace = true, features = ["native"] }
 nve-codec = { workspace = true }
 nve-test-support = { workspace = true }
 

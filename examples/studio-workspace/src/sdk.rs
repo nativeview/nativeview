@@ -16,8 +16,8 @@ use nve_host_services::{
 };
 use nve_linking::{LinkingBackend, MemoryLinking};
 use nve_system_env::{
-    ColorScheme, LocaleSnapshot, MemorySystemEnv, NativeSystemEnv, SystemEnvBackend,
-    SystemEnvBridge, SystemEnvEvent, ThemeSnapshot,
+    ColorScheme, LocaleSnapshot, MemorySystemEnv, SystemEnvBackend, SystemEnvBridge,
+    SystemEnvEvent, ThemeSnapshot,
 };
 
 /// Synchronized host system environment snapshot (theme + locale).
@@ -88,21 +88,10 @@ impl Default for StudioHostServices {
 
 impl StudioHostServices {
     /// Creates a [`StudioHostServices`] whose [`ServiceSlots`] fallback reports the Studio
-    /// defaults (dark theme + `en-US` locale): deterministic for headless runs, tests, and SSR.
+    /// defaults (dark theme + `en-US` locale): deterministic for headless runs, tests, SSR, and
+    /// pre-bind app dylibs (real OS appearance and locale arrive via `bind_direct_host`).
     pub fn new() -> Self {
         Self::with_slots(default_slots(StudioSystemEnv::default()))
-    }
-
-    /// Creates a [`StudioHostServices`] whose fallback reports the OS appearance and locale
-    /// ([`NativeSystemEnv`]), so a natively hosted workspace paints the OS polarity from its first
-    /// frame before a host binds `NVE_IFACE_DIRECT_HOST = 6`.
-    pub fn native() -> Self {
-        let os = NativeSystemEnv::new();
-        let defaults = StudioSystemEnv::default();
-        Self::with_slots(default_slots(StudioSystemEnv {
-            theme: os.get_theme().unwrap_or(defaults.theme),
-            locale: os.get_locale().unwrap_or(defaults.locale),
-        }))
     }
 
     /// Creates a [`StudioHostServices`] backed by an explicit [`ServiceSlots`] snapshot.

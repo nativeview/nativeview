@@ -8,13 +8,14 @@
 
 pub mod contract;
 pub mod spec;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "native", target_os = "linux"))]
 mod linux;
 pub mod linux_proto;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "native", target_os = "linux"))]
 mod linux_wayland;
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "native", target_os = "linux"))]
 mod linux_x11;
+#[cfg(feature = "native")]
 pub mod native;
 
 use std::sync::{Arc, Mutex};
@@ -27,6 +28,7 @@ pub use spec::{
 use nve_abi::{NveModStatus, OwnedHostOps};
 use nve_host_services::{ServiceError, ServiceSlot, ServiceSlotId, SLOT_CLIPBOARD};
 
+#[cfg(feature = "native")]
 pub use native::{NativeClipboard, NativeDisplayGuard, NativeDisplayHandle};
 
 pub const METHOD_READ_TEXT: u32 = spec::NVE_MOD_CLIPBOARD_METHOD_READ_TEXT;

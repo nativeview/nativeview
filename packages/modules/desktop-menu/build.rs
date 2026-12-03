@@ -1,3 +1,4 @@
+use std::env;
 use std::path::Path;
 
 use nve_module_build::{
@@ -6,6 +7,10 @@ use nve_module_build::{
 };
 
 fn main() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+    if env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+        return;
+    }
     rerun_if_changed(&["cxx/include/nve/desktop_menu/desktop_menu_helpers_c.h"]);
     compile_apple_core(&AppleCoreConfig {
         source: "apple/Sources/NveDesktopMenuAppleCore/nve_desktop_menu_apple_core.m",

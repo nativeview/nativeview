@@ -16,8 +16,10 @@
 pub mod spec;
 
 pub mod convert;
+#[cfg(feature = "native")]
 pub mod coordinator;
 mod memory;
+#[cfg(feature = "native")]
 pub mod native;
 pub mod policy;
 pub mod validate;
@@ -38,11 +40,13 @@ pub use spec::{
     SurfaceLifecycleKind, SurfaceMaterial, SurfaceOpenSpec, SurfaceRole,
     NVE_MOD_APP_SCENE_SCHEMA_HASH, NVE_MOD_APP_SCENE_SERVICE_ID,
 };
+#[cfg(feature = "native")]
 pub use coordinator::{
     AppSceneCommand, AppSceneCommandSink, HostAppScene, OsCloseAction, ResolvedStatusAnchor,
     StatusItemAnchorResolver,
 };
 pub use memory::MemoryAppScene;
+#[cfg(feature = "native")]
 pub use native::NativeAppScenePlatform;
 pub use policy::{
     APP_SCENE_POLICY, APP_SCENE_SURFACE_POLICY, FLYOUT_ANCHOR_GAP_PX, FLYOUT_SCREEN_MARGIN_PX,

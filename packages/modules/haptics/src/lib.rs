@@ -3,11 +3,13 @@
 //!
 //! Supports lock-free single-binary [`ServiceSlots`](nve_host_services::ServiceSlots) dispatch
 //! (`SLOT_HAPTICS`), wire-free Direct-First C-ABI ops ([`NveModHapticsHostOps`] /
-//! [`DirectHapticsClient`]), deterministic [`MemoryHaptics`], and OS [`NativeHaptics`].
+//! [`DirectHapticsClient`]), deterministic [`MemoryHaptics`], and opt-in OS `NativeHaptics`
+//! (behind feature `native`).
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 pub mod spec;
+#[cfg(feature = "native")]
 pub mod native;
 
 use std::sync::Mutex;
@@ -20,6 +22,7 @@ pub use spec::{
 use nve_abi::{BatchError, NveModStatus};
 use nve_host_services::{ServiceSlot, ServiceSlotId, SLOT_HAPTICS};
 
+#[cfg(feature = "native")]
 pub use native::NativeHaptics;
 
 pub const METHOD_IMPACT: u32 = spec::NVE_MOD_HAPTICS_METHOD_IMPACT;

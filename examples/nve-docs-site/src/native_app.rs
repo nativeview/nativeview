@@ -114,12 +114,16 @@ impl NveApp for DocsSiteModule {
         self.surface.dispatch_window_inset_events(batch).0
     }
 
-    /// Binds the non-reloaded Direct-First host environment (`NVE_IFACE_DIRECT_HOST = 6`) and
-    /// syncs the host's current theme snapshot when available.
+    /// Binds the non-reloaded Direct-First host environment (`NVE_IFACE_DIRECT_HOST = 6`),
+    /// routes clipboard writes through the bound host, and syncs the host's current theme snapshot
+    /// when available.
     fn bind_direct_host(&mut self, env: Option<NveDirectHostEnv>) {
         self.surface.bind_direct_host(env);
+        let local_async = Arc::clone(self.surface.direct_host().local_async());
+        #[cfg(not(target_arch = "wasm32"))]
+        self.host
+            .bind_direct_host(env, env.map(|_| Arc::clone(&local_async)));
         if let Some(env) = env {
-            let local_async = Arc::clone(self.surface.direct_host().local_async());
             // SAFETY: `env` was provided by the live host in `NveDirectHostApi::bind_direct_host`
             // and remains valid for the duration of this synchronous call.
             let client = unsafe { DirectSystemEnvClient::from_env(env, local_async) };

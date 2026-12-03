@@ -1,8 +1,11 @@
 //! Enforces `[INV:os-module-single-source]` across the live repository plus synthetic
 //! positive and negative unit tests covering every rule.
 
+use std::collections::BTreeSet;
+
 use nve_arch_invariants::dag::{
-    check_camera_native_feature_opt_in, check_camera_native_manifest_and_build,
+    check_os_native_build_script, check_os_native_example_manifest,
+    check_os_native_features_opt_in, is_os_native_module_build_script,
 };
 use nve_arch_invariants::os_unification_guard::{
     check_os_module_single_source, check_os_module_single_source_files,
@@ -265,41 +268,48 @@ fn main() {
     assert!(v[0].path.contains("decl-missing/build.rs"));
 }
 
-/// Ensures `nve-camera` keeps `native` strictly opt-in (default = `spec`), pure-spec workspace
-/// crates and `packages/modules/camera/example` never enable `nve-camera/native`, and
-/// `packages/modules/camera/build.rs` gates native core compilation on `CARGO_FEATURE_NATIVE`.
+/// Ensures EVERY OS-native capability module keeps `native` strictly opt-in (default = `spec`),
+/// pure-spec workspace crates and standalone `packages/modules/*/example` apps never enable
+/// `<mod>/native`, `hosts/skia-shell` enables `<mod>/native` for every OS-native module it depends
+/// on across all native triples, and every OS-native `build.rs` gates on `CARGO_FEATURE_NATIVE`.
 #[test]
-fn camera_native_feature_stays_opt_in_and_isolated_from_app_dylibs() {
-    let violations = check_camera_native_feature_opt_in(repo_index());
+fn os_native_features_stay_opt_in_and_isolated_from_app_dylibs() {
+    let violations = check_os_native_features_opt_in(repo_index());
     assert_no_violations(
-        "nve-camera `native` feature opt-in isolation (zero native ObjC/C core in pure-spec crates and app dylibs)",
+        "OS-native capability modules `native` feature opt-in isolation (zero native ObjC/C core in pure-spec crates and app dylibs)",
         &violations,
     );
 }
 
 #[test]
-fn unit_camera_native_manifest_and_build_guard_positive_and_negative() {
-    let good_build = r#"
+fn unit_os_native_build_script_classifier_and_gate_positive_and_negative() {
+    let module_build_good = r#"
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
     if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() { return; }
+    nve_module_build::compile_apple_core(&cfg);
 }
 "#;
-    let good_example = r#"
-[dependencies]
-nve-camera = { path = ".." }
-
-[dev-dependencies]
-nve-camera = { path = "..", features = ["native"] }
-"#;
+    assert!(is_os_native_module_build_script(module_build_good, true));
+    assert!(is_os_native_module_build_script(module_build_good, false));
     assert!(
-        check_camera_native_manifest_and_build(
-            "packages/modules/camera/build.rs",
-            good_build,
-            "packages/modules/camera/example/Cargo.toml",
-            good_example,
-        )
-        .is_empty()
+        check_os_native_build_script("packages/modules/clipboard/build.rs", module_build_good)
+            .is_empty()
+    );
+
+    let cc_camera_good = r#"
+fn main() {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+    if std::env::var("CARGO_FEATURE_NATIVE").is_err() { return; }
+    let mut b = cc::Build::new();
+    let _ = b;
+}
+"#;
+    assert!(is_os_native_module_build_script(cc_camera_good, true));
+    // Pure C++ algorithm crate (like layout-yoga) with cc::Build and no src/spec.rs is excluded.
+    assert!(!is_os_native_module_build_script(cc_camera_good, false));
+    assert!(
+        check_os_native_build_script("packages/modules/camera/build.rs", cc_camera_good).is_empty()
     );
 
     // Comment-only or rerun-only build.rs must still fail the env-read gate.
@@ -309,25 +319,86 @@ fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
 }
 "#;
-    let v_rerun_only = check_camera_native_manifest_and_build(
-        "packages/modules/camera/build.rs",
-        rerun_only_build,
-        "packages/modules/camera/example/Cargo.toml",
-        good_example,
+    let v_rerun_only =
+        check_os_native_build_script("packages/modules/camera/build.rs", rerun_only_build);
+    assert_eq!(
+        v_rerun_only.len(),
+        1,
+        "rerun-only build.rs must fail: {v_rerun_only:#?}"
     );
-    assert_eq!(v_rerun_only.len(), 1, "rerun-only build.rs must fail: {v_rerun_only:#?}");
 
-    // Single-quoted feature, weak dep feature, renamed alias, and multiline table must all fail.
+    // Missing rerun directive must also fail.
+    let no_rerun_build = r#"
+fn main() {
+    if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() { return; }
+}
+"#;
+    let v_no_rerun =
+        check_os_native_build_script("packages/modules/haptics/build.rs", no_rerun_build);
+    assert_eq!(
+        v_no_rerun.len(),
+        1,
+        "missing rerun-if-env-changed must fail: {v_no_rerun:#?}"
+    );
+}
+
+#[test]
+fn unit_os_native_example_manifest_guard_positive_and_negative() {
+    let os_mods: BTreeSet<String> = [
+        "nve-app-scene",
+        "nve-camera",
+        "nve-desktop-menu",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+
+    let good_example = r#"
+[dependencies]
+nve-app-scene = { path = ".." }
+nve-desktop-menu = { path = "../../desktop-menu" }
+
+[dev-dependencies]
+nve-app-scene = { path = "..", features = ["native"] }
+"#;
+    assert!(
+        check_os_native_example_manifest(
+            "packages/modules/app-scene/example/Cargo.toml",
+            good_example,
+            &os_mods,
+            Some("nve-app-scene"),
+        )
+        .is_empty()
+    );
+
+    // Enabling native on a sibling OS module inside an example must fail.
+    let bad_sibling = r#"
+[dependencies]
+nve-app-scene = { path = ".." }
+nve-desktop-menu = { path = "../../desktop-menu", features = ["native"] }
+"#;
+    assert_eq!(
+        check_os_native_example_manifest(
+            "packages/modules/app-scene/example/Cargo.toml",
+            bad_sibling,
+            &os_mods,
+            Some("nve-app-scene"),
+        )
+        .len(),
+        1
+    );
+
+    // Single-quoted feature, weak dep feature, renamed alias, target dep, and multiline table must all fail.
     let bad_single_quote = r#"
 [dependencies]
 nve-camera = { path = "..", features = ['native'] }
 "#;
     assert_eq!(
-        check_camera_native_manifest_and_build(
-            "packages/modules/camera/build.rs",
-            good_build,
+        check_os_native_example_manifest(
             "packages/modules/camera/example/Cargo.toml",
             bad_single_quote,
+            &os_mods,
+            Some("nve-camera"),
         )
         .len(),
         1
@@ -340,11 +411,11 @@ default = ["nve-camera?/native"]
 nve-camera = { path = ".." }
 "#;
     assert_eq!(
-        check_camera_native_manifest_and_build(
-            "packages/modules/camera/build.rs",
-            good_build,
+        check_os_native_example_manifest(
             "packages/modules/camera/example/Cargo.toml",
             bad_weak_feature,
+            &os_mods,
+            Some("nve-camera"),
         )
         .len(),
         1
@@ -357,11 +428,11 @@ extra = ["cam?/native"]
 cam = { package = "nve-camera", path = "..", features = ["native"] }
 "#;
     assert_eq!(
-        check_camera_native_manifest_and_build(
-            "packages/modules/camera/build.rs",
-            good_build,
+        check_os_native_example_manifest(
             "packages/modules/camera/example/Cargo.toml",
             bad_renamed,
+            &os_mods,
+            Some("nve-camera"),
         )
         .len(),
         2
@@ -375,11 +446,28 @@ features = [
 ]
 "#;
     assert_eq!(
-        check_camera_native_manifest_and_build(
-            "packages/modules/camera/build.rs",
-            good_build,
+        check_os_native_example_manifest(
             "packages/modules/camera/example/Cargo.toml",
             bad_multiline_table,
+            &os_mods,
+            Some("nve-camera"),
+        )
+        .len(),
+        1
+    );
+
+    let bad_target_dep = r#"
+[dependencies]
+nve-camera = { path = ".." }
+[target.'cfg(target_os = "macos")'.dependencies]
+nve-desktop-menu = { path = "../../desktop-menu", features = ["native"] }
+"#;
+    assert_eq!(
+        check_os_native_example_manifest(
+            "packages/modules/camera/example/Cargo.toml",
+            bad_target_dep,
+            &os_mods,
+            Some("nve-camera"),
         )
         .len(),
         1

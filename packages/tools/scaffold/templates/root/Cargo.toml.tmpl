@@ -4,6 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 description = "{{summary}}"
+{{#os_native}}
+
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS capability core(s). Leave disabled on pure-spec clients and dynamically loaded
+# app dylibs so only the host process links the OS core.
+native = []
+{{/os_native}}
 {{#direct}}
 
 # `nve codegen abi` discovers `src/spec.rs` and emits the Swift bindings into this target.
@@ -26,6 +35,9 @@ nve-module-build = { workspace = true }
 {{/os_native}}
 
 [dev-dependencies]
+{{#os_native}}
+nve-{{cap}} = { workspace = true, features = ["native"] }
+{{/os_native}}
 nve-test-support = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

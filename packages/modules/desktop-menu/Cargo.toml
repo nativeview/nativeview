@@ -5,6 +5,14 @@ edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NVE native desktop menu bar, context menu, and system tray capability module (NVE_MOD_DESKTOP_MENU_SERVICE_ID = 0x0017; zero GTK3 / muda / tray-icon)"
 
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS desktop menu & system tray cores (AppKit, Win32, Linux GIO SNI) and Rust FFI
+# wrapper (`NativeDesktopMenu`). Leave disabled on pure-spec clients and dynamically loaded app
+# dylibs so only the host process links the OS core.
+native = []
+
 [dependencies]
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
@@ -21,6 +29,7 @@ name = "desktop_menu_bench"
 harness = false
 
 [dev-dependencies]
+nve-desktop-menu = { workspace = true, features = ["native"] }
 nve-test-support = { workspace = true }
 
 [lints]

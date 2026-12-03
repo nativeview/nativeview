@@ -169,6 +169,99 @@ fn native_module_follows_host_theme_events_without_rebuilding() {
     );
 }
 
+#[test]
+fn native_module_routes_clipboard_and_theme_through_direct_host_with_memory_fallback() {
+    use std::ffi::c_void;
+    use std::sync::Arc;
+    use nve_abi::{
+        InterfaceId, NveDirectHostEnv, OwnedHostOps, SurfaceToken, NVE_DIRECT_ABI_VERSION,
+    };
+    use nve_clipboard::{
+        box_clipboard_backend_host_ops, ClipboardBackend, MemoryClipboard,
+        NveModClipboardHostOps, NVE_MOD_CLIPBOARD_SCHEMA_HASH, NVE_MOD_CLIPBOARD_SERVICE_ID,
+    };
+    use nve_system_env::{
+        box_system_env_backend_host_ops, LocaleSnapshot, MemorySystemEnv, NveModSystemEnvHostOps,
+        NVE_MOD_SYSTEM_ENV_SCHEMA_HASH,
+    };
+
+    struct LocalDirectEnv {
+        clip_ops: OwnedHostOps<NveModClipboardHostOps>,
+        env_ops: OwnedHostOps<NveModSystemEnvHostOps>,
+    }
+
+    unsafe extern "C" fn get_ops(
+        ctx: *mut c_void,
+        interface_id: InterfaceId,
+        schema_hash: u64,
+        expected_size: usize,
+    ) -> *const c_void {
+        if ctx.is_null() {
+            return std::ptr::null();
+        }
+        // SAFETY: `ctx` points to a live `Box<LocalDirectEnv>` outliving the binding.
+        let env = unsafe { &*(ctx as *const LocalDirectEnv) };
+        if interface_id == InterfaceId(NVE_MOD_CLIPBOARD_SERVICE_ID.raw())
+            && schema_hash == NVE_MOD_CLIPBOARD_SCHEMA_HASH
+            && std::mem::size_of::<NveModClipboardHostOps>() >= expected_size
+        {
+            return env.clip_ops.as_ptr().cast();
+        }
+        if interface_id == InterfaceId(NVE_MOD_SYSTEM_ENV_SERVICE_ID.raw())
+            && schema_hash == NVE_MOD_SYSTEM_ENV_SCHEMA_HASH
+            && std::mem::size_of::<NveModSystemEnvHostOps>() >= expected_size
+        {
+            return env.env_ops.as_ptr().cast();
+        }
+        std::ptr::null()
+    }
+
+    let mut module = DocsSiteModule::create(SurfaceId::ROOT);
+    let services = module.host().services().clone();
+    let clip = services
+        .clipboard()
+        .expect("docs host exposes clipboard slot");
+
+    // Pre-bind: falls back to in-memory clipboard without touching OS pasteboard.
+    clip.write_text("unbound-fallback").expect("fallback write");
+    assert_eq!(clip.read_text().unwrap().as_deref(), Some("unbound-fallback"));
+
+    // Bind Direct-FFI host: clipboard writes route to host and theme syncs from host.
+    let host_clip = Arc::new(MemoryClipboard::new());
+    let host_env = Arc::new(MemorySystemEnv::with_initial(
+        os_theme(ColorScheme::Light, ContrastLevel::Standard),
+        LocaleSnapshot::default(),
+    ));
+    let direct_ctx = Box::new(LocalDirectEnv {
+        clip_ops: box_clipboard_backend_host_ops(Arc::clone(&host_clip)),
+        env_ops: box_system_env_backend_host_ops(host_env),
+    });
+    let raw_env = NveDirectHostEnv {
+        abi_version: NVE_DIRECT_ABI_VERSION,
+        struct_size: std::mem::size_of::<NveDirectHostEnv>() as u32,
+        surface: SurfaceToken::new(SurfaceId::ROOT, 1),
+        env_ctx: (&*direct_ctx as *const LocalDirectEnv).cast_mut().cast(),
+        get_host_ops: Some(get_ops),
+        alloc_async_slot: None,
+        cancel_async_slot: None,
+        async_done: None,
+        wake: None,
+    };
+
+    module.bind_direct_host(Some(raw_env));
+    assert!(!module.host().theme().is_dark(), "bind_direct_host syncs Light theme from host");
+    clip.write_text("direct-host-snippet").expect("direct host write");
+    assert_eq!(
+        host_clip.read_text().unwrap().as_deref(),
+        Some("direct-host-snippet")
+    );
+    assert_eq!(clip.read_text().unwrap().as_deref(), Some("direct-host-snippet"));
+
+    // Unbind: reverts cleanly to MemoryClipboard fallback.
+    module.bind_direct_host(None);
+    assert_eq!(clip.read_text().unwrap().as_deref(), Some("unbound-fallback"));
+}
+
 /// Static pages paint the visitor's appearance before hydration: every non-base appearance
 /// yields node overrides on real pages, the trees stay identical (zero hydration mismatches), and
 /// the `<head>` carries the mode boot script, the chrome for all four appearances, and the

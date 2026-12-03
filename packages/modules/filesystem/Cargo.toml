@@ -5,6 +5,14 @@ edition.workspace = true
 license.workspace = true
 description = "Standalone opt-in NVE file picker & standard OS paths capability module (NVE_MOD_FILESYSTEM_SERVICE_ID = 0x0011)"
 
+[features]
+default = ["spec"]
+spec = []
+# Opt-in native OS file picker & standard path cores (AppKit/UIKit, Win32, Linux GIO) and Rust
+# FFI wrapper (`NativeFilesystem`, `native_standard_path`). Leave disabled on pure-spec clients
+# and dynamically loaded app dylibs so only the host process links the OS core.
+native = []
+
 [dependencies]
 nve-abi = { workspace = true }
 nve-host-services = { workspace = true }
@@ -21,6 +29,7 @@ name = "filesystem_bench"
 harness = false
 
 [dev-dependencies]
+nve-filesystem = { workspace = true, features = ["native"] }
 nve-test-support = { workspace = true }
 
 [lints]

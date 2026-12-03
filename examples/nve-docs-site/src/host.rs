@@ -1,13 +1,18 @@
 //! One docs host session, shared by every host path (static SSR, browser hydration, native
 //! module): zero-serialization [`ServiceSlots`] + [`TypedEventBus`] wiring
-//! `WebClipboard`/`WebSystemEnv` on `wasm32`, `NativeClipboard`/`NativeSystemEnv` on native
-//! desktop/mobile, and `MemoryClipboard`/`MemorySystemEnv` strictly for SSR/headless/tests.
+//! `WebClipboard`/`WebSystemEnv` on `wasm32`, pure-spec `DirectClipboardClient` + `MemoryClipboard`
+//! / `MemorySystemEnv` (synced via `NVE_IFACE_DIRECT_HOST = 6`) on native app modules, and
+//! `MemoryClipboard`/`MemorySystemEnv` strictly for SSR/headless/tests.
 
 use std::sync::{Arc, Mutex};
 
+#[cfg(not(target_arch = "wasm32"))]
+use nve_abi::{LocalAsyncTable, NveDirectHostEnv, NveModStatus};
 use nve_abi::SurfaceId;
 #[cfg(not(target_arch = "wasm32"))]
-use nve_clipboard::NativeClipboard;
+use nve_clipboard::spec::ClipboardBackend as DirectClipboardOps;
+#[cfg(not(target_arch = "wasm32"))]
+use nve_clipboard::DirectClipboardClient;
 use nve_clipboard::{ClipboardBackend, MemoryClipboard};
 use nve_dioxus::DioxusSurface;
 use nve_docs::{
@@ -20,8 +25,6 @@ use nve_host_services::ServiceSlots;
 #[cfg(target_arch = "wasm32")]
 use nve_host_services::TypedEventBus;
 use nve_mdx::{CompiledSite, SearchIndex, SearchIndexError};
-#[cfg(not(target_arch = "wasm32"))]
-use nve_system_env::NativeSystemEnv;
 #[cfg(target_arch = "wasm32")]
 use nve_system_env::SystemEnvEvent;
 use nve_system_env::{
@@ -38,36 +41,78 @@ use crate::site::nve_docs_site_config_with_theme;
 pub const THEME_MODE_STORAGE_KEY: &str = "nve-docs-theme-mode";
 
 #[cfg(not(target_arch = "wasm32"))]
-struct NativeDocsSystemEnv {
-    inner: NativeSystemEnv,
-    pushed_theme: Mutex<Option<ThemeSnapshot>>,
+struct BoundDirectEnv {
+    env: Option<NveDirectHostEnv>,
+    local_async: Option<Arc<LocalAsyncTable>>,
+}
+
+// SAFETY: `NveDirectHostEnv` is synchronized by the host for the lifetime of the binding
+// (`bind_direct_host(Some(env))` until `bind_direct_host(None)`), and every access occurs while
+// holding `DirectOrMemoryClipboard::bound`.
+#[cfg(not(target_arch = "wasm32"))]
+unsafe impl Send for BoundDirectEnv {}
+
+/// Pure-spec [`ClipboardBackend`] that forwards through `DirectClipboardClient` while a native
+/// host is bound via `NVE_IFACE_DIRECT_HOST = 6` and falls back to [`MemoryClipboard`] when
+/// headless or unbound.
+#[cfg(not(target_arch = "wasm32"))]
+struct DirectOrMemoryClipboard {
+    bound: Mutex<BoundDirectEnv>,
+    fallback: MemoryClipboard,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl NativeDocsSystemEnv {
+impl DirectOrMemoryClipboard {
     fn new() -> Self {
         Self {
-            inner: NativeSystemEnv::new(),
-            pushed_theme: Mutex::new(None),
+            bound: Mutex::new(BoundDirectEnv {
+                env: None,
+                local_async: None,
+            }),
+            fallback: MemoryClipboard::new(),
         }
     }
 
-    fn set_pushed_theme(&self, theme: ThemeSnapshot) {
-        *self.pushed_theme.lock().unwrap_or_else(|e| e.into_inner()) = Some(theme);
+    fn bind(&self, env: Option<NveDirectHostEnv>, local_async: Option<Arc<LocalAsyncTable>>) {
+        let mut guard = self.bound.lock().unwrap_or_else(|e| e.into_inner());
+        guard.env = env;
+        guard.local_async = env.and(local_async);
+    }
+
+    fn with_direct<T>(
+        &self,
+        f: impl FnOnce(&DirectClipboardClient) -> Result<T, NveModStatus>,
+    ) -> Option<Result<T, ServiceError>> {
+        let guard = self.bound.lock().unwrap_or_else(|e| e.into_inner());
+        let env = guard.env?;
+        let local_async = Arc::clone(guard.local_async.as_ref()?);
+        // SAFETY: `env` was supplied by the host in `bind_direct_host(Some(env))` and remains
+        // live while `guard` prevents `bind_direct_host(None)` from clearing it concurrently.
+        let client = unsafe { DirectClipboardClient::from_env(env, local_async) }?;
+        Some(f(&client).map_err(ServiceError::from))
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-impl SystemEnvBackend for NativeDocsSystemEnv {
-    fn get_theme(&self) -> Result<ThemeSnapshot, ServiceError> {
-        if let Some(pushed) = *self.pushed_theme.lock().unwrap_or_else(|e| e.into_inner()) {
-            return Ok(pushed);
-        }
-        self.inner.get_theme()
+impl ClipboardBackend for DirectOrMemoryClipboard {
+    fn read_text(&self) -> Result<Option<String>, ServiceError> {
+        self.with_direct(|c| c.read_text())
+            .unwrap_or_else(|| self.fallback.read_text())
     }
 
-    fn get_locale(&self) -> Result<LocaleSnapshot, ServiceError> {
-        self.inner.get_locale()
+    fn write_text(&self, text: &str) -> Result<(), ServiceError> {
+        self.with_direct(|c| c.write_text(text))
+            .unwrap_or_else(|| self.fallback.write_text(text))
+    }
+
+    fn has_text(&self) -> Result<bool, ServiceError> {
+        self.with_direct(|c| c.has_text())
+            .unwrap_or_else(|| self.fallback.has_text())
+    }
+
+    fn clear(&self) -> Result<(), ServiceError> {
+        self.with_direct(|c| c.clear())
+            .unwrap_or_else(|| self.fallback.clear())
     }
 }
 
@@ -76,8 +121,6 @@ type ThemeChangeSlot = Arc<Mutex<Option<Arc<dyn Fn() + Send + Sync>>>>;
 
 enum ThemeBackend {
     Memory(Arc<MemorySystemEnv>),
-    #[cfg(not(target_arch = "wasm32"))]
-    Native(Arc<NativeDocsSystemEnv>),
     #[cfg(target_arch = "wasm32")]
     Web(Arc<nve_system_env_web::WebSystemEnv>),
 }
@@ -88,6 +131,8 @@ enum ThemeBackend {
 /// every surface shares the host's [`ThemeModeCell`].
 pub struct DocsHost {
     theme_backend: ThemeBackend,
+    #[cfg(not(target_arch = "wasm32"))]
+    direct_clipboard: Option<Arc<DirectOrMemoryClipboard>>,
     services: DocsHostServices,
     theme_mode: ThemeModeCell,
     state_handle: DocsStateHandle,
@@ -110,6 +155,8 @@ impl DocsHost {
         let services = DocsHostServices::from_slots(slots);
         Self {
             theme_backend: ThemeBackend::Memory(system_env),
+            #[cfg(not(target_arch = "wasm32"))]
+            direct_clipboard: None,
             services,
             theme_mode: ThemeModeCell::new(mode),
             state_handle: DocsStateHandle::new(),
@@ -134,20 +181,28 @@ impl DocsHost {
         )
     }
 
-    /// A native desktop/mobile host backed by `ServiceSlots` + `NativeClipboard` +
-    /// `NativeSystemEnv` (or [`Self::web`] on `wasm32`); later OS changes pushed by the host
-    /// arrive via [`Self::publish_theme`].
+    /// A pure-spec native app-module host backed by `ServiceSlots` + `DirectClipboardClient`
+    /// (falling back to `MemoryClipboard` when unbound) and `MemorySystemEnv` synced live via
+    /// `NVE_IFACE_DIRECT_HOST = 6` (or [`Self::web`] on `wasm32`).
     pub fn native() -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let system_env = Arc::new(NativeDocsSystemEnv::new());
+            let system_env = Arc::new(MemorySystemEnv::with_initial(
+                ThemeSnapshot {
+                    color_scheme: None,
+                    ..ThemeSnapshot::default()
+                },
+                LocaleSnapshot::default(),
+            ));
+            let clipboard = Arc::new(DirectOrMemoryClipboard::new());
             let slots = ServiceSlots::builder()
-                .set::<dyn ClipboardBackend>(Arc::new(NativeClipboard::new()))
+                .set::<dyn ClipboardBackend>(Arc::clone(&clipboard) as _)
                 .set::<dyn SystemEnvBackend>(Arc::clone(&system_env) as _)
                 .build();
             let services = DocsHostServices::from_slots(slots);
             Self {
-                theme_backend: ThemeBackend::Native(system_env),
+                theme_backend: ThemeBackend::Memory(system_env),
+                direct_clipboard: Some(clipboard),
                 services,
                 theme_mode: ThemeModeCell::new(ThemeMode::System),
                 state_handle: DocsStateHandle::new(),
@@ -158,6 +213,19 @@ impl DocsHost {
         #[cfg(target_arch = "wasm32")]
         {
             Self::web(ThemeMode::System, true)
+        }
+    }
+
+    /// Binds or unbinds the Direct-FFI host environment used to forward clipboard operations when
+    /// running inside a native host shell.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn bind_direct_host(
+        &self,
+        env: Option<NveDirectHostEnv>,
+        local_async: Option<Arc<LocalAsyncTable>>,
+    ) {
+        if let Some(clip) = &self.direct_clipboard {
+            clip.bind(env, local_async);
         }
     }
 
@@ -220,8 +288,6 @@ impl DocsHost {
     pub fn publish_theme(&self, theme: ThemeSnapshot) {
         match &self.theme_backend {
             ThemeBackend::Memory(env) => env.set_theme(theme),
-            #[cfg(not(target_arch = "wasm32"))]
-            ThemeBackend::Native(env) => env.set_pushed_theme(theme),
             #[cfg(target_arch = "wasm32")]
             ThemeBackend::Web(env) => env.set_theme(theme),
         }

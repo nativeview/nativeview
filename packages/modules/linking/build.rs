@@ -9,6 +9,10 @@ use nve_module_build::{
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+    if env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+        return Ok(());
+    }
     const POLICY_H: &str = "cxx/include/nve/linking/nve_deep_link_policy.generated.h";
     rerun_if_changed(&["cxx/include/nve/linking/url_validate_c.h", POLICY_H]);
 
