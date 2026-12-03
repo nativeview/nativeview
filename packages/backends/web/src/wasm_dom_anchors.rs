@@ -113,7 +113,12 @@ impl WebBackend {
                 if store.is_live(aid)
                     && let Some(ael) = self.live_elements.get(&aid).cloned()
                 {
-                    self.sync_full_element(store, aid, &ael);
+                    let (tag, _) = if aid == NodeId::ROOT {
+                        ("div", None)
+                    } else {
+                        self.renderer.registry().resolve_tag(store, aid)
+                    };
+                    self.sync_full_element(store, aid, &ael, tag);
                 }
             }
         }

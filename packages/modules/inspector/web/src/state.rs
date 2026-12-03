@@ -87,6 +87,8 @@ pub struct WebInspectorState {
     pub last_commit_us: u64,
     pub(crate) sc_candidates: Vec<NodeId>,
     pub(crate) walk_scratch: Vec<NodeId>,
+    /// Per-node flush counter `(owner, count, last_frame)` indexed by `NodeId::index()`.
+    pub(crate) node_flushes: Vec<(NodeId, u64, u64)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) dom: Option<crate::dom::WebInspectorOverlay>,
     #[cfg(target_arch = "wasm32")]
@@ -103,6 +105,7 @@ impl WebInspectorState {
             last_commit_us: 0,
             sc_candidates: Vec::new(),
             walk_scratch: Vec::new(),
+            node_flushes: Vec::new(),
             #[cfg(target_arch = "wasm32")]
             dom: None,
             #[cfg(target_arch = "wasm32")]
@@ -113,6 +116,31 @@ impl WebInspectorState {
     #[inline]
     pub fn flags(&self) -> InspectorFlags {
         self.flags.get()
+    }
+
+    #[inline]
+    pub fn flush_count_of(&self, id: NodeId) -> Option<u64> {
+        self.node_flushes
+            .get(id.index())
+            .filter(|&&(owner, _, _)| owner == id)
+            .map(|&(_, count, _)| count)
+    }
+
+    #[inline]
+    fn record_node_flush(&mut self, id: NodeId, frame: u64) {
+        let idx = id.index();
+        if idx >= self.node_flushes.len() {
+            self.node_flushes.resize(idx + 1, (NodeId::NULL, 0, 0));
+        }
+        let slot = &mut self.node_flushes[idx];
+        if slot.0 == id {
+            if slot.2 != frame {
+                slot.1 += 1;
+                slot.2 = frame;
+            }
+        } else {
+            *slot = (id, 1, frame);
+        }
     }
 }
 
@@ -146,9 +174,15 @@ impl DomOverlayLayer for WebInspectorState {
 
         for &id in &changes.removed {
             self.heat.record_removed(id);
+            if let Some(slot) = self.node_flushes.get_mut(id.index())
+                && slot.0 == id
+            {
+                *slot = (NodeId::NULL, 0, 0);
+            }
         }
         for &id in &changes.created {
             if store.is_live(id) {
+                self.record_node_flush(id, changes.frame);
                 self.heat.record_dirty(id, SceneDirtyKind::LayoutOrTree);
                 self.heat
                     .record_paint_reemit(id, SceneDirtyKind::LayoutOrTree);
@@ -167,6 +201,7 @@ impl DomOverlayLayer for WebInspectorState {
             } else {
                 continue;
             };
+            self.record_node_flush(id, changes.frame);
             self.heat.record_dirty(id, node_kind);
             if node_kind != SceneDirtyKind::CompositeOnly {
                 self.heat.record_paint_reemit(id, node_kind);
@@ -192,7 +227,7 @@ impl DomOverlayLayer for WebInspectorState {
                 flags,
                 &self.sc_candidates,
                 ctx.live_elements,
-                ctx.renderer,
+                &self.node_flushes,
                 &self.heat,
                 self.last_node_count,
                 ctx.commit_us,
@@ -205,6 +240,7 @@ impl DomOverlayLayer for WebInspectorState {
     fn on_reset(&mut self) {
         self.heat.clear();
         self.sc_candidates.clear();
+        self.node_flushes.clear();
         #[cfg(target_arch = "wasm32")]
         if let Some(dom) = self.dom.as_mut() {
             dom.reset_view();

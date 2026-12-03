@@ -20,14 +20,13 @@ impl<L: StoreLayoutEngine> SkiaBackend<L> {
         accepts: impl Fn(NodeId) -> bool,
     ) -> Option<NodeId> {
         if self.scene.is_initialized() && self.scene.matches_store(store) {
-            let plugins = self.table_registry.iter();
             self.layout_tree.scene().hit_test_with_plan_and_fg(
                 store,
                 self.scene.stacking_plan(),
                 x,
                 y,
                 |id, base| self.frame_hooks.resolve_transform(id, base),
-                |id| !plugins.is_empty() && plugins.iter().any(|sys| store.has_slot(id, sys.slot())),
+                |id| self.table_registry.has_foreground_on(store, id),
                 accepts,
             )
         } else {

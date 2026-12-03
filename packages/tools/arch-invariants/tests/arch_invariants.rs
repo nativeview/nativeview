@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use nve_arch_invariants::{
     assert_no_violations, assert_staged_ratchet, ast_enums, ast_layout, dag, dup_functions, examples_dag,
-    is_self_invariant_file, native_build,
+    hot_path, is_self_invariant_file, native_build,
     repo_index, rpc_dag, single_source_abi_guard, Stage, Violation,
 };
 
@@ -109,6 +109,17 @@ fn framework_rpc_and_server_layer_purity() {
     let violations = rpc_dag::check_framework_rpc_server_purity(&idx.graph);
     assert_no_violations(
         "Framework RPC/server/sync layer purity (zero serde_json; zero tokio/hyper/axum/wasip2/smol/tungstenite/dioxus/web-sys in sans-I/O crates; zero core -> framework deps)",
+        &violations,
+    );
+}
+
+/// Enforces [INV:zero-overhead-component-dispatch].
+#[test]
+fn zero_overhead_component_dispatch_in_backends() {
+    let idx = repo_index();
+    let violations = hot_path::check_zero_overhead_component_dispatch(idx);
+    assert_no_violations(
+        "Zero linear registry.iter().any scans and zero HashMap<(NodeId, TableSlot), ...> in packages/backends/* ([INV:zero-overhead-component-dispatch])",
         &violations,
     );
 }

@@ -87,14 +87,20 @@ mod wasm_appearance;
 pub use host_services::WebHostServices;
 pub use hydrate::{CapturedInteraction, IslandHydrationScheduler, IslandSpec, IslandTrigger};
 
-/// Plugin set for dev sessions rendering arbitrary remote apps (pairing, probes): `nve-web-html`,
-/// canvas, and motion. App sessions register their family's shared set
-/// (`SessionApp::register_web_systems`).
+/// Plugin set for dev sessions rendering arbitrary remote apps (pairing, probes). App sessions
+/// register their family's shared set (`SessionApp::register_web_systems`).
 #[cfg(feature = "dev")]
 pub fn register_dev_web_systems(backend: &mut nve_backend_web::WebBackend) {
     nve_web_html_web::register_web_html_systems(backend.table_registry_mut());
-    backend.register_table_system(nve_canvas_web::CanvasWebSystem::new());
-    backend.register_table_system(nve_motion_web::MotionWebSystem::new());
+    backend
+        .register_table_system(nve_canvas_web::CanvasWebSystem::new())
+        .register_table_system(nve_motion_web::MotionWebSystem::new())
+        .register_table_system(nve_svg_web::SvgWebSystem)
+        .register_table_system(nve_blur_web::BlurWebSystem)
+        .register_table_system(nve_video_web::VideoWebSystem::default())
+        .register_table_system(nve_webview_web::WebViewWebSystem::default())
+        .register_table_system(nve_camera_web::CameraWebSystem::new())
+        .register_table_system(nve_date_text_web::DateTextWebSystem::new());
 }
 #[cfg(feature = "multi-window")]
 pub use multi_window::{

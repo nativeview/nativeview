@@ -60,7 +60,14 @@ app-issues = [
 issues-probes = ["app-issues", "dep:nve-ui", "dep:dioxus-core-macro", "dep:nve-tv-web", "dep:nve-test-support"]
 # `nve dev` Tier-1/2 hot-reload WebSocket (binary NVE_HOT_PATCH), the `NveWebHost` NveWireFrame pairing client
 # and the semantic-style hydration probe used by the E2E suite.
-dev = ["dep:nve-canvas", "dep:nve-canvas-web", "web-host-services"]
+dev = [
+    "dep:nve-blur-web",
+    "dep:nve-canvas",
+    "dep:nve-canvas-web",
+    "dep:nve-date-text-web",
+    "dep:nve-svg-web",
+    "web-host-services",
+]
 # Popup windows + `BroadcastChannel` window sync (`nve-interop` WindowManager).
 multi-window = []
 
@@ -69,8 +76,11 @@ nve-abi = { workspace = true }
 nve-system-env = { workspace = true }
 nve-store = { workspace = true }
 nve-tables = { workspace = true }
+nve-blur-web = { workspace = true, optional = true }
 nve-canvas = { workspace = true, optional = true }
 nve-canvas-web = { workspace = true, optional = true }
+nve-date-text-web = { workspace = true, optional = true }
+nve-svg-web = { workspace = true, optional = true }
 nve-motion-web = { workspace = true }
 nve-web-html = { workspace = true }
 nve-web-html-web = { workspace = true }

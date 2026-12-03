@@ -124,6 +124,7 @@ fn forgotten_attr_is_dropped_from_mirror_and_never_replayed_onto_a_retagged_elem
     renderer.commit_plugins_active_with(
         &store,
         &changes,
+        None,
         #[cfg(target_arch = "wasm32")]
         None,
         Some(&live),
@@ -181,6 +182,7 @@ fn watched_table_changes_recommit_watchers_only_on_nodes_carrying_their_table() 
     renderer.commit_plugins_active_with(
         &store,
         &changes,
+        None,
         #[cfg(target_arch = "wasm32")]
         None,
         Some(&live),
@@ -349,6 +351,7 @@ fn retag_replay_skips_values_written_by_this_commit() {
     renderer.commit_plugins_active_with(
         &store,
         &changes,
+        None,
         #[cfg(target_arch = "wasm32")]
         None,
         Some(&live),
@@ -401,6 +404,7 @@ fn retag_replay_gates_inline_css_and_inner_html_by_write_seq() {
     renderer.commit_plugins_active_with(
         &store,
         &changes,
+        None,
         #[cfg(target_arch = "wasm32")]
         None,
         Some(&live),
@@ -597,6 +601,7 @@ fn set_attr_short_circuits_only_newest_data_attrs_and_never_skips_open_or_retag(
     renderer.commit_plugins_active_with(
         &store,
         &c3,
+        None,
         #[cfg(target_arch = "wasm32")]
         None,
         Some(&live),

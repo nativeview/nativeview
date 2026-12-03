@@ -10,10 +10,10 @@ mod native {
 
     use criterion::{criterion_group, Criterion};
     use nve_backend_web::snapshot::{decode_state_envelope, encode_state_envelope};
-    use nve_backend_web::WebBackend;
+    use nve_backend_web::{WebBackend, WebTableCaps, WebTableSystem};
     use nve_tables::tables::{Layout, TextContent, Visual};
     use nve_engine::{StoreBackend, Viewport};
-    use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba, SurfaceId};
+    use nve_store::{ChangeSet, Length, NodeId, NodeStore, NveTable, Rgba, SurfaceId, TableSlot};
 
     fn bench_web_ssr_and_snapshot(c: &mut Criterion) {
         let mut store = NodeStore::new();
@@ -56,6 +56,54 @@ mod native {
             b.iter(|| {
                 let ssr = backend.render_ssr(black_box(&store));
                 black_box((ssr.html.len(), ssr.style_css.len()))
+            });
+        });
+
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug0", storage = "sparse")] #[allow(dead_code)] struct BenchPlug0 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug1", storage = "sparse")] #[allow(dead_code)] struct BenchPlug1 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug2", storage = "sparse")] #[allow(dead_code)] struct BenchPlug2 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug3", storage = "sparse")] #[allow(dead_code)] struct BenchPlug3 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug4", storage = "sparse")] #[allow(dead_code)] struct BenchPlug4 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug5", storage = "sparse")] #[allow(dead_code)] struct BenchPlug5 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug6", storage = "sparse")] #[allow(dead_code)] struct BenchPlug6 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug7", storage = "sparse")] #[allow(dead_code)] struct BenchPlug7 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug8", storage = "sparse")] #[allow(dead_code)] struct BenchPlug8 { #[effect(paint)] v: u32 }
+        #[derive(NveTable)] #[nve_table(name = "nve.bench.web_plug9", storage = "sparse")] #[allow(dead_code)] struct BenchPlug9 { #[effect(paint)] v: u32 }
+
+        struct BenchPlugSys(TableSlot);
+        impl WebTableSystem for BenchPlugSys {
+            fn slot(&self) -> TableSlot { self.0 }
+            fn capabilities(&self) -> WebTableCaps { WebTableCaps::SSR_ATTRS }
+            fn write_ssr_attrs(&self, _s: &NodeStore, _n: NodeId, out: &mut String) {
+                out.push_str(" data-b=\"1\"");
+            }
+        }
+
+        for slot in [
+            BenchPlug0::slot(), BenchPlug1::slot(), BenchPlug2::slot(), BenchPlug3::slot(), BenchPlug4::slot(),
+            BenchPlug5::slot(), BenchPlug6::slot(), BenchPlug7::slot(), BenchPlug8::slot(), BenchPlug9::slot(),
+        ] {
+            backend.register_table_system(BenchPlugSys(slot));
+        }
+
+        c.bench_function("web_render_ssr_128_nodes_10_plugins", |b| {
+            b.iter(|| {
+                let ssr = backend.render_ssr(black_box(&store));
+                black_box((ssr.html.len(), ssr.style_css.len()))
+            });
+        });
+
+        let target = store.children(NodeId::ROOT)[0];
+        let mut opacity_toggle = false;
+        let mut frame_changes = ChangeSet::default();
+        c.bench_function("web_commit_composite_10_plugins", |b| {
+            b.iter(|| {
+                opacity_toggle = !opacity_toggle;
+                let mut tx = store.tx();
+                tx.edit::<Visual>(target).opacity(if opacity_toggle { 0.8 } else { 0.9 });
+                tx.commit_into(&mut frame_changes);
+                let st = backend.commit(black_box(&store), black_box(&frame_changes)).expect("commit");
+                black_box(st.mutation_count)
             });
         });
 

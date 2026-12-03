@@ -18,7 +18,7 @@ use std::cell::RefCell;
 
 use crate::table_system::{
     PluginCanvas, PluginTextCtx, PluginTextDriver, RemovedNodeCursor, RemovedNodeLog,
-    SkiaTableRegistry, retained_picture_bytes,
+    SkiaPaintPhase, SkiaTableRegistry, retained_picture_bytes,
 };
 use crate::text_cache::canonical_f32;
 
@@ -118,13 +118,15 @@ impl PluginPictureCache {
         match log.since(self.removed_cursor) {
             Some(removed) => {
                 for &node in removed {
-                    let key = node.index();
-                    if self
-                        .entries
-                        .peek(&key)
-                        .is_some_and(|entry| entry.inputs.node == node)
-                    {
-                        self.entries.remove(&key);
+                    let base = node.index() << 1;
+                    for key in [base, base | 1] {
+                        if self
+                            .entries
+                            .peek(&key)
+                            .is_some_and(|entry| entry.inputs.node == node)
+                        {
+                            self.entries.remove(&key);
+                        }
                     }
                 }
             }
@@ -143,6 +145,8 @@ impl PluginPictureCache {
         canvas: &Canvas,
         node: NodeId,
         plugin_epoch: u64,
+        phase: SkiaPaintPhase,
+        paint_mask: u128,
         rect: LayoutRect,
         inherited_text_color: Rgba,
         (store, registry): super::SkiaPluginContext<'_>,
@@ -154,11 +158,14 @@ impl PluginPictureCache {
         {
             return;
         }
-        let key = node.index();
-        if registry.attached(store, node).any(|sys| sys.is_time_varying(store, node)) {
+        let key = (node.index() << 1) | usize::from(phase == SkiaPaintPhase::BeforeBorders);
+        let tv_mask = paint_mask & registry.may_be_time_varying_mask();
+        if tv_mask != 0 && registry.any_in_mask(tv_mask, |sys| sys.is_time_varying(store, node)) {
             self.entries.remove(&key);
             self.recordings = self.recordings.saturating_add(1);
-            if let (Some(p), _) = self.record(node, rect, inherited_text_color, store, registry, text_ctx) { draw_at(canvas, &p, rect); }
+            if let (Some(p), _) = self.record(node, paint_mask, rect, inherited_text_color, store, registry, text_ctx) {
+                draw_at(canvas, &p, rect);
+            }
             return;
         }
         let inputs = PictureInputs {
@@ -179,7 +186,7 @@ impl PluginPictureCache {
             return;
         }
         self.recordings = self.recordings.saturating_add(1);
-        let (picture, path_bytes) = self.record(node, rect, inherited_text_color, store, registry, text_ctx);
+        let (picture, path_bytes) = self.record(node, paint_mask, rect, inherited_text_color, store, registry, text_ctx);
         if let Some(picture) = &picture {
             draw_at(canvas, picture, rect);
         }
@@ -190,9 +197,11 @@ impl PluginPictureCache {
             .insert(key, CachedPluginPicture { inputs, picture }, bytes);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn record(
         &mut self,
         node: NodeId,
+        paint_mask: u128,
         rect: LayoutRect,
         inherited_text_color: Rgba,
         store: &NodeStore,
@@ -202,7 +211,7 @@ impl PluginPictureCache {
         let bounds = Rect::from_wh(rect.width, rect.height);
         let mut layers = std::mem::take(&mut self.layers);
         let mut path_bytes = 0usize;
-        for sys in registry.attached(store, node) {
+        registry.for_each_in_mask(paint_mask, |sys| {
             let recording = self.recorder.begin_recording(bounds, false);
             recording.clip_rect(bounds, ClipOp::Intersect, true);
             let cell = text_ctx.as_deref_mut().map(|c| RefCell::new(PluginTextCtx { font_mgr: c.font_mgr, text_engine: c.text_engine, base_typefaces: c.base_typefaces, shaped_scratch: c.shaped_scratch, typeface_hits: c.typeface_hits, typeface_misses: c.typeface_misses }));
@@ -219,7 +228,7 @@ impl PluginPictureCache {
             {
                 layers.push((picture, isolated));
             }
-        }
+        });
         let picture = match layers.as_slice() {
             [] => None,
             [(picture, false)] => Some(picture.clone()),

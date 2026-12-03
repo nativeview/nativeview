@@ -589,11 +589,19 @@ fn plugin_cache_honors_watches_slot_children_invalidation_and_time_varying_bypas
             ParityPlugin::slot()
         }
 
+        fn watched_slots(&self) -> nve_store::TableSet {
+            nve_store::TableSet(Typography::slot().bit())
+        }
+
         fn watches_slot(&self, slot: TableSlot) -> bool {
             slot == Typography::slot()
         }
 
         fn invalidates_on_children(&self) -> bool {
+            true
+        }
+
+        fn may_be_time_varying(&self) -> bool {
             true
         }
 

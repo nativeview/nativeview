@@ -114,7 +114,7 @@ pub use retained::{CompositorScene, SceneDirtyKind, SceneSyncStats, SkiaStacking
 pub use skia_safe::Canvas as SkiaCanvas;
 pub use table_system::{
     retained_picture_bytes, ExternalMirrorMode, ExternalTextureBinding, FramePaintLayers,
-    PaintLayer, PluginCanvas, PluginTextStyle, SkiaTableRegistry, SkiaTableSystem,
+    PaintLayer, PluginCanvas, PluginTextStyle, SkiaPaintPhase, SkiaTableRegistry, SkiaTableSystem,
 };
 pub use text::{parse_font_weight, CosmicTextEngine, TextAlign, DEFAULT_FONT_WEIGHT};
 pub use nve_engine::editing::{
@@ -427,7 +427,7 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
         let mut plugin_dirty = std::mem::take(&mut self.plugin_dirty_scratch);
         plugin_dirty.clear();
         plugin_dirty.extend(focus_out.dirty.into_iter().flatten());
-        if !self.table_registry.iter().is_empty() {
+        if !self.table_registry.is_empty() {
             for &id in changes.created.iter().chain(changes.removed.iter()) {
                 self.bump_plugin_epoch(id);
                 plugin_dirty.push(id);
@@ -435,30 +435,42 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
             for &id in &changes.removed {
                 self.table_registry.remove_node(id);
             }
-            let slots_len = self.table_registry.iter().len();
-            let total_res_changed =
-                changes.resources_defined.len() + changes.resources_released.len();
-            let changed_res_set = (total_res_changed > 4).then(|| {
-                let mut set = std::collections::HashSet::with_capacity_and_hasher(
-                    total_res_changed,
-                    nve_store::lru::FastBuildHasher,
-                );
-                set.extend(changes.resources_defined.iter().copied());
-                set.extend(changes.resources_released.iter().copied());
-                set
-            });
-            for i in 0..slots_len {
-                let slot = self.table_registry.iter()[i].slot();
-                if let Some(tc) = changes.table(slot) {
+            for tc in changes.tables() {
+                if let Some(sys) = self.table_registry.get(tc.slot).cloned() {
+                    sys.prepare_batch(store, &tc.nodes, &tc.detached);
                     for &id in tc.nodes.iter().chain(tc.detached.iter()) {
                         self.bump_plugin_epoch(id);
                         plugin_dirty.push(id);
                     }
                     for &id in &tc.detached {
-                        self.table_registry.iter()[i].remove_node(id);
+                        sys.remove_node(id);
                     }
                 }
-                if total_res_changed > 0 {
+                let watchers = self.table_registry.watchers_of(tc.slot);
+                if watchers != 0 {
+                    for &id in tc.nodes.iter().chain(tc.detached.iter()) {
+                        if store.is_live(id) && (store.node_tables(id).raw() & watchers) != 0 {
+                            self.bump_plugin_epoch(id);
+                            plugin_dirty.push(id);
+                        }
+                    }
+                }
+            }
+            let total_res_changed =
+                changes.resources_defined.len() + changes.resources_released.len();
+            if total_res_changed > 0 {
+                let changed_res_set = (total_res_changed > 4).then(|| {
+                    let mut set = std::collections::HashSet::with_capacity_and_hasher(
+                        total_res_changed,
+                        nve_store::lru::FastBuildHasher,
+                    );
+                    set.extend(changes.resources_defined.iter().copied());
+                    set.extend(changes.resources_released.iter().copied());
+                    set
+                });
+                let order_len = self.table_registry.len();
+                for i in 0..order_len {
+                    let slot = self.table_registry.order_slots()[i];
                     self.bump_plugin_nodes_referencing_changed_resources(
                         store,
                         slot,
@@ -468,21 +480,12 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                     );
                 }
             }
-            for tc in changes.tables() {
-                for i in 0..slots_len {
-                    let (own, watch) = { let s = &self.table_registry.iter()[i]; (s.slot(), s.slot() != tc.slot && s.watches_slot(tc.slot)) };
-                    if watch {
-                        for &id in tc.nodes.iter().chain(tc.detached.iter()) {
-                            if store.is_live(id) && store.has_slot(id, own) { self.bump_plugin_epoch(id); plugin_dirty.push(id); }
-                        }
-                    }
-                }
-            }
-            for i in 0..slots_len {
-                let (own, watch) = { let s = &self.table_registry.iter()[i]; (s.slot(), !changes.children.is_empty() && s.invalidates_on_children()) };
-                if watch {
-                    for &id in &changes.children {
-                        if store.is_live(id) && store.has_slot(id, own) { self.bump_plugin_epoch(id); plugin_dirty.push(id); }
+            let child_inv_mask = self.table_registry.invalidates_on_children_mask();
+            if child_inv_mask != 0 && !changes.children.is_empty() {
+                for &id in &changes.children {
+                    if store.is_live(id) && (store.node_tables(id).raw() & child_inv_mask) != 0 {
+                        self.bump_plugin_epoch(id);
+                        plugin_dirty.push(id);
                     }
                 }
             }

@@ -180,18 +180,32 @@ impl StyleSheetCache {
 
     /// Resolves classes for `id` in `store` (core tables + `systems` plugins), moving any unseen
     /// rules into the cache.
+    #[inline]
     pub fn resolve_node(
         &mut self,
         store: &NodeStore,
         id: NodeId,
         systems: &WebTableRegistry,
     ) -> ResolvedNodeStyle {
+        let active = systems.active_mask(store, id);
+        self.resolve_node_with_active(store, id, systems, active)
+    }
+
+    /// Same as [`Self::resolve_node`], reusing a precomputed `active = systems.active_mask(store, id)`.
+    pub fn resolve_node_with_active(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        systems: &WebTableRegistry,
+        active: u128,
+    ) -> ResolvedNodeStyle {
         let allow_new = self.rule_count() < MAX_DYNAMIC_RULES;
         let id_scope = self.id_scope.as_deref();
-        let mut resolved = resolve_store_node_style_scoped(
+        let mut resolved = resolve_store_node_style_scoped_with_active(
             store,
             id,
             systems,
+            active,
             allow_new,
             id_scope,
             |cls| self.knows_structural(cls),
@@ -323,10 +337,25 @@ pub fn resolve_store_node_style(
 }
 
 /// Same as [`resolve_store_node_style`], applying `id_scope` to CSS Anchor Positioning names.
+#[inline]
 pub fn resolve_store_node_style_scoped(
     store: &NodeStore,
     id: NodeId,
     systems: &WebTableRegistry,
+    allow_new: bool,
+    id_scope: Option<&str>,
+    has_rule: impl Fn(&str) -> bool,
+) -> ResolvedNodeStyle {
+    let active = systems.active_mask(store, id);
+    resolve_store_node_style_scoped_with_active(store, id, systems, active, allow_new, id_scope, has_rule)
+}
+
+/// Same as [`resolve_store_node_style_scoped`], reusing a precomputed `active` plugin bitmask.
+pub(crate) fn resolve_store_node_style_scoped_with_active(
+    store: &NodeStore,
+    id: NodeId,
+    systems: &WebTableRegistry,
+    active: u128,
     allow_new: bool,
     id_scope: Option<&str>,
     has_rule: impl Fn(&str) -> bool,
@@ -379,6 +408,12 @@ pub fn resolve_store_node_style_scoped(
 
     let mut decls = String::new();
     write_store_node_css_scoped(store, id, false, id_scope, &mut decls);
+    let struct_mask = active & systems.structural_css_mask();
+    if struct_mask != 0 {
+        systems.for_each_in_mask(struct_mask, |sys| {
+            sys.write_structural_css(store, id, id_scope, &mut decls);
+        });
+    }
     if !decls.is_empty() {
         let cls = format_content_class("n", &[decls.as_bytes()]);
         if allow_new || has_rule(&cls) {
@@ -434,13 +469,14 @@ pub fn resolve_store_node_style_scoped(
         }
     }
 
-    let since = (out.class_rules.len(), out.media_rules.len());
-    for sys in systems.iter() {
-        if store.has_slot(id, sys.slot()) {
-            sys.resolve_style(store, id, &mut out);
-        }
+    let style_mask = active & systems.style_providers_mask();
+    if style_mask != 0 {
+        let since = (out.class_rules.len(), out.media_rules.len());
+        systems.for_each_in_mask(style_mask, |sys| {
+            sys.resolve_style_scoped(store, id, id_scope, &mut out);
+        });
+        out.enforce_rule_budget(since, allow_new, &has_rule);
     }
-    out.enforce_rule_budget(since, allow_new, &has_rule);
 
     out
 }

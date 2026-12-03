@@ -381,7 +381,14 @@ impl SkiaCanvasRenderer {
                         direct_context.as_deref_mut(),
                     );
                 }
-                PaintOp::Plugin {
+                PaintOp::PluginBeforeBorders {
+                    node_id,
+                    rect,
+                    radius,
+                    inherited_text_color,
+                    plugin_epoch,
+                }
+                | PaintOp::Plugin {
                     node_id,
                     rect,
                     radius,
@@ -389,6 +396,11 @@ impl SkiaCanvasRenderer {
                     plugin_epoch,
                 } => {
                     if let Some(plugins) = plugins {
+                        let phase = if matches!(op, PaintOp::PluginBeforeBorders { .. }) {
+                            crate::table_system::SkiaPaintPhase::BeforeBorders
+                        } else {
+                            crate::table_system::SkiaPaintPhase::Foreground
+                        };
                         super::external_texture::draw_plugin_op(
                             canvas,
                             &self.font_mgr,
@@ -397,6 +409,7 @@ impl SkiaCanvasRenderer {
                             &paints.image,
                             *node_id,
                             *plugin_epoch,
+                            phase,
                             *rect,
                             *radius,
                             *inherited_text_color,

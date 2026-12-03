@@ -15,6 +15,7 @@ use nve_tables::tables::{Display, ImageFit, ImageSampling, Position};
 use super::paragraph_arena::SceneParagraph;
 use super::property_tree::ChunkIdx;
 use crate::image_cache::ImageSlotHandle;
+use crate::table_system::SkiaPaintPhase;
 use crate::text::TextAlign;
 
 pub(crate) const CHUNK_LIVE: u16 = 1 << 0;
@@ -125,6 +126,7 @@ pub enum LocalPaintOp {
         radius: f32,
         inherited_text_color: Rgba,
         plugin_epoch: u64,
+        phase: SkiaPaintPhase,
     },
 }
 

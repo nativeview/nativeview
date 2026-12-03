@@ -48,8 +48,16 @@ impl SkiaTableSystem for DateTextSkiaSystem {
         true
     }
 
+    fn watched_slots(&self) -> nve_store::TableSet {
+        nve_store::TableSet(Typography::slot().bit())
+    }
+
     fn watches_slot(&self, slot: TableSlot) -> bool {
         slot == Typography::slot()
+    }
+
+    fn may_be_time_varying(&self) -> bool {
+        true
     }
 
     fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {

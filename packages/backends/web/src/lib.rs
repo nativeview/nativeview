@@ -176,7 +176,7 @@ pub use streaming::{
 pub use stylesheet::{ResolvedNodeStyle, StyleSheetCache, MAX_DYNAMIC_RULES};
 pub use table_system::{
     is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, RealizedWebNode, WebStoreRenderer,
-    WebSystemCommitCtx, WebTableRegistry, WebTableSystem,
+    WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem,
 };
 pub use visual_viewport::{
     effective_bottom_inset, keyboard_insets_from_visual_viewport, KEYBOARD_INSETS_EVENT_NAME,
@@ -521,9 +521,21 @@ impl StoreBackend for WebBackend {
         let hydration = self.pair_pending_hydration(store);
 
         #[cfg(not(target_arch = "wasm32"))]
-        let stats = self.renderer.commit(store, changes)?;
+        let stats = {
+            let mut m = self.renderer.commit_core(store, changes);
+            m += self.renderer.commit_plugins(store, changes, self.id_scope.as_deref());
+            BackendApplyStats {
+                op_count: m,
+                mutation_count: m,
+                ..Default::default()
+            }
+        };
         #[cfg(target_arch = "wasm32")]
-        let mut stats = {
+        let mut stats = if self.mount_root.is_some() {
+            // Live wasm32 mounts reconcile real DOM elements directly in `commit_live_dom`;
+            // skip `renderer.commit_core` to avoid allocating dead `RealizedWebNode` String mirrors.
+            BackendApplyStats::default()
+        } else {
             let m = self.renderer.commit_core(store, changes);
             BackendApplyStats {
                 op_count: m,
@@ -537,11 +549,13 @@ impl StoreBackend for WebBackend {
         #[cfg(target_arch = "wasm32")]
         {
             if self.mount_root.is_some() {
-                let plugin_muts = self.commit_live_dom(store, changes);
-                stats.op_count += plugin_muts;
-                stats.mutation_count += plugin_muts;
+                let dom_muts = self.commit_live_dom(store, changes);
+                stats.op_count += dom_muts;
+                stats.mutation_count += dom_muts;
             } else {
-                let plugin_muts = self.renderer.commit_plugins(store, changes, None, &[]);
+                let plugin_muts = self
+                    .renderer
+                    .commit_plugins(store, changes, self.id_scope.as_deref(), None, &[]);
                 stats.op_count += plugin_muts;
                 stats.mutation_count += plugin_muts;
                 self.warm_stylesheet(store, changes);
@@ -570,8 +584,6 @@ impl StoreBackend for WebBackend {
                 mount_root: self.mount_root.as_ref(),
                 #[cfg(target_arch = "wasm32")]
                 live_elements: &self.live_elements,
-                #[cfg(target_arch = "wasm32")]
-                renderer: &self.renderer,
             });
             if !keep {
                 self.overlay_layer = None;

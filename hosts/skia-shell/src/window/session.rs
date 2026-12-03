@@ -630,8 +630,9 @@ impl<A: DesktopApp> DesktopSession<A> {
     pub(crate) fn has_external_texture_ops(&self) -> bool {
         let (_, reg) = self.replica.backend().scene_paint_parts();
         let store = self.replica.store();
-        reg.has_external_texture_systems()
-            && reg.iter().iter().filter(|s| s.is_external_texture_system() && store.table_desc(s.slot()).is_some())
-                .any(|s| store.live_nodes().any(|id| s.external_texture(store, id).is_some()))
+        reg.any_in_mask(reg.external_texture_mask(), |s| {
+            store.table_desc(s.slot()).is_some()
+                && store.live_nodes().any(|id| s.external_texture(store, id).is_some())
+        })
     }
 }

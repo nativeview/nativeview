@@ -118,8 +118,9 @@ impl WebBackend {
                 let _ = cap_el.release_pointer_capture(pid);
             }
         }
+        let mut core_muts = 0u32;
         self.renderer
-            .remove_plugins(changes, Some(&self.live_elements));
+            .remove_plugins(changes, self.id_scope.as_deref(), Some(&self.live_elements));
         for &id in &changes.removed {
             self.clear_scroll_seq(id);
             self.overlay_anchors.remove(id);
@@ -127,6 +128,7 @@ impl WebBackend {
             if let Some(el) = self.live_elements.remove(&id) {
                 el.remove();
             }
+            core_muts += 1;
         }
         if let Some(tc) = changes.table(Scroll::slot()) {
             for &id in &tc.detached {
@@ -164,7 +166,9 @@ impl WebBackend {
                 self.live_elements.insert(id, fresh.clone());
                 (fresh, false)
             };
-            self.sync_full_element(store, id, &el);
+            self.sync_full_element(store, id, &el, tag);
+            self.renderer.full_style_rebuilds += 1;
+            core_muts += 1;
             if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                 let _ = html_el.focus();
             }
@@ -187,6 +191,8 @@ impl WebBackend {
                 if let Some(el) = self.live_elements.get(&id).cloned() {
                     apply_compositor_properties_live(store, id, &el);
                     self.sync_requested_scroll(store, id, &el, true);
+                    self.renderer.composite_fast_lane_hits += 1;
+                    core_muts += 1;
                 }
                 continue;
             }
@@ -213,7 +219,9 @@ impl WebBackend {
                 self.live_elements.insert(id, fresh.clone());
                 (fresh, false)
             };
-            self.sync_full_element(store, id, &el);
+            self.sync_full_element(store, id, &el, tag);
+            self.renderer.full_style_rebuilds += 1;
+            core_muts += 1;
             if restore_focus && let Some(html_el) = el.dyn_ref::<web_sys::HtmlElement>() {
                 let _ = html_el.focus();
             }
@@ -229,6 +237,7 @@ impl WebBackend {
         let plugin_muts = self.renderer.commit_plugins_active(
             store,
             changes,
+            self.id_scope.as_deref(),
             Some(&self.live_elements),
             &retagged,
         );
@@ -354,7 +363,7 @@ impl WebBackend {
         ) {
             self.overlay_anchors.reposition_all();
         }
-        plugin_muts
+        core_muts + plugin_muts
     }
 
     /// Swaps `id`'s live element for `fresh` (a tag change), returning `true` if `old` held
@@ -380,8 +389,17 @@ impl WebBackend {
         was_active
     }
 
-    pub(crate) fn sync_full_element(&mut self, store: &NodeStore, id: NodeId, el: &web_sys::Element) {
-        let resolved = self.stylesheet.resolve_node(store, id, self.renderer.registry());
+    pub(crate) fn sync_full_element(
+        &mut self,
+        store: &NodeStore,
+        id: NodeId,
+        el: &web_sys::Element,
+        tag: &str,
+    ) {
+        let active = self.renderer.registry().active_mask(store, id);
+        let resolved =
+            self.stylesheet
+                .resolve_node_with_active(store, id, self.renderer.registry(), active);
         // The `class` attribute, never `className`: SVG-namespace elements (`nve.svg`) expose
         // `className` as a read-only `SVGAnimatedString`, so assigning it throws.
         if el.get_attribute("class").as_deref().unwrap_or_default() != resolved.classes {
@@ -392,10 +410,11 @@ impl WebBackend {
             inline.push_str(&resolved.inline_fallback);
         }
         write_compositor_css(store, id, &mut inline);
-        for sys in self.renderer.registry().iter() {
-            if store.has_slot(id, sys.slot()) {
+        let inline_mask = active & self.renderer.registry().inline_css_mask();
+        if inline_mask != 0 {
+            self.renderer.registry().for_each_in_mask(inline_mask, |sys| {
                 sys.write_inline_css(store, id, &mut inline);
-            }
+            });
         }
         crate::overlay_anchor::apply_overlay_and_inline_style(
             store,
@@ -583,11 +602,6 @@ impl WebBackend {
         }
         self.sync_requested_scroll(store, id, el, true);
         if let Some(doc) = el.owner_document() {
-            let (tag, _) = if id == NodeId::ROOT {
-                ("div", None)
-            } else {
-                self.renderer.registry().resolve_tag(store, id)
-            };
             self.sync_own_text_node(&doc, store, id, el, tag);
         }
     }

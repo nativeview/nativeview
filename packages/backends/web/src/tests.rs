@@ -1118,6 +1118,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
     renderer.commit_plugins_active_with(
         &store,
         &changes,
+        None,
         #[cfg(target_arch = "wasm32")]
         None,
         Some(&live),
@@ -1168,6 +1169,7 @@ fn retag_lifecycle_detaches_before_mirror_replay_and_gates_unchanged_sync_in_o1(
     renderer.commit_plugins_active_with(
         &store,
         &changes,
+        None,
         #[cfg(target_arch = "wasm32")]
         None,
         Some(&live3),

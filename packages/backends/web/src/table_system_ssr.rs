@@ -217,7 +217,8 @@ impl WebStoreRenderer {
         if !store.is_live(node) {
             return;
         }
-        let (tag, _ns) = self.registry.resolve_tag(store, node);
+        let active = self.registry.active_mask(store, node);
+        let (tag, _ns) = self.registry.resolve_tag_with_active(store, node, active);
         out.push('<');
         out.push_str(tag);
         let _ = write!(out, " data-nve-id=\"{}\"", node.raw());
@@ -259,20 +260,22 @@ impl WebStoreRenderer {
         {
             style.push_str("display:none;");
         }
-        for sys in self.registry.iter() {
-            if store.has_slot(node, sys.slot()) {
+        let inline_mask = active & self.registry.inline_css_mask();
+        if inline_mask != 0 {
+            self.registry.for_each_in_mask(inline_mask, |sys| {
                 sys.write_inline_css(store, node, &mut style);
-            }
+            });
         }
         if !style.is_empty() {
             write_attr("style", &style, out);
         }
 
         // Uniform plugin SSR attributes
-        for sys in self.registry.iter() {
-            if store.has_slot(node, sys.slot()) {
-                sys.write_ssr_attrs(store, node, out);
-            }
+        let attrs_mask = active & self.registry.ssr_attrs_mask();
+        if attrs_mask != 0 {
+            self.registry.for_each_in_mask(attrs_mask, |sys| {
+                sys.write_ssr_attrs_scoped(store, node, None, out);
+            });
         }
 
         out.push('>');
@@ -281,13 +284,12 @@ impl WebStoreRenderer {
         }
 
         // Uniform plugin SSR inner HTML (e.g. Svg, WebHtml)
-        let mut owned_inner = false;
-        for sys in self.registry.iter() {
-            if store.has_slot(node, sys.slot()) && sys.write_ssr_inner(store, node, out) {
-                owned_inner = true;
-                break;
-            }
-        }
+        let inner_mask = active & self.registry.ssr_inner_mask();
+        let owned_inner = inner_mask != 0
+            && self
+                .registry
+                .find_map_in_mask(inner_mask, |sys| sys.write_ssr_inner(store, node, out).then_some(()))
+                .is_some();
 
         if !owned_inner {
             if let Some(ti) = store.try_row::<TextInput>(node) {

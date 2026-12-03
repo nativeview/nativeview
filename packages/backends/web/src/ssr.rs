@@ -212,12 +212,14 @@ impl WebBackend {
         if !store.is_live(id) {
             return Ok(());
         }
-        let (tag, _ns) = self.renderer.registry().resolve_tag(store, id);
+        let registry = self.renderer.registry();
+        let active = registry.active_mask(store, id);
+        let (tag, _ns) = registry.resolve_tag_with_active(store, id, active);
         let wrapped_in_slot = match stream.as_deref_mut() {
             Some(state) => state.open_slot(store, id, out)?,
             None => false,
         };
-        let resolved = sheet.resolve_node(store, id, self.renderer.registry());
+        let resolved = sheet.resolve_node_with_active(store, id, registry, active);
 
         out.push('<');
         out.push_str(tag);
@@ -235,35 +237,38 @@ impl WebBackend {
             inline.push_str(&resolved.inline_fallback);
         }
         write_compositor_css(store, id, &mut inline);
-        for sys in self.renderer.registry().iter() {
-            if store.has_slot(id, sys.slot()) {
+        let inline_mask = active & registry.inline_css_mask();
+        if inline_mask != 0 {
+            registry.for_each_in_mask(inline_mask, |sys| {
                 sys.write_inline_css(store, id, &mut inline);
-            }
+            });
         }
         if !inline.is_empty() {
             write_attr("style", &inline, out);
         }
 
         // Core table attributes: DebugId, StreamBoundary, Link, Image, TextInput, Accessibility, Interaction
-        write_core_ssr_attrs(store, id, tag, self.id_scope.as_deref(), out);
+        let id_scope = self.id_scope.as_deref();
+        write_core_ssr_attrs(store, id, tag, id_scope, out);
 
         // Plugin attributes (`WebTableRegistry`)
-        for sys in self.renderer.registry().iter() {
-            if store.has_slot(id, sys.slot()) { sys.write_ssr_attrs(store, id, out); }
+        let attrs_mask = active & registry.ssr_attrs_mask();
+        if attrs_mask != 0 {
+            registry.for_each_in_mask(attrs_mask, |sys| {
+                sys.write_ssr_attrs_scoped(store, id, id_scope, out);
+            });
         }
         // Buffer plugin inner HTML before closing `>` so SSR stamps `data-nve-html-hash="<xxh64>"`.
         let void_tag = is_void_html_tag(tag);
         let mut plugin_inner = String::new();
         let mut suppressed_children = false;
-        if !void_tag {
-            for sys in self.renderer.registry().iter() {
-                if store.has_slot(id, sys.slot())
-                    && sys.write_ssr_inner(store, id, &mut plugin_inner)
-                {
-                    suppressed_children = true;
-                    break;
-                }
-            }
+        let inner_mask = active & registry.ssr_inner_mask();
+        if !void_tag && inner_mask != 0 {
+            suppressed_children = registry
+                .find_map_in_mask(inner_mask, |sys| {
+                    sys.write_ssr_inner(store, id, &mut plugin_inner).then_some(())
+                })
+                .is_some();
             if suppressed_children {
                 let hash = nve_abi::xxh64(plugin_inner.as_bytes(), 0);
                 let _ = write!(out, " {}=\"{hash:016x}\"", crate::table_system::INNER_HTML_HASH_ATTR);

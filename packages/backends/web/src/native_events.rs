@@ -127,13 +127,12 @@ impl NativeEventBridges {
             sweeps.sweeps.clear();
             sweeps
                 .sweeps
-                .extend(registry.iter().iter().filter_map(|sys| sys.native_event_sweep()));
+                .extend(registry.iter().filter_map(|sys| sys.native_event_sweep()));
         }
         // Dropping the previous set detaches its listeners.
         self.listeners.clear();
         let groups = group_native_bridges(
             registry
-                .iter()
                 .iter()
                 .flat_map(|sys| sys.native_event_bridges())
                 .map(|b| (b.event, b.capture, b.bubbles, b.map)),

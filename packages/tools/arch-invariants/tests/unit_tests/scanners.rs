@@ -362,3 +362,31 @@ fn unit_platform_purity_flags_css_html_formatters_and_motion_in_core_only() {
     }
 }
 
+#[test]
+fn unit_zero_overhead_component_dispatch_flags_linear_scans_and_node_slot_maps() {
+    let scan = |src: &str| {
+        let ast = syn::parse_file(src).expect("parse");
+        let mut v = Vec::new();
+        hot_path::scan_zero_overhead_component_dispatch_ast("packages/backends/skia/src/a.rs", src, &ast, &mut v);
+        v
+    };
+    for bad in [
+        "fn f() -> bool { self.table_registry.iter().any(|s| s.ok()) }",
+        "fn f() -> bool { self.table_registry.iter().iter().any(|s| s.ok()) }",
+        "fn f() -> bool { self.registry.systems.iter().any(|s| s.watches_slot(slot)) }",
+        "fn f() -> bool { plugins.iter().any(|s| store.has_slot(id, s.slot())) }",
+        "struct S { slot_attrs: HashMap<(NodeId, TableSlot), Vec<u32>> }",
+        "type M = std::collections::HashMap<(TableSlot, NodeId), String>;",
+    ] {
+        assert_eq!(scan(bad).len(), 1, "must flag: {bad}");
+    }
+    for good in [
+        "fn f() -> bool { self.table_registry.has_foreground_on(store, id) }",
+        "struct S { attrs: HashMap<NodeId, Vec<(String, String)>> }",
+        "fn f(items: &[u32]) -> bool { items.iter().any(|&x| x == 0) }",
+        "#[cfg(test)] mod tests { fn ok() { let _: HashMap<(NodeId, TableSlot), u8>; let _ = registry.iter().any(|_| true); } }",
+    ] {
+        assert!(scan(good).is_empty(), "must allow: {good}");
+    }
+}
+

@@ -39,7 +39,7 @@ pub use ctx::WebSystemCommitCtx;
 pub(crate) use ssr::effective_tab_index;
 #[cfg(feature = "ssr")]
 pub(crate) use ssr::write_core_ssr_attrs;
-pub use registry::{WebTableRegistry, WebTableSystem};
+pub use registry::{WebTableCaps, WebTableRegistry, WebTableSystem};
 pub use crate::sanitize::{is_safe_custom_tag, is_safe_web_attr, is_safe_web_url};
 
 /// Per-node retained DOM/mirror state maintained by [`WebStoreRenderer`].
@@ -64,9 +64,8 @@ pub struct WebStoreRenderer {
     plugin_attrs: HashMap<NodeId, Vec<(String, String)>>,
     plugin_inner_html: HashMap<NodeId, String>,
     plugin_inline_css: HashMap<NodeId, String>,
-    slot_attrs: HashMap<(NodeId, TableSlot), Vec<ctx::OwnedAttr>>,
+    slot_data: ctx::DenseNodeSlotStore,
     inner_html_owner: HashMap<NodeId, (TableSlot, u64)>,
-    slot_inline_css: HashMap<(NodeId, TableSlot), ctx::OwnedInlineCss>,
     write_seq: u64,
     /// Reusable O(1) lookup of `(slot, nid)` committed during Step 2 (populated only when
     /// `retagged` is non-empty) so Step 2b skips already-committed slots in O(1).
@@ -256,22 +255,27 @@ impl WebStoreRenderer {
     pub(crate) fn remove_plugins(
         &mut self,
         changes: &ChangeSet,
+        id_scope: Option<&str>,
         #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
     ) {
+        if changes.removed.is_empty() || self.registry.is_empty() {
+            return;
+        }
+        let len = self.registry.len();
         for &id in &changes.removed {
-            for i in 0..self.registry.systems.len() {
-                let sys = Arc::clone(&self.registry.systems[i]);
-                let slot = sys.slot();
+            for i in 0..len {
+                let slot = self.registry.order_slots()[i];
+                let Some(sys) = self.registry.get(slot).cloned() else { continue };
                 let mut ctx = self.commit_ctx(
                     slot,
+                    id_scope,
                     false,
                     #[cfg(target_arch = "wasm32")]
                     live_elements.and_then(|m| m.get(&id)),
                 );
                 sys.remove_node(&mut ctx, id);
-                self.slot_attrs.remove(&(id, slot));
-                self.slot_inline_css.remove(&(id, slot));
             }
+            self.slot_data.clear_node(id);
             self.plugin_attrs.remove(&id);
             self.plugin_inner_html.remove(&id);
             self.plugin_inline_css.remove(&id);
@@ -283,6 +287,7 @@ impl WebStoreRenderer {
     fn commit_ctx<'a>(
         &'a mut self,
         current_slot: TableSlot,
+        id_scope: Option<&'a str>,
         is_retagged: bool,
         #[cfg(target_arch = "wasm32")] live_element: Option<&'a web_sys::Element>,
     ) -> WebSystemCommitCtx<'a> {
@@ -293,9 +298,9 @@ impl WebStoreRenderer {
             events: &mut self.events,
             current_slot,
             registry: &self.registry,
-            slot_attrs: &mut self.slot_attrs,
+            id_scope,
+            slot_data: &mut self.slot_data,
             inner_html_owner: &mut self.inner_html_owner,
-            slot_inline_css: &mut self.slot_inline_css,
             write_seq: &mut self.write_seq,
             #[cfg(target_arch = "wasm32")]
             live_element,
@@ -310,8 +315,12 @@ impl WebStoreRenderer {
     fn detach_plugins_step1(
         &mut self,
         changes: &ChangeSet,
+        id_scope: Option<&str>,
         #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
     ) -> u32 {
+        if self.registry.is_empty() {
+            return 0;
+        }
         let mut mutations = 0u32;
         for tc in changes.tables() {
             if tc.detached.is_empty() {
@@ -321,6 +330,7 @@ impl WebStoreRenderer {
                 for &nid in &tc.detached {
                     let mut ctx = self.commit_ctx(
                         tc.slot,
+                        id_scope,
                         false,
                         #[cfg(target_arch = "wasm32")]
                         live_elements.and_then(|m| m.get(&nid)),
@@ -335,13 +345,18 @@ impl WebStoreRenderer {
     }
 
     /// Step 2: commit changed tables using real dirty masks, optionally recording committed pairs.
+    #[allow(clippy::too_many_arguments)]
     fn commit_plugins_step2(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
+        id_scope: Option<&str>,
         #[cfg(any(target_arch = "wasm32", test))] retagged: &[NodeId],
         #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
     ) -> u32 {
+        if self.registry.is_empty() {
+            return 0;
+        }
         #[cfg(any(target_arch = "wasm32", test))]
         let record_committed = !retagged.is_empty();
         #[cfg(any(target_arch = "wasm32", test))]
@@ -351,34 +366,12 @@ impl WebStoreRenderer {
         let mut mutations = 0u32;
         for tc in changes.tables() {
             let owner = self.registry.get(tc.slot).cloned();
-            let has_watchers = self
-                .registry
-                .systems
-                .iter()
-                .any(|sys| sys.slot() != tc.slot && sys.watches_slot(tc.slot));
-            if owner.is_none() && !has_watchers {
+            let watchers = self.registry.watchers_of(tc.slot);
+            if owner.is_none() && watchers == 0 {
                 continue;
             }
-            // Candidate 0 is the owner; candidates 1.. are plugins watching `tc.slot`, which
-            // re-commit their own rows (`dirty_words == 0`) on nodes whose watched table changed
-            // OR detached (dropping `Accessibility` from an open modal `<dialog>` exits `:modal`).
-            for candidate in 0..=self.registry.systems.len() {
-                let sys = match candidate.checked_sub(1) {
-                    None => match &owner {
-                        Some(sys) => Arc::clone(sys),
-                        None => continue,
-                    },
-                    Some(_) if !has_watchers => break,
-                    Some(i) => {
-                        let sys = &self.registry.systems[i];
-                        if sys.slot() == tc.slot || !sys.watches_slot(tc.slot) {
-                            continue;
-                        }
-                        Arc::clone(sys)
-                    }
-                };
+            let mut dispatch_sys = |this: &mut Self, sys: &Arc<dyn WebTableSystem>, own: bool| {
                 let slot = sys.slot();
-                let own = slot == tc.slot;
                 let detached: &[NodeId] = if own { &[] } else { &tc.detached };
                 for (nid, mask) in tc.iter().chain(detached.iter().map(|&nid| (nid, 0))) {
                     if !own && !(store.is_live(nid) && store.has_slot(nid, slot)) {
@@ -386,14 +379,15 @@ impl WebStoreRenderer {
                     }
                     #[cfg(any(target_arch = "wasm32", test))]
                     if record_committed {
-                        self.retag_committed_scratch.insert((slot, nid));
+                        this.retag_committed_scratch.insert((slot, nid));
                     }
                     #[cfg(any(target_arch = "wasm32", test))]
                     let is_retagged = record_committed && retagged.contains(&nid);
                     #[cfg(not(any(target_arch = "wasm32", test)))]
                     let is_retagged = false;
-                    let mut ctx = self.commit_ctx(
+                    let mut ctx = this.commit_ctx(
                         slot,
+                        id_scope,
                         is_retagged,
                         #[cfg(target_arch = "wasm32")]
                         live_elements.and_then(|m| m.get(&nid)),
@@ -401,21 +395,47 @@ impl WebStoreRenderer {
                     sys.commit_node(&mut ctx, store, nid, if own { mask } else { 0 });
                     mutations += 1;
                 }
+            };
+            if let Some(ref sys) = owner {
+                dispatch_sys(self, sys, true);
+            }
+            if watchers != 0 {
+                if watchers.is_power_of_two() {
+                    let slot = TableSlot(watchers.trailing_zeros() as u8);
+                    if let Some(sys) = self.registry.get(slot).cloned() {
+                        dispatch_sys(self, &sys, false);
+                    }
+                } else {
+                    let mut rem = watchers;
+                    let len = self.registry.len();
+                    for i in 0..len {
+                        let slot = self.registry.order_slots()[i];
+                        let bit = slot.bit();
+                        if (rem & bit) != 0 {
+                            rem &= !bit;
+                            if let Some(sys) = self.registry.get(slot).cloned() {
+                                dispatch_sys(self, &sys, false);
+                            }
+                            if rem == 0 {
+                                break;
+                            }
+                        }
+                    }
+                }
             }
         }
         mutations
     }
 
     /// Unified Step 1 -> 2 -> 2a -> 2b plugin commit orchestrator shared by `wasm32` live DOM
-    /// retag and native/wasm32 unit tests via [`ctx::RetagElementSink`]. Step 2a replays the
-    /// FINAL mirrors onto retagged elements, so Step-2 retractions (`remove_attr`,
-    /// `forget_attr`) are never undone by a replay of the previous frame's state, and values
-    /// Steps 1-2 already wrote onto the fresh element are not written twice.
+    /// retag and native/wasm32 unit tests via [`ctx::RetagElementSink`].
     #[cfg(any(target_arch = "wasm32", test))]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn commit_plugins_active_with<E: ctx::RetagElementSink>(
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
+        id_scope: Option<&str>,
         #[cfg(target_arch = "wasm32")] live_dom: Option<&HashMap<NodeId, web_sys::Element>>,
         retag_live: Option<&HashMap<NodeId, E>>,
         retagged: &[NodeId],
@@ -424,12 +444,14 @@ impl WebStoreRenderer {
         let written_after = self.write_seq;
         let mut mutations = self.detach_plugins_step1(
             changes,
+            id_scope,
             #[cfg(target_arch = "wasm32")] live_dom,
         );
         let active_retagged: &[NodeId] = if retag_live.is_some() { retagged } else { &[] };
         mutations += self.commit_plugins_step2(
             store,
             changes,
+            id_scope,
             active_retagged,
             #[cfg(target_arch = "wasm32")] live_dom,
         );
@@ -483,19 +505,20 @@ impl WebStoreRenderer {
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
+        id_scope: Option<&str>,
         #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
         #[cfg(target_arch = "wasm32")] retagged: &[NodeId],
     ) -> u32 {
         #[cfg(target_arch = "wasm32")]
         {
-            self.commit_plugins_active_with(store, changes, live_elements, live_elements, retagged, |sys, nid, el| {
+            self.commit_plugins_active_with(store, changes, id_scope, live_elements, live_elements, retagged, |sys, nid, el| {
                 sys.sync_retagged_element(store, nid, el);
             })
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let mut mutations = self.detach_plugins_step1(changes);
-            mutations += self.commit_plugins_step2(store, changes, #[cfg(test)] &[]);
+            let mut mutations = self.detach_plugins_step1(changes, id_scope);
+            mutations += self.commit_plugins_step2(store, changes, id_scope, #[cfg(test)] &[]);
             mutations
         }
     }
@@ -504,17 +527,20 @@ impl WebStoreRenderer {
         &mut self,
         store: &NodeStore,
         changes: &ChangeSet,
+        id_scope: Option<&str>,
         #[cfg(target_arch = "wasm32")] live_elements: Option<&HashMap<NodeId, web_sys::Element>>,
         #[cfg(target_arch = "wasm32")] retagged: &[NodeId],
     ) -> u32 {
         self.remove_plugins(
             changes,
+            id_scope,
             #[cfg(target_arch = "wasm32")]
             live_elements,
         );
         self.commit_plugins_active(
             store,
             changes,
+            id_scope,
             #[cfg(target_arch = "wasm32")]
             live_elements,
             #[cfg(target_arch = "wasm32")]
@@ -539,6 +565,7 @@ impl StoreBackend for WebStoreRenderer {
         mutations += self.commit_plugins(
             store,
             changes,
+            None,
             #[cfg(target_arch = "wasm32")]
             None,
             #[cfg(target_arch = "wasm32")]
@@ -561,9 +588,8 @@ impl StoreBackend for WebStoreRenderer {
         self.plugin_attrs.clear();
         self.plugin_inner_html.clear();
         self.plugin_inline_css.clear();
-        self.slot_attrs.clear();
+        self.slot_data.clear();
         self.inner_html_owner.clear();
-        self.slot_inline_css.clear();
         self.write_seq = 0;
         #[cfg(any(target_arch = "wasm32", test))]
         self.retag_committed_scratch.clear();
@@ -588,8 +614,6 @@ pub struct DomOverlayCommitCtx<'a> {
     pub mount_root: Option<&'a web_sys::Element>,
     #[cfg(target_arch = "wasm32")]
     pub live_elements: &'a HashMap<NodeId, web_sys::Element>,
-    #[cfg(target_arch = "wasm32")]
-    pub renderer: &'a WebStoreRenderer,
 }
 
 /// Optional post-commit DOM overlay hook (e.g. visual layout inspector).

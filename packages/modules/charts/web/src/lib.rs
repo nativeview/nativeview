@@ -11,7 +11,7 @@ use core::fmt::Write as _;
 use nve_abi::ColorRgba;
 use nve_backend_web::css::{WriteCss, format_content_class};
 use nve_backend_web::html::write_attr;
-use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_charts::{Chart, ChartKind, ChartPalette, ChartSpec, write_web_svg_inner};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{Accessibility, Layout};
@@ -107,8 +107,16 @@ impl WebTableSystem for ChartWebSystem {
         115
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER | WebTableCaps::STYLE
+    }
+
     fn owns_children(&self) -> bool {
         true
+    }
+
+    fn watched_slots(&self) -> nve_store::TableSet {
+        nve_store::TableSet(Accessibility::slot().bit() | Layout::slot().bit())
     }
 
     fn watches_slot(&self, slot: TableSlot) -> bool {
@@ -197,7 +205,7 @@ impl WebTableSystem for ChartWebSystem {
             let (w, h) = Self::resolve_viewbox(store, node, spec.kind());
             let mut prefix = String::with_capacity(40);
             let _ = write!(prefix, "<svg viewBox=\"0 0 {w:.0} {h:.0}\"");
-            if ctx.inner_html.get(&node).is_some_and(|s| s.starts_with(&prefix)) {
+            if ctx.current_inner_html(node).is_some_and(|s| s.starts_with(&prefix)) {
                 return;
             }
         }

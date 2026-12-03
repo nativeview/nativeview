@@ -207,13 +207,25 @@ impl ReplaySink for DisplayListSink<'_> {
                 radius,
                 inherited_text_color,
                 plugin_epoch,
-            } => self.ops.push(PaintOp::Plugin {
-                node_id,
-                rect: translate_rect(local_rect, wx, wy),
-                radius,
-                inherited_text_color,
-                plugin_epoch,
-            }),
+                phase,
+            } => match phase {
+                crate::table_system::SkiaPaintPhase::BeforeBorders => {
+                    self.ops.push(PaintOp::PluginBeforeBorders {
+                        node_id,
+                        rect: translate_rect(local_rect, wx, wy),
+                        radius,
+                        inherited_text_color,
+                        plugin_epoch,
+                    })
+                }
+                crate::table_system::SkiaPaintPhase::Foreground => self.ops.push(PaintOp::Plugin {
+                    node_id,
+                    rect: translate_rect(local_rect, wx, wy),
+                    radius,
+                    inherited_text_color,
+                    plugin_epoch,
+                }),
+            },
         }
     }
 

@@ -16,7 +16,6 @@ use nve_layout::{InspectorFlags, InspectorHeatTracker, SceneDirtyKind};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
-use nve_backend_web::WebStoreRenderer;
 
 use view::{
     element_at_point, find_nve_element, make_btn, make_div, now_ms, owner_doc_and_win,
@@ -479,7 +478,7 @@ impl WebInspectorOverlay {
         flags: InspectorFlags,
         sc_candidates: &[NodeId],
         live_elements: &HashMap<NodeId, web_sys::Element>,
-        renderer: &WebStoreRenderer,
+        node_flushes: &[(NodeId, u64, u64)],
         heat: &InspectorHeatTracker,
         node_count: usize,
         commit_us: u64,
@@ -530,8 +529,8 @@ impl WebInspectorOverlay {
             let box_read = box_target.as_ref().and_then(|el| {
                 let read = st.read_box_model(el)?;
                 let flushes = nve_backend_web::key_events::parse_dom_node_id(&read.nid)
-                    .and_then(|nid| renderer.realized(nid))
-                    .map(|r| r.full_style_flushes + r.composite_fast_flushes);
+                    .and_then(|nid| node_flushes.get(nid.index()).filter(|&&(o, _, _)| o == nid))
+                    .map(|&(_, count, _)| count);
                 Some((read, flushes))
             });
 

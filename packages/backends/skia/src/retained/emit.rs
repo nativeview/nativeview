@@ -23,7 +23,7 @@ use super::property_tree::{
 use super::sync::SkiaStackingStyleSource;
 use crate::frame_hook::SkiaFrameHooks;
 use crate::image_cache::ImageCache;
-use crate::table_system::SkiaTableRegistry;
+use crate::table_system::{SkiaPaintPhase, SkiaTableRegistry};
 use crate::text::CosmicTextEngine;
 use crate::text_cache::{canonical_f32, normalize_text_align};
 use crate::TextFocusState;
@@ -285,6 +285,18 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             }
         }
 
+        let active_plugins = self.table_registry.active_mask(self.store, id);
+        if (active_plugins & self.table_registry.before_borders_mask()) != 0 {
+            arenas.ops.push(LocalPaintOp::Plugin {
+                node_id: id,
+                local_rect,
+                radius,
+                inherited_text_color: Rgba::from(resolved_text.text_color),
+                plugin_epoch,
+                phase: SkiaPaintPhase::BeforeBorders,
+            });
+        }
+
         if let Some(shadows) = shadow_view {
             for sh in shadows.iter().filter(|sh| sh.inset) {
                 arenas.ops.push(LocalPaintOp::DrawShadow {
@@ -390,18 +402,14 @@ impl<L: StoreLayoutEngine> SceneSyncEnv<'_, L> {
             }
         }
 
-        if self
-            .table_registry
-            .iter()
-            .iter()
-            .any(|sys| self.store.has_slot(id, sys.slot()))
-        {
+        if (active_plugins & self.table_registry.foreground_mask()) != 0 {
             arenas.ops.push(LocalPaintOp::Plugin {
                 node_id: id,
                 local_rect,
                 radius,
                 inherited_text_color: Rgba::from(resolved_text.text_color),
                 plugin_epoch,
+                phase: SkiaPaintPhase::Foreground,
             });
         }
 

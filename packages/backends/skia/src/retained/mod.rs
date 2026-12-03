@@ -320,7 +320,7 @@ impl CompositorScene {
         let mut kind = self.classify_commit(
             changes,
             vp_changed || layout_ran,
-            !env.table_registry.iter().is_empty(),
+            !env.table_registry.is_empty(),
             env.frame_hooks,
         );
         if plugin_base_epoch_changed && kind != SceneDirtyKind::LayoutOrTree {

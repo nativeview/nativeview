@@ -51,6 +51,10 @@ impl SkiaTableSystem for ProgressSkiaSystem {
         true
     }
 
+    fn may_be_time_varying(&self) -> bool {
+        true
+    }
+
     fn is_time_varying(&self, store: &NodeStore, node: NodeId) -> bool {
         store
             .try_row::<Progress>(node)

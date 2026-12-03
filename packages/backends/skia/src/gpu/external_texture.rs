@@ -35,7 +35,7 @@ use super::renderer_cache::SkiaRendererCaches;
 use super::skia_image::{compute_ctm_sampling_flags, resolve_skia_sampling};
 use super::skia_primitives::{apply_clip, rect_is_valid};
 use super::SkiaPluginContext;
-use crate::table_system::{ExternalTextureBinding, PluginTextCtx};
+use crate::table_system::{ExternalTextureBinding, PluginTextCtx, SkiaPaintPhase};
 use crate::text::CosmicTextEngine;
 use skia_safe::FontMgr;
 
@@ -475,43 +475,41 @@ impl ExternalTextureCache {
     }
 }
 
-/// Dispatches `LocalPaintOp::Plugin` / `PaintOp::Plugin`: when no external-texture system is
-/// registered, takes one predicted `false` branch straight to `PluginPictureCache`.
+/// Dispatches `LocalPaintOp::Plugin` / `PaintOp::Plugin`: uses precomputed `u128` bitmasks so
+/// nodes with no external-texture plugin go straight to `PluginPictureCache` in one mask check.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_plugin_op(
     canvas: &Canvas, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
     caches: &mut SkiaRendererCaches, image_paint: &Paint, node_id: NodeId,
-    plugin_epoch: u64, rect: LayoutRect, radius: f32, inherited_text_color: Rgba,
-    context_tag: u32, plugins: SkiaPluginContext<'_>,
+    plugin_epoch: u64, phase: SkiaPaintPhase, rect: LayoutRect, radius: f32,
+    inherited_text_color: Rgba, context_tag: u32, plugins: SkiaPluginContext<'_>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     mut direct_context: Option<&mut DirectContext>,
 ) {
     let (store, registry) = plugins;
-    let draw_pictures = |c: &mut SkiaRendererCaches| {
+    let draw_pictures = |c: &mut SkiaRendererCaches, paint_mask: u128| {
         let mut tc = PluginTextCtx { font_mgr, text_engine, base_typefaces: &mut c.base_typefaces, shaped_scratch: &mut c.shaped_scratch, typeface_hits: &mut c.stats.typeface_hits, typeface_misses: &mut c.stats.typeface_misses };
-        c.plugins.draw(canvas, node_id, plugin_epoch, rect, inherited_text_color, plugins, Some(&mut tc));
+        c.plugins.draw(canvas, node_id, plugin_epoch, phase, paint_mask, rect, inherited_text_color, plugins, Some(&mut tc));
     };
-    if !registry.has_external_texture_systems() {
-        draw_pictures(caches);
+    let phase_mask = registry.active_phase_mask(store, node_id, phase);
+    let ext_mask = phase_mask & registry.external_texture_mask();
+    if ext_mask == 0 {
+        draw_pictures(caches, phase_mask);
         return;
     }
-    let mut has_paint_plugin = false;
-    for sys in registry.attached(store, node_id) {
-        if sys.is_external_texture_system() {
-            if let Some(binding) = sys.external_texture(store, node_id) {
-                draw_external_texture(
-                    canvas, caches, image_paint, rect, radius, registry.external_frames(),
-                    binding, context_tag,
-                    #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
-                    direct_context.as_deref_mut(),
-                );
-            }
-        } else {
-            has_paint_plugin = true;
+    registry.for_each_in_mask(ext_mask, |sys| {
+        if let Some(binding) = sys.external_texture(store, node_id) {
+            draw_external_texture(
+                canvas, caches, image_paint, rect, radius, registry.external_frames(),
+                binding, context_tag,
+                #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
+                direct_context.as_deref_mut(),
+            );
         }
-    }
-    if has_paint_plugin {
-        draw_pictures(caches);
+    });
+    let paint_mask = phase_mask & !ext_mask;
+    if paint_mask != 0 {
+        draw_pictures(caches, paint_mask);
     }
 }
 

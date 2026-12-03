@@ -1,7 +1,7 @@
 //! Per-commit mutable context ([`WebSystemCommitCtx`]) passed into [`super::WebTableSystem`] hooks.
 
 use nve_abi::hash::HashMap;
-use nve_store::{EventBatchBuf, NodeId, TableSlot};
+use nve_store::{EventBatchBuf, IndexVec, NodeId, NodeIndex, TableSlot};
 
 #[cfg(any(target_arch = "wasm32", test))]
 use crate::table_system::WebStoreRenderer;
@@ -41,11 +41,14 @@ impl WebStoreRenderer {
     /// Queues [`super::WebTableSystem::sync_connected`] for every plugin table on `node` (its
     /// element was retagged, so imperative state such as the top layer must be re-applied).
     pub(crate) fn queue_connected_sync_node(&mut self, store: &nve_store::NodeStore, node: NodeId) {
-        for sys in self.registry.iter() {
-            if store.has_slot(node, sys.slot()) {
-                self.connected_sync.push((sys.slot(), node));
-            }
+        let active = self.registry.active_mask(store, node);
+        if active == 0 {
+            return;
         }
+        let connected_sync = &mut self.connected_sync;
+        self.registry.for_each_in_mask(active, |sys| {
+            connected_sync.push((sys.slot(), node));
+        });
     }
 
     /// [`Self::queue_connected_sync_node`] for `root` and every descendant not yet visited during
@@ -58,7 +61,7 @@ impl WebStoreRenderer {
         store: &nve_store::NodeStore,
         root: NodeId,
     ) -> usize {
-        if self.registry.iter().is_empty() || !self.connected_visited.insert(root) {
+        if self.registry.is_empty() || !self.connected_visited.insert(root) {
             return 0;
         }
         let mut stack = std::mem::take(&mut self.connected_stack);
@@ -132,17 +135,120 @@ pub(crate) struct OwnedInlineCss {
     pub(crate) seq: u64,
 }
 
+pub(crate) struct NodeSlotAttrs { pub(crate) slot: TableSlot, pub(crate) attrs: Vec<OwnedAttr> }
+pub(crate) struct NodeSlotInlineCss { pub(crate) slot: TableSlot, pub(crate) css: OwnedInlineCss }
+
+#[derive(Default)]
+pub(crate) struct NodeSlotData {
+    pub(crate) owner: NodeId,
+    pub(crate) attrs: Vec<NodeSlotAttrs>,
+    pub(crate) inline_css: Vec<NodeSlotInlineCss>,
+}
+
+/// Dense `NodeIndex`-indexed per-slot plugin attribute and inline-CSS ownership storage
+/// (zero `HashMap<(NodeId, TableSlot), ...>`, `[INV:zero-overhead-component-dispatch]`).
+#[derive(Default)]
+pub(crate) struct DenseNodeSlotStore { nodes: IndexVec<NodeIndex, NodeSlotData> }
+
+impl DenseNodeSlotStore {
+    #[inline] fn get(&self, node: NodeId) -> Option<&NodeSlotData> { self.nodes.get(node.node_index()).filter(|d| d.owner == node) }
+    #[inline] fn get_mut(&mut self, node: NodeId) -> Option<&mut NodeSlotData> { self.nodes.get_mut(node.node_index()).filter(|d| d.owner == node) }
+    #[inline] pub(crate) fn clear(&mut self) { self.nodes.truncate(0); }
+
+    #[inline]
+    fn entry_mut(&mut self, node: NodeId) -> &mut NodeSlotData {
+        let idx = node.node_index();
+        while self.nodes.len() <= idx.as_usize() { self.nodes.push(NodeSlotData::default()); }
+        let d = &mut self.nodes[idx];
+        if d.owner != node { d.owner = node; d.attrs.clear(); d.inline_css.clear(); }
+        d
+    }
+
+    #[inline]
+    pub(crate) fn clear_node(&mut self, node: NodeId) {
+        if let Some(d) = self.get_mut(node) { d.owner = NodeId::NULL; d.attrs.clear(); d.inline_css.clear(); }
+    }
+
+    #[inline] fn attrs_of(&self, node: NodeId, slot: TableSlot) -> Option<&[OwnedAttr]> { self.get(node)?.attrs.iter().find(|e| e.slot == slot).map(|e| e.attrs.as_slice()) }
+    #[inline] fn attrs_mut(&mut self, node: NodeId, slot: TableSlot) -> Option<&mut Vec<OwnedAttr>> { self.get_mut(node)?.attrs.iter_mut().find(|e| e.slot == slot).map(|e| &mut e.attrs) }
+
+    #[inline]
+    fn attrs_or_insert(&mut self, node: NodeId, slot: TableSlot) -> &mut Vec<OwnedAttr> {
+        let d = self.entry_mut(node);
+        if let Some(pos) = d.attrs.iter().position(|e| e.slot == slot) { return &mut d.attrs[pos].attrs; }
+        d.attrs.push(NodeSlotAttrs { slot, attrs: Vec::new() });
+        &mut d.attrs.last_mut().expect("pushed").attrs
+    }
+
+    #[inline]
+    fn remove_attrs(&mut self, node: NodeId, slot: TableSlot) -> Option<Vec<OwnedAttr>> {
+        let d = self.get_mut(node)?;
+        Some(d.attrs.swap_remove(d.attrs.iter().position(|e| e.slot == slot)?).attrs)
+    }
+
+    #[inline]
+    fn prune_empty_attrs(&mut self, node: NodeId, slot: TableSlot) {
+        if let Some(d) = self.get_mut(node)
+            && let Some(pos) = d.attrs.iter().position(|e| e.slot == slot && e.attrs.is_empty())
+        { d.attrs.swap_remove(pos); }
+    }
+
+    #[inline]
+    fn set_inline_css(&mut self, node: NodeId, slot: TableSlot, css: OwnedInlineCss) {
+        let d = self.entry_mut(node);
+        if let Some(e) = d.inline_css.iter_mut().find(|e| e.slot == slot) { e.css = css; }
+        else { d.inline_css.push(NodeSlotInlineCss { slot, css }); }
+    }
+
+    #[inline]
+    fn remove_inline_css(&mut self, node: NodeId, slot: TableSlot) -> Option<OwnedInlineCss> {
+        let d = self.get_mut(node)?;
+        Some(d.inline_css.swap_remove(d.inline_css.iter().position(|e| e.slot == slot)?).css)
+    }
+
+    #[inline]
+    fn find_latest_other_attr(&self, node: NodeId, cur: TableSlot, name: &str) -> Option<(String, u64)> {
+        self.get(node)?.attrs.iter().filter(|e| e.slot != cur)
+            .filter_map(|e| e.attrs.iter().find(|a| a.name == name))
+            .max_by_key(|a| a.seq).map(|a| (a.value.clone(), a.seq))
+    }
+
+    #[inline]
+    fn has_newer_other_attr(&self, node: NodeId, cur: TableSlot, name: &str, owned_seq: u64) -> bool {
+        self.get(node).is_some_and(|d| d.attrs.iter().filter(|e| e.slot != cur)
+            .any(|e| e.attrs.iter().any(|a| a.name == name && a.seq > owned_seq)))
+    }
+
+    #[inline]
+    fn find_latest_other_inline_css(&self, node: NodeId, cur: TableSlot) -> Option<(String, u64)> {
+        self.get(node)?.inline_css.iter().filter(|e| e.slot != cur && !e.css.css.is_empty())
+            .max_by_key(|e| e.css.seq).map(|e| (e.css.css.clone(), e.css.seq))
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[inline]
+    pub(crate) fn latest_attr_seq(&self, node: NodeId, name: &str) -> u64 {
+        self.get(node).map_or(0, |d| d.attrs.iter().flat_map(|e| e.attrs.iter().filter(|a| a.name == name)).map(|a| a.seq).max().unwrap_or(0))
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[inline]
+    pub(crate) fn latest_inline_css_seq(&self, node: NodeId) -> u64 {
+        self.get(node).map_or(0, |d| d.inline_css.iter().map(|e| e.css.seq).max().unwrap_or(0))
+    }
+}
+
 /// Context passed into [`super::WebTableSystem`] hooks during `commit` and command dispatch.
 pub struct WebSystemCommitCtx<'a> {
     pub attrs: &'a mut HashMap<NodeId, Vec<(String, String)>>,
-    pub inner_html: &'a mut HashMap<NodeId, String>,
+    pub(crate) inner_html: &'a mut HashMap<NodeId, String>,
     pub inline_css: &'a mut HashMap<NodeId, String>,
     pub events: &'a mut EventBatchBuf,
     pub(crate) current_slot: TableSlot,
     pub(crate) registry: &'a WebTableRegistry,
-    pub(crate) slot_attrs: &'a mut HashMap<(NodeId, TableSlot), Vec<OwnedAttr>>,
+    pub(crate) id_scope: Option<&'a str>,
+    pub(crate) slot_data: &'a mut DenseNodeSlotStore,
     pub(crate) inner_html_owner: &'a mut HashMap<NodeId, (TableSlot, u64)>,
-    pub(crate) slot_inline_css: &'a mut HashMap<(NodeId, TableSlot), OwnedInlineCss>,
     pub(crate) write_seq: &'a mut u64,
     #[cfg(target_arch = "wasm32")]
     pub live_element: Option<&'a web_sys::Element>,
@@ -152,45 +258,23 @@ pub struct WebSystemCommitCtx<'a> {
     pub(crate) connected_sync: &'a mut Vec<(TableSlot, NodeId)>,
 }
 
-impl WebSystemCommitCtx<'_> {
+impl<'a> WebSystemCommitCtx<'a> {
+    /// Returns the currently mirrored plugin `innerHTML` for `node`, if any.
+    #[inline]
+    pub fn current_inner_html(&self, node: NodeId) -> Option<&str> {
+        self.inner_html.get(&node).map(String::as_str)
+    }
+
+    /// Returns the owning surface's optional DOM `id` / ARIA IDREF / CSS anchor scope prefix.
+    #[inline]
+    pub fn id_scope(&self) -> Option<&'a str> {
+        self.id_scope
+    }
+
     #[inline]
     fn next_seq(&mut self) -> u64 {
         *self.write_seq += 1;
         *self.write_seq
-    }
-
-    #[inline]
-    fn other_slots(&self) -> impl Iterator<Item = TableSlot> + '_ {
-        self.registry
-            .iter()
-            .iter()
-            .map(|sys| sys.slot())
-            .filter(|&slot| slot != self.current_slot)
-    }
-
-    #[inline]
-    fn find_latest_other_slot_attr(&self, node: NodeId, name: &str) -> Option<(String, u64)> {
-        self.other_slots()
-            .filter_map(|slot| self.slot_attrs.get(&(node, slot)))
-            .filter_map(|list| list.iter().find(|e| e.name == name))
-            .max_by_key(|e| e.seq)
-            .map(|e| (e.value.clone(), e.seq))
-    }
-
-    #[inline]
-    fn has_newer_other_slot_attr(&self, node: NodeId, name: &str, owned_seq: u64) -> bool {
-        self.other_slots()
-            .filter_map(|slot| self.slot_attrs.get(&(node, slot)))
-            .any(|list| list.iter().any(|e| e.name == name && e.seq > owned_seq))
-    }
-
-    #[inline]
-    fn find_latest_other_slot_inline_css(&self, node: NodeId) -> Option<(String, u64)> {
-        self.other_slots()
-            .filter_map(|slot| self.slot_inline_css.get(&(node, slot)))
-            .filter(|entry| !entry.css.is_empty())
-            .max_by_key(|entry| entry.seq)
-            .map(|entry| (entry.css.clone(), entry.seq))
     }
 
     #[inline]
@@ -225,7 +309,7 @@ impl WebSystemCommitCtx<'_> {
 
     #[inline]
     fn restore_or_remove_attr(&mut self, node: NodeId, name: &str, removed_seq: u64) {
-        match self.find_latest_other_slot_attr(node, name) {
+        match self.slot_data.find_latest_other_attr(node, self.current_slot, name) {
             Some((_, max_seq)) if max_seq > removed_seq => {}
             Some((fallback, _)) => self.write_effective_attr(node, name, &fallback),
             None => {
@@ -240,7 +324,7 @@ impl WebSystemCommitCtx<'_> {
 
     #[inline]
     fn restore_or_remove_inline_css(&mut self, node: NodeId, removed_seq: u64) {
-        match self.find_latest_other_slot_inline_css(node) {
+        match self.slot_data.find_latest_other_inline_css(node, self.current_slot) {
             Some((_, max_seq)) if max_seq > removed_seq => {}
             Some((fallback, _)) => {
                 #[cfg(target_arch = "wasm32")]
@@ -267,18 +351,18 @@ impl WebSystemCommitCtx<'_> {
         if !self.is_retagged
             && name.starts_with("data-")
             && let Some(owned_seq) = self
-                .slot_attrs
-                .get(&(node, self.current_slot))
+                .slot_data
+                .attrs_of(node, self.current_slot)
                 .and_then(|o| o.iter().find(|e| e.name == name && e.value == value))
                 .map(|e| e.seq)
             && self.attrs.get(&node).is_some_and(|l| l.iter().any(|(k, v)| k == name && v == value))
-            && !self.has_newer_other_slot_attr(node, name, owned_seq)
+            && !self.slot_data.has_newer_other_attr(node, self.current_slot, name, owned_seq)
         {
             return;
         }
         let seq = self.next_seq();
         self.write_effective_attr(node, name, value);
-        let owned = self.slot_attrs.entry((node, self.current_slot)).or_default();
+        let owned = self.slot_data.attrs_or_insert(node, self.current_slot);
         if let Some(entry) = owned.iter_mut().find(|e| e.name == name) {
             entry.value.clear();
             entry.value.push_str(value);
@@ -290,18 +374,15 @@ impl WebSystemCommitCtx<'_> {
 
     pub fn remove_attr(&mut self, node: NodeId, name: &str) {
         let removed_seq = {
-            let Some(owned) = self.slot_attrs.get_mut(&(node, self.current_slot)) else {
+            let Some(owned) = self.slot_data.attrs_mut(node, self.current_slot) else {
                 return;
             };
             let Some(pos) = owned.iter().position(|e| e.name == name) else {
                 return;
             };
-            let removed = owned.swap_remove(pos);
-            if owned.is_empty() {
-                self.slot_attrs.remove(&(node, self.current_slot));
-            }
-            removed.seq
+            owned.swap_remove(pos).seq
         };
+        self.slot_data.prune_empty_attrs(node, self.current_slot);
         self.restore_or_remove_attr(node, name, removed_seq);
     }
 
@@ -309,8 +390,7 @@ impl WebSystemCommitCtx<'_> {
     /// `keep(attr_name)` returns `false`, restoring any value still owned by another plugin slot.
     pub fn retain_slot_attrs(&mut self, node: NodeId, mut keep: impl FnMut(&str) -> bool) {
         let mut to_remove: Vec<(String, u64)> = Vec::new();
-        let mut empty = false;
-        if let Some(owned) = self.slot_attrs.get_mut(&(node, self.current_slot)) {
+        if let Some(owned) = self.slot_data.attrs_mut(node, self.current_slot) {
             let mut i = 0;
             while i < owned.len() {
                 if keep(&owned[i].name) {
@@ -320,11 +400,8 @@ impl WebSystemCommitCtx<'_> {
                     to_remove.push((removed.name, removed.seq));
                 }
             }
-            empty = owned.is_empty();
         }
-        if empty {
-            self.slot_attrs.remove(&(node, self.current_slot));
-        }
+        self.slot_data.prune_empty_attrs(node, self.current_slot);
         for (removed, seq) in to_remove {
             self.restore_or_remove_attr(node, &removed, seq);
         }
@@ -374,7 +451,7 @@ impl WebSystemCommitCtx<'_> {
 
     pub fn set_inline_css(&mut self, node: NodeId, css: String) {
         if css.is_empty() {
-            let Some(removed) = self.slot_inline_css.remove(&(node, self.current_slot)) else {
+            let Some(removed) = self.slot_data.remove_inline_css(node, self.current_slot) else {
                 return;
             };
             self.restore_or_remove_inline_css(node, removed.seq);
@@ -384,8 +461,7 @@ impl WebSystemCommitCtx<'_> {
             if let Some(el) = self.live_element {
                 let _ = el.set_attribute("data-nve-mod-style", &css);
             }
-            self.slot_inline_css
-                .insert((node, self.current_slot), OwnedInlineCss { css: css.clone(), seq });
+            self.slot_data.set_inline_css(node, self.current_slot, OwnedInlineCss { css: css.clone(), seq });
             self.inline_css.insert(node, css);
         }
     }
@@ -411,17 +487,14 @@ impl WebSystemCommitCtx<'_> {
     /// never writes the stale value back. When an older write by another slot remains, the
     /// mirror falls back to it (mirror only: the live element stays plugin-owned).
     pub fn forget_attr(&mut self, node: NodeId, name: &str) {
-        let key = (node, self.current_slot);
         let mut removed_seq = None;
-        if let Some(owned) = self.slot_attrs.get_mut(&key) {
-            if let Some(i) = owned.iter().position(|e| e.name == name) {
-                removed_seq = Some(owned.swap_remove(i).seq);
-            }
-            if owned.is_empty() {
-                self.slot_attrs.remove(&key);
-            }
+        if let Some(owned) = self.slot_data.attrs_mut(node, self.current_slot)
+            && let Some(i) = owned.iter().position(|e| e.name == name)
+        {
+            removed_seq = Some(owned.swap_remove(i).seq);
         }
-        match self.find_latest_other_slot_attr(node, name) {
+        self.slot_data.prune_empty_attrs(node, self.current_slot);
+        match self.slot_data.find_latest_other_attr(node, self.current_slot, name) {
             None => self.remove_mirror_attr(node, name),
             Some((fallback, max_seq)) if removed_seq.is_some_and(|seq| max_seq < seq) => {
                 self.write_mirror_attr(node, name, &fallback);
@@ -451,13 +524,13 @@ impl WebSystemCommitCtx<'_> {
     /// Automatic cleanup when `current_slot` detaches from `node`: clears all attrs, `inner_html`,
     /// and `inline_css` owned by `current_slot` and restores any values still owned by other slots.
     pub(crate) fn cleanup_current_slot(&mut self, node: NodeId) {
-        if let Some(owned) = self.slot_attrs.remove(&(node, self.current_slot)) {
+        if let Some(owned) = self.slot_data.remove_attrs(node, self.current_slot) {
             for attr in owned {
                 self.restore_or_remove_attr(node, &attr.name, attr.seq);
             }
         }
         self.clear_inner_html(node);
-        if let Some(removed) = self.slot_inline_css.remove(&(node, self.current_slot)) {
+        if let Some(removed) = self.slot_data.remove_inline_css(node, self.current_slot) {
             self.restore_or_remove_inline_css(node, removed.seq);
         }
     }
@@ -501,14 +574,14 @@ impl crate::table_system::WebStoreRenderer {
             };
             if let Some(attrs) = self.plugin_attrs.get(&nid) {
                 for (k, v) in attrs {
-                    if self.latest_attr_seq(nid, k) <= written_after {
+                    if self.slot_data.latest_attr_seq(nid, k) <= written_after {
                         el.set_attr(k, v);
                     }
                 }
             }
             if let Some(css) = self.plugin_inline_css.get(&nid)
                 && !css.is_empty()
-                && self.latest_inline_css_seq(nid) <= written_after
+                && self.slot_data.latest_inline_css_seq(nid) <= written_after
             {
                 el.set_attr("data-nve-mod-style", css);
             }
@@ -522,28 +595,7 @@ impl crate::table_system::WebStoreRenderer {
 
     #[cfg(test)]
     pub(crate) fn latest_attr_seq_for_test(&self, node: NodeId, name: &str) -> u64 {
-        self.latest_attr_seq(node, name)
-    }
-
-    fn latest_attr_seq(&self, node: NodeId, name: &str) -> u64 {
-        self.registry
-            .iter()
-            .iter()
-            .filter_map(|sys| self.slot_attrs.get(&(node, sys.slot())))
-            .flat_map(|owned| owned.iter().filter(|e| e.name == name))
-            .map(|e| e.seq)
-            .max()
-            .unwrap_or(0)
-    }
-
-    fn latest_inline_css_seq(&self, node: NodeId) -> u64 {
-        self.registry
-            .iter()
-            .iter()
-            .filter_map(|sys| self.slot_inline_css.get(&(node, sys.slot())))
-            .map(|e| e.seq)
-            .max()
-            .unwrap_or(0)
+        self.slot_data.latest_attr_seq(node, name)
     }
 }
 
@@ -561,11 +613,12 @@ pub(crate) fn dispatch_retagged_sync<E>(
         let Some(el) = live.get(&nid) else {
             continue;
         };
-        for sys in registry.iter() {
+        let active = registry.active_mask(store, nid);
+        registry.for_each_in_mask(active, |sys| {
             let slot = sys.slot();
-            if store.has_slot(nid, slot) && !committed.contains(&(slot, nid)) {
+            if !committed.contains(&(slot, nid)) {
                 on_sync(sys.as_ref(), nid, el);
             }
-        }
+        });
     }
 }

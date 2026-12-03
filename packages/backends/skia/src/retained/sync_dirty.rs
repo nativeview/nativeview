@@ -585,33 +585,37 @@ impl CompositorScene {
         {
             return false;
         }
+        let has_bb = env.table_registry.before_borders_mask() != 0;
         for &id in &self.dirty_nodes_scratch {
-            let Some(cidx) = self.live_chunk_idx(id) else {
-                return false;
-            };
+            let Some(cidx) = self.live_chunk_idx(id) else { return false };
             let meta = self.chunks[cidx.index()];
-            let Some(last) = meta
-                .op_len
-                .checked_sub(1)
-                .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
-            else {
-                return false;
+            let found = if !has_bb {
+                meta.op_len
+                    .checked_sub(1)
+                    .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
+                    .is_some_and(|op| matches!(*op, LocalPaintOp::Plugin { node_id, .. } if node_id == id))
+            } else {
+                let (s, e) = (meta.op_start as usize, (meta.op_start as usize).saturating_add(meta.op_len as usize));
+                self.arenas.ops.get(s..e).is_some_and(|ops| {
+                    ops.iter().any(|op| matches!(*op, LocalPaintOp::Plugin { node_id, .. } if node_id == id))
+                })
             };
-            if !matches!(*last, LocalPaintOp::Plugin { node_id, .. } if node_id == id) {
-                return false;
-            }
+            if !found { return false; }
         }
         for i in 0..self.dirty_nodes_scratch.len() {
             let id = self.dirty_nodes_scratch[i];
-            let Some(cidx) = self.live_chunk_idx(id) else {
-                continue;
-            };
+            let Some(cidx) = self.live_chunk_idx(id) else { continue };
             let epoch = env.plugin_epoch_of(id);
             let meta = &mut self.chunks[cidx.index()];
             meta.plugin_epoch = epoch;
-            let op_idx = meta.op_start as usize + meta.op_len as usize - 1;
-            if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[op_idx] {
-                *plugin_epoch = epoch;
+            if !has_bb {
+                if let LocalPaintOp::Plugin { plugin_epoch, .. } = &mut self.arenas.ops[meta.op_start as usize + meta.op_len as usize - 1] {
+                    *plugin_epoch = epoch;
+                }
+            } else if let Some(ops) = self.arenas.ops.get_mut(meta.op_start as usize..(meta.op_start as usize).saturating_add(meta.op_len as usize)) {
+                for op in ops {
+                    if let LocalPaintOp::Plugin { node_id, plugin_epoch, .. } = op && *node_id == id { *plugin_epoch = epoch; }
+                }
             }
             self.stats.chunks_emitted += 1;
         }

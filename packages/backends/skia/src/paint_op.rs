@@ -73,6 +73,13 @@ pub enum PaintOp {
         sampling: ImageSampling,
         resolved: Option<ImageSlotHandle>,
     },
+    PluginBeforeBorders {
+        node_id: NodeId,
+        rect: LayoutRect,
+        radius: f32,
+        inherited_text_color: Rgba,
+        plugin_epoch: u64,
+    },
     Plugin {
         node_id: NodeId,
         rect: LayoutRect,

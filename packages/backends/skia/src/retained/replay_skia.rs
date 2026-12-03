@@ -391,6 +391,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 radius,
                 inherited_text_color,
                 plugin_epoch,
+                phase,
             } => {
                 if let Some(plugins) = self.plugins {
                     crate::gpu::external_texture::draw_plugin_op(
@@ -401,6 +402,7 @@ impl ReplaySink for SkiaReplaySink<'_> {
                         &self.paints.image,
                         node_id,
                         plugin_epoch,
+                        phase,
                         translate_rect(local_rect, wx, wy),
                         radius,
                         inherited_text_color,

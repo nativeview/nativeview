@@ -18,7 +18,7 @@ use nve_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle, ExternalTextureId,
 };
 use nve_store::lru::{FastBuildHasher, SlabLru};
-use nve_store::{NodeId, NodeStore, Rgba, TableSlot};
+use nve_store::{NodeId, NodeStore, Rgba, TableSet, TableSlot};
 use nve_tables::tables::{ImageFit, ImageSampling};
 use skia_safe::{Canvas, Color, FontMgr, Paint, PaintStyle, Path, Picture};
 
@@ -214,6 +214,16 @@ pub(crate) fn draw_shaped_or_bitmap(
     }
 }
 
+/// Paint phase within a node's local op sequence where a [`SkiaTableSystem`] draws.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum SkiaPaintPhase {
+    /// Paints after backgrounds/images and strictly behind inset shadows, borders, and children.
+    BeforeBorders,
+    /// Paints in CSS Appendix E Step 7 foreground order (after borders and text).
+    #[default]
+    Foreground,
+}
+
 /// Uniform capability plugin trait: plugins draw natively through the Skia API.
 pub trait SkiaTableSystem: Send + Sync + 'static {
     /// Table slot handled by this plugin (e.g. `Svg::slot()`, `Canvas::slot()`).
@@ -227,6 +237,11 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// must draw only raster or lazy images (no GPU texture-backed images: pictures outlive GPU
     /// contexts).
     fn paint(&self, store: &NodeStore, node: NodeId, target: &PluginCanvas<'_>) -> bool;
+
+    /// Paint phase for this plugin (`BeforeBorders` vs `Foreground`). Defaults to `Foreground`.
+    fn paint_phase(&self) -> SkiaPaintPhase {
+        SkiaPaintPhase::Foreground
+    }
 
     /// Returns `true` when this plugin supplies live external textures via
     /// [`Self::external_texture`]. Static Skia plugins leave the default `false` so
@@ -251,6 +266,15 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
         false
     }
 
+    /// Declarative bitset of other table slots whose changes (including attach/detach) must
+    /// invalidate cached pictures for nodes carrying this plugin's table.
+    ///
+    /// [`SkiaTableRegistry::register`] unions this bitset with [`Self::watches_slot`] probes so
+    /// existing plugins implementing either hook populate `watches_slot_masks` identically.
+    fn watched_slots(&self) -> TableSet {
+        TableSet::EMPTY
+    }
+
     /// Returns `true` when changes to another table `slot` (including attach/detach) must
     /// invalidate cached pictures for nodes carrying this plugin's table.
     fn watches_slot(&self, _slot: TableSlot) -> bool { false }
@@ -259,9 +283,21 @@ pub trait SkiaTableSystem: Send + Sync + 'static {
     /// cached pictures for nodes carrying this plugin's table.
     fn invalidates_on_children(&self) -> bool { false }
 
+    /// System-level prefilter indicating [`Self::is_time_varying`] may return `true` for some
+    /// nodes. Static plugins leave this `false` so warm `PluginPictureCache` hits pay a single
+    /// bitmask test with zero vtable calls.
+    fn may_be_time_varying(&self) -> bool { false }
+
     /// Returns `true` when [`Self::paint`] depends on live wall-clock time for `node` and must
     /// bypass `PluginPictureCache` so every frame paints fresh output without caching stale state.
+    ///
+    /// Systems overriding this MUST also return `true` from [`Self::may_be_time_varying`].
     fn is_time_varying(&self, _store: &NodeStore, _node: NodeId) -> bool { false }
+
+    /// Table-major commit preparation hook invoked once per commit when this plugin's table has
+    /// dirty (`dirty`) or `detached` owners in `ChangeSet`.
+    fn prepare_batch(&self, _store: &NodeStore, _dirty: &[NodeId], _detached: &[NodeId]) {}
+
     /// Cleans up per-node plugin state when `node` detaches this table or is removed.
     fn remove_node(&self, _node: NodeId) {}
 
@@ -333,127 +369,202 @@ impl RemovedNodeLog {
     }
 }
 
-/// Registry of [`SkiaTableSystem`] plugins installed on a Skia renderer.
+/// Zero-allocation iterator over registered [`SkiaTableSystem`]s in registration (paint) order.
+pub struct SkiaTableSystemsIter<'a> {
+    slots: &'a [Option<Arc<dyn SkiaTableSystem>>; 128],
+    order: std::slice::Iter<'a, TableSlot>,
+}
+impl SkiaTableSystemsIter<'_> {
+    #[inline] pub fn is_empty(&self) -> bool { self.order.len() == 0 }
+}
+impl<'a> Iterator for SkiaTableSystemsIter<'a> {
+    type Item = &'a Arc<dyn SkiaTableSystem>;
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.order.find_map(|s| self.slots[usize::from(s.0)].as_ref())
+    }
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) { self.order.size_hint() }
+}
+impl ExactSizeIterator for SkiaTableSystemsIter<'_> {}
+
+/// Zero-allocation iterator over plugins matching a `u128` mask in registration paint order.
+pub struct SkiaMaskedSystemsIter<'a> { registry: &'a SkiaTableRegistry, remaining: u128, order_idx: usize }
+impl<'a> Iterator for SkiaMaskedSystemsIter<'a> {
+    type Item = &'a Arc<dyn SkiaTableSystem>;
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 { return None; }
+        if self.remaining.is_power_of_two() {
+            let idx = self.remaining.trailing_zeros() as usize;
+            self.remaining = 0;
+            return self.registry.slots[idx].as_ref();
+        }
+        while self.order_idx < usize::from(self.registry.order_len) {
+            let slot = self.registry.order[self.order_idx];
+            self.order_idx += 1;
+            let bit = slot.bit();
+            if (self.remaining & bit) != 0 {
+                self.remaining &= !bit;
+                if let Some(sys) = self.registry.slots[usize::from(slot.0)].as_ref() { return Some(sys); }
+            }
+        }
+        self.remaining = 0;
+        None
+    }
+}
+
+/// Slot-indexed registry of [`SkiaTableSystem`] plugins (`[INV:zero-overhead-component-dispatch]`).
 pub struct SkiaTableRegistry {
-    systems: Vec<Arc<dyn SkiaTableSystem>>,
+    slots: [Option<Arc<dyn SkiaTableSystem>>; 128],
+    order: [TableSlot; 128],
+    order_len: u8,
+    registered: u128,
+    may_be_time_varying: u128,
+    external_texture: u128,
+    before_borders: u128,
+    invalidates_on_children: u128,
+    watches_slot_masks: [u128; 128],
     external_frames: Arc<ExternalFrameRegistry>,
-    has_external_texture_systems: bool,
     generation: u64,
     removed: RemovedNodeLog,
 }
 
 impl Default for SkiaTableRegistry {
-    fn default() -> Self {
-        Self::new()
-    }
+    fn default() -> Self { Self::new() }
 }
 
 impl SkiaTableRegistry {
     pub fn new() -> Self {
         Self {
-            systems: Vec::new(),
+            slots: std::array::from_fn(|_| None),
+            order: [TableSlot(0); 128],
+            order_len: 0,
+            registered: 0,
+            may_be_time_varying: 0,
+            external_texture: 0,
+            before_borders: 0,
+            invalidates_on_children: 0,
+            watches_slot_masks: [0; 128],
             external_frames: Arc::new(ExternalFrameRegistry::new()),
-            has_external_texture_systems: false,
             generation: crate::next_plugin_epoch(),
             removed: RemovedNodeLog::new(),
         }
     }
 
-    /// Returns the [`ExternalFrameRegistry`] consulted for [`ExternalTextureBinding`] nodes.
-    #[inline]
-    pub fn external_frames(&self) -> &Arc<ExternalFrameRegistry> {
-        &self.external_frames
-    }
-
-    /// Replaces this registry's [`ExternalFrameRegistry`] with a shared host registry.
-    pub fn set_external_frames(&mut self, registry: Arc<ExternalFrameRegistry>) -> &mut Self {
-        self.external_frames = registry;
-        self
-    }
-
-    /// Registers an [`ExternalFrameSource`] onto this registry's [`ExternalFrameRegistry`].
-    pub fn register_external_frame_source(
-        &self,
-        source: Arc<dyn ExternalFrameSource>,
-    ) -> ExternalSourceHandle {
-        self.external_frames.register(source)
-    }
+    #[inline] pub fn external_frames(&self) -> &Arc<ExternalFrameRegistry> { &self.external_frames }
+    pub fn set_external_frames(&mut self, registry: Arc<ExternalFrameRegistry>) -> &mut Self { self.external_frames = registry; self }
+    pub fn register_external_frame_source(&self, source: Arc<dyn ExternalFrameSource>) -> ExternalSourceHandle { self.external_frames.register(source) }
 
     pub fn register<S: SkiaTableSystem>(&mut self, system: S) -> &mut Self {
         let slot = system.slot();
-        self.systems.retain(|s| s.slot() != slot);
-        self.systems.push(Arc::new(system));
-        self.has_external_texture_systems = self
-            .systems
-            .iter()
-            .any(|s| s.is_external_texture_system());
+        let bit = slot.bit();
+        if (self.registered & bit) != 0 {
+            let len = usize::from(self.order_len);
+            if let Some(pos) = self.order[..len].iter().position(|&s| s == slot) {
+                self.order.copy_within(pos + 1..len, pos);
+                self.order_len -= 1;
+            }
+            for mask in &mut self.watches_slot_masks { *mask &= !bit; }
+            self.may_be_time_varying &= !bit;
+            self.external_texture &= !bit;
+            self.before_borders &= !bit;
+            self.invalidates_on_children &= !bit;
+        }
+        let mut watched = system.watched_slots().raw();
+        for s in 0u8..128 {
+            if system.watches_slot(TableSlot(s)) { watched |= TableSlot(s).bit(); }
+        }
+        for w in TableSet(watched & !bit).iter_slots() {
+            self.watches_slot_masks[usize::from(w.0)] |= bit;
+        }
+        self.registered |= bit;
+        if system.may_be_time_varying() { self.may_be_time_varying |= bit; }
+        if system.is_external_texture_system() { self.external_texture |= bit; }
+        if system.paint_phase() == SkiaPaintPhase::BeforeBorders { self.before_borders |= bit; }
+        if system.invalidates_on_children() { self.invalidates_on_children |= bit; }
+        self.slots[usize::from(slot.0)] = Some(Arc::new(system));
+        let pos = usize::from(self.order_len);
+        self.order[pos] = slot;
+        self.order_len += 1;
         self.generation = crate::next_plugin_epoch();
         self
     }
 
-    /// Returns `true` when at least one registered plugin supplies live external textures.
+    #[inline] pub fn is_empty(&self) -> bool { self.registered == 0 }
+    #[inline] pub fn len(&self) -> usize { usize::from(self.order_len) }
+    #[inline] pub fn registered_mask(&self) -> u128 { self.registered }
+    #[inline] pub fn may_be_time_varying_mask(&self) -> u128 { self.may_be_time_varying }
+    #[inline] pub fn external_texture_mask(&self) -> u128 { self.external_texture }
+    #[inline] pub fn before_borders_mask(&self) -> u128 { self.before_borders }
+    #[inline] pub fn foreground_mask(&self) -> u128 { self.registered & !self.before_borders }
+    #[inline] pub fn invalidates_on_children_mask(&self) -> u128 { self.invalidates_on_children }
+    #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.watches_slot_masks[usize::from(slot.0)] }
+    #[inline] pub fn order_slots(&self) -> &[TableSlot] { &self.order[..usize::from(self.order_len)] }
+    #[inline] pub fn has_external_texture_systems(&self) -> bool { self.external_texture != 0 }
+    #[inline] pub fn generation(&self) -> u64 { self.generation }
+    #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn SkiaTableSystem>> { self.slots[usize::from(slot.0)].as_ref() }
+    #[inline] pub fn iter(&self) -> SkiaTableSystemsIter<'_> {
+        SkiaTableSystemsIter { slots: &self.slots, order: self.order_slots().iter() }
+    }
+    #[inline] pub fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 { if self.registered == 0 { 0 } else { store.node_tables(node).raw() & self.registered } }
+
     #[inline]
-    pub fn has_external_texture_systems(&self) -> bool {
-        self.has_external_texture_systems
+    pub fn active_phase_mask(&self, store: &NodeStore, node: NodeId, phase: SkiaPaintPhase) -> u128 {
+        let bits = match phase { SkiaPaintPhase::BeforeBorders => self.before_borders, SkiaPaintPhase::Foreground => self.foreground_mask() };
+        if bits == 0 { 0 } else { store.node_tables(node).raw() & bits }
+    }
+    #[inline] pub fn has_any_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_mask(store, node) != 0 }
+    #[inline] pub fn has_foreground_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_phase_mask(store, node, SkiaPaintPhase::Foreground) != 0 }
+    #[inline] pub fn has_before_borders_on(&self, store: &NodeStore, node: NodeId) -> bool { self.active_phase_mask(store, node, SkiaPaintPhase::BeforeBorders) != 0 }
+
+    /// Invokes `f` for each plugin in `mask` in registration order (0/1-bit fast path).
+    #[inline]
+    pub fn for_each_in_mask(&self, mask: u128, mut f: impl FnMut(&Arc<dyn SkiaTableSystem>)) {
+        let _ = self.any_in_mask(mask, |sys| { f(sys); false });
     }
 
-    /// Process-wide monotonic generation bumped on registry construction and every
-    /// [`Self::register`] call so recorded plugin pictures re-record after registry changes.
+    /// Returns `true` if `f` returns `true` for any plugin in `mask` (0/1-bit fast path).
     #[inline]
-    pub fn generation(&self) -> u64 {
-        self.generation
-    }
-
-    #[inline]
-    pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn SkiaTableSystem>> {
-        self.systems.iter().find(|s| s.slot() == slot)
-    }
-
-    #[inline]
-    pub fn iter(&self) -> &[Arc<dyn SkiaTableSystem>] {
-        &self.systems
+    pub fn any_in_mask(&self, mask: u128, mut f: impl FnMut(&Arc<dyn SkiaTableSystem>) -> bool) -> bool {
+        if mask == 0 { return false; }
+        if mask.is_power_of_two() {
+            return self.slots[mask.trailing_zeros() as usize].as_ref().is_some_and(f);
+        }
+        let mut rem = mask;
+        for &slot in self.order_slots() {
+            let bit = slot.bit();
+            if (rem & bit) != 0 {
+                if self.slots[usize::from(slot.0)].as_ref().is_some_and(&mut f) { return true; }
+                rem &= !bit;
+                if rem == 0 { break; }
+            }
+        }
+        false
     }
 
     /// The registered plugins whose table is attached to `node`, in registration (paint) order.
     #[inline]
-    pub fn attached<'s>(
-        &'s self,
-        store: &'s NodeStore,
-        node: NodeId,
-    ) -> impl Iterator<Item = &'s Arc<dyn SkiaTableSystem>> + 's {
-        self.systems
-            .iter()
-            .filter(move |sys| store.has_slot(node, sys.slot()))
+    pub fn attached<'s>(&'s self, store: &NodeStore, node: NodeId) -> SkiaMaskedSystemsIter<'s> {
+        SkiaMaskedSystemsIter { registry: self, remaining: self.active_mask(store, node), order_idx: 0 }
     }
 
-    /// Notifies every registered plugin that `node` has been removed from the store and logs it
-    /// for the presenters' plugin picture caches.
     pub fn remove_node(&mut self, node: NodeId) {
-        for sys in &self.systems {
-            sys.remove_node(node);
+        for &slot in &self.order[..usize::from(self.order_len)] {
+            if let Some(sys) = self.slots[usize::from(slot.0)].as_ref() { sys.remove_node(node); }
         }
         self.removed.push(node);
     }
-
-    /// Nodes removed from the store, drained by each presenter's plugin picture cache.
-    #[inline]
-    pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog {
-        &self.removed
-    }
-
-    /// Notifies every registered plugin that the owning backend has been reset; presenters drop
-    /// every plugin picture on their next frame.
+    #[inline] pub(crate) fn removed_nodes(&self) -> &RemovedNodeLog { &self.removed }
     pub fn reset(&mut self) {
-        for sys in &self.systems {
-            sys.reset();
+        for &slot in &self.order[..usize::from(self.order_len)] {
+            if let Some(sys) = self.slots[usize::from(slot.0)].as_ref() { sys.reset(); }
         }
         self.removed = RemovedNodeLog::new();
     }
-
-    /// Notifies every registered plugin to trim cached memory for `level`.
     pub fn trim_memory(&self, level: crate::gpu::MemoryPressureLevel) {
-        for sys in &self.systems {
-            sys.trim_memory(level);
+        for &slot in self.order_slots() {
+            if let Some(sys) = self.slots[usize::from(slot.0)].as_ref() { sys.trim_memory(level); }
         }
     }
 }

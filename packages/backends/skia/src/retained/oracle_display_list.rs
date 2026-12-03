@@ -369,7 +369,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
             || (rt.font_size > 0.0
                 && rt.text_color.a > 0
                 && self.store.try_row::<TextContent>(id).is_some_and(|tc| !tc.text().is_empty()))
-            || self.table_registry.iter().iter().any(|sys| self.store.has_slot(id, sys.slot()));
+            || self.table_registry.has_foreground_on(self.store, id);
         let split_step7 = has_fg_ops
             && end > start
             && (self.plan.ordered_items[start].bucket as u8) < (StackingBucket::InFlowInline as u8);
@@ -549,6 +549,13 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                         });
                     }
                 }
+                if self.table_registry.has_before_borders_on(self.store, id) {
+                    let rt = self.resolved_text.get(id.index()).copied().unwrap_or_default();
+                    let plugin_epoch = self.plugin_epochs.get(id.index()).copied().unwrap_or(0).max(self.base_plugin_epoch);
+                    self.ops.push(PaintOp::PluginBeforeBorders {
+                        node_id: id, rect, radius, inherited_text_color: Rgba::from(rt.text_color), plugin_epoch,
+                    });
+                }
                 if let Some(shadows) = shadow_view {
                     for sh in shadows.iter().filter(|sh| sh.inset) {
                         self.ops.push(PaintOp::DrawShadow {
@@ -618,12 +625,7 @@ impl<L: StoreLayoutEngine> OracleCtx<'_, L> {
                     });
                 }
             }
-            if self
-                .table_registry
-                .iter()
-                .iter()
-                .any(|sys| self.store.has_slot(id, sys.slot()))
-            {
+            if self.table_registry.has_foreground_on(self.store, id) {
                 let plugin_epoch = self
                     .plugin_epochs
                     .get(id.index())

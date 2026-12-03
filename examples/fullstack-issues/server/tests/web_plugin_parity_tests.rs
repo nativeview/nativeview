@@ -19,7 +19,7 @@ fn empty() -> Element {
 }
 
 fn slots(registry: &WebTableRegistry) -> Vec<TableSlot> {
-    let mut slots: Vec<TableSlot> = registry.iter().iter().map(|sys| sys.slot()).collect();
+    let mut slots: Vec<TableSlot> = registry.iter().map(|sys| sys.slot()).collect();
     slots.sort_unstable();
     slots
 }
