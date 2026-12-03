@@ -402,12 +402,6 @@ pub(crate) fn find_package<'a>(meta: &'a CargoMetadata, package_name: &str) -> O
     meta.packages.iter().find(|p| p.name == package_name)
 }
 
-/// Resolves a workspace package's `src/` directory from already-loaded `CargoMetadata`.
-pub(crate) fn package_src_dir_in(meta: &CargoMetadata, package: &str) -> Option<PathBuf> {
-    let src = find_package(meta, package)?.manifest_dir()?.join("src");
-    src.is_dir().then_some(src)
-}
-
 /// Selects the target `cdylib` package from `meta` given optional `--package` and `--manifest-path`.
 pub(crate) fn select_cdylib_package<'a>(
     meta: &'a CargoMetadata,

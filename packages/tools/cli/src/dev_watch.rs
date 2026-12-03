@@ -5,70 +5,54 @@ use std::path::{Path, PathBuf};
 use crossbeam_channel::Receiver;
 use nve_engine::HotPatchMsg;
 
-use crate::cargo_diag;
-use crate::cargo_env::{self, CargoMetadata};
+use crate::cargo_env::{self, AppContext};
 use crate::rsx_diff;
 
 pub(crate) fn dylib_path_for_package_in(target_dir: &Path, package: &str) -> PathBuf {
     cargo_env::dylib_path_in(target_dir, package, false)
 }
 
-pub(crate) fn default_watch_dir_for_package_in(
-    meta: Option<&CargoMetadata>,
-    package: &str,
-) -> PathBuf {
-    if let Some(m) = meta
-        && let Some(src) = cargo_env::package_src_dir_in(m, package)
-    {
-        return src;
-    }
-    match package {
-        "nve-studio-workspace" => PathBuf::from("examples/studio-workspace/src"),
-        "nve-example-kitchen-sink" => PathBuf::from("examples/kitchen-sink/src"),
-        other => {
-            let stripped = other
-                .strip_prefix("nve-example-")
-                .or_else(|| other.strip_prefix("nve-"))
-                .unwrap_or(other);
-            let backend_stripped = stripped.strip_prefix("backend-").unwrap_or(stripped);
-            for candidate in [
-                format!("examples/{stripped}/src"),
-                format!("packages/core/{stripped}/src"),
-                format!("packages/backends/{backend_stripped}/src"),
-                format!("packages/framework/{stripped}/src"),
-                format!("packages/tools/{stripped}/src"),
-                format!("packages/modules/{stripped}/src"),
-            ] {
-                let path = PathBuf::from(candidate);
-                if path.exists() {
-                    return path;
-                }
-            }
-            PathBuf::from("examples")
-        }
-    }
-}
-
+/// Resolves canonicalized, deduplicated watch roots for `nve dev`:
+/// - Uses explicit `--watch` directories when provided.
+/// - Otherwise watches `app.manifest_dir/src` (falling back to `app.manifest_dir` if `src/` does
+///   not exist), every transitive non-dev `app.path_deps` crate's `src/` directory, and any
+///   optional `extra_dirs` (e.g. standalone web assets dir).
 pub(crate) fn resolve_watch_roots(
     explicit: &[PathBuf],
-    meta: Option<&CargoMetadata>,
-    package: &str,
+    app: &AppContext,
+    extra_dirs: &[PathBuf],
 ) -> Vec<PathBuf> {
-    let raw = if !explicit.is_empty() {
-        explicit.to_vec()
-    } else if let Some(m) = meta {
-        let dep_roots = cargo_diag::workspace_dep_watch_roots_from_meta(m, package);
-        if !dep_roots.is_empty() {
-            dep_roots
-        } else {
-            vec![default_watch_dir_for_package_in(Some(m), package)]
-        }
+    let mut raw = Vec::new();
+    if !explicit.is_empty() {
+        raw.extend(explicit.iter().cloned());
     } else {
-        vec![default_watch_dir_for_package_in(None, package)]
-    };
-    raw.into_iter()
-        .map(|p| rsx_diff::cache::canonicalize_preserving_missing(&p))
-        .collect()
+        let app_src = app.manifest_dir.join("src");
+        if app_src.is_dir() {
+            raw.push(app_src);
+        } else {
+            raw.push(app.manifest_dir.clone());
+        }
+        for dep_dir in &app.path_deps {
+            let dep_src = dep_dir.join("src");
+            if dep_src.is_dir() {
+                raw.push(dep_src);
+            }
+        }
+        for extra in extra_dirs {
+            if extra.is_dir() {
+                raw.push(extra.clone());
+            }
+        }
+    }
+
+    let mut roots = Vec::with_capacity(raw.len());
+    for p in raw {
+        let canon = rsx_diff::cache::canonicalize_preserving_missing(&p);
+        if !roots.contains(&canon) {
+            roots.push(canon);
+        }
+    }
+    roots
 }
 
 pub(crate) fn ws_bind_addr(host: &str, port: u16) -> String {
@@ -149,7 +133,10 @@ pub(crate) fn collect_relevant_paths(event: &notify::Event, out: &mut Vec<PathBu
     }
 }
 
-pub(crate) fn drain_notify_events(rx: &Receiver<notify::Result<notify::Event>>, out: &mut Vec<PathBuf>) {
+pub(crate) fn drain_notify_events(
+    rx: &Receiver<notify::Result<notify::Event>>,
+    out: &mut Vec<PathBuf>,
+) {
     while let Ok(Ok(extra)) = rx.try_recv() {
         collect_relevant_paths(&extra, out);
     }

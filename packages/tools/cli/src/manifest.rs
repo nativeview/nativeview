@@ -599,6 +599,15 @@ impl NveManifest {
         info.lib_name.clone()
     }
 
+    /// Returns `true` when macOS requires a signed `.app` bundle (TCC usage descriptions,
+    /// entitlements, or non-standard `LSUIElement` presence).
+    #[must_use]
+    pub fn requires_macos_app_bundle(&self) -> bool {
+        !self.apple.usage_descriptions.is_empty()
+            || !self.apple.entitlements.is_empty()
+            || self.app.presence != AppPresenceConfig::Standard
+    }
+
     /// Emits a complete macOS XML `Info.plist`.
     #[must_use]
     pub fn emit_macos_info_plist(&self, info: &ManifestAppInfo, bundle_id_override: Option<&str>) -> String {
