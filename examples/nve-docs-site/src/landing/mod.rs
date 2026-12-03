@@ -1,8 +1,6 @@
-//! Linear × Vercel × Zed dark-first Landing Page (`/`) and Examples Gallery (`/examples/`)
-//! rendered 100% through NVE SSR + progressive WASM hydration.
+//! Linear × Vercel × Zed dark-first Landing Page (`/`), Examples Gallery (`/examples/`),
+//! and shared custom-page registry (`CUSTOM_ROUTES`).
 
-pub mod benchmarks_chart;
-pub mod benchmarks_data;
 pub mod bento;
 pub mod examples;
 pub mod hero;
@@ -15,23 +13,44 @@ use nve_ui::{Separator, with_subtle_nav_states};
 use nve_dioxus::prelude::*;
 use nve_docs::{CustomPageRegistry, DocsRoute, navigate_to, use_docs_state};
 
-use crate::site::GITHUB_REPO_URL;
+use crate::benchmarks::BenchmarksPage;
+use crate::progress::ProgressPage;
+use crate::site::{CUSTOM_ROUTES, GITHUB_REPO_URL};
 
 pub use examples::ExamplesGalleryPage;
 
-/// Build and cache the custom full-bleed page registry (`/` Landing + `/examples` Gallery).
+/// Build and cache the custom full-bleed page registry driven by [`CUSTOM_ROUTES`].
 pub fn nve_site_custom_pages() -> Arc<CustomPageRegistry> {
     static PAGES: OnceLock<Arc<CustomPageRegistry>> = OnceLock::new();
     Arc::clone(PAGES.get_or_init(|| {
         let mut reg = CustomPageRegistry::new();
-        reg.register("/", || rsx! { LandingPage {} });
-        reg.register("/examples", || rsx! { ExamplesGalleryPage {} });
-        reg.register("/examples/studio", || {
-            rsx! { island_page::ExampleIslandPage { slug: "studio" } }
-        });
-        reg.register("/examples/kitchen-sink", || {
-            rsx! { island_page::ExampleIslandPage { slug: "kitchen-sink" } }
-        });
+        for meta in CUSTOM_ROUTES {
+            match meta.route {
+                "/" => {
+                    reg.register(meta.route, || rsx! { LandingPage {} });
+                }
+                "/progress" => {
+                    reg.register(meta.route, || rsx! { ProgressPage {} });
+                }
+                "/benchmarks" => {
+                    reg.register(meta.route, || rsx! { BenchmarksPage {} });
+                }
+                "/examples" => {
+                    reg.register(meta.route, || rsx! { ExamplesGalleryPage {} });
+                }
+                "/examples/studio" => {
+                    reg.register(meta.route, || {
+                        rsx! { island_page::ExampleIslandPage { slug: "studio" } }
+                    });
+                }
+                "/examples/kitchen-sink" => {
+                    reg.register(meta.route, || {
+                        rsx! { island_page::ExampleIslandPage { slug: "kitchen-sink" } }
+                    });
+                }
+                _ => {}
+            }
+        }
         Arc::new(reg)
     }))
 }
@@ -166,9 +185,9 @@ pub(crate) fn SiteFooter() -> Element {
         (
             "Reference",
             &[
-                ("CLI Reference", "/docs/reference/cli", false),
-                ("Benchmarks & Profiling", "/docs/reference/benchmarks", false),
-                ("Live NVE Studio", "/examples/studio", false),
+                ("Live Progress", "/progress", false),
+                ("Live Benchmarks", "/benchmarks", false),
+                ("Benchmark Methodology", "/docs/reference/benchmarks", false),
                 ("GitHub Repository ↗", GITHUB_REPO_URL, true),
             ],
         ),

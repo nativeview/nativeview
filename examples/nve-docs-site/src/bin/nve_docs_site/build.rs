@@ -20,7 +20,8 @@ use nve_mdx::{CompiledSite, SEARCH_INDEX_FILE_NAME};
 use nve_ui::{AppBrand, ColorHex, Polarity, Theme};
 
 use crate::check::validate_content_dir;
-use crate::examples::{EXAMPLE_APPS, ExamplesStageSummary, stage_example_apps};
+use crate::examples::{ExamplesStageSummary, stage_example_apps};
+use crate::readme_svgs::emit_readme_svgs;
 use crate::wasm_bundle::build_wasm_hydration_bundle;
 
 /// Build configuration for `nve-docs-site build`.
@@ -80,7 +81,7 @@ fn docs_head_chrome() -> String {
             "[data-testid=\"docs-main-scroll\"]{{min-height:0;height:100%;overflow-y:auto;align-items:center;scrollbar-width:thin;}}",
             "[data-testid=\"docs-custom-scroll\"]{{min-height:0;width:100%;height:100%;overflow-y:auto;overflow-x:hidden;align-items:center;scrollbar-width:thin;}}",
             "[data-testid=\"docs-article-container\"]{{flex-shrink:0;padding-bottom:64px;}}",
-            "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"]{{flex-shrink:0;}}",
+            "[data-testid=\"landing-page\"],[data-testid=\"examples-gallery-page\"],[data-testid=\"progress-page\"],[data-testid=\"benchmarks-page\"]{{flex-shrink:0;}}",
             "[data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{dark_glow},transparent 72%);}}",
             "[data-theme=\"light\"] [data-testid=\"landing-hero-glow\"]{{background:radial-gradient(ellipse 68% 58% at 50% 0%,{light_glow},transparent 72%);}}",
             "[data-testid=\"landing-hero-h1\"] span,[data-testid=\"examples-hero-h1\"] span{{letter-spacing:-0.03em;line-height:1.1;}}",
@@ -167,38 +168,15 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
     let mut pages_emitted = 0usize;
     let body_scripts = has_wasm.then(|| hydration_bootstrap_script(&base_path, &encoded_island_srcs));
 
-    let custom_ssr_routes: [(&str, &str, &str); 4] = [
-        (
-            "/",
-            "Native View Engine — Native-speed UI in Rust",
-            "Write declarative UI once in Rust with binary FFI and one binary ABI across 10 native, GPU Skia, and Web WASM hosts.",
-        ),
-        (
-            "/examples",
-            "Interactive Examples & Live Playgrounds — Native View Engine",
-            "Launch lazy-loaded WebAssembly apps (Aether Workspace + NVE Studio, Kitchen Sink) and explore 5 live embedded docs playgrounds.",
-        ),
-        (
-            "/examples/studio",
-            "Aether Workspace + NVE Studio — Native View Engine",
-            "Multi-pane workspace, 100k Fenwick VirtualList, X-Ray inspector, and NveCrdtDelta CRDTs in WASM.",
-        ),
-        (
-            "/examples/kitchen-sink",
-            "NVE Kitchen Sink Gallery — Native View Engine",
-            "Interactive showcase of every nve-ui component, theme/density/i18n switching, Canvas draw lists, and ErrorBoundary recovery.",
-        ),
-    ];
-
-    for (route, title, desc) in custom_ssr_routes {
+    for meta in nve_docs_site::CUSTOM_ROUTES {
         let (html_len, css_len) = emit_ssr_page(
             &site,
             &opts.out,
-            route,
+            meta.route,
             &base_path,
             &site_url,
-            title,
-            Some(desc),
+            meta.title,
+            Some(meta.description),
             &head_chrome,
             body_scripts.as_deref(),
             Some(Arc::clone(&island_frame0)),
@@ -234,6 +212,15 @@ pub(crate) fn run_build(opts: &BuildOptions) -> Result<BuildSummary, String> {
         render_404_page(&site, &base_path, &site_url, &head_chrome, body_scripts.as_deref())?;
     fs::write(opts.out.join("404.html"), &not_found_html)
         .map_err(|e| format!("failed to write 404.html: {e}"))?;
+
+    // 6. Stage full history JSONL files into `<out>/data/` for lazy full-history access.
+    stage_history_data(&repo_root, &opts.out)?;
+
+    // 7. Emit Option 1A Dark/Light GitHub Pages README SVGs into `<out>/assets/`.
+    let svgs = emit_readme_svgs(&opts.out)?;
+    for (name, bytes) in &svgs {
+        println!("  SVG: assets/{name} ({:.1} KiB)", *bytes as f64 / 1024.0);
+    }
 
     let summary = BuildSummary {
         pages_emitted,
@@ -406,20 +393,35 @@ fn canonical_url_for(site_url: &str, route: &str) -> String {
     }
 }
 
+fn stage_history_data(repo_root: &Path, out_dir: &Path) -> Result<(), String> {
+    let data_dir = out_dir.join("data");
+    fs::create_dir_all(&data_dir)
+        .map_err(|e| format!("failed to create {}: {e}", data_dir.display()))?;
+    for (src_rel, dst_name) in [
+        ("docs/progress-history.jsonl", "progress-history.jsonl"),
+        ("benchmarks/history.jsonl", "bench-history.jsonl"),
+    ] {
+        let src = repo_root.join(src_rel);
+        if src.is_file() {
+            let dst = data_dir.join(dst_name);
+            fs::copy(&src, &dst).map_err(|e| {
+                format!("failed to copy {} -> {}: {e}", src.display(), dst.display())
+            })?;
+        }
+    }
+    Ok(())
+}
+
 fn build_sitemap_xml(
     site: &CompiledSite,
     site_cfg: &nve_docs::DocsSiteConfig,
     site_url: &str,
 ) -> String {
-    let mut xml = String::with_capacity((site.pages.len() + 4) * 96 + 160);
+    let mut xml = String::with_capacity((site.pages.len() + nve_docs_site::CUSTOM_ROUTES.len()) * 96 + 160);
     xml.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
     xml.push_str("<urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
-    for static_route in ["/", "/examples"] {
-        let loc = canonical_url_for(site_url, static_route);
-        let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
-    }
-    for app in EXAMPLE_APPS {
-        let loc = canonical_url_for(site_url, &format!("/examples/{}", app.slug));
+    for meta in nve_docs_site::CUSTOM_ROUTES {
+        let loc = canonical_url_for(site_url, meta.route);
         let _ = writeln!(xml, "  <url><loc>{}</loc></url>", escape_xml(&loc));
     }
     for page in &site.pages {

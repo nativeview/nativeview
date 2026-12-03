@@ -5,10 +5,19 @@ on:
     branches: [main]
     paths:
       - "docs/content/**"
+      - "docs/progress.json"
+      - "docs/progress-history.jsonl"
+      - "benchmarks/**"
       - "packages/framework/mdx/**"
       - "packages/framework/docs/**"
       - "packages/backends/web/**"
       - "packages/framework/router/**"
+      - "packages/modules/charts/**"
+      - "packages/modules/progress/**"
+      - "packages/modules/gauge/**"
+      - "packages/modules/svg/**"
+      - "packages/tools/progress-schema/**"
+      - "packages/tools/bench-schema/**"
       - "packages/tools/cli/src/docs/**"
       - "examples/nve-docs-site/**"
       - "examples/studio-workspace/**"
@@ -89,6 +98,18 @@ jobs:
             --base-path /native-view-engine \
             --site-url https://samuelscheit.github.io/native-view-engine \
             --web-shell-dist hosts/web-shell
+
+      - name: Overlay bench-data history if orphan branch exists
+        run: |
+          mkdir -p dist/docs/data
+          if git ls-remote --exit-code --heads origin bench-data >/dev/null 2>&1; then
+            git fetch --no-tags --depth=1 origin bench-data
+            if git show FETCH_HEAD:history.jsonl > dist/docs/data/bench-history.jsonl 2>/dev/null; then
+              echo "Staged bench-data/history.jsonl into dist/docs/data/bench-history.jsonl"
+            fi
+          else
+            echo "origin/bench-data not present yet; keeping checked-in benchmarks/history.jsonl"
+          fi
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5

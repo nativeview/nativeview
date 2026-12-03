@@ -46,13 +46,16 @@ dioxus-core-macro = { workspace = true }
 dioxus-signals = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+nve-bench-schema = { workspace = true }
 nve-example-kitchen-sink = { workspace = true, features = ["web"] }
+nve-progress-schema = { workspace = true }
 nve-studio-workspace = { workspace = true, features = ["web"] }
 serde_json = { workspace = true }
 
 [build-dependencies]
 nve-bench-schema = { workspace = true }
 nve-mdx = { workspace = true }
+nve-progress-schema = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { workspace = true }

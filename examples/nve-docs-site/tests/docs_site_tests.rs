@@ -7,15 +7,14 @@ use nve_tables::TestIdExt;
 use nve_abi::{EventBatchBuf, FrameId, NodeId, SurfaceId, TimestampUs};
 use nve_backend_web::WebBackend;
 use nve_canvas::{Canvas, DrawList};
-use nve_canvas_web::CanvasWebSystem;
 use nve_tables::tables::TextContent;
 use nve_docs::{DocsViewport, default_component_registry};
 use nve_engine::{StoreBackend, StoreWireReplica};
 use nve_mdx::validate_site;
-use nve_web_html_web::register_web_html_systems;
 
 use nve_docs_site::{
-    create_nve_docs_surface, embedded_compiled_site, playground_registry, render_nve_docs_ssr,
+    create_nve_docs_surface, embedded_compiled_site, playground_registry, register_web_systems,
+    render_nve_docs_ssr,
 };
 
 struct InteractiveHarness {
@@ -28,8 +27,7 @@ impl InteractiveHarness {
     fn mount(route: &str) -> Self {
         let mut surface = create_nve_docs_surface(route, "", DocsViewport::desktop_default());
         let mut backend = WebBackend::new();
-        register_web_html_systems(backend.table_registry_mut());
-        backend.register_table_system(CanvasWebSystem::new());
+        register_web_systems(backend.table_registry_mut());
         surface
             .commit_to(FrameId(1), &mut backend)
             .expect("initial commit_to");
@@ -150,8 +148,8 @@ fn all_30_embedded_routes_validate_and_render_semantic_ssr() {
 
     let cfg = nve_docs_site::nve_docs_site_config("/native-view-engine");
 
-    // Verify Landing Page ("/") and Examples Gallery ("/examples") SSR
-    for custom_route in ["/", "/examples"] {
+    // Verify custom full-bleed routes ("/", "/progress", "/benchmarks", "/examples") SSR
+    for custom_route in ["/", "/progress", "/benchmarks", "/examples"] {
         let ssr = render_nve_docs_ssr(
             custom_route,
             "/native-view-engine",
@@ -199,6 +197,8 @@ fn all_30_embedded_routes_validate_and_render_semantic_ssr() {
 fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
     for route in [
         "/",
+        "/progress",
+        "/benchmarks",
         "/examples",
         "/docs",
         "/docs/reference/benchmarks",
@@ -212,8 +212,7 @@ fn zero_mismatch_hydrate_from_ssr_preserves_dom_identity() {
             DocsViewport::new(390.0, 844.0),
         ] {
             let mut hydrated = WebBackend::hydrate_from_ssr(&ssr);
-            register_web_html_systems(hydrated.table_registry_mut());
-            hydrated.register_table_system(CanvasWebSystem::new());
+            register_web_systems(hydrated.table_registry_mut());
 
             let mut surface = create_nve_docs_surface(route, "", client_vp);
             surface
@@ -264,29 +263,49 @@ fn landing_hero_preview_tabs_and_examples_gallery_are_interactive() {
     h.press("landing-cli-copy");
     assert!(h.text_of("landing-cli-copy").contains("Copied"));
 
-    // Verify Development & Benchmark Progression dashboard (NVE_DRAW1 canvases + Log scale + Table toggle + category filters)
-    assert!(h.maybe_find("dev-progression-timeline").is_some());
-    assert!(h.maybe_find("bench-latest-canvas").is_some());
-    assert!(h.draw_op_count(h.find("bench-latest-canvas")) >= 10);
-    assert!(h.draw_op_count(h.find("bench-canvas-cmdbuf-encode")) >= 8);
+    // Verify Live Progress Teaser & L4 nve-charts Benchmark Dashboard on `/`
+    assert!(h.maybe_find("landing-progress-teaser").is_some());
+    assert!(h.maybe_find("landing-maturity-chart").is_some());
+    assert!(h.maybe_find("bench-latest-chart").is_some());
 
-    // Toggle Log scale -> Linear and verify Y-axis updates
-    let yaxis_log = h.text_of("bench-bar-yaxis");
+    // Toggle Log10 scale -> Linear and verify scale badge updates
+    assert!(h.text_of("bench-scale-badge").contains("Log10"));
     h.press("bench-log-scale");
-    let yaxis_linear = h.text_of("bench-bar-yaxis");
-    assert_ne!(yaxis_log, yaxis_linear, "Log scale switch should recompute Y-axis ticks");
+    assert!(h.text_of("bench-scale-badge").contains("Linear"));
 
-    // Filter to Web & WASM category -> shows Web progression cards and hides Rust-only card
-    h.press("bench-filter-web-wasm");
-    assert!(h.maybe_find("bench-card-web-ssr-payload").is_some());
-    assert!(h.maybe_find("bench-card-cmdbuf-encode").is_none());
+    // Filter to C++ SceneReader category -> updates bars
+    h.press("bench-filter-cxx-scene");
+    assert!(h.text_of("bench-bar-legend").contains("scene_read") || h.text_of("bench-bar-legend").contains("cxx:"));
     h.press("bench-filter-all");
-    assert!(h.maybe_find("bench-card-cmdbuf-encode").is_some());
 
-    // Toggle Table view -> swaps NVE_DRAW1 bar chart to structured data table
+    // Toggle Table view -> swaps ChartView to semantic nve_ui::Table
     h.press("bench-table-toggle");
     assert!(h.maybe_find("bench-latest-table").is_some());
-    assert!(h.maybe_find("bench-latest-canvas").is_none());
+    assert!(h.maybe_find("bench-latest-chart").is_none());
+
+    // Verify interactive `/progress` dashboard: treemap weighting, area filter, detail drawer, 30 modules
+    let mut pr = InteractiveHarness::mount("/progress");
+    assert!(pr.maybe_find("progress-page").is_some());
+    assert!(pr.maybe_find("progress-treemap-chart").is_some());
+    assert!(pr.maybe_find("progress-modules-table").is_some());
+    assert!(pr.maybe_find("module-row-camera").is_some());
+    assert!(pr.maybe_find("module-row-charts").is_some());
+    assert!(pr.maybe_find("module-row-widgets").is_some());
+    pr.press("treemap-weight-equal");
+    pr.press("treemap-area-modules");
+    pr.press("treemap-chip-modules-camera");
+    assert!(pr.text_of("treemap-detail-drawer").contains("modules/camera"));
+    pr.press("module-level-l1");
+    assert!(pr.maybe_find("module-row-camera").is_none());
+    assert!(pr.maybe_find("module-row-blur").is_some());
+
+    // Verify interactive `/benchmarks` dashboard: WASM gauge, trend charts, full 46-metric table
+    let bm = InteractiveHarness::mount("/benchmarks");
+    assert!(bm.maybe_find("benchmarks-page").is_some());
+    assert!(bm.maybe_find("bench-wasm-gauge").is_some());
+    assert!(bm.maybe_find("bench-wall-trend-chart").is_some());
+    assert!(bm.maybe_find("bench-det-trend-chart").is_some());
+    assert!(bm.maybe_find("bench-all-metrics-table").is_some());
 
     // Navigate via CTA to Examples Gallery and switch playgrounds
     let mut eg = InteractiveHarness::mount("/examples");

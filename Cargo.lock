@@ -3484,6 +3484,7 @@ dependencies = [
  "nve-island",
  "nve-island-web",
  "nve-mdx",
+ "nve-progress-schema",
  "nve-progress-web",
  "nve-router",
  "nve-store",
