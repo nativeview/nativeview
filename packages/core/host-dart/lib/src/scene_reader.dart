@@ -204,12 +204,15 @@ final class SceneReader {
         }
       }
     }
+    var layoutHash = 0;
     for (final t in this.tables) {
       if (t.slot < 0 || t.slot >= maxTableSlots || _bySlot[t.slot] != null) {
         throw SceneException(SceneErrorKind.invalidTable, 'table ${t.key} slot ${t.slot} invalid or duplicated');
       }
       _bySlot[t.slot] = t;
+      layoutHash = Object.hash(layoutHash, t.slot, t.key.lo, t.key.hi);
     }
+    tableLayoutHash = layoutHash;
     if (_scroll.length % scrollOffsetWords != 0) {
       throw SceneException(SceneErrorKind.missingSlab, 'scrollOffsets has ${_scroll.length} words, not a multiple of 3');
     }
@@ -277,6 +280,10 @@ final class SceneReader {
   final Uint32List dirtyResources;
 
   final List<TableReader> tables;
+
+  /// Order-sensitive fingerprint of `(slot, key)` across [tables], used by painters to detect
+  /// dynamic mid-epoch table installs or cross-session swaps without scanning [tables] per frame.
+  late final int tableLayoutHash;
 
   final Uint32List _rows;
   final Float32List _rects;
@@ -419,6 +426,9 @@ final class SceneReader {
 
   /// Raw parent `NodeId` (`0` = root / detached).
   int parentId(int index) => _rows[index * nodeRowWords + _parentWord];
+
+  /// Raw 32-bit word [word] (`0..3`) of live node [index]'s 128-bit `table_set` bitmask.
+  int tableSetWord(int index, int word) => _rows[index * nodeRowWords + word];
 
   /// `true` when table [slot] is attached to node [index].
   bool hasTable(int index, int slot) {

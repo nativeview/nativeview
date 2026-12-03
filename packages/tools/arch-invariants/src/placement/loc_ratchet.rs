@@ -25,7 +25,7 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/android", 3_513),
     ("packages/backends/apple", 8_005),
     ("packages/backends/compose", 2_314),
-    ("packages/backends/flutter", 2_588),
+    ("packages/backends/flutter", 2_340),
     ("packages/backends/headless", 501),
     ("packages/backends/skia", 19_450),
     ("packages/backends/swiftui", 6_585),

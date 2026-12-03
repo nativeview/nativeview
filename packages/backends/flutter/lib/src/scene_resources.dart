@@ -9,9 +9,8 @@ import 'dart:typed_data';
 
 import 'package:nve_host/nve_host.dart';
 
-/// Canonical `FlatResource` kind keys (`Key64`).
+/// Canonical `FlatResource` kind key for core `ImageSrc` payloads (`nve.res.image_src`).
 final Key64 imageSrcResourceKind = constId('nve.res.image_src');
-final Key64 drawListResourceKind = constId('nve.res.draw_list');
 
 /// Canonical payload bytes of published resources (`Resource::encode`), valid while the scene
 /// that referenced them is held.

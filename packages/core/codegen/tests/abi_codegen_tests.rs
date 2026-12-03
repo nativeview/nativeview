@@ -199,16 +199,23 @@ fn table_specs_are_validated_before_any_host_sees_them() {
         matches!(generate_table_files(&[&OK, &OK]), Err(CodegenError::Validation(m)) if m.contains("duplicate"))
     );
 
-    let dart_mod = nve_codegen::generate_dart_module_tables(&[&OK], &[]).expect("dart module tables");
+    let dart_mod = nve_codegen::generate_dart_module_table_file(
+        "NveTestTables",
+        "nveTestTables",
+        &[&OK],
+        &[],
+        "packages/modules/test/dart/lib/src/nve_test_tables.generated.dart".into(),
+    )
+    .expect("dart per-module tables");
     assert_eq!(
         dart_mod.relative_path,
-        "packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart"
+        "packages/modules/test/dart/lib/src/nve_test_tables.generated.dart"
     );
     assert!(!dart_mod.content.contains('\r'));
     assert!(dart_mod.content.ends_with('\n'));
-    assert!(dart_mod.content.contains("import 'nve_tables.generated.dart' show NveTableInfo;"));
-    assert!(dart_mod.content.contains("final List<NveTableInfo> nveModuleTables ="));
-    assert!(dart_mod.content.contains("abstract final class NveModuleTables {"));
+    assert!(dart_mod.content.contains("import 'package:nve_host/nve_host.dart' show FieldKind, FieldSpec, Key64, NveTableInfo, OptEncoding;"));
+    assert!(dart_mod.content.contains("final List<NveTableInfo> nveTestTables ="));
+    assert!(dart_mod.content.contains("abstract final class NveTestTables {"));
     assert!(dart_mod.content.contains("abstract final class TestTable {"));
     assert!(!dart_mod.content.contains("final class NveTableInfo {"));
 }

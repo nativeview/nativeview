@@ -1,8 +1,9 @@
 # `nve_standard_flutter` — Standard Flutter Pack
 
 Composes the module-free Flutter backend (`packages/backends/flutter`, `package:nve_flutter`)
-with the 6 Direct-FFI OS module leaves
-(`packages/modules/{clipboard,filesystem,haptics,linking,secure-store,system-env}/dart`),
+with the standard component painter leaves (`packages/modules/{canvas,svg}/flutter`, registered via
+`registerStandardFlutterPainters` / `createStandardFlutterScenePainter`), the 6 Direct-FFI OS
+module leaves (`packages/modules/{clipboard,filesystem,haptics,linking,secure-store,system-env}/dart`),
 Flutter SDK adapters, and the optional `libnve_os_modules` native C-ABI loader.
 
 - **Direct-FFI OS modules** (`NveDirectOsModules`): registers all 6 OS leaves (or native
@@ -34,7 +35,10 @@ final controller = NveCanvasController.open(
 );
 final osModules = NveDirectOsModules()..registerOnController(controller);
 // ...
-NveCanvasView(controller: controller);
+NveCanvasView(
+  controller: controller,
+  painter: createStandardFlutterScenePainter(),
+);
 // On teardown (owning UI isolate):
 // controller.dispose();
 // osModules.dispose();

@@ -1,8 +1,9 @@
 name: nve_standard_flutter
 description: >-
-  Native View Engine (NVE) standard Flutter pack: composes package:nve_flutter with the 6
-  Direct-FFI OS module leaves (clipboard, filesystem, haptics, linking, secure-store,
-  system-env), Flutter platform adapters, and optional libnve_os_modules native C-ABI loader.
+  Native View Engine (NVE) standard Flutter pack: composes package:nve_flutter with the
+  standard component painter leaves (canvas, svg), the 6 Direct-FFI OS module leaves
+  (clipboard, filesystem, haptics, linking, secure-store, system-env), Flutter platform
+  adapters, and optional libnve_os_modules native C-ABI loader.
 version: 0.1.0
 publish_to: none
 
@@ -13,6 +14,8 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  nve_canvas_flutter:
+    path: ../../modules/canvas/flutter
   nve_clipboard_dart:
     path: ../../modules/clipboard/dart
   nve_filesystem_dart:
@@ -27,6 +30,8 @@ dependencies:
     path: ../../modules/linking/dart
   nve_secure_store_dart:
     path: ../../modules/secure-store/dart
+  nve_svg_flutter:
+    path: ../../modules/svg/flutter
   nve_system_env_dart:
     path: ../../modules/system-env/dart
 

@@ -37,7 +37,6 @@ function(nve_ensure_abi_codegen)
     "${_nve_repo_root}/packages/modules/video/cxx/include/nve/video/nve_video_tables.generated.h"
     "${_nve_repo_root}/packages/modules/webview/cxx/include/nve/webview/nve_webview_tables.generated.h"
     "${_nve_repo_root}/packages/modules/camera/cxx/include/nve/camera/nve_camera_tables.generated.h"
-    "${_nve_repo_root}/packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart"
     "${_nve_repo_root}/packages/modules/gauge/cxx/include/nve/gauge/nve_gauge_tables.generated.h"
     "${_nve_repo_root}/packages/modules/progress/cxx/include/nve/progress/nve_progress_tables.generated.h"
     "${_nve_repo_root}/packages/modules/date-text/cxx/include/nve/date_text/nve_date_text_tables.generated.h"

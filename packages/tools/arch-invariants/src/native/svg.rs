@@ -45,7 +45,7 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["quadraticTo", "cubicTo", "PathFillType.EvenOdd", "clipRect(", "SvgPicture.draw"],
     },
     Required {
-        file: "packages/backends/flutter/lib/src/svg_picture_painter.dart",
+        file: "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart",
         tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NveSvgPicture.streamValidated"],
     },
     Required {
@@ -90,7 +90,14 @@ pub const CALL_SITES: &[Required] = &[
     Required { file: "packages/backends/android/src/main/java/dev/nve/android/NveSceneRenderer.java", tokens: &["case SVG"] },
     Required { file: "hosts/android-shell/android-app/src/dev/nve/android/NveMainActivity.java", tokens: &["NveAndroidViewSurface"] },
     Required { file: "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSurface.kt", tokens: &["NveNodeKind.SVG", "NveSvgPainter()"] },
-    Required { file: "packages/backends/flutter/lib/src/scene_painter.dart", tokens: &["NveSvgTablePainter()"] },
+    Required {
+        file: "packages/modules/svg/flutter/lib/src/svg_table_painter.dart",
+        tokens: &["SvgTable.key", "SvgTable.picture", "SvgTable.tint", "_painter.paint("],
+    },
+    Required {
+        file: "packages/packs/standard-flutter/lib/src/standard_painters.dart",
+        tokens: &["NveSvgTablePainter("],
+    },
     Required { file: "hosts/gtk-shell/NveGtkHost.cpp", tokens: &["svg_.bind("] },
     Required { file: "hosts/gtk-shell/NveGtkReconciler.cpp", tokens: &["render_svg_to_cairo("] },
     Required { file: "hosts/qt-shell/NveQtPaint.hpp", tokens: &["svg.bind("] },
@@ -120,12 +127,19 @@ const FORBIDDEN: &[&str] = &["scanline", "subscanline", "coverage_row", "premul_
 
 const UNIT_PREFIXES: [&str; 2] = ["hosts/", "packages/backends/"];
 
-fn unit_dir_of(rel: &str) -> Option<String> {
+/// Maps a renderer or call-site path to the host or backend unit it covers.
+///
+/// Module-leaf renderers under `packages/modules/svg/<backend>/` cover `packages/backends/<backend>`.
+pub fn unit_dir_of(rel: &str) -> Option<String> {
     for prefix in UNIT_PREFIXES {
         if let Some(rest) = rel.strip_prefix(prefix) {
             let dir = rest.split('/').next()?;
             return Some(format!("{prefix}{dir}"));
         }
+    }
+    if let Some(rest) = rel.strip_prefix("packages/modules/svg/") {
+        let dir = rest.split('/').next()?;
+        return Some(format!("packages/backends/{dir}"));
     }
     None
 }

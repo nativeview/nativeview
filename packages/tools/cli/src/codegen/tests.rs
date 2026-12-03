@@ -87,7 +87,9 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
         assert!(tmp.join(vectors).is_file(), "missing {vectors}");
     }
     assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
-    assert!(tmp.join("packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart").exists());
+    assert!(!tmp.join("packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart").exists());
+    assert!(tmp.join("packages/modules/svg/dart/lib/src/nve_svg_tables.generated.dart").exists());
+    assert!(tmp.join("packages/modules/canvas/dart/lib/src/nve_canvas_tables.generated.dart").exists());
     assert!(tmp.join("packages/modules/charts/apple/Sources/NveChartsApple/NveChartsTables.generated.swift").exists());
     assert!(tmp.join("packages/modules/charts/android/src/main/java/dev/nve/modules/charts/generated/NveChartsTables.java").exists());
     assert!(tmp.join("packages/modules/charts/dart/lib/src/nve_charts_tables.generated.dart").exists());

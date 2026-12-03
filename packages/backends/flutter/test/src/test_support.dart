@@ -56,6 +56,8 @@ final class SceneBuilder {
   final List<bool> _inline = <bool>[false];
   final List<List<int>> _children = <List<int>>[<int>[]];
   final Map<Key64, _Table> _tables = <Key64, _Table>{};
+  final Map<Key64, int> _pinnedSlots = <Key64, int>{};
+  final Map<int, int> _primarySlots = <int, int>{};
   final BytesBuilder _text = BytesBuilder();
   final BytesBuilder _paragraphText = BytesBuilder();
   final Map<int, int> _nodeToPara = <int, int>{};
@@ -102,8 +104,28 @@ final class SceneBuilder {
     _paragraphs.addAll(<int>[ownerIndex, textOff, bytes.length, runOff, runs.length, 0, 0, 0]);
   }
 
+  /// Reserves an explicit table [slot] (`0..127`) for [shape] before attaching rows.
+  void pinSlot(TableShape shape, int slot) {
+    _pinnedSlots[shape.key] = slot;
+  }
+
+  /// Sets `NveNodeRow.primary_slot` for [index] to [slot] (`0..127`, or `primarySlotNone`).
+  void primarySlot(int index, int slot) {
+    _primarySlots[index] = slot;
+  }
+
+  int _nextFreeSlot() {
+    final used = <int>{for (final t in _tables.values) t.slot, ..._pinnedSlots.values};
+    for (var slot = 0; slot < maxTableSlots; slot++) {
+      if (!used.contains(slot)) {
+        return slot;
+      }
+    }
+    throw StateError('all $maxTableSlots table slots are occupied');
+  }
+
   Uint32List _row(TableShape shape, int index) {
-    final t = _tables.putIfAbsent(shape.key, () => _Table(shape, _tables.length));
+    final t = _tables.putIfAbsent(shape.key, () => _Table(shape, _pinnedSlots[shape.key] ?? _nextFreeSlot()));
     return t.rows.putIfAbsent(index, () => Uint32List.fromList(shape.defaults));
   }
 
@@ -231,7 +253,8 @@ final class SceneBuilder {
       rows[b + 5] = kids.length;
       rows[b + 6] = _children[i].length;
       final flags = 1 | (_inline[i] ? 2 : 0);
-      rows[b + 7] = (0xFF << 8) | (flags << 24);
+      final primary = _primarySlots[i] ?? primarySlotNone;
+      rows[b + 7] = ((primary & 0xFF) << 8) | (flags << 24);
       kids.addAll(_children[i]);
       final r = _rects[i];
       rects.setAll(i * layoutRectFloats, [r.left, r.top, r.width, r.height]);
@@ -330,106 +353,6 @@ Future<Uint8List> rasterize(int width, int height, void Function(Canvas canvas) 
 (int, int, int, int) pixelAt(Uint8List rgba, int width, int x, int y) {
   final off = (y * width + x) * 4;
   return (rgba[off], rgba[off + 1], rgba[off + 2], rgba[off + 3]);
-}
-
-/// Minimal binary flat `nve.res.draw_list` (`u32`-word) encoder matching
-/// `packages/modules/canvas/src/flat.rs`.
-class DrawListEncoder {
-  DrawListEncoder() {
-    _writeU32(0); // word 0: opCount placeholder
-  }
-
-  final BytesBuilder _bytes = BytesBuilder(copy: false);
-  int _opCount = 0;
-
-  void _writeU32(int v) {
-    final bd = ByteData(4)..setUint32(0, v, Endian.little);
-    _bytes.add(bd.buffer.asUint8List());
-  }
-
-  void _writeF32(double v) {
-    final bd = ByteData(4)..setFloat32(0, v, Endian.little);
-    _bytes.add(bd.buffer.asUint8List());
-  }
-
-  void clear(int rgba) {
-    _writeU32(NveDrawOpcode.clear);
-    _writeU32(rgba);
-    _opCount++;
-  }
-
-  void fillRect(double x, double y, double w, double h, int rgba) {
-    _writeU32(NveDrawOpcode.fillRect);
-    _writeF32(x);
-    _writeF32(y);
-    _writeF32(w);
-    _writeF32(h);
-    _writeU32(rgba);
-    _opCount++;
-  }
-
-  void fillRoundedRect(double x, double y, double w, double h, double radius, int rgba) {
-    _writeU32(NveDrawOpcode.fillRoundedRect);
-    _writeF32(x);
-    _writeF32(y);
-    _writeF32(w);
-    _writeF32(h);
-    _writeF32(radius);
-    _writeU32(rgba);
-    _opCount++;
-  }
-
-  void fillCircle(double cx, double cy, double radius, int rgba) {
-    _writeU32(NveDrawOpcode.fillCircle);
-    _writeF32(cx);
-    _writeF32(cy);
-    _writeF32(radius);
-    _writeU32(rgba);
-    _opCount++;
-  }
-
-  void strokeLine(double x0, double y0, double x1, double y1, double width, int rgba) {
-    _writeU32(NveDrawOpcode.strokeLine);
-    _writeF32(x0);
-    _writeF32(y0);
-    _writeF32(x1);
-    _writeF32(y1);
-    _writeF32(width);
-    _writeU32(rgba);
-    _opCount++;
-  }
-
-  void strokePolyline(List<(double, double)> points, double width, int rgba) {
-    _writeU32(NveDrawOpcode.strokePolyline);
-    _writeF32(width);
-    _writeU32(rgba);
-    _writeU32(points.length);
-    for (final (px, py) in points) {
-      _writeF32(px);
-      _writeF32(py);
-    }
-    _opCount++;
-  }
-
-  void clipRect(double x, double y, double w, double h) {
-    _writeU32(NveDrawOpcode.clipRect);
-    _writeF32(x);
-    _writeF32(y);
-    _writeF32(w);
-    _writeF32(h);
-    _opCount++;
-  }
-
-  void restoreClip() {
-    _writeU32(NveDrawOpcode.restoreClip);
-    _opCount++;
-  }
-
-  Uint8List finish() {
-    final out = _bytes.toBytes();
-    ByteData.sublistView(out).setUint32(0, _opCount, Endian.little);
-    return out;
-  }
 }
 
 /// Solid-color uncompressed PNG (`zlib`-wrapped stored IDAT) of `width × height`.

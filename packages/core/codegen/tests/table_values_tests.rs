@@ -311,9 +311,15 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
         "Swift module tables must keep module-only value sets"
     );
 
-    // 2. Dart: `nve_tables.generated.dart` defines `NveImageSampling`; `nve_module_tables.generated.dart` omits it.
-    let dart_mod = nve_codegen::generate_dart_module_tables(&[&MOD_USING_CORE_SET], CORE_TABLE_DESCS)
-        .expect("dart module tables");
+    // 2. Dart: `nve_tables.generated.dart` defines `NveImageSampling`; per-module Dart tables omit it.
+    let dart_mod = nve_codegen::generate_dart_module_table_file(
+        "NveDemoTables",
+        "nveDemoTables",
+        &[&MOD_USING_CORE_SET],
+        CORE_TABLE_DESCS,
+        "packages/modules/demo/dart/lib/src/nve_demo_tables.generated.dart".into(),
+    )
+    .expect("dart module tables");
     assert!(
         !dart_mod.content.contains("class NveImageSampling"),
         "Dart module tables must omit core-shared NveImageSampling"
@@ -362,7 +368,17 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
     for (label, res) in [
         ("c", generate_module_table_header("bad", &[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS, "bad.h".into()).map(|_| ())),
         ("swift", nve_codegen::generate_swift_module_tables(&[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS).map(|_| ())),
-        ("dart", nve_codegen::generate_dart_module_tables(&[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS).map(|_| ())),
+        (
+            "dart",
+            nve_codegen::generate_dart_module_table_file(
+                "NveBadTables",
+                "nveBadTables",
+                &[&MOD_CONFLICTING_CORE_SET],
+                CORE_TABLE_DESCS,
+                "bad.generated.dart".into(),
+            )
+            .map(|_| ()),
+        ),
         ("java", nve_codegen::generate_java_host_files(&[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS).map(|_| ())),
     ] {
         match res {

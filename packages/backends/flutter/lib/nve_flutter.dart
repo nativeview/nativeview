@@ -15,7 +15,6 @@ export 'package:nve_host/nve_host.dart';
 export 'package:nve_host/nve_host_ffi.dart';
 
 export 'src/canvas_semantics.dart';
-export 'src/draw_list_painter.dart';
 export 'src/nve_canvas_controller.dart';
 export 'src/nve_canvas_view.dart';
 export 'src/nve_paired_surface.dart';
@@ -24,4 +23,3 @@ export 'src/scene_painter.dart';
 export 'src/scene_resources.dart';
 export 'src/scene_style.dart';
 export 'src/scene_tree.dart';
-export 'src/svg_picture_painter.dart';

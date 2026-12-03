@@ -45,13 +45,23 @@ OS_NAME="$(uname -s)"
 BUILD_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/nve-check-all.XXXXXX")"
 FLUTTER_BUILD_DIR="$REPO_ROOT/packages/backends/flutter/build"
 FLUTTER_PACK_BUILD_DIR="$REPO_ROOT/packages/packs/standard-flutter/build"
+FLUTTER_SVG_BUILD_DIR="$REPO_ROOT/packages/modules/svg/flutter/build"
+FLUTTER_CANVAS_BUILD_DIR="$REPO_ROOT/packages/modules/canvas/flutter/build"
 FLUTTER_BUILD_EXISTED=0
 FLUTTER_PACK_BUILD_EXISTED=0
+FLUTTER_SVG_BUILD_EXISTED=0
+FLUTTER_CANVAS_BUILD_EXISTED=0
 if [ -d "$FLUTTER_BUILD_DIR" ]; then
   FLUTTER_BUILD_EXISTED=1
 fi
 if [ -d "$FLUTTER_PACK_BUILD_DIR" ]; then
   FLUTTER_PACK_BUILD_EXISTED=1
+fi
+if [ -d "$FLUTTER_SVG_BUILD_DIR" ]; then
+  FLUTTER_SVG_BUILD_EXISTED=1
+fi
+if [ -d "$FLUTTER_CANVAS_BUILD_DIR" ]; then
+  FLUTTER_CANVAS_BUILD_EXISTED=1
 fi
 
 cleanup() {
@@ -61,6 +71,12 @@ cleanup() {
   fi
   if [ "$FLUTTER_PACK_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_PACK_BUILD_DIR" ]; then
     rm -rf "$FLUTTER_PACK_BUILD_DIR"
+  fi
+  if [ "$FLUTTER_SVG_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_SVG_BUILD_DIR" ]; then
+    rm -rf "$FLUTTER_SVG_BUILD_DIR"
+  fi
+  if [ "$FLUTTER_CANVAS_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_CANVAS_BUILD_DIR" ]; then
+    rm -rf "$FLUTTER_CANVAS_BUILD_DIR"
   fi
 }
 trap cleanup EXIT

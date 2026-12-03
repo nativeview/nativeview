@@ -86,7 +86,7 @@
         "id": "host-dart",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Static Dart host runtime package: XXH64, canonical SceneReader, NveRuntimeApi v14 FFI wrappers, generated module table mirrors, NveBinValue, WireCodec, Phase 5 #[batchable] runtime, and Dart VM test suite.",
+        "summary": "Module-free static Dart host runtime package: XXH64, canonical SceneReader (with O(1) tableSetWord/tableLayoutHash), NveRuntimeApi v15 FFI wrappers, NveBinValue, WireCodec, Phase 5 #[batchable] runtime, and Dart VM + dart2js test suite.",
         "gaps": [
           "Dart wasm32 SceneReader is verified on synthetic linear memory until a wasm32 libnve_runtime publisher exists."
         ]
@@ -226,7 +226,7 @@
         "id": "flutter",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Module-free Flutter backend (package:nve_flutter) over package:nve_host RuntimeSession (libnve_runtime v15): NveCanvasView RenderBox with generic NveTablePainter/NveTableLayerPainter/TextureLayer seams, pointer/wheel/drag input, Accessibility semantics, and live FFI tests; 6 Direct-FFI OS modules + libnve_os_modules dart:ffi loader live in packages/packs/standard-flutter.",
+        "summary": "Module-free Flutter backend (package:nve_flutter) over package:nve_host RuntimeSession (libnve_runtime v15): NveCanvasView RenderBox with 128-slot dense bitmask NveTablePainter/NveTableLayerPainter/TextureLayer dispatch, pointer/wheel/drag input, Accessibility semantics, and live FFI tests; svg/canvas painters live in packages/modules/{svg,canvas}/flutter and compose with 6 Direct-FFI OS modules in packages/packs/standard-flutter.",
         "gaps": [
           "No interactive TextInput, keyboard, or IME support yet.",
           "Box shadows and background-fill gradients are not painted yet; transforms are paint-only."
@@ -512,6 +512,8 @@
         "direct_spec": false,
         "leaves": {
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified"
         },
@@ -798,6 +800,8 @@
           "android": "verified",
           "apple": "verified",
           "cxx": "verified",
+          "dart": "verified",
+          "flutter": "verified",
           "skia": "verified",
           "web": "verified",
           "windows": "cross-verified"

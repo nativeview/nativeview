@@ -271,10 +271,8 @@ pub(crate) struct JavaTables<'a> {
 #[template(path = "dart/nve_tables.dart", escape = "none")]
 struct DartTables<'a> {
     core: bool,
-    package_host_import: bool,
     namespace: &'a str,
     list_name: &'a str,
-    import_prefix: &'a str,
     tables: &'a [TableModel<'a>],
     value_sets: &'a [&'static ValueSetDesc],
 }
@@ -323,10 +321,8 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
         render(
             &DartTables {
                 core: true,
-                package_host_import: false,
                 namespace: "",
                 list_name: "nveTables",
-                import_prefix: "../",
                 tables,
                 value_sets: &sets,
             },
@@ -427,10 +423,8 @@ pub fn generate_dart_module_table_file(
     render(
         &DartTables {
             core: false,
-            package_host_import: true,
             namespace,
             list_name,
-            import_prefix: "",
             tables: &t,
             value_sets: &sets,
         },
@@ -478,26 +472,6 @@ pub fn generate_swift_module_tables(
     )
 }
 
-/// Transitional Dart mirror (`nve_module_tables.generated.dart`) in `host-dart` (deleted in M4).
-pub fn generate_dart_module_tables(
-    tables: &[&TableDesc],
-    core_tables: &[&TableDesc],
-) -> Result<GeneratedFile, CodegenError> {
-    let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
-    render(
-        &DartTables {
-            core: false,
-            package_host_import: false,
-            namespace: "NveModuleTables",
-            list_name: "nveModuleTables",
-            import_prefix: "../",
-            tables: &t,
-            value_sets: &sets,
-        },
-        format!("{DART}/lib/src/generated/nve_module_tables.generated.dart"),
-    )
-}
 
 /// The golden XXH64 vectors for every host runtime's test suite.
 pub fn generate_hash_vector_files() -> Result<Vec<GeneratedFile>, CodegenError> {

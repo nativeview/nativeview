@@ -171,6 +171,7 @@ void main() {
     // Every interaction `state_rules` resource the kitchen sink publishes resolves through
     // `resources` while the scene is held, and rejects mismatched expected kinds.
     final stateRulesKind = constId('nve.res.state_rules');
+    final otherKind = constId('nve.res.other_kind');
     final payloads = c.withTree((t) {
       final table = t.s.findTable(InteractionTable.key);
       final sizes = <int>[];
@@ -179,7 +180,7 @@ void main() {
         if (id != 0) {
           sizes.add(c.resources.payload(id, expectedKind: stateRulesKind)?.length ?? -1);
           expect(c.resources.payload(id, expectedKind: imageSrcResourceKind), isNull);
-          expect(c.resources.payload(id, expectedKind: drawListResourceKind), isNull);
+          expect(c.resources.payload(id, expectedKind: otherKind), isNull);
         }
       }
       expect(c.resources.payload(0, expectedKind: stateRulesKind), isNull);

@@ -82,16 +82,6 @@ pub fn prepare_offline_nve_host_pkg(temp_dir: &Path) -> PathBuf {
             std::fs::write(out, &file.content).expect("write generated dart file");
         }
     }
-    // `nve_host.dart` re-exports `src/generated/nve_module_tables.generated.dart`; offline
-    // core-only `nve-codegen` tests do not link capability modules, so materialize the empty
-    // module-table mirror alongside the core generated files.
-    let mod_tables = nve_codegen::generate_dart_module_tables(&[], nve_tables::tables::CORE_TABLE_DESCS)
-        .expect("generate offline dart module tables");
-    std::fs::write(
-        pkg_root.join("lib/src/generated/nve_module_tables.generated.dart"),
-        &mod_tables.content,
-    )
-    .expect("write offline dart module tables");
     pkg_root
 }
 

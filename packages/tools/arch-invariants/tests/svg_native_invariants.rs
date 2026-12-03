@@ -47,7 +47,7 @@ fn backends() -> Vec<String> {
     let mut dirs: Vec<String> = RENDERERS
         .iter()
         .chain(CALL_SITES)
-        .filter_map(|r| Some(r.file.strip_prefix("packages/backends/")?.split('/').next()?.to_owned()))
+        .filter_map(|r| svg_native_guard::unit_dir_of(r.file)?.strip_prefix("packages/backends/").map(str::to_owned))
         .chain(EXEMPT_BACKENDS.iter().map(|(d, _)| (*d).to_owned()))
         .collect();
     dirs.sort();
@@ -174,6 +174,61 @@ fn extracted_backend_renderer_is_checked_identically_to_hosts() {
         both.iter().any(|v| v.path == "packages/backends/qt" && v.reason.contains("yet is in EXEMPT_BACKENDS")),
         "{both:?}"
     );
+}
+
+#[test]
+fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
+    let renderers = &[Required {
+        file: "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart",
+        tokens: &["quadraticBezierTo", "PathFillType.evenOdd"],
+    }];
+    let call_sites = &[Required {
+        file: "packages/packs/standard-flutter/lib/src/standard_painters.dart",
+        tokens: &["NveSvgTablePainter("],
+    }];
+    let backend_dirs = vec!["flutter".to_owned(), "skia".to_owned()];
+    let exempt_backends = &[("skia", "Rust Skia backend paints via nve-svg-skia")];
+
+    let ok = check_sources_with_tables(
+        |f| match f {
+            "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart" => {
+                Some("p.quadraticBezierTo(0, 0, 1, 1); p.fillType = PathFillType.evenOdd;".into())
+            }
+            "packages/packs/standard-flutter/lib/src/standard_painters.dart" => {
+                Some("target.add(NveSvgTablePainter());".into())
+            }
+            _ => None,
+        },
+        renderers,
+        &[],
+        call_sites,
+        &[],
+        &backend_dirs,
+        &[],
+        exempt_backends,
+    );
+    assert!(ok.is_empty(), "{ok:?}");
+
+    let bad = check_sources_with_tables(
+        |f| match f {
+            "packages/modules/svg/flutter/lib/src/svg_picture_painter.dart" => {
+                Some("p.quadraticBezierTo(0, 0, 1, 1); // PathFillType.evenOdd\nint scanline = 0;".into())
+            }
+            "packages/packs/standard-flutter/lib/src/standard_painters.dart" => {
+                Some("target.add(NveSvgTablePainter());".into())
+            }
+            _ => None,
+        },
+        renderers,
+        &[],
+        call_sites,
+        &[],
+        &backend_dirs,
+        &[],
+        exempt_backends,
+    );
+    assert!(bad.iter().any(|v| v.snippet == "PathFillType.evenOdd"), "{bad:?}");
+    assert!(bad.iter().any(|v| v.reason.contains("hand-written rasterizer")), "{bad:?}");
 }
 
 #[test]

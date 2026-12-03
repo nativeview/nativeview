@@ -134,20 +134,77 @@ void main() {
       expect(sem.map((n) => n.label), contains('MMNN'));
     });
 
-    test('canvas table painter draws the draw-list payload from scene resources', () async {
+    test('128-slot table painter dispatch handles plain nodes, primary_slot fast path, all 4 mask words, multi-plugin order, and epoch rebinding', () async {
+      final log = <String>[];
+      final slotSpecs = <(int, _RecordingPainter)>[
+        (0, _RecordingPainter('s0', log, fill: packRgba(255, 0, 0))),
+        (31, _RecordingPainter('s31', log)),
+        (32, _RecordingPainter('s32', log)),
+        (63, _RecordingPainter('s63', log)),
+        (64, _RecordingPainter('s64', log)),
+        (95, _RecordingPainter('s95', log)),
+        (96, _RecordingPainter('s96', log)),
+        (127, _RecordingPainter('s127', log, fill: packRgba(0, 0, 255))),
+      ];
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
-      final canvasNode = b.node(const Rect.fromLTWH(10, 10, 50, 50), parent: root);
-      final canvasShape = TableShape(NveCanvasTablePainter.key, 2, true, const [0, 0]);
-      b.bits(canvasShape, canvasNode, NveCanvasTablePainter.drawList, 7);
-      final payload = (DrawListEncoder()..fillRect(0, 0, 50, 50, packRgba(255, 0, 0))).finish();
-      final px = await rasterize(100, 100, (canvas) {
-        NveScenePainter().paint(canvas, b.tree(), Offset.zero, resources: _Resources({7: (drawListResourceKind, payload)}));
-      });
-      expect(pixelAt(px, 100, 30, 30), _red);
-      expect(pixelAt(px, 100, 70, 70).$4, 0, reason: 'outside the canvas node');
-      final none = await rasterize(100, 100, (canvas) => NveScenePainter().paint(canvas, b.tree(), Offset.zero));
-      expect(pixelAt(none, 100, 30, 30).$4, 0, reason: 'no resource view: nothing painted');
+      final plain = b.node(const Rect.fromLTWH(0, 0, 10, 10), parent: root);
+      final primaryNode = b.node(const Rect.fromLTWH(10, 10, 20, 20), parent: root);
+      final nonPrimarySingle = b.node(const Rect.fromLTWH(40, 10, 20, 20), parent: root);
+      final multiNode = b.node(const Rect.fromLTWH(10, 40, 20, 20), parent: root);
+      for (final (slot, p) in slotSpecs) {
+        b.pinSlot(TableShape(p.tableKey, 1, true, const [0]), slot);
+      }
+      _fill(b, plain, packRgba(255, 255, 255));
+      for (final (slot, p) in slotSpecs) {
+        final shape = TableShape(p.tableKey, 1, true, const [0]);
+        if (slot == 0) {
+          b
+            ..bits(shape, primaryNode, _RecordingPainter.tagField, 10)
+            ..primarySlot(primaryNode, 0);
+        }
+        if (slot == 127) {
+          b.bits(shape, nonPrimarySingle, _RecordingPainter.tagField, 20);
+        }
+        b.bits(shape, multiNode, _RecordingPainter.tagField, slot + 100);
+      }
+
+      final painter = NveScenePainter(tablePainters: [for (final (_, p) in slotSpecs) p]);
+      final px = await rasterize(100, 100, (c) => painter.paint(c, b.tree(sceneEpoch: 1), Offset.zero));
+      expect(pixelAt(px, 100, 20, 20), _red, reason: 'primary_slot fast path painted slot 0');
+      expect(pixelAt(px, 100, 50, 20), _blue, reason: 'single-bit slot 127 (word 3 bit 31) painted');
+      expect(pixelAt(px, 100, 20, 50), _blue, reason: 'multi-plugin node painted in registration order (s127 last)');
+      expect(log, [
+        's0@$primaryNode:10',
+        's127@$nonPrimarySingle:20',
+        's0@$multiNode:100',
+        's31@$multiNode:131',
+        's32@$multiNode:132',
+        's63@$multiNode:163',
+        's64@$multiNode:164',
+        's95@$multiNode:195',
+        's96@$multiNode:196',
+        's127@$multiNode:227',
+      ]);
+
+      // Warm frame (same epoch & layout) reuses resolved slots without re-scanning.
+      log.clear();
+      await rasterize(100, 100, (c) => painter.paint(c, b.tree(frameId: const Key64(2, 0), sceneEpoch: 1), Offset.zero));
+      expect(log, hasLength(10));
+
+      // New epoch reassigning slot 0 -> slot 99 re-resolves cleanly.
+      final b2 = SceneBuilder();
+      final root2 = b2.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final movedNode = b2.node(const Rect.fromLTWH(0, 0, 20, 20), parent: root2);
+      final movedShape = TableShape(slotSpecs.first.$2.tableKey, 1, true, const [0]);
+      b2
+        ..pinSlot(movedShape, 99)
+        ..bits(movedShape, movedNode, _RecordingPainter.tagField, 77)
+        ..primarySlot(movedNode, 99);
+      log.clear();
+      await rasterize(100, 100, (c) => painter.paint(c, b2.tree(frameId: const Key64(3, 0), sceneEpoch: 2), Offset.zero));
+      expect(log, ['s0@$movedNode:77']);
+      painter.dispose();
     });
 
     testWidgets('inline encoded image bytes (ImageSrc::EncodedBytes) decode and paint', (tester) async {
@@ -290,38 +347,32 @@ void main() {
       expect(decodeImageSource(Uint8List(0)), isNull);
     });
 
-    test('FlatResource kind validation rejects ImageSrc <-> DrawList collisions and skips empty EncodedBytes', () async {
-      // `[1, 1, 0]` = valid DrawList([Clear(0)]) and valid ImageSrc::EncodedBytes([0]).
+    test('FlatResource kind validation rejects mismatched kinds and skips empty EncodedBytes', () async {
+      final foreignKind = constId('nve.res.foreign_test');
       final colliding = Uint8List.fromList([1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0]);
-      final redDrawList = (DrawListEncoder()..fillRect(0, 0, 50, 50, packRgba(255, 0, 0))).finish();
       final bluePngSrc = _imageSrcBytes(1, makeSolidPngBytes(0, 0, 255, width: 4, height: 4));
       final resources = _Resources({
-        1: (drawListResourceKind, colliding),
+        1: (foreignKind, colliding),
         2: (imageSrcResourceKind, colliding),
-        3: (imageSrcResourceKind, redDrawList),
-        4: (drawListResourceKind, bluePngSrc),
+        4: (foreignKind, bluePngSrc),
         5: (imageSrcResourceKind, _imageSrcBytes(1, [])),
       });
       expect(resources.payload(1, expectedKind: imageSrcResourceKind), isNull,
-          reason: 'DrawList [1, 1, 0] rejected by ImageSrc lookup');
-      expect(resources.payload(2, expectedKind: drawListResourceKind), isNull,
-          reason: 'ImageSrc [1, 1, 0] rejected by DrawList lookup');
+          reason: 'foreign payload rejected by ImageSrc lookup');
+      expect(resources.payload(2, expectedKind: foreignKind), isNull,
+          reason: 'ImageSrc payload rejected by foreign lookup');
 
       final b = SceneBuilder();
       final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
-      final badCanvas = b.node(const Rect.fromLTWH(0, 0, 50, 50), parent: root);
       final badImage = b.node(const Rect.fromLTWH(50, 0, 50, 50), parent: root);
       final emptyImage = b.node(const Rect.fromLTWH(0, 50, 50, 50), parent: root);
-      final canvasShape = TableShape(NveCanvasTablePainter.key, 2, true, const [0, 0]);
       final imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
       b
-        ..bits(canvasShape, badCanvas, NveCanvasTablePainter.drawList, 3)
         ..bits(imageShape, badImage, ImageTable.src, 4)
         ..bits(imageShape, emptyImage, ImageTable.src, 5);
       final painter = NveScenePainter();
       final px = await rasterize(100, 100, (c) => painter.paint(c, b.tree(), Offset.zero, resources: resources));
-      expect(pixelAt(px, 100, 25, 25).$4, 0, reason: 'DrawList bytes tagged ImageSrc must not paint canvas');
-      expect(pixelAt(px, 100, 75, 25).$4, 0, reason: 'ImageSrc bytes tagged DrawList must not paint image');
+      expect(pixelAt(px, 100, 75, 25).$4, 0, reason: 'ImageSrc bytes tagged with foreign kind must not paint image');
       expect(pixelAt(px, 100, 25, 75).$4, 0, reason: 'empty EncodedBytes skips decoding cleanly');
       expect(painter.imageCache.length, 0);
       painter.dispose();
@@ -393,6 +444,27 @@ void main() {
       expect(asm.build(NveSceneTree(SceneBuilder().build()), Rect.zero, (_, __) {}), isEmpty);
     });
   });
+}
+
+final class _RecordingPainter implements NveTablePainter {
+  _RecordingPainter(this.label, this.log, {this.fill}) : tableKey = constId('test.slot.$label');
+
+  static final FieldSpec tagField = FieldSpec(0, FieldKind.u32);
+
+  final String label;
+  final List<String> log;
+  final int? fill;
+
+  @override
+  final Key64 tableKey;
+
+  @override
+  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+    log.add('$label@$index:${table.u32(row, tagField)}');
+    if (fill case final c?) {
+      ctx.canvas.drawRect(rect, Paint()..color = nveColor(c));
+    }
+  }
 }
 
 final class _Throwing implements NveTablePainter {

@@ -1,7 +1,7 @@
 /// Paints a published `libnve_runtime` scene onto a Flutter [Canvas] straight from its tables:
 /// `Visual` (fill, border, radius, opacity, visibility, overflow clip, z-order), `Transform`,
 /// inherited `Typography`, `TextContent`, `TextInput`, `Image`, scroll shifts, and module tables
-/// through [NveTablePainter]s (the canvas draw list ships built in).
+/// dispatched via 128-slot dense [NveTablePainter] / [NveTableLayerPainter] tables.
 library;
 
 import 'dart:math' as math;
@@ -11,13 +11,12 @@ import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:nve_host/nve_host.dart';
 
-import 'draw_list_painter.dart';
-import 'svg_picture_painter.dart';
 import 'scene_image_cache.dart';
 import 'scene_resources.dart';
 import 'scene_style.dart';
 import 'scene_text_keys.dart';
 import 'scene_tree.dart';
+import 'table_dispatch.dart';
 
 /// Everything a [NveTablePainter] or [NveTableLayerPainter] may use while painting one node.
 final class NvePaintContext {
@@ -45,50 +44,6 @@ abstract interface class NveTableLayerPainter {
   void paintLayer(PaintingContext context, NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius);
 }
 
-/// `nve.canvas` (`packages/modules/canvas`): `draw_list: Res<DrawList>` (flat `nve.res.draw_list` `u32`-word payload).
-final class NveCanvasTablePainter implements NveTablePainter {
-  NveCanvasTablePainter([NveDrawListPainter? painter]) : _painter = painter ?? NveDrawListPainter();
-
-  static final Key64 key = constId('nve.canvas');
-  static final FieldSpec drawList = FieldSpec(0, FieldKind.resource);
-
-  final NveDrawListPainter _painter;
-
-  @override
-  Key64 get tableKey => key;
-
-  @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
-    final bytes = ctx.resources?.payload(table.resource(row, drawList), expectedKind: drawListResourceKind);
-    if (bytes != null && bytes.isNotEmpty) {
-      _painter.paint(ctx.canvas, rect, bytes, borderRadius: radius);
-    }
-  }
-}
-
-/// `nve.svg` (`packages/modules/svg`): `picture: Res<SvgPicture>` (flat `nve.res.svg_picture`) and
-/// `tint: Option<Rgba>`, painted through `dart:ui` paths by [NveSvgPicturePainter].
-final class NveSvgTablePainter implements NveTablePainter {
-  NveSvgTablePainter([NveSvgPicturePainter? painter]) : _painter = painter ?? NveSvgPicturePainter();
-
-  static final Key64 key = constId('nve.svg');
-  static final FieldSpec picture = FieldSpec(0, FieldKind.resource);
-  static final FieldSpec tint = FieldSpec(1, FieldKind.color, bits: 1, opt: OptEncoding.wideBit, valWord: 2);
-
-  final NveSvgPicturePainter _painter;
-
-  @override
-  Key64 get tableKey => key;
-
-  @override
-  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
-    final bytes = ctx.resources?.payload(table.resource(row, picture), expectedKind: svgPictureResourceKind);
-    if (bytes != null && bytes.isNotEmpty) {
-      _painter.paint(ctx.canvas, rect, bytes, tint: table.optColor(row, tint)?.packed);
-    }
-  }
-}
-
 /// Retained-free scene painter; keeps only a per-paint text layout cache and the image cache.
 final class NveScenePainter {
   NveScenePainter({
@@ -96,8 +51,8 @@ final class NveScenePainter {
     List<NveTablePainter>? tablePainters,
     List<NveTableLayerPainter>? layerPainters,
   })  : imageCache = imageCache ?? NveSceneImageCache(),
-        tablePainters = tablePainters ?? <NveTablePainter>[NveCanvasTablePainter(), NveSvgTablePainter()],
-        layerPainters = layerPainters ?? <NveTableLayerPainter>[];
+        tablePainters = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]),
+        layerPainters = List<NveTableLayerPainter>.unmodifiable(layerPainters ?? const <NveTableLayerPainter>[]);
 
   static const int _placeholderColor = 0xB4B8A394; // rgba(148, 163, 184, 180)
 
@@ -129,10 +84,32 @@ final class NveScenePainter {
   NveSceneResources? _resources;
   VoidCallback? _onImage;
   TableReader? _typo, _textTable, _input, _image, _transform;
-  final List<(NveTablePainter, TableReader)> _modules = <(NveTablePainter, TableReader)>[];
-  final List<(NveTableLayerPainter, TableReader)> _layerModules = <(NveTableLayerPainter, TableReader)>[];
+  late final NveSlotDispatch<NveTablePainter> _painterDispatch = NveSlotDispatch(tablePainters, (p) => p.tableKey);
+  late final NveSlotDispatch<NveTableLayerPainter> _layerDispatch = NveSlotDispatch(layerPainters, (p) => p.tableKey);
+
+  int _typoSlot = -1, _textSlot = -1, _inputSlot = -1, _imageSlot = -1, _transformSlot = -1;
+  int _resolvedEpoch = -1;
+  int _resolvedLayoutHash = 0;
+  bool _slotsResolved = false;
 
   static String _inlineImageKey(int version) => 'nve-res:$version';
+
+  void _ensureSlots(SceneReader s) {
+    if (_slotsResolved && _resolvedEpoch == s.sceneEpoch && _resolvedLayoutHash == s.tableLayoutHash) {
+      return;
+    }
+    _resolvedEpoch = s.sceneEpoch;
+    _resolvedLayoutHash = s.tableLayoutHash;
+    _slotsResolved = true;
+
+    _typoSlot = s.findTable(TypographyTable.key)?.slot ?? -1;
+    _textSlot = s.findTable(TextTable.key)?.slot ?? -1;
+    _inputSlot = s.findTable(TextInputTable.key)?.slot ?? -1;
+    _imageSlot = s.findTable(ImageTable.key)?.slot ?? -1;
+    _transformSlot = s.findTable(TransformTable.key)?.slot ?? -1;
+    _painterDispatch.resolve(s);
+    _layerDispatch.resolve(s);
+  }
 
   /// Paints [tree] with the surface origin at [origin] onto a raw [Canvas].
   void paint(Canvas canvas, NveSceneTree tree, Offset origin,
@@ -144,7 +121,9 @@ final class NveScenePainter {
   /// the frame carries no active layer-painter tables.
   void paintWithContext(PaintingContext context, NveSceneTree tree, Offset origin,
       {NveSceneResources? resources, String? defaultFontFamily, VoidCallback? onImageLoaded}) {
-    final active = layerPainters.any((p) => (tree.s.findTable(p.tableKey)?.rowCount ?? 0) > 0);
+    final s = tree.s;
+    _ensureSlots(s);
+    final active = _layerDispatch.hasAnyLiveRows(s);
     _runPaint(active ? null : context.canvas, active ? context : null, tree, origin, resources, defaultFontFamily, onImageLoaded);
   }
 
@@ -175,15 +154,16 @@ final class NveScenePainter {
       // instead of waiting for LRU pressure.
       resources?.versions.observe(s.sceneEpoch, s.frameId, s.dirtyResources,
           onRetired: (v) => imageCache.evict(_inlineImageKey(v)));
-      _typo = s.findTable(TypographyTable.key); _textTable = s.findTable(TextTable.key);
-      _input = s.findTable(TextInputTable.key); _image = s.findTable(ImageTable.key);
-      _transform = s.findTable(TransformTable.key);
-      _modules..clear()..addAll([for (final p in tablePainters) if (s.findTable(p.tableKey) case final t?) (p, t)]);
-      _layerModules..clear()..addAll([
-        if (pc != null)
-          for (final p in layerPainters)
-            if (s.findTable(p.tableKey) case final t? when t.rowCount > 0) (p, t)
-      ]);
+      _ensureSlots(s);
+      _typo = _typoSlot >= 0 ? s.tableAtSlot(_typoSlot) : null;
+      _textTable = _textSlot >= 0 ? s.tableAtSlot(_textSlot) : null;
+      _input = _inputSlot >= 0 ? s.tableAtSlot(_inputSlot) : null;
+      _image = _imageSlot >= 0 ? s.tableAtSlot(_imageSlot) : null;
+      _transform = _transformSlot >= 0 ? s.tableAtSlot(_transformSlot) : null;
+      _painterDispatch.bindFrame(s);
+      if (pc != null) {
+        _layerDispatch.bindFrame(s);
+      }
       _usedText.clear();
       _usedParagraphs.clear();
       final baseStyle = NveTextStyle(fontFamily: defaultFontFamily);
@@ -203,7 +183,8 @@ final class NveScenePainter {
       if (saveCount != null) {
         canvas!.restoreToCount(saveCount);
       }
-      _modules.clear(); _layerModules.clear();
+      _painterDispatch.clearFrame();
+      _layerDispatch.clearFrame();
       _rawCanvas = _paintingContext = null; _typo = _textTable = _input = _image = _transform = null;
       _resources = null; _onImage = null; _painting = false;
     }
@@ -353,21 +334,15 @@ final class NveScenePainter {
         _layout(text, style, rect.width, style.maxLines).paint(_canvas, rect.topLeft);
       }
     }
-    for (final (painter, table) in _modules) {
-      final row = s.rowOf(table, index);
-      if (row >= 0) {
-        painter.paint(_ctx, table, row, index, rect, radius);
-      }
-    }
-    if (_paintingContext case final pc?) {
-      for (final (lp, table) in _layerModules) {
-        final row = s.rowOf(table, index);
-        if (row < 0) {
-          continue;
-        }
-        void emit(PaintingContext c, Offset _) => _withContext(c, () => lp.paintLayer(c, _ctx, table, row, index, rect, radius));
+    _painterDispatch.forEachOnNode(s, index, (painter, table, row) {
+      painter.paint(_ctx, table, row, index, rect, radius);
+    });
+    if (_paintingContext case final pc? when _layerDispatch.isActive) {
+      _layerDispatch.forEachOnNode(s, index, (lp, table, row) {
+        void emit(PaintingContext c, Offset _) =>
+            _withContext(c, () => lp.paintLayer(c, _ctx, table, row, index, rect, radius));
         radius > 0 ? pc.pushClipRRect(true, Offset.zero, rect, rrect, emit) : pc.pushClipRect(true, Offset.zero, rect, emit);
-      }
+      });
     }
   }
 

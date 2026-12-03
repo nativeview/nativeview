@@ -362,11 +362,15 @@ jobs:
           cmake --build build/os-modules
           ctest --test-dir build/os-modules --output-on-failure
 
-      - name: Analyze and test Flutter backend, standard pack, and camera plugin
+      - name: Analyze and test Flutter backend, standard pack, and module leaves
         run: |
           (cd packages/backends/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
           NVE_OS_MODULES_LIB="$PWD/build/os-modules/libnve_os_modules.dylib" \
             bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
+          (cd packages/modules/svg/dart && dart pub get && dart analyze --fatal-infos && dart test)
+          (cd packages/modules/canvas/dart && dart pub get && dart analyze --fatal-infos && dart test)
+          (cd packages/modules/svg/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
+          (cd packages/modules/canvas/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
           (cd packages/modules/camera/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
 
   windows:

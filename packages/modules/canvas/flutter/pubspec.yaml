@@ -1,0 +1,24 @@
+name: nve_canvas_flutter
+description: >-
+  Flutter nve.canvas module leaf: NveCanvasTablePainter and NveDrawListPainter painting
+  flat nve.res.draw_list streams via dart:ui Canvas and generated CanvasTable specs.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nve_canvas_dart:
+    path: ../dart
+  nve_flutter:
+    path: ../../../backends/flutter
+  nve_host:
+    path: ../../../core/host-dart
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
