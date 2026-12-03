@@ -330,6 +330,12 @@ fun main(args: Array<String>) {
                 ),
             )
         }
+        override fun getVideoEffects(surfaceToken: Long, sessionId: Int): CameraVideoEffectsState = CameraVideoEffectsState()
+        override fun setVideoEffectEnabled(surfaceToken: Long, sessionId: Int, effect: CameraVideoEffectKind, enabled: Boolean) {}
+        override fun setVideoEffectIntensity(surfaceToken: Long, sessionId: Int, effect: CameraVideoEffectKind, value: Float) {}
+        override fun setBackgroundReplacementUrl(surfaceToken: Long, sessionId: Int, url: String) {}
+        override fun performReaction(surfaceToken: Long, sessionId: Int, reaction: CameraReactionKind) {}
+        override fun showSystemVideoEffectsUi(surfaceToken: Long) {}
         override fun cancel(surfaceToken: Long, requestId: Long) {
             cameraCancels.incrementAndGet()
         }

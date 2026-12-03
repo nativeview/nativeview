@@ -1,4 +1,4 @@
-//! Unified `nve build` and `nve run` pipeline for desktop (macOS, Linux, Windows) and Web apps.
+//! Unified `nve build` and `nve run` pipeline for desktop (macOS, Linux, Windows), iOS Simulator, Android, and Web apps.
 
 use std::collections::BTreeMap;
 use std::env;
@@ -6,13 +6,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use nve_cli::manifest::{AppPresenceConfig, NveManifest};
+use nve_cli::manifest::{AndroidShell, NveManifest};
 
+use super::android_bundle::build_android_apk;
+use super::android_run::run_android_apk;
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
 use super::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
-use super::macos_bundle::{launch_macos_app, package_macos_app_bundle};
-use super::plan_format::{format_app_plan, format_built_app_summary, PlanRunOptions};
+use super::macos_bundle::{launch_macos_app, package_macos_app_bundle, should_direct_exec_macos};
+pub(crate) use super::plan_format::append_manifest_shell_args;
+use super::plan_format::{
+    desktop_shell_launch_args, format_app_plan, format_built_app_summary, PlanRunOptions,
+};
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
     absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_sdk, AppContext,
@@ -113,15 +118,6 @@ pub(crate) struct AppRunOptions {
     pub shell_args: Vec<String>,
 }
 
-/// Returns `true` when `nve run` on macOS should exec `Contents/MacOS/<Executable>` directly
-/// (forwarding stdio, cwd, exit codes, and SIGINT) instead of launching via `open -W -n`.
-pub(crate) fn should_direct_exec_macos(direct: bool, shell_args: &[String]) -> bool {
-    direct
-        || shell_args.iter().any(|a| {
-            a == "--screenshot" || a.starts_with("--screenshot=") || a == "--help" || a == "-h"
-        })
-}
-
 fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
     match target {
         BuildTarget::Web | BuildTarget::WebPkg => Some(WASM_TARGET),
@@ -161,6 +157,7 @@ pub(crate) enum BuiltAppArtifact {
     },
     DesktopStaged { shell_binary: PathBuf, app_dylib: PathBuf, shell: HostShell },
     WebBundle { pwa_dir: PathBuf, extension_dir: Option<PathBuf> },
+    AndroidApk { apk_path: PathBuf, app_id: String, shell: AndroidShell },
 }
 
 /// Resolves the target shell (explicit CLI `--shell` > `nve.toml [app.shell]` > OS default) and
@@ -176,58 +173,52 @@ pub(crate) fn resolve_target_and_shell(
     };
     let explicit_shell = shell_opt.map(HostShell::parse).transpose()?;
 
+    let select = |manifest_default: Option<HostShell>,
+                  fallback: HostShell,
+                  allowed: &[HostShell],
+                  expected: &str|
+     -> Result<HostShell, String> {
+        let chosen = explicit_shell.or(manifest_default).unwrap_or(fallback);
+        if !allowed.contains(&chosen) {
+            return Err(format!(
+                "--shell '{}' is not valid for --target {} (expected: {expected})",
+                chosen.as_str(),
+                target.as_str()
+            ));
+        }
+        Ok(chosen)
+    };
+
     let shell = match target {
-        BuildTarget::Macos => {
-            let chosen = match explicit_shell {
-                Some(s) => s,
-                None => match manifest.app.shell.macos.as_deref() {
-                    Some(raw) => HostShell::parse(raw)?,
-                    None => HostShell::Macos,
-                },
-            };
-            if !matches!(chosen, HostShell::Macos | HostShell::Skia) {
-                return Err(format!(
-                    "--shell '{}' is not valid for --target macos (expected: macos, skia)",
-                    chosen.as_str()
-                ));
-            }
-            Some(chosen)
-        }
-        BuildTarget::Linux => {
-            let chosen = match explicit_shell {
-                Some(s) => s,
-                None => match manifest.app.shell.linux.as_deref() {
-                    Some(raw) => HostShell::parse(raw)?,
-                    None => HostShell::Gtk,
-                },
-            };
-            if !matches!(chosen, HostShell::Gtk | HostShell::Qt | HostShell::Skia) {
-                return Err(format!(
-                    "--shell '{}' is not valid for --target linux (expected: gtk, qt, skia)",
-                    chosen.as_str()
-                ));
-            }
-            Some(chosen)
-        }
-        BuildTarget::Windows => {
-            let chosen = match explicit_shell {
-                Some(s) => s,
-                None => match manifest.app.shell.windows.as_deref() {
-                    Some(raw) => HostShell::parse(raw)?,
-                    None => HostShell::Windows,
-                },
-            };
-            if !matches!(chosen, HostShell::Windows | HostShell::Skia) {
-                return Err(format!(
-                    "--shell '{}' is not valid for --target windows (expected: windows, skia)",
-                    chosen.as_str()
-                ));
-            }
-            Some(chosen)
-        }
+        BuildTarget::Macos => Some(select(
+            manifest.app.shell.macos.as_deref().map(HostShell::parse).transpose()?,
+            HostShell::Macos,
+            &[HostShell::Macos, HostShell::Skia],
+            "macos, skia",
+        )?),
+        BuildTarget::Linux => Some(select(
+            manifest.app.shell.linux.as_deref().map(HostShell::parse).transpose()?,
+            HostShell::Gtk,
+            &[HostShell::Gtk, HostShell::Qt, HostShell::Skia],
+            "gtk, qt, skia",
+        )?),
+        BuildTarget::Windows => Some(select(
+            manifest.app.shell.windows.as_deref().map(HostShell::parse).transpose()?,
+            HostShell::Windows,
+            &[HostShell::Windows, HostShell::Skia],
+            "windows, skia",
+        )?),
+        BuildTarget::Android => Some(select(
+            manifest.app.shell.android.map(|s| match s {
+                AndroidShell::View => HostShell::View,
+                AndroidShell::Compose => HostShell::Compose,
+            }),
+            HostShell::View,
+            &[HostShell::View, HostShell::Compose],
+            "view, compose",
+        )?),
         BuildTarget::Web
         | BuildTarget::IosSim
-        | BuildTarget::Android
         | BuildTarget::WebPkg
         | BuildTarget::RnPkg
         | BuildTarget::NitroUiPkg => {
@@ -304,38 +295,6 @@ pub(crate) fn app_wasm_spec(app: &AppContext, release: bool) -> BuildArtifactSpe
     }
 }
 
-/// Appends manifest-configured desktop shell flags (`--presence`, `--width`, `--height`).
-pub(crate) fn append_manifest_shell_args(args: &mut Vec<String>, manifest: &NveManifest) {
-    if manifest.app.presence != AppPresenceConfig::Standard {
-        args.push("--presence".to_owned());
-        args.push(manifest.app.presence.as_str().to_owned());
-    }
-    if let Some(w) = manifest.app.width {
-        args.push("--width".to_owned());
-        args.push(w.to_string());
-    }
-    if let Some(h) = manifest.app.height {
-        args.push("--height".to_owned());
-        args.push(h.to_string());
-    }
-}
-
-/// Computes CLI launch arguments passed to a Linux/Windows host shell binary.
-pub(crate) fn desktop_shell_launch_args(
-    shell: HostShell,
-    dylib_path: &Path,
-    manifest: &NveManifest,
-    extra_args: &[String],
-) -> Vec<String> {
-    let mut args = vec!["--dylib".to_owned(), dylib_path.display().to_string()];
-    append_manifest_shell_args(&mut args, manifest);
-    if shell == HostShell::Skia {
-        args.push("--no-ws".to_owned());
-    }
-    args.extend(extra_args.iter().cloned());
-    args
-}
-
 fn ensure_matching_host_os(target: BuildTarget) -> Result<(), String> {
     let required = match target {
         BuildTarget::Macos | BuildTarget::IosSim => "macos",
@@ -371,10 +330,18 @@ fn execute_build(
                 bundle_id: bundle.bundle_id,
             })
         }
-        BuildTarget::Android => Err(
-            "--target android standalone APK packaging is not implemented yet (for embeddable Android libraries, use --target rn-pkg or --target nitro-ui-pkg)"
-                .to_owned(),
-        ),
+        BuildTarget::Android => {
+            let shell = match plan.shell {
+                Some(HostShell::Compose) => AndroidShell::Compose,
+                _ => AndroidShell::View,
+            };
+            let built = build_android_apk(app, sdk_root, manifest, shell, &plan.out_dir, plan.release)?;
+            Ok(BuiltAppArtifact::AndroidApk {
+                apk_path: built.apk_path,
+                app_id: built.app_id,
+                shell: built.shell,
+            })
+        }
         BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
             Err("export package targets are dispatched directly by run_build_command".to_owned())
         }
@@ -453,33 +420,50 @@ fn execute_build(
     }
 }
 
-pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
-    let target_pre = match opts.target.as_deref() {
+fn prepare_build_plan(
+    selector: &AppSelector,
+    target_opt: Option<&str>,
+    shell_opt: Option<&str>,
+    sdk_root_opt: Option<&Path>,
+    out_opt: Option<&Path>,
+    release: bool,
+    cwd: &Path,
+) -> Result<(AppContext, NveSdkRoot, NveManifest, ResolvedBuildPlan), String> {
+    let target_pre = match target_opt {
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
-    let selector = AppSelector { app_path: opts.app_path, package: opts.package };
     let (app, sdk_root) = resolve_app_and_sdk(
-        &selector,
-        opts.sdk_root.as_deref(),
+        selector,
+        sdk_root_opt,
         cwd,
         filter_platform_for_target(target_pre),
     )?;
     let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
-    let (target, shell) =
-        resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
-    let out_dir = resolved_out_dir(
-        &app.target_directory,
-        &app.lib_name,
-        target,
-        shell,
-        opts.out.as_deref(),
-        cwd,
-    );
-    let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
+    let (target, shell) = resolve_target_and_shell(target_opt, shell_opt, &manifest)?;
+    let out_dir =
+        resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, out_opt, cwd);
+    let plan = ResolvedBuildPlan { target, shell, out_dir, release };
+    if target == BuildTarget::Android {
+        manifest.resolved_android_id(&app.manifest_app_info()).map_err(|e| e.to_string())?;
+    }
+    Ok((app, sdk_root, manifest, plan))
+}
 
-    if target.is_export_package() {
-        if target == BuildTarget::WebPkg && opts.platforms.is_some() {
+pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<String, String> {
+    let selector = AppSelector { app_path: opts.app_path, package: opts.package };
+    let (app, sdk_root, manifest, plan) = prepare_build_plan(
+        &selector,
+        opts.target.as_deref(),
+        opts.shell.as_deref(),
+        opts.sdk_root.as_deref(),
+        opts.out.as_deref(),
+        opts.release,
+        cwd,
+    )?;
+
+    if plan.target.is_export_package() {
+        if plan.target == BuildTarget::WebPkg && opts.platforms.is_some() {
             return Err("--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg".to_owned());
         }
         if opts.dry_run {
@@ -492,7 +476,7 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     if opts.platforms.is_some() {
         return Err(format!(
             "--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg (got --target {})",
-            target.as_str()
+            plan.target.as_str()
         ));
     }
 
@@ -516,15 +500,18 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             target_pre.as_str()
         ));
     }
+    if opts.device.is_some() && !matches!(target_pre, BuildTarget::IosSim | BuildTarget::Android) {
+        return Err(format!(
+            "--device is only supported with --target ios-sim or --target android (got --target {})",
+            target_pre.as_str()
+        ));
+    }
     if target_pre != BuildTarget::IosSim {
-        let ios_only_used = opts.device.is_some()
-            || opts.headless
-            || opts.pair_only
-            || opts.pair_uri.is_some()
-            || opts.pair_dev;
+        let ios_only_used =
+            opts.headless || opts.pair_only || opts.pair_uri.is_some() || opts.pair_dev;
         if ios_only_used {
             return Err(format!(
-                "--device, --headless, --pair-only, --pair-uri, and --pair-dev are only supported with --target ios-sim (got --target {})",
+                "--headless, --pair-only, --pair-uri, and --pair-dev are only supported with --target ios-sim (got --target {})",
                 target_pre.as_str()
             ));
         }
@@ -556,17 +543,15 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
     let pair_only = opts.pair_only || opts.pair_dev || resolved_pair_uri.is_some();
 
     let selector = AppSelector { app_path: opts.app_path, package: opts.package };
-    let (app, sdk_root) = resolve_app_and_sdk(
+    let (app, sdk_root, manifest, plan) = prepare_build_plan(
         &selector,
+        opts.target.as_deref(),
+        opts.shell.as_deref(),
         opts.sdk_root.as_deref(),
+        None,
+        opts.release,
         cwd,
-        filter_platform_for_target(target_pre),
     )?;
-    let manifest = NveManifest::load_for_dir(&app.manifest_dir).map_err(|e| e.to_string())?;
-    let (target, shell) =
-        resolve_target_and_shell(opts.target.as_deref(), opts.shell.as_deref(), &manifest)?;
-    let out_dir = resolved_out_dir(&app.target_directory, &app.lib_name, target, shell, None, cwd);
-    let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
 
     if opts.dry_run {
         return Ok(format_app_plan(
@@ -622,6 +607,10 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         }
         BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
             serve_web_bundle(pwa_dir, extension_dir, &manifest.web.index, opts.http_port)?;
+            Ok(String::new())
+        }
+        BuiltAppArtifact::AndroidApk { apk_path, app_id, shell } => {
+            run_android_apk(&apk_path, &app_id, shell, opts.device.as_deref())?;
             Ok(String::new())
         }
     }

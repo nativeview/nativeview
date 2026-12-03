@@ -6,6 +6,9 @@ presence = "adaptive"
 multi_scene = true
 pip = true
 
+[app.shell]
+android = "compose"
+
 [web]
 root = "web"
 index = "index.html"

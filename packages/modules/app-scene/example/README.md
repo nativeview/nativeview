@@ -46,8 +46,11 @@ cargo nve run packages/modules/app-scene/example -t ios-sim
 ### Android (Jetpack Compose + `AndroidAppSceneHost`)
 
 ```bash
-# Cross-compile arm64-v8a libraries and assemble debug APK:
-./packages/modules/app-scene/example/android/build-apk.sh --debug
+# Cross-compile arm64-v8a libraries and assemble debug APK (`[app.shell] android = "compose"`):
+cargo nve build packages/modules/app-scene/example -t android
+
+# Build, install, and launch on an online Android emulator/device:
+cargo nve run packages/modules/app-scene/example -t android
 ```
 
 ### Web (Browser Extension MV3 + PWA)

@@ -70,7 +70,16 @@ cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch6
 # 3. Install & launch via `xcrun devicectl device install app --device <UDID> NveCameraDemo.app`.
 ```
 
-### 5. Web (`getUserMedia` + `CameraWebSystem`)
+### 5. Android (Jetpack Compose + CameraX 1.5.3 `AndroidCameraHost`)
+
+`nve.toml` sets `[app.shell] android = "compose"` and declares `android.permission.CAMERA` + `android.permission.RECORD_AUDIO`. `cargo nve build -t android` auto-detects `host_module = "camera"`, synthesizes a cached Compose project linking `dev.nve:compose-kit` + `dev.nve:camera`, registers `AndroidCameraHost`, and builds a signed `arm64-v8a` APK:
+
+```bash
+cargo nve build packages/modules/camera/example -t android
+cargo nve run packages/modules/camera/example -t android
+```
+
+### 6. Web (`getUserMedia` + `CameraWebSystem`)
 
 ```bash
 cargo nve build packages/modules/camera/example -t web
@@ -78,14 +87,14 @@ cargo nve build packages/modules/camera/example -t web
 cargo nve run packages/modules/camera/example -t web --http-port 8092
 ```
 
-### 6. Windows (Media Foundation + Win32 Native Shell or Skia Shell)
+### 7. Windows (Media Foundation + Win32 Native Shell or Skia Shell)
 
 ```powershell
 cargo nve build packages/modules/camera/example -t windows --shell windows
 cargo nve run packages/modules/camera/example -t windows --shell skia
 ```
 
-### 7. Linux (V4L2 / PipeWire + Skia / GTK4 / Qt6 Shell)
+### 8. Linux (V4L2 / PipeWire + Skia / GTK4 / Qt6 Shell)
 
 `nve.toml` sets `[app.shell] linux = "skia"` as the default Linux runner with live preview and capture (`nve-camera-skia`). Override with `--shell gtk` or `--shell qt` to build CMake hosts with `-DNVE_MODULES=camera`.
 

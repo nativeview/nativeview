@@ -163,11 +163,11 @@ pub(crate) fn verify_wasm_bindgen(repo_root: &Path) -> Result<String, String> {
     verify_wasm_bindgen_for(repo_root, repo_root)
 }
 
-/// Ensures the `wasm32-unknown-unknown` rustc target is installed for `repo_root`'s active
-/// toolchain (sets `.current_dir(repo_root)` so `rust-toolchain.toml` is honored).
-pub(crate) fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
+/// Ensures `target` is installed for `dir`'s active rustup toolchain (sets `.current_dir(dir)`
+/// so `rust-toolchain.toml` is honored).
+pub(crate) fn ensure_rustup_target(dir: &Path, target: &str) -> Result<(), String> {
     let Ok(out) = ProcessCommand::new("rustup")
-        .current_dir(repo_root)
+        .current_dir(dir)
         .args(["target", "list", "--installed"])
         .output()
     else {
@@ -179,21 +179,27 @@ pub(crate) fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
     }
     let installed = String::from_utf8_lossy(&out.stdout)
         .lines()
-        .any(|line| line.trim() == WASM_TARGET);
+        .any(|line| line.trim() == target);
     if installed {
         return Ok(());
     }
     let status = ProcessCommand::new("rustup")
-        .current_dir(repo_root)
-        .args(["target", "add", WASM_TARGET])
+        .current_dir(dir)
+        .args(["target", "add", target])
         .status()
-        .map_err(|e| format!("failed to run `rustup target add {WASM_TARGET}`: {e}"))?;
+        .map_err(|e| format!("failed to run `rustup target add {target}`: {e}"))?;
     if !status.success() {
         return Err(format!(
-            "`rustup target add {WASM_TARGET}` failed with {status}; install the target manually"
+            "Rust target '{target}' is missing and `rustup target add {target}` failed with {status}; run `rustup target add {target}`"
         ));
     }
     Ok(())
+}
+
+/// Ensures the `wasm32-unknown-unknown` rustc target is installed for `repo_root`'s active
+/// toolchain (sets `.current_dir(repo_root)` so `rust-toolchain.toml` is honored).
+pub(crate) fn ensure_wasm32_target(repo_root: &Path) -> Result<(), String> {
+    ensure_rustup_target(repo_root, WASM_TARGET)
 }
 
 /// Runs `wasm-bindgen --target web --no-typescript --out-dir <out_dir> <wasm_input>`.

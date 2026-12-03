@@ -22,8 +22,9 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub(crate) use validate::{
-    to_pascal_case, validate_app_id, validate_non_empty_label, validate_rel_asset_path,
-    validate_rel_path_inner, validate_shell_choice, validate_single_filename,
+    sanitize_android_package_id, to_pascal_case, validate_android_package_id, validate_app_id,
+    validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
+    validate_shell_choice, validate_single_filename,
 };
 
 /// Cargo package metadata passed to platform manifest emitters.
@@ -93,12 +94,47 @@ pub enum EntitlementValue {
     Array(Vec<String>),
 }
 
+/// Android host shell backend declared in `[app.shell].android`.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AndroidShell {
+    /// Zero-Gradle native Android View host (`hosts/android-shell`).
+    #[default]
+    View,
+    /// Jetpack Compose host (`hosts/compose-kit`).
+    Compose,
+}
+
+impl AndroidShell {
+    pub fn parse(raw: &str) -> Result<Self, ManifestError> {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("view") {
+            Ok(Self::View)
+        } else if trimmed.eq_ignore_ascii_case("compose") {
+            Ok(Self::Compose)
+        } else {
+            Err(ManifestError::InvalidField {
+                field: "app.shell.android",
+                reason: format!("invalid shell '{raw}' (expected one of: view, compose)"),
+            })
+        }
+    }
+
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::View => "view",
+            Self::Compose => "compose",
+        }
+    }
+}
+
 /// Optional per-OS default host shell overrides (`[app.shell]`).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct AppShellSection {
     pub macos: Option<String>,
     pub linux: Option<String>,
     pub windows: Option<String>,
+    pub android: Option<AndroidShell>,
 }
 
 /// `[app]` section of `nve.toml`.
@@ -236,6 +272,7 @@ struct RawAppShellSection {
     macos: Option<String>,
     linux: Option<String>,
     windows: Option<String>,
+    android: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -323,6 +360,7 @@ impl NveManifest {
             macos: validate_shell_choice("app.shell.macos", raw.app.shell.macos, &["macos", "skia"])?,
             linux: validate_shell_choice("app.shell.linux", raw.app.shell.linux, &["gtk", "qt", "skia"])?,
             windows: validate_shell_choice("app.shell.windows", raw.app.shell.windows, &["windows", "skia"])?,
+            android: raw.app.shell.android.as_deref().map(AndroidShell::parse).transpose()?,
         };
 
         let mut url_schemes = Vec::with_capacity(raw.apple.url_schemes.len());
@@ -527,10 +565,28 @@ impl NveManifest {
         emit::emit_apple_entitlements_plist(self, true)
     }
 
-    /// Emits a complete Android `AndroidManifest.xml`.
+    /// Resolved Android `applicationId` / Java & Kotlin package identifier.
+    ///
+    /// Strictly validates explicit `[app].id` (requires `>= 2` dot-separated segments, each starting
+    /// with `[A-Za-z]` and avoiding Java/Kotlin keywords) and sanitizes fallback `lib_name` segments.
+    pub fn resolved_android_id(&self, info: &ManifestAppInfo) -> Result<String, ManifestError> {
+        if let Some(explicit) = &self.app.id {
+            return validate_android_package_id(explicit);
+        }
+        let fallback = sanitize_android_package_id(&self.resolved_id(info));
+        validate_android_package_id(&fallback)
+    }
+
+    /// Emits a complete Android `AndroidManifest.xml` (Compose / AGP form).
     #[must_use]
     pub fn emit_android_manifest_xml(&self, info: &ManifestAppInfo) -> String {
-        emit::emit_android_manifest_xml(self, info)
+        emit::emit_android_manifest_xml(self, info, AndroidShell::Compose)
+    }
+
+    /// Emits a complete Android `AndroidManifest.xml` tailored for `view` (`aapt2`) or `compose` (AGP).
+    #[must_use]
+    pub fn emit_android_manifest_xml_for(&self, info: &ManifestAppInfo, shell: AndroidShell) -> String {
+        emit::emit_android_manifest_xml(self, info, shell)
     }
 
     /// Emits a Manifest V3 browser extension `manifest.json` (always including `'wasm-unsafe-eval'` CSP).

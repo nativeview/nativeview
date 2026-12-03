@@ -621,6 +621,16 @@ fn nve_toml_and_ios_manifests_declare_camera_and_microphone_usage_descriptions()
         app.get("shell").and_then(|s| s.get("linux")).and_then(toml::Value::as_str),
         Some("skia")
     );
+    assert_eq!(
+        app.get("shell").and_then(|s| s.get("android")).and_then(toml::Value::as_str),
+        Some("compose")
+    );
+    let android_perms = doc
+        .get("android")
+        .and_then(|a| a.get("permissions"))
+        .and_then(toml::Value::as_array)
+        .expect("camera nve.toml must define [android].permissions");
+    assert!(android_perms.iter().any(|p| p.as_str() == Some("android.permission.CAMERA")));
 
     let usage = doc
         .get("apple")

@@ -10,7 +10,7 @@ use crate::cargo_env::{
     build_artifact, build_artifact_with_siblings, ArtifactKind, BuildArtifactSpec, NveSdkRoot,
 };
 
-/// Desktop host shell runtime used by `nve build` / `nve run`.
+/// Host shell runtime used by `nve build` / `nve run`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum HostShell {
     Macos,
@@ -18,6 +18,8 @@ pub(crate) enum HostShell {
     Gtk,
     Qt,
     Windows,
+    View,
+    Compose,
 }
 
 impl HostShell {
@@ -33,9 +35,13 @@ impl HostShell {
             Ok(Self::Qt)
         } else if s.eq_ignore_ascii_case("windows") {
             Ok(Self::Windows)
+        } else if s.eq_ignore_ascii_case("view") {
+            Ok(Self::View)
+        } else if s.eq_ignore_ascii_case("compose") {
+            Ok(Self::Compose)
         } else {
             Err(format!(
-                "unknown --shell '{s}' (expected one of: macos, skia, gtk, qt, windows)"
+                "unknown --shell '{s}' (expected one of: macos, skia, gtk, qt, windows, view, compose)"
             ))
         }
     }
@@ -47,28 +53,30 @@ impl HostShell {
             Self::Gtk => "gtk",
             Self::Qt => "qt",
             Self::Windows => "windows",
+            Self::View => "view",
+            Self::Compose => "compose",
         }
     }
 
-    /// Relative host directory under `<sdk_root>/hosts/` for CMake-built shells.
+    /// Relative host directory under `<sdk_root>/hosts/` for desktop CMake-built shells.
     pub(crate) const fn cmake_host_dir(self) -> Option<&'static str> {
         match self {
             Self::Macos => Some("macos-shell"),
             Self::Gtk => Some("gtk-shell"),
             Self::Qt => Some("qt-shell"),
             Self::Windows => Some("windows-shell"),
-            Self::Skia => None,
+            Self::Skia | Self::View | Self::Compose => None,
         }
     }
 
-    /// CMake executable target name for CMake-built shells.
+    /// CMake executable target name for desktop CMake-built shells.
     pub(crate) const fn cmake_target_name(self) -> Option<&'static str> {
         match self {
             Self::Macos => Some("nve_macos_shell"),
             Self::Gtk => Some("nve_gtk_shell"),
             Self::Qt => Some("nve_qt_shell"),
             Self::Windows => Some("nve_windows_shell"),
-            Self::Skia => None,
+            Self::Skia | Self::View | Self::Compose => None,
         }
     }
 }

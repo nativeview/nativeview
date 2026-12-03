@@ -161,7 +161,7 @@ pub(crate) enum Commands {
         #[arg(long, default_value_t = 60)]
         fps: u32,
     },
-    /// Build an NVE app for desktop (macOS `.app`, Linux, Windows) or Web (PWA + optional MV3 extension).
+    /// Build an NVE app for desktop (macOS `.app`, Linux, Windows), Android APK (`view` | `compose`), or Web (PWA + optional MV3 extension).
     Build {
         /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
         #[arg(value_name = "APP_PATH")]
@@ -172,7 +172,7 @@ pub(crate) enum Commands {
         /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
-        /// Desktop host shell (`macos`, `skia`, `gtk`, `qt`, `windows`; overrides `nve.toml [app.shell]`).
+        /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nve.toml [app.shell]`).
         #[arg(long)]
         shell: Option<String>,
         /// Comma-separated mobile native slices for `--target rn-pkg` / `nitro-ui-pkg` (`ios-sim`, `ios-device`, `ios`, `android`, `android-arm64`, `android-x86_64`, `all`, `none`).
@@ -187,11 +187,11 @@ pub(crate) enum Commands {
         /// Override NVE SDK checkout root (defaults to `$NVE_SDK_ROOT` or dependency/ancestor discovery).
         #[arg(long)]
         sdk_root: Option<PathBuf>,
-        /// Print the deterministic build plan without invoking Cargo, CMake, or packagers.
+        /// Print the deterministic build plan without invoking Cargo, CMake, Gradle, or packagers.
         #[arg(long, default_value_t = false)]
         dry_run: bool,
     },
-    /// Build and launch an NVE app on desktop or serve its Web PWA over localhost.
+    /// Build and launch an NVE app on desktop, iOS Simulator, Android (`adb`), or serve its Web PWA over localhost.
     Run {
         /// Optional path to an app directory or `Cargo.toml` (defaults to cwd or workspace app).
         #[arg(value_name = "APP_PATH")]
@@ -202,7 +202,7 @@ pub(crate) enum Commands {
         /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
-        /// Desktop host shell (`macos`, `skia`, `gtk`, `qt`, `windows`; overrides `nve.toml [app.shell]`).
+        /// Host shell (`macos`, `skia`, `gtk`, `qt`, `windows`, `view`, `compose`; overrides `nve.toml [app.shell]`).
         #[arg(long)]
         shell: Option<String>,
         /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).
@@ -217,8 +217,8 @@ pub(crate) enum Commands {
         /// Exec macOS `Contents/MacOS/<Executable>` directly instead of `open -W -n` (auto-enabled for `--screenshot` / `--help`).
         #[arg(long, default_value_t = false)]
         direct: bool,
-        /// Target iOS Simulator UDID or device name (used with `--target ios-sim`).
-        #[arg(long, value_name = "UDID_OR_NAME")]
+        /// Target iOS Simulator UDID/name (`--target ios-sim`) or Android `adb` serial (`--target android`).
+        #[arg(long, value_name = "DEVICE")]
         device: Option<String>,
         /// Do not open the Simulator GUI app when launching `--target ios-sim`.
         #[arg(long, default_value_t = false)]

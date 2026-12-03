@@ -34,7 +34,7 @@ Every upstream bug, platform SDK quirk, or toolchain footgun discovered during d
 
 ### Eclipse OpenJ9 (`0.59.0`) + Android SDK `d8` (`build-tools 36.0.0`)
 
-- **Scavenger GC assertion crash during `d8` dexing** — On macOS arm64, OpenJ9 crashes inside `ForkJoinPool` (`ScavengerRootScanner.hpp:105`) and hangs writing multi-GB dumps. **Mitigation:** `hosts/android-shell/run-emulator.sh` detects OpenJ9 and automatically switches `JAVA_HOME`/`PATH` to a HotSpot/JBR JDK (or passes `-JXgcpolicy:optthruput -JXdump:none` as fallback).
+- **Scavenger GC assertion crash during `d8` dexing** — On macOS arm64, OpenJ9 crashes inside `ForkJoinPool` (`ScavengerRootScanner.hpp:105`) and hangs writing multi-GB dumps. **Mitigation:** `cargo nve build/run -t android` (`packages/tools/cli/src/build/android_tools.rs`) detects OpenJ9 and automatically switches `JAVA_HOME`/`PATH` to an installed HotSpot/JBR JDK before invoking `javac`/`d8`/`apksigner`/`gradlew`, and fails with a clear error when none is installed.
 
 ## Windows 11 (`afd.sys`), MSVC `19.51` & Cargo `1.100.0`
 
