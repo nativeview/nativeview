@@ -631,8 +631,22 @@ impl<A: DesktopApp> DesktopSession<A> {
         let (_, reg) = self.replica.backend().scene_paint_parts();
         let store = self.replica.store();
         reg.any_in_mask(reg.external_texture_mask(), |s| {
-            store.table_desc(s.slot()).is_some()
-                && store.live_nodes().any(|id| s.external_texture(store, id).is_some())
+            let Some(storage) = store.table_storage(s.slot()) else {
+                return false;
+            };
+            if storage.row_count == 0 {
+                return false;
+            }
+            if !storage.owners.is_empty() {
+                storage
+                    .owners
+                    .iter()
+                    .any(|&id| store.is_live(id) && s.external_texture(store, id).is_some())
+            } else {
+                store
+                    .live_nodes()
+                    .any(|id| store.has_slot(id, s.slot()) && s.external_texture(store, id).is_some())
+            }
         })
     }
 }

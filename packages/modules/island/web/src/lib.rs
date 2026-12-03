@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableRegistry, WebTableSystem};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem};
 use nve_island::Island;
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
@@ -77,6 +77,18 @@ impl WebTableSystem for IslandWebSystem {
         110
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        let base = WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER;
+        #[cfg(target_arch = "wasm32")]
+        {
+            base | WebTableCaps::REMOVE_NODE
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            base
+        }
+    }
+
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         store.has::<Island>(node).then_some("div")
     }
@@ -85,7 +97,7 @@ impl WebTableSystem for IslandWebSystem {
         true
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<Island>(node) else {
             return;
         };

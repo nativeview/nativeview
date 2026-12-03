@@ -15,8 +15,8 @@ pub use overlay::ClientRect;
 pub use overlay::emulated_light_dismiss_count;
 use nve_backend_web::html::write_attr as push_attr;
 use nve_backend_web::{
-    is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, WebSystemCommitCtx, WebTableRegistry,
-    WebTableSystem,
+    is_safe_custom_tag, is_safe_web_attr, is_safe_web_url, WebSystemCommitCtx, WebTableCaps,
+    WebTableRegistry, WebTableSystem,
 };
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_web_html::{
@@ -55,6 +55,10 @@ impl WebTableSystem for WebHtmlWebSystem {
 
     fn priority(&self) -> u8 {
         105
+    }
+
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_INNER
     }
 
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
@@ -101,7 +105,11 @@ impl WebTableSystem for HtmlInvokerWebSystem {
         40
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS
+    }
+
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<HtmlInvoker>(node) else {
             return;
         };
@@ -156,11 +164,15 @@ impl WebTableSystem for HtmlFormWebSystem {
         50
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS
+    }
+
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
         Some("form")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<HtmlForm>(node) else {
             return;
         };
@@ -241,7 +253,11 @@ impl WebTableSystem for HtmlFormControlWebSystem {
         40
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS
+    }
+
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<HtmlFormControl>(node) else {
             return;
         };
@@ -322,7 +338,11 @@ impl WebTableSystem for HtmlDataAttrsWebSystem {
         30
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS
+    }
+
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<HtmlDataAttrs>(node) else {
             return;
         };
@@ -530,8 +550,8 @@ mod tests {
         use nve_tables::tables::{Overlay, OverlayFlags, OverlayLayer};
         use nve_web_html::PopoverMode;
 
-        assert!(HtmlSemanticsWebSystem.watches_slot(Overlay::slot()));
-        assert!(HtmlSemanticsWebSystem.watches_slot(nve_tables::tables::Accessibility::slot()));
+        assert!(HtmlSemanticsWebSystem.watched_slots().contains(Overlay::slot()));
+        assert!(HtmlSemanticsWebSystem.watched_slots().contains(nve_tables::tables::Accessibility::slot()));
 
         let mut store = NodeStore::new();
         let mut changes = ChangeSet::default();

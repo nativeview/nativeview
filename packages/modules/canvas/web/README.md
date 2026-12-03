@@ -4,7 +4,7 @@ Thin Web (`nve-backend-web`) leaf adapter rendering direct `DirectCanvasRegistry
 
 ## Role & API
 
-- Exports `CanvasWebSystem::{new, with_direct}` implementing `WebTableSystem` (`watches_slot(Layout::slot())`, `commit_node`, `sync_connected`, `remove_node`, `reset`) for `Canvas`.
+- Exports `CanvasWebSystem::{new, with_direct}` implementing `WebTableSystem` (`watched_slots`, `commit_node`, `sync_connected`, `remove_node`, `reset`) for `Canvas`.
 - Exports `WebCanvas2dPainter` and `WebCanvas2dSink` on `wasm32` backed by `GuardedPainter` and a stack-allocated CSS color formatter.
 
 ## Invariants

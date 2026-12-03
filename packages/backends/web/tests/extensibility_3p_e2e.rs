@@ -86,7 +86,7 @@ impl WebTableSystem for MockMapWebSystem {
         Some("acme-map")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         if let Some(row) = store.try_row::<MockMapTable>(node) {
             use std::fmt::Write;
             let _ = write!(

@@ -8,9 +8,9 @@ use nve_abi::num::format_f64;
 use nve_abi::ColorRgba;
 use nve_backend_web::css::{format_content_class, WriteCss};
 use nve_backend_web::html::{push_text_escaped, write_attr};
-use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_gauge::{Gauge, GaugeRef};
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSet, TableSlot};
 use nve_tables::tables::Accessibility;
 
 /// Radius of the circular ring inside the `0 0 36 36` SVG viewBox.
@@ -133,8 +133,12 @@ impl WebTableSystem for GaugeWebSystem {
         115
     }
 
-    fn watches_slot(&self, slot: TableSlot) -> bool {
-        slot == Accessibility::slot()
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER | WebTableCaps::STYLE
+    }
+
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Accessibility::slot().bit())
     }
 
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
@@ -146,7 +150,7 @@ impl WebTableSystem for GaugeWebSystem {
         })
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<Gauge>(node) else {
             return;
         };
@@ -198,7 +202,7 @@ impl WebTableSystem for GaugeWebSystem {
         true
     }
 
-    fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+    fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
         let Some(row) = store.try_row::<Gauge>(node) else {
             return;
         };

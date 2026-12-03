@@ -71,6 +71,10 @@ impl SkiaTableSystem for CanvasSkiaSystem {
         true
     }
 
+    fn may_handle_remove_node(&self) -> bool {
+        self.direct.is_some()
+    }
+
     fn remove_node(&self, node: NodeId) {
         if let Some(reg) = &self.direct {
             reg.remove(node);

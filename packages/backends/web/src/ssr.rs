@@ -255,7 +255,7 @@ impl WebBackend {
         let attrs_mask = active & registry.ssr_attrs_mask();
         if attrs_mask != 0 {
             registry.for_each_in_mask(attrs_mask, |sys| {
-                sys.write_ssr_attrs_scoped(store, id, id_scope, out);
+                sys.write_ssr_attrs(store, id, id_scope, out);
             });
         }
         // Buffer plugin inner HTML before closing `>` so SSR stamps `data-nve-html-hash="<xxh64>"`.

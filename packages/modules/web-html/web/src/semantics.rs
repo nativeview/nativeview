@@ -4,9 +4,9 @@
 use nve_abi::ColorRgba;
 use nve_backend_web::css::WriteCss;
 use nve_backend_web::html::write_attr as push_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_tables::tables::{Accessibility, Overlay, OverlayFlags, OverlayLayer};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nve_store::{NodeId, NodeStore, NveTable, TableSet, TableSlot};
 use nve_web_html::HtmlSemantics;
 
 #[cfg(target_arch = "wasm32")]
@@ -39,6 +39,13 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         60
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG
+            | WebTableCaps::SSR_ATTRS
+            | WebTableCaps::INLINE_CSS
+            | WebTableCaps::REMOVE_NODE
+    }
+
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let row = store.try_row::<HtmlSemantics>(node)?;
         if let Some(el) = row.element() {
@@ -47,7 +54,7 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
         row.popover().map(|_| "div")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<HtmlSemantics>(node) else {
             return;
         };
@@ -88,8 +95,8 @@ impl WebTableSystem for HtmlSemanticsWebSystem {
 
     /// `Accessibility::modal` decides `showModal()` vs `show()`, and `Overlay` drives top-layer
     /// open/modal state: editing or detaching either table re-syncs `HtmlSemantics`.
-    fn watches_slot(&self, slot: TableSlot) -> bool {
-        slot == Accessibility::slot() || slot == Overlay::slot()
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Accessibility::slot().bit() | Overlay::slot().bit())
     }
 
     fn commit_node(

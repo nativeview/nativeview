@@ -3,7 +3,7 @@
 
 use nve_abi::num::format_u64;
 use nve_backend_web::html::write_attr as push_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_web_html::HtmlTableCell;
 
@@ -20,7 +20,11 @@ impl WebTableSystem for HtmlTableCellWebSystem {
         40
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS
+    }
+
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<HtmlTableCell>(node) else {
             return;
         };

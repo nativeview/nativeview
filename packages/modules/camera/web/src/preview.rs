@@ -3,7 +3,7 @@
 use core::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_camera::{CameraMirrorMode, CameraPreviewTable, CameraResizeMode, ImageSampling};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
@@ -146,11 +146,18 @@ impl WebTableSystem for CameraWebSystem {
         110
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG
+            | WebTableCaps::SSR_ATTRS
+            | WebTableCaps::INLINE_CSS
+            | WebTableCaps::REMOVE_NODE
+    }
+
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
         Some("video")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<CameraPreviewTable>(node) else {
             return;
         };

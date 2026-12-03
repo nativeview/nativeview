@@ -3,7 +3,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use nve_backend_web::css::{format_content_class, WriteCss};
-use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
 use nve_svg::{ColorRgba, Svg, SvgPicture};
 
@@ -50,6 +50,10 @@ impl WebTableSystem for SvgWebSystem {
         120
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::STYLE | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER
+    }
+
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
         Some("svg")
     }
@@ -58,7 +62,7 @@ impl WebTableSystem for SvgWebSystem {
         Some("http://www.w3.org/2000/svg")
     }
 
-    fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+    fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
         let Some(row) = store.try_row::<Svg>(node) else {
             return;
         };
@@ -70,7 +74,7 @@ impl WebTableSystem for SvgWebSystem {
         }
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         if let Some((vb, mirror)) = Self::write_view_box_and_mirror(store, node) {
             out.push_str(" viewBox=\"");
             out.push_str(&vb);

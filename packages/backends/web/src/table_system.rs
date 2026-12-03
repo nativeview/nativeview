@@ -61,25 +61,21 @@ pub struct RealizedWebNode {
 pub struct WebStoreRenderer {
     registry: WebTableRegistry,
     realized: HashMap<NodeId, RealizedWebNode>,
-    plugin_attrs: HashMap<NodeId, Vec<(String, String)>>,
-    plugin_inner_html: HashMap<NodeId, String>,
-    plugin_inline_css: HashMap<NodeId, String>,
-    slot_data: ctx::DenseNodeSlotStore,
-    inner_html_owner: HashMap<NodeId, (TableSlot, u64)>,
+    slot_data: registry::DenseNodeSlotStore,
     write_seq: u64,
-    /// Reusable O(1) lookup of `(slot, nid)` committed during Step 2 (populated only when
-    /// `retagged` is non-empty) so Step 2b skips already-committed slots in O(1).
+    /// Reusable O(1) per-node `u128` slot mask of slots committed during Step 2 (populated only
+    /// when `retagged` is non-empty) so Step 2b skips already-committed slots in O(1).
     #[cfg(any(target_arch = "wasm32", test))]
-    retag_committed_scratch: nve_abi::hash::HashSet<(TableSlot, NodeId)>,
+    retag_committed_scratch: HashMap<NodeId, u128>,
     /// `(slot, node)` pairs queued by [`WebSystemCommitCtx::request_connected_sync`] or subtree sync.
     connected_sync: Vec<(TableSlot, NodeId)>,
     /// Native-only opt-in switch enabling `connected_sync` queueing in headless/cross-crate tests
     /// (off by default so SSR commits never accumulate undrained entries).
     #[cfg(not(target_arch = "wasm32"))]
     track_connected_sync: bool,
-    /// Reusable drain-time dedupe set for `connected_sync`.
+    /// Reusable drain-time per-node `u128` dedupe mask for `connected_sync`.
     #[cfg(any(target_arch = "wasm32", test))]
-    connected_seen: nve_abi::hash::HashSet<(TableSlot, NodeId)>,
+    connected_seen: HashMap<NodeId, u128>,
     /// Reusable DFS scratch stack for `queue_connected_sync_subtree`.
     #[cfg(any(target_arch = "wasm32", test))]
     connected_stack: Vec<NodeId>,
@@ -117,20 +113,25 @@ impl WebStoreRenderer {
         &mut self.registry
     }
 
+    /// Returns the headless/SSR retained DOM mirror for `id`.
+    ///
+    /// On mounted `wasm32` surfaces, [`crate::WebBackend::commit`] reconciles live DOM elements
+    /// directly in `commit_live_dom` and skips `commit_core` (avoiding dead `RealizedWebNode`
+    /// `String` mirror allocations), so this method returns `None` while mounted in a browser.
     pub fn realized(&self, id: NodeId) -> Option<&RealizedWebNode> {
         self.realized.get(&id)
     }
 
     pub fn plugin_attrs(&self, id: NodeId) -> &[(String, String)] {
-        self.plugin_attrs.get(&id).map_or(&[], Vec::as_slice)
+        self.slot_data.effective_attrs(id)
     }
 
     pub fn plugin_inner_html(&self, id: NodeId) -> Option<&str> {
-        self.plugin_inner_html.get(&id).map(String::as_str)
+        self.slot_data.inner_html(id)
     }
 
     pub fn plugin_inline_css(&self, id: NodeId) -> Option<&str> {
-        self.plugin_inline_css.get(&id).map(String::as_str)
+        self.slot_data.effective_inline_css(id)
     }
 
     /// Enables or disables recording [`WebSystemCommitCtx::request_connected_sync`] calls on
@@ -250,8 +251,42 @@ impl WebStoreRenderer {
         mutations
     }
 
-    /// Notifies plugins of removed nodes while their live DOM elements are still mounted, then drops
-    /// all retained plugin state for those nodes.
+    /// Invokes `f` for each plugin slot in `mask` in priority order while permitting `&mut self`
+    /// mutations (cloning the `Arc` only for matched slots; 0/1-bit fast path).
+    fn for_each_slot_in_mask(
+        &mut self,
+        mask: u128,
+        mut f: impl FnMut(&mut Self, TableSlot, &Arc<dyn WebTableSystem>),
+    ) {
+        if mask == 0 {
+            return;
+        }
+        if mask.is_power_of_two() {
+            let slot = TableSlot(mask.trailing_zeros() as u8);
+            if let Some(sys) = self.registry.get(slot).cloned() {
+                f(self, slot, &sys);
+            }
+            return;
+        }
+        let mut rem = mask;
+        let len = self.registry.len();
+        for i in 0..len {
+            let slot = self.registry.order_slots()[i];
+            let bit = slot.bit();
+            if (rem & bit) != 0 {
+                rem &= !bit;
+                if let Some(sys) = self.registry.get(slot).cloned() {
+                    f(self, slot, &sys);
+                }
+                if rem == 0 {
+                    break;
+                }
+            }
+        }
+    }
+
+    /// Notifies stateful plugins (`WebTableCaps::REMOVE_NODE`) of removed nodes while their live
+    /// DOM elements are still mounted, then drops all retained plugin state for those nodes.
     pub(crate) fn remove_plugins(
         &mut self,
         changes: &ChangeSet,
@@ -261,25 +296,21 @@ impl WebStoreRenderer {
         if changes.removed.is_empty() || self.registry.is_empty() {
             return;
         }
-        let len = self.registry.len();
+        let remove_mask = self.registry.remove_node_mask();
         for &id in &changes.removed {
-            for i in 0..len {
-                let slot = self.registry.order_slots()[i];
-                let Some(sys) = self.registry.get(slot).cloned() else { continue };
-                let mut ctx = self.commit_ctx(
-                    slot,
-                    id_scope,
-                    false,
-                    #[cfg(target_arch = "wasm32")]
-                    live_elements.and_then(|m| m.get(&id)),
-                );
-                sys.remove_node(&mut ctx, id);
+            if remove_mask != 0 {
+                self.for_each_slot_in_mask(remove_mask, |this, slot, sys| {
+                    let mut ctx = this.commit_ctx(
+                        slot,
+                        id_scope,
+                        false,
+                        #[cfg(target_arch = "wasm32")]
+                        live_elements.and_then(|m| m.get(&id)),
+                    );
+                    sys.remove_node(&mut ctx, id);
+                });
             }
             self.slot_data.clear_node(id);
-            self.plugin_attrs.remove(&id);
-            self.plugin_inner_html.remove(&id);
-            self.plugin_inline_css.remove(&id);
-            self.inner_html_owner.remove(&id);
         }
     }
 
@@ -292,15 +323,11 @@ impl WebStoreRenderer {
         #[cfg(target_arch = "wasm32")] live_element: Option<&'a web_sys::Element>,
     ) -> WebSystemCommitCtx<'a> {
         WebSystemCommitCtx {
-            attrs: &mut self.plugin_attrs,
-            inner_html: &mut self.plugin_inner_html,
-            inline_css: &mut self.plugin_inline_css,
             events: &mut self.events,
             current_slot,
             registry: &self.registry,
             id_scope,
             slot_data: &mut self.slot_data,
-            inner_html_owner: &mut self.inner_html_owner,
             write_seq: &mut self.write_seq,
             #[cfg(target_arch = "wasm32")]
             live_element,
@@ -321,12 +348,14 @@ impl WebStoreRenderer {
         if self.registry.is_empty() {
             return 0;
         }
+        let remove_mask = self.registry.remove_node_mask();
         let mut mutations = 0u32;
         for tc in changes.tables() {
             if tc.detached.is_empty() {
                 continue;
             }
             if let Some(sys) = self.registry.get(tc.slot).cloned() {
+                let handles_remove = (remove_mask & tc.slot.bit()) != 0;
                 for &nid in &tc.detached {
                     let mut ctx = self.commit_ctx(
                         tc.slot,
@@ -335,7 +364,9 @@ impl WebStoreRenderer {
                         #[cfg(target_arch = "wasm32")]
                         live_elements.and_then(|m| m.get(&nid)),
                     );
-                    sys.remove_node(&mut ctx, nid);
+                    if handles_remove {
+                        sys.remove_node(&mut ctx, nid);
+                    }
                     ctx.cleanup_current_slot(nid);
                     mutations += 1;
                 }
@@ -379,7 +410,7 @@ impl WebStoreRenderer {
                     }
                     #[cfg(any(target_arch = "wasm32", test))]
                     if record_committed {
-                        this.retag_committed_scratch.insert((slot, nid));
+                        *this.retag_committed_scratch.entry(nid).or_default() |= slot.bit();
                     }
                     #[cfg(any(target_arch = "wasm32", test))]
                     let is_retagged = record_committed && retagged.contains(&nid);
@@ -400,28 +431,9 @@ impl WebStoreRenderer {
                 dispatch_sys(self, sys, true);
             }
             if watchers != 0 {
-                if watchers.is_power_of_two() {
-                    let slot = TableSlot(watchers.trailing_zeros() as u8);
-                    if let Some(sys) = self.registry.get(slot).cloned() {
-                        dispatch_sys(self, &sys, false);
-                    }
-                } else {
-                    let mut rem = watchers;
-                    let len = self.registry.len();
-                    for i in 0..len {
-                        let slot = self.registry.order_slots()[i];
-                        let bit = slot.bit();
-                        if (rem & bit) != 0 {
-                            rem &= !bit;
-                            if let Some(sys) = self.registry.get(slot).cloned() {
-                                dispatch_sys(self, &sys, false);
-                            }
-                            if rem == 0 {
-                                break;
-                            }
-                        }
-                    }
-                }
+                self.for_each_slot_in_mask(watchers, |this, _, sys| {
+                    dispatch_sys(this, sys, false);
+                });
             }
         }
         mutations
@@ -485,7 +497,7 @@ impl WebStoreRenderer {
             return;
         }
         self.replay_retagged_mirrors(retagged, live, u64::MAX);
-        let empty = nve_abi::hash::HashSet::default();
+        let empty: HashMap<NodeId, u128> = HashMap::default();
         ctx::dispatch_retagged_sync(&self.registry, store, retagged, live, &empty, on_sync);
     }
 
@@ -585,11 +597,7 @@ impl StoreBackend for WebStoreRenderer {
     fn reset(&mut self) {
         self.registry.reset();
         self.realized.clear();
-        self.plugin_attrs.clear();
-        self.plugin_inner_html.clear();
-        self.plugin_inline_css.clear();
         self.slot_data.clear();
-        self.inner_html_owner.clear();
         self.write_seq = 0;
         #[cfg(any(target_arch = "wasm32", test))]
         self.retag_committed_scratch.clear();

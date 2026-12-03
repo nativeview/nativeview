@@ -1,12 +1,12 @@
 //! Generic plugin-lifecycle guards for imperatively owned attributes (`forget_attr`) across a
-//! retag, and for cross-table watchers (`WebTableSystem::watches_slot`).
+//! retag, and for cross-table watchers (`WebTableSystem::watched_slots`).
 
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use nve_abi::hash::{HashMap, HashSet};
 use nve_engine::StoreBackend;
-use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
+use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSet, TableSlot};
 
 use crate::table_system::{needs_connected_sync_on_place, RetagElementSink};
 use crate::{WebStoreRenderer, WebSystemCommitCtx, WebTableSystem};
@@ -61,8 +61,8 @@ impl WebTableSystem for DisclosureSys {
             "details"
         })
     }
-    fn watches_slot(&self, slot: TableSlot) -> bool {
-        slot == Modality::slot()
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Modality::slot().bit())
     }
     fn commit_node(
         &self,

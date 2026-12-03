@@ -212,6 +212,11 @@ impl PluginPictureCache {
         let mut layers = std::mem::take(&mut self.layers);
         let mut path_bytes = 0usize;
         registry.for_each_in_mask(paint_mask, |sys| {
+            debug_assert!(
+                sys.may_be_time_varying() || !sys.is_time_varying(store, node),
+                "SkiaTableSystem for {:?} returned is_time_varying() == true while may_be_time_varying() == false",
+                sys.slot(),
+            );
             let recording = self.recorder.begin_recording(bounds, false);
             recording.clip_rect(bounds, ClipOp::Intersect, true);
             let cell = text_ctx.as_deref_mut().map(|c| RefCell::new(PluginTextCtx { font_mgr: c.font_mgr, text_engine: c.text_engine, base_typefaces: c.base_typefaces, shaped_scratch: c.shaped_scratch, typeface_hits: c.typeface_hits, typeface_misses: c.typeface_misses }));

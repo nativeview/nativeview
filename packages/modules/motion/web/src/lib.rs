@@ -10,7 +10,7 @@ use nve_abi::hash::HashMap;
 use nve_abi::num::{write_f32, write_u64};
 use nve_backend_web::css::format_content_class;
 use nve_backend_web::media_css::{CompiledConditionalRule, ConditionalTier};
-use nve_backend_web::{ResolvedNodeStyle, WebTableSystem};
+use nve_backend_web::{ResolvedNodeStyle, WebTableCaps, WebTableSystem};
 use nve_motion::{EasingCurve, Motion, SpringSpec, TransitionProperty, TransitionSpec, Transitions};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
@@ -219,7 +219,11 @@ impl WebTableSystem for MotionWebSystem {
         Motion::slot()
     }
 
-    fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::STYLE
+    }
+
+    fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
         let Some(row) = store.try_row::<Motion>(node) else {
             return;
         };

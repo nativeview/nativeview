@@ -3,7 +3,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use nve_backend_web::html::{push_text_escaped, write_attr};
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_date_text::{write_iso8601_utc, DateText, StackTextBuf};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
@@ -60,11 +60,15 @@ impl WebTableSystem for DateTextWebSystem {
         115
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::SSR_INNER
+    }
+
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
         Some("time")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<DateText>(node) else {
             return;
         };

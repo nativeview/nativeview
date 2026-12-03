@@ -5,7 +5,7 @@
 //! allocations) and symmetric attribute removal on update or table detach.
 
 use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebBackend, WebSystemCommitCtx, WebTableRegistry, WebTableSystem};
+use nve_backend_web::{WebBackend, WebSystemCommitCtx, WebTableCaps, WebTableRegistry, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_widgets::{
     ImageAccentMode, WidgetAction, WidgetStyle, WIDGET_ACTION_OPENS_APP,
@@ -118,7 +118,11 @@ impl WebTableSystem for WidgetWebSystem {
         110
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS
+    }
+
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         match self {
             Self::Style => {
                 let Some(row) = store.try_row::<WidgetStyle>(node) else {

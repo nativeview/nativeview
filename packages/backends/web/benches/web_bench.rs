@@ -74,8 +74,17 @@ mod native {
         impl WebTableSystem for BenchPlugSys {
             fn slot(&self) -> TableSlot { self.0 }
             fn capabilities(&self) -> WebTableCaps { WebTableCaps::SSR_ATTRS }
-            fn write_ssr_attrs(&self, _s: &NodeStore, _n: NodeId, out: &mut String) {
+            fn write_ssr_attrs(&self, _s: &NodeStore, _n: NodeId, _id_scope: Option<&str>, out: &mut String) {
                 out.push_str(" data-b=\"1\"");
+            }
+            fn commit_node(
+                &self,
+                ctx: &mut nve_backend_web::WebSystemCommitCtx<'_>,
+                _store: &NodeStore,
+                node: NodeId,
+                _dirty_words: u32,
+            ) {
+                ctx.set_attr(node, "data-b", "1");
             }
         }
 
@@ -101,6 +110,41 @@ mod native {
                 opacity_toggle = !opacity_toggle;
                 let mut tx = store.tx();
                 tx.edit::<Visual>(target).opacity(if opacity_toggle { 0.8 } else { 0.9 });
+                tx.commit_into(&mut frame_changes);
+                let st = backend.commit(black_box(&store), black_box(&frame_changes)).expect("commit");
+                black_box(st.mutation_count)
+            });
+        });
+
+        // Active-plugin benchmark: attach plugin tables onto 32 of the 128 nodes to exercise
+        // live slot dispatch + sparse `DenseNodeSlotStore` lookups & steady-state writes.
+        let active_nodes: Vec<NodeId> = store.children(NodeId::ROOT).iter().copied().take(32).collect();
+        {
+            let mut tx = store.tx();
+            for (i, &n) in active_nodes.iter().enumerate() {
+                if i % 2 == 0 {
+                    tx.edit::<BenchPlug0>(n).v(1);
+                } else {
+                    tx.edit::<BenchPlug1>(n).v(1);
+                }
+            }
+            tx.commit_into(&mut frame_changes);
+        }
+        backend.commit(&store, &frame_changes).expect("prime active plugins");
+
+        c.bench_function("web_render_ssr_128_nodes_32_active_plugins", |b| {
+            b.iter(|| {
+                let ssr = backend.render_ssr(black_box(&store));
+                black_box((ssr.html.len(), ssr.style_css.len()))
+            });
+        });
+
+        let mut plug_tick = 2u32;
+        c.bench_function("web_commit_active_plugin_10_plugins", |b| {
+            b.iter(|| {
+                plug_tick = plug_tick.wrapping_add(1);
+                let mut tx = store.tx();
+                tx.edit::<BenchPlug0>(active_nodes[0]).v(plug_tick);
                 tx.commit_into(&mut frame_changes);
                 let st = backend.commit(black_box(&store), black_box(&frame_changes)).expect("commit");
                 black_box(st.mutation_count)

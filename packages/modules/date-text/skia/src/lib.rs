@@ -52,10 +52,6 @@ impl SkiaTableSystem for DateTextSkiaSystem {
         nve_store::TableSet(Typography::slot().bit())
     }
 
-    fn watches_slot(&self, slot: TableSlot) -> bool {
-        slot == Typography::slot()
-    }
-
     fn may_be_time_varying(&self) -> bool {
         true
     }

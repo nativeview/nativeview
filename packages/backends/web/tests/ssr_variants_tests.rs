@@ -118,7 +118,7 @@ fn plugin_class_rules_diff_when_structural_rule_is_absent_or_unchanged() {
         fn slot(&self) -> TableSlot {
             DebugId::slot()
         }
-        fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+        fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
             let Some(row) = store.try_row::<DebugId>(node) else { return };
             let val = row.slot();
             if !val.is_empty() {
@@ -181,7 +181,7 @@ fn subset_class_collisions_fall_back_to_node_ids_and_order_after_class_rules() {
         fn slot(&self) -> TableSlot {
             DebugId::slot()
         }
-        fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+        fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
             let Some(row) = store.try_row::<DebugId>(node) else { return };
             let val = row.slot();
             if !val.is_empty() {
@@ -322,7 +322,7 @@ fn nested_css_blocks_never_leak_or_corrupt_ssr_style_overrides() {
         fn slot(&self) -> TableSlot {
             DebugId::slot()
         }
-        fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+        fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
             let Some(row) = store.try_row::<DebugId>(node) else { return };
             let val = row.slot();
             if !val.is_empty() {

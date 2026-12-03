@@ -208,12 +208,17 @@ pub(crate) fn write_core_ssr_attrs(
 impl WebStoreRenderer {
     /// Renders deterministic SSR HTML directly from `store` + installed [`WebTableSystem`] plugins.
     pub fn render_ssr(&self, store: &NodeStore, root: NodeId) -> String {
+        self.render_ssr_scoped(store, root, None)
+    }
+
+    /// Scoped variant of [`Self::render_ssr`] forwarding `id_scope` to core and plugin SSR hooks.
+    pub fn render_ssr_scoped(&self, store: &NodeStore, root: NodeId, id_scope: Option<&str>) -> String {
         let mut out = String::with_capacity(1024);
-        self.write_ssr_node(store, root, &mut out);
+        self.write_ssr_node(store, root, id_scope, &mut out);
         out
     }
 
-    fn write_ssr_node(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_node(&self, store: &NodeStore, node: NodeId, id_scope: Option<&str>, out: &mut String) {
         if !store.is_live(node) {
             return;
         }
@@ -223,7 +228,7 @@ impl WebStoreRenderer {
         out.push_str(tag);
         let _ = write!(out, " data-nve-id=\"{}\"", node.raw());
 
-        write_core_ssr_attrs(store, node, tag, None, out);
+        write_core_ssr_attrs(store, node, tag, id_scope, out);
 
         // Inline style (core Visual/Transform + plugin inline CSS)
         let mut style = String::new();
@@ -274,7 +279,7 @@ impl WebStoreRenderer {
         let attrs_mask = active & self.registry.ssr_attrs_mask();
         if attrs_mask != 0 {
             self.registry.for_each_in_mask(attrs_mask, |sys| {
-                sys.write_ssr_attrs_scoped(store, node, None, out);
+                sys.write_ssr_attrs(store, node, id_scope, out);
             });
         }
 
@@ -300,7 +305,7 @@ impl WebStoreRenderer {
                 push_text_escaped(tc.text(), out);
             }
             for &child in store.children(node) {
-                self.write_ssr_node(store, child, out);
+                self.write_ssr_node(store, child, id_scope, out);
             }
         }
 

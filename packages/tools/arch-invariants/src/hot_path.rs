@@ -402,34 +402,54 @@ pub fn scan_downcast_ref_ast(rel: &str, raw: &str, ast: &syn::File, out: &mut Ve
     DowncastScan { rel, raw, out }.visit_file(ast);
 }
 
-/// Scans production Rust files in `packages/backends/*` for linear plugin registry scans
-/// (`registry.iter().any(...)`, `plugins.iter().any(...)`, `TablePluginRegistry::match*`) and
-/// `HashMap<(NodeId, TableSlot), ...>` / `HashMap<(TableSlot, NodeId), ...>` maps
+/// Scans production Rust files in `packages/backends/*` and `hosts/*` for linear plugin registry
+/// scans (`registry.iter().{any,find,filter,position,for_each}(...)`, `for ... in registry.iter()`
+/// probing `has_slot`/`slot()`) and `(NodeId, TableSlot)` hash/tree maps or sets
 /// (`[INV:zero-overhead-component-dispatch]`).
 pub fn check_zero_overhead_component_dispatch(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
     let mut scanned = 0usize;
-    for rel in idx.rs_files_under("packages/backends") {
-        if idx.is_test_tooling(&rel) || is_self_invariant_file(&rel) {
-            continue;
+    for root in ["packages/backends", "hosts"] {
+        for rel in idx.rs_files_under(root) {
+            if idx.is_test_tooling(&rel) || is_self_invariant_file(&rel) {
+                continue;
+            }
+            let Some(parsed) = idx.parse_rust(&rel) else {
+                continue;
+            };
+            scanned += 1;
+            scan_zero_overhead_component_dispatch_ast(&rel, &parsed.raw, &parsed.ast, &mut violations);
         }
-        let Some(parsed) = idx.parse_rust(&rel) else {
-            continue;
-        };
-        scanned += 1;
-        scan_zero_overhead_component_dispatch_ast(&rel, &parsed.raw, &parsed.ast, &mut violations);
     }
     assert!(
         scanned > 0,
-        "zero_overhead_component_dispatch must scan > 0 files under packages/backends/"
+        "zero_overhead_component_dispatch must scan > 0 files under packages/backends/ and hosts/"
     );
     violations
 }
 
+fn contains_ascii_ci(haystack: &str, needle: &[u8]) -> bool {
+    haystack
+        .as_bytes()
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
+}
+
 fn is_plugin_registry_ident(name: &str) -> bool {
-    name.eq_ignore_ascii_case("plugins")
-        || name.eq_ignore_ascii_case("systems")
-        || name.as_bytes().windows(8).any(|w| w.eq_ignore_ascii_case(b"registry"))
+    const EXACT: &[&str] = &[
+        "plugins",
+        "systems",
+        "registry",
+        "table_registry",
+        "plugin_registry",
+        "skia_registry",
+        "web_registry",
+        "table_systems",
+        "plugin_systems",
+    ];
+    EXACT.iter().any(|&kw| name.eq_ignore_ascii_case(kw))
+        || ((contains_ascii_ci(name, b"table") || contains_ascii_ci(name, b"plugin"))
+            && contains_ascii_ci(name, b"registry"))
 }
 
 fn expr_mentions_plugin_registry(expr: &syn::Expr) -> bool {
@@ -452,6 +472,25 @@ fn expr_mentions_plugin_registry(expr: &syn::Expr) -> bool {
     }
 }
 
+fn block_calls_slot_probe(block: &syn::Block) -> bool {
+    struct SlotProbeScan(bool);
+    impl<'ast> Visit<'ast> for SlotProbeScan {
+        fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
+            if self.0 {
+                return;
+            }
+            if node.method == "has_slot" || (node.method == "slot" && node.args.is_empty()) {
+                self.0 = true;
+                return;
+            }
+            visit::visit_expr_method_call(self, node);
+        }
+    }
+    let mut scan = SlotProbeScan(false);
+    scan.visit_block(block);
+    scan.0
+}
+
 fn is_node_slot_tuple(ty: &syn::Type) -> bool {
     let syn::Type::Tuple(tup) = ty else {
         return false;
@@ -469,7 +508,7 @@ fn is_node_slot_tuple(ty: &syn::Type) -> bool {
     )
 }
 
-/// AST visitor enforcing `[INV:zero-overhead-component-dispatch]` in backend production code.
+/// AST visitor enforcing `[INV:zero-overhead-component-dispatch]` in backend & host production code.
 pub fn scan_zero_overhead_component_dispatch_ast(
     rel: &str,
     raw: &str,
@@ -505,8 +544,25 @@ pub fn scan_zero_overhead_component_dispatch_ast(
                 visit::visit_item_impl(self, node);
             }
         }
+        fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+            if let syn::Expr::MethodCall(mc) = &*node.expr
+                && mc.method == "iter"
+                && expr_mentions_plugin_registry(&mc.receiver)
+                && block_calls_slot_probe(&node.body)
+            {
+                let ln = node.for_token.span.start().line;
+                self.out.push(Violation::new(
+                    self.rel,
+                    ln,
+                    line_at(self.raw, ln),
+                    "Linear `for ... in registry.iter()` loop probing `has_slot`/`slot()` is banned ([INV:zero-overhead-component-dispatch]); use precomputed u128 bitmasks + slot indexing",
+                ));
+            }
+            visit::visit_expr_for_loop(self, node);
+        }
         fn visit_expr_method_call(&mut self, node: &'ast ExprMethodCall) {
-            if node.method == "any"
+            let method = node.method.to_string();
+            if matches!(method.as_str(), "any" | "find" | "filter" | "position" | "for_each")
                 && let syn::Expr::MethodCall(inner) = &*node.receiver
                 && inner.method == "iter"
                 && expr_mentions_plugin_registry(&inner.receiver)
@@ -516,14 +572,19 @@ pub fn scan_zero_overhead_component_dispatch_ast(
                     self.rel,
                     ln,
                     line_at(self.raw, ln),
-                    "Linear `registry.iter().any(...)` scan is banned in backends ([INV:zero-overhead-component-dispatch]); use precomputed u128 bitmasks + slot indexing",
+                    format!(
+                        "Linear `registry.iter().{method}(...)` scan is banned ([INV:zero-overhead-component-dispatch]); use precomputed u128 bitmasks + slot indexing"
+                    ),
                 ));
             }
             visit::visit_expr_method_call(self, node);
         }
         fn visit_type_path(&mut self, node: &'ast syn::TypePath) {
             if let Some(seg) = node.path.segments.last()
-                && (seg.ident == "HashMap" || seg.ident == "BTreeMap")
+                && matches!(
+                    seg.ident.to_string().as_str(),
+                    "HashMap" | "BTreeMap" | "FxHashMap" | "HashSet" | "BTreeSet" | "FxHashSet"
+                )
                 && let syn::PathArguments::AngleBracketed(ab) = &seg.arguments
                 && let Some(syn::GenericArgument::Type(first_ty)) = ab.args.first()
                 && is_node_slot_tuple(first_ty)
@@ -533,7 +594,10 @@ pub fn scan_zero_overhead_component_dispatch_ast(
                     self.rel,
                     ln,
                     line_at(self.raw, ln),
-                    "`HashMap<(NodeId, TableSlot), ...>` is banned in backends ([INV:zero-overhead-component-dispatch]); use dense `NodeIndex`/slot-indexed storage",
+                    format!(
+                        "`{}<(NodeId, TableSlot), ...>` is banned ([INV:zero-overhead-component-dispatch]); use dense `NodeIndex`/slot-indexed storage or `u128` bitmasks",
+                        seg.ident
+                    ),
                 ));
             }
             visit::visit_type_path(self, node);

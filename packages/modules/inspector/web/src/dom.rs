@@ -13,6 +13,7 @@ use std::rc::Rc;
 use nve_abi::hash::HashMap;
 use nve_abi::NodeId;
 use nve_layout::{InspectorFlags, InspectorHeatTracker, SceneDirtyKind};
+use nve_store::{IndexVec, NodeIndex};
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 
@@ -478,7 +479,7 @@ impl WebInspectorOverlay {
         flags: InspectorFlags,
         sc_candidates: &[NodeId],
         live_elements: &HashMap<NodeId, web_sys::Element>,
-        node_flushes: &[(NodeId, u64, u64)],
+        node_flushes: &IndexVec<NodeIndex, (NodeId, u64, u64)>,
         heat: &InspectorHeatTracker,
         node_count: usize,
         commit_us: u64,
@@ -529,7 +530,7 @@ impl WebInspectorOverlay {
             let box_read = box_target.as_ref().and_then(|el| {
                 let read = st.read_box_model(el)?;
                 let flushes = nve_backend_web::key_events::parse_dom_node_id(&read.nid)
-                    .and_then(|nid| node_flushes.get(nid.index()).filter(|&&(o, _, _)| o == nid))
+                    .and_then(|nid| node_flushes.get(nid.node_index()).filter(|&&(o, _, _)| o == nid))
                     .map(|&(_, count, _)| count);
                 Some((read, flushes))
             });

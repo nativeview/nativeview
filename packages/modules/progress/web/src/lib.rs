@@ -6,7 +6,7 @@ use nve_abi::num::{format_f64, format_i64};
 use nve_abi::ColorRgba;
 use nve_backend_web::css::{format_content_class, WriteCss};
 use nve_backend_web::html::write_attr;
-use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{ResolvedNodeStyle, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_progress::{Progress, ProgressRef};
 use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
 
@@ -100,11 +100,15 @@ impl WebTableSystem for ProgressWebSystem {
         115
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STYLE
+    }
+
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
         Some("progress")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<Progress>(node) else {
             return;
         };
@@ -122,7 +126,7 @@ impl WebTableSystem for ProgressWebSystem {
         }
     }
 
-    fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+    fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
         let Some(row) = store.try_row::<Progress>(node) else {
             return;
         };

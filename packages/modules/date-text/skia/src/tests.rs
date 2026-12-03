@@ -59,7 +59,7 @@ fn date_text_skia_honors_typography_watches_slot_and_untruncated_long_fallback()
     tx.commit_into(&mut changes);
 
     let sys = DateTextSkiaSystem::with_fixed_now(1000);
-    assert!(sys.watches_slot(Typography::slot()));
+    assert!(sys.watched_slots().contains(Typography::slot()));
     assert!(!sys.is_time_varying(&store, styled), "static Date mode caches cleanly");
     assert!(!sys.is_time_varying(&store, long_fb_node), "static fallback caches cleanly");
 

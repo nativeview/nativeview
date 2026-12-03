@@ -30,7 +30,7 @@ struct SimpleWebSys(TableSlot);
 impl WebTableSystem for SimpleWebSys {
     fn slot(&self) -> TableSlot { self.0 }
     fn capabilities(&self) -> WebTableCaps { WebTableCaps::SSR_ATTRS }
-    fn write_ssr_attrs(&self, _store: &NodeStore, _node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         out.push_str(" data-p=\"1\"");
     }
     fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, _store: &NodeStore, node: NodeId, _dirty_words: u32) {
@@ -68,7 +68,7 @@ impl WebTableSystem for WTagHighSys {
         WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::STRUCTURAL_CSS | WebTableCaps::STYLE
     }
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> { Some("section") }
-    fn write_ssr_attrs_scoped(&self, _store: &NodeStore, _node: NodeId, id_scope: Option<&str>, out: &mut String) {
+    fn write_ssr_attrs(&self, _store: &NodeStore, _node: NodeId, id_scope: Option<&str>, out: &mut String) {
         if let Some(s) = id_scope {
             out.push_str(" data-scope=\"");
             out.push_str(s);
@@ -80,7 +80,7 @@ impl WebTableSystem for WTagHighSys {
         out.push_str(id_scope.unwrap_or("root"));
         out.push(';');
     }
-    fn resolve_style_scoped(&self, _store: &NodeStore, _node: NodeId, id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
+    fn resolve_style(&self, _store: &NodeStore, _node: NodeId, id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
         if let Some(s) = id_scope {
             out.push_class_rule(format!("sc-{s}"), "--sc:1;".to_owned());
         }
@@ -166,7 +166,7 @@ fn web_ten_plugins_warm_commit_zero_allocs_priority_id_scope_and_structural_css(
     assert!(ssr.html.contains("<section data-nve-id="), "higher priority tag must win: {}", ssr.html);
     assert!(ssr.html.contains("data-scope=\"isl1\""), "id_scope must flow to SSR plugin attrs: {}", ssr.html);
     assert!(ssr.style_css.contains("--nve-struct-hook:isl1;"), "structural CSS decl hook must hash into stylesheet: {}", ssr.style_css);
-    assert!(ssr.style_css.contains(".sc-isl1{--sc:1;}"), "id_scope must flow to resolve_style_scoped: {}", ssr.style_css);
+    assert!(ssr.style_css.contains(".sc-isl1{--sc:1;}"), "id_scope must flow to resolve_style: {}", ssr.style_css);
     assert!(
         backend
             .renderer()
@@ -229,4 +229,192 @@ fn web_ten_plugins_warm_commit_zero_allocs_priority_id_scope_and_structural_css(
         }
     });
     assert_eq!(steady_plug_allocs, 0, "steady-state unchanged data-* plugin commit must allocate 0 times");
+}
+
+#[test]
+fn web_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
+    use nve_backend_web::WebTableRegistry;
+
+    let reg = WebTableRegistry::new();
+    assert!(reg.get(TableSlot::NONE).is_none());
+    assert_eq!(reg.watchers_of(TableSlot::NONE), 0);
+    assert!(reg.get(TableSlot(128)).is_none());
+    assert_eq!(reg.watchers_of(TableSlot(128)), 0);
+
+    struct BroadWebSys(Arc<AtomicU32>);
+    impl WebTableSystem for BroadWebSys {
+        fn slot(&self) -> TableSlot { WPlug0::slot() }
+        fn priority(&self) -> u8 { 150 }
+        fn capabilities(&self) -> WebTableCaps { WebTableCaps::ALL }
+        fn owns_children(&self) -> bool { true }
+        fn watched_slots(&self) -> TableSet { TableSet(Accessibility::slot().bit()) }
+        fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    struct NarrowWebSys(Arc<AtomicU32>);
+    impl WebTableSystem for NarrowWebSys {
+        fn slot(&self) -> TableSlot { WPlug0::slot() }
+        fn priority(&self) -> u8 { 50 }
+        fn capabilities(&self) -> WebTableCaps { WebTableCaps::SSR_ATTRS }
+        fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    let broad_rm = Arc::new(AtomicU32::new(0));
+    let narrow_rm = Arc::new(AtomicU32::new(0));
+    let bit = WPlug0::slot().bit();
+
+    let mut renderer = WebStoreRenderer::new();
+    renderer.register_table_system(SimpleWebSys(WPlug1::slot())); // default priority 100
+    renderer.register_table_system(BroadWebSys(Arc::clone(&broad_rm)));
+    assert_eq!(renderer.registry().order_slots(), &[WPlug0::slot(), WPlug1::slot()]);
+    assert_eq!(renderer.registry().tag_providers_mask() & bit, bit);
+    assert_eq!(renderer.registry().inline_css_mask() & bit, bit);
+    assert_eq!(renderer.registry().ssr_attrs_mask() & bit, bit);
+    assert_eq!(renderer.registry().ssr_inner_mask() & bit, bit);
+    assert_eq!(renderer.registry().style_providers_mask() & bit, bit);
+    assert_eq!(renderer.registry().structural_css_mask() & bit, bit);
+    assert_eq!(renderer.registry().remove_node_mask() & bit, bit);
+    assert_eq!(renderer.registry().watchers_of(Accessibility::slot()) & bit, bit);
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let n1 = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<WPlug0>(n).val(1);
+        tx.commit_into(&mut changes);
+        n
+    };
+    renderer.commit(&store, &changes).expect("commit broad");
+    assert!(renderer.registry().owns_children(&store, n1));
+    {
+        let mut tx = store.tx();
+        tx.remove(n1);
+        tx.commit_into(&mut changes);
+    }
+    renderer.commit(&store, &changes).expect("remove broad");
+    assert_eq!(broad_rm.load(Ordering::Relaxed), 1, "REMOVE_NODE plugin runs on remove");
+
+    // Re-register WPlug0 with narrower caps & lower priority -> stale masks/watchers clear & order updates.
+    renderer.register_table_system(NarrowWebSys(Arc::clone(&narrow_rm)));
+    assert_eq!(renderer.registry().len(), 2);
+    assert_eq!(renderer.registry().order_slots(), &[WPlug1::slot(), WPlug0::slot()]);
+    assert_eq!(renderer.registry().tag_providers_mask() & bit, 0);
+    assert_eq!(renderer.registry().inline_css_mask() & bit, 0);
+    assert_eq!(renderer.registry().ssr_attrs_mask() & bit, bit);
+    assert_eq!(renderer.registry().ssr_inner_mask() & bit, 0);
+    assert_eq!(renderer.registry().style_providers_mask() & bit, 0);
+    assert_eq!(renderer.registry().structural_css_mask() & bit, 0);
+    assert_eq!(renderer.registry().remove_node_mask() & bit, 0);
+    assert_eq!(renderer.registry().watchers_of(Accessibility::slot()) & bit, 0);
+    assert!(renderer.registry().get(TableSlot::NONE).is_none());
+    assert_eq!(renderer.registry().watchers_of(TableSlot::NONE), 0);
+
+    let n2 = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<WPlug0>(n).val(2);
+        tx.commit_into(&mut changes);
+        n
+    };
+    renderer.commit(&store, &changes).expect("commit narrow");
+    assert!(!renderer.registry().owns_children(&store, n2));
+    {
+        let mut tx = store.tx();
+        tx.remove(n2);
+        tx.commit_into(&mut changes);
+    }
+    renderer.commit(&store, &changes).expect("remove narrow");
+    assert_eq!(narrow_rm.load(Ordering::Relaxed), 0, "stateless plugin skipped on remove_node");
+}
+
+#[test]
+#[should_panic(expected = "out of range")]
+fn web_registry_register_panics_on_out_of_range_slot() {
+    struct BadWebSlotSys;
+    impl WebTableSystem for BadWebSlotSys {
+        fn slot(&self) -> TableSlot { TableSlot(128) }
+    }
+    let mut reg = nve_backend_web::WebTableRegistry::new();
+    reg.register(BadWebSlotSys);
+}
+
+#[test]
+fn web_dense_slot_store_generation_reuse_has_zero_stale_attr_css_or_html_leak() {
+    struct FullMirrorSys;
+    impl WebTableSystem for FullMirrorSys {
+        fn slot(&self) -> TableSlot { WPlug2::slot() }
+        fn capabilities(&self) -> WebTableCaps { WebTableCaps::NONE }
+        fn commit_node(&self, ctx: &mut WebSystemCommitCtx<'_>, store: &NodeStore, node: NodeId, _dirty_words: u32) {
+            if let Some(row) = store.try_row::<WPlug2>(node) {
+                ctx.set_attr(node, "data-gen", &row.val().to_string());
+                ctx.set_inline_css(node, format!("opacity:0.{};", row.val()));
+                ctx.set_inner_html(node, format!("<span>{}</span>", row.val()));
+            }
+        }
+    }
+
+    let mut renderer = WebStoreRenderer::new().with_table_system(FullMirrorSys);
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+
+    let n1 = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.edit::<WPlug2>(n).val(1);
+        tx.commit_into(&mut changes);
+        n
+    };
+    renderer.commit(&store, &changes).expect("commit n1");
+    assert_eq!(renderer.plugin_attrs(n1), &[("data-gen".to_owned(), "1".to_owned())]);
+    assert_eq!(renderer.plugin_inline_css(n1), Some("opacity:0.1;"));
+    assert_eq!(renderer.plugin_inner_html(n1), Some("<span>1</span>"));
+
+    // Remove n1 and immediately allocate n2 at the recycled NodeIndex with bumped generation.
+    {
+        let mut tx = store.tx();
+        tx.remove(n1);
+        tx.commit_into(&mut changes);
+    }
+    renderer.commit(&store, &changes).expect("remove n1");
+    assert!(renderer.plugin_attrs(n1).is_empty());
+    assert!(renderer.plugin_inline_css(n1).is_none());
+    assert!(renderer.plugin_inner_html(n1).is_none());
+
+    let n2 = {
+        let mut tx = store.tx();
+        let n = tx.create();
+        tx.set_children(NodeId::ROOT, &[n]);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(n2.node_index(), n1.node_index(), "NodeStore must recycle NodeIndex");
+    assert_ne!(n2, n1, "recycled NodeId must carry bumped generation");
+    renderer.commit(&store, &changes).expect("commit plain n2");
+    assert!(renderer.plugin_attrs(n2).is_empty(), "zero stale attr leak onto recycled index");
+    assert!(renderer.plugin_inline_css(n2).is_none(), "zero stale CSS leak onto recycled index");
+    assert!(renderer.plugin_inner_html(n2).is_none(), "zero stale innerHTML leak onto recycled index");
+
+    // Attaching WPlug2 onto n2 writes fresh state without resurrecting n1.
+    {
+        let mut tx = store.tx();
+        tx.edit::<WPlug2>(n2).val(9);
+        tx.commit_into(&mut changes);
+    }
+    renderer.commit(&store, &changes).expect("commit plugin n2");
+    assert_eq!(renderer.plugin_attrs(n2), &[("data-gen".to_owned(), "9".to_owned())]);
+    assert_eq!(renderer.plugin_inline_css(n2), Some("opacity:0.9;"));
+    assert_eq!(renderer.plugin_inner_html(n2), Some("<span>9</span>"));
+    assert!(renderer.plugin_attrs(n1).is_empty(), "old generation n1 must remain empty");
+    assert!(renderer.plugin_inline_css(n1).is_none());
+    assert!(renderer.plugin_inner_html(n1).is_none());
 }

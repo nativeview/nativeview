@@ -442,8 +442,10 @@ impl<L: StoreLayoutEngine> StoreBackend for SkiaBackend<L> {
                         self.bump_plugin_epoch(id);
                         plugin_dirty.push(id);
                     }
-                    for &id in &tc.detached {
-                        sys.remove_node(id);
+                    if (self.table_registry.remove_node_mask() & tc.slot.bit()) != 0 {
+                        for &id in &tc.detached {
+                            sys.remove_node(id);
+                        }
                     }
                 }
                 let watchers = self.table_registry.watchers_of(tc.slot);

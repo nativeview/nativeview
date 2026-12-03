@@ -4,8 +4,9 @@
 use std::ops::BitOr;
 use std::sync::Arc;
 
+use nve_engine::ext::slot_registry::{SlotRegistry, SlotRegistryIter};
 use nve_tables::tables::{Accessibility, AriaRole, Image, Link, TextContent, TextInput};
-use nve_store::{NodeId, NodeStore, TableSet, TableSlot};
+use nve_store::{IndexVec, NodeId, NodeIndex, NodeStore, TableSet, TableSlot};
 
 use super::WebSystemCommitCtx;
 use crate::stylesheet::ResolvedNodeStyle;
@@ -24,8 +25,9 @@ impl WebTableCaps {
     pub const SSR_INNER: Self = Self(1 << 3);
     pub const STYLE: Self = Self(1 << 4);
     pub const STRUCTURAL_CSS: Self = Self(1 << 5);
-    /// Conservative default enabling every hook for plugins that do not declare narrower caps.
-    pub const ALL: Self = Self(0x3F);
+    pub const REMOVE_NODE: Self = Self(1 << 6);
+    /// Conservative mask enabling every capability flag.
+    pub const ALL: Self = Self(0x7F);
 
     #[inline(always)]
     pub const fn union(self, other: Self) -> Self { Self(self.0 | other.0) }
@@ -48,8 +50,20 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Realization priority (higher wins when a node attaches multiple plugin tables).
     fn priority(&self) -> u8 { 100 }
 
-    /// Hooks implemented by this plugin (defaults to all pre-M1 hooks; opt into [`WebTableCaps::STRUCTURAL_CSS`] explicitly).
-    fn capabilities(&self) -> WebTableCaps { WebTableCaps(WebTableCaps::ALL.0 & !WebTableCaps::STRUCTURAL_CSS.0) }
+    /// Hooks implemented by this plugin.
+    ///
+    /// Defaults to `TAG | INLINE_CSS | SSR_ATTRS | SSR_INNER | STYLE`. Plugins MUST opt into
+    /// [`WebTableCaps::STRUCTURAL_CSS`] and [`WebTableCaps::REMOVE_NODE`] explicitly and should
+    /// declare the exact minimal subset of hooks they implement.
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps(
+            WebTableCaps::TAG.0
+                | WebTableCaps::INLINE_CSS.0
+                | WebTableCaps::SSR_ATTRS.0
+                | WebTableCaps::SSR_INNER.0
+                | WebTableCaps::STYLE.0,
+        )
+    }
 
     /// HTML/SVG element tag to create for `node` (`None` falls back to core tag derivation).
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> { None }
@@ -57,13 +71,9 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Optional XML namespace URI (e.g. `Some("http://www.w3.org/2000/svg")`).
     fn namespace(&self) -> Option<&'static str> { None }
 
-    /// Emits extra SSR opening-tag attributes into `out` (with leading space per attr).
-    fn write_ssr_attrs(&self, _store: &NodeStore, _node: NodeId, _out: &mut String) {}
-
-    /// Scoped variant of [`Self::write_ssr_attrs`] receiving the surface's `id_scope`.
-    fn write_ssr_attrs_scoped(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
-        self.write_ssr_attrs(store, node, out);
-    }
+    /// Emits extra SSR opening-tag attributes into `out` (with leading space per attr), receiving
+    /// the surface's optional `id_scope`.
+    fn write_ssr_attrs(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, _out: &mut String) {}
 
     /// Whether this plugin owns the DOM children of every node carrying its table (e.g. a nested
     /// island's mount root): hydration neither pairs nor removes them, live commits never
@@ -80,18 +90,15 @@ pub trait WebTableSystem: Send + Sync + 'static {
     fn write_structural_css(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, _out: &mut String) {}
 
     /// Contributes content-addressed class and `@media` rules for `node` to the shared stylesheet
-    /// (SSR `<style>` and live constructable sheets), e.g. compiled `transition` lists.
-    fn resolve_style(&self, _store: &NodeStore, _node: NodeId, _out: &mut ResolvedNodeStyle) {}
-
-    /// Scoped variant of [`Self::resolve_style`] receiving the surface's `id_scope`.
-    fn resolve_style_scoped(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
-        self.resolve_style(store, node, out);
-    }
+    /// (SSR `<style>` and live constructable sheets), receiving the surface's optional `id_scope`.
+    fn resolve_style(&self, _store: &NodeStore, _node: NodeId, _id_scope: Option<&str>, _out: &mut ResolvedNodeStyle) {}
 
     /// Synchronizes live/mirror DOM state when this table's row changes on `node`.
     fn commit_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, _store: &NodeStore, _node: NodeId, _dirty_words: u32) {}
 
-    /// Cleans up resources when `node` detaches this table or is removed.
+    /// Cleans up per-node plugin state when `node` detaches this table or is removed.
+    ///
+    /// Systems overriding this MUST include [`WebTableCaps::REMOVE_NODE`] in [`Self::capabilities`].
     fn remove_node(&self, _ctx: &mut WebSystemCommitCtx<'_>, _node: NodeId) {}
 
     /// Clears all per-node plugin state when the owning renderer is reset.
@@ -110,9 +117,6 @@ pub trait WebTableSystem: Send + Sync + 'static {
     /// Declarative bitset of other table slots whose changes must re-run [`Self::commit_node`].
     fn watched_slots(&self) -> TableSet { TableSet::EMPTY }
 
-    /// Returns `true` when changes to another table `slot` must re-run [`Self::commit_node`].
-    fn watches_slot(&self, _slot: TableSlot) -> bool { false }
-
     /// Native DOM events bridged into the NVE event queue as `Custom` events.
     #[cfg(target_arch = "wasm32")]
     fn native_event_bridges(&self) -> &'static [crate::native_events::NativeEventBridge] { &[] }
@@ -123,37 +127,12 @@ pub trait WebTableSystem: Send + Sync + 'static {
 }
 
 /// Zero-allocation iterator over registered [`WebTableSystem`]s in descending `priority()` order.
-pub struct WebTableSystemsIter<'a> {
-    slots: &'a [Option<Arc<dyn WebTableSystem>>; 128],
-    order: std::slice::Iter<'a, TableSlot>,
-}
+pub type WebTableSystemsIter<'a> = SlotRegistryIter<'a, Arc<dyn WebTableSystem>>;
 
-impl WebTableSystemsIter<'_> {
-    #[inline]
-    pub fn is_empty(&self) -> bool { self.order.len() == 0 }
-}
-
-impl<'a> Iterator for WebTableSystemsIter<'a> {
-    type Item = &'a Arc<dyn WebTableSystem>;
-    #[inline]
-    fn next(&mut self) -> Option<Self::Item> {
-        self.order.find_map(|s| self.slots[usize::from(s.0)].as_ref())
-    }
-    #[inline]
-    fn size_hint(&self) -> (usize, Option<usize>) { self.order.size_hint() }
-}
-
-impl ExactSizeIterator for WebTableSystemsIter<'_> {}
-
-/// Slot-indexed registry of [`WebTableSystem`] plugins installed on a web renderer.
-///
-/// Replaces `Vec<Arc<dyn WebTableSystem>>` linear scans with a flat 128-slot array, descending
-/// `priority_order`, and precomputed `u128` capability masks (`[INV:zero-overhead-component-dispatch]`).
+/// Slot-indexed registry of [`WebTableSystem`] plugins installed on a web renderer
+/// (`[INV:zero-overhead-component-dispatch]`).
 pub struct WebTableRegistry {
-    slots: [Option<Arc<dyn WebTableSystem>>; 128],
-    priority_order: [TableSlot; 128],
-    order_len: u8,
-    registered: u128,
+    slots: SlotRegistry<Arc<dyn WebTableSystem>>,
     owns_children: u128,
     tag_providers: u128,
     inline_css: u128,
@@ -161,7 +140,7 @@ pub struct WebTableRegistry {
     ssr_inner: u128,
     style_providers: u128,
     structural_css: u128,
-    watches_slot_masks: [u128; 128],
+    remove_node: u128,
     /// Bumped on every [`Self::register`] so live mirrors (native event bridges) refresh lazily.
     revision: u32,
 }
@@ -173,10 +152,7 @@ impl Default for WebTableRegistry {
 impl WebTableRegistry {
     pub fn new() -> Self {
         Self {
-            slots: std::array::from_fn(|_| None),
-            priority_order: [TableSlot(0); 128],
-            order_len: 0,
-            registered: 0,
+            slots: SlotRegistry::new(),
             owns_children: 0,
             tag_providers: 0,
             inline_css: 0,
@@ -184,7 +160,7 @@ impl WebTableRegistry {
             ssr_inner: 0,
             style_providers: 0,
             structural_css: 0,
-            watches_slot_masks: [0; 128],
+            remove_node: 0,
             revision: 0,
         }
     }
@@ -192,82 +168,45 @@ impl WebTableRegistry {
     /// Registers a plugin system (replaces any existing plugin for the same `TableSlot`, sorted by priority descending).
     pub fn register<S: WebTableSystem>(&mut self, system: S) -> &mut Self {
         let slot = system.slot();
-        let idx = usize::from(slot.0);
-        let bit = slot.bit();
         let prio = system.priority();
-
-        if (self.registered & bit) != 0 {
-            let len = usize::from(self.order_len);
-            if let Some(pos) = self.priority_order[..len].iter().position(|&s| s == slot) {
-                self.priority_order.copy_within(pos + 1..len, pos);
-                self.order_len -= 1;
-            }
-            for mask in &mut self.watches_slot_masks {
-                *mask &= !bit;
-            }
-            self.owns_children &= !bit;
-            self.tag_providers &= !bit;
-            self.inline_css &= !bit;
-            self.ssr_attrs &= !bit;
-            self.ssr_inner &= !bit;
-            self.style_providers &= !bit;
-            self.structural_css &= !bit;
-        }
-
-        let mut watched = system.watched_slots().raw();
-        for s in 0u8..128 {
-            if system.watches_slot(TableSlot(s)) {
-                watched |= TableSlot(s).bit();
-            }
-        }
-        watched &= !bit;
-        for w in TableSet(watched).iter_slots() {
-            self.watches_slot_masks[usize::from(w.0)] |= bit;
-        }
-
+        let watched = system.watched_slots();
         let caps = system.capabilities();
-        self.registered |= bit;
-        if system.owns_children() { self.owns_children |= bit; }
-        if caps.contains(WebTableCaps::TAG) { self.tag_providers |= bit; }
-        if caps.contains(WebTableCaps::INLINE_CSS) { self.inline_css |= bit; }
-        if caps.contains(WebTableCaps::SSR_ATTRS) { self.ssr_attrs |= bit; }
-        if caps.contains(WebTableCaps::SSR_INNER) { self.ssr_inner |= bit; }
-        if caps.contains(WebTableCaps::STYLE) { self.style_providers |= bit; }
-        if caps.contains(WebTableCaps::STRUCTURAL_CSS) { self.structural_css |= bit; }
-
-        self.slots[idx] = Some(Arc::new(system));
-        let len = usize::from(self.order_len);
-        let insert_at = self.priority_order[..len]
-            .iter()
-            .position(|&s| self.slots[usize::from(s.0)].as_ref().is_some_and(|e| e.priority() < prio))
-            .unwrap_or(len);
-        self.priority_order.copy_within(insert_at..len, insert_at + 1);
-        self.priority_order[insert_at] = slot;
-        self.order_len += 1;
+        let owns_children = system.owns_children();
+        self.slots
+            .register_ordered(slot, Arc::new(system), watched, |existing| existing.priority() < prio);
+        let bit = slot.bit();
+        self.owns_children = (self.owns_children & !bit) | if owns_children { bit } else { 0 };
+        self.tag_providers = (self.tag_providers & !bit) | if caps.contains(WebTableCaps::TAG) { bit } else { 0 };
+        self.inline_css = (self.inline_css & !bit) | if caps.contains(WebTableCaps::INLINE_CSS) { bit } else { 0 };
+        self.ssr_attrs = (self.ssr_attrs & !bit) | if caps.contains(WebTableCaps::SSR_ATTRS) { bit } else { 0 };
+        self.ssr_inner = (self.ssr_inner & !bit) | if caps.contains(WebTableCaps::SSR_INNER) { bit } else { 0 };
+        self.style_providers = (self.style_providers & !bit) | if caps.contains(WebTableCaps::STYLE) { bit } else { 0 };
+        self.structural_css = (self.structural_css & !bit) | if caps.contains(WebTableCaps::STRUCTURAL_CSS) { bit } else { 0 };
+        self.remove_node = (self.remove_node & !bit) | if caps.contains(WebTableCaps::REMOVE_NODE) { bit } else { 0 };
         self.revision = self.revision.wrapping_add(1);
         self
     }
 
     #[inline] pub fn revision(&self) -> u32 { self.revision }
-    #[inline] pub fn is_empty(&self) -> bool { self.registered == 0 }
-    #[inline] pub fn len(&self) -> usize { usize::from(self.order_len) }
-    #[inline] pub fn registered_mask(&self) -> u128 { self.registered }
+    #[inline] pub fn is_empty(&self) -> bool { self.slots.is_empty() }
+    #[inline] pub fn len(&self) -> usize { self.slots.len() }
+    #[inline] pub fn registered_mask(&self) -> u128 { self.slots.registered_mask() }
     #[inline] pub fn tag_providers_mask(&self) -> u128 { self.tag_providers }
     #[inline] pub fn inline_css_mask(&self) -> u128 { self.inline_css }
     #[inline] pub fn ssr_attrs_mask(&self) -> u128 { self.ssr_attrs }
     #[inline] pub fn ssr_inner_mask(&self) -> u128 { self.ssr_inner }
     #[inline] pub fn style_providers_mask(&self) -> u128 { self.style_providers }
     #[inline] pub fn structural_css_mask(&self) -> u128 { self.structural_css }
-    #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.watches_slot_masks[usize::from(slot.0)] }
-    #[inline] pub fn order_slots(&self) -> &[TableSlot] { &self.priority_order[..usize::from(self.order_len)] }
-    #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableSystem>> { self.slots[usize::from(slot.0)].as_ref() }
-    #[inline] pub fn iter(&self) -> WebTableSystemsIter<'_> {
-        WebTableSystemsIter { slots: &self.slots, order: self.order_slots().iter() }
-    }
+    #[inline] pub fn remove_node_mask(&self) -> u128 { self.remove_node }
+    #[inline] pub fn watchers_of(&self, slot: TableSlot) -> u128 { self.slots.watchers_of(slot) }
+    #[inline] pub fn order_slots(&self) -> &[TableSlot] { self.slots.order_slots() }
+    #[inline] pub fn get(&self, slot: TableSlot) -> Option<&Arc<dyn WebTableSystem>> { self.slots.get(slot) }
+    #[inline] pub fn iter(&self) -> WebTableSystemsIter<'_> { self.slots.iter() }
 
     #[inline]
     pub fn active_mask(&self, store: &NodeStore, node: NodeId) -> u128 {
-        if self.registered == 0 { 0 } else { store.node_tables(node).raw() & self.registered }
+        let reg = self.slots.registered_mask();
+        if reg == 0 { 0 } else { store.node_tables(node).raw() & reg }
     }
 
     /// Whether a plugin on `node` owns its DOM children ([`WebTableSystem::owns_children`]).
@@ -278,49 +217,19 @@ impl WebTableRegistry {
 
     /// Invokes `f` for each plugin in `mask` in descending `priority()` order, fast-pathing 0/1-bit masks.
     #[inline]
-    pub fn for_each_in_mask(&self, mask: u128, mut f: impl FnMut(&Arc<dyn WebTableSystem>)) {
-        if mask == 0 { return; }
-        if mask.is_power_of_two() {
-            if let Some(sys) = self.slots[mask.trailing_zeros() as usize].as_ref() { f(sys); }
-            return;
-        }
-        let mut rem = mask;
-        for &slot in self.order_slots() {
-            let bit = slot.bit();
-            if (rem & bit) != 0 {
-                if let Some(sys) = self.slots[usize::from(slot.0)].as_ref() { f(sys); }
-                rem &= !bit;
-                if rem == 0 { break; }
-            }
-        }
+    pub fn for_each_in_mask(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableSystem>)) {
+        self.slots.for_each_in_mask(mask, f);
     }
 
     /// First `Some(R)` returned by `f` across `mask` in descending `priority()` order (0/1-bit fast path).
     #[inline]
-    pub fn find_map_in_mask<R>(&self, mask: u128, mut f: impl FnMut(&Arc<dyn WebTableSystem>) -> Option<R>) -> Option<R> {
-        if mask == 0 { return None; }
-        if mask.is_power_of_two() {
-            return self.slots[mask.trailing_zeros() as usize].as_ref().and_then(f);
-        }
-        let mut rem = mask;
-        for &slot in self.order_slots() {
-            let bit = slot.bit();
-            if (rem & bit) != 0 {
-                if let Some(v) = self.slots[usize::from(slot.0)].as_ref().and_then(&mut f) {
-                    return Some(v);
-                }
-                rem &= !bit;
-                if rem == 0 { break; }
-            }
-        }
-        None
+    pub fn find_map_in_mask<R>(&self, mask: u128, f: impl FnMut(&Arc<dyn WebTableSystem>) -> Option<R>) -> Option<R> {
+        self.slots.find_map_in_mask(mask, f)
     }
 
     /// Notifies every registered plugin that the owning renderer has been reset.
     pub fn reset(&self) {
-        for &slot in self.order_slots() {
-            if let Some(sys) = self.slots[usize::from(slot.0)].as_ref() { sys.reset(); }
-        }
+        for sys in self.slots.iter() { sys.reset(); }
     }
 
     /// Resolves the element tag & optional namespace for `node` across registered plugins first,
@@ -396,4 +305,173 @@ impl WebTableRegistry {
         }
         ("div", None)
     }
+}
+
+pub(crate) struct OwnedAttr { pub(crate) name: String, pub(crate) value: String, pub(crate) seq: u64 }
+pub(crate) struct OwnedInlineCss { pub(crate) css: String, pub(crate) seq: u64 }
+pub(crate) struct NodeSlotAttrs { pub(crate) slot: TableSlot, pub(crate) attrs: Vec<OwnedAttr> }
+pub(crate) struct NodeSlotInlineCss { pub(crate) slot: TableSlot, pub(crate) css: OwnedInlineCss }
+
+#[derive(Default)]
+pub(crate) struct NodeSlotData {
+    pub(crate) owner: NodeId,
+    pub(crate) effective_attrs: Vec<(String, String)>,
+    pub(crate) inner_html: Option<(String, TableSlot, u64)>,
+    pub(crate) effective_inline_css: Option<String>,
+    pub(crate) attrs: Vec<NodeSlotAttrs>,
+    pub(crate) inline_css: Vec<NodeSlotInlineCss>,
+}
+
+impl NodeSlotData {
+    #[inline]
+    fn reset_for(&mut self, owner: NodeId) {
+        self.owner = owner;
+        self.effective_attrs.clear();
+        self.inner_html = None;
+        self.effective_inline_css = None;
+        self.attrs.clear();
+        self.inline_css.clear();
+    }
+
+    #[inline]
+    pub(crate) fn write_mirror_attr(&mut self, name: &str, value: &str) {
+        if let Some((_, v)) = self.effective_attrs.iter_mut().find(|(k, _)| k == name) {
+            v.clear();
+            v.push_str(value);
+        } else {
+            self.effective_attrs.push((name.to_owned(), value.to_owned()));
+        }
+    }
+
+    #[inline] pub(crate) fn remove_mirror_attr(&mut self, name: &str) { self.effective_attrs.retain(|(k, _)| k != name); }
+    #[inline] pub(crate) fn attrs_of(&self, slot: TableSlot) -> Option<&[OwnedAttr]> { self.attrs.iter().find(|e| e.slot == slot).map(|e| e.attrs.as_slice()) }
+    #[inline]
+    pub(crate) fn has_newer_other_attr(&self, cur: TableSlot, name: &str, owned_seq: u64) -> bool {
+        self.attrs.iter().filter(|e| e.slot != cur).any(|e| e.attrs.iter().any(|a| a.name == name && a.seq > owned_seq))
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[inline]
+    pub(crate) fn latest_attr_seq(&self, name: &str) -> u64 {
+        self.attrs.iter().flat_map(|e| e.attrs.iter().filter(|a| a.name == name)).map(|a| a.seq).max().unwrap_or(0)
+    }
+
+    #[cfg(any(target_arch = "wasm32", test))]
+    #[inline]
+    pub(crate) fn latest_inline_css_seq(&self) -> u64 {
+        self.inline_css.iter().map(|e| e.css.seq).max().unwrap_or(0)
+    }
+}
+
+const ABSENT_ENTRY: u32 = u32::MAX;
+
+/// Compact sparse-indexed `NodeIndex` per-node plugin mirror and slot-ownership storage:
+/// 4 B per `NodeIndex` (`u32::MAX` = absent) pointing into a recycled `entries` pool, avoiding
+/// both `HashMap<(NodeId, TableSlot), ...>` hashing and dense multi-word rows on plain nodes
+/// (`[INV:zero-overhead-component-dispatch]`).
+#[derive(Default)]
+pub(crate) struct DenseNodeSlotStore {
+    index: IndexVec<NodeIndex, u32>,
+    entries: Vec<NodeSlotData>,
+    free: Vec<u32>,
+}
+
+impl DenseNodeSlotStore {
+    #[inline]
+    pub(crate) fn get(&self, node: NodeId) -> Option<&NodeSlotData> {
+        let &slot = self.index.get(node.node_index()).filter(|&&s| s != ABSENT_ENTRY)?;
+        self.entries.get(slot as usize).filter(|d| d.owner == node)
+    }
+
+    #[inline]
+    pub(crate) fn get_mut(&mut self, node: NodeId) -> Option<&mut NodeSlotData> {
+        let &slot = self.index.get(node.node_index()).filter(|&&s| s != ABSENT_ENTRY)?;
+        self.entries.get_mut(slot as usize).filter(|d| d.owner == node)
+    }
+
+    #[inline]
+    pub(crate) fn clear(&mut self) { self.index.truncate(0); self.entries.clear(); self.free.clear(); }
+    #[inline]
+    pub(crate) fn effective_attrs(&self, node: NodeId) -> &[(String, String)] { self.get(node).map_or(&[], |d| d.effective_attrs.as_slice()) }
+    #[inline]
+    pub(crate) fn inner_html(&self, node: NodeId) -> Option<&str> { self.get(node).and_then(|d| d.inner_html.as_ref().map(|(h, _, _)| h.as_str())) }
+    #[cfg(target_arch = "wasm32")]
+    #[inline]
+    pub(crate) fn has_inner_html_owner(&self, node: NodeId) -> bool { self.get(node).is_some_and(|d| d.inner_html.is_some()) }
+    #[inline]
+    pub(crate) fn effective_inline_css(&self, node: NodeId) -> Option<&str> { self.get(node).and_then(|d| d.effective_inline_css.as_deref()) }
+
+    #[inline]
+    pub(crate) fn entry_mut(&mut self, node: NodeId) -> &mut NodeSlotData {
+        debug_assert!(!node.is_null(), "DenseNodeSlotStore::entry_mut called with NodeId::NULL");
+        let idx = node.node_index();
+        while self.index.len() <= idx.as_usize() { self.index.push(ABSENT_ENTRY); }
+        let existing = self.index[idx];
+        let entry_idx = if existing != ABSENT_ENTRY {
+            existing as usize
+        } else if let Some(reused) = self.free.pop() {
+            self.index[idx] = reused;
+            reused as usize
+        } else {
+            let new_idx = self.entries.len() as u32;
+            self.entries.push(NodeSlotData::default());
+            self.index[idx] = new_idx;
+            new_idx as usize
+        };
+        let d = &mut self.entries[entry_idx];
+        if d.owner != node { d.reset_for(node); }
+        d
+    }
+
+    #[inline]
+    pub(crate) fn clear_node(&mut self, node: NodeId) {
+        let idx = node.node_index();
+        let Some(&slot) = self.index.get(idx).filter(|&&s| s != ABSENT_ENTRY) else { return };
+        if let Some(d) = self.entries.get_mut(slot as usize) && d.owner == node {
+            d.reset_for(NodeId::NULL);
+            self.index[idx] = ABSENT_ENTRY;
+            self.free.push(slot);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn attrs_mut(&mut self, node: NodeId, slot: TableSlot) -> Option<&mut Vec<OwnedAttr>> {
+        self.get_mut(node)?.attrs.iter_mut().find(|e| e.slot == slot).map(|e| &mut e.attrs)
+    }
+
+    #[inline]
+    pub(crate) fn remove_attrs(&mut self, node: NodeId, slot: TableSlot) -> Option<Vec<OwnedAttr>> {
+        let d = self.get_mut(node)?;
+        Some(d.attrs.swap_remove(d.attrs.iter().position(|e| e.slot == slot)?).attrs)
+    }
+
+    #[inline]
+    pub(crate) fn prune_empty_attrs(&mut self, node: NodeId, slot: TableSlot) {
+        if let Some(d) = self.get_mut(node) && let Some(pos) = d.attrs.iter().position(|e| e.slot == slot && e.attrs.is_empty()) {
+            d.attrs.swap_remove(pos);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn remove_inline_css(&mut self, node: NodeId, slot: TableSlot) -> Option<OwnedInlineCss> {
+        let d = self.get_mut(node)?;
+        Some(d.inline_css.swap_remove(d.inline_css.iter().position(|e| e.slot == slot)?).css)
+    }
+
+    #[inline]
+    pub(crate) fn find_latest_other_attr(&self, node: NodeId, cur: TableSlot, name: &str) -> Option<(String, u64)> {
+        self.get(node)?.attrs.iter().filter(|e| e.slot != cur)
+            .filter_map(|e| e.attrs.iter().find(|a| a.name == name))
+            .max_by_key(|a| a.seq).map(|a| (a.value.clone(), a.seq))
+    }
+
+    #[inline]
+    pub(crate) fn find_latest_other_inline_css(&self, node: NodeId, cur: TableSlot) -> Option<(String, u64)> {
+        self.get(node)?.inline_css.iter().filter(|e| e.slot != cur && !e.css.css.is_empty())
+            .max_by_key(|e| e.css.seq).map(|e| (e.css.css.clone(), e.css.seq))
+    }
+
+    #[cfg(test)]
+    #[inline]
+    pub(crate) fn latest_attr_seq(&self, node: NodeId, name: &str) -> u64 { self.get(node).map_or(0, |d| d.latest_attr_seq(name)) }
 }

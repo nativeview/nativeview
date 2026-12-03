@@ -375,15 +375,29 @@ fn unit_zero_overhead_component_dispatch_flags_linear_scans_and_node_slot_maps()
         "fn f() -> bool { self.table_registry.iter().iter().any(|s| s.ok()) }",
         "fn f() -> bool { self.registry.systems.iter().any(|s| s.watches_slot(slot)) }",
         "fn f() -> bool { plugins.iter().any(|s| store.has_slot(id, s.slot())) }",
+        "fn f() { let _ = self.table_registry.iter().find(|s| s.slot() == slot); }",
+        "fn f() { let _ = self.plugin_registry.iter().filter(|s| s.ok()).count(); }",
+        "fn f() { let _ = self.web_registry.iter().position(|s| s.ok()); }",
+        "fn f() { self.skia_registry.iter().for_each(|s| s.reset()); }",
+        "fn f() { for s in self.table_registry.iter() { if store.has_slot(id, s.slot()) { return; } } }",
+        "fn f() { for s in plugins.iter() { let _ = s.slot(); } }",
         "struct S { slot_attrs: HashMap<(NodeId, TableSlot), Vec<u32>> }",
         "type M = std::collections::HashMap<(TableSlot, NodeId), String>;",
+        "struct S { seen: HashSet<(NodeId, TableSlot)> }",
+        "struct S { seen: FxHashSet<(TableSlot, NodeId)> }",
+        "struct S { map: FxHashMap<(NodeId, TableSlot), u64> }",
+        "struct S { set: BTreeSet<(TableSlot, NodeId)> }",
     ] {
         assert_eq!(scan(bad).len(), 1, "must flag: {bad}");
     }
     for good in [
         "fn f() -> bool { self.table_registry.has_foreground_on(store, id) }",
         "struct S { attrs: HashMap<NodeId, Vec<(String, String)>> }",
+        "struct S { committed: HashMap<NodeId, u128> }",
         "fn f(items: &[u32]) -> bool { items.iter().any(|&x| x == 0) }",
+        "fn f() -> bool { self.font_registry.iter().any(|f| f.loaded()) }",
+        "fn f() -> bool { self.external_frames_registry.iter().any(|f| f.ready()) }",
+        "fn f() { for s in self.table_registry.iter() { s.reset(); } }",
         "#[cfg(test)] mod tests { fn ok() { let _: HashMap<(NodeId, TableSlot), u8>; let _ = registry.iter().any(|_| true); } }",
     ] {
         assert!(scan(good).is_empty(), "must allow: {good}");

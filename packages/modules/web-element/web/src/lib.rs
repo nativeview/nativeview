@@ -3,7 +3,7 @@
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
 use nve_backend_web::html::write_attr;
-use nve_backend_web::{is_safe_custom_tag, is_safe_web_attr, WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{is_safe_custom_tag, is_safe_web_attr, WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_web_element::{WebElement, WebElementAttrs};
 
@@ -20,13 +20,17 @@ impl WebTableSystem for WebElementWebSystem {
         105
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS
+    }
+
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         let row = store.try_row::<WebElement>(node)?;
         let tag = row.tag();
         is_safe_custom_tag(tag).then_some(tag)
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<WebElement>(node) else {
             return;
         };

@@ -473,7 +473,7 @@ pub(crate) fn resolve_store_node_style_scoped_with_active(
     if style_mask != 0 {
         let since = (out.class_rules.len(), out.media_rules.len());
         systems.for_each_in_mask(style_mask, |sys| {
-            sys.resolve_style_scoped(store, id, id_scope, &mut out);
+            sys.resolve_style(store, id, id_scope, &mut out);
         });
         out.enforce_rule_budget(since, allow_new, &has_rule);
     }

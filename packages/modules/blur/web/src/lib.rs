@@ -4,7 +4,7 @@
 
 use core::fmt::Write as _;
 
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_blur::BlurSurface;
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 
@@ -35,6 +35,10 @@ impl BlurWebSystem {
 impl WebTableSystem for BlurWebSystem {
     fn slot(&self) -> TableSlot {
         BlurSurface::slot()
+    }
+
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::INLINE_CSS
     }
 
     fn write_inline_css(&self, store: &NodeStore, node: NodeId, out: &mut String) {

@@ -9,8 +9,8 @@
 use core::fmt::Write as _;
 
 use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
-use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSlot};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
+use nve_store::{NodeId, NodeStore, NveTable, Rgba, TableSet, TableSlot};
 use nve_tables::tables::{Accessibility, Interaction};
 use nve_toggle::Toggle;
 
@@ -60,11 +60,15 @@ impl WebTableSystem for ToggleWebSystem {
         110
     }
 
-    fn watches_slot(&self, slot: TableSlot) -> bool {
-        slot == Accessibility::slot() || slot == Interaction::slot()
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::SSR_ATTRS | WebTableCaps::INLINE_CSS
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Accessibility::slot().bit() | Interaction::slot().bit())
+    }
+
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<Toggle>(node) else {
             return;
         };

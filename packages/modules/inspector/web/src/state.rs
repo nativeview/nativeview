@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use nve_abi::table::effect;
 use nve_abi::NodeId;
-use nve_store::NodeStore;
+use nve_store::{IndexVec, NodeIndex, NodeStore};
 use nve_tables::tables::{
     is_translucent_opacity, Interaction, Isolation, Layout, Overlay, Position, Transform, Visual,
 };
@@ -87,8 +87,8 @@ pub struct WebInspectorState {
     pub last_commit_us: u64,
     pub(crate) sc_candidates: Vec<NodeId>,
     pub(crate) walk_scratch: Vec<NodeId>,
-    /// Per-node flush counter `(owner, count, last_frame)` indexed by `NodeId::index()`.
-    pub(crate) node_flushes: Vec<(NodeId, u64, u64)>,
+    /// Per-node flush counter `(owner, count, last_frame)` indexed by `NodeIndex`.
+    pub(crate) node_flushes: IndexVec<NodeIndex, (NodeId, u64, u64)>,
     #[cfg(target_arch = "wasm32")]
     pub(crate) dom: Option<crate::dom::WebInspectorOverlay>,
     #[cfg(target_arch = "wasm32")]
@@ -105,7 +105,7 @@ impl WebInspectorState {
             last_commit_us: 0,
             sc_candidates: Vec::new(),
             walk_scratch: Vec::new(),
-            node_flushes: Vec::new(),
+            node_flushes: IndexVec::new(),
             #[cfg(target_arch = "wasm32")]
             dom: None,
             #[cfg(target_arch = "wasm32")]
@@ -121,16 +121,16 @@ impl WebInspectorState {
     #[inline]
     pub fn flush_count_of(&self, id: NodeId) -> Option<u64> {
         self.node_flushes
-            .get(id.index())
+            .get(id.node_index())
             .filter(|&&(owner, _, _)| owner == id)
             .map(|&(_, count, _)| count)
     }
 
     #[inline]
     fn record_node_flush(&mut self, id: NodeId, frame: u64) {
-        let idx = id.index();
-        if idx >= self.node_flushes.len() {
-            self.node_flushes.resize(idx + 1, (NodeId::NULL, 0, 0));
+        let idx = id.node_index();
+        while self.node_flushes.len() <= idx.as_usize() {
+            self.node_flushes.push((NodeId::NULL, 0, 0));
         }
         let slot = &mut self.node_flushes[idx];
         if slot.0 == id {
@@ -174,7 +174,7 @@ impl DomOverlayLayer for WebInspectorState {
 
         for &id in &changes.removed {
             self.heat.record_removed(id);
-            if let Some(slot) = self.node_flushes.get_mut(id.index())
+            if let Some(slot) = self.node_flushes.get_mut(id.node_index())
                 && slot.0 == id
             {
                 *slot = (NodeId::NULL, 0, 0);
@@ -240,7 +240,7 @@ impl DomOverlayLayer for WebInspectorState {
     fn on_reset(&mut self) {
         self.heat.clear();
         self.sc_candidates.clear();
-        self.node_flushes.clear();
+        self.node_flushes.truncate(0);
         #[cfg(target_arch = "wasm32")]
         if let Some(dom) = self.dom.as_mut() {
             dom.reset_view();

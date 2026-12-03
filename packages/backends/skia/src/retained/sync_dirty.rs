@@ -22,6 +22,7 @@ use crate::display_list::{
     is_node_display_contents_effective, is_subtree_display_none_effective,
     resolve_node_text_style,
 };
+use crate::table_system::SkiaPaintPhase;
 use nve_store::lru::FastBuildHasher;
 
 impl CompositorScene {
@@ -595,9 +596,25 @@ impl CompositorScene {
                     .and_then(|d| self.arenas.ops.get(meta.op_start as usize + d as usize))
                     .is_some_and(|op| matches!(*op, LocalPaintOp::Plugin { node_id, .. } if node_id == id))
             } else {
-                let (s, e) = (meta.op_start as usize, (meta.op_start as usize).saturating_add(meta.op_len as usize));
+                let want_bb = env.table_registry.has_before_borders_on(env.store, id);
+                let want_fg = env.table_registry.has_foreground_on(env.store, id);
+                let (s, e) = (
+                    meta.op_start as usize,
+                    (meta.op_start as usize).saturating_add(meta.op_len as usize),
+                );
                 self.arenas.ops.get(s..e).is_some_and(|ops| {
-                    ops.iter().any(|op| matches!(*op, LocalPaintOp::Plugin { node_id, .. } if node_id == id))
+                    let (mut have_bb, mut have_fg) = (false, false);
+                    for op in ops {
+                        if let LocalPaintOp::Plugin { node_id, phase, .. } = *op
+                            && node_id == id
+                        {
+                            match phase {
+                                SkiaPaintPhase::BeforeBorders => have_bb = true,
+                                SkiaPaintPhase::Foreground => have_fg = true,
+                            }
+                        }
+                    }
+                    have_bb == want_bb && have_fg == want_fg && (have_bb || have_fg)
                 })
             };
             if !found { return false; }

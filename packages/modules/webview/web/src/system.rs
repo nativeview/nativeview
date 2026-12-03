@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use nve_backend_web::html::write_attr;
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use nve_webview::{validate_webview_url, WebView};
 
@@ -99,11 +99,15 @@ impl WebTableSystem for WebViewWebSystem {
         110
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::REMOVE_NODE
+    }
+
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
         Some("iframe")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         write_attr("sandbox", WEBVIEW_SANDBOX_ATTR, out);
         write_attr("referrerpolicy", "no-referrer", out);
         if let Some(row) = store.try_row::<WebView>(node) {

@@ -119,15 +119,11 @@ impl WebTableSystem for ChartWebSystem {
         nve_store::TableSet(Accessibility::slot().bit() | Layout::slot().bit())
     }
 
-    fn watches_slot(&self, slot: TableSlot) -> bool {
-        slot == Accessibility::slot() || slot == Layout::slot()
-    }
-
     fn tag_name<'a>(&self, store: &'a NodeStore, node: NodeId) -> Option<&'a str> {
         store.has::<Chart>(node).then_some("div")
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         let Some(row) = store.try_row::<Chart>(node) else {
             return;
         };
@@ -148,7 +144,7 @@ impl WebTableSystem for ChartWebSystem {
         Self::render_svg(store, node, out)
     }
 
-    fn resolve_style(&self, store: &NodeStore, node: NodeId, out: &mut ResolvedNodeStyle) {
+    fn resolve_style(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut ResolvedNodeStyle) {
         let Some(row) = store.try_row::<Chart>(node) else {
             return;
         };

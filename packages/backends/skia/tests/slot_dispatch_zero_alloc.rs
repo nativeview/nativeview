@@ -335,3 +335,222 @@ fn skia_ten_plugins_warm_commit_and_paint_zero_allocs_and_before_borders_order()
 
     let _ = (bb_bordered_n, determinate_n);
 }
+
+struct CenteredFgSys {
+    rgba: ColorRgba,
+}
+impl SkiaTableSystem for CenteredFgSys {
+    fn slot(&self) -> TableSlot { Plug0::slot() }
+    fn composites_src_over(&self) -> bool { true }
+    fn paint(&self, _store: &NodeStore, _node: NodeId, target: &PluginCanvas<'_>) -> bool {
+        let c = self.rgba;
+        let paint = Paint::new(Color4f::from(Color::from_argb(c.a, c.r, c.g, c.b)), None);
+        target.canvas().draw_rect(Rect::from_xywh(10.0, 10.0, 12.0, 12.0), &paint);
+        true
+    }
+}
+
+fn render_oracle_pixels(store: &NodeStore, w: u32, h: u32, fg_rgba: ColorRgba, bb_rgba: ColorRgba) -> PixelBuffer {
+    let mut oracle = SkiaBackend::new();
+    oracle.register_table_system(CenteredFgSys { rgba: fg_rgba });
+    oracle.register_table_system(StaticPaintSys {
+        slot: PlugBeforeBorders::slot(),
+        rgba: bb_rgba,
+        phase: SkiaPaintPhase::BeforeBorders,
+        paint_calls: Arc::new(AtomicU32::new(0)),
+    });
+    oracle.set_viewport(SurfaceId::ROOT, Viewport { width: w as f32, height: h as f32, scale_factor: 1.0 });
+    oracle.commit(store, &ChangeSet::default()).expect("oracle full commit");
+    let mut surf = CpuSkiaSurface::new(w, h).expect("oracle cpu surface");
+    let (scene, reg) = oracle.scene_paint_parts();
+    surf.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((store, reg)))
+        .expect("oracle paint");
+    let mut pb = PixelBuffer::new(w, h);
+    surf.copy_to_pixel_buffer(&mut pb).expect("oracle readback");
+    pb
+}
+
+#[test]
+fn skia_mixed_phase_paint_only_dynamic_attach_detach_matches_oracle_and_evicts_both_cache_entries() {
+    let _guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let fg_rgba = ColorRgba::rgb(20, 100, 240);
+    let bb_rgba = ColorRgba::rgb(220, 30, 30);
+    let bb_calls = Arc::new(AtomicU32::new(0));
+
+    let mut backend = SkiaBackend::new();
+    backend.register_table_system(CenteredFgSys { rgba: fg_rgba });
+    backend.register_table_system(StaticPaintSys {
+        slot: PlugBeforeBorders::slot(),
+        rgba: bb_rgba,
+        phase: SkiaPaintPhase::BeforeBorders,
+        paint_calls: Arc::clone(&bb_calls),
+    });
+    backend.set_viewport(SurfaceId::ROOT, Viewport { width: 96.0, height: 48.0, scale_factor: 1.0 });
+
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (node_fg_first, node_bb_first) = {
+        let mut tx = store.tx();
+        let a = tx.create();
+        let b = tx.create();
+        tx.edit::<Layout>(NodeId::ROOT).flex_direction(FlexDirection::Row);
+        tx.set_children(NodeId::ROOT, &[a, b]);
+        for n in [a, b] {
+            tx.edit::<Layout>(n).width(Length::points(32.0)).height(Length::points(32.0));
+            tx.edit::<Visual>(n).border_width(4.0).border_color(Rgba::rgb(0, 255, 0));
+        }
+        tx.edit::<Plug0>(a).color(1);
+        tx.edit::<PlugBeforeBorders>(b).color(1);
+        tx.commit_into(&mut changes);
+        (a, b)
+    };
+    backend.commit(&store, &changes).expect("initial commit");
+
+    let mut surface = CpuSkiaSurface::new(96, 48).expect("cpu surface");
+    let mut pb = PixelBuffer::new(96, 48);
+    let render_and_check = |backend: &SkiaBackend, surface: &mut CpuSkiaSurface, store: &NodeStore, pb: &mut PixelBuffer, label: &str| {
+        let (scene, reg) = backend.scene_paint_parts();
+        surface
+            .render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((store, reg)))
+            .expect(label);
+        surface.copy_to_pixel_buffer(pb).expect(label);
+        let oracle = render_oracle_pixels(store, 96, 48, fg_rgba, bb_rgba);
+        assert_eq!(pb.pixels(), oracle.pixels(), "{label}: incremental scene must match fresh oracle");
+    };
+
+    render_and_check(&backend, &mut surface, &store, &mut pb, "initial single-phase");
+    assert_eq!(surface.cache_stats().plugin_entries, 2, "1 fg on a + 1 bb on b");
+
+    // Direction 1: PaintOnly attach of BeforeBorders onto node_fg_first (already has Foreground).
+    {
+        let mut tx = store.tx();
+        tx.edit::<PlugBeforeBorders>(node_fg_first).color(2);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("attach bb to fg node");
+    render_and_check(&backend, &mut surface, &store, &mut pb, "attach bb onto fg");
+    assert_eq!(pb.get_rgb(1, 1), Some((0, 255, 0)), "border draws on top of newly attached BeforeBorders");
+    assert_eq!(pb.get_rgb(6, 6), Some((220, 30, 30)), "BeforeBorders paints outer interior");
+    assert_eq!(pb.get_rgb(16, 16), Some((20, 100, 240)), "Foreground paints center on top");
+    assert_eq!(surface.cache_stats().plugin_entries, 3, "dual-phase entries (idx<<1)|0 and |1 exist independently");
+
+    // Direction 2: PaintOnly attach of Foreground onto node_bb_first (already has BeforeBorders).
+    {
+        let mut tx = store.tx();
+        tx.edit::<Plug0>(node_bb_first).color(2);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("attach fg to bb node");
+    render_and_check(&backend, &mut surface, &store, &mut pb, "attach fg onto bb");
+    assert_eq!(pb.get_rgb(38, 6), Some((220, 30, 30)), "BeforeBorders stays intact on b");
+    assert_eq!(pb.get_rgb(48, 16), Some((20, 100, 240)), "Foreground paints center on b");
+    assert_eq!(surface.cache_stats().plugin_entries, 4, "both nodes now hold 2 independent phase entries");
+
+    // Warm replay hits all 4 phase entries with 0 new recordings.
+    surface.reset_cache_stats();
+    let (scene, reg) = backend.scene_paint_parts();
+    surface.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg))).expect("warm replay");
+    let stats = surface.cache_stats();
+    assert_eq!(stats.plugin_hits, 4);
+    assert_eq!(stats.plugin_recordings, 0);
+
+    // Detach BeforeBorders from node_fg_first and Foreground from node_bb_first -> oracle parity.
+    {
+        let mut tx = store.tx();
+        tx.detach::<PlugBeforeBorders>(node_fg_first);
+        tx.detach::<Plug0>(node_bb_first);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("detach phases");
+    render_and_check(&backend, &mut surface, &store, &mut pb, "after mixed detach");
+
+    // Re-attach both on node_fg_first then remove BOTH nodes -> RemovedNodeLog must evict both phase keys.
+    {
+        let mut tx = store.tx();
+        tx.edit::<PlugBeforeBorders>(node_fg_first).color(3);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("re-attach dual phase");
+    render_and_check(&backend, &mut surface, &store, &mut pb, "before removal");
+    {
+        let mut tx = store.tx();
+        tx.remove(node_fg_first);
+        tx.remove(node_bb_first);
+        tx.commit_into(&mut changes);
+    }
+    backend.commit(&store, &changes).expect("remove both nodes");
+    let (scene, reg) = backend.scene_paint_parts();
+    surface.render_scene_cached_with_plugins(scene, 1.0, ColorRgba::BLACK, Some((&store, reg))).expect("post-remove paint");
+    assert_eq!(surface.cache_stats().plugin_entries, 0, "RemovedNodeLog must evict both (idx<<1)|0 and |1 entries");
+}
+
+#[test]
+fn skia_registry_out_of_range_slot_replacement_and_stateless_remove_skip() {
+    use nve_backend_skia::SkiaTableRegistry;
+
+    let mut reg = SkiaTableRegistry::new();
+    assert!(reg.get(TableSlot::NONE).is_none());
+    assert_eq!(reg.watchers_of(TableSlot::NONE), 0);
+    assert!(reg.get(TableSlot(128)).is_none());
+    assert_eq!(reg.watchers_of(TableSlot(128)), 0);
+
+    struct BroadSys(Arc<AtomicU32>);
+    impl SkiaTableSystem for BroadSys {
+        fn slot(&self) -> TableSlot { Plug0::slot() }
+        fn paint_phase(&self) -> SkiaPaintPhase { SkiaPaintPhase::BeforeBorders }
+        fn is_external_texture_system(&self) -> bool { true }
+        fn watched_slots(&self) -> TableSet { TableSet(Typography::slot().bit()) }
+        fn invalidates_on_children(&self) -> bool { true }
+        fn may_be_time_varying(&self) -> bool { true }
+        fn may_handle_remove_node(&self) -> bool { true }
+        fn remove_node(&self, _node: NodeId) { self.0.fetch_add(1, Ordering::Relaxed); }
+        fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool { false }
+    }
+
+    struct NarrowSys(Arc<AtomicU32>);
+    impl SkiaTableSystem for NarrowSys {
+        fn slot(&self) -> TableSlot { Plug0::slot() }
+        fn remove_node(&self, _node: NodeId) { self.0.fetch_add(1, Ordering::Relaxed); }
+        fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool { false }
+    }
+
+    let broad_removals = Arc::new(AtomicU32::new(0));
+    let narrow_removals = Arc::new(AtomicU32::new(0));
+    let bit = Plug0::slot().bit();
+    reg.register(BroadSys(Arc::clone(&broad_removals)));
+    assert_eq!(reg.before_borders_mask() & bit, bit);
+    assert_eq!(reg.external_texture_mask() & bit, bit);
+    assert_eq!(reg.invalidates_on_children_mask() & bit, bit);
+    assert_eq!(reg.may_be_time_varying_mask() & bit, bit);
+    assert_eq!(reg.remove_node_mask() & bit, bit);
+    assert_eq!(reg.watchers_of(Typography::slot()) & bit, bit);
+    reg.remove_node(NodeId::new(1, 0));
+    assert_eq!(broad_removals.load(Ordering::Relaxed), 1);
+
+    // Replace same slot with narrower caps -> every stale bit and watcher clears, stateless remove skips.
+    reg.register(NarrowSys(Arc::clone(&narrow_removals)));
+    assert_eq!(reg.len(), 1);
+    assert_eq!(reg.before_borders_mask() & bit, 0);
+    assert_eq!(reg.foreground_mask() & bit, bit);
+    assert_eq!(reg.external_texture_mask() & bit, 0);
+    assert_eq!(reg.invalidates_on_children_mask() & bit, 0);
+    assert_eq!(reg.may_be_time_varying_mask() & bit, 0);
+    assert_eq!(reg.remove_node_mask() & bit, 0);
+    assert_eq!(reg.watchers_of(Typography::slot()) & bit, 0);
+    reg.remove_node(NodeId::new(2, 0));
+    assert_eq!(narrow_removals.load(Ordering::Relaxed), 0, "stateless plugin must be skipped on remove_node");
+    assert!(reg.get(TableSlot::NONE).is_none());
+    assert_eq!(reg.watchers_of(TableSlot::NONE), 0);
+}
+
+#[test]
+#[should_panic(expected = "out of range")]
+fn skia_registry_register_panics_on_out_of_range_slot() {
+    struct BadSlotSys;
+    impl SkiaTableSystem for BadSlotSys {
+        fn slot(&self) -> TableSlot { TableSlot(128) }
+        fn paint(&self, _store: &NodeStore, _node: NodeId, _target: &PluginCanvas<'_>) -> bool { false }
+    }
+    let mut reg = nve_backend_skia::SkiaTableRegistry::new();
+    reg.register(BadSlotSys);
+}

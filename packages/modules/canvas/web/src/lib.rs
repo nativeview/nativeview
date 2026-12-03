@@ -17,9 +17,9 @@ use core::fmt::Write as _;
 use std::sync::Arc;
 
 use dpr_watcher::CanvasDprTracker;
-use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
+use nve_backend_web::{WebSystemCommitCtx, WebTableCaps, WebTableSystem};
 use nve_canvas::{Canvas, DirectCanvasRegistry, DrawList};
-use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
+use nve_store::{NodeId, NodeStore, NveTable, TableSet, TableSlot};
 use nve_tables::tables::Layout;
 
 /// Stack-formats a decimal `usize` without heap allocation.
@@ -108,15 +108,19 @@ impl WebTableSystem for CanvasWebSystem {
         115
     }
 
+    fn capabilities(&self) -> WebTableCaps {
+        WebTableCaps::TAG | WebTableCaps::SSR_ATTRS | WebTableCaps::REMOVE_NODE
+    }
+
     fn tag_name<'a>(&self, _store: &'a NodeStore, _node: NodeId) -> Option<&'a str> {
         Some("canvas")
     }
 
-    fn watches_slot(&self, slot: TableSlot) -> bool {
-        slot == Layout::slot()
+    fn watched_slots(&self) -> TableSet {
+        TableSet(Layout::slot().bit())
     }
 
-    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, out: &mut String) {
+    fn write_ssr_attrs(&self, store: &NodeStore, node: NodeId, _id_scope: Option<&str>, out: &mut String) {
         if self.has_direct(node) {
             out.push_str(" data-nve-canvas=\"direct\"");
             return;
@@ -413,7 +417,7 @@ mod tests {
     fn web_backend_direct_lifecycle_watches_layout_and_cleans_up_without_leaks() {
         let reg = DirectCanvasRegistry::new();
         let sys = CanvasWebSystem::with_direct(reg.clone());
-        assert!(sys.watches_slot(Layout::slot()));
+        assert!(sys.watched_slots().contains(Layout::slot()));
 
         let mut backend = WebBackend::new();
         backend.register_table_system(sys);
