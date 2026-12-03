@@ -260,6 +260,15 @@ fn native_module_routes_clipboard_and_theme_through_direct_host_with_memory_fall
     // Unbind: reverts cleanly to MemoryClipboard fallback.
     module.bind_direct_host(None);
     assert_eq!(clip.read_text().unwrap().as_deref(), Some("unbound-fallback"));
+
+    // Drop-without-unbind: `DocsHost::drop` must clear the raw `NveDirectHostEnv` so surviving
+    // `DocsHostServices` clones never dereference freed host memory.
+    module.bind_direct_host(Some(raw_env));
+    drop(module);
+    drop(direct_ctx);
+    assert_eq!(clip.read_text().unwrap().as_deref(), Some("unbound-fallback"));
+    clip.write_text("post-drop-fallback").expect("post-drop fallback write");
+    assert_eq!(clip.read_text().unwrap().as_deref(), Some("post-drop-fallback"));
 }
 
 /// Static pages paint the visitor's appearance before hydration: every non-base appearance

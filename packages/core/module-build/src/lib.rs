@@ -60,6 +60,17 @@ pub struct LinuxPkgCoreConfig<'a> {
     pub lib_name: &'a str,
 }
 
+/// Emits `cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE` and returns `true` iff the crate's
+/// opt-in `native` Cargo feature is enabled.
+///
+/// Pure-spec clients and dynamically loaded app dylibs leave `native` disabled so they skip all
+/// C/ObjC compilation, header watches, and OS framework links.
+#[must_use]
+pub fn native_feature_enabled() -> bool {
+    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
+    env::var_os("CARGO_FEATURE_NATIVE").is_some()
+}
+
 /// Emits `cargo:rerun-if-changed=<path>` for every path in `paths`.
 pub fn rerun_if_changed(paths: &[&str]) {
     for &path in paths {

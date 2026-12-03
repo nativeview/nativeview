@@ -21,6 +21,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use guppy::graph::cargo::{CargoOptions, CargoSet, InitialsPlatform};
 use guppy::graph::feature::StandardFeatures;
 use guppy::graph::{DependencyDirection, PackageGraph, PackageMetadata};
+use guppy::platform::PlatformSpec;
 use guppy::PackageId;
 use proc_macro2::TokenTree;
 use syn::visit::{self, Visit};
@@ -32,7 +33,7 @@ use crate::{RepoIndex, Violation};
 
 const ALLOWED_OS_NATIVE_CONSUMERS: &[&str] = &["hosts/skia-shell"];
 const MIN_EXPECTED_OS_NATIVE_MODULES: usize = 9;
-const MIN_EXPECTED_MODULE_EXAMPLES: usize = 2;
+const MIN_EXPECTED_MODULE_EXAMPLES: usize = 3;
 
 const MODULE_BUILD_CORE_FNS: &[&str] = &[
     "compile_apple_core",
@@ -59,53 +60,23 @@ fn cargo_set_enables_native(cargo_set: &CargoSet<'_>, mod_id: &PackageId) -> boo
         .is_some_and(|feats| feats.named_features().any(|f| f == "native"))
 }
 
-fn enables_native_on_triple(
-    graph: &PackageGraph,
+fn resolve_cargo_set<'g>(
+    graph: &'g PackageGraph,
     root_id: &PackageId,
-    mod_id: &PackageId,
     std_features: StandardFeatures,
-    triple: &'static str,
-) -> bool {
+    target: &PlatformSpec,
+    host: &PlatformSpec,
+) -> Option<CargoSet<'g>> {
     let fg = graph.feature_graph();
-    let Ok(root_set) = graph.resolve_ids([root_id]) else {
-        return false;
-    };
+    let root_set = graph.resolve_ids([root_id]).ok()?;
     let initials = root_set.to_feature_set(std_features);
     let features_only = fg.resolve_none();
-    let host_linux = platform_spec("x86_64-unknown-linux-gnu");
     let mut opts = CargoOptions::new();
     opts.set_include_dev(false)
         .set_initials_platform(InitialsPlatform::ProcMacrosOnTarget)
-        .set_target_platform(platform_spec(triple))
-        .set_host_platform(host_linux);
-    let Ok(cargo_set) = CargoSet::new(initials, features_only, &opts) else {
-        return false;
-    };
-    cargo_set_enables_native(&cargo_set, mod_id)
-}
-
-fn enables_native_any(
-    graph: &PackageGraph,
-    root_id: &PackageId,
-    mod_id: &PackageId,
-    std_features: StandardFeatures,
-    triples: &[&'static str],
-) -> bool {
-    triples
-        .iter()
-        .any(|&t| enables_native_on_triple(graph, root_id, mod_id, std_features, t))
-}
-
-fn enables_native_all(
-    graph: &PackageGraph,
-    root_id: &PackageId,
-    mod_id: &PackageId,
-    std_features: StandardFeatures,
-    triples: &[&'static str],
-) -> bool {
-    triples
-        .iter()
-        .all(|&t| enables_native_on_triple(graph, root_id, mod_id, std_features, t))
+        .set_target_platform(target.clone())
+        .set_host_platform(host.clone());
+    CargoSet::new(initials, features_only, &opts).ok()
 }
 
 #[derive(Default)]
@@ -148,6 +119,10 @@ impl<'ast> Visit<'ast> for BuildScriptVisitor {
             if let Some(last) = segs.last().map(String::as_str) {
                 if MODULE_BUILD_CORE_FNS.contains(&last) {
                     self.compiles_module_build_core = true;
+                }
+                if last == "native_feature_enabled" && node.args.is_empty() {
+                    self.reads_feature_env = true;
+                    self.emits_rerun_env = true;
                 }
                 if matches!(last, "var_os" | "var")
                     && let Some(syn::Expr::Lit(syn::ExprLit {
@@ -422,8 +397,19 @@ pub fn check_os_native_features_opt_in(idx: &RepoIndex) -> Vec<Violation> {
         }
     }
 
-    let mut saw_allowed_host = false;
-    let mut allowed_host_checked_mods = 0usize;
+    let host_linux = platform_spec("x86_64-unknown-linux-gnu");
+    let target_specs_all: Vec<PlatformSpec> = TARGET_TRIPLES_ALL
+        .iter()
+        .map(|&t| platform_spec(t))
+        .collect();
+    let target_specs_native: Vec<PlatformSpec> = TARGET_TRIPLES_NATIVE
+        .iter()
+        .map(|&t| platform_spec(t))
+        .collect();
+
+    // Map each workspace dependent crate to all OS-native modules it transitively reaches so
+    // `CargoSet::new` runs once per `(dependent, triple)` instead of once per `(dependent, module, triple)`.
+    let mut mods_by_dependent: BTreeMap<&PackageId, Vec<&PackageMetadata<'_>>> = BTreeMap::new();
 
     for (mod_pkg, dir, build_rs) in &os_modules {
         let mod_name = mod_pkg.name();
@@ -442,13 +428,17 @@ pub fn check_os_native_features_opt_in(idx: &RepoIndex) -> Vec<Violation> {
             continue;
         }
 
-        if enables_native_any(
-            &idx.graph,
-            mod_pkg.id(),
-            mod_pkg.id(),
-            StandardFeatures::Default,
-            TARGET_TRIPLES_ALL,
-        ) {
+        let default_enables_native = target_specs_all.iter().any(|target| {
+            resolve_cargo_set(
+                &idx.graph,
+                mod_pkg.id(),
+                StandardFeatures::Default,
+                target,
+                &host_linux,
+            )
+            .is_some_and(|cs| cargo_set_enables_native(&cs, mod_pkg.id()))
+        });
+        if default_enables_native {
             violations.push(Violation::new(
                 rel_manifest(mod_pkg),
                 1,
@@ -459,39 +449,51 @@ pub fn check_os_native_features_opt_in(idx: &RepoIndex) -> Vec<Violation> {
             ));
         }
 
-        let reverse_dependents: BTreeSet<&PackageId> = idx
-            .graph
-            .query_reverse([mod_pkg.id()])
-            .map(|q| {
-                q.resolve()
-                    .package_ids(DependencyDirection::Reverse)
-                    .collect()
-            })
-            .unwrap_or_default();
+        if let Ok(q) = idx.graph.query_reverse([mod_pkg.id()]) {
+            for dep_id in q.resolve().package_ids(DependencyDirection::Reverse) {
+                if dep_id != mod_pkg.id() {
+                    mods_by_dependent.entry(dep_id).or_default().push(mod_pkg);
+                }
+            }
+        }
+    }
 
-        for pkg in idx.graph.workspace().iter() {
-            if pkg.id() == mod_pkg.id() {
-                continue;
-            }
-            let Some(pkg_dir) = workspace_rel_dir(&pkg) else {
-                continue;
-            };
-            let is_allowed = ALLOWED_OS_NATIVE_CONSUMERS.contains(&pkg_dir.as_str());
-            if is_allowed {
-                saw_allowed_host = true;
-            }
-            if !reverse_dependents.contains(pkg.id()) {
-                continue;
-            }
-            if is_allowed {
-                allowed_host_checked_mods += 1;
-                if !enables_native_all(
-                    &idx.graph,
-                    pkg.id(),
-                    mod_pkg.id(),
-                    StandardFeatures::Default,
-                    TARGET_TRIPLES_NATIVE,
-                ) {
+    let mut saw_allowed_host = false;
+    let mut allowed_host_checked_mods = 0usize;
+
+    for pkg in idx.graph.workspace().iter() {
+        let Some(pkg_dir) = workspace_rel_dir(&pkg) else {
+            continue;
+        };
+        let is_allowed = ALLOWED_OS_NATIVE_CONSUMERS.contains(&pkg_dir.as_str());
+        if is_allowed {
+            saw_allowed_host = true;
+        }
+        let Some(reached_mods) = mods_by_dependent.get(pkg.id()) else {
+            continue;
+        };
+
+        if is_allowed {
+            allowed_host_checked_mods += reached_mods.len();
+            let cargo_sets: Vec<Option<CargoSet<'_>>> = target_specs_native
+                .iter()
+                .map(|target| {
+                    resolve_cargo_set(
+                        &idx.graph,
+                        pkg.id(),
+                        StandardFeatures::Default,
+                        target,
+                        &host_linux,
+                    )
+                })
+                .collect();
+            for mod_pkg in reached_mods {
+                let mod_name = mod_pkg.name();
+                let all_enabled = cargo_sets.iter().all(|cs| {
+                    cs.as_ref()
+                        .is_some_and(|set| cargo_set_enables_native(set, mod_pkg.id()))
+                });
+                if !all_enabled {
                     violations.push(Violation::new(
                         rel_manifest(&pkg),
                         1,
@@ -502,22 +504,37 @@ pub fn check_os_native_features_opt_in(idx: &RepoIndex) -> Vec<Violation> {
                         ),
                     ));
                 }
-            } else if enables_native_any(
-                &idx.graph,
-                pkg.id(),
-                mod_pkg.id(),
-                StandardFeatures::All,
-                TARGET_TRIPLES_ALL,
-            ) {
-                violations.push(Violation::new(
-                    rel_manifest(&pkg),
-                    1,
-                    format!("{} -> {mod_name}/native", pkg.name()),
-                    format!(
-                        "pure-spec crate `{}` ({pkg_dir}) must NOT enable `{mod_name}/native` in normal or optional dependencies (prevents duplicate ObjC runtime classes in dlopen'd app dylibs)",
-                        pkg.name()
-                    ),
-                ));
+            }
+        } else {
+            let cargo_sets: Vec<Option<CargoSet<'_>>> = target_specs_all
+                .iter()
+                .map(|target| {
+                    resolve_cargo_set(
+                        &idx.graph,
+                        pkg.id(),
+                        StandardFeatures::All,
+                        target,
+                        &host_linux,
+                    )
+                })
+                .collect();
+            for mod_pkg in reached_mods {
+                let mod_name = mod_pkg.name();
+                let any_enabled = cargo_sets.iter().any(|cs| {
+                    cs.as_ref()
+                        .is_some_and(|set| cargo_set_enables_native(set, mod_pkg.id()))
+                });
+                if any_enabled {
+                    violations.push(Violation::new(
+                        rel_manifest(&pkg),
+                        1,
+                        format!("{} -> {mod_name}/native", pkg.name()),
+                        format!(
+                            "pure-spec crate `{}` ({pkg_dir}) must NOT enable `{mod_name}/native` in normal or optional dependencies (prevents duplicate ObjC runtime classes in dlopen'd app dylibs)",
+                            pkg.name()
+                        ),
+                    ));
+                }
             }
         }
     }

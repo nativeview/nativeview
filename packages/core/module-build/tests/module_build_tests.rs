@@ -1,7 +1,7 @@
 use std::hint::black_box;
 use std::sync::Mutex;
 
-use nve_module_build::{probe_pkg_config, split_pkg_config_flags};
+use nve_module_build::{native_feature_enabled, probe_pkg_config, split_pkg_config_flags};
 
 nve_test_support::install_counting_allocator!();
 
@@ -24,6 +24,31 @@ fn split_pkg_config_flags_parses_tokens_and_empty_input_is_zero_alloc() {
         parsed,
         vec!["-I/usr/include/glib-2.0", "-pthread", "-lgio-2.0"]
     );
+}
+
+#[test]
+fn native_feature_enabled_reflects_cargo_feature_env() {
+    struct FeatureGuard(Option<std::ffi::OsString>);
+    impl Drop for FeatureGuard {
+        fn drop(&mut self) {
+            // SAFETY: Serialized by `ENV_LOCK` across every test touching process env.
+            unsafe {
+                match &self.0 {
+                    Some(prev) => std::env::set_var("CARGO_FEATURE_NATIVE", prev),
+                    None => std::env::remove_var("CARGO_FEATURE_NATIVE"),
+                }
+            }
+        }
+    }
+
+    let _guard = ENV_LOCK.lock().expect("env lock");
+    let _restore = FeatureGuard(std::env::var_os("CARGO_FEATURE_NATIVE"));
+    // SAFETY: Serialized by `ENV_LOCK`.
+    unsafe { std::env::remove_var("CARGO_FEATURE_NATIVE") };
+    assert!(!native_feature_enabled());
+    // SAFETY: Serialized by `ENV_LOCK`.
+    unsafe { std::env::set_var("CARGO_FEATURE_NATIVE", "1") };
+    assert!(native_feature_enabled());
 }
 
 #[test]

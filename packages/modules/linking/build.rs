@@ -5,12 +5,11 @@ use std::path::{Path, PathBuf};
 
 use nve_module_build::{
     AppleCoreConfig, LinuxPkgCoreConfig, WinCoreConfig, compile_apple_core,
-    compile_linux_pkg_core, compile_win_core, rerun_if_changed,
+    compile_linux_pkg_core, compile_win_core, native_feature_enabled, rerun_if_changed,
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
-    if env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+    if !native_feature_enabled() {
         return Ok(());
     }
     const POLICY_H: &str = "cxx/include/nve/linking/nve_deep_link_policy.generated.h";

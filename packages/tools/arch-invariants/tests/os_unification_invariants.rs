@@ -283,18 +283,35 @@ fn os_native_features_stay_opt_in_and_isolated_from_app_dylibs() {
 
 #[test]
 fn unit_os_native_build_script_classifier_and_gate_positive_and_negative() {
-    let module_build_good = r#"
+    let module_build_helper_good = r#"
+fn main() {
+    if !nve_module_build::native_feature_enabled() { return; }
+    nve_module_build::compile_apple_core(&cfg);
+}
+"#;
+    assert!(is_os_native_module_build_script(module_build_helper_good, true));
+    assert!(is_os_native_module_build_script(module_build_helper_good, false));
+    assert!(
+        check_os_native_build_script(
+            "packages/modules/clipboard/build.rs",
+            module_build_helper_good,
+        )
+        .is_empty()
+    );
+
+    let module_build_manual_good = r#"
 fn main() {
     println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
     if std::env::var_os("CARGO_FEATURE_NATIVE").is_none() { return; }
     nve_module_build::compile_apple_core(&cfg);
 }
 "#;
-    assert!(is_os_native_module_build_script(module_build_good, true));
-    assert!(is_os_native_module_build_script(module_build_good, false));
     assert!(
-        check_os_native_build_script("packages/modules/clipboard/build.rs", module_build_good)
-            .is_empty()
+        check_os_native_build_script(
+            "packages/modules/clipboard/build.rs",
+            module_build_manual_good,
+        )
+        .is_empty()
     );
 
     let cc_camera_good = r#"

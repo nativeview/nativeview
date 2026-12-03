@@ -40,24 +40,13 @@ use crate::site::nve_docs_site_config_with_theme;
 /// [`crate::ssr::THEME_MODE_BOOT_SCRIPT`]).
 pub const THEME_MODE_STORAGE_KEY: &str = "nve-docs-theme-mode";
 
-#[cfg(not(target_arch = "wasm32"))]
-struct BoundDirectEnv {
-    env: Option<NveDirectHostEnv>,
-    local_async: Option<Arc<LocalAsyncTable>>,
-}
-
-// SAFETY: `NveDirectHostEnv` is synchronized by the host for the lifetime of the binding
-// (`bind_direct_host(Some(env))` until `bind_direct_host(None)`), and every access occurs while
-// holding `DirectOrMemoryClipboard::bound`.
-#[cfg(not(target_arch = "wasm32"))]
-unsafe impl Send for BoundDirectEnv {}
-
 /// Pure-spec [`ClipboardBackend`] that forwards through `DirectClipboardClient` while a native
 /// host is bound via `NVE_IFACE_DIRECT_HOST = 6` and falls back to [`MemoryClipboard`] when
 /// headless or unbound.
 #[cfg(not(target_arch = "wasm32"))]
 struct DirectOrMemoryClipboard {
-    bound: Mutex<BoundDirectEnv>,
+    bound: Mutex<Option<NveDirectHostEnv>>,
+    local_async: Arc<LocalAsyncTable>,
     fallback: MemoryClipboard,
 }
 
@@ -65,18 +54,14 @@ struct DirectOrMemoryClipboard {
 impl DirectOrMemoryClipboard {
     fn new() -> Self {
         Self {
-            bound: Mutex::new(BoundDirectEnv {
-                env: None,
-                local_async: None,
-            }),
+            bound: Mutex::new(None),
+            local_async: Arc::new(LocalAsyncTable::new()),
             fallback: MemoryClipboard::new(),
         }
     }
 
-    fn bind(&self, env: Option<NveDirectHostEnv>, local_async: Option<Arc<LocalAsyncTable>>) {
-        let mut guard = self.bound.lock().unwrap_or_else(|e| e.into_inner());
-        guard.env = env;
-        guard.local_async = env.and(local_async);
+    fn bind(&self, env: Option<NveDirectHostEnv>) {
+        *self.bound.lock().unwrap_or_else(|e| e.into_inner()) = env;
     }
 
     fn with_direct<T>(
@@ -84,11 +69,11 @@ impl DirectOrMemoryClipboard {
         f: impl FnOnce(&DirectClipboardClient) -> Result<T, NveModStatus>,
     ) -> Option<Result<T, ServiceError>> {
         let guard = self.bound.lock().unwrap_or_else(|e| e.into_inner());
-        let env = guard.env?;
-        let local_async = Arc::clone(guard.local_async.as_ref()?);
+        let env = (*guard)?;
         // SAFETY: `env` was supplied by the host in `bind_direct_host(Some(env))` and remains
-        // live while `guard` prevents `bind_direct_host(None)` from clearing it concurrently.
-        let client = unsafe { DirectClipboardClient::from_env(env, local_async) }?;
+        // live while `guard` prevents `bind_direct_host(None)` or `DocsHost::drop` from clearing
+        // it concurrently.
+        let client = unsafe { DirectClipboardClient::from_env(env, Arc::clone(&self.local_async)) }?;
         Some(f(&client).map_err(ServiceError::from))
     }
 }
@@ -219,13 +204,9 @@ impl DocsHost {
     /// Binds or unbinds the Direct-FFI host environment used to forward clipboard operations when
     /// running inside a native host shell.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn bind_direct_host(
-        &self,
-        env: Option<NveDirectHostEnv>,
-        local_async: Option<Arc<LocalAsyncTable>>,
-    ) {
+    pub(crate) fn bind_direct_host(&self, env: Option<NveDirectHostEnv>) {
         if let Some(clip) = &self.direct_clipboard {
-            clip.bind(env, local_async);
+            clip.bind(env);
         }
     }
 
@@ -364,5 +345,12 @@ impl DocsHost {
             initial_state = initial_state.with_search_index(cached, SearchIndexSource::BinaryFetched);
         }
         create_docs_surface_with_state(surface_id, initial_state)
+    }
+}
+
+impl Drop for DocsHost {
+    fn drop(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.bind_direct_host(None);
     }
 }

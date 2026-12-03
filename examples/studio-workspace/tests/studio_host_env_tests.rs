@@ -1,6 +1,6 @@
-//! Host environment integration of the Studio module: the native entry point paints the OS
-//! appearance from its first frame, and a bound `NVE_IFACE_DIRECT_HOST = 6` host drives clipboard
-//! and theme/locale sync, repainting the mounted surface in place.
+//! Host environment integration of the Studio module: the pure-spec entry point starts with
+//! deterministic Studio defaults before a host binds, and a bound `NVE_IFACE_DIRECT_HOST = 6`
+//! host drives clipboard and theme/locale sync before Frame 1 and on live updates.
 
 use std::ffi::c_void;
 use std::sync::{Arc, Mutex};

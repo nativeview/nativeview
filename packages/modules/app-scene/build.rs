@@ -1,11 +1,11 @@
-use std::env;
 use std::path::Path;
 
-use nve_module_build::{AppleCoreConfig, compile_apple_core, rerun_if_changed};
+use nve_module_build::{
+    AppleCoreConfig, compile_apple_core, native_feature_enabled, rerun_if_changed,
+};
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
-    if env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+    if !native_feature_enabled() {
         return;
     }
     rerun_if_changed(&["apple/Sources/NveAppSceneAppleCore/nve_app_scene_apple_core_internal.h"]);

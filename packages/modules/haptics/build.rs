@@ -1,10 +1,7 @@
-use std::env;
-
-use nve_module_build::{AppleCoreConfig, compile_apple_core};
+use nve_module_build::{AppleCoreConfig, compile_apple_core, native_feature_enabled};
 
 fn main() {
-    println!("cargo:rerun-if-env-changed=CARGO_FEATURE_NATIVE");
-    if env::var_os("CARGO_FEATURE_NATIVE").is_none() {
+    if !native_feature_enabled() {
         return;
     }
     compile_apple_core(&AppleCoreConfig {
