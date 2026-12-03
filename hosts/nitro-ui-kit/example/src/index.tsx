@@ -1,3 +1,4 @@
+import { registerApp } from 'nitro-ui-renderer';
 import { App } from './App';
 
-export default App;
+registerApp(App);

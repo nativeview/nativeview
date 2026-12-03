@@ -125,7 +125,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     )
     .expect("nitro-ui-pkg dry-run");
     assert!(nitro_plan.contains("nitro-ui-pkg (margelo/nitro-ui bare, peer @nve/nitro-ui"));
-    assert!(nitro_plan.contains("Package.swift (depends on ../nve-nitro-ui)"));
+    assert!(nitro_plan.contains("Package.swift (depends on ../app-nvehost)"));
     assert!(nitro_plan.contains("nitro.json (environment: bare)"));
     assert!(nitro_plan.contains("android/src/main/java/com/margelo/nitro/"));
     assert!(!nitro_plan.contains("CMakeLists.txt"));
@@ -267,7 +267,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n"
     );
 
-    // 3. Thin `nitro-ui-pkg` manifests (peer `@nve/nitro-ui`, sibling `../nve-nitro-ui`)
+    // 3. Thin `nitro-ui-pkg` manifests (peer `@nve/nitro-ui`, sibling `../app-nvehost`)
     let nitro_pkg_json: Value = serde_json::from_str(&emit_nitro_pkg_package_json(&ctx).unwrap())
         .expect("nitro package.json");
     assert_eq!(nitro_pkg_json["exports"]["."], "./src/index.ts");
@@ -285,9 +285,9 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(pkg_swift.contains("// swift-tools-version: 6.4"));
     assert!(pkg_swift.contains("let name = \"NveEmbedCard\""));
     assert!(pkg_swift.contains("platforms: [.iOS(.v16)]"), "NitroUIApp requires iOS <= 16");
-    assert!(pkg_swift.contains(".package(path: \"../nve-nitro-ui\")"));
-    assert!(pkg_swift.contains(".product(name: \"NveHost\", package: \"nve-nitro-ui\")"));
-    assert!(pkg_swift.contains(".product(name: \"NveAppleHost\", package: \"nve-nitro-ui\")"));
+    assert!(pkg_swift.contains(".package(path: \"../app-nvehost\")"));
+    assert!(pkg_swift.contains(".product(name: \"NveHost\", package: \"app-nvehost\")"));
+    assert!(pkg_swift.contains(".product(name: \"NveAppleHost\", package: \"app-nvehost\")"));
     assert!(pkg_swift.contains("name: \"\\(name)Anchor\""));
     assert!(pkg_swift.contains("path: \"ios/anchor\""));
     assert!(!pkg_swift.contains("ios/nve-host"), "nitro-ui-pkg must not vendor NveHost/NveAppleHost");
@@ -446,8 +446,58 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     .expect("nitro-ui kit dry-run");
     assert!(nitro_kit_plan.contains("Host Kit Runtime Plan (nitro-ui, @nve/nitro-ui)"));
     assert!(nitro_kit_plan.contains("host-swift"));
+    assert!(nitro_kit_plan.contains("android/nve-host/java"));
     assert!(nitro_kit_plan.contains("NveRuntime.xcframework"));
     assert!(nitro_kit_plan.contains("libnve_android_shell.so"));
+
+    // Checked-in `@nve/nitro-ui` kit manifest invariants (must match `../app-nvehost` + bare autolinking).
+    let kit_nitro: Value = serde_json::from_str(
+        &fs::read_to_string(root.join("hosts/nitro-ui-kit/nitro.json")).expect("read kit nitro.json"),
+    )
+    .expect("valid kit nitro.json");
+    assert_eq!(kit_nitro["environment"], "bare");
+    assert_eq!(kit_nitro["apple"]["moduleName"], "NveHost");
+    assert_eq!(kit_nitro["android"]["cxxLibName"], "NveHost");
+    let kit_pkg: Value = serde_json::from_str(
+        &fs::read_to_string(root.join("hosts/nitro-ui-kit/package.json")).expect("read kit package.json"),
+    )
+    .expect("valid kit package.json");
+    assert_eq!(
+        kit_pkg["imports"]["#nitro/*"],
+        "./nitrogen/generated/shared/javascript/*.cjs"
+    );
+
+    // Live `--kit nitro-ui --platforms none` staging emits Clang modulemap + transitive C headers + Java host.
+    let kit_stage_out = tmp.join("nitro-ui-kit-stage");
+    run_build_command(
+        AppBuildOptions {
+            app_path: None,
+            package: None,
+            target: None,
+            shell: None,
+            kit: Some("nitro-ui".into()),
+            platforms: Some("none".into()),
+            release: false,
+            out: Some(kit_stage_out.clone()),
+            sdk_root: Some(root.clone()),
+            dry_run: false,
+        },
+        &root,
+    )
+    .expect("nitro-ui kit --platforms none staging succeeds");
+    assert!(kit_stage_out.join("ios/nve-host/public-headers/module.modulemap").is_file());
+    assert!(kit_stage_out.join("ios/nve-host/public-headers/NveAppleHost.h").is_file());
+    assert!(kit_stage_out.join("ios/nve-host/public-headers/nve/host/api.h").is_file());
+    assert!(
+        kit_stage_out
+            .join("ios/nve-host/public-headers/nve/generated/nve_runtime_abi.generated.h")
+            .is_file()
+    );
+    assert!(
+        kit_stage_out
+            .join("android/nve-host/java/dev/nve/android/NveAndroidViewSurface.java")
+            .is_file()
+    );
 
     assert!(
         run_build_command(

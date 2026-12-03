@@ -17,8 +17,8 @@ let nitroDependencies: [Target.Dependency] = [
   .product(name: "NitroLayout", package: "nitro-ui-layout"),
 ]
 let nveKitDependencies: [Target.Dependency] = [
-  .product(name: "NveHost", package: "nve-nitro-ui"),
-  .product(name: "NveAppleHost", package: "nve-nitro-ui"),
+  .product(name: "NveHost", package: "app-nvehost"),
+  .product(name: "NveAppleHost", package: "app-nvehost"),
 ]
 let cxxSettings: [CXXSetting] = [
   .define("DEBUG", .when(configuration: .debug)),
@@ -127,7 +127,7 @@ let package = Package(
     .package(path: "../nitro-core"),
     .package(path: "../nitro-ui-renderer"),
     .package(path: "../nitro-ui-layout"),
-    .package(path: "../nve-nitro-ui"),
+    .package(path: "../app-nvehost"),
   ],
   targets: targets,
   cxxLanguageStandard: .cxx20

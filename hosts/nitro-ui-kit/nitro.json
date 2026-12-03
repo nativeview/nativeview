@@ -3,11 +3,11 @@
   "environment": "bare",
   "cxxNamespace": ["nve", "kit"],
   "apple": {
-    "moduleName": "NveNitroUi"
+    "moduleName": "NveHost"
   },
   "android": {
     "namespace": ["nve", "kit"],
-    "cxxLibName": "NveNitroUi"
+    "cxxLibName": "NveHost"
   },
-  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm"]
+  "ignorePaths": ["**/node_modules", "**/.build", "**/.swiftpm", "example"]
 }

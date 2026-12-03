@@ -4,21 +4,23 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "prepare": "nitro-ui prepare",
-    "ios": "nitro-ui run ios",
-    "android": "nitro-ui run android",
+    "postinstall": "nitro-ui prepare",
+    "start": "nitro-ui start",
+    "ios": "nitro-ui ios",
+    "android": "nitro-ui android",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@nativeview/embed-card": "file:../../../target/embed-card-nitro-ui-pkg",
     "@nve/nitro-ui": "file:..",
-    "nitro-core": "^1.0.0-alpha.0",
-    "nitro-ui-renderer": "^0.3.0",
-    "react": "^19.0.0"
+    "nitro-core": "1.0.0-alpha.nightly.137.gd4793c40b8b8",
+    "nitro-ui-cli": "0.3.0",
+    "nitro-ui-core": "0.3.0",
+    "nitro-ui-renderer": "0.3.0",
+    "react": "19.3.0"
   },
   "devDependencies": {
-    "@types/react": "^19.0.0",
-    "nitro-ui": "^0.3.0",
+    "@types/react": "19.3.0",
     "typescript": "^5.8.0"
   }
 }

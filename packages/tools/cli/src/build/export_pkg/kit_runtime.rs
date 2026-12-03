@@ -142,6 +142,10 @@ pub(crate) fn run_kit_runtime_build(
 
     println!("==> Staging shared Apple/C++/Swift host runtime into {}...", kit_dir.display());
     stage_kit_apple_host(sdk_root.path(), &kit_dir, kit == HostKit::NitroUi)?;
+    if kit == HostKit::NitroUi {
+        println!("==> Staging shared Android Java host sources into {}...", kit_dir.display());
+        stage_kit_android_host(sdk_root.path(), &kit_dir)?;
+    }
 
     let mut notes = Vec::new();
     let min_ios = kit.min_ios();
@@ -246,12 +250,19 @@ pub(crate) fn format_kit_runtime_plan(
         platforms.summary_label(),
     );
 
-    out.push_str("[1/3] Stage shared Apple/C++/Swift host sources\n");
+    out.push_str("[1/3] Stage shared Apple/C++/Swift/Java host sources\n");
     out.push_str(&format!(
-        "  ios {}/ios/nve-host (packages/backends/apple, hosts/ios-shell/RCTNveComponentView, host-cxx + canvas/svg headers{})\n\n",
+        "  ios {}/ios/nve-host (packages/backends/apple, hosts/ios-shell/RCTNveComponentView, host-cxx + canvas/svg headers{})\n",
         kit_dir.display(),
         if kit == HostKit::NitroUi { ", host-swift" } else { "" }
     ));
+    if kit == HostKit::NitroUi {
+        out.push_str(&format!(
+            "  android {}/android/nve-host/java (packages/core/host-java, packages/backends/android)\n",
+            kit_dir.display()
+        ));
+    }
+    out.push('\n');
 
     out.push_str("[2/3] iOS dynamic NveRuntime.xcframework (nve-runtime cdylib)\n");
     if platforms.has_ios() {
@@ -377,9 +388,23 @@ fn stage_kit_apple_host(
             &sdk_root.join("hosts/ios-shell/RCTNveComponentView.mm"),
             &ios_host.join("ios-shell/RCTNveComponentView.mm"),
         )?;
+        for rel_hdr in [
+            "nve/host/api.h",
+            "nve/generated/nve_abi.generated.h",
+            "nve/generated/nve_runtime_abi.generated.h",
+        ] {
+            copy_file_ensuring_parent(
+                &sdk_root.join("packages/core/host-cxx/include").join(rel_hdr),
+                &pub_headers.join(rel_hdr),
+            )?;
+        }
         write_text_file(
             &pub_headers.join("NveAppleHost.h"),
             "#pragma once\n\n#import \"RCTNveComponentView.h\"\n",
+        )?;
+        write_text_file(
+            &pub_headers.join("module.modulemap"),
+            "module NveAppleHost {\n  umbrella header \"NveAppleHost.h\"\n  export *\n}\n",
         )?;
         copy_tree_filtered(
             &sdk_root.join("packages/core/host-swift/Sources/NveHost"),
@@ -403,6 +428,29 @@ fn stage_kit_apple_host(
     ] {
         copy_tree_filtered(&hdr_root, &include_dst, &|p| {
             p.is_dir() || matches!(p.extension().and_then(|e| e.to_str()), Some("h" | "hpp"))
+        })?;
+    }
+    Ok(())
+}
+
+/// Stages shared pure-Android Java host sources into `<kit_dir>/android/nve-host/java/`
+/// (gitignored) so `@nve/nitro-ui` stays self-contained when copied into `node_modules/`.
+fn stage_kit_android_host(sdk_root: &Path, kit_dir: &Path) -> Result<(), String> {
+    let java_dst = kit_dir.join("android/nve-host/java");
+    if java_dst.exists() {
+        fs::remove_dir_all(&java_dst)
+            .map_err(|e| format!("failed to clean '{}': {e}", java_dst.display()))?;
+    }
+    for src_root in [
+        sdk_root.join("packages/core/host-java/src/main/java"),
+        sdk_root.join("packages/backends/android/src/main/java"),
+    ] {
+        copy_tree_filtered(&src_root, &java_dst, &|p| {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if p.is_dir() {
+                return !matches!(name, "test" | "tests" | "build");
+            }
+            matches!(p.extension().and_then(|e| e.to_str()), Some("java" | "kt"))
         })?;
     }
     Ok(())

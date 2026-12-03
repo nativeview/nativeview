@@ -21,7 +21,7 @@ cargo run --locked -p nve-cli -- build examples/embed-card --target nitro-ui-pkg
 
 ```bash
 cd hosts/nitro-ui-kit/example
-bun install
-bunx nitro-ui prepare
-bunx nitro-ui run ios   # or android
+bun install          # runs `nitro-ui prepare` automatically via postinstall
+bun run typecheck
+bun run ios          # or `bun run android`
 ```

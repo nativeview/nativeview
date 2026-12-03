@@ -1,7 +1,17 @@
 ios/nve-host/
 ios/*.xcframework/
+android/nve-host/
 android/src/main/jniLibs/
+nitrogen/
 example/node_modules/
+example/bun.lock
 example/.nitro/
+example/android/.gradle/
+example/android/.kotlin/
 example/android/build/
+example/android/app/build/
+example/android/local.properties
 example/ios/build/
+example/ios/NitroUI.xcodeproj/xcuserdata/
+example/ios/NitroUI.xcodeproj/project.xcworkspace/xcuserdata/
+example/ios/NitroUI.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/
