@@ -346,15 +346,16 @@ pub fn run_dart_driver(dir: &Path, vec_dir: &Path, dart_code: &str) {
     }
     let ddir = dir.join("dart_run");
     std::fs::create_dir_all(ddir.join("bin")).expect("dart bin");
+    std::fs::create_dir_all(ddir.join("lib")).expect("dart lib");
     dart::setup_offline_dart_pkg(&ddir, "nve_str_slice_test");
-    std::fs::write(ddir.join("nve_host_pkg/lib/nve_text_scene.generated.dart"), dart_code)
+    std::fs::write(ddir.join("lib/nve_text_scene.generated.dart"), dart_code)
         .expect("write dart gen");
     let driver = ddir.join("bin/driver.dart");
     std::fs::write(
         &driver,
         r#"import 'dart:io';
 import 'dart:typed_data';
-import 'package:nve_host/nve_text_scene.generated.dart';
+import 'package:nve_str_slice_test/nve_text_scene.generated.dart';
 
 Uint8List load(String base, String name) => File('$base/$name').readAsBytesSync();
 

@@ -1,7 +1,7 @@
 /// Generic 128-slot dense dispatch table + 4×32-bit web-safe bitmask for module table painters
 /// (`NveTablePainter` / `NveTableLayerPainter`), resolved once per `(sceneEpoch, tableLayoutHash)`.
 ///
-/// Hot-path guarantees per node:
+/// Hot-path guarantees per node (zero per-node closures or allocations):
 /// - Plain node (no matching plugin table): 4 bitwise ANDs + 1 branch, zero loops, zero `rowOf`.
 /// - Single-plugin node matching `primary_slot`: direct O(1) slot lookup, zero loops.
 /// - Single-plugin modifier node (`primary_slot` is another table or `0xFF`): O(1) single-bit slot
@@ -14,7 +14,23 @@ import 'dart:typed_data';
 import 'package:nve_host/nve_host.dart';
 
 final class NveSlotDispatch<P extends Object> {
-  NveSlotDispatch(this._items, this._keyOf);
+  NveSlotDispatch(this._items, this._keyOf) {
+    if (_items.length > 1) {
+      final seen = <Key64>{};
+      for (final item in _items) {
+        final key = _keyOf(item);
+        if (!seen.add(key)) {
+          throw ArgumentError.value(key, 'tableKey', 'Duplicate table painter registration for $key');
+        }
+      }
+    }
+  }
+
+  /// Returned by [matchSlot] when no registered plugin is attached to the node.
+  static const int matchNone = -1;
+
+  /// Returned by [matchSlot] when two or more registered plugins are attached to the node.
+  static const int matchMultiple = -2;
 
   final List<P> _items;
   final Key64 Function(P) _keyOf;
@@ -26,6 +42,16 @@ final class NveSlotDispatch<P extends Object> {
   int _mask0 = 0, _mask1 = 0, _mask2 = 0, _mask3 = 0;
 
   bool get isActive => _activeCount > 0;
+  int get activeSlotCount => _activeCount;
+  int activeSlotAt(int i) => _activeSlots[i];
+  P itemAt(int slot) => _bySlot[slot]!;
+  TableReader? tableAt(int slot) => _tables[slot];
+
+  /// Row index of live node [index] in bound table [slot], or `-1` when absent or empty.
+  int rowAtSlot(SceneReader s, int index, int slot) {
+    final table = _tables[slot];
+    return table == null || table.rowCount == 0 ? -1 : s.rowOf(table, index);
+  }
 
   /// Rebinds plugin keys to their published slots for a new `(sceneEpoch, tableLayoutHash)`.
   void resolve(SceneReader s) {
@@ -42,9 +68,7 @@ final class NveSlotDispatch<P extends Object> {
         continue;
       }
       final slot = t.slot;
-      if (_bySlot[slot] == null) {
-        _activeSlots[_activeCount++] = slot;
-      }
+      _activeSlots[_activeCount++] = slot;
       _bySlot[slot] = item;
       final bit = 1 << (slot & 31);
       switch (slot >>> 5) {
@@ -86,46 +110,25 @@ final class NveSlotDispatch<P extends Object> {
     return false;
   }
 
-  /// Invokes [visit] for every registered plugin attached to node [index], in registration order.
-  void forEachOnNode(SceneReader s, int index, void Function(P item, TableReader table, int row) visit) {
+  /// Classifies which registered plugin slot(s) are attached to node [index]:
+  /// [matchNone] (`-1`), a single matching slot (`0..127`), or [matchMultiple] (`-2`).
+  int matchSlot(SceneReader s, int index) {
     if (_activeCount == 0) {
-      return;
+      return matchNone;
     }
     final m0 = s.tableSetWord(index, 0) & _mask0;
     final m1 = s.tableSetWord(index, 1) & _mask1;
     final m2 = s.tableSetWord(index, 2) & _mask2;
     final m3 = s.tableSetWord(index, 3) & _mask3;
     if ((m0 | m1 | m2 | m3) == 0) {
-      return;
+      return matchNone;
     }
     final primary = s.primarySlot(index);
     if (primary < maxTableSlots && _isSoleSlot(primary, m0, m1, m2, m3)) {
-      _invokeSlot(s, index, primary, visit);
-      return;
+      return primary;
     }
     final sole = _singleBitSlot(m0, m1, m2, m3);
-    if (sole >= 0) {
-      _invokeSlot(s, index, sole, visit);
-      return;
-    }
-    for (var i = 0; i < _activeCount; i++) {
-      final slot = _activeSlots[i];
-      final mask = switch (slot >>> 5) { 0 => m0, 1 => m1, 2 => m2, _ => m3 };
-      if ((mask & (1 << (slot & 31))) != 0) {
-        _invokeSlot(s, index, slot, visit);
-      }
-    }
-  }
-
-  void _invokeSlot(SceneReader s, int index, int slot, void Function(P item, TableReader table, int row) visit) {
-    final table = _tables[slot];
-    if (table == null || table.rowCount == 0) {
-      return;
-    }
-    final row = s.rowOf(table, index);
-    if (row >= 0) {
-      visit(_bySlot[slot]!, table, row);
-    }
+    return sole >= 0 ? sole : matchMultiple;
   }
 
   static bool _isSoleSlot(int slot, int m0, int m1, int m2, int m3) {

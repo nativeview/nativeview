@@ -112,14 +112,15 @@ host_runtime_ffi_libs() {
 }
 
 suite_host_dart() {
-  local work="$BUILD_ROOT/host-dart"
+  local work="$BUILD_ROOT/dart-ws"
+  local host="$work/packages/core/host-dart"
   rm -rf "$work"
-  mkdir -p "$work"
+  mkdir -p "$host"
   (cd "$HOST_RT_ROOT/packages/core/host-dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
-    | (cd "$work" && tar xf -)
+    | (cd "$host" && tar xf -)
   host_runtime_ffi_libs || return 1
   (
-    cd "$work"
+    cd "$host"
     dart pub get --offline
     dart analyze --fatal-infos
     dart run --enable-asserts test/host_test.dart
@@ -127,6 +128,30 @@ suite_host_dart() {
     dart compile js -O2 -o "$BUILD_ROOT/host-dart-web.js" test/web_parity_entry.dart
     node "$BUILD_ROOT/host-dart-web.js"
   )
+  # Pure-Dart flat-op module leaves: VM + dart2js parity offline (zero pub.dev dependencies).
+  local mod pkg mod_dir
+  for mod in canvas svg; do
+    pkg="nve_${mod}_dart"
+    mod_dir="$work/packages/modules/$mod/dart"
+    mkdir -p "$mod_dir/.dart_tool"
+    (cd "$HOST_RT_ROOT/packages/modules/$mod/dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
+      | (cd "$mod_dir" && tar xf -)
+    cat >"$mod_dir/.dart_tool/package_config.json" <<EOF
+{
+  "configVersion": 2,
+  "packages": [
+    { "name": "$pkg", "rootUri": "../", "packageUri": "lib/", "languageVersion": "3.5" },
+    { "name": "nve_host", "rootUri": "../../../../core/host-dart/", "packageUri": "lib/", "languageVersion": "3.4" }
+  ]
+}
+EOF
+    (
+      cd "$mod_dir"
+      dart run --enable-asserts test/web_parity_entry.dart --vm
+      dart compile js -O2 -o "$BUILD_ROOT/${pkg}-web.js" test/web_parity_entry.dart
+      node "$BUILD_ROOT/${pkg}-web.js"
+    )
+  done
 }
 
 # node:test suites, then `tsc --noEmit` (PATH `tsc`, else TypeScript via npx).

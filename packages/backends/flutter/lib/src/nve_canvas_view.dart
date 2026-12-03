@@ -15,14 +15,17 @@ import 'nve_canvas_controller.dart';
 import 'scene_painter.dart';
 
 class NveCanvasView extends StatefulWidget {
-  const NveCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.autofocus = false});
+  const NveCanvasView({super.key, required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, this.autofocus = false})
+      : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
 
   final NveCanvasController controller;
   final Color? backgroundColor;
-
-  /// Custom painter (extra [NveTablePainter]s, shared image cache); one per view by default.
+  /// Caller-owned painter (caller must call [NveScenePainter.dispose]); mutually exclusive with
+  /// [tablePainters] / [layerPainters].
   final NveScenePainter? painter;
-
+  /// Module table / layer painters installed on the view-owned [NveScenePainter] (auto-disposed).
+  final List<NveTablePainter>? tablePainters;
+  final List<NveTableLayerPainter>? layerPainters;
   /// Takes keyboard focus on first build (a press on the canvas always takes it).
   final bool autofocus;
 
@@ -74,27 +77,28 @@ class _NveCanvasViewState extends State<NveCanvasView> {
         includeSemantics: false,
         onKeyEvent: _onKey,
         child: _NveCanvasSurface(
-            controller: c, backgroundColor: widget.backgroundColor, painter: widget.painter, focusNode: _focus),
+            controller: c, backgroundColor: widget.backgroundColor, painter: widget.painter,
+            tablePainters: widget.tablePainters, layerPainters: widget.layerPainters, focusNode: _focus),
       ),
     );
   }
 }
 
 class _NveCanvasSurface extends LeafRenderObjectWidget {
-  const _NveCanvasSurface({required this.controller, this.backgroundColor, this.painter, required this.focusNode});
+  const _NveCanvasSurface({required this.controller, this.backgroundColor, this.painter, this.tablePainters, this.layerPainters, required this.focusNode});
 
   final NveCanvasController controller;
   final Color? backgroundColor;
   final NveScenePainter? painter;
+  final List<NveTablePainter>? tablePainters;
+  final List<NveTableLayerPainter>? layerPainters;
   final FocusNode focusNode;
 
   @override
   RenderNveCanvas createRenderObject(BuildContext context) => RenderNveCanvas(
-        controller: controller,
-        devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
-        backgroundColor: backgroundColor,
-        painter: painter,
-        focusNode: focusNode,
+        controller: controller, devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 1,
+        backgroundColor: backgroundColor, painter: painter, tablePainters: tablePainters,
+        layerPainters: layerPainters, focusNode: focusNode,
       );
 
   @override
@@ -103,7 +107,7 @@ class _NveCanvasSurface extends LeafRenderObjectWidget {
       ..controller = controller
       ..devicePixelRatio = MediaQuery.maybeDevicePixelRatioOf(context) ?? 1
       ..backgroundColor = backgroundColor
-      ..painter = painter
+      ..configurePainter(painter: painter, tablePainters: tablePainters, layerPainters: layerPainters)
       ..focusNode = focusNode;
   }
 }
@@ -121,16 +125,10 @@ final class _Gesture {
 }
 
 class RenderNveCanvas extends RenderBox {
-  RenderNveCanvas({
-    required NveCanvasController controller,
-    double devicePixelRatio = 1,
-    Color? backgroundColor,
-    NveScenePainter? painter,
-    this.focusNode,
-  })  : _controller = controller,
-        _dpr = devicePixelRatio,
-        _background = backgroundColor,
-        _painter = painter ?? NveScenePainter(),
+  RenderNveCanvas({required NveCanvasController controller, double devicePixelRatio = 1, Color? backgroundColor, NveScenePainter? painter, List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters, this.focusNode})
+      : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.'),
+        _controller = controller, _dpr = devicePixelRatio, _background = backgroundColor,
+        _painter = painter ?? NveScenePainter(tablePainters: tablePainters, layerPainters: layerPainters),
         _ownsPainter = painter == null;
 
   /// Drag distance before a press turns into a scroll (Flutter's touch slop).
@@ -183,30 +181,44 @@ class RenderNveCanvas extends RenderBox {
 
   /// Swaps in a caller-owned [value], or (with `null`) a painter this render object owns; a
   /// previously owned painter is disposed.
-  set painter(NveScenePainter? value) {
-    if (value == null ? _ownsPainter : identical(value, _painter)) {
-      return;
+  set painter(NveScenePainter? value) => configurePainter(painter: value);
+
+  static bool _sameIdentities<T>(List<T> a, List<T>? b) {
+    final len = b?.length ?? 0;
+    if (a.length != len) { return false; }
+    for (var i = 0; i < len; i++) {
+      if (!identical(a[i], b![i])) { return false; }
     }
+    return true;
+  }
+
+  /// Atomically updates the active painter configuration; owned painters update [tablePainters] /
+  /// [layerPainters] in place without discarding cached text layouts or decoded GPU images.
+  void configurePainter({NveScenePainter? painter, List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters}) {
+    assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
     final hadLayers = _painter.hasLayerPainters;
-    if (attached) {
-      _bindLayerRepaints(false);
+    if (painter == null && _ownsPainter) {
+      if (_sameIdentities(_painter.tablePainters, tablePainters) && _sameIdentities(_painter.layerPainters, layerPainters)) { return; }
+      final prevLayers = _painter.layerPainters;
+      _painter.updatePainters(tablePainters: tablePainters, layerPainters: layerPainters);
+      if (attached) { _bindLayerRepaintsFor(prevLayers, false); _bindLayerRepaints(true); }
+    } else {
+      if (painter != null && identical(painter, _painter)) { return; }
+      final next = painter ?? NveScenePainter(tablePainters: tablePainters, layerPainters: layerPainters);
+      if (attached) { _bindLayerRepaints(false); }
+      if (_ownsPainter) { _painter.dispose(); }
+      _painter = next;
+      _ownsPainter = painter == null;
+      if (attached) { _bindLayerRepaints(true); }
     }
-    if (_ownsPainter) {
-      _painter.dispose();
-    }
-    _painter = value ?? NveScenePainter();
-    _ownsPainter = value == null;
-    if (attached) {
-      _bindLayerRepaints(true);
-    }
-    if (_painter.hasLayerPainters != hadLayers) {
-      markNeedsCompositingBitsUpdate();
-    }
+    if (_painter.hasLayerPainters != hadLayers) { markNeedsCompositingBitsUpdate(); }
     markNeedsPaint();
   }
 
-  void _bindLayerRepaints(bool listen) {
-    for (final lp in _painter.layerPainters) {
+  void _bindLayerRepaints(bool listen) => _bindLayerRepaintsFor(_painter.layerPainters, listen);
+
+  void _bindLayerRepaintsFor(List<NveTableLayerPainter> painters, bool listen) {
+    for (final lp in painters) {
       if (lp.repaint case final r?) {
         listen ? r.addListener(markNeedsPaint) : r.removeListener(markNeedsPaint);
       }

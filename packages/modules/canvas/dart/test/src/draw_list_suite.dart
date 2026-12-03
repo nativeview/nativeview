@@ -1,9 +1,26 @@
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_draw_list.generated.dart';
+import 'package:nve_canvas_dart/nve_canvas_dart.dart';
 import 'package:nve_host/nve_host.dart';
 
-import 'check.dart';
+/// Minimal zero-dependency assertion recorder (runs on both Dart VM and `dart2js`).
+final class CanvasCheck {
+  int passed = 0;
+  int failed = 0;
+  final List<String> failures = <String>[];
+
+  void that(bool cond, String what) {
+    if (cond) {
+      passed++;
+    } else {
+      failed++;
+      failures.add(what);
+    }
+  }
+
+  void eq(Object? actual, Object? expected, String what) =>
+      that(actual == expected, '$what: expected $expected, got $actual');
+}
 
 Uint8List _words(List<int> words) {
   final Uint8List out = Uint8List(words.length * 4);
@@ -23,54 +40,36 @@ class _LogSink implements NveDrawListSink {
   final List<String> ops = <String>[];
 
   @override
-  void onClear(int color) {
-    ops.add('clear:$color');
-  }
+  void onClear(int color) => ops.add('clear:$color');
 
   @override
-  void onFillRect(double x, double y, double w, double h, int color) {
-    ops.add('rect:$x,$y,$w,$h,$color');
-  }
+  void onFillRect(double x, double y, double w, double h, int color) => ops.add('rect:$x,$y,$w,$h,$color');
 
   @override
-  void onFillRoundedRect(double x, double y, double w, double h, double radius, int color) {
-    ops.add('rrect:$x,$y,$w,$h,$radius,$color');
-  }
+  void onFillRoundedRect(double x, double y, double w, double h, double radius, int color) =>
+      ops.add('rrect:$x,$y,$w,$h,$radius,$color');
 
   @override
-  void onFillCircle(double cx, double cy, double radius, int color) {
-    ops.add('circle:$cx,$cy,$radius,$color');
-  }
+  void onFillCircle(double cx, double cy, double radius, int color) => ops.add('circle:$cx,$cy,$radius,$color');
 
   @override
-  void onStrokeLine(double x0, double y0, double x1, double y1, double width, int color) {
-    ops.add('line:$x0,$y0,$x1,$y1,$width,$color');
-  }
+  void onStrokeLine(double x0, double y0, double x1, double y1, double width, int color) =>
+      ops.add('line:$x0,$y0,$x1,$y1,$width,$color');
 
   @override
-  void onStrokePolylineStart(int count, double width, int color) {
-    ops.add('poly:$count,$width,$color');
-  }
+  void onStrokePolylineStart(int count, double width, int color) => ops.add('poly:$count,$width,$color');
 
   @override
-  void onStrokePolylinePoint(int index, double x, double y) {
-    ops.add('pt$index:$x,$y');
-  }
+  void onStrokePolylinePoint(int index, double x, double y) => ops.add('pt$index:$x,$y');
 
   @override
-  void onStrokePolylineEnd() {
-    ops.add('polyEnd');
-  }
+  void onStrokePolylineEnd() => ops.add('polyEnd');
 
   @override
-  void onClipRect(double x, double y, double w, double h) {
-    ops.add('clip:$x,$y,$w,$h');
-  }
+  void onClipRect(double x, double y, double w, double h) => ops.add('clip:$x,$y,$w,$h');
 
   @override
-  void onRestoreClip() {
-    ops.add('restore');
-  }
+  void onRestoreClip() => ops.add('restore');
 }
 
 final class _ThrowingClipSink extends _LogSink {
@@ -108,8 +107,33 @@ Uint8List _all8Ops() {
   ]);
 }
 
-/// Golden vector parity and `MAX_CLIP_DEPTH = 64` balancing for generated `NveDrawList` (VM + JS).
-void runDrawList(Check c) {
+/// Golden vector parity, `CanvasTable` metadata, and `MAX_CLIP_DEPTH = 64` balancing (VM + JS).
+void runDrawListSuite(CanvasCheck c) {
+  c.eq(NveCanvasTables.all.length, 1, 'NveCanvasTables.all length');
+  c.eq(nveCanvasTables.single.name, 'nve.canvas', 'canvas table name');
+  c.eq(CanvasTable.key, Key64.of('nve.canvas'), 'CanvasTable.key');
+  c.eq(CanvasTable.drawListResourceKind, NveDrawList.kind, 'CanvasTable.drawListResourceKind');
+  c.eq(drawListResourceKind, NveDrawList.kind, 'drawListResourceKind');
+  for (final f in nveCanvasTables.single.fields) {
+    c.that(f.fits(CanvasTable.words), 'canvas field fits');
+  }
+
+  final tableWords = ByteData(CanvasTable.words * 4);
+  for (var i = 0; i < CanvasTable.words; i++) {
+    tableWords.setUint32(i * 4, CanvasTable.defaults[i], Endian.little);
+  }
+  tableWords
+    ..setUint32(CanvasTable.drawList.word * 4, 11, Endian.little)
+    ..setUint32(CanvasTable.generation.word * 4, 3, Endian.little);
+  final reader = TableReader(key: CanvasTable.key, slot: 0, words: CanvasTable.words, rowCount: 1, rows: tableWords);
+  c.eq(reader.resource(0, CanvasTable.drawList), 11, 'CanvasTable.drawList read');
+  c.eq(reader.u32(0, CanvasTable.generation), 3, 'CanvasTable.generation read');
+
+  final emptyRes = validateNveDrawList(Uint8List(4));
+  c.that(emptyRes.isOk, 'validateNveDrawList empty ok');
+  c.eq(emptyRes.opCount, 0, 'validateNveDrawList empty opCount');
+  c.eq(validateNveDrawList(Uint8List(2)).errorCode, NveDrawListErrorCode.truncated, 'validateNveDrawList truncated');
+
   c.that(NveDrawList.kind == Key64.of('nve.res.draw_list'), 'draw list kind key');
   c.eq(NveDrawList.headerSize, 4, 'header size');
   c.eq(NveDrawList.maxDrawOps, 65536, 'maxDrawOps');

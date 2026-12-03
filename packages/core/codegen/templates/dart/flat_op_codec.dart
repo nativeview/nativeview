@@ -4,10 +4,7 @@
 
 import 'dart:typed_data';
 
-import 'src/key64.dart';
-{%- if m.has_str_slice %}
-import 'src/utf8.dart' show decodeUtf8PreserveBom, isValidUtf8;
-{%- endif %}
+import 'package:nve_host/nve_host.dart' show Key64{% if m.has_str_slice %}, decodeUtf8PreserveBom, isValidUtf8{% endif %};
 
 /// Why `Nve{{ m.name }}.validate` rejected a flat stream.
 enum Nve{{ m.name }}Error {

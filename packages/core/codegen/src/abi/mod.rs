@@ -18,7 +18,7 @@ pub mod tables;
 pub mod top_layer_vectors;
 mod validate;
 
-pub use flat_op::generate_flat_op_codec_files;
+pub use flat_op::{generate_flat_op_codec_files, generate_flat_op_codec_files_for_module};
 
 
 use askama::Template;

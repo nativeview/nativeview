@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/rendering.dart';
 import 'package:nve_canvas_dart/nve_canvas_dart.dart';
+import 'package:nve_flutter/nve_flutter.dart' show nveColor;
 
 /// Zero-copy flat `nve.res.draw_list` (`u32`-word) Flutter [Canvas] painter driven by the
 /// generated [NveDrawList] validator and balanced streaming decoder.
@@ -89,24 +90,24 @@ final class _FlutterDrawListSink implements NveDrawListSink {
 
   @override
   void onClear(int color) {
-    if (((color >> 24) & 0xFF) > 0) {
-      _fillPaint.color = _colorFromWireRgba(color);
+    if (((color >>> 24) & 0xFF) > 0) {
+      _fillPaint.color = nveColor(color);
       _canvas!.drawRect(_localBounds, _fillPaint);
     }
   }
 
   @override
   void onFillRect(double x, double y, double w, double h, int color) {
-    if (w > 0.0 && h > 0.0 && ((color >> 24) & 0xFF) > 0) {
-      _fillPaint.color = _colorFromWireRgba(color);
+    if (w > 0.0 && h > 0.0 && ((color >>> 24) & 0xFF) > 0) {
+      _fillPaint.color = nveColor(color);
       _canvas!.drawRect(Rect.fromLTWH(x, y, w, h), _fillPaint);
     }
   }
 
   @override
   void onFillRoundedRect(double x, double y, double w, double h, double radius, int color) {
-    if (w > 0.0 && h > 0.0 && ((color >> 24) & 0xFF) > 0) {
-      _fillPaint.color = _colorFromWireRgba(color);
+    if (w > 0.0 && h > 0.0 && ((color >>> 24) & 0xFF) > 0) {
+      _fillPaint.color = nveColor(color);
       final Rect rect = Rect.fromLTWH(x, y, w, h);
       final double r = math.max(0.0, radius);
       if (r > 0.0) {
@@ -119,17 +120,17 @@ final class _FlutterDrawListSink implements NveDrawListSink {
 
   @override
   void onFillCircle(double cx, double cy, double radius, int color) {
-    if (radius > 0.0 && ((color >> 24) & 0xFF) > 0) {
-      _fillPaint.color = _colorFromWireRgba(color);
+    if (radius > 0.0 && ((color >>> 24) & 0xFF) > 0) {
+      _fillPaint.color = nveColor(color);
       _canvas!.drawCircle(Offset(cx, cy), radius, _fillPaint);
     }
   }
 
   @override
   void onStrokeLine(double x0, double y0, double x1, double y1, double width, int color) {
-    if (width > 0.0 && ((color >> 24) & 0xFF) > 0) {
+    if (width > 0.0 && ((color >>> 24) & 0xFF) > 0) {
       _strokePaint
-        ..color = _colorFromWireRgba(color)
+        ..color = nveColor(color)
         ..strokeWidth = width;
       _canvas!.drawLine(Offset(x0, y0), Offset(x1, y1), _strokePaint);
     }
@@ -137,13 +138,13 @@ final class _FlutterDrawListSink implements NveDrawListSink {
 
   @override
   void onStrokePolylineStart(int count, double width, int color) {
-    _polyDrawn = count >= 2 && width > 0.0 && ((color >> 24) & 0xFF) > 0;
+    _polyDrawn = count >= 2 && width > 0.0 && ((color >>> 24) & 0xFF) > 0;
     if (!_polyDrawn) {
       return;
     }
     _polylinePath.reset();
     _strokePaint
-      ..color = _colorFromWireRgba(color)
+      ..color = nveColor(color)
       ..strokeWidth = width;
   }
 
@@ -176,14 +177,5 @@ final class _FlutterDrawListSink implements NveDrawListSink {
   @override
   void onRestoreClip() {
     _canvas!.restore();
-  }
-
-  static Color _colorFromWireRgba(int rgba) {
-    return Color.fromARGB(
-      (rgba >> 24) & 0xFF,
-      rgba & 0xFF,
-      (rgba >> 8) & 0xFF,
-      (rgba >> 16) & 0xFF,
-    );
   }
 }

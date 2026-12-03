@@ -1,4 +1,5 @@
 import 'dart:ffi' as ffi;
+import 'dart:typed_data';
 
 import 'package:nve_camera/nve_camera.dart';
 import 'package:nve_host/nve_host.dart';
@@ -395,8 +396,39 @@ void main() {
   });
 
   test('CameraPreviewNode metadata constants match generated CameraPreviewTable', () {
+    expect(CameraPreviewTable.key, Key64.of('nve.camera.preview'));
     expect(CameraPreviewTable.words, 3);
     expect(CameraPreviewTable.eventsWord, 0);
+    for (final f in nveCameraTables.single.fields) {
+      expect(f.fits(CameraPreviewTable.words), isTrue);
+    }
+
+    // Verify TableReader defaults and packed bitfield round-trip (word 2: fit, mirror, orientationLock).
+    final camRows = ByteData(CameraPreviewTable.words * 4);
+    for (var i = 0; i < CameraPreviewTable.words; i++) {
+      camRows.setUint32(i * 4, CameraPreviewTable.defaults[i], Endian.little);
+    }
+    camRows.setUint32(CameraPreviewTable.sessionId.word * 4, 42, Endian.little);
+    final camReader = TableReader(
+      key: CameraPreviewTable.key,
+      slot: 0,
+      words: CameraPreviewTable.words,
+      rowCount: 1,
+      rows: camRows,
+    );
+    expect(camReader.u32(0, CameraPreviewTable.sessionId), 42);
+    expect(camReader.u32(0, CameraPreviewTable.fit), NveCameraResizeMode.cover);
+    expect(camReader.u32(0, CameraPreviewTable.mirror), NveCameraMirrorMode.auto);
+    expect(camReader.u32(0, CameraPreviewTable.orientationLock), NveCameraOrientationLock.auto);
+
+    final packed = (NveCameraResizeMode.contain << CameraPreviewTable.fit.shift) |
+        (NveCameraMirrorMode.always << CameraPreviewTable.mirror.shift) |
+        (NveCameraOrientationLock.landscapeRight << CameraPreviewTable.orientationLock.shift);
+    camRows.setUint32(CameraPreviewTable.fit.word * 4, packed, Endian.little);
+    expect(camReader.u32(0, CameraPreviewTable.fit), NveCameraResizeMode.contain);
+    expect(camReader.u32(0, CameraPreviewTable.mirror), NveCameraMirrorMode.always);
+    expect(camReader.u32(0, CameraPreviewTable.orientationLock), NveCameraOrientationLock.landscapeRight);
+
     const node = CameraPreviewNode(
       nodeIndex: 5,
       sessionId: 42,

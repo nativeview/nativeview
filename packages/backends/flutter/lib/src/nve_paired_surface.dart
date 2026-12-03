@@ -8,20 +8,19 @@ import 'package:nve_host/nve_host_ffi.dart';
 
 import 'nve_canvas_controller.dart';
 import 'nve_canvas_view.dart';
+import 'scene_painter.dart';
 
 class NvePairedSurface extends StatefulWidget {
-  const NvePairedSurface({
-    super.key,
-    required this.controller,
-    this.initialUri = 'nve://pair?host=127.0.0.1&ws=8092',
-    this.initialToken = '',
-    this.backgroundColor,
-  });
+  const NvePairedSurface({super.key, required this.controller, this.initialUri = 'nve://pair?host=127.0.0.1&ws=8092', this.initialToken = '', this.backgroundColor, this.painter, this.tablePainters, this.layerPainters})
+      : assert(painter == null || (tablePainters == null && layerPainters == null), 'Pass either painter or tablePainters/layerPainters, not both.');
 
   final NveCanvasController controller;
   final String initialUri;
   final String initialToken;
   final Color? backgroundColor;
+  final NveScenePainter? painter;
+  final List<NveTablePainter>? tablePainters;
+  final List<NveTableLayerPainter>? layerPainters;
 
   @override
   State<NvePairedSurface> createState() => _NvePairedSurfaceState();
@@ -128,7 +127,7 @@ class _NvePairedSurfaceState extends State<NvePairedSurface> {
           ]),
         ),
         const SizedBox(height: 8),
-        Expanded(child: NveCanvasView(controller: c, backgroundColor: widget.backgroundColor)),
+        Expanded(child: NveCanvasView(controller: c, backgroundColor: widget.backgroundColor, painter: widget.painter, tablePainters: widget.tablePainters, layerPainters: widget.layerPainters)),
       ],
     );
   }

@@ -177,7 +177,10 @@ fn main() -> Result<(), String> {
 
         for codec in &codecs {
             let label = format!("{cap_dir}::{codec}");
-            let _ = writeln!(all_codecs, "    ({label:?}, &{crate_ident}::{codec}),");
+            let _ = writeln!(
+                all_codecs,
+                "    RegisteredFlatOpCodec {{ cap_dir: {cap_dir:?}, label: {label:?}, desc: &{crate_ident}::{codec} }},"
+            );
         }
     }
 
@@ -191,13 +194,18 @@ fn main() -> Result<(), String> {
          \x20   pub java_package: Option<&'static str>,\n\
          \x20   pub tables: &'static [&'static nve_store::TableDesc],\n\
          }}\n\n\
+         pub(crate) struct RegisteredFlatOpCodec {{\n\
+         \x20   pub cap_dir: &'static str,\n\
+         \x20   pub label: &'static str,\n\
+         \x20   pub desc: &'static nve_codegen::FlatOpStreamDesc,\n\
+         }}\n\n\
          pub(crate) const REGISTERED_MODULE_TABLES: &[RegisteredModuleTables] = &[\n\
          {module_entries}\
          ];\n\n\
          pub(crate) const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[\n\
          {all_tables}\
          ];\n\n\
-         pub(crate) const REGISTERED_FLAT_OP_CODECS: &[(&str, &nve_codegen::FlatOpStreamDesc)] = &[\n\
+         pub(crate) const REGISTERED_FLAT_OP_CODECS: &[RegisteredFlatOpCodec] = &[\n\
          {all_codecs}\
          ];\n"
     );

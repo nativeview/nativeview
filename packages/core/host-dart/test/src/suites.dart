@@ -2,7 +2,6 @@ import 'bin_codec_suite.dart';
 import 'check.dart';
 import 'close_key_press_suite.dart';
 import 'direct_batch_suite.dart';
-import 'draw_list_suite.dart';
 import 'dynamic_value_suite.dart';
 import 'event_batch_suite.dart';
 import 'generated_suite.dart';
@@ -23,7 +22,6 @@ Check runAll() {
   runRuntimeScene(c);
   runOverlaySlab(c);
   runCloseKeyPress(c);
-  runDrawList(c);
   runDirectBatch(c);
   return c;
 }

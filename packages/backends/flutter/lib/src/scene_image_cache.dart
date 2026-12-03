@@ -8,113 +8,46 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 
-/// Cross-platform image scaling mode matching `ImageResizeMode` in `canvas_ir.rs`.
-enum NveImageResizeMode {
-  cover(0),
-  contain(1),
-  stretch(2),
-  center(3);
-
-  const NveImageResizeMode(this.code);
-  final int code;
-
-  static NveImageResizeMode parse(String? raw) {
-    if (raw == null || raw.isEmpty) return NveImageResizeMode.cover;
-    return switch (raw.trim().toLowerCase()) {
-      'contain' => NveImageResizeMode.contain,
-      'stretch' => NveImageResizeMode.stretch,
-      'center' => NveImageResizeMode.center,
-      _ => NveImageResizeMode.cover,
-    };
-  }
-
-  static NveImageResizeMode fromCode(int code) {
-    return switch (code) {
-      1 => NveImageResizeMode.contain,
-      2 => NveImageResizeMode.stretch,
-      3 => NveImageResizeMode.center,
-      _ => NveImageResizeMode.cover,
-    };
-  }
-}
+/// Image scaling mode for [NveImagePlacement.compute].
+enum NveImageResizeMode { cover, contain, stretch, center }
 
 /// Exact source-crop and destination placement for painting an image into a box.
 class NveImagePlacement {
-  const NveImagePlacement({
-    required this.srcRect,
-    required this.dstRect,
-  });
+  const NveImagePlacement({required this.srcRect, required this.dstRect});
 
   final Rect srcRect;
   final Rect dstRect;
 
   /// Computes source and destination rectangles for `(imgW, imgH)` inside `dstBounds`.
-  static NveImagePlacement? compute(
-    Rect dstBounds,
-    double imgW,
-    double imgH,
-    NveImageResizeMode mode,
-  ) {
-    if (dstBounds.width <= 0.0 || dstBounds.height <= 0.0 || imgW <= 0.0 || imgH <= 0.0) {
-      return null;
-    }
-    final dw = dstBounds.width;
-    final dh = dstBounds.height;
-
+  static NveImagePlacement? compute(Rect dstBounds, double imgW, double imgH, NveImageResizeMode mode) {
+    if (dstBounds.width <= 0.0 || dstBounds.height <= 0.0 || imgW <= 0.0 || imgH <= 0.0) return null;
+    final dw = dstBounds.width, dh = dstBounds.height;
     switch (mode) {
       case NveImageResizeMode.stretch:
-        return NveImagePlacement(
-          srcRect: Rect.fromLTWH(0.0, 0.0, imgW, imgH),
-          dstRect: dstBounds,
-        );
-
+        return NveImagePlacement(srcRect: Rect.fromLTWH(0.0, 0.0, imgW, imgH), dstRect: dstBounds);
       case NveImageResizeMode.contain:
         final scale = math.min(dw / imgW, dh / imgH);
-        final outW = math.max(0.0, imgW * scale);
-        final outH = math.max(0.0, imgH * scale);
+        final outW = math.max(0.0, imgW * scale), outH = math.max(0.0, imgH * scale);
         return NveImagePlacement(
           srcRect: Rect.fromLTWH(0.0, 0.0, imgW, imgH),
-          dstRect: Rect.fromLTWH(
-            dstBounds.left + (dw - outW) * 0.5,
-            dstBounds.top + (dh - outH) * 0.5,
-            outW,
-            outH,
-          ),
+          dstRect: Rect.fromLTWH(dstBounds.left + (dw - outW) * 0.5, dstBounds.top + (dh - outH) * 0.5, outW, outH),
         );
-
       case NveImageResizeMode.cover:
         final scale = math.max(dw / imgW, dh / imgH);
-        final srcW = (dw / scale).clamp(0.0, imgW).toDouble();
-        final srcH = (dh / scale).clamp(0.0, imgH).toDouble();
+        final srcW = (dw / scale).clamp(0.0, imgW).toDouble(), srcH = (dh / scale).clamp(0.0, imgH).toDouble();
         return NveImagePlacement(
-          srcRect: Rect.fromLTWH(
-            (imgW - srcW) * 0.5,
-            (imgH - srcH) * 0.5,
-            srcW,
-            srcH,
-          ),
+          srcRect: Rect.fromLTWH((imgW - srcW) * 0.5, (imgH - srcH) * 0.5, srcW, srcH),
           dstRect: dstBounds,
         );
-
       case NveImageResizeMode.center:
-        final unclippedLeft = dstBounds.left + (dw - imgW) * 0.5;
-        final unclippedTop = dstBounds.top + (dh - imgH) * 0.5;
-        final clipLeft = math.max(unclippedLeft, dstBounds.left);
-        final clipTop = math.max(unclippedTop, dstBounds.top);
-        final clipRight = math.min(unclippedLeft + imgW, dstBounds.right);
-        final clipBottom = math.min(unclippedTop + imgH, dstBounds.bottom);
-        final visW = clipRight - clipLeft;
-        final visH = clipBottom - clipTop;
-        if (visW <= 0.0 || visH <= 0.0) {
-          return null;
-        }
+        final unclippedLeft = dstBounds.left + (dw - imgW) * 0.5, unclippedTop = dstBounds.top + (dh - imgH) * 0.5;
+        final clipLeft = math.max(unclippedLeft, dstBounds.left), clipTop = math.max(unclippedTop, dstBounds.top);
+        final visW = math.min(unclippedLeft + imgW, dstBounds.right) - clipLeft;
+        final visH = math.min(unclippedTop + imgH, dstBounds.bottom) - clipTop;
+        if (visW <= 0.0 || visH <= 0.0) return null;
         return NveImagePlacement(
-          srcRect: Rect.fromLTWH(
-            (clipLeft - unclippedLeft).clamp(0.0, imgW).toDouble(),
-            (clipTop - unclippedTop).clamp(0.0, imgH).toDouble(),
-            math.min(visW, imgW),
-            math.min(visH, imgH),
-          ),
+          srcRect: Rect.fromLTWH((clipLeft - unclippedLeft).clamp(0.0, imgW).toDouble(),
+              (clipTop - unclippedTop).clamp(0.0, imgH).toDouble(), math.min(visW, imgW), math.min(visH, imgH)),
           dstRect: Rect.fromLTWH(clipLeft, clipTop, visW, visH),
         );
     }

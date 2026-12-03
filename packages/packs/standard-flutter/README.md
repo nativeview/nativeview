@@ -35,10 +35,16 @@ final controller = NveCanvasController.open(
 );
 final osModules = NveDirectOsModules()..registerOnController(controller);
 // ...
+// Preferred: let NveCanvasView / NvePairedSurface own and dispose its internal NveScenePainter.
 NveCanvasView(
   controller: controller,
-  painter: createStandardFlutterScenePainter(),
+  tablePainters: standardFlutterTablePainters(),
 );
+// Or, when sharing an explicit painter across views, store it in State and call painter.dispose()
+// in State.dispose():
+//   final _painter = createStandardFlutterScenePainter();
+//   NveCanvasView(controller: controller, painter: _painter);
+//
 // On teardown (owning UI isolate):
 // controller.dispose();
 // osModules.dispose();

@@ -428,7 +428,10 @@ final class SceneReader {
   int parentId(int index) => _rows[index * nodeRowWords + _parentWord];
 
   /// Raw 32-bit word [word] (`0..3`) of live node [index]'s 128-bit `table_set` bitmask.
-  int tableSetWord(int index, int word) => _rows[index * nodeRowWords + word];
+  int tableSetWord(int index, int word) {
+    RangeError.checkValueInInterval(word, 0, 3, 'word');
+    return _rows[index * nodeRowWords + word];
+  }
 
   /// `true` when table [slot] is attached to node [index].
   bool hasTable(int index, int slot) {

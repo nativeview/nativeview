@@ -51,8 +51,14 @@ final class NveScenePainter {
     List<NveTablePainter>? tablePainters,
     List<NveTableLayerPainter>? layerPainters,
   })  : imageCache = imageCache ?? NveSceneImageCache(),
-        tablePainters = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]),
-        layerPainters = List<NveTableLayerPainter>.unmodifiable(layerPainters ?? const <NveTableLayerPainter>[]);
+        _tablePainters = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]),
+        _layerPainters = List<NveTableLayerPainter>.unmodifiable(layerPainters ?? const <NveTableLayerPainter>[]) {
+    _painterDispatch = NveSlotDispatch<NveTablePainter>(_tablePainters, _tablePainterKey);
+    _layerDispatch = NveSlotDispatch<NveTableLayerPainter>(_layerPainters, _layerPainterKey);
+  }
+
+  static Key64 _tablePainterKey(NveTablePainter p) => p.tableKey;
+  static Key64 _layerPainterKey(NveTableLayerPainter p) => p.tableKey;
 
   static const int _placeholderColor = 0xB4B8A394; // rgba(148, 163, 184, 180)
 
@@ -61,14 +67,32 @@ final class NveScenePainter {
   final Paint _fill = Paint();
 
   final NveSceneImageCache imageCache;
-  final List<NveTablePainter> tablePainters;
-  final List<NveTableLayerPainter> layerPainters;
+  List<NveTablePainter> _tablePainters;
+  List<NveTableLayerPainter> _layerPainters;
+  List<NveTablePainter> get tablePainters => _tablePainters;
+  List<NveTableLayerPainter> get layerPainters => _layerPainters;
   final Map<NveTextKey, TextPainter> _text = <NveTextKey, TextPainter>{};
   final Set<NveTextKey> _usedText = <NveTextKey>{};
   final Map<NveParagraphKey, TextPainter> _paragraphs = <NveParagraphKey, TextPainter>{};
   final Set<NveParagraphKey> _usedParagraphs = <NveParagraphKey>{};
+  bool _disposed = false;
 
-  bool get hasLayerPainters => layerPainters.isNotEmpty;
+  bool get isDisposed => _disposed;
+  bool get hasLayerPainters => _layerPainters.isNotEmpty;
+
+  /// Replaces registered module painters in place while keeping cached text layouts and decoded
+  /// images intact. Duplicate `tableKey`s throw [ArgumentError] before mutating state.
+  void updatePainters({List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters}) {
+    final nextTable = List<NveTablePainter>.unmodifiable(tablePainters ?? const <NveTablePainter>[]);
+    final nextLayer = List<NveTableLayerPainter>.unmodifiable(layerPainters ?? const <NveTableLayerPainter>[]);
+    final nextPainterDispatch = NveSlotDispatch<NveTablePainter>(nextTable, _tablePainterKey);
+    final nextLayerDispatch = NveSlotDispatch<NveTableLayerPainter>(nextLayer, _layerPainterKey);
+    _tablePainters = nextTable;
+    _layerPainters = nextLayer;
+    _painterDispatch = nextPainterDispatch;
+    _layerDispatch = nextLayerDispatch;
+    _slotsResolved = false;
+  }
 
   /// Visit marks reused by every paint walk (epoch-stamped, no per-paint allocation).
   final NveTreeWalk _walk = NveTreeWalk();
@@ -84,8 +108,8 @@ final class NveScenePainter {
   NveSceneResources? _resources;
   VoidCallback? _onImage;
   TableReader? _typo, _textTable, _input, _image, _transform;
-  late final NveSlotDispatch<NveTablePainter> _painterDispatch = NveSlotDispatch(tablePainters, (p) => p.tableKey);
-  late final NveSlotDispatch<NveTableLayerPainter> _layerDispatch = NveSlotDispatch(layerPainters, (p) => p.tableKey);
+  late NveSlotDispatch<NveTablePainter> _painterDispatch;
+  late NveSlotDispatch<NveTableLayerPainter> _layerDispatch;
 
   int _typoSlot = -1, _textSlot = -1, _inputSlot = -1, _imageSlot = -1, _transformSlot = -1;
   int _resolvedEpoch = -1;
@@ -334,16 +358,45 @@ final class NveScenePainter {
         _layout(text, style, rect.width, style.maxLines).paint(_canvas, rect.topLeft);
       }
     }
-    _painterDispatch.forEachOnNode(s, index, (painter, table, row) {
-      painter.paint(_ctx, table, row, index, rect, radius);
-    });
-    if (_paintingContext case final pc? when _layerDispatch.isActive) {
-      _layerDispatch.forEachOnNode(s, index, (lp, table, row) {
-        void emit(PaintingContext c, Offset _) =>
-            _withContext(c, () => lp.paintLayer(c, _ctx, table, row, index, rect, radius));
-        radius > 0 ? pc.pushClipRRect(true, Offset.zero, rect, rrect, emit) : pc.pushClipRect(true, Offset.zero, rect, emit);
-      });
+    if (_painterDispatch.isActive) {
+      final match = _painterDispatch.matchSlot(s, index);
+      if (match >= 0) {
+        _paintTableSlot(s, index, match, rect, radius);
+      } else if (match == NveSlotDispatch.matchMultiple) {
+        for (var i = 0; i < _painterDispatch.activeSlotCount; i++) {
+          final slot = _painterDispatch.activeSlotAt(i);
+          if (s.hasTable(index, slot)) {
+            _paintTableSlot(s, index, slot, rect, radius);
+          }
+        }
+      }
     }
+    if (_paintingContext case final pc? when _layerDispatch.isActive) {
+      final match = _layerDispatch.matchSlot(s, index);
+      if (match >= 0) {
+        _paintLayerSlot(pc, s, index, match, rect, rrect, radius);
+      } else if (match == NveSlotDispatch.matchMultiple) {
+        for (var i = 0; i < _layerDispatch.activeSlotCount; i++) {
+          final slot = _layerDispatch.activeSlotAt(i);
+          if (s.hasTable(index, slot)) {
+            _paintLayerSlot(pc, s, index, slot, rect, rrect, radius);
+          }
+        }
+      }
+    }
+  }
+
+  void _paintTableSlot(SceneReader s, int index, int slot, Rect rect, double radius) {
+    final row = _painterDispatch.rowAtSlot(s, index, slot);
+    if (row >= 0) { _painterDispatch.itemAt(slot).paint(_ctx, _painterDispatch.tableAt(slot)!, row, index, rect, radius); }
+  }
+
+  void _paintLayerSlot(PaintingContext pc, SceneReader s, int index, int slot, Rect rect, RRect rrect, double radius) {
+    final row = _layerDispatch.rowAtSlot(s, index, slot);
+    if (row < 0) { return; }
+    final table = _layerDispatch.tableAt(slot)!, lp = _layerDispatch.itemAt(slot);
+    void emit(PaintingContext c, Offset _) => _withContext(c, () => lp.paintLayer(c, _ctx, table, row, index, rect, radius));
+    radius > 0 ? pc.pushClipRRect(true, Offset.zero, rect, rrect, emit) : pc.pushClipRect(true, Offset.zero, rect, emit);
   }
 
   void _paintInput(TableReader t, int row, int index, Rect rect, NveTextStyle style) {
@@ -517,6 +570,7 @@ final class NveScenePainter {
 
   /// Releases cached text layouts and decoded images.
   void dispose() {
+    _disposed = true;
     for (final p in _text.values) {
       p.dispose();
     }

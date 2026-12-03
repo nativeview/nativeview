@@ -35,8 +35,13 @@ List<NveTablePainter> standardFlutterTablePainters({
   return painters;
 }
 
-/// Constructs an [NveScenePainter] pre-registered with the standard Flutter component painters
-/// (`nve.canvas` + `nve.svg`) plus any optional [extraTablePainters] and [layerPainters].
+/// Constructs a caller-owned [NveScenePainter] pre-registered with the standard Flutter component
+/// painters (`nve.canvas` + `nve.svg`) plus any optional [extraTablePainters] and [layerPainters].
+///
+/// The caller owns the returned painter and must call [NveScenePainter.dispose] (for example in
+/// `State.dispose`) so cached `TextPainter`s and decoded GPU `ui.Image`s are released. For widget
+/// trees where the view should manage disposal automatically, pass
+/// `tablePainters: standardFlutterTablePainters()` to [NveCanvasView] or [NvePairedSurface].
 NveScenePainter createStandardFlutterScenePainter({
   NveSceneImageCache? imageCache,
   NveDrawListPainter? drawListPainter,

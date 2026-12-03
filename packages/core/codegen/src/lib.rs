@@ -59,6 +59,7 @@ pub use nve_codec::FlatOpStreamDesc;
 pub use abi::{
     generate_abi_files, generate_all_abi_files, generate_c_abi_header,
     generate_dart_module_table_file, generate_flat_op_codec_files,
+    generate_flat_op_codec_files_for_module,
     generate_hash_vector_files, generate_java_module_table_file, generate_module_table_header,
     generate_swift_module_table_file, generate_table_files,
     generate_ts_module_table_file,

@@ -238,7 +238,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
     assert!(java.content.contains("ByteBuffer dup = null;"));
     assert!(java.content.contains("byte[] scratch = null;"));
 
-    assert!(dart.content.contains("import 'src/utf8.dart' show decodeUtf8PreserveBom, isValidUtf8;"));
+    assert!(dart.content.contains("import 'package:nve_host/nve_host.dart' show Key64, decodeUtf8PreserveBom, isValidUtf8;"));
     assert!(dart.content.contains("invalidUtf8,"));
     assert!(dart.content.contains("nonZeroPadding,"));
     assert!(dart.content.contains("void onDualText(String font, String body, int weight);"));

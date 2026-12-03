@@ -232,6 +232,27 @@ fn module_leaf_renderer_covers_its_backend_and_rejects_rasterizer_tokens() {
 }
 
 #[test]
+fn unit_dir_of_ignores_non_backend_svg_module_subdirs() {
+    assert_eq!(
+        svg_native_guard::unit_dir_of("packages/modules/svg/flutter/lib/src/svg_picture_painter.dart").as_deref(),
+        Some("packages/backends/flutter"),
+    );
+    for non_backend in [
+        "packages/modules/svg/dart/lib/nve_svg_dart.dart",
+        "packages/modules/svg/cxx/include/nve/svg/svg.hpp",
+        "packages/modules/svg/ts/nve_svg_tables.generated.ts",
+        "packages/modules/svg/src/lib.rs",
+        "packages/modules/svg/tests/fixtures/native_paint.svgpic",
+    ] {
+        assert_eq!(
+            svg_native_guard::unit_dir_of(non_backend),
+            None,
+            "{non_backend} must not spuriously map to packages/backends/*"
+        );
+    }
+}
+
+#[test]
 fn a_missing_file_fails() {
     let file = "packages/modules/svg/apple/NveAppleSvgPlugin.mm";
     let v = check_sources(|f| (f != file).then(|| all_tokens(f)), &hosts(), &backends());

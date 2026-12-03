@@ -5,6 +5,7 @@ import 'dart:ffi' as ffi;
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart' show MaterialApp, Scaffold;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -220,12 +221,75 @@ void main() {
     await tester.pumpWidget(host(null));
     final render = tester.renderObject<RenderNveCanvas>(find.byType(NveCanvasView));
     final owned = render.painter;
+    expect(owned.isDisposed, isFalse);
     await tester.pumpWidget(host(custom));
+    expect(owned.isDisposed, isTrue, reason: 'replaced owned painter was disposed');
     expect(render.painter, same(custom));
+    expect(custom.isDisposed, isFalse);
     await tester.pumpWidget(host(null));
-    expect(render.painter, isNot(anyOf(same(custom), same(owned))), reason: 'fresh owned painter');
+    expect(custom.isDisposed, isFalse, reason: 'caller-owned painter is never disposed by view');
+    final fresh = render.painter;
+    expect(fresh, isNot(anyOf(same(custom), same(owned))), reason: 'fresh owned painter');
     await settle(tester, c);
+    await tester.pumpWidget(const SizedBox());
+    expect(fresh.isDisposed, isTrue, reason: 'owned painter disposed on unmount');
     custom.dispose();
+  });
+
+  testWidgets('NveCanvasView updates tablePainters/layerPainters in place and disposes owned painter on unmount', (tester) async {
+    final pA = _StubTablePainter('a');
+    final pB = _StubTablePainter('b');
+    final repaint = ChangeNotifier();
+    final lA = _StubLayerPainter('la', repaint: repaint);
+
+    Widget host({List<NveTablePainter>? tablePainters, List<NveTableLayerPainter>? layerPainters}) =>
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child: NveCanvasView(controller: c, tablePainters: tablePainters, layerPainters: layerPainters),
+        );
+
+    await tester.pumpWidget(host(tablePainters: [pA]));
+    final render = tester.renderObject<RenderNveCanvas>(find.byType(NveCanvasView));
+    final owned = render.painter;
+    expect(owned.tablePainters, [pA]);
+    expect(owned.layerPainters, isEmpty);
+    expect(render.alwaysNeedsCompositing, isFalse);
+
+    // Updating tablePainters/layerPainters keeps the owned NveScenePainter instance (preserving caches).
+    await tester.pumpWidget(host(tablePainters: [pA, pB], layerPainters: [lA]));
+    expect(render.painter, same(owned), reason: 'owned painter updated in place without cache thrashing');
+    expect(owned.tablePainters, [pA, pB]);
+    expect(owned.layerPainters, [lA]);
+    expect(render.alwaysNeedsCompositing, isTrue);
+    expect(owned.isDisposed, isFalse);
+
+    // Unmount disposes the owned painter cleanly.
+    await tester.pumpWidget(const SizedBox());
+    expect(owned.isDisposed, isTrue);
+    repaint.dispose();
+  });
+
+  testWidgets('NvePairedSurface forwards tablePainters, layerPainters, and explicit painter cleanly', (tester) async {
+    final pA = _StubTablePainter('pairA');
+    final lA = _StubLayerPainter('pairLayer');
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: NvePairedSurface(controller: c, tablePainters: [pA], layerPainters: [lA])),
+    ));
+    final render = tester.renderObject<RenderNveCanvas>(find.byType(NveCanvasView));
+    final owned = render.painter;
+    expect(owned.tablePainters, [pA]);
+    expect(owned.layerPainters, [lA]);
+
+    final explicit = NveScenePainter(tablePainters: [pA]);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(body: NvePairedSurface(controller: c, painter: explicit)),
+    ));
+    expect(owned.isDisposed, isTrue, reason: 'previous owned painter disposed on swap to explicit painter');
+    expect(render.painter, same(explicit));
+
+    await tester.pumpWidget(const SizedBox());
+    expect(explicit.isDisposed, isFalse, reason: 'explicit painter stays caller-owned on unmount');
+    explicit.dispose();
   });
 
   testWidgets('app-emitted events reach onAppEvent; a disposing listener stops delivery', (tester) async {
@@ -298,4 +362,27 @@ void main() {
     other.scheduleTick();
     expect(other.tick(), isFalse);
   });
+}
+
+final class _StubTablePainter implements NveTablePainter {
+  _StubTablePainter(String name) : tableKey = constId('test.stub.$name');
+
+  @override
+  final Key64 tableKey;
+
+  @override
+  void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {}
+}
+
+final class _StubLayerPainter implements NveTableLayerPainter {
+  _StubLayerPainter(String name, {this.repaint}) : tableKey = constId('test.stub.layer.$name');
+
+  @override
+  final Key64 tableKey;
+
+  @override
+  final Listenable? repaint;
+
+  @override
+  void paintLayer(PaintingContext context, NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {}
 }

@@ -139,9 +139,18 @@ const FORBIDDEN: &[&str] = &["scanline", "subscanline", "coverage_row", "premul_
 
 const UNIT_PREFIXES: [&str; 2] = ["hosts/", "packages/backends/"];
 
+/// Known `packages/backends/*` directory names that a module-leaf renderer under
+/// `packages/modules/svg/<backend>/` may cover. Non-backend module subdirs such as `dart`, `cxx`,
+/// `ts`, `src`, or `tests` never map to `packages/backends/<dir>`.
+const MODULE_BACKEND_DIRS: &[&str] = &[
+    "android", "apple", "compose", "flutter", "gtk", "headless", "qt", "skia", "swiftui", "web",
+    "windows",
+];
+
 /// Maps a renderer or call-site path to the host or backend unit it covers.
 ///
-/// Module-leaf renderers under `packages/modules/svg/<backend>/` cover `packages/backends/<backend>`.
+/// Module-leaf renderers under `packages/modules/svg/<backend>/` cover `packages/backends/<backend>`
+/// only when `<backend>` is a known backend directory name.
 pub fn unit_dir_of(rel: &str) -> Option<String> {
     for prefix in UNIT_PREFIXES {
         if let Some(rest) = rel.strip_prefix(prefix) {
@@ -151,7 +160,9 @@ pub fn unit_dir_of(rel: &str) -> Option<String> {
     }
     if let Some(rest) = rel.strip_prefix("packages/modules/svg/") {
         let dir = rest.split('/').next()?;
-        return Some(format!("packages/backends/{dir}"));
+        if MODULE_BACKEND_DIRS.contains(&dir) {
+            return Some(format!("packages/backends/{dir}"));
+        }
     }
     None
 }
@@ -258,7 +269,15 @@ pub fn check_sources_with_tables(
     let covered: BTreeSet<String> = renderers
         .iter()
         .chain(call_sites)
-        .filter_map(|r| unit_dir_of(r.file))
+        .filter_map(|r| {
+            let unit = unit_dir_of(r.file)?;
+            if r.file.starts_with("packages/modules/svg/") {
+                let dir = unit.strip_prefix("packages/backends/")?;
+                backend_dirs.iter().any(|b| b == dir).then_some(unit)
+            } else {
+                Some(unit)
+            }
+        })
         .collect();
     check_unit_coverage("hosts/", "host", host_dirs, &covered, exempt_hosts, "EXEMPT_HOSTS", &mut out);
     check_unit_coverage(

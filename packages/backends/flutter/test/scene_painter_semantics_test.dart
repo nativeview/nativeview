@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'dart:ui' show Tristate;
 
+import 'package:flutter/foundation.dart' show Listenable;
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nve_flutter/nve_flutter.dart';
@@ -204,6 +205,141 @@ void main() {
       log.clear();
       await rasterize(100, 100, (c) => painter.paint(c, b2.tree(frameId: const Key64(3, 0), sceneEpoch: 2), Offset.zero));
       expect(log, ['s0@$movedNode:77']);
+      painter.dispose();
+    });
+
+    test('128-slot dispatch: duplicate keys rejected, non-monotonic registration order, same-epoch layoutHash rebind, primary_slot + second plugin, and single-bit words 0..3', () async {
+      final log = <String>[];
+      final dupA = _RecordingPainter('dup', log);
+      final dupB = _RecordingPainter('dup', log);
+      expect(() => NveScenePainter(tablePainters: [dupA, dupB]), throwsArgumentError);
+
+      final layerDupA = _RecordingLayerPainter('ldup', log);
+      final layerDupB = _RecordingLayerPainter('ldup', log);
+      expect(() => NveScenePainter(layerPainters: [layerDupA, layerDupB]), throwsArgumentError);
+
+      // Non-monotonic slot registration: slot 96 registered BEFORE slot 2, plus slots 31, 63, 95, 127.
+      final p96 = _RecordingPainter('s96', log);
+      final p2 = _RecordingPainter('s2', log);
+      final p31 = _RecordingPainter('s31', log);
+      final p63 = _RecordingPainter('s63', log);
+      final p95 = _RecordingPainter('s95', log);
+      final p127 = _RecordingPainter('s127', log);
+
+      final b = SceneBuilder();
+      final root = b.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final nonMonoNode = b.node(const Rect.fromLTWH(0, 0, 10, 10), parent: root);
+      final primaryPlusSecond = b.node(const Rect.fromLTWH(10, 0, 10, 10), parent: root);
+      final word0Single = b.node(const Rect.fromLTWH(20, 0, 10, 10), parent: root);
+      final word1Single = b.node(const Rect.fromLTWH(30, 0, 10, 10), parent: root);
+      final word2Single = b.node(const Rect.fromLTWH(40, 0, 10, 10), parent: root);
+      final word3Single = b.node(const Rect.fromLTWH(50, 0, 10, 10), parent: root);
+
+      final sh96 = TableShape(p96.tableKey, 1, true, const [0]);
+      final sh2 = TableShape(p2.tableKey, 1, true, const [0]);
+      final sh31 = TableShape(p31.tableKey, 1, true, const [0]);
+      final sh63 = TableShape(p63.tableKey, 1, true, const [0]);
+      final sh95 = TableShape(p95.tableKey, 1, true, const [0]);
+      final sh127 = TableShape(p127.tableKey, 1, true, const [0]);
+      b
+        ..pinSlot(sh96, 96)
+        ..pinSlot(sh2, 2)
+        ..pinSlot(sh31, 31)
+        ..pinSlot(sh63, 63)
+        ..pinSlot(sh95, 95)
+        ..pinSlot(sh127, 127)
+        // Non-monotonic: both slot 2 and slot 96 attached; p96 registered before p2 so s96 fires first.
+        ..bits(sh2, nonMonoNode, _RecordingPainter.tagField, 1)
+        ..bits(sh96, nonMonoNode, _RecordingPainter.tagField, 2)
+        // primary_slot points at registered slot 2, alongside second registered plugin slot 96.
+        ..bits(sh2, primaryPlusSecond, _RecordingPainter.tagField, 3)
+        ..bits(sh96, primaryPlusSecond, _RecordingPainter.tagField, 4)
+        ..primarySlot(primaryPlusSecond, 2)
+        // Individual single-bit extraction across all 4 words (slots 31, 63, 95, 127; primary_slot unset).
+        ..bits(sh31, word0Single, _RecordingPainter.tagField, 31)
+        ..bits(sh63, word1Single, _RecordingPainter.tagField, 63)
+        ..bits(sh95, word2Single, _RecordingPainter.tagField, 95)
+        ..bits(sh127, word3Single, _RecordingPainter.tagField, 127);
+
+      final painter = NveScenePainter(tablePainters: [p96, p2, p31, p63, p95, p127]);
+      // updatePainters rejects duplicates atomically without corrupting registered painters.
+      expect(() => painter.updatePainters(tablePainters: [dupA, dupB]), throwsArgumentError);
+
+      await rasterize(100, 100, (c) => painter.paint(c, b.tree(sceneEpoch: 5), Offset.zero));
+      expect(log, [
+        's96@$nonMonoNode:2',
+        's2@$nonMonoNode:1',
+        's96@$primaryPlusSecond:4',
+        's2@$primaryPlusSecond:3',
+        's31@$word0Single:31',
+        's63@$word1Single:63',
+        's95@$word2Single:95',
+        's127@$word3Single:127',
+      ]);
+
+      // Same-epoch tableLayoutHash change (sceneEpoch stays 5, p96 moves from slot 96 to slot 7).
+      final bSameEpoch = SceneBuilder();
+      final root2 = bSameEpoch.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final moved = bSameEpoch.node(const Rect.fromLTWH(0, 0, 10, 10), parent: root2);
+      bSameEpoch
+        ..pinSlot(sh96, 7)
+        ..bits(sh96, moved, _RecordingPainter.tagField, 88)
+        ..primarySlot(moved, 7);
+      log.clear();
+      await rasterize(100, 100, (c) => painter.paint(c, bSameEpoch.tree(frameId: const Key64(2, 0), sceneEpoch: 5), Offset.zero));
+      expect(log, ['s96@$moved:88']);
+      painter.dispose();
+    });
+
+    test('NveSlotDispatch rebinds NveTableLayerPainter on same-epoch tableLayoutHash and epoch changes', () {
+      final log = <String>[];
+      final lHigh = _RecordingLayerPainter('high', log);
+      final lLow = _RecordingLayerPainter('low', log);
+      final shHigh = TableShape(lHigh.tableKey, 1, true, const [0]);
+      final shLow = TableShape(lLow.tableKey, 1, true, const [0]);
+      final painter = NveScenePainter(layerPainters: [lHigh, lLow]);
+
+      void runFrame(SceneBuilder sb, int frame, int epoch) {
+        final layer = OffsetLayer();
+        final pc = _TestPaintingContext(layer, const Rect.fromLTWH(0, 0, 100, 100));
+        painter.paintWithContext(pc, sb.tree(frameId: Key64(frame, 0), sceneEpoch: epoch), Offset.zero);
+        pc.finish();
+      }
+
+      // Frame 1 (epoch 1): lHigh at slot 100, lLow at slot 5 -> registration order (high before low).
+      final b1 = SceneBuilder();
+      final r1 = b1.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final n1 = b1.node(const Rect.fromLTWH(0, 0, 20, 20), parent: r1);
+      b1
+        ..pinSlot(shHigh, 100)
+        ..pinSlot(shLow, 5)
+        ..bits(shLow, n1, _RecordingLayerPainter.tagField, 1)
+        ..bits(shHigh, n1, _RecordingLayerPainter.tagField, 2);
+      runFrame(b1, 1, 1);
+      expect(log, ['L:high@$n1:2', 'L:low@$n1:1']);
+
+      // Frame 2 (same epoch 1, layoutHash changed): lHigh moved to slot 40.
+      final b2 = SceneBuilder();
+      final r2 = b2.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final n2 = b2.node(const Rect.fromLTWH(0, 0, 20, 20), parent: r2);
+      b2
+        ..pinSlot(shHigh, 40)
+        ..bits(shHigh, n2, _RecordingLayerPainter.tagField, 9)
+        ..primarySlot(n2, 40);
+      log.clear();
+      runFrame(b2, 2, 1);
+      expect(log, ['L:high@$n2:9']);
+
+      // Frame 3 (new epoch 2): lLow moved to slot 120.
+      final b3 = SceneBuilder();
+      final r3 = b3.node(const Rect.fromLTWH(0, 0, 100, 100));
+      final n3 = b3.node(const Rect.fromLTWH(0, 0, 20, 20), parent: r3);
+      b3
+        ..pinSlot(shLow, 120)
+        ..bits(shLow, n3, _RecordingLayerPainter.tagField, 15);
+      log.clear();
+      runFrame(b3, 3, 2);
+      expect(log, ['L:low@$n3:15']);
       painter.dispose();
     });
 
@@ -467,6 +603,32 @@ final class _RecordingPainter implements NveTablePainter {
   }
 }
 
+final class _RecordingLayerPainter implements NveTableLayerPainter {
+  _RecordingLayerPainter(this.label, this.log) : tableKey = constId('test.layer.$label');
+
+  static final FieldSpec tagField = FieldSpec(0, FieldKind.u32);
+
+  final String label;
+  final List<String> log;
+
+  @override
+  final Key64 tableKey;
+
+  @override
+  Listenable? get repaint => null;
+
+  @override
+  void paintLayer(PaintingContext context, NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
+    log.add('L:$label@$index:${table.u32(row, tagField)}');
+  }
+}
+
+final class _TestPaintingContext extends PaintingContext {
+  _TestPaintingContext(super.containerLayer, super.estimatedBounds);
+
+  void finish() => stopRecordingIfNeeded();
+}
+
 final class _Throwing implements NveTablePainter {
   static final Key64 key = constId('test.throwing');
 
@@ -478,20 +640,7 @@ final class _Throwing implements NveTablePainter {
       throw StateError('table painter failure');
 }
 
-final class _Resources implements NveSceneResources {
-  _Resources(this.map);
-
-  final Map<int, (Key64, Uint8List)> map;
-
-  @override
-  final ResourceVersions versions = ResourceVersions();
-
-  @override
-  Uint8List? payload(int resourceId, {required Key64 expectedKind}) {
-    final entry = map[resourceId];
-    return entry != null && entry.$1 == expectedKind ? entry.$2 : null;
-  }
-}
+typedef _Resources = InMemorySceneResources;
 
 Uint8List _imageSrcBytes(int tag, List<int> bytes) {
   final hdr = ByteData(8)

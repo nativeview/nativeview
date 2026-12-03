@@ -1,0 +1,18 @@
+name: nve_flutter_test_support
+description: >-
+  Shared dev-only Flutter test helpers for NVE backend, module, and pack tests
+  (SceneBuilder, TableShape, InMemorySceneResources, rasterize, pixelAt, makeSolidPngBytes).
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+  flutter: ">=3.24.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  nve_flutter:
+    path: ../../../backends/flutter
+  nve_host:
+    path: ../../../core/host-dart

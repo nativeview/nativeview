@@ -3,10 +3,10 @@ library;
 
 import 'dart:typed_data';
 
-import 'package:nve_host/nve_draw_list.generated.dart';
 import 'package:nve_host/nve_host.dart' show Key64;
 
 import 'nve_canvas_tables.generated.dart';
+import 'nve_draw_list.generated.dart';
 
 /// Resource kind of `nve.canvas` draw lists (`nve.res.draw_list`), single-sourced from [CanvasTable].
 const Key64 drawListResourceKind = CanvasTable.drawListResourceKind;

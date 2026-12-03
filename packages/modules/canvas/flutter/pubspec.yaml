@@ -22,3 +22,5 @@ dependencies:
 dev_dependencies:
   flutter_test:
     sdk: flutter
+  nve_flutter_test_support:
+    path: ../../../tools/test-support/flutter

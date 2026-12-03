@@ -285,4 +285,65 @@ void _runOptWideAndGrid(Check c) {
   final fBoolPlus = FieldSpec(0, FieldKind.boolean, bits: 2, opt: OptEncoding.plusOne);
   final bt = TableReader(key: visual, slot: 0, words: 1, rowCount: 1, rows: words([3]));
   c.that(!bt.isPresent(0, fBoolPlus) && bt.optBoolean(0, fBoolPlus) == null, 'plusOne bool raw 0b11 is absent');
+
+  _runSceneTableSetAndLayoutHash(c);
+}
+
+void _runSceneTableSetAndLayoutHash(Check c) {
+  const schema = Key64(0x1122, 0x3344);
+  const cap = 2; // 0: null, 1: root
+  final kA = Key64.of('test.layout.a');
+  final kB = Key64.of('test.layout.b');
+
+  SceneReader makeScene(List<TableReader> tables, {List<int> node1Mask = const [0, 0, 0, 0]}) {
+    final rows = Uint32List(cap * nodeRowWords);
+    rows[nodeRowWords + 0] = node1Mask[0];
+    rows[nodeRowWords + 1] = node1Mask[1];
+    rows[nodeRowWords + 2] = node1Mask[2];
+    rows[nodeRowWords + 3] = node1Mask[3];
+    rows[nodeRowWords + 7] = (primarySlotNone << 8) | (1 << 24);
+    return SceneReader(
+      expectedSchema: schema,
+      schemaHash: schema,
+      frameId: const Key64(1, 0),
+      nodeCapacity: cap,
+      rows: rows,
+      rects: Float32List(cap * layoutRectFloats),
+      textSlab: Uint8List(0),
+      childrenSlab: Uint32List(0),
+      dirtyIndices: Uint32List(0),
+      removedIds: Uint32List(0),
+      tables: tables,
+      facts: sceneFactEntries(topLayerStates: Uint8List(cap), boxKinds: Uint8List(cap)),
+    );
+  }
+
+  TableReader emptyTable(Key64 key, int slot) =>
+      TableReader(key: key, slot: slot, words: 1, rowCount: 0, rows: ByteData(0));
+
+  // tableSetWord across all 4 32-bit words (slots 0, 31, 32, 63, 64, 95, 96, 127) + bounds checks.
+  const mask = [0x80000001, 0x80000001, 0x80000001, 0x80000001];
+  final s = makeScene([emptyTable(kA, 0), emptyTable(kB, 127)], node1Mask: mask);
+  for (var w = 0; w < 4; w++) {
+    c.eq(s.tableSetWord(1, w), mask[w], 'tableSetWord word $w');
+  }
+  for (final slot in [0, 31, 32, 63, 64, 95, 96, 127]) {
+    c.that(s.hasTable(1, slot), 'hasTable agrees with tableSetWord for slot $slot');
+  }
+  c.that(!s.hasTable(1, 1) && !s.hasTable(1, 62) && !s.hasTable(1, 126), 'unset bits stay false');
+  c.throwsA<RangeError>(() => s.tableSetWord(1, -1), 'tableSetWord word -1 throws RangeError');
+  c.throwsA<RangeError>(() => s.tableSetWord(1, 4), 'tableSetWord word 4 throws RangeError');
+  c.throwsA<RangeError>(() => s.tableSetWord(1, 7), 'tableSetWord word 7 cannot read packed row word');
+
+  // tableLayoutHash: identical layout matches; slot move, key swap, table addition, or reorder changes it.
+  final sSame = makeScene([emptyTable(kA, 0), emptyTable(kB, 127)]);
+  final sSlotMoved = makeScene([emptyTable(kA, 1), emptyTable(kB, 127)]);
+  final sReordered = makeScene([emptyTable(kB, 127), emptyTable(kA, 0)]);
+  final sSingle = makeScene([emptyTable(kA, 0)]);
+  final sOtherKey = makeScene([emptyTable(Key64.of('test.layout.c'), 0), emptyTable(kB, 127)]);
+  c.eq(s.tableLayoutHash, sSame.tableLayoutHash, 'tableLayoutHash stable for identical layout');
+  c.that(s.tableLayoutHash != sSlotMoved.tableLayoutHash, 'tableLayoutHash changes when slot changes');
+  c.that(s.tableLayoutHash != sReordered.tableLayoutHash, 'tableLayoutHash changes when table order changes');
+  c.that(s.tableLayoutHash != sSingle.tableLayoutHash, 'tableLayoutHash changes when table count changes');
+  c.that(s.tableLayoutHash != sOtherKey.tableLayoutHash, 'tableLayoutHash changes when table key changes');
 }

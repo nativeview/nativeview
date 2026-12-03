@@ -27,7 +27,7 @@ final class NveSvgTablePainter implements NveTablePainter {
   void paint(NvePaintContext ctx, TableReader table, int row, int index, Rect rect, double radius) {
     final bytes = ctx.resources?.payload(table.resource(row, SvgTable.picture), expectedKind: SvgTable.pictureResourceKind);
     if (bytes != null && bytes.isNotEmpty) {
-      _painter.paint(ctx.canvas, rect, bytes, tint: table.optColor(row, SvgTable.tint)?.packed);
+      _painter.paint(ctx.canvas, rect, bytes, tint: table.optColor(row, SvgTable.tint)?.packed, borderRadius: radius);
     }
   }
 }
