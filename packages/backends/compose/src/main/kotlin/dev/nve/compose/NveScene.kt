@@ -121,12 +121,10 @@ data class NveNode(
     val image: NveImage? = null,
     val imageFit: Int = NveTables.Values.ImageFit.COVER,
     val imageResource: Int = 0,
-    val drawList: ByteArray? = null,
-    val drawListResource: Int = 0,
-    /** `nve.res.svg_picture` bytes of an `nve.svg` node, its resource id, and packed RGBA tint. */
-    val svg: ByteArray? = null,
-    val svgResource: Int = 0,
-    val svgTint: Int? = null,
+    /** Published table slot of a pluggable Compose component (`-1` for core nodes). */
+    val componentSlot: Int = -1,
+    /** Compose-immutable snapshot captured for a pluggable component (`null` for core nodes). */
+    val component: NveComponentSnapshot? = null,
     /** `nve.scroll.axes` (`NveTables.Values.ScrollAxes`) of a scroll container. */
     val scrollAxes: Int = NveTables.Values.ScrollAxes.NONE,
     /** `nve.scroll.overscroll_behavior_{x,y}` (`NveTables.Values.OverscrollBehavior`). */
@@ -212,15 +210,13 @@ class NveSceneState {
         val old = slot?.value
         if (slot == null) slots[n.id] = mutableStateOf(n) else slot.value = n
         rebind(old?.imageResource ?: 0, n.imageResource, n.id)
-        rebind(old?.drawListResource ?: 0, n.drawListResource, n.id)
-        rebind(old?.svgResource ?: 0, n.svgResource, n.id)
+        rebind(old?.component?.resourceId ?: 0, n.component?.resourceId ?: 0, n.id)
     }
 
     internal fun remove(id: Int) {
         val old = slots.remove(id)?.value ?: return
         rebind(old.imageResource, 0, id)
-        rebind(old.drawListResource, 0, id)
-        rebind(old.svgResource, 0, id)
+        rebind(old.component?.resourceId ?: 0, 0, id)
     }
 
     /** Drops every node not in [live] (a full reconcile). */

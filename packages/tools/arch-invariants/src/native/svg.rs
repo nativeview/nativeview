@@ -37,11 +37,11 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["NveSvgPicture.validate", "withCGContext", "nve_apple_cg_svg_render_bytes"],
     },
     Required {
-        file: "packages/backends/android/src/main/java/dev/nve/android/NveSvgView.java",
-        tokens: &["path.quadTo", "path.cubicTo", "Path.FillType.EVEN_ODD", "SvgPicture.draw"],
+        file: "packages/modules/svg/android/src/main/java/dev/nve/modules/svg/NveSvgAndroidComponent.java",
+        tokens: &["path.quadTo", "path.cubicTo", "Path.FillType.EVEN_ODD", "SvgPicture.draw", "NveSvgTables.Svg.KEY"],
     },
     Required {
-        file: "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSvgPainter.kt",
+        file: "packages/modules/svg/compose/src/main/kotlin/dev/nve/modules/svg/compose/NveSvgPainter.kt",
         tokens: &["quadraticTo", "cubicTo", "PathFillType.EvenOdd", "clipRect(", "SvgPicture.draw"],
     },
     Required {
@@ -69,8 +69,8 @@ pub const DRIVERS: &[Required] = &[
         tokens: &["nve/generated/nve_svg_picture.generated.hpp", "stream_validated"],
     },
     Required {
-        file: "packages/core/host-java/src/main/java/dev/nve/host/SvgPicture.java",
-        tokens: &["dev.nve.host.generated.NveSvgPicture", "NveSvgPicture.streamValidated"],
+        file: "packages/modules/svg/android/src/main/java/dev/nve/modules/svg/SvgPicture.java",
+        tokens: &["dev.nve.modules.svg.generated.NveSvgPicture", "NveSvgPicture.streamValidated"],
     },
 ];
 
@@ -95,10 +95,11 @@ pub const CALL_SITES: &[Required] = &[
         file: "packages/packs/standard-swift/Sources/NveStandardSwift/NveStandardComponents.swift",
         tokens: &["NveSvgPaintComponent()"],
     },
-    Required { file: "packages/core/host-java/src/main/java/dev/nve/host/SceneSemantics.java", tokens: &["return Kind.SVG"] },
-    Required { file: "packages/backends/android/src/main/java/dev/nve/android/NveSceneRenderer.java", tokens: &["case SVG"] },
-    Required { file: "hosts/android-shell/android-app/src/dev/nve/android/NveMainActivity.java", tokens: &["NveAndroidViewSurface"] },
-    Required { file: "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSurface.kt", tokens: &["NveNodeKind.SVG", "NveSvgPainter()"] },
+    Required { file: "packages/backends/android/src/main/java/dev/nve/android/NveSceneRenderer.java", tokens: &["NveAndroidPaintComponent", "preparePaintBatches("] },
+    Required { file: "hosts/android-shell/android-app/src/dev/nve/android/NveMainActivity.java", tokens: &["NveAndroidViewSurface", "new NveSvgAndroidComponent()"] },
+    Required { file: "packages/backends/compose/src/main/kotlin/dev/nve/compose/NveSurface.kt", tokens: &["NveComposePaintComponent", "nvePaintBox("] },
+    Required { file: "packages/modules/svg/compose/src/main/kotlin/dev/nve/modules/svg/compose/NveSvgComposeComponent.kt", tokens: &["NveSvgTables.Svg.KEY", "NveSvgPainter()"] },
+    Required { file: "packages/packs/standard-android/src/main/kotlin/dev/nve/compose/NveStandardAndroidComponents.kt", tokens: &["NveSvgComposeComponent()", "NveSvgAndroidComponent()"] },
     Required {
         file: "packages/modules/svg/flutter/lib/src/svg_table_painter.dart",
         tokens: &["SvgTable.key", "SvgTable.picture", "SvgTable.tint", "_painter.paint("],

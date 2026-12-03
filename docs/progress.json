@@ -549,6 +549,7 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
+          "android": "verified",
           "apple": "verified",
           "cxx": "verified",
           "dart": "verified",

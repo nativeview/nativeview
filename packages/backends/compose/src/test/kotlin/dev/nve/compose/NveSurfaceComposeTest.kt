@@ -237,8 +237,7 @@ class NveSurfaceComposeTest {
         s.set(scroll, 3, NveTables.Scroll.AXES, NveTables.Values.ScrollAxes.VERTICAL)
         val image = s.table(NveTables.Image.KEY, NveTables.Image.WORDS)
         s.set(image, 6, NveTables.Image.SRC, 1)
-        val canvas = s.table(dev.nve.host.generated.NveModuleTables.Canvas.KEY, dev.nve.host.generated.NveModuleTables.Canvas.WORDS)
-        s.set(canvas, 7, dev.nve.host.generated.NveModuleTables.Canvas.DRAW_LIST, 2)
+        // Node 7 is a plain container in backend tests (svg/canvas live in their module leaves).
         val input = s.table(NveTables.TextInput.KEY, NveTables.TextInput.WORDS)
         s.set(input, 8, NveTables.TextInput.VALUE, value)
         val interaction = s.table(NveTables.Interaction.KEY, NveTables.Interaction.WORDS)
@@ -257,7 +256,6 @@ class NveSurfaceComposeTest {
         // 1x1 PNG as a base64 data URL, decoded by `ImageSource.bytes` at capture.
         val png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
         host.resources[1] = NveResource(dev.nve.host.ImageSource.KIND, imageSourceBytes(0, png.toByteArray()))
-        host.resources[2] = NveResource(dev.nve.host.DrawList.KIND, java.nio.ByteBuffer.allocate(4))
         val controller = NveSurfaceController(host)
         controller.start(NveSource.App("/libnve_app.so"))
         compose.setContent { NveSurface(controller, Modifier.size(300.dp, 600.dp)) }

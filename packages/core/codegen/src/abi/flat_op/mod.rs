@@ -306,6 +306,7 @@ struct SwiftFlatOpCodec<'a> {
 #[derive(Template)]
 #[template(path = "java/FlatOpCodec.java", escape = "none")]
 struct JavaFlatOpCodec<'a> {
+    package: &'a str,
     m: &'a FlatOpStreamModel<'a>,
 }
 
@@ -321,45 +322,70 @@ struct TsFlatOpCodec<'a> {
     m: &'a FlatOpStreamModel<'a>,
 }
 
-/// Generates C++, Swift, Java, Dart, and TypeScript flat word-op stream decoders for `desc`.
-///
-/// When `dart_module_dir` is `Some(cap_dir)` (e.g. `"canvas"`, `"svg"`), the Dart decoder is
-/// emitted into `packages/modules/<cap_dir>/dart/lib/src/nve_<snake>.generated.dart`; otherwise it
-/// defaults to `packages/core/host-dart/lib/nve_<snake>.generated.dart` for standalone codegen
-/// tests.
-pub fn generate_flat_op_codec_files_for_module(
-    desc: &FlatOpStreamDesc,
-    dart_module_dir: Option<&str>,
-) -> Result<Vec<GeneratedFile>, CodegenError> {
-    let m = FlatOpStreamModel::new(desc)?;
-    let dart_path = match dart_module_dir {
-        Some(cap_dir) => format!("packages/modules/{cap_dir}/dart/lib/src/nve_{}.generated.dart", m.snake),
-        None => format!("{DART}/lib/nve_{}.generated.dart", m.snake),
-    };
-    Ok(vec![
-        render(
-            &CxxFlatOpCodec { m: &m },
-            format!("{CXX}/include/nve/generated/nve_{}.generated.hpp", m.snake),
-        )?,
-        render(
-            &SwiftFlatOpCodec { m: &m },
-            format!("{SWIFT}/Sources/NveHost/Nve{}.generated.swift", m.name),
-        )?,
-        render(
-            &JavaFlatOpCodec { m: &m },
-            format!("{JAVA}/main/java/dev/nve/host/generated/Nve{}.java", m.name),
-        )?,
-        render(&DartFlatOpCodec { m: &m }, dart_path)?,
-        render(
-            &TsFlatOpCodec { m: &m },
-            format!("{TS}/src/generated/nve_{}.generated.ts", m.snake),
-        )?,
-    ])
-}
-
-/// Generates C++, Swift, Java, Dart, and TypeScript flat word-op stream decoders for `desc`.
+/// Generates C++, Swift, Java, Dart, and TypeScript flat word-op stream decoders for `desc`
+/// (with Java and Dart emitted into `packages/core/host-{java,dart}` for standalone codegen tests).
 pub fn generate_flat_op_codec_files(
     desc: &FlatOpStreamDesc,
 ) -> Result<Vec<GeneratedFile>, CodegenError> {
-    generate_flat_op_codec_files_for_module(desc, None)
+    let m = FlatOpStreamModel::new(desc)?;
+    generate_flat_op_codec_files_with_targets(
+        &m,
+        Some((
+            "dev.nve.host.generated",
+            format!("{JAVA}/main/java/dev/nve/host/generated/Nve{}.java", m.name),
+        )),
+        format!("{DART}/lib/nve_{}.generated.dart", m.snake),
+    )
+}
+
+/// Generates flat word-op stream decoders for module `cap_dir`, placing the Dart decoder inside
+/// `packages/modules/<cap_dir>/dart/lib/src/` and the Java decoder inside the module's own
+/// Android/JVM package (`<java_package>.generated`) when `java_package` is set.
+pub fn generate_flat_op_codec_files_for_module(
+    desc: &FlatOpStreamDesc,
+    cap_dir: &str,
+    java_package: Option<&str>,
+) -> Result<Vec<GeneratedFile>, CodegenError> {
+    let m = FlatOpStreamModel::new(desc)?;
+    let java_target = java_package.map(|pkg| {
+        let pkg_path = pkg.replace('.', "/");
+        (
+            format!("{pkg}.generated"),
+            format!(
+                "packages/modules/{cap_dir}/android/src/main/java/{pkg_path}/generated/Nve{}.java",
+                m.name
+            ),
+        )
+    });
+    let dart_path = format!("packages/modules/{cap_dir}/dart/lib/src/nve_{}.generated.dart", m.snake);
+    generate_flat_op_codec_files_with_targets(
+        &m,
+        java_target.as_ref().map(|(pkg, path)| (pkg.as_str(), path.clone())),
+        dart_path,
+    )
+}
+
+fn generate_flat_op_codec_files_with_targets(
+    m: &FlatOpStreamModel<'_>,
+    java_target: Option<(&str, String)>,
+    dart_path: String,
+) -> Result<Vec<GeneratedFile>, CodegenError> {
+    let mut files = Vec::with_capacity(5);
+    files.push(render(
+        &CxxFlatOpCodec { m },
+        format!("{CXX}/include/nve/generated/nve_{}.generated.hpp", m.snake),
+    )?);
+    files.push(render(
+        &SwiftFlatOpCodec { m },
+        format!("{SWIFT}/Sources/NveHost/Nve{}.generated.swift", m.name),
+    )?);
+    if let Some((package, path)) = java_target {
+        files.push(render(&JavaFlatOpCodec { package, m }, path)?);
+    }
+    files.push(render(&DartFlatOpCodec { m }, dart_path)?);
+    files.push(render(
+        &TsFlatOpCodec { m },
+        format!("{TS}/src/generated/nve_{}.generated.ts", m.snake),
+    )?);
+    Ok(files)
 }

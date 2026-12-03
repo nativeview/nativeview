@@ -393,7 +393,6 @@ fn build_android_compose_apk(
         .env("ANDROID_SDK_ROOT", &toolchain.sdk_root)
         .arg("-p")
         .arg(&proj.project_dir)
-        .arg("-PnveSkipCodegen")
         .arg(task)
         .arg("--no-daemon");
     run_checked(&mut cmd, &format!("gradlew {task}"))?;

@@ -1,6 +1,7 @@
 package dev.nve.android;
 
 import android.content.Context;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -18,6 +19,7 @@ import dev.nve.host.SceneReader;
 import dev.nve.host.RuntimeSurface;
 import dev.nve.host.SceneSemantics;
 import dev.nve.host.SceneSemantics.Kind;
+import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
 
@@ -27,6 +29,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.IntConsumer;
 
 /**
  * Reconciles each runtime frame ({@link SceneReader}) into native Android Views: one View
@@ -45,7 +48,7 @@ import java.util.Map;
  * per frame. Listener callbacks that fire while a frame is applied (focus, scroll, text changes
  * caused by the renderer itself) are not user input and never reach the app.
  */
-final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
+public final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final Context context;
     private final FrameLayout root;
     private float density;
@@ -54,9 +57,11 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private final NveViewStyle.ViewState rootStyle = new NveViewStyle.ViewState();
     private final Map<Integer, NveViewNode> nodes = new HashMap<>();
     private final Map<View, NveViewNode> byView = new IdentityHashMap<>();
-    /** Image / canvas views by the resource id they show: dirty resources rebind in O(users). */
+    /** Image views by the resource id they show: dirty resources rebind in O(users). */
     private final NveResourceViews resources;
     private final NveTextInputs inputs;
+    private final NveAndroidComponentRegistry components;
+    private final IntConsumer invalidateNode = this::invalidateNodeById;
     private final SceneSemantics.Tables tables = new SceneSemantics.Tables();
     private final SceneSemantics.TextStyle textStyle = new SceneSemantics.TextStyle();
     private final List<View> desired = new ArrayList<>();
@@ -75,17 +80,31 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     private long lastFrameId;
     private int lastEpoch;
 
-    NveSceneRenderer(Context context, FrameLayout root, float density) {
+    public NveSceneRenderer(Context context, FrameLayout root, float density) {
+        this(context, root, density, new NveAndroidComponentRegistry());
+    }
+
+    public NveSceneRenderer(Context context, FrameLayout root, float density, NveAndroidComponentRegistry components) {
         this.context = context;
         this.root = root;
         this.density = Float.isFinite(density) && density > 0f ? density : 1f;
         this.overlayLayer = new NveOverlayLayer(context, root);
         this.resources = new NveResourceViews(context, this.density);
         this.inputs = new NveTextInputs(context, this);
+        this.components = components != null ? components : new NveAndroidComponentRegistry();
+    }
+
+    public void registerComponent(NveAndroidComponent component) { components.register(component); }
+    public NveAndroidComponentRegistry components() { return components; }
+
+    private void invalidateNodeById(int nodeId) {
+        final NveViewNode n = nodes.get(nodeId);
+        if (n == null) return;
+        if (Looper.myLooper() == Looper.getMainLooper()) n.view.invalidate(); else n.view.postInvalidate();
     }
 
     /** Updates live display density and marks the next frame for full restyle/re-placement. */
-    void setDensity(float nextDensity) {
+    public void setDensity(float nextDensity) {
         if (!Float.isFinite(nextDensity) || nextDensity <= 0f || Math.abs(nextDensity - density) <= 1e-4f) return;
         density = nextDensity;
         resources.setDensity(density);
@@ -103,7 +122,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     /** Applies frame {@code s}; {@code surface} serves its resources and receives the input. */
-    void apply(SceneReader s, FrameHost surface) {
+    public void apply(SceneReader s, FrameHost surface) {
         final int relation = s.relationTo(lastFrameId, lastEpoch);
         final boolean forceDensity = densityDirty;
         if (relation == SceneReader.FRAME_SAME && !forceDensity) return;
@@ -116,6 +135,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         reconciling = true;
         try {
             tables.bind(s);
+            components.bind(s);
             if (relation == SceneReader.FRAME_NEXT && !forceDensity) {
                 applyDelta(s, surface);
             } else {
@@ -140,12 +160,9 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         }
         for (int id : dead) drop(id);
         for (int i = 1; i < s.nodeCapacity(); i++) upsert(s, surface, i, true);
-        for (int i = 1; i < s.nodeCapacity(); i++) {
-            if (s.isLive(i) && !s.isInline(i)) reconcileChildren(s, i);
-        }
-        for (int i = 1; i < s.nodeCapacity(); i++) {
-            if (s.isLive(i) && !s.isInline(i)) place(s, i, forcePlace);
-        }
+        components.preparePaintBatches(s, surface, density, true, invalidateNode);
+        for (int i = 1; i < s.nodeCapacity(); i++) if (s.isLive(i) && !s.isInline(i)) reconcileChildren(s, i);
+        for (int i = 1; i < s.nodeCapacity(); i++) if (s.isLive(i) && !s.isInline(i)) place(s, i, forcePlace);
         sizeScrollContents(s);
     }
 
@@ -163,11 +180,40 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             if (upsert(s, surface, i, false)) relink(s, parentIndex(s, i));  // a re-created view moves into its parent
             relink(s, i);
         }
+        if (components.hasActiveNativeViewComponents()) syncDirtyNativeViewComponents(s, surface);
+        components.preparePaintBatches(s, surface, density, false, invalidateNode);
         for (int k = 0; k < relinkCount; k++) reconcileChildren(s, relink[k]);
         for (int d = 0; d < s.dirtyCount(); d++) place(s, s.dirtyIndex(d), false);
         for (int m = 0; m < s.movedCount(); m++) place(s, s.movedIndex(m), false);
         sizeScrollContents(s);
         for (int r = 0; r < s.dirtyResourceCount(); r++) resources.rebind(s, tables, surface, s.dirtyResource(r), pass);
+    }
+
+    private void resyncNode(SceneReader s, FrameHost surface, int idx) {
+        if (upsert(s, surface, idx, false)) relink(s, parentIndex(s, idx));
+        relink(s, idx);
+        place(s, idx, false);
+    }
+
+    /** Re-syncs native-view components whose table reported dirty/detached owners outside node dirty indices. */
+    private void syncDirtyNativeViewComponents(SceneReader s, FrameHost surface) {
+        for (int k = 0; k < components.activeCount(); k++) {
+            final int slot = components.activeSlot(k);
+            final NveAndroidComponent comp = components.componentAtSlot(slot);
+            if (!(comp instanceof NveAndroidNativeViewComponent)) continue;
+            final TableReader tr = s.tableAtSlot(slot);
+            if (tr == null) continue;
+            for (int d = 0; d < tr.dirtyCount(); d++) {
+                final int id = tr.dirtyOwner(d), idx = s.resolve(id);
+                final NveViewNode n = nodes.get(id);
+                if (idx > SceneSemantics.ROOT_INDEX && !s.isInline(idx) && (n == null || n.boundPass != pass)) resyncNode(s, surface, idx);
+            }
+            for (int d = 0; d < tr.detachedCount(); d++) {
+                final int id = tr.detachedOwner(d), idx = s.resolve(id);
+                final NveViewNode n = nodes.get(id);
+                if (idx > SceneSemantics.ROOT_INDEX && !s.isInline(idx) && n != null && n.component == comp) resyncNode(s, surface, idx);
+            }
+        }
     }
 
     /**
@@ -243,12 +289,18 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
     }
 
     /** Drops every view and binding (a new scene epoch, or the activity going away). */
-    void clear() {
-        for (NveViewNode n : nodes.values()) NveViewStyle.detach(n.view);
+    public void clear() {
+        for (NveViewNode n : nodes.values()) {
+            if (n.component instanceof NveAndroidNativeViewComponent) {
+                ((NveAndroidNativeViewComponent) n.component).unmount(n.view, n.id);
+            }
+            NveViewStyle.detach(n.view);
+        }
         nodes.clear();
         byView.clear();
         overlayLayer.clear();
         resources.clear();
+        components.clearComponents();
         scrolled.clear();
         lastFrameId = 0L;
     }
@@ -264,31 +316,17 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         return 0;
     }
 
-    /** The view realizing {@code nodeId}, or {@code null} (tests, accessibility tooling). */
-    NveViewNode node(int nodeId) {
-        return nodes.get(nodeId);
-    }
-
-    /** True while a frame is applied: listener callbacks are renderer-caused, not user input. */
-    boolean reconciling() {
-        return reconciling;
-    }
+    NveViewNode node(int nodeId) { return nodes.get(nodeId); }
+    boolean reconciling() { return reconciling; }
 
     /** Runs {@code change} as renderer-caused: the listener callbacks it fires are not user input. */
     void quietly(Runnable change) {
-        final boolean wasReconciling = reconciling;
+        final boolean was = reconciling;
         reconciling = true;
-        try {
-            change.run();
-        } finally {
-            reconciling = wasReconciling;
-        }
+        try { change.run(); } finally { reconciling = was; }
     }
 
-    View viewOf(int nodeId) {
-        final NveViewNode n = nodes.get(nodeId);
-        return n == null ? null : n.view;
-    }
+    public View viewOf(int nodeId) { final NveViewNode n = nodes.get(nodeId); return n == null ? null : n.view; }
 
     private void drop(int nodeId) {
         final NveViewNode n = nodes.remove(nodeId);
@@ -296,6 +334,9 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         byView.remove(n.view);
         scrolled.remove(n);
         resources.unbind(n);
+        if (n.component instanceof NveAndroidNativeViewComponent) {
+            ((NveAndroidNativeViewComponent) n.component).unmount(n.view, n.id);
+        }
         NveViewStyle.detach(n.view);
     }
 
@@ -312,15 +353,15 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             return false;
         }
         final int id = s.nodeId(i);
+        final int compSlot = components.resolveSlot(s, i);
+        if (compSlot >= 0) return upsertComponent(s, surface, i, id, compSlot);
         final Kind kind = SceneSemantics.kindOf(s, tables, i);
         final int axes = kind == Kind.SCROLL ? tables.scroll.u32(s.rowOf(tables.scroll, i), NveTables.Scroll.AXES) : 0;
         NveViewNode n = nodes.get(id);
-        final boolean created = n == null || n.kind != kind || n.axes != axes;
+        final boolean created = n == null || n.component != null || n.kind != kind || n.axes != axes;
         if (created) {
             if (n != null) drop(id);
-            n = create(kind, axes, id, surface);
-            nodes.put(id, n);
-            byView.put(n.view, n);
+            n = install(id, create(kind, axes, id, surface));
         }
         NveViewStyle.applyBox(n.view, n.style, tables, s, i, density);
         final boolean pressable = SceneSemantics.pressable(s, tables, i);
@@ -330,20 +371,16 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             NveViewStyle.applyText(tv, textStyle.resolve(s, tables, i));
             NveViewStyle.applyTextSelectable(tv, n.style, textStyle.userSelect);
         } else if (kind == Kind.SCROLL) {
-            final int scrollRow = s.rowOf(tables.scroll, i);
-            final int obX = tables.scroll.u32(scrollRow, NveTables.Scroll.OVERSCROLL_BEHAVIOR_X);
-            final int obY = tables.scroll.u32(scrollRow, NveTables.Scroll.OVERSCROLL_BEHAVIOR_Y);
-            final int modeX = obX == NveTables.Values.OverscrollBehavior.NONE
+            final int r = s.rowOf(tables.scroll, i);
+            final int mX = tables.scroll.u32(r, NveTables.Scroll.OVERSCROLL_BEHAVIOR_X) == NveTables.Values.OverscrollBehavior.NONE
                     ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
-            final int modeY = obY == NveTables.Values.OverscrollBehavior.NONE
+            final int mY = tables.scroll.u32(r, NveTables.Scroll.OVERSCROLL_BEHAVIOR_Y) == NveTables.Values.OverscrollBehavior.NONE
                     ? View.OVER_SCROLL_NEVER : View.OVER_SCROLL_IF_CONTENT_SCROLLS;
-            if (axes == NveTables.Values.ScrollAxes.HORIZONTAL) {
-                n.view.setOverScrollMode(modeX);
-            } else if (axes == NveTables.Values.ScrollAxes.BOTH) {
-                n.view.setOverScrollMode(modeY);
-                ((ViewGroup) n.view).getChildAt(0).setOverScrollMode(modeX);
-            } else if (axes == NveTables.Values.ScrollAxes.VERTICAL) {
-                n.view.setOverScrollMode(modeY);
+            if (axes == NveTables.Values.ScrollAxes.HORIZONTAL) n.view.setOverScrollMode(mX);
+            else if (axes == NveTables.Values.ScrollAxes.VERTICAL) n.view.setOverScrollMode(mY);
+            else if (axes == NveTables.Values.ScrollAxes.BOTH) {
+                n.view.setOverScrollMode(mY);
+                ((ViewGroup) n.view).getChildAt(0).setOverScrollMode(mX);
             }
         }
         bindPress(n, pressable, surface);
@@ -383,16 +420,50 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
             case IMAGE:
                 resources.bindImage(n, s, tables, i, surface, full || created, pass);
                 break;
-            case CANVAS:
-                ((NveCanvasView) n.view).setDensity(density);
-                resources.bindCanvas(n, s, tables, i, surface, full || created, pass);
-                break;
-            case SVG:
-                resources.bindSvg(n, s, tables, i, surface, full || created, pass);
-                break;
             default:
                 break;
         }
+        return created;
+    }
+
+    private NveViewNode install(int id, NveViewNode next) {
+        nodes.put(id, next);
+        byView.put(next.view, next);
+        return next;
+    }
+
+    private boolean upsertComponent(SceneReader s, FrameHost surface, int i, int id, int compSlot) {
+        final NveAndroidComponent comp = components.componentAtSlot(compSlot);
+        NveViewNode n = nodes.get(id);
+        final boolean created;
+        if (comp instanceof NveAndroidPaintComponent) {
+            created = n == null || n.component != comp || !(n.view instanceof NveAndroidPaintView);
+            if (created) {
+                if (n != null) drop(id);
+                final NveAndroidPaintView pv = new NveAndroidPaintView(context);
+                n = install(id, new NveViewNode(id, Kind.CONTAINER, pv, pv, 0, compSlot, 0, comp));
+            }
+            ((NveAndroidPaintView) n.view).bind(id, (NveAndroidPaintComponent) comp, density);
+        } else if (comp instanceof NveAndroidNativeViewComponent) {
+            final NveAndroidNativeViewComponent nv = (NveAndroidNativeViewComponent) comp;
+            final TableReader tr = s.tableAtSlot(compSlot);
+            final int subtag = nv.subtag(s, tr, i);
+            created = n == null || n.component != comp || n.componentSubtag != subtag;
+            if (created) {
+                if (n != null) drop(id);
+                final View v = nv.mount(context, id, subtag, s, tr, surface, density);
+                n = install(id, new NveViewNode(id, Kind.CONTAINER, v, nv.childContainer(v), 0, compSlot, subtag, comp));
+            } else {
+                nv.sync(n.view, id, s, tr, surface, density);
+            }
+            n.boundPass = pass;
+        } else {
+            return false;
+        }
+        NveViewStyle.applyBox(n.view, n.style, tables, s, i, density);
+        final boolean pressable = SceneSemantics.pressable(s, tables, i);
+        NveViewStyle.applyAccessibility(n.view, n.style, tables, s, i, pressable);
+        bindPress(n, pressable, surface);
         return created;
     }
 
@@ -408,13 +479,6 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
                 return new NveViewNode(id, kind, inputs.create(id, surface), null, 0);
             case IMAGE:
                 return new NveViewNode(id, kind, new ImageView(context), null, 0);
-            case CANVAS: {
-                final NveCanvasView canvas = new NveCanvasView(context);
-                canvas.setDensity(density);
-                return new NveViewNode(id, kind, canvas, null, 0);
-            }
-            case SVG:
-                return new NveViewNode(id, kind, new NveSvgView(context), null, 0);
             case SCROLL:
                 return scroll(id, axes, surface);
             default: {
@@ -435,19 +499,15 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         content.setClipChildren(false);
         final ViewGroup.LayoutParams wrap = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         final ViewGroup outer;
-        if (axes == NveTables.Values.ScrollAxes.HORIZONTAL) {
-            outer = new HorizontalScrollView(context);
-            outer.addView(content, wrap);
-            listen(outer, id, content, outer, outer, surface);
-        } else if (axes == NveTables.Values.ScrollAxes.BOTH) {
+        if (axes == NveTables.Values.ScrollAxes.BOTH) {
             outer = new ScrollView(context);
             final HorizontalScrollView inner = new HorizontalScrollView(context);
             inner.addView(content, wrap);
             outer.addView(inner, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             listen(outer, id, content, inner, outer, surface);
             listen(inner, id, content, inner, outer, surface);
-        } else if (axes == NveTables.Values.ScrollAxes.VERTICAL) {
-            outer = new ScrollView(context);
+        } else if (axes == NveTables.Values.ScrollAxes.HORIZONTAL || axes == NveTables.Values.ScrollAxes.VERTICAL) {
+            outer = axes == NveTables.Values.ScrollAxes.HORIZONTAL ? new HorizontalScrollView(context) : new ScrollView(context);
             outer.addView(content, wrap);
             listen(outer, id, content, outer, outer, surface);
         } else {
@@ -467,11 +527,8 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         scroller.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
             if (reconciling || (x == oldX && y == oldY)) return;  // content resizes clamp scroll too
             surface.scrollBy(id, (x - oldX) / density, (y - oldY) / density);
-            final float cw = content.getWidth() / density;
-            final float ch = content.getHeight() / density;
-            final float sx = across.getScrollX() / density;
-            final float sy = down.getScrollY() / density;
-            surface.send(r -> r.scroll(id, now(), sx, sy, cw, ch));
+            surface.send(r -> r.scroll(id, now(), across.getScrollX() / density, down.getScrollY() / density,
+                    content.getWidth() / density, content.getHeight() / density));
         });
     }
 
@@ -510,10 +567,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         while (host.getChildCount() > desired.size()) host.removeViewAt(host.getChildCount() - 1);
     }
 
-    private ViewGroup contentOf(int nodeId) {
-        final NveViewNode n = nodes.get(nodeId);
-        return n == null ? null : n.content;
-    }
+    private ViewGroup contentOf(int nodeId) { final NveViewNode n = nodes.get(nodeId); return n == null ? null : n.content; }
 
     /**
      * Absolute rects → position relative to the parent's content (scroll content is unscrolled);
@@ -555,12 +609,7 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         n.view.setLayoutParams(lp);
     }
 
-    /** Queues scroll node {@code n}'s content box for {@link #sizeScrollContents} (once per frame). */
-    private void sizeScrollOnce(NveViewNode n) {
-        if (n.sizedPass == pass) return;
-        n.sizedPass = pass;
-        sizeScrolls.add(n);
-    }
+    private void sizeScrollOnce(NveViewNode n) { if (n.sizedPass != pass) { n.sizedPass = pass; sizeScrolls.add(n); } }
 
     /** Sizes each queued scroll content box once: O(children) per container, not per moved child. */
     private void sizeScrollContents(SceneReader s) {
@@ -591,7 +640,5 @@ final class NveSceneRenderer implements RuntimeSurface.FrameConsumer {
         n.content.setLayoutParams(lp);
     }
 
-    static long now() {
-        return System.nanoTime() / 1000L;
-    }
+    static long now() { return System.nanoTime() / 1000L; }
 }

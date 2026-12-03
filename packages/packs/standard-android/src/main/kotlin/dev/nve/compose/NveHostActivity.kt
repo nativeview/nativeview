@@ -46,7 +46,7 @@ open class NveHostActivity : ComponentActivity() {
         val l = ActivityLinking.onCreate(this, savedInstanceState, intent)
         linking = l
         val host = NativeRuntimeHost(l.surfaceId(), metrics.widthPixels / density, metrics.heightPixels / density, density, Executor { main.post(it) })
-        val c = NveSurfaceController(host)
+        val c = NveSurfaceController(host, NveStandardAndroidComponents.composeRegistry())
         controller = c
         c.start(
             sourceOf(

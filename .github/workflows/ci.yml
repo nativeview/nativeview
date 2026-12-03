@@ -240,6 +240,11 @@ jobs:
         run: |
           ./packages/backends/compose/gradlew -p packages/backends/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/run-tests.sh testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/svg/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/svg/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/canvas/android testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/canvas/compose testDebugUnitTest --no-daemon --console=plain
+          ./packages/backends/compose/gradlew -p packages/modules/charts/android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/packs/standard-android testDebugUnitTest --no-daemon --console=plain
           ./packages/backends/compose/gradlew -p packages/modules/linking/android testDebugUnitTest --no-daemon --console=plain
           ./packages/modules/camera/android/run-tests.sh testDebugUnitTest --no-daemon --console=plain

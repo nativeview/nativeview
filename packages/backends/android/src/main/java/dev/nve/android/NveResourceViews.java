@@ -4,14 +4,11 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.widget.ImageView;
 
-import dev.nve.host.DrawList;
 import dev.nve.host.FrameHost;
 import dev.nve.host.ImageSource;
 import dev.nve.host.SceneReader;
 import dev.nve.host.SceneSemantics;
 import dev.nve.host.SceneSemantics.Kind;
-import dev.nve.host.SvgPicture;
-import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveTables;
 
 import java.lang.ref.WeakReference;
@@ -24,11 +21,11 @@ import java.util.Map;
 import java.util.WeakHashMap;
 
 /**
- * Image / canvas views and the resource ids they show: binds resource bytes into the views and,
- * indexed by resource id, rebinds a dirty id's users in O(users). Every bind stamps the
- * renderer's pass, so bytes are read and decoded at most once per node per frame. Async off-UI
- * bitmap loads hold {@code applicationContext} only and fence UI assignment via per-view monotonic
- * sequences stored in {@link #activeImageSeq} (never clobbering {@code view.setTag(testId)}).
+ * Image views and the resource ids they show: binds resource bytes into the views and, indexed by
+ * resource id, rebinds a dirty id's users in O(users). Every bind stamps the renderer's pass, so
+ * bytes are read and decoded at most once per node per frame. Async off-UI bitmap loads hold
+ * {@code applicationContext} only and fence UI assignment via per-view monotonic sequences stored
+ * in {@link #activeImageSeq} (never clobbering {@code view.setTag(testId)}).
  */
 final class NveResourceViews {
     private final Context appContext;
@@ -164,35 +161,9 @@ final class NveResourceViews {
         }
     }
 
-    void bindCanvas(NveViewNode n, SceneReader s, SceneSemantics.Tables t, int i, FrameHost surface, boolean force, int pass) {
-        final NveCanvasView view = (NveCanvasView) n.view;
-        final int res = t.canvas.u32(s.rowOf(t.canvas, i), NveModuleTables.Canvas.DRAW_LIST);
-        if (res == n.resourceId && !force && !s.isResourceDirty(res)) return;
-        index(n, res);
-        n.boundPass = pass;
-        final ByteBuffer bytes = res == 0 ? null : surface.resource(res);
-        if (bytes == null || !surface.resourceKind().equals(DrawList.KIND)) {
-            view.clearDrawList();
-        } else {
-            view.setDrawList(bytes);  // copied: the frame's buffer dies at release
-        }
-    }
-
-    void bindSvg(NveViewNode n, SceneReader s, SceneSemantics.Tables t, int i, FrameHost surface, boolean force, int pass) {
-        final NveSvgView view = (NveSvgView) n.view;
-        final int row = s.rowOf(t.svg, i);
-        view.setTint(t.svg.isPresent(row, NveModuleTables.Svg.TINT), t.svg.color(row, NveModuleTables.Svg.TINT));
-        final int res = t.svg.u32(row, NveModuleTables.Svg.PICTURE);
-        if (res == n.resourceId && !force && !s.isResourceDirty(res)) return;
-        index(n, res);
-        n.boundPass = pass;
-        final ByteBuffer bytes = res == 0 ? null : surface.resource(res);
-        view.setPicture(bytes != null && surface.resourceKind().equals(SvgPicture.KIND) ? bytes : null);
-    }
-
     /**
-     * Re-reads the bytes of every image / canvas / svg showing resource {@code id}, except those this
-     * pass already bound (a dirty node showing a dirty resource is decoded once, not twice).
+     * Re-reads the bytes of every image view showing resource {@code id}, except those this pass
+     * already bound (a dirty node showing a dirty resource is decoded once, not twice).
      * Clean users keep their resource id, so {@code users} is not modified while iterated.
      */
     void rebind(SceneReader s, SceneSemantics.Tables t, FrameHost surface, int id, int pass) {
@@ -204,8 +175,6 @@ final class NveResourceViews {
             final int i = s.resolve(n.id);
             if (i <= 0) continue;
             if (n.kind == Kind.IMAGE) bindImage(n, s, t, i, surface, true, pass);
-            if (n.kind == Kind.CANVAS) bindCanvas(n, s, t, i, surface, true, pass);
-            if (n.kind == Kind.SVG) bindSvg(n, s, t, i, surface, true, pass);
         }
     }
 

@@ -78,7 +78,6 @@ fn main() -> Result<(), String> {
     module_dirs.sort();
 
     let mut module_entries = String::new();
-    let mut all_tables = String::new();
     let mut all_codecs = String::new();
 
     for dir in &module_dirs {
@@ -150,7 +149,6 @@ fn main() -> Result<(), String> {
             for ty in &tables {
                 let expr = format!("&<{crate_ident}::{ty} as nve_store::NveTable>::DESC");
                 let _ = writeln!(desc_refs, "            {expr},");
-                let _ = writeln!(all_tables, "    {expr},");
             }
             let swift_lit = match swift_tables_target {
                 Some(t) => format!("Some({t:?})"),
@@ -175,11 +173,15 @@ fn main() -> Result<(), String> {
             );
         }
 
+        let java_codec_lit = match java_package {
+            Some(p) => format!("Some({p:?})"),
+            None => "None".to_owned(),
+        };
         for codec in &codecs {
             let label = format!("{cap_dir}::{codec}");
             let _ = writeln!(
                 all_codecs,
-                "    RegisteredFlatOpCodec {{ cap_dir: {cap_dir:?}, label: {label:?}, desc: &{crate_ident}::{codec} }},"
+                "    RegisteredFlatOpCodec {{ cap_dir: {cap_dir:?}, label: {label:?}, desc: &{crate_ident}::{codec}, java_package: {java_codec_lit} }},"
             );
         }
     }
@@ -198,12 +200,10 @@ fn main() -> Result<(), String> {
          \x20   pub cap_dir: &'static str,\n\
          \x20   pub label: &'static str,\n\
          \x20   pub desc: &'static nve_codegen::FlatOpStreamDesc,\n\
+         \x20   pub java_package: Option<&'static str>,\n\
          }}\n\n\
          pub(crate) const REGISTERED_MODULE_TABLES: &[RegisteredModuleTables] = &[\n\
          {module_entries}\
-         ];\n\n\
-         pub(crate) const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[\n\
-         {all_tables}\
          ];\n\n\
          pub(crate) const REGISTERED_FLAT_OP_CODECS: &[RegisteredFlatOpCodec] = &[\n\
          {all_codecs}\

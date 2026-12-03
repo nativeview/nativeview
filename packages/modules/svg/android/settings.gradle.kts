@@ -18,4 +18,5 @@ rootProject.name = "nve-svg-android"
 
 if (gradle.parent == null) {
     includeBuild("../../../core/host-java")
+    includeBuild("../../../backends/android")
 }

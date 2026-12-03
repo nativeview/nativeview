@@ -321,6 +321,10 @@ android = "compose"
 
     let base_settings = render_compose_settings_gradle(sdk, &base_info.lib_name, false);
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/backends/compose\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/svg/android\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/svg/compose\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/canvas/android\")"));
+    assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/modules/canvas/compose\")"));
     assert!(base_settings.contains("includeBuild(\"/opt/nve-sdk/packages/packs/standard-android\")"));
     assert!(!base_settings.contains("dev.nve:camera"));
 
@@ -483,7 +487,8 @@ fn android_shell_resolution_and_dry_run_plans_cover_view_and_compose() {
     .expect("android compose run dry-run");
     assert!(compose_run.contains("target:   android (shell=compose)"));
     assert!(compose_run.contains("dev.nve:nve-standard-android, dev.nve:camera"));
-    assert!(compose_run.contains("-PnveSkipCodegen assembleRelease"));
+    assert!(compose_run.contains("assembleRelease --no-daemon"));
+    assert!(!compose_run.contains("-PnveSkipCodegen"));
     assert!(compose_run.contains("nve_camera_demo-release.apk"));
     assert!(compose_run.contains("adb -s emulator-5554 install -r"));
     assert!(

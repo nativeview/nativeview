@@ -2,11 +2,10 @@ package dev.nve.modules.svg;
 
 import dev.nve.host.Rgba;
 import dev.nve.host.SceneReader;
-import dev.nve.host.SvgPicture;
 import dev.nve.host.TableReader;
 import dev.nve.host.Xxh64;
+import dev.nve.modules.svg.generated.NveSvgPicture;
 import dev.nve.modules.svg.generated.NveSvgTables;
-import dev.nve.host.generated.NveSvgPicture;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

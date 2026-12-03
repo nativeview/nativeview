@@ -7,7 +7,6 @@ import androidx.activity.compose.BackHandler
 import dev.nve.android.NveBitmapCache
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
@@ -41,6 +40,8 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -257,45 +258,60 @@ private fun NveNodeContent(
             .offset(x.dp, y.dp)
             .size(w.dp, h.dp)
         if (node.box.zIndex != 0) base = base.zIndex(node.box.zIndex.toFloat())
-        base = base
-            .nveLayer(node.box)
-            .nveBox(node.box)
-            .nveSemantics(node, visible)
-            .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
-            .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
-        when (node.kind) {
-            NveNodeKind.TEXT -> {
-                val style = node.textStyle.toCompose(density)
-                val selectable = visible && (
-                    node.textStyle.userSelect == NveTables.Values.UserSelect.TEXT ||
-                        node.textStyle.userSelect == NveTables.Values.UserSelect.ALL
-                    )
-                if (selectable) {
-                    SelectionContainer(modifier = base) {
-                        if (node.runs.isNotEmpty()) {
-                            BasicText(node.runs.toAnnotatedString(density), Modifier.fillMaxSize(), style = style)
-                        } else {
-                            BasicText(node.text, Modifier.fillMaxSize(), style = style)
+        val comp = if (node.componentSlot >= 0) controller.components.componentAtSlot(node.componentSlot) else null
+        val snapshot = node.component
+        if (comp is NveComposePaintComponent && snapshot != null) {
+            val painter = remember(comp) { comp.createPainter() }
+            val mod = base
+                .nveLayer(node.box)
+                .nvePaintBox(node.box, comp.paintLayer) { painter.draw(this, snapshot) }
+                .nveSemantics(node, visible)
+                .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
+            Box(mod) { for (child in node.children) NveNodeContent(scene, child, controller, visible) }
+        } else if (comp is NveComposeNativeViewComponent && snapshot != null) {
+            base = base
+                .nveLayer(node.box)
+                .nveBox(node.box)
+                .nveSemantics(node, visible)
+                .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
+            comp.Content(node, snapshot, base) {
+                for (child in node.children) NveNodeContent(scene, child, controller, visible)
+            }
+        } else {
+            base = base
+                .nveLayer(node.box)
+                .nveBox(node.box)
+                .nveSemantics(node, visible)
+                .then(if (visible && node.pressable) Modifier.clickable { controller.press(id, node.width / 2f, node.height / 2f) } else Modifier)
+                .then(if (visible) Modifier else Modifier.focusProperties { canFocus = false })
+            when (node.kind) {
+                NveNodeKind.TEXT -> {
+                    val style = node.textStyle.toCompose(density)
+                    val selectable = visible && (
+                        node.textStyle.userSelect == NveTables.Values.UserSelect.TEXT ||
+                            node.textStyle.userSelect == NveTables.Values.UserSelect.ALL
+                        )
+                    if (selectable) {
+                        SelectionContainer(modifier = base) {
+                            if (node.runs.isNotEmpty()) {
+                                BasicText(node.runs.toAnnotatedString(density), Modifier.fillMaxSize(), style = style)
+                            } else {
+                                BasicText(node.text, Modifier.fillMaxSize(), style = style)
+                            }
                         }
+                    } else if (node.runs.isNotEmpty()) {
+                        BasicText(node.runs.toAnnotatedString(density), base, style = style)
+                    } else {
+                        BasicText(node.text, base, style = style)
                     }
-                } else if (node.runs.isNotEmpty()) {
-                    BasicText(node.runs.toAnnotatedString(density), base, style = style)
-                } else {
-                    BasicText(node.text, base, style = style)
                 }
+                NveNodeKind.INPUT -> NveTextField(node, base, controller, enabled = visible && !node.semantics.disabled)
+                NveNodeKind.IMAGE -> NveImageContent(node, base)
+                NveNodeKind.SCROLL -> NveScrollContainer(scene, node, base, controller, visible)
+                NveNodeKind.CONTAINER -> Box(base) { for (child in node.children) NveNodeContent(scene, child, controller, visible) }
             }
-            NveNodeKind.INPUT -> NveTextField(node, base, controller, enabled = visible && !node.semantics.disabled)
-            NveNodeKind.IMAGE -> NveImageContent(node, base)
-            NveNodeKind.CANVAS -> {
-                val painter = remember { NveDrawListPainter() }
-                Canvas(base) { node.drawList?.let { painter.draw(this, it) } }
-            }
-            NveNodeKind.SVG -> {
-                val painter = remember { NveSvgPainter() }
-                Canvas(base) { node.svg?.let { painter.draw(this, it, node.svgTint) } }
-            }
-            NveNodeKind.SCROLL -> NveScrollContainer(scene, node, base, controller, visible)
-            NveNodeKind.CONTAINER -> Box(base) { for (child in node.children) NveNodeContent(scene, child, controller, visible) }
         }
     }
 }
@@ -493,6 +509,34 @@ private fun Modifier.nveBox(box: NveBox): Modifier {
     if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
     if (box.radius > 0f) m = m.clip(shape)
     return m
+}
+
+/** Splits fill vs border around [draw] so `BEFORE_BORDERS` paints behind borders and `FOREGROUND` paints above children. */
+private fun Modifier.nvePaintBox(
+    box: NveBox,
+    layer: NveComposePaintLayer,
+    draw: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit,
+): Modifier {
+    val fill = (box.background ushr 24) != 0
+    val stroke = box.borderWidth > 0f && (box.borderColor ushr 24) != 0
+    val shape: Shape = if (box.radius > 0f) RoundedCornerShape(box.radius.dp) else RectangleShape
+    var m = this
+    if (box.radius > 0f) m = m.clip(shape)
+    if (fill) m = m.background(argb(box.background), shape)
+    return when (layer) {
+        NveComposePaintLayer.BEFORE_BORDERS -> {
+            m = m.drawBehind { draw() }
+            if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
+            m
+        }
+        NveComposePaintLayer.FOREGROUND -> {
+            if (stroke) m = m.border(box.borderWidth.dp, argb(box.borderColor), shape)
+            m.drawWithContent {
+                drawContent()
+                draw()
+            }
+        }
+    }
 }
 
 private fun Modifier.nveSemantics(node: NveNode, visible: Boolean): Modifier {

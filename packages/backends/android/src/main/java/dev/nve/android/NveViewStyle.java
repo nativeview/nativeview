@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.graphics.Color;
-import android.graphics.Paint;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.Editable;
@@ -100,9 +99,11 @@ final class NveViewStyle {
     static void applyBox(View view, ViewState st, Tables t, SceneReader s, int index, float density) {
         final boolean displayNone = SceneSemantics.displayNone(s, index);
         final int row = s.rowOf(t.visual, index);
+        final boolean paintView = view instanceof NveAndroidPaintView;
         if (row < 0) {
             view.setBackground(null);
             view.setClipToOutline(false);
+            if (paintView) ((NveAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
             view.setAlpha(1f);
             view.setTranslationZ(0f);
             view.setVisibility(displayNone ? View.GONE : View.VISIBLE);
@@ -119,12 +120,18 @@ final class NveViewStyle {
             final GradientDrawable d = st.background;
             d.setColor(Rgba.toArgb(bg));
             d.setCornerRadius(radius * density);
-            d.setStroke(stroke ? Math.max(1, Math.round(borderWidth * density)) : 0, Rgba.toArgb(border));
+            if (paintView) {
+                d.setStroke(0, 0);
+                ((NveAndroidPaintView) view).setBoxBorder(stroke ? Rgba.toArgb(border) : 0, stroke ? Math.max(1f, borderWidth * density) : 0f, radius * density);
+            } else {
+                d.setStroke(stroke ? Math.max(1, Math.round(borderWidth * density)) : 0, Rgba.toArgb(border));
+            }
             if (view.getBackground() != d) view.setBackground(d);
             view.setClipToOutline(radius > 0f);
         } else {
             view.setBackground(null);
             view.setClipToOutline(false);
+            if (paintView) ((NveAndroidPaintView) view).setBoxBorder(0, 0f, 0f);
         }
         view.setAlpha(Math.max(0f, Math.min(1f, SceneSemantics.finite(v.f32(row, NveTables.Visual.OPACITY), 1f))));
         view.setTranslationZ(v.i32(row, NveTables.Visual.Z_INDEX) * density);
@@ -576,15 +583,6 @@ final class NveViewStyle {
     static void detach(View v) {
         final ViewParent p = v.getParent();
         if (p instanceof ViewGroup) ((ViewGroup) p).removeView(v);
-    }
-
-    /** Configures standard fill/stroke paints and enables custom drawing on vector views. */
-    static void initVectorView(View view, Paint fillPaint, Paint strokePaint) {
-        fillPaint.setStyle(Paint.Style.FILL);
-        strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setStrokeCap(Paint.Cap.ROUND);
-        strokePaint.setStrokeJoin(Paint.Join.ROUND);
-        view.setWillNotDraw(false);
     }
 
     /** Unwraps {@link ContextWrapper} chains to find the hosting {@link Activity}, or {@code null}. */

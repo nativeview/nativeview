@@ -36,11 +36,33 @@ final class NveViewNode {
     float w = -1f;
     float h = -1f;
 
+    /** Published table slot for a component node, or {@code -1} for core views. */
+    final int componentSlot;
+    /** Optional native-view component subtag ({@code 0} for paint and core views). */
+    final int componentSubtag;
+    /** Registered component realizing this node, or {@code null} for core views. */
+    final NveAndroidComponent component;
+
     NveViewNode(int id, Kind kind, View view, ViewGroup content, int axes) {
+        this(id, kind, view, content, axes, -1, 0, null);
+    }
+
+    NveViewNode(
+            int id,
+            Kind kind,
+            View view,
+            ViewGroup content,
+            int axes,
+            int componentSlot,
+            int componentSubtag,
+            NveAndroidComponent component) {
         this.id = id;
         this.kind = kind;
         this.view = view;
         this.content = content;
         this.axes = axes;
+        this.componentSlot = componentSlot;
+        this.componentSubtag = componentSubtag;
+        this.component = component;
     }
 }

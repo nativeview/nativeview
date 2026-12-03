@@ -147,9 +147,12 @@ if(NOT ANDROID)
     file(GLOB_RECURSE _nve_jvm_sources CONFIGURE_DEPENDS
       "${NVE_HOST_JAVA_SRC}/*.java"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/jvm/*.java")
-    # The platform-free Linking leaf core (its JNI half is linked into `nve_android_shell`).
+    # Platform-free leaf cores exercised by the desktop JVM JNI suites (`nve.linking` and `nve.canvas`).
     list(APPEND _nve_jvm_sources
-      "${NVE_REPO_ROOT}/packages/modules/linking/android/src/main/java/dev/nve/linking/LinkingNative.java")
+      "${NVE_REPO_ROOT}/packages/modules/linking/android/src/main/java/dev/nve/linking/LinkingNative.java"
+      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/DrawList.java"
+      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveDrawList.java"
+      "${NVE_REPO_ROOT}/packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java")
     set(NVE_JVM_CLASSES "${CMAKE_CURRENT_BINARY_DIR}/jvm-classes")
     add_custom_command(
       OUTPUT "${NVE_JVM_CLASSES}/.stamp"

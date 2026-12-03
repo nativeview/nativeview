@@ -1,16 +1,11 @@
 package dev.nve.compose
 
 import androidx.compose.runtime.snapshots.Snapshot
-import dev.nve.host.DrawList
 import dev.nve.host.ImageSource
-import dev.nve.host.Key64
 import dev.nve.host.SceneReader
 import dev.nve.host.SceneSemantics
-import dev.nve.host.SvgPicture
-import dev.nve.host.generated.NveModuleTables
 import dev.nve.host.generated.NveRuntimeAbi
 import dev.nve.host.generated.NveTables
-import java.nio.ByteBuffer
 
 private typealias Tables = SceneSemantics.Tables
 
@@ -23,16 +18,28 @@ private typealias Tables = SceneSemantics.Tables
  */
 object NveSceneCapture {
     /** Applies [s] to [into]; `false` when [s] was already applied. */
-    fun capture(s: SceneReader, resources: NveResourceLookup, into: NveSceneState): Boolean {
+    fun capture(
+        s: SceneReader,
+        resources: NveResourceLookup,
+        into: NveSceneState,
+        components: NveComposeComponentRegistry = NveComposeComponentRegistry.EMPTY,
+    ): Boolean {
         val relation = s.relationTo(into.frameId, into.sceneEpoch)
         if (relation == SceneReader.FRAME_SAME) return false
         // One atomic snapshot: composition never observes a half-applied frame.
-        Snapshot.withMutableSnapshot { apply(s, resources, into, relation == SceneReader.FRAME_NEXT) }
+        Snapshot.withMutableSnapshot { apply(s, resources, into, components, relation == SceneReader.FRAME_NEXT) }
         return true
     }
 
-    private fun apply(s: SceneReader, resources: NveResourceLookup, into: NveSceneState, chained: Boolean) {
+    private fun apply(
+        s: SceneReader,
+        resources: NveResourceLookup,
+        into: NveSceneState,
+        components: NveComposeComponentRegistry,
+        chained: Boolean,
+    ) {
         val t = SceneSemantics.Tables().bind(s)
+        components.bind(s)
         val style = SceneSemantics.TextStyle()
         val root = SceneSemantics.ROOT_INDEX
         // Copied resources stay valid along an unbroken chain of one epoch, minus the ids this
@@ -79,16 +86,34 @@ object NveSceneCapture {
                     markScrollParent(i)
                     continue
                 }
-                into.put(node(s, t, i, resources, into[id], reusable, style))
+                into.put(node(s, t, i, resources, components, into[id], reusable, style))
                 rebuilt.add(id)
                 markScrollParent(i)
+            }
+            // Table-major dirty/detached owners for active component tables not already rebuilt above.
+            for (k in 0 until components.activeCount()) {
+                val tr = s.tableAtSlot(components.activeSlot(k)) ?: continue
+                for (d in 0 until tr.dirtyCount()) {
+                    val id = tr.dirtyOwner(d)
+                    val i = s.resolve(id)
+                    if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
+                    into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                    markScrollParent(i)
+                }
+                for (d in 0 until tr.detachedCount()) {
+                    val id = tr.detachedOwner(d)
+                    val i = s.resolve(id)
+                    if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
+                    into.put(node(s, t, i, resources, components, into[id], reusable, style))
+                    markScrollParent(i)
+                }
             }
             for (m in 0 until s.movedCount()) {
                 val i = s.movedIndex(m)
                 if (i == root || s.isInline(i)) continue
                 val id = s.nodeId(i)
                 val prev = into[id]
-                into.put(prev?.let { geometry(s, i, it) } ?: node(s, t, i, resources, null, reusable, style))
+                into.put(prev?.let { geometry(s, i, it) } ?: node(s, t, i, resources, components, null, reusable, style))
                 rebuilt.add(id)
                 markScrollParent(i)
             }
@@ -97,7 +122,7 @@ object NveSceneCapture {
                 for (id in into.usersOf(s.dirtyResource(k)).toList()) {
                     val i = s.resolve(id)
                     if (i <= root || s.isInline(i) || !rebuilt.add(id)) continue
-                    into.put(node(s, t, i, resources, into[id], reusable, style))
+                    into.put(node(s, t, i, resources, components, into[id], reusable, style))
                 }
             }
             // Recompute precomputed scroll extent only for clean scroll parents whose children changed,
@@ -119,7 +144,7 @@ object NveSceneCapture {
             for (i in root + 1 until s.nodeCapacity()) {
                 if (!s.isLive(i) || s.isInline(i)) continue
                 val id = s.nodeId(i)
-                into.put(node(s, t, i, resources, into[id], reusable, style))
+                into.put(node(s, t, i, resources, components, into[id], reusable, style))
                 live.add(id)
             }
             into.retainOnly(live)
@@ -197,11 +222,13 @@ object NveSceneCapture {
         t: Tables,
         i: Int,
         resources: NveResourceLookup,
+        components: NveComposeComponentRegistry,
         prev: NveNode?,
         reusable: (Int) -> Boolean,
         style: SceneSemantics.TextStyle,
     ): NveNode {
-        val kind = SceneSemantics.kindOf(s, t, i)
+        val compSlot = components.resolveSlot(s, i)
+        val kind = if (compSlot >= 0) NveNodeKind.CONTAINER else SceneSemantics.kindOf(s, t, i)
         val g = parentRelative(s, i)
         var text = ""
         var textStyle = NveTextStyle()
@@ -210,11 +237,7 @@ object NveSceneCapture {
         var image: NveImage? = null
         var imageFit = NveTables.Values.ImageFit.COVER
         var imageResource = 0
-        var drawList: ByteArray? = null
-        var drawListResource = 0
-        var svg: ByteArray? = null
-        var svgResource = 0
-        var svgTint: Int? = null
+        var component: NveComponentSnapshot? = null
         var scrollAxes = NveTables.Values.ScrollAxes.NONE
         var overscrollBehaviorX = NveTables.Values.OverscrollBehavior.AUTO
         var overscrollBehaviorY = NveTables.Values.OverscrollBehavior.AUTO
@@ -222,7 +245,14 @@ object NveSceneCapture {
         var scrollOffset = NveScrollOffset.ZERO
         var scrollContentWidth = g[2]
         var scrollContentHeight = g[3]
-        when (kind) {
+        if (compSlot >= 0) {
+            val comp = components.componentAtSlot(compSlot)
+            val tr = s.tableAtSlot(compSlot)
+            if (comp != null && tr != null) {
+                val prevSnap = if (prev != null && prev.componentSlot == compSlot) prev.component else null
+                component = comp.capture(s, tr, i, resources, prevSnap, reusable)
+            }
+        } else when (kind) {
             NveNodeKind.TEXT -> {
                 textStyle = textStyle(s, t, i, style)
                 val pSlot = s.paragraphSlot(i)
@@ -285,24 +315,6 @@ object NveSceneCapture {
                 }
                 imageFit = t.image.u32(r, NveTables.Image.FIT)
             }
-            NveNodeKind.CANVAS -> {
-                drawListResource = t.canvas!!.u32(s.rowOf(t.canvas, i), NveModuleTables.Canvas.DRAW_LIST)
-                drawList = if (prev?.drawList != null && prev.drawListResource == drawListResource && reusable(drawListResource)) {
-                    prev.drawList
-                } else {
-                    flatOf(if (drawListResource == 0) null else resources.resource(drawListResource), DrawList.KIND)
-                }
-            }
-            NveNodeKind.SVG -> {
-                val r = s.rowOf(t.svg, i)
-                svgResource = t.svg!!.u32(r, NveModuleTables.Svg.PICTURE)
-                svgTint = if (t.svg.isPresent(r, NveModuleTables.Svg.TINT)) t.svg.color(r, NveModuleTables.Svg.TINT) else null
-                svg = if (prev?.svg != null && prev.svgResource == svgResource && reusable(svgResource)) {
-                    prev.svg
-                } else {
-                    flatOf(if (svgResource == 0) null else resources.resource(svgResource), SvgPicture.KIND)
-                }
-            }
             NveNodeKind.SCROLL -> {
                 val r = s.rowOf(t.scroll, i)
                 scrollAxes = t.scroll!!.u32(r, NveTables.Scroll.AXES)
@@ -322,8 +334,7 @@ object NveSceneCapture {
             box = box(s, t, i), semantics = semantics(s, t, i, SceneSemantics.disabled(s, t, i)),
             pressable = SceneSemantics.pressable(s, t, i), children = children(s, t, i),
             text = text, textStyle = textStyle, runs = runs, input = input, image = image, imageFit = imageFit,
-            imageResource = imageResource, drawList = drawList, drawListResource = drawListResource,
-            svg = svg, svgResource = svgResource, svgTint = svgTint, scrollAxes = scrollAxes,
+            imageResource = imageResource, componentSlot = compSlot, component = component, scrollAxes = scrollAxes,
             overscrollBehaviorX = overscrollBehaviorX, overscrollBehaviorY = overscrollBehaviorY,
             requestedScrollSeq = requestedScrollSeq, scrollOffset = scrollOffset,
             scrollContentWidth = scrollContentWidth, scrollContentHeight = scrollContentHeight,
@@ -342,11 +353,6 @@ object NveSceneCapture {
         return src.url?.let { NveImage.Url(it) }
     }
 
-    /** Flat module bytes (draw list, svg picture) copied out of the frame when `res` is of `kind`. */
-    private fun flatOf(res: NveResource?, kind: Key64): ByteArray? =
-        if (res == null || res.kind != kind) null else copy(res.bytes)
-
-    private fun copy(b: ByteBuffer): ByteArray = ByteArray(b.remaining()).also { b.duplicate().get(it) }
     private fun box(s: SceneReader, t: Tables, i: Int): NveBox {
         val displayNone = SceneSemantics.displayNone(s, i)
         val r = s.rowOf(t.visual, i)

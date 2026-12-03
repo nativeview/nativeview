@@ -8,7 +8,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.RectF;
 import dev.nve.host.Xxh64;
-import dev.nve.host.generated.NveChartSpec;
+import dev.nve.modules.charts.generated.NveChartSpec;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;

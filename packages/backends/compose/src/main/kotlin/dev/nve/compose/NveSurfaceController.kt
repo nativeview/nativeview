@@ -253,10 +253,11 @@ fun rememberNveSurfaceController(
     source: NveSource,
     surfaceId: Int = 1,
     hostFactory: ((surfaceId: Int, widthDp: Float, heightDp: Float, density: Float, ownerThread: Executor) -> NveRuntimeHost)? = null,
+    components: NveComposeComponentRegistry = NveComposeComponentRegistry.EMPTY,
 ): NveSurfaceController {
     val context = LocalContext.current
     val density = LocalDensity.current.density.let { if (it > 0f) it else 1f }
-    val controller = remember(surfaceId, hostFactory) {
+    val controller = remember(surfaceId, components, hostFactory) {
         val metrics = context.resources.displayMetrics
         val wDp = if (metrics.widthPixels > 0) metrics.widthPixels / density else 412f
         val hDp = if (metrics.heightPixels > 0) metrics.heightPixels / density else 915f
@@ -264,7 +265,7 @@ fun rememberNveSurfaceController(
         val executor = Executor { main.post(it) }
         val host = hostFactory?.invoke(surfaceId, wDp, hDp, density, executor)
             ?: NativeRuntimeHost(surfaceId, wDp, hDp, density, executor)
-        NveSurfaceController(host)
+        NveSurfaceController(host, components)
     }
     DisposableEffect(controller) {
         onDispose { controller.close() }
@@ -281,7 +282,10 @@ fun rememberNveSurfaceController(
  * measurement, and thin host-bridge entry points. Use on the main thread (except cross-thread host
  * completion/push/channel helpers).
  */
-class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
+class NveSurfaceController(
+    private val host: NveRuntimeHost,
+    val components: NveComposeComponentRegistry = NveComposeComponentRegistry.EMPTY,
+) : AutoCloseable {
     val scene = NveSceneState()
 
     /**
@@ -321,7 +325,7 @@ class NveSurfaceController(private val host: NveRuntimeHost) : AutoCloseable {
     private val scratchWriter = BinWriter()
 
     init {
-        host.setFrameListener { reader, resources -> NveSceneCapture.capture(reader, resources, scene) }
+        host.setFrameListener { reader, resources -> NveSceneCapture.capture(reader, resources, scene, components) }
     }
 
     private fun dispatchEmittedBatch(batchBytes: ByteArray) {

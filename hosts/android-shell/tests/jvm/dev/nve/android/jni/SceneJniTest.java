@@ -1,6 +1,5 @@
 package dev.nve.android.jni;
 
-import dev.nve.host.DrawList;
 import dev.nve.host.FieldSpec;
 import dev.nve.host.ImageSource;
 import dev.nve.host.Key64;
@@ -11,9 +10,10 @@ import dev.nve.host.RuntimeSurface;
 import dev.nve.host.SceneSemantics;
 import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveJniFrame;
-import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
+import dev.nve.modules.canvas.DrawList;
+import dev.nve.modules.canvas.generated.NveCanvasTables;
 import java.nio.ByteBuffer;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -118,7 +118,7 @@ public final class SceneJniTest {
         final ByteBuffer draw = NativeRuntime.resource(h, fx.id("canvas_res"), kf);
         c.that(draw != null && draw.capacity() > 0 && kf[0] == DRAW_LIST_KIND.value(), "draw list resource (module kind mirrored raw)");
         assertLiveFillRect(c, draw, 0f, 0f, 120f, 40f, 30, 41, 59, 255, "showcase_1 draw list");
-        c.eq(table(s, NveModuleTables.Canvas.KEY).u32(row(s, NveModuleTables.Canvas.KEY, fx.id("canvas")), NveModuleTables.Canvas.DRAW_LIST),
+        c.eq(table(s, NveCanvasTables.Canvas.KEY).u32(row(s, NveCanvasTables.Canvas.KEY, fx.id("canvas")), NveCanvasTables.Canvas.DRAW_LIST),
                 fx.id("canvas_res"), "canvas draw list id");
         c.that(NativeRuntime.resource(h, 0, kf) == null && NativeRuntime.resource(h, 9999, kf) == null, "missing resources");
         final ByteBuffer again = NativeRuntime.resource(h, fx.id("logo_res"), null);
@@ -398,7 +398,7 @@ public final class SceneJniTest {
         final byte[] after = new byte[d4 == null ? 0 : d4.remaining()];
         if (d4 != null) d4.get(after);
         c.that(before.length > 0 && !java.util.Arrays.equals(before, after), "the same id carries new draw-list bytes");
-        c.eq(table(s, NveModuleTables.Canvas.KEY).u32(row(s, NveModuleTables.Canvas.KEY, fx.id("canvas")), NveModuleTables.Canvas.DRAW_LIST),
+        c.eq(table(s, NveCanvasTables.Canvas.KEY).u32(row(s, NveCanvasTables.Canvas.KEY, fx.id("canvas")), NveCanvasTables.Canvas.DRAW_LIST),
                 eph, "canvas row points at the ephemeral id");
         scene.release();
     }
@@ -453,7 +453,10 @@ public final class SceneJniTest {
         c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("title"))), SceneSemantics.Kind.TEXT, "title kind");
         c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("input"))), SceneSemantics.Kind.INPUT, "input kind");
         c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("image"))), SceneSemantics.Kind.IMAGE, "image kind");
-        c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("canvas"))), SceneSemantics.Kind.CANVAS, "canvas kind");
+        final int canvasIdx = s.resolve(fx.id("canvas"));
+        c.eq(SceneSemantics.kindOf(s, t, canvasIdx), SceneSemantics.Kind.CONTAINER, "canvas is a module-owned container kind");
+        c.that(s.primaryTable(canvasIdx) != null && s.primaryTable(canvasIdx).key().equals(NveCanvasTables.Canvas.KEY),
+                "canvas claims primary_slot via nve.canvas");
         c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("scroll"))), SceneSemantics.Kind.SCROLL, "scroll kind");
         c.eq(SceneSemantics.kindOf(s, t, s.resolve(fx.id("column"))), SceneSemantics.Kind.CONTAINER, "column kind");
         c.that(SceneSemantics.pressable(s, t, s.resolve(fx.id("button"))), "button is pressable");

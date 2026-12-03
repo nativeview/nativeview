@@ -4,7 +4,7 @@ import dev.nve.host.Rgba;
 import dev.nve.host.SceneReader;
 import dev.nve.host.TableReader;
 import dev.nve.host.Xxh64;
-import dev.nve.host.generated.NveChartSpec;
+import dev.nve.modules.charts.generated.NveChartSpec;
 import dev.nve.modules.charts.generated.NveChartsTables;
 import java.nio.Buffer;
 import java.nio.ByteBuffer;

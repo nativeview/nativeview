@@ -1,8 +1,5 @@
 package dev.nve.android
 
-import android.graphics.Bitmap
-import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Color as AndroidColor
 import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
@@ -13,10 +10,8 @@ import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
-import dev.nve.host.DrawList
 import dev.nve.host.ImageSource
 import dev.nve.host.generated.NveAbi
-import dev.nve.host.generated.NveModuleTables
 import dev.nve.host.generated.NveTables
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -323,57 +318,5 @@ class NveSceneRendererTest : RendererTestBase() {
         assertEquals("unrelated dirty ids touch nothing", listOf(9, 9), host.resourceCalls)
         apply(scene(5).also { it.dirty = intArrayOf(8); it.dirtyResources.add(9) })
         assertEquals("a dirty image showing a dirty resource decodes once", listOf(9, 9, 9), host.resourceCalls)
-
-        // Canvas node: FlatResource draw list paints, dirty rewrite updates it, foreign kind clears it.
-        fun fillRectDrawList(rgba: Int): ByteBuffer = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(1).putInt(DrawList.OP_FILL_RECT).putFloat(0f).putFloat(0f).putFloat(16f).putFloat(16f).putInt(rgba)
-            .also { it.flip() }
-        fun canvasScene(frameId: Long): TestScene = TestScene(frameId = frameId, epoch = 2)
-            .node(2, 1, 0f, 0f, 16f, 16f)
-            .also { it.set(it.table(NveModuleTables.Canvas.KEY, NveModuleTables.Canvas.WORDS), 2, NveModuleTables.Canvas.DRAW_LIST, 12) }
-        fun sample(v: View): Int = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888).let { bmp ->
-            layout(v, 16, 16)
-            v.draw(AndroidCanvas(bmp))
-            bmp.getPixel(8, 8)
-        }
-        host.resources[12] = fillRectDrawList(0xFF0000FF.toInt()) // red in RGBA wire order
-        host.resourceKinds[12] = DrawList.KIND
-        apply(canvasScene(1))
-        val canvasView = view(canvasScene(1), 2) as NveCanvasView
-        assertEquals("canvas paints FlatResource FillRect", AndroidColor.RED, sample(canvasView))
-        host.resources[12] = fillRectDrawList(0xFFFF0000.toInt()) // blue in RGBA wire order
-        apply(canvasScene(2).also { it.dirty = intArrayOf(); it.dirtyResources.add(12) })
-        assertEquals("dirty draw-list resource rebinds canvas", AndroidColor.BLUE, sample(canvasView))
-        host.resourceKinds[12] = ImageSource.KIND
-        apply(canvasScene(3).also { it.dirty = intArrayOf(); it.dirtyResources.add(12) })
-        assertEquals("foreign resource kind clears canvas", 0, sample(canvasView))
-
-        // Android NveCanvasView caps nested clip depth at 64 with overflow tracking.
-        val deepOps = DrawList.MAX_CLIP_DEPTH + 2 + 2 + 1 + 1 + 1
-        val deepBuf = ByteBuffer.allocate(DrawList.HEADER_SIZE + (DrawList.MAX_CLIP_DEPTH + 2) * 20 + 3 * 4 + 2 * 24)
-            .order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(deepOps)
-        repeat(DrawList.MAX_CLIP_DEPTH - 1) {
-            deepBuf.putInt(DrawList.OP_CLIP_RECT).putFloat(0f).putFloat(0f).putFloat(16f).putFloat(16f)
-        }
-        deepBuf.putInt(DrawList.OP_CLIP_RECT).putFloat(0f).putFloat(0f).putFloat(6f).putFloat(6f)
-            .putInt(DrawList.OP_CLIP_RECT).putFloat(0f).putFloat(0f).putFloat(2f).putFloat(2f)
-            .putInt(DrawList.OP_CLIP_RECT).putFloat(0f).putFloat(0f).putFloat(1f).putFloat(1f)
-            .putInt(DrawList.OP_RESTORE_CLIP)
-            .putInt(DrawList.OP_RESTORE_CLIP)
-            .putInt(DrawList.OP_FILL_RECT).putFloat(0f).putFloat(0f).putFloat(16f).putFloat(16f).putInt(0xFF0000FF.toInt())
-            .putInt(DrawList.OP_RESTORE_CLIP)
-            .putInt(DrawList.OP_FILL_RECT).putFloat(10f).putFloat(10f).putFloat(4f).putFloat(4f).putInt(0xFFFF0000.toInt())
-            .also { it.flip() }
-        canvasView.setDrawList(deepBuf)
-        val bmp = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
-        val c = AndroidCanvas(bmp)
-        val beforeSaves = c.saveCount
-        layout(canvasView, 16, 16)
-        canvasView.draw(c)
-        assertEquals("canvas saveCount balanced after 66 nested clips", beforeSaves, c.saveCount)
-        assertEquals("inside clip #64", AndroidColor.RED, bmp.getPixel(3, 3))
-        assertEquals("clip #64 stays active after 2 overflow restores", 0, bmp.getPixel(8, 8))
-        assertEquals("3rd restore pops clip #64", AndroidColor.BLUE, bmp.getPixel(12, 12))
     }
 }

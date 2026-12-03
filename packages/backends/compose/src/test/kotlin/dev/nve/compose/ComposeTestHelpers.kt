@@ -15,8 +15,12 @@ typealias SvgFixture = AndroidSvgFixture
 fun NveSceneState.at(id: Int): NveNode = this[id] ?: error("no node ${Integer.toHexString(id)}")
 
 /** Applies [scene]'s frame to [into] (a fresh state by default) and returns it. */
-fun capture(scene: TestScene, resources: NveResourceLookup, into: NveSceneState = NveSceneState()): NveSceneState =
-    into.also { NveSceneCapture.capture(scene.reader(), resources, it) }
+fun capture(
+    scene: TestScene,
+    resources: NveResourceLookup,
+    into: NveSceneState = NveSceneState(),
+    components: NveComposeComponentRegistry = NveComposeComponentRegistry.EMPTY,
+): NveSceneState = into.also { NveSceneCapture.capture(scene.reader(), resources, it, components) }
 
 /** True when this `NVEV` v2 batch holds `(table, event)` at [index]. */
 fun EventRingReader.isEvent(table: Key64, event: Int, index: Int = 0): Boolean =

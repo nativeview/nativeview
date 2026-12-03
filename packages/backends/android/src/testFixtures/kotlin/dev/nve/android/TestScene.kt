@@ -6,7 +6,6 @@ import dev.nve.host.Key64
 import dev.nve.host.PackedSceneBuilder
 import dev.nve.host.PackedTable
 import dev.nve.host.SceneReader
-import dev.nve.host.generated.NveModuleTables
 import dev.nve.host.generated.NveTables
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -45,11 +44,18 @@ class TestScene(capacity: Int = 16, var frameId: Long = 1L, var epoch: Int = 0) 
         return this
     }
 
-    /** The table with [key], with the storage its generated descriptor declares. */
-    fun table(key: Key64, words: Int): PackedTable = tables.getOrPut(key) {
-        val dense = NveTables.all().firstOrNull { it.key == key }?.dense
-            ?: NveModuleTables.all().firstOrNull { it.key == key }?.dense
-            ?: error("no generated table $key")
+    /** Sets `NveNodeRow.primary_slot` for node [index] (matching Rust `NodeStore` realization priority). */
+    fun primary(index: Int, slot: Int): TestScene {
+        builder.primary(index, slot)
+        return this
+    }
+
+    /** The table with [key], using core descriptor density or sparse storage for module tables. */
+    fun table(
+        key: Key64,
+        words: Int,
+        dense: Boolean = NveTables.all().firstOrNull { it.key == key }?.dense ?: false,
+    ): PackedTable = tables.getOrPut(key) {
         builder.table(key, tables.size, words, dense)
     }
 

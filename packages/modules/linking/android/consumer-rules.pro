@@ -7,3 +7,7 @@
     static int openUrlFromNative(byte[]);
     static int canOpenUrlFromNative(byte[]);
 }
+
+# Keep Direct-FFI bridge & registration intact under R8/ProGuard.
+-keep class dev.nve.hybrid.LinkingHostBridge { native <methods>; }
+-keep class dev.nve.hybrid.LinkingHostRegistration { *; }

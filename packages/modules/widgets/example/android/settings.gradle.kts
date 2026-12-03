@@ -17,6 +17,7 @@ dependencyResolutionManagement {
 rootProject.name = "nve-widgets-demo-android"
 
 includeBuild("../../../../core/host-java")
+includeBuild("../../../../backends/android")
 includeBuild("../../../svg/android") {
     name = "nve-svg-android"
 }

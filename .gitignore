@@ -29,6 +29,11 @@ packages/modules/*/dart/build/
 packages/modules/*/android/.gradle/
 packages/modules/*/android/.kotlin/
 packages/modules/*/android/build/
+packages/modules/*/android/local.properties
+packages/modules/*/compose/.gradle/
+packages/modules/*/compose/.kotlin/
+packages/modules/*/compose/build/
+packages/modules/*/compose/local.properties
 **/*.o
 **/*.a
 **/*.dylib

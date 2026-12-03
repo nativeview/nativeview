@@ -1,7 +1,6 @@
 package dev.nve.host;
 
 import dev.nve.host.generated.NveAbi;
-import dev.nve.host.generated.NveModuleTables;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
 import java.nio.ByteBuffer;
@@ -16,8 +15,6 @@ final class GeneratedTest {
 
     static void run(Check c) {
         for (NveTables.Info t : NveTables.all()) table(c, t.key, t.name, t.words, t.fields());
-        c.that(NveModuleTables.all().length > 0, "capability-module tables are generated");
-        for (NveModuleTables.Info t : NveModuleTables.all()) table(c, t.key, t.name, t.words, t.fields());
         c.eq(NveRuntimeAbi.STATUS_OK, 0, "NveRuntimeStatus values are STATUS_*");
         c.eq(NveAbi.MOD_INVALID_ARG, -4, "NveModStatus.InvalidArg is -4 (not STATUS_INVALID_ARG == +1)");
         c.that(NveAbi.MOD_INVALID_ARG != NveRuntimeAbi.STATUS_INVALID_ARG,

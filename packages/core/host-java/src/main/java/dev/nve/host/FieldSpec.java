@@ -20,7 +20,7 @@ public final class FieldSpec {
     public final boolean inherits;
 
     /**
-     * Full 8-argument descriptor matching generated {@code NveTables} / {@code NveModuleTables}.
+     * Full 8-argument descriptor matching generated {@code NveTables} and per-module table mirrors.
      * Throws {@link IllegalArgumentException} unless every index, bit range, optionality encoding,
      * and inheritance flag is well-formed within a 32-word row.
      */

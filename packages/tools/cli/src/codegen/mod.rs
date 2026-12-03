@@ -274,13 +274,17 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
             .map_err(|e| format!("module table codegen failed: {e}"))?,
     );
     files.extend(
-        nve_codegen::generate_java_host_files(ALL_MODULE_TABLES, CORE_TABLE_DESCS)
+        nve_codegen::generate_java_host_files()
             .map_err(|e| format!("Java host codegen failed: {e}"))?,
     );
     for codec in REGISTERED_FLAT_OP_CODECS {
         files.extend(
-            nve_codegen::generate_flat_op_codec_files_for_module(codec.desc, Some(codec.cap_dir))
-                .map_err(|e| format!("{} flat-op codec codegen failed: {e}", codec.label))?,
+            nve_codegen::generate_flat_op_codec_files_for_module(
+                codec.desc,
+                codec.cap_dir,
+                codec.java_package,
+            )
+            .map_err(|e| format!("{} flat-op codec codegen failed: {e}", codec.label))?,
         );
     }
     files.extend(

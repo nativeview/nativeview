@@ -1,21 +1,17 @@
-//! Java host files outside the core table set: capability-module tables (`NveModuleTables`,
-//! rendered by the shared `NveTables` template) and the golden `NVEV` v2 event-batch test vector
-//! (`nve_abi::EventBatchBuf::to_wire_bytes`).
+//! Java host files outside the core table set: the golden `NVEV` v2 event-batch test vector
+//! (`nve_abi::EventBatchBuf::to_wire_bytes`). Capability-module word tables are generated per-module
+//! into `packages/modules/<cap>/android/.../generated/Nve<Mod>Tables.java`.
 
 use std::fmt::Write as _;
 
-use nve_abi::table::TableDesc;
 use nve_abi::{
     EventBatchBuf, EventFlags, EventId, InteractionEvent, Key64, NodeId, SurfaceId, TextInputEvent,
     TimestampUs,
 };
 
-use super::tables::tables_model;
-use super::{JavaTables, module_value_sets, render};
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 
-const MAIN: &str = "packages/core/host-java/src/main/java/dev/nve/host/generated";
 const TEST: &str = "packages/core/host-java/src/test/java/dev/nve/host/generated";
 
 fn header(out: &mut String, doc: &str, class: &str) {
@@ -79,33 +75,9 @@ pub fn java_event_ring_vectors() -> GeneratedFile {
     GeneratedFile { relative_path: format!("{TEST}/EventRingVectors.java"), content: out }
 }
 
-/// `NveModuleTables.java`: the capability-module tables (`nve.canvas`, ...) that core
-/// `NveTables` cannot list without a core → module edge, from the same template and validation.
-/// Value sets already emitted in `NveTables.Values` are validated for exact equality and omitted.
-pub fn java_module_tables(
-    tables: &[&TableDesc],
-    core_tables: &[&TableDesc],
-) -> Result<GeneratedFile, CodegenError> {
-    let t = tables_model(tables)?;
-    let sets = module_value_sets(&t, core_tables, true)?;
-    render(
-        &JavaTables {
-            package: "dev.nve.host.generated",
-            class: "NveModuleTables",
-            doc: "Published capability-module word tables (same shape as {@code NveTables}).",
-            tables: &t,
-            value_sets: &sets,
-        },
-        format!("{MAIN}/NveModuleTables.java"),
-    )
-}
-
 /// Every file of this module.
-pub fn generate_java_host_files(
-    module_tables: &[&TableDesc],
-    core_tables: &[&TableDesc],
-) -> Result<Vec<GeneratedFile>, CodegenError> {
-    Ok(vec![java_module_tables(module_tables, core_tables)?, java_event_ring_vectors()])
+pub fn generate_java_host_files() -> Result<Vec<GeneratedFile>, CodegenError> {
+    Ok(vec![java_event_ring_vectors()])
 }
 
 #[cfg(test)]
@@ -131,14 +103,13 @@ mod tests {
 
     #[test]
     fn files_live_in_the_generated_package_with_expected_constants() {
-        let files = generate_java_host_files(&[], &[]).expect("java host files");
+        let files = generate_java_host_files().expect("java host files");
         for f in &files {
             assert!(f.relative_path.contains("/dev/nve/host/generated/"), "{}", f.relative_path);
             assert!(f.content.contains("package dev.nve.host.generated;"));
         }
-        assert!(files[0].content.contains("public final class NveModuleTables"));
-        assert!(files[0].content.contains("public static final class Values"));
-        assert!(files[1].content.contains("public static byte[] frame()"));
+        assert_eq!(files.len(), 1);
+        assert!(files[0].content.contains("public static byte[] frame()"));
     }
 
     #[test]

@@ -122,25 +122,35 @@ public final class NveAndroidViewSurface extends FrameLayout {
 
     /** Creates an embeddable NVE surface view bound to an explicit {@code surfaceId}. */
     public NveAndroidViewSurface(Context context, int surfaceId) {
-        this(context, surfaceId, new Handler(Looper.getMainLooper()));
+        this(context, surfaceId, new NveAndroidComponentRegistry());
     }
 
-    private NveAndroidViewSurface(Context context, int surfaceId, Handler mainHandler) {
-        this(context, surfaceId, mainHandler, createNativeBackend(context, surfaceId, mainHandler));
+    /** Creates an embeddable NVE surface view bound to {@code surfaceId} and pre-registered components. */
+    public NveAndroidViewSurface(Context context, int surfaceId, NveAndroidComponentRegistry components) {
+        this(context, surfaceId, new Handler(Looper.getMainLooper()), components);
+    }
+
+    private NveAndroidViewSurface(Context context, int surfaceId, Handler mainHandler, NveAndroidComponentRegistry components) {
+        this(context, surfaceId, mainHandler, createNativeBackend(context, surfaceId, mainHandler), components);
     }
 
     /** Test-injectable constructor avoiding native {@code System.loadLibrary} under Robolectric. */
     NveAndroidViewSurface(Context context, int surfaceId, SurfaceBackend backend) {
-        this(context, surfaceId, new Handler(Looper.getMainLooper()), backend);
+        this(context, surfaceId, new Handler(Looper.getMainLooper()), backend, new NveAndroidComponentRegistry());
     }
 
-    private NveAndroidViewSurface(Context context, int surfaceId, Handler mainHandler, SurfaceBackend backend) {
+    private NveAndroidViewSurface(
+            Context context,
+            int surfaceId,
+            Handler mainHandler,
+            SurfaceBackend backend,
+            NveAndroidComponentRegistry components) {
         super(context);
         this.main = mainHandler;
         this.surfaceId = surfaceId > 0 ? surfaceId : 1;
         this.backend = backend;
         this.density = readDensity(context);
-        this.renderer = new NveSceneRenderer(context, this, density);
+        this.renderer = new NveSceneRenderer(context, this, density, components);
         this.back = new NveBackCloseRequest(context, (down, code, flags) -> sendKey(down, code, 0, flags));
         this.insetsBridge = new NveWindowInsetsBridge(this, density, (serviceId, eventId, payload) -> {
             if (!destroyed) backend.pushHostEvent(serviceId, eventId, payload);
@@ -188,6 +198,11 @@ public final class NveAndroidViewSurface extends FrameLayout {
 
     public boolean isDestroyed() {
         return destroyed;
+    }
+
+    /** Registers a pluggable {@link NveAndroidComponent} on this surface's renderer. */
+    public void registerComponent(NveAndroidComponent component) {
+        renderer.registerComponent(component);
     }
 
     /** Returns the underlying {@link RuntimeSurface}, or {@code null} when destroyed or test-backed. */

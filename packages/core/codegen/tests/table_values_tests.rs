@@ -334,10 +334,16 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
         "Dart module tables must keep module-only value sets"
     );
 
-    // 3. Java: `NveTables.java` defines `Values.ImageSampling`; `NveModuleTables.java` omits it.
-    let java_files = nve_codegen::generate_java_host_files(&[&MOD_USING_CORE_SET], CORE_TABLE_DESCS)
-        .expect("java module tables");
-    let java_mod = &java_files[0].content;
+    // 3. Java: `NveTables.java` defines `Values.ImageSampling`; per-module Java tables omit it.
+    let java_mod = nve_codegen::generate_java_module_table_file(
+        "dev.nve.modules.demo.generated",
+        "NveDemoTables",
+        &[&MOD_USING_CORE_SET],
+        CORE_TABLE_DESCS,
+        "demo/NveDemoTables.java".into(),
+    )
+    .expect("java module tables")
+    .content;
     assert!(
         !java_mod.contains("class ImageSampling"),
         "Java module tables must omit core-shared Values.ImageSampling"
@@ -393,7 +399,17 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
             )
             .map(|_| ()),
         ),
-        ("java", nve_codegen::generate_java_host_files(&[&MOD_CONFLICTING_CORE_SET], CORE_TABLE_DESCS).map(|_| ())),
+        (
+            "java",
+            nve_codegen::generate_java_module_table_file(
+                "dev.nve.modules.bad.generated",
+                "NveBadTables",
+                &[&MOD_CONFLICTING_CORE_SET],
+                CORE_TABLE_DESCS,
+                "bad/NveBadTables.java".into(),
+            )
+            .map(|_| ()),
+        ),
     ] {
         match res {
             Err(CodegenError::Validation(m)) => assert!(

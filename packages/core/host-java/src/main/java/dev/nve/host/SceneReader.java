@@ -400,6 +400,16 @@ public final class SceneReader {
         return (word & (1 << (slot & 31))) != 0;
     }
 
+    /** Low 64 bits (slots {@code 0..63}) of live node {@code index}'s 128-bit table membership bitset. */
+    public long tableSetLo(int index) {
+        return rows.getLong(rowAt(index, NveRuntimeAbi.NODE_ROW_OFFSET_TABLE_SET));
+    }
+
+    /** High 64 bits (slots {@code 64..127}) of live node {@code index}'s 128-bit table membership bitset. */
+    public long tableSetHi(int index) {
+        return rows.getLong(rowAt(index, NveRuntimeAbi.NODE_ROW_OFFSET_TABLE_SET + 8));
+    }
+
     private int rowU8(int index, int offset) {
         return rows.get(rowAt(index, offset)) & 0xFF;
     }

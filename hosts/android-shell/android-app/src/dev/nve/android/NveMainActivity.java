@@ -18,6 +18,8 @@ import android.widget.TextView;
 
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.linking.ActivityLinking;
+import dev.nve.modules.canvas.NveCanvasAndroidComponent;
+import dev.nve.modules.svg.NveSvgAndroidComponent;
 
 /**
  * Standalone zero-Gradle Activity hosting an NVE app on native Android Views through
@@ -45,20 +47,15 @@ public final class NveMainActivity extends Activity {
         linking = ActivityLinking.onCreate(this, savedInstanceState, pair == null ? launchIntent : null);
 
         surfaceView = new NveAndroidViewSurface(this, linking.surfaceId());
+        surfaceView.registerComponent(new NveSvgAndroidComponent());
+        surfaceView.registerComponent(new NveCanvasAndroidComponent());
         surfaceView.setBackgroundColor(Color.rgb(15, 23, 42));
         surfaceView.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         setContentView(surfaceView);
 
-        final int status;
-        final String what;
-        if (pair != null) {
-            what = pair[0];
-            status = surfaceView.pair(pair[0], pair[1]);
-        } else {
-            what = getApplicationInfo().nativeLibraryDir + "/libnve_app.so";
-            status = surfaceView.attachApp(what, false);
-        }
+        final String what = pair != null ? pair[0] : getApplicationInfo().nativeLibraryDir + "/libnve_app.so";
+        final int status = pair != null ? surfaceView.pair(what, pair[1]) : surfaceView.attachApp(what, false);
         if (status != NveRuntimeAbi.STATUS_OK) {
             final String err = surfaceView.lastError();
             Log.e(TAG, "Failed to start " + what + ": " + err);

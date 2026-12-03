@@ -41,6 +41,35 @@ final class TableSceneTest {
         optional64AndGridLine(c);
         denseTable(c);
         sparseAndInvalid(c);
+        slotRegistry(c);
+    }
+
+    static void slotRegistry(Check c) {
+        final Key64 compKey = Key64.of("nve.test.slot_comp");
+        final Key64 otherKey = Key64.of("nve.test.other");
+        final PackedSceneBuilder b = new PackedSceneBuilder(5, 1L, 1);
+        b.node(2, 1, 0f, 0f, 10f, 10f).node(3, 1, 0f, 0f, 10f, 10f).node(4, 1, 0f, 0f, 10f, 10f);
+        b.table(otherKey, 0, 1, false).row(2);
+        final PackedTable compTbl = b.table(compKey, 1, 1, false);
+        compTbl.row(3);
+        compTbl.row(4);
+        b.primary(3, 1); // node 3 claims primary_slot = 1; node 4 has PRIMARY_SLOT_NONE + tableSet bit 1
+        final SceneReader s = new SceneReader().attach(b.header(), b.slabs());
+        final SlotRegistry<String> reg = new SlotRegistry<>();
+        c.that(reg.isEmpty() && reg.size() == 0, "empty SlotRegistry");
+        reg.register(compKey, "comp");
+        c.that(!reg.isEmpty() && reg.size() == 1, "registered SlotRegistry");
+        c.that(reg.bind(s), "first bind resolves active slots");
+        c.that(!reg.bind(s), "steady-frame bind is a no-op");
+        c.eq(reg.activeCount(), 1, "one active slot");
+        c.eq(reg.activeSlot(0), 1, "active slot index");
+        c.eq(reg.atSlot(1), "comp", "O(1) slot lookup");
+        c.eq(reg.resolveSlot(s, 1), -1, "root plain node misses");
+        c.eq(reg.resolveSlot(s, 2), -1, "unregistered table node misses");
+        c.eq(reg.resolveSlot(s, 3), 1, "primarySlot hits O(1)");
+        c.eq(reg.resolveSlot(s, 4), 1, "tableSet fallback hits when primarySlot is NONE");
+        c.eq(s.tableSetLo(4) & (1L << 1), 1L << 1, "SceneReader.tableSetLo exposes table bit");
+        c.eq(s.tableSetHi(4), 0L, "SceneReader.tableSetHi is 0 for low slots");
     }
 
     static void hardening(Check c) {

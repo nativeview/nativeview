@@ -6,7 +6,7 @@ import dev.nve.host.PackedSceneBuilder;
 import dev.nve.host.PackedTable;
 import dev.nve.host.SceneReader;
 import dev.nve.host.Xxh64;
-import dev.nve.host.generated.NveChartSpec;
+import dev.nve.modules.charts.generated.NveChartSpec;
 import dev.nve.modules.charts.generated.NveChartsTables;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;

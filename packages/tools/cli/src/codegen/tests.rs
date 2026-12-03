@@ -86,18 +86,27 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     ] {
         assert!(tmp.join(vectors).is_file(), "missing {vectors}");
     }
+    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveModuleTables.java").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveSvgPicture.java").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveDrawList.java").exists());
+    assert!(!tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveChartSpec.java").exists());
     assert!(!tmp.join("packages/core/host-swift/Sources/NveHost/NveModuleTables.generated.swift").exists());
     assert!(!tmp.join("packages/core/host-dart/lib/src/generated/nve_module_tables.generated.dart").exists());
-    assert!(tmp.join("packages/modules/svg/apple/Sources/NveSvgApple/NveSvgTables.generated.swift").exists());
-    assert!(tmp.join("packages/modules/canvas/apple/Sources/NveCanvasApple/NveCanvasTables.generated.swift").exists());
     assert!(!tmp.join("packages/core/host-dart/lib/nve_draw_list.generated.dart").exists());
     assert!(!tmp.join("packages/core/host-dart/lib/nve_svg_picture.generated.dart").exists());
+    assert!(tmp.join("packages/modules/svg/apple/Sources/NveSvgApple/NveSvgTables.generated.swift").exists());
+    assert!(tmp.join("packages/modules/canvas/apple/Sources/NveCanvasApple/NveCanvasTables.generated.swift").exists());
     assert!(tmp.join("packages/modules/svg/dart/lib/src/nve_svg_tables.generated.dart").exists());
     assert!(tmp.join("packages/modules/svg/dart/lib/src/nve_svg_picture.generated.dart").exists());
     assert!(tmp.join("packages/modules/canvas/dart/lib/src/nve_canvas_tables.generated.dart").exists());
     assert!(tmp.join("packages/modules/canvas/dart/lib/src/nve_draw_list.generated.dart").exists());
+    assert!(tmp.join("packages/modules/svg/android/src/main/java/dev/nve/modules/svg/generated/NveSvgTables.java").exists());
+    assert!(tmp.join("packages/modules/svg/android/src/main/java/dev/nve/modules/svg/generated/NveSvgPicture.java").exists());
+    assert!(tmp.join("packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveCanvasTables.java").exists());
+    assert!(tmp.join("packages/modules/canvas/android/src/main/java/dev/nve/modules/canvas/generated/NveDrawList.java").exists());
     assert!(tmp.join("packages/modules/charts/apple/Sources/NveChartsApple/NveChartsTables.generated.swift").exists());
     assert!(tmp.join("packages/modules/charts/android/src/main/java/dev/nve/modules/charts/generated/NveChartsTables.java").exists());
+    assert!(tmp.join("packages/modules/charts/android/src/main/java/dev/nve/modules/charts/generated/NveChartSpec.java").exists());
     assert!(tmp.join("packages/modules/charts/dart/lib/src/nve_charts_tables.generated.dart").exists());
     assert!(tmp.join("packages/modules/charts/ts/nve_charts_tables.generated.ts").exists());
     assert!(tmp.join("packages/modules/widgets/apple/Sources/NveWidgetsProviderApple/NveWidgetsTables.generated.swift").exists());
