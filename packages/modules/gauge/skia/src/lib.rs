@@ -5,7 +5,7 @@
 
 #![cfg_attr(doctest, doc = include_str!("../README.md"))]
 
-use nve_backend_skia::{PluginCanvas, SkiaTableSystem};
+use nve_backend_skia::{PluginCanvas, PluginTextStyle, SkiaTableSystem};
 use nve_gauge::Gauge;
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
 use skia_safe::{ClipOp, Color, Paint, PaintCap, PaintStyle, RRect, Rect};
@@ -60,6 +60,17 @@ impl SkiaTableSystem for GaugeSkiaSystem {
                 let oval = Rect::from_ltrb(cx - radius, cy - radius, cx + radius, cy + radius);
                 stroke.set_color(fg_color);
                 canvas.draw_arc(oval, -90.0, frac * 360.0, false, &stroke);
+            }
+            let vt = row.value_text();
+            if !vt.is_empty() {
+                let text_style = PluginTextStyle {
+                    font_size: (diameter * 0.25).clamp(8.0, 28.0),
+                    font_weight: 600,
+                    color: target.inherited_text_color(),
+                    monospace: false,
+                };
+                let (tw, th) = target.measure_text(vt, text_style);
+                target.draw_text(vt, (w - tw) * 0.5, (h - th) * 0.5, text_style);
             }
             true
         } else {

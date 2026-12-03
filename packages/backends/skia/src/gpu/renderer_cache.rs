@@ -20,8 +20,7 @@ use super::paragraph_blob::{CachedParagraphBlobs, MAX_PARAGRAPH_BLOBS, MAX_PARAG
 use super::shadow_geometry::{ShadowNineSliceKey, ShadowNineSlicePlan};
 use super::skia_graphics::GradientScratch;
 use super::text_blob::{
-    build_transient_text_blob, get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob,
-    TextBlobKey, TypefaceBacking,
+    get_or_build_text_blob, BaseTypefaceEntry, CachedTextBlob, TextBlobKey, TypefaceBacking,
 };
 use super::plugin_pictures::PluginPictureCache;
 use crate::image_cache::{DecodedImage, ImageSlot};
@@ -110,7 +109,7 @@ pub(crate) struct SkiaRendererCaches {
     pub(crate) plugins: PluginPictureCache,
     mask_filters: SlabLru<u32, MaskFilter, FastBuildHasher>,
     pub(super) shadow_tiles: SlabLru<ShadowNineSliceKey, Image, FastBuildHasher>,
-    shaped_scratch: SkiaShapedRuns,
+    pub(crate) shaped_scratch: SkiaShapedRuns,
     pub(crate) para_shaped_scratch: SkiaShapedParagraph,
     pub(crate) grad_scratch: GradientScratch,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
@@ -303,35 +302,6 @@ impl SkiaRendererCaches {
             align_width,
             &mut self.stats.text_blob_hits,
             &mut self.stats.text_blob_misses,
-            &mut self.stats.typeface_hits,
-            &mut self.stats.typeface_misses,
-        )
-    }
-
-    /// Shapes a one-shot `TextBlob` bypassing `text_blobs` and its hit/miss telemetry.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn build_transient_text_blob(
-        &mut self,
-        font_mgr: &FontMgr,
-        text_engine: &CosmicTextEngine,
-        text: &str,
-        font_size: f32,
-        font_weight: u16,
-        text_align: TextAlign,
-        wrap_width: Option<f32>,
-        align_width: f32,
-    ) -> Option<TextBlob> {
-        build_transient_text_blob(
-            font_mgr,
-            text_engine,
-            &mut self.base_typefaces,
-            &mut self.shaped_scratch,
-            text,
-            font_size,
-            font_weight,
-            text_align,
-            wrap_width,
-            align_width,
             &mut self.stats.typeface_hits,
             &mut self.stats.typeface_misses,
         )

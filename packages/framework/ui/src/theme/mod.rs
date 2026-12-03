@@ -20,6 +20,7 @@ use dioxus_signals::{ReadableExt, Signal, WritableExt};
 use nve_abi::ColorRgba;
 
 pub use lch::{apca_contrast, composite, relative_luminance, wcag_contrast, with_alpha, Oklch};
+pub use nve_charts::ChartPalette;
 pub use presets::{AppBrand, Appearance, Theme, ThemeConfig, ThemeMode};
 pub use scale::{Accent, Polarity, Scale, Tone};
 pub use tokens::{

@@ -61,3 +61,51 @@ fn circular_and_linear_gauges_paint_pixels_with_zero_allocs() {
     let zero = PluginCanvas::new(csurf.canvas(), 0.0, 64.0, Rgba::WHITE);
     assert!(!GaugeSkiaSystem.paint(&store, circ, &zero));
 }
+
+#[test]
+fn circular_gauge_paints_centered_value_text() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let plain = tx.create();
+    let labeled = tx.create();
+    tx.edit::<Gauge>(plain)
+        .value(0.5)
+        .min(0.0)
+        .max(1.0)
+        .style(GaugeStyle::Circular)
+        .tint(Some(Rgba::rgb(255, 0, 0)));
+    tx.edit::<Gauge>(labeled)
+        .value(0.5)
+        .min(0.0)
+        .max(1.0)
+        .style(GaugeStyle::Circular)
+        .value_text("50%")
+        .tint(Some(Rgba::rgb(255, 0, 0)));
+    tx.set_children(NodeId::ROOT, &[plain, labeled]);
+    tx.commit_into(&mut ChangeSet::default());
+
+    let paint_center_lit_pixels = |node: NodeId| -> usize {
+        let mut surf = CpuSkiaSurface::new_with_scale(96, 96, 1.0).expect("cpu surface");
+        surf.canvas().clear(Color::BLACK);
+        let target = PluginCanvas::new(surf.canvas(), 96.0, 96.0, Rgba::WHITE);
+        assert!(GaugeSkiaSystem.paint(&store, node, &target));
+        let mut buf = PixelBuffer::new(96, 96);
+        surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+        let mut lit = 0usize;
+        for y in 30..66 {
+            for x in 30..66 {
+                let (r, g, b) = buf.get_rgb(x, y).expect("center px");
+                if r > 32 && g > 32 && b > 32 {
+                    lit += 1;
+                }
+            }
+        }
+        lit
+    };
+
+    assert_eq!(paint_center_lit_pixels(plain), 0, "unlabeled circular gauge center stays empty");
+    assert!(
+        paint_center_lit_pixels(labeled) > 20,
+        "circular gauge with value_text must paint visible centered text pixels"
+    );
+}

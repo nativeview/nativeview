@@ -64,6 +64,9 @@ members = [
     "packages/modules/canvas",
     "packages/modules/canvas/skia",
     "packages/modules/canvas/web",
+    "packages/modules/charts",
+    "packages/modules/charts/skia",
+    "packages/modules/charts/web",
     "packages/modules/clipboard",
     "packages/modules/clipboard/web",
     "packages/modules/date-text",
@@ -205,6 +208,9 @@ nve-camera-web = { version = "0.1.0", path = "packages/modules/camera/web" }
 nve-canvas = { version = "0.1.0", path = "packages/modules/canvas" }
 nve-canvas-skia = { version = "0.1.0", path = "packages/modules/canvas/skia" }
 nve-canvas-web = { version = "0.1.0", path = "packages/modules/canvas/web" }
+nve-charts = { version = "0.1.0", path = "packages/modules/charts" }
+nve-charts-skia = { version = "0.1.0", path = "packages/modules/charts/skia" }
+nve-charts-web = { version = "0.1.0", path = "packages/modules/charts/web" }
 nve-clipboard = { version = "0.1.0", path = "packages/modules/clipboard" }
 nve-clipboard-web = { version = "0.1.0", path = "packages/modules/clipboard/web" }
 nve-date-text = { version = "0.1.0", path = "packages/modules/date-text" }

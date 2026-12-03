@@ -263,6 +263,19 @@ fn every_role_pair_meets_wcag_and_apca_in_every_preset() {
                 rep.text(&format!("{name} syntax.{yn}/{sn}"), c, bg, bar.readable);
             }
         }
+        let ch = t.charts;
+        let ch_bg = ColorRgba::from(ch.bg);
+        let ch_surf = ColorRgba::from(ch.surface);
+        for (sn, bg) in [("charts.bg", ch_bg), ("charts.surface", ch_surf)] {
+            rep.text(&format!("{name} charts.text/{sn}"), ColorRgba::from(ch.text), bg, bar.primary);
+            rep.text(&format!("{name} charts.text_muted/{sn}"), ColorRgba::from(ch.text_muted), bg, bar.secondary);
+            rep.text(&format!("{name} charts.threshold/{sn}"), ColorRgba::from(ch.threshold), bg, bar.readable);
+            rep.non_text(&format!("{name} charts.axis/{sn}"), ColorRgba::from(ch.axis), bg, bar.non_text);
+            rep.non_text(&format!("{name} charts.focus/{sn}"), ColorRgba::from(ch.focus), bg, bar.non_text);
+            for (si, sc) in ch.series.iter().enumerate() {
+                rep.text(&format!("{name} charts.series[{si}]/{sn}"), ColorRgba::from(*sc), bg, bar.readable);
+            }
+        }
     }
     assert!(rep.0.is_empty(), "{} contrast violations:\n{}", rep.0.len(), rep.0.join("\n"));
 }

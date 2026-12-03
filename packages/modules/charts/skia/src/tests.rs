@@ -1,0 +1,179 @@
+use super::*;
+use nve_abi::SurfaceId;
+use nve_backend_skia::{CpuSkiaSurface, GpuSurfaceBackend, PixelBuffer, SkiaBackend};
+use nve_charts::{
+    AxisFormat, ChartColorSlot, ChartHeatmapCell, ChartPalette, ChartReferenceLine, ChartRow,
+    ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem,
+};
+use nve_engine::{StoreBackend, Viewport};
+use nve_store::{ChangeSet, Length, NodeId, NodeStore, Rgba};
+use nve_tables::tables::Layout;
+
+nve_test_support::install_counting_allocator!();
+
+fn count_non_bg_pixels(buf: &PixelBuffer, bg: Rgba) -> usize {
+    let mut n = 0usize;
+    for y in 0..buf.height() {
+        for x in 0..buf.width() {
+            if let Some((r, g, b)) = buf.get_rgb(x, y)
+                && (r.abs_diff(bg.r()) > 6 || g.abs_diff(bg.g()) > 6 || b.abs_diff(bg.b()) > 6)
+            {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+fn paint_spec_to_buffer(spec: ChartSpec, palette: ChartPalette, w: u32, h: u32) -> PixelBuffer {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let n = tx.create();
+    tx.set_children(NodeId::ROOT, &[n]);
+    ChartRow::write(
+        &mut tx,
+        n,
+        &ChartRow {
+            spec,
+            palette,
+            title: "Test".to_owned(),
+            aria_label: "Test chart".to_owned(),
+        },
+    );
+    tx.commit_into(&mut ChangeSet::default());
+
+    let mut surf = CpuSkiaSurface::new_with_scale(w, h, 1.0).expect("cpu surface");
+    surf.canvas().clear(Color::BLACK);
+    let target = PluginCanvas::new(surf.canvas(), w as f32, h as f32, palette.text);
+    assert!(ChartSkiaSystem.paint(&store, n, &target));
+    let mut buf = PixelBuffer::new(w, h);
+    surf.copy_to_pixel_buffer(&mut buf).expect("readback");
+    buf
+}
+
+#[test]
+fn paints_bar_line_treemap_and_heatmap_with_visible_pixels() {
+    let pal = ChartPalette::DEFAULT_DARK;
+
+    let bar_buf = paint_spec_to_buffer(
+        ChartSpec::stacked_bar()
+            .show_legend(true)
+            .y_format(AxisFormat::Percent)
+            .x_labels(["Q1", "Q2", "Q3", "Q4"])
+            .series(ChartSeries::from_ys("Core", ChartColorSlot::Series0, [30.0, 45.0, 60.0, 75.0]))
+            .series(ChartSeries::from_ys("Mods", ChartColorSlot::Series1, [20.0, 25.0, 20.0, 15.0]))
+            .reference_line(ChartReferenceLine::y_threshold(80.0, "Goal")),
+        pal,
+        320,
+        180,
+    );
+    assert!(count_non_bg_pixels(&bar_buf, pal.bg) > 1000, "stacked bar must paint bars + axes");
+
+    let line_buf = paint_spec_to_buffer(
+        ChartSpec::area()
+            .show_legend(true)
+            .x_labels(["D1", "D2", "D3", "D4", "D5"])
+            .series(ChartSeries::from_ys("FPS", ChartColorSlot::Series0, [58.0, 60.0, 59.0, 60.0, 60.0]))
+            .reference_line(ChartReferenceLine::y_threshold(60.0, "60fps")),
+        pal,
+        320,
+        180,
+    );
+    assert!(count_non_bg_pixels(&line_buf, pal.bg) > 500, "area chart must paint area + line + axes");
+
+    let tree_buf = paint_spec_to_buffer(
+        ChartSpec::treemap().treemap_group(
+            ChartTreemapGroup::new("Modules", ChartColorSlot::Series0).items(vec![
+                ChartTreemapItem::new("charts", 80.0, ChartColorSlot::Series1).detail("L2"),
+                ChartTreemapItem::new("proto", 40.0, ChartColorSlot::Series2)
+                    .detail("L1")
+                    .hatched(true),
+            ]),
+        ),
+        pal,
+        320,
+        200,
+    );
+    assert!(count_non_bg_pixels(&tree_buf, pal.bg) > 2000, "treemap must paint groups, hatched tile & text");
+
+    let heat_buf = paint_spec_to_buffer(
+        ChartSpec::heatmap()
+            .x_labels(["Web", "Skia"])
+            .y_labels(["Charts", "Gauge"])
+            .heatmap_cell(ChartHeatmapCell::new(0, 0, 2.0, ChartColorSlot::Series1).label("L2"))
+            .heatmap_cell(ChartHeatmapCell::new(0, 1, 2.0, ChartColorSlot::Series1).label("L2"))
+            .heatmap_cell(ChartHeatmapCell::new(1, 0, 2.0, ChartColorSlot::Series0).label("L2"))
+            .heatmap_cell(ChartHeatmapCell::new(1, 1, 2.0, ChartColorSlot::Series0).label("L2")),
+        pal,
+        280,
+        160,
+    );
+    assert!(count_non_bg_pixels(&heat_buf, pal.bg) > 1000, "heatmap must paint cells + labels");
+}
+
+#[test]
+fn warm_frame_picture_cache_replay_incurs_zero_heap_allocs() {
+    let mut store = NodeStore::new();
+    let mut tx = store.tx();
+    let chart = tx.create();
+    tx.set_children(NodeId::ROOT, &[chart]);
+    tx.edit::<Layout>(chart)
+        .width(Length::points(320.0))
+        .height(Length::points(180.0));
+    ChartRow::write(
+        &mut tx,
+        chart,
+        &ChartRow {
+            spec: ChartSpec::line()
+                .x_labels(["A", "B", "C", "D"])
+                .series(ChartSeries::from_ys("Lat", ChartColorSlot::Series0, [10.0, 25.0, 18.0, 32.0])),
+            palette: ChartPalette::DEFAULT_DARK,
+            title: "Latency".to_owned(),
+            aria_label: "Latency".to_owned(),
+        },
+    );
+    let mut changes = ChangeSet::default();
+    tx.commit_into(&mut changes);
+
+    let mut backend = SkiaBackend::new();
+    backend.register_table_system(ChartSkiaSystem);
+    backend.set_viewport(
+        SurfaceId::ROOT,
+        Viewport {
+            width: 320.0,
+            height: 180.0,
+            scale_factor: 1.0,
+        },
+    );
+    backend.commit(&store, &changes).expect("commit");
+
+    let mut surface = CpuSkiaSurface::new_with_scale(320, 180, 1.0).expect("cpu surface");
+    let (scene, registry) = backend.scene_paint_parts();
+    // Cold frame records the chart into PluginPictureCache (exercising renderer's CosmicTextEngine).
+    surface
+        .render_scene_cached_with_plugins(
+            scene,
+            1.0,
+            nve_abi::ColorRgba::BLACK,
+            Some((&store, registry)),
+        )
+        .expect("cold render");
+    let before_hits = surface.cache_stats().plugin_hits;
+
+    // Warm frame replays cached Picture with strictly 0 heap allocations.
+    let (_, allocs) = nve_test_support::count_allocs(|| {
+        surface
+            .render_scene_cached_with_plugins(
+                scene,
+                1.0,
+                nve_abi::ColorRgba::BLACK,
+                Some((&store, registry)),
+            )
+            .expect("warm render");
+    });
+    assert_eq!(allocs, 0, "warm chart picture replay must allocate 0 bytes");
+    assert!(
+        surface.cache_stats().plugin_hits > before_hits,
+        "warm frame must hit PluginPictureCache"
+    );
+}

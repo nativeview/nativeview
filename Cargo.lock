@@ -3195,6 +3195,46 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-charts"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-codec",
+ "nve-store",
+ "nve-test-support",
+]
+
+[[package]]
+name = "nve-charts-skia"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-skia",
+ "nve-charts",
+ "nve-engine",
+ "nve-layout",
+ "nve-store",
+ "nve-tables",
+ "nve-test-support",
+ "skia-safe",
+]
+
+[[package]]
+name = "nve-charts-web"
+version = "0.1.0"
+dependencies = [
+ "criterion",
+ "nve-abi",
+ "nve-backend-web",
+ "nve-charts",
+ "nve-engine",
+ "nve-store",
+ "nve-tables",
+]
+
+[[package]]
 name = "nve-cli"
 version = "0.1.0"
 dependencies = [
@@ -3213,6 +3253,7 @@ dependencies = [
  "nve-blur",
  "nve-camera",
  "nve-canvas",
+ "nve-charts",
  "nve-clipboard",
  "nve-codegen",
  "nve-date-text",
@@ -3429,6 +3470,8 @@ dependencies = [
  "nve-canvas",
  "nve-canvas-skia",
  "nve-canvas-web",
+ "nve-charts",
+ "nve-charts-web",
  "nve-clipboard",
  "nve-clipboard-web",
  "nve-dioxus",
@@ -4177,6 +4220,7 @@ dependencies = [
  "nve-camera-skia",
  "nve-canvas",
  "nve-canvas-skia",
+ "nve-charts-skia",
  "nve-clipboard",
  "nve-desktop-menu",
  "nve-dioxus",
@@ -4586,6 +4630,7 @@ dependencies = [
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
+ "nve-charts",
  "nve-codec",
  "nve-date-text",
  "nve-dioxus",

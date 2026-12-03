@@ -145,6 +145,7 @@ pub(crate) fn sanitize_align_width(text_align: TextAlign, align_width: f32) -> f
 pub(crate) struct TextLayoutParams {
     pub(crate) font_size: f32,
     pub(crate) font_weight: u16,
+    pub(crate) monospace: bool,
     pub(crate) text_align: TextAlign,
     pub(crate) wrap_width: Option<f32>,
     pub(crate) align_width: f32,
@@ -163,11 +164,15 @@ impl TextLayoutParams {
         Self {
             font_size: sanitize_font_size(font_size),
             font_weight: sanitize_font_weight(font_weight),
+            monospace: false,
             text_align,
             wrap_width: sanitize_wrap_width(wrap_width),
             align_width: sanitize_align_width(text_align, align_width),
         }
     }
+
+    #[inline]
+    pub(crate) const fn with_monospace(mut self, monospace: bool) -> Self { self.monospace = monospace; self }
 
     #[inline]
     pub(crate) fn line_height(self) -> f32 {
@@ -200,7 +205,7 @@ pub(crate) fn layout_text(
     let mut buffer = Buffer::new_empty(Metrics::new(params.font_size, params.line_height()));
     buffer.set_wrap(Wrap::WordOrGlyph);
     buffer.set_size(params.wrap_width, None);
-    let attrs = crate::text::CosmicTextEngine::attrs_for_weight(params.font_weight);
+    let attrs = crate::text::CosmicTextEngine::attrs_for(params.font_weight, params.monospace);
     buffer.set_text(text, &attrs, Shaping::Advanced, None);
     buffer.shape_until_scroll(font_system, false);
     buffer
@@ -228,11 +233,12 @@ pub(crate) fn hash_measure_key(
     text: &str,
     font_size_bits: u32,
     font_weight: u16,
+    monospace: bool,
     max_width_bits: u32,
 ) -> u64 {
     let mut h = Xxh64Hasher::new(0);
     h.update(text.as_bytes());
-    h.update(&[0xFF]);
+    h.update(&[0xFF, u8::from(monospace)]);
     h.update(&font_weight.to_le_bytes());
     h.update_u32(font_size_bits);
     h.update_u32(max_width_bits);
@@ -244,6 +250,7 @@ pub(crate) struct MeasureCacheEntry {
     pub(crate) text: String,
     pub(crate) font_size_bits: u32,
     pub(crate) font_weight: u16,
+    pub(crate) monospace: bool,
     pub(crate) max_width_bits: u32,
     pub(crate) size: (f32, f32),
 }
@@ -255,10 +262,12 @@ impl MeasureCacheEntry {
         text: &str,
         font_size_bits: u32,
         font_weight: u16,
+        monospace: bool,
         max_width_bits: u32,
     ) -> bool {
         self.font_size_bits == font_size_bits
             && self.font_weight == font_weight
+            && self.monospace == monospace
             && self.max_width_bits == max_width_bits
             && self.text == text
     }
@@ -379,21 +388,15 @@ impl crate::text::CosmicTextEngine {
     /// exact line-breaking, alignment, and HarfBuzz `x_offset`/`y_offset` math used by
     /// measurement. Returns `false` when zero system fonts are available.
     #[allow(clippy::too_many_arguments)]
-    pub fn shape_for_skia_runs(
-        &self,
-        text: &str,
-        font_size: f32,
-        font_weight: u16,
-        text_align: TextAlign,
-        wrap_width: Option<f32>,
-        align_width: f32,
-        out: &mut SkiaShapedRuns,
-    ) -> bool {
+    pub fn shape_for_skia_runs(&self, text: &str, font_size: f32, font_weight: u16, text_align: TextAlign, wrap_width: Option<f32>, align_width: f32, out: &mut SkiaShapedRuns) -> bool {
+        self.shape_for_skia_runs_params(text, TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, align_width), out)
+    }
+
+    pub(crate) fn shape_for_skia_runs_params(&self, text: &str, params: TextLayoutParams, out: &mut SkiaShapedRuns) -> bool {
         out.clear();
         if text.is_empty() || !self.has_system_fonts() {
             return self.has_system_fonts();
         }
-        let params = TextLayoutParams::new(font_size, font_weight, text_align, wrap_width, align_width);
 
         let mut font_system = self.lock_font_system();
         let buffer = layout_text(&mut font_system, text, params);

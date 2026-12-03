@@ -35,7 +35,9 @@ use super::renderer_cache::SkiaRendererCaches;
 use super::skia_image::{compute_ctm_sampling_flags, resolve_skia_sampling};
 use super::skia_primitives::{apply_clip, rect_is_valid};
 use super::SkiaPluginContext;
-use crate::table_system::ExternalTextureBinding;
+use crate::table_system::{ExternalTextureBinding, PluginTextCtx};
+use crate::text::CosmicTextEngine;
+use skia_safe::FontMgr;
 
 const MAX_EXTERNAL_TEXTURES: usize = 32;
 const STALE_EXTERNAL_TEXTURE_FRAMES: u64 = 2;
@@ -477,15 +479,20 @@ impl ExternalTextureCache {
 /// registered, takes one predicted `false` branch straight to `PluginPictureCache`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw_plugin_op(
-    canvas: &Canvas, caches: &mut SkiaRendererCaches, image_paint: &Paint, node_id: NodeId,
+    canvas: &Canvas, font_mgr: &FontMgr, text_engine: &CosmicTextEngine,
+    caches: &mut SkiaRendererCaches, image_paint: &Paint, node_id: NodeId,
     plugin_epoch: u64, rect: LayoutRect, radius: f32, inherited_text_color: Rgba,
     context_tag: u32, plugins: SkiaPluginContext<'_>,
     #[cfg(any(feature = "skia-metal", feature = "skia-vulkan", feature = "skia-d3d"))]
     mut direct_context: Option<&mut DirectContext>,
 ) {
     let (store, registry) = plugins;
+    let draw_pictures = |c: &mut SkiaRendererCaches| {
+        let mut tc = PluginTextCtx { font_mgr, text_engine, base_typefaces: &mut c.base_typefaces, shaped_scratch: &mut c.shaped_scratch, typeface_hits: &mut c.stats.typeface_hits, typeface_misses: &mut c.stats.typeface_misses };
+        c.plugins.draw(canvas, node_id, plugin_epoch, rect, inherited_text_color, plugins, Some(&mut tc));
+    };
     if !registry.has_external_texture_systems() {
-        caches.plugins.draw(canvas, node_id, plugin_epoch, rect, inherited_text_color, plugins);
+        draw_pictures(caches);
         return;
     }
     let mut has_paint_plugin = false;
@@ -504,7 +511,7 @@ pub(crate) fn draw_plugin_op(
         }
     }
     if has_paint_plugin {
-        caches.plugins.draw(canvas, node_id, plugin_epoch, rect, inherited_text_color, plugins);
+        draw_pictures(caches);
     }
 }
 

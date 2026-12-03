@@ -31,6 +31,7 @@ nve-dioxus = { workspace = true }
 dioxus-core = { workspace = true }
 nve-codegen = { workspace = true }
 nve-canvas = { workspace = true }
+nve-charts = { workspace = true }
 nve-svg = { workspace = true }
 nve-blur = { workspace = true }
 nve-video = { workspace = true }

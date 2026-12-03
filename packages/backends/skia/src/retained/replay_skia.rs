@@ -395,6 +395,8 @@ impl ReplaySink for SkiaReplaySink<'_> {
                 if let Some(plugins) = self.plugins {
                     crate::gpu::external_texture::draw_plugin_op(
                         self.canvas,
+                        self.font_mgr,
+                        self.text_engine,
                         self.caches,
                         &self.paints.image,
                         node_id,

@@ -133,9 +133,11 @@ impl CosmicTextEngine {
         }
     }
 
-    pub(crate) fn attrs_for_weight(weight: u16) -> Attrs<'static> {
+    pub(crate) fn attrs_for_weight(weight: u16) -> Attrs<'static> { Self::attrs_for(weight, false) }
+
+    pub(crate) fn attrs_for(weight: u16, monospace: bool) -> Attrs<'static> {
         Attrs::new()
-            .family(Family::SansSerif)
+            .family(if monospace { Family::Monospace } else { Family::SansSerif })
             .weight(Weight(sanitize_font_weight(weight)))
     }
 
@@ -150,15 +152,13 @@ impl CosmicTextEngine {
         self.measure_text_with_weight(text, font_size, DEFAULT_FONT_WEIGHT, max_width)
     }
 
-    /// Measures `text` at logical `font_size` and CSS `font_weight` (`100..=900`) under an optional
-    /// `max_width` wrapping bound.
-    pub fn measure_text_with_weight(
-        &self,
-        text: &str,
-        font_size: f32,
-        font_weight: u16,
-        max_width: Option<f32>,
-    ) -> (f32, f32) {
+    /// Measures `text` at logical `font_size` and CSS `font_weight` (`100..=900`).
+    pub fn measure_text_with_weight(&self, text: &str, font_size: f32, font_weight: u16, max_width: Option<f32>) -> (f32, f32) {
+        self.measure_text_styled(text, font_size, font_weight, false, max_width)
+    }
+
+    /// Measures `text` at logical `font_size`, `font_weight`, and `monospace` family.
+    pub fn measure_text_styled(&self, text: &str, font_size: f32, font_weight: u16, monospace: bool, max_width: Option<f32>) -> (f32, f32) {
         if text.is_empty() {
             return (0.0, 0.0);
         }
@@ -179,14 +179,15 @@ impl CosmicTextEngine {
             None => None,
         };
 
-        let params = TextLayoutParams::new(fs, weight, TextAlign::Left, normalized_max_w, 0.0);
+        let params = TextLayoutParams::new(fs, weight, TextAlign::Left, normalized_max_w, 0.0)
+            .with_monospace(monospace);
         let fs_bits = params.font_size_bits();
         let mw_bits = params.wrap_width_bits();
-        let cache_hash = hash_measure_key(text, fs_bits, weight, mw_bits);
+        let cache_hash = hash_measure_key(text, fs_bits, weight, monospace, mw_bits);
 
         if let Ok(mut cache) = self.measure_cache.lock()
             && let Some(entry) = cache.get_mut(&cache_hash)
-            && entry.matches(text, fs_bits, weight, mw_bits)
+            && entry.matches(text, fs_bits, weight, monospace, mw_bits)
         {
             return entry.size;
         }
@@ -233,6 +234,7 @@ impl CosmicTextEngine {
                     text: text.to_owned(),
                     font_size_bits: fs_bits,
                     font_weight: weight,
+                    monospace,
                     max_width_bits: mw_bits,
                     size,
                 },

@@ -14,8 +14,11 @@ use skia_safe::{Canvas, ClipOp, Matrix, Paint, Picture, PictureRecorder, Rect};
 
 use super::renderer_cache::{MAX_SKIA_PLUGIN_BYTES, MAX_SKIA_PLUGINS};
 use nve_store::lru::{FastBuildHasher, SlabLru};
+use std::cell::RefCell;
+
 use crate::table_system::{
-    PluginCanvas, RemovedNodeCursor, RemovedNodeLog, SkiaTableRegistry, retained_picture_bytes,
+    PluginCanvas, PluginTextCtx, PluginTextDriver, RemovedNodeCursor, RemovedNodeLog,
+    SkiaTableRegistry, retained_picture_bytes,
 };
 use crate::text_cache::canonical_f32;
 
@@ -134,6 +137,7 @@ impl PluginPictureCache {
 
     /// Draws the plugins attached to `node` into `rect` (logical canvas coordinates), recording
     /// their picture first when any input changed.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn draw(
         &mut self,
         canvas: &Canvas,
@@ -142,6 +146,7 @@ impl PluginPictureCache {
         rect: LayoutRect,
         inherited_text_color: Rgba,
         (store, registry): super::SkiaPluginContext<'_>,
+        text_ctx: Option<&mut PluginTextCtx<'_>>,
     ) {
         if !(rect.x.is_finite() && rect.y.is_finite())
             || !(rect.width.is_finite() && rect.width > 0.0)
@@ -153,7 +158,7 @@ impl PluginPictureCache {
         if registry.attached(store, node).any(|sys| sys.is_time_varying(store, node)) {
             self.entries.remove(&key);
             self.recordings = self.recordings.saturating_add(1);
-            if let (Some(p), _) = self.record(node, rect, inherited_text_color, store, registry) { draw_at(canvas, &p, rect); }
+            if let (Some(p), _) = self.record(node, rect, inherited_text_color, store, registry, text_ctx) { draw_at(canvas, &p, rect); }
             return;
         }
         let inputs = PictureInputs {
@@ -174,7 +179,7 @@ impl PluginPictureCache {
             return;
         }
         self.recordings = self.recordings.saturating_add(1);
-        let (picture, path_bytes) = self.record(node, rect, inherited_text_color, store, registry);
+        let (picture, path_bytes) = self.record(node, rect, inherited_text_color, store, registry, text_ctx);
         if let Some(picture) = &picture {
             draw_at(canvas, picture, rect);
         }
@@ -192,6 +197,7 @@ impl PluginPictureCache {
         inherited_text_color: Rgba,
         store: &NodeStore,
         registry: &SkiaTableRegistry,
+        mut text_ctx: Option<&mut PluginTextCtx<'_>>,
     ) -> (Option<Picture>, usize) {
         let bounds = Rect::from_wh(rect.width, rect.height);
         let mut layers = std::mem::take(&mut self.layers);
@@ -199,8 +205,9 @@ impl PluginPictureCache {
         for sys in registry.attached(store, node) {
             let recording = self.recorder.begin_recording(bounds, false);
             recording.clip_rect(bounds, ClipOp::Intersect, true);
-            let target =
-                PluginCanvas::new(recording, rect.width, rect.height, inherited_text_color);
+            let cell = text_ctx.as_deref_mut().map(|c| RefCell::new(PluginTextCtx { font_mgr: c.font_mgr, text_engine: c.text_engine, base_typefaces: c.base_typefaces, shaped_scratch: c.shaped_scratch, typeface_hits: c.typeface_hits, typeface_misses: c.typeface_misses }));
+            let driver: Option<&dyn PluginTextDriver> = cell.as_ref().map(|c| c as &dyn PluginTextDriver);
+            let target = PluginCanvas::with_text_driver(recording, rect.width, rect.height, inherited_text_color, driver);
             if !sys.composites_src_over() {
                 target.isolate();
             }

@@ -2,7 +2,9 @@
 //! table (4 polarities × 3 brands, all `const`).
 
 use nve_abi::{ColorRgba, ColorScheme, ContrastLevel};
+use nve_charts::ChartPalette;
 use nve_interop::ThemeContext;
+use nve_store::Rgba;
 use nve_interop::traits::{TextScale, UiDensity};
 
 use super::lch::{with_alpha, Oklch};
@@ -139,6 +141,7 @@ pub struct Theme {
     pub border: Border,
     pub status: Status,
     pub syntax: Syntax,
+    pub charts: ChartPalette,
     pub scrim: ColorRgba,
     pub elevation: Elevation,
     pub typography: Typography,
@@ -166,6 +169,11 @@ const INFO: Accent = Accent::new(245.0, 0.16, 0.53);
 const fn syntax_hue(p: Polarity, hue: f32) -> ColorRgba {
     let (l, c) = p.profile().syntax;
     Oklch::new(l, c, hue).to_srgb()
+}
+
+#[inline]
+const fn to_rgba(c: ColorRgba) -> Rgba {
+    Rgba::new(c.r, c.g, c.b, c.a)
 }
 
 impl Theme {
@@ -232,6 +240,7 @@ impl Theme {
             Polarity::HighContrastDark => (0x1a, 0x2e),
         };
         let success = Tone::derive(polarity, SUCCESS);
+        let warning = Tone::derive(polarity, WARNING);
         let danger = Tone::derive(polarity, DANGER);
         let theme = Self {
             polarity,
@@ -260,7 +269,7 @@ impl Theme {
                 // Derived once by the trailing `with_accent(brand.accent())`.
                 accent: Tone::UNSET,
                 success,
-                warning: Tone::derive(polarity, WARNING),
+                warning,
                 danger,
                 info: Tone::derive(polarity, INFO),
             },
@@ -277,6 +286,24 @@ impl Theme {
                 punctuation: n.step::<11>(),
                 diff_add: success.text,
                 diff_del: danger.text,
+            },
+            charts: ChartPalette {
+                bg: to_rgba(base),
+                surface: to_rgba(raised),
+                grid: to_rgba(hairline_default),
+                axis: to_rgba(n.step::<8>()),
+                text: to_rgba(ink),
+                text_muted: to_rgba(n.step::<11>()),
+                focus: to_rgba(ColorRgba::TRANSPARENT),
+                threshold: to_rgba(warning.text),
+                series: [
+                    to_rgba(syntax_hue(polarity, 222.0)),
+                    to_rgba(syntax_hue(polarity, 145.0)),
+                    to_rgba(syntax_hue(polarity, 50.0)),
+                    to_rgba(syntax_hue(polarity, 295.0)),
+                    to_rgba(syntax_hue(polarity, 355.0)),
+                    to_rgba(syntax_hue(polarity, 258.0)),
+                ],
             },
             scrim: if dark {
                 ColorRgba::rgba(0, 0, 0, 0xb3)
@@ -310,6 +337,7 @@ impl Theme {
         self.text.link = tone.text;
         self.text.on_accent = tone.on_solid;
         self.border.focus = Tone::focus(self.polarity, accent);
+        self.charts.focus = to_rgba(self.border.focus);
         let selected_a = match self.polarity {
             Polarity::Light => 0x24,
             Polarity::Dark => 0x2e,

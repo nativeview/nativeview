@@ -18,8 +18,8 @@ use super::renderer_cache::SkiaRendererCaches;
 use super::sanitize_scale_factor;
 use super::skia_graphics::draw_rounded_rect_gradient;
 use super::skia_primitives::{
-    apply_clip, draw_bitmap_text_skia, draw_fill_rrect, draw_image_cached,
-    draw_shadow_cached, draw_border_rrect, draw_text_cached, FramePaints,
+    apply_clip, draw_border_rrect, draw_fill_rrect, draw_image_cached, draw_shadow_cached,
+    draw_text_cached, FramePaints,
 };
 use crate::text::{CosmicTextEngine, TextAlign};
 use crate::{DisplayList, PaintOp};
@@ -391,6 +391,8 @@ impl SkiaCanvasRenderer {
                     if let Some(plugins) = plugins {
                         super::external_texture::draw_plugin_op(
                             canvas,
+                            &self.font_mgr,
+                            &self.text_engine,
                             &mut caches,
                             &paints.image,
                             *node_id,
@@ -447,52 +449,19 @@ impl SkiaCanvasRenderer {
         border.set_color(Color::from_argb(180, 56, 189, 248));
         canvas.draw_rrect(RRect::new_rect_xy(rect, 6.0, 6.0), &border);
 
-        let mut fg = Paint::default();
-        fg.set_anti_alias(true);
-        fg.set_style(PaintStyle::Fill);
-        fg.set_color(Color::from_argb(255, 226, 232, 240));
-
         let text_y = 10.0 + ((box_h - text_h) * 0.5).max(2.0);
-        let text_rect = nve_engine::LayoutRect {
-            x: 10.0 + pad_x,
-            y: text_y,
-            width: text_w.max(1.0),
-            height: text_h.max(1.0),
+        let style = crate::PluginTextStyle {
+            font_size,
+            font_weight: 400,
+            color: nve_store::Rgba::rgb(226, 232, 240),
+            monospace: false,
         };
-        let drew_blob = if self.text_engine.has_system_fonts() {
-            let mut caches = self.caches.borrow_mut();
-            // Bypass `caches.text_blobs` for per-frame changing FPS/latency HUD text so UI cache
-            // telemetry and entries are never polluted.
-            if let Some(blob) = caches.build_transient_text_blob(
-                &self.font_mgr,
-                &self.text_engine,
-                banner,
-                font_size,
-                400,
-                TextAlign::Left,
-                None,
-                text_w.max(1.0),
-            ) {
-                canvas.draw_text_blob(&blob, (10.0 + pad_x, text_y), &fg);
-                true
-            } else {
-                false
-            }
-        } else {
-            false
-        };
-        if !drew_blob {
-            draw_bitmap_text_skia(
-                canvas,
-                &mut fg,
-                text_rect,
-                banner,
-                font_size,
-                400,
-                TextAlign::Left,
-                ColorRgba::rgb(226, 232, 240),
-            );
-        }
+        let mut caches = self.caches.borrow_mut();
+        let c = &mut *caches;
+        crate::table_system::draw_shaped_or_bitmap(
+            canvas, &self.font_mgr, &self.text_engine, &mut c.base_typefaces, &mut c.shaped_scratch,
+            &mut c.stats.typeface_hits, &mut c.stats.typeface_misses, banner, 10.0 + pad_x, text_y, style,
+        );
 
         canvas.restore_to_count(saved);
     }

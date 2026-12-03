@@ -19,11 +19,13 @@ cdylib-export = []
 nve-abi = { workspace = true }
 nve-backend-web = { version = "0.1.0", path = "../../packages/backends/web", default-features = false, features = ["ssr", "hydrate"] }
 nve-canvas = { workspace = true }
+nve-charts = { workspace = true }
 nve-tables = { workspace = true }
 nve-dioxus = { workspace = true }
 nve-docs = { workspace = true }
 nve-engine = { workspace = true }
 nve-canvas-web = { workspace = true }
+nve-charts-web = { workspace = true }
 nve-gauge-web = { workspace = true }
 nve-progress-web = { workspace = true }
 nve-svg-web = { workspace = true }

@@ -45,7 +45,7 @@ pub(crate) mod skia_image;
 pub mod skia_primitives;
 pub mod skia_renderer;
 pub mod surface;
-mod text_blob;
+pub(crate) mod text_blob;
 pub mod vulkan;
 
 use std::fmt;

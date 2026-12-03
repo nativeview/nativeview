@@ -8,16 +8,23 @@
 //! plugin a [`PluginCanvas`] whose drawing it records into a `skia_safe::Picture`, caches per node
 //! and replays every frame. There is no plugin pixel buffer and no CPU-to-texture upload.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::Arc;
 
+use nve_abi::ColorRgba;
+use nve_engine::LayoutRect;
 pub use nve_resources::external_frame::ExternalMirrorMode;
 use nve_resources::external_frame::{
     ExternalFrameRegistry, ExternalFrameSource, ExternalSourceHandle, ExternalTextureId,
 };
+use nve_store::lru::{FastBuildHasher, SlabLru};
 use nve_store::{NodeId, NodeStore, Rgba, TableSlot};
 use nve_tables::tables::{ImageFit, ImageSampling};
-use skia_safe::{Canvas, Paint, Path, Picture};
+use skia_safe::{Canvas, Color, FontMgr, Paint, PaintStyle, Path, Picture};
+
+use crate::gpu::skia_primitives::draw_bitmap_text_skia;
+use crate::gpu::text_blob::{build_transient_text_blob, BaseTypefaceEntry};
+use crate::text::{CosmicTextEngine, SkiaShapedRuns, TextAlign};
 
 /// Declarative live external-texture binding returned by [`SkiaTableSystem::external_texture`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,6 +39,42 @@ pub struct ExternalTextureBinding {
 
 const _: () = assert!(std::mem::size_of::<ExternalTextureBinding>() == 16);
 
+/// Text styling parameters for [`PluginCanvas::measure_text`] and [`PluginCanvas::draw_text`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PluginTextStyle { pub font_size: f32, pub font_weight: u16, pub color: Rgba, pub monospace: bool }
+
+impl Default for PluginTextStyle {
+    #[inline]
+    fn default() -> Self { Self { font_size: 12.0, font_weight: 400, color: Rgba::BLACK, monospace: false } }
+}
+
+pub(crate) trait PluginTextDriver {
+    fn measure_text(&self, text: &str, style: PluginTextStyle) -> (f32, f32);
+    fn draw_text(&self, canvas: &Canvas, text: &str, x: f32, y: f32, style: PluginTextStyle);
+}
+
+pub(crate) struct PluginTextCtx<'a> {
+    pub(crate) font_mgr: &'a FontMgr,
+    pub(crate) text_engine: &'a CosmicTextEngine,
+    pub(crate) base_typefaces: &'a mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
+    pub(crate) shaped_scratch: &'a mut SkiaShapedRuns,
+    pub(crate) typeface_hits: &'a mut u64,
+    pub(crate) typeface_misses: &'a mut u64,
+}
+
+impl PluginTextDriver for RefCell<PluginTextCtx<'_>> {
+    fn measure_text(&self, text: &str, s: PluginTextStyle) -> (f32, f32) {
+        self.borrow().text_engine.measure_text_styled(text, s.font_size, s.font_weight, s.monospace, None)
+    }
+
+    fn draw_text(&self, canvas: &Canvas, text: &str, x: f32, y: f32, s: PluginTextStyle) {
+        let mut c = self.borrow_mut();
+        let (fm, eng) = (c.font_mgr, c.text_engine);
+        let r = &mut *c;
+        draw_shaped_or_bitmap(canvas, fm, eng, r.base_typefaces, r.shaped_scratch, r.typeface_hits, r.typeface_misses, text, x, y, s);
+    }
+}
+
 /// Recording target handed to [`SkiaTableSystem::paint`]: a native Skia canvas in node-local
 /// logical coordinates `(0..width, 0..height)`, already clipped to the node bounds.
 ///
@@ -45,6 +88,7 @@ pub struct PluginCanvas<'a> {
     inherited_text_color: Rgba,
     isolated: Cell<bool>,
     path_bytes: Cell<usize>,
+    text_driver: Option<&'a (dyn PluginTextDriver + 'a)>,
 }
 
 /// Heap bytes a recorded `picture` keeps alive, given the `path_bytes` of the paths drawn into
@@ -64,14 +108,15 @@ impl<'a> PluginCanvas<'a> {
     /// `inherited_text_color`.
     #[inline]
     pub fn new(canvas: &'a Canvas, width: f32, height: f32, inherited_text_color: Rgba) -> Self {
-        Self {
-            canvas,
-            width,
-            height,
-            inherited_text_color,
-            isolated: Cell::new(false),
-            path_bytes: Cell::new(0),
-        }
+        Self::with_text_driver(canvas, width, height, inherited_text_color, None)
+    }
+
+    #[inline]
+    pub(crate) fn with_text_driver(
+        canvas: &'a Canvas, width: f32, height: f32, inherited_text_color: Rgba,
+        text_driver: Option<&'a (dyn PluginTextDriver + 'a)>,
+    ) -> Self {
+        Self { canvas, width, height, inherited_text_color, isolated: Cell::new(false), path_bytes: Cell::new(0), text_driver }
     }
 
     #[inline]
@@ -122,6 +167,50 @@ impl<'a> PluginCanvas<'a> {
     #[inline]
     pub fn path_bytes(&self) -> usize {
         self.path_bytes.get()
+    }
+
+    /// Measures `text` in logical pixels using the renderer's `CosmicTextEngine`.
+    pub fn measure_text(&self, text: &str, s: PluginTextStyle) -> (f32, f32) {
+        if text.is_empty() { return (0.0, 0.0); }
+        match self.text_driver {
+            Some(d) => d.measure_text(text, s),
+            None => CosmicTextEngine::shared().measure_text_styled(text, s.font_size, s.font_weight, s.monospace, None),
+        }
+    }
+
+    /// Draws `text` at top-left `(x, y)` via `CosmicTextEngine` + `FontMgr` `TextBlob` with bitmap fallback.
+    pub fn draw_text(&self, text: &str, x: f32, y: f32, s: PluginTextStyle) {
+        if text.is_empty() || s.color.a() == 0 || !x.is_finite() || !y.is_finite() { return; }
+        if let Some(d) = self.text_driver { d.draw_text(self.canvas, text, x, y, s); return; }
+        let eng = CosmicTextEngine::shared();
+        thread_local! {
+            static FB: RefCell<(FontMgr, SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>, SkiaShapedRuns)> =
+                RefCell::new((FontMgr::new(), SlabLru::with_initial_capacity_and_hasher(32, 4 * 1024 * 1024, 8, FastBuildHasher), SkiaShapedRuns::default()));
+        }
+        FB.with(|cell| {
+            let mut g = cell.borrow_mut();
+            let (fm, tf, sc) = &mut *g;
+            let (mut h, mut m) = (0u64, 0u64);
+            draw_shaped_or_bitmap(self.canvas, fm, &eng, tf, sc, &mut h, &mut m, text, x, y, s);
+        });
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_shaped_or_bitmap(
+    canvas: &Canvas, fm: &FontMgr, eng: &CosmicTextEngine,
+    tf: &mut SlabLru<cosmic_text::fontdb::ID, BaseTypefaceEntry, FastBuildHasher>,
+    sc: &mut SkiaShapedRuns, hits: &mut u64, misses: &mut u64, text: &str, x: f32, y: f32, s: PluginTextStyle,
+) {
+    let mut paint = Paint::default();
+    paint.set_anti_alias(true).set_style(PaintStyle::Fill).set_color(Color::from_argb(s.color.a(), s.color.r(), s.color.g(), s.color.b()));
+    if eng.has_system_fonts()
+        && let Some(blob) = build_transient_text_blob(fm, eng, tf, sc, text, s.font_size, s.font_weight, s.monospace, TextAlign::Left, None, 0.0, hits, misses)
+    {
+        canvas.draw_text_blob(&blob, (x, y), &paint);
+    } else {
+        let (tw, th) = eng.measure_text_styled(text, s.font_size, s.font_weight, s.monospace, None);
+        draw_bitmap_text_skia(canvas, &mut paint, LayoutRect { x, y, width: tw.max(1.0), height: th.max(1.0) }, text, s.font_size, s.font_weight, TextAlign::Left, ColorRgba::from(s.color));
     }
 }
 

@@ -53,7 +53,8 @@ pub use components::{
     throw_error, throw_ui_error, ui_error, use_effective_bottom_inset, use_form_context,
     use_keyboard_insets, use_tooltip_trigger, with_input_states, with_pressable_states,
     with_subtle_nav_states, Badge, BadgeVariant, Button, ButtonSize, ButtonVariant, CapturedError,
-    Card, CardVariant, Checkbox, CheckboxState, Col, DateText, DateTextMode, Draggable, DropZone,
+    Card, CardVariant, ChartView, Checkbox, CheckboxState, Col, DateText, DateTextMode, Draggable,
+    DropZone,
     ErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form, FormField,
     FormHiddenField, FormMethod, FormSubmitButton, FormSubmitPayload, Gauge, GaugeStyle,
     IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, ListOption,
@@ -108,10 +109,10 @@ pub use components::roles::{
 pub use nve_interop::traits::UiDensity;
 pub use theme::{
     apca_contrast, composite, relative_luminance, use_theme, use_theme_signal, wcag_contrast,
-    with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint, ColorHex, CubicBezier,
-    Elevation, FontStack, Hex, Layer, Motion, Oklch, Polarity, Radius, Scale, Spacing, Spring,
-    StateLayer, Status, Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode, ThemeProvider, Tone,
-    TypeStyle, Typography,
+    with_alpha, Accent, AppBrand, Appearance, Border, Breakpoint, ChartPalette, ColorHex,
+    CubicBezier, Elevation, FontStack, Hex, Layer, Motion, Oklch, Polarity, Radius, Scale, Spacing,
+    Spring, StateLayer, Status, Surface, Syntax, Text, Theme, ThemeConfig, ThemeMode,
+    ThemeProvider, Tone, TypeStyle, Typography,
 };
 
 pub mod prelude {
@@ -142,7 +143,7 @@ pub mod prelude {
         active_bg, effective_bottom_inset, hover_bg, throw_error, throw_ui_error, ui_error,
         use_effective_bottom_inset, use_form_context, use_keyboard_insets, use_tooltip_trigger,
         with_input_states, with_pressable_states, with_subtle_nav_states, Badge, BadgeVariant,
-        Button, ButtonSize, ButtonVariant, CapturedError, Card, CardVariant, Checkbox,
+        Button, ButtonSize, ButtonVariant, CapturedError, Card, CardVariant, ChartView, Checkbox,
         CheckboxState, Col, DateText, DateTextMode, Draggable, DropZone,
         ErrorBoundary as UiErrorBoundary, ErrorBoundaryReset, ErrorContext, ErrorFallback, Form,
         FormField, FormHiddenField, FormMethod, FormSubmitButton, FormSubmitPayload, Gauge,
@@ -183,7 +184,7 @@ pub mod prelude {
     pub use crate::spatial_focus::*;
     pub use crate::surface::{SurfaceStyleExt, TypedSurfaceStyle, TypedTextStyle};
     pub use crate::theme::{
-        use_theme, use_theme_signal, Accent, AppBrand, Appearance, ColorHex, Theme, ThemeConfig,
-        ThemeMode, ThemeProvider,
+        use_theme, use_theme_signal, Accent, AppBrand, Appearance, ChartPalette, ColorHex, Theme,
+        ThemeConfig, ThemeMode, ThemeProvider,
     };
 }

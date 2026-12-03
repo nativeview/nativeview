@@ -7,6 +7,12 @@
 
 use dioxus_core_macro::Props;
 use nve_abi::ColorRgba;
+pub use nve_charts::{
+    AxisFormat, AxisScale, ChartColorSlot, ChartHeatmapCell, ChartKind, ChartPalette, ChartPoint,
+    ChartReferenceLine, ChartSeries, ChartSpec, ChartTreemapGroup, ChartTreemapItem,
+    TreemapWeighting,
+};
+use nve_charts::ChartRow;
 use nve_date_text::DateTextRow;
 pub use nve_date_text::DateTextMode;
 use nve_dioxus::prelude::*;
@@ -158,6 +164,46 @@ pub fn DateText(
             test_id: test_id,
             nve_table: combined_table,
             nve_style: txt_style,
+        }
+    }
+}
+
+/// Cross-platform data visualization (`nve.chart`) backed by `nve-charts` across Web & Skia.
+#[component]
+pub fn ChartView(
+    spec: ChartSpec,
+    #[props(default)] title: Option<String>,
+    #[props(default)] aria_label: Option<String>,
+    #[props(default)] palette: Option<ChartPalette>,
+    #[props(default)] test_id: Option<String>,
+    #[props(default)] nve_style: Option<TypedStyle>,
+    #[props(default)] nve_table: Option<TableAttr>,
+) -> Element {
+    let theme = use_theme();
+    let resolved_palette = palette.unwrap_or(theme.charts);
+    let base_style = TypedStyle::new()
+        .width_pct(100.0)
+        .min_width_px(0.0)
+        .color(theme.text.primary)
+        .merge_opt(nve_style.as_ref());
+
+    let label_for_a11y = aria_label.clone().or_else(|| title.clone());
+    let row = ChartRow {
+        spec,
+        palette: resolved_palette,
+        title: title.unwrap_or_default(),
+        aria_label: aria_label.unwrap_or_default(),
+    };
+    let chart_table = table_attr::<nve_charts::Chart, _>(row, ChartRow::write);
+    let combined_table = TableAttr::chain_opt(Some(chart_table), nve_table);
+
+    rsx! {
+        view {
+            test_id: test_id,
+            accessibility_role: "img",
+            accessibility_label: label_for_a11y,
+            nve_table: combined_table,
+            nve_style: base_style,
         }
     }
 }

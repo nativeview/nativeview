@@ -1,0 +1,198 @@
+//! Treemap and heatmap SVG emitters shared by [`super::svg`].
+
+use core::fmt::Write as _;
+
+use crate::axes::{PlotRect, truncate_label};
+use crate::geometry::{compute_heatmap_layout, compute_treemap_for_spec};
+use crate::palette::ChartColorSlot;
+use crate::chart_spec::ChartSpec;
+use crate::svg::{ColorMode, MONO_FONT, SANS_FONT, write_xml_escaped};
+
+pub(crate) fn emit_treemap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect, out: &mut String) {
+    let layout = compute_treemap_for_spec(spec, plot);
+    for g in &layout.groups {
+        let (gx, gy, gw, gh) = g.rect.to_pixels(plot.x, plot.y, plot.w, plot.h);
+        let _ = write!(
+            out,
+            "<rect x=\"{gx:.1}\" y=\"{gy:.1}\" width=\"{gw:.1}\" height=\"{gh:.1}\" rx=\"6\" fill=\""
+        );
+        mode.write_color(ChartColorSlot::Surface, out);
+        out.push_str("\" stroke=\"");
+        mode.write_color(ChartColorSlot::Grid, out);
+        out.push_str("\" stroke-width=\"1\"/>");
+
+        if g.show_header
+            && let Some(gm) = spec.treemap_groups.get(g.group_idx)
+        {
+            let (hx, hy, hw, hh) = g.header_rect.to_pixels(plot.x, plot.y, plot.w, plot.h);
+            let max_chars = ((hw - 16.0) / 6.5).floor().max(1.0) as usize;
+            let lbl = truncate_label(&gm.label, max_chars);
+            let pill_w = ((lbl.chars().count() as f32 * 6.4) + 14.0).min((hw - 6.0).max(20.0));
+            let pill_h = (hh - 4.0).clamp(14.0, 18.0);
+            let _ = write!(
+                out,
+                "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{pill_w:.1}\" height=\"{pill_h:.1}\" rx=\"{:.1}\" fill=\"",
+                hx + 4.0,
+                hy + 2.0,
+                pill_h * 0.5
+            );
+            mode.write_color(g.color_slot, out);
+            out.push_str("\" fill-opacity=\"0.20\"/>");
+            let _ = write!(
+                out,
+                "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{SANS_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"",
+                hx + 11.0,
+                hy + 2.0 + pill_h * 0.72
+            );
+            mode.write_color(ChartColorSlot::Text, out);
+            out.push_str("\">");
+            write_xml_escaped(&lbl, out);
+            out.push_str("</text>");
+        }
+    }
+
+    for tile in &layout.tiles {
+        let Some(item) = spec
+            .treemap_groups
+            .get(tile.group_idx)
+            .and_then(|g| g.items.get(tile.item_idx))
+        else {
+            continue;
+        };
+        let (tx, ty, tw, th) = tile.rect.to_pixels(plot.x, plot.y, plot.w, plot.h);
+        if tw < 1.0 || th < 1.0 {
+            continue;
+        }
+        if mode.is_web() {
+            out.push_str("<g class=\"nve-ch-tile\" tabindex=\"0\"><title>");
+            write_xml_escaped(&item.label, out);
+            if !item.detail.is_empty() {
+                out.push_str(" — ");
+                write_xml_escaped(&item.detail, out);
+            }
+            out.push_str("</title>");
+        }
+        let _ = write!(
+            out,
+            "<rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\" fill=\""
+        );
+        mode.write_color(tile.color_slot, out);
+        out.push_str("\" fill-opacity=\"0.22\" stroke=\"");
+        mode.write_color(tile.color_slot, out);
+        out.push_str("\" stroke-opacity=\"0.75\" stroke-width=\"1\"/>");
+
+        if tile.hatched {
+            let slot_id = (tile.color_slot as u8).min(5);
+            let _ = write!(
+                out,
+                "<rect x=\"{tx:.1}\" y=\"{ty:.1}\" width=\"{tw:.1}\" height=\"{th:.1}\" rx=\"4\" fill=\"url(#nve-ch-h{slot_id})\"/>"
+            );
+        }
+
+        if tile.show_label {
+            let max_c = ((tw - 10.0) / 6.5).floor().max(1.0) as usize;
+            let short = truncate_label(&item.label, max_c);
+            let _ = write!(
+                out,
+                "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{SANS_FONT}\" font-size=\"11\" font-weight=\"600\" fill=\"",
+                tx + 6.0,
+                ty + 15.0
+            );
+            mode.write_color(ChartColorSlot::Text, out);
+            out.push_str("\">");
+            write_xml_escaped(&short, out);
+            out.push_str("</text>");
+        }
+        if tile.show_detail {
+            let max_c = ((tw - 10.0) / 6.0).floor().max(1.0) as usize;
+            let short = truncate_label(&item.detail, max_c);
+            let _ = write!(
+                out,
+                "<text x=\"{:.1}\" y=\"{:.1}\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"",
+                tx + 6.0,
+                ty + 29.0
+            );
+            mode.write_color(ChartColorSlot::TextMuted, out);
+            out.push_str("\">");
+            write_xml_escaped(&short, out);
+            out.push_str("</text>");
+        }
+        if mode.is_web() {
+            out.push_str("</g>");
+        }
+    }
+}
+
+pub(crate) fn emit_heatmap(spec: &ChartSpec, mode: ColorMode<'_>, plot: PlotRect, out: &mut String) {
+    let layout = compute_heatmap_layout(spec, plot);
+    if layout.rows == 0 || layout.cols == 0 {
+        return;
+    }
+    let gap = 2.0f32;
+    let cell_w = ((plot.w - gap * (layout.cols - 1) as f32) / layout.cols as f32).max(2.0);
+    let cell_h = ((plot.h - gap * (layout.rows - 1) as f32) / layout.rows as f32).max(2.0);
+
+    for (ri, lbl) in spec.y_labels.iter().take(layout.rows).enumerate() {
+        let cy = plot.y + ri as f32 * (cell_h + gap) + cell_h * 0.5 + 3.5;
+        let _ = write!(
+            out,
+            "<text x=\"{:.1}\" y=\"{cy:.1}\" text-anchor=\"end\" font-family=\"{SANS_FONT}\" font-size=\"10\" fill=\"",
+            plot.x - 8.0
+        );
+        mode.write_color(ChartColorSlot::TextMuted, out);
+        out.push_str("\">");
+        write_xml_escaped(&truncate_label(lbl, 10), out);
+        out.push_str("</text>");
+    }
+    for (ci, lbl) in spec.x_labels.iter().take(layout.cols).enumerate() {
+        let cx = plot.x + ci as f32 * (cell_w + gap) + cell_w * 0.5;
+        let _ = write!(
+            out,
+            "<text x=\"{cx:.1}\" y=\"{:.1}\" text-anchor=\"middle\" font-family=\"{MONO_FONT}\" font-size=\"10\" fill=\"",
+            plot.bottom() + 14.0
+        );
+        mode.write_color(ChartColorSlot::TextMuted, out);
+        out.push_str("\">");
+        write_xml_escaped(&truncate_label(lbl, 8), out);
+        out.push_str("</text>");
+    }
+
+    for cell in &layout.cells {
+        let Some(data) = spec.heatmap_cells.get(cell.cell_idx) else { continue };
+        if mode.is_web() {
+            out.push_str("<g class=\"nve-ch-tile\" tabindex=\"0\"><title>");
+            if !data.label.is_empty() {
+                write_xml_escaped(&data.label, out);
+            } else {
+                let _ = write!(out, "{:.1}", data.value);
+            }
+            out.push_str("</title>");
+        }
+        let _ = write!(
+            out,
+            "<rect x=\"{:.1}\" y=\"{:.1}\" width=\"{:.1}\" height=\"{:.1}\" rx=\"4\" fill=\"",
+            cell.x, cell.y, cell.w, cell.h
+        );
+        mode.write_color(cell.color_slot, out);
+        out.push_str("\" fill-opacity=\"0.28\" stroke=\"");
+        mode.write_color(cell.color_slot, out);
+        out.push_str("\" stroke-opacity=\"0.8\" stroke-width=\"1\"/>");
+
+        if !data.label.is_empty() && cell.w >= 26.0 && cell.h >= 18.0 {
+            let max_c = ((cell.w - 6.0) / 6.0).floor().max(1.0) as usize;
+            let _ = write!(
+                out,
+                "<text x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\" dominant-baseline=\"central\" font-family=\"{MONO_FONT}\" font-size=\"10\" font-weight=\"600\" fill=\"",
+                cell.x + cell.w * 0.5,
+                cell.y + cell.h * 0.5
+            );
+            mode.write_color(ChartColorSlot::Text, out);
+            out.push_str("\">");
+            write_xml_escaped(&truncate_label(&data.label, max_c), out);
+            out.push_str("</text>");
+        }
+        if mode.is_web() {
+            out.push_str("</g>");
+        }
+    }
+}

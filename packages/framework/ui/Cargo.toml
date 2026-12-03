@@ -15,6 +15,7 @@ spatial-focus = ["dep:nve-tv"]
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-charts = { workspace = true }
 nve-codec = { workspace = true }
 nve-date-text = { workspace = true }
 nve-gauge = { workspace = true }

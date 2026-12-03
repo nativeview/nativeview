@@ -105,7 +105,7 @@ pub use layout::{Card, CardVariant, Col, Row, ScaledRow, Separator, Spacer, Stac
 pub use listbox::{first_enabled_index, last_enabled_index, step_enabled_index, ListOption};
 #[cfg(feature = "overlays")]
 pub use overlays::{Dialog, Modal, Popover, Tooltip};
-pub use primitives::{DateText, DateTextMode, Gauge, GaugeStyle, Progress};
+pub use primitives::{ChartView, DateText, DateTextMode, Gauge, GaugeStyle, Progress};
 pub use radio::{radio_nav_index, radio_tab_stop, RadioGroup};
 #[cfg(feature = "overlays")]
 pub use select::Select;

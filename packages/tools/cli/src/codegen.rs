@@ -135,6 +135,7 @@ fn write_or_check_generated(
 
 /// Published capability-module tables (core tables come from `nve-tables`).
 const CANVAS_TABLES: &[&nve_store::TableDesc] = &[&<nve_canvas::Canvas as nve_store::NveTable>::DESC];
+const CHARTS_TABLES: &[&nve_store::TableDesc] = &[&<nve_charts::Chart as nve_store::NveTable>::DESC];
 const SVG_TABLES: &[&nve_store::TableDesc] = &[&<nve_svg::Svg as nve_store::NveTable>::DESC];
 const BLUR_TABLES: &[&nve_store::TableDesc] = &[&<nve_blur::BlurSurface as nve_store::NveTable>::DESC];
 const VIDEO_TABLES: &[&nve_store::TableDesc] = &[&<nve_video::VideoPlayer as nve_store::NveTable>::DESC];
@@ -154,6 +155,7 @@ const WIDGETS_TABLES: &[&nve_store::TableDesc] = &[
 ];
 const ALL_MODULE_TABLES: &[&nve_store::TableDesc] = &[
     &<nve_canvas::Canvas as nve_store::NveTable>::DESC,
+    &<nve_charts::Chart as nve_store::NveTable>::DESC,
     &<nve_svg::Svg as nve_store::NveTable>::DESC,
     &<nve_blur::BlurSurface as nve_store::NveTable>::DESC,
     &<nve_video::VideoPlayer as nve_store::NveTable>::DESC,
@@ -178,6 +180,12 @@ fn module_table_headers(
             CANVAS_TABLES,
             core_tables,
             "packages/modules/canvas/cxx/include/nve/canvas/nve_canvas_tables.generated.h".to_owned(),
+        )?,
+        nve_codegen::generate_module_table_header(
+            "charts",
+            CHARTS_TABLES,
+            core_tables,
+            "packages/modules/charts/cxx/include/nve/charts/nve_charts_tables.generated.h".to_owned(),
         )?,
         nve_codegen::generate_module_table_header(
             "svg",
@@ -309,6 +317,10 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
     files.extend(
         nve_codegen::generate_flat_op_codec_files(&nve_svg::SVG_PICTURE_CODEC_DESC)
             .map_err(|e| format!("SvgPicture flat-op codec codegen failed: {e}"))?,
+    );
+    files.extend(
+        nve_codegen::generate_flat_op_codec_files(&nve_charts::CHART_SPEC_CODEC_DESC)
+            .map_err(|e| format!("ChartSpec flat-op codec codegen failed: {e}"))?,
     );
     files.extend(
         nve_codegen::generate_top_layer_vector_files(&crate::codegen_top_layer::top_layer_vectors())
