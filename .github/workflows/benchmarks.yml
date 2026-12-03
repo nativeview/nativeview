@@ -1,6 +1,8 @@
 name: Benchmarks
 
 on:
+  push:
+    branches: [main]
   schedule:
     # Run nightly at 04:00 UTC to track continuous performance trends on main.
     - cron: "0 4 * * *"
@@ -13,10 +15,6 @@ on:
         default: "15.0"
         type: string
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
 permissions:
   contents: read
 
@@ -26,7 +24,11 @@ env:
 jobs:
   benchmark-regression:
     name: Rust Criterion + C++20 Host Read-Path Benchmarks
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
+    concurrency:
+      group: ${{ github.workflow }}-regression-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -46,8 +48,10 @@ jobs:
             libfreetype-dev \
             libfontconfig-dev
 
-      - name: Test benchmark regression script
-        run: python3 -m unittest discover -s scripts/tests -v
+      - name: Validate v2 benchmark schema and baselines
+        run: |
+          cargo test --locked -p nve-bench-schema
+          cargo run --locked -p nve-cli -- bench check
 
       - name: Generate NVE ABI bindings
         run: cargo run --locked -p nve-cli -- codegen abi
@@ -60,19 +64,26 @@ jobs:
             -DNVE_HOST_CXX_BUILD_BENCH=ON
           cmake --build build/host-bench --target nve_host_cxx_bench
 
-      - name: Run benchmarks and compare against baseline
+      - name: Capture wall-clock benchmarks (v2)
+        run: |
+          cargo run --locked -p nve-cli -- bench capture \
+            --kind wall-clock \
+            --run-rust \
+            --cxx-bin build/host-bench/nve_host_cxx_bench \
+            --preserve-tolerances benchmarks/baseline.json \
+            --out build/benchmark-current.json
+
+      - name: Compare against baseline (machine_id-safe)
         id: compare
         continue-on-error: true
         run: |
-          python3 scripts/bench-regress.py compare \
+          cargo run --locked -p nve-cli -- bench compare \
             --baseline benchmarks/baseline.json \
-            --current run \
-            --rust \
-            --cxx-bin build/host-bench/nve_host_cxx_bench \
+            --current build/benchmark-current.json \
             --threshold "${{ inputs.threshold || '15.0' }}" \
+            --skip-on-machine-mismatch \
             --markdown "$GITHUB_STEP_SUMMARY" \
-            --report-json build/benchmark-report.json \
-            --save-current build/benchmark-current.json
+            --report-json build/benchmark-report.json
 
       - name: Upload benchmark report artifact
         if: always()
@@ -84,3 +95,58 @@ jobs:
             build/benchmark-current.json
           if-no-files-found: warn
           retention-days: 30
+
+  deterministic-history:
+    name: Record Deterministic Metrics to bench-data Branch
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: bench-data-history
+      cancel-in-progress: false
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Capture zero-noise deterministic metrics (WASM + NVE2 wire / runtime)
+        run: |
+          cargo run --locked -p nve-cli -- bench capture \
+            --kind deterministic \
+            --wasm-pkg-dir hosts/web-shell/pkg \
+            --out build/deterministic-snapshot.json
+
+      - name: Append snapshot to orphan bench-data branch (zero commits on main)
+        run: |
+          set -euo pipefail
+          DATA_DIR="$RUNNER_TEMP/bench-data"
+          rm -rf "$DATA_DIR"
+          git fetch origin bench-data:refs/remotes/origin/bench-data 2>/dev/null || true
+          if git show-ref --verify --quiet refs/remotes/origin/bench-data; then
+            git worktree add "$DATA_DIR" origin/bench-data
+            git -C "$DATA_DIR" checkout -B bench-data origin/bench-data
+          else
+            git worktree add --orphan -b bench-data "$DATA_DIR"
+          fi
+
+          cargo run --locked -p nve-cli -- bench record \
+            --snapshot build/deterministic-snapshot.json \
+            --history "$DATA_DIR/history.jsonl"
+
+          git -C "$DATA_DIR" config user.name "github-actions[bot]"
+          git -C "$DATA_DIR" config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git -C "$DATA_DIR" add history.jsonl
+          if ! git -C "$DATA_DIR" diff --cached --quiet; then
+            SHORT_SHA="$(git rev-parse --short=8 HEAD)"
+            git -C "$DATA_DIR" commit -m "chore(bench-data): record deterministic snapshot ${SHORT_SHA}"
+            git -C "$DATA_DIR" push origin HEAD:refs/heads/bench-data
+          fi
+          git worktree remove --force "$DATA_DIR"

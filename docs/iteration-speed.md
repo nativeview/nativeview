@@ -64,7 +64,7 @@ cargo nve bench
 # Build nve-example-kitchen-sink cdylib (Tier-2 hot-swap & native host embedding)
 cargo build -p nve-example-kitchen-sink
 
-# C++20 host-cxx CTest & SceneReader benchmark (JSON for scripts/bench-regress.py)
+# C++20 host-cxx CTest & SceneReader benchmark (JSON for `cargo nve bench capture --cxx-bin`)
 cmake -S packages/core/host-cxx -B packages/core/host-cxx/build -G Ninja \
   -DNVE_HOST_CXX_BUILD_BENCH=ON -DCMAKE_BUILD_TYPE=Release \
   && cmake --build packages/core/host-cxx/build \

@@ -468,7 +468,7 @@ fn live_repo_inventory(root: &Path) -> Result<RepoInventory, String> {
     ))
 }
 
-fn git_head_short(root: &Path) -> Option<String> {
+pub(crate) fn git_head_short(root: &Path) -> Option<String> {
     let out = Command::new("git")
         .args(["rev-parse", "--short=8", "HEAD"])
         .current_dir(root)
@@ -490,13 +490,17 @@ fn resolve_iso_date(explicit: Option<String>) -> Result<String, String> {
     Ok(today_utc_iso())
 }
 
-/// Howard Hinnant's civil-from-days algorithm: UTC `YYYY-MM-DD` with zero extra dependencies.
-fn today_utc_iso() -> String {
+/// Howard Hinnant's civil-from-days algorithm: UTC `(year, month, day, hour, min, sec)`.
+pub(crate) fn now_utc_parts() -> (i64, u64, u64, u64, u64, u64) {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let hour = rem / 3_600;
+    let min = (rem % 3_600) / 60;
+    let sec = rem % 60;
     let z = days + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
     let doe = (z - era * 146_097) as u64;
@@ -507,7 +511,19 @@ fn today_utc_iso() -> String {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = y + i64::from(m <= 2);
+    (year, m, d, hour, min, sec)
+}
+
+/// UTC `YYYY-MM-DD` with zero extra dependencies.
+pub(crate) fn today_utc_iso() -> String {
+    let (year, m, d, _, _, _) = now_utc_parts();
     format!("{year:04}-{m:02}-{d:02}")
+}
+
+/// UTC RFC-3339 timestamp `YYYY-MM-DDTHH:MM:SSZ`.
+pub(crate) fn now_utc_timestamp() -> String {
+    let (year, m, d, hour, min, sec) = now_utc_parts();
+    format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
 #[cfg(test)]

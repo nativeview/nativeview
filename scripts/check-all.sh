@@ -294,7 +294,7 @@ else
   skip_suite "Web WASM E2E (CDP)" "wasm-bindgen or wasm32-unknown-unknown target not installed"
 fi
 
-# 1e. Python script tests (bench regression harness)
+# 1e. Python script tests
 if command -v python3 >/dev/null 2>&1 && [ -d "$REPO_ROOT/scripts/tests" ]; then
   run_suite "Python script tests" suite_python_tests "unittest scripts/tests"
 elif ! command -v python3 >/dev/null 2>&1; then

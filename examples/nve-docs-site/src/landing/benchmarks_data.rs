@@ -151,8 +151,8 @@ pub(crate) const LATEST_BARS: [LatestBarSpec; 10] = [
         color_idx: 2,
     },
     LatestBarSpec {
-        short_label: "CmdBuf 1k",
-        baseline_key: "rust::abi/command_buffer_encode/1000",
+        short_label: "NVE2 Wire 1k",
+        baseline_key: "rust::abi/nve2_wire_encode/1000",
         category: BenchCategory::RustCore,
         color_idx: 0,
     },

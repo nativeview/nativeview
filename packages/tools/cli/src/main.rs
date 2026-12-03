@@ -43,6 +43,7 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 
+use crate::bench::BenchAction;
 use crate::build::{AppBuildOptions, AppRunOptions, XcframeworkOptions};
 use crate::codegen::CodegenAction;
 use crate::dev::DevOptions;
@@ -65,15 +66,17 @@ pub(crate) enum Commands {
     Doctor,
     /// Render a Dioxus rsx! surface headlessly, simulate native taps, and print the layout tree.
     Inspect,
-    /// Benchmark 1,000-node initial commit + incremental updates across Headless, Skia, and Web backends.
+    /// Benchmark profiler (`nve bench` / `profile`) and v2 benchmark regression suite (`capture`, `compare`, `record`, `check`).
     Bench {
-        /// Number of rows to benchmark in the virtual tree.
+        #[command(subcommand)]
+        action: Option<BenchAction>,
+        /// Number of rows to benchmark in the virtual tree (when running default profiler).
         #[arg(long, default_value_t = 1000)]
         rows: usize,
-        /// Number of incremental update frames to run.
+        /// Number of incremental update frames to run (when running default profiler).
         #[arg(long, default_value_t = 50)]
         frames: usize,
-        /// Optional path to write a Perfetto/Chrome trace JSON file.
+        /// Optional path to write a Perfetto/Chrome trace JSON file (when running default profiler).
         #[arg(long)]
         trace: Option<PathBuf>,
     },
@@ -355,10 +358,11 @@ fn main() {
         Commands::Doctor => doctor::cmd_doctor(),
         Commands::Inspect => doctor::cmd_inspect(),
         Commands::Bench {
+            action,
             rows,
             frames,
             trace,
-        } => bench::cmd_bench(rows, frames, trace),
+        } => bench::cmd_bench(action, rows, frames, trace),
         Commands::Dev {
             action,
             package,

@@ -1,0 +1,14 @@
+[package]
+name = "nve-bench-schema"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Shared v2 benchmark snapshot schema, machine_id-safe regression comparison engine, and JSONL history validator for benchmarks/baseline.json and benchmarks/history.jsonl"
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

@@ -47,6 +47,7 @@ members = [
     "packages/tools/host-fixtures",
     "packages/tools/arch-invariants",
     "packages/tools/bench",
+    "packages/tools/bench-schema",
     "packages/tools/golden",
     "packages/tools/progress-schema",
     "packages/tools/test-support",
@@ -145,6 +146,7 @@ unwrap_used = "deny"
 panic = "deny"
 
 [workspace.dependencies]
+nve-bench-schema = { version = "0.1.0", path = "packages/tools/bench-schema" }
 nve-golden = { version = "0.1.0", path = "packages/tools/golden" }
 nve-progress-schema = { version = "0.1.0", path = "packages/tools/progress-schema" }
 nve-test-support = { version = "0.1.0", path = "packages/tools/test-support" }

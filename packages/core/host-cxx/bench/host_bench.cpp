@@ -9,7 +9,7 @@
 //   nve_host_cxx_bench [--json] [--warmup N] [--iters N] [--filter substring]
 //
 // `--json` prints `{"suite": ..., "benchmarks": [{name, p50_ns, p95_ns, mean_ns, ops_per_sec}]}`
-// for `scripts/bench-regress.py --cxx-bin`.
+// for `cargo nve bench capture --cxx-bin`.
 #include <nve/host/scene_reader.hpp>
 
 #include <algorithm>

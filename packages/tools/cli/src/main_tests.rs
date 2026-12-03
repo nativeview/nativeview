@@ -19,10 +19,12 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
 
     match Cli::try_parse_from(["nve", "bench"]).unwrap().command {
         Commands::Bench {
+            action,
             rows,
             frames,
             trace,
         } => {
+            assert!(action.is_none());
             assert_eq!(rows, 1000);
             assert_eq!(frames, 50);
             assert!(trace.is_none());
@@ -44,16 +46,80 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
     .command
     {
         Commands::Bench {
+            action,
             rows,
             frames,
             trace,
         } => {
+            assert!(action.is_none());
             assert_eq!(rows, 250);
             assert_eq!(frames, 12);
             assert_eq!(trace, Some(PathBuf::from("out.trace.json")));
         }
         _ => panic!("expected Bench"),
     }
+
+    assert!(matches!(
+        Cli::try_parse_from(["nve", "bench", "check"]).unwrap().command,
+        Commands::Bench {
+            action: Some(crate::bench::BenchAction::Check { .. }),
+            ..
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "nve",
+            "bench",
+            "capture",
+            "--kind",
+            "deterministic",
+            "--out",
+            "snap.json",
+        ])
+        .unwrap()
+        .command,
+        Commands::Bench {
+            action: Some(crate::bench::BenchAction::Capture { .. }),
+            ..
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "nve",
+            "bench",
+            "compare",
+            "--baseline",
+            "benchmarks/baseline.json",
+            "--current",
+            "current.json",
+            "--threshold",
+            "15.0",
+            "--markdown",
+        ])
+        .unwrap()
+        .command,
+        Commands::Bench {
+            action: Some(crate::bench::BenchAction::Compare { .. }),
+            ..
+        }
+    ));
+    assert!(matches!(
+        Cli::try_parse_from([
+            "nve",
+            "bench",
+            "record",
+            "--kind",
+            "deterministic",
+            "--label",
+            "Slice 4A",
+        ])
+        .unwrap()
+        .command,
+        Commands::Bench {
+            action: Some(crate::bench::BenchAction::Record { .. }),
+            ..
+        }
+    ));
 
     match Cli::try_parse_from([
         "nve",

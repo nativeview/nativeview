@@ -909,6 +909,12 @@
         ]
       },
       {
+        "id": "bench-schema",
+        "level": "L2",
+        "disposition": "keep",
+        "summary": "Shared v2 serde/serde_json benchmark snapshot schema, machine_id-safe regression comparison engine, and JSONL history validator for benchmarks/baseline.json and benchmarks/history.jsonl consumed by nve-cli and nve-docs-site build scripts."
+      },
+      {
         "id": "cli",
         "level": "L2",
         "disposition": "keep-and-harden",

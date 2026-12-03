@@ -6,9 +6,9 @@ order: 2
 
 # Benchmarks & Profiling
 
-Performance is continuously verified against `benchmarks/baseline.json` with a default **15% regression tolerance** (`25%` for sub-50 ns microbenchmarks) across Rust Criterion (`packages/tools/bench`). The C++ `SceneReader` read path (open / dirty / full read) is measured separately by `nve_host_cxx_bench --json` (`packages/core/host-cxx`), which feeds the same regression script.
+Performance is continuously verified against `benchmarks/baseline.json` (v2 schema, `nve-bench-schema`) via `cargo nve bench capture|compare|record|check` with strict `machine_id` isolation and a default **15% regression tolerance** (`25%` for sub-50 ns microbenchmarks) across Rust Criterion (`packages/tools/bench`), C++ `SceneReader` (`nve_host_cxx_bench --json`), WASM bundle sizes, and deterministic `NVE2` wire/runtime metrics.
 
-All numbers below are real measured medians from `benchmarks/baseline.json` recorded on **Apple Silicon (`arm64`, Darwin, 20 cores)**.
+All numbers below are real measured medians from `benchmarks/baseline.json` recorded on **Apple Silicon (`arm64`, Darwin, Apple M1 Ultra)**.
 
 ## ABI & Value Zero-Copy Microbenchmarks
 
@@ -21,13 +21,12 @@ All numbers below are real measured medians from `benchmarks/baseline.json` reco
 | `abi/value/value_direct_ffi_read` | **17.09 ns** | 17.09 ns | Zero-copy `NveValueRef` nested field read |
 | `abi/value/value_binary_view_read` | **109.20 ns** | 109.46 ns | Zero-copy `BinValueView` wire read |
 
-## `CommandBuffer` & `EventRing` Throughput
+## `NVE2` Wire & `EventRing` Throughput
 
 | Benchmark | 100 Nodes / 16 Events | 1,000 Nodes / 256 Events | 10,000 Nodes |
 | :--- | ---: | ---: | ---: |
-| `abi/command_buffer_encode` | **2.02 µs** | **21.17 µs** | **209.84 µs** |
-| `abi/command_buffer_decode_streaming` (`CommandRef`) | **1.81 µs** | **18.05 µs** | **180.01 µs** |
-| `abi/command_buffer_decode` (owned) | **5.13 µs** | **49.51 µs** | **529.72 µs** |
+| `abi/nve2_wire_encode` | **39.46 µs** | **403.16 µs** | **3.34 ms** |
+| `abi/nve2_wire_decode` | **51.52 µs** | **467.12 µs** | **3.81 ms** |
 | `abi/event_ring/encode` | **137.15 ns** (16) | **1.82 µs** (256) | — |
 | `abi/event_ring/decode` | **346.73 ns** (16) | **5.10 µs** (256) | — |
 

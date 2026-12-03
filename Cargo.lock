@@ -3075,6 +3075,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-bench-schema"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "nve-blur"
 version = "0.1.0"
 dependencies = [
@@ -3201,6 +3209,7 @@ dependencies = [
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
+ "nve-bench-schema",
  "nve-blur",
  "nve-camera",
  "nve-canvas",
@@ -3416,6 +3425,7 @@ dependencies = [
  "nve-backend-headless",
  "nve-backend-skia",
  "nve-backend-web",
+ "nve-bench-schema",
  "nve-canvas",
  "nve-canvas-skia",
  "nve-canvas-web",
