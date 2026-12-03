@@ -470,11 +470,11 @@ impl NveManifest {
         }
         let apple = AppleSection {
             min_macos: match raw.apple.min_macos.as_deref() {
-                Some(v) => validate_non_empty_label("apple.min_macos", v)?,
+                Some(v) => emit::validate_apple_version("apple.min_macos", v)?,
                 None => "13.0".to_owned(),
             },
             min_ios: match raw.apple.min_ios.as_deref() {
-                Some(v) => validate_non_empty_label("apple.min_ios", v)?,
+                Some(v) => emit::validate_apple_version("apple.min_ios", v)?,
                 None => "17.0".to_owned(),
             },
             url_schemes,
@@ -608,13 +608,25 @@ impl NveManifest {
     /// Emits a complete iOS/iPadOS XML `Info.plist` (including `NveIosSceneDelegate`).
     #[must_use]
     pub fn emit_ios_info_plist(&self, info: &ManifestAppInfo) -> String {
-        emit::emit_ios_info_plist(self, info)
+        emit::emit_ios_info_plist(self, info, false)
+    }
+
+    /// Emits an iOS Simulator `Info.plist` including the `nve://` pairing scheme and local-network usage description.
+    #[must_use]
+    pub fn emit_ios_sim_info_plist(&self, info: &ManifestAppInfo) -> String {
+        emit::emit_ios_info_plist(self, info, true)
     }
 
     /// Emits an Apple entitlements XML plist when `[apple.entitlements]` is non-empty.
     #[must_use]
     pub fn emit_apple_entitlements_plist(&self) -> Option<String> {
-        emit::emit_apple_entitlements_plist(self)
+        emit::emit_apple_entitlements_plist(self, false)
+    }
+
+    /// Emits iOS-compatible Apple entitlements (omitting macOS App Sandbox-only `com.apple.security.*` keys).
+    #[must_use]
+    pub fn emit_ios_entitlements_plist(&self) -> Option<String> {
+        emit::emit_apple_entitlements_plist(self, true)
     }
 
     /// Emits a complete Android `AndroidManifest.xml`.

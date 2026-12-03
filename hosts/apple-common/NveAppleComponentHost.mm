@@ -73,11 +73,12 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   }
   // Tear down all mounted views (including opt-in plugin observers/delegates) BEFORE resetting `_session`.
   [_reconciler clearNativeNodeViews];
-  // A NULL `set_wake_callback` drains in-flight callbacks; only then may the box die. If clearing
-  // fails (e.g. a non-owner thread), the box is leaked rather than freed under a firing worker.
+  // Clearing both callbacks drains in-flight workers referencing `_wakeCtx`; only when BOTH clear
+  // cleanly may the box die. If either fails (e.g. non-owner thread), leak rather than UAF.
   _onIntrinsicSizeInvalidated = nil;
-  (void)_session.clear_intrinsic_size_invalidated_callback();
-  if (_wakeCtx != nullptr && _session.clear_wake_callback() == NVE_RUNTIME_OK) {
+  const NveRuntimeStatus clearIntrinsic = _session.clear_intrinsic_size_invalidated_callback();
+  const NveRuntimeStatus clearWake = _session.clear_wake_callback();
+  if (_wakeCtx != nullptr && clearIntrinsic == NVE_RUNTIME_OK && clearWake == NVE_RUNTIME_OK) {
     CFBridgingRelease(_wakeCtx);
     _wakeCtx = nullptr;
   }
@@ -147,14 +148,19 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 
 #pragma mark - App lifecycle
 
-- (BOOL)_attachGetInterface:(NveGetInterfaceFn)getInterface error:(NSError **)error {
-  if (_pairRequested) [self disconnectPaired];
+- (BOOL)_attachGetInterface:(NveGetInterfaceFn)getInterface
+                  surfaceId:(uint32_t)surfaceId
+                      error:(NSError **)error {
+  // `attach_app_interface` swaps atomically inside `libnve_runtime`: on failure any running app
+  // or pairing stays live and `_surfaceId` / `_pairRequested` stay untouched.
   const NveRuntimeStatus st = _session.attach_app_interface(getInterface);
   if (st != NVE_RUNTIME_OK) {
     if (error) *error = [self _runtimeError:@"Failed to initialize NVE surface instance" status:st];
     return NO;
   }
+  _surfaceId = surfaceId;
   _appAttached = getInterface != nullptr;  // NULL detaches
+  _pairRequested = NO;
   [self renderFrame];
   return YES;
 }
@@ -179,13 +185,13 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
 }
 
 - (BOOL)attachInterface:(NveGetInterfaceFn)getInterface surfaceId:(uint32_t)surfaceId {
-  _surfaceId = surfaceId;
-  return [self _attachGetInterface:getInterface error:nil];
+  return [self _attachGetInterface:getInterface surfaceId:surfaceId error:nil];
 }
 
 - (BOOL)loadDylibAtPath:(NSString *)dylibPath surfaceId:(uint32_t)surfaceId error:(NSError **)error {
+  if (![self _loadAppModule:dylibPath carryState:NO error:error]) return NO;
   _surfaceId = surfaceId;
-  return [self _loadAppModule:dylibPath carryState:NO error:error];
+  return YES;
 }
 
 #pragma mark - Props, input, frames
@@ -513,24 +519,29 @@ static NSMapTable<NvePlatformView *, NveAppleComponentHost *> *nve_host_registry
   id<NveAppleComponentViewAdapter> adapter = _adapter;
   NveEventBatch batch{};
   if (adapter == nil || _session.drain_emitted_events(&batch) != NVE_RUNTIME_OK) return;
-  const std::span<const NveEvent> span = nve::host::batch_events(batch);
-  if (span.empty()) return;
-  const BOOL wantsBytes = [adapter respondsToSelector:@selector(nveEmitEvent:payloadBytes:)];
-  // Copy out before emitting: handlers may call back into the runtime, invalidating the batch.
-  NSMutableArray<NSArray *> *events = [NSMutableArray arrayWithCapacity:span.size()];
-  for (const NveEvent &ev : span) {
-    NSString *name = nve::apple::event_name(ev, batch);
-    NSDictionary<NSString *, id> *dict = nve::apple::payload_dictionary_from_event(ev, batch);
-    if (wantsBytes) {
-      [events addObject:@[ name, dict, nve::apple::payload_bytes_from_event(ev, batch) ]];
-    } else {
-      [events addObject:@[ name, dict ]];
-    }
+  if (batch.event_count == 0u || batch.events == nullptr) return;
+  const BOOL wantsDict = [adapter respondsToSelector:@selector(nveWantsEventPayloadDictionary)]
+                             ? [adapter nveWantsEventPayloadDictionary]
+                             : YES;
+  const BOOL respondsBytes = [adapter respondsToSelector:@selector(nveEmitEvent:payloadBytes:)];
+  const BOOL wantsBytes = respondsBytes &&
+                          ([adapter respondsToSelector:@selector(nveWantsEventPayloadBytes)]
+                               ? [adapter nveWantsEventPayloadBytes]
+                               : YES);
+  if (!wantsDict && !wantsBytes) return;
+  // Swap into a stack-owned batch (reusing `_emittedEvents` capacity in steady state) so re-entrant
+  // runtime calls inside handlers never alias or invalidate the drained batch.
+  nve::host::OwnedEvents local;
+  local.swap(_emittedEvents);
+  local.assign(batch);
+  const NveEventBatch owned = local.batch();
+  for (const NveEvent &ev : local.events()) {
+    NSString *name = nve::apple::event_name(ev, owned);
+    if (wantsBytes) [adapter nveEmitEvent:name payloadBytes:nve::apple::payload_bytes_from_event(ev, owned)];
+    if (wantsDict) [adapter nveEmitEvent:name payload:nve::apple::payload_dictionary_from_event(ev, owned)];
   }
-  for (NSArray *e in events) {
-    if (wantsBytes) [adapter nveEmitEvent:e[0] payloadBytes:e[2]];
-    [adapter nveEmitEvent:e[0] payload:e[1]];
-  }
+  local.clear();
+  if (_emittedEvents.empty()) _emittedEvents.swap(local);
 }
 
 #pragma mark - Layout

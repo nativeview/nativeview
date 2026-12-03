@@ -5,8 +5,6 @@
 #include <nve/generated/nve_scene_facts.generated.hpp>
 
 #include <cmath>
-#include <dlfcn.h>
-#include <limits>
 
 /// The generated close-request key `Escape` ([INV:close-request-single-path]: never spelled here).
 static NSString *NveEscapeKey() {
@@ -244,12 +242,16 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 }
 
 - (BOOL)attachNveSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId {
-  if (_nveHost == nil || symbol.length == 0u) return NO;
-  const char *utf8 = symbol.UTF8String;
-  if (utf8 == nullptr || *utf8 == '\0') return NO;
-  void *sym = dlsym(RTLD_DEFAULT, utf8);
-  if (sym == nullptr) return NO;
-  return [self attachNveInterface:reinterpret_cast<NveGetInterfaceFn>(sym) surfaceId:surfaceId];
+  return [self attachNveSymbol:symbol surfaceId:surfaceId error:nil];
+}
+
+- (BOOL)attachNveSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId error:(NSError **)error {
+  if (_nveHost == nil) {
+    if (error) *error = [self _nveMissingRuntimeError];
+    return NO;
+  }
+  [self propagateBoundsToNveHost];
+  return [_nveHost attachSymbol:symbol surfaceId:surfaceId error:error];
 }
 
 - (BOOL)loadNveDylibAtPath:(NSString *)dylibPath surfaceId:(uint32_t)surfaceId error:(NSError **)error {
@@ -271,7 +273,14 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 }
 
 - (void)disconnectPaired { [_nveHost disconnectPaired]; }
-- (void)teardownNveSession { [_nveHost teardownSession]; }
+
+- (void)teardownNveSession {
+  self.onNveEvent = nil;
+  self.onNveEventBytes = nil;
+  self.onNveIntrinsicSizeInvalidated = nil;
+  self.onUnconsumedEscape = nil;
+  [_nveHost teardownSession];
+}
 
 - (NSError *)_nveMissingRuntimeError {
   return [NSError errorWithDomain:[self nveErrorDomain]
@@ -315,17 +324,19 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
   [_nveHost dispatchCustomEvent:eventName payloadBytes:payloadBytes onNodeId:0u flags:NVE_EVENT_FLAG_NO_BUBBLE];
 }
 
+- (BOOL)measureNveSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize {
+  if (_nveHost == nil || outSize == nullptr) return NO;
+  return [_nveHost measureSurfaceWithMaxWidth:maxWidth maxHeight:maxHeight outSize:outSize];
+}
+
 - (CGSize)measureNveSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight {
-  if (_nveHost == nil) return CGSizeZero;
-  const auto to_bound = [](CGFloat v) -> float {
-    return (v > 0.0 && std::isfinite(v) && v < static_cast<CGFloat>(std::numeric_limits<float>::max()) * 0.5)
-               ? static_cast<float>(v)
-               : std::numeric_limits<float>::infinity();
-  };
   CGSize out = CGSizeZero;
-  return [_nveHost measureSurfaceWithMaxWidth:to_bound(maxWidth) maxHeight:to_bound(maxHeight) outSize:&out]
-             ? out
-             : CGSizeZero;
+  if ([self measureNveSurfaceWithMaxWidth:maxWidth maxHeight:maxHeight outSize:&out]) return out;
+#if TARGET_OS_OSX
+  return NSMakeSize(NSViewNoIntrinsicMetric, NSViewNoIntrinsicMetric);
+#else
+  return CGSizeMake(UIViewNoIntrinsicMetric, UIViewNoIntrinsicMetric);
+#endif
 }
 
 - (void)renderNveFrame { [_nveHost renderFrame]; }
@@ -375,6 +386,18 @@ static constexpr unsigned short kEscapeKeyCode = 53u;  // kVK_Escape
 
 - (void)nveEmitEvent:(NSString *)eventName payloadBytes:(NSData *)payloadBytes {
   [self handleNveEvent:eventName payloadBytes:payloadBytes];
+}
+
+- (BOOL)nveWantsEventPayloadDictionary {
+  if (self.onNveEvent != nil) return YES;
+  return [self methodForSelector:@selector(handleNveEvent:payload:)] !=
+         [NveAppleComponentViewBase instanceMethodForSelector:@selector(handleNveEvent:payload:)];
+}
+
+- (BOOL)nveWantsEventPayloadBytes {
+  if (self.onNveEventBytes != nil) return YES;
+  return [self methodForSelector:@selector(handleNveEvent:payloadBytes:)] !=
+         [NveAppleComponentViewBase instanceMethodForSelector:@selector(handleNveEvent:payloadBytes:)];
 }
 
 - (void)nveIntrinsicSizeDidInvalidate {

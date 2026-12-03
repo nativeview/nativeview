@@ -58,10 +58,14 @@ class NveAndroidViewSurfaceTest {
         var propsChangedResult: Boolean = true
         var propsStatus: Int = NveRuntimeAbi.STATUS_OK
         var nextMeasure: SurfaceMeasure? = SurfaceMeasure(120f, 44f, Float.NaN, Float.NaN)
+        var measureStatus: Int = NveRuntimeAbi.STATUS_OK
         var lastMeasureArgs: FloatArray? = null
         var lastMeasureFlags: Int = 0
         var nextScene: TestScene? = null
         var error: String = ""
+        var inFrame: Boolean = false
+        var closeDeferred: Boolean = false
+        var refuseCloseOffThread: Boolean = false
         val sentRings = ArrayList<EventRingReader>()
 
         override fun setFrameListener(listener: NveAndroidViewSurface.SurfaceBackend.FrameListener?) {
@@ -114,6 +118,7 @@ class NveAndroidViewSurfaceTest {
         }
 
         override fun setTextMeasurer(measurer: NativeRuntime.TextMeasurer?): Int {
+            if (inFrame) throw IllegalStateException("setTextMeasurer inside onFrame")
             activeTextMeasurer = measurer
             return NveRuntimeAbi.STATUS_OK
         }
@@ -134,6 +139,25 @@ class NveAndroidViewSurfaceTest {
             maxWidthDp: Float,
             maxHeightDp: Float,
             flags: Int,
+            outMeasure: FloatArray,
+        ): Int {
+            lastMeasureArgs = floatArrayOf(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp)
+            lastMeasureFlags = flags
+            if (measureStatus != NveRuntimeAbi.STATUS_OK) return measureStatus
+            val m = nextMeasure ?: return NveRuntimeAbi.STATUS_UNSUPPORTED
+            outMeasure[0] = m.width
+            outMeasure[1] = m.height
+            outMeasure[2] = m.firstBaseline
+            outMeasure[3] = m.lastBaseline
+            return NveRuntimeAbi.STATUS_OK
+        }
+
+        override fun measureSurface(
+            minWidthDp: Float,
+            minHeightDp: Float,
+            maxWidthDp: Float,
+            maxHeightDp: Float,
+            flags: Int,
         ): SurfaceMeasure? {
             lastMeasureArgs = floatArrayOf(minWidthDp, minHeightDp, maxWidthDp, maxHeightDp)
             lastMeasureFlags = flags
@@ -141,6 +165,7 @@ class NveAndroidViewSurfaceTest {
         }
 
         override fun setIntrinsicSizeInvalidatedListener(listener: Runnable?): Int {
+            if (inFrame) throw IllegalStateException("setIntrinsicSizeInvalidatedListener inside onFrame")
             intrinsicListener = listener
             return NveRuntimeAbi.STATUS_OK
         }
@@ -150,7 +175,16 @@ class NveAndroidViewSurfaceTest {
         override fun render(): Boolean {
             renderCalls++
             val s = nextScene ?: return false
-            activeFrameListener?.onFrame(s.reader(), this)
+            inFrame = true
+            try {
+                activeFrameListener?.onFrame(s.reader(), this)
+            } finally {
+                inFrame = false
+                if (closeDeferred) {
+                    closeDeferred = false
+                    closed = true
+                }
+            }
             return true
         }
 
@@ -170,6 +204,11 @@ class NveAndroidViewSurfaceTest {
         }
 
         override fun close() {
+            if (refuseCloseOffThread) throw IllegalStateException("close must run on owner thread")
+            if (inFrame) {
+                closeDeferred = true
+                return
+            }
             closed = true
         }
     }
@@ -210,8 +249,6 @@ class NveAndroidViewSurfaceTest {
         view.destroy()
         assertTrue(view.isDestroyed)
         assertTrue(backend.closed)
-        assertNull(backend.activeTextMeasurer)
-        assertNull(backend.intrinsicListener)
         // Idempotent second destroy.
         view.destroy()
     }
@@ -367,9 +404,132 @@ class NveAndroidViewSurfaceTest {
         assertEquals(800f / 3f, vp3[1], 0.01f)
         assertEquals(3f, vp3[2], 0.01f)
 
+        assertTrue(view.isLayoutRequested)
         view.handleKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A))
         assertEquals(1, backend.sentRings.size)
         assertEquals(NveAbi.INTERACTION_EVENT_KEY_DOWN, backend.sentRings[0].event(0))
         view.destroy()
+    }
+
+    @Test
+    fun activityKeyDispatchNeverDuplicatesEventIntoViewDispatch() {
+        val context = RuntimeEnvironment.getApplication()
+        val backend = FakeSurfaceBackend()
+        val view = NveAndroidViewSurface(context, 4, backend)
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)
+        val nested = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_B)
+
+        // Simulates NveMainActivity.dispatchKeyEvent -> super.dispatchKeyEvent -> view.dispatchKeyEvent.
+        view.dispatchActivityKeyEvent(down) {
+            view.dispatchKeyEvent(down)
+            // A distinct nested event during superDispatch still delivers once.
+            view.dispatchKeyEvent(nested)
+            false
+        }
+        assertEquals(2, backend.sentRings.size)
+        assertEquals(KeyEvent.KEYCODE_A, backend.sentRings[0].payloadU32(0, 0))
+        assertEquals(KeyEvent.KEYCODE_B, backend.sentRings[1].payloadU32(0, 0))
+        view.destroy()
+    }
+
+    @Test
+    fun destroyInsideOnFrameDefersCleanlyAndOffThreadDestroyPreservesSurface() {
+        val context = RuntimeEnvironment.getApplication()
+        val backend = FakeSurfaceBackend()
+        val view = NveAndroidViewSurface(context, 5, backend)
+
+        // Off-thread close failure must not mark the surface destroyed.
+        backend.refuseCloseOffThread = true
+        var threw = false
+        try {
+            view.destroy()
+        } catch (_: IllegalStateException) {
+            threw = true
+        }
+        assertTrue(threw)
+        assertFalse(view.isDestroyed)
+        assertFalse(backend.closed)
+        backend.refuseCloseOffThread = false
+
+        // Destroy invoked inside onFrame must not throw on non-reentrant setters and must close cleanly.
+        val scene = TestScene(frameId = 1L).node(2, 1, 0f, 0f, 100f, 30f)
+        val text = scene.table(NveTables.Text.KEY, NveTables.Text.WORDS)
+        scene.set(text, 2, NveTables.Text.TEXT, "InFrame")
+        backend.nextScene = scene
+        val origListener = backend.activeFrameListener!!
+        backend.setFrameListener { s, h ->
+            origListener.onFrame(s, h)
+            view.destroy()
+        }
+        assertTrue(view.render())
+        assertTrue(view.isDestroyed)
+        assertTrue(backend.closed)
+    }
+
+    @Test
+    fun detachAppAndUnpairClearViewsAndAllowReattach() {
+        val context = RuntimeEnvironment.getApplication()
+        val backend = FakeSurfaceBackend()
+        val scene = TestScene(frameId = 1L).node(2, 1, 0f, 0f, 120f, 40f)
+        val text = scene.table(NveTables.Text.KEY, NveTables.Text.WORDS)
+        scene.set(text, 2, NveTables.Text.TEXT, "Live")
+        backend.nextScene = scene
+        val view = NveAndroidViewSurface(context, 6, backend)
+
+        assertEquals(NveRuntimeAbi.STATUS_OK, view.attachApp("/liba.so", false))
+        assertNotNull(view.findNativeViewForNodeId(scene.id(2)))
+        assertEquals(NveRuntimeAbi.STATUS_OK, view.detachApp())
+        assertNull(view.findNativeViewForNodeId(scene.id(2)))
+
+        // Re-attach + pair + unpair clears views too.
+        assertEquals(NveRuntimeAbi.STATUS_OK, view.pair("ws://127.0.0.1:9001", "t"))
+        assertNotNull(view.findNativeViewForNodeId(scene.id(2)))
+        assertEquals(NveRuntimeAbi.STATUS_OK, view.unpair())
+        assertNull(view.findNativeViewForNodeId(scene.id(2)))
+        view.destroy()
+    }
+
+    @Test
+    fun onMeasureHonorsPaddingMinSizeClampingAndMidBatchDestroy() {
+        val context = RuntimeEnvironment.getApplication()
+        context.resources.displayMetrics.density = 2f
+        val backend = FakeSurfaceBackend()
+        val view = NveAndroidViewSurface(context, 7, backend)
+        view.setPadding(10, 6, 10, 6)
+        view.minimumWidth = 100
+        view.minimumHeight = 50
+        backend.nextMeasure = SurfaceMeasure(10f, 5f, Float.NaN, Float.NaN)
+        view.measure(
+            MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
+            MeasureSpec.makeMeasureSpec(400, MeasureSpec.AT_MOST),
+        )
+        // Padding subtracted from AT_MOST constraints: (400-20)/2=190, (400-12)/2=194.
+        assertEquals(190f, backend.lastMeasureArgs!![2], 0.01f)
+        assertEquals(194f, backend.lastMeasureArgs!![3], 0.01f)
+        // Minimum width/height respected over small measured size (20+20=40 < 100, 10+12=22 < 50).
+        assertEquals(100, view.measuredWidth)
+        assertEquals(50, view.measuredHeight)
+
+        // Huge dp measurement clamps cleanly to View.MEASURED_SIZE_MASK without corrupting state bits or overflowing MeasureSpec.
+        backend.nextMeasure = SurfaceMeasure(1e12f, 1e12f, Float.NaN, Float.NaN)
+        view.measure(
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+        )
+        assertEquals(android.view.View.MEASURED_SIZE_MASK, view.measuredWidth)
+        assertEquals(android.view.View.MEASURED_SIZE_MASK, view.measuredHeight)
+
+        // Mid-batch destroy stops delivering remaining events in the same NVEV batch.
+        val delivered = ArrayList<String>()
+        view.setOnEmittedEvent { name, _ ->
+            delivered.add(name)
+            view.destroy()
+        }
+        val ring = EventRingWriter(ByteBuffer.allocate(512), 7)
+        ring.custom(0, 1L, "first", byteArrayOf(1))
+        ring.custom(0, 2L, "second", byteArrayOf(2))
+        backend.emittedConsumer!!.onEmittedEvents(ring.buffer().array().copyOf(ring.length()))
+        assertEquals(listOf("first"), delivered)
+        assertTrue(view.isDestroyed)
     }
 }

@@ -87,17 +87,19 @@ function(nve_add_apple_os_modules)
       "${CMAKE_BINARY_DIR}/nve_os_modules/camera"
     )
   endif()
-  set(NVE_APPLE_OS_MODULE_TARGETS
+  set(_apple_os_targets
     nve::clipboard_apple
     nve::filesystem_apple
     nve::secure_store_apple
     nve::linking_apple
     nve::system_env_apple
     nve::haptics_apple
-    nve::desktop_menu_apple
     nve::app_scene_apple
-    PARENT_SCOPE
   )
+  if(NOT IOS)
+    list(APPEND _apple_os_targets nve::desktop_menu_apple)
+  endif()
+  set(NVE_APPLE_OS_MODULE_TARGETS ${_apple_os_targets} PARENT_SCOPE)
 endfunction()
 
 # Declarative OS-first leaf resolver for a single OS capability module.
@@ -259,7 +261,7 @@ function(nve_configure_host_modules)
   set(_camera_accessor "  [[nodiscard]] void* camera_core() noexcept { return nullptr; }")
   set(_view_plugins_fn "")
 
-  if(_arg_HOST STREQUAL "macos")
+  if(_arg_HOST STREQUAL "macos" OR _arg_HOST STREQUAL "ios")
     if("blur" IN_LIST _mods)
       _nve_ensure_apple_opt_module("blur/apple" nve::blur_apple nve_blur_apple)
       target_link_libraries(${_arg_TARGET} ${_arg_SCOPE} nve::blur_apple)
@@ -316,9 +318,9 @@ function(nve_configure_host_modules)
       string(APPEND _vp_body "  [root_view registerTablePlugin:nve::webview::apple::make_webview_table_plugin()];\n")
     endif()
     if(_nve_mod_camera)
-      string(APPEND _vp_body "  [root_view registerTablePlugin:nve::apple::make_camera_table_plugin(mods.camera_core())];\n")
+      string(APPEND _vp_body "  [root_view registerTablePlugin:nve::apple::make_camera_table_plugin(mods ? mods->camera_core() : nullptr)];\n")
     endif()
-    set(_view_plugins_fn "\n#ifdef __OBJC__\ntemplate <class View>\ninline void register_view_plugins(View* root_view, OptionalDirectModules& mods) {\n${_vp_body}}\n#endif\n")
+    set(_view_plugins_fn "\n#ifdef __OBJC__\ntemplate <class View>\ninline void register_view_plugins(View* root_view, OptionalDirectModules* mods) {\n${_vp_body}}\n\ntemplate <class View>\ninline void register_view_plugins(View* root_view, OptionalDirectModules& mods) {\n  register_view_plugins(root_view, &mods);\n}\n#endif\n")
   elseif(_arg_HOST STREQUAL "gtk" OR _arg_HOST STREQUAL "qt" OR _arg_HOST STREQUAL "windows")
     if("camera" IN_LIST _mods)
       if(_arg_HOST STREQUAL "windows")

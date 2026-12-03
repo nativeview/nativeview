@@ -480,6 +480,7 @@ static RUNTIME_API: NveRuntimeApi = NveRuntimeApi {
     module_destroy: module::rt_module_destroy,
     attach_module: module::rt_attach_module,
     module_reload: module::rt_module_reload,
+    load_app_module_symbol: app_files::rt_load_app_module_symbol,
 };
 
 /// Single exported C ABI entry point for `libnve_runtime`.

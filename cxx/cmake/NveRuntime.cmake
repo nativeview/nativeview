@@ -21,6 +21,7 @@ if(NOT TARGET nve_runtime)
   get_filename_component(_nve_rt_repo_root "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)
 
   set(NVE_RUNTIME_PREBUILT_LIB "" CACHE FILEPATH "Optional prebuilt libnve_runtime static library path")
+  option(NVE_RUNTIME_SKIP_CARGO "Expose nve::runtime headers without invoking Cargo (compile-only builds)" OFF)
   set(NVE_RUNTIME_PROFILE "" CACHE STRING "Cargo profile for building nve-runtime (debug or release; empty derives from CMAKE_BUILD_TYPE)")
   option(NVE_RUNTIME_NO_DEFAULT_FEATURES "Build nve-runtime with --no-default-features (disables embedded wire pairing)" OFF)
   set(NVE_RUNTIME_FEATURES "" CACHE STRING "Optional comma-separated extra Cargo features for nve-runtime")
@@ -33,6 +34,7 @@ if(NOT TARGET nve_runtime)
   endif()
 
   set(_nve_rt_is_multiconfig FALSE)
+  set(_nve_rt_headers_only FALSE)
   if(NVE_RUNTIME_PREBUILT_LIB)
     if(NOT EXISTS "${NVE_RUNTIME_PREBUILT_LIB}")
       message(FATAL_ERROR
@@ -40,6 +42,8 @@ if(NOT TARGET nve_runtime)
       )
     endif()
     set(_nve_rt_lib_path "${NVE_RUNTIME_PREBUILT_LIB}")
+  elseif(NVE_RUNTIME_SKIP_CARGO)
+    set(_nve_rt_headers_only TRUE)
   else()
     find_program(_nve_rt_cargo_bin cargo
       HINTS
@@ -82,6 +86,16 @@ if(NOT TARGET nve_runtime)
       elseif(ANDROID_ABI STREQUAL "riscv64")
         set(_nve_rt_cargo_target "riscv64-linux-android")
       endif()
+    elseif("${_nve_rt_cargo_target}" STREQUAL "" AND IOS)
+      if(CMAKE_OSX_SYSROOT MATCHES "Simulator|iphonesimulator")
+        if(CMAKE_OSX_ARCHITECTURES STREQUAL "x86_64")
+          set(_nve_rt_cargo_target "x86_64-apple-ios")
+        else()
+          set(_nve_rt_cargo_target "aarch64-apple-ios-sim")
+        endif()
+      else()
+        set(_nve_rt_cargo_target "aarch64-apple-ios")
+      endif()
     endif()
 
     set(_nve_rt_cargo_env)
@@ -89,7 +103,31 @@ if(NOT TARGET nve_runtime)
       list(APPEND _nve_rt_cargo_args --target "${_nve_rt_cargo_target}")
       set(_nve_rt_target_prefix "${_nve_rt_target_dir}/${_nve_rt_cargo_target}")
 
-      if(ANDROID OR CMAKE_CROSSCOMPILING)
+      if(IOS)
+        # Let Cargo/cc-rs use Apple's SDK toolchain via SDKROOT + IPHONEOS_DEPLOYMENT_TARGET
+        # instead of overriding CC_*/CARGO_TARGET_*_LINKER with bare clang.
+        if(CMAKE_OSX_SYSROOT)
+          if(IS_DIRECTORY "${CMAKE_OSX_SYSROOT}")
+            set(_nve_rt_sdkroot "${CMAKE_OSX_SYSROOT}")
+          else()
+            execute_process(
+              COMMAND xcrun --sdk "${CMAKE_OSX_SYSROOT}" --show-sdk-path
+              OUTPUT_VARIABLE _nve_rt_sdkroot
+              OUTPUT_STRIP_TRAILING_WHITESPACE
+              RESULT_VARIABLE _nve_rt_sdk_rc
+            )
+            if(NOT _nve_rt_sdk_rc EQUAL 0 OR "${_nve_rt_sdkroot}" STREQUAL "")
+              message(FATAL_ERROR
+                "NveRuntime.cmake: failed to resolve iOS SDK path via `xcrun --sdk ${CMAKE_OSX_SYSROOT} --show-sdk-path`"
+              )
+            endif()
+          endif()
+          list(APPEND _nve_rt_cargo_env "SDKROOT=${_nve_rt_sdkroot}")
+        endif()
+        if(CMAKE_OSX_DEPLOYMENT_TARGET)
+          list(APPEND _nve_rt_cargo_env "IPHONEOS_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
+        endif()
+      elseif(ANDROID OR CMAKE_CROSSCOMPILING)
         string(REPLACE "-" "_" _nve_rt_triple_lc "${_nve_rt_cargo_target}")
         string(TOLOWER "${_nve_rt_triple_lc}" _nve_rt_triple_lc)
         string(TOUPPER "${_nve_rt_triple_lc}" _nve_rt_triple_up)
@@ -231,25 +269,31 @@ if(NOT TARGET nve_runtime)
     endif()
   endif()
 
-  add_library(nve_runtime STATIC IMPORTED GLOBAL)
-  add_library(nve::runtime ALIAS nve_runtime)
-  if(_nve_rt_is_multiconfig)
-    set_target_properties(nve_runtime PROPERTIES
-      IMPORTED_CONFIGURATIONS "DEBUG;RELEASE;RELWITHDEBINFO;MINSIZEREL"
-      IMPORTED_LOCATION_DEBUG "${_nve_rt_debug_path}"
-      IMPORTED_LOCATION_RELEASE "${_nve_rt_release_path}"
-      IMPORTED_LOCATION_RELWITHDEBINFO "${_nve_rt_release_path}"
-      IMPORTED_LOCATION_MINSIZEREL "${_nve_rt_release_path}"
-      INTERFACE_INCLUDE_DIRECTORIES "${_nve_rt_repo_root}/packages/core/host-cxx/include"
-    )
+  if(_nve_rt_headers_only)
+    add_library(nve_runtime INTERFACE)
+    add_library(nve::runtime ALIAS nve_runtime)
+    target_include_directories(nve_runtime INTERFACE "${_nve_rt_repo_root}/packages/core/host-cxx/include")
   else()
-    set_target_properties(nve_runtime PROPERTIES
-      IMPORTED_LOCATION "${_nve_rt_lib_path}"
-      INTERFACE_INCLUDE_DIRECTORIES "${_nve_rt_repo_root}/packages/core/host-cxx/include"
-    )
-  endif()
-  if(TARGET nve_runtime_cargo_build)
-    add_dependencies(nve_runtime nve_runtime_cargo_build)
+    add_library(nve_runtime STATIC IMPORTED GLOBAL)
+    add_library(nve::runtime ALIAS nve_runtime)
+    if(_nve_rt_is_multiconfig)
+      set_target_properties(nve_runtime PROPERTIES
+        IMPORTED_CONFIGURATIONS "DEBUG;RELEASE;RELWITHDEBINFO;MINSIZEREL"
+        IMPORTED_LOCATION_DEBUG "${_nve_rt_debug_path}"
+        IMPORTED_LOCATION_RELEASE "${_nve_rt_release_path}"
+        IMPORTED_LOCATION_RELWITHDEBINFO "${_nve_rt_release_path}"
+        IMPORTED_LOCATION_MINSIZEREL "${_nve_rt_release_path}"
+        INTERFACE_INCLUDE_DIRECTORIES "${_nve_rt_repo_root}/packages/core/host-cxx/include"
+      )
+    else()
+      set_target_properties(nve_runtime PROPERTIES
+        IMPORTED_LOCATION "${_nve_rt_lib_path}"
+        INTERFACE_INCLUDE_DIRECTORIES "${_nve_rt_repo_root}/packages/core/host-cxx/include"
+      )
+    endif()
+    if(TARGET nve_runtime_cargo_build)
+      add_dependencies(nve_runtime nve_runtime_cargo_build)
+    endif()
   endif()
 
   # Per-platform native static libs matching `cargo rustc -p nve-runtime --lib --crate-type staticlib -- --print native-static-libs`.

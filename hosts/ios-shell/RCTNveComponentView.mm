@@ -216,6 +216,14 @@ using nve::apple::NodeView;
   [_windowInsetsObserver syncInteractiveKeyboardLayoutGuide];
 }
 
+- (BOOL)nveWantsEventPayloadDictionary {
+  if (self.onNveEvent != nil) return YES;
+  id<RCTNveComponentViewDelegate> delegate = self.delegate;
+  if ([delegate respondsToSelector:@selector(nveComponentView:didEmitEvent:payload:)]) return YES;
+  return [self methodForSelector:@selector(handleNveEvent:payload:)] !=
+         [RCTNveComponentView instanceMethodForSelector:@selector(handleNveEvent:payload:)];
+}
+
 - (void)handleNveEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload {
   [super handleNveEvent:eventName payload:payload];
   id<RCTNveComponentViewDelegate> delegate = self.delegate;
@@ -225,15 +233,15 @@ using nve::apple::NodeView;
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {
-  const CGSize measured = [self measureNveSurfaceWithMaxWidth:size.width maxHeight:size.height];
-  if (measured.width > 0.0 || measured.height > 0.0) return measured;
+  CGSize measured = CGSizeZero;
+  if ([self measureNveSurfaceWithMaxWidth:size.width maxHeight:size.height outSize:&measured]) return measured;
   CGSize root = CGSizeZero;
   return [self.nveHost getRootLayoutSize:&root] ? root : [super sizeThatFits:size];
 }
 
 - (CGSize)intrinsicContentSize {
-  const CGSize measured = [self measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0];
-  if (measured.width > 0.0 || measured.height > 0.0) return measured;
+  CGSize measured = CGSizeZero;
+  if ([self measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&measured]) return measured;
   CGSize root = CGSizeZero;
   return [self.nveHost getRootLayoutSize:&root] ? root : [super intrinsicContentSize];
 }

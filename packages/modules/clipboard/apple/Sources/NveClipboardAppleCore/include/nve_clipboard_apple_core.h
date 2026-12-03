@@ -1,6 +1,6 @@
 /* Canonical Apple (macOS NSPasteboard / iOS & visionOS UIPasteboard) C-ABI clipboard core.
  * Compiled identically by SwiftPM (`NveClipboardAppleCore`), CMake (`nve_clipboard_apple`),
- * `hosts/ios-shell/run-simulator.sh`, and Cargo (`nve-clipboard` `build.rs`). */
+ * `hosts/ios-shell/CMakeLists.txt`, and Cargo (`nve-clipboard` `build.rs`). */
 #ifndef NVE_CLIPBOARD_APPLE_CORE_H
 #define NVE_CLIPBOARD_APPLE_CORE_H
 

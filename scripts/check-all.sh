@@ -353,12 +353,14 @@ else
   skip_suite "macOS AppKit host" "cmake not found"
 fi
 
-# 3b. iOS Simulator SDK ObjC++ syntax check
-if [ "$OS_NAME" = "Darwin" ] && command -v xcrun >/dev/null 2>&1 \
+# 3b. iOS Simulator SDK ObjC++ build & verification
+if [ "$OS_NAME" = "Darwin" ] && has_cmake && command -v xcrun >/dev/null 2>&1 \
   && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
   run_suite "iOS Simulator SDK" suite_ios_simulator_sdk "ObjC++ -Wall -Wextra -Werror"
 elif [ "$OS_NAME" != "Darwin" ]; then
   skip_suite "iOS Simulator SDK" "requires macOS (Darwin)"
+elif ! has_cmake; then
+  skip_suite "iOS Simulator SDK" "cmake not found"
 else
   skip_suite "iOS Simulator SDK" "iphonesimulator SDK not installed"
 fi

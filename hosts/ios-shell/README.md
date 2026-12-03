@@ -1,28 +1,29 @@
 # iOS Prebuilt Host Shell (`hosts/ios-shell`)
 
-This directory provides a standalone zero-Xcode-project iOS Simulator runner and an embeddable iOS
-component view over **`libnve_runtime`** (built for `aarch64-apple-ios-sim` by `run-simulator.sh`),
-sharing `hosts/apple-common` with the macOS shell.
+This directory provides the CMake-built zero-Xcode-project iOS Simulator host shell (`nve_ios_shell`)
+and embeddable iOS component view over **`libnve_runtime`** (built for `aarch64-apple-ios-sim` via
+`cargo nve build/run -t ios-sim`), sharing `hosts/apple-common` with the macOS shell and opting into
+optional modules (`camera`, `blur`, `video`, `webview`) via `-DNVE_MODULES=...`.
 
-## Quick Start: One-Command iOS Simulator Launcher (`run-simulator.sh`)
+## Quick Start: One-Command iOS Simulator Launcher (`cargo nve`)
 
-Build, sign, install, and launch any NVE Rust app (`nve-studio-workspace`, `nve-example-kitchen-sink`, or any crate exporting `nve_get_interface`) directly in the iOS Simulator — no `.xcodeproj` or `xcodebuild` required:
+Build, sign, install, and launch any NVE Rust app (`nve-studio-workspace`, `nve-example-kitchen-sink`,
+or any crate exporting `nve_get_interface`) directly in the iOS Simulator — no `.xcodeproj` or
+`xcodebuild` required:
 
 ```bash
-# Default: build & launch nve-studio-workspace in the iOS Simulator
-./hosts/ios-shell/run-simulator.sh
+# Build & launch nve-studio-workspace in the iOS Simulator
+cargo nve run -p nve-studio-workspace -t ios-sim
 
 # Launch the interactive Kitchen Sink gallery
-./hosts/ios-shell/run-simulator.sh nve-example-kitchen-sink
+cargo nve run -p nve-example-kitchen-sink -t ios-sim
 
-# Build the signed NveIosShell.app bundle only (no Simulator boot/install)
-./hosts/ios-shell/run-simulator.sh nve-example-kitchen-sink --build-only
+# Build the signed .app bundle only (no Simulator boot/install)
+cargo nve build packages/modules/camera/example -t ios-sim
 
-# Headless launch + screenshot capture on a specific Simulator
-./hosts/ios-shell/run-simulator.sh nve-example-kitchen-sink \
-  --headless \
-  --device "iPhone 16 Pro" \
-  --screenshot /tmp/nve-ios.png
+# Headless launch on a specific Simulator, or connect to a live `nve dev --pair` daemon
+cargo nve run -p nve-example-kitchen-sink -t ios-sim --headless --device "iPhone 16 Pro"
+cargo nve run -t ios-sim --pair-dev
 ```
 
 Prerequisites:

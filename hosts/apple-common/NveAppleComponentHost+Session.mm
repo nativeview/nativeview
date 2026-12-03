@@ -395,9 +395,8 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
 #pragma mark - Pairing
 
 - (BOOL)connectPairedEndpoint:(NSString *)uri token:(NSString *)token surfaceId:(uint32_t)surfaceId error:(NSError **)error {
-  _surfaceId = surfaceId;
   // `pair_connect` swaps atomically: on success the runtime has dropped any attached app (so its
-  // code may unload); on failure the running app is untouched.
+  // code may unload); on failure the running app and `_surfaceId` stay untouched.
   if (_session.pair_connect(uri.UTF8String ?: "", token.UTF8String ?: "") != NVE_RUNTIME_OK) {
     if (error) {
       const std::string detail = _session.last_error();
@@ -406,6 +405,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
     }
     return NO;
   }
+  _surfaceId = surfaceId;
   _appAttached = NO;
   _pairRequested = YES;
   [self renderFrame];
@@ -497,8 +497,6 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
           surfaceKey:(NSString *)surfaceKey
         initialProps:(nullable NSData *)initialProps
                error:(NSError **)error {
-  _surfaceId = surfaceId;
-  if (_pairRequested) [self disconnectPaired];
   const char *keyUtf8 = surfaceKey.UTF8String ?: "";
   std::span<const uint8_t> props_span{};
   if (initialProps.length > 0u) {
@@ -510,6 +508,32 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
     if (error) *error = [self _runtimeError:@"Attaching shared module failed" status:st];
     return NO;
   }
+  _surfaceId = surfaceId;
+  _appAttached = YES;
+  _pairRequested = NO;
+  [self renderFrame];
+  return YES;
+}
+
+- (BOOL)attachSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId error:(NSError **)error {
+  if (symbol.length == 0u) {
+    if (error) *error = [self _runtimeError:@"Invalid NVE symbol" status:NVE_RUNTIME_INVALID_ARG];
+    return NO;
+  }
+  // Preserve exact UTF-8 byte length (including any embedded NUL bytes) so `libnve_runtime`
+  // rejects embedded NULs and non-`nve_get_interface(_[A-Za-z0-9_]+)?` names deterministically.
+  NSData *utf8 = [symbol dataUsingEncoding:NSUTF8StringEncoding];
+  if (utf8 == nil || utf8.length == 0u) {
+    if (error) *error = [self _runtimeError:@"Invalid NVE symbol encoding" status:NVE_RUNTIME_INVALID_ARG];
+    return NO;
+  }
+  const std::string_view sym(static_cast<const char *>(utf8.bytes), utf8.length);
+  const NveRuntimeStatus st = _session.load_app_module_symbol("", sym, false);
+  if (st != NVE_RUNTIME_OK) {
+    if (error) *error = [self _runtimeError:[NSString stringWithFormat:@"Attaching symbol %@ failed", symbol] status:st];
+    return NO;
+  }
+  _surfaceId = surfaceId;
   _appAttached = YES;
   _pairRequested = NO;
   [self renderFrame];
@@ -549,10 +573,13 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   return YES;
 }
 
-- (BOOL)measureSurfaceWithMaxWidth:(float)maxWidth maxHeight:(float)maxHeight outSize:(CGSize *)outSize {
+- (BOOL)measureSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize {
   if (outSize == nullptr) return NO;
-  const auto bound = [](float v) {
-    return (v > 0.0f && std::isfinite(v)) ? v : std::numeric_limits<float>::infinity();
+  if (!_appAttached && !_pairRequested && !_hasReplayedFrame0 && self.nodeCount == 0u) return NO;
+  const auto bound = [](CGFloat v) -> float {
+    return (v > 0.0 && std::isfinite(v) && v < static_cast<CGFloat>(std::numeric_limits<float>::max()) * 0.5)
+               ? static_cast<float>(v)
+               : std::numeric_limits<float>::infinity();
   };
   const float maxW = bound(maxWidth);
   const float maxH = bound(maxHeight);
@@ -562,7 +589,7 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
   NveSurfaceMeasure measured{};
   if (_session.measure_surface(constraints, flags, &measured) != NVE_RUNTIME_OK) return NO;
   if (!std::isfinite(measured.width) || !std::isfinite(measured.height)) return NO;
-  if (measured.width <= 0.0f || measured.height <= 0.0f) return NO;
+  if (measured.width < 0.0f || measured.height < 0.0f) return NO;
   *outSize = CGSizeMake(measured.width, measured.height);
   return YES;
 }
@@ -577,7 +604,9 @@ std::optional<std::string> apply_pair_transport(std::string_view uri, std::strin
     (void)_session.set_intrinsic_size_invalidated_callback(
         [](void *ctx) {
           NveAppleHostWakeBox *b = (__bridge NveAppleHostWakeBox *)ctx;
+          if (b->_intrinsicInvalidationPosted.exchange(true, std::memory_order_acq_rel)) return;
           dispatch_async(dispatch_get_main_queue(), ^{
+            b->_intrinsicInvalidationPosted.store(false, std::memory_order_release);
             NveAppleComponentHost *h = b.host;
             if (h == nil) return;
             id<NveAppleComponentViewAdapter> adapter = h->_adapter;

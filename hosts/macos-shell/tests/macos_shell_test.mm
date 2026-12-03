@@ -11,6 +11,64 @@ extern "C" __attribute__((visibility("default"))) const void *nve_get_interface_
   return DemoApp::get_interface(id);
 }
 
+extern "C" __attribute__((visibility("default"))) const void *nve_get_interface_test_null_surface(uint32_t) {
+  return nullptr;
+}
+
+/// Minimal test app supporting custom event echo (`ping` -> `pong`) and zero-dimension measurement.
+struct ZeroAndCustomApp {
+  uint32_t surface_ = 1u;
+  float measure_w_ = 320.0f;
+  float measure_h_ = 0.0f;
+  nve::host::OwnedEvents emitted_;
+  nve::host::OwnedEvents drained_;
+
+  static NveAppHandle create(uint32_t s) {
+    auto *app = new ZeroAndCustomApp();
+    app->surface_ = s;
+    return app;
+  }
+  static void destroy(NveAppHandle h) { delete static_cast<ZeroAndCustomApp *>(h); }
+  static NveBufferSlice render(NveAppHandle, uint64_t) { return NveBufferSlice{nullptr, 0u}; }
+  static uint32_t dispatch(NveAppHandle h, NveEventBatch batch) {
+    auto *app = static_cast<ZeroAndCustomApp *>(h);
+    for (const NveEvent &ev : nve::host::batch_events(batch)) {
+      if (nve::host::is_custom_event(ev)) {
+        const auto name = nve::host::event_custom_name(ev, batch);
+        const auto data = nve::host::event_custom_data(ev, batch);
+        if (name == "collapse") {
+          app->measure_w_ = 0.0f;
+          app->measure_h_ = 0.0f;
+        } else {
+          (void)app->emitted_.push_custom(app->surface_, 0u, ev.timestamp, "echo", data);
+        }
+      }
+    }
+    return 1u;
+  }
+  static NveIntrinsicSize measure(NveAppHandle h, NveSizeConstraints) {
+    const auto *app = static_cast<ZeroAndCustomApp *>(h);
+    return NveIntrinsicSize{app->measure_w_, app->measure_h_};
+  }
+  static uint8_t hit_test(NveAppHandle, float, float, uint8_t) { return 0u; }
+  static uint32_t set_props(NveAppHandle, const NveMapEntry *, uint32_t) { return 0u; }
+  static NveEventBatch drain_emitted(NveAppHandle h) {
+    auto *app = static_cast<ZeroAndCustomApp *>(h);
+    app->drained_.swap(app->emitted_);
+    app->emitted_.clear();
+    return app->drained_.batch();
+  }
+  static const void *get_interface(uint32_t id) {
+    static constexpr NveSurfaceApi kS{&create, &destroy, &render, &dispatch};
+    static constexpr NveLayoutApi kL{&measure, &hit_test};
+    static constexpr NveComponentApi kC{&set_props, &drain_emitted};
+    if (id == NVE_IFACE_SURFACE) return &kS;
+    if (id == NVE_IFACE_LAYOUT) return &kL;
+    if (id == NVE_IFACE_COMPONENT) return &kC;
+    return nullptr;
+  }
+};
+
 int main() {
   @autoreleasepool {
     [NSApplication sharedApplication];
@@ -35,7 +93,7 @@ int main() {
     CGSize rootSize = CGSizeZero;
     CHECK([view nativeViewForNodeId:1u] == nil);  // the root's style paints on the host view itself
     CHECK([view.nveHost getRootLayoutSize:&rootSize] && rootSize.width > 0.0 &&
-          near(view.intrinsicContentSize.width, rootSize.width) && near(view.intrinsicContentSize.height, rootSize.height));
+          near(view.intrinsicContentSize.width, 320.0) && near(view.intrinsicContentSize.height, 200.0));
 
     // 2. Props + 3. press -> re-render + outbound custom event.
     CHECK([view applyPropsDictionary:@{@"title" : @"Hello props", @"ignored" : @[ @1, @{@"k" : NSNull.null} ]}]);
@@ -59,15 +117,48 @@ int main() {
     //     callback (`onNveIntrinsicSizeInvalidated`), and symbol lookup (`attachNveSymbol:`).
     {
       RCTNveMacComponentView *binView = make_view();
-      CHECK(![binView attachNveSymbol:@"" surfaceId:9u]);
-      CHECK(![binView attachNveSymbol:@"nve_nonexistent_symbol_xyz" surfaceId:9u]);
-      CHECK([binView attachNveSymbol:@"nve_get_interface_test_demo" surfaceId:9u]);
+      // Unattached view reports unavailable for intrinsic measurement (`NO` / `NSViewNoIntrinsicMetric`).
+      CGSize unattachedSize = CGSizeMake(99.0, 99.0);
+      CHECK(![binView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&unattachedSize]);
+      const CGSize sentinel = [binView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0];
+      CHECK(near(sentinel.width, NSViewNoIntrinsicMetric) && near(sentinel.height, NSViewNoIntrinsicMetric));
+
+      // Strict symbol validation rejects empty, arbitrary libc, trailing underscore, and embedded NULs.
+      NSError *symErr = nil;
+      CHECK(![binView attachNveSymbol:@"" surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_INVALID_ARG);
+      symErr = nil;
+      CHECK(![binView attachNveSymbol:@"exit" surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_INVALID_ARG);
+      symErr = nil;
+      CHECK(![binView attachNveSymbol:@"nve_get_interface_" surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_INVALID_ARG);
+      const unichar nulChars[] = {'n','v','e','_','g','e','t','_','i','n','t','e','r','f','a','c','e','_','a',0,'b'};
+      NSString *nulSym = [[NSString alloc] initWithCharacters:nulChars length:sizeof(nulChars) / sizeof(nulChars[0])];
+      symErr = nil;
+      CHECK(![binView attachNveSymbol:nulSym surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_INVALID_ARG);
+      symErr = nil;
+      CHECK(![binView attachNveSymbol:@"nve_get_interface_missing_xyz" surfaceId:9u error:&symErr] &&
+            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_NOT_FOUND);
+
+      CHECK([binView attachNveSymbol:@"nve_get_interface_test_demo" surfaceId:9u error:&symErr]);
       CHECK(binView.nveSurfaceId == 9u && [label_text(binView, DemoApp::kTitle) isEqualToString:@"NVE Apple Host"]);
 
+      // Failing re-attach (invalid symbol or null-surface interface) preserves surfaceId and live app.
+      CHECK(![binView attachNveSymbol:@"nve_get_interface_test_null_surface" surfaceId:42u error:&symErr] &&
+            [symErr.userInfo[NveAppleRuntimeStatusErrorKey] integerValue] == NVE_RUNTIME_UNSUPPORTED);
+      CHECK(binView.nveSurfaceId == 9u && [label_text(binView, DemoApp::kTitle) isEqualToString:@"NVE Apple Host"]);
+      CHECK(![binView attachNveInterface:&nve_get_interface_test_null_surface surfaceId:77u]);
+      CHECK(binView.nveSurfaceId == 9u && binView.nveHost.isAppAttached);
+
+      // Fast-path zero-boxing query: binary-only listener disables dictionary boxing; dict-only disables bytes copy.
+      CHECK(![binView nveWantsEventPayloadDictionary] && ![binView nveWantsEventPayloadBytes]);
       NSMutableArray<NSArray *> *binEvents = [NSMutableArray array];
       binView.onNveEventBytes = ^(NSString *name, NSData *payloadBytes) {
         [binEvents addObject:@[ name, payloadBytes ]];
       };
+      CHECK(![binView nveWantsEventPayloadDictionary] && [binView nveWantsEventPayloadBytes]);
       __block int viewInvalidations = 0;
       __block int hostInvalidations = 0;
       binView.onNveIntrinsicSizeInvalidated = ^{ ++viewInvalidations; };
@@ -123,6 +214,43 @@ int main() {
 
       [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
       CHECK(viewInvalidations >= 1 && hostInvalidations >= 1);
+
+      // Zero-dimension live measurement (`(320, 0)` and `(0, 0)`) and `dispatchNveCustomEvent:payloadBytes:`.
+      RCTNveMacComponentView *zeroView = make_view();
+      CHECK([zeroView attachNveInterface:&ZeroAndCustomApp::get_interface surfaceId:12u]);
+      CGSize zsz = CGSizeMake(-1.0, -1.0);
+      CHECK([zeroView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&zsz] &&
+            near(zsz.width, 320.0) && near(zsz.height, 0.0));
+      CHECK(near(zeroView.intrinsicContentSize.width, 320.0) && near(zeroView.intrinsicContentSize.height, 0.0));
+      NSMutableArray<NSData *> *echoes = [NSMutableArray array];
+      zeroView.onNveEventBytes = ^(NSString *name, NSData *payloadBytes) {
+        if ([name isEqualToString:@"echo"]) [echoes addObject:payloadBytes];
+      };
+      const uint8_t customRaw[] = {1u, 2u, 3u, 4u};
+      [zeroView dispatchNveCustomEvent:@"ping"
+                          payloadBytes:[NSData dataWithBytes:customRaw length:sizeof customRaw]];
+      CHECK(echoes.count == 1u && echoes[0].length == sizeof customRaw &&
+            std::memcmp(echoes[0].bytes, customRaw, sizeof customRaw) == 0);
+      [zeroView dispatchNveCustomEvent:@"collapse" payloadBytes:nil];
+      CHECK([zeroView measureNveSurfaceWithMaxWidth:0.0 maxHeight:0.0 outSize:&zsz] &&
+            near(zsz.width, 0.0) && near(zsz.height, 0.0));
+
+      // `teardownNveSession` breaks strong self-capture cycles in all view callback properties.
+      __weak RCTNveMacComponentView *weakCycleView = nil;
+      __weak NveAppleComponentHost *weakCycleHost = nil;
+      @autoreleasepool {
+        RCTNveMacComponentView *cycle = make_view();
+        CHECK([cycle attachNveInterface:&DemoApp::get_interface surfaceId:13u]);
+        RCTNveMacComponentView *strongRef = cycle;
+        cycle.onNveEvent = ^(NSString *, NSDictionary *) { (void)strongRef.nveSurfaceId; };
+        cycle.onNveEventBytes = ^(NSString *, NSData *) { (void)strongRef.nveSurfaceId; };
+        cycle.onNveIntrinsicSizeInvalidated = ^{ (void)strongRef.nveSurfaceId; };
+        cycle.onUnconsumedEscape = ^{ (void)strongRef.nveSurfaceId; };
+        weakCycleView = cycle;
+        weakCycleHost = cycle.nveHost;
+        [cycle teardownNveSession];
+      }
+      CHECK(weakCycleView == nil && weakCycleHost == nil);
     }
 
     // 4. Resize relayouts through the runtime viewport.

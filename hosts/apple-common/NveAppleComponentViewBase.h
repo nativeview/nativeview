@@ -81,9 +81,11 @@ typedef void (^NveAppleBinaryEventHandler)(NSString *eventName, NSData *payloadB
 
 /// Attach a statically linked app entry point (`nve_get_interface`).
 - (BOOL)attachNveInterface:(NveGetInterfaceFn)getInterface surfaceId:(uint32_t)surfaceId;
-/// Resolves an exported `NveGetInterfaceFn` symbol (e.g. `nve_get_interface_<name>`) via
-/// `dlsym(RTLD_DEFAULT, ...)` and attaches it to this view.
+/// Validates `symbol` (`nve_get_interface` or `nve_get_interface_[A-Za-z0-9_]+`) and attaches the
+/// exported in-process entry point via `libnve_runtime::load_app_module_symbol`.
 - (BOOL)attachNveSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId;
+/// Validates `symbol` and attaches it via `libnve_runtime`, populating `error` on failure.
+- (BOOL)attachNveSymbol:(NSString *)symbol surfaceId:(uint32_t)surfaceId error:(NSError *_Nullable *_Nullable)error;
 /// `dlopen` an app `cdylib` exporting `nve_get_interface`.
 - (BOOL)loadNveDylibAtPath:(NSString *)dylibPath surfaceId:(uint32_t)surfaceId error:(NSError *_Nullable *_Nullable)error;
 /// Tier-2 reload preserving app state (`snapshot_state` / `restore_state`).
@@ -118,7 +120,11 @@ typedef void (^NveAppleBinaryEventHandler)(NSString *eventName, NSData *payloadB
 /// Dispatches a named `nve.custom` event with optional raw `NveBinValue` payload bytes.
 - (void)dispatchNveCustomEvent:(NSString *)eventName payloadBytes:(nullable NSData *)payloadBytes;
 /// Dry-run intrinsic measurement via `NVE_IFACE_LAYOUT::measure_surface` (`0` or `CGFLOAT_MAX`
-/// on either axis means unconstrained; returns `CGSizeZero` when unavailable).
+/// on either axis means unconstrained). Writes `*outSize` (`>= 0` on both axes, preserving valid
+/// collapsed `(w, 0)` / `(0, 0)` surfaces) and returns `NO` when unavailable.
+- (BOOL)measureNveSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight outSize:(CGSize *)outSize;
+/// Convenience wrapper returning `UIViewNoIntrinsicMetric` / `NSViewNoIntrinsicMetric` on both
+/// axes when unavailable.
 - (CGSize)measureNveSurfaceWithMaxWidth:(CGFloat)maxWidth maxHeight:(CGFloat)maxHeight;
 /// Ticks, reconciles native views, and flushes outbound events.
 - (void)renderNveFrame;

@@ -40,6 +40,23 @@ pub(super) unsafe extern "C" fn rt_load_app_module(
     }
 }
 
+pub(super) unsafe extern "C" fn rt_load_app_module_symbol(
+    handle: NveRuntimeHandle,
+    utf8_path: NveStrSlice,
+    symbol_name: NveStrSlice,
+    carry_state: u32,
+) -> i32 {
+    with_runtime("nve_runtime::load_app_module_symbol", handle, |rt| {
+        // SAFETY: Forwarded caller contract (`as_str` validates UTF-8).
+        let path = unsafe { utf8_path.as_str() }
+            .map_err(|_| RuntimeError::InvalidArg("path is not a valid UTF-8 NveStrSlice"))?;
+        // SAFETY: Forwarded caller contract (`as_str` validates UTF-8).
+        let symbol = unsafe { symbol_name.as_str() }
+            .map_err(|_| RuntimeError::InvalidArg("symbol is not a valid UTF-8 NveStrSlice"))?;
+        rt.load_app_module_symbol_shared(Path::new(path), symbol, carry_state != 0)
+    })
+}
+
 pub(super) unsafe extern "C" fn rt_save_state_file(
     handle: NveRuntimeHandle,
     utf8_path: NveStrSlice,

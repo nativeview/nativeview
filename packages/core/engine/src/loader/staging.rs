@@ -273,11 +273,80 @@ pub struct StagedDylib {
     _in_place: Option<InPlaceClaim>,
 }
 
+/// Returns `true` iff `symbol` is `"nve_get_interface"` or `"nve_get_interface_"` followed by
+/// one or more ASCII `[A-Za-z0-9_]` characters (never embedded NULs or arbitrary process symbols).
+pub fn is_valid_nve_interface_symbol(symbol: &str) -> bool {
+    if symbol == "nve_get_interface" {
+        return true;
+    }
+    let Some(suffix) = symbol.strip_prefix("nve_get_interface_") else {
+        return false;
+    };
+    !suffix.is_empty() && suffix.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+fn symbol_c_bytes(symbol: &str) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(symbol.len() + 1);
+    bytes.extend_from_slice(symbol.as_bytes());
+    bytes.push(0);
+    bytes
+}
+
+/// Resolves a validated `nve_get_interface*` symbol from the running process image.
+pub fn resolve_in_process_symbol(symbol: &str) -> Result<NveGetInterfaceFn, LoaderError> {
+    if !is_valid_nve_interface_symbol(symbol) {
+        return Err(LoaderError::InvalidSymbol);
+    }
+    let sym_nul = symbol_c_bytes(symbol);
+    #[cfg(unix)]
+    {
+        // SAFETY: `sym_nul` is NUL-terminated with no interior NULs (`is_valid_nve_interface_symbol`).
+        let ptr = unsafe { libc::dlsym(libc::RTLD_DEFAULT, sym_nul.as_ptr().cast()) };
+        if ptr.is_null() {
+            return Err(LoaderError::MissingSymbol);
+        }
+        const {
+            assert!(
+                core::mem::size_of::<*mut libc::c_void>()
+                    == core::mem::size_of::<NveGetInterfaceFn>()
+            );
+        }
+        // SAFETY: Non-null `ptr` was resolved from a validated `nve_get_interface*` C ABI export.
+        Ok(unsafe { core::mem::transmute::<*mut libc::c_void, NveGetInterfaceFn>(ptr) })
+    }
+    #[cfg(windows)]
+    {
+        let lib = libloading::os::windows::Library::this().map_err(LoaderError::Load)?;
+        // SAFETY: `symbol` is validated to match `nve_get_interface(_[A-Za-z0-9_]+)?`.
+        let sym = unsafe { lib.get::<NveGetInterfaceFn>(sym_nul.as_slice()) }
+            .map_err(LoaderError::MissingEntry)?;
+        Ok(*sym)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = sym_nul;
+        Err(LoaderError::MissingSymbol)
+    }
+}
+
 impl StagedDylib {
     pub fn load(dylib_path: &Path, subdir: &str, label: &str) -> Result<Self, LoaderError> {
+        Self::load_symbol(dylib_path, "nve_get_interface", subdir, label)
+    }
+
+    pub fn load_symbol(
+        dylib_path: &Path,
+        symbol: &str,
+        subdir: &str,
+        label: &str,
+    ) -> Result<Self, LoaderError> {
+        if !is_valid_nve_interface_symbol(symbol) {
+            return Err(LoaderError::InvalidSymbol);
+        }
         let env_dir = std::env::var_os(MODULE_STAGE_DIR_ENV);
         Self::load_with_strategy(
             dylib_path,
+            symbol,
             resolve_load_strategy(dylib_path, env_dir.as_deref()),
             subdir,
             label,
@@ -295,15 +364,17 @@ impl StagedDylib {
             Some(r) => LoadStrategy::StageCopy(r.to_path_buf()),
             None => LoadStrategy::InPlace { resolved: None },
         };
-        Self::load_with_strategy(dylib_path, strategy, subdir, label)
+        Self::load_with_strategy(dylib_path, "nve_get_interface", strategy, subdir, label)
     }
 
     fn load_with_strategy(
         dylib_path: &Path,
+        symbol: &str,
         strategy: LoadStrategy,
         subdir: &str,
         label: &str,
     ) -> Result<Self, LoaderError> {
+        let sym_nul = symbol_c_bytes(symbol);
         let (loaded_path, owns_copy, mut in_place) = match strategy {
             LoadStrategy::StageCopy(root) => {
                 (stage_private_copy(&root, dylib_path, subdir, label)?, true, None)
@@ -333,9 +404,9 @@ impl StagedDylib {
                 return Err(LoaderError::Load(err));
             }
         };
-        // SAFETY: `nve_get_interface` conforms to the `NveGetInterfaceFn` C ABI signature.
+        // SAFETY: `symbol` is validated to match `nve_get_interface(_[A-Za-z0-9_]+)?`.
         let get_interface: NveGetInterfaceFn = match unsafe {
-            lib.get::<NveGetInterfaceFn>(b"nve_get_interface")
+            lib.get::<NveGetInterfaceFn>(sym_nul.as_slice())
         } {
             Ok(sym) => *sym,
             Err(err) => {

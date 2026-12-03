@@ -1,6 +1,6 @@
 /* Canonical Apple (macOS NSWorkspace / iOS UIApplication) C-ABI linking core.
  * Compiled identically by SwiftPM (`NveLinkingAppleCore`), CMake (`nve_linking_apple`),
- * `hosts/ios-shell/run-simulator.sh`, `scripts/check-suites.sh`, and Cargo (`nve-linking` `build.rs`). */
+ * `hosts/ios-shell/CMakeLists.txt`, `scripts/check-suites.sh`, and Cargo (`nve-linking` `build.rs`). */
 #ifndef NVE_LINKING_APPLE_CORE_H
 #define NVE_LINKING_APPLE_CORE_H
 

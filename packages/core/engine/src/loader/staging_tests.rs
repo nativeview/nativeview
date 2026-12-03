@@ -285,7 +285,7 @@ fn macos_app_bundle_frameworks_dylib_loads_in_place_while_dev_dylib_stages_copy(
     let custom_stage = dir.join("custom-stage");
     std::fs::create_dir_all(&custom_stage).expect("test fs op");
     let strategy = super::resolve_load_strategy(&bundled, Some(custom_stage.as_os_str()));
-    let d_override = StagedDylib::load_with_strategy(&bundled, strategy, "mods", "g2")
+    let d_override = StagedDylib::load_with_strategy(&bundled, "nve_get_interface", strategy, "mods", "g2")
         .expect("load bundled with stage-dir override");
     assert!(
         d_override.loaded_copy_path().starts_with(&custom_stage),
@@ -298,4 +298,17 @@ fn macos_app_bundle_frameworks_dylib_loads_in_place_while_dev_dylib_stages_copy(
 
     drop((d_bundled, d_dev, d_link, d_override));
     std::fs::remove_dir_all(&dir).expect("test fs op");
+}
+
+#[test]
+fn valid_nve_interface_symbol_rejects_arbitrary_and_nul_names() {
+    assert!(super::is_valid_nve_interface_symbol("nve_get_interface"));
+    assert!(super::is_valid_nve_interface_symbol("nve_get_interface_demo"));
+    assert!(super::is_valid_nve_interface_symbol("nve_get_interface_Card_2"));
+    assert!(!super::is_valid_nve_interface_symbol(""));
+    assert!(!super::is_valid_nve_interface_symbol("nve_get_interface_"));
+    assert!(!super::is_valid_nve_interface_symbol("exit"));
+    assert!(!super::is_valid_nve_interface_symbol("nve_get_interface-demo"));
+    assert!(!super::is_valid_nve_interface_symbol("nve_get_interface_a\0b"));
+    assert!(!super::is_valid_nve_interface_symbol("nve_get_interface\0"));
 }

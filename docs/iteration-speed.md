@@ -20,7 +20,7 @@ Coding agents iterating on NVE Rust UI (`examples/*`, `packages/ui`, workspace p
 cargo nve dev --package nve-studio-workspace --pair --auto-ports   # or add --skia / --web
 
 # One-time Simulator shell boot (skips aarch64-apple-ios-sim app cross-compile, auto-reads session.json)
-./hosts/ios-shell/run-simulator.sh --pair-dev
+cargo nve run -t ios-sim --pair-dev
 
 # Inspect live endpoints, pair URI, events.jsonl path, and connected hosts
 cargo nve dev status --json

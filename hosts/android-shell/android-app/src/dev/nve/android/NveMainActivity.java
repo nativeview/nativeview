@@ -85,7 +85,9 @@ public final class NveMainActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
-        if (surfaceView != null && surfaceView.handleKeyEvent(event)) return true;
+        if (surfaceView != null) {
+            return surfaceView.dispatchActivityKeyEvent(event, () -> super.dispatchKeyEvent(event));
+        }
         return super.dispatchKeyEvent(event);
     }
 

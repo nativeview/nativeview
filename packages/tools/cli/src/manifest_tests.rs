@@ -227,4 +227,55 @@ fn rejects_unknown_fields_and_invalid_values() {
         NveManifest::parse_toml("[web]\nindex = \".\"\n"),
         Err(ManifestError::InvalidField { field: "web.index", .. })
     ));
+
+    // Apple OS version validation (`apple.min_ios` and `apple.min_macos`).
+    for bad_ver in ["", "17.0/../../bad", "17.0 beta", "17..0", "17.0.1.2", ".17", "17."] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[apple]\nmin_ios = \"{bad_ver}\"\n")),
+            Err(ManifestError::InvalidField { field: "apple.min_ios", .. })
+        ));
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[apple]\nmin_macos = \"{bad_ver}\"\n")),
+            Err(ManifestError::InvalidField { field: "apple.min_macos", .. })
+        ));
+    }
+    let ok_ver = NveManifest::parse_toml("[apple]\nmin_ios = \"17.5.1\"\nmin_macos = \"14.2\"\n")
+        .expect("dotted numeric Apple OS versions must be accepted");
+    assert_eq!(ok_ver.apple.min_ios, "17.5.1");
+    assert_eq!(ok_ver.apple.min_macos, "14.2");
+
+    // iOS Simulator Info.plist adds `nve` pairing URL scheme + default NSLocalNetworkUsageDescription,
+    // and iOS entitlements filter macOS App Sandbox-only `com.apple.security.*` keys while keeping app groups.
+    let sim_manifest = NveManifest::parse_toml(
+        r#"
+[apple]
+url_schemes = ["myapp"]
+[apple.entitlements]
+"com.apple.security.device.camera" = true
+"com.apple.security.device.audio-input" = true
+"com.apple.security.application-groups" = ["group.dev.nve.demo"]
+"aps-environment" = "development"
+"#,
+    )
+    .expect("parse sim manifest");
+    let sim_plist = sim_manifest.emit_ios_sim_info_plist(&sample_info());
+    assert!(sim_plist.contains("<string>myapp</string>"));
+    assert!(sim_plist.contains("<string>nve</string>"));
+    assert!(sim_plist.contains("<key>NSLocalNetworkUsageDescription</key>"));
+    assert!(sim_plist.contains("<key>UIViewControllerBasedStatusBarAppearance</key>"));
+
+    let ios_ent = sim_manifest
+        .emit_ios_entitlements_plist()
+        .expect("app-groups and aps-environment must remain for iOS");
+    assert!(!ios_ent.contains("com.apple.security.device.camera"));
+    assert!(!ios_ent.contains("com.apple.security.device.audio-input"));
+    assert!(ios_ent.contains("com.apple.security.application-groups"));
+    assert!(ios_ent.contains("aps-environment"));
+
+    let mac_only_ent = NveManifest::parse_toml(
+        "[apple.entitlements]\n\"com.apple.security.device.camera\" = true\n",
+    )
+    .unwrap();
+    assert!(mac_only_ent.emit_ios_entitlements_plist().is_none());
+    assert!(mac_only_ent.emit_apple_entitlements_plist().is_some());
 }

@@ -100,6 +100,7 @@ land_suite_missing() {
       has_cmake || { printf 'cmake not found'; return 0; } ;;
     ios-sim)
       [ "$OS_NAME" = "Darwin" ] || { printf 'requires macOS'; return 0; }
+      has_cmake || { printf 'cmake not found'; return 0; }
       xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1 \
         || { printf 'iphonesimulator SDK not installed'; return 0; } ;;
     windows-mingw)
@@ -343,6 +344,7 @@ land_run() {
   REPO_ROOT="$snap"
   BUILD_ROOT="$snap/target/land-check"
   export CARGO_TARGET_DIR="$snap/target"
+  export CARGO_TARGET_ROOT="$CARGO_TARGET_DIR"
   # No compiler cache wrapper: kache replays build-script runs and crates across checkouts
   # (docs/UPSTREAM.md), and a first gate run had build scripts SIGKILLed under it. The gate must
   # prove the pushed tree builds; the snapshot's own persistent target dir keeps it warm.

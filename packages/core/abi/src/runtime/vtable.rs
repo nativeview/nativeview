@@ -293,6 +293,16 @@ pub struct NveRuntimeApi {
         new_utf8_path: NveStrSlice,
         carry_state: u32,
     ) -> i32,
+    /// Owner thread; validates `symbol_name` (`""` -> `nve_get_interface`, otherwise
+    /// `nve_get_interface` or `nve_get_interface_[A-Za-z0-9_]+`), loads it from staged `utf8_path`
+    /// (or from the current process image when `utf8_path` is empty), optionally carries state,
+    /// and attaches atomically. Any failure leaves the running app or pairing untouched.
+    pub load_app_module_symbol: unsafe extern "C" fn(
+        handle: NveRuntimeHandle,
+        utf8_path: NveStrSlice,
+        symbol_name: NveStrSlice,
+        carry_state: u32,
+    ) -> i32,
 }
 
 nve_abi_macros::abi_callbacks! {

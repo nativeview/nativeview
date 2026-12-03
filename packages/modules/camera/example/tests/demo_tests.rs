@@ -647,16 +647,5 @@ fn nve_toml_and_ios_manifests_declare_camera_and_microphone_usage_descriptions()
             .and_then(toml::Value::as_bool),
         Some(true)
     );
-
-    let ios_plist = std::fs::read_to_string(root.join("ios/Info.plist"))
-        .expect("ios/Info.plist must be readable");
-    assert!(ios_plist.contains("<key>NSCameraUsageDescription</key>"));
-    assert!(ios_plist.contains("<key>NSMicrophoneUsageDescription</key>"));
-
-    let ios_script = std::fs::read_to_string(root.join("ios/build-simulator.sh"))
-        .expect("ios/build-simulator.sh must be readable");
-    assert!(ios_script.contains("-DNVE_ENABLE_CAMERA=1"));
-    assert!(ios_script.contains("NveAppleCamera.mm"));
-    assert!(ios_script.contains("needs_rebuild"));
     assert!(root.join("web/index.html").is_file());
 }

@@ -6,11 +6,6 @@
 #include <limits>
 #include <span>
 #include <utility>
-#if defined(_WIN32)
-#include <windows.h>
-#else
-#include <dlfcn.h>
-#endif
 
 using nve::android::AndroidSurface;
 using nve::android::clear_exception;
@@ -122,19 +117,6 @@ namespace {
 
 float positive_or(float v, float fallback) noexcept { return std::isfinite(v) && v > 0.0f ? v : fallback; }
 
-void close_symbol_lib(void* lib) noexcept {
-  if (lib == nullptr) return;
-#if defined(_WIN32)
-  FreeLibrary(static_cast<HMODULE>(lib));
-#else
-  dlclose(lib);
-#endif
-}
-
-void release_symbol_lib(AndroidSurface& s) noexcept {
-  close_symbol_lib(std::exchange(s.symbol_lib, nullptr));
-}
-
 }  // namespace
 
 extern "C" {
@@ -166,7 +148,6 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_destroy(JNIEnv* env, jcla
   (void)s->session.clear_intrinsic_size_invalidated_callback();
   (void)s->session.clear_host_callbacks();
   s->session.reset();
-  release_symbol_lib(*s);
   s->wake.release(env);
   s->intrinsic_size_invalidated.release(env);
   s->host_bridge.release(env);
@@ -188,11 +169,11 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_attachApp(JNIEnv* env, jc
                                                                 jboolean carry_state) {
   AndroidSurface* s = owned_surface(handle);
   if (s == nullptr) return NVE_RUNTIME_INVALID_ARG;
-  release_buffers(*s, env);
+  release_scene(*s);
   // The runtime owns the module (`load_app_module`): it unloads an old module only after its app
   // is destroyed, so no host-side `dlclose` can ever race a live app.
   const NveRuntimeStatus st = s->session.load_app_module(utf8_of(env, so_path), carry_state == JNI_TRUE);
-  if (st == NVE_RUNTIME_OK) release_symbol_lib(*s);
+  if (st == NVE_RUNTIME_OK) release_buffers(*s, env);
   return status_of(*s, st);
 }
 
@@ -202,61 +183,13 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_attachAppSymbol(JNIEnv* e
   AndroidSurface* s = owned_surface(handle);
   if (s == nullptr) return NVE_RUNTIME_INVALID_ARG;
   const std::string path = utf8_of(env, so_path);
-  std::string sym = utf8_of(env, symbol_name);
-  if (sym.empty()) sym = "nve_get_interface";
-  release_buffers(*s, env);
-  if (!path.empty() && sym == "nve_get_interface") {
-    const NveRuntimeStatus st = s->session.load_app_module(path, carry_state == JNI_TRUE);
-    if (st == NVE_RUNTIME_OK) release_symbol_lib(*s);
-    return status_of(*s, st);
-  }
-  void* next_lib = nullptr;
-  void* raw_sym = nullptr;
-#if defined(_WIN32)
-  HMODULE mod = nullptr;
-  if (!path.empty()) {
-    mod = LoadLibraryA(path.c_str());
-    if (mod == nullptr) {
-      s->last_error = "attachAppSymbol failed to open library: " + path;
-      return NVE_RUNTIME_IO;
-    }
-    next_lib = static_cast<void*>(mod);
-  } else {
-    mod = GetModuleHandleA(nullptr);
-  }
-  raw_sym = reinterpret_cast<void*>(GetProcAddress(mod, sym.c_str()));
-#else
-  if (!path.empty()) {
-    next_lib = dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
-    if (next_lib == nullptr) {
-      const char* err = dlerror();
-      s->last_error = std::string("attachAppSymbol failed to open ") + path + ": " + (err ? err : "unknown error");
-      return NVE_RUNTIME_IO;
-    }
-  }
-  raw_sym = dlsym(next_lib != nullptr ? next_lib : RTLD_DEFAULT, sym.c_str());
-#endif
-  if (raw_sym == nullptr) {
-    close_symbol_lib(next_lib);
-    s->last_error = "attachAppSymbol could not resolve symbol `" + sym + "`";
-    return NVE_RUNTIME_NOT_FOUND;
-  }
-  std::vector<uint8_t> saved;
-  if (carry_state == JNI_TRUE) {
-    std::span<const uint8_t> snap;
-    if (s->session.snapshot_state(&snap) == NVE_RUNTIME_OK && !snap.empty()) {
-      saved.assign(snap.begin(), snap.end());
-    }
-  }
-  const auto fn = reinterpret_cast<NveGetInterfaceFn>(raw_sym);
-  const NveRuntimeStatus st = s->session.attach_app_interface(fn);
-  if (st != NVE_RUNTIME_OK) {
-    close_symbol_lib(next_lib);
-    return status_of(*s, st);
-  }
-  close_symbol_lib(std::exchange(s->symbol_lib, next_lib));
-  if (carry_state == JNI_TRUE && !saved.empty()) (void)s->session.restore_state(saved);
-  return status_of(*s, NVE_RUNTIME_OK);
+  const std::string sym = utf8_of(env, symbol_name);
+  release_scene(*s);
+  // Routed through `libnve_runtime` (`StagedDylib::load_symbol` + strict `nve_get_interface*`
+  // validation + atomic `carry_state` restore before commit).
+  const NveRuntimeStatus st = s->session.load_app_module_symbol(path, sym, carry_state == JNI_TRUE);
+  if (st == NVE_RUNTIME_OK) release_buffers(*s, env);
+  return status_of(*s, st);
 }
 
 JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_detachApp(JNIEnv* env, jclass, jlong handle) {
@@ -264,7 +197,6 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_detachApp(JNIEnv* env, jc
   if (s == nullptr) return NVE_RUNTIME_INVALID_ARG;
   release_buffers(*s, env);
   const NveRuntimeStatus st = s->session.detach_app();
-  if (st == NVE_RUNTIME_OK) release_symbol_lib(*s);
   return status_of(*s, st);
 }
 
@@ -341,7 +273,6 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_pairConnect(JNIEnv* env, 
   if (s == nullptr) return NVE_RUNTIME_INVALID_ARG;
   release_buffers(*s, env);
   const NveRuntimeStatus st = s->session.pair_connect(utf8_of(env, uri), utf8_of(env, token));
-  if (st == NVE_RUNTIME_OK) release_symbol_lib(*s);
   return status_of(*s, st);
 }
 
@@ -463,7 +394,6 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_bootFrame0File(JNIEnv* en
   release_buffers(*s, env);
   const NveRuntimeStatus st = s->session.boot_frame0_file(utf8_of(env, path), static_cast<uint64_t>(app_build_id),
                                                           static_cast<uint64_t>(env_hash));
-  if (st == NVE_RUNTIME_OK) release_symbol_lib(*s);
   return status_of(*s, st);
 }
 
@@ -479,7 +409,6 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_bootFrame0Bytes(JNIEnv* e
   release_buffers(*s, env);
   const NveRuntimeStatus st = s->session.boot_frame0_bytes(envelope, static_cast<uint64_t>(app_build_id),
                                                            static_cast<uint64_t>(env_hash));
-  if (st == NVE_RUNTIME_OK) release_symbol_lib(*s);
   return status_of(*s, st);
 }
 

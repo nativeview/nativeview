@@ -1,6 +1,6 @@
 /* Canonical Apple (macOS NSHapticFeedbackManager / iOS UIFeedbackGenerator / watchOS WatchKit)
  * C-ABI haptics core. Compiled identically by SwiftPM (`NveHapticsAppleCore`), CMake
- * (`nve_haptics_apple`), `hosts/ios-shell/run-simulator.sh`, and Cargo (`nve-haptics` `build.rs`). */
+ * (`nve_haptics_apple`), `hosts/ios-shell/CMakeLists.txt`, and Cargo (`nve-haptics` `build.rs`). */
 #ifndef NVE_HAPTICS_APPLE_CORE_H
 #define NVE_HAPTICS_APPLE_CORE_H
 

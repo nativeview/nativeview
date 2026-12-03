@@ -247,8 +247,8 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           # i686 / armv7 Android + wasm32: `record_layouts_match_rustc_on_every_data_model` checks every C
-          # layout against rustc there (required under CI).
-          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi
+          # layout against rustc there (required under CI); aarch64-apple-ios-sim builds `hosts/ios-shell`.
+          targets: wasm32-unknown-unknown, i686-linux-android, armv7-linux-androideabi, aarch64-apple-ios-sim
           components: clippy
 
       - name: Cache Rust build artifacts
@@ -288,40 +288,40 @@ jobs:
             NVE_TEST_STUDIO_DYLIB="$PWD/target/debug/libnve_studio_workspace.dylib" \
             ctest --test-dir build/macos-shell --output-on-failure
 
-      - name: iOS Simulator SDK Objective-C++ syntax check
+      - name: Build iOS Simulator host shell (base + all optional modules)
         run: |
-          xcrun --sdk iphonesimulator clang++ \
-            -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-            -Ipackages/core/host-cxx/include \
-            -Ipackages/modules/canvas/cxx/include \
-            -Ihosts/apple-common \
-            -Ihosts/ios-shell \
-            hosts/apple-common/*.mm \
-            hosts/ios-shell/*.mm
-          xcrun --sdk iphonesimulator clang++ \
-            -std=c++20 -fobjc-arc -Wall -Wextra -Werror -fsyntax-only \
-            -DNVE_ENABLE_NATIVE_VIEWS=1 -DNVE_ENABLE_CAMERA=1 \
-            -Ipackages/core/host-cxx/include \
-            -Ipackages/modules/canvas/cxx/include \
-            -Ipackages/modules/blur/cxx/include \
-            -Ipackages/modules/blur/apple \
-            -Ipackages/modules/blur/apple/Sources/NveBlurAppleCore/include \
-            -Ipackages/modules/video/cxx/include \
-            -Ipackages/modules/video/apple \
-            -Ipackages/modules/video/apple/Sources/NveVideoAppleCore/include \
-            -Ipackages/modules/webview/cxx/include \
-            -Ipackages/modules/webview/apple \
-            -Ipackages/modules/webview/apple/Sources/NveWebViewAppleCore/include \
-            -Ipackages/modules/camera/cxx/include \
-            -Ipackages/modules/camera/apple \
-            -Ihosts/apple-common \
-            -Ihosts/ios-shell \
-            hosts/apple-common/*.mm \
-            hosts/ios-shell/*.mm \
-            packages/modules/blur/apple/*.mm \
-            packages/modules/video/apple/*.mm \
-            packages/modules/webview/apple/*.mm \
-            packages/modules/camera/apple/*.mm
+          SDKROOT="$(xcrun --sdk iphonesimulator --show-sdk-path)" \
+            IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch64-apple-ios-sim
+          RT_LIB="$PWD/target/aarch64-apple-ios-sim/debug/libnve_runtime.a"
+          cmake -S hosts/ios-shell -B build/ios-shell-base -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DNVE_SKIP_CODEGEN=ON \
+            -DNVE_RUNTIME_PREBUILT_LIB="$RT_LIB" \
+            -DNVE_HOST_SANITIZE=OFF \
+            -DNVE_MODULES=""
+          cmake --build build/ios-shell-base --target nve_ios_shell --parallel
+          if otool -L build/ios-shell-base/nve_ios_shell | grep -E 'WebKit|AVFoundation|CoreMedia'; then
+            echo "error: default nve_ios_shell unexpectedly linked optional module frameworks" >&2
+            exit 1
+          fi
+          cmake -S hosts/ios-shell -B build/ios-shell-all -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_SYSROOT=iphonesimulator \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0 \
+            -DCMAKE_BUILD_TYPE=Debug \
+            -DNVE_SKIP_CODEGEN=ON \
+            -DNVE_RUNTIME_PREBUILT_LIB="$RT_LIB" \
+            -DNVE_HOST_SANITIZE=OFF \
+            -DNVE_MODULES="camera;blur;video;webview"
+          cmake --build build/ios-shell-all --target nve_ios_shell --parallel
+          otool -L build/ios-shell-all/nve_ios_shell | grep -q 'AVFoundation'
+          otool -L build/ios-shell-all/nve_ios_shell | grep -q 'WebKit'
 
       - name: Host runtime Swift (host-swift debug + release, arm64_32)
         run: ./scripts/host-runtimes.sh swift

@@ -5,7 +5,9 @@
 use std::path::Path;
 
 #[cfg(not(target_arch = "wasm32"))]
-use nve_engine::loader::{LoaderError, StagedDylib};
+use nve_engine::loader::{
+    LoaderError, StagedDylib, is_valid_nve_interface_symbol, resolve_in_process_symbol,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use nve_engine::{
     CapabilityUnsupported, Frame0Meta, PersistenceError, StateFile, MAX_STATE_FILE_BYTES,
@@ -34,8 +36,11 @@ pub(crate) fn loader_error(e: LoaderError, path: &Path) -> RuntimeError {
     match e {
         LoaderError::Io(e) => RuntimeError::Io(format!("cannot stage app module {path}: {e}")),
         LoaderError::Load(e) => RuntimeError::Io(format!("cannot load app module {path}: {e}")),
-        LoaderError::MissingEntry(_) => {
-            RuntimeError::NotFound("app module exports no `nve_get_interface`")
+        LoaderError::InvalidSymbol => RuntimeError::InvalidArg(
+            "app symbol must be `nve_get_interface` or `nve_get_interface_<ident>`",
+        ),
+        LoaderError::MissingEntry(_) | LoaderError::MissingSymbol => {
+            RuntimeError::NotFound("app module exports no matching `nve_get_interface` symbol")
         }
         LoaderError::MissingSurfaceInterface | LoaderError::NullHandle => {
             RuntimeError::Unsupported("app module exports no usable NVE_IFACE_SURFACE")
@@ -144,6 +149,15 @@ impl SurfaceRuntime {
         Err(Self::NO_FILES)
     }
     #[cfg(target_arch = "wasm32")]
+    pub(crate) fn load_app_module_symbol_shared(
+        &self,
+        _: &Path,
+        _: &str,
+        _: bool,
+    ) -> Result<(), RuntimeError> {
+        Err(Self::NO_FILES)
+    }
+    #[cfg(target_arch = "wasm32")]
     pub(crate) fn save_state_file_shared(&self, _: &Path, _: u32) -> Result<(), RuntimeError> {
         Err(Self::NO_FILES)
     }
@@ -209,7 +223,53 @@ impl SurfaceRuntime {
         self.with_write(|_| Ok(()))?;
         let label = format!("surface{}", self.core.surface_id);
         let module = StagedDylib::load(path, MODULE_STAGING_DIR, &label).map_err(|e| loader_error(e, path))?;
-        let mut app = CAbiAppAdapter::from_staged_dylib(module, self.core.surface_id)?;
+        let app = CAbiAppAdapter::from_staged_dylib(module, self.core.surface_id)?;
+        self.attach_loaded_app(app, carry_state)
+    }
+
+    /// Loads `symbol` (`""` defaults to `"nve_get_interface"`) from a private staged copy of
+    /// `path` (or from the current process image when `path` is empty) and attaches it atomically.
+    pub fn load_app_module_symbol(
+        &mut self,
+        path: &Path,
+        symbol: &str,
+        carry_state: bool,
+    ) -> Result<(), RuntimeError> {
+        self.load_app_module_symbol_shared(path, symbol, carry_state)
+    }
+
+    pub(crate) fn load_app_module_symbol_shared(
+        &self,
+        path: &Path,
+        symbol: &str,
+        carry_state: bool,
+    ) -> Result<(), RuntimeError> {
+        let effective = if symbol.is_empty() { "nve_get_interface" } else { symbol };
+        if !is_valid_nve_interface_symbol(effective) {
+            return Err(loader_error(LoaderError::InvalidSymbol, path));
+        }
+        self.check_file_op()?;
+        self.with_write(|_| Ok(()))?;
+        let app = if path.as_os_str().is_empty() {
+            let get_iface =
+                resolve_in_process_symbol(effective).map_err(|e| loader_error(e, path))?;
+            // SAFETY: `resolve_in_process_symbol` resolved a validated `nve_get_interface*` export
+            // in the running process image.
+            unsafe { CAbiAppAdapter::from_get_interface(get_iface, self.core.surface_id) }?
+        } else {
+            let label = format!("surface{}", self.core.surface_id);
+            let module = StagedDylib::load_symbol(path, effective, MODULE_STAGING_DIR, &label)
+                .map_err(|e| loader_error(e, path))?;
+            CAbiAppAdapter::from_staged_dylib(module, self.core.surface_id)?
+        };
+        self.attach_loaded_app(app, carry_state)
+    }
+
+    fn attach_loaded_app(
+        &self,
+        mut app: CAbiAppAdapter,
+        carry_state: bool,
+    ) -> Result<(), RuntimeError> {
         if carry_state
             && let Some(state) = self.app_state_copy()?
             && !state.is_empty()

@@ -45,11 +45,11 @@ cargo nve run packages/modules/camera/example --shell skia
 > **Note:** The iOS Simulator does not emulate virtual camera hardware (`has_camera = false`, 0 devices). The app displays a dedicated Simulator banner while still exercising live AVFoundation capability queries, permission checks, and all UI/control paths cleanly.
 
 ```bash
-# Build & validate ios/build/NveCameraDemo.app:
-./packages/modules/camera/example/ios/build-simulator.sh --debug
+# Build & validate NveCameraDemo.app (auto-detects -DNVE_MODULES=camera + Info.plist usage descriptions):
+cargo nve build packages/modules/camera/example -t ios-sim
 
-# Build, install, and launch on the booted iOS Simulator:
-./packages/modules/camera/example/ios/build-simulator.sh --debug --run
+# Build, install, and launch on the iOS Simulator:
+cargo nve run packages/modules/camera/example -t ios-sim
 ```
 
 ### 4. Physical iOS Device (`aarch64-apple-ios`)
@@ -62,10 +62,9 @@ rustup target add aarch64-apple-ios
 cargo build --manifest-path packages/modules/camera/example/Cargo.toml --lib --target aarch64-apple-ios --release
 cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target aarch64-apple-ios --release
 
-# 2. Link with `xcrun --sdk iphoneos clang++ -target arm64-apple-ios17.0` using the same
-#    `-DNVE_ENABLE_CAMERA=1` sources and frameworks as `ios/build-simulator.sh`, embed your
-#    Team provisioning profile (`embedded.mobileprovision`) and `ios/Info.plist`, then sign
-#    with your Apple Development certificate:
+# 2. Configure `hosts/ios-shell` with `-DCMAKE_OSX_SYSROOT=iphoneos -DNVE_MODULES=camera`,
+#    embed your Team provisioning profile (`embedded.mobileprovision`) and the generated `Info.plist`,
+#    then sign with your Apple Development certificate:
 #      codesign --force --sign "Apple Development: <Your Name> (<TEAMID>)" \
 #        --entitlements <your-ios-entitlements.plist> NveCameraDemo.app
 # 3. Install & launch via `xcrun devicectl device install app --device <UDID> NveCameraDemo.app`.

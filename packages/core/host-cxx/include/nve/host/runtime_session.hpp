@@ -264,6 +264,17 @@ class RuntimeSession {
         api_->load_app_module(handle_, str_slice(utf8_path), carry_state ? 1u : 0u));
   }
 
+  /// Validates `symbol_name` (`""` -> `nve_get_interface`, else `nve_get_interface` or
+  /// `nve_get_interface_[A-Za-z0-9_]+`), loads it from a staged copy of `utf8_path` (or the
+  /// current process image when `utf8_path` is empty), and attaches atomically.
+  [[nodiscard]] NveRuntimeStatus load_app_module_symbol(std::string_view utf8_path,
+                                                        std::string_view symbol_name,
+                                                        bool carry_state = false) noexcept {
+    if (!valid() || api_->load_app_module_symbol == nullptr) return NVE_RUNTIME_INVALID_ARG;
+    return static_cast<NveRuntimeStatus>(api_->load_app_module_symbol(
+        handle_, str_slice(utf8_path), str_slice(symbol_name), carry_state ? 1u : 0u));
+  }
+
   /// Attaches this surface to a shared ref-counted `NveModuleHandle` loaded once via `AppModule`.
   [[nodiscard]] NveRuntimeStatus attach_module(NveModuleHandle module, std::string_view surface_key = {},
                                                std::span<const uint8_t> props_bytes = {}) noexcept {

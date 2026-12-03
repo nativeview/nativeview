@@ -117,9 +117,9 @@ if [[ "$START_WEB" -eq 1 ]]; then
     python3 -m http.server "$WEB_PORT" --bind 0.0.0.0 --directory "$ROOT_DIR/hosts/web-shell"
 fi
 
-# 6. Optional mobile simulators (when standalone launcher scripts are present)
-if [[ -x "$ROOT_DIR/hosts/ios-shell/run-simulator.sh" && "${NVE_START_IOS:-1}" == "1" ]]; then
-  launch "iOS Simulator" "$ROOT_DIR/hosts/ios-shell/run-simulator.sh" "$APP_PKG"
+# 6. Optional mobile simulators
+if [[ "${NVE_START_IOS:-1}" == "1" ]] && xcrun --sdk iphonesimulator --show-sdk-path >/dev/null 2>&1; then
+  launch "iOS Simulator" cargo run --locked -p nve-cli -- run -p "$APP_PKG" -t ios-sim
 fi
 if [[ -x "$ROOT_DIR/hosts/android-shell/run-emulator.sh" && "${NVE_START_ANDROID:-1}" == "1" ]]; then
   launch "Android Emulator" "$ROOT_DIR/hosts/android-shell/run-emulator.sh" "$APP_PKG"
