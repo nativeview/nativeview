@@ -356,7 +356,7 @@ pub fn check_direct_batch_zero_alloc_and_parity(idx: &RepoIndex) -> Vec<Violatio
     for &name in REQUIRED_BATCH_ABI_CONSTS {
         if !present.contains(name) {
             violations.push(Violation::new(
-                "packages/core/abi/src/sink/batch.rs",
+                "packages/core/abi/src/sink/batch/mod.rs",
                 1,
                 name,
                 format!("Missing required Phase 5 batch ABI constant `{name}` in `CORE_CONSTS` ([INV:direct-batch-zero-alloc-and-parity])"),

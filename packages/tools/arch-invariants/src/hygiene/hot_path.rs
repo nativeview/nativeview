@@ -15,14 +15,14 @@ pub const EXISTING_HOT_PATH_FILES: &[&str] = &[
     "packages/core/layout/src/engine.rs",
     "packages/core/layout/src/measure.rs",
     "packages/core/wire-core/src/frame.rs",
-    "packages/core/store/src/store.rs",
-    "packages/core/store/src/tx.rs",
+    "packages/core/store/src/store/mod.rs",
+    "packages/core/store/src/tx/mod.rs",
     "packages/core/store/src/span_pool.rs",
     "packages/core/layout/src/taffy_store/mod.rs",
 ];
 
 fn is_allowlisted_cold_fn(rel: &str, name: &str) -> bool {
-    ((rel == "packages/core/store/src/store.rs"
+    ((rel == "packages/core/store/src/store/mod.rs"
         || rel == "packages/core/layout/src/taffy_store/mod.rs")
         && name == "new")
         || (rel == "packages/core/store/src/span_pool.rs" && name == "try_str")
@@ -302,8 +302,8 @@ fn is_per_node_downcast_scope(rel: &str) -> bool {
         || rel.starts_with("packages/core/runtime/")
         || matches!(
             rel,
-            "packages/core/store/src/store.rs"
-                | "packages/core/store/src/tx.rs"
+            "packages/core/store/src/store/mod.rs"
+                | "packages/core/store/src/tx/mod.rs"
                 | "packages/core/store/src/table.rs"
                 | "packages/core/store/src/commit.rs"
                 | "packages/core/store/src/view.rs"

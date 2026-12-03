@@ -20,7 +20,7 @@ use crate::{RepoIndex, Violation};
 
 const COMPONENTS_DIR: &str = "packages/framework/ui/src/components";
 const FORM_SYNC_FILE: &str = "packages/framework/ui/src/components/inputs/form_view.rs";
-const SKIA_A11Y_FILE: &str = "hosts/skia-shell/src/window/a11y.rs";
+const SKIA_A11Y_FILE: &str = "hosts/skia-shell/src/window/a11y/mod.rs";
 
 /// Component files whose focusable `#[component]`s must consume `TooltipTriggerContext`.
 const TOOLTIP_CONSUMERS: &[&str] = &[

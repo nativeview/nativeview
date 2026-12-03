@@ -250,3 +250,13 @@ fn progress_ssot_is_synced_with_tracked_repo() {
         &progress_guard::check_progress_ssot_synced(idx),
     );
 }
+
+/// Enforces [INV:no-flat-dir-clutter].
+#[test]
+fn no_flat_dir_clutter_in_rust_src_trees() {
+    let idx = repo_index();
+    assert_no_violations(
+        "No hybrid `<name>.rs` + `<name>/`, `<prefix>_*.rs` beside `<prefix>/`, >= 3 flat `<prefix>` siblings, or > 16 `.rs` files in any `src/**` directory ([INV:no-flat-dir-clutter])",
+        &hygiene::dir_clutter::check_no_flat_dir_clutter(idx),
+    );
+}

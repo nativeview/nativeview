@@ -67,7 +67,7 @@ const KB: usize = 1024;
 
 fn scenarios() -> Vec<Scenario> {
     let ui_path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../examples/studio-workspace/src/ui_chrome.rs");
+        .join("../../../examples/studio-workspace/src/ui/chrome.rs");
     let ui =
         std::fs::read_to_string(&ui_path).expect("read examples/studio-workspace ui_chrome.rs");
     let big = synthetic_rsx_source(5_000);

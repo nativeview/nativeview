@@ -28,7 +28,8 @@ pub use guards::{
     progress as progress_guard, state_border as state_border_guard, ui_focus as ui_focus_guard,
 };
 pub use hygiene::{
-    bench, extension_points, handles as handle_hygiene, hot_path, purity, theme as theme_hygiene,
+    bench, dir_clutter, extension_points, handles as handle_hygiene, hot_path, purity,
+    theme as theme_hygiene,
 };
 pub use native::{
     build as native_build, direct_ffi as direct_ffi_guard, gpu_drop_order as gpu_drop_order_guard,

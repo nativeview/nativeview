@@ -188,7 +188,7 @@ fn production_loc_excludes_tests_comments_and_generated() {
         "packages/core/host-ts/src/a.mts",
         "hosts/web-shell/src/a.cjs",
         "hosts/flutter-plugin/example/lib/main.dart",
-        "hosts/skia-shell/src/window/input_tests.rs",
+        "hosts/skia-shell/src/window/input/tests.rs",
     ] {
         assert!(is_production_source(&rust, rel), "{rel}");
     }

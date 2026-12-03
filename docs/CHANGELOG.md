@@ -6,6 +6,9 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ## Embedded Typed Views for Web (React 19), React Native Fabric & NitroUI 0.3.0
 
+- **Repo-Wide Rust `src/` Reorganization, Askama `export_pkg` Templates, RN `0.88.1` Verification & `[INV:no-flat-dir-clutter]` (`a3f71f382`, `3a0ef9adc`, `e5250627d`, `fa16cc754`)**:
+  - Extracted `nve-cli` `export_pkg` embedded-package manifests/scaffolds into Askama templates (`packages/tools/cli/templates/export_pkg/`), verified React Native `0.88.1` downstream packaging alongside React 19 + NitroUI 0.3.0, and reorganized flat Rust `src/**` trees across `packages/tools/cli`, `packages/core/*`, `hosts/*`, `examples/*`, `packages/{backends,framework,modules}/*`, and `packages/tools/arch-invariants` into cohesive subdirectories.
+  - Added zero-exemption `[INV:no-flat-dir-clutter]` guard (`packages/tools/arch-invariants/src/hygiene/dir_clutter.rs`, registered in `REPO_GUARDS`) banning hybrid `<name>.rs` + `<name>/`, `<prefix>_*.rs` beside `<prefix>/`, `>= 3` flat `<prefix>` siblings, and `> 16` non-generated `.rs` files in any `src/**` directory under `packages/`, `hosts/`, and `examples/`.
 - **Pure-View Android `NveAndroidViewSurface` & Apple Binary Host Seam (Slice 1A — `981fd1a2a`, `0061c3139`)**:
   - Extracted 12 pure-Android View/renderer classes from `hosts/android-shell` into `packages/core/host-android/src/main/java/dev/nve/android/` and introduced `NveAndroidViewSurface extends FrameLayout` (zero Jetpack Compose, zero AndroidX) with `attachApp`, `attachAppSymbol`, `pair`, `detachApp`, `unpair`, `setPropsBytes`, `dispatchCustomEvent`, `setOnEmittedEvent`, Model A `onMeasure` via `measureSurface`, and `destroy()`.
   - Lifted validated custom symbol loading (`load_app_module_symbol`, `nve_get_interface` / `nve_get_interface_[A-Za-z0-9_]+`) into `packages/core/engine` (`StagedDylib`) and `packages/core/runtime`, eliminating hand-rolled JNI `dlopen`.

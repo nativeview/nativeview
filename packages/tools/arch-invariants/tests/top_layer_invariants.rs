@@ -54,11 +54,11 @@ fn effective_display_and_top_layer_have_one_definition() {
     );
     assert_eq!(
         modal_definitions,
-        ["packages/core/tables/src/semantics.rs"],
+        ["packages/core/tables/src/semantics/mod.rs"],
         "[INV:top-layer-single-definition] exactly one topmost-modal definition"
     );
     let index_src = idx
-        .read_text("packages/core/layout/src/top_layer.rs")
+        .read_text("packages/core/layout/src/top/mod.rs")
         .expect("top_layer.rs");
     assert!(
         index_src.contains("walk_top_layer_chain("),

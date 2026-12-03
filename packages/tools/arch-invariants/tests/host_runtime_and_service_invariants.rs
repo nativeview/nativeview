@@ -31,7 +31,7 @@ fn host_runtime_validators_stay_in_place() {
 
 /// Enforces [INV:service-slots-single-binary]: `ServiceSlots` and `ServiceHandle` rely on
 /// Rust-only `TypeId` + `Arc<dyn Trait>` and MUST NEVER cross the C ABI or `dlopen` loader
-/// boundary (`packages/core/abi`, `packages/core/engine/src/loader.rs`,
+/// boundary (`packages/core/abi`, `packages/core/engine/src/loader/`,
 /// `packages/core/runtime/src/app.rs`).
 #[test]
 fn service_slots_stay_single_binary_only() {
@@ -64,7 +64,7 @@ fn service_slots_stay_single_binary_only() {
 
     let idx = repo_index();
     let mut files = idx.rs_files_under("packages/core/abi/src");
-    files.push("packages/core/engine/src/loader.rs".to_owned());
+    files.extend(idx.rs_files_under("packages/core/engine/src/loader"));
     files.push("packages/core/runtime/src/app.rs".to_owned());
     let mut scanned = 0usize;
     let mut violations = Vec::new();

@@ -295,7 +295,7 @@ fn overlay_guards_catch_an_unpublished_scene_fact() {
     });
     let v = added_violations(&overlay("lost", files));
     assert!(
-        v.iter().any(|x| x.starts_with("scene_facts_guard::check_scene_facts_registered") && x.contains("ScaffoldProbeLost")),
+        v.iter().any(|x| x.starts_with("scene::facts_guard::check_scene_facts_registered") && x.contains("ScaffoldProbeLost")),
         "scene-fact guard: {v:#?}"
     );
 }
@@ -327,8 +327,8 @@ fn overlay_guards_catch_a_broken_scaffold() {
     let caught = |guard: &str, path: &str| v.iter().any(|x| x.starts_with(guard) && x.contains(path));
     assert!(caught("hygiene::check_crate_readmes_and_doctest_hooks", &format!("{module}/README.md")), "README guard: {v:#?}");
     assert!(caught("hygiene::check_production_file_sizes", &lib), "file-size guard: {v:#?}");
-    assert!(caught("bench::check_crate_benchmarks_and_alloc_guards", &format!("{module}/Cargo.toml")), "benchmark guard: {v:#?}");
-    assert!(caught("progress_guard::check_progress_ssot_synced", "docs/progress.json"), "progress guard: {v:#?}");
+    assert!(caught("hygiene::bench::check_crate_benchmarks_and_alloc_guards", &format!("{module}/Cargo.toml")), "benchmark guard: {v:#?}");
+    assert!(caught("guards::progress::check_progress_ssot_synced", "docs/progress.json"), "progress guard: {v:#?}");
 }
 
 /// `[INV:module-scaffold-roundtrip]` + `[INV:progress-ssot-synced]`: scaffolding a previously
@@ -371,7 +371,7 @@ fn scaffold_reintroducing_deferred_module_passes_and_corrupted_history_fails() {
     let hist_v = added_violations(&bad_hist_idx);
     assert!(
         hist_v.iter().any(|x| {
-            x.starts_with("progress_guard::check_progress_ssot_synced")
+            x.starts_with("guards::progress::check_progress_ssot_synced")
                 && x.contains("docs/progress-history.jsonl")
         }),
         "corrupted progress-history.jsonl must be caught: {hist_v:#?}"

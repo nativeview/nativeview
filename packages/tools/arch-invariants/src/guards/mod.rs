@@ -131,6 +131,7 @@ pub const REPO_GUARDS: &[RepoGuard] = repo_guards![
     idx hygiene::check_personal_endpoints_or_paths,
     idx hygiene::check_crate_readmes_and_doctest_hooks,
     idx hygiene::check_production_file_sizes,
+    idx hygiene::dir_clutter::check_no_flat_dir_clutter,
     idx inline_style_keys::check_no_inline_css_style_attrs,
     idx manifest_boundaries::check_multi_language_module_and_host_boundaries,
     idx native::build::check_core_zero_native_cxx,
