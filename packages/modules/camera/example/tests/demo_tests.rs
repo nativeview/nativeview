@@ -1,0 +1,425 @@
+//! End-to-end tests for `nve-example-camera-demo`:
+//! - `MemoryCameraBackend` + `CameraDemoNveApp` (`DioxusSurface`) across permissions, session
+//!   open/pause/resume/switch/stop, photo capture (formats, flash, EXIF, RAW+JPEG `.dng` path),
+//!   video recording (`start`/`pause`/`resume`/`stop` + `EVENT_RECORDING_PROGRESS` + HDR/Audio),
+//!   L4 optics (zoom presets, zoom ramp/cancel, torch, EV bias, manual exposure, white balance,
+//!   3A lock, focus point), preview table (`fit`/`mirror`/`orientation_lock`), live OS events
+//!   (`SessionStateChanged`, `Interrupted`, `ThermalStateChanged`, `Error` with `DiskFull = 1001`,
+//!   `DeviceListChanged`), no-camera Simulator banner, and clean `Drop` session release.
+//! - Platform manifest & script parity (`NSCameraUsageDescription`, `NSMicrophoneUsageDescription`,
+//!   and macOS camera/audio entitlements).
+
+#![cfg(not(target_arch = "wasm32"))]
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use nve_abi::{EventBatchBuf, FrameId, SurfaceId, SurfaceToken, TimestampUs};
+use nve_camera::{
+    box_camera_backend_host_ops, emit_camera_device_list_changed, emit_camera_error,
+    emit_camera_interrupted, emit_camera_recording_progress, emit_camera_session_state_changed,
+    emit_camera_thermal_state_changed, CameraBackend, CameraCapabilities, CameraDeviceInfo,
+    CameraErrorCode, CameraFormatInfo, CameraInterruptionReason, CameraMirrorMode,
+    CameraOrientationLock, CameraPermissionState, CameraPreviewTable, CameraResizeMode,
+    CameraSessionConfig, CameraSessionState, CameraThermalState, CameraTorchMode,
+    CameraWhiteBalanceMode, CapturedPhoto, MemoryCameraBackend, PhotoCaptureOptions,
+    RecordedVideo, RecordingOptions,
+};
+use nve_engine::{NveApp, WakeBridge};
+use nve_host_services::ServiceError;
+use nve_runtime::direct::{
+    next_global_reload_gen, nve_runtime_direct_event_sink, DirectDrainScratch, DirectSurfaceBinding,
+};
+use nve_store::NodeId;
+use nve_tables::tables::TextContent;
+use nve_tables::TestIdExt;
+
+use nve_camera_demo::{create_camera_demo_app, CameraDemoNveApp};
+
+static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+fn drain_and_render(
+    app: &mut CameraDemoNveApp,
+    binding: &DirectSurfaceBinding,
+    scratch: &mut DirectDrainScratch,
+    frame: &mut u64,
+) {
+    let _ = binding.queue().drain_with(
+        scratch,
+        app,
+        |a, req_id, status, payload| a.dispatch_direct_completion(req_id, status, payload),
+        |a, svc_id, ev_id, flags, payload| a.dispatch_direct_event(svc_id, ev_id, flags, payload),
+    );
+    *frame += 1;
+    let _ = app.render(FrameId(*frame));
+}
+
+fn press_button(
+    app: &mut CameraDemoNveApp,
+    binding: &DirectSurfaceBinding,
+    scratch: &mut DirectDrainScratch,
+    frame: &mut u64,
+    test_id: &str,
+) {
+    let node_id = app
+        .surface()
+        .store()
+        .get_by_test_id(test_id)
+        .expect("expected node with test_id");
+    let mut batch = EventBatchBuf::new();
+    batch.push_press(SurfaceId::ROOT, node_id, TimestampUs(*frame * 16_000), 4.0, 4.0);
+    let handled = app.dispatch_events(batch.as_validated());
+    assert!(handled, "expected press on '{test_id}' to be handled");
+    drain_and_render(app, binding, scratch, frame);
+}
+
+fn text_of(app: &CameraDemoNveApp, test_id: &str) -> String {
+    let store = app.surface().store();
+    let node = store
+        .get_by_test_id(test_id)
+        .expect("expected node with test_id");
+    if let Some(row) = store.try_row::<TextContent>(node) {
+        let s = row.text();
+        if !s.is_empty() {
+            return s.to_owned();
+        }
+    }
+    collect_subtree_text(store, node)
+}
+
+fn collect_subtree_text(store: &nve_store::NodeStore, node: NodeId) -> String {
+    let mut out = String::new();
+    let mut stack = vec![node];
+    while let Some(cur) = stack.pop() {
+        if let Some(row) = store.try_row::<TextContent>(cur) {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(row.text());
+        }
+        let children = store.children(cur);
+        for &child in children.iter().rev() {
+            stack.push(child);
+        }
+    }
+    out
+}
+
+fn preview_row(app: &CameraDemoNveApp) -> (u32, CameraResizeMode, CameraMirrorMode, CameraOrientationLock) {
+    let store = app.surface().store();
+    let node = store
+        .get_by_test_id("cam-preview-surface")
+        .expect("cam-preview-surface must exist");
+    let row = store
+        .try_row::<CameraPreviewTable>(node)
+        .expect("CameraPreviewTable row must exist");
+    (row.session_id(), row.fit(), row.mirror(), row.orientation_lock())
+}
+
+#[test]
+fn full_camera_lifecycle_controls_capture_events_and_drop() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let sink = nve_runtime_direct_event_sink();
+    let backend = Arc::new(MemoryCameraBackend::new());
+    backend.set_event_sink(Some(sink));
+    backend.set_permission(
+        CameraPermissionState::NotDetermined,
+        CameraPermissionState::NotDetermined,
+    );
+
+    let ops = box_camera_backend_host_ops(Arc::clone(&backend) as _);
+    assert!(ops.register_global().is_ok());
+
+    let surface_token = SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen());
+    let (binding, _) = DirectSurfaceBinding::new(surface_token, Arc::new(WakeBridge::new()));
+    let mut scratch = DirectDrainScratch::default();
+    let mut frame = 1u64;
+
+    let mut app = create_camera_demo_app(SurfaceId::ROOT);
+    app.bind_direct_host(Some(binding.env()));
+    let _ = app.render(FrameId(frame));
+
+    // Initial hydration: capabilities + 2 virtual devices + NotDetermined permission.
+    assert!(text_of(&app, "cam-permission-badge").contains("Not Determined"));
+    assert!(text_of(&app, "cam-max-sessions-badge").contains("max_sessions=2"));
+    assert!(text_of(&app, "cam-device-row-0").contains("Memory Back Wide"));
+    assert!(text_of(&app, "cam-device-row-1").contains("Memory Front TrueDepth"));
+    assert_eq!(preview_row(&app).0, 0);
+
+    // Request permission transitions NotDetermined -> Granted.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-request-perm");
+    assert!(text_of(&app, "cam-permission-badge").contains("Granted"));
+
+    // Start camera opens session #1 and binds CameraPreviewTable.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-start");
+    let (sid, fit, mirror, orient) = preview_row(&app);
+    assert_ne!(sid, 0, "preview table session_id must bind after Start Camera");
+    assert_eq!(fit, CameraResizeMode::Cover);
+    assert_eq!(mirror, CameraMirrorMode::Auto);
+    assert_eq!(orient, CameraOrientationLock::Auto);
+    assert!(text_of(&app, "cam-hud-badge").contains("LIVE"));
+
+    // Pause and resume stream (`set_active`).
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-pause-stream");
+    assert!(!backend.session(sid).expect("session active").active);
+    assert!(text_of(&app, "cam-hud-badge").contains("PAUSED"));
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-pause-stream");
+    assert!(backend.session(sid).expect("session resumed").active);
+    assert!(text_of(&app, "cam-hud-badge").contains("LIVE"));
+
+    // Photo capture: cycle JPEG -> HEIF -> RAW DNG -> ProRAW -> RAW+JPEG, flash, EXIF.
+    for _ in 0..4 {
+        press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo-format");
+    }
+    assert!(text_of(&app, "cam-btn-photo-format").contains("RAW+JPEG"));
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-flash");
+    assert!(text_of(&app, "cam-btn-flash").contains("On"));
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo");
+    let photo_out = text_of(&app, "cam-photo-readout");
+    assert!(photo_out.contains("ISO"), "expected EXIF metadata in '{photo_out}'");
+    assert!(photo_out.contains(".dng"), "expected RAW .dng path in '{photo_out}'");
+
+    // Disable EXIF and take another photo -> EXIF stripped.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-exif");
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-photo");
+    assert!(text_of(&app, "cam-photo-readout").contains("EXIF stripped"));
+
+    // Video recording: toggle HDR + Audio, start, live progress event, pause, resume, stop.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-toggle-hdr");
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-start");
+    assert!(backend.session(sid).expect("sess").recording_path.is_some());
+    assert!(text_of(&app, "cam-hud-badge").contains("REC"));
+
+    let _ = emit_camera_recording_progress(sink, surface_token, sid, 2_500, 131_072);
+    drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
+    assert!(text_of(&app, "cam-record-readout").contains("2500ms"));
+    assert!(text_of(&app, "cam-record-readout").contains("131072 B"));
+
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-pause");
+    assert!(backend.session(sid).expect("sess").recording_paused);
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-pause");
+    assert!(!backend.session(sid).expect("sess").recording_paused);
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-rec-stop");
+    let rec_done = text_of(&app, "cam-record-readout");
+    assert!(rec_done.contains("1000ms") && rec_done.contains("65536 B"));
+
+    // L4 Pro optics: zoom, ramp, cancel ramp, torch, EV bias, manual exposure, WB, 3A lock, focus.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-zoom-2x");
+    assert!((backend.session(sid).expect("sess").zoom - 2.0).abs() < 0.01);
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-zoom-ramp");
+    assert!(backend.session(sid).expect("sess").zoom_ramp_rate.is_some());
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-zoom-cancel");
+    assert!(backend.session(sid).expect("sess").zoom_ramp_rate.is_none());
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-torch");
+    assert_eq!(backend.session(sid).expect("sess").torch, CameraTorchMode::On);
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-ev-pos");
+    assert!((backend.session(sid).expect("sess").exposure_bias - 1.0).abs() < 0.01);
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-exp-iso200");
+    assert_eq!(backend.session(sid).expect("sess").manual_iso, Some(200.0));
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-wb-daylight");
+    assert_eq!(
+        backend.session(sid).expect("sess").white_balance_mode,
+        CameraWhiteBalanceMode::Manual
+    );
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-3a-lock");
+    let snap = backend.session(sid).expect("sess");
+    assert!(snap.lock_af && snap.lock_ae && snap.lock_awb);
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-focus");
+    assert_eq!(backend.session(sid).expect("sess").last_focus_point, Some((0.5, 0.5)));
+
+    // Preview table presentation controls.
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-fit");
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-mirror");
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-orientation");
+    let (_, fit2, mirror2, orient2) = preview_row(&app);
+    assert_eq!(fit2, CameraResizeMode::Contain);
+    assert_eq!(mirror2, CameraMirrorMode::Always);
+    assert_eq!(orient2, CameraOrientationLock::Portrait);
+
+    // Switch camera device (`configure_session` switches from Back Wide -> Front TrueDepth).
+    press_button(&mut app, &binding, &mut scratch, &mut frame, "cam-btn-switch");
+    assert_eq!(
+        backend.session(sid).expect("switched session").device_id,
+        "mem-front-truedepth"
+    );
+
+    // Live OS telemetry events: Interrupted, Thermal, DiskFull(1001), SessionStateChanged, DeviceListChanged.
+    let _ = emit_camera_interrupted(
+        sink,
+        surface_token,
+        sid,
+        CameraInterruptionReason::SystemPressure,
+    );
+    drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
+    assert!(text_of(&app, "cam-event-line").contains("System Pressure"));
+
+    let _ = emit_camera_thermal_state_changed(sink, surface_token, CameraThermalState::Serious);
+    drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
+    assert!(text_of(&app, "cam-thermal-badge").contains("Serious"));
+
+    let _ = emit_camera_error(
+        sink,
+        surface_token,
+        sid,
+        CameraErrorCode::DiskFull as u32,
+        "storage full during clip",
+    );
+    drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
+    assert!(text_of(&app, "cam-event-line").contains("DiskFull(1001)"));
+
+    let _ = emit_camera_session_state_changed(sink, surface_token, sid, CameraSessionState::Active);
+    drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
+    assert!(text_of(&app, "cam-event-line").contains("Active"));
+
+    let _ = emit_camera_device_list_changed(sink, surface_token);
+    drain_and_render(&mut app, &binding, &mut scratch, &mut frame);
+    assert!(text_of(&app, "cam-event-line").contains("Device list updated"));
+
+    // Clean unmount (`Drop`) must close the active camera session automatically.
+    assert_eq!(backend.session_count(), 1);
+    drop(app);
+    assert_eq!(
+        backend.session_count(),
+        0,
+        "use_drop must release active camera session on unmount"
+    );
+
+    binding.deactivate_and_invalidate();
+    ops.unregister_global();
+}
+
+struct SimulatorNoCameraBackend;
+
+impl CameraBackend for SimulatorNoCameraBackend {
+    fn capabilities(&self) -> Result<CameraCapabilities, ServiceError> {
+        Ok(CameraCapabilities::default())
+    }
+    fn check_permission(&self, _: bool) -> Result<CameraPermissionState, ServiceError> {
+        Ok(CameraPermissionState::NotDetermined)
+    }
+    fn request_permission(&self, _: bool) -> Result<CameraPermissionState, ServiceError> {
+        Ok(CameraPermissionState::Denied)
+    }
+    fn list_devices(&self) -> Result<Vec<CameraDeviceInfo>, ServiceError> {
+        Ok(Vec::new())
+    }
+    fn list_formats(&self, _: &str) -> Result<Vec<CameraFormatInfo>, ServiceError> {
+        Ok(Vec::new())
+    }
+    fn open_session(&self, _: CameraSessionConfig) -> Result<u32, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn configure_session(&self, _: u32, _: CameraSessionConfig) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_active(&self, _: u32, _: bool) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn close_session(&self, _: u32) -> Result<(), ServiceError> {
+        Ok(())
+    }
+    fn set_zoom(&self, _: u32, _: f32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_torch(&self, _: u32, _: CameraTorchMode) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn focus_point(&self, _: u32, _: f32, _: f32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_exposure_bias(&self, _: u32, _: f32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn ramp_zoom(&self, _: u32, _: f32, _: f32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn cancel_zoom_ramp(&self, _: u32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_manual_exposure(&self, _: u32, _: f32, _: u64) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_white_balance(
+        &self,
+        _: u32,
+        _: CameraWhiteBalanceMode,
+        _: f32,
+        _: f32,
+    ) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn set_3a_lock(&self, _: u32, _: bool, _: bool, _: bool) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn take_photo(&self, _: u32, _: PhotoCaptureOptions) -> Result<CapturedPhoto, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn start_recording(&self, _: u32, _: RecordingOptions) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn pause_recording(&self, _: u32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn resume_recording(&self, _: u32) -> Result<(), ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+    fn stop_recording(&self, _: u32) -> Result<RecordedVideo, ServiceError> {
+        Err(ServiceError::Unsupported)
+    }
+}
+
+#[test]
+fn simulator_no_hardware_renders_explanatory_banner() {
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let backend = Arc::new(SimulatorNoCameraBackend);
+    let ops = box_camera_backend_host_ops(backend as _);
+    assert!(ops.register_global().is_ok());
+
+    let (binding, _) = DirectSurfaceBinding::new(
+        SurfaceToken::new(SurfaceId::ROOT, next_global_reload_gen()),
+        Arc::new(WakeBridge::new()),
+    );
+    let mut app = create_camera_demo_app(SurfaceId::ROOT);
+    app.bind_direct_host(Some(binding.env()));
+    let _ = app.render(FrameId(1));
+
+    let banner = text_of(&app, "cam-no-hardware-banner");
+    assert!(banner.contains("iOS Simulator"));
+    assert!(banner.contains("AVFoundation"));
+    assert!(text_of(&app, "cam-devices-empty").contains("0 camera devices"));
+
+    drop(app);
+    binding.deactivate_and_invalidate();
+    ops.unregister_global();
+}
+
+#[test]
+fn apple_manifests_and_scripts_declare_camera_and_microphone_usage_descriptions() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+
+    let ios_plist = std::fs::read_to_string(root.join("ios/Info.plist"))
+        .expect("ios/Info.plist must be readable");
+    assert!(ios_plist.contains("<key>NSCameraUsageDescription</key>"));
+    assert!(ios_plist.contains("<key>NSMicrophoneUsageDescription</key>"));
+
+    let macos_build = std::fs::read_to_string(root.join("macos/build-macos.sh"))
+        .expect("macos/build-macos.sh must be readable");
+    assert!(macos_build.contains("<key>NSCameraUsageDescription</key>"));
+    assert!(macos_build.contains("<key>NSMicrophoneUsageDescription</key>"));
+    assert!(macos_build.contains("-DNVE_ENABLE_CAMERA=ON"));
+
+    let skia_script = std::fs::read_to_string(root.join("macos/run-skia.sh"))
+        .expect("macos/run-skia.sh must be readable");
+    assert!(skia_script.contains("<key>NSCameraUsageDescription</key>"));
+    assert!(skia_script.contains("<key>NSMicrophoneUsageDescription</key>"));
+
+    let entitlements = std::fs::read_to_string(root.join("macos/entitlements.plist"))
+        .expect("macos/entitlements.plist must be readable");
+    assert!(entitlements.contains("<key>com.apple.security.device.camera</key>"));
+    assert!(entitlements.contains("<key>com.apple.security.device.audio-input</key>"));
+
+    let ios_script = std::fs::read_to_string(root.join("ios/build-simulator.sh"))
+        .expect("ios/build-simulator.sh must be readable");
+    assert!(ios_script.contains("-DNVE_ENABLE_CAMERA=1"));
+    assert!(ios_script.contains("NveAppleCamera.mm"));
+}

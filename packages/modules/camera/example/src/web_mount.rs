@@ -1,0 +1,420 @@
+//! Browser `wasm32` mount entrypoint wiring `WebBackend`, `CameraWebSystem`, and `WebCamera`.
+
+use core::ffi::c_void;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use nve_abi::{
+    sink_bytes, DirectOpsHeader, EventBatchBuf, FrameId, HostServiceId, InterfaceId,
+    NveDirectCancelFn, NveDirectEventSink, NveDirectHostEnv, NveModStatus, OwnedHostOps,
+    SurfaceId, SurfaceToken, NVE_DIRECT_ABI_VERSION,
+};
+use nve_backend_web::WebBackend;
+use nve_camera::{box_camera_host_ops, NveModCameraHostOps};
+use nve_camera_web::{CameraWebSystem, WebCamera};
+use nve_engine::{NveApp, StoreBackend, Viewport};
+use wasm_bindgen::closure::Closure;
+use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
+
+use crate::{create_camera_demo_app, CameraDemoNveApp};
+
+static NEXT_WEB_ASYNC_ID: AtomicU64 = AtomicU64::new(1);
+
+struct PendingEvent {
+    service_id: HostServiceId,
+    event_id: u32,
+    flags: u32,
+    payload: Vec<u8>,
+}
+
+struct PendingCompletion {
+    local_req_id: u64,
+    status: i32,
+    payload: Vec<u8>,
+}
+
+struct AsyncSlotEntry {
+    surface: SurfaceToken,
+    local_req_id: u64,
+    cancel_fn: Option<NveDirectCancelFn>,
+    cancel_ctx: *mut c_void,
+}
+
+/// Heap-pinned Direct-FFI runtime table for the standalone browser camera demo.
+struct CameraWebRuntime {
+    camera: Arc<WebCamera>,
+    camera_ops: OwnedHostOps<NveModCameraHostOps>,
+    async_slots: RefCell<HashMap<u64, AsyncSlotEntry>>,
+    completions: RefCell<VecDeque<PendingCompletion>>,
+    events: RefCell<VecDeque<PendingEvent>>,
+    session_weak: RefCell<Weak<RefCell<CameraWebSession>>>,
+}
+
+thread_local! {
+    static ACTIVE_RUNTIME_PTR: RefCell<*mut CameraWebRuntime> = const { RefCell::new(core::ptr::null_mut()) };
+}
+
+fn trigger_session_pump(runtime: &CameraWebRuntime) {
+    let Some(session) = runtime.session_weak.borrow().upgrade() else {
+        return;
+    };
+    if let Ok(mut guard) = session.try_borrow_mut() {
+        guard.pump_cycle();
+        return;
+    }
+    let owner_key = Rc::as_ptr(&session) as usize;
+    nve_backend_web::microtask::enqueue_microtask(owner_key, move || {
+        if let Ok(mut guard) = session.try_borrow_mut() {
+            guard.pump_cycle();
+        }
+    });
+}
+
+unsafe extern "C" fn web_camera_resolve_ops(
+    env_ctx: *mut c_void,
+    interface_id: InterfaceId,
+    schema_hash: u64,
+    expected_size: usize,
+) -> *const c_void {
+    if env_ctx.is_null() {
+        return core::ptr::null();
+    }
+    // SAFETY: `env_ctx` points to the pinned `CameraWebRuntime` freed after unbinding in `Drop`.
+    let rt = unsafe { &*(env_ctx as *const CameraWebRuntime) };
+    if rt.camera_ops.interface_id() != interface_id || rt.camera_ops.schema_hash() != schema_hash {
+        return core::ptr::null();
+    }
+    let ptr = rt.camera_ops.as_ptr().cast::<c_void>();
+    // SAFETY: `ptr` points to `rt.camera_ops` owned by `rt`.
+    if unsafe { DirectOpsHeader::validate_prefix(ptr, interface_id, schema_hash, expected_size) } {
+        ptr
+    } else {
+        core::ptr::null()
+    }
+}
+
+unsafe extern "C" fn web_camera_alloc_slot(
+    env_ctx: *mut c_void,
+    surface: SurfaceToken,
+    local_req_id: u64,
+    cancel_fn: Option<NveDirectCancelFn>,
+    cancel_ctx: *mut c_void,
+) -> u64 {
+    if env_ctx.is_null() {
+        return 0;
+    }
+    // SAFETY: `env_ctx` points to the pinned `CameraWebRuntime` while mounted.
+    let rt = unsafe { &*(env_ctx as *const CameraWebRuntime) };
+    let req_id = NEXT_WEB_ASYNC_ID.fetch_add(1, Ordering::Relaxed);
+    rt.async_slots.borrow_mut().insert(
+        req_id,
+        AsyncSlotEntry {
+            surface: surface.canonicalize(),
+            local_req_id,
+            cancel_fn,
+            cancel_ctx,
+        },
+    );
+    req_id
+}
+
+unsafe extern "C" fn web_camera_cancel_slot(env_ctx: *mut c_void, request_id: u64) -> i32 {
+    if env_ctx.is_null() {
+        return NveModStatus::NotFound.as_i32();
+    }
+    // SAFETY: `env_ctx` points to the pinned `CameraWebRuntime` while mounted.
+    let rt = unsafe { &*(env_ctx as *const CameraWebRuntime) };
+    let Some(entry) = rt.async_slots.borrow_mut().remove(&request_id) else {
+        return NveModStatus::NotFound.as_i32();
+    };
+    if let Some(cancel) = entry.cancel_fn {
+        // SAFETY: `cancel_ctx` remains valid while `rt.camera_ops` is alive.
+        unsafe { cancel(entry.cancel_ctx, entry.surface, request_id) };
+    }
+    NveModStatus::Ok.as_i32()
+}
+
+unsafe extern "C" fn web_camera_async_done(
+    _user_ctx: *mut c_void,
+    request_id: u64,
+    status: i32,
+    ptr: *const u8,
+    len: usize,
+) {
+    let rt_ptr = ACTIVE_RUNTIME_PTR.with(|c| *c.borrow());
+    if rt_ptr.is_null() {
+        return;
+    }
+    // SAFETY: `ACTIVE_RUNTIME_PTR` is cleared in `Drop` strictly before freeing `CameraWebRuntime`.
+    let rt = unsafe { &*rt_ptr };
+    let Some(entry) = rt.async_slots.borrow_mut().remove(&request_id) else {
+        return;
+    };
+    // SAFETY: Direct-FFI callee guarantees `(ptr, len)` is valid during this callback.
+    let (final_status, payload) = match unsafe { sink_bytes(ptr, len) } {
+        Some(bytes) => (status, bytes.to_vec()),
+        None => (NveModStatus::Codec.as_i32(), Vec::new()),
+    };
+    rt.completions.borrow_mut().push_back(PendingCompletion {
+        local_req_id: entry.local_req_id,
+        status: final_status,
+        payload,
+    });
+    trigger_session_pump(rt);
+}
+
+unsafe extern "C" fn web_camera_wake(env_ctx: *mut c_void) {
+    if env_ctx.is_null() {
+        return;
+    }
+    // SAFETY: `env_ctx` points to the pinned `CameraWebRuntime` while mounted.
+    let rt = unsafe { &*(env_ctx as *const CameraWebRuntime) };
+    trigger_session_pump(rt);
+}
+
+unsafe extern "C" fn web_camera_emit_event(
+    sink_ctx: *mut c_void,
+    _target: SurfaceToken,
+    service_id: HostServiceId,
+    event_id: u32,
+    flags: u32,
+    ptr: *const u8,
+    len: usize,
+) -> i32 {
+    if sink_ctx.is_null() {
+        return NveModStatus::NotFound.as_i32();
+    }
+    // SAFETY: `sink_ctx` points to `CameraWebRuntime`, cleared via `set_event_sink(None)` before free.
+    let rt = unsafe { &*(sink_ctx as *const CameraWebRuntime) };
+    // SAFETY: Caller guarantees `(ptr, len)` is readable for the duration of the callback.
+    let Some(bytes) = (unsafe { sink_bytes(ptr, len) }) else {
+        return NveModStatus::Codec.as_i32();
+    };
+    rt.events.borrow_mut().push_back(PendingEvent {
+        service_id,
+        event_id,
+        flags,
+        payload: bytes.to_vec(),
+    });
+    trigger_session_pump(rt);
+    NveModStatus::Ok.as_i32()
+}
+
+fn measure_viewport(window: &web_sys::Window) -> Viewport {
+    let w = window
+        .inner_width()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(960.0) as f32;
+    let h = window
+        .inner_height()
+        .ok()
+        .and_then(|v| v.as_f64())
+        .unwrap_or(820.0) as f32;
+    Viewport {
+        width: w.max(320.0),
+        height: h.max(320.0),
+        scale_factor: (window.device_pixel_ratio() as f32).max(1.0),
+    }
+}
+
+struct CameraWebSession {
+    frame_id: FrameId,
+    app: CameraDemoNveApp,
+    backend: WebBackend,
+    window: web_sys::Window,
+    resize_cb: Option<Closure<dyn FnMut(web_sys::Event)>>,
+    raw_runtime: *mut CameraWebRuntime,
+}
+
+impl Drop for CameraWebSession {
+    fn drop(&mut self) {
+        if let Some(cb) = self.resize_cb.take() {
+            let _ = self
+                .window
+                .remove_event_listener_with_callback("resize", cb.as_ref().unchecked_ref());
+        }
+        self.backend.detach_dom();
+        self.app.bind_direct_host(None);
+        ACTIVE_RUNTIME_PTR.with(|c| {
+            if *c.borrow() == self.raw_runtime {
+                *c.borrow_mut() = core::ptr::null_mut();
+            }
+        });
+        if !self.raw_runtime.is_null() {
+            // SAFETY: `raw_runtime` came from `Box::into_raw` and is now detached from `app` and TLS.
+            let rt = unsafe { Box::from_raw(self.raw_runtime) };
+            rt.camera.set_event_sink(None);
+            rt.camera.cancel_pending();
+            rt.camera.close_all_sessions();
+            self.raw_runtime = core::ptr::null_mut();
+            drop(rt);
+        }
+        WebCamera::reap_settled_closures();
+    }
+}
+
+impl CameraWebSession {
+    fn commit_frame(&mut self) {
+        self.frame_id = self.frame_id.next();
+        let _ = self
+            .app
+            .surface_mut()
+            .commit_to(self.frame_id, &mut self.backend);
+    }
+
+    fn drain_camera_queues(&mut self) -> bool {
+        if self.raw_runtime.is_null() {
+            return false;
+        }
+        // SAFETY: `raw_runtime` stays valid for the lifetime of `CameraWebSession`.
+        let rt = unsafe { &*self.raw_runtime };
+        let completions: Vec<PendingCompletion> = rt.completions.borrow_mut().drain(..).collect();
+        let events: Vec<PendingEvent> = rt.events.borrow_mut().drain(..).collect();
+        let mut dirty = false;
+        for done in completions {
+            if self
+                .app
+                .dispatch_direct_completion(done.local_req_id, done.status, &done.payload)
+            {
+                dirty = true;
+            }
+        }
+        for ev in events {
+            if self
+                .app
+                .dispatch_direct_event(ev.service_id, ev.event_id, ev.flags, &ev.payload)
+            {
+                dirty = true;
+            }
+        }
+        WebCamera::reap_settled_closures();
+        dirty
+    }
+
+    fn pump_cycle(&mut self) {
+        let mut batch = EventBatchBuf::new();
+        self.backend.drain_events(&mut batch);
+        let dom_dirty = !batch.is_empty() && self.app.dispatch_events(batch.as_validated());
+        let direct_dirty = self.drain_camera_queues();
+        if dom_dirty || direct_dirty {
+            self.commit_frame();
+        }
+    }
+}
+
+/// Live handle returned to `web/index.html` keeping the mounted browser demo alive.
+#[wasm_bindgen]
+pub struct WebCameraDemoHandle {
+    session: Rc<RefCell<CameraWebSession>>,
+}
+
+#[wasm_bindgen]
+impl WebCameraDemoHandle {
+    pub fn pump(&self) {
+        if let Ok(mut guard) = self.session.try_borrow_mut() {
+            guard.pump_cycle();
+        }
+    }
+}
+
+/// Mounts [`crate::CameraDemoApp`] into `#<container_id>` using `WebBackend` + `CameraWebSystem`
+/// + `WebCamera` (`getUserMedia`, photo capture, and `MediaRecorder` video recording).
+#[wasm_bindgen]
+pub fn start_camera_demo(container_id: &str) -> Result<WebCameraDemoHandle, JsValue> {
+    let window = web_sys::window().ok_or_else(|| JsValue::from_str("window unavailable"))?;
+    let document = window
+        .document()
+        .ok_or_else(|| JsValue::from_str("document unavailable"))?;
+    let container = document
+        .get_element_by_id(container_id)
+        .ok_or_else(|| JsValue::from_str("mount container element not found"))?;
+
+    let mut backend = WebBackend::mount_into(container);
+    backend.table_registry_mut().register(CameraWebSystem::new());
+    backend.set_viewport(SurfaceId::ROOT, measure_viewport(&window));
+
+    let camera = Arc::new(WebCamera::new());
+    let raw_runtime = Box::into_raw(Box::new(CameraWebRuntime {
+        camera: Arc::clone(&camera),
+        camera_ops: box_camera_host_ops(Arc::clone(&camera)),
+        async_slots: RefCell::new(HashMap::new()),
+        completions: RefCell::new(VecDeque::new()),
+        events: RefCell::new(VecDeque::new()),
+        session_weak: RefCell::new(Weak::new()),
+    }));
+    ACTIVE_RUNTIME_PTR.with(|c| *c.borrow_mut() = raw_runtime);
+
+    let env_ptr = raw_runtime.cast::<c_void>();
+    camera.set_event_sink(Some(NveDirectEventSink {
+        sink_ctx: env_ptr,
+        emit_fn: Some(web_camera_emit_event),
+    }));
+
+    let env = NveDirectHostEnv {
+        abi_version: NVE_DIRECT_ABI_VERSION,
+        struct_size: core::mem::size_of::<NveDirectHostEnv>() as u32,
+        surface: SurfaceToken::new(SurfaceId::ROOT, 1),
+        env_ctx: env_ptr,
+        get_host_ops: Some(web_camera_resolve_ops),
+        alloc_async_slot: Some(web_camera_alloc_slot),
+        cancel_async_slot: Some(web_camera_cancel_slot),
+        async_done: Some(web_camera_async_done),
+        wake: Some(web_camera_wake),
+    };
+
+    let mut app = create_camera_demo_app(SurfaceId::ROOT);
+    app.bind_direct_host(Some(env));
+
+    let frame_id = FrameId(1);
+    if let Err(err) = app.surface_mut().commit_to(frame_id, &mut backend) {
+        app.bind_direct_host(None);
+        camera.set_event_sink(None);
+        ACTIVE_RUNTIME_PTR.with(|c| *c.borrow_mut() = core::ptr::null_mut());
+        // SAFETY: `raw_runtime` was just allocated above and detached from `app`, `camera`, and TLS.
+        unsafe { drop(Box::from_raw(raw_runtime)) };
+        return Err(JsValue::from_str(&format!(
+            "initial camera frame commit failed: {err}"
+        )));
+    }
+
+    let session = Rc::new(RefCell::new(CameraWebSession {
+        frame_id,
+        app,
+        backend,
+        window: window.clone(),
+        resize_cb: None,
+        raw_runtime,
+    }));
+
+    // SAFETY: `raw_runtime` is owned by `session` and alive here.
+    *unsafe { &*raw_runtime }.session_weak.borrow_mut() = Rc::downgrade(&session);
+
+    let weak_events = Rc::downgrade(&session);
+    session.borrow_mut().backend.set_on_event(move || {
+        if let Some(rc) = weak_events.upgrade()
+            && let Ok(mut guard) = rc.try_borrow_mut()
+        {
+            guard.pump_cycle();
+        }
+    });
+
+    let weak_resize = Rc::downgrade(&session);
+    let resize_cb = Closure::<dyn FnMut(web_sys::Event)>::new(move |_ev: web_sys::Event| {
+        if let Some(rc) = weak_resize.upgrade()
+            && let Ok(mut guard) = rc.try_borrow_mut()
+        {
+            let vp = measure_viewport(&guard.window);
+            guard.backend.set_viewport(SurfaceId::ROOT, vp);
+            guard.commit_frame();
+        }
+    });
+    let _ = window.add_event_listener_with_callback("resize", resize_cb.as_ref().unchecked_ref());
+    session.borrow_mut().resize_cb = Some(resize_cb);
+
+    Ok(WebCameraDemoHandle { session })
+}
