@@ -2,7 +2,7 @@
 
 This directory provides the CMake-built zero-Xcode-project iOS Simulator host shell (`nve_ios_shell`)
 and embeddable iOS component view over **`libnve_runtime`** (built for `aarch64-apple-ios-sim` via
-`cargo nve build/run -t ios-sim`), sharing `hosts/apple-common` with the macOS shell and opting into
+`cargo nve build/run -t ios-sim`), linking `packages/backends/apple` (`nve::backend_apple`) and opting into
 optional modules (`camera`, `blur`, `video`, `webview`) via `-DNVE_MODULES=...`.
 
 ## Quick Start: One-Command iOS Simulator Launcher (`cargo nve`)

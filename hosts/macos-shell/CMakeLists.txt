@@ -9,76 +9,57 @@ set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-# `nve::host_cxx` + `nve::runtime` + `nve::canvas_cxx` (libnve_runtime staticlib + generated ABI /
-# table headers + flat `nve.canvas` draw-list codec).
+# `nve::host_cxx` + `nve::runtime` + `nve::canvas_cxx` + `nve::svg_cxx`.
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveHostStack.cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cxx/cmake/NveOsModules.cmake")
 nve_add_apple_os_modules()
 
-set(NVE_APPLE_COMMON_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../apple-common")
-set(NVE_APPLE_CORE_DIR "${NVE_APPLE_COMMON_DIR}/Sources/NveAppleCore")
+set(NVE_APPLE_BACKEND_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/backends/apple")
 set(NVE_MODULES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/modules")
 
+add_subdirectory("${NVE_APPLE_BACKEND_DIR}" "${CMAKE_BINARY_DIR}/nve_backend_apple")
+
 # Optional Apple module adapters (always configured as static targets for testing via
-# `NveOsModules.cmake`, but NEVER linked into `nve_macos_shell_lib` or the default
+# `NveOsModules.cmake`, but NEVER linked into `nve::backend_apple` or the default
 # `nve_macos_shell` executable unless opted in via `-DNVE_MODULES=...`).
 nve_add_apple_optional_modules()
 
-add_library(nve_macos_shell_lib STATIC
-  "${NVE_APPLE_CORE_DIR}/nve_apple_cg_draw_core.m"
-  "${NVE_APPLE_CORE_DIR}/nve_apple_image_decoder.m"
-  "${NVE_APPLE_CORE_DIR}/nve_apple_image_core.m"
-  "${NVE_APPLE_CORE_DIR}/nve_apple_text_core.m"
-  "${NVE_APPLE_CORE_DIR}/nve_apple_text_hints_core.m"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleImageCache.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleValueBridge.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleSupport.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleTextLayout.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleTextInputHints.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleKeyboardObserver.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleCanvasView.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleSvgView.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleSceneNodes.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleSceneReconciler.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleTopLayer.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+MemoryPressure.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+Session.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentHost+TopLayer.mm"
-  "${NVE_APPLE_COMMON_DIR}/NveAppleComponentViewBase.mm"
-  NveMacInputField.mm
-  NveMacLabelField.mm
+add_executable(nve_macos_shell
+  main.mm
+  NveMacOsModules.mm
   NveMacWindowManager.mm
   RCTNveMacComponentView.mm
 )
-target_include_directories(nve_macos_shell_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${NVE_APPLE_COMMON_DIR} "${NVE_APPLE_CORE_DIR}/include")
-target_compile_options(nve_macos_shell_lib PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_shell_lib PUBLIC
-  nve::runtime
-  nve::app_scene_apple
-  nve::canvas_cxx
-  nve::svg_cxx
-  "-framework Cocoa"
-  "-framework QuartzCore"
-  "-framework CoreText"
-  "-framework ImageIO"
-)
-# Keep Objective-C categories (e.g. `NveAppleComponentHost (Session)`) of this static library.
-target_link_options(nve_macos_shell_lib INTERFACE -ObjC)
-
-add_executable(nve_macos_shell main.mm NveMacOsModules.mm)
+target_include_directories(nve_macos_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_options(nve_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_shell PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+target_link_libraries(nve_macos_shell PRIVATE
+  nve::backend_apple
+  ${NVE_APPLE_OS_MODULE_TARGETS}
+)
 nve_configure_host_modules(TARGET nve_macos_shell HOST macos SCOPE PRIVATE)
 
 enable_testing()
+
+# Test-only static helper sharing `NveMacWindowManager` + `RCTNveMacComponentView` across CTest binaries.
+add_library(nve_test_macos_shell STATIC
+  NveMacWindowManager.mm
+  RCTNveMacComponentView.mm
+)
+target_include_directories(nve_test_macos_shell PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(nve_test_macos_shell PRIVATE -fobjc-arc -Wall -Wextra -Werror)
+target_link_libraries(nve_test_macos_shell PUBLIC
+  nve::backend_apple
+  nve::app_scene_apple
+  nve::canvas_cxx
+  nve::svg_cxx
+)
 
 foreach(_fixture NO_ENTRY NO_SURFACE STATEFUL CREATE_FAIL)
   string(TOLOWER "${_fixture}" _name)
   add_library(nve_test_dylib_${_name} SHARED tests/test_dylib_fixtures.cpp)
   target_compile_definitions(nve_test_dylib_${_name} PRIVATE NVE_FIXTURE_${_fixture}=1)
   target_include_directories(nve_test_dylib_${_name} PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/core/host-cxx/include" ${NVE_APPLE_COMMON_DIR})
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/core/host-cxx/include" ${NVE_APPLE_BACKEND_DIR})
   target_compile_options(nve_test_dylib_${_name} PRIVATE -Wall -Wextra -Werror)
   add_dependencies(nve_test_dylib_${_name} nve_runtime)  # generated headers
 endforeach()
@@ -91,7 +72,7 @@ target_compile_definitions(nve_macos_shell_test PRIVATE
   NVE_TEST_STATEFUL_DYLIB="$<TARGET_FILE:nve_test_dylib_stateful>"
   NVE_TEST_CREATE_FAIL_DYLIB="$<TARGET_FILE:nve_test_dylib_create_fail>"
 )
-target_link_libraries(nve_macos_shell_test PRIVATE nve_macos_shell_lib)
+target_link_libraries(nve_macos_shell_test PRIVATE nve_test_macos_shell)
 add_dependencies(nve_macos_shell_test
   nve_test_dylib_no_entry nve_test_dylib_no_surface nve_test_dylib_stateful nve_test_dylib_create_fail)
 add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
@@ -99,7 +80,7 @@ add_test(NAME macos_shell_test COMMAND nve_macos_shell_test)
 foreach(_suite parity hit_test svg top_layer external_drag text_fit)
   add_executable(nve_macos_${_suite}_test tests/macos_${_suite}_test.mm)
   target_compile_options(nve_macos_${_suite}_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-  target_link_libraries(nve_macos_${_suite}_test PRIVATE nve_macos_shell_lib)
+  target_link_libraries(nve_macos_${_suite}_test PRIVATE nve_test_macos_shell)
   add_test(NAME macos_${_suite}_test COMMAND nve_macos_${_suite}_test)
   nve_host_sanitize(nve_macos_${_suite}_test)  # every suite of this loop, so a new one cannot miss it
 endforeach()
@@ -107,13 +88,13 @@ target_link_libraries(nve_macos_svg_test PRIVATE nve::svg_cxx_fixture)
 
 add_executable(nve_macos_window_manager_test tests/window_manager_test.mm)
 target_compile_options(nve_macos_window_manager_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_window_manager_test PRIVATE nve_macos_shell_lib)
+target_link_libraries(nve_macos_window_manager_test PRIVATE nve_test_macos_shell)
 add_test(NAME macos_window_manager_test COMMAND nve_macos_window_manager_test)
 
 add_executable(nve_macos_native_views_test tests/macos_native_views_test.mm)
 target_compile_options(nve_macos_native_views_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
 target_link_libraries(nve_macos_native_views_test PRIVATE
-  nve_macos_shell_lib
+  nve_test_macos_shell
   nve::blur_apple
   nve::video_view_apple
   nve::webview_view_apple
@@ -123,7 +104,7 @@ add_test(NAME macos_native_views_test COMMAND nve_macos_native_views_test)
 
 add_executable(nve_apple_mobile_hints_insets_test tests/apple_mobile_hints_insets_test.mm)
 target_compile_options(nve_apple_mobile_hints_insets_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_apple_mobile_hints_insets_test PRIVATE nve_macos_shell_lib)
+target_link_libraries(nve_apple_mobile_hints_insets_test PRIVATE nve_test_macos_shell)
 add_test(NAME apple_mobile_hints_insets_test COMMAND nve_apple_mobile_hints_insets_test)
 
 add_library(nve_test_dylib_direct_ffi SHARED tests/test_direct_ffi_app.cpp)
@@ -143,7 +124,7 @@ target_compile_options(nve_macos_os_modules_test PRIVATE -fobjc-arc -Wall -Wextr
 target_compile_definitions(nve_macos_os_modules_test PRIVATE
   NVE_TEST_DIRECT_FFI_DYLIB="$<TARGET_FILE:nve_test_dylib_direct_ffi>"
 )
-target_link_libraries(nve_macos_os_modules_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+target_link_libraries(nve_macos_os_modules_test PRIVATE nve_test_macos_shell ${NVE_APPLE_OS_MODULE_TARGETS})
 nve_configure_host_modules(TARGET nve_macos_os_modules_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "camera")
 add_dependencies(nve_macos_os_modules_test nve_test_dylib_direct_ffi)
 add_test(NAME macos_os_modules_test COMMAND nve_macos_os_modules_test)
@@ -156,22 +137,23 @@ add_test(NAME linking_pending_url_queue_test COMMAND nve_linking_pending_url_que
 
 add_executable(nve_macos_desktop_menu_test tests/macos_desktop_menu_test.mm)
 target_compile_options(nve_macos_desktop_menu_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_desktop_menu_test PRIVATE nve_macos_shell_lib nve::desktop_menu_apple)
+target_link_libraries(nve_macos_desktop_menu_test PRIVATE nve_test_macos_shell nve::desktop_menu_apple)
 add_test(NAME macos_desktop_menu_test COMMAND nve_macos_desktop_menu_test)
 
 add_executable(nve_macos_app_scene_test tests/macos_app_scene_test.mm NveMacOsModules.mm)
 target_compile_options(nve_macos_app_scene_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_macos_app_scene_test PRIVATE nve_macos_shell_lib ${NVE_APPLE_OS_MODULE_TARGETS})
+target_link_libraries(nve_macos_app_scene_test PRIVATE nve_test_macos_shell ${NVE_APPLE_OS_MODULE_TARGETS})
 nve_configure_host_modules(TARGET nve_macos_app_scene_test HOST macos SCOPE PRIVATE EXPLICIT_MODULES MODULES "")
 add_test(NAME macos_app_scene_test COMMAND nve_macos_app_scene_test)
 
 add_executable(nve_apple_image_cache_test tests/apple_image_cache_test.mm)
 target_compile_options(nve_apple_image_cache_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)
-target_link_libraries(nve_apple_image_cache_test PRIVATE nve_macos_shell_lib "-framework UniformTypeIdentifiers")
+target_link_libraries(nve_apple_image_cache_test PRIVATE nve_test_macos_shell "-framework UniformTypeIdentifiers")
 add_test(NAME apple_image_cache_test COMMAND nve_apple_image_cache_test)
 
 nve_host_sanitize(
-  nve_macos_shell_lib
+  nve_backend_apple
+  nve_test_macos_shell
   nve_clipboard_apple
   nve_filesystem_apple
   nve_secure_store_apple

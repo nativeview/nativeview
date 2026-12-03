@@ -8,7 +8,7 @@ let package = Package(
     targets: [
         .target(
             name: "NveAppleCore", path: "Sources/NveAppleCore", publicHeadersPath: "include",
-            cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../../packages/core/host-cxx/include"])],
+            cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../../core/host-cxx/include"])],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),
@@ -17,6 +17,11 @@ let package = Package(
                 .linkedFramework("AppKit", .when(platforms: [.macOS])),
                 .linkedFramework("UIKit", .when(platforms: [.iOS, .tvOS, .visionOS])),
             ]
+        ),
+        .testTarget(
+            name: "NveAppleCoreTests",
+            dependencies: ["NveAppleCore"],
+            path: "Tests/NveAppleCoreTests"
         ),
     ]
 )

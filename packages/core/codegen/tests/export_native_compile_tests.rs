@@ -1,7 +1,7 @@
 //! Real native compiler verification for generated view export targets:
 //! 1. `clang++ -DNVE_WITH_RN_FABRIC=1 -std=c++20 -fobjc-arc -Wall -Wextra -Werror` on generated
 //!    iOS Fabric `<Name>ComponentView.generated.mm` against minimal Fabric stub headers + real
-//!    `hosts/ios-shell`, `hosts/apple-common`, and `packages/core/host-cxx/include`.
+//!    `hosts/ios-shell`, `packages/backends/apple`, and `packages/core/host-cxx/include`.
 //! 2. `swiftc -typecheck` on generated SwiftUI (`export_swiftui`) and Nitro UI
 //!    (`export_nitro_ui`) Swift files against real `NveHost/BinCodec.swift` and minimal framework
 //!    stubs, catching definite-initialization, `Data`/`UnsafeRawBufferPointer`, and API drift.
@@ -311,7 +311,7 @@ template <typename ShadowNodeT> class ConcreteComponentDescriptor {};
         .arg(format!("-I{}", stubs_react.display()))
         .arg(format!("-I{}", stubs_fabric.display()))
         .arg(format!("-I{}", root.join("hosts/ios-shell").display()))
-        .arg(format!("-I{}", root.join("hosts/apple-common").display()))
+        .arg(format!("-I{}", root.join("packages/backends/apple").display()))
         .arg(format!(
             "-I{}",
             root.join("packages/core/host-cxx/include").display()

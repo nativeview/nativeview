@@ -3,7 +3,7 @@
 Native macOS AppKit host shell and embeddable `react-native-macos` component view over
 **`libnve_runtime`** (`nve::runtime` from `cxx/cmake/NveRuntime.cmake`). The runtime hosts the app
 (`nve_get_interface`), reconciles, lays out (native `NSString` text measurement), and pairs; the
-shared `hosts/apple-common` host realizes its zero-copy scene as native views.
+shared `packages/backends/apple` backend (`nve::backend_apple`) realizes its zero-copy scene as native views.
 
 ## Components
 
@@ -15,7 +15,7 @@ shared `hosts/apple-common` host realizes its zero-copy scene as native views.
 2. **Multi-window manager (`NveMacWindowManager`)**: one runtime surface per window, modal blocking,
    close vetoes, cascading close.
 3. **Runnable desktop host (`main.mm`)**: `--dylib <path>` (Tier-2 reload keeps state), the built-in
-   demo app (`apple-common/NveAppleDemoApp.hpp`), and `--pair-connect <nve://pair?...> [--pair-token]`.
+   demo app (`packages/backends/apple/NveAppleDemoApp.hpp`), and `--pair-connect <nve://pair?...> [--pair-token]`.
    Persisted instant boot waits on runtime-owned `Frame0File` / `StateFile` slots (BACKLOG).
 
 ## Build & Test

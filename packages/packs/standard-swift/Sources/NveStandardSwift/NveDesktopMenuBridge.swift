@@ -3,6 +3,7 @@ import DesktopMenuHybridAbi
 import Foundation
 import NveDesktopMenuApple
 import NveHost
+import NveSwiftUI
 
 /// Shared RAII bridge base registering an event-sink-bearing Apple Direct-FFI host onto an
 /// `NveRuntimeSession` (`register_host_ops` / `unregister_host_ops` / `wire_bridge` /
@@ -16,7 +17,7 @@ public class NveDirectSessionBridge<Host: AnyObject, Registration: AnyObject> {
     private let registerFn: (Registration, NveDirectRegisterOpsFn, NveDirectUnregisterOpsFn?, NveDirectRegisterWireBridgeFn?) -> Int32
     private let unregisterFn: (Registration) -> Void
 
-    init(
+    public init(
         host: Host,
         registration: Registration,
         setSink: @escaping (Host, NveDirectEventSink) -> Void,

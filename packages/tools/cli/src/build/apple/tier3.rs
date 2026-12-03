@@ -55,7 +55,7 @@ pub enum AppleTier3Target {
     WatchOsSim,
 }
 
-/// Static specification of an Apple Tier-3 target matching `hosts/swiftui-kit/Package.swift`.
+/// Static specification of an Apple Tier-3 target matching `packages/backends/swiftui/Package.swift`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppleTargetSpec {
     pub cli_name: &'static str,
@@ -89,7 +89,7 @@ impl AppleTargetSpec {
     }
 }
 
-/// Staticlib linkage contract for `hosts/swiftui-kit/Sources/NveSwiftUI/NveInterfaceResolver.swift`.
+/// Staticlib linkage contract for `packages/backends/swiftui/Sources/NveSwiftUI/NveInterfaceResolver.swift`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StaticLinkageSpec {
     pub crate_type: &'static str,

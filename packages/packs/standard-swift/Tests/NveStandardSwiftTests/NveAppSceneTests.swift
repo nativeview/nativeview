@@ -3,6 +3,7 @@ import CNveAbi
 import Foundation
 import NveAppSceneApple
 import NveHost
+import NveStandardSwift
 import NveSwiftUI
 import XCTest
 

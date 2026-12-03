@@ -1,5 +1,7 @@
+#pragma once
+
 #import <AppKit/AppKit.h>
-#import "NveAppleComponentViewBase.h"
+#import "NveAppKitSurfaceView.h"
 
 #define NVE_MAC_COMPONENT_BASE_CLASS NVE_APPLE_COMPONENT_BASE_CLASS
 
@@ -19,20 +21,11 @@ typedef NveAppleEventHandler RCTNveMacEventHandler;
 /// Embeddable macOS AppKit / `react-native-macos` Fabric `RCTViewComponentView`-compatible view
 /// that hosts any NVE Rust component (`nve_get_interface` / `NveModule`) inside a native macOS app.
 ///
-/// Inherits shared host/bridge/props/snapshot/paired/Fabric glue from `NveAppleComponentViewBase`
-/// and implements thin AppKit view-factory and delegate adapters.
-@interface RCTNveMacComponentView : NveAppleComponentViewBase
+/// Subclasses reusable `NveAppKitSurfaceView` (in `packages/backends/apple`) and adds delegate
+/// forwarding.
+@interface RCTNveMacComponentView : NveAppKitSurfaceView
 
 @property (nonatomic, weak, nullable) id<RCTNveMacComponentViewDelegate> delegate;
-
-/// External OS drag-and-drop entry points (`<NSDraggingDestination>` delegates here; also testable headlessly).
-- (NSDragOperation)handleExternalDragUpdatedAtPoint:(NSPoint)point
-                                          filePaths:(nullable NSArray<NSString *> *)filePaths
-                                               text:(nullable NSString *)text;
-- (void)handleExternalDragExited;
-- (BOOL)handleExternalDropAtPoint:(NSPoint)point
-                        filePaths:(nullable NSArray<NSString *> *)filePaths
-                             text:(nullable NSString *)text;
 
 @end
 

@@ -338,8 +338,11 @@ jobs:
           cmake --build build/modules/camera-apple
           ctest --test-dir build/modules/camera-apple --output-on-failure
 
-      - name: Test SwiftUI host kit
-        run: swift test --package-path hosts/swiftui-kit
+      - name: Test Apple Core, SwiftUI backend, and Standard Swift pack
+        run: |
+          swift test --package-path packages/backends/apple -Xswiftc -warnings-as-errors
+          swift test --package-path packages/backends/swiftui -Xswiftc -warnings-as-errors
+          swift test --package-path packages/packs/standard-swift -Xswiftc -warnings-as-errors
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2

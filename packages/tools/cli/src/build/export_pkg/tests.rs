@@ -391,8 +391,11 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(nitro_out.join("ios/nve-host/public-headers/NveAppleHost.h").is_file());
     assert!(nitro_out.join("ios/nve-host/public-headers/NveExportAnchor.h").is_file());
     assert!(nitro_out.join("ios/nve-host/public-headers/RCTNveComponentView.h").is_file());
+    assert!(nitro_out.join("ios/nve-host/public-headers/NveUiKitSurfaceView.h").is_file());
     assert!(nitro_out.join("ios/nve-host/public-headers/NveAppleComponentViewBase.h").is_file());
     assert!(nitro_out.join("ios/nve-host/ios-shell/NveExportAnchor.m").is_file());
+    assert!(!rn_out.join("ios/nve-host/apple/NveAppKitSurfaceView.mm").exists());
+    assert!(!nitro_out.join("ios/nve-host/apple/NveAppKitSurfaceView.mm").exists());
     assert!(!nitro_out.join("ios/nve-host/include/module.modulemap").exists());
     assert!(nitro_out.join("Package.swift").is_file());
     assert!(nitro_out.join("nitro.json").is_file());
@@ -408,7 +411,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
             .unwrap();
     assert!(staged_base_h.contains("__has_include(\"NveAppleSceneReconciler.h\")"));
     let staged_text_core = fs::read_to_string(
-        nitro_out.join("ios/nve-host/apple-common/Sources/NveAppleCore/nve_apple_text_core.m"),
+        nitro_out.join("ios/nve-host/apple/Sources/NveAppleCore/nve_apple_text_core.m"),
     )
     .unwrap();
     assert!(staged_text_core.contains("#include <nve/generated/nve_abi.generated.h>"));

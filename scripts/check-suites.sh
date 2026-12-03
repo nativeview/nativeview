@@ -581,8 +581,16 @@ suite_android_compose_kit() {
 suite_swiftui_kit() {
   host_runtime_ffi_libs || return 1
   swift test \
-    --package-path "$REPO_ROOT/hosts/swiftui-kit" \
-    --scratch-path "$BUILD_ROOT/swiftui-kit" \
+    --package-path "$REPO_ROOT/packages/backends/apple" \
+    --scratch-path "$BUILD_ROOT/backend-apple" \
+    -Xswiftc -warnings-as-errors
+  swift test \
+    --package-path "$REPO_ROOT/packages/backends/swiftui" \
+    --scratch-path "$BUILD_ROOT/backend-swiftui" \
+    -Xswiftc -warnings-as-errors
+  swift test \
+    --package-path "$REPO_ROOT/packages/packs/standard-swift" \
+    --scratch-path "$BUILD_ROOT/pack-standard-swift" \
     -Xswiftc -warnings-as-errors
   swift test \
     --package-path "$REPO_ROOT/packages/modules/charts" \

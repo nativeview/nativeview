@@ -46,21 +46,21 @@ var targets: [Target] = [
     sources: [
       "ios-shell/RCTNveComponentView.mm",
       "ios-shell/NveExportAnchor.m",
-      "apple-common",
+      "apple",
     ],
     publicHeadersPath: "public-headers",
     cSettings: [
       .headerSearchPath("include"),
       .headerSearchPath("public-headers"),
-      .headerSearchPath("apple-common"),
-      .headerSearchPath("apple-common/Sources/NveAppleCore/include"),
+      .headerSearchPath("apple"),
+      .headerSearchPath("apple/Sources/NveAppleCore/include"),
       .unsafeFlags(["-fobjc-arc"]),
     ],
     cxxSettings: cxxSettings + [
       .headerSearchPath("include"),
       .headerSearchPath("public-headers"),
-      .headerSearchPath("apple-common"),
-      .headerSearchPath("apple-common/Sources/NveAppleCore/include"),
+      .headerSearchPath("apple"),
+      .headerSearchPath("apple/Sources/NveAppleCore/include"),
       .unsafeFlags(["-fobjc-arc"]),
     ],
     linkerSettings: [

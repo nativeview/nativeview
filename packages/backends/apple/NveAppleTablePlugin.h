@@ -42,7 +42,7 @@ struct TablePluginContext {
 /// `nve.video_player`, `nve.web_view`, `nve.camera.preview`) realized on Apple hosts.
 ///
 /// Implementations live inside `packages/modules/<cap>/apple/` and bind their own generated table
-/// headers via `nve::host::BoundTable`. `hosts/apple-common` never imports or links optional
+/// headers via `nve::host::BoundTable`. `packages/backends/apple` never imports or links optional
 /// module frameworks (`WebKit`, `AVFoundation`, `CoreMedia`, VisionCamera).
 class TablePlugin {
  public:

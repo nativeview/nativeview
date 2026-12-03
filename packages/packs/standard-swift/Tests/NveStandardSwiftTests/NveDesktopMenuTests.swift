@@ -3,6 +3,7 @@ import DesktopMenuHybridAbi
 import Foundation
 import NveDesktopMenuApple
 import NveHost
+import NveStandardSwift
 import NveSwiftUI
 import XCTest
 
@@ -163,27 +164,27 @@ final class NveDesktopMenuTests: XCTestCase {
     }
 
     func testDesktopMenuBridgeRegistersAndUnregistersEvenAfterSessionDeinit() throws {
-        MockRuntime.shared.reset()
+        PackMockRuntime.shared.reset()
         let bridge = NveDesktopMenuBridge(applyToNSApp: false)
         do {
-            let session = try NveRuntimeSession(api: MockRuntime.api)
+            let session = try NveRuntimeSession(api: PackMockRuntime.api)
             XCTAssertEqual(bridge.register(with: session), 0)
             XCTAssertEqual(bridge.registration.opsPointer.pointee.interface_id, DesktopMenuDirectConstants.serviceId)
             XCTAssertEqual(bridge.registration.opsPointer.pointee.schema_hash, DesktopMenuDirectConstants.schemaHash)
             XCTAssertEqual(Int(bridge.registration.opsPointer.pointee.struct_size), MemoryLayout<NveModDesktopMenuHostOps>.stride)
         }
-        // Session is now deallocated; unregister() must still invoke MockRuntime's unregister callback (P1-8).
+        // Session is now deallocated; unregister() must still invoke PackMockRuntime's unregister callback (P1-8).
         bridge.unregister()
-        XCTAssertEqual(MockRuntime.shared.unregisteredInterfaces.filter { $0 == DesktopMenuDirectConstants.serviceId }.count, 1)
+        XCTAssertEqual(PackMockRuntime.shared.unregisteredInterfaces.filter { $0 == DesktopMenuDirectConstants.serviceId }.count, 1)
     }
 
     func testDirectOsModulesRegistersDesktopMenuAlongsideOtherLeaves() throws {
-        MockRuntime.shared.reset()
-        let session = try NveRuntimeSession(api: MockRuntime.api)
+        PackMockRuntime.shared.reset()
+        let session = try NveRuntimeSession(api: PackMockRuntime.api)
         let modules = NveDirectOsModules(applyMenuToNSApp: false)
         XCTAssertEqual(modules.registerAll(on: session), 0)
-        XCTAssertTrue(MockRuntime.shared.registeredInterfaces.contains(DesktopMenuDirectConstants.serviceId))
+        XCTAssertTrue(PackMockRuntime.shared.registeredInterfaces.contains(DesktopMenuDirectConstants.serviceId))
         modules.unregisterAll()
-        XCTAssertTrue(MockRuntime.shared.unregisteredInterfaces.contains(DesktopMenuDirectConstants.serviceId))
+        XCTAssertTrue(PackMockRuntime.shared.unregisteredInterfaces.contains(DesktopMenuDirectConstants.serviceId))
     }
 }

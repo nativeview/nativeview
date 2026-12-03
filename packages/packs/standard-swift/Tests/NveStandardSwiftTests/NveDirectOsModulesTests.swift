@@ -13,10 +13,11 @@ import NveHapticsApple
 import NveHost
 import NveLinkingApple
 import NveSecureStoreApple
+import NveStandardSwift
+import NveSwiftUI
 import NveSystemEnvApple
 import NveVideoApple
 import NveWebViewApple
-@testable import NveSwiftUI
 import SecureStoreHybridAbi
 import SystemEnvHybridAbi
 import VideoHybridAbi

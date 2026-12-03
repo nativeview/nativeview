@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "NveSwiftUI",
+    name: "NveStandardSwift",
     platforms: [
         .iOS(.v16),
         .macOS(.v13),
@@ -12,37 +12,30 @@ let package = Package(
     ],
     products: [
         .library(
-            name: "NveSwiftUI",
-            targets: ["NveSwiftUI"]
+            name: "NveStandardSwift",
+            targets: ["NveStandardSwift"]
         ),
     ],
     dependencies: [
-        // Static host runtime + the generated C ABI (`nve codegen abi`), shared by every Apple host.
-        .package(path: "../../packages/core/host-swift"),
-        // Shared Apple ARC Objective-C cores (image cache/decoder, CoreText typography, text input hints).
-        .package(path: "../apple-common"),
-        .package(path: "../../packages/modules/clipboard"),
-        .package(path: "../../packages/modules/filesystem"),
-        .package(path: "../../packages/modules/secure-store"),
-        .package(path: "../../packages/modules/linking"),
-        .package(path: "../../packages/modules/system-env"),
-        .package(path: "../../packages/modules/haptics"),
-        // Native Apple desktop-menu Direct-FFI leaf (`NSMenu` / `NSStatusItem` on macOS, honest all-false elsewhere).
-        .package(path: "../../packages/modules/desktop-menu"),
-        // Native Apple WebView Direct-FFI leaf (`WKWebView` on macOS/iOS/visionOS, honest all-false on tvOS/watchOS).
-        .package(path: "../../packages/modules/webview"),
-        // Canonical Apple AVFoundation camera Direct-FFI core (`NveCameraAppleCore` + `NveCameraApple`).
-        .package(path: "../../packages/modules/camera"),
-        // Native Apple Video Direct-FFI leaf (`AVFoundation` on macOS/iOS/tvOS/visionOS, honest all-false on watchOS).
-        .package(path: "../../packages/modules/video"),
-        // Native Apple app-scene Direct-FFI leaf (`NSApp` presence, dock badge, displays, `NSPanel`/`NSPopover` flyout).
-        .package(path: "../../packages/modules/app-scene"),
+        .package(path: "../../core/host-swift"),
+        .package(path: "../../backends/swiftui"),
+        .package(path: "../../modules/clipboard"),
+        .package(path: "../../modules/filesystem"),
+        .package(path: "../../modules/secure-store"),
+        .package(path: "../../modules/linking"),
+        .package(path: "../../modules/system-env"),
+        .package(path: "../../modules/haptics"),
+        .package(path: "../../modules/desktop-menu"),
+        .package(path: "../../modules/webview"),
+        .package(path: "../../modules/camera"),
+        .package(path: "../../modules/video"),
+        .package(path: "../../modules/app-scene"),
     ],
     targets: [
         .target(
-            name: "NveSwiftUI",
+            name: "NveStandardSwift",
             dependencies: [
-                .product(name: "NveAppleCore", package: "apple-common"),
+                .product(name: "NveSwiftUI", package: "swiftui"),
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),
@@ -63,12 +56,13 @@ let package = Package(
                 .product(name: "AppSceneHybridAbi", package: "app-scene"),
                 .product(name: "NveAppSceneApple", package: "app-scene"),
             ],
-            path: "Sources/NveSwiftUI"
+            path: "Sources/NveStandardSwift"
         ),
         .testTarget(
-            name: "NveSwiftUITests",
+            name: "NveStandardSwiftTests",
             dependencies: [
-                "NveSwiftUI",
+                "NveStandardSwift",
+                .product(name: "NveSwiftUI", package: "swiftui"),
                 .product(name: "CNveAbi", package: "host-swift"),
                 .product(name: "NveHost", package: "host-swift"),
                 .product(name: "NveHostAbi", package: "host-swift"),
@@ -89,7 +83,7 @@ let package = Package(
                 .product(name: "AppSceneHybridAbi", package: "app-scene"),
                 .product(name: "NveAppSceneApple", package: "app-scene"),
             ],
-            path: "Tests/NveSwiftUITests"
+            path: "Tests/NveStandardSwiftTests"
         ),
     ]
 )

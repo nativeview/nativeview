@@ -9,6 +9,7 @@ import NveHapticsApple
 import NveHost
 import NveLinkingApple
 import NveSecureStoreApple
+import NveSwiftUI
 import NveSystemEnvApple
 import NveVideoApple
 import NveWebViewApple

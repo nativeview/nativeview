@@ -205,6 +205,15 @@
     ],
     "backends": [
       {
+        "id": "apple",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Reusable module-free UIKit/AppKit RetainedTree backend (NveUiKitSurfaceView, NveAppKitSurfaceView) plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying image cache/decoder (with generated policy constants), CoreText measurement, TextInput hints, CoreGraphics DrawList/SvgPicture rendering, atomic IME batching, ABI v15 Frame-0 boot, pairing, and accessibility.",
+        "gaps": [
+          "Native view and camera host adapters remain opt-in build flags; transitional PRIVATE svg_cxx/canvas_cxx links retire in M4-1."
+        ]
+      },
+      {
         "id": "flutter",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -227,6 +236,15 @@
         "summary": "Skia-only GPU and CPU rasterizer (ADR-014): retained local-space CompositorScene (0-alloc 120 Hz COMPOSITE fast path), CosmicText shaping with mmap emoji fonts and SlabLru caches, CPU/GPU inset and outer box-shadow, BorderRing, Metal/D3D12/Vulkan zero-copy external texture importers (BGRA8/NV12/10-bit P010 + CICP ColorSpace verified live on macOS Metal), drop-order-safe abandonment teardown, and live macOS Metal DirectContext::abandon() 3-round recovery tests.",
         "gaps": [
           "Hardware Vulkan and D3D12 external-texture import, golden parity, and live driver-reset tests remain to run on Linux/Windows GPUs."
+        ]
+      },
+      {
+        "id": "swiftui",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Module-free Swift 6 C-ABI FFI SwiftUI backend + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, and passing macOS Swift 6 + iOS Simulator builds (optional Apple Direct-FFI OS modules live in packages/packs/standard-swift).",
+        "gaps": [
+          "Typed NveTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
         ]
       },
       {
@@ -997,15 +1015,6 @@
         ]
       },
       {
-        "id": "apple-common",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Shared AppKit/UIKit RetainedTree adapter plus canonical SwiftPM/CMake NveAppleCore ARC Objective-C library unifying image cache/decoder (with generated policy constants), CoreText measurement, TextInput hints, CoreGraphics DrawList/SvgPicture rendering, atomic IME batching, ABI v14 Frame-0 boot, pairing, and accessibility.",
-        "gaps": [
-          "Native view and camera host adapters remain opt-in build flags."
-        ]
-      },
-      {
         "id": "compose-kit",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -1058,15 +1067,6 @@
         "summary": "Binary-only winit multi-surface desktop host: shared NveAppModule, headless zero-GPU controller pumping, AppPresence residency, flyout hibernation, single-DirectContext GPU Skia + softbuffer fallback, drop-order-safe abandonment recovery, macOS wake/memory-pressure observers, full IME/text editing, accesskit_winit + nve-accessibility, Direct-FFI OS modules (incl. desktop-menu v2 and app-scene), Frame-0 boot, and MotionDriver.",
         "gaps": [
           "Live Linux/Windows Vulkan and D3D12 driver-reset tests remain open."
-        ]
-      },
-      {
-        "id": "swiftui-kit",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Direct Swift 6 C-ABI FFI + live NveSurfaceRepresentable with intrinsic size measurement, shared NveAppleCore wrappers, controlled AppKit/UIKit TextInput/IME, VoiceOver, Swift 6 Direct-FFI OS packages (incl. NveAppSceneApple and NveDesktopMenuApple v2), and passing macOS Swift 6 + iOS Simulator xcodebuild -warnings-as-errors.",
-        "gaps": [
-          "Typed NveTable-driven SwiftUI native views remain to be wired onto blur/webview/video Apple leaves."
         ]
       },
       {

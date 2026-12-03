@@ -9,7 +9,7 @@ import XCTest
 final class NveSvgPictureRendererTests: XCTestCase {
     private static let fixtures = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("packages/modules/svg/tests/fixtures")
 
     private typealias Rgba8 = (UInt8, UInt8, UInt8, UInt8)

@@ -16,8 +16,8 @@ Pod::Spec.new do |s|
   s.source_files = [
     "ios/*.{h,m,mm}",
     "ios/nve-host/ios-shell/*.{h,m,mm}",
-    "ios/nve-host/apple-common/*.{h,m,mm}",
-    "ios/nve-host/apple-common/Sources/NveAppleCore/*.m",
+    "ios/nve-host/apple/*.{h,m,mm}",
+    "ios/nve-host/apple/Sources/NveAppleCore/*.m",
   ]
   s.vendored_frameworks = "ios/{{ mod_name }}.xcframework"
   s.frameworks = "UIKit", "Foundation", "QuartzCore", "CoreGraphics", "CoreText", "ImageIO", "Security", "CoreFoundation"
@@ -33,8 +33,8 @@ Pod::Spec.new do |s|
     "HEADER_SEARCH_PATHS" => [
       "\"$(PODS_TARGET_SRCROOT)/ios\"",
       "\"$(PODS_TARGET_SRCROOT)/ios/nve-host/include\"",
-      "\"$(PODS_TARGET_SRCROOT)/ios/nve-host/apple-common\"",
-      "\"$(PODS_TARGET_SRCROOT)/ios/nve-host/apple-common/Sources/NveAppleCore/include\"",
+      "\"$(PODS_TARGET_SRCROOT)/ios/nve-host/apple\"",
+      "\"$(PODS_TARGET_SRCROOT)/ios/nve-host/apple/Sources/NveAppleCore/include\"",
       "\"$(PODS_TARGET_SRCROOT)/ios/nve-host/ios-shell\"",
     ].join(" "),
   }

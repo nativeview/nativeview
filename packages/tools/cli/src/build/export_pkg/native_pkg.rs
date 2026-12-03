@@ -159,7 +159,7 @@ fn format_mobile_pkg_plan(
 
     out.push_str("[2/4] Stage shared native host sources\n");
     out.push_str(&format!(
-        "  ios     {}/ios/nve-host (apple-common, ios-shell/RCTNveComponentView, host-cxx + canvas/svg headers)\n",
+        "  ios     {}/ios/nve-host (packages/backends/apple, ios-shell/RCTNveComponentView, host-cxx + canvas/svg headers)\n",
         plan.out_dir.display()
     ));
     out.push_str(&format!(
@@ -399,14 +399,21 @@ fn stage_shared_mobile_hosts(
 ) -> Result<(), String> {
     println!("==> Staging shared Apple & pure-Android host runtime sources...");
     let ios_host = out_dir.join("ios/nve-host");
-    copy_tree_filtered(&sdk_root.join("hosts/apple-common"), &ios_host.join("apple-common"), &|p| {
+    copy_tree_filtered(&sdk_root.join("packages/backends/apple"), &ios_host.join("apple"), &|p| {
+        let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
         if p.is_dir() {
-            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            return !matches!(name, "Tests" | "tests");
+            return !matches!(name, "Tests" | "tests" | ".build" | "build");
+        }
+        // Exclude macOS AppKit-only sources from iOS RN/NitroUI packages.
+        if name.starts_with("NveAppKitSurfaceView")
+            || name.starts_with("NveMacInputField")
+            || name.starts_with("NveMacLabelField")
+        {
+            return false;
         }
         // In SwiftPM (`nitro-ui-pkg`), public ObjC headers are unified under `public-headers/`.
         if nitro_swiftpm
-            && p.file_name().and_then(|n| n.to_str()) == Some("NveAppleComponentViewBase.h")
+            && matches!(name, "NveAppleComponentViewBase.h" | "NveUiKitSurfaceView.h")
         {
             return false;
         }
@@ -420,7 +427,11 @@ fn stage_shared_mobile_hosts(
             &pub_headers.join("RCTNveComponentView.h"),
         )?;
         copy_file_ensuring_parent(
-            &sdk_root.join("hosts/apple-common/NveAppleComponentViewBase.h"),
+            &sdk_root.join("packages/backends/apple/NveUiKitSurfaceView.h"),
+            &pub_headers.join("NveUiKitSurfaceView.h"),
+        )?;
+        copy_file_ensuring_parent(
+            &sdk_root.join("packages/backends/apple/NveAppleComponentViewBase.h"),
             &pub_headers.join("NveAppleComponentViewBase.h"),
         )?;
         copy_file_ensuring_parent(

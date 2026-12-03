@@ -7,6 +7,7 @@
 #include <nve/host/bin_codec.hpp>
 #include <nve/host/nve2_builder.hpp>
 #include <nve/host/owned_events.hpp>
+#include <nve/host/runtime_session.hpp>
 #include <nve/generated/nve_abi.generated.h>
 
 #include <array>
@@ -42,11 +43,6 @@ class DemoApp {
   }
 
  private:
-  /// Borrowed UTF-8 of a slice (empty for NULL / zero length, never `std::string(nullptr, 0)`).
-  static std::string_view view(NveStrSlice s) noexcept {
-    return s.ptr != nullptr && s.len > 0u ? std::string_view(reinterpret_cast<const char *>(s.ptr), s.len)
-                                          : std::string_view();
-  }
   static DemoApp *self(NveAppHandle h) { return static_cast<DemoApp *>(h); }
   static NveAppHandle create(uint32_t surface) { return new DemoApp(surface); }
   static void destroy(NveAppHandle h) { delete self(h); }
@@ -85,13 +81,13 @@ class DemoApp {
     DemoApp *app = self(h);
     for (uint32_t i = 0; entries != nullptr && i < count; ++i) {
       const NveMapEntry &e = entries[i];
-      if (view(e.key) == "title" && e.value.tag == NVE_VAL_STR) {
-        std::string next(view(e.value.data.str_val));
+      if (nve::host::str_view(e.key) == "title" && e.value.tag == NVE_VAL_STR) {
+        std::string next(nve::host::str_view(e.value.data.str_val));
         if (next != app->title_) {
           app->title_ = std::move(next);
           app->dirty_ = true;
         }
-      } else if (view(e.key) == "accent" && e.value.tag == NVE_VAL_I64) {
+      } else if (nve::host::str_view(e.key) == "accent" && e.value.tag == NVE_VAL_I64) {
         const uint32_t next = static_cast<uint32_t>(e.value.data.i64_val);
         if (next != app->accent_) {
           app->accent_ = next;

@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.24)
 project(nve_camera_apple LANGUAGES C CXX OBJC OBJCXX)
 
 set(NVE_REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../../../..")
-set(NVE_APPLE_COMMON_DIR "${NVE_REPO_ROOT}/hosts/apple-common")
+set(NVE_APPLE_BACKEND_DIR "${NVE_REPO_ROOT}/packages/backends/apple")
 
 include("${NVE_REPO_ROOT}/cxx/cmake/NveModuleCxx.cmake")
 
@@ -20,7 +20,7 @@ if(PROJECT_IS_TOP_LEVEL)
   enable_testing()
   add_executable(nve_apple_camera_test
     tests/apple_camera_test.mm
-    "${NVE_APPLE_COMMON_DIR}/NveAppleValueBridge.mm"
+    "${NVE_APPLE_BACKEND_DIR}/NveAppleValueBridge.mm"
   )
   set_target_properties(nve_apple_camera_test PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON)
   target_compile_options(nve_apple_camera_test PRIVATE -fobjc-arc -Wall -Wextra -Werror)

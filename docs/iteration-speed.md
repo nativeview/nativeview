@@ -84,11 +84,13 @@ cmake -S hosts/windows-shell -B build/windows-shell-mingw -G Ninja \
 
 # iOS Simulator SDK Objective-C++ syntax check
 xcrun --sdk iphonesimulator clang++ -std=c++20 -fobjc-arc -fsyntax-only \
-  -Ipackages/core/host-cxx/include -Ihosts/apple-common -Ihosts/ios-shell \
+  -Ipackages/core/host-cxx/include -Ipackages/backends/apple -Ihosts/ios-shell \
   hosts/ios-shell/RCTNveComponentView.mm
 
-# SwiftUI host kit & Flutter plugin tests
-swift test --package-path hosts/swiftui-kit
+# Apple, SwiftUI backend, standard Swift pack & Flutter backend/pack tests
+swift test --package-path packages/backends/apple
+swift test --package-path packages/backends/swiftui
+swift test --package-path packages/packs/standard-swift
 (cd packages/backends/flutter && flutter test)
 (cd packages/packs/standard-flutter && flutter test)
 
