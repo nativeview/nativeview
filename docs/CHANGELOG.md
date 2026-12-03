@@ -4,6 +4,19 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Unified `-DNVE_MODULES`, Real macOS `.app` Launch & `nve.toml` App Build/Run Pipeline
+
+- **Unified `-DNVE_MODULES` Host Registration (`060e9cba2`, `e89a9dccd`)**:
+  - Replaced ad-hoc per-module host macros (`optional_camera_reg.hpp` / `NVE_ENABLE_CAMERA`) with build-directory generated module registration in `cxx/cmake/NveOsModules.cmake`, consumed uniformly by `macos-shell` (`NveMacOsModules.{h,mm}`), `gtk-shell`, `qt-shell`, and `windows-shell` (`{gtk,qt,win}_direct_modules_bundle.hpp`).
+  - Annotated optional native host capability crates (`packages/modules/{camera,blur,video,webview}/Cargo.toml`) with `[package.metadata.nve] host_module = "<name>"` so host builds link only frameworks/modules the app actually uses (coexisting cleanly with opt-in `native` Cargo feature gates).
+- **Option B Real Mach-O macOS `.app` Launch (`060e9cba2`, `e89a9dccd`)**:
+  - Unified bundle-relative `Contents/Frameworks/libnve_app.dylib` discovery and CLI option parsing in `packages/core/host-cxx/include/nve/host/launch_options.hpp`, `hosts/macos-shell/main.mm`, and `hosts/skia-shell/src/{main.rs,macos_bundle.rs}` (creating real Mach-O `.app` bundles with Info.plist, ad-hoc codesigning, and entitlements).
+  - Updated `packages/core/engine/src/loader/staging.rs` (`StagedDylib`) to load signed `Contents/Frameworks/` dylibs in place without copying them into `/tmp`, preserving macOS bundle identity and TCC permissions.
+- **Declarative `nve.toml` Manifest & `nve build` / `nve run` / `nve xcframework` (`b49740c18`, `831792820`)**:
+  - Added the `nve.toml` app manifest parser/validator (`packages/tools/cli/src/manifest.rs`) and emitters (`manifest_emit.rs`: macOS/iOS `Info.plist` with launch-screen/orientation keys, XML-safe entitlements, Android manifest snippets, Chrome MV3 `manifest.json`).
+  - Implemented unified `nve build`, `nve run` (with `--direct` and automatic direct-exec for `--screenshot`/`--help`), and `nve xcframework` pipelines (`packages/tools/cli/src/build/` & `cargo_env/`): runtime-only & `--filter-platform`-scoped module resolution, cached CMake host builds keyed by module set with stale `CMAKE_HOME_DIRECTORY`/`CMAKE_GENERATOR` recovery, Windows MSVC/MinGW implib sibling resolution, PWA + MV3 web bundling with app-workspace lockfile & `wasm32` checks, and static dev server `.json`/`.webmanifest` + custom `[web].index` support.
+  - Migrated `packages/modules/app-scene/example` and `packages/modules/camera/example` onto `nve.toml` and deleted all 11 duplicated per-example desktop/web shell scripts (`macos/build-macos.sh`, `macos/run-skia.sh`, `macos/entitlements.plist`, `linux/run-linux.sh`, `windows/build-windows.ps1`, `web/build-web.sh`).
+
 ## Agentic Hot-Reload Loop: Host Frame-Commit Acks, Worktree-Scoped `nve dev wait` & Paired iOS Simulator DX
 
 - **Protocol & Zero-Alloc Wire Acks (`nve-engine`, `nve-wire-core`, `nve-wire`)**:
