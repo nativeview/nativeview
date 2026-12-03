@@ -51,6 +51,9 @@ nve-web-html-web = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 criterion = { workspace = true }
+nve-accessibility = { workspace = true }
+nve-backend-skia = { workspace = true }
+accesskit = { workspace = true }
 
 [[test]]
 name = "close_request_tests"
@@ -118,7 +121,6 @@ required-features = ["overlays"]
 
 [[test]]
 name = "table_component_tests"
-required-features = ["web-html"]
 
 [[test]]
 name = "ui_components_tests"

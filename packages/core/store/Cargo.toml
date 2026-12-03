@@ -7,6 +7,7 @@ description = "Data-oriented word-table NodeStore, Transaction/ChangeSet, and th
 
 [dependencies]
 nve-abi = { workspace = true }
+nve-codec = { workspace = true }
 nve-hash = { workspace = true }
 nve-abi-macros = { workspace = true }
 rustc-hash = { workspace = true }

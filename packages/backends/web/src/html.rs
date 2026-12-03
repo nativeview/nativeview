@@ -183,7 +183,7 @@ pub fn push_query_payload_tag(seq: u64, slot_for: Option<&str>, base64_nveq: &st
 
 /// Parents whose direct children the HTML5 parser foster-parents out (a streamed DSD `<slot>`
 /// placed directly inside them would be relocated, breaking out-of-order slot delivery).
-pub const FOSTER_PARENT_TRAP_TAGS: &[&str] = &["table", "tbody", "thead", "tfoot", "tr"];
+pub const FOSTER_PARENT_TRAP_TAGS: &[&str] = &["table", "tbody", "thead", "tfoot", "tr", "colgroup"];
 
 /// HTML void elements NVE can emit (no content, no end tag).
 #[inline]

@@ -92,9 +92,21 @@ pub struct FlatOpDesc {
 
 impl FlatOpDesc {
     /// Number of fixed `u32` payload words preceding any trailing [`FlatOpFieldType::Point2Slice`]
-    /// vertices (including the slice's `u32` vertex count word itself).
+    /// vertices (including the slice's `u32` vertex count word itself), or `None` when this
+    /// operation contains variable-width [`FlatOpFieldType::StrSlice`] fields.
     #[inline]
-    pub const fn fixed_words(&self) -> usize {
+    pub const fn fixed_words(&self) -> Option<usize> {
+        if self.has_str_slice() {
+            None
+        } else {
+            Some(self.fields.len())
+        }
+    }
+
+    /// Minimum number of `u32` payload words for this operation (one word per scalar, slice count,
+    /// or string byte-length prefix, excluding variable-length payload words).
+    #[inline]
+    pub const fn min_words(&self) -> usize {
         self.fields.len()
     }
 
@@ -224,7 +236,8 @@ mod tests {
 
     #[test]
     fn flat_op_desc_reports_word_shape() {
-        assert_eq!(SAMPLE_OP.fixed_words(), 3);
+        assert_eq!(SAMPLE_OP.fixed_words(), Some(3));
+        assert_eq!(SAMPLE_OP.min_words(), 3);
         assert!(SAMPLE_OP.has_point_slice());
         assert!(!SAMPLE_OP.has_str_slice());
 
@@ -242,7 +255,8 @@ mod tests {
                 },
             ],
         };
-        assert_eq!(TEXT_OP.fixed_words(), 2);
+        assert_eq!(TEXT_OP.fixed_words(), None);
+        assert_eq!(TEXT_OP.min_words(), 2);
         assert!(!TEXT_OP.has_point_slice());
         assert!(TEXT_OP.has_str_slice());
 
@@ -251,7 +265,8 @@ mod tests {
             opcode: 8,
             fields: &[],
         };
-        assert_eq!(EMPTY_OP.fixed_words(), 0);
+        assert_eq!(EMPTY_OP.fixed_words(), Some(0));
+        assert_eq!(EMPTY_OP.min_words(), 0);
         assert!(!EMPTY_OP.has_point_slice());
         assert!(!EMPTY_OP.has_str_slice());
     }

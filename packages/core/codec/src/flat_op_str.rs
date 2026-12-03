@@ -44,20 +44,31 @@ pub const fn flat_op_str_word_len(byte_len: usize) -> usize {
     byte_len.div_ceil(4)
 }
 
+/// Bitmask of the trailing padding bytes in the final `u32` word for `byte_len` bytes
+/// (`0` when `byte_len` is already 4-byte aligned).
+#[inline]
+pub const fn flat_op_str_pad_mask(byte_len: usize) -> u32 {
+    let rem = byte_len & 3;
+    if rem == 0 {
+        0
+    } else {
+        !((1u32 << (rem * 8)) - 1)
+    }
+}
+
 /// Padded byte length (multiple of 4) required for `byte_len` bytes, or `None` on overflow.
 #[inline]
 pub const fn flat_op_str_padded_bytes(byte_len: usize) -> Option<usize> {
     byte_len.div_ceil(4).checked_mul(4)
 }
 
-/// Appends `[byte_len: u32, zero_padded_utf8_le_words...]` to `out`.
+/// Appends `[byte_len: u32, zero_padded_le_words...]` for raw `bytes` to `out`.
 ///
-/// Returns `false` (leaving `out` unchanged) if `text.len()` exceeds `max_bytes`.
+/// Returns `false` (leaving `out` unchanged) if `bytes.len()` exceeds `max_bytes` or `u32::MAX`.
 #[inline]
-pub fn write_flat_op_str_words(out: &mut Vec<u32>, text: &str, max_bytes: u32) -> bool {
-    let bytes = text.as_bytes();
+pub fn write_flat_op_bytes_words(out: &mut Vec<u32>, bytes: &[u8], max_bytes: usize) -> bool {
     let len = bytes.len();
-    if len > max_bytes as usize {
+    if len > max_bytes || len > u32::MAX as usize {
         return false;
     }
     let word_count = flat_op_str_word_len(len);
@@ -73,6 +84,14 @@ pub fn write_flat_op_str_words(out: &mut Vec<u32>, text: &str, max_bytes: u32) -
         out.push(u32::from_le_bytes(tail));
     }
     true
+}
+
+/// Appends `[byte_len: u32, zero_padded_utf8_le_words...]` to `out`.
+///
+/// Returns `false` (leaving `out` unchanged) if `text.len()` exceeds `max_bytes`.
+#[inline]
+pub fn write_flat_op_str_words(out: &mut Vec<u32>, text: &str, max_bytes: u32) -> bool {
+    write_flat_op_bytes_words(out, text.as_bytes(), max_bytes as usize)
 }
 
 /// Appends `[byte_len: u32 LE, utf8_bytes..., zero_pad...]` to `out`.
@@ -110,7 +129,7 @@ pub fn validate_flat_op_str_words(
     pos: &mut usize,
     max_bytes: u32,
 ) -> Result<(), FlatOpStrError> {
-    let (start, end, len) = check_word_block(words, *pos, max_bytes)?;
+    let (start, end, len) = check_flat_op_bytes_words(words, *pos, max_bytes as usize)?;
     if len > 0 && !visit_le_words_utf8(&words[start..end], len, |_| {}) {
         return Err(FlatOpStrError::InvalidUtf8);
     }
@@ -118,20 +137,18 @@ pub fn validate_flat_op_str_words(
     Ok(())
 }
 
-/// Validates and decodes a word-padded UTF-8 string block at `words[*pos]` into `out`, clearing
-/// `out` first and advancing `*pos` past the block on success.
+/// Validates and decodes a word-padded UTF-8 string block at `words[*pos]` into `out` in a single
+/// pass, clearing `out` first and advancing `*pos` past the block on success.
 ///
-/// Leaves `*pos` and `out` unchanged on error. Zero-unsafe; allocates zero bytes when `out` has capacity.
+/// Leaves `*pos` unchanged on error (clearing `out` if UTF-8 validation fails mid-stream).
+/// Zero-unsafe; allocates zero bytes when `out.capacity() >= byte_len`.
 pub fn read_flat_op_str_words_into(
     words: &[u32],
     pos: &mut usize,
     max_bytes: u32,
     out: &mut String,
 ) -> Result<(), FlatOpStrError> {
-    let (start, end, len) = check_word_block(words, *pos, max_bytes)?;
-    if len > 0 && !visit_le_words_utf8(&words[start..end], len, |_| {}) {
-        return Err(FlatOpStrError::InvalidUtf8);
-    }
+    let (start, end, len) = check_flat_op_bytes_words(words, *pos, max_bytes as usize)?;
     out.clear();
     if len > 0 {
         out.reserve(len);
@@ -198,32 +215,31 @@ pub fn validate_flat_op_str_bytes(
     read_flat_op_str_bytes(bytes, pos, max_bytes).map(|_| ())
 }
 
-fn check_word_block(
+/// Validates the framing, length bound, bounds, and zero trailing padding of a word-padded byte
+/// block starting at `words[pos]`, returning `(payload_start, block_end, byte_len)` on success.
+#[inline]
+pub fn check_flat_op_bytes_words(
     words: &[u32],
     pos: usize,
-    max_bytes: u32,
+    max_bytes: usize,
 ) -> Result<(usize, usize, usize), FlatOpStrError> {
     let &len_u32 = words.get(pos).ok_or(FlatOpStrError::Truncated)?;
-    if len_u32 > max_bytes {
+    let len = len_u32 as usize;
+    if len > max_bytes {
         return Err(FlatOpStrError::ExceedsMaxBytes {
             len: len_u32,
-            max_bytes,
+            max_bytes: max_bytes.min(u32::MAX as usize) as u32,
         });
     }
-    let len = len_u32 as usize;
     let wc = flat_op_str_word_len(len);
     let start = pos.checked_add(1).ok_or(FlatOpStrError::Truncated)?;
     let end = start.checked_add(wc).ok_or(FlatOpStrError::Truncated)?;
     if end > words.len() {
         return Err(FlatOpStrError::Truncated);
     }
-    let rem = len & 3;
-    if rem != 0 {
-        let last_word = words[end - 1];
-        let pad_mask = !((1u32 << (rem * 8)) - 1);
-        if (last_word & pad_mask) != 0 {
-            return Err(FlatOpStrError::NonZeroPadding);
-        }
+    let pad_mask = flat_op_str_pad_mask(len);
+    if pad_mask != 0 && (words[end - 1] & pad_mask) != 0 {
+        return Err(FlatOpStrError::NonZeroPadding);
     }
     Ok((start, end, len))
 }
@@ -544,5 +560,16 @@ mod tests {
         read_flat_op_str_words_into(&words, &mut pos, 64, &mut scratch).unwrap();
         assert_eq!(scratch, "Hello 世界 🚀");
         assert_eq!(pos, words.len());
+
+        // Single-pass decode clears partial UTF-8 output and leaves `pos` unchanged on failure.
+        let bad = [4u32, u32::from_le_bytes([b'o', b'k', 0xFF, 0x00])];
+        let mut bad_pos = 0;
+        let mut buf = String::from("stale");
+        assert_eq!(
+            read_flat_op_str_words_into(&bad, &mut bad_pos, 64, &mut buf),
+            Err(FlatOpStrError::InvalidUtf8)
+        );
+        assert_eq!(bad_pos, 0);
+        assert!(buf.is_empty());
     }
 }

@@ -286,6 +286,13 @@ impl<'a> FlatOpStreamModel<'a> {
                 }
             }
 
+            if point_slice.is_some() && seen_fields.contains("count") {
+                return Err(err(format!(
+                    "op `{}` with Point2Slice cannot declare a field named `count` (collides with Start callback `count` parameter)",
+                    op.name
+                )));
+            }
+
             let fixed_bytes = op.fields.len() * 4;
             let scope_role = match desc.scope {
                 Some(s) if op.opcode == s.push_opcode => ScopeRole::Push,

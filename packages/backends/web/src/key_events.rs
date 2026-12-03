@@ -11,7 +11,8 @@ use std::rc::Weak;
 
 use nve_abi::{EventBatchBuf, EventFlags, SurfaceId, TimestampUs};
 use nve_engine::ext::input::{
-    DefaultActionChain, Disposition, InputChain, InputHookId, InterceptorChain,
+    DefaultAction, DefaultActionChain, Disposition, InputChain, InputHookId, InputInterceptor,
+    InterceptorChain, KEY_DOWN,
 };
 use nve_store::NodeId;
 
@@ -540,5 +541,67 @@ mod wasm {
         }
         let target_id = key_hit.or_else(|| chain.first()).map_or(NodeId::ROOT, |&(id, _)| id);
         sinks.dispatch_key_down(TimestampUs(down.timestamp_us), target_id, down.key, down.code, flags, down.key_code)
+    }
+}
+
+impl crate::WebBackend {
+    /// Reports whether the app left the key down of the batch just dispatched unconsumed
+    /// (`DioxusSurface::take_unconsumed_key`). Hosts call it right after dispatching the events
+    /// drained in the [`Self::set_on_event`] callback, so the still running DOM `keydown`
+    /// listener decides `Escape`'s `preventDefault()` and runs the key default actions from it;
+    /// the browser itself raises the native close request.
+    pub fn report_key_unconsumed(&self, unconsumed: bool) {
+        self.event_state.borrow_mut().app_key_unconsumed = Some(unconsumed);
+    }
+
+    /// Registers a `keydown` interceptor. Interceptors run in registration order after IME
+    /// suppression and surface scoping, before Enter-submit and the app's `KeyDown`; the first
+    /// consuming one stops dispatch.
+    pub fn add_key_interceptor(
+        &mut self,
+        interceptor: impl InputInterceptor<WebKeyContext> + 'static,
+    ) -> InputHookId {
+        let id = self.key_hooks.interceptors.borrow_mut().push(KEY_DOWN, Box::new(interceptor));
+        self.sync_dom_listeners();
+        id
+    }
+
+    /// Registers a `keydown` default action: they run in registration order on a key down the
+    /// app did not consume (HTML CloseWatcher order); the first consuming one stops.
+    pub fn add_key_default_action(
+        &mut self,
+        action: impl DefaultAction<WebKeyContext> + 'static,
+    ) -> InputHookId {
+        let id = self.key_hooks.default_actions.borrow_mut().push(KEY_DOWN, Box::new(action));
+        self.sync_dom_listeners();
+        id
+    }
+
+    /// Unregisters an interceptor (also from inside a running one); `false` when unknown.
+    pub fn remove_key_interceptor(&mut self, id: InputHookId) -> bool {
+        let removed = remove_hook(&self.key_hooks.interceptors, id);
+        self.sync_dom_listeners();
+        removed
+    }
+
+    /// Unregisters a default action (also from inside a running one); `false` when unknown.
+    pub fn remove_key_default_action(&mut self, id: InputHookId) -> bool {
+        let removed = remove_hook(&self.key_hooks.default_actions, id);
+        self.sync_dom_listeners();
+        removed
+    }
+
+    /// Runs one key down through the key hooks in the live listener's order (the same code):
+    /// interceptors, then `app` unless one consumed it (`Some(unconsumed)`, `None`: unreported),
+    /// then default actions unless the app consumed it (a consumed close key prevents the
+    /// default). Zero allocations once warm.
+    pub fn run_key_down(&self, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<bool>) -> Disposition {
+        self.key_hooks.run(self.surface_id.get(), key, app)
+    }
+
+    /// A handle that sends synthetic key downs through the hooks and the app (see
+    /// [`WebKeyDispatcher`]); it does not keep this backend's hooks alive.
+    pub fn key_dispatcher(&self) -> WebKeyDispatcher {
+        WebKeyDispatcher { hooks: std::rc::Rc::downgrade(&self.key_hooks), sinks: self.event_sinks() }
     }
 }

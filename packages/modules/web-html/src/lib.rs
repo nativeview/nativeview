@@ -427,17 +427,23 @@ impl FlatResource for DataAttrList {
     }
 }
 
-/// HTML `<th scope="...">` attribute value; wrap in `Option<TableCellScope>` for unset.
+/// HTML `<th scope="...">` attribute value; wrap in `Option<HtmlCellScope>` for unset.
+///
+/// Named `HtmlCellScope` (not `Table*`) so generated `NVE_HTML_CELL_SCOPE_*` constants stay
+/// outside the `NVE_TABLE_*` key namespace; aliased as [`TableCellScope`] in Rust.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
-pub enum TableCellScope {
+pub enum HtmlCellScope {
     Col = 0,
     Row = 1,
     ColGroup = 2,
     RowGroup = 3,
 }
 
-impl TableCellScope {
+/// Rust alias for [`HtmlCellScope`].
+pub type TableCellScope = HtmlCellScope;
+
+impl HtmlCellScope {
     #[inline]
     pub const fn as_html_attr(self) -> &'static str {
         match self {
@@ -455,7 +461,7 @@ impl TableCellScope {
 #[nve_table(name = "nve.html.table_cell", storage = "sparse", flags = "publish")]
 pub struct HtmlTableCell {
     #[effect(semantics)]
-    pub scope: Option<TableCellScope>,
+    pub scope: Option<HtmlCellScope>,
     /// Column span (`0` or `1` = default/omitted).
     #[effect(layout, semantics)]
     pub colspan: u16,

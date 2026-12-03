@@ -289,8 +289,11 @@ fn TableView(
         }
     };
 
-    let col_count = headers.len().max(rows.first().map_or(0, Vec::len));
+    let col_count = headers
+        .len()
+        .max(rows.iter().map(Vec::len).max().unwrap_or(0));
     let total_rows = rows.len() + usize::from(!headers.is_empty());
+    let body_row_base = if headers.is_empty() { 1 } else { 2 };
     let min_table_w = if col_count >= 3 {
         (col_count as u32).saturating_mul(135).min(680)
     } else {
@@ -298,6 +301,59 @@ fn TableView(
     };
     let table_style = (min_table_w > 0).then(|| TypedStyle::new().min_width_px(min_table_w as f32));
     let font_size = theme.typography.ui.size.round() as u32;
+
+    let head_el = (!headers.is_empty()).then(|| {
+        rsx! {
+            TableHead {
+                TableRow {
+                    row_index: Some(1),
+                    for (col_idx, cell) in headers.into_iter().enumerate() {
+                        TableHeaderCell {
+                            key: "{scope_key}-th-{col_idx}",
+                            scope: TableHeaderScope::Col,
+                            align: cell_align(col_idx),
+                            col_index: Some((col_idx + 1) as u32),
+                            InlinesView {
+                                inlines: cell,
+                                font_size: font_size,
+                                bold: true,
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let body_el = (!rows.is_empty()).then(|| {
+        rsx! {
+            TableBody {
+                for (row_idx, row) in rows.into_iter().enumerate() {
+                    TableRow {
+                        key: "{scope_key}-tr-{row_idx}",
+                        row_index: Some((row_idx + body_row_base) as u32),
+                        even: Some(row_idx % 2 == 1),
+                        for (col_idx, cell) in row.into_iter().enumerate() {
+                            TableCell {
+                                key: "{scope_key}-td-{row_idx}-{col_idx}",
+                                align: Some(cell_align(col_idx)),
+                                col_index: Some((col_idx + 1) as u32),
+                                InlinesView {
+                                    inlines: cell,
+                                    font_size: font_size,
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    });
+    let sections = match (head_el, body_el) {
+        (Some(h), Some(b)) => rsx! { {h} {b} },
+        (Some(h), None) => h,
+        (None, Some(b)) => b,
+        (None, None) => rsx! {},
+    };
 
     rsx! {
         Table {
@@ -307,49 +363,7 @@ fn TableView(
             row_count: (total_rows > 0).then_some(total_rows as u32),
             col_count: (col_count > 0).then_some(col_count as u32),
             nve_style: table_style,
-
-            if !headers.is_empty() {
-                TableHead {
-                    TableRow {
-                        row_index: Some(1),
-                        for (col_idx, cell) in headers.into_iter().enumerate() {
-                            TableHeaderCell {
-                                key: "{scope_key}-th-{col_idx}",
-                                scope: TableHeaderScope::Col,
-                                align: cell_align(col_idx),
-                                col_index: Some((col_idx + 1) as u32),
-                                InlinesView {
-                                    inlines: cell,
-                                    font_size: font_size,
-                                    bold: true,
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if !rows.is_empty() {
-                TableBody {
-                    for (row_idx, row) in rows.into_iter().enumerate() {
-                        TableRow {
-                            key: "{scope_key}-tr-{row_idx}",
-                            row_index: Some((row_idx + 2) as u32),
-                            for (col_idx, cell) in row.into_iter().enumerate() {
-                                TableCell {
-                                    key: "{scope_key}-td-{row_idx}-{col_idx}",
-                                    align: Some(cell_align(col_idx)),
-                                    col_index: Some((col_idx + 1) as u32),
-                                    InlinesView {
-                                        inlines: cell,
-                                        font_size: font_size,
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            {sections}
         }
     }
 }
@@ -509,5 +523,75 @@ description: "Table column alignment verification."
             assert!(html.contains("role=\"columnheader\""));
             assert!(html.contains("role=\"cell\""));
         }
+    }
+
+    #[test]
+    fn table_view_handles_headerless_and_jagged_rows_without_placeholders() {
+        use nve_mdx::{Block, Inline};
+        use nve_tables::tables::TableSemantics;
+
+        let mut src = SiteSource::new();
+        src.insert("_meta.toml", "index = \"Headerless\"\n");
+        src.insert("index.mdx", "---\ntitle: \"Headerless\"\n---\n");
+        let registry = default_component_registry();
+        let (mut site, diags) =
+            compile_site_with_validation(&src, &CompileOptions::default(), &registry);
+        assert!(diags.is_empty(), "unexpected diagnostics: {diags:#?}");
+        site.pages[0].blocks.push(Block::Table {
+            alignments: vec![],
+            headers: vec![],
+            rows: vec![
+                vec![vec![Inline::Text("A".into())]],
+                vec![
+                    vec![Inline::Text("B1".into())],
+                    vec![Inline::Text("B2".into())],
+                    vec![Inline::Text("B3".into())],
+                ],
+            ],
+            line: 1,
+        });
+
+        let mut surface = create_docs_surface_with_viewport(
+            SurfaceId::ROOT,
+            "/",
+            DocsViewport::new(800.0, 600.0),
+            DocsSiteConfig::new("Test Docs"),
+            Arc::new(site),
+            Arc::new(PlaygroundRegistry::new()),
+            DocsHostServices::new(),
+        );
+        let mut headless = HeadlessBackend::new();
+        headless.set_viewport(
+            SurfaceId::ROOT,
+            Viewport { width: 800.0, height: 600.0, scale_factor: 1.0 },
+        );
+        surface.commit_to(FrameId(1), &mut headless).unwrap();
+        let store = surface.store();
+        let mut stack = vec![NodeId::ROOT];
+        let mut table_id = None;
+        while let Some(nid) = stack.pop() {
+            if let Some(dbg) = store.try_row::<DebugId>(nid) {
+                let tid = dbg.test_id();
+                if tid.starts_with("docs-table-") && !tid.starts_with("docs-table-wrap-") {
+                    table_id = Some(nid);
+                    break;
+                }
+            }
+            stack.extend_from_slice(store.children(nid));
+        }
+        let table_id = table_id.expect("rendered docs-table node");
+        assert_eq!(
+            store.children(table_id).len(),
+            1,
+            "headerless table must contain only tbody with zero Dioxus placeholders"
+        );
+        let ts = store.try_row::<TableSemantics>(table_id).expect("table semantics");
+        assert_eq!(ts.row_count(), 2);
+        assert_eq!(ts.col_count(), 3, "col_count must scan max across all rows");
+        let tbody = store.children(table_id)[0];
+        let body_rows = store.children(tbody);
+        assert_eq!(body_rows.len(), 2);
+        assert_eq!(store.try_row::<TableSemantics>(body_rows[0]).unwrap().row_index(), 1);
+        assert_eq!(store.try_row::<TableSemantics>(body_rows[1]).unwrap().row_index(), 2);
     }
 }

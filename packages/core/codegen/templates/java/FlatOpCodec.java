@@ -203,6 +203,10 @@ public final class Nve{{ m.name }} {
     public static void streamValidated(ByteBuffer buf, int offset, Sink sink) {
         final int opCount = (int) u32(buf, offset);
         int pos = offset + HEADER_SIZE;
+{%- if m.has_str_slice %}
+        ByteBuffer dup = null;
+        byte[] scratch = null;
+{%- endif %}
 {%- if !m.header.is_empty() %}
         sink.onHeader({% for f in m.header %}{% if f.kind.is_float() %}f32(buf, offset + {{ f.byte_offset }}){% else %}i32(buf, offset + {{ f.byte_offset }}){% endif %}{% if !loop.last %}, {% endif %}{% endfor %});
 {%- endif %}
@@ -225,6 +229,45 @@ public final class Nve{{ m.name }} {
                         sink.on{{ op.name }}();
                     }
 {%- else if op.has_str_slice() %}
+{%- if op.is_scope_push() %}
+{%- if let Some(scope) = m.scope %}
+                    if (scopeDepth < {{ scope.limit_screaming }}) {
+                        scopeDepth++;
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+                        final {{ f.kind.java_type() }} _f_{{ f.camel }} = {% if f.kind.is_float() %}f32(buf, pos){% else %}i32(buf, pos){% endif %};
+                        pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+                        final int _slen_{{ s.arg_index }} = (int) u32(buf, pos);
+                        pos += 4;
+                        final String _f_{{ s.camel }};
+                        if (_slen_{{ s.arg_index }} == 0) {
+                            _f_{{ s.camel }} = "";
+                        } else if (buf.hasArray()) {
+                            _f_{{ s.camel }} = new String(buf.array(), buf.arrayOffset() + pos, _slen_{{ s.arg_index }}, StandardCharsets.UTF_8);
+                        } else {
+                            if (dup == null) dup = buf.duplicate();
+                            if (scratch == null || scratch.length < _slen_{{ s.arg_index }}) scratch = new byte[_slen_{{ s.arg_index }}];
+                            ((Buffer) dup).position(pos);
+                            dup.get(scratch, 0, _slen_{{ s.arg_index }});
+                            _f_{{ s.camel }} = new String(scratch, 0, _slen_{{ s.arg_index }}, StandardCharsets.UTF_8);
+                        }
+                        pos += ((_slen_{{ s.arg_index }} + 3) >> 2) * 4;
+{%- endif %}
+{%- endfor %}
+                        sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+                    } else {
+                        overflowDepth++;
+{%- for step in op.steps %}
+{%- if step.as_scalar().is_some() %}
+                        pos += 4;
+{%- else if step.as_str_slice().is_some() %}
+                        pos += 4 + ((((int) u32(buf, pos) + 3) >> 2) * 4);
+{%- endif %}
+{%- endfor %}
+                    }
+{%- endif %}
+{%- else %}
 {%- for step in op.steps %}
 {%- if let Some(f) = step.as_scalar() %}
                     final {{ f.kind.java_type() }} _f_{{ f.camel }} = {% if f.kind.is_float() %}f32(buf, pos){% else %}i32(buf, pos){% endif %};
@@ -232,7 +275,18 @@ public final class Nve{{ m.name }} {
 {%- else if let Some(s) = step.as_str_slice() %}
                     final int _slen_{{ s.arg_index }} = (int) u32(buf, pos);
                     pos += 4;
-                    final String _f_{{ s.camel }} = utf8(buf, pos, _slen_{{ s.arg_index }});
+                    final String _f_{{ s.camel }};
+                    if (_slen_{{ s.arg_index }} == 0) {
+                        _f_{{ s.camel }} = "";
+                    } else if (buf.hasArray()) {
+                        _f_{{ s.camel }} = new String(buf.array(), buf.arrayOffset() + pos, _slen_{{ s.arg_index }}, StandardCharsets.UTF_8);
+                    } else {
+                        if (dup == null) dup = buf.duplicate();
+                        if (scratch == null || scratch.length < _slen_{{ s.arg_index }}) scratch = new byte[_slen_{{ s.arg_index }}];
+                        ((Buffer) dup).position(pos);
+                        dup.get(scratch, 0, _slen_{{ s.arg_index }});
+                        _f_{{ s.camel }} = new String(scratch, 0, _slen_{{ s.arg_index }}, StandardCharsets.UTF_8);
+                    }
                     pos += ((_slen_{{ s.arg_index }} + 3) >> 2) * 4;
 {%- else if let Some(ps) = step.as_point_slice() %}
                     final int ptCount = (int) u32(buf, pos);
@@ -245,16 +299,6 @@ public final class Nve{{ m.name }} {
 {%- endif %}
 {%- endfor %}
 {%- if !op.has_point_slice() %}
-{%- if op.is_scope_push() %}
-{%- if let Some(scope) = m.scope %}
-                    if (scopeDepth < {{ scope.limit_screaming }}) {
-                        scopeDepth++;
-                        sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
-                    } else {
-                        overflowDepth++;
-                    }
-{%- endif %}
-{%- else %}
                     sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
 {%- endif %}
 {%- endif %}
@@ -314,16 +358,4 @@ public final class Nve{{ m.name }} {
     private static float f32(ByteBuffer b, int p) {
         return Float.intBitsToFloat(i32(b, p));
     }
-{%- if m.has_str_slice %}
-
-    private static String utf8(ByteBuffer b, int at, int len) {
-        if (len == 0) return "";
-        if (b.hasArray()) {
-            return new String(b.array(), b.arrayOffset() + at, len, StandardCharsets.UTF_8);
-        }
-        final byte[] tmp = new byte[len];
-        for (int k = 0; k < len; k++) tmp[k] = b.get(at + k);
-        return new String(tmp, StandardCharsets.UTF_8);
-    }
-{%- endif %}
 }

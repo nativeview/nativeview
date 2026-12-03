@@ -133,7 +133,7 @@ pub(crate) const fn op_payload_words(opcode: u32) -> Option<usize> {
     let mut i = 0;
     while i < SVG_PICTURE_CODEC_DESC.ops.len() {
         if SVG_PICTURE_CODEC_DESC.ops[i].opcode == opcode {
-            return Some(SVG_PICTURE_CODEC_DESC.ops[i].fixed_words());
+            return SVG_PICTURE_CODEC_DESC.ops[i].fixed_words();
         }
         i += 1;
     }

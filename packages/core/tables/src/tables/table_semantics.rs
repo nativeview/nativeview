@@ -31,6 +31,17 @@ impl AriaSortDirection {
     }
 }
 
+/// Ordered list of HTML ARIA attributes governed by [`TableSemantics`].
+pub const ALL_TABLE_SEMANTICS_ATTRS: [&str; 7] = [
+    "aria-rowcount",
+    "aria-colcount",
+    "aria-rowindex",
+    "aria-colindex",
+    "aria-rowspan",
+    "aria-colspan",
+    "aria-sort",
+];
+
 /// Cross-platform table/grid ARIA & AccessKit semantics (`nve.table_semantics`).
 ///
 /// Kept separate from [`super::Accessibility`] so non-table nodes carry zero table coordinates
@@ -60,6 +71,36 @@ pub struct TableSemantics {
     /// Sort direction (`None` = unset; maps to `aria-sort` / AccessKit `sort_direction`).
     #[effect(semantics)]
     pub sort: Option<AriaSortDirection>,
+}
+
+impl TableSemanticsRef<'_> {
+    /// Visits every present WAI-ARIA table attribute (`aria-rowcount`, `aria-colcount`,
+    /// `aria-rowindex`, `aria-colindex`, `aria-rowspan`, `aria-colspan`, `aria-sort`) in
+    /// canonical order with zero heap allocations.
+    pub fn visit_aria_attrs(&self, mut emit: impl FnMut(&'static str, &str)) {
+        let mut buf = [0u8; 24];
+        for (attr, val) in [
+            ("aria-rowcount", self.row_count()),
+            ("aria-colcount", self.col_count()),
+            ("aria-rowindex", self.row_index()),
+            ("aria-colindex", self.col_index()),
+        ] {
+            if val > 0 {
+                emit(attr, nve_abi::num::format_u64(&mut buf, u64::from(val)));
+            }
+        }
+        for (attr, val) in [
+            ("aria-rowspan", self.row_span()),
+            ("aria-colspan", self.col_span()),
+        ] {
+            if val > 1 {
+                emit(attr, nve_abi::num::format_u64(&mut buf, u64::from(val)));
+            }
+        }
+        if let Some(sort) = self.sort() {
+            emit("aria-sort", sort.as_aria_str());
+        }
+    }
 }
 
 #[cfg(test)]

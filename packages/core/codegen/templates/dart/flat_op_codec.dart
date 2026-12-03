@@ -310,6 +310,37 @@ abstract final class Nve{{ m.name }} {
             sink.on{{ op.name }}();
           }
 {%- else if op.has_str_slice() %}
+{%- if op.is_scope_push() %}
+{%- if let Some(scope) = m.scope %}
+          if (scopeDepth < {{ scope.limit_camel }}) {
+            scopeDepth++;
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+            final {{ f.kind.dart_type() }} f{{ f.arg_index }} = {% if f.kind.is_float() %}data.getFloat32(pos, Endian.little){% else %}data.getUint32(pos, Endian.little){% endif %};
+            pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+            final int strLen{{ s.arg_index }} = data.getUint32(pos, Endian.little);
+            pos += 4;
+            final String f{{ s.arg_index }} = strLen{{ s.arg_index }} == 0
+                ? ''
+                : decodeUtf8PreserveBom(Uint8List.sublistView(raw, pos, pos + strLen{{ s.arg_index }}));
+            pos += ((strLen{{ s.arg_index }} + 3) >> 2) * 4;
+{%- endif %}
+{%- endfor %}
+            sink.on{{ op.name }}({% for arg in op.non_point_args %}f{{ arg.arg_index }}{% if !loop.last %}, {% endif %}{% endfor %});
+          } else {
+            overflowDepth++;
+{%- for step in op.steps %}
+{%- if step.as_scalar().is_some() %}
+            pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+            final int skipLen{{ s.arg_index }} = data.getUint32(pos, Endian.little);
+            pos += 4 + (((skipLen{{ s.arg_index }} + 3) >> 2) * 4);
+{%- endif %}
+{%- endfor %}
+          }
+{%- endif %}
+{%- else %}
 {%- for step in op.steps %}
 {%- if let Some(f) = step.as_scalar() %}
           final {{ f.kind.dart_type() }} f{{ f.arg_index }} = {% if f.kind.is_float() %}data.getFloat32(pos, Endian.little){% else %}data.getUint32(pos, Endian.little){% endif %};
@@ -332,16 +363,6 @@ abstract final class Nve{{ m.name }} {
 {%- endif %}
 {%- endfor %}
 {%- if !op.has_point_slice() %}
-{%- if op.is_scope_push() %}
-{%- if let Some(scope) = m.scope %}
-          if (scopeDepth < {{ scope.limit_camel }}) {
-            scopeDepth++;
-            sink.on{{ op.name }}({% for arg in op.non_point_args %}f{{ arg.arg_index }}{% if !loop.last %}, {% endif %}{% endfor %});
-          } else {
-            overflowDepth++;
-          }
-{%- endif %}
-{%- else %}
           sink.on{{ op.name }}({% for arg in op.non_point_args %}f{{ arg.arg_index }}{% if !loop.last %}, {% endif %}{% endfor %});
 {%- endif %}
 {%- endif %}

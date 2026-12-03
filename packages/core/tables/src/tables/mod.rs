@@ -56,7 +56,8 @@ pub use resources::{
 };
 pub use shortcuts::{Shortcuts, ShortcutsMut, ShortcutsRef};
 pub use table_semantics::{
-    AriaSortDirection, TableSemantics, TableSemanticsMut, TableSemanticsRef, TableSortDirection,
+    ALL_TABLE_SEMANTICS_ATTRS, AriaSortDirection, TableSemantics, TableSemanticsMut,
+    TableSemanticsRef, TableSortDirection,
 };
 pub use visual::{
     FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowWrap, Responsive,

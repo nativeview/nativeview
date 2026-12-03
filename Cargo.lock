@@ -4244,6 +4244,7 @@ dependencies = [
  "criterion",
  "nve-abi",
  "nve-abi-macros",
+ "nve-codec",
  "nve-hash",
  "nve-test-support",
  "rustc-hash",
@@ -4564,13 +4565,16 @@ dependencies = [
 name = "nve-ui"
 version = "0.1.0"
 dependencies = [
+ "accesskit",
  "base64",
  "criterion",
  "dioxus-core",
  "dioxus-core-macro",
  "dioxus-signals",
  "nve-abi",
+ "nve-accessibility",
  "nve-backend-headless",
+ "nve-backend-skia",
  "nve-backend-web",
  "nve-codec",
  "nve-date-text",

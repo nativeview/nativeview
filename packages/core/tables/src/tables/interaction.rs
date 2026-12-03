@@ -260,6 +260,18 @@ pub enum AriaTriState {
     Mixed = 2,
 }
 
+impl AriaTriState {
+    /// Canonical WAI-ARIA tri-state attribute token.
+    #[inline]
+    pub const fn as_aria_str(self) -> &'static str {
+        match self {
+            Self::False => "false",
+            Self::True => "true",
+            Self::Mixed => "mixed",
+        }
+    }
+}
+
 /// WAI-ARIA `aria-live` politeness level; wrap in `Option<AriaLive>` for unset.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
@@ -289,6 +301,17 @@ pub enum AriaOrientation {
     Vertical = 1,
 }
 
+impl AriaOrientation {
+    /// Canonical WAI-ARIA `aria-orientation` attribute token.
+    #[inline]
+    pub const fn as_aria_str(self) -> &'static str {
+        match self {
+            Self::Horizontal => "horizontal",
+            Self::Vertical => "vertical",
+        }
+    }
+}
+
 /// WAI-ARIA `aria-autocomplete`; wrap in `Option<AriaAutoComplete>` for unset.
 #[repr(u8)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
@@ -296,6 +319,18 @@ pub enum AriaAutoComplete {
     None = 0,
     Inline = 1,
     List = 2,
+}
+
+impl AriaAutoComplete {
+    /// Canonical WAI-ARIA `aria-autocomplete` attribute token.
+    #[inline]
+    pub const fn as_aria_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Inline => "inline",
+            Self::List => "list",
+        }
+    }
 }
 
 /// WAI-ARIA `aria-haspopup`; wrap in `Option<AriaHasPopup>` for unset.
@@ -312,6 +347,20 @@ pub enum AriaHasPopup {
 }
 
 impl AriaHasPopup {
+    /// Canonical WAI-ARIA `aria-haspopup` attribute token.
+    #[inline]
+    pub const fn as_aria_str(self) -> &'static str {
+        match self {
+            Self::None => "false",
+            Self::True => "true",
+            Self::Menu => "menu",
+            Self::Listbox => "listbox",
+            Self::Tree => "tree",
+            Self::Grid => "grid",
+            Self::Dialog => "dialog",
+        }
+    }
+
     /// Parses a WAI-ARIA `aria-haspopup` attribute string without allocating.
     #[inline]
     pub fn parse(raw: &str) -> Option<Self> {

@@ -82,30 +82,14 @@ impl<R: ?Sized> Deref for ValidatedWords<'_, R> {
 /// Number of `u32` payload words required to hold `byte_len` bytes (rounded up to 4 bytes).
 #[inline(always)]
 pub const fn padded_word_len(byte_len: usize) -> usize {
-    byte_len.div_ceil(4)
+    nve_codec::flat_op_str_word_len(byte_len)
 }
 
 /// Appends `[byte_len: u32, zero_padded_le_words...]` to `out`, returning `false` if `bytes.len()`
 /// exceeds `max_bytes` or `u32::MAX` (leaving `out` unchanged on failure).
 #[inline]
 pub fn write_bytes_words(out: &mut Vec<u32>, bytes: &[u8], max_bytes: usize) -> bool {
-    let len = bytes.len();
-    if len > max_bytes || len > u32::MAX as usize {
-        return false;
-    }
-    let word_count = padded_word_len(len);
-    out.reserve(1 + word_count);
-    out.push(len as u32);
-    let (chunks, rem) = bytes.as_chunks::<4>();
-    for &c in chunks {
-        out.push(u32::from_le_bytes(c));
-    }
-    if !rem.is_empty() {
-        let mut tail = [0u8; 4];
-        tail[..rem.len()].copy_from_slice(rem);
-        out.push(u32::from_le_bytes(tail));
-    }
-    true
+    nve_codec::write_flat_op_bytes_words(out, bytes, max_bytes)
 }
 
 /// Appends `[byte_len: u32, zero_padded_utf8_words...]` to `out`.
@@ -118,31 +102,9 @@ pub fn write_str_words(out: &mut Vec<u32>, text: &str, max_bytes: usize) -> bool
 /// sufficient words, and zeroed trailing pad bytes) and advances `*pos` past it.
 #[inline]
 pub fn validate_bytes_words(words: &[u32], pos: &mut usize, max_bytes: usize) -> bool {
-    let Some(&len_u32) = words.get(*pos) else {
+    let Ok((_, end, _)) = nve_codec::check_flat_op_bytes_words(words, *pos, max_bytes) else {
         return false;
     };
-    let len = len_u32 as usize;
-    if len > max_bytes {
-        return false;
-    }
-    let wc = padded_word_len(len);
-    let Some(start) = pos.checked_add(1) else {
-        return false;
-    };
-    let Some(end) = start.checked_add(wc) else {
-        return false;
-    };
-    if end > words.len() {
-        return false;
-    }
-    let rem = len & 3;
-    if rem != 0 {
-        let last_word = words[end - 1];
-        let pad_mask = !((1u32 << (rem * 8)) - 1);
-        if (last_word & pad_mask) != 0 {
-            return false;
-        }
-    }
     *pos = end;
     true
 }
@@ -217,13 +179,9 @@ pub fn validate_fixed_str_pack<const N: usize>(words: &[u32], max_per_str: usize
     if words.len() != N + payload_words {
         return false;
     }
-    let rem = total_bytes & 3;
-    if rem != 0 {
-        let last_word = words[N + payload_words - 1];
-        let pad_mask = !((1u32 << (rem * 8)) - 1);
-        if (last_word & pad_mask) != 0 {
-            return false;
-        }
+    let pad_mask = nve_codec::flat_op_str_pad_mask(total_bytes);
+    if pad_mask != 0 && (words[N + payload_words - 1] & pad_mask) != 0 {
+        return false;
     }
     let raw = &words_as_le_bytes(&words[N..])[..total_bytes];
     let mut off = 0usize;

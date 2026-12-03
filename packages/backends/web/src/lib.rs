@@ -94,9 +94,6 @@ use nve_abi::hash::HashMap;
 #[cfg(target_arch = "wasm32")]
 use nve_abi::NodeId;
 use nve_abi::{EventBatchBuf, SurfaceId};
-use nve_engine::ext::input::{
-    DefaultAction, Disposition, InputHookId, InputInterceptor, KEY_DOWN,
-};
 use nve_tables::keyboard::KeyboardInsets;
 use nve_engine::{BackendApplyStats, BackendError, StoreBackend, Viewport};
 use nve_store::{ChangeSet, NodeStore};
@@ -247,6 +244,8 @@ pub struct WebBackend {
     pub(crate) overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager,
     #[cfg(target_arch = "wasm32")]
     pub(crate) overlay_anchor_targets: HashMap<NodeId, NodeId>,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) table_semantics_nodes: nve_abi::hash::HashSet<NodeId>,
     pub(crate) overlay_layer: Option<Box<table_system::OverlaySlot>>,
 }
 
@@ -358,6 +357,8 @@ impl WebBackend {
             overlay_anchors: overlay_anchor::OverlayAnchorFallbackManager::default(),
             #[cfg(target_arch = "wasm32")]
             overlay_anchor_targets: HashMap::default(),
+            #[cfg(target_arch = "wasm32")]
+            table_semantics_nodes: nve_abi::hash::HashSet::default(),
             overlay_layer: None,
         }
     }
@@ -419,69 +420,9 @@ impl WebBackend {
         &mut self.renderer.events
     }
 
-    /// Reports whether the app left the key down of the batch just dispatched unconsumed
-    /// (`DioxusSurface::take_unconsumed_key`). Hosts call it right after dispatching the events
-    /// drained in the [`Self::set_on_event`] callback, so the still running DOM `keydown`
-    /// listener decides `Escape`'s `preventDefault()` and runs the key default actions from it;
-    /// the browser itself raises the native close request.
-    pub fn report_key_unconsumed(&self, unconsumed: bool) {
-        self.event_state.borrow_mut().app_key_unconsumed = Some(unconsumed);
-    }
-
     /// Registers a callback invoked when asynchronous browser events are queued.
     pub fn set_on_event<F: Fn() + 'static>(&mut self, callback: F) {
         *self.on_event.borrow_mut() = Some(Rc::new(callback));
-    }
-
-    /// Registers a `keydown` interceptor. Interceptors run in registration order after IME
-    /// suppression and surface scoping, before Enter-submit and the app's `KeyDown`; the first
-    /// consuming one stops dispatch.
-    pub fn add_key_interceptor(
-        &mut self,
-        interceptor: impl InputInterceptor<WebKeyContext> + 'static,
-    ) -> InputHookId {
-        let id = self.key_hooks.interceptors.borrow_mut().push(KEY_DOWN, Box::new(interceptor));
-        self.sync_dom_listeners();
-        id
-    }
-
-    /// Registers a `keydown` default action: they run in registration order on a key down the
-    /// app did not consume (HTML CloseWatcher order); the first consuming one stops.
-    pub fn add_key_default_action(
-        &mut self,
-        action: impl DefaultAction<WebKeyContext> + 'static,
-    ) -> InputHookId {
-        let id = self.key_hooks.default_actions.borrow_mut().push(KEY_DOWN, Box::new(action));
-        self.sync_dom_listeners();
-        id
-    }
-
-    /// Unregisters an interceptor (also from inside a running one); `false` when unknown.
-    pub fn remove_key_interceptor(&mut self, id: InputHookId) -> bool {
-        let removed = key_events::remove_hook(&self.key_hooks.interceptors, id);
-        self.sync_dom_listeners();
-        removed
-    }
-
-    /// Unregisters a default action (also from inside a running one); `false` when unknown.
-    pub fn remove_key_default_action(&mut self, id: InputHookId) -> bool {
-        let removed = key_events::remove_hook(&self.key_hooks.default_actions, id);
-        self.sync_dom_listeners();
-        removed
-    }
-
-    /// Runs one key down through the key hooks in the live listener's order (the same code):
-    /// interceptors, then `app` unless one consumed it (`Some(unconsumed)`, `None`: unreported),
-    /// then default actions unless the app consumed it (a consumed close key prevents the
-    /// default). Zero allocations once warm.
-    pub fn run_key_down(&self, key: &WebKeyDown<'_>, app: impl FnOnce() -> Option<bool>) -> Disposition {
-        self.key_hooks.run(self.surface_id.get(), key, app)
-    }
-
-    /// A handle that sends synthetic key downs through the hooks and the app (see
-    /// [`WebKeyDispatcher`]); it does not keep this backend's hooks alive.
-    pub fn key_dispatcher(&self) -> WebKeyDispatcher {
-        WebKeyDispatcher { hooks: Rc::downgrade(&self.key_hooks), sinks: self.event_sinks() }
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -553,7 +494,7 @@ impl WebBackend {
 
     /// Re-attaches / detaches lazily delegated DOM listeners against the current subscriptions
     /// and registered key interceptors (no-op off `wasm32` or before mount).
-    fn sync_dom_listeners(&mut self) {
+    pub(crate) fn sync_dom_listeners(&mut self) {
         #[cfg(target_arch = "wasm32")]
         if let Some(ref mut delegator) = self.delegated_events {
             delegator.sync_listeners(&self.event_state.borrow(), &self.live_elements);

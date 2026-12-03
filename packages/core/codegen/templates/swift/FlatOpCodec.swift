@@ -322,6 +322,43 @@ public enum Nve{{ m.name }} {
                     sink.on{{ op.name }}()
                 }
 {%- else if op.has_str_slice() %}
+{%- if op.is_scope_push() %}
+{%- if let Some(scope) = m.scope %}
+                if scopeDepth < {{ scope.limit_camel }} {
+                    scopeDepth += 1
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+                    let _f_{{ f.camel }} = {% if f.kind.is_float() %}readF32(bytes, at: pos){% else %}readU32(bytes, at: pos){% endif %}
+                    pos += 4
+{%- else if let Some(s) = step.as_str_slice() %}
+                    let _f_{{ s.camel }}: String
+                    do {
+                        let strLen = Int(readU32(bytes, at: pos))
+                        pos += 4
+                        let strPad = ((strLen + 3) >> 2) * 4
+                        _f_{{ s.camel }} = strLen == 0
+                            ? ""
+                            : String(decoding: UnsafeRawBufferPointer(rebasing: bytes[pos ..< pos + strLen]), as: UTF8.self)
+                        pos += strPad
+                    }
+{%- endif %}
+{%- endfor %}
+                    sink.on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.camel }}: _f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %})
+                } else {
+                    overflowDepth += 1
+{%- for step in op.steps %}
+{%- if step.as_scalar().is_some() %}
+                    pos += 4
+{%- else if step.as_str_slice().is_some() %}
+                    do {
+                        let strLen = Int(readU32(bytes, at: pos))
+                        pos += 4 + (((strLen + 3) >> 2) * 4)
+                    }
+{%- endif %}
+{%- endfor %}
+                }
+{%- endif %}
+{%- else %}
 {%- for step in op.steps %}
 {%- if let Some(f) = step.as_scalar() %}
                 let _f_{{ f.camel }} = {% if f.kind.is_float() %}readF32(bytes, at: pos){% else %}readU32(bytes, at: pos){% endif %}
@@ -348,16 +385,6 @@ public enum Nve{{ m.name }} {
                 pos = ptsEnd
 {%- endif %}
 {%- endfor %}
-{%- if op.is_scope_push() %}
-{%- if let Some(scope) = m.scope %}
-                if scopeDepth < {{ scope.limit_camel }} {
-                    scopeDepth += 1
-                    sink.on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.camel }}: _f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %})
-                } else {
-                    overflowDepth += 1
-                }
-{%- endif %}
-{%- else %}
                 sink.on{{ op.name }}({% for arg in op.non_point_args %}{{ arg.camel }}: _f_{{ arg.camel }}{% if !loop.last || op.has_point_slice() %}, {% endif %}{% endfor %}{% if let Some(ps) = op.point_slice %}{{ ps.camel }}: slice{% endif %})
 {%- endif %}
 {%- else if let Some(ps) = op.point_slice %}

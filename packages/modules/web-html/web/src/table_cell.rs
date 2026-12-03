@@ -1,7 +1,7 @@
 //! [`HtmlTableCellWebSystem`]: HTML `<th>`/`<td>` attributes (`scope`, `colspan`, `rowspan`,
 //! `headers`, `abbr`) emitted identically on SSR and live DOM commits.
 
-use nve_abi::num::write_u64;
+use nve_abi::num::format_u64;
 use nve_backend_web::html::write_attr as push_attr;
 use nve_backend_web::{WebSystemCommitCtx, WebTableSystem};
 use nve_store::{NodeId, NodeStore, NveTable, TableSlot};
@@ -27,17 +27,14 @@ impl WebTableSystem for HtmlTableCellWebSystem {
         if let Some(scope) = row.scope() {
             push_attr("scope", scope.as_html_attr(), out);
         }
-        let mut buf = String::new();
+        let mut buf = [0u8; 24];
         let cs = row.colspan();
         if cs > 1 {
-            write_u64(&mut buf, u64::from(cs));
-            push_attr("colspan", &buf, out);
+            push_attr("colspan", format_u64(&mut buf, u64::from(cs)), out);
         }
         let rs = row.rowspan();
         if rs > 1 {
-            buf.clear();
-            write_u64(&mut buf, u64::from(rs));
-            push_attr("rowspan", &buf, out);
+            push_attr("rowspan", format_u64(&mut buf, u64::from(rs)), out);
         }
         let headers = row.headers();
         if !headers.is_empty() {
@@ -64,19 +61,16 @@ impl WebTableSystem for HtmlTableCellWebSystem {
         } else {
             ctx.remove_attr(node, "scope");
         }
-        let mut buf = String::new();
+        let mut buf = [0u8; 24];
         let cs = row.colspan();
         if cs > 1 {
-            write_u64(&mut buf, u64::from(cs));
-            ctx.set_attr(node, "colspan", &buf);
+            ctx.set_attr(node, "colspan", format_u64(&mut buf, u64::from(cs)));
         } else {
             ctx.remove_attr(node, "colspan");
         }
         let rs = row.rowspan();
         if rs > 1 {
-            buf.clear();
-            write_u64(&mut buf, u64::from(rs));
-            ctx.set_attr(node, "rowspan", &buf);
+            ctx.set_attr(node, "rowspan", format_u64(&mut buf, u64::from(rs)));
         } else {
             ctx.remove_attr(node, "rowspan");
         }
@@ -95,7 +89,7 @@ mod tests {
     use nve_backend_web::WebStoreRenderer;
     use nve_engine::StoreBackend;
     use nve_store::{ChangeSet, NodeId, NodeStore};
-    use nve_web_html::{HtmlSemantics, HtmlTableCell, SemanticElement, TableCellScope};
+    use nve_web_html::{HtmlCellScope, HtmlSemantics, HtmlTableCell, SemanticElement};
 
     use crate::register_web_html_systems;
 
@@ -116,7 +110,7 @@ mod tests {
             let th = tx.create();
             tx.edit::<HtmlSemantics>(th).element(Some(SemanticElement::Th));
             tx.edit::<HtmlTableCell>(th)
-                .scope(Some(TableCellScope::Col))
+                .scope(Some(HtmlCellScope::Col))
                 .colspan(2)
                 .rowspan(3)
                 .headers("grp-a")

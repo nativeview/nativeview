@@ -1,13 +1,13 @@
 //! Compiled and executed 5-language runtime parity drivers (C++20, Swift 6, Java 11, Dart 3,
-//! TypeScript/Node) for `FlatOpFieldType::StrSlice` generated decoders.
+//! TypeScript/Node + strict `tsc --noEmit`) for `FlatOpFieldType::StrSlice` generated decoders.
 
 use std::path::Path;
 use std::process::Command;
 
-use super::{dart, tool_available, ts, workspace_root, write_generated_c_abi_headers};
+use super::{dart, require_tool, ts, workspace_root, write_generated_c_abi_headers};
 
 pub fn run_cxx_driver(dir: &Path, vec_dir: &Path, hpp: &str) {
-    if !tool_available("clang++") {
+    if !require_tool("clang++") {
         return;
     }
     let inc = dir.join("cxx_inc");
@@ -34,6 +34,7 @@ struct Sink {
   const uint8_t* buf_lo{};
   const uint8_t* buf_hi{};
   std::string log;
+  std::string last_bare;
   void check_zero_copy(std::string_view sv) const {
     if (!sv.empty()) {
       const auto* p = reinterpret_cast<const uint8_t*>(sv.data());
@@ -55,7 +56,8 @@ struct Sink {
     log += "U;";
   }
   void on_bare_text(const ts::BareTextOp& op) {
-    assert(op.text.empty());
+    check_zero_copy(op.text);
+    last_bare.assign(op.text.data(), op.text.size());
     log += "B;";
   }
   void on_labeled_poly(const ts::LabeledPolyOp& op) {
@@ -75,17 +77,29 @@ int main(int argc, char** argv) {
   assert(argc == 2);
   const std::string base = argv[1];
   const auto valid = load(base + "/valid.bin");
-  Sink s{valid.data(), valid.data() + valid.size(), {}};
+  Sink s{valid.data(), valid.data() + valid.size(), {}, {}};
   const auto res = ts::decode(valid, s);
   assert(res.ok() && res.ops_decoded == 8u && res.bytes_consumed == valid.size());
   assert(s.log == "D;U;B;L;P(g1);P(g2);X;X;");
+  assert(s.last_bare.empty());
+
+  const auto nul = load(base + "/embedded_nul.bin");
+  Sink ns{nul.data(), nul.data() + nul.size(), {}, {}};
+  assert(ts::decode(nul, ns).ok());
+  assert(ns.last_bare.size() == 3u && ns.last_bare[0] == 'a' && ns.last_bare[1] == '\0' && ns.last_bare[2] == 'b');
 
   assert(ts::validate(load(base + "/over_max.bin")).error == ts::Error::SliceLenExceedsLimit);
   assert(ts::validate(load(base + "/u32_max.bin")).error == ts::Error::SliceLenExceedsLimit);
+  assert(ts::validate(load(base + "/trunc_str_len.bin")).error == ts::Error::Truncated);
   assert(ts::validate(load(base + "/trunc_pad.bin")).error == ts::Error::Truncated);
-  assert(ts::validate(load(base + "/non_zero_pad.bin")).error == ts::Error::NonZeroPadding);
+  assert(ts::validate(load(base + "/non_zero_pad_rem1.bin")).error == ts::Error::NonZeroPadding);
+  assert(ts::validate(load(base + "/non_zero_pad_rem2.bin")).error == ts::Error::NonZeroPadding);
+  assert(ts::validate(load(base + "/non_zero_pad_rem3.bin")).error == ts::Error::NonZeroPadding);
   assert(ts::validate(load(base + "/bad_utf8_overlong.bin")).error == ts::Error::InvalidUtf8);
+  assert(ts::validate(load(base + "/bad_utf8_overlong3.bin")).error == ts::Error::InvalidUtf8);
+  assert(ts::validate(load(base + "/bad_utf8_overlong4.bin")).error == ts::Error::InvalidUtf8);
   assert(ts::validate(load(base + "/bad_utf8_surrogate.bin")).error == ts::Error::InvalidUtf8);
+  assert(ts::validate(load(base + "/bad_utf8_gt_10ffff.bin")).error == ts::Error::InvalidUtf8);
   assert(ts::validate(load(base + "/bad_utf8_trunc.bin")).error == ts::Error::InvalidUtf8);
   assert(ts::validate(load(base + "/trailing.bin")).error == ts::Error::TrailingBytes);
   return 0;
@@ -111,7 +125,7 @@ int main(int argc, char** argv) {
 }
 
 pub fn run_swift_driver(dir: &Path, vec_dir: &Path, swift_code: &str) {
-    if !tool_available("swiftc") {
+    if !require_tool("swiftc") {
         return;
     }
     let sdir = dir.join("swift_run");
@@ -131,6 +145,7 @@ func load(_ path: String) -> [UInt8] {
 
 struct Sink: NveTextSceneSink {
     var log = ""
+    var lastBare = ""
     mutating func onDrawText(x: Float, size: Float, color: UInt32, text: String) {
         precondition(x == 12.5 && size == 16.0 && color == 0xFF010203)
         precondition(text == "caf\u{00E9} \u{65E5}\u{672C}\u{8A9E} \u{1F680}")
@@ -141,7 +156,7 @@ struct Sink: NveTextSceneSink {
         log += "U;"
     }
     mutating func onBareText(text: String) {
-        precondition(text.isEmpty)
+        lastBare = text
         log += "B;"
     }
     mutating func onLabeledPoly(label: String, width: Float, points: NveTextScenePointSlice) {
@@ -156,12 +171,24 @@ let base = CommandLine.arguments[1]
 var sink = Sink()
 precondition(NveTextScene.decode(load("\(base)/valid.bin"), into: &sink) == nil)
 precondition(sink.log == "D;U;B;L;P(g1);P(g2);X;X;")
+precondition(sink.lastBare.isEmpty)
+
+var nulSink = Sink()
+precondition(NveTextScene.decode(load("\(base)/embedded_nul.bin"), into: &nulSink) == nil)
+precondition(Array(nulSink.lastBare.utf8) == [0x61, 0x00, 0x62])
+
 precondition(NveTextScene.validate(load("\(base)/over_max.bin")) == .sliceLenExceedsLimit(33))
 precondition(NveTextScene.validate(load("\(base)/u32_max.bin")) == .sliceLenExceedsLimit(UInt32.max))
+precondition(NveTextScene.validate(load("\(base)/trunc_str_len.bin")) == .truncated)
 precondition(NveTextScene.validate(load("\(base)/trunc_pad.bin")) == .truncated)
-precondition(NveTextScene.validate(load("\(base)/non_zero_pad.bin")) == .nonZeroPadding)
+precondition(NveTextScene.validate(load("\(base)/non_zero_pad_rem1.bin")) == .nonZeroPadding)
+precondition(NveTextScene.validate(load("\(base)/non_zero_pad_rem2.bin")) == .nonZeroPadding)
+precondition(NveTextScene.validate(load("\(base)/non_zero_pad_rem3.bin")) == .nonZeroPadding)
 precondition(NveTextScene.validate(load("\(base)/bad_utf8_overlong.bin")) == .invalidUtf8)
+precondition(NveTextScene.validate(load("\(base)/bad_utf8_overlong3.bin")) == .invalidUtf8)
+precondition(NveTextScene.validate(load("\(base)/bad_utf8_overlong4.bin")) == .invalidUtf8)
 precondition(NveTextScene.validate(load("\(base)/bad_utf8_surrogate.bin")) == .invalidUtf8)
+precondition(NveTextScene.validate(load("\(base)/bad_utf8_gt_10ffff.bin")) == .invalidUtf8)
 precondition(NveTextScene.validate(load("\(base)/bad_utf8_trunc.bin")) == .invalidUtf8)
 precondition(NveTextScene.validate(load("\(base)/trailing.bin")) == .trailingBytes(4))
 "#,
@@ -184,7 +211,7 @@ precondition(NveTextScene.validate(load("\(base)/trailing.bin")) == .trailingByt
 }
 
 pub fn run_java_driver(dir: &Path, vec_dir: &Path, java_code: &str) {
-    if !tool_available("javac") || !tool_available("java") {
+    if !require_tool("javac") || !require_tool("java") {
         return;
     }
     let jdir = dir.join("java_run");
@@ -217,7 +244,11 @@ public final class Driver {
         direct.position(8);
         direct.put(valid);
         direct.position(0);
-        for (int mode = 0; mode < 2; mode++) {
+        byte[] heapPadded = new byte[valid.length + 12];
+        System.arraycopy(valid, 0, heapPadded, 5, valid.length);
+        ByteBuffer slicedHeap = ByteBuffer.wrap(heapPadded, 5, valid.length).slice();
+        check(slicedHeap.hasArray() && slicedHeap.arrayOffset() == 5, "slicedHeap arrayOffset");
+        for (int mode = 0; mode < 3; mode++) {
             final StringBuilder log = new StringBuilder();
             NveTextScene.Sink sink = new NveTextScene.Sink() {
                 public void onDrawText(float x, float size, int color, String text) {
@@ -241,18 +272,45 @@ public final class Driver {
                 public void onPushGroup(String name) { log.append("P(").append(name).append(");"); }
                 public void onPopGroup() { log.append("X;"); }
             };
-            NveTextScene.Error err = mode == 0
-                ? NveTextScene.decode(ByteBuffer.wrap(valid), 0, valid.length, sink)
-                : NveTextScene.decode(direct, 8, valid.length, sink);
-            check(err == null, "valid decode err=" + err);
+            NveTextScene.Error err;
+            if (mode == 0) {
+                err = NveTextScene.decode(ByteBuffer.wrap(valid), 0, valid.length, sink);
+            } else if (mode == 1) {
+                err = NveTextScene.decode(direct, 8, valid.length, sink);
+                check(direct.position() == 0, "direct position must not mutate");
+            } else {
+                err = NveTextScene.decode(slicedHeap, 0, valid.length, sink);
+            }
+            check(err == null, "valid decode err=" + err + " mode=" + mode);
             check(log.toString().equals("D;U;B;L();P(g1);P(g2);X;X;"), "log=" + log);
         }
+
+        byte[] nul = load(base, "embedded_nul.bin");
+        final String[] nulOut = new String[1];
+        NveTextScene.Error nulErr = NveTextScene.decode(ByteBuffer.wrap(nul), 0, nul.length, new NveTextScene.Sink() {
+            public void onDrawText(float x, float size, int color, String text) {}
+            public void onDualText(String font, String body, int weight) {}
+            public void onBareText(String text) { nulOut[0] = text; }
+            public void onLabeledPolyStart(int count, String label, float width) {}
+            public void onLabeledPolyPoint(int idx, float x, float y) {}
+            public void onLabeledPolyEnd() {}
+            public void onPushGroup(String name) {}
+            public void onPopGroup() {}
+        });
+        check(nulErr == null && "a\0b".equals(nulOut[0]) && nulOut[0].length() == 3, "embedded_nul");
+
         check(NveTextScene.validate(load(base, "over_max.bin")) == NveTextScene.Error.SLICE_LEN_EXCEEDS_LIMIT, "over_max");
         check(NveTextScene.validate(load(base, "u32_max.bin")) == NveTextScene.Error.SLICE_LEN_EXCEEDS_LIMIT, "u32_max");
+        check(NveTextScene.validate(load(base, "trunc_str_len.bin")) == NveTextScene.Error.TRUNCATED, "trunc_str_len");
         check(NveTextScene.validate(load(base, "trunc_pad.bin")) == NveTextScene.Error.TRUNCATED, "trunc_pad");
-        check(NveTextScene.validate(load(base, "non_zero_pad.bin")) == NveTextScene.Error.NON_ZERO_PADDING, "non_zero_pad");
+        check(NveTextScene.validate(load(base, "non_zero_pad_rem1.bin")) == NveTextScene.Error.NON_ZERO_PADDING, "non_zero_pad_rem1");
+        check(NveTextScene.validate(load(base, "non_zero_pad_rem2.bin")) == NveTextScene.Error.NON_ZERO_PADDING, "non_zero_pad_rem2");
+        check(NveTextScene.validate(load(base, "non_zero_pad_rem3.bin")) == NveTextScene.Error.NON_ZERO_PADDING, "non_zero_pad_rem3");
         check(NveTextScene.validate(load(base, "bad_utf8_overlong.bin")) == NveTextScene.Error.INVALID_UTF8, "overlong");
+        check(NveTextScene.validate(load(base, "bad_utf8_overlong3.bin")) == NveTextScene.Error.INVALID_UTF8, "overlong3");
+        check(NveTextScene.validate(load(base, "bad_utf8_overlong4.bin")) == NveTextScene.Error.INVALID_UTF8, "overlong4");
         check(NveTextScene.validate(load(base, "bad_utf8_surrogate.bin")) == NveTextScene.Error.INVALID_UTF8, "surrogate");
+        check(NveTextScene.validate(load(base, "bad_utf8_gt_10ffff.bin")) == NveTextScene.Error.INVALID_UTF8, "gt_10ffff");
         check(NveTextScene.validate(load(base, "bad_utf8_trunc.bin")) == NveTextScene.Error.INVALID_UTF8, "trunc");
         check(NveTextScene.validate(load(base, "trailing.bin")) == NveTextScene.Error.TRAILING_BYTES, "trailing");
     }
@@ -283,7 +341,7 @@ public final class Driver {
 }
 
 pub fn run_dart_driver(dir: &Path, vec_dir: &Path, dart_code: &str) {
-    if !tool_available("dart") {
+    if !require_tool("dart") {
         return;
     }
     let ddir = dir.join("dart_run");
@@ -302,6 +360,7 @@ Uint8List load(String base, String name) => File('$base/$name').readAsBytesSync(
 
 final class Sink implements NveTextSceneSink {
   final StringBuffer log = StringBuffer();
+  String lastBare = '';
   @override
   void onDrawText(double x, double size, int color, String text) {
     assert(x == 12.5 && size == 16.0 && color == 0xFF010203);
@@ -315,7 +374,7 @@ final class Sink implements NveTextSceneSink {
   }
   @override
   void onBareText(String text) {
-    assert(text.isEmpty);
+    lastBare = text;
     log.write('B;');
   }
   @override
@@ -346,13 +405,24 @@ void main(List<String> args) {
     final Sink s = Sink();
     assert(NveTextScene.decode(buf, s) == null);
     assert(s.log.toString() == 'D;U;B;L();P(g1);P(g2);X;X;');
+    assert(s.lastBare.isEmpty);
   }
+  final Sink nulSink = Sink();
+  assert(NveTextScene.decode(load(base, 'embedded_nul.bin'), nulSink) == null);
+  assert(nulSink.lastBare == 'a\x00b' && nulSink.lastBare.length == 3);
+
   assert(NveTextScene.validate(load(base, 'over_max.bin')) == NveTextSceneError.sliceLenExceedsLimit);
   assert(NveTextScene.validate(load(base, 'u32_max.bin')) == NveTextSceneError.sliceLenExceedsLimit);
+  assert(NveTextScene.validate(load(base, 'trunc_str_len.bin')) == NveTextSceneError.truncated);
   assert(NveTextScene.validate(load(base, 'trunc_pad.bin')) == NveTextSceneError.truncated);
-  assert(NveTextScene.validate(load(base, 'non_zero_pad.bin')) == NveTextSceneError.nonZeroPadding);
+  assert(NveTextScene.validate(load(base, 'non_zero_pad_rem1.bin')) == NveTextSceneError.nonZeroPadding);
+  assert(NveTextScene.validate(load(base, 'non_zero_pad_rem2.bin')) == NveTextSceneError.nonZeroPadding);
+  assert(NveTextScene.validate(load(base, 'non_zero_pad_rem3.bin')) == NveTextSceneError.nonZeroPadding);
   assert(NveTextScene.validate(load(base, 'bad_utf8_overlong.bin')) == NveTextSceneError.invalidUtf8);
+  assert(NveTextScene.validate(load(base, 'bad_utf8_overlong3.bin')) == NveTextSceneError.invalidUtf8);
+  assert(NveTextScene.validate(load(base, 'bad_utf8_overlong4.bin')) == NveTextSceneError.invalidUtf8);
   assert(NveTextScene.validate(load(base, 'bad_utf8_surrogate.bin')) == NveTextSceneError.invalidUtf8);
+  assert(NveTextScene.validate(load(base, 'bad_utf8_gt_10ffff.bin')) == NveTextSceneError.invalidUtf8);
   assert(NveTextScene.validate(load(base, 'bad_utf8_trunc.bin')) == NveTextSceneError.invalidUtf8);
   assert(NveTextScene.validate(load(base, 'trailing.bin')) == NveTextSceneError.trailingBytes);
 }
@@ -364,7 +434,7 @@ void main(List<String> args) {
 }
 
 pub fn run_ts_driver(dir: &Path, vec_dir: &Path, ts_code: &str) {
-    if !tool_available("node") {
+    if !require_tool("node") {
         return;
     }
     let tdir = dir.join("ts_run");
@@ -376,6 +446,19 @@ pub fn run_ts_driver(dir: &Path, vec_dir: &Path, ts_code: &str) {
         ts_code,
     )
     .expect("write ts gen mirror");
+
+    // Strict `tsc --noEmit` over the generated TypeScript file and `@nve/host` runtime modules.
+    let tsconfig = tdir.join("tsconfig.json");
+    std::fs::write(
+        &tsconfig,
+        ts::STRICT_TSCONFIG.replace(
+            "\"./*.ts\"",
+            "\"./host_ts_pkg/src/generated/nve_text_scene.generated.ts\"",
+        ),
+    )
+    .expect("write tsconfig.json");
+    ts::run_tsc_no_emit(&tsconfig);
+
     let driver = tdir.join("driver.ts");
     std::fs::write(
         &driver,
@@ -395,8 +478,12 @@ const load = (name: string): Uint8Array => new Uint8Array(fs.readFileSync(path.j
 const valid = load('valid.bin');
 const padded = new Uint8Array(valid.length + 8);
 padded.set(valid, 8);
-for (const buf of [valid, padded.subarray(8)]) {
+const sab = new SharedArrayBuffer(valid.length + 4);
+const sabView = new Uint8Array(sab, 4, valid.length);
+sabView.set(valid);
+for (const buf of [valid, padded.subarray(8), sabView]) {
   let log = '';
+  let lastBare = '';
   const sink: NveTextSceneSink = {
     onDrawText(x, size, color, text) {
       assert.equal(x, 12.5);
@@ -412,7 +499,7 @@ for (const buf of [valid, padded.subarray(8)]) {
       log += 'U;';
     },
     onBareText(text) {
-      assert.equal(text, '');
+      lastBare = text;
       log += 'B;';
     },
     onLabeledPolyStart(count, label, width) {
@@ -433,14 +520,38 @@ for (const buf of [valid, padded.subarray(8)]) {
   };
   assert.equal(decodeTextScene(buf, sink), null);
   assert.equal(log, 'D;U;B;L();P(g1);P(g2);X;X;');
+  assert.equal(lastBare, '');
 }
+
+let nulText = '';
+assert.equal(
+  decodeTextScene(load('embedded_nul.bin'), {
+    onDrawText() {},
+    onDualText() {},
+    onBareText(t) { nulText = t; },
+    onLabeledPolyStart() {},
+    onLabeledPolyPoint() {},
+    onLabeledPolyEnd() {},
+    onPushGroup() {},
+    onPopGroup() {},
+  }),
+  null,
+);
+assert.equal(nulText, 'a\0b');
+assert.equal(nulText.length, 3);
 
 assert.equal(validateTextScene(load('over_max.bin')), NveTextSceneError.SliceLenExceedsLimit);
 assert.equal(validateTextScene(load('u32_max.bin')), NveTextSceneError.SliceLenExceedsLimit);
+assert.equal(validateTextScene(load('trunc_str_len.bin')), NveTextSceneError.Truncated);
 assert.equal(validateTextScene(load('trunc_pad.bin')), NveTextSceneError.Truncated);
-assert.equal(validateTextScene(load('non_zero_pad.bin')), NveTextSceneError.NonZeroPadding);
+assert.equal(validateTextScene(load('non_zero_pad_rem1.bin')), NveTextSceneError.NonZeroPadding);
+assert.equal(validateTextScene(load('non_zero_pad_rem2.bin')), NveTextSceneError.NonZeroPadding);
+assert.equal(validateTextScene(load('non_zero_pad_rem3.bin')), NveTextSceneError.NonZeroPadding);
 assert.equal(validateTextScene(load('bad_utf8_overlong.bin')), NveTextSceneError.InvalidUtf8);
+assert.equal(validateTextScene(load('bad_utf8_overlong3.bin')), NveTextSceneError.InvalidUtf8);
+assert.equal(validateTextScene(load('bad_utf8_overlong4.bin')), NveTextSceneError.InvalidUtf8);
 assert.equal(validateTextScene(load('bad_utf8_surrogate.bin')), NveTextSceneError.InvalidUtf8);
+assert.equal(validateTextScene(load('bad_utf8_gt_10ffff.bin')), NveTextSceneError.InvalidUtf8);
 assert.equal(validateTextScene(load('bad_utf8_trunc.bin')), NveTextSceneError.InvalidUtf8);
 assert.equal(validateTextScene(load('trailing.bin')), NveTextSceneError.TrailingBytes);
 "#,

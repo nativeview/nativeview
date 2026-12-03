@@ -1,7 +1,8 @@
 //! End-to-end codegen and 5-language runtime parity tests for `FlatOpFieldType::StrSlice`:
 //! verifies C++20, Swift 6, Java 11, Dart 3, and TypeScript/Node decoders against identical
-//! Rust-encoded wire buffers (`write_flat_op_str_bytes`) covering valid UTF-8/BOM/boundaries
-//! and every rejection class (`SliceLenExceedsLimit`, `Truncated`, `NonZeroPadding`, `InvalidUtf8`).
+//! Rust-encoded wire buffers (`write_flat_op_str_bytes`) covering valid UTF-8/BOM/embedded-NUL/
+//! boundaries and every rejection class (`SliceLenExceedsLimit`, `Truncated`, `NonZeroPadding`,
+//! `InvalidUtf8`).
 
 mod common;
 
@@ -127,6 +128,11 @@ fn write_vectors(dir: &Path) {
     std::fs::create_dir_all(dir).expect("create vectors dir");
     let valid = build_valid_stream();
 
+    let mut embedded_nul = Vec::new();
+    push_u32(&mut embedded_nul, 1);
+    push_u32(&mut embedded_nul, 3);
+    assert!(write_flat_op_str_bytes(&mut embedded_nul, "a\0b", 32));
+
     let mut over_max = Vec::new();
     push_u32(&mut over_max, 1);
     push_u32(&mut over_max, 3);
@@ -137,17 +143,24 @@ fn write_vectors(dir: &Path) {
     push_u32(&mut u32_max, 3);
     push_u32(&mut u32_max, u32::MAX);
 
+    let mut trunc_str_len = Vec::new();
+    push_u32(&mut trunc_str_len, 1);
+    push_u32(&mut trunc_str_len, 3);
+
     let mut trunc_pad = Vec::new();
     push_u32(&mut trunc_pad, 1);
     push_u32(&mut trunc_pad, 3);
     push_u32(&mut trunc_pad, 5);
     trunc_pad.extend_from_slice(b"hell");
 
-    let mut non_zero_pad = Vec::new();
-    push_u32(&mut non_zero_pad, 1);
-    push_u32(&mut non_zero_pad, 3);
-    push_u32(&mut non_zero_pad, 1);
-    non_zero_pad.extend_from_slice(&[b'a', 0, 1, 0]);
+    let make_non_zero_pad = |len: u32, word: [u8; 4]| {
+        let mut out = Vec::new();
+        push_u32(&mut out, 1);
+        push_u32(&mut out, 3);
+        push_u32(&mut out, len);
+        out.extend_from_slice(&word);
+        out
+    };
 
     let make_raw_bare = |raw: &[u8]| {
         let mut out = Vec::new();
@@ -168,12 +181,19 @@ fn write_vectors(dir: &Path) {
 
     for (name, data) in [
         ("valid.bin", valid),
+        ("embedded_nul.bin", embedded_nul),
         ("over_max.bin", over_max),
         ("u32_max.bin", u32_max),
+        ("trunc_str_len.bin", trunc_str_len),
         ("trunc_pad.bin", trunc_pad),
-        ("non_zero_pad.bin", non_zero_pad),
+        ("non_zero_pad_rem1.bin", make_non_zero_pad(1, [b'a', 0, 1, 0])),
+        ("non_zero_pad_rem2.bin", make_non_zero_pad(2, [b'a', b'b', 0, 1])),
+        ("non_zero_pad_rem3.bin", make_non_zero_pad(3, [b'a', b'b', b'c', 1])),
         ("bad_utf8_overlong.bin", make_raw_bare(&[0xC0, 0xAF])),
+        ("bad_utf8_overlong3.bin", make_raw_bare(&[0xE0, 0x80, 0xAF])),
+        ("bad_utf8_overlong4.bin", make_raw_bare(&[0xF0, 0x80, 0x80, 0x80])),
         ("bad_utf8_surrogate.bin", make_raw_bare(&[0xED, 0xA0, 0x80])),
+        ("bad_utf8_gt_10ffff.bin", make_raw_bare(&[0xF4, 0x90, 0x80, 0x80])),
         ("bad_utf8_trunc.bin", make_raw_bare(&[0xE2, 0x82])),
         ("trailing.bin", trailing),
     ] {
@@ -215,6 +235,8 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
     assert!(java.content.contains("NON_ZERO_PADDING,"));
     assert!(java.content.contains("void onDualText(String font, String body, int weight);"));
     assert!(java.content.contains("void onLabeledPolyStart(int count, String label, float width);"));
+    assert!(java.content.contains("ByteBuffer dup = null;"));
+    assert!(java.content.contains("byte[] scratch = null;"));
 
     assert!(dart.content.contains("import 'src/utf8.dart' show decodeUtf8PreserveBom, isValidUtf8;"));
     assert!(dart.content.contains("invalidUtf8,"));
@@ -225,6 +247,7 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
     assert!(ts.content.contains("InvalidUtf8: 'invalid_utf8',"));
     assert!(ts.content.contains("NonZeroPadding: 'non_zero_padding',"));
     assert!(ts.content.contains("onDualText(font: string, body: string, weight: number): void;"));
+    assert!(ts.content.contains("SharedArrayBuffer"));
 
     // Invalid StrSlice descriptors rejected up-front.
     let mut bad_zero = TEXT_STREAM;
@@ -268,6 +291,28 @@ fn str_slice_descriptor_validation_and_codegen_structure() {
         max_depth: 2,
     });
     assert!(generate_flat_op_codec_files(&bad_pop).is_err());
+
+    // Field named `count` on an op with Point2Slice must be rejected (collides with Start `count`).
+    let mut bad_count = bad_zero;
+    bad_count.ops = &[FlatOpDesc {
+        name: "BadPoly",
+        opcode: 1,
+        fields: &[
+            FlatOpFieldDesc { name: "count", ty: FlatOpFieldType::U32 },
+            FlatOpFieldDesc {
+                name: "points",
+                ty: FlatOpFieldType::Point2Slice {
+                    max_len: 16,
+                    max_const_name: "MAX_BAD_POINTS",
+                    coord_constraint: FloatConstraint::Finite,
+                },
+            },
+        ],
+    }];
+    assert!(matches!(
+        generate_flat_op_codec_files(&bad_count),
+        Err(CodegenError::Validation(ref m)) if m.contains("`count`")
+    ));
 }
 
 #[test]

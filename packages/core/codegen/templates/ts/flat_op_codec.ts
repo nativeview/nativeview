@@ -268,11 +268,23 @@ export function streamValidated{{ m.name }}(bytes: Uint8Array, sink: Nve{{ m.nam
   streamValidated{{ m.name }}View(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), sink);
 }
 
+{%- if m.has_str_slice %}
+
+function decodeUtf8Slice(raw: Uint8Array, start: number, len: number, isShared: boolean): string {
+  if (len === 0) {
+    return '';
+  }
+  const slice = raw.subarray(start, start + len);
+  return UTF8_DECODER.decode(isShared ? slice.slice() : (slice as Uint8Array<ArrayBuffer>));
+}
+{%- endif %}
+
 function streamValidated{{ m.name }}View(view: DataView, sink: Nve{{ m.name }}Sink): void {
   const opCount = view.getUint32(0, true);
   let pos = NVE_{{ m.screaming }}_HEADER_SIZE;
 {%- if m.has_str_slice %}
   const raw = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+  const isShared = typeof SharedArrayBuffer !== 'undefined' && view.buffer instanceof SharedArrayBuffer;
 {%- endif %}
 {%- if !m.header.is_empty() %}
   sink.onHeader({% for f in m.header %}{% if f.kind.is_float() %}view.getFloat32({{ f.byte_offset }}, true){% else %}view.getUint32({{ f.byte_offset }}, true){% endif %}{% if !loop.last %}, {% endif %}{% endfor %});
@@ -296,6 +308,35 @@ function streamValidated{{ m.name }}View(view: DataView, sink: Nve{{ m.name }}Si
           sink.on{{ op.name }}();
         }
 {%- else if op.has_str_slice() %}
+{%- if op.is_scope_push() %}
+{%- if let Some(scope) = m.scope %}
+        if (scopeDepth < NVE_{{ m.screaming }}_{{ scope.limit_screaming }}) {
+          scopeDepth++;
+{%- for step in op.steps %}
+{%- if let Some(f) = step.as_scalar() %}
+          const _f_{{ f.camel }} = {% if f.kind.is_float() %}view.getFloat32(pos, true){% else %}view.getUint32(pos, true){% endif %};
+          pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+          const _slen_{{ s.arg_index }} = view.getUint32(pos, true);
+          pos += 4;
+          const _f_{{ s.camel }} = decodeUtf8Slice(raw, pos, _slen_{{ s.arg_index }}, isShared);
+          pos += ((_slen_{{ s.arg_index }} + 3) >> 2) * 4;
+{%- endif %}
+{%- endfor %}
+          sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
+        } else {
+          overflowDepth++;
+{%- for step in op.steps %}
+{%- if step.as_scalar().is_some() %}
+          pos += 4;
+{%- else if let Some(s) = step.as_str_slice() %}
+          const _skip_{{ s.arg_index }} = view.getUint32(pos, true);
+          pos += 4 + (((_skip_{{ s.arg_index }} + 3) >> 2) * 4);
+{%- endif %}
+{%- endfor %}
+        }
+{%- endif %}
+{%- else %}
 {%- for step in op.steps %}
 {%- if let Some(f) = step.as_scalar() %}
         const _f_{{ f.camel }} = {% if f.kind.is_float() %}view.getFloat32(pos, true){% else %}view.getUint32(pos, true){% endif %};
@@ -303,7 +344,7 @@ function streamValidated{{ m.name }}View(view: DataView, sink: Nve{{ m.name }}Si
 {%- else if let Some(s) = step.as_str_slice() %}
         const _slen_{{ s.arg_index }} = view.getUint32(pos, true);
         pos += 4;
-        const _f_{{ s.camel }} = _slen_{{ s.arg_index }} === 0 ? '' : UTF8_DECODER.decode(raw.subarray(pos, pos + _slen_{{ s.arg_index }}));
+        const _f_{{ s.camel }} = decodeUtf8Slice(raw, pos, _slen_{{ s.arg_index }}, isShared);
         pos += ((_slen_{{ s.arg_index }} + 3) >> 2) * 4;
 {%- else if let Some(ps) = step.as_point_slice() %}
         const ptCount = view.getUint32(pos, true);
@@ -316,16 +357,6 @@ function streamValidated{{ m.name }}View(view: DataView, sink: Nve{{ m.name }}Si
 {%- endif %}
 {%- endfor %}
 {%- if !op.has_point_slice() %}
-{%- if op.is_scope_push() %}
-{%- if let Some(scope) = m.scope %}
-        if (scopeDepth < NVE_{{ m.screaming }}_{{ scope.limit_screaming }}) {
-          scopeDepth++;
-          sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
-        } else {
-          overflowDepth++;
-        }
-{%- endif %}
-{%- else %}
         sink.on{{ op.name }}({% for arg in op.non_point_args %}_f_{{ arg.camel }}{% if !loop.last %}, {% endif %}{% endfor %});
 {%- endif %}
 {%- endif %}
