@@ -85,28 +85,22 @@ fn build_nve2_frame(frame: u64, ops: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
 }
 
 fn build_dynamic_decl(wire_slot: u8, name: &str, priority_word: u32) -> Vec<u8> {
-    let key = Key64::of(name);
-    let schema_hash = Key64::of(&format!("{name}.schema")).0;
     let mut b = Vec::new();
-    b.extend_from_slice(&key.lo().to_le_bytes());
-    b.extend_from_slice(&key.hi().to_le_bytes());
-    b.extend_from_slice(&(schema_hash as u32).to_le_bytes());
-    b.extend_from_slice(&((schema_hash >> 32) as u32).to_le_bytes());
-    let packed = (wire_slot as u32)
-        | ((Storage::Sparse as u32) << 8)
-        | ((table_flags::PUBLISH_TO_SCENE as u32) << 16)
-        | (1u32 << 24);
-    b.extend_from_slice(&packed.to_le_bytes());
-    b.extend_from_slice(&0u32.to_le_bytes()); // str_words
-    b.extend_from_slice(&0u32.to_le_bytes()); // resource_words
-    b.extend_from_slice(&priority_word.to_le_bytes());
-    b.extend_from_slice(&0u32.to_le_bytes()); // default[0]
-    b.extend_from_slice(&[nve_abi::table::effect::PAINT, 0, 0, 0]);
-    b.extend_from_slice(&(name.len() as u32).to_le_bytes());
-    b.extend_from_slice(name.as_bytes());
-    while !b.len().is_multiple_of(4) {
-        b.push(0);
+    nve_store::wire::DeclareTableWire {
+        key: Key64::of(name),
+        schema_hash: Key64::of(&format!("{name}.schema")).0,
+        wire_slot,
+        storage: Storage::Sparse as u8,
+        flags: table_flags::PUBLISH_TO_SCENE,
+        words: 1,
+        str_words: 0,
+        resource_words: 0,
+        realization_priority: priority_word,
+        defaults: &[0],
+        word_effects: &[nve_abi::table::effect::PAINT],
+        name,
     }
+    .encode(&mut b);
     b
 }
 
@@ -332,4 +326,237 @@ fn swap_remove_does_not_pollute_dirty_owners_and_detached_owners_fires_only_for_
     // SAFETY: `view.dirty_owners` borrows `owners_buf` for `view.dirty_count` entries.
     let dirty = unsafe { core::slice::from_raw_parts(view.dirty_owners, view.dirty_count as usize) };
     assert_eq!(dirty, &[c]);
+
+    // Frame 4: unrelated empty/other-table commit resets dirty_owners and detached_owners to null/0.
+    {
+        let mut tx = store.tx();
+        tx.edit::<TestModifier>(a).flag(7);
+        tx.commit_into(&mut changes);
+    }
+    store.publish_table_views(&changes, &mut views, &mut owners_buf);
+    let view = views
+        .iter()
+        .find(|v| v.slot == TestCanvas::slot().0 as u32)
+        .expect("TestCanvas published");
+    assert_eq!(view.dirty_count, 0);
+    assert!(view.dirty_owners.is_null());
+    assert_eq!(view.detached_count, 0);
+    assert!(view.detached_owners.is_null());
+
+    // Frame 5: detach the last remaining row -> empty published table (`row_count == 0`).
+    {
+        let mut tx = store.tx();
+        tx.detach::<TestCanvas>(c);
+        tx.commit_into(&mut changes);
+    }
+    // Follow up with an unrelated frame so detached_owners also resets to 0 on the empty table.
+    {
+        let mut tx = store.tx();
+        tx.edit::<TestModifier>(a).flag(8);
+        tx.commit_into(&mut changes);
+    }
+    store.publish_table_views(&changes, &mut views, &mut owners_buf);
+    let view = views
+        .iter()
+        .find(|v| v.slot == TestCanvas::slot().0 as u32)
+        .expect("empty TestCanvas remains published");
+    assert_eq!(view.row_count, 0);
+    assert!(view.rows.is_null());
+    assert!(view.owners.is_null());
+    assert_eq!(view.dirty_count, 0);
+    assert!(view.dirty_owners.is_null());
+    assert_eq!(view.detached_count, 0);
+    assert!(view.detached_owners.is_null());
+}
+
+#[test]
+fn equal_priority_tie_breaks_by_ascending_table_key_and_custom_order_stays_intact() {
+    #[allow(dead_code)]
+    #[derive(NveTable)]
+    #[nve_table(name = "m0.test.tie.alpha", storage = "sparse", flags = "publish", priority = 50)]
+    struct TieAlpha {
+        #[effect(paint)]
+        v: u32,
+    }
+    #[allow(dead_code)]
+    #[derive(NveTable)]
+    #[nve_table(name = "m0.test.tie.beta", storage = "sparse", flags = "publish", priority = 50)]
+    struct TieBeta {
+        #[effect(paint)]
+        v: u32,
+    }
+    #[allow(dead_code)]
+    #[derive(NveTable)]
+    #[nve_table(name = "m0.test.custom.mid", storage = "sparse", flags = "publish", priority = 30)]
+    struct CustomMid {
+        #[effect(paint)]
+        v: u32,
+    }
+
+    let expected_winner = if TieAlpha::DESC.key.0 < TieBeta::DESC.key.0 {
+        TieAlpha::slot()
+    } else {
+        TieBeta::slot()
+    };
+
+    // Order A: install Alpha first, then Beta.
+    let mut store_a = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let na = {
+        let mut tx = store_a.tx();
+        let n = tx.create();
+        tx.edit::<TieAlpha>(n).v(1);
+        tx.edit::<TieBeta>(n).v(2);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(store_a.primary_slot(na), expected_winner);
+
+    // Order B: install Beta first, then Alpha — tie-break must be identical.
+    let mut store_b = NodeStore::new();
+    let nb = {
+        let mut tx = store_b.tx();
+        let n = tx.create();
+        tx.edit::<TieBeta>(n).v(2);
+        tx.edit::<TieAlpha>(n).v(1);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(store_b.primary_slot(nb), expected_winner);
+
+    // Custom inverted RealizationOrder `[TestText(10), TestImage(50)]` + lazy `CustomMid(30)`:
+    // `CustomMid(30)` MUST NOT jump ahead of higher-priority `TestImage(50)` (nor disrupt
+    // `TestText(10)` > `TestImage(50)`), whereas higher-priority `TestCanvas(115)` still wins.
+    let mut custom = NodeStore::new();
+    custom.set_realization_order(RealizationOrder::new().with::<TestText>().with::<TestImage>());
+    let (n_text_img, n_img_mid, n_all) = {
+        let mut tx = custom.tx();
+        let a = tx.create();
+        let b = tx.create();
+        let c = tx.create();
+        tx.edit::<TestText>(a).val(1);
+        tx.edit::<TestImage>(a).src(1);
+        tx.edit::<TestImage>(b).src(2);
+        tx.edit::<CustomMid>(b).v(3);
+        tx.edit::<TestText>(c).val(1);
+        tx.edit::<TestImage>(c).src(2);
+        tx.edit::<CustomMid>(c).v(3);
+        tx.edit::<TestCanvas>(c).rev(4);
+        tx.commit_into(&mut changes);
+        (a, b, c)
+    };
+    assert_eq!(
+        custom.primary_slot(n_text_img),
+        TestText::slot(),
+        "custom inverted order must keep TestText ahead of TestImage"
+    );
+    assert_eq!(
+        custom.primary_slot(n_img_mid),
+        TestImage::slot(),
+        "lazy CustomMid(30) must NOT jump ahead of TestImage(50) in a custom RealizationOrder"
+    );
+    assert_eq!(
+        custom.primary_slot(n_all),
+        TestCanvas::slot(),
+        "higher-priority TestCanvas(115) outranks all lower entries"
+    );
+
+    // Custom RealizationOrder with a priority-0 modifier first `[TestModifier(0), TestImage(50)]`:
+    // lazy `CustomMid(30)` must NOT jump ahead of `TestModifier(0)` or `TestImage(50)`.
+    let mut mod_first = NodeStore::new();
+    mod_first.set_realization_order(
+        RealizationOrder::new()
+            .with::<TestModifier>()
+            .with::<TestImage>(),
+    );
+    let nm = {
+        let mut tx = mod_first.tx();
+        let n = tx.create();
+        tx.edit::<TestModifier>(n).flag(1);
+        tx.edit::<CustomMid>(n).v(2);
+        tx.commit_into(&mut changes);
+        n
+    };
+    assert_eq!(
+        mod_first.primary_slot(nm),
+        TestModifier::slot(),
+        "lazy CustomMid(30) must NOT jump ahead of explicit [TestModifier(0), TestImage(50)]"
+    );
+}
+
+#[test]
+fn same_frame_attach_then_detach_on_existing_node_direct_and_nve2_replica() {
+    let mut src = NodeStore::new();
+    let mut replica = NodeStore::replica();
+    let mut enc = WireEncoder::default();
+    let mut dec = WireDecoder::default();
+    let mut changes = ChangeSet::default();
+    let mut rep_changes = ChangeSet::default();
+    let mut wire = Vec::new();
+
+    // Frame 1: create live node `n` WITHOUT `TestCanvas` and sibling `keep` WITH `TestCanvas`
+    // (so `TestCanvas` is already published on both direct store and replica).
+    let (n, keep) = {
+        let mut tx = src.tx();
+        let n = tx.create();
+        let keep = tx.create();
+        tx.edit::<TestCanvas>(keep).rev(10);
+        tx.set_children(NodeId::ROOT, &[n, keep]);
+        tx.commit_into(&mut changes);
+        (n, keep)
+    };
+    enc.encode(&src, &changes, &mut wire);
+    {
+        let mut tx = replica.tx();
+        dec.apply(&mut tx, &wire).expect("frame 1");
+        tx.commit_into(&mut rep_changes);
+    }
+
+    // Frame 2: attach then immediately detach `TestCanvas` on existing node `n` in the same tx.
+    {
+        let mut tx = src.tx();
+        tx.edit::<TestCanvas>(n).rev(1);
+        tx.detach::<TestCanvas>(n);
+        tx.commit_into(&mut changes);
+    }
+    wire.clear();
+    enc.encode(&src, &changes, &mut wire);
+    {
+        let mut tx = replica.tx();
+        dec.apply(&mut tx, &wire).expect("frame 2");
+        tx.commit_into(&mut rep_changes);
+    }
+
+    // Both stores end with `TestCanvas` unattached on `n`, live on `keep`, and zero dirty owners.
+    assert!(!src.has::<TestCanvas>(n) && src.has::<TestCanvas>(keep));
+    assert!(!replica.has::<TestCanvas>(n) && replica.has::<TestCanvas>(keep));
+    let mut views = Vec::new();
+    let mut owners = Vec::new();
+    src.publish_table_views(&changes, &mut views, &mut owners);
+    let src_view = views
+        .iter()
+        .find(|v| v.slot == TestCanvas::slot().0 as u32)
+        .expect("TestCanvas published on direct store");
+    assert_eq!(src_view.row_count, 1);
+    assert_eq!(src_view.dirty_count, 0);
+    assert!(src_view.dirty_owners.is_null());
+    // Direct store emits idempotent teardown signal `[n]`.
+    assert_eq!(src_view.detached_count, 1);
+    // SAFETY: `src_view.detached_owners` borrows `owners` for `src_view.detached_count` entries.
+    let src_detached = unsafe {
+        core::slice::from_raw_parts(src_view.detached_owners, src_view.detached_count as usize)
+    };
+    assert_eq!(src_detached, &[n]);
+
+    // NVE2 replica never observed the transient attach, so its Op::Detach is a clean no-op.
+    replica.publish_table_views(&rep_changes, &mut views, &mut owners);
+    let rep_view = views
+        .iter()
+        .find(|v| v.slot == TestCanvas::slot().0 as u32)
+        .expect("TestCanvas published on replica");
+    assert_eq!(rep_view.row_count, 1);
+    assert_eq!(rep_view.dirty_count, 0);
+    assert!(rep_view.dirty_owners.is_null());
+    assert_eq!(rep_view.detached_count, 0);
+    assert!(rep_view.detached_owners.is_null());
 }

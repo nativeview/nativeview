@@ -377,23 +377,21 @@ fn dynamic_table_resource_word_invalidation_repaints_plugin() {
     let dyn_key = Key64::of("nve.test.pass3.dyn_plugin_table");
     let wire_slot = 0u8;
     let mut decl_body = Vec::new();
-    decl_body.extend_from_slice(&(dyn_key.0 as u32).to_le_bytes());
-    decl_body.extend_from_slice(&((dyn_key.0 >> 32) as u32).to_le_bytes());
-    decl_body.extend_from_slice(&0x5555u32.to_le_bytes());
-    decl_body.extend_from_slice(&0u32.to_le_bytes());
-    // wire_slot=0, sparse(1<<8), flags=0, words=1(1<<24)
-    let packed = (wire_slot as u32) | (1u32 << 8) | (1u32 << 24);
-    decl_body.extend_from_slice(&packed.to_le_bytes());
-    decl_body.extend_from_slice(&0u32.to_le_bytes()); // str_words
-    decl_body.extend_from_slice(&1u32.to_le_bytes()); // resource_words (word 0)
-    decl_body.extend_from_slice(&0u32.to_le_bytes()); // default[0]
-    decl_body.extend_from_slice(&[1, 0, 0, 0]); // word_effects (paint)
-    let name = b"nve.test.pass3.dyn_plugin";
-    decl_body.extend_from_slice(&(name.len() as u32).to_le_bytes());
-    decl_body.extend_from_slice(name);
-    while !decl_body.len().is_multiple_of(4) {
-        decl_body.push(0);
+    nve_store::wire::DeclareTableWire {
+        key: dyn_key,
+        schema_hash: 0x5555,
+        wire_slot,
+        storage: nve_abi::table::Storage::Sparse as u8,
+        flags: 0,
+        words: 1,
+        str_words: 0,
+        resource_words: 1, // word 0
+        realization_priority: 0,
+        defaults: &[0],
+        word_effects: &[1], // paint
+        name: "nve.test.pass3.dyn_plugin",
     }
+    .encode(&mut decl_body);
     let decl_frame = build_single_op_wire_frame(Op::DeclareTables as u8, 0, 1, &decl_body);
     {
         let mut tx = replica.tx();

@@ -18,7 +18,7 @@ mod decode;
 mod encode;
 
 pub use decode::WireDecoder;
-pub use encode::WireEncoder;
+pub use encode::{encode_declare_table_entry, DeclareTableWire, WireEncoder};
 
 /// `"NVE2"` little-endian.
 pub const MAGIC: u32 = u32::from_le_bytes(*b"NVE2");

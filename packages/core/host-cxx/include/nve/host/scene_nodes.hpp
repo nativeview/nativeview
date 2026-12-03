@@ -243,6 +243,12 @@ struct NodeData : NodeGeometry {
   AccessibilityData a11y;
   DebugIdData debug_id;
   std::string_view href;
+  /// `true` when `nve.text_input` is attached.
+  bool has_text_input = false;
+  /// `true` when `nve.image` is attached.
+  bool has_image = false;
+  /// `true` when `nve.text` is attached.
+  bool has_text = false;
   /// `true` when `nve.scroll` is attached (priority-0 container modifier).
   bool has_scroll = false;
   /// `true` when `nve.link` is attached (priority-0 container modifier).
@@ -275,25 +281,18 @@ struct NodeData : NodeGeometry {
   }
 };
 
-/// `NVE_ARIA_ROLE_*` of `node`: its explicit `nve.accessibility.role`, else its kind's native role
-/// (a view that takes presses is a button), or `std::nullopt` for a plain container.
+/// `NVE_ARIA_ROLE_*` of `node`: its explicit `nve.accessibility.role`, else canonical precedence
+/// matching Rust `nve_tables::semantics::resolve_node_role`
+/// (`TextInput > Link > Image > Scroll > TextContent > Press(Button) > None`).
 [[nodiscard]] inline std::optional<uint8_t> aria_role(const NodeData& node) noexcept {
   if (node.a11y.present && node.a11y.role.has_value()) return node.a11y.role;
-  if (node.has_link) return static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
-  switch (node.kind) {
-    case NodeKind::Text: return static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
-    case NodeKind::Image: return static_cast<uint8_t>(NVE_ARIA_ROLE_IMAGE);
-    case NodeKind::TextInput:
-      return static_cast<uint8_t>(node.input.input_kind == NVE_INPUT_KIND_SEARCH ? NVE_ARIA_ROLE_SEARCH_BOX
-                                                                                 : NVE_ARIA_ROLE_TEXT_BOX);
-    case NodeKind::Link: return static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
-    case NodeKind::Scroll: return static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
-    case NodeKind::View: break;
-  }
-  if (node.has_scroll) return static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
-  return node.wants(NVE_INTERACTION_EVENT_PRESS)
-             ? std::optional<uint8_t>(static_cast<uint8_t>(NVE_ARIA_ROLE_BUTTON))
-             : std::nullopt;
+  if (node.has_text_input || node.kind == NodeKind::TextInput)
+    return static_cast<uint8_t>(node.input.input_kind == NVE_INPUT_KIND_SEARCH ? NVE_ARIA_ROLE_SEARCH_BOX : NVE_ARIA_ROLE_TEXT_BOX);
+  if (node.has_link || node.kind == NodeKind::Link) return static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
+  if (node.has_image || node.kind == NodeKind::Image) return static_cast<uint8_t>(NVE_ARIA_ROLE_IMAGE);
+  if (node.has_scroll || node.kind == NodeKind::Scroll) return static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
+  if (node.has_text || node.kind == NodeKind::Text) return static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
+  return node.wants(NVE_INTERACTION_EVENT_PRESS) ? std::optional<uint8_t>(static_cast<uint8_t>(NVE_ARIA_ROLE_BUTTON)) : std::nullopt;
 }
 
 /// Accessible name of `node`: its explicit label, else its text (Text / paragraph) or alt text (Image).
@@ -325,14 +324,14 @@ struct SceneTables {
     overlay.bind(scene, NVE_TABLE_OVERLAY_DESC);
   }
 
-  [[nodiscard]] NodeKind kind_of(uint8_t primary_slot, uint32_t index) const noexcept {
-    const auto is = [primary_slot](const BoundTable& t) { return t.slot() == std::optional<uint32_t>(primary_slot); };
+  [[nodiscard]] NodeKind kind_of(const NveNodeRow& row, uint32_t index) const noexcept {
+    const auto is = [p = row.primary_slot](const BoundTable& t) { return t.slot() == std::optional<uint32_t>(p); };
     if (is(image)) return NodeKind::Image;
     if (is(text_input)) return NodeKind::TextInput;
     if (is(text)) return NodeKind::Text;
-    if (primary_slot == NVE_PRIMARY_SLOT_NONE) {
-      if (scroll.has(index)) return NodeKind::Scroll;
-      if (link.has(index)) return NodeKind::Link;
+    if (row.primary_slot == NVE_PRIMARY_SLOT_NONE) {
+      if (scroll.row_of(index, row)) return NodeKind::Scroll;
+      if (link.row_of(index, row)) return NodeKind::Link;
     }
     return NodeKind::View;
   }
@@ -342,8 +341,8 @@ struct SceneTables {
 /// matching Rust `ResolvedRow<Typography>`) applied.
 [[nodiscard]] inline TextStyle inherit_text_style(const TextStyle& parent, const SceneTables& t,
                                                   const SceneReader& scene, uint32_t index) noexcept {
-  if (!t.typography.has(index)) return parent;
   const RowRef r = t.typography.at(index);
+  if (!r.present()) return parent;
   TextStyle s = parent;
   if (r.is_explicit(NVE_TABLE_TYPOGRAPHY_COLOR)) s.color = r.bits(NVE_TABLE_TYPOGRAPHY_COLOR);
   // Invalid values keep the inherited one (as the runtime's `resolve_inherited_text`: a `0`
@@ -430,10 +429,10 @@ struct SceneTables {
 namespace detail {
 /// Fills `g` from `row` of node `index` (`kind` before the text-wrapper rule).
 inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, uint32_t index,
-                              const NveNodeRow& row, NodeGeometry& g) noexcept {
+                              const NveNodeRow& row, const RowRef& l, const RowRef& v, NodeGeometry& g) noexcept {
   g.index = index;
   g.id = make_node_id(index, row.generation);
-  g.kind = t.kind_of(row.primary_slot, index);
+  g.kind = t.kind_of(row, index);
   const NveOverlayItem* ov =
       scene.top_layer_state(g.id) == NVE_TOP_LAYER_STATE_HOISTED ? scene.top_layer().find(g.id) : nullptr;
   const NveLayoutRect* parent_rect = nullptr;
@@ -456,14 +455,11 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   // Content box: border (`nve.visual.border_width`, all sides) + padding. Percent padding resolves
   // against the containing block's width on every side, as in CSS and the runtime's layout.
   const float basis = parent_rect != nullptr ? sealed_rect(*parent_rect).width : g.rect.width;  // root: viewport
-  const RowRef l = t.layout.at(index);
   const auto pad = [&](NveFieldSpec f) {
-    const LengthValue v = l.length(f);
-    return extent(v.unit == NVE_LENGTH_POINTS    ? v.value
-                  : v.unit == NVE_LENGTH_PERCENT ? basis * v.value / 100.0f
-                                                 : 0.0f);
+    const LengthValue len = l.length(f);
+    return extent(len.unit == NVE_LENGTH_POINTS ? len.value : len.unit == NVE_LENGTH_PERCENT ? basis * len.value / 100.0f : 0.0f);
   };
-  const float border = extent(t.visual.at(index).f32(NVE_TABLE_VISUAL_BORDER_WIDTH));
+  const float border = extent(v.f32(NVE_TABLE_VISUAL_BORDER_WIDTH));
   const float left = border + pad(NVE_TABLE_LAYOUT_PADDING_LEFT);
   const float top = border + pad(NVE_TABLE_LAYOUT_PADDING_TOP);
   const float right = border + pad(NVE_TABLE_LAYOUT_PADDING_RIGHT);
@@ -489,7 +485,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   const NveNodeRow* row = scene.row(index);
   if (row == nullptr) return std::nullopt;
   NodeGeometry g;
-  detail::read_geometry_row(scene, t, index, *row, g);
+  detail::read_geometry_row(scene, t, index, *row, t.layout.at(index, *row), t.visual.at(index, *row), g);
   return g;
 }
 
@@ -500,15 +496,18 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
   NodeData n;
   const NveNodeRow* row = scene.row(index);
   if (row == nullptr) return n;
-  detail::read_geometry_row(scene, t, index, *row, n);
+  const RowRef l = t.layout.at(index, *row);
+  const RowRef v = t.visual.at(index, *row);
+  detail::read_geometry_row(scene, t, index, *row, l, v, n);
   n.children = scene.node_children(index).value_or(std::span<const uint32_t>());
-  n.layout_events = t.layout.at(index).events(NVE_TABLE_LAYOUT_EVENTS_WORD);
+  n.layout_events = l.events(NVE_TABLE_LAYOUT_EVENTS_WORD);
   n.paragraph = scene.paragraph_view(index);
-  n.text = n.paragraph ? str_view(n.paragraph->text) : t.text.at(index).str(NVE_TABLE_TEXT_TEXT, scene);
+  const RowRef tr = t.text.at(index, *row);
+  n.has_text = tr.present();
+  n.text = n.paragraph ? str_view(n.paragraph->text) : tr.str(NVE_TABLE_TEXT_TEXT, scene);
   n.text_style = text_style;
 
   n.display_none = is_display_none(scene, index);
-  const RowRef v = t.visual.at(index);
   n.visual = VisualStyle{v.bits(NVE_TABLE_VISUAL_BACKGROUND),
                          v.bits(NVE_TABLE_VISUAL_BORDER_COLOR),
                          extent(v.f32(NVE_TABLE_VISUAL_BORDER_WIDTH)),
@@ -522,8 +521,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                          v.bits(NVE_TABLE_VISUAL_BOX_SHADOWS),
                          v.bits(NVE_TABLE_VISUAL_BACKGROUND_FILL)};
 
-  if (t.image.has(index)) {
-    const RowRef r = t.image.at(index);
+  if (const RowRef r = t.image.at(index, *row); r.present()) {
+    n.has_image = true;
     const std::optional<Rgba> tint = r.opt_color(NVE_TABLE_IMAGE_TINT);
     n.image = ImageData{r.bits(NVE_TABLE_IMAGE_SRC),
                         r.str(NVE_TABLE_IMAGE_ALT, scene),
@@ -532,8 +531,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                         static_cast<uint16_t>(r.opt_u32(NVE_TABLE_IMAGE_INTRINSIC_WIDTH).value_or(0u)),
                         static_cast<uint16_t>(r.opt_u32(NVE_TABLE_IMAGE_INTRINSIC_HEIGHT).value_or(0u))};
   }
-  if (t.text_input.has(index)) {
-    const RowRef r = t.text_input.at(index);
+  if (const RowRef r = t.text_input.at(index, *row); r.present()) {
+    n.has_text_input = true;
     n.input = TextInputData{r.events(NVE_TABLE_TEXT_INPUT_EVENTS_WORD),
                             r.str(NVE_TABLE_TEXT_INPUT_VALUE, scene),
                             r.str(NVE_TABLE_TEXT_INPUT_PLACEHOLDER, scene),
@@ -546,9 +545,8 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                             detail::opt_u8(r, NVE_TABLE_TEXT_INPUT_AUTOFILL),
                             r.opt_u32(NVE_TABLE_TEXT_INPUT_MAX_LENGTH).value_or(0u)};
   }
-  if (t.scroll.has(index)) {
+  if (const RowRef r = t.scroll.at(index, *row); r.present()) {
     n.has_scroll = true;
-    const RowRef r = t.scroll.at(index);
     n.scroll = ScrollData{r.events(NVE_TABLE_SCROLL_EVENTS_WORD),
                           static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_AXES)),
                           static_cast<uint8_t>(r.bits(NVE_TABLE_SCROLL_SCROLLBARS)),
@@ -561,8 +559,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                           detail::opt_finite_or_nan(r, NVE_TABLE_SCROLL_REQUESTED_SCROLL_Y),
                           r.bits(NVE_TABLE_SCROLL_REQUESTED_SCROLL_SEQ)};
   }
-  if (t.interaction.has(index)) {
-    const RowRef r = t.interaction.at(index);
+  if (const RowRef r = t.interaction.at(index, *row); r.present()) {
     const std::optional<int32_t> tab = r.opt_i32(NVE_TABLE_INTERACTION_TAB_INDEX);
     n.interaction = InteractionData{r.events(NVE_TABLE_INTERACTION_EVENTS_WORD),
                                     static_cast<uint8_t>(r.bits(NVE_TABLE_INTERACTION_CURSOR)),
@@ -570,8 +567,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                     r.boolean(NVE_TABLE_INTERACTION_FOCUSABLE),
                                     tab ? std::optional<int16_t>(static_cast<int16_t>(*tab)) : std::nullopt};
   }
-  if (t.drag_drop.has(index)) {
-    const RowRef r = t.drag_drop.at(index);
+  if (const RowRef r = t.drag_drop.at(index, *row); r.present()) {
     n.drag_drop = DragDropData{r.events(NVE_TABLE_DRAG_DROP_EVENTS_WORD),
                                r.boolean(NVE_TABLE_DRAG_DROP_DRAGGABLE),
                                static_cast<uint8_t>(r.bits(NVE_TABLE_DRAG_DROP_ACCEPT)),
@@ -579,8 +575,7 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                r.str(NVE_TABLE_DRAG_DROP_DRAG_MIME, scene),
                                r.str(NVE_TABLE_DRAG_DROP_DRAG_DATA, scene)};
   }
-  if (t.accessibility.has(index)) {
-    const RowRef r = t.accessibility.at(index);
+  if (const RowRef r = t.accessibility.at(index, *row); r.present()) {
     n.a11y = AccessibilityData{true,
                                detail::opt_u8(r, NVE_TABLE_ACCESSIBILITY_ROLE),
                                static_cast<uint8_t>(r.opt_u32(NVE_TABLE_ACCESSIBILITY_LEVEL).value_or(0u)),
@@ -605,14 +600,13 @@ inline void read_geometry_row(const SceneReader& scene, const SceneTables& t, ui
                                r.boolean(NVE_TABLE_ACCESSIBILITY_BUSY),
                                r.bits(NVE_TABLE_ACCESSIBILITY_RELATIONS)};
   }
-  if (t.debug_id.has(index)) {
-    const RowRef r = t.debug_id.at(index);
+  if (const RowRef r = t.debug_id.at(index, *row); r.present()) {
     n.debug_id = DebugIdData{r.str(NVE_TABLE_DEBUG_ID_TEST_ID, scene), r.str(NVE_TABLE_DEBUG_ID_ID, scene),
                              r.str(NVE_TABLE_DEBUG_ID_SLOT, scene)};
   }
-  if (t.link.has(index)) {
+  if (const RowRef r = t.link.at(index, *row); r.present()) {
     n.has_link = true;
-    n.href = t.link.at(index).str(NVE_TABLE_LINK_HREF, scene);
+    n.href = r.str(NVE_TABLE_LINK_HREF, scene);
   }
   return n;
 }

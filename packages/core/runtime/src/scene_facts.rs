@@ -242,36 +242,50 @@ fn fill_value_generation(out: &mut Vec<u8>, frame: FactFrame<'_>, capacity: usiz
     let slot = TextInput::slot();
     for &id in &frame.changes.removed {
         let index = id.index();
-        if index < capacity
-            && !store
+        if index < capacity {
+            if !store
                 .id_at(index)
                 .is_some_and(|live| store.has_slot(live, slot))
-        {
-            let base = index * 4;
-            out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
+            {
+                let base = index * 4;
+                out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
+            } else {
+                // Slot was removed and recycled into a fresh `TextInput` within one merged pump:
+                // force a generation bump even if the new `TextInput` only set non-value fields.
+                bump_gen_slot(out, index);
+            }
         }
     }
 
     if let Some(tc) = frame.changes.table(slot) {
         for &id in &tc.detached {
             let index = id.index();
-            if index < capacity
-                && !store
+            if index < capacity {
+                if !store
                     .id_at(index)
                     .is_some_and(|live| store.has_slot(live, slot))
-            {
-                let base = index * 4;
-                out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
+                {
+                    let base = index * 4;
+                    out[base..base + 4].copy_from_slice(&0u32.to_le_bytes());
+                } else {
+                    // Detached and re-attached within one merged pump: force a fresh generation.
+                    bump_gen_slot(out, index);
+                }
             }
         }
         for (id, mask) in tc.iter() {
             let index = id.index();
-            if index < capacity
-                && (mask & VALUE_WORD_MASK) != 0
-                && store.is_live(id)
-                && store.has_slot(id, slot)
-            {
-                bump_gen_slot(out, index);
+            if index < capacity && store.is_live(id) && store.has_slot(id, slot) {
+                let base = index * 4;
+                let cur = u32::from_le_bytes([
+                    out[base],
+                    out[base + 1],
+                    out[base + 2],
+                    out[base + 3],
+                ]);
+                if cur == 0 || (mask & VALUE_WORD_MASK) != 0 {
+                    bump_gen_slot(out, index);
+                }
             }
         }
     }

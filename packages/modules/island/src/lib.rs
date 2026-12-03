@@ -238,7 +238,7 @@ impl IslandState {
 /// An island mounted into this node (`nve.island`). The node must have no store children: the
 /// island module owns everything below its mount root.
 #[derive(NveTable)]
-#[nve_table(name = "nve.island", storage = "sparse", flags = "publish")]
+#[nve_table(name = "nve.island", storage = "sparse", flags = "publish", priority = 110)]
 pub struct Island {
     /// App slug (persistence namespace, `data-nve-app`).
     #[effect(realize)]

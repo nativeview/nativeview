@@ -793,35 +793,8 @@ fn hostile_padded_sparse_node_and_resource_frame0_rejected_without_oom() {
 
 #[test]
 fn frame0_budget_overrun_maps_to_corrupt_and_removes_hostile_disk_file() {
+    use nve_store::wire::{encode_declare_table_entry, WireDecoder, WireError};
     use nve_store::NveTable;
-
-    fn encode_decl(desc: &nve_abi::table::TableDesc, wire_slot: u8) -> Vec<u8> {
-        let mut b = Vec::new();
-        b.extend_from_slice(&desc.key.lo().to_le_bytes());
-        b.extend_from_slice(&desc.key.hi().to_le_bytes());
-        b.extend_from_slice(&(desc.schema_hash as u32).to_le_bytes());
-        b.extend_from_slice(&((desc.schema_hash >> 32) as u32).to_le_bytes());
-        let packed = (wire_slot as u32)
-            | ((desc.storage as u32) << 8)
-            | ((desc.flags as u32) << 16)
-            | ((desc.defaults.len() as u32) << 24);
-        b.extend_from_slice(&packed.to_le_bytes());
-        b.extend_from_slice(&desc.str_words.to_le_bytes());
-        b.extend_from_slice(&desc.resource_words.to_le_bytes());
-        for &d in desc.defaults {
-            b.extend_from_slice(&d.to_le_bytes());
-        }
-        b.extend_from_slice(desc.word_effects);
-        while !b.len().is_multiple_of(4) {
-            b.push(0);
-        }
-        b.extend_from_slice(&(desc.name.len() as u32).to_le_bytes());
-        b.extend_from_slice(desc.name.as_bytes());
-        while !b.len().is_multiple_of(4) {
-            b.push(0);
-        }
-        b
-    }
 
     let _ = (<Layout as NveTable>::slot(), <Visual as NveTable>::slot());
     let slot_bytes_per_node =
@@ -831,8 +804,9 @@ fn frame0_budget_overrun_maps_to_corrupt_and_removes_hostile_disk_file() {
     assert!(slot_bytes_per_node > 64);
     let n_nodes: u32 = ((18 * 1024 * 1024) / (slot_bytes_per_node - 64)) as u32;
 
-    let mut decls = encode_decl(&<Layout as NveTable>::DESC, 0);
-    decls.extend_from_slice(&encode_decl(&<Visual as NveTable>::DESC, 1));
+    let mut decls = Vec::new();
+    encode_declare_table_entry(&mut decls, 0, &<Layout as NveTable>::DESC);
+    encode_declare_table_entry(&mut decls, 1, &<Visual as NveTable>::DESC);
 
     let mut ops = Vec::new();
     // Op 1: DeclareTables (opcode=1, count=2)
@@ -862,6 +836,16 @@ fn frame0_budget_overrun_maps_to_corrupt_and_removes_hostile_disk_file() {
     let path = temp_file("budget_overrun.nve2");
     std::fs::write(&path, &envelope).expect("write budget overrun frame0");
 
+    // Prove the raw NVE2 payload fails specifically with `WireError::Budget` (not SchemaMismatch
+    // or Truncated) so wire format bumps can never silently turn this DoS test vacuous.
+    let mut bare = NodeStore::replica();
+    let mut bare_dec = WireDecoder::default();
+    assert_eq!(
+        bare_dec.apply(&mut bare.tx(), &nve2),
+        Err(WireError::Budget),
+        "hostile frame0 NVE2 payload must fail specifically with WireError::Budget"
+    );
+
     let mut replica = StoreWireReplica::new(
         CountingBackend {
             commits: 0,
@@ -869,10 +853,10 @@ fn frame0_budget_overrun_maps_to_corrupt_and_removes_hostile_disk_file() {
         },
         core_realization_order(),
     );
-    assert!(matches!(
-        Frame0File::boot_into_replica(&path, meta, &mut replica),
-        Err(Frame0Miss::Corrupt(_))
-    ));
+    assert_eq!(
+        Frame0File::boot_into_replica(&path, meta, &mut replica).unwrap_err(),
+        Frame0Miss::Corrupt("NVE2 decode failed")
+    );
     assert_eq!(replica.store().stats().live_nodes, 0);
     assert_eq!(replica.backend().commits, 0);
     assert!(replica.needs_keyframe());

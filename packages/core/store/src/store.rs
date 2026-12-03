@@ -247,9 +247,13 @@ impl NodeStore {
     }
 
     /// Inserts a realizing `slot` (`priority > 0`) into `self.realization` and `self.realization_mask`
-    /// ordered by descending `realization_priority` (ties broken by ascending `TableKey`), recomputing
-    /// `NodeRow::primary_slot` for any live nodes that already carry `slot`.
-    pub(crate) fn register_realizing_slot(
+    /// in `O(R)` with zero node scans.
+    ///
+    /// Scanning from the right (`rposition`) preserves canonical descending
+    /// `(realization_priority, Reverse(TableKey))` order on default lists while guaranteeing that a
+    /// lazily-installed table never jumps ahead of a higher-priority slot inside a custom
+    /// [`RealizationOrder`].
+    pub(crate) fn insert_realizing_slot(
         &mut self,
         slot: TableSlot,
         priority: u8,
@@ -272,17 +276,10 @@ impl NodeStore {
             .realization
             .slots
             .iter()
-            .position(|&existing| rank(existing) < new_rank)
-            .unwrap_or(self.realization.slots.len());
+            .rposition(|&existing| rank(existing) >= new_rank)
+            .map_or(0, |i| i + 1);
         self.realization.slots.insert(pos, slot);
         self.realization_mask.insert(slot);
-        let n = self.nodes.len();
-        for i in 1..n {
-            let row = &mut self.nodes[NodeIndex(i as u32)];
-            if row.flags & LIVE != 0 && row.tables.contains(slot) {
-                row.primary_slot = self.realization.primary_slot(row.tables);
-            }
-        }
     }
 
     /// Installs the backend's ordered realization priority list used to derive
@@ -313,7 +310,7 @@ impl NodeStore {
             }
         }
         for &(slot, priority, key) in &installed[..installed_len] {
-            self.register_realizing_slot(slot, priority, key);
+            self.insert_realizing_slot(slot, priority, key);
         }
         let n = self.nodes.len();
         for i in 1..n {
@@ -578,7 +575,8 @@ impl NodeStore {
                 self.non_inline_context_slots.insert(slot);
             }
             self.columns[slot_idx] = Some(Column::new(TableMeta::Static(d)));
-            self.register_realizing_slot(slot, d.realization_priority, d.key);
+            // Column was just created empty, so zero live nodes can carry `slot`.
+            self.insert_realizing_slot(slot, d.realization_priority, d.key);
         }
         self.columns[slot_idx]
             .as_mut()

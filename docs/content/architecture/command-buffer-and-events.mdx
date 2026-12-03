@@ -1,22 +1,22 @@
 ---
 title: "NodeStore, NVE2 & EventRing"
-description: "Binary wire specification of NVE2 v2 NodeStore frames, bit-packed word tables, uniform 64-byte NveEvent records, and NVEV v2 EventRing batches."
+description: "Binary wire specification of NVE2 v3 NodeStore frames, bit-packed word tables, uniform 64-byte NveEvent records, and NVEV v2 EventRing batches."
 order: 1
 ---
 
 # `NodeStore`, `NVE2` Frames & `EventRing`
 
-In-process UI mutations in Native View Engine write directly into a single-owner **`NodeStore`** via zero-alloc `Transaction` / `RowPatch` word tables — zero mirror trees and zero in-process serialization. Across C ABI (`cdylib`), network pairing (`nve-wire`), and Frame-0 persistence (`frame0.nve2`), deltas and keyframes travel in the compact **`NVE2`** v2 binary wire format, while native host inputs return in uniform, pointer-free 64-byte **`NveEvent`** records packed in **`NVEV`** v2 `EventRing` batches. No per-property FFI calls, no `folly::dynamic`, and no JSON parsing ever touch the render loop.
+In-process UI mutations in Native View Engine write directly into a single-owner **`NodeStore`** via zero-alloc `Transaction` / `RowPatch` word tables — zero mirror trees and zero in-process serialization. Across C ABI (`cdylib`), network pairing (`nve-wire`), and Frame-0 persistence (`frame0.nve2`), deltas and keyframes travel in the compact **`NVE2`** v3 binary wire format, while native host inputs return in uniform, pointer-free 64-byte **`NveEvent`** records packed in **`NVEV`** v2 `EventRing` batches. No per-property FFI calls, no `folly::dynamic`, and no JSON parsing ever touch the render loop.
 
-## `NVE2` v2 Wire Frame Layout
+## `NVE2` v3 Wire Frame Layout
 
-Defined in `packages/core/store/src/wire/` (`NVE2` v2):
+Defined in `packages/core/store/src/wire/` (`NVE2` v3):
 
-- **Header**: `magic = b"NVE2"`, `version: u16 = 2`, `flags: u16`, `surface_id: u32`, `frame_id: u64`, `schema_hash: u64` (`XXH64`), followed by compact little-endian table-delta and structural opcodes.
+- **Header**: `magic = b"NVE2"`, `version: u16 = 3`, `flags: u16`, `frame: u64`, `op_count: u32`, `words: u32`, followed by compact little-endian table-delta and structural opcodes (`DeclareTables` carries declarative `realization_priority`).
 - **Bit-packed word tables (`#[derive(NveTable)]`)**: Every UI domain (`Layout`, `Visual`, `Typography`, `TextContent`, `Interaction`, `Scroll`, `TextInput`, `Image`, `Accessibility`, `Transform2D`, plus opt-in module tables such as `nve.canvas`, `nve.svg`, `nve.blur`, `nve.motion`) packs into dense `u32` word rows with compile-time first-fit bit packing and per-table `EventSet<E>` subscriptions.
 - **Flat resources (`FlatResource` / `ResourceStore`)**: Variable-length structured payloads (`ImageSrc`, `DrawList`, `BoxShadows`, `BackgroundFill`, `SvgPicture`, `AriaRelations`) live in flat 4-byte-aligned arenas indexed by generational `ResourceId` (`24-bit slot | 8-bit gen`).
 
-```rust title="Direct Transaction write + NVE2 v2 wire encode/decode" highlight="4-14,17-19"
+```rust title="Direct Transaction write + NVE2 v3 wire encode/decode" highlight="4-14,17-19"
 use nve_store::{ChangeSet, NodeId, NodeStore};
 use nve_store::wire::{WireDecoder, WireEncoder};
 use nve_tables::tables::{Layout, TextContent, Typography};

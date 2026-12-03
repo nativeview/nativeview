@@ -406,6 +406,19 @@ final class RuntimeSceneTest {
         kindOf(c, () -> new SceneReader().attach(new long[3], b.slabs()), "short header");
         kindOf(c, () -> new SceneReader().attach(b.header(), new ByteBuffer[7]), "short slabs");
         kindOf(c, () -> new SceneReader().attach(null, null), "null arrays");
+        // Compact arrays sized exactly to `headerLen(tableCount)` / `slabsLen(tableCount)` succeed;
+        // arrays one element shorter are rejected.
+        final long[] fullH = b.header();
+        final ByteBuffer[] fullS = b.slabs();
+        final int tCount = (int) fullH[H_TABLE_COUNT];
+        final long[] compactH = java.util.Arrays.copyOf(fullH, dev.nve.host.generated.NveJniFrame.headerLen(tCount));
+        final ByteBuffer[] compactS = java.util.Arrays.copyOf(fullS, dev.nve.host.generated.NveJniFrame.slabsLen(tCount));
+        final SceneReader compactR = new SceneReader().attach(compactH, compactS);
+        c.that(compactR.tableCount() == tCount, "compact attach preserves tableCount");
+        kindOf(c, () -> new SceneReader().attach(java.util.Arrays.copyOf(compactH, compactH.length - 1), compactS),
+                "compact header one word short");
+        kindOf(c, () -> new SceneReader().attach(compactH, java.util.Arrays.copyOf(compactS, compactS.length - 1)),
+                "compact slabs one slot short");
         final SceneReader empty = new PackedSceneBuilder(0, 1L, 0).dirty().attach(new SceneReader());
         c.that(empty.nodeCapacity() == 0 && !empty.isLive(0) && empty.resolve((1 << 24) | 1) == -1, "empty frame");
     }

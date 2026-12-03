@@ -313,3 +313,83 @@ impl SurfaceState {
         self.needs_publish = false;
     }
 }
+
+#[cfg(test)]
+mod publish_guard_tests {
+    use crate::RuntimeBuilder;
+    use nve_engine::Viewport;
+    use nve_store::wire::WireEncoder;
+    use nve_store::{ChangeSet, NodeId, NodeStore, NveTable};
+    use nve_tables::tables::{Layout, Visual};
+
+    #[test]
+    fn published_view_matches_store_rejects_drifted_dirty_and_detached_owner_pointers() {
+        let mut rt = RuntimeBuilder::new()
+            .viewport(Viewport {
+                width: 200.0,
+                height: 200.0,
+                scale_factor: 1.0,
+            })
+            .build();
+        let mut src = NodeStore::new();
+        let mut changes = ChangeSet::default();
+        let mut enc = WireEncoder::default();
+        let mut buf = Vec::new();
+        let (a, b) = {
+            let mut tx = src.tx();
+            let a = tx.create();
+            let b = tx.create();
+            tx.set_children(NodeId::ROOT, &[a, b]);
+            tx.edit::<Layout>(a).width(nve_store::Length::points(20.0));
+            tx.edit::<Visual>(a).opacity(0.5);
+            tx.edit::<Visual>(b).opacity(0.8);
+            tx.commit_into(&mut changes);
+            enc.encode(&src, &changes, &mut buf);
+            rt.submit_nve2(&buf).expect("frame 1");
+            (a, b)
+        };
+        // Frame 2: edit `a` (dirty) and detach `b` (detached) on Visual.
+        {
+            let mut tx = src.tx();
+            tx.edit::<Visual>(a).opacity(0.25);
+            tx.detach::<Visual>(b);
+            tx.commit_into(&mut changes);
+            buf.clear();
+            enc.encode(&src, &changes, &mut buf);
+            rt.submit_nve2(&buf).expect("frame 2");
+        }
+        rt.with_write(|inner| {
+            assert!(inner.published_view_is_current());
+
+            let vis_idx = inner
+                .state
+                .published_tables
+                .iter()
+                .position(|tv| tv.slot == Visual::slot().0 as u32)
+                .expect("Visual published");
+            assert!(inner.state.published_tables[vis_idx].dirty_count > 0);
+            assert!(inner.state.published_tables[vis_idx].detached_count > 0);
+
+            let external = [NodeId::ROOT];
+            let orig_dirty = inner.state.published_tables[vis_idx].dirty_owners;
+            inner.state.published_tables[vis_idx].dirty_owners = external.as_ptr();
+            assert!(
+                !inner.published_view_is_current(),
+                "drifted dirty_owners pointer outside published_dirty_buf must be rejected"
+            );
+            inner.state.published_tables[vis_idx].dirty_owners = orig_dirty;
+            assert!(inner.published_view_is_current());
+
+            let orig_detached = inner.state.published_tables[vis_idx].detached_owners;
+            inner.state.published_tables[vis_idx].detached_owners = external.as_ptr();
+            assert!(
+                !inner.published_view_is_current(),
+                "drifted detached_owners pointer outside published_dirty_buf must be rejected"
+            );
+            inner.state.published_tables[vis_idx].detached_owners = orig_detached;
+            assert!(inner.published_view_is_current());
+            Ok(())
+        })
+        .expect("with_write");
+    }
+}

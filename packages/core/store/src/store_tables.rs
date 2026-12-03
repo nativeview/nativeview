@@ -59,7 +59,8 @@ impl NodeStore {
                 let priority = desc.realization_priority;
                 let key = desc.key;
                 self.columns[slot_idx] = Some(Column::new(TableMeta::Dynamic(desc)));
-                self.register_realizing_slot(slot, priority, key);
+                // Column was just created empty, so zero live nodes can carry `slot`.
+                self.insert_realizing_slot(slot, priority, key);
                 true
             }
             Some(col) => {

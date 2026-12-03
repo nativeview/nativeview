@@ -239,6 +239,37 @@ final class TableSceneTests: XCTestCase {
         nullRows.words = 6
         nullRows.row_count = 2
         XCTAssertNil(TableReader(view: nullRows))
+
+        // `dirty_owners` / `detached_owners`: readable when present, rejected when non-zero count has nil pointer.
+        let dirty: [UInt32] = [0x0100_0001, 0x0100_0005]
+        let detached: [UInt32] = [0x0200_0003]
+        rows.withUnsafeBufferPointer { rp in
+            dirty.withUnsafeBufferPointer { dp in
+                detached.withUnsafeBufferPointer { detp in
+                    var withOwners = NveTestTableView()
+                    withOwners.key_lo = 1
+                    withOwners.words = 2
+                    withOwners.row_count = 2
+                    withOwners.dirty_count = UInt32(dirty.count)
+                    withOwners.detached_count = UInt32(detached.count)
+                    withOwners.rows = rp.baseAddress
+                    withOwners.dirty_owners = dp.baseAddress
+                    withOwners.detached_owners = detp.baseAddress
+                    let tr = TableReader(view: withOwners)
+                    XCTAssertNotNil(tr)
+                    XCTAssertEqual(Array(tr?.dirtyOwners ?? .init(start: nil, count: 0)), dirty)
+                    XCTAssertEqual(Array(tr?.detachedOwners ?? .init(start: nil, count: 0)), detached)
+
+                    var nullDetached = withOwners
+                    nullDetached.detached_owners = nil
+                    XCTAssertNil(TableReader(view: nullDetached), "detached_count > 0 with nil detached_owners must be rejected")
+
+                    var nullDirty = withOwners
+                    nullDirty.dirty_owners = nil
+                    XCTAssertNil(TableReader(view: nullDirty), "dirty_count > 0 with nil dirty_owners must be rejected")
+                }
+            }
+        }
     }
 
     func testWide64GridLineAndAllOptEncodings() throws {

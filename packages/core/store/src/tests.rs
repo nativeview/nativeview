@@ -1078,30 +1078,7 @@ fn build_wire_frame(ops: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
 
 fn encode_table_decl(desc: &nve_abi::table::TableDesc, wire_slot: u8) -> Vec<u8> {
     let mut b = Vec::new();
-    b.extend_from_slice(&desc.key.lo().to_le_bytes());
-    b.extend_from_slice(&desc.key.hi().to_le_bytes());
-    b.extend_from_slice(&(desc.schema_hash as u32).to_le_bytes());
-    b.extend_from_slice(&((desc.schema_hash >> 32) as u32).to_le_bytes());
-    let packed = (wire_slot as u32)
-        | ((desc.storage as u32) << 8)
-        | ((desc.flags as u32) << 16)
-        | ((desc.defaults.len() as u32) << 24);
-    b.extend_from_slice(&packed.to_le_bytes());
-    b.extend_from_slice(&desc.str_words.to_le_bytes());
-    b.extend_from_slice(&desc.resource_words.to_le_bytes());
-    b.extend_from_slice(&u32::from(desc.realization_priority).to_le_bytes());
-    for &d in desc.defaults {
-        b.extend_from_slice(&d.to_le_bytes());
-    }
-    b.extend_from_slice(desc.word_effects);
-    while !b.len().is_multiple_of(4) {
-        b.push(0);
-    }
-    b.extend_from_slice(&(desc.name.len() as u32).to_le_bytes());
-    b.extend_from_slice(desc.name.as_bytes());
-    while !b.len().is_multiple_of(4) {
-        b.push(0);
-    }
+    crate::wire::encode_declare_table_entry(&mut b, wire_slot, desc);
     b
 }
 
@@ -1217,23 +1194,21 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
     for i in 0..32u8 {
         let key = nve_hash::Key64(0xCAFE_D000_0000_0000 + u64::from(i));
         let name = format!("hostile.dyn.dense.{i:02}");
-        decls.extend_from_slice(&key.lo().to_le_bytes());
-        decls.extend_from_slice(&key.hi().to_le_bytes());
-        decls.extend_from_slice(&(0x100u32 + u32::from(i)).to_le_bytes());
-        decls.extend_from_slice(&0u32.to_le_bytes());
-        // wire_slot = i, storage = 0 (Dense!), flags = 0, words = 32
-        let packed = u32::from(i) | (32u32 << 24);
-        decls.extend_from_slice(&packed.to_le_bytes());
-        decls.extend_from_slice(&0u32.to_le_bytes());
-        decls.extend_from_slice(&0u32.to_le_bytes());
-        decls.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
-        decls.extend_from_slice(&[0u8; 32 * 4]);
-        decls.extend_from_slice(&[1u8; 32]);
-        decls.extend_from_slice(&(name.len() as u32).to_le_bytes());
-        decls.extend_from_slice(name.as_bytes());
-        while !decls.len().is_multiple_of(4) {
-            decls.push(0);
+        crate::wire::DeclareTableWire {
+            key,
+            schema_hash: 0x100 + u64::from(i),
+            wire_slot: i,
+            storage: 0, // Dense
+            flags: 0,
+            words: 32,
+            str_words: 0,
+            resource_words: 0,
+            realization_priority: 0,
+            defaults: &[0u32; 32],
+            word_effects: &[1u8; 32],
+            name: &name,
         }
+        .encode(&mut decls);
     }
     let mut patch_root = Vec::new();
     patch_root.extend_from_slice(&NodeId::ROOT.raw().to_le_bytes());
@@ -1278,23 +1253,21 @@ fn wire_dynamic_dense_tables_forced_sparse_and_static_dense_budget_rejects_ampli
     // Re-declaring dynamic table 0 with mismatched storage flag must still fail SchemaMismatch.
     let mut mismatch_decl = Vec::new();
     let key0 = nve_hash::Key64(0xCAFE_D000_0000_0000);
-    let name0 = "hostile.dyn.dense.00";
-    mismatch_decl.extend_from_slice(&key0.lo().to_le_bytes());
-    mismatch_decl.extend_from_slice(&key0.hi().to_le_bytes());
-    mismatch_decl.extend_from_slice(&0x100u32.to_le_bytes());
-    mismatch_decl.extend_from_slice(&0u32.to_le_bytes());
-    let packed_sparse = (1u32 << 8) | (32u32 << 24); // Sparse instead of originally declared Dense
-    mismatch_decl.extend_from_slice(&packed_sparse.to_le_bytes());
-    mismatch_decl.extend_from_slice(&0u32.to_le_bytes());
-    mismatch_decl.extend_from_slice(&0u32.to_le_bytes());
-    mismatch_decl.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
-    mismatch_decl.extend_from_slice(&[0u8; 32 * 4]);
-    mismatch_decl.extend_from_slice(&[1u8; 32]);
-    mismatch_decl.extend_from_slice(&(name0.len() as u32).to_le_bytes());
-    mismatch_decl.extend_from_slice(name0.as_bytes());
-    while !mismatch_decl.len().is_multiple_of(4) {
-        mismatch_decl.push(0);
+    crate::wire::DeclareTableWire {
+        key: key0,
+        schema_hash: 0x100,
+        wire_slot: 0,
+        storage: 1, // Sparse instead of originally declared Dense
+        flags: 0,
+        words: 32,
+        str_words: 0,
+        resource_words: 0,
+        realization_priority: 0,
+        defaults: &[0u32; 32],
+        word_effects: &[1u8; 32],
+        name: "hostile.dyn.dense.00",
     }
+    .encode(&mut mismatch_decl);
     let mismatch_frame = build_wire_frame(&[(Op::DeclareTables as u8, 0, 1, &mismatch_decl)]);
     {
         let mut tx = replica.tx();
@@ -1594,22 +1567,21 @@ fn wire_detach_on_high_index_node_across_sparse_and_dynamic_tables_dedups_sparse
     for i in 1..=32u8 {
         let key = nve_hash::Key64(0xCAFE_E000_0000_0000 + u64::from(i));
         let name = format!("sparse.detach.{i:02}");
-        decls.extend_from_slice(&key.lo().to_le_bytes());
-        decls.extend_from_slice(&key.hi().to_le_bytes());
-        decls.extend_from_slice(&(0x200u32 + u32::from(i)).to_le_bytes());
-        decls.extend_from_slice(&0u32.to_le_bytes());
-        let packed = u32::from(i) | (1u32 << 8) | (1u32 << 24);
-        decls.extend_from_slice(&packed.to_le_bytes());
-        decls.extend_from_slice(&0u32.to_le_bytes());
-        decls.extend_from_slice(&0u32.to_le_bytes());
-        decls.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
-        decls.extend_from_slice(&0u32.to_le_bytes());
-        decls.extend_from_slice(&[1u8, 0, 0, 0]);
-        decls.extend_from_slice(&(name.len() as u32).to_le_bytes());
-        decls.extend_from_slice(name.as_bytes());
-        while !decls.len().is_multiple_of(4) {
-            decls.push(0);
+        crate::wire::DeclareTableWire {
+            key,
+            schema_hash: 0x200 + u64::from(i),
+            wire_slot: i,
+            storage: 1, // Sparse
+            flags: 0,
+            words: 1,
+            str_words: 0,
+            resource_words: 0,
+            realization_priority: 0,
+            defaults: &[0],
+            word_effects: &[1],
+            name: &name,
         }
+        .encode(&mut decls);
     }
     let mut patch_high = Vec::new();
     patch_high.extend_from_slice(&high_id.raw().to_le_bytes());
@@ -1986,29 +1958,27 @@ fn paged_index_duplicate_patch_avoids_over_reserve_and_stride_256_hits_budget() 
     use crate::wire::{Op, WireDecoder, WireError};
 
     let build_dyn_sparse_decls = |table_count: u8, words: u8, key_base: u64, prefix: &str| {
+        let defaults = vec![0u32; usize::from(words)];
+        let effects = vec![1u8; usize::from(words)];
         let mut decls = Vec::new();
         for i in 0..table_count {
             let key = nve_hash::Key64(key_base + u64::from(i));
             let name = format!("{prefix}.{i:02}");
-            decls.extend_from_slice(&key.lo().to_le_bytes());
-            decls.extend_from_slice(&key.hi().to_le_bytes());
-            decls.extend_from_slice(&(0x300u32 + u32::from(i)).to_le_bytes());
-            decls.extend_from_slice(&0u32.to_le_bytes());
-            let packed = u32::from(i) | (1u32 << 8) | (u32::from(words) << 24);
-            decls.extend_from_slice(&packed.to_le_bytes());
-            decls.extend_from_slice(&0u32.to_le_bytes());
-            decls.extend_from_slice(&0u32.to_le_bytes());
-            decls.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
-            decls.resize(decls.len() + usize::from(words) * 4, 0u8);
-            decls.resize(decls.len() + usize::from(words), 1u8);
-            while !decls.len().is_multiple_of(4) {
-                decls.push(0);
+            crate::wire::DeclareTableWire {
+                key,
+                schema_hash: 0x300 + u64::from(i),
+                wire_slot: i,
+                storage: 1, // Sparse
+                flags: 0,
+                words,
+                str_words: 0,
+                resource_words: 0,
+                realization_priority: 0,
+                defaults: &defaults,
+                word_effects: &effects,
+                name: &name,
             }
-            decls.extend_from_slice(&(name.len() as u32).to_le_bytes());
-            decls.extend_from_slice(name.as_bytes());
-            while !decls.len().is_multiple_of(4) {
-                decls.push(0);
-            }
+            .encode(&mut decls);
         }
         decls
     };

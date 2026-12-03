@@ -223,8 +223,8 @@ impl WireDecoder {
     ) -> Result<(), WireError> {
         match op {
             Op::DeclareTables => {
-                // Minimum entry size: 7 header words + >=1 default + >=1 effect word + name_len = 40 bytes.
-                if (count as usize) > r.remaining() / 40 {
+                // Minimum entry size: 8 header words + >=1 default + >=1 effect word + name_len = 44 bytes.
+                if (count as usize) > r.remaining() / 44 {
                     return Err(WireError::Truncated);
                 }
                 for _ in 0..count {

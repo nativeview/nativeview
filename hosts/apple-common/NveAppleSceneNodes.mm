@@ -98,14 +98,12 @@ NodeView node_view(const NodeData &n, const ModuleRows &modules) {
       a.input_mode = n.input.input_mode;
       a.autofill = n.input.autofill;
       a.max_length = n.input.max_length;
-      a.role = A11yRole::TextBox;
       break;
     case nve::host::NodeKind::Image:
       v.kind = NodeKind::Image;
       v.image_resource = n.image.src;
       v.image_fit = resize_mode_for_fit(n.image.fit);
       if (n.image.tint.has_value()) v.image_tint_rgba = *n.image.tint;
-      a.role = A11yRole::Image;
       a.label = n.image.alt;
       a.has_explicit_label = !a.label.empty();
       break;
@@ -117,7 +115,6 @@ NodeView node_view(const NodeData &n, const ModuleRows &modules) {
       v.overscroll_behavior_y = n.scroll.overscroll_behavior_y;
       v.scroll_requested_seq = n.scroll.requested_seq;
       v.scroll_bounce = n.scroll.bounce;
-      a.role = A11yRole::ScrollArea;
       break;
     case nve::host::NodeKind::Text:
       v.kind = NodeKind::Text;
@@ -128,7 +125,6 @@ NodeView node_view(const NodeData &n, const ModuleRows &modules) {
         }
         v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
       }
-      a.role = s.font_size >= 20.0f ? A11yRole::Header : A11yRole::Text;
       a.label = v.text;
       break;
     case nve::host::NodeKind::View:
@@ -147,29 +143,24 @@ NodeView node_view(const NodeData &n, const ModuleRows &modules) {
         v.kind = NodeKind::Text;
         v.text = n.text;
         v.attributed_text = attributed_string_for_paragraph(*n.paragraph);
-        a.role = n.kind == nve::host::NodeKind::Link ? A11yRole::Link
-                                                     : (s.font_size >= 20.0f ? A11yRole::Header : A11yRole::Text);
         a.label = v.text;
       }
       break;
   }
-  const bool link = n.has_link || n.kind == nve::host::NodeKind::Link;
-  v.interactive = link || n.wants(NVE_INTERACTION_EVENT_PRESS);
+  v.interactive = n.has_link || n.kind == nve::host::NodeKind::Link || n.wants(NVE_INTERACTION_EVENT_PRESS);
   v.drag_events = n.drag_drop.events;
   v.drag_accept = n.drag_drop.accept;
   v.drop_effect = n.drag_drop.drop_effect;
-  if (link) {
-    a.role = A11yRole::Link;
-  } else if (v.interactive && v.kind == NodeKind::Container) {
-    a.role = A11yRole::Button;
+  // Single-source canonical role precedence via `nve::host::aria_role` (matches Rust `resolve_node_role`).
+  a.explicit_role = n.a11y.present && n.a11y.role.has_value();
+  if (const auto role = nve::host::aria_role(n)) {
+    if (a.explicit_role) a.role = role_for_aria(*role);
+    else if (*role == NVE_ARIA_ROLE_TEXT) a.role = s.font_size >= 20.0f ? A11yRole::Header : A11yRole::Text;
+    else if (*role != NVE_ARIA_ROLE_BUTTON || v.kind == NodeKind::Container) a.role = role_for_aria(*role);
   }
   a.disabled = a.disabled || n.interaction.disabled;
 
   if (n.a11y.present) {
-    if (n.a11y.role.has_value()) {
-      a.role = role_for_aria(*n.a11y.role);
-      a.explicit_role = true;
-    }
     if (!n.a11y.label.empty()) {
       a.label = n.a11y.label;
       a.has_explicit_label = true;

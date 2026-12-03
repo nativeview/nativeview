@@ -431,28 +431,22 @@ fn nve2_wire_clear_flip_string_release_encode_full_and_dynamic_inherited_replica
         // Op::DeclareTables (1 table)
         let mut decl = Vec::new();
         let key = Key64::of(name);
-        push_u32(&mut decl, key.lo());
-        push_u32(&mut decl, key.hi());
-        push_u32(&mut decl, key.lo() ^ 0x1234); // schema_hash lo
-        push_u32(&mut decl, key.hi() ^ 0x5678); // schema_hash hi
-        push_u32(
-            &mut decl,
-            (wire_slot as u32)
-                | ((Storage::Sparse as u32) << 8)
-                | ((flags as u32) << 16)
-                | (2u32 << 24),
-        );
-        push_u32(&mut decl, 0); // str_words
-        push_u32(&mut decl, 0); // resource_words
-        push_u32(&mut decl, 0); // realization_priority
-        push_u32(&mut decl, 0); // default[0]
-        push_u32(&mut decl, 0); // default[1]
-        decl.extend_from_slice(&[word_fx[0], word_fx[1], 0, 0]);
-        push_u32(&mut decl, name.len() as u32);
-        decl.extend_from_slice(name.as_bytes());
-        while !decl.len().is_multiple_of(4) {
-            decl.push(0);
+        let schema_hash = ((key.lo() ^ 0x1234) as u64) | (((key.hi() ^ 0x5678) as u64) << 32);
+        crate::wire::DeclareTableWire {
+            key,
+            schema_hash,
+            wire_slot,
+            storage: Storage::Sparse as u8,
+            flags,
+            words: 2,
+            str_words: 0,
+            resource_words: 0,
+            realization_priority: 0,
+            defaults: &[0, 0],
+            word_effects: &word_fx,
+            name,
         }
+        .encode(&mut decl);
         let mut op0 = Vec::new();
         push_u32(&mut op0, (crate::wire::Op::DeclareTables as u32) | (1u32 << 16));
         push_u32(&mut op0, (decl.len() / 4) as u32);

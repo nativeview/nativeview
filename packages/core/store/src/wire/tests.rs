@@ -269,30 +269,21 @@ fn wire_rejects_dos_and_structural_corruption_vectors() {
                       name: &str|
      -> Vec<u8> {
         let mut b = Vec::new();
-        b.extend_from_slice(&(key as u32).to_le_bytes());
-        b.extend_from_slice(&((key >> 32) as u32).to_le_bytes());
-        b.extend_from_slice(&(schema_hash as u32).to_le_bytes());
-        b.extend_from_slice(&((schema_hash >> 32) as u32).to_le_bytes());
-        let packed = (wire_slot as u32)
-            | ((storage as u32) << 8)
-            | ((flags as u32) << 16)
-            | ((words as u32) << 24);
-        b.extend_from_slice(&packed.to_le_bytes());
-        b.extend_from_slice(&str_words.to_le_bytes());
-        b.extend_from_slice(&res_words.to_le_bytes());
-        b.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
-        for &d in defaults {
-            b.extend_from_slice(&d.to_le_bytes());
+        crate::wire::DeclareTableWire {
+            key: nve_abi::Key64(key),
+            schema_hash,
+            wire_slot,
+            storage,
+            flags,
+            words,
+            str_words,
+            resource_words: res_words,
+            realization_priority: 0,
+            defaults,
+            word_effects: effects,
+            name,
         }
-        b.extend_from_slice(effects);
-        while b.len() % 4 != 0 {
-            b.push(0);
-        }
-        b.extend_from_slice(&(name.len() as u32).to_le_bytes());
-        b.extend_from_slice(name.as_bytes());
-        while b.len() % 4 != 0 {
-            b.push(0);
-        }
+        .encode(&mut b);
         b
     };
 

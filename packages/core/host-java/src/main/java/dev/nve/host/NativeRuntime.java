@@ -178,8 +178,11 @@ public final class NativeRuntime {
     public static native int scrollBy(long handle, int nodeId, float dx, float dy, float[] outXY);
 
     /**
-     * Acquires the published scene into {@code header} (length {@code NveJniFrame.HEADER_LEN}) and
-     * {@code slabs} (length {@code NveJniFrame.SLABS_LEN}).
+     * Acquires the published scene into {@code header} (length {@code >= NveJniFrame.headerLen(tableCount)},
+     * up to {@code NveJniFrame.HEADER_LEN}) and {@code slabs} (length {@code >= NveJniFrame.slabsLen(tableCount)},
+     * up to {@code NveJniFrame.SLABS_LEN}). When arrays are at least {@code H_TABLES}/{@code S_TABLES}
+     * but too short for the active table count, writes the required count into {@code header[H_TABLE_COUNT]}
+     * and returns {@code STATUS_INVALID_ARG}.
      */
     public static native int acquireScene(long handle, long[] header, ByteBuffer[] slabs);
 

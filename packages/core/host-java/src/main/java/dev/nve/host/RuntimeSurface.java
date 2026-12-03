@@ -56,8 +56,11 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
     /** Upper bound of the {@code dt} passed to {@code tick} (a long pause is not one huge step). */
     static final float MAX_TICK_SECONDS = 0.25f;
 
-    private final long[] header = new long[NveJniFrame.HEADER_LEN];
-    private final ByteBuffer[] slabs = new ByteBuffer[NveJniFrame.SLABS_LEN];
+    /** Initial compact JNI frame array table capacity; grows lazily if a surface publishes more tables. */
+    static final int INITIAL_TABLE_CAPACITY = 16;
+
+    private long[] header = new long[NveJniFrame.headerLen(INITIAL_TABLE_CAPACITY)];
+    private ByteBuffer[] slabs = new ByteBuffer[NveJniFrame.slabsLen(INITIAL_TABLE_CAPACITY)];
     private final SceneReader reader = new SceneReader();
     private final int surfaceId;
     private final Executor ownerThread;
@@ -519,7 +522,20 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
             drainEmittedIfListening();
             return false;
         }
-        if (NativeRuntime.acquireScene(handle, header, slabs) != NveRuntimeAbi.STATUS_OK) {
+        header[NveJniFrame.H_TABLE_COUNT] = 0L;
+        int acq = NativeRuntime.acquireScene(handle, header, slabs);
+        if (acq == NveRuntimeAbi.STATUS_INVALID_ARG) {
+            final int needed = (int) Math.min(header[NveJniFrame.H_TABLE_COUNT], NveJniFrame.MAX_TABLES);
+            if (needed > 0
+                    && (header.length < NveJniFrame.headerLen(needed)
+                            || slabs.length < NveJniFrame.slabsLen(needed))) {
+                final int cap = Math.min(NveJniFrame.MAX_TABLES, Math.max(needed, INITIAL_TABLE_CAPACITY));
+                header = new long[NveJniFrame.headerLen(cap)];
+                slabs = new ByteBuffer[NveJniFrame.slabsLen(cap)];
+                acq = NativeRuntime.acquireScene(handle, header, slabs);
+            }
+        }
+        if (acq != NveRuntimeAbi.STATUS_OK) {
             return false;
         }
         inFrame = true;
@@ -538,7 +554,7 @@ public final class RuntimeSurface implements AutoCloseable, FrameHost {
         } finally {
             final int packedTables = (int) Math.max(0L, Math.min(header[NveJniFrame.H_TABLE_COUNT], NveJniFrame.MAX_TABLES));
             reader.detach();
-            Arrays.fill(slabs, 0, NveJniFrame.slabsLen(packedTables), null);
+            Arrays.fill(slabs, 0, Math.min(slabs.length, NveJniFrame.slabsLen(packedTables)), null);
             NativeRuntime.releaseScene(handle);
             inFrame = false;
         }

@@ -291,8 +291,8 @@ JNIEXPORT jint JNICALL Java_dev_nve_modules_widgets_NveWidgetsNativeBridge_nativ
   if (batch == nullptr || header == nullptr || slabs == nullptr) {
     return NVE_RUNTIME_INVALID_ARG;
   }
-  if (static_cast<size_t>(env->GetArrayLength(header)) < frame::HEADER_LEN ||
-      static_cast<size_t>(env->GetArrayLength(slabs)) < frame::SLABS_LEN) {
+  if (static_cast<size_t>(env->GetArrayLength(header)) < frame::H_TABLES ||
+      static_cast<size_t>(env->GetArrayLength(slabs)) < frame::S_TABLES) {
     return NVE_RUNTIME_INVALID_ARG;
   }
   std::vector<uint8_t> state;
@@ -316,7 +316,6 @@ JNIEXPORT jint JNICALL Java_dev_nve_modules_widgets_NveWidgetsNativeBridge_nativ
     return NVE_RUNTIME_ERROR;
   }
   if (!batch->packer.pack(env, *reader_opt, *view, header, slabs)) {
-    batch->packer.reset_after_failure(env);
     return NVE_RUNTIME_INVALID_ARG;
   }
   return NVE_RUNTIME_OK;

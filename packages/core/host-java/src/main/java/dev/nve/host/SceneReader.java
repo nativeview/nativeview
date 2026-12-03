@@ -105,8 +105,8 @@ public final class SceneReader {
     }
 
     private SceneReader attachPacked(long[] h, ByteBuffer[] s) {
-        if (h == null || s == null || h.length < HEADER_LEN || s.length < SLABS_LEN) {
-            throw new SceneException(SceneException.Kind.MISSING_SLAB, "packed frame arrays shorter than NveJniFrame");
+        if (h == null || s == null || h.length < H_TABLES || s.length < S_TABLES) {
+            throw new SceneException(SceneException.Kind.MISSING_SLAB, "packed frame arrays shorter than NveJniFrame base");
         }
         if (h[H_SCHEMA] != SCHEMA.value()) {
             throw new SceneException(SceneException.Kind.SCHEMA_MISMATCH,
@@ -116,6 +116,10 @@ public final class SceneReader {
         if (cap > INDEX_MASK + 1) throw new SceneException(SceneException.Kind.MISSING_SLAB, "nodeCapacity " + cap);
         final int tables = count(h[H_TABLE_COUNT], "tableCount");
         if (tables > MAX_TABLES) throw new SceneException(SceneException.Kind.INVALID_TABLE, "tableCount " + tables);
+        if (h.length < headerLen(tables) || s.length < slabsLen(tables)) {
+            throw new SceneException(SceneException.Kind.MISSING_SLAB,
+                    "packed frame arrays shorter than NveJniFrame for tableCount " + tables);
+        }
         final int textN = count(h[H_TEXT_LEN], "textLen");
         final int childrenN = count(h[H_CHILDREN_LEN], "childrenLen");
         final int scrollN = count(h[H_SCROLL_COUNT], "scrollCount");
@@ -359,7 +363,7 @@ public final class SceneReader {
         return rowU8(index, NveRuntimeAbi.NODE_ROW_OFFSET_PRIMARY_SLOT);
     }
 
-    /** Union of {@code effect::*} bits dirtied on this node during the latest frame. */
+    /** Per-transaction scratch effect mask on {@code NveNodeRow} (cleared to {@code 0} at commit in published scenes). */
     public int effects(int index) {
         return rowU8(index, NveRuntimeAbi.NODE_ROW_OFFSET_EFFECTS);
     }

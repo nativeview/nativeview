@@ -36,6 +36,7 @@ public final class SceneJniTest {
         final Expect c = new Expect();
         final Fixtures fx = new Fixtures(Path.of(args[0]));
         frames(c, fx);
+        compactArraysAndTableCountShrink(c, fx);
         layoutAndMeasure(c, fx);
         hotReload(c, Path.of(args[1]), Path.of(args[2]), Path.of(args[3]));
         surface(c, fx);
@@ -159,13 +160,99 @@ public final class SceneJniTest {
         c.that(NativeRuntime.submitFrame(h, junk, 32) != 0, "corrupt frame rejected");
         c.that(!NativeRuntime.lastError(h).isEmpty(), "corrupt frame explains itself");
         c.eq(NativeRuntime.acquireScene(h, new long[3], new ByteBuffer[3]), NveRuntimeAbi.STATUS_INVALID_ARG, "short packed arrays");
-        c.eq(NativeRuntime.acquireScene(h, new long[NveJniFrame.HEADER_LEN - 1], new ByteBuffer[NveJniFrame.SLABS_LEN]),
-                NveRuntimeAbi.STATUS_INVALID_ARG, "a header one word short of NveJniFrame.HEADER_LEN");
         final SceneReader repacked = scene.acquire();
+        final int activeTables = repacked.tableCount();
         c.that(repacked.resolve(title) > 0, "a full frame follows a rejected acquire");
         scene.release();
+        final long[] shortHeader = new long[NveJniFrame.headerLen(activeTables) - 1];
+        c.eq(NativeRuntime.acquireScene(h, shortHeader, new ByteBuffer[NveJniFrame.slabsLen(activeTables)]),
+                NveRuntimeAbi.STATUS_INVALID_ARG, "a header one word short of headerLen(tableCount)");
+        c.eq((int) shortHeader[NveJniFrame.H_TABLE_COUNT], activeTables,
+                "short acquireScene reports required tableCount in header[H_TABLE_COUNT]");
+        c.eq(NativeRuntime.acquireScene(h, new long[NveJniFrame.headerLen(activeTables)],
+                        new ByteBuffer[NveJniFrame.slabsLen(activeTables) - 1]),
+                NveRuntimeAbi.STATUS_INVALID_ARG, "a slabs array one slot short of slabsLen(tableCount)");
         threadAffinity(c, h);
         c.eq(NativeRuntime.destroy(h), NveRuntimeAbi.STATUS_OK, "destroy on the owner thread");
+    }
+
+    /**
+     * Exercises compact JNI frame arrays and `table_count` transitions `0 -> N -> M (< N) -> N`
+     * under `-Xcheck:jni`, ensuring stale `GlobalRef`s are released unconditionally on shrink and
+     * full-size arrays clear stale trailing Java `slabs` slots to `null`.
+     */
+    static void compactArraysAndTableCountShrink(Expect c, Fixtures fx) throws Exception {
+        final long h = NativeRuntime.create(99, 360f, 800f, 1f);
+        c.that(h != 0L, "compact create");
+        final SceneReader reader = new SceneReader();
+        try {
+            // 1. table_count = 0 (fresh surface before any frame) with exact compact arrays.
+            final long[] h0 = new long[NveJniFrame.headerLen(0)];
+            final ByteBuffer[] s0 = new ByteBuffer[NveJniFrame.slabsLen(0)];
+            c.eq(NativeRuntime.acquireScene(h, h0, s0), NveRuntimeAbi.STATUS_OK, "acquire compact 0 tables");
+            reader.attach(h0, s0);
+            c.eq(reader.tableCount(), 0, "initial tableCount is 0");
+            reader.detach();
+            NativeRuntime.releaseScene(h);
+
+            // 2. 0 -> N: submit rich `showcase_1.nve2` keyframe.
+            final ByteBuffer rich = fx.frame("showcase_1.nve2");
+            c.eq(NativeRuntime.submitFrame(h, rich, rich.remaining()), 0, "submit rich keyframe");
+            // Undersized compact probe reports exact needed tableCount N.
+            c.eq(NativeRuntime.acquireScene(h, h0, s0), NveRuntimeAbi.STATUS_INVALID_ARG, "0-table arrays too short for N");
+            final int nTables = (int) h0[NveJniFrame.H_TABLE_COUNT];
+            c.that(nTables >= 4, "rich fixture publishes multiple tables: " + nTables);
+
+            final long[] hN = new long[NveJniFrame.headerLen(nTables)];
+            final ByteBuffer[] sN = new ByteBuffer[NveJniFrame.slabsLen(nTables)];
+            c.eq(NativeRuntime.acquireScene(h, hN, sN), NveRuntimeAbi.STATUS_OK, "acquire compact N tables");
+            reader.attach(hN, sN);
+            c.eq(reader.tableCount(), nTables, "compact N tableCount");
+            c.that(reader.findTable(NveTables.Text.KEY) != null, "compact N has Text");
+            reader.detach();
+            NativeRuntime.releaseScene(h);
+
+            // 3. N -> M (< N): submit minimal `hot_v1.nve2` keyframe with compact M-sized arrays.
+            final ByteBuffer small = fx.frame("hot_v1.nve2");
+            c.eq(NativeRuntime.submitFrame(h, small, small.remaining()), 0, "submit small keyframe");
+            c.eq(NativeRuntime.acquireScene(h, h0, s0), NveRuntimeAbi.STATUS_INVALID_ARG, "0-table arrays too short for M");
+            final int mTables = (int) h0[NveJniFrame.H_TABLE_COUNT];
+            c.that(mTables > 0 && mTables < nTables, "small fixture shrinks tableCount (" + mTables + " < " + nTables + ")");
+
+            final long[] hM = new long[NveJniFrame.headerLen(mTables)];
+            final ByteBuffer[] sM = new ByteBuffer[NveJniFrame.slabsLen(mTables)];
+            c.eq(NativeRuntime.acquireScene(h, hM, sM), NveRuntimeAbi.STATUS_OK, "acquire compact M tables after shrink");
+            reader.attach(hM, sM);
+            c.eq(reader.tableCount(), mTables, "compact M tableCount");
+            reader.detach();
+            NativeRuntime.releaseScene(h);
+
+            // 4. M -> N: grow back to rich `showcase_1.nve2` with compact N-sized arrays.
+            c.eq(NativeRuntime.submitFrame(h, rich, rich.remaining()), 0, "re-submit rich keyframe");
+            c.eq(NativeRuntime.acquireScene(h, hN, sN), NveRuntimeAbi.STATUS_OK, "acquire compact N tables after regrow");
+            reader.attach(hN, sN);
+            c.eq(reader.tableCount(), nTables, "regrown compact N tableCount");
+            reader.detach();
+            NativeRuntime.releaseScene(h);
+
+            // 5. Full-size arrays across N -> M must null out stale trailing table slots in Java `slabs`.
+            final long[] hFull = new long[NveJniFrame.HEADER_LEN];
+            final ByteBuffer[] sFull = new ByteBuffer[NveJniFrame.SLABS_LEN];
+            c.eq(NativeRuntime.acquireScene(h, hFull, sFull), NveRuntimeAbi.STATUS_OK, "acquire full N");
+            NativeRuntime.releaseScene(h);
+            c.eq(NativeRuntime.submitFrame(h, small, small.remaining()), 0, "shrink with full arrays");
+            c.eq(NativeRuntime.acquireScene(h, hFull, sFull), NveRuntimeAbi.STATUS_OK, "acquire full M");
+            for (int slot = NveJniFrame.slabsLen(mTables); slot < NveJniFrame.slabsLen(nTables); slot++) {
+                c.that(sFull[slot] == null, "stale full-array slab slot " + slot + " cleared to null on shrink");
+            }
+            reader.attach(hFull, sFull);
+            c.eq(reader.tableCount(), mTables, "full M tableCount");
+            reader.detach();
+            NativeRuntime.releaseScene(h);
+        } finally {
+            reader.detach();
+            c.eq(NativeRuntime.destroy(h), NveRuntimeAbi.STATUS_OK, "compact destroy");
+        }
     }
 
     /** `destroy` from another thread is refused (the surface is not freed under its owner). */

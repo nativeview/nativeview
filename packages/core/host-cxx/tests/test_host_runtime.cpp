@@ -714,10 +714,66 @@ void test_scroll_and_link_priority_zero_modifiers() {
   CHECK(scroll_link.scrollable() && aria_role(scroll_link) == NVE_ARIA_ROLE_LINK);
 }
 
+void test_aria_role_precedence_all_combinations() {
+  // Exhaustive 2^5 parity test matching canonical Rust `nve_tables::semantics::resolve_node_role`:
+  // TextInput > Link > Image > Scroll > TextContent > Press(Button) > None.
+  Harness h;
+  CHECK(h.host != nullptr);
+  if (!h.host) return;
+  Nve2Writer& w = h.w;
+  w.create(1u);
+  std::vector<uint32_t> kids;
+  // Nodes 2..33 cover all 32 bitmasks of (bit0=TextInput, bit1=Link, bit2=Image, bit3=Scroll, bit4=TextContent).
+  for (uint32_t mask = 0u; mask < 32u; ++mask) {
+    const uint32_t id = 2u + mask;
+    w.create(id);
+    kids.push_back(id);
+    if ((mask & 1u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "v"));
+    if ((mask & 2u) != 0u) CHECK(w.set_str(id, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://nve.dev"));
+    if ((mask & 4u) != 0u) w.attach(id, NVE_TABLE_IMAGE_DESC);
+    if ((mask & 8u) != 0u) w.attach(id, NVE_TABLE_SCROLL_DESC);
+    if ((mask & 16u) != 0u) CHECK(w.set_str(id, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "hello"));
+  }
+  // Node 34: Link + Search TextInput -> SEARCH_BOX.
+  w.create(34u);
+  kids.push_back(34u);
+  CHECK(w.set_str(34u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://search.dev"));
+  CHECK(w.set(34u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_INPUT_KIND, NVE_INPUT_KIND_SEARCH));
+  // Node 35: Explicit ARIA role beats everything (TextInput + Link + explicit CHECKBOX -> CHECKBOX).
+  w.create(35u);
+  kids.push_back(35u);
+  CHECK(w.set_str(35u, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "x"));
+  CHECK(w.set_str(35u, NVE_TABLE_LINK_DESC, NVE_TABLE_LINK_HREF, "https://x.dev"));
+  CHECK(w.set(35u, NVE_TABLE_ACCESSIBILITY_DESC, NVE_TABLE_ACCESSIBILITY_ROLE, NVE_ARIA_ROLE_CHECKBOX));
+
+  w.set_children(1u, kids);
+  CHECK(h.submit());
+  auto g = h.host->runtime().acquire_scene();
+  CHECK(g.has_value());
+  if (!g) return;
+  const SceneReader& scene = g->reader();
+  SceneTables t;
+  t.bind(scene);
+
+  for (uint32_t mask = 0u; mask < 32u; ++mask) {
+    const NodeData n = read_node(scene, t, 2u + mask, TextStyle{});
+    std::optional<uint8_t> expected;
+    if ((mask & 1u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT_BOX);
+    else if ((mask & 2u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_LINK);
+    else if ((mask & 4u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_IMAGE);
+    else if ((mask & 8u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_SCROLL_AREA);
+    else if ((mask & 16u) != 0u) expected = static_cast<uint8_t>(NVE_ARIA_ROLE_TEXT);
+    CHECK(aria_role(n) == expected);
+  }
+  CHECK(aria_role(read_node(scene, t, 34u, TextStyle{})) == static_cast<uint8_t>(NVE_ARIA_ROLE_SEARCH_BOX));
+  CHECK(aria_role(read_node(scene, t, 35u, TextStyle{})) == static_cast<uint8_t>(NVE_ARIA_ROLE_CHECKBOX));
+}
+
 int main() {
   test_event_bits();
   test_display_none_and_closed_overlay_are_hidden();
   test_scroll_and_link_priority_zero_modifiers();
+  test_aria_role_precedence_all_combinations();
   test_read_node_seals_floats();
   test_text_wrappers_are_containers();
   test_resource_codecs();

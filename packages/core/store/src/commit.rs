@@ -343,6 +343,11 @@ impl crate::store::NodeStore {
     /// `detached_owners` (from `TableChanges::detached`, live nodes that no longer carry the table)
     /// are sorted by raw `NodeId` and deduplicated per table inside `owners_buf` (which must live
     /// as long as `out` is read).
+    ///
+    /// `detached_owners` is an idempotent teardown signal: consumers must treat detaching an owner
+    /// that was never mounted as a no-op (e.g. a same-frame attach+detach on an existing live node
+    /// emits `detached_owners` on a direct store or merged `ChangeSet`, whereas an `NVE2` replica
+    /// that never observed the transient attach emits none).
     pub fn publish_table_views(
         &self,
         changes: &ChangeSet,

@@ -137,27 +137,22 @@ class BoundTable {
   }
   [[nodiscard]] const std::optional<TableReader>& reader() const noexcept { return reader_; }
 
-  /// Row of node `index`, if it has one (O(1)). A dense table stores a (zeroed) row at every
-  /// index, so there the node's `table_set` bit decides whether the row is the node's.
-  [[nodiscard]] std::optional<uint32_t> row_of(uint32_t index) const noexcept {
-    if (!reader_ || (!reader_->is_sparse() && !attached(index))) return std::nullopt;
+  /// Row of node `index` (using an already-loaded `row`), if attached (O(1) bitmask pre-check).
+  [[nodiscard]] std::optional<uint32_t> row_of(uint32_t index, const NveNodeRow& row) const noexcept {
+    if (!reader_) return std::nullopt;
+    const uint32_t s = reader_->slot();
+    if (s >= 128u || (row.table_set[s >> 5u] & (uint32_t{1} << (s & 31u))) == 0u) return std::nullopt;
     return reader_->row_of_node(index);
   }
-
+  [[nodiscard]] std::optional<uint32_t> row_of(uint32_t index) const noexcept { return index < node_rows_.size() ? row_of(index, node_rows_[index]) : std::nullopt; }
   [[nodiscard]] bool has(uint32_t index) const noexcept { return row_of(index).has_value(); }
-
-  /// Node `index`'s row, or the defaults when it has none.
-  [[nodiscard]] RowRef at(uint32_t index) const noexcept {
-    if (const std::optional<uint32_t> r = row_of(index)) return RowRef(&*reader_, *r, desc_);
-    return RowRef(nullptr, 0u, desc_);
+  [[nodiscard]] RowRef at(uint32_t index, const NveNodeRow& row) const noexcept {
+    const std::optional<uint32_t> r = row_of(index, row);
+    return r ? RowRef(&*reader_, *r, desc_) : RowRef(nullptr, 0u, desc_);
   }
+  [[nodiscard]] RowRef at(uint32_t index) const noexcept { return index < node_rows_.size() ? at(index, node_rows_[index]) : RowRef(nullptr, 0u, desc_); }
 
  private:
-  [[nodiscard]] bool attached(uint32_t index) const noexcept {
-    const uint32_t slot = reader_->slot();
-    if (index >= node_rows_.size() || slot >= 128u) return false;
-    return (node_rows_[index].table_set[slot >> 5u] & (uint32_t{1} << (slot & 31u))) != 0u;
-  }
 
   const NveTableDesc* desc_ = nullptr;
   std::optional<TableReader> reader_;

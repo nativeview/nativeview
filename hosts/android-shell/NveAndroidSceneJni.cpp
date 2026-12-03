@@ -27,9 +27,9 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_acquireScene(JNIEnv* env,
                                                                    jlongArray header, jobjectArray slabs) {
   AndroidSurface* s = owned_surface(handle);
   if (s == nullptr || header == nullptr || slabs == nullptr) return NVE_RUNTIME_INVALID_ARG;
-  if (static_cast<size_t>(env->GetArrayLength(header)) < frame::HEADER_LEN ||
-      static_cast<size_t>(env->GetArrayLength(slabs)) < frame::SLABS_LEN) {
-    s->last_error = "acquireScene needs NveJniFrame.HEADER_LEN / SLABS_LEN arrays";
+  if (static_cast<size_t>(env->GetArrayLength(header)) < frame::H_TABLES ||
+      static_cast<size_t>(env->GetArrayLength(slabs)) < frame::S_TABLES) {
+    s->last_error = "acquireScene needs at least NveJniFrame.H_TABLES / S_TABLES arrays";
     return NVE_RUNTIME_INVALID_ARG;
   }
   s->scene.reset();
@@ -48,11 +48,8 @@ JNIEXPORT jint JNICALL Java_dev_nve_host_NativeRuntime_acquireScene(JNIEnv* env,
     return NVE_RUNTIME_ERROR;
   }
   if (!s->frame_packer.pack(env, s->scene->reader(), s->scene->raw(), header, slabs)) {
-    // A partially filled `slabs` array may reference buffers of the cache: drop them all so the
-    // next acquire re-fills every slot from scratch.
     s->scene.reset();
-    s->frame_packer.reset_after_failure(env);
-    s->last_error = "acquireScene could not fill the packed frame arrays (wrong array type or out of memory)";
+    s->last_error = "acquireScene could not fill the packed frame arrays (short arrays, wrong type, or OOM)";
     return NVE_RUNTIME_INVALID_ARG;
   }
   s->last_error.clear();

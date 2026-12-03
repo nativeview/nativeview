@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "nve/generated/nve_jni_frame.generated.hpp"
 #include "nve/host/runtime_session.hpp"
 #include "nve/host/scene_reader.hpp"
 #include "nve/host/table_reader.hpp"
@@ -474,6 +475,47 @@ void test_scene_slab_counts_fit_the_address_space() {
   }
 }
 
+void test_table_count_transitions_and_compact_jni_frame_bounds() {
+  namespace jf = nve::jni_frame;
+  CHECK(jf::header_len(0u) == jf::H_TABLES);
+  CHECK(jf::slabs_len(0u) == jf::S_TABLES);
+  CHECK(jf::header_len(jf::MAX_TABLES) == jf::HEADER_LEN);
+  CHECK(jf::slabs_len(jf::MAX_TABLES) == jf::SLABS_LEN);
+
+  // Exercise `table_count` transitions `0 -> 2 -> 1 -> 2` through `SceneReader::open`.
+  SceneFixture fx;
+  const std::vector<uint32_t> rows2 = make_rows();
+  const std::array<uint32_t, 1> dirty1 = {1u};
+  const std::array<uint32_t, 1> detached1 = {2u};
+  const std::array<NveTableView, 2> two_tables = {
+      fx.tables[0],
+      NveTableView{Key64::of("nve.test.second").lo(), Key64::of("nve.test.second").hi(), 7u, 6u, 2u, 1u, 1u, 0u, 0u,
+                   0u, rows2.data(), nullptr, dirty1.data(), detached1.data(), nullptr, nullptr},
+  };
+  for (const uint32_t count : {0u, 2u, 1u, 2u}) {
+    NveSceneView v = fx.view();
+    v.table_count = count;
+    v.tables = count == 0u ? nullptr : two_tables.data();
+    SceneError err = SceneError::None;
+    const auto r = SceneReader::open(&v, kSchema, &err);
+    CHECK(r.has_value() && err == SceneError::None);
+    if (!r) continue;
+    CHECK(r->table_count() == count);
+    CHECK(jf::header_len(count) == jf::H_TABLES + count * jf::TABLE_HEADER_STRIDE);
+    CHECK(jf::slabs_len(count) == jf::S_TABLES + count * jf::TABLE_SLAB_STRIDE);
+    if (count == 2u) {
+      const auto second = r->find_table(Key64::of("nve.test.second"));
+      CHECK(second.has_value());
+      if (second) {
+        CHECK(second->dirty_owners().size() == 1u && second->dirty_owners()[0] == 1u);
+        CHECK(second->detached_owners().size() == 1u && second->detached_owners()[0] == 2u);
+      }
+    } else {
+      CHECK(!r->find_table(Key64::of("nve.test.second")).has_value());
+    }
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -482,6 +524,7 @@ int main() {
   test_hostile_specs_and_views();
   test_scene_slab_counts_fit_the_address_space();
   test_count_fits_with_32_bit_limits();
+  test_table_count_transitions_and_compact_jni_frame_bounds();
   test_scene_reader();
   test_scene_reader_rejects();
   test_scene_reader_paragraphs();

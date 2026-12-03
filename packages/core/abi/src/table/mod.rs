@@ -387,7 +387,11 @@ pub struct NveTableView {
     /// Generation-checked live `NodeId` owners whose row changed this frame (excludes swap-remove
     /// relocations).
     pub dirty_owners: *const crate::NodeId,
-    /// Generation-checked live `NodeId` owners that detached this table this frame.
+    /// Generation-checked live `NodeId` owners that detached this table this frame (and no longer
+    /// carry it at frame end). Idempotent teardown signal: consumers must treat detaching an owner
+    /// not currently mounted as a no-op (a same-frame attach+detach on an existing node may emit an
+    /// entry on a direct `NodeStore` or merged `ChangeSet`, while an `NVE2` replica that never saw
+    /// the transient attach suppresses it).
     pub detached_owners: *const crate::NodeId,
     /// Sparse tables: page of each `NVE_ROW_INDEX_PAGE_LEN` node indices, or
     /// `NVE_ROW_INDEX_NO_PAGE`. Null for dense tables (row = node index).

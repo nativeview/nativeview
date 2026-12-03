@@ -224,7 +224,7 @@ impl FrameTickHook for RemoveTransientAndEditPersistentHook {
 }
 
 #[test]
-fn app_create_then_hook_remove_cancels_cleanly_and_deduplicates_table_dirty_rows() {
+fn app_create_then_hook_remove_cancels_cleanly_and_deduplicates_table_dirty_owners() {
     let app = CreateInAppApp::new();
     let persistent = app.persistent;
     let mut rt = RuntimeBuilder::new()
@@ -256,7 +256,7 @@ fn app_create_then_hook_remove_cancels_cleanly_and_deduplicates_table_dirty_rows
         .expect("Visual table published");
     assert_eq!(
         vis.dirty_count, 1,
-        "duplicate Visual edits in app + hook must deduplicate to 1 dirty row"
+        "duplicate Visual edits in app + hook must deduplicate to 1 dirty owner"
     );
 }
 

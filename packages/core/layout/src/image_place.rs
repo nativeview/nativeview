@@ -436,10 +436,19 @@ mod unclipped_dest_rect_tests {
             unclipped_image_dest_rect(100.0, 100.0, 40.0, 20.0, ImageFit::ScaleDown),
             Some([30.0, 40.0, 40.0, 20.0])
         );
-        // Degenerate / non-finite dimensions return None.
+        // Degenerate, negative, non-finite, and overflow-to-infinity dimensions return None.
         assert_eq!(unclipped_image_dest_rect(0.0, 100.0, 50.0, 50.0, ImageFit::Cover), None);
         assert_eq!(unclipped_image_dest_rect(100.0, 100.0, 0.0, 50.0, ImageFit::Cover), None);
+        assert_eq!(unclipped_image_dest_rect(-10.0, 100.0, 50.0, 50.0, ImageFit::Cover), None);
+        assert_eq!(unclipped_image_dest_rect(100.0, -10.0, 50.0, 50.0, ImageFit::Contain), None);
+        assert_eq!(unclipped_image_dest_rect(100.0, 100.0, -50.0, 50.0, ImageFit::Fill), None);
+        assert_eq!(unclipped_image_dest_rect(100.0, 100.0, 50.0, -50.0, ImageFit::None), None);
         assert_eq!(unclipped_image_dest_rect(f32::NAN, 100.0, 50.0, 50.0, ImageFit::Cover), None);
         assert_eq!(unclipped_image_dest_rect(100.0, 100.0, f32::INFINITY, 50.0, ImageFit::None), None);
+        assert_eq!(unclipped_image_dest_rect(f32::NEG_INFINITY, 100.0, 50.0, 50.0, ImageFit::Cover), None);
+        assert_eq!(unclipped_image_dest_rect(100.0, 100.0, 50.0, f32::NEG_INFINITY, ImageFit::Contain), None);
+        // Overflow-to-infinity in scale ratio (`dw / nw` overflows f32::MAX).
+        assert_eq!(unclipped_image_dest_rect(f32::MAX, 100.0, 1e-30, 50.0, ImageFit::Cover), None);
+        assert_eq!(unclipped_image_dest_rect(f32::MAX, f32::MAX, 1e-30, 1e-30, ImageFit::Contain), None);
     }
 }

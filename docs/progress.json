@@ -173,13 +173,13 @@
         "id": "runtime",
         "level": "L2",
         "disposition": "keep-and-harden",
-        "summary": "Framework-agnostic SurfaceRuntime, shared-module C ABI (NveModuleHandle, atomic rt_module_reload, NVE_RUNTIME_FLAG_HEADLESS), single-source nve_wm_* C ABI, zero-alloc scene-fact table publisher, WakeBridge, FrameTickHook, lean RuntimeHostRouter, DirectEventHub, PairHostRpcBridge, Model A measure_surface, Frame0File save/boot, zero-copy NveSceneView v14 publisher, embedded ReconnectingWireClient, and 0-alloc steady-state tick guards."
+        "summary": "Framework-agnostic SurfaceRuntime, shared-module C ABI (NveModuleHandle, atomic rt_module_reload, NVE_RUNTIME_FLAG_HEADLESS), single-source nve_wm_* C ABI, zero-alloc scene-fact table publisher, WakeBridge, FrameTickHook, lean RuntimeHostRouter, DirectEventHub, PairHostRpcBridge, Model A measure_surface, Frame0File save/boot, zero-copy NveSceneView v15 publisher, embedded ReconnectingWireClient, and 0-alloc steady-state tick guards."
       },
       {
         "id": "store",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Data-oriented first-fit bit-packed word-table NodeStore, inherited tables, per-table EventSet, OptWord/WideOpt/GridLine, StrArena, SpanPool, FlatResource ResourceStore, RowPatch, RealizationOrder, branchless Transaction/ChangeSet, NVE2 v2 codec, TableEventBus, and CountingAlloc + Criterion guards."
+        "summary": "Data-oriented first-fit bit-packed word-table NodeStore, inherited tables, per-table EventSet, OptWord/WideOpt/GridLine, StrArena, SpanPool, FlatResource ResourceStore, RowPatch, RealizationOrder, branchless Transaction/ChangeSet, NVE2 v3 codec, TableEventBus, and CountingAlloc + Criterion guards."
       },
       {
         "id": "tables",
@@ -200,7 +200,7 @@
         "id": "wire-core",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Sans-I/O NveWireFrame v2 framing (Rpc/Push channels, capability flags), canonical LE HostRpcMsg remote host-capability sub-protocol, NveTimelineArchive, NVE2 v2 keyframe framing, and XXH64 integrity unified on nve-codec."
+        "summary": "Sans-I/O NveWireFrame v2 framing (Rpc/Push channels, capability flags), canonical LE HostRpcMsg remote host-capability sub-protocol, NveTimelineArchive, NVE2 v3 keyframe framing, and XXH64 integrity unified on nve-codec."
       }
     ],
     "backends": [
@@ -951,7 +951,7 @@
         "id": "host-fixtures",
         "level": "L2",
         "disposition": "keep",
-        "summary": "Deterministic NVE2/NVEV v2/resource fixture generator plus EchoApp and DirectOsProbeApp exercising Direct-FFI OS modules end-to-end across libnve_runtime v14 for all native host test suites."
+        "summary": "Deterministic NVE2 v3/NVEV v2/resource fixture generator plus EchoApp and DirectOsProbeApp exercising Direct-FFI OS modules end-to-end across libnve_runtime v15 for all native host test suites."
       },
       {
         "id": "progress-schema",

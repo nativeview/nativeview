@@ -82,8 +82,16 @@ class JniFramePacker {
     if (env == nullptr || header == nullptr || slabs == nullptr || v.table_count > frame::MAX_TABLES) return false;
     const size_t header_words = frame::header_len(v.table_count);
     const size_t active_slabs = frame::slabs_len(v.table_count);
+    const size_t header_len = static_cast<size_t>(env->GetArrayLength(header));
     const size_t slabs_len = static_cast<size_t>(env->GetArrayLength(slabs));
-    if (static_cast<size_t>(env->GetArrayLength(header)) < header_words || slabs_len < active_slabs) return false;
+    if (header_len < header_words || slabs_len < active_slabs) {
+      if (header_len >= frame::H_TABLES) {
+        const jlong needed = static_cast<jlong>(v.table_count);
+        env->SetLongArrayRegion(header, static_cast<jsize>(frame::H_TABLE_COUNT), 1, &needed);
+        (void)clear_exception(env);
+      }
+      return false;
+    }
     auto fail = [&]() noexcept { reset_after_failure(env); return false; };
     if (header_buf_.size() < header_words) header_buf_.resize(header_words);
     if (slabs_.size() < active_slabs) slabs_.resize(active_slabs);
@@ -154,12 +162,15 @@ class JniFramePacker {
           set_slab(env, slabs, base + frame::TS_ROW_INDEX_PAGES, tv.row_index_pages, page_words * word);
       if (!ok) return fail();
     }
-    // Only tables that disappeared since the previous frame still hold stale buffers.
-    const size_t stale_end = std::min(slabs_len, frame::slabs_len(prev_table_count_));
+    // Release cached GlobalRefs for disappeared tables unconditionally (even on compact `slabs`),
+    // and null out stale Java array entries that exist within `slabs_len`.
+    const size_t stale_end = std::min(std::max(slabs_.size(), slabs_len), frame::slabs_len(prev_table_count_));
     for (size_t slot = active_slabs; slot < stale_end; ++slot) {
       if (slot < slabs_.size()) slabs_[slot].release(env);
-      env->SetObjectArrayElement(slabs, static_cast<jsize>(slot), nullptr);
-      if (clear_exception(env)) return fail();
+      if (slot < slabs_len) {
+        env->SetObjectArrayElement(slabs, static_cast<jsize>(slot), nullptr);
+        if (clear_exception(env)) return fail();
+      }
     }
     prev_table_count_ = v.table_count;
     env->SetLongArrayRegion(header, 0, static_cast<jsize>(header_words), h);

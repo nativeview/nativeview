@@ -12,6 +12,82 @@ use crate::table::TableSlot;
 
 use super::{pad4, Op, HEADER_WORDS, MAGIC, VERSION};
 
+/// Raw descriptor payload for one `NVE2` `Op::DeclareTables` entry.
+///
+/// Shared by [`WireEncoder`] and test/tool suites so `Op::DeclareTables` wire framing has a single
+/// source of truth across the workspace.
+#[derive(Debug, Clone, Copy)]
+pub struct DeclareTableWire<'a> {
+    pub key: nve_abi::table::TableKey,
+    pub schema_hash: u64,
+    pub wire_slot: u8,
+    pub storage: u8,
+    pub flags: u8,
+    pub words: u8,
+    pub str_words: u32,
+    pub resource_words: u32,
+    pub realization_priority: u32,
+    pub defaults: &'a [u32],
+    pub word_effects: &'a [u8],
+    pub name: &'a str,
+}
+
+impl<'a> DeclareTableWire<'a> {
+    /// Builds a wire entry from a compiled [`nve_abi::table::TableDesc`], stripping process-local
+    /// `HOST_SLOT` bits identically to [`WireEncoder`].
+    #[inline]
+    pub fn from_desc(wire_slot: u8, desc: &'a nve_abi::table::TableDesc) -> Self {
+        Self {
+            key: desc.key,
+            schema_hash: desc.schema_hash,
+            wire_slot,
+            storage: desc.storage as u8,
+            flags: desc.flags & !table_flags::HOST_SLOT,
+            words: desc.defaults.len() as u8,
+            str_words: desc.str_words,
+            resource_words: desc.resource_words,
+            realization_priority: desc.realization_priority as u32,
+            defaults: desc.defaults,
+            word_effects: desc.word_effects,
+            name: desc.name,
+        }
+    }
+
+    /// Appends this `Op::DeclareTables` entry (4-byte padded) to `out`.
+    pub fn encode(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.key.lo().to_le_bytes());
+        out.extend_from_slice(&self.key.hi().to_le_bytes());
+        out.extend_from_slice(&(self.schema_hash as u32).to_le_bytes());
+        out.extend_from_slice(&((self.schema_hash >> 32) as u32).to_le_bytes());
+        let packed = self.wire_slot as u32
+            | (self.storage as u32) << 8
+            | (self.flags as u32) << 16
+            | (self.words as u32) << 24;
+        out.extend_from_slice(&packed.to_le_bytes());
+        out.extend_from_slice(&self.str_words.to_le_bytes());
+        out.extend_from_slice(&self.resource_words.to_le_bytes());
+        out.extend_from_slice(&self.realization_priority.to_le_bytes());
+        for &v in self.defaults {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        out.extend_from_slice(self.word_effects);
+        out.resize(pad4(out.len()), 0);
+        out.extend_from_slice(&(self.name.len() as u32).to_le_bytes());
+        out.extend_from_slice(self.name.as_bytes());
+        out.resize(pad4(out.len()), 0);
+    }
+}
+
+/// Appends one canonical `Op::DeclareTables` entry for `desc` at `wire_slot` to `out`.
+#[inline]
+pub fn encode_declare_table_entry(
+    out: &mut Vec<u8>,
+    wire_slot: u8,
+    desc: &nve_abi::table::TableDesc,
+) {
+    DeclareTableWire::from_desc(wire_slot, desc).encode(out);
+}
+
 /// Sender-side session state: declared table bitmask plus reusable topological-sort scratch
 /// buffers (zero steady-state allocations when encoding nested resources).
 #[derive(Debug, Default, Clone)]
@@ -241,67 +317,25 @@ impl WireEncoder {
         if !to_declare.is_empty() {
             w.begin(Op::DeclareTables, 0, to_declare.len() as u32);
             for (wire_slot, local_slot) in to_declare {
-                let (
-                    key,
-                    schema_hash,
-                    storage,
-                    flags,
-                    realization_priority,
-                    str_w,
-                    res_w,
-                    defaults,
-                    word_effects,
-                    name,
-                ) = if let Some(m) = store.table_meta(local_slot) {
-                    (
-                        m.key(),
-                        m.schema_hash(),
-                        m.storage(),
-                        m.flags() & !table_flags::HOST_SLOT,
-                        m.realization_priority(),
-                        m.str_words(),
-                        m.resource_words(),
-                        m.defaults(),
-                        m.word_effects(),
-                        m.name(),
-                    )
+                let entry = if let Some(m) = store.table_meta(local_slot) {
+                    DeclareTableWire {
+                        key: m.key(),
+                        schema_hash: m.schema_hash(),
+                        wire_slot,
+                        storage: m.storage() as u8,
+                        flags: m.flags() & !table_flags::HOST_SLOT,
+                        words: m.defaults().len() as u8,
+                        str_words: m.str_words(),
+                        resource_words: m.resource_words(),
+                        realization_priority: m.realization_priority() as u32,
+                        defaults: m.defaults(),
+                        word_effects: m.word_effects(),
+                        name: m.name(),
+                    }
                 } else {
-                    let d = crate::table::desc(local_slot);
-                    (
-                        d.key,
-                        d.schema_hash,
-                        d.storage,
-                        d.flags & !table_flags::HOST_SLOT,
-                        d.realization_priority,
-                        d.str_words,
-                        d.resource_words,
-                        d.defaults,
-                        d.word_effects,
-                        d.name,
-                    )
+                    DeclareTableWire::from_desc(wire_slot, crate::table::desc(local_slot))
                 };
-                w.u32(key.lo());
-                w.u32(key.hi());
-                w.u32(schema_hash as u32);
-                w.u32((schema_hash >> 32) as u32);
-                w.u32(
-                    wire_slot as u32
-                        | (storage as u32) << 8
-                        | (flags as u32) << 16
-                        | (defaults.len() as u32) << 24,
-                );
-                w.u32(str_w);
-                w.u32(res_w);
-                w.u32(realization_priority as u32);
-                for &v in defaults {
-                    w.u32(v);
-                }
-                for &e in word_effects {
-                    w.out.push(e);
-                }
-                w.out.resize(pad4(w.out.len()), 0);
-                w.u32(name.len() as u32);
-                w.bytes(name.as_bytes());
+                entry.encode(w.out);
             }
             w.end();
             self.declared |= declared_now;

@@ -348,3 +348,49 @@ fn derive_nve_table_emits_no_inherit_mask_nonzero_generic_and_delim_none_paths()
     assert!(out.contains("opt_nz_u16_to_word(__NVE_DEF_1_LINES)"), "got:\n{out}");
     assert!(out.contains("0x7F80_0000"), "missing const finiteness guard:\n{out}");
 }
+
+#[test]
+fn derive_nve_table_priority_attribute_validates_bounds_syntax_and_duplicates() {
+    for p in [0u8, 10, 110, 255] {
+        let src = format!(
+            r#"#[nve_table(name = "t.prio_{p}", storage = "sparse", priority = {p})]
+               pub struct P {{ #[effect(paint)] pub x: u32 }}"#
+        );
+        let out = derive_tokens(&lex(&src)).unwrap_or_else(|e| panic!("priority={p} failed: {e}"));
+        assert!(
+            out.contains(&format!("realization_priority: {p},")),
+            "expected realization_priority: {p} in:\n{out}"
+        );
+    }
+
+    let invalid_cases = [
+        (
+            r#"#[nve_table(name = "t.oob", priority = 256)] struct T { #[effect(paint)] x: u32 }"#,
+            "0..=255",
+        ),
+        (
+            r#"#[nve_table(name = "t.str", priority = "high")] struct T { #[effect(paint)] x: u32 }"#,
+            "invalid integer",
+        ),
+        (
+            r#"#[nve_table(name = "t.ident", priority = foo)] struct T { #[effect(paint)] x: u32 }"#,
+            "integer literal",
+        ),
+        (
+            r#"#[nve_table(name = "t.dup", priority = 10, priority = 20)] struct T { #[effect(paint)] x: u32 }"#,
+            "duplicate `priority` key",
+        ),
+        (
+            r#"#[nve_table(name = "t.eq", priority 10)] struct T { #[effect(paint)] x: u32 }"#,
+            "expected `=`",
+        ),
+    ];
+    for (src, needle) in invalid_cases {
+        let err = derive_tokens(&lex(src))
+            .expect_err(&format!("expected error containing `{needle}` for `{src}`"));
+        assert!(
+            err.contains(needle),
+            "expected error containing `{needle}`, got `{err}` for `{src}`"
+        );
+    }
+}

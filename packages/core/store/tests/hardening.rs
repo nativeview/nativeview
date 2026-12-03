@@ -225,20 +225,21 @@ fn declare_tables_dynamic_does_not_pollute_global_registry() {
 
     // Op::DeclareTables: 1 entry with unknown key, 1 word, 0 str_words, 0 res_words
     let mut body = Vec::new();
-    body.extend_from_slice(&(dyn_key.0 as u32).to_le_bytes());
-    body.extend_from_slice(&((dyn_key.0 >> 32) as u32).to_le_bytes());
-    body.extend_from_slice(&0x11u32.to_le_bytes()); // schema_hash lo
-    body.extend_from_slice(&0u32.to_le_bytes()); // schema_hash hi
-    let packed = 1u32 << 24; // wire_slot=0, dense, flags=0, words=1
-    body.extend_from_slice(&packed.to_le_bytes());
-    body.extend_from_slice(&0u32.to_le_bytes()); // str_words
-    body.extend_from_slice(&0u32.to_le_bytes()); // resource_words
-    body.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
-    body.extend_from_slice(&0u32.to_le_bytes()); // default[0]
-    body.extend_from_slice(&[1, 0, 0, 0]); // effects (1 byte + 3 pad)
-    let name = b"dyn.test";
-    body.extend_from_slice(&(name.len() as u32).to_le_bytes());
-    body.extend_from_slice(name);
+    nve_store::wire::DeclareTableWire {
+        key: dyn_key,
+        schema_hash: 0x11,
+        wire_slot: 0,
+        storage: 0, // dense
+        flags: 0,
+        words: 1,
+        str_words: 0,
+        resource_words: 0,
+        realization_priority: 0,
+        defaults: &[0],
+        word_effects: &[1],
+        name: "dyn.test",
+    }
+    .encode(&mut body);
     let buf = build_single_op_frame(Op::DeclareTables as u8, 0, 1, &body);
 
     let mut replica = NodeStore::replica();
@@ -430,25 +431,23 @@ fn dynamic_table_cap_disjoint_from_lazy_static_str_table() {
 
     let build_decl = |idx: usize| {
         let dyn_key = Key64(0x9900_0000_0000_0000u64 + idx as u64);
-        let mut body = Vec::new();
-        body.extend_from_slice(&(dyn_key.0 as u32).to_le_bytes());
-        body.extend_from_slice(&((dyn_key.0 >> 32) as u32).to_le_bytes());
-        body.extend_from_slice(&(0x100u32 + idx as u32).to_le_bytes());
-        body.extend_from_slice(&0u32.to_le_bytes());
-        let packed = (idx as u32) | (1u32 << 24); // wire_slot=idx, dense, flags=0, words=1
-        body.extend_from_slice(&packed.to_le_bytes());
-        body.extend_from_slice(&0u32.to_le_bytes()); // str_words
-        body.extend_from_slice(&0u32.to_le_bytes()); // resource_words
-        body.extend_from_slice(&0u32.to_le_bytes()); // realization_priority
-        body.extend_from_slice(&0u32.to_le_bytes()); // default[0]
-        body.extend_from_slice(&[1, 0, 0, 0]); // word_effects
         let name = format!("dyn.cap.{idx:02}");
-        let nb = name.as_bytes();
-        body.extend_from_slice(&(nb.len() as u32).to_le_bytes());
-        body.extend_from_slice(nb);
-        while !body.len().is_multiple_of(4) {
-            body.push(0);
+        let mut body = Vec::new();
+        nve_store::wire::DeclareTableWire {
+            key: dyn_key,
+            schema_hash: 0x100 + idx as u64,
+            wire_slot: idx as u8,
+            storage: 0, // dense
+            flags: 0,
+            words: 1,
+            str_words: 0,
+            resource_words: 0,
+            realization_priority: 0,
+            defaults: &[0],
+            word_effects: &[1],
+            name: &name,
         }
+        .encode(&mut body);
         build_single_op_frame(Op::DeclareTables as u8, 0, 1, &body)
     };
 
