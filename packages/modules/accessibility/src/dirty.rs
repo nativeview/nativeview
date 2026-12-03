@@ -4,8 +4,8 @@
 use nve_abi::table::effect;
 use nve_store::{ChangeSet, NodeId, NodeStore, NveTable, TableSlot};
 use nve_tables::tables::{
-    Accessibility, DebugId, Image, Interaction, Link, Overlay, Scroll, TextContent, TextInput,
-    Transform,
+    Accessibility, DebugId, Image, Interaction, Link, Overlay, Scroll, TableSemantics, TextContent,
+    TextInput, Transform,
 };
 
 /// O(1) dense epoch mark counter replacing per-frame `HashSet` allocations.
@@ -31,9 +31,10 @@ impl MarkEpoch {
 
 /// Single source of truth for non-structural tables eligible for O(dirty) targeted AccessKit sync.
 #[inline]
-fn a11y_targeted_slots() -> [TableSlot; 8] {
+fn a11y_targeted_slots() -> [TableSlot; 9] {
     [
         Accessibility::slot(),
+        TableSemantics::slot(),
         TextContent::slot(),
         TextInput::slot(),
         Interaction::slot(),

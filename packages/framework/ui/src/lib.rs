@@ -59,8 +59,11 @@ pub use components::{
     IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets, ListOption,
     Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider, SliderKeyStep,
     SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList, TabPanel,
-    TabTrigger, TabsRoot, TooltipTrigger, TooltipTriggerContext, UiError, UiErrorReport, ZStack,
+    TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
+    TableHeaderScope, TableRow, TabsRoot, TooltipTrigger, TooltipTriggerContext, UiError,
+    UiErrorReport, ZStack,
 };
+pub use nve_tables::tables::TableSortDirection;
 pub use typeahead::{
     is_typeahead_key, starts_with_unicode_ci, TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS,
 };
@@ -146,9 +149,11 @@ pub mod prelude {
         GaugeStyle, IconButton, Input, KeyboardAvoidingView, KeyboardInsetFlags, KeyboardInsets,
         ListOption, Progress, RadioGroup, RangeSlider, Row, ScaledRow, Separator, Slider,
         SliderRange, Spacer, SplitBound, SplitPane, SplitPaneState, Stack, Switch, TabList,
-        TabPanel, TabTrigger, TabsRoot, TooltipTrigger, TooltipTriggerContext, UiError,
-        UiErrorReport, ZStack,
+        TabPanel, TabTrigger, Table, TableAlign, TableBody, TableCell, TableFoot, TableHead,
+        TableHeaderCell, TableHeaderScope, TableRow, TabsRoot, TooltipTrigger,
+        TooltipTriggerContext, UiError, UiErrorReport, ZStack,
     };
+    pub use nve_tables::tables::TableSortDirection;
     pub use crate::typeahead::{TypeaheadBuffer, DEFAULT_TYPEAHEAD_TIMEOUT_MS};
     pub use nve_dioxus::{AutofillHint, InputMode};
     pub use crate::focus::{

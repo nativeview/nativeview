@@ -188,7 +188,7 @@ pub const FOSTER_PARENT_TRAP_TAGS: &[&str] = &["table", "tbody", "thead", "tfoot
 /// HTML void elements NVE can emit (no content, no end tag).
 #[inline]
 pub fn is_void_html_tag(tag: &str) -> bool {
-    matches!(tag, "img" | "input" | "br" | "hr" | "meta" | "link")
+    matches!(tag, "img" | "input" | "br" | "hr" | "meta" | "link" | "col")
 }
 
 /// Appends the end tag `</tag>`.

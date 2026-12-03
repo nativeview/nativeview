@@ -117,6 +117,10 @@ name = "theme_toast_style_tests"
 required-features = ["overlays"]
 
 [[test]]
+name = "table_component_tests"
+required-features = ["web-html"]
+
+[[test]]
 name = "ui_components_tests"
 required-features = ["overlays", "virtual-list", "web-html"]
 

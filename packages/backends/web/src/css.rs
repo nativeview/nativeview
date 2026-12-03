@@ -60,11 +60,12 @@ pub const NVE_BASE_RESET_CSS: &str = concat!(
     ":where(dialog.nve,.nve[popover]){margin:0;padding:0;border:none;background:transparent;color:inherit;inset:auto;max-width:none;max-height:none;overflow:visible}",
     ":where(input.nve,textarea.nve){font-family:inherit;color:inherit;background:transparent;border:none;outline:none}",
     ":where(table.nve){display:table;border-collapse:collapse;border-style:hidden}",
-    ":where(thead.nve){display:table-header-group}",
-    ":where(tbody.nve){display:table-row-group}",
+    ":where(caption.nve){display:table-caption;caption-side:top;text-align:left}",
+    ":where(colgroup.nve){display:table-column-group}:where(col.nve){display:table-column}",
+    ":where(thead.nve){display:table-header-group}:where(tbody.nve){display:table-row-group}:where(tfoot.nve){display:table-footer-group}",
     ":where(tr.nve){display:table-row}",
-    ":where(th.nve,td.nve){display:table-cell;vertical-align:top;width:auto}",
-    ":where(th.nve){text-align:left}",
+    ":where(th.nve,td.nve){display:table-cell;vertical-align:top;width:auto}:where(th.nve){text-align:left}",
+    ":where([data-nve-numeric]){font-variant-numeric:tabular-nums}",
     // Tier-1 Forced Colors defaults inside `@layer nve-base`: system COLORS only, never border
     // width/style, so toggling forced colors never changes geometry. Components that must stay
     // outlined reserve their own (transparent) border, which these rules then paint.

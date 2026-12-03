@@ -103,6 +103,7 @@ use nve_store::{ChangeSet, NodeStore};
 
 pub use aria::{
     visit_accessibility_attrs, visit_aria_attrs_scoped, ALL_ACCESSIBILITY_ATTRS,
+    ALL_TABLE_SEMANTICS_ATTRS,
 };
 pub use css::{
     canonical_f32_bits, write_compositor_css, write_store_node_css, write_store_node_css_scoped,

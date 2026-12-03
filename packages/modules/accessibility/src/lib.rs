@@ -10,6 +10,7 @@ mod inline;
 pub mod node_build;
 pub mod overlay;
 pub mod role;
+mod table_semantics;
 pub mod tree;
 
 pub use action::{

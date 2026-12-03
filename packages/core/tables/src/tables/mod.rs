@@ -14,6 +14,7 @@ pub mod media;
 pub mod overlay;
 pub mod resources;
 pub mod shortcuts;
+pub mod table_semantics;
 pub mod visual;
 
 #[cfg(test)]
@@ -54,6 +55,9 @@ pub use resources::{
     MAX_SHORTCUT_BINDINGS,
 };
 pub use shortcuts::{Shortcuts, ShortcutsMut, ShortcutsRef};
+pub use table_semantics::{
+    AriaSortDirection, TableSemantics, TableSemanticsMut, TableSemanticsRef, TableSortDirection,
+};
 pub use visual::{
     FontStyle, Isolation, OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowWrap, Responsive,
     ResponsiveMut, ResponsiveRef, TextAlign, TextContent, TextContentMut, TextContentRef,
@@ -100,6 +104,7 @@ define_core_tables!(
     Interaction,
     DragDrop,
     Accessibility,
+    TableSemantics,
     DebugId,
     StreamBoundary,
     Link,

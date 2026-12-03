@@ -14,15 +14,78 @@ use nve_backend_web::overlay_anchor::{
 use nve_backend_web::{
     find_capture_target_in_chain, is_ancestor_disabled, resolve_pointerdown_dispatch,
     visit_accessibility_attrs, write_compositor_css, write_store_node_css, WebBackend,
-    WebEventState, ALL_ACCESSIBILITY_ATTRS, NVE_BASE_RESET_CSS,
+    WebEventState, ALL_ACCESSIBILITY_ATTRS, ALL_TABLE_SEMANTICS_ATTRS, NVE_BASE_RESET_CSS,
 };
 use nve_engine::StoreBackend;
 use nve_store::{ChangeSet, NodeId, NodeStore, RowPatch};
 use nve_tables::tables::{
     register_core_tables, Accessibility, AriaAutoComplete, AriaHasPopup, AriaLive, AriaOrientation,
     AriaRelations, AriaRole, AriaTriState, DebugId, Interaction, Isolation, Layout, Overlay,
-    OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Position, Transform, Visual,
+    OverlayFlags, OverlayLayer, OverlayPlacement, PointerCaptureMode, Position, TableSemantics,
+    TableSortDirection, Transform, Visual,
 };
+
+#[test]
+fn table_semantics_attrs_emit_identically_in_visitor_and_ssr_without_accessibility_row() {
+    register_core_tables();
+    let mut store = NodeStore::new();
+    let mut changes = ChangeSet::default();
+    let (full, defaults) = {
+        let mut tx = store.tx();
+        let full = tx.create();
+        tx.edit::<TableSemantics>(full)
+            .row_count(12)
+            .col_count(5)
+            .row_index(3)
+            .col_index(2)
+            .row_span(2)
+            .col_span(4)
+            .sort(Some(TableSortDirection::Descending));
+
+        let defaults = tx.create();
+        tx.edit::<TableSemantics>(defaults)
+            .row_count(0)
+            .col_count(0)
+            .row_index(0)
+            .col_index(0)
+            .row_span(1)
+            .col_span(0)
+            .sort(None);
+
+        tx.set_children(NodeId::ROOT, &[full, defaults]);
+        tx.commit_into(&mut changes);
+        (full, defaults)
+    };
+
+    let mut visited = BTreeMap::new();
+    visit_accessibility_attrs(&store, full, |name, val| {
+        visited.insert(name, val.to_owned());
+    });
+    assert_eq!(visited.len(), ALL_TABLE_SEMANTICS_ATTRS.len());
+    for (k, v) in [
+        ("aria-rowcount", "12"),
+        ("aria-colcount", "5"),
+        ("aria-rowindex", "3"),
+        ("aria-colindex", "2"),
+        ("aria-rowspan", "2"),
+        ("aria-colspan", "4"),
+        ("aria-sort", "descending"),
+    ] {
+        assert_eq!(visited.get(k).map(String::as_str), Some(v), "mismatch for {k}");
+    }
+
+    let mut empty_visited = Vec::new();
+    visit_accessibility_attrs(&store, defaults, |k, v| empty_visited.push((k, v.to_owned())));
+    assert!(empty_visited.is_empty(), "0/1/None defaults must omit attrs: {empty_visited:?}");
+
+    let mut backend = WebBackend::new();
+    backend.commit(&store, &changes).unwrap();
+    let ssr = backend.render_ssr(&store);
+    for (k, v) in &visited {
+        let needle = format!("{k}=\"{v}\"");
+        assert!(ssr.html.contains(&needle), "missing {needle} in SSR:\n{}", ssr.html);
+    }
+}
 
 #[test]
 fn all_21_accessibility_fields_emit_identically_in_visitor_and_ssr() {

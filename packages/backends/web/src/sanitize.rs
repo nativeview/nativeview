@@ -185,7 +185,7 @@ pub fn is_safe_web_attr(name: &str, value: &str) -> bool {
         "data-nve-next-up",
         "data-nve-next-down",
         "data-nve-next-left",
-        "data-nve-next-right",
+        "data-nve-next-right", "data-nve-numeric",
     ];
     if name.len() >= 9
         && name.as_bytes()[..9].eq_ignore_ascii_case(b"data-nve-")

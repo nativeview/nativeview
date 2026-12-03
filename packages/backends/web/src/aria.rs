@@ -6,6 +6,7 @@ use nve_abi::num::{write_f32, write_u64};
 use nve_store::{NodeId, NodeStore};
 use nve_tables::tables::{
     Accessibility, AriaAutoComplete, AriaHasPopup, AriaOrientation, AriaRelations, AriaTriState,
+    TableSemantics,
 };
 
 /// Canonical WAI-ARIA `aria-haspopup` attribute token.
@@ -50,31 +51,17 @@ const fn aria_autocomplete_str(v: AriaAutoComplete) -> &'static str {
 
 /// Exhaustive ordered list of every HTML attribute governed by the 22 fields of [`Accessibility`].
 pub const ALL_ACCESSIBILITY_ATTRS: [&str; 25] = [
-    "role",
-    "aria-level",
-    "aria-modal",
-    "aria-live",
-    "aria-orientation",
-    "aria-autocomplete",
-    "aria-haspopup",
-    "aria-checked",
-    "aria-selected",
-    "aria-expanded",
-    "aria-pressed",
-    "aria-hidden",
-    "aria-invalid",
-    "aria-multiselectable",
-    "aria-busy",
-    "aria-label",
-    "aria-description",
-    "aria-valuetext",
-    "aria-valuenow",
-    "aria-valuemin",
-    "aria-valuemax",
-    "aria-controls",
-    "aria-labelledby",
-    "aria-describedby",
-    "aria-activedescendant",
+    "role", "aria-level", "aria-modal", "aria-live", "aria-orientation",
+    "aria-autocomplete", "aria-haspopup", "aria-checked", "aria-selected", "aria-expanded",
+    "aria-pressed", "aria-hidden", "aria-invalid", "aria-multiselectable", "aria-busy",
+    "aria-label", "aria-description", "aria-valuetext", "aria-valuenow", "aria-valuemin",
+    "aria-valuemax", "aria-controls", "aria-labelledby", "aria-describedby", "aria-activedescendant",
+];
+
+/// Ordered list of HTML ARIA attributes governed by [`TableSemantics`].
+pub const ALL_TABLE_SEMANTICS_ATTRS: [&str; 7] = [
+    "aria-rowcount", "aria-colcount", "aria-rowindex", "aria-colindex",
+    "aria-rowspan", "aria-colspan", "aria-sort",
 ];
 
 /// Visits every present WAI-ARIA attribute for `id`'s [`Accessibility`] row (all 22 fields,
@@ -95,11 +82,9 @@ pub fn visit_aria_attrs_scoped(
     id_scope: Option<&str>,
     mut emit: impl FnMut(&'static str, &str),
 ) {
-    let Some(a11y) = store.try_row::<Accessibility>(id) else {
-        return;
-    };
     let mut num_buf = String::new();
 
+    if let Some(a11y) = store.try_row::<Accessibility>(id) {
     // 1. role
     if let Some(role) = a11y.role() {
         emit("role", role.as_aria_str());
@@ -212,6 +197,22 @@ pub fn visit_aria_attrs_scoped(
             }
         }
     }
+    }
+
+    if let Some(ts) = store.try_row::<TableSemantics>(id) {
+        let mut emit_u64 = |attr: &'static str, v: u64| {
+            num_buf.clear();
+            write_u64(&mut num_buf, v);
+            emit(attr, &num_buf);
+        };
+        for (attr, val) in [("aria-rowcount", ts.row_count()), ("aria-colcount", ts.col_count()), ("aria-rowindex", ts.row_index()), ("aria-colindex", ts.col_index())] {
+            if val > 0 { emit_u64(attr, u64::from(val)); }
+        }
+        for (attr, val) in [("aria-rowspan", ts.row_span()), ("aria-colspan", ts.col_span())] {
+            if val > 1 { emit_u64(attr, u64::from(val)); }
+        }
+        if let Some(sort) = ts.sort() { emit("aria-sort", sort.as_aria_str()); }
+    }
 }
 
 /// Returns `true` when stale core ARIA/interaction attribute `attr` may be removed from a live
@@ -224,13 +225,18 @@ pub(crate) fn should_remove_core_attr(attr: &str, plugin_attrs: &[(String, Strin
 /// attribute via [`visit_accessibility_attrs`] and removing stale attributes not owned by plugins.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn sync_accessibility_dom_attrs(store: &NodeStore, id: NodeId, el: &web_sys::Element, id_scope: Option<&str>, plugin_attrs: &[(String, String)]) {
-    let mut present_mask: u32 = 0;
+    let mut present_mask: u64 = 0;
+    let base_len = ALL_ACCESSIBILITY_ATTRS.len();
     visit_aria_attrs_scoped(store, id, id_scope, |name, val| {
-        if let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) { present_mask |= 1u32 << idx; }
+        if let Some(idx) = ALL_ACCESSIBILITY_ATTRS.iter().position(|&a| a == name) {
+            present_mask |= 1u64 << idx;
+        } else if let Some(idx) = ALL_TABLE_SEMANTICS_ATTRS.iter().position(|&a| a == name) {
+            present_mask |= 1u64 << (base_len + idx);
+        }
         if el.get_attribute(name).as_deref() != Some(val) { let _ = el.set_attribute(name, val); }
     });
-    for (idx, &attr) in ALL_ACCESSIBILITY_ATTRS.iter().enumerate() {
-        if (present_mask & (1u32 << idx)) == 0 && el.has_attribute(attr) && should_remove_core_attr(attr, plugin_attrs) {
+    for (idx, &attr) in ALL_ACCESSIBILITY_ATTRS.iter().chain(ALL_TABLE_SEMANTICS_ATTRS.iter()).enumerate() {
+        if (present_mask & (1u64 << idx)) == 0 && el.has_attribute(attr) && should_remove_core_attr(attr, plugin_attrs) {
             let _ = el.remove_attribute(attr);
         }
     }

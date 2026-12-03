@@ -7,10 +7,12 @@ use nve_mdx::{Block, ListItem, TableAlign};
 use crate::render::code_block::CodeBlockView;
 use crate::render::components::ComponentBlockView;
 use crate::render::directives::DirectiveBlockView;
-use nve_ui::{with_subtle_nav_states, Separator};
-use nve_web_html::SemanticElement;
+use nve_ui::{
+    with_subtle_nav_states, Separator, Table, TableAlign as UiTableAlign, TableBody, TableCell,
+    TableHead, TableHeaderCell, TableHeaderScope, TableRow,
+};
 
-use crate::render::{html_data_attrs, html_semantic};
+use crate::render::html_data_attrs;
 use crate::render::inlines::InlinesView;
 use crate::state::{navigate_to_target, use_docs_state};
 
@@ -269,23 +271,6 @@ fn ListView(ordered: bool, start: usize, items: Vec<ListItem>, scope_prefix: Str
     }
 }
 
-/// Shared flex sizing for table header and body cells on native Taffy/Yoga backends.
-///
-/// On Web, `th.nve, td.nve` in `NVE_BASE_RESET_CSS` uses `display: table-cell; width: auto;`
-/// (higher specificity than generated `.s*` classes), so browsers allocate proportional column
-/// widths via CSS table layout while Taffy/Skia and Yoga still get an exact `0px` flex base size.
-fn table_cell_style(align_flex: FlexAlign, align_text: TextAlign, pad_y: f32) -> TypedStyle {
-    TypedStyle::new()
-        .flex_grow(1.0)
-        .flex_shrink(1.0)
-        .width_px(0.0)
-        .min_width_px(0.0)
-        .overflow_wrap(OverflowWrap::BreakWord)
-        .padding_xy(12.0, pad_y)
-        .align_items(align_flex)
-        .text_align(align_text)
-}
-
 #[component]
 fn TableView(
     alignments: Vec<TableAlign>,
@@ -296,124 +281,68 @@ fn TableView(
     let _state = use_docs_state();
     let theme = nve_ui::use_theme();
 
-    let align_text = |col: usize| -> TextAlign {
+    let cell_align = |col: usize| -> UiTableAlign {
         match alignments.get(col).copied().unwrap_or(TableAlign::None) {
-            TableAlign::Center => TextAlign::Center,
-            TableAlign::Right => TextAlign::Right,
-            TableAlign::Left | TableAlign::None => TextAlign::Left,
-        }
-    };
-    let align_flex = |col: usize| -> FlexAlign {
-        match alignments.get(col).copied().unwrap_or(TableAlign::None) {
-            TableAlign::Center => FlexAlign::Center,
-            TableAlign::Right => FlexAlign::FlexEnd,
-            TableAlign::Left | TableAlign::None => FlexAlign::FlexStart,
+            TableAlign::Center => UiTableAlign::Center,
+            TableAlign::Right => UiTableAlign::Right,
+            TableAlign::Left | TableAlign::None => UiTableAlign::Left,
         }
     };
 
     let col_count = headers.len().max(rows.first().map_or(0, Vec::len));
+    let total_rows = rows.len() + usize::from(!headers.is_empty());
     let min_table_w = if col_count >= 3 {
         (col_count as u32).saturating_mul(135).min(680)
     } else {
         0
     };
-    let mut table_style = TypedStyle::new().width_pct(100.0).flex_col();
-    if min_table_w > 0 {
-        table_style = table_style.min_width_px(min_table_w as f32);
-    }
+    let table_style = (min_table_w > 0).then(|| TypedStyle::new().min_width_px(min_table_w as f32));
+    let font_size = theme.typography.ui.size.round() as u32;
 
     rsx! {
-        view {
-            test_id: "docs-table-wrap-{scope_key}",
-            nve_style: TypedStyle::new()
-                .width_pct(100.0)
-                .min_width_px(0.0)
-                .overflow_x(Overflow::Auto)
-                .radius(8.0)
-                .border(1.0, theme.border.default)
-                .bg(theme.surface.base),
-            view {
-                test_id: "docs-table-{scope_key}",
-                nve_table: html_semantic(SemanticElement::Table),
-                accessibility_role: "table",
-                nve_style: table_style,
+        Table {
+            wrapper_test_id: Some(format!("docs-table-wrap-{scope_key}")),
+            test_id: Some(format!("docs-table-{scope_key}")),
+            striped: true,
+            row_count: (total_rows > 0).then_some(total_rows as u32),
+            col_count: (col_count > 0).then_some(col_count as u32),
+            nve_style: table_style,
 
-                // Table header
-                if !headers.is_empty() {
-                    view {
-                        nve_table: html_semantic(SemanticElement::Thead),
-                        nve_style: TypedStyle::new().width_pct(100.0).flex_col(),
-                        view {
-                            nve_table: html_semantic(SemanticElement::Tr),
-                            accessibility_role: "row",
-                            nve_style: TypedStyle::new()
-                                .width_pct(100.0)
-                                .flex_row()
-                                .bg(theme.surface.subtle)
-                                .border(1.0, theme.border.default),
-                            for (col_idx, cell) in headers.into_iter().enumerate() {
-                                {
-                                    let ta = align_text(col_idx);
-                                    let af = align_flex(col_idx);
-                                    rsx! {
-                                        view {
-                                            key: "{scope_key}-th-{col_idx}",
-                                            nve_table: html_semantic(SemanticElement::Th),
-                                            accessibility_role: "columnheader",
-                                            nve_style: table_cell_style(af, ta, 9.0),
-                                            InlinesView {
-                                                inlines: cell,
-                                                font_size: theme.typography.ui.size.round() as u32,
-                                                bold: true,
-                                            }
-                                        }
-                                    }
+            if !headers.is_empty() {
+                TableHead {
+                    TableRow {
+                        row_index: Some(1),
+                        for (col_idx, cell) in headers.into_iter().enumerate() {
+                            TableHeaderCell {
+                                key: "{scope_key}-th-{col_idx}",
+                                scope: TableHeaderScope::Col,
+                                align: cell_align(col_idx),
+                                col_index: Some((col_idx + 1) as u32),
+                                InlinesView {
+                                    inlines: cell,
+                                    font_size: font_size,
+                                    bold: true,
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                // Table body
-                if !rows.is_empty() {
-                    view {
-                        nve_table: html_semantic(SemanticElement::Tbody),
-                        nve_style: TypedStyle::new().width_pct(100.0).flex_col(),
-                        for (row_idx, row) in rows.into_iter().enumerate() {
-                            {
-                                let row_bg = if row_idx % 2 == 1 {
-                                    theme.surface.canvas
-                                } else {
-                                    theme.surface.base
-                                };
-                                rsx! {
-                                    view {
-                                        key: "{scope_key}-tr-{row_idx}",
-                                        nve_table: html_semantic(SemanticElement::Tr),
-                                        accessibility_role: "row",
-                                        nve_style: TypedStyle::new()
-                                            .width_pct(100.0)
-                                            .flex_row()
-                                            .bg(row_bg)
-                                            .border(1.0, theme.border.default),
-                                        for (col_idx, cell) in row.into_iter().enumerate() {
-                                            {
-                                                let ta = align_text(col_idx);
-                                                let af = align_flex(col_idx);
-                                                rsx! {
-                                                    view {
-                                                        key: "{scope_key}-td-{row_idx}-{col_idx}",
-                                                        nve_table: html_semantic(SemanticElement::Td),
-                                                        accessibility_role: "cell",
-                                                        nve_style: table_cell_style(af, ta, 8.0),
-                                                        InlinesView {
-                                                            inlines: cell,
-                                                            font_size: theme.typography.ui.size.round() as u32,
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+            if !rows.is_empty() {
+                TableBody {
+                    for (row_idx, row) in rows.into_iter().enumerate() {
+                        TableRow {
+                            key: "{scope_key}-tr-{row_idx}",
+                            row_index: Some((row_idx + 2) as u32),
+                            for (col_idx, cell) in row.into_iter().enumerate() {
+                                TableCell {
+                                    key: "{scope_key}-td-{row_idx}-{col_idx}",
+                                    align: Some(cell_align(col_idx)),
+                                    col_index: Some((col_idx + 1) as u32),
+                                    InlinesView {
+                                        inlines: cell,
+                                        font_size: font_size,
                                     }
                                 }
                             }
@@ -523,7 +452,8 @@ description: "Table column alignment verification."
                     let layout = store.try_row::<Layout>(cell_id).expect("cell layout");
                     assert_eq!(layout.flex_grow(), 1.0);
                     assert_eq!(layout.flex_shrink(), 1.0);
-                    assert_eq!(layout.width(), Length::points(0.0));
+                    assert_eq!(layout.width(), Length::AUTO);
+                    assert_eq!(layout.flex_basis(), Length::points(0.0));
                     assert_eq!(layout.min_width(), Length::points(0.0));
 
                     let header_rect = headless
@@ -552,6 +482,11 @@ description: "Table column alignment verification."
                 .expect("web commit");
             let ssr = web.render_ssr(surface.store());
             assert!(
+                !ssr.style_css.contains("width:0px;"),
+                "Web docs table CSS must never emit width:0px:\n{}",
+                ssr.style_css
+            );
+            assert!(
                 ssr.style_css.contains("overflow-wrap:break-word;"),
                 "expected overflow-wrap:break-word in SSR CSS:\n{}",
                 ssr.style_css
@@ -567,6 +502,9 @@ description: "Table column alignment verification."
             assert!(ssr.html.contains("<tr "), "expected semantic <tr>");
             assert!(ssr.html.contains("<th "), "expected semantic <th>");
             assert!(ssr.html.contains("<td "), "expected semantic <td>");
+            assert!(ssr.html.contains("scope=\"col\""), "expected scope=\"col\" on <th>");
+            assert!(ssr.html.contains("aria-rowcount=\"3\""), "expected aria-rowcount");
+            assert!(ssr.html.contains("aria-colcount=\"4\""), "expected aria-colcount");
             let html = web.render_html(surface.store());
             assert!(html.contains("role=\"columnheader\""));
             assert!(html.contains("role=\"cell\""));

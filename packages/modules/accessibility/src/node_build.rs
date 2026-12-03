@@ -24,7 +24,7 @@ use crate::inline::{resolve_a11y_rect, resolve_inline_or_paragraph_text};
 use crate::role::resolve_node_role;
 
 #[inline]
-fn hash_u32(h: &mut Xxh64Hasher, v: u32) {
+pub(crate) fn hash_u32(h: &mut Xxh64Hasher, v: u32) {
     h.write(&v.to_le_bytes());
 }
 
@@ -443,6 +443,8 @@ pub(crate) fn build_a11y_node(
             }
         }
     }
+
+    crate::table_semantics::apply_table_semantics(store, id, &mut node, &mut h);
 
     if let Some(dbg) = store.try_row::<DebugId>(id) {
         let dom_id = dbg.id();

@@ -75,6 +75,9 @@ pub enum SemanticElement {
     Button = 26,
     Label = 27,
     Tfoot = 28,
+    Caption = 29,
+    Colgroup = 30,
+    Col = 31,
 }
 
 impl SemanticElement {
@@ -111,6 +114,9 @@ impl SemanticElement {
             Self::Button => "button",
             Self::Label => "label",
             Self::Tfoot => "tfoot",
+            Self::Caption => "caption",
+            Self::Colgroup => "colgroup",
+            Self::Col => "col",
         }
     }
 
@@ -421,6 +427,47 @@ impl FlatResource for DataAttrList {
     }
 }
 
+/// HTML `<th scope="...">` attribute value; wrap in `Option<TableCellScope>` for unset.
+#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, WordEnum)]
+pub enum TableCellScope {
+    Col = 0,
+    Row = 1,
+    ColGroup = 2,
+    RowGroup = 3,
+}
+
+impl TableCellScope {
+    #[inline]
+    pub const fn as_html_attr(self) -> &'static str {
+        match self {
+            Self::Col => "col",
+            Self::Row => "row",
+            Self::ColGroup => "colgroup",
+            Self::RowGroup => "rowgroup",
+        }
+    }
+}
+
+/// Sparse HTML `<th>`/`<td>` table-cell attributes (`nve.html.table_cell`).
+/// Kept separate from [`HtmlSemantics`] so non-table elements stay compact.
+#[derive(NveTable)]
+#[nve_table(name = "nve.html.table_cell", storage = "sparse", flags = "publish")]
+pub struct HtmlTableCell {
+    #[effect(semantics)]
+    pub scope: Option<TableCellScope>,
+    /// Column span (`0` or `1` = default/omitted).
+    #[effect(layout, semantics)]
+    pub colspan: u16,
+    /// Row span (`0` or `1` = default/omitted).
+    #[effect(layout, semantics)]
+    pub rowspan: u16,
+    #[effect(semantics)]
+    pub headers: Str,
+    #[effect(semantics)]
+    pub abbr: Str,
+}
+
 /// Custom `data-*` attribute table (`nve.html.data_attrs`).
 #[derive(NveTable)]
 #[nve_table(name = "nve.html.data_attrs", storage = "sparse", flags = "publish")]
@@ -436,6 +483,7 @@ pub fn register_web_html_tables() {
     let _ = HtmlInvoker::slot();
     let _ = HtmlForm::slot();
     let _ = HtmlFormControl::slot();
+    let _ = HtmlTableCell::slot();
     let _ = HtmlDataAttrs::slot();
 }
 
@@ -471,6 +519,12 @@ mod tests {
         tx.edit::<HtmlFormControl>(n)
             .name("email")
             .button_type(Some(ButtonType::Submit));
+        tx.edit::<HtmlTableCell>(n)
+            .scope(Some(TableCellScope::Col))
+            .colspan(2)
+            .rowspan(3)
+            .headers("hdr-1")
+            .abbr("Short");
         tx.edit::<HtmlDataAttrs>(n)
             .entries(Some(DataAttrList::from_pairs(vec![
                 ("data-state".into(), "open".into()),
@@ -490,6 +544,18 @@ mod tests {
             store.try_row::<HtmlFormControl>(n).unwrap().button_type(),
             Some(ButtonType::Submit)
         );
+        let tc = store.try_row::<HtmlTableCell>(n).unwrap();
+        assert_eq!(tc.scope(), Some(TableCellScope::Col));
+        assert_eq!(tc.colspan(), 2);
+        assert_eq!(tc.rowspan(), 3);
+        assert_eq!(tc.headers(), "hdr-1");
+        assert_eq!(tc.abbr(), "Short");
+        assert_eq!(SemanticElement::Caption as u8, 29);
+        assert_eq!(SemanticElement::Colgroup as u8, 30);
+        assert_eq!(SemanticElement::Col as u8, 31);
+        assert_eq!(SemanticElement::Caption.as_html_tag(), "caption");
+        assert_eq!(SemanticElement::Colgroup.as_html_tag(), "colgroup");
+        assert_eq!(SemanticElement::Col.as_html_tag(), "col");
 
         let list = store
             .resource::<DataAttrList>(store.try_row::<HtmlDataAttrs>(n).unwrap().entries())

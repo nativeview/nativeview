@@ -53,6 +53,7 @@ pub mod slider;
 pub mod slider_state;
 pub mod split_pane;
 pub mod split_pane_state;
+pub mod table;
 pub mod tabs;
 #[cfg(feature = "overlays")]
 pub mod toast;
@@ -122,6 +123,10 @@ pub use tooltip_state::{
 #[cfg(feature = "overlays")]
 pub use sheet::{Sheet, SheetSide};
 pub use split_pane::{SplitBound, SplitPane, SplitPaneState};
+pub use table::{
+    Table, TableAlign, TableBody, TableCell, TableFoot, TableHead, TableHeaderCell,
+    TableHeaderScope, TableRow,
+};
 pub use tabs::{TabList, TabPanel, TabTrigger, TabsRoot};
 #[cfg(feature = "overlays")]
 pub use toast::{

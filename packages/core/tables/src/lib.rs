@@ -81,7 +81,8 @@ pub use tables::{
     AdaptivePaint, Alignment, ContainerType, Display, FlexWrap, ImageSampling, Isolation,
     OPACITY_OPAQUE_THRESHOLD, Overflow, OverflowAnchor, Overlay, OverlayFlags, OverlayLayer,
     OverlayPlacement, OverscrollBehavior, PointerCaptureMode, PointerEvents, SemanticTone, Side,
-    SystemColor, TextAlign, UserSelect, is_translucent_opacity,
+    AriaSortDirection, SystemColor, TableSemantics, TableSortDirection, TextAlign, UserSelect,
+    is_translucent_opacity,
 };
 pub use transform::{affine_concat, affine_inverse_map_point, affine_map_point, Transform2D};
 

@@ -8,6 +8,7 @@
 
 mod overlay;
 mod semantics;
+mod table_cell;
 
 pub use overlay::ClientRect;
 #[cfg(target_arch = "wasm32")]
@@ -22,6 +23,7 @@ use nve_web_html::{
     DataAttrList, HtmlDataAttrs, HtmlForm, HtmlFormControl, HtmlInvoker, WebHtml,
 };
 pub use semantics::HtmlSemanticsWebSystem;
+pub use table_cell::HtmlTableCellWebSystem;
 
 /// Registers every `nve-web-html` live + SSR plugin onto `registry`.
 pub fn register_web_html_systems(registry: &mut WebTableRegistry) {
@@ -31,6 +33,7 @@ pub fn register_web_html_systems(registry: &mut WebTableRegistry) {
         .register(HtmlInvokerWebSystem)
         .register(HtmlFormWebSystem)
         .register(HtmlFormControlWebSystem)
+        .register(HtmlTableCellWebSystem)
         .register(HtmlDataAttrsWebSystem);
 }
 
