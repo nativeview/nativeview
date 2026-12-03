@@ -46,7 +46,7 @@ pub(crate) mod wake_sched;
 pub mod wasm_api;
 #[cfg(target_arch = "wasm32")]
 mod wasm_controller;
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", any(feature = "app-studio", feature = "app-kitchen-sink")))]
 pub mod wasm_island;
 #[cfg(target_arch = "wasm32")]
 mod wasm_drag;

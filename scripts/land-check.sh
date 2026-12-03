@@ -28,7 +28,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR
 LAND_ZERO_SHA="0000000000000000000000000000000000000000"
 
 # Every consumer suite, in run order (cheapest and most widely shared first).
-LAND_SUITES="host-cxx native-modules os-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell host-swift swiftui-kit"
+LAND_SUITES="host-cxx native-modules os-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell host-swift swiftui-kit web-shell"
 LAND_CXX_SUITES="host-cxx native-modules os-modules macos-shell ios-sim windows-shell windows-mingw qt-shell gtk-shell android-shell"
 LAND_SWIFT_SUITES="host-swift swiftui-kit"
 
@@ -73,6 +73,7 @@ land_consumers_of_path() {
     hosts/gtk-shell/*) echo "gtk-shell" ;;
     hosts/android-shell/*) echo "android-shell" ;;
     hosts/swiftui-kit/*) echo "swiftui-kit" ;;
+    hosts/web-shell/*) echo "web-shell" ;;
   esac
 }
 
@@ -116,6 +117,8 @@ land_suite_missing() {
       has_cmake && detect_java_home >/dev/null || { printf 'cmake or JDK JNI headers not found'; return 0; } ;;
     host-swift | swiftui-kit)
       command -v swift >/dev/null 2>&1 || { printf 'swift not found'; return 0; } ;;
+    web-shell)
+      has_wasm_target || { printf 'rustup or wasm32-unknown-unknown target not found'; return 0; } ;;
     *)
       printf 'unknown suite %s' "$1"; return 0 ;;
   esac
@@ -135,6 +138,7 @@ land_run_suite() {
     android-shell) JAVA_HOME="$(detect_java_home)" cmake_build_host hosts/android-shell android-shell ;;
     host-swift) land_swift_build packages/core/host-swift host-swift ;;
     swiftui-kit) land_swift_build hosts/swiftui-kit swiftui-kit ;;
+    web-shell) check_web_shell_wasm_matrix ;;
     *) echo "error: unknown suite '$1'" >&2; return 2 ;;
   esac
 }

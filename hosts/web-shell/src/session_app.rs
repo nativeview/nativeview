@@ -74,7 +74,7 @@ impl SessionApp {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(all(target_arch = "wasm32", any(feature = "app-studio", feature = "app-kitchen-sink")))]
     pub(crate) fn schema_version_for_slug(slug: &str) -> Option<u32> {
         match slug {
             #[cfg(feature = "app-studio")]

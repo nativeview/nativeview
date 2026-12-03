@@ -8,7 +8,6 @@ use std::rc::Rc;
 use nve_abi::SurfaceId;
 use nve_backend_web::WebBackend;
 use nve_engine::Viewport;
-#[cfg(feature = "multi-window")]
 use wasm_bindgen::prelude::*;
 pub use crate::wasm_controller::WebAppController;
 #[cfg(feature = "dev")]
@@ -252,6 +251,7 @@ fn find_mount_container(
 /// from host `window.location`, keyed per instance).
 pub(crate) enum MountMode<'a> {
     Standalone,
+    #[cfg_attr(not(any(feature = "app-studio", feature = "app-kitchen-sink")), allow(dead_code))]
     Island { instance: &'a str, reset: bool },
 }
 

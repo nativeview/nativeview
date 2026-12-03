@@ -120,6 +120,7 @@ class ConsumersOfTest(unittest.TestCase):
         self.assertEqual(self.consumers("hosts/ios-shell/x.mm"), ["ios-sim"])
         self.assertEqual(self.consumers("hosts/swiftui-kit/Package.swift"), ["swiftui-kit"])
         self.assertEqual(self.consumers("hosts/android-shell/CMakeLists.txt"), ["android-shell"])
+        self.assertEqual(self.consumers("hosts/web-shell/src/wasm_api.rs"), ["web-shell"])
 
     def test_rust_docs_and_prefix_lookalikes_have_no_consumers(self) -> None:
         self.assertEqual(self.consumers("docs/BACKLOG.md", "packages/core/engine/src/lib.rs",
@@ -157,6 +158,7 @@ class SuiteMissingTest(unittest.TestCase):
         self.assertEqual(self.missing("macos-shell", empty, "Linux"), "requires macOS")
         self.assertEqual(self.missing("ios-sim", empty, "Linux"), "requires macOS")
         self.assertIn("windows-shell builds it", self.missing("windows-mingw", empty, "MINGW64_NT-10.0"))
+        self.assertEqual(self.missing("web-shell", empty), "rustup or wasm32-unknown-unknown target not found")
         self.assertEqual(self.missing("nope", empty), "unknown suite nope")
 
 

@@ -95,7 +95,10 @@ jobs:
           cargo clippy --locked -p nve-skia-shell --features skia-vulkan -- -D warnings
           cargo run -p nve-skia-shell -- --help
           cargo bench --no-run
-          cargo check -p nve-web-shell --target wasm32-unknown-unknown
+          cargo check --locked -p nve-web-shell --target wasm32-unknown-unknown
+          cargo check --locked -p nve-web-shell --no-default-features --features app-studio --target wasm32-unknown-unknown
+          cargo check --locked -p nve-web-shell --no-default-features --features app-kitchen-sink --target wasm32-unknown-unknown
+          cargo check --locked -p nve-web-shell --no-default-features --features app-issues --target wasm32-unknown-unknown
           cargo clippy --locked --workspace --all-targets -- -D warnings
           cargo clippy --locked -p nve-web-shell --target wasm32-unknown-unknown -- -D warnings
           # [INV:module-scaffold-roundtrip] end to end: build, lint and test the `nve new module`

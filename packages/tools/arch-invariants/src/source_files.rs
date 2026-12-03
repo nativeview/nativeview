@@ -67,9 +67,13 @@ pub fn is_test_tooling(rust: &RustFileKinds, rel: &str) -> bool {
         return match rust.kind(rel) {
             RustFileKind::Production => false,
             RustFileKind::Test => true,
-            // Unreached outside `src/`: fixtures and harness inputs (`tests/ui/*.rs`, codegen
-            // fixtures, specs) that no crate compiles as production.
-            RustFileKind::Unreached => !(rel.starts_with("src/") || rel.contains("/src/")),
+            // Unreached outside `src/` or under a non-Rust test tree (e.g. Gradle's
+            // `src/test/resources/*.rs`): fixtures and harness inputs that no crate compiles as
+            // production.
+            RustFileKind::Unreached => {
+                !(rel.starts_with("src/") || rel.contains("/src/"))
+                    || rel.split('/').rev().skip(1).any(|dir| TEST_DIRS.contains(&dir))
+            }
         };
     }
     let mut parts = rel.split('/');

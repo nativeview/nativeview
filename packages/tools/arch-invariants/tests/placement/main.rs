@@ -198,6 +198,7 @@ fn production_loc_excludes_tests_comments_and_generated() {
         "hosts/web-shell/e2e/run_e2e.mjs",
         "packages/core/host-dart/test/a_test.dart",
         "hosts/compose-kit/src/test/kotlin/A.kt",
+        "hosts/compose-kit/src/test/resources/export-specs/nve_counter_card.rs",
         "hosts/compose-kit/build.gradle.kts",
         "packages/core/host-cxx/include/nve/x.generated.hpp",
         "packages/core/host-java/src/main/java/dev/nve/host/generated/A.java",
