@@ -3,7 +3,7 @@
 //!
 //! ZERO Jetpack Compose: embeds pure-`FrameLayout` `dev.nve.android.NveAndroidViewSurface`,
 //! encodes props via `dev.nve.host.BinWriter`, decodes events via `dev.nve.host.BinReader`,
-//! and dispatches modern RN Fabric events via `UIManagerHelper.getEventDispatcherForReactTag`
+//! and dispatches modern RN Fabric events via `UIManagerHelper.getEventDispatcher`
 //! + `Event<...>`.
 
 use crate::naming::{escape_kotlin_string, kotlin_ident, to_camel_case, to_pascal_case};
@@ -67,15 +67,21 @@ fn emit_android_react_package_for_views(
     writeln!(out);
     writeln!(out, "package {pkg}");
     writeln!(out);
-    writeln!(out, "import com.facebook.react.ReactPackage");
+    writeln!(out, "import com.facebook.react.BaseReactPackage");
     writeln!(out, "import com.facebook.react.bridge.NativeModule");
     writeln!(out, "import com.facebook.react.bridge.ReactApplicationContext");
+    writeln!(out, "import com.facebook.react.module.model.ReactModuleInfoProvider");
     writeln!(out, "import com.facebook.react.uimanager.ViewManager");
     writeln!(out);
-    writeln!(out, "class {class_prefix}ReactPackage : ReactPackage {{");
+    writeln!(out, "class {class_prefix}ReactPackage : BaseReactPackage() {{");
     writeln!(
         out,
-        "    override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> = emptyList()"
+        "    override fun getModule(name: String, reactContext: ReactApplicationContext): NativeModule? = null"
+    );
+    writeln!(out);
+    writeln!(
+        out,
+        "    override fun getReactModuleInfoProvider(): ReactModuleInfoProvider = ReactModuleInfoProvider {{ emptyMap() }}"
     );
     writeln!(out);
     writeln!(
@@ -553,7 +559,7 @@ fn emit_event_dispatchers(out: &mut CodeWriter, name: &str, events: &[HybridEven
         }
         writeln!(
             out,
-            "        val _dispatcher = UIManagerHelper.getEventDispatcherForReactTag(_reactContext, _view.id)"
+            "        val _dispatcher = UIManagerHelper.getEventDispatcher(_reactContext)"
         );
         writeln!(
             out,

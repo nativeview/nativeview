@@ -163,8 +163,8 @@ pub(crate) fn emit_rn_pkg_package_json(ctx: &ExportContext) -> Result<String, St
             format!("{}.podspec", ctx.ios_module_name)
         ],
         "peerDependencies": {
-            "react": ">=18",
-            "react-native": ">=0.76"
+            "react": ">=19",
+            "react-native": ">=0.87"
         },
         "codegenConfig": {
             "name": codegen_name,

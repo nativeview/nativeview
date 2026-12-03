@@ -322,9 +322,27 @@ pub mod embed_card_spec {
     );
     assert!(rn.android_react_package_kt.content.contains("package dev.`in`.embed_card\n"));
     assert!(
+        rn.android_react_package_kt.content.contains(": BaseReactPackage()"),
+        "RN ReactPackage should extend BaseReactPackage for RN 0.88+ Kotlin warning-free compilation"
+    );
+    assert!(
         !rn.android_view_manager_kt.content.contains("MapBuilder"),
         "RN Fabric ViewManager should avoid deprecated MapBuilder"
     );
+    assert!(
+        rn.android_view_manager_kt.content.contains("UIManagerHelper.getEventDispatcher(_reactContext)"),
+        "RN Fabric ViewManager should use non-deprecated UIManagerHelper.getEventDispatcher"
+    );
+    assert!(
+        !rn.android_view_manager_kt.content.contains("getEventDispatcherForReactTag"),
+        "RN Fabric ViewManager should not use deprecated getEventDispatcherForReactTag"
+    );
+    assert!(
+        !rn.native_component_ts.content.contains("react-native/Libraries/"),
+        "RN 0.87+ strict TS spec must import CodegenTypes/codegenNativeComponent/codegenNativeCommands from 'react-native'"
+    );
+    assert!(rn.native_component_ts.content.contains("CodegenTypes.WithDefault<"));
+    assert!(rn.native_component_ts.content.contains("CodegenTypes.DirectEventHandler<"));
 
     let nitro = export_nitro_ui(&spec, &spec.views[0]).expect("export_nitro_ui");
     assert!(

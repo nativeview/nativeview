@@ -1,7 +1,5 @@
 //! `<Name>NativeComponent.generated.ts` emitter for `export_rn`.
 
-use std::collections::BTreeSet;
-
 use crate::naming::{
     escape_ts_single_quoted, format_float_literal, sanitize_block_comment,
     sanitize_single_line_comment, to_camel_case,
@@ -18,28 +16,26 @@ use crate::writer::CodeWriter;
 pub(crate) fn emit_native_component_ts(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
     let mut out = CodeWriter::with_capacity(2048);
     let (enums, structs) = view.referenced_types(file);
-    let mut codegen_imports = BTreeSet::new();
+    let mut uses_codegen_types = !view.events.is_empty();
 
     for p in &view.props {
-        if p.default_value.is_some() {
-            codegen_imports.insert("WithDefault");
+        if p.default_value.is_some() || type_uses_codegen_types(&p.ty) {
+            uses_codegen_types = true;
         }
-        collect_rn_ts_imports(&p.ty, &mut codegen_imports);
     }
     for s in &structs {
-        for f in &s.fields {
-            collect_rn_ts_imports(&f.ty, &mut codegen_imports);
+        if s.fields.iter().any(|f| type_uses_codegen_types(&f.ty)) {
+            uses_codegen_types = true;
         }
     }
     for ev in &view.events {
-        codegen_imports.insert("DirectEventHandler");
-        for param in &ev.params {
-            collect_rn_ts_imports(&param.ty, &mut codegen_imports);
+        if ev.params.iter().any(|p| type_uses_codegen_types(&p.ty)) {
+            uses_codegen_types = true;
         }
     }
     for m in &view.methods {
-        for p in &m.params {
-            collect_rn_ts_imports(&p.ty, &mut codegen_imports);
+        if m.params.iter().any(|p| type_uses_codegen_types(&p.ty)) {
+            uses_codegen_types = true;
         }
     }
 
@@ -53,34 +49,26 @@ pub(crate) fn emit_native_component_ts(file: &HybridFileSpec, view: &HybridViewS
     );
     writeln!(out);
 
-    let mut rn_imports = vec!["ViewProps"];
+    let mut rn_imports = Vec::new();
     if !view.methods.is_empty() {
-        rn_imports.push("HostComponent");
+        rn_imports.push("codegenNativeCommands");
     }
+    rn_imports.push("codegenNativeComponent");
+    if uses_codegen_types {
+        rn_imports.push("type CodegenTypes");
+    }
+    if !view.methods.is_empty() {
+        rn_imports.push("type HostComponent");
+    }
+    rn_imports.push("type ViewProps");
     writeln!(
         out,
-        "import type {{ {} }} from 'react-native';",
+        "import {{ {} }} from 'react-native';",
         rn_imports.join(", ")
     );
-    if !codegen_imports.is_empty() {
-        let joined: Vec<&str> = codegen_imports.into_iter().collect();
-        writeln!(
-            out,
-            "import type {{ {} }} from 'react-native/Libraries/Types/CodegenTypes';",
-            joined.join(", ")
-        );
-    }
     if !view.methods.is_empty() {
         writeln!(out, "import type * as React from 'react';");
-        writeln!(
-            out,
-            "import codegenNativeCommands from 'react-native/Libraries/Utilities/codegenNativeCommands';"
-        );
     }
-    writeln!(
-        out,
-        "import codegenNativeComponent from 'react-native/Libraries/Utilities/codegenNativeComponent';"
-    );
     writeln!(out);
 
     for e in &enums {
@@ -130,7 +118,7 @@ pub(crate) fn emit_native_component_ts(file: &HybridFileSpec, view: &HybridViewS
             && let Some(lit) = rn_default_literal(file, &prop.ty, def)
         {
             let base = rn_ts_type(unwrap_optional(&prop.ty));
-            format!("WithDefault<{base}, {lit}>")
+            format!("CodegenTypes.WithDefault<{base}, {lit}>")
         } else if let HybridType::Optional(inner) = &prop.ty {
             format!("{} | null", rn_ts_type(inner))
         } else {
@@ -157,7 +145,10 @@ pub(crate) fn emit_native_component_ts(file: &HybridFileSpec, view: &HybridViewS
         } else {
             event_ts_payload_name(ev)
         };
-        writeln!(out, "  {handler_name}?: DirectEventHandler<{payload_arg}>;");
+        writeln!(
+            out,
+            "  {handler_name}?: CodegenTypes.DirectEventHandler<{payload_arg}>;"
+        );
     }
     writeln!(out, "}}");
     writeln!(out);
@@ -167,7 +158,7 @@ pub(crate) fn emit_native_component_ts(file: &HybridFileSpec, view: &HybridViewS
         writeln!(out);
         writeln!(out, "export interface NativeCommands {{");
         for m in &view.methods {
-            let mut params = vec!["viewRef: React.ElementRef<ComponentType>".to_owned()];
+            let mut params = vec!["viewRef: React.ComponentRef<ComponentType>".to_owned()];
             for p in &m.params {
                 let (opt, ty_str) = rn_field_type(&p.ty);
                 params.push(format!("{}{opt}: {ty_str}", to_camel_case(&p.name)));
@@ -249,7 +240,7 @@ fn rn_field_type(ty: &HybridType) -> (&'static str, String) {
     }
 }
 
-fn collect_rn_ts_imports(ty: &HybridType, codegen: &mut BTreeSet<&'static str>) {
+fn type_uses_codegen_types(ty: &HybridType) -> bool {
     match ty {
         HybridType::U8
         | HybridType::U16
@@ -257,23 +248,20 @@ fn collect_rn_ts_imports(ty: &HybridType, codegen: &mut BTreeSet<&'static str>) 
         | HybridType::I32
         | HybridType::U32
         | HybridType::ModStatus
-        | HybridType::Bytes => {
-            codegen.insert("Int32");
-        }
-        HybridType::F32 => {
-            codegen.insert("Float");
-        }
-        HybridType::F64 | HybridType::I64 | HybridType::U64 => {
-            codegen.insert("Double");
-        }
-        HybridType::Value => {
-            codegen.insert("UnsafeMixed");
-        }
+        | HybridType::Bytes
+        | HybridType::F32
+        | HybridType::F64
+        | HybridType::I64
+        | HybridType::U64
+        | HybridType::Value
+        | HybridType::ConstPtr(_)
+        | HybridType::MutPtr(_)
+        | HybridType::Handle(_) => true,
         HybridType::Optional(inner)
         | HybridType::Vec(inner)
-        | HybridType::FixedArray { elem: inner, .. } => collect_rn_ts_imports(inner, codegen),
-        HybridType::Result { ok, .. } => collect_rn_ts_imports(ok, codegen),
-        _ => {}
+        | HybridType::FixedArray { elem: inner, .. } => type_uses_codegen_types(inner),
+        HybridType::Result { ok, .. } => type_uses_codegen_types(ok),
+        _ => false,
     }
 }
 
@@ -285,21 +273,21 @@ fn rn_ts_type(ty: &HybridType) -> String {
         | HybridType::Usize
         | HybridType::I32
         | HybridType::U32
-        | HybridType::ModStatus => "Int32".to_owned(),
-        HybridType::F32 => "Float".to_owned(),
-        HybridType::F64 | HybridType::I64 | HybridType::U64 => "Double".to_owned(),
+        | HybridType::ModStatus => "CodegenTypes.Int32".to_owned(),
+        HybridType::F32 => "CodegenTypes.Float".to_owned(),
+        HybridType::F64 | HybridType::I64 | HybridType::U64 => "CodegenTypes.Double".to_owned(),
         HybridType::String => "string".to_owned(),
-        HybridType::Bytes => "ReadonlyArray<Int32>".to_owned(),
+        HybridType::Bytes => "ReadonlyArray<CodegenTypes.Int32>".to_owned(),
         HybridType::Optional(inner) => format!("{} | null", rn_ts_type(inner)),
         HybridType::Vec(inner) | HybridType::FixedArray { elem: inner, .. } => {
             format!("ReadonlyArray<{}>", rn_ts_type(inner))
         }
         HybridType::Struct(name) | HybridType::Enum(name) => name.clone(),
-        HybridType::Value => "UnsafeMixed".to_owned(),
+        HybridType::Value => "CodegenTypes.UnsafeMixed".to_owned(),
         HybridType::Result { ok, .. } => rn_ts_type(ok),
         HybridType::Void => "void".to_owned(),
         HybridType::ConstPtr(_) | HybridType::MutPtr(_) | HybridType::Handle(_) => {
-            "Double".to_owned()
+            "CodegenTypes.Double".to_owned()
         }
     }
 }
