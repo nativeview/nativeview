@@ -14,10 +14,17 @@ use types::validate_type;
 
 use super::*;
 
-/// Validates a hybrid spec `namespace` identifier in isolation so frontends can anchor
-/// namespace errors directly to the `namespace = "..."` span.
+/// Validates a hybrid spec `namespace` identifier (single identifier or dot-separated package
+/// path such as `"dev.nve.components"`) in isolation so frontends can anchor namespace errors
+/// directly to the `namespace = "..."` span.
 pub(crate) fn validate_namespace(ns: &str) -> Result<(), SpecError> {
-    validate_ident("namespace", ns)
+    if ns.is_empty() {
+        return Err(SpecError::validation("namespace name cannot be empty"));
+    }
+    for segment in ns.split('.') {
+        validate_ident("namespace", segment)?;
+    }
+    Ok(())
 }
 
 impl HybridFileSpec {
@@ -36,7 +43,7 @@ impl HybridFileSpec {
         }
 
         if let Some(ns) = &self.namespace {
-            validate_ident("namespace", ns)?;
+            validate_namespace(ns)?;
         }
 
         let mut type_names = BTreeSet::new();
@@ -303,9 +310,20 @@ impl HybridFileSpec {
             }
         }
 
+        let mut view_symbols: BTreeMap<String, &str> = BTreeMap::new();
         for v in &self.views {
             validate_top_level_ident("view", &v.name)?;
             validate_ident("view trait", &v.trait_name)?;
+            if let Some(sym) = &v.symbol {
+                validate_ident("view symbol", sym)?;
+            }
+            let resolved_sym = v.vtable_symbol(self);
+            if let Some(prev) = view_symbols.insert(resolved_sym.clone(), v.name.as_str()) {
+                return Err(SpecError::validation(format!(
+                    "duplicate view vtable symbol '{resolved_sym}' shared by views '{prev}' and '{}'",
+                    v.name
+                )));
+            }
             if !item_names.insert(ident_key(&v.name)) {
                 return Err(SpecError::validation(format!(
                     "duplicate hybrid module/view name '{}'",

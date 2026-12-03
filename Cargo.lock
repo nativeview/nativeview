@@ -3340,7 +3340,6 @@ dependencies = [
  "nve-tables",
  "nve-test-support",
  "serde",
- "serde_json",
  "syn 2.0.119",
  "toml",
 ]

@@ -443,16 +443,20 @@ pub(super) fn parse_trait(t: &syn::ItemTrait) -> Result<TraitSpec, SpecError> {
                 c_name,
             })
         }
-        None => TraitSpec::View(HybridViewSpec {
-            name,
-            trait_name,
-            binding,
-            props,
-            events,
-            methods,
-            doc,
-            explicit_interface_id,
-        }),
+        None => {
+            let symbol = args.string("symbol")?;
+            TraitSpec::View(HybridViewSpec {
+                name,
+                trait_name,
+                binding,
+                props,
+                events,
+                methods,
+                doc,
+                explicit_interface_id,
+                symbol,
+            })
+        }
     })
 }
 

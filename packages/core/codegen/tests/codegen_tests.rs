@@ -1,9 +1,9 @@
 mod common;
 
-use common::specs::{assert_balanced_delimiters, counter_card_export_spec, EMBEDDED_SWITCH_SPEC};
+use common::specs::{assert_balanced_delimiters, counter_card_hybrid_spec, EMBEDDED_SWITCH_SPEC};
 use nve_codegen::{
-    export_rn_spec, import_rn_file, import_rn_source, parse_rn_spec, parse_rn_spec_file,
-    DefaultValue, EventBubbling, ExportBackend, NveExportSpec, ParsedRnSpec, PropType,
+    export_rn, import_rn_file, import_rn_source, parse_rn_spec, parse_rn_spec_file, DefaultValue,
+    EventBubbling, ParsedRnSpec, PropType,
 };
 
 /// `rel` inside an optional checkout of React Native's `packages/react-native/Libraries`, named by
@@ -269,12 +269,10 @@ fn import_rn_array_of_objects_preencodes_buffers_and_propagates_decode_error() {
 }
 
 #[test]
-fn export_rn_generates_valid_four_file_package_and_roundtrips_through_import_rn() {
-    let spec = counter_card_export_spec(ExportBackend::Fabric);
-    let json = serde_json::to_string_pretty(&spec).expect("serialize NveExportSpec");
-    let parsed_spec: NveExportSpec = serde_json::from_str(&json).expect("deserialize NveExportSpec");
-    parsed_spec.validate().expect("round-tripped spec validates");
-    let out = export_rn_spec(&parsed_spec).expect("export_rn_spec");
+fn export_rn_generates_valid_five_file_package_and_roundtrips_through_import_rn() {
+    let file = counter_card_hybrid_spec();
+    let view = &file.views[0];
+    let out = export_rn(&file, view).expect("export_rn");
 
     assert_eq!(
         out.native_component_ts.relative_path,
@@ -289,69 +287,77 @@ fn export_rn_generates_valid_four_file_package_and_roundtrips_through_import_rn(
         "NveCounterCardViewManager.generated.kt"
     );
     assert_eq!(
+        out.android_react_package_kt.relative_path,
+        "NveCounterCardReactPackage.generated.kt"
+    );
+    assert_eq!(
         out.windows_component_view_hpp.relative_path,
         "NveCounterCardRnwComponentView.generated.hpp"
     );
-    assert_eq!(out.files().len(), 4);
+    assert_eq!(out.files().len(), 5);
 
     // 1. TypeScript spec assertions
     let ts = &out.native_component_ts.content;
+    assert!(ts.contains("export type CounterVariant = 0 | 1 | 2;"));
+    assert!(ts.contains("export type CounterBadge = Readonly<{"));
     assert!(ts.contains("export interface NativeProps extends ViewProps"));
     assert!(ts.contains("initialCount?: WithDefault<Int32, 0>;"));
-    assert!(ts.contains("accentColor?: ColorValue | null;"));
-    assert!(ts.contains("variant?: WithDefault<'solid' | 'outline' | 'ghost', 'solid'>;"));
+    assert!(ts.contains("accentColor?: string | null;"));
+    assert!(ts.contains("variant?: WithDefault<CounterVariant, 0>;"));
+    assert!(ts.contains("pairUrl?: string;"));
+    assert!(ts.contains("pairToken?: string;"));
     assert!(ts.contains("onCountChange?: DirectEventHandler<CountChangeEvent>;"));
-    assert!(ts.contains("onReset?: BubblingEventHandler<null>;"));
+    assert!(ts.contains("onReset?: DirectEventHandler<null>;"));
     assert!(ts.contains("export default codegenNativeComponent<NativeProps>('NveCounterCard');"));
     assert_balanced_delimiters("NveCounterCardNativeComponent.generated.ts", ts);
 
-    // 3. iOS ObjC++ assertions (verbatim match with Slice 2 `RCTNveComponentView.h`)
+    // 2. iOS ObjC++ assertions: binary BinWriter/BinReader (zero NSDictionary boxing!) + measureContent
     let mm = &out.ios_component_view_mm.content;
     assert!(mm.contains("#import \"RCTNveComponentView.h\""));
-    assert!(!mm.contains("NveBridge.generated.hpp"));
-    assert!(mm.contains("@interface NveCounterCardComponentView : RCTNveComponentView"));
-    assert!(mm.contains("- (nullable NveGetInterfaceFn)defaultNveGetInterface"));
-    assert!(mm.contains("[self applyPropsDictionary:dict];"));
-    assert!(mm.contains("[self drainNveEmittedEvents];"));
-    assert!(mm.contains("- (void)handleNveEvent:(NSString *)eventName payload:(NSDictionary<NSString *, id> *)payload"));
+    assert!(mm.contains("#include <nve/host/bin_codec.hpp>"));
+    assert!(!mm.contains("applyPropsDictionary"));
+    assert!(!mm.contains("NSMutableDictionary"));
+    assert!(!mm.contains("Prop forwarded via binary bridge"));
+    assert!(mm.contains("nve::host::BinWriter writer;"));
+    assert!(mm.contains("[self applyNvePropsBytes:writer.bytes().data() length:writer.bytes().size()];"));
+    assert!(mm.contains("self.onNveEventBytes ="));
+    assert!(mm.contains("nve::host::BinReader reader("));
+    assert!(mm.contains("measureContent("));
+    assert!(mm.contains("measureNveSurfaceWithMaxWidth:"));
+    assert!(mm.contains("nveWriteStructCounterBadge"));
+    assert!(mm.contains("return &nve_counter_card_vtable;"));
     assert_balanced_delimiters("NveCounterCardComponentView.generated.mm", mm);
 
-    // 4. Android Kotlin assertions (binary `BinWriter`/`BinReader`/`EventRingReader` wrapping `NveSurfaceController` + `NveSurface`)
+    // 3. Android Kotlin assertions: pure FrameLayout NveAndroidViewSurface (ZERO Jetpack Compose!) + Fabric Event + ReactPackage
     let kt = &out.android_view_manager_kt.content;
     assert!(kt.contains("package dev.nve.components"));
+    assert!(kt.contains("import dev.nve.android.NveAndroidViewSurface"));
     assert!(kt.contains("import dev.nve.host.BinWriter"));
     assert!(kt.contains("import dev.nve.host.BinReader"));
-    assert!(kt.contains("import dev.nve.host.BinTag"));
-    assert!(kt.contains("import dev.nve.host.EventRingReader"));
-    assert!(kt.contains("import dev.nve.compose.NveSurfaceController"));
-    assert!(kt.contains("import dev.nve.compose.NativeRuntimeHost"));
-    assert!(kt.contains("import dev.nve.compose.NveSource"));
-    assert!(kt.contains("import dev.nve.compose.NveSurface"));
-    assert!(!kt.contains("NveNativeBridge"));
-    assert!(!kt.contains("NveBinValue"));
-    assert!(!kt.contains("NveRenderBackend"));
-    assert!(!kt.contains("JSONObject"));
-    assert!(!kt.contains("org.json"));
-    assert!(kt.contains("ComposeView(context)"));
-    assert!(kt.contains("composeView.disposeComposition()"));
-    assert!(kt.contains("override fun onAfterUpdateTransaction"));
-    assert!(kt.contains("_view.flushProps()"));
-    assert!(kt.contains("override fun receiveCommand"));
-    assert!(kt.contains("and 0xFFFF_FFFFL"));
-    assert!(kt.contains("fun measureSurface("));
+    assert!(kt.contains("import com.facebook.react.uimanager.UIManagerHelper"));
+    assert!(kt.contains("import com.facebook.react.uimanager.events.Event"));
+    assert!(!kt.contains("ComposeView"), "RN Android ViewManager must not depend on Jetpack Compose");
+    assert!(!kt.contains("dev.nve.compose"), "RN Android ViewManager must not import dev.nve.compose");
+    assert!(!kt.contains("RCTEventEmitter"), "RN Android ViewManager must use modern Fabric EventDispatcher, not deprecated RCTEventEmitter");
+    assert!(kt.contains("surface.attachApp("));
+    assert!(kt.contains("surface.setPropsBytes("));
+    assert!(kt.contains("surface.setOnEmittedEvent"));
+    assert!(kt.contains("surface.pair("));
     assert!(kt.contains("@ReactProp(name = \"initialCount\", defaultInt = 0)"));
-    assert!(kt.contains("@ReactProp(name = \"accentColor\", customType = \"Color\")"));
-    assert!(kt.contains("getExportedCustomDirectEventTypeConstants"));
-    assert!(kt.contains("getExportedCustomBubblingEventTypeConstants"));
+    assert!(kt.contains("@ReactProp(name = \"pairUrl\")"));
+    assert!(kt.contains("@ReactProp(name = \"pairToken\")"));
     assert_balanced_delimiters("NveCounterCardViewManager.generated.kt", kt);
 
-    // 4b. Windows RNW Fabric C++20 header assertions (targeting `NveRnwComponentView.hpp`)
+    let pkg_kt = &out.android_react_package_kt.content;
+    assert!(pkg_kt.contains("class NveCounterCardReactPackage : ReactPackage"));
+    assert!(pkg_kt.contains("listOf(NveCounterCardViewManager())"));
+    assert_balanced_delimiters("NveCounterCardReactPackage.generated.kt", pkg_kt);
+
+    // 4. Windows RNW Fabric C++20 header assertions
     let rnw = &out.windows_component_view_hpp.content;
     assert!(rnw.contains("#include \"NveRnwComponentView.hpp\""));
     assert!(rnw.contains("class NveCounterCardRnwComponentView"));
     assert!(rnw.contains("std::shared_ptr<nve::win::NveWinHost> host_;"));
-    assert!(rnw.contains("struct NveCounterCardRnwEventCallbacks"));
-    assert!(!rnw.contains("NveRnwComponentHost"));
     assert!(rnw.contains("register_nve_counter_card_rnw_component"));
     assert!(rnw.contains("nve::win::register_nve_rnw_component"));
     assert!(rnw.contains("L\"NveCounterCard\""));
@@ -363,9 +369,10 @@ fn export_rn_generates_valid_four_file_package_and_roundtrips_through_import_rn(
         panic!("expected component on round-trip");
     };
     assert_eq!(rt.component_name, "NveCounterCard");
-    assert_eq!(rt.props.len(), spec.props.len());
-    assert_eq!(rt.events.len(), spec.events.len());
-    assert_eq!(rt.commands.len(), spec.commands.len());
+    // 6 view props + 2 dev pairing props (pairUrl, pairToken)
+    assert_eq!(rt.props.len(), view.props.len() + 2);
+    assert_eq!(rt.events.len(), view.events.len());
+    assert_eq!(rt.commands.len(), view.methods.len());
     assert_eq!(rt.events[0].name, "onCountChange");
     assert_eq!(rt.events[0].payload.len(), 2);
 }

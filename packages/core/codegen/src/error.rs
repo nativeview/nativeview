@@ -9,7 +9,7 @@ pub enum CodegenError {
         col: usize,
         message: String,
     },
-    /// Semantic or validation error in a parsed RN spec or `NveExportSpec`.
+    /// Semantic or validation error in a parsed RN spec or `#[nve_hybrid_view]` spec.
     Validation(String),
     /// Filesystem I/O failure when reading specs or writing generated outputs.
     Io { path: String, message: String },

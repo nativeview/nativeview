@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use clap::Subcommand;
-use nve_codegen::{ExportTarget, HybridTarget, NveExportSpec};
+use nve_codegen::{ExportTarget, HybridTarget};
 
 #[derive(Subcommand)]
 pub(crate) enum CodegenAction {
@@ -36,11 +36,11 @@ pub(crate) enum CodegenAction {
         #[arg(long, default_value = "generated/import-rn")]
         out: PathBuf,
     },
-    /// Export an `NveExportSpec` JSON file into native wrappers for RN, Flutter, SwiftUI, Compose, and/or Web.
+    /// Export `#[nve_hybrid_view]` declarations from a Rust `#[nve_hybrid_spec]` file into native wrappers.
     Export {
-        /// Path to the `NveExportSpec` JSON file.
+        /// Path to the declarative Rust `#[nve_hybrid_spec]` spec file (`.rs`).
         spec: PathBuf,
-        /// Target framework(s): `rn`, `flutter`, `swiftui`, `compose`, `web`, or `all` (comma-separated allowed).
+        /// Target framework(s): `rn`, `nitro-ui`, `web`, `swiftui`, `compose`, `flutter`, or `all` (comma-separated allowed).
         #[arg(long, default_value = "all")]
         target: String,
         /// Output root directory (each target writes into `<out>/<target>/`).
@@ -339,14 +339,32 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
     Ok(files)
 }
 
-/// Reads and validates an `NveExportSpec` JSON file. JSON parsing lives here, in the CLI, so the
-/// `nve-codegen` library itself never links `serde_json`.
-pub(crate) fn load_export_spec(path: &Path) -> Result<NveExportSpec, String> {
-    let json = std::fs::read_to_string(path).map_err(|e| format!("read {}: {e}", path.display()))?;
-    let spec: NveExportSpec =
-        serde_json::from_str(&json).map_err(|e| format!("invalid NveExportSpec JSON in {}: {e}", path.display()))?;
-    spec.validate().map_err(|e| format!("invalid NveExportSpec in {}: {e}", path.display()))?;
-    Ok(spec)
+pub(crate) fn run_codegen_export(
+    spec_path: &Path,
+    target: &str,
+    out_root: &Path,
+) -> Result<Vec<(ExportTarget, PathBuf, Vec<PathBuf>)>, String> {
+    let targets = parse_export_targets(target)?;
+    let spec = nve_codegen::parse_hybrid_rust_spec_file(spec_path)
+        .map_err(|e| format!("hybrid spec parse failed for {}: {e}", spec_path.display()))?;
+    if spec.views.is_empty() {
+        return Err(format!(
+            "export failed for {}: spec declares no #[nve_hybrid_view] traits",
+            spec_path.display()
+        ));
+    }
+    let bundles = nve_codegen::export_all_targets(&spec, &targets)
+        .map_err(|e| format!("export failed for {}: {e}", spec_path.display()))?;
+
+    let mut summary = Vec::with_capacity(bundles.len());
+    for bundle in bundles {
+        let target_dir = out_root.join(bundle.target.dir_name());
+        let written = bundle
+            .write_to_dir(&target_dir)
+            .map_err(|e| format!("failed writing {} output: {e}", bundle.target.dir_name()))?;
+        summary.push((bundle.target, target_dir, written));
+    }
+    Ok(summary)
 }
 
 pub(crate) fn run_codegen_hybrid(
@@ -427,27 +445,14 @@ pub(crate) fn cmd_codegen(action: CodegenAction) {
             }
         }
         CodegenAction::Export { spec, target, out } => {
-            let targets = parse_export_targets(&target).unwrap_or_else(|e| {
+            let summary = run_codegen_export(&spec, &target, &out).unwrap_or_else(|e| {
                 eprintln!("{e}");
                 std::process::exit(1);
             });
-            let export_spec = load_export_spec(&spec).unwrap_or_else(|e| {
-                eprintln!("{e}");
-                std::process::exit(1);
-            });
-            let bundles = nve_codegen::export_all_targets(&export_spec, &targets).unwrap_or_else(|e| {
-                eprintln!("export failed for {}: {e}", spec.display());
-                std::process::exit(1);
-            });
-            for bundle in bundles {
-                let target_dir = out.join(bundle.target.dir_name());
-                let written = bundle.write_to_dir(&target_dir).unwrap_or_else(|e| {
-                    eprintln!("failed writing {} output: {e}", bundle.target.dir_name());
-                    std::process::exit(1);
-                });
+            for (tgt, target_dir, written) in summary {
                 println!(
                     "[{}] wrote {} file(s) -> {}",
-                    bundle.target.dir_name(),
+                    tgt.dir_name(),
                     written.len(),
                     target_dir.display()
                 );
@@ -493,9 +498,10 @@ mod tests {
         assert_eq!(parse_export_targets("all").unwrap(), ExportTarget::ALL);
         assert_eq!(parse_export_targets(" ALL ").unwrap(), ExportTarget::ALL);
         assert_eq!(
-            parse_export_targets("rn, flutter , web").unwrap(),
+            parse_export_targets("rn, nitro-ui, flutter , web").unwrap(),
             vec![
                 ExportTarget::ReactNative,
+                ExportTarget::NitroUi,
                 ExportTarget::Flutter,
                 ExportTarget::WebComponent,
             ]
@@ -576,17 +582,45 @@ mod tests {
         let drift_err = run_codegen_abi(&tmp, true).unwrap_err();
         assert!(drift_err.contains("packages/core/host-ts/src/generated/nve_abi.generated.ts"));
 
-        // `codegen export` JSON loading: valid specs load, broken JSON and invalid specs are refused.
-        let export_json = tmp.join("export.json");
-        let spec = NveExportSpec::new("NveCounterCard", nve_codegen::ExportBackend::Fabric);
-        std::fs::write(&export_json, serde_json::to_string_pretty(&spec).unwrap()).unwrap();
-        assert_eq!(load_export_spec(&export_json).unwrap().name, "NveCounterCard");
-        std::fs::write(&export_json, "{invalid json").unwrap();
-        assert!(load_export_spec(&export_json).unwrap_err().contains("invalid NveExportSpec JSON"));
-        let invalid = NveExportSpec::new("123BadName", nve_codegen::ExportBackend::Fabric);
-        std::fs::write(&export_json, serde_json::to_string_pretty(&invalid).unwrap()).unwrap();
-        assert!(load_export_spec(&export_json).unwrap_err().contains("invalid NveExportSpec in"));
-        assert!(load_export_spec(&tmp.join("missing.json")).unwrap_err().contains("read "));
+        // `codegen export` from `#[nve_hybrid_spec]` `.rs`: exports all 6 targets and refuses specs with no views.
+        let view_spec_file = tmp.join("counter_card.rs");
+        std::fs::write(
+            &view_spec_file,
+            r#"
+#[nve_hybrid_spec(namespace = "dev.nve.components")]
+pub mod counter_card {
+    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_counter_card_vtable")]
+    pub trait NveCounterCardSpec {
+        #[prop(default = 0)]
+        fn initial_count(&self) -> i32;
+        #[event]
+        fn on_count_change(&self, count: i32);
+        fn set_count(&self, value: i32);
+    }
+}
+"#,
+        )
+        .unwrap();
+        let export_out = tmp.join("export_out");
+        let export_summary = run_codegen_export(&view_spec_file, "all", &export_out).expect("export all targets");
+        assert_eq!(export_summary.len(), 6);
+        assert!(export_out.join("react-native/NveCounterCardNativeComponent.generated.ts").exists());
+        assert!(export_out.join("react-native/NveCounterCardComponentView.generated.mm").exists());
+        assert!(export_out.join("react-native/NveCounterCardViewManager.generated.kt").exists());
+        assert!(export_out.join("react-native/NveCounterCardReactPackage.generated.kt").exists());
+        assert!(export_out.join("react-native/NveCounterCardRnwComponentView.generated.hpp").exists());
+        assert!(export_out.join("nitro-ui/src/specs/NativeNveCounterCard.nitro.ts").exists());
+        assert!(export_out.join("nitro-ui/src/NveCounterCard.ts").exists());
+        assert!(export_out.join("nitro-ui/ios/HybridNativeNveCounterCard.swift").exists());
+        assert!(export_out.join("nitro-ui/android/src/main/java/dev/nve/components/HybridNativeNveCounterCard.kt").exists());
+        assert!(export_out.join("nitro-ui/nitro.json").exists());
+        assert!(export_out.join("web-component/nve-counter-card.generated.js").exists());
+        assert!(export_out.join("web-component/nve-counter-card.generated.d.ts").exists());
+        assert!(export_out.join("web-component/NveCounterCard.generated.tsx").exists());
+        assert!(export_out.join("swiftui/NveCounterCardView.generated.swift").exists());
+        assert!(export_out.join("compose/NveCounterCardComposable.generated.kt").exists());
+        assert!(export_out.join("flutter/nve_counter_card.generated.dart").exists());
+        assert!(run_codegen_export(&tmp.join("missing.rs"), "all", &export_out).is_err());
 
         let spec_file = tmp.join("greeter.rs");
         std::fs::write(

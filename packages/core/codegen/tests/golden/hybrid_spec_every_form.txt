@@ -407,6 +407,7 @@ HybridFileSpec {
                     4098,
                 ),
             ),
+            symbol: None,
         },
     ],
     c_functions: [

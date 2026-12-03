@@ -4,6 +4,8 @@
 pub mod export_rn_ts;
 pub mod hybrid;
 pub mod web_component;
+mod web_component_dts;
+mod web_react_tsx;
 
 pub use hybrid::generate_hybrid_ts;
 pub use web_component::generate_export_web_component;

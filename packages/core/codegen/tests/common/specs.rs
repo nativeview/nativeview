@@ -1,9 +1,6 @@
 #![allow(dead_code)]
 
-use nve_codegen::{
-    CommandSpec, DefaultValue, EventBubbling, EventSpec, ExportBackend, NveExportSpec, ObjectField,
-    ParamSpec, PropSpec, PropType,
-};
+use nve_codegen::{parse_hybrid_rust_spec, HybridFileSpec};
 
 pub const EMBEDDED_SWITCH_SPEC: &str = r#"
 /**
@@ -136,97 +133,59 @@ pub fn assert_balanced_delimiters(label: &str, code: &str) {
     assert_eq!(parens, 0, "{label}: unbalanced parentheses");
 }
 
-pub fn counter_card_export_spec(backend: ExportBackend) -> NveExportSpec {
-    NveExportSpec {
-        name: "NveCounterCard".to_owned(),
-        backend,
-        rust_vtable_symbol: Some("nve_counter_card_vtable".to_owned()),
-        android_package: Some("dev.nve.components".to_owned()),
-        doc: Some("Interactive counter card rendered natively by NVE.".to_owned()),
-        props: vec![
-            PropSpec {
-                name: "initialCount".to_owned(),
-                prop_type: PropType::Int32,
-                optional: true,
-                nullable: false,
-                default_value: Some(DefaultValue::Int(0)),
-                doc: Some("Initial counter value.".to_owned()),
-            },
-            PropSpec {
-                name: "accentColor".to_owned(),
-                prop_type: PropType::Color,
-                optional: true,
-                nullable: true,
-                default_value: None,
-                doc: Some("Optional accent tint color.".to_owned()),
-            },
-            PropSpec {
-                name: "variant".to_owned(),
-                prop_type: PropType::StringEnum {
-                    variants: vec!["solid".into(), "outline".into(), "ghost".into()],
-                },
-                optional: true,
-                nullable: false,
-                default_value: Some(DefaultValue::String("solid".into())),
-                doc: Some("Visual button style variant.".to_owned()),
-            },
-            PropSpec {
-                name: "stepScale".to_owned(),
-                prop_type: PropType::Float,
-                optional: true,
-                nullable: false,
-                default_value: Some(DefaultValue::Float(1.0)),
-                doc: None,
-            },
-            PropSpec {
-                name: "disabled".to_owned(),
-                prop_type: PropType::Bool,
-                optional: true,
-                nullable: false,
-                default_value: Some(DefaultValue::Bool(false)),
-                doc: None,
-            },
-        ],
-        events: vec![
-            EventSpec {
-                name: "onCountChange".to_owned(),
-                bubbling: EventBubbling::Direct,
-                optional: true,
-                paper_top_level_name: None,
-                payload: vec![
-                    ObjectField {
-                        name: "count".to_owned(),
-                        field_type: PropType::Int32,
-                        optional: false,
-                        nullable: false,
-                    },
-                    ObjectField {
-                        name: "delta".to_owned(),
-                        field_type: PropType::Int32,
-                        optional: false,
-                        nullable: false,
-                    },
-                ],
-                payload_type_name: Some("CountChangeEvent".to_owned()),
-                doc: Some("Emitted whenever the counter value changes.".to_owned()),
-            },
-            EventSpec {
-                name: "onReset".to_owned(),
-                bubbling: EventBubbling::Bubbling,
-                optional: true,
-                paper_top_level_name: None,
-                payload: Vec::new(),
-                payload_type_name: None,
-                doc: None,
-            },
-        ],
-        commands: vec![CommandSpec {
-            name: "setCount".to_owned(),
-            params: vec![ParamSpec {
-                name: "value".to_owned(),
-                param_type: PropType::Int32,
-                optional: false,
-            }],
-        }],
+pub const COUNTER_CARD_HYBRID_SPEC: &str = r#"
+#[nve_hybrid_spec(namespace = "dev.nve.components")]
+pub mod counter_card {
+    #[nve_hybrid_enum]
+    #[repr(u32)]
+    pub enum CounterVariant {
+        Solid = 0,
+        Outline = 1,
+        Ghost = 2,
     }
+
+    #[nve_hybrid_struct]
+    pub struct CounterBadge {
+        pub label: String,
+        pub priority: i32,
+    }
+
+    /// Interactive counter card rendered natively by NVE.
+    #[nve_hybrid_view(name = "NveCounterCard", symbol = "nve_counter_card_vtable")]
+    pub trait NveCounterCardSpec {
+        /// Initial counter value.
+        #[prop(default = 0)]
+        fn initial_count(&self) -> i32;
+
+        /// Optional accent tint color.
+        #[prop]
+        fn accent_color(&self) -> Option<String>;
+
+        /// Visual button style variant.
+        #[prop(default = CounterVariant::Solid)]
+        fn variant(&self) -> CounterVariant;
+
+        #[prop(default = 1.0)]
+        fn step_scale(&self) -> f32;
+
+        #[prop(default = false)]
+        fn disabled(&self) -> bool;
+
+        #[prop]
+        fn badge(&self) -> Option<CounterBadge>;
+
+        /// Emitted whenever the counter value changes.
+        #[event]
+        fn on_count_change(&self, count: i32, delta: i32);
+
+        #[event]
+        fn on_reset(&self);
+
+        fn set_count(&self, value: i32);
+    }
+}
+"#;
+
+pub fn counter_card_hybrid_spec() -> HybridFileSpec {
+    parse_hybrid_rust_spec(COUNTER_CARD_HYBRID_SPEC).expect("parse counter_card_hybrid_spec")
 }

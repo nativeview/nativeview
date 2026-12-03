@@ -6,11 +6,9 @@ mod common;
 
 use std::path::PathBuf;
 
-use common::specs::counter_card_export_spec;
 use nve_codegen::{
-    DefaultValue, EventBubbling, EventSpec, ExportBackend, HybridTarget, NveExportSpec,
-    ObjectField, PropSpec, PropType, export_web_component,
-    generate_hybrid_target, parse_hybrid_rust_spec,
+    export_nitro_ui, export_rn, export_web_component, generate_hybrid_target,
+    parse_hybrid_rust_spec, HybridTarget,
 };
 
 const REALISTIC_HYBRID_SPEC: &str = include_str!("fixtures/realistic_hybrid.rs");
@@ -71,43 +69,35 @@ fn generated_ts_hybrid_reuses_host_ts_with_erasable_syntax_and_zero_duplication(
 
 #[test]
 fn generated_web_component_reuses_host_ts_and_emits_typed_defaults() {
-    let mut spec = counter_card_export_spec(ExportBackend::Skia);
-    spec.props.push(PropSpec {
-        name: "scale".to_owned(),
-        prop_type: PropType::Double,
-        optional: true,
-        nullable: false,
-        default_value: Some(DefaultValue::Int(1)),
-        doc: None,
-    });
-    spec.props.push(PropSpec {
-        name: "hugeMax".to_owned(),
-        prop_type: PropType::Mixed,
-        optional: true,
-        nullable: false,
-        default_value: Some(DefaultValue::Int(i64::MAX)),
-        doc: None,
-    });
-    spec.props.push(PropSpec {
-        name: "hugeMin".to_owned(),
-        prop_type: PropType::Mixed,
-        optional: true,
-        nullable: false,
-        default_value: Some(DefaultValue::Int(i64::MIN)),
-        doc: None,
-    });
-
-    let out = export_web_component(&spec).expect("export_web_component");
+    let file = parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec]
+pub mod ledger_defaults {
+    #[nve_hybrid_view(name = "LedgerDefaults")]
+    pub trait LedgerDefaultsSpec {
+        #[prop(default = 1)]
+        fn scale(&self) -> f64;
+        #[prop(default = 9223372036854775807)]
+        fn huge_max(&self) -> i64;
+        #[prop(default = -9223372036854775808)]
+        fn huge_min(&self) -> i64;
+    }
+}
+"#,
+    )
+    .expect("parse ledger defaults");
+    let out = export_web_component(&file, &file.views[0]).expect("export_web_component");
     let js = &out.element_js.content;
 
-    assert!(js.contains("decodeJsValue as decodeNveBinValue"));
-    assert!(js.contains("encodeJsValue as encodeNveBinValue"));
+    assert!(js.contains("BinWriter"));
+    assert!(js.contains("BinReader"));
     assert!(js.contains("from '@nve/host';"));
-    // `Double` with `DefaultValue::Int` emits a JS float number literal, never a BigInt `...n`.
+    assert!(!js.contains("attachShadow"), "must mount in Light DOM");
+    // `f64` with integer default emits a JS float number literal, never a BigInt `...n`.
     assert!(js.contains("'scale': 1.0,"));
-    // `Mixed` with `DefaultValue::Int` outside ±(2^53 - 1) emits an exact BigInt literal.
-    assert!(js.contains("'hugeMax': 9223372036854775807n,"));
-    assert!(js.contains("'hugeMin': -9223372036854775808n,"));
+    // `i64` emits exact BigInt literals.
+    assert!(js.contains("'huge_max': 9223372036854775807n,"));
+    assert!(js.contains("'huge_min': -9223372036854775808n,"));
 
     for banned in [
         "function _encodeNveBinValue",
@@ -119,59 +109,6 @@ fn generated_web_component_reuses_host_ts_and_emits_typed_defaults() {
         assert!(
             !js.contains(banned),
             "generated web component JS must not contain `{banned}`"
-        );
-    }
-
-    // Out-of-range Int32 / IntEnum defaults and integer defaults on non-numeric props are rejected
-    // rather than silently emitting `bigint` (`...n`) on `number`/non-`Mixed` props.
-    for bad_prop in [
-        PropSpec {
-            name: "badI32".to_owned(),
-            prop_type: PropType::Int32,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Int(i64::MAX)),
-            doc: None,
-        },
-        PropSpec {
-            name: "badI32Edge".to_owned(),
-            prop_type: PropType::Int32,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Int(i64::from(i32::MAX) + 1)),
-            doc: None,
-        },
-        PropSpec {
-            name: "badEnumRange".to_owned(),
-            prop_type: PropType::IntEnum { variants: vec![0, 1] },
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Int(i64::MAX)),
-            doc: None,
-        },
-        PropSpec {
-            name: "badEnumVariant".to_owned(),
-            prop_type: PropType::IntEnum { variants: vec![0, 1] },
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Int(2)),
-            doc: None,
-        },
-        PropSpec {
-            name: "badStrInt".to_owned(),
-            prop_type: PropType::String,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Int(1)),
-            doc: None,
-        },
-    ] {
-        let mut bad_spec = NveExportSpec::new("BadWidget", ExportBackend::Skia);
-        bad_spec.props.push(bad_prop);
-        assert!(
-            export_web_component(&bad_spec).is_err(),
-            "expected validation error for invalid default on {}",
-            bad_spec.props[0].name
         );
     }
 }
@@ -886,104 +823,66 @@ fn real_node_and_tsc_verify_web_component_53_bit_safe_codec() {
     let hook = common::ts::prepare_offline_host_ts_pkg(&dir);
     std::fs::write(dir.join("package.json"), r#"{"type": "module"}"#).expect("write package.json");
 
-    let mut spec = NveExportSpec::new("LedgerWidget", ExportBackend::Skia);
-    spec.props = vec![
-        PropSpec {
-            name: "title".to_owned(),
-            prop_type: PropType::String,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::String("Ledger".to_owned())),
-            doc: None,
-        },
-        PropSpec {
-            name: "scale".to_owned(),
-            prop_type: PropType::Double,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Int(1)),
-            doc: None,
-        },
-        PropSpec {
-            name: "maxTxId".to_owned(),
-            prop_type: PropType::Mixed,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Int(i64::MAX)),
-            doc: None,
-        },
-        PropSpec {
-            name: "enabled".to_owned(),
-            prop_type: PropType::Bool,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Bool(true)),
-            doc: None,
-        },
-        PropSpec {
-            name: "note".to_owned(),
-            prop_type: PropType::String,
-            optional: true,
-            nullable: false,
-            default_value: Some(DefaultValue::Null),
-            doc: None,
-        },
-        PropSpec {
-            name: "subtitle".to_owned(),
-            prop_type: PropType::String,
-            optional: true,
-            nullable: false,
-            default_value: None,
-            doc: None,
-        },
-        PropSpec {
-            name: "badge".to_owned(),
-            prop_type: PropType::String,
-            optional: true,
-            nullable: true,
-            default_value: None,
-            doc: None,
-        },
-        PropSpec {
-            name: "meta".to_owned(),
-            prop_type: PropType::Object {
-                fields: vec![ObjectField {
-                    name: "tag".to_owned(),
-                    field_type: PropType::String,
-                    optional: false,
-                    nullable: true,
-                }],
-            },
-            optional: false,
-            nullable: false,
-            default_value: None,
-            doc: None,
-        },
-    ];
-    spec.events = vec![EventSpec {
-        name: "onLedgerTick".to_owned(),
-        bubbling: EventBubbling::Bubbling,
-        optional: true,
-        paper_top_level_name: None,
-        payload: vec![ObjectField {
-            name: "txId".to_owned(),
-            field_type: PropType::Double,
-            optional: false,
-            nullable: false,
-        }],
-        payload_type_name: None,
-        doc: None,
-    }];
+    let file = parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec]
+pub mod ledger {
+    #[nve_hybrid_struct]
+    pub struct LedgerMeta {
+        pub tag: Option<String>,
+    }
 
-    let out = export_web_component(&spec).expect("export_web_component");
+    #[nve_hybrid_view(name = "LedgerWidget")]
+    pub trait LedgerWidgetSpec {
+        #[prop(default = "Ledger")]
+        fn title(&self) -> String;
+        #[prop(default = 1)]
+        fn scale(&self) -> f64;
+        #[prop(default = 9223372036854775807)]
+        fn max_tx_id(&self) -> i64;
+        #[prop(default = true)]
+        fn enabled(&self) -> bool;
+        #[prop(default = None)]
+        fn note(&self) -> Option<String>;
+        #[prop]
+        fn subtitle(&self) -> Option<String>;
+        #[prop]
+        fn meta(&self) -> LedgerMeta;
+
+        #[event]
+        fn on_ledger_tick(&self, tx_id: i64, amount: f64, note: Option<String>, raw: Vec<u8>);
+    }
+}
+"#,
+    )
+    .expect("parse ledger spec");
+
+    let out = export_web_component(&file, &file.views[0]).expect("export_web_component");
     std::fs::write(dir.join(&out.element_js.relative_path), &out.element_js.content)
         .expect("write web component js");
     std::fs::write(dir.join(&out.types_dts.relative_path), &out.types_dts.content)
         .expect("write web component dts");
+    std::fs::write(dir.join(&out.react_tsx.relative_path), &out.react_tsx.content)
+        .expect("write web component react tsx");
 
-    // Verify generated `.d.ts` type-checks cleanly under exactOptionalPropertyTypes +
-    // verbatimModuleSyntax + erasableSyntaxOnly across optional, defaulted, null-defaulted,
-    // nullable, and Object-with-nullable-field props!
+    // Verify generated `.d.ts` + `.generated.tsx` type-check cleanly under
+    // exactOptionalPropertyTypes + verbatimModuleSyntax + erasableSyntaxOnly!
+    std::fs::write(
+        dir.join("react_ambient.d.ts"),
+        r#"
+declare module 'react' {
+  export interface CSSProperties { [key: string]: string | number | undefined; }
+  export interface RefObject<T> { current: T; }
+  export type ForwardedRef<T> = ((instance: T | null) => void) | RefObject<T | null> | null;
+  export function useRef<T>(initialValue: T): RefObject<T>;
+  export function useEffect(effect: () => void | (() => void), deps?: readonly unknown[]): void;
+  export function useImperativeHandle<T>(ref: ForwardedRef<T>, init: () => T, deps?: readonly unknown[]): void;
+  export function forwardRef<T, P>(render: (props: P, ref: ForwardedRef<T>) => unknown): (props: P & { ref?: ForwardedRef<T> }) => unknown;
+  export function createElement(type: string, props?: Record<string, unknown> | null): unknown;
+}
+"#,
+    )
+    .expect("write react ambient d.ts");
     std::fs::write(
         dir.join("check_dts.ts"),
         r#"
@@ -998,14 +897,12 @@ export function checkProps(el: LedgerWidgetElement): LedgerWidgetProps {
   const s: string = el.title;
   const sc: number = el.scale;
   const en: boolean = el.enabled;
-  const n: string | null = el.note;
-  const sub: string | undefined = el.subtitle;
-  const b: string | null | undefined = el.badge;
-  const tag: string | null = el.meta.tag;
+  const n: string | null | undefined = el.note;
+  const sub: string | null | undefined = el.subtitle;
+  const tag: string | null | undefined = el.meta.tag;
   el.subtitle = undefined;
-  el.badge = null;
   el.note = null;
-  return { title: s, scale: sc, enabled: en, note: n, subtitle: sub, badge: b, meta: { tag } };
+  return { title: s, scale: sc, enabled: en, note: n, subtitle: sub, meta: { tag } };
 }
 "#,
     )
@@ -1018,6 +915,7 @@ export function checkProps(el: LedgerWidgetElement): LedgerWidgetProps {
     "target": "ES2022",
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
+    "jsx": "react-jsx",
     "lib": ["ES2024", "DOM"],
     "types": [],
     "strict": true,
@@ -1027,25 +925,30 @@ export function checkProps(el: LedgerWidgetElement): LedgerWidgetProps {
     "erasableSyntaxOnly": true,
     "skipLibCheck": false
   },
-  "include": ["./check_dts.ts", "./nve-ledger-widget.generated.d.ts"]
+  "include": [
+    "./react_ambient.d.ts",
+    "./check_dts.ts",
+    "./nve-ledger-widget.generated.d.ts",
+    "./LedgerWidget.generated.tsx"
+  ]
 }"#,
     )
     .expect("write web component tsconfig");
     common::ts::run_tsc_no_emit(&tsconfig);
 
-    // Execute generated `.generated.js` under Node with a minimal DOM shim and assert 64-bit exactness!
+    // Execute generated `.generated.js` under Node with a minimal DOM shim and assert Light DOM + 64-bit exactness!
     let runner = dir.join("run_web_component.mjs");
     std::fs::write(
         &runner,
         r#"
 import assert from 'node:assert/strict';
-import { BinCodecError, decodeJsValue, encodeJsValue } from '@nve/host';
+import { BinCodecError, BinWriter, decodeJsValue } from '@nve/host';
 
 const registry = new Map();
 const dispatched = [];
 
 globalThis.document = {
-  createElement: () => ({ id: '', style: {} }),
+  createElement: () => ({ id: '', style: {}, parentNode: null }),
 };
 globalThis.CustomEvent = class CustomEvent {
   constructor(type, init = {}) {
@@ -1056,8 +959,18 @@ globalThis.CustomEvent = class CustomEvent {
   }
 };
 globalThis.HTMLElement = class HTMLElement {
+  constructor() {
+    this.style = {};
+    this.children = [];
+    this.isConnected = true;
+  }
   attachShadow() {
-    return { appendChild() {} };
+    throw new Error('Light DOM component must not call attachShadow');
+  }
+  appendChild(child) {
+    child.parentNode = this;
+    this.children.push(child);
+    return child;
   }
   getAttribute() {
     return null;
@@ -1076,6 +989,7 @@ const { LedgerWidgetElement } = await import('./nve-ledger-widget.generated.js')
 assert.equal(registry.get('nve-ledger-widget'), LedgerWidgetElement);
 
 const el = new LedgerWidgetElement();
+el.meta = { tag: 'live' };
 let lastPropsBin = null;
 el._surface = {
   set_props_binary(bytes) {
@@ -1088,8 +1002,9 @@ const decodedProps = decodeJsValue(lastPropsBin);
 assert.equal(decodedProps.title, 'Ledger');
 assert.equal(typeof decodedProps.scale, 'number');
 assert.equal(decodedProps.scale, 1);
-assert.equal(decodedProps.maxTxId, 9223372036854775807n);
+assert.equal(decodedProps.max_tx_id, 9223372036854775807n);
 assert.equal(decodedProps.note, null);
+assert.deepEqual(decodedProps.meta, { tag: 'live' });
 
 // Removing a defaulted attribute restores its default instead of `undefined`
 el.attributeChangedCallback('title', 'Ledger', 'Custom');
@@ -1113,43 +1028,33 @@ el.attributeChangedCallback('subtitle', 'sub', null);
 assert.equal(el.subtitle, undefined);
 
 // Verify native event decoding preserves 64-bit integers beyond ±(2^53 - 1) without truncation!
-const payload = {
-  safeMax: Number.MAX_SAFE_INTEGER,
-  safeMin: Number.MIN_SAFE_INTEGER,
-  over53: 2n ** 53n,
-  over53Plus1: 2n ** 53n + 1n,
-  underNeg53: -(2n ** 53n),
-  i64Min: -(2n ** 63n),
-  i64Max: 2n ** 63n - 1n,
-  negZero: -0,
-  emoji: '🚀',
-  raw: Uint8Array.of(1, 2, 3),
-};
-el._dispatchNativeEvent('onLedgerTick', encodeJsValue(payload));
+const w = new BinWriter();
+const m = w.beginMap(4);
+w.writeMapKey('tx_id');
+w.writeI64(2n ** 63n - 1n);
+w.writeMapKey('amount');
+w.writeF64(-0);
+w.writeMapKey('note');
+w.writeStr('🚀');
+w.writeMapKey('raw');
+w.writeBytes(Uint8Array.of(1, 2, 3));
+w.end(m);
+el._dispatchNativeEvent('on_ledger_tick', w.toBytes());
 assert.equal(dispatched.length, 1);
 const ev = dispatched[0];
 assert.equal(ev.type, 'ledger-tick');
-assert.equal(ev.bubbles, true);
-assert.equal(typeof ev.detail.safeMax, 'number');
-assert.equal(ev.detail.safeMax, Number.MAX_SAFE_INTEGER);
-assert.equal(typeof ev.detail.safeMin, 'number');
-assert.equal(ev.detail.safeMin, Number.MIN_SAFE_INTEGER);
-assert.equal(typeof ev.detail.over53, 'bigint');
-assert.equal(ev.detail.over53, 2n ** 53n);
-assert.equal(ev.detail.over53Plus1, 2n ** 53n + 1n);
-assert.equal(ev.detail.underNeg53, -(2n ** 53n));
-assert.equal(ev.detail.i64Min, -(2n ** 63n));
-assert.equal(ev.detail.i64Max, 2n ** 63n - 1n);
-assert.ok(Object.is(ev.detail.negZero, -0));
-assert.equal(ev.detail.emoji, '🚀');
+assert.equal(typeof ev.detail.txId, 'bigint');
+assert.equal(ev.detail.txId, 2n ** 63n - 1n);
+assert.ok(Object.is(ev.detail.amount, -0));
+assert.equal(ev.detail.note, '🚀');
 assert.deepEqual(ev.detail.raw, Uint8Array.of(1, 2, 3));
 
 // Malformed trailing-bytes event payload must throw BinCodecError instead of silently decoding
-const validBytes = encodeJsValue(1);
+const validBytes = w.toBytes();
 const badBytes = new Uint8Array(validBytes.length + 1);
 badBytes.set(validBytes);
 assert.throws(
-  () => el._dispatchNativeEvent('onLedgerTick', badBytes),
+  () => el._dispatchNativeEvent('on_ledger_tick', badBytes),
   (e) => e instanceof BinCodecError && e.kind === 'trailingBytes',
 );
 "#,
@@ -1157,6 +1062,161 @@ assert.throws(
     .expect("write run_web_component.mjs");
 
     common::ts::run_node(&hook, &runner);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn real_tsc_verifies_rn_and_nitro_ui_generated_typescript() {
+    let dir = temp_test_dir("rn_nitro_tsc");
+    let file = parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec(namespace = "dev.nve.demo")]
+pub mod counter_demo {
+    #[nve_hybrid_enum]
+    #[repr(i32)]
+    pub enum CounterTheme {
+        Light = 0,
+        Dark = 1,
+    }
+
+    #[nve_hybrid_struct]
+    pub struct CounterBadge {
+        pub label: String,
+        pub priority: Option<i32>,
+    }
+
+    #[nve_hybrid_view(name = "CounterCard")]
+    pub trait CounterCardSpec {
+        #[prop(default = 0)]
+        fn count(&self) -> i32;
+        #[prop(default = "Counter")]
+        fn title(&self) -> String;
+        #[prop(default = CounterTheme::Light)]
+        fn theme(&self) -> CounterTheme;
+        #[prop]
+        fn badge(&self) -> CounterBadge;
+
+        #[event]
+        fn on_count_change(&self, count: i32);
+        #[event]
+        fn on_reset(&self);
+
+        #[method]
+        fn set_count(&self, value: i32);
+    }
+}
+"#,
+    )
+    .expect("parse counter demo spec");
+
+    let rn = export_rn(&file, &file.views[0]).expect("export_rn");
+    let rn_dir = dir.join("rn");
+    std::fs::create_dir_all(&rn_dir).expect("mkdir rn");
+    std::fs::write(
+        rn_dir.join(&rn.native_component_ts.relative_path),
+        &rn.native_component_ts.content,
+    )
+    .expect("write rn ts");
+    std::fs::write(
+        rn_dir.join("ambient.d.ts"),
+        r#"
+declare module 'react' {
+  export type ElementRef<T> = T;
+}
+declare module 'react-native' {
+  export interface ViewProps { style?: unknown; }
+  export type HostComponent<P> = { readonly _props?: P };
+}
+declare module 'react-native/Libraries/Types/CodegenTypes' {
+  export type Int32 = number;
+  export type Float = number;
+  export type Double = number;
+  export type WithDefault<T, _V> = T | undefined;
+  export type DirectEventHandler<T> = ((ev: { nativeEvent: T }) => void) | undefined;
+}
+declare module 'react-native/Libraries/Utilities/codegenNativeComponent' {
+  import type { HostComponent } from 'react-native';
+  export default function codegenNativeComponent<P>(name: string): HostComponent<P>;
+}
+declare module 'react-native/Libraries/Utilities/codegenNativeCommands' {
+  export default function codegenNativeCommands<T>(options: { supportedCommands: readonly (keyof T)[] }): T;
+}
+"#,
+    )
+    .expect("write rn ambient");
+    let rn_tsconfig = rn_dir.join("tsconfig.json");
+    std::fs::write(
+        &rn_tsconfig,
+        r#"{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2024"],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": false
+  },
+  "include": ["./ambient.d.ts", "./CounterCardNativeComponent.generated.ts"]
+}"#,
+    )
+    .expect("write rn tsconfig");
+    common::ts::run_tsc_no_emit(&rn_tsconfig);
+
+    let nitro = export_nitro_ui(&file, &file.views[0]).expect("export_nitro_ui");
+    let nitro_dir = dir.join("nitro");
+    for f in [&nitro.nitro_spec_ts, &nitro.view_ts] {
+        let p = nitro_dir.join(&f.relative_path);
+        std::fs::create_dir_all(p.parent().unwrap()).expect("mkdir nitro");
+        std::fs::write(&p, &f.content).expect("write nitro ts");
+    }
+    std::fs::write(
+        nitro_dir.join("ambient.d.ts"),
+        r#"
+declare module 'nitro-core' {
+  export function iOS(config: Record<string, unknown>): ClassDecorator;
+  export function Android(config: Record<string, unknown>): ClassDecorator;
+}
+declare module 'nitro-ui-renderer/hybrids' {
+  export class View {}
+}
+declare module '#nitro/NativeCounterCard' {}
+declare module 'nitro-ui-renderer' {
+  export interface SharedViewProps { style?: unknown; }
+  export interface ViewDefinitionMap {}
+  export const viewPropsSetters: Record<string, unknown>;
+  export function registerView<V>(
+    name: string,
+    factory: () => V,
+    setters: Record<string, unknown>,
+  ): string;
+}
+"#,
+    )
+    .expect("write nitro ambient");
+    let nitro_tsconfig = nitro_dir.join("tsconfig.json");
+    std::fs::write(
+        &nitro_tsconfig,
+        r#"{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "experimentalDecorators": true,
+    "lib": ["ES2024"],
+    "types": [],
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noEmit": true,
+    "skipLibCheck": false
+  },
+  "include": ["./ambient.d.ts", "./src/**/*.ts"]
+}"#,
+    )
+    .expect("write nitro tsconfig");
+    common::ts::run_tsc_no_emit(&nitro_tsconfig);
 
     let _ = std::fs::remove_dir_all(&dir);
 }

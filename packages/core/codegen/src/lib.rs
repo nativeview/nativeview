@@ -69,11 +69,11 @@ pub use frontend::{
     parse_hybrid_rust_spec, parse_hybrid_rust_spec_file, parse_rn_spec, parse_rn_spec_file,
 };
 pub use schema::export::{
-    CommandSpec, ComponentOptions, DefaultValue, EventBubbling, EventSpec, ExportBackend,
-    ExportComposeOutput, ExportFlutterOutput, ExportRnOutput, ExportSwiftUiOutput, ExportTarget,
-    ExportWebComponentOutput, GeneratedFile, ImportRnOutput, MultiTargetExportOutput,
-    NveExportSpec, ObjectField, ParamSpec, ParsedRnSpec, PropSpec, PropType, RnComponentSpec,
-    TurboModuleMethod, TurboModuleSpec,
+    CommandSpec, ComponentOptions, DefaultValue, EventBubbling, EventSpec, ExportComposeOutput,
+    ExportFlutterOutput, ExportNitroUiOutput, ExportRnOutput, ExportSwiftUiOutput, ExportTarget,
+    ExportWebComponentOutput, GeneratedFile, ImportRnOutput, MultiTargetExportOutput, ObjectField,
+    ParamSpec, ParsedRnSpec, PropSpec, PropType, RnComponentSpec, TurboModuleMethod,
+    TurboModuleSpec,
 };
 pub use schema::hybrid::{
     compute_hybrid_interface_id, HybridAliasSpec, HybridBinding, HybridConstSpec,
@@ -83,7 +83,7 @@ pub use schema::hybrid::{
     NVE_HYBRID_ABI_VERSION, NVE_HYBRID_INTERFACE_ID_BASE,
 };
 pub use targets::{
-    generate_export_compose, generate_export_flutter, generate_export_rn,
+    generate_export_compose, generate_export_flutter, generate_export_nitro_ui, generate_export_rn,
     generate_export_swiftui, generate_export_web_component, generate_hybrid_all,
     generate_hybrid_cpp, generate_hybrid_dart, generate_hybrid_kotlin, generate_hybrid_rust,
     generate_hybrid_swift, generate_hybrid_target, generate_hybrid_ts, generate_import_rn,
@@ -111,84 +111,124 @@ pub fn import_rn_file(spec_path: &Path) -> Result<ImportRnOutput, CodegenError> 
 // Direction 2: Target-Specific Exporters
 // ===========================================================================
 
-/// Export an `NveExportSpec` to a drop-in React Native Fabric NativeComponent package (6 files).
-pub fn export_rn_spec(spec: &NveExportSpec) -> Result<ExportRnOutput, CodegenError> {
-    generate_export_rn(spec)
+/// Export one `#[nve_hybrid_view]` to a drop-in React Native Fabric NativeComponent package (5 files).
+pub fn export_rn(
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
+) -> Result<ExportRnOutput, CodegenError> {
+    generate_export_rn(file, view)
 }
 
-/// Export an `NveExportSpec` to a typed Flutter `StatefulWidget` using `dart:ffi` + `nve_flutter`.
-pub fn export_flutter(spec: &NveExportSpec) -> Result<ExportFlutterOutput, CodegenError> {
-    generate_export_flutter(spec)
+/// Export one `#[nve_hybrid_view]` to a `margelo/nitro-ui` bare Nitro view package (5 files).
+pub fn export_nitro_ui(
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
+) -> Result<ExportNitroUiOutput, CodegenError> {
+    generate_export_nitro_ui(file, view)
 }
 
-/// Export an `NveExportSpec` to a typed SwiftUI `View` wrapping `NveSwiftUI.NveSurfaceRepresentable`.
-pub fn export_swiftui(spec: &NveExportSpec) -> Result<ExportSwiftUiOutput, CodegenError> {
-    generate_export_swiftui(spec)
+/// Export one `#[nve_hybrid_view]` to a typed Flutter `StatefulWidget` using `dart:ffi` + `nve_flutter`.
+pub fn export_flutter(
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
+) -> Result<ExportFlutterOutput, CodegenError> {
+    generate_export_flutter(file, view)
 }
 
-/// Export an `NveExportSpec` to a typed Jetpack Compose `@Composable` wrapping `dev.nve.compose.NveSurface`.
-pub fn export_compose(spec: &NveExportSpec) -> Result<ExportComposeOutput, CodegenError> {
-    generate_export_compose(spec)
+/// Export one `#[nve_hybrid_view]` to a typed SwiftUI `View` wrapping `NveSwiftUI.NveSurfaceRepresentable`.
+pub fn export_swiftui(
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
+) -> Result<ExportSwiftUiOutput, CodegenError> {
+    generate_export_swiftui(file, view)
 }
 
-/// Export an `NveExportSpec` to a typed Custom Element `<nve-...>` + `.d.ts` wrapping `wasm-bindgen`.
+/// Export one `#[nve_hybrid_view]` to a typed Jetpack Compose `@Composable` wrapping `dev.nve.compose.NveSurface`.
+pub fn export_compose(
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
+) -> Result<ExportComposeOutput, CodegenError> {
+    generate_export_compose(file, view)
+}
+
+/// Export one `#[nve_hybrid_view]` to a Light-DOM Custom Element `<nve-...>` + `.d.ts` + typed React `.tsx`.
 pub fn export_web_component(
-    spec: &NveExportSpec,
+    file: &HybridFileSpec,
+    view: &HybridViewSpec,
 ) -> Result<ExportWebComponentOutput, CodegenError> {
-    generate_export_web_component(spec)
+    generate_export_web_component(file, view)
 }
 
 // ===========================================================================
 // Unified Multi-Target Export API (`nve codegen export --target ...`)
 // ===========================================================================
 
-/// Exports a single `NveExportSpec` to one requested [`ExportTarget`].
+/// Exports every `#[nve_hybrid_view]` in `file` to one requested [`ExportTarget`].
 pub fn export_target(
-    spec: &NveExportSpec,
+    file: &HybridFileSpec,
     target: ExportTarget,
 ) -> Result<MultiTargetExportOutput, CodegenError> {
-    let files = match target {
-        ExportTarget::ReactNative => generate_export_rn(spec)?
-            .files()
-            .into_iter()
-            .cloned()
-            .collect(),
-        ExportTarget::Flutter => generate_export_flutter(spec)?
-            .files()
-            .into_iter()
-            .cloned()
-            .collect(),
-        ExportTarget::SwiftUi => generate_export_swiftui(spec)?
-            .files()
-            .into_iter()
-            .cloned()
-            .collect(),
-        ExportTarget::Compose => generate_export_compose(spec)?
-            .files()
-            .into_iter()
-            .cloned()
-            .collect(),
-        ExportTarget::WebComponent => generate_export_web_component(spec)?
-            .files()
-            .into_iter()
-            .cloned()
-            .collect(),
-    };
-    Ok(MultiTargetExportOutput {
-        spec: spec.clone(),
-        target,
-        files,
-    })
+    file.validate()?;
+    if file.views.is_empty() {
+        return Err(CodegenError::validation(
+            "hybrid spec declares no #[nve_hybrid_view] traits to export",
+        ));
+    }
+    let mut files = Vec::new();
+    match target {
+        ExportTarget::ReactNative => {
+            for view in &file.views {
+                files.extend(generate_export_rn(file, view)?.files().into_iter().cloned());
+            }
+        }
+        ExportTarget::NitroUi => {
+            for view in &file.views {
+                let out = generate_export_nitro_ui(file, view)?;
+                files.push(out.nitro_spec_ts);
+                files.push(out.view_ts);
+                files.push(out.ios_hybrid_swift);
+                files.push(out.android_hybrid_kt);
+            }
+            files.push(targets::nitro_ui::emit_nitro_json(file, &file.views));
+        }
+        ExportTarget::Flutter => {
+            for view in &file.views {
+                files.extend(generate_export_flutter(file, view)?.files().into_iter().cloned());
+            }
+        }
+        ExportTarget::SwiftUi => {
+            for view in &file.views {
+                files.extend(generate_export_swiftui(file, view)?.files().into_iter().cloned());
+            }
+        }
+        ExportTarget::Compose => {
+            for view in &file.views {
+                files.extend(generate_export_compose(file, view)?.files().into_iter().cloned());
+            }
+        }
+        ExportTarget::WebComponent => {
+            for view in &file.views {
+                files.extend(
+                    generate_export_web_component(file, view)?
+                        .files()
+                        .into_iter()
+                        .cloned(),
+                );
+            }
+        }
+    }
+    Ok(MultiTargetExportOutput { target, files })
 }
 
-/// Exports a single `NveExportSpec` across multiple [`ExportTarget`]s (or [`ExportTarget::ALL`]).
+/// Exports every `#[nve_hybrid_view]` in `file` across multiple [`ExportTarget`]s (or [`ExportTarget::ALL`]).
 pub fn export_all_targets(
-    spec: &NveExportSpec,
+    file: &HybridFileSpec,
     targets: &[ExportTarget],
 ) -> Result<Vec<MultiTargetExportOutput>, CodegenError> {
+    file.validate()?;
     let mut outputs = Vec::with_capacity(targets.len());
     for &target in targets {
-        outputs.push(export_target(spec, target)?);
+        outputs.push(export_target(file, target)?);
     }
     Ok(outputs)
 }

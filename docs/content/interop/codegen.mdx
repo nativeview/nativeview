@@ -1,6 +1,6 @@
 ---
 title: "Bi-Directional Codegen"
-description: "nve-codegen: single-source Core & Scene ABI generation with --check drift lock, Nitro-style 6-target hybrid FFI, RN import-rn, and 5-target NveExportSpec export."
+description: "nve-codegen: single-source Core & Scene ABI generation with --check drift lock, Nitro-style 6-target hybrid FFI, RN import-rn, and 6-target #[nve_hybrid_view] export."
 order: 1
 ---
 
@@ -11,7 +11,7 @@ order: 1
 1. **Host ABI data (`cargo nve codegen abi`)** — Renders the colocated `#[derive(NveAbi)]` descriptors and the core `TableDesc`s through Askama templates into 15 gitignored files across C, Swift, Java, Dart, and TypeScript, next to the static `packages/core/host-*` runtimes.
 2. **Nitro-style 6-target Hybrid FFI (`cargo nve codegen hybrid`)** — Parses declarative Rust `#[nve_hybrid_*]` specs and emits direct binary FFI bindings for `rust`, `cpp`, `swift`, `kotlin`, `dart`, and `ts`.
 3. **React Native Import (`cargo nve codegen import-rn`)** — Parses RN Fabric `*NativeComponent.{ts,js}` and TurboModule `Native*.{ts,js}` specs (TypeScript or Flow) into zero-JS Rust `nve-dioxus` bindings, plus a std-only C++20 TurboModule host interface for TurboModules.
-4. **5-Target Component Export (`cargo nve codegen export`)** — Exports one `NveExportSpec` into drop-in wrappers for React Native Fabric, Flutter, SwiftUI, Jetpack Compose, and Web Components.
+4. **6-Target Component Export (`cargo nve codegen export`)** — Exports `#[nve_hybrid_view]` traits from a Rust `#[nve_hybrid_spec]` file into drop-in wrappers for React Native Fabric, Nitro UI, Web (Custom Element + React `.tsx`), SwiftUI, Jetpack Compose, and Flutter.
 
 ## Single-Source Core & Scene ABI (`--check` Lock)
 
@@ -50,21 +50,22 @@ The parser handles both TypeScript and Flow syntax, resolves re-export wrapper f
 - A typed Rust `nve-dioxus` component writing `nve_abi::RawPropValue` directly into `CommandBuffer`s.
 - For TurboModules, a std-only C++20 pure-virtual host interface (`<module>_turbomodule_host.generated.hpp`) that a native host implements. Components get Rust bindings only: there is no Fabric adapter.
 
-## 5-Target Export (`export`)
+## 6-Target Export (`export`)
 
-Take a single `NveExportSpec` JSON file and emit ready-to-drop wrappers for all five host ecosystems:
+Take a Rust `#[nve_hybrid_spec]` file declaring one or more `#[nve_hybrid_view]` traits and emit ready-to-drop wrappers for all six host ecosystems:
 
 | Target (`--target`) | Emitted Artifacts | Host Runtime Integration |
 | :--- | :--- | :--- |
-| `rn` | `<Name>NativeComponent.generated.ts`, `<Name>ComponentView.generated.mm`, `<Name>ViewManager.generated.kt`, `<Name>RnwComponentView.generated.hpp` | `RCTNveComponentView` over the `apple-common` runtime host (iOS/macOS), Android `libnve_android_shell`, and `hosts/windows-shell` (RNW) |
-| `flutter` | Typed Dart `StatefulWidget` + `dart:ffi` wrapper (`NveDirectEncodable`) | `package:nve_flutter/nve_flutter.dart` (`NveCanvasView` + `NveCanvasController`) |
+| `rn` | `<Name>NativeComponent.generated.ts`, `<Name>ComponentView.generated.mm`, `<Name>ViewManager.generated.kt`, `<Name>ReactPackage.generated.kt`, `<Name>RnwComponentView.generated.hpp` | Binary `RCTNveComponentView` (iOS), pure-`FrameLayout` `NveAndroidViewSurface` (Android, zero Compose), and `hosts/windows-shell` (RNW) |
+| `nitro-ui` | `src/specs/Native<Name>.nitro.ts`, `src/<Name>.ts`, `ios/HybridNative<Name>.swift`, `android/.../HybridNative<Name>.kt`, `nitro.json` | `margelo/nitro-ui` 0.3.0 bare view module over `RCTNveComponentView` (iOS) and `NveAndroidViewSurface` (Android) |
+| `web` | Light-DOM Custom Element `<nve-...>.generated.js` + `.generated.d.ts` + typed React `<Name>.generated.tsx` | `wasm-bindgen` `nve-web-shell` + `@nve/host` binary codecs |
 | `swiftui` | Typed SwiftUI `View` + `NveDirectEncodable` props struct | `NveSwiftUI.NveSurfaceRepresentable` |
 | `compose` | Typed Kotlin `@Composable` wrapper | `dev.nve.compose.NveSurface` |
-| `web` | Typed Custom Element `<nve-...>` `.js` + `.d.ts` | `wasm-bindgen` `nve-web-shell` |
+| `flutter` | Typed Dart `StatefulWidget` + `dart:ffi` wrapper | `package:nve_flutter/nve_flutter.dart` (`NveCanvasView` + `NveCanvasController`) |
 
-```bash title="Export a single NveExportSpec to all 5 targets or a subset"
-cargo nve codegen export specs/counter_card.json --target all --out generated/export
-cargo nve codegen export specs/counter_card.json --target swiftui,compose --out generated/export
+```bash title="Export #[nve_hybrid_view] declarations to all 6 targets or a subset"
+cargo nve codegen export src/spec.rs --target all --out generated/export
+cargo nve codegen export src/spec.rs --target rn,nitro-ui,web --out generated/export
 ```
 
 ## Nitro-Style Hybrid FFI (`hybrid`)

@@ -173,113 +173,6 @@ impl ParsedRnSpec {
     }
 }
 
-/// Rendering backend used inside an exported NVE component embedded in React Native.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum ExportBackend {
-    #[default]
-    Fabric,
-    Skia,
-}
-
-impl ExportBackend {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Fabric => "fabric",
-            Self::Skia => "skia",
-        }
-    }
-}
-
-/// Specification for Direction 2 (`export_rn`): exporting an NVE Rust component
-/// as a drop-in React Native Fabric NativeComponent package.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct NveExportSpec {
-    pub name: String,
-    #[serde(default)]
-    pub backend: ExportBackend,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rust_vtable_symbol: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub android_package: Option<String>,
-    #[serde(default)]
-    pub props: Vec<PropSpec>,
-    #[serde(default)]
-    pub events: Vec<EventSpec>,
-    #[serde(default)]
-    pub commands: Vec<CommandSpec>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub doc: Option<String>,
-}
-
-impl NveExportSpec {
-    pub fn new(name: impl Into<String>, backend: ExportBackend) -> Self {
-        Self {
-            name: name.into(),
-            backend,
-            rust_vtable_symbol: None,
-            android_package: None,
-            props: Vec::new(),
-            events: Vec::new(),
-            commands: Vec::new(),
-            doc: None,
-        }
-    }
-
-    pub fn vtable_symbol(&self) -> &str {
-        self.rust_vtable_symbol
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("nve_get_interface")
-    }
-
-    pub fn android_package_name(&self) -> &str {
-        self.android_package
-            .as_deref()
-            .filter(|s| !s.is_empty())
-            .unwrap_or("dev.nve.components")
-    }
-
-    pub fn validate(&self) -> Result<(), CodegenError> {
-        if self.name.trim().is_empty() {
-            return Err(CodegenError::validation(
-                "NveExportSpec.name must not be empty",
-            ));
-        }
-        if !self
-            .name
-            .chars()
-            .next()
-            .is_some_and(|c| c.is_ascii_alphabetic())
-        {
-            return Err(CodegenError::validation(format!(
-                "NveExportSpec.name '{}' must start with an ASCII letter",
-                self.name
-            )));
-        }
-        if !self
-            .name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_')
-        {
-            return Err(CodegenError::validation(format!(
-                "NveExportSpec.name '{}' must contain only ASCII alphanumeric characters or '_'",
-                self.name
-            )));
-        }
-        for prop in &self.props {
-            if prop.name.trim().is_empty() {
-                return Err(CodegenError::validation("prop name must not be empty"));
-            }
-        }
-        for ev in &self.events {
-            if ev.name.trim().is_empty() {
-                return Err(CodegenError::validation("event name must not be empty"));
-            }
-        }
-        Ok(())
-    }
-}
 
 /// A single generated artifact with its relative output path and full UTF-8 source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -309,11 +202,12 @@ impl ImportRnOutput {
     }
 }
 
-/// Target platform for multi-target export from a single `NveExportSpec`.
+/// Target framework for multi-target export from `#[nve_hybrid_spec]` / `#[nve_hybrid_view]`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ExportTarget {
     ReactNative,
+    NitroUi,
     Flutter,
     SwiftUi,
     Compose,
@@ -323,6 +217,7 @@ pub enum ExportTarget {
 impl ExportTarget {
     pub const ALL: &'static [ExportTarget] = &[
         ExportTarget::ReactNative,
+        ExportTarget::NitroUi,
         ExportTarget::Flutter,
         ExportTarget::SwiftUi,
         ExportTarget::Compose,
@@ -332,6 +227,7 @@ impl ExportTarget {
     pub fn dir_name(self) -> &'static str {
         match self {
             Self::ReactNative => "react-native",
+            Self::NitroUi => "nitro-ui",
             Self::Flutter => "flutter",
             Self::SwiftUi => "swiftui",
             Self::Compose => "compose",
@@ -347,6 +243,12 @@ impl ExportTarget {
             || s.eq_ignore_ascii_case("fabric")
         {
             Ok(Self::ReactNative)
+        } else if s.eq_ignore_ascii_case("nitro-ui")
+            || s.eq_ignore_ascii_case("nitro_ui")
+            || s.eq_ignore_ascii_case("nitroui")
+            || s.eq_ignore_ascii_case("nitro")
+        {
+            Ok(Self::NitroUi)
         } else if s.eq_ignore_ascii_case("flutter") || s.eq_ignore_ascii_case("dart") {
             Ok(Self::Flutter)
         } else if s.eq_ignore_ascii_case("swiftui")
@@ -370,29 +272,58 @@ impl ExportTarget {
             Ok(Self::WebComponent)
         } else {
             Err(CodegenError::validation(format!(
-                "unknown export target '{s}'; expected one of: rn, flutter, swiftui, compose, web-component"
+                "unknown export target '{s}'; expected one of: rn, nitro-ui, web, swiftui, compose, flutter"
             )))
         }
     }
 }
 
-/// Output bundle for Direction 2 (`export_rn`: NVE -> RN Fabric NativeComponent).
+/// Output bundle for `export_rn` (NVE -> React Native Fabric NativeComponent).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportRnOutput {
-    pub spec: NveExportSpec,
+    pub view_name: String,
     pub native_component_ts: GeneratedFile,
     pub ios_component_view_mm: GeneratedFile,
     pub android_view_manager_kt: GeneratedFile,
+    pub android_react_package_kt: GeneratedFile,
     pub windows_component_view_hpp: GeneratedFile,
 }
 
 impl ExportRnOutput {
-    pub fn files(&self) -> [&GeneratedFile; 4] {
+    pub fn files(&self) -> [&GeneratedFile; 5] {
         [
             &self.native_component_ts,
             &self.ios_component_view_mm,
             &self.android_view_manager_kt,
+            &self.android_react_package_kt,
             &self.windows_component_view_hpp,
+        ]
+    }
+
+    pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
+        write_generated_files(out_dir, &self.files())
+    }
+}
+
+/// Output bundle for `export_nitro_ui` (`margelo/nitro-ui` bare Nitro view module).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ExportNitroUiOutput {
+    pub view_name: String,
+    pub nitro_spec_ts: GeneratedFile,
+    pub view_ts: GeneratedFile,
+    pub ios_hybrid_swift: GeneratedFile,
+    pub android_hybrid_kt: GeneratedFile,
+    pub nitro_json: GeneratedFile,
+}
+
+impl ExportNitroUiOutput {
+    pub fn files(&self) -> [&GeneratedFile; 5] {
+        [
+            &self.nitro_spec_ts,
+            &self.view_ts,
+            &self.ios_hybrid_swift,
+            &self.android_hybrid_kt,
+            &self.nitro_json,
         ]
     }
 
@@ -405,7 +336,7 @@ impl ExportRnOutput {
 /// + `package:nve_flutter/nve_flutter.dart`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportFlutterOutput {
-    pub spec: NveExportSpec,
+    pub view_name: String,
     pub dart_widget: GeneratedFile,
 }
 
@@ -422,7 +353,7 @@ impl ExportFlutterOutput {
 /// Output bundle for `export_swiftui`: typed SwiftUI `View` wrapping `NveSwiftUI.NveSurfaceRepresentable`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportSwiftUiOutput {
-    pub spec: NveExportSpec,
+    pub view_name: String,
     pub swift_view: GeneratedFile,
 }
 
@@ -439,7 +370,7 @@ impl ExportSwiftUiOutput {
 /// Output bundle for `export_compose`: typed Kotlin `@Composable` wrapping `dev.nve.compose.NveSurface`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportComposeOutput {
-    pub spec: NveExportSpec,
+    pub view_name: String,
     pub compose_kt: GeneratedFile,
 }
 
@@ -453,18 +384,19 @@ impl ExportComposeOutput {
     }
 }
 
-/// Output bundle for `export_web_component`: typed Custom Element `<nve-...>` + `.d.ts` wrapping `wasm-bindgen`.
+/// Output bundle for `export_web_component`: Light-DOM Custom Element `<nve-...>` + `.d.ts` + typed React `.tsx`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExportWebComponentOutput {
-    pub spec: NveExportSpec,
+    pub view_name: String,
     pub tag_name: String,
     pub element_js: GeneratedFile,
     pub types_dts: GeneratedFile,
+    pub react_tsx: GeneratedFile,
 }
 
 impl ExportWebComponentOutput {
-    pub fn files(&self) -> [&GeneratedFile; 2] {
-        [&self.element_js, &self.types_dts]
+    pub fn files(&self) -> [&GeneratedFile; 3] {
+        [&self.element_js, &self.types_dts, &self.react_tsx]
     }
 
     pub fn write_to_dir(&self, out_dir: &Path) -> Result<Vec<PathBuf>, CodegenError> {
@@ -475,7 +407,6 @@ impl ExportWebComponentOutput {
 /// Unified multi-target export bundle returned by [`crate::export_target`] / [`crate::export_all_targets`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MultiTargetExportOutput {
-    pub spec: NveExportSpec,
     pub target: ExportTarget,
     pub files: Vec<GeneratedFile>,
 }
