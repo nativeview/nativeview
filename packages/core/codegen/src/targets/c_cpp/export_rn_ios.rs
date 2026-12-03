@@ -101,25 +101,20 @@ pub(crate) fn emit_ios_component_view_mm(file: &HybridFileSpec, view: &HybridVie
     writeln!(out);
 
     writeln!(out, "- (CGSize)sizeThatFits:(CGSize)size {{");
+    writeln!(out, "  CGSize measured = CGSizeZero;");
     writeln!(
         out,
-        "  const CGSize measured = [self measureNveSurfaceWithMaxWidth:size.width maxHeight:size.height];"
+        "  return [self measureNveSurfaceWithMaxWidth:size.width maxHeight:size.height outSize:&measured]"
     );
-    writeln!(
-        out,
-        "  return (measured.width > 0.0 || measured.height > 0.0) ? measured : [super sizeThatFits:size];"
-    );
+    writeln!(out, "             ? measured");
+    writeln!(out, "             : [super sizeThatFits:size];");
     writeln!(out, "}}");
     writeln!(out);
 
     writeln!(out, "- (CGSize)intrinsicContentSize {{");
     writeln!(
         out,
-        "  const CGSize measured = [self measureNveSurfaceWithMaxWidth:CGFLOAT_MAX maxHeight:CGFLOAT_MAX];"
-    );
-    writeln!(
-        out,
-        "  return (measured.width > 0.0 || measured.height > 0.0) ? measured : [super intrinsicContentSize];"
+        "  return [self measureNveSurfaceWithMaxWidth:CGFLOAT_MAX maxHeight:CGFLOAT_MAX];"
     );
     writeln!(out, "}}");
     writeln!(out);
@@ -187,10 +182,13 @@ fn emit_fabric_measure_descriptor(out: &mut CodeWriter, name: &str) {
     );
     writeln!(out, "    view = gActive{name}View;");
     writeln!(out, "  }}");
+    writeln!(out, "  CGSize measured = CGSizeZero;");
     writeln!(
         out,
-        "  return view != nil ? [view measureNveSurfaceWithMaxWidth:maxW maxHeight:maxH] : CGSizeZero;"
+        "  return (view != nil && [view measureNveSurfaceWithMaxWidth:maxW maxHeight:maxH outSize:&measured])"
     );
+    writeln!(out, "             ? measured");
+    writeln!(out, "             : CGSizeZero;");
     writeln!(out, "}}");
     writeln!(out);
     writeln!(
