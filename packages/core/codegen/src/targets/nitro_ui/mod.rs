@@ -63,7 +63,7 @@ pub fn generate_export_nitro_ui(
         relative_path: format!("android/src/main/java/{pkg_path}/HybridNative{name}.kt"),
         content: android_kt::emit_nitro_android_kt(file, view),
     };
-    let nitro_json = emit_nitro_json(file, std::slice::from_ref(view));
+    let nitro_json = emit_nitro_json(file);
 
     Ok(ExportNitroUiOutput {
         view_name: name.clone(),
@@ -77,10 +77,17 @@ pub fn generate_export_nitro_ui(
 
 /// Emits `nitro.json` (`"environment": "bare"`) matching `margelo/nitro-ui` 0.3.0 / Nitrogen v1.
 /// Autolinking is declared via `@iOS` / `@Android` decorators in `src/specs/Native<Name>.nitro.ts`.
-pub(crate) fn emit_nitro_json(file: &HybridFileSpec, _views: &[HybridViewSpec]) -> GeneratedFile {
+pub(crate) fn emit_nitro_json(file: &HybridFileSpec) -> GeneratedFile {
     let stem_pascal = file.stem_pascal();
     let stem_snake = file.stem_snake();
-    let module_name = format!("Nve{}", escape_c_like_string(&stem_pascal));
+    let escaped_pascal = escape_c_like_string(&stem_pascal);
+    let module_name = if escaped_pascal.is_empty() {
+        "NveComponent".to_owned()
+    } else if escaped_pascal.starts_with("Nve") {
+        escaped_pascal
+    } else {
+        format!("Nve{escaped_pascal}")
+    };
     let mut out = CodeWriter::with_capacity(512);
 
     writeln!(out, "{{");

@@ -1,10 +1,6 @@
 #import "nve_apple_image_core.h"
 
-#if __has_include(<nve/generated/nve_image_cache_policy.generated.h>)
 #include <nve/generated/nve_image_cache_policy.generated.h>
-#else
-#include "../../../../packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h"
-#endif
 
 #import <Foundation/Foundation.h>
 #import <TargetConditionals.h>

@@ -7,9 +7,8 @@ let package = Package(
     products: [.library(name: "NveAppleCore", targets: ["NveAppleCore"])],
     targets: [
         .target(
-            name: "NveAppleCore",
-            path: "Sources/NveAppleCore",
-            publicHeadersPath: "include",
+            name: "NveAppleCore", path: "Sources/NveAppleCore", publicHeadersPath: "include",
+            cSettings: [.unsafeFlags(["-I", "\(Context.packageDirectory)/../../packages/core/host-cxx/include"])],
             linkerSettings: [
                 .linkedFramework("Foundation"),
                 .linkedFramework("CoreGraphics"),

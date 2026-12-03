@@ -108,7 +108,8 @@ fn multi_target_export_emits_valid_wrappers_for_all_six_frameworks() {
     assert!(nswift.contains("typealias AllowedChildrenType = Never"));
     assert!(nswift.contains("let view: UIView"));
     assert!(nswift.contains("let layoutNode = LayoutNode()"));
-    assert!(nswift.contains("var parentReference: (any HybridViewSpec)?"));
+    assert!(nswift.contains("weak var parentReference: (any HybridViewSpec)?"));
+    assert!(nswift.contains("func dispose() {"));
     assert!(nswift.contains("var gestureRecognizers: [any HybridGestureRecognizerSpec] = []"));
     assert!(nswift.contains("internal import NitroLayout"));
     assert!(nswift.contains("internal import NitroUIRenderer"));
@@ -218,7 +219,25 @@ pub mod widgets {
     assert!(!json_files[0].content.contains("\"autolinking\""));
 
     let rn_bundle = export_target(&multi, ExportTarget::ReactNative).expect("multi rn export");
-    assert_eq!(rn_bundle.files.len(), 10, "5 files per view * 2 views");
+    assert_eq!(
+        rn_bundle.files.len(),
+        9,
+        "4 per-view files * 2 views + 1 combined ReactPackage"
+    );
+    let combined_pkg = rn_bundle
+        .files
+        .iter()
+        .find(|f| f.relative_path == "WidgetsReactPackage.generated.kt")
+        .expect("combined WidgetsReactPackage.generated.kt for multi-view RN spec");
+    assert!(combined_pkg.content.contains("SparkChartViewManager()"));
+    assert!(combined_pkg.content.contains("MetricTileViewManager()"));
+    assert!(
+        !rn_bundle
+            .files
+            .iter()
+            .any(|f| f.relative_path == "SparkChartReactPackage.generated.kt"),
+        "multi-view RN export must emit one combined ReactPackage instead of per-view packages"
+    );
 
     // Spec with zero views is refused cleanly
     let module_only = parse_hybrid_rust_spec(
@@ -323,4 +342,58 @@ pub mod embed_card_spec {
 
     let compose = export_compose(&spec, &spec.views[0]).expect("export_compose");
     assert!(compose.compose_kt.content.contains("package dev.`in`.embed_card\n"));
+}
+
+#[test]
+fn nitro_ui_escapes_keyword_event_params_and_struct_fields_without_double_prefix() {
+    let spec = parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec(namespace = "dev.nve.widgets")]
+pub mod nve_widgets {
+    #[nve_hybrid_struct]
+    pub struct KeywordPayload {
+        pub var: i32,
+        pub default: String,
+        pub class: bool,
+    }
+
+    #[nve_hybrid_view(name = "NveDemoCard")]
+    pub trait NveDemoCardSpec {
+        #[prop(default = 0)]
+        fn count(&self) -> i32;
+
+        #[event]
+        fn on_select(&self, var: i32, default: String, class: KeywordPayload);
+    }
+}
+"#,
+    )
+    .expect("parse keyword spec");
+
+    let nitro = export_nitro_ui(&spec, &spec.views[0]).expect("export_nitro_ui");
+    let swift = &nitro.ios_hybrid_swift.content;
+    assert!(!swift.contains("_f_`"), "Swift local names must never embed backticks:\n{swift}");
+    assert!(swift.contains("var _f_var:"));
+    assert!(swift.contains("var _f_default:"));
+    assert!(swift.contains("var _f_class:"));
+    assert!(swift.contains("`var`: _f_var"));
+    assert!(swift.contains("`default`: _f_default"));
+    assert!(swift.contains("`class`: _f_class"));
+    assert!(swift.contains("weak var parentReference: (any HybridViewSpec)?"));
+    assert!(swift.contains("func dispose() {"));
+
+    let kt = &nitro.android_hybrid_kt.content;
+    assert!(!kt.contains("_f_`"), "Kotlin local names must never embed backticks:\n{kt}");
+    assert!(kt.contains("var _f_var:"));
+    assert!(kt.contains("var _f_default:"));
+    assert!(kt.contains("var _f_class:"));
+    assert!(kt.contains("`var` = _f_var"));
+    assert!(kt.contains("`class` = _f_class"));
+
+    let json = &nitro.nitro_json.content;
+    assert!(
+        json.contains("\"moduleName\": \"NveWidgets\""),
+        "must not double-prefix NveNveWidgets:\n{json}"
+    );
+    assert!(!json.contains("NveNve"));
 }

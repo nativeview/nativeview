@@ -49,7 +49,7 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "  private var propsWriter = BinWriter()");
     writeln!(out, "  let view: UIView");
     writeln!(out, "  let layoutNode = LayoutNode()");
-    writeln!(out, "  var parentReference: (any HybridViewSpec)?");
+    writeln!(out, "  weak var parentReference: (any HybridViewSpec)?");
     writeln!(out, "  var gestureRecognizers: [any HybridGestureRecognizerSpec] = []");
     writeln!(out);
 
@@ -110,6 +110,10 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     if !view.props.is_empty() {
         writeln!(out, "    syncProps()");
     }
+    writeln!(out, "  }}");
+    writeln!(out);
+    writeln!(out, "  func dispose() {{");
+    writeln!(out, "    surfaceView.teardownNveSession()");
     writeln!(out, "  }}");
     writeln!(out);
     writeln!(out, "  deinit {{");
@@ -216,19 +220,19 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
                 writeln!(out, "        var _r = BinReader(rawBytes)");
                 writeln!(out, "        guard try _r.peekTag() == .map else {{ return }}");
                 for p in &ev.params {
-                    let pname = swift_ident(&to_camel_case(&p.name));
+                    let raw = to_camel_case(&p.name);
                     let pty = nitro_swift_type(&p.ty);
                     let def = nitro_swift_zero_default(file, &p.ty);
-                    writeln!(out, "        var _f_{pname}: {pty} = {def}");
+                    writeln!(out, "        var _f_{raw}: {pty} = {def}");
                 }
                 writeln!(out, "        let _count = try _r.beginMap()");
                 writeln!(out, "        for _ in 0..<_count {{");
                 writeln!(out, "          switch try _r.readMapKey() {{");
                 for p in &ev.params {
                     let key = escape_c_like_string(&p.name);
-                    let pname = swift_ident(&to_camel_case(&p.name));
+                    let raw = to_camel_case(&p.name);
                     writeln!(out, "          case \"{key}\":");
-                    emit_nitro_swift_read(&mut out, file, "            ", "_r", &format!("_f_{pname}"), &p.ty, 0);
+                    emit_nitro_swift_read(&mut out, file, "            ", "_r", &format!("_f_{raw}"), &p.ty, 0);
                 }
                 writeln!(out, "          default:");
                 writeln!(out, "            try _r.skipValue()");
@@ -238,8 +242,9 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
                     .params
                     .iter()
                     .map(|p| {
-                        let pname = swift_ident(&to_camel_case(&p.name));
-                        format!("{pname}: _f_{pname}")
+                        let raw = to_camel_case(&p.name);
+                        let pname = swift_ident(&raw);
+                        format!("{pname}: _f_{raw}")
                     })
                     .collect();
                 writeln!(out, "        cb.callAndForget({payload_ty}({}))", args.join(", "));
@@ -288,10 +293,10 @@ fn emit_nitro_swift_struct_codec(
         s.name, s.name
     );
     for f in &s.fields {
-        let field = swift_ident(&to_camel_case(&f.name));
+        let raw = to_camel_case(&f.name);
         let ty = nitro_swift_type(&f.ty);
         let def = nitro_swift_zero_default(file, &f.ty);
-        writeln!(out, "    var _f_{field}: {ty} = {def}");
+        writeln!(out, "    var _f_{raw}: {ty} = {def}");
     }
     writeln!(out, "    if try _r.peekTag() == .map {{");
     writeln!(out, "      let _count = try _r.beginMap()");
@@ -299,9 +304,9 @@ fn emit_nitro_swift_struct_codec(
     writeln!(out, "        switch try _r.readMapKey() {{");
     for f in &s.fields {
         let key = escape_c_like_string(&f.name);
-        let field = swift_ident(&to_camel_case(&f.name));
+        let raw = to_camel_case(&f.name);
         writeln!(out, "        case \"{key}\":");
-        emit_nitro_swift_read(out, file, "          ", "_r", &format!("_f_{field}"), &f.ty, 0);
+        emit_nitro_swift_read(out, file, "          ", "_r", &format!("_f_{raw}"), &f.ty, 0);
     }
     writeln!(out, "        default:");
     writeln!(out, "          try _r.skipValue()");
@@ -314,8 +319,9 @@ fn emit_nitro_swift_struct_codec(
         .fields
         .iter()
         .map(|f| {
-            let field = swift_ident(&to_camel_case(&f.name));
-            format!("{field}: _f_{field}")
+            let raw = to_camel_case(&f.name);
+            let field = swift_ident(&raw);
+            format!("{field}: _f_{raw}")
         })
         .collect();
     writeln!(out, "    return {}({})", s.name, args.join(", "));

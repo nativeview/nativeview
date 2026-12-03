@@ -230,24 +230,24 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
                 writeln!(out, "                    val _r = BinReader(_payload)");
                 writeln!(out, "                    if (_r.peekTag() != BinTag.MAP) return");
                 for p in &ev.params {
-                    let pname = kotlin_ident(&to_camel_case(&p.name));
+                    let raw = to_camel_case(&p.name);
                     let pty = nitro_kt_type(&p.ty);
                     let def = nitro_kt_zero_default(file, &p.ty);
-                    writeln!(out, "                    var _f_{pname}: {pty} = {def}");
+                    writeln!(out, "                    var _f_{raw}: {pty} = {def}");
                 }
                 writeln!(out, "                    val _mark = _r.beginMap()");
                 writeln!(out, "                    for (_i in 0 until _mark.count) {{");
                 writeln!(out, "                        when (_r.readMapKey()) {{");
                 for p in &ev.params {
                     let key = escape_kotlin_string(&p.name);
-                    let pname = kotlin_ident(&to_camel_case(&p.name));
+                    let raw = to_camel_case(&p.name);
                     writeln!(out, "                            \"{key}\" -> {{");
                     emit_nitro_kt_read(
                         &mut out,
                         file,
                         "                                ",
                         "_r",
-                        &format!("_f_{pname}"),
+                        &format!("_f_{raw}"),
                         &p.ty,
                         0,
                     );
@@ -261,8 +261,9 @@ pub(super) fn emit_nitro_android_kt(file: &HybridFileSpec, view: &HybridViewSpec
                     .params
                     .iter()
                     .map(|p| {
-                        let pname = kotlin_ident(&to_camel_case(&p.name));
-                        format!("{pname} = _f_{pname}")
+                        let raw = to_camel_case(&p.name);
+                        let pname = kotlin_ident(&raw);
+                        format!("{pname} = _f_{raw}")
                     })
                     .collect();
                 writeln!(out, "                    _cb.callAndForget({payload_ty}({}))", args.join(", "));
@@ -309,10 +310,10 @@ fn emit_nitro_kt_struct_codec(
         s.name, s.name
     );
     for f in &s.fields {
-        let field = kotlin_ident(&to_camel_case(&f.name));
+        let raw = to_camel_case(&f.name);
         let ty = nitro_kt_type(&f.ty);
         let def = nitro_kt_zero_default(file, &f.ty);
-        writeln!(out, "        var _f_{field}: {ty} = {def}");
+        writeln!(out, "        var _f_{raw}: {ty} = {def}");
     }
     writeln!(out, "        if (_r.peekTag() == BinTag.MAP) {{");
     writeln!(out, "            val _mark = _r.beginMap()");
@@ -320,9 +321,9 @@ fn emit_nitro_kt_struct_codec(
     writeln!(out, "                when (_r.readMapKey()) {{");
     for f in &s.fields {
         let key = escape_kotlin_string(&f.name);
-        let field = kotlin_ident(&to_camel_case(&f.name));
+        let raw = to_camel_case(&f.name);
         writeln!(out, "                    \"{key}\" -> {{");
-        emit_nitro_kt_read(out, file, "                        ", "_r", &format!("_f_{field}"), &f.ty, 0);
+        emit_nitro_kt_read(out, file, "                        ", "_r", &format!("_f_{raw}"), &f.ty, 0);
         writeln!(out, "                    }}");
     }
     writeln!(out, "                    else -> _r.skipValue()");
@@ -336,8 +337,9 @@ fn emit_nitro_kt_struct_codec(
         .fields
         .iter()
         .map(|f| {
-            let field = kotlin_ident(&to_camel_case(&f.name));
-            format!("{field} = _f_{field}")
+            let raw = to_camel_case(&f.name);
+            let field = kotlin_ident(&raw);
+            format!("{field} = _f_{raw}")
         })
         .collect();
     writeln!(out, "        return {}({})", s.name, args.join(", "));

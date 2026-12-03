@@ -15,7 +15,9 @@ use super::manifests::{
 };
 use super::native_libs::{
     android_cmake_configure_args, android_host_cache_dir, build_mobile_native_libs,
-    discover_android_ndk, ios_combined_staticlib_spec, ios_xcf_bridge_dir, IOS_DEVICE_RUST_TARGET,
+    discover_android_ndk, has_rust_target_installed, ios_combined_staticlib_spec,
+    ios_xcf_bridge_dir, ios_xcf_staticlib_stem, ios_xcf_target_dir, IOS_DEVICE_RUST_TARGET,
+    IOS_SIM_X86_64_RUST_TARGET,
 };
 use super::{
     copy_tree_filtered, prepare_clean_out_dir, write_text_file, BuiltExportPackage, ExportContext,
@@ -93,12 +95,18 @@ pub(crate) fn format_nitro_ui_pkg_plan(
     plan: &ResolvedBuildPlan,
     platforms: &ExportPlatformSelection,
 ) -> String {
+    let nitro_pkg = format!(
+        "com.margelo.nitro.{}",
+        ctx.android_package
+            .strip_prefix("com.margelo.nitro.")
+            .unwrap_or(&ctx.android_package)
+    );
     format_mobile_pkg_plan(
         "nitro-ui-pkg (margelo/nitro-ui bare, zero React Native, zero Jetpack Compose)",
         app,
         sdk_root,
         manifest,
-        manifest.apple.min_ios.as_str(),
+        manifest.apple.resolved_nitro_min_ios(),
         ctx,
         plan,
         platforms,
@@ -106,8 +114,8 @@ pub(crate) fn format_nitro_ui_pkg_plan(
             "src/specs/Native<Name>.nitro.ts + src/<Name>.ts + src/index.ts".to_owned(),
             "ios/HybridNative<Name>.swift + Package.swift (plain UIView, no NVE_WITH_RN_FABRIC)".to_owned(),
             format!(
-                "android/src/main/java/{}/HybridNative<Name>.kt + android/{{build.gradle,CMakeLists.txt}}",
-                ctx.android_package.replace('.', "/")
+                "android/src/main/java/{}/HybridNative<Name>.kt + android/build.gradle",
+                nitro_pkg.replace('.', "/")
             ),
             "nitro.json (environment: bare) + package.json (#nitro/* imports)".to_owned(),
         ],
@@ -161,9 +169,13 @@ fn format_mobile_pkg_plan(
 
     out.push_str("[3/4] iOS XCFramework (single combined staticlib shim)\n");
     if platforms.has_ios() {
-        let bridge_dir = ios_xcf_bridge_dir(&app.target_directory, app);
+        let bridge_dir = ios_xcf_bridge_dir(&app.target_directory, app, min_ios);
+        let xcf_target_dir = ios_xcf_target_dir(&app.target_directory, min_ios);
+        let has_x64_sim =
+            platforms.ios_sim && has_rust_target_installed(IOS_SIM_X86_64_RUST_TARGET, &app.workspace_root);
         for (enabled, triple) in [
             (platforms.ios_sim, IOS_SIM_RUST_TARGET),
+            (has_x64_sim, IOS_SIM_X86_64_RUST_TARGET),
             (platforms.ios_device, IOS_DEVICE_RUST_TARGET),
         ] {
             if !enabled {
@@ -172,7 +184,7 @@ fn format_mobile_pkg_plan(
             let combined_cmd = ios_combined_staticlib_spec(
                 &bridge_dir,
                 &ctx.ios_module_name,
-                &app.target_directory,
+                &xcf_target_dir,
                 triple,
                 plan.release,
                 None,
@@ -181,6 +193,13 @@ fn format_mobile_pkg_plan(
             .cargo_args()
             .join(" ");
             out.push_str(&format!("  cmd  cargo {combined_cmd}\n"));
+        }
+        if has_x64_sim {
+            let lib_stem = ios_xcf_staticlib_stem(&ctx.ios_module_name);
+            out.push_str(&format!(
+                "  cmd  lipo -create ... -output {}/universal-sim/lib{lib_stem}.a\n",
+                bridge_dir.display()
+            ));
         }
         out.push_str(&format!(
             "  cmd  xcodebuild -create-xcframework ... -output {}/ios/{}.xcframework\n\n",
@@ -251,6 +270,7 @@ pub(crate) fn build_rn_pkg(
 
     println!("==> Generating React Native Fabric wrappers...");
     let pkg_path = ctx.android_package.replace('.', "/");
+    let android_java = out_dir.join("android/src/main/java").join(&pkg_path);
     for view in &ctx.spec.views {
         let out = nve_codegen::generate_export_rn(&ctx.spec, view)
             .map_err(|e| format!("export_rn failed for '{}': {e}", view.name))?;
@@ -263,16 +283,16 @@ pub(crate) fn build_rn_pkg(
             &out_dir.join("ios").join(&out.ios_component_view_mm.relative_path),
             &out.ios_component_view_mm.content,
         )?;
-        let android_java = out_dir.join("android/src/main/java").join(&pkg_path);
         write_text_file(
             &android_java.join(&out.android_view_manager_kt.relative_path),
             &out.android_view_manager_kt.content,
         )?;
-        write_text_file(
-            &android_java.join(&out.android_react_package_kt.relative_path),
-            &out.android_react_package_kt.content,
-        )?;
     }
+    let (pkg_file, pkg_content) =
+        nve_codegen::targets::kotlin_java::export_rn_android::emit_android_combined_react_package_kt(
+            &ctx.spec,
+        );
+    write_text_file(&android_java.join(pkg_file), &pkg_content)?;
 
     write_text_file(&out_dir.join("src/index.ts"), &emit_rn_pkg_index_ts(&ctx.spec))?;
     write_text_file(&out_dir.join("package.json"), &emit_rn_pkg_package_json(ctx)?)?;
@@ -346,7 +366,7 @@ pub(crate) fn build_nitro_ui_pkg(
     )?;
     write_text_file(
         &out_dir.join("android/build.gradle"),
-        &emit_nitro_android_build_gradle(ctx, manifest),
+        &emit_nitro_android_build_gradle(),
     )?;
 
     stage_shared_mobile_hosts(sdk_root.path(), out_dir, ctx, true)?;
@@ -358,7 +378,7 @@ pub(crate) fn build_nitro_ui_pkg(
         out_dir,
         release,
         platforms,
-        manifest.apple.min_ios.as_str(),
+        manifest.apple.resolved_nitro_min_ios(),
     )?;
 
     Ok(BuiltExportPackage {

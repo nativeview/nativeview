@@ -22,7 +22,8 @@ use std::path::Path;
 use serde::Deserialize;
 
 pub(crate) use validate::{
-    sanitize_android_package_id, to_pascal_case, validate_android_package_id, validate_app_id,
+    is_java_or_kotlin_keyword, sanitize_android_package_id, to_pascal_case,
+    validate_android_package_id, validate_app_id,
     validate_non_empty_label, validate_rel_asset_path, validate_rel_path_inner,
     validate_shell_choice, validate_single_filename,
 };
@@ -181,6 +182,22 @@ impl AppleSection {
     /// (matching RN 0.76+ `min_ios_version_supported`) unless `[apple].min_ios` was explicitly set.
     pub fn resolved_rn_min_ios(&self) -> &str {
         if self.min_ios_explicit { &self.min_ios } else { "15.1" }
+    }
+
+    /// Minimum iOS deployment target for NitroUI `nitro-ui-pkg` exports: defaults to `"16.0"`
+    /// (matching NitroUI 0.3.0 `.nitro/app/Package.swift`), and clamps any explicit `[apple].min_ios`
+    /// above `16.0` to `"16.0"` so SwiftPM's `NitroUIApp` (`[.iOS(.v16)]`) accepts the package.
+    pub fn resolved_nitro_min_ios(&self) -> &str {
+        if self.min_ios_explicit {
+            let mut parts = self.min_ios.split('.');
+            let major = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(16);
+            let minor = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            let patch = parts.next().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+            if (major, minor, patch) <= (16, 0, 0) {
+                return &self.min_ios;
+            }
+        }
+        "16.0"
     }
 }
 

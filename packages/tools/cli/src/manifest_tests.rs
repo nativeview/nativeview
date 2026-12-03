@@ -377,7 +377,15 @@ ios_module_name = "NveDemoCard"
             Err(ManifestError::InvalidField { field: "export.version", .. })
         ));
     }
-    for bad_android in ["", "dev.nve-bad", "123.pkg", "dev..nve"] {
+    for bad_android in [
+        "",
+        "dev.nve-bad",
+        "123.pkg",
+        "dev..nve",
+        "com.default.app",
+        "dev.in.card",
+        "dev.class.widget",
+    ] {
         assert!(matches!(
             NveManifest::parse_toml(&format!("[export]\nandroid_package = \"{bad_android}\"\n")),
             Err(ManifestError::InvalidField { field: "export.android_package", .. })

@@ -24,8 +24,36 @@ use super::kotlin_rn_bridge::{
 };
 
 pub(crate) fn emit_android_react_package_kt(file: &HybridFileSpec, view: &HybridViewSpec) -> String {
-    let name = &view.name;
+    emit_android_react_package_for_views(file, &view.name, std::slice::from_ref(view))
+}
+
+/// Emits one combined `<Stem>ReactPackage` registering every `#[nve_hybrid_view]`'s `ViewManager`
+/// (single-view specs keep `<ViewName>ReactPackage` for backwards compatibility).
+pub fn emit_android_combined_react_package_kt(file: &HybridFileSpec) -> (String, String) {
+    let pkg_class = if file.views.len() == 1 {
+        file.views[0].name.clone()
+    } else {
+        file.stem_pascal()
+    };
+    let filename = format!("{pkg_class}ReactPackage.generated.kt");
+    let content = emit_android_react_package_for_views(file, &pkg_class, &file.views);
+    (filename, content)
+}
+
+fn emit_android_react_package_for_views(
+    file: &HybridFileSpec,
+    class_prefix: &str,
+    views: &[HybridViewSpec],
+) -> String {
     let pkg = android_package_kotlin(file);
+    let managers: Vec<String> = views
+        .iter()
+        .map(|v| format!("{}ViewManager()", v.name))
+        .collect();
+    let manager_names: Vec<String> = views
+        .iter()
+        .map(|v| format!("`{}ViewManager`", v.name))
+        .collect();
     let mut out = CodeWriter::with_capacity(512);
     writeln!(
         out,
@@ -33,7 +61,8 @@ pub(crate) fn emit_android_react_package_kt(file: &HybridFileSpec, view: &Hybrid
     );
     writeln!(
         out,
-        "// Gradle autolinking ReactPackage registering `{name}ViewManager`."
+        "// Gradle autolinking ReactPackage registering {}.",
+        manager_names.join(", ")
     );
     writeln!(out);
     writeln!(out, "package {pkg}");
@@ -43,7 +72,7 @@ pub(crate) fn emit_android_react_package_kt(file: &HybridFileSpec, view: &Hybrid
     writeln!(out, "import com.facebook.react.bridge.ReactApplicationContext");
     writeln!(out, "import com.facebook.react.uimanager.ViewManager");
     writeln!(out);
-    writeln!(out, "class {name}ReactPackage : ReactPackage {{");
+    writeln!(out, "class {class_prefix}ReactPackage : ReactPackage {{");
     writeln!(
         out,
         "    override fun createNativeModules(reactContext: ReactApplicationContext): List<NativeModule> = emptyList()"
@@ -51,7 +80,8 @@ pub(crate) fn emit_android_react_package_kt(file: &HybridFileSpec, view: &Hybrid
     writeln!(out);
     writeln!(
         out,
-        "    override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> = listOf({name}ViewManager())"
+        "    override fun createViewManagers(reactContext: ReactApplicationContext): List<ViewManager<*, *>> = listOf({})",
+        managers.join(", ")
     );
     writeln!(out, "}}");
     out.into_string()

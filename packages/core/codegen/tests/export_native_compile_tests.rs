@@ -526,5 +526,108 @@ public final class RCTNveComponentView: UIView {
         nitro.ios_hybrid_swift.content
     );
 
+    // 3. Nitro UI Swift typecheck with Swift/Kotlin keyword fields & event params + weak parentReference + dispose().
+    let kw_spec = parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec(namespace = "dev.nve.demo")]
+pub mod kw_card {
+    #[nve_hybrid_struct]
+    pub struct KwItem {
+        pub var: i32,
+        pub default: String,
+        pub class: bool,
+    }
+
+    #[nve_hybrid_view(name = "KwCard", symbol = "nve_get_interface_kw_card")]
+    pub trait KwCardSpec {
+        #[prop(default = 0)]
+        fn count(&self) -> i32;
+
+        #[event]
+        fn on_pick(&self, var: i32, default: String, class: KwItem);
+    }
+}
+"#,
+    )
+    .expect("parse keyword spec");
+    let kw_nitro = export_nitro_ui(&kw_spec, &kw_spec.views[0]).expect("export kw nitro");
+    let kw_dir = dir.join("nitro_kw");
+    std::fs::create_dir_all(&kw_dir).unwrap();
+    let kw_gen = kw_dir.join("HybridNativeKwCard.swift");
+    let kw_src = kw_nitro
+        .ios_hybrid_swift
+        .content
+        .replace("internal import Foundation\n", "import Foundation\n")
+        .replace("internal import UIKit\n", "")
+        .replace("internal import NitroLayout\n", "")
+        .replace("internal import NitroModules\n", "")
+        .replace("internal import NitroUIRenderer\n", "")
+        .replace("internal import NveAppleHost\n", "")
+        .replace("internal import NveHost\n", "");
+    std::fs::write(&kw_gen, &kw_src).unwrap();
+    let kw_stubs = kw_dir.join("KwStubs.swift");
+    std::fs::write(
+        &kw_stubs,
+        r#"import Foundation
+import CoreGraphics
+open class UIView { public init(frame: CGRect) {} }
+public struct NLNodeRef {}
+public func NLMarkDirty(_ ref: NLNodeRef) {}
+public struct LayoutNode { public let ref = NLNodeRef(); public init() {} }
+public protocol HybridObject: AnyObject { func dispose() }
+extension HybridObject { public func dispose() {} }
+public protocol HybridViewSpec_protocol: HybridObject {
+    var parentReference: (any HybridViewSpec)? { get set }
+}
+open class HybridViewSpec_base { public init() throws {} }
+public typealias HybridViewSpec = HybridViewSpec_protocol & HybridViewSpec_base
+public protocol HybridGestureRecognizerSpec: AnyObject {}
+public protocol Callback<Arguments, Return> {
+    associatedtype Arguments
+    associatedtype Return
+    func callAndForget(_ arguments: Arguments)
+}
+public struct KwItem {
+    public let `var`: Double
+    public let `default`: String
+    public let `class`: Bool
+}
+public struct KwCardPickEvent {
+    public let `var`: Double
+    public let `default`: String
+    public let `class`: KwItem
+}
+public protocol HybridNativeKwCardSpec_protocol: HybridViewSpec_protocol {}
+open class HybridNativeKwCardSpec_base: HybridViewSpec_base {}
+public typealias HybridNativeKwCardSpec = HybridNativeKwCardSpec_protocol & HybridNativeKwCardSpec_base
+public func nve_export_interface_kw_card() -> (@convention(c) (UInt32) -> UnsafeRawPointer?)? { nil }
+public final class RCTNveComponentView: UIView {
+    public var nveSurfaceId: UInt32 { 1 }
+    public var onNveEventBytes: ((String, Data) -> Void)?
+    public var onNveIntrinsicSizeInvalidated: (() -> Void)?
+    public func attachNveInterface(_ getInterface: (@convention(c) (UInt32) -> UnsafeRawPointer?)?, surfaceId: UInt32) -> Bool { true }
+    public func teardownNveSession() {}
+    public func measureNveSurface(withMaxWidth maxWidth: CGFloat, maxHeight: CGFloat) -> CGSize { .zero }
+    public func dispatchNveCustomEvent(_ eventName: String, payloadBytes: Data?) {}
+    public func connectPairedEndpoint(_ uri: String, token: String, surfaceId: UInt32) throws {}
+    public func applyNvePropsBytes(_ data: Data) -> Bool { true }
+}
+"#,
+    )
+    .unwrap();
+    let out3 = Command::new("swiftc")
+        .args(["-typecheck", "-parse-as-library"])
+        .arg(&bin_codec_swift)
+        .arg(&kw_stubs)
+        .arg(&kw_gen)
+        .output()
+        .expect("invoke swiftc for Nitro UI keyword Swift");
+    assert!(
+        out3.status.success(),
+        "Generated Nitro UI keyword Swift file failed `swiftc -typecheck`:\n{}\n--- source ---\n{}",
+        String::from_utf8_lossy(&out3.stderr),
+        kw_nitro.ios_hybrid_swift.content
+    );
+
     let _ = std::fs::remove_dir_all(&dir);
 }

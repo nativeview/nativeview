@@ -118,6 +118,8 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(nitro_plan.contains("nitro-ui-pkg (margelo/nitro-ui bare"));
     assert!(nitro_plan.contains("Package.swift (plain UIView, no NVE_WITH_RN_FABRIC)"));
     assert!(nitro_plan.contains("nitro.json (environment: bare)"));
+    assert!(nitro_plan.contains("android/src/main/java/com/margelo/nitro/"));
+    assert!(!nitro_plan.contains("CMakeLists.txt"), "stale CMakeLists.txt must not appear in dry-run plan");
     assert!(nitro_plan.contains("aarch64-apple-ios-sim"));
     assert!(nitro_plan.contains("aarch64-apple-ios"));
 
@@ -223,6 +225,15 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     let explicit_manifest = NveManifest::parse_toml("[apple]\nmin_ios = \"16.4\"\n").unwrap();
     assert!(emit_rn_podspec(&ctx, &explicit_manifest).contains("s.platforms    = { :ios => \"16.4\" }"));
     assert_eq!(super::native_libs::ios_xcf_staticlib_stem(&ctx.ios_module_name), "NveEmbedCardCore");
+    assert_eq!(manifest.apple.resolved_nitro_min_ios(), "16.0");
+    assert_eq!(explicit_manifest.apple.resolved_nitro_min_ios(), "16.0");
+    let lower_ios_manifest = NveManifest::parse_toml("[apple]\nmin_ios = \"15.1\"\n").unwrap();
+    assert_eq!(lower_ios_manifest.apple.resolved_nitro_min_ios(), "15.1");
+    assert_ne!(
+        super::native_libs::ios_xcf_target_dir(&root.join("target"), "15.1"),
+        super::native_libs::ios_xcf_target_dir(&root.join("target"), "16.0"),
+        "rn-pkg (15.1) and nitro-ui-pkg (16.0) must use separate Cargo target dirs"
+    );
 
     let rn_gradle = emit_rn_android_build_gradle(&ctx, &manifest);
     assert!(rn_gradle.contains("apply plugin: \"com.facebook.react\""));
@@ -245,11 +256,13 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         nitro_pkg_json["imports"]["#nitro/*"],
         "./nitrogen/generated/shared/javascript/*.cjs"
     );
-    assert_eq!(
-        nitro_pkg_json["dependencies"]["nitro-core"],
-        "1.0.0-alpha.nightly.137.gd4793c40b8b8"
+    assert!(
+        nitro_pkg_json.get("dependencies").is_none(),
+        "nitro-ui-pkg must declare nitro-core and nitro-ui-renderer as peerDependencies"
     );
-    assert_eq!(nitro_pkg_json["dependencies"]["nitro-ui-renderer"], "0.3.0");
+    assert_eq!(nitro_pkg_json["peerDependencies"]["nitro-core"], ">=1.0.0-alpha.0");
+    assert_eq!(nitro_pkg_json["peerDependencies"]["nitro-ui-renderer"], ">=0.3.0");
+    assert_eq!(nitro_pkg_json["peerDependencies"]["react"], ">=19");
     assert_eq!(nitro_pkg_json["scripts"]["specs"], "bun run --bun nitrogen");
 
     let pkg_swift = emit_nitro_package_swift(&ctx, &manifest);
@@ -281,7 +294,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(emit_nitro_export_anchor_h(&ctx).contains("nve_export_interface_embed_card(void)"));
     assert!(emit_nitro_export_anchor_m(&ctx).contains("return &nve_get_interface;"));
 
-    let nitro_gradle = emit_nitro_android_build_gradle(&ctx, &manifest);
+    let nitro_gradle = emit_nitro_android_build_gradle();
     assert!(nitro_gradle.contains("buildscript.sourceFile.parentFile"));
     assert!(nitro_gradle.contains("jniLibs.srcDir("));
     assert!(!nitro_gradle.contains("com.android.library"), "applied onto :runtime, must not re-apply library plugin");
@@ -375,6 +388,50 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         nitro_out.join("ios/nve-host/apple-common/Sources/NveAppleCore/nve_apple_text_core.m"),
     )
     .unwrap();
-    assert!(staged_text_core.contains("__has_include(<nve/generated/nve_abi.generated.h>)"));
+    assert!(staged_text_core.contains("#include <nve/generated/nve_abi.generated.h>"));
+
+    // 5. Multi-view RN index.ts avoids TS2308 collisions on NativeProps/Commands/shared types.
+    let multi_spec = nve_codegen::parse_hybrid_rust_spec(
+        r#"
+#[nve_hybrid_spec(namespace = "com.acme.widgets")]
+pub mod widgets {
+    #[nve_hybrid_enum]
+    #[repr(u32)]
+    pub enum SharedTone { Cool = 0, Warm = 1 }
+
+    #[nve_hybrid_view(name = "SparkChart")]
+    pub trait SparkChartSpec {
+        #[prop(default = SharedTone::Cool)]
+        fn tone(&self) -> SharedTone;
+        #[event]
+        fn on_tap(&self, idx: i32);
+        fn clear(&self);
+    }
+
+    #[nve_hybrid_view(name = "MetricTile")]
+    pub trait MetricTileSpec {
+        #[prop(default = SharedTone::Warm)]
+        fn tone(&self) -> SharedTone;
+        #[event]
+        fn on_tap(&self, idx: i32);
+        fn clear(&self);
+    }
+}
+"#,
+    )
+    .expect("parse multi-view spec");
+    let multi_rn_idx = emit_rn_pkg_index_ts(&multi_spec);
+    assert!(!multi_rn_idx.contains("export *"), "multi-view RN index must not use export *:\n{multi_rn_idx}");
+    assert!(multi_rn_idx.contains("type NativeProps as SparkChartNativeProps"));
+    assert!(multi_rn_idx.contains("type NativeProps as MetricTileNativeProps"));
+    assert!(multi_rn_idx.contains("Commands as SparkChartCommands"));
+    assert!(multi_rn_idx.contains("Commands as MetricTileCommands"));
+    assert!(multi_rn_idx.contains("TapEvent as SparkChartTapEvent"));
+    assert!(multi_rn_idx.contains("TapEvent as MetricTileTapEvent"));
+    assert_eq!(
+        multi_rn_idx.matches("SharedTone").count(),
+        1,
+        "shared enum must be exported once:\n{multi_rn_idx}"
+    );
     let _ = fs::remove_dir_all(&tmp);
 }

@@ -25,7 +25,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.accessibility.AccessibilityNodeInfo;
-import java.lang.reflect.Method;
 import android.view.autofill.AutofillManager;
 import android.view.inputmethod.BaseInputConnection;
 import android.view.inputmethod.EditorInfo;
@@ -47,6 +46,7 @@ import dev.nve.host.TableReader;
 import dev.nve.host.generated.NveRuntimeAbi;
 import dev.nve.host.generated.NveTables;
 
+import java.lang.reflect.Method;
 import java.text.BreakIterator;
 
 /**
@@ -519,44 +519,25 @@ final class NveViewStyle {
             final String cls = className(role);
             if (cls != null) info.setClassName(cls);
             info.setEnabled(!disabled);
-            if (checked >= 0) {
-                info.setCheckable(true);
-                setChecked(info, checked);
-            }
+            if (checked >= 0) { info.setCheckable(true); setChecked(info, checked); }
             if (Build.VERSION.SDK_INT >= 28 && role == NveTables.Values.AriaRole.HEADING) info.setHeading(true);
             if (Build.VERSION.SDK_INT >= 26 && !hint.isEmpty()) info.setHintText(hint);
             if (Build.VERSION.SDK_INT >= 30 && !valueText.isEmpty()) info.setStateDescription(valueText);
         }
     }
 
-    // Android API 36 `AccessibilityNodeInfo.CHECKED_STATE_*` constants + `setChecked(int)` handle,
-    // resolved reflectively so host libraries also compile cleanly against `compileSdk 35`.
-    private static final int A11Y_CHECKED_STATE_FALSE = 0;
-    private static final int A11Y_CHECKED_STATE_TRUE = 1;
-    private static final int A11Y_CHECKED_STATE_PARTIAL = 2;
+    // API 36 AccessibilityNodeInfo.setChecked(int) (FALSE=0, TRUE=1, PARTIAL=2); reflective for compileSdk 35.
     private static final Method A11Y_SET_CHECKED_INT = findSetCheckedInt();
-
     private static Method findSetCheckedInt() {
-        try {
-            return AccessibilityNodeInfo.class.getMethod("setChecked", int.class);
-        } catch (NoSuchMethodException ignored) {
-            return null;
-        }
+        if (Build.VERSION.SDK_INT < 36) return null;
+        try { return AccessibilityNodeInfo.class.getMethod("setChecked", int.class); }
+        catch (NoSuchMethodException ignored) { return null; }
     }
-
-    /** Tri-state `aria-checked` (API 36: `mixed` as a partial check; earlier: checked or not). */
     @SuppressWarnings("deprecation")
     private static void setChecked(AccessibilityNodeInfo info, int checked) {
-        if (Build.VERSION.SDK_INT >= 36 && A11Y_SET_CHECKED_INT != null) {
-            final int state = checked == NveTables.Values.AriaTriState.TRUE ? A11Y_CHECKED_STATE_TRUE
-                    : checked == NveTables.Values.AriaTriState.MIXED ? A11Y_CHECKED_STATE_PARTIAL
-                    : A11Y_CHECKED_STATE_FALSE;
-            try {
-                A11Y_SET_CHECKED_INT.invoke(info, state);
-                return;
-            } catch (ReflectiveOperationException ignored) {
-                // Fall through to legacy boolean `setChecked`.
-            }
+        if (A11Y_SET_CHECKED_INT != null) {
+            int s = checked == NveTables.Values.AriaTriState.TRUE ? 1 : checked == NveTables.Values.AriaTriState.MIXED ? 2 : 0;
+            try { A11Y_SET_CHECKED_INT.invoke(info, s); return; } catch (ReflectiveOperationException ignored) {}
         }
         info.setChecked(checked == NveTables.Values.AriaTriState.TRUE);
     }
@@ -590,9 +571,7 @@ final class NveViewStyle {
         view.setAccessibilityDelegate(d);
     }
 
-    static int px(float dp, float density) {
-        return Float.isFinite(dp) ? Math.round(dp * density) : 0;
-    }
+    static int px(float dp, float density) { return Float.isFinite(dp) ? Math.round(dp * density) : 0; }
 
     static void detach(View v) {
         final ViewParent p = v.getParent();

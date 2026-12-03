@@ -179,8 +179,20 @@ pub fn export_target(
     match target {
         ExportTarget::ReactNative => {
             for view in &file.views {
-                files.extend(generate_export_rn(file, view)?.files().into_iter().cloned());
+                let out = generate_export_rn(file, view)?;
+                files.push(out.native_component_ts);
+                files.push(out.ios_component_view_mm);
+                files.push(out.android_view_manager_kt);
+                files.push(out.windows_component_view_hpp);
             }
+            let (pkg_file, pkg_content) =
+                targets::kotlin_java::export_rn_android::emit_android_combined_react_package_kt(
+                    file,
+                );
+            files.push(GeneratedFile {
+                relative_path: pkg_file,
+                content: pkg_content,
+            });
         }
         ExportTarget::NitroUi => {
             for view in &file.views {
@@ -190,7 +202,7 @@ pub fn export_target(
                 files.push(out.ios_hybrid_swift);
                 files.push(out.android_hybrid_kt);
             }
-            files.push(targets::nitro_ui::emit_nitro_json(file, &file.views));
+            files.push(targets::nitro_ui::emit_nitro_json(file));
         }
         ExportTarget::Flutter => {
             for view in &file.views {

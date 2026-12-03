@@ -7,6 +7,7 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -268,6 +269,32 @@ class NveSceneRendererTest : RendererTestBase() {
         val next = scene(2).also { it.dirty = intArrayOf(5) }
         apply(next)
         assertFalse(view(next, 5).isSelected)
+    }
+
+    @Test
+    fun accessibilityCheckedTriStatePopulatesNodeInfoOnApiBelow36() {
+        fun nodeInfo(v: View): AccessibilityNodeInfo = v.createAccessibilityNodeInfo()
+
+        val s1 = scene(1)
+        s1.set(s1.table(NveTables.Accessibility.KEY, NveTables.Accessibility.WORDS), 5, NveTables.Accessibility.CHECKED, NveTables.Values.AriaTriState.TRUE)
+        apply(s1)
+        val infoTrue = nodeInfo(view(s1, 5))
+        assertTrue("TRUE sets isCheckable", infoTrue.isCheckable)
+        assertTrue("TRUE sets isChecked=true", infoTrue.isChecked)
+
+        val s2 = scene(2).also { it.dirty = intArrayOf(5) }
+        s2.set(s2.table(NveTables.Accessibility.KEY, NveTables.Accessibility.WORDS), 5, NveTables.Accessibility.CHECKED, NveTables.Values.AriaTriState.FALSE)
+        apply(s2)
+        val infoFalse = nodeInfo(view(s2, 5))
+        assertTrue("FALSE keeps isCheckable", infoFalse.isCheckable)
+        assertFalse("FALSE sets isChecked=false", infoFalse.isChecked)
+
+        val s3 = scene(3).also { it.dirty = intArrayOf(5) }
+        s3.set(s3.table(NveTables.Accessibility.KEY, NveTables.Accessibility.WORDS), 5, NveTables.Accessibility.CHECKED, NveTables.Values.AriaTriState.MIXED)
+        apply(s3)
+        val infoMixed = nodeInfo(view(s3, 5))
+        assertTrue("MIXED keeps isCheckable", infoMixed.isCheckable)
+        assertFalse("MIXED falls back to isChecked=false on API < 36", infoMixed.isChecked)
     }
 
     @Test

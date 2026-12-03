@@ -4,8 +4,8 @@
 use serde::Deserialize;
 
 use super::{
-    to_pascal_case, validate_non_empty_label, validate_rel_asset_path, ManifestAppInfo,
-    ManifestError, NveManifest,
+    is_java_or_kotlin_keyword, to_pascal_case, validate_non_empty_label, validate_rel_asset_path,
+    ManifestAppInfo, ManifestError, NveManifest,
 };
 
 pub const DEFAULT_EXPORT_SPEC_PATH: &str = "src/spec.rs";
@@ -123,6 +123,14 @@ fn validate_android_package(field: &'static str, value: &str) -> Result<String, 
             field,
             reason: format!(
                 "invalid Android package '{trimmed}' (expected dot-separated Java identifiers like `dev.nve.demo`)"
+            ),
+        });
+    }
+    if let Some(kw) = segments.iter().find(|s| is_java_or_kotlin_keyword(s)) {
+        return Err(ManifestError::InvalidField {
+            field,
+            reason: format!(
+                "invalid Android package '{trimmed}': segment '{kw}' is a reserved Java/Kotlin keyword"
             ),
         });
     }
