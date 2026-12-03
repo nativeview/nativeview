@@ -186,13 +186,13 @@ fn all_30_embedded_routes_validate_and_render_semantic_ssr() {
         );
     }
 
-    let cfg = nve_docs_site::nve_docs_site_config("/native-view-engine");
+    let cfg = nve_docs_site::nve_docs_site_config("/nativeview");
 
     // Verify custom full-bleed routes ("/", "/progress", "/benchmarks", "/examples") SSR
     for custom_route in ["/", "/progress", "/benchmarks", "/examples"] {
         let ssr = render_nve_docs_ssr(
             custom_route,
-            "/native-view-engine",
+            "/nativeview",
             DocsViewport::desktop_default(),
         ).expect("docs SSR");
         assert!(!ssr.html.is_empty(), "SSR HTML empty for {custom_route}");
@@ -206,7 +206,7 @@ fn all_30_embedded_routes_validate_and_render_semantic_ssr() {
         let public_route = cfg.docs_route_for_content(&page.route);
         let ssr = render_nve_docs_ssr(
             public_route.as_str(),
-            "/native-view-engine",
+            "/nativeview",
             DocsViewport::desktop_default(),
         ).expect("docs SSR");
         assert!(

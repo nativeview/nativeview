@@ -92,7 +92,7 @@ fn parse_args(args: &[std::ffi::OsString]) -> Result<ParsedCommand, String> {
                 content: PathBuf::from("docs/content"),
                 out: PathBuf::from("dist/docs"),
                 base_path: String::new(),
-                site_url: "https://nativeview.github.io/native-view-engine".to_owned(),
+                site_url: "https://nativeview.github.io/nativeview".to_owned(),
                 skip_wasm: false,
                 web_shell_dist: None,
                 with_examples: false,

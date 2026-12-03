@@ -49,7 +49,7 @@ use crate::ui::store::{StudioStore, use_studio};
 use crate::ui_palette::PaletteHostEffect;
 
 /// Canonical external documentation URL opened via `nve-linking` (`Open NVE Docs`).
-pub const STUDIO_EXTERNAL_DOCS_URL: &str = "https://github.com/nativeview/native-view-engine";
+pub const STUDIO_EXTERNAL_DOCS_URL: &str = "https://github.com/nativeview/nativeview";
 
 /// OS Keychain / Credential Manager namespace for Studio sync credentials.
 #[cfg(feature = "secure-store")]

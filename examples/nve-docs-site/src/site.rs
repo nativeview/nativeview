@@ -24,14 +24,14 @@ pub const EMBEDDED_SEARCH_INDEX_BYTES: &[u8] = include_bytes!(concat!(
 ));
 
 /// Official repository URL used by navbar links and "Edit this page" links.
-pub const GITHUB_REPO_URL: &str = "https://github.com/nativeview/native-view-engine";
+pub const GITHUB_REPO_URL: &str = "https://github.com/nativeview/nativeview";
 
 /// Public route prefix where the 30 compiled MDX docs pages are mounted.
 pub const DOCS_ROUTE_PREFIX: &str = "/docs";
 
 /// Base URL joined with `page.source_path` for "Edit this page on GitHub".
 pub const GITHUB_EDIT_BASE_URL: &str =
-    "https://github.com/nativeview/native-view-engine/edit/main/docs/content";
+    "https://github.com/nativeview/nativeview/edit/main/docs/content";
 
 /// Single-source metadata for every custom (non-MDX) full-bleed page route in `nve-docs-site`.
 ///

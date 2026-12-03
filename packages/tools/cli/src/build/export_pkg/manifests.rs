@@ -158,9 +158,9 @@ Pod::Spec.new do |s|
   s.name         = "{mod_name}"
   s.version      = package["version"]
   s.summary      = package["description"]
-  s.homepage     = "https://nativeviewengine.dev"
+  s.homepage     = "https://github.com/nativeview/nativeview"
   s.license      = "MIT"
-  s.authors      = {{ "NVE" => "noreply@nativeviewengine.dev" }}
+  s.authors      = "NativeView"
   s.platforms    = {{ :ios => "{min_ios}" }}
   s.source       = {{ :path => "." }}
 

@@ -405,7 +405,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         "--out",
         "/tmp/docs-out",
         "--base-path",
-        "/native-view-engine",
+        "/nativeview",
         "--skip-wasm",
     ])
     .unwrap()
@@ -423,7 +423,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
         } => {
             assert_eq!(content, PathBuf::from("docs/content"));
             assert_eq!(out, PathBuf::from("/tmp/docs-out"));
-            assert_eq!(base_path, "/native-view-engine");
+            assert_eq!(base_path, "/nativeview");
             assert!(skip_wasm);
         }
         _ => panic!("expected Docs Build"),

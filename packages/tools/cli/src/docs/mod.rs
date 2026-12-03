@@ -35,13 +35,13 @@ pub(crate) enum DocsAction {
         /// Output directory for the generated static site.
         #[arg(long, default_value = "dist/docs")]
         out: PathBuf,
-        /// Optional deployment base path (e.g. `""` or `"/native-view-engine"`).
+        /// Optional deployment base path (e.g. `""` or `"/nativeview"`).
         #[arg(long, default_value = "")]
         base_path: String,
         /// Canonical public site origin + base URL used in sitemap.xml and OpenGraph tags.
         #[arg(
             long,
-            default_value = "https://nativeview.github.io/native-view-engine"
+            default_value = "https://nativeview.github.io/nativeview"
         )]
         site_url: String,
         /// Skip compiling the wasm32 progressive hydration bundle (emit static SSR HTML/CSS only).
