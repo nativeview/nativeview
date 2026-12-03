@@ -5,22 +5,22 @@ use std::path::Path;
 
 use nve_cli::manifest::{AndroidShell, AppPresenceConfig, NveManifest};
 
-use super::android_bundle::{
+use super::android::bundle::{
     android_apk_output_path, android_app_cdylib_spec, android_cmake_configure_args,
     android_debug_keystore, android_runtime_spec, android_shell_cache_dir, ANDROID_RUST_TARGET,
 };
-use super::android_compose::compose_project_dir;
-use super::android_run::android_launch_component;
-use super::android_tools::NinjaLocation;
+use super::android::compose::compose_project_dir;
+use super::android::run::android_launch_component;
+use super::android::tools::NinjaLocation;
+use super::apple::ios_bundle::{
+    ios_sim_app_cdylib_spec, ios_sim_cmake_configure_args, ios_sim_host_cache_dir,
+    ios_sim_runtime_spec, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
+};
+use super::apple::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
 use super::host_cache::{
     cmake_build_args, cmake_configure_args, host_cache_dir, modules_cache_key,
     prebuild_runtime_spec, prebuild_win_a11y_spec, HostShell,
 };
-use super::ios_bundle::{
-    ios_sim_app_cdylib_spec, ios_sim_cmake_configure_args, ios_sim_host_cache_dir,
-    ios_sim_runtime_spec, IOS_SIM_CMAKE_TARGET, IOS_SIM_RUST_TARGET,
-};
-use super::macos_bundle::{macos_bundle_id, should_direct_exec_macos};
 use super::pipeline::{
     app_cdylib_spec, app_wasm_spec, BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
 };

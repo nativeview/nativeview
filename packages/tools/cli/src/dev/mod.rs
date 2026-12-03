@@ -10,36 +10,38 @@ use std::time::Instant;
 use crossbeam_channel::{bounded, unbounded, Sender};
 use nve_cli::manifest::NveManifest;
 
-#[path = "../dev_skia.rs"]
-mod dev_skia;
-#[path = "../dev_watch.rs"]
-mod dev_watch;
+pub(crate) mod control;
+pub(crate) mod session;
+pub(crate) mod settle;
+mod skia;
+pub(crate) mod wait;
+mod watch;
 mod watch_loop;
 mod web;
+pub(crate) mod ws;
 
-use crate::cargo_diag;
-use crate::cargo_env::{self, AppSelector};
-use crate::dev_control::{DevCoordinator, WatchTrigger};
-use crate::dev_session::{now_unix_ms, DevEvent, DevSessionFiles, DevSessionInfo};
-use crate::dev_wait::DevControlServer;
-use crate::dev_ws::{DevWsHub, WsHubEvent};
+use crate::cargo_env::{self, diag as cargo_diag, AppSelector};
 use crate::pair::{self, PairControlMsg, PairDaemonEvent};
 use crate::rsx_diff;
 use crate::web_shell::WebShellToolchain;
+use control::{DevCoordinator, WatchTrigger};
+use session::{now_unix_ms, DevEvent, DevSessionFiles, DevSessionInfo};
 #[cfg(test)]
-use dev_skia::{
+use skia::{
     plan_skia_dev_launch, resolve_explicit_skia_shell_bin, skia_shell_args, ChildProcessGuard,
     SkiaLaunchMode,
 };
-use dev_skia::{run_skia_shell_subprocess, wait_for_skia_launch_ready};
+use skia::{run_skia_shell_subprocess, wait_for_skia_launch_ready};
+use wait::DevControlServer;
 #[cfg(test)]
-use dev_watch::{
+use watch::{
     classify_watch_changes, is_relevant_source_path, is_relevant_source_path_in,
     should_trigger_rebuild, web_dev_redirect,
 };
-pub(crate) use dev_watch::{
+pub(crate) use watch::{
     dylib_path_for_package_in, make_dylib_reload_msg, resolve_watch_roots, ws_bind_addr,
 };
+use ws::{DevWsHub, WsHubEvent};
 #[cfg(test)]
 use std::process::Command as ProcessCommand;
 #[cfg(test)]
@@ -152,7 +154,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }),
     );
     let ws_port = ws_hub.local_addr().port();
-    let client_ws_url = crate::pair::pair_format::format_ws_url(&opts.host, ws_port);
+    let client_ws_url = crate::pair::format::format_ws_url(&opts.host, ws_port);
     let coord_ws = Arc::clone(&coord);
     std::thread::Builder::new()
         .name("nve-dev-ws-events".to_owned())
@@ -475,10 +477,8 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
 }
 
 #[cfg(test)]
-#[path = "../dev_tests.rs"]
 mod tests;
 #[cfg(test)]
-#[path = "../dev_agent_tests.rs"]
 mod agent_tests;
 #[cfg(test)]
 mod review_tests;

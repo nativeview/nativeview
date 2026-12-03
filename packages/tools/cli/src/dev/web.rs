@@ -13,7 +13,7 @@ use crate::cargo_env::{AppContext, NveSdkRoot};
 use crate::static_http;
 use crate::web_shell::{self, WebShellToolchain};
 
-use super::dev_watch::{web_dev_redirect, ws_bind_addr};
+use super::watch::{web_dev_redirect, ws_bind_addr};
 
 /// Resolved Web dev topology for a `nve dev` session.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -2,6 +2,7 @@
 
 pub(crate) mod app_context;
 pub(crate) mod artifact;
+pub(crate) mod diag;
 
 use std::collections::HashMap;
 use std::ffi::OsStr;
@@ -480,5 +481,4 @@ pub(crate) fn select_cdylib_package<'a>(
 }
 
 #[cfg(test)]
-#[path = "../cargo_env_tests.rs"]
 mod tests;

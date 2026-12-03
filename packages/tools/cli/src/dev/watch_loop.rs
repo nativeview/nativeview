@@ -9,14 +9,14 @@ use crossbeam_channel::{select, unbounded, Receiver, Sender};
 use notify::{Config, RecommendedWatcher, RecursiveMode, Watcher};
 use nve_engine::HotPatchMsg;
 
-use crate::dev_control::{DevCoordinator, WatchTrigger};
-use crate::dev_session::DevSessionFiles;
-use crate::dev_ws::DevWsHub;
 use crate::pair::PairControlMsg;
 use crate::rsx_diff;
 use crate::rsx_diff::cache::RsxSnapshot;
 
-use super::dev_watch::{classify_watch_changes, collect_relevant_paths, drain_notify_events};
+use super::control::{DevCoordinator, WatchTrigger};
+use super::session::DevSessionFiles;
+use super::watch::{classify_watch_changes, collect_relevant_paths, drain_notify_events};
+use super::ws::DevWsHub;
 
 /// Shared runtime handles consumed by [`run_watch_loop`].
 pub(crate) struct WatchLoopState {

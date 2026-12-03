@@ -5,18 +5,18 @@ use std::path::{Path, PathBuf};
 
 use clap::Parser;
 
-use super::apple_tier3::{
+use super::apple::tier3::{
     parse_targets, plan_tier3_build, plan_xcframework, ApplePlatformFamily, AppleTier3Target,
     Tier3BuildRequest, Tier3Error, XcframeworkSlice, NVE_ABI_HEADER_FILE, NVE_INTERFACE_SYMBOL,
     NVE_MODULE_MAP_FILE, NVE_TABLES_HEADER_FILE,
 };
+use super::apple::xcframework::{
+    build_request_from_options_with_env, format_xcframework_plan, run_xcframework_with_probe,
+    XcframeworkOptions,
+};
 use super::probe::{
     check_prerequisites, format_tier3_doctor_section, probe_all_tier3_sdks, EnvironmentProbe,
     MissingPrerequisite,
-};
-use super::xcframework::{
-    build_request_from_options_with_env, format_xcframework_plan, run_xcframework_with_probe,
-    XcframeworkOptions,
 };
 use crate::{Cli, Commands};
 

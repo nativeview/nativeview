@@ -8,12 +8,14 @@ use std::process::Command;
 
 use nve_cli::manifest::{AndroidShell, NveManifest};
 
-use super::android_bundle::build_android_apk;
-use super::android_run::run_android_apk;
+use super::android::bundle::build_android_apk;
+use super::android::run::run_android_apk;
+use super::apple::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
+use super::apple::macos_bundle::{
+    launch_macos_app, package_macos_app_bundle, should_direct_exec_macos,
+};
 use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
-use super::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
-use super::macos_bundle::{launch_macos_app, package_macos_app_bundle, should_direct_exec_macos};
 pub(crate) use super::plan_format::append_manifest_shell_args;
 use super::plan_format::{
     desktop_shell_launch_args, format_app_plan, format_built_app_summary, PlanRunOptions,
@@ -525,9 +527,10 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
             }
             None => cwd.to_path_buf(),
         };
-        let (ws_root, target_dir) = crate::dev_session::fast_workspace_and_target_dir_from(&start_dir)
-            .ok_or_else(|| "could not locate workspace root for --pair-dev".to_owned())?;
-        let session = crate::dev_session::discover_live_session(
+        let (ws_root, target_dir) =
+            crate::dev::session::fast_workspace_and_target_dir_from(&start_dir)
+                .ok_or_else(|| "could not locate workspace root for --pair-dev".to_owned())?;
+        let session = crate::dev::session::discover_live_session(
             &target_dir,
             &ws_root,
             opts.package.as_deref(),

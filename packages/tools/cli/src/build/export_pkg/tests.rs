@@ -195,7 +195,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     let web_tsc: Value =
         serde_json::from_str(&emit_web_pkg_tsconfig_json().unwrap()).expect("web tsconfig");
     assert_eq!(web_tsc["compilerOptions"]["moduleResolution"], "Bundler");
-    let web_idx = emit_web_pkg_index_ts(&ctx.spec);
+    let web_idx = emit_web_pkg_index_ts(&ctx.spec).unwrap();
     assert!(web_idx.contains("./nve-embed-card.generated.js"));
     assert!(web_idx.contains("export { EmbedCard } from './EmbedCard.generated';"));
     assert!(!web_idx.contains(".tsx"));
@@ -212,7 +212,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     );
     assert_eq!(rn_pkg_json["codegenConfig"]["android"]["javaPackageName"], "dev.nve.embed_card");
 
-    let podspec = emit_rn_podspec(&ctx, &manifest);
+    let podspec = emit_rn_podspec(&ctx, &manifest).unwrap();
     assert!(podspec.contains("s.name         = \"NveEmbedCard\""));
     assert!(podspec.contains("s.platforms    = { :ios => \"15.1\" }"));
     assert!(podspec.contains("s.vendored_frameworks = \"ios/NveEmbedCard.xcframework\""));
@@ -223,7 +223,11 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(podspec.contains("install_modules_dependencies(s)"));
 
     let explicit_manifest = NveManifest::parse_toml("[apple]\nmin_ios = \"16.4\"\n").unwrap();
-    assert!(emit_rn_podspec(&ctx, &explicit_manifest).contains("s.platforms    = { :ios => \"16.4\" }"));
+    assert!(
+        emit_rn_podspec(&ctx, &explicit_manifest)
+            .unwrap()
+            .contains("s.platforms    = { :ios => \"16.4\" }")
+    );
     assert_eq!(super::native_libs::ios_xcf_staticlib_stem(&ctx.ios_module_name), "NveEmbedCardCore");
     assert_eq!(manifest.apple.resolved_nitro_min_ios(), "16.0");
     assert_eq!(explicit_manifest.apple.resolved_nitro_min_ios(), "16.0");
@@ -235,16 +239,16 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         "rn-pkg (15.1) and nitro-ui-pkg (16.0) must use separate Cargo target dirs"
     );
 
-    let rn_gradle = emit_rn_android_build_gradle(&ctx, &manifest);
+    let rn_gradle = emit_rn_android_build_gradle(&ctx, &manifest).unwrap();
     assert!(rn_gradle.contains("apply plugin: \"com.facebook.react\""));
     assert!(rn_gradle.contains("namespace \"dev.nve.embed_card\""));
     assert!(rn_gradle.contains("com.facebook.react:react-android"));
     assert!(!rn_gradle.contains("compose"), "rn-pkg must have zero Jetpack Compose");
-    let rn_idx = emit_rn_pkg_index_ts(&ctx.spec);
+    let rn_idx = emit_rn_pkg_index_ts(&ctx.spec).unwrap();
     assert!(rn_idx.contains("./EmbedCardNativeComponent';"));
     assert!(!rn_idx.contains(".generated"));
     assert_eq!(
-        emit_android_library_manifest_xml(),
+        emit_android_library_manifest_xml().unwrap(),
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n"
     );
 
@@ -265,7 +269,7 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert_eq!(nitro_pkg_json["peerDependencies"]["react"], ">=19");
     assert_eq!(nitro_pkg_json["scripts"]["specs"], "bun run --bun nitrogen");
 
-    let pkg_swift = emit_nitro_package_swift(&ctx, &manifest);
+    let pkg_swift = emit_nitro_package_swift(&ctx, &manifest).unwrap();
     assert!(pkg_swift.contains("// swift-tools-version: 6.4"));
     assert!(pkg_swift.contains("let name = \"NveEmbedCard\""));
     assert!(pkg_swift.contains("platforms: [.iOS(.v16)]"), "NitroUIApp requires iOS <= 16");
@@ -291,17 +295,36 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(pkg_swift.contains("-clang-header-expose-decls=has-expose-attr-or-stdlib"));
     assert!(!pkg_swift.contains("NVE_WITH_RN_FABRIC"), "nitro-ui-pkg must use plain UIView mode");
 
-    assert!(emit_nitro_export_anchor_h(&ctx).contains("nve_export_interface_embed_card(void)"));
-    assert!(emit_nitro_export_anchor_m(&ctx).contains("return &nve_get_interface;"));
+    assert!(emit_nitro_export_anchor_h(&ctx).unwrap().contains("nve_export_interface_embed_card(void)"));
+    assert!(emit_nitro_export_anchor_m(&ctx).unwrap().contains("return &nve_get_interface;"));
 
-    let nitro_gradle = emit_nitro_android_build_gradle();
+    let nitro_gradle = emit_nitro_android_build_gradle().unwrap();
     assert!(nitro_gradle.contains("buildscript.sourceFile.parentFile"));
     assert!(nitro_gradle.contains("jniLibs.srcDir("));
     assert!(!nitro_gradle.contains("com.android.library"), "applied onto :runtime, must not re-apply library plugin");
     assert!(!nitro_gradle.contains("com.margelo.nitro:"), "must not use fake Maven coords");
     assert!(!nitro_gradle.contains("react-android"), "nitro-ui-pkg must have zero React Native");
     assert!(!nitro_gradle.contains("compose"), "nitro-ui-pkg must have zero Jetpack Compose");
-    assert!(emit_nitro_pkg_index_ts(&ctx.spec).contains("export * from './EmbedCard';"));
+    assert!(emit_nitro_pkg_index_ts(&ctx.spec).unwrap().contains("export * from './EmbedCard';"));
+
+    // 3b. iOS xcf-bridge templates
+    let bridge_toml = super::native_libs::emit_xcf_bridge_cargo_toml(
+        "nve_xcf_bridge_embed_card_ios16_0",
+        "NveEmbedCardCore",
+        "embed-card",
+        &card_dir,
+        &root.join("packages/core/runtime"),
+        "[patch.crates-io]\nfoo = { path = \"bar\" }\n",
+    )
+    .unwrap();
+    assert!(bridge_toml.contains("name = \"nve_xcf_bridge_embed_card_ios16_0\""));
+    assert!(bridge_toml.contains("name = \"NveEmbedCardCore\""));
+    assert!(bridge_toml.contains("crate-type = [\"staticlib\"]"));
+    assert!(bridge_toml.contains("[patch.crates-io]"));
+    let bridge_lib = super::native_libs::emit_xcf_bridge_lib_rs(&ctx).unwrap();
+    assert!(bridge_lib.contains("pub use nve_runtime_crate::nve_runtime_get_interface;"));
+    assert!(bridge_lib.contains("fn nve_get_interface(interface_id: u32)"));
+    assert!(bridge_lib.contains("static KEEP_VIEW_0:"));
 
     let nitro_bundle =
         nve_codegen::export_target(&ctx.spec, nve_codegen::ExportTarget::NitroUi).unwrap();
@@ -420,7 +443,7 @@ pub mod widgets {
 "#,
     )
     .expect("parse multi-view spec");
-    let multi_rn_idx = emit_rn_pkg_index_ts(&multi_spec);
+    let multi_rn_idx = emit_rn_pkg_index_ts(&multi_spec).unwrap();
     assert!(!multi_rn_idx.contains("export *"), "multi-view RN index must not use export *:\n{multi_rn_idx}");
     assert!(multi_rn_idx.contains("type NativeProps as SparkChartNativeProps"));
     assert!(multi_rn_idx.contains("type NativeProps as MetricTileNativeProps"));

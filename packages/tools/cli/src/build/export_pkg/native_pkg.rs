@@ -24,7 +24,7 @@ use super::{
     ExportPlatformSelection,
 };
 use crate::build::host_cache::modules_cache_key;
-use crate::build::ios_bundle::IOS_SIM_RUST_TARGET;
+use crate::build::apple::ios_bundle::IOS_SIM_RUST_TARGET;
 use crate::build::pipeline::{BuildTarget, ResolvedBuildPlan};
 use crate::build::web_bundle::copy_file_ensuring_parent;
 use crate::cargo_env::{AppContext, NveSdkRoot};
@@ -294,19 +294,19 @@ pub(crate) fn build_rn_pkg(
         );
     write_text_file(&android_java.join(pkg_file), &pkg_content)?;
 
-    write_text_file(&out_dir.join("src/index.ts"), &emit_rn_pkg_index_ts(&ctx.spec))?;
+    write_text_file(&out_dir.join("src/index.ts"), &emit_rn_pkg_index_ts(&ctx.spec)?)?;
     write_text_file(&out_dir.join("package.json"), &emit_rn_pkg_package_json(ctx)?)?;
     write_text_file(
         &out_dir.join(format!("{}.podspec", ctx.ios_module_name)),
-        &emit_rn_podspec(ctx, manifest),
+        &emit_rn_podspec(ctx, manifest)?,
     )?;
     write_text_file(
         &out_dir.join("android/build.gradle"),
-        &emit_rn_android_build_gradle(ctx, manifest),
+        &emit_rn_android_build_gradle(ctx, manifest)?,
     )?;
     write_text_file(
         &out_dir.join("android/src/main/AndroidManifest.xml"),
-        emit_android_library_manifest_xml(),
+        &emit_android_library_manifest_xml()?,
     )?;
 
     stage_shared_mobile_hosts(sdk_root.path(), out_dir, ctx, false)?;
@@ -358,15 +358,15 @@ pub(crate) fn build_nitro_ui_pkg(
         }
     }
 
-    write_text_file(&out_dir.join("src/index.ts"), &emit_nitro_pkg_index_ts(&ctx.spec))?;
+    write_text_file(&out_dir.join("src/index.ts"), &emit_nitro_pkg_index_ts(&ctx.spec)?)?;
     write_text_file(&out_dir.join("package.json"), &emit_nitro_pkg_package_json(ctx)?)?;
     write_text_file(
         &out_dir.join("Package.swift"),
-        &emit_nitro_package_swift(ctx, manifest),
+        &emit_nitro_package_swift(ctx, manifest)?,
     )?;
     write_text_file(
         &out_dir.join("android/build.gradle"),
-        &emit_nitro_android_build_gradle(),
+        &emit_nitro_android_build_gradle()?,
     )?;
 
     stage_shared_mobile_hosts(sdk_root.path(), out_dir, ctx, true)?;
@@ -427,11 +427,11 @@ fn stage_shared_mobile_hosts(
             &sdk_root.join("hosts/ios-shell/RCTNveComponentView.mm"),
             &ios_host.join("ios-shell/RCTNveComponentView.mm"),
         )?;
-        write_text_file(&pub_headers.join("NveAppleHost.h"), emit_nitro_apple_umbrella_h())?;
-        write_text_file(&pub_headers.join("NveExportAnchor.h"), &emit_nitro_export_anchor_h(ctx))?;
+        write_text_file(&pub_headers.join("NveAppleHost.h"), &emit_nitro_apple_umbrella_h()?)?;
+        write_text_file(&pub_headers.join("NveExportAnchor.h"), &emit_nitro_export_anchor_h(ctx)?)?;
         write_text_file(
             &ios_host.join("ios-shell/NveExportAnchor.m"),
-            &emit_nitro_export_anchor_m(ctx),
+            &emit_nitro_export_anchor_m(ctx)?,
         )?;
     } else {
         for f in ["RCTNveComponentView.h", "RCTNveComponentView.mm"] {

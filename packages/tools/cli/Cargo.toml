@@ -13,6 +13,8 @@ name = "nve"
 path = "src/main.rs"
 
 [dependencies]
+# Compile-time checked templates for `export_pkg` manifests and bridge crates (matches `nve-codegen`).
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
 bytes = { workspace = true }
 clap = { workspace = true }
 crossbeam-channel = { workspace = true }
