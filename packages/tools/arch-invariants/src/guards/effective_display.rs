@@ -3,7 +3,7 @@
 //! never on the raw `nve.layout.display` base row, which misses every responsive and state-driven
 //! `display` (2026-11-30: the kitchen sink's `show_on`-hidden mobile nav stayed visible as a 0x0
 //! subtree on GTK, Qt and Windows). No production source under `hosts/`, `packages/core/host-*`,
-//! or `packages/backends/*` (outside the explicit web CSS-emitter files in
+//! `packages/backends/*`, or `packages/packs/*` (outside the explicit web CSS-emitter files in
 //! [`CSS_EMITTER_EXEMPT_FILES`]) reads the column; tests and fixtures may write it.
 
 use crate::close_request_guard::{
@@ -71,7 +71,8 @@ pub fn scan_raw_display_reads(rel: &str, raw: &str, out: &mut Vec<Violation>) {
 fn is_effective_display_tree(rel: &str) -> bool {
     (rel.starts_with("hosts/")
         || rel.starts_with("packages/core/host-")
-        || rel.starts_with("packages/backends/"))
+        || rel.starts_with("packages/backends/")
+        || rel.starts_with("packages/packs/"))
         && HOST_SOURCE_EXTS.iter().any(|e| rel.ends_with(e))
         && !CSS_EMITTER_EXEMPT_FILES.contains(&rel)
 }
@@ -164,6 +165,10 @@ mod tests {
                 "packages/backends/skia/src/hit_test.rs",
                 "fn prod() { let _ = Layout::DISPLAY; }\n",
             ),
+            (
+                "packages/packs/standard-swift/Sources/NveStandardSwift/BadPack.swift",
+                "let hidden = layout.enumValue(r, NveTables.Layout.display) == 0\n",
+            ),
         ];
         let paths: Vec<&str> = sources.iter().map(|(p, _)| *p).collect();
         let read = |rel: &str| sources.iter().find(|(p, _)| *p == rel).map(|(_, s)| (*s).to_owned());
@@ -175,8 +180,9 @@ mod tests {
                 "packages/backends/skia-desktop/src/window.rs",
                 "packages/backends/apple/NveAppleHost.mm",
                 "packages/backends/skia/src/hit_test.rs",
+                "packages/packs/standard-swift/Sources/NveStandardSwift/BadPack.swift",
             ],
-            "Rust & native backends (including hit_test.rs) must be scanned while patch_css.rs and #[cfg(test)] are exempt: {v:?}"
+            "Rust, native backends (including hit_test.rs), and packs must be scanned while patch.rs and #[cfg(test)] are exempt: {v:?}"
         );
     }
 }

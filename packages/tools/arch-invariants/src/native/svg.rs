@@ -123,7 +123,10 @@ pub const CALL_SITES: &[Required] = &[
 
 /// `hosts/*` directories with no native svg renderer of their own, and why.
 pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
+    ("nitro-ui-kit", "thin NitroUI autolinking/re-export kit: delegates SVG rendering to `packages/backends/{apple,android}` + `packages/modules/svg`"),
+    ("rn-kit", "thin React Native Fabric autolinking/re-export kit: delegates SVG rendering to `packages/backends/{apple,android}` + `packages/modules/svg`"),
     ("skia-shell", "Rust Skia backend: `nve-svg-skia`'s table system paints, no platform path API"),
+    ("web-kit", "thin Web `@nativeview/web` re-export kit (`host-ts/src/codecs.ts`): browser renders inline DOM `<svg>`"),
     ("web-shell", "web backend: `nve-svg-web` emits inline DOM `<svg>`, the browser renders it"),
 ];
 
@@ -131,7 +134,9 @@ pub const EXEMPT_HOSTS: &[(&str, &str)] = &[
 pub const EXEMPT_BACKENDS: &[(&str, &str)] = &[
     ("headless", "headless store backend: no raster or platform vector painter"),
     ("skia", "Rust Skia backend: `nve-svg-skia`'s table system paints, no platform path API"),
+    ("skia-desktop", "Rust Skia desktop windowing runtime: delegates rendering to `packages/backends/skia` (`nve-svg-skia`), no platform path API"),
     ("web", "web backend: `nve-svg-web` emits inline DOM `<svg>`, the browser renders it"),
+    ("web-runtime", "Rust WASM browser runtime: delegates rendering to `packages/backends/web` (`nve-svg-web`), the browser renders it"),
 ];
 
 /// Hand-written rasterization vocabulary that must never appear in a native svg renderer.

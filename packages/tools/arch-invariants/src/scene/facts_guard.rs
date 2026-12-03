@@ -60,8 +60,13 @@ pub const SCENE_VIEW_POINTERS: [(&str, &str); 16] = [
     ("facts", "the scene-fact table itself"),
 ];
 
-/// Host and backend source trees whose hand-written files must never spell a fact id.
-const HOST_TREES: [&str; 3] = ["hosts/", "packages/core/host-", "packages/backends/"];
+/// Host, backend, and pack source trees whose hand-written files must never spell a fact id.
+const HOST_TREES: [&str; 4] = [
+    "hosts/",
+    "packages/core/host-",
+    "packages/backends/",
+    "packages/packs/",
+];
 
 /// Host-language source extensions.
 const HOST_EXTS: [&str; 13] = ["rs", "c", "h", "hpp", "cpp", "cc", "m", "mm", "swift", "java", "kt", "dart", "ts"];

@@ -13,7 +13,10 @@ use nve_arch_invariants::placement::backend_tree::BackendTree;
 use nve_arch_invariants::placement::capability_names::{
     capability_tokens, check_capability_names, file_hits, module_dirs, CAPABILITY_NAME_EXCEPTIONS,
 };
-use nve_arch_invariants::placement::host_policy::{check_policy_families, scan_policy_sources, POLICY_FAMILIES, POLICY_FAMILY_BASELINE};
+use nve_arch_invariants::placement::host_policy::{
+    check_policy_families, scan_policy_sources, POLICY_FAMILIES, POLICY_FAMILY_BASELINE,
+    POLICY_SCAN_ROOTS,
+};
 use nve_arch_invariants::placement::loc_ratchet::{
     check_loc_ceilings, LOC_SLACK,
 };
@@ -328,9 +331,13 @@ fn host_policy_rejects_copies() {
         "later declarators on a comma-separated line are still checked"
     );
 
-    let copied = stripped("hosts/flutter-plugin/lib/src/a.dart", "const int maxLinkingUrlBytes = 8 * 1024;\n");
+    let copied = stripped("packages/packs/standard-flutter/lib/src/a.dart", "const int maxLinkingUrlBytes = 8 * 1024;\n");
     let v = check_policy_constants(POLICIES, POLICY_CONSTANT_EXCEPTIONS, &copied);
-    assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant must fail: {:?}", reasons(&v));
+    assert!(v.iter().any(|v| v.reason.contains("MAX_URL_BYTES")), "[INV:host-policy-single-source] a hand-copied constant in a pack must fail: {:?}", reasons(&v));
+    assert!(
+        POLICY_SCAN_ROOTS.contains(&"packages/packs/"),
+        "POLICY_SCAN_ROOTS must include packages/packs/"
+    );
 
     let synth = PolicyConstantException {
         path: "hosts/flutter-plugin/lib/src/a.dart",

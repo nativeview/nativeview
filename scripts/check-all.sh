@@ -43,41 +43,34 @@ done
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OS_NAME="$(uname -s)"
 BUILD_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/nve-check-all.XXXXXX")"
-FLUTTER_BUILD_DIR="$REPO_ROOT/packages/backends/flutter/build"
-FLUTTER_PACK_BUILD_DIR="$REPO_ROOT/packages/packs/standard-flutter/build"
-FLUTTER_SVG_BUILD_DIR="$REPO_ROOT/packages/modules/svg/flutter/build"
-FLUTTER_CANVAS_BUILD_DIR="$REPO_ROOT/packages/modules/canvas/flutter/build"
-FLUTTER_BUILD_EXISTED=0
-FLUTTER_PACK_BUILD_EXISTED=0
-FLUTTER_SVG_BUILD_EXISTED=0
-FLUTTER_CANVAS_BUILD_EXISTED=0
-if [ -d "$FLUTTER_BUILD_DIR" ]; then
-  FLUTTER_BUILD_EXISTED=1
-fi
-if [ -d "$FLUTTER_PACK_BUILD_DIR" ]; then
-  FLUTTER_PACK_BUILD_EXISTED=1
-fi
-if [ -d "$FLUTTER_SVG_BUILD_DIR" ]; then
-  FLUTTER_SVG_BUILD_EXISTED=1
-fi
-if [ -d "$FLUTTER_CANVAS_BUILD_DIR" ]; then
-  FLUTTER_CANVAS_BUILD_EXISTED=1
-fi
+FLUTTER_BUILD_DIRS=("$REPO_ROOT/packages/backends/flutter/build")
+for _pkg_dir in "$REPO_ROOT"/packages/packs/* "$REPO_ROOT"/packages/modules/*/flutter; do
+  if [ -f "$_pkg_dir/pubspec.yaml" ]; then
+    FLUTTER_BUILD_DIRS+=("$_pkg_dir/build")
+  fi
+done
+FLUTTER_BUILD_EXISTED=()
+for _bdir in "${FLUTTER_BUILD_DIRS[@]}"; do
+  if [ -d "$_bdir" ]; then
+    FLUTTER_BUILD_EXISTED+=(1)
+  else
+    FLUTTER_BUILD_EXISTED+=(0)
+  fi
+done
+
+cleanup_flutter_build_dirs() {
+  local _i=0
+  while [ "$_i" -lt "${#FLUTTER_BUILD_DIRS[@]}" ]; do
+    if [ "${FLUTTER_BUILD_EXISTED[$_i]}" -eq 0 ] && [ -d "${FLUTTER_BUILD_DIRS[$_i]}" ]; then
+      rm -rf "${FLUTTER_BUILD_DIRS[$_i]}"
+    fi
+    _i=$((_i + 1))
+  done
+}
 
 cleanup() {
   rm -rf "$BUILD_ROOT"
-  if [ "$FLUTTER_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_BUILD_DIR" ]; then
-    rm -rf "$FLUTTER_BUILD_DIR"
-  fi
-  if [ "$FLUTTER_PACK_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_PACK_BUILD_DIR" ]; then
-    rm -rf "$FLUTTER_PACK_BUILD_DIR"
-  fi
-  if [ "$FLUTTER_SVG_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_SVG_BUILD_DIR" ]; then
-    rm -rf "$FLUTTER_SVG_BUILD_DIR"
-  fi
-  if [ "$FLUTTER_CANVAS_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_CANVAS_BUILD_DIR" ]; then
-    rm -rf "$FLUTTER_CANVAS_BUILD_DIR"
-  fi
+  cleanup_flutter_build_dirs
 }
 trap cleanup EXIT
 

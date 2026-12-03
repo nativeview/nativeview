@@ -231,14 +231,21 @@ fn defines_dispatch_close(line: &str) -> bool {
     ["fun dispatchClose(", "func dispatchClose(", "void dispatchClose(", "int dispatchClose("].iter().any(|k| line.contains(k))
 }
 
-/// Directory prefixes scanned by [`check_host_close_sends`] (host shells, host runtimes, and
-/// extracted UI-toolkit backends under `packages/backends/`).
-pub const HOST_CLOSE_SEND_ROOTS: &[&str] = &["hosts/", "packages/core/host-", "packages/backends/"];
+/// Directory prefixes scanned by [`check_host_close_sends`] (host shells, host runtimes,
+/// extracted UI-toolkit backends under `packages/backends/`, and standard packs under
+/// `packages/packs/`).
+pub const HOST_CLOSE_SEND_ROOTS: &[&str] = &[
+    "hosts/",
+    "packages/core/host-",
+    "packages/backends/",
+    "packages/packs/",
+];
 
-/// Directory prefixes scanned by [`check_host_close_key_literals`] (host shells and extracted
-/// UI-toolkit backends under `packages/backends/`; `packages/core/host-*` is exempt because its
-/// key tables spell W3C physical `code` values and its close-key constants are generated).
-pub const HOST_CLOSE_KEY_LITERAL_ROOTS: &[&str] = &["hosts/", "packages/backends/"];
+/// Directory prefixes scanned by [`check_host_close_key_literals`] (host shells, extracted
+/// UI-toolkit backends under `packages/backends/`, and standard packs under `packages/packs/`;
+/// `packages/core/host-*` is exempt because its key tables spell W3C physical `code` values and
+/// its close-key constants are generated).
+pub const HOST_CLOSE_KEY_LITERAL_ROOTS: &[&str] = &["hosts/", "packages/backends/", "packages/packs/"];
 
 /// Reports, in host source `raw`: a `close` event send that is neither gated by a light-dismiss
 /// outcome nor the body of the `dispatchClose` helper, a `dispatchClose(..)` call without that
@@ -524,6 +531,10 @@ mod tests {
                 "packages/backends/qt/tests/qt_test.cpp",
                 "send(target, \"close\"); key = \"Escape\";\n",
             ),
+            (
+                "packages/packs/standard-flutter/lib/src/bad_pack.dart",
+                "void onKey() { forward('Escape'); send(target, 'close'); }\n",
+            ),
         ];
         let paths: Vec<&str> = sources.iter().map(|(p, _)| *p).collect();
         let read = |rel: &str| sources.iter().find(|(p, _)| *p == rel).map(|(_, s)| (*s).to_owned());
@@ -537,6 +548,10 @@ mod tests {
         assert!(
             sends.iter().any(|v| v.path == "packages/backends/skia/src/hit_test.rs"),
             "production Rust files named hit_test.rs must never be skipped: {sends:?}"
+        );
+        assert!(
+            sends.iter().any(|v| v.path == "packages/packs/standard-flutter/lib/src/bad_pack.dart"),
+            "packages/packs/* sources must be scanned for ungated close sends: {sends:?}"
         );
         assert!(
             !sends.iter().any(|v| v.path == "packages/backends/web/src/native_events.rs"),
@@ -553,7 +568,11 @@ mod tests {
             read,
             scan_host_close_key_literals,
         );
-        assert_eq!(lits.len(), 1, "{lits:?}");
-        assert_eq!(lits[0].path, "packages/backends/apple/NveAppleHost.mm");
+        assert_eq!(lits.len(), 2, "{lits:?}");
+        assert!(lits.iter().any(|v| v.path == "packages/backends/apple/NveAppleHost.mm"), "{lits:?}");
+        assert!(
+            lits.iter().any(|v| v.path == "packages/packs/standard-flutter/lib/src/bad_pack.dart"),
+            "packages/packs/* sources must be scanned for close-key literals: {lits:?}"
+        );
     }
 }

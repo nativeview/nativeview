@@ -369,7 +369,15 @@ jobs:
 
       - name: Analyze and test Flutter backend, standard pack, and module leaves
         run: |
+          FLUTTER_EXPORT_TMP="$(mktemp -d)"
+          FLUTTER_GENERATED="packages/backends/flutter/test/generated"
+          trap 'rm -rf "$FLUTTER_EXPORT_TMP" "$FLUTTER_GENERATED"' EXIT
+          cargo run --locked -q -p nve-cli -- codegen export packages/backends/flutter/test/fixtures/export_spec.rs \
+            --target flutter --out "$FLUTTER_EXPORT_TMP"
+          mkdir -p "$FLUTTER_GENERATED"
+          cp "$FLUTTER_EXPORT_TMP"/flutter/*.generated.dart "$FLUTTER_GENERATED/"
           (cd packages/backends/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
+          rm -rf "$FLUTTER_GENERATED"
           NVE_OS_MODULES_LIB="$PWD/build/os-modules/libnve_os_modules.dylib" \
             bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
           (cd packages/modules/svg/dart && dart pub get && dart analyze --fatal-infos && dart test)

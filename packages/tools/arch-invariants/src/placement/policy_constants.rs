@@ -26,7 +26,7 @@ use std::collections::BTreeSet;
 
 use nve_abi::policy::{Policy, PolicyConstant, PolicyValue};
 
-use super::host_policy::scan_stripped_sources;
+use super::host_policy::{scan_stripped_sources, POLICY_SCAN_ROOTS};
 use super::{count_violation, identifier_words, why_violations, Slice};
 use crate::source_files::code_ext;
 use crate::{RepoIndex, Violation};
@@ -277,7 +277,7 @@ pub fn constant_hits(policies: &[&Policy], stripped: &str) -> Vec<(&'static str,
 
 /// Stripped production sources of the non-Rust host languages.
 pub fn scan_host_language_sources(idx: &RepoIndex) -> Vec<(String, String)> {
-    scan_stripped_sources(idx, &["hosts/", "packages/core/host-", "packages/modules/", "packages/backends/"], |rel| code_ext(rel) != Some("rs"))
+    scan_stripped_sources(idx, POLICY_SCAN_ROOTS, |rel| code_ext(rel) != Some("rs"))
 }
 
 /// Every unexcepted hit fails; an excepted `(path, constant)` must hit exactly its row's count;

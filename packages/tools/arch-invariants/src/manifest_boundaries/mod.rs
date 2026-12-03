@@ -1,17 +1,17 @@
-//! Multi-language `[INV:module-and-host-boundaries]` guard (M3a ratchet mode -> M3b-5 strict).
+//! Multi-language `[INV:module-and-host-boundaries]` guard (strict mode since M3b-5).
 //!
 //! Scans manifests across Cargo (`Cargo.toml`), SwiftPM (`Package.swift`), CocoaPods
 //! (`*.podspec`), Gradle (`build.gradle`, `build.gradle.kts`, `settings.gradle`,
 //! `settings.gradle.kts`), Dart/Flutter (`pubspec.yaml`), and CMake (`CMakeLists.txt` + `*.cmake`)
 //! to enforce three architectural boundaries:
 //!
-//! 1. **No `packages/**` -> `hosts/**`** dependency/path references in any language (pre-M3b debt
-//!    ratcheted in [`baseline::PACKAGES_TO_HOSTS_BASELINE`]).
+//! 1. **No `packages/**` -> `hosts/**`** dependency/path references in any language
+//!    ([`baseline::PACKAGES_TO_HOSTS_BASELINE`] permanently locked empty).
 //! 2. **No `packages/backends/**` -> `packages/modules/**`** dependency/path references in any
-//!    language, allowing only explicitly ratcheted transitional `PRIVATE` `nve::svg_cxx` /
-//!    `nve::canvas_cxx` CMake links in [`baseline::TRANSITIONAL_BACKEND_MODULE_DEPS`] until M4.
-//! 3. **No SDK/library targets in `hosts/**`** outside approved thin shells (pre-M3b host SDKs
-//!    ratcheted in [`baseline::HOST_SDK_TARGETS_BASELINE`]).
+//!    language, allowing only the remaining M4-4 transitional `PRIVATE` `nve::svg_cxx` /
+//!    `nve::canvas_cxx` CMake links in [`baseline::TRANSITIONAL_BACKEND_MODULE_DEPS`].
+//! 3. **No SDK/library targets in `hosts/**`** outside approved thin shells
+//!    ([`baseline::HOST_SDK_TARGETS_BASELINE`] permanently locked empty).
 //!
 //! All baseline and allowlist tables are registered as shrink-only in
 //! [`crate::placement::growth::RATCHET_TABLES`], and any retired baseline row whose violation is

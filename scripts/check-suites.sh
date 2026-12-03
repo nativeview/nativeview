@@ -646,17 +646,6 @@ suite_flutter_plugin() {
     done
   fi
   rm -rf "$generated"
-  if [ "$FLUTTER_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_BUILD_DIR" ]; then
-    rm -rf "$FLUTTER_BUILD_DIR"
-  fi
-  if [ "$FLUTTER_PACK_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_PACK_BUILD_DIR" ]; then
-    rm -rf "$FLUTTER_PACK_BUILD_DIR"
-  fi
-  if [ "$FLUTTER_SVG_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_SVG_BUILD_DIR" ]; then
-    rm -rf "$FLUTTER_SVG_BUILD_DIR"
-  fi
-  if [ "$FLUTTER_CANVAS_BUILD_EXISTED" -eq 0 ] && [ -d "$FLUTTER_CANVAS_BUILD_DIR" ]; then
-    rm -rf "$FLUTTER_CANVAS_BUILD_DIR"
-  fi
+  cleanup_flutter_build_dirs
   return "$status"
 }

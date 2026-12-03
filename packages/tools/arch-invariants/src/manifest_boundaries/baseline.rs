@@ -1,24 +1,14 @@
-//! Shrink-only ratchet baselines for multi-language `[INV:module-and-host-boundaries]`.
+//! Shrink-only ratchet baselines for multi-language `[INV:module-and-host-boundaries]` (strict mode).
 //!
-//! Every row captures a known pre-M3b violation annotated with the M3b/M4 sub-slice that retires
-//! it. Adding a row requires a `Placement-Growth:` commit trailer (`crate::placement::growth`);
-//! any row whose violation is gone fails immediately as stale so retired debt cannot return.
+//! M3b-1..5 retired all `PACKAGES_TO_HOSTS_BASELINE` and `HOST_SDK_TARGETS_BASELINE` debt; both
+//! tables are permanently locked empty. Only the remaining M4-4 transitional `PRIVATE` CMake
+//! `svg_cxx` / `canvas_cxx` links remain in [`TRANSITIONAL_BACKEND_MODULE_DEPS`]. Adding a row
+//! requires a `Placement-Growth:` commit trailer (`crate::placement::growth`); any row whose
+//! violation is gone fails immediately as stale so retired debt cannot return.
 
-/// Plan slice that retires a multi-language boundary ratchet entry.
+/// Plan slice that retires a remaining multi-language boundary ratchet entry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum BoundarySlice {
-    /// Apple + SwiftUI backend extraction (`packages/backends/{apple,swiftui}` + `packs/standard-swift`).
-    M3b1,
-    /// Android + Compose backend extraction (`packages/backends/{android,compose}` + `packs/standard-android`).
-    M3b2,
-    /// Flutter backend extraction (`packages/backends/flutter` + `packs/standard-flutter`).
-    M3b3,
-    /// Qt, GTK, Windows backend extraction (`packages/backends/{qt,gtk,windows}`).
-    M3b4,
-    /// Rust desktop & web backend extraction (`packages/backends/{skia-desktop,web-runtime}`).
-    M3b5,
-    /// Apple + SwiftUI `svg`/`canvas` eviction (`packages/modules/{svg,canvas}/{apple,swiftui}`).
-    M4_1,
     /// Qt, GTK, Windows `svg`/`canvas` eviction (`packages/modules/{svg,canvas}/{qt,gtk,windows}`).
     M4_4,
 }
@@ -26,12 +16,6 @@ pub enum BoundarySlice {
 impl BoundarySlice {
     pub const fn label(self) -> &'static str {
         match self {
-            Self::M3b1 => "M3b-1",
-            Self::M3b2 => "M3b-2",
-            Self::M3b3 => "M3b-3",
-            Self::M3b4 => "M3b-4",
-            Self::M3b5 => "M3b-5",
-            Self::M4_1 => "M4-1",
             Self::M4_4 => "M4-4",
         }
     }
@@ -55,17 +39,17 @@ const fn row(
     BoundaryBaselineRow { manifest, target, retired_by, why }
 }
 
-/// Pre-M3b `packages/**` (and shared `cxx/cmake/**`) references back into `hosts/**`.
-/// Shrink-only; must reach empty by M3b-5.
+/// Strict-mode lock: zero `packages/**` (or shared `cxx/cmake/**`) references into `hosts/**` are
+/// permitted after M3b-5. Must remain permanently empty.
 pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[];
 
-/// Pre-M3b reusable host SDK library targets living in `hosts/**` prior to M3b-1..4 extraction.
-/// Shrink-only; must reach empty by M3b-5.
+/// Strict-mode lock: zero reusable host SDK library targets may live in `hosts/**` outside
+/// approved thin shells after M3b-5. Must remain permanently empty.
 pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[];
 
-/// Transitional M3b `PRIVATE` `nve::svg_cxx` / `nve::canvas_cxx` links permitted in extracted CMake
-/// backends (`packages/backends/{apple,qt,gtk,windows}/CMakeLists.txt`) strictly between M3b and
-/// M4 eviction. `PUBLIC` / `INTERFACE` links and any other module target are always rejected.
+/// Transitional `PRIVATE` `nve::svg_cxx` / `nve::canvas_cxx` links permitted in extracted CMake
+/// backends (`packages/backends/{qt,gtk,windows}/CMakeLists.txt`) strictly until M4-4 eviction.
+/// `PUBLIC` / `INTERFACE` links and any other module target are always rejected.
 pub const TRANSITIONAL_BACKEND_MODULE_DEPS: &[BoundaryBaselineRow] = &[
     row(
         "packages/backends/gtk/CMakeLists.txt",
@@ -127,8 +111,36 @@ pub const CORE_CMAKE_NVE_TARGETS: &[&str] = &[
 ];
 
 /// Only these module targets may ever appear in [`TRANSITIONAL_BACKEND_MODULE_DEPS`] (and only
-/// with `PRIVATE` visibility in CMake) until M4 evicts `svg` and `canvas`.
+/// with `PRIVATE` visibility in CMake) until M4-4 evicts `svg` and `canvas`.
 pub const TRANSITIONAL_ALLOWED_TARGETS: &[&str] = &[
     "nve::svg_cxx",
     "nve::canvas_cxx",
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strict_mode_baselines_are_permanently_empty() {
+        assert!(
+            PACKAGES_TO_HOSTS_BASELINE.is_empty(),
+            "M3b-1..5 retired all packages/** -> hosts/** debt; PACKAGES_TO_HOSTS_BASELINE must stay empty: {PACKAGES_TO_HOSTS_BASELINE:?}"
+        );
+        assert!(
+            HOST_SDK_TARGETS_BASELINE.is_empty(),
+            "M3b-1..5 retired all host SDK library targets; HOST_SDK_TARGETS_BASELINE must stay empty: {HOST_SDK_TARGETS_BASELINE:?}"
+        );
+        for entry in TRANSITIONAL_BACKEND_MODULE_DEPS {
+            assert_eq!(
+                entry.retired_by,
+                BoundarySlice::M4_4,
+                "only M4-4 transitional CMake backend->module deps may remain: {entry:?}"
+            );
+            assert!(
+                TRANSITIONAL_ALLOWED_TARGETS.contains(&entry.target),
+                "unexpected transitional target: {entry:?}"
+            );
+        }
+    }
+}

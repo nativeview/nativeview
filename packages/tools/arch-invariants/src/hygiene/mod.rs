@@ -113,18 +113,12 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
                 "Trace artifacts (`*.trace.json` / `*.perfetto.json`) must never be tracked",
             ));
         }
-        let is_host_build = (rel.starts_with("hosts/")
-            || rel.starts_with("packages/backends/")
-            || rel.starts_with("packages/packs/"))
-            && rel
-                .split('/')
-                .any(|seg| matches!(seg, "build" | ".build" | ".gradle" | ".kotlin" | ".dart_tool"));
-        if rel.starts_with("cxx/build") || is_host_build {
+        if is_tracked_build_artifact_path(rel) {
             violations.push(Violation::new(
                 rel,
                 0,
                 rel,
-                "Build directories (`cxx/build*`, `{hosts,packages/backends,packages/packs}/**/{build,.build,.gradle,.kotlin,.dart_tool}`) must never be tracked",
+                "Build directories (`cxx/build*`, `{hosts,packages/{backends,packs,modules,core}}/**/{build,.build,.gradle,.kotlin,.dart_tool}`) must never be tracked",
             ));
         }
 
@@ -143,6 +137,34 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
         }
     }
     violations
+}
+
+/// Returns `true` when `rel` sits inside a build/tooling artifact directory that must never be
+/// tracked in git (`cxx/build*`, or `{build,.build,.gradle,.kotlin,.dart_tool}` under
+/// `hosts/`, `packages/backends/`, `packages/packs/`, `packages/modules/`, or `packages/core/`).
+/// A Rust module directory named `src/build/` is not treated as a build artifact.
+pub fn is_tracked_build_artifact_path(rel: &str) -> bool {
+    if rel.starts_with("cxx/build") {
+        return true;
+    }
+    let in_guarded_root = rel.starts_with("hosts/")
+        || rel.starts_with("packages/backends/")
+        || rel.starts_with("packages/packs/")
+        || rel.starts_with("packages/modules/")
+        || rel.starts_with("packages/core/");
+    if !in_guarded_root {
+        return false;
+    }
+    let mut prev: Option<&str> = None;
+    for seg in rel.split('/') {
+        let is_build_dir = matches!(seg, ".build" | ".gradle" | ".kotlin" | ".dart_tool")
+            || (seg == "build" && prev != Some("src"));
+        if is_build_dir {
+            return true;
+        }
+        prev = Some(seg);
+    }
+    false
 }
 
 /// The `@generated` banner line (1-based) of a file that carries one but is not named as generated
@@ -513,4 +535,34 @@ fn contains_rfc1918_ip(line: &str) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_tracked_build_artifact_path;
+
+    #[test]
+    fn detects_build_artifacts_across_hosts_backends_packs_modules_and_core() {
+        for bad in [
+            "cxx/build/foo.o",
+            "hosts/macos-shell/build/a.out",
+            "packages/backends/flutter/.dart_tool/package_config.json",
+            "packages/packs/standard-flutter/build/unit_test_assets/FontManifest.json",
+            "packages/modules/camera/flutter/build/app.dill",
+            "packages/modules/linking/android/.gradle/caches/foo",
+            "packages/core/host-java/build/classes/A.class",
+            "packages/core/host-swift/.build/debug/NveHost",
+        ] {
+            assert!(is_tracked_build_artifact_path(bad), "expected build artifact to be flagged: {bad}");
+        }
+        for ok in [
+            "packages/tools/cli/src/build/mod.rs",
+            "packages/core/codegen/src/build/mod.rs",
+            "packages/modules/camera/build.rs",
+            "packages/modules/camera/flutter/lib/nve_camera_flutter.dart",
+            "packages/packs/standard-android/build.gradle.kts",
+        ] {
+            assert!(!is_tracked_build_artifact_path(ok), "unexpected false positive for source path: {ok}");
+        }
+    }
 }

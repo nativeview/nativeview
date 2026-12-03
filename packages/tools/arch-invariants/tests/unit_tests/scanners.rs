@@ -61,7 +61,7 @@ fn unit_restored_active_and_staged_scanners_positive_and_negative() {
     let hot_ast = syn::parse_file(hot_src).unwrap();
     let mut vhot = Vec::new();
     hot_path::scan_hot_path_ast(
-        "packages/core/store/src/store.rs",
+        "packages/core/store/src/store/mod.rs",
         hot_src,
         &hot_ast,
         true,
@@ -70,7 +70,7 @@ fn unit_restored_active_and_staged_scanners_positive_and_negative() {
     assert_eq!(
         vhot.len(),
         2,
-        "expected from_utf8 + format! violations only in allowlisted store.rs: {vhot:?}"
+        "expected from_utf8 + format! violations only in allowlisted store/mod.rs: {vhot:?}"
     );
 
     let non_allow_src = "fn new() { let _ = format!(\"alloc\"); }";

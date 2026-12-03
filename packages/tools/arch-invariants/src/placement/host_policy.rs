@@ -5,9 +5,9 @@
 //! whose matches are gone fails as stale. Each slice that deletes a copy deletes its row.
 //!
 //! Scanned: production code of every language under `hosts/`, `packages/core/host-*`,
-//! `packages/modules/` and `packages/backends/`, with comments and string / char literals blanked
-//! by the shared [`crate::source_lexer`] (so a doc comment or a string naming a family never
-//! matches, and a `'"'` cannot desynchronise the rest of a file).
+//! `packages/modules/`, `packages/backends/`, and `packages/packs/`, with comments and string /
+//! char literals blanked by the shared [`crate::source_lexer`] (so a doc comment or a string
+//! naming a family never matches, and a `'"'` cannot desynchronise the rest of a file).
 //!
 //! **Honest limit:** fingerprints are names. A copy written under a new name (`class
 //! NvePictureStore` instead of `NveImageCache`) passes. [`super::policy_reads`] closes that for
@@ -62,7 +62,13 @@ pub const POLICY_FAMILY_BASELINE: &[FamilyCopy] = &[
 ];
 
 /// Directory prefixes whose production code is scanned for host-copied policy.
-pub const POLICY_SCAN_ROOTS: &[&str] = &["hosts/", "packages/core/host-", "packages/modules/", "packages/backends/"];
+pub const POLICY_SCAN_ROOTS: &[&str] = &[
+    "hosts/",
+    "packages/core/host-",
+    "packages/modules/",
+    "packages/backends/",
+    "packages/packs/",
+];
 
 /// `(repository-relative path, code with comments and literals blanked)` of every production
 /// file under `roots`.

@@ -1,8 +1,8 @@
 //! `[INV:backend-prod-loc-ratchet]` and `[INV:host-prod-loc-ratchet]`: production LOC per backend
-//! crate and per host (`hosts/*`, `packages/core/host-*`), every language, counted by
-//! [`crate::source_files`]: non-blank lines once comments are stripped; tests, benches, e2e,
-//! `#[cfg(test)]` bodies, Gradle scripts and `.generated.` files excluded. Every file extension
-//! under a unit is code or a reviewed non-code kind, so a new language cannot go uncounted.
+//! crate and per host / pack (`hosts/*`, `packages/core/host-*`, `packages/packs/*`), every
+//! language, counted by [`crate::source_files`]: non-blank lines once comments are stripped; tests,
+//! benches, e2e, `#[cfg(test)]` bodies, Gradle scripts and `.generated.` files excluded. Every file
+//! extension under a unit is code or a reviewed non-code kind, so a new language cannot go uncounted.
 //!
 //! A drift alarm, never a target: a unit over its ceiling fails, and a unit more than
 //! [`LOC_SLACK`] below its ceiling fails too, so the commit that shrinks it lowers the ceiling.
@@ -55,6 +55,9 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("packages/core/host-services", 3_870),
     ("packages/core/host-swift", 3_135),
     ("packages/core/host-ts", 3_629),
+    ("packages/packs/standard-android", 234),
+    ("packages/packs/standard-flutter", 1_123),
+    ("packages/packs/standard-swift", 292),
 ];
 
 /// The unit directories under `parent/` whose name starts with `name_prefix`, from `files`.
@@ -122,10 +125,12 @@ pub fn backend_units(idx: &RepoIndex) -> Vec<String> {
     units_under(idx, "packages/backends", "")
 }
 
-/// Every host: `hosts/*` and `packages/core/host-*`.
+/// Every host shell, host runtime, and pack: `hosts/*`, `packages/core/host-*`, and
+/// `packages/packs/*`.
 pub fn host_units(idx: &RepoIndex) -> Vec<String> {
     let mut units = units_under(idx, "hosts", "");
     units.extend(units_under(idx, "packages/core", "host-"));
+    units.extend(units_under(idx, "packages/packs", ""));
     units
 }
 

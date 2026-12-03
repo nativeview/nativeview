@@ -125,11 +125,15 @@ fn scene_fact_guard_mutations() {
     assert_eq!(host(format!("val x = f0x{id:x}")), 0, "inside an identifier");
     assert_eq!(host("val x = SceneFacts.alphaId".into()), 0, "a generated accessor");
 
-    // Extracted backends under `packages/backends/` are covered like `hosts/` (generated skipped).
+    // Extracted backends under `packages/backends/` and packs under `packages/packs/` are covered
+    // like `hosts/` (generated skipped).
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/apple/NveAppleHost.mm"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/skia-desktop/src/window.rs"));
     assert!(scene_facts_guard::is_hand_written_host_source("packages/backends/compose/src/NveSurface.kt"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/standard_painters.dart"));
+    assert!(scene_facts_guard::is_hand_written_host_source("packages/packs/standard-swift/Sources/NveStandardSwift/NveStandardComponents.swift"));
     assert!(!scene_facts_guard::is_hand_written_host_source("packages/backends/apple/SceneFacts.generated.swift"));
+    assert!(!scene_facts_guard::is_hand_written_host_source("packages/packs/standard-flutter/lib/src/foo.generated.dart"));
     assert_eq!(
         scene_facts_guard::host_fact_literal_violations(
             "packages/backends/skia-desktop/src/window.rs",
@@ -139,6 +143,16 @@ fn scene_fact_guard_mutations() {
         .len(),
         1,
         "backend hardcoded fact id must be flagged"
+    );
+    assert_eq!(
+        scene_facts_guard::host_fact_literal_violations(
+            "packages/packs/standard-flutter/lib/src/standard_painters.dart",
+            &format!("const idLo = 0x{:x};", id & 0xFFFF_FFFF),
+            &entries,
+        )
+        .len(),
+        1,
+        "pack hardcoded fact id must be flagged"
     );
 }
 
