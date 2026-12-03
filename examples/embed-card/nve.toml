@@ -1,0 +1,11 @@
+[app]
+name = "NVE Embed Card"
+id = "dev.nve.embed.card"
+width = 360
+height = 240
+
+[export]
+spec = "src/spec.rs"
+package_name = "@nve/embed-card"
+android_package = "dev.nve.embed_card"
+ios_module_name = "NveEmbedCard"

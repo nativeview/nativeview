@@ -169,12 +169,15 @@ pub(crate) enum Commands {
         /// Cargo package name of the `cdylib` app to build.
         #[arg(long, short = 'p')]
         package: Option<String>,
-        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`; defaults to host OS).
+        /// Target platform (`macos`, `linux`, `windows`, `web`, `ios-sim`, `android`, `web-pkg`, `rn-pkg`, `nitro-ui-pkg`; defaults to host OS).
         #[arg(long, short = 't')]
         target: Option<String>,
         /// Desktop host shell (`macos`, `skia`, `gtk`, `qt`, `windows`; overrides `nve.toml [app.shell]`).
         #[arg(long)]
         shell: Option<String>,
+        /// Comma-separated mobile native slices for `--target rn-pkg` / `nitro-ui-pkg` (`ios-sim`, `ios-device`, `ios`, `android`, `android-arm64`, `android-x86_64`, `all`, `none`).
+        #[arg(long)]
+        platforms: Option<String>,
         /// Build with the release profile (`--release` / `CMAKE_BUILD_TYPE=Release`).
         #[arg(long, default_value_t = false)]
         release: bool,
@@ -491,6 +494,7 @@ fn main() {
             package,
             target,
             shell,
+            platforms,
             release,
             out,
             sdk_root,
@@ -500,6 +504,7 @@ fn main() {
             package,
             target,
             shell,
+            platforms,
             release,
             out,
             sdk_root,

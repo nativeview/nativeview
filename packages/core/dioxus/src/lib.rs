@@ -91,7 +91,7 @@ pub use multi_surface::{
     create_multi_surface, create_multi_surface_runtime_app, DioxusMultiSurfaceApp,
     DioxusMultiSurfaceNveApp, SurfaceMountCtx, INITIAL_PROPS_PROP, SURFACE_KEY_PROP,
 };
-pub use nve_app::{DioxusAppSpec, DioxusSurfaceApp};
+pub use nve_app::{DioxusAppSpec, DioxusSurfaceApp, HostCommands};
 pub use runtime_app::{DioxusRuntimeApp, HostEventEmitter, HostProps};
 pub use shared_atom::{
     use_shared_atom, SharedAtom, SharedAtomBridge, SharedAtomHandle, SharedAtomReadGuard,

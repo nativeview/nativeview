@@ -1,6 +1,7 @@
 //! `nve build`, `nve run`, and `nve xcframework` subcommands.
 
 pub(crate) mod apple_tier3;
+pub(crate) mod export_pkg;
 pub(crate) mod host_cache;
 pub(crate) mod ios_bundle;
 pub(crate) mod macos_bundle;

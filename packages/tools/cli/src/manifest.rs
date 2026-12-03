@@ -6,9 +6,13 @@
 mod emit;
 #[path = "manifest_validate.rs"]
 mod validate;
+#[path = "manifest_export.rs"]
+mod export;
 #[cfg(test)]
 #[path = "manifest_tests.rs"]
 mod tests;
+
+pub use export::{ExportSection, DEFAULT_EXPORT_SPEC_PATH};
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -188,6 +192,7 @@ pub struct NveManifest {
     pub apple: AppleSection,
     pub android: AndroidSection,
     pub web: WebSection,
+    pub export: Option<ExportSection>,
 }
 
 /// Errors returned when parsing, validating, or emitting `nve.toml` manifests.
@@ -221,6 +226,8 @@ struct RawNveManifest {
     android: RawAndroidSection,
     #[serde(default)]
     web: RawWebSection,
+    #[serde(default)]
+    export: Option<export::RawExportSection>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -407,6 +414,8 @@ impl NveManifest {
             None => None,
         };
 
+        let export_section = export::parse_export_section(raw.export)?;
+
         Ok(Self {
             app: AppSection {
                 name,
@@ -422,6 +431,7 @@ impl NveManifest {
             apple,
             android,
             web: WebSection { root: web_root, index: web_index, extension },
+            export: export_section,
         })
     }
 
@@ -470,7 +480,7 @@ impl NveManifest {
             return exe.clone();
         }
         if let Some(name) = &self.app.name {
-            let pascal = to_pascal_case(name);
+            let pascal = export::to_pascal_case(name);
             if !pascal.is_empty() {
                 return pascal;
             }

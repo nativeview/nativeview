@@ -279,3 +279,72 @@ url_schemes = ["myapp"]
     assert!(mac_only_ent.emit_ios_entitlements_plist().is_none());
     assert!(mac_only_ent.emit_apple_entitlements_plist().is_some());
 }
+
+#[test]
+fn parses_and_validates_export_section() {
+    let info = ManifestAppInfo::new("nve-embed-card", "0.2.3", "embed_card");
+
+    // Defaults when [export] is absent.
+    let empty = NveManifest::default();
+    assert!(empty.export.is_none());
+    assert_eq!(empty.resolved_export_spec(), "src/spec.rs");
+    assert_eq!(empty.resolved_export_package_name(&info), "nve-embed-card");
+    assert_eq!(empty.resolved_export_version(&info), "0.2.3");
+    assert_eq!(empty.resolved_export_android_package("dev.nve.embed_card"), "dev.nve.embed_card");
+    assert_eq!(empty.resolved_export_ios_module_name(Some("EmbedCard"), &info), "NveEmbedCard");
+    assert_eq!(empty.resolved_export_ios_module_name(Some("NveDemoCard"), &info), "NveDemoCard");
+
+    // Explicit [export] overrides.
+    let parsed = NveManifest::parse_toml(
+        r#"
+[export]
+spec = "src/my_spec.rs"
+package_name = "@nve/demo-card"
+version = "1.4.0-beta.1"
+android_package = "dev.nve.demo"
+ios_module_name = "NveDemoCard"
+"#,
+    )
+    .expect("valid [export] parses");
+    assert_eq!(parsed.resolved_export_spec(), "src/my_spec.rs");
+    assert_eq!(parsed.resolved_export_package_name(&info), "@nve/demo-card");
+    assert_eq!(parsed.resolved_export_version(&info), "1.4.0-beta.1");
+    assert_eq!(parsed.resolved_export_android_package("dev.nve.fallback"), "dev.nve.demo");
+    assert_eq!(parsed.resolved_export_ios_module_name(Some("Other"), &info), "NveDemoCard");
+
+    // Unknown field rejected (`#[serde(deny_unknown_fields)]`).
+    assert!(matches!(
+        NveManifest::parse_toml("[export]\nunknown_key = true\n"),
+        Err(ManifestError::TomlParse(_))
+    ));
+
+    // Invalid export field values rejected.
+    assert!(matches!(
+        NveManifest::parse_toml("[export]\nspec = \"../escape.rs\"\n"),
+        Err(ManifestError::InvalidField { field: "export.spec", .. })
+    ));
+    for bad_pkg in ["", "UpperCase", "@bad/pkg/extra", "has space", "../pkg"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[export]\npackage_name = \"{bad_pkg}\"\n")),
+            Err(ManifestError::InvalidField { field: "export.package_name", .. })
+        ));
+    }
+    for bad_ver in ["", "1.0", "v1.0.0", "1.0.0 beta"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[export]\nversion = \"{bad_ver}\"\n")),
+            Err(ManifestError::InvalidField { field: "export.version", .. })
+        ));
+    }
+    for bad_android in ["", "dev.nve-bad", "123.pkg", "dev..nve"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[export]\nandroid_package = \"{bad_android}\"\n")),
+            Err(ManifestError::InvalidField { field: "export.android_package", .. })
+        ));
+    }
+    for bad_ios in ["", "Nve-Card", "9Bad", "Nve Card"] {
+        assert!(matches!(
+            NveManifest::parse_toml(&format!("[export]\nios_module_name = \"{bad_ios}\"\n")),
+            Err(ManifestError::InvalidField { field: "export.ios_module_name", .. })
+        ));
+    }
+}

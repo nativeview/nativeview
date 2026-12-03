@@ -1,0 +1,45 @@
+[package]
+name = "nve-embed-card"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+name = "embed_card"
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[features]
+default = ["cdylib-export"]
+cdylib-export = []
+web = [
+    "dep:nve-backend-web",
+    "dep:nve-svg-web",
+    "dep:wasm-bindgen",
+    "dep:js-sys",
+    "dep:web-sys",
+]
+
+[dependencies]
+nve-abi = { workspace = true }
+nve-dioxus = { workspace = true }
+nve-engine = { workspace = true }
+nve-hybrid-macros = { workspace = true }
+nve-svg = { workspace = true }
+nve-tables = { workspace = true }
+dioxus-core = { workspace = true }
+dioxus-core-macro = { workspace = true }
+dioxus-signals = { workspace = true }
+
+nve-backend-web = { workspace = true, optional = true }
+nve-svg-web = { workspace = true, optional = true }
+wasm-bindgen = { workspace = true, optional = true }
+js-sys = { workspace = true, optional = true }
+web-sys = { workspace = true, optional = true, features = ["DomRect", "Element", "Window"] }
+
+[dev-dependencies]
+nve-backend-headless = { workspace = true }
+nve-store = { workspace = true }
+
+[lints]
+workspace = true

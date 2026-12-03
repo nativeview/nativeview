@@ -120,6 +120,7 @@ members = [
     "packages/modules/widgets/dioxus",
     "packages/modules/widgets/macros",
     "packages/modules/widgets/web",
+    "examples/embed-card",
     "examples/kitchen-sink",
     "examples/studio-workspace",
     "examples/studio-workspace/server",

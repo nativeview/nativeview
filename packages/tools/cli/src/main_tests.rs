@@ -554,6 +554,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             package,
             target,
             shell,
+            platforms,
             release,
             out,
             sdk_root,
@@ -563,9 +564,38 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             assert!(package.is_none());
             assert_eq!(target.as_deref(), Some("macos"));
             assert_eq!(shell.as_deref(), Some("skia"));
+            assert!(platforms.is_none());
             assert!(release);
             assert_eq!(out, Some(PathBuf::from("/tmp/cam-out")));
             assert_eq!(sdk_root, Some(PathBuf::from("/opt/nve")));
+            assert!(dry_run);
+        }
+        _ => panic!("expected Build"),
+    }
+
+    match Cli::try_parse_from([
+        "nve",
+        "build",
+        "examples/embed-card",
+        "--target",
+        "rn-pkg",
+        "--platforms",
+        "ios-sim,android",
+        "--dry-run",
+    ])
+    .unwrap()
+    .command
+    {
+        Commands::Build {
+            app_path,
+            target,
+            platforms,
+            dry_run,
+            ..
+        } => {
+            assert_eq!(app_path, Some(PathBuf::from("examples/embed-card")));
+            assert_eq!(target.as_deref(), Some("rn-pkg"));
+            assert_eq!(platforms.as_deref(), Some("ios-sim,android"));
             assert!(dry_run);
         }
         _ => panic!("expected Build"),

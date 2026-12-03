@@ -62,7 +62,7 @@ fn emit_web_component_js(
 ) -> Result<String, CodegenError> {
     let name = &view.name;
     let elem_class = format!("{name}Element");
-    let wasm_pkg = format!("./pkg/{}_web.js", to_snake_case(name));
+    let wasm_pkg = format!("../pkg/{}_web.js", to_snake_case(name));
     let (enums, structs) = view.referenced_types(file);
     let mut out = CodeWriter::with_capacity(4096);
 
@@ -143,7 +143,7 @@ fn emit_web_component_js(
     );
     writeln!(
         out,
-        "  static defaultWasmModuleUrl = '{}';",
+        "  static defaultWasmModuleUrl = new URL('{}', import.meta.url).href;",
         escape_ts_single_quoted(&wasm_pkg)
     );
     writeln!(out);

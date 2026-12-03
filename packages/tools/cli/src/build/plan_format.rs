@@ -11,7 +11,7 @@ use super::ios_bundle::{
 use super::macos_bundle::macos_bundle_id;
 use super::pipeline::{
     app_cdylib_spec, app_wasm_spec, desktop_shell_launch_args, should_direct_exec_macos,
-    BuildTarget, ResolvedBuildPlan,
+    BuildTarget, BuiltAppArtifact, ResolvedBuildPlan,
 };
 use crate::cargo_env::{AppContext, NveSdkRoot};
 use nve_cli::manifest::NveManifest;
@@ -81,6 +81,9 @@ pub(crate) fn format_app_plan(
         }
         BuildTarget::Android => {
             out.push_str("[pending] --target android is planned for Slice 3.\n");
+        }
+        BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
+            out.push_str("[export] handled by export_pkg::format_export_plan.\n");
         }
     }
     out
@@ -287,4 +290,43 @@ fn format_desktop_plan(
             ));
         }
     }
+}
+
+/// Formats the post-build artifact summary for non-export app targets.
+pub(crate) fn format_built_app_summary(built: &BuiltAppArtifact) -> String {
+    let mut summary = String::from("==> Build complete:\n");
+    match built {
+        BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id } => {
+            summary.push_str(&format!(
+                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n    dylib:     {}\n",
+                app_bundle.display(),
+                executable.display(),
+                dylib.display(),
+            ));
+        }
+        BuiltAppArtifact::IosSimApp { app_bundle, executable, dylib, bundle_id } => {
+            summary.push_str(&format!(
+                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n",
+                app_bundle.display(),
+                executable.display(),
+            ));
+            if let Some(d) = dylib {
+                summary.push_str(&format!("    dylib:     {}\n", d.display()));
+            }
+        }
+        BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
+            summary.push_str(&format!(
+                "    shell: {}\n    dylib: {}\n",
+                shell_binary.display(),
+                app_dylib.display(),
+            ));
+        }
+        BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
+            summary.push_str(&format!("    pwa: {}\n", pwa_dir.display()));
+            if let Some(ext) = extension_dir {
+                summary.push_str(&format!("    ext: {}\n", ext.display()));
+            }
+        }
+    }
+    summary
 }

@@ -8,10 +8,11 @@ use std::process::Command;
 
 use nve_cli::manifest::{AppPresenceConfig, NveManifest};
 
+use super::export_pkg::{build_export_package, format_export_plan};
 use super::host_cache::{ensure_host_shell, HostShell};
 use super::ios_bundle::{build_ios_sim_app, launch_ios_sim_app};
 use super::macos_bundle::{launch_macos_app, package_macos_app_bundle};
-use super::plan_format::{format_app_plan, PlanRunOptions};
+use super::plan_format::{format_app_plan, format_built_app_summary, PlanRunOptions};
 use super::web_bundle::{build_web_app, copy_file_ensuring_parent, serve_web_bundle};
 use crate::cargo_env::{
     absolutize_path_from, build_artifact, host_target_triple, resolve_app_and_sdk, AppContext,
@@ -29,28 +30,27 @@ pub(crate) enum BuildTarget {
     Web,
     IosSim,
     Android,
+    WebPkg,
+    RnPkg,
+    NitroUiPkg,
 }
 
 impl BuildTarget {
     pub(crate) fn parse(raw: &str) -> Result<Self, String> {
-        let s = raw.trim();
-        if s.eq_ignore_ascii_case("macos") {
-            Ok(Self::Macos)
-        } else if s.eq_ignore_ascii_case("linux") {
-            Ok(Self::Linux)
-        } else if s.eq_ignore_ascii_case("windows") {
-            Ok(Self::Windows)
-        } else if s.eq_ignore_ascii_case("web") {
-            Ok(Self::Web)
-        } else if s.eq_ignore_ascii_case("ios-sim") {
-            Ok(Self::IosSim)
-        } else if s.eq_ignore_ascii_case("android") {
-            Ok(Self::Android)
-        } else {
-            Err(format!(
-                "unknown --target '{s}' (expected one of: macos, linux, windows, web, ios-sim, android)"
-            ))
-        }
+        const TARGETS: &[(&str, BuildTarget)] = &[
+            ("macos", BuildTarget::Macos), ("linux", BuildTarget::Linux), ("windows", BuildTarget::Windows),
+            ("web", BuildTarget::Web), ("ios-sim", BuildTarget::IosSim), ("android", BuildTarget::Android),
+            ("web-pkg", BuildTarget::WebPkg), ("rn-pkg", BuildTarget::RnPkg), ("nitro-ui-pkg", BuildTarget::NitroUiPkg),
+        ];
+        let trimmed = raw.trim();
+        TARGETS
+            .iter()
+            .find_map(|(name, target)| trimmed.eq_ignore_ascii_case(name).then_some(*target))
+            .ok_or_else(|| format!("unknown --target '{trimmed}' (expected one of: macos, linux, windows, web, ios-sim, android, web-pkg, rn-pkg, nitro-ui-pkg)"))
+    }
+
+    pub(crate) const fn is_export_package(self) -> bool {
+        matches!(self, Self::WebPkg | Self::RnPkg | Self::NitroUiPkg)
     }
 
     pub(crate) fn host_default() -> Result<Self, String> {
@@ -72,6 +72,9 @@ impl BuildTarget {
             Self::Web => "web",
             Self::IosSim => "ios-sim",
             Self::Android => "android",
+            Self::WebPkg => "web-pkg",
+            Self::RnPkg => "rn-pkg",
+            Self::NitroUiPkg => "nitro-ui-pkg",
         }
     }
 }
@@ -83,6 +86,7 @@ pub(crate) struct AppBuildOptions {
     pub package: Option<String>,
     pub target: Option<String>,
     pub shell: Option<String>,
+    pub platforms: Option<String>,
     pub release: bool,
     pub out: Option<PathBuf>,
     pub sdk_root: Option<PathBuf>,
@@ -120,7 +124,7 @@ pub(crate) fn should_direct_exec_macos(direct: bool, shell_args: &[String]) -> b
 
 fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
     match target {
-        BuildTarget::Web => Some(WASM_TARGET),
+        BuildTarget::Web | BuildTarget::WebPkg => Some(WASM_TARGET),
         BuildTarget::Macos => {
             if env::consts::OS == "macos" { host_target_triple() } else { Some("aarch64-apple-darwin") }
         }
@@ -132,6 +136,7 @@ fn filter_platform_for_target(target: BuildTarget) -> Option<&'static str> {
         }
         BuildTarget::IosSim => Some("aarch64-apple-ios-sim"),
         BuildTarget::Android => Some("aarch64-linux-android"),
+        BuildTarget::RnPkg | BuildTarget::NitroUiPkg => None,
     }
 }
 
@@ -220,7 +225,12 @@ pub(crate) fn resolve_target_and_shell(
             }
             Some(chosen)
         }
-        BuildTarget::Web | BuildTarget::IosSim | BuildTarget::Android => {
+        BuildTarget::Web
+        | BuildTarget::IosSim
+        | BuildTarget::Android
+        | BuildTarget::WebPkg
+        | BuildTarget::RnPkg
+        | BuildTarget::NitroUiPkg => {
             if let Some(s) = explicit_shell {
                 return Err(format!(
                     "--shell '{}' is not applicable for --target {}",
@@ -234,7 +244,7 @@ pub(crate) fn resolve_target_and_shell(
     Ok((target, shell))
 }
 
-/// Computes the per-app output directory (`--out` or `<target_dir>/nve-apps/<lib_name>/<seg>/`).
+/// Computes the per-app output directory (`--out` or `<target_dir>/nve-{apps,packages}/<lib_name>/<seg>/`).
 pub(crate) fn resolved_out_dir(
     target_dir: &Path,
     lib_name: &str,
@@ -246,11 +256,12 @@ pub(crate) fn resolved_out_dir(
     if let Some(custom) = out_override {
         return absolutize_path_from(custom, cwd);
     }
+    let root = if target.is_export_package() { "nve-packages" } else { "nve-apps" };
     let seg = match shell {
         Some(s) => format!("{}-{}", target.as_str(), s.as_str()),
         None => target.as_str().to_owned(),
     };
-    target_dir.join("nve-apps").join(lib_name).join(seg)
+    target_dir.join(root).join(lib_name).join(seg)
 }
 
 pub(crate) fn app_cdylib_spec(app: &AppContext, release: bool, suffix: &str) -> BuildArtifactSpec {
@@ -363,6 +374,9 @@ fn execute_build(
         BuildTarget::Android => {
             Err("--target android is not implemented yet (planned for Slice 3)".to_owned())
         }
+        BuildTarget::WebPkg | BuildTarget::RnPkg | BuildTarget::NitroUiPkg => {
+            Err("export package targets are dispatched directly by run_build_command".to_owned())
+        }
         BuildTarget::Web => {
             let web = build_web_app(app, sdk_root, manifest, &plan.out_dir, plan.release)?;
             Ok(BuiltAppArtifact::WebBundle {
@@ -463,46 +477,30 @@ pub(crate) fn run_build_command(opts: AppBuildOptions, cwd: &Path) -> Result<Str
     );
     let plan = ResolvedBuildPlan { target, shell, out_dir, release: opts.release };
 
+    if target.is_export_package() {
+        if target == BuildTarget::WebPkg && opts.platforms.is_some() {
+            return Err("--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg".to_owned());
+        }
+        if opts.dry_run {
+            return format_export_plan(&app, &sdk_root, &manifest, &plan, opts.platforms.as_deref());
+        }
+        let built =
+            build_export_package(&app, &sdk_root, &manifest, &plan, opts.platforms.as_deref())?;
+        return Ok(built.format_summary());
+    }
+    if opts.platforms.is_some() {
+        return Err(format!(
+            "--platforms is only supported with --target rn-pkg or --target nitro-ui-pkg (got --target {})",
+            target.as_str()
+        ));
+    }
+
     if opts.dry_run {
         return Ok(format_app_plan(&app, &sdk_root, &manifest, &plan, None));
     }
 
     let built = execute_build(&app, &sdk_root, &manifest, &plan, false)?;
-    let mut summary = String::from("==> Build complete:\n");
-    match built {
-        BuiltAppArtifact::MacosApp { app_bundle, executable, dylib, bundle_id } => {
-            summary.push_str(&format!(
-                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n    dylib:     {}\n",
-                app_bundle.display(),
-                executable.display(),
-                dylib.display(),
-            ));
-        }
-        BuiltAppArtifact::IosSimApp { app_bundle, executable, dylib, bundle_id } => {
-            summary.push_str(&format!(
-                "    bundle:    {}\n    bundle_id: {bundle_id}\n    binary:    {}\n",
-                app_bundle.display(),
-                executable.display(),
-            ));
-            if let Some(d) = dylib {
-                summary.push_str(&format!("    dylib:     {}\n", d.display()));
-            }
-        }
-        BuiltAppArtifact::DesktopStaged { shell_binary, app_dylib, .. } => {
-            summary.push_str(&format!(
-                "    shell: {}\n    dylib: {}\n",
-                shell_binary.display(),
-                app_dylib.display(),
-            ));
-        }
-        BuiltAppArtifact::WebBundle { pwa_dir, extension_dir } => {
-            summary.push_str(&format!("    pwa: {}\n", pwa_dir.display()));
-            if let Some(ext) = extension_dir {
-                summary.push_str(&format!("    ext: {}\n", ext.display()));
-            }
-        }
-    }
-    Ok(summary)
+    Ok(format_built_app_summary(&built))
 }
 
 pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<String, String> {
@@ -510,6 +508,13 @@ pub(crate) fn run_run_command(mut opts: AppRunOptions, cwd: &Path) -> Result<Str
         Some(raw) => BuildTarget::parse(raw)?,
         None => BuildTarget::host_default()?,
     };
+    if target_pre.is_export_package() {
+        return Err(format!(
+            "--target {} builds an embeddable package and cannot be launched with `nve run`; use `nve build --target {}`",
+            target_pre.as_str(),
+            target_pre.as_str()
+        ));
+    }
     if target_pre != BuildTarget::IosSim {
         let ios_only_used = opts.device.is_some()
             || opts.headless

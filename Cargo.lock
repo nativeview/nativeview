@@ -3501,6 +3501,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "nve-embed-card"
+version = "0.1.0"
+dependencies = [
+ "dioxus-core",
+ "dioxus-core-macro",
+ "dioxus-signals",
+ "js-sys",
+ "nve-abi",
+ "nve-backend-headless",
+ "nve-backend-web",
+ "nve-dioxus",
+ "nve-engine",
+ "nve-hybrid-macros",
+ "nve-store",
+ "nve-svg",
+ "nve-svg-web",
+ "nve-tables",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "nve-engine"
 version = "0.1.0"
 dependencies = [
