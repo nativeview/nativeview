@@ -294,86 +294,141 @@ int32_t nve_cam_apple_request_permission_impl(
   }
 }
 
+static bool nve_encode_device_entry(
+    NveC11WireWriter* w,
+    AVCaptureDevice* dev,
+    const char* id_utf8,
+    const char* name_utf8,
+    NveHybridCameraLensKind lens_kind) {
+  NveHybridCameraDeviceInfoEncodeView v;
+  memset(&v, 0, sizeof(v));
+  v.id = nve_c11_str_view(id_utf8 ?: "");
+  v.name = nve_c11_str_view(name_utf8 ?: "");
+  v.position = nve_cam_apple_device_position(dev);
+  v.lens_kind = lens_kind;
+  v.has_flash = dev.hasFlash ? true : false;
+  v.has_torch = dev.hasTorch ? true : false;
+  float switch_factors[16];
+  size_t switch_count = 0u;
+#if TARGET_OS_IOS
+  v.is_multi_cam = dev.isVirtualDevice ? true : false;
+  v.min_zoom = (float)dev.minAvailableVideoZoomFactor;
+  v.max_zoom = (float)dev.maxAvailableVideoZoomFactor;
+  v.neutral_zoom = 1.0f;
+  v.min_exposure_bias = dev.minExposureTargetBias;
+  v.max_exposure_bias = dev.maxExposureTargetBias;
+  v.sensor_orientation_deg = (dev.position == AVCaptureDevicePositionFront) ? 270u : 90u;
+  AVCaptureDeviceFormat* activeFmt = dev.activeFormat ?: dev.formats.firstObject;
+  if (activeFmt != nil) {
+    v.min_iso = activeFmt.minISO;
+    v.max_iso = activeFmt.maxISO;
+    v.min_exposure_duration_ns = nve_cam_cmtime_to_ns_u64(activeFmt.minExposureDuration);
+    v.max_exposure_duration_ns = nve_cam_cmtime_to_ns_u64(activeFmt.maxExposureDuration);
+  }
+  v.supports_manual_3a =
+      [dev isExposureModeSupported:AVCaptureExposureModeCustom] ? true : false;
+  v.supports_wb_gains =
+      (dev.maxWhiteBalanceGain > 1.0f &&
+       dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported)
+          ? true
+          : false;
+  v.supports_raw =
+      (dev.position == AVCaptureDevicePositionBack &&
+       v.lens_kind != NVE_HYBRID_CAMERA_LENS_KIND_EXTERNAL)
+          ? true
+          : false;
+  NSArray<NSNumber*>* sw = dev.virtualDeviceSwitchOverVideoZoomFactors;
+  for (NSNumber* factor in sw) {
+    if (switch_count >= 16u) break;
+    switch_factors[switch_count++] = factor.floatValue;
+  }
+  v.virtual_switch_over_zoom_factors_ptr = switch_count > 0u ? switch_factors : NULL;
+  v.virtual_switch_over_zoom_factors_len = switch_count;
+#else
+  (void)switch_factors;
+  (void)switch_count;
+  v.is_multi_cam = false;
+  v.min_zoom = 1.0f;
+  v.max_zoom = 1.0f;
+  v.neutral_zoom = 1.0f;
+  v.min_exposure_bias = 0.0f;
+  v.max_exposure_bias = 0.0f;
+  v.sensor_orientation_deg = 0u;
+  v.min_iso = 0.0f;
+  v.max_iso = 0.0f;
+  v.min_exposure_duration_ns = 0u;
+  v.max_exposure_duration_ns = 0u;
+  v.supports_manual_3a = false;
+  v.supports_wb_gains = false;
+  v.supports_raw = false;
+  v.virtual_switch_over_zoom_factors_ptr = NULL;
+  v.virtual_switch_over_zoom_factors_len = 0u;
+#endif
+  return nve_hybrid_camera_encode_camera_device_info(w, &v);
+}
+
 int32_t nve_cam_apple_list_devices_impl(
     void* host_ctx, NveSurfaceToken surface, NveBytesSink on_ok, void* ok_ctx) {
   (void)surface;
   if (host_ctx == NULL || on_ok == NULL) return NVE_MOD_INVALID_ARG;
   @autoreleasepool {
     NSArray<AVCaptureDevice*>* devices = nve_cam_apple_all_devices();
-    const NSUInteger count =
-        devices.count < (NSUInteger)NVE_C11_WIRE_MAX_ITEMS ? devices.count : NVE_C11_WIRE_MAX_ITEMS;
+    const size_t dev_count =
+        devices.count < (NSUInteger)NVE_C11_WIRE_MAX_ITEMS
+            ? (size_t)devices.count
+            : (size_t)NVE_C11_WIRE_MAX_ITEMS;
+    /* Evaluate Continuity lens capability once per device so header count & entries never drift. */
+    bool stack_cc[64];
+    bool* cc_flags = stack_cc;
+    if (dev_count > 64u) {
+      cc_flags = (bool*)calloc(dev_count, sizeof(bool));
+      if (cc_flags == NULL) return NVE_MOD_INTERNAL_ERROR;
+    }
+    size_t total_count = 0u;
+    size_t scan_count = 0u;
+    for (size_t i = 0u; i < dev_count; ++i) {
+      const bool supports_cc = nve_cam_apple_device_supports_continuity_lens_switch(devices[i]);
+      cc_flags[i] = supports_cc;
+      const size_t entries = supports_cc ? 2u : 1u;
+      scan_count = i + 1u;
+      if (total_count + entries >= (size_t)NVE_C11_WIRE_MAX_ITEMS) {
+        total_count = (size_t)NVE_C11_WIRE_MAX_ITEMS;
+        break;
+      }
+      total_count += entries;
+    }
 
     NveC11WireWriter w;
     nve_c11_writer_init(&w);
-    bool ok = nve_c11_writer_write_len_max(&w, (size_t)count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
-    for (NSUInteger i = 0u; ok && i < count; ++i) {
+    bool ok = nve_c11_writer_write_len_max(&w, total_count, (size_t)NVE_C11_WIRE_MAX_ITEMS);
+    size_t written = 0u;
+    for (size_t i = 0u; ok && i < scan_count && written < total_count; ++i) {
       AVCaptureDevice* dev = devices[i];
-      NveHybridCameraDeviceInfoEncodeView v;
-      memset(&v, 0, sizeof(v));
-      v.id = nve_c11_str_view(dev.uniqueID.UTF8String ?: "");
-      v.name = nve_c11_str_view(dev.localizedName.UTF8String ?: "");
-      v.position = nve_cam_apple_device_position(dev);
-      v.lens_kind = nve_cam_apple_device_lens_kind(dev);
-      v.has_flash = dev.hasFlash ? true : false;
-      v.has_torch = dev.hasTorch ? true : false;
-      float switch_factors[16];
-      size_t switch_count = 0u;
-#if TARGET_OS_IOS
-      v.is_multi_cam = dev.isVirtualDevice ? true : false;
-      v.min_zoom = (float)dev.minAvailableVideoZoomFactor;
-      v.max_zoom = (float)dev.maxAvailableVideoZoomFactor;
-      v.neutral_zoom = 1.0f;
-      v.min_exposure_bias = dev.minExposureTargetBias;
-      v.max_exposure_bias = dev.maxExposureTargetBias;
-      v.sensor_orientation_deg = (dev.position == AVCaptureDevicePositionFront) ? 270u : 90u;
-      AVCaptureDeviceFormat* activeFmt = dev.activeFormat ?: dev.formats.firstObject;
-      if (activeFmt != nil) {
-        v.min_iso = activeFmt.minISO;
-        v.max_iso = activeFmt.maxISO;
-        v.min_exposure_duration_ns = nve_cam_cmtime_to_ns_u64(activeFmt.minExposureDuration);
-        v.max_exposure_duration_ns = nve_cam_cmtime_to_ns_u64(activeFmt.maxExposureDuration);
+      if (cc_flags[i]) {
+        NSString* baseUid = dev.uniqueID ?: @"";
+        NSString* baseName = dev.localizedName ?: @"";
+        NSString* wideId = [NSString stringWithFormat:@"%@%s", baseUid,
+            nve_cam_apple_continuity_lens_suffix(NVE_CAMERA_APPLE_CONTINUITY_LENS_WIDE)];
+        NSString* wideName = [NSString stringWithFormat:@"%@ (Main)", baseName];
+        ok = nve_encode_device_entry(
+            &w, dev, wideId.UTF8String, wideName.UTF8String, NVE_HYBRID_CAMERA_LENS_KIND_WIDE);
+        written += 1u;
+        if (ok && written < total_count) {
+          NSString* uwId = [NSString stringWithFormat:@"%@%s", baseUid,
+              nve_cam_apple_continuity_lens_suffix(NVE_CAMERA_APPLE_CONTINUITY_LENS_ULTRA_WIDE)];
+          NSString* uwName = [NSString stringWithFormat:@"%@ (Ultra-Wide)", baseName];
+          ok = nve_encode_device_entry(
+              &w, dev, uwId.UTF8String, uwName.UTF8String, NVE_HYBRID_CAMERA_LENS_KIND_ULTRA_WIDE);
+          written += 1u;
+        }
+      } else {
+        ok = nve_encode_device_entry(
+            &w, dev, dev.uniqueID.UTF8String, dev.localizedName.UTF8String,
+            nve_cam_apple_device_lens_kind(dev));
+        written += 1u;
       }
-      v.supports_manual_3a =
-          [dev isExposureModeSupported:AVCaptureExposureModeCustom] ? true : false;
-      v.supports_wb_gains =
-          (dev.maxWhiteBalanceGain > 1.0f &&
-           dev.isLockingWhiteBalanceWithCustomDeviceGainsSupported)
-              ? true
-              : false;
-      v.supports_raw =
-          (dev.position == AVCaptureDevicePositionBack &&
-           v.lens_kind != NVE_HYBRID_CAMERA_LENS_KIND_EXTERNAL)
-              ? true
-              : false;
-      NSArray<NSNumber*>* sw = dev.virtualDeviceSwitchOverVideoZoomFactors;
-      for (NSNumber* factor in sw) {
-        if (switch_count >= 16u) break;
-        switch_factors[switch_count++] = factor.floatValue;
-      }
-      v.virtual_switch_over_zoom_factors_ptr = switch_count > 0u ? switch_factors : NULL;
-      v.virtual_switch_over_zoom_factors_len = switch_count;
-#else
-      (void)switch_factors;
-      (void)switch_count;
-      v.is_multi_cam = false;
-      v.min_zoom = 1.0f;
-      v.max_zoom = 1.0f;
-      v.neutral_zoom = 1.0f;
-      v.min_exposure_bias = 0.0f;
-      v.max_exposure_bias = 0.0f;
-      v.sensor_orientation_deg = 0u;
-      v.min_iso = 0.0f;
-      v.max_iso = 0.0f;
-      v.min_exposure_duration_ns = 0u;
-      v.max_exposure_duration_ns = 0u;
-      v.supports_manual_3a = false;
-      v.supports_wb_gains = false;
-      v.supports_raw = false;
-      v.virtual_switch_over_zoom_factors_ptr = NULL;
-      v.virtual_switch_over_zoom_factors_len = 0u;
-#endif
-      ok = nve_hybrid_camera_encode_camera_device_info(&w, &v);
     }
+    if (cc_flags != stack_cc) free(cc_flags);
     const int32_t rc = ok ? nve_mod_camera_list_devices_reply_writer(on_ok, ok_ctx, &w)
                           : NVE_MOD_CODEC;
     nve_c11_writer_free(&w);
@@ -390,11 +445,18 @@ int32_t nve_cam_apple_list_formats_impl(
   }
   @autoreleasepool {
     if (!nve_c11_utf8_valid(device_id_ptr, device_id_len)) return NVE_MOD_INVALID_ARG;
+    size_t base_len = 0u;
+    const NveCameraAppleContinuityLens id_lens = nve_camera_apple_parse_continuity_device_id(
+        (const char*)device_id_ptr, device_id_len, &base_len);
     NSString* targetId = nve_cam_apple_nsstring_from_view(
-        nve_c11_str_view_len((const char*)device_id_ptr, device_id_len));
+        nve_c11_str_view_len((const char*)device_id_ptr, base_len));
     if (targetId.length == 0u) return NVE_MOD_INVALID_ARG;
     AVCaptureDevice* device = [AVCaptureDevice deviceWithUniqueID:targetId];
     if (device == nil) return NVE_MOD_NOT_FOUND;
+    if (id_lens != NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE &&
+        !nve_cam_apple_device_supports_continuity_lens_switch(device)) {
+      return NVE_MOD_NOT_FOUND;
+    }
 
     NSArray<AVCaptureDeviceFormat*>* formats = device.formats ?: @[];
     const NSUInteger count =

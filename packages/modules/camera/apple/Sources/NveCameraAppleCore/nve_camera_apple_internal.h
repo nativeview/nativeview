@@ -141,6 +141,12 @@
 #define nve_cam_apple_extract_photo_exif_ns nve_cam_apple_rs_extract_photo_exif_ns
 #define nve_cam_apple_sanitize_photo_data_ns nve_cam_apple_rs_sanitize_photo_data_ns
 #define nve_cam_apple_resolve_photo_paths_ns nve_cam_apple_rs_resolve_photo_paths_ns
+#define nve_cam_apple_continuity_lens_suffix nve_cam_apple_rs_continuity_lens_suffix
+#define nve_cam_apple_device_supports_continuity_lens_switch nve_cam_apple_rs_device_supports_continuity_lens_switch
+#define nve_cam_apple_continuity_set_lens_ns nve_cam_apple_rs_continuity_set_lens_ns
+#define nve_cam_apple_continuity_get_lens_ns nve_cam_apple_rs_continuity_get_lens_ns
+#define nve_cam_apple_record_session_topology_locked nve_cam_apple_rs_record_session_topology_locked
+#define nve_cam_apple_try_fast_continuity_lens_switch nve_cam_apple_rs_try_fast_continuity_lens_switch
 #endif
 
 @class NveCameraAppleCoreObj;
@@ -205,6 +211,19 @@ struct NveCameraAppleRecorder {
 @property(nonatomic, assign) bool hdrEnabled;
 @property(nonatomic, assign) bool multiCamEnabled;
 @property(nonatomic, assign) bool observersInstalled;
+@property(nonatomic, assign) bool configuredEnablePhoto;
+@property(nonatomic, assign) bool configuredEnableVideo;
+@property(nonatomic, assign) bool configuredEnableAudio;
+@property(nonatomic, assign) bool configuredEnableFrameProcessor;
+@property(nonatomic, assign) bool configuredEnableHdr;
+@property(nonatomic, assign) bool configuredHasFormatId;
+@property(nonatomic, assign) uint32_t configuredFormatId;
+@property(nonatomic, assign) uint32_t configuredConstraintCount;
+@property(nonatomic, assign) bool configuredHasMaxPhotoDims;
+@property(nonatomic, assign) uint32_t configuredMaxPhotoW;
+@property(nonatomic, assign) uint32_t configuredMaxPhotoH;
+@property(nonatomic, assign) NveHybridCameraPhotoQualityPrioritization configuredPhotoQualityPrioritization;
+@property(nonatomic, assign) float configuredTargetFps;
 
 - (instancetype)initWithCoreObj:(NveCameraAppleCoreObj*)coreObj surface:(NveSurfaceToken)surface;
 - (void)emitSessionState:(NveHybridCameraSessionState)state;
@@ -488,7 +507,22 @@ CMSampleBufferRef nve_cam_apple_recorder_copy_sample_with_offset(
     CMSampleBufferRef sb, int64_t offset_ns);
 bool nve_cam_apple_volume_available_ns(NSString* path, uint64_t* out_bytes);
 bool nve_cam_apple_volume_available_statvfs_ns(NSString* path, uint64_t* out_bytes);
-AVCaptureDevice* nve_cam_apple_select_device(const NveHybridCameraSessionConfigDecodeView* cfg);
+AVCaptureDevice* nve_cam_apple_select_device(
+    const NveHybridCameraSessionConfigDecodeView* cfg,
+    NveCameraAppleContinuityLens* out_continuity_lens);
+const char* nve_cam_apple_continuity_lens_suffix(NveCameraAppleContinuityLens lens);
+bool nve_cam_apple_device_supports_continuity_lens_switch(AVCaptureDevice* dev);
+bool nve_cam_apple_continuity_set_lens_ns(NSString* unique_id, NveCameraAppleContinuityLens lens);
+NveCameraAppleContinuityLens nve_cam_apple_continuity_get_lens_ns(NSString* unique_id);
+void nve_cam_apple_record_session_topology_locked(
+    NveCameraAppleSessionObj* session,
+    const NveHybridCameraSessionConfigDecodeView* cfg);
+bool nve_cam_apple_try_fast_continuity_lens_switch(
+    NveCameraAppleSessionObj* session,
+    AVCaptureDevice* dev,
+    const NveHybridCameraSessionConfigDecodeView* cfg,
+    NveCameraAppleContinuityLens target_lens,
+    bool start_if_active);
 size_t nve_cam_apple_collect_supported_photo_dims(
     AVCaptureDeviceFormat* fmt, NveHybridCameraDimensions* out_dims, size_t cap,
     uint32_t* out_max_w, uint32_t* out_max_h);

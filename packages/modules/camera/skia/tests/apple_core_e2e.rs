@@ -372,9 +372,9 @@ fn apple_core_direct_host_ops_round_trip_without_wrappers() {
     let _perm = client.check_permission(false).expect("check_permission");
 
     let devices = client.list_devices().expect("list_devices");
-    if let Some(first) = devices.first() {
-        let formats = client.list_formats(&first.id).expect("list_formats for real device");
-        assert!(!formats.is_empty(), "real AVFoundation device must expose at least one format");
+    for dev in &devices {
+        let formats = client.list_formats(&dev.id).expect("list_formats for real device");
+        assert!(!formats.is_empty(), "real AVFoundation device {} must expose at least one format", dev.id);
     }
 
     assert_eq!(

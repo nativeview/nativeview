@@ -253,13 +253,15 @@ static int32_t nve_configure_session_on_queue(
 #endif
   /* Validate target device, explicit `format_id`, and input creation BEFORE touching the live
    * `AVCaptureSession` so invalid configurations leave an active stream intact. */
-  AVCaptureDevice* dev = nve_cam_apple_select_device(cfg);
+  NveCameraAppleContinuityLens targetLens = NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE;
+  AVCaptureDevice* dev = nve_cam_apple_select_device(cfg, &targetLens);
   if (dev == nil) return NVE_MOD_NOT_FOUND;
-  if (cfg->has_format_id) {
-    NSArray<AVCaptureDeviceFormat*>* fmts = dev.formats;
-    if (cfg->format_id == 0u || (NSUInteger)(cfg->format_id - 1u) >= fmts.count) {
-      return NVE_MOD_NOT_FOUND;
-    }
+  if (cfg->has_format_id &&
+      (cfg->format_id == 0u || (NSUInteger)(cfg->format_id - 1u) >= dev.formats.count)) {
+    return NVE_MOD_NOT_FOUND;
+  }
+  if (nve_cam_apple_try_fast_continuity_lens_switch(session, dev, cfg, targetLens, start_if_active)) {
+    return NVE_MOD_OK;
   }
 
   NSError* inErr = nil;
@@ -316,6 +318,9 @@ static int32_t nve_configure_session_on_queue(
 
   [cs addInput:videoIn];
   session.videoInput = videoIn;
+  if (targetLens != NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE) {
+    (void)nve_cam_apple_continuity_set_lens_ns(dev.uniqueID, targetLens);
+  }
 
   /* Add outputs BEFORE applying format & querying `availableVideoCVPixelFormatTypes` /
    * `isAppleProRAWSupported` so AVFoundation evaluates capabilities against the live graph. */
@@ -372,21 +377,15 @@ static int32_t nve_configure_session_on_queue(
   const int32_t fmtRc = nve_cam_apple_apply_device_format_and_controls(
       dev, cfg, &w, &h, &deviceHdrActive, &desiredFmt, &hasDesiredDur, &desiredDur);
   if (fmtRc != NVE_MOD_OK) {
-    if (vout != nil) {
-      [vout setSampleBufferDelegate:nil queue:NULL];
-      [cs removeOutput:vout];
-    }
-    if (newAudioOut != nil) {
-      [newAudioOut setSampleBufferDelegate:nil queue:NULL];
-      [cs removeOutput:newAudioOut];
-    }
+    if (vout != nil) { [vout setSampleBufferDelegate:nil queue:NULL]; [cs removeOutput:vout]; }
+    if (newAudioOut != nil) { [newAudioOut setSampleBufferDelegate:nil queue:NULL]; [cs removeOutput:newAudioOut]; }
     if (newPhoto != nil) [cs removeOutput:newPhoto];
-    if (session.audioInput != nil) {
-      [cs removeInput:session.audioInput];
-      session.audioInput = nil;
-    }
+    if (session.audioInput != nil) { [cs removeInput:session.audioInput]; session.audioInput = nil; }
     [cs removeInput:videoIn];
     session.videoInput = nil;
+    os_unfair_lock_lock(&session->_stateLock);
+    session.videoDevice = nil;
+    os_unfair_lock_unlock(&session->_stateLock);
     [cs commitConfiguration];
     return fmtRc;
   }
@@ -454,6 +453,7 @@ static int32_t nve_configure_session_on_queue(
   session.hdrEnabled = hdrNegotiated;
   session.multiCamEnabled = cfg->enable_multi_cam;
   session->_active = cfg->active;
+  nve_cam_apple_record_session_topology_locked(session, cfg);
   os_unfair_lock_unlock(&session->_stateLock);
 
   if (start_if_active) {

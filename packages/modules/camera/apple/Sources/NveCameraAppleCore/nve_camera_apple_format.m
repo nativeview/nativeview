@@ -257,25 +257,64 @@ size_t nve_camera_apple_select_format_candidate(
   return best;
 }
 
-AVCaptureDevice* nve_cam_apple_select_device(const NveHybridCameraSessionConfigDecodeView* cfg) {
+AVCaptureDevice* nve_cam_apple_select_device(
+    const NveHybridCameraSessionConfigDecodeView* cfg,
+    NveCameraAppleContinuityLens* out_continuity_lens) {
+  if (out_continuity_lens != NULL) *out_continuity_lens = NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE;
   if (cfg->device_id.len > 0u) {
-    NSString* uid = nve_cam_apple_nsstring_from_view(cfg->device_id);
-    AVCaptureDevice* exact = [AVCaptureDevice deviceWithUniqueID:uid];
-    if (exact != nil) return exact;
+    size_t base_len = 0u;
+    const NveCameraAppleContinuityLens id_lens = nve_camera_apple_parse_continuity_device_id(
+        (const char*)cfg->device_id.ptr, cfg->device_id.len, &base_len);
+    NSString* uid = nve_cam_apple_nsstring_from_view(
+        nve_c11_str_view_len((const char*)cfg->device_id.ptr, base_len));
+    AVCaptureDevice* exact = uid.length > 0u ? [AVCaptureDevice deviceWithUniqueID:uid] : nil;
+    if (exact != nil) {
+      const bool supports_cc = nve_cam_apple_device_supports_continuity_lens_switch(exact);
+      if (id_lens != NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE && !supports_cc) {
+        return nil;
+      }
+      if (supports_cc && out_continuity_lens != NULL) {
+        *out_continuity_lens = nve_camera_apple_resolve_continuity_lens(id_lens, cfg->lens_kind);
+      }
+      return exact;
+    }
+    if (id_lens != NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE) {
+      return nil;
+    }
   }
   NSArray<AVCaptureDevice*>* devices = nve_cam_apple_all_devices();
   for (AVCaptureDevice* dev in devices) {
-    if (nve_cam_apple_device_position(dev) == cfg->position &&
-        nve_cam_apple_device_lens_kind(dev) == cfg->lens_kind) {
+    if (nve_cam_apple_device_position(dev) != cfg->position) continue;
+    const bool supports_cc = nve_cam_apple_device_supports_continuity_lens_switch(dev);
+    const bool lens_match =
+        nve_cam_apple_device_lens_kind(dev) == cfg->lens_kind ||
+        (supports_cc &&
+         (cfg->lens_kind == NVE_HYBRID_CAMERA_LENS_KIND_WIDE ||
+          cfg->lens_kind == NVE_HYBRID_CAMERA_LENS_KIND_ULTRA_WIDE));
+    if (lens_match) {
+      if (supports_cc && out_continuity_lens != NULL) {
+        *out_continuity_lens = nve_camera_apple_resolve_continuity_lens(
+            NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE, cfg->lens_kind);
+      }
       return dev;
     }
   }
   for (AVCaptureDevice* dev in devices) {
     if (nve_cam_apple_device_position(dev) == cfg->position) {
+      if (nve_cam_apple_device_supports_continuity_lens_switch(dev) && out_continuity_lens != NULL) {
+        *out_continuity_lens = nve_camera_apple_resolve_continuity_lens(
+            NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE, cfg->lens_kind);
+      }
       return dev;
     }
   }
-  return devices.firstObject;
+  AVCaptureDevice* fallback = devices.firstObject;
+  if (fallback != nil && nve_cam_apple_device_supports_continuity_lens_switch(fallback) &&
+      out_continuity_lens != NULL) {
+    *out_continuity_lens = nve_camera_apple_resolve_continuity_lens(
+        NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE, cfg->lens_kind);
+  }
+  return fallback;
 }
 
 void nve_camera_apple_clamp_frame_duration(

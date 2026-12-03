@@ -9,6 +9,7 @@ get_property(_nve_cam_langs GLOBAL PROPERTY ENABLED_LANGUAGES)
 if(APPLE AND "OBJC" IN_LIST _nve_cam_langs AND NOT TARGET nve_camera_apple_core)
   add_library(nve_camera_apple_core STATIC EXCLUDE_FROM_ALL
     apple/Sources/NveCameraAppleCore/nve_camera_apple_ops.m
+    apple/Sources/NveCameraAppleCore/nve_camera_apple_continuity.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_discovery.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_format.m
     apple/Sources/NveCameraAppleCore/nve_camera_apple_session.m

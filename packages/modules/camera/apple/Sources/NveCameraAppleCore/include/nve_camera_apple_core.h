@@ -66,6 +66,11 @@ extern "C" {
 #define nve_camera_apple_match_live_photo_dims nve_camera_apple_rs_match_live_photo_dims
 #define nve_camera_apple_select_format_candidate nve_camera_apple_rs_select_format_candidate
 #define nve_camera_apple_clamp_frame_duration nve_camera_apple_rs_clamp_frame_duration
+#define nve_camera_apple_parse_continuity_device_id nve_camera_apple_rs_parse_continuity_device_id
+#define nve_camera_apple_resolve_continuity_lens nve_camera_apple_rs_resolve_continuity_lens
+#define nve_camera_apple_continuity_lens_supported nve_camera_apple_rs_continuity_lens_supported
+#define nve_camera_apple_continuity_get_lens nve_camera_apple_rs_continuity_get_lens
+#define nve_camera_apple_continuity_set_lens nve_camera_apple_rs_continuity_set_lens
 #endif
 
 typedef struct NveCameraAppleCore NveCameraAppleCore;
@@ -298,6 +303,28 @@ void nve_camera_apple_clamp_frame_duration(
     int32_t max_scale,
     int64_t* out_val,
     int32_t* out_scale);
+
+/* macOS Continuity Camera lens-switch protocol (`Main` / `Wide` vs `Ultra-Wide`). */
+typedef enum NveCameraAppleContinuityLens {
+  NVE_CAMERA_APPLE_CONTINUITY_LENS_NONE = 0,
+  NVE_CAMERA_APPLE_CONTINUITY_LENS_WIDE = 1,
+  NVE_CAMERA_APPLE_CONTINUITY_LENS_ULTRA_WIDE = 2,
+} NveCameraAppleContinuityLens;
+
+NveCameraAppleContinuityLens nve_camera_apple_parse_continuity_device_id(
+    const char* device_id_ptr,
+    size_t device_id_len,
+    size_t* out_base_len);
+
+NveCameraAppleContinuityLens nve_camera_apple_resolve_continuity_lens(
+    NveCameraAppleContinuityLens id_lens,
+    NveHybridCameraLensKind config_lens_kind);
+
+bool nve_camera_apple_continuity_lens_supported(void);
+NveCameraAppleContinuityLens nve_camera_apple_continuity_get_lens(const char* device_id_utf8);
+int32_t nve_camera_apple_continuity_set_lens(
+    const char* device_id_utf8,
+    NveCameraAppleContinuityLens lens);
 
 #ifdef __cplusplus
 }
