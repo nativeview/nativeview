@@ -336,7 +336,7 @@ fn web_prevent_default_guard_bans_legacy_hacks_and_preserves_native_browser_keys
     );
 
     let skia_kb_src = idx
-        .read_text("hosts/skia-shell/src/window/keyboard.rs")
+        .read_text("hosts/skia-shell/src/window/key/mod.rs")
         .expect("read skia-shell keyboard.rs");
     assert!(
         !skia_kb_src.contains("fn find_keydown_target("),

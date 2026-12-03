@@ -34,9 +34,9 @@ pub const RULE_B_LEGACY_MIRRORS: &[(&str, &str)] = &[
 /// outside `packages/core/abi/`. Every entry is checked for staleness so retiring debt shrinks it.
 pub const RULE_C_ALLOWED_OFFSET_OF: &[(&str, &str)] = &[
     // Internal store parity lock proving `NodeRow` matches `nve_abi::NveNodeRow` (`[INV:abi-repr-c-locks]`).
-    ("packages/core/store/src/node_row.rs", "NodeRow"),
-    ("packages/core/store/src/node_row.rs", "ChildSpan"),
-    ("packages/core/store/src/node_row.rs", "NveNodeRow"),
+    ("packages/core/store/src/node/row.rs", "NodeRow"),
+    ("packages/core/store/src/node/row.rs", "ChildSpan"),
+    ("packages/core/store/src/node/row.rs", "NveNodeRow"),
     // Rust-only cache-line & binary wire header locks enforced by `[INV:sync-layout-locks]`.
     ("packages/framework/sync/src/doc/mod.rs", "SyncSlotMeta"),
     ("packages/framework/sync/src/presence/mod.rs", "PresenceSlotMeta"),

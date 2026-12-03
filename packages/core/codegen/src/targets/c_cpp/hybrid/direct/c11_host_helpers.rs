@@ -13,7 +13,7 @@ use crate::targets::direct_model::{
 };
 use crate::writer::CodeWriter;
 
-use super::c11_wire::{
+use super::c11_wire_codec::{
     ViewDir, c11_leaf_decode_call, c11_leaf_encode_call, c11_wire_leaf_type,
     emit_c11_vec_scan_into_slice, struct_view_name, type_supports_c11_wire,
 };

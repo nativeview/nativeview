@@ -3,6 +3,7 @@
 //! hook enforcement, and the monotonic 650-line production `.rs` ratchet across `packages/` + `hosts/`.
 
 pub mod bench;
+pub mod dir_clutter;
 pub mod extension_points;
 pub mod handles;
 pub mod hot_path;
@@ -79,8 +80,12 @@ pub fn check_backlog_open_only(idx: &RepoIndex) -> Vec<Violation> {
     violations
 }
 
-/// Askama templates of `nve-codegen`: they contain the `@generated` banner of their output.
-const CODEGEN_TEMPLATES_DIR: &str = "packages/core/codegen/templates/";
+/// Askama template directories (`nve-codegen` & `nve-cli`): templates carry the `@generated`
+/// banner of the files they render; they are sources, not generated output.
+const ASKAMA_TEMPLATE_DIRS: &[&str] = &[
+    "packages/core/codegen/templates/",
+    "packages/tools/cli/templates/",
+];
 
 pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
     let mut violations = Vec::new();
@@ -145,7 +150,7 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
 /// output: non-Java files need `.generated.` in the name, Java lives in `dev/nve/host/generated/`.
 /// Codegen templates carry the banner they emit; they are sources, not output.
 pub fn misnamed_generated_banner<'a>(rel: &str, content: &'a str) -> Option<(usize, &'a str)> {
-    if rel.starts_with(CODEGEN_TEMPLATES_DIR) {
+    if ASKAMA_TEMPLATE_DIRS.iter().any(|dir| rel.starts_with(dir)) {
         return None;
     }
     let (i, line) = content.lines().take(25).enumerate().find(|(_, line)| {
@@ -271,7 +276,14 @@ pub fn detect_personal_endpoint_or_path(line: &str, is_test_or_doc: bool) -> Opt
 /// Checks every `packages/**` crate has `README.md` (>= 5 non-empty lines) and checks whether
 /// every library crate's `src/lib.rs` includes `doc = include_str!("../README.md")` under `doctest`.
 pub fn check_crate_readmes_and_doctest_hooks(idx: &RepoIndex) -> (Vec<Violation>, Vec<Violation>) {
-    let manifests: Vec<String> = idx.files_under("packages").into_iter().filter(|r| r.ends_with("/Cargo.toml")).collect();
+    let manifests: Vec<String> = idx
+        .files_under("packages")
+        .into_iter()
+        .filter(|r| {
+            r.ends_with("/Cargo.toml")
+                && !ASKAMA_TEMPLATE_DIRS.iter().any(|dir| r.starts_with(dir))
+        })
+        .collect();
     assert!(!manifests.is_empty(), "expected crates under packages/");
     let mut v_readme = Vec::new();
     let mut v_doctest = Vec::new();

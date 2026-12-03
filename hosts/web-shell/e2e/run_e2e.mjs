@@ -3194,14 +3194,14 @@ async function main() {
       throw new Error(`No-store set_inspector_flags SC badge probe (P1-A) failed: ${JSON.stringify(noStoreSc)}`);
     }
     console.log(`    PASS No-store WebBackend::set_inspector_flags emitted ${noStoreSc.activeSc} SC badge(s) without breaking on NodeId::ROOT`);
-    const panicLine = lineOf(path.join(WEB_SHELL_DIR, "src/wasm_probe.rs"), 'panic!("{message}")');
+    const panicLine = lineOf(path.join(WEB_SHELL_DIR, "src/wasm/probes/semantic_style.rs"), 'panic!("{message}")');
     const logsBefore = consoleLogs.length;
     const panicOutcome = await evalJs(
       cdp,
       `(() => { try { window.__nveWasmMod.panic_probe('nve-e2e-panic-probe'); return 'returned'; } catch (e) { return String(e); } })()`
     );
     const panicLogs = consoleLogs.slice(logsBefore).filter((l) => l.includes("[NVE Web Panic]"));
-    const location = `hosts/web-shell/src/wasm_probe.rs:${panicLine}:`;
+    const location = `hosts/web-shell/src/wasm/probes/semantic_style.rs:${panicLine}:`;
     if (
       panicLogs.length !== 1 ||
       !panicLogs[0].includes("nve-e2e-panic-probe") ||

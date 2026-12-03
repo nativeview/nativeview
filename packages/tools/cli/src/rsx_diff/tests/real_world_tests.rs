@@ -11,7 +11,7 @@ use super::super::cache::Baseline;
 use super::super::fixture::{replace_last, synthetic_rsx_source};
 use super::{assert_tier2, diff_rsx_source, expect_patch, expect_tier1};
 
-const UI_CHROME: &str = "examples/studio-workspace/src/ui_chrome.rs";
+const UI_CHROME: &str = "examples/studio-workspace/src/ui/chrome.rs";
 
 fn ui_chrome_source() -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

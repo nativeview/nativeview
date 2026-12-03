@@ -77,7 +77,7 @@ fn multi_surface_shares_one_staged_dylib_module() {
     let mut check = GuardCheck::new(idx, "multi-surface-shared-dylib");
 
     check.require_tokens(
-        "packages/core/engine/src/app_module.rs",
+        "packages/core/engine/src/app/module.rs",
         &[
             "pub struct NveAppModule",
             "Arc<StagedDylib>",
@@ -109,12 +109,12 @@ fn multi_surface_shares_one_staged_dylib_module() {
         "host-cxx must provide one unified AppModule RAII wrapper",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/hot_app_slot.rs",
+        "hosts/skia-shell/src/window/app/hot_slot.rs",
         &["pub fn from_module(", "HotAppInstance::from_module("],
         "skia-shell HotAppSlot must instantiate surfaces from shared NveAppModule",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/window_host.rs",
+        "hosts/skia-shell/src/window/host/window_host.rs",
         &["HotAppSlot::from_module("],
         "skia-shell DesktopWindowHost must mount surfaces via HotAppSlot::from_module",
     );
@@ -316,7 +316,7 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
         "nve-abi must define NVE_RUNTIME_FLAG_HEADLESS for zero-GPU controller surfaces",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/host_pump.rs",
+        "hosts/skia-shell/src/window/host/pump.rs",
         &[
             "self.headless_surfaces",
             "self.windows.is_empty() && self.headless_surfaces.is_empty()",
@@ -378,19 +378,19 @@ fn accessory_and_adaptive_presence_preserve_headless_zero_window_lifecycle() {
 /// Enforces [INV:flyout-hibernation-drop-order]: `SurfaceWindow::hibernate` and
 /// `wake_from_hibernation` share `vacate_hardware_presenter` (`WindowPresenter::Vacant`, preserving
 /// `[INV:gpu-context-loss-drop-order]`) and `sw.hibernated` is strictly isolated from suspend,
-/// OS-wake, and retry wake paths in `hosts/skia-shell/src/window/recovery.rs`.
+/// OS-wake, and retry wake paths in `hosts/skia-shell/src/window/surface/recovery.rs`.
 #[test]
 fn flyout_hibernation_vacates_gpu_presenter_and_isolates_wake_paths() {
     let idx = repo_index();
     let mut check = GuardCheck::new(idx, "flyout-hibernation-drop-order");
 
     check.require_tokens(
-        "hosts/skia-shell/src/window/multi_window.rs",
+        "hosts/skia-shell/src/window/host/multi_window.rs",
         &["pub(crate) hibernated: bool", "if self.occluded || self.hibernated"],
         "SurfaceWindow must track hibernated state and suppress presents while hibernated",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/recovery.rs",
+        "hosts/skia-shell/src/window/surface/recovery.rs",
         &[
             "fn vacate_hardware_presenter(&mut self)",
             "fn hibernate(&mut self)",
@@ -402,7 +402,7 @@ fn flyout_hibernation_vacates_gpu_presenter_and_isolates_wake_paths() {
     );
 
     // AST check: ensure each wake/resume handler in recovery.rs explicitly guards on `hibernated`.
-    let recovery_rel = "hosts/skia-shell/src/window/recovery.rs";
+    let recovery_rel = "hosts/skia-shell/src/window/surface/recovery.rs";
     let parsed = idx
         .parse_rust(recovery_rel)
         .expect("recovery.rs must parse as valid Rust");
@@ -482,7 +482,7 @@ fn popover_geometry_debounce_and_escape_dismiss_are_deterministic() {
         "macos-shell must route unconsumed Escape through handle_transient_dismiss",
     );
     check.require_tokens(
-        "hosts/skia-shell/src/window/window_events.rs",
+        "hosts/skia-shell/src/window/host/events.rs",
         &["is_fresh_escape", "handle_transient_dismiss(sid, true, None)"],
         "skia-shell must route unconsumed Escape through handle_transient_dismiss",
     );

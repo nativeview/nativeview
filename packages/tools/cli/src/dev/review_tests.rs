@@ -26,9 +26,9 @@ fn make_temp(label: &str) -> PathBuf {
 
 #[test]
 fn watch_filter_rejects_ignored_dirs_and_excluded_outputs_while_allowing_dot_worktree_ancestors() {
-    let watch_root = PathBuf::from("/Users/user/.t3/worktrees/nve/wt1/packages/app");
-    let target_dir = PathBuf::from("/Users/user/.t3/worktrees/nve/wt1/target");
-    let web_out = PathBuf::from("/Users/user/.t3/worktrees/nve/wt1/hosts/web-shell/pkg/dev");
+    let watch_root = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nve/wt1/packages/app");
+    let target_dir = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nve/wt1/target");
+    let web_out = PathBuf::from("/Users/user_placeholder/.t3/worktrees/nve/wt1/hosts/web-shell/pkg/dev");
     let roots = vec![watch_root.clone()];
     let excluded = vec![target_dir.clone(), web_out.clone()];
 

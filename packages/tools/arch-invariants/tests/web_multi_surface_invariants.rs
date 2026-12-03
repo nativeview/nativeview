@@ -204,7 +204,7 @@ fn web_surface_event_ownership_enforces_mount_root_boundaries() {
     );
     require_contains(
         idx,
-        "hosts/web-shell/src/wasm_inspector.rs",
+        "hosts/web-shell/src/wasm/inspector.rs",
         &["MOUNT_ROOT_SELECTOR"],
         "[INV:web-surface-event-ownership] wasm_inspector.rs must match MOUNT_ROOT_SELECTOR",
         &mut violations,
@@ -276,7 +276,7 @@ fn web_multi_surface_isolation_scopes_ids_anchors_and_persistence() {
     );
     require_contains(
         idx,
-        "hosts/web-shell/src/wasm_island.rs",
+        "hosts/web-shell/src/wasm/island.rs",
         &["IslandState", "island_storage_key", "schema_version_for_slug"],
         "[INV:web-multi-surface-isolation] hosts/web-shell wasm_island.rs must use IslandState, island_storage_key, and canonical schema versions",
         &mut violations,

@@ -55,7 +55,7 @@ pub fn generate_hybrid_cpp(spec: &HybridFileSpec) -> Result<Vec<GeneratedFile>, 
 
     let c_header = emit_c11_header(spec)?;
     let cpp_header = emit_cpp20_spec(spec, &header_name);
-    let c11_wire_header = direct::c11_wire::emit_c11_wire_header(spec, &header_name);
+    let c11_wire_header = direct::c11_wire_codec::emit_c11_wire_header(spec, &header_name);
 
     Ok(vec![
         GeneratedFile {

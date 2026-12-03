@@ -1,6 +1,6 @@
 //! Mechanical `syn` AST guard enforcing `[INV:gpu-context-loss-drop-order]`:
 //!
-//! 1. `SurfaceWindow` (`hosts/skia-shell/src/window/multi_window.rs`) declares `presenter` and
+//! 1. `SurfaceWindow` (`hosts/skia-shell/src/window/host/multi_window.rs`) declares `presenter` and
 //!    `a11y_adapter` strictly before `window` so GPU swapchains and AccessKit adapters always drop
 //!    while the OS window handle is still alive.
 //! 2. `GaneshPresenter` (`packages/backends/skia/src/gpu/ganesh.rs`) declares `renderer` strictly
@@ -9,15 +9,15 @@
 //!    surfaces before `direct_context` and `direct_context` before native device/queue/window
 //!    owners, wrap `Offscreen { surface: Option<...> }`, and track `context_lost: bool` across all
 //!    three Vulkan structs (`VulkanNativeSwapchain`, `VulkanWindowState`, `VulkanDeviceOwner`).
-//! 4. `DesktopSession::from_parts` (`hosts/skia-shell/src/window/session.rs`) NEVER eagerly
+//! 4. `DesktopSession::from_parts` (`hosts/skia-shell/src/window/session/core.rs`) NEVER eagerly
 //!    allocates a hardware offscreen `GpuSurface::new` (single `DirectContext` per hardware window).
 
 use syn::visit::Visit;
 
 use crate::{line_at, RepoIndex, Violation};
 
-const MULTI_WINDOW_PATH: &str = "hosts/skia-shell/src/window/multi_window.rs";
-const SESSION_PATH: &str = "hosts/skia-shell/src/window/session.rs";
+const MULTI_WINDOW_PATH: &str = "hosts/skia-shell/src/window/host/multi_window.rs";
+const SESSION_PATH: &str = "hosts/skia-shell/src/window/session/core.rs";
 const GANESH_PATH: &str = "packages/backends/skia/src/gpu/ganesh.rs";
 const METAL_PATH: &str = "packages/backends/skia/src/gpu/metal/mod.rs";
 const D3D12_PATH: &str = "packages/backends/skia/src/gpu/d3d12/mod.rs";
