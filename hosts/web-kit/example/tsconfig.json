@@ -12,6 +12,10 @@
     "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
+    "preserveSymlinks": true,
+    "paths": {
+      "@nve/web": ["../src/index.ts"]
+    },
     "isolatedModules": true,
     "skipLibCheck": true
   },

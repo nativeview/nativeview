@@ -12,7 +12,7 @@ const TAGS = ['rust', 'wasm', 'light-dom', 'binary-ffi'];
 export function App() {
   const cardRef = useRef<EmbedCardHandle | null>(null);
   const [count, setCount] = useState(3);
-  const [tone, setTone] = useState<number>(ThemeTone.Ocean);
+  const [tone, setTone] = useState<ThemeTone>(ThemeTone.Ocean);
   const [showBadge, setShowBadge] = useState(true);
   const [multiSurface, setMultiSurface] = useState(false);
   const [events, setEvents] = useState<string[]>([]);

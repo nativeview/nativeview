@@ -12,6 +12,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./codecs": "./src/codecs.ts",
     "./draw-list": "./src/generated/nve_draw_list.generated.ts"
   },
   "files": [

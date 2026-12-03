@@ -5,10 +5,9 @@ Re-exports the single-source binary codecs (`BinWriter`, `BinReader`, `Key64`, `
 
 ## Run the React 19 + Vite 6 Example
 
-1. Build the thin `embed-card` web package (ensuring generated ABI TS files are up to date):
+1. Build the thin `embed-card` web package:
 
 ```bash
-cargo run --locked -p nve-cli -- codegen abi
 cargo run --locked -p nve-cli -- build examples/embed-card --target web-pkg --out target/embed-card-web-pkg
 ```
 
