@@ -8,9 +8,8 @@ import 'dart:isolate' show Isolate;
 
 import 'package:nve_clipboard_dart/nve_clipboard_dart.dart';
 import 'package:nve_filesystem_dart/nve_filesystem_dart.dart';
+import 'package:nve_flutter/nve_flutter.dart';
 import 'package:nve_haptics_dart/nve_haptics_dart.dart';
-import 'package:nve_host/nve_host.dart';
-import 'package:nve_host/nve_host_ffi.dart';
 import 'package:nve_linking_dart/nve_linking_dart.dart';
 import 'package:nve_secure_store_dart/nve_secure_store_dart.dart';
 import 'package:nve_system_env_dart/nve_system_env_dart.dart' as sys_env;
@@ -22,7 +21,6 @@ import 'adapters/haptics_adapter.dart';
 import 'adapters/linking_adapter.dart';
 import 'adapters/system_env_adapter.dart';
 import 'native_os_modules_ffi.dart';
-import 'nve_canvas_controller.dart';
 
 /// Lifecycle container wiring all 6 Direct-FFI OS module leaves into `libnve_runtime` v8.
 final class NveDirectOsModules {

@@ -114,7 +114,7 @@ packages/core/ (engine, store, tables, layout, runtime, wire, resources, host-{c
   ├──► 12 Platform Hosts (hosts/*)
   │     apple-common, macos-shell, ios-shell, swiftui-kit,
   │     windows-shell (D2D/DirectWrite), gtk-shell (GTK4), qt-shell (Qt 6),
-  │     android-shell (JNI), compose-kit (Jetpack Compose), flutter-plugin (dart:ffi),
+  │     android-shell (JNI), compose-kit (Jetpack Compose), backends/flutter (dart:ffi),
   │     skia-shell (CPU/Metal/Vulkan/D3D12), web-shell (WASM DOM + Option 5 SSR)
   ├──► 30 Standalone Capability Modules (packages/modules/*)
   │     Camera (0x0019), OS Widgets (0x001D), App-Scene (0x001A), Desktop Menu (0x0017),

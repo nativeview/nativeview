@@ -16,9 +16,9 @@ void main() {
 }
 
 String _targetLibrary(String crate) {
-  if (Platform.isMacOS) return '../../target/debug/lib$crate.dylib';
-  if (Platform.isWindows) return '..\\..\\target\\debug\\$crate.dll';
-  return '../../target/debug/lib$crate.so';
+  if (Platform.isMacOS) return '../../../target/debug/lib$crate.dylib';
+  if (Platform.isWindows) return '..\\..\\..\\target\\debug\\$crate.dll';
+  return '../../../target/debug/lib$crate.so';
 }
 
 class NveCanvasExampleApp extends StatelessWidget {

@@ -205,6 +205,16 @@
     ],
     "backends": [
       {
+        "id": "flutter",
+        "level": "L2",
+        "disposition": "keep-and-harden",
+        "summary": "Module-free Flutter backend (package:nve_flutter) over package:nve_host RuntimeSession (libnve_runtime v15): NveCanvasView RenderBox with generic NveTablePainter/NveTableLayerPainter/TextureLayer seams, pointer/wheel/drag input, Accessibility semantics, and live FFI tests; 6 Direct-FFI OS modules + libnve_os_modules dart:ffi loader live in packages/packs/standard-flutter.",
+        "gaps": [
+          "No interactive TextInput, keyboard, or IME support yet.",
+          "Box shadows and background-fill gradients are not painted yet; transforms are paint-only."
+        ]
+      },
+      {
         "id": "headless",
         "level": "L2",
         "disposition": "keep-and-harden",
@@ -1002,16 +1012,6 @@
         "summary": "Jetpack Compose host over dev.nve:nve-host-java RuntimeSurface + libnve_android_shell v14: O(changed) immutable scene snapshots, NveSurfaceController, Compose TextMeasurer, Android Kotlin Direct-FFI OS leaves (incl. AndroidAppSceneHost), pairing, hot reload, and passing JVM + Robolectric suites.",
         "gaps": [
           "No on-device Android Emulator instrumentation run in CI yet."
-        ]
-      },
-      {
-        "id": "flutter-plugin",
-        "level": "L2",
-        "disposition": "keep-and-harden",
-        "summary": "Thin Flutter host over package:nve_host RuntimeSession (libnve_runtime v14): NveCanvasView RenderBox with generic NveTableLayerPainter/TextureLayer seam, pointer/wheel/drag input, Accessibility semantics, libnve_os_modules direct dart:ffi C-ABI registration + Flutter SDK adapters for all 6 OS modules, passing 66/66 live FFI tests.",
-        "gaps": [
-          "No interactive TextInput, keyboard, or IME support yet.",
-          "Box shadows and background-fill gradients are not painted yet; transforms are paint-only."
         ]
       },
       {

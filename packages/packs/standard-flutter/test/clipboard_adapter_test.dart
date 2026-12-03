@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/src/adapters/clipboard_adapter.dart';
+import 'package:nve_standard_flutter/src/adapters/clipboard_adapter.dart';
 import 'package:nve_host/nve_host.dart';
 
 void main() {

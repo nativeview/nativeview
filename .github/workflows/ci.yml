@@ -347,12 +347,19 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Analyze and test Flutter host plugin
-        working-directory: hosts/flutter-plugin
+      - name: Build OS modules C-ABI bundle for Flutter standard pack
         run: |
-          flutter pub get
-          flutter analyze --fatal-infos
-          flutter test
+          cmake -S cxx/os-modules -B build/os-modules -G Ninja \
+            -DCMAKE_BUILD_TYPE=Debug -DNVE_HOST_CXX_BUILD_TESTS=OFF
+          cmake --build build/os-modules
+          ctest --test-dir build/os-modules --output-on-failure
+
+      - name: Analyze and test Flutter backend, standard pack, and camera plugin
+        run: |
+          (cd packages/backends/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
+          NVE_OS_MODULES_LIB="$PWD/build/os-modules/libnve_os_modules.dylib" \
+            bash -c 'cd packages/packs/standard-flutter && flutter pub get && flutter analyze --fatal-infos && flutter test'
+          (cd packages/modules/camera/flutter && flutter pub get && flutter analyze --fatal-infos && flutter test)
 
   windows:
     name: Windows (Rust MSVC + Skia + Windows host)

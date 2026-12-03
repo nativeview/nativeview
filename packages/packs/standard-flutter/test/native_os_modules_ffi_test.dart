@@ -6,13 +6,13 @@ import 'dart:ffi' as ffi;
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nve_flutter/nve_flutter.dart';
+import 'package:nve_standard_flutter/nve_standard_flutter.dart';
 
 String _lib(String env, String stem) {
   final fromEnv = Platform.environment[env];
   if (fromEnv != null && fromEnv.isNotEmpty) return fromEnv;
   final name = Platform.isWindows ? '$stem.dll' : Platform.isMacOS ? 'lib$stem.dylib' : 'lib$stem.so';
-  final path = '${Directory.current.path}/../../target/debug/$name';
+  final path = '${Directory.current.path}/../../../target/debug/$name';
   if (!File(path).existsSync()) {
     throw StateError('$name not found: set $env or run `cargo build -p nve-runtime -p nve-host-fixtures`');
   }
@@ -28,8 +28,8 @@ String _osModulesLibPath() {
           ? 'libnve_os_modules.dylib'
           : 'libnve_os_modules.so';
   final candidates = <String>[
-    '${Directory.current.path}/../../cxx/os-modules/build/$name',
-    '${Directory.current.path}/../../target/os-modules/$name',
+    '${Directory.current.path}/../../../cxx/os-modules/build/$name',
+    '${Directory.current.path}/../../../target/os-modules/$name',
   ];
   for (final c in candidates) {
     if (File(c).existsSync()) return c;

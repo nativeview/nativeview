@@ -21,7 +21,7 @@ Every platform host in `native-view-engine` consumes the exact same `NVE2` binar
 | **Jetpack Compose** | `hosts/compose-kit` | `SceneReader` snapshots + `@Composable NveSurface` + `NveDrawListRenderer` | Compose / Android text | `Modifier.semantics` (accessibility tables) | Activity / Dialog | Via `NveSource` pairing |
 | **Qt 6 (Widgets + Quick)** | `hosts/qt-shell` | `NveQtQuickItem` GPU RHI `QSGNode` + `NveQtWidget` | `QTextLayout` / `QFontMetricsF` | Qt Accessibility + Qt IME | Yes (`NveQtWindowManager`) | Yes (runtime pairing) |
 | **Linux GTK4** | `hosts/gtk-shell` | `GtkFixed` / `GtkLabel` / `GtkScrolledWindow` / `GtkEntry` / Cairo | Pango (`PangoLayout`) | AT-SPI + GTK4 IME | Yes (`NveGtkWindowManager`) | Yes (runtime pairing) |
-| **SwiftUI & Flutter** | `hosts/swiftui-kit`, `hosts/flutter-plugin` | `NveSurfaceRepresentable` / `NveSceneCanvasView` & `NveCanvasView` (Impeller) | CoreText / Flutter `TextPainter` | SwiftUI / Flutter Semantics | Host-managed | Roadmap (thin-client UI) |
+| **SwiftUI & Flutter** | `hosts/swiftui-kit`, `packages/backends/flutter` | `NveSurfaceRepresentable` / `NveSceneCanvasView` & `NveCanvasView` (Impeller) | CoreText / Flutter `TextPainter` | SwiftUI / Flutter Semantics | Host-managed | Roadmap (thin-client UI) |
 
 ## Shared Runtime Architecture
 
@@ -33,7 +33,7 @@ Every platform host in `native-view-engine` consumes the exact same `NVE2` binar
          ▼                           ▼                           ▼
   Pure-Rust Hosts          libnve_runtime + host-cxx     Direct FFI Host Kits
   ├─ hosts/skia-shell      (NveSceneView → SceneReader)  ├─ hosts/swiftui-kit (CNveAbi)
-  ├─ hosts/web-shell       ├─ hosts/apple-common         ├─ hosts/flutter-plugin (dart:ffi)
+  ├─ hosts/web-shell       ├─ hosts/apple-common         ├─ packages/backends/flutter (dart:ffi)
   └─ nve-backend-headless  │   ├─ hosts/macos-shell      └─ hosts/compose-kit (JNI slabs)
                            │   └─ hosts/ios-shell
                            ├─ hosts/windows-shell

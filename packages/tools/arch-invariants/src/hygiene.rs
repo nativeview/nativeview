@@ -102,7 +102,9 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
                 "Trace artifacts (`*.trace.json` / `*.perfetto.json`) must never be tracked",
             ));
         }
-        let is_host_build = (rel.starts_with("hosts/") || rel.starts_with("packages/backends/"))
+        let is_host_build = (rel.starts_with("hosts/")
+            || rel.starts_with("packages/backends/")
+            || rel.starts_with("packages/packs/"))
             && rel
                 .split('/')
                 .any(|seg| matches!(seg, "build" | ".build" | ".gradle" | ".dart_tool"));
@@ -111,7 +113,7 @@ pub fn check_generated_files_and_artifacts(idx: &RepoIndex) -> Vec<Violation> {
                 rel,
                 0,
                 rel,
-                "Build directories (`cxx/build*`, `{hosts,packages/backends}/**/{build,.build,.gradle,.dart_tool}`) must never be tracked",
+                "Build directories (`cxx/build*`, `{hosts,packages/backends,packages/packs}/**/{build,.build,.gradle,.dart_tool}`) must never be tracked",
             ));
         }
 

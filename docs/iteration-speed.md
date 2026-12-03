@@ -89,7 +89,8 @@ xcrun --sdk iphonesimulator clang++ -std=c++20 -fobjc-arc -fsyntax-only \
 
 # SwiftUI host kit & Flutter plugin tests
 swift test --package-path hosts/swiftui-kit
-(cd hosts/flutter-plugin && flutter test)
+(cd packages/backends/flutter && flutter test)
+(cd packages/packs/standard-flutter && flutter test)
 
 # Skia desktop host tests & CLI launch
 cargo test -p nve-backend-skia -p nve-skia-shell

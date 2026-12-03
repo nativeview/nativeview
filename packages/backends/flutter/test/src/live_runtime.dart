@@ -16,7 +16,7 @@ String runtimeLib(String env, String stem) {
     return fromEnv;
   }
   final name = Platform.isWindows ? '$stem.dll' : Platform.isMacOS ? 'lib$stem.dylib' : 'lib$stem.so';
-  final path = '${Directory.current.path}/../../target/debug/$name';
+  final path = '${Directory.current.path}/../../../target/debug/$name';
   if (!File(path).existsSync()) {
     throw StateError('$name not found: set $env or run `cargo build -p nve-runtime -p nve-example-kitchen-sink`');
   }

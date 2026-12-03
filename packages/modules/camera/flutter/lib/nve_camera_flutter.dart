@@ -1,7 +1,7 @@
 /// Opt-in Flutter camera module (`packages/modules/camera/flutter/`):
 ///
 /// - [FlutterCameraTextureRegistry] maps `sessionId -> Flutter textureId` + dimensions/orientation.
-/// - [CameraTextureLayerPainter] plugs into `hosts/flutter-plugin`'s generic `NveTableLayerPainter`
+/// - [CameraTextureLayerPainter] plugs into `packages/backends/flutter`'s generic `NveTableLayerPainter`
 ///   to paint `CameraPreviewTable` nodes as zero-copy composited `TextureLayer`s in exact Z-order.
 /// - [FlutterCameraChannelAdapter] bridges `DartCameraHost` control-plane methods over
 ///   `MethodChannel` to Android (`SurfaceProducer` + `AndroidCameraHost`) and Darwin

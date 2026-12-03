@@ -4,7 +4,7 @@ description: "NveSwiftUI with zero-alloc NveDirectArena & NveDirectEncodable, an
 order: 8
 ---
 
-# SwiftUI & Flutter Host Kits (`hosts/swiftui-kit`, `hosts/flutter-plugin`)
+# SwiftUI & Flutter Host Kits (`hosts/swiftui-kit`, `packages/backends/flutter`)
 
 When you want to embed NVE Rust components natively inside existing **SwiftUI** or **Flutter** apps — or build a full Flutter/SwiftUI shell over an NVE core — `NveSwiftUI` and `nve_flutter` bind straight to `nve_get_interface(1..=5)` over direct typed binary FFI.
 
@@ -48,7 +48,7 @@ struct CounterHostView: View {
 swift test --package-path hosts/swiftui-kit
 ```
 
-## Flutter Plugin (`hosts/flutter-plugin`)
+## Flutter Backend (`packages/backends/flutter`)
 
 `nve_flutter` is a thin Flutter host on top of `package:nve_host` (`packages/core/host-dart`): one `libnve_runtime` surface per `NveCanvasController`, driven over `dart:ffi` (`RuntimeSession`). The runtime owns the app (`nve_get_interface`), layout, hit-testing, scrolling, and live pairing; the plugin only renders the published scene and forwards input.
 
@@ -83,5 +83,6 @@ class _CounterScreenState extends State<CounterScreen> {
 
 ```bash title="Run Flutter plugin tests (live runtime + kitchen sink)"
 cargo build -p nve-runtime -p nve-example-kitchen-sink
-(cd hosts/flutter-plugin && flutter analyze && flutter test)
+(cd packages/backends/flutter && flutter analyze --fatal-infos && flutter test)
+(cd packages/packs/standard-flutter && flutter analyze --fatal-infos && flutter test)
 ```

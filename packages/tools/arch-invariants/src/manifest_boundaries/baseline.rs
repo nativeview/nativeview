@@ -76,12 +76,6 @@ pub const PACKAGES_TO_HOSTS_BASELINE: &[BoundaryBaselineRow] = &[
         BoundarySlice::M3b2,
         "camera Android Gradle depends on compose-kit until M3b-2 extracts packages/backends/compose",
     ),
-    row(
-        "packages/modules/camera/flutter/pubspec.yaml",
-        "hosts/flutter-plugin",
-        BoundarySlice::M3b3,
-        "camera Flutter plugin path-depends on hosts/flutter-plugin until M3b-3 extracts packages/backends/flutter",
-    ),
 ];
 
 /// Pre-M3b reusable host SDK library targets living in `hosts/**` prior to M3b-1..4 extraction.
@@ -116,12 +110,6 @@ pub const HOST_SDK_TARGETS_BASELINE: &[BoundaryBaselineRow] = &[
         "com.android.library",
         BoundarySlice::M3b2,
         "Compose Android library moves to packages/backends/compose and packs/standard-android in M3b-2",
-    ),
-    row(
-        "hosts/flutter-plugin/pubspec.yaml",
-        "nve_flutter",
-        BoundarySlice::M3b3,
-        "Flutter toolkit plugin moves to packages/backends/flutter and packs/standard-flutter in M3b-3",
     ),
     row(
         "hosts/gtk-shell/CMakeLists.txt",

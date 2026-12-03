@@ -45,7 +45,7 @@ pub const RENDERERS: &[Required] = &[
         tokens: &["quadraticTo", "cubicTo", "PathFillType.EvenOdd", "clipRect(", "SvgPicture.draw"],
     },
     Required {
-        file: "hosts/flutter-plugin/lib/src/svg_picture_painter.dart",
+        file: "packages/backends/flutter/lib/src/svg_picture_painter.dart",
         tokens: &["quadraticBezierTo", "cubicTo", "PathFillType.evenOdd", "NveSvgPicture.streamValidated"],
     },
     Required {
@@ -88,7 +88,7 @@ pub const CALL_SITES: &[Required] = &[
     Required { file: "packages/core/host-android/src/main/java/dev/nve/android/NveSceneRenderer.java", tokens: &["case SVG"] },
     Required { file: "hosts/android-shell/android-app/src/dev/nve/android/NveMainActivity.java", tokens: &["NveAndroidViewSurface"] },
     Required { file: "hosts/compose-kit/src/main/kotlin/dev/nve/compose/NveSurface.kt", tokens: &["NveNodeKind.SVG", "NveSvgPainter()"] },
-    Required { file: "hosts/flutter-plugin/lib/src/scene_painter.dart", tokens: &["NveSvgTablePainter()"] },
+    Required { file: "packages/backends/flutter/lib/src/scene_painter.dart", tokens: &["NveSvgTablePainter()"] },
     Required { file: "hosts/gtk-shell/NveGtkHost.cpp", tokens: &["svg_.bind("] },
     Required { file: "hosts/gtk-shell/NveGtkReconciler.cpp", tokens: &["render_svg_to_cairo("] },
     Required { file: "hosts/qt-shell/NveQtPaint.hpp", tokens: &["svg.bind("] },

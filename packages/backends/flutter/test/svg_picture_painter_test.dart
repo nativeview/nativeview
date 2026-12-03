@@ -10,7 +10,7 @@ import 'src/test_support.dart';
 
 /// `nve.svg` on Flutter: the shared cross-host fixture (`packages/modules/svg/tests/fixtures`)
 /// painted through `dart:ui` paths, standalone and through the scene's `nve.svg` table painter.
-const String _fixtures = '../../packages/modules/svg/tests/fixtures';
+const String _fixtures = '../../modules/svg/tests/fixtures';
 
 Uint8List _picture() => File('$_fixtures/native_paint.svgpic').readAsBytesSync();
 
