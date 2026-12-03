@@ -19,10 +19,13 @@ import dev.nve.hybrid.CameraLensKind
 import dev.nve.hybrid.CameraPermissionState
 import dev.nve.hybrid.CameraPixelFormatKind
 import dev.nve.hybrid.CameraPosition
+import dev.nve.hybrid.CameraReactionKind
 import dev.nve.hybrid.CameraStabilizationMode
 import dev.nve.hybrid.CameraSessionConfig
 import dev.nve.hybrid.CameraSessionState
 import dev.nve.hybrid.CameraTorchMode
+import dev.nve.hybrid.CameraVideoEffectKind
+import dev.nve.hybrid.CameraVideoEffectsState
 import dev.nve.hybrid.CameraWhiteBalanceMode
 import dev.nve.hybrid.CapturedPhoto
 import dev.nve.hybrid.ClipboardHostBridge
