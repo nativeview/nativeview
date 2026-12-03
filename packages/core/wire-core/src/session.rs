@@ -324,26 +324,29 @@ impl NveWireClientSession {
         Ok(bytes)
     }
 
+    /// Encodes a `FrameAck` control frame into `out` (reusing its capacity, 0 allocs in steady state).
+    pub fn build_frame_ack_into(
+        &mut self,
+        acked_sequence: u32,
+        status: u8,
+        out: &mut Vec<u8>,
+    ) -> Result<usize, NveWireError> {
+        let seq = self.alloc_seq();
+        let bytes = crate::frame::encode_frame_ack_frame(seq, acked_sequence, status)?;
+        out.clear();
+        out.extend_from_slice(&bytes);
+        self.metrics.wire_bytes_tx += bytes.len() as u64;
+        Ok(bytes.len())
+    }
+
     /// Encodes a `FrameAck` control frame acknowledging `acked_sequence` with `status`.
     pub fn build_frame_ack(
         &mut self,
         acked_sequence: u32,
         status: u8,
     ) -> Result<Vec<u8>, NveWireError> {
-        let payload = crate::frame::encode_frame_ack_payload(acked_sequence, status);
-        let mut out = Vec::with_capacity(
-            crate::frame::NVE_WIRE_HEADER_SIZE
-                + crate::frame::FRAME_ACK_PAYLOAD_LEN
-                + crate::frame::NVE_WIRE_TRAILER_SIZE,
-        );
-        let header = self.build_header(
-            NveWireChannel::Control,
-            NveWireKind::FrameAck,
-            NVE_WIRE_FLAG_XXH64,
-            payload.len(),
-        )?;
-        let written = encode_wire_frame_into_vec(header, &payload, &mut out)?;
-        self.metrics.wire_bytes_tx += written as u64;
+        let mut out = Vec::with_capacity(crate::frame::FRAME_ACK_WIRE_LEN);
+        self.build_frame_ack_into(acked_sequence, status, &mut out)?;
         Ok(out)
     }
 

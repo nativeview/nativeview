@@ -93,7 +93,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             auto_ports,
         } => {
             assert!(action.is_none());
-            assert_eq!(package, "my-app");
+            assert_eq!(package.as_deref(), Some("my-app"));
             assert_eq!(watch, vec![PathBuf::from("src")]);
             assert_eq!(host, "0.0.0.0");
             assert_eq!(port, 9001);
@@ -140,7 +140,7 @@ fn cli_parses_all_subcommands_defaults_and_flags() {
             assert_eq!(paths, vec![PathBuf::from("examples/studio-workspace/src/lib.rs")]);
             assert!(package.is_none());
             assert_eq!(timeout_ms, 15_000);
-            assert_eq!(wait_for, "ack");
+            assert_eq!(wait_for, crate::dev_control::WaitForMode::Ack);
             assert!(require_host);
             assert!(json);
         }

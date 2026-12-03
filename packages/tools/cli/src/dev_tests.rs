@@ -21,8 +21,8 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
     let custom_dylib = dylib_path_for_package_in(Path::new("/var/cache/cargo"), "nve-studio-workspace");
     assert!(custom_dylib.starts_with("/var/cache/cargo/debug"));
 
-    assert_eq!(ws_url_for_port(8089), "ws://127.0.0.1:8089");
     assert_eq!(ws_bind_addr("0.0.0.0", 8089), "0.0.0.0:8089");
+    assert_eq!(ws_bind_addr("::1", 8089), "[::1]:8089");
     assert!(
         default_watch_dir_for_package("nve-studio-workspace")
             .ends_with("examples/studio-workspace/src")
@@ -54,7 +54,7 @@ fn hot_reload_helpers_cover_platform_paths_and_filters() {
     assert!(!should_trigger_rebuild(&notify::EventKind::Access(
         AccessKind::Any
     )));
-    assert!(!should_trigger_rebuild(&notify::EventKind::Remove(
+    assert!(should_trigger_rebuild(&notify::EventKind::Remove(
         RemoveKind::File
     )));
 }

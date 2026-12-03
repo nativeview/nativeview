@@ -69,10 +69,12 @@ cargo nve dev --package nve-studio-workspace --pair --auto-ports
 cargo nve dev status --json
 
 # Block until edited file(s) compile/patch AND connected hosts acknowledge the new frame
-cargo nve dev wait examples/studio-workspace/src/lib.rs --timeout-ms 30000 --json
+cargo nve dev wait examples/studio-workspace/src/lib.rs --package nve-studio-workspace --wait-for auto --require-host --timeout-ms 30000 --json
 ```
 
-Exit codes for `nve dev wait`: `0` = applied/settled (or `noop`), `1` = compiler/host error (with structured `file:line:column` diagnostics), `2` = daemon not running, timeout, `--require-host` with 0 hosts, or edited path outside watched roots (Tier-3 host rebuild needed).
+`dev wait` flags: `--package <NAME>`, `--timeout-ms <MS>` (default `30000`), `--wait-for <auto|build|ack>` (default `auto`), `--require-host`, `--json`. `dev status` flags: `--package <NAME>`, `--json`.
+
+Exit codes for `nve dev wait`: `0` = `applied` / `built` / `noop`, `1` = compiler/host error (with structured `file:line:column` diagnostics), `2` = `not_running`, `timeout`, `--require-host` / `--wait-for ack` with 0 hosts (`no_hosts_connected`), or edited path outside watched roots (`outside_watch_roots`, Tier-3 host rebuild needed).
 
 ```bash title="Start hot-reload daemon with Skia preview and LAN pairing"
 cargo nve dev --package nve-studio-workspace --skia --pair --pair-token dev-secret

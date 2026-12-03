@@ -255,16 +255,23 @@ impl PairedWebSession {
 
     pub fn on_pair_binary_message(&mut self, raw: &[u8]) -> Result<Vec<u8>, String> {
         let outcome = self.client.on_binary_message(raw)?;
-        let mut last_seq = None;
-        for (seq, cmd_bytes) in outcome.frames {
-            self.apply_remote_frame(&cmd_bytes)
-                .map_err(|e| format!("WebBackend submit_nve2_frame failed for seq {seq}: {e}"))?;
-            last_seq = Some(seq);
-        }
         for msg in outcome.outbound {
             if !msg.is_empty() {
                 self.outbound_queue.push_back(msg);
             }
+        }
+        let mut last_seq = None;
+        for (seq, cmd_bytes) in outcome.frames {
+            if let Err(e) = self.apply_remote_frame(&cmd_bytes) {
+                if let Ok(ack) = self.client.session.build_frame_ack(seq, nve_wire_core::FRAME_ACK_STATUS_DECODE_ERROR) {
+                    self.outbound_queue.push_back(ack);
+                }
+                if let Ok(req) = self.client.session.build_keyframe_request() {
+                    self.outbound_queue.push_back(req);
+                }
+                return Err(format!("WebBackend submit_nve2_frame failed for seq {seq}: {e}"));
+            }
+            last_seq = Some(seq);
         }
         if let Some(seq) = last_seq
             && let Ok(ack) = self.client.session.build_frame_ack(seq, nve_wire_core::FRAME_ACK_STATUS_APPLIED)

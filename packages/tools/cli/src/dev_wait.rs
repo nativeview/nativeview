@@ -1,15 +1,19 @@
 //! Loopback `127.0.0.1:0` JSON-line control server and CLI handlers for `nve dev wait` and
 //! `nve dev status`.
 
-use std::io::{BufRead, BufReader, Write as _};
+use std::io::{BufRead, BufReader, Read as _, Write as _};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::dev_control::{ControlRequest, ControlResponse, DevCoordinator, WaitForMode};
 use crate::dev_session::{discover_live_session, DevSessionInfo};
+use crate::dev_settle::make_error_resp;
+
+const MAX_CONTROL_CONNS: usize = 32;
+const MAX_CONTROL_REQ_BYTES: u64 = 64 * 1024;
 
 /// Loopback-only JSON-line TCP control server bound to `127.0.0.1:0`.
 pub(crate) struct DevControlServer {
@@ -24,9 +28,9 @@ impl DevControlServer {
         let local_addr = listener
             .local_addr()
             .map_err(|e| format!("failed to read dev control local_addr: {e}"))?;
-        let _ = listener.set_nonblocking(true);
         let stop = Arc::new(AtomicBool::new(false));
         let stop_ref = Arc::clone(&stop);
+        let active = Arc::new(AtomicUsize::new(0));
 
         let _ = std::thread::Builder::new()
             .name("nve-dev-control".to_owned())
@@ -34,15 +38,32 @@ impl DevControlServer {
                 while !stop_ref.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
+                            if stop_ref.load(Ordering::Acquire) {
+                                break;
+                            }
+                            if active.fetch_add(1, Ordering::AcqRel) >= MAX_CONTROL_CONNS {
+                                active.fetch_sub(1, Ordering::AcqRel);
+                                continue;
+                            }
                             let c = Arc::clone(&coord);
-                            let _ = std::thread::Builder::new()
+                            let active_ref = Arc::clone(&active);
+                            if std::thread::Builder::new()
                                 .name("nve-dev-control-req".to_owned())
-                                .spawn(move || handle_control_conn(stream, &c));
+                                .spawn(move || {
+                                    handle_control_conn(stream, &c);
+                                    active_ref.fetch_sub(1, Ordering::AcqRel);
+                                })
+                                .is_err()
+                            {
+                                active.fetch_sub(1, Ordering::AcqRel);
+                            }
                         }
-                        Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(5));
+                        Err(_) => {
+                            if stop_ref.load(Ordering::Acquire) {
+                                break;
+                            }
+                            std::thread::sleep(Duration::from_millis(20));
                         }
-                        Err(_) => std::thread::sleep(Duration::from_millis(20)),
                     }
                 }
             });
@@ -58,6 +79,7 @@ impl DevControlServer {
 impl Drop for DevControlServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
+        let _ = TcpStream::connect_timeout(&self.local_addr, Duration::from_millis(50));
     }
 }
 
@@ -68,29 +90,24 @@ fn handle_control_conn(stream: TcpStream, coord: &DevCoordinator) {
     let Ok(mut writer) = stream.try_clone() else {
         return;
     };
-    let mut reader = BufReader::new(stream);
+    let mut reader = BufReader::new(stream.take(MAX_CONTROL_REQ_BYTES));
     let mut line = String::new();
     if reader.read_line(&mut line).unwrap_or(0) == 0 {
         return;
     }
     let resp = match serde_json::from_str::<ControlRequest>(line.trim()) {
         Ok(req) => coord.handle_request(req),
-        Err(err) => ControlResponse {
-            ok: false,
-            status: "bad_request".to_owned(),
-            seq: 0,
-            generation: 0,
-            tier: String::new(),
-            build_ms: 0,
-            ack_ms: 0,
-            connected_hosts: 0,
-            acked_hosts: 0,
-            hosts: Vec::new(),
-            watched_roots: Vec::new(),
-            diagnostics: Vec::new(),
-            error: Some(format!("invalid control request: {err}")),
-            hint: None,
-        },
+        Err(err) => make_error_resp(
+            "bad_request",
+            "",
+            0,
+            0,
+            0,
+            Vec::new(),
+            Vec::new(),
+            format!("invalid control request: {err}"),
+            None,
+        ),
     };
     if let Ok(mut out) = serde_json::to_vec(&resp) {
         out.push(b'\n');
@@ -228,29 +245,52 @@ pub(crate) fn run_dev_status(
         }
     };
     let resp = send_control_request(&session, &ControlRequest::Status, Duration::from_secs(3));
-    if json_output {
-        let payload = serde_json::json!({ "session": session, "state": resp.ok() });
-        if let Ok(text) = serde_json::to_string_pretty(&payload) {
-            println!("{text}");
+    match resp {
+        Ok(st) => {
+            if json_output {
+                let payload = serde_json::json!({
+                    "ok": st.ok,
+                    "status": st.status,
+                    "session": session,
+                    "state": st,
+                });
+                if let Ok(text) = serde_json::to_string_pretty(&payload) {
+                    println!("{text}");
+                }
+            } else {
+                println!("nve dev session '{}' (pid {}):", session.package, session.pid);
+                println!("  ws:      {}", session.ws_url);
+                if let Some(ref web) = session.web_url {
+                    println!("  web:     {web}");
+                }
+                if let Some(ref uri) = session.pair_uri {
+                    println!("  pair:    {uri}");
+                }
+                println!("  events:  {}", session.events_path.display());
+                println!(
+                    "  state:   {} (gen #{}, tier {}, hosts={}/{})",
+                    st.status, st.generation, st.tier, st.acked_hosts, st.connected_hosts
+                );
+            }
+            0
         }
-    } else {
-        println!("nve dev session '{}' (pid {}):", session.package, session.pid);
-        println!("  ws:      {}", session.ws_url);
-        if let Some(ref web) = session.web_url {
-            println!("  web:     {web}");
-        }
-        if let Some(ref uri) = session.pair_uri {
-            println!("  pair:    {uri}");
-        }
-        println!("  events:  {}", session.events_path.display());
-        if let Ok(st) = resp {
-            println!(
-                "  state:   {} (gen #{}, tier {}, hosts={})",
-                st.status, st.generation, st.tier, st.connected_hosts
-            );
+        Err(err) => {
+            if json_output {
+                println!(
+                    "{}",
+                    serde_json::json!({
+                        "ok": false,
+                        "status": "control_error",
+                        "session": session,
+                        "error": err,
+                    })
+                );
+            } else {
+                eprintln!("nve dev status: {err}");
+            }
+            2
         }
     }
-    0
 }
 
 fn print_human_wait_response(resp: &ControlResponse) {
@@ -273,7 +313,14 @@ fn print_human_wait_response(resp: &ControlResponse) {
         resp.error.as_deref().unwrap_or("reload failed")
     );
     for d in &resp.diagnostics {
-        eprintln!("  {}:{}:{}: {}: {}", d.file, d.line, d.column, d.level, d.message);
+        if d.file.is_empty() {
+            eprintln!("  {}: {}", d.level, d.message);
+            if let Some(ref rendered) = d.rendered {
+                eprintln!("{rendered}");
+            }
+        } else {
+            eprintln!("  {}:{}:{}: {}: {}", d.file, d.line, d.column, d.level, d.message);
+        }
     }
     if let Some(ref hint) = resp.hint {
         eprintln!("hint: {hint}");

@@ -11,13 +11,18 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use crossbeam_channel::{bounded, Sender};
+use crossbeam_channel::{bounded, Sender, TrySendError};
 use nve_engine::HotPatchMsg;
 use tungstenite::Message;
 
 const PEER_OUTBOUND_CAP: usize = 64;
 
-type PeerMap = Arc<Mutex<HashMap<u64, Sender<Vec<u8>>>>>;
+struct PeerSlot {
+    tx: Sender<Vec<u8>>,
+    is_web: bool,
+}
+
+type PeerMap = Arc<Mutex<HashMap<u64, PeerSlot>>>;
 
 /// Events delivered from the WebSocket hub to the `nve dev` coordinator.
 #[derive(Debug, Clone)]
@@ -52,18 +57,16 @@ pub(crate) struct DevWsHub {
 }
 
 impl DevWsHub {
-    /// Binds `bind_addr` (`port = 0` chooses an ephemeral port) and spawns the accept loop.
+    /// Binds `bind_addr` (`port = 0` chooses an ephemeral port) and spawns a zero-poll blocking accept loop.
     pub(crate) fn bind(bind_addr: &str, event_tx: Sender<WsHubEvent>) -> Result<Self, String> {
         let listener = TcpListener::bind(bind_addr)
             .map_err(|e| format!("failed to bind hot-reload WS {bind_addr}: {e}"))?;
         let local_addr = listener
             .local_addr()
             .map_err(|e| format!("failed to read hot-reload WS local_addr: {e}"))?;
-        let _ = listener.set_nonblocking(true);
 
-        let peers: Arc<Mutex<HashMap<u64, Sender<Vec<u8>>>>> = Arc::new(Mutex::new(HashMap::new()));
+        let peers: PeerMap = Arc::new(Mutex::new(HashMap::new()));
         let stop = Arc::new(AtomicBool::new(false));
-
         let peers_accept = Arc::clone(&peers);
         let stop_accept = Arc::clone(&stop);
         let next_peer_id = Arc::new(AtomicU64::new(1));
@@ -74,6 +77,9 @@ impl DevWsHub {
                 while !stop_accept.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
+                            if stop_accept.load(Ordering::Acquire) {
+                                break;
+                            }
                             let peer_id = next_peer_id.fetch_add(1, Ordering::Relaxed);
                             let peers_ref = Arc::clone(&peers_accept);
                             let stop_ref = Arc::clone(&stop_accept);
@@ -84,10 +90,10 @@ impl DevWsHub {
                                     run_ws_peer(peer_id, stream, peers_ref, stop_ref, ev_tx);
                                 });
                         }
-                        Err(ref err) if err.kind() == ErrorKind::WouldBlock => {
-                            std::thread::sleep(Duration::from_millis(5));
-                        }
                         Err(_) => {
+                            if stop_accept.load(Ordering::Acquire) {
+                                break;
+                            }
                             std::thread::sleep(Duration::from_millis(20));
                         }
                     }
@@ -105,8 +111,9 @@ impl DevWsHub {
         self.local_addr
     }
 
-    /// Broadcasts one encoded `HotPatchMsg` to all connected peers, returning how many received it.
-    pub(crate) fn broadcast(&self, msg: &HotPatchMsg) -> usize {
+    /// Broadcasts `msg` to connected peers, optionally skipping `web` peers (e.g. when a WASM
+    /// rebuild failed). Wedged/full peers are evicted so `wait` fails fast rather than hanging.
+    pub(crate) fn broadcast_filtered(&self, msg: &HotPatchMsg, skip_web: bool) -> usize {
         let bytes = match msg.to_bytes() {
             Ok(b) => b,
             Err(err) => {
@@ -116,27 +123,44 @@ impl DevWsHub {
         };
         let mut guard = self.peers.lock().unwrap_or_else(|e| e.into_inner());
         let mut delivered = 0usize;
-        guard.retain(|_, tx| {
-            if tx.try_send(bytes.clone()).is_ok() {
-                delivered += 1;
-                true
-            } else {
-                // Keep live peers with transient full buffers unless channel is disconnected.
-                !matches!(
-                    tx.try_send(bytes.clone()),
-                    Err(crossbeam_channel::TrySendError::Disconnected(_))
-                )
+        guard.retain(|_, slot| {
+            if skip_web && slot.is_web {
+                return true;
+            }
+            match slot.tx.try_send(bytes.clone()) {
+                Ok(()) => {
+                    delivered += 1;
+                    true
+                }
+                Err(TrySendError::Full(_)) | Err(TrySendError::Disconnected(_)) => false,
             }
         });
         delivered
     }
 
+    /// Broadcasts one encoded `HotPatchMsg` to all connected peers, returning how many received it.
+    pub(crate) fn broadcast(&self, msg: &HotPatchMsg) -> usize {
+        self.broadcast_filtered(msg, false)
+    }
 }
 
 impl Drop for DevWsHub {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         self.peers.lock().unwrap_or_else(|e| e.into_inner()).clear();
+        let wake_addr = if self.local_addr.ip().is_unspecified() {
+            SocketAddr::new(
+                if self.local_addr.is_ipv6() {
+                    std::net::IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)
+                } else {
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)
+                },
+                self.local_addr.port(),
+            )
+        } else {
+            self.local_addr
+        };
+        let _ = TcpStream::connect_timeout(&wake_addr, Duration::from_millis(50));
     }
 }
 
@@ -162,7 +186,7 @@ fn run_ws_peer(
     peers
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .insert(peer_id, out_tx);
+        .insert(peer_id, PeerSlot { tx: out_tx, is_web: false });
     let _ = event_tx.send(WsHubEvent::Connected { peer_id });
 
     // Send initial connection banner to preserve existing client HUD UX.
@@ -175,10 +199,20 @@ fn run_ws_peer(
     }
 
     while !stop.load(Ordering::Acquire) {
-        while let Ok(payload) = out_rx.try_recv() {
-            if ws.send(Message::Binary(payload.into())).is_err() {
-                cleanup_peer(peer_id, &peers, &event_tx);
-                return;
+        loop {
+            match out_rx.try_recv() {
+                Ok(payload) => {
+                    if ws.send(Message::Binary(payload.into())).is_err() {
+                        cleanup_peer(peer_id, &peers, &event_tx);
+                        return;
+                    }
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => break,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    let _ = ws.close(None);
+                    cleanup_peer(peer_id, &peers, &event_tx);
+                    return;
+                }
             }
         }
         match ws.read() {
@@ -190,6 +224,11 @@ fn run_ws_peer(
                             bundle_hash,
                             reloaded_generation,
                         } => {
+                            if client_kind == "web"
+                                && let Some(slot) = peers.lock().unwrap_or_else(|e| e.into_inner()).get_mut(&peer_id)
+                            {
+                                slot.is_web = true;
+                            }
                             let _ = event_tx.send(WsHubEvent::Hello {
                                 peer_id,
                                 client_kind,

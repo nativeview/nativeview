@@ -86,7 +86,6 @@ pub const BASELINE: &[BaselineEntry] = &[
     &[("packages/core/host-ts/src/bin_codec.ts", "BinWriter::u32"), ("packages/core/host-ts/src/wire_codec.ts", "WireWriter::putU32")],
     &[("packages/core/layout/src/scene/hit_test.rs", "LaidOutScene::transform_of_box"), ("packages/core/layout/src/scene/style_cascade.rs", "transform_of_row")],
     &[("packages/core/layout/src/taffy_store/dry_run.rs", "valid_size_constraints"), ("packages/modules/layout-yoga/src/measure_root.rs", "valid_constraints")],
-    &[("packages/core/runtime/src/pair.rs", "PairReplicaClient::send_events"), ("packages/core/runtime/src/pair.rs", "PairSession::send_events")],
     &[("packages/core/tables/src/layout_ext.rs", "sanitize"), ("packages/core/tables/src/style_ext.rs", "sanitize")],
     &[("packages/core/tables/src/snapshots.rs", "apply_patch_to_layout"), ("packages/core/tables/src/snapshots.rs", "apply_patch_view_to_layout")],
     &[("packages/core/tables/src/snapshots.rs", "apply_patch_to_layout_ext"), ("packages/core/tables/src/snapshots.rs", "apply_patch_view_to_layout_ext")],

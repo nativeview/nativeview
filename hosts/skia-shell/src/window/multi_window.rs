@@ -169,10 +169,11 @@ impl<A: DesktopApp> SurfaceWindow<A> {
         self.window.set_title(&title);
     }
 
-    pub(crate) fn present_pixels(&mut self) {
+    pub(crate) fn present_pixels(&mut self) -> bool {
         if self.occluded || self.hibernated {
-            return;
+            return false;
         }
+        let mut presented = false;
         let mut lost_reason: Option<GpuContextLossReason> = None;
         match &mut self.presenter {
             WindowPresenter::Hardware(swapchain) => {
@@ -184,13 +185,19 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                     );
                 } else {
                     match self.session.present_to_swapchain(swapchain) {
-                        Ok(telemetry) => self.last_telemetry = Some(telemetry),
+                        Ok(telemetry) => {
+                            self.last_telemetry = Some(telemetry);
+                            presented = true;
+                        }
                         Err(GpuSurfaceError::SwapchainOutOfDate(_)) => {
                             let (pw, ph) = self.session.physical_size();
                             let scale = self.session.viewport().scale_factor;
                             match swapchain.resize(pw, ph, scale) {
                                 Ok(()) => match self.session.present_to_swapchain(swapchain) {
-                                    Ok(telemetry) => self.last_telemetry = Some(telemetry),
+                                    Ok(telemetry) => {
+                                        self.last_telemetry = Some(telemetry);
+                                        presented = true;
+                                    }
                                     Err(err) => {
                                         if let Some(reason) = err.context_loss_reason() {
                                             lost_reason = Some(reason);
@@ -226,7 +233,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
             WindowPresenter::IoSurface { presenter, renderer, fallback_reason } => {
                 let (pw, ph) = self.session.physical_size();
                 if pw == 0 || ph == 0 {
-                    return;
+                    return false;
                 }
                 let scale = f64::from(self.session.viewport().scale_factor);
                 let clear_color = self.session.clear_color;
@@ -244,6 +251,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                         tel.present_us = present_us;
                         tel.total_us = tel.total_us.saturating_add(present_us);
                         self.last_telemetry = Some(tel);
+                        presented = true;
                     }
                     Ok(Err(err)) => {
                         eprintln!("[nve-skia-shell] IOSurface render error: {err}");
@@ -256,10 +264,10 @@ impl<A: DesktopApp> SurfaceWindow<A> {
             WindowPresenter::Softbuffer { surface, renderer, fallback_reason, .. } => {
                 let (pw, ph) = self.session.physical_size();
                 let (Some(w), Some(h)) = (NonZeroU32::new(pw), NonZeroU32::new(ph)) else {
-                    return;
+                    return false;
                 };
                 if surface.resize(w, h).is_err() {
-                    return;
+                    return false;
                 }
                 if let Ok(mut frame) = surface.buffer_mut() {
                     let telemetry = match self.session.present_to_softbuffer_pixels(
@@ -276,7 +284,9 @@ impl<A: DesktopApp> SurfaceWindow<A> {
                         }
                     };
                     let t_present = Instant::now();
-                    let _ = frame.present();
+                    if frame.present().is_ok() {
+                        presented = true;
+                    }
                     let present_us = t_present.elapsed().as_micros() as u64;
                     if let Some(mut tel) = telemetry {
                         tel.present_us = present_us;
@@ -290,6 +300,7 @@ impl<A: DesktopApp> SurfaceWindow<A> {
         if let Some(reason) = lost_reason {
             self.handle_context_loss(reason, Instant::now());
         }
+        presented
     }
 }
 

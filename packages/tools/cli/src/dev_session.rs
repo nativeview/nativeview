@@ -1,14 +1,17 @@
 //! Worktree-scoped `nve dev` session discovery (`session.json`), append-only JSONL event log
 //! (`events.jsonl`), and structured compiler/host diagnostic types for agentic `nve dev wait`.
 
-use std::fs::{self, OpenOptions};
-use std::io::Write as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Seek, SeekFrom, Write as _};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use nve_abi::xxh64;
 use serde::{Deserialize, Serialize};
+
+const MAX_EVENTS_LOG_BYTES: u64 = 8 * 1024 * 1024;
 
 /// Structured `rustc` / Cargo diagnostic parsed from `--message-format=json-render-diagnostics`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -158,10 +161,12 @@ pub(crate) fn session_dir_for(target_dir: &Path, repo_root: &Path, package: &str
     target_dir.join("nve-dev").join(slug)
 }
 
-/// Manages a live `nve dev` session directory (`session.json` + `events.jsonl`) with RAII cleanup.
+/// Manages a live `nve dev` session directory (`session.json` + `events.jsonl`) with RAII cleanup
+/// and serialized, size-bounded JSONL writes.
 pub(crate) struct DevSessionFiles {
     session_path: PathBuf,
     events_path: PathBuf,
+    events_file: Mutex<(File, u64)>,
     owner_pid: u32,
 }
 
@@ -176,12 +181,16 @@ impl DevSessionFiles {
             .map_err(|e| format!("failed to create dev session dir {}: {e}", dir.display()))?;
         let session_path = dir.join("session.json");
         let events_path = dir.join("events.jsonl");
-        // Truncate events log for this fresh daemon run.
-        fs::write(&events_path, b"")
+        let file = OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&events_path)
             .map_err(|e| format!("failed to initialize {}: {e}", events_path.display()))?;
         Ok(Self {
             session_path,
             events_path,
+            events_file: Mutex::new((file, 0)),
             owner_pid: std::process::id(),
         })
     }
@@ -190,7 +199,17 @@ impl DevSessionFiles {
         &self.events_path
     }
 
-    /// Atomically writes `session.json` via temp file + rename.
+    /// Removes `session.json` if it still belongs to this process (called on SIGINT/SIGTERM and `Drop`).
+    pub(crate) fn cleanup_session_file(&self) {
+        if let Ok(raw) = fs::read(&self.session_path)
+            && let Ok(info) = serde_json::from_slice::<DevSessionInfo>(&raw)
+            && info.pid == self.owner_pid
+        {
+            let _ = fs::remove_file(&self.session_path);
+        }
+    }
+
+    /// Atomically writes `session.json` via temp file + cross-platform replace.
     pub(crate) fn write_session_info(&self, info: &DevSessionInfo) -> Result<(), String> {
         let payload = serde_json::to_vec_pretty(info)
             .map_err(|e| format!("failed to serialize dev session info: {e}"))?;
@@ -199,47 +218,103 @@ impl DevSessionFiles {
             .with_extension(format!("json.tmp.{}", self.owner_pid));
         fs::write(&tmp, payload)
             .map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
-        fs::rename(&tmp, &self.session_path)
-            .map_err(|e| format!("failed to publish {}: {e}", self.session_path.display()))?;
+        crate::web_shell::atomic_replace_file(&tmp, &self.session_path)?;
         Ok(())
     }
 
-    /// Appends one compact JSON line to `events.jsonl`.
+    /// Appends one serialized compact JSON line to `events.jsonl` (capped at `MAX_EVENTS_LOG_BYTES`).
     pub(crate) fn append_event(&self, event: &DevEvent) {
         let Ok(mut line) = serde_json::to_vec(event) else {
             return;
         };
         line.push(b'\n');
-        if let Ok(mut file) = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.events_path)
-        {
-            let _ = file.write_all(&line);
+        let mut guard = self.events_file.lock().unwrap_or_else(|e| e.into_inner());
+        let (ref mut file, ref mut written) = *guard;
+        if *written + line.len() as u64 > MAX_EVENTS_LOG_BYTES {
+            let _ = file.set_len(0);
+            let _ = file.seek(SeekFrom::Start(0));
+            *written = 0;
+        }
+        if file.write_all(&line).is_ok() {
+            *written += line.len() as u64;
         }
     }
 }
 
 impl Drop for DevSessionFiles {
     fn drop(&mut self) {
-        if let Ok(raw) = fs::read(&self.session_path)
-            && let Ok(info) = serde_json::from_slice::<DevSessionInfo>(&raw)
-            && info.pid == self.owner_pid
-        {
-            let _ = fs::remove_file(&self.session_path);
-        }
+        self.cleanup_session_file();
     }
 }
 
-/// Probes whether a session's loopback control socket is actively listening.
+/// Fast filesystem resolution of `(workspace_root, target_dir)` without spawning `cargo metadata`.
+pub(crate) fn fast_workspace_and_target_dir() -> Option<(PathBuf, PathBuf)> {
+    let cwd = std::env::current_dir().ok()?;
+    let mut cur = cwd.as_path();
+    let mut workspace_root = None;
+    loop {
+        let manifest = cur.join("Cargo.toml");
+        if manifest.is_file() {
+            let text = fs::read_to_string(&manifest).unwrap_or_default();
+            if text.contains("[workspace]") || cur.join("Cargo.lock").is_file() {
+                workspace_root = Some(cur.to_path_buf());
+                break;
+            }
+            if workspace_root.is_none() {
+                workspace_root = Some(cur.to_path_buf());
+            }
+        }
+        let Some(parent) = cur.parent() else {
+            break;
+        };
+        cur = parent;
+    }
+    let root = workspace_root?;
+    let target_dir = crate::cargo_env::resolve_target_dir_with_env(
+        &root,
+        &cwd,
+        None,
+        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+    );
+    Some((root, target_dir))
+}
+
+/// Verifies that a session's loopback control socket is live AND belongs to `info.pid` +
+/// `info.package` (preventing stale ephemeral-port reuse from spoofing a dead session).
 pub(crate) fn is_session_reachable(info: &DevSessionInfo) -> bool {
     let Ok(addr) = info.control_addr.parse::<SocketAddr>() else {
         return false;
     };
-    TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok()
+    let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(250)) else {
+        return false;
+    };
+    let _ = stream.set_nodelay(true);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(400)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(400)));
+    if stream.write_all(b"{\"cmd\":\"status\"}\n").is_err() || stream.flush().is_err() {
+        return false;
+    }
+    let mut reader = BufReader::new(stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+        return false;
+    }
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(line.trim()) else {
+        return false;
+    };
+    let pid_ok = val
+        .get("pid")
+        .and_then(serde_json::Value::as_u64)
+        .is_none_or(|p| p == u64::from(info.pid));
+    let pkg_ok = val
+        .get("package")
+        .and_then(serde_json::Value::as_str)
+        .is_none_or(|p| p.is_empty() || p == info.package);
+    val.get("status").is_some() && pid_ok && pkg_ok
 }
 
-/// Discovers a live `nve dev` session for the current worktree (optionally filtered by `package`).
+/// Discovers a live `nve dev` session for the current worktree (optionally filtered by `package`),
+/// pruning verified-dead `session.json` files along the way.
 pub(crate) fn discover_live_session(
     target_dir: &Path,
     repo_root: &Path,
@@ -256,6 +331,7 @@ pub(crate) fn discover_live_session(
         let info: DevSessionInfo = serde_json::from_slice(&raw)
             .map_err(|e| format!("corrupt dev session file {}: {e}", path.display()))?;
         if !is_session_reachable(&info) {
+            let _ = fs::remove_file(&path);
             return Err(format!(
                 "stale `nve dev` session for '{pkg}' (pid {} not listening on {}). Restart `cargo nve dev --package {pkg}`.",
                 info.pid, info.control_addr
@@ -285,6 +361,8 @@ pub(crate) fn discover_live_session(
             };
             if is_session_reachable(&info) {
                 live.push(info);
+            } else {
+                let _ = fs::remove_file(&session_path);
             }
         }
     }

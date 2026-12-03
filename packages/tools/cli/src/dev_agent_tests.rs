@@ -16,10 +16,12 @@ use nve_engine::HotPatchMsg;
 use nve_wire::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
 use tungstenite::Message;
 
-use crate::cargo_diag::{parse_compiler_diagnostics_from_json, parse_workspace_dep_watch_roots};
+use crate::cargo_diag::{
+    parse_compiler_diagnostics_from_json, parse_workspace_dep_watch_roots, summarize_stderr_error,
+};
 use crate::dev_control::{ControlRequest, DevCoordinator, WaitForMode, WatchTrigger};
 use crate::dev_session::{discover_live_session, now_unix_ms, DevSessionFiles, DevSessionInfo};
-use crate::dev_wait::{send_control_request, DevControlServer};
+use crate::dev_wait::{run_dev_status, run_dev_wait, send_control_request, DevControlServer};
 use crate::dev_ws::{DevWsHub, WsHubEvent};
 use crate::pair::PairDaemonEvent;
 use crate::rsx_diff::RsxWatchCache;
@@ -66,11 +68,16 @@ fn workspace_dep_watch_roots_walks_transitive_path_dependencies() {
         fs::create_dir_all(d).unwrap();
     }
     let meta = serde_json::json!({
+        "target_directory": tmp.join("target"),
+        "workspace_root": tmp,
         "packages": [
             {
                 "name": "my-app",
                 "manifest_path": tmp.join("app/Cargo.toml"),
-                "dependencies": [{ "name": "my-ui", "path": tmp.join("ui") }]
+                "dependencies": [
+                    { "name": "my-ui", "path": tmp.join("ui") },
+                    { "name": "unrelated", "path": tmp.join("unrelated"), "kind": "dev" }
+                ]
             },
             {
                 "name": "my-ui",
@@ -90,7 +97,11 @@ fn workspace_dep_watch_roots_walks_transitive_path_dependencies() {
         ]
     });
     let roots = parse_workspace_dep_watch_roots(&serde_json::to_vec(&meta).unwrap(), "my-app");
-    assert_eq!(roots, vec![app_src, ui_src, core_src]);
+    let expected: Vec<PathBuf> = [&app_src, &ui_src, &core_src]
+        .iter()
+        .map(|p| fs::canonicalize(p).unwrap())
+        .collect();
+    assert_eq!(roots, expected);
     let _ = fs::remove_dir_all(&tmp);
 }
 
@@ -138,7 +149,12 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
 
     let files_a = Arc::new(DevSessionFiles::create(&target_dir, &repo_a, "app-a").unwrap());
     let (trig_tx_a, trig_rx_a) = unbounded::<WatchTrigger>();
-    let coord_a = DevCoordinator::new(vec![src_a.clone()], Arc::clone(&files_a), trig_tx_a);
+    let coord_a = DevCoordinator::new(
+        "app-a".to_owned(),
+        vec![src_a.clone()],
+        Arc::clone(&files_a),
+        trig_tx_a,
+    );
     let ctrl_a = DevControlServer::bind(Arc::clone(&coord_a)).unwrap();
 
     let (ws_tx_a, ws_rx_a) = unbounded::<WsHubEvent>();
@@ -181,7 +197,12 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
     // Dual concurrent worktree with `:0` ephemeral ports — zero collision.
     let files_b = Arc::new(DevSessionFiles::create(&target_dir, &repo_b, "app-a").unwrap());
     let (trig_tx_b, _trig_rx_b) = unbounded::<WatchTrigger>();
-    let coord_b = DevCoordinator::new(vec![src_b.clone()], Arc::clone(&files_b), trig_tx_b);
+    let coord_b = DevCoordinator::new(
+        "app-a".to_owned(),
+        vec![src_b.clone()],
+        Arc::clone(&files_b),
+        trig_tx_b,
+    );
     let ctrl_b = DevControlServer::bind(Arc::clone(&coord_b)).unwrap();
     assert_ne!(ctrl_a.local_addr(), ctrl_b.local_addr());
     let mut sess_b = sess_a.clone();
@@ -478,7 +499,7 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
     let pair_err_resp = send_control_request(
         &sess_a,
         &ControlRequest::Settle {
-            paths: vec![watched_file],
+            paths: vec![watched_file.clone()],
             timeout_ms: 2_000,
             wait_for: WaitForMode::Ack,
             require_host: true,
@@ -489,6 +510,74 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
     assert!(!pair_err_resp.ok);
     assert_eq!(pair_err_resp.status, "host_error");
 
+    // 9. Post-ack paired disconnect does NOT poison host_disconnect_err; WaitForMode::Build & ReloadFailed work.
+    let seq_ok = coord_a.begin_cycle(7, "tier2", std::slice::from_ref(&watched_file), None);
+    coord_a.record_built(seq_ok, 7, "tier2", std::slice::from_ref(&watched_file), 50, None, None, 0, true);
+    coord_a.on_pair_event(PairDaemonEvent::ReloadApplied { generation: 7, wire_seq: Some(12) });
+    coord_a.on_pair_event(PairDaemonEvent::PeerFrameAck {
+        session_id: 77,
+        acked_seq: 12,
+        status: FRAME_ACK_STATUS_APPLIED,
+    });
+    coord_a.on_pair_event(PairDaemonEvent::PeerDisconnected { session_id: 77 });
+    let after_ack_dc = send_control_request(
+        &sess_a,
+        &ControlRequest::Settle {
+            paths: vec![watched_file.clone()],
+            timeout_ms: 2_000,
+            wait_for: WaitForMode::Auto,
+            require_host: false,
+        },
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    assert!(after_ack_dc.ok, "post-ack peer disconnect must not poison settle: {after_ack_dc:?}");
+
+    // WaitForMode::Build returns immediately even when ReloadApplied has not arrived yet.
+    let seq_build_only = coord_a.begin_cycle(8, "tier2", std::slice::from_ref(&watched_file), None);
+    coord_a.record_built(seq_build_only, 8, "tier2", std::slice::from_ref(&watched_file), 40, None, None, 0, true);
+    let build_only = send_control_request(
+        &sess_a,
+        &ControlRequest::Settle {
+            paths: vec![watched_file.clone()],
+            timeout_ms: 2_000,
+            wait_for: WaitForMode::Build,
+            require_host: false,
+        },
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    assert!(build_only.ok && build_only.status == "built");
+
+    // ReloadFailed fails fast with host_error.
+    coord_a.on_pair_event(PairDaemonEvent::ReloadFailed {
+        generation: 8,
+        error: "dlopen symbol missing".into(),
+    });
+    let reload_fail = send_control_request(
+        &sess_a,
+        &ControlRequest::Settle {
+            paths: vec![watched_file.clone()],
+            timeout_ms: 2_000,
+            wait_for: WaitForMode::Auto,
+            require_host: false,
+        },
+        Duration::from_secs(2),
+    )
+    .unwrap();
+    assert!(!reload_fail.ok && reload_fail.status == "host_error");
+
+    // 10. run_dev_status / run_dev_wait CLI exit codes (0/1/2).
+    assert_eq!(run_dev_status(&target_dir, &repo_a, Some("app-a"), true), 0);
+    assert_eq!(
+        run_dev_wait(&target_dir, &repo_a, Some("app-a"), vec![outside_file], 1_000, WaitForMode::Auto, false, true),
+        2
+    );
+    assert_eq!(
+        run_dev_wait(&target_dir, &repo_a, Some("app-a"), vec![watched_file], 1_000, WaitForMode::Auto, false, true),
+        1
+    );
+
     // Verify events.jsonl was written with valid JSON lines.
     let log_text = fs::read_to_string(files_a.events_path()).unwrap();
     let line_count = log_text.lines().count();
@@ -498,7 +587,56 @@ fn settle_race_matrix_covers_outside_roots_noop_errors_ws_web_reload_pair_and_du
         assert!(val.get("event").is_some());
     }
 
+    drop(ws_hub_a);
     drop(ctrl_a);
     drop(ctrl_b);
+    drop(coord_a);
+    drop(coord_b);
+    drop(files_a);
+    drop(files_b);
+    let _ = fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn pre_build_snapshot_preserves_mid_build_edits_and_failed_build_dedups_disk_scans() {
+    let tmp = make_temp_dir("snapshot-dedup");
+    let src = tmp.join("src");
+    fs::create_dir_all(&src).unwrap();
+    let a = src.join("a.rs");
+    let b = src.join("b.rs");
+    fs::write(&a, "fn a() {}\n").unwrap();
+    fs::write(&b, "fn b() {}\n").unwrap();
+
+    // Pre-build snapshot taken BEFORE cargo build.
+    let snap = RsxWatchCache::snapshot_roots(std::slice::from_ref(&src));
+    // Mid-build edit to `b.rs` while Cargo is linking old `b.rs`.
+    fs::write(&b, "fn b() { let _ = 42; }\n").unwrap();
+
+    let mut cache = RsxWatchCache::new();
+    cache.adopt_snapshot(snap);
+    // `b.rs` MUST still be reported as changed so it isn't swallowed as NoOp!
+    let changed = cache.disk_changed_paths(std::slice::from_ref(&src), &[]);
+    assert_eq!(changed.len(), 1);
+    assert!(changed[0].ends_with("b.rs"));
+
+    // Failed Tier-2 attempt records attempted hashes without clobbering good baseline:
+    // repeated ForceScan on unchanged broken `b.rs` returns empty (zero redundant rebuilds).
+    let failed_snap = RsxWatchCache::snapshot_roots(std::slice::from_ref(&src));
+    cache.record_attempted_snapshot(&failed_snap, &[]);
+    assert!(cache.disk_changed_paths(std::slice::from_ref(&src), &[]).is_empty());
+
+    // Deleting `a.rs` is detected even via directory filter.
+    fs::remove_file(&a).unwrap();
+    let del_changed = cache.disk_changed_paths(std::slice::from_ref(&src), std::slice::from_ref(&src));
+    assert_eq!(del_changed.len(), 1);
+    assert!(del_changed[0].ends_with("a.rs"));
+
+    // Stderr fallback prefers actionable `error:` / `Caused by:` lines over trailing caret/notes.
+    let stderr = "error: failed to parse manifest at Cargo.toml\nCaused by:\n  invalid table\n  |\n  | ^\nnote: run with RUST_BACKTRACE=1\n";
+    assert_eq!(
+        summarize_stderr_error(stderr),
+        "error: failed to parse manifest at Cargo.toml"
+    );
+
     let _ = fs::remove_dir_all(&tmp);
 }

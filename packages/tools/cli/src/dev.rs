@@ -31,11 +31,10 @@ use dev_skia::{resolve_explicit_skia_shell_bin, skia_shell_args, ChildProcessGua
 use dev_skia::{run_skia_shell_subprocess, wait_for_skia_launch_ready};
 pub(crate) use dev_watch::{
     classify_watch_changes, collect_relevant_paths, drain_notify_events, dylib_path_for_package_in,
-    make_dylib_reload_msg, resolve_watch_roots, should_trigger_rebuild, web_dev_redirect,
-    ws_bind_addr, ws_url_for_port,
+    make_dylib_reload_msg, resolve_watch_roots, web_dev_redirect, ws_bind_addr,
 };
 #[cfg(test)]
-use dev_watch::{default_watch_dir_for_package_in, is_relevant_source_path};
+use dev_watch::{default_watch_dir_for_package_in, is_relevant_source_path, should_trigger_rebuild};
 #[cfg(test)]
 use std::process::Command as ProcessCommand;
 
@@ -65,7 +64,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     let meta = cargo_env::load_cargo_metadata(None).ok();
     let repo_root = cargo_env::workspace_root_from_meta(meta.as_ref());
     let web_shell_dir = repo_root.join("hosts").join("web-shell");
-    let watch_roots = resolve_watch_roots(&opts.watch, meta.as_ref(), &repo_root, &opts.package);
+    let watch_roots = resolve_watch_roots(&opts.watch, meta.as_ref(), &opts.package);
     let rebuild_web = !opts.no_web
         && (opts.web
             || (!opts.skia && !opts.pair && web_shell_dir.join("Cargo.toml").is_file()));
@@ -96,11 +95,19 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     );
 
     let (trigger_tx, trigger_rx) = unbounded::<WatchTrigger>();
-    let coord = DevCoordinator::new(watch_roots.clone(), Arc::clone(&session_files), trigger_tx);
+    let coord = DevCoordinator::new(
+        opts.package.clone(),
+        watch_roots.clone(),
+        Arc::clone(&session_files),
+        trigger_tx,
+    );
     let control_server = DevControlServer::bind(Arc::clone(&coord)).unwrap_or_else(|e| {
         eprintln!("error: {e}");
         std::process::exit(1);
     });
+
+    // Clean up `session.json` on Ctrl-C / SIGTERM so killed daemons leave zero stale discovery files.
+    spawn_shutdown_signal_cleaner(Arc::clone(&session_files));
 
     // Bind WS hub FIRST so ephemeral `--port 0` / `--auto-ports` resolves before web redirects and skia args.
     let (ws_ev_tx, ws_ev_rx) = unbounded::<WsHubEvent>();
@@ -111,11 +118,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }),
     );
     let ws_port = ws_hub.local_addr().port();
-    let client_ws_url = if opts.host == "0.0.0.0" || opts.host == "::" {
-        ws_url_for_port(ws_port)
-    } else {
-        format!("ws://{}:{ws_port}", opts.host)
-    };
+    let client_ws_url = crate::pair::pair_format::format_ws_url(&opts.host, ws_port);
     let coord_ws = Arc::clone(&coord);
     std::thread::Builder::new()
         .name("nve-dev-ws-events".to_owned())
@@ -267,8 +270,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
             }
 
             let elapsed_ms = t0.elapsed().as_millis() as u64;
+            let web_failed = web_err.is_some();
             if let Some(err) = web_err
-                && opts.web
+                && rebuild_web
                 && !opts.skia
                 && !opts.pair
             {
@@ -276,21 +280,12 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 return false;
             }
             let msg = make_dylib_reload_msg(generation, &built_dylib, elapsed_ms);
-            println!(
-                "[gen {generation}] rebuilt {package}{} in {elapsed_ms}ms -> {}",
-                if web_hash.is_some() { " + web-wasm" } else { "" },
-                built_dylib.display()
-            );
-            let notified = ws_hub.broadcast(&msg);
-            let mut sent_to_pair = false;
-            if let Some(tx) = pair_tx_slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
-                sent_to_pair = tx
-                    .send(PairControlMsg::DylibReload {
-                        generation,
-                        path: built_dylib.clone(),
-                    })
-                    .is_ok();
-            }
+            let pair_tx = pair_tx_slot
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            // Publish cycle state to coordinator BEFORE broadcasting/sending to pair so fast
+            // host acks, browser reload disconnects, or `ReloadApplied` events are never dropped.
             coord.record_built(
                 seq,
                 generation,
@@ -298,10 +293,26 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 files,
                 elapsed_ms,
                 Some(&built_dylib),
-                web_hash,
-                notified,
-                sent_to_pair,
+                web_hash.clone(),
+                0,
+                pair_tx.is_some(),
             );
+            println!(
+                "[gen {generation}] rebuilt {package}{} in {elapsed_ms}ms -> {}",
+                if web_hash.is_some() { " + web-wasm" } else { "" },
+                built_dylib.display()
+            );
+            let _ = ws_hub.broadcast_filtered(&msg, web_failed);
+            if let Some(tx) = pair_tx
+                && tx
+                    .send(PairControlMsg::DylibReload {
+                        generation,
+                        path: built_dylib.clone(),
+                    })
+                    .is_err()
+            {
+                coord.mark_pair_send_failed(generation, "pairing session thread exited".to_owned());
+            }
             true
         }
     };
@@ -360,6 +371,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         }
     };
 
+    let initial_snapshot = rsx_diff::RsxWatchCache::snapshot_roots(&watch_roots);
     let initial_ok = build_once(1, &[], "initial", None);
     if initial_ok {
         start_pair_server();
@@ -389,9 +401,9 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
         let mut has_built_once = initial_ok;
         let mut rsx_cache = rsx_diff::RsxWatchCache::new();
         if has_built_once {
-            for root in &watch_roots_owned {
-                rsx_cache.seed_dir(root);
-            }
+            rsx_cache.adopt_snapshot(initial_snapshot);
+        } else {
+            rsx_cache.record_attempted_snapshot(&initial_snapshot, &[]);
         }
 
         let (notify_tx, notify_rx) = unbounded();
@@ -422,7 +434,7 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                 recv(notify_rx) -> ev => {
                     if let Ok(Ok(event)) = ev {
                         collect_relevant_paths(&event, &mut changed_paths);
-                        if changed_paths.is_empty() && !should_trigger_rebuild(&event.kind) {
+                        if changed_paths.is_empty() {
                             continue;
                         }
                         std::thread::sleep(Duration::from_millis(40));
@@ -455,17 +467,20 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     if let Some(first) = changed_paths.first() {
                         println!("[tier-2] {} ({reason}) — rebuilding...", first.display());
                     }
+                    // Snapshot watched `.rs` files BEFORE invoking Cargo so any edit saved
+                    // mid-build differs from the adopted baseline on the next scan.
+                    let pre_build_snap = rsx_diff::RsxWatchCache::snapshot_roots(&watch_roots_owned);
                     generation = next_gen;
                     if build_once(generation, &changed_paths, "tier2", Some(&reason)) {
                         let first_success = !has_built_once;
                         has_built_once = true;
-                        for root in &watch_roots_owned {
-                            rsx_cache.seed_dir(root);
-                        }
+                        rsx_cache.adopt_snapshot(pre_build_snap);
                         if first_success {
                             start_pair_server();
                             let _ = skia_ready_tx.try_send(());
                         }
+                    } else {
+                        rsx_cache.record_attempted_snapshot(&pre_build_snap, &changed_paths);
                     }
                 } else if tier1_patches.is_empty() {
                     if let Some(first) = changed_paths.first() {
@@ -476,30 +491,62 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                     }
                     coord_for_watch.record_noop(generation, &changed_paths);
                 } else {
-                    // Single generation for the entire save batch so multi-element Tier-1 patches
-                    // never drift ahead of `ReloadAck`.
-                    generation = next_gen;
-                    let seq = coord_for_watch.begin_cycle(generation, "tier1", &changed_paths, None);
-                    let elapsed_ms = t_diff.elapsed().as_millis() as u64;
-                    let mut total_notified = 0usize;
-                    let mut sent_to_pair = false;
+                    // Assign a distinct monotonic generation to each Tier-1 patch message and
+                    // publish `last_gen` to `coord` BEFORE broadcasting / batch-sending to pair
+                    // so multi-element edits settle only after the final patch is rendered.
+                    let mut stamped_ws: Vec<HotPatchMsg> = Vec::new();
+                    let mut pair_batch: Vec<Vec<u8>> = Vec::new();
+                    let mut patched_paths: Vec<PathBuf> = Vec::new();
                     for (path, messages) in tier1_patches {
+                        patched_paths.push(path);
                         for mut msg in messages {
+                            generation += 1;
                             if let HotPatchMsg::TemplatePatch { generation: ref mut g, .. } = msg {
                                 *g = generation;
                             }
-                            total_notified = total_notified.max(ws_hub_for_watch.broadcast(&msg));
-                            if let Some(tx) = pair_tx_for_watch
-                                .lock()
-                                .unwrap_or_else(|e| e.into_inner())
-                                .as_ref()
-                                && let Ok(bytes) = msg.to_bytes()
-                            {
-                                sent_to_pair |= tx
-                                    .send(PairControlMsg::Tier1Patch { generation, bytes })
-                                    .is_ok();
+                            if let Ok(bytes) = msg.to_bytes() {
+                                pair_batch.push(bytes);
                             }
+                            stamped_ws.push(msg);
                         }
+                    }
+                    let last_gen = generation;
+                    let seq = coord_for_watch.begin_cycle(last_gen, "tier1", &changed_paths, None);
+                    let elapsed_ms = t_diff.elapsed().as_millis() as u64;
+                    let pair_tx = pair_tx_for_watch
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    let has_pair = pair_tx.is_some() && !pair_batch.is_empty();
+                    coord_for_watch.record_built(
+                        seq,
+                        last_gen,
+                        "tier1",
+                        &changed_paths,
+                        elapsed_ms,
+                        None,
+                        None,
+                        0,
+                        has_pair,
+                    );
+                    for msg in &stamped_ws {
+                        let _ = ws_hub_for_watch.broadcast(msg);
+                    }
+                    if let Some(tx) = pair_tx
+                        && !pair_batch.is_empty()
+                        && tx
+                            .send(PairControlMsg::Tier1Batch {
+                                generation: last_gen,
+                                patches: pair_batch,
+                            })
+                            .is_err()
+                    {
+                        coord_for_watch.mark_pair_send_failed(
+                            last_gen,
+                            "pairing session thread exited".to_owned(),
+                        );
+                    }
+                    for path in patched_paths {
                         let status = HotPatchMsg::DevStatus {
                             message: format!("[tier-1] patched {} in {}ms (0 cargo build)", path.display(), elapsed_ms),
                             latency_ms: elapsed_ms,
@@ -507,17 +554,6 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
                         let _ = ws_hub_for_watch.broadcast(&status);
                         println!("[tier-1] patched {} in {elapsed_ms}ms (0 cargo build)", path.display());
                     }
-                    coord_for_watch.record_built(
-                        seq,
-                        generation,
-                        "tier1",
-                        &changed_paths,
-                        elapsed_ms,
-                        None,
-                        None,
-                        total_notified,
-                        sent_to_pair,
-                    );
                 }
             }
 
@@ -553,6 +589,49 @@ pub(crate) fn cmd_dev(opts: DevOptions) {
     } else {
         run_watch_loop();
     }
+}
+
+fn spawn_shutdown_signal_cleaner(session_files: Arc<DevSessionFiles>) {
+    let _ = std::thread::Builder::new()
+        .name("nve-dev-signal".to_owned())
+        .spawn(move || {
+            let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            else {
+                return;
+            };
+            rt.block_on(async move {
+                #[cfg(unix)]
+                {
+                    let mut sigterm =
+                        tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+                            .ok();
+                    tokio::select! {
+                        _ = tokio::signal::ctrl_c() => {
+                            session_files.cleanup_session_file();
+                            std::process::exit(130);
+                        }
+                        _ = async {
+                            if let Some(ref mut s) = sigterm {
+                                let _ = s.recv().await;
+                            } else {
+                                std::future::pending::<()>().await;
+                            }
+                        } => {
+                            session_files.cleanup_session_file();
+                            std::process::exit(143);
+                        }
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = tokio::signal::ctrl_c().await;
+                    session_files.cleanup_session_file();
+                    std::process::exit(130);
+                }
+            });
+        });
 }
 
 #[cfg(test)]

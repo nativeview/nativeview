@@ -135,35 +135,27 @@ fn cert_hash_parse_constant_time_eq_and_handshake_views_are_zero_alloc() {
 #[test]
 fn frame_ack_encode_decode_is_zero_alloc() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut buf = [0u8; NVE_WIRE_HEADER_SIZE
-        + nve_wire_core::FRAME_ACK_PAYLOAD_LEN
-        + nve_wire_core::NVE_WIRE_TRAILER_SIZE];
 
-    let ((seq, status, bad_len), allocs) = count_allocs(|| {
-        let payload = nve_wire_core::encode_frame_ack_payload(
+    let ((seq, status, bad_len, bad_status), allocs) = count_allocs(|| {
+        let buf = nve_wire_core::encode_frame_ack_frame(
+            black_box(7),
             black_box(1234),
             black_box(nve_wire_core::FRAME_ACK_STATUS_APPLIED),
-        );
-        let hdr = NveWireHeader {
-            channel: NveWireChannel::Control,
-            kind: NveWireKind::FrameAck,
-            flags: NVE_WIRE_FLAG_XXH64,
-            sequence: 7,
-            payload_len: payload.len() as u32,
-        };
-        let n = nve_wire_core::encode_wire_frame_into_slice(hdr, &payload, &mut buf)
-            .expect("encode slice");
-        let frame = NveWireFrameRef::decode(black_box(&buf[..n]), DEFAULT_MAX_WIRE_FRAME_BYTES)
+        )
+        .expect("encode stack frame");
+        let frame = NveWireFrameRef::decode(black_box(&buf), DEFAULT_MAX_WIRE_FRAME_BYTES)
             .expect("decode");
         assert_eq!(frame.header.kind, NveWireKind::FrameAck);
         let (seq, status) =
             nve_wire_core::decode_frame_ack_payload(frame.payload).expect("payload");
         let bad_len = nve_wire_core::decode_frame_ack_payload(&[1, 2, 3]).is_err();
-        (seq, status, bad_len)
+        let bad_status = nve_wire_core::decode_frame_ack_payload(&[1, 0, 0, 0, 2]).is_err();
+        (seq, status, bad_len, bad_status)
     });
 
     assert_eq!(allocs, 0, "FrameAck encode/decode must be 0-alloc, did {allocs}");
     assert_eq!(seq, 1234);
     assert_eq!(status, nve_wire_core::FRAME_ACK_STATUS_APPLIED);
     assert!(bad_len);
+    assert!(bad_status);
 }

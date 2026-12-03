@@ -92,11 +92,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                             modal_win.window.focus_window();
                         }
                     }
-                    OsCloseAction::Hibernate => {
-                        if let Some(sw) = self.windows.get_mut(&window_id) {
-                            sw.hibernate();
-                        }
-                    }
+                    OsCloseAction::Hibernate => self.hibernate_window(window_id),
                     OsCloseAction::CloseRequested => {
                         let app_intercepted = self.drain_host_service_batches();
                         if app_intercepted
@@ -475,20 +471,25 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 self.process_pending_remote_frames();
                 self.process_app_wakes();
                 self.reconcile_pending_scale(window_id);
-                let mut presented = false;
+                let mut ack_ready = false;
                 if let Some(sw) = self.windows.get_mut(&window_id) {
                     let animating = sw.session.tick_animations_for_a11y(sw.a11y_bridge.is_active());
                     if sw.session.has_pending_a11y_dirty() {
                         sw.sync_a11y_state(false);
                     }
                     sw.last_frame_time = Some(Instant::now());
-                    sw.present_pixels();
-                    sw.session.app_mut().ack_presented_frame();
-                    presented = true;
+                    let did_present = sw.present_pixels();
+                    ack_ready = did_present
+                        || sw.occluded
+                        || sw.hibernated
+                        || matches!(sw.presenter, WindowPresenter::Vacant);
+                    if ack_ready {
+                        sw.session.app_mut().ack_presented_frame();
+                    }
                     sw.animating = animating;
                     sw.sync_vsync_pacer();
                 }
-                if presented {
+                if ack_ready {
                     self.complete_reload_ack_for_window(window_id);
                 }
             }

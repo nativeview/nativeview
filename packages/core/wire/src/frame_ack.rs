@@ -1,59 +1,73 @@
-//! Lock-free, coalescing `NveWireKind::FrameAck` outbound slot for [`crate::ReconnectingWireClient`].
+//! Atomic, zero-allocation coalescing `NveWireKind::FrameAck` outbound slot for
+//! [`crate::ReconnectingWireClient`].
 //!
-//! Storing the latest `(session_id, acked_sequence, status)` in atomics guarantees that calling
-//! `send_frame_ack` never allocates, never blocks the UI thread, and can never be dropped by a
-//! full `EventBatch` outbound queue.
+//! Coalescing `(session_id, acked_sequence, status)` under one uncontended `Mutex<FrameAckSlot>`
+//! guarantees zero heap allocations, strict per-session monotonicity across `take_for_session`
+//! boundaries, zero torn cross-session reads, and zero lost acks under concurrent producer/worker
+//! interleavings.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
+use nve_wire_core::FRAME_ACK_STATUS_APPLIED;
 use tokio::sync::Notify;
+
+#[derive(Default)]
+struct FrameAckSlot {
+    session_id: u64,
+    last_emitted_seq: u32,
+    pending: Option<(u32, u8)>,
+}
 
 /// Coalesces rapid `FrameAck` emissions to the highest sequence per wire session.
 pub(crate) struct FrameAckCoalescer {
-    /// Session epoch (`0` = empty / nothing pending).
-    session_id: AtomicU64,
-    /// Packed `(status as u64) << 32 | (acked_sequence as u64)`.
-    packed: AtomicU64,
+    slot: Mutex<FrameAckSlot>,
     notify: Notify,
 }
 
 impl FrameAckCoalescer {
     pub(crate) fn new() -> Self {
         Self {
-            session_id: AtomicU64::new(0),
-            packed: AtomicU64::new(0),
+            slot: Mutex::new(FrameAckSlot::default()),
             notify: Notify::new(),
         }
     }
 
     /// Records the latest `(acked_sequence, status)` for `session_id` and wakes the wire worker.
-    /// Wait-free, zero heap allocations.
+    /// Zero heap allocations.
     pub(crate) fn record(&self, session_id: u64, acked_sequence: u32, status: u8) {
         if session_id == 0 {
             return;
         }
-        let next_packed = ((status as u64) << 32) | (acked_sequence as u64);
-        // Update payload first, then publish `session_id` with Release so readers never observe
-        // a valid `session_id` paired with a stale payload across session transitions.
-        let prev_sid = self.session_id.load(Ordering::Acquire);
-        if prev_sid == session_id {
-            // Monotonic within the same session unless an error status overrides or sequence advances.
-            let _ = self.packed.fetch_update(Ordering::AcqRel, Ordering::Acquire, |cur| {
-                let cur_seq = cur as u32;
-                let cur_status = (cur >> 32) as u8;
-                if acked_sequence > cur_seq
-                    || (acked_sequence == cur_seq && status != cur_status)
-                {
-                    Some(next_packed)
-                } else {
-                    None
+        let mut should_notify = false;
+        {
+            let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+            if slot.session_id != session_id {
+                slot.session_id = session_id;
+                slot.last_emitted_seq = 0;
+                slot.pending = Some((acked_sequence, status));
+                should_notify = true;
+            } else {
+                let floor = slot.last_emitted_seq;
+                let allow_vs_emitted = acked_sequence > floor
+                    || (acked_sequence == floor && status != FRAME_ACK_STATUS_APPLIED);
+                if allow_vs_emitted {
+                    let update = match slot.pending {
+                        None => true,
+                        Some((cur_seq, cur_status)) => {
+                            acked_sequence > cur_seq
+                                || (acked_sequence == cur_seq && status != cur_status)
+                        }
+                    };
+                    if update {
+                        slot.pending = Some((acked_sequence, status));
+                        should_notify = true;
+                    }
                 }
-            });
-        } else {
-            self.packed.store(next_packed, Ordering::Release);
-            self.session_id.store(session_id, Ordering::Release);
+            }
         }
-        self.notify.notify_one();
+        if should_notify {
+            self.notify.notify_one();
+        }
     }
 
     /// Waits until a `FrameAck` has been recorded.
@@ -63,26 +77,75 @@ impl FrameAckCoalescer {
 
     /// Takes the pending `(acked_sequence, status)` if it belongs to `expected_session_id`.
     pub(crate) fn take_for_session(&self, expected_session_id: u64) -> Option<(u32, u8)> {
-        let sid = self.session_id.load(Ordering::Acquire);
-        if sid == 0 {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.session_id != expected_session_id {
+            if slot.session_id < expected_session_id {
+                slot.pending = None;
+            }
             return None;
         }
-        if sid != expected_session_id {
-            // Clear stale ack from a dead session if untouched.
-            let _ = self
-                .session_id
-                .compare_exchange(sid, 0, Ordering::AcqRel, Ordering::Acquire);
-            return None;
+        let taken = slot.pending.take();
+        if let Some((seq, _)) = taken {
+            slot.last_emitted_seq = slot.last_emitted_seq.max(seq);
         }
-        let packed = self.packed.load(Ordering::Acquire);
-        if self
-            .session_id
-            .compare_exchange(sid, 0, Ordering::AcqRel, Ordering::Acquire)
-            .is_ok()
-        {
-            Some((packed as u32, (packed >> 32) as u8))
-        } else {
-            None
+        taken
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::thread;
+
+    use nve_wire_core::{FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR};
+
+    use super::FrameAckCoalescer;
+
+    #[test]
+    fn coalesces_monotonically_across_take_and_switches_sessions_atomically() {
+        let c = FrameAckCoalescer::new();
+        c.record(0, 1, FRAME_ACK_STATUS_APPLIED);
+        assert_eq!(c.take_for_session(1), None);
+
+        c.record(1, 5, FRAME_ACK_STATUS_APPLIED);
+        c.record(1, 3, FRAME_ACK_STATUS_APPLIED);
+        c.record(1, 7, FRAME_ACK_STATUS_APPLIED);
+        assert_eq!(c.take_for_session(1), Some((7, FRAME_ACK_STATUS_APPLIED)));
+        assert_eq!(c.take_for_session(1), None);
+
+        // Monotonicity holds even after `take_for_session` drained the slot.
+        c.record(1, 6, FRAME_ACK_STATUS_APPLIED);
+        assert_eq!(c.take_for_session(1), None);
+        // Error status on the same sequence is allowed to override.
+        c.record(1, 7, FRAME_ACK_STATUS_DECODE_ERROR);
+        assert_eq!(c.take_for_session(1), Some((7, FRAME_ACK_STATUS_DECODE_ERROR)));
+
+        // New session resets sequence floor cleanly and never leaks to old session.
+        c.record(2, 1, FRAME_ACK_STATUS_APPLIED);
+        assert_eq!(c.take_for_session(1), None);
+        assert_eq!(c.take_for_session(2), Some((1, FRAME_ACK_STATUS_APPLIED)));
+    }
+
+    #[test]
+    fn concurrent_record_and_take_never_drops_latest_sequence() {
+        let c = Arc::new(FrameAckCoalescer::new());
+        let prod = Arc::clone(&c);
+        let handle = thread::spawn(move || {
+            for seq in 1..=5_000u32 {
+                prod.record(1, seq, FRAME_ACK_STATUS_APPLIED);
+            }
+        });
+        let mut last = 0u32;
+        while last < 5_000 {
+            if let Some((seq, st)) = c.take_for_session(1) {
+                assert_eq!(st, FRAME_ACK_STATUS_APPLIED);
+                assert!(seq > last, "non-monotonic ack {seq} <= {last}");
+                last = seq;
+            } else {
+                thread::yield_now();
+            }
         }
+        handle.join().unwrap();
+        assert_eq!(last, 5_000);
     }
 }

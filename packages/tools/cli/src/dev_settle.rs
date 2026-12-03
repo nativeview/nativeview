@@ -1,10 +1,77 @@
 //! Settlement evaluation and status/timeout response formatting for [`crate::dev_control`].
 
+use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::dev_control::{ControlResponse, CoordinatorState, HostSummary, WaitForMode};
+use serde::{Deserialize, Serialize};
+
+use crate::dev_control::CoordinatorState;
+use crate::dev_session::CompilerDiagnostic;
 
 pub(crate) const WEB_RELOAD_GRACE: Duration = Duration::from_secs(6);
+
+/// Wait mode for `nve dev wait`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WaitForMode {
+    /// Wait for host acks when at least one host is connected; otherwise return on build completion.
+    #[default]
+    Auto,
+    /// Return as soon as the daemon finishes patching/building (do not wait for host acks).
+    Build,
+    /// Require host acknowledgement (fails fast if zero hosts are connected).
+    Ack,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub(crate) enum ControlRequest {
+    Status,
+    Settle {
+        paths: Vec<PathBuf>,
+        timeout_ms: u64,
+        wait_for: WaitForMode,
+        require_host: bool,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct HostSummary {
+    pub kind: String,
+    pub id: String,
+    pub last_acked_generation: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_acked_wire_seq: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bundle_hash: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct ControlResponse {
+    pub ok: bool,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    pub seq: u64,
+    pub generation: u64,
+    pub tier: String,
+    pub build_ms: u64,
+    pub ack_ms: u64,
+    pub connected_hosts: usize,
+    pub acked_hosts: usize,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<HostSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub watched_roots: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub diagnostics: Vec<CompilerDiagnostic>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hint: Option<String>,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn make_error_resp(
@@ -21,6 +88,8 @@ pub(crate) fn make_error_resp(
     ControlResponse {
         ok: false,
         status: status.to_owned(),
+        pid: None,
+        package: None,
         seq,
         generation,
         tier: tier.to_owned(),
@@ -51,7 +120,7 @@ pub(crate) fn collect_hosts(st: &CoordinatorState) -> Vec<HostSummary> {
         out.push(HostSummary {
             kind: "pair".to_owned(),
             id: format!("pair-{sid}"),
-            last_acked_generation: st.last_cycle.as_ref().map_or(0, |c| c.generation),
+            last_acked_generation: h.last_acked_gen,
             last_acked_wire_seq: Some(h.last_acked_seq),
             bundle_hash: None,
         });
@@ -63,6 +132,24 @@ pub(crate) fn build_status_response(st: &CoordinatorState) -> ControlResponse {
     let hosts = collect_hosts(st);
     let watched_roots = st.watched_roots.iter().map(|r| r.display().to_string()).collect();
     if let Some(ref c) = st.last_cycle {
+        let acked_ws = st
+            .ws_hosts
+            .values()
+            .filter(|h| h.last_acked_gen >= c.generation && h.last_ack_ok)
+            .count();
+        let acked_pair = match c.pair_target_wire_seq {
+            Some(target) => st
+                .pair_hosts
+                .values()
+                .filter(|p| {
+                    p.last_acked_seq >= target
+                        && p.last_ack_status == nve_wire::FRAME_ACK_STATUS_APPLIED
+                })
+                .count(),
+            None if c.pair_done && c.pair_error.is_none() => st.pair_hosts.len(),
+            None => 0,
+        };
+        let acked_hosts = if st.in_flight || !c.ok { 0 } else { acked_ws + acked_pair };
         ControlResponse {
             ok: c.ok && c.pair_error.is_none(),
             status: if st.in_flight {
@@ -73,13 +160,15 @@ pub(crate) fn build_status_response(st: &CoordinatorState) -> ControlResponse {
                 "build_error"
             }
             .to_owned(),
+            pid: Some(st.pid),
+            package: Some(st.package.clone()),
             seq: c.seq,
             generation: c.generation,
             tier: c.tier.clone(),
             build_ms: c.build_ms,
             ack_ms: 0,
             connected_hosts: hosts.len(),
-            acked_hosts: hosts.len(),
+            acked_hosts,
             hosts,
             watched_roots,
             diagnostics: c.diagnostics.clone(),
@@ -90,6 +179,8 @@ pub(crate) fn build_status_response(st: &CoordinatorState) -> ControlResponse {
         ControlResponse {
             ok: true,
             status: "starting".to_owned(),
+            pid: Some(st.pid),
+            package: Some(st.package.clone()),
             seq: 0,
             generation: 0,
             tier: "initial".to_owned(),
@@ -135,6 +226,8 @@ pub(crate) fn evaluate_settled(
         return Some(ControlResponse {
             ok: true,
             status: if cycle.tier == "noop" { "noop" } else { "built" }.to_owned(),
+            pid: None,
+            package: None,
             seq: cycle.seq,
             generation: cycle.generation,
             tier: cycle.tier.clone(),
@@ -182,11 +275,26 @@ pub(crate) fn evaluate_settled(
         ));
     }
 
-    let web_reloading = st
-        .pending_web_reload
-        .is_some_and(|(g, t0)| g == cycle.generation && t0.elapsed() < WEB_RELOAD_GRACE);
+    if let Some(&(cnt, t0)) = st.pending_web_reloads.get(&cycle.generation)
+        && cnt > 0
+    {
+        if t0.elapsed() < WEB_RELOAD_GRACE {
+            return None;
+        }
+        return Some(make_error_resp(
+            "host_disconnected",
+            &cycle.tier,
+            cycle.seq,
+            cycle.generation,
+            cycle.build_ms,
+            hosts,
+            watched_roots,
+            format!("web host did not reconnect after reloading generation {}", cycle.generation),
+            Some("The browser tab closed or threw during reload; check browser console.".to_owned()),
+        ));
+    }
     let total_hosts = st.ws_hosts.len() + st.pair_hosts.len();
-    if total_hosts == 0 && !web_reloading {
+    if total_hosts == 0 {
         if require_host || wait_for == WaitForMode::Ack {
             return Some(make_error_resp(
                 "no_hosts_connected",
@@ -203,6 +311,8 @@ pub(crate) fn evaluate_settled(
         return Some(ControlResponse {
             ok: true,
             status: "built".to_owned(),
+            pid: None,
+            package: None,
             seq: cycle.seq,
             generation: cycle.generation,
             tier: cycle.tier.clone(),
@@ -217,10 +327,6 @@ pub(crate) fn evaluate_settled(
             hint: None,
         });
     }
-    if web_reloading {
-        return None;
-    }
-
     let mut acked = 0usize;
     let mut max_ack_ms = 0u64;
     for (&id, h) in &st.ws_hosts {
@@ -265,8 +371,8 @@ pub(crate) fn evaluate_settled(
                 ));
             }
             acked += 1;
+            max_ack_ms = max_ack_ms.max(p.last_ack_ms);
         }
-        max_ack_ms = max_ack_ms.max(cycle.built_at.elapsed().as_millis() as u64);
     } else {
         acked += st.pair_hosts.len();
     }
@@ -274,6 +380,8 @@ pub(crate) fn evaluate_settled(
     Some(ControlResponse {
         ok: true,
         status: "applied".to_owned(),
+        pid: None,
+        package: None,
         seq: cycle.seq,
         generation: cycle.generation,
         tier: cycle.tier.clone(),

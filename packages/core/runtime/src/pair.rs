@@ -42,6 +42,7 @@ mod enabled {
     pub(crate) struct PairSession {
         host_rpc: Option<PairHostRpcBridge>,
         client: ReconnectingWireClient,
+        surface_id: SurfaceId,
         wake_alive: Arc<AtomicBool>,
         last_rx: u64,
         last_tx: u64,
@@ -100,6 +101,7 @@ mod enabled {
             Ok(Self {
                 host_rpc,
                 client,
+                surface_id,
                 wake_alive,
                 last_rx: 0,
                 last_tx: 0,
@@ -176,12 +178,30 @@ mod enabled {
         /// Flushes any armed `FrameAck` upstream via the lock-free coalescing wire slot.
         #[inline]
         pub(crate) fn flush_pending_ack(&self) {
+            if self.pending_ack_session.load(Ordering::Acquire) == 0 {
+                return;
+            }
             let sid = self.pending_ack_session.swap(0, Ordering::AcqRel);
             if sid != 0 {
                 let seq = self.pending_ack_seq.load(Ordering::Acquire);
                 self.client
                     .send_frame_ack(sid, seq, FRAME_ACK_STATUS_APPLIED);
             }
+        }
+
+        /// Sends a single `Layout` event notifying the paired server of the surface viewport.
+        pub(crate) fn send_viewport_layout(&self, viewport: nve_engine::Viewport) -> bool {
+            let mut batch = EventBatchBuf::with_capacity(1, 0);
+            batch.push_layout(
+                self.surface_id,
+                nve_abi::ROOT_NODE_ID,
+                nve_abi::TimestampUs::ZERO,
+                0.0,
+                0.0,
+                viewport.width,
+                viewport.height,
+            );
+            self.send_events(batch.as_validated())
         }
 
         pub(crate) fn try_recv_event(&self) -> Option<PairInboundEvent> {
@@ -222,12 +242,7 @@ mod enabled {
         }
 
         pub(crate) fn send_events(&self, events: ValidatedEvents<'_>) -> bool {
-            if events.is_empty() || !self.client.is_connected() {
-                return false;
-            }
-            let mut batch = EventBatchBuf::with_capacity(events.len(), events.bytes().len());
-            batch.extend_from_validated(events);
-            self.client.send_events(batch.to_wire_bytes()).is_ok()
+            crate::pair_replica::send_validated_events(&self.client, events)
         }
 
         pub(crate) fn sync_metrics(&mut self, dst: &mut NveRuntimeMetrics) {
@@ -322,6 +337,10 @@ mod disabled {
         pub(crate) fn arm_frame_ack(&self, _session_id: u64, _sequence: u32) {}
 
         pub(crate) fn flush_pending_ack(&self) {}
+
+        pub(crate) fn send_viewport_layout(&self, _viewport: nve_engine::Viewport) -> bool {
+            false
+        }
 
         pub(crate) fn try_recv_event(&self) -> Option<PairInboundEvent> {
             None

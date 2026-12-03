@@ -76,9 +76,9 @@ pub(crate) enum Commands {
     Dev {
         #[command(subcommand)]
         action: Option<DevAction>,
-        /// Crate/package name of the cdylib app to watch and hot-rebuild.
-        #[arg(long, default_value = "nve-studio-workspace")]
-        package: String,
+        /// Crate/package name of the cdylib app to watch and hot-rebuild (defaults to `nve-studio-workspace`).
+        #[arg(long)]
+        package: Option<String>,
         /// Directory(ies) to watch for Rust source changes (repeatable; defaults to transitive workspace path deps of `--package`).
         #[arg(long)]
         watch: Vec<PathBuf>,
@@ -244,8 +244,8 @@ pub(crate) enum DevAction {
         #[arg(long, default_value_t = 30_000)]
         timeout_ms: u64,
         /// Settlement condition: `auto` (wait for connected hosts, else build), `build`, or `ack`.
-        #[arg(long, default_value = "auto")]
-        wait_for: String,
+        #[arg(long, value_enum, default_value_t = dev_control::WaitForMode::Auto)]
+        wait_for: dev_control::WaitForMode,
         /// Fail fast with exit code 2 if zero hosts are connected.
         #[arg(long, default_value_t = false)]
         require_host: bool,
@@ -298,24 +298,15 @@ fn main() {
                 require_host,
                 json,
             }) => {
-                let meta = cargo_env::load_cargo_metadata(None).ok();
-                let repo_root = cargo_env::workspace_root_from_meta(meta.as_ref());
-                let target_dir = meta
-                    .as_ref()
-                    .map(|m| m.target_directory.clone())
-                    .unwrap_or_else(|| cargo_env::resolve_cargo_target_dir_or_fallback(&repo_root));
-                let mode = match wait_for.as_str() {
-                    "build" => dev_control::WaitForMode::Build,
-                    "ack" => dev_control::WaitForMode::Ack,
-                    _ => dev_control::WaitForMode::Auto,
-                };
+                let (repo_root, target_dir) = resolve_dev_client_workspace_dirs();
+                let eff_pkg = wait_pkg.as_deref().or(package.as_deref());
                 let code = dev_wait::run_dev_wait(
                     &target_dir,
                     &repo_root,
-                    wait_pkg.as_deref(),
+                    eff_pkg,
                     paths,
                     timeout_ms,
-                    mode,
+                    wait_for,
                     require_host,
                     json,
                 );
@@ -327,24 +318,15 @@ fn main() {
                 package: status_pkg,
                 json,
             }) => {
-                let meta = cargo_env::load_cargo_metadata(None).ok();
-                let repo_root = cargo_env::workspace_root_from_meta(meta.as_ref());
-                let target_dir = meta
-                    .as_ref()
-                    .map(|m| m.target_directory.clone())
-                    .unwrap_or_else(|| cargo_env::resolve_cargo_target_dir_or_fallback(&repo_root));
-                let code = dev_wait::run_dev_status(
-                    &target_dir,
-                    &repo_root,
-                    status_pkg.as_deref(),
-                    json,
-                );
+                let (repo_root, target_dir) = resolve_dev_client_workspace_dirs();
+                let eff_pkg = status_pkg.as_deref().or(package.as_deref());
+                let code = dev_wait::run_dev_status(&target_dir, &repo_root, eff_pkg, json);
                 if code != 0 {
                     std::process::exit(code);
                 }
             }
             None => dev::cmd_dev(DevOptions {
-                package,
+                package: package.unwrap_or_else(|| "nve-studio-workspace".to_owned()),
                 watch,
                 host,
                 port,
@@ -428,6 +410,19 @@ fn main() {
             env_hash,
         }),
     }
+}
+
+fn resolve_dev_client_workspace_dirs() -> (PathBuf, PathBuf) {
+    if let Some(fast) = dev_session::fast_workspace_and_target_dir() {
+        return fast;
+    }
+    let meta = cargo_env::load_cargo_metadata(None).ok();
+    let repo_root = cargo_env::workspace_root_from_meta(meta.as_ref());
+    let target_dir = meta
+        .as_ref()
+        .map(|m| m.target_directory.clone())
+        .unwrap_or_else(|| cargo_env::resolve_cargo_target_dir_or_fallback(&repo_root));
+    (repo_root, target_dir)
 }
 
 #[cfg(test)]

@@ -52,7 +52,9 @@ fn visible_paired_surface_acks_strictly_on_scene_release() {
         "visible runtime must apply paired keyframe"
     );
 
-    // Strictly BEFORE scene_acquire + release: no FrameAck should have been emitted yet!
+    // Strictly BEFORE scene_acquire + release — even after an extra idle `!changed` tick —
+    // no FrameAck should have been emitted yet!
+    assert!(!rt.tick(0.016).unwrap());
     assert!(
         next_frame_ack(&server, Duration::from_millis(80)).is_none(),
         "FrameAck must not fire before the host acquires and releases the reconciled scene"
@@ -121,15 +123,21 @@ fn headless_paired_surface_acks_immediately_in_tick() {
     server
         .broadcast_command_delta(12, b"CORRUPT_NVE2_PAYLOAD")
         .unwrap();
-    let _ = wait_until(Duration::from_secs(2), || {
-        let _ = rt.tick(0.016);
-        server
-            .try_recv_inbound()
-            .is_some_and(|m| m.frame.kind == NveWireKind::FrameAck && {
-                decode_frame_ack_payload(&m.frame.payload)
-                    .is_ok_and(|(s, st)| s == 12 && st == FRAME_ACK_STATUS_DECODE_ERROR)
-            })
-    });
+    assert!(
+        wait_until(Duration::from_secs(2), || {
+            let _ = rt.tick(0.016);
+            while let Some(m) = server.try_recv_inbound() {
+                if m.frame.kind == NveWireKind::FrameAck
+                    && decode_frame_ack_payload(&m.frame.payload)
+                        .is_ok_and(|(s, st)| s == 12 && st == FRAME_ACK_STATUS_DECODE_ERROR)
+                {
+                    return true;
+                }
+            }
+            false
+        }),
+        "corrupt delta must emit FrameAck(12, DECODE_ERROR)"
+    );
 
     let resync_kf = encode_scene("Resynced Headless");
     server.broadcast_scene_keyframe(13, &resync_kf).unwrap();

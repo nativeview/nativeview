@@ -26,6 +26,7 @@ pub(crate) struct CargoPackageInfo {
     pub cdylib_name: Option<String>,
     pub bin_names: Vec<String>,
     pub features: Vec<String>,
+    pub path_deps: Vec<PathBuf>,
 }
 
 impl CargoPackageInfo {
@@ -178,35 +179,27 @@ pub(crate) fn parse_cargo_metadata(stdout: &[u8]) -> Result<CargoMetadata, Strin
                 .map(|obj| obj.keys().cloned().collect())
                 .unwrap_or_default();
             features.sort();
+            let path_deps: Vec<PathBuf> = pkg
+                .get("dependencies")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|d| d.get("kind").and_then(serde_json::Value::as_str) != Some("dev"))
+                .filter_map(|d| d.get("path").and_then(serde_json::Value::as_str).map(PathBuf::from))
+                .collect();
 
-            let mut cdylib_name = None;
-            let mut bin_names = Vec::new();
-            if let Some(targets) = pkg.get("targets").and_then(serde_json::Value::as_array) {
-                for target in targets {
-                    let Some(tname) = target.get("name").and_then(serde_json::Value::as_str) else {
-                        continue;
-                    };
-                    let Some(kinds) = target.get("kind").and_then(serde_json::Value::as_array)
-                    else {
-                        continue;
-                    };
-                    for kind in kinds.iter().filter_map(serde_json::Value::as_str) {
-                        if kind == "cdylib" && cdylib_name.is_none() {
-                            cdylib_name = Some(tname.replace('-', "_"));
-                        } else if kind == "bin" {
-                            bin_names.push(tname.to_owned());
-                        }
-                    }
+            let (mut cdylib_name, mut bin_names) = (None, Vec::new());
+            for target in pkg.get("targets").and_then(serde_json::Value::as_array).into_iter().flatten() {
+                let (Some(tname), Some(kinds)) = (
+                    target.get("name").and_then(serde_json::Value::as_str),
+                    target.get("kind").and_then(serde_json::Value::as_array),
+                ) else { continue };
+                for kind in kinds.iter().filter_map(serde_json::Value::as_str) {
+                    if kind == "cdylib" && cdylib_name.is_none() { cdylib_name = Some(tname.replace('-', "_")); }
+                    else if kind == "bin" { bin_names.push(tname.to_owned()); }
                 }
             }
-            packages.push(CargoPackageInfo {
-                id,
-                name: name.to_owned(),
-                manifest_path,
-                cdylib_name,
-                bin_names,
-                features,
-            });
+            packages.push(CargoPackageInfo { id, name: name.to_owned(), manifest_path, cdylib_name, bin_names, features, path_deps });
         }
     }
 

@@ -45,7 +45,14 @@ fn recv_non_ack_inbound(
     while Instant::now() < deadline {
         let remaining = deadline.saturating_duration_since(Instant::now());
         match server.recv_inbound_timeout(remaining) {
-            Some(msg) if msg.frame.kind == NveWireKind::FrameAck => continue,
+            Some(msg)
+                if matches!(
+                    msg.frame.kind,
+                    NveWireKind::FrameAck | NveWireKind::EventBatch
+                ) =>
+            {
+                continue;
+            }
             other => return other,
         }
     }

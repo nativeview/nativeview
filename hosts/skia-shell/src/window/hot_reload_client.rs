@@ -73,22 +73,38 @@ impl HotReloadClient {
 }
 
 impl<A: super::DesktopApp> super::session::DesktopSession<A> {
-    /// Processes a 2-tier hot-reload message from `nve dev` and returns `true` when the frame
-    /// buffer was updated and should be presented.
+    /// Processes a 2-tier hot-reload message from `nve dev` and returns `true` when the app
+    /// state / frame changed (for `TemplatePatch`: whether any template actually matched).
+    #[cfg(test)]
     pub fn handle_hot_patch(&mut self, msg: HotPatchMsg) -> Result<bool, super::DesktopHostError> {
-        match &msg {
+        self.handle_hot_patch_ref(&msg, None)
+    }
+
+    pub(crate) fn handle_hot_patch_ref(
+        &mut self,
+        msg: &HotPatchMsg,
+        encoded: Option<&[u8]>,
+    ) -> Result<bool, super::DesktopHostError> {
+        match msg {
             HotPatchMsg::TemplatePatch { generation, .. } => {
-                let bytes = msg
-                    .to_bytes()
-                    .map_err(|e| super::DesktopHostError::Reload(e.to_string()))?;
-                let changed = self.app.apply_hot_patch(&bytes);
+                let owned;
+                let bytes = match encoded {
+                    Some(b) => b,
+                    None => {
+                        owned = msg
+                            .to_bytes()
+                            .map_err(|e| super::DesktopHostError::Reload(e.to_string()))?;
+                        &owned
+                    }
+                };
+                let changed = self.app.apply_hot_patch(bytes);
                 self.status_banner = Some(format!("Tier-1 patch gen #{generation}"));
                 if changed {
                     self.render_and_rasterize()?;
                 } else {
                     self.rasterize_current();
                 }
-                Ok(true)
+                Ok(changed)
             }
             HotPatchMsg::DylibReload {
                 generation,
@@ -106,25 +122,9 @@ impl<A: super::DesktopApp> super::session::DesktopSession<A> {
                         return Err(err);
                     }
                 };
-                let prev_inspector = self.inspector_flags();
                 match self.app.reload(&resolved, self.surface_id) {
                     Ok(new_gen) => {
-                        self.replica = super::session::new_shell_skia_replica_with_layout(
-                            self.surface_id,
-                            self.viewport,
-                            layout,
-                        );
-                        self.rebind_camera_preview_hub();
-                        if prev_inspector.is_enabled() {
-                            self.inspector
-                                .set_flags(self.replica.backend_mut(), prev_inspector);
-                        }
-                        self.drag = super::drag::DragSession::default();
-                        self.store_generation = self.store_generation.wrapping_add(1).max(1);
-                        self.a11y_synced_wire_frame = 0;
-                        self.a11y_dirty_nodes.clear();
-                        self.a11y_needs_full_sync = false;
-                        self.last_frame_bytes.clear();
+                        self.reset_replica_after_reload(layout);
                         let swap_ms = t0.elapsed().as_millis();
                         self.status_banner = Some(format!(
                             "Hot reload gen #{new_gen} (build {build_ms}ms, swap {swap_ms}ms)"
@@ -167,21 +167,8 @@ impl<A: super::DesktopApp> super::session::DesktopSession<A> {
     ) -> Result<bool, super::DesktopHostError> {
         let t0 = Instant::now();
         let layout = self.layout_choice.build_layout_engine()?;
-        let prev_inspector = self.inspector_flags();
         let new_gen = self.app.reload_from_module(new_module)?;
-        self.replica =
-            super::session::new_shell_skia_replica_with_layout(self.surface_id, self.viewport, layout);
-        self.rebind_camera_preview_hub();
-        if prev_inspector.is_enabled() {
-            self.inspector
-                .set_flags(self.replica.backend_mut(), prev_inspector);
-        }
-        self.drag = super::drag::DragSession::default();
-        self.store_generation = self.store_generation.wrapping_add(1).max(1);
-        self.a11y_synced_wire_frame = 0;
-        self.a11y_dirty_nodes.clear();
-        self.a11y_needs_full_sync = false;
-        self.last_frame_bytes.clear();
+        self.reset_replica_after_reload(layout);
         let swap_ms = t0.elapsed().as_millis();
         self.status_banner = Some(format!(
             "Hot reload gen #{new_gen} (build {build_ms}ms, swap {swap_ms}ms, srv #{generation})"
@@ -193,8 +180,21 @@ impl<A: super::DesktopApp> super::session::DesktopSession<A> {
         }
         Ok(true)
     }
+
+    fn reset_replica_after_reload(&mut self, layout: nve_layout::DynLayoutEngine) {
+        let prev_inspector = self.inspector_flags();
+        self.replica =
+            super::session::new_shell_skia_replica_with_layout(self.surface_id, self.viewport, layout);
+        self.rebind_camera_preview_hub();
+        if prev_inspector.is_enabled() {
+            self.inspector.set_flags(self.replica.backend_mut(), prev_inspector);
+        }
+        self.drag = super::drag::DragSession::default();
+        self.store_generation = self.store_generation.wrapping_add(1).max(1);
+        self.a11y_synced_wire_frame = 0;
+        self.a11y_dirty_nodes.clear();
+        self.a11y_needs_full_sync = false;
+        self.last_frame_bytes.clear();
+    }
 }
 
-pub(crate) fn resolve_reload_dylib_path(dylib_path: &str) -> PathBuf {
-    resolve_dylib_path(dylib_path)
-}

@@ -313,10 +313,8 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 }
             }
             AppSceneCommand::HibernateSurface { surface_id } => {
-                if let Some(wid) = self.window_id_for_surface(surface_id)
-                    && let Some(sw) = self.windows.get_mut(&wid)
-                {
-                    sw.hibernate();
+                if let Some(wid) = self.window_id_for_surface(surface_id) {
+                    self.hibernate_window(wid);
                 }
             }
             AppSceneCommand::CloseSurface { closed_ids, .. } => {
@@ -356,15 +354,15 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             }
             AppSceneCommand::SetSceneState { surface_id, state } => {
                 let ws = scene_state_to_window_state(state);
-                if let Some(wid) = self.window_id_for_surface(surface_id)
-                    && let Some(sw) = self.windows.get_mut(&wid)
-                {
+                if let Some(wid) = self.window_id_for_surface(surface_id) {
                     if state == SceneState::Hibernated {
-                        sw.hibernate();
-                    } else if sw.hibernated && state == SceneState::Normal {
-                        sw.wake_from_hibernation();
-                    } else {
-                        apply_window_state(&sw.window, ws);
+                        self.hibernate_window(wid);
+                    } else if let Some(sw) = self.windows.get_mut(&wid) {
+                        if sw.hibernated && state == SceneState::Normal {
+                            sw.wake_from_hibernation();
+                        } else {
+                            apply_window_state(&sw.window, ws);
+                        }
                     }
                 }
             }

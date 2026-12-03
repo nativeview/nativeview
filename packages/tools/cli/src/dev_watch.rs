@@ -52,25 +52,27 @@ pub(crate) fn default_watch_dir_for_package_in(
 pub(crate) fn resolve_watch_roots(
     explicit: &[PathBuf],
     meta: Option<&CargoMetadata>,
-    repo_root: &Path,
     package: &str,
 ) -> Vec<PathBuf> {
-    if !explicit.is_empty() {
-        return explicit.to_vec();
-    }
-    let dep_roots = cargo_diag::workspace_dep_watch_roots(repo_root, package);
-    if !dep_roots.is_empty() {
-        return dep_roots;
-    }
-    vec![default_watch_dir_for_package_in(meta, package)]
-}
-
-pub(crate) fn ws_url_for_port(port: u16) -> String {
-    format!("ws://127.0.0.1:{port}")
+    let raw = if !explicit.is_empty() {
+        explicit.to_vec()
+    } else if let Some(m) = meta {
+        let dep_roots = cargo_diag::workspace_dep_watch_roots_from_meta(m, package);
+        if !dep_roots.is_empty() {
+            dep_roots
+        } else {
+            vec![default_watch_dir_for_package_in(Some(m), package)]
+        }
+    } else {
+        vec![default_watch_dir_for_package_in(None, package)]
+    };
+    raw.into_iter()
+        .map(|p| rsx_diff::cache::canonicalize_preserving_missing(&p))
+        .collect()
 }
 
 pub(crate) fn ws_bind_addr(host: &str, port: u16) -> String {
-    format!("{host}:{port}")
+    crate::pair::pair_format::format_bind_addr(host, port)
 }
 
 /// `nve dev` serves `hosts/web-shell`. A bare `/` or `/index.html` (no `ws`, `dev`, `pair` or
@@ -105,7 +107,10 @@ fn host_without_port(host: &str) -> &str {
 }
 
 pub(crate) fn should_trigger_rebuild(kind: &notify::EventKind) -> bool {
-    matches!(kind, notify::EventKind::Any) || kind.is_modify() || kind.is_create()
+    matches!(kind, notify::EventKind::Any)
+        || kind.is_modify()
+        || kind.is_create()
+        || kind.is_remove()
 }
 
 pub(crate) fn is_relevant_source_path(path: &Path) -> bool {
@@ -135,8 +140,11 @@ pub(crate) fn collect_relevant_paths(event: &notify::Event, out: &mut Vec<PathBu
         return;
     }
     for p in &event.paths {
-        if is_relevant_source_path(p) && !out.contains(p) {
-            out.push(p.clone());
+        if is_relevant_source_path(p) {
+            let canon = rsx_diff::cache::canonicalize_preserving_missing(p);
+            if !out.contains(&canon) {
+                out.push(canon);
+            }
         }
     }
 }
@@ -159,32 +167,21 @@ pub(crate) fn classify_watch_changes(
     if changed_paths.is_empty() {
         return (Vec::new(), Some("unspecified path event".into()));
     }
-    let mut tier1_patches = Vec::new();
-    let mut typed_changes = Vec::new();
-    for path in changed_paths {
-        match std::fs::read_to_string(path) {
-            Ok(new_src) => match rsx_cache.diff_file(path, &new_src, next_generation) {
-                rsx_diff::DiffOutcome::NoOp => {}
-                rsx_diff::DiffOutcome::Tier1Patch { patch, messages } => {
-                    let file = path.display();
-                    typed_changes.extend(patch.attr_changes.iter().map(|c| format!("{file}: {c}")));
-                    typed_changes.extend(patch.text_changes.iter().map(|c| format!("{file}: {c}")));
-                    tier1_patches.push((path.clone(), messages));
+    match rsx_cache.classify_batch(changed_paths, next_generation) {
+        Ok(batch) => {
+            let mut tier1_patches = Vec::with_capacity(batch.len());
+            for (path, patch, messages) in batch {
+                let file = path.display();
+                for c in &patch.attr_changes {
+                    println!("[tier-1] {file}: {c}");
                 }
-                rsx_diff::DiffOutcome::RequireTier2Rebuild { reason } => {
-                    return (Vec::new(), Some(reason));
+                for c in &patch.text_changes {
+                    println!("[tier-1] {file}: {c}");
                 }
-            },
-            Err(err) => {
-                return (
-                    Vec::new(),
-                    Some(format!("could not read {}: {err}", path.display())),
-                );
+                tier1_patches.push((path, messages));
             }
+            (tier1_patches, None)
         }
+        Err(reason) => (Vec::new(), Some(reason)),
     }
-    for change in typed_changes {
-        println!("[tier-1] {change}");
-    }
-    (tier1_patches, None)
 }

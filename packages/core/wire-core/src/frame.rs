@@ -85,6 +85,10 @@ pub enum NveWireKind {
 /// Fixed payload length of [`NveWireKind::FrameAck`] (`u32 LE acked_sequence` + `u8 status`).
 pub const FRAME_ACK_PAYLOAD_LEN: usize = 5;
 
+/// Total wire frame length of an XXH64-checksummed [`NveWireKind::FrameAck`] frame (`16 + 5 + 8`).
+pub const FRAME_ACK_WIRE_LEN: usize =
+    NVE_WIRE_HEADER_SIZE + FRAME_ACK_PAYLOAD_LEN + NVE_WIRE_TRAILER_SIZE;
+
 /// [`NveWireKind::FrameAck`] status: remote frame decoded, laid out, and reconciled by host.
 pub const FRAME_ACK_STATUS_APPLIED: u8 = 0;
 
@@ -98,6 +102,30 @@ pub const fn encode_frame_ack_payload(acked_sequence: u32, status: u8) -> [u8; F
     [seq[0], seq[1], seq[2], seq[3], status]
 }
 
+/// Encodes a complete XXH64-checksummed [`NveWireKind::FrameAck`] wire frame onto the stack
+/// (`FRAME_ACK_WIRE_LEN` bytes, zero heap allocations).
+#[inline]
+pub fn encode_frame_ack_frame(
+    sequence: u32,
+    acked_sequence: u32,
+    status: u8,
+) -> Result<[u8; FRAME_ACK_WIRE_LEN], NveWireError> {
+    if status > FRAME_ACK_STATUS_DECODE_ERROR {
+        return Err(NveWireError::InvalidPayload("invalid FrameAck status"));
+    }
+    let payload = encode_frame_ack_payload(acked_sequence, status);
+    let header = NveWireHeader {
+        channel: NveWireChannel::Control,
+        kind: NveWireKind::FrameAck,
+        flags: NVE_WIRE_FLAG_XXH64,
+        sequence,
+        payload_len: FRAME_ACK_PAYLOAD_LEN as u32,
+    };
+    let mut buf = [0u8; FRAME_ACK_WIRE_LEN];
+    encode_wire_frame_into_slice(header, &payload, &mut buf)?;
+    Ok(buf)
+}
+
 /// Decodes a [`NveWireKind::FrameAck`] payload into `(acked_sequence, status)`.
 #[inline]
 pub fn decode_frame_ack_payload(payload: &[u8]) -> Result<(u32, u8), NveWireError> {
@@ -106,8 +134,12 @@ pub fn decode_frame_ack_payload(payload: &[u8]) -> Result<(u32, u8), NveWireErro
             "FrameAck payload must be exactly 5 bytes",
         ));
     }
+    let status = payload[4];
+    if status > FRAME_ACK_STATUS_DECODE_ERROR {
+        return Err(NveWireError::InvalidPayload("invalid FrameAck status"));
+    }
     let seq = u32::from_le_bytes([payload[0], payload[1], payload[2], payload[3]]);
-    Ok((seq, payload[4]))
+    Ok((seq, status))
 }
 
 impl NveWireKind {

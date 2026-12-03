@@ -170,6 +170,7 @@ mod tests {
             cdylib_name: None,
             bin_names: bins.iter().map(|s| (*s).to_owned()).collect(),
             features: features.iter().map(|s| (*s).to_owned()).collect(),
+            path_deps: Vec::new(),
         }
     }
 

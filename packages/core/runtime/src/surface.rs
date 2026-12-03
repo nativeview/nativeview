@@ -331,17 +331,7 @@ impl SurfaceRuntime {
             if changed {
                 inner.state.needs_publish = true;
                 if let Some(ref pair) = inner.pair {
-                    let mut batch = nve_abi::EventBatchBuf::with_capacity(1, 0);
-                    batch.push_layout(
-                        self.core.surface_id,
-                        nve_abi::ROOT_NODE_ID,
-                        nve_abi::TimestampUs::ZERO,
-                        0.0,
-                        0.0,
-                        viewport.width,
-                        viewport.height,
-                    );
-                    let _ = pair.send_events(batch.as_validated());
+                    pair.send_viewport_layout(viewport);
                 }
             }
             Ok(changed)

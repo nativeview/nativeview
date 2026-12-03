@@ -17,6 +17,18 @@ use crate::pair_rpc::PairHostRpcBridge;
 
 const MAX_PENDING_REMOTE_FRAMES: usize = 256;
 
+pub(crate) fn send_validated_events(
+    client: &ReconnectingWireClient,
+    events: ValidatedEvents<'_>,
+) -> bool {
+    if events.is_empty() || !client.is_connected() {
+        return false;
+    }
+    let mut buf = EventBatchBuf::with_capacity(events.len(), events.bytes().len());
+    buf.extend_from_validated(events);
+    client.send_events(buf.to_wire_bytes()).is_ok()
+}
+
 #[repr(transparent)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 struct WireSessionEpoch(u64);
@@ -153,12 +165,7 @@ impl PairReplicaClient {
     }
 
     pub fn send_events(&self, events: ValidatedEvents<'_>) -> bool {
-        if events.is_empty() || !self.client.is_connected() {
-            return false;
-        }
-        let mut buf = EventBatchBuf::with_capacity(events.len(), events.bytes().len());
-        buf.extend_from_validated(events);
-        self.client.send_events(buf.to_wire_bytes()).is_ok()
+        send_validated_events(&self.client, events)
     }
 
     fn ingest_item(&mut self, item: WireInboundItem) -> Option<u32> {
@@ -177,6 +184,7 @@ impl PairReplicaClient {
             }
             WireInboundItem::Overflowed { session_id } => {
                 self.pending_frames.clear();
+                self.pending_ack = None;
                 let client = &self.client;
                 self.resync
                     .on_overflowed(session_id, || client.request_keyframe().is_ok());
@@ -203,6 +211,7 @@ impl PairReplicaClient {
                     self.pending_frames.clear();
                 } else if self.pending_frames.len() >= MAX_PENDING_REMOTE_FRAMES {
                     self.pending_frames.clear();
+                    self.pending_ack = None;
                     let client = &self.client;
                     self.resync
                         .on_overflowed(session_id, || client.request_keyframe().is_ok());

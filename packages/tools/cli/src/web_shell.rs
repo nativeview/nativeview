@@ -319,7 +319,7 @@ pub(crate) fn stage_web_shell_dev_bundle(
     })
 }
 
-fn atomic_replace_file(src: &Path, dst: &Path) -> Result<(), String> {
+pub(crate) fn atomic_replace_file(src: &Path, dst: &Path) -> Result<(), String> {
     if let Err(first_err) = fs::rename(src, dst) {
         #[cfg(windows)]
         if dst.exists() {

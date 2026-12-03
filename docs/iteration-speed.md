@@ -25,8 +25,9 @@ cargo nve dev --package nve-studio-workspace --pair --auto-ports   # or add --sk
 # Inspect live endpoints, pair URI, events.jsonl path, and connected hosts
 cargo nve dev status --json
 
-# After saving an edit, block until compiled AND acknowledged by connected hosts (exit 0=applied, 1=error, 2=timeout/outside-watch)
-cargo nve dev wait examples/studio-workspace/src/lib.rs --json
+# After saving an edit, block until compiled AND acknowledged by connected hosts
+# (add `--require-host` to fail fast if 0 hosts are attached; exit 0=applied/built/noop, 1=build/host error, 2=timeout/not_running/no_hosts_connected/outside_watch_roots)
+cargo nve dev wait examples/studio-workspace/src/lib.rs --require-host --json
 ```
 
 **When hot reload covers an edit vs when to rebuild:**

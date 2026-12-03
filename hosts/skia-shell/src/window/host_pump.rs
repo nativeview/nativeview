@@ -5,7 +5,7 @@ use std::time::Instant;
 use nve_engine::{HotPatchMsg, NveAppModule};
 use winit::window::WindowId;
 
-use super::hot_reload_client::{resolve_reload_dylib_path, HotReloadClient};
+use super::hot_reload_client::{resolve_dylib_path, HotReloadClient};
 use super::multi_window::{SurfaceWindow, WindowPresenter};
 use super::session::DesktopSession;
 use super::window_host::DesktopWindowHost;
@@ -91,10 +91,21 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
     }
 
     pub(crate) fn flush_all_pending_reload_acks(&mut self) {
+        for sw in self.windows.values_mut() {
+            sw.session.app_mut().ack_presented_frame();
+        }
         let hr = self.hot_reload.as_ref();
         self.pending_reload_acks.flush_all(|g, a, ms| {
             Self::emit_reload_ack(hr, g, true, a, ms, String::new());
         });
+    }
+
+    pub(crate) fn hibernate_window(&mut self, window_id: WindowId) {
+        if let Some(sw) = self.windows.get_mut(&window_id) {
+            sw.hibernate();
+            sw.session.app_mut().ack_presented_frame();
+        }
+        self.complete_reload_ack_for_window(window_id);
     }
 
     pub(crate) fn process_pending_hot_patches(&mut self) {
@@ -118,7 +129,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
             } = msg
                 && let Some(shared) = self.shared_module.clone()
             {
-                let resolved = resolve_reload_dylib_path(dylib_path);
+                let resolved = resolve_dylib_path(dylib_path);
                 let next_gen = shared
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
@@ -178,17 +189,21 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 HotPatchMsg::TemplatePatch { generation, .. } | HotPatchMsg::DylibReload { generation, .. } => Some(*generation),
                 _ => None,
             };
+            let encoded = matches!(msg, HotPatchMsg::TemplatePatch { .. })
+                .then(|| msg.to_bytes().ok())
+                .flatten();
             let mut first_err: Option<String> = None;
             let mut any_updated = false;
             for session in self.headless_surfaces.values_mut() {
-                match session.handle_hot_patch(msg.clone()) {
+                match session.handle_hot_patch_ref(msg, encoded.as_deref()) {
                     Ok(u) => any_updated |= u,
                     Err(err) if first_err.is_none() => first_err = Some(err.to_string()),
                     Err(_) => {}
                 }
             }
+            let force_redraw = matches!(msg, HotPatchMsg::TemplatePatch { .. } | HotPatchMsg::DevStatus { .. });
             for sw in self.windows.values_mut() {
-                let updated = match sw.session.handle_hot_patch(msg.clone()) {
+                let updated = match sw.session.handle_hot_patch_ref(msg, encoded.as_deref()) {
                     Ok(updated) => updated,
                     Err(err) => {
                         eprintln!("[nve-skia-shell] {err}");
@@ -200,7 +215,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.sync_title();
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                if updated { sw.request_redraw(); }
+                if updated || force_redraw { sw.request_redraw(); }
             }
             if let Some(generation) = ack_gen {
                 if let Some(detail) = first_err {
@@ -343,7 +358,7 @@ impl<A: DesktopApp> DesktopWindowHost<A> {
                 sw.sync_title();
                 sw.sync_ime_state();
                 sw.sync_a11y_state(false);
-                if sw.occluded {
+                if sw.occluded || matches!(sw.presenter, WindowPresenter::Vacant) {
                     sw.session.app_mut().ack_presented_frame();
                 } else {
                     sw.request_redraw();

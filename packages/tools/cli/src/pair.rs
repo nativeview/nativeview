@@ -3,7 +3,7 @@
 //! `KeyframeRequest` snapshot recovery, and binary bidirectional `EventBatch` ingestion.
 
 #[path = "pair_format.rs"]
-mod pair_format;
+pub(crate) mod pair_format;
 
 use std::io::Write as _;
 use std::net::{SocketAddr, ToSocketAddrs};
@@ -47,7 +47,7 @@ pub(crate) struct PairOptions {
 
 #[derive(Debug, Clone)]
 pub(crate) enum PairControlMsg {
-    Tier1Patch { generation: u64, bytes: Vec<u8> },
+    Tier1Batch { generation: u64, patches: Vec<Vec<u8>> },
     DylibReload { generation: u64, path: PathBuf },
     Shutdown,
 }
@@ -310,37 +310,72 @@ impl<A: PairedApp> PairSession<A> {
         if let Some(rx) = control_rx {
             while let Ok(msg) = rx.try_recv() {
                 match msg {
-                    PairControlMsg::Tier1Patch { generation, bytes } => {
-                        let applied = self.app.apply_hot_patch(&bytes);
-                        let wire_seq = if applied && self.render_and_broadcast(true).unwrap_or(false)
-                        {
-                            outcome.frames_broadcast += 1;
-                            Some(self.frame_id.raw() as u32)
-                        } else {
-                            None
-                        };
-                        if let Some(ref tx) = self.daemon_tx {
-                            let _ = tx.send(PairDaemonEvent::ReloadApplied { generation, wire_seq });
+                    PairControlMsg::Tier1Batch { generation, patches } => {
+                        let mut any_applied = false;
+                        for bytes in &patches {
+                            any_applied |= self.app.apply_hot_patch(bytes);
                         }
-                    }
-                    PairControlMsg::DylibReload { generation, path } => match self.app.reload(&path) {
-                        Ok(_) => {
-                            let wire_seq = if self
-                                .render_and_broadcast_with_kind(true, true)
-                                .unwrap_or(false)
-                            {
-                                outcome.frames_broadcast += 1;
-                                Some(self.frame_id.raw() as u32)
-                            } else {
-                                None
-                            };
+                        if !any_applied {
                             if let Some(ref tx) = self.daemon_tx {
                                 let _ = tx.send(PairDaemonEvent::ReloadApplied {
                                     generation,
-                                    wire_seq,
+                                    wire_seq: None,
                                 });
                             }
+                        } else {
+                            match self.render_and_broadcast(true) {
+                                Ok(broadcasted) => {
+                                    let wire_seq = if broadcasted {
+                                        outcome.frames_broadcast += 1;
+                                        Some(self.frame_id.raw() as u32)
+                                    } else {
+                                        None
+                                    };
+                                    if let Some(ref tx) = self.daemon_tx {
+                                        let _ = tx.send(PairDaemonEvent::ReloadApplied {
+                                            generation,
+                                            wire_seq,
+                                        });
+                                    }
+                                }
+                                Err(err) => {
+                                    eprintln!("[pair] tier-1 broadcast error: {err}");
+                                    if let Some(ref tx) = self.daemon_tx {
+                                        let _ = tx.send(PairDaemonEvent::ReloadFailed {
+                                            generation,
+                                            error: err,
+                                        });
+                                    }
+                                }
+                            }
                         }
+                    }
+                    PairControlMsg::DylibReload { generation, path } => match self.app.reload(&path) {
+                        Ok(_) => match self.render_and_broadcast_with_kind(true, true) {
+                            Ok(broadcasted) => {
+                                let wire_seq = if broadcasted {
+                                    outcome.frames_broadcast += 1;
+                                    Some(self.frame_id.raw() as u32)
+                                } else {
+                                    None
+                                };
+                                if let Some(ref tx) = self.daemon_tx {
+                                    let _ = tx.send(PairDaemonEvent::ReloadApplied {
+                                        generation,
+                                        wire_seq,
+                                    });
+                                }
+                            }
+                            Err(err) => {
+                                eprintln!("[pair] reload broadcast error: {err}");
+                                if let Some(ref tx) = self.daemon_tx {
+                                    let _ = tx.send(PairDaemonEvent::ReloadFailed {
+                                        generation,
+                                        error: err,
+                                    });
+                                }
+                            }
+                        },
                         Err(err) => {
                             eprintln!("[pair] reload error: {err}");
                             if let Some(ref tx) = self.daemon_tx {

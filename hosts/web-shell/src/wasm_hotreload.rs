@@ -74,7 +74,19 @@ pub(crate) fn connect_hot_reload(
         let t0 = browser_now_ms();
         let bytes = nve_extract_binary_message(&ev.data());
         let Some(session) = (!bytes.is_empty()).then(|| session.upgrade()).flatten() else { return };
-        let res = session.borrow_mut().handle_hot_patch_frame(&bytes);
+        let (msg_gen, res) = match HotPatchMsg::from_bytes(&bytes) {
+            Ok(msg) => {
+                let g = match &msg {
+                    HotPatchMsg::TemplatePatch { generation, .. } | HotPatchMsg::DylibReload { generation, .. } => *generation,
+                    _ => 0,
+                };
+                match session.try_borrow_mut() {
+                    Ok(mut s) => (g, s.handle_hot_patch(msg)),
+                    Err(_) => (g, Err("web session busy (re-entrant hot patch)".into())),
+                }
+            }
+            Err(e) => (0, Err(format!("invalid NVE_HOT_PATCH frame: {e}"))),
+        };
         let applied_ms = (browser_now_ms() - t0).max(0.0).round() as u64;
         match res {
             Ok(HotReloadAction::TemplatePatched { generation, mutations, .. }) => {
@@ -96,7 +108,7 @@ pub(crate) fn connect_hot_reload(
             Ok(HotReloadAction::DevStatus { .. }) => {}
             Err(detail) => {
                 web_sys::console::warn_1(&JsValue::from_str(&format!("[NVE HotReload] {detail}")));
-                send_msg(&ws_msg, &HotPatchMsg::ReloadAck { generation: 0, ok: false, applied: false, applied_ms, detail });
+                send_msg(&ws_msg, &HotPatchMsg::ReloadAck { generation: msg_gen, ok: false, applied: false, applied_ms, detail });
             }
         }
     });

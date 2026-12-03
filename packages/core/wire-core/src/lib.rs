@@ -16,12 +16,13 @@ mod tests;
 pub mod uri;
 
 pub use frame::{
-    decode_frame_ack_payload, encode_frame_ack_payload, encode_wire_frame_into_slice,
-    encode_wire_frame_into_vec, NveWireChannel, NveWireError, NveWireFrame, NveWireFrameRef,
-    NveWireHeader, NveWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES, FRAME_ACK_PAYLOAD_LEN,
-    FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR, MAX_WIRE_FRAME_BYTES,
-    NVE_WIRE_FLAG_DATAGRAM, NVE_WIRE_FLAG_XXH64, NVE_WIRE_HEADER_SIZE, NVE_WIRE_MAGIC,
-    NVE_WIRE_TRAILER_SIZE, NVE_WIRE_VERSION, NVE_WIRE_XXH64_SEED,
+    decode_frame_ack_payload, encode_frame_ack_frame, encode_frame_ack_payload,
+    encode_wire_frame_into_slice, encode_wire_frame_into_vec, NveWireChannel, NveWireError,
+    NveWireFrame, NveWireFrameRef, NveWireHeader, NveWireKind, DEFAULT_MAX_WIRE_FRAME_BYTES,
+    FRAME_ACK_PAYLOAD_LEN, FRAME_ACK_STATUS_APPLIED, FRAME_ACK_STATUS_DECODE_ERROR,
+    FRAME_ACK_WIRE_LEN, MAX_WIRE_FRAME_BYTES, NVE_WIRE_FLAG_DATAGRAM, NVE_WIRE_FLAG_XXH64,
+    NVE_WIRE_HEADER_SIZE, NVE_WIRE_MAGIC, NVE_WIRE_TRAILER_SIZE, NVE_WIRE_VERSION,
+    NVE_WIRE_XXH64_SEED,
 };
 pub use handshake::{
     constant_time_eq, NveWireHello, NveWireHelloAck, NveWireRejectReason,

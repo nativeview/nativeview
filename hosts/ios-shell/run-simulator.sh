@@ -126,11 +126,15 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       APP_PKG="$1"
+      APP_PKG_EXPLICIT=1
       shift
       ;;
   esac
 done
 
+if [[ -z "$PAIR_DEV_PKG" && "${APP_PKG_EXPLICIT:-0}" -eq 1 ]]; then
+  PAIR_DEV_PKG="$APP_PKG"
+fi
 APP_LIB="${APP_PKG//-/_}"
 PROFILE_DIR="debug"
 CARGO_PROFILE_ARGS=()
@@ -164,6 +168,9 @@ if [[ "$PAIR_DEV" -eq 1 ]]; then
   echo "    Paired URI: $PAIR_URI"
 fi
 
+CONFIG_STAMP="$BUILD_DIR/.build-config"
+CURRENT_CONFIG="${OPT_FLAG}|${IOS_MIN_VERSION}|runtime-canvas-typo|os=${ENABLE_OS_MODULES}|nv=${ENABLE_NATIVE_VIEWS}|cam=${ENABLE_CAMERA}"
+
 if [[ "$PAIR_ONLY" -eq 1 ]]; then
   echo "==> [1/4] Skipping Rust app cdylib cross-compile (--pair-only)."
 else
@@ -175,7 +182,7 @@ else
 
   (
     cd "$REPO_ROOT"
-    cargo build -p "$APP_PKG" --lib --target "$RUST_TARGET" "${CARGO_PROFILE_ARGS[@]}"
+    cargo build -p "$APP_PKG" --lib --target "$RUST_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
   )
 
   RUST_DYLIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE_DIR/lib${APP_LIB}.dylib"
@@ -185,14 +192,18 @@ else
   fi
 fi
 
-if [[ "$REUSE_SHELL" -eq 1 && -x "$APP_BIN" ]]; then
+if [[ "$REUSE_SHELL" -eq 1 && -x "$APP_BIN" && -f "$CONFIG_STAMP" && "$(cat "$CONFIG_STAMP")" == "$CURRENT_CONFIG" ]]; then
   echo "==> [2/4] Reusing existing iOS Simulator host binary (--reuse-shell): $APP_BIN"
 else
   echo "==> [2/4] Building libnve_runtime + compiling the iOS Simulator host binary..."
+  if ! rustup target list --installed | grep -qx "$RUST_TARGET"; then
+    echo "error: Rust target '$RUST_TARGET' is not installed. Run: rustup target add $RUST_TARGET" >&2
+    exit 1
+  fi
   (
     cd "$REPO_ROOT"
     cargo run --locked -q -p nve-cli -- codegen abi >/dev/null
-    cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target "$RUST_TARGET" "${CARGO_PROFILE_ARGS[@]}"
+    cargo rustc --locked -p nve-runtime --lib --crate-type staticlib --target "$RUST_TARGET" ${CARGO_PROFILE_ARGS[@]+"${CARGO_PROFILE_ARGS[@]}"}
   )
   RUNTIME_LIB="$CARGO_TARGET_DIR/$RUST_TARGET/$PROFILE_DIR/libnve_runtime.a"
   if [[ ! -f "$RUNTIME_LIB" ]]; then
@@ -345,8 +356,6 @@ if [[ "$ENABLE_CAMERA" -eq 1 ]]; then
   )
 fi
 
-CONFIG_STAMP="$BUILD_DIR/.build-config"
-CURRENT_CONFIG="${OPT_FLAG}|${IOS_MIN_VERSION}|runtime-canvas-typo|os=${ENABLE_OS_MODULES}|nv=${ENABLE_NATIVE_VIEWS}|cam=${ENABLE_CAMERA}"
 if [[ ! -f "$CONFIG_STAMP" ]] || [[ "$(cat "$CONFIG_STAMP")" != "$CURRENT_CONFIG" ]]; then
   rm -rf "$OBJ_DIR"
   mkdir -p "$OBJ_DIR"

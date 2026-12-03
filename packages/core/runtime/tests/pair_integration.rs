@@ -261,16 +261,23 @@ fn c_abi_embedded_pair_live_frames_events_reconnect_keyframe_and_disconnect() {
     assert_eq!(drc, NveRuntimeStatus::Ok.as_i32());
     assert_eq!(ev_changed, 0);
 
-    let inbound = server1
-        .recv_inbound_timeout(Duration::from_secs(2))
-        .expect("server1 must receive upstream EventBatch");
-    assert_eq!(inbound.frame.kind, NveWireKind::EventBatch);
-    let decoded = EventBatchBuf::decode_wire(&inbound.frame.payload).expect("decode upstream events");
-    let decoded_view = decoded.as_validated();
-    assert_eq!(decoded_view.len(), 1);
-    let first = decoded_view.get(0).expect("first event");
-    assert_eq!(first.interaction(), Some(InteractionEvent::Press));
-    assert_eq!(first.node(), NodeId::new(2, 0));
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let press_node = loop {
+        let rem = deadline.saturating_duration_since(Instant::now());
+        let inbound = server1
+            .recv_inbound_timeout(rem)
+            .expect("server1 must receive upstream Press EventBatch");
+        if inbound.frame.kind != NveWireKind::EventBatch {
+            continue;
+        }
+        let decoded =
+            EventBatchBuf::decode_wire(&inbound.frame.payload).expect("decode upstream events");
+        let first = decoded.as_validated().get(0).expect("first event");
+        if first.interaction() == Some(InteractionEvent::Press) {
+            break first.node();
+        }
+    };
+    assert_eq!(press_node, NodeId::new(2, 0));
 
     // Server replies with a true incremental `CommandDelta` (frame 2) mutating only TextContent.
     let frame2 = scene_srv.update_label_delta("CLICKED_REMOTE_V1");

@@ -406,10 +406,10 @@ impl RuntimeInner {
             }
         }
 
-        let pair_follow_up = if self.pair.is_some() {
+        let (pair_follow_up, armed_pair_ack) = if self.pair.is_some() {
             self.drain_pair_frames(&mut has_changes)
         } else {
-            false
+            (false, false)
         };
 
         let mut needs_follow_up_wake =
@@ -460,7 +460,7 @@ impl RuntimeInner {
         } else {
             false
         };
-        if (self.state.headless || !changed)
+        if (self.state.headless || (armed_pair_ack && !changed))
             && let Some(ref pair) = self.pair
         {
             pair.flush_pending_ack();
@@ -482,79 +482,62 @@ impl RuntimeInner {
 
     /// Drains bounded paired wire events, delegating resync rules to `WireResyncState` across
     /// reconnects, queue overflows, and mid-frame/multi-frame decode failures without aborting `tick()`.
-    fn drain_pair_frames(&mut self, has_changes: &mut bool) -> bool {
-        let mut drained = 0usize;
+    fn drain_pair_frames(&mut self, has_changes: &mut bool) -> (bool, bool) {
+        let (mut drained, mut armed_ack) = (0usize, false);
         while drained < MAX_PAIR_FRAMES_PER_TICK {
-            let Some(ev) = self.pair.as_ref().and_then(PairSession::try_recv_event) else {
-                break;
-            };
+            let Some(ev) = self.pair.as_ref().and_then(PairSession::try_recv_event) else { break; };
             drained += 1;
             match ev {
-                PairInboundEvent::SessionStarted {
-                    session_id,
-                    reconnected,
-                } => {
+                PairInboundEvent::SessionStarted { session_id, reconnected } => {
+                    let vp = self.state.scene.as_ref().map(|s| s.viewport());
                     if let Some(ref mut pair) = self.pair {
-                        pair.on_session_started(
-                            session_id,
-                            reconnected,
-                            self.state.has_replica_state,
-                        );
+                        pair.on_session_started(session_id, reconnected, self.state.has_replica_state);
+                        if let Some(viewport) = vp {
+                            pair.send_viewport_layout(viewport);
+                        }
                     }
                 }
                 PairInboundEvent::Overflowed { session_id } => {
                     self.reset_pair_replica(has_changes);
-                    if let Some(ref mut pair) = self.pair {
-                        pair.on_overflowed(session_id);
-                    }
+                    if let Some(ref mut pair) = self.pair { pair.on_overflowed(session_id); }
                 }
                 PairInboundEvent::Keyframe { session_id, sequence, payload } => {
                     if payload.is_empty() { continue; }
                     match self.apply_wire_bytes(&payload, true, false, has_changes) {
-                        Ok(()) => {
-                            if let Some(ref mut pair) = self.pair {
-                                pair.mark_keyframe_applied();
-                                pair.arm_frame_ack(session_id, sequence);
-                            }
-                        }
+                        Ok(()) => if let Some(ref mut pair) = self.pair {
+                            pair.mark_keyframe_applied();
+                            pair.arm_frame_ack(session_id, sequence);
+                            armed_ack = true;
+                        },
                         Err(_) => {
                             self.reset_pair_replica(has_changes);
-                            if let Some(ref mut pair) = self.pair {
-                                pair.on_decode_error(session_id, sequence);
-                            }
+                            if let Some(ref mut pair) = self.pair { pair.on_decode_error(session_id, sequence); }
                         }
                     }
                 }
                 PairInboundEvent::Delta { session_id, sequence, payload } => {
                     if payload.is_empty() { continue; }
-                    let is_frame1 = WireDecoder::validate_header(&payload)
-                        .is_ok_and(|(frame_num, _)| frame_num == 1);
-                    if !self.pair.as_ref().is_none_or(|p| p.should_apply(false, is_frame1)) {
-                        continue;
-                    }
+                    let is_frame1 = WireDecoder::validate_header(&payload).is_ok_and(|(n, _)| n == 1);
+                    if !self.pair.as_ref().is_none_or(|p| p.should_apply(false, is_frame1)) { continue; }
                     match self.apply_wire_bytes(&payload, false, false, has_changes) {
-                        Ok(()) => {
-                            if let Some(ref mut pair) = self.pair {
-                                if is_frame1 { pair.mark_keyframe_applied(); }
-                                pair.arm_frame_ack(session_id, sequence);
-                            }
-                        }
+                        Ok(()) => if let Some(ref mut pair) = self.pair {
+                            if is_frame1 { pair.mark_keyframe_applied(); }
+                            pair.arm_frame_ack(session_id, sequence);
+                            armed_ack = true;
+                        },
                         Err(_) => {
                             self.reset_pair_replica(has_changes);
-                            if let Some(ref mut pair) = self.pair {
-                                pair.on_decode_error(session_id, sequence);
-                            }
+                            if let Some(ref mut pair) = self.pair { pair.on_decode_error(session_id, sequence); }
                         }
                     }
                 }
             }
         }
-        if let Some(ref mut pair) = self.pair {
+        let follow_up = self.pair.as_mut().is_some_and(|pair| {
             pair.sync_metrics(&mut self.state.metrics);
             pair.has_pending_frame()
-        } else {
-            false
-        }
+        });
+        (follow_up, armed_ack)
     }
 
     pub(crate) fn submit_nve2(&mut self, bytes: &[u8]) -> Result<bool, RuntimeError> {
