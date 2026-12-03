@@ -10,11 +10,10 @@ use serde_json::{json, Value};
 
 use super::manifests::{
     emit_android_library_manifest_xml, emit_nitro_android_build_gradle,
-    emit_nitro_android_cmake_lists, emit_nitro_export_anchor_h, emit_nitro_export_anchor_m,
-    emit_nitro_package_swift, emit_nitro_pkg_index_ts, emit_nitro_pkg_package_json,
-    emit_rn_android_build_gradle, emit_rn_pkg_index_ts, emit_rn_pkg_package_json, emit_rn_podspec,
-    emit_web_pkg_index_ts, emit_web_pkg_package_json, emit_web_pkg_tsconfig_json,
-    patch_nitro_json_module_name,
+    emit_nitro_export_anchor_h, emit_nitro_export_anchor_m, emit_nitro_package_swift,
+    emit_nitro_pkg_index_ts, emit_nitro_pkg_package_json, emit_rn_android_build_gradle,
+    emit_rn_pkg_index_ts, emit_rn_pkg_package_json, emit_rn_podspec, emit_web_pkg_index_ts,
+    emit_web_pkg_package_json, emit_web_pkg_tsconfig_json, patch_nitro_json_module_name,
 };
 use super::{prepare_clean_out_dir, AndroidAbi, ExportContext, ExportPlatformSelection};
 use crate::build::pipeline::{
@@ -238,40 +237,57 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest />\n"
     );
 
-    // 3. nitro-ui-pkg manifests
+    // 3. nitro-ui-pkg manifests (`margelo/nitro-ui` 0.3.0 bare contract)
     let nitro_pkg_json: Value =
         serde_json::from_str(&emit_nitro_pkg_package_json(&ctx).unwrap()).expect("nitro package.json");
+    assert_eq!(nitro_pkg_json["exports"]["."], "./src/index.ts");
     assert_eq!(
         nitro_pkg_json["imports"]["#nitro/*"],
         "./nitrogen/generated/shared/javascript/*.cjs"
     );
+    assert_eq!(
+        nitro_pkg_json["dependencies"]["nitro-core"],
+        "1.0.0-alpha.nightly.137.gd4793c40b8b8"
+    );
+    assert_eq!(nitro_pkg_json["dependencies"]["nitro-ui-renderer"], "0.3.0");
     assert_eq!(nitro_pkg_json["scripts"]["specs"], "bun run --bun nitrogen");
 
     let pkg_swift = emit_nitro_package_swift(&ctx, &manifest);
-    assert!(pkg_swift.contains("name: \"NveEmbedCard\""));
+    assert!(pkg_swift.contains("// swift-tools-version: 6.4"));
+    assert!(pkg_swift.contains("let name = \"NveEmbedCard\""));
+    assert!(pkg_swift.contains("platforms: [.iOS(.v16)]"), "NitroUIApp requires iOS <= 16");
+    assert!(pkg_swift.contains(".package(path: \"../nitro-core\")"));
+    assert!(pkg_swift.contains(".package(path: \"../nitro-ui-renderer\")"));
+    assert!(pkg_swift.contains(".package(path: \"../nitro-ui-layout\")"));
     assert!(pkg_swift.contains("NitroModules"));
     assert!(pkg_swift.contains("NitroUIRenderer"));
+    assert!(pkg_swift.contains("NitroLayout"));
     assert!(pkg_swift.contains("NveHost"));
     assert!(pkg_swift.contains("publicHeadersPath: \"public-headers\""));
     assert!(pkg_swift.contains("ios-shell/NveExportAnchor.m"));
+    assert!(pkg_swift.contains("\\(name)Cxx"));
+    assert!(pkg_swift.contains("\\(name)AppleCxx"));
+    assert!(pkg_swift.contains("\\(name)SwiftBridge"));
+    assert!(pkg_swift.contains("nitrogen/generated"));
     assert!(pkg_swift.contains(".linkedFramework(\"Security\")"));
     assert!(pkg_swift.contains(".linkedLibrary(\"iconv\")"));
     assert!(pkg_swift.contains(".swiftLanguageMode(.v5)"));
     assert!(pkg_swift.contains("-strict-concurrency=minimal"));
+    assert!(pkg_swift.contains(".enableUpcomingFeature(\"InternalImportsByDefault\")"));
     assert!(pkg_swift.contains(".interoperabilityMode(.Cxx)"));
+    assert!(pkg_swift.contains("-clang-header-expose-decls=has-expose-attr-or-stdlib"));
     assert!(!pkg_swift.contains("NVE_WITH_RN_FABRIC"), "nitro-ui-pkg must use plain UIView mode");
 
     assert!(emit_nitro_export_anchor_h(&ctx).contains("nve_export_interface_embed_card(void)"));
     assert!(emit_nitro_export_anchor_m(&ctx).contains("return &nve_get_interface;"));
 
     let nitro_gradle = emit_nitro_android_build_gradle(&ctx, &manifest);
-    assert!(nitro_gradle.contains("implementation project(\":nitro-core\")"));
-    assert!(nitro_gradle.contains("implementation project(\":nitro-ui-renderer\")"));
-    assert!(nitro_gradle.contains("externalNativeBuild"));
+    assert!(nitro_gradle.contains("buildscript.sourceFile.parentFile"));
+    assert!(nitro_gradle.contains("jniLibs.srcDir("));
+    assert!(!nitro_gradle.contains("com.android.library"), "applied onto :runtime, must not re-apply library plugin");
     assert!(!nitro_gradle.contains("com.margelo.nitro:"), "must not use fake Maven coords");
     assert!(!nitro_gradle.contains("react-android"), "nitro-ui-pkg must have zero React Native");
     assert!(!nitro_gradle.contains("compose"), "nitro-ui-pkg must have zero Jetpack Compose");
-    assert!(emit_nitro_android_cmake_lists(&ctx).contains("nve_embed_card+autolinking.cmake"));
     assert!(emit_nitro_pkg_index_ts(&ctx.spec).contains("export * from './EmbedCard';"));
 
     let nitro_bundle =
@@ -287,8 +303,9 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     .expect("valid patched nitro.json");
     assert_eq!(patched_nitro["environment"], "bare");
     assert_eq!(patched_nitro["apple"]["moduleName"], "NveEmbedCard");
+    assert_eq!(patched_nitro["android"]["cxxLibName"], "NveEmbedCard");
     assert_eq!(patched_nitro["android"]["namespace"], json!(["dev", "nve", "embed_card"]));
-    assert_eq!(patched_nitro["autolinking"]["NativeEmbedCard"]["swift"], "HybridNativeEmbedCard");
+    assert!(patched_nitro.get("autolinking").is_none(), "Nitrogen v1 rejects legacy autolinking key");
 
     // 4. Live `--platforms none` staging smoke check for rn-pkg & nitro-ui-pkg.
     let tmp = std::env::temp_dir().join(format!("nve-export-pkg-test-{}", std::process::id()));
@@ -343,7 +360,21 @@ fn dry_run_plans_and_manifest_validity_for_embed_card() {
     assert!(!nitro_out.join("ios/nve-host/include/module.modulemap").exists());
     assert!(nitro_out.join("Package.swift").is_file());
     assert!(nitro_out.join("nitro.json").is_file());
-    assert!(nitro_out.join("android/CMakeLists.txt").is_file());
-    assert!(nitro_out.join("android/src/main/java/dev/nve/embed_card/HybridNativeEmbedCard.kt").is_file());
+    assert!(nitro_out.join("android/build.gradle").is_file());
+    assert!(!nitro_out.join("android/CMakeLists.txt").exists());
+    assert!(
+        nitro_out
+            .join("android/src/main/java/com/margelo/nitro/dev/nve/embed_card/HybridNativeEmbedCard.kt")
+            .is_file()
+    );
+    let staged_base_h =
+        fs::read_to_string(nitro_out.join("ios/nve-host/public-headers/NveAppleComponentViewBase.h"))
+            .unwrap();
+    assert!(staged_base_h.contains("__has_include(\"NveAppleSceneReconciler.h\")"));
+    let staged_text_core = fs::read_to_string(
+        nitro_out.join("ios/nve-host/apple-common/Sources/NveAppleCore/nve_apple_text_core.m"),
+    )
+    .unwrap();
+    assert!(staged_text_core.contains("__has_include(<nve/generated/nve_abi.generated.h>)"));
     let _ = fs::remove_dir_all(&tmp);
 }

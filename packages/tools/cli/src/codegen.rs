@@ -612,7 +612,7 @@ pub mod counter_card {
         assert!(export_out.join("nitro-ui/src/specs/NativeNveCounterCard.nitro.ts").exists());
         assert!(export_out.join("nitro-ui/src/NveCounterCard.ts").exists());
         assert!(export_out.join("nitro-ui/ios/HybridNativeNveCounterCard.swift").exists());
-        assert!(export_out.join("nitro-ui/android/src/main/java/dev/nve/components/HybridNativeNveCounterCard.kt").exists());
+        assert!(export_out.join("nitro-ui/android/src/main/java/com/margelo/nitro/dev/nve/components/HybridNativeNveCounterCard.kt").exists());
         assert!(export_out.join("nitro-ui/nitro.json").exists());
         assert!(export_out.join("web-component/nve-counter-card.generated.js").exists());
         assert!(export_out.join("web-component/nve-counter-card.generated.d.ts").exists());

@@ -447,11 +447,13 @@ public struct NveSurfaceRepresentable<P: NveDirectEncodable>: View {
     let nitro_src = nitro
         .ios_hybrid_swift
         .content
-        .replace("import UIKit\n", "")
-        .replace("import NitroModules\n", "")
-        .replace("import NitroUIRenderer\n", "")
-        .replace("import NveAppleHost\n", "")
-        .replace("import NveHost\n", "");
+        .replace("internal import Foundation\n", "import Foundation\n")
+        .replace("internal import UIKit\n", "")
+        .replace("internal import NitroLayout\n", "")
+        .replace("internal import NitroModules\n", "")
+        .replace("internal import NitroUIRenderer\n", "")
+        .replace("internal import NveAppleHost\n", "")
+        .replace("internal import NveHost\n", "");
     std::fs::write(&nitro_gen, &nitro_src).unwrap();
     let nitro_stubs = nitro_dir.join("NitroStubs.swift");
     std::fs::write(
@@ -459,9 +461,16 @@ public struct NveSurfaceRepresentable<P: NveDirectEncodable>: View {
         r#"import Foundation
 import CoreGraphics
 open class UIView { public init(frame: CGRect) {} }
-public final class LayoutNode { public func markDirty() {} }
+public struct NLNodeRef {}
+public func NLMarkDirty(_ ref: NLNodeRef) {}
+public struct LayoutNode { public let ref = NLNodeRef(); public init() {} }
 public protocol HybridViewSpec: AnyObject {}
 public protocol HybridGestureRecognizerSpec: AnyObject {}
+public protocol Callback<Arguments, Return> {
+    associatedtype Arguments
+    associatedtype Return
+    func callAndForget(_ arguments: Arguments)
+}
 public struct ArrayBuffer {
     public static func allocate(size: Int) -> ArrayBuffer { ArrayBuffer() }
     public static func copy(data: Data) -> ArrayBuffer { ArrayBuffer() }
@@ -485,7 +494,7 @@ public struct RichCardUpdateEvent {
     public let rawIcon: ArrayBuffer
     public let payload: ArrayBuffer
 }
-open class HybridNativeRichCardSpec { public init() {} }
+open class HybridNativeRichCardSpec { public init() throws {} }
 public func nve_export_interface_rich_card() -> (@convention(c) (UInt32) -> UnsafeRawPointer?)? { nil }
 public final class RCTNveComponentView: UIView {
     public var nveSurfaceId: UInt32 { 1 }

@@ -1,8 +1,14 @@
 #import "nve_apple_text_core.h"
 
+#if __has_include(<nve/generated/nve_abi.generated.h>)
+#include <nve/generated/nve_abi.generated.h>
+#include <nve/generated/nve_runtime_abi.generated.h>
+#include <nve/generated/nve_tables.generated.h>
+#else
 #include "../../../../packages/core/host-cxx/include/nve/generated/nve_abi.generated.h"
 #include "../../../../packages/core/host-cxx/include/nve/generated/nve_runtime_abi.generated.h"
 #include "../../../../packages/core/host-cxx/include/nve/generated/nve_tables.generated.h"
+#endif
 
 #include <ctype.h>
 #include <math.h>

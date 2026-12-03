@@ -29,15 +29,17 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
         "// Plain-UIView Nitro UI host backed by `RCTNveComponentView` (no React Native Fabric)."
     );
     writeln!(out);
-    writeln!(out, "import Foundation");
-    writeln!(out, "import UIKit");
-    writeln!(out, "import NitroModules");
-    writeln!(out, "import NitroUIRenderer");
-    writeln!(out, "import NveAppleHost");
-    writeln!(out, "import NveHost");
+    writeln!(out, "internal import Foundation");
+    writeln!(out, "internal import UIKit");
+    writeln!(out, "internal import NitroLayout");
+    writeln!(out, "internal import NitroModules");
+    writeln!(out, "internal import NitroUIRenderer");
+    writeln!(out, "internal import NveAppleHost");
+    writeln!(out, "internal import NveHost");
     writeln!(out);
 
     writeln!(out, "final class HybridNative{name}: HybridNative{name}Spec {{");
+    writeln!(out, "  typealias AllowedChildrenType = Never");
     writeln!(
         out,
         "  static let vtableSymbol = \"{}\"",
@@ -47,7 +49,7 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "  private var propsWriter = BinWriter()");
     writeln!(out, "  let view: UIView");
     writeln!(out, "  let layoutNode = LayoutNode()");
-    writeln!(out, "  weak var parentReference: (any HybridViewSpec)?");
+    writeln!(out, "  var parentReference: (any HybridViewSpec)?");
     writeln!(out, "  var gestureRecognizers: [any HybridGestureRecognizerSpec] = []");
     writeln!(out);
 
@@ -72,19 +74,19 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     for ev in &view.events {
         let handler = swift_ident(&event_handler_name(&ev.name));
         if ev.params.is_empty() {
-            writeln!(out, "  var {handler}: (() -> Void)?");
+            writeln!(out, "  var {handler}: (any Callback<(), Void>)?");
         } else {
             let payload_ty = nitro_event_payload_name(name, ev);
-            writeln!(out, "  var {handler}: (({payload_ty}) -> Void)?");
+            writeln!(out, "  var {handler}: (any Callback<{payload_ty}, Void>)?");
         }
     }
     writeln!(out);
 
-    writeln!(out, "  override init() {{");
+    writeln!(out, "  override init() throws {{");
     writeln!(out, "    let surface = RCTNveComponentView(frame: .zero)");
     writeln!(out, "    self.surfaceView = surface");
     writeln!(out, "    self.view = surface");
-    writeln!(out, "    super.init()");
+    writeln!(out, "    try super.init()");
     writeln!(
         out,
         "    _ = surface.attachNveInterface({anchor_fn}(), surfaceId: surface.nveSurfaceId)"
@@ -100,8 +102,11 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
     writeln!(out, "    }}");
     writeln!(
         out,
-        "    surface.onNveIntrinsicSizeInvalidated = {{ [weak self] in self?.layoutNode.markDirty() }}"
+        "    surface.onNveIntrinsicSizeInvalidated = {{ [weak self] in"
     );
+    writeln!(out, "      guard let self else {{ return }}");
+    writeln!(out, "      NLMarkDirty(self.layoutNode.ref)");
+    writeln!(out, "    }}");
     if !view.props.is_empty() {
         writeln!(out, "    syncProps()");
     }
@@ -203,7 +208,7 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
                 .collect();
             writeln!(out, "    case {}:", cases.join(", "));
             if ev.params.is_empty() {
-                writeln!(out, "      {handler}?()");
+                writeln!(out, "      {handler}?.callAndForget(())");
             } else {
                 let payload_ty = nitro_event_payload_name(name, ev);
                 writeln!(out, "      guard let cb = {handler}, !rawBytes.isEmpty else {{ return }}");
@@ -237,7 +242,7 @@ pub(super) fn emit_nitro_ios_swift(file: &HybridFileSpec, view: &HybridViewSpec)
                         format!("{pname}: _f_{pname}")
                     })
                     .collect();
-                writeln!(out, "        cb({payload_ty}({}))", args.join(", "));
+                writeln!(out, "        cb.callAndForget({payload_ty}({}))", args.join(", "));
                 writeln!(out, "      }} catch {{}}");
             }
         }

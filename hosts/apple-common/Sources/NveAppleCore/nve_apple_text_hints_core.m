@@ -1,6 +1,10 @@
 #import "nve_apple_text_hints_core.h"
 
+#if __has_include(<nve/generated/nve_tables.generated.h>)
+#include <nve/generated/nve_tables.generated.h>
+#else
 #include "../../../../packages/core/host-cxx/include/nve/generated/nve_tables.generated.h"
+#endif
 
 #if !__has_feature(objc_arc)
 #error "nve_apple_text_hints_core.m requires ARC (-fobjc-arc)"

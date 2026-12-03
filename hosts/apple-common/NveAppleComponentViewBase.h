@@ -26,7 +26,7 @@ typedef UIImageView NveAppleBaseImageView;
 
 #include <nve/generated/nve_runtime_abi.generated.h>
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && __has_include("NveAppleSceneReconciler.h")
 #import "NveAppleSceneReconciler.h"
 #endif
 
@@ -131,7 +131,7 @@ typedef void (^NveAppleBinaryEventHandler)(NSString *eventName, NSData *payloadB
 - (void)drainNveEmittedEvents;
 - (void)simulatePressOnNodeId:(uint32_t)nodeId atPoint:(CGPoint)point;
 - (nullable NveAppleBasePlatformView *)nativeViewForNodeId:(uint32_t)nodeId;
-#ifdef __cplusplus
+#if defined(__cplusplus) && __has_include("NveAppleSceneReconciler.h")
 /// Registers (or replaces by `table_key()`) an opt-in `TablePlugin` on `self.nveHost`.
 - (void)registerTablePlugin:(std::shared_ptr<nve::apple::TablePlugin>)plugin;
 #endif
@@ -150,7 +150,7 @@ typedef void (^NveAppleBinaryEventHandler)(NSString *eventName, NSData *payloadB
 
 @end
 
-#ifdef __cplusplus
+#if defined(__cplusplus) && __has_include("NveAppleSceneReconciler.h")
 /// The base view is the `NveAppleComponentHost` adapter; subclasses override the factory /
 /// updater and call `super` for the shared layer style + accessibility.
 @interface NveAppleComponentViewBase (NveAdapter) <NveAppleComponentViewAdapter>
