@@ -63,6 +63,7 @@ void NveQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
   }
   if (empty || (!v.is_input && v.paint.paints_only_background())) {
     r.painted = QImage();
+    r.foreground = QImage();
     r.solid = !empty && visual.background.alpha() > 0;
     return;
   }
@@ -72,6 +73,14 @@ void NveQtQuickItem::Impl::rasterize(QuickNodeView& v, qreal dpr) {
     paint_node(p, QRectF(QPointF(), size), v.paint, &paint_components());  // the raster is the cache
     if (v.is_input) paint_input(p, QRectF(QPointF(), size), v, focused);
   });
+  const bool has_fg = (v.paint.active_paint & paint_components().paint_foreground_mask()).any();
+  if (has_fg) {
+    r.foreground = raster(size, dpr, [&](QPainter& p) {
+      paint_node_foreground(p, QRectF(QPointF(), size), v.paint, &paint_components());
+    });
+  } else {
+    r.foreground = QImage();
+  }
   if (v.paint.active_paint.any()) {
     ++stats_.componentRasterizations;
   } else {

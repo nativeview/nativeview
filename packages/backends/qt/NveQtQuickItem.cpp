@@ -136,6 +136,7 @@ QPointF NveQtQuickItem::Impl::origin_of(const QuickNodeView& v) const {
 void NveQtQuickItem::Impl::clear_views() {
   tree_.clear(adapter_);
   native_components_.clear_plugins();
+  native_components_.reset_binding();
   root_.children.clear();
   mark_children_dirty(root_);
   top_layers_.clear();

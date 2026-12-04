@@ -149,6 +149,49 @@ void test_svg_nodes() {
   NVE_CHECK(host.widget_for_node_id(kSvg) == area && GTK_IS_FIXED(area));
   NVE_CHECK(!paint_host_node(host, kSvg, 100, 100).drawn);
 }
+
+/// Exercises `NveGtkPaintFixed::snapshot` directly via `gtk_snapshot_new()` and verifies that
+/// padded `node.content` insets translate and clip Cairo to the inner content rect.
+void test_gtk_snapshot_with_padding_insets() {
+  constexpr uint32_t kSvg = 2u;
+  const std::vector<uint8_t> bytes = fixture::picture_bytes();
+  ScriptedApp app;
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.create(kSvg);
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_WIDTH, h::length_points(120.0f));
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_HEIGHT, h::length_points(120.0f));
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_LEFT, h::length_points(10.0f));
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_TOP, h::length_points(10.0f));
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_RIGHT, h::length_points(10.0f));
+  w.set(kSvg, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_BOTTOM, h::length_points(10.0f));
+  w.define_resource(5u, nve::svg::kSvgPictureKind, bytes);
+  w.set(kSvg, NVE_TABLE_SVG_DESC, NVE_TABLE_SVG_PICTURE, 5u);
+  const uint32_t kids[] = {kSvg};
+  w.set_children(1u, kids);
+
+  NveGtkHost host;
+  nve::host_modules::register_component_plugins(host);
+  NVE_CHECK(host.attach_interface(&ScriptedApp::get_interface));
+  GtkWidget* area = host.widget_for_node_id(kSvg);
+  NVE_CHECK(area != nullptr && GTK_IS_FIXED(area));
+  gtk_widget_allocate(area, 120, 120, -1, nullptr);
+  GtkSnapshot* snap = gtk_snapshot_new();
+  GTK_WIDGET_GET_CLASS(area)->snapshot(area, snap);
+  GskRenderNode* rn = gtk_snapshot_free_to_node(snap);
+  NVE_CHECK(rn != nullptr);
+  Surface surf(120, 120);
+  cairo_t* cr = cairo_create(surf.s);
+  gsk_render_node_draw(rn, cr);
+  cairo_destroy(cr);
+  cairo_surface_flush(surf.s);
+  gsk_render_node_unref(rn);
+
+  // Outer 10px padding band stays transparent; 100x100 SVG content sits at (10, 10).
+  NVE_CHECK(surf(5, 5).a == 0u && surf(115, 115).a == 0u);
+  const auto shifted = [&](int x, int y) { return surf(x + 10, y + 10); };
+  NVE_CHECK(fixture::check_pixels(shifted, 0, false, "gtk snapshot padded 100x100") == 0);
+}
 #endif
 
 }  // namespace
@@ -158,5 +201,6 @@ void nve_test_gtk_svg() {
 #if NVE_MOD_SVG
   test_cairo_fixture();
   test_svg_nodes();
+  test_gtk_snapshot_with_padding_insets();
 #endif
 }

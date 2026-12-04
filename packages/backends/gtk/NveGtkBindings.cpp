@@ -164,6 +164,17 @@ void NveGtkHost::update_image(GtkNodeView& v, const host::NodeData& node) {
 void NveGtkHost::apply_geometry(GtkNodeView& v, const host::NodeGeometry& node) {
   GtkWidget* w = v.widget;
   v.local = node.local;
+  const NveLayoutRect next_content{
+      std::max(0.0f, node.content.x - v.css_border_width),
+      std::max(0.0f, node.content.y - v.css_border_width),
+      std::max(0.0f, node.content.width),
+      std::max(0.0f, node.content.height),
+  };
+  const bool content_changed =
+      next_content.x != v.content_box.x || next_content.y != v.content_box.y ||
+      next_content.width != v.content_box.width || next_content.height != v.content_box.height;
+  v.content_box = next_content;
+  if (content_changed && v.active_paint.any() && w != nullptr) gtk_widget_queue_draw(w);
   gtk_widget_set_size_request(w, px(node.rect.width) > 0 ? px(node.rect.width) : -1,
                               px(node.rect.height) > 0 ? px(node.rect.height) : -1);
   GtkWidget* parent = gtk_widget_get_parent(w);

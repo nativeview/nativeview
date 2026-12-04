@@ -174,7 +174,11 @@ add_executable(nve_windows_shell_test
 )
 target_include_directories(nve_windows_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 if(WIN32)
-  target_sources(nve_windows_shell_test PRIVATE tests/windows_shell_d2d_test.cpp tests/windows_shell_d2d_svg_test.cpp)
+  target_sources(nve_windows_shell_test PRIVATE
+    tests/windows_shell_d2d_test.cpp
+    tests/windows_shell_d2d_svg_test.cpp
+    tests/windows_shell_window_hooks_test.cpp
+  )
   target_link_libraries(nve_windows_shell_test PRIVATE uiautomationcore nve_accessibility_windows)
   add_custom_command(TARGET nve_windows_shell_test POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different

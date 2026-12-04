@@ -100,6 +100,7 @@ void NveQtNodeWidget::set_visual(const BoxVisual& visual, const QRectF& content_
   n.clip_rounded = clip_rounded;
   if (mask_changed) update_mask();
   update();
+  if (view_ != nullptr && view_->foreground != nullptr) view_->foreground->update();
 }
 
 const NodeSemantics& NveQtNodeWidget::semantics() const noexcept {
@@ -132,6 +133,7 @@ void NveQtNodeWidget::update_mask() {
 void NveQtNodeWidget::resizeEvent(QResizeEvent* event) {
   QWidget::resizeEvent(event);
   if (paint_.clip_rounded) update_mask();
+  if (view_ != nullptr && view_->foreground != nullptr) view_->foreground->setGeometry(rect());
 }
 
 void NveQtNodeWidget::paintEvent(QPaintEvent*) {
@@ -303,6 +305,21 @@ void NveQtNodeWidget::dropEvent(QDropEvent* event) {
   } else {
     event->ignore();
   }
+}
+
+// --- NveQtForegroundWidget ---------------------------------------------------------------------
+
+NveQtForegroundWidget::NveQtForegroundWidget(QtNodeView* view, QWidget* parent) : QWidget(parent), view_(view) {
+  setAttribute(Qt::WA_TransparentForMouseEvents, true);
+  setAttribute(Qt::WA_NoSystemBackground, true);
+  setAutoFillBackground(false);
+  setFocusPolicy(Qt::NoFocus);
+}
+
+void NveQtForegroundWidget::paintEvent(QPaintEvent*) {
+  if (view_ == nullptr || view_->host == nullptr || view_->frame == nullptr) return;
+  QPainter p(this);
+  paint_node_foreground(p, QRectF(rect()), view_->frame->paint(), &view_->host->paint_components());
 }
 
 // --- NveQtShadowWidget -------------------------------------------------------------------------

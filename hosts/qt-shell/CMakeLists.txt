@@ -23,7 +23,7 @@ add_subdirectory(
 
 add_executable(nve_qt_shell main.cpp)
 target_include_directories(nve_qt_shell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-nve_set_desktop_warnings(nve_qt_shell)
+nve_set_desktop_warnings(nve_qt_shell QT_MSVC)
 target_link_libraries(nve_qt_shell PRIVATE nve::backend_qt)
 nve_link_qt_os_modules(nve_qt_shell)
 nve_link_app_scene_module(nve_qt_shell qt)
@@ -45,7 +45,7 @@ add_executable(nve_qt_shell_test
   tests/qt_desktop_menu_test.cpp
 )
 target_include_directories(nve_qt_shell_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-nve_set_desktop_warnings(nve_qt_shell_test)
+nve_set_desktop_warnings(nve_qt_shell_test QT_MSVC)
 nve_use_app_module_fixtures(nve_qt_shell_test nve_qt_fixture)
 nve_use_direct_os_app_fixture(nve_qt_shell_test nve_qt_fixture)
 target_link_libraries(nve_qt_shell_test PRIVATE
@@ -63,7 +63,7 @@ set_tests_properties(qt_shell_test PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offsc
 # Own executable: it configures a two-screen (dpr 1 / dpr 2) offscreen QPA before `QApplication`.
 add_executable(nve_qt_dpr_reparent_test tests/qt_dpr_reparent_test.cpp)
 target_include_directories(nve_qt_dpr_reparent_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-nve_set_desktop_warnings(nve_qt_dpr_reparent_test)
+nve_set_desktop_warnings(nve_qt_dpr_reparent_test QT_MSVC)
 target_link_libraries(nve_qt_dpr_reparent_test PRIVATE
   nve::backend_qt
   nve::host_test_support
@@ -72,7 +72,7 @@ add_test(NAME qt_dpr_reparent_test COMMAND nve_qt_dpr_reparent_test)
 
 # Minimal consumer compile-check: links ONLY `nve::backend_qt` (zero `nve::{svg,canvas}_cxx`).
 add_executable(nve_qt_backend_consumer_check tests/qt_backend_consumer_check.cpp)
-nve_set_desktop_warnings(nve_qt_backend_consumer_check)
+nve_set_desktop_warnings(nve_qt_backend_consumer_check QT_MSVC)
 target_link_libraries(nve_qt_backend_consumer_check PRIVATE nve::backend_qt)
 add_test(NAME qt_backend_consumer_check COMMAND nve_qt_backend_consumer_check)
 
@@ -82,6 +82,7 @@ nve_host_sanitize(nve_backend_qt nve_qt_shell nve_qt_shell_test nve_qt_dpr_repar
 # component (Homebrew: qtdeclarative).
 if(TARGET nve::backend_qt_quick)
   target_link_libraries(nve_qt_shell PRIVATE nve::backend_qt_quick)
+  target_link_libraries(nve_qt_backend_consumer_check PRIVATE nve::backend_qt_quick)
 
   add_executable(nve_qt_quick_test
     tests/qt_quick_test.cpp
@@ -91,7 +92,7 @@ if(TARGET nve::backend_qt_quick)
     tests/qt_quick_svg_test.cpp
   )
   target_include_directories(nve_qt_quick_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-  nve_set_desktop_warnings(nve_qt_quick_test)
+  nve_set_desktop_warnings(nve_qt_quick_test QT_MSVC)
   nve_use_app_module_fixtures(nve_qt_quick_test nve_qt_fixture)
   target_link_libraries(nve_qt_quick_test PRIVATE
     nve::backend_qt_quick

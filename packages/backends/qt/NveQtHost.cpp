@@ -194,6 +194,7 @@ void QtHost::shutdown() noexcept {
   syncing_ = true;
   clear_views();
   paint_components_.clear_plugins();
+  paint_components_.reset_binding();
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
 }
@@ -484,6 +485,8 @@ void QtHost::set_surface_id(uint32_t surface_id) {
   session_->set_wake_poster({});
   syncing_ = true;
   clear_views();
+  paint_components_.clear_plugins();
+  paint_components_.reset_binding();
   syncing_ = false;
   session_.reset();
   config_.surface_id = surface_id;

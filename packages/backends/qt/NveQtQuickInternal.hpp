@@ -41,8 +41,9 @@ struct QuickInput {
 /// What a record's `NodeSG` shows, rasterized on the GUI thread (`updatePolish`): text shaping,
 /// fonts, and blurs never run on the render thread, which only uploads these images.
 struct QuickRaster {
-  QImage painted;  // the node's box (null: nothing, or a `solid` background)
-  QImage shadow;   // outer box shadows reaching past the box (null: none)
+  QImage painted;     // the node's box (null: nothing, or a `solid` background)
+  QImage foreground;  // optional `PaintLayer::Foreground` pass above children (null when inactive)
+  QImage shadow;      // outer box shadows reaching past the box (null: none)
   QRectF shadow_rect;
   bool solid = false;        // a plain `paint.visual.background` rect
   uint64_t generation = 0u;  // the `paint_generation` rasterized (0: never)

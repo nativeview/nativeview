@@ -1,5 +1,5 @@
-// Direct2D painting of the retained `NveWinVisualTree` (shadows, backgrounds, images, canvas draw
-// lists, DirectWrite text, rounded clips, borders, opacity groups) and the flat draw-list renderer.
+// Direct2D painting of the retained `NveWinVisualTree` (shadows, backgrounds, images, DirectWrite
+// text, rounded clips, borders, opacity groups, and registered `WinPaintComponent` plugins).
 // Values arrive sealed (`read_node`, `decode_box_shadows`): nothing here re-validates them.
 #include "NveWinD2DInternal.hpp"
 
@@ -55,11 +55,12 @@ class Painter {
                            std::max(0.0f, radius - bw), true);
       // Content draws in the content box (inside border and padding), clipped to the box.
       const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
+      const bool has_realizing = tree_.components().has_realizing_paint(n.primary_slot);
       const bool has_before_paint = (n.active_paint & tree_.components().paint_before_mask()).any();
-      if (!n.image.empty() || has_before_paint) {
-        media(n, r, content, radius, has_before_paint);
+      if ((!has_realizing && !n.image.empty()) || has_before_paint) {
+        media(n, r, content, radius, has_before_paint, has_realizing);
       }
-      if (n.kind == host::NodeKind::Text || n.kind == host::NodeKind::TextInput) text(n, content);
+      if (!has_realizing && (n.kind == host::NodeKind::Text || n.kind == host::NodeKind::TextInput)) text(n, content);
     }
     if (n.clips() && !r.empty()) {
       if (radius > 0.0f) {
@@ -92,13 +93,14 @@ class Painter {
     }
     if (f.visible && !r.empty() && (n.active_paint & tree_.components().paint_foreground_mask()).any() &&
         (dirty_ == nullptr || dirty_->intersects(r))) {
-      Layer fg_clip;
-      bool fg_axis = false;
-      if (push_clip(r, corner_radius(n, r), fg_clip, fg_axis)) {
-        WinPaintContext ctx{rt_, dc_, factory_, brush_};
-        (void)tree_.components().paint_node(ctx, n.id, n.primary_slot, n.active_paint, host::PaintLayer::Foreground,
-                                            NveLayoutRect{r.x, r.y, r.width, r.height});
-        pop_clip(fg_clip, fg_axis);
+      const Rect content{r.x + n.content.x, r.y + n.content.y, n.content.width, n.content.height};
+      if (!content.empty()) {
+        Layer fg_clip;
+        bool fg_axis = false;
+        if (push_clip(r, corner_radius(n, r), fg_clip, fg_axis)) {
+          paint_components_local(n, content, host::PaintLayer::Foreground);
+          pop_clip(fg_clip, fg_axis);
+        }
       }
     }
     pop_layer(p.group);
@@ -165,23 +167,35 @@ class Painter {
     }
   }
 
+  /// Translates `rt_` to `content` origin and invokes `PaintComponent::paint` with node-local
+  /// `{0, 0, content.width, content.height}`, matching the `component_registry.hpp` contract.
+  void paint_components_local(const WinNodeVisual& n, const Rect& content, host::PaintLayer layer) {
+    if (content.empty()) return;
+    D2D1::Matrix3x2F prev = D2D1::Matrix3x2F::Identity();
+    rt_->GetTransform(&prev);
+    rt_->SetTransform(D2D1::Matrix3x2F::Translation(content.x, content.y) * prev);
+    WinPaintContext ctx{rt_, dc_, factory_, brush_};
+    (void)tree_.components().paint_node(ctx, n.id, n.primary_slot, n.active_paint, layer,
+                                        NveLayoutRect{0.0f, 0.0f, content.width, content.height});
+    rt_->SetTransform(prev);
+  }
+
   /// Image and BeforeBorders `PaintComponent` content placed in `content`, clipped to `r`.
-  void media(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius, bool has_before_paint) {
+  void media(const WinNodeVisual& n, const Rect& r, const Rect& content, float radius, bool has_before_paint,
+             bool has_realizing) {
     Layer clip;
     bool axis = false;
     if (!push_clip(r, radius, clip, axis)) return;
-    if (ID2D1Bitmap* bmp = n.image.empty() ? nullptr : cache_.bitmap(rt_, n.image)) {
-      const D2D1_SIZE_F size = bmp->GetSize();
-      if (const auto placed = place_image(n.image_fit, content, size.width, size.height)) {
-        const D2D1_RECT_F src = to_d2d(placed->src);
-        rt_->DrawBitmap(bmp, to_d2d(placed->dst), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
+    if (!has_realizing) {
+      if (ID2D1Bitmap* bmp = n.image.empty() ? nullptr : cache_.bitmap(rt_, n.image)) {
+        const D2D1_SIZE_F size = bmp->GetSize();
+        if (const auto placed = place_image(n.image_fit, content, size.width, size.height)) {
+          const D2D1_RECT_F src = to_d2d(placed->src);
+          rt_->DrawBitmap(bmp, to_d2d(placed->dst), 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, &src);
+        }
       }
     }
-    if (has_before_paint) {
-      WinPaintContext ctx{rt_, dc_, factory_, brush_};
-      (void)tree_.components().paint_node(ctx, n.id, n.primary_slot, n.active_paint, host::PaintLayer::BeforeBorders,
-                                          NveLayoutRect{content.x, content.y, content.width, content.height});
-    }
+    if (has_before_paint) paint_components_local(n, content, host::PaintLayer::BeforeBorders);
     pop_clip(clip, axis);
   }
 

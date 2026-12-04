@@ -82,6 +82,7 @@ QAccessibleInterface* NveQtWidget::Impl::active_descendant_for(const QtNodeView&
 void NveQtWidget::Impl::clear_views() {
   tree_.clear(adapter_);  // hands `set_top_layers` an empty list: scrims and inertness drop
   native_components_.clear_plugins();
+  native_components_.reset_binding();
   modal_focus_.clear();
   restack_.clear();
   scroll_dirty_.clear();
@@ -93,6 +94,7 @@ void NveQtWidget::Impl::invalidate_node_paint(uint32_t node_id) noexcept {
   if (v == nullptr) return;
   ++v->redraw_count;
   if (v->frame != nullptr) v->frame->update();
+  if (v->foreground != nullptr) v->foreground->update();
 }
 
 void NveQtWidget::Impl::on_frame0_booted() {
@@ -339,6 +341,7 @@ QWidget* NveQtWidget::Impl::Adapter::detach_unmounted(uint32_t, Handle& view) {
       w->setParent(nullptr);
     }
   }
+  if (v->foreground != nullptr) v->foreground->detach();
   if (v->frame != nullptr) v->frame->detach();
   if (v->line != nullptr) { v->line->detach(); v->line->disconnect(v->line); }
   if (v->text_edit != nullptr) { v->text_edit->detach(); v->text_edit->disconnect(v->text_edit); }

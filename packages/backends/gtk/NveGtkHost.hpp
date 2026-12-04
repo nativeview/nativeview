@@ -247,27 +247,21 @@ class NveGtkHost {
   [[nodiscard]] host::HostSession& session() noexcept { return *session_; }
 
   /// `RetainedTree` adapter (NveGtkReconciler.cpp).
-  struct Adapter {
-    using Handle = GtkNodeView*;
+  struct Adapter : host::ComponentBatchAdapterBase<Adapter, GtkNodeView*, GtkWidget*, GtkNativeSyncContext> {
     NveGtkHost* host = nullptr;
-    void begin_sync(const host::SceneReader& scene, bool incremental);
-    void finish_sync() {}
+    explicit Adapter(NveGtkHost* h = nullptr) noexcept : host(h) {}
+    GtkComponentRegistry& paint_registry() const noexcept { return host->components_; }
+    GtkComponentRegistry& native_registry() const noexcept { return host->components_; }
+    const host::RuntimeSceneGuard* active_scene() const noexcept { return host->scene_; }
+    void invalidate_paint_node(uint32_t nid) noexcept { host->invalidate_node_paint(nid); }
+    GtkNativeSyncContext sync_ctx() const noexcept { return GtkNativeSyncContext{host->root_widget_}; }
+    static GtkWidget** native_slot(GtkNodeView* view) noexcept;
     uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
-    bool recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept;
-    bool handles_slot_batch(uint8_t primary_slot) const noexcept;
-    void mount_batch(const host::SceneReader& scene, const host::SceneTables& tables, uint8_t primary_slot,
-                     std::span<host::MountItem<Handle>> items);
-    void unmount_batch(uint8_t primary_slot, std::span<host::UnmountItem<Handle>> items);
+    Handle adopt_mounted(uint32_t id, uint8_t primary_slot, GtkWidget* widget, GtkNativeViewComponent* native);
+    GtkWidget* detach_unmounted(uint32_t id, Handle& view);
+    void release_unmounted(GtkWidget*& widget) noexcept;
     void sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables, Handle& view,
                           uint32_t index);
-    bool wants_table_prepare(uint8_t slot) const noexcept;
-    void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                       const host::TableReader& table, std::span<const uint32_t> dirty_owners,
-                       std::span<const uint32_t> detached_owners,
-                       std::span<const uint32_t> resource_dirty_owners, host::ResourceBinder& binder);
-    bool wants_table_sync(uint8_t slot) const noexcept;
-    void sync_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
-                    std::span<const host::SyncItem<Handle>> items, std::span<const uint32_t> detached_owners);
     Handle create(const host::NodeData& node);
     void update(Handle& view, const host::NodeData& node);
     void move(Handle& view, const host::NodeGeometry& node);

@@ -451,7 +451,7 @@ struct BatchSyncState {
 
         const bool prep_work = !table_dirty.empty() || !detached.empty() || !slot_res_dirty.empty();
         if constexpr (TablePrepareAdapter<Adapter>) {
-          if (want_prep && prep_work) {
+          if (want_prep && (prep_work || full)) {
             ResourceBinder binder(users, slot);
             adapter.prepare_batch(scene, tables, t, table_dirty, detached, slot_res_dirty, binder);
           }

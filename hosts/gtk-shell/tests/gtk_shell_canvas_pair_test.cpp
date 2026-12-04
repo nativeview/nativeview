@@ -17,12 +17,14 @@ using namespace nve::gtk::test;
 using namespace nve::canvas;
 namespace h = nve::host;
 
+#if NVE_MOD_CANVAS
 uint32_t pixel(cairo_surface_t* s, int x, int y) {
   cairo_surface_flush(s);
   const unsigned char* data = cairo_image_surface_get_data(s);
   const int stride = cairo_image_surface_get_stride(s);
   return *reinterpret_cast<const uint32_t*>(data + y * stride + x * 4);  // premultiplied ARGB32
 }
+#endif
 
 std::vector<uint8_t> solid_canvas(DrawColorRgba bg) {
   DrawListEncoder e;

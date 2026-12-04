@@ -84,6 +84,7 @@ class QtHost {
     return register_paint_component(std::move(component));
   }
   [[nodiscard]] const QtPaintRegistry& paint_components() const noexcept { return paint_components_; }
+  [[nodiscard]] QtPaintRegistry& paint_components() noexcept { return paint_components_; }
 
   // --- App state & dev loop -----------------------------------------------------------------
   /// App-state files (`state.nve`, written atomically by the runtime).
@@ -171,7 +172,6 @@ class QtHost {
   /// Binds component plugins and reconciles `tree` against `scene`, routing `resource_unchanged` to it.
   template <class Adapter>
   size_t sync_tree(const host::SceneReader& scene, host::RetainedTree<Adapter>& tree, Adapter& adapter) {
-    paint_components_.bind(scene);
     struct Reset {
       QtHost* self;
       const void* prev_tree;

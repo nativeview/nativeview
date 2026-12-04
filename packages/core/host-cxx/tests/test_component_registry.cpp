@@ -48,6 +48,28 @@ constexpr NveTableDesc kNativeDesc = {
 };
 constexpr FieldSpec kNativeVal = field(0u, 0u, 32u, NVE_FIELD_U32);
 
+constexpr uint32_t kModDefaults[1] = {0u};
+constexpr uint8_t kModEffects[1] = {0x02u};
+constexpr char kModLowName[] = "nve.test.mod_low";
+constexpr NveTableDesc kModLowDesc = {
+    xxh64(kModLowName), xxh64("schema:nve.test.mod_low:v1"), kModLowName,
+    static_cast<uint32_t>(sizeof(kModLowName) - 1u), 1u, kPubFlag, 1u, 0u, 0u, 0u,
+    kModDefaults, kModEffects,
+};
+constexpr char kModHighName[] = "nve.test.mod_high";
+constexpr NveTableDesc kModHighDesc = {
+    xxh64(kModHighName), xxh64("schema:nve.test.mod_high:v1"), kModHighName,
+    static_cast<uint32_t>(sizeof(kModHighName) - 1u), 1u, kPubFlag, 1u, 0u, 0u, 0u,
+    kModDefaults, kModEffects,
+};
+constexpr char kFgModName[] = "nve.test.mod_fg";
+constexpr NveTableDesc kFgModDesc = {
+    xxh64(kFgModName), xxh64("schema:nve.test.mod_fg:v1"), kFgModName,
+    static_cast<uint32_t>(sizeof(kFgModName) - 1u), 1u, kPubFlag, 1u, 0u, 0u, 0u,
+    kModDefaults, kModEffects,
+};
+constexpr FieldSpec kModRes = field(0u, 0u, 32u, NVE_FIELD_RESOURCE);
+
 constexpr Key64 kTestPayloadKind = Key64::of("nve.test.payload");
 
 struct PaintLog {
@@ -58,41 +80,68 @@ struct FakePaintComp final : PaintComponent<PaintLog> {
   char tag;
   uint64_t key;
   FieldSpec res_field;
-  std::unordered_map<uint32_t, std::vector<uint8_t>> payloads;
+  PaintLayer layer;
+  bool modifier;
+  std::unordered_map<uint32_t, std::pair<uint32_t, std::vector<uint8_t>>> payloads;
   size_t clear_calls = 0u;
   size_t prepare_calls = 0u;
+  size_t full_prepare_calls = 0u;
+  size_t drop_calls = 0u;
   size_t paint_calls = 0u;
 
-  FakePaintComp(char t, uint64_t k, FieldSpec rf) : tag(t), key(k), res_field(rf) {}
+  FakePaintComp(char t, uint64_t k, FieldSpec rf, PaintLayer l = PaintLayer::BeforeBorders, bool mod = false)
+      : tag(t), key(k), res_field(rf), layer(l), modifier(mod) {}
   uint64_t table_key() const noexcept override { return key; }
+  PaintLayer paint_layer() const noexcept override { return layer; }
+  bool is_modifier() const noexcept override { return modifier; }
 
-  void prepare_batch(const SceneReader&, const SceneTables&, const TableReader& table,
+  void prepare_batch(const SceneReader& scene, const SceneTables&, const TableReader& table,
                      std::span<const uint32_t> dirty_owners, std::span<const uint32_t> detached_owners,
                      std::span<const uint32_t> resource_dirty_owners, ResourceBinder& binder,
-                     ResourceLookup resources, PaintInvalidator invalidator) override {
+                     ResourceLookup resources, PaintInvalidator invalidator, bool full) override {
     ++prepare_calls;
-    for (uint32_t nid : detached_owners) {
-      if (payloads.erase(nid) > 0u) invalidator.invalidate(nid);
-    }
-    const auto sync_one = [&](uint32_t nid) {
-      const auto r = table.row_of_node(node_index(nid));
-      const uint32_t rid = r ? table.resource(*r, res_field).value_or(0u) : 0u;
-      binder.set_one(nid, rid);
-      const auto bytes = resources.get(rid, kTestPayloadKind);
-      auto& slot = payloads[nid];
-      if (slot.size() != bytes.size() || !std::equal(bytes.begin(), bytes.end(), slot.begin())) {
-        slot.assign(bytes.begin(), bytes.end());
+    if (full) ++full_prepare_calls;
+    const auto drop_one = [&](uint32_t nid) {
+      binder.clear(nid);
+      if (payloads.erase(nid) > 0u) {
+        ++drop_calls;
         invalidator.invalidate(nid);
       }
     };
-    for (uint32_t nid : dirty_owners) sync_one(nid);
-    for (uint32_t nid : resource_dirty_owners) sync_one(nid);
+    for (uint32_t nid : detached_owners) drop_one(nid);
+    if (full && !payloads.empty()) {
+      std::vector<uint32_t> stale;
+      for (const auto& [nid, _] : payloads) {
+        const uint32_t idx = node_index(nid);
+        if (!scene.is_live(idx) || scene.node_id(idx) != nid || !table.row_of_node(idx)) stale.push_back(nid);
+      }
+      for (uint32_t nid : stale) drop_one(nid);
+    }
+    const auto sync_one = [&](uint32_t nid, bool force_reread) {
+      const uint32_t idx = node_index(nid);
+      const auto r = (scene.is_live(idx) && scene.node_id(idx) == nid) ? table.row_of_node(idx) : std::nullopt;
+      if (!r) { drop_one(nid); return; }
+      const uint32_t rid = table.resource(*r, res_field).value_or(0u);
+      binder.set_one(nid, rid);
+      auto [it, inserted] = payloads.try_emplace(nid);
+      const bool id_changed = inserted || it->second.first != rid;
+      it->second.first = rid;
+      if (id_changed || force_reread) {
+        const auto bytes = resources.get(rid, kTestPayloadKind);
+        auto& slot = it->second.second;
+        if (inserted || slot.size() != bytes.size() || !std::equal(bytes.begin(), bytes.end(), slot.begin())) {
+          slot.assign(bytes.begin(), bytes.end());
+          invalidator.invalidate(nid);
+        }
+      }
+    };
+    for_each_unique_owner(dirty_owners, resource_dirty_owners, full, sync_one);
   }
 
   bool paint(PaintLog& ctx, uint32_t node_id, const NveLayoutRect&) override {
     ++paint_calls;
     const auto it = payloads.find(node_id);
-    if (it == payloads.end() || it->second.empty()) return false;
+    if (it == payloads.end() || it->second.second.empty()) return false;
     ctx.painted.emplace_back(tag, node_id);
     return true;
   }
@@ -105,7 +154,7 @@ struct FakePaintComp final : PaintComponent<PaintLog> {
 
 struct FakeNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t>> {
   uint64_t table_key() const noexcept override { return kNativeDesc.key; }
-  size_t mounts = 0u, syncs = 0u, unmounts = 0u;
+  size_t mounts = 0u, syncs = 0u, unmounts = 0u, clear_calls = 0u;
 
   void mount_batch(std::vector<uint32_t>& ctx, const SceneReader&, const SceneTables&,
                    std::span<MountItem<uint32_t>> items) override {
@@ -123,6 +172,7 @@ struct FakeNativeComp final : NativeViewComponent<uint32_t, std::vector<uint32_t
     ++unmounts;
     for (auto& it : items) it.handle = 0u;
   }
+  void clear() noexcept override { ++clear_calls; }
 };
 
 struct TestNode {
@@ -141,8 +191,12 @@ struct RegistryAdapter {
   const RuntimeSceneGuard* guard = nullptr;
   std::vector<uint32_t> native_mounted;
   std::unordered_map<uint32_t, uint64_t> redraws;
+  bool full_sync = false;
 
-  void begin_sync(const SceneReader& scene, bool) { reg.bind(scene); }
+  void begin_sync(const SceneReader& scene, bool incremental) {
+    full_sync = !incremental;
+    reg.bind(scene, full_sync);
+  }
   void finish_sync() {}
 
   uint16_t subtag(const SceneReader& scene, const SceneTables& tables, uint32_t index) const noexcept {
@@ -182,7 +236,8 @@ struct RegistryAdapter {
                      std::span<const uint32_t> res_dirty, ResourceBinder& binder) {
     PaintInvalidator inv{
         [](void* ctx, uint32_t nid) noexcept { ++static_cast<RegistryAdapter*>(ctx)->redraws[nid]; }, this};
-    reg.prepare_table(scene, tables, table, dirty, detached, res_dirty, binder, ResourceLookup::from_guard(guard), inv);
+    reg.prepare_table(scene, tables, table, dirty, detached, res_dirty, binder, ResourceLookup::from_guard(guard), inv,
+                      full_sync);
   }
   bool wants_table_sync(uint8_t slot) const noexcept { return reg.wants_table_sync(slot); }
   void sync_batch(const SceneReader& scene, const SceneTables& tables, const TableReader& table,
@@ -282,7 +337,7 @@ void test_component_registry_end_to_end() {
   CHECK(h.submit());
   sync_guarded();
   CHECK(h.rec.redraws[3u] == 2u);
-  CHECK(pa_raw->payloads[3u] == std::vector<uint8_t>({5u, 5u, 5u, 5u}));
+  CHECK(pa_raw->payloads[3u].second == std::vector<uint8_t>({5u, 5u, 5u, 5u}));
 
   // Frame 3: detach B from node 4 -> falls back cleanly to A; detach native from 5 -> unmounts.
   h.w.detach(4u, kPaintBDesc);
@@ -294,6 +349,154 @@ void test_component_registry_end_to_end() {
   CHECK(n4 != nullptr && h.rec.reg.paint_node(log, 4u, n4->primary_slot, n4->active_paint, PaintLayer::BeforeBorders, box));
   CHECK((log.painted == std::vector<std::pair<char, uint32_t>>{{'A', 4u}}));
   CHECK(nv_raw->unmounts == 1u);
+
+  // Frame 4 (forced non-incremental full sync): republish resource 10 + detach A from node 3 +
+  // detach A from node 4 (table goes to 0 rows -> dead entries still pruned with drop_calls!).
+  const std::array<uint8_t, 4> bytes4 = {7u, 7u, 7u, 7u};
+  h.w.define_resource(10u, kTestPayloadKind, bytes4);
+  h.w.detach(4u, kPaintADesc);
+  CHECK(h.submit());
+  h.tree.force_resync();
+  const size_t full_before = pa_raw->full_prepare_calls;
+  const size_t drops_before = pa_raw->drop_calls;
+  sync_guarded();
+  CHECK(pa_raw->full_prepare_calls == full_before + 1u);
+  CHECK(pa_raw->payloads.contains(3u) && pa_raw->payloads[3u].second == std::vector<uint8_t>({7u, 7u, 7u, 7u}));
+  CHECK(!pa_raw->payloads.contains(4u) && pa_raw->drop_calls == drops_before + 1u);
+
+  // Detaching the final row of table A before a full sync must still invoke prepare_batch & prune.
+  h.w.detach(3u, kPaintADesc);
+  CHECK(h.submit());
+  h.tree.force_resync();
+  sync_guarded();
+  CHECK(pa_raw->payloads.empty() && pa_raw->drop_calls == drops_before + 2u);
+
+  // Epoch change clears all registered paint + native plugins.
+  CHECK(pa_raw->clear_calls == 0u && pb_raw->clear_calls == 0u && nv_raw->clear_calls == 0u);
+  NveSceneView next_epoch{};
+  next_epoch.abi_version = NVE_ABI_VERSION;
+  next_epoch.scene_epoch = 999u;
+  h.rec.reg.bind(SceneReader(next_epoch), true);
+  CHECK(pa_raw->clear_calls == 1u && pb_raw->clear_calls == 1u && nv_raw->clear_calls == 1u);
+}
+
+void test_modifiers_foreground_and_order() {
+  testing::TreeHarness<RegistryAdapter> h;
+  // Register kModHigh BEFORE kModLow even though kModLow gets the LOWER slot index in the scene.
+  auto m_high = std::make_unique<FakePaintComp>('H', kModHighDesc.key, kModRes, PaintLayer::BeforeBorders, true);
+  auto m_low = std::make_unique<FakePaintComp>('L', kModLowDesc.key, kModRes, PaintLayer::BeforeBorders, true);
+  auto m_fg = std::make_unique<FakePaintComp>('F', kFgModDesc.key, kModRes, PaintLayer::Foreground, true);
+  auto p_base = std::make_unique<FakePaintComp>('A', kPaintADesc.key, kPaintARes, PaintLayer::BeforeBorders, false);
+  CHECK(h.rec.reg.register_paint(std::move(m_high)));
+  CHECK(h.rec.reg.register_paint(std::move(m_low)));
+  CHECK(h.rec.reg.register_paint(std::move(m_fg)));
+  CHECK(h.rec.reg.register_paint(std::move(p_base)));
+
+  // Define kModLow first so its table slot index is strictly less than kModHigh's slot index.
+  h.w.create(1u);
+  h.w.create(2u);  // realizing A + two BeforeBorders modifiers (L, H) + one Foreground modifier (F)
+  h.w.create(3u);  // single BeforeBorders modifier (L) -> exercises 1-bit fast path
+  h.w.set_children(1u, std::vector<uint32_t>{2u, 3u});
+  const std::array<uint8_t, 2> payload = {1u, 2u};
+  h.w.define_resource(20u, kTestPayloadKind, payload);
+  h.w.set(2u, kModLowDesc, kModRes, 20u);
+  h.w.set(2u, kModHighDesc, kModRes, 20u);
+  h.w.set(2u, kFgModDesc, kModRes, 20u);
+  h.w.set(2u, kPaintADesc, kPaintARes, 20u);
+  h.w.set(3u, kModLowDesc, kModRes, 20u);
+  CHECK(h.submit());
+  auto g = h.host->runtime().acquire_scene();
+  CHECK(g.has_value());
+  const auto t_low = g->reader().find_table(Key64{kModLowDesc.key});
+  const auto t_high = g->reader().find_table(Key64{kModHighDesc.key});
+  CHECK(t_low && t_high && t_low->slot() < t_high->slot());
+  h.rec.guard = &*g;
+  (void)h.tree.sync(g->reader(), h.tables, h.rec);
+  h.rec.guard = nullptr;
+
+  PaintLog log;
+  const NveLayoutRect box{0.0f, 0.0f, 40.0f, 40.0f};
+  const auto* n2 = h.tree.find(2u);
+  const auto* n3 = h.tree.find(3u);
+  CHECK(n2 != nullptr && n3 != nullptr);
+  // BeforeBorders: realizing primary 'A' first, then modifiers in registration order ('H' before 'L').
+  CHECK(h.rec.reg.paint_node(log, 2u, n2->primary_slot, n2->active_paint, PaintLayer::BeforeBorders, box));
+  CHECK((log.painted == std::vector<std::pair<char, uint32_t>>{{'A', 2u}, {'H', 2u}, {'L', 2u}}));
+  // Foreground: ONLY 'F' paints in Foreground.
+  log.painted.clear();
+  CHECK(h.rec.reg.paint_node(log, 2u, n2->primary_slot, n2->active_paint, PaintLayer::Foreground, box));
+  CHECK((log.painted == std::vector<std::pair<char, uint32_t>>{{'F', 2u}}));
+  // Single-modifier node 3: fast path paints 'L' in BeforeBorders and nothing in Foreground.
+  log.painted.clear();
+  CHECK(h.rec.reg.paint_node(log, 3u, n3->primary_slot, n3->active_paint, PaintLayer::BeforeBorders, box));
+  CHECK((log.painted == std::vector<std::pair<char, uint32_t>>{{'L', 3u}}));
+  CHECK(!h.rec.reg.paint_node(log, 3u, n3->primary_slot, n3->active_paint, PaintLayer::Foreground, box));
+}
+
+void test_same_epoch_slot_swap_and_overlap_dedup() {
+  ComponentRegistry<PaintLog, uint32_t, std::vector<uint32_t>> reg;
+  auto pa = std::make_unique<FakePaintComp>('A', kPaintADesc.key, kPaintARes);
+  auto pb = std::make_unique<FakePaintComp>('B', kPaintBDesc.key, kPaintBRes);
+  auto* pa_raw = pa.get();
+  auto* pb_raw = pb.get();
+  CHECK(reg.register_paint(std::move(pa)));
+  CHECK(reg.register_paint(std::move(pb)));
+
+  // Two scenes with IDENTICAL scene_epoch and table_count, but swapped table slots.
+  NveTableView tv1[2]{};
+  tv1[0].key = kPaintADesc.key; tv1[0].slot = 0u;
+  tv1[1].key = kPaintBDesc.key; tv1[1].slot = 1u;
+  NveSceneView s1{};
+  s1.abi_version = NVE_ABI_VERSION; s1.scene_epoch = 7u; s1.tables = tv1; s1.table_count = 2u;
+  reg.bind(SceneReader(s1), true);
+  CHECK(reg.paint_for_slot(0u) == pa_raw && reg.paint_for_slot(1u) == pb_raw);
+
+  NveTableView tv2[2]{};
+  tv2[0].key = kPaintBDesc.key; tv2[0].slot = 0u;
+  tv2[1].key = kPaintADesc.key; tv2[1].slot = 1u;
+  NveSceneView s2{};
+  s2.abi_version = NVE_ABI_VERSION; s2.scene_epoch = 7u; s2.tables = tv2; s2.table_count = 2u;
+  reg.bind(SceneReader(s2), true);
+  CHECK(reg.paint_for_slot(0u) == pb_raw && reg.paint_for_slot(1u) == pa_raw);
+
+  // Overlapping dirty_owners and resource_dirty_owners must fetch each resource ONCE.
+  testing::TreeHarness<RegistryAdapter> h;
+  auto pc = std::make_unique<FakePaintComp>('A', kPaintADesc.key, kPaintARes);
+  auto* pc_raw = pc.get();
+  CHECK(h.rec.reg.register_paint(std::move(pc)));
+  h.w.create(1u);
+  h.w.create(2u);
+  h.w.set_children(1u, std::vector<uint32_t>{2u});
+  const std::array<uint8_t, 4> bytes = {4u, 3u, 2u, 1u};
+  h.w.define_resource(30u, kTestPayloadKind, bytes);
+  h.w.set(2u, kPaintADesc, kPaintARes, 30u);
+  CHECK(h.submit());
+  auto g = h.host->runtime().acquire_scene();
+  CHECK(g.has_value());
+  h.rec.reg.bind(g->reader(), true);
+  const auto tbl = g->reader().find_table(Key64{kPaintADesc.key});
+  CHECK(tbl.has_value());
+  ResourceUsers users;
+  users.reserve_views(4u);
+  ResourceBinder binder(users, static_cast<uint16_t>(tbl->slot()));
+  struct FetchCounter {
+    const RuntimeSceneGuard* guard;
+    size_t gets = 0u;
+  } fc{&*g, 0u};
+  ResourceLookup counted{
+      [](void* ctx, uint32_t id, Key64 kind) noexcept -> std::span<const uint8_t> {
+        auto* c = static_cast<FetchCounter*>(ctx);
+        ++c->gets;
+        const auto r = c->guard->resource(id);
+        return r && r->kind == kind ? r->bytes : std::span<const uint8_t>{};
+      },
+      &fc,
+  };
+  const uint32_t nid = g->reader().node_id(2u);
+  const uint32_t overlap[] = {nid};
+  h.rec.reg.prepare_table(g->reader(), h.tables, *tbl, overlap, {}, overlap, binder, counted, {}, false);
+  CHECK(fc.gets == 1u);
+  CHECK(pc_raw->payloads[nid].second == std::vector<uint8_t>({4u, 3u, 2u, 1u}));
 }
 
 }  // namespace
@@ -301,5 +504,7 @@ void test_component_registry_end_to_end() {
 int main() {
   test_slot_mask_128();
   test_component_registry_end_to_end();
+  test_modifiers_foreground_and_order();
+  test_same_epoch_slot_swap_and_overlap_dedup();
   return 0;
 }

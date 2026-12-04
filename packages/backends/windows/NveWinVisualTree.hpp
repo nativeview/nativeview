@@ -124,7 +124,7 @@ struct WinNodeVisual {
   uint32_t id = 0u;      // packed `NodeId`
   uint32_t parent = 0u;  // packed `NodeId` (the root's id for top-level nodes)
   host::NodeKind kind = host::NodeKind::View;
-  uint8_t primary_slot = 0u;
+  uint8_t primary_slot = NVE_PRIMARY_SLOT_NONE;
   host::SlotMask128 active_paint{};
   WinNativeViewHandle native_view{};
   Rect local;    // relative to the parent's (unscrolled) origin
@@ -303,27 +303,22 @@ class NveWinVisualTree {
   /// Shows a new scroll offset at once (the runtime republishes the same clamped value).
   void set_scroll_offset(uint32_t id, float x, float y);
 
-  struct Adapter {
-    using Handle = std::unique_ptr<WinNodeVisual>;
+  struct Adapter : host::ComponentBatchAdapterBase<Adapter, std::unique_ptr<WinNodeVisual>, WinNativeViewHandle,
+                                                   WinNativeSyncContext> {
     NveWinVisualTree* tree = nullptr;
-    void begin_sync(const host::SceneReader& scene, bool incremental);
-    void finish_sync() noexcept {}
+    explicit Adapter(NveWinVisualTree* t = nullptr) noexcept : tree(t) {}
+    WinComponentRegistry& paint_registry() const noexcept { return tree->components_; }
+    WinComponentRegistry& native_registry() const noexcept { return tree->components_; }
+    const host::RuntimeSceneGuard* active_scene() const noexcept { return tree->scene_; }
+    void invalidate_paint_node(uint32_t nid) noexcept { tree->invalidate_node_paint(nid); }
+    WinNativeSyncContext sync_ctx() const noexcept { return WinNativeSyncContext{}; }
+    static WinNativeViewHandle* native_slot(Handle& view) noexcept { return &view->native_view; }
     uint16_t subtag(const host::SceneReader& scene, const host::SceneTables& tables, uint32_t index) const noexcept;
-    bool recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept;
-    bool handles_slot_batch(uint8_t primary_slot) const noexcept;
-    void mount_batch(const host::SceneReader& scene, const host::SceneTables& tables, uint8_t primary_slot,
-                     std::span<host::MountItem<Handle>> items);
-    void unmount_batch(uint8_t primary_slot, std::span<host::UnmountItem<Handle>> items);
+    Handle adopt_mounted(uint32_t id, uint8_t primary_slot, WinNativeViewHandle native_handle,
+                         WinNativeViewComponent* native);
+    WinNativeViewHandle detach_unmounted(uint32_t id, Handle& view);
     void sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables, Handle& view,
                           uint32_t index);
-    bool wants_table_prepare(uint8_t slot) const noexcept;
-    void prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                       const host::TableReader& table, std::span<const uint32_t> dirty_owners,
-                       std::span<const uint32_t> detached_owners, std::span<const uint32_t> resource_dirty_owners,
-                       host::ResourceBinder& binder);
-    bool wants_table_sync(uint8_t slot) const noexcept;
-    void sync_batch(const host::SceneReader& scene, const host::SceneTables& tables, const host::TableReader& table,
-                    std::span<const host::SyncItem<Handle>> items, std::span<const uint32_t> detached_owners);
     Handle create(const host::NodeData& node);
     void update(Handle& view, const host::NodeData& node);
     /// Geometry-only change (`moved_indices`): the parent-relative rect. Absolute rects are never

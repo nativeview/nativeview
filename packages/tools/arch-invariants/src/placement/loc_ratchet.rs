@@ -26,15 +26,15 @@ pub const BACKEND_PROD_LOC: &[LocCeiling] = &[
     ("packages/backends/apple", 8_045),
     ("packages/backends/compose", 2_280),
     ("packages/backends/flutter", 2_340),
-    ("packages/backends/gtk", 3_736),
+    ("packages/backends/gtk", 3_690),
     ("packages/backends/headless", 501),
-    ("packages/backends/qt", 6_370),
+    ("packages/backends/qt", 6_411),
     ("packages/backends/skia", 19_450),
     ("packages/backends/skia-desktop", 10_850),
     ("packages/backends/swiftui", 6_538),
     ("packages/backends/web", 14_985),
     ("packages/backends/web-runtime", 4_000),
-    ("packages/backends/windows", 4_887),
+    ("packages/backends/windows", 4_810),
 ];
 
 pub const HOST_PROD_LOC: &[LocCeiling] = &[
@@ -49,7 +49,7 @@ pub const HOST_PROD_LOC: &[LocCeiling] = &[
     ("hosts/web-kit", 150),
     ("hosts/web-shell", 995),
     ("hosts/windows-shell", 678),
-    ("packages/core/host-cxx", 9_671),
+    ("packages/core/host-cxx", 9_809),
     ("packages/core/host-dart", 5_249),
     ("packages/core/host-java", 4_733),
     ("packages/core/host-services", 3_870),

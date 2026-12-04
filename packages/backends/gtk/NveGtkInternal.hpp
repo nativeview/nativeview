@@ -37,6 +37,8 @@ struct GtkNodeView {
   GtkWidget* widget = nullptr;   // owned (ref-sunk)
   GtkWidget* content = nullptr;  // where children are placed (`GtkFixed`), null for leaves
   NveLayoutRect local{};
+  NveLayoutRect content_box{};  // content rect relative to GTK inner-border box (snapshot origin)
+  float css_border_width = 0.0f;
   GtkNodeSemantics sem;
   std::string href;
 

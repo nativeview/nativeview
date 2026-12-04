@@ -90,8 +90,12 @@ struct NodePaint {
 };
 
 /// Paints `n` into `box` (the node's rect, origin = the node's top-left): background, inset
-/// shadows, `BeforeBorders` paint components or core content (text / image), border, and optional
-/// `Foreground` paint components.
+/// shadows, `BeforeBorders` paint components or core content (text / image), and border.
+/// `PaintLayer::Foreground` components paint separately above children via `paint_node_foreground`.
 void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components = nullptr);
+
+/// Paints `PaintLayer::Foreground` components for `n` into `box` (above children).
+void paint_node_foreground(QPainter& p, const QRectF& box, const NodePaint& n,
+                           const QtPaintRegistry* components = nullptr);
 
 }  // namespace nve::qt

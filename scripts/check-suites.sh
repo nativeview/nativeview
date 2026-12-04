@@ -547,7 +547,10 @@ run_desktop_host_ctest() {
 
 suite_windows_host() {
   cmake_build_host packages/backends/windows backend-windows-standalone -DNVE_MODULES="" || return 1
-  run_desktop_host_ctest windows-shell
+  run_desktop_host_ctest windows-shell || return 1
+  cmake_build_host hosts/windows-shell windows-shell-nomod -DNVE_MODULES="" || return 1
+  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+    ctest --test-dir "$BUILD_ROOT/windows-shell-nomod" --output-on-failure
 }
 
 # GCC `-Wall -Wextra -Werror` build of every Windows host target (Direct2D renderer, UIA, OS
@@ -559,22 +562,31 @@ suite_windows_mingw_cross() {
     -DNVE_MODULES="" || return 1
   cmake_build_host hosts/windows-shell windows-shell-mingw \
     -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
-    -DNVE_MODULES="svg;canvas;camera"
+    -DNVE_MODULES="svg;canvas;camera" || return 1
+  cmake_build_host hosts/windows-shell windows-shell-mingw-nomod \
+    -DCMAKE_TOOLCHAIN_FILE="$REPO_ROOT/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
+    -DNVE_MODULES=""
 }
 
 suite_qt6_host() {
   cmake_build_host packages/backends/qt backend-qt-standalone -DNVE_MODULES="" || return 1
   # `qt_shell_test` / `qt_quick_test` set their own offscreen platform.
-  run_desktop_host_ctest qt-shell
+  run_desktop_host_ctest qt-shell || return 1
+  cmake_build_host hosts/qt-shell qt-shell-nomod -DNVE_MODULES="" || return 1
+  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+    ctest --test-dir "$BUILD_ROOT/qt-shell-nomod" --output-on-failure
 }
 
 suite_gtk4_host() {
   cmake_build_host packages/backends/gtk backend-gtk-standalone -DNVE_MODULES="" || return 1
+  local prefix=()
   if [ "$OS_NAME" = "Linux" ] && [ -z "${DISPLAY:-}" ] && [ -z "${WAYLAND_DISPLAY:-}" ] && command -v xvfb-run >/dev/null 2>&1; then
-    run_desktop_host_ctest gtk-shell xvfb-run -a
-  else
-    run_desktop_host_ctest gtk-shell
+    prefix=(xvfb-run -a)
   fi
+  run_desktop_host_ctest gtk-shell "${prefix[@]}" || return 1
+  cmake_build_host hosts/gtk-shell gtk-shell-nomod -DNVE_MODULES="" || return 1
+  NVE_TEST_KITCHEN_SINK_DYLIB="$(native_host_path "$KITCHEN_SINK_DYLIB")" \
+    "${prefix[@]}" ctest --test-dir "$BUILD_ROOT/gtk-shell-nomod" --output-on-failure
 }
 
 suite_android_jni_host() {

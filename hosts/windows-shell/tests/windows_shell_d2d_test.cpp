@@ -1,13 +1,11 @@
-// Windows-only suite: DirectWrite measurement, Direct2D pixels (flat draw lists, rounded clips,
-// borders, shadows, text), the per-target paint cache (WIC images: data / file / bytes; UNC and
-// remote hosts refused), headless BMP screenshots, and a live (hidden) host window: native EDIT
-// overlays (controlled echo, rejecting app, submit, removal), queued wakes, window manager HWNDs.
+// Windows-only suite: DirectWrite measurement, Direct2D pixels (flat draw lists, canvas &
+// foreground paint components, rounded clips, borders, shadows, text), the per-target paint cache
+// (WIC images: data / file / bytes; UNC and remote hosts refused), and headless BMP screenshots.
 #include "windows_d2d_offscreen.hpp"
 
-#include "NveWinShellHooks.hpp"
-#include "NveWinWindowManager.hpp"
 #include "nve_host_modules.generated.h"
 
+#include <nve/canvas/canvas.hpp>
 #include <nve/canvas/draw_list_encoder.hpp>
 #include <nve/host/core_resources.hpp>
 #include <nve/host/demo_counter_app.hpp>
@@ -31,14 +29,6 @@ namespace h = nve::host;
 
 constexpr std::string_view kPng1x1 =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=";
-
-void pump_messages() {
-  MSG msg{};
-  for (int i = 0; i < 200 && ::PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE); ++i) {
-    ::TranslateMessage(&msg);
-    ::DispatchMessageW(&msg);
-  }
-}
 
 struct DwMeasureSpec {
   std::string_view font_family{};
@@ -374,332 +364,90 @@ void test_screenshot_bmp() {
   NVE_CHECK(!render_visual_tree_to_bmp(host.visual_tree(), host.text_measurer(), 0u, 10u, 1.0f, out, &error));
 }
 
-void test_window_inputs_and_wakes() {
-  constexpr uint32_t kInput = 2u, kNumber = 3u;
-  ScriptedApp app;
-  app.w.create(1u);
-  app.w.create(kInput);
-  (void)app.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "hi");
-  events(app.w, kInput, {NVE_TEXT_INPUT_EVENT_CHANGE, NVE_TEXT_INPUT_EVENT_SUBMIT});
-  events(app.w, kInput, {NVE_INTERACTION_EVENT_FOCUS, NVE_INTERACTION_EVENT_BLUR});
-  sized(app.w, kInput, 160.0f, 24.0f);
-  app.w.create(kNumber);  // keeps digits only: rejects other edits without republishing
-  (void)app.w.set_str(kNumber, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "1");
-  events(app.w, kNumber, {NVE_TEXT_INPUT_EVENT_CHANGE});
-  sized(app.w, kNumber, 160.0f, 24.0f);
-  const uint32_t kids[] = {kInput, kNumber};
-  app.w.set_children(1u, kids);
-  std::string number = "1";
-  app.on_event = [&number](ScriptedApp& a, const h::testing::RecordedEvent& e) {
-    if (!h::is_text_input_event(e.ev, NVE_TEXT_INPUT_EVENT_CHANGE)) return;
-    if (e.ev.node == kInput) {
-      std::string upper = e.text;
-      for (char& c : upper) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 32 : c);
-      (void)a.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, upper);
-      return;
+#if NVE_MOD_CANVAS
+/// End-to-end `paint_visual_tree_d2d` test with `WinCanvasPaintComponent`: verifies node-local
+/// `content_rect` translation under padding, `has_realizing_paint` core text suppression, and
+/// `PaintLayer::Foreground` drawing in local content coordinates above children.
+void test_canvas_scene_component_pixels() {
+  constexpr uint32_t kCanvas = 2u, kFgParent = 3u, kFgChild = 4u;
+  static constexpr uint32_t kFgDefaults[1] = {0u};
+  static constexpr uint8_t kFgEffects[1] = {0x02u};
+  static constexpr char kFgName[] = "nve.test.d2d_fg";
+  static constexpr NveTableDesc kFgDesc = {
+      h::xxh64(kFgName), h::xxh64("schema:nve.test.d2d_fg:v1"), kFgName,
+      static_cast<uint32_t>(sizeof(kFgName) - 1u), 1u, 1u << 1u, 1u, 0u, 0u, 0u,
+      kFgDefaults, kFgEffects,
+  };
+  static constexpr h::FieldSpec kFgFlag = h::field(0u, 0u, 32u, NVE_FIELD_U32);
+  struct GreenFgComp final : WinPaintComponent {
+    uint64_t table_key() const noexcept override { return kFgDesc.key; }
+    h::PaintLayer paint_layer() const noexcept override { return h::PaintLayer::Foreground; }
+    bool is_modifier() const noexcept override { return true; }
+    void prepare_batch(const h::SceneReader&, const h::SceneTables&, const h::TableReader&,
+                       std::span<const uint32_t> dirty, std::span<const uint32_t>, std::span<const uint32_t>,
+                       h::ResourceBinder&, h::ResourceLookup, h::PaintInvalidator inv, bool) override {
+      for (uint32_t nid : dirty) inv.invalidate(nid);
     }
-    std::string digits;
-    for (const char c : e.text) {
-      if (c >= '0' && c <= '9') digits.push_back(c);
+    bool paint(WinPaintContext& ctx, uint32_t, const NveLayoutRect& r) override {
+      if (ctx.rt == nullptr || ctx.brush == nullptr) return false;
+      NVE_CHECK(r.x == 0.0f && r.y == 0.0f);  // local content coordinates
+      ctx.brush->SetColor(D2D1::ColorF(0.0f, 1.0f, 0.0f, 1.0f));
+      ctx.rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, r.width, r.height), ctx.brush);
+      return true;
     }
-    if (digits == number) return;  // rejected
-    number = digits;
-    (void)a.w.set_str(kNumber, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, number);
   };
 
-  NveWinHostWindow window(WinHostWindowOptions{.title = "test", .width = 320, .height = 200, .quit_on_destroy = false});
-  std::string error;
-  NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
-  NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump_messages();
-  HWND edit = window.text_inputs().control_for_node(kInput);
-  HWND digits = window.text_inputs().control_for_node(kNumber);
-  NVE_CHECK(edit != nullptr && WinTextInputs::control_text(edit) == "hi" && WinTextInputs::control_text(digits) == "1");
-  ::SetWindowTextW(edit, L"typed");  // EN_CHANGE -> TextChange -> app echo
-  pump_messages();
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_CHANGE)->text == "typed" &&
-            app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kInput) == 1u);
-  NVE_CHECK(WinTextInputs::control_text(edit) == "TYPED" && node(window.host(), kInput).input.value == "TYPED");
-  ::SendMessageW(edit, WM_KEYDOWN, VK_RETURN, 0);
-  NVE_CHECK(app.last(NVE_TEXT_INPUT_EVENT_SUBMIT)->text == "TYPED");
-  // A rejected edit reverts at once; an accepted one stays; write-backs never echo upstream.
-  ::SetWindowTextW(digits, L"1a");
-  NVE_CHECK(WinTextInputs::control_text(digits) == "1" && app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 1u);
-  ::SetWindowTextW(digits, L"12");
-  pump_messages();
-  NVE_CHECK(WinTextInputs::control_text(digits) == "12" && number == "12" &&
-            app.count(NVE_TEXT_INPUT_EVENT_CHANGE, kNumber) == 2u);
-  // An app-side change arrives through a queued wake.
-  (void)app.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "from app");
-  (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
-  pump_messages();
-  NVE_CHECK(WinTextInputs::control_text(edit) == "from app");
-  // Removing the node destroys its control (its EN_KILLFOCUS is not user input).
-  ::SetFocus(edit);
-  const size_t blurs = app.count(NVE_INTERACTION_EVENT_BLUR, kInput);
-  app.w.remove(kInput);
-  const uint32_t rest[] = {kNumber};
-  app.w.set_children(1u, rest);
-  (void)window.host().session().dispatch(ScriptedApp::flush_event(window.surface_id()));
-  (void)window.host().pump();
-  pump_messages();
-  NVE_CHECK(window.text_inputs().size() == 1u && !::IsWindow(edit) &&
-            app.count(NVE_INTERACTION_EVENT_BLUR, kInput) == blurs);
-  window.close();
-  pump_messages();
-}
+  DrawListEncoder e;
+  e.clear(DrawColorRgba::rgb(0, 0, 255));
+  const std::vector<uint8_t> dl = e.finish();
 
-void test_window_manager_windows() {
-  NveWinWindowManager mgr;
-  NveWinHostWindow* a = mgr.open_window(::GetModuleHandleW(nullptr), {.surface_id = 1u, .title = "A"}, false);
-  NveWinHostWindow* b = mgr.open_window(::GetModuleHandleW(nullptr), {.surface_id = 2u, .title = "B", .parent_surface_id = 1u, .modal = true}, false);
-  NVE_CHECK(a != nullptr && b != nullptr && mgr.window_for_surface(2u) == b && &a->host() == mgr.host_for_surface(1u));
-  NVE_CHECK(a->host().attach_interface(&h::demo::CounterApp::get_interface));
-  // set_bounds takes the client size in DIPs: the client area matches it at any DPI.
-  a->set_bounds(10, 10, 300, 200);
-  RECT client{};
-  NVE_CHECK(::GetClientRect(a->hwnd(), &client));
-  NVE_CHECK(std::abs(static_cast<float>(client.right) / a->dpi_scale() - 300.0f) <= 1.0f);
-  ::SendMessageW(b->hwnd(), WM_CLOSE, 0, 0);  // user close: the window manager drops it from WM_DESTROY
-  pump_messages();
-  NVE_CHECK(mgr.window_count() == 1u && mgr.window_for_surface(2u) == nullptr);
-  NVE_CHECK(mgr.request_close(1u) && mgr.window_count() == 0u && mgr.quit_posted());
-  MSG quit{};
-  (void)::PeekMessageW(&quit, nullptr, WM_QUIT, WM_QUIT, PM_REMOVE);  // swallow the manager's WM_QUIT
-}
-
-/// Minimal C ABI app with one text input (node 2) that emits an outbound custom event on
-/// `NVE_TEXT_INPUT_EVENT_CHANGE`, so the host's event sink can destroy the `NveWinHostWindow` mid-`EN_CHANGE`.
-struct CloseOnEditApp {
-  static constexpr uint32_t kInput = 2u;
-  h::Nve2Writer w;
-  h::OwnedEvents queued;
-  h::OwnedEvents drained;
-  uint32_t surface_id = 1u;
-
-  static NveAppHandle create(uint32_t sid) {
-    auto* app = new CloseOnEditApp();
-    app->surface_id = sid;
-    app->w.create(1u);
-    app->w.create(kInput);
-    (void)app->w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "open");
-    events(app->w, kInput, {NVE_TEXT_INPUT_EVENT_CHANGE});
-    sized(app->w, kInput, 160.0f, 24.0f);
-    const uint32_t kids[] = {kInput};
-    app->w.set_children(1u, kids);
-    return app;
-  }
-  static void destroy(NveAppHandle handle) { delete static_cast<CloseOnEditApp*>(handle); }
-  static NveBufferSlice render(NveAppHandle handle, uint64_t frame_id) {
-    auto* app = static_cast<CloseOnEditApp*>(handle);
-    if (!app->w.pending()) return NveBufferSlice{nullptr, 0u};
-    const std::span<const uint8_t> frame = app->w.finish(frame_id);
-    return NveBufferSlice{frame.data(), frame.size()};
-  }
-  static uint32_t dispatch_events(NveAppHandle handle, NveEventBatch batch) {
-    auto* app = static_cast<CloseOnEditApp*>(handle);
-    for (const NveEvent& e : h::batch_events(batch)) {
-      if (e.table == NVE_TABLE_TEXT_INPUT_KEY && e.event == NVE_TEXT_INPUT_EVENT_CHANGE && e.node == kInput) {
-        (void)app->queued.push_custom(app->surface_id, kInput, 0u, "close", {});
-      }
-    }
-    return 0u;
-  }
-  static uint32_t set_props(NveAppHandle, const NveMapEntry*, uint32_t) { return 0u; }
-  static NveEventBatch drain_emitted_events(NveAppHandle handle) {
-    auto* app = static_cast<CloseOnEditApp*>(handle);
-    app->drained = std::move(app->queued);
-    app->queued.clear();
-    return app->drained.batch();
-  }
-  static const void* get_interface(uint32_t iface) {
-    static const NveSurfaceApi kSurface{&create, &destroy, &render, &dispatch_events};
-    static const NveComponentApi kComp{&set_props, &drain_emitted_events};
-    if (iface == NVE_IFACE_SURFACE) return &kSurface;
-    if (iface == NVE_IFACE_COMPONENT) return &kComp;
-    return nullptr;
-  }
-};
-
-/// Destroying the owning `NveWinHostWindow` (and its `WinTextInputs`) synchronously inside an
-/// `EN_CHANGE` dispatch must not use-after-free `WinTextInputs` when `dispatch_controlled_edit`
-/// queries the post-dispatch answer.
-void test_destroy_window_during_en_change_dispatch() {
-  auto window = std::make_unique<NveWinHostWindow>(
-      WinHostWindowOptions{.title = "uaf-guard", .width = 320, .height = 200, .quit_on_destroy = false});
-  std::string error;
-  NVE_CHECK(window->create(::GetModuleHandleW(nullptr), &error));
-  bool destroyed_in_callback = false;
-  window->host().set_event_callback([&](NveEventBatch batch) {
-    if (!h::batch_events(batch).empty() && window != nullptr) {
-      destroyed_in_callback = true;
-      window.reset();
-    }
-  });
-  NVE_CHECK(window->host().attach_interface(&CloseOnEditApp::get_interface));
-  pump_messages();
-  HWND edit = window->text_inputs().control_for_node(CloseOnEditApp::kInput);
-  NVE_CHECK(edit != nullptr && ::IsWindow(edit));
-  // Raises EN_CHANGE synchronously -> event sink destroys `window` mid-dispatch.
-  ::SetWindowTextW(edit, L"close");
-  pump_messages();
-  NVE_CHECK(destroyed_in_callback && window == nullptr && !::IsWindow(edit));
-}
-
-/// Exercises `WM_GETOBJECT` (UIA root + `OBJID_CLIENT` + `OBJID_SYSMENU`) and `WM_IME_*` message
-/// handling on a live Win32 `NveWinHostWindow` (including async UIA action draining).
-void test_window_uia_and_ime_messages() {
-  constexpr uint32_t kInput = 2u;
-  constexpr uint32_t kBtn = 3u;
   ScriptedApp app;
-  app.w.create(1u);
-  app.w.create(kInput);
-  (void)app.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "init");
-  events(app.w, kInput,
-         {NVE_TEXT_INPUT_EVENT_CHANGE, NVE_TEXT_INPUT_EVENT_COMPOSITION_START,
-          NVE_TEXT_INPUT_EVENT_COMPOSITION_UPDATE, NVE_TEXT_INPUT_EVENT_COMPOSITION_END});
-  sized(app.w, kInput, 160.0f, 24.0f);
-  app.w.create(kBtn);
-  sized(app.w, kBtn, 100.0f, 28.0f);
-  events(app.w, kBtn, {NVE_INTERACTION_EVENT_PRESS, NVE_INTERACTION_EVENT_FOCUS, NVE_INTERACTION_EVENT_KEY_DOWN});
-  const uint32_t kids[] = {kInput, kBtn};
-  app.w.set_children(1u, kids);
+  h::Nve2Writer& w = app.w;
+  w.create(1u);
+  w.set(1u, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  // Padded canvas node at (10, 10) size 60x40 with 10px padding -> content box at (20, 20) size 40x20.
+  // Also attach nve.text to verify realizing paint suppresses core text painting.
+  place(w, kCanvas, 10.0f, 10.0f, 60.0f, 40.0f);
+  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_LEFT, h::length_points(10.0f));
+  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_TOP, h::length_points(10.0f));
+  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_RIGHT, h::length_points(10.0f));
+  w.set(kCanvas, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_BOTTOM, h::length_points(10.0f));
+  w.set(kCanvas, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 255, 255));
+  (void)w.set_str(kCanvas, NVE_TABLE_TEXT_DESC, NVE_TABLE_TEXT_TEXT, "MUST_NOT_PAINT");
+  w.define_resource(77u, nve::canvas::kDrawListKind, dl);
+  w.set(kCanvas, NVE_TABLE_CANVAS_DESC, NVE_TABLE_CANVAS_DRAW_LIST, 77u);
+  // Foreground overlay parent at (100, 10) size 60x40 with 10px padding and a red child covering it.
+  place(w, kFgParent, 100.0f, 10.0f, 60.0f, 40.0f);
+  w.set(kFgParent, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_LEFT, h::length_points(10.0f));
+  w.set(kFgParent, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_TOP, h::length_points(10.0f));
+  w.set(kFgParent, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_RIGHT, h::length_points(10.0f));
+  w.set(kFgParent, NVE_TABLE_LAYOUT_DESC, NVE_TABLE_LAYOUT_PADDING_BOTTOM, h::length_points(10.0f));
+  w.set(kFgParent, kFgDesc, kFgFlag, 1u);
+  place(w, kFgChild, 0.0f, 0.0f, 60.0f, 40.0f);
+  w.set(kFgChild, NVE_TABLE_VISUAL_DESC, NVE_TABLE_VISUAL_BACKGROUND, h::rgba(255, 0, 0));
+  const uint32_t fg_kids[] = {kFgChild};
+  w.set_children(kFgParent, fg_kids);
+  const uint32_t kids[] = {kCanvas, kFgParent};
+  w.set_children(1u, kids);
 
-  NveWinHostWindow window(WinHostWindowOptions{.title = "uia-ime", .width = 320, .height = 200, .quit_on_destroy = false},
-                          make_win_shell_window_hooks());
-  std::string error;
-  NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
-  NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump_messages();
+  const auto host_owner = make_host(WinHostConfig{.width = 200.0f, .height = 80.0f});
+  nve::host_modules::register_component_plugins(*host_owner);
+  NVE_CHECK(host_owner->register_paint_component(std::make_unique<GreenFgComp>()));
+  NVE_CHECK(host_owner->attach_interface(&ScriptedApp::get_interface));
 
-  // `WM_GETOBJECT` with UiaRootObjectId (-25) activates the UIA provider; OBJID_SYSMENU (-1) falls through.
-  const LRESULT uia_res = ::SendMessageW(window.hwnd(), WM_GETOBJECT, 0, static_cast<LPARAM>(-25));
-  NVE_CHECK(uia_res != 0);
-  (void)::SendMessageW(window.hwnd(), WM_GETOBJECT, 0, static_cast<LPARAM>(-4));
-  (void)::SendMessageW(window.hwnd(), WM_GETOBJECT, 0, static_cast<LPARAM>(-1));
-
-  // Child EDIT focus keeps top-level window focus intact; IME messages emit Start/End cleanly.
-  HWND edit = window.text_inputs().control_for_node(kInput);
-  NVE_CHECK(edit != nullptr);
-  ::SendMessageW(edit, WM_IME_STARTCOMPOSITION, 0, 0);
-  ::SendMessageW(edit, WM_IME_ENDCOMPOSITION, 0, 0);
-  pump_messages();
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_START, kInput) == 1u);
-  NVE_CHECK(app.count(NVE_TEXT_INPUT_EVENT_COMPOSITION_END, kInput) == 1u);
-
-  window.close();
-  pump_messages();
+  Offscreen s(200u, 80u);
+  NVE_CHECK(SUCCEEDED(paint_visual_tree_d2d(s.rt, s.factory, host_owner->visual_tree(),
+                                            host_owner->text_measurer(), s.cache)));
+  // Canvas padding stays white; every pixel inside content box (20..60, 20..40) is solid blue (text suppressed).
+  NVE_CHECK(s.pixel(15, 15) == 0xFFFFFFFFu && s.pixel(65, 45) == 0xFFFFFFFFu);
+  for (UINT y = 22u; y < 38u; y += 3u) {
+    for (UINT x = 22u; x < 58u; x += 3u) NVE_CHECK(s.pixel(x, y) == 0xFF0000FFu);
+  }
+  // Foreground overlay paints green in content box (110..150, 20..40) ABOVE the red child, leaving padding red.
+  NVE_CHECK(s.pixel(105, 15) == 0xFFFF0000u);
+  NVE_CHECK(s.pixel(125, 25) == 0xFF00FF00u);
 }
-
-WNDPROC g_dpi_orig_proc = nullptr;
-NveWinHostWindow* g_dpi_window = nullptr;
-std::vector<float> g_nested_size_widths;  // host logical width right after each nested WM_SIZE
-
-LRESULT CALLBACK dpi_probe_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) {
-  const LRESULT r = ::CallWindowProcW(g_dpi_orig_proc, hwnd, msg, wparam, lparam);
-  if (msg == WM_SIZE && g_dpi_window != nullptr) g_nested_size_widths.push_back(g_dpi_window->host().config().width);
-  return r;
-}
-
-int edit_font_height(HWND edit) {
-  LOGFONTW lf{};
-  const auto font = reinterpret_cast<HFONT>(::SendMessageW(edit, WM_GETFONT, 0, 0));
-  return font != nullptr && ::GetObjectW(font, sizeof(lf), &lf) == sizeof(lf) ? std::abs(lf.lfHeight) : 0;
-}
-
-/// Synthetic `WM_DPICHANGED` (DPI and suggested rect doubled; the real `GetDpiForWindow` stays
-/// unchanged): the nested `WM_SIZE` from `SetWindowPos` must not lay out at the stale DPI, the
-/// surface and EDIT fonts follow the message's DPI once, inline, and no redundant
-/// `WM_APP_SYNC_INPUTS` (which would resync at the stale DPI) is left queued.
-void test_wm_dpichanged_syncs_once_at_the_new_scale() {
-  constexpr uint32_t kInput = 2u;
-  ScriptedApp app;
-  app.w.create(1u);
-  app.w.create(kInput);
-  (void)app.w.set_str(kInput, NVE_TABLE_TEXT_INPUT_DESC, NVE_TABLE_TEXT_INPUT_VALUE, "dpi");
-  sized(app.w, kInput, 160.0f, 24.0f);
-  const uint32_t kids[] = {kInput};
-  app.w.set_children(1u, kids);
-  NveWinHostWindow window(WinHostWindowOptions{.title = "dpi", .width = 320, .height = 200, .quit_on_destroy = false});
-  std::string error;
-  NVE_CHECK(window.create(::GetModuleHandleW(nullptr), &error));
-  NVE_CHECK(window.host().attach_interface(&ScriptedApp::get_interface));
-  pump_messages();
-  HWND edit = window.text_inputs().control_for_node(kInput);
-  const float s0 = window.host().config().scale_factor;
-  const float w0 = window.host().config().width;
-  const int font0 = edit_font_height(edit);
-  NVE_CHECK(edit != nullptr && font0 > 0);
-
-  RECT rc{};
-  NVE_CHECK(::GetWindowRect(window.hwnd(), &rc));
-  const RECT suggested{rc.left, rc.top, rc.left + 2 * (rc.right - rc.left), rc.top + 2 * (rc.bottom - rc.top)};
-  const auto dpi2 = static_cast<UINT>(std::lround(192.0f * s0));
-  uint32_t reported_dpi = 0u;
-  window.set_on_dpi_changed([&reported_dpi](uint32_t dpi) { reported_dpi = dpi; });
-  g_dpi_window = &window;
-  g_nested_size_widths.clear();
-  g_dpi_orig_proc = reinterpret_cast<WNDPROC>(
-      ::SetWindowLongPtrW(window.hwnd(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&dpi_probe_proc)));
-  ::SendMessageW(window.hwnd(), WM_DPICHANGED, MAKEWPARAM(dpi2, dpi2), reinterpret_cast<LPARAM>(&suggested));
-  (void)::SetWindowLongPtrW(window.hwnd(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_dpi_orig_proc));
-  g_dpi_window = nullptr;
-
-  // Nested WM_SIZE arrived but was suppressed: an unsuppressed sync would lay the doubled pixel
-  // extent out at the stale scale (logical width ~2x).
-  NVE_CHECK(!g_nested_size_widths.empty());
-  for (const float w : g_nested_size_widths) NVE_CHECK(w < w0 * 1.5f);
-  RECT client{};
-  NVE_CHECK(::GetClientRect(window.hwnd(), &client));
-  const WinHostConfig& c = window.host().config();
-  NVE_CHECK(std::fabs(c.scale_factor - 2.0f * s0) < 1e-3f && reported_dpi == dpi2);
-  NVE_CHECK(std::fabs(c.width - static_cast<float>(client.right) / c.scale_factor) < 1.0f);
-  NVE_CHECK(std::abs(edit_font_height(edit) - 2 * font0) <= 2);  // rescaled inline at the new DPI
-  MSG queued{};
-  NVE_CHECK(!::PeekMessageW(&queued, window.hwnd(), WM_APP_SYNC_INPUTS, WM_APP_SYNC_INPUTS, PM_NOREMOVE));
-  window.close();
-  pump_messages();
-}
-
-/// Exercises `attach_win_desktop_menu` (pre-create + re-attach + WM_COMMAND + teardown) and
-/// `make_win_menu_translator` on a live hidden Win32 window.
-void test_desktop_menu_hooks_and_translator() {
-  nve::desktop_menu::WinDesktopMenuHost menu_a;
-  nve::desktop_menu::WinDesktopMenuHost menu_b;
-  auto window = std::make_unique<NveWinHostWindow>(
-      WinHostWindowOptions{.title = "menu-hooks", .width = 240, .height = 160, .surface_id = 41u, .quit_on_destroy = false});
-  // Safe pre-create attach: binds automatically when `create()` builds the HWND.
-  attach_win_desktop_menu(*window, menu_a);
-  std::string error;
-  NVE_CHECK(window->create(::GetModuleHandleW(nullptr), &error));
-  // Safe re-attach: unbinds `menu_a` cleanly before binding `menu_b`.
-  attach_win_desktop_menu(*window, menu_b);
-  // Pre-dispatch accelerator translator handles null and unbound HWNDs cleanly.
-  auto translator = make_win_menu_translator(menu_b);
-  MSG msg{};
-  NVE_CHECK(!translator(msg));
-  msg.hwnd = window->hwnd();
-  msg.message = WM_KEYDOWN;
-  msg.wParam = 'A';
-  NVE_CHECK(!translator(msg));
-  // Unhandled WM_COMMAND and custom >= WM_USER messages fall through cleanly; WM_COMMAND destroying
-  // the window synchronously must not UAF `this`.
-  ::SendMessageW(window->hwnd(), WM_COMMAND, MAKEWPARAM(9999, 0), 0);
-  ::SendMessageW(window->hwnd(), WM_APP + 77u, 0, 0);
-  bool destroyed = false;
-  window->set_message_hook([&](uint32_t, HWND, UINT m, WPARAM, LPARAM, LRESULT*) -> bool {
-    if (m == WM_COMMAND) {
-      destroyed = true;
-      window.reset();
-    }
-    return false;
-  });
-  ::SendMessageW(msg.hwnd, WM_COMMAND, MAKEWPARAM(1234, 0), 0);
-  NVE_CHECK(destroyed && window == nullptr);
-  pump_messages();
-  menu_a.shutdown();
-  menu_b.shutdown();
-}
+#endif
 
 }  // namespace
 
@@ -707,15 +455,10 @@ void nve_test_win_direct2d() {
   test_directwrite_measurer();
 #if NVE_MOD_CANVAS
   test_draw_list_pixels();
+  test_canvas_scene_component_pixels();
 #endif
   test_scene_pixels();
   test_shadow_effect_pixels();
   test_paint_cache_images();
   test_screenshot_bmp();
-  test_window_inputs_and_wakes();
-  test_destroy_window_during_en_change_dispatch();
-  test_window_uia_and_ime_messages();
-  test_wm_dpichanged_syncs_once_at_the_new_scale();
-  test_window_manager_windows();
-  test_desktop_menu_hooks_and_translator();
 }

@@ -372,6 +372,7 @@ void nve_test_win_desktop_menu();
 #if defined(_WIN32)
 void nve_test_win_direct2d();
 void nve_test_win_direct2d_svg();
+void nve_test_win_window_hooks();
 #endif
 
 int main() {
@@ -390,6 +391,7 @@ int main() {
 #if defined(_WIN32)
   nve_test_win_direct2d();
   nve_test_win_direct2d_svg();
+  nve_test_win_window_hooks();
 #endif
   std::cout << "nve_windows_shell_test: ok\n";
   return 0;

@@ -129,6 +129,27 @@ void paint_image(QPainter& p, const QRectF& box, qreal radius, const QImage& ima
   p.restore();
 }
 
+namespace {
+
+void paint_node_layer(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components,
+                      host::PaintLayer layer) {
+  if (components == nullptr || n.active_paint.empty()) return;
+  const host::SlotMask128 mask =
+      layer == host::PaintLayer::Foreground ? components->paint_foreground_mask() : components->paint_before_mask();
+  if ((n.active_paint & mask).empty()) return;
+  const QRectF content = n.content_box.translated(box.topLeft());
+  if (!(content.width() > 0.0 && content.height() > 0.0)) return;
+  p.save();
+  p.setClipPath(rounded_path(box, n.visual.radius), Qt::IntersectClip);
+  p.translate(content.topLeft());
+  QtPaintContext ctx{&p};
+  const NveLayoutRect local{0.0f, 0.0f, static_cast<float>(content.width()), static_cast<float>(content.height())};
+  (void)components->paint_node(ctx, n.node_id, n.primary_slot, n.active_paint, layer, local);
+  p.restore();
+}
+
+}  // namespace
+
 void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components) {
   p.setRenderHint(QPainter::Antialiasing, true);
   paint_box_background(p, box, n.visual);
@@ -146,19 +167,13 @@ void paint_node(QPainter& p, const QRectF& box, const NodePaint& n, const QtPain
       case NodeContent::None: break;
     }
   }
-  const auto paint_layer = [&](host::PaintLayer layer, host::SlotMask128 mask) {
-    if (components == nullptr || (n.active_paint & mask).empty() || !(content.width() > 0.0 && content.height() > 0.0)) return;
-    p.save();
-    p.setClipPath(rounded_path(box, n.visual.radius), Qt::IntersectClip);
-    p.translate(content.topLeft());
-    QtPaintContext ctx{&p};
-    const NveLayoutRect local{0.0f, 0.0f, static_cast<float>(content.width()), static_cast<float>(content.height())};
-    (void)components->paint_node(ctx, n.node_id, n.primary_slot, n.active_paint, layer, local);
-    p.restore();
-  };
-  if (components != nullptr && n.active_paint.any()) paint_layer(host::PaintLayer::BeforeBorders, components->paint_before_mask());
+  paint_node_layer(p, box, n, components, host::PaintLayer::BeforeBorders);
   paint_box_border(p, box, n.visual);
-  if (components != nullptr && n.active_paint.any()) paint_layer(host::PaintLayer::Foreground, components->paint_foreground_mask());
+}
+
+void paint_node_foreground(QPainter& p, const QRectF& box, const NodePaint& n, const QtPaintRegistry* components) {
+  p.setRenderHint(QPainter::Antialiasing, true);
+  paint_node_layer(p, box, n, components, host::PaintLayer::Foreground);
 }
 
 }  // namespace nve::qt

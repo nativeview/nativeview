@@ -114,6 +114,20 @@ class NveQtNodeWidget final : public QWidget, public SemanticsCarrier {
   bool pressed_ = false;
 };
 
+/// Click-through foreground overlay child raised above all children ONLY when a node has an active
+/// `PaintLayer::Foreground` component (strictly null/zero-overhead on plain nodes).
+class NveQtForegroundWidget final : public QWidget {
+ public:
+  NveQtForegroundWidget(QtNodeView* view, QWidget* parent);
+  void detach() noexcept { view_ = nullptr; }
+
+ protected:
+  void paintEvent(QPaintEvent* event) override;
+
+ private:
+  QtNodeView* view_;
+};
+
 /// Outer box shadows of a node, a sibling stacked right below it (a widget cannot paint outside
 /// its own rect). Transparent for input.
 class NveQtShadowWidget final : public QWidget {
@@ -188,7 +202,8 @@ struct QtNodeView {
   QWidget* content = nullptr;         // where children are placed
   NveQtLineEdit* line = nullptr;      // LineEdit
   NveQtTextEdit* text_edit = nullptr; // TextEdit
-  NveQtShadowWidget* shadow = nullptr;  // outer shadows (owned), null when none
+  NveQtShadowWidget* shadow = nullptr;          // outer shadows (owned), null when none
+  NveQtForegroundWidget* foreground = nullptr;  // optional `PaintLayer::Foreground` overlay above children
 
   NveLayoutRect local{};
   int32_t z = 0;
@@ -327,6 +342,7 @@ class NveQtWidget::Impl final : public QtHost {
   void update_geometry(QtNodeView& v, const host::NodeData& node);
   void update_visual(QtNodeView& v, const host::NodeData& node);
   void update_content(QtNodeView& v, const host::NodeData& node);
+  void sync_foreground_overlay(QtNodeView& v);
   void update_text_input(QtNodeView& v, const host::NodeData& node);
   void update_scroll(QtNodeView& v, const host::NodeData& node);
   void update_interaction(QtNodeView& v, const host::NodeData& node);

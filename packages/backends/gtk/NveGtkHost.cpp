@@ -132,6 +132,7 @@ NveGtkHost::~NveGtkHost() {
   clear_top_layer_scrims();
   tree_.clear(adapter_);
   components_.clear_plugins();
+  components_.reset_binding();
   (void)session_->runtime().clear_paragraph_measurer();
   session_.reset();
   textures_.clear();

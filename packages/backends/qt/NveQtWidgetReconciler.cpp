@@ -400,9 +400,30 @@ void NveQtWidget::Impl::update_visual(QtNodeView& v, const host::NodeData& node)
   }
 }
 
+// Modifier `PaintComponent`s draw on `NveQtNodeWidget` frames (`NativeKind::Node` / `Scroll`);
+// native text-input widgets (`QLineEdit` / `QPlainTextEdit`) have `v.frame == nullptr` — wrap
+// them in a container view when attaching a modifier painter.
+void NveQtWidget::Impl::sync_foreground_overlay(QtNodeView& v) {
+  const bool want_fg =
+      v.frame != nullptr && (v.frame->paint().active_paint & paint_components().paint_foreground_mask()).any();
+  if (want_fg && v.foreground == nullptr) {
+    v.foreground = new NveQtForegroundWidget(&v, v.frame);
+    v.foreground->setGeometry(v.frame->rect());
+    v.foreground->setVisible(true);
+    v.foreground->raise();
+  } else if (!want_fg && v.foreground != nullptr) {
+    v.foreground->detach();
+    delete v.foreground;
+    v.foreground = nullptr;
+  }
+}
+
 void NveQtWidget::Impl::update_content(QtNodeView& v, const host::NodeData& node) {
-  if (resolve_content(v.frame->edit_paint(), v.applied, node)) {
+  const bool changed = resolve_content(v.frame->edit_paint(), v.applied, node);
+  sync_foreground_overlay(v);
+  if (changed) {
     v.frame->update();
+    if (v.foreground != nullptr) v.foreground->update();
   }
 }
 
@@ -523,6 +544,13 @@ void NveQtWidget::Impl::restack(QWidget* container) {
   for (QtNodeView* v : kids) {
     if (v->shadow != nullptr) v->shadow->raise();
     v->widget->raise();
+  }
+  // Keep any `PaintLayer::Foreground` overlay child strictly above all node children.
+  if (const QVariant id = container->property(kNodeIdProperty); id.isValid()) {
+    if (QtNodeView* owner = find(static_cast<uint32_t>(id.toULongLong()));
+        owner != nullptr && owner->foreground != nullptr) {
+      owner->foreground->raise();
+    }
   }
 }
 

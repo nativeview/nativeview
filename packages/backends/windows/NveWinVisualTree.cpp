@@ -155,6 +155,7 @@ size_t NveWinVisualTree::sync(const host::RuntimeSceneGuard& scene) {
 void NveWinVisualTree::clear() {
   tree_.clear(adapter_);
   components_.clear_plugins();
+  components_.reset_binding();
   root_children_.clear();
   root_paint_order_.clear();
   open_top_layers_.clear();
@@ -338,10 +339,6 @@ std::pair<float, float> NveWinVisualTree::content_size(const WinNodeVisual& node
 
 // --- RetainedTree adapter --------------------------------------------------------------------
 
-void NveWinVisualTree::Adapter::begin_sync(const host::SceneReader& scene, bool) {
-  tree->components_.bind(scene);
-}
-
 uint16_t NveWinVisualTree::Adapter::subtag(const host::SceneReader& scene, const host::SceneTables& tables,
                                            uint32_t index) const noexcept {
   const NveNodeRow* row = scene.row(index);
@@ -353,50 +350,24 @@ uint16_t NveWinVisualTree::Adapter::subtag(const host::SceneReader& scene, const
   return tables.text_input.has(index) ? 1u : 0u;
 }
 
-bool NveWinVisualTree::Adapter::recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept {
-  return tree->components_.recreates_on_tag_change(old_tag, new_tag);
+NveWinVisualTree::Adapter::Handle NveWinVisualTree::Adapter::adopt_mounted(uint32_t id, uint8_t primary_slot,
+                                                                           WinNativeViewHandle native_handle,
+                                                                           WinNativeViewComponent*) {
+  auto v = std::make_unique<WinNodeVisual>();
+  v->id = id;
+  v->primary_slot = primary_slot;
+  v->native_view = native_handle;
+  ++tree->created_;
+  return v;
 }
 
-bool NveWinVisualTree::Adapter::handles_slot_batch(uint8_t primary_slot) const noexcept {
-  return tree->components_.handles_slot_batch(primary_slot);
-}
-
-void NveWinVisualTree::Adapter::mount_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                            uint8_t primary_slot, std::span<host::MountItem<Handle>> items) {
-  auto* native = tree->components_.native_for_slot(primary_slot);
-  if (native == nullptr || items.empty()) return;
-  std::vector<WinNativeViewHandle> handles(items.size());
-  std::vector<host::MountItem<WinNativeViewHandle>> sub;
-  sub.reserve(items.size());
-  for (size_t i = 0u; i < items.size(); ++i) {
-    sub.push_back(host::MountItem<WinNativeViewHandle>{items[i].id, items[i].index, items[i].tag, &handles[i]});
+WinNativeViewHandle NveWinVisualTree::Adapter::detach_unmounted(uint32_t id, Handle& view) {
+  WinNativeViewHandle nh{};
+  if (view != nullptr) {
+    nh = view->native_view;
+    destroy(id, view);
   }
-  WinNativeSyncContext ctx{};
-  native->mount_batch(ctx, scene, tables, sub);
-  for (size_t i = 0u; i < items.size(); ++i) {
-    auto v = std::make_unique<WinNodeVisual>();
-    v->id = items[i].id;
-    v->primary_slot = primary_slot;
-    v->native_view = handles[i];
-    ++tree->created_;
-    *items[i].handle = std::move(v);
-    sync_node_chrome(scene, tables, *items[i].handle, items[i].index);
-  }
-}
-
-void NveWinVisualTree::Adapter::unmount_batch(uint8_t primary_slot, std::span<host::UnmountItem<Handle>> items) {
-  auto* native = tree->components_.native_for_slot(primary_slot);
-  std::vector<host::UnmountItem<WinNativeViewHandle>> sub;
-  sub.reserve(items.size());
-  for (auto& it : items) {
-    if (it.handle == nullptr) continue;
-    sub.push_back(host::UnmountItem<WinNativeViewHandle>{it.id, it.index, it.tag, it.handle->native_view});
-    destroy(it.id, it.handle);
-  }
-  if (native != nullptr && !sub.empty()) {
-    WinNativeSyncContext ctx{};
-    native->unmount_batch(ctx, sub);
-  }
+  return nh;
 }
 
 void NveWinVisualTree::Adapter::sync_node_chrome(const host::SceneReader& scene, const host::SceneTables& tables,
@@ -404,45 +375,6 @@ void NveWinVisualTree::Adapter::sync_node_chrome(const host::SceneReader& scene,
   if (!view) return;
   const host::NodeData node = host::read_node(scene, tables, index, {});
   update(view, node);
-}
-
-bool NveWinVisualTree::Adapter::wants_table_prepare(uint8_t slot) const noexcept {
-  return tree->components_.wants_table_prepare(slot);
-}
-
-void NveWinVisualTree::Adapter::prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                              const host::TableReader& table, std::span<const uint32_t> dirty_owners,
-                                              std::span<const uint32_t> detached_owners,
-                                              std::span<const uint32_t> resource_dirty_owners,
-                                              host::ResourceBinder& binder) {
-  const host::ResourceLookup resources = host::ResourceLookup::from_guard(tree->scene_);
-  const host::PaintInvalidator inv{
-      [](void* ctx, uint32_t nid) noexcept { static_cast<NveWinVisualTree*>(ctx)->invalidate_node_paint(nid); },
-      tree,
-  };
-  tree->components_.prepare_table(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder,
-                                  resources, inv);
-}
-
-bool NveWinVisualTree::Adapter::wants_table_sync(uint8_t slot) const noexcept {
-  return tree->components_.wants_table_sync(slot);
-}
-
-void NveWinVisualTree::Adapter::sync_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                           const host::TableReader& table,
-                                           std::span<const host::SyncItem<Handle>> items,
-                                           std::span<const uint32_t> detached_owners) {
-  auto* native = tree->components_.native_for_slot(static_cast<uint8_t>(table.slot()));
-  if (native == nullptr) return;
-  std::vector<host::SyncItem<WinNativeViewHandle>> sub;
-  sub.reserve(items.size());
-  for (const auto& it : items) {
-    if (it.handle != nullptr && *it.handle != nullptr) {
-      sub.push_back(host::SyncItem<WinNativeViewHandle>{it.id, it.index, it.tag, &(*it.handle)->native_view});
-    }
-  }
-  WinNativeSyncContext ctx{};
-  native->sync_batch(ctx, scene, tables, table, sub, detached_owners);
 }
 
 NveWinVisualTree::Adapter::Handle NveWinVisualTree::Adapter::create(const host::NodeData& node) {
@@ -505,7 +437,7 @@ void NveWinVisualTree::Adapter::update(Handle& handle, const host::NodeData& nod
     v.primary_slot = row->primary_slot;
     v.active_paint = tree->components_.active_paint_mask(*row);
   } else {
-    v.primary_slot = 0u;
+    v.primary_slot = NVE_PRIMARY_SLOT_NONE;
     v.active_paint = {};
   }
   if (v.kind == host::NodeKind::Image) {

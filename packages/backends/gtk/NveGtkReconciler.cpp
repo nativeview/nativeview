@@ -81,7 +81,10 @@ void on_scroll_value_changed(GtkAdjustment*, gpointer data) {
 
 // Zero-overhead `GtkFixed` subclass that renders registered `GtkPaintComponent` plugins directly
 // inside `GtkWidgetClass::snapshot` via `gtk_snapshot_append_cairo` (zero extra GTK widgets,
-// 1-branch bypass on plain nodes).
+// 1-branch bypass on plain nodes). Realizing `PaintComponent` nodes always instantiate this class;
+// modifier `PaintComponent`s also paint on `NveGtkPaintFixed` frames (wrap native leaf controls
+// like `GtkLabel` / `GtkEntry` / `GtkTextView` / `GtkPicture` in a container view to overlay a
+// modifier painter on them).
 struct NveGtkPaintFixed {
   GtkFixed parent_instance;
   GtkNodeView* view;
@@ -107,10 +110,21 @@ void nve_gtk_paint_fixed_snapshot(GtkWidget* widget, GtkSnapshot* snapshot) {
         layer == host::PaintLayer::Foreground ? v->host->components().paint_foreground_mask()
                                               : v->host->components().paint_before_mask();
     if ((v->active_paint & mask).empty()) return;
-    graphene_rect_t bounds = GRAPHENE_RECT_INIT(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
+    const float cx = v->content_box.x;
+    const float cy = v->content_box.y;
+    const float max_w = std::max(0.0f, static_cast<float>(w) - cx);
+    const float max_h = std::max(0.0f, static_cast<float>(h) - cy);
+    const float cw = v->synced ? std::min(v->content_box.width, max_w) : max_w;
+    const float ch = v->synced ? std::min(v->content_box.height, max_h) : max_h;
+    if (!(cw > 0.0f && ch > 0.0f)) return;
+    graphene_rect_t bounds = GRAPHENE_RECT_INIT(cx, cy, cw, ch);
     cairo_t* cr = gtk_snapshot_append_cairo(snapshot, &bounds);
+    cairo_rectangle(cr, static_cast<double>(cx), static_cast<double>(cy), static_cast<double>(cw),
+                    static_cast<double>(ch));
+    cairo_clip(cr);
+    cairo_translate(cr, static_cast<double>(cx), static_cast<double>(cy));
     GtkPaintContext ctx{cr};
-    const NveLayoutRect rect{0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h)};
+    const NveLayoutRect rect{0.0f, 0.0f, cw, ch};
     (void)v->host->components().paint_node(ctx, v->id, v->primary_slot, v->active_paint, layer, rect);
     cairo_destroy(cr);
   };
@@ -175,6 +189,10 @@ void NveGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
   if (prev_paint != v.active_paint && (prev_paint.any() || v.active_paint.any()) && w != nullptr) {
     gtk_widget_queue_draw(w);
   }
+  v.css_border_width =
+      (std::isfinite(node.visual.border_width) && node.visual.border_width > 0.0f && node.visual.border_color != 0u)
+          ? node.visual.border_width
+          : 0.0f;
   apply_geometry(v, node);
   gtk_widget_set_opacity(w, static_cast<double>(std::clamp(node.visual.opacity, 0.0f, 1.0f)));
   gtk_widget_set_visible(w, node.visual.visibility != NVE_VISIBILITY_HIDDEN);
@@ -195,7 +213,7 @@ void NveGtkHost::apply_chrome(GtkNodeView& v, const host::NodeData& node) {
 
 // --- Adapter ---------------------------------------------------------------------------------
 
-void NveGtkHost::Adapter::begin_sync(const host::SceneReader& scene, bool) { host->components_.bind(scene); }
+GtkWidget** NveGtkHost::Adapter::native_slot(GtkNodeView* view) noexcept { return &view->widget; }
 
 uint16_t NveGtkHost::Adapter::subtag(const host::SceneReader& scene, const host::SceneTables& tables,
                                      uint32_t index) const noexcept {
@@ -212,77 +230,52 @@ uint16_t NveGtkHost::Adapter::subtag(const host::SceneReader& scene, const host:
                                (static_cast<uint32_t>(gtk_internal::accessible_role(node)) << 8u));
 }
 
-bool NveGtkHost::Adapter::recreates_on_tag_change(uint32_t old_tag, uint32_t new_tag) const noexcept {
-  return host->components_.recreates_on_tag_change(old_tag, new_tag);
+GtkNodeView* NveGtkHost::Adapter::adopt_mounted(uint32_t id, uint8_t primary_slot, GtkWidget* widget,
+                                                GtkNativeViewComponent* native) {
+  auto* v = new GtkNodeView();
+  v->host = host;
+  v->id = id;
+  v->kind = WidgetKind::NativeComponent;
+  v->primary_slot = primary_slot;
+  v->widget = widget != nullptr ? widget : new_widget(WidgetKind::Fixed, GTK_ACCESSIBLE_ROLE_GENERIC);
+  g_object_ref_sink(v->widget);
+  g_object_set_data(G_OBJECT(v->widget), kViewKey, v);
+  gtk_widget_add_css_class(v->widget, host->scoped_class(v->id).c_str());
+  v->content = native->child_container(v->widget);
+  return v;
 }
 
-bool NveGtkHost::Adapter::handles_slot_batch(uint8_t primary_slot) const noexcept {
-  return host->components_.handles_slot_batch(primary_slot);
+GtkWidget* NveGtkHost::Adapter::detach_unmounted(uint32_t id, Handle& view) {
+  GtkNodeView* v = view;
+  if (v == nullptr) return nullptr;
+  if (host->focused_node_id_ == v->id) host->focused_node_id_ = 0u;
+  if (!v->dom_id.empty() || v->aria_relations_res != 0u) host->relations_dirty_ = true;
+  host->css_dirty_ = host->css_rules_.erase(id) > 0u || host->css_dirty_;
+  if (v->extents_dirty) std::erase(host->dirty_scroll_extents_, v);
+  if (v->request_pending) std::erase(host->pending_scroll_requests_, v);
+  host->mark_scroll_extents(gtk_widget_get_parent(v->widget));
+  if (v->content != nullptr) gtk_internal::unparent_children(v->content);
+  if (v->focus != nullptr) {
+    remove_controller(*v, v->focus);
+    v->focus = nullptr;
+  }
+  if (v->click != nullptr) remove_controller(*v, GTK_EVENT_CONTROLLER(v->click));
+  if (v->drop_target != nullptr) {
+    remove_controller(*v, GTK_EVENT_CONTROLLER(v->drop_target));
+    v->drop_target = nullptr;
+  }
+  gtk_internal::detach_from_parent(v->widget);
+  g_object_set_data(G_OBJECT(v->widget), kViewKey, nullptr);
+  GtkWidget* w = v->widget;
+  delete v;
+  view = nullptr;
+  return w;
 }
 
-void NveGtkHost::Adapter::mount_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                      uint8_t primary_slot, std::span<host::MountItem<Handle>> items) {
-  auto* native = host->components_.native_for_slot(primary_slot);
-  if (native == nullptr || items.empty()) return;
-  std::vector<GtkWidget*> widgets(items.size(), nullptr);
-  std::vector<host::MountItem<GtkWidget*>> sub;
-  sub.reserve(items.size());
-  for (size_t i = 0u; i < items.size(); ++i) {
-    sub.push_back(host::MountItem<GtkWidget*>{items[i].id, items[i].index, items[i].tag, &widgets[i]});
-  }
-  GtkNativeSyncContext ctx{host->root_widget_};
-  native->mount_batch(ctx, scene, tables, sub);
-  for (size_t i = 0u; i < items.size(); ++i) {
-    auto* v = new GtkNodeView();
-    v->host = host;
-    v->id = items[i].id;
-    v->kind = WidgetKind::NativeComponent;
-    v->primary_slot = primary_slot;
-    v->widget = widgets[i] != nullptr ? widgets[i] : new_widget(WidgetKind::Fixed, GTK_ACCESSIBLE_ROLE_GENERIC);
-    g_object_ref_sink(v->widget);
-    g_object_set_data(G_OBJECT(v->widget), kViewKey, v);
-    gtk_widget_add_css_class(v->widget, host->scoped_class(v->id).c_str());
-    v->content = native->child_container(v->widget);
-    *items[i].handle = v;
-    sync_node_chrome(scene, tables, *items[i].handle, items[i].index);
-  }
-}
-
-void NveGtkHost::Adapter::unmount_batch(uint8_t primary_slot, std::span<host::UnmountItem<Handle>> items) {
-  auto* native = host->components_.native_for_slot(primary_slot);
-  std::vector<host::UnmountItem<GtkWidget*>> sub;
-  sub.reserve(items.size());
-  for (auto& it : items) {
-    GtkNodeView* v = it.handle;
-    if (v == nullptr) continue;
-    if (host->focused_node_id_ == v->id) host->focused_node_id_ = 0u;
-    if (!v->dom_id.empty() || v->aria_relations_res != 0u) host->relations_dirty_ = true;
-    host->css_dirty_ = host->css_rules_.erase(it.id) > 0u || host->css_dirty_;
-    if (v->extents_dirty) std::erase(host->dirty_scroll_extents_, v);
-    if (v->request_pending) std::erase(host->pending_scroll_requests_, v);
-    host->mark_scroll_extents(gtk_widget_get_parent(v->widget));
-    if (v->content != nullptr) gtk_internal::unparent_children(v->content);
-    if (v->focus != nullptr) {
-      remove_controller(*v, v->focus);
-      v->focus = nullptr;
-    }
-    if (v->click != nullptr) remove_controller(*v, GTK_EVENT_CONTROLLER(v->click));
-    if (v->drop_target != nullptr) {
-      remove_controller(*v, GTK_EVENT_CONTROLLER(v->drop_target));
-      v->drop_target = nullptr;
-    }
-    gtk_internal::detach_from_parent(v->widget);
-    g_object_set_data(G_OBJECT(v->widget), kViewKey, nullptr);
-    sub.push_back(host::UnmountItem<GtkWidget*>{it.id, it.index, it.tag, v->widget});
-    delete v;
-    it.handle = nullptr;
-  }
-  if (native != nullptr && !sub.empty()) {
-    GtkNativeSyncContext ctx{host->root_widget_};
-    native->unmount_batch(ctx, sub);
-  }
-  for (auto& s : sub) {
-    if (s.handle != nullptr) g_object_unref(s.handle);
+void NveGtkHost::Adapter::release_unmounted(GtkWidget*& widget) noexcept {
+  if (widget != nullptr) {
+    g_object_unref(widget);
+    widget = nullptr;
   }
 }
 
@@ -293,44 +286,6 @@ void NveGtkHost::Adapter::sync_node_chrome(const host::SceneReader& scene, const
   const host::NodeData node = host::read_node(scene, tables, index, {});
   host->apply_chrome(*v, node);
   v->synced = true;
-}
-
-bool NveGtkHost::Adapter::wants_table_prepare(uint8_t slot) const noexcept {
-  return host->components_.wants_table_prepare(slot);
-}
-
-void NveGtkHost::Adapter::prepare_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                        const host::TableReader& table, std::span<const uint32_t> dirty_owners,
-                                        std::span<const uint32_t> detached_owners,
-                                        std::span<const uint32_t> resource_dirty_owners,
-                                        host::ResourceBinder& binder) {
-  const host::PaintInvalidator inv{
-      [](void* ctx, uint32_t nid) noexcept { static_cast<NveGtkHost*>(ctx)->invalidate_node_paint(nid); },
-      host,
-  };
-  host->components_.prepare_table(scene, tables, table, dirty_owners, detached_owners, resource_dirty_owners, binder,
-                                  host::ResourceLookup::from_guard(host->scene_), inv);
-}
-
-bool NveGtkHost::Adapter::wants_table_sync(uint8_t slot) const noexcept {
-  return host->components_.wants_table_sync(slot);
-}
-
-void NveGtkHost::Adapter::sync_batch(const host::SceneReader& scene, const host::SceneTables& tables,
-                                     const host::TableReader& table,
-                                     std::span<const host::SyncItem<Handle>> items,
-                                     std::span<const uint32_t> detached_owners) {
-  auto* native = host->components_.native_for_slot(static_cast<uint8_t>(table.slot()));
-  if (native == nullptr) return;
-  std::vector<host::SyncItem<GtkWidget*>> sub;
-  sub.reserve(items.size());
-  for (const auto& it : items) {
-    if (it.handle != nullptr && *it.handle != nullptr) {
-      sub.push_back(host::SyncItem<GtkWidget*>{it.id, it.index, it.tag, &(*it.handle)->widget});
-    }
-  }
-  GtkNativeSyncContext ctx{host->root_widget_};
-  native->sync_batch(ctx, scene, tables, table, sub, detached_owners);
 }
 
 GtkNodeView* NveGtkHost::Adapter::create(const host::NodeData& node) {

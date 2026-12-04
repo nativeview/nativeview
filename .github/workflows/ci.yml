@@ -192,6 +192,10 @@ jobs:
           cmake --build build/qt-shell
           NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
             ctest --test-dir build/qt-shell --output-on-failure
+          cmake -S hosts/qt-shell -B build/qt-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake --build build/qt-shell-nomod
+          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
+            ctest --test-dir build/qt-shell-nomod --output-on-failure
 
       - name: Build and test GTK4 backend & host shell (Xvfb)
         run: |
@@ -201,6 +205,10 @@ jobs:
           cmake --build build/gtk-shell
           NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
             xvfb-run -a ctest --test-dir build/gtk-shell --output-on-failure
+          cmake -S hosts/gtk-shell -B build/gtk-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake --build build/gtk-shell-nomod
+          NVE_TEST_KITCHEN_SINK_DYLIB="$PWD/target/debug/libnve_example_kitchen_sink.so" \
+            xvfb-run -a ctest --test-dir build/gtk-shell-nomod --output-on-failure
 
       # GCC-only diagnostics (`-Wdangling-reference`, aggregate rules, …) the MSVC Windows job misses.
       - name: Cross-build Windows backend & host shell (MinGW-w64 GCC -Werror)
@@ -212,6 +220,10 @@ jobs:
           cmake -S hosts/windows-shell -B build/windows-shell-mingw -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake"
           cmake --build build/windows-shell-mingw
+          cmake -S hosts/windows-shell -B build/windows-shell-mingw-nomod -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$PWD/cxx/cmake/toolchains/mingw-w64-x86_64.cmake" \
+            -DNVE_MODULES=""
+          cmake --build build/windows-shell-mingw-nomod
 
       - name: Build and test Android JNI host bridge
         run: |
@@ -469,3 +481,6 @@ jobs:
           cmake --build build/windows-shell
           $env:NVE_TEST_KITCHEN_SINK_DYLIB = (Resolve-Path target\debug\nve_example_kitchen_sink.dll).Path
           ctest --test-dir build/windows-shell --output-on-failure
+          cmake -S hosts/windows-shell -B build/windows-shell-nomod -G Ninja -DNVE_MODULES=""
+          cmake --build build/windows-shell-nomod
+          ctest --test-dir build/windows-shell-nomod --output-on-failure
