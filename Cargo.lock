@@ -3905,7 +3905,6 @@ dependencies = [
  "nve-abi",
  "nve-codec",
  "nve-media-fit",
- "nve-resources",
  "nve-store",
  "nve-test-support",
 ]

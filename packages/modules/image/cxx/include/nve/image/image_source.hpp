@@ -19,7 +19,9 @@
 
 namespace nve::image {
 
-inline constexpr nve::host::Key64 kImageSrcKind = nve::host::Key64::of("nve.res.image_src");
+inline constexpr nve::host::Key64 kImageSrcKind{NVE_TABLE_IMAGE_SRC_RESOURCE_KIND};
+inline constexpr uint32_t kMaxImageUrlBytes = 256u * 1024u;
+inline constexpr uint32_t kMaxImagePayloadBytes = 32u * 1024u * 1024u;
 
 /// Decoded `ImageSrc`: `Kind::Url` (`url`) or `Kind::EncodedBytes` (`encoded`).
 struct ImageSource {
@@ -54,13 +56,11 @@ struct ImageSource {
 /// Decodes `FlatResource` `nve.res.image_src` (`u32 tag | u32 byte_len | payload zero-padded to 4 B`).
 [[nodiscard]] inline std::optional<ImageSource> decode_image_src(
     std::span<const uint8_t> bytes) noexcept {
-  constexpr uint32_t kMaxString = 256u * 1024u;
-  constexpr uint32_t kMaxImage = 32u * 1024u * 1024u;
   if (bytes.size() < 8u || (bytes.size() & 3u) != 0u) return std::nullopt;
   const uint32_t tag = nve_load_u32_le(bytes.data());
   if (tag > 1u) return std::nullopt;
   const uint32_t len = nve_load_u32_le(bytes.data() + 4u);
-  const uint32_t max_len = (tag == 0u) ? kMaxString : kMaxImage;
+  const uint32_t max_len = (tag == 0u) ? kMaxImageUrlBytes : kMaxImagePayloadBytes;
   if (len > max_len) return std::nullopt;
   const size_t padded = (static_cast<size_t>(len) + 3u) & ~size_t{3u};
   if (bytes.size() != 8u + padded) return std::nullopt;
@@ -85,7 +85,10 @@ inline void pad4(std::vector<uint8_t>& out) {
 }  // namespace detail
 
 [[nodiscard]] inline std::vector<uint8_t> encode_image_url(std::string_view url) {
+  if (url.size() > kMaxImageUrlBytes) return {};
+  const size_t padded = (url.size() + 3u) & ~size_t{3u};
   std::vector<uint8_t> out;
+  out.reserve(8u + padded);
   detail::put_u32(out, 0u);
   detail::put_u32(out, static_cast<uint32_t>(url.size()));
   out.insert(out.end(), url.begin(), url.end());
@@ -94,7 +97,10 @@ inline void pad4(std::vector<uint8_t>& out) {
 }
 
 [[nodiscard]] inline std::vector<uint8_t> encode_image_bytes(std::span<const uint8_t> encoded) {
+  if (encoded.size() > kMaxImagePayloadBytes) return {};
+  const size_t padded = (encoded.size() + 3u) & ~size_t{3u};
   std::vector<uint8_t> out;
+  out.reserve(8u + padded);
   detail::put_u32(out, 1u);
   detail::put_u32(out, static_cast<uint32_t>(encoded.size()));
   out.insert(out.end(), encoded.begin(), encoded.end());

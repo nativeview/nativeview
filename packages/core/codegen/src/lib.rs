@@ -59,16 +59,19 @@ pub use nve_codec::FlatOpStreamDesc;
 pub use abi::{
     generate_abi_files, generate_all_abi_files, generate_c_abi_header,
     generate_dart_module_table_file, generate_flat_op_codec_files,
-    generate_flat_op_codec_files_for_module,
-    generate_hash_vector_files, generate_java_module_table_file, generate_module_table_header,
+    generate_flat_op_codec_files_for_module, generate_hash_vector_files,
+    generate_java_module_table_file, generate_module_c_abi_header, generate_module_table_header,
     generate_shared_value_sets_c, generate_shared_value_sets_dart, generate_shared_value_sets_java,
     generate_shared_value_sets_swift, generate_shared_value_sets_ts,
-    generate_swift_module_table_file, generate_table_files,
-    generate_ts_module_table_file,
+    generate_swift_module_table_file, generate_table_files, generate_ts_module_table_file,
+    validate_merged_shared_value_sets,
 };
 pub use abi::java_host::generate_java_host_files;
 pub use abi::policy::{PolicySymbol, generate_policy_files, policy_container, policy_langs, policy_read_symbols};
-pub use direct_specs::{DirectSpec, ModuleLeaf, discover_direct_specs, discover_direct_specs_in, generate_direct_spec_host_files};
+pub use direct_specs::{
+    DirectSpec, ModuleLayout, ModuleLeaf, discover_direct_specs, discover_direct_specs_in,
+    discover_module_layouts_in, generate_direct_spec_host_files,
+};
 pub use module_catalog::{CMAKE_CATALOG_PATH, ModuleCatalog, discover_module_catalog_in, generate_cmake_module_catalog};
 pub use abi::top_layer_vectors::{PressVector, TopLayerVectors, generate_top_layer_vector_files};
 pub use targets::export_common::{

@@ -129,19 +129,28 @@ suite_host_dart() {
     node "$BUILD_ROOT/host-dart-web.js"
   )
   # Pure-Dart module leaves: VM + dart2js parity offline (zero pub.dev dependencies).
-  local mod pkg mod_dir
-  for mod in canvas svg blur charts date-text gauge progress toggle; do
-    pkg="nve_${mod//-/_}_dart"
+  local mod pkg mod_dir extra_pkg
+  for mod in canvas svg blur charts date-text gauge progress toggle media-fit image; do
+    if [ "$mod" = "media-fit" ]; then
+      pkg="nve_media_fit"
+    else
+      pkg="nve_${mod//-/_}_dart"
+    fi
     mod_dir="$work/packages/modules/$mod/dart"
     mkdir -p "$mod_dir/.dart_tool"
     (cd "$HOST_RT_ROOT/packages/modules/$mod/dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
       | (cd "$mod_dir" && tar xf -)
+    extra_pkg=""
+    if [ "$mod" = "image" ]; then
+      extra_pkg=',
+    { "name": "nve_media_fit", "rootUri": "../../../media-fit/dart/", "packageUri": "lib/", "languageVersion": "3.5" }'
+    fi
     cat >"$mod_dir/.dart_tool/package_config.json" <<EOF
 {
   "configVersion": 2,
   "packages": [
     { "name": "$pkg", "rootUri": "../", "packageUri": "lib/", "languageVersion": "3.5" },
-    { "name": "nve_host", "rootUri": "../../../../core/host-dart/", "packageUri": "lib/", "languageVersion": "3.4" }
+    { "name": "nve_host", "rootUri": "../../../../core/host-dart/", "packageUri": "lib/", "languageVersion": "3.4" }${extra_pkg}
   ]
 }
 EOF

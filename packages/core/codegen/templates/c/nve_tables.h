@@ -26,6 +26,8 @@ NVE_EXTERN_C_BEGIN
 {%- endfor %}
 {%- endif %}
 {% for t in tables %}
+#ifndef NVE_TABLE_{{ t.screaming }}_DEFINED
+#define NVE_TABLE_{{ t.screaming }}_DEFINED
 /* `{{ t.desc.name }}`: {% if t.dense() %}dense{% else %}sparse{% endif %}, {{ t.desc.words() }} word(s). */
 #define NVE_TABLE_{{ t.screaming }}_NAME "{{ t.desc.name }}"
 #define NVE_TABLE_{{ t.screaming }}_KEY {{ t.key.hex() }}ULL
@@ -60,6 +62,7 @@ NVE_TABLE_CONST NveFieldSpec NVE_TABLE_{{ t.screaming }}_{{ spell::screaming(f.n
 {%- for (f, kind) in t.resource_fields() %}
 #define NVE_TABLE_{{ t.screaming }}_{{ spell::screaming(f.name()) }}_RESOURCE_KIND {{ kind.hex() }}ULL
 {%- endfor %}
+#endif /* NVE_TABLE_{{ t.screaming }}_DEFINED */
 {% endfor %}
 {%- for s in value_sets %}
 /* `{{ s.name }}` {% if s.flags %}bits{% else %}values{% endif %}. */

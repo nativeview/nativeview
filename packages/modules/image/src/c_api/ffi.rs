@@ -6,7 +6,7 @@
 use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-use nve_resources::MemoryPressureLevel;
+use nve_abi::MemoryPressureLevel;
 
 use crate::cache::{DEFAULT_MAX_CACHE_BYTES, DEFAULT_MAX_CACHE_ENTRIES};
 

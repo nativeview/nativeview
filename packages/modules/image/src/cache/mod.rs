@@ -52,7 +52,7 @@ static NEXT_DECODED_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
 
 #[inline]
 pub(crate) fn next_decoded_image_id() -> u64 {
-    nve_resources::next_nonzero_u64(&NEXT_DECODED_IMAGE_ID)
+    nve_store::next_nonzero_u64(&NEXT_DECODED_IMAGE_ID)
 }
 
 /// Request-key bucket for a source whose natural dimensions are still unknown: every such request

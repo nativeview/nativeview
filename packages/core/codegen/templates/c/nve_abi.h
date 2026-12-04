@@ -42,10 +42,13 @@ typedef {{ c::ty(m.all_aliases(), cb.return_type) }} (*{{ cb.name }})({{ c::fn_p
 /* Layouts on every data model NVE runs on, computed from the field types and checked against
  * `rustc`: 64-bit pointers; 32-bit pointers with 8-byte-aligned 64-bit fields (armv7, wasm32,
  * arm64_32, Windows x86); and i386 System V, where 64-bit fields are 4-byte aligned in structs. */
+#ifndef NVE_DETAIL_U64_ALIGN_PROBE_DEFINED
+#define NVE_DETAIL_U64_ALIGN_PROBE_DEFINED
 typedef struct NveDetailU64AlignProbe {
   uint8_t pad;
   uint64_t value;
 } NveDetailU64AlignProbe;
+#endif
 NVE_STATIC_ASSERT(sizeof(void*) == 4u || sizeof(void*) == 8u, "NVE supports 32-bit and 64-bit targets only");
 {%- call records::asserts(m.records) %}{% endcall %}
 {% for iface in m.modules() %}

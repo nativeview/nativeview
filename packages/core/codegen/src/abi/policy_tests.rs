@@ -21,13 +21,12 @@ nve_abi::nve_policy! {
     pub const BIG_BYTES: u64 = 1 << 40;
 }
 
-fn spec() -> DirectSpec {
-    DirectSpec {
-        spec_rel: "packages/modules/sample/src/spec.rs".into(),
-        path: "packages/modules/sample/src/spec.rs".into(),
+fn spec() -> ModuleLayout {
+    ModuleLayout {
         cap_dir: "sample".into(),
         stem: "sample".into(),
-        swift_target: "NveSampleApple".into(),
+        swift_target: Some("NveSampleApple".into()),
+        has_direct_spec: true,
     }
 }
 
@@ -120,7 +119,7 @@ fn renders_core_java_with_table_accessor() {
 
 #[test]
 fn rejects_what_a_target_cannot_hold() {
-    let reject = |p: &Policy, specs: &[DirectSpec], needle: &str| {
+    let reject = |p: &Policy, specs: &[ModuleLayout], needle: &str| {
         let err = generate_policy_files(&[p], specs).expect_err(needle).to_string();
         assert!(err.contains(needle), "{err}");
     };
@@ -206,4 +205,48 @@ fn rejects_colliding_generated_names() {
     let no_c: &'static [PolicyConsumer] = &[PolicyConsumer { lang: PolicyLang::Swift, path: "s/" }];
     let b_swift = Policy { consumers: no_c, ..b };
     assert!(generate_policy_files(&[&a, &b_swift], &[spec()]).is_ok(), "without a C consumer no macro exists to collide");
+}
+
+#[test]
+fn table_only_module_metadata_resolves_policy_home_without_spec_rs() {
+    let root = std::env::temp_dir().join(format!("nve_policy_table_only_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let mod_dir = root.join("packages/modules/image");
+    std::fs::create_dir_all(&mod_dir).expect("mkdir");
+    std::fs::write(
+        mod_dir.join("Cargo.toml"),
+        "[package]\nname = \"nve-image\"\n\n[package.metadata.nve]\nswift_target = \"NveImageApple\"\ntables = [\"Image\"]\n",
+    )
+    .expect("manifest");
+
+    let layouts = crate::direct_specs::discover_module_layouts_in(&[root.as_path()], &[]).expect("discover layouts");
+    assert_eq!(layouts.len(), 1);
+    assert!(!layouts[0].has_direct_spec);
+
+    nve_abi::nve_policy! {
+        /// Table-only module policy.
+        pub policy TABLE_ONLY = "image-cache" in PolicyHome::Module("image"), consumers [
+            PolicyConsumer { lang: PolicyLang::C, path: "packages/modules/image/cxx/" },
+            PolicyConsumer { lang: PolicyLang::Swift, path: "packages/modules/image/apple/" },
+            PolicyConsumer { lang: PolicyLang::Kotlin, path: "packages/modules/image/android/" },
+            PolicyConsumer { lang: PolicyLang::TypeScript, path: "packages/modules/image/ts/" },
+            PolicyConsumer { lang: PolicyLang::Dart, path: "packages/modules/image/dart/" },
+        ];
+        /// Max decode queue entries.
+        pub const MAX_JOBS: usize = 64;
+    }
+
+    let files = generate_policy_files(&[&TABLE_ONLY], &layouts).expect("render table-only module policy");
+    let paths: Vec<&str> = files.iter().map(|f| f.relative_path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "packages/modules/image/cxx/include/nve/image/nve_image_cache_policy.generated.h",
+            "packages/modules/image/apple/Sources/NveImageApple/NveImageCachePolicy.generated.swift",
+            "packages/modules/image/android/src/main/kotlin/dev/nve/hybrid/NveImageCachePolicy.generated.kt",
+            "packages/modules/image/ts/nve_image_cache_policy.generated.ts",
+            "packages/modules/image/dart/lib/src/nve_image_cache_policy.generated.dart",
+        ]
+    );
+    let _ = std::fs::remove_dir_all(&root);
 }

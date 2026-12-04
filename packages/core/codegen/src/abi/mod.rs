@@ -32,7 +32,7 @@ use nve_abi::table::{TableDesc, ValueSetDesc};
 
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
-use model::{AbiModel, HashVector, RuntimeAbiModel, hash_vectors};
+use model::{AbiModel, HashVector, ModuleAbiModel, RuntimeAbiModel, hash_vectors};
 use tables::{TableModel, merge_shared_value_sets, tables_model, value_sets, value_sets_with_core};
 use jni_frame::JniFrameModel;
 use spell::{c, dart, swift, ts};
@@ -55,6 +55,14 @@ const C_WIRE_C11_CXX_HEADER: &str =
 #[derive(Template)]
 #[template(path = "c/nve_wire_c11.h", escape = "none")]
 struct CWireC11;
+
+/// Standalone capability-module C11 / C++20 ABI header generated from `#[derive(NveAbi)]` types.
+#[derive(Template)]
+#[template(path = "c/nve_module_abi.h", escape = "none")]
+struct CModuleAbi<'a> {
+    m: &'a ModuleAbiModel<'a>,
+    guard: String,
+}
 
 macro_rules! templates {
     ($($name:ident: $path:literal => $field:ident: $ty:ty;)*) => {$(
@@ -152,6 +160,18 @@ fn render_with_cap(
 pub fn generate_c_abi_header() -> Result<String, CodegenError> {
     let m = abi_model()?;
     Ok(render_with_cap(&CAbi { m: &m }, C_ABI_HEADER.to_owned(), 64 * 1024)?.content)
+}
+
+/// Renders a standalone capability-module C11 / C++20 ABI header from a `#[derive(NveAbi)]`
+/// [`AbiFileDescriptor`], with cross-data-model `NVE_STATIC_ASSERT` layout locks.
+pub fn generate_module_c_abi_header(
+    desc: &AbiFileDescriptor,
+    stem: &str,
+    relative_path: String,
+) -> Result<GeneratedFile, CodegenError> {
+    let m = ModuleAbiModel::new(desc)?;
+    let guard = format!("NVE_{}_ABI_GENERATED_H", spell::screaming(stem));
+    render(&CModuleAbi { m: &m, guard }, relative_path)
 }
 
 /// Renders the C runtime ABI header for an arbitrary validated [`RuntimeAbiModel`].
@@ -343,6 +363,18 @@ pub fn generate_table_files(tables: &[&TableDesc]) -> Result<Vec<GeneratedFile>,
             format!("{TS}/src/generated/nve_tables.generated.ts"),
         )?,
     ])
+}
+
+/// Upfront cross-check of all registered cross-module shared value sets against core table value
+/// sets (rejects conflicting redefinitions or C constant collisions before any file is emitted).
+pub fn validate_merged_shared_value_sets(
+    core_tables: &[&TableDesc],
+    shared_sets: &[&'static ValueSetDesc],
+) -> Result<(), CodegenError> {
+    let core_models = tables_model(core_tables)?;
+    let core_sets = value_sets(&core_models)?;
+    let _ = merge_shared_value_sets(&core_sets, shared_sets)?;
+    Ok(())
 }
 
 pub(crate) fn module_value_sets(

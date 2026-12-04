@@ -9,10 +9,10 @@ mod tests;
 
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::mem::{offset_of, size_of};
 use std::sync::{Mutex, PoisonError};
 
-use nve_resources::MemoryPressureLevel;
+use nve_abi::schema::{AbiFileDescriptor, AbiRecordDescriptor, NveEnumSchema, NveStructSchema};
+use nve_abi::{MemoryPressureLevel, NveAbi};
 use nve_store::lru::{IdentityU64BuildHasher, SlabLru};
 
 use crate::policy::{quantize_decode_bucket, FAILED_DECODE_RETRY_MS, IMAGE_DECODE_BUCKETS};
@@ -30,7 +30,8 @@ pub const IN_FLIGHT_TTL_MS: u64 = 30_000;
 
 /// Lookup status returned by [`nve_image_cache_lookup`].
 #[repr(u8)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, NveAbi)]
+#[nve_abi(c_prefix = "NVE_IMAGE_LOOKUP_")]
 pub enum NveImageLookupStatus {
     Miss = 0,
     Hit = 1,
@@ -45,39 +46,51 @@ pub const NVE_IMAGE_LOOKUP_IN_FLIGHT: u8 = NveImageLookupStatus::InFlight as u8;
 pub const NVE_IMAGE_LOOKUP_FAILED_BACKOFF: u8 = NveImageLookupStatus::FailedBackoff as u8;
 pub const NVE_IMAGE_LOOKUP_INVALID: u8 = NveImageLookupStatus::Invalid as u8;
 
-/// Callback invoked outside the cache lock whenever a handle **stored** in the cache is evicted,
-/// replaced, trimmed, or destroyed. `evict_ctx` must remain valid until `nve_image_cache_destroy`
-/// returns, and `evict_cb` must not re-enter `nve_image_cache_destroy`.
-pub type NveImageEvictCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
+nve_abi::abi_callbacks! {
+    pub(crate) const IMAGE_CACHE_ABI_CALLBACKS;
 
-/// Callback invoked **while holding the cache `Mutex`** on a `HIT` in
-/// [`nve_image_cache_lookup_retained`] / [`nve_image_cache_peek_retained`]. Must not re-enter any
-/// `nve_image_cache_*` function, acquire outer locks that could deadlock with `evict_cb`, or unwind.
-/// Skipped when `user_handle == 0`.
-pub type NveImageRetainCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
+    /// Callback invoked outside the cache lock whenever a handle stored in the cache is evicted,
+    /// replaced, trimmed, or destroyed. `evict_ctx` must remain valid until `nve_image_cache_destroy`
+    /// returns, and `evict_cb` must not re-enter `nve_image_cache_destroy`.
+    pub type NveImageEvictCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
+
+    /// Callback invoked while holding the cache mutex on a HIT in `nve_image_cache_lookup_retained`
+    /// or `nve_image_cache_peek_retained`. Must not re-enter `nve_image_cache_*`, acquire outer locks
+    /// that could deadlock with `evict_cb`, or unwind. Skipped when `user_handle == 0`.
+    pub type NveImageRetainCb = unsafe extern "C" fn(user_handle: usize, ctx: *mut c_void);
+}
 
 /// Result of one [`nve_image_cache_lookup`] call.
 #[repr(C)]
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, NveAbi)]
+#[nve_abi(size_64 = 24)]
 pub struct NveImageLookupResult {
+    #[nve_abi(offset = 0)]
     pub status: u8,
+    #[nve_abi(offset = 1)]
     pub _pad0: u8,
+    #[nve_abi(offset = 2)]
     pub bucket: u16,
+    #[nve_abi(offset = 4)]
     pub generation: u32,
+    #[nve_abi(offset = 8)]
     pub width: u32,
+    #[nve_abi(offset = 12)]
     pub height: u32,
+    #[nve_abi(offset = 16)]
     pub user_handle: usize,
 }
 
-// Compile-time ABI layout locks ([INV:abi-repr-c-locks]).
-const _: () = {
-    assert!(offset_of!(NveImageLookupResult, status) == 0);
-    assert!(offset_of!(NveImageLookupResult, bucket) == 2);
-    assert!(offset_of!(NveImageLookupResult, generation) == 4);
-    assert!(offset_of!(NveImageLookupResult, width) == 8);
-    assert!(offset_of!(NveImageLookupResult, height) == 12);
-    assert!(offset_of!(NveImageLookupResult, user_handle) == 16);
-    assert!(size_of::<NveImageLookupResult>() == 16 + size_of::<usize>());
+/// Single-source `#[derive(NveAbi)]` descriptor rendered by `nve codegen abi` into
+/// `packages/modules/image/cxx/include/nve/image/nve_image_cache_abi.generated.h`.
+pub const IMAGE_CACHE_ABI_DESC: AbiFileDescriptor = AbiFileDescriptor {
+    namespace: Some("NveImageCacheAbi"),
+    consts: &[],
+    aliases: &[],
+    callbacks: IMAGE_CACHE_ABI_CALLBACKS,
+    enums: &[<NveImageLookupStatus as NveEnumSchema>::SCHEMA],
+    records: &[AbiRecordDescriptor::Struct(<NveImageLookupResult as NveStructSchema>::SCHEMA)],
+    vtables: &[],
 };
 
 #[derive(Debug, Clone)]

@@ -22,7 +22,7 @@ use std::fmt::Write as _;
 use nve_abi::policy::{Policy, PolicyConstant, PolicyHome, PolicyLang, PolicyValue};
 
 use super::spell::{camel, pascal};
-use crate::direct_specs::{DirectSpec, ModuleLeaf};
+use crate::direct_specs::{ModuleLayout, ModuleLeaf};
 use crate::error::CodegenError;
 use crate::schema::export::GeneratedFile;
 
@@ -132,7 +132,7 @@ pub fn policy_langs(policy: &Policy) -> Vec<PolicyLang> {
     PolicyLang::ALL.into_iter().filter(|l| policy.consumers.iter().any(|c| c.lang == *l)).collect()
 }
 
-fn path(policy: &Policy, lang: PolicyLang, specs: &[DirectSpec]) -> Result<String, CodegenError> {
+fn path(policy: &Policy, lang: PolicyLang, modules: &[ModuleLayout]) -> Result<String, CodegenError> {
     let (snake, container) = (snake(policy.family), policy_container(policy));
     let file = match lang {
         PolicyLang::C => format!("nve_{snake}_policy.generated.h"),
@@ -153,8 +153,11 @@ fn path(policy: &Policy, lang: PolicyLang, specs: &[DirectSpec]) -> Result<Strin
             PolicyLang::Kotlin => return Err(unsupported("the core")),
         },
         PolicyHome::Module(cap) => {
-            let spec = specs.iter().find(|s| s.cap_dir == cap).ok_or_else(|| {
-                CodegenError::validation(format!("nve_policy `{}`: module `{cap}` has no discovered `src/spec.rs` to locate its leaves", policy.family))
+            let layout = modules.iter().find(|m| m.cap_dir == cap).ok_or_else(|| {
+                CodegenError::validation(format!(
+                    "nve_policy `{}`: module `{cap}` has no discovered `src/spec.rs` or `[package.metadata.nve]` manifest to locate its leaves",
+                    policy.family
+                ))
             })?;
             let leaf = match lang {
                 PolicyLang::C => ModuleLeaf::CxxInclude,
@@ -164,7 +167,7 @@ fn path(policy: &Policy, lang: PolicyLang, specs: &[DirectSpec]) -> Result<Strin
                 PolicyLang::Dart => ModuleLeaf::DartLib,
                 PolicyLang::Java => return Err(unsupported("a module")),
             };
-            spec.leaf_dir(leaf)
+            layout.leaf_dir(leaf)?
         }
     };
     Ok(format!("{dir}/{file}"))
@@ -321,8 +324,9 @@ fn render_dart(p: &Policy) -> String {
 }
 
 /// Every consumer-language file of every policy; module-homed policies are located through the
-/// discovered `specs` of their module.
-pub fn generate_policy_files(policies: &[&Policy], specs: &[DirectSpec]) -> Result<Vec<GeneratedFile>, CodegenError> {
+/// discovered [`ModuleLayout`]s (Direct-FFI `src/spec.rs` modules and `[package.metadata.nve]`
+/// table-only modules).
+pub fn generate_policy_files(policies: &[&Policy], modules: &[ModuleLayout]) -> Result<Vec<GeneratedFile>, CodegenError> {
     let mut out = Vec::new();
     // Global C macro names: the core ABI's, then every C-consuming policy's.
     let mut c_owners: BTreeMap<String, String> =
@@ -353,7 +357,7 @@ pub fn generate_policy_files(policies: &[&Policy], specs: &[DirectSpec]) -> Resu
                 PolicyLang::TypeScript => render_ts(p),
                 PolicyLang::Dart => render_dart(p),
             };
-            out.push(GeneratedFile { relative_path: path(p, lang, specs)?, content });
+            out.push(GeneratedFile { relative_path: path(p, lang, modules)?, content });
         }
     }
     Ok(out)

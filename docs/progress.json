@@ -722,7 +722,7 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
-          "cxx": "cross-verified",
+          "cxx": "verified",
           "dart": "verified"
         },
         "disposition": "keep-and-wire",
@@ -793,8 +793,9 @@
         "level": "L1",
         "direct_spec": false,
         "leaves": {
-          "android": "cross-verified",
-          "cxx": "cross-verified",
+          "android": "stub",
+          "apple": "verified",
+          "cxx": "verified",
           "dart": "verified"
         },
         "disposition": "keep-and-wire",

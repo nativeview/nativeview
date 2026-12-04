@@ -164,7 +164,7 @@ fn shared_value_set_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codeg
             out.push(nve_codegen::generate_shared_value_sets_swift(
                 s.sets,
                 format!(
-                    "packages/modules/{}/swift/Sources/{}/Nve{}Values.generated.swift",
+                    "packages/modules/{}/apple/Sources/{}/Nve{}Values.generated.swift",
                     s.cap_dir, swift_target, s.pascal
                 ),
             )?);
@@ -283,11 +283,38 @@ fn discovered_specs(out_root: &Path) -> Result<Vec<nve_codegen::DirectSpec>, Str
     nve_codegen::discover_direct_specs_in(&roots).map_err(|e| format!("Direct-FFI spec discovery failed: {e}"))
 }
 
+fn discovered_module_layouts(
+    out_root: &Path,
+    specs: &[nve_codegen::DirectSpec],
+) -> Result<Vec<nve_codegen::ModuleLayout>, String> {
+    let checkout = nve_checkout(out_root)?;
+    let roots = discovery_roots(out_root, checkout.as_path());
+    nve_codegen::discover_module_layouts_in(&roots, specs)
+        .map_err(|e| format!("module layout discovery failed: {e}"))
+}
+
 fn discovered_catalog(out_root: &Path) -> Result<nve_codegen::ModuleCatalog, String> {
     let checkout = nve_checkout(out_root)?;
     let roots = discovery_roots(out_root, checkout.as_path());
     nve_codegen::discover_module_catalog_in(&roots)
         .map_err(|e| format!("CMake module catalog discovery failed: {e}"))
+}
+
+/// Standalone C11/C++20 module ABI headers generated from `#[derive(NveAbi)]` descriptors declared
+/// under `[package.metadata.nve.c_abi_headers]`.
+fn module_c_abi_files() -> Result<Vec<nve_codegen::GeneratedFile>, nve_codegen::CodegenError> {
+    let mut out = Vec::with_capacity(REGISTERED_MODULE_C_ABI.len());
+    for entry in REGISTERED_MODULE_C_ABI {
+        out.push(nve_codegen::generate_module_c_abi_header(
+            entry.desc,
+            entry.header_stem,
+            format!(
+                "packages/modules/{}/cxx/include/nve/{}/nve_{}_abi.generated.h",
+                entry.cap_dir, entry.mod_stem, entry.header_stem
+            ),
+        )?);
+    }
+    Ok(out)
 }
 
 pub(crate) fn run_codegen_abi(out_root: &Path, check: bool) -> Result<Vec<PathBuf>, String> {
@@ -327,17 +354,23 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
     use nve_tables::tables::CORE_TABLE_DESCS;
     let mut files = nve_codegen::generate_all_abi_files(CORE_TABLE_DESCS)
         .map_err(|e| format!("ABI codegen failed: {e}"))?;
-    files.extend(
-        shared_value_set_files()
-            .map_err(|e| format!("shared value-set codegen failed: {e}"))?,
-    );
     let all_shared_sets: Vec<&'static nve_abi::table::ValueSetDesc> = REGISTERED_SHARED_VALUE_SETS
         .iter()
         .flat_map(|s| s.sets.iter().copied())
         .collect();
+    nve_codegen::validate_merged_shared_value_sets(CORE_TABLE_DESCS, &all_shared_sets)
+        .map_err(|e| format!("shared value-set validation failed: {e}"))?;
+    files.extend(
+        shared_value_set_files()
+            .map_err(|e| format!("shared value-set codegen failed: {e}"))?,
+    );
     files.extend(
         module_table_files(CORE_TABLE_DESCS, &all_shared_sets)
             .map_err(|e| format!("module table codegen failed: {e}"))?,
+    );
+    files.extend(
+        module_c_abi_files()
+            .map_err(|e| format!("module C ABI codegen failed: {e}"))?,
     );
     files.extend(
         nve_codegen::generate_java_host_files()
@@ -359,8 +392,9 @@ pub(crate) fn abi_generated_files(out_root: &Path) -> Result<Vec<nve_codegen::Ge
             .map_err(|e| format!("top-layer vector codegen failed: {e}"))?,
     );
     let specs = discovered_specs(out_root)?;
+    let module_layouts = discovered_module_layouts(out_root, &specs)?;
     files.extend(
-        nve_codegen::generate_policy_files(nve_cli::policy_registry::POLICIES, &specs)
+        nve_codegen::generate_policy_files(nve_cli::policy_registry::POLICIES, &module_layouts)
             .map_err(|e| format!("nve_policy codegen failed: {e}"))?,
     );
     files.extend(

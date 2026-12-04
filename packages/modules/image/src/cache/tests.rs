@@ -288,14 +288,14 @@ fn next_nonzero_u64_skips_zero_sentinel_on_wrap_and_zero_init() {
     use std::sync::atomic::AtomicU64;
 
     let wrap = AtomicU64::new(u64::MAX - 1);
-    assert_eq!(nve_resources::next_nonzero_u64(&wrap), u64::MAX - 1);
-    assert_eq!(nve_resources::next_nonzero_u64(&wrap), u64::MAX);
-    assert_eq!(nve_resources::next_nonzero_u64(&wrap), 1);
-    assert_eq!(nve_resources::next_nonzero_u64(&wrap), 2);
+    assert_eq!(nve_store::next_nonzero_u64(&wrap), u64::MAX - 1);
+    assert_eq!(nve_store::next_nonzero_u64(&wrap), u64::MAX);
+    assert_eq!(nve_store::next_nonzero_u64(&wrap), 1);
+    assert_eq!(nve_store::next_nonzero_u64(&wrap), 2);
 
     let zero_init = AtomicU64::new(0);
-    assert_eq!(nve_resources::next_nonzero_u64(&zero_init), 1);
-    assert_eq!(nve_resources::next_nonzero_u64(&zero_init), 2);
+    assert_eq!(nve_store::next_nonzero_u64(&zero_init), 1);
+    assert_eq!(nve_store::next_nonzero_u64(&zero_init), 2);
 }
 
 #[test]

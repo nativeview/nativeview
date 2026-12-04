@@ -132,6 +132,35 @@ impl<'a> AbiModel<'a> {
     }
 }
 
+/// Standalone capability-module C ABI descriptor (`nve_<stem>_abi.generated.h`), validated with
+/// the same cross-data-model layout engine as [`AbiModel`] and [`RuntimeAbiModel`].
+#[derive(Debug)]
+pub struct ModuleAbiModel<'a> {
+    pub file: &'a AbiFileDescriptor,
+    pub records: Vec<RecordLayout<'a>>,
+}
+
+impl<'a> ModuleAbiModel<'a> {
+    pub fn new(file: &'a AbiFileDescriptor) -> Result<Self, CodegenError> {
+        let records = layout_records(&[file])?;
+        let _ = layout_vtable_headers_on(&[], &[], &[file], &records)?;
+        super::validate::abi(&[file], &records)?;
+        Ok(Self { file, records })
+    }
+
+    pub fn consts(&self) -> impl Iterator<Item = &'a AbiConstDescriptor> + use<'a> {
+        self.file.consts.iter()
+    }
+
+    pub fn enums(&self) -> impl Iterator<Item = &'a AbiEnumDescriptor> + use<'a> {
+        self.file.enums.iter()
+    }
+
+    pub fn all_aliases(&self) -> &'a [AbiAliasDescriptor] {
+        self.file.aliases
+    }
+}
+
 /// The embedding-host runtime ABI (`nve_runtime_abi.generated.h`), rendered on top of the Core
 /// header it includes: its records must not redeclare any record of `base`.
 #[derive(Debug)]

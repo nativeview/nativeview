@@ -30,6 +30,7 @@ use crate::id::{
     ArenaOffset, ByteLen, DurationUs, EventFlags, EventId, FrameId, InterfaceId, NodeId, SurfaceId,
     TimestampUs, ID_ABI_CONSTS,
 };
+use crate::image::MemoryPressureLevel;
 use crate::sink::{
     DirectOpsHeader, NveDirectEventSink, NveDirectHostApi, NveDirectHostEnv, NveModStatus,
     SurfaceToken, BATCH_ABI_CONSTS, SINK_ABI_CALLBACKS, SINK_ABI_CONSTS,
@@ -355,6 +356,7 @@ const CORE_ENUMS: &[AbiEnumDescriptor] = &[
     <FrameTransfer as NveEnumSchema>::SCHEMA,
     <FrameColorRange as NveEnumSchema>::SCHEMA,
     <FrameBackingKind as NveEnumSchema>::SCHEMA,
+    <MemoryPressureLevel as NveEnumSchema>::SCHEMA,
 ];
 
 const CORE_RECORDS: &[AbiRecordDescriptor] = &[

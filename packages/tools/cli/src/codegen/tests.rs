@@ -121,6 +121,12 @@ fn codegen_target_parsers_and_abi_hybrid_end_to_end() {
     assert!(tmp.join("packages/core/host-swift/Sources/NveHost/NveImageCachePolicy.generated.swift").exists());
     assert!(tmp.join("packages/core/host-cxx/include/nve/generated/nve_image_cache_policy.generated.h").exists());
     assert!(tmp.join("packages/core/host-java/src/main/java/dev/nve/host/generated/NveImageCachePolicy.java").exists());
+    assert!(tmp.join("packages/modules/image/cxx/include/nve/image/nve_image_cache_abi.generated.h").exists());
+    assert!(tmp.join("packages/modules/media-fit/apple/Sources/NveMediaFit/NveMediaFitValues.generated.swift").exists());
+    let layouts = discovered_module_layouts(&tmp, &specs).expect("discover module layouts");
+    let img_policy_files = nve_codegen::generate_policy_files(&[&nve_image::policy::IMAGE_CACHE_POLICY], &layouts)
+        .expect("table-only nve-image policy resolves via PolicyHome::Module");
+    assert_eq!(img_policy_files.len(), 3);
     assert!(tmp.join("packages/modules/linking/cxx/include/nve/linking/nve_deep_link_policy.generated.h").exists());
     assert!(tmp.join("packages/modules/linking/apple/Sources/NveLinkingApple/NveDeepLinkPolicy.generated.swift").exists());
     assert!(tmp.join("packages/modules/linking/dart/lib/src/nve_deep_link_policy.generated.dart").exists());

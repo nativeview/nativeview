@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "nve/host/api.h"
+#include "nve/generated/nve_abi.generated.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -81,12 +81,6 @@ void nve_image_cache_cancel(
     size_t url_len,
     uint16_t bucket,
     uint32_t generation);
-
-enum NveMemoryPressureLevel {
-  NVE_MEMORY_PRESSURE_MODERATE = 1,
-  NVE_MEMORY_PRESSURE_BACKGROUND = 2,
-  NVE_MEMORY_PRESSURE_CRITICAL = 3,
-};
 
 uint8_t nve_image_cache_lookup_retained(
     NveImageCache* cache,

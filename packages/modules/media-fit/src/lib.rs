@@ -1,6 +1,8 @@
 //! Zero-platform-dependency shared [`ImageFit`], [`ImageSampling`], and pure placement/sampling
 //! math consumed by `nve-image`, `nve-video`, `nve-camera`, and native hosts.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 pub mod place;
 
 use nve_store::WordEnum;

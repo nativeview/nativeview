@@ -10,12 +10,12 @@ let package = Package(
     targets: [
         .target(
             name: "NveMediaFit",
-            path: "Sources/NveMediaFit"
+            path: "apple/Sources/NveMediaFit"
         ),
         .testTarget(
             name: "NveMediaFitTests",
             dependencies: ["NveMediaFit"],
-            path: "Tests/NveMediaFitTests"
+            path: "apple/Tests/NveMediaFitTests"
         ),
     ],
     swiftLanguageModes: [.v6]

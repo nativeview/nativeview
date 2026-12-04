@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use nve_resources::MemoryPressureLevel;
+use nve_abi::MemoryPressureLevel;
 
 use crate::policy::FAILED_DECODE_RETRY_MS;
 
@@ -150,5 +150,161 @@ fn c_abi_lifecycle_max_entries_evict_cancel_ttl_and_ownership() {
 
         nve_image_cache_destroy(cache);
         assert_eq!(evicted.load(Ordering::Relaxed), 3);
+    }
+}
+
+unsafe extern "C" fn record_retain(handle: usize, ctx: *mut c_void) {
+    // SAFETY: `ctx` points to a local `(AtomicUsize, AtomicUsize)` for the call duration.
+    let (calls, last) = unsafe { &*(ctx as *const (AtomicUsize, AtomicUsize)) };
+    calls.fetch_add(1, Ordering::Relaxed);
+    last.store(handle, Ordering::Relaxed);
+}
+
+#[test]
+fn c_abi_retained_lookup_peek_stats_and_moderate_background_trim() {
+    let evicted = AtomicUsize::new(0);
+    // 8 entries, 4096 bytes capacity so Moderate trims to 2048 and Background trims to 1024 (0 on iOS).
+    // SAFETY: `evicted` outlives `cache`.
+    let cache = unsafe {
+        nve_image_cache_create(
+            8,
+            4096,
+            Some(count_evict),
+            std::ptr::from_ref(&evicted) as *mut c_void,
+        )
+    };
+    assert!(!cache.is_null());
+
+    // SAFETY: all pointers and slices are valid for the duration of this test.
+    unsafe {
+        let mut entries = 99usize;
+        let mut bytes = 99usize;
+        assert_eq!(nve_image_cache_stats(std::ptr::null(), &mut entries, &mut bytes), 0);
+        assert_eq!(nve_image_cache_stats(cache, &mut entries, &mut bytes), 1);
+        assert_eq!((entries, bytes), (0, 0));
+
+        let u_peek = b"https://example.com/peek.png";
+        let retain_state = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let retain_ctx = std::ptr::from_ref(&retain_state) as *mut c_void;
+        let mut out = NveImageLookupResult::default();
+
+        // Peek on cold miss must NOT mark the key in-flight.
+        assert_eq!(
+            nve_image_cache_peek_retained(
+                cache,
+                u_peek.as_ptr(),
+                u_peek.len(),
+                128.0,
+                128.0,
+                Some(record_retain),
+                retain_ctx,
+                &mut out,
+            ),
+            NVE_IMAGE_LOOKUP_MISS
+        );
+        assert_eq!(retain_state.0.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            nve_image_cache_lookup(cache, u_peek.as_ptr(), u_peek.len(), 128.0, 128.0, 10, &mut out),
+            NVE_IMAGE_LOOKUP_MISS,
+            "peek_retained must not populate in_flight"
+        );
+        let gen1 = out.generation;
+        let bucket = out.bucket;
+
+        // Deliver a non-zero handle and verify lookup_retained + peek_retained both fire retain_cb.
+        assert_eq!(
+            nve_image_cache_deliver(cache, u_peek.as_ptr(), u_peek.len(), bucket, gen1, 64, 64, 1024, 0xCAFE, 20),
+            1
+        );
+        assert_eq!(
+            nve_image_cache_lookup_retained(
+                cache,
+                u_peek.as_ptr(),
+                u_peek.len(),
+                128.0,
+                128.0,
+                25,
+                Some(record_retain),
+                retain_ctx,
+                &mut out,
+            ),
+            NVE_IMAGE_LOOKUP_HIT
+        );
+        assert_eq!(out.user_handle, 0xCAFE);
+        assert_eq!(retain_state.0.load(Ordering::Relaxed), 1);
+        assert_eq!(retain_state.1.load(Ordering::Relaxed), 0xCAFE);
+
+        assert_eq!(
+            nve_image_cache_peek_retained(
+                cache,
+                u_peek.as_ptr(),
+                u_peek.len(),
+                128.0,
+                128.0,
+                Some(record_retain),
+                retain_ctx,
+                &mut out,
+            ),
+            NVE_IMAGE_LOOKUP_HIT
+        );
+        assert_eq!(retain_state.0.load(Ordering::Relaxed), 2);
+
+        // Zero user_handle must skip retain_cb on both lookup_retained and peek_retained.
+        let u_zero = b"https://example.com/zero.png";
+        assert_eq!(
+            nve_image_cache_deliver(cache, u_zero.as_ptr(), u_zero.len(), bucket, gen1, 32, 32, 1024, 0, 30),
+            1
+        );
+        assert_eq!(
+            nve_image_cache_lookup_retained(
+                cache,
+                u_zero.as_ptr(),
+                u_zero.len(),
+                128.0,
+                128.0,
+                35,
+                Some(record_retain),
+                retain_ctx,
+                &mut out,
+            ),
+            NVE_IMAGE_LOOKUP_HIT
+        );
+        assert_eq!(out.user_handle, 0);
+        assert_eq!(
+            nve_image_cache_peek_retained(
+                cache,
+                u_zero.as_ptr(),
+                u_zero.len(),
+                128.0,
+                128.0,
+                Some(record_retain),
+                retain_ctx,
+                &mut out,
+            ),
+            NVE_IMAGE_LOOKUP_HIT
+        );
+        assert_eq!(retain_state.0.load(Ordering::Relaxed), 2, "retain_cb skipped when user_handle == 0");
+
+        // Fill to 4096 bytes (4 x 1024 B) and verify stats + Moderate + Background trim.
+        let u3 = b"https://example.com/3.png";
+        let u4 = b"https://example.com/4.png";
+        assert_eq!(nve_image_cache_deliver(cache, u3.as_ptr(), u3.len(), bucket, gen1, 64, 64, 1024, 300, 40), 1);
+        assert_eq!(nve_image_cache_deliver(cache, u4.as_ptr(), u4.len(), bucket, gen1, 64, 64, 1024, 400, 50), 1);
+        assert_eq!(nve_image_cache_stats(cache, &mut entries, &mut bytes), 1);
+        assert_eq!((entries, bytes), (4, 4096));
+
+        // Moderate trims to <= 50% (2048 bytes).
+        assert_eq!(nve_image_cache_trim(cache, MemoryPressureLevel::Moderate as u8), 1);
+        assert_eq!(nve_image_cache_stats(cache, &mut entries, &mut bytes), 1);
+        assert!(bytes <= 2048, "Moderate trim expected <= 2048 bytes, got {bytes}");
+        assert_eq!(entries, 2);
+
+        // Background trims to <= 25% (1024 bytes; 0 on iOS).
+        assert_eq!(nve_image_cache_trim(cache, MemoryPressureLevel::Background as u8), 1);
+        assert_eq!(nve_image_cache_stats(cache, &mut entries, &mut bytes), 1);
+        let expected_bg = MemoryPressureLevel::Background.trim_target_bytes(4096);
+        assert!(bytes <= expected_bg, "Background trim expected <= {expected_bg}, got {bytes}");
+
+        nve_image_cache_destroy(cache);
     }
 }

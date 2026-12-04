@@ -16,6 +16,7 @@ use crate::external_frame::{
     NveFramePlane, NveMappedPlane, NveVideoFrame, NVE_VIDEO_FRAME_SIZE,
 };
 use crate::ffi::{NveBufferSlice, NveGestureDisposition, NveIntrinsicSize, NveSizeConstraints};
+use crate::image::MemoryPressureLevel;
 use crate::host::{
     NveHostCallbacks, NveHostEventBatchHeader, NveHostEventRecordHeader, NveHostStatus,
 };
@@ -61,6 +62,7 @@ const _: () = {
     assert!(size_of::<FrameTransfer>() == 1 && align_of::<FrameTransfer>() == 1);
     assert!(size_of::<FrameColorRange>() == 1 && align_of::<FrameColorRange>() == 1);
     assert!(size_of::<FrameBackingKind>() == 1 && align_of::<FrameBackingKind>() == 1);
+    assert!(size_of::<MemoryPressureLevel>() == 1 && align_of::<MemoryPressureLevel>() == 1);
 
     // ---- Core POD structs (ffi.rs) ----
     assert!(size_of::<NveBufferSlice>() == 2 * PTR_SIZE);

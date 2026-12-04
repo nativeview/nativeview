@@ -123,8 +123,8 @@ pub fn compute_placement(
         other => other,
     };
 
-    match effective_fit {
-        ImageFit::Fill => Some(ImagePlacement {
+    let p = match effective_fit {
+        ImageFit::Fill => ImagePlacement {
             src_x: 0.0,
             src_y: 0.0,
             src_w: iw,
@@ -133,12 +133,12 @@ pub fn compute_placement(
             dst_y,
             dst_w,
             dst_h,
-        }),
+        },
         ImageFit::Contain => {
             let scale = (dst_w / iw).min(dst_h / ih);
             let out_w = (iw * scale).max(0.0);
             let out_h = (ih * scale).max(0.0);
-            Some(ImagePlacement {
+            ImagePlacement {
                 src_x: 0.0,
                 src_y: 0.0,
                 src_w: iw,
@@ -147,13 +147,13 @@ pub fn compute_placement(
                 dst_y: dst_y + (dst_h - out_h) * 0.5,
                 dst_w: out_w,
                 dst_h: out_h,
-            })
+            }
         }
         ImageFit::Cover => {
             let scale = (dst_w / iw).max(dst_h / ih);
             let src_w = (dst_w / scale).clamp(0.0, iw);
             let src_h = (dst_h / scale).clamp(0.0, ih);
-            Some(ImagePlacement {
+            ImagePlacement {
                 src_x: (iw - src_w) * 0.5,
                 src_y: (ih - src_h) * 0.5,
                 src_w,
@@ -162,7 +162,7 @@ pub fn compute_placement(
                 dst_y,
                 dst_w,
                 dst_h,
-            })
+            }
         }
         ImageFit::None | ImageFit::ScaleDown => {
             let unclipped_x = dst_x + (dst_w - iw) * 0.5;
@@ -173,10 +173,10 @@ pub fn compute_placement(
             let clip_y1 = (unclipped_y + ih).min(dst_y + dst_h);
             let vis_w = clip_x1 - clip_x0;
             let vis_h = clip_y1 - clip_y0;
-            if vis_w <= 0.0 || vis_h <= 0.0 {
+            if !(vis_w > 0.0 && vis_h > 0.0) || !vis_w.is_finite() || !vis_h.is_finite() {
                 return None;
             }
-            Some(ImagePlacement {
+            ImagePlacement {
                 src_x: (clip_x0 - unclipped_x).clamp(0.0, iw),
                 src_y: (clip_y0 - unclipped_y).clamp(0.0, ih),
                 src_w: vis_w.min(iw),
@@ -185,9 +185,13 @@ pub fn compute_placement(
                 dst_y: clip_y0,
                 dst_w: vis_w,
                 dst_h: vis_h,
-            })
+            }
         }
-    }
+    };
+    let all_finite = [p.src_x, p.src_y, p.src_w, p.src_h, p.dst_x, p.dst_y, p.dst_w, p.dst_h]
+        .iter()
+        .all(|v| v.is_finite());
+    all_finite.then_some(p)
 }
 
 /// Computes exact source crop and destination rect for rendering a downscaled `(dec_w, dec_h)`
@@ -413,6 +417,12 @@ mod tests {
         assert_eq!(scaled.src_h, 100.0);
         assert_eq!(compute_placement_scaled(0.0, 0.0, 100.0, 100.0, 400, 200, 0, 100, ImageFit::Cover), None);
         assert_eq!(compute_placement(f32::NAN, 0.0, 100.0, 100.0, 10, 10, ImageFit::Fill), None);
+        // Overflow / Inf / extreme-range guards never emit NaN or +Inf.
+        for fit in [ImageFit::None, ImageFit::Contain, ImageFit::ScaleDown] {
+            assert_eq!(compute_placement(f32::MAX, 0.0, f32::MAX, 100.0, 100, 100, fit), None);
+        }
+        assert_eq!(compute_placement(0.0, 0.0, f32::MAX, 1e-30, 1, 1, ImageFit::Cover).map(|p| p.src_w.is_finite() && p.src_h.is_finite()), Some(true));
+        assert_eq!(compute_placement(f32::MAX, f32::MAX, 1e-30, 1e-30, 10, 10, ImageFit::None), None);
     }
 
     #[test]

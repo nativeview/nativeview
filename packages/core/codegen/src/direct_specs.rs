@@ -63,6 +63,60 @@ impl DirectSpec {
             ModuleLeaf::DartLib => format!("{root}/dart/lib/src"),
         }
     }
+
+    /// Converts this Direct-FFI spec into a generic [`ModuleLayout`].
+    pub fn layout(&self) -> ModuleLayout {
+        ModuleLayout {
+            cap_dir: self.cap_dir.clone(),
+            stem: self.stem.clone(),
+            swift_target: Some(self.swift_target.clone()),
+            has_direct_spec: true,
+        }
+    }
+}
+
+/// Discovered leaf layout of any capability module under `packages/modules/<cap>`, whether backed
+/// by a Direct-FFI `src/spec.rs` or a table/policy-only `[package.metadata.nve]` manifest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleLayout {
+    /// Module directory name (`image`, `secure-store`).
+    pub cap_dir: String,
+    /// C/C++ include stem (`image`, `secure_store`).
+    pub stem: String,
+    /// Optional `[package.metadata.nve]` `swift_target` / `swift_tables_target`.
+    pub swift_target: Option<String>,
+    /// `true` for Direct-FFI modules (`web/ts`), `false` for table/policy-only modules (`ts`).
+    pub has_direct_spec: bool,
+}
+
+impl ModuleLayout {
+    /// `packages/modules/<cap>/<leaf dir>`, failing clearly if `AppleSources` is requested for a
+    /// module without `swift_target` metadata.
+    pub fn leaf_dir(&self, leaf: ModuleLeaf) -> Result<String, CodegenError> {
+        let root = format!("{MODULES_DIR}/{}", self.cap_dir);
+        Ok(match leaf {
+            ModuleLeaf::CxxInclude => format!("{root}/cxx/include/nve/{}", self.stem),
+            ModuleLeaf::AppleSources => {
+                let target = self.swift_target.as_deref().ok_or_else(|| {
+                    CodegenError::validation(format!(
+                        "module `{}` has no `[package.metadata.nve] swift_target` for Swift output",
+                        self.cap_dir
+                    ))
+                })?;
+                format!("{root}/apple/Sources/{target}")
+            }
+            ModuleLeaf::KotlinSources => format!("{root}/android/src/main/kotlin/dev/nve/hybrid"),
+            ModuleLeaf::Jni => format!("{root}/android/jni"),
+            ModuleLeaf::WebTs => {
+                if self.has_direct_spec {
+                    format!("{root}/web/ts")
+                } else {
+                    format!("{root}/ts")
+                }
+            }
+            ModuleLeaf::DartLib => format!("{root}/dart/lib/src"),
+        })
+    }
 }
 
 fn io(path: &Path, e: impl std::fmt::Display) -> CodegenError {
@@ -107,6 +161,71 @@ fn swift_target(manifest: &Path, spec_rel: &str) -> Result<String, CodegenError>
         )));
     }
     Ok(target.to_owned())
+}
+
+fn validate_swift_target(target: &str, manifest: &Path) -> Result<String, CodegenError> {
+    let valid = target.chars().next().is_some_and(|c| c.is_ascii_uppercase())
+        && target.chars().all(|c| c.is_ascii_alphanumeric());
+    if !valid {
+        return Err(CodegenError::validation(format!(
+            "{}: swift_target `{target}` must be a PascalCase Swift target name",
+            manifest.display()
+        )));
+    }
+    Ok(target.to_owned())
+}
+
+/// Discovers [`ModuleLayout`]s for every capability module across `roots`: every discovered
+/// [`DirectSpec`] plus every table/policy-only module carrying `[package.metadata.nve]` in its
+/// `Cargo.toml` (earlier roots win per `cap_dir` for `--out` overlay).
+pub fn discover_module_layouts_in(
+    roots: &[&Path],
+    specs: &[DirectSpec],
+) -> Result<Vec<ModuleLayout>, CodegenError> {
+    let mut by_cap: std::collections::BTreeMap<String, ModuleLayout> = std::collections::BTreeMap::new();
+    for spec in specs {
+        by_cap.insert(spec.cap_dir.clone(), spec.layout());
+    }
+    for root in roots {
+        for module in sorted_entries(&root.join(MODULES_DIR))? {
+            let Some(cap_dir) = module.file_name().and_then(|n| n.to_str()) else { continue };
+            if by_cap.contains_key(cap_dir) {
+                continue;
+            }
+            let manifest = module.join("Cargo.toml");
+            if !manifest.is_file() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&manifest).map_err(|e| io(&manifest, e))?;
+            let parsed: toml::Table = text.parse().map_err(|e| io(&manifest, e))?;
+            let Some(nve) = parsed
+                .get("package")
+                .and_then(|p| p.get("metadata"))
+                .and_then(|m| m.get("nve"))
+                .and_then(toml::Value::as_table)
+            else {
+                continue;
+            };
+            let swift_raw = nve
+                .get("swift_target")
+                .or_else(|| nve.get("swift_tables_target"))
+                .and_then(toml::Value::as_str);
+            let swift_target = match swift_raw {
+                Some(t) => Some(validate_swift_target(t, &manifest)?),
+                None => None,
+            };
+            by_cap.insert(
+                cap_dir.to_owned(),
+                ModuleLayout {
+                    cap_dir: cap_dir.to_owned(),
+                    stem: cap_dir.replace('-', "_"),
+                    swift_target,
+                    has_direct_spec: false,
+                },
+            );
+        }
+    }
+    Ok(by_cap.into_values().collect())
 }
 
 pub use nve_hybrid_spec::source_has_hybrid_spec_attr;

@@ -5,10 +5,12 @@ import 'dart:convert' show utf8;
 import 'dart:typed_data';
 
 import 'package:nve_host/nve_host.dart'
-    show BinCodecException, BinReader, Key64, constId, isValidUtf8, xxh64;
+    show BinCodecException, BinReader, Key64, isValidUtf8, xxh64;
+
+import 'nve_image_tables.generated.dart' show ImageTable;
 
 /// Canonical `FlatResource` kind key for `ImageSrc` payloads (`nve.res.image_src`).
-final Key64 imageSrcResourceKind = constId('nve.res.image_src');
+const Key64 imageSrcResourceKind = ImageTable.srcResourceKind;
 
 /// Decoded `nve.res.image_src` payload (Rust `nve_image::ImageSrc`).
 sealed class NveImageSource {

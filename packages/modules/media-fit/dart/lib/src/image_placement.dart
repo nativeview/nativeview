@@ -29,6 +29,33 @@ final class NveMediaRect {
   String toString() => 'NveMediaRect($left, $top, $width, $height)';
 }
 
+/// Computes aspect-preserving target dimensions for scaling `(natW, natH)` down to `maxEdge`
+/// (never upscaling; `maxEdge <= 0` returns `(natW, natH)`). Matches Rust `compute_scaled_dimensions`.
+(int, int) computeScaledDimensions(int natW, int natH, int maxEdge) {
+  if (maxEdge <= 0 || natW <= 0 || natH <= 0) {
+    return (natW, natH);
+  }
+  final natMax = natW >= natH ? natW : natH;
+  if (natMax <= maxEdge) {
+    return (natW, natH);
+  }
+  int scaleAxis(int minor, int major) {
+    final int scaled;
+    if (major > 65535 || maxEdge > 65535) {
+      final num = BigInt.from(minor) * BigInt.from(maxEdge) + BigInt.from(major ~/ 2);
+      scaled = (num ~/ BigInt.from(major)).toInt();
+    } else {
+      scaled = ((minor * maxEdge) + (major ~/ 2)) ~/ major;
+    }
+    return scaled == 0 ? 1 : scaled;
+  }
+
+  if (natW >= natH) {
+    return (maxEdge, scaleAxis(natH, natW));
+  }
+  return (scaleAxis(natW, natH), maxEdge);
+}
+
 /// Resolved sampling mode matching Rust `nve_media_fit::ResolvedSampling`.
 enum NveResolvedSampling { nearest, linear, trilinear, cubic }
 
@@ -80,9 +107,10 @@ final class NveImagePlacement {
         ? (imgW > dw || imgH > dh ? NveImageFit.contain : NveImageFit.none)
         : fit;
 
+    final NveImagePlacement candidate;
     switch (effectiveFit) {
       case NveImageFit.fill:
-        return NveImagePlacement(
+        candidate = NveImagePlacement(
           srcRect: NveMediaRect.fromLTWH(0.0, 0.0, imgW, imgH),
           dstRect: dstBounds,
         );
@@ -90,7 +118,7 @@ final class NveImagePlacement {
         final scale = math.min(dw / imgW, dh / imgH);
         final outW = math.max(0.0, imgW * scale);
         final outH = math.max(0.0, imgH * scale);
-        return NveImagePlacement(
+        candidate = NveImagePlacement(
           srcRect: NveMediaRect.fromLTWH(0.0, 0.0, imgW, imgH),
           dstRect: NveMediaRect.fromLTWH(
             dstBounds.left + (dw - outW) * 0.5,
@@ -106,8 +134,8 @@ final class NveImagePlacement {
         final clipTop = math.max(unclippedTop, dstBounds.top);
         final visW = math.min(unclippedLeft + imgW, dstBounds.right) - clipLeft;
         final visH = math.min(unclippedTop + imgH, dstBounds.bottom) - clipTop;
-        if (visW <= 0.0 || visH <= 0.0) return null;
-        return NveImagePlacement(
+        if (!(visW > 0.0 && visH > 0.0) || !visW.isFinite || !visH.isFinite) return null;
+        candidate = NveImagePlacement(
           srcRect: NveMediaRect.fromLTWH(
             (clipLeft - unclippedLeft).clamp(0.0, imgW).toDouble(),
             (clipTop - unclippedTop).clamp(0.0, imgH).toDouble(),
@@ -119,13 +147,27 @@ final class NveImagePlacement {
       case NveImageFit.cover:
       default:
         final scale = math.max(dw / imgW, dh / imgH);
+        if (!scale.isFinite || scale <= 0.0) return null;
         final srcW = (dw / scale).clamp(0.0, imgW).toDouble();
         final srcH = (dh / scale).clamp(0.0, imgH).toDouble();
-        return NveImagePlacement(
+        candidate = NveImagePlacement(
           srcRect: NveMediaRect.fromLTWH((imgW - srcW) * 0.5, (imgH - srcH) * 0.5, srcW, srcH),
           dstRect: dstBounds,
         );
     }
+    final s = candidate.srcRect;
+    final d = candidate.dstRect;
+    if (!s.left.isFinite ||
+        !s.top.isFinite ||
+        !s.width.isFinite ||
+        !s.height.isFinite ||
+        !d.left.isFinite ||
+        !d.top.isFinite ||
+        !d.width.isFinite ||
+        !d.height.isFinite) {
+      return null;
+    }
+    return candidate;
   }
 
   /// Computes unclipped destination rect relative to `(0, 0, dw, dh)` for natural `(nw, nh)`.

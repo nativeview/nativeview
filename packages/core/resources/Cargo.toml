@@ -7,7 +7,7 @@ description = "Shared resource cache, bounded LRU image state machine, pure-Rust
 
 [dependencies]
 base64 = { workspace = true }
-flate2 = "1"
+flate2 = { workspace = true }
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
 nve-layout = { workspace = true }

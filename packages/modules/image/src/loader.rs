@@ -23,21 +23,40 @@ pub fn register_image_decoder(hook: ImageDecodeHook) {
 }
 
 /// Tries every registered [`ImageDecodeHook`] in registration order without holding the lock
-/// across decoder execution.
+/// across decoder execution (allocation-free up to 8 registered hooks).
 pub(crate) fn decode_via_registered_loaders(
     bytes: &[u8],
     max_edge: Option<u32>,
 ) -> Option<Result<DecodedImage, ImageDecodeError>> {
-    let snapshot: Vec<ImageDecodeHook> = {
+    const STACK_CAP: usize = 8;
+    let mut stack = [None::<ImageDecodeHook>; STACK_CAP];
+    let mut count = 0usize;
+    let mut overflow: Option<Vec<ImageDecodeHook>> = None;
+    {
         let guard = DECODERS.read().ok()?;
         if guard.is_empty() {
             return None;
         }
-        guard.clone()
-    };
-    for hook in snapshot {
-        if let Some(res) = hook(bytes, max_edge) {
-            return Some(res);
+        if guard.len() <= STACK_CAP {
+            for (slot, &hook) in stack.iter_mut().zip(guard.iter()) {
+                *slot = Some(hook);
+            }
+            count = guard.len();
+        } else {
+            overflow = Some(guard.clone());
+        }
+    }
+    if let Some(hooks) = overflow {
+        for hook in hooks {
+            if let Some(res) = hook(bytes, max_edge) {
+                return Some(res);
+            }
+        }
+    } else {
+        for hook in stack[..count].iter().flatten() {
+            if let Some(res) = hook(bytes, max_edge) {
+                return Some(res);
+            }
         }
     }
     None

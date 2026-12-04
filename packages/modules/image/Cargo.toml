@@ -12,11 +12,10 @@ c-api = []
 
 [dependencies]
 base64 = { workspace = true }
-flate2 = "1"
+flate2 = { workspace = true }
 nve-abi = { workspace = true }
 nve-codec = { workspace = true }
 nve-media-fit = { workspace = true }
-nve-resources = { workspace = true }
 nve-store = { workspace = true }
 
 [dev-dependencies]
@@ -29,3 +28,6 @@ workspace = true
 swift_target = "NveImageApple"
 java_package = "dev.nve.modules.image"
 tables = ["Image"]
+
+[package.metadata.nve.c_abi_headers]
+image_cache = "c_api::IMAGE_CACHE_ABI_DESC"

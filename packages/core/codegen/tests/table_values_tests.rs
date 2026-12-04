@@ -428,35 +428,45 @@ fn core_and_module_shared_word_enum_deduplicates_across_all_targets() {
     }
 
     // 6. Compile combined core + module headers in both include orders in C11 and C++20.
-    if common::require_tool("clang") && common::require_tool("clang++") {
-        let dir = std::env::temp_dir().join(format!("nve_shared_enum_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        common::copy_tree(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nve/host"),
-            &dir.join("nve/host"),
-        );
-        std::fs::create_dir_all(dir.join("nve/generated")).unwrap();
-        std::fs::create_dir_all(dir.join("demo")).unwrap();
-        std::fs::write(dir.join("nve/generated/nve_tables.generated.h"), core_header()).unwrap();
-        std::fs::write(dir.join("demo/a.generated.h"), &c_mod_a).unwrap();
-        std::fs::write(dir.join("demo/b.generated.h"), &c_mod_b).unwrap();
+    let core_h = core_header();
+    compile_c_and_cpp_cases(
+        "shared_enum",
+        &[
+            ("nve/generated/nve_tables.generated.h", &core_h),
+            ("demo/a.generated.h", &c_mod_a),
+            ("demo/b.generated.h", &c_mod_b),
+        ],
+        &[
+            ("core_first", "#include <nve/generated/nve_tables.generated.h>\n#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("mod_first", "#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("standalone", "#include <demo/a.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+        ],
+    );
+}
 
-        let core_first = "#include <nve/generated/nve_tables.generated.h>\n#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
-        let mod_first = "#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
-        let standalone = "#include <demo/a.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_NEAREST != 1u) + (NVE_IMAGE_SAMPLING_HIGH != 3u); printf(\"bad %d\\n\", bad); return bad; }\n";
-        for (name, program) in [
-            ("core_first", core_first),
-            ("mod_first", mod_first),
-            ("standalone", standalone),
-        ] {
-            for (ext, compiler, std) in [("c", "clang", "-std=c11"), ("cpp", "clang++", "-std=c++20")] {
-                let src = format!("{name}.{ext}");
-                std::fs::write(dir.join(&src), program).unwrap();
-                compile_and_run(&dir, &src, compiler, std);
-            }
-        }
-        let _ = std::fs::remove_dir_all(&dir);
+fn compile_c_and_cpp_cases(tag: &str, headers: &[(&str, &str)], programs: &[(&str, &str)]) {
+    if !common::require_tool("clang") || !common::require_tool("clang++") {
+        return;
     }
+    let dir = std::env::temp_dir().join(format!("nve_{tag}_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    common::copy_tree(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nve/host"),
+        &dir.join("nve/host"),
+    );
+    for &(rel, body) in headers {
+        let p = dir.join(rel);
+        std::fs::create_dir_all(p.parent().expect("header parent")).expect("mkdir");
+        std::fs::write(p, body).expect("write header");
+    }
+    for &(name, program) in programs {
+        for (ext, compiler, std) in [("c", "clang", "-std=c11"), ("cpp", "clang++", "-std=c++20")] {
+            let src = format!("{name}.{ext}");
+            std::fs::write(dir.join(&src), program).expect("write test source");
+            compile_and_run(&dir, &src, compiler, std);
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -575,36 +585,53 @@ fn cross_module_shared_value_sets_emit_once_and_omit_in_consumers() {
     );
     assert!(matches!(conflict, Err(CodegenError::Validation(m)) if m.contains("defined twice differently")));
 
-    // C shared header + C consumer header compile together cleanly in both include orders.
-    let c_consumer = generate_module_table_header(
-        "demo_c",
+    // C shared header + TWO consumer module headers compile cleanly in multiple include orders,
+    // and core + module headers defining the same transitional table compile cleanly in both orders.
+    let c_consumer_a = generate_module_table_header(
+        "demo_a",
         &[&MOD_USING_CORE_SET],
         &[],
         shared,
-        "demo/c.generated.h".into(),
+        "demo/a.generated.h".into(),
     )
-    .expect("c consumer")
+    .expect("c consumer a")
     .content;
-    if common::require_tool("clang") && common::require_tool("clang++") {
-        let dir = std::env::temp_dir().join(format!("nve_shared_mod_values_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        common::copy_tree(
-            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../host-cxx/include/nve/host"),
-            &dir.join("nve/host"),
-        );
-        std::fs::create_dir_all(dir.join("media_fit")).unwrap();
-        std::fs::create_dir_all(dir.join("demo")).unwrap();
-        std::fs::write(dir.join("media_fit/nve_media_fit_values.generated.h"), &c_shared).unwrap();
-        std::fs::write(dir.join("demo/c.generated.h"), &c_consumer).unwrap();
-        let shared_first = "#include <media_fit/nve_media_fit_values.generated.h>\n#include <demo/c.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
-        let consumer_first = "#include <demo/c.generated.h>\n#include <media_fit/nve_media_fit_values.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u); printf(\"bad %d\\n\", bad); return bad; }\n";
-        for (name, program) in [("shared_first", shared_first), ("consumer_first", consumer_first)] {
-            for (ext, compiler, std) in [("c", "clang", "-std=c11"), ("cpp", "clang++", "-std=c++20")] {
-                let src = format!("{name}.{ext}");
-                std::fs::write(dir.join(&src), program).unwrap();
-                compile_and_run(&dir, &src, compiler, std);
-            }
-        }
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    let c_consumer_b = generate_module_table_header(
+        "demo_b",
+        &[&MOD_USING_CORE_SET_B],
+        &[],
+        shared,
+        "demo/b.generated.h".into(),
+    )
+    .expect("c consumer b")
+    .content;
+    let c_dup_core = core_header();
+    let dup_image = CORE_TABLE_DESCS.iter().find(|d| d.name == "nve.image").expect("core nve.image");
+    let c_dup_mod = generate_module_table_header(
+        "image",
+        &[dup_image],
+        CORE_TABLE_DESCS,
+        shared,
+        "nve/image/nve_image_tables.generated.h".into(),
+    )
+    .expect("c transitional dup")
+    .content;
+    assert!(c_dup_mod.contains("#ifndef NVE_TABLE_IMAGE_DEFINED"));
+    compile_c_and_cpp_cases(
+        "shared_mod_values",
+        &[
+            ("media_fit/nve_media_fit_values.generated.h", &c_shared),
+            ("demo/a.generated.h", &c_consumer_a),
+            ("demo/b.generated.h", &c_consumer_b),
+            ("nve/generated/nve_tables.generated.h", &c_dup_core),
+            ("nve/image/nve_image_tables.generated.h", &c_dup_mod),
+        ],
+        &[
+            ("shared_a_b", "#include <media_fit/nve_media_fit_values.generated.h>\n#include <demo/a.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u) + (NVE_TABLE_DEMO_MEDIA_B_WORDS != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("a_shared_b", "#include <demo/a.generated.h>\n#include <media_fit/nve_media_fit_values.generated.h>\n#include <demo/b.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u) + (NVE_TABLE_DEMO_MEDIA_B_WORDS != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("b_a_shared", "#include <demo/b.generated.h>\n#include <demo/a.generated.h>\n#include <media_fit/nve_media_fit_values.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_IMAGE_SAMPLING_HIGH != 3u) + (NVE_MOD_ONLY_MODE_BETA != 1u) + (NVE_TABLE_DEMO_MEDIA_B_WORDS != 1u); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("dup_core_first", "#include <nve/generated/nve_tables.generated.h>\n#include <nve/image/nve_image_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_TABLE_IMAGE_DESC.words != NVE_TABLE_IMAGE_WORDS) + (NVE_TABLE_IMAGE_WORD_EFFECTS[0] != NVE_TABLE_IMAGE_DESC.word_effects[0]); printf(\"bad %d\\n\", bad); return bad; }\n"),
+            ("dup_mod_first", "#include <nve/image/nve_image_tables.generated.h>\n#include <nve/generated/nve_tables.generated.h>\n#include <stdio.h>\nint main(void) { int bad = (NVE_TABLE_IMAGE_DESC.words != NVE_TABLE_IMAGE_WORDS) + (NVE_TABLE_IMAGE_WORD_EFFECTS[0] != NVE_TABLE_IMAGE_DESC.word_effects[0]); printf(\"bad %d\\n\", bad); return bad; }\n"),
+        ],
+    );
 }

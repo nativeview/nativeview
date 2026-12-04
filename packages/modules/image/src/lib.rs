@@ -2,6 +2,8 @@
 //! `IMAGE_CACHE_POLICY`, pure-Rust bounded LRU image cache + PNG/data-URI decoders, pluggable
 //! [`ImageDecodeHook`], and `nve_image_cache_*` C ABI.
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
 pub mod c_api;
 pub mod cache;
 pub mod loader;
@@ -24,7 +26,7 @@ pub use nve_media_fit::{
     compute_scaled_dimensions, resolve_sampling_mode, unclipped_image_dest_rect, ImageFit,
     ImagePlacement, ImageSampling, ResolvedSampling,
 };
-pub use nve_resources::MemoryPressureLevel;
+pub use nve_abi::MemoryPressureLevel;
 pub use policy::{
     bucket_bit_index, bucket_from_bit_index, clamp_decode_bucket_to_budget, compute_decode_bucket,
     quantize_decode_bucket, FAILED_DECODE_RETRY_MS, IMAGE_CACHE_POLICY, IMAGE_DECODE_BUCKETS,
