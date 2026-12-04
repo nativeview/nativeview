@@ -1,6 +1,7 @@
-// swift-tools-version: 6.4
+// swift-tools-version: 6.0
 // Shared `@nativeview/nitro-ui` bare SwiftPM host kit (zero React Native Fabric).
 // Populated with staged `ios/nv-host/` + `ios/NvRuntime.xcframework` by `nv build --kit nitro-ui`.
+// At npm pack time, `scripts/publish-npm.sh` stamps `.binaryTarget(name: "NvRuntime", url:checksum:)`.
 
 import Foundation
 import PackageDescription
@@ -9,16 +10,16 @@ let hasNitrogenApple = FileManager.default.fileExists(
   atPath: URL(fileURLWithPath: Context.packageDirectory).appendingPathComponent("nitrogen/generated/apple").path)
 let cxxSettings: [CXXSetting] = [
   .define("DEBUG", .when(configuration: .debug)), .define("NDEBUG", .when(configuration: .release)),
-  .disableWarning("nullability-extension"),
 ]
 let hostHeaderPaths = [
   ".", "nv-host/include", "nv-host/public-headers", "nv-host/apple", "nv-host/apple/Sources/NativeViewAppleCore/include",
 ]
 let appleCSettings: [CSetting] = hostHeaderPaths.map { .headerSearchPath($0) } + [.unsafeFlags(["-fobjc-arc"])]
-let appleCxxSettings: [CXXSetting] = cxxSettings + hostHeaderPaths.map { .headerSearchPath($0) } + [.unsafeFlags(["-fobjc-arc"])]
+let appleCxxSettings: [CXXSetting] = cxxSettings + hostHeaderPaths.map { .headerSearchPath($0) } + [.unsafeFlags(["-fobjc-arc", "-Wno-nullability-extension"])]
 let appleLinkerSettings: [LinkerSetting] = [
   "UIKit", "Foundation", "QuartzCore", "CoreGraphics", "CoreText", "ImageIO", "Security", "CoreFoundation",
 ].map { .linkedFramework($0) } + [.linkedLibrary("iconv"), .linkedLibrary("c++"), .unsafeFlags(["-ObjC"])]
+let nitrogenRelRoot = Array(repeating: "..", count: 3).joined(separator: "/")
 
 var targets: [Target] = [
   .binaryTarget(name: "NvRuntime", path: "ios/NvRuntime.xcframework"),
@@ -44,7 +45,7 @@ if hasNitrogenApple {
       path: "nitrogen/generated/apple",
       exclude: ["NativeViewHost-Swift-Cxx-Bridge.cpp", "NvHostAppleCxx", "NativeViewHostAutolinking.mm", "c++/include", "swift"],
       sources: ["c++", "NativeViewHostAutolinking.cpp"], publicHeadersPath: "c++/include",
-      cxxSettings: cxxSettings + [.headerSearchPath("../../../cpp"), .headerSearchPath("../../../ios")]
+      cxxSettings: cxxSettings + [.headerSearchPath("\(nitrogenRelRoot)/cpp"), .headerSearchPath("\(nitrogenRelRoot)/ios")]
     ),
   ]
 }

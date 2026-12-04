@@ -1,0 +1,32 @@
+{
+  "name": "@nativeview/cli",
+  "version": "0.1.0",
+  "description": "NativeView CLI (nv) launcher dispatching to platform-specific prebuilt native binaries.",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "packages/tools/cli-npm"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "type": "module",
+  "bin": {
+    "nv": "./bin/nv.js"
+  },
+  "files": [
+    "bin",
+    "README.md"
+  ],
+  "optionalDependencies": {
+    "@nativeview/cli-darwin-arm64": "0.1.0",
+    "@nativeview/cli-darwin-x64": "0.1.0",
+    "@nativeview/cli-linux-x64": "0.1.0",
+    "@nativeview/cli-linux-arm64": "0.1.0",
+    "@nativeview/cli-win32-x64": "0.1.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

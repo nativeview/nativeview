@@ -1,0 +1,31 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": [
+      "ES2024",
+      "DOM"
+    ],
+    "types": [],
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "isolatedModules": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@nativeview/host": [
+        "./node_modules/@nativeview/host/dist/index.d.ts",
+        "../../../core/host-ts/dist/index.d.ts"
+      ]
+    }
+  },
+  "include": [
+    "index.ts",
+    "web.ts",
+    "../ts/nv_camera_tables.generated.ts",
+    "../web/ts/camera_hybrid.generated.ts"
+  ]
+}

@@ -1,0 +1,3 @@
+# Override root .gitignore's `*.generated.*` so materialized `dist/**/ts/*.generated.{js,d.ts}` ship in the npm tarball.
+node_modules/
+*.tsbuildinfo

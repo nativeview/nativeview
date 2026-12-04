@@ -1,6 +1,73 @@
+require "digest"
+require "fileutils"
 require "json"
+require "open-uri"
 
 package = JSON.parse(File.read(File.join(__dir__, "package.json")))
+NV_XCFRAMEWORK_SHA256 = "<NV_XCFRAMEWORK_SHA256>"
+
+def nv_sdk_cache_dir(version)
+  if ENV["XDG_CACHE_HOME"] && !ENV["XDG_CACHE_HOME"].empty?
+    File.join(ENV["XDG_CACHE_HOME"], "nativeview", "sdk", "v#{version}")
+  elsif RUBY_PLATFORM.include?("darwin")
+    File.join(Dir.home, "Library", "Caches", "nativeview", "sdk", "v#{version}")
+  else
+    File.join(Dir.home, ".cache", "nativeview", "sdk", "v#{version}")
+  end
+end
+
+def ensure_nv_runtime_xcframework(version)
+  target = File.join(__dir__, "ios", "NvRuntime.xcframework")
+  return if File.directory?(target)
+
+  cache_dir = nv_sdk_cache_dir(version)
+  candidates = []
+  if ENV["NV_SDK_ROOT"] && !ENV["NV_SDK_ROOT"].empty?
+    sdk_root = ENV["NV_SDK_ROOT"]
+    candidates << File.join(sdk_root, "NvRuntime.xcframework")
+    candidates << File.join(sdk_root, "prebuilt", "NvRuntime.xcframework")
+    candidates << File.join(sdk_root, "ios", "NvRuntime.xcframework")
+  end
+  candidates << File.join(cache_dir, "NvRuntime.xcframework")
+
+  if (found = candidates.find { |p| File.directory?(p) })
+    FileUtils.mkdir_p(File.dirname(target))
+    FileUtils.cp_r(found, target)
+    return
+  end
+
+  expected_sha = NV_XCFRAMEWORK_SHA256.downcase
+  return if ENV["NV_SKIP_XCFRAMEWORK_FETCH"] == "1"
+  return unless expected_sha.match?(/\A[0-9a-f]{64}\z/) && expected_sha != ("0" * 64)
+
+  FileUtils.mkdir_p(cache_dir)
+  zip_path = File.join(cache_dir, "NvRuntime.xcframework.zip")
+  url = "https://github.com/nativeview/nativeview/releases/download/v#{version}/NvRuntime.xcframework.zip"
+
+  unless File.file?(zip_path) && Digest::SHA256.file(zip_path).hexdigest == expected_sha
+    tmp_path = "#{zip_path}.tmp.#{Process.pid}"
+    URI.open(url, "rb") do |src|
+      File.open(tmp_path, "wb") { |dst| IO.copy_stream(src, dst) }
+    end
+    actual_sha = Digest::SHA256.file(tmp_path).hexdigest
+    unless actual_sha == expected_sha
+      FileUtils.rm_f(tmp_path)
+      raise "NvRuntime.xcframework.zip SHA-256 mismatch: expected #{expected_sha}, got #{actual_sha}"
+    end
+    FileUtils.mv(tmp_path, zip_path)
+  end
+
+  ok = system("unzip", "-q", "-o", zip_path, "-d", cache_dir)
+  raise "Failed to extract #{zip_path}" unless ok
+
+  extracted = File.join(cache_dir, "NvRuntime.xcframework")
+  raise "Extracted archive missing NvRuntime.xcframework at #{extracted}" unless File.directory?(extracted)
+
+  FileUtils.mkdir_p(File.dirname(target))
+  FileUtils.cp_r(extracted, target)
+end
+
+ensure_nv_runtime_xcframework(package["version"])
 
 Pod::Spec.new do |s|
   s.name         = "NativeViewReactNative"
@@ -9,7 +76,7 @@ Pod::Spec.new do |s|
   s.homepage     = "https://github.com/nativeview/nativeview"
   s.license      = "MIT"
   s.authors      = "NativeView"
-  s.platforms    = { :ios => "15.1" }
+  s.platforms    = { :ios => "16.0" }
   s.source       = { :path => "." }
 
   s.source_files = [

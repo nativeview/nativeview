@@ -2,26 +2,41 @@
   "name": "@nativeview/host",
   "version": "0.1.0",
   "description": "Zero-dependency NV host runtime: 53-bit-safe XXH64 / Key64, NvBinValue codec, word-table and scene readers.",
-  "license": "MIT",
+  "license": "MIT OR Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/nativeview/nativeview.git",
     "directory": "packages/core/host-ts"
   },
-  "private": true,
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
-    "./codecs": "./src/codecs.ts",
-    "./draw-list": "./src/generated/nv_draw_list.generated.ts"
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./codecs": {
+      "types": "./dist/codecs.d.ts",
+      "import": "./dist/codecs.js"
+    },
+    "./draw-list": {
+      "types": "./dist/generated/nv_draw_list.generated.d.ts",
+      "import": "./dist/generated/nv_draw_list.generated.js"
+    }
   },
   "files": [
-    "src"
+    "dist",
+    "README.md"
   ],
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
+    "build": "tsc -p tsconfig.build.json",
     "test": "node --test test/*.test.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   }

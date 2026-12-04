@@ -2,26 +2,50 @@
   "name": "@nativeview/nitro-ui",
   "version": "0.1.0",
   "description": "Shared Native View Engine Nitro UI runtime kit (NativeViewHost + NativeViewAppleHost SwiftPM products, NvRuntime.xcframework, and :runtime Android host).",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "hosts/nitro-ui-kit"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
   "exports": {
-    ".": "./src/index.ts",
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
     "./package.json": "./package.json"
   },
   "imports": {
     "#nitro/*": "./nitrogen/generated/shared/javascript/*.cjs"
   },
   "files": [
-    "src",
+    "dist",
+    "src/specs",
     "cpp",
     "ios",
     "android",
     "nitro.json",
-    "Package.swift"
+    "Package.swift",
+    "README.md"
   ],
+  "dependencies": {
+    "@nativeview/host": "0.1.0"
+  },
   "peerDependencies": {
     "nitro-core": ">=1.0.0-alpha.0",
     "nitro-ui-renderer": ">=0.3.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   }
 }

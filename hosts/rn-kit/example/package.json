@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@nativeview/embed-card": "file:../../../target/embed-card-rn-pkg",
-    "@nativeview/react-native": "file:..",
+    "@nativeview/rn": "file:..",
     "react": "19.3.0",
     "react-native": "0.88.1"
   },

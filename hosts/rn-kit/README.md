@@ -1,4 +1,4 @@
-# `@nativeview/react-native` (`hosts/rn-kit`)
+# `@nativeview/rn` (`hosts/rn-kit`)
 
 Shared React Native Fabric runtime kit for embeddable Native View Engine components (`nv build --target rn-pkg`).
 Provides the `NativeViewReactNative` CocoaPod (with `NvRuntime.xcframework`), the `:nativeview_react-native` Android library (pure ViewGroup, zero Jetpack Compose, with `libnv_android_shell.so`), and allows multiple NV components to coexist in one RN app with zero symbol collisions.

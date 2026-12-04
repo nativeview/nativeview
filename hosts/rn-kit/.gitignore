@@ -1,3 +1,6 @@
+node_modules/
+dist/
+*.tsbuildinfo
 ios/nv-host/
 ios/*.xcframework/
 android/build/

@@ -1,19 +1,46 @@
 {
-  "name": "@nativeview/react-native",
+  "name": "@nativeview/rn",
   "version": "0.1.0",
   "description": "Shared Native View Engine React Native Fabric runtime kit (NativeViewReactNative pod + Android ViewGroup runtime, zero Jetpack Compose).",
+  "license": "MIT OR Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/nativeview/nativeview.git",
+    "directory": "hosts/rn-kit"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "type": "module",
-  "main": "./src/index.ts",
-  "types": "./src/index.ts",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
   "files": [
-    "src",
+    "dist",
     "ios",
     "android",
-    "android/nv-host",
-    "NativeViewReactNative.podspec"
+    "react-native.config.js",
+    "NativeViewReactNative.podspec",
+    "README.md"
   ],
+  "dependencies": {
+    "@nativeview/host": "0.1.0"
+  },
   "peerDependencies": {
     "react": ">=19.0.0",
     "react-native": ">=0.87.0"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
   }
 }

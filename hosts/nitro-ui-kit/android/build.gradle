@@ -1,19 +1,37 @@
 // Applied directly onto Nitro UI's `:runtime` library by `nitro-ui-runtime/android/build.gradle.kts`.
-// Registers shared NV pure-Android Java sources and `libnv_android_shell.so` ONCE (zero RN, zero Compose).
+// Injects published Maven Central NativeView Android runtime artifacts by default, or
+// monorepo source directories when `-PnativeviewLocalDev=true` is passed.
 def nvKitAndroidDir = buildscript.sourceFile.parentFile.canonicalFile
 def stagedJavaDir = new File(nvKitAndroidDir, "nv-host/java")
-def nvRepoRoot = new File(nvKitAndroidDir, "../../..").canonicalFile
 
-android {
-  sourceSets {
-    main {
-      if (stagedJavaDir.isDirectory()) {
-        java.srcDir(stagedJavaDir)
-      } else {
-        java.srcDir(new File(nvRepoRoot, "packages/core/host-java/src/main/java"))
-        java.srcDir(new File(nvRepoRoot, "packages/backends/android/src/main/java"))
+if (findProperty("nativeviewLocalDev")?.toString()?.toBoolean()) {
+  def nvRepoRoot = new File(nvKitAndroidDir, "../../..").canonicalFile
+  android {
+    sourceSets {
+      main {
+        if (stagedJavaDir.isDirectory()) {
+          java.srcDir(stagedJavaDir)
+        } else {
+          java.srcDir(new File(nvRepoRoot, "packages/core/host-java/src/main/java"))
+          java.srcDir(new File(nvRepoRoot, "packages/backends/android/src/main/java"))
+        }
+        jniLibs.srcDir(new File(nvKitAndroidDir, "src/main/jniLibs"))
       }
-      jniLibs.srcDir(new File(nvKitAndroidDir, "src/main/jniLibs"))
     }
+  }
+} else if (stagedJavaDir.isDirectory()) {
+  android {
+    sourceSets {
+      main {
+        java.srcDir(stagedJavaDir)
+        jniLibs.srcDir(new File(nvKitAndroidDir, "src/main/jniLibs"))
+      }
+    }
+  }
+} else {
+  dependencies {
+    api("io.github.nativeview:nativeview-host-java:0.1.0")
+    api("io.github.nativeview:nativeview-backend-android:0.1.0")
+    api("io.github.nativeview:nativeview-android-runtime:0.1.0")
   }
 }

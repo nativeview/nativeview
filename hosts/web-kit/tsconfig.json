@@ -1,19 +1,30 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext",
     "lib": [
       "ES2024",
       "DOM"
     ],
+    "types": [],
     "strict": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
     "isolatedModules": true,
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "paths": {
+      "@nativeview/host": [
+        "./node_modules/@nativeview/host/dist/index.d.ts",
+        "../../packages/core/host-ts/dist/index.d.ts"
+      ],
+      "@nativeview/host/codecs": [
+        "./node_modules/@nativeview/host/dist/codecs.d.ts",
+        "../../packages/core/host-ts/dist/codecs.d.ts"
+      ]
+    }
   },
   "include": [
     "src/**/*.ts"
