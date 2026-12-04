@@ -1,8 +1,9 @@
 # `nativeview_standard_flutter` — Standard Flutter Pack
 
 Composes the module-free Flutter backend (`packages/backends/flutter`, `package:nativeview_flutter`)
-with the standard component painter leaves (`packages/modules/{canvas,svg}/flutter`, registered via
-`registerStandardFlutterPainters` / `createStandardFlutterScenePainter`), the 6 Direct-FFI OS
+with the Wave 1 standard component painter and overlay leaves
+(`packages/modules/{charts,date-text,gauge,image,progress,svg,text-input,toggle}/flutter`,
+registered via `registerStandardFlutterPainters` / `createStandardFlutterScenePainter`), the 6 Direct-FFI OS
 module leaves (`packages/modules/{clipboard,filesystem,haptics,linking,secure-store,system-env}/dart`),
 Flutter SDK adapters, and the optional `libnv_os_modules` native C-ABI loader.
 

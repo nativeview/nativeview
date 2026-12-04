@@ -116,6 +116,14 @@ suite_host_dart() {
   local host="$work/packages/core/host-dart"
   rm -rf "$work"
   mkdir -p "$host"
+  cat >"$work/pubspec.yaml" <<'EOF'
+name: _nativeview_host_dart_test_ws
+publish_to: none
+environment:
+  sdk: ^3.6.0
+workspace:
+  - packages/core/host-dart
+EOF
   (cd "$HOST_RT_ROOT/packages/core/host-dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
     | (cd "$host" && tar xf -)
   host_runtime_ffi_libs || return 1
@@ -131,11 +139,7 @@ suite_host_dart() {
   # Pure-Dart module leaves: VM + dart2js parity offline (zero pub.dev dependencies).
   local mod pkg mod_dir extra_pkg
   for mod in canvas svg blur charts date-text gauge progress toggle media-fit image text-input; do
-    if [ "$mod" = "media-fit" ]; then
-      pkg="nativeview_media_fit"
-    else
-      pkg="nv_${mod//-/_}_dart"
-    fi
+    pkg="nativeview_${mod//-/_}_dart"
     mod_dir="$work/packages/modules/$mod/dart"
     mkdir -p "$mod_dir/.dart_tool"
     (cd "$HOST_RT_ROOT/packages/modules/$mod/dart" && tar cf - --exclude .dart_tool --exclude pubspec.lock --exclude build .) \
@@ -143,14 +147,14 @@ suite_host_dart() {
     extra_pkg=""
     if [ "$mod" = "image" ]; then
       extra_pkg=',
-    { "name": "nativeview_media_fit", "rootUri": "../../../media-fit/dart/", "packageUri": "lib/", "languageVersion": "3.5" }'
+    { "name": "nativeview_media_fit_dart", "rootUri": "../../../media-fit/dart/", "packageUri": "lib/", "languageVersion": "3.6" }'
     fi
     cat >"$mod_dir/.dart_tool/package_config.json" <<EOF
 {
   "configVersion": 2,
   "packages": [
-    { "name": "$pkg", "rootUri": "../", "packageUri": "lib/", "languageVersion": "3.5" },
-    { "name": "nativeview_host", "rootUri": "../../../../core/host-dart/", "packageUri": "lib/", "languageVersion": "3.4" }${extra_pkg}
+    { "name": "$pkg", "rootUri": "../", "packageUri": "lib/", "languageVersion": "3.6" },
+    { "name": "nativeview_host", "rootUri": "../../../../core/host-dart/", "packageUri": "lib/", "languageVersion": "3.6" }${extra_pkg}
   ]
 }
 EOF

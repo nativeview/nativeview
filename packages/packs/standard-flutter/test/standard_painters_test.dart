@@ -8,7 +8,6 @@ import 'package:nativeview_flutter_test_support/nativeview_flutter_test_support.
 import 'package:nativeview_standard_flutter/nativeview_standard_flutter.dart';
 
 final _imageShape = TableShape(ImageTable.key, ImageTable.words, !ImageTable.dense, ImageTable.defaults);
-final _canvasShape = TableShape(CanvasTable.key, CanvasTable.words, !CanvasTable.dense, CanvasTable.defaults);
 final _svgShape = TableShape(SvgTable.key, SvgTable.words, !SvgTable.dense, SvgTable.defaults);
 final _toggleShape = TableShape(ToggleTable.key, ToggleTable.words, !ToggleTable.dense, ToggleTable.defaults);
 final _gaugeShape = TableShape(GaugeTable.key, GaugeTable.words, !GaugeTable.dense, GaugeTable.defaults);
@@ -17,36 +16,12 @@ final _progressShape =
 final _dateTextShape =
     TableShape(DateTextTable.key, DateTextTable.words, !DateTextTable.dense, DateTextTable.defaults);
 final _chartShape = TableShape(ChartTable.key, ChartTable.words, !ChartTable.dense, ChartTable.defaults);
-final _blurShape = TableShape(
-  BlurSurfaceTable.key,
-  BlurSurfaceTable.words,
-  !BlurSurfaceTable.dense,
-  BlurSurfaceTable.defaults,
-);
 final _textInputShape = TableShape(
   TextInputTable.key,
   TextInputTable.words,
   !TextInputTable.dense,
   TextInputTable.defaults,
 );
-
-Uint8List _solidRedDrawList() {
-  final words = <int>[
-    1,
-    NvDrawOpcode.fillRect,
-    (ByteData(4)..setFloat32(0, 0, Endian.little)).getUint32(0, Endian.little),
-    (ByteData(4)..setFloat32(0, 0, Endian.little)).getUint32(0, Endian.little),
-    (ByteData(4)..setFloat32(0, 50, Endian.little)).getUint32(0, Endian.little),
-    (ByteData(4)..setFloat32(0, 50, Endian.little)).getUint32(0, Endian.little),
-    0xFF0000FF,
-  ];
-  final out = Uint8List(words.length * 4);
-  final view = ByteData.sublistView(out);
-  for (var i = 0; i < words.length; i++) {
-    view.setUint32(i * 4, words[i], Endian.little);
-  }
-  return out;
-}
 
 Uint8List _barChartSpecBytes() => const NvChartSpecData(
       kind: NvChartKind.bar,
@@ -67,33 +42,25 @@ NvSceneTree _allComponentsScene() {
   final b = SceneBuilder();
   final root = b.node(const Rect.fromLTWH(0, 0, 400, 200));
 
-  // Row 1 (y=0..100): canvas (0..50), svg (60..160), toggle (170..250), gauge (260..360), image (365..395)
-  final canvasNode = b.node(const Rect.fromLTWH(0, 0, 50, 50), parent: root);
+  // Row 1 (y=0..100): svg (60..160), toggle (170..250), gauge (260..360), image (365..395)
   final svgNode = b.node(const Rect.fromLTWH(60, 0, 100, 100), parent: root);
   final toggleNode = b.node(const Rect.fromLTWH(170, 20, 80, 40), parent: root);
   final gaugeNode = b.node(const Rect.fromLTWH(260, 40, 100, 20), parent: root);
   final imageNode = b.node(const Rect.fromLTWH(365, 10, 30, 30), parent: root);
 
-  // Row 2 (y=100..200): progress (0..100), date-text (110..210), chart (220..320), blur split (330..390)
+  // Row 2 (y=100..200): progress (0..100), date-text (110..210), chart (220..320)
   final progressNode = b.node(const Rect.fromLTWH(0, 140, 100, 20), parent: root);
   final dateNode = b.node(const Rect.fromLTWH(110, 130, 100, 32), parent: root);
   final chartNode = b.node(const Rect.fromLTWH(220, 110, 100, 80), parent: root);
-  final blurLeft = b.node(const Rect.fromLTWH(330, 110, 30, 80), parent: root);
-  final blurRight = b.node(const Rect.fromLTWH(360, 110, 30, 80), parent: root);
-  final blurNode = b.node(const Rect.fromLTWH(340, 120, 40, 60), parent: root);
 
   b
-    ..pinSlot(_canvasShape, 21)
     ..pinSlot(_svgShape, 22)
     ..pinSlot(_toggleShape, 23)
     ..pinSlot(_gaugeShape, 24)
     ..pinSlot(_progressShape, 25)
     ..pinSlot(_dateTextShape, 26)
     ..pinSlot(_chartShape, 27)
-    ..pinSlot(_blurShape, 28)
     ..pinSlot(_imageShape, 29)
-    ..bits(_canvasShape, canvasNode, CanvasTable.drawList, 1)
-    ..primarySlot(canvasNode, 21)
     ..bits(_svgShape, svgNode, SvgTable.picture, 2)
     ..primarySlot(svgNode, 22)
     ..bits(_toggleShape, toggleNode, ToggleTable.checked, 1)
@@ -118,23 +85,17 @@ NvSceneTree _allComponentsScene() {
     ..explicit(typographyShape, dateNode, <FieldSpec>[TypographyTable.color, TypographyTable.fontSize])
     ..primarySlot(dateNode, 26)
     ..bits(_chartShape, chartNode, ChartTable.spec, 3)
-    ..primarySlot(chartNode, 27)
-    ..bits(visualShape, blurLeft, VisualTable.background, packRgba(255, 0, 0))
-    ..bits(visualShape, blurRight, VisualTable.background, packRgba(0, 0, 255))
-    ..bits(_blurShape, blurNode, BlurSurfaceTable.material, NvBlurMaterial.regular)
-    ..f32(_blurShape, blurNode, BlurSurfaceTable.intensity, 1.0)
-    ..primarySlot(blurNode, 28);
+    ..primarySlot(chartNode, 27);
   return b.tree();
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('standard Flutter pack registers and renders all 10 visual component modules end-to-end', () async {
+  test('standard Flutter pack registers and renders all 8 Wave 1 visual component modules end-to-end', () async {
     final tableKeys = standardFlutterTablePainters().map((p) => p.tableKey).toList();
     expect(tableKeys, <Key64>[
       ImageTable.key,
-      CanvasTable.key,
       SvgTable.key,
       ToggleTable.key,
       GaugeTable.key,
@@ -144,14 +105,13 @@ void main() {
       TextInputTable.key,
     ]);
     final layerKeys = standardFlutterLayerPainters().map((p) => p.tableKey).toList();
-    expect(layerKeys, <Key64>[BlurSurfaceTable.key]);
+    expect(layerKeys, isEmpty);
     final overlayKeys = standardFlutterOverlays().map((o) => o.tableKey).toList();
     expect(overlayKeys, <Key64>[TextInputTable.key]);
 
     final svgBytes = File('../../modules/svg/tests/fixtures/native_paint.svgpic').readAsBytesSync();
     final pngBytes = makeSolidPngBytes(14, 165, 233, width: 4, height: 4);
     final resources = InMemorySceneResources(<int, (Key64, Uint8List)>{
-      1: (CanvasTable.drawListResourceKind, _solidRedDrawList()),
       2: (SvgTable.pictureResourceKind, svgBytes),
       3: (ChartTable.specResourceKind, _barChartSpecBytes()),
       4: (ImageTable.srcResourceKind, encodeImageBytes(pngBytes)),
@@ -179,20 +139,18 @@ void main() {
       (pc) => standard.paintWithContext(pc, _allComponentsScene(), Offset.zero, resources: resources),
     );
 
-    // 1. Canvas
-    expect(pixelAt(px, 400, 25, 25), (255, 0, 0, 255), reason: 'canvas painted');
-    // 2. SVG
+    // 1. SVG
     expect(pixelAt(px, 400, 75, 15).$4, greaterThan(0), reason: 'svg painted');
-    // 3. Toggle (checked green track on left, white thumb on right)
+    // 2. Toggle (checked green track on left, white thumb on right)
     expect(pixelAt(px, 400, 190, 40), (34, 197, 94, 255), reason: 'toggle painted');
     expect(pixelAt(px, 400, 230, 40), (255, 255, 255, 255), reason: 'toggle thumb painted');
-    // 4. Gauge (80% linear green fill)
+    // 3. Gauge (80% linear green fill)
     expect(pixelAt(px, 400, 290, 50), (16, 185, 129, 255), reason: 'gauge painted');
-    // 5. Image (real inline PNG decoded and painted at 365..395, 10..40)
+    // 4. Image (real inline PNG decoded and painted at 365..395, 10..40)
     expect(pixelAt(px, 400, 380, 25), (14, 165, 233, 255), reason: 'image painted decoded PNG pixels');
-    // 6. Progress (60% blue fill)
+    // 5. Progress (60% blue fill)
     expect(pixelAt(px, 400, 30, 150), (37, 99, 235, 255), reason: 'progress painted');
-    // 7. DateText (red date glyphs inside 110..210, 130..162)
+    // 6. DateText (red date glyphs inside 110..210, 130..162)
     var redGlyphPixels = 0;
     for (var y = 130; y < 162; y++) {
       for (var x = 110; x < 210; x++) {
@@ -201,7 +159,7 @@ void main() {
       }
     }
     expect(redGlyphPixels, greaterThan(15), reason: 'date-text painted');
-    // 8. Chart (non-bg series0 bars inside 220..320, 110..190)
+    // 7. Chart (non-bg series0 bars inside 220..320, 110..190)
     final s0 = NvChartPalette.defaultDark.colorRgba(NvChartColorSlot.series0);
     final s0r = s0 & 0xFF, s0g = (s0 >>> 8) & 0xFF, s0b = (s0 >>> 16) & 0xFF;
     var chartSeriesPixels = 0;
@@ -214,26 +172,19 @@ void main() {
       }
     }
     expect(chartSeriesPixels, greaterThan(40), reason: 'chart painted non-bg series0 bars');
-    // 9. Blur (seam at x=360, y=150 blends red & blue)
-    final seam = pixelAt(px, 400, 360, 150);
-    expect(seam.$1, greaterThan(30), reason: 'blur blended red channel: $seam');
-    expect(seam.$3, greaterThan(30), reason: 'blur blended blue channel: $seam');
 
-    // Bare backend NvScenePainter renders none of the 9 module capabilities.
+    // Bare backend NvScenePainter renders none of the module capabilities.
     final bare = NvScenePainter();
     final emptyPx = await rasterizeWithContext(
       400,
       200,
       (pc) => bare.paintWithContext(pc, _allComponentsScene(), Offset.zero, resources: resources),
     );
-    expect(pixelAt(emptyPx, 400, 25, 25).$4, 0);
     expect(pixelAt(emptyPx, 400, 190, 40).$4, 0);
     expect(pixelAt(emptyPx, 400, 290, 50).$4, 0);
     expect(pixelAt(emptyPx, 400, 380, 25).$4, 0, reason: 'bare painter does not paint image');
     expect(pixelAt(emptyPx, 400, 30, 150).$4, 0);
     expect(pixelAt(emptyPx, 400, 270, 150).$4, 0);
-    expect(pixelAt(emptyPx, 400, 358, 150), (255, 0, 0, 255), reason: 'bare painter does not blur');
-    expect(pixelAt(emptyPx, 400, 362, 150), (0, 0, 255, 255));
     standard.dispose();
     bare.dispose();
   });
@@ -242,7 +193,7 @@ void main() {
     expect(
       () => createStandardFlutterScenePainter(
         layerPainters: <NvTableLayerPainter>[],
-        extraLayerPainters: <NvTableLayerPainter>[NvBlurTableLayerPainter()],
+        extraLayerPainters: <NvTableLayerPainter>[_NoopLayerPainter()],
       ),
       throwsAssertionError,
     );
@@ -316,6 +267,25 @@ void main() {
       'abcde',
     );
   });
+}
+
+final class _NoopLayerPainter implements NvTableLayerPainter {
+  @override
+  Key64 get tableKey => Key64.of('nv.test.noop_layer');
+
+  @override
+  Listenable? get repaint => null;
+
+  @override
+  void paintLayer(
+    PaintingContext context,
+    NvPaintContext ctx,
+    TableReader table,
+    int row,
+    int index,
+    Rect rect,
+    double radius,
+  ) {}
 }
 
 final class _PackFakeController extends ChangeNotifier implements NvCanvasController {

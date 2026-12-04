@@ -1,9 +1,18 @@
 name: nativeview_host
 description: >-
-  Zero-dependency NV host runtime for Dart (VM, Flutter, and Dart-web): XXH64 / Key64 on 32-bit
-  halves, the NvBinValue codec, and word-table / scene readers. Bit-identical on the VM and in JS.
+  Zero-dependency NativeView host runtime for Dart (VM, Flutter, and Web): XXH64 / Key64,
+  NvBinValue codec, and word-table scene readers.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - ffi
+  - ui
+  - cross-platform
+  - binary-codec
 
 environment:
-  sdk: ">=3.4.0 <4.0.0"
+  sdk: ^3.6.0
+resolution: workspace

@@ -1,59 +1,44 @@
 name: nativeview_standard_flutter
 description: >-
-  Native View Engine (NV) standard Flutter pack: composes package:nativeview_flutter with the
-  standard component painter leaves (canvas, svg, toggle, gauge, progress, date-text, charts,
-  blur), the 6 Direct-FFI OS module leaves (clipboard, filesystem, haptics, linking,
-  secure-store, system-env), Flutter platform adapters, and optional libnv_os_modules native
-  C-ABI loader.
+  NativeView standard Flutter pack composing nativeview_flutter with Wave 1 component
+  painters, Direct-FFI OS module leaves, and Flutter adapters.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - ui
+  - cross-platform
+  - ffi
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
-  flutter: ">=3.24.0"
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+resolution: workspace
 
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_blur_flutter:
-    path: ../../modules/blur/flutter
-  nativeview_canvas_flutter:
-    path: ../../modules/canvas/flutter
-  nativeview_charts_flutter:
-    path: ../../modules/charts/flutter
-  nativeview_clipboard_dart:
-    path: ../../modules/clipboard/dart
-  nativeview_date_text_flutter:
-    path: ../../modules/date-text/flutter
-  nativeview_filesystem_dart:
-    path: ../../modules/filesystem/dart
-  nativeview_flutter:
-    path: ../../backends/flutter
-  nativeview_gauge_flutter:
-    path: ../../modules/gauge/flutter
-  nativeview_haptics_dart:
-    path: ../../modules/haptics/dart
-  nativeview_host:
-    path: ../../core/host-dart
-  nativeview_image_flutter:
-    path: ../../modules/image/flutter
-  nativeview_linking_dart:
-    path: ../../modules/linking/dart
-  nativeview_progress_flutter:
-    path: ../../modules/progress/flutter
-  nativeview_secure_store_dart:
-    path: ../../modules/secure-store/dart
-  nativeview_svg_flutter:
-    path: ../../modules/svg/flutter
-  nativeview_system_env_dart:
-    path: ../../modules/system-env/dart
-  nativeview_text_input_flutter:
-    path: ../../modules/text-input/flutter
-  nativeview_toggle_flutter:
-    path: ../../modules/toggle/flutter
+  nativeview_charts_flutter: ^0.1.0
+  nativeview_clipboard_dart: ^0.1.0
+  nativeview_date_text_flutter: ^0.1.0
+  nativeview_filesystem_dart: ^0.1.0
+  nativeview_flutter: ^0.1.0
+  nativeview_gauge_flutter: ^0.1.0
+  nativeview_haptics_dart: ^0.1.0
+  nativeview_host: ^0.1.0
+  nativeview_image_flutter: ^0.1.0
+  nativeview_linking_dart: ^0.1.0
+  nativeview_progress_flutter: ^0.1.0
+  nativeview_secure_store_dart: ^0.1.0
+  nativeview_svg_flutter: ^0.1.0
+  nativeview_system_env_dart: ^0.1.0
+  nativeview_text_input_flutter: ^0.1.0
+  nativeview_toggle_flutter: ^0.1.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nativeview_flutter_test_support:
-    path: ../../tools/test-support/flutter
+  nativeview_flutter_test_support: ^0.1.0

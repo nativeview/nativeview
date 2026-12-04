@@ -1,14 +1,24 @@
 name: nativeview_date_text_dart
-description: Pure-Dart nv.date_text table mirror (DateTextTable, NvDateTextMode) and deterministic formatter.
+description: >-
+  Pure-Dart NativeView nv.date_text table mirror (DateTextTable, NvDateTextMode)
+  and deterministic date/timer formatter.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - date
+  - time
+  - formatting
+  - ui
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
+  sdk: ^3.6.0
+resolution: workspace
 
 dependencies:
-  nativeview_host:
-    path: ../../../core/host-dart
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   test: ^1.25.0

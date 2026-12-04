@@ -4,7 +4,7 @@
 library;
 
 export 'package:nativeview_image_dart/nativeview_image_dart.dart';
-export 'package:nativeview_media_fit/nativeview_media_fit.dart';
+export 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart';
 
 export 'src/image_table_painter.dart';
 export 'src/scene_image_cache.dart';

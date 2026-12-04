@@ -1,16 +1,23 @@
 name: nativeview_svg_dart
 description: >-
-  Pure-Dart nv.svg table mirror (SvgTable), flat nv.res.svg_picture decoder export,
-  and viewBox / currentColor resolution helpers.
+  Pure-Dart NativeView nv.svg table mirror (SvgTable), flat nv.res.svg_picture decoder,
+  and viewBox / currentColor helpers.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - svg
+  - vector-graphics
+  - ui
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
+  sdk: ^3.6.0
+resolution: workspace
 
 dependencies:
-  nativeview_host:
-    path: ../../../core/host-dart
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   test: ^1.25.0

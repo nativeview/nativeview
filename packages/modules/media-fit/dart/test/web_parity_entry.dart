@@ -5,7 +5,7 @@ void main(List<String> args) {
   final c = MediaFitCheck();
   runMediaFitSuite(c);
   final web = identical(0, 0.0);
-  print('nativeview_media_fit (${web ? 'js' : 'vm'}): ${c.passed} checks passed, ${c.failed} failed');
+  print('nativeview_media_fit_dart (${web ? 'js' : 'vm'}): ${c.passed} checks passed, ${c.failed} failed');
   if (!args.contains('--vm') && !web) {
     throw StateError('web_parity_entry must run compiled to JavaScript (or pass --vm)');
   }

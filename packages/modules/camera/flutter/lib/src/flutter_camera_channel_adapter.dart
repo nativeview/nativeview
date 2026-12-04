@@ -5,7 +5,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:nativeview_camera/nativeview_camera.dart';
+import 'package:nativeview_camera_dart/nativeview_camera_dart.dart';
 import 'package:nativeview_host/nativeview_host.dart';
 import 'package:nativeview_host/nv_host_ffi.dart';
 
@@ -61,7 +61,7 @@ final class FlutterCameraChannelAdapter implements CameraPlatformAdapter {
   static DirectException mapPlatformException(PlatformException e) {
     final msg = e.message ?? e.code;
     if (e.code.startsWith('NV_')) {
-      final parsed = int.tryParse(e.code.substring(4));
+      final parsed = int.tryParse(e.code.substring(3));
       if (parsed != null) return DirectException(parsed, msg);
     }
     return switch (e.code) {

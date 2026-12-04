@@ -1,18 +1,24 @@
 name: nativeview_image_dart
 description: >-
-  Pure-Dart nv.image table mirror (ImageTable) and nv.res.image_src wire codec
-  (NvImageSource / decodeImageSource), built on nativeview_media_fit.
+  Pure-Dart NativeView nv.image table mirror (ImageTable) and nv.res.image_src wire
+  codec built on nativeview_media_fit_dart.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - image
+  - media
+  - ui
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
+  sdk: ^3.6.0
+resolution: workspace
 
 dependencies:
-  nativeview_host:
-    path: ../../../core/host-dart
-  nativeview_media_fit:
-    path: ../../media-fit/dart
+  nativeview_host: ^0.1.0
+  nativeview_media_fit_dart: ^0.1.0
 
 dev_dependencies:
   test: ^1.25.0

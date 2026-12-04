@@ -1,10 +1,8 @@
 /// Standard Flutter pack painter registration: composes `packages/backends/flutter`'s module-free
-/// [NvScenePainter] with all standard component table painters (`canvas`, `svg`, `toggle`,
-/// `gauge`, `progress`, `date-text`, `charts`) and layer painters (`blur`).
+/// [NvScenePainter] with all Wave 1 standard component table painters (`image`, `svg`, `toggle`,
+/// `gauge`, `progress`, `date-text`, `charts`, `text-input`) and interactive overlays.
 library;
 
-import 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
-import 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
 import 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
 import 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';
 import 'package:nativeview_flutter/nativeview_flutter.dart';
@@ -19,14 +17,12 @@ import 'package:nativeview_toggle_flutter/nativeview_toggle_flutter.dart';
 void registerStandardFlutterPainters(
   List<NvTablePainter> target, {
   NvSceneImageCache? imageCache,
-  NvDrawListPainter? drawListPainter,
   NvSvgPicturePainter? svgPicturePainter,
   NvChartPainter? chartPainter,
   int Function()? nowEpochSeconds,
 }) {
   target.addAll(<NvTablePainter>[
     NvImageTablePainter(imageCache),
-    NvCanvasTablePainter(drawListPainter),
     NvSvgTablePainter(svgPicturePainter),
     NvToggleTablePainter(),
     NvGaugeTablePainter(),
@@ -37,9 +33,10 @@ void registerStandardFlutterPainters(
   ]);
 }
 
-/// Appends the standard component [NvTableLayerPainter]s (`nv.blur_surface`) onto [target].
+/// Appends the standard component [NvTableLayerPainter]s onto [target].
 void registerStandardFlutterLayerPainters(List<NvTableLayerPainter> target) {
-  target.add(NvBlurTableLayerPainter());
+  // No Wave 1 standard layer painters; opt-in layer painters (e.g. CameraTextureLayerPainter)
+  // are supplied via `extra` on [standardFlutterLayerPainters].
 }
 
 /// Appends the standard interactive [NvTableOverlay]s (`nv.text_input`) onto [target].
@@ -61,7 +58,6 @@ List<NvTableOverlay<NvOverlayNodeSnapshot>> standardFlutterOverlays({
 /// Builds the standard list of Flutter component [NvTablePainter]s, optionally followed by [extra].
 List<NvTablePainter> standardFlutterTablePainters({
   NvSceneImageCache? imageCache,
-  NvDrawListPainter? drawListPainter,
   NvSvgPicturePainter? svgPicturePainter,
   NvChartPainter? chartPainter,
   int Function()? nowEpochSeconds,
@@ -70,14 +66,14 @@ List<NvTablePainter> standardFlutterTablePainters({
   final painters = <NvTablePainter>[];
   registerStandardFlutterPainters(
       painters,
-      imageCache: imageCache, drawListPainter: drawListPainter, svgPicturePainter: svgPicturePainter,
+      imageCache: imageCache, svgPicturePainter: svgPicturePainter,
       chartPainter: chartPainter, nowEpochSeconds: nowEpochSeconds);
   painters.addAll(extra);
   return painters;
 }
 
-/// Builds the standard list of Flutter component [NvTableLayerPainter]s (`nv.blur_surface`),
-/// optionally followed by [extra] (such as an opt-in `CameraTextureLayerPainter`).
+/// Builds the standard list of Flutter component [NvTableLayerPainter]s, optionally followed by
+/// [extra] (such as an opt-in `CameraTextureLayerPainter`).
 List<NvTableLayerPainter> standardFlutterLayerPainters({
   Iterable<NvTableLayerPainter> extra = const <NvTableLayerPainter>[],
 }) {
@@ -96,7 +92,6 @@ List<NvTableLayerPainter> standardFlutterLayerPainters({
 /// `layerPainters: standardFlutterLayerPainters()` to [NvCanvasView] or [NvPairedSurface].
 NvScenePainter createStandardFlutterScenePainter({
   NvSceneImageCache? imageCache,
-  NvDrawListPainter? drawListPainter,
   NvSvgPicturePainter? svgPicturePainter,
   NvChartPainter? chartPainter,
   int Function()? nowEpochSeconds,
@@ -107,7 +102,7 @@ NvScenePainter createStandardFlutterScenePainter({
   assert(layerPainters == null || extraLayerPainters.isEmpty, 'Pass either layerPainters or extraLayerPainters, not both.');
   return NvScenePainter(
     tablePainters: standardFlutterTablePainters(
-        imageCache: imageCache, drawListPainter: drawListPainter, svgPicturePainter: svgPicturePainter,
+        imageCache: imageCache, svgPicturePainter: svgPicturePainter,
         chartPainter: chartPainter, nowEpochSeconds: nowEpochSeconds, extra: extraTablePainters),
     layerPainters: layerPainters ?? standardFlutterLayerPainters(extra: extraLayerPainters),
   );

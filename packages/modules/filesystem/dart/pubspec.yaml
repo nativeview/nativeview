@@ -1,15 +1,23 @@
 name: nativeview_filesystem_dart
 description: >-
-  Direct-First Hybrid FFI Filesystem host leaf for Dart/Flutter (serviceId 0x0011).
+  NativeView Direct-First Hybrid FFI Filesystem host leaf for Dart and Flutter
+  (serviceId 0x0011).
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - filesystem
+  - file-picker
+  - ffi
 
 environment:
-  sdk: ">=3.4.0 <4.0.0"
+  sdk: ^3.6.0
+resolution: workspace
 
 dependencies:
-  nativeview_host:
-    path: ../../../core/host-dart
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   test: ^1.25.0

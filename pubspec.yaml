@@ -1,0 +1,49 @@
+name: _nativeview_workspace
+publish_to: none
+
+environment:
+  sdk: ^3.6.0
+
+workspace:
+  # Core & Backends
+  - packages/core/host-dart
+  - packages/backends/flutter
+
+  # Wave 1 Pure-Dart Modules
+  - packages/modules/camera/dart
+  - packages/modules/charts/dart
+  - packages/modules/clipboard/dart
+  - packages/modules/date-text/dart
+  - packages/modules/filesystem/dart
+  - packages/modules/gauge/dart
+  - packages/modules/haptics/dart
+  - packages/modules/image/dart
+  - packages/modules/linking/dart
+  - packages/modules/media-fit/dart
+  - packages/modules/progress/dart
+  - packages/modules/secure-store/dart
+  - packages/modules/svg/dart
+  - packages/modules/system-env/dart
+  - packages/modules/text-input/dart
+  - packages/modules/toggle/dart
+
+  # Wave 1 Flutter Module Leaves
+  - packages/modules/camera/flutter
+  - packages/modules/charts/flutter
+  - packages/modules/date-text/flutter
+  - packages/modules/gauge/flutter
+  - packages/modules/image/flutter
+  - packages/modules/progress/flutter
+  - packages/modules/svg/flutter
+  - packages/modules/text-input/flutter
+  - packages/modules/toggle/flutter
+
+  # Wave 1 Standard Pack
+  - packages/packs/standard-flutter
+
+  # Unpublished L1 Modules & Dev Test Support (publish_to: none)
+  - packages/modules/blur/dart
+  - packages/modules/blur/flutter
+  - packages/modules/canvas/dart
+  - packages/modules/canvas/flutter
+  - packages/tools/test-support/flutter

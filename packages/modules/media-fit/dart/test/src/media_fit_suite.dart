@@ -1,4 +1,4 @@
-import 'package:nativeview_media_fit/nativeview_media_fit.dart';
+import 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart';
 
 final class MediaFitCheck {
   int passed = 0;

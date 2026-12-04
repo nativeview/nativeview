@@ -1,12 +1,10 @@
-/// Native View Engine standard Flutter pack: composes `package:nativeview_flutter` with the standard
-/// component painter and overlay leaves (`canvas`, `svg`, `image`, `text-input`, `toggle`,
-/// `gauge`, `progress`, `date-text`, `charts`, `blur`), the 6 Direct-FFI OS module leaves
+/// Native View Engine standard Flutter pack: composes `package:nativeview_flutter` with the Wave 1
+/// standard component painter and overlay leaves (`svg`, `image`, `text-input`, `toggle`,
+/// `gauge`, `progress`, `date-text`, `charts`), the 6 Direct-FFI OS module leaves
 /// (`clipboard`, `filesystem`, `haptics`, `linking`, `secure-store`, `system-env`), Flutter
 /// platform adapters, and the optional `libnv_os_modules` C-ABI loader.
 library;
 
-export 'package:nativeview_blur_flutter/nativeview_blur_flutter.dart';
-export 'package:nativeview_canvas_flutter/nativeview_canvas_flutter.dart';
 export 'package:nativeview_charts_flutter/nativeview_charts_flutter.dart';
 export 'package:nativeview_clipboard_dart/nativeview_clipboard_dart.dart';
 export 'package:nativeview_date_text_flutter/nativeview_date_text_flutter.dart';

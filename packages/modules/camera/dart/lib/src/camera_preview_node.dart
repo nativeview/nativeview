@@ -2,7 +2,7 @@
 library;
 
 import 'package:nativeview_host/nativeview_host.dart' show SceneReader, TableReader;
-import 'package:nativeview_media_fit/nativeview_media_fit.dart' show NvImageSampling;
+import 'package:nativeview_media_fit_dart/nativeview_media_fit_dart.dart' show NvImageSampling;
 
 import 'nv_camera_tables.generated.dart';
 

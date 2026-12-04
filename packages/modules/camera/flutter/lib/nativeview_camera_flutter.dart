@@ -8,7 +8,7 @@
 ///   (`FlutterTexture` + `NativeViewCameraAppleCore`).
 library;
 
-export 'package:nativeview_camera/nativeview_camera.dart';
+export 'package:nativeview_camera_dart/nativeview_camera_dart.dart';
 
 export 'src/camera_texture_layer_painter.dart';
 export 'src/camera_texture_registry.dart';

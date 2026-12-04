@@ -1,23 +1,29 @@
 name: nativeview_flutter
 description: >-
-  Native View Engine (NV) Flutter backend: renders a libnv_runtime surface (attached
-  nv_get_interface app, live pairing, or NV02 replay) on Flutter's own Canvas via
-  dart:ffi and package:nativeview_host (NvCanvasView / NvCanvasController).
+  NativeView Flutter backend rendering libnv_runtime surfaces on Flutter Canvas via
+  dart:ffi and nativeview_host (NvCanvasView / NvCanvasController).
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - ui
+  - ffi
+  - rendering
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
-  flutter: ">=3.24.0"
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+resolution: workspace
 
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_host:
-    path: ../../core/host-dart
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nativeview_flutter_test_support:
-    path: ../../tools/test-support/flutter
+  nativeview_flutter_test_support: ^0.1.0

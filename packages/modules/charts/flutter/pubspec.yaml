@@ -1,26 +1,30 @@
 name: nativeview_charts_flutter
 description: >-
-  Flutter nv.chart module leaf: NvChartTablePainter and NvChartPainter painting
-  Bar, StackedBar, Line, Area, Sparkline, Treemap, and Heatmap charts via dart:ui Canvas.
+  NativeView Flutter nv.chart leaf: NvChartTablePainter and NvChartPainter painting
+  bar, line, area, sparkline, treemap, and heatmap charts.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - flutter
+  - charts
+  - data-visualization
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
-  flutter: ">=3.24.0"
+  sdk: ^3.6.0
+  flutter: ">=3.27.0"
+resolution: workspace
 
 dependencies:
   flutter:
     sdk: flutter
-  nativeview_charts_dart:
-    path: ../dart
-  nativeview_flutter:
-    path: ../../../backends/flutter
-  nativeview_host:
-    path: ../../../core/host-dart
+  nativeview_charts_dart: ^0.1.0
+  nativeview_flutter: ^0.1.0
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
-  nativeview_flutter_test_support:
-    path: ../../../tools/test-support/flutter
+  nativeview_flutter_test_support: ^0.1.0

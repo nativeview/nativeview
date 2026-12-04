@@ -1,17 +1,23 @@
 name: nativeview_text_input_dart
 description: >-
-  Pure-Dart nv.text_input table mirror (TextInputTable), generated input hint
-  value sets (NvInputKind, NvInputMode, NvAutofillHint), and controlled-text
-  sync helpers (VM and dart2js).
+  Pure-Dart NativeView nv.text_input table mirror (TextInputTable), generated input hint
+  enums, and controlled-text sync helpers.
 version: 0.1.0
-publish_to: none
+repository: https://github.com/nativeview/nativeview
+homepage: https://nativeview.github.io/nativeview
+issue_tracker: https://github.com/nativeview/nativeview/issues
+topics:
+  - nativeview
+  - text-input
+  - forms
+  - ui
 
 environment:
-  sdk: ">=3.5.0 <4.0.0"
+  sdk: ^3.6.0
+resolution: workspace
 
 dependencies:
-  nativeview_host:
-    path: ../../../core/host-dart
+  nativeview_host: ^0.1.0
 
 dev_dependencies:
   test: ^1.25.0
