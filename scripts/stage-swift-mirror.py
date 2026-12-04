@@ -3,7 +3,7 @@
 
 Generates a collision-free SwiftPM tree with:
   - Root `Package.swift` (`// swift-tools-version: 6.0`, `platforms: [.iOS(.v16), .macOS(.v13)]`)
-  - Exactly 32 Wave 1 library products + 1 `.binaryTarget(name: "NvRuntime", ...)` (§7.1–§7.2)
+  - Exactly 33 Wave 1 library products + 1 `.binaryTarget(name: "NvRuntime", ...)` (§7.1–§7.2)
   - Sole `module CNvAbi` definition in `Sources/CNvAbi/include/module.modulemap` exporting all 5
     materialized ABI headers (`nv_abi.generated.h`, `nv_tables.generated.h`,
     `nv_runtime_abi.generated.h`, `nv_wire_c11.generated.h`, `nv_app_scene_policy.generated.h`)
@@ -64,7 +64,7 @@ APPLE_CORE_PRIVATE_HEADERS: dict[str, tuple[str, tuple[str, ...]]] = {
     ),
 }
 
-# Exact 32 Wave 1 library products per docs/design/release-pipeline.md §7.2.
+# Exact 33 Wave 1 library products per docs/design/release-pipeline.md §7.2.
 WAVE1_LIBRARY_PRODUCTS: tuple[str, ...] = (
     # Core & Backends (5)
     "CNvAbi",
@@ -72,7 +72,7 @@ WAVE1_LIBRARY_PRODUCTS: tuple[str, ...] = (
     "NativeViewHostAbi",
     "NativeViewAppleCore",
     "NativeViewSwiftUI",
-    # Wave 1 Modules (26)
+    # Wave 1 Modules (27)
     "NativeViewAppSceneApple",
     "NativeViewAppleImageCore",
     "NativeViewCameraApple",
@@ -87,6 +87,7 @@ WAVE1_LIBRARY_PRODUCTS: tuple[str, ...] = (
     "NativeViewImageApple",
     "NativeViewImageSwiftUI",
     "NativeViewLinkingApple",
+    "NativeViewLinkingTables",
     "NativeViewMediaFit",
     "NativeViewProgressApple",
     "NativeViewSecureStoreApple",
@@ -245,6 +246,17 @@ def build_target_specs() -> list[TargetSpec]:
         ),
     ]
 
+    # Runtime-free Linking table definitions shared by NativeViewLinkingApple and
+    # NativeViewWidgetsProviderApple (keeps WidgetKit `.appex` free of `NvRuntime` / `NativeViewHostAbi`).
+    specs.append(
+        TargetSpec(
+            name="NativeViewLinkingTables",
+            source_rel="packages/modules/linking/apple/Sources/NativeViewLinkingTables",
+            dependencies=("NativeViewHost",),
+            optional=False,
+        )
+    )
+
     # 9 Direct-FFI OS modules: HybridAbi + AppleCore + Apple Swift wrapper.
     for mod_dir, pascal, snake, macro, sym, core_opt, core_deps, fws, extra_hdrs in HYBRID_OS_MODULES:
         hybrid_name = f"{pascal}HybridAbi"
@@ -265,11 +277,14 @@ def build_target_specs() -> list[TargetSpec]:
                 optional=core_opt,
             )
         )
+        swift_deps: tuple[str, ...] = (hybrid_name, core_name, "CNvAbi", "NativeViewHost", "NativeViewHostAbi")
+        if swift_name == "NativeViewLinkingApple":
+            swift_deps = ("NativeViewLinkingTables", *swift_deps)
         specs.append(
             TargetSpec(
                 name=swift_name,
                 source_rel=f"packages/modules/{mod_dir}/apple/Sources/{swift_name}",
-                dependencies=(hybrid_name, core_name, "CNvAbi", "NativeViewHost", "NativeViewHostAbi"),
+                dependencies=swift_deps,
             )
         )
 
@@ -392,9 +407,9 @@ def build_target_specs() -> list[TargetSpec]:
             source_rel="packages/modules/widgets/apple/Sources/NativeViewWidgetsProviderApple",
             dependencies=(
                 "CNvWidgetsScene", "CNvAbi", "NativeViewHost", "NativeViewAdaptivePaintApple",
-                "NativeViewMediaFit", "NativeViewImageApple", "NativeViewSvgApple",
-                "NativeViewGaugeApple", "NativeViewProgressApple", "NativeViewDateTextApple",
-                "NativeViewToggleApple",
+                "NativeViewLinkingTables", "NativeViewMediaFit", "NativeViewImageApple",
+                "NativeViewSvgApple", "NativeViewGaugeApple", "NativeViewProgressApple",
+                "NativeViewDateTextApple", "NativeViewToggleApple",
             ),
         ),
         # Standard Pack Umbrella (L1 webview, video, canvas, blur explicitly excluded)
@@ -573,7 +588,7 @@ def render_package_swift(
     xcframework_checksum: str,
     staged_specs: list[TargetSpec],
 ) -> str:
-    """Render the unified Swift 6.0 Package.swift with 32 library products + 1 binaryTarget."""
+    """Render the unified Swift 6.0 Package.swift with 33 library products + 1 binaryTarget."""
     staged_names = {"CNvAbi", "NvRuntime", *(s.name for s in staged_specs)}
 
     lines: list[str] = [

@@ -4,6 +4,24 @@ Complete reverse-chronological log of shipped milestones in `native-view-engine`
 
 ---
 
+## Consistent `nativeview` / `nv` Migration & Unified `v0.1.0` Multi-Registry Release Pipeline
+
+- **Atomic Repo-Wide `nativeview` / `nv` Migration & `[INV:zero-legacy-prefix]` (`84117b2cf`, `c18e31c4f`, `9b8aa12dc`, `9ed47bd86`)**:
+  - Migrated all crates (`nativeview`, `nativeview-*`, `nativeview-cli` → binary `nv`), npm packages (`@nativeview/*`), Maven/Java/Kotlin namespaces (`io.github.nativeview.*`), Dart/Flutter packages (`nativeview_*`), SwiftPM products (`NativeView*`), CMake targets (`nativeview::*`), C ABI symbols (`nv_*`, `NV_*`, `Nv*`), manifests (`nativeview.toml`), and docs (4,905 files, 1,187 path renames, 4,697 edits) atomically via idempotent `scripts/rename-to-nativeview.py`.
+  - Added permanent workspace guard `[INV:zero-legacy-prefix]` (`packages/tools/arch-invariants/src/hygiene/legacy_prefix.rs`) enforcing zero regressions across tracked files and generated ABI outputs.
+- **Greenfield Multi-Registry Release Pipeline & Automation (W6 — `2608e9320`, `95e4807f2`, `feae9f641`, `0813df30f`, `a78e5682d`)**:
+  - Shipped [docs/design/release-pipeline.md](./design/release-pipeline.md) and `.github/workflows/release.yml` (workflow-level `permissions: {}`, isolated per-job OIDC `id-token: write`, valid fnmatch tag trigger, check-before-publish idempotency across all 7 channels, SLSA Level 3 provenance via `actions/attest-build-provenance@v2`, Maven Central `repo1.maven.org` readiness gate before npm kits, and Homebrew tap update gated after all 5 registries).
+  - Added `scripts/package-sdk.sh`, `scripts/build-xcframework.sh`, `scripts/stage-swift-mirror.py`, `scripts/installers/nativeview-installer.{sh,ps1}`, `scripts/update-homebrew-formula.py`, `scripts/check-upstream-dioxus.sh`, `scripts/check-release-versions.py`, `scripts/publish-{crates,npm,pub}.sh`, `scripts/smoke-release.sh`, and self-contained unit tests (`scripts/tests/test_release_bundle{1,2}.py`).
+- **Cargo Wave 1 (65 Crates / 14 Layers), `nativeview` Facade, `nv`/`xtask` Split & Upstream Dioxus Compatibility (W1 — `753ed8479`, `62fd2852d`)**:
+  - Curated the exact 65-crate Wave 1 publishable closure (80 non-prod/example/tool/L1 crates explicitly `publish = false`), introduced the `packages/nativeview` umbrella facade crate (`core`, `ui`, `router`, `web`, `desktop`, `ssr`, `rpc`, `query`, `sync`, `fullstack`, `docs`, `tv`, `codegen`, `full`) and `packages/tools/xtask` (`cargo xtask`), slimmed pure-Rust `nativeview-cli` (`nv sdk install|path|verify` with pure-Rust SHA-256 + `SHA256SUMS.txt` + archive-slip protection, `nv new app`, standalone `nv build --target web` / `nv dev --web`), removed `dioxus-core/subsecond` forwards so crates.io resolves cleanly against upstream `dioxus-core 0.7.10`, relocated 8 `[[bench]]` targets into `packages/tools/bench`, and enforced `[INV:publish-closure-clean]`.
+- **C/C++ CMake SDK, npm `@nativeview/*` (16), SwiftPM Mirror (33 Products), Maven Central (33 Artifacts) & pub.dev (29 Packages) (W2–W5 — `9fa5f577a`, `058551402`, `a1d2e904a`, `09342b7de`, `1606fefc4`, `62fd2852d`)**:
+  - **C/C++ CMake (W2):** Added root `CMakeLists.txt`, `cxx/cmake/nativeviewConfig.cmake.in`, `sdk-manifest.json` (`prebuilt_codegen: true`) and prebuilt `libnv_runtime` auto-detection, 16 exported `nativeview::*` targets, and zero-Rust `FetchContent` + `cmake --install` + `find_package(nativeview 0.1.0 REQUIRED)` verification.
+  - **npm (W3):** Published-ready `@nativeview/{host,web,rn,nitro-ui,cli}` + 5 platform binary packages + 6 browser/WASM Direct-FFI modules (`dist/` ESM + `.d.ts`, `rewriteRelativeImportExtensions`, pack-time `Package.swift` `.binaryTarget` stamping, staged `ios/nv-host/`, Maven-backed Android Gradle configs, `verify_npm_tarballs.sh`).
+  - **SwiftPM & Maven Central (W4):** Added runtime-free `NativeViewLinkingTables` for WidgetKit `.appex` link isolation, `@available(iOS 17, macOS 14, *)` guards, unified 33-product SwiftPM mirror staging, Vanniktech `0.35.0` + Gradle 8.13 `build-logic/` + `gradle/publish-settings.gradle.kts` (`io.github.nativeview:*`, 33 artifacts incl. 4-ABI `nativeview-android-runtime` and `nativeview-widgets-android` JNI AARs with stripped test dependencies).
+  - **Dart / Flutter pub.dev (W5):** Added root Dart Pub Workspace (`pubspec.yaml`, `sdk: ^3.6.0`), `resolution: workspace` across all 33 packages, 29 publishable `nativeview_*` packages across 5 layers (including `nativeview_flutter_test_support`), `.pubignore` un-ignoring `!lib/**/*.generated.dart`, and standalone Darwin/Android metadata in `nativeview_camera_flutter`.
+
+---
+
 ## Modular Hosts & Zero-Overhead Component Modules (M0–M6, Q1=C Closure)
 
 - **Zero-Overhead Component Dispatch, Backend Extraction & Two-Capability Native Contract (M0–M5 — `67fc9505b`, `f3ef5e012`, `016e79448`, `cff73649a`, `f9bd0251a`, `894fbb86a`, `5e07cb5ed`, `904fcd44d`, `2e504cbb3`, `96203928f`, `82b135e94`, `923e94d1a`)**:

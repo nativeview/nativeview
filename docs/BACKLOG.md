@@ -4,6 +4,16 @@ Open roadmap for `native-view-engine`, ordered from active P0/P1 work to Flagshi
 
 ---
 
+## P0 — `v0.1.0` External Registry Bootstrap & Tag Cut ([docs/design/release-pipeline.md](./design/release-pipeline.md) §12)
+
+- [ ] **One-time external registry bootstrap & `v0.1.0-rc.1` → `v0.1.0` launch**: all code, manifests, packaging scripts, and `.github/workflows/release.yml` are landed on `main`; remaining manual org/registry setup steps before cutting `v0.1.0-rc.1`:
+  - Create public repos `github.com/nativeview/homebrew-tap` and `github.com/nativeview/nativeview-swift`, configure GitHub App `nativeview-release-bot` (`RELEASE_BOT_APP_ID`, `RELEASE_BOT_PRIVATE_KEY`), and create the tag-protected `release` GitHub Environment.
+  - Request temporary crates.io new-crate publish burst increase from `help@crates.io` for the 65 Wave 1 `nativeview-*` crates (at least 7 days before tagging).
+  - Bootstrap `@nativeview` org on npmjs.com, `io.github.nativeview` namespace + 4096-bit RSA GPG key on Sonatype Central Portal (`MAVEN_CENTRAL_*`, `GPG_SIGNING_KEY`, `GPG_PASSPHRASE`), and verified `nativeview.dev` publisher on pub.dev.
+  - Cut `v0.1.0-rc.1` to verify Stages 1–5 and idempotent re-runs across all 7 channels, transition crates.io / npm / pub.dev to tokenless OIDC Trusted Publishing and revoke bootstrap tokens, then push signed annotated tag `v0.1.0`.
+
+---
+
 ## P1 — Direct Typed Render ABI, Interaction Primitives & Host Parity (from [progress.json](./progress.json))
 
 - [ ] **Pluggable & Composable Engine Seams ([docs/design/pluggable-engines.md](./design/pluggable-engines.md))**: execute the 5-tier zero-overhead pluggability roadmap:
